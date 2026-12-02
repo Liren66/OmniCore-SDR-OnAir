@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Hamlib rig control against Hamlib's own dummy rig (model 1), in process and through rigctld (model 2, netrigctl): open and close, both
 // directions of frequency and mode, polling, a rig that disappears and comes back, repeated and concurrent start/stop, mode names, and a
 // check that receiving never keys the transmitter. rigctld missing: the network tests are skipped with a note.
 #include "dect2/audio/audioin.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/hamlib_rig.h"
+#include "dect2/source/rig_setup.h"
 #include "dect2/common/ring.h"
 #include "dect2/source/source.h"
 #include <atomic>
@@ -51,6 +55,8 @@ static void testPure() {
     const auto devs = hamlibRigDevices({r});
     CHECK(devs.size() == 1 && devs[0].kind == DeviceInfo::Hamlib && devs[0].serial == hamlibRigSerial(3079, "/dev/ttyUSB0", 19200), "device entry");
     CHECK(hamlibRigsFromString("0,/dev/x;5,;,/dev/y").empty(), "bad entries dropped");
+    // #709: the sideband per mode (engine codes 27 HF digital, 57 general receiver; general demod 4 = LSB, 2 = AM)
+    CHECK(hamlibSidebandFor(27, 0) == "PKTUSB" && hamlibSidebandFor(57, 4) == "LSB" && hamlibSidebandFor(57, 2) == "" && hamlibSidebandFor(34, 0) == "", "sideband per mode");
 }
 
 #ifdef DECT2_HAVE_HAMLIB
@@ -374,6 +380,25 @@ int main() {
     testPure();
     testSoundCardName();
 #ifdef DECT2_HAVE_HAMLIB
+#ifdef DECT2_HAMLIB_DYNAMIC
+    {   // #495: the library is loaded at run time (the Windows packages); without it the rig entry still shows and says what is missing
+        CHECK(hamlibSupported(), "a run-time Hamlib build offers the Hamlib rig entry");
+        std::string why;
+        if (!hamlibLibraryReady(&why)) {
+            CHECK(why.find("libhamlib") != std::string::npos, "the missing library is named");
+            HamlibLink l;
+            HamlibConn c; c.model = 1;
+            std::string err;
+            CHECK(!l.open(c, err) && err.find("libhamlib") != std::string::npos, "open without the library fails with that reason");
+            CHECK(hamlibModelList().empty() && !hamlibModeKnown("USB"), "no models, no modes, no crash");
+            printf("note: %s; the dummy rig tests are skipped\n", why.c_str());
+            if (!fails) printf("hamlib rig: all ok\n");
+            return fails ? 1 : 0;
+        }
+        printf("Hamlib loaded at run time\n");
+        CHECK(hamlibModelList().size() > 100, "the model list through the loaded library");
+    }
+#endif
     testModes();
     testDummy();
     testSourceDummy();

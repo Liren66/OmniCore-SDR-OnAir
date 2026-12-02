@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Digital video generator (Tools > Digital video generator), the parts without a window:
 //  1. the bitrate estimate: the suggestion follows resolution, frame rate, codec and frame types; the TS budget adds up; the mux rate covers it
 //  2. the encoder settings: the encoders found really open, MPEG-2 is the fallback, the capabilities that grey out the controls
@@ -11,6 +14,7 @@
 //  9. the transmitter's multiplex of several generators (#492): synthetic streams (new PIDs, PAT / PMT / SDT with good CRCs, continuity,
 //     each input keeps its share so its PCRs still match the packet times), then two real generators read back by FFmpeg as two programmes
 // Run from the source root (the overlay font is third_party/fonts/Inter-Medium.ttf).
+#include "dect2/audio/audioin.h"
 #include "dect2/tv/videogen.h"
 #include "dect2/tv/videogen_rtmp.h"
 #include "dect2/tv/ts_proto.h"
@@ -568,6 +572,39 @@ static void testMpeg2LowRate(const fs::path& dir) {
 }
 
 // A video file as the source: its length, looping when the output is longer, its sound kept in step, and a file without sound
+// #545: a video file as the input must carry the file's own sound (440 Hz here), not the 1 kHz test tone the configuration started with
+static void writeWav(const fs::path& p, double hz, double seconds);
+static double audioRms(const fs::path& p, double t0, double t1, double* hz);
+static void testVideoFileSound(const fs::path& dir, const fs::path& pic) {
+    CHECK(audioForSource(Source::VideoFile, AudioSource::Tone) == AudioSource::FromFile, "a video file replaces the test tone with its own sound");
+    CHECK(audioForSource(Source::Rtmp, AudioSource::Tone) == AudioSource::FromFile && audioForSource(Source::Rtmp, AudioSource::Silence) == AudioSource::FromFile, "OBS replaces the tone and silence");
+    CHECK(audioForSource(Source::VideoFile, AudioSource::Microphone) == AudioSource::Microphone && audioForSource(Source::VideoFile, AudioSource::AudioFile) == AudioSource::AudioFile, "a chosen microphone or sound file stays");
+    CHECK(audioForSource(Source::Picture, AudioSource::FromFile) == AudioSource::Tone && audioForSource(Source::Picture, AudioSource::Silence) == AudioSource::Silence, "a picture cannot use the file's sound");
+    const fs::path wav = dir / "v440.wav";
+    writeWav(wav, 440, 1.5);
+    GenConfig mk = pictureConfig(pic);
+    mk.output = Output::File;
+    mk.audio = AudioSource::AudioFile;
+    mk.audioPath = wav.string();
+    mk.tsPath = (dir / "clip440.ts").string();
+    mk.seconds = 1.5;
+    mk.enc.videoEncoder = "mpeg2video";
+    std::string err;
+    CHECK(encodeFile(mk, err), "make the 440 Hz clip: %s", err.c_str());
+    GenConfig c = pictureConfig(pic);
+    c.source = Source::VideoFile;
+    c.path = mk.tsPath;
+    c.audio = audioForSource(c.source, AudioSource::Tone);   // what the window does when the input is chosen
+    c.output = Output::File;
+    c.tsPath = (dir / "from440.ts").string();
+    c.seconds = 1.2;
+    c.enc.videoEncoder = "mpeg2video";
+    CHECK(encodeFile(c, err), "encode the video file: %s", err.c_str());
+    double hz = 0;
+    const double rms = audioRms(c.tsPath, 0.2, 1.0, &hz);
+    CHECK(rms > 0.05 && std::fabs(hz - 440) < 25, "the generator's sound is the file's 440 Hz, not 1 kHz (rms %.3f, %.0f Hz)", rms, hz);
+}
+
 static void testVideoFile(const fs::path& dir, const fs::path& pic) {
     // a 1 s clip with a tone, made by the generator itself (MPEG-2 + MP2: in every FFmpeg build)
     GenConfig mk = pictureConfig(pic);
@@ -667,7 +704,7 @@ static std::vector<double> lumaSeries(const fs::path& p) {
     return r;
 }
 // RMS of the first audio track between two times (seconds)
-static double audioRms(const fs::path& p, double t0, double t1) {
+static double audioRms(const fs::path& p, double t0, double t1, double* hz) {
     AVFormatContext* fc = nullptr;
     if (avformat_open_input(&fc, p.string().c_str(), nullptr, nullptr) < 0) return -1;
     const AVCodec* c = nullptr;
@@ -675,7 +712,7 @@ static double audioRms(const fs::path& p, double t0, double t1) {
     AVCodecContext* dec = si >= 0 && c ? avcodec_alloc_context3(c) : nullptr;
     AVPacket* pk = av_packet_alloc();
     AVFrame* fr = av_frame_alloc();
-    double sum = 0, first = -1; long cnt = 0;
+    double sum = 0, first = -1, prev = 0, tFirst = -1, tLast = 0; long cnt = 0, cross = 0, crossN = 0;
     auto grab = [&] {
         while (avcodec_receive_frame(dec, fr) >= 0) {
             const double t = fr->pts == AV_NOPTS_VALUE ? 0 : (double)fr->pts * av_q2d(fc->streams[si]->time_base);
@@ -691,6 +728,8 @@ static double audioRms(const fs::path& p, double t0, double t1) {
                 default: break;
                 }
                 sum += v * v; cnt++;
+                if (cnt > 1 && ((prev < 0) != (v < 0))) { if (crossN++ == 0) tFirst = (double)cnt; tLast = (double)cnt; cross++; }
+                prev = v;
             }
         }
     };
@@ -703,6 +742,7 @@ static double audioRms(const fs::path& p, double t0, double t1) {
         grab();
     }
     av_frame_free(&fr); av_packet_free(&pk); avcodec_free_context(&dec); avformat_close_input(&fc);
+    if (hz) *hz = (cross > 4 && tLast > tFirst) ? (double)(crossN - 1) / 2.0 * 48000.0 / (tLast - tFirst) : 0;   // from the zero crossings (48 kHz samples)
     return cnt ? std::sqrt(sum / (double)cnt) : 0;
 }
 static double meanOf(const std::vector<double>& v, size_t a, size_t b) {
@@ -764,12 +804,12 @@ static void testOwnContent(const fs::path& dir, const fs::path& pic) {
     a.seconds = 2;
     a.enc.videoEncoder = "mpeg2video";
     CHECK(encodeFile(a, err), "own sound looped: %s", err.c_str());
-    const double l0 = audioRms(a.tsPath, 0.1, 0.4), l1 = audioRms(a.tsPath, 1.2, 1.9);
+    const double l0 = audioRms(a.tsPath, 0.1, 0.4, nullptr), l1 = audioRms(a.tsPath, 1.2, 1.9, nullptr);
     CHECK(l0 > 0.05 && l1 > 0.05, "own sound: heard at the start and after the loop (rms %.3f, %.3f)", l0, l1);
     a.loop = false;
     a.tsPath = (dir / "own_audio_once.ts").string();
     CHECK(encodeFile(a, err), "own sound once: %s", err.c_str());
-    const double o0 = audioRms(a.tsPath, 0.1, 0.4), o1 = audioRms(a.tsPath, 1.2, 1.9);
+    const double o0 = audioRms(a.tsPath, 0.1, 0.4, nullptr), o1 = audioRms(a.tsPath, 1.2, 1.9, nullptr);
     CHECK(o0 > 0.05 && o1 < 0.01, "own sound once: then silence (rms %.3f, %.3f)", o0, o1);
     // a folder of sounds is played in order
     const fs::path snd = dir / "sounds";
@@ -780,7 +820,7 @@ static void testOwnContent(const fs::path& dir, const fs::path& pic) {
     a.loop = true;
     a.tsPath = (dir / "own_folder.ts").string();
     CHECK(encodeFile(a, err), "sound folder: %s", err.c_str());
-    CHECK(audioRms(a.tsPath, 0.1, 0.4) > 0.05 && audioRms(a.tsPath, 0.6, 0.9) > 0.05 && audioRms(a.tsPath, 1.6, 1.9) > 0.05, "sound folder: the files follow each other and start over");
+    CHECK(audioRms(a.tsPath, 0.1, 0.4, nullptr) > 0.05 && audioRms(a.tsPath, 0.6, 0.9, nullptr) > 0.05 && audioRms(a.tsPath, 1.6, 1.9, nullptr) > 0.05, "sound folder: the files follow each other and start over");
 
     // a folder of videos plays one after the other and ends with the last
     const fs::path vids = dir / "vids";
@@ -1191,7 +1231,7 @@ static void testRtmpInput(const fs::path& dir) {
     size_t firstGrey = 0;
     while (firstGrey < luma.size() && luma[firstGrey] < 150) firstGrey++;
     std::printf("rtmp input: picture order %s, first picture after %.1f s (sender from 0.3 s)\n", seq.c_str(), firstGrey / 10.0);
-    const double toneRms = audioRms(c.tsPath, 1.2, 2.0), quietRms = audioRms(c.tsPath, 2.9, 3.2);
+    const double toneRms = audioRms(c.tsPath, 1.2, 2.0, nullptr), quietRms = audioRms(c.tsPath, 2.9, 3.2, nullptr);
     CHECK(toneRms > 0.1, "rtmp: the sender's tone in the stream (rms %.3f)", toneRms);
     CHECK(quietRms >= 0 && quietRms < 0.02, "rtmp: silence while nobody sends (rms %.3f)", quietRms);
     // stop() while waiting for a sender returns at once
@@ -1324,6 +1364,85 @@ static void testInstancesAndTransmitter(const fs::path& dir, const fs::path& pic
     bad.instanceId = 1; bad.ffmpegArgs = "-i evil.mp4";
     CHECK(!gx.start(bad, err) && err.find("FFmpeg arguments") != std::string::npos, "bad arguments are refused at start: %s", err.c_str());
     CHECK(streamUrl(Output::Transmitter, "h", 1).empty() && vlcOpenUrl(Output::Transmitter, "h", 1).empty(), "no network address for the transmitter output");
+}
+
+// ---- 8b. the generator's sound for the analog transmitter (#545) ----
+// The analog TV sound carrier opens "generator:N" as its sound file: it must hear what the generator encodes (here a 440 Hz WAV, encoded at
+// 44.1 kHz so the resampler to the transmitter's 48 kHz is in the way), not the 1 kHz tone it fell back to before.
+static double toneLevel(const std::vector<float>& st, size_t from, double hz, size_t count = 0) {   // amplitude of hz in the left channel, 48 kHz
+    double re = 0, im = 0;
+    const size_t n = count ? count : st.size() / 2 - from;
+    for (size_t i = 0; i < n; i++) {
+        const double ph = 2 * M_PI * hz * (double)i / 48000.0;
+        re += st[2 * (from + i)] * std::cos(ph);
+        im -= st[2 * (from + i)] * std::sin(ph);
+    }
+    return n ? 2 * std::sqrt(re * re + im * im) / (double)n : 0;
+}
+// The 440 Hz and 1 kHz amplitudes per 100 ms window (whole cycles of both, so they do not leak into each other), over the windows with no
+// gap of silence; the median over them, so one skip in the stream costs one window and not the level.
+static void windowedLevels(const std::vector<float>& st, double& a440, double& a1k, size_t& windows) {
+    const size_t W = 4800;
+    std::vector<double> l440, l1k;
+    for (size_t from = 0; from + W <= st.size() / 2; from += W) {
+        size_t run = 0, longest = 0;
+        for (size_t i = 0; i < W; i++) { run = st[2 * (from + i)] == 0.f ? run + 1 : 0; longest = std::max(longest, run); }
+        if (longest >= 96) continue;   // 2 ms of exact silence is a gap (a tone's own zero crossings are one sample long)
+        l440.push_back(toneLevel(st, from, 440, W));
+        l1k.push_back(toneLevel(st, from, 1000, W));
+    }
+    windows = l440.size();
+    auto median = [](std::vector<double> v) {
+        if (v.empty()) return 0.0;
+        std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+        return v[v.size() / 2];
+    };
+    a440 = median(l440);
+    a1k = median(l1k);
+}
+
+static void testGeneratorSound(const fs::path& dir, const fs::path& pic) {
+    const fs::path wav = dir / "a440.wav";
+    writeWav(wav, 440, 3);
+    GenConfig c = pictureConfig(pic);
+    c.output = Output::Transmitter;
+    c.instanceId = 3;
+    c.enc.videoEncoder = "mpeg2video";
+    c.enc.sampleRate = 44100;
+    c.audio = AudioSource::AudioFile;
+    c.audioPath = wav.string();
+    dect2::AudioIn in;
+    std::string err;
+    CHECK(in.start(dect2::AudioIn::File, 48000, generatorSpec(3), 1000, err) && in.kind() == dect2::AudioIn::File, "AudioIn opens generator:3: %s", err.c_str());
+    CHECK(generatorHasAudioSink(3), "the sound sink is set");
+    std::vector<float> got, blk(2 * 960);
+    in.read(blk.data(), 960);
+    CHECK(std::all_of(blk.begin(), blk.end(), [](float v) { return v == 0.f; }), "silence while the generator is not running");
+    // The generator is live (paced by the clock). On a slow runner it makes sound slower than real time, and AudioIn runs dry between
+    // its blocks, which reads as silence. So the test does not measure a wall-clock span: it reads until two seconds of blocks carry
+    // sound (the timeout is long; a slow runner just takes longer), then measures the windows of that sound that have no gap.
+    VideoGenerator g;
+    CHECK(g.start(c, err), "start: %s", err.c_str());
+    const auto t0 = std::chrono::steady_clock::now();
+    auto next = t0;
+    size_t sounding = 0;
+    while (sounding < 2 * 48000 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) {
+        next += std::chrono::milliseconds(20);   // the transmitter reads at its own clock, 20 ms a block
+        std::this_thread::sleep_until(next);
+        in.read(blk.data(), 960);
+        got.insert(got.end(), blk.begin(), blk.end());
+        if (std::any_of(blk.begin(), blk.end(), [](float v) { return v != 0.f; })) sounding += 960;
+        while (generatorQueued(3) > 0) { uint8_t pk[188]; generatorPop(3, pk); }   // the TS goes nowhere here
+    }
+    g.stop();
+    in.stop();
+    CHECK(!generatorHasAudioSink(3), "stop() removes the sound sink");
+    CHECK(sounding >= 2 * 48000, "the generator made two seconds of sound (%zu frames)", sounding);
+    double a440 = 0, a1k = 0;
+    size_t windows = 0;
+    windowedLevels(got, a440, a1k, windows);
+    std::printf("generator sound: 440 Hz at %.3f, 1 kHz at %.4f (%zu gap-free windows, %zu frames read)\n", a440, a1k, windows, got.size() / 2);
+    CHECK(windows >= 5 && a440 > 0.1 && a1k < a440 * 0.05, "the transmitter hears the generator's 440 Hz (%.3f), not a 1 kHz tone (%.4f)", a440, a1k);
 }
 
 // ---- 9. several generators in one multiplex (#492) ----
@@ -1537,12 +1656,14 @@ int main() {
     testMpeg2LowRate(dir);
     testGenerator(dir, pic);
     testVideoFile(dir, pic);
+    testVideoFileSound(dir, pic);
     testOwnContent(dir, pic);
     testFailures(dir, pic);
     testStopAndOverlayChanges(dir, pic);
     testPreviewOnly(dir);
     testArgs();
     testInstancesAndTransmitter(dir, pic);
+    testGeneratorSound(dir, pic);
     testRtmpUrls();
     testRtmpInput(dir);
     testRemuxSynthetic();

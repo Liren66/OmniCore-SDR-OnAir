@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // LoRaWAN (all channels, family 200) and LoRa satellites (family 201): the tunings are registered under their engine standard numbers, the mode rows,
 // the family and poll-slot counts, the engine wiring and the panels' privacy / honesty strings are in the sources.
 #include <cstdlib>
@@ -28,7 +31,7 @@ int main() {
     CHECK(b && std::string(b->id) == "lorasat", "LoRa satellite tuning not registered");
     CHECK(dect2::modeTuningById("lorasat") != nullptr && dect2::modeTuningById("lorawanwide") != nullptr, "ids");
     const std::string table = readFile("app/ui/mode_table.cpp");
-    CHECK(has(table, "{200, \"LoRaWAN (all channels)\", 8,") && has(table, "{201, \"LoRa satellites\", 4,"), "mode rows missing");
+    CHECK(has(table, "{200, \"LoRaWAN (all channels)\", 19,") && has(table, "{201, \"LoRa satellites\", 9,"), "mode rows missing");
     const std::string appH = readFile("app/app.h");
     { const size_t q = appH.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(appH.c_str() + q + 29) >= 202, "kNumFamilies does not cover family 201"); }
     const std::string eng = readFile("core/include/dect2/engine/engine.h");
@@ -42,7 +45,7 @@ int main() {
     const std::string cm = readFile("CMakeLists.txt");
     CHECK(has(cm, " lorawan lorasat "), "modes missing in CMakeLists.txt");
     const std::string lw = readFile("app/lorawan/lorawan_ui.cpp");
-    for (const char* s : {"Receive only and keyless", "never decrypts", "never checks a MIC", "DevAddr", "FPort", "Gateway downlinks"}) CHECK(has(lw, s), "LoRaWAN panel string missing: %s", s);
+    for (const char* s : {"Receive only", "import your own device keys", "OnAir never", "DevAddr", "FPort", "Gateway downlinks"}) CHECK(has(lw, s), "LoRaWAN panel string missing: %s", s);
     const std::string ls = readFile("app/lorasat/lorasat_ui.cpp");
     for (const char* s : {"unverified", "Doppler", "Presets", "Receive only"}) CHECK(has(ls, s), "LoRa satellite panel string missing: %s", s);
     const std::string passes = readFile("app/panels/passes_ui.cpp");

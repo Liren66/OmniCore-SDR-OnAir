@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // APRS / Packet screens: the stations heard (table and map, the ADS-B map underneath, as for AIS), the log of raw packets, the state lamps.
 #include "app.h"
 #include "winlink/winlink_ui.h"
@@ -11,6 +14,8 @@
 #include "packet_board_ui.h"
 #include "dect2/geo/maidenhead.h"
 #include "dect2/packet/packet_beacons.h"
+#include "dect2/packet/afsk_advice.h"
+#include <cmath>
 #include "dect2/packet/packet_tel.h"
 #include <algorithm>
 #include <cmath>
@@ -44,7 +49,7 @@ void loadState() {
     S.loaded = true;
     S.map.zoom = (int)plat::prefs().getI("packetZoom", 9);
     S.listen = plat::prefs().getB("packetListen", false);
-    S.tableScale = (int)plat::prefs().getI("packetTableScale", 1); if (S.tableScale != 5 && S.tableScale != 20) S.tableScale = 1;
+    S.tableScale = (int)plat::prefs().getI("packetTableScale", 1); if (S.tableScale != 5 && S.tableScale != 20 && S.tableScale != 100 && S.tableScale != 200) S.tableScale = 1;
     S.fixBits = std::max(0, std::min(2, (int)plat::prefs().getI("packetFixBits", 0)));
     S.emphasis = std::max(0, std::min(2, (int)plat::prefs().getI("packetEmphasis", 0)));
     S.audioIn = plat::prefs().getB("packetAudioIn", false);
@@ -244,12 +249,14 @@ void mapView(App& a, ImVec2 size) {
             const float r = (sel ? 8.f : 7.f) * gUi * 0.7f;
             dl->AddCircleFilled(q, r, stationColour(v));
             dl->AddCircle(q, r, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150), 16, sel ? 1.6f : 1.f);
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
             const std::string label = v.hasWx && v.wx.any() ? v.call + "  " + dect2::aprsWxLabel(v.wx) : v.call;   // weather stations: temperature and wind
             const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
             const ImVec2 lp(q.x + 12 * gUi, q.y - ts.y * 0.5f - 2 * gUi);
             dl->AddRectFilled(lp, ImVec2(lp.x + ts.x + 8 * gUi, lp.y + ts.y + 4 * gUi), IM_COL32(10, 12, 14, 210), 2.f);
             dl->AddRect(lp, ImVec2(lp.x + ts.x + 8 * gUi, lp.y + ts.y + 4 * gUi), sel ? IM_COL32(255, 255, 255, 200) : IM_COL32(60, 64, 68, 255), 2.f);
             dl->AddText(ImVec2(lp.x + 4 * gUi, lp.y + 2 * gUi), IM_COL32(235, 238, 240, 255), label.c_str());
+            }
             const float d = std::hypot(q.x - click.x, q.y - click.y);
             if (clicked && d < best) { best = d; hit = &v; }
         }
@@ -291,6 +298,16 @@ void mapView(App& a, ImVec2 size) {
                 if (!std::isnan(x.rain24hMm)) { snprintf(vb, sizeof vb, "rain 24 h %.1f mm", x.rain24hMm); m += vb; }
                 if (!m.empty()) snprintf(b[n++], 160, "%s", m.c_str());
             }
+            if (v.hasTelFrame) {   // the last T# frame, scaled with the station's definitions: name, value, unit
+                if (n < 10) snprintf(b[n++], 160, "%s  seq %d", tr("telemetry"), v.telFrame.seq);
+                for (int k = 0; k < 5 && n < 10; k++) {
+                    const std::string nm = v.tel.names[k].empty() ? "CH" + std::to_string(k + 1) : v.tel.names[k];
+                    snprintf(b[n++], 160, "%s  %.2f %s", nm.c_str(), v.telScaled[k], v.tel.units[k].c_str());
+                }
+                std::string bits;
+                for (int k = 0; k < 8; k++) bits += v.telFrame.bits[k] ? '1' : '0';
+                if (n < 10) snprintf(b[n++], 160, "bits %s", bits.c_str());
+            }
             if (!v.comment.empty() && n < 10) snprintf(b[n++], 160, "%s", v.comment.c_str());
             float w = 0;
             for (int i = 0; i < n; i++) w = std::max(w, ImGui::CalcTextSize(b[i]).x);
@@ -309,7 +326,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -419,13 +436,23 @@ void controls(App& a) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Receive filter width. 12.5 kHz cuts a neighbouring channel better (often best for APRS) but needs the signal on the channel centre; 25 kHz is the wider, more forgiving filter."));
     flowNext(10 * gUi);
+    {   // 11 m / CB band packet calling frequency (FM); the 2 m APRS channel is the mode's default
+        const bool here = std::fabs(a.freqMhz - 27.235) < 0.002;
+        if (here) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.45f));
+        char pb[64]; snprintf(pb, sizeof pb, "%s 27.235##pkt11", tr("11 m / CB band"));
+        if (ImGui::SmallButton(pb)) tuneFreq(a, 27.235);
+        if (here) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Packet on the 11 m / CB band: 27.235 MHz, FM. CB rules differ by country; check yours."));
+    }
+    flowNext(10 * gUi);
     {
-        static const char* kSz[] = {"standard", "5 times", "20 times"};
-        const int cur = S.tableScale == 20 ? 2 : S.tableScale == 5 ? 1 : 0;
+        static const char* kSz[] = {"standard", "5 times", "20 times", "100 times", "200 times"};
+        static const int kScale[] = {1, 5, 20, 100, 200};   // (#455)
+        int cur = 0; for (int i = 0; i < 5; i++) if (S.tableScale == kScale[i]) cur = i;
         ImGui::TextDisabled("%s", tr("Lists")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(95 * gUi);
         if (ImGui::BeginCombo("##pktsz", kSz[cur])) {
-            for (int i = 0; i < 3; i++) if (ImGui::Selectable(kSz[i], cur == i)) { S.tableScale = i == 2 ? 20 : i == 1 ? 5 : 1; plat::prefs().setI("packetTableScale", S.tableScale); }
+            for (int i = 0; i < 5; i++) if (ImGui::Selectable(kSz[i], cur == i)) { S.tableScale = kScale[i]; plat::prefs().setI("packetTableScale", S.tableScale); }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How many frames (200) and stations (300) are kept before the oldest leave. Larger lists suit a full day of monitoring; they use more memory."));
@@ -555,6 +582,10 @@ void status(App& a) {
     const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
     lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    for (const dect2::AfskHint& h : dect2::afskAdvice(t.levelDb, t.peakDbfs, t.twistDb, S.audioIn)) {   // one lamp on the level row: CLIP or LOW (the 1200/2200 tone balance is no longer advised)
+        if (h.kind == dect2::AfskHintKind::Clipping) { lamp("CLIP", 3); flowNext(10 * gUi); break; }
+        if (h.kind == dect2::AfskHintKind::TooLow) { lamp("LOW", 2); flowNext(10 * gUi); break; }
+    }
     lamp("Signal", !on ? 0 : t.state == 2 ? 1 : t.state == 1 ? 2 : 0); flowNext(10 * gUi);
     lamp("1200", !on ? 0 : speedLamp(t, t.last1200Sec, t.ok1200, t.bad1200)); flowNext(10 * gUi);
     lamp("9600", !on ? 0 : speedLamp(t, t.last9600Sec, t.ok9600, t.bad9600)); flowNext(10 * gUi);

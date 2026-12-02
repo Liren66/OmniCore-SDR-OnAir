@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.ui
 
 import androidx.activity.compose.BackHandler
@@ -30,6 +33,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,7 +125,7 @@ fun OnAirApp(vm: ReceiverViewModel, pickFile: () -> Unit, pendingLink: String? =
 
     BoxWithConstraints(Modifier.fillMaxSize().background(p.window)) {
         val layout = AppLayout.of(maxWidth, maxHeight)
-        CompositionLocalProvider(LocalAppLayout provides layout) {
+        CompositionLocalProvider(LocalAppLayout provides layout, io.github.adswill.onair.ui.nav.LocalOpenCodecs provides { nav.navigate(Dest.CODECS) }) {
             when {
                 !uiLoaded -> Box(Modifier.fillMaxSize())       // a few ms while the preferences are read: no flash of the wrong screen
                 !ui.onboardingDone -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -146,6 +150,12 @@ private fun MainShell(
         Column(m) {
             if (crashBanner) Banner(stringResource(R.string.crash_banner), p.bad) { CrashLog.markSeen(ctx); onCrashSeen(); nav.navigate(Dest.LOG) }
             if (st.error.isNotEmpty()) Banner(st.error, p.bad) { vm.clearError(); nav.navigate(Dest.LOG) }
+            if (!LocalInspectionMode.current) {
+                val up by io.github.adswill.onair.AppGraph.updates.state.collectAsStateWithLifecycle()
+                val ver = up.release?.version ?: ""
+                if (up.phase == io.github.adswill.onair.update.UpdatePhase.AVAILABLE) Banner(stringResource(R.string.update_banner, ver), p.accent) { nav.navigate(Dest.SETTINGS) }
+                else if (up.phase == io.github.adswill.onair.update.UpdatePhase.READY) Banner(stringResource(R.string.update_ready, ver), p.accent) { nav.navigate(Dest.SETTINGS) }
+            }
             val ui by vm.ui.collectAsStateWithLifecycle()
             if (st.running && !ui.batteryHintShown && !Battery.exempt(ctx)) Banner(stringResource(R.string.battery_hint), p.accent) { vm.markBatteryHintShown(); Battery.request(ctx) }
             Destination(vm, nav, pickFile, toggle, Modifier.weight(1f).fillMaxWidth())
@@ -202,11 +212,13 @@ private fun Destination(vm: ReceiverViewModel, nav: Navigator, pickFile: () -> U
             Dest.MODES -> ModePickerScreen(vm, onPicked = { nav.navigate(Dest.RECEIVER) }, modifier = Modifier.fillMaxSize())
             Dest.RADIO -> RadioScreen(vm, pickFile, Modifier.fillMaxSize())
             Dest.SETTINGS -> SettingsScreen(
-                vm, onOpenLog = { nav.navigate(Dest.LOG) }, onOpenAbout = { nav.navigate(Dest.ABOUT) },
+                vm, onOpenLog = { nav.navigate(Dest.LOG) }, onOpenAbout = { nav.navigate(Dest.ABOUT) }, onOpenCodecs = { nav.navigate(Dest.CODECS) }, onOpenFoxHunt = { nav.navigate(Dest.FOXHUNT) },
                 onRunSetup = { vm.restartOnboarding() }, modifier = Modifier.fillMaxSize(),
             )
             Dest.LOG -> Secondary(stringResource(R.string.log_title), nav) { LogScreen(vm, it) }
             Dest.ABOUT -> Secondary(stringResource(R.string.about_title), nav) { AboutScreen(vm, it) }
+            Dest.FOXHUNT -> Secondary(stringResource(R.string.fox_title), nav) { io.github.adswill.onair.ui.panels.walkdf.FoxHuntScreen(vm, it) }
+            Dest.CODECS -> Secondary(stringResource(R.string.codecs_title), nav) { io.github.adswill.onair.ui.settings.CodecsScreen(vm, it) }
         }
     }
 }

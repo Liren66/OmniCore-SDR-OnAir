@@ -2102,3 +2102,514 @@ Mode count fix: tools/gen_modes_list.py, gen_web_schema.py, android/tools/gen_mo
   Windows window icon (GLFW_ICON). Zoom limits were already in 3.7. Feature ideas listed in docs/ISSUES2-4.0.md.
 - CI: android.yml 43198580494, 43207001215; quick 43215392986 (Linux), 43218158764 (Windows): pass. No phone, radio or Windows desktop used.
 
+
+## 2026-11-12 (feat40-mint): OnAir on Linux Mint (docs/LINUX-MINT-4.0.md)
+- Discord: "not working on the newest Linux Mint", no details. Newest stable Mint is 22.3 Zena (Ubuntu 24.04); the next one (mint27 image,
+  "adrien") is on Ubuntu 26.04; LMDE 7 on Debian 13.
+- New manual workflow .github/workflows/linux-distros.yml: v3.9.0 .deb (apt install ./), AppImage and portable in Mint 27, Mint 22.3, LMDE 7,
+  Ubuntu 26.04 / 24.04 / 22.04 and Debian 13 containers, ldd plus a headless start under xvfb. Run 43265138175: all 21 combinations start,
+  no missing libraries, all .deb dependencies resolve; the AppImage runtime is static (no libfuse2, needs fusermount3). Not reproduced.
+- Fix: on Linux a fatal start error (no OpenGL 3.0, no window, graphics back end) went only to stderr, so from the menu OnAir seemed to do
+  nothing. showFatalError now also writes ~/.config/onair/startup-error.txt and shows a dialog (zenity / kdialog / notify-send / xmessage,
+  2 min timeout, ONAIR_NO_DIALOG=1 turns it off) when there is a desktop and no terminal. README Linux row: Mint, terminal start, the file.
+  Packaging unchanged. dect2 built on GitHub quick run 43266619099 (pass).
+## 2026-11-13: my location on every map (feat41-mypos)
+
+- Request from a Discord user: AIS, APRS and other maps did not show the user's own position.
+- `adsbmap::draw()` now draws the station position (and optional range rings) on every map screen, with distance and bearing from it to the pointer; AIS panel, mesh and APRS tooltips, DMR list and Remote ID selection show distance and bearing too. No position set: a small hint that opens Settings > Location.
+- New: `core/include/dect2/geo/mylocation.h`, `app/map/my_location.{h,cpp}`, three settings (`mapMyLoc`, `mapMyLocRings`, `mapMyLocRingList`), test `mylocation`. Details in docs/MY-LOCATION-MAPS-4.1.md.
+- Not compiled or run; tests not yet run.
+
+## 2026-11-12 - OOK on / off-time scatter (feat41-ookxy)
+Added the scatter plot (on time against the following off time per pulse) with cluster centres, an encoding guess (PWM, PPM, Manchester, unknown), burst selection, log or linear axes and CSV copy to the OOK analyser (x40) and the ISM Unknown view. Logic in core/include/dect2/ism/ook_scatter.h, test `ook_scatter`, notes in docs/OOK-SCATTER-4.1.md. Simulated pulse trains only.
+
+## 2026-11-13: contributor credit in the 7(b) attribution term (4.1)
+- ADDITIONAL-TERMS.md item 3: works using OnAir code also credit the OnAir contributors in their legal notices, by the CONTRIBUTORS.md list or a link to it. It applies from 4.1 on; earlier releases keep the terms they came with. README, NOTICE.md and AGENTS.md say the same.
+
+## 2026-11-13: README restructured
+
+README cut from 801 to about 150 lines: what it is, install, quick start, mode table, radios, highlights, documentation links, community, licence, credits. The "What is new" sections were dropped (0.2.6 to 0.2.8 moved to docs/CHANGELOG-0.2.md, later ones are in docs/CHANGELOG-*.md). Long sections moved to docs/INSTALL.md, MODES-DETAIL.md, KA-FAMILY.md, TOOLS-AND-NOTES.md, FEATURES.md, RADIOS.md, UPDATES.md, GOOD-TO-KNOW.md, TROUBLESHOOTING.md, BUILD.md, CREDITS.md. Markers for gen_changelog.py kept.
+
+## 2026-11-13: licence enforcement note (ARGUS)
+- README (License) and NOTICE.md say OnAir is protected by ARGUS, the project's code-provenance system: public code is scanned for OnAir-derived code, the author is asked first, then a takedown if it isn't fixed.
+
+## 2026-11-12 (feat41-spectran): Aaronia SPECTRAN V6 / V6 ECO (#482, docs/SPECTRAN-V6.md)
+- New native driver core/src/source/source_spectran.cpp through Aaronia's RTSA API (AaroniaRTSAAPI from the RTSA-Suite PRO, loaded at run
+  time, not shipped). Interface declared in aartsa_min.h from Aaronia's public RTSA-API-Samples README and samples; result codes checked
+  against SatDump's and two other wrappers' lists; SDR++ spectran_source read as a reference. No Aaronia header is bundled (not public, the
+  samples repository states no licence).
+- Receive: iqreceiver (any rate, span = rate / 1.5) or raw (clock / 2^k); gain = reference level (+10 dBm at 0 dB), scale follows the level
+  the device took; live frequency / level / amplifier; rate changes stop and restart the device; unplug and reopen. Transmit: iqtransmitter,
+  timed packets a lead time ahead of the stream clock, 1.0 = 0 dBm before main/transgain, end flags on close; warn-only.
+- Missing SDK: plain message, Fix it entry, radio-list hint for USB vendor 2f72. Credits rows added (gen_credits.py).
+- Tests: spectran (fake RTSA API: listing, both modes, rate plan, scaling, I/Q order, retunes, unplug, busy, TX pacing / flags) and
+  spectran_missing (no library, Init failing). GitHub quick run 43363137455: spectran, spectran_missing, fixit, sdrplay passed, dect2 built;
+  native fails 4 RTL-SDR V4 / HF+ checks, the same 4 on integ-40 (run 43368500233), not from this branch. Untested on a device.
+
+2026-11-13 feat41-footerfix: investigated Discord report "this text is stuck at the bottom" (chasyxx, 4.0.0; strip: by-credit | Credits | Support | Discord | v4.0.0 | Clear all). Findings: that strip exists exactly once, as menuBarRight() in app/ui/ui2_shell.cpp, drawn inside ImGui::BeginMainMenuBar() (top of the window, never at a fixed bottom position); the classic interface uses its own row (classicTopBar in draw_ui.cpp) with the same buttons but without the credit text. The 4.0 bottom bar (bottomBar/statusLine, kit::statusBarBegin) does not draw credits, version or Clear all, so there is no duplicate footer in the source. "Clear all" empties decoded lists of every mode (not notifications). No code changed: cause not reproducible from source, needs the reporter's screenshot or window size/OS. No screenshots taken (an app build needs ci.yml, not dispatched by workers).
+
+2026-11-13 feat41-footerfix (follow-up, owner confirmed): the menu bar's right-hand strip sat too low and touched the bar's bottom line. Cause: ImGui::SmallButton (Credits, Support, version, Clear all, the credit text) uses ImGuiButtonFlags_AlignTextBaseLine, which moves the button down by the line's CurrLineTextBaseOffset; in the menu bar that is the bar's frame padding (pushed +3 gUi in menuBar()), re-applied by every SameLine. The Discord InvisibleButton and the thin rules were at the centred y, the text buttons FP.y below it. Fix: menuBarRight zeroes CurrLineTextBaseOffset after each SetCursorPosY (noBaseShift), so every item is at the same centred y as the menu titles, at any scale or typography (the offset was proportional to the padding). New rule ruleMenuBarCentre in tests/app/test_gui_rules.cpp. Checked in CI by compiling dect2 and running gui_rules and i18n; no screenshot (no screenshot test of the menu bar exists).
+## 2026-11-13 (feat41-sensData): 4.1 sensitivity gaps left by 4.0
+- docs/SENSITIVITY-4.1.md; test `sens41` measures every change against the 4.0 path (own switch per receiver) with the same seeds. Simulated only.
+- MRZ: both Manchester halves (soft symbols from the sonde symbol chain), about 1 to 1.5 dB. Zigbee: second-choice symbols on an FCS failure,
+  about 0.5 dB. Aero: faster band and carrier search; 3 s trials 0 -> 100 % from 3 dB, 6 s trials 0 dB 68 -> 100 %. FT8 CQ stage: shape
+  filter, wrong texts 1 -> 0 in 30 slots, same decode shares.
+- iMet-54: soft Hamming + CRC Chase + UART realignment measured, no change: the loss is ahead of the code (discriminator FM threshold), not closed.
+- Iridium: soft Chase repair of one BCH block, large at frame level, no change at the receiver (bursts lost before the BCH); false frames 6 -> 8 in 20000.
+- Globalstar odd-rate failure not reproduced; neighbour floor cap kept (neutral). NFM PLL (1 dB worse) and APT FM feedback (mixed) are off by default.
+- CI quick.yml 43363995944, 43369540756, 43373243946, 43376898910 (Linux), 43373132809 (macOS, compare integ-41).
+
+## 2026-11-13 (feat41-rx888rate): RX888 MkII rates above 64 Msps
+- The driver capped output rates at 64 Msps (kMaxOutHz) and the ADC clock at 130 MHz, and refused USB 2. Now: rates up to 130 Msps are reported, and custom rates go up to a 140 MHz clock (ExtIO_sddc's MAX_ADC_FREQ; above 130 is overclocking and gets a note). 64 to 65 Msps uses twice the rate with D = 2. Above that there is no decimation (D = 1, a one-tap mixer in RealDdc), and a note says the HF span is still half the clock. For the VHF input, a note says the R828D passes about 8 MHz. USB 2 now gives a warning, not a refusal.
+- The number of USB transfers in flight and the queue depth follow the clock (about 32 ms and 250 ms: 32/256 at 64 MHz as before, 64/496 at 130 MHz). Dropped samples are counted, logged every 5 s and shown through statusNote().
+- Defaults are unchanged (8 Msps from 64 MHz). Rates up to 64 Msps are unchanged too.
+- New pure functions rx888RatePlan and rx888TransferPlan (rx888_usb.h). test_rx888 adds a rate-plan sweep over every mode, transfer sizing, the reported limits, the D = 1 tone and mirror, the 65 Msps tone with no mirror, overclock, 200 Msps (given 140, with a note), the VHF note, and USB 2 as a warning. Fake FX3 only: not tested on a real RX888. docs/RX888-RATES-4.1.md has the bandwidth table.
+- D=1 got its own float mixer (the generic path cost 1.05 s of CPU per second of signal at 128 Msps on the Windows runner; now 0.33). Conversion cost on the CI runners, one thread, per second of signal: 64 MHz clock with D=32 0.19 s; 128 MHz with D=2 0.63 s; 130 MHz with D=2 0.64 s; 128/130 MHz with D=1 0.33 s. GitHub quick runs 43383249441 (Linux) and 43383254973 (Windows): rx888 passed.
+## 2026-11-13: native driver test fixed (feat41-nativefix, docs/NATIVE-FIX-4.1.md)
+- ctest native failed 4 checks on 4.0 and, as a v3.9.0 comparison on the same runner showed, on 3.9 too: drivers, fakes and test are unchanged since 3.9.
+- Real bug (since 0.2.7): a sample rate too wide for the Airspy HF+ stopped the stream instead of keeping it running. Fixed with resumeAfterConfigureFailure.
+- Outdated test: HF+ 192 kHz tone window (0.5 s transfer collection on restart), RTL-SDR V4 note with a stock-library fake, HF+ bias-tee with a frozen listing (open now refreshes it).
+- No 4.0.1 needed for this. quick run 43377142724: native, native_nobias, dxpatrol, native_lifecycle, usb_fd pass; Windows 43374750816 pass.
+
+2026-11-13 feat41-uiplay: two owner-approved requests.
+- #435 Android player (docs/ANDROID-PLAYER-4.1.md): the 4.0 Watch panel already played H.264/HEVC/MPEG-2 and AAC/AC-3/E-AC-3/MP2 through
+  MediaCodec with service and sound-track chips. Added: analogue TV pictures for Analog TV, MAC and FPV video (new JNI nativeAnalogFrame
+  hands over the core's AtvFrame; AnalogTvController polls at the frame rate into two alternating bitmaps), full screen for both (dialog,
+  bars hidden, landscape while open, Surface hand-over guarded by TvController.releaseSurface), and plain lines for AVS/AVS+/AVS2/AVS3 and
+  DRA (no Android decoder, none shipped, user-installed add-ons on the desktop). No VLC or Media3. Tests: AnalogTvTest (JVM). Not run on a phone.
+- #139 touch control size (docs/TOUCH-SIZE-4.1.md): Settings / View / touch Menu > Touch control size, Small .. Extra large (0.70 .. 1.40,
+  Default unchanged), applied live (style rebuilt on change). shellLayout() gives short screens tighter bars and a one-row dock (Step moves
+  to More): 640 x 480 panels 253 -> 330 px at Default. Tests: test_touch controlSize(); de/lt strings added (unreviewed).
+## 2026-11-13: Mode Builder Signal view (feat41-mbplots)
+Receiver::signalView() plus a Signal tab for custom modes: histogram (OOK, ASK, FSK, GFSK, GMSK) or constellation with EVM (PSK), clusters, thresholds, SNR, measured deviation and offset, Advanced button to write them to the definition. Test mb_signal; docs/MODEBUILDER-PLOTS-4.1.md.
+
+## 2026-11-13 (feat41-t2special): DPRK DVB-T2 and T2-MI recordings (#498, docs/T2-SPECIAL-4.1.md)
+- DPRK 554 MHz mux: clear H.264 + MPEG-1 Layer II, but every ES PID in the PMTs is inverted (XOR 0x1FFF), plus a 101-byte tag 0x54 program descriptor of unknown meaning. TsDemux::snapshot now maps a silent declared PID to its busy, undeclared inverse (TsStream::declaredPid keeps the PMT value); ServiceFilter passes the real PIDs and rewrites the PMT (new CRC, version +16) for FFmpeg and recordings.
+- Malaysia 602 MHz feed: T2-MI on PID 0x1000, no outer PCR, PLP 0 in HEM + ISSY carrying Channel 5 + Suria. TsFileSource::open now detects T2-MI, rebuilds the busiest PLP into a temporary file with its own PCR map, and the playback bar has a PLP menu.
+- Tests ts_pid_invert and t2mi_file (simulated). Samples kept out of git.
+## 2026-11-13 (feat41-gsc): Golay paging (GSC)
+- New mode "Golay paging (GSC)" (Pagers), x40 variant 52, family 330 / standards 331, 332 (docs/GSC-4.1.md). Requested on Discord by sugusly, approved by the owner.
+- Spec found: CCIR Report 900-2 Annex I (1990, ITU history portal) has the preamble, start code and Word 1 tables, both generators, the comma rules, the data block and character sets; Motorola's GSC guide (OCR of the sigidwiki scan) has the addresses, functions and the activation code. The value of the activation word is published nowhere, so any complement-pair word is accepted. Bit order and the Word 2 rule were cross-checked against the GPL-3 encoders ESPager and gr-mixalot (no code copied).
+- Receiver: FM discriminator, one 600 bit/s Gardner clock (word bits = bit pairs), search for preamble, start code and address, then block lock: start code, BCH (15,7) data blocks, addresses, activation code. Rows: tone, numeric, alphanumeric and voice pages (voice flagged, not decoded), voice end.
+- Generator and test_x40_gsc: format tables, impairments (offset, drift, clock error and clock drift, deviation, inversion, sample rates), batch, non-battery-saver, noise sweep with 50 / 90 % points, zero false pages on noise, carrier, random FSK and voice. Not run yet: no local compile; CI waits for the 4.0 release. Simulated signals only.
+- CI (4.0 published): quick.yml 43386471840 passes x40_gsc, mode_numbers, gui_rules, i18n and web_schema. From run 43378578019: messages 50 % at -1.1 dB and 90 % at +0.7 dB, tone pages 50 % at -1.8 dB and 90 % at -1.2 dB (12.5 kHz). 0 false pages on noise, carrier, random FSK and voice audio. Fixed along the way: clock wander on idle carrier and voice, a lock half a bit early, the cyclic-shift voice end, and a stale lock during voice.
+## 2026-11-13 (feat41-bugs2): #496 web Play, #495 Windows Hamlib, #491 tour skip, #488 monitor retune, #470 Pi 5 GPU
+- #496: the server's receiver was never started (no --autostart); a listener who may tune now starts it (web_listener_start), failures reach the page, the page tunes again on the first capture.
+- #495: Hamlib loaded at run time on Windows (libhamlib-4.dll, DECT2_HAMLIB_DYNAMIC), entry always shown, docs/OPTIONAL-LIBRARIES.md.
+- #491: tour and "Get me listening" opened together on a fresh install; one guide at a time now.
+- #488: the audio monitor ignored the decode shift of a click / in-band typed frequency; monitorShiftHz adds it.
+- #470: Linux falls back to OpenGL ES 3.0 through EGL when desktop GL is llvmpipe and a GPU node exists; diagnostics in the log.
+- docs/BUGS2-4.1.md. CI results in the final report.
+## 2026-11-13 4.1 sensitivity of every mode (feat41-sensAll)
+- tools/sens/qa_sens.py: every engine mode through the QA sweep's generator and Engine stages over an SNR descent (2 noise seeds a point,
+  awgn / +2 kHz +50 ppm / off-centre -50 ppm, noise-only false-decode runs); sens-quick.yml `modes=qa:REGEX@k/N`; test_qa_sweep gained
+  QA_SEED, QA_IMP_NOISE, QA_NEG_HZ (defaults unchanged). Table and theory gaps: docs/SENSITIVITY-4.1-ALL.md (tools/sens/qa_sens_table.py).
+- FSK modems: weak-signal gates on the power over the noise: Bell 103 90 % point 14 -> 6 dB in 3 kHz, Bell 202 14 -> 10 dB, no message
+  on 8 minutes of noise. A DCR sync relaxation was tried, lost calls, and was reverted.
+- All simulated. CI: sens-quick 43364063415, 43364067712, 43374519331, 43380233150 (+ shards 5, 6); quick 43376327883, 43383912499.
+
+
+## 2026-11-13 (feat41-cpu): CPU per second of signal for every mode (docs/CPU-4.1.md)
+- Measurement: `test_qa_sweep --cpu` (each mode's test signal at its default rate, then noise alone, through the Engine; CPU s per s of
+  signal after the first quarter, all threads and busiest thread) and `.github/workflows/cpu.yml` (shards on Linux x86-64 and macOS arm64,
+  `compare` for before/after on one runner, `perf` with hottest instructions; a branch triggers it through tools/perf/cpu-request.env until
+  the file is on main). Baseline run 43364172327: 393 modes, 40 above 1.0 on one OS (signal or noise).
+- Changes, all bit-exact but one: NPR sync search (1.54 -> 0.75), inverted ExpressLRS bank from the normal bank's channel (1.38 -> 0.89),
+  popcount and floor without libcalls on x86, DVB-C AVX2 clone picked by features (x86-64-v3; arch=haswell ran only on Haswell: 1.47 ->
+  1.25), DVB-C2 kb search (noise 2.53 -> 1.58), DVB-SH turbo SISO (0.93 -> 0.80), sd3 FIRs in eight sums (S-band 1.23 -> 1.11, identical
+  test output), FY-3 MPT 6.05 -> 5.54. Linux runner figures (run 43381677385). GOES and Wi-SUN filter changes taken back (one fade case
+  2 frames short; no saving).
+- Left above one core: the wideband downlinks (X band, FY-3 MPT, ISDB-S, RDAS, GEONETCAST, UHRIT, GRB: rate-bound serial loops), DVB-C2,
+  DVB-SH and GK-2A on noise (searches), and threaded receivers whose sum is above 1.0. Simulated signals only.
+
+2026-11-13 feat41-stl: issue #497, STL link decoding. New mode "STL link (studio-to-transmitter)": x40 variant 53 (52 reserved for GSC), family 785 / active 786 / engine 787 (docs/FAMILY-NUMBERS-4.0.md). Analogue composite and mono STLs (944 - 952 MHz, +-60 kHz, 250 / 500 kHz channels): the FM broadcast receiver demodulates with link settings (deviation, channel width, 75 / 50 us or flat, stereo or mono, RDS / SCA), the mode names what it hears (composite, mono, digital-unknown, nothing) and shows sound meters. Digital STLs (Starlink, Intraplex, GatesAir) are named and measured, not decoded: proprietary, often encrypted. New `FmReceiver::setReferenceDeviation` (sound level only). Tests tests/x40/test_x40_stl.cpp: offsets, deviations, rates, channel widths, noise-only (no false audio), digital-unknown, C/N sweep with RDS 50 / 90 % points. Simulated signals only; docs/STL-4.1.md.
+## 2026-11-13 (feat41-sensTV): TV and DRM sensitivity gaps left by 4.0 (docs/SENSITIVITY-4.1-TV.md)
+- New harness test sens41tv (lock time per trial, 4.0 / 4.1 paths side by side, child processes per receiver setting) and atsc3_cticsi.
+- 50 ppm clock penalty (DVB-T, DVB-T2, DTMB, ATSC): a harness artefact (baseline rows older than the windowed-sinc clock error).
+  sens_sweep now reads 50 ppm = AWGN: 15/15, 14/14, 18/18, 15/15 dB, same lock time (runs 43363616797, 43370655669); baseline rows refreshed.
+- ATSC 3.0 CTI: per-cell channel state through the convolutional de-interleaver; about 1 to 2 dB in a Rayleigh test channel (7 dB: 63/63
+  blocks against 0). Not on a real CTI broadcast (the synthetic transmitter has no CTI).
+- DRM: common-phase-error correction, opt-in (DECT2_DRM_CPE=1): 1 Hz phase noise 64-QAM none -> 24 dB, 16-QAM combined 18 -> 12 dB;
+  off by default because drm_smooth fails with it (mode E, ITU channels 5/6). Harness 1 Hz linewidth is about 25 dB worse than an SDR
+  oscillator. recIf no longer reads outside the ring for negative symbol indices (ASan).
+- Not improved, measured and reverted: ATSC 1.0 TU6 (segment sync lost in every fade; LMS step, pilot loop and fade coasting tried),
+  ISDB-T first-order ICI removal (never switched on; the limit at 50 to 70 Hz is the pilot time interpolation).
+- 0 false decodes in all noise-only runs. Simulated signals only. CI: quick runs listed in the doc.
+## 2026-11-13 (feat41-nix): Nix flake brought up to 4.1
+- Was missing since 3.2: web pages (share/onair/web) not installed so onair-server had no browser page; no onair-cli / onair-scan / onair-extcap; OpenSSL (IPTV https, server TLS) and the Vulkan loader not in the package; module had no flags for --port / --lan / --web*.
+- Now: GUI package ships onair, onair-server, onair-cli, onair-scan, extcap, web pages; server package ships onair-server and web pages; version read from CMake (4.0.0); flake check also evaluates a NixOS config with the module; dev shell adds python3, ccache, clippy, rustfmt, rust-analyzer. Cargo: rust/Cargo.lock still has no external crates, no vendoring. Codecs are not packaged.
+- nix.yml: x86_64-linux and aarch64-linux jobs, content checks; macOS is not a flake system. Added to docs/RELEASE-3.0-CHECKLIST.md and a warning in tools/release/release.sh. docs/INSTALL.md has a Nix / NixOS section.
+
+## 2026-11-12 (feat40-mint): OnAir on Linux Mint (docs/LINUX-MINT-4.0.md)
+- Discord: "not working on the newest Linux Mint", no details. Newest stable Mint is 22.3 Zena (Ubuntu 24.04); the next one (mint27 image,
+  "adrien") is on Ubuntu 26.04; LMDE 7 on Debian 13.
+- New manual workflow .github/workflows/linux-distros.yml: v3.9.0 .deb (apt install ./), AppImage and portable in Mint 27, Mint 22.3, LMDE 7,
+  Ubuntu 26.04 / 24.04 / 22.04 and Debian 13 containers, ldd plus a headless start under xvfb. Run 43265138175: all 21 combinations start,
+  no missing libraries, all .deb dependencies resolve; the AppImage runtime is static (no libfuse2, needs fusermount3). Not reproduced.
+- Fix: on Linux a fatal start error (no OpenGL 3.0, no window, graphics back end) went only to stderr, so from the menu OnAir seemed to do
+  nothing. showFatalError now also writes ~/.config/onair/startup-error.txt and shows a dialog (zenity / kdialog / notify-send / xmessage,
+  2 min timeout, ONAIR_NO_DIALOG=1 turns it off) when there is a desktop and no terminal. README Linux row: Mint, terminal start, the file.
+  Packaging unchanged.
+  Packaging unchanged. dect2 built on GitHub quick run 43266619099 (pass).
+## 2026-11-13: my location on every map (feat41-mypos)
+
+- Request from a Discord user: AIS, APRS and other maps did not show the user's own position.
+- `adsbmap::draw()` now draws the station position (and optional range rings) on every map screen, with distance and bearing from it to the pointer; AIS panel, mesh and APRS tooltips, DMR list and Remote ID selection show distance and bearing too. No position set: a small hint that opens Settings > Location.
+- New: `core/include/dect2/geo/mylocation.h`, `app/map/my_location.{h,cpp}`, three settings (`mapMyLoc`, `mapMyLocRings`, `mapMyLocRingList`), test `mylocation`. Details in docs/MY-LOCATION-MAPS-4.1.md.
+- Not compiled or run; tests not yet run.
+
+## 2026-11-12 - OOK on / off-time scatter (feat41-ookxy)
+Added the scatter plot (on time against the following off time per pulse) with cluster centres, an encoding guess (PWM, PPM, Manchester, unknown), burst selection, log or linear axes and CSV copy to the OOK analyser (x40) and the ISM Unknown view. Logic in core/include/dect2/ism/ook_scatter.h, test `ook_scatter`, notes in docs/OOK-SCATTER-4.1.md. Simulated pulse trains only.
+
+## 2026-11-13: contributor credit in the 7(b) attribution term (4.1)
+- ADDITIONAL-TERMS.md item 3: works using OnAir code also credit the OnAir contributors in their legal notices, by the CONTRIBUTORS.md list or a link to it. It applies from 4.1 on; earlier releases keep the terms they came with. README, NOTICE.md and AGENTS.md say the same.
+
+## 2026-11-13: README restructured
+
+README cut from 801 to about 150 lines: what it is, install, quick start, mode table, radios, highlights, documentation links, community, licence, credits. The "What is new" sections were dropped (0.2.6 to 0.2.8 moved to docs/CHANGELOG-0.2.md, later ones are in docs/CHANGELOG-*.md). Long sections moved to docs/INSTALL.md, MODES-DETAIL.md, KA-FAMILY.md, TOOLS-AND-NOTES.md, FEATURES.md, RADIOS.md, UPDATES.md, GOOD-TO-KNOW.md, TROUBLESHOOTING.md, BUILD.md, CREDITS.md. Markers for gen_changelog.py kept.
+
+## 2026-11-13: licence enforcement note (ARGUS)
+- README (License) and NOTICE.md say OnAir is protected by ARGUS, the project's code-provenance system: public code is scanned for OnAir-derived code, the author is asked first, then a takedown if it isn't fixed.
+
+## 2026-11-12 (feat41-spectran): Aaronia SPECTRAN V6 / V6 ECO (#482, docs/SPECTRAN-V6.md)
+- New native driver core/src/source/source_spectran.cpp through Aaronia's RTSA API (AaroniaRTSAAPI from the RTSA-Suite PRO, loaded at run
+  time, not shipped). Interface declared in aartsa_min.h from Aaronia's public RTSA-API-Samples README and samples; result codes checked
+  against SatDump's and two other wrappers' lists; SDR++ spectran_source read as a reference. No Aaronia header is bundled (not public, the
+  samples repository states no licence).
+- Receive: iqreceiver (any rate, span = rate / 1.5) or raw (clock / 2^k); gain = reference level (+10 dBm at 0 dB), scale follows the level
+  the device took; live frequency / level / amplifier; rate changes stop and restart the device; unplug and reopen. Transmit: iqtransmitter,
+  timed packets a lead time ahead of the stream clock, 1.0 = 0 dBm before main/transgain, end flags on close; warn-only.
+- Missing SDK: plain message, Fix it entry, radio-list hint for USB vendor 2f72. Credits rows added (gen_credits.py).
+- Tests: spectran (fake RTSA API: listing, both modes, rate plan, scaling, I/Q order, retunes, unplug, busy, TX pacing / flags) and
+  spectran_missing (no library, Init failing). GitHub quick run 43363137455: spectran, spectran_missing, fixit, sdrplay passed, dect2 built;
+  native fails 4 RTL-SDR V4 / HF+ checks, the same 4 on integ-40 (run 43368500233), not from this branch. Untested on a device.
+
+2026-11-13 feat41-footerfix: investigated Discord report "this text is stuck at the bottom" (chasyxx, 4.0.0; strip: by-credit | Credits | Support | Discord | v4.0.0 | Clear all). Findings: that strip exists exactly once, as menuBarRight() in app/ui/ui2_shell.cpp, drawn inside ImGui::BeginMainMenuBar() (top of the window, never at a fixed bottom position); the classic interface uses its own row (classicTopBar in draw_ui.cpp) with the same buttons but without the credit text. The 4.0 bottom bar (bottomBar/statusLine, kit::statusBarBegin) does not draw credits, version or Clear all, so there is no duplicate footer in the source. "Clear all" empties decoded lists of every mode (not notifications). No code changed: cause not reproducible from source, needs the reporter's screenshot or window size/OS. No screenshots taken (an app build needs ci.yml, not dispatched by workers).
+
+2026-11-13 feat41-footerfix (follow-up, owner confirmed): the menu bar's right-hand strip sat too low and touched the bar's bottom line. Cause: ImGui::SmallButton (Credits, Support, version, Clear all, the credit text) uses ImGuiButtonFlags_AlignTextBaseLine, which moves the button down by the line's CurrLineTextBaseOffset; in the menu bar that is the bar's frame padding (pushed +3 gUi in menuBar()), re-applied by every SameLine. The Discord InvisibleButton and the thin rules were at the centred y, the text buttons FP.y below it. Fix: menuBarRight zeroes CurrLineTextBaseOffset after each SetCursorPosY (noBaseShift), so every item is at the same centred y as the menu titles, at any scale or typography (the offset was proportional to the padding). New rule ruleMenuBarCentre in tests/app/test_gui_rules.cpp. Checked in CI by compiling dect2 and running gui_rules and i18n; no screenshot (no screenshot test of the menu bar exists).
+## 2026-11-13 (feat41-diagpilot): diagnostic codes, DAB first (docs/DIAGNOSTICS.md)
+- Every failure or notable condition shows a unique six-digit code next to a specific message, `[E352413] Writing the WAV recording ... failed (the disk may be full), so the recording stops.`, so users can quote it and developers find the line with one search. Silent failures get a debug-level diagnostic with its own code.
+- C++: `core/include/dect2/common/diag.h` + `core/src/common/diag.cpp`: DIAG, DIAG_ERROR, DIAG_DEBUG, DIAG_EVERY, DIAG_DEBUG_EVERY, DIAG_TEXT, DIAG_UI. Code checked at compile time (constexpr rules), message must be a literal, printf arguments checked. Lines go to the existing process log (diagEmit); debug lines start with "[v] ". Debug switch: the existing Verbose logging setting, ONAIR_DEBUG_DIAG=1, or diag::setDebug. Off: one relaxed load and a branch, arguments not evaluated.
+- Lint `tools/lint/diag_check.py` (stdlib): C++, Kotlin, Rust, Python and JS call forms; number rules, one literal sentence of 6+ words, unique codes and messages, permanence against the git history (cached in the git folder; tools/lint/diag_retired.txt for retired or moved codes), loop warnings, `--new N`, `--self-test` on tests/diag/fixtures. Both run in tools/gate/run.sh.
+- DAB pilot (core/src/dab, the OnAir-owned files; dab_fig* and dab_gen* left out): 144 codes. Recording errors now carry codes (DIAG_TEXT); the rest are new debug diagnostics at operation boundaries (FFmpeg / faad2 opens, MP4 muxer, SPI / EPG parsing and cache, MOT, Journaline, DMB remux and outer decoder, sync lost / found, reconfiguration, ensemble change, FEC geometry). Per-frame rejects stay counters with rate-limited summaries. No decoder output, file format, setting or parsed string changed (the DMB `note` compared by test_dab_dmb is unchanged). One constant named: kFigKeepFrames = 3125 (300 s / 96 ms frames), same value.
+- Test `diag` (tests/diag/test_diag.cpp): format, switches, rate limits, cost while off. Kotlin, Rust, Python and JS helpers are designed in the doc; they come with the first module of each language.
+
+## 2026-11-14: OnAir 4.1 released
+
+- Published v4.1.0 from 4d351b912 with 12 assets (Windows installer and zip, macOS arm64 and x86_64, Linux AppImages, portable archives and .deb packages for x86_64 and aarch64, the signed Android APK, SHA256SUMS). Website updated.
+- Final checks: the full CI run had three failures. `sarsat_engine` and `sens40a3` passed when run alone (runner load). `sens41` timed out even alone on macOS (over 3000 s), so it now runs as three tests (`sens41`, `sens41_iridium`, `sens41_rest`) with every check unchanged; all three pass on macOS.
+- Merged contributor PRs #502, #509, #510, #511 and #515 are on main; issue replies posted for the 4.1 fixes and features.
+
+## 2026-11-15: Smart checks, map Clear button, map colours in Settings
+
+- The Smart checks cards (FM, AM, DAB, TV, satellite and others) now follow Insights > Advanced > Analyse decodes: with it off the cards and their checks stop, and Clear findings also resets the FM watchdog.
+- The HFDL, VDL2 and ACARS maps have a Clear button on the map toolbar that removes plotted aircraft, ground stations and lines.
+- Settings > Network and updates has a Map colours entry (background, grid, outline, text, tile tint, presets and reset); the default look is unchanged.
+
+## 2026-11-15: Auto gain no longer stays at the minimum after a strong burst
+
+- Report: Auto gain "always reduces the gain to 0". Reproduced in the simulator (Auto v2, default settings): a strong signal that keys up cuts the gain by up to 30 dB; the weak wanted signal then disappears under the ADC noise, the loop read that as "the signal went away" and waited 10 minutes at the minimum (RTL-SDR, Airspy and other index radios; the cut also repeated on every burst).
+- Fix: when a clip cut leaves the wanted channel invisible, the cut is treated as an out-of-band overload, so the fast climb back (limited by headroom and the soft ceiling) starts at once. New test `autogain_collapse` covers normal bands and keying signals on nine radio models.
+
+## 2026-11-15: HFDL ground-station table corrected
+
+- A user reported missing and wrong HFDL frequencies. The built-in table was compared with the UDXF "Digital aero" list (HFDL table version 51) and the dumphfdl system table (version 52). Missing frequencies were added (Molokai, Shannon, Johannesburg, Barrow, Muan, Agana), wrong ones corrected (Muan, Krasnoyarsk, Molokai, Barrow) and one removed (Canarias 5589, in neither source); the order follows the system table, as the squitter masks need.
+- The station record passed from Rust to C++ held only 8 frequencies per station; it now holds 20, so stations with more (Barrow has 19) are complete. Band table gained a 3.0 MHz entry and wider 3.455 and 4.67 MHz entries so the new frequencies are tuned.
+- The HFDL header, the aircraft list and the receiver panel now show how many aircraft have a position. New test: `hfdl_table`.
+
+## 2026-11-15: 11 m presets, Finnish operator codes, wheel tuning choices
+
+- 11 m / CB band presets: SSTV 27.700 MHz (USB), JS8Call 27.245 MHz, ROS 27.635 MHz (USB) and a packet button for 27.235 MHz (FM) in APRS / Packet. CB rules differ by country, so the buttons are labelled and only warn.
+- LTE operator names: Erillisverkot (Finland) 24445 and 24446.
+- Wheel over the spectrum and waterfall: View > Controls already maps the wheel (zoom by default). Added "Tune by 10 steps" as a wheel choice (for Shift+wheel) and a custom tuning step field. Defaults are unchanged.
+
+## 2026-11-15: live UDP transport stream into the TV transmitters
+
+- Digital TV transmit modes can now read a live MPEG-TS stream from UDP (udp://@:1234, a multicast group, or RTP) in place of a file, for streaming from OBS, ffmpeg or VLC. A jitter buffer with null-packet stuffing and drop-oldest keeps the modulator fed; counters are shown in the transmit panel. Modes: DVB-T, T2, S, S2 (also QO-100), C, ATSC, ISDB-T, DTMB. docs/TS-UDP-IN.md, test ts_udp_in (alignment recovery, RTP, nulls, overflow, loopback socket).
+- Live RDS changes (PS, RadioText, PTY, TP/TA, music/speech) already existed since the earlier RDS-live work (panel, REST /api/v1/x/rds, MCP rds_set, text port); see docs/RDS-LIVE.md.
+
+## 2026-11-15: Kenwood FleetSync receive mode (family 347)
+
+- New mode on branch feat42-fleetsync, modelled on MDC-1200: every FM carrier of the span is followed and the 1200 bit/s FFSK burst is decoded, FleetSync and FleetSync II (error correction), with fleet and unit number, carrier, a log and the raw words.
+- Only the ID fields are defined by the public description used (credited: GopherTrunk, Apache-2.0); message type, status text and position are not decoded and there is no map. Tested on simulated signals only.
+
+## 2026-11-15: four reported bugs (#534, #507, #514, #506)
+
+- FT8 / FT4 / WSPR and the other sideband-only HF digital entries no longer fall to narrow FM on 6, 4 and 2 m: Auto now means upper sideband for them at every dial (#534).
+- The DRM panel has an SW 49 m (5.9 - 6.2 MHz) band button (#507).
+- General receiver: a click or short drag on the bandwidth slider that ended over the spectrum could tune the radio to the frequency under the mouse; the spectrum now tunes only when the press began on it. Found by reading the code and the report log, not reproduced with a radio (#514).
+- Shortwave RTTY Auto now also finds 200 and 450 Hz shifts (weather RTTY such as DDK9 is 50 baud / 450 Hz), and a half-fixed baud/shift pair no longer falls back to 45.45 baud / 170 Hz silently. Tested on simulated signals only; the exact cause of the reporter's "starting" line is not confirmed (#506).
+
+## 2026-11-15: Inmarsat all-carriers fixes (#508) and codec status text (#533)
+
+- Inmarsat all-carriers: opening or closing one window no longer restarts the receivers of the other windows (it dropped Aero locks, half-received multi-block messages and the Inmarsat-C frame search on a busy band). An Inmarsat-C receiver is now also started for carriers 0.9 to 1.5 kHz wide, which the width classifier called narrow.
+- Positions: Aero P channels are the ground-to-aircraft direction, so an aircraft's own position reports are not heard from the ground; the mode text and docs now say so. Position decoding in a multi-carrier capture is covered by a new simulated-signal test (the test signal sends downlinks, a real P channel does not).
+- Codec setup: a missing plug-in row now names the exact file, every folder searched and how to get that plug-in (the build helper makes only tetra, ambe2, ambe, imbe, ysf, not aeroambe, iridium or tetrapol), and reports a near-miss file name. Tested with a fake folder listing.
+- Simulated signals only; no real capture was used.
+
+## 2026-11-15: Android DTMB provider names and track lists, Chinese text, ADS-B gain after close aircraft
+
+- Android TV: the service list header shows the SDT provider name when the multiplex has no network name (NIT), for any original network id; the provider also shows under the picture. The sound-track list always shows all audio streams and says "not supported on this phone" when no decoder can play one; DVB subtitle, teletext and MHEG-5 / data-carousel streams of the PMT are listed too (the phone does not draw them yet).
+- DVB text: unprefixed UTF-8 under a Chinese or Korean profile is read as UTF-8; the DTMB GB 2312 default switches to Big5 when the stream's time offset says Hong Kong, Macau or Taiwan.
+- ADS-B auto gain: after a cut for a very close aircraft the message counters read zero at the lower gain, which the loop took as the signal having gone and held the gain for up to 10 minutes. Pulsed modes no longer use that idle wait. New 1-hour test with a strong aircraft passing every 4 minutes on the RTL-SDR and HackRF models.
+
+## 2026-11-15: Bug batch D (issues 249, 223, 435)
+
+- Pack downloads (such as the DAB transmitter lists) retry twice and say why they failed (missing file, DNS, TLS, timeout) with the address, instead of "error 22".
+- The COSPAS-SARSAT whole-capture search has a channel cap (1, 2, 4, 8 or all 90 kHz finders) for slow computers.
+- Android: the radio screen now lists every plugged-in USB radio and can select it; generic RTL-SDR sticks are named by their chip family, not always R820T.
+
+## 2026-11-15: SondeHub upload switched off (issue #526)
+
+- On branch feat42-sondehub: SondeHub upload is off in the app (note in the panel, saved settings ignored), kept for developers behind ONAIR_SONDEHUB=1. The RS41 datetime is now the sonde's GPS time as SondeHub's validation page asks, and ONAIR_SONDEHUB_LOG writes each submitted object as one JSON line. Test sonde_hub extended; tests run on GitHub.
+
+## 2026-11-15: Radiosonde own height and NMEA GPS output of the selected sonde
+
+- The radiosonde "me / prediction" panel now has "Own height (m)", the antenna height above sea level. It is the same value the ADS-B position uses (so it is not entered twice) and it goes into the station height of the SondeHub station record and telemetry (uploader_position, which was 0.0 when it had never been set) and into the APRS-IS station beacon (/A= in feet).
+- New optional output "Send the selected sonde as NMEA": $GPGGA and $GPRMC once a second for the sonde chosen in the list, to a serial port (COMx, /dev/cu.*, /dev/tty*, a pty or virtual port), or to TCP or UDP host:port; 4800 baud by default, off by default, nothing sent while the sonde has no position. Sentence builder and checksum are pure code with a test (sonde_nmea); the sender is checked against a file and UDP on localhost, not against a real COM port.
+- Developer-only SondeHub path (ONAIR_SONDEHUB=1): the telemetry body is a JSON array and the station record one object (now tested), the User-Agent is OnAir/<version>, and the HTTP status and answer of both uploads are shown in the panel and written to the developer log.
+
+## 2026-11-15: TETRA name book (ISSI / GSSI)
+
+- New Names tab on the TETRA screen: your own names for terminal (ISSI) and talkgroup (GSSI) numbers, with notes, optional network (MCC/MNC), colour code and site. Names appear in the slot lines, the Messages table, the Talkgroups table and the Map, and a "Speaking now" line shows who is on the air in calls that are not encrypted. Stored in the data folder, never shipped.
+- Import reads the own CSV (type,id,name,notes,mcc,mnc,colour_code,site) or plain lines (1001;Name, 1001,Name, ISSI=Name); export writes the CSV. The SDR# TETRA Trunk Tracker file layout could not be confirmed from public documentation, so only its plain "number, separator, name" lines read; see docs/TETRA-NAMES.md.
+- Tested by a unit test (parser, lookup, persistence round trip) with made-up data; the screen was only syntax-checked.
+
+## 2026-11-15: DRM channel filter box follows the setting
+
+- Bug report: with the DRM channel filter set to 10 kHz the spectrum still drew a 20 kHz box. The box came from the fixed mode table width (20 kHz) and ignored the Channel filter choice. It now shows 10 or 20 kHz as chosen, or on "off" the occupancy the receiver found in the signal. The receiver still detects the occupancy by itself. Logic test drm_filter; only checked by syntax and the width function, not run on a live DRM signal.
+
+## 2026-11-15: DRM xHE-AAC sound on Android (#516)
+Branch feat42-xheaac. The core got a portable hand-off for an outside xHE-AAC decoder (drm_usac_ext.h: compressed frames out, PCM in, tried after libfdk-aac and before FFmpeg). Android registers its MediaCodec decoder there (audio/XheAacDecoder.kt, native/src/jni_xhe.cpp), using the ASC the DRM decoder already builds; a phone without a USAC decoder shows a plain status line on the DRM Audio card instead of silence.
+- Tested on the host with a fake decoder (test drm_xhe_ext: the hand-off, loss handling, the no-decoder line) and ASC bytes written out by hand from the specs. Kotlin and JNI were only syntax reviewed and compiled by the Android CI; nothing was tried on a phone, so real USAC decoding through MediaCodec (buffer timing, output format, which phones accept the config) is untested.
+
+## 2026-11-15: SPECTRAN gain fix and per-stage gain controls
+
+- SPECTRAN V6 / V6 ECO: the gain slider (the reference level) is now checked against what the device took, read back after every set. A gain control left on Peak / Power, a refused or clipped value is reported in the start / retune message and the log, and the V6's gain control is written as Manual at every start. The slider and Auto gain have a radio profile of their own (reference level plus the RF amplifier setting). Only tested against the fake RTSA API. The receive thread no longer starves a retune that waits for the device.
+- Gain row, Advanced: one slider per stage the driver lets you set by hand (Airspy LNA / mixer / VGA, the RTL-SDR E4000's six IF stages, the gain elements a USRP reports), with the step table, what each does, and "Reset to overall gain". A stage set by hand turns Auto gain off and is remembered with the radio (#233).
+
+
+## 2026-11-15: SDR++ server on Android, ELAD FDM-DUO rig hint
+
+- Android: the "Add a network radio" dialog now offers SDR++ server (default port 5259) next to rtl_tcp and SpyServer, and mDNS discovery (opt-in) lists `_sdrpp._tcp` servers. The core's SDR++ client (test_sdrpp) was already in the Android library; only the screen did not offer it (#473). Kotlin tests added, not run locally.
+- ELAD FDM-DUO (#251): no public IQ protocol or SDK exists, so no native driver. The DUO's CAT (documented in its manual) is a Hamlib/TS-480 rig: a port named ELAD / FDM-DUO now gets the FDM-DUO model first, then TS-480 (test rig_control); IQ stays on its USB sound card. DEVICES.md rewritten with the recipe and what is missing.
+
+## 2026-11-15: Android update banner, pager scan, GTH sondes, SARSAT baseband export
+
+- #183: the phone's in-app update (check, mirror fallback, SHA-256 and signature check, system installer) already lived in Settings > Updates; a banner on the main screen now shows when a newer version is available or downloaded and opens it. Kotlin was only syntax reviewed; the android workflow compiles it.
+- #269: "Scan the span for pagers" in the pager screens (wide captures). A PagerFinder runs the whole-span pager bank beside the mode for up to 90 s and lists each carrier with the speed that decoded most pages (POCSAG 512 / 1200 / 2400, FLEX 1600 / 3200 / 6400) and its page count; click to tune. Test pager_find, simulated signals only.
+- #214 (a): new sonde type "GTH" for the Huayuntianyi HT03G / GTH3 and the Changwang GTH6 frame (2400 baud, 109 bytes, CRC-16): position, speed, time and, when the fields look plausible, temperature, humidity and pressure. Frame layout from the public rs1729 decoder (GPL-3, credited). The CF-06-AH frame (Reed-Solomon, GPS week) is not decoded. Test sonde_gth, simulated frames only: no recording of a GTH sonde was available; what the GTH6 PTU fields mean in the 2026 batch is not confirmed.
+- #214 (b): "Save every burst as a baseband file" in the SARSAT screen writes each beacon-like burst (decoded or not) as a 2 channel float WAV at 32 kHz with the carrier at zero, to the sarsat folder of the data directory. Test sarsat_export, simulated signal.
+
+## 2026-11-15: one station location (issue #453)
+
+- Settings > Location now holds one station position (latitude, longitude, height, locator, name). PSK Reporter, WSPRnet and Winlink follow it and show "using the global location" with a change link; a screen can still keep its own locator. Older saved positions are folded in once at start-up (first non-empty wins, differing locators stay as that screen's own).
+- Branch feat42-ui3. Helpers and migration rules tested by `station_location` (not yet run on CI); the screens were only syntax-checked.
+
+## 2026-11-15: brightness and contrast for analog TV and FPV (issue #239)
+
+- Analog TV and FPV got Brightness and Contrast sliders with a Reset button, saved per mode and applied only to the picture on the screen (snow and full screen included); decoding and saved frames are unchanged.
+- Branch feat42-ui3. The table maths is tested by `display_adjust` (not yet run on CI); the screens were only syntax-checked.
+
+## 2026-11-15: touch interface on narrow screens (issue #139)
+
+- Under 800 px wide the touch interface folds Gain and Volume into More, widens Start/Stop, Tuner and More, drops the Running/Stopped word from the top bar and, in portrait, puts the status line behind a switch in More. Wider screens and the desktop layout are unchanged.
+- Branch feat42-ui3. The layout rules are tested by `touch_logic` (not yet run on CI); the screens were only syntax-checked, not looked at.
+
+## 2026-11-15: Data services view for carousel files (issue 176)
+
+- A DSM-CC data and object carousel receiver with module reassembly, zlib modules, BIOP files, file list, save to disk and previews (text, PNG/JPEG, MHEG-5 object tree and scene drawing) already existed. The TV data sub-tab is now named "Data services" and says plainly that files are shown and interactive pages are not run (apart from the limited Red Button subset). docs/MHEG-REDBUTTON.md lists what is not implemented. Hong Kong DTMB weather and stock pages are not verified: no real stream here. Existing tests (dvbs_dsmcc, mheg) already round-trip compressed synthetic carousels.
+
+## 2026-11-15: PACTOR-II / -III identifier in the PACTOR-I screen (issue #216)
+
+- Research pass on what is public for PACTOR-I to -IV (docs/PACTOR-RESEARCH.md): the signals are documented, the channel coding of PACTOR-II, -III and -IV (code polynomials, puncturing, interleaver, CRC, frame layout) is not, so text cannot be decoded from them and OnAir does not guess.
+- The PACTOR-I screen now also runs the signal-level analysis and names a PACTOR-II or PACTOR-III signal on the channel (carriers, speed level), "data not decodable (proprietary)". Tested on generator signals only (test pactor_hfid).
+
+## 2026-11-16: OnAir 4.2 released
+
+- Published v4.2.0 from d3999ecd0 with 12 assets (Windows zip and installer, two macOS dmg, two deb, two portable tarballs, two AppImages, signed APK, SHA256SUMS). The APK certificate is the same as 4.0 and 4.1. `main` is at the release commit and the site is deployed.
+- Release builds first failed to link (map colour settings sat in an anonymous namespace); the full test run then found three real bugs before publishing: RTTY Auto took a 450 Hz pair as 425 Hz (a keying sideband made a false pair that was tried first, now the best-fitting shift wins), `near` is a macro on Windows (test variable renamed), and the sonde NMEA sender added the `\\.\` prefix to every Windows path, not only COM names.
+- Flaky tests seen and passing on re-run: audio_engine (Windows timeout), sarsat_engine (Linux CPU budget), dtmb_threads (macOS under load).
+- PRs 523, 525, 528, 531, 532, 535, 538 are in; 528 went in on rebased commits, so it was closed with a note. 512 and 527 stay drafts. Thank-you comments and issue replies posted. Detachable windows (#242) left for 4.3 on feat42-windows.
+- Open: RX888 MkII rates above 64 Msps reported as not reachable by some users (no log yet, likely USB 3 or CPU limits).
+
+## 2026-11-16: 4.2.0 Android APK replaced (start crash, #544)
+
+- The 4.2.0 release APK aborted at launch on every phone: R8 renamed the xHE-AAC decoder methods that android/native/src/jni_xhe.cpp looks up by name (NoSuchMethodError in nativeXheRegister). Added keep rules for XheAacDecoder and XheNative in android/app/proguard-rules.pro (82392fe9b), rebuilt, checked that the names survive in the dex, signed with the same certificate and replaced the asset and SHA256SUMS on the v4.2.0 release (same version number; users install over it).
+- 4.3 branches pushed: fix43-atvcrash (Windows ATV crash after 2^31 samples, `long` is 32-bit there, #520) and fix43-ism (ISM burst decoding off the feed thread, waterfall stall, #542). Approved for 4.3: MIDI LNA/VGA/Bias-T (#543), ISS SSTV 437.550 (#540), DWD RTTY 147.3 kHz 85 Hz (#539), DVB subtitle track list (#517). PR #541 (FFmpeg as shared libraries) to be reviewed and tested for 4.3.
+
+## 2026-11-16 ISM waterfall stalls (#542)
+- ISM burst decoding (and the Sigfox receiver on a Sigfox band) ran inside feed(), on the thread that also feeds the waterfall: one call took 100 to 240 ms in the test. Burst analysis and Sigfox input now go to a worker thread; for a radio feed() never waits (a busy worker means a skipped publish or dropped input after a retune), for a file it waits so nothing is lost. New test ism_stall, new IsmReceiver::setRealtime() and flush().
+
+## 2026-11-21: autonomous airband scanner (4.5, integ-45-airband)
+- Airband no longer needs a channel list or an airport import. New core/src/airband/airband_auto.cpp: AirbandAuto opens every carrier the band watch sees keying up on the 25 kHz / 8.33 kHz raster (two sightings, one for guard or a frequency heard before), drops idle auto channels after 30 s (120 s for busy ones, at most 24, quietest first), skips the splatter of a much stronger neighbour, keeps 121.500 (and 243.000 in the military band) always open with priority, and marks a carrier that stays on for 90 s as continuous (ATIS, VOLMET) so the scan chooses it last. What it hears is learned and saved as one line (airband_store: airbandLearnedEncode/Decode, prefs airLearn).
+- AirbandHopper tiles 118 - 137 MHz into captures that fit the radio's usable span and says when to move: stays while a transmission is open, longer where much was heard, busy captures come back often, dead ones rarely (never later than about 75 s), idle ones are checked in 1.4 s. The receiver only asks (telemetry hopTargetHz / hopSeq); the app tunes. Hopping only runs with Auto on and an empty list.
+- AirbandReceiver: setAuto, setHop, listenTo (a seen carrier or a click on the spectrum is heard at once without adding it to the list, closes #587), learnedState / setLearnedState. Auto channels come after the user's list in telemetry; a channel added while running now starts on the other channels' timeline. Both are off by default in the receiver (old behaviour and tests unchanged); the Airband panel turns Auto and Hop on by default.
+- Tests: tests/airband/test_airband_auto.cpp (decision logic, learned text, hopper simulation, end to end with synthetic multi-carrier AM on both rasters with a tuning error, guard, listen, list first, hopping).
+## 2026-11-21 DRM AAC on Android (#516, #638)
+- Cause: the Android build has no libavcodec (stubs), so the DRM AAC core decoder (core/src/drm/drm_aac.cpp) could not open and every AAC service stayed silent. Now, when no FFmpeg AAC decoder exists, it hands the re-written AAC-LC raw blocks to the platform decoder registered for xHE-AAC (drm_usac_ext.h, Android MediaCodec); a small queue gives one 960-sample frame per call whatever the decoder's delay. XheAacDecoder.kt picks the codec and profile from the config (object type 2 or 42). Desktop with FFmpeg is unchanged. Not run: built and tested by CI only.
+- Not fixed: choppy xHE-AAC at 17.7 MHz (#516, #332). The 4.3 log shows a clean decode (errors 0, no drops, 32 kHz mono) yet broken sound, and the cause is not in the code paths read; it needs the attached 17.7 MHz IQ run on a desktop build.
+## 2026-11-21 WP3 decoder fixes (#335, #484, #583; #506, #408/#333 not located)
+- DMR LOCN (#335): position text "N4523.0419E00909.8834" inside a data message is now found by its shape (parseDmrLocn in dmr_nmea.cpp), checked against the DSDPlus log line (45.38403 9.16472). Test in test_dmr_nmea. Still open for #335: a whole-span LRRP on another frequency is not shown (no cause found).
+- ATSC 3.0 (#484): onUdp kept a raw RouteService pointer while a service change on another thread reset route_; route_ is now a shared_ptr. The "stuck when switching services" and channel 21 "waiting for signalling" reports need the reporter's IQ and are not fixed.
+- FM (#583): the channel filter's transition band stayed 80 kHz when the width was narrowed, so a 100 kHz wide filter let a neighbour 100 kHz away through. Below the standard width the transition now shrinks with it (min 25 kHz); the default filter is unchanged.
+- Skipped: #506 (shortwave RTTY/Wefax stay at "starting"; the slot code looks right and no cause is visible without the reporter's setup), #408/#333 (Tetrapol: needs the reporter's recording, which is a user-attachments download).
+## 2026-11-21 WP6 UI fixes (4.5)
+- Motorola Type II Custom band plan now has three ranges (base, mid, high, each with first channel, spacing and start channel) instead of one line, and the band plan choice and all ranges are remembered after a restart (prefs snBand, snBaseMhz ... snHighOffset). The core already had mid/high ranges (CustomPlan), only the UI lacked them.
+- DAB transmitter map (dab_tii_ui.cpp): a click is no longer taken from the map when another window (for example Data feeds) is on top of it. Not reproduced; this is the one raw-rectangle click path found in the DAB screens (possible cause of the Data feeds click-through to DAB tuning).
+- OnAir Web audio reset: no cause found without the report; skipped.
+## 2026-11-21 STANAG 4285 on a running signal, stray APRS/ROS log lines (WP7)
+- STANAG 4285 auto mode locked a rate only after the start-of-message pattern, so tuning in to a transmission already running (6348 kHz, 600 bit/s, long interleave) never decoded. New Viterbi gainRatio(): when one rate/interleaver fits the code clearly better than all others (>= 0.6 and 1.35x the runner-up, after 1500 live steps) the receiver follows it without a start of message; skipped once a start/end of message was seen. Test test4285Running (600 long, 1200 short, joined 7 s late). UNVERIFIED on the real recording; thresholds only simulated.
+- Engine::applyReset reset every receiver outside the quiet window, so their start lines (APRS / Packet: listening, ROS: looking for the tone grid) filled the log of other modes (TETRAPOL). It now runs with rxLogQuiet_ set, as start() does. No decoder actually ran: only the log line came from the reset.
+## 2026-11-21 Base CI failures on integ-45
+- tx_quality_b nrf24 (-38.5 dBc far power, Linux and macOS): the nRF24 generator keyed the carrier on and off in one sample, a click spread over the band (reproduced offline at -37.6 dBc). The burst now ramps over one bit inside the 2 bits of carrier at each end (-61 dBc). The test limit is unchanged.
+- native_tci (macOS): sockPeekClosed read a byte instead of peeking it, so the fake TCI/KiwiSDR/nRSP-ST servers (and nettuner, tx_iqstream) could lose the first byte of a message and drop the client, which then reconnected and sent iq_samplerate a second time. It now peeks (MSG_PEEK).
+- webapp (Windows): start and the mode switches used the 4 s HTTP timeout; they get the 20 s the loop over every mode already has.
+- ism_stall, inmsat_engine, winlink_extmodem: wall-clock tests, now labelled timing (run apart at -j 2, retried).
+## 2026-11-21 Tuning step switches to Weather Fax by itself (#595)
+- Cause: the General / Auto labels on the spectrum (app/specx/general_auto_ui.cpp) tested the mouse with IsMouseHoveringRect, which ignores a combo list or panel drawn over the plot. Picking an entry of the Tuning step list (or clicking Auto notch) released the mouse on a "Decode" button hidden under it, so the app opened the decoder of that label (the JMH weather fax at 7.793 MHz). Now a label click needs the plot's own hover (nothing in front) and a press that began on the plot (app/specx/general_auto_click.h). New test tests/app/test_genauto_click.cpp. Not built or run locally: GitHub CI only.
+- EIBI import: there is a schedule loader in the Shortwave smart panel (app/shortwave/am_smart_ui.cpp, "Load" a schedule file, parseEibi in core/src/channels/freq_db.cpp); there is no user guidance for it.
+- Same bug class in the station and channel names on the spectrum (app/gfx/autolabel.cpp: a click tunes and opens the label's mode): now gated the same way, so a window over the plot (Data feeds, a list) cannot click a name under it (Sigi's DAB to DVB-T switch). Other IsMouseHoveringRect uses in app/ are tooltips or already also test IsWindowHovered / an own item (adsbmap::clickedAt, general_ui, plots.cpp); the DAB TII map uses clickedAt, so it is safe.
+## 2026-11-21 Analog TV picture squashed (wbus, 4.4.0)
+- Added tests/atv/test_atv_geometry.cpp: a disc of known shape goes generator -> receiver for 625, 525, 405 and 819 lines and the decoded frame must be 4:3 with a round disc and no bars at the edges. Receive path (picW x picH is 4:3 for every standard, rows 2k+field) and synthetic-file path read as correct; see commit for the CI result.
+- Weave combing (wbus): file/camera pictures are now cut at one instant for both fields (progressive segmented), the test card still moves per field. The receiver weave/bob code is unchanged since 3.9; weave combs on true interlace by design. Bob drew faster only while the mouse clicked: the window redrew at 30 fps (60 with input), dropping fields at 50/s; with a TV or FPV picture on screen the pace is now 60 (30 on the battery saver). Letterbox setting and 16:9 fixes as above.
+- Found by the new geometry test: on 525/405/819 lines, Auto sent a 16:9 file as the anamorphic frame with no WSS (only 625 has one), so the receiver showed it squashed vertically. Auto now sends a 4:3 letterbox there. 625 lines unchanged.
+## 2026-11-21 Radio sources and Android USB (WP2: #503, #582, #619)
+- Android: `AndroidUsbBackend.hostSupported` no longer needs the `android.hardware.usb.host` system feature, only the UsbManager service; ROMs without the flag (Honor, phones without Google services) greyed the USB picker out (#582).
+- SoapySDR radios given as a manual device string or through SoapyRemote now get the per-antenna entries too, once they were started and listAntennas() was learned (`soapyAntennaEntries`, #619).
+- Mirics driver: cancelled transfers the system has not handed back after 5 s are no longer freed (crash when the USB transfer mode is changed, #503); they are kept with a harmless callback.
+- Skipped: #561 (reported on 4.2.0, before the 4.3 stream-restart fix; needs a libusb log), #435 (USB radios on Android came in 4.2; FC0013 name needs the user's log), #503 restart/"cannot keep up" (needs the reporter's bug-report zip, not downloaded).
+## 2026-11-21: app UI, web and data fixes (#565, #566, #585)
+
+- #565: removed Kyodo (JJC) from the fax station list and its schedule row (service ended 2026-09-22).
+- #566: in a protocol entry (Meshtastic, MeshCore, ...) the Map, Chat, Packets and Telemetry views (and the dashboard packet list) now show only that protocol, as Nodes already did. A Clear button exists in the Mesh and MeshCore lists since 4.4.
+- #585: the web app now says on a DAB panel that the station list and DAB audio are only in the desktop and Android apps (no web DAB service list or audio exists yet).
+- #595 and #590 skipped: no cause found in the code, both need a repro (Linux SSB 7.084 Auto notch; Windows 11 wizard clicks).
+## 2026-11-21 SondeHub beacon and end-of-flight prediction (#526, WP5)
+- The SondeHub station record (listener beacon) is now sent only while sonde frames are arriving (one in the last 2 minutes), so DAB, TV and other modes never beacon. Upload itself stays developer-only (ONAIR_SONDEHUB=1) as decided for #526; telemetry validation is up to SondeHub and the owner.
+- Tawhiri prediction: a new answer is checked (landing near the sonde for its height, not in the past, finite); a failed or implausible answer no longer replaces the earlier good one (the map note says so). A falling sonde below 3000 m asks every 15 s instead of 60 s. Test: sonde_map_overlay (plausible).
+
+## 2026-11-21 Balloon uploaders only while a sonde is decoded (#526 follow-up, Sigi)
+- New shared helper dect2/net/sonde_activity.h: the decoder notes every frame; the APRS-IS aggregators (wettersonde.net, radiosondy.info) now connect and beacon only while a frame came in during the last 2 minutes and disconnect when it stays quiet (status "idle"), so the receiver is not shown active in DAB/TV/other modes. The SondeHub station record uses the same helper (replaces its own timer). Upload settings are unchanged. No other balloon uploader exists in the code (Horus has screens only, no upload). Test: test_sonde_upload (idle, then connects).
+## 2026-11-21 - QO-100: band plan, plain status, level against the beacon
+
+The mode already locked on the beacons, corrected the LNB, tracked signals, decoded DVB-S/S2 and ran the auto decoders. Added: the published narrowband band plan (core/src/qo100/qo100_plan.cpp) drawn as shaded, named segments on the spectrum, shown in each signal's tooltip with a note when a signal is too wide for its segment; signal level against the middle beacon (comparable between sessions); a one-sentence plain status line above the lock row; LNB preset names in plain words. Tests: tests/qo100/test_qo100_plan.cpp.
+
+## 2026-11-21 - QO-100 second batch: DATV quality, LNB memory, click tune, cheaper input pass
+
+DATV table: Es/N0 (the demodulator's own for the carrier being decoded, else estimated from the spectrum) and a plain quality word (no signal / weak / strong enough to try / locked / good) with the margin over DVB-S2 QPSK 1/2 in the tooltip. The LNB error is remembered per nominal oscillator (prefs qo100LnbMem, ppm) and applied from the start until the beacons lock (Qo100Receiver::setSeedErrorHz, telemetry seeded/seedErrHz, shown in the status line). A click on a signal in the list picks CW or USB (SSB / digital) from the band plan and puts the dial 700 Hz under a CW carrier or 300 Hz under the lower edge of an SSB signal. Wideband path: the input block is cleaned, mixed and power-summed in one pass, the wideband block collects whole runs instead of one sample at a time, and the input buffer is kept between calls (same results). Tests in tests/qo100/test_qo100_plan.cpp.
+## 2026-11-21 ATV video enhancer (owner request)
+- New `dect2::AtvEnhancer` (core/src/atv/atv_enhance.cpp): Light (motion-adaptive temporal noise reduction + scaling) and Full (also comb repair, bilateral denoise, chroma edge fix, Lanczos luma, sharpen with coring and clamp), output as received / 720p / 1080p in the picture's own shape. UI: "Enhance video" switch, size, Advanced sliders in the analog TV tab; runs on a worker thread. Existing still-picture Enhance untouched. Branch integ-45-atvenh; docs/ATV-ENHANCE.md.
+## 2026-11-21: Synthetic-signal decode check, family 4 (generator exists, decode not proven)
+
+- The QA sweep (tests/qa/test_qa_sweep.cpp) no longer passes a bare lock for modes that decode frames, text or lines (`needsDecode`); `QA_MODES` accepts `#<std>`. Ran the 32 post-3.9 rows on Linux through quick.yml: 25 decode their own signal clean (blocks counted). FleetSync did not: the chanvoice telemetry counted only calls in `blocksOk`, not MDC-1200 / FleetSync bursts (decoder-side telemetry bug, fixed). CIS-36 / OFDM HDR / CIS-128 / CIS-3000 are identification-only by design (tests/cishf checks the "identified" line), so they are not in the strict set.
+- The 11 lock-only modes of the 3.9 table (Geoscan, Lucky-7, Spino, Erminaz, Weather fax, STANAG 4285, Datawell, Time signals, Meteor scatter, HF beacons, PSK demodulator) count no decode through the engine on Linux and macOS (Geoscan reaches state 1 and no frame; Datawell reaches state 2 and no vector within 8 s). Their unit tests decode through the receiver directly, and several keep their count outside `blocksOk`. Recorded as open in qa_known.inc (`<id>/*`); cause not yet located (decoder or engine path vs generator not decided).
+- Known entries added for rpr (HF offset), cp16 tx and cdma2000 pos/neg/snr (open). Not run: the 14 failing / not-run rows (long slots, silence by design) and the hamsci monitors.
+
+## 2026-11-21: Engine-path decode of Geoscan, Lucky-7, Spino, Erminaz, Datawell, Time signals
+
+- Geoscan / Lucky-7 / Spino / Erminaz: the receiver was right (unit tests decode); the sweep's synthetic signal was not. The radio sits 50 kHz above these channels (tuneOffsetHz) and the other offset-tuned modes' generators place their signal at -tuneOffsetHz; the SD3 synth put it at 0, so the receiver's channel held noise (SNR -0.3 dB, lock only). The Synth wrapper in sd3_gen.cpp now rotates it to -tuneOffsetHz (Sd3Generator itself unchanged, the unit tests are untouched).
+- Datawell: counter. The decoded HXV vectors (parity clean or repaired) were not in the engine's blocksOk, only the CRC-guess frames; the engine poll now adds them.
+- Time signals: needs more than a minute of signal for a whole code frame; the sweep stopped at 8 s on a lock. Needs-decode modes no longer end on a lock while a longer try is left; "time" tries 150 s.
+- qa_known.inc entries for the six removed. Coded, CI pending.
+## 2026-11-21: Engine-path decode of Weather fax, STANAG 4285, Meteor scatter, HF beacons, PSK demodulator
+
+- Causes found with the verbose quick run (Linux): the receivers decode their own signals, the counts or the sweep did not. STANAG 4285 counted `blocks` only for MIL-STD-110 interleaver blocks: it now counts each start-of-message word out of the Viterbi decoder. HF beacons never filled `blocksOk`: it is now the number of beacons identified by their keying (conf 2). PSK demodulator counts sync words and the sweep gave it none: the sweep now enters 1ACFFC1D, the word its test frames carry (a user does the same). Weather fax counts pictures at the stop tone, which a 32 s signal never reaches: the sweep counts picture lines (>= 10). Meteor scatter decoded fine: the sweep stopped at 8 s on a bare lock although the mode needs a decode (`needsDecode` modes now run on to the longer files); its 12 dB row fails because the sweep's added noise lies 25 dB above where the generator sets the echoes (they sit over the clean file's floor): recorded in qa_known.inc as an unrealistic condition, not a decoder fault.
+- Removed the open entries of these five modes from qa_known.inc (the HF offset rows stay as unrealistic). CI of the last commit pending.
+## 2026-11-22: 4.6 star-on-GitHub card (lane star)
+
+- Rules in core (`star_prompt.h/.cpp`, test `star_prompt`): never on the first launch, shows after the third launch or the first good decode, once per session, never after Star or Don't ask again, "Maybe later" returns at most twice (30, then 60 days), no network and no browser in the logic.
+- App hook `app/ui/star_card.cpp`: prefs `starLaunches`, `starDecoded`, `starChoice`, `starShown`, `starLater`, `starLastDay`; a non-modal corner card after 20 s; the browser opens only on "Star on GitHub". Switch `starPromptOn` in Settings > General next to "Start the receiver when OnAir starts". "Good decode" is approximated by the receiver running two minutes in one go (no common decode signal across modes). Six i18n keys in all 14 catalogs. CI pending.
+
+## 2026-11-22: 4.6 small features, batch A (lane smallA)
+
+- #10 Export this session: one zip (summary, log CSV/KML/GPX, recordings list, settings without credentials, radio, optional location) from Tools > Backup and restore. Logic in `app/state/session_bundle.cpp`, test `session_bundle`.
+- #20 Share-ready snapshot: captioned PNG (frequency, mode, UTC time, optional place, OnAir version) from the Radio clips window, plus Copy caption. Test `share_snapshot`. The picture itself is not copied to the clipboard (the clipboard here is text only).
+- #13 Sound cues: optional tones for lock, lost lock, signal found, pass ended, all off by default, Settings > Notifications. Tracker and tones in `core/src/audio/sound_cues.cpp`, test `sound_cues`. The lock reading is the receiver's data-valid flag only.
+- #17 Equaliser: dropped (a 5-band equaliser already exists in the Audio control panel); see scratchpad/EQ-FOLLOWUP-4.6.md.
+- Written without a local build; checked by the gate and CI only. No web schema change (no core option struct touched). i18n: new keys added to all 14 catalogs (machine-written, not reviewed).
+## 2026-11-22: Sound of a long video file streams (no 900 s cap), lane audiostream (4.6)
+
+- `SynthMediaAudio` (core/src/source/synth_media.cpp) had to hold the whole sound in RAM, so the analog TV transmitter, FM and AM/NFM/WFM test signals were cut at 900 s (120 s before 4.4.1). New `loadStreaming()`: up to 900 s is still decoded whole (short-file path unchanged); a longer file, or one that does not say its length and does not end in 900 s, is decoded a packet at a time with a small window, what was played is freed, and `read()`, `mono(t)` and the new `seek()` seek and loop through the container (a seek lands on the packet before the frame, its pts gives the exact position).
+- `setPeak()` of a streamed file measures the first 15 minutes on a second reader; output is clamped to +-1. `demo_ts` (the DVB multiplex clip) still uses `load()` with its clip length.
+- Test `synth_audio_stream` (tests/source/test_synth_audio_stream.cpp): 2 h generated WAV (long_audio_streams_without_cap, memory_stays_flat_over_long_file), seek / loop / restart / 4 kHz and 11.025 kHz source rates (seek_and_loop_keep_sound_in_sync). CI pending.
+
+## 2026-11-23 - release build speed (lane buildspeed)
+Release ccache hit rate was ~0 (ONAIR_VERSION is a command-line define of every file, caches are branch scoped, repo cache full). release.yml: CCACHE_NODIRECT=1, nightly no-publish warm-up on main, prune_caches.sh, test-only version input. Windows build 86.5 -> 8.1 min with a warm cache and another version (runs 45029540973 / 45101718295).
+
+2026-11-23: Mode list groups, 4.6 (lane groups). The 17 groups became 35 (scratchpad/GROUPS-4.6.md lists every move): Aviation, Satellite & navigation, IoT, Weather & science, Amateur - digital, HF utility and General & tools were split by what the modes are. Group numbers are now named (modegroups::Id, app/ui/mode_groups.h); saved hidden-group and unfolded-group names from 4.5 are migrated by name (modegroups::migrate, in modeVisibilityLoad and the modes-shown.txt reader). New group colours, Mode Browser chips (every group under a chip), tx_step icons, presets and README rows follow. MODES.md, web schema and the Android Modes.kt/modes.xml regenerated; 25 new group names in all 14 catalogs (listed in unreviewed/). Tests groups_cover_every_mode_once, old_group_names_migrate, group_counts_listed; mode_picker, mode_visibility and 30 mode text checks updated to the new numbers. Not tried in the running app (picker rail with 35 entries is the UI audit lane's).
+
+## 2026-11-23 integ-46-fixbase: full CI failures
+- web schema generator now finds the telemetry member of a `case N: {` block (Datawell), generated files regenerated.
+- airband_auto: the test compared the asked capture with current(), which tick() already moves; it now compares with the capture it left.
+- updater (macOS): hdiutil retried, no abort when the image is missing. audio_engine: wall-clock guard on the signal-time loops. sferics_ltpos, audio_engine labelled timing. tx_quality_b was already timing.
+
+## 2026-11-23: lane featA1 (4.6): DAB picture window, table sizes x100/x200, manual RTL-SDR V4 option
+- #656: DAB slide show picture in a resizable pop-out window, double-click full window (core/include/dect2/dab/slide_fit.h, app/dab/dab_ui.cpp dabSlideWindow). #455: setTableScale up to 200 for Mesh and Packet, new tableScale() getters, combo gets x100/x200. #663/#337: V4/V4L detection already existed; added "Treat as RTL-SDR Blog V4 / V4L" radio option for generic-named dongles. Tests dab_slidefit_656, mesh_table_size_455 (tests/mesh), rtl_v4_manual. Details docs/FEATURES-4.6-A1.md.
+## 2026-11-23 integ-46-bugsA: issues #660, #659, #652 (lane bugsA)
+- #660 TX analog modes came out NFM: the AM broadcast entry's test signal was NFM (SubMode "am" synth[0] was 0), and the General receiver had no visible Modulation choice, so its default stayed NFM. Now a `general.mod` row ("Same as the receiver" follows the demodulator, or NFM/WFM/AM/USB/LSB/CW/DSB/RAW/CW-L), analog voice sends DSB and CW/RAW too. Test `tx_660_analog_modes` (every modulation, tone and voice, 2 / 2.4 / 4 Msps, C-QUAM). Not done: hiding the FM rows (pre-emphasis, CTCSS) for the other modulations.
+- #659 Mesh: "Custom" in the MeshCore preset list only cleared the preset, it never turned the custom LoRa setting on, so the bandwidth fields never showed. `meshChooseCustomPreset` (core/include/dect2/mesh/mesh_custom.h) now opens it on its own frequency. Test `mesh_659_custom_preset` (62.5 kHz SFNarrow, every bandwidth, every built-in MeshCore preset).
+- #652 Map scroll zoom: one level per scroll event made a trackpad swipe jump to the limits. `ScrollZoom` (core/include/dect2/map/scroll_zoom.h) clamps, accumulates, rate-limits and drops momentum leftovers; wheel notches stay one level. Used by the shared map (adsb_map.cpp). Test `map_scroll_zoom_652`.
+- Written without a local build; checked by the gate and CI only.
+## 2026-11-23 integ-46-bugsB: #650, #646, #668
+- #650 ATSC 3.0 crash on a service switch: RouteService was read by the user interface (components, mpd, ready) while the receive thread changed it in push(), with no lock (vector and string copied during a reallocation). RouteService now has its own mutex, its getters return copies, and push() delivers objects after releasing it. Objects of a route that a switch replaced are dropped (generation counter), so they no longer mix their component numbers into the new service. selectedService() takes the lock. Test `atsc3_service_switch` (4 s of switching and reading against a two-service synthetic broadcast).
+- #646 Intel Mac crash: libsdrPlaySupport (SoapySDRPlay, installed by the user in Homebrew's folder) calls a null function pointer when the SDRplay API cannot be loaded. macOS now loads the system SoapySDR modules itself, one by one, checking every result and skipping that module (OnAir has its own SDRplay driver); SoapySDR's own root search is pointed at the bundle. `soapylogic::moduleAllowed` tested in `soapy_logic`.
+- #668 docs/AIRBAND-AUTO.md (how Auto works, settings, Listen, guard channels, tips) and a one-line hint in the Airband panel (all catalogs).
+## 2026-11-23 prs lane (4.6)
+Merged PRs 644, 653, 654, 655, 574, 558 into integ-46-prs (author commits kept); zh catalogs resolved, web options regenerated. Review table in scratchpad/PR-REVIEW-4.6.md.
+## 2026-11-23 QO-100 beacon correction and spectrum detail (lane qo100fix)
+- User report (4.5, Windows): the beacon lock showed "locked" but the correction jumped around and the 750 notch left the yellow line. Cause: every fine estimate (~0.6 s) was applied raw; a carrier within +-1 kHz of a beacon, or one beacon fading, moved the whole spectrum and every decoder frequency.
+- New `qo100::BeaconTracker` (qo100_dsp): alpha-beta filter on level and drift, a gate from the recent scatter (8 - 40 Hz), a new level only after 3 (two beacons agreeing) or 5 epochs, a step after 4 / 10, slew-limited output (100 Hz/s), drift carried on for 30 s without beacons; fine channels stay on the last place for ~25 s of dropout; the beacon peak is searched within +-400 Hz once locked.
+- Narrowband spectrum detail setting (`setNbDetail`, 1 / 2 / 4 x FFT size; the app defaults to 2, prefs qo100Detail, core default 1). The waterfall keeps full-resolution rows (360 rows, 36 s) and redraws for the view, so zooming shows real bins instead of a fixed 1024-column picture.
+- Tests: qo100_beacon_tracks_drift (drift, jitter, a sweeping carrier, a 250 Hz step: under 5 Hz, no jump over 3 Hz), qo100_beacon_no_jumps_on_dropout (5 s without beacons), qo100_narrowband_resolution. Synth: `makeQo100SynthEx` with jitter, step, dropout, sweeping carrier. i18n added to all catalogs.
+## 2026-11-23: Codecs on Android, lane androidcodecs (4.6)
+- Settings > Codecs (Android): lists every optional codec/add-on (needed for, installed, file + ABI, accepted names, pointer to docs/CODECS.md), Import (.so or .zip), Remove. Files are checked by the core first (`core/src/codec/codec_import.cpp`: name allowlist from optional_libs.cpp codec entries, arm64-v8a ELF shared library), then the SHA-256 and a trust warning are shown; only on yes the file goes to `files/codecs` (read-only). No download, no bundled codec, no network.
+- JNI `nativeCodecList` / `nativeCodecCheck`; Kotlin `data/CodecImport.kt`, `ui/settings/CodecsScreen.kt`, `Dest.CODECS`; CDR Sound tab now says "Install the DRA+ codec in Settings > Codecs" with a button (the old in-panel import is gone). Android strings in values and values-zh (the Android app has these two catalogs only; no desktop key added).
+- Test `codec_import` (tests/codec/test_codec_import.cpp). Written without a local build; checked by CI only. Left: the same hint on other modes' panels that have no codec state yet (DAB+, voice), and a phone test.
+## 2026-11-23 integ-46-limenco: LimeSDR Mini HF (Clive, Discord)
+- Below the LMS7002M's tuner (about 10 MHz) the Lime source now puts the LO at the lowest frequency it reaches (at least a quarter of the sample rate above the wanted one) and shifts the wanted frequency to baseband with the chip's NCO (LMS_SetNCOFrequency / LMS_SetNCOIndex, loaded optionally), so the app sees the frequency it asked for. Pure plan `limeHfPlan` in core/src/source/lime_board.h; above the tuner's range nothing changes, and a retune back above turns the NCO off. Fake-library test in tests/source/test_limesdr_mini.cpp (fake gained the two NCO calls).
+- UNTESTED on a real radio: the NCO direction (upconvert by the shift, signal sits below the LO), the reachable shift (assumed about 2x the sample rate) and the image/DC quality are to be verified by a tester with a Mini. The tune adds a visible "not tested" note. Written without a local build; CI only.
+## 2026-11-23 UI audit 4.6
+Choose a mode: filter row measured and wrapped (both checkboxes on one row when the search keeps 220 px), Clear button in the empty state when two chips are lit; dev flags --picker --star --open NAME; tools/ui_shots.sh now ~130 shots at 3 sizes; scratchpad/UI-AUDIT-4.6.md.
+
+## 2026-11-28 feat47-664: Memories and Frequencies windows on a second screen
+- Both panels get a "Pop out" button (View windows) that moves them into an OS window of their own with its own ImGui context (shared font atlas); "Put back" or the window's close button returns them. ui/own_window.cpp now holds two slots (memWin, freqWin prefs: out, position, size); a monitor unplugged since brings the window back to the first screen (ui/window_place.h, tested).
+- Written without a local build; checked by CI only. Risk: two extra ImGui contexts with the GLFW back end at once, first thing to check hands-on.
+
+## 2026-11-28 Simple layout option (#592, feat47-592)
+Settings > Appearance > Simple layout (key uiSimpleMenus, off by default): the menu bar shows Listen, Decode, Record, Settings, Help and one More that holds the full set (File, Mode, View, Memory, Server, Settings, Help); a taller bar, no quick strip in the top bar. ui2_shell.cpp: the old menus moved into fullMenus() unchanged. tools/ui_layout_check.sh: SIMPLEMENUS=1. Note: "Simple view" already names the per-mode Command view (Easy mode), so the new option is called Simple layout.
+
+## 2026-11-29 Cast to a TV or speaker (feat48-cast)
+Outputs tab: Find devices (SSDP), pick a DLNA / UPnP renderer, Cast sends SetAVTransportURI + Play with the network tuner stream; stop sends Stop. Chromecast not done (TLS optional in the core), see docs/CAST.md. Untested on real TVs.
+## 2026-11-29 Transport stream file spaced by its own PCR (#722 part 2, fix48-722b)
+A .ts file (or a remuxed video) sent by the transmitter went out back to back at the channel's speed, so a file below the channel rate played too fast: the picture recovered, the sound repeated as garbage. loopingTsFile is now TsFileLoop in core/src/tx/tx.cpp: it indexes the file's PCRs, spaces the packets by that clock with null packets between, and loops with PCR, PTS, DTS and continuity counters carried on (no discontinuity). txOpenMpegTs gives a TsFilePace (atRate(channel bit rate), fileBps); makeTxGenerator uses it for every TV mode, and warns when the file is faster than the channel. Test: tx_file_pace (3 Mbit/s file with a 997 Hz tone on 8 Mbit/s, looped, decoded back).
+
+## 2026-11-29 KiwiSDR / Web-888 wide waterfall (#405, feat48-kiwiwf)
+A KiwiSDR-type radio now also opens the receiver's W/F websocket (SET zoom=<z> cf=<kHz>, one byte per pixel) and the engine shows that as the spectrum and waterfall: IqSource::wideSpectrum() gives the window the engine shows (radio centre +- rate/2) cut from the newest line (kiwisdr_proto.h wfResample: bin k at k * maxHz / (bins << zoom), line start from the header). Falls back to the 12 kHz IQ spectrum when no line covers the window. Setting "nowf" turns it off. Tested against a fake W/F server (zoom, cf, retune, bins 1024/2048, all zooms); the 0-30 MHz whole-band view is not shown (plots are rate-wide). Not tried on a real Kiwi or Web-888.
+## 2026-11-29 OpenHPSDR Protocol 2 radios (feat48-hpsdr2)
+New network radio type "ANAN / OpenHPSDR (Protocol 2)" (ANAN-7000DLE/8000DLE, G2, ANAN-100/200 on Protocol 2 firmware): LAN discovery, one DDC, 48 to 1536 ksps, ADC0 attenuator as the gain control, packet-gap and ADC-overload warnings. Receive only; checked against a fake radio on 127.0.0.1 (tests/net/test_hpsdr2.cpp), never on real hardware. docs/OPENHPSDR-P2.md.
+
+## 2026-11-30 Menus reorganised (feat49-menus)
+The Tools menu (52 entries) is now Receive, Decode, Analyse and Advanced; the feeds sit in Server > Feeds and network; Memory moved into Receive; Images only in Decode; one Guided tour and one Credits entry in Help. Alt+N opens Advanced, Alt+E opens Receive. The Simple layout and the toolbar are untouched. Table and test: app/ui/menu_groups.h, tests/app/test_menu_groups.cpp; docs/MENUS-4.9.md.
+
+## 2026-11-30 Analogue TV sound detectors only on the systems that carry them (feat49-atv-c)
+BTSC now runs only on NTSC-M and NTSC-N, so a PAL signal no longer runs the BTSC decoder (reported as about a fifth of the ATV CPU on PAL). NICAM-728 runs only on B/G, I, D/K and L, A2 only on B/G and D/K. Test: atv_sound_gate (PAL counted at zero, NTSC-M still runs BTSC and locks).
+
+## 2026-11-30 GTH6 / CF-06-AH radiosonde frame decoded (feat49-h-gth6)
+The CF-06-AH (CF6) frame of the GTH family is decoded: position, GPS time of day, speed and heading, checked by its first CRC-16 (the Reed-Solomon parity is not used). Layout from radiosonde_auto_rx demod/mod/cf06ht03mod.c (credited). Tests: sonde_gth (generator frames, stream decode). Not checked against a real CF-06-AH recording.
+## 2026-11-30 Web share step 1: opt-in listing, relay check, visitor tuning flag (feat49-h-web-share-p1)
+Listing on web.on-air.dev is off by default (opt-in). The access setting app_public_tune is written from a new publicTune field (on by default, saved as public_tune). Before the 25 s relay wait the window does one status check, so an unreachable relay goes to the fallback at once. The relay no longer lists radios itself (the web directory uses the signed heartbeats). Not done yet: the Advanced tick box for visitor tuning, the one-line privacy note and the auto preview on tick (they need new UI strings in the catalogues).
+## 2026-11-30 Panorama: hops level-matched at their seams (feat49-h-panorama-hackrf)
+The panorama trace now removes the gain steps a radio makes between retunes: runSweep can level-match the hops (SweepConfig::flattenHops, set by the panorama) using the median edge step at each seam, so a strong signal on a seam does not move it. Other sweeps are unchanged (flag off). Test: panorama (flattening pure cases and an end-to-end gain-step radio). Firmware sweep, GPU waterfall and whole-span panorama UI are not in this change.
+
+## 2026-12-01: v4.9 released
+- Published v4.9 from 923c72f5c: 13 assets (Windows, macOS arm64/x86_64, Linux AppImage/deb/portable for x86_64 and aarch64, Android APK signed with the permanent key, Raspberry Pi image, SHA256SUMS); main fast-forwarded; on-air.dev rebuilt for 4.9 (405 modes) and deployed.
+- Last fixes before the release: Windows `near` macro clash (HitIndex::nearFreq), duplicate dvbText in a test, P25 adaptive re-centring off by default, Hunt learned gate off (scan_learnwire disabled), scan_bench moved to the slow tier, a dangling pointer in the Davis ISM test.
+- Moved to 5.0: Hunt learned gate, P25 adaptive re-centring, SBAS redo, KAAL items, adaptive PAL comb, dual receive and sonde faults, mode switch stops reception, CPU growth on FM.
+
+## 2026-12-01: CI 5.0, short loops everywhere (branch ci50)
+- Measured first: the 4.9 release builds got 0 of 3106 cache hits (Windows 106 min, macOS 64-90, Linux 55); main's warm caches were evicted from GitHub's 10 GB by 0.5 GB branch caches and 16 part caches per run (macOS warm 14 MB, Windows 0 MB); every push cancelled the warm-up, which then saved a near-empty cache; the last full run took 115 min with macOS shards queued 30-60 min.
+- Branches save only their ccache delta (tools/ci_ccache_delta.sh); compile parts are run artifacts; the warm-up uses 9 runners, is never cancelled and saves only when complete; precompiled headers default off (GCC's .gch broke cache hits).
+- Release: each package's compile split over parallel part jobs (Linux 5 per arch, Windows 6, macOS 3 per arch) and Windows cross-built on Linux with Homebrew's mingw-w64 (tools/package/prebuild_part.sh, .github/actions/release-setup).
+- Fail fast: tools/ci_compile_changed.py compiles the changed files (and direct includers of changed headers) first; in ci.yml a compile error cancels the run.
+- Owner decision: wide checks run every test on Linux and a subset on macOS/Windows (cheap + platform tests + a rotating quarter); full scope still runs everything everywhere. Area checks keep their own tests up to 120 s; a worker's wide change runs the cheap wide tests on its one runner instead of ci.yml's 14 jobs.

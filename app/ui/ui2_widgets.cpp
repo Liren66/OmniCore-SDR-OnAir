@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The new interface: small widgets used by every layout (bordered panes, flat buttons and links, the big frequency
 // digits, the run button, section headings, meters, splitters, tiles and the faceplate modules).
 // Split from ui2.cpp; the shared declarations are in ui2_internal.h.
@@ -45,7 +48,11 @@ void endPane() {
     const PaneH p = gPanes.back();
     gPanes.pop_back();
     // the height of what was drawn: down to the last line, and the padding below it
-    const float need = p.autoH ? ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y : 0.f;
+    // A row that ends with SameLine (flowNext() with nothing after it: VDL4's "synthetic" with no options) leaves the cursor at the top of
+    // that row, so the bottom of the drawn items counts too: else the pane shrank to its padding and the row was cut off.
+    const ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const float bottom = std::max(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y, w->DC.CursorMaxPos.y - w->Pos.y + w->Scroll.y);
+    const float need = p.autoH ? bottom + ImGui::GetStyle().WindowPadding.y : 0.f;
     ui::closeCursorMove();   // a mode body that ends with SetCursorPos and no item: grow the pane instead of the Debug-build assert (#104)
     ImGui::EndChild();
     if (p.autoH) {
@@ -95,6 +102,9 @@ bool gFreqHovered = false;   // last frame: the mouse was over the digits (the 1
 
 float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::function<void(double)>& tune, float fontSize) {
     static int kbIdx = -1;               // the digit the keyboard works on after typing or left/right (-1: the one under the mouse)
+    static ImGuiID kbOwner = 0;          // which readout kbIdx belongs to: several readouts (main, TX panel) share these statics, and each one used to act on the same key press (#547: two digits per key)
+    static int keyFrame = -1;            // the frame whose arrow/number keys a readout already took
+    const ImGuiID myId = ImGui::GetID("##freqdigits");
     static ImVec2 kbMouse;               // where the mouse was then: moving it gives the digit back to the mouse
     static double preClickMhz = 0;       // the frequency before the first click of a double click, which the double click undoes
     static char typed[32] = "";
@@ -150,10 +160,15 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
     ImGui::TextDisabled("%s", tr("Hz"));
     const float endX = ImGui::GetItemRectMax().x;
     ImGuiIO& io = ImGui::GetIO();
-    gFreqHovered = hovIdx >= 0 || (kbIdx >= 0 && io.MousePos.x == kbMouse.x && io.MousePos.y == kbMouse.y);
-    if (kbIdx >= 0 && (io.MousePos.x != kbMouse.x || io.MousePos.y != kbMouse.y)) kbIdx = -1;
-    const int cur = kbIdx >= 0 ? kbIdx : hovIdx;
-    if (cur >= 0 && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+    if (kbOwner != myId && kbIdx >= 0 && hovIdx >= 0) kbIdx = -1;   // the mouse moved to another readout
+    const bool mineKb = kbIdx >= 0 && kbOwner == myId;
+    gFreqHovered = hovIdx >= 0 || (mineKb && io.MousePos.x == kbMouse.x && io.MousePos.y == kbMouse.y);
+    if (mineKb && (io.MousePos.x != kbMouse.x || io.MousePos.y != kbMouse.y)) kbIdx = -1;
+    const int cur = (kbIdx >= 0 && kbOwner == myId) ? kbIdx : hovIdx;
+    const int frame = ImGui::GetFrameCount();
+    if (cur >= 0 && keyFrame != frame && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+        keyFrame = frame;
+        kbOwner = myId;
         const long long place = fdigits::placeOf(cur);
         for (int k = 0; k < 10; k++)
             if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_0 + k), false) || ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_Keypad0 + k), false)) {
@@ -164,7 +179,7 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) delta = -place;
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) { kbIdx = std::max(0, cur - 1); kbMouse = io.MousePos; }
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) { kbIdx = std::min(kD - 1, cur + 1); kbMouse = io.MousePos; }
-        if (kbIdx >= 0 && kbIdx != hovIdx) {   // show where the keyboard is when it is not under the mouse
+        if (kbIdx >= 0 && kbOwner == myId && kbIdx != hovIdx) {   // show where the keyboard is when it is not under the mouse
             const float kx = digitX[kbIdx];
             dl->AddRect(ImVec2(kx, o.y), ImVec2(kx + cw, o.y + ch), u32(T.dim), 2.f);
         }
@@ -247,7 +262,7 @@ float freqDigitsFor(App& a, double& mhz, const std::function<void(double)>& tune
 
 // a start / stop button drawn as a play triangle or a stop square
 bool runButton(bool running, float size, const char* tip) {
-    const bool clicked = ImGui::InvisibleButton("##run", ImVec2(size, size));
+    const bool clicked = ImGui::InvisibleButton((std::string(tip ? tip : "") + "##run").c_str(), ImVec2(size, size));   // the tip is the name (#667)
     const bool hov = ImGui::IsItemHovered();
     const ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -268,8 +283,11 @@ bool section(const char* title, bool openByDefault) {
         return o;
     }
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(1, 1, 1, 0.045f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // no bright outline round the header: the tint alone marks it
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
     const bool open = typo::collapsingHeader(trw(title), openByDefault ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
     if (open) { panel::gSectionTopY = ImGui::GetCursorPosY(); panel::gSectionTopFrame = ImGui::GetFrameCount(); }
     return open;
 }

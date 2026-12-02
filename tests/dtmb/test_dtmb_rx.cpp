@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DTMB receiver on the test signal: lock, bit-exact packets, header modes and profiles, carrier and clock offsets, echoes, input rates, odd chunk
 // sizes, 8-bit samples with DC offset and IQ imbalance, dropouts, reset.
 #include "dect2/dtmb/dtmb_gen.h"
@@ -156,6 +159,12 @@ int main(int argc, char** argv) {
         CHECK(r.tel.state == 2 && r.tel.siOk && r.tel.mapping == 4 && r.tel.rate == 1 && r.tel.interleaver == 1 && r.tel.header == 2 && r.tel.tsLock, "telemetry of the locked state");
         CHECK(r.tel.snrPnDb > 30 && r.tel.snrPnDb < 40, "C/N %.1f", r.tel.snrPnDb);
         CHECK(!r.tel.cells.empty() && !r.tel.cirDb.empty(), "constellation and impulse response in the telemetry");
+        CHECK(r.tel.blocksOk > 0, "clean signal: no codeword counted as decoded (blocks ok %llu)", (unsigned long long)r.tel.blocksOk);
+    }
+    CASE("PN945 64QAM 0.8 noisy: failed codewords counted") {
+        Opt o; o.sc = make(Header::Pn945, Mapping::Qam64, Rate::R08, false, 10e6, 12); o.seconds = 1.5;
+        Res r = run(o); show(r);
+        CHECK(r.tel.blocksBad > 0, "noisy signal: no failed codeword counted (blocks ok %llu, bad %llu)", (unsigned long long)r.tel.blocksOk, (unsigned long long)r.tel.blocksBad);
     }
     CASE("PN420 4QAM 0.4 mode 2") {
         Opt o; o.sc = make(Header::Pn420, Mapping::Qam4, Rate::R04, true, 10e6, 20); o.seconds = 1.6;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Channelised voice receiver: CB (AM, FM and SSB on adjacent channels at once, the demodulator chosen from the signal), FRS / PMR446 with CTCSS and DCS,
 // amateur repeater outputs, MDC-1200 bursts on FM, HF voice (USB), the scan and the busy-channel list, with noise, offsets and a weak neighbour.
 // Simulated signals only: no real recording of any of these services was available.
@@ -118,6 +121,23 @@ int main() {
         CHECK(d1 > d2 * 1.4 && d2 > 5, "deviation 589.4: %.1f kHz, 591.25: %.1f kHz", d1, d2);
     }
 
+    // ---- VHF wireless microphones (issue #487): three narrow FM carriers on 25 kHz channels in 173.8 - 175.0 MHz, two of them 50 kHz apart, and an AM one; both regions
+    for (int rg = 0; rg < 2; rg++) {
+        GenScene sc; sc.rate = 4e6; sc.centreMhz = 174.4; sc.durSec = 3.0; sc.noiseSigma = 0.01;
+        auto wm = [&](double mhz, double amp, double dev) { GenTx t; t.mhz = mhz; t.mod = Demod::Nfm; t.amp = amp; t.speech = false; t.devScale = dev; t.startSec = 0.2; t.durSec = 2.6; return t; };
+        GenTx am; am.mhz = 174.95; am.mod = Demod::Am; am.amp = 0.1; am.startSec = 0.2; am.durSec = 2.6;
+        sc.tx = {wm(173.850, 0.1, 2.4), wm(174.250, 0.1, 2.4), wm(174.300, 0.1, 2.2), am};   // Nfm: devScale x 5 kHz, so about +-12 kHz peak as a real VHF mic (the finder needs a measured deviation above 3 kHz, and the VHF filter trims a little) (the Wfm generator is +-40 kHz, which is a UHF mic: it filled four 25 kHz cells and the finder rightly listed pieces)
+        Run r = run(Service::Mic, rg, sc, [](ChanVoiceReceiver& rx) { rx.setCarrierLimit(8); });
+        for (auto& m : r.tel.mics) printf("VHF region %d mic %.4f MHz width %.0f kHz snr %.1f dev %.2f kHz fm %d band %s\n", rg, m.mhz, m.widthKhz, m.snrDb, m.devKhz, (int)m.fmLike, m.band.c_str());
+        int found = 0, fm = 0;
+        for (const double want : {173.850, 174.250, 174.300}) for (auto& m : r.tel.mics) if (std::fabs(m.mhz - want) < 0.012) { found++; if (m.fmLike) fm++; CHECK(m.band == "VHF 173.8 - 175.0 MHz", "VHF mic %.3f labelled '%s'", want, m.band.c_str()); }
+        CHECK(found == 3, "VHF region %d: found %d of 3 narrow FM carriers (%zu candidates)", rg, found, r.tel.mics.size());
+        CHECK(fm == 3, "VHF narrow FM classified FM: %d of 3", fm);
+        bool amSeen = false; for (auto& m : r.tel.mics) if (std::fabs(m.mhz - 174.95) < 0.012) { amSeen = true; CHECK(!m.fmLike, "the VHF AM carrier is not FM-like"); }
+        CHECK(amSeen, "the VHF AM carrier is listed");
+        // the UHF case above must not have changed: a UHF centre still uses the 100 kHz cells (the test above)
+    }
+
     // ---- FRS: CTCSS 88.5 Hz on 3, DCS 023 on 17, no tone on 20 (and a call that comes twice on 8)
     {
         GenScene sc; sc.rate = 2e6; sc.centreMhz = 462.6375; sc.durSec = 6.0; sc.noiseSigma = 0.004;
@@ -183,6 +203,21 @@ int main() {
             else CHECK(false, "MDC: an unexpected unit ID %04X", e.unitId);
         }
         CHECK(r.tel.callsTotal == 2, "MDC: %llu calls", (unsigned long long)r.tel.callsTotal);
+    }
+    // ---- FleetSync: two carriers, FleetSync and FleetSync II, one of them off frequency
+    {
+        GenScene sc; sc.rate = 1e6; sc.centreMhz = 155.0; sc.durSec = 4.0; sc.noiseSigma = 0.004;
+        GenTx a; a.mhz = 154.9625; a.mod = Demod::Nfm; a.amp = 0.1; a.devScale = 0.7; a.startSec = 0.3; a.durSec = 2.5; a.fsync = true; a.fsFleet = 107; a.fsUnit = 1772; a.fsFs2 = false;
+        GenTx b = a; b.mhz = 155.0375; b.cfoHz = 1100; b.fsFleet = 215; b.fsUnit = 3041; b.fsFs2 = true; b.startSec = 0.8;
+        sc.tx = {a, b};
+        const Run r = run(Service::Fsync, 0, sc);
+        CHECK(r.tel.fsync.size() == 2, "FleetSync: %zu bursts decoded, wanted 2", r.tel.fsync.size());
+        for (auto& e : r.tel.fsync) {
+            if (e.unit == 1772) CHECK(e.fleet == 107 && !e.fs2 && std::fabs(e.mhz - 154.9625) < 0.004, "FleetSync 107/1772: fleet %d fs2 %d at %.4f", e.fleet, e.fs2, e.mhz);
+            else if (e.unit == 3041) CHECK(e.fleet == 215 && e.fs2 && std::fabs(e.mhz - 155.0375) < 0.004, "FleetSync II 215/3041: fleet %d fs2 %d at %.4f", e.fleet, e.fs2, e.mhz);
+            else CHECK(false, "FleetSync: an unexpected unit %d", e.unit);
+        }
+        CHECK(r.tel.fsyncTotal == 2 && r.tel.mdc.empty(), "FleetSync: total %llu, MDC list %zu", (unsigned long long)r.tel.fsyncTotal, r.tel.mdc.size());
     }
     // ---- HF voice: the HFGCS 11175 kHz carrier in USB, the single tuner scan asks for the other channels
     {
@@ -265,9 +300,10 @@ int main() {
     {
         for (int sv = 0; sv < kServiceCount; sv++) for (int rg = 0; rg < (int)regions((Service)sv).size(); rg++) {
             if ((Service)sv == Service::Cb && rg == 2) continue;                 // the UK plan has FM only: the AM channel of the scene is FM there
+            if ((Service)sv == Service::Cb && rg == 4) continue;                 // the Australian UHF plan (476 MHz) is not in the HF demo scene; its plan is checked in test_chanvoice_plan
             if ((Service)sv == Service::Mic && rg == 1) continue;                // same scene as Europe
             if ((Service)sv == Service::Ham && rg != 0 && rg != 1) continue;     // region 3 is the same code path as 2 (a longer repeater list)
-            const double rate = (Service)sv == Service::Mic ? 4e6 : (Service)sv == Service::HfVoice ? 250e3 : (Service)sv == Service::Ham || (Service)sv == Service::Frs || (Service)sv == Service::Mdc ? 2e6 : 1e6;
+            const double rate = (Service)sv == Service::Mic ? 4e6 : (Service)sv == Service::HfVoice ? 250e3 : (Service)sv == Service::Ham || (Service)sv == Service::Frs || (Service)sv == Service::Mdc || (Service)sv == Service::Fsync ? 2e6 : 1e6;
             GenScene sc = chanVoiceDemoScene((Service)sv, rg, rate, 30.0);
             const Run r = run((Service)sv, rg, sc);
             const char* nm = serviceName((Service)sv);
@@ -280,6 +316,7 @@ int main() {
                 int tones = 0; for (auto& rw : r.tel.rows) if (rw.calls && rw.lastTone.ctcssIdx >= 0) tones++; CHECK(tones == 2, "demo ham region %d: %d tones read, wanted 2", rg, tones); } break;
             case Service::HfVoice: { const ChvChannelRow* w = row(r.tel, "HFGCS 11175"); CHECK(w && w->calls == 1, "demo HF: calls %d", w ? w->calls : -1); } break;
             case Service::Mdc: CHECK(r.tel.mdc.size() == 2, "demo MDC: %zu bursts", r.tel.mdc.size()); break;
+            case Service::Fsync: CHECK(r.tel.fsync.size() == 2, "demo FleetSync: %zu bursts", r.tel.fsync.size()); break;
             default: { int fm = 0; for (auto& m : r.tel.mics) if (m.fmLike) fm++; CHECK(r.tel.mics.size() == 3 && fm == 3, "demo mic finder: %zu candidates, %d FM", r.tel.mics.size(), fm); } break;
             }
         }

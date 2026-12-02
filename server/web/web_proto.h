@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web protocol, version 1 (docs/ONAIR-WEB-PROTOCOL.md is the specification; keep the two in step). The pure part with no sockets:
 // the client messages and their validation, the WebSocket framing (RFC 6455) both ways, the binary spectrum and audio frames, the IMA ADPCM
 // audio codec and the SHA-1 / base64 of the handshake. Everything a browser sends goes through parseClientMsg() before anything acts on it.
@@ -27,7 +30,7 @@ enum class AgcMode { Off, Slow, Fast };
 
 // One validated client message. Only the fields of its type are meaningful; `has` bits tell which optional ones were given.
 struct ClientMsg {
-    enum Type { Hello, Tune, Rx, Audio, Spectrum, Subscribe, Unsubscribe, Ping, Bye, Tx, Control } type = Ping;
+    enum Type { Hello, Tune, Rx, Audio, Spectrum, Subscribe, Unsubscribe, Ping, Bye, Tx, Control, Bandwidth } type = Ping;
     // Tx: only parsed when the host allows web transmit (web_allow_tx=1); the raw message goes to the host's transmit handler
     std::string txType, txRaw;
     // hello
@@ -40,6 +43,8 @@ struct ClientMsg {
     // rx
     double squelchDb = 0; bool hasSquelch = false;        // channel level (dBFS) under which the audio is muted; <= -150: open
     AgcMode agc = AgcMode::Slow; bool hasAgc = false;
+    // bandwidth: the passband width in Hz, centred on the current passband (clamped to the mode's limits by the hub; no retune)
+    double bwHz = 0;
     double gainDb = 0; bool hasGain = false;              // manual audio gain with AGC off (-20 .. 60)
     double deemphUs = 50; bool hasDeemph = false;         // WFM de-emphasis: 0 (off), 50, 75
     // audio
@@ -70,6 +75,7 @@ constexpr const char* NotAllowed = "not_allowed";       // the host has not enab
 constexpr const char* RateLimited = "rate_limited";
 constexpr const char* Busy = "busy";
 constexpr const char* Auth = "auth";
+constexpr const char* NotRunning = "not_running";     // the host's receiver delivers no samples (stopped, starting, or its start failed: the text says which)
 }
 
 // The message types a web session may not use unless the host allows them (transmit / arm: web_allow_tx=1; keys / decryption / recording never): answered with err::Forbidden.

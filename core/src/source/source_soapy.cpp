@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Generic radios through SoapySDR: Airspy, SDRplay, RTL-SDR, PlutoSDR, LimeSDR, BladeRF, USRP, ... (whatever drivers are installed).
 // The HackRF keeps its own native source (source.cpp); a "hackrf" Soapy entry is hidden so a radio is listed once.
 #include "dect2/tx/tx_control.h"
+#include "dect2/common/diag.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/source/source.h"
@@ -11,6 +15,7 @@
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Errors.h>
 #include <SoapySDR/Formats.h>
+#include <SoapySDR/Modules.hpp>
 #include <SoapySDR/Registry.hpp>
 #include <set>
 #include <SoapySDR/Types.h>
@@ -83,6 +88,25 @@ void soapyLocateModules() {
                     const std::string v = old && *old ? mods + ":" + old : mods;
                     setenv("SOAPY_SDR_PLUGIN_PATH", v.c_str(), 1);
                 }
+                // The modules of the system folders (Homebrew, /usr/local) are loaded here one by one, not by SoapySDR itself, so a module that is known to crash
+                // (SoapySDRPlay with no SDRplay API: a null function pointer, #646) is left out and every load result is checked. SoapySDR's own search of its root
+                // folder is pointed at a folder with no modules, so nothing is loaded twice. Skipped when the user chose a SoapySDR root on purpose.
+                if (!getenv("SOAPY_SDR_ROOT") && !getenv("ONAIR_SOAPY_AUTOLOAD")) {
+                    setenv("SOAPY_SDR_ROOT", (dir + "/../Frameworks/SoapySDR").c_str(), 1);
+                    std::vector<std::string> files;
+                    for (const char* root : {"/opt/homebrew/lib/SoapySDR", "/usr/local/lib/SoapySDR"})
+                        for (const char* sub : {"modules0.8", "modules0.9", "modules0.10"}) {
+                            try { for (const auto& f : SoapySDR::listModules(std::string(root) + "/" + sub)) files.push_back(f); } catch (...) {}
+                        }
+                    for (const auto& f : files) {
+                        std::string why;
+                        if (!soapylogic::moduleAllowed(f, &why)) { fprintf(stderr, "SoapySDR: module %s not loaded: %s\n", f.c_str(), why.c_str()); continue; }
+                        try {
+                            const std::string e = SoapySDR::loadModule(f);
+                            if (!e.empty()) fprintf(stderr, "SoapySDR: module %s failed to load: %s\n", f.c_str(), e.c_str());
+                        } catch (const std::exception& ex) { fprintf(stderr, "SoapySDR: module %s failed to load: %s\n", f.c_str(), ex.what()); } catch (...) {}
+                    }
+                }
             }
         }
         return true;
@@ -125,6 +149,28 @@ struct SoapyRanges { std::vector<std::pair<double, double>> rates; double minRat
 std::mutex gRangesMu;
 std::map<std::string, SoapyRanges> gRanges;
 
+// Serialize background probes (probeSoapyRanges) against live opens (SoapySource::start / SoapyTx::open) on the same radio:
+// if Play is pressed while a probe has the radio open, Play waits until the probe closes it instead of opening the USB device twice.
+std::mutex gProbeMu;
+std::condition_variable gProbeCv;
+std::set<std::string> gProbing;
+std::map<std::string, int> gOpenCount;
+
+void beginOpen(const std::string& key, bool& held) {
+    if (held) return;
+    std::unique_lock<std::mutex> lk(gProbeMu);
+    gProbeCv.wait(lk, [&] { return !gProbing.count(key); });
+    ++gOpenCount[key];
+    held = true;
+}
+void endOpen(const std::string& key, bool& held) {
+    if (!held) return;
+    std::lock_guard<std::mutex> lk(gProbeMu);
+    auto it = gOpenCount.find(key);
+    if (it != gOpenCount.end() && --it->second <= 0) gOpenCount.erase(it);
+    held = false;
+}
+
 // The driver's own settings (getSettingInfo) become radio settings under "soapy.<key>": direct sampling and offset tuning of SoapyRTLSDR,
 // the notch filters of SoapySDRPlay3, ... Their default is the value the radio had when it was opened (readSetting), not the ArgInfo's
 // value, which some drivers fill with something else (SoapySDRPlay3 says "true" for notches that are off): OnAir writes a setting only
@@ -137,7 +183,7 @@ std::string soapyBool(const std::string& v) {
 }
 // The clock and time (PPS) sources the driver lists (setClockSource / setTimeSource), offered only when there is a choice. The default is what the
 // radio has now. Applied when the radio is started (the setting restarts it): switching the reference under a running stream would glitch it.
-const char kClockKey[] = "clocksrc", kTimeKey[] = "timesrc";
+const char kClockKey[] = "clocksrc", kTimeKey[] = "timesrc", kCs8Key[] = "cs8wire";
 RadioSetting sourceSetting(const char* key, const char* label, const char* help, const std::vector<std::string>& list, const std::string& now) {
     std::vector<std::string> names;
     for (const auto& n : list) names.push_back(n == "gpsdo" ? "GPSDO" : n == "mimo" ? "MIMO cable" : n == "external" ? "External" : n == "internal" ? "Internal" : n);
@@ -174,12 +220,20 @@ std::vector<RadioSetting> soapySettings(SoapySDR::Device* dev, const std::string
             r.names = info.optionNames.size() == info.options.size() ? info.optionNames : info.options;
             r.def = now;
             if (std::find(r.values.begin(), r.values.end(), r.def) == r.values.end()) r.def = r.values.front();
-        } else if ((info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) && info.range.maximum() > info.range.minimum()) {
+        } else if (info.type == SoapySDR::ArgInfo::STRING) {   // free text: a host, a port or a password (typed in a field, taken when it is left)
+            r.type = RadioSetting::Text;
+            r.def = now;
+            r.restart = true;   // a connection setting: the radio is opened again with it
+            std::string k = info.key + " " + r.label;
+            for (auto& c : k) c = (char)tolower((unsigned char)c);
+            r.secret = k.find("pass") != std::string::npos;
+        } else if (info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) {
+            const bool ranged = info.range.maximum() > info.range.minimum();   // without a range the value is taken as typed
             r.type = RadioSetting::Number;
-            r.minV = info.range.minimum(); r.maxV = info.range.maximum();
-            r.step = info.range.step() > 0 ? info.range.step() : info.type == SoapySDR::ArgInfo::INT ? 1 : 0;
+            r.minV = ranged ? info.range.minimum() : 0; r.maxV = ranged ? info.range.maximum() : 0;
+            r.step = ranged && info.range.step() > 0 ? info.range.step() : info.type == SoapySDR::ArgInfo::INT ? 1 : 0;
             r.def = now.empty() ? "0" : now;
-        } else continue;   // free text: not offered
+        } else continue;
         out.push_back(r);
     }
     return out;
@@ -296,7 +350,8 @@ SoapySDR::Device* makeDevice(const std::string& args, std::string& err) {
     std::unique_lock<std::mutex> lk(box->m);
     if (!box->cv.wait_for(lk, std::chrono::seconds(20), [&] { return box->done; })) {
         box->abandoned = true;
-        err = "the radio did not answer within 20 s (" + args + "). Check the address, that the server is running, and the radio's driver on it";
+         DIAG_ERROR(813108, "SoapySDR did not open the radio %s within 20 seconds, so the open is abandoned.", args.c_str());
+         err = "the radio did not answer within 20 s (" + args + "). Check the address, that the server is running, and the radio's driver on it";
         return nullptr;
     }
     if (!box->what.empty()) throw std::runtime_error(box->what);
@@ -339,6 +394,10 @@ void rememberRanges(const std::string& key, SoapySDR::Device* dev) {
     r.settings = soapySettings(dev, r.biasKey);
     if (rfStage(dev)) r.settings.insert(r.settings.begin(), rfSetting(dev));
     sourceSettings(dev, r.settings);
+    try {   // #692: PlutoSDR / Tezuka: the 8-bit wire format is offered when the driver lists CS8 (off by default)
+        if (soapylogic::isPlutoDriver(dev->getDriverKey()) && soapylogic::useCs8(dev->getDriverKey(), true, dev->getStreamFormats(SOAPY_SDR_RX, 0)))
+            r.settings.push_back(boolSetting(kCs8Key, "8-bit samples (half the USB load)", "PlutoSDR and Tezuka: the radio sends 8-bit samples instead of 16-bit, which halves the data on the USB cable or the network, so wide captures (ATSC 3.0, 6 Msps and more) do not drop packets. Less dynamic range. Takes effect when the radio is started.", false, true));
+    } catch (...) {}
     for (auto& x : gainStageSettings(dev)) r.settings.push_back(std::move(x));
     std::lock_guard<std::mutex> lk(gRangesMu);
     gRanges[key] = r;
@@ -351,10 +410,11 @@ public:
 
     bool start(const TuneSettings& s, IqRing& ring, std::string& err) override {
         ring_ = &ring;
+        beginOpen(key_, openHeld_);
         try {
-            dev_ = makeDevice(args_, err);
-            if (!dev_ && !err.empty()) return false;
-            if (!dev_) { err = "cannot open " + args_; const std::string h = soapyRemoteFailureHelp(args_); if (!h.empty()) err = h; return false; }
+            dev_ = makeDevice(soapylogic::withTezukaFormat(args_, radioOption(s, kCs8Key, "0") == "1"), err);   // #692: the Tezuka module reads the 8-bit choice when the device is made
+            if (!dev_ && !err.empty()) { close(); return false; }
+            if (!dev_) { DIAG_ERROR(815658, "SoapySDR could not open the radio %s, so the receiver stays closed.", args_.c_str()); err = "cannot open " + args_; const std::string h = soapyRemoteFailureHelp(args_); if (!h.empty()) err = h; close(); return false; }
             rememberRanges(key_, dev_);   // for the next listing
             biasKey_ = biasSetting(dev_);
             bias_ = false;
@@ -369,11 +429,22 @@ public:
             }
             if (!antenna_.empty()) dev_->setAntenna(SOAPY_SDR_RX, 0, antenna_);   // the default entry leaves the driver's choice alone
             if (!apply(s, err, false)) { close(); return false; }
-            stream_ = dev_->setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32, {0});
-            if (!stream_) { err = "setupStream failed"; close(); return false; }
+            // A driver that offers a float wire format gets it: a 16-bit wire clips at the calibrated reference level (magnitude 1),
+            // 17 dB below the ADC rail, and with the preamp on the strong OFDM peaks were cut there (about 1 % of the samples)
+            SoapySDR::Kwargs sargs;
+            try {
+                for (const auto& ai : dev_->getStreamArgsInfo(SOAPY_SDR_RX, 0))
+                    if (ai.key == "WIRE" && std::find(ai.options.begin(), ai.options.end(), std::string(SOAPY_SDR_CF32)) != ai.options.end())
+                        sargs["WIRE"] = SOAPY_SDR_CF32;
+            } catch (...) {}
+            cs8_ = false;
+            try { cs8_ = soapylogic::useCs8(dev_->getDriverKey(), radioOption(s, kCs8Key, "0") == "1", dev_->getStreamFormats(SOAPY_SDR_RX, 0)); } catch (...) {}
+            stream_ = dev_->setupStream(SOAPY_SDR_RX, cs8_ ? SOAPY_SDR_CS8 : SOAPY_SDR_CF32, {0}, cs8_ ? SoapySDR::Kwargs() : sargs);
+            if (!stream_) { DIAG_ERROR(606855, "SoapySDR could not set up the receive stream, so the radio is closed again."); err = "setupStream failed"; close(); return false; }
             armHardwareTime();
-            if (dev_->activateStream(stream_) != 0) { err = "activateStream failed"; close(); return false; }
+            if (dev_->activateStream(stream_) != 0) { DIAG_ERROR(693579, "SoapySDR could not start the receive stream, so the radio is closed again."); err = "activateStream failed"; close(); return false; }
         } catch (const std::exception& e) {
+            DIAG_ERROR(101077, "SoapySDR threw an exception while opening the radio (%s), so the source stays closed.", e.what());
             err = std::string("SoapySDR: ") + e.what();
             const std::string h = soapyRemoteFailureHelp(args_);
             if (!h.empty()) err = h + " (" + e.what() + ")";
@@ -404,6 +475,7 @@ public:
             if (stopped) { stopped = false; dev_->activateStream(stream_); }
             return ok;
         } catch (const std::exception& e) {
+            DIAG_ERROR(901144, "The SoapySDR radio refused a setting while retuning (%s), so the setting is not applied.", e.what());
             err = std::string("SoapySDR: ") + e.what();
             // a setting the radio refused (a frequency out of its range) must not leave the stream switched off: the receiver would go silent
             if (stopped) try { dev_->activateStream(stream_); } catch (...) {}
@@ -430,8 +502,10 @@ private:
         stream_ = nullptr;
         try { if (dev_) SoapySDR::Device::unmake(dev_); } catch (...) {}
         dev_ = nullptr;
+        endOpen(key_, openHeld_);
     }
 
+    bool openHeld_ = false;
     double lastTuneHz_ = -1;
     bool apply(const TuneSettings& s, std::string& err, bool live) {
         const int ch = 0;
@@ -462,7 +536,8 @@ private:
                 try {
                     if (r.key == kClockKey) dev_->setClockSource(want); else dev_->setTimeSource(want);
                 } catch (const std::exception& e) {
-                    err = std::string("SoapySDR: the ") + (r.key == kClockKey ? "reference clock" : "time source") + " \"" + want + "\" was refused: " + e.what();
+                     DIAG_ERROR(914723, "The SoapySDR radio refused the reference clock or time source %s (%s), so the radio is not started.", want.c_str(), e.what());
+                     err = std::string("SoapySDR: the ") + (r.key == kClockKey ? "reference clock" : "time source") + " \"" + want + "\" was refused: " + e.what();
                     return false;
                 }
             }
@@ -478,7 +553,7 @@ private:
                 dev_->writeSetting(key, isBool ? (soapyBool(kv.second) == "1" ? "true" : "false") : kv.second);
                 cur->second = kv.second;
             } catch (const std::exception& e) {
-                fprintf(stderr, "SoapySDR: the setting %s=%s was refused: %s\n", key.c_str(), kv.second.c_str(), e.what());
+                DIAG(594754, "The SoapySDR radio refused the setting %s with the value %s (%s), so the setting is left as it was.", key.c_str(), kv.second.c_str(), e.what()); fprintf(stderr, "SoapySDR: the setting %s=%s was refused: %s\n", key.c_str(), kv.second.c_str(), e.what());
                 fflush(stderr);
             }
         }
@@ -533,6 +608,7 @@ private:
 
     void loop() {
         std::vector<cf32> buf(1 << 15);
+        std::vector<int8_t> raw8(cs8_ ? buf.size() * 2 : 0);   // #692: the 8-bit wire, converted to float below
         int failures = 0;
         while (run_) {
             int ret;
@@ -540,8 +616,9 @@ private:
             long long ts = 0;
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                void* b[1] = {buf.data()};
+                void* b[1] = {cs8_ ? (void*)raw8.data() : (void*)buf.data()};
                 ret = dev_->readStream(stream_, b, buf.size(), flags, ts, 50000);
+                if (ret > 0 && cs8_) soapylogic::cs8ToCf32(raw8.data(), buf.data(), (size_t)ret);
             }
             if (ret > 0) {
                 if (ppsTime_ && (flags & SOAPY_SDR_HAS_TIME) && std::chrono::steady_clock::now() >= ppsFrom_) {
@@ -553,7 +630,7 @@ private:
             }
             else if (ret == SOAPY_SDR_TIMEOUT || ret == SOAPY_SDR_OVERFLOW) { if (ret == SOAPY_SDR_OVERFLOW) overflows_++; }
             else if (ret == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));   // no samples yet: a count, not an error code
-            else if (++failures > 50) { fprintf(stderr, "SoapySDR: stream error %d, stopping the source\n", ret); break; }
+            else if (++failures > 50) { DIAG(804322, "The SoapySDR receive stream failed more than 50 times in a row (last code %d), so the source stops.", ret); fprintf(stderr, "SoapySDR: stream error %d, stopping the source\n", ret); break; }
             else std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     }
@@ -576,6 +653,7 @@ private:
 
     std::string args_, antenna_, key_, biasKey_;   // antenna_: the input the user picked ("" = the driver's default)
     bool bias_ = false;
+    bool cs8_ = false;         // the receive stream uses the 8-bit wire format (#692)
     bool reduction_ = false;   // the driver's gains are gain reductions (gainIsReduction)
     bool hasCorr_ = false;     // the driver has a frequency correction
     double ppm_ = 0;           // the correction set in the driver
@@ -607,16 +685,18 @@ public:
 
     bool open(const TxTune& t, std::string& err) override {
         close();
+        beginOpen(key_, openHeld_);
         try {
             dev_ = makeDevice(args_, err);
-            if (!dev_ && !err.empty()) return false;
-            if (!dev_) { err = "cannot open " + args_; const std::string h = soapyRemoteFailureHelp(args_); if (!h.empty()) err = h; return false; }
+            if (!dev_ && !err.empty()) { shut(); return false; }
+            if (!dev_) { DIAG_ERROR(631501, "SoapySDR could not open the radio %s for transmit, so the transmitter stays closed.", args_.c_str()); err = "cannot open " + args_; const std::string h = soapyRemoteFailureHelp(args_); if (!h.empty()) err = h; shut(); return false; }
             rememberRanges(key_, dev_);
             const int nTx = (int)dev_->getNumChannels(SOAPY_SDR_TX);
-            if (nTx <= 0) { err = "this radio has no transmit channel"; shut(); return false; }
+            if (nTx <= 0) { DIAG_ERROR(738647, "The SoapySDR radio has no transmit channel, so the transmitter does not start."); err = "this radio has no transmit channel"; shut(); return false; }
             ch_ = t.channel < 0 ? 0 : t.channel;
             if (ch_ >= nTx) {
-                err = nTx == 1 ? "this radio has one transmit output (TX1)"
+                 DIAG_ERROR(133101, "The SoapySDR radio has %d transmit outputs but output %d was picked, so the transmitter does not start.", nTx, (int)ch_ + 1);
+                 err = nTx == 1 ? "this radio has one transmit output (TX1)"
                                : "this radio has " + std::to_string(nTx) + " transmit outputs (TX1 to TX" + std::to_string(nTx) + ")";
                 shut();
                 return false;
@@ -631,8 +711,8 @@ public:
             } catch (...) {}
             if (!tuneAndGain(t, err)) { shut(); return false; }
             stream_ = dev_->setupStream(SOAPY_SDR_TX, SOAPY_SDR_CF32, {(size_t)ch_});
-            if (!stream_) { err = "setupStream (transmit) failed"; shut(); return false; }
-            if (dev_->activateStream(stream_) != 0) { err = "activateStream (transmit) failed"; shut(); return false; }
+            if (!stream_) { DIAG_ERROR(222034, "SoapySDR could not set up the transmit stream, so the transmitter closes."); err = "setupStream (transmit) failed"; shut(); return false; }
+            if (dev_->activateStream(stream_) != 0) { DIAG_ERROR(127556, "SoapySDR could not start the transmit stream, so the transmitter closes."); err = "activateStream (transmit) failed"; shut(); return false; }
         } catch (const std::exception& e) {
             err = std::string("SoapySDR: ") + e.what();
             shut();
@@ -642,7 +722,7 @@ public:
     }
 
     bool write(const cf32* x, size_t n, std::string& err) override {
-        if (!dev_ || !stream_) { err = "the radio is not open for transmitting"; return false; }
+        if (!dev_ || !stream_) { DIAG_ERROR(575421, "The SoapySDR transmitter was asked to send while it is not open, so nothing is sent."); err = "the radio is not open for transmitting"; return false; }
         size_t done = 0;
         int idle = 0;
         while (done < n) {
@@ -652,10 +732,10 @@ public:
             try { ret = dev_->writeStream(stream_, b, n - done, flags, 0, 100000); }
             catch (const std::exception& e) { err = std::string("SoapySDR: ") + e.what(); return false; }
             if (ret > 0) { done += (size_t)ret; idle = 0; }
-            else if (ret == SOAPY_SDR_TIMEOUT || ret == 0) { if (++idle > 50) { err = "the radio stopped taking samples"; return false; } }
+            else if (ret == SOAPY_SDR_TIMEOUT || ret == 0) { if (++idle > 50) { DIAG_ERROR(270429, "The SoapySDR radio took no transmit samples for 50 tries in a row, so sending stops."); err = "the radio stopped taking samples"; return false; } }
             else if (ret == SOAPY_SDR_UNDERFLOW) { underflows_++; }
-            else if (ret == SOAPY_SDR_NOT_SUPPORTED || ret == SOAPY_SDR_STREAM_ERROR || ret == SOAPY_SDR_CORRUPTION) { err = std::string("the radio's driver refused the samples: ") + SoapySDR_errToStr(ret); return false; }
-            else { err = std::string("sending samples failed: ") + SoapySDR_errToStr(ret); return false; }
+            else if (ret == SOAPY_SDR_NOT_SUPPORTED || ret == SOAPY_SDR_STREAM_ERROR || ret == SOAPY_SDR_CORRUPTION) { DIAG_ERROR(372697, "The SoapySDR driver refused the transmit samples (code %d), so sending stops.", ret); err = std::string("the radio's driver refused the samples: ") + SoapySDR_errToStr(ret); return false; }
+            else { DIAG_ERROR(983465, "Sending samples to the SoapySDR radio failed (code %d), so sending stops.", ret); err = std::string("sending samples failed: ") + SoapySDR_errToStr(ret); return false; }
         }
         return true;
     }
@@ -713,8 +793,10 @@ private:
         stream_ = nullptr;
         try { if (dev_) SoapySDR::Device::unmake(dev_); } catch (...) {}
         dev_ = nullptr;
+        endOpen(key_, openHeld_);
     }
     std::string args_, key_;
+    bool openHeld_ = false;
     int ch_ = 0;
     SoapySDR::Device* dev_ = nullptr;
     SoapySDR::Stream* stream_ = nullptr;
@@ -759,7 +841,7 @@ std::vector<DeviceInfo> listSoapyDevices(std::string& err) {
                 const std::string a = soapyLocalEnumerateArgs(fn.first);
                 if (a.empty()) {
                     static std::set<std::string> told;   // once per module, not at every refresh of the list
-                    if (told.insert(fn.first).second) fprintf(stderr, "SoapySDR: module %s not asked (it searches the network; \"Search the network for radios\" is off)\n", fn.first.c_str());
+                    if (told.insert(fn.first).second) { DIAG(307439, "The SoapySDR module %s is not asked for radios because it searches the network and that search is off.", fn.first.c_str()); fprintf(stderr, "SoapySDR: module %s not asked (it searches the network; \"Search the network for radios\" is off)\n", fn.first.c_str()); }
                     continue;
                 }
                 for (auto& kw : SoapySDR::Device::enumerate(a)) found.push_back(kw);
@@ -856,12 +938,39 @@ DeviceInfo soapyDeviceFor(const std::string& args, const std::string& board, con
     return d;
 }
 
+// The extra per-antenna entries of a SoapySDR radio that is not enumerated (a manual device string, a SoapyRemote radio): the same ones the
+// enumeration adds, from the inputs listAntennas() gave when the radio was last started (#619). Empty until it has been started once.
+std::vector<DeviceInfo> soapyAntennaEntries(const DeviceInfo& d) {
+    std::vector<DeviceInfo> out;
+    std::vector<std::string> antennas;
+    {
+        std::lock_guard<std::mutex> lk(gRangesMu);
+        const auto it = gRanges.find(rangesKey(d.serial, d.soapyArgs));
+        if (it != gRanges.end()) antennas = it->second.antennas;
+    }
+    if (antennas.size() < 2) return out;
+    for (const auto& a : antennas) {
+        DeviceInfo e = d;
+        e.soapyArgs = d.soapyArgs + kAntennaTag + a;
+        e.name = d.name + " antenna " + a;
+        out.push_back(e);
+    }
+    return out;
+}
+
 bool soapyLearnRanges(DeviceInfo& d) {
     if (d.kind != DeviceInfo::Soapy) return false;
     std::lock_guard<std::mutex> lk(gRangesMu);
     const auto it = gRanges.find(rangesKey(d.serial, deviceArgs(d.soapyArgs)));
     if (it == gRanges.end()) return false;
     const SoapyRanges& r = it->second;
+    // the radio's own settings (RF gain stage, gain elements, driver settings ...) after the ones the listing put first (ppm), without doubling
+    // any. Taken whether or not the ranges changed: a probe (probeSoapyRanges) learns the settings of a radio whose ranges were listed already
+    for (const RadioSetting& s : r.settings) {
+        bool have = false;
+        for (const RadioSetting& o : d.settings) have |= o.key == s.key;
+        if (!have) d.settings.push_back(s);
+    }
     if (!(r.gainMax > r.gainMin) && !(r.maxRate > 0)) return false;
     bool ch = false;
     auto set = [&](double& f, double v) { if (v != 0 && f != v) { f = v; ch = true; } };
@@ -871,14 +980,37 @@ bool soapyLearnRanges(DeviceInfo& d) {
     if (ch) {
         d.rateRanges = r.rates;
         d.hasBiasTee = !r.biasKey.empty();
-        // the radio's own settings (RF gain stage, gain elements ...) after the ones the listing put first (ppm), without doubling any
-        for (const RadioSetting& s : r.settings) {
-            bool have = false;
-            for (const RadioSetting& o : d.settings) have |= o.key == s.key;
-            if (!have) d.settings.push_back(s);
-        }
     }
     return ch;
+}
+
+bool probeSoapyRanges(const DeviceInfo& d) {
+    if (d.kind != DeviceInfo::Soapy) return false;
+    const std::string args = deviceArgs(d.soapyArgs);
+    const std::string key = rangesKey(d.serial, args);
+    {
+        std::lock_guard<std::mutex> lk(gRangesMu);
+        if (gRanges.count(key)) return true;   // learned already: a start, or an earlier probe
+    }
+    {
+        std::lock_guard<std::mutex> lk(gProbeMu);
+        if (gOpenCount.count(key) || gProbing.count(key)) return false;   // already open or being probed
+        gProbing.insert(key);
+    }
+    struct ProbeGuard {
+        const std::string& k;
+        ~ProbeGuard() {
+            { std::lock_guard<std::mutex> lk(gProbeMu); gProbing.erase(k); }
+            gProbeCv.notify_all();
+        }
+    } guard{key};
+    std::string err;
+    SoapySDR::Device* dev = nullptr;
+    try { dev = makeDevice(args, err); } catch (...) { return false; }   // a radio that cannot be opened is left as it is
+    if (!dev) return false;
+    try { rememberRanges(key, dev); } catch (...) {}
+    try { SoapySDR::Device::unmake(dev); } catch (...) {}
+    return true;
 }
 
 std::unique_ptr<IqSource> makeSoapySource(const DeviceInfo& d) { return std::make_unique<SoapySource>(d.soapyArgs, rangesKey(d.serial, deviceArgs(d.soapyArgs))); }

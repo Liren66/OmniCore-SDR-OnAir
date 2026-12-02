@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Bluetooth Classic discovery telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning (as BleTelemetry).
 #pragma once
@@ -18,6 +21,7 @@ struct BtcDevice {
     std::string kind;                  // "inquiry (GIAC)", "device or piconet master" ...
     bool hasFhs = false;               // an inquiry response was decoded: the full address and the class of device are known
     std::string addr;                  // "00:11:22:33:44:55" (NAP:UAP:LAP), from the FHS
+    std::string vendor;                // from the first three octets of addr (the OUI table); "" unknown
     std::string cod, major;            // class of device as text, and its major class
     uint32_t codRaw = 0;
     uint32_t clk = 0;                  // CLK27-2 from the FHS, units of 1.25 ms

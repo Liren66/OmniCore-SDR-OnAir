@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV receiver, picture side: from the detected video and the complex baseband at the video rate to lines, fields and pictures.
 //   sync slicer (levels found from the signal) -> line phase-locked loop -> field sync (broad pulses) -> line and row assignment
 //   -> clamp and gain from the sync pulses -> luminance and colour decoding (PAL with delay-line averaging, NTSC) -> pictures
@@ -22,6 +25,7 @@ struct AtvVideoParams {
     int setupMode = -1;              // -1 by system (7.5 IRE for M), 0 none, 1 7.5 IRE
     double chromaDelayNs = -1;       // < 0: what the standard says (170 ns), otherwise this
     bool colourOn = true;
+    bool comb3d = false;             // 3-D comb (a colour frame back) where the picture is still; off by default until measured
     float saturation = 1.f;
     float hueDeg = 0.f;
 };
@@ -32,6 +36,7 @@ public:
     ~AtvVideo();
     void configure(double videoRate, bool colourCapable);
     void reset();                                    // forget the signal; counters keep running
+    void setSampleCount(uint64_t n);                 // tests: carry on as if n samples had gone through already (the position counter passes 2^31 after 215 s at 10 Msps)
     void setParams(const AtvVideoParams& p);
     void setSoundSpacing(double mhz);                // from the carrier search: tells B/G from I, D/K and N (and C from L)
     void setMirrored(bool on);                       // the channel was found turned round (sound below the vision carrier): L' rather than L

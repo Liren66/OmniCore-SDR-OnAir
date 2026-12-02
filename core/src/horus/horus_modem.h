@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Project Horus receiver internals (private to core/src/horus): the channel filter, the tone estimator, the non-coherent 4FSK
 // demodulator with its symbol timing, the binary deframer (sync on preamble + unique word, layer 2 decode, CRC), the RTTY
 // demodulator (two-tone correlators, asynchronous framers for 50 / 100 / 300 baud, 7 and 8 data bits, both polarities) and the
@@ -123,7 +126,7 @@ public:
     uint64_t syncs() const { return syncs_; }
     uint64_t failures() const { return fails_; }
 private:
-    struct Pend { int variant; int64_t start; bool triedV1 = false; };
+    struct Pend { int variant; int64_t start; int stage = 0; };
     std::array<uint32_t, 4> reg_{};
     std::deque<uint8_t> syms_;
     std::deque<std::array<float, 2>> sig_;   // per symbol: max energy, mean of the other three

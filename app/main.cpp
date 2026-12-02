@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir: the program entry. main() sets up the window, the graphics back end and the App, then runs the frame loop;
 // the per-frame steps and the shutdown are small functions above it. The window and fonts are in main_window.cpp,
 // start-up and the developer flags in main_start.cpp, the main layout in ui/draw_ui.cpp and ui/main_tabs.cpp.
@@ -16,6 +19,7 @@
 #include "ui/touch.h"
 #include "dect2/source/iq_file.h"
 #include "panels/gallery.h"
+#include "panels/debug_report.h"
 #include "dect2/engine/crash_report.h"
 #include "platform/discord_rpc.h"
 #include <chrono>
@@ -93,6 +97,7 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
     ps.recentInput = t - lastInputT < 1.0;
     ps.video = app.engine.player().selected() >= 0;
     ps.running = anyRunning();
+    ps.picture = ps.running && (app.rx.standard == 9 || app.rx.standard == 102) && analogHasPicture(app);
     ps.liveWaterfall = ps.running && !app.wf.paused;   // a shown window with a live waterfall keeps 30 frames a second, focused or not (#246)
     ps.fastWaterfall = app.wf.fast();
     ps.batterySaver = app.powerLowMode != 0;                                // View > Power > Low power mode (one setting for both)
@@ -113,13 +118,15 @@ static bool minimisedFrame(GLFWwindow* window, App& app, const DevOpts& o, int& 
     const bool skipDraw = !o.shotPath && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
                 if (skipDraw || w == 0 || h == 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
                     // minimised: nothing to draw in the main window, but the pop-out video window stays and keeps playing
-                    if (!popOutShown()) { glfwWaitEventsTimeout(0.1); return true; }
+                    if (!popOutShown() && !ownWindowShown()) { glfwWaitEventsTimeout(0.1); return true; }
                     ImGui_ImplGlfw_NewFrame();
                     ImGui::NewFrame();
                     app.video.update(app.engine.player());
                     popOutFrame(app);
+                    ownWindowFrame(app);
                     ImGui::EndFrame();
                     popOutPresent();
+                    ownWindowPresent();
     return true;
                 }
     return false;
@@ -138,10 +145,13 @@ static void applyDisplayScale(GLFWwindow* window, App& app, const ImGuiStyle& ba
                     touch::setDisplayScale(s);   // 48 px targets are measured at the display scale, not the text scale
                     s *= app.uiTextScale;   // View > Text size
                     touch::setOn(app.touchUi);
+                    touch::setSizeFactor(touch::touchSizeFactor(app.touchSize));   // Settings > Touch control size (#139)
                     if (app.touchUi) s *= app.touchScale;   // the touch interface's larger text
                     static bool lastTouch = false;
-                    if (s != gUi || lastTouch != app.touchUi) {
+                    static int lastTouchSize = -1;
+                    if (s != gUi || lastTouch != app.touchUi || lastTouchSize != app.touchSize) {   // a smaller control size needs the style rebuilt (applyMetrics only raises)
                         lastTouch = app.touchUi;
+                        lastTouchSize = app.touchSize;
                         gStyleEpoch++;
                         gUi = s;
                         ImGuiStyle& st = ImGui::GetStyle();
@@ -263,6 +273,7 @@ static void shotReport(App& app) {
 
 // orderly shutdown: transmitter quiet, receivers stopped, results saved, windows and back end closed
 static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) {
+    debugReportShutdown();   // the hang watchdog first: shutting down may take longer than a frame
     webshare::stopAll();   // the OnAir Web easy setup's server and tunnel end with the app
     savePrefsFlush();
     plat::prefs().flush();   // anything set since the last write (a retry of a refused write, a key set without a save)
@@ -281,6 +292,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
     dect2::sess::adaptersEndAll();   // open tracks end now, not at the next start
     dect2::sess::global().close();
     updateOnExit(app);   // a downloaded update replaces this program once it has ended
+    ownWindowShutdown();
     popOutShutdown();   // its window and surface go before the back end
     gfxBackend->shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -299,9 +311,9 @@ int main(int argc, char** argv) {
 #ifdef __linux__
     if (geteuid() == 0) fprintf(stderr, "OnAir: running as root is not needed; see docs for udev rules\n");
 #endif
-#ifdef _WIN32
-    dect2::crash::startLog();   // the program has no console window: keep its messages in a log file next to the settings (the old one is kept as onair-prev.log)
-#endif
+    // a log file next to the settings (the old one is kept as onair-prev.log). Windows: standard error goes there (no console); everywhere the
+    // program log is copied there (debug_report.cpp), so the log of a run that crashed is still there at the next start
+    dect2::crash::startLog();
     {
         std::string report;
         if (dect2::crash::lastRunCrashed(report)) {
@@ -337,8 +349,8 @@ int main(int argc, char** argv) {
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    {   // the font look saved in View > Font look (Current when never changed); read here, before the fonts load
-        const long v = plat::prefs().getI("uiTypography", 0);
+    {   // the font look saved in View > Font look (Clean when never changed); read here, before the fonts load
+        const long v = plat::prefs().getI("uiTypography", 1);
         typo::setVariant(v == 1 ? typo::Clean : v == 2 ? typo::Compact : typo::Classic);
     }
     {   // #372: the number of decoding threads (0 = none beyond the caller, 1..64), saved as "threads" in the settings; automatic when absent. Read before the first pool use;
@@ -384,6 +396,7 @@ int main(int argc, char** argv) {
     startApp(app, argc, argv);
     DevOpts o;
     parseDevFlags(app, argc, argv, o);
+    debugReportInit(app, argc > 1);   // the crash or hang of the last run; the hang watchdog (not for --shot and test runs)
     loadFonts(app, io);   // preferences, the OS language and --lang have now selected the effective UI language
     std::string fontLanguage = i18n::current();
     if (!o.shotPath && argc <= 1 && touch::autoTouch(gWorkAreaW, gWorkAreaH, touch::touchChosen(app.touchUi, plat::prefs().has("touchAutoSeen")))) {   // #139: a small screen starts in the touch interface (View > Touch interface turns it off)
@@ -406,6 +419,7 @@ int main(int argc, char** argv) {
         {
             const PaceInfo pi = paceFrame(window, app, o, frameNext, lastInputT);
             glfwPollEvents();
+            debugReportBeat();   // the hang watchdog: the main loop runs (also while minimised)
             wbDropTick(app);
             updateTick(app);
             rcaps::frameGate(anyRunning());   // Linux / software OpenGL: input never draws faster than 60 fps; low-power drawing caps lower
@@ -426,8 +440,10 @@ int main(int argc, char** argv) {
             last = now;
             const double tUi0 = glfwGetTime();
             receiversFrame(app, io.DisplaySize);
+            debugReportFrame(app);   // Ctrl+D, the watchdog's heartbeat, the debug report window
             perfOverlayDraw(app);
             popOutFrame(app);
+            ownWindowFrame(app);   // the Memory window on another screen: its own context, switched in and out
             keepWindowsReachable();
             ImGui::Render();
             if (app.highContrast) lightenDrawData(ImGui::GetDrawData(), false, true);   // High contrast wins over Light
@@ -442,6 +458,7 @@ int main(int argc, char** argv) {
             if (pi.occluded && !shotNow && !autoShot && gfxBackend->canSkipFrame()) gfxBackend->skipFrame();   // nobody can see it: no GPU work
             else gfxBackend->endFrame(ImGui::GetDrawData(), shotNow ? o.shotPath : autoShot ? autoPath.c_str() : nullptr);
             popOutPresent();
+            ownWindowPresent();
             if (shotNow) {
                 shotReport(app);
                 if (gOnAirIdCheck && gOnAirIdConflicts > 0) { fprintf(stderr, "IDCHECK: %d duplicate-ID items\n", gOnAirIdConflicts); gIdCheckFailed = true; }

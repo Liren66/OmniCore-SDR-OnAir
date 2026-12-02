@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Persistent carrier finder ("birdies": the narrow, steady carriers of a wide capture that are not a signal you tuned for: radio spurs, switching supplies, a neighbour's equipment, beacons).
 // Same snapshots and tracks as the intermodulation finder (16384-point Hann spectra, 0.5 s snapshots, peaks 10 dB over the noise). A track is listed when it was present in at least 90 % of the
 // last minute (and at least 10 s in all). For each: frequency (to a few Hz), level over the noise and how steady it is, the drift in Hz per minute (straight-line fit) and the frequency scatter,
@@ -54,12 +57,12 @@ private:
         std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.level > b.level; });
         const double tol = 3 * tr_.binHz();
         for (auto& x : items) {
-            bool known = false; for (auto& r : reps_) if (std::fabs(r.hz - x.hz) < tol) { known = true; r.hz = x.hz; r.missing = 0; if (!r.active) { r.active = true; out->row("Carrier", f(x.hz), "returned", (float)x.level); } }
-            if (!known) { reps_.push_back({x.hz, true, 0}); out->row("Carrier", f(x.hz), fmt("%.0f dB over the noise, %s, drift %+.1f Hz/min, scatter %.1f Hz", x.level, x.narrow >= 0.75 ? "bare carrier" : "modulated or wide", x.driftMin, x.jitter), (float)x.level); }
+            bool known = false; for (auto& r : reps_) if (std::fabs(r.hz - x.hz) < tol) { known = true; r.hz = x.hz; r.missing = 0; if (!r.active) { r.active = true; out->row("Carrier", f(x.hz), "returned", (float)x.level, x.hz); } }
+            if (!known) { reps_.push_back({x.hz, true, 0}); out->row("Carrier", f(x.hz), fmt("%.0f dB over the noise, %s, drift %+.1f Hz/min, scatter %.1f Hz", x.level, x.narrow >= 0.75 ? "bare carrier" : "modulated or wide", x.driftMin, x.jitter), (float)x.level, x.hz); }
         }
         for (auto& r : reps_) {
             bool there = false; for (auto& x : items) if (std::fabs(r.hz - x.hz) < tol) there = true;
-            if (!there && r.active && ++r.missing >= 3) { r.active = false; out->row("Gone", f(r.hz), "no longer there", -120.f); }
+            if (!there && r.active && ++r.missing >= 3) { r.active = false; out->row("Gone", f(r.hz), "no longer there", -120.f, r.hz); }
         }
         items_ = items;
         if (!items_.empty()) out->good((float)items_[0].level, 0); else out->energy();

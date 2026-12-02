@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Turns the MP4 fragments that ROUTE delivers (one stream of init + media segments per component, e.g. HEVC video and audio) into one MPEG-2
 // transport stream, the input of the HLS pipeline. Timestamps of the components keep their common timeline.
 #pragma once
@@ -22,6 +25,9 @@ public:
     // The same with a time limit: returns 0 when nothing came within timeoutMs, and -1 when the stream has ended.
     int readTimed(uint8_t* buf, int size, int timeoutMs);
     void stop();
+    // Ends the components with an id below `id`: their input is closed, their demuxer thread is joined, and later data for them is ignored.
+    // A service change calls it, as its components are never used again (ids are not reused); without it every change left two threads behind.
+    void retireBefore(int id);
 
     std::string error() const;
     int streamCount() const;           // streams in the output, 0 until the header is written
@@ -29,7 +35,9 @@ public:
     // Codecs that could not be put into the output (for example AC-4 audio), by name; those components are dropped.
     std::vector<std::string> droppedCodecs() const;
 
-    // Waits (up to the given time) for components that have not shown an init segment before writing the header.
+    // Waits (up to the given time) for components that have not shown an init segment before writing the header, until a picture and a sound
+    // track are there. A component whose init segment comes later is still taken in: the output starts again with it (new PSI tables, the
+    // timestamps go on, the picture of a component new to the output from its next key frame).
     void setStartupWaitMs(int ms);
     // Paces the output to the timestamps: segments arrive in bursts (a second of picture at once), a player needs the pictures at their rate. The
     // first packet leaves `latencyMs` after it was ready and the others by their timestamps; a stream that falls behind is anchored again.

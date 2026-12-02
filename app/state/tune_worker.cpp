@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // tune_worker.h: one tuning thread per engine, fed through a LatestSlot.
 #include "tune_worker.h"
 #include "dect2/common/latest_slot.h"
@@ -77,6 +80,14 @@ void flush(dect2::Engine& e, int maxMs) {
     Worker* w = nullptr;
     { std::lock_guard<std::mutex> lk(gMu); auto it = gW.find(&e); if (it != gW.end()) w = it->second.get(); }
     if (w) w->slot.waitIdle(std::chrono::milliseconds(maxMs));
+}
+
+void discard(dect2::Engine& e, int maxMs) {
+    Worker* w = nullptr;
+    { std::lock_guard<std::mutex> lk(gMu); auto it = gW.find(&e); if (it != gW.end()) w = it->second.get(); }
+    if (!w) return;
+    w->slot.drop();   // a retune posted for the old mode would apply its old rate and centre to the restarted radio
+    w->slot.waitIdle(std::chrono::milliseconds(maxMs));
 }
 
 void forget(dect2::Engine& e) {

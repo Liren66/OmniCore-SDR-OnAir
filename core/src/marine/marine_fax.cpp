@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Weather fax (radiofax) on USB audio: decoder and an endless test transmission.
 //
 // Facts used (checked against fldigi src/wefax/wefax.cxx, which follows HAMFAX and ITU-T T.3 / WMO No. 386):
@@ -8,6 +11,7 @@
 //    centred on the line boundary), then one white line before the image (tx phasing, ENDPHASING)
 // Not covered: inverted phasing (black pulse on white), colour fax, line rates other than 60/90/100/120/180/240.
 #include "dect2/marine/marine_fax.h"
+#include "dect2/common/diag.h"
 #include "dect2/common/window.h"
 #include <algorithm>
 #include <atomic>
@@ -384,7 +388,11 @@ struct FaxDecoder::State {
             lpm = 0;
             for (int cand : kLpmChoices)
                 if (std::fabs(est / cand - 1.0) < 0.03) lpm = cand;
-            if (lpm == 0) { chain.clear(); return; }
+            if (lpm == 0) {
+                DIAG_DEBUG_EVERY(688353, 10.0, "The fax phasing pulses are %.1f ms apart, which matches no standard line rate, so the lock is dropped and the search restarts.", 1000.0 * sp / fs);
+                chain.clear();
+                return;
+            }
         }
         curLpm = lpm;
         st.lpm = lpm;
@@ -549,6 +557,17 @@ struct FaxDecoder::State {
         freeFrom = nAud;                         // the picture before the stop tone is not the next one
     }
 
+    // Start now: the picture starts at the current sample, one line of the rate set (120 lpm unless set), no phasing needed.
+    void startNow() {
+        if (!ready) return;
+        const int lpm = lpmSet.load() > 0 ? lpmSet.load() : 120;
+        locked = false;
+        chain.clear();
+        pulses.clear();
+        startFree(lpm, fs * 60.0 / lpm, nAud);
+        publishStatus();
+    }
+
     // A tone (300, 450 or 675 Hz) lies far below the black level, so the discriminator sits at its lower limit for the
     // whole tone. Rows of the last few that spend a good part of their length there are the tone, not the picture.
     void truncateRows(int64_t) {
@@ -629,7 +648,7 @@ struct FaxDecoder::State {
 
     void startImage(int kImg) {
         imgW = faxImageWidth(st.ioc);
-        if (imgW <= 0) imgW = faxImageWidth(576);
+        if (imgW <= 0) { DIAG_DEBUG(163893, "The fax IOC %d has no known picture width, so the width for IOC 576 is used.", st.ioc); imgW = faxImageWidth(576); }
         const double m = manualPpm.load();
         double a;
         if (autoSlant.load()) {
@@ -712,7 +731,7 @@ struct FaxDecoder::State {
         std::vector<uint8_t> row(W);
         bool any = false;
         while (static_cast<double>(nAud) >= imgStart + (rowIdx + 1) * Puse + 4) {
-            if (rowIdx >= cap) { st.state = 3; break; }
+            if (rowIdx >= cap) { DIAG_EVERY(150895, 10.0, "The fax picture reached the limit of %d lines, so it ends here and later lines are not drawn.", cap); st.state = 3; break; }
             const double s = imgStart + rowIdx * Puse;
             const double spp = Puse / W;
             if (rowIdx == 0) nvAvg = -1;
@@ -974,6 +993,18 @@ void FaxDecoder::setMaxLines(int n) { s_->maxLines = std::max(1, n); }
 void FaxDecoder::reset() {
     std::lock_guard<std::mutex> lk(s_->procMtx);
     s_->resetAll();
+}
+
+void FaxDecoder::startNow() {
+    std::lock_guard<std::mutex> lk(s_->procMtx);
+    s_->startNow();
+}
+
+void FaxDecoder::stopNow() {
+    std::lock_guard<std::mutex> lk(s_->procMtx);
+    if (!s_->ready) return;
+    s_->onStopTone(s_->nAud);
+    s_->publishStatus();
 }
 
 void FaxDecoder::push(const float* audio, size_t n) {

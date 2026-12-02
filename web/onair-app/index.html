@@ -17,6 +17,7 @@
     <button id="modebtn" class="pill" title="Choose a mode (M)"><span id="modename">Mode</span></button>
     <button id="startbtn" class="p" title="Start or stop the receiver (S)">Start</button>
     <button id="listenbtn" title="Hear the receiver's audio (L)">Listen</button>
+    <span id="buf" class="badge" title="The audio ran dry; it is refilling" hidden>buffering</span>
     <input id="vol" type="range" min="0" max="100" value="80" title="Volume" aria-label="Volume">
     <button id="recbtn" title="Record the raw IQ samples on the server (owner)">Record</button>
     <button id="settingsbtn" title="Settings (owner)">Settings</button>
@@ -32,13 +33,20 @@
       <canvas id="spec" width="1024" height="160"></canvas>
       <canvas id="wf" width="1024" height="260"></canvas>
       <div id="tuneline"></div>
+      <div id="passband" class="passband" aria-hidden="true"><i class="pb-edge pb-l" title="Drag to change the width"></i><i class="pb-edge pb-r" title="Drag to change the width"></i></div>
       <div class="spec-tools">
         <label>Rows/s <select id="fps"><option>2</option><option>5</option><option selected>10</option><option>20</option></select></label>
-        <label>Bins <select id="bins"><option>256</option><option>512</option><option selected>1024</option><option>2048</option></select></label>
+        <label>Bins <select id="bins"><option value="auto" selected>Auto</option><option>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
         <span class="zoom"><button id="zoomout" title="Zoom out (Ctrl or Cmd with the wheel zooms about the pointer)">&minus;</button><button id="zoomtxt" title="The whole capture">1&times;</button><button id="zoomin" title="Zoom in">+</button></span>
         <label><input type="checkbox" id="specon" checked> Spectrum</label>
         <span id="specinfo" class="muted"></span>
       </div>
+    </div>
+    <div id="demodbar" class="demodbar" role="toolbar" aria-label="Listening">
+      <div class="modes"><button data-mode="am">AM</button><button data-mode="nfm">NFM</button><button data-mode="wfm">WFM</button><button data-mode="usb">USB</button><button data-mode="lsb">LSB</button><button data-mode="cw">CW</button></div>
+      <label>Bandwidth <select id="bwsel" aria-label="Bandwidth"></select></label>
+      <label>Squelch <input id="sq" type="range" min="-150" max="0" step="1" value="-150" aria-label="Squelch" title="Mutes weak signals; all the way left is off"></label>
+      <label><input type="checkbox" id="agc" checked> AGC</label>
     </div>
     <div id="quick" class="quick"></div>
   </section>
@@ -99,6 +107,7 @@
 <script src="lib.js"></script>
 <script src="spectrum.js"></script>
 <script src="panels.js"></script>
+<script src="worklet.js"></script>
 <script src="audio.js"></script>
 <script src="app.js"></script>
 </body>

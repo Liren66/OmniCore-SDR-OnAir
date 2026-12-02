@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // P25 Phase 1 screens: the current call (unit ID, talkgroup, emergency, encryption, voice), the call log (calls, voice grants, data
 // packets), the trunking system (site, adjacent sites, channel identifiers), the talkgroups with their activity, the decoded control
 // messages, and a "?" about the mbelib library the voice needs (docs/CODECS.md). Receive only; encrypted calls are only reported.
@@ -42,13 +45,15 @@
 #include <map>
 #include <vector>
 #include "trunkpool/trunk1.h"
+#include "dect2/common/diag.h"
 
 namespace {
 
-struct Pushed { bool was = false; float vol = -1; bool mute = false; };   // per receiver: the voice radio's tick shares this file's state with the control radio's
+struct Pushed { bool was = false; float vol = -1; bool mute = false; int demod = -1; };   // per receiver: the voice radio's tick shares this file's state with the control radio's
 struct State {
     int view = 0;                        // 0 now, 1 calls, 2 trunking, 3 talkgroups, 4 messages, 5 follow
     float hang = 2.0f;
+    int demod = 0;                       // the demodulator (P25Receiver::Demod): 0 Auto, 1 C4FM, 2 simulcast (LSM)
     std::map<int, Pushed> pushed;
 };
 State S;
@@ -98,7 +103,7 @@ std::string tgFile() { return plat::dataDir() + "/trunk_talkgroups.csv"; }
 
 void tgLoad(const std::string& path, bool merge) {
     std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
-    if (!f) { T.status = "cannot open " + path; return; }
+    if (!f) { DIAG_DEBUG(901821, "The P25 talkgroup list %s could not be opened, so no talkgroups were loaded.", path.c_str()); T.status = "cannot open " + path; return; }
     std::stringstream ss; ss << f.rdbuf();
     std::string err; int skipped = 0;
     const int n = T.ctl.tgs.importCsv(ss.str(), &err, &skipped, merge);
@@ -107,7 +112,7 @@ void tgLoad(const std::string& path, bool merge) {
 void tgSave(const std::string& path) {
     std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
     if (f) f << T.ctl.tgs.exportCsv();
-    else T.status = "cannot write " + path;
+    else { DIAG(404247, "Writing the P25 talkgroup list %s failed (the folder may be read-only), so it was not saved.", path.c_str()); T.status = "cannot write " + path; }
 }
 
 bool live(const App& a) { return a.rx.standard == 51; }   // the engine reports its standard code minus one
@@ -501,6 +506,7 @@ void trunkTick(App& a) {
         fc.hangSec = S.hang;
         T.ctl.follower.setConfig(fc);
         T.voicePick = (int)pf.getI("p25follow.voicepick", 0);
+        S.demod = (int)pf.getI("p25.demod", 0);
     }
     if (T.on && !T.owner && live(a) && p25Family(a)) T.owner = a.rxId;   // on by default: the first running P25 receiver owns the follower
     if (T.owner && a.rxId != T.owner) return;   // the follower belongs to another receiver; this one (the voice radio) only decodes
@@ -760,15 +766,24 @@ void followView(App& a) {
     ImGui::SameLine(0, 10 * gUi);
     bool so = T.ctl.tgs.scanOnly();
     if (ImGui::Checkbox("scan list only", &so)) T.ctl.tgs.setScanOnly(so);
+    ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("%s", tr("Demodulator"));
+    ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(150 * gUi);
+    const char* const demodNames[] = {tr("Auto"), tr("C4FM"), tr("Simulcast (LSM)")};
+    if (ImGui::BeginCombo("##p25demod", demodNames[S.demod])) {
+        for (int i = 0; i < 3; i++) if (ImGui::Selectable(demodNames[i], S.demod == i)) S.demod = i;
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Simulcast sites send the same signal from several towers; use this when C4FM decodes poorly"));
     if (ch) T.ctl.follower.setConfig(fc);
     voicePicker(a);
     {   // the settings are kept
         plat::Prefs& pf = plat::basePrefs();
-        const std::string cur = std::to_string(T.on) + "," + std::to_string(fc.allowRetune) + "," + std::to_string(fc.followPhase2) + "," + std::to_string(fc.maxSlices) + "," + std::to_string(S.hang) + "," + std::to_string(T.voicePick);
+        const std::string cur = std::to_string(T.on) + "," + std::to_string(fc.allowRetune) + "," + std::to_string(fc.followPhase2) + "," + std::to_string(fc.maxSlices) + "," + std::to_string(S.hang) + "," + std::to_string(T.voicePick) + "," + std::to_string(S.demod);
         if (cur != T.lastPrefs) {
             if (!T.lastPrefs.empty()) {
                 pf.setB("p25follow.on", T.on); pf.setB("p25follow.retune", fc.allowRetune); pf.setB("p25follow.p2", fc.followPhase2);
                 pf.setI("p25follow.slices", fc.maxSlices); pf.setD("p25follow.hang", S.hang); pf.setI("p25follow.voicepick", T.voicePick);
+                pf.setI("p25.demod", S.demod);
             }
             T.lastPrefs = cur;
         }
@@ -850,13 +865,14 @@ void tick(App& a) {
     if (live(a)) appcodec::voiceCodecTick("imbe");   // the user's codec plug-in (docs/CODECS.md), loaded whichever tab is shown
     trunkTick(a);
     Pushed& ps = S.pushed[a.rxId];
-    if (!a.engine.running()) { ps.was = false; return; }
+    if (!a.engine.running()) { ps.was = false; ps.demod = -1; return; }
     dect2::P25Receiver& r = a.engine.p25();
     if (!ps.was || a.volume != ps.vol || a.muted != ps.mute) {   // the sound controls are shared with the other modes
         r.setVolume(a.volume); r.setMuted(a.muted);
         a.engine.p25p2().setVolume(a.volume); a.engine.p25p2().setMuted(a.muted);   // the followed Phase 2 calls
         ps.vol = a.volume; ps.mute = a.muted;
     }
+    if (ps.demod != S.demod) { r.setDemodulator((dect2::P25Receiver::Demod)S.demod); ps.demod = S.demod; }
     ps.was = true;
 }
 
@@ -882,7 +898,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    if (resultsClearButton("p25")) a.engine.p25().clearResults();
+    if (resultsClearButton("p25")) a.engine.clearResults(52);   // also the whole-span receivers
     const auto& tg = a.rx.p25.talkgroups;
     if (!ImGui::BeginTable("##p25l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("TG"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);

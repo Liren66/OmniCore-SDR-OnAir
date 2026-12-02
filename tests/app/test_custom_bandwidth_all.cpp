@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Custom bandwidth and sample rate in EVERY registered mode (3.6; docs/BANDWIDTH-AUDIT.md). The owner's rule: the default of a mode stays
 // its default, and the user can set any bandwidth and any rate in every mode, with nothing clamped (a limit only warns).
 //
@@ -151,6 +154,7 @@ int main(int argc, char** argv) {
     CHECK(rows.size() > 120, "only %zu rows read from the mode table", rows.size());
     std::vector<const ModeTuning*> tunings;
     for (const auto& m : modeTunings()) tunings.push_back(&m);
+    int engineRow = 0;   // modes that reach the engine-start step, for ONAIR_TEST_SHARD
     // the six classic families have no registry row (applyBandwidth() holds their values): DVB-T2 / DVB-T, ATSC, DAB, ATSC 3.0, ISDB-T, FM
     static std::vector<ModeTuning> classic;
     {
@@ -271,6 +275,12 @@ int main(int argc, char** argv) {
         }
         // 5. it reaches the engine: the receiver runs at the rate the plan gave, and is processing signal
         if (quick) continue;
+        // ONAIR_TEST_SHARD=k/N: the engine starts of every N-th mode only (the CI runs four parts side by side instead of one serial test of
+        // about 900 starts, docs/CI-FAST.md (4.7)); the plan checks above run in every part
+        if (const char* sh = std::getenv("ONAIR_TEST_SHARD")) {
+            int k = 1, n = 1;
+            if (std::sscanf(sh, "%d/%d", &k, &n) == 2 && n > 1 && (engineRow++ % n) != k - 1) continue;
+        }
         if (const char* only = std::getenv("ONAIR_TEST_MODES")) { const std::string l = std::string(",") + only + ","; if (l.find(std::string(",") + mt->id + ",") == std::string::npos) continue; }   // debugging: the engine starts of these modes only
         TuneSettings wide = ownTune(*mt), typed = ownTune(*mt);
         rxApplyWidth(wide, 6.0, mt->minSampleRate);
@@ -335,6 +345,20 @@ int main(int argc, char** argv) {
     CHECK(readFile("server/server_host.cpp").find("rxApplyWidth(t") != std::string::npos, "the headless server does not apply the custom bandwidth");
     CHECK(readFile("core/src/net/remote_api.cpp").find("/api/v1/capture_bandwidth") != std::string::npos, "the remote API has no capture_bandwidth");
     CHECK(readFile("core/src/mcp/mcp_tools.cpp").find("capture_bandwidth_khz") != std::string::npos, "the MCP set_radio tool has no capture_bandwidth_khz");
+
+    // DMR whole span (Discord): a typed rate above the mode's own must open the radio's analogue filter with it (1.75 MHz at 5 Msps cut every carrier outside +-0.9 MHz)
+    {
+        const ModeTuning* d = modeTuning(10);
+        DeviceInfo hackrf; hackrf.kind = DeviceInfo::HackRF;
+        if (d) for (double hz : {5e6, 6e6, 8e6, 10e6, 20e6}) {
+            TuneSettings t = ownTune(*d);
+            const double own = t.basebandFilterHz;
+            rxApplyRate(t, hz, rateLimitsOf(hackrf), d->minSampleRate);
+            const uint32_t bw = hackrfFilterFor(t);
+            CHECK(bw >= 0.45 * hz || own == 0, "DMR at %g Msps: the HackRF filter stays at %u Hz", hz / 1e6, bw);
+        }
+        if (d) { TuneSettings t = ownTune(*d); const double own = t.basebandFilterHz; rxApplyRate(t, d->sampleRate, rateLimitsOf(hackrf), d->minSampleRate); CHECK(t.basebandFilterHz == own, "DMR at its own rate: the filter must not change"); }
+    }
 
     if (fails) std::printf("custom bandwidth, all modes: %d FAILED\n", fails);
     else std::printf("custom bandwidth, all modes: all passed (%zu mode-table rows, %d with a tuning, %d engine standards incl. plugin, %d engine starts)\n", rows.size(), rowsWithTuning, planned, engines);

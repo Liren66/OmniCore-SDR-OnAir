@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/fastscan/scanner.h"
 #include "dect2/engine/sig_ident.h"
 #include "dect2/common/threadpool.h"
@@ -159,6 +162,16 @@ struct Job { int hop = -1; std::vector<cf32> buf; double t = 0; };
 bool FastScanner::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, RunHooks& hk, std::string& err) {
     if (plan_.hops.empty()) { err = "not configured"; return false; }
     if (std::fabs(src.sampleRate() - plan_.rateHz) > 1.0) { err = "the radio runs at a different sample rate than the plan"; return false; }
+    sweep::ScanHints hints;
+    hints.dwellSec = plan_.dwellSec;
+    hints.lowHz = hints.highHz = plan_.hops[0].centerHz;
+    for (const Hop& h : plan_.hops) { hints.lowHz = std::min(hints.lowHz, h.centerHz); hints.highHz = std::max(hints.highHz, h.centerHz); }
+    if (plan_.hops.size() > 1) hints.stepHz = std::fabs(plan_.hops[1].centerHz - plan_.hops[0].centerHz);
+    struct ScanSession {   // scanBegin once here; scanEnd on every way out of run()
+        sweep::SweepSource& s;
+        ScanSession(sweep::SweepSource& src, const sweep::ScanHints& h) : s(src) { s.scanBegin(h); }
+        ~ScanSession() { s.scanEnd(); }
+    } session(src, hints);
     const auto clock = hk.clock ? hk.clock : std::function<double()>(wall);
     constexpr int kBufs = 3;
     std::vector<Job> pool(kBufs);
@@ -248,6 +261,7 @@ bool FastScanner::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, 
     int tuned = -1;
     size_t oi = 0;
     uint64_t pass = 0;
+    const std::vector<int> baseOrder = plan_.order;
     auto passStart = Clock::now();
     while (!(cancel && cancel->load())) {
         int hop = plan_.order[oi % plan_.order.size()];
@@ -255,7 +269,7 @@ bool FastScanner::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, 
         const bool parked = pk >= 0;
         if (parked) hop = pk;
         if (hop != tuned) {
-            if (!src.retune(plan_.hops[hop].centerHz, err)) { ok = false; break; }
+            if (!src.retuneFast(plan_.hops[hop].centerHz, err)) { ok = false; break; }
             if (plan_.settleSec > 0) src.discard(plan_.settleSec);
             tuned = hop;
             parkedCenterHop = hop;
@@ -294,6 +308,14 @@ bool FastScanner::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, 
                 st_.passes = pass; st_.passSec = sec;
                 st_.mhzPerSec = sec > 0 ? plan_.coveredHz / 1e6 / sec : 0;
                 st_.hopsPerSec = sec > 0 ? (double)plan_.order.size() / sec : 0;
+            }
+            if (cfg_.revisitFactor > 1) {   // smart revisit: busy hops come round more often than quiet ones
+                std::lock_guard<std::mutex> g(m_);
+                const std::vector<int> w = hopWeights(plan_, tracker_.hits(), clock(), cfg_.revisitRecentSec, cfg_.revisitFactor);
+                bool busy = false;
+                for (int x : w) busy = busy || x > 1;
+                plan_.order = busy ? revisitOrder(w) : baseOrder;
+                oi = 0;
             }
             if (hk.onPass) hk.onPass(stats());
             if (hk.maxPasses > 0 && (int)pass >= hk.maxPasses) break;

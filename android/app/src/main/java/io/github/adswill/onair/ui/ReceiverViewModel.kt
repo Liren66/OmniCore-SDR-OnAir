@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.ui
 
 import android.app.Application
@@ -151,6 +154,8 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun startRecording() = repo.startRecording()
     fun stopRecording() = repo.stopRecording()
     fun recordingCapMb(): Int = repo.recordingCapMb()
+    fun recordingAutoSave(): Boolean = repo.recordingAutoSave()
+    fun setRecordingAutoSave(on: Boolean) = repo.setRecordingAutoSave(on)
     fun setRecordingCapMb(mb: Int) = repo.setRecordingCapMb(mb)
     fun lastRecording(): java.io.File? = repo.lastRecording()
     fun clearRecordingNote() = repo.clearRecordingNote()
@@ -184,6 +189,12 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Use a saved network radio: its kind becomes the source and its address the endpoint. */
     fun useNetworkRadio(r: NetworkRadio) {
+        if (r.kind == SourceKind.NETWORK) {   // a type of the core's network list (SDR++ server): the list holds it, the source is "network"
+            val t = io.github.adswill.onair.netradio.NetRadioType.ofKey(r.netKey) ?: return
+            repo.radios.addNetworkRadio(io.github.adswill.onair.netradio.AddNetworkRadioForm(t, r.host, r.port.toString(), label = r.name))
+            if (settings.value.source != SourceKind.NETWORK) repo.chooseSource(SourceKind.NETWORK) else repo.refreshCaps()
+            return
+        }
         repo.setEndpoint(r.kind, r.host, r.port)
         if (settings.value.source != r.kind) repo.chooseSource(r.kind) else repo.refreshCaps()
     }
@@ -194,8 +205,15 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun setSound(volume: Float, muted: Boolean) = repo.setSound(volume, muted)
     val codecs get() = repo.codecs
     fun importCodec(uri: Uri) = repo.importCodec(uri)
-    fun removeCodec() = repo.removeCodec()
+    val codecList get() = repo.codecList
+    val codecImport get() = repo.codecImport
+    fun refreshCodecList() = repo.refreshCodecList()
+    fun confirmCodecImport() = repo.confirmCodecImport()
+    fun cancelCodecImport() = repo.cancelCodecImport()
+    fun removeCodecFile(file: String) = repo.removeCodecFile(file)
     fun cdrListen(serviceId: Int) = repo.cdrListen(serviceId)
+    suspend fun drmSlide(lastSeq: Long) = repo.drmSlide(lastSeq)
+    suspend fun drmJournaline(id: Int) = repo.drmJournaline(id)
     fun setGeneral(demod: Demod, squelch: Boolean, squelchAuto: Boolean, squelchDb: Float) = repo.setGeneral(demod, squelch, squelchAuto, squelchDb)
 
     // display

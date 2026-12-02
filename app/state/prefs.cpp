@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/codec/codec_paths.h"
 #include "dect2/net/ws_trace.h"
 // Saved settings: loadPrefs() and savePrefs(). The plain keys (a flag, a number with limits, a text) are one table, kKeys,
@@ -99,14 +102,17 @@ const std::vector<PrefKey>& keyTable() {
         flagB("agcOn", AT(a.agcOn), false),   // Auto gain: the Auto choice survives a restart (#342)
         shared(scaled("uiTextScale", AT(a.uiTextScale), 100, 100, 0.8, 2, true)),
         shared(flagI("touchUi", AT(a.touchUi), false)), shared(scaled("touchScale", AT(a.touchScale), 100, 135, 1.0, 2, true)),
+        shared(num("touchSize", AT(a.touchSize), 2, 0, 4, true)),
         num("tetraSlotMode", AT(a.tetraSlotMode), 0, 0, 3, true), num("tetraSlotNum", AT(a.tetraSlotNum), 1, 1, 4, true),
         num("tetraSlotId", AT(a.tetraSlotId), 0, 0, 16777215, true),
-        num("tetraSingle", AT(a.tetraSingle), 0, 0, 1, true),
+        real("audioBoostDb", AT(a.audioBoostDb), 0.0, 24.0),
+        num("tetraSingle", AT(a.tetraSingle), 0, 0, 1, true), num("tetraPlayUnknown", AT(a.tetraPlayUnknown), 0, 0, 1, true),
         num("tetraSearchPct", AT(a.tetraSearchPct), 72, 1, 99, true),
         num("wfMap3", AT(a.wf.map), cmap::NavyHeat, -1, (int)Waterfall::NumMaps - 1, true),   // 3.0: a new key, everyone starts on Navy heat (the old looks set their own maps)
         flagB("wfAutoFloor", AT(a.wf.autoTrack), true),   // new key with the floor-anchored range (3.0): everyone starts on auto
         flagB("specAutoDb", AT(a.specAutoDb), true), flagB("specPerHz", AT(a.specPerHz), true),
         flagB("wfAvg", AT(a.wf.rowAverage), false, false, true), flagB("wfClock", AT(a.wf.clockLabels), false, false, true),
+        real("wfRowTau", AT(a.wf.rowTau), 0.0, 2.0),
         real("wfGamma", AT(a.wf.gamma), 0.4, 2.5),
         real("wfSat", AT(a.wf.sat), 0.0, 2.0),
         real("wfBright", AT(a.wf.brightness), -0.5, 0.5), real("wfContrast", AT(a.wf.contrast), 0.25, 4),
@@ -115,7 +121,7 @@ const std::vector<PrefKey>& keyTable() {
         flagB("wf3dSmooth", AT(a.wf.s3d.smooth), false), flagB("wf3dPeak", AT(a.wf.s3d.peak), true), flagB("wf3dMarker", AT(a.wf.s3d.marker), true),
         flagB("wf3dShade", AT(a.wf.s3d.shade), true), num("wf3dPreset", AT(a.wf.s3d.preset), 0, 0, w3d::NumPresets - 1),
         real("wf3dYaw", AT(a.wf.s3d.cam.yaw), -3.2, 3.2), real("wf3dPitch", AT(a.wf.s3d.cam.pitch), 0.03, 1.553), real("wf3dDist", AT(a.wf.s3d.cam.dist), 0.35, 8),
-        text("wfCustom", AT(a.wfCustom)), text("specMarkers", AT(a.specMarkers)),
+        text("wfCustom", AT(a.wfCustom)), text("specMarkers", AT(a.specMarkers)), shared(text("notchList", AT(a.notchText))),
         num("traceColor", AT(a.traceColor), 0, 0, cmap::kNumTracePresets - 1, true), num("holdColor", AT(a.holdColor), -1, -1, cmap::kNumTracePresets - 1, true),
         flagB("minHold", AT(a.minHold), false, false, true), flagB("showLive", AT(a.showLive), false, false, true),
         flagB("nbOn", AT(a.nbOn), false, false, true), real("nbThr", AT(a.nbThr), 2, 40), real("nbWidthUs", AT(a.nbWidthUs), 2, 2000),
@@ -130,7 +136,7 @@ const std::vector<PrefKey>& keyTable() {
         flagB("specReadout", AT(a.specReadout), false, false, true), flagB("specDbm", AT(a.specDbm), false, false, true),
         num("specLook", AT(a.specLook), 1, 0, slook::NumLooks - 1, true), num("tunerLook", AT(a.tunerStyle), 1, 0, 1, true), num("specAxisLabels", AT(a.specAxisLabels), -1, -1, 1, true),
         real("specLabelSize", AT(a.specLabelSize), 0.7, 1.6), num("specSmoothTrace", AT(a.specSmoothTrace), -1, -1, 4, true),
-        num("videoFit", AT(a.video.fit), 0, 0, 3, true), flagB("specNfMarker", AT(a.specNfMarker), false, false, true), flagB("specSmoothZoom", AT(a.specSmoothZoom), true, false, true),
+        num("videoFit", AT(a.video.fit), 0, 0, 3, true), flagB("specNfMarker", AT(a.specNfMarker), false, false, true), flagB("specSmoothZoom", AT(a.specSmoothZoom), true, false, true), num("specWheelAction", AT(a.specWheelAction), 0, 0, 2, true),
         num("specSnapHz", AT(a.specSnapHz), 0, 0, 1000000, true), flagB("wfLowPass", AT(a.wfLowPass), false, false, true), flagB("specZoomFft", AT(a.specZoomFft), true, false, true), num("specZoomMax", AT(a.specZoomMaxBins), 65536, 512, 1048576, true),
         num("specWindow", AT(a.specWindow), 0, 0, 4, true), real("specOverlap", AT(a.specOverlap), -1, 0.95), flagB("specResReadout", AT(a.specResReadout), true, false, true), flagB("wfSoft", AT(a.wfSoft), false, false, true),
         real("wfFloorBelow", AT(a.wf.autoBelow), 0, 40), real("wfFloorSpan", AT(a.wf.autoSpan), 20, 120),
@@ -164,6 +170,9 @@ const std::vector<PrefKey>& keyTable() {
         shared(numFix("dtmbBw", AT(a.dtmbBwMhz), 8, fixDtmbBw)),
         shared(numFix("isdbtBw", AT(a.isdbtBwMhz), 0, fixIsdbtBw)),
         shared(flagI("atvFm", AT(a.atvFm), false)),
+        shared(num("synthMediaKind", AT(a.tune.synth.mediaKind), 0, 0, 2, true)),   // Synthetic content (synth_media.h): built-in, a picture or a video file
+        shared(text("synthMediaPath", AT(a.tune.synth.mediaPath))),
+        shared(text("synthMediaAudio", AT(a.tune.synth.mediaAudio))),
         shared(num("atvNbtv", AT(a.atvNbtv), 0, 0, 2, true)),
         shared(num("atvNbtvLines", AT(a.atvNbtvLines), 32, 24, 240, true)),
         shared(scaled("atvNbtvFps", AT(a.atvNbtvFps), 10, 125, 1, 60, true)),
@@ -446,6 +455,7 @@ void loadPrefs(App& a) {
         const std::string lo = "wideMask" + std::to_string(k + 2) + "Lo", hi = "wideMask" + std::to_string(k + 2) + "Hi";
         if (d.has(lo.c_str())) a.wideFamMaskHi[k] = (uint64_t)(uint32_t)d.getI(lo.c_str(), 0) | ((uint64_t)(uint32_t)d.getI(hi.c_str(), 0) << 32);
     }
+    if (!d.has("wideDefaultV1")) applyWideDefaults(a);   // Whole span on by default (4.4): once, so a family switched off afterwards stays off
     {   // the whole-span detector's settings
         dect2::WideTuning& w = a.wideTuning;
         w.onDb = d.getD("wideOnDb", w.onDb); w.offDb = d.getD("wideOffDb", w.offDb); w.minSnrDb = d.getD("wideMinSnr", w.minSnrDb);
@@ -514,6 +524,7 @@ void savePrefs(const App& a) {
     saveSpectrumRanges(d, a);
     if (a.rxId > 1) { d.flush(); return; }   // a further receiver keeps only its own radio, mode, frequency and gains: everything else is shared and written by RX 1
     saveKeys(d, a, true);
+    d.setI("wideDefaultV1", 1);
     d.setI("wideMaskLo", (int)(uint32_t)(a.wideFamMask & 0xffffffffu)); d.setI("wideMaskHi", (int)(uint32_t)(a.wideFamMask >> 32));
     for (int k = 0; k < 2; k++) {
         const std::string lo = "wideMask" + std::to_string(k + 2) + "Lo", hi = "wideMask" + std::to_string(k + 2) + "Hi";

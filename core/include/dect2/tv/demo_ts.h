@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Built-in test multiplex for the synthetic transmitters: MPEG-2 programmes muxed into a transport stream.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
+#include "dect2/tv/mux_encode.h"
 
 namespace dect2 {
 
@@ -14,6 +18,7 @@ struct DemoTsService {
     std::string file;           // optional video file for this service only
     std::string camera;         // video device id (listVideoInputs); empty = default camera when liveCamera is set
     bool liveCamera = false;    // this programme is a live camera even when `camera` is empty (OS default)
+    MuxEncode enc;              // picture size, codec and bit rates of this programme (#458); defaults = the old fixed 640x360 MPEG-2 at 1.2 Mbit/s
     int generator = 0;          // 1..8: the live stream of Tools > Digital video generator N (Output: Transmitter); the transmitter remuxes these (#492)
 };
 
@@ -28,6 +33,8 @@ struct DemoTsIdentity {
 
 // A packet source for dvbt::Generator / atsc::Generator. The clip is encoded once per identity and padded with null
 // packets so that it fills `netBitrate` bits per second of the channel. A camera on any programme switches to a live mux.
+// Whether this build's FFmpeg has an encoder for the codec (0 MPEG-2, 1 H.264, 2 HEVC): the transmitter offers only these.
+bool muxCodecAvailable(int codec);
 std::function<void(uint8_t*)> demoTsSource(double netBitrate);
 std::function<void(uint8_t*)> demoTsSource(double netBitrate, const DemoTsIdentity& id);
 

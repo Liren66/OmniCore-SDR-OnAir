@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Settings window rules: the table is sound, the search finds rows across categories, reset goes to the default, export / import round trip.
 #include "../../app/ui/settings_table.h"
 #include "../../app/ui/settings_profile.h"
@@ -38,6 +41,23 @@ int main() {
     check(filter(t, "zzzqqq", "").empty(), "no match");
     check(!in(filter(t, "", kAudioC), "updCheck") && in(filter(t, "", kAudioC), "popTop"), "category filter");
 
+    // Unmodified wheel action is a persisted three-way choice in the Spectrum and waterfall page.
+    const Info* wheelAction = nullptr;
+    for (const Info& i : t) if (!strcmp(i.key, "specWheelAction")) wheelAction = &i;
+    check(wheelAction && wheelAction->kind == Kind::Choice && std::string(wheelAction->cat) == kDisplay,
+          "mouse wheel action is a spectrum/waterfall choice");
+    if (wheelAction) {
+        check(wheelAction->def == 0 && split(wheelAction->choices, '|').size() == 3,
+              "wheel action defaults to current VFO-band behaviour and has three options");
+        check(clampTo(*wheelAction, -1) == 0 && clampTo(*wheelAction, 9) == 2,
+              "wheel action rejects invalid saved values");
+    }
+    // Streamer tab: the master switch off, the three hide switches on
+    for (const char* k : {"streamerMode", "streamerHideLocation", "streamerHideCallsign", "streamerHideNetwork", "streamerHidePaths"}) {
+        const Info* r = nullptr;
+        for (const Info& i : t) if (!strcmp(i.key, k)) r = &i;
+        check(r && r->kind == Kind::Bool && std::string(r->cat) == kStreamer && r->def == (!strcmp(k, "streamerMode") || !strcmp(k, "streamerHideCallsign") ? 0 : 1), "Streamer row present with its default");
+    }
     // reset and changed marker
     const Info* gamma = nullptr;
     for (const Info& i : t) if (!strcmp(i.key, "wfGamma")) gamma = &i;

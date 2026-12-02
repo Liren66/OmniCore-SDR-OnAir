@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // QO-100 screens: the LNB oscillator (9750, 9739, 10000, 10600 MHz or custom) with the IF of the downlink worked out, tuning to the whole
 // downlink or the narrowband transponder, the beacon lock (LNB error in kHz and ppm, drift), the narrowband transponder as a zoomable
 // spectrum over a waterfall (a click puts the SSB dial there) with Listen, the wideband transponder with its DATV carriers and a
@@ -16,6 +19,7 @@
 #include "gfx/plot.h"
 #include "dect2/qo100/qo100_dsp.h"
 #include "dect2/qo100/qo100_gen.h"
+#include "dect2/qo100/qo100_plan.h"
 #include "dect2/qo100/qo100_rx.h"
 #include "dect2/qo100/qo100_tel.h"
 #include "dect2/specan/lnb_cal.h"
@@ -33,35 +37,77 @@ namespace {
 
 namespace q = dect2::qo100;
 
+// The narrowband waterfall. Every row is kept at the full resolution of the spectrum (one byte a bin, with the frequency of its first bin,
+// so rows made while the correction moved still line up) and the picture is drawn for what the view shows: zoomed in, every bin is a
+// column or more; zoomed out, a column shows the strongest bin under it.
 struct WfImage {
     gfx::Image* img = nullptr;
-    int W = 1024, H = 220;
-    std::vector<uint32_t> px;
+    static constexpr int W = 2048, H = 360;   // texture: columns across the view, rows of history (10 a second: 36 s)
+    struct Row { double f0 = 0, bin = 1; std::vector<uint8_t> v; };
+    std::vector<Row> rows;                    // ring, newest at head
+    int head = 0, count = 0;
+    std::vector<uint32_t> px, lut;
     bool dirty = false;
-    void push(const std::vector<float>& db, float lo, float hi) {
-        if (px.empty()) px.assign((size_t)W * H, 0xFF000000u);
-        std::copy_backward(px.begin(), px.end() - W, px.end());
-        const size_t n = db.size();
-        for (int x = 0; x < W && n; x++) {
-            size_t a = (size_t)x * n / W, b = std::max(a + 1, (size_t)(x + 1) * n / W);
-            float m = -200;
-            for (size_t k = a; k < b && k < n; k++) m = std::max(m, db[k]);
-            px[(size_t)x] = Waterfall::jet(std::clamp((m - lo) / std::max(1.f, hi - lo), 0.f, 1.f));
+    double vLo = 0, vHi = 0;
+    uint64_t pushes = 0, drawn = ~0ull;
+    void push(const std::vector<float>& db, double f0, double bin, float lo, float hi) {
+        if (rows.empty()) rows.resize((size_t)H);
+        head = (head + H - 1) % H; if (count < H) count++;
+        Row& r = rows[(size_t)head];
+        r.f0 = f0; r.bin = bin; r.v.resize(db.size());
+        const float sc = 255.f / std::max(1.f, hi - lo);
+        for (size_t k = 0; k < db.size(); k++) r.v[k] = (uint8_t)std::clamp((db[k] - lo) * sc, 0.f, 255.f);
+        pushes++;
+    }
+    void renderRow(int y, double viewLo, double dx) {
+        const Row& r = rows[(size_t)((head + y) % H)];
+        const long n = (long)r.v.size();
+        uint32_t* o = &px[(size_t)y * W];
+        for (int x = 0; x < W; x++) {
+            const double f = viewLo + x * dx;
+            long a = (long)std::floor((f - r.f0) / r.bin + 0.5), b = (long)std::floor((f + dx - r.f0) / r.bin + 0.5);
+            if (b <= a) b = a + 1;
+            if (b <= 0 || a >= n) { o[x] = 0xFF000000u; continue; }
+            a = std::max(0L, a); b = std::min(n, b);
+            uint8_t m = 0;
+            for (long k = a; k < b; k++) m = std::max(m, r.v[(size_t)k]);
+            o[x] = lut[m];
+        }
+    }
+    void render(double viewLo, double viewHi) {
+        if (count == 0 || viewHi <= viewLo) return;
+        if (pushes == drawn && viewLo == vLo && viewHi == vHi) return;
+        const bool same = viewLo == vLo && viewHi == vHi && !px.empty() && lutMap == Waterfall::curMap() && lutSat == Waterfall::sat;
+        const uint64_t k = pushes - drawn;   // new rows since the last picture
+        drawn = pushes; vLo = viewLo; vHi = viewHi;
+        if (lut.empty() || lutMap != Waterfall::curMap() || lutSat != Waterfall::sat) {
+            lut.resize(256); lutMap = Waterfall::curMap(); lutSat = Waterfall::sat;
+            for (int i = 0; i < 256; i++) lut[(size_t)i] = Waterfall::jet((float)i / 255.f);
+        }
+        const double dx = (viewHi - viewLo) / W;
+        if (same && k > 0 && k < (uint64_t)H) {   // only new rows: move the picture down and draw them at the top
+            std::copy_backward(px.begin(), px.end() - (long)(k * W), px.end());
+            for (int y = 0; y < (int)k && y < count; y++) renderRow(y, viewLo, dx);
+        } else {
+            px.assign((size_t)W * H, 0xFF000000u);
+            for (int y = 0; y < count; y++) renderRow(y, viewLo, dx);
         }
         dirty = true;
     }
-    void draw(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float u0, float u1) {
+    void draw(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
         if (!gGfx) return;
         if (!img) img = gGfx->createImage(W, H, 0xFF000000u);
-        if (img && dirty) { img->update(0, 0, W, H, px.data()); dirty = false; }
-        if (img) dl->AddImage(img->texture(), p0, p1, ImVec2(u0, 0), ImVec2(u1, 1));
+        if (img && dirty && !px.empty()) { img->update(0, 0, W, H, px.data()); dirty = false; }
+        if (img) dl->AddImage(img->texture(), p0, p1, ImVec2(0, 0), ImVec2(1, 1));
     }
+    int lutMap = -1; float lutSat = -1;
 };
 
 struct State {
     bool loaded = false;
     int loPreset = 0;               // loPresets index, or the count = custom
     double customLoMhz = 9750;
+    int detail = 2;                 // narrowband spectrum detail 1 normal, 2 fine, 4 finest (prefs qo100Detail)
     bool autoCorr = true;           // correct the frequencies by the LNB error measured on the beacons
     double lnbPpm = 0;              // LNB error from the beacon calibration (WIP), applied to the LO (prefs qo100LnbPpm)
     double calBeaconMhz = 10489.750, calIfMhz = 0;   // LNB calibration inputs: the known beacon and its measured IF peak
@@ -96,6 +142,8 @@ struct State {
     RxTelemetry rx2;
     uint64_t rx2Seq = 0;
     std::string dvbsRefused;
+    q::LnbMemory lnbMem;            // the LNB error per LNB (nominal oscillator), prefs qo100LnbMem
+    double memSavedPpm = 1e9, memSavedT = -1e9;
 };
 State S;
 
@@ -120,6 +168,7 @@ void load() {
     S.customLoMhz = p.getD("qo100LoCustom", 9750);
     S.dialHz = p.getD("qo100Dial", 10489.600e6);
     S.autoCorr = p.getB("qo100AutoCorr", true);
+    S.detail = (int)p.getI("qo100Detail", 2) >= 4 ? 4 : (int)p.getI("qo100Detail", 2) >= 2 ? 2 : 1;
     S.lnbPpm = p.getD("qo100LnbPpm", 0);
     S.calBeaconMhz = p.getD("qo100CalBeaconMhz", 10489.750);
     S.listen = p.getB("qo100Listen", false);
@@ -129,11 +178,12 @@ void load() {
     S.cpuLimit = (float)std::clamp(p.getD("qo100Cpu", 0.7), 0.1, 4.0);
     S.autoListen = (int)std::clamp(p.getI("qo100AutoListen", 0), 0L, 2L);
     S.squelch = p.getB("qo100Squelch", true);
+    S.lnbMem.parse(p.getS("qo100LnbMem", ""));
 }
 void save() {
     auto& p = plat::prefs();
     p.setI("qo100LoPreset", S.loPreset); p.setD("qo100LoCustom", S.customLoMhz); p.setD("qo100Dial", S.dialHz); p.setI("qo100View", S.view);
-    p.setB("qo100AutoCorr", S.autoCorr);
+    p.setB("qo100AutoCorr", S.autoCorr); p.setI("qo100Detail", S.detail);
     p.setD("qo100LnbPpm", S.lnbPpm); p.setD("qo100CalBeaconMhz", S.calBeaconMhz);
     p.setI("qo100AutoMask", (long)S.autoMask); p.setI("qo100Slots", S.maxSlots); p.setD("qo100Cpu", S.cpuLimit);
     p.setI("qo100AutoListen", S.autoListen); p.setB("qo100Squelch", S.squelch);
@@ -220,6 +270,17 @@ void strip(App& a) {
     flowNext(10 * gUi);
     if (ImGui::Checkbox("Auto frequency correction", &S.autoCorr)) save();
     tip("On: the LNB's frequency error is measured on the CW beacons and every frequency shown is corrected by it.\nOff: no correction (for a GPS-locked LNB). The beacons are still measured and the error is shown.");
+    flowNext(10 * gUi);
+    {
+        const char* names[3] = {tr("Spectrum detail: normal"), tr("Spectrum detail: fine"), tr("Spectrum detail: finest")};
+        const int cur = S.detail >= 4 ? 2 : S.detail >= 2 ? 1 : 0;
+        ImGui::SetNextItemWidth(190 * gUi);
+        if (ImGui::BeginCombo("##qodetail", names[cur])) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(names[i], i == cur)) { S.detail = i == 2 ? 4 : i == 1 ? 2 : 1; save(); }
+            ImGui::EndCombo();
+        }
+        tip(tr("How finely the narrowband spectrum and waterfall are resolved: fine has half the bin width of normal, finest a quarter, so CW and digital carriers stand out and close stations separate. Costs a little more CPU, and the lock restarts when you change it."));
+    }
     flowBreak();
     lnbCalSection(a);
     flowNext(10 * gUi);
@@ -243,6 +304,7 @@ void strip(App& a) {
 }
 
 void lockLine(const App& a) {
+    ImGui::TextWrapped("%s", dect2::qo100::plainStatus(T(a), a.engine.running() && live(a)).c_str());
     const auto& t = T(a);
     const int st = live(a) ? t.state : -1;
     lamp("Beacons", st == 2 ? 1 : st == 3 ? 2 : st == 1 ? 3 : 0, (int)Ic::Lock); flowNext(10 * gUi);
@@ -301,6 +363,19 @@ void narrowView(App& a, float h) {
         plt::SetupAxisLimits(plt::X1, S.viewLo / 1e6, S.viewHi / 1e6, plt::Cond_Always);
         plt::SetupAxisLimits(plt::Y1, S.lo, S.hi, plt::Cond_Always);
         plt::SetupAxisFormat(plt::X1, "%.3f");
+        {   // the band plan: one shaded band per segment, named when it is wide enough on screen
+            int np = 0; const q::PlanSegment* pl = q::bandPlan(np);
+            auto al = [](ImVec4 c, float a) { c.w = a; return c; };
+            const ImVec4 kCol[q::kPlanUses] = {al(pal::warnAmber(), 0.22f), pal::accent(0.10f), pal::accent(0.18f), al(pal::okGreen(), 0.10f), pal::grey(0.05f), al(pal::warnAmber(), 0.08f)};
+            static const char* const kShort[q::kPlanUses] = {"beacon", "CW", "narrow digital", "digital", "SSB", "mixed"};
+            const double span = S.viewHi - S.viewLo;
+            for (int i = 0; i < np; i++) {
+                if (pl[i].hiHz < S.viewLo || pl[i].loHz > S.viewHi) continue;
+                plt::Spec s; s.FillColor = kCol[pl[i].use];
+                plt::PlotVBand("plan", pl[i].loHz / 1e6, pl[i].hiHz / 1e6, s);
+                if ((pl[i].hiHz - pl[i].loHz) / span > 0.07) plt::PlotText(kShort[pl[i].use], (pl[i].loHz + pl[i].hiHz) / 2e6, S.lo + 6);
+            }
+        }
         { plt::Spec s; s.FillColor = ImVec4(0.4f, 0.8f, 0.5f, S.listen ? 0.18f : 0.08f); plt::PlotVBand("USB", (S.dialHz + 300) / 1e6, (S.dialHz + 3000) / 1e6, s); }
         if (!ys.empty()) { plt::Spec s; s.LineColor = pal::accent(); plt::PlotLine("nb", xs.data(), ys.data(), (int)ys.size(), s); }
         const double bx[3] = {q::kLowBeaconHz / 1e6, q::kPskBeaconHz / 1e6, q::kHighBeaconHz / 1e6};
@@ -327,8 +402,8 @@ void narrowView(App& a, float h) {
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + wh), IM_COL32(8, 9, 10, 255));
     const float x0 = l > 0 ? l : p0.x, x1 = r > l ? r : p0.x + w;
     if (S.sliceHi > S.sliceLo) {
-        const double sp = S.sliceHi - S.sliceLo;
-        S.wf.draw(dl, ImVec2(x0, p0.y), ImVec2(x1, p0.y + wh), (float)((S.viewLo - S.sliceLo) / sp), (float)((S.viewHi - S.sliceLo) / sp));
+        S.wf.render(S.viewLo, S.viewHi);
+        S.wf.draw(dl, ImVec2(x0, p0.y), ImVec2(x1, p0.y + wh));
     }
     const float dxp = (float)(x0 + (S.dialHz - S.viewLo) / (S.viewHi - S.viewLo) * (x1 - x0));
     if (dxp >= x0 && dxp <= x1) dl->AddLine(ImVec2(dxp, p0.y), ImVec2(dxp, p0.y + wh), IM_COL32(100, 240, 130, 150));
@@ -366,8 +441,8 @@ void wideView(App& a, float h) {
     if (!on) ImGui::TextDisabled("no spectrum yet");
     else if (!t.wbOk) ImGui::TextDisabled("the wideband transponder (10491 - 10499 MHz) is outside the radio's band: Whole downlink, 10 Msps");
     else if (t.datv.empty()) ImGui::TextDisabled("no DATV carrier seen");
-    else if (ImGui::BeginTable("##qodt", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Downlink"); ImGui::TableSetupColumn("Symbol rate"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("");
+    else if (ImGui::BeginTable("##qodt", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("Downlink"); ImGui::TableSetupColumn("Symbol rate"); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn("Quality"); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         int i = 0;
         for (const auto& d : t.datv) {
@@ -376,7 +451,17 @@ void wideView(App& a, float h) {
             ImGui::Text("%.3f%s", d.rfHz / 1e6, d.beacon ? " beacon" : "");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("downlink %s, at the radio %s%s\n-3 dB width %.0f kHz", mhz(d.rfHz).c_str(), mhz(d.ifHz).c_str(), t.inverted ? " (inverted spectrum)" : "", d.bw3Hz / 1e3);
             ImGui::TableNextColumn(); ImGui::Text("%.0f ks/s", d.symRate / 1e3);
-            ImGui::TableNextColumn(); ImGui::Text("%.1f dB", d.snrDb);
+            {   // the carrier being decoded reports its own Es/N0 (the demodulator's); the others are estimated from the spectrum
+                const bool cur = decodingCarrier(a, d);
+                const double es = cur && S.rx2.dvbs.state > 0 ? (double)S.rx2.dvbs.snrDb : (double)d.snrDb;
+                const q::DatvQuality dq = q::datvQuality(es, cur, cur && S.rx2.dvbs.tsLock);
+                ImGui::TableNextColumn(); ImGui::Text("%s%.1f dB", cur ? "" : "~", es);
+                ImGui::TableNextColumn();
+                ImGui::TextColored(dq == q::kDatvGood || dq == q::kDatvLocked ? pal::okGreen() : dq == q::kDatvNone ? pal::grey() : pal::warnAmber(),
+                                   "%s", q::datvQualityName(dq));
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Es/N0 %.1f dB, %+.1f dB over what DVB-S2 QPSK 1/2 needs (about %.0f dB)%s", es, q::datvMarginDb(es), q::kDatvThresholdDb,
+                                                              cur ? "" : "\nestimated from the spectrum; decode the carrier for the demodulator's own reading");
+            }
             ImGui::TableNextColumn();
             if (d.looksDvbs) {
                 const bool cur = decodingCarrier(a, d);
@@ -731,6 +816,22 @@ void tick(App& a) {
     auto& r = a.engine.qo100();
     r.setLo(loHz());
     r.setAutoCorrection(S.autoCorr);
+    r.setNbDetail(S.detail);
+    {   // the LNB error remembered for this LNB starts the session already corrected; a lock refreshes it (at most every 30 s, when it moved 0.05 ppm)
+        double mem = 0;
+        r.setSeedErrorHz(S.lnbMem.recall(nominalLoHz(), mem) ? (mem - S.lnbPpm) * 1e-6 * loHz() : 0.0);
+        const auto& tl = T(a);
+        const double now = glfwGetTime();
+        if (live(a) && tl.state == 2 && tl.corrValid && tl.measurements > 5 && now - S.memSavedT > 30) {
+            const double total = S.lnbPpm + tl.lnbErrPpm;
+            if (std::fabs(total - S.memSavedPpm) > 0.05) {
+                S.lnbMem.remember(nominalLoHz(), total);
+                plat::prefs().setS("qo100LnbMem", S.lnbMem.serialize());
+                S.memSavedPpm = total;
+            }
+            S.memSavedT = now;
+        }
+    }
     if (!S.listenConv && !S.autoListen) r.setDialHz(S.dialHz);   // else the receiver moves it with the conversation
     r.setListen(S.listen);
     r.setVolume(a.volume); r.setMuted(a.muted);
@@ -786,7 +887,7 @@ void tick(App& a) {
         S.peakHold = std::max(t.nbPeakDb, S.peakHold - 0.05f);
         const float lo = std::floor((t.nbFloorDb - 8) / 10) * 10, hi = std::max(lo + 50, std::ceil((S.peakHold + 5) / 10) * 10);
         if (S.lo == S.hi || std::fabs(lo - S.lo) >= 10 || hi > S.hi || S.hi - hi >= 20) { S.lo = lo; S.hi = hi; }
-        S.wf.push(t.nb, t.nbFloorDb - 3, t.nbFloorDb + 35);
+        S.wf.push(t.nb, t.nbF0Hz, t.nbBinHz, t.nbFloorDb - 3, t.nbFloorDb + 35);
         S.sliceLo = t.nbF0Hz; S.sliceHi = t.nbF0Hz + t.nb.size() * t.nbBinHz;
     }
     if (!t.wb.empty()) {
@@ -841,8 +942,16 @@ void list(App& a) {
         static const char* const kB[] = {"CW beacon", "PSK beacon", "CW beacon"};
         char b[96];
         snprintf(b, sizeof b, "%.4f  %4.0f dB  %s##qs%d", s.rfHz / 1e6, s.snrDb, s.beacon >= 0 ? kB[s.beacon] : s.cls != dect2::kQoUnknown ? dect2::qo100ClassName(s.cls) : s.widthHz > 400 ? "SSB" : "carrier", i++);
-        if (ImGui::Selectable(b)) { setDial(s.widthHz > 400 ? s.rfHz - 600 : s.rfHz - 700); S.view = 0; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.0f Hz wide\nclick: put the dial on it", mhz(s.rfHz, 6).c_str(), s.widthHz);
+        const q::ClickTune ct = q::clickTune(s.rfHz, s.widthHz);
+        if (ImGui::Selectable(b)) { setDial(ct.dialHz); S.view = 0; }
+        if (ImGui::IsItemHovered()) {
+            const q::PlanSegment* seg = q::segmentAt(s.rfHz);
+            const std::string prob = q::planProblem(s.rfHz, s.widthHz);
+            double rel = 0; const bool hasRel = s.beacon != 1 && q::levelOverBeaconDb(t, s.levelDb, rel);
+            char lv[48] = ""; if (hasRel) snprintf(lv, sizeof lv, "\n%+.0f dB against the middle beacon", rel);
+            ImGui::SetTooltip("%s, %.0f Hz wide\nband plan: %s%s%s%s\nclick: tune it in as %s", mhz(s.rfHz, 6).c_str(), s.widthHz, seg ? seg->name : "outside",
+                              s.beacon >= 0 || prob.empty() ? "" : "\nnote: ", s.beacon >= 0 ? "" : prob.c_str(), lv, ct.mode);
+        }
     }
 }
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web 3.9: the whole receiver in a browser (docs/WEB-3.9.md). Mounted under /app on the web server (web_server.h AppHandler):
 //   /app/                 the page (web/onair-app: vanilla JS, no build step)
 //   /app/v1/...           the JSON API (status, modes, schema, panel, devices, settings, login) - docs/WEB-3.9.md lists it
@@ -59,7 +62,7 @@ private:
     bool serveStatic(const onair_web::AppRequest& r, onair_web::AppReply& out);
     std::string infoJson(const Who& w, bool tls);
     std::string statusJson();
-    bool control(const std::string& what, const std::map<std::string, dect2::JsonVal>& body, std::string& json, int& status);
+    bool control(const std::string& what, const std::map<std::string, dect2::JsonVal>& body, std::string& json, int& status, bool visitor = false);
     bool viewerMayWatch(std::string& why);
     static void json(onair_web::AppReply& out, int status, const std::string& body) { out.status = status; out.body = body; out.type = "application/json"; }
     static void err(onair_web::AppReply& out, int status, const std::string& msg);

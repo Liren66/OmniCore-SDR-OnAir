@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Lightning position (network): one station's processing (StationCore: time the sferics, discipline the sample clock, pick the best timing
 // source, produce the detections and the common-view readings) and the server's (ServerCore: check and decode packets, keep the station table,
 // correct the common-view clocks, match and locate). Both are pure (no sockets, no clock): the receiver (ltpos_rx.h) and the tests drive them.
@@ -120,5 +123,25 @@ private:
 
 // one strike as a telemetry row
 LtStrikeRow strikeRow(const Strike& s);
+
+// Great-circle (spherical, 6371 km) distance and initial bearing from point 1 to point 2; bearing in degrees clockwise from north, 0..360.
+void greatCircle(double lat1, double lon1, double lat2, double lon2, double& distKm, double& bearingDeg);
+
+// One strike as the alarm sees it. fixed is false for a strike with no position fix: it never fires.
+struct AlarmStrike { int64_t utcNs = 0; double lat = 0, lon = 0; bool fixed = false; };
+struct AlarmHit { bool fire = false; double distKm = 0, bearingDeg = 0; int64_t utcNs = 0; };
+
+// The strike distance alarm. Call every frame with the newest strikes (any order), whether the alarm is on or not: a strike is judged once,
+// only if it is newer than the last one seen. While off, strikes are marked seen and nothing fires. When on, the nearest new fixed strike
+// within maxKm of the station fires, and at most one fires per rateS seconds; a strike in range that falls inside that gap is dropped.
+// No station position (stationSet false): nothing fires.
+class StrikeAlarm {
+public:
+    AlarmHit feed(const std::vector<AlarmStrike>& strikes, bool on, bool stationSet, double stLat, double stLon, double maxKm, double nowS,
+                  double rateS = 60);
+private:
+    int64_t seenNs_ = INT64_MIN;
+    double lastS_ = -1e300;
+};
 
 } // namespace dect2::ltpos

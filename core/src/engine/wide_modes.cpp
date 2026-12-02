@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Whole-span decoding for the narrowband channel modes: see wide_modes.h.
 #include "dect2/engine/wide_modes.h"
 #include "dect2/channels/freq_db.h"
+#include "dect2/ale/ale_channels.h"
 #include "dect2/dmr/dmr_rx.h"
 #include "dect2/dpmr/dpmr_rx.h"
 #include "dect2/dstar/dstar_rx.h"
@@ -25,6 +29,7 @@
 #include "dect2/ale/ale_rx.h"
 #include "dect2/hdr/hdr_find.h"
 #include "dect2/hdr/hdr_rx.h"
+#include <type_traits>
 #include "dect2/ale/ale_tel.h"
 #include "dect2/drm/drm_find.h"
 #include "dect2/drm/drm_rx.h"
@@ -124,6 +129,8 @@ template <class Rx, class Tel> struct Bank : BankBase {
 
 struct WideModes::Impl {
     std::function<void(const std::string&)> log;
+    std::mutex codecMu;
+    std::function<std::unique_ptr<codec::SpeechCodec>()> fusionCodec;
     std::map<int, std::unique_ptr<BankBase>> banks;
     WideBank<DmrReceiver, DmrTelemetry>* dmr = nullptr;
     WideBank<M17Receiver, M17Telemetry>* m17 = nullptr;
@@ -145,6 +152,7 @@ struct WideModes::Impl {
     int pagerProtos = 3, pagerBauds = 7; bool pagerSelcall = false;   // the single receiver's settings, copied to every carrier's receiver (setPagerOptions)
     bool muted = false;
     float volume = 1.f;
+    int hdrProgram = 0;                 // setHdrProgram: the HD Radio program (0 = HD1) every carrier receiver plays
     int sel = 0;
     WideTuning tuning = [] { WideTuning t; t.cpuBudget = 0; return t; }();   // no CPU limit until the engine sets one (tests run faster than real time)
     double centerHz = 0;
@@ -164,10 +172,15 @@ struct WideModes::Impl {
         WideOps<Rx, Tel> o;
         o.outRate = outRate; o.occupiedHz = 60000; o.preRollSec = kPreRoll;
         o.log = [this](const std::string& line) { if (log) log(line); };
-        o.setup = [this](Rx& r) { commonSetup(r, log); r.setVolume(volume); };
+        o.setup = [this](Rx& r) { commonSetup(r, log); r.setVolume(volume); if constexpr (std::is_same_v<Rx, HdrReceiver>) r.setProgram(hdrProgram); };
         o.audio = [](Rx& r, bool play) { audioSwitch(r, play); };
         o.clear = [](Rx& r) { clearIf(r, 0); };
         return o;
+    }
+    void giveFusionCodec(FusionReceiver& r) {
+        std::function<std::unique_ptr<codec::SpeechCodec>()> f;
+        { std::lock_guard<std::mutex> g(codecMu); f = fusionCodec; }
+        if (f) if (auto c = f()) r.setSpeechCodec(std::move(c));
     }
     // the trunking control channels: no sound, no setSilent
     template <class Rx, class Tel> WideOps<Rx, Tel> dataOps(double outRate) {
@@ -201,8 +214,7 @@ struct WideModes::Impl {
                 continue;
             }
             if (m == 50 && bk->rate > 0) {   // ALE: the common channels and the database; only known channels are decoded
-                int cnt = 0; const AlePreset* pr = alePresets(cnt);
-                for (int i = 0; i < cnt; i++) if (std::fabs(pr[i].mhz * 1e6 - centerHz) < bk->rate / 2) v.push_back(pr[i].mhz * 1e6);
+                for (double f : aleActiveHz()) if (std::fabs(f - centerHz) < bk->rate / 2) v.push_back(f);   // the user's list, enabled channels in order
                 for (const FreqEntry& e : db) if (e.mode == "ale" && std::fabs((double)e.hz - centerHz) < bk->rate / 2) v.push_back((double)e.hz);
                 for (double f : extraPriors) if (std::fabs(f - centerHz) < bk->rate / 2) v.push_back(f);
                 bk->setPriorsAbs(std::move(v), true);
@@ -426,6 +438,7 @@ struct WideModes::Impl {
 
         // Yaesu Fusion: the callsigns of every carrier; the sound of the one listened to
         auto fu = baseOps<FusionReceiver, FusionTelemetry>(300000);
+        { auto base = fu.setup; fu.setup = [this, base](FusionReceiver& r) { base(r); giveFusionCodec(r); }; }
         fu.hasLog = [](const FusionTelemetry&) { return false; };
         fu.info = [](const FusionTelemetry& t) { return t.src.empty() ? std::string() : t.src + (t.dest.empty() ? "" : " > " + t.dest); };
         fusion = put(129, fu, &RxTelemetry::fusion);
@@ -544,6 +557,20 @@ void WideModes::setLoadOverride(int m, double v) { if (BankBase* b = p_->bank(m)
 
 void WideModes::setSelected(int id) { p_->sel = id; for (auto& [m, b] : p_->banks) b->setSelected(id); }
 void WideModes::setMuted(bool mu) { p_->muted = mu; for (auto& [m, b] : p_->banks) b->setMuted(mu); }
+void WideModes::setAudioFocus(int standardMode, int carrierId) {
+    for (auto& [m, b] : p_->banks) {
+        if (standardMode < 0) { b->setMuted(false); b->setSelected(0); continue; }
+        const bool chosen = m == standardMode && carrierId > 0;
+        // Set selection before opening audio; all other decoder banks stay silent.
+        b->setMuted(true);
+        if (chosen) { b->setSelected(carrierId); b->setMuted(false); }
+    }
+}
+
+void WideModes::setFusionCodecFactory(std::function<std::unique_ptr<codec::SpeechCodec>()> f) {
+    { std::lock_guard<std::mutex> g(p_->codecMu); p_->fusionCodec = f; }
+    p_->fusion->forEach([this](FusionReceiver& r) { p_->giveFusionCodec(r); });
+}
 
 void WideModes::setVolume(float v) {
     p_->volume = v;
@@ -556,6 +583,11 @@ void WideModes::setVolume(float v) {
     p_->fusion->forEach([v](FusionReceiver& r) { r.setVolume(v); });
     p_->drm->forEach([v](DrmReceiver& r) { r.setVolume(v); });
     p_->hdr->forEach([v](HdrReceiver& r) { r.setVolume(v); });
+}
+
+void WideModes::setHdrProgram(int p) {
+    p_->hdrProgram = p;
+    p_->hdr->forEach([p](HdrReceiver& r) { r.setProgram(p); });
 }
 
 void WideModes::setCenterHz(double hz) {

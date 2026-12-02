@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The touch interface's shell: a top bar (menu, the mode chip, status), the body (the main tabs of the classic / new interface, or the
 // transmit panel) that scrolls by drag and swipes between tabs, and a bottom dock with the primary controls (start / stop, tuning,
 // gain, volume, tuner, more). Panels are the existing ones: the shell only arranges them and sizes the controls.
@@ -5,6 +8,7 @@
 #include "../app.h"
 #include "theme.h"
 #include "scale.h"
+#include "../platform/platform.h"
 #include "toolbar_internal.h"
 
 namespace touch {
@@ -13,6 +17,7 @@ namespace {
 bool gOpenGain = false, gOpenVol = false, gOpenTuner = false, gOpenMore = false;
 bool gDevDone = false;
 int gMorePage = 0;   // 0 menu of pages, 1 status, 2 results list, 3 analysis
+ShellLayout gL;      // this frame's bars and dock (touch_logic.h shellLayout: control size, short screens)
 
 struct Item { const char* label; float weight; };
 
@@ -41,47 +46,63 @@ int dockRow(const Item* it, int n, float h, unsigned repeatMask, int startIdx, b
 }
 
 void topBar(App& a, ImVec2 disp) {
-    const float h = target() * 1.1f;
+    const float h = gL.topH;
     if (ImGui::Button("=", ImVec2(h, h))) openMenu();   // the menu bar, folded into one button
     ImGui::SameLine();
     const ModeDef* cur = &kModes[0];
     for (const auto& m : allModes()) if (modeSelected(a, m)) cur = &m;
     char chip[96]; snprintf(chip, sizeof chip, "%s  v##modechip", cur->name);
-    const float chipW = std::min(disp.x * 0.5f, 260.f * dpi());
+    const float chipW = gL.topStateText ? std::min(disp.x * 0.5f, 260.f * dpi() * std::max(0.85f, sizeFactor()))
+                                        : ImGui::GetContentRegionAvail().x;   // narrow: the chip takes the rest of the bar
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4((cur->col & 0x00FFFFFF) | 0xFF000000));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4((cur->col & 0x00FFFFFF) | 0xFF000000));
     if (ImGui::Button(chip, ImVec2(chipW, h))) openModePicker();
     ImGui::PopStyleColor(2);
+    if (!gL.topStateText) return;   // narrow: the Start / Stop button of the dock says it
     ImGui::SameLine();
     const bool run = a.engine.running();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(run ? pal::okGreen() : pal::grey(), "%s", run ? tr("Running") : tr("Stopped"));
 }
 
-// the dock: tuning on the first row (- frequency + step), the actions on the second; one row when the display is wide
+// the dock: tuning on the first row (- frequency + step), the actions on the second; one row when the display is wide, and on a short screen
+// one row without Step (it is in More then: shellLayout)
 void dock(App& a, ImVec2 disp, float dockH) {
+    (void)disp;
     ImGui::BeginChild("##tdock", ImVec2(0, dockH), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const float h = target() * 1.15f;
-    const bool wide = disp.x >= 1000.f * dpi();
+    const float h = gL.rowH;
+    const bool wide = gL.dockRows == 1;
     const bool running = a.engine.running();
     const std::string fq = mhzText(a.freqMhz) + " MHz";
     char step[32]; stepLabel(stepHz(), step, sizeof step);
     char stepBtn[48]; snprintf(stepBtn, sizeof stepBtn, "%s: %s", tr("Step"), step);
     const char* startLbl = running ? tr("Stop") : tr("Start");
     int hit = -1;
-    Item tune[4] = {{"-", 0.8f}, {fq.c_str(), 3.f}, {"+", 0.8f}, {stepBtn, 1.6f}};
-    Item act[5] = {{startLbl, 1.4f}, {tr("Gain"), 1.f}, {tr("Volume"), 1.f}, {tr("Tuner"), 1.f}, {tr("More"), 1.f}};
     // dock ids: 0 -, 1 frequency, 2 +, 3 step, 10 start / stop, 11 gain, 12 volume, 13 tuner, 14 more
-    if (wide) {   // one row: start, - frequency + step, gain, volume, tuner, more
-        const Item all[9] = {act[0], tune[0], tune[1], tune[2], tune[3], act[1], act[2], act[3], act[4]};
-        static const int map[9] = {10, 0, 1, 2, 3, 11, 12, 13, 14};
-        const int r = dockRow(all, 9, h, (1u << 1) | (1u << 3), 0, running);
-        if (r >= 0) hit = map[r];
+    // Narrow screens (#139): Gain and Volume are in More, so Start / Stop, Tuner and More are wider
+    const Item minus = {"-", 0.8f}, freq = {fq.c_str(), 3.f}, plus = {"+", 0.8f}, stepI = {stepBtn, 1.6f};
+    const Item start = {startLbl, 1.4f}, gain = {tr("Gain"), 1.f}, vol = {tr("Volume"), 1.f}, tuner = {tr("Tuner"), 1.f}, more = {tr("More"), 1.f};
+    const bool sec = !gL.secondaryInMore;
+    Item it[9]; int ids[9]; int n = 0;
+    unsigned rep = 0;
+    auto add = [&](const Item& x, int id, bool repeat = false) { if (repeat) rep |= 1u << n; it[n] = x; ids[n] = id; n++; };
+    if (wide) {   // one row: start, - frequency + (step), (gain, volume,) tuner, more
+        add(start, 10); add(minus, 0, true); add(freq, 1); add(plus, 2, true);
+        if (!gL.stepInMore) add(stepI, 3);
+        if (sec) { add(gain, 11); add(vol, 12); }
+        add(tuner, 13); add(more, 14);
+        const int r = dockRow(it, n, h, rep, 0, running);
+        if (r >= 0) hit = ids[r];
     } else {
-        const int r1 = dockRow(tune, 4, h, (1u << 0) | (1u << 2), -1, running);
-        if (r1 >= 0) hit = r1;
-        const int r2 = dockRow(act, 5, h, 0, 0, running);
-        if (r2 >= 0) hit = 10 + r2;
+        add(minus, 0, true); add(freq, 1); add(plus, 2, true); add(stepI, 3);
+        const int r1 = dockRow(it, n, h, rep, -1, running);
+        if (r1 >= 0) hit = ids[r1];
+        n = 0; rep = 0;
+        add(start, 10);
+        if (sec) { add(gain, 11); add(vol, 12); }
+        add(tuner, 13); add(more, 14);
+        const int r2 = dockRow(it, n, h, 0, 0, running);
+        if (r2 >= 0) hit = ids[r2];
     }
     const double stepMhz = stepHz() / 1e6;
     switch (hit) {
@@ -135,6 +156,19 @@ void moreSheet(App& a) {
         const float w = ImGui::GetContentRegionAvail().x;
         const char* names[3] = {tr("Status"), tr("List"), tr("Analysis")};
         for (int i = 0; i < 3; i++) if (bigButton(names[i], ImVec2(w, target() * 1.3f))) gMorePage = i + 1;
+        if (gL.secondaryInMore) {   // narrow (#139): the secondary controls of the dock
+            if (bigButton(tr("Gain"), ImVec2(w, target() * 1.3f))) { closeSheet(); gOpenGain = true; }
+            if (bigButton(tr("Volume"), ImVec2(w, target() * 1.3f))) { closeSheet(); gOpenVol = true; }
+        }
+        if (gL.statusFolded) {   // narrow portrait: the status line above the tabs is behind this switch
+            bool on = plat::prefs().getB("touchStatusLine", false);
+            if (ImGui::Checkbox(tr("Show the status line above the tabs"), &on)) plat::prefs().setB("touchStatusLine", on);
+        }
+        if (gL.stepInMore) {   // the short one-row dock has no Step button
+            char step[32]; stepLabel(stepHz(), step, sizeof step);
+            char stepBtn[64]; snprintf(stepBtn, sizeof stepBtn, "%s: %s##tmorestep", tr("Step"), step);
+            if (bigButton(stepBtn, ImVec2(w, target() * 1.3f))) { closeSheet(); openStepPicker(); }
+        }
     } else {
         if (bigButton(tr("Back"), ImVec2(0, 0))) gMorePage = 0;
         ImGui::BeginChild("##tmore", ImVec2(0, 0), 0);
@@ -158,17 +192,19 @@ void shell(App& a, ImVec2 disp) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(disp);
     ImGui::Begin("##troot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    const ImGuiStyle& sty = ImGui::GetStyle();
+    gL = shellLayout(disp.x, disp.y, dpi(), sizeFactor(), 7 * sty.ItemSpacing.x + 2 * sty.WindowPadding.x);
     topBar(a, disp);
-    const bool wide = disp.x >= 1000.f * dpi();
-    const float rowH = target() * 1.15f, sp = ImGui::GetStyle().ItemSpacing.y;
-    const float dockH = (wide ? 1 : 2) * rowH + (wide ? 0 : sp) + ImGui::GetStyle().WindowPadding.y * 2;
-    const float bodyH = ImGui::GetContentRegionAvail().y - dockH - sp;
+    const float sp = sty.ItemSpacing.y;
+    const float dockH = gL.dockRows * gL.rowH + (gL.dockRows - 1) * sp + sty.WindowPadding.y * 2;
+    const float bodyH = std::max(target(), ImGui::GetContentRegionAvail().y - dockH - sp);
     ImGui::BeginChild("##tbody", ImVec2(0, bodyH), 0);
     const ImVec2 bodyMin = ImGui::GetWindowPos(), bodyMax = ImVec2(bodyMin.x + ImGui::GetWindowSize().x, bodyMin.y + ImGui::GetWindowSize().y);
     if (hamViewFlag()) hamPanel(a);
+    else if (scanViewFlag()) scanPanel(a);
     else if (txViewFlag()) txPanel(a);
     else {
-        if (disp.y >= disp.x) { statusBar(a); ImGui::Separator(); }   // portrait: the mode's status line on top; landscape keeps the height for the picture (More > Status)
+        if (gL.statusOnTop && (!gL.statusFolded || plat::prefs().getB("touchStatusLine", false))) { statusBar(a); ImGui::Separator(); }   // portrait: the mode's status line on top; landscape keeps the height for the picture (More > Status)
         mainTabs(a);
     }
     ImGui::EndChild();

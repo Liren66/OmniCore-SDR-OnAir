@@ -1,9 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // KAAL screens: the receiver panel (lock, frames, SNR, CFO, sweep level, a speech level meter and the last beacon) and the transmit options
 // (callsign, grid, position, power, bio text, beacon on or off) that the TX panel draws for the KAAL signal. English texts only.
 #include "app.h"
 #include "../panels/tx_state.h"
 #include "dect2/kaal/kaal_tel.h"
+#include "dect2/kaal/kaal_heard.h"
+#include "state/results_export.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +38,8 @@ std::string position(double lat, double lon) {
     snprintf(b, sizeof b, "%.4f %c, %.4f %c", std::fabs(lat), lat >= 0 ? 'N' : 'S', std::fabs(lon), lon >= 0 ? 'E' : 'W');
     return b;
 }
+
+void heardList();
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
@@ -82,6 +90,8 @@ void tab(App& a) {
     ImGui::ProgressBar(std::max(0.f, std::min(1.f, t.audioLevel)), ImVec2(180 * gUi, 0), "");
 
     ImGui::Spacing();
+    heardList();
+    ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Last beacon");
     if (!t.beaconValid) {
         ImGui::TextDisabled("%s", "none received yet (the beacon repeats every 2 s, with the bio text every 10 s)");
@@ -109,8 +119,57 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 struct Pushed { bool init = false; float vol = -1; bool mute = false; } P;
 
+// the heard-beacon list: one row per station, kept while the mode runs (fed from the receiver's beacon count)
+dect2::KaalHeardList gHeard;
+
+double nowUtc() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+void feedHeard(const App& a) {
+    const KaalTelemetry& k = a.rx.kaal;
+    if (!k.beaconValid) return;
+    dect2::KaalHeardSample s;
+    s.callsign = k.callsign; s.grid = k.grid; s.lat = k.lat; s.lon = k.lon;
+    s.snrDb = k.snrDb; s.utc = nowUtc(); s.frameNo = k.beacons;
+    gHeard.observe(s);
+}
+
+void heardList() {
+    static std::string note;
+    const double now = nowUtc();
+    resexp::Table x; x.cols = {"callsign", "grid", "lat", "lon", "first_heard_unix", "last_heard_unix", "beacons", "best_snr_db"};
+    for (const dect2::KaalHeard& h : gHeard.entries())
+        x.add({h.callsign, h.grid, resexp::num(h.lat, 6), resexp::num(h.lon, 6), resexp::num(h.firstUtc, 3), resexp::num(h.lastUtc, 3),
+               std::to_string(h.count), resexp::num(h.bestSnrDb, 1)}, h.lastUtc);
+    ImGui::TextColored(pal::heading(), "%s", tr("Heard"));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Each station whose beacon was valid since the receiver started: last heard, beacon frames and best SNR."));
+    ImGui::SameLine();
+    resexp::saveButton(x, "kaal_heard", note, "svkaalh");
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (gHeard.entries().empty()) { ImGui::TextDisabled("%s", tr("none yet")); return; }
+    if (ImGui::BeginTable("kaalHeard", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn(tr("callsign"));
+        ImGui::TableSetupColumn(tr("grid"));
+        ImGui::TableSetupColumn(tr("last heard"));
+        ImGui::TableSetupColumn(tr("beacons"));
+        ImGui::TableSetupColumn(tr("best SNR"));
+        ImGui::TableHeadersRow();
+        for (const dect2::KaalHeard& h : gHeard.entries()) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(h.callsign.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(h.grid.c_str());
+            ImGui::TableNextColumn(); ImGui::Text("%.0f %s", std::max(0.0, now - h.lastUtc), tr("s ago"));
+            ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)h.count);
+            ImGui::TableNextColumn(); ImGui::Text("%.1f dB", h.bestSnrDb);
+        }
+        ImGui::EndTable();
+    }
+}
+
 void tick(App& a) {
     if (!a.engine.running()) { P.init = false; return; }
+    feedHeard(a);
     dect2::KaalLiveReceiver& r = a.engine.kaal();
     if (!P.init || a.volume != P.vol || a.muted != P.mute) {   // the sound controls are shared with the other modes
         r.setVolume(a.volume); r.setMuted(a.muted);
@@ -151,7 +210,7 @@ void kaalPanel(TxUi& s, bool running) {
         s.kaalBeacon = p.getB("tx.kaal.beacon", true);
         s.kaalBitrate = (int)p.getD("tx.kaal.bitrate", 16);
         if (s.kaalBitrate != 12 && s.kaalBitrate != 16 && s.kaalBitrate != 24 && s.kaalBitrate != 32) s.kaalBitrate = 16;
-        s.kaalFrame = (int)p.getD("tx.kaal.frame", 3) == 4 ? 4 : 3;
+        s.kaalFrame = (int)p.getD("tx.kaal.frame", 4) == 4 ? 4 : 3;
         s.kaalV4Profile = std::max(1, std::min(4, (int)p.getD("tx.kaal.v4profile", 2)));
         s.kaalV4Voice = std::max(0, std::min(4, (int)p.getD("tx.kaal.v4voice", 1)));
     }

@@ -1,5 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Native driver for the BladeRF: the radio's own library is loaded at run time when it is installed. See native_common.h.
 #include "native_common.h"
+#include "dect2/common/diag.h"
+#include "dect2/fastscan/quicktune.h"
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <unistd.h>
 #endif
@@ -50,6 +55,12 @@ struct BladeApi {
     int (DECT2_CALL* set_bias_tee)(bladerf*, int, bool) = nullptr;   // bladeRF 2.0 only (libbladeRF 2.4 and later)
     int (DECT2_CALL* get_sample_rate_range)(bladerf*, int, const range_t**) = nullptr;
     int (DECT2_CALL* expansion_attach)(bladerf*, int) = nullptr;   // the bladeRF 1's XB-200 transverter (libbladeRF does its mixer and filters itself)
+    // the quick retune (optional, libbladeRF 2.x): struct bladerf_quick_tune is 12 bytes (a union of the bladeRF 1 and 2.0 fields); the library fills
+    // it and OnAir only keeps it and hands it back
+    struct quick_tune_t { alignas(4) unsigned char raw[12]; };
+    static constexpr uint64_t kRetuneNow = 0;   // BLADERF_RETUNE_NOW
+    int (DECT2_CALL* get_quick_tune)(bladerf*, int, quick_tune_t*) = nullptr;
+    int (DECT2_CALL* schedule_retune)(bladerf*, int, uint64_t, uint64_t, quick_tune_t*) = nullptr;
     bool ok = false;
     DynLib lib;
     BladeApi() {
@@ -70,6 +81,8 @@ struct BladeApi {
             lib.opt(set_bias_tee, "bladerf_set_bias_tee");
             lib.opt(get_sample_rate_range, "bladerf_get_sample_rate_range");
             lib.opt(expansion_attach, "bladerf_expansion_attach");
+            lib.opt(get_quick_tune, "bladerf_get_quick_tune");
+            lib.opt(schedule_retune, "bladerf_schedule_retune");
         }
     }
     std::string text(int code) {
@@ -137,12 +150,41 @@ public:
     }
     ~BladeSource() override { stop(); }
 
+    // Fast scan (libbladeRF quick retune). scanBegin tunes the radio to each hop centre once and keeps the library's quick-tune parameters for
+    // it; retuneFast then schedules the retune at once with them. No entry, or a library that refuses the quick path, means the plain tune.
+    bool scanBegin(const TuneSettings& s, double lowHz, double highHz, double stepHz) override {
+        qt_.clear();
+        if (!blade().get_quick_tune || !blade().schedule_retune) return false;
+        std::lock_guard<std::mutex> lk(cfg_);
+        if (!deviceOpen() || !dev_) return false;
+        const double ppm = radioPpm(s);
+        qt_.build(fastscan::quickTuneCentres(lowHz, highHz, stepHz), [&](double c, BladeApi::quick_tune_t& e) {
+            return blade().set_frequency(dev_, ch_, tuneHzOf(c, ppm)) == 0 && blade().get_quick_tune(dev_, ch_, &e) == 0;
+        });
+        qtTolHz_ = std::max(stepHz * 0.5, 1.0);
+        // the parameters are those of the frequency the radio is on: put it back where the stream's settings say
+        const TuneSettings& back = lastSettings();
+        blade().set_frequency(dev_, ch_, tuneHzOf(back.centerHz, radioPpm(back)));
+        return qt_.size() > 0;
+    }
+    bool retuneFast(const TuneSettings& s, std::string& err) override {
+        const BladeApi::quick_tune_t* e = qt_.find(s.centerHz, qtTolHz_);
+        if (e && blade().schedule_retune) {
+            BladeApi::quick_tune_t qt = *e;   // the library may write to what it is given
+            std::lock_guard<std::mutex> lk(cfg_);
+            if (deviceOpen() && dev_ && blade().schedule_retune(dev_, ch_, BladeApi::kRetuneNow, 0, &qt) == 0) { recordSettings(s); return true; }
+        }
+        return retune(s, err);   // no entry, or the library refused the quick path: the plain tune
+    }
+    void scanEnd() override { qt_.clear(); }
+
 protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
         const std::string id = serial_.empty() ? std::string() : "*:serial=" + serial_;
         const int r = blade().open(&dev_, id.empty() ? nullptr : id.c_str());
         if (r != 0 || !dev_) {
             dev_ = nullptr;
+            DIAG(828499, "The bladeRF library could not open the radio (code %d), so the radio is not available.", r);
             err = "bladeRF: cannot open the radio: " + blade().text(r);
             if (kOnWindows && (r == -5 || r == -7 || r == -8 || r == -17)) err += std::string(". ") + windowsUsbDriverHint();   // IO, NODEV, UNSUPPORTED, PERMISSION
             return false;
@@ -192,15 +234,15 @@ protected:
                 rmin = std::ceil(rr->min * sc); rmax = std::floor(rr->max * sc);
             }
             const unsigned want = (unsigned)std::llround(s.rateChosen && s.sampleRate > 0 ? s.sampleRate : std::min(std::max(s.sampleRate > 0 ? s.sampleRate : 10e6, rmin), rmax));   // (3.4: a chosen rate goes to libbladeRF as it is)
-            if (const int r = blade().set_sample_rate(dev_, ch, want, &actual); r != 0) { err = "bladeRF: the sample rate was refused: " + blade().text(r); return false; }
+            if (const int r = blade().set_sample_rate(dev_, ch, want, &actual); r != 0) { DIAG(312395, "The bladeRF refused the sample rate (code %d), so it did not start.", r); err = "bladeRF: the sample rate was refused: " + blade().text(r); return false; }
             rate_ = actual ? actual : want;
             requested_ = s.sampleRate;
             checkRate(s.sampleRate, err);
             unsigned bwActual = 0;
             blade().set_bandwidth(dev_, ch, (unsigned)std::llround(std::max(0.2e6, s.basebandFilterHz > 0 ? s.basebandFilterHz : rate_ * 0.95)), &bwActual);
             // 16 buffers of 16384 samples, 8 USB transfers in flight
-            if (const int r = blade().sync_config(dev_, BladeApi::kRxX1, BladeApi::kFormatSc16Q11, 16, 16384, 8, 3500); r != 0) { err = "bladeRF: cannot start the sample stream: " + blade().text(r); return false; }
-            if (const int r = blade().enable_module(dev_, ch, true); r != 0) { err = "bladeRF: cannot enable the receiver: " + blade().text(r); return false; }
+            if (const int r = blade().sync_config(dev_, BladeApi::kRxX1, BladeApi::kFormatSc16Q11, 16, 16384, 8, 3500); r != 0) { DIAG(693199, "The bladeRF sample stream could not be configured (code %d), so it did not start.", r); err = "bladeRF: cannot start the sample stream: " + blade().text(r); return false; }
+            if (const int r = blade().enable_module(dev_, ch, true); r != 0) { DIAG(205882, "The bladeRF receiver module could not be enabled (code %d), so it did not start.", r); err = "bladeRF: cannot enable the receiver: " + blade().text(r); return false; }
             enabled_ = true;
         }
         const double f = std::max(s.centerHz, 0.0);
@@ -208,7 +250,7 @@ protected:
         addNote(err, freqSpecNote("bladeRF", f, lo_, hi_));   // outside what it is specified for: asked all the same, the library says if it cannot
         // libbladeRF has no frequency correction in Hz (only the VCTCXO trim DAC): a correction the user set is taken out of the frequency
         const double tuneHz = std::max(ppmCorrectedHz(f, radioPpm(s)), 0.0);
-        if (const int r = blade().set_frequency(dev_, ch, (uint64_t)std::llround(tuneHz)); r != 0) { err = "bladeRF: the library refused " + mhz(f) + " MHz" + range + ": " + blade().text(r); openFailure_ = OpenFailure::Final; return false; }
+        if (const int r = blade().set_frequency(dev_, ch, (uint64_t)std::llround(tuneHz)); r != 0) { DIAG(363727, "The bladeRF library refused the frequency %.3f MHz (code %d), so the tuning failed.", f / 1e6, r); err = "bladeRF: the library refused " + mhz(f) + " MHz" + range + ": " + blade().text(r); openFailure_ = OpenFailure::Final; return false; }
         if (const int gm = gainModeOf(s); gm != gainMode_ && blade().set_gain_mode(dev_, ch, gm) == 0) gainMode_ = gm;
         double gmin = -15, gmax = 60;
         const BladeApi::range_t* r = nullptr;
@@ -264,20 +306,25 @@ private:
                     if (!fileExists(p)) continue;
                     fprintf(stderr, "bladeRF 1: loading the FPGA image %s\n", p.c_str());
                     fflush(stderr);
-                    if (const int r = blade().load_fpga(dev_, p.c_str()); r != 0) { err = "bladeRF 1: loading the FPGA image " + p + " failed: " + blade().text(r); return false; }
+                    if (const int r = blade().load_fpga(dev_, p.c_str()); r != 0) { DIAG(501842, "Loading the bladeRF 1 FPGA image %s failed (code %d), so the radio cannot start.", p.c_str(), r); err = "bladeRF 1: loading the FPGA image " + p + " failed: " + blade().text(r); return false; }
                     return true;
                 }
             }
         }
+        DIAG(854454, "No FPGA image for the bladeRF 1 was found next to OnAir, so the radio cannot start.");
         err = "bladeRF 1 needs its FPGA image (hostedx40.rbf or hostedx115.rbf): download it from nuand.com and put it next to OnAir";
         return false;
     }
+    // the frequency the library is asked for: the hop, corrected by the radio's ppm (as configure() does)
+    static uint64_t tuneHzOf(double hz, double ppm) { return (uint64_t)std::llround(std::max(ppmCorrectedHz(hz, ppm), 0.0)); }
     std::string serial_;
     int ch_ = BladeApi::channelRx(0);   // the receive input the user picked
     BladeApi::bladerf* dev_ = nullptr;
     bool enabled_ = false, bias_ = false, is20_ = false, is1_ = false, xb200_ = false;
     int gainMode_ = BladeApi::kGainMgc;
     double lo_ = 0, hi_ = 0;
+    fastscan::QuickTuneTable<BladeApi::quick_tune_t> qt_;   // the fast-scan table (scanBegin .. scanEnd), by hop centre
+    double qtTolHz_ = 1.0;                                    // how far a hop may be from its table centre
 };
 
 void listBlade(std::vector<DeviceInfo>& out) {

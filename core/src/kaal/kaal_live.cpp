@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // KAAL for the engine: see kaal_live.h.
 #include "dect2/kaal/kaal_live.h"
 #include "dect2/kaal/kaal_rx.h"
 #include "dect2/kaal/kaal_beacon.h"
 #include "dect2/kaal/kaal_tel.h"
 #include "dect2/kaal/kaal_v4.h"
+#include "dect2/common/diag.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/dsp/resampler.h"
@@ -64,6 +68,8 @@ struct KaalLiveReceiver::Impl {
     RationalResampler r48;
     std::vector<cf32> v48;
     bool v4locked = false;
+    bool v4valid = false;                    // the v4 lock has decoded a slot since it was made (a chirp-like v3 sweep can fool the acquisition)
+    uint64_t v4lockSeen = 0, v4okAtLock = 0, v4badAtLock = 0;
     std::unique_ptr<kaal::v4::SlotVoiceDecoder> v4dec;
     int v4play = -1;
     std::string v4call[4];
@@ -79,12 +85,13 @@ struct KaalLiveReceiver::Impl {
     std::atomic<float> volume{1.f};
     std::atomic<bool> muted{false}, silent{false};
     std::unique_ptr<AudioOut> audioOut;
+    int prefillFrames = -1;                  // the start threshold last set on audioOut
     std::function<void(const std::string&)> log;
     std::function<void(const int16_t*, size_t)> tap;
     KaalTelemetry pub;
     bool wasLocked = false;
 
-    void play(const int16_t* x, size_t n) {
+    void play(const int16_t* x, size_t n, bool v4 = false) {
         if (n == 0) return;
         stereo.resize(n * 3 * 2);
         float peak = 0;
@@ -100,11 +107,27 @@ struct KaalLiveReceiver::Impl {
         }
         level = std::max(peak, level * 0.9f);
         if (silent.load()) return;
-        if (!audioOut) { audioOut = std::make_unique<AudioOut>(); audioOut->start(48000); audioOut->setStartThreshold(48000 / 10); }   // 0.1 s of prefill (the speech arrives in 80 ms blocks)
+        if (!audioOut) { audioOut = std::make_unique<AudioOut>(); audioOut->start(48000); }
+        const int prefill = v4 ? 48000 * 40 / 1000 : 48000 / 10;   // v4: 40 ms; v3: 0.1 s (the speech arrives in 80 ms blocks)
+        if (prefill != prefillFrames) { audioOut->setStartThreshold(prefill); prefillFrames = prefill; }
         audioOut->setVolume(volume.load());
         audioOut->setMuted(muted.load());
-        if (audioOut->bufferedFrames() > 48000 * 3 / 2) audioOut->flush();
-        audioOut->write(stereo.data(), (int)(stereo.size() / 2));
+        // latency governor: hold the queue near 80 ms. Above 160 ms, drop silent frames from this chunk (no more than the excess);
+        // a backlog of 1.5 s still flushes as the last resort.
+        const int queued = audioOut->bufferedFrames();
+        if (queued > 48000 * 3 / 2) audioOut->flush();
+        else if (queued + (int)(stereo.size() / 2) > 48000 * 160 / 1000) {
+            size_t excess = (size_t)(queued + (int)(stereo.size() / 2) - 48000 * 80 / 1000);
+            const size_t frames = stereo.size() / 2;
+            size_t w = 0;
+            for (size_t f = 0; f < frames; f++) {
+                const bool quiet = std::fabs(stereo[2 * f]) < 0.004f && std::fabs(stereo[2 * f + 1]) < 0.004f;
+                if (excess > 0 && quiet) { excess--; continue; }
+                stereo[2 * w] = stereo[2 * f]; stereo[2 * w + 1] = stereo[2 * f + 1]; w++;
+            }
+            stereo.resize(2 * w);
+        }
+        if (!stereo.empty()) audioOut->write(stereo.data(), (int)(stereo.size() / 2));
     }
 
     // best window of Wbins bins of the averaged spectrum: its sum, its centre bin, and how far it stands above the median window (the noise)
@@ -252,7 +275,14 @@ struct KaalLiveReceiver::Impl {
     }
 
     void v4drain() {
-        v4locked = v4rx.stats().locked;
+        const kaal::v4::RxStatsV4 s4 = v4rx.stats();
+        if (!s4.locked) v4valid = false;
+        else if (s4.locks != v4lockSeen) { v4lockSeen = s4.locks; v4okAtLock = s4.slotsOk; v4badAtLock = s4.slotsBad; v4valid = false; }
+        if (s4.locked && !v4valid) {   // a stray slot word can pass on a v3 signal: eight good ones, more than the bad ones, make it a real v4 lock
+            const uint64_t ok = s4.slotsOk - v4okAtLock, bad = s4.slotsBad - v4badAtLock;
+            v4valid = ok >= 8 && ok > bad;
+        }
+        v4locked = s4.locked && v4valid;   // a lock that decodes nothing must not stop the v3 receivers
         kaal::v4::RxSuperframe r;
         while (v4rx.popSuperframe(r)) {
             if (v4play < 0 || !kaal::v4::profileVoice(r.slot[v4play].profile))
@@ -265,7 +295,7 @@ struct KaalLiveReceiver::Impl {
             if (p.ok && !kaal::v4::profileVoice(p.profile)) v4dec->silence(v4pcm.data());   // the talker paused (DTX): the slot carried data
             else v4dec->decode(p.ok ? p.bits : nullptr, p.profile, v4pcm.data());
             if (tap) tap(v4pcm.data(), v4pcm.size());
-            play(v4pcm.data(), v4pcm.size());
+            play(v4pcm.data(), v4pcm.size(), true);
         }
         kaal::BeaconFields f;
         while (v4rx.pollBeacon(f)) {
@@ -287,7 +317,7 @@ struct KaalLiveReceiver::Impl {
         r48.configure(kWR, 48000.0);
         r48.reset();
         v4rx.configure(48000.0);
-        v4locked = false; v4dec.reset(); v4play = -1; v4texts = 0;
+        v4locked = false; v4valid = false; v4lockSeen = 0; v4okAtLock = 0; v4badAtLock = 0; v4dec.reset(); v4play = -1; v4texts = 0;
         for (auto& c : v4call) c.clear();
         win.resize((size_t)kN);
         for (int k = 0; k < kN; k++) win[(size_t)k] = (float)(0.5 - 0.5 * std::cos(2 * 3.141592653589793 * k / kN));
@@ -342,6 +372,7 @@ struct KaalLiveReceiver::Impl {
             // locked, but more than one frame in sixteen fails: the block alignment chosen from the window it happened to gather was the wrong one. A later window
             // may pick the right one: search again (the carrier is already right)
             badRestarts++;
+            DIAG_DEBUG(514276, "The KAAL receiver is locked but more than 6%% of its frames fail (%d of %d), so it searches again for a better block alignment (try %d of 4).", (int)st.framesBad, (int)(st.framesGood + st.framesBad), badRestarts);
             vrx.configure(48000.0);
             brx.configure(48000.0);
             fine = 0; locked = false;
@@ -372,6 +403,7 @@ struct KaalLiveReceiver::Impl {
             lg = log;
         }
         if (lg && st.locked != wasLocked) lg(st.locked ? "KAAL locked" : "KAAL lock lost");
+        if (st.locked != wasLocked && !st.locked) DIAG_DEBUG(733898, "The KAAL receiver lost its lock after %d good and %d failed frames, so it searches for the sweep again.", (int)st.framesGood, (int)st.framesBad);
         wasLocked = st.locked;
     }
 };

@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa) screens: the map of node and station positions, the selected node's card and the chat per channel.
 // Split from mesh_ui.cpp; the shared state is declared in mesh_internal.h.
+#include "map/my_location.h"
 #include "mesh_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -25,10 +29,11 @@ void mapView(App& a, ImVec2 size) {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     ImVec2 click; const bool clicked = adsbmap::clickedAt(click);
     const dect2::MeshNode* tip = nullptr; float tipD = 14 * gUi;
+    dmLines(a, dl);
     int shown = 0;
     if (on) {
         for (const auto& n : t.nodes) {
-            if (!n.hasPosition) continue;
+            if (!n.hasPosition || !shows(a, n.protocol)) continue;
             shown++;
             const ImVec2 q = adsbmap::project(n.lat, n.lon);
             const bool sel = S.sel == nodeKey(n);
@@ -36,10 +41,12 @@ void mapView(App& a, ImVec2 size) {
             const ImU32 col = ImGui::ColorConvertFloat4ToU32(c);
             dl->AddCircleFilled(q, 6 * gUi, col, 20);
             dl->AddCircle(q, 6 * gUi, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 24, 26, 220), 20, sel ? 2.f : 1.2f);
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
             const std::string lb = !n.shortName.empty() ? n.shortName : !n.longName.empty() ? n.longName : n.id;
             const ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
             dl->AddRectFilled(ImVec2(q.x + 8 * gUi, q.y - ts.y * 0.5f - 1), ImVec2(q.x + 12 * gUi + ts.x, q.y + ts.y * 0.5f + 1), IM_COL32(10, 12, 14, 190), 2.f);
             dl->AddText(ImVec2(q.x + 10 * gUi, q.y - ts.y * 0.5f), IM_COL32(230, 233, 236, 255), lb.c_str());
+            }
             const float d = std::hypot(q.x - mouse.x, q.y - mouse.y);
             if (d < tipD) { tipD = d; tip = &n; }
             if (clicked && std::hypot(q.x - click.x, q.y - click.y) < 14 * gUi) S.sel = nodeKey(n);
@@ -48,7 +55,7 @@ void mapView(App& a, ImVec2 size) {
     const dect2::MeshAprsStation* tipA = nullptr;
     if (on) {
         for (const auto& s : t.aprsStations) {
-            if (!s.st.hasPos) continue;
+            if (!s.st.hasPos || !shows(a, s.protocol)) continue;
             shown++;
             const ImVec2 q = adsbmap::project(s.st.lat, s.st.lon);
             const bool sel = S.sel == aprsKey(s);
@@ -57,9 +64,11 @@ void mapView(App& a, ImVec2 size) {
             // a diamond: APRS stations and objects, apart from the round mesh nodes
             dl->AddQuadFilled(ImVec2(q.x, q.y - r), ImVec2(q.x + r, q.y), ImVec2(q.x, q.y + r), ImVec2(q.x - r, q.y), col);
             dl->AddQuad(ImVec2(q.x, q.y - r), ImVec2(q.x + r, q.y), ImVec2(q.x, q.y + r), ImVec2(q.x - r, q.y), sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 24, 26, 220), sel ? 2.f : 1.2f);
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
             const ImVec2 ts = ImGui::CalcTextSize(s.st.call.c_str());
             dl->AddRectFilled(ImVec2(q.x + 8 * gUi, q.y - ts.y * 0.5f - 1), ImVec2(q.x + 12 * gUi + ts.x, q.y + ts.y * 0.5f + 1), IM_COL32(10, 12, 14, 190), 2.f);
             dl->AddText(ImVec2(q.x + 10 * gUi, q.y - ts.y * 0.5f), IM_COL32(230, 233, 236, 255), s.st.call.c_str());
+            }
             const float d = std::hypot(q.x - mouse.x, q.y - mouse.y);
             if (d < tipD) { tipD = d; tipA = &s; tip = nullptr; }
             if (clicked && std::hypot(q.x - click.x, q.y - click.y) < 14 * gUi) S.sel = aprsKey(s);
@@ -67,12 +76,14 @@ void mapView(App& a, ImVec2 size) {
     }
     dl->PopClipRect();
     if (tipA && ImGui::IsWindowHovered()) {
-        ImGui::SetTooltip("%s  %s  %s\n%.5f, %.5f\n%s\nSNR %.1f dB, heard %s ago", tipA->st.call.c_str(), protoName(tipA->protocol), symbolText(tipA->st).c_str(), tipA->st.lat, tipA->st.lon,
-                          tipA->st.comment.c_str(), tipA->lastSnrDb, ago(t.timeSec, tipA->st.lastHeardSec).c_str());
+        const std::string mineA = mylocmap::distanceBearingText(tipA->st.lat, tipA->st.lon);
+        ImGui::SetTooltip("%s  %s  %s\n%.5f, %.5f%s%s\n%s\nSNR %.1f dB, heard %s ago", tipA->st.call.c_str(), protoName(tipA->protocol), symbolText(tipA->st).c_str(), tipA->st.lat, tipA->st.lon,
+                          mineA.empty() ? "" : "  ", mineA.c_str(), tipA->st.comment.c_str(), tipA->lastSnrDb, ago(t.timeSec, tipA->st.lastHeardSec).c_str());
     }
     if (tip && ImGui::IsWindowHovered()) {
-        ImGui::SetTooltip("%s  %s\n%s  %s\n%.5f, %.5f  %.0f m\nSNR %.1f dB, heard %s ago", nodeLabel(*tip).c_str(), tip->id.c_str(), protoName(tip->protocol),
-                          tip->hwModel.c_str(), tip->lat, tip->lon, tip->altM, tip->lastSnrDb, ago(t.timeSec, tip->lastHeard).c_str());
+        const std::string mineN = mylocmap::distanceBearingText(tip->lat, tip->lon);
+        ImGui::SetTooltip("%s  %s\n%s  %s\n%.5f, %.5f  %.0f m%s%s\nSNR %.1f dB, heard %s ago", nodeLabel(*tip).c_str(), tip->id.c_str(), protoName(tip->protocol),
+                          tip->hwModel.c_str(), tip->lat, tip->lon, tip->altM, mineN.empty() ? "" : "  ", mineN.c_str(), tip->lastSnrDb, ago(t.timeSec, tip->lastHeard).c_str());
     }
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
@@ -80,7 +91,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFit = true;
+    if (ImGui::Button(tr("fit"))) S.mapFit = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never a node's position");
@@ -153,6 +164,7 @@ void chatView(const App& a) {
     std::vector<std::string> chans;      // "<protocol digit><channel>"
     if (on) {
         for (const auto& m : t.messages) {
+            if (!shows(a, m.protocol)) continue;
             const std::string k = std::to_string(m.protocol) + m.channel;
             if (std::find(chans.begin(), chans.end(), k) == chans.end()) chans.push_back(k);
         }
@@ -171,11 +183,12 @@ void chatView(const App& a) {
         ImGui::EndCombo();
     }
     ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextDisabled("%zu messages", t.messages.size());
+    { size_t nm = 0; for (const auto& m : t.messages) nm += shows(a, m.protocol) ? 1 : 0; ImGui::TextDisabled("%zu messages", nm); }
     ImGui::BeginChild("##mchat", ImVec2(0, 0), ImGuiChildFlags_Borders);
     bool any = false;
     if (on) {
         for (const auto& m : t.messages) {
+            if (!shows(a, m.protocol)) continue;
             if (S.chatChannel > 0 && std::to_string(m.protocol) + m.channel != chans[S.chatChannel - 1]) continue;
             any = true;
             ImGui::TextDisabled("%s", clock(m.timeSec).c_str());

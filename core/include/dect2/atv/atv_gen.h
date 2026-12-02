@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV test signal: a live test card (colour bars, grey ramp, multiburst, a moving box, a running clock, the text ONAIR TEST) as composite
 // video with the timing and levels of the chosen system (BT.470-6), amplitude modulated with a negative vision carrier through a
 // vestigial-sideband filter, plus an FM sound carrier that plays a 1 kHz tone with short interruptions or a melody.
@@ -47,11 +50,20 @@ struct AtvGenConfig {
     // the tones are 1 kHz (left, sound A) and 1.5 kHz (right, sound B). In a synth the value is modeOpt[3] / 8.
     int sound2 = 0;
     int pattern = 0;              // 0 card, 1 bars, 2 ramp
+    // FM-ATV (amateur television on 23 cm and the microwave bands): the composite video frequency-modulates the carrier at the centre instead of
+    // amplitude-modulating it (no vestigial sideband, constant envelope). fmDevMhz is the peak-to-peak deviation from sync tip to peak white;
+    // 8 MHz fits a 16 MHz channel. No sound subcarrier is made. Needs an output rate of 20 Msps or more.
+    bool fmVideo = false;
+    double fmDevMhz = 8;
     std::string ident;            // text on the test card; empty: ONAIR TEST
     // 48 kHz interleaved stereo for the sound carrier (mic / file). Empty: the built-in tone / melody of `sound`.
     std::function<int(float* stereo, int frames)> pullAudio;
     // Live camera / file: full-frame analog YUV at picW x picH (Y 0..1). Empty: the test card / bars of `pattern`.
     std::function<bool(double t, int w, int h, float* y, float* u, float* v)> pullVideo;   // t: the time in the signal of this field (s)
+    // the picture format (atv_aspect.h): 0 Auto, 1 4:3, 2 16:9. The source (live picture or test card) is fitted into the frame without distortion and the WSS
+    // of line 23 is sent to match (625 lines). pullAspect: the live source's width / height (empty or <= 0: 4:3, as the card). A source of the frame's own aspect is not changed.
+    int aspect = 0;
+    std::function<double()> pullAspect;
     bool groupDelay = true;
     bool nyquistTx = false;
     bool setup = true;            // 7.5 IRE black level in M

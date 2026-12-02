@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // APRS and AX.25 packet radio on one 25 kHz FM channel (144.800 MHz in Europe): 1200 baud AFSK and 9600 baud G3RUH at the same time.
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry() and the setters from the interface thread.
@@ -21,7 +24,8 @@ public:
 
     void configure(double inputRateHz);
     void setWideInput(bool on);                          // the input is one carrier at 192 ksps from the whole-span bank (accepted below the radio's minimum rate)
-    void setTableScale(int scale);                       // frame (200) and station (300) lists times 1 (default) .. 20; the oldest leave first
+    void setTableScale(int scale);                       // frame (200) and station (300) lists times 1 (default) .. 200 (#455); the oldest leave first
+    int tableScale() const;
     void setNarrowChannel(bool on);                      // channel filter width: false 25 kHz (default), true 12.5 kHz (rejects a neighbouring channel better; the signal must be centred)
     bool narrowChannel() const;
     // "Fix bits": a frame that fails the FCS is tried again with one bit (1), or also two neighbouring bits (2), flipped; 0 = off (default).

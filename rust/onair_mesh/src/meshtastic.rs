@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 //! Meshtastic packets after decryption: the 16 byte radio header and the `Data` protobuf (portnum first) with the port payloads Text, Position, NodeInfo,
 //! Telemetry, Routing, Traceroute and NeighborInfo turned into one detail line plus at most one node update or text message. Sources: meshtastic/firmware
 //! src/mesh/RadioInterface.h (PacketHeader, flag masks) and meshtastic/protobufs mesh.proto (Data, Position, User, Routing, RouteDiscovery, NeighborInfo),
 //! portnums.proto, telemetry.proto, config.proto. The AES-CTR decryption and the channel table stay in C++ (they need keys).
 use crate::abi::{Message, Node, S2048, S64};
 use crate::ffi::cfn::format_f;
-use crate::names::{self, HW_MODELS, PORT_NUMS, ROLES, ROUTING_ERRORS};
+use crate::names::{self, Entry, HW_MODELS, MODEM_PRESETS, PORT_NUMS, REGIONS, ROLES, ROUTING_ERRORS};
 use crate::pb::{self, Field, Reader};
 use onair_common::text::Buf;
 
@@ -42,6 +45,8 @@ pub struct Data<'a> {
     pub source: u32,
     pub request_id: u32,
     pub reply_id: u32,
+    /// Data.emoji (field 8): 1 marks a reaction to the message it names.
+    pub emoji: u32,
 }
 
 /// The firmware accepts any Data that parses and has a portnum; to avoid taking random bytes from a wrong key for a message the portnum must also come
@@ -68,6 +73,7 @@ pub fn parse_data(p: &[u8]) -> Option<Data<'_>> {
             5 => d.source = f.value as u32,
             6 => d.request_id = f.value as u32,
             7 => d.reply_id = f.value as u32,
+            8 if f.wire == 5 => d.emoji = f.value as u32,
             _ => {}
         }
     }
@@ -168,6 +174,9 @@ pub fn decode_port(d: &Data, c: &Ctx) -> Decoded {
             m.packet_id = c.packet_id;
             m.reply_id = d.reply_id;
             out.detail.write(|w| {
+                if d.emoji != 0 {
+                    w.str("reaction: ");
+                }
                 clip(w, m.text.as_bytes(), 80);
                 if d.reply_id != 0 {
                     w.str(" (reply)");
@@ -318,16 +327,22 @@ fn nodeinfo(d: &Data, _from_id: &S64, out: &mut Decoded) {
     let mut r = Reader::new(d.payload);
     let mut u = Node::default();
     let (mut hw, mut role) = (0i32, 0i32);
-    let mut has_key = false;
+    let (mut key, mut mac): (&[u8], &[u8]) = (&[], &[]);
+    let mut licensed = false;
     while let Some(f) = r.next() {
         match (f.num, f.wire) {
             (2, 2) => u.long_name.set(f.data),
             (3, 2) => u.short_name.set(f.data),
+            (4, 2) => mac = f.data,
             (5, 0) => hw = f.value as i32,
             (7, 0) => role = f.value as i32,
-            (8, 2) => has_key = f.data.len() == 32,
+            (6, 0) => licensed = f.value != 0,
+            (8, 2) => key = f.data,
             _ => {}
         }
+    }
+    if key.len() == 32 {
+        u.public_key.write(|w| hex_bytes(w, key));
     }
     u.hw_model.write(|w| hw_model_name(w, hw));
     u.role.write(|w| match names::name(&ROLES, role) {
@@ -345,11 +360,113 @@ fn nodeinfo(d: &Data, _from_id: &S64, out: &mut Decoded) {
         w.bytes(u.hw_model.as_bytes());
         w.str(", ");
         w.bytes(u.role.as_bytes());
-        if has_key {
-            w.str(", has public key");
+        if key.len() == 32 {
+            w.str(", public key ");
+            hex_bytes(w, key);
+        }
+        if mac.len() == 6 {
+            w.str(", MAC ");
+            mac_text(w, mac);
+        }
+        if licensed {
+            w.str(", licensed");
         }
     });
     out.node = Some(u);
+}
+
+/// Public key bytes as lower case hex; MAC address bytes as colon separated pairs.
+fn hex_bytes(w: &mut Buf, p: &[u8]) {
+    for b in p {
+        w.hex(u64::from(*b), 2, false);
+    }
+}
+
+fn mac_text(w: &mut Buf, p: &[u8]) {
+    for (i, b) in p.iter().enumerate() {
+        if i > 0 {
+            w.byte(b':');
+        }
+        w.hex(u64::from(*b), 2, false);
+    }
+}
+
+/// The name of enum value `v` in `t`, or `prefix` and the number.
+fn enum_name(w: &mut Buf, t: &[Entry], prefix: &str, v: u64) {
+    match names::name(t, v as i32) {
+        Some(n) => w.str(n),
+        None => {
+            w.str(prefix);
+            w.udec(v);
+        }
+    }
+}
+
+/// The extra EnvironmentMetrics sensors (telemetry.proto fields 7 to 20) that the packet carries, each as a short label and value.
+fn env_extras(p: &[u8], w: &mut Buf) {
+    let mut r = Reader::new(p);
+    while let Some(g) = r.next() {
+        let x = f64::from(g.as_f32());
+        match (g.num, g.wire) {
+            (7, 0) => {
+                w.str(", IAQ ");
+                w.udec(g.value);
+            }
+            (8, 5) => {
+                w.str(", distance ");
+                w.fixed(format_f, 0, x);
+                w.str(" mm");
+            }
+            (9, 5) => {
+                w.str(", lux ");
+                w.fixed(format_f, 1, x);
+            }
+            (10, 5) => {
+                w.str(", white lux ");
+                w.fixed(format_f, 1, x);
+            }
+            (12, 5) => {
+                w.str(", UV lux ");
+                w.fixed(format_f, 1, x);
+            }
+            (13, 0) => {
+                w.str(", wind dir ");
+                w.udec(g.value);
+                w.str(" deg");
+            }
+            (14, 5) => {
+                w.str(", wind ");
+                w.fixed(format_f, 1, x);
+                w.str(" m/s");
+            }
+            (15, 5) => {
+                w.str(", weight ");
+                w.fixed(format_f, 2, x);
+                w.str(" kg");
+            }
+            (16, 5) => {
+                w.str(", gust ");
+                w.fixed(format_f, 1, x);
+                w.str(" m/s");
+            }
+            (18, 5) => {
+                w.str(", radiation ");
+                w.fixed(format_f, 2, x);
+                w.str(" uR/h");
+            }
+            (19, 5) => {
+                w.str(", rain 1h ");
+                w.fixed(format_f, 1, x);
+                w.str(" mm");
+            }
+            (20, 5) => {
+                w.str(", rain 24h ");
+                w.fixed(format_f, 1, x);
+                w.str(" mm");
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Device metrics (telemetry.proto DeviceMetrics, `local` false) or local stats (LocalStats, `local` true) into the node update.
@@ -471,12 +588,19 @@ fn map_report(d: &Data, out: &mut Decoded) {
     let mut r = Reader::new(d.payload);
     let (mut name, mut fw): (&[u8], &[u8]) = (&[], &[]);
     let (mut lat, mut lon, mut nodes) = (None::<i32>, None::<i32>, None::<u64>);
+    let (mut role, mut hw, mut region, mut preset) = (None::<u64>, None::<u64>, None::<u64>, None::<u64>);
+    let mut alt = None::<i32>;
     while let Some(f) = r.next() {
         match (f.num, f.wire) {
             (1, 2) => name = f.data,
+            (3, 0) => role = Some(f.value),
+            (4, 0) => hw = Some(f.value),
             (5, 2) => fw = f.data,
+            (6, 0) => region = Some(f.value),
+            (7, 0) => preset = Some(f.value),
             (9, 5) => lat = Some(f.as_i32()),
             (10, 5) => lon = Some(f.as_i32()),
+            (11, 0) => alt = Some(f.value as i32),
             (13, 0) => nodes = Some(f.value),
             _ => {}
         }
@@ -498,6 +622,27 @@ fn map_report(d: &Data, out: &mut Decoded) {
             w.str(", ");
             w.udec(n);
             w.str(" nodes");
+        }
+        if let Some(v) = region {
+            w.str(", region ");
+            enum_name(w, &REGIONS, "REGION_", v);
+        }
+        if let Some(v) = preset {
+            w.str(", preset ");
+            enum_name(w, &MODEM_PRESETS, "PRESET_", v);
+        }
+        if let Some(v) = role {
+            w.str(", role ");
+            enum_name(w, &ROLES, "ROLE_", v);
+        }
+        if let Some(v) = hw {
+            w.str(", hw ");
+            hw_model_name(w, v as i32);
+        }
+        if let Some(a) = alt {
+            w.str(", alt ");
+            w.idec(i64::from(a));
+            w.str(" m");
         }
     });
 }
@@ -653,6 +798,7 @@ fn telemetry(d: &Data, out: &mut Decoded) {
                 w.str(" %, ");
                 w.fixed(format_f, 0, u.pressure_hpa);
                 w.str(" hPa");
+                env_extras(f.data, w);
             });
         } else if f.num == 6 && f.wire == 2 {
             metrics(&f, true, &mut u);
@@ -676,11 +822,13 @@ fn traceroute(d: &Data, c: &Ctx, from_id: &S64, out: &mut Decoded) {
     let req = d.want_response || d.request_id == 0;
     let mut back = 0usize;
     let mut n_snr = 0usize;
+    let mut n_snr_back = 0usize;
     let mut r = Reader::new(d.payload);
     while let Some(f) = r.next() {
         match f.num {
             2 => pb::each_varint(&f, |_| n_snr += 1),
             3 => pb::each_fixed32(&f, |_| back += 1),
+            4 => pb::each_varint(&f, |_| n_snr_back += 1),
             _ => {}
         }
     }
@@ -721,19 +869,46 @@ fn traceroute(d: &Data, c: &Ctx, from_id: &S64, out: &mut Decoded) {
         }
         if back > 0 {
             w.str(", back ");
-            w.udec(back as u64);
-            w.str(" hops");
+            let mut first = true;
+            let mut r = Reader::new(d.payload);
+            while let Some(f) = r.next() {
+                if f.num == 3 {
+                    pb::each_fixed32(&f, |n| {
+                        if !first {
+                            w.str(" > ");
+                        }
+                        first = false;
+                        node_id(w, n);
+                    });
+                }
+            }
+            if n_snr_back > 0 {
+                w.str(" (SNR");
+                let mut r = Reader::new(d.payload);
+                while let Some(f) = r.next() {
+                    if f.num == 4 {
+                        pb::each_varint(&f, |v| {
+                            w.byte(b' ');
+                            w.fixed(format_f, 1, (v as u32 as i32) as f64 / 4.0);
+                        });
+                    }
+                }
+                w.str(" dB)");
+            }
         }
     });
 }
 
-/// NEIGHBORINFO_APP (mesh.proto NeighborInfo): the number of neighbours and the first four with their SNR.
+/// NEIGHBORINFO_APP (mesh.proto NeighborInfo): the number of neighbours, the broadcast interval and every neighbour with its SNR.
 fn neighbors(d: &Data, out: &mut Decoded) {
     let mut r = Reader::new(d.payload);
     let mut count = 0usize;
+    let mut interval = 0u64;
     let mut list = S2048::default();
     while let Some(f) = r.next() {
-        if f.num == 4 && f.wire == 2 {
+        if f.num == 3 && f.wire == 0 {
+            interval = f.value;
+        } else if f.num == 4 && f.wire == 2 {
             let mut nr = Reader::new(f.data);
             let mut id = 0u32;
             let mut snr = 0f32;
@@ -744,26 +919,29 @@ fn neighbors(d: &Data, out: &mut Decoded) {
                     snr = g.as_f32();
                 }
             }
-            if count < 4 {
-                let first = list.len == 0;
-                let prev = list;
-                list.write(|w| {
-                    w.bytes(prev.as_bytes());
-                    if !first {
-                        w.str(", ");
-                    }
-                    node_id(w, id);
-                    w.byte(b' ');
-                    w.fixed(format_f, 1, snr as f64);
-                    w.str(" dB");
-                });
-            }
+            let first = list.len == 0;
+            let prev = list;
+            list.write(|w| {
+                w.bytes(prev.as_bytes());
+                if !first {
+                    w.str(", ");
+                }
+                node_id(w, id);
+                w.byte(b' ');
+                w.fixed(format_f, 1, snr as f64);
+                w.str(" dB");
+            });
             count += 1;
         }
     }
     out.detail.write(|w| {
         w.udec(count as u64);
         w.str(" neighbors");
+        if interval > 0 {
+            w.str(", every ");
+            w.udec(interval);
+            w.str(" s");
+        }
         if list.len != 0 {
             w.str(": ");
             w.bytes(list.as_bytes());

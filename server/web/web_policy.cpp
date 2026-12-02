@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "web_policy.h"
 #include "dect2/mesh/mesh_crypto.h"
 #include <cstring>
@@ -68,10 +71,10 @@ const std::set<std::string>& pagerKinds() {
 const std::set<std::string>& restrictedKnownKinds() {
     static const std::set<std::string> s = {
     "aero", "ale", "ant", "ardop", "astro", "atsc", "atsc3", "atv", "ble", "bletracker", "btc", "cdr", "cell", "codar", "contestia", "cquam",
-    "cubesat", "ax100m5", "ax100m6", "usp", "ngham", "u482c", "beesat", "cw", "dab", "datawell", "dect", "dgps", "dji", "dme", "dominoex", "drm", "dsc", "dtmb", "dvb", "dvbc", "dvbc2", "dvbs", "eczas",
+    "cubesat", "ax100m5", "ax100m6", "usp", "ngham", "u482c", "beesat", "cw", "dab", "datawell", "dect", "dgps", "dji", "dme", "dominoex", "drm", "dsc", "dtmb", "dvb", "dvbc", "dvbc2", "dvbnip", "dvbs", "eczas",
     "adsl", "cv2x", "dsrc", "eot", "ermes", "fanet", "its", "ogn", "eloran", "flarm", "fpv", "freedv", "fsq", "fst4", "ft2", "globalstar", "gnss", "goesdcs", "hrdcp", "gsmr", "halow", "hamdrm", "hdr", "hell",
     "hfbeacon", "hfdig", "hfdl", "ifkp", "ils", "inmc", "iono", "iridium", "isdbt", "isdbtsb", "dvbsh", "ism", "js8", "jt4", "jt65", "jt9", "kaal", "kaft",
-    "kait", "kapp", "kavb", "kaws", "klw", "lbj", "loraaprs", "loraraw", "lorawan", "mac", "marine", "mesh", "meshcom", "meshcore",
+    "kait", "kapp", "kavb", "kaws", "klw", "lbj", "loraaprs", "loraraw", "lorawan", "mac", "muse", "marine", "mesh", "meshcom", "meshcore",
     "meshtastic", "mfsk", "milhf", "modeac", "mscatter", "msk144", "mt63", "multitone", "navtex", "nbiot", "ndb", "nr", "olivia",
     "orbcomm", "pager", "psk", "q65", "qo100", "rid", "rtty", "same", "sarsat", "satbeacon", "sonde", "t", "t2", "tdcs", "thor", "thread", "time",
     "tones", "uplink", "vdes", "vdl4", "vor", "vorils", "wifi", "wisun", "wmbus", "zigbee", "zwave",
@@ -99,6 +102,17 @@ const std::set<std::string>& restrictedKnownKinds() {
     "fy4lrit", "fy4ahrit", "fy2svissr",
     "fy3ahrpt", "fy3mpt", "noaaapt", "noaahrpt", "noaagac", "noaadsb", "meteorhrpt", "elektrordas", "arktikardas", "arktikaggak", "awsl", "xb_npp", "xb_jpss2", "xb_aqua", "xb_terra", "xb_metopd", "xb_metopsg", "xb_landsatx", "xb_landsats", "xb_probas", "xb_probav", "xb_gcomw", "xb_gcomc", "xb_stereo", "xb_oceansat2", "xb_oceansat3", "xb_saral", "xb_oceansat3x", "xb_saralx", "xb_kanopus", "xb_dmsp",
     "sitor", "pactor2", "pactor3", "pactor4",
+    "espnow",   // 4.1: ESP-NOW; blocked until the owner approves it for web listeners
+    "cats",     // 4.7: CATS balloon packet radio; blocked until the owner approves it for web listeners
+    "mobitex",  // 4.9: MOBITEX packet data; blocked until the owner approves it for web listeners
+    "crossfire",    // 4.8: TBS Crossfire identification; blocked until the owner approves it for web listeners
+    "sidewalk",     // 4.8: Amazon Sidewalk FSK link; blocked until the owner approves it for web listeners
+    "p3i",          // 4.8: PilotAware P3i traffic awareness; blocked until the owner approves it for web listeners
+    "auracast",     // 4.8: Auracast (LE Audio broadcast); blocked until the owner approves it for web listeners
+    "lrfhss",   // 4.8: LR-FHSS (LoRa satellite uplink); blocked until the owner approves it for web listeners
+    "whart",        // 4.8: WirelessHART monitor; blocked until the owner approves it for web listeners
+    "cmmb",     // 4.7: CMMB mobile TV broadcast receiver; blocked until the owner approves it for web listeners
+    "rpr",      // 4.1: Robust Packet (physical layer, needs a recording); blocked until the owner approves it for web listeners
     };
     return s;
 }

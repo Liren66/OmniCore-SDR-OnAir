@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DTMB channel decoder (see dtmb_chain.h).
 #include "dect2/common/thread_name.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/dtmb/dtmb_chain.h"
 #include "dect2/dtmb/dtmb_map.h"
 #include "../dvbs/dvbs_compute.h"
@@ -9,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include "dect2/common/timecompat.h"
+#include "dect2/common/diag.h"
 
 namespace dect2::dtmb {
 
@@ -57,6 +62,7 @@ FecChain::~FecChain() {   // (defined here: ComputeChoice is an internal type)
         stop_ = true;
     }
     cv_.notify_all();
+    spaceCv_.notify_all();
     for (auto& t : threads_) t.join();
 }
 
@@ -92,23 +98,26 @@ void FecChain::llrFrame(const cf32* sym, const float* var, std::vector<float>& o
     const Mapping m = prof_.map;
     if (m == Mapping::Qam4Nr) {
         // 4QAM LLRs, eight symbols = 16 LLRs -> NR decoder -> 8 LLRs, then the bit de-interleaver
-        std::vector<float> raw(2 * (size_t)kDataSymbols), info((size_t)kDataSymbols), deint((size_t)kDataSymbols);
-        demapBlock(Mapping::Qam4, sym, var, (size_t)kDataSymbols, raw.data());
-        for (int g = 0; g < kDataSymbols / 8; g++) nrSoftDecode(&raw[(size_t)g * 16], &info[(size_t)g * 8]);
-        bitDe_.process(info.data(), deint.data(), info.size());
-        out.insert(out.end(), deint.begin(), deint.end());
+        scrRaw_.resize(2 * (size_t)kDataSymbols);
+        scrInfo_.resize((size_t)kDataSymbols);
+        scrDeint_.resize((size_t)kDataSymbols);
+        demapBlock(Mapping::Qam4, sym, var, (size_t)kDataSymbols, scrRaw_.data());
+        for (int g = 0; g < kDataSymbols / 8; g++) nrSoftDecode(&scrRaw_[(size_t)g * 16], &scrInfo_[(size_t)g * 8]);
+        bitDe_.process(scrInfo_.data(), scrDeint_.data(), scrInfo_.size());
+        out.insert(out.end(), scrDeint_.begin(), scrDeint_.end());
         return;
     }
-    std::vector<SymVar> in((size_t)kDataSymbols), de((size_t)kDataSymbols);
-    for (int i = 0; i < kDataSymbols; i++) in[(size_t)i] = SymVar{sym[i], var[i]};
-    symDe_.process(in.data(), de.data(), in.size());
-    std::vector<cf32> xs((size_t)kDataSymbols);
-    std::vector<float> vs((size_t)kDataSymbols);
-    for (int i = 0; i < kDataSymbols; i++) { xs[(size_t)i] = de[(size_t)i].s; vs[(size_t)i] = de[(size_t)i].v; }
+    scrIn_.resize((size_t)kDataSymbols);
+    scrDe_.resize((size_t)kDataSymbols);
+    scrXs_.resize((size_t)kDataSymbols);
+    scrVs_.resize((size_t)kDataSymbols);
+    for (int i = 0; i < kDataSymbols; i++) scrIn_[(size_t)i] = SymVar{sym[i], var[i]};
+    symDe_.process(scrIn_.data(), scrDe_.data(), scrIn_.size());
+    for (int i = 0; i < kDataSymbols; i++) { scrXs_[(size_t)i] = scrDe_[(size_t)i].s; scrVs_[(size_t)i] = scrDe_[(size_t)i].v; }
     const int bps = bitsPerSymbol(m);
     const size_t at = out.size();
     out.resize(at + (size_t)kDataSymbols * (size_t)bps);
-    demapBlock(m, xs.data(), vs.data(), (size_t)kDataSymbols, &out[at]);
+    demapBlock(m, scrXs_.data(), scrVs_.data(), (size_t)kDataSymbols, &out[at]);
 }
 
 void FecChain::pushFrame(const cf32* sym, const float* var) {
@@ -194,7 +203,8 @@ void FecChain::submit(Job&& j) {
         done_[j.seq] = std::move(r);
         return;
     }
-    std::lock_guard<std::mutex> lk(mu_);
+    std::unique_lock<std::mutex> lk(mu_);
+    if (lossless_.load()) spaceCv_.wait(lk, [this] { return stop_ || queue_.size() < kQueueLimit; });
     j.seq = nextSeq_++;
     if (queue_.size() >= kQueueLimit) {
         // the decoders are behind: the oldest waiting word goes, the newest is the most useful
@@ -210,7 +220,8 @@ FecChain::Result FecChain::decode(const Job& j, LdpcCode::Decoder& dec, int maxI
     Result r;
     std::vector<uint8_t> info((size_t)code_.infoBits());
     const double t0 = nowSec();
-    const LdpcCode::Result lr = dec.decode(j.llr.data(), info.data(), maxIter);
+    LdpcCode::Result lr;
+    { DECT2_STAGE("dtmb.ldpc"); lr = dec.decode(j.llr.data(), info.data(), maxIter); }
     r.iterations = lr.iterations;
     r.ldpcSec = nowSec() - t0;
     if (!lr.ok) return r;
@@ -218,6 +229,7 @@ FecChain::Result FecChain::decode(const Job& j, LdpcCode::Decoder& dec, int maxI
 }
 
 FecChain::Result FecChain::afterLdpc(const Job& j, uint8_t* info, Result r) const {
+    DECT2_STAGE("dtmb.bch+ts");
     const int nb = bchBlocks(prof_.rate);
     std::vector<uint8_t> bits((size_t)nb * kBchK);
     for (int b = 0; b < nb; b++) {
@@ -276,6 +288,7 @@ void FecChain::decodeBatch(std::vector<Job>& jobs, std::vector<Result>& out, Ldp
             gpuWords_ += m;
             compute_->report(true, 1e3 * dt / (double)m);
         } else {
+            DIAG_DEBUG(685284, "The GPU LDPC decoder for DTMB gave no usable result, so decoding continues on the CPU.");
             gpuBad_ = true;   // no usable GPU kernel (or it failed): from now on the CPU
         }
     }
@@ -308,6 +321,7 @@ void FecChain::workerLoop() {
             gen = generation_;
             running_ += (int)take;
         }
+        spaceCv_.notify_all();
         const double t0 = nowSec();
         decodeBatch(batch, res, dec, gpu);
         {   // the time not spent in the LDPC iterations (BCH, descrambling, packets), shared over the words

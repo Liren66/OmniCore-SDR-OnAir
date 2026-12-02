@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers receiver (cell_rx.h): blocks of input, carriers found in the spectrum, cells searched and their broadcast decoded.
 #include "dect2/common/thread_name.h"
 #include "dect2/wirecap/wire.h"
@@ -132,6 +135,7 @@ const char* lteOperatorName(int mcc, int mnc) {
         {248, 1, "Telia"}, {248, 2, "Elisa"}, {248, 3, "Tele2"},
         {260, 1, "Plus"}, {260, 2, "T-Mobile"}, {260, 3, "Orange"}, {260, 6, "Play"},
         {244, 5, "Elisa"}, {244, 12, "DNA"}, {244, 91, "Telia"},
+        {244, 45, "Erillisverkot"}, {244, 46, "Erillisverkot"},
         {240, 1, "Telia"}, {240, 2, "Tre"}, {240, 7, "Tele2"},
         {242, 1, "Telenor"}, {242, 2, "Telia"},
         {238, 1, "TDC"}, {238, 2, "Telenor"},
@@ -187,6 +191,7 @@ struct CellReceiver::Impl {
     std::atomic<uint64_t> gen{0};
     std::atomic<bool> idle{true};
     std::atomic<bool> clearReq{false};
+    std::atomic<bool> mbms{false};   // also look for 5G Broadcast carriers (CAS with a MIB-MBMS)
     // capture (analysis thread)
     std::vector<cf32> acc;
     size_t want = 0;
@@ -319,7 +324,7 @@ struct CellReceiver::Impl {
                 if (!nearBy) addCand(c.freqHz, true);
             }
         } else for (const auto& c : car) addCand(c.freqHz, true);
-        std::vector<std::pair<Cand, std::vector<cell::LteCellResult>>> found;
+        std::vector<std::pair<Cand, std::vector<cell::LteCellResult>>> found, mfound;
         for (size_t k = 0; k < cands.size(); k++) {
             if (gen.load() != g) return;   // retuned meanwhile: these samples belong to another frequency
             cell::LteSearchOpts o;
@@ -331,6 +336,17 @@ struct CellReceiver::Impl {
                 if (!r.empty()) cands[k].off = cands[k].raw;
             }
             if (!r.empty()) found.push_back({cands[k], std::move(r)});
+            if (mbms.load()) {   // 5G Broadcast: the same synchronisation signals, the PBCH carries a MIB-MBMS (no system information to read)
+                cell::LteSearchOpts om;
+                om.maxCfoHz = cands[k].maxCfo; om.wantSi = false; om.mbms = true;
+                auto rm = cell::lteSearchDecode(x.data(), x.size(), fs, cands[k].off, om);
+                if (rm.empty() && cands[k].snapped && std::fabs(cands[k].raw - cands[k].off) > 20e3) {
+                    om.maxCfoHz = 60000;
+                    rm = cell::lteSearchDecode(x.data(), x.size(), fs, cands[k].raw, om);
+                }
+                rm.erase(std::remove_if(rm.begin(), rm.end(), [](const cell::LteCellResult& c) { return !c.mib.ok || c.mib.mbmsBw <= 0; }), rm.end());
+                if (!rm.empty()) mfound.push_back({cands[k], std::move(rm)});
+            }
         }
         std::lock_guard<std::mutex> lk(mu);
         if (gen.load() != g) return;
@@ -340,6 +356,7 @@ struct CellReceiver::Impl {
         for (auto& cc : tel.carriers) cc.freqHz += center;
         tel.lastBlockCenterHz = center;
         for (auto& fr : found) for (auto& r : fr.second) merge(fr.first, r, center, sec);
+        for (auto& fr : mfound) for (auto& r : fr.second) merge(fr.first, r, center, sec);
         std::stable_sort(tel.cells.begin(), tel.cells.end(), [](const CellTower& a, const CellTower& b) { return a.lastSec > b.lastSec; });
         if (tel.cells.size() > kCellMax) tel.cells.resize(kCellMax);
         refreshState(sec);
@@ -374,6 +391,21 @@ struct CellReceiver::Impl {
             if (ear >= 0) { const LteBandChoice bc = lteBandFor(nominal, 0); t->band = bc.band; t->bandConfirmed = false; t->bandsAlso = bc.also; }
         }
         t->tdd = r.found.tdd; t->extCp = r.found.extCp;
+        if (r.mib.ok && r.mib.mbmsBw > 0) {   // a 5G Broadcast carrier: the MIB-MBMS gives bandwidth and SFN; no antenna ports (ports 0 marks it, cellMbms())
+            const bool wasMbms = cellMbms(*t);
+            t->hasMib = true; t->nRb = r.mib.mbmsBw; t->ports = 0; t->phichDur = 0; t->phichRes = 0; t->sfn = r.mib.sfn; t->mibTail = 0;
+            t->rsrpDb = r.meas.rsrpDb; t->rsrqDb = r.meas.rsrqDb; t->sinrDb = r.meas.sinrDb; t->pssDb = r.found.pssDb;
+            t->cfoHz = actual - (center > 0 ? nominal : cd.off);
+            t->clockPpm = r.found.clockPpm;
+            t->lastWall = wallNow(); t->lastSec = sec; t->seen++;
+            if (!wasMbms) {
+                char mb[200];
+                snprintf(mb, sizeof mb, "5G Broadcast: cell %d at %.1f MHz, %.1f MHz wide, SFN %d, SNR %.0f dB", t->pci, nominal / 1e6, cellBwMhz(*t), t->sfn, t->sinrDb);
+                event(mb, sec);
+            }
+            return;
+        }
+        if (cellMbms(*t)) return;   // an ordinary pass found only the synchronisation signals of a known 5G Broadcast carrier: keep its MIB-MBMS
         if (r.mib.ok) { t->hasMib = true; t->nRb = r.mib.nRb; t->ports = r.mib.ports; t->phichDur = r.mib.phichDur; t->phichRes = r.mib.phichRes; t->sfn = r.mib.sfn; t->mibTail = r.mib.mibTail; }
         t->rsrpDb = r.meas.rsrpDb; t->rsrqDb = r.meas.rsrqDb; t->sinrDb = r.meas.sinrDb; t->pssDb = r.found.pssDb;
         t->cfoHz = actual - (center > 0 ? nominal : cd.off);
@@ -408,6 +440,7 @@ struct CellReceiver::Impl {
                 t->op = lteOperatorName(t->mcc, t->mnc);
                 t->tac = s.tac; t->cellId = s.cellId; t->enb = s.cellId >> 8; t->sector = (int)(s.cellId & 255);
                 t->barred = s.barred; t->qRxLevMinDbm = s.qRxLevMinDbm; t->pMaxDbm = s.pMax;
+                t->csgIndication = s.csgIndication; t->imsEmergency = s.imsEmergency; t->sfAssign = s.sfAssign; t->specialSf = s.specialSf;
                 if (s.band > 0) {
                     const LteBandChoice bc = lteBandFor(t->freqHz, s.band);   // 64: a band above 64 (66, 71...), from the frequency
                     if (bc.band > 0) { t->band = bc.band; t->bandConfirmed = bc.confirmed; t->bandsAlso = bc.also; t->mfbi = false; }
@@ -450,12 +483,30 @@ struct CellReceiver::Impl {
                 snprintf(b, sizeof b, "WARNING SIB%d %s (id %u): %.150s", pm.sib, pm.category.empty() ? "unlisted id" : pm.category.c_str(), pm.messageId, pm.text.c_str());
                 event(b, sec);
             }
+            if (bc.has6) {                    // SIB6: the UTRA FDD carrier list and T-Reselection
+                const cell::LteSib6& s6 = bc.sib6;
+                t->hasSib6 = true; t->tReselUtraSec = s6.tReselUtraSec; t->sfMedium = s6.sfMedium; t->sfHigh = s6.sfHigh; t->tddCarriers = s6.tdd;
+                t->utraFdd.clear();
+                for (const cell::LteUtraFdd& f : s6.fdd) {
+                    char b[160];
+                    snprintf(b, sizeof b, "ARFCN %d, priority %d, thresholds %d / %d, q-RxLevMin %d dBm, p-Max %d dBm",
+                             f.carrierFreq, f.cellReselPrio, f.threshHigh, f.threshLow, f.qRxLevMinDbm, f.pMaxUtra);
+                    t->utraFdd.push_back(b);
+                }
+            }
             if (bc.has2) {
                 const cell::LteSib2& s = bc.sib2;
                 t->hasSib2 = true;
                 t->refSignalPowerDbm = s.refSignalPowerDbm; t->pb = s.pb; t->ulEarfcn = s.ulEarfcn; t->ulBwRb = s.ulBwRb; t->raPreambles = s.numRaPreambles;
                 t->modPeriodCoeff = s.modPeriodCoeff; t->pagingCycleRf = s.pagingCycleRf; t->acBarring = s.acBarring;
                 t->t300 = s.t300; t->t310 = s.t310; t->n310 = s.n310; t->timeAlignMs = s.timeAlignMs;
+                t->acEmergencyBarred = s.acEmergencyBarred; t->acSignallingBarred = s.acSignallingBarred; t->acDataBarred = s.acDataBarred;
+                t->acSigFactor = s.acSigFactor; t->acSigTime = s.acSigTime; t->acDataFactor = s.acDataFactor; t->acDataTime = s.acDataTime;
+            }
+            if (bc.has7) {   // SIB7: GERAN carrier groups and T-reselection
+                t->hasSib7 = true; t->tReselGeran = bc.sib7.tReselGeran;
+                t->geran.clear();
+                for (const auto& g : bc.sib7.groups) t->geran.push_back({g.band, g.startArfcn, g.cellReselPrio, g.qRxLevMinDbm, g.arfcns});
             }
             if (bc.has3) {
                 const cell::LteSib3& s = bc.sib3;
@@ -463,10 +514,26 @@ struct CellReceiver::Impl {
                 t->qHystDb = s.qHystDb; t->prio = s.priority; t->sIntraDb = s.sIntraSearch; t->sNonIntraDb = s.sNonIntraSearch;
                 t->threshServingLowDb = s.threshServingLow; t->tReselSec = s.tReselSec;
             }
+            if (bc.has13) {
+                t->hasSib13 = true;
+                t->mbms.clear();
+                for (const auto& a : bc.sib13.areas)
+                    t->mbms.push_back({a.areaId, a.nonMbsfnSymbols, a.notificationIndicator, a.mcchRepetitionRf, a.mcchOffset, a.mcchModificationRf, a.signallingMcs});
+            }
+            if (bc.has14) {   // SIB14: extended access barring, the common set or one entry per PLMN of SIB1
+                t->hasSib14 = true;
+                t->eabCommon = bc.sib14.hasCommon;
+                t->eabCommonCfg = {bc.sib14.hasCommon, bc.sib14.common.category, bc.sib14.common.barring};
+                t->eabPlmns.clear();
+                for (const auto& p : bc.sib14.perPlmn) t->eabPlmns.push_back({p.present, p.cfg.category, p.cfg.barring});
+                t->eabPerRsrp = bc.sib14.perRsrp;
+            }
             if (bc.has4) {
                 t->hasSib4 = true;
                 t->intra.clear();
                 for (const auto& nb : bc.sib4.neigh) t->intra.push_back({nb.pci, nb.qOffsetDb});
+                t->black.clear();
+                for (const auto& b : bc.sib4.black) t->black.push_back({b.first, b.second});
             }
             if (bc.has5) {
                 t->hasSib5 = true;
@@ -501,6 +568,7 @@ void CellReceiver::setCenterHz(double hz) {
 }
 bool CellReceiver::ready() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->rateSet >= cellTuning().minSampleRate - 1; }
 void CellReceiver::reset() { p_->gen++; }
+void CellReceiver::setMbms(bool on) { p_->mbms = on; }
 void CellReceiver::clearCells() { p_->clearReq = true; std::lock_guard<std::mutex> lk(p_->mu); p_->tel.cells.clear(); p_->tel.events.clear(); p_->tel.warnings.clear(); p_->pws.clear(); p_->tel.blocksOk = p_->tel.blocksBad = 0; p_->clearReq = false; p_->publish(); }
 void CellReceiver::setLogCallback(std::function<void(const std::string&)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->log = std::move(cb); }
 

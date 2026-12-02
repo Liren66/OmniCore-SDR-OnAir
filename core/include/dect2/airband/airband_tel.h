@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Airband receiver telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
@@ -18,6 +21,8 @@ struct AirbandChannelState {
     bool open = false;           // squelch open (a transmission, or its hang time)
     bool playing = false;        // its audio goes to the output now (mute, solo, priority and scan applied)
     bool heterodyne = false;     // a second carrier on the channel (two stations at once)
+    bool autoAdded = false;      // opened by the autonomous scanner (not in the user's list)
+    bool continuous = false;     // a carrier that stays on (ATIS, VOLMET): the scan leaves it for last
     bool muted = false, solo = false, priority = false;
     float levelDb = -200;        // power in the channel filter, dBFS
     float snrDb = -99;           // carrier to noise in the channel (6.8 kHz for 8.33, 10 kHz for 25 kHz channels), dB
@@ -70,6 +75,14 @@ struct AirbandTelemetry {
     float hangSec = 0;
     bool scan = false;           // scan: one channel at a time, stops on activity
     int scanChan = -1;           // the channel the scan stopped on (-1 = scanning)
+    bool autoMode = false;       // the autonomous scanner is on
+    bool hopOn = false;          // the hop switch is on (the receiver hops when the radio is too narrow for the band, or for the list)
+    int hopGroup = -1, hopGroups = 0;   // the capture the radio is on, and how many there are
+    double hopTargetHz = 0;      // the capture the receiver wants next (the app tunes there when hopSeq changes; same meaning as AirbandGroup::centerHz)
+    uint32_t hopSeq = 0;         // grows with every hop asked for
+    double hopNextHz = 0;        // the capture it would move to next (0: none)
+    bool hopList = false;        // the captures cover the user's list (otherwise they tile the band)
+    bool hopBusy = false;        // the last hop asked for went to a capture where something was heard (false: the next one in turn)
     std::vector<AirbandChannelState> channels;
     std::vector<AirbandSeen> seen;           // carriers on the raster that are not in the list, strongest activity first
     std::vector<AirbandActivity> activity;   // newest first, at most kAirbandLogMax

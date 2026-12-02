@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/common/thread_name.h"
 #include "videoin_impl.h"
 extern "C" {
@@ -218,5 +221,6 @@ bool VideoIn::copyYuv420(int dw, int dh, uint8_t* y, uint8_t* u, uint8_t* v, int
 }
 
 std::vector<VideoInputDevice> listVideoInputs() { return videoInListCameras(); }
+bool videoInputSupported() { return videoInCameraSupported(); }
 
 } // namespace dect2

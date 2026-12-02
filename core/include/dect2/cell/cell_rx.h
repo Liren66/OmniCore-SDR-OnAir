@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers receiver: the LTE cells around you, from what every cell broadcasts in the clear to all phones (3GPP TS 36.211 / 212 /
 // 213 / 331): its physical cell id, bandwidth and antenna ports (MIB), and on SI-RNTI its operator (MCC / MNC), tracking area, cell
 // identity, band, power and neighbour lists (SIB1 to SIB5). Receive only. Nothing addressed to a phone is decoded: paging, random access,
@@ -34,6 +37,7 @@ public:
     void setCenterHz(double hz);       // the radio's centre frequency (0: unknown, for files)
     bool ready() const;                // false when the input rate is too low for this mode
     void reset();                      // after a retune: drop the block being captured (the cell table is kept, for band scans)
+    void setMbms(bool on);             // also look for 5G Broadcast carriers (CAS with a MIB-MBMS, TS 36.331); off by default
     void clearCells();                 // the user's Clear button
     void feed(const cf32* x, size_t n);
     bool telemetry(CellTelemetry& out, uint64_t lastSeq);

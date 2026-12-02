@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Shortwave wiring: the tuning is registered under its engine standard, the mode row (in the HF group), the family and poll-slot counts, the engine
 // cases, the panel hook, the General screen sharing, the doc page and the decoder buttons: every decoder in the table has a receiver behind it.
 #include <cstdio>
@@ -25,7 +28,7 @@ int main() {
     CHECK(mt.stdMode == 214 && dect2::modeTuningById("shortwave") && dect2::modeTuningById("shortwave")->stdMode == 214 && dect2::modeTuning(214), "tuning table");
     CHECK(mt.minMhz <= 0.2 && mt.maxMhz >= 30 && mt.minSampleRate <= 250000, "covers the HF bands, works from a narrow HF radio");
     const std::string table = readFile("app/ui/mode_table.cpp");
-    CHECK(has(table, "{212, \"Shortwave\", 12,"), "mode row in the HF UTILITY group");
+    CHECK(has(table, "{212, \"Shortwave\", 29,"), "mode row in the HF UTILITY group");
     CHECK(has(readFile("app/panels/modeui.cpp"), "case 212: return &kShortwaveUi;"), "panel hook");
     { const std::string a = readFile("app/app.h"); const size_t q = a.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(a.c_str() + q + 29) >= 213, "kNumFamilies"); CHECK(has(a, "isGeneralFamily"), "General screen shared"); }
     { const std::string e = readFile("core/include/dect2/engine/engine.h"); const size_t q = e.find("kPollSeqSlots = "); CHECK(q != std::string::npos && atoi(e.c_str() + q + 16) >= 189, "kPollSeqSlots"); }

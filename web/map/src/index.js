@@ -1,12 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 import { validateBy, searchKey, BY_SEARCH_LIMIT } from "./by-name.js";
 import { sanitizeList, mergeStored, takeBudget, MSG_TTL_MS, MSG_TOTAL_MAX, MSG_PER_INGEST } from "./msgs.js";
 import { parseIngestBody } from "./lenient-json.js";
-import { TrailStore, SqlBackend } from "./trail-store.js";
+import { TrailStore, MemSnapBackend } from "./trail-store.js";
 import { parseTrailRequest } from "./trail.js";
 import { TrackBook, sanitize, positionTimeMs, TTL_MS } from "./track-book.js";
 import { JamBook, sanitizeJam, CELL_DEG, JAM_TTL_MS, MIN_AIRCRAFT_PUBLISHED } from "./jam.js";
 import { computeFixes, DOA_TTL_MS, MAX_DOA_PER_INGEST } from "./doa.js";
 import { BadgeService } from "./badge-service.js";
+import { ReportStore } from "./reports-store.js";
+import { handleReports } from "./reports.js";
 import { SqlBadgeBackend } from "./badge-store.js";
 import { fromLocator } from "./badge-geo.js";
 import { msgKey } from "./msgs.js";
@@ -32,6 +37,19 @@ function cors(res) {
   h.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   h.set("Access-Control-Allow-Headers", "Content-Type, If-None-Match, Authorization");
   h.set("Access-Control-Expose-Headers", "ETag");
+  return new Response(res.body, { status: res.status, headers: h });
+}
+
+// The website (credentials: the signed-in session cookie) may read and change its own reports. Browsers refuse "*" with
+// credentials, so /api/reports/* gets the site origin instead; every other path keeps "*".
+export const REPORTS_ORIGIN = "https://on-air.dev";
+export function reportsCors(res) {
+  const h = new Headers(res.headers);
+  h.set("Access-Control-Allow-Origin", REPORTS_ORIGIN);
+  h.set("Access-Control-Allow-Credentials", "true");
+  h.set("Access-Control-Allow-Methods", "GET, PUT, DELETE, OPTIONS");
+  h.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token");
+  h.append("Vary", "Origin");
   return new Response(res.body, { status: res.status, headers: h });
 }
 
@@ -148,7 +166,9 @@ export class MapHub {
     // (kind, t) index dropped: it cost an extra billed row for every track write; expiry is one scan per prune instead.
     sql.exec("DROP INDEX IF EXISTS idx_tracks_kind_t");
     // Position history per track (see trail.js for the limits). Inserts are buffered and written inside flush().
-    this.trails = new TrailStore(new SqlBackend(sql), { buffer: true });
+    // in memory, saved as one row per track every 10 minutes (MemSnapBackend: a row per point cost ~2.4 M billed rows a day)
+    this.trailDb = new MemSnapBackend(sql);
+    this.trails = new TrailStore(this.trailDb, { buffer: true });
     // The whole live picture is read once per start; from here on SQLite is write-behind storage, not the source.
     const now = Date.now();
     this.book.load(sql.exec(
@@ -258,6 +278,7 @@ export class MapHub {
         m.dirty = false;
       }
       this.trails.flush();
+      this.trailDb.snapshot(now);
       if (this.jamDirty && now - this.jamWroteAt >= 60_000) {   // one row, at most once a minute
         sql.exec("INSERT INTO meta (k, json, t) VALUES ('jam', ?, ?) ON CONFLICT(k) DO UPDATE SET json=excluded.json, t=excluded.t", JSON.stringify(this.jam.toJSON()), now);
         this.jamDirty = false; this.jamWroteAt = now;
@@ -305,6 +326,12 @@ export class MapHub {
   async fetch(req) {
     await this.ready;
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/api/reports/")) {
+      if (req.method === "OPTIONS") return reportsCors(new Response(null, { status: 204 }));
+      this._reports ??= new ReportStore(this.ctx.storage.sql);
+      const r = await handleReports(req, url, { svc: this.badges, store: this._reports, nowMs: Date.now() });
+      return reportsCors(r || new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: { "Content-Type": "application/json; charset=utf-8" } }));
+    }
     if (req.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
     if (url.pathname === "/ingest" && req.method === "POST") return this.ingest(req);
     if (url.pathname === "/live" && req.method === "GET") return this.live(url, req);
@@ -774,7 +801,7 @@ export default {
     if (/^\/u\/[A-Za-z0-9-]{1,39}\/?$/.test(url.pathname)) return env.ASSETS.fetch(new Request(url.origin + "/profile.html", req));
     if (url.pathname === "/leaders" || url.pathname === "/leaders/") return env.ASSETS.fetch(new Request(url.origin + "/leaders.html", req));
     const api = url.pathname === "/ingest" || url.pathname === "/live" || url.pathname === "/msgs" || url.pathname === "/ws" || url.pathname === "/jam"
-      || url.pathname === "/trail" || url.pathname === "/trails" || url.pathname.startsWith("/api/by/") || isBadgePath(url.pathname);
+      || url.pathname === "/trail" || url.pathname === "/trails" || url.pathname.startsWith("/api/by/") || url.pathname.startsWith("/api/reports/") || isBadgePath(url.pathname);
     if (api) {
       const id = env.MAP.idFromName("hub-v2");
       return env.MAP.get(id).fetch(req);

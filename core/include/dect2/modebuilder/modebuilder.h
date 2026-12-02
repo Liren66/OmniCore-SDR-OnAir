@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mode Builder: a decoder built from a description instead of code. A mode definition (JSON, docs/MODE-BUILDER.md, the same format the
 // Signal Lab writes) gives the modulation, line code, sync word, frame length, scrambler, FEC, interleaver, CRC, fields and a display
 // template; Receiver builds its pipeline from it and turns IQ into decoded frames, and generate() makes a test signal from the same
@@ -15,7 +18,7 @@ namespace dect2::modebuilder {
 using cf = std::complex<float>;
 constexpr int kFormatVersion = 1;
 
-enum class Mod { OOK, ASK, FSK, GFSK, GMSK, PSK };
+enum class Mod { OOK, ASK, FSK, GFSK, GMSK, PSK, OFDM };   // OFDM: basic OFDM block (training symbols, pilots, BPSK / QPSK per subcarrier)
 enum class Pulse { None, Rrc, Rc, Gaussian };
 enum class Line { NRZ, NRZI, Manchester, ManchesterThomas, DiffManchester, Miller, B4B5, B8B10 };
 enum class Polarity { Normal, Inverted, Auto };
@@ -24,6 +27,7 @@ enum class LenMode { Fixed, LengthField, EndFlag };
 enum class Fec { None, Repetition, Hamming, Convolutional, ReedSolomon };
 enum class FieldType { Uint, Int, Bool, Enum, Bitflags, Ascii, Bcd, Float32, Lat, Lon, Hex };
 enum class CrcKind { None, Crc, Sum8, Xor8 };
+enum class PayloadKind { None, Text, Hex };   // a payload the user types: sent in every generated frame, shown on receive
 
 const char* modName(Mod m);
 const char* lineName(Line l);
@@ -119,6 +123,19 @@ struct Definition {
     int crcPosition = -1;          // -1: at the end
     bool crcLittle = false;
     bool showBadFrames = false;
+    // Walsh coding: k bits -> one of 2^k Walsh-Hadamard code words of 2^k chips (2..6; 0 = off). After the scrambler, before the line code.
+    int walshK = 0;
+    // cyclic framing: a frame (sync word + coded body, padded) repeats every cycleSymbols symbols; the receiver keeps sync across cycles
+    // (flywheel: a damaged sync word at the expected place is accepted, and up to flywheelMisses missed cycles are skipped). 0 = off.
+    int cycleSymbols = 0;
+    int flywheelMisses = 3;
+    // custom payload: typed text or hex, placed at payloadOffset bytes of every generated frame (check value filled in)
+    PayloadKind payloadKind = PayloadKind::None;
+    std::string payloadData;
+    int payloadOffset = 0;
+    // OFDM (mod == OFDM): symbolRate is the OFDM symbol rate, the sample rate of the block is symbolRate * (fft + cp); order 2 = BPSK, 4 = QPSK per subcarrier
+    int ofdmFft = 64, ofdmCp = 16, ofdmUsed = 48, ofdmPilotEvery = 6;
+    int ofdmCarrierDelay = 0;      // symbols of carrier-off lead-in (TX key-up delay) before each OFDM block; 0 = none
     // fields and display
     std::vector<Field> fields;
     std::vector<DisplayRule> display;
@@ -131,6 +148,10 @@ struct Definition {
     Pulse pulseShape() const;
     int crcBytes() const;          // bytes the check value takes in the frame (0: none)
     int longestFrameBytes() const;
+    std::vector<uint8_t> payloadBytes() const;   // the typed payload as bytes (hex: invalid digits are skipped)
+    double ofdmSampleRate() const;               // symbolRate * (fft + cp)
+    int ofdmDataCarriers() const;                // used carriers that are not pilots
+    int ofdmBitsPerSymbol() const;               // data bits in one OFDM symbol
 };
 
 struct Issue {
@@ -145,7 +166,9 @@ struct ParseResult {
     std::vector<Issue> issues;
 };
 ParseResult parseDefinition(const std::string& json);
-std::vector<Issue> validate(const Definition& d);   // the checks of meaning (parseDefinition runs them too)
+std::vector<Issue> validate(const Definition& d);
+int minCycleSymbols(const Definition& d);           // shortest cycle length the framing accepts (0: cyclic framing does not apply)
+double rrcTap(double t, double beta, bool root);    // raised / root raised cosine impulse response at t symbol periods (the generator's taps)   // the checks of meaning (parseDefinition runs them too)
 std::string toJson(const Definition& d);            // pretty, keys in the order of the documentation
 std::string makeId(const std::string& name);        // "OOK 433 sensor" -> "ook-433-sensor"
 bool parsePattern(const std::string& text, int bits, BitPattern& out, std::string& err);   // "0x2DD4", "0b1011", "1011"; bits 0: from the text
@@ -163,6 +186,12 @@ double lineExpansion(Line l);      // chips per bit
 void scramble(std::vector<uint8_t>& bits, const Definition& d, bool encode);
 void interleave(std::vector<uint8_t>& bits, int rows, int cols, bool forward);
 size_t codedBits(const Definition& d, size_t dataBits);
+// Walsh coding: bits (padded with zeros to a multiple of k) -> 2^k chips per k bits; decode = the largest fast Walsh transform output
+std::vector<uint8_t> walshEncode(const std::vector<uint8_t>& bits, int k);
+std::vector<uint8_t> walshDecode(const std::vector<uint8_t>& chips, int k, size_t nBits);
+size_t chipBits(const Definition& d, size_t codedBits);   // channel bits after the Walsh stage (= codedBits when it is off)
+// the coded body of a frame as sent after the sync word: FEC, interleaver, scrambler, Walsh (an end-flag frame: stuffing and flag)
+std::vector<uint8_t> frameBody(const Definition& d, const std::vector<uint8_t>& frameBytes);
 std::vector<uint8_t> fecEncode(const Definition& d, const std::vector<uint8_t>& dataBits);
 // coded -> data bits (dataBits of them); corrected: bits or symbols fixed; false when a code word could not be corrected
 bool fecDecode(const Definition& d, const std::vector<uint8_t>& coded, size_t dataBits, std::vector<uint8_t>& out, int& corrected);
@@ -197,6 +226,7 @@ struct Frame {
     int syncErrors = 0;
     int fecCorrected = 0;
     bool fecFailed = false;
+    std::string payload;           // the payload part of the frame as text (or hex), when the definition has a payload
     double snrDb = 0;
     std::vector<FieldValue> fields;
     std::string display;
@@ -223,6 +253,33 @@ struct RxStats {
     double fs1 = 0;                // the working rate after decimation
 };
 
+// What the demodulator sees at the symbol times of the last ~2000 symbols while the squelch was open (the "Signal" view of the app).
+// FSK / GFSK / GMSK: the discriminator output in Hz; OOK / ASK: the envelope after the matched filter; PSK: the constellation after
+// carrier recovery. A level cluster counts only when the clusters are further apart than a single smooth blob can be split (separation >= 4).
+struct SignalView {
+    bool have = false;             // enough symbols (64) to say anything
+    bool resolved = false;         // the level clusters (PSK: the points) are separate: separation >= 4
+    Mod mod = Mod::FSK;
+    int levels = 2;
+    int clusters = 0;              // levels when resolved, else 0
+    uint64_t samples = 0;          // symbols in the view
+    // histogram (not PSK): 64 bins of the symbol-timed values, x in `unit`
+    std::vector<float> hist;
+    double histMin = 0, histMax = 1;
+    const char* unit = "";         // "Hz" or "" (amplitude, 1 = full scale)
+    std::vector<double> centres;           // measured level centres, ascending (empty until resolved)
+    std::vector<double> thresholds;        // the slicer's decision thresholds now (same unit)
+    std::vector<double> measuredThresholds;   // midpoints between the measured centres
+    double separation = 0;         // distance of the closest clusters / their spread (PSK: ideal neighbour distance / spread per axis)
+    double snrDb = 0;              // eye SNR from the cluster spread; PSK: Es/N0 from the EVM
+    double ebn0Db = 0;             // PSK only
+    bool hasEbn0 = false;
+    double evmPct = 0;             // PSK
+    double deviationHz = 0;        // FSK: measured deviation of the outer tones
+    double offsetHz = 0;           // FSK / PSK: measured carrier offset still left after modulation.offset_hz
+    std::vector<cf> points;        // PSK: the last symbol points, unit radius ideal
+};
+
 class Receiver {
 public:
     explicit Receiver(const Definition& d);
@@ -235,10 +292,13 @@ public:
     void flush();                  // end of the recording: decode what is left
     std::vector<Frame> take();     // frames since the last call
     RxStats stats() const;
+    SignalView signalView() const;
     const Definition& definition() const;
 private:
     struct Impl;
+    struct OfdmImpl;               // Mod::OFDM: the block receiver (ofdm_rx.h)
     std::unique_ptr<Impl> p_;
+    std::unique_ptr<OfdmImpl> o_;
 };
 
 // a whole recording at once
@@ -256,9 +316,13 @@ struct GenOptions {
 };
 // a frame with random field contents, a valid length field and check value
 std::vector<uint8_t> randomFrame(const Definition& d, uint32_t& rng);
+// OFDM block (Mod::OFDM): two identical training symbols, then the data symbols; baseband at ofdmSampleRate()
+std::vector<cf> ofdmFrame(const Definition& d, const std::vector<uint8_t>& frameBytes);
 // on-air chips of one frame: preamble, sync word and the coded frame, line coded
 std::vector<uint8_t> frameChips(const Definition& d, const std::vector<uint8_t>& frameBytes);
 std::vector<cf> generate(const Definition& d, const std::vector<std::vector<uint8_t>>& frames, const GenOptions& o);
+// the test signal of the built-in test source (#666): a few random frames at fs, noise free, to play over and over
+std::vector<cf> synthLoop(const Definition& d, double fs, int frames = 8, uint32_t seed = 1);
 
 // ---------------------------------------------------------------- library
 struct Example { std::string file, text; };

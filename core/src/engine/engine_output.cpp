@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // What the engine hands out after decoding: the per-frame PLP callback (onPlp, with its lock-timing counters), the EPG and
 // BB statistics getters, and the latest receiver telemetry and spectrum frame.
 #include "dect2/engine/engine.h"
+#include "dect2/atsc3/atsc3_esg.h"
+#include "dect2/common/diag.h"
 #include "engine_internal.h"
 #include "dect2/source/converter.h"
 #include "dect2/net/share.h"
@@ -80,7 +85,9 @@ void Engine::onPlp(const PlpResult& r) {
 std::string Engine::setT2Export(const T2ExportConfig& c) {
     std::lock_guard<std::mutex> lk(t2ExportMu_);
     if (!t2Export_) t2Export_ = std::make_unique<T2Export>();
-    return t2Export_->configure(c) ? std::string() : t2Export_->error();
+    if (t2Export_->configure(c)) return std::string();
+    DIAG(423365, "The DVB-T2 export could not be configured (%s), so no export is written.", t2Export_->error().c_str());
+    return t2Export_->error();
 }
 
 void Engine::setPacketTap(std::function<void(const uint8_t*, size_t, const TsSnapshot*, double)> f) { std::lock_guard<std::mutex> lk(tsMu_); tap_ = std::move(f); }
@@ -89,8 +96,19 @@ void Engine::clearServices() { std::lock_guard<std::mutex> lk(tsMu_); demux_.res
 TsSnapshot Engine::tsSnapshot() { std::lock_guard<std::mutex> lk(tsMu_); return tsSnap_; }
 std::map<int, std::vector<EpgEvent>> Engine::epg() {
     if (mtvActive_.load()) { if (auto m = mtvGet()) return m->epg(m->selected()); }
+    std::shared_ptr<const std::map<int, std::vector<EpgEvent>>> guide;
+    if (activeStd_.load() == 4) { std::lock_guard<std::mutex> lk(atsc3Mu_); guide = atsc3Tel_.guide; }
     std::lock_guard<std::mutex> lk(tsMu_);
-    return demux_.epg();
+    auto m = demux_.epg();
+    if (guide) for (const auto& kv : *guide) m[atsc3::kGuideSidBase + kv.first] = kv.second;   // the ATSC 3.0 guide (ESG), every service of the multiplex
+    return m;
+}
+
+bool Engine::epgIsPsip() {
+    if (mtvActive_.load()) return false;
+    if (activeStd_.load() == 4) { std::lock_guard<std::mutex> lk(atsc3Mu_); if (atsc3Tel_.guide) return true; }   // the ESG, like PSIP, comes from the player side
+    std::lock_guard<std::mutex> lk(tsMu_);
+    return demux_.epgIsPsip();
 }
 
 BbStats Engine::bbStats() {

@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Start-up of the main program: the startup guard and first-run dialogs, and the developer / test command-line flags.
 // Split from main.cpp.
 // The flags are listed where they are parsed (parseDevFlags); none of them is saved.
+#include "station/station_loc.h"
 #include "dect2/audio/dolby_audio.h"
 #include <algorithm>
+#include <cstdio>
 #include "dect2/packs/datasets.h"
 #include "dect2/session/session_store.h"
 #include "ui/input_map.h"
@@ -17,6 +22,7 @@
 #include "canvas/canvas.h"
 #include "ui/tour_logic.h"
 #include "ui/setup_logic.h"
+#include "ui/start_open_logic.h"
 #include "dect2/source/iq_file.h"
 #include "panels/gallery.h"
 #include "dect2/engine/crash_report.h"
@@ -47,6 +53,7 @@ void startApp(App& app, int argc, char** argv) {
         guardNote = "OnAir did not finish starting " + std::to_string(failedStarts) + " times in a row, so it starts with the default settings this time. "
                   + (kept.empty() ? std::string("The old settings could not be kept.") : "The old settings are kept in " + kept + ".");
     }
+    stationloc::migrate();   // #453: the older per-screen positions fold into the one station location before any screen reads them
     loadPrefs(app);
     modeVisibilityLoad(app);   // Modes shown has a file of its own that settings.conf resets do not touch
     if (failedStarts == 1) {
@@ -65,11 +72,16 @@ void startApp(App& app, int argc, char** argv) {
         for (const auto& it : plat::basePrefs().dumpAll()) keys.push_back(it.key);
         bool fresh = !plat::prefs().getB("setupDone", false);   // no settings of any earlier use (the wizard's own and the system's keys do not count)
         for (const std::string& k : keys) if (!setup::isOwnOrSystemKey(k) && k != "apiToken") fresh = false;   // the API token is made at the first start
+        if (fresh) {   // 4.9: a fresh profile starts as a receiver (Open in: Listen (General)) with Auto from the band plan on; a saved choice is kept
+            if (!plat::prefs().has("openIn")) plat::prefs().setI("openIn", startopen::freshOpen());
+            if (!plat::prefs().has("genAutoDemod")) plat::prefs().setB("genAutoDemod", startopen::freshAutoBand());
+        }
         modepanel::startup(fresh);   // Simple / Advanced default (ui/kit/mode_panel.h)
         setupPending = setup::wizardPending(argc == 1, plat::prefs().getB("setupDone", false), keys, failedStarts >= 2, plat::prefs().has("setupStep"));
     }
     app.wizOpen = tour::autoStart(argc == 1, plat::prefs().getB(tour::prefKey(), false), setupPending);   // the tour runs on the very first start only
     if (setupPending) { app.wizOpen = false; setupWizardOpen(app); }   // the setup comes first; the tour follows it
+    if (argc == 1) starCardLaunch();   // the "star on GitHub" card counts launches (ui/star_card.cpp)
     if (getenv("DECT2_WIZARD")) app.wizOpen = true;   // test hook: open the tour at start-up (DECT2_WIZSTEP picks the step)
     if (getenv("DECT2_SETUP")) { app.wizOpen = false; setupWizardOpen(app); if (const char* ss = getenv("DECT2_SETUPSTEP")) app.setupStep = atoi(ss);
         if (const char* sl = getenv("DECT2_SETUPLOC")) snprintf(app.setupLoc, sizeof app.setupLoc, "%s", sl);   // test hooks: a position and the ticked interests (bits)
@@ -181,12 +193,19 @@ void parseDevFlags(App& app, int argc, char** argv, DevOpts& o) {
         if (std::string(argv[i]) == "--memdev" && i + 1 < argc) memoryDev(atoi(argv[++i]));   // dev: 1 the Store current dialog, 2 the quick list as a window
         if (std::string(argv[i]) == "--memory") app.memoryOpen = true;   // dev: open View > Memory
         if (std::string(argv[i]) == "--memtab") app.memoryTab = true;    // dev: the Memory tab of the main screen
-        if (std::string(argv[i]) == "--scanner") app.scanViewOpen = true; else if (std::string(argv[i]) == "--scanner-classic") app.scannerOpen = true;   // dev: open View > Scanner   // dev: open View > Passes
+        if (std::string(argv[i]) == "--scanner") { app.sweepOpen = true; fprintf(stderr, "--scanner: the Scanner view was removed; opening Sweep scanner\n"); } else if (std::string(argv[i]) == "--scanner-classic") app.scannerOpen = true;   // dev: open View > Scanner   // dev: open View > Passes
         if (std::string(argv[i]) == "--tle" && i + 1 < argc) passesDevTle(argv[++i]);   // dev: TLEs from a file for the pass planner (no download)
         if (std::string(argv[i]) == "--rx2") addReceiver();   // dev: a second receiver at once (no warning dialog)
         if (std::string(argv[i]) == "--tour") { app.wizOpen = true; app.wizStep = i + 1 < argc && argv[i + 1][0] != '-' ? atoi(argv[++i]) : -1; }   // dev: open the tour (at this step)
         if (std::string(argv[i]) == "--controls") inputmap::windowOpen() = true;   // dev: the View > Controls window open (screenshots)
+        if (std::string(argv[i]) == "--picker") modePickerOpen(app);   // dev: the Choose a mode dialog open (screenshots, tools/ui_shots.sh)
+        if (std::string(argv[i]) == "--star") starCardDevOpen();   // dev: the star-on-GitHub card shown (screenshots)
+        if (std::string(argv[i]) == "--open" && i + 1 < argc) {   // dev: a window by name: the App flag without "Open" (backup, plugins, station, wireshark ...), for tools/ui_shots.sh
+            const std::string n = argv[++i];
+            if (n == "antd") app.antdOpen = true; if (n == "automation") app.automationOpen = true; if (n == "backup") app.backupOpen = true; if (n == "datasets") app.datasetsOpen = true; if (n == "df") app.dfOpen = true; if (n == "echolink") app.echolinkOpen = true; if (n == "feeds") app.feedsOpen = true; if (n == "freq") app.freqOpen = true; if (n == "gallery") app.galleryOpen = true; if (n == "hardware") app.hardwareOpen = true; if (n == "heard") app.heardOpen = true; if (n == "insight") app.insightOpen = true; if (n == "integrations") app.integrationsOpen = true; if (n == "lessons") app.lessonsOpen = true; if (n == "map") app.mapOpen = true; if (n == "memory") app.memoryOpen = true; if (n == "modeBuilder") app.modeBuilderOpen = true; if (n == "modeGroups") app.modeGroupsOpen = true; if (n == "modeVis") app.modeVisOpen = true; if (n == "msgdb") app.msgdbOpen = true; if (n == "packs") app.packsOpen = true; if (n == "passes") app.passesOpen = true; if (n == "passiveRadar") app.passiveRadarOpen = true; if (n == "plugins") app.pluginsOpen = true; if (n == "prop") app.propOpen = true; if (n == "protolab") app.protolabOpen = true; if (n == "recmgr") app.recmgrOpen = true; if (n == "rfi") app.rfiOpen = true; if (n == "rotator") app.rotatorOpen = true; if (n == "satnogs") app.satnogsOpen = true; if (n == "scheduler") app.schedulerOpen = true; if (n == "signallab") app.signallabOpen = true; if (n == "ssbConv") app.ssbConvOpen = true; if (n == "station") app.stationOpen = true; if (n == "swarm") app.swarmOpen = true; if (n == "sweep") app.sweepOpen = true; if (n == "trunkPool") app.trunkPoolOpen = true; if (n == "txStudio") app.txStudioOpen = true; if (n == "videoGen") app.videoGenOpen = true; if (n == "voiceCodecs") app.voiceCodecsOpen = true; if (n == "voiceKeys") app.voiceKeysOpen = true; if (n == "voiceScout") app.voiceScoutOpen = true; if (n == "watchlist") app.watchlistOpen = true; if (n == "wideAll") app.wideAllOpen = true; if (n == "wireshark") app.wiresharkOpen = true; if (n == "setup") app.setupOpen = true; if (n == "hamlibAdd") app.hamlibAddOpen = true;
+        }
         if (std::string(argv[i]) == "--credits") app.creditsOpen = true;   // dev: the Credits window open (screenshots)
+        if (std::string(argv[i]) == "--settings") settingsOpen() = true;   // dev: the Settings window open (screenshots, tools/ui_shots.sh)
         if (std::string(argv[i]) == "--ghost") app.specGhost = true;   // dev: the spectrum ghost overlay on (screenshots)
         if (std::string(argv[i]) == "--reclib") recordingLibraryDevOpen();   // dev: the Recording library window open (screenshots)
         if (std::string(argv[i]) == "--tgdir") tgdirui::devOpen();   // dev: the Talkgroup names blocks open (screenshots)
@@ -239,6 +258,7 @@ void parseDevFlags(App& app, int argc, char** argv, DevOpts& o) {
         if (std::string(argv[i]) == "--light") app.lightUi = true;   // dev: View > Theme > Light
         if (std::string(argv[i]) == "--touch") app.touchUi = true;   // the touch interface (not saved)
         if (std::string(argv[i]) == "--touchsheet" && i + 1 < argc) { app.touchUi = true; touch::devOpen(argv[++i]); }   // dev: a touch sheet open at the start (keypad[:7.1], step, modes, menu, gain, vol, tuner, more[1-3])
+        if (std::string(argv[i]) == "--touchsize" && i + 1 < argc) app.touchSize = touch::clampTouchSize(atoi(argv[++i]));   // 0 Small .. 4 Extra large (not saved unless changed in the program)
         if (std::string(argv[i]) == "--touchscale" && i + 1 < argc) app.touchScale = std::max(1.f, std::min(2.f, (float)atof(argv[++i])));
         if (std::string(argv[i]) == "--hc") app.highContrast = true;   // dev: View > Theme > High contrast
         if (std::string(argv[i]) == "--variant" && i + 1 < argc) app.uiVariant = std::max(0, std::min(7, atoi(argv[++i])));

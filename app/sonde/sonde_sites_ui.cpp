@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radiosonde launch sites in the app: kept in <data folder>/stats/sonde-sites.txt, the Sites view, the landing dots on the map.
 // 4.0: every known launch site in view on the map with its name (the built-in IGRA 2 list and the user's <data folder>/sonde-sites-known.txt,
 // dect2/sonde/sonde_sites_known.h); a learned site takes the name of the known one it is at, instead of "Site 1". Core: dect2/sonde/sonde_sites.h.
 #include "app.h"
+#include "dect2/common/diag.h"
 #include "adsb/adsb_map.h"
 #include "dect2/sonde/sonde_sites.h"
 #include "dect2/sonde/sonde_launch_clock.h"
@@ -43,6 +47,7 @@ void save() {
     fs::create_directories(file().parent_path(), ec);
     std::ofstream o(file(), std::ios::binary | std::ios::trunc);
     o << G.st.serialize();
+    if (!o) DIAG(879182, "Writing the sonde sites file failed (the folder may be read-only or the disk full), so the latest site changes were not saved.");
     G.st.clearDirty();
 }
 }  // namespace
@@ -75,22 +80,22 @@ void sondeSitesDraw(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
         switch (m.kind) {
         case dect2::SondeMapMark::LearnedSite:
             dl->AddTriangleFilled(ImVec2(c.x, c.y - 7 * gUi), ImVec2(c.x - 6 * gUi, c.y + 5 * gUi), ImVec2(c.x + 6 * gUi, c.y + 5 * gUi), IM_COL32(120, 200, 255, 220));
-            dl->AddText(ImVec2(c.x + 8 * gUi, c.y - 7 * gUi), txt, m.label.c_str());
+            adsbmap::mapLabel(dl, ImVec2(c.x + 8 * gUi, c.y - 7 * gUi), txt, m.label.c_str());
             break;
         case dect2::SondeMapMark::KnownSite:   // a launch site OnAir has not heard yet: an outline, the name once zoomed in
             dl->AddTriangle(ImVec2(c.x, c.y - 6 * gUi), ImVec2(c.x - 5 * gUi, c.y + 4 * gUi), ImVec2(c.x + 5 * gUi, c.y + 4 * gUi), IM_COL32(150, 190, 230, 200), 1.4f * gUi);
-            if (zoom >= 6) dl->AddText(ImVec2(c.x + 7 * gUi, c.y - 7 * gUi), IM_COL32(190, 210, 230, 190), m.label.c_str());
+            if (adsbmap::labelsAt(zoom, false)) adsbmap::mapLabel(dl, ImVec2(c.x + 7 * gUi, c.y - 7 * gUi), IM_COL32(190, 210, 230, 190), m.label.c_str());
             break;
         case dect2::SondeMapMark::Station:     // the receiver: a small house
             dl->AddRectFilled(ImVec2(c.x - 5 * gUi, c.y - 2 * gUi), ImVec2(c.x + 5 * gUi, c.y + 6 * gUi), IM_COL32(110, 220, 130, 240));
             dl->AddTriangleFilled(ImVec2(c.x - 7 * gUi, c.y - 2 * gUi), ImVec2(c.x, c.y - 9 * gUi), ImVec2(c.x + 7 * gUi, c.y - 2 * gUi), IM_COL32(110, 220, 130, 240));
-            dl->AddText(ImVec2(c.x + 9 * gUi, c.y - 8 * gUi), IM_COL32(200, 255, 210, 240), m.label.c_str());
+            adsbmap::mapLabel(dl, ImVec2(c.x + 9 * gUi, c.y - 8 * gUi), IM_COL32(200, 255, 210, 240), m.label.c_str());
             break;
         case dect2::SondeMapMark::ChaseCar: {  // the receiver on the move (live GPS)
             dl->AddCircleFilled(c, 6 * gUi, IM_COL32(110, 220, 130, 240), 16);
             dl->AddCircle(c, 10 * gUi, IM_COL32(110, 220, 130, 180), 20, 1.6f * gUi);
             const std::string l = m.label + " (GPS)";
-            dl->AddText(ImVec2(c.x + 12 * gUi, c.y - 8 * gUi), IM_COL32(200, 255, 210, 240), l.c_str());
+            adsbmap::mapLabel(dl, ImVec2(c.x + 12 * gUi, c.y - 8 * gUi), IM_COL32(200, 255, 210, 240), l.c_str());
             break;
         }
         }

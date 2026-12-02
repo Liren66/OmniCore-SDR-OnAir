@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The built-in frequency database: well-known frequencies of every mode (calling channels, beacons, band plans, satellite downlinks ...), compiled
 // in from data/frequencies/*.tsv, plus the user's own entries. Pure model: search, filters, conversion to a Memory (core/include/dect2/channels/memory_bank.h)
 // and import / export (the Memory JSON and CSV files, so a user's list opens in the Memory panel and the other way round). No UI, no network.
@@ -59,6 +62,11 @@ FreqEntry freqFromMemory(const Memory& m);
 // the user's entries as a Memory file (JSON or CSV) and back; import skips entries already in `into` (same mode and frequency)
 std::string freqExportJson(const std::vector<FreqEntry>& v);
 std::string freqExportCsv(const std::vector<FreqEntry>& v);
+// A broadcast schedule list (EiBi's semicolon CSV, or an HFCC / Aoki style list with a header line naming its columns: frequency in kHz, time, days,
+// ITU, station, language, target, remarks, power, azimuth ...): one entry per line, mode "general", the columns kept in the notes. Delimiter ; tab or |.
+// freqImportText() uses this by itself when the file looks like one.
+bool looksLikeFreqSchedule(const std::string& text);
+FreqParseReport freqImportSchedule(const std::string& text, std::vector<FreqEntry>& into);
 FreqParseReport freqImportText(const std::string& text, std::vector<FreqEntry>& into);
 
 } // namespace dect2

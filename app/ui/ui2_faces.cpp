@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The new interface: the Faceplate, Cinema, Meters, Dock and Panel layouts of the body (the "Scope: Cinema" and
 // "Faceplate" variants are instruments in a chassis; Dock and Panel are the two-column ones).
 // Split from ui2.cpp; the shared declarations are in ui2_internal.h.
 #include "ui2_internal.h"
 #include "dect2/dsp/baseband_filter.h"
 #include "typography.h"
+#include "font_size.h"
 
 using namespace ui2;
 
@@ -139,9 +143,21 @@ void drawMeters(const std::vector<Meter>& ms, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (const Meter& m : ms) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (kit::dialsOn()) {   // Settings > Appearance > Meters: a small analogue dial, the label and the value beside it; the zone carries the level
+            kit::DialSpec d; d.warnAt = m.level == 1 || m.level == 0 ? 1.f : 0.f; d.errorAt = m.level == 3 ? 0.f : 1.f;
+            const float dh = ImGui::GetTextLineHeight() + 9 * gUi + 12 * gUi;
+            kit::dial(m.label.c_str(), m.frac, ImVec2(dh * 1.2f, dh), d);
+            const ImVec2 q(p.x + dh * 1.2f + 6 * gUi, p.y);
+            dl->AddText(q, u32(T.dim), m.label.c_str());
+            ImGui::PushFont(ImGui::GetFont(), fontBase() * 1.45f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(q.x, q.y + ImGui::GetTextLineHeight() * 0.9f), u32(T.bright), m.value.c_str());
+            ImGui::PopFont();
+            (void)w;
+            continue;
+        }
         const float bh = 9 * gUi;
         dl->AddText(p, u32(T.dim), m.label.c_str());
-        ImGui::PushFont(ImGui::GetFont(), ImGui::GetFontSize() * 1.45f);
+        ImGui::PushFont(ImGui::GetFont(), fontBase() * 1.45f);
         const ImVec2 ts = ImGui::CalcTextSize(m.value.c_str());
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + w - ts.x, p.y - 4 * gUi), u32(T.bright), m.value.c_str());
         ImGui::PopFont();
@@ -295,7 +311,7 @@ void modeKeys(App& a) {
             const float sw = ss.x * 0.84f;
             if (p0.x + 30 * gUi + ns.x + 14 * gUi < p1.x - sw - 8 * gUi) dl->AddText(ImGui::GetFont(), fs * 0.84f, ImVec2(p1.x - sw - 8 * gUi, p0.y + (h - ss.y * 0.84f) * 0.5f), u32(T.dim), sub);
             if (clicked) selectMode(a, m.family, m.subId);
-            if (hov) ImGui::SetTooltip("%s", running && !sel ? tr("Click to switch mode and restart receiver automatically") : m.tip);
+            if (hov) ImGui::SetTooltip("%s", running && !sel ? tr("Click to switch mode and restart receiver automatically") : tr(m.tip));
         }
         ImGui::Dummy(ImVec2(1, 2 * gUi));
     }

@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radio-control and mesh link monitor; see rc_rx.h and docs/MESH-RC-3.8.md.
 #include "dect2/rclink/rc_rx.h"
 #include "dect2/rclink/rc_fsk.h"
+#include "dect2/rclink/rc_crossfire.h"
 #include "dect2/mesh/mesh_lora.h"
 #include "../loraraw/loraraw_bank.h"
 #include <algorithm>
@@ -40,6 +44,18 @@ ModeTuning rcLinkTuning() {
     return t;
 }
 
+ModeTuning crossfireTuning() {
+    ModeTuning t;
+    t.stdMode = 908;
+    t.id = "crossfire";
+    t.name = "TBS Crossfire";
+    t.minMhz = 860; t.maxMhz = 930; t.defMhz = 915;
+    t.sampleRate = 8e6;
+    t.bandwidthMhz = 8;
+    t.minSampleRate = 6e6;   // lower rates hear too few of the hop channels to see the pattern
+    return t;
+}
+
 namespace {
 struct FskDef {
     int proto = 0;
@@ -75,11 +91,14 @@ struct RcLinkReceiver::Impl {
     std::map<int, RnodeReassembly> reas;
     std::map<int, std::vector<uint8_t>> sikTail;
     ElrsLink elrs;
+    CrossfireTracker xf;
+    double xfLastEval = -1, xfLastReport = -1e9;
     int64_t nIn = 0;
     std::vector<cf32> conj;
 
     RcTelemetry tel;
     uint64_t seq = 0;
+    RateRing elrsRate;                // valid ExpressLRS packets per second (stream time)
 
     void addFrame(const Decoded& d, double freqHz, float snr, const uint8_t* raw, size_t n) {
         std::lock_guard<std::mutex> g(m);
@@ -112,6 +131,8 @@ struct RcLinkReceiver::Impl {
         dev->lastType = d.type;
         dev->lastDetail = d.detail;
         if (d.hasPos) { dev->hasPos = true; dev->lat = d.lat; dev->lon = d.lon; dev->altM = d.altM; }
+        if (d.hasVolt) { tel.mavVoltN++; tel.mavVoltV = d.voltV; }
+        if (d.hasAlt) { tel.mavAltN++; tel.mavAltM = d.relAltM; }
         tel.blocksOk++;
         tel.state = 2;
         tel.snrDb = snr;
@@ -123,6 +144,7 @@ struct RcLinkReceiver::Impl {
         dirty = false;
         finder.configure(fs);
         dsmPend.clear(); dsmDone.clear(); dsmDoneFrom = dsmDoneTo = -1;
+        xf.reset(); xf.setCentreHz(centre); xfLastEval = -1; xfLastReport = -1e9;
         defs.clear();
         chains.clear();
         if (protocols & Sik) {
@@ -214,7 +236,13 @@ struct RcLinkReceiver::Impl {
     int64_t dsmDoneFrom = -1, dsmDoneTo = -1;
     std::vector<std::pair<int64_t, int64_t>> dsmDone;   // the packets decoded lately: first chip after the SOP, end
     int64_t dsmNeed() const { return (int64_t)((24 + 128 + 19 * 64 + 96) * fs / 1e6); }
-    void dsmDrain(bool all) {
+    // Work bound. At most kDsmPend pieces wait (the oldest is dropped beyond that). Each feed block may run dsmBudget(n) searches, about two per
+    // millisecond of signal, and the rest wait for the next block; flush (stop) runs kDsmFlush and drops the rest. On noise the pieces queued faster
+    // than they drained, so stop() waited for all of them.
+    static constexpr size_t kDsmPend = 64;
+    static constexpr int kDsmFlush = 32;
+    int dsmBudget(size_t n) const { return std::max(4, (int)(2.0 * (double)n / fs * 1000.0)); }
+    void dsmDrain(bool all, int budget) {
         std::sort(dsmPend.begin(), dsmPend.end(), [](const Burst& a, const Burst& b) { return a.start < b.start; });
         size_t i = 0;
         for (; i < dsmPend.size(); i++) {
@@ -225,7 +253,9 @@ struct RcLinkReceiver::Impl {
             if (centre > 0) { const double ch = 2400e6 + std::round((centre + b0.freqHz - 2400e6) / 1e6) * 1e6 - centre; if (std::fabs(ch - b0.freqHz) > 50e3) fq.push_back(ch); }
             fq.push_back(b0.freqHz - 400e3);
             fq.push_back(b0.freqHz + 400e3);
+            if (budget < (int)fq.size()) break;   // this piece waits for the next block
             for (double f : fq) {
+                budget--;
                 Burst b = b0;
                 b.freqHz = f;
                 b.start = std::max(finder.begin(), b0.start - dsmNeed());
@@ -284,9 +314,54 @@ struct RcLinkReceiver::Impl {
         return true;
     }
 
+
+    // TBS Crossfire: identification from the burst pattern only (rc_crossfire.h); the frame format is not public, nothing is decoded
+    void crossfireBurst(const Burst& b) {
+        if (b.bwHz < 60e3 || b.bwHz > 400e3) return;
+        const int N = finder.frameLen(), H = finder.frameHop();
+        const double durSec = std::max<int64_t>(0, b.end - b.start - 2 * N - H) / fs;
+        if (durSec < 0.6e-3 || durSec > 6e-3) return;
+        double actual = 0;
+        const std::vector<float> disc = discriminate(finder, b, 150e3, 8 * 85.1e3, &actual);
+        if (actual < 400e3 || disc.size() < 40) return;
+        const double perSample = actual / 2.0 / M_PI;
+        const size_t i0 = (size_t)(((double)N + 0.15 * durSec * fs) / (fs / actual)), i1 = std::min(disc.size(), (size_t)(((double)N + 0.85 * durSec * fs) / (fs / actual)));
+        if (i1 <= i0 + 20) return;
+        double m = 0;
+        for (size_t i = i0; i < i1; i++) m += disc[i];
+        m /= (double)(i1 - i0);
+        std::vector<float> dev;
+        for (size_t i = i0; i < i1; i++) dev.push_back(std::fabs(disc[i] - (float)m));
+        std::nth_element(dev.begin(), dev.begin() + (std::ptrdiff_t)(dev.size() * 3 / 4), dev.end());
+        XfBurst x;
+        x.t = ((double)b.start + N) / fs;
+        x.freqHz = (centre > 0 ? centre : 0.0) + b.freqHz + m * perSample;
+        x.durSec = durSec; x.bwHz = b.bwHz; x.snrDb = b.snrDb;
+        x.devHz = dev[dev.size() * 3 / 4] * perSample;
+        if (!xf.add(x)) return;
+        if (xfLastEval >= 0 && x.t - xfLastEval < 0.025) return;
+        xfLastEval = x.t;
+        const XfLink l = xf.evaluate();
+        if (!l.ok || x.t - xfLastReport < 2.0) return;
+        xfLastReport = x.t;
+        Decoded d;
+        d.ok = true; d.proto = Crossfire;
+        d.id = l.band == 868 ? "868 MHz" : l.band == 915 ? "915 MHz" : "sub-GHz";
+        d.type = "LINK";
+        char t[260];
+        std::snprintf(t, sizeof t, "TBS Crossfire, %.0f Hz packet rate (FSK mode), hopping on %d channels over %.1f MHz, shift %.1f kHz, burst %.1f ms%s, identified from %d bursts (frames are not decoded)",
+                      l.rateHz, l.channels, l.spanHz / 1e6, l.devHz / 1e3, l.meanDurSec * 1e3, l.paired ? ", uplink and downlink seen" : "", l.bursts);
+        d.detail = t;
+        addFrame(d, x.freqHz, l.snrDb, nullptr, 0);
+    }
+
     void onBurst(const Burst& b) {
         { std::lock_guard<std::mutex> g(m); tel.bursts++; if (tel.state == 0) tel.state = 1; }
-        if ((protocols & Dsm) && fs >= 4e6 && b.bwHz < 3.5e6) dsmPend.push_back(b);
+        if (protocols & Crossfire) crossfireBurst(b);
+        if ((protocols & Dsm) && fs >= 4e6 && b.bwHz < 3.5e6) {
+            if (dsmPend.size() >= kDsmPend) dsmPend.erase(dsmPend.begin());
+            dsmPend.push_back(b);
+        }
         bool done = false;
         for (const FskDef& d : defs) {
             if (done) break;
@@ -352,8 +427,9 @@ struct RcLinkReceiver::Impl {
                     else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; }
                 } else {
                     const Decoded d = elrsParse(fr.payload.data(), fr.payload.size(), elrs);
-                    if (d.ok) addFrame(d, fq, (float)fr.snrDb, fr.payload.data(), fr.payload.size());
-                    else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; }
+                    const double at = fs > 0 ? (double)nIn / fs : 0;
+                    if (d.ok) { addFrame(d, fq, (float)fr.snrDb, fr.payload.data(), fr.payload.size()); std::lock_guard<std::mutex> g(m); tel.elrsValid++; elrsRate.count(at); }
+                    else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; tel.elrsInvalid++; }
                 }
             }
             o.frames.clear();
@@ -373,6 +449,7 @@ struct RcLinkReceiver::Impl {
         tel.inputRate = fs;
         tel.protocols = protocols;
         tel.phraseSet = !phrase.empty();
+        tel.elrsPerSec = elrsRate.series(tel.timeSec);
         seq++;
         tel.seq = seq;
     }
@@ -395,6 +472,9 @@ void RcLinkReceiver::clearResults() {
     std::lock_guard<std::mutex> g(p_->m);
     p_->tel.frames.clear(); p_->tel.devices.clear();
     p_->tel.blocksOk = p_->tel.blocksBad = p_->tel.bursts = 0;
+    p_->tel.elrsValid = p_->tel.elrsInvalid = p_->tel.mavVoltN = p_->tel.mavAltN = 0;
+    p_->tel.elrsPerSec.clear();
+    p_->elrsRate.clear();
     p_->tel.state = 0;
     p_->seq++;
 }
@@ -411,16 +491,13 @@ void RcLinkReceiver::feed(const cf32* x, size_t n) {
     { std::lock_guard<std::mutex> g(s.m); rebuild = s.dirty && s.fs > 0; }
     if (rebuild) { std::lock_guard<std::mutex> g(s.m); s.rebuild(); }
     if (s.fs <= 0) return;
-    if (!s.defs.empty() || (s.protocols & Dsm)) s.finder.feed(x, n, [&](const Burst& b) { s.onBurst(b); });
-    if (!s.dsmPend.empty()) s.dsmDrain(false);
-    bool anyInv = false;
-    for (LoraChain& c : s.chains) if (c.inverted) anyInv = true;
-    if (anyInv) { s.conj.resize(n); for (size_t i = 0; i < n; i++) s.conj[i] = std::conj(x[i]); }
+    if (!s.defs.empty() || (s.protocols & (Dsm | Crossfire))) s.finder.feed(x, n, [&](const Burst& b) { s.onBurst(b); });
+    if (!s.dsmPend.empty()) s.dsmDrain(false, s.dsmBudget(n));
     for (LoraChain& c : s.chains) {
         c.normal->feed(x, n);
         s.drainLora(c, *c.normal);
-        if (c.inverted) {
-            c.inverted->feed(s.conj.data(), n);
+        if (c.inverted) {   // conj(x) at -offset: the conjugate of the normal bank's channel, bit for bit (Bank::feedConjOf)
+            c.inverted->feedConjOf(*c.normal, n);
             s.drainLora(c, *c.inverted);
         }
     }
@@ -430,8 +507,8 @@ void RcLinkReceiver::feed(const cf32* x, size_t n) {
 
 void RcLinkReceiver::flush() {
     Impl& s = *p_;
-    if (!s.defs.empty() || (s.protocols & Dsm)) s.finder.flush([&](const Burst& b) { s.onBurst(b); });
-    if (!s.dsmPend.empty()) s.dsmDrain(true);
+    if (!s.defs.empty() || (s.protocols & (Dsm | Crossfire))) s.finder.flush([&](const Burst& b) { s.onBurst(b); });
+    if (!s.dsmPend.empty()) { s.dsmDrain(true, Impl::kDsmFlush); s.dsmPend.clear(); }
     s.updatePreambles();
 }
 

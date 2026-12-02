@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // PSK31 screens: the calling-frequency presets (80 to 10 m), the modulation (BPSK31 / 63, QPSK31 / 63), the waterfall of the audio
 // passband (a click picks a signal), the table of every signal (audio frequency, SNR, AFC, the newest text), and the focused signal's
 // chat log (one row per line, with the time) beside its text in big letters, callsigns highlighted.
@@ -11,6 +14,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "../ui/font_size.h"
 
 namespace {
 
@@ -235,7 +239,7 @@ void focusView(App& a) {
         ImGui::SameLine();
     }
     if (ImGui::BeginChild("##pskbig", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
-        ImGui::PushFont(a.mono, ImGui::GetFontSize() * 1.6f);
+        ImGui::PushFont(a.mono, fontBase() * 1.6f);
         richText(f->text, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x);
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
         ImGui::PopFont();

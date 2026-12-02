@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Noise floor logger: noise whose floor rises in one sub-band (a broadband interferer: 5 dB for 60 s), a narrow signal that must not count, a whole-band gain change, slow drift, and a steady noise;
 // the rise is found in the right sub-band with its size and time, and ended. Simulated signals only.
 #include "x40_gen3.h"
@@ -13,8 +16,8 @@ struct Scene {
         std::vector<cf32> x(n); const float a = (float)(1 - std::exp(-2 * kPi * bw / 2 / fs));
         for (size_t i = 0; i < n; i++) {
             const double t = t0 + i / fs; const float s = (float)std::sqrt(p0 / 2);
-            cf32 v(s * rng.g(), s * rng.g());
-            lp += a * (cf32(rng2.g(), rng2.g()) - lp); ph += 2 * kPi * hz / fs; pn += 2 * kPi * narrowHz / fs;
+            cf32 v = cg(rng, s, s);
+            lp += a * (cg(rng2, 1, 1) - lp); ph += 2 * kPi * hz / fs; pn += 2 * kPi * narrowHz / fs;
             if (t >= t1 && t < t2) v += (float)std::sqrt(extra * p0 * 2 * 2 * kPi * bw / 2 / fs / 2) * lp * cf32((float)std::cos(ph), (float)std::sin(ph)) * 3.0f;
             if (narrowAmp > 0) v += (float)narrowAmp * cf32((float)std::cos(pn), (float)std::sin(pn));
             double g = std::pow(10.0, driftDbPerMin * t / 60 / 20); if (t >= tg) g *= std::pow(10.0, gdb / 20);
@@ -37,6 +40,7 @@ int main() {
         CHECK(countKind(t, "Whole band") == 0, "whole band rows %d", countKind(t, "Whole band"));
         CHECK(std::fabs(atof(where.c_str()) - 145.3) < 0.15, "the largest rise is at %s want near 145.3 MHz", where.c_str());
         CHECK(rd > 8, "rise %.1f dB", rd);
+        CHECK(t.plots.size() == 1 && t.plots[0].series.size() >= 12 && t.plots[0].series[0].pts.size() >= 20 && t.plots[0].series[0].pts.back().first == 0, "noise-floor plot: %zu plots", t.plots.size());
         for (auto& r : t.rows) if (r.kind == "Noise rise") CHECK(std::fabs(atof(r.id.c_str()) - 144.6) > 0.15, "a rise at the narrow signal's sub-band %s", r.id.c_str());
     }
     // 2. a gain step of +6 dB at 120 s: one "Whole band" row, no per-band rises

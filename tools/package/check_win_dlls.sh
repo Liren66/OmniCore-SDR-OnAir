@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # Checks a Windows folder (the one that is zipped and installed) without running anything: for every .exe and .dll in it,
 #   1. each DLL it imports is in the folder (next to the file or in the top folder) or is one Windows has itself, and
 #   2. each function it imports from a DLL of the folder is exported by that DLL (this is what proves that the newer libstdc++, libgcc_s,
@@ -17,7 +20,7 @@ command -v "$OBJDUMP" >/dev/null 2>&1 || { echo "no objdump found (install mingw
 
 # DLLs every Windows has, plus api-ms-win-* (the universal C runtime forwarders)
 SYSTEM=" $(echo kernel32 user32 gdi32 advapi32 shell32 ole32 oleaut32 ws2_32 wsock32 iphlpapi setupapi winusb cfgmgr32 crypt32 bcrypt ntdll msvcrt ucrtbase \
-    opengl32 gdiplus dnsapi ncrypt dwrite rpcrt4 usp10 bcryptprimitives d3d11 dxgi d3dcompiler_47 dbghelp comdlg32 imm32 msimg32 winmm winhttp version shlwapi secur32 userenv mswsock dwmapi uxtheme hid avrt mfplat ksuser \
+    opengl32 gdiplus dnsapi ncrypt dwrite rpcrt4 usp10 bcryptprimitives d3d11 dxgi d3dcompiler_47 dbghelp comdlg32 imm32 msimg32 winmm winhttp version shlwapi secur32 userenv mswsock dwmapi uxtheme hid avrt mfplat ksuser avicap32 \
     propsys powrprof) "
 is_system() {
     case "$1" in api-ms-win-*) return 0;; esac

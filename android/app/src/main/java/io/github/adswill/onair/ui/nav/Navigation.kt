@@ -1,10 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.ui.nav
 
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
+
+/** Opens Settings > Codecs from anywhere (the mode panels that need a codec the user has not installed). */
+val LocalOpenCodecs = staticCompositionLocalOf<() -> Unit> { {} }
 
 /**
  * The app's destinations. Top-level ones are in the bottom bar / rail; the others are pushed on top of the current one.
@@ -18,6 +25,8 @@ enum class Dest(val route: String, val topLevel: Boolean) {
     SETTINGS("settings", true),
     LOG("log", false),
     ABOUT("about", false),
+    CODECS("codecs", false),
+    FOXHUNT("foxhunt", false),
     ONBOARDING("onboarding", false);
 
     companion object {

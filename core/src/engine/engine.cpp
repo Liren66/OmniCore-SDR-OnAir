@@ -1,6 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Engine core: sample ingest (cleaning, offset tuning), stop, recording, applyReset, and the per-receiver feed,
 // reset and auto-select switches. Other Engine members live in engine_*.cpp next to this file.
+#include "dect2/common/diag.h"
+#include "dect2/rs/common.h"
 #include "dect2/engine/engine.h"
+#include "dect2/engine/spec_light.h"
 #include "dect2/source/hw_time.h"
 #include "dect2/tv/dvb_text.h"
 #include "dect2/automation/engine.h"
@@ -16,6 +22,7 @@
 #include "dect2/isdbt/isdbt.h"
 #include "dect2/engine/modes.h"
 #include "dect2/t2/t2rx.h"
+#include "dect2/common/stage_prof.h"
 #include <chrono>
 #include "dect2/common/platform.h"
 #include "dect2/dsp/sample_convert.h"   // dropNonFinite
@@ -33,6 +40,15 @@
 #include <vector>
 
 namespace dect2 {
+
+size_t Engine::autoSpecBins() const {
+    const double fs = rate_.load();
+    return speclight::binsAtStep(SpectrumAnalyzer::autoSize(fs), fs, specLightStep_.load());
+}
+void Engine::applySpecBlocks() {
+    const int u = specBlocksUser_.load();
+    analyzer_.setBlocksPerFrame(u > 0 ? (size_t)u : speclight::blocksFor(rate_.load(), SpectrumAnalyzer::kDefaultBlocks));
+}
 static bool isSatDetectActive(int a) { return satmisc::isSatDetectStd(a + 1); }
 
 
@@ -83,6 +99,10 @@ void Engine::ingest(cf32* x, size_t n) {
             nbSeen0_ = nb_.seen(); nbBlank0_ = nb_.blanked();
         }
     } else if (nbWas_) { nbWas_ = false; nbPct_ = 0.f; nb_.reset(); }   // switched off: the next start learns the level again
+    if (notches_.active()) {   // the manual notches (dsp/notch_bank.h): before the spectrum and the decoders, at the radio's rate, about the capture centre
+        const double r = srcRate_ > 0 ? srcRate_ : rate_.load();
+        notches_.process(x, n, r, captureCentreHz());
+    } else notches_.process(x, 0, 0, 0);   // takes a pending change of the list (nothing is filtered)
     lastSamples_ = a0;   // the radio is alive, whether or not the resampler gives a sample out of this block
     if (offResample_) { offBuf_.clear(); offRs_.process(x, n, offBuf_); x = offBuf_.data(); n = offBuf_.size(); }
     if (!n) { tRx_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - a0).count(); tRxCpu_ += (double)(cpu::threadNs() - c0) * 1e-9; return; }
@@ -92,8 +112,9 @@ void Engine::ingest(cf32* x, size_t n) {
     if (const int s = secAct_.load(); s >= 0 && s != activeStd_.load()) pushSecondary(x, n);   // the second mode: a copy, before the first receiver
     if (monitor_.enabled()) {   // "Monitor audio": the tuned channel, a copy
         double dial;
-        { std::lock_guard<std::mutex> lk(tuneMu_); dial = lastTune_.centerHz; }
-        monitor_.push(x, n, rate_.load(), dial + monitorOffsetHz_.load() - captureCentreHz());
+        bool rec;
+        { std::lock_guard<std::mutex> lk(tuneMu_); dial = lastTune_.centerHz; rec = lastDev_.kind == DeviceInfo::File; }
+        monitor_.push(x, n, rate_.load(), monitorShiftHz(dial, captureCentreHz(), decodeShiftHz_.load(), monitorOffsetHz_.load(), rec));   // the decode shift too (#488)
     }
     // sticky tuning: only the first receiver gets the clicked signal at DC. The spectrum, the signal identifier, the second mode and the
     // monitor see the capture as the radio delivers it (their frequencies are relative to captureCentreHz()), so the display stays put
@@ -133,7 +154,18 @@ void Engine::ingest(cf32* x, size_t n) {
     nSamp_ += n;
 }
 
+namespace {
+// The Rust crates report their diagnostic codes through this: the line is the same as a C++ DIAG (docs/DIAGNOSTICS.md).
+void rustDiagEmit(int32_t level, int32_t code, const uint8_t* text, size_t len) {
+    const diag::Level l = level <= 0 ? diag::Level::Debug : level == 1 ? diag::Level::Warn : diag::Level::Error;
+    diag::emit(l, code, "%.*s", (int)len, reinterpret_cast<const char*>(text));
+}
+int32_t rustDiagDebug() { return diag::debugEnabled() ? 1 : 0; }
+} // namespace
+
 Engine::Engine() : t0_(std::chrono::steady_clock::now()) {
+    static const bool rustDiag = (onair_diag_set_sink(&rustDiagEmit, &rustDiagDebug), true);   // once per process
+    (void)rustDiag;
     wide_.setTuning(WideTuning());   // the whole-span banks get the CPU limit
     // DVB-H / IP datacasting: datagrams whose bytes are all known good (section CRCs, MPE-FEC) go to the IP output
     mpe_.setDatagramCallback([this](const uint8_t* d, size_t n, bool reliable, int) { if (reliable) ipOut_.packet(d, n); });
@@ -188,7 +220,15 @@ void Engine::stop() {
         double dur = nSamp_ / std::max(1.0, rate_.load());
         snprintf(b, sizeof b, "source stopped (CPU load: spectrum %.0f%%, receiver %.0f%% of real time)", 100 * tSpec_ / std::max(1e-9, dur), 100 * tRx_ / std::max(1e-9, dur));
         log(b);
-        log(t2rxProfile());
+        {   // CMMB and DTMB time their stages with prof::Stage (switch on with DECT2_STAGE_PROF=1); the T2 clock is for T2
+            std::string st;
+            for (const auto& e : prof::stageProfSnapshot()) {
+                if (e.second.second == 0 || (e.first.rfind("cmmb.", 0) != 0 && e.first.rfind("dtmb.", 0) != 0)) continue;
+                char b2[120]; snprintf(b2, sizeof b2, "%s%s %.2f s (%llu calls)", st.empty() ? "" : ", ", e.first.c_str(), e.second.first, (unsigned long long)e.second.second);
+                st += b2;
+            }
+            log(st.empty() ? t2rxProfile() : "receiver stages (CPU): " + st);
+        }
         automation::receiverState("stopped", "receiver stopped");
     }
     rxA3_.stop();
@@ -205,8 +245,8 @@ bool Engine::syntheticSource() const {
 bool Engine::startRecording(const std::string& path, FileFormat fmt, std::string& err) {
     DeviceInfo::Kind kind;
     { std::lock_guard<std::mutex> lk(tuneMu_); kind = lastDev_.kind; }
-    if (!running_ || !src_) { err = "start the radio first"; return false; }
-    if (kind == DeviceInfo::File) { err = "recording a file playback is not needed: the file is already there"; return false; }
+    if (!running_ || !src_) { DIAG_DEBUG(402703, "A raw IQ recording was requested while no radio is running, so it is refused."); err = "start the radio first"; return false; }
+    if (kind == DeviceInfo::File) { DIAG_DEBUG(990557, "A raw IQ recording was requested while a file is playing, so it is refused."); err = "recording a file playback is not needed: the file is already there"; return false; }
     TuneSettings t;
     { std::lock_guard<std::mutex> lk(tuneMu_); t = lastTune_; }
     rec_.setSigmf(recSigmf_, kind == DeviceInfo::Synthetic ? 0.0 : radioTune(t).centerHz, recordingModeId(stdMode_.load()));
@@ -242,6 +282,9 @@ bool Engine::timeMachineSaveTo(const std::string& path, double preSeconds, doubl
 }
 
 void Engine::applyReset() {
+    // resetting every receiver makes each one say its start line ("APRS / Packet: listening", "ROS: looking for the tone grid", ...): those belong to
+    // other modes, so they stay out of the log, as they do in start() (TETRAPOL log full of APRS and ROS lines, #F5GKW)
+    struct QuietLog { std::atomic<bool>& q; bool was; explicit QuietLog(std::atomic<bool>& a) : q(a), was(a.exchange(true)) {} ~QuietLog() { q.store(was); } } quietLog(rxLogQuiet_);
     rxStartNs_ = steadyNs();   // an overflow in the next seconds belongs to the reset (overflow_cause.h)
     tm_.discard();   // the history is at the old centre frequency
     std::lock_guard<std::mutex> secLk(secFeedMu_);   // the second mode's receiver is reset with the rest, never while it takes a block
@@ -379,6 +422,18 @@ void Engine::applyReset() {
     rxFy3m_.reset();
     for (auto& h : rxHfu_) h.reset();
     for (auto& h : rxHfm_) h.reset();
+    rxRpr_.reset();
+    rxCats_.reset();
+    rxMobitex_.reset();
+    rxSidewalk_.reset();
+    rxP3i_.reset();
+    rxDvbNip_.reset();
+    rxLrfhss_.reset();
+    rxAuracast_.reset();
+    rxXf_.reset();
+    rxWhart_.reset();
+    rxMuse_.reset();
+    rxCmmb_.reset();
     rxPh2_.reset();
     rxPh3_.reset();
     rxPh4_.reset();
@@ -418,6 +473,7 @@ void Engine::applyReset() {
     rxGd_.reset();
     rxHrdcp_.reset();
     rxRid_.reset();
+    rxEspnow_.reset();
     rxMeteor_.reset();
     rxNr_.reset();
     rxGoes_.reset();
@@ -429,7 +485,8 @@ void Engine::applyReset() {
     rxVdl4_.reset();
     rxHrpt_.reset();
     autoMark_ = nSamp_ / std::max(1.0, rate_.load()); lastLockSec_ = autoMark_;
-    analyzer_.resize(specFft_.load() > 0 ? (size_t)specFft_.load() : SpectrumAnalyzer::autoSize(rate_.load()));   // finer bins for a wide capture
+    analyzer_.resize(specFft_.load() > 0 ? (size_t)specFft_.load() : autoSpecBins());   // finer bins for a wide capture
+    applySpecBlocks();
     analyzer_.setSampleRate(rate_.load());
     analyzer_.reset();
     zoom_.reset();   // the zoom spectrum's samples belong to the old tuning too (its plan stays: the screen asks again each frame)
@@ -458,9 +515,9 @@ void Engine::applyReset() {
 
 void Engine::onTsPackets(const uint8_t* pk, size_t n, double secs) {
     std::lock_guard<std::mutex> lk(tsMu_);
-    demux_.setGbDefault(stdMode_.load() == 9);   // DTMB
-    dvbsi::setGbDefaultGlobal(stdMode_.load() == 9);
-    dvbsi::setAribDefaultGlobal(stdMode_.load() == 5 || stdMode_.load() == 156);   // ISDB-T, ISDB-S: ARIB text
+    const int standard = stdMode_.load();
+    demux_.setTextEncoding(standard == 9 ? dvbsi::TextEncoding::Gb2312 :
+                          standard == 5 || standard == 156 ? dvbsi::TextEncoding::Isdb : dvbsi::TextEncoding::Dvb);
     // T2-MI: a transmitter feed in this stream. The monitor keeps looking at the outer stream; the demuxer and the player can follow a PLP inside it.
     t2miInner_.clear();
     {
@@ -496,7 +553,7 @@ void Engine::setPluginSink(PluginIqSink f) {
 
 void Engine::vfoFeed(const cf32* x, size_t n) {
     vfo_.setSink([this](const float* st, size_t frames) {
-        if (!vfoSoundOn_.load()) return;
+        if (!vfoSoundOn_.load() || hunterExclusiveAudio_.load()) return;
         std::lock_guard<std::mutex> lk(vfoOutMu_);
         if (!vfoOut_) { vfoOut_.reset(new AudioOut()); if (!vfoOut_->start(VfoBank::kAudioRate)) { vfoOut_.reset(); return; } }
         vfoOut_->write(st, (int)frames);
@@ -526,6 +583,20 @@ void Engine::feedReceiver(int a, const cf32* x, size_t n) {
         if (!amCensusReady_ || c != amCensusC_ || r != amCensusR_) { amCensusC_ = c; amCensusR_ = r; amCensusReady_ = amCensus_.configure(r, c); }
         if (amCensusReady_) amCensus_.feed(x, n);
     }
+    if (amFindOn_.load(std::memory_order_relaxed)) {               // the AM signal finder: every AM carrier of the capture, analysis only
+        const double c = captureCentreHz(), r = rate_.load();
+        if (!amFindReady_ || c != amFindC_ || r != amFindR_) {
+            amFindC_ = c; amFindR_ = r; amFindCfgRaster_ = amFindRaster_; amFindSamples_ = 0;
+            AmFindConfig fc; fc.rasterHz = amFindRaster_;
+            amFindReady_ = amFind_.configure(r, c, fc);
+        }
+        if (amFindReady_) { amFind_.feed(x, n); amFindSamples_ += (double)n; amFindClock_ = amFindSamples_ / amFindR_; }
+    }
+    if (pagerFindOn_.load(std::memory_order_relaxed) && a == 24) {   // the pager scan: every pager carrier of the capture, beside the mode's own receiver
+        const double c = captureCentreHz(), r = rate_.load();
+        if (!pagerFindReady_ || c != pagerFindC_ || r != pagerFindR_) { pagerFindC_ = c; pagerFindR_ = r; pagerFindReady_ = pagerFind_.configure(r, c); }
+        if (pagerFindReady_) pagerFind_.feed(x, n);
+    }
     if (smartCubeOn_.load(std::memory_order_relaxed) && a == 62) { smartCube_.feed(x, n); return; }   // Smart CubeSat takes the capture
     if (wideAllOn_.load(std::memory_order_relaxed)) { wideAll_.feed(x, n); return; }   // decode everything in view: the session takes the capture
     if (vfoN_.load(std::memory_order_relaxed)) vfoFeed(x, n);   // multi-VFO: the extra channels on the same capture (the mode's own receiver still gets the samples below)
@@ -539,8 +610,21 @@ void Engine::feedReceiver(int a, const cf32* x, size_t n) {
     }   // whole-span decoding: one decoder per carrier
     if (x40::variantOfActive(a) >= 0) { rxX40_.feed(x, n); return; }   // 4.0 signal modes
     if (a >= 401 && a <= 412) { rxAvRoad_.feed(x, n); return; }   // aviation, rail and road modes
-    if (a == 301) { rxAdsl_.feed(x, n); rxFlarm_.feed(x, n); return; }   // ADS-L hears FLARM from the same capture
-    if (a == 5) rxI_.feed(x, n); else if (a == 4) rxA3_.feed(x, n); else if (a == 3) rxD_.feed(x, n); else if (a == 2) rxA_.feed(x, n); else if (a == 1) rxT_.feed(x, n); else if (a == 6) rxFm_.feed(x, n); else if (a == 7) rxDvbs_.feed(x, n); else if (a == 8) rxDtmb_.feed(x, n); else if (a == 9) rxAtv_.feed(x, n); else if (a == 10) rxDmr_.feed(x, n); else if (a == 11) rxDrm_.feed(x, n); else if (a == 12) rxAdsb_.feed(x, n); else if (a == 13) rxGnss_.feed(x, n); else if (a == 14) rxSonde_.feed(x, n); else if (a == 15) rxAis_.feed(x, n); else if (a == 16) rxMarine_.feed(x, n); else if (a == 17) rxAcars_.feed(x, n); else if (a == 18) rxInmc_.feed(x, n); else if (a == 19) rxAero_.feed(x, n); else if (a == 20) rxIridium_.feed(x, n); else if (a == 21) rxMesh_.feed(x, n); else if (a == 22) rxHdr_.feed(x, n); else if (a == 23) rxCdr_.feed(x, n); else if (a == 24) rxPager_.feed(x, n); else if (a == 25) rxPacket_.feed(x, n); else if (a == 26) rxHfdig_.feed(x, n); else if (a == 27) rxAirband_.feed(x, n); else if (a == 28) rxVdl2_.feed(x, n); else if (a == 29) rxIsm_.feed(x, n); else if (a == 30) rxNdb_.feed(x, n); else if (a == 31) rxVor_.feed(x, n); else if (a == 32) rxM17_.feed(x, n); else if (a == 33) rxCell_.feed(x, n); else if (a == 35) rxCw_.feed(x, n); else if (a == 34) rxDstar_.feed(x, n); else if (a == 36) rxHfdl_.feed(x, n); else if (a == 39) rxNxdn_.feed(x, n); else if (a == 46) rxDpmr_.feed(x, n); else if (a == 40) rxGsmr_.feed(x, n); else if (a == 37) rxPsk_.feed(x, n); else if (a == 38) rxJs8_.feed(x, n); else if (a == 42) rxSpecx_.feed(x, n); else if (a == 43) rxSpecan_.feed(x, n); else if (a == 41) rxDvbc_.feed(x, n); else if (a == 45) rxOrb_.feed(x, n); else if (a == 44) rxUplink_.feed(x, n); else if (a == 47) rxTetra_.feed(x, n); else if (a == 50) rxAle_.feed(x, n); else if (a == 48) rxMac_.feed(x, n); else if (a == 49) rxAstro_.feed(x, n); else if (a == 51) rxP25_.feed(x, n); else if (a == 52) rxBle_.feed(x, n); else if (a == 53) rxIono_.feed(x, n); else if (a == 54) rxQo100_.feed(x, n); else if (a == 55) rxWifi_.feed(x, n); else if (a == 56) { rxGeneral_.feed(x, n); for (int i = 0, k = extraGeneralN_.load(std::memory_order_relaxed); i < k; i++) extraGeneral_[(size_t)i].feed(x, n); } else if (a == 59) rxTime_.feed(x, n); else if (a == 57) rxRid_.feed(x, n); else if (a == 60) rxMeteor_.feed(x, n); else if (a == 58) rxNr_.feed(x, n); else if (a == 61) rxGoes_.feed(x, n); else if (a == 62 || cubesatViewForActive(a)) rxCube_.feed(x, n);   /* 3.9 framing views share it */ else if (a == 63) rxGs_.feed(x, n); else if (a == 64) rxVdes_.feed(x, n); else if (a == 65) rxHrpt_.feed(x, n); else if (a == 66) rxZb_.feed(x, n); else if (a == 245) rxTh_.feed(x, n); else if (a == 67) rxFlarm_.feed(x, n); else if (a == 68) rxHfb_.feed(x, n); else if (a == 69) rxDji_.feed(x, n); else if (a == 70) rxNb_.feed(x, n); else if (a == 71) rxHl_.feed(x, n); else if (a == 73) rxCd_.feed(x, n); else if (a == 74) rxWb_.feed(x, n); else if (a == 75) rxDw_.feed(x, n); else if (a == 77) rxSame_.feed(x, n); else if (a == 78) rxAnt_.feed(x, n); else if (a == 79) rxDect_.feed(x, n); else if (a == 80) rxTetrapol_.feed(x, n); else if (a == 81) rxEl_.feed(x, n); else if (a == 82) rxLbj_.feed(x, n); else if (a == railway::kKlwActiveStandard) rxKlw_.feed(x, n); else if (a == railway::kTdcsActiveStandard) rxTdcs_.feed(x, n); else if (a == horus::kActiveStandard) rxHorus_.feed(x, n); else if (a == 83) rxVdl4_.feed(x, n); else if (a == 84) rxUat_.feed(x, n); else if (a == 85) rxWs_.feed(x, n); else if (a == 86) rxEcz_.feed(x, n); else if (a == 87) rxWmb_.feed(x, n); else if (a == 102) rxFpv_.feed(x, n); else if (a == 90) rxTones_.feed(x, n); else if (a == 93) rxSar_.feed(x, n); else if (a == 96) rxMt63_.feed(x, n); else if (a == 114) rxFsq_.feed(x, n); else if (a == 117) rxIfkp_.feed(x, n); else if (a == 121) rxDgps_.feed(x, n); else if (a == 99) rxZw_.feed(x, n); else if (a == 105) rxMs_.feed(x, n); else if (a == 76) rxMt_.feed(x, n); else if (a == 72) rxLr_.feed(x, n); else if (a == 108) rxCq_.feed(x, n); else if (a == 122) rxDme_.feed(x, n); else if (a == 120) rxSitor_.feed(x, n); else if (a == 123) rxKaal_.feed(x, n); else if (a == 127) rxEloran_.feed(x, n); else if (a == 149) rxNfc_.feed(x, n); else if (a == 128) rxMpt_.feed(x, n); else if (a == 129) rxFusion_.feed(x, n); else if (a == 141) rxArd_.feed(x, n); else if (a == 142) rxGd_.feed(x, n); else if (a == 701) rxHrdcp_.feed(x, n); else if (a == 143) rxModeAc_.feed(x, n); else if (a == 144) rxBt_.feed(x, n); else if (a == 145) rxSb_.feed(x, n); else if (a == 124) rxKavb_.feed(x, n); else if (a == 134) rxKaws_.feed(x, n); else if (a == 146) rxMilhf_.feed(x, n); else if (a == 153) rxArgos_.feed(x, n); else if (a == 154) rxSfx_.feed(x, n); else if (a == 151) rxSbas_.feed(x, n); else if (a == 152) rxAsterix_.feed(x, n); else if (a == 130) rxLtr_.feed(x, n); else if (a == 131) rxEdacs_.feed(x, n); else if (a == 181) rxP25p2_.feed(x, n); else if (a == 156) rxMarineVhf_.feed(x, n); else if (a == 132) rxKait_.feed(x, n); else if (a == 125) rxKapp_.feed(x, n); else if (a == 126) rxKaft_.feed(x, n); else if (a == 201) rxLw_.feed(x, n); else if (a == 202) rxLs_.feed(x, n); else if (a == 155) rxIsdbs_.feed(x, n); else if (a == 204) rxPac_.feed(x, n); else if (a == 205) rxEsg_.feed(x, n); else if (a == 206) rxRoshf_.feed(x, n); else if (a == 207) rxSsdv_.feed(x, n); else if (a == 208) rxEbi_.feed(x, n); else if (a == 209) rxInmsat_.feed(x, n); else if (a == 210) {}   /* Internet TV: no receiver, the stream goes straight to the player */ else if (a == 211) rxNrf_.feed(x, n); else if (a == 242) rxSens_.feed(x, n); else if (a == 246) rxBgan_.feed(x, n); else if (a == 361) rxRc_.feed(x, n); else if (a >= 261 && a < 261 + kWxNumProfiles) rxWx_[a - 261].feed(x, n); else if (a == 244) rxSfer_.feed(x, n); else if (a == 791) rxLtpos_.feed(x, n); else if (a == 212) rxAtis_.feed(x, n); else if (a == 241) rxSelcal_.feed(x, n); else if (a == 236) rxFy3a_.feed(x, n); else if (a == 237) rxFy3m_.feed(x, n); else if (a == 238) rxPh2_.feed(x, n); else if (a == 239) rxPh3_.feed(x, n); else if (a == 240) rxPh4_.feed(x, n); else if (a == 231) rxGkL_.feed(x, n); else if (a == 232) rxGkH_.feed(x, n); else if (a == 213) rxSw_.feed(x, n); else if (a == 203) rxPskd_.feed(x, n); else if (a >= 233 && a <= 235) rxFy_.feed(x, n); else if (a == 381) rxBtc_.feed(x, n); else if (a >= 341 && a <= 347) rxChv_.feed(x, n); else if ((a >= 291 && a <= 300) || a == 511) rxSd3_[sd3ProfileOfActive(a)].feed(x, n); else if (a >= 431 && a <= 440) rxHfu_[a - 431].feed(x, n); else if (a >= kHfuExtraActiveFirst && a <= kHfuExtraActiveLast) rxHfm_[a - kHfuExtraActiveFirst].feed(x, n); else if (hamsciKindOfActive(a) >= 0) rxHs_[hamsciKindOfActive(a)].feed(x, n); else if (a == 481) rxUmts_.feed(x, n); else if (a == 661) rxCdma_.feed(x, n); else if (a == 662) rxTds_.feed(x, n); else if (a == 641) rxVdl3_.feed(x, n); else if (a == 881) rxCp16_.feed(x, n); else if (isSatDetectActive(a)) rxSatd_.feed(x, n); else if (a == 562) rxNavic_.feed(x, n); else if (a == 731) rxTsb_.feed(x, n); else if (a == 747) rxDvbsh_.feed(x, n); else if (a >= 531 && a <= 550) rxXb_[a - 531].feed(x, n); else if (a == 601 || a == 602) rxXlink_.feed(x, n); else if (a >= 621 && a <= 627) rxCis_[a - 621].feed(x, n); else if (a >= 801 && a <= 803) rxW1a_[a - 801].feed(x, n); else if (a == 742) rxC2_.feed(x, n); else if (a == 871) rxFbr_.feed(x, n); else rx_.feed(x, n);
+    if (a == 301) { rxAdsl_.feed(x, n); rxFlarm_.feed(x, n); return; }
+    if (a == 901) { rxCats_.feed(x, n); return; }   // CATS
+    if (a == 911) { rxMobitex_.feed(x, n); return; }   // MOBITEX
+    if (a == 906) { rxSidewalk_.feed(x, n); return; }   // Amazon Sidewalk
+    if (a == 910) { rxP3i_.feed(x, n); return; }   // PilotAware P3i
+    if (a == 905) { rxDvbNip_.feed(x, n); return; }   // DVB-NIP
+    if (a == 904) { rxLrfhss_.feed(x, n); return; }   // LR-FHSS
+    if (a == 903) { rxAuracast_.feed(x, n); return; }   // Auracast
+    if (a == 907) { rxXf_.feed(x, n); return; }   // TBS Crossfire
+    if (a == 908) { rxWhart_.feed(x, n); return; }   // WirelessHART
+    if (a == 909) { rxMuse_.feed(x, n); return; }   // MUSE
+    if (a == 902) { rxCmmb_.feed(x, n); return; }   // CMMB
+    if (a == 900) { rxRpr_.feed(x, n); return; }   // Robust Packet
+    if (a == 899) { rxEspnow_.feed(x, n); return; }   // ESP-NOW   // ADS-L hears FLARM from the same capture
+    if (a == 5) rxI_.feed(x, n); else if (a == 4) rxA3_.feed(x, n); else if (a == 3) rxD_.feed(x, n); else if (a == 2) rxA_.feed(x, n); else if (a == 1) rxT_.feed(x, n); else if (a == 6) rxFm_.feed(x, n); else if (a == 7) rxDvbs_.feed(x, n); else if (a == 8) rxDtmb_.feed(x, n); else if (a == 9) rxAtv_.feed(x, n); else if (a == 10) rxDmr_.feed(x, n); else if (a == 11) rxDrm_.feed(x, n); else if (a == 12) rxAdsb_.feed(x, n); else if (a == 13) rxGnss_.feed(x, n); else if (a == 14) rxSonde_.feed(x, n); else if (a == 15) rxAis_.feed(x, n); else if (a == 16) rxMarine_.feed(x, n); else if (a == 17) rxAcars_.feed(x, n); else if (a == 18) rxInmc_.feed(x, n); else if (a == 19) rxAero_.feed(x, n); else if (a == 20) rxIridium_.feed(x, n); else if (a == 21) rxMesh_.feed(x, n); else if (a == 22) rxHdr_.feed(x, n); else if (a == 23) rxCdr_.feed(x, n); else if (a == 24) rxPager_.feed(x, n); else if (a == 25) rxPacket_.feed(x, n); else if (a == 26) rxHfdig_.feed(x, n); else if (a == 27) rxAirband_.feed(x, n); else if (a == 28) rxVdl2_.feed(x, n); else if (a == 29) rxIsm_.feed(x, n); else if (a == 30) rxNdb_.feed(x, n); else if (a == 31) rxVor_.feed(x, n); else if (a == 32) rxM17_.feed(x, n); else if (a == 33) rxCell_.feed(x, n); else if (a == 35) rxCw_.feed(x, n); else if (a == 34) rxDstar_.feed(x, n); else if (a == 36) rxHfdl_.feed(x, n); else if (a == 39) rxNxdn_.feed(x, n); else if (a == 46) rxDpmr_.feed(x, n); else if (a == 40) rxGsmr_.feed(x, n); else if (a == 37) rxPsk_.feed(x, n); else if (a == 38) rxJs8_.feed(x, n); else if (a == 42) rxSpecx_.feed(x, n); else if (a == 43) rxSpecan_.feed(x, n); else if (a == 41) rxDvbc_.feed(x, n); else if (a == 45) rxOrb_.feed(x, n); else if (a == 44) rxUplink_.feed(x, n); else if (a == 47) rxTetra_.feed(x, n); else if (a == 50) rxAle_.feed(x, n); else if (a == 48) rxMac_.feed(x, n); else if (a == 49) rxAstro_.feed(x, n); else if (a == 51) rxP25_.feed(x, n); else if (a == 52) rxBle_.feed(x, n); else if (a == 53) rxIono_.feed(x, n); else if (a == 54) rxQo100_.feed(x, n); else if (a == 55) rxWifi_.feed(x, n); else if (a == 56) { rxGeneral_.feed(x, n); for (int i = 0, k = extraGeneralN_.load(std::memory_order_relaxed); i < k; i++) extraGeneral_[(size_t)i].feed(x, n); } else if (a == 59) rxTime_.feed(x, n); else if (a == 57) rxRid_.feed(x, n); else if (a == 60) rxMeteor_.feed(x, n); else if (a == 58) rxNr_.feed(x, n); else if (a == 61) rxGoes_.feed(x, n); else if (a == 62 || cubesatViewForActive(a)) rxCube_.feed(x, n);   /* 3.9 framing views share it */ else if (a == 63) rxGs_.feed(x, n); else if (a == 64) rxVdes_.feed(x, n); else if (a == 65) rxHrpt_.feed(x, n); else if (a == 66) rxZb_.feed(x, n); else if (a == 245) rxTh_.feed(x, n); else if (a == 67) rxFlarm_.feed(x, n); else if (a == 68) rxHfb_.feed(x, n); else if (a == 69) rxDji_.feed(x, n); else if (a == 70) rxNb_.feed(x, n); else if (a == 71) rxHl_.feed(x, n); else if (a == 73) rxCd_.feed(x, n); else if (a == 74) rxWb_.feed(x, n); else if (a == 75) rxDw_.feed(x, n); else if (a == 77) rxSame_.feed(x, n); else if (a == 78) rxAnt_.feed(x, n); else if (a == 79) rxDect_.feed(x, n); else if (a == 80) rxTetrapol_.feed(x, n); else if (a == 81) rxEl_.feed(x, n); else if (a == 82) rxLbj_.feed(x, n); else if (a == railway::kKlwActiveStandard) rxKlw_.feed(x, n); else if (a == railway::kTdcsActiveStandard) rxTdcs_.feed(x, n); else if (a == horus::kActiveStandard) rxHorus_.feed(x, n); else if (a == 83) rxVdl4_.feed(x, n); else if (a == 84) rxUat_.feed(x, n); else if (a == 85) rxWs_.feed(x, n); else if (a == 86) rxEcz_.feed(x, n); else if (a == 87) rxWmb_.feed(x, n); else if (a == 102) rxFpv_.feed(x, n); else if (a == 90) rxTones_.feed(x, n); else if (a == 93) rxSar_.feed(x, n); else if (a == 96) rxMt63_.feed(x, n); else if (a == 114) rxFsq_.feed(x, n); else if (a == 117) rxIfkp_.feed(x, n); else if (a == 121) rxDgps_.feed(x, n); else if (a == 99) rxZw_.feed(x, n); else if (a == 105) rxMs_.feed(x, n); else if (a == 76) rxMt_.feed(x, n); else if (a == 72) rxLr_.feed(x, n); else if (a == 108) rxCq_.feed(x, n); else if (a == 122) rxDme_.feed(x, n); else if (a == 120) rxSitor_.feed(x, n); else if (a == 123) rxKaal_.feed(x, n); else if (a == 127) rxEloran_.feed(x, n); else if (a == 149) rxNfc_.feed(x, n); else if (a == 128) rxMpt_.feed(x, n); else if (a == 129) rxFusion_.feed(x, n); else if (a == 141) rxArd_.feed(x, n); else if (a == 142) rxGd_.feed(x, n); else if (a == 701) rxHrdcp_.feed(x, n); else if (a == 143) rxModeAc_.feed(x, n); else if (a == 144) rxBt_.feed(x, n); else if (a == 145) rxSb_.feed(x, n); else if (a == 124) rxKavb_.feed(x, n); else if (a == 134) rxKaws_.feed(x, n); else if (a == 146) rxMilhf_.feed(x, n); else if (a == 153) rxArgos_.feed(x, n); else if (a == 154) rxSfx_.feed(x, n); else if (a == 151) rxSbas_.feed(x, n); else if (a == 152) rxAsterix_.feed(x, n); else if (a == 130) rxLtr_.feed(x, n); else if (a == 131) rxEdacs_.feed(x, n); else if (a == 181) rxP25p2_.feed(x, n); else if (a == 156) rxMarineVhf_.feed(x, n); else if (a == 132) rxKait_.feed(x, n); else if (a == 125) rxKapp_.feed(x, n); else if (a == 126) rxKaft_.feed(x, n); else if (a == 201) rxLw_.feed(x, n); else if (a == 202) rxLs_.feed(x, n); else if (a == 155) rxIsdbs_.feed(x, n); else if (a == 204) rxPac_.feed(x, n); else if (a == 205) rxEsg_.feed(x, n); else if (a == 206) rxRoshf_.feed(x, n); else if (a == 207) rxSsdv_.feed(x, n); else if (a == 208) rxEbi_.feed(x, n); else if (a == 209) rxInmsat_.feed(x, n); else if (a == 210) {}   /* Internet TV: no receiver, the stream goes straight to the player */ else if (a == 211) rxNrf_.feed(x, n); else if (a == 242) rxSens_.feed(x, n); else if (a == 246) rxBgan_.feed(x, n); else if (a == 361) rxRc_.feed(x, n); else if (a >= 261 && a < 261 + kWxNumProfiles) rxWx_[a - 261].feed(x, n); else if (a == 244) rxSfer_.feed(x, n); else if (a == 791) rxLtpos_.feed(x, n); else if (a == 212) rxAtis_.feed(x, n); else if (a == 241) rxSelcal_.feed(x, n); else if (a == 236) rxFy3a_.feed(x, n); else if (a == 237) rxFy3m_.feed(x, n); else if (a == 238) rxPh2_.feed(x, n); else if (a == 239) rxPh3_.feed(x, n); else if (a == 240) rxPh4_.feed(x, n); else if (a == 231) rxGkL_.feed(x, n); else if (a == 232) rxGkH_.feed(x, n); else if (a == 213) rxSw_.feed(x, n); else if (a == 203) rxPskd_.feed(x, n); else if (a >= 233 && a <= 235) rxFy_.feed(x, n); else if (a == 381) rxBtc_.feed(x, n); else if (a >= 341 && a <= 348) rxChv_.feed(x, n); else if ((a >= 291 && a <= 300) || a == 511) rxSd3_[sd3ProfileOfActive(a)].feed(x, n); else if (a >= 431 && a <= 440) rxHfu_[a - 431].feed(x, n); else if (a >= kHfuExtraActiveFirst && a <= kHfuExtraActiveLast) rxHfm_[a - kHfuExtraActiveFirst].feed(x, n); else if (hamsciKindOfActive(a) >= 0) rxHs_[hamsciKindOfActive(a)].feed(x, n); else if (a == 481) rxUmts_.feed(x, n); else if (a == 661) rxCdma_.feed(x, n); else if (a == 662) rxTds_.feed(x, n); else if (a == 641) rxVdl3_.feed(x, n); else if (a == 881) rxCp16_.feed(x, n); else if (isSatDetectActive(a)) rxSatd_.feed(x, n); else if (a == 562) rxNavic_.feed(x, n); else if (a == 731) rxTsb_.feed(x, n); else if (a == 747) rxDvbsh_.feed(x, n); else if (a >= 531 && a <= 550) rxXb_[a - 531].feed(x, n); else if (a == 601 || a == 602) rxXlink_.feed(x, n); else if (a >= 621 && a <= 627) rxCis_[a - 621].feed(x, n); else if (a >= 801 && a <= 803) rxW1a_[a - 801].feed(x, n); else if (a == 742) rxC2_.feed(x, n); else if (a == 871) rxFbr_.feed(x, n); else rx_.feed(x, n);
 }
 
 void Engine::setAmDiversity(bool on, double offsetHz) {
@@ -738,6 +822,18 @@ void Engine::resetReceiver(int a) {
     case 237: rxFy3m_.reset(); break;
     case 431: case 432: case 433: case 434: case 435: case 436: case 437: case 438: case 439: case 440: rxHfu_[a - 431].reset(); break;
     case kHfuHdrFamily + 1: case kHfuAle3gFamily + 1: case kHfuLink11Family + 1: case kHfu4481Family + 1: rxHfm_[a - kHfuExtraActiveFirst].reset(); break;
+    case 901: rxCats_.reset(); break;
+    case 911: rxMobitex_.reset(); break;
+    case 906: rxSidewalk_.reset(); break;
+    case 910: rxP3i_.reset(); break;
+    case 905: rxDvbNip_.reset(); break;
+    case 904: rxLrfhss_.reset(); break;
+    case 903: rxAuracast_.reset(); break;
+    case 907: rxXf_.reset(); break;
+    case 908: rxWhart_.reset(); break;
+    case 909: rxMuse_.reset(); break;
+    case 900: rxRpr_.reset(); break;
+    case 902: rxCmmb_.reset(); break;
     case 238: rxPh2_.reset(); break;
     case 239: rxPh3_.reset(); break;
     case 240: rxPh4_.reset(); break;
@@ -786,7 +882,7 @@ void Engine::resetReceiver(int a) {
     case 322: rxTetraDmo_.reset(); break;
     case 323: rxOpenSky_.reset(); break;
     case 156: rxMarineVhf_.reset(); break;
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: rxChv_.setService((chv::Service)(a - 341)); rxChv_.reset(); break;   // a mode change: its service
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: rxChv_.setService((chv::Service)(a - 341)); rxChv_.reset(); break;   // a mode change: its service
     case 181: rxP25p2_.reset(); break;
     case 61: rxGoes_.reset(); break;
     case 65: rxHrpt_.reset(); break;
@@ -816,6 +912,7 @@ void Engine::resetReceiver(int a) {
     case 83: rxVdl4_.reset(); break;
     case 76: rxMt_.reset(); break;
     case 57: rxRid_.reset(); break;
+    case 899: rxEspnow_.reset(); break;
     case 60: rxMeteor_.reset(); break;
     case 58: rxNr_.reset(); break;
     default: break;

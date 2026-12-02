@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Contact lines on the maps (contact_lines.h)
 #include "app.h"
 #include "../adsb/adsb_map.h"
@@ -118,7 +121,7 @@ size_t draw(ImDrawList* dl, const dect2::ContactGraph& g, double now, double map
             snprintf(lb, sizeof lb, "%s>%s", e.from.c_str(), e.to.c_str());
             const ImVec2 mid = poly[poly.size() / 2], ts = ImGui::CalcTextSize(lb);
             dl->AddRectFilled(ImVec2(mid.x - 2, mid.y - ts.y * 0.5f - 1), ImVec2(mid.x + ts.x + 2, mid.y + ts.y * 0.5f + 1), IM_COL32(10, 12, 14, 190), 2.f);
-            dl->AddText(ImVec2(mid.x, mid.y - ts.y * 0.5f), col | 0xFF000000, lb);
+            adsbmap::mapLabel(dl, ImVec2(mid.x, mid.y - ts.y * 0.5f), col | 0xFF000000, lb);
         }
     }
     return n;

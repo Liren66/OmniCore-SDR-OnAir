@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/engine/rate_choice.h"
 #include <algorithm>
 #include <cmath>
@@ -149,6 +152,7 @@ std::string usbLinkNote(double rateHz, double linkHz, bool tezuka, bool cs8) {
 }
 
 std::string linkNote(const DeviceInfo& d, const TuneSettings& t, double rateHz) {
+    if (d.board != "pluto") return "";   // the note is about the Pluto's USB cable: a Hamlib rig or another radio with a link limit never shows it (#713)
     return usbLinkNote(rateHz, linkCapHz(d, t), canCs8(d), streamsCs8(d, t));
 }
 

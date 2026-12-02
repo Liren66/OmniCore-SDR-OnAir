@@ -43,6 +43,7 @@ Index of this file:
 #include "imgui.h"
 #ifndef IMGUI_DISABLE
 #include "imgui_internal.h"
+#include "onair_wheel.h"
 
 // System includes
 #include <stdint.h>     // intptr_t
@@ -2803,7 +2804,13 @@ bool ImGui::DragBehavior(ImGuiID id, ImGuiDataType data_type, void* p_v, float v
 static bool WheelAdjustScalar(ImGuiID id, bool hovered, ImGuiDataType dt, void* p, const void* pmin, const void* pmax, float drag_speed, ImGuiSliderFlags flags)
 {
     ImGuiContext& g = *GImGui;
-    if (!hovered || g.ActiveId != 0 || g.IO.MouseWheel == 0.0f) return false;
+    if (!hovered || !ImGuiSliderWheel || g.ActiveId != 0 || g.IO.MouseWheel == 0.0f) return false;
+    // inside a panel that scrolls, or right after a scroll notch, the wheel keeps scrolling: only a fixed panel lets it change the value
+    static double lastScroll = -1.0;
+    bool scrollable = false;
+    for (ImGuiWindow* w = g.CurrentWindow; w; w = (w->Flags & ImGuiWindowFlags_ChildWindow) ? w->ParentWindow : nullptr)
+        if (w->ScrollMax.y > 0.0f && !(w->Flags & ImGuiWindowFlags_NoScrollWithMouse)) { scrollable = true; break; }
+    if (!onair_wheel::changesValue(scrollable, g.Time, lastScroll)) { lastScroll = g.Time; return false; }
     ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, id);
     const double dir = g.IO.MouseWheel > 0 ? 1.0 : -1.0;
     const double mul = g.IO.KeyShift ? 0.2 : (g.IO.KeyCtrl ? 5.0 : 1.0);
@@ -2817,7 +2824,7 @@ static bool WheelAdjustScalar(ImGuiID id, bool hovered, ImGuiDataType dt, void* 
     const bool isInt = dt == ImGuiDataType_S32;
     const bool hasRange = hasR && hi > lo;
     double step;
-    if (hasRange) step = (hi - lo) / 50.0; else step = drag_speed > 0 ? drag_speed * 10.0 : (isInt ? 1.0 : 0.1);
+    if (hasRange) step = (hi - lo) / ((flags & ImGuiSliderFlags_Vertical) ? 200.0 : 50.0); else   // a tall vertical bar (spectrum Zoom / Max / Min) moves in finer steps step = drag_speed > 0 ? drag_speed * 10.0 : (isInt ? 1.0 : 0.1);
     if (isInt) step = ImMax(1.0, (double)(int)(step * mul + 0.5)); else step *= mul;
     double nv;
     if ((flags & ImGuiSliderFlags_Logarithmic) && !isInt && v > 0) nv = v * ImPow(1.0 + 0.05 * mul, dir);
@@ -3657,6 +3664,7 @@ bool ImGui::VSliderScalar(const char* label, const ImVec2& size, ImGuiDataType d
     // Slider behavior
     ImRect grab_bb;
     bool value_changed = SliderBehavior(frame_bb, id, data_type, p_data, p_min, p_max, format, flags | ImGuiSliderFlags_Vertical, &grab_bb);
+    if (WheelAdjustScalar(id, hovered, data_type, p_data, p_min, p_max, 0.0f, flags | ImGuiSliderFlags_Vertical)) value_changed = true;   // OnAir: the wheel moves vertical bars too
     if (value_changed)
         MarkItemEdited(id);
 

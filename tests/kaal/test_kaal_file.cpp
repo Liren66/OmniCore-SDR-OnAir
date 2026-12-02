@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // KAAL through the app path: a two-channel 16-bit WAV (made by the transmit generator and the IQ-file sink, or the file named by KAAL_FILE) is played by
 // the engine's file source, the engine runs KAAL (standard 124) and must lock, count good frames and decode the beacon. Prints what the panel would show.
 #include "dect2/engine/engine.h"
@@ -28,6 +31,7 @@ static std::string makeFile() {
     r.text = "Hi, I am testing KAAL.";
     r.opt["kaal.powerDbm"] = 20;
     r.opt["kaal.beacon"] = 1;
+    r.opt["kaal.frame"] = 3;   // the v3 stream these tests check (the default is frame version 4)
     r.pullAudio = [&](float* st, int n) {
         for (int i = 0; i < n; i++, pulled++) {
             const double t = std::fmod((double)pulled / 48000.0, 6.0);   // a 6 s sentence, repeated

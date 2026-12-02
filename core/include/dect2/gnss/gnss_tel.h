@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GNSS receiver telemetry, shared by the receiver and the UI. Designed for every system in the signal plan (GPS, GLONASS, BeiDou, Galileo),
 // whether or not the receiver decodes it yet: an unsupported system just never shows up in the tables.
 // Every vector is capped; a report stays well below 100 kB.
@@ -22,6 +25,19 @@ inline char gnssSystemLetter(int s) {      // RINEX style satellite names: G05, 
 }
 // the RINEX number of a satellite: QZSS PRN 193 is J01, SBAS PRN 127 is S27; the others are their PRN
 inline int gnssRinexNumber(int sys, int prn) { return sys == GnssQzss ? prn - 192 : sys == GnssSbas ? prn - 100 : prn; }
+// The NMEA satellite number of a satellite in the fix (GSA field), 0 when it has none: GPS 1..32, SBAS 33..64 (PRN 120..151), GLONASS 65..96
+// (slot + 64), Galileo 301..336 and BeiDou 401..463 (PRN + 300 / + 400, so that they do not collide with GPS), QZSS 193..199
+inline int gnssNmeaSatNumber(int sys, int prn) {
+    switch (sys) {
+    case GnssGps: return prn >= 1 && prn <= 32 ? prn : 0;
+    case GnssSbas: return prn >= 120 && prn <= 151 ? prn - 87 : 0;
+    case GnssGlonass: return prn >= 1 && prn <= 32 ? prn + 64 : 0;
+    case GnssGalileo: return prn >= 1 && prn <= 36 ? prn + 300 : 0;
+    case GnssBeidou: return prn >= 1 && prn <= 63 ? prn + 400 : 0;
+    case GnssQzss: return prn >= 193 && prn <= 199 ? prn : 0;
+    default: return 0;
+    }
+}
 inline std::string gnssSatName(int sys, int prn) {
     char b[16];
     snprintf(b, sizeof b, "%c%02d", gnssSystemLetter(sys), gnssRinexNumber(sys, prn));
@@ -125,6 +141,15 @@ struct GnssNavInfo {
     float ggtoNs = 0;
 };
 
+// One tracked satellite for the NMEA GSV sentences: its native PRN (GLONASS: the slot, 0 when unknown); az and el only when known
+struct GnssSkySat {
+    int sys = 0, prn = 0;
+    bool hasAzEl = false;
+    float azDeg = 0, elDeg = 0;
+    float cn0 = 0;               // dB-Hz, 0 when not tracked
+    bool used = false;           // in the position solution
+};
+
 struct GnssFix {
     bool valid = false;
     double latDeg = 0, lonDeg = 0, heightM = 0;      // WGS-84, height above the ellipsoid
@@ -150,15 +175,26 @@ struct GnssFix {
     double signalS = 0;                              // the signal time of the measurement that gave this fix
     int nSats = 0;                                   // satellites in the solution
     int nSatsPerSystem[GnssSystems] = {};
+    std::vector<int> usedPrns;                       // the satellites in the solution as NMEA numbers (gnssNmeaSatNumber); the GSA sentence names them
+    std::vector<GnssSkySat> trackedSky;              // every tracked satellite, at most 64; the GSV sentences list them
     float hdop = 0, vdop = 0, pdop = 0, tdop = 0;
     float hErrM = 0;                                 // estimated horizontal error (1 sigma), metres: DOP times the measured pseudorange scatter
     float vErrM = 0;
+    float hPlM = 0;                                  // horizontal protection level, metres (the error bound at 6 sigma of the weighted geometry)
+    float vPlM = 0;                                  // vertical protection level, metres (5.33 sigma)
     float residualRmsM = 0;                          // rms of the pseudorange residuals
     std::string type;                                // "GPS 7 satellites", "GPS + BeiDou 9 satellites", "no fix"
     double firstFixSecs = -1;                        // signal time from the start of the signal to the first fix, -1 until there is one
     uint32_t fixCount = 0;                           // fixes since the start
     double speedMps = 0, courseDeg = 0;              // from the Doppler of the tracked satellites when there are enough, else 0
     bool hasVelocity = false;
+    double vertSpeedMps = 0;                         // up positive, same source
+    double velEnuMps[3] = {0, 0, 0};                 // east, north, up
+    double velSigmaMps = 0;                          // 1-sigma of the horizontal velocity
+    int velSats = 0;                                 // satellites in the velocity solution
+    bool kalmanUsed = false;                         // latDeg/lonDeg/heightM/ecef and the velocity are the Kalman filter's; the plain* fields are the least-squares ones
+    double plainLatDeg = 0, plainLonDeg = 0, plainHeightM = 0;
+    double plainSpeedMps = 0, plainCourseDeg = 0, plainVertSpeedMps = 0;
 };
 
 // ---------------------------------------------------------------- interference and spoofing monitor (gnss_interf.h makes these)

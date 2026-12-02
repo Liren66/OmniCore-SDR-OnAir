@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Inmarsat Aero screens: the ACARS messages with a detail pane, the aircraft map, the aircraft, the log-ons, the P channels and the signal units.
 // What the mode does and does not decode is said on the Channels view and in the Receiver tab.
 #include "dect2/common/time_fmt.h"
@@ -7,7 +10,11 @@
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
+#include "ui/kit/kit.h"
 #include "dect2/aero/aero_tel.h"
+#include "dect2/export/mode_exports.h"
+#include "state/results_export.h"
+#include "ui/kit/mode_export_ui.h"
 #include "dect2/audio/audioout.h"
 #include <algorithm>
 #include <cctype>
@@ -215,6 +222,13 @@ void messageView(App& a) {
     const dect2::AeroTelemetry& t = a.rx.aero;
     const bool on = live(a);
     filterRow();
+    {
+        static std::string note;
+        resexp::Table x; x.cols = {"time", "aes_address", "registration", "flight", "label", "label_text", "text"};
+        for (const auto& m : t.messages) x.add({m.wallTime > 0 ? dect2::xport::isoUtc((double)m.wallTime) : "", aes(m.aesId), m.registration, m.flight, m.label, m.labelText, m.text}, (double)m.wallTime);
+        resexp::saveButton(x, "aero_messages", note, "svaero");
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     const float H = ImGui::GetContentRegionAvail().y;
     const float listH = std::max(120.f * gUi, H * 0.58f);
     if (ImGui::BeginTable("##aomsg", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
@@ -344,7 +358,7 @@ void mapCanvas(App& a, ImVec2 size) {
                 dl->AddCircleFilled(q, 5 * gUi, planeColour(c, t.timeSec));
                 dl->AddCircle(q, 5 * gUi, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150), 16, sel ? 1.6f : 1.f);
             }
-            if (S.map.zoom >= 5 || sel || withPos <= 12) {
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
                 std::string s = nameOf(c);
                 if (c.hasAlt) { char b[24]; snprintf(b, sizeof b, "  FL%03d", (c.altFt + 50) / 100); s += b; }
                 const ImVec2 ts = ImGui::CalcTextSize(s.c_str());
@@ -374,7 +388,7 @@ void mapCanvas(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -474,6 +488,21 @@ void mapView(App& a) {
 void aircraftView(const App& a) {
     const dect2::AeroTelemetry& t = a.rx.aero;
     const bool on = live(a);
+    {
+        static std::string note, geoNote;
+        resexp::Table x; x.cols = {"aes_address", "registration", "flight", "messages", "last_label", "logged_on", "last_heard_s_ago", "lat", "lon", "alt_ft"};
+        for (const auto& c : t.aircraft)
+            x.add({c.aesId ? aes(c.aesId) : "", c.registration, c.flight, std::to_string(c.messages), c.lastLabel, c.loggedOn ? "1" : "0", resexp::num(t.timeSec - c.lastHeard, 0),
+                   c.hasPos ? resexp::num(c.lat, 6) : "", c.hasPos ? resexp::num(c.lon, 6) : "", c.hasPos && c.hasAlt ? std::to_string(c.altFt) : ""}, (double)c.lastWall);
+        resexp::saveButton(x, "aero_aircraft", note, "svaeroa");
+        ImGui::SameLine();
+        const char* tip = tr("Every aircraft with a position as a point, for Google Earth (KML) or a GPS app (GPX)");
+        kit::exportButton(tr("Positions KML..."), tip, "aero-positions", ".kml", [&] { const auto g = dect2::xport::aeroGeo(t.aircraft); return dect2::xport::toKml(g.points, g.tracks, "Aero"); }, geoNote);
+        ImGui::SameLine();
+        kit::exportButton(tr("Positions GPX..."), tip, "aero-positions", ".gpx", [&] { const auto g = dect2::xport::aeroGeo(t.aircraft); return dect2::xport::toGpx(g.points, g.tracks, "Aero"); }, geoNote);
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!geoNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", geoNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##aoair", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("AES address"); ImGui::TableSetupColumn("Registration"); ImGui::TableSetupColumn("Flight"); ImGui::TableSetupColumn("Messages");
@@ -583,7 +612,7 @@ void tab(App& a) {
 }
 
 void list(App& a) {
-    if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see aircraft"); ImGui::PopTextWrapPos(); } return; }
+    if (!live(a)) { kit::emptyState(a.engine.running() ? tr("Starting...") : tr("Start the receiver to see aircraft.")); return; }
     if (resultsClearButton("aero")) a.engine.aero().clearResults();
     const dect2::AeroTelemetry& t = a.rx.aero;
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %zu messages", t.aircraft.size(), t.messages.size()); ImGui::PopTextWrapPos(); }

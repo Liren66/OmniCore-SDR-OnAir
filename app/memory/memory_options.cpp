@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // What a memory captures from a receiver and how it is applied again (see memory_options.h). The option table lists the App fields of the
 // modes that keep their settings there; modes with state of their own register theirs (the general receiver: general_ui.cpp).
 #include "memory_options.h"
@@ -62,13 +65,29 @@ dect2::Memory memoryCapture(const App& a) {
     return m;
 }
 
-std::string memorySuggestName(const App& a) {
+std::string memoryStationName(const App& a) {
     if (a.fmMode && !a.rx.fm.psName.empty()) {   // the station name the RDS sends
         std::string n = a.rx.fm.psName;
         while (!n.empty() && n.back() == ' ') n.pop_back();
         if (!n.empty()) return n;
     }
     if (a.fmMode && !a.rx.fm.callSign.empty()) return a.rx.fm.callSign;
+    return std::string();
+}
+
+uint64_t memoryCurrentFreqHz(const App& a) {
+    uint64_t hz = (uint64_t)std::llround(a.freqMhz * 1e6);
+    if (isGeneralFamily(a.family)) { const double g = generalListenHz(a); if (g > 0) hz = (uint64_t)std::llround(g); }
+    return hz;
+}
+
+std::string memoryCurrentModeKey(const App& a) {
+    for (int i = 0; i < kNumModes; i++) if (modeSelected(a, kModes[i])) return memoryModeKey(kModes[i]);
+    return std::string();
+}
+
+std::string memorySuggestName(const App& a) {
+    { const std::string n = memoryStationName(a); if (!n.empty()) return n; }
     std::string mode;
     for (int i = 0; i < kNumModes; i++) if (modeSelected(a, kModes[i])) { mode = kModes[i].name; break; }
     char b[96];
@@ -81,7 +100,7 @@ namespace {
 // and started again at the end, so the frequency, options and gains are all in place when it opens.
 struct AppHost : dect2::MemoryHost {
     App& a;
-    bool restart = false, wasRunning = false;
+    bool restart = false, wasRunning = false, live = false;
     explicit AppHost(App& app) : a(app) { wasRunning = a.engine.running(); }
     bool hasMode(const std::string& id) override { return memoryModeIndex(id) >= 0; }
     bool setMode(const dect2::Memory& m, std::string& note) override {
@@ -91,8 +110,13 @@ struct AppHost : dect2::MemoryHost {
         if (txViewFlag()) { note = "leave the transmit view first"; return false; }
         if (modeSelected(a, md)) return true;
         if (a.scanner.progress().running && wasRunning) { note = "a channel scan is using the radio: stop it first"; return false; }
-        if (wasRunning) { a.engine.stop(); restart = true; note = std::string("restarted in ") + md.name; }
+        const int oldFam = a.family, oldDev = a.devIdx;
+        if (wasRunning && !(isGeneralFamily(oldFam) || isGeneralFamily(md.family))) { a.engine.stop(); restart = true; note = std::string("restarted in ") + md.name; }
         ::setMode(a, md.family, subIndexOf(md.subId));
+        if (wasRunning && !restart) {   // General <-> decoder: retune only when the radio keeps its rate
+            if (modeSwitchKeepsRadio(a, oldFam, oldDev)) live = true;
+            else { a.engine.stop(); restart = true; note = std::string("restarted in ") + md.name; }
+        }
         return true;
     }
     void setOption(const std::string& k, const std::string& v) override {
@@ -126,6 +150,7 @@ bool memoryRecallApp(App& a, const dect2::Memory& m, bool withMode, std::string&
     note = r.note;
     if (!r.ok) return false;
     if (h.restart) startReceiver(a);
+    else if (h.live) modeSwitchRetune(a);
     else savePrefs(a);
     if (note.empty() && !h.wasRunning) note = r.modeChanged ? "set up for the next start" : "";
     return true;

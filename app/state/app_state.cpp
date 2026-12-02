@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // application state: preferences, device list, bandwidth, ingesting spectrum and receiver telemetry, channel list
 #include "mode_slot.h"
 #include "freq_remember.h"
 #include "rx_width.h"
 #include "dect2/engine/widespan.h"
+#include "dect2/source/hamlib_rig.h"
 #include "../rooms/rooms.h"
 #include "../app.h"
 #include "dect2/common/verbose_log.h"
@@ -44,7 +48,7 @@ static void nameSynth(App& a) { if (!a.devices.empty() && a.devices[0].kind == D
 // misses every channel, and the 6 MHz modes would be measured with the 8 MHz width
 static void scanRaster(App& a, int f) {
     static int raster = 0;   // what scanCfg holds now: 0 DVB (the ScanConfig defaults), 1 the 6 MHz US raster, 2 ISDB-T, 3 DTMB
-    const int r = f == 0 ? 0 : f == 1 || f == 3 ? 1 : f == 4 ? 2 : f == 7 ? 3 : -1;
+    const int r = f == 0 ? 0 : f == 1 || f == 3 ? 1 : f == 4 ? 2 : f == 7 || f == 901 ? 3 : -1;   // 901 CMMB: the same raster as DTMB
     if (r < 0 || r == raster) return;
     raster = r; a.scanPreset = 0;
     ScanConfig& c = a.scanCfg;
@@ -208,6 +212,8 @@ void refreshDevices(App& a) {
         a.usbHints = usbRadioHints();   // sound cards do not mean a USB radio was found
     for (auto& h : sdrplayApiHints()) a.usbHints.push_back(h);
     for (auto& h : limeLibraryHints()) a.usbHints.push_back(h);
+    for (auto& h : spectranApiHints()) a.usbHints.push_back(h);
+    for (auto& h : rsaApiHints()) a.usbHints.push_back(h);
     if (hadRadio) {
         int idx = -1;
         for (int i = 2; i < (int)a.devices.size(); i++) if (a.devices[i].name == keep) { idx = i; break; }
@@ -349,8 +355,12 @@ void applyBandwidth(App& a) {
             const std::string key = dv.board + ":" + (dv.serial.empty() ? dv.name : dv.serial);
             if (a.gainDev.empty()) a.gainDev = key;
             else if (a.gainDev != key) {
-                const double frac = dv.board == "sdrplay" ? 0.4 : 0.6;   // Soapy SDRplay: a mid slider still meant max LNA before the RF/IF split
-                a.tune.gainDb = std::round(dv.gainMinDb + frac * (dv.gainMaxDb - dv.gainMinDb));
+                const double frac = dv.gainIsDigital() ? 0 : dv.board == "sdrplay" ? 0.4 : 0.6;   // an IQ stream: the samples as they arrive. Soapy SDRplay: a mid slider still meant max LNA before the RF/IF split
+                // a radio whose one gain runs through zero (attenuation below, its LNA above, e.g. -31..22): the top, the LNA on;
+                // an attenuator (0 at most) starts without attenuation; the others at their fraction of the range
+                if (dv.isAttPreamp()) a.tune.gainDb = dv.gainMaxDb;
+                else if (dv.isAttenuator()) a.tune.gainDb = 0;
+                else a.tune.gainDb = std::round(dv.gainMinDb + frac * (dv.gainMaxDb - dv.gainMinDb));
                 a.gainDev = key;
                 if (dv.board == "sdrplay") a.tune.radio.erase("rfgr");
             }
@@ -361,6 +371,7 @@ void applyBandwidth(App& a) {
     a.tune.basebandFilterHz = 0;
     a.tune.channelBwMhz = 0;   // set again below when a custom capture bandwidth replaces the width
     a.tune.bandwidthMhz = kBw[a.bwIdx].mhz;
+    a.tune.rigSideband = hamlibSidebandFor(engineStd(a), generalApiDemod());   // #709: a Hamlib rig's sideband for this mode
     a.tune.synth.atsc = a.family == 1;
     a.tune.synth.dab = a.dabMode;
     a.tune.synth.mode = engineStd(a) >= 4 ? engineStd(a) : 0;   // the test signal of DAB (4), ATSC 3.0 (5), ISDB-T (6), FM (7) and the modes after them
@@ -463,6 +474,7 @@ static void verboseFrameLog(App& a) {
 
 static void syncSpectrumEngine(App& a) {
     verboseFrameLog(a);
+    notchSync(a);
     if (a.engine.spectrumFft() != a.specFft) a.engine.setSpectrumFft(a.specFft);
     if (a.engine.spectrumWindow() != a.specWindow) a.engine.setSpectrumWindow(a.specWindow);   // 4.0: the display window and overlap
     {

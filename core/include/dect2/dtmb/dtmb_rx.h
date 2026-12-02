@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DTMB receiver: DTMB / DTMB-A digital terrestrial television (China, Hong Kong), 8 MHz channel.
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry() and the setters from the interface thread (they must be safe while feed() runs).
@@ -30,6 +33,8 @@ public:
     void flush();
     // Number of threads of the LDPC decoder (default: about half of the cores, at most 4); takes effect at the next lock
     void setDecoderThreads(int n);
+    // An offline source (file, test, tool): when the decoders fall behind, wait for them instead of dropping words; takes effect at the next lock. Not for live input.
+    void setLossless(bool on);
     // Where the LDPC decoder runs: 0 CPU, 1 GPU, 2 auto (default). The GPU decodes several codewords at once; the output is the same on either.
     void setComputeMode(int mode);
 

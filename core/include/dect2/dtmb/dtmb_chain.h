@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DTMB channel decoder: the data symbols of every signal frame in, transport stream packets out.
 // de-interleaver (symbols, or bits for 4QAM-NR) -> soft demapper (-> NR decoder) -> codeword alignment -> LDPC -> BCH -> descrambler.
 // The LDPC decoding runs on worker threads; results come back in order through poll().
@@ -38,6 +41,8 @@ public:
     // Where the LDPC decoding of the worker threads runs: 0 CPU, 1 GPU, 2 auto (the GPU when there is one and it is faster, measured while it runs).
     // The GPU takes several codewords at once. Without workers (tests) the decoding is always on the CPU. The decoded stream is the same on either.
     void setComputeMode(int mode);
+    // Offline sources (files, tests, tools) are not real time: when the decoders are behind, wait for them instead of dropping the oldest word (a dropped word is a hole in the transport stream)
+    void setLossless(bool on) { lossless_ = on; }
     static bool gpuUsable();    // the GPU has a kernel for these codes
     FecChain(const FecChain&) = delete;
     FecChain& operator=(const FecChain&) = delete;
@@ -76,7 +81,7 @@ private:
     int perFrame_, pkCw_, cwPerGroup_;
     double secsPerCw_;
     std::vector<uint8_t> descr_;                 // descrambler bits of one signal frame's payload
-    long frames_ = 0, primed_ = 0;
+    uint64_t frames_ = 0, primed_ = 0;
     bool aligned_ = false;
     int searchWait_ = 0;                         // frames until the next alignment attempt
     int failRun_ = 0;                            // consecutive failed codewords (receiver thread only)
@@ -86,6 +91,10 @@ private:
     ConvInterleaver<float> bitDe_;               // 4QAM-NR bit de-interleaver
     struct SymVar { cf32 s; float v; };
     ConvInterleaver<SymVar> symDe_;
+    // per-frame scratch of llrFrame (receiver thread only), kept so a frame does not allocate
+    std::vector<SymVar> scrIn_, scrDe_;
+    std::vector<cf32> scrXs_;
+    std::vector<float> scrVs_, scrRaw_, scrInfo_, scrDeint_;
     LdpcCode::Decoder syncDec_;                  // used by the alignment search and the synchronous mode
 
     // worker pool
@@ -95,7 +104,8 @@ private:
     int nWorkers_;
     std::vector<std::thread> threads_;
     mutable std::mutex mu_;
-    std::condition_variable cv_, doneCv_;
+    std::condition_variable cv_, doneCv_, spaceCv_;
+    std::atomic<bool> lossless_{false};
     std::deque<Job> queue_;
     std::map<uint64_t, Result> done_;
     uint64_t nextSeq_ = 0, nextOut_ = 0, generation_ = 0;

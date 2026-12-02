@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // MeshCore device screen (the Device view of the MeshCore entry): OnAir as a MeshCore companion node that sends and receives, built on
 // dect2/mesh/meshcore_node.h. One click on Join MeshCore makes an identity on this computer (if there is none), sets the region's standard
 // radio preset (EU/UK Narrow 869.618 MHz in Europe, USA 910.525 MHz, Australia 915.8 MHz), starts the receiver and queues an advert. Chat:
@@ -13,6 +16,7 @@
 // user); nothing is uploaded. Not tested on the air against a MeshCore radio yet: interoperability was checked against the firmware's own
 // code on a computer (tests/mesh/test_mesh_meshcore_node.cpp).
 #include "mesh_internal.h"
+#include "dect2/common/diag.h"
 #include "dect2/common/time_fmt.h"
 #include "dect2/engine/device_claims.h"
 #include "dect2/mesh/mesh_rx.h"
@@ -181,10 +185,10 @@ void sendTick(App& a) {
     if (D.node.nextDue() < 0 || D.node.nextDue() > now) { resumeRx(a); return; }
     if (D.askNotice) return;
     if (!plat::basePrefs().getB("txNoticeAccepted", false)) { D.askNotice = true; return; }
-    if (txActive()) { D.error = "the Transmit window is sending: stop it first"; return; }
+    if (txActive()) { DIAG(612942, "A MeshCore send was refused because the Transmit window is already sending."); D.error = "the Transmit window is sending: stop it first"; return; }
     bool same = false;
     const DeviceInfo* radio = txRadio(a, same);
-    if (!radio) { D.error = "no radio here can transmit (a HackRF, PlutoSDR, LimeSDR, USRP or bladeRF can)"; return; }
+    if (!radio) { DIAG(763078, "A MeshCore send was refused because no connected radio can transmit."); D.error = "no radio here can transmit (a HackRF, PlutoSDR, LimeSDR, USRP or bladeRF can)"; return; }
     const TxModeSpec* mode = txModeById("meshcore");
     if (!mode) { fail(a, "this build has no MeshCore transmitter"); return; }
     // the due frames, up to about four seconds of airtime in one burst
@@ -209,7 +213,7 @@ void sendTick(App& a) {
     q.payload = meshCoreTxPayload(frames);
     q.loop = true;   // the generator ends after the frames
     q.tune.centerHz = a.freqMhz * 1e6;
-    q.tune.offsetHz = -kTxIfHz;
+    q.tune.offsetHz = txOwnIfTuneOffsetHz(*mode, kTxIfHz);   // the session adds the mode's tuning offset: without this the frames went out 300 kHz high (#726)
     q.tune.gainDb = dev.txGainMaxDb > dev.txGainMinDb ? std::clamp((double)D.txGain, dev.txGainMinDb, dev.txGainMaxDb) : D.txGain;
     q.tune.ampOn = false;
     q.opt["meshcore.ifHz"] = kTxIfHz;
@@ -466,7 +470,7 @@ void advanced(App& a) {
 
 // ---------------------------------------------------------------- chat
 
-void sideList() {
+void sideList(App& a) {
     const double nowU = (double)std::time(nullptr);
     ImGui::TextColored(pal::heading(), "%s", tr("Channels"));
     for (const Channel& c : D.node.channels()) {
@@ -493,6 +497,15 @@ void sideList() {
     if (!D.chMsg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", D.chMsg.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s (%zu)", tr("Contacts"), D.node.contacts().size());
+    ImGui::SameLine();
+    if (resultsClearButton("meshcore")) {   // the contacts heard (they come back when their next advert is heard) and the decoded lists, as in the other modes (#579)
+        std::vector<std::string> keys;
+        for (const auto& c : D.node.contacts()) keys.push_back(c.pubHex());
+        for (const std::string& k : keys) D.node.removeContact(k);
+        if (D.sel.rfind("p:", 0) == 0) D.sel = "c:Public";
+        D.dirty = true;
+        a.engine.clearResults(22);
+    }
     std::vector<const Contact*> cs;
     for (const auto& c : D.node.contacts()) cs.push_back(&c);
     std::sort(cs.begin(), cs.end(), [](const Contact* x, const Contact* y) { return x->heardAt > y->heardAt; });
@@ -606,7 +619,7 @@ void meshcoreView(App& a) {
     const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
     const float lw = std::min(260 * gUi, W * 0.35f);
     ImGui::BeginChild("##mcside", ImVec2(lw, H), ImGuiChildFlags_Borders);
-    sideList();
+    sideList(a);
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##mcmain", ImVec2(0, H));

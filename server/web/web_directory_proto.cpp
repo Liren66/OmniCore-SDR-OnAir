@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "web_directory_proto.h"
 #include "dect2/mesh/mesh_crypto.h"
 #include "web_json.h"
@@ -401,6 +404,15 @@ int dirRetryDelay(int fails, bool soon, int intervalSec) {
     int d = soon ? kSoon[std::min(i, 6)] : kSlow[std::min(i, 4)];
     d = std::min(d, std::max(5, intervalSec));
     return std::max(5, d);
+}
+
+int dirHttpStatus(const char* line) {
+    if (!line || strncmp(line, "HTTP/", 5) != 0) return 0;
+    const char* p = line + 5;
+    while (*p && *p != ' ' && *p != '\r' && *p != '\n') p++;
+    while (*p == ' ') p++;
+    if (p[0] < '1' || p[0] > '9' || p[1] < '0' || p[1] > '9' || p[2] < '0' || p[2] > '9') return 0;
+    return (p[0] - '0') * 100 + (p[1] - '0') * 10 + (p[2] - '0');
 }
 
 bool dirParseHttpDate(const std::string& s, long long& out) {

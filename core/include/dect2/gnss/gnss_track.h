@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // One tracking channel: carrier and code loops, C/N0, bit synchronisation and the framing of the navigation message.
 // A channel reads whole code periods from its band's buffer; every epoch it updates the loops. The message layer is the LNAV of GPS and QZSS (50 bps,
 // 20 code periods a bit), the SBAS messages (500 symbols a second, two code periods a symbol, Viterbi decoding) or the Galileo I/NAV of E1-B
@@ -21,10 +24,14 @@ struct GnssSignalSpec {
     double rfHz = 1575.42e6;      // carrier of this signal (for the code-carrier aiding ratio)
     double fsOut = 4.096e6;       // the band's rate
     int halfSpacing = 2;          // samples between prompt and early (and late)
+    double halfSpacingChips = 0;  // > 0: early and late this many chips either side of the prompt, replicas averaged over their window (any rate, e.g. 0.1); 0: halfSpacing samples
     int msg = 0;                  // the message layer: GnssMsgLnav, GnssMsgSbas or GnssMsgInav
     double epochS = 1e-3;         // one code period, seconds (codeLen / chipRate)
 };
 enum { GnssMsgLnav = 0, GnssMsgSbas = 1, GnssMsgInav = 2, GnssMsgBdsD1 = 3, GnssMsgBdsD2 = 4, GnssMsgGlo = 5 };
+// The code replica for the sample windows of one epoch: out[n] is the mean of the periodic chip sequence over the window of one sample (rc chips
+// wide, rc < 1) centred at phi + n * rc + shiftChips. Unlike a point sample, a fractional shift changes it at any sample rate.
+void gnssFractionalReplica(const float* chips, int L, double phi, double rc, int N, double shiftChips, float* out);
 
 struct GnssSubframeEvent {
     int kind = GnssMsgLnav;       // what this is: an LNAV subframe, an SBAS message or an I/NAV word
@@ -71,6 +78,10 @@ public:
     // The GPS time of week of the transmission of the code epoch that began at receive time tRx (seconds of the band's clock); false when no time is known
     // yet or tRx is outside the recent epochs. The transmit time is the satellite's own clock reading.
     bool transmitTime(double tRx, double* tow) const;
+    // The carrier at receive time tRx: whole and fractional cycles of the replica's carrier since this channel started (the integral of the frequency
+    // the loop used, never wrapped). Its CHANGE between two instants is the change of range in wavelengths, far quieter than the code's; the value
+    // itself means nothing. False when tRx is outside the recent epochs.
+    bool carrierCycles(double tRx, double* cycles) const;
     // the latest epoch: its receive time; so the receiver can tell when a measurement instant is covered
     double latestEpochTime() const { return lastEpochT_; }
     // the last prompt values, the carrier phase error and the early-late discriminator for the interface
@@ -184,6 +195,8 @@ private:
     std::vector<GnssSubframeEvent> events_;
     // history of the epoch start times (receive time seconds), for the transmit-time lookup
     std::deque<double> epochT_;       // the last 256
+    std::deque<double> epochCyc_;     // the carrier (cycles since the start, not wrapped) at each of those epoch starts
+    double cycles_ = 0;               // the carrier in cycles since the start at the leading edge of sample pos_, not wrapped
     uint64_t epochTFirst_ = 0;        // epoch number of epochT_.front()
     std::deque<std::pair<float, float>> scatter_;
     std::vector<float> cn0Hist_;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // COSPAS-SARSAT 406 MHz distress beacon receiver: burst finder (a narrow carrier that appears for half a second), carrier frequency estimate from the
 // 160 ms unmodulated preamble, then 400 bit/s Manchester phase demodulation (+-1.1 rad) with sync search over timing, bit rate and polarity, and the
 // message layer in sarsat_proto.h. Receive only.
@@ -65,6 +68,9 @@ public:
     void setFalseBurstBudget(double seconds);
     uint64_t falseBurstsSkipped() const;
     void setWideSearch(bool on);
+    // CPU cap of the whole-capture search (#223): at most this many 90 kHz burst finders (0 = as many as the sample rate holds). Every finder mixes
+    // and averages the whole input, so the cost grows with the number of them; an old PC can search fewer channels (the span is centred on the dial).
+    void setWideMaxChannels(int n);
     // Repeat combining (on by default): soft bits of bursts that did not decode are kept up to 4 minutes and summed with the next bursts on the same
     // carrier (+-150 Hz) at the beacon's repeat interval (47.5 to 52.5 s, or a multiple of it when bursts were missed). period* = the interval accepted.
     void setRepeatCombining(bool on, double periodMinSec = 47.5, double periodMaxSec = 52.5);
@@ -74,6 +80,10 @@ public:
     void setWeakBurstPath(bool fullWindow, bool coherentBits);
     // the repair-cost limit of the coherent path (kRepairCostPerBit; a large value turns the check off: measurement only)
     void setRepairCostLimit(double perBit);
+    // Baseband export (issue #214): every burst that looks like a beacon (decoded or not) is saved to dir as a WAV file: the burst at 32 kHz, the
+    // carrier mixed to zero, 2 channels (I, Q) of 32 bit float, scaled to a peak of 0.9. The name carries the time, the carrier's offset from the dial
+    // and the identification when it decoded. "" switches it off. In the whole-capture search a burst heard in two neighbouring channels can be saved twice.
+    void setBurstExport(const std::string& dir);
     bool wideSearch() const;
     double wideSpanHz() const;          // what the bank covers now (0: off)
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Ham keyboard modes: every preset's text goes to audio (kbdRender) and back through the repo's own decoder (HfdigKbd for Olivia, Contestia, MFSK, THOR,
 // DominoEX, Hell; HfdigRtty; the full PskReceiver for BPSK31 .. 250 and QPSK31 .. 125; Mt63Receiver; FsqReceiver / IfkpReceiver; the CW timing decoder), plus the transmit limits, the macros, the callsign pick and the ADIF record.
 // Nothing is transmitted: the rig is a recording fake.
@@ -81,6 +84,37 @@ static bool has(const std::string& hay, const std::string& need) { return hay.fi
 int main() {
     const std::string text = "CQ DE LY1ABC LY1ABC K";
     std::string err;
+
+    // ---- Olivia edge tones: the burst starts and ends with the lowest and highest tone together (switchable) ----
+    {
+        auto peaks = [](const std::vector<float>& a, size_t from, size_t n, double& f1, double& f2, double& pw) {
+            double best1 = 0, best2 = 0; f1 = f2 = 0; pw = 0;
+            std::vector<double> m;
+            for (double f = 800; f <= 2200; f += 2.5) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < n; i++) { const double ph = 2 * M_PI * f * (double)i / kKbdRate; re += a[from + i] * std::cos(ph); im += a[from + i] * std::sin(ph); }
+                m.push_back(re * re + im * im);
+            }
+            for (size_t i = 0; i < m.size(); i++) if (m[i] > best1) { best1 = m[i]; f1 = 800 + 2.5 * (double)i; }
+            for (size_t i = 0; i < m.size(); i++) { const double f = 800 + 2.5 * (double)i; if (std::fabs(f - f1) > 100 && m[i] > best2) { best2 = m[i]; f2 = f; } }
+            pw = best2 / std::max(1e-12, best1);
+        };
+        const KbdPreset& ol = *kbdPresetById("olivia-16-500");
+        std::string e;
+        kbdSetEdgeTones(true);
+        const auto on = kbdRender(ol, text, 1500, 20, e);
+        kbdSetEdgeTones(false);
+        const auto off = kbdRender(ol, text, 1500, 20, e);
+        kbdSetEdgeTones(true);
+        double f1, f2, r;
+        const size_t n = kKbdRate / 2;
+        peaks(on, (size_t)(0.5 * kKbdRate), n, f1, f2, r);
+        const double lo = std::min(f1, f2), hi = std::max(f1, f2);
+        CHECK(std::fabs(lo - 1265.6) < 6 && std::fabs(hi - 1734.4) < 6 && r > 0.5, "start tones at the edge tones: %.1f and %.1f Hz (ratio %.2f)", lo, hi, r);
+        peaks(on, on.size() - (size_t)(0.6 * kKbdRate), n, f1, f2, r);
+        CHECK(std::fabs(std::min(f1, f2) - 1265.6) < 6 && std::fabs(std::max(f1, f2) - 1734.4) < 6 && r > 0.5, "end tones: %.1f and %.1f Hz (ratio %.2f)", std::min(f1, f2), std::max(f1, f2), r);
+        CHECK(kbdSeconds(on) > kbdSeconds(off) + 1.9 && kbdSeconds(on) < kbdSeconds(off) + 2.3, "two seconds longer with the tones: %.2f vs %.2f", kbdSeconds(on), kbdSeconds(off));
+    }
 
     // ---- every preset: render, then decode with the matching receiver ----
     for (const KbdPreset& p : kbdPresets()) {

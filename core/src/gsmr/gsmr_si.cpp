@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GSM-R System Information messages (gsmr_si.h).
 #include "dect2/gsmr/gsmr_si.h"
 #include <algorithm>
@@ -180,6 +183,13 @@ bool decodeFreqList(const uint8_t* cd, std::vector<int>& out) {
     return true;
 }
 
+bool decodeSi2terList(const uint8_t* m, std::vector<int>& arfcns) {
+    uint8_t cd[16];
+    std::copy(m + 3, m + 19, cd);
+    cd[0] &= (uint8_t)~0x70;
+    return decodeFreqList(cd, arfcns);
+}
+
 bool encodeFreqList(const std::vector<int>& list, uint8_t* cd) {
     for (int i = 0; i < 16; i++) cd[i] = 0;
     std::vector<int> t = list;
@@ -241,6 +251,7 @@ bool parseBcch(const uint8_t* m, Bcch& o) {
     o = Bcch();
     if ((m[0] & 3) != 1 || m[1] != 0x06) return false;
     o.type = m[2];
+    std::copy(m, m + 23, o.raw.begin());
     auto list = [&](int at) {
         o.hasList = true;
         if (!decodeFreqList(m + at, o.arfcns)) o.listUnparsed = true;
@@ -257,7 +268,11 @@ bool parseBcch(const uint8_t* m, Bcch& o) {
     case kSi1: list(3); rach(19); o.ok = true; break;
     case kSi2: list(3); o.nccPermitted = m[19]; rach(20); o.ok = true; break;
     case kSi2bis: list(3); rach(19); o.ok = true; break;   // the neighbour cell description of SI2bis has the SI2 format (44.018 9.1.33)
-    case kSi2ter: o.ok = true; break;
+    case kSi2ter:
+        o.hasExtList = true;
+        if (!decodeSi2terList(m, o.extArfcns)) o.extUnparsed = true;
+        o.ok = true;
+        break;
     case kSi2quater: case kSi13: o.ok = true; break;
     case kSi3:
         if (!getLai(m + 5, o.si3.lai)) return false;

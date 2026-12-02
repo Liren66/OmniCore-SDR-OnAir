@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Pure logic for the "easy first use" hints (docs/EASE-3.8.md): a next-pass sentence, whether a geostationary satellite is above this
 // location's horizon, what a quiet receiver means for a mode, what antenna a mode needs. No ImGui, no App, so tests/app/test_ease.cpp covers it.
 // The hints only inform: nothing here blocks a mode, changes a setting or starts a radio.
 #pragma once
 #include "dect2/specan/geo_look.h"
+#include "../i18n/i18n.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -145,41 +149,6 @@ inline std::string hfBandSay(const HfBand& chosen, const HfBand& original) {
     return std::string(chosen.name) + ": " + original.name + " is closed now";
 }
 
-// E10: for the modes where a quiet screen is normal, what to expect. Null when the mode has no such note.
-struct Quiet { const char* mode; const char* text; };
-inline const char* quietNote(const char* modeName) {
-    static const Quiet k[] = {
-        {"DSC", N_("Normal: DSC calls can be many minutes apart.")},
-        {"NAVTEX", N_("Normal: NAVTEX is broadcast in scheduled slots, several hours apart per station.")},
-        {"Weather fax", N_("Normal: charts follow a broadcast schedule; nothing is sent between them.")},
-        {"COSPAS-SARSAT 406 MHz", N_("Normal: 406 MHz beacons are rare, mostly tests and exercises.")},
-        {"POCSAG", N_("Normal: pagers can be quiet for minutes between messages.")},
-        {"FLEX", N_("Normal: pagers can be quiet for minutes between messages.")},
-        {"ISM sensors", N_("Normal: sensors send every 30 s to a few minutes.")},
-        {"Sub-GHz sensors", N_("Normal: sensors send every 30 s to a few minutes.")},
-        {"ACARS", N_("Normal: aircraft send only when nearby; gaps of minutes are normal.")},
-        {"VDL2", N_("Normal: aircraft send only when nearby; gaps of minutes are normal.")},
-        {"HFDL", N_("Normal: traffic comes and goes with the band; low frequencies work best at night.")},
-        {"SELCAL (aircraft tone call)", N_("Normal: selective calls are sporadic.")},
-        {"AIS", N_("Normal: without ships in range there is nothing to hear.")},
-        {"Radiosonde", N_("Normal: most sites launch near 11:15 and 23:15 UTC.")},
-        {"FLARM", N_("Normal: gliders fly by day and in season.")},
-        {"LoRaWAN", N_("Normal: nodes send seconds to hours apart.")},
-        {"Meshtastic", N_("Normal: nodes send seconds to hours apart.")},
-        {"MeshCore", N_("Normal: nodes send seconds to hours apart.")},
-        {"LoRa (raw)", N_("Normal: nodes send seconds to hours apart.")},
-        {"Tone decoders (CTCSS, DCS, DTMF, selcall)", N_("Normal: tones are heard only when someone transmits.")},
-    };
-    if (!modeName) return nullptr;
-    for (const Quiet& q : k) if (!std::strcmp(q.mode, modeName)) return q.text;
-    return nullptr;
-}
-inline std::string quietLine(const char* note, double runSec) {
-    char b[48];
-    std::snprintf(b, sizeof b, " Listening for %ld min.", std::max(0L, std::lround(runSec / 60)));
-    return std::string(note) + b;
-}
-
 // E11: what antenna the mode needs: from the frequency and a short table of the special cases. Only facts and sums: quarter-wave length from the frequency.
 struct AntennaNeed { std::string text; double mhz = 0; };
 inline AntennaNeed antennaNeed(const char* modeName, double mhz) {
@@ -205,12 +174,23 @@ inline AntennaNeed antennaNeed(const char* modeName, double mhz) {
     for (const Row& r : rows) if (m == r.mode) { n.text = r.text; return n; }
     if (mhz <= 0) return n;
     char b[100];
-    if (mhz < 30) n.text = N_("a long wire or a loop");
+    if (mhz < 30) n.text = tr(N_("a long wire or a loop"));
     else {
         const double quarterCm = 7500.0 / mhz;
-        if (quarterCm >= 100) std::snprintf(b, sizeof b, N_("a vertical or dipole, quarter wave %.2f m"), quarterCm / 100);
-        else std::snprintf(b, sizeof b, N_("a vertical or dipole, quarter wave %.0f cm"), quarterCm);
-        n.text = b;
+        // translate first, then substitute the formatted number for the placeholder: a translated string must never be used as a printf format
+        std::string s;
+        if (quarterCm >= 100) {
+            std::snprintf(b, sizeof b, "%.2f", quarterCm / 100);
+            s = tr(N_("a vertical or dipole, quarter wave %.2f m"));
+            const size_t pos = s.find("%.2f");
+            if (pos != std::string::npos) s.replace(pos, 4, b);
+        } else {
+            std::snprintf(b, sizeof b, "%.0f", quarterCm);
+            s = tr(N_("a vertical or dipole, quarter wave %.0f cm"));
+            const size_t pos = s.find("%.0f");
+            if (pos != std::string::npos) s.replace(pos, 4, b);
+        }
+        n.text = s;
     }
     return n;
 }

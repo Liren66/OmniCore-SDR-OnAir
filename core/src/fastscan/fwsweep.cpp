@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/fastscan/fwsweep.h"
 #include <libhackrf/hackrf.h>
 #include <algorithm>
@@ -24,19 +27,28 @@ size_t parseSweepBuffer(const uint8_t* buf, size_t len, double offsetHz, const s
     return good;
 }
 
-FwSweepPlan planFirmwareSweep(const FastPlanConfig& wanted, const RadioProfile& r) {
+bool firmwareSweepApplies(const FastPlanConfig& wanted, const RadioProfile& r) {
+    if (!r.nativeSweep) return false;
+    double lo = 1e18, hi = 0;
+    for (const FreqRange& b : wanted.bands) if (b.hiHz > b.loHz) { lo = std::min(lo, b.loHz); hi = std::max(hi, b.hiHz); }
+    return hi > lo && hi - lo > r.rateHz * r.usableFrac;
+}
+
+FwSweepPlan planFirmwareSweep(const FastPlanConfig& wanted, const RadioProfile&, bool interleaved) {
     FwSweepPlan p;
     p.plan = wanted;
     double lo = 1e18, hi = 0;
     for (const FreqRange& b : wanted.bands) if (b.hiHz > b.loHz) { lo = std::min(lo, b.loHz); hi = std::max(hi, b.hiHz); }
     if (hi <= lo) return p;
-    const double hop = r.rateHz * r.usableFrac;                  // 15 MHz at 20 Msps
-    p.stepHz = hop; p.offsetHz = hop / 2;
+    // linear: the whole 20 MHz capture per step (1 GHz = 50 steps); the firmware always runs at kFirmwareRateHz, whatever the scan profile says
+    const double hop = interleaved ? 20e6 : kFirmwareRateHz;
+    p.stepHz = hop; p.offsetHz = interleaved ? 7.5e6 : hop / 2;
+    p.interleaved = interleaved;
     const double lo0 = std::max(1.0, std::floor(lo / 1e6));
     const double n = std::max(1.0, std::ceil((hi - lo0 * 1e6) / hop));
     p.loMhz = (uint16_t)lo0;
     p.hiMhz = (uint16_t)std::min(7250.0, lo0 + n * hop / 1e6);
-    p.plan.bands = {{lo0 * 1e6, lo0 * 1e6 + n * hop - r.rateHz / 512.0}};   // one grid starting on the whole MHz; the firmware steps are the hops
+    p.plan.bands = {{lo0 * 1e6, lo0 * 1e6 + n * hop - kFirmwareRateHz / 512.0}};   // one grid starting on the whole MHz; the firmware steps are the hops
     return p;
 }
 
@@ -54,7 +66,7 @@ bool HackrfFwSweep::open(const FwSweepPlan& p, double lnaDb, double vgaDb, bool 
     if ((r = hackrf_set_vga_gain(d, (uint32_t)vgaDb)) != HACKRF_SUCCESS) return fail("set_vga_gain", r);
     if ((r = hackrf_set_amp_enable(d, amp ? 1 : 0)) != HACKRF_SUCCESS) return fail("set_amp_enable", r);
     uint16_t range[2] = {p.loMhz, p.hiMhz};
-    r = hackrf_init_sweep(d, range, 1, kSweepBlockBytes, (uint32_t)p.stepHz, (uint32_t)p.offsetHz, LINEAR);
+    r = hackrf_init_sweep(d, range, 1, kSweepBlockBytes, (uint32_t)p.stepHz, (uint32_t)p.offsetHz, p.interleaved ? INTERLEAVED : LINEAR);
     if (r != HACKRF_SUCCESS) return fail("init_sweep (firmware without sweep support)", r);
     offsetHz_ = p.offsetHz;
     dev_ = d;

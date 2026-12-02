@@ -1,29 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV screens: the picture with a line scope, the status lamps, the vertical-interval and level panels, the receiver readouts and the options
 // of the test signal. The receiver (AtvReceiver) makes the pictures; the telemetry carries the waveforms and the numbers.
 #include "app.h"
+#include "dect2/atv/atv_aspect.h"
+#include "dect2/atv/atv_enhance.h"
 #include "dect2/atv/atv_ghost.h"
 #include "panels/enhance_ui.h"
+#include "ui/video_adjust.h"
 #include "dect2/atv/atv_std.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <memory>
+#include <vector>
 
 namespace {
+
+struct VEnhResult { std::vector<uint8_t> rgba; int w = 0, h = 0; std::shared_ptr<const AtvFrame> src; };
 
 struct State {
     bool loaded = false, wasRunning = false;
     gfx::Image* img = nullptr;                  // the picture as a texture
+    vadj::Control adjust;                       // display brightness and contrast (#239)
     enhui::LiveTex enh;                         // the Enhance control on the frame grab (worked on the newest frame when the last is done)
     int imgW = 0, imgH = 0;
     uint64_t frameSeq = 0;
     std::shared_ptr<const AtvFrame> frame;      // the last picture (for the caption)
     int deint = 0;                              // 0 weave, 1 bob
+    int letterbox = 0;                          // 0 automatic (16:9 fills the window, 4:3 keeps bars), 1 on, 2 off (atvPictureRect)
+    int aspect[4] = {0, 0, 0, 0};               // picture format per modulation (AM, FM video, NBTV on AM, NBTV on FM): 0 Auto, 1 4:3, 2 16:9 (atv_aspect.h)
     int sysHint = -1, colHint = -1;             // -1 automatic
     bool colourOn = true;
+    bool comb3d = false, pushedComb3d = false;
     float saturation = 1.f, hue = 0.f;
     int detector = 0;                           // 0 automatic, 1 envelope only
     bool snow = false;                          // show the noise of an empty channel instead of nothing (kept in the settings)
     int soundSys = 0;                           // 0 automatic (NICAM, A2), 1 FM / AM sound carrier only
     int dualCh = 0;                             // two-language sound: 0 first, 1 second
+    bool sndGate = false;                       // FM sound noise gate (off: it can mute speech at weak signals)
+    int pushedSndGate = -1;
+    bool sndPll = false;                        // FM sound: phase-locked loop demodulator (off: the discriminator)
+    int pushedSndPll = -1;
+    int denoise = -1;                           // temporal noise reduction: -1 automatic (slows the drawing of a still picture), 0 off, 1 light, 2 medium, 3 strong
+    int pushedDenoise = -9;
     int pushedSnow = -1, pushedSoundSys = -1, pushedDualCh = -1;
     int pushedDeint = -1, pushedSys = -2, pushedCol = -2, pushedDet = -1, pushedMod = -1, pushedLines = -1;
     float pushedFps = -1.f;
@@ -31,6 +54,18 @@ struct State {
     float pushedSat = -1.f, pushedHue = -999.f;
     float pushedVol = -1.f;
     bool pushedMute = false;
+    // the video enhancer (atv_enhance.h): runs on a worker so the picture thread never waits for it
+    int vLevel = 1;                             // 0 off, 1 light, 2 full
+    int vSize = 0;                              // 0 as received, 1 720p, 2 1080p
+    float vTemporal = 1.f, vSpatial = 1.f, vChroma = 1.f, vSharpen = 1.f;   // Advanced
+    bool vAdvanced = false, vSquare = false, vReset = false;
+    bool vDeint = false;                        // Advanced: adaptive deinterlace of the enhancer (atv_deint.h)
+    bool vMc = true;                            // Advanced: motion-compensated denoise on weak signals (atv_enhance_mc.h)
+    float vNoiseSharp = 1.f;                    // Advanced: noise-aware sharpening (atv_sharpen.h), fades out with the noise
+    dect2::AtvEnhancer venh;                   // used by the worker only while vJob is running
+    std::future<VEnhResult> vJob;
+    std::atomic<double> vMs{0};                             // the last picture's time on the worker
+    int lastSys = 0;
 };
 State S;
 
@@ -42,7 +77,24 @@ void loadState() {
     S.loaded = true;
     S.deint = (int)plat::prefs().getI("atvDeint", 0) == 1 ? 1 : 0;
     S.snow = plat::prefs().getI("atvSnow", 0) != 0;
+    S.vLevel = (int)std::clamp(plat::prefs().getI("atvVEnh", 1), 0L, 2L);
+    S.vSize = (int)std::clamp(plat::prefs().getI("atvVEnhSize", 0), 0L, 2L);
+    S.vTemporal = (float)std::clamp(plat::prefs().getI("atvVEnhT", 100), 0L, 200L) / 100.f;
+    S.vSpatial = (float)std::clamp(plat::prefs().getI("atvVEnhS", 100), 0L, 200L) / 100.f;
+    S.vChroma = (float)std::clamp(plat::prefs().getI("atvVEnhC", 100), 0L, 200L) / 100.f;
+    S.vSharpen = (float)std::clamp(plat::prefs().getI("atvVEnhH", 100), 0L, 200L) / 100.f;
+    S.vDeint = plat::prefs().getI("atvVEnhD", 0) != 0;
+    S.vMc = plat::prefs().getI("atvVEnhM", 1) != 0;
+    S.vNoiseSharp = (float)std::clamp(plat::prefs().getI("atvVEnhN", 100), 0L, 200L) / 100.f;
+    S.denoise = (int)std::clamp(plat::prefs().getI("atvDenoise", -1), -1L, 3L);
+    S.letterbox = (int)std::clamp(plat::prefs().getI("atvLetterbox", 0), 0L, 2L);
+    S.aspect[0] = (int)std::clamp(plat::prefs().getI("atvAspect0", 0), 0L, 2L);
+    S.aspect[1] = (int)std::clamp(plat::prefs().getI("atvAspect1", 0), 0L, 2L);
+    S.aspect[2] = (int)std::clamp(plat::prefs().getI("atvAspect2", 0), 0L, 2L);
+    S.aspect[3] = (int)std::clamp(plat::prefs().getI("atvAspect3", 0), 0L, 2L);
     S.dualCh = (int)plat::prefs().getI("atvDualCh", 0) == 1 ? 1 : 0;
+    S.sndGate = plat::prefs().getI("atvSndGate", 0) != 0;
+    S.sndPll = plat::prefs().getI("atvSndPll", 0) != 0;
 }
 
 const ImVec4 kDim(0.62f, 0.65f, 0.68f, 1);
@@ -57,11 +109,15 @@ void pushControls(App& a) {
     if (S.pushedDeint != S.deint) { rx.setDeinterlace(S.deint); S.pushedDeint = S.deint; }
     if (S.pushedSys != S.sysHint || S.pushedCol != S.colHint) { rx.setStandard(S.sysHint, S.colHint); S.pushedSys = S.sysHint; S.pushedCol = S.colHint; }
     if (S.pushedColourOn != S.colourOn) { rx.setColour(S.colourOn); S.pushedColourOn = S.colourOn; }
+    if (S.pushedComb3d != S.comb3d) { rx.setComb3d(S.comb3d); S.pushedComb3d = S.comb3d; }
     if (S.pushedSat != S.saturation) { rx.setSaturation(S.saturation); S.pushedSat = S.saturation; }
     if (S.pushedHue != S.hue) { rx.setHue(S.hue); S.pushedHue = S.hue; }
     if (S.pushedDet != S.detector) { rx.setDetector(S.detector); S.pushedDet = S.detector; }
+    if (S.pushedDenoise != S.denoise) { rx.setNoiseReduction(S.denoise); S.pushedDenoise = S.denoise; }
     if (S.pushedSnow != (int)S.snow) { rx.setShowSnow(S.snow); S.pushedSnow = (int)S.snow; }
     if (S.pushedSoundSys != S.soundSys) { rx.setSoundSystem(S.soundSys); S.pushedSoundSys = S.soundSys; }
+    if (S.pushedSndGate != (int)S.sndGate) { rx.setSoundGate(S.sndGate); S.pushedSndGate = (int)S.sndGate; }
+    if (S.pushedSndPll != (int)S.sndPll) { rx.setSoundPll(S.sndPll); S.pushedSndPll = (int)S.sndPll; }
     if (S.pushedDualCh != S.dualCh) { rx.setDualSound(S.dualCh); S.pushedDualCh = S.dualCh; }
     if (S.pushedLines != a.atvNbtvLines || S.pushedFps != a.atvNbtvFps) { rx.setNbtv(a.atvNbtvLines, a.atvNbtvFps); S.pushedLines = a.atvNbtvLines; S.pushedFps = a.atvNbtvFps; }
     const int mod = a.atvNbtv ? 1 + a.atvNbtv : a.atvFm ? 1 : 0;
@@ -75,8 +131,9 @@ void tick(App& a) {
     if (run) {
         if (!S.wasRunning) {   // a new run: send everything again
             S.pushedDeint = -1; S.pushedSys = -2; S.pushedCol = -2; S.pushedDet = -1; S.pushedMod = -1; S.pushedSat = -1.f; S.pushedHue = -999.f; S.pushedVol = -1.f;
-            S.pushedLines = -1; S.pushedFps = -1.f; S.pushedSnow = S.pushedSoundSys = S.pushedDualCh = -1;
+            S.pushedLines = -1; S.pushedFps = -1.f; S.pushedSnow = S.pushedSoundSys = S.pushedDualCh = S.pushedSndGate = S.pushedSndPll = -1; S.pushedDenoise = -9;
             S.pushedColourOn = !S.colourOn;
+            S.pushedComb3d = !S.comb3d;
         }
         pushControls(a);
         if (a.volume != S.pushedVol || a.muted != S.pushedMute) {
@@ -204,21 +261,71 @@ void spectrumScope(const App& a, ImVec2 size, bool on) {
 
 // ---------------------------------------------------------------- the picture
 
+// the picture goes to the texture (at its own size, or the enhanced size); the enhancer works on a worker thread on the newest picture
+void showPixels(std::vector<uint32_t>& px, int w, int h, const std::shared_ptr<const AtvFrame>& f) {
+    if (!S.img || S.imgW != w || S.imgH != h) {
+        delete S.img;
+        S.img = gGfx->createImage(w, h, 0xFF000000u);
+        S.imgW = w; S.imgH = h;
+    }
+    S.adjust.load("atv");
+    dect2::video::apply(px.data(), px.size(), S.adjust.adj);   // display only: the frame itself is not changed
+    S.img->update(0, 0, w, h, px.data());
+    S.enh.e.setSource("Analog TV frame");
+    if (S.enh.e.on()) S.enh.feed(px.data(), w, h, false);
+    S.frame = f;
+}
+
 void uploadFrame(App& a) {
     if (!live(a) || !gGfx) return;
+    const bool venh = S.vLevel > 0;
+    if (S.vJob.valid()) {   // a finished enhancement is shown; nothing is waited for
+        if (S.vJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        VEnhResult r = S.vJob.get();
+        if (venh && r.src && r.rgba.size() >= (size_t)r.w * r.h * 4 && r.w > 0 && r.h > 0) {
+            std::vector<uint32_t> px((size_t)r.w * r.h);
+            memcpy(px.data(), r.rgba.data(), px.size() * 4);
+            S.vSquare = r.w != r.src->width || r.h != r.src->height;
+            showPixels(px, r.w, r.h, r.src);
+        }
+    }
     auto f = a.engine.atv().frame(S.frameSeq);
     if (!f || f->width <= 0 || f->height <= 0 || f->rgba.size() < (size_t)f->width * f->height * 4) return;
-    if (!S.img || S.imgW != f->width || S.imgH != f->height) {
-        delete S.img;
-        S.img = gGfx->createImage(f->width, f->height, 0xFF000000u);
-        S.imgW = f->width; S.imgH = f->height;
+    if (!venh || f->untuned) {   // off (or the snow of an empty channel): the picture as it is
+        S.vSquare = false; S.vReset = true;
+        std::vector<uint32_t> px((size_t)f->width * f->height);
+        memcpy(px.data(), f->rgba.data(), px.size() * 4);
+        showPixels(px, f->width, f->height, f);
+        return;
     }
-    std::vector<uint32_t> px((size_t)f->width * f->height);
-    memcpy(px.data(), f->rgba.data(), px.size() * 4);
-    S.img->update(0, 0, f->width, f->height, px.data());
-    S.enh.e.setSource("Analog TV frame");
-    if (S.enh.e.on()) S.enh.feed(px.data(), f->width, f->height, false);
-    S.frame = f;
+    dect2::AtvEnhParams p;
+    p.level = S.vLevel == 2 ? dect2::AtvEnhLevel::Full : dect2::AtvEnhLevel::Light;
+    p.outHeight = S.vSize == 1 ? 720 : S.vSize == 2 ? 1080 : 0;
+    const int mod = a.rx.atv.modulation;
+    p.displayAspect = (mod >= 0 && mod <= 1) ? dect2::atvDisplayAspect(S.aspect[mod], a.rx.atv.wssText) : (double)f->width / f->height;
+    p.temporal = S.vTemporal; p.spatial = S.vSpatial; p.chroma = S.vChroma; p.sharpen = S.vSharpen;
+    p.deint = S.vDeint ? 1 : 0;
+    p.mcDenoise = S.vMc ? 1 : 0;
+    p.noiseSharpen = S.vNoiseSharp;
+    p.keepParity = f->field & 1;
+    if (S.vReset) { S.venh.reset(); S.vReset = false; }
+    S.vJob = std::async(std::launch::async, [f, p]() {
+        VEnhResult r;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!S.venh.process(f->rgba.data(), f->width, f->height, p, r.rgba, r.w, r.h)) { r.rgba = f->rgba; r.w = f->width; r.h = f->height; }
+        S.vMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        r.src = f;
+        return r;
+    });
+}
+
+// The aspect the picture is shown with: the setting of the modulation, Auto from the WSS of line 23 (anamorphic 16:9). The NBTV pictures have their own shape.
+float pictureAspect(const App& a) {
+    const float own = S.img && S.imgH > 0 ? (float)S.imgW / S.imgH : 4.f / 3.f;
+    if (S.vSquare) return own;   // the video enhancer made square pixels at the right shape (atv_enhance.h)
+    const int mod = a.rx.atv.modulation;
+    if (mod < 0 || mod > 1 || !live(a)) return own;
+    return (float)dect2::atvDisplayAspect(S.aspect[mod], a.rx.atv.wssText);
 }
 
 void picture(App& a, ImVec2 box) {
@@ -228,10 +335,9 @@ void picture(App& a, ImVec2 box) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##atvpic", box);
     dl->AddRectFilled(p0, ImVec2(p0.x + box.x, p0.y + box.y), IM_COL32(0, 0, 0, 255));
-    const float ar = S.img && S.imgH > 0 ? (float)S.imgW / S.imgH : 4.f / 3.f;
-    ImVec2 sz = box;
-    if (box.x / box.y > ar) sz.x = box.y * ar; else sz.y = box.x / ar;
-    const ImVec2 q0(p0.x + (box.x - sz.x) * 0.5f, p0.y + (box.y - sz.y) * 0.5f), q1(q0.x + sz.x, q0.y + sz.y);
+    const float ar = pictureAspect(a);
+    const dect2::AtvRect pr = dect2::atvPictureRect(ar, box.x, box.y, S.letterbox);
+    const ImVec2 q0(p0.x + (float)pr.x, p0.y + (float)pr.y), q1(q0.x + (float)pr.w, q0.y + (float)pr.h);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && S.img && S.frame) { a.videoOnly = true; if (!glfwGetWindowMonitor(gWindow)) toggleFullscreen(); }   // double-click: full screen (#326)
     if (ImGui::IsItemHovered() && S.img && S.frame) ImGui::SetTooltip("%s", tr("Double-click (or press F) for full screen, Esc to leave"));
     if (S.img && S.frame) {
@@ -284,6 +390,45 @@ void tab(App& a) {
     ImGui::SameLine(0, 4 * gUi);
     if (pillButton("Bob", S.deint == 1)) { S.deint = 1; plat::prefs().setI("atvDeint", 1); savePrefs(a); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("One field at a time, lines doubled: no combing, half the vertical detail.");
+    {   // the video enhancer: one switch with a level and an output size; the sliders only under Advanced
+        static const char* kLv[] = {"Off", "Light", "Full"};
+        static const char* kSz[] = {"As received", "720p", "1080p"};
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Enhance video"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90 * gUi);
+        if (ImGui::BeginCombo("##atvvlv", kLv[S.vLevel])) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(kLv[i], S.vLevel == i)) { S.vLevel = i; plat::prefs().setI("atvVEnh", i); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Light: less noise, cheap. Full: also repairs combing, cleans colour edges, sharpens. Works live and on recordings."));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(110 * gUi);
+        if (ImGui::BeginCombo("##atvvsz", kSz[S.vSize])) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(kSz[i], S.vSize == i)) { S.vSize = i; plat::prefs().setI("atvVEnhSize", i); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Picture size: square pixels at 720 or 1080 lines, in the shape the picture has (4:3 or 16:9)."));
+        if (S.vLevel > 0 && S.vMs > 0) { ImGui::SameLine(); ImGui::TextDisabled("%.0f ms", (double)S.vMs); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(S.vAdvanced ? "Advanced <" : "Advanced >")) S.vAdvanced = !S.vAdvanced;
+        if (S.vAdvanced && S.vLevel > 0) {
+            auto sl = [](const char* label, const char* key, float& v, const char* tip) {
+                ImGui::SetNextItemWidth(120 * gUi);
+                if (ImGui::SliderFloat(label, &v, 0.f, 2.f, "%.2f")) plat::prefs().setI(key, (long)std::lround(v * 100));
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+            };
+            sl("noise (time)##vt", "atvVEnhT", S.vTemporal, "How much earlier pictures are blended in where nothing moves. 1 = the level's setting, 0 = off.");
+            sl("noise (space)##vs", "atvVEnhS", S.vSpatial, "Edge-preserving smoothing inside one picture (Full). 0 = off.");
+            sl("colour edges##vc", "atvVEnhC", S.vChroma, "Pulls the colour back to the brightness edges (Full). 0 = off.");
+            sl("sharpness##vh", "atvVEnhH", S.vSharpen, "Sharpening with noise coring and no ringing (Full). 0 = off.");
+            sl("quiet sharpen##vn", "atvVEnhN", S.vNoiseSharp, tr("Extra sharpening that fades out as the noise rises and stops above a limit, so noise is not sharpened (Full). 0 = off."));
+            if (ImGui::Checkbox(tr("Adaptive deinterlace##vdeint"), &S.vDeint)) plat::prefs().setI("atvVEnhD", S.vDeint ? 1 : 0);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Still parts keep the full picture; moving parts get their missing lines interpolated, so no combing."));
+            if (ImGui::Checkbox(tr("Motion denoise##vmc"), &S.vMc)) plat::prefs().setI("atvVEnhM", S.vMc ? 1 : 0);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Less noise on weak signals: earlier pictures are blended in along the motion, so moving edges stay sharp. Off for strong signals."));
+        }
+    }
     S.enh.e.setSource("Analog TV frame");
     S.enh.controls("atvenh");
     const float rest = ImGui::GetContentRegionAvail().y;
@@ -523,17 +668,51 @@ void tuner(App& a, bool& retune) {
     }
 }
 
-void decoder(App&, bool&) {
+void decoder(App& a, bool&) {
     loadState();
     ImGui::Checkbox("Colour", &S.colourOn);
+    ImGui::Checkbox(tr("3-D comb (still pictures)"), &S.comb3d);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes colour from the frame before where the picture is still, so it is cut cleanly. Moving parts keep the normal comb. Off by default."));
     nextIf(120);
     bool env = S.detector == 1;
     if (ImGui::Checkbox("Envelope detector", &env)) S.detector = env ? 1 : 0;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Always use the envelope detector. The default locks to the carrier (synchronous detection), which\nsurvives ghosts and overmodulation better, and falls back to the envelope detector by itself.");
     ImGui::TextDisabled("Saturation"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(90));
     ImGui::SliderFloat("##atvsat", &S.saturation, 0.f, 2.f, "%.2f");
+    nextIf(240);
+    if (S.adjust.controls("atv", fit(90))) S.frameSeq = 0;   // the newest frame again, so a still picture changes at once
+    {
+        static const char* const kDn[5] = {"Automatic", "Off", "Light", "Medium", "Strong"};
+        ImGui::TextDisabled("Noise reduction"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(110));
+        if (ImGui::BeginCombo("##atvdn", kDn[S.denoise + 1])) {
+            for (int i = -1; i <= 3; i++) if (ImGui::Selectable(kDn[i + 1], S.denoise == i)) { S.denoise = i; plat::prefs().setI("atvDenoise", i); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Averages the pictures to hide noise. Automatic does it when the signal is weak: a still picture then builds up slowly, while moving parts are drawn at once.\nOff draws every picture as it arrives, at the same speed whatever the content.");
+        nextIf(240);
+    }
     if (ImGui::Checkbox("Show snow when there is no picture", &S.snow)) { plat::prefs().setI("atvSnow", S.snow ? 1 : 0); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Without a picture signal, draw the noise of the channel as a TV does with no station (snow) instead of nothing.\nA weak carrier shows up in it before the picture locks. Off by default.");
+    if (a.rx.atv.modulation == 0 || a.rx.atv.modulation == 1) {   // not the NBTV pictures, which have their own shape
+        static const char* const kAspects[3] = {"Auto", "4:3", "16:9"};
+        int& asp = S.aspect[a.rx.atv.modulation];
+        static const char* const kAspectKeys[2] = {"atvAspect0", "atvAspect1"};
+        ImGui::TextDisabled("Aspect"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(90));
+        if (ImGui::BeginCombo("##atvasp", kAspects[std::clamp(asp, 0, 2)])) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(kAspects[i], asp == i)) { asp = i; plat::prefs().setI(kAspectKeys[a.rx.atv.modulation], i); savePrefs(a); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The shape of the picture on screen, saved for this kind of signal (AM or FM video). 16:9 stretches an anamorphic picture, as an Icom IC-905 sends it,\nback to its width. Auto follows the wide screen signalling (line 23, 625 lines) when the transmitter sends it, else 4:3.");
+    }
+    {
+        static const char* const kLb[3] = {"Automatic", "On", "Off"};
+        ImGui::TextDisabled("Letterbox"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(90));
+        if (ImGui::BeginCombo("##atvlb", kLb[std::clamp(S.letterbox, 0, 2)])) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(kLb[i], S.letterbox == i)) { S.letterbox = i; plat::prefs().setI("atvLetterbox", i); savePrefs(a); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Black bars around the picture in the window. On keeps the picture's shape, with bars where the window is another shape. Off fills the window.\nAutomatic: a 16:9 picture fills the window, a 4:3 picture keeps its shape with bars at the sides.");
+    }
     ImGui::TextDisabled("Sound"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(130));
     if (ImGui::BeginCombo("##atvsnd", S.soundSys == 0 ? "Automatic" : "FM / AM carrier only")) {
         if (ImGui::Selectable("Automatic", S.soundSys == 0)) S.soundSys = 0;
@@ -541,6 +720,16 @@ void decoder(App&, bool&) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic: NICAM-728 digital sound or A2 two-carrier sound (stereo, two languages) when the channel has it, else the FM or AM sound.");
+    {   // FM sound noise gate: off by default, it also mutes speech at weak signals; the click suppressor always runs
+        bool g = S.sndGate;
+        ImGui::SameLine(0, 5 * gUi);
+        if (ImGui::Checkbox(tr("Sound noise gate"), &g)) { S.sndGate = g; plat::prefs().setI("atvSndGate", g ? 1 : 0); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Mutes the FM sound between words, where only noise is left. Off keeps all sound. At weak signals it can also mute speech."));
+        bool p = S.sndPll;
+        ImGui::SameLine(0, 5 * gUi);
+        if (ImGui::Checkbox(tr("Weak FM sound"), &p)) { S.sndPll = p; plat::prefs().setI("atvSndPll", p ? 1 : 0); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Demodulates the FM sound with a phase-locked loop instead of the discriminator, which can keep the sound at weaker signals. Off keeps the classic demodulator."));
+    }
     nextIf(280);
     ImGui::TextDisabled("Two languages"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(fit(90));
     if (ImGui::BeginCombo("##atvdual", S.dualCh == 0 ? "First" : "Second")) {
@@ -568,8 +757,8 @@ void synth(App& a, bool& changed) {
         }
     };
     ImGui::TextDisabled("system"); ImGui::SameLine(0, 5 * gUi);
-    combo("##tsys", sc.modeOpt[0], {"B/G", "B (7 MHz)", "I", "D/K", "M", "N", "A (405)", "C", "E (819)", "H", "K'", "L", "L'", "NBTV, AM", "NBTV, FM"}, 90);
-    if (sc.modeOpt[0] >= 13) {   // NBTV: the line count of the test signal (0 = 32) instead of the colour
+    combo("##tsys", sc.modeOpt[0], {"B/G", "B (7 MHz)", "I", "D/K", "M", "N", "A (405)", "C", "E (819)", "H", "K'", "L", "L'", "NBTV, AM", "NBTV, FM", "FM-ATV (23 cm, 625)"}, 90);
+    if (sc.modeOpt[0] == 13 || sc.modeOpt[0] == 14) {   // NBTV: the line count of the test signal (0 = 32) instead of the colour
         nextIf(180);
         ImGui::TextDisabled("lines"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(90 * gUi);
         int ln = sc.modeOpt[1] > 0 ? sc.modeOpt[1] : 32;
@@ -656,10 +845,9 @@ bool atvFullPicture(App& a, ImVec2 disp) {
     loadState();
     uploadFrame(a);
     if (!S.img || !S.frame) return false;
-    const float ar = S.imgH > 0 ? (float)S.imgW / S.imgH : 4.f / 3.f;
-    ImVec2 sz = disp;
-    if (disp.x / disp.y > ar) sz.x = disp.y * ar; else sz.y = disp.x / ar;
-    const ImVec2 q0((disp.x - sz.x) * 0.5f, (disp.y - sz.y) * 0.5f);
+    const float ar = pictureAspect(a);
+    const dect2::AtvRect pr = dect2::atvPictureRect(ar, disp.x, disp.y, S.letterbox);
+    const ImVec2 sz((float)pr.w, (float)pr.h), q0((float)pr.x, (float)pr.y);
     ImGui::SetCursorPos(q0);
     ImGui::Image(S.enh.texture(S.img)->texture(), sz);
     return true;

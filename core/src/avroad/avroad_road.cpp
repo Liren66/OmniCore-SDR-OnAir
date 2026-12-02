@@ -1,4 +1,7 @@
-// Road: 802.11p / ITS-G5 safety messages (J2735 BSM, ETSI CAM) with the Wi-Fi OFDM receiver at 10 MHz; EN 12253 / EN 12795 DSRC tolling (the HDLC framing only, never any content); and GBAS (see below).
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// Road: 802.11p / ITS-G5 safety messages (J2735 BSM, ETSI CAM; SPATEM, MAPEM, IVIM, CPM, VAM in avroad_its.cpp) with the Wi-Fi OFDM receiver at 10 MHz; EN 12253 / EN 12795 DSRC tolling (the HDLC framing only, never any content); and GBAS (see below).
 #include "avroad_int.h"
 #include "dect2/avroad/avroad_proto.h"
 #include "dect2/wifi/wifi_ofdm.h"
@@ -43,7 +46,7 @@ bool camParse(const uint8_t* p, size_t n, Cam& o) {
     return true;
 }
 
-std::string itsFrameText(const uint8_t* m, size_t n, std::string& kind, std::string& id, double* ll, bool& hasPos) {
+std::string itsFrameText(const uint8_t* m, size_t n, std::string& kind, std::string& id, double* ll, bool& hasPos, Motion* mo) {
     hasPos = false;
     if (n < 28 || (m[0] & 0x0C) != 0x08) return "";           // a data frame
     size_t h = 24 + (m[0] & 0x80 ? 2 : 0);                     // QoS data has two more bytes
@@ -55,6 +58,7 @@ std::string itsFrameText(const uint8_t* m, size_t n, std::string& kind, std::str
             Bsm b;
             if (q[i] == 0x00 && q[i + 1] == 0x14 && bsmParse(q + i, l - i, b)) {
                 kind = "BSM"; id = fmt("%08X", b.id);
+                if (mo) { mo->speedMs = bsmSpeedMs(b.speed); mo->headingDeg = bsmHeadingDeg(b.heading); }
                 ll[0] = b.lat * 1e-7; ll[1] = b.lon * 1e-7; hasPos = b.lat != 900000001 && b.lon != 1800000001;
                 return fmt("message %d, elevation %.1f m, speed %.1f m/s, heading %.1f", b.msgCnt, b.elev * 0.1, b.speed * 0.02, b.heading * 0.0125);
             }
@@ -63,13 +67,18 @@ std::string itsFrameText(const uint8_t* m, size_t n, std::string& kind, std::str
         return fmt("%zu bytes, no BSM found", l);
     }
     if (eth == 0x8947) {
-        for (size_t i = 0; i + 34 <= l; i++) {
+        for (size_t i = 0; i + 14 <= l; i++) {
             Cam c;
-            if (q[i] == 0x07 && q[i + 1] == 0xD1 && camParse(q + i + 4, l - i - 4, c)) {
+            if (i + 34 <= l && q[i] == 0x07 && q[i + 1] == 0xD1 && camParse(q + i + 4, l - i - 4, c)) {
                 kind = "CAM"; id = fmt("%u", c.station);
+                if (mo) mo->stationType = c.stationType;
                 ll[0] = c.lat * 1e-7; ll[1] = c.lon * 1e-7; hasPos = c.lat != 900000001;
-                static const char* kSt[16] = {"unknown", "pedestrian", "cyclist", "moped", "motorcycle", "car", "bus", "light truck", "heavy truck", "trailer", "special vehicle", "tram", "", "", "", "roadside unit"};
-                return fmt("station type %s", c.stationType < 16 ? kSt[c.stationType] : "?");
+                return fmt("station type %s", stationTypeName(c.stationType));
+            }
+            ItsMsg im;
+            if (q[i] == 0x07 && q[i + 1] >= 0xD3 && q[i + 1] <= 0xE4 && itsMessageParse(q + i + 4, l - i - 4, im)) {
+                kind = im.kind; id = fmt("%u", im.station); hasPos = im.hasPos; ll[0] = im.lat; ll[1] = im.lon;
+                return im.text;
             }
             if (q[i] == 0x07 && q[i + 1] == 0xD2) { kind = "DENM"; id = "-"; return "hazard warning (counted, not decoded)"; }
         }
@@ -117,12 +126,12 @@ public:
 private:
     void frame(const uint8_t* m, size_t n, const wifi::ofdm::Info& in) {
         frames_++;
-        std::string k, id; double ll[2] = {}; bool pos = false;
-        const std::string txt = itsFrameText(m, n, k, id, ll, pos);
+        std::string k, id; double ll[2] = {}; bool pos = false; Motion mo;
+        const std::string txt = itsFrameText(m, n, k, id, ll, pos, &mo);
         if (txt.empty()) { out->energy(); return; }
         msgs_++;
         out->good(in.snrDb, in.cfoHz * 0.5);
-        out->row(k.c_str(), id, txt, in.rssiDb, pos ? ll : nullptr);
+        out->row(k.c_str(), id, txt, in.rssiDb, pos ? ll : nullptr, mo);
     }
     Chain ch_;
     wifi::ofdm::OfdmRx rx_;

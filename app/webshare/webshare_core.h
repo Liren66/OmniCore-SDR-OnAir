@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web setup (Server > Share on web): the part with no window and no processes, so it is tested alone (tests/webshare/test_webshare_core.cpp).
 // What it holds: the choices the owner makes (radio, centre and span, decoders, who may listen, the listing), how they are saved, how they become
 // the settings file of onair-server, which decoders are possible in the chosen range, and the small state machine of step 2 (the directory listing)
@@ -75,7 +78,8 @@ struct ShareSettings {
     std::string antenna;              // shown to listeners (the page header)
     std::string ownUrl;               // link == "own"
     // step 2
-    bool listPublic = false;
+    bool listPublic = false;          // opt-in (off by default): the radio is also listed on the public directory; never for "lan"
+    bool publicTune = true;           // link open to anyone: visitors may change the mode and tune inside the span (never a hardware retune)
     std::string name = "OnAir Web", desc, loc, contact, radioLabel, dirUrl = "https://web.on-air.dev";
     int locDecimals = 1;              // 0: about 100 km, 1: about 10 km (default: coarse), 2: about 1 km ...
     bool reach = false;               // the directory may check once an hour that the server answers
@@ -116,6 +120,9 @@ void setGroup(ShareSettings& s, const std::string& group, bool on);
 
 // ---------------------------------------------------------------- onair-server's settings
 // The sharing server's settings file. publicUrl empty while there is no address yet.
+// True when a share with these settings also lists the radio on the public directory (one click: no separate step).
+bool listsOnShare(const ShareSettings& s);
+std::string relayStatusUrl(const std::string& relayUrl);   // wss://host/relay/v1/host -> https://host/relay/v1/status ("" when not a relay address)
 std::string buildServerConf(const ShareSettings& s, const Plan& plan, int port, int apiPort, const std::string& publicUrl, const std::string& adminToken);
 // The listing program's settings file (preview and heartbeat): the same name / address / radio / coverage as the server, the directory, and the confirmation code.
 std::string buildDirectoryConf(const ShareSettings& s, const Plan& plan, int port, const std::string& publicUrl, const std::string& ack, const std::string& keyFile);

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DRM screens: the Radio tab (the band presets, short wave and the VHF bands of DRM+, now playing, text message, time, signal summary), the services
 // list, status lamps, the analysis plots (FAC / SDC / MSC cells, channel, SNR), the Receiver tab with all telemetry and the options of the test signal.
 #include "app.h"
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <ctime>
 #include <deque>
+#include "drm_filter_logic.h"
 
 bool freqStepArrow(const char* id, ImGuiDir dir);
 
@@ -126,7 +130,7 @@ void tick(App& a) {
     }
     if (S.chanFilter < 0) S.chanFilter = std::max(0, std::min(2, (int)plat::prefs().getI("drmChanFilter", 0)));
     if (run && (!S.wasRunning || S.chanFilter != S.chanPushed)) {
-        a.engine.drm().setChannelFilterHz(S.chanFilter == 1 ? 7000 : S.chanFilter == 2 ? 12000 : 0);
+        a.engine.drm().setChannelFilterHz(drmfilter::passHz(S.chanFilter));
         S.chanPushed = S.chanFilter;
     }
     if (run && (!S.wasRunning || S.sel != S.pushedSel)) { a.engine.drm().selectService(S.sel); S.pushedSel = S.sel; }
@@ -357,6 +361,7 @@ void presets(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Bands"); flowNext(6 * gUi);
     static const struct { const char* name; double mhz; const char* tip; } kP[] = {
+        {"SW 49 m", 6.05, "DRM30, short wave 49 m band (5.9 - 6.2 MHz)"},
         {"SW 41 m", 7.325, "DRM30, short wave 41 m band (7.2 - 7.45 MHz)"},
         {"SW 31 m", 9.5, "DRM30, short wave 31 m band (9.4 - 9.9 MHz)"},
         {"SW 25 m", 11.65, "DRM30, short wave 25 m band (11.6 - 12.1 MHz)"},
@@ -885,7 +890,7 @@ void receiver(App& a) {
             for (int i = 0; i < 3; i++) if (ImGui::Selectable(cf[i], v == i)) { S.chanFilter = i; plat::prefs().setI("drmChanFilter", i); }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Keeps only the DRM channel width and drops the AM stations beside it. 10 kHz: most DRM30 broadcasts. Changing it restarts the search."));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Keeps only the DRM channel width and drops the AM stations beside it. 10 kHz: most DRM30 broadcasts. The box in the spectrum follows this choice (off: the occupancy found in the signal). The receiver still detects the occupancy itself. Changing it restarts the search."));
     }
     kv("state", t.holding ? "holding through a fade (frequency, timing and clock frozen)" : stateText(t.state));
     kv("status", t.status.empty() ? "-" : t.status);

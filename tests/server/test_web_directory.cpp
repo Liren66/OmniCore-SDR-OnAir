@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web directory heartbeat, the pure part: the signing text (byte for byte the same as web/onair-directory/src/logic.js; the vector below is
 // checked by test/logic.test.js too), the Ed25519 sign / verify round trip, field cleaning, URL and location normalisation, the record built from
 // the live info, and the confirmation code that keeps anything from being sent before the host has seen it.
@@ -242,6 +245,10 @@ static void testOutcomes() {
     long long t = 0;
     CHK(dirParseHttpDate("Sat, 31 Oct 2026 10:00:00 GMT", t) && t == 1793440800);
     CHK(!dirParseHttpDate("yesterday", t));
+    // curl -i over HTTP/2 (workers.dev, web.on-air.dev): "HTTP/2 404" has no minor version; a fixed offset read it as 4
+    CHK(dirHttpStatus("HTTP/2 404\r\n") == 404 && dirHttpStatus("HTTP/2 200 \r\n") == 200 && dirHttpStatus("HTTP/1.1 409 Conflict\r\n") == 409);
+    CHK(dirHttpStatus("HTTP/3 503") == 503 && dirHttpStatus("HTTP/1.0 100 Continue") == 100);
+    CHK(dirHttpStatus("FTP/1 200") == 0 && dirHttpStatus("HTTP/2 ") == 0 && dirHttpStatus("HTTP/1.1 20") == 0 && dirHttpStatus(nullptr) == 0);
     // the status file round trip
     DirStatus ds;
     ds.state = "error"; ds.last = dirClassifyHttp(422, "{}", 0, false); ds.attempts = 4; ds.fails = 3; ds.lastTry = 100; ds.nextTry = 110; ds.id = "onair-0123456789abcdef";

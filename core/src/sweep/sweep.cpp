@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/sweep/sweep.h"
+#include "dect2/sweep/settle_gate.h"
 #include "dect2/automation/engine.h"
 #include "dect2/common/threadpool.h"
 #include "dect2/dsp/dsp_compat.h"
@@ -111,6 +115,29 @@ static void hopPower(const cf32* x, const HopPlan& plan, const SweepConfig& c, c
     std::rotate(out.begin(), out.begin() + N / 2, out.end());
 }
 
+std::vector<float> flattenHopGains(const std::vector<float>& db, size_t hopBins, size_t edgeBins) {
+    if (hopBins == 0) return {};
+    const size_t H = (db.size() + hopBins - 1) / hopBins;   // a short last hop counts too
+    std::vector<float> off(H, 0.f);
+    if (H < 2 || edgeBins == 0) return off;
+    for (size_t h = 0; h + 1 < H; h++) {
+        const size_t seam = (h + 1) * hopBins;   // first bin of hop h + 1; the bin before it is the last of hop h
+        const size_t e = std::min({edgeBins, hopBins / 2, seam, db.size() - seam});   // pairs either side of the seam that exist
+        if (e == 0) { off[h + 1] = off[h]; continue; }
+        std::vector<float> d(e);
+        for (size_t k = 0; k < e; k++) d[k] = db[seam + k] - db[seam - 1 - k];   // the bins k steps either side of the seam
+        std::sort(d.begin(), d.end());
+        const float step = e % 2 ? d[e / 2] : 0.5f * (d[e / 2 - 1] + d[e / 2]);   // median of all the edge pairs: a signal on a few bins does not move it
+        // The seams form a chain (hop h meets h + 1 only), so the least-squares offsets fit every step exactly and are this running sum
+        off[h + 1] = off[h] - step;   // hop h + 1 moves so that its side of the seam meets hop h
+    }
+    float mean = 0;
+    for (float v : off) mean += v;
+    mean /= (float)H;
+    for (float& v : off) v -= mean;
+    return off;
+}
+
 bool runSweep(SweepSource& src, const SweepConfig& c, Sweep& out, std::string& err, const std::atomic<bool>* cancel) {
     const auto t0 = Clock::now();
     const HopPlan plan = planHops(c, src.sampleRate());
@@ -150,6 +177,13 @@ bool runSweep(SweepSource& src, const SweepConfig& c, Sweep& out, std::string& e
         const float fl = noiseFloorDb(hopDb.data(), n, c.floorPercentile, plan.averages);
         hopFloors.push_back(fl);
         for (size_t j = 0; j < n; j++) { s.db[g0 + j] = hopDb[j]; s.floorDb[g0 + j] = fl; }
+    }
+    if (c.flattenHops) {   // the hops move by the seam steps (the bins and their floors together)
+        const std::vector<float> g = flattenHopGains(s.db, (size_t)U, std::max<size_t>(8, (size_t)U / 2));
+        for (size_t h = 0; h < g.size() && h < hopFloors.size(); h++) {
+            for (size_t j = h * (size_t)U; j < std::min(s.db.size(), (h + 1) * (size_t)U); j++) { s.db[j] += g[h]; s.floorDb[j] += g[h]; }
+            hopFloors[h] += g[h];
+        }
     }
     std::vector<float> hf = hopFloors;
     std::nth_element(hf.begin(), hf.begin() + hf.size() / 2, hf.end());
@@ -293,7 +327,21 @@ bool IqSweepSource::retune(double hz, std::string& err) {
     if (!src_) { err = "not open"; return false; }
     TuneSettings s = base_;
     s.centerHz = hz;
+    retuneAt_ = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     return src_->retune(s, err);
+}
+bool IqSweepSource::scanBegin(const ScanHints& h) {
+    return src_ && src_->scanBegin(base_, h.lowHz, h.highHz, h.stepHz);
+}
+bool IqSweepSource::retuneFast(double hz, std::string& err) {
+    if (!src_) { err = "not open"; return false; }
+    TuneSettings s = base_;
+    s.centerHz = hz;
+    retuneAt_ = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    return src_->retuneFast(s, err);
+}
+void IqSweepSource::scanEnd() {
+    if (src_) src_->scanEnd();
 }
 size_t IqSweepSource::capture(cf32* out, size_t n) {
     size_t got = 0;
@@ -311,7 +359,10 @@ size_t IqSweepSource::capture(cf32* out, size_t n) {
 double IqSweepSource::sampleRate() const { return src_ ? src_->sampleRate() : base_.sampleRate; }
 void IqSweepSource::discard(double seconds) {
     // wait out the settle time, then drop everything that arrived meanwhile (samples from before and during the retune)
-    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    // fast reads: the wait runs from the retune command, which the settle already counts (calibrateSettle includes the call itself)
+    const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    const double wait = fast_ && retuneAt_ > 0 ? settleRemainingSec(now, retuneAt_, seconds) : seconds;
+    if (wait > 0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
     ring_.skipToNewest(0);
 }
 

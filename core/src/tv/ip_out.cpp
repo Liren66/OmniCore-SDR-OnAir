@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // IP output of the broadcast data modes (DVB-H MPE / MPE-FEC, DVB-C2 GSE): pcap file and UDP forward. See ip_out.h.
 #include "dect2/tv/ip_out.h"
 #include "dect2/dvbs/dvbs_ip.h"
@@ -9,6 +12,7 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include "dect2/common/diag.h"
 
 namespace dect2 {
 
@@ -43,7 +47,7 @@ bool IpOut::configure(const IpOutConfig& c) {
     if (reopenPcap) {
         m.pcap.close();
         if (c.pcap) {
-            if (c.pcapPath.empty() || !m.pcap.open(c.pcapPath)) { m.err = "cannot write the pcap file " + c.pcapPath; ok = false; }
+            if (c.pcapPath.empty() || !m.pcap.open(c.pcapPath)) { DIAG(482469, "The pcap file %s for the IP output could not be opened for writing, so the output does not start.", c.pcapPath.c_str()); m.err = "cannot write the pcap file " + c.pcapPath; ok = false; }
         }
     }
     m.closeSock();

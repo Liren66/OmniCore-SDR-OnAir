@@ -1,15 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The "Radio settings" section under the gain controls: the radio's own settings its driver lists (DeviceInfo::settings: frequency
 // correction, direct sampling, notch filters, gain modes, ...), only those the selected radio has. The values live in a.tune.radio, are
 // saved per radio (app_state.cpp: syncRadioSettings / saveRadioSettings) and reach a running radio at once (a retune); one that takes
 // effect when the radio is opened restarts a running receiver. A value set back to its default is dropped, so the driver does what it always did.
 #include "../app.h"
+#include "../ui/ui_common.h"
 #include "dect2/source/converter.h"
 #include "dect2/source/omnicore.h"
 #include "dect2/selfcal/selfcal.h"
 #include "dect2/selfcal/ppmcal.h"
 #include "dect2/source/icom_r8600.h"
+#include "dect2/common/thread_name.h"
+#include "dect2/sweep/station_health.h"
+#include <atomic>
 #include <cmath>
 #include <map>
+#include <mutex>
+#include <set>
+#include <thread>
 
 namespace {
 
@@ -64,6 +74,24 @@ bool settingRow(const RadioSetting& r, std::string& v, bool vertical) {
             editing.erase(it);
             const std::string nv = numText(x);
             if (nv != numText(atof(cur.c_str()))) { v = nv; changed = true; }
+        }
+        break;
+    }
+    case RadioSetting::Text: {
+        // typed text is taken when the field is left (not at every key), as the numbers are; a password is shown as dots
+        static std::map<std::string, std::string> editing;
+        auto it = editing.find(r.key);
+        const std::string shown = it != editing.end() ? it->second : cur;
+        std::vector<char> buf(512, 0);
+        snprintf(buf.data(), buf.size(), "%s", shown.c_str());
+        ImGui::TextDisabled("%s", r.label.c_str());
+        if (ImGui::IsItemHovered() && !r.help.empty()) ImGui::SetTooltip("%s", r.help.c_str());
+        ImGui::SetNextItemWidth(w);
+        if (ImGui::InputText("##v", buf.data(), buf.size(), r.secret ? ImGuiInputTextFlags_Password : 0)) editing[r.key] = buf.data();
+        it = editing.find(r.key);
+        if (it != editing.end() && !ImGui::IsItemActive()) {
+            if (it->second != cur) { v = it->second; changed = true; }
+            editing.erase(it);
         }
         break;
     }
@@ -247,6 +275,62 @@ void calRecord(App& a, const std::string& serial, const selfcal::Estimate& e) {
 }
 
 // the dialog; true when it changed the radio's ppm setting
+// From a known carrier (moved here from the Station health window): a sweep around the carrier gives the radio's clock error in ppm
+struct CarrierCal {
+    std::thread th;
+    std::atomic<bool> cancel{false}, running{false};
+    std::mutex mu;
+    dect2::sweep::PpmResult ppm;
+    bool have = false;
+    std::string msg;
+    float mhz = 0;
+};
+CarrierCal& carrierCal() { static CarrierCal c; return c; }
+
+void carrierWorker(DeviceInfo dev, TuneSettings t, double carrierHz) {
+    using namespace dect2::sweep;
+    CarrierCal& s = carrierCal();
+    std::string err;
+    PpmResult pp;
+    IqSweepSource src(dev, t);
+    if (src.open(err)) {
+        SweepConfig sc;
+        sc.startHz = carrierHz - 100e3; sc.stopHz = carrierHz + 100e3; sc.binHz = 1e3; sc.dwellSec = 0.3; sc.settleSec = HealthConfig().settleSec;
+        Sweep sw;
+        if (runSweep(src, sc, sw, err, &s.cancel)) pp = frequencyError(sw, carrierHz, 50e3);
+        src.close();
+    }
+    std::lock_guard<std::mutex> l(s.mu);
+    if (!err.empty() && err != "cancelled") s.msg = err;
+    s.ppm = pp; s.have = !s.cancel.load();
+    s.running = false;
+}
+
+void carrierStop() {
+    CarrierCal& s = carrierCal();
+    s.cancel = true;
+    if (s.th.joinable()) s.th.join();
+    s.running = false;
+}
+
+void carrierStart(App& a) {
+    CarrierCal& s = carrierCal();
+    if (s.running) return;
+    if (s.th.joinable()) s.th.join();
+    if (s.mhz <= 0) { s.msg = tr("Type the carrier's frequency first"); return; }
+    if (a.devIdx < 0 || a.devIdx >= (int)a.devices.size() || !a.devices[(size_t)a.devIdx].isRadio()) { s.msg = tr("Pick a radio first (the test signal and files cannot be measured)"); return; }
+    if (a.engine.running()) a.engine.stop();   // the receiver stops while it measures
+    DeviceInfo dev = a.devices[(size_t)a.devIdx];
+    TuneSettings t = a.tune;
+    t.sampleRate = 10e6;
+    if (dev.maxRateHz > 0) t.sampleRate = std::min(t.sampleRate, dev.maxRateHz);
+    t.bandwidthMhz = t.sampleRate / 1e6;
+    const double hz = (double)s.mhz * 1e6;
+    t.centerHz = hz;
+    s.cancel = false; s.running = true; s.msg.clear(); s.have = false;
+    s.th = dect2::namedThread("onair-carrier", carrierWorker, dev, t, hz);
+}
+
 bool calibrateDialog(App& a, const DeviceInfo& d) {
     CalState& c = cal();
     bool changed = false;
@@ -256,9 +340,7 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
     ImGui::SetNextWindowSize(ImVec2(470 * gUi, 0), ImGuiCond_Appearing);
     bool keep = true;
     if (!ImGui::BeginPopupModal(trw("Frequency calibration"), &keep, ImGuiWindowFlags_AlwaysAutoResize)) return false;
-    ImGui::PushTextWrapPos(450 * gUi);
-    ImGui::TextDisabled("%s", tr("Measures how far this radio's clock is off against a signal of known frequency and sets the ppm correction for this radio. Let the radio warm up for about 10 minutes first."));
-    ImGui::PopTextWrapPos();
+    helpHint(tr("Measure this radio's clock error"), tr("Measures how far this radio's clock is off against a signal of known frequency and sets the ppm correction for this radio. Let the radio warm up for about 10 minutes first."));
     const bool conv = converterFromRadio(a.tune.radio).active;
     bool hasPpm = false;
     for (const auto& r : d.settings) if (r.key == "ppm") hasPpm = true;
@@ -304,9 +386,26 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
     }
     ImGui::EndDisabled();
     ImGui::PushTextWrapPos(450 * gUi);
-    if (c.method == 0) ImGui::TextDisabled("%s", tr("A station's pilot is not always exact: repeat on two or three stations. Strong, steady stations are best."));
-    else if (c.method == 1) ImGui::TextDisabled("%s", tr("The ATSC pilot sits 309.44 kHz above the lower channel edge; the radio is tuned to it. A main carrier, accurate to a fraction of a ppm."));
-    else if (c.method == 2) ImGui::TextDisabled("%s", tr("Time stations and long/medium-wave broadcast carriers are exact. The radio must reach the frequency (direct sampling or an upconverter below 24 MHz)."));
+    // one short line per method; the full explanation sits behind (?)
+    const char* methodShort = c.method == 0 ? tr("Repeat on two or three strong stations.")
+                            : c.method == 1 ? tr("A main carrier: accurate to a fraction of a ppm.")
+                            : c.method == 2 ? tr("Exact, if the radio reaches the frequency.")
+                            : nullptr;
+    const char* methodLong = c.method == 0 ? tr("A station's pilot is not always exact: repeat on two or three stations. Strong, steady stations are best.")
+                           : c.method == 1 ? tr("The ATSC pilot sits 309.44 kHz above the lower channel edge; the radio is tuned to it. A main carrier, accurate to a fraction of a ppm.")
+                           : c.method == 2 ? tr("Time stations and long/medium-wave broadcast carriers are exact. The radio must reach the frequency (direct sampling or an upconverter below 24 MHz).")
+                           : nullptr;
+    if (methodShort) {
+        ImGui::TextDisabled("%s", methodShort);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("?##calmethod")) ImGui::OpenPopup("calmethodhelp");
+        if (ImGui::BeginPopup("calmethodhelp")) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+            ImGui::TextUnformatted(methodLong);
+            ImGui::PopTextWrapPos();
+            ImGui::EndPopup();
+        }
+    }
     ImGui::PopTextWrapPos();
 
     char b[240];
@@ -408,6 +507,28 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
         snprintf(b, sizeof b, tr("Current setting: %.2f ppm"), it != a.tune.radio.end() ? atof(it->second.c_str()) : 0.0);
         ImGui::TextDisabled("%s", b);
     }
+    {
+        CarrierCal& k = carrierCal();
+        const bool run = k.running.load();
+        if (k.th.joinable() && !run) k.th.join();
+        ImGui::Separator();
+        ImGui::TextColored(pal::heading(), "%s", tr("From a known carrier"));
+        ImGui::BeginDisabled(run);
+        ImGui::SetNextItemWidth(110 * gUi);
+        ImGui::InputFloat(tr("Carrier MHz"), &k.mhz, 0, 0, "%.4f");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", tr("A carrier whose frequency you trust (an ATSC pilot, a cell tower's beacon, a time signal). The report gives the radio's clock error in ppm from it. Leave at 0 to skip."));
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(tr(run ? "Stop" : "Measure"))) { if (run) carrierStop(); else carrierStart(a); }
+        if (run) ImGui::TextDisabled("%s", tr("Measuring..."));
+        std::lock_guard<std::mutex> l(k.mu);
+        if (!k.msg.empty()) ImGui::TextColored(pal::warnAmber(), "%s", k.msg.c_str());
+        if (k.have && !run) {
+            if (k.ppm.valid) ImGui::Text(tr("Clock error: %+.2f ppm (%+.0f Hz at %.4f MHz)"), k.ppm.ppm, k.ppm.errorHz, k.ppm.expectedHz / 1e6);
+            else ImGui::TextDisabled("%s", tr("No carrier found at the frequency given"));
+        }
+    }
     const auto h = c.store.history(serial);
     ImGui::Separator();
     if (h.empty()) ImGui::TextDisabled("%s", tr("No measurements of this radio yet."));
@@ -418,7 +539,7 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
         if (c.store.drift(serial, 3600, dr)) { snprintf(b, sizeof b, tr("Drift: %+.3f ppm per minute"), dr); ImGui::TextDisabled("%s", b); }
     }
     if (ImGui::Button(tr("Close"))) keep = false;
-    if (!keep) { calStop(a); c.tracking = false; ImGui::CloseCurrentPopup(); }
+    if (!keep) { calStop(a); c.tracking = false; carrierStop(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
     return changed;
 }
@@ -490,8 +611,9 @@ static void icomFirmwareUi(App& a) {
 
 void radioSettingsUi(App& a, bool vertical) {
     if (a.devIdx < 0 || a.devIdx >= (int)a.devices.size()) return;
-    const DeviceInfo& d = a.devices[a.devIdx];
+    DeviceInfo& d = a.devices[a.devIdx];
     if (!d.isRadio()) return;
+    if (d.kind == DeviceInfo::Soapy) soapyLearnRanges(d);   // the driver's settings: known once the radio was opened (a start or the probe below)
     syncRadioSettings(a);
     int changedN = 0;
     for (const auto& r : d.settings) if (a.tune.radio.count(r.key)) changedN++;
@@ -508,7 +630,10 @@ void radioSettingsUi(App& a, bool vertical) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s: frequency correction and the other settings of this radio"), title);
         open = ImGui::BeginPopup("##radiosetpop");
     }
-    if (!open) return;
+    static std::mutex probeMu;
+    static std::set<std::string> probedOk;      // radios where a probe succeeded: do not probe again
+    static std::set<std::string> probedTried;   // radios already tried while the panel stayed open (cleared on close so a failed probe retries next open)
+    if (!open) { probedTried.clear(); return; }
     bool restart = false, retune = false;
     for (const auto& r : d.settings) {
         auto it = a.tune.radio.find(r.key);
@@ -574,7 +699,25 @@ void radioSettingsUi(App& a, bool vertical) {
         if (ImGui::InputFloat(tr("dBm offset (dB)"), &off, 0.5f, 5.f, "%+.1f")) setDbmOffset(a, std::max(-200.f, std::min(200.f, off)));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Added to a level in dBFS to give dBm for this radio: feed a known signal into the antenna port and set the difference. Used when the spectrum shows dBm (Spectrum button on the plot)."));
     }
-    if (d.kind == DeviceInfo::Soapy && d.settings.size() <= 1) ImGui::TextDisabled("%s", tr("The driver's own settings show up here\nonce this radio has been started."));
+    if (d.kind == DeviceInfo::Soapy && d.settings.size() <= 1) {
+        // Probe this SoapySDR device in the background when Radio settings is opened while stopped, so connection and driver
+        // settings (a host, a port, a password) can be edited before Play. A failed probe is retried the next time the panel opens.
+        static std::atomic<bool> probing{false};
+        const std::string pkey = d.serial.empty() ? d.soapyArgs : d.serial;
+        bool alreadyOk = false;
+        { std::lock_guard<std::mutex> lk(probeMu); alreadyOk = probedOk.count(pkey) > 0; }
+        if (!a.engine.running() && !probing.load() && !alreadyOk && !probedTried.count(pkey)) {
+            probedTried.insert(pkey);
+            probing = true;
+            DeviceInfo copy = d;
+            dect2::namedThread("onair-probe", [copy, pkey] {
+                const bool ok = probeSoapyRanges(copy);
+                if (ok) { std::lock_guard<std::mutex> lk(probeMu); probedOk.insert(pkey); }
+                probing = false;
+            }).detach();
+        }
+        ImGui::TextDisabled("%s", probing.load() ? tr("Loading driver settings...") : tr("The driver's own settings show up here\nonce this radio has been started."));
+    }
     if (vertical) ImGui::TreePop(); else ImGui::EndPopup();
     if (!a.engine.running()) return;   // the next start takes them
     if (restart) { a.engine.log("radio setting changed: restarting the radio"); startReceiver(a); }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Band plans in the interface: the plan picker with import / export / delete (scan tab), the TV channel selector is tvchan_ui.cpp (toolbar) and the scan
 // ranges taken from the active plan. The plans, their files and their validation are in core (dect2/bandplan/bandplan.h); the format is in docs/band-plans.md.
 #include "../app.h"
@@ -25,6 +28,22 @@ const bp::Plan* activePlan(const App& a) {
 }
 }  // namespace
 
+// Bounds of the band currently under the tuning cursor. Prefer the smallest
+// matching allocation when plans contain overlapping ranges.
+bool bandPlanBoundsAt(const App& a, double hz, double& loMhz, double& hiMhz) {
+    const bp::Plan* p = activePlan(a);
+    if (!p) return false;
+    const bp::Band* best = nullptr;
+    for (const bp::Band& b : p->bands) {
+        if (!b.contains(hz) || b.endHz <= b.startHz) continue;
+        if (!best || b.endHz - b.startHz < best->endHz - best->startHz) best = &b;
+    }
+    if (!best) return false;
+    loMhz = best->startHz / 1e6;
+    hiMhz = best->endHz / 1e6;
+    return true;
+}
+
 // The General receiver's Auto demodulator (general/general_panels.h): the active plan's band at hz, the narrowest that holds it
 bool bandPlanServiceAt(const App& a, double hz, std::string& service, double& widthHz, std::string& bandName) {
     const bp::Plan* p = activePlan(a);
@@ -36,10 +55,21 @@ bool bandPlanServiceAt(const App& a, double hz, std::string& service, double& wi
     return true;
 }
 
+bool bandPlanBoundsAt(const App& a, double hz, double& loHz, double& hiHz, double& stepHz, std::string& bandName) {
+    const bp::Plan* p = activePlan(a);
+    if (!p) return false;
+    const bp::Band* best = nullptr;
+    for (const bp::Band& b : p->bands) if (b.contains(hz) && (!best || b.endHz - b.startHz < best->endHz - best->startHz)) best = &b;
+    if (!best) return false;
+    loHz = best->startHz; hiHz = best->endHz; stepHz = best->stepHz > 0 ? best->stepHz : best->bandwidthHz; bandName = best->name;
+    return true;
+}
+
 namespace {
 // the names the plans use for the standard the TV mode decodes
 std::vector<std::string> tvModes(const App& a) {
     if (a.family == 7) return {"DTMB"};
+    if (a.family == 901) return {"CMMB", "DTMB"};   // CMMB: the same channel plan as DTMB
     if (a.isdbtMode) return {"ISDB-T"};
     if (a.atsc3Mode) return {"ATSC 3.0"};
     if (a.atscMode) return {"ATSC"};

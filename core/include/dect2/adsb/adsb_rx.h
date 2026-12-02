@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-B receiver: ADS-B / Mode S aircraft messages on 1090 MHz.
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry() and the setters from the interface thread (they must be safe while feed() runs).
@@ -29,8 +32,9 @@ public:
     // Setters for the interface; safe while feed() runs
     void setReference(double latDeg, double lonDeg);     // the receiver's position: local decoding of the first position, distance and bearing, surface positions
     void clearReference();
-    void setCorrection(int bits);                        // error correction of DF11 / 17 / 18: 0 off, 1 one bit, 2 up to three bits among the least certain ones (the app default)
+    void setCorrection(int bits);                        // error correction of DF11 / 17 / 18: 0 off, 1 one bit, 2 up to three bits among the least certain ones (the app default), 3 up to five for known aircraft whose altitude fits
     void setDropSec(double seconds);                     // the display option: how long a silent aircraft stays in the table and on the map (0: the expiry above; a huge value: never)
+    void setLearnModeS(bool on);                         // Show radar-only (Mode S) aircraft
     void setExpiry(double seconds);                      // an aircraft that has been silent this long leaves the table (default 60)
     // Feeds in from other receivers (Beast or SBS over TCP, "host:port" each): their aircraft go into the same table. Positions from other
     // receivers are shown, not computed (no MLAT). Hosts outside the local network are refused unless allowNonLan. Works with or without a radio running.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DMR burst layout and message formats (ETSI TS 102 361-1 clauses 6, 7, 8, 9 and annex E; TS 102 361-2 clause 7 for the voice services).
 // Used by the receiver to read bursts and by the test signal to build them. Nothing here keeps state.
 #pragma once
@@ -43,8 +46,11 @@ Bits burstCentre(const Bits& burst);                                            
 void burstDataPayload(const Bits& burst, Bits& payload196);                                 // the 2 x 98 payload bits of a data burst, in transmit order
 void burstVoicePayload(const Bits& burst, Bits& vs216);
 
-struct SlotTypeInfo { bool ok = false; int cc = 0, dt = 0, errors = 0; };
+struct SlotTypeInfo { bool ok = false; int cc = 0, dt = 0, errors = 0; bool soft = false; };
 SlotTypeInfo burstSlotType(const Bits& burst);
+// hard decode first; when Golay (20,8) cannot correct the slot type, the soft decision over the 4-level symbols z (132 per burst): soft = true,
+// errors = its hard disagreements, ok only when at most 6 of the 20 bits disagree with the codeword chosen
+SlotTypeInfo burstSlotTypeSoft(const Bits& burst, const float* z);
 struct EmbInfo { bool ok = false; int cc = 0, pi = 0, lcss = 0, errors = 0; Bits emb32; };
 EmbInfo burstEmb(const Bits& burst);
 

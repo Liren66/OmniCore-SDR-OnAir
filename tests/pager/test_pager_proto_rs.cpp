@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Golden-vector test of the Rust POCSAG / FLEX layer (rust/onair_pager, dect2::pager): code words (valid, damaged, random), text readers, the "looks like text"
 // heuristic, POCSAG transmissions built by the generator and then damaged, the FLEX speed table, frame information words and FLEX phases (built by the generator,
 // built word by word with random vector words, damaged, random), ONAIR_DIFF_ITERS (default 200000) per family. Every result goes into a digest
@@ -229,5 +232,5 @@ int main() {
     testFlex(iters);
     printf("test_pager_proto_rs: pocsag messages %ld, flex messages %ld, alpha %ld, numeric %ld, long addr %ld, looks-alpha %ld\n", pocMsgs, flexMsgs, flexAlpha, flexNum, flexLong, looksTrue);
     // recorded again for 3.0: FLEX BIW / vector-word check nibble, long-address header in the second vector word, data polarity (flexnext-030)
-    return golden::check("pager_proto_rs", dig, 0x3c47c499bb95d830ull, !it);
+    return golden::check("pager_proto_rs", dig, 0xf265eff4ff2201a4ull, !it);
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The data feeds' thread: TCP servers (SBS, Beast, KISS), UDP senders (AIS, ACARS, VDL2) and the APRS-IS client.
 // The decoders only append to a bounded queue; everything here is non-blocking (the APRS-IS connect excepted, which only
 // holds up this thread). A slow client gets its data dropped once it has 512 kB waiting.
@@ -479,7 +482,13 @@ void Feeds::gnss(const GnssFix& f) {
     if (!wantGnss() || !f.valid) return;
     std::string rmc = feedfmt::gnssRmc(f), gga = feedfmt::gnssGga(f);
     if (!rmc.empty()) push(kFeedGnss, std::move(rmc));
+    std::string vtg = feedfmt::gnssVtg(f);
+    if (!vtg.empty()) push(kFeedGnss, std::move(vtg));
     if (!gga.empty()) push(kFeedGnss, std::move(gga));
+    std::string gsa = feedfmt::gnssGsa(f);
+    if (!gsa.empty()) push(kFeedGnss, std::move(gsa));
+    std::string gsv = feedfmt::gnssGsv(f);
+    if (!gsv.empty()) push(kFeedGnss, std::move(gsv));
 }
 
 void Feeds::ble(const std::string& mac, const std::string& name, float rssi) {

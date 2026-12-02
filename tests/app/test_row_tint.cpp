@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The tinted mode list (app/ui/row_tint.h): on every theme, light and dark and high contrast, the text on a tinted heading, mode row, hovered
 // row and selected row keeps at least 4.5:1 once liftText has moved it (text that already held it is left as the theme has it), for the real
 // category colours and a grid of others; and the real colours stay visibly tinted, with the selected row clearly stronger than the others.
@@ -30,9 +33,11 @@ int main() {
     };
     // the category colours (kGroupCols in app/ui/mode_table.cpp), then a grid of other colours so a new category is covered too
     std::vector<Rgb> cats = {
-        c8(92, 188, 220), c8(92, 210, 148), c8(132, 160, 240), c8(80, 170, 210), c8(186, 150, 236), c8(150, 206, 104), c8(226, 168, 112),
-        c8(214, 206, 96), c8(110, 214, 196), c8(120, 150, 230), c8(218, 130, 214), c8(236, 128, 140), c8(204, 176, 132), c8(150, 162, 178),
-        c8(150, 170, 210), c8(236, 160, 84), c8(120, 200, 170)};
+        c8(95, 196, 221), c8(115, 201, 163), c8(152, 179, 245), c8(135, 176, 237), c8(170, 181, 251), c8(119, 189, 238), c8(207, 160, 222),
+        c8(203, 170, 237), c8(209, 151, 205), c8(231, 161, 205), c8(182, 168, 239), c8(163, 166, 236), c8(200, 170, 239), c8(201, 157, 221),
+        c8(149, 196, 133), c8(236, 157, 136), c8(180, 187, 111), c8(99, 200, 194), c8(99, 194, 175), c8(104, 205, 212), c8(118, 203, 172),
+        c8(96, 193, 213), c8(226, 154, 196), c8(226, 162, 214), c8(225, 147, 177), c8(236, 153, 166), c8(204, 177, 116), c8(205, 167, 112),
+        c8(201, 187, 123), c8(175, 181, 188), c8(168, 175, 181), c8(182, 187, 195), c8(169, 178, 219), c8(233, 163, 101), c8(147, 191, 179)};
     const size_t nReal = cats.size();
     for (int r = 0; r <= 255; r += 51) for (int g = 0; g <= 255; g += 51) for (int b = 0; b <= 255; b += 51) cats.push_back(c8(r, g, b));
 

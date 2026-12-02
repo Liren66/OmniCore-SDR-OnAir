@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Remote-control API server: see dect2/net/remote_api.h. One thread accepts; every connection has a thread of its own (at most 16), so a slow or
 // silent client never holds up another one. Blocking sockets with select() for the waits, on top of the helpers of tcp_client.h.
 #include "dect2/common/thread_name.h"
@@ -272,6 +275,14 @@ struct RemoteApiServer::Impl {
             std::string j;
             { std::lock_guard<std::mutex> lk(hostMu); j = pr.ep == apipol::Ep::Memories ? host.memoriesJson() : pr.ep == apipol::Ep::Scheduler ? host.schedulerJson() : pr.ep == apipol::Ep::Audio ? host.audioJson() : host.recordingJson(); }
             if (j.empty()) sendErr(s, 501, "not available in this program"); else send(s, 200, j);
+            return;
+        }
+        if (pr.ep == apipol::Ep::Metrics) {
+            apipol::Metrics mt;
+            bool have;
+            { std::lock_guard<std::mutex> lk(hostMu); have = host.metrics(mt); }
+            if (!have) { sendErr(s, 501, "not available in this program"); return; }
+            send(s, 200, apipol::metricsText(mt), "text/plain; version=0.0.4; charset=utf-8");
             return;
         }
         if (pr.ep == apipol::Ep::Events) {   // polling: ?since=N (omitted: from now) &max=N
@@ -550,6 +561,17 @@ struct RemoteApiServer::Impl {
             else route(s, rq);
         }
         if (gTls) { tls::close(gTls); gTls = nullptr; }
+        else if (!quit) {
+            // An early refusal (413, 431, 400) leaves part of the request unread. Closing then resets the connection on Windows and the reset
+            // throws the answer away: end our side, read what the client still sends (briefly), then shut down.
+#ifdef _WIN32
+            ::shutdown(s, SD_SEND);
+#else
+            ::shutdown(s, SHUT_WR);
+#endif
+            sockRecvTimeout(s, 200);
+            char drain[2048]; for (int n = 0; n < 8 && sockRecv(s, drain, sizeof drain) > 0; n++) {}
+        }
         sockShutdown(s);
         cn->done = true;
     }

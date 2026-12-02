@@ -1,7 +1,10 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # OnAir release, one command: build every asset on GitHub, collect them, make a DRAFT release; --publish makes it public, and only after every asset is on the draft.
 #
-#   tools/release/release.sh 3.0.0 [options]
+#   tools/release/release.sh 4.8 [options]
 #
 #   --ref BRANCH        branch to build (default: the current branch; it must be pushed to the `pub` remote and equal HEAD)
 #   --apk FILE          a signed APK you built yourself (android/README.md "Signing"); without it the APK of the CI is used and
@@ -19,7 +22,7 @@
 # others go on (GitHub only reruns failed jobs once their run has ended): release.yml with platform=windows, macos, linux, and android.yml.
 # A run that fails is run again automatically once with `gh run rerun --failed` (a network error; the steps retry too); ONAIR_RELEASE_RERUNS=0 turns that off.
 set -eu
-V=${1:?usage: release.sh <x.y.z> [--ref BRANCH] [--apk FILE] [--windows DIR] [--dist DIR] [--reuse-runs] [--skip-ci-check] [--no-draft] [--publish]}; shift
+V=${1:?usage: release.sh <x.y> [--ref BRANCH] [--apk FILE] [--windows DIR] [--dist DIR] [--reuse-runs] [--skip-ci-check] [--no-draft] [--publish]}; shift
 REPO=adswill/OnAir; TAG=v$V
 REF=""; APK=""; WINDIR=""; DIST=""; REUSE=0; SKIPCI=0; DRAFT=1; PUBLISH=0
 while [ $# -gt 0 ]; do
@@ -29,7 +32,8 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1"; exit 2;;
   esac; shift
 done
-case $V in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "version must look like 3.0.0"; exit 2;; esac
+case $V in [0-9]*.[0-9]*.[0-9]*) echo "version must have two numbers like 4.8, never 4.8.0"; exit 2;; esac
+case $V in [0-9]*.[0-9]*) ;; *) echo "version must look like 4.8"; exit 2;; esac
 cd "$(dirname "$0")/../.."
 command -v gh >/dev/null || { echo "gh is not installed"; exit 2; }
 [ -n "$REF" ] || REF=$(git rev-parse --abbrev-ref HEAD)
@@ -50,6 +54,9 @@ if [ $SKIPCI = 0 ]; then
   c=$(gh run list --repo $REPO --workflow ci.yml --commit "$SHA" --json conclusion,status --jq '[.[]|select(.status=="completed")|.conclusion]|join(",")')
   case ",$c," in *,success,*) echo "ci.yml green on $SHA";; *) die "no successful ci.yml run on $SHA (found: '${c:-none}'). Run it (gh workflow run ci.yml --repo $REPO --ref $REF), or the laptop worker with the full test list, then use --skip-ci-check if you accept that";; esac
 fi
+# the Nix flake (nix.yml, started by hand): a warning only, the flake is not a release asset
+n=$(gh run list --repo $REPO --workflow nix.yml --commit "$SHA" --json conclusion,status --jq '[.[]|select(.status=="completed")|.conclusion]|join(",")' 2>/dev/null || true)
+case ",$n," in *,success,*) echo "nix.yml green on $SHA";; *) echo "WARNING: no successful nix.yml run on $SHA (found: '${n:-none}'): gh workflow run nix.yml --repo $REPO --ref $REF";; esac
 if gh release view "$TAG" --repo $REPO >/dev/null 2>&1; then
   d=$(gh release view "$TAG" --repo $REPO --json isDraft --jq .isDraft)
   [ "$d" = true ] || die "release $TAG already exists and is public"
@@ -132,7 +139,7 @@ case "$miss" in *windows-x64*) echo "note: no Windows files came from release.ym
 [ -z "$miss" ] || die "missing assets:$miss (in $DIST)"
 (cd "$DIST" && shasum -a 256 $want > SHA256SUMS && ls -l $want SHA256SUMS | awk '{printf "%12d  %s\n",$5,$9}' | tee SIZES.txt)
 # notes: the changelog, without the "draft" title
-awk 'NR==1{print "# OnAir '"$V"'"; next} {print}' docs/CHANGELOG-"${V%.*}".md > "$DIST/NOTES.md"
+awk 'NR==1{print "# OnAir '"$V"'"; next} {print}' docs/CHANGELOG-"$V".md > "$DIST/NOTES.md"
 echo "notes: $DIST/NOTES.md ($(wc -l < "$DIST/NOTES.md") lines)"
 
 [ $DRAFT = 1 ] || { say "Stopped before the release (--no-draft). Files: $DIST"; exit 0; }

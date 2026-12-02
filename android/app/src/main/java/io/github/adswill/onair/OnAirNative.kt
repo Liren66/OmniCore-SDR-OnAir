@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair
 
 /**
@@ -46,6 +49,10 @@ object OnAirNative {
     external fun nativeRecStats(): String
     external fun nativeRecStop()
     external fun nativeCdrListen(serviceId: Int)
+    external fun nativeDrmSlide(lastSeq: Long): ByteArray
+    external fun nativeDrmJournaline(objectId: Int): String
     external fun nativeCodecs(dir: String): String
+    external fun nativeCodecList(dir: String): String
+    external fun nativeCodecCheck(name: String, path: String, tryLoad: Boolean): String
     external fun nativeVersion(): String
 }

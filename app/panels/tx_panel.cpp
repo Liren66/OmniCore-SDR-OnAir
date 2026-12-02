@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The transmit panel, in the receiver's own style: a top bar with the run button and the big frequency digits (the same widget as the receiver's), then three
 // panes: the signal list, the Basic block (state, radio, level, what to send, with Advanced folded below it) and the preview. A narrow window (or the pop-out
 // window) stacks them in one scrolling column. Sending is two deliberate steps: ARM, then TRANSMIT (a test or an IQ file needs no arming); a big STOP is always
@@ -211,7 +214,7 @@ void drawStatusHeader(App& a, TxUi& s, const DeviceInfo* radio, int conflict, co
     const ImVec4 col = st == State::Idle ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : st == State::Armed || st == State::Preparing ? kAmber
                      : st == State::Test ? pal::accent() : st == State::Done ? kDone : kRed;
     const bool live = st == State::Transmitting || st == State::Carrier;
-    const float pulse = live ? 0.5f + 0.5f * (float)std::sin(ImGui::GetTime() * 5.0) : 1.f;
+    const float pulse = live ? pal::pulse(ImGui::GetTime(), 5.f, 0.f) : 1.f;
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float fh = ImGui::GetFrameHeight(), r = fh * 0.32f;
     ImDrawList* dl = ImGui::GetWindowDrawList();

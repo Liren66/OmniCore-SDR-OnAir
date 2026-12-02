@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radio problems where the user looks: the listing error, a failed start, a frequency the radio cannot tune and the USB hints, all under the
 // radio picker, plus a "Copy diagnostics" button that puts what a bug report needs on the clipboard.
 #include "dect2/common/u8file.h"
@@ -16,6 +19,7 @@
 #include "dect2/hfdig/hfdig_freedv.h"
 #include "fixit.h"
 #include "dect2/engine/crash_report.h"
+#include "bugreport_logic.h"
 #include "dect2/voicekeys/key_guard.h"
 #include "../ui/panel_layout.h"
 #include "../ui/next_step_logic.h"
@@ -654,18 +658,19 @@ bool nextStepLine(App& a, float maxW) {
     else if (run && !a.fmMode && !a.dabMode && a.rx.standard >= 0 && a.rx.standard <= 1) { in.lockKnown = true; in.locked = a.rx.state == 2; in.snrDb = a.rx.dataValid ? a.rx.dataSnrDb : NAN; }
     const nextstep::Out o = nextstep::advise(in);
     if (!o.text[0]) return false;
-    // E10: where a quiet screen is normal the mode says so, instead of "no signal" or a general note
     std::string text = tr(o.text);
-    if (const char* note = ease::quietNote(curModeName(a)); note && run && in.runSec >= nextstep::kSearchSec && (o.state == nextstep::State::Unknown || o.state == nextstep::State::NoSignal)) text = ease::quietLine(tr(note), in.runSec);
     // always one line, in the same place in every mode: grey while nothing needs doing, green when it works, amber when a step helps
-    const ImVec4 col = o.needsAttention() ? ImVec4(0.95f, 0.78f, 0.25f, 1) : o.state == nextstep::State::Good ? pal::okGreen() : ImVec4(0.62f, 0.66f, 0.72f, 1);
+    // the dot carries the state (amber only for a real problem, not for "stopped"); the line itself stays in the normal text colours
+    const bool warn = o.needsAttention() && o.state != nextstep::State::Stopped;
+    const ImVec4 dotCol = warn ? pal::warnAmber() : o.state == nextstep::State::Good ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+    const ImVec4 col = warn ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
     if (maxW > 0) {
         const float dot = 10 * gUi;
         const float fixW = o.fix != nextstep::Fix::None ? ImGui::CalcTextSize(tr(o.fixLabel)).x + 2 * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x : 0.f;
         const std::string shown = ellipsize(text, std::max(40 * gUi, maxW - dot - fixW));
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float h = ImGui::GetFrameHeight();
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 3.5f * gUi, p.y + h * 0.5f), 3.5f * gUi, ImGui::GetColorU32(col));
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 3.5f * gUi, p.y + h * 0.5f), 3.5f * gUi, ImGui::GetColorU32(dotCol));
         ImGui::SetCursorScreenPos(ImVec2(p.x + dot, p.y));
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(col, "%s", shown.c_str());
@@ -736,7 +741,11 @@ void radioMessagesUi(App& a, bool vertical) {
             f.push_back({"diagnostics.txt", diagnosticsText(a)});
             for (const char* n : {"onair.log", "onair-prev.log", "crash.txt"}) {
                 std::error_code ec;
-                if (std::filesystem::exists(d / n, ec)) f.push_back({n, slurp(d / n)});
+                if (!std::filesystem::exists(d / n, ec)) continue;
+                std::string body = slurp(d / n);
+                // an old crash report from another version keeps its own name, so it is not read as this version's crash
+                const std::string name = std::strcmp(n, "crash.txt") == 0 ? bugreport::crashFileName(body, ONAIR_VERSION) : std::string(n);
+                f.push_back({name, std::move(body)});
             }
             a.diagCopiedAt = writeZip(path, f) ? ImGui::GetTime() : -10.0;
         }

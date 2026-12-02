@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // SSR interrogations on 1030 MHz: Mode 1, 2, A, B, C and D (P1 - P3 spacing 3, 5, 8, 17, 21, 25 us), the side-lobe suppression pulse P2, the intermode P4 (short and long), Mode S (56 and 112 bit P6), interlaced trains of
 // two radars at different levels and rates, at 2, 4 and 10 Msps, with pulse-position jitter and noise. The mode names and the counts are compared with what the generator sent. Noise alone, a DME-like train (pairs 12 us apart),
 // a train with a wrong spacing (10 us) and a plain carrier give no interrogation. Simulated signals only: no recording of 1030 MHz was available.
@@ -41,7 +44,8 @@ int main() {
             if (fs == 2e6 && k == 0) { printf("  2 Msps Mode 1 (3 us spacing is 6 samples): %d of %d\n", cnt, expect); continue; }       // not reliable at 2 Msps: said in the mode text
             CHECK(cnt >= (int)(expect * 0.9) && cnt <= expect * 1.1, "%.0f Msps %s: %d interrogations (about %d sent)", fs / 1e6, names[k], cnt, expect);
             int other = 0; for (auto& kv : g.n) if (kv.first.rfind(names[k], 0) != 0) other += kv.second;
-            CHECK(other == 0, "%.0f Msps %s: %d interrogations of other modes", fs / 1e6, names[k], other);
+            std::string on; for (auto& kv : g.n) if (kv.first.rfind(names[k], 0) != 0) on += kv.first + " x" + std::to_string(kv.second) + "; ";
+            CHECK(other == 0, "%.0f Msps %s: %d interrogations of other modes (%s)", fs / 1e6, names[k], other, on.c_str());
             const double sp = spacingOf(g, names[k]); CHECK(std::fabs(sp - ssrSpacing(k)) < 0.12, "%.0f Msps %s: spacing %.2f us (want %.0f)", fs / 1e6, names[k], sp, ssrSpacing(k));
         }
     }
@@ -69,12 +73,20 @@ int main() {
         CHECK(wrong == 0 || db < 12, "%.0f dB: %d wrong", db, wrong);
         if (db >= 20) CHECK(countPrefix(g, "Mode A") > 1080, "%.0f dB: %d found", db, countPrefix(g, "Mode A"));
     }
+    // side-lobe share plot: Mode A at 200 / s with a suppressed P2 and Mode C at 300 / s without P2 make 40 % in every 2 s window (5 windows in 11 s)
+    { SsrTrain a; a.kind = 2; a.prf = 200; a.p2 = 1.0; SsrTrain c; c.kind = 4; c.prf = 300; c.start = 0.0031;
+      auto x = ssrScene(2e6, 11.0, {a, c}, 1e-4, 0, 31); auto t = run(x40::SsrInt, x, 2e6);
+      const X40Plot* pl = nullptr; for (auto& p : t.plots) if (p.series.size() == 1 && p.series[0].name == "P2 side lobe") pl = &p;
+      CHECK(pl && pl->series[0].pts.size() >= 5, "side-lobe plot: %zu points", pl ? pl->series[0].pts.size() : 0);
+      if (pl && pl->series[0].pts.size() >= 5) { const auto& pts = pl->series[0].pts; for (int i = 0; i < 5; i++) CHECK(std::fabs(pts[i].second - 40.0) < 2.5, "window %d (%.1f s): %.1f %%", i + 1, pts[i].first, pts[i].second);
+        CHECK(std::fabs(pts[2].first - 6.0) < 0.1, "third window ends at %.2f s", pts[2].first); }
+    }
     // false reports: noise only, pairs 12 us apart (DME-like), pairs 10 us apart (no such mode), a plain carrier
-    { std::vector<cf32> n((size_t)(4e6 * 20)); Rng r(5); for (auto& v : n) v = cf32(0.05f * r.g(), 0.05f * r.g()); Got g = parse(run(x40::SsrInt, n, 4e6)); CHECK(g.n.empty(), "noise: %zu names", g.n.size()); }
+    { std::vector<cf32> n((size_t)(4e6 * 20)); Rng r(5); for (auto& v : n) v = cg(r, 0.05f, 0.05f); Got g = parse(run(x40::SsrInt, n, 4e6)); CHECK(g.n.empty(), "noise: %zu names", g.n.size()); }
     { auto x = ssrScene(4e6, 4.0, {}, 1e-4, 0, 6);
       auto pairs = [&](double sp) { std::vector<cf32> y = x; Rng r(9); for (double t0 = 0.01; t0 < 3.9; t0 += 0.0033) for (double off : {0.0, sp}) { const size_t i0 = (size_t)((t0 + off * 1e-6) * 4e6); for (size_t i = i0; i < i0 + 4 && i < y.size(); i++) y[i] += cf32(1.0f, 0); } return y; };
       for (double sp : {12.0, 10.0, 36.0}) { auto y = pairs(sp); Got g = parse(run(x40::SsrInt, y, 4e6)); CHECK(g.n.empty(), "pairs %.0f us apart: %zu names", sp, g.n.size()); } }
-    { std::vector<cf32> c((size_t)(4e6 * 10), cf32(1.0f, 0)); Rng r(7); for (auto& v : c) v += cf32(0.01f * r.g(), 0.01f * r.g()); Got g = parse(run(x40::SsrInt, c, 4e6)); CHECK(g.n.empty(), "carrier: %zu names", g.n.size()); }
+    { std::vector<cf32> c((size_t)(4e6 * 10), cf32(1.0f, 0)); Rng r(7); for (auto& v : c) v += cg(r, 0.01f, 0.01f); Got g = parse(run(x40::SsrInt, c, 4e6)); CHECK(g.n.empty(), "carrier: %zu names", g.n.size()); }
     printf(fails ? "x40 ssrint: %d FAILED\n" : "x40 ssrint: ok\n", fails);
     return fails ? 1 : 0;
 }

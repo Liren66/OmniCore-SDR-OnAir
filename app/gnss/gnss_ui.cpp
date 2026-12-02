@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GNSS screens: the sky plot, the signal strength of every satellite, the position (card and map), the channel table, the search,
 // the correlator plots and the options of the test signal.
 #include "app.h"
@@ -6,6 +9,7 @@
 #include "panels/clocksync_ui.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/gnss/gnss_interf.h"
+#include "dect2/gnss/gnss_accuracy.h"
 #include "dect2/engine/rate_choice.h"
 #include <cctype>
 #include <cmath>
@@ -13,6 +17,7 @@
 #include <deque>
 #include <map>
 #include "dect2/common/u8file.h"
+#include "../ui/font_size.h"
 
 namespace {
 
@@ -301,6 +306,8 @@ void fixCard(const App& a) {
     kv("longitude", v ? lonText(f.lonDeg) : "-");
     snprintf(b, sizeof b, "%.1f m", f.heightM); kv("height", v ? b : "-");
     snprintf(b, sizeof b, "%.1f m (1 sigma)", f.hErrM); kv("error", v ? b : "-");
+    kv("accuracy", v ? dect2::accuracyText(f.hErrM) : "-");
+    snprintf(b, sizeof b, "H %.1f m  V %.1f m", f.hPlM, f.vPlM); kv("protection", v ? b : "-");
     snprintf(b, sizeof b, "H %.1f  V %.1f  P %.1f", f.hdop, f.vdop, f.pdop); kv("DOP", v ? b : "-");
     snprintf(b, sizeof b, "%d of %d tracked", f.nSats, t.nTracked); kv("satellites", v ? b : on ? std::to_string(t.nTracked) + " tracked" : "-");
     if (on && f.timeValid) snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d:%04.1f", f.year, f.month, f.day, f.hour, f.minute, f.second); else snprintf(b, sizeof b, "-");
@@ -370,7 +377,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button("follow")) { S.mapFollow = true; if (on && t.fix.valid) { S.map.lat = t.fix.latDeg; S.map.lon = t.fix.lonDeg; } }
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) {
+    if (ImGui::Button(tr("fit"))) {
         S.mapFollow = false;
         double la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
         int n = 0;
@@ -714,7 +721,7 @@ void clockView(App& a) {
     const GnssFix& f = t.fix;
     ImGui::BeginChild("##gnssclk", ImVec2(0, 0));
     auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    ImGui::PushFont(a.mono, 30 * gUi);
+    ImGui::PushFont(a.mono, 30.f);
     if (f.valid && f.timeValid) ImGui::TextColored(t.utcValid ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%.19s UTC", gnssUtcText(f).c_str());
     else ImGui::TextDisabled("----.--.-- --:--:-- UTC");
     ImGui::PopFont();

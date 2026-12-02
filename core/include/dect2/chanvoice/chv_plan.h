@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Channelised analog voice services: the channel plans (CB, FRS / GMRS, PMR446, amateur FM repeaters, HFGCS and HF aviation voice, UHF
 // wireless microphone bands). Pure data and lookups, no state. Receive aid only: national rules differ and decide what may be used.
 //
@@ -5,6 +8,7 @@
 //   CB: FCC 47 CFR 95 subpart D (40 channels 26.965 - 27.405 MHz, channel 9 emergency / roadside assistance, 4 W AM, 12 W PEP SSB); CEPT
 //       (ERC/REC 70-03, the same 40 channels with channels 23, 24 and 25 in number order 27.235 / 27.245 / 27.255); Germany, Czechia and Hungary
 //       add 40 channels at 26.565 - 26.955 MHz in 10 kHz steps; the UK adds the 27/81 plan, 40 FM channels 27.60125 - 27.99125 MHz.
+//   Australian UHF CB: the 80-channel plan (77 channels, 61 - 63 reserved), 476.425 - 477.4125 MHz, FM 12.5 kHz (22 and 23 data 25 kHz).
 //   FRS / GMRS: FCC 47 CFR 95 subparts B and E (FRS 1 - 7 at 462.5625 + 25 kHz n, 8 - 14 at 467.5625 + 25 kHz n, 15 - 22 at 462.550 + 25 kHz n;
 //       GMRS repeater inputs 467.550 - 467.725 MHz in 25 kHz steps).
 //   PMR446: ECC Decision (15)05: 16 analogue 12.5 kHz channels 446.00625 + 12.5 kHz n, from 2016 (before that channels 1 - 8 only).
@@ -19,13 +23,14 @@
 namespace dect2 {
 namespace chv {
 
-// The services (the families 340 .. 346 are kFamilyBase + Service)
-enum class Service { Cb = 0, Frs, Pmr, Ham, HfVoice, Mdc, Mic, kCount };
+// The services (the families 340 .. 347 are kFamilyBase + Service)
+enum class Service { Cb = 0, Frs, Pmr, Ham, HfVoice, Mdc, Mic, Fsync, kCount };   // (Fsync was added after Mic: the numbers of the older families stay)
+inline bool isIdService(Service s) { return s == Service::Mdc || s == Service::Fsync; }   // follows every FM carrier of the span and decodes a data burst on it
 constexpr int kFamilyBase = 340;
 constexpr int kServiceCount = (int)Service::kCount;
 inline int familyOf(Service s) { return kFamilyBase + (int)s; }
 inline bool serviceOfFamily(int family, Service& s) { if (family < kFamilyBase || family >= kFamilyBase + kServiceCount) return false; s = (Service)(family - kFamilyBase); return true; }
-const char* serviceId(Service s);      // "cb", "frs", "pmr446", "hamfm", "hfvoice", "mdc1200", "wmic"
+const char* serviceId(Service s);      // "cb", "frs", "pmr446", "hamfm", "hfvoice", "mdc1200", "wmic", "fleetsync"
 const char* serviceName(Service s);
 
 // How a channel is demodulated
@@ -82,9 +87,15 @@ double rasterHz(Service s, int region);
 struct Span { double loMhz = 0, hiMhz = 0, centreMhz = 0; };
 Span planSpan(Service s, int region);
 
-// ---- wireless microphones (UHF): the bands a finder searches
-struct MicBand { double loMhz, hiMhz; const char* name; const char* note; };
-const std::vector<MicBand>& micBands(int region);       // 0 Europe, 1 USA / Canada
+// ---- wireless microphones: the bands a finder searches
+// stepKhz: the carrier raster of the finder in this band (UHF systems: 100 kHz cells; VHF systems: 25 kHz channels). vhf: not part of the default UHF span.
+struct MicBand { double loMhz, hiMhz; const char* name; const char* note; double stepKhz = 100.0; bool vhf = false; };
+const std::vector<MicBand>& micBands(int region);       // the UHF bands: 0 Europe (and the UK), 1 USA / Canada. Unchanged by the VHF bands below.
+const std::vector<MicBand>& micBandsVhf(int region);    // the VHF bands (169 - 171, 173.8 - 175.0, 174 - 216 MHz), the same list for both regions
+const std::vector<MicBand>& micBandsAll(int region);    // UHF first, then VHF: what the screen offers and the finder labels
+const MicBand* micBandAt(double mhz, int region);       // the (first) band of micBandsAll holding the frequency, nullptr when none
+double micStepHz(double centreMhz, int region);         // the finder raster to use with the radio centred here: the band's, else 100 kHz
+double micBandTuneMhz(const MicBand& b);                // where to tune for the band: its middle when it fits one capture (8 MHz), else 4 MHz above its lower edge
 
 // ---- HF voice: is a scheduled broadcast on the air at this minute of the hour? (continuous ones always)
 bool onAirAtMinute(const Channel& c, int minuteOfHour);

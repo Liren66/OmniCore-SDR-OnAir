@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HFDL (HF Data Link, ARINC 635 / ICAO Doc 9741) receiver telemetry, shared by the receiver and the UI.
 // The first members of HfdlTelemetry are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
@@ -67,6 +70,9 @@ struct HfdlAircraft {
     double posTime = 0;
     std::vector<HfdlTrackPoint> track;   // oldest first, at most 24
 };
+
+// how many of the aircraft have a position (the "212 with a position" of the HFDL header)
+inline int hfdlCountWithPos(const std::vector<HfdlAircraft>& v) { int n = 0; for (const auto& a : v) n += a.hasPos ? 1 : 0; return n; }
 
 struct HfdlGroundStation {
     int id = 0;

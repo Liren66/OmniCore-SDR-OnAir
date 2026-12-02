@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa: Meshtastic and MeshCore) receiver telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 // Times are seconds of signal since the receiver started (timeSec says where "now" is); frequencies are absolute, in Hz, computed from
@@ -65,7 +68,11 @@ struct MeshPacket {
     std::string flags;           // "ADR, ACK", ...
     std::string mac;             // FOpts MAC command names, comma separated
     uint32_t mic = 0;
-    int jumpsFixed = 0;          // sample jumps undone to get the CRC right (0: none; the radio dropped samples inside the frame)
+    int jumpsFixed = 0;          // sample jumps undone to get the CRC right (0: none; the radio dropped samples inside the frame)    // direct messages (Meshtastic PKI, MeshCore): what the packet header says, for the DM view
+    bool dm = false, pki = false, wantAck = false;
+    int channelHash = -1, routeType = -1, pathLen = -1;
+    size_t payloadLen = 0;
+    std::string srcHash, dstHash, dmFor, dmKey;
 };
 
 // A LoRaWAN end device: by DevAddr (data frames) or, until it has one, by the DevEUI of its join requests
@@ -94,6 +101,7 @@ struct MeshAprsStation {
     std::string lastType;        // APRS type of its last packet ("Position", "Message", ...; MeshCom "TEXT", "POSITION")
     float lastSnrDb = 0;
     int batteryPct = -1;         // MeshCom "/B="
+    std::string micEStatus;      // Mic-E status of its last Mic-E position ("En Route", "Emergency", ...); empty = none yet
 };
 
 struct MeshNode {

@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NXDN receiver (see nxdn_rx.h).
+#include "dect2/common/payload_hex.h"
 #include "dect2/nxdn/nxdn_rx.h"
 #include "dect2/dsp/up6.h"
 #include "dect2/dsp/cic3.h"
@@ -9,6 +13,7 @@
 #include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/voice/voice_monitor.h"
+#include "dect2/voice/access_learn.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -56,6 +61,7 @@ struct NxdnReceiver::Impl {
     std::function<void(const std::string&)> log;
     std::function<void(const float*, size_t)> tapSet, tap;
     std::function<void(const uint8_t*)> vtapSet, vtap;
+    std::function<void(const nxdn::Msg&)> grantSet, grant;   // a voice call assignment of a trunked system's control channel (see setGrantSink)
     std::atomic<bool> tapReq{false};
     std::atomic<float> volume{1.f};
     std::atomic<bool> muted{false}, silent{false};
@@ -162,6 +168,7 @@ struct NxdnReceiver::Impl {
     // ------------------------------------------------------------ one chain per symbol rate
     struct Chain {
         int baud = 2400, sps = 20;
+        voice::AccessLearner ranLearn;   // the RAN of this channel: frames of another RAN are dropped once one is learned (voice/access_learn.h)
         std::vector<float> y = std::vector<float>(kYMask + 1, 0.f);
         int64_t yN = 0;
         enum { Search, Track } mode = Search;
@@ -276,7 +283,7 @@ struct NxdnReceiver::Impl {
     uint8_t sf[4][18]; bool sfOk[4] = {};
     int sfRan = -1;
     // short data being received
-    bool sdOn = false; int sdSrc = -1, sdDst = -1, sdType = 4, sdBlocks = 0; std::string sdText; double sdStart = 0; int64_t sdWall = 0; int sdBaud = 0;
+    bool sdOn = false; int sdSrc = -1, sdDst = -1, sdType = 4, sdBlocks = 0; std::string sdText; std::vector<int> sdRaw; bool sdBinary = false; double sdStart = 0; int64_t sdWall = 0; int sdBaud = 0;
     double statLast = -10; int statKey = -1;
     uint32_t callBer = 0, callBits = 0;
     std::unique_ptr<NxdnAmbe> ambe;
@@ -358,8 +365,9 @@ struct NxdnReceiver::Impl {
                 tel.cacOk++; addBer(e, 300); any = true;
                 int ran = 0; for (int i = 2; i < 8; i++) ran = (ran << 1) | info[i];
                 tel.ran = ran;
+                const bool ranOk = c.ranLearn.observe(ran); tel.ranLocked = c.ranLearn.locked();
                 nxdn::Msg m;
-                if (nxdn::parseMsg(info + 8, 147, m)) onMsg(m, c, ran, false);
+                if (ranOk && nxdn::parseMsg(info + 8, 147, m)) onMsg(m, c, ran, false);
             } else tel.cacBad++;
         } else {
             uint8_t info[26]; int e = 0;
@@ -368,6 +376,7 @@ struct NxdnReceiver::Impl {
                 const int st = (info[0] << 1) | info[1];
                 int ran = 0; for (int i = 2; i < 8; i++) ran = (ran << 1) | info[i];
                 tel.ran = ran;
+                const bool ranOk = c.ranLearn.observe(ran); tel.ranLocked = c.ranLearn.locked();
                 if (l.fct == nxdn::kFctSacchSf) {
                     const int part = 3 - st;
                     if (part == 0) for (bool& o : sfOk) o = false;
@@ -376,7 +385,7 @@ struct NxdnReceiver::Impl {
                         uint8_t mb[72];
                         for (int p = 0; p < 4; p++) memcpy(mb + 18 * p, sf[p], 18);
                         nxdn::Msg m;
-                        if (nxdn::parseMsg(mb, 72, m)) onMsg(m, c, ran, true);
+                        if (ranOk && nxdn::parseMsg(mb, 72, m)) onMsg(m, c, ran, true);
                         for (bool& o : sfOk) o = false;
                     }
                 }
@@ -389,7 +398,7 @@ struct NxdnReceiver::Impl {
                     if (nxdn::decode(nxdn::Ch::Facch1, hb, fi, &fe)) {
                         tel.facchOk++; addBer(fe, 144); any = true;
                         nxdn::Msg m;
-                        if (nxdn::parseMsg(fi, 80, m)) onMsg(m, c, tel.ran, false);
+                        if (c.ranLearn.accept(tel.ran) && nxdn::parseMsg(fi, 80, m)) onMsg(m, c, tel.ran, false);
                     } else tel.facchBad++;
                 } else {
                     for (int vf = 0; vf < 2; vf++) {
@@ -408,7 +417,7 @@ struct NxdnReceiver::Impl {
         // voice only from frames that are surely ours: a good SACCH, or a found sync and LICH within a call
         // (a call is started from voice only with a found sync and a good SACCH: the 6-bit CRC alone passes noise once in 64)
         const bool sure = sacchOk && lichOk && !c.fly;
-        if (sure || (lichOk && tel.now.active && lastChain == idx && (sacchOk || !c.fly))) for (const auto& vb : voice) voiceFrame(vb.data(), vb.data() + 72, c, sure);
+        if (sure || (tel.now.active && lastChain == idx && (sacchOk || (lichOk && l.rfct == nxdn::kRtch && l.fct == nxdn::kFctSacchSf) || (any && (lichOk || !c.fly))))) for (const auto& vb : voice) voiceFrame(vb.data(), vb.data() + 72, c, sure);
         tel.blocksOk = tel.sacchOk + tel.facchOk + tel.cacOk;
         tel.blocksBad = tel.sacchBad + tel.facchBad + tel.cacBad;
         if (any) {
@@ -456,7 +465,7 @@ struct NxdnReceiver::Impl {
         sdOn = false;
         NxdnCall n;
         n.wallTime = sdWall; n.startSec = sdStart; n.durSec = sigSec() - sdStart; n.kind = 2; n.src = sdSrc; n.dst = sdDst; n.callType = sdType;
-        n.text = sdText; n.baud = sdBaud; n.ran = tel.ran; n.endSeen = true;
+        n.text = sdText; n.baud = sdBaud; n.ran = tel.ran; n.endSeen = true; n.hex = dect2::payloadHex(sdRaw); n.binary = sdBinary;
         pushLog(n);
         event("short data " + nxdnId(sdSrc) + " -> " + nxdnId(sdDst) + ": " + sdText);
     }
@@ -499,13 +508,20 @@ struct NxdnReceiver::Impl {
             const NxdnCall& n = tel.now;
             if (n.active && (n.src == m.src || n.src < 0) && (n.dst == m.dst || n.dst < 0)) {   // the call goes on (or its ids arrive)
                 const bool cipherChanged = tel.now.cipher != m.cipher || tel.now.keyId != m.keyId;
-                tel.now.src = m.src; tel.now.dst = m.dst; tel.now.callType = m.callType; tel.now.cipher = m.cipher; tel.now.keyId = m.keyId; tel.now.ran = ran;
+                tel.now.src = m.src; tel.now.dst = m.dst; tel.now.callType = m.callType; tel.now.cipher = m.cipher; tel.now.keyId = m.keyId; tel.now.ran = ran; tel.now.emergency = (m.option & 0x80) != 0;
                 if (cipherChanged) applyKey();
                 return;
             }
             startCall(m.src, m.dst, m.callType, m.cipher, m.keyId, ran, c.baud, fromSacch);
-            snprintf(b, sizeof b, "VCALL %s %d -> %d%s%s", nxdn::callTypeName(m.callType), m.src, m.dst, m.cipher ? ", encrypted" : "", fromSacch ? " (joined late)" : "");
+            tel.now.emergency = (m.option & 0x80) != 0;
+            snprintf(b, sizeof b, "VCALL %s %d -> %d%s%s%s", nxdn::callTypeName(m.callType), m.src, m.dst, m.cipher ? ", encrypted" : "", fromSacch ? " (joined late)" : "", tel.now.emergency ? ", emergency" : "");
             event(b);
+            break;
+        }
+        case nxdn::kVcallAssgn: {   // control channel (Type-D): who talks on which traffic channel; the host tunes there through the trunk pool
+            snprintf(b, sizeof b, "VCALL_ASSGN %s %d -> %d on channel %d", nxdn::callTypeName(m.callType), m.src, m.dst, m.channel);
+            event(b);
+            if (grant) grant(m);
             break;
         }
         case nxdn::kTxRel:
@@ -526,12 +542,17 @@ struct NxdnReceiver::Impl {
         }
         case nxdn::kSdHeader:
             endData();
-            sdOn = true; sdSrc = m.src; sdDst = m.dst; sdType = m.callType; sdBlocks = m.blocks; sdText.clear(); sdStart = sigSec(); sdWall = (int64_t)time(nullptr); sdBaud = c.baud;
+            sdOn = true; sdSrc = m.src; sdDst = m.dst; sdType = m.callType; sdBlocks = m.blocks; sdText.clear(); sdRaw.clear(); sdBinary = false; sdStart = sigSec(); sdWall = (int64_t)time(nullptr); sdBaud = c.baud;
             break;
         case nxdn::kSdData:
             if (sdOn && m.block * 8 >= (int)sdText.size()) {
                 if ((int)sdText.size() < m.block * 8) sdText.append((size_t)(m.block * 8) - sdText.size(), '?');   // a lost block
                 sdText += m.text;
+                if (sdRaw.size() < (size_t)m.block * 8 + 8) sdRaw.resize((size_t)m.block * 8 + 8, -1);
+                for (int i = 0; i < 8; i++) {   // the payload bytes as sent, zeros included (body: type, block, then the bytes)
+                    const int v = 2 + i < (int)m.body.size() ? (uint8_t)m.body[(size_t)(2 + i)] : -1;
+                    sdRaw[(size_t)m.block * 8 + i] = v; sdBinary = sdBinary || dect2::payloadBinary(v);
+                }
                 if (m.block + 1 >= sdBlocks) endData();
             }
             break;
@@ -573,9 +594,14 @@ struct NxdnReceiver::Impl {
             if (mon->offer(ci) != voice::Verdict::Play) return;
             playing = ci;
         }
-        if (!ambe || !ambe->ok() || !clear) return;
+        if (!ambe || !ambe->ok() || !clear) { if (mon && clear) mon->noteSound(voice::Monitor::Sound::CodecUnavailable); return; }
         int16_t pcm[160];
         ambe->decodeSoft(frame, rel, pcm);
+        if (mon) {   // "No audio: why" (voice_silence.h): a codec that only returns zeros
+            bool any = false;
+            for (int16_t v : pcm) if (v) { any = true; break; }
+            mon->noteSound(any ? voice::Monitor::Sound::Decoded : voice::Monitor::Sound::DecodedSilent);
+        }
         for (int16_t s : pcm) aud8.push_back(s / 32768.f);
         tel.voiceDecoded++;
         tel.now.voice = true;
@@ -636,7 +662,7 @@ struct NxdnReceiver::Impl {
     }
 
     void report() {
-        if (tapReq.exchange(false)) { std::lock_guard<std::mutex> lk(mu); tap = tapSet; vtap = vtapSet; }
+        if (tapReq.exchange(false)) { std::lock_guard<std::mutex> lk(mu); tap = tapSet; vtap = vtapSet; grant = grantSet; }
         tel.seq++;
         tel.timeSec = sigSec();
         tel.levelDb = nPower ? (float)(10 * std::log10(power / (double)nPower + 1e-20)) : -200.f;
@@ -663,7 +689,7 @@ void NxdnReceiver::feed(const cf32* x, size_t n) {
     Impl& m = *p_;
     if (m.resetReq.exchange(false)) m.resetState();
     m.takeRequests();
-    if (m.tapReq.load()) { std::lock_guard<std::mutex> lk(m.mu); m.tap = m.tapSet; m.vtap = m.vtapSet; m.tapReq = false; }
+    if (m.tapReq.load()) { std::lock_guard<std::mutex> lk(m.mu); m.tap = m.tapSet; m.vtap = m.vtapSet; m.grant = m.grantSet; m.tapReq = false; }
     if (m.rate <= 0 || n == 0) return;
     for (size_t i = 0; i < n; i++) {
         float re = x[i].real(), im = x[i].imag();
@@ -713,6 +739,7 @@ void NxdnReceiver::setMuted(bool m) { p_->muted = m; }
 void NxdnReceiver::setSilent(bool s) { p_->silent = s; }
 void NxdnReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void NxdnReceiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
+void NxdnReceiver::setGrantSink(std::function<void(const nxdn::Msg&)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->grantSet = std::move(cb); p_->tapReq = true; }
 void NxdnReceiver::setVoiceTap(std::function<void(const uint8_t bits[72])> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->vtapSet = std::move(cb); p_->tapReq = true; }
 
 ModeTuning nxdnTuning() {

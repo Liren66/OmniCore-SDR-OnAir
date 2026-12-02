@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Drone Remote ID screens: the drone table (serial number or session ID, UA type, position, altitude and height, speed and track, operator
 // position, last seen), a map with each drone, its trail and a line to its operator, the message log, and the band picker.
 // Receive only: Remote ID (ASTM F3411 / ASD-STAN EN 4709-002) is a public broadcast meant for anyone to read; nothing is transmitted.
+#include "map/my_location.h"
 #include "dect2/rid/rid_alerts.h"
 #include "dect2/airports/airports.h"
 #include <deque>
@@ -8,6 +12,9 @@
 #include "dect2/common/time_fmt.h"
 #include "../adsb/adsb_map.h"
 #include "app.h"
+#include "dect2/common/diag.h"
+#include "ui/kit/mode_export_ui.h"
+#include "dect2/export/mode_exports.h"
 #include "dect2/ble/ble_proto.h"
 #include "dect2/rid/rid_proto.h"
 #include "dect2/rid/rid_rx.h"
@@ -89,6 +96,17 @@ void filters(App& a) {
     flowNext(10 * gUi);
     if (ImGui::Button("Clear")) { a.engine.rid().clearDrones(); S.sel.clear(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every drone and message heard so far");
+    {
+        static std::string note;
+        const auto& dr = a.rx.rid.drones;
+        flowNext(6 * gUi);
+        if (kit::exportButton("Save CSV...", "The drones heard so far as a table", "rid", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::ridTable(dr)); }, note) < 0) DIAG(481202, "The drone table could not be written (%s).", note.c_str());
+        flowNext(4 * gUi);
+        if (kit::exportButton("Save KML...", "Drone, operator and trail positions for Google Earth", "rid", ".kml", [&] { const auto g = dect2::xport::ridGeo(dr); return dect2::xport::toKml(g.points, g.tracks, "Remote ID"); }, note) < 0) DIAG(481203, "The drone positions file could not be written (%s).", note.c_str());
+        flowNext(4 * gUi);
+        if (kit::exportButton("GPX...", "Drone, operator and trail positions for a GPS app", "rid", ".gpx", [&] { const auto g = dect2::xport::ridGeo(dr); return dect2::xport::toGpx(g.points, g.tracks, "Remote ID"); }, note) < 0) DIAG(481216, "The drone GPX file could not be written (%s).", note.c_str());
+        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     flowBreak();
 }
 
@@ -231,9 +249,10 @@ void mapView(App& a, ImVec2 size) {
                 const float rad = d.direction * 3.14159265f / 180.f;
                 dl->AddLine(q, ImVec2(q.x + std::sin(rad) * r * 2.2f, q.y - std::cos(rad) * r * 2.2f), col, 1.5f * gUi);
             }
-            if (S.map.zoom >= 13 || sel) {
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
                 const std::string s = idOf(d);
-                char b2[48]; snprintf(b2, sizeof b2, "%s", altText(d.height).c_str());
+                char b2[96]; snprintf(b2, sizeof b2, "%s", altText(d.height).c_str());
+                if (sel) { const std::string mine = mylocmap::distanceBearingText(d.lat, d.lon); if (!mine.empty()) snprintf(b2, sizeof b2, "%s  %s", altText(d.height).c_str(), mine.c_str()); }
                 const ImVec2 ts = ImGui::CalcTextSize(s.c_str()), ts2 = ImGui::CalcTextSize(b2);
                 const float w = std::max(ts.x, ts2.x) + 8 * gUi, hh = ts.y + ts2.y + 4 * gUi;
                 const ImVec2 lp(q.x + 14 * gUi, q.y - hh * 0.5f);
@@ -253,7 +272,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show every drone and operator heard");
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);

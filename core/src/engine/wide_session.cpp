@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Wide multi-signal decode: see wide_session.h.
 #include "dect2/engine/wide_session.h"
+#include "dect2/common/diag.h"
 #include "dect2/autodet/autodet.h"
 #include "dect2/channels/freq_db.h"
 #include "dect2/channels/tvchan.h"
@@ -208,6 +212,8 @@ struct WideSession::Impl {
     double lastChange = -100;
     uint64_t dropEvents = 0;
     int listen = 0;
+    std::atomic<int> hunterFocusMode{-1}, hunterFocusEntry{0};
+    int hunterAppliedMode = -1, hunterAppliedCarrier = -1;
 
     // load measurement: a window of data time
     double winWork = 0, winData = 0, loadAnalysis = 0;
@@ -231,6 +237,7 @@ struct WideSession::Impl {
     mutable std::mutex snapMu;
     std::vector<WsEntry> snap;
     WsStatus snapSt;
+    uint64_t snapshotSerial = 0;
     std::atomic<int> identStarted{0};
 
     // ---- the identifier's thread
@@ -359,7 +366,7 @@ struct WideSession::Impl {
         }
         if (k != WsKind::Unknown) { n.e.kind = k; n.e.identity = std::string(autodet::voiceSysName(v.sys)) + " (" + autodet::verdictName(v.verdict) + ")"; return; }
         if (cfg.airband && center > 0 && airBand(abs)) { n.e.kind = WsKind::Am; n.e.identity = "air band (AM)"; return; }
-        if (++n.attempts >= cfg.identAttempts) { n.e.state = WsState::Unidentified; n.e.why = "could not be identified; give it a kind by hand"; }
+        if (++n.attempts >= cfg.identAttempts) { n.e.state = WsState::Unidentified; n.e.why = "could not be identified; give it a kind by hand"; DIAG_DEBUG(914591, "A carrier at the offset %.0f Hz in the wide capture could not be identified as a voice or data mode, so it is left unidentified.", n.e.offsetHz); }
         else n.nextTry = clock + 2.0;
     }
     void applyTv(T& t, const autodet::TvResult& r) {
@@ -368,7 +375,7 @@ struct WideSession::Impl {
         else if (r.signal && r.std != autodet::TvUnknown) {
             t.e.kind = WsKind::NoDecoder; t.e.identity = r.headline;
             t.e.why = std::string(autodet::tvStdName(r.std)) + " is identified; the multi-channel TV decodes DVB-T and DVB-T2 only";
-        } else if (++t.attempts >= cfg.identAttempts) { t.e.state = WsState::Unidentified; t.e.identity = r.headline; t.e.why = "the TV standard could not be identified" + (r.headline.empty() ? std::string() : ": " + r.headline); }
+        } else if (++t.attempts >= cfg.identAttempts) { DIAG_DEBUG(430819, "A TV channel at the offset %.0f Hz in the wide capture could not be identified as DVB-T or DVB-T2, so it is left unidentified.", t.e.offsetHz); t.e.state = WsState::Unidentified; t.e.identity = r.headline; t.e.why = "the TV standard could not be identified" + (r.headline.empty() ? std::string() : ": " + r.headline); }
         else t.nextTry = clock + 1.0;
     }
     void takeResults() {
@@ -559,7 +566,7 @@ struct WideSession::Impl {
         }
         for (auto& [m, v] : want) {
             std::sort(v.begin(), v.end());
-            if (!wmConfigured[m]) { wm.configure(m, cfg.spanRate, 0); wmConfigured[m] = true; }
+            if (!wmConfigured[m]) { wm.configure(m, cfg.spanRate, 0); wmConfigured[m] = true; hunterAppliedMode = -999; }
             auto it = followNow.find(m);
             if (it == followNow.end() || it->second != v) { wm.setFollowOnlyFor(m, true, v); followNow[m] = v; }
             modesFollowed.insert(m);
@@ -578,6 +585,33 @@ struct WideSession::Impl {
             if (v.empty()) continue;
             RxTelemetry t; uint64_t seq = rowSeq[m];
             if (wm.telemetry(m, t, seq)) { rowSeq[m] = seq; bankRows[m] = t.wide; }
+        }
+        // Resolve the GUI's entry ID to the independent WideBank carrier ID.
+        // Selecting by mode alone would allow every decoder bank to play at once.
+        const int desiredMode = hunterFocusMode.load(std::memory_order_relaxed);
+        const int desiredEntry = hunterFocusEntry.load(std::memory_order_relaxed);
+        int selectedMode = 0, selectedCarrier = 0;
+        if (desiredMode && desiredEntry) for (const auto& n : nar) {
+            if (n->e.id != desiredEntry || wsKindStdMode(n->e.kind) != desiredMode) continue;
+            auto bi = bankRows.find(desiredMode);
+            if (bi != bankRows.end()) {
+                const WideCarrier* nearest = nullptr; double distance = 1e30;
+                for (const auto& r : bi->second) {
+                    const double d = std::fabs(r.hz - n->e.offsetHz);
+                    if (d < distance) { distance = d; nearest = &r; }
+                }
+                if (nearest && distance < 15000) { selectedMode = desiredMode; selectedCarrier = nearest->id; }
+            }
+            break;
+        }
+        if (desiredMode < 0) selectedMode = -1;
+        // A change of focused carrier or a newly configured decoder bank needs
+        // one atomic audio switch. Avoid toggling decoder audio every 250 ms:
+        // repeated mute/unmute would clip otherwise continuous speech.
+        if (hunterAppliedMode != selectedMode || hunterAppliedCarrier != selectedCarrier) {
+            wm.setAudioFocus(selectedMode, selectedCarrier);
+            hunterAppliedMode = selectedMode;
+            hunterAppliedCarrier = selectedCarrier;
         }
         const auto vst = vfo.status();
         for (auto& n : nar) {
@@ -614,6 +648,8 @@ struct WideSession::Impl {
         std::vector<WsEntry*> all;
         for (auto& n : nar) if (!n->hidden) all.push_back(&n->e);
         for (auto& t : tvs) all.push_back(&t->e);
+        // a pinned or listened-to entry is never left dropped (it can have been dropped before the user chose it)
+        for (WsEntry* e : all) if ((e->pinned || e->id == listen) && dropped.count(e->id)) { dropped.erase(e->id); lastChange = clock; }
         if (load > b && clock - lastChange >= 1.5) {
             WsEntry* v = nullptr;
             for (WsEntry* e : all) {
@@ -639,7 +675,7 @@ struct WideSession::Impl {
             if (!a.e.active || clock < a.nextTry) continue;
             if (identifying >= kMaxIdentifying) break;
             identifying++;
-            if (!a.idOk) { a.idOk = a.idCh.configure(cfg.spanRate, kIdRate, a.e.offsetHz, 22000); if (!a.idOk) { a.e.state = WsState::Unidentified; a.e.why = "the capture rate is too low to identify"; continue; } }
+            if (!a.idOk) { a.idOk = a.idCh.configure(cfg.spanRate, kIdRate, a.e.offsetHz, 22000); if (!a.idOk) { DIAG_DEBUG_EVERY(198941, 10.0, "The capture rate %.0f Hz is too low to identify a carrier at the offset %.0f Hz, so it stays unidentified.", cfg.spanRate, a.e.offsetHz); a.e.state = WsState::Unidentified; a.e.why = "the capture rate is too low to identify"; continue; } }
             std::vector<cf32> tmp;
             a.idCh.process(x, n, tmp);
             a.idBuf.insert(a.idBuf.end(), tmp.begin(), tmp.end());
@@ -746,6 +782,7 @@ struct WideSession::Impl {
         for (const WsEntry& e : v) st.running += e.state == WsState::Running;
         st.noiseDb = finder.noiseDb(); st.tvPresent = !tvs.empty(); st.tvWidthMhz = tvWidthMhz;
         std::lock_guard<std::mutex> lk(snapMu);
+        st.snapshotSerial = ++snapshotSerial;
         snap = std::move(v); snapSt = st;
     }
 
@@ -816,6 +853,11 @@ void WideSession::useFrequencyDatabase(bool on) { std::lock_guard<std::mutex> lk
 
 WideModes& WideSession::modes() { return p_->wm; }
 MultiTv* WideSession::tv(bool dvbt) { return p_->mtv[dvbt ? 1 : 0].get(); }
+void WideSession::setAudioSolo(int id) { p_->vfo.setAudioSolo(id); }
+void WideSession::setVoiceAudioFocus(int mode, int entryId) {
+    p_->hunterFocusMode.store(mode, std::memory_order_relaxed);
+    p_->hunterFocusEntry.store(entryId, std::memory_order_relaxed);
+}
 void WideSession::setAudioSink(VfoBank::Sink s) { std::lock_guard<std::mutex> lk(p_->sinkMu); p_->sink = std::move(s); }
 bool WideSession::vfoStatusOf(int id, VfoStatus& s) const {
     for (const VfoStatus& v : p_->vfo.status()) if (v.id == id) { s = v; return true; }

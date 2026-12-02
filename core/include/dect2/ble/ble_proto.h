@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Bluetooth LE advertising: the link layer pieces of the advertising physical channel (Core spec vol 6 part B) and the advertising data
 // structures (Core Specification Supplement part A), as nRF Connect and other scanner apps show them. Receive side only: nothing here
 // connects, pairs or answers; a CONNECT_IND is shown as a connection request and never followed.
@@ -53,6 +56,7 @@ struct Adv {
     std::vector<uint8_t> mfr;                 // manufacturer data after the company identifier
     std::string vendor;                       // "Apple: Nearby Info", "Microsoft" ...
     std::string beacon;                       // iBeacon / Eddystone / exposure notification, as text
+    bool beaconDecoded = false;               // beacon holds at least one decoded item (not only raw bytes)
     // CONNECT_IND (shown only, never followed)
     uint32_t connAa = 0; int connInterval = 0;
     // ADV_EXT_IND: the common extended header

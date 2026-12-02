@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // "Save..." and "Auto-save to file" for a message tab: writes the rows as a .txt / .log text (dect2/common/msg_log.h), time in the
 // Time display setting. Auto-save appends each new message to a file chosen by the user (default in the data folder, "messages/<id>.log"),
 // with a new file each day (name-YYYY-MM-DD.log).
@@ -5,6 +8,7 @@
 #pragma once
 #include "../app.h"
 #include "dect2/common/msg_log.h"
+#include "a11y_speech.h"
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -16,6 +20,8 @@ struct State {
     bool loaded = false, autosave = false;
     dect2::msglog::AutoSaver saver;
     std::unordered_set<uint64_t> seen;   // messages already appended (so a list that is trimmed or redrawn never writes twice)
+    std::unordered_set<uint64_t> heard;  // messages the screen reader has seen (the backlog is not spoken when the tab opens)
+    bool heardSeeded = false;
     std::string note;
 };
 
@@ -51,6 +57,16 @@ inline void bar(const char* id, const char* title, const std::vector<dect2::msgl
             if (!s.saver.append(r, z, lab, err)) { s.note = err; s.autosave = false; break; }
         }
         if (s.seen.size() > 20000) s.seen.clear();   // a very long session: forget (rows still in the list would be written again once)
+    }
+    // screen reader (#667): each new message is offered to the speech, the newest one of the frame wins (a11y_speech.h rate-limits it)
+    {
+        const bool speakOn = plat::prefs().getB("screenReader", false);
+        if (!s.heardSeeded) { for (const auto& r : rows) s.heard.insert(rowKey(r)); s.heardSeeded = true; }
+        for (const auto& r : rows) {
+            if (!s.heard.insert(rowKey(r)).second) continue;
+            if (speakOn) a11y::messageQueue().offer((r.mode.empty() ? std::string() : r.mode + ": ") + dect2::msglog::oneLine(r.text));
+        }
+        if (s.heard.size() > 20000) { s.heard.clear(); for (const auto& r : rows) s.heard.insert(rowKey(r)); }
     }
     ImGui::PushID(id);
     if (ImGui::Button(tr("Save..."))) {

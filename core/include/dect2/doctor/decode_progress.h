@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Decode help on top of the Reception Doctor: how far each decoder got (signal, carrier, sync, FEC), when to open the doctor by itself, the clip of a signal
 // that failed (only when the user agrees to that one clip), and the antenna and gain coach. Pure logic, tests in tests/doctor/test_decode_help.cpp.
 #pragma once
@@ -36,6 +39,12 @@ private:
     std::string mode_;
     bool done_ = false;
 };
+
+// May the doctor open by itself now? Never when the user switched that off (userSetting), and never within kQuietAfterGainSec of a gain change
+// made by hand (slider, stage gain, Auto on/off, decimation): the user is tuning and knows what they are doing. lastManualGainSec < 0: none yet.
+// Asking for the doctor (menu, button) is not affected: this only decides the automatic opening.
+constexpr double kQuietAfterGainSec = 60;
+bool autoOpenAllowed(double nowSec, double lastManualGainSec, bool userSetting);
 
 // A clip of the failed signal, as 8-bit interleaved I/Q and a SigMF meta file. Written only after the user agreed to this one clip in the app.
 struct ClipInfo {

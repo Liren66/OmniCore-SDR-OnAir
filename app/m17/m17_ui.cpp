@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // M17 screens: the current transmission (callsigns, CAN, stream type, encryption, duration, META text and position), the activity log,
 // the text messages, the positions on a map (the ADS-B map underneath, as for APRS), the European calling-frequency presets, and a "?"
 // about the Codec 2 library the voice needs.
@@ -200,11 +203,13 @@ void mapView(App& a) {
             const float r = 5.f * gUi;
             dl->AddCircleFilled(q, r, IM_COL32(90, 210, 140, 255));
             dl->AddCircle(q, r, IM_COL32(0, 0, 0, 160), 16, 1.f);
+            if (adsbmap::labelsAt(S.map.zoom, false)) {
             const std::string lb = v.src.empty() ? std::string("?") : v.src;
             const ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
             const ImVec2 lp(q.x + 10 * gUi, q.y - ts.y * 0.5f - 2 * gUi);
             dl->AddRectFilled(lp, ImVec2(lp.x + ts.x + 8 * gUi, lp.y + ts.y + 4 * gUi), IM_COL32(10, 12, 14, 210), 2.f);
             dl->AddText(ImVec2(lp.x + 4 * gUi, lp.y + 2 * gUi), IM_COL32(235, 238, 240, 255), lb.c_str());
+            }
         }
     }
     dl->PopClipRect();
@@ -214,7 +219,7 @@ void mapView(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -263,7 +268,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    if (resultsClearButton("m17")) a.engine.m17().clearResults();
+    if (resultsClearButton("m17")) a.engine.clearResults(33);   // also the whole-span receivers
     const auto& log = a.rx.m17.log;
     if (!ImGui::BeginTable("##m17l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);

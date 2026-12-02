@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The KAIT mode (family 131, engine standard 133, active standard 132, telemetry slot 132) in the group "Kris custom modes": the engine tuning, the mode row, the
 // panel strings, the engine wiring and the transmit registration are in the sources. Text checks only, so it builds without the app.
 #include "dect2/kait/kait_live.h"
@@ -35,7 +38,7 @@ int main() {
     else if (dect2::txPayloadKind("kait") != dect2::TxPayloadKind::Kait) { std::printf("FAIL: payload kind\n"); fails++; }
 
     const std::string table = readSource("app/ui/mode_table.cpp");
-    need("app/ui/mode_table.cpp", table, "{131, \"KAIT\", 15,");
+    need("app/ui/mode_table.cpp", table, "{131, \"KAIT\", 34,");
     const std::string app = readSource("app/app.h");
     { const size_t q = app.find("constexpr int kNumFamilies = "); if (q == std::string::npos || atoi(app.c_str() + q + 29) < 132) { std::printf("FAIL: kNumFamilies does not cover family 131\n"); fails++; } }
     const std::string modeui = readSource("app/panels/modeui.cpp");

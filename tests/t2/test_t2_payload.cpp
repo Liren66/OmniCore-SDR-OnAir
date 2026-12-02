@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // End to end: a DVB-T2 signal that carries real payload (T2-Base and T2-Lite configurations) goes through noise and the whole receiver
 // (sync, L1, channel estimation, de-interleaving, LDPC, BCH), and every decoded baseband frame must equal what was sent.
 #include "dect2/t2/t2gen.h"
@@ -103,7 +106,8 @@ static void runCase(const Case& c) {
     // cases at once, next to other tests) the decoder thread can stall for over a second.
     RxTelemetry t; uint64_t seq = 0;
     size_t seen = 0;
-    for (int i = 0, still = 0; i < 1500 && still < 300; i++) {
+    // 1 s with no new result ends the wait (was 3 s on every round trip: an error-correction block takes milliseconds; docs/CI-FAST.md (4.7))
+    for (int i = 0, still = 0; i < 1500 && still < 100; i++) {
         rx.telemetry(t, seq);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         size_t n;

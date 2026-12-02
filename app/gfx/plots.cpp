@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // spectrum, waterfall, histogram and constellation plots
 #include "../ui/ui_preview.h"
 #include "../app.h"
 #include "imgui_internal.h"   // the drag selftest prints the hovered window and active id on a failure
 #include "plot_util.h"
+#include "plot_split.h"
 #include "tune_drag.h"
 #include "drag_tune.h"
 #include "../ui/touch.h"
@@ -11,11 +15,14 @@
 #include "spec_axis.h"
 #include "spec_paint.h"
 #include "../ui/input_map.h"
-#include "tuner_style.h"
+#include "vfo_marker.h"
+#include "../drm/drm_filter_logic.h"
 #include "../state/tune_worker.h"
 #include "../state/listen_freq.h"
 #include "view_span.h"
 #include "../general/general_panels.h"
+#include "../general/general_names.h"
+#include "dect2/channels/freq_db.h"
 #include "dect2/specan/specan_dsp.h"
 #include <ctime>
 
@@ -59,7 +66,7 @@ static void identifyPlotInput(App& a, int plotId) {
 
 // the "Identify" toggle in the corner of the spectrum, beside the other buttons
 static float identifyButton(App& a, ImVec2 plotMin, ImVec2 plotSize, float rightUsed) {
-    const char* lb = a.identifyTool ? "Identify: on###idbtn" : "Identify###idbtn";
+    const char* lb = a.identifyTool ? tr("Identify: on###idbtn") : tr("Identify###idbtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
     const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;
     const float x = plotMin.x + plotSize.x - rightUsed - w - m;
@@ -179,6 +186,44 @@ static void dragTuneTo(App& a, double mhz) {
     spectrumTune(a, mhz);
     a.centreTuning = keep;
 }
+// Capture the scale at the grab so a hardware retune that moves the view does not feed back into the drag.
+static struct { int plot = -1; float startX = 0; double startMhz = 0, mhzPerPx = 0, lastMhz = 0; } gBandDrag;
+
+static void setupMainBandDrag(const App& a) {
+    if (isGeneralFamily(a.family) || fileVfoActive(a) || a.second.drawing || touch::on() ||
+        a.fmScan.running || a.identifyTool || voiceScoutScanning() || ImGui::GetIO().KeyShift ||
+        !std::isfinite(clickTuneMhz(a, a.freqMhz, false))) return;
+    const double width = channelWidth(a).mhz;
+    if (width > 0) plt::SetupDragBand(a.freqMhz, width / 2, 7 * gUi);
+}
+
+static bool mainBandDrag(App& a, int plotId) {
+    if (gBandDrag.plot == plotId) {
+        if (!ImGui::IsMouseDown(0)) { gBandDrag.plot = -1; return true; }
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const double dx = ImGui::GetIO().MousePos.x - gBandDrag.startX;
+        if (std::fabs(dx) >= 1 || gBandDrag.lastMhz != gBandDrag.startMhz) {
+            const double target = clickTuneMhz(a, gBandDrag.startMhz + dx * gBandDrag.mhzPerPx, false);
+            const double snap = modeChannelStepHz(a);
+            const double mhz = dragtune::snapHz(target * 1e6, snap > 0 ? snap : 1) / 1e6;
+            if (std::isfinite(mhz) && dragtune::changed(gBandDrag.lastMhz * 1e6, mhz * 1e6)) {
+                dragTuneTo(a, mhz);
+                gBandDrag.lastMhz = mhz;
+            }
+        }
+        return true;
+    }
+    if (gBandDrag.plot >= 0 || !plt::IsDragBandHovered()) return false;
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    if (ImGui::IsMouseClicked(0)) {
+        const auto limits = plt::GetPlotLimits();
+        gBandDrag = {plotId, ImGui::GetIO().MousePos.x, a.freqMhz,
+                     (limits.X.Max - limits.X.Min) / plt::GetPlotSize().x, a.freqMhz};
+        return true;
+    }
+    return false;
+}
+
 static void centreClick(App& a, double mhz) {   // the target style's click: the radio centres on it, the view follows
     const double oldC = radioCenterMhz(a);
     spectrumTune(a, mhz);
@@ -218,6 +263,7 @@ static void dragTuneActive(App& a, int plotId) {
 }
 // A new press on the plot body: true when the drag to tune took it
 static bool dragTunePress(App& a, int plotId) {
+    if (voiceScoutScanning()) return false; // Keep RF centre fixed while detecting.
     if (!specDragTunes(a) || gDT.plot >= 0 || !plt::IsPlotHovered()) return false;
     const bool touchUi = touch::on();
     const bool start = touchUi ? touch::longPressHeld() : ImGui::IsMouseClicked(0) && !plt::PressOnScale();
@@ -232,7 +278,39 @@ static bool dragTunePress(App& a, int plotId) {
     return true;
 }
 
+static double gScoutLabelHitMHz = NAN; // current hovered Voice Scout label (spectrum only)
 static void clickToTune(App& a, int plotId) {
+    if (voiceScoutScanning()) {
+        if (plt::IsPlotHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+            !plt::PressOnScale() && std::fabs(ImGui::GetMouseDragDelta(0, 0).x) < 4 &&
+            std::fabs(ImGui::GetMouseDragDelta(0, 0).y) < 4) {
+            // Select the nearest visible Voice Scout line within a small
+            // screen-space hit area (on either side). Unlike a fixed MHz
+            // tolerance, this remains easy to click at any zoom level.
+            const plt::Rect lim = plt::GetPlotLimits();
+            const ImVec2 pos = plt::GetPlotPos(), size = plt::GetPlotSize();
+            const float mx = ImGui::GetIO().MousePos.x;
+            const float hitRadiusPx = 10.f * gUi;
+            float nearestPx = hitRadiusPx;
+            double selectedMhz = NAN;
+            if (size.x > 0 && lim.X.Max > lim.X.Min) {
+                for (const auto& marker : voiceScoutMarkers()) {
+                    if (marker.mhz < lim.X.Min || marker.mhz > lim.X.Max) continue;
+                    const float x = pos.x + (float)((marker.mhz - lim.X.Min) /
+                        (lim.X.Max - lim.X.Min)) * size.x;
+                    const float distPx = std::fabs(mx - x);
+                    if (distPx <= nearestPx) {
+                        nearestPx = distPx;
+                        selectedMhz = marker.mhz;
+                    }
+                }
+            }
+            if (std::isfinite(gScoutLabelHitMHz)) selectedMhz = gScoutLabelHitMHz;
+            if (std::isfinite(selectedMhz)) voiceScoutSelectFrequency(a, selectedMhz);
+        }
+        return;
+    }
+    if (gBandDrag.plot == plotId) { mainBandDrag(a, plotId); return; }
     if (gDT.plot == plotId) { dragTuneActive(a, plotId); return; }   // a drag to tune under way: nothing else takes the mouse
     if (specDragTunes(a) && touch::on() && plt::IsPlotHovered() && !isGeneralFamily(a.family)) touch::claimLongPress(plt::GetPlotPos(), ImVec2(plt::GetPlotPos().x + plt::GetPlotSize().x, plt::GetPlotPos().y + plt::GetPlotSize().y));
     if (generalAutoHovered()) return;   // the mouse is on a General / Auto label
@@ -241,6 +319,7 @@ static void clickToTune(App& a, int plotId) {
     if (fileBoxDrag(a, plotId)) return;
     if (isGeneralFamily(a.family)) { generalPlotMouse(a, plotId); return; }   // the general receiver: its channel marker, without retuning the radio
     if (bandEdgeDrag(a, plotId)) return;
+    if (mainBandDrag(a, plotId)) return;
     if (!plt::IsPlotHovered() || a.fmScan.running) return;
     if (a.identifyTool || ImGui::GetIO().KeyShift) return;   // the Identify tool and Shift+drag select a signal instead of tuning (identifyPlotInput)
     if (specDragTunes(a) && !touch::on() && ImGui::IsMouseClicked(0) && !plt::PressOnScale()) {   // drag to tune takes the press: in a keyboard mode a click on a signal in the sideband still sets its audio frequency (#225)
@@ -319,6 +398,11 @@ ChanWidth channelWidth(const App& a) {
     else if (a.family == 40 && a.engine.running() && a.rx.standard == 41 && a.rx.dvbc.symbolRate > 0) w.mhz = a.rx.dvbc.symbolRate * (1 + a.rx.dvbc.rollOff) / 1e6;
     else if (a.family == 6 && a.engine.running() && a.rx.standard == 7 && a.rx.dvbs.symbolRate > 0) w.mhz = a.rx.dvbs.symbolRate * (1 + a.rx.dvbs.rollOff) / 1e6;
     else if (isGeneralFamily(a.family)) w.mhz = generalChannelWidthMhz(a);
+    else if (a.family == 10 && (!a.engine.running() || a.rx.standard == 11)) {   // DRM: the channel filter choice (Receiver panel), else the occupancy found
+        const double det = a.engine.running() && a.rx.drm.occupancy >= 0 ? a.rx.drm.bandwidthKhz : 0;
+        const int ch = std::max(0, std::min(2, (int)plat::prefs().getI("drmChanFilter", 0)));
+        w.mhz = drmfilter::boxWidthMhz(ch, det);
+    }
     else if (const ModeTuning* mt = modeTuning(a.family + 2)) w.mhz = mt->bandwidthMhz;
     return w;
 }
@@ -413,21 +497,34 @@ void specLookBand(const App& a, double x0, double x1, double centre, bool spectr
 void specLookSet(App& a, int look, bool save);
 
 // The channel band behind the trace (spectrum: a light fill and its edges) or on top of the picture (waterfall: the edges only)
-// The "Simple" tuner look (tuner_style.h): the same band, drawn by the ImGui draw list inside the plot
+// The "Simple" tuner look: the VFO marker (vfo_marker.h), drawn by the ImGui draw list inside the plot
 static void tunerDraw(const App& a, bool spectrum) {
     const ChanWidth cw = channelWidth(a);
     if (cw.mhz <= 0) return;
+    static vmark::Anim anim[2];
+    static char label[2][40];
     const plt::Rect lim = plt::GetPlotLimits();
-    tstyle::In I;
-    I.pmin = plt::GetPlotPos(); I.psize = plt::GetPlotSize(); I.sc = gUi;
-    I.xLo = specaxis::mhzToPx(a.freqMhz - cw.mhz / 2, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
-    I.xHi = specaxis::mhzToPx(a.freqMhz + cw.mhz / 2, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
-    I.xC = specaxis::mhzToPx(a.freqMhz, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
     const int plotId = spectrum ? 0 : 1;
-    I.dragging = bandEdgeDragging(plotId);
-    I.hover = I.dragging ? gEdgeDrag : -1;
-    if (!I.dragging && cw.settable && a.fmMode && plt::IsPlotHovered()) I.hover = specaxis::edgeUnder(ImGui::GetIO().MousePos.x, I.xLo, I.xHi, 6 * gUi);
-    tstyle::draw(ImGui::GetWindowDrawList(), I);
+    vmark::In I;
+    I.pmin = plt::GetPlotPos(); I.psize = plt::GetPlotSize(); I.sc = gUi; I.dt = ImGui::GetIO().DeltaTime; I.spectrum = spectrum;
+    const double xLo = specaxis::mhzToPx(a.freqMhz - cw.mhz / 2, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
+    const double xHi = specaxis::mhzToPx(a.freqMhz + cw.mhz / 2, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
+    I.xC = specaxis::mhzToPx(a.freqMhz, I.pmin.x, I.psize.x, lim.X.Min, lim.X.Max);
+    I.pxPerUnit = I.psize.x / std::max(1e-9, (lim.X.Max - lim.X.Min) * 1e6);
+    I.lo = -cw.mhz / 2 * 1e6; I.hi = cw.mhz / 2 * 1e6;
+    const bool movable = cw.settable && a.fmMode;   // the edges bandEdgeMouse lets the mouse drag
+    I.canLo = I.canHi = movable;
+    I.accent = pal::accent(); I.tabBg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg); I.tabText = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    if (gBandDrag.plot == plotId) I.drag = vmark::Body;
+    else if (bandEdgeDragging(plotId)) I.drag = gEdgeDrag == 0 ? vmark::EdgeLo : vmark::EdgeHi;
+    else if (!movable && plt::IsDragBandHovered()) I.hover = vmark::Body;
+    else if (movable && gEdgeDrag < 0 && plt::IsPlotHovered() && xHi - xLo >= 12 * gUi) {
+        const int e = specaxis::edgeUnder(ImGui::GetIO().MousePos.x, xLo, xHi, 6 * gUi);
+        I.hover = e == 0 ? vmark::EdgeLo : e == 1 ? vmark::EdgeHi : vmark::None;
+    }
+    snprintf(label[plotId], sizeof label[0], "BW %s", widthText(cw.mhz).c_str());
+    I.label = label[plotId];
+    vmark::draw(ImGui::GetWindowDrawList(), I, anim[plotId]);
 }
 
 static void channelBandMain(const App& a, bool fill) {
@@ -443,7 +540,16 @@ static void channelBandMain(const App& a, bool fill) {
     plt::PlotInfLines("bandedges", edges, 2, es);
 }
 
-static void channelBand(const App& a, bool fill) { channelBandMain(a, fill); vfoBands(a, fill); }   // + the multi-VFO channels' bands
+static void channelBand(const App& a, bool fill) {
+    if (voiceScoutScanning()) {
+        // Hide only the normal yellow tuning cursor/red passband. Preserve
+        // the independent VFO tracking bands (blue, green, etc.).
+        vfoBands(a, fill);
+        return;
+    }
+    channelBandMain(a, fill);
+    vfoBands(a, fill);
+}   // + the multi-VFO channels' bands
 
 // "BW 7 MHz auto" in the top right corner of the spectrum: the width the band shows, and a click opens channelWidthPopup().
 // Left out when it would cover yLabel, which the plot draws in its top left corner.
@@ -480,7 +586,7 @@ void channelWidthButton(App& a, ImVec2 plotMin, ImVec2 plotSize, const char* yLa
 void wideSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     gWideBtnW = 0;
     if (!modeSupportsWide(a.family)) return;
-    const char* lb = a.wideDecode ? "Whole span: on###widebtn" : "Whole span###widebtn";
+    const char* lb = a.wideDecode ? tr("Whole span: on###widebtn") : tr("Whole span###widebtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
     const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;
     const float x = plotMin.x + plotSize.x - gBwBtnW - w - m;
@@ -547,7 +653,7 @@ void multiSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     const WholeSpanTv ws = wholeSpanTvState(a);
     if (!ws.offered) return;
     const bool run = a.engine.multiChannelActive();
-    const char* lb = a.mtvOn && ws.usable ? "Whole span: on###mtvbtn" : "Whole span###mtvbtn";
+    const char* lb = a.mtvOn && ws.usable ? tr("Whole span: on###mtvbtn") : tr("Whole span###mtvbtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
     const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;
     const float x = plotMin.x + plotSize.x - gBwBtnW - w - m;
@@ -639,6 +745,96 @@ static void wideMarkers(App& a) {
     }
 }
 
+// Voice scout markers: temporary per-hit overlays, aligned with the existing
+// carrier and VFO tracking lines. They do not change the saved marker list.
+// Plot only in the spectrum; the currently listened-to hit is blue, active hits green,
+// and idle hits subdued. Only the log owns their lifetime/expiry.
+static void voiceScoutMarkerLayer(const App& a) {
+    gScoutLabelHitMHz = NAN;
+    if (!voiceScoutScanning()) return;
+    const auto hits = voiceScoutMarkers();
+    if (hits.empty()) return;
+    const auto lim = plt::GetPlotLimits();
+    std::vector<double> idle, active, selected;
+    idle.reserve(hits.size()); active.reserve(hits.size()); selected.reserve(1);
+    for (const auto& h : hits) {
+        if (h.mhz < lim.X.Min || h.mhz > lim.X.Max) continue;
+        if (h.selected) selected.push_back(h.mhz);
+        else if (h.active) active.push_back(h.mhz);
+        else idle.push_back(h.mhz);
+    }
+    auto draw = [](const char* id, const std::vector<double>& f, ImVec4 color, float weight) {
+        if (f.empty()) return;
+        plt::Spec style; style.LineColor = color; style.LineWeight = weight;
+        plt::PlotInfLines(id, f.data(), (int)f.size(), style);
+    };
+    draw("##scout_idle", idle, ImVec4(0.55f, 0.65f, 0.72f, 0.32f), 1.f);
+    draw("##scout_active", active, ImVec4(0.35f, 0.90f, 0.48f, 0.80f), 1.3f);
+    draw("##scout_listen", selected, ImVec4(0.25f, 0.66f, 1.0f, 0.95f), 2.f);
+    // Use the same collision-aware placement and hit testing as the memory
+    // channel labels (autolabel_logic.h). A label stays centred on its RF
+    // frequency and neighbouring labels move into additional rows.
+    gScoutLabelHitMHz = NAN;
+    const ImVec2 pos = plt::GetPlotPos(), size = plt::GetPlotSize();
+    if (size.x <= 0 || size.y < 60 * gUi || lim.X.Max <= lim.X.Min) return;
+    autolabel::Store store;
+    for (const auto& h : hits) {
+        if (h.id <= 0 || h.mhz < lim.X.Min || h.mhz > lim.X.Max) continue;
+        autolabel::Label l;
+        l.mhz = h.mhz;
+        char id[8]; snprintf(id, sizeof id, "%02d", h.id);
+        l.text = id;
+        l.src = autolabel::Memories; // preserves distinct numbers at nearby frequencies
+        l.prio = h.selected ? 20.f : h.active ? 10.f : 0.f;
+        store.add(std::move(l));
+    }
+    store.finish();
+    if (!store.size()) return;
+    const float fs = ImGui::GetFontSize() * 0.86f;
+    const float padX = 4 * gUi, rowH = fs + 4 * gUi;
+    const float rowGap = 7 * gUi, triH = 5 * gUi;
+    const float y0 = pos.y + ImGui::GetTextLineHeight() + 8 * gUi;
+    autolabel::View view;
+    view.loMhz = lim.X.Min; view.hiMhz = lim.X.Max;
+    view.px0 = pos.x + 2 * gUi;
+    view.px1 = pos.x + size.x - 2 * gUi;
+    view.ax0 = pos.x; view.ax1 = pos.x + size.x;
+    view.maxRows = std::max(1, std::min(3, (int)((size.y * 0.3f - (y0 - pos.y)) / (rowH + rowGap))));
+    view.padX = padX; view.gap = 4 * gUi;
+    ImFont* font = ImGui::GetFont();
+    const auto layout = autolabel::layout(store, view, [&](const autolabel::Label& l, bool) {
+        return font->CalcTextSizeA(fs, FLT_MAX, 0, l.text.c_str()).x + 2 * padX + 3 * gUi;
+    });
+    const ImVec2 mp = ImGui::GetMousePos();
+    const bool plotHover = plt::IsPlotHovered() && !ImGui::IsAnyItemActive();
+    const int hot = plotHover ? autolabel::hit(layout, mp.x, mp.y, y0, rowH, rowGap) : -1;
+    if (hot >= 0) gScoutLabelHitMHz = store.at(layout.placed[(size_t)hot].idx).mhz;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), true);
+    for (size_t i = 0; i < layout.placed.size(); ++i) {
+        const auto& p = layout.placed[i];
+        const auto& l = store.at(p.idx);
+        const float y = y0 + p.row * (rowH + rowGap);
+        const bool hovered = (int)i == hot;
+        // As with memory labels, a small triangle points to the actual line,
+        // even when the label has been displaced into a different row.
+        const ImU32 yellow = IM_COL32(240, 215, 100, 255);
+        dl->AddTriangleFilled(ImVec2(p.cx - triH * 0.8f, y + rowH + 1),
+                              ImVec2(p.cx + triH * 0.8f, y + rowH + 1),
+                              ImVec2(p.cx, y + rowH + triH + 1), yellow);
+        dl->AddRectFilled(ImVec2(p.x0, y), ImVec2(p.x1, y + rowH),
+                          hovered ? IM_COL32(40, 46, 54, 245) : IM_COL32(14, 16, 20, 190), 3 * gUi);
+        if (hovered) dl->AddRect(ImVec2(p.x0, y), ImVec2(p.x1, y + rowH), yellow, 3 * gUi);
+        dl->AddText(font, fs, ImVec2(p.x0 + padX + 3 * gUi, y + (rowH - fs) * 0.5f),
+                    IM_COL32(240, 238, 230, 255), l.text.c_str());
+    }
+    dl->PopClipRect();
+    if (hot >= 0) {
+        ImGui::SetTooltip("Voice Scout %s: %s", store.at(layout.placed[(size_t)hot].idx).text.c_str(),
+                          plt::formatFreqUnit(gScoutLabelHitMHz).c_str());
+    }
+}
+
 // The user's frequency markers: a dashed-looking line on both plots, on the spectrum with its number and frequency at the top
 static const std::vector<double>& markers(const App& a) {
     static std::string text = "\x01"; static std::vector<double> v;
@@ -659,6 +855,54 @@ static void markerLayer(const App& a, bool labels) {
     }
 }
 
+// Channels other people shared for the saved country and city (Spectrum display > Shared channels): a thin line, and on the spectrum the name
+static void sharedLayer(App& a, bool labels) {
+    const std::vector<SharedMark>& m = sharedMarks(a);
+    if (m.empty()) return;
+    const plt::Rect lim = plt::GetPlotLimits();
+    std::vector<double> xs;
+    for (const auto& k : m) if (k.mhz >= lim.X.Min && k.mhz <= lim.X.Max) xs.push_back(k.mhz);
+    if (xs.empty()) return;
+    plt::Spec ms; ms.LineColor = ImVec4(0.45f, 0.78f, 0.95f, labels ? 0.5f : 0.3f); ms.LineWeight = 1.f;
+    plt::PlotInfLines("##sharedch", xs.data(), (int)xs.size(), ms);
+    if (!labels) return;
+    size_t i = 0;
+    for (const auto& k : m) {
+        if (k.mhz < lim.X.Min || k.mhz > lim.X.Max) continue;
+        plt::PlotText(k.label.c_str(), k.mhz, lim.Y.Max, ImVec2(0, bandPlanStripHeight() * 0.5f + 16 * gUi + (float)(2 + i++ % 3) * ImGui::GetTextLineHeight()));
+    }
+}
+
+// The manual notches (app/panels/notch_ui.cpp): a thin dashed line at each one, with a small label on the spectrum; red when on, grey when off.
+// The spectrum is measured after the notches, so a notched carrier reads low there (the tooltip says so).
+static void notchLayer(const App& a, bool labels) {
+    const std::vector<Notch> nl = notchList(a);
+    if (nl.empty()) return;
+    const plt::Rect lim = plt::GetPlotLimits();
+    const ImVec2 pp = plt::GetPlotPos(), ps = plt::GetPlotSize();
+    const double span = lim.X.Max - lim.X.Min;
+    if (!(span > 0)) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (size_t i = 0; i < nl.size(); i++) {
+        const double f = notchAxisMhz(a, nl[i]);
+        if (f < lim.X.Min || f > lim.X.Max) continue;
+        const float x = pp.x + (float)((f - lim.X.Min) / span) * ps.x;
+        const ImVec4 c = nl[i].enabled ? pal::badRed() : pal::grey(0.7f);
+        const ImU32 col = ImGui::GetColorU32(ImVec4(c.x, c.y, c.z, labels ? 0.85f : 0.55f));
+        for (float y = pp.y; y < pp.y + ps.y; y += 8 * gUi) dl->AddLine(ImVec2(x, y), ImVec2(x, std::min(pp.y + ps.y, y + 4 * gUi)), col, 1.f);
+        if (!labels) continue;
+        char lb[48]; snprintf(lb, sizeof lb, "N%zu %.0f Hz", i + 1, nl[i].widthHz);
+        const ImVec2 ts = ImGui::CalcTextSize(lb);
+        const float lx = std::min(x + 3 * gUi, pp.x + ps.x - ts.x - 2 * gUi), ly = pp.y + ps.y - ts.y - 3 * gUi - ImGui::GetFontSize() * 2.2f - (float)(i % 2) * ts.y;
+        dl->AddRectFilled(ImVec2(lx - 2 * gUi, ly - 1), ImVec2(lx + ts.x + 2 * gUi, ly + ts.y + 1), IM_COL32(0, 0, 0, 120), 2 * gUi);
+        dl->AddText(ImVec2(lx, ly), ImGui::GetColorU32(c), lb);
+        const ImVec2 mp = ImGui::GetMousePos();
+        if (plt::IsPlotHovered() && std::fabs(mp.x - x) < 4 * gUi && mp.y >= pp.y && mp.y <= pp.y + ps.y)
+            ImGui::SetTooltip("%s", nl[i].follow ? tr("Notch (follows the tuning). The spectrum shows the signal after the notch, so a carrier under it reads low here.")
+                                                 : tr("Notch (stays at this RF frequency). The spectrum shows the signal after the notch, so a carrier under it reads low here."));
+    }
+}
+
 constexpr double kFreqSpanMinMhz = 0.001;   // 1 kHz at full zoom-in
 
 // The spectrum and the waterfall share one frequency axis: panning or zooming either moves both, and a retune brings both back to the band.
@@ -667,7 +911,11 @@ static void setupFreqAxis(const App& a) {
     static double lastC = 0, lastFs = 0;
     const double rc = radioCenterMhz(a);   // the axis shows the radio's real centre, so a signal sits at its true frequency
     const double bLo = rc - fs / 2, bHi = rc + fs / 2, span = gXHi - gXLo;
-    if (lastFs != fs || !(gXHi > gXLo) || (lastC != rc && span >= lastFs * 0.999)) { gXLo = bLo; gXHi = bHi; }   // a new band, or a view that showed all of the old one
+    // Voice Scout keeps the existing user-controlled view during its deferred
+    // capture retune. The plot itself performs the live pan through axis links.
+    if (voiceScoutScanning() && gXHi > gXLo && lastFs == fs) {
+        lastC = rc; lastFs = fs;
+    } else if (lastFs != fs || !(gXHi > gXLo) || (lastC != rc && span >= lastFs * 0.999)) { gXLo = bLo; gXHi = bHi; }   // a new band, or a view that showed all of the old one
     else if (lastC != rc) {   // a retune keeps the user's zoom (#238): the same view if the channel is still in it, else the same span around the channel
         const double chan = a.freqMhz;
         double lo = chan >= gXLo && chan <= gXHi ? gXLo : chan - span / 2;
@@ -678,7 +926,10 @@ static void setupFreqAxis(const App& a) {
     plt::SetupAxisLimits(plt::X1, rc - fs / 2, rc + fs / 2, plt::Cond_Once);
     plt::SetupAxisLinks(plt::X1, &gXLo, &gXHi);
     plt::SetupAxisFormat(plt::X1, "%freq");
-    plt::SetupAxisConstraints(plt::X1, rc - fs / 2, rc + fs / 2);   // pan and zoom stay inside the band the radio hears
+    // During Voice Scout, let the existing plot panner move the visible axis
+    // continuously, even past the fixed IQ capture. The scanner retunes after
+    // the gesture is idle; normal operation keeps the original band clamp.
+    if (!voiceScoutScanning()) plt::SetupAxisConstraints(plt::X1, rc - fs / 2, rc + fs / 2);
     plt::SetupAxisSpan(plt::X1, std::min(kFreqSpanMinMhz, fs), fs);   // the wheel stops where the zoom slider does (#425, #442)
 }
 
@@ -733,7 +984,9 @@ static void applyFreqZoomSlider(App& a, float zoom) {
 }
 
 static void syncSpecZoomFromFreqView(App& a) {
-    specFreqViewUpdate(a);
+    // Keep the view under the pointer while scouting. The usual update
+    // clamps it to the *old* IQ capture and makes a drag appear stuck.
+    if (!voiceScoutScanning()) specFreqViewUpdate(a);
     if (gXHi > gXLo) a.specZoom = freqZoomFromSpan(a, gXHi - gXLo);
 }
 
@@ -741,6 +994,8 @@ static bool gFreqZoomSliderActive = false;
 
 // Target mode: the view keeps the tuner marker in its middle. Switching to it, or tuning in it, eases the view over (a drag or a pinned view stops it).
 static void followTunerMarker(App& a) {
+    // A scan view is owned by the user, not by the tuner marker.
+    if (voiceScoutScanning()) return;
     static bool lastCentre = false, follow = false; static double lastMarker = 0;
     const bool centre = a.centreTuning && a.tuningMode != 1 && !a.fmMode;
     if (centre && (!lastCentre || std::fabs(a.freqMhz - lastMarker) > 1e-9)) follow = true;
@@ -783,7 +1038,13 @@ static void setLinkedDbRange(App& a, float lo, float hi) {
 static void dbRangeSliders(App& a, ImVec2 colMin, float colW, float h) {
     if (colW < 28 * gUi || h < 120 * gUi) return;
     gFreqZoomSliderActive = false;
-    const float sw = std::min(22.f * gUi, colW - 4 * gUi);
+    const float sw = std::min(26.f * gUi, colW - 4 * gUi);
+    // a thick grab (12 px at 1x) is easy to see and hit; the hover and drag states step up in brightness
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 12.f * gUi);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, pal::accent());
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    struct Pop { ~Pop() { ImGui::PopStyleColor(3); ImGui::PopStyleVar(); } } popStyle;
     const float labelH = ImGui::GetTextLineHeight();
     const float gap = 4 * gUi;
     const float trackH = std::max(32.f * gUi, (h - 3 * (labelH + gap) - 2 * gap) / 3.f);
@@ -802,10 +1063,12 @@ static void dbRangeSliders(App& a, ImVec2 colMin, float colW, float h) {
     ImGui::SetCursorScreenPos(ImVec2(sliderX(), y));
     ImGui::PushID("dbz");
     float zoom = a.specZoom;
-    if (ImGui::VSliderFloat("##specfreqzoom", ImVec2(sw, trackH), &zoom, 0.f, 1.f, "")) a.specZoom = zoom;
+    const bool zoomChanged = ImGui::VSliderFloat("##specfreqzoom", ImVec2(sw, trackH), &zoom, 0.f, 1.f, "");
+    if (zoomChanged) a.specZoom = zoom;
     if (ImGui::IsItemActive()) a.specZoom = zoom;
     gFreqZoomSliderActive = ImGui::IsItemActive();
-    if (gFreqZoomSliderActive) applyFreqZoomSlider(a, a.specZoom);
+    if (gFreqZoomSliderActive || zoomChanged) applyFreqZoomSlider(a, a.specZoom);   // a drag, or a mouse-wheel notch
+    if (zoomChanged && !ImGui::IsItemActive()) save = true;
     if (ImGui::IsItemDeactivatedAfterEdit()) save = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Frequency zoom (top = narrowest view, down to about 1 kHz)"));
     ImGui::PopID();
@@ -824,6 +1087,7 @@ static void dbRangeSliders(App& a, ImVec2 colMin, float colW, float h) {
         a.yMax = hi;
         a.wf.maxDb = hi;
         a.wf.autoTrack = a.specAutoDb = false;
+        if (!ImGui::IsItemActive()) save = true;   // a mouse-wheel notch
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) save = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Top of the dB range (higher = more vertical stretch)"));
@@ -843,6 +1107,7 @@ static void dbRangeSliders(App& a, ImVec2 colMin, float colW, float h) {
         a.yMin = lo;
         a.wf.minDb = lo;
         a.wf.autoTrack = a.specAutoDb = false;
+        if (!ImGui::IsItemActive()) save = true;   // a mouse-wheel notch
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) save = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Bottom of the dB range (raises or lowers the trace on screen)"));
@@ -918,12 +1183,20 @@ void specFreqViewUpdate(const App& a) {
     const double fs = (a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate) / 1e6;
     static double lastC = 0, lastFs = 0;
     const double rc = radioCenterMhz(a);
-    if (lastC != rc || lastFs != fs || !(gXHi > gXLo)) { const auto v = tunedrag::viewAfterRetune(gXLo, gXHi, rc, fs, gXHi > gXLo && lastFs == fs); gXLo = v.lo; gXHi = v.hi; }
+    if (!voiceScoutScanning() || lastFs != fs || !(gXHi > gXLo)) {
+        if (lastC != rc || lastFs != fs || !(gXHi > gXLo)) { const auto v = tunedrag::viewAfterRetune(gXLo, gXHi, rc, fs, gXHi > gXLo && lastFs == fs); gXLo = v.lo; gXHi = v.hi; }
+        const double bLo = rc - fs / 2, bHi = rc + fs / 2;
+        if (gXLo < bLo) { const double s = gXHi - gXLo; gXLo = bLo; gXHi = gXLo + s; }
+        if (gXHi > bHi) { const double s = gXHi - gXLo; gXHi = bHi; gXLo = gXHi - s; }
+    }
     lastC = rc;
     lastFs = fs;
-    const double bLo = rc - fs / 2, bHi = rc + fs / 2;
-    if (gXLo < bLo) { const double s = gXHi - gXLo; gXLo = bLo; gXHi = gXLo + s; }
-    if (gXHi > bHi) { const double s = gXHi - gXLo; gXHi = bHi; gXLo = gXHi - s; }
+}
+
+void specFreqViewShift(double deltaMHz) {
+    if (!std::isfinite(deltaMHz) || !(gXHi > gXLo)) return;
+    gXLo += deltaMHz;
+    gXHi += deltaMHz;
 }
 
 void specFreqViewGet(double& loMhz, double& hiMhz) {
@@ -1340,6 +1613,11 @@ void specDisplayPopup(App& a) {
     ghostMenu(a, save);
     if (ImGui::Checkbox(tr("Peak markers"), &a.specPeaks)) save = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Frequency and level of the strongest peaks in view"));
+    {
+        bool sc = plat::prefs().getB("scanDbOverlay", false);
+        if (ImGui::Checkbox(tr("Shared channels"), &sc)) plat::prefs().setB("scanDbOverlay", sc);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Names of the channels other people shared for your country and city (Scan > Shared channels). Turning it on downloads that list from github.com/adswill/OnAir-channels."));
+    }
     if (ImGui::Checkbox(tr("Level at the cursor"), &a.specReadout)) save = true;
     if (ImGui::Checkbox(tr("Fill under the line"), &a.specFill)) save = true;
     ImGui::SetNextItemWidth(110 * gUi);
@@ -1547,6 +1825,10 @@ static float tuneStyleButtons(App& a, ImVec2 plotMin, ImVec2 plotSize, float rig
 // Dragging the spectrum or waterfall pans the view (plot.cpp). A drag that runs past the band the radio captures retunes the radio centre by
 // the overflow, at most about 14 times a second and coalesced; a file or a stopped radio only pans within its band.
 static void dragRetune(App& a) {
+    // Voice Scout uses the same live axis-link panning as the normal plots.
+    // Its scan controller follows the visible range and retunes only after
+    // one second of inactivity, so there is no extra overflow to accumulate.
+    if (voiceScoutScanning() || gBandDrag.plot >= 0 || plt::IsDragBandHovered()) return;
     static tunedrag::Pacer pacer;
     const double ov = plt::PanOverflowX();
     static bool dragSaved = true;
@@ -1606,7 +1888,14 @@ static void specLookCursor(const App& a, int plotId, ImVec2 pos, ImVec2 size) {
     const slook::Rgba& c = curLook(a).label;
     ImGui::GetWindowDrawList()->AddLine(ImVec2(x, pos.y), ImVec2(x, pos.y + size.y), ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 0.28f)), 1.f);
 }
-static void specLookTip(const App& a, double mhz, double db, bool dbm, ImVec2 pos, ImVec2 size, bool approx = false) {
+// The name of the memory or known frequency within 3 kHz of mhz, for the waterfall readout (empty when none)
+static std::string specLookName(double mhz) {
+    std::vector<gennames::NamedMhz> list;
+    for (const auto& m : memoryBank().all()) list.push_back({m.freqHz / 1e6, m.name});
+    for (const auto& e : dect2::builtinFrequencies()) list.push_back({e.hz / 1e6, e.name});
+    return gennames::nearestName(list, mhz, 0.003);
+}
+static void specLookTip(const App& a, double mhz, double db, bool dbm, ImVec2 pos, ImVec2 size, bool approx = false, const std::string& name = std::string()) {
     const slook::LookSet& L = curLook(a);
     const plt::Rect r = plt::GetPlotLimits();
     const double perPx = (r.X.Max - r.X.Min) / std::max(1.f, size.x);
@@ -1614,9 +1903,11 @@ static void specLookTip(const App& a, double mhz, double db, bool dbm, ImVec2 po
     char lb[64];
     if (std::isfinite(db)) snprintf(lb, sizeof lb, "%.*f MHz  %s%.1f %s", dec, mhz, approx ? "~" : "", db, dbm ? "dBm" : "dB");
     else snprintf(lb, sizeof lb, "%.*f MHz", dec, mhz);
+    std::string text = lb;
+    if (!name.empty()) text += "\n" + name;   // the memory or known frequency's name on its own line
     ImFont* font = L.monoLabels && a.mono ? a.mono : ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
-    const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, lb);
+    const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, text.c_str());
     const ImVec2 m = ImGui::GetIO().MousePos;
     const float pad = 5 * gUi;
     float bx = m.x + 14 * gUi, by = m.y - ts.y - 2 * pad - 10 * gUi;
@@ -1627,7 +1918,7 @@ static void specLookTip(const App& a, double mhz, double db, bool dbm, ImVec2 po
     const ImVec2 p0(std::round(bx), std::round(by)), p1(std::round(bx + ts.x + 2 * pad), std::round(by + ts.y + 2 * pad));
     dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(v4(L.tipBg)), 2 * gUi);
     dl->AddRect(p0, p1, ImGui::ColorConvertFloat4ToU32(v4(L.tipBorder)), 2 * gUi);
-    dl->AddText(font, fs, ImVec2(p0.x + pad, p0.y + pad), ImGui::ColorConvertFloat4ToU32(v4(L.tipText)), lb);
+    dl->AddText(font, fs, ImVec2(p0.x + pad, p0.y + pad), ImGui::ColorConvertFloat4ToU32(v4(L.tipText)), text.c_str());
 }
 
 // ---- View > Controls: the wheel and the extra key actions over the spectrum and waterfall (ui/input_map.h) ----
@@ -1660,9 +1951,28 @@ static std::string stepText(int hz) {
 // Before BeginPlot of the spectrum or the waterfall: what the wheel does there. The zoom kinds tell the plot which axes to move; the
 // others (tune, pan, scroll, nothing) are done here and take the wheel away from the plot. With the default settings: nothing is changed.
 static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
+    // Spectrum zoom and pan remain available while Voice scout is open.
     const inputmap::Settings& st = inputmap::settings();
-    if (st.wheelIsDefault()) return;
     ImGuiIO& io = ImGui::GetIO();
+    // This simple, unmodified-wheel preference takes precedence over the advanced Controls mappings.
+    // Modified-wheel shortcuts (Ctrl/Shift/Alt) still follow their existing mappings.
+    if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.KeySuper) {
+        if (a.specWheelAction == 2) { plt::SetNextWheelAxes(3); return; } // always zoom, including on the VFO
+        if (a.specWheelAction == 1) {
+            plt::SetNextWheelAxes(0); // never let BeginPlot zoom with a tuning notch
+            if (io.MouseWheel == 0) return;
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            if (!ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), false)
+                || !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+                || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive()
+                || mouseOnScaleBar()) return;
+            static float acc[2] = {};
+            tuneBySteps(a, inputmap::wheelSteps(acc[(int)area], io.MouseWheel, st.wheelNotch));
+            io.MouseWheel = 0; // consume even fractional notches so they cannot also zoom
+            return;
+        }
+    }
+    if (st.wheelIsDefault()) return;
     const inputmap::Wheel w = st.wheelFor(area, inputmap::comboOf(io.KeyShift, io.KeyCtrl, io.KeyAlt));
     plt::SetNextWheelAxes(inputmap::zoomAxes(w));
     const float wheel = io.MouseWheel != 0 ? io.MouseWheel : (io.KeyShift ? io.MouseWheelH : 0.f);
@@ -1672,9 +1982,9 @@ static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
         || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive() || mouseOnScaleBar()) return;
     using inputmap::Wheel;
     switch (w) {
-        case Wheel::Tune: {
+        case Wheel::Tune: case Wheel::Tune10: {
             static float acc = 0;
-            tuneBySteps(a, inputmap::wheelSteps(acc, wheel, st.wheelNotch));
+            tuneBySteps(a, inputmap::wheelSteps(acc, wheel, st.wheelNotch) * inputmap::tuneMult(w));
             break;
         }
         case Wheel::PanFreq:
@@ -1701,15 +2011,22 @@ static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
     io.MouseWheel = 0; io.MouseWheelH = 0;
 }
 
+namespace ui2 { extern bool gFreqHovered; }   // ui2_widgets.cpp: the mouse (or the keyboard digit) is on a frequency readout
+
 // The key and button actions that are not tied to one place in the code. hov: the mouse is over the plots (the plot-only ones need it).
 static void extraInputActions(App& a, bool hov) {
     using namespace inputmap;
     Settings& st = settings();
     // tuning and the step work anywhere in the window (not only over the plots), except while typing in a text box (pressed() checks that)
+    // On a frequency readout the arrow keys belong to the digits (freqDigitsFor: up/down change the digit, left/right pick another), so the
+    // arrow-bound tune and step actions stand aside, or one press would change the frequency twice (#547).
+    const bool onDigits = ui2::gFreqHovered && (ImGui::IsKeyDown(ImGuiKey_UpArrow) || ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_LeftArrow) || ImGui::IsKeyDown(ImGuiKey_RightArrow));
+    if (!onDigits) {
     if (pressed(Action::TuneUp, true)) tuneBySteps(a, 1);
     if (pressed(Action::TuneDown, true)) tuneBySteps(a, -1);
     if (pressed(Action::StepNext)) { st.stepHz = stepShift(st.stepHz, 1); save(); toast(std::string(tr("Tuning step")) + ": " + stepText(st.stepHz)); }
     if (pressed(Action::StepPrev)) { st.stepHz = stepShift(st.stepHz, -1); save(); toast(std::string(tr("Tuning step")) + ": " + stepText(st.stepHz)); }
+    }
     if (hov) {
         if (gXHi > gXLo) {
             const double sp = gXHi - gXLo;
@@ -1749,13 +2066,14 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
     const slook::LookSet& L = curLook(a);
     plt::SetNextPlotLook(plotLook(a, true));
     wheelPolicy(a, inputmap::Area::Spectrum, size);
-    if (isGeneralFamily(a.family)) generalVfoWheel(a, ImGui::GetCursorScreenPos(), size, gXLo, gXHi);   // the wheel over the VFO steps it
-    plt::SetNextZoomMarker(a.freqMhz, 10 * gUi);
+    if (a.specWheelAction == 0 && isGeneralFamily(a.family)) generalVfoWheel(a, ImGui::GetCursorScreenPos(), size, gXLo, gXHi);   // default: wheel over VFO tunes
+    if (!voiceScoutScanning()) plt::SetNextZoomMarker(a.freqMhz, 10 * gUi);
     plt::SetNextDragTune(specDragTunes(a), std::round(ImGui::GetFontSize() * 1.5f));   // the frequency labels along the bottom edge are the scale that pans
-    if (plt::BeginPlot("##spec", size, plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Overlay | plt::Flags_NoDoubleReset | (a.specSmoothZoom ? plt::Flags_SmoothZoom : 0) | extraFlags | ((isGeneralFamily(a.family) && generalDragging(0)) || bandEdgeDragging(0) || fileBoxDragging(0) ? plt::Flags_NoPan : 0) | (a.identifyTool ? plt::Flags_NoPan : 0) | (ImGui::GetIO().KeyShift ? plt::Flags_NoDrag : 0))) {
+    if (plt::BeginPlot("##spec", size, plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Overlay | plt::Flags_NoDoubleReset | (a.specSmoothZoom ? plt::Flags_SmoothZoom : 0) | extraFlags | (!voiceScoutScanning() && ((isGeneralFamily(a.family) && generalDragging(0)) || bandEdgeDragging(0) || fileBoxDragging(0)) ? plt::Flags_NoPan : 0) | (a.identifyTool ? plt::Flags_NoPan : 0) | (ImGui::GetIO().KeyShift ? plt::Flags_NoDrag : 0))) {
         drawn = true;
         plt::SetupAxes(nullptr, kYLabel, (a.specGrid ? 0 : plt::AxisFlags_NoGridLines), plt::AxisFlags_Inside | (a.specGrid ? 0 : plt::AxisFlags_NoGridLines));   // the frequencies along the bottom edge, inside, as in SDR++
         setupFreqAxis(a);
+        setupMainBandDrag(a);
         // The dB range follows the spectrum dB fields and the keys: a change there sets the axis at once (the plot otherwise keeps the
         // range the mouse dragged or zoomed to, and that range is written back into the fields, so the two never disagree) (#91)
         static float setMin = 1, setMax = 0;
@@ -1940,8 +2258,15 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
         fileSpikeAndEdges(a, 0, plotMin, plotSize);
         multiMarkers(a);
         markerLayer(a, true);
+        sharedLayer(a, true);
+        notchLayer(a, true);
         autoLabelsDraw(a, 0, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
+        voiceScoutMarkerLayer(a); // labels above ordinary channel names; selectable as well as the lines
         generalAutoPlot(a, 0, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
+        if (voiceScoutScanning() && plt::IsPlotHovered() &&
+            ((ImGui::IsMouseDragging(0, 3.f) || ImGui::IsMouseDragging(1, 3.f) || ImGui::IsMouseDragging(2, 3.f)) ||
+             ImGui::GetIO().MouseWheel != 0 || ImGui::GetIO().MouseWheelH != 0))
+            voiceScoutSpectrumInteraction(a);
         clickToTune(a, 0);
         identifyPlotInput(a, 0);
         visLo = plt::GetPlotLimits().X.Min; visHi = plt::GetPlotLimits().X.Max;
@@ -1958,7 +2283,7 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
         const float sh = bandPlanStripHeight();
         drawBandPlanStrip(ImGui::GetWindowDrawList(), plotMin.x, plotMin.x + plotSize.x, plotMin.y - sh, sh, visLo, visHi);
         channelWidthButton(a, plotMin, plotSize, kYLabel); wideSwitch(a, plotMin, plotSize); multiSwitch(a, plotMin, plotSize);
-        gSpecBtnW = cornerPopup(a, "Spectrum###specbtn", "##specpop", plotMin, plotSize, gBwBtnW + gWideBtnW, ImGui::CalcTextSize(kYLabel).x + 24 * gUi, 0, false,
+        gSpecBtnW = cornerPopup(a, tr("Spectrum###specbtn"), "##specpop", plotMin, plotSize, gBwBtnW + gWideBtnW, ImGui::CalcTextSize(kYLabel).x + 24 * gUi, 0, false,
                                 tr("Spectrum: averaging, max hold, peak markers, fill, grid and the unit (dBFS or dBm)"), specDisplayPopup);
         const float idW = identifyButton(a, plotMin, plotSize, gBwBtnW + gWideBtnW + gSpecBtnW);
         const float alW = autoLabelsButton(a, plotMin, plotSize, gBwBtnW + gWideBtnW + gSpecBtnW + idW);
@@ -1972,6 +2297,8 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
         if (ImGui::MenuItem(trw("Identify this signal"), nullptr, false, a.engine.running())) identifyAt(a, ctxMhz);
         if (!a.engine.running() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Start the receiver first"));
         if (ImGui::MenuItem(trw("Identify all signals"), nullptr, false, a.engine.running())) identifyAll(a);
+        if (ImGui::MenuItem(trw("Share this channel..."), nullptr, false, shareChannelAt(a, ctxMhz, false))) shareChannelAt(a, ctxMhz, true);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Adds this channel from your last scan to the public list. You see exactly what is sent first."));
         ImGui::Separator();
         {   // the marker layer
             std::vector<double> m = markers(a);
@@ -1980,6 +2307,13 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
             if (ImGui::MenuItem(tr("Add a marker here"), nullptr, false, (int)m.size() < specaxis::kMaxMarkers)) { m.push_back(ctxMhz); a.specMarkers = specaxis::markersText(m); savePrefs(a); }
             if (nearIdx >= 0 && ImGui::MenuItem(tr("Remove this marker"))) { m.erase(m.begin() + nearIdx); a.specMarkers = specaxis::markersText(m); savePrefs(a); }
             if (!m.empty() && ImGui::MenuItem(tr("Clear all markers"))) { a.specMarkers.clear(); savePrefs(a); }
+        }
+        ImGui::Separator();
+        {   // a notch at the right-click place: cuts the carrier before the spectrum and the decoders (core dsp/notch_bank.h)
+            const bool room = (int)notchList(a).size() < NotchBank::kMax;
+            if (ImGui::MenuItem(tr("Add notch here"), nullptr, false, room)) notchAdd(a, ctxMhz * 1e6);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", room ? tr("A narrow band-stop at this frequency, in front of the spectrum and the decoders: a birdie is removed. The spectrum shows the signal after the notch, so it reads low there. Edit or remove it in the Auto gain options (Notches).")
+                                                                                                          : tr("The notch list is full (8). Delete one in the Auto gain options (Notches)."));
         }
         ImGui::EndPopup();
     }
@@ -2048,7 +2382,7 @@ static void wfScaleBarInput(App& a) {
     restoreCursor(keep);
 }
 
-static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
+static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) {
     const int H = Waterfall::H;
     waterfallColourSync(a);
     if (a.wf.s3d.on) { waterfall3dPlot(a, size); return; }   // the 3D view (wf3d_plot.cpp) in its place, from the same history and colours
@@ -2091,10 +2425,10 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
     const bool look = lookOn(a);
     plt::SetNextPlotLook(plotLook(a, false));
     wheelPolicy(a, inputmap::Area::Waterfall, size);
-    if (isGeneralFamily(a.family)) generalVfoWheel(a, ImGui::GetCursorScreenPos(), size, gXLo, gXHi);
-    plt::SetNextZoomMarker(a.freqMhz, 10 * gUi);
+    if (a.specWheelAction == 0 && isGeneralFamily(a.family)) generalVfoWheel(a, ImGui::GetCursorScreenPos(), size, gXLo, gXHi);
+    if (!voiceScoutScanning()) plt::SetNextZoomMarker(a.freqMhz, 10 * gUi);
     plt::SetNextDragTune(specDragTunes(a), 0);   // no frequency labels of its own: right or middle drag pans
-    if (plt::BeginPlot("##wf", size, plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Overlay | plt::Flags_NoDoubleReset | (a.specSmoothZoom ? plt::Flags_SmoothZoom : 0) | extraFlags | ((isGeneralFamily(a.family) && generalDragging(1)) || bandEdgeDragging(1) || fileBoxDragging(1) ? plt::Flags_NoPan : 0) | (a.identifyTool ? plt::Flags_NoPan : 0) | (ImGui::GetIO().KeyShift ? plt::Flags_NoDrag : 0))) {
+    if (plt::BeginPlot("##wf", size, plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Overlay | plt::Flags_NoDoubleReset | (a.specSmoothZoom ? plt::Flags_SmoothZoom : 0) | extraFlags | (!voiceScoutScanning() && ((isGeneralFamily(a.family) && generalDragging(1)) || bandEdgeDragging(1) || fileBoxDragging(1)) ? plt::Flags_NoPan : 0) | (a.identifyTool ? plt::Flags_NoPan : 0) | (ImGui::GetIO().KeyShift ? plt::Flags_NoDrag : 0))) {
         drawn = true;
         plt::SetupAxes(nullptr, a.wf.clockLabels ? tr("time of day") : tr("seconds ago"), plt::AxisFlags_NoTickLabels | (a.specGrid ? 0 : plt::AxisFlags_NoGridLines), plt::AxisFlags_Inside | (a.specGrid ? 0 : plt::AxisFlags_NoGridLines));   // the spectrum above shows the frequencies
         double fs = (a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate) / 1e6;
@@ -2102,6 +2436,7 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
         // the picture starts half a bin left of the band edge, so each bin's colour sits under the trace point of that bin (#270)
         const double x0 = specaxis::imageLo(rc, fs, a.wf.fast() && a.wf.fastBins ? a.wf.fastBins : a.smooth.empty() ? (size_t)a.wf.cols : a.smooth.size()), x1 = x0 + fs;
         setupFreqAxis(a);
+        setupMainBandDrag(a);
         // y is in rows, so the picture keeps its size while the measured row time wanders; the labels are the fixed scale above.
         // Paused, the view is free to scroll and zoom back through the rows (but not past the oldest or the newest), with ordinary tick labels.
         if (gWfScrollPending && a.wf.paused) { plt::SetupAxisLimits(plt::Y1, gWfScrollLo, gWfScrollHi, plt::Cond_Always); gWfScrollPending = false; }   // the wheel scrolled the rows (View > Controls)
@@ -2121,16 +2456,23 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
         // the history (8192 or finer) and the view texture (at most a pixel a column; no wider than the GPU takes: 4096 on a Pi, #284)
         const int W = a.wf.cols, texW = gGfx ? std::min(Waterfall::W, gGfx->maxImageSize()) : Waterfall::W;
         int c0 = 0, c1 = W;
-        specaxis::visibleCols(vis.X.Min, vis.X.Max, x0, fs, W, c0, c1);
+        // While dragging, crop a stable full-band texture on the GPU. Moving the visible
+        // span then leaves the cached history intact and only new rows need an upload.
+        if (a.wfSoft && !movingView) specaxis::visibleCols(vis.X.Min, vis.X.Max, x0, fs, W, c0, c1);
         const int k = plt::WfView::groupRows(vis.Y.Max - vis.Y.Min, psz.y * std::max(1.f, fbs.y), H);
-        if (!a.wf.viewImg && gGfx) a.wf.viewImg = gGfx->createImage(texW, H, 0xFF000000u);
+        if (a.wf.viewImg && !a.wf.viewImg->texture()) { delete a.wf.viewImg; a.wf.viewImg = nullptr; a.wf.view.exact = false; a.wf.view.newest = -1; }   // a texture that did not survive (a lost GL context): made again, the view rebuilt
+        if (!a.wf.viewImg && gGfx) { a.wf.viewImg = gGfx->createImage(texW, H, 0xFF000000u); a.wf.view.exact = false; a.wf.view.newest = -1; }
         bool full = false;
         static std::vector<int> dirty;
         plt::WfView& v = a.wf.view;
         v.mode = (a.wfSoft && look && curLook(a).wfSmooth ? plt::WfView::Smooth : 0) | (a.wfLowPass ? plt::WfView::LowPass : 0);
         const int pxCols = std::max(1, std::min(texW - 1, (int)std::lround(psz.x * std::max(1.f, fbs.x))));
         bool changed;
-        if (a.wfSoft) changed = a.wf.viewImg && v.update(a.wf.lv.data(), W, H, a.wf.writeRow, a.wf.rows - 1, a.wf.filled, a.wf.lut, a.wf.lutGen, c0, c1, pxCols, k, full, dirty);
+        if (movingView || a.wfSoft) {
+            changed = a.wf.viewImg && a.wf.lv.size() == (size_t)W * H &&
+                      v.update(a.wf.lv.data(), W, H, a.wf.writeRow, a.wf.rows - 1, a.wf.filled,
+                               a.wf.lut, a.wf.lutGen, c0, c1, pxCols, k, full, dirty);
+        }
         else {   // 4.0: a texel per framebuffer pixel over exactly the view, rows from the zoom history where it has them (wf_view.h, zoom_detail.h)
             plt::WfSrc mainSrc; mainSrc.lv = a.wf.lv.data(); mainSrc.W = W; mainSrc.lo = x0; mainSrc.hi = x1;
             const plt::WfSrc det = a.zd.src();
@@ -2145,6 +2487,8 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
         if (a.wf.viewImg) spaint::wfImage(v, a.wf.viewImg->texture(), texW, H, x0, x1, W, a.wf.rows, frac);
         channelBand(a, false);
         markerLayer(a, false);
+        sharedLayer(a, false);
+        notchLayer(a, false);
         plotMin = plt::GetPlotPos(); plotSize = plt::GetPlotSize();
         if (look) {
             specLookCursor(a, 1, plotMin, plotSize);
@@ -2159,18 +2503,22 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
                     const uint8_t l = a.wf.lv[(size_t)((a.wf.writeRow + ago) % H) * a.wf.cols + col];
                     db = a.wf.minDb + l / 255.0 * (a.wf.maxDb - a.wf.minDb) + (a.specDbm ? dbmOffset(a) : 0.f);
                 }
-                specLookTip(a, mp.x, db, a.specDbm, plotMin, plotSize, true);
+                specLookTip(a, mp.x, db, a.specDbm, plotMin, plotSize, true, specLookName(mp.x));
             }
         }
         wfScaleBar(a, plotMin, plotSize);
-        autoLabelsDraw(a, 1, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
-        generalAutoPlot(a, 1, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
-        clickToTune(a, 1);
-        identifyPlotInput(a, 1);
+        if (!voiceScoutScanning()) autoLabelsDraw(a, 1, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
+        if (!voiceScoutScanning()) generalAutoPlot(a, 1, plotMin, plotSize, plt::GetPlotLimits().X.Min, plt::GetPlotLimits().X.Max);
+        if (voiceScoutScanning() && plt::IsPlotHovered() &&
+            ((ImGui::IsMouseDragging(0, 3.f) || ImGui::IsMouseDragging(1, 3.f) || ImGui::IsMouseDragging(2, 3.f)) ||
+             ImGui::GetIO().MouseWheel != 0 || ImGui::GetIO().MouseWheelH != 0))
+            voiceScoutSpectrumInteraction(a);
+        if (!voiceScoutScanning()) clickToTune(a, 1);
+        if (!voiceScoutScanning()) identifyPlotInput(a, 1);
         plt::EndPlot();
     }
     if (drawn) wfScaleBarInput(a); else gScale.shown = false;
-    if (drawn) cornerPopup(a, a.wf.paused ? "Paused###wfbtn" : "Waterfall###wfbtn", "##wfpop", plotMin, plotSize, 0, 40 * gUi, ImGui::GetTextLineHeight() + 6 * gUi, a.wf.paused,
+    if (drawn) cornerPopup(a, a.wf.paused ? tr("Paused###wfbtn") : tr("Waterfall###wfbtn"), "##wfpop", plotMin, plotSize, 0, 40 * gUi, ImGui::GetTextLineHeight() + 6 * gUi, a.wf.paused,
                            tr("Waterfall: colour map, intensity range, speed and pause (then drag or use the wheel to look back)"), wfDisplayPopup);
 }
 
@@ -2178,12 +2526,13 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags) {
 // frac: the spectrum's share of the height; with drag set, the boundary line is a handle that changes it.
 void spectrumWaterfall(App& a, float& frac, bool drag) {
     const double tPlot0 = glfwGetTime();
+    panoramaStrip(a);   // #658: only when the panorama is on
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float sliderCol = std::min(52.f * gUi, std::max(0.f, avail.x - 60.f));
     const float w = std::max(60.f, avail.x - sliderCol), h = avail.y;
     const float stripH = bandPlanStripHeight();
-    const float hs = std::floor(std::min(std::max(60.f + stripH, h * frac), std::max(60.f + stripH, h - 60.f)));
+    const float hs = plotsplit::spectrumHeight(h, frac, stripH);   // gfx/plot_split.h: the waterfall stays inside a short panel
     const float y = p.y + hs;
     bool hot = false;
     if (drag) {   // first, so the handle takes the mouse before the plots under it
@@ -2191,7 +2540,7 @@ void spectrumWaterfall(App& a, float& frac, bool drag) {
         ImGui::InvisibleButton("##split", ImVec2(w, 6 * gUi));
         hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
         if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-        if (ImGui::IsItemActive()) frac = std::min(0.8f, std::max(0.2f, frac + ImGui::GetIO().MouseDelta.y / std::max(1.f, h)));
+        if (ImGui::IsItemActive()) frac = plotsplit::safeFrac(plotsplit::safeFrac(frac) + ImGui::GetIO().MouseDelta.y / std::max(1.f, h));
         ImGui::SetCursorScreenPos(p);
     }
     freqPageKeys();
@@ -2215,11 +2564,20 @@ void spectrumWaterfall(App& a, float& frac, bool drag) {
     }
     auto specPart = [&] {
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + stripH));
-        spectrumPlot(a, ImVec2(w, std::max(40.f, hs - stripH)), plt::Flags_Flush | plt::Flags_OpenBottom);
+        spectrumPlot(a, ImVec2(w, std::max(8.f, hs - stripH)), plt::Flags_Flush | plt::Flags_OpenBottom);
     };
+    bool movingView = false;
+    for (int button = 0; button < 3; ++button) {
+        const ImVec2 origin = ImGui::GetIO().MouseClickedPos[button];
+        if (ImGui::IsMouseDragging(button, 1.f) && origin.x >= p.x && origin.x < p.x + w &&
+            origin.y >= p.y + stripH && origin.y < p.y + h) {
+            movingView = true;
+            break;
+        }
+    }
     auto wfPart = [&] {
         ImGui::SetCursorScreenPos(ImVec2(p.x, y));
-        waterfallPlot(a, ImVec2(w, std::max(60.f, h - hs)), plt::Flags_Flush | plt::Flags_OpenTop);
+        waterfallPlot(a, ImVec2(w, std::max(8.f, h - hs)), plt::Flags_Flush | plt::Flags_OpenTop, movingView);
         dragRetune(a);   // a drag on the waterfall that runs past the band retunes too (its overflow is gone once the next plot begins)
     };
     if (wfFirst) { wfPart(); specPart(); } else { specPart(); wfPart(); }
@@ -2231,6 +2589,7 @@ void spectrumWaterfall(App& a, float& frac, bool drag) {
     ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, y), ImVec2(p.x + w, y), hot ? IM_COL32(200, 200, 200, 160) : IM_COL32(110, 110, 110, 110), hot ? 2.f : 1.f);
     if (sliderCol > 0) dbRangeSliders(a, ImVec2(p.x + w, p.y + stripH), sliderCol, std::max(40.f, h - stripH));
     drawToast(p);
+    panoramaButton(a, p, w);   // #658
     // DECT2_WHEELTEST=1 (dev): scripted wheel events over the spectrum, to check the View > Controls rules in a hidden run; prints what changed on stderr
     static const bool wheelTest = getenv("DECT2_WHEELTEST") != nullptr;
     if (wheelTest) {
@@ -2416,6 +2775,7 @@ int dragTuneSelfTest(App& a) {
         {0, 0.3f, 0.5f, 0.57f, 0.5f, true},     // 4 Tune: Shift during the drag: fine steps
         {0, 0.6f, 0.5f, 0.4f, 0.5f, false},     // 5 Pan (old OnAir): a left drag pans
         {0, 0.3f, 0.5f, 0.3f, 0.5f, false},     // 6 Pan: a click tunes on release
+        {0, 0.0f, 0.5f, 0.12f, 0.5f, false},    // 7 Pan: grabbing the tuned band moves it by 12% of the view
     };
     constexpr int nG = (int)(sizeof gs / sizeof gs[0]);
     if (gi >= nG) {
@@ -2425,7 +2785,10 @@ int dragTuneSelfTest(App& a) {
     }
     const G& g = gs[gi];
     if (gi == 5 && t == 1) a.specDrag = dragtune::Pan;
-    auto px = [&](float fx) { return gSpecRect.mn.x + fx * gSpecRect.sz.x; };
+    auto px = [&](float fx) {
+        if (gi == 7) fx += static_cast<float>((f0 - lo0) / (hi0 - lo0));
+        return gSpecRect.mn.x + fx * gSpecRect.sz.x;
+    };
     auto py = [&](float fy) { return gSpecRect.mn.y + (fy < 0 ? scaleFy : fy) * gSpecRect.sz.y; };
     const int moveFrames = 12;
     if (t == 1) { lo0 = gXLo; hi0 = gXHi; f0 = a.freqMhz; io.AddMousePosEvent(px(g.fx0), py(g.fy0)); return -1; }
@@ -2463,6 +2826,11 @@ int dragTuneSelfTest(App& a) {
             break;
         case 5: check(std::fabs(a.freqMhz - f0) < 1e-9, "pan setting: the frequency stayed"); check(viewPanned, "pan setting: a left drag panned"); break;
         case 6: snprintf(b, sizeof b, "pan setting: a click tuned (%.5f, want %.5f)", a.freqMhz, want0); check(std::fabs(a.freqMhz - want0) <= std::max(0.001, 2 * hzPerPx / 1e6), b); break;
+        case 7:
+            check(std::fabs(a.freqMhz - (f0 + g.fx1 * s0)) <= std::max(0.001, 2 * hzPerPx / 1e6),
+                  "pan setting: dragging the band moved its frequency");
+            check(viewStill, "pan setting: dragging the band did not pan the view");
+            break;
     }
     if (fails != failsBefore) {   // what the input looked like, for a failure seen only on a CI runner
         const ImGuiContext& gc = *ImGui::GetCurrentContext();

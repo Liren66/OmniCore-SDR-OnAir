@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/dsp/gpu_ldpc.h"
+#include "dect2/common/diag.h"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -260,10 +264,10 @@ GpuLdpc::GpuLdpc() : p_(new Impl) {
         if (!d.dev) return;
         NSError* err = nil;
         id<MTLLibrary> lib = [d.dev newLibraryWithSource:kSource options:nil error:&err];
-        if (!lib) { NSLog(@"GpuLdpc: shader compile failed: %@", err); d.dev = nil; return; }
+        if (!lib) { NSLog(@"GpuLdpc: shader compile failed: %@", err); DIAG(622612, "The Metal LDPC shader did not compile (%s), so the CPU LDPC decoder is used.", err ? err.localizedDescription.UTF8String : "no reason given"); d.dev = nil; return; }
         id<MTLFunction> fn = [lib newFunctionWithName:@"ldpc"];
         d.pso = [d.dev newComputePipelineStateWithFunction:fn error:&err];
-        if (!d.pso) { NSLog(@"GpuLdpc: pipeline failed: %@", err); d.dev = nil; return; }
+        if (!d.pso) { NSLog(@"GpuLdpc: pipeline failed: %@", err); DIAG(803191, "The Metal LDPC pipeline could not be created (%s), so the CPU LDPC decoder is used.", err ? err.localizedDescription.UTF8String : "no reason given"); d.dev = nil; return; }
         d.queue = [d.dev newCommandQueue];
     }
 }
@@ -272,9 +276,11 @@ GpuLdpc::~GpuLdpc() = default;
 GpuLdpc& GpuLdpc::instance() { static GpuLdpc g; return g; }
 bool GpuLdpc::available() const { return p_->pso != nil; }
 bool GpuLdpc::boxCorrKernels() const { return true; }
+const char* GpuLdpc::unavailableReason() const { return p_->dev ? "" : "no Metal device"; }
 const char* GpuLdpc::deviceName() const { return p_->dev ? p_->dev.name.UTF8String : "none"; }
 
-bool GpuLdpc::decode(const LdpcCode& code, const float* llr, int nb, int maxIter, uint8_t* hard, uint8_t* ok, int* iters, float alpha, bool boxCorr) {
+bool GpuLdpc::decode(const LdpcCode& code, const float* llr, int nb, int maxIter, uint8_t* hard, uint8_t* ok, int* iters, float alpha, bool boxCorr,
+                     const int* /*giveUp: not in this kernel yet, every word runs to maxIter*/) {
     if (!available() || code.q() * 360 != code.n() - code.k()) return false;
     std::lock_guard<std::mutex> lk(p_->mu);
     @autoreleasepool {
@@ -337,10 +343,10 @@ bool GpuLdpc::decodeQc(const QcLdpc& code, const float* llr, int nb, int maxIter
             MTLCompileOptions* opt = [MTLCompileOptions new];
             opt.fastMathEnabled = NO;   // the CPU decoder's arithmetic, operation for operation
             id<MTLLibrary> lib = [d.dev newLibraryWithSource:kQcSource options:opt error:&err];
-            if (!lib) { NSLog(@"GpuLdpc: QC shader compile failed: %@", err); return false; }
+            if (!lib) { NSLog(@"GpuLdpc: QC shader compile failed: %@", err); DIAG(657398, "The Metal quasi-cyclic LDPC shader did not compile (%s), so DTMB LDPC decodes on the CPU.", err ? err.localizedDescription.UTF8String : "no reason given"); return false; }
             id<MTLFunction> fn = [lib newFunctionWithName:@"qc"];
             d.qcPso = [d.dev newComputePipelineStateWithFunction:fn error:&err];
-            if (!d.qcPso) { NSLog(@"GpuLdpc: QC pipeline failed: %@", err); return false; }
+            if (!d.qcPso) { NSLog(@"GpuLdpc: QC pipeline failed: %@", err); DIAG(985024, "The Metal quasi-cyclic LDPC pipeline could not be created (%s), so DTMB LDPC decodes on the CPU.", err ? err.localizedDescription.UTF8String : "no reason given"); return false; }
         }
         if (!d.qcPso) return false;
         const size_t tgMem = (size_t)cols * z * 4;

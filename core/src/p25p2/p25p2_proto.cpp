@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // P25 Phase 2 protocol pieces (see p25p2_proto.h for what is established and what is this program's own layout).
 #include "dect2/p25p2/p25p2_proto.h"
 #include "dect2/p25/p25_proto.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace dect2 {
@@ -485,6 +489,15 @@ int macMsgLenAt(const uint8_t* m, int avail) {
     if (op == 0x12) return (((m[1] & 3) + 1) * 3) + 2;
     if ((op >> 6) == 2 && avail > 2 && (m[2] & 0x3F)) return m[2] & 0x3F;
     return macMsgLen(op);
+}
+
+std::string macRawText(int op, const uint8_t* payload, int n) {
+    const char* name = op == 0x08 ? "null avoid zero bias" : "variable length";
+    char b[96];
+    snprintf(b, sizeof b, "MAC 0x%02X %s, %d bytes, payload 0x", op, name, n);
+    std::string s = b;
+    for (int i = 0; i < n; i++) { snprintf(b, sizeof b, "%02X", payload[i]); s += b; }
+    return s + " (layout not decoded)";
 }
 
 namespace {

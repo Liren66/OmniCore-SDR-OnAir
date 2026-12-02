@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // One tracking channel (see gnss_track.h).
 #include "dect2/gnss/gnss_track.h"
+#include "dect2/common/diag.h"
 #include "dect2/gnss/gnss_bds.h"
 #include "dect2/gnss/gnss_glo.h"
 #include "dect2/gnss/gnss_msg.h"
@@ -10,9 +14,9 @@
 namespace dect2 {
 
 namespace {
-// Correlate N samples against the replica: out = {E, P, L} as (re, im). rep has N + 2D values; sample n uses rep[n + D] for the prompt, rep[n + 2D] for the
-// early one (the code advanced by D samples) and rep[n] for the late one. The carrier is removed with phase theta0 + n * dtheta (cycles).
-void correlate(const cf32* x, int N, double theta0, double dtheta, const float* rep, int D, float out[6]) {
+// Correlate N samples against the replicas: out = {E, P, L} as (re, im). rpB, reB, rlB are the prompt, early and late replicas, N values each
+// (sample n uses rpB[n], reB[n], rlB[n]). The carrier is removed with phase theta0 + n * dtheta (cycles).
+void correlate(const cf32* x, int N, double theta0, double dtheta, const float* rpB, const float* reB, const float* rlB, float out[6]) {
     float er[8] = {}, ei[8] = {}, pr[8] = {}, pi[8] = {}, lr[8] = {}, li[8] = {};
     const float* xf = reinterpret_cast<const float*>(x);
     // the carrier in blocks of 64: w[k] = exp(-j 2 pi dtheta k), block phasor z_b
@@ -37,9 +41,9 @@ void correlate(const cf32* x, int N, double theta0, double dtheta, const float* 
             yr[k] = tr * zr - ti * zi;
             yi[k] = tr * zi + ti * zr;
         }
-        const float* rp = rep + n + D;
-        const float* re_ = rep + n + 2 * D;
-        const float* rl = rep + n;
+        const float* rp = rpB + n;
+        const float* re_ = reB + n;
+        const float* rl = rlB + n;
         int k = 0;
         for (; k + 8 <= len; k += 8)
             for (int l = 0; l < 8; l++) {
@@ -61,6 +65,18 @@ void correlate(const cf32* x, int N, double theta0, double dtheta, const float* 
     out[0] = sum(er); out[1] = sum(ei); out[2] = sum(pr); out[3] = sum(pi); out[4] = sum(lr); out[5] = sum(li);
 }
 } // namespace
+
+void gnssFractionalReplica(const float* chips, int L, double phi, double rc, int N, double shiftChips, float* out) {
+    auto at = [&](long long k) { return chips[(int)(((k % L) + L) % L)]; };
+    const double half = 0.5 * rc;
+    for (int n = 0; n < N; n++) {
+        const double c = phi + n * rc + shiftChips;
+        const double a = c - half, b = c + half;
+        const long long ia = (long long)std::floor(a), ib = (long long)std::floor(b);
+        if (ia == ib) out[n] = at(ia);
+        else out[n] = (float)((at(ia) * (ib - a) + at(ib) * (b - (double)ib)) / (b - a));   // the window crosses one chip edge
+    }
+}
 
 void GnssTracker::start(const GnssSignalSpec& sp, const uint8_t* chips, int prn_, double dopplerHz, int64_t idx, double phase) {
     spec = sp;
@@ -89,6 +105,7 @@ void GnssTracker::start(const GnssSignalSpec& sp, const uint8_t* chips, int prn_
     isym_.clear(); isymBase_ = 0; nextPart_ = -1; inavPol_ = 1; syncMiss_ = 0; evenAt_ = -1; inavNoSync_ = 0; inavTry_ = 0; inavBase_ = 0;
     events_.clear();
     epochT_.clear(); epochTFirst_ = 0;
+    epochCyc_.clear(); cycles_ = 0;
     scatter_.clear(); cn0Hist_.clear(); lastHistEpoch_ = 0;
     lastEpochT_ = 0;
     // go to the next code epoch boundary: the first (partial) period is not used
@@ -125,9 +142,16 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
     const double fUsed = fcar_;
     codeHz_ = rc * fs;
     const int D = spec.halfSpacing;
-    // replica: rep[j] is the chip at sample (j - D) of this epoch
-    rep_.resize((size_t)N + 2 * D);
-    {
+    const float *rp, *re, *rl;   // the prompt, early and late replicas, N values each
+    if (spec.halfSpacingChips > 0) {
+        rep_.resize(3 * (size_t)N);
+        gnssFractionalReplica(chips_.data(), L, phi_, rc, N, 0, rep_.data());
+        gnssFractionalReplica(chips_.data(), L, phi_, rc, N, spec.halfSpacingChips, rep_.data() + N);
+        gnssFractionalReplica(chips_.data(), L, phi_, rc, N, -spec.halfSpacingChips, rep_.data() + 2 * N);
+        rp = rep_.data(); re = rep_.data() + N; rl = rep_.data() + 2 * N;
+    } else {
+        // replica: rep[j] is the chip at sample (j - D) of this epoch
+        rep_.resize((size_t)N + 2 * D);
         double p = phi_ - D * rc;
         for (int j = 0; j < N + 2 * D; j++) {
             double q = p - std::floor(p / L) * L;
@@ -135,9 +159,10 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
             rep_[j] = chips_[idx];
             p += rc;
         }
+        rp = rep_.data() + D; re = rep_.data() + 2 * D; rl = rep_.data();
     }
     float c[6];
-    correlate(band.at(pos_), N, theta_, fcar_ / fs, rep_.data(), D, c);
+    correlate(band.at(pos_), N, theta_, fcar_ / fs, rp, re, rl, c);
     const double Ie = c[0], Qe = c[1], Ip = c[2], Qp = c[3], Il = c[4], Ql = c[5];
     const double T = (double)N / fs;
     const double amp = std::sqrt(Ip * Ip + Qp * Qp);
@@ -175,11 +200,11 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
         }
         pullEpochs_++;
         // frequency settled: try the phase lock loop
-        if (pullEpochs_ > 300 && std::fabs(fllErr_) < 10.0 && cnInit_ >= 50 && cn0Db_ > 24.0) {
+        if (pullEpochs_ > 300 && std::fabs(fllErr_) < 10.0 && cnInit_ >= 50 && cn0Db_ > 20.0) {
             locked_ = true; pllInt_ = 0; pllF0_ = fcar_; lockIdx_ = 0; locked_epochs_ = 0;
-        } else if ((pullEpochs_ > 1500 && cnInit_ >= 50 && cn0Db_ < 24.0) || pullEpochs_ > 6000 || std::fabs(fcar_ - fcar0_) > 3000.0) {
+        } else if ((pullEpochs_ > 1500 && cnInit_ >= 50 && cn0Db_ < 20.0) || pullEpochs_ > 6000 || std::fabs(fcar_ - fcar0_) > 3000.0) {
             lost_ = true; pullInTimeout_ = true;
-            lostWhy_ = std::fabs(fcar_ - fcar0_) > 3000.0 ? "carrier ran off more than 3 kHz while pulling in" : cn0Db_ < 24.0 ? "too weak to lock (C/N0 under 24 dB)" : "carrier did not settle";
+            lostWhy_ = std::fabs(fcar_ - fcar0_) > 3000.0 ? "carrier ran off more than 3 kHz while pulling in" : cn0Db_ < 20.0 ? "too weak to lock (C/N0 under 20 dB)" : "carrier did not settle";
         }
     } else {
         // Costas phase loop, second order, 15 Hz
@@ -212,7 +237,7 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
         if (locked_epochs_ > 300 && lockIdx_ < 0.1) { lowLockEpochs_++; if (lowLockEpochs_ > 500) { phaseDrop_ = true; locked_ = false; pullEpochs_ = 0; fllErr_ = 1e3; lowLockEpochs_ = 0; bitSync_ = frameSync_ = false; std::memset(hist_, 0, sizeof hist_); bitHistTotal_ = 0; } }
         else lowLockEpochs_ = 0;
         if (cnInit_ >= 50 && locked_epochs_ > 1000) {
-            if (cn0Db_ < 17.0) { if (++lowCn0Epochs_ > 3000) { lost_ = true; lostWhy_ = "signal faded (C/N0 under 17 dB for 3 s)"; } } else lowCn0Epochs_ = 0;
+            if (cn0Db_ < 13.0) { if (++lowCn0Epochs_ > 5000) { lost_ = true; lostWhy_ = "signal faded (C/N0 under 13 dB for 5 s)"; } } else lowCn0Epochs_ = 0;
         }
     }
     prevI_ = I; prevQ_ = Q; havePrev_ = true;
@@ -234,7 +259,9 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
     const double tStart = startIdx / fs;
     lastEpochT_ = tStart;
     epochT_.push_back(tStart);
-    if (epochT_.size() > 256) { epochT_.pop_front(); epochTFirst_++; }
+    // the carrier at the start of the code period (the period starts a fraction of a sample before sample pos_)
+    epochCyc_.push_back(cycles_ - fUsed * ((double)pos_ - startIdx) / fs);
+    if (epochT_.size() > 256) { epochT_.pop_front(); epochCyc_.pop_front(); epochTFirst_++; }
     if (locked_) {
         scatter_.push_back({(float)I, (float)Q});
         if (scatter_.size() > 400) scatter_.pop_front();
@@ -255,6 +282,7 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
     ecount_++;
     // advance with the frequency that was used during this epoch
     theta_ = std::fmod(theta_ + fUsed / fs * (double)N, 1.0);
+    cycles_ += fUsed / fs * (double)N;
     pos_ += N;
     phi_ = phiNext;
 }
@@ -315,6 +343,7 @@ void GnssTracker::trySubframe() {
     const bool ok = lnavDecodeSubframeAuto(b, ev.sf) && lnavSubframeId(ev.sf) >= 1 && lnavSubframeId(ev.sf) <= 5 && lnavTowCount(ev.sf) < 100800;
     if (!ok) {
         if (frameSync_) {
+            DIAG_DEBUG_EVERY(771925, 5.0, "A GPS subframe on PRN %d failed its parity or format checks (%d bad in a row, frame sync is dropped at 4), so it is discarded.", prn, (int)badInRow_ + 1);
             framesBad_++;
             lastSubframeBit_ += 300;
             if (++badInRow_ >= 4) frameSync_ = false;
@@ -326,6 +355,7 @@ void GnssTracker::trySubframe() {
     const double t0 = towStart - (double)startEpoch * 1e-3;
     if (timeValid_ && std::fabs(gpsWrap(t0 - towAtEpoch0_)) > 2e-4) {
         // the clock count disagrees with an earlier subframe: this synchronisation is wrong
+        DIAG_DEBUG_EVERY(913499, 5.0, "The time count in a GPS subframe on PRN %d disagrees with an earlier subframe, so the frame sync is dropped and searched for again.", prn);
         framesBad_++;
         frameSync_ = false; timeValid_ = false; badInRow_ = 0;
         return;
@@ -416,6 +446,7 @@ void GnssTracker::sbasLayer(float I) {
     }
     if (!any && frameSync_ && lastMsgSym_ >= 0 && symBase_ + (int64_t)sym_.size() - lastMsgSym_ > 2000) {
         // nothing for four seconds: the bit pairs or the symbols are wrong
+        DIAG_DEBUG_EVERY(211224, 5.0, "No SBAS message was found for four seconds on PRN %d (gap %d in a row, sync is dropped at 3), so the symbol pairing may be searched again.", prn, (int)badInRow_ + 1);
         framesBad_++;
         if (++badInRow_ >= 3) { frameSync_ = false; pairOffset_ = -1; badInRow_ = 0; }
     } else if (any) badInRow_ = 0;
@@ -615,6 +646,7 @@ void GnssTracker::bdsTrySubframe() {
     }
     if (!ok) {
         if (frameSync_) {
+            DIAG_DEBUG_EVERY(899413, 5.0, "A BeiDou subframe on PRN %d failed its error correction or format checks (%d bad in a row, frame sync is dropped at 4), so it is discarded.", prn, (int)badInRow_ + 1);
             framesBad_++;
             lastSubframeBit_ += 300;
             if (++badInRow_ >= 4) frameSync_ = false;
@@ -626,6 +658,7 @@ void GnssTracker::bdsTrySubframe() {
     const int64_t startEpoch = firstBitEpoch_ + per * start;
     const double t0 = towStart - (double)startEpoch * 1e-3;
     if (timeValid_ && std::fabs(gpsWrap(t0 - towAtEpoch0_)) > 2e-4) {
+        DIAG_DEBUG_EVERY(135829, 5.0, "The time count in a BeiDou subframe on PRN %d disagrees with an earlier subframe, so the frame sync is dropped and searched for again.", prn);
         framesBad_++;
         frameSync_ = false; timeValid_ = false; badInRow_ = 0;
         return;
@@ -753,6 +786,17 @@ bool GnssTracker::transmitTime(double tRx, double* tow) const {
     const double t0 = epochT_[lo], t1 = epochT_[lo + 1];
     const uint64_t k = epochTFirst_ + lo;
     *tow = towAtEpoch0_ + ((double)k + (tRx - t0) / (t1 - t0)) * spec.epochS;
+    return true;
+}
+
+bool GnssTracker::carrierCycles(double tRx, double* cycles) const {
+    const size_t n = epochT_.size();
+    if (n < 3 || epochCyc_.size() != n) return false;
+    if (tRx < epochT_.front() || tRx >= epochT_.back()) return false;
+    size_t lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const size_t mid = (lo + hi) / 2; if (epochT_[mid] <= tRx) lo = mid; else hi = mid; }
+    const double t0 = epochT_[lo], t1 = epochT_[lo + 1];
+    *cycles = epochCyc_[lo] + (epochCyc_[lo + 1] - epochCyc_[lo]) * (tRx - t0) / (t1 - t0);
     return true;
 }
 

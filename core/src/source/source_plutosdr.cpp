@@ -1,8 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Native driver for the PlutoSDR: the radio's own library is loaded at run time when it is installed. See native_common.h.
 #include "dect2/tx/tx_control.h"
+#include "dect2/common/diag.h"
 #include "dect2/engine/rate_choice.h"
+#include "dect2/source/pluto_ports.h"
+#include "dect2/df/source.h"
 #include "native_common.h"
+#include "dect2/source/atten_map.h"
 #include <cerrno>
+#include <functional>
 #include <map>
 
 namespace dect2 {
@@ -141,6 +149,15 @@ double usbLinkRate(const std::string& uri, const std::string& link) {
 
 // Whether the board at each URI runs Tezuka firmware (known once it was opened or probed): only then the IQ format can be chosen
 std::map<std::string, bool> gTezuka;
+// Both receive inputs at once (#398). gDual2rx: boards seen with a second input (learnt when opened; only these get the "RX2" list entry).
+// The hub carries the second input's samples from the source that reads the radio (RX1 with "Both receive inputs" on) to the list entry "RX2".
+std::map<std::string, bool> gDual2rx;
+struct DualHub {
+    std::mutex m;
+    std::function<void(const cf32*, size_t)> sink;   // the RX2 receiver's ring; empty while it is not running
+    bool primary = false;                            // the RX1 source is reading both inputs
+    double rate = 0;
+};
 bool isTezukaFw(const char* fw) {
     if (!fw) return false;
     std::string low = fw;
@@ -150,6 +167,13 @@ bool isTezukaFw(const char* fw) {
 
 // The RX LO range the radio reported when it was last opened (stock AD9363 firmware: 325-3800 MHz, AD9364 mode: 70-6000 MHz)
 std::mutex gRangeMu;
+std::map<std::string, std::shared_ptr<DualHub>> gHubs;
+std::shared_ptr<DualHub> dualHub(const std::string& uri) {
+    std::lock_guard<std::mutex> lk(gRangeMu);
+    auto& h = gHubs[uri];
+    if (!h) h = std::make_shared<DualHub>();
+    return h;
+}
 std::map<std::string, std::pair<double, double>> gRange;
 // The serial number of the Pluto at each USB URI, from the list: a USB URI is "usb:<bus>.<device address>.<interface>", and the address
 // changes every time the radio is plugged in again
@@ -212,7 +236,8 @@ struct PlutoRadio {
         char mode[64] = {0};
         if (!iio().device_attr_read || iio().device_attr_read(phy, "ensm_mode", mode, sizeof mode - 1) <= 0 ||
             std::string(mode).find("fdd") != 0 || (mode[3] && !isspace((unsigned char)mode[3]))) {
-            err = "PlutoSDR: simultaneous RX/TX requires firmware in FDD mode";
+             DIAG_ERROR(608265, "The PlutoSDR is not in FDD mode, so receiving and transmitting at the same time is refused.");
+             err = "PlutoSDR: simultaneous RX/TX requires firmware in FDD mode";
             return false;
         }
         return true;
@@ -248,7 +273,8 @@ std::shared_ptr<PlutoRadio> openPluto(std::string& uri, const std::string& seria
 // The second direction may use an already faster clock, but must not change it.
 bool duplexRate(double need, double active, std::string& err) {
     if (need <= active + 1) return true;
-    err = "PlutoSDR: simultaneous RX/TX shares one sample rate; stop the other direction before raising it to " +
+     DIAG_ERROR(614746, "The PlutoSDR shares one sample rate between receive and transmit, so a rate of %.0f Hz is refused while the other direction runs at %.0f Hz.", need, active);
+     err = "PlutoSDR: simultaneous RX/TX shares one sample rate; stop the other direction before raising it to " +
           std::to_string(need / 1e6) + " Msps (running at " + std::to_string(active / 1e6) + " Msps)";
     return false;
 }
@@ -265,28 +291,47 @@ public:
 
 protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
-        if (iio().v1) { err = IioApi::kV1Msg; openFailure_ = OpenFailure::Final; return false; }
+        if (iio().v1) { DIAG_ERROR(320896, "The installed libiio is version 1.x, which OnAir does not support, so the PlutoSDR cannot be opened."); err = IioApi::kV1Msg; openFailure_ = OpenFailure::Final; return false; }
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
         // Address-based entries can exist even when libiio is missing.
-        if (!iio().ok) { err = kNoIioMsg; openFailure_ = OpenFailure::Final; return false; }
+        if (!iio().ok) { DIAG_ERROR(132719, "The libiio library could not be loaded, so the PlutoSDR cannot be opened."); err = kNoIioMsg; openFailure_ = OpenFailure::Final; return false; }
         radio_ = openPluto(uri_, serial_);
         ctx_ = radio_ ? radio_->ctx : nullptr;
         if (!ctx_) {
             const int e = errno;
+            DIAG_ERROR(233146, "Connecting to the PlutoSDR at %s failed (errno %d), so the receiver stays closed.", uri_.c_str(), e);
+            DIAG_ERROR(641504, "Connecting to the PlutoSDR at %s for transmit failed (errno %d), so the transmitter stays closed.", uri_.c_str(), e);
             err = "PlutoSDR: cannot connect (" + uri_ + ")" + (e ? ": " + iio().text(e) : std::string());
             if (kOnWindows && uri_.rfind("usb:", 0) == 0) err += std::string(". ") + windowsUsbDriverHint();
             return false;
         }
-        if (radio_->rx) { err = "PlutoSDR: the receive stream is already open"; openFailure_ = OpenFailure::Final; return false; }
+        if (radio_->rx) { DIAG_ERROR(922067, "The PlutoSDR receive stream is already open, so it is not opened a second time."); err = "PlutoSDR: the receive stream is already open"; openFailure_ = OpenFailure::Final; return false; }
         radio_->rx = ownsRx_ = true;
         phy_ = radio_->phy;
         rx_ = iio().context_find_device(ctx_, "cf-ad9361-lpc");
-        if (!phy_ || !rx_) { err = "PlutoSDR: the AD9361 devices were not found"; return false; }
-        rxCh_ = iio().device_find_channel(phy_, "voltage0", false);
+        if (!phy_ || !rx_) { DIAG_ERROR(959587, "The AD9361 devices were not found on the PlutoSDR, so the receiver stays closed."); err = "PlutoSDR: the AD9361 devices were not found"; return false; }
+        // RX port: RX1 is phy voltage0 with I/Q voltage0/voltage1 on cf-ad9361-lpc (the default, unchanged). RX2 (Pluto+, or a 2R2T image) is phy voltage1
+        // with I/Q voltage2/voltage3. NOT TESTED ON HARDWARE: written from the AD9361 driver's channel layout; the owner has no Pluto+ to check it on.
+        const bool rx2 = plutoRxPort(s.radio) == 1;
+        rxCh_ = iio().device_find_channel(phy_, rx2 ? "voltage1" : "voltage0", false);
         lo_ = iio().device_find_channel(phy_, "altvoltage0", true);
-        i_ = iio().device_find_channel(rx_, "voltage0", false);
-        q_ = iio().device_find_channel(rx_, "voltage1", false);
-        if (!rxCh_ || !lo_ || !i_ || !q_) { err = "PlutoSDR: the receive channels were not found"; return false; }
+        i_ = iio().device_find_channel(rx_, rx2 ? "voltage2" : "voltage0", false);
+        q_ = iio().device_find_channel(rx_, rx2 ? "voltage3" : "voltage1", false);
+        if (rx2 && (!rxCh_ || !i_ || !q_)) { DIAG_ERROR(318264, "The PlutoSDR has only one receive input (RX1), so input 2 is refused."); err = "this Pluto has one receive input (RX1): set the RX port to RX1 (RX2 needs a Pluto+ or the second channel enabled)"; return false; }
+        if (!rxCh_ || !lo_ || !i_ || !q_) { DIAG_ERROR(610936, "The PlutoSDR receive channels were not found, so the receiver stays closed."); err = "PlutoSDR: the receive channels were not found"; return false; }
+        {   // a second input (#398): RX2 on the phy and its I/Q pair on the capture device
+            auto* ph2 = iio().device_find_channel(phy_, "voltage1", false);
+            auto* ci2 = iio().device_find_channel(rx_, "voltage2", false);
+            auto* cq2 = iio().device_find_channel(rx_, "voltage3", false);
+            if (ph2 && ci2 && cq2) { std::lock_guard<std::mutex> lk(gRangeMu); gDual2rx[uri_] = true; }
+            dual_ = !rx2 && radioFlag(s, "dualrx");
+            if (dual_) {
+                if (!(ph2 && ci2 && cq2)) { DIAG_ERROR(398417, "Both receive inputs were asked for, but this PlutoSDR has only one (RX1), so the receiver is not opened."); err = "this Pluto has one receive input: turn off \"Both receive inputs\" (two inputs need a Pluto+ or the second channel enabled, 2R2T)"; return false; }
+                if (radio_->tx) { DIAG_ERROR(398423, "Both receive inputs cannot run while the PlutoSDR transmits, so the receiver is not opened."); err = "PlutoSDR: both receive inputs cannot run while transmitting"; return false; }
+                rxCh2_ = ph2; i2_ = ci2; q2_ = cq2;
+                hub_ = dualHub(uri_);
+            }
+        }
         gainMode_.clear();
         fw_.clear(); tezuka_ = false;
         if (iio().context_get_attr_value) {
@@ -314,11 +359,13 @@ protected:
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
         if (!radio_ || !radio_->tx) return true;
         if (tezuka_ && radioOption(s, "iqformat", "cs16") == "cs8") {
-            err = "PlutoSDR: simultaneous RX/TX requires CS16; select CS16 in IQ format";
+             DIAG_ERROR(171549, "The PlutoSDR is also transmitting and needs 16-bit samples, so a receive format other than CS16 is refused.");
+             err = "PlutoSDR: simultaneous RX/TX requires CS16; select CS16 in IQ format";
             return false;
         }
         if (wantsFir(s.sampleRate) && radioFlag(s, "lowratefir")) {
-            err = "PlutoSDR: disable Low-rate FIR (RX only) to receive while TX is running";
+             DIAG_ERROR(630578, "The PlutoSDR is also transmitting and cannot use the low-rate FIR, so the receiver is not started.");
+             err = "PlutoSDR: disable Low-rate FIR (RX only) to receive while TX is running";
             return false;
         }
         const double want = s.rateChosen && s.sampleRate > 0 ? s.sampleRate : std::min(std::max(s.sampleRate > 0 ? s.sampleRate : 10e6, 2.1e6), 61.44e6);   // (3.4: a chosen rate goes to the AD9361 as it is)
@@ -347,7 +394,7 @@ protected:
             if (wantsFir(s.sampleRate) && radioFlag(s, "lowratefir")) {
                 // 2.048 Msps: the converter at twice that, the FIR (loaded and switched on there) halves it
                 if (setFirRate(s.sampleRate)) want = s.sampleRate;
-                else { fprintf(stderr, "PlutoSDR: the radio did not accept the decimating FIR: running at 2.1 Msps, resampled in software\n"); fflush(stderr); }
+                else { DIAG(406811, "The PlutoSDR did not accept the decimating filter, so it runs at 2.1 Msps and OnAir resamples in software."); fprintf(stderr, "PlutoSDR: the radio did not accept the decimating FIR: running at 2.1 Msps, resampled in software\n"); fflush(stderr); }
             }
             if (!firOn_ && !radio_->tx) {
                 int r = iio().channel_attr_write_longlong(rxCh_, "sampling_frequency", (long long)std::llround(want));
@@ -355,10 +402,10 @@ protected:
                     const int r2 = iio().channel_attr_write_longlong(rxCh_, "sampling_frequency", (long long)std::llround(2.1e6));
                     if (r2 == 0) { addNote(err, "PlutoSDR: the converter cannot run " + mhz(want) + " Msps by itself: running at 2.1 Msps, resampled in software"); want = 2.1e6; r = 0; }
                 }
-                if (r != 0) { err = "PlutoSDR: the sample rate was refused: " + iio().text(r); return false; }
+                if (r != 0) { DIAG_ERROR(199836, "The PlutoSDR refused the receive sample rate with libiio code %d, so the receiver is not started.", r); err = "PlutoSDR: the sample rate was refused: " + iio().text(r); return false; }
             }
             // Tezuka: with only the first channel enabled the FPGA sends 8-bit I/Q pairs (half the bytes on the cable, twice the rate); both: 16-bit
-            cs8_ = tezuka_ && radioOption(s, "iqformat", "cs16") == "cs8";
+            cs8_ = tezuka_ && !dual_ && radioOption(s, "iqformat", "cs16") == "cs8";
             if (const double cap = usbLinkRate(uri_, radioOption(s, "link", "auto")); cap > 0) {
                 const std::string n = usbLinkNote(want, cap * (cs8_ ? 2 : 1), tezuka_, cs8_);
                 if (!n.empty()) { fprintf(stderr, "%s\n", n.c_str()); fflush(stderr); if (err.empty()) err = n; }
@@ -374,21 +421,24 @@ protected:
             checkRate(s.sampleRate, err);
             iio().channel_enable(i_);
             if (cs8_) iio().channel_disable(q_); else iio().channel_enable(q_);
+            if (dual_) { iio().channel_enable(i2_); iio().channel_enable(q2_); }
             // 8 kernel buffers (as SDR++ does) to ride out a late reader, on every firmware (libiio 0.x has the call, 1.x does not)
             if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(rx_, kKernelBuffers);
             // over a network every refill is a round trip to iiod: a buffer of ~25 ms keeps 16 Msps and more flowing (#114); USB keeps 64k
             block_ = uri_.rfind("ip:", 0) == 0 ? netBlock(rate_) : kBlock;
             createBuffer();
-            if (!buf_) { err = "PlutoSDR: cannot allocate the sample buffer"; return false; }
+            if (!buf_) { DIAG_ERROR(133414, "The PlutoSDR receive buffer could not be allocated, so the receiver is not started."); err = "PlutoSDR: cannot allocate the sample buffer"; return false; }
             radio_->rxRate = rate_;
             radio_->rxFir = firOn_;
             radio_->rxCs8 = cs8_;
+            if (dual_ && hub_) { std::lock_guard<std::mutex> hl(hub_->m); hub_->primary = true; hub_->rate = rate_; }
         }
         // the gain control: manual, with OnAir's gain (the default), or the AD9361's own AGC (TuneSettings "gainmode": slow_attack, fast_attack)
         const std::string gm = radioOption(s, "gainmode", "manual");
         if (!live || gm != gainMode_) {
+            if (dual_ && rxCh2_) iio().channel_attr_write(rxCh2_, "gain_control_mode", gm.c_str());   // one setting for both inputs
             if (iio().channel_attr_write(rxCh_, "gain_control_mode", gm.c_str()) >= 0) gainMode_ = gm;
-            else { fprintf(stderr, "PlutoSDR: the gain mode %s was refused\n", gm.c_str()); fflush(stderr); }
+            else { DIAG(141922, "The PlutoSDR refused the gain mode %s, so the old gain mode stays.", gm.c_str()); fprintf(stderr, "PlutoSDR: the gain mode %s was refused\n", gm.c_str()); fflush(stderr); }
         }
         // Frequency correction: the reference clock the driver computes with is moved by the clock error (a clock that runs fast by ppm is
         // told so), which corrects the tuning and the sample rate; a driver without xo_correction: the frequency asked for
@@ -397,7 +447,7 @@ protected:
         if (radio_->xoBase > 0) {
             if (ppm != radio_->xoPpm && !radio_->tx) {
                 if (iio().device_attr_write_longlong(phy_, "xo_correction", std::llround(radio_->xoBase * (1.0 + ppm * 1e-6))) == 0) radio_->xoPpm = ppm;
-                else { fprintf(stderr, "PlutoSDR: the reference clock correction of %.2f ppm was refused\n", ppm); fflush(stderr); }
+                else { DIAG(892844, "The PlutoSDR refused a reference clock correction of %.2f ppm, so the old correction stays.", ppm); fprintf(stderr, "PlutoSDR: the reference clock correction of %.2f ppm was refused\n", ppm); fflush(stderr); }
             }
             if (ppm != radio_->xoPpm) tuneHz = ppmCorrectedHz(s.centerHz, ppm) * (1.0 + radio_->xoPpm * 1e-6);
         } else tuneHz = ppmCorrectedHz(s.centerHz, ppm);
@@ -405,7 +455,8 @@ protected:
         // outside what the radio is specified for it is asked all the same: the AD936x driver decides (it refuses a frequency its PLL cannot make)
         const std::string spec = freqSpecNote("PlutoSDR", f, loHz_, hiHz_);
         if ((!live || tuneHz != lastTuneHz_) && iio().channel_attr_write_longlong(lo_, "frequency", (long long)std::llround(std::max(tuneHz, 0.0))) != 0) {   // a gain-only retune leaves the LO alone
-            err = "PlutoSDR: the driver refused " + mhz(f) + " MHz (specified for " + mhz(loHz_) + "-" + mhz(hiHz_) + " MHz)";
+             DIAG_ERROR(412073, "The PlutoSDR driver refused a receive frequency of %.0f Hz, so the tune fails.", f);
+             err = "PlutoSDR: the driver refused " + mhz(f) + " MHz (specified for " + mhz(loHz_) + "-" + mhz(hiHz_) + " MHz)";
             if (hiHz_ <= 3.8e9) err += ": the stock firmware tunes 325-3800 MHz, 70-6000 MHz needs the AD9364 setting (fw_setenv attr_name compatible; fw_setenv attr_val ad9364)";
             openFailure_ = OpenFailure::Final;
             return false;
@@ -419,10 +470,16 @@ protected:
             char v[64] = {0};
             if (iio().channel_attr_read && iio().channel_attr_read(rxCh_, "hardwaregain_available", v, sizeof v - 1) > 0) rangeIn(v, gmin, gmax);
         }
-        const double g = std::min(gmax, std::max(std::max(0.0, gmin), s.gainDb));
+        const double g = atten::plutoGainDb(s.gainDb, std::max(gmin, atten::minDb(atten::Radio::Pluto)), gmax);   // below 0 dB: the AD9361's lowest manual gain
         if (gainMode_ != "manual" && !gainMode_.empty()) return true;   // the radio's AGC sets the gain (hardwaregain is for manual mode only)
+        if (dual_ && rxCh2_) {   // the second input has its own gain: "RX2 gain" (a negative value: the same as the first input, #398)
+            const double g2r = radioNumber(s, "gain2", -1);
+            const double g2 = g2r < 0 ? g : std::min(gmax, std::max(std::max(0.0, gmin), g2r));
+            iio().channel_attr_write_longlong(rxCh2_, "hardwaregain", (long long)std::llround(g2));
+        }
         if (const int r = iio().channel_attr_write_longlong(rxCh_, "hardwaregain", (long long)std::llround(g)); r != 0) {
-            fprintf(stderr, "PlutoSDR: the gain %.0f dB was refused at %s MHz: %s\n", g, mhz(f).c_str(), iio().text(r).c_str());
+             DIAG(587544, "The PlutoSDR refused a receive gain of %.0f dB with libiio code %d, so the old gain stays.", g, r);
+             fprintf(stderr, "PlutoSDR: the gain %.0f dB was refused at %s MHz: %s\n", g, mhz(f).c_str(), iio().text(r).c_str());
             fflush(stderr);
         }
         return true;
@@ -453,10 +510,14 @@ protected:
         if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
         if (i_) iio().channel_disable(i_);
         if (q_) iio().channel_disable(q_);
+        if (i2_) iio().channel_disable(i2_);
+        if (q2_) iio().channel_disable(q2_);
+        if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); hub_->primary = false; }
+        hub_.reset(); dual_ = false;
         if (radio_ && ownsRx_) { radio_->rx = false; radio_->rxRate = 0; radio_->rxFir = radio_->rxCs8 = false; }
         ownsRx_ = false;
         radio_.reset();
-        ctx_ = nullptr; phy_ = rx_ = nullptr; rxCh_ = lo_ = i_ = q_ = nullptr;
+        ctx_ = nullptr; phy_ = rx_ = nullptr; rxCh_ = lo_ = i_ = q_ = nullptr; rxCh2_ = i2_ = q2_ = nullptr;
     }
     void streamLoop() override {
         if (!buf_) return;   // a failed buffer restore is retried by NativeSource's reconnect loop
@@ -464,10 +525,16 @@ protected:
         int failures = 0;
         while (run_) {
             const auto got = iio().buffer_refill(buf_);
-            if (got <= 0) { if (++failures > 20) { fprintf(stderr, "PlutoSDR: stream error, stopping the source\n"); break; } continue; }
+            if (got <= 0) { if (++failures > 20) { DIAG(676478, "The PlutoSDR receive stream failed more than 20 times in a row, so the source stops."); fprintf(stderr, "PlutoSDR: stream error, stopping the source\n"); break; } continue; }
             failures = 0;
             size_t n;
-            if (cs8_) {
+            if (dual_) {   // I1 Q1 I2 Q2 per frame: the first input goes on, the second to the RX2 receiver (if it runs)
+                const int16_t* p = static_cast<const int16_t*>(iio().buffer_start(buf_));
+                n = std::min<size_t>((size_t)got / 8, block_);
+                if (conv2_.size() < n) conv2_.resize(n);
+                plutoSplitDual(p, n, conv_.data(), conv2_.data());
+                if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); if (hub_->sink) hub_->sink(conv2_.data(), n); }
+            } else if (cs8_) {
                 const int8_t* p = static_cast<const int8_t*>(iio().buffer_start(buf_));
                 n = std::min<size_t>((size_t)got / 2, block_);   // 2 bytes per I/Q sample
                 for (size_t k = 0; k < n; k++) conv_[k] = cf32(p[2 * k] / 128.f, p[2 * k + 1] / 128.f);
@@ -512,6 +579,40 @@ private:
     std::string fw_;                  // the firmware version the board reports ("" when it does not say)
     bool tezuka_ = false;             // the firmware is Tezuka
     bool cs8_ = false;                // streaming 8-bit samples (Tezuka only)
+    bool dual_ = false;               // both receive inputs are read (#398)
+    IioApi::iio_channel* rxCh2_ = nullptr;
+    IioApi::iio_channel* i2_ = nullptr;
+    IioApi::iio_channel* q2_ = nullptr;
+    std::shared_ptr<DualHub> hub_;
+    std::vector<cf32> conv2_;
+};
+
+// The "RX2" list entry (#398): the second receive input of a Pluto whose first entry has "Both receive inputs" on. It reads no radio itself; the
+// samples come from the first entry's stream (same LO, same rate, same gain), so start that receiver first.
+class PlutoRx2Source : public NativeSource {
+public:
+    explicit PlutoRx2Source(std::string uri) : uri_(plutoBaseUri(std::move(uri))) {}
+    ~PlutoRx2Source() override { stop(); }
+protected:
+    bool openDevice(const TuneSettings&, std::string& err) override {
+        hub_ = dualHub(uri_);
+        std::lock_guard<std::mutex> hl(hub_->m);
+        if (!hub_->primary) {
+            DIAG_ERROR(398431, "The second PlutoSDR input was asked for, but the first receiver of that Pluto is not running with both inputs, so it stays closed.");
+            err = "start the first receiver of this Pluto (RX1) with \"Both receive inputs\" turned on, then this one";
+            openFailure_ = OpenFailure::Final;
+            return false;
+        }
+        rate_ = hub_->rate;
+        hub_->sink = [this](const cf32* p, size_t n) { push(p, n); };
+        return true;
+    }
+    bool configure(const TuneSettings&, std::string&, bool) override { if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); if (hub_->rate > 0) rate_ = hub_->rate; } return true; }   // frequency, rate and gain are the first input's
+    void closeDevice() override { if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); hub_->sink = nullptr; } hub_.reset(); }
+    void streamLoop() override { while (run_) std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+private:
+    std::string uri_;
+    std::shared_ptr<DualHub> hub_;
 };
 
 // ---- transmit -----------------------------------------------------------------------------------------------------------------------
@@ -533,7 +634,7 @@ public:
         close();
         if (iio().v1) { err = IioApi::kV1Msg; return false; }
         if (!iio().ok) { err = kNoIioMsg; return false; }
-        if (!iio().buffer_push) { err = "PlutoSDR: this libiio has no iio_buffer_push, it cannot transmit"; return false; }
+        if (!iio().buffer_push) { DIAG_ERROR(460156, "This libiio has no iio_buffer_push function, so the PlutoSDR cannot transmit."); err = "PlutoSDR: this libiio has no iio_buffer_push, it cannot transmit"; return false; }
         radio_ = openPluto(uri_, serial_);
         ctx_ = radio_ ? radio_->ctx : nullptr;
         if (!ctx_) {
@@ -542,14 +643,14 @@ public:
             if (kOnWindows && uri_.rfind("usb:", 0) == 0) err += std::string(". ") + windowsUsbDriverHint();
             return false;
         }
-        if (radio_->tx) { err = "PlutoSDR: the transmit stream is already open"; shut(); return false; }
+        if (radio_->tx) { DIAG_ERROR(995225, "The PlutoSDR transmit stream is already open, so it is not opened a second time."); err = "PlutoSDR: the transmit stream is already open"; shut(); return false; }
         radio_->tx = ownsTx_ = true;
         phy_ = radio_->phy;
         dev_ = iio().context_find_device(ctx_, "cf-ad9361-dds-core-lpc");
-        if (!phy_ || !dev_) { err = "PlutoSDR: the AD9361 transmit devices were not found"; shut(); return false; }
+        if (!phy_ || !dev_) { DIAG_ERROR(642922, "The AD9361 transmit devices were not found on the PlutoSDR, so the transmitter stays closed."); err = "PlutoSDR: the AD9361 transmit devices were not found"; shut(); return false; }
         // voltage0 is TX1. A 2T image (some Pluto+) has voltage1 as TX2; its I/Q pair on the DDS core is voltage2 and voltage3. One LO (altvoltage1) tunes both.
-        const int ch = t.channel < 0 ? 0 : t.channel;
-        if (ch > 1) { err = "this Pluto has at most two transmit outputs"; shut(); return false; }
+        const int ch = plutoTxPort(t.radio, t.channel < 0 ? 0 : t.channel);   // "txport" tx2 = output 2; not tested on hardware (no Pluto+ to try it on)
+        if (ch > 1) { DIAG_ERROR(527196, "The PlutoSDR has at most two transmit outputs, so the picked output is refused."); err = "this Pluto has at most two transmit outputs"; shut(); return false; }
         const char* phyName = ch == 0 ? "voltage0" : "voltage1";
         const char* iName = ch == 0 ? "voltage0" : "voltage2";
         const char* qName = ch == 0 ? "voltage1" : "voltage3";
@@ -557,21 +658,24 @@ public:
         lo_ = iio().device_find_channel(phy_, "altvoltage1", true);
         i_ = iio().device_find_channel(dev_, iName, true);
         q_ = iio().device_find_channel(dev_, qName, true);
-        if (ch == 1 && (!txCh_ || !i_ || !q_)) { err = "this Pluto has one transmit output (TX1)"; shut(); return false; }
-        if (!txCh_ || !lo_ || !i_ || !q_) { err = "PlutoSDR: the transmit channels were not found"; shut(); return false; }
-        if (t.sampleRate < 2.083e6) { err = "PlutoSDR: the converter runs from 2.083 Msps up; " + std::to_string(t.sampleRate / 1e6) + " Msps is below that"; shut(); return false; }
+        if (ch == 1 && (!txCh_ || !i_ || !q_)) { DIAG_ERROR(493139, "The PlutoSDR has only one transmit output (TX1), so output 2 is refused."); err = "this Pluto has one transmit output (TX1)"; shut(); return false; }
+        if (!txCh_ || !lo_ || !i_ || !q_) { DIAG_ERROR(646819, "The PlutoSDR transmit channels were not found, so the transmitter stays closed."); err = "PlutoSDR: the transmit channels were not found"; shut(); return false; }
+        if (t.sampleRate < 2.083e6) { DIAG_ERROR(735908, "The PlutoSDR converter needs at least 2.083 Msps but %.0f samples per second were asked for, so the transmitter does not start.", t.sampleRate); err = "PlutoSDR: the converter runs from 2.083 Msps up; " + std::to_string(t.sampleRate / 1e6) + " Msps is below that"; shut(); return false; }
         if (radio_->rx) {
             if (radio_->rxFir) {
+                DIAG_ERROR(203937, "The PlutoSDR receiver uses the low-rate filter, so the transmitter does not start until it is turned off.");
                 err = "PlutoSDR: RX is using the low-rate FIR; disable Low-rate FIR (RX only) and restart RX before starting TX";
                 shut(); return false;
             }
             if (radio_->rxCs8) {
+                DIAG_ERROR(718802, "The PlutoSDR receiver uses 8-bit samples, so the transmitter does not start until it uses CS16.");
                 err = "PlutoSDR: RX is using CS8; select CS16 in IQ format and restart RX before starting TX";
                 shut(); return false;
             }
             if (!duplexRate(t.sampleRate, radio_->rxRate, err) || !radio_->duplex(err)) { shut(); return false; }
         } else if (const int r = iio().channel_attr_write_longlong(txCh_, "sampling_frequency", (long long)std::llround(t.sampleRate)); r != 0) {
-            err = "PlutoSDR: the sample rate was refused: " + iio().text(r); shut(); return false;
+             DIAG_ERROR(927169, "The PlutoSDR refused the transmit sample rate with libiio code %d, so the transmitter does not start.", r);
+             err = "PlutoSDR: the sample rate was refused: " + iio().text(r); shut(); return false;
         }
         rate_ = radio_->rx ? radio_->rxRate : t.sampleRate;
         {
@@ -587,14 +691,14 @@ public:
         }
         // filter, frequency and gain as plutoTxPlan (tx_control.h) works them out; the frequency is asked for as given, the PLL refuses what it cannot make
         const TxHwPlan plan = plutoTxPlan(t, rate_, {gmin_, gmax_}, radio_->xoPpm);
-        if (!plan.err.empty()) { err = plan.err; shut(); return false; }
+        if (!plan.err.empty()) { DIAG_ERROR(560224, "The PlutoSDR transmit plan was refused (%s), so the transmitter does not start.", plan.err.c_str()); err = plan.err; shut(); return false; }
         iio().channel_attr_write_longlong(txCh_, "rf_bandwidth", (long long)plan.filterHz);
         if (!tuneAndGain(plan, t, err)) { shut(); return false; }
         iio().channel_enable(i_);
         iio().channel_enable(q_);
         if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(dev_, 4);
         buf_ = iio().device_create_buffer(dev_, kBlock, false);
-        if (!buf_) { err = "PlutoSDR: cannot allocate the transmit buffer"; shut(); return false; }
+        if (!buf_) { DIAG_ERROR(920055, "The PlutoSDR transmit buffer could not be allocated, so the transmitter does not start."); err = "PlutoSDR: cannot allocate the transmit buffer"; shut(); return false; }
         fill_ = 0;
         radio_->txRate = rate_;
         return true;
@@ -631,13 +735,14 @@ public:
 private:
     bool tuneAndGain(const TxHwPlan& plan, const TxTune& t, std::string& err) {
         if (const int r = iio().channel_attr_write_longlong(lo_, "frequency", (long long)plan.loHz); r != 0) {
-            err = "PlutoSDR: the driver refused " + mhz(txRadioHz(t)) + " MHz as a transmit frequency (" + iio().text(r) + "): the AD9361's synthesiser tunes 70 to 6000 MHz with the AD9364 setting, 325 to 3800 MHz on the stock firmware";
+             DIAG_ERROR(297401, "The PlutoSDR driver refused a transmit frequency of %.0f Hz with libiio code %d, so the transmitter does not start.", (double)txRadioHz(t), r);
+             err = "PlutoSDR: the driver refused " + mhz(txRadioHz(t)) + " MHz as a transmit frequency (" + iio().text(r) + "): the AD9361's synthesiser tunes 70 to 6000 MHz with the AD9364 setting, 325 to 3800 MHz on the stock firmware";
             return false;
         }
         iio().channel_attr_write_longlong(lo_, "powerdown", 0);
         char s[32];
         snprintf(s, sizeof s, "%.2f", plan.gains.empty() ? gmin_ : plan.gains[0].second);
-        if (iio().channel_attr_write(txCh_, "hardwaregain", s) < 0) { err = "PlutoSDR: the transmit gain " + std::string(s) + " dB was refused"; return false; }
+        if (iio().channel_attr_write(txCh_, "hardwaregain", s) < 0) { DIAG_ERROR(481504, "The PlutoSDR refused a transmit gain of %s dB, so the old gain stays.", s); err = "PlutoSDR: the transmit gain " + std::string(s) + " dB was refused"; return false; }
         return true;
     }
     double gmin_ = -89.75, gmax_ = 0;
@@ -646,7 +751,7 @@ private:
     bool push(std::string& err) {
         const long long r = iio().buffer_push(buf_);
         fill_ = 0;
-        if (r < 0) { err = "the PlutoSDR stopped taking samples: " + iio().text((int)-r); return false; }
+        if (r < 0) { DIAG_ERROR(689903, "The PlutoSDR stopped taking transmit samples (libiio code %d), so sending stops.", (int)-r); err = "the PlutoSDR stopped taking samples: " + iio().text((int)-r); return false; }
         return true;
     }
     void shut() {
@@ -685,6 +790,15 @@ namespace {
 // The entry of the Pluto at uri. probe: the entry comes from a scan (its name says so). userAdded: the user added this address (Add network
 // radio). A board on the network is asked which firmware it runs only when plutoProbeAllowed says so; otherwise its firmware is learnt
 // when it is opened (#215: a network board nobody added is not contacted during listing or scanning)
+// The gain of the second input (#398): the AD9361 has a gain per channel, so "Both receive inputs" can run the two inputs at different levels
+static RadioSetting gain2Setting() {
+    RadioSetting r;
+    r.type = RadioSetting::Number; r.key = "gain2"; r.label = "RX2 gain (-1: as RX1)";
+    r.help = "The gain of the second input when \"Both receive inputs\" is on. -1 keeps it equal to the gain slider.";
+    r.minV = -1; r.maxV = 73; r.step = 1; r.unit = "dB"; r.def = "-1";
+    return r;
+}
+
 DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool probe, bool userAdded) {
     DeviceInfo d;
     d.kind = DeviceInfo::Native;
@@ -697,7 +811,7 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
     d.maxRateHz = 61.44e6; d.minRateHz = kFirMinRate;   // 2.048 Msps through the optional RX-only FIR, otherwise at least 2.1 Msps in hardware
     d.pickMinRateHz = 0.52e6;   // the sample-rate list goes lower (#367): a rate the converter cannot run becomes 2.1 Msps and the receiver resamples
     d.steadyRateHz = plutoLinkRate(uri);
-    d.gainMinDb = 0; d.gainMaxDb = 73;
+    d.gainMinDb = atten::minDb(atten::Radio::Pluto); d.gainMaxDb = 73;
     d.minFreqHz = 70e6; d.maxFreqHz = 6e9;
     d.canTransmit = true;   // PlutoTx (the AD9361 transmits; not tested on a radio)
     d.txFullDuplex = true;  // native RX/TX share their context and clock; incompatible configurations are refused at open
@@ -712,7 +826,22 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
                   choiceSetting("gainmode", "Gain mode",
                                 "Manual: the gain slider (and OnAir's AGC) set the AD9361's gain (the default).\n"
                                 "Slow / fast attack: the AD9361's own AGC sets it (fast attack for bursts); the gain slider then has no effect.",
-                                {"manual", "slow_attack", "fast_attack"}, {"Manual", "Radio AGC, slow attack", "Radio AGC, fast attack"}, "manual")};
+                                {"manual", "slow_attack", "fast_attack"}, {"Manual", "Radio AGC, slow attack", "Radio AGC, fast attack"}, "manual"),
+                  // the second SMA ports of a Pluto+ (or a Pluto with the second channel enabled); a Pluto with one channel refuses RX2 / TX2 when it opens, saying so
+                  choiceSetting("rxport", "RX port",
+                                "Which receive SMA port to use. RX1 is the default. RX2 only exists on a Pluto+ or a Pluto with the second channel enabled\n"
+                                "(2R2T firmware); on a one-channel Pluto it is refused with a message. Not tested on hardware.",
+                                {"rx1", "rx2"}, {"RX1", "RX2"}, "rx1", true),
+                  boolSetting("dualrx", "Both receive inputs",
+                              "Read RX1 and RX2 of a two-input Pluto (Pluto+, or 2R2T firmware) at the same time. Both inputs share one tuning frequency, one\n"
+                              "sample rate and one gain, because the AD9361 has a single receive oscillator. This entry (RX1) then reads both; start it first,\n"
+                              "then start a second receiver on the entry named RX2 (it appears once this board has been opened). Off by default: one input.\n"
+                              "Not tested on hardware.", false, true),
+                  gain2Setting(),
+                  choiceSetting("txport", "TX port",
+                                "Which transmit SMA port to use. TX1 is the default. TX2 only exists on a Pluto+ or a Pluto with the second channel enabled;\n"
+                                "on a one-channel Pluto it is refused with a message. Not tested on hardware.",
+                                {"tx1", "tx2"}, {"TX1", "TX2"}, "tx1", true)};
     bool tez = false, known = false;
     {
         std::lock_guard<std::mutex> lk(gRangeMu);
@@ -765,6 +894,15 @@ void listPluto(std::vector<DeviceInfo>& out) {
         // a scan result is never a network probe, unless the user turned on "Search the network for radios": the network boards found then
         // are asked which firmware they run, as the ones added by address are
         out.push_back(plutoEntry(uri, desc, true, networkDiscovery()));
+        bool two = false;
+        { std::lock_guard<std::mutex> lk(gRangeMu); auto t = gDual2rx.find(uri); two = t != gDual2rx.end() && t->second; }
+        if (two) {   // a board seen with a second receive input: its own list entry, fed by the first entry's stream (#398)
+            DeviceInfo r2 = out.back();
+            r2.name += " - RX2 (second input, same frequency)";
+            r2.nativeArgs = uri + plutoRx2Suffix();
+            r2.canTransmit = false; r2.txFullDuplex = false;
+            out.push_back(r2);
+        }
     };
     // USB always. The network boards (libiio's "ip" backend: mDNS) only when "Search the network for radios" is on; otherwise a network Pluto is
     // listed when the user adds its address (Add network radio), so no network device is contacted just by listing (#215)
@@ -807,10 +945,90 @@ bool plutoFromSoapy(const std::string& soapyArgs, const std::string& name, Devic
 }
 
 std::unique_ptr<IqSource> makePluto(const DeviceInfo& d) {
+    if (plutoIsRx2Uri(d.nativeArgs)) return std::make_unique<PlutoRx2Source>(d.nativeArgs);
     return std::make_unique<PlutoSource>(d.nativeArgs);
 }
 
 std::unique_ptr<TxSink> makePlutoTx(const DeviceInfo& d) { return std::make_unique<PlutoTx>(d.nativeArgs); }
 
+// ---- both receive channels of one AD9361 (issue #398): a MultiChannelSource for the direction finder
+namespace {
+class PlutoDualSource : public df::MultiChannelSource {
+public:
+    ~PlutoDualSource() override { close(); }
+    bool open(const std::string& uri, double freqHz, double rateHz, double gainDb, std::string& err) {
+        if (iio().v1) { err = IioApi::kV1Msg; return false; }
+        if (!iio().ok) { err = kNoIioMsg; return false; }
+        ctx_ = iio().create_context_from_uri(uri.c_str());
+        if (!ctx_) { err = "PlutoSDR: cannot connect (" + uri + ")"; return false; }
+        iio().context_set_timeout(ctx_, 3000);
+        phy_ = iio().context_find_device(ctx_, "ad9361-phy");
+        rx_ = iio().context_find_device(ctx_, "cf-ad9361-lpc");
+        if (!phy_ || !rx_) { err = "PlutoSDR: the AD9361 devices were not found"; close(); return false; }
+        for (int k = 0; k < 4; k++) ch_[k] = iio().device_find_channel(rx_, k == 0 ? "voltage0" : k == 1 ? "voltage1" : k == 2 ? "voltage2" : "voltage3", false);
+        rxCh_[0] = iio().device_find_channel(phy_, "voltage0", false);
+        rxCh_[1] = iio().device_find_channel(phy_, "voltage1", false);
+        lo_ = iio().device_find_channel(phy_, "altvoltage0", true);
+        if (!ch_[0] || !ch_[1] || !ch_[2] || !ch_[3] || !rxCh_[0] || !rxCh_[1] || !lo_) {
+            err = "this radio has one receive input: two coherent channels need an AD9361 with RX1 and RX2 (a 2R2T board or firmware)";
+            close(); return false;
+        }
+        const double rate = std::min(std::max(rateHz, 2.1e6), 30.72e6);   // both channels together move twice the data: USB 2 keeps up to about 2 Msps each
+        for (int k = 0; k < 2; k++) {
+            if (iio().channel_attr_write) iio().channel_attr_write(rxCh_[k], "gain_control_mode", "manual");   // one gain for both, so they stay comparable
+            iio().channel_attr_write_longlong(rxCh_[k], "hardwaregain", (long long)std::llround(gainDb));
+        }
+        if (iio().channel_attr_write_longlong(rxCh_[0], "sampling_frequency", (long long)std::llround(rate)) != 0) { err = "PlutoSDR: the sample rate was refused"; close(); return false; }
+        if (iio().channel_attr_write_longlong(lo_, "frequency", (long long)std::llround(freqHz)) != 0) { err = "PlutoSDR: the frequency was refused"; close(); return false; }
+        for (int k = 0; k < 4; k++) iio().channel_enable(ch_[k]);
+        buf_ = iio().device_create_buffer(rx_, kBlock, false);
+        if (!buf_) { err = "PlutoSDR: the receive buffer could not be created"; close(); return false; }
+        rate_ = rate; freq_ = freqHz;
+        return true;
+    }
+    int channels() const override { return 2; }
+    double sampleRate() const override { return rate_; }
+    double centerFreq() const override { return freq_; }
+    bool read(df::Frame& out, size_t n) override {
+        if (!buf_) return false;
+        out.assign(2, std::vector<df::cd>());
+        out[0].reserve(n); out[1].reserve(n);
+        while (out[0].size() < n) {
+            const auto got = iio().buffer_refill(buf_);
+            if (got <= 0) return !out[0].empty();
+            const int16_t* p = static_cast<const int16_t*>(iio().buffer_start(buf_));
+            const size_t frames = (size_t)got / 8;   // I1 Q1 I2 Q2, 16 bits each
+            for (size_t k = 0; k < frames && out[0].size() < n; k++) {   // frames beyond n are dropped: the stream is continuous noise-like data for the finder
+                out[0].emplace_back(p[4 * k] / 2048.0, p[4 * k + 1] / 2048.0);
+                out[1].emplace_back(p[4 * k + 2] / 2048.0, p[4 * k + 3] / 2048.0);
+            }
+        }
+        return true;
+    }
+private:
+    void close() {
+        if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
+        for (int k = 0; k < 4; k++) if (ch_[k]) { iio().channel_disable(ch_[k]); ch_[k] = nullptr; }
+        if (ctx_) { iio().context_destroy(ctx_); ctx_ = nullptr; }
+        phy_ = rx_ = nullptr; rxCh_[0] = rxCh_[1] = lo_ = nullptr;
+    }
+    static constexpr size_t kBlock = 1 << 14;
+    IioApi::iio_context* ctx_ = nullptr;
+    IioApi::iio_device* phy_ = nullptr;
+    IioApi::iio_device* rx_ = nullptr;
+    IioApi::iio_channel* ch_[4] = {nullptr, nullptr, nullptr, nullptr};
+    IioApi::iio_channel* rxCh_[2] = {nullptr, nullptr};
+    IioApi::iio_channel* lo_ = nullptr;
+    IioApi::iio_buffer* buf_ = nullptr;
+    double rate_ = 0, freq_ = 0;
+};
+} // namespace
+
 } // namespace native
+
+std::unique_ptr<df::MultiChannelSource> df::makePlutoDualSource(const std::string& uri, double freqHz, double rateHz, double gainDb, std::string& err) {
+    auto s = std::make_unique<native::PlutoDualSource>();
+    if (!s->open(uri, freqHz, rateHz, gainDb, err)) return nullptr;
+    return s;
+}
 } // namespace dect2

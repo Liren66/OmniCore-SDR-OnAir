@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Golden-vector test of the mesh packet layer (rust/onair_mesh behind dect2::), part 1: the protobuf reader, the Meshtastic name / key helpers and the Meshtastic
 // packet decoder on random and structured protobuf, every port payload (text, position, node info, telemetry, routing, traceroute, neighbours) encrypted with the
 // default key and with a user key, mutated and truncated packets, headers of every length. ONAIR_DIFF_ITERS (default 100000, 200000 verified) per family. Part 2 is
@@ -195,5 +198,7 @@ int main() {
 
     // recorded again for 3.0: the APRS message number stops at a '}' (APRS 1.1 reply-ack, fix-packet-030, rust/onair_ax25/src/aprs.rs)
     // recorded again 2026-11-10: Meshtastic waypoints, air quality, power telemetry, alert, range test, paxcounter, store and forward and map report ports are now read (was 0x06855ab108a90207, 0xa47f503349624973)
-    return golden::checkDual("mesh_proto_rs", dig, 0x62843d8cbcf9a988ull, 0xc098570f38c0b568ull, !getenv("ONAIR_DIFF_ITERS"));
+    // re-recorded 2026-11-30 (4.9): Meshtastic direct messages with the own PKI key, NodeInfo public keys, sensors, MapReport and NodeInfo fields, reactions and return route are read
+    // (the portable digest was b650e749c52f82de, the macOS one 5ed7149fbc2ab3f6)
+    return golden::checkDual("mesh_proto_rs", dig, 0xc1c3a91c77672730ull, 0xcc74c3782e1765f2ull, !getenv("ONAIR_DIFF_ITERS"));
 }

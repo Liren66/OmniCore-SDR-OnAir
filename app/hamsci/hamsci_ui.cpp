@@ -1,12 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Screens of the ham science modes (families 460 - 465, 500 - 502, 750 JT6M and the 3.9 event monitors 820 - 835, one receiver class, docs/HAM-SCIENCE-3.8.md and docs/W1B-3.9.md): QRSS and DFCW (a spectrogram of the
 // keyed tone and the text), FSK441, ISCAT and PI4 (a list of decodes), Throb (running text), SuperSID (VLF station levels and the sudden changes of a solar
 // flare), the riometer (absorption against a sidereal quiet-day curve) and pulsar folding (profile, S/N, and what antenna it takes).
 // Auto is on for every mode; the manual settings sit under the decoder options and turn Auto off when changed.
 #include "app.h"
+#include "gfx/gfx.h"
 #include "i18n/i18n.h"
+#include "dect2/astro/eme_panel.h"
 #include "dect2/common/time_fmt.h"
 #include "dect2/hamsci/hamsci_gen.h"
+#include "dect2/hamsci/hamsci_qrss_png.h"
 #include "dect2/hamsci/hamsci_rx.h"
+#include "dect2/propopen/opening_detect.h"
 #include "platform/platform.h"
 #include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
@@ -14,6 +21,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -21,6 +30,8 @@
 using namespace dect2;
 
 namespace {
+
+struct OpenRow { int64_t utc; bool started; float snrDb; };   // one opening start or end (NaN S/N at an end)
 
 struct State {
     bool loaded = false, wasRunning = false;
@@ -36,6 +47,13 @@ struct State {
     bool pushed = false;
     uint64_t qdcSeen = 0;
     std::string qdcSaved;
+    bool pngAuto = false;      // QRSS / DFCW: one PNG per UTC day (and on stop) into the qrss folder
+    long long pngDay = -1;     // the UTC day the auto save is counting
+    std::string pngMsg;
+    bool notifyOpen = true;          // beacon events: notify on openings and their ends
+    propopen::OpeningDetector det;   // beacon events: starts and ends of openings from the checks
+    uint64_t seenChecks = 0;         // checks already fed to det
+    std::vector<OpenRow> openRows;   // beacon events: openings seen this session, newest first
 };
 State gS[kHamsciKinds];
 
@@ -52,6 +70,7 @@ void load(int K) {
     s.dotSec = (float)plat::prefs().getD(("hsDot_" + id).c_str(), 3.0);
     s.variant = (int)plat::prefs().getI(("hsVariant_" + id).c_str(), 0);
     s.dfcwRev = plat::prefs().getB(("hsRev_" + id).c_str(), false);
+    s.pngAuto = plat::prefs().getB("hsQrssPngAuto", false);
     s.sidRise = (float)plat::prefs().getD("hsSidRise", 1.5);
     s.rioLon = (float)plat::prefs().getD("hsRioLon", 20.0);
     s.rioThr = (float)plat::prefs().getD("hsRioThr", 0.3);
@@ -60,6 +79,7 @@ void load(int K) {
     s.psrHours = (float)plat::prefs().getD("hsPsrHours", 1.0);
     s.qdcSaved = plat::prefs().getS("hsRioQdc", "");
     s.evtThr = (float)plat::prefs().getD(("hsEvtThr_" + id).c_str(), 0.0);
+    s.notifyOpen = plat::prefs().getB("hsNotifyOpen", true);
 }
 
 void save(const char* key, double v) { plat::prefs().setD(key, v); plat::prefs().flush(); }
@@ -288,8 +308,45 @@ void evtPlot(const char* id, const std::vector<float>& v, const std::string& nam
     ImGui::PlotLines(id, v.data(), (int)v.size(), 0, nullptr, FLT_MAX, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, std::max(70.f, 90 * gUi)));
 }
 
+// Beacon events: every new check of the beacon goes into the opening detector. A start or an end is listed and, when the
+// owner wants it, sent as a notification (the title names the band).
+void feedOpenings(App& a, State& s, const hamsci::EvtState& e) {
+    if (e.checkCount < s.seenChecks) s.seenChecks = e.checkCount;   // the monitor was reset
+    const size_t fresh = (size_t)std::min<uint64_t>(e.checkCount - s.seenChecks, e.checks.size());
+    for (size_t i = e.checks.size() - fresh; i < e.checks.size(); i++) {
+        const propopen::OpeningEvent ev = s.det.update(e.checks[i]);
+        if (ev == propopen::OpeningEvent::None) continue;
+        const bool started = ev == propopen::OpeningEvent::Started;
+        s.openRows.insert(s.openRows.begin(), OpenRow{(int64_t)std::time(nullptr), started, e.checks[i]});
+        if (s.openRows.size() > 50) s.openRows.pop_back();
+        if (s.notifyOpen) {
+            char band[32];
+            std::snprintf(band, sizeof band, "%.3f MHz", (double)a.freqMhz);
+            plat::notify(std::string(tr(started ? "Opening" : "Opening ended")) + ": " + band, tr(started ? "Beacon heard again" : "Beacon no longer heard"));
+        }
+    }
+    s.seenChecks = e.checkCount;
+}
+
+void openingRows(App& a, const State& s) {
+    if (s.openRows.empty()) return;
+    if (!ImGui::BeginTable("##hsopen", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
+    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Event")); ImGui::TableSetupColumn(tr("dB"));
+    ImGui::TableHeadersRow();
+    ImGui::PushFont(a.mono, 0);
+    for (const OpenRow& r : s.openRows) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(r.utc).c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(r.started ? "Opening" : "Opening ended"));
+        ImGui::TableNextColumn(); if (std::isnan(r.snrDb)) ImGui::TextDisabled("-"); else ImGui::Text("%.1f", (double)r.snrDb);
+    }
+    ImGui::PopFont();
+    ImGui::EndTable();
+}
+
 void evtTab(App& a, const HamsciTelemetry& t, State& s, int K) {
     const auto& e = t.evt;
+    if (K == kHsAurora) feedOpenings(a, s, e);
     evtSpectrogram(a, t, K, std::max(150.f, 200 * gUi));
     ImGui::Spacing();
     if (K == kHsSchumann) {
@@ -313,6 +370,11 @@ void evtTab(App& a, const HamsciTelemetry& t, State& s, int K) {
         if (e.avgSpec.size() > 2) { ImGui::TextDisabled("%s", tr("Five minute average spectrum, dB over the baseline")); ImGui::PlotLines("##schavg", e.avgSpec.data(), (int)e.avgSpec.size(), 0, nullptr, -2.f, 14.f, ImVec2(ImGui::GetContentRegionAvail().x, std::max(80.f, 100 * gUi))); }
     }
     kv(a, tr("events"), "%d", e.eventsTotal);
+    if (K == kHsAurora) {
+        if (ImGui::Checkbox(tr("Notify on openings"), &s.notifyOpen)) { plat::prefs().setB("hsNotifyOpen", s.notifyOpen); plat::prefs().flush(); }
+        ImGui::SameLine(); ImGui::TextDisabled("(?)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A system notification when the beacon is heard in two checks in a row (opening) and when it is gone for two checks (end)."));
+    }
     evtPlot("##evtt1", e.trend, e.trendName);
     evtPlot("##evtt2", e.trend2, e.trend2Name);
     if (e.hourly.size() == 24) {
@@ -335,7 +397,75 @@ void evtTab(App& a, const HamsciTelemetry& t, State& s, int K) {
     }
     if (!s.saved.empty()) ImGui::TextDisabled("%s", s.saved.c_str());
     ImGui::Spacing();
+    if (K == kHsAurora) openingRows(a, s);
     if (ImGui::CollapsingHeader(trw("Event list"), ImGuiTreeNodeFlags_DefaultOpen)) decodeList(a, t);
+}
+
+// ---- Moon echo (EME): the Moon from this receiver, its next rise and set (local time) and the echo Doppler at the tuned frequency.
+// Worked out once a second, or again when the position or the frequency changes.
+void emePanel(App& a) {
+    double lat = 0, lon = 0;
+    if (!receiverLocationSet()) { ImGui::TextDisabled("%s", tr("Set the receiver position (Tuner, Locate): the Moon is found from it.")); return; }
+    receiverLocation(lat, lon);
+    static long cSec = -1;
+    static double cLat = 0, cLon = 0, cFreq = 0;
+    static astro::eme::Panel p;
+    const long now = (long)std::time(nullptr);
+    const double freqHz = a.freqMhz * 1e6;
+    if (now != cSec || lat != cLat || lon != cLon || freqHz != cFreq) {
+        cSec = now; cLat = lat; cLon = lon; cFreq = freqHz;
+        p = astro::eme::panel(astro::eme::Station{lat, lon}, (double)now, freqHz);
+    }
+    kv(a, tr("Moon azimuth"), "%.1f deg", p.moon.hor.azDeg);
+    kv(a, tr("Moon elevation"), "%.1f deg", p.moon.hor.elDeg);
+    const std::string rise = p.riseOk ? timefmt::format((int64_t)std::llround(p.riseUnix), timefmt::Zone::Local, timefmt::Style::Clock, false) : std::string("-");
+    const std::string set = p.setOk ? timefmt::format((int64_t)std::llround(p.setUnix), timefmt::Zone::Local, timefmt::Style::Clock, false) : std::string("-");
+    kv(a, tr("Next moonrise (local)"), "%s", rise.c_str());
+    kv(a, tr("Next moonset (local)"), "%s", set.c_str());
+    kv(a, tr("Echo Doppler at tuned frequency"), "%+.1f Hz", p.moon.dopplerHz);
+}
+
+// ---- QRSS / DFCW picture: Save PNG and the daily / on-stop file in the qrss folder
+std::string qrssPngSave(const App& a, int K, long long endUtc, bool withTime) {
+    const HamsciTelemetry& t = a.rx.hamsci;
+    hamsci::QrssPngInfo info;
+    info.label = K == kHsDfcw ? "DFCW" : "QRSS";
+    info.centreHz = t.qrss.centreHz; info.spanHz = t.qrss.spanHz; info.rowSec = t.qrss.rowSec;
+    info.dialMhz = a.freqMhz; info.endUtc = endUtc;
+    const hamsci::QrssPng p = hamsci::composeQrssPng(t.qrss.rows, info);
+    const std::string dir = plat::dataDir() + "/qrss";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(reinterpret_cast<const char8_t*>(dir.c_str())), ec);
+    const std::string path = dir + "/" + hamsci::qrssPngName(a.freqMhz, endUtc, withTime);
+    return gfx::writePng(path.c_str(), p.rgba.data(), p.w, p.h) ? "saved " + path : "could not write " + path;
+}
+
+// the auto save: the day that ends is saved at its last second, and the picture is saved when the grabber stops
+void qrssPngTick(const App& a, int K, bool run) {
+    State& s = gS[K];
+    if (K != kHsQrss && K != kHsDfcw) return;
+    const long long now = (long long)std::time(nullptr);
+    const bool has = !a.rx.hamsci.qrss.rows.empty();
+    if (!run) {
+        if (s.wasRunning && s.pngAuto && has) s.pngMsg = qrssPngSave(a, K, now, false);
+        s.pngDay = -1;
+        return;
+    }
+    if (!s.pngAuto || !has) return;
+    const long long day = now / 86400;
+    if (s.pngDay < 0) s.pngDay = day;
+    else if (day != s.pngDay) { s.pngMsg = qrssPngSave(a, K, s.pngDay * 86400 + 86399, false); s.pngDay = day; }
+}
+
+void qrssPngRow(App& a, int K) {
+    State& s = gS[K];
+    if (ImGui::SmallButton((std::string(tr("Save PNG")) + "##qrsspng").c_str())) s.pngMsg = qrssPngSave(a, K, (long long)std::time(nullptr), true);
+    ImGui::SameLine();
+    if (ImGui::Checkbox((std::string(tr("Save one PNG per UTC day")) + "##qrssauto").c_str(), &s.pngAuto)) {
+        plat::prefs().setB("hsQrssPngAuto", s.pngAuto); plat::prefs().flush();
+        s.pngDay = -1;
+    }
+    if (!s.pngMsg.empty()) ImGui::TextDisabled("%s", s.pngMsg.c_str());
 }
 
 // ---- the tab
@@ -349,13 +479,14 @@ void tab(App& a, int K) {
     State& s = gS[K];
     if (!t.found.empty()) kv(a, tr("found"), "%s", t.found.c_str());
     switch (K) {
-    case kHsQrss: case kHsDfcw: spectrogram(a, t, std::max(160.f, 200 * gUi)); textBox(a, t, std::max(70.f, 90 * gUi)); break;
+    case kHsQrss: case kHsDfcw: spectrogram(a, t, std::max(160.f, 200 * gUi)); qrssPngRow(a, K); textBox(a, t, std::max(70.f, 90 * gUi)); break;
     case kHsThrob: textBox(a, t, std::max(160.f, ImGui::GetContentRegionAvail().y)); break;
     case kHsSid: sidTab(a, t, s); break;
     case kHsRiometer: rioTab(a, t); break;
     case kHsPulsar: pulsarTab(a, t, s); break;
     case kHsJt6m: if (!t.text.empty()) kv(a, tr("averaged message"), "%s", t.text.c_str()); decodeList(a, t); break;
-    case kHsSchumann: case kHsWhistler: case kHsEme: case kHsJove: case kHsCallisto: case kHsAurora: evtTab(a, t, s, K); break;
+    case kHsEme: emePanel(a); evtTab(a, t, s, K); break;
+    case kHsSchumann: case kHsWhistler: case kHsJove: case kHsCallisto: case kHsAurora: evtTab(a, t, s, K); break;
     default: decodeList(a, t); break;
     }
 }
@@ -493,6 +624,7 @@ void tick(App& a, int K) {
         plat::prefs().setS("hsRioQdc", s.qdcSaved);
         plat::prefs().flush();
     }
+    qrssPngTick(a, K, run);
     s.wasRunning = run;
 }
 

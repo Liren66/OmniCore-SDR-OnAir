@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Yaesu System Fusion receiver (see fusion_rx.h).
 #include "dect2/fusion/fusion_rx.h"
 #include "dect2/fusion/fusion_gps.h"
+#include "dect2/fusion/fusion_slow.h"
+#include <ctime>
 #include <cstring>
 #include "dect2/dsp/cic3.h"
 #include "dect2/dsp/spectral_afc.h"
@@ -60,13 +65,13 @@ struct FusionReceiver::Impl {
     std::string codecText = "codec not installed";
     bool codecChanged = true;
     std::atomic<float> volume{1.f};
-    std::atomic<bool> muted{false}, silent{false};
+    std::atomic<bool> muted{false}, silent{false}, mbeFallback{true};
     // V/D mode 1 voice is the same 72 bit AMBE+2 frame as DMR and NXDN (the bit positions were checked against MMDVMHost's tables), so the user's own mbelib
-    // (the one DMR and NXDN use) decodes it without the 'ysf' plug-in; not while silent (tests, hidden mode)
+    // (the one DMR and NXDN use) decodes it without the 'ysf' plug-in; not when setMbeFallback(false) (tests that check the plug-in's frames)
     std::unique_ptr<NxdnAmbe> ambe;
     bool ambeTried = false;
     NxdnAmbe* ambeFor(const fusion::VoiceUnit& v) {
-        if (v.kind != 1 || v.bytes.size() != 9 || silent.load()) return nullptr;
+        if (v.kind != 1 || v.bytes.size() != 9 || !mbeFallback.load()) return nullptr;
         if (!ambeTried) { ambeTried = true; auto a = std::make_unique<NxdnAmbe>(); if (a->ok()) ambe = std::move(a); }
         return ambe.get();
     }
@@ -142,6 +147,7 @@ struct FusionReceiver::Impl {
     // transmission state
     bool txOn = false, term = false;
     std::string chunk[13];
+    std::string chunkHex[13];
     bool chunkHave[13] = {};
 
     Impl() { fusion::syncLevels(sync); }
@@ -283,18 +289,22 @@ struct FusionReceiver::Impl {
         }
         double e = 0;
         std::vector<uint8_t> bits((size_t)fusion::kFrameBits);
+        float sf[fusion::kFrameBits];   // soft bits (positive = a 1): the MSB is 1 below zero, the LSB 1 beyond +-2 levels
         for (int i = 0; i < fusion::kFrameDibits; i++) {
-            const int lv = slice((float)((v[i] - d) / g));
+            const float x = (float)((v[i] - d) / g);
+            const int lv = slice(x);
             const double r = v[i] - g * s[i] - d;
             e += r * r;
             const int dib = fusion::levelDibit(lv);
             bits[(size_t)(2 * i)] = (uint8_t)(dib >> 1);
             bits[(size_t)(2 * i + 1)] = (uint8_t)(dib & 1);
+            sf[2 * i] = std::max(-3.f, std::min(3.f, -x));
+            sf[2 * i + 1] = std::max(-3.f, std::min(3.f, std::fabs(x) - 2.f));
         }
         const float snr = (float)(10 * std::log10(5 * g * g / std::max(e / fusion::kFrameDibits, 1e-9)));
         if (acq && snr < 4) return false;
         fusion::FrameContent c;
-        if (!fusion::parseFrameBits(bits.data(), c)) { tel.blocksBad++; return false; }
+        if (!fusion::parseFrameBits(bits.data(), c, sf)) { tel.blocksBad++; return false; }
         polarity = pol;
         tel.inverted = pol < 0;
         tel.cfoHz = d + afcApplied;
@@ -347,16 +357,22 @@ struct FusionReceiver::Impl {
         txOn = true;
         tel.dest.clear(); tel.src.clear(); tel.down.clear(); tel.up.clear();
         for (auto& r : tel.rem) r.clear();
-        tel.slowText.clear();
+        tel.slowText.clear(); tel.slowHex.clear(); tel.gpsExtraHex.clear();
         tel.hasGps = false; tel.radioModel.clear(); gpsLen = 0; std::memset(gpsBuf, 0, sizeof gpsBuf);
         for (bool& h : tel.haveCsd) h = false;
-        for (int i = 0; i < 13; i++) { chunk[i].clear(); chunkHave[i] = false; }
+        for (int i = 0; i < 13; i++) { chunk[i].clear(); chunkHex[i].clear(); chunkHave[i] = false; }
         tel.voiceSubFrames = 0; tel.voiceDecoded = 0;
         tel.dchOk = 0; tel.dchBad = 0;
         emit("Yaesu Fusion: transmission started");
     }
     void endTx() {
         if (txOn) emit("Yaesu Fusion: transmission ended" + (tel.src.empty() ? std::string() : " (" + tel.src + ")"));
+        if (txOn && !tel.src.empty()) {
+            FusionCall c; c.utc = (int64_t)std::time(nullptr); c.src = tel.src; c.dest = tel.dest; c.down = tel.down; c.up = tel.up;
+            c.hasGps = tel.hasGps; c.lat = tel.gpsLat; c.lon = tel.gpsLon;
+            tel.calls.insert(tel.calls.begin(), std::move(c));
+            if (tel.calls.size() > kFusionCallsMax) tel.calls.pop_back();
+        }
         txOn = false;
         report();
     }
@@ -373,11 +389,13 @@ struct FusionReceiver::Impl {
         for (size_t i = 0; i < n; i++) c += (p[i] >= 32 && p[i] < 127) ? (char)p[i] : ' ';
         chunk[idx] = c;
         chunkHave[idx] = true;
+        chunkHex[idx] = dect2::str::toHex(p, n, true, ' ');
+        tel.slowHex = fusion::slowHexJoin(chunkHex, chunkHave);
         if ((size_t)idx * n + n <= sizeof gpsBuf) {
             std::memcpy(gpsBuf + (size_t)idx * n, p, n);
             if ((int)(((size_t)idx + 1) * n) > gpsLen) gpsLen = (int)(((size_t)idx + 1) * n);
             const fusion::YsfGps g = fusion::ysfGpsParse(gpsBuf, gpsLen);
-            if (g.ok) { tel.hasGps = true; tel.gpsLat = g.lat; tel.gpsLon = g.lon; tel.radioModel = g.radio; }
+            if (g.ok) { tel.hasGps = true; tel.gpsLat = g.lat; tel.gpsLon = g.lon; tel.radioModel = g.radio; tel.gpsExtraHex = g.extraHex; }
         }
         std::string t;
         for (int i = 0; i < 13; i++) if (chunkHave[i]) t += chunk[i];
@@ -527,6 +545,7 @@ void FusionReceiver::setSpeechCodec(std::unique_ptr<codec::SpeechCodec> c, const
 void FusionReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void FusionReceiver::setMuted(bool m) { p_->muted = m; }
 void FusionReceiver::setSilent(bool s) { p_->silent = s; }
+void FusionReceiver::setMbeFallback(bool on) { p_->mbeFallback = on; }
 void FusionReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void FusionReceiver::setAudioTap(std::function<void(const float*, size_t, int)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tap = std::move(cb); }
 

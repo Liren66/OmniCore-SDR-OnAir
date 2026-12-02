@@ -1,6 +1,7 @@
 // SondeHub radiosonde upload (sondehub.h): the telemetry and listener JSON, gzip, the batch and the upload thread.
 // The HTTPS requests go through the app's HTTP client (dect2/tv/iptv.h: OpenSSL on Linux, the system TLS on macOS and Windows).
 #include "dect2/net/sondehub.h"
+#include "dect2/net/sonde_activity.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/timecompat.h"
 #include "dect2/tv/iptv.h"
@@ -38,7 +39,7 @@ namespace dect2 {
 namespace sondehub {
 
 const char* softwareVersion() { return ONAIR_VERSION; }
-std::string userAgent() { return std::string("OnAir-") + ONAIR_VERSION; }
+std::string userAgent() { return std::string("OnAir/") + ONAIR_VERSION; }
 
 namespace {
 std::string trimmed(std::string s) {
@@ -102,6 +103,10 @@ bool identify(const SondeInfo& s, Ident& id, std::string* why) {
     if (id.frame < 0) return no("no frame number or time yet");
     return true;
 }
+
+const char* const kOffNote = "SondeHub upload is switched off until SondeHub has validated OnAir's decoders (see issue #526)";
+bool allowed() { const char* e = std::getenv("ONAIR_SONDEHUB"); return e && std::string(e) == "1"; }
+std::string logPath() { const char* e = std::getenv("ONAIR_SONDEHUB_LOG"); return allowed() && e ? std::string(e) : std::string(); }
 
 std::string isoTime(double t) {
     const double f = std::floor(t);
@@ -167,7 +172,9 @@ std::string telemetryJson(const SondeHubConfig& c, const SondeHubStation& st, co
     if (!id.subtype.empty()) o += ",\"subtype\":\"" + jsonEscape(id.subtype) + "\"";
     o += ",\"serial\":\"" + jsonEscape(id.serial) + "\"";
     o += ",\"frame\":" + std::to_string(id.frame);
-    o += ",\"datetime\":\"" + isoTime(s.unixTime) + "\"";
+    // the sonde's own time as sent (SondeHub wiki: "use whatever time is provided by the sonde as-is"): an RS41 sends GPS time without leap
+    // seconds, so s.sondeAheadS (GPS - UTC) is added back to our UTC value; sondes that send UTC or their own leap seconds have 0
+    o += ",\"datetime\":\"" + isoTime(s.unixTime + s.sondeAheadS) + "\"";
     o += ",\"lat\":" + num(s.lat, 6) + ",\"lon\":" + num(s.lon, 6) + ",\"alt\":" + num(s.altM, 1);
     if (s.hasTemp && finite(s.tempC) && s.tempC > -273) o += ",\"temp\":" + num(s.tempC, 1);
     if (s.hasHumidity && finite(s.humidity) && s.humidity >= 0) o += ",\"humidity\":" + num(s.humidity, 1);
@@ -268,6 +275,18 @@ std::string answerText(const std::string& body) {
     return o;
 }
 
+Reply analyseReply(const std::string& body) {
+    Reply r;
+    r.text = answerText(body);
+    for (const std::string& m : stringsOf(body, "error_message")) {
+        std::string l; for (char c : m) l += (char)std::tolower((unsigned char)c);
+        if (l.find("z-check") != std::string::npos) r.zcheck++; else r.rejected++;
+    }
+    std::set<std::string> seen;
+    for (const std::string& s : stringsOf(body, "serial")) if (!s.empty() && seen.insert(s).second && r.serials.size() < 5) r.serials.push_back(s);
+    return r;
+}
+
 bool Batch::add(const std::string& serial, long long frame, const std::string& json, bool slow, double t) {
     auto it = last_.find(serial);
     if (it != last_.end() && it->second == frame) { duplicates++; return false; }
@@ -350,12 +369,23 @@ struct SondeHub::Impl {
         return 0;   // gave up: err says why
     }
 
+    // developers (ONAIR_SONDEHUB_LOG): what was sent and the HTTP status code and body that came back, as "# ..." lines in the log
+    static void logAnswer(const std::string& what, int code, const std::string& ans, const std::string& err) {
+        const std::string lp = sondehub::logPath();
+        if (lp.empty()) return;
+        std::string a = ans.size() > 2000 ? ans.substr(0, 2000) + "..." : ans;
+        for (char& ch : a) if (ch == '\n' || ch == '\r') ch = ' ';
+        if (FILE* f = fopen(lp.c_str(), "ab")) { fprintf(f, "# %s: %s%s%s\n", what.c_str(), code ? ("HTTP " + std::to_string(code)).c_str() : "no answer", a.empty() ? "" : " ", a.empty() ? err.c_str() : a.c_str()); fclose(f); }
+    }
+
     void doListener(const SondeHubConfig& c, const SondeHubStation& s, uint64_t myGen) {
         const std::string js = sondehub::listenerJson(c, s);
         std::string ans, err;
         const int code = put("/listeners", js, false, ans, err, myGen);
         std::lock_guard<std::mutex> lk(mu);
         lastListener = js;
+        stat.lastListenerLine = "PUT /listeners: " + (code ? "HTTP " + std::to_string(code) : std::string("no answer")) + (ans.empty() ? (err.empty() ? "" : " (" + err + ")") : ": " + (ans.size() > 300 ? ans.substr(0, 300) + "..." : ans));
+        logAnswer("PUT /listeners", code, ans, err);
         if (code == 200 || code == 201 || code == 202) {
             stat.beacons++;
             if (stat.lastError.compare(0, 18, "station position: ") == 0) stat.lastError.clear();
@@ -370,13 +400,23 @@ struct SondeHub::Impl {
         const int code = put("/sondes/telemetry", gz, true, ans, err, myGen);
         std::lock_guard<std::mutex> lk(mu);
         lastJson = js;
+        stat.lastReply = ans.size() > 600 ? ans.substr(0, 600) + "..." : ans;
         char b[200];
         snprintf(b, sizeof b, "PUT /sondes/telemetry: %zu frames of %zu sonde%s, %zu bytes JSON, %zu bytes gzip, ", objs.size(), sondes, sondes == 1 ? "" : "s", js.size(), gz.size());
         stat.lastLine = b + (code ? "HTTP " + std::to_string(code) : std::string("no answer"));
-        if (code == 200) { stat.sent += objs.size(); stat.uploads++; stat.connected = true; stat.lastError.clear(); }
-        else if (code == 201 || code == 202) {   // taken, with notes about some frames (z-check and others)
-            stat.sent += objs.size(); stat.uploads++; stat.connected = true;
-            stat.lastError = "SondeHub took the upload with notes: " + sondehub::answerText(ans);
+        logAnswer("PUT /sondes/telemetry", code, ans, err);
+        if (code >= 200 && code <= 299) {
+            // 200, 201 and 202 can all carry refused payloads: count only what SondeHub took
+            const sondehub::Reply rp = sondehub::analyseReply(ans);
+            const size_t bad = std::min((size_t)rp.rejected, objs.size());
+            stat.sent += objs.size() - bad; stat.rejected += bad; stat.dropped += bad;
+            if (bad < objs.size()) { stat.uploads++; stat.connected = true; }
+            if (bad) {
+                std::string who; for (const std::string& sn : rp.serials) who += (who.empty() ? "" : ", ") + sn;
+                stat.connected = bad < objs.size();
+                stat.lastError = "SondeHub refused " + std::to_string(bad) + " of " + std::to_string(objs.size()) + " frames (HTTP " + std::to_string(code) + (who.empty() ? "" : ", sonde " + who) + "): " + rp.text;
+            } else if (code != 200 || rp.zcheck) stat.lastError = "SondeHub took the upload with notes (HTTP " + std::to_string(code) + "): " + rp.text;
+            else stat.lastError.clear();
         } else {
             stat.dropped += objs.size(); stat.connected = false;
             stat.lastError = code ? "SondeHub refused the upload (HTTP " + std::to_string(code) + "): " + sondehub::answerText(ans) : "upload failed after 5 tries: " + err;
@@ -400,7 +440,9 @@ struct SondeHub::Impl {
                 if (batch.due(now, up)) { objs = batch.take(now); sondes = sondesInBatch.size(); sondesInBatch.clear(); }
                 const bool mobile = c.mobile && c.sharePos;
                 const std::string pos = sondehub::listenerJson(c, s);
-                if (mobile) listener = s.set && s.live && now - lastListenerT >= t.chaseEveryS;
+                const bool sondeActive = sondeactivity::activeAt(now);   // never beacon from DAB/TV/other modes (#526)
+                if (!sondeActive) listener = false;
+                else if (mobile) listener = s.set && s.live && now - lastListenerT >= t.chaseEveryS;
                 else listener = !listenerSent || now - lastListenerT >= t.listenerEveryS || (pos != lastListenerPos && now - lastListenerT >= 60);
                 if (listener) { lastListenerT = now; listenerSent = true; lastListenerPos = pos; }
                 if (objs.empty() && !listener)
@@ -415,7 +457,9 @@ struct SondeHub::Impl {
 SondeHub& SondeHub::get() { static SondeHub* h = new SondeHub(); return *h; }   // never destroyed: the receiver may still report at exit
 SondeHub::SondeHub() : impl_(new Impl) {}
 
-void SondeHub::configure(const SondeHubConfig& c) {
+void SondeHub::configure(const SondeHubConfig& in) {
+    SondeHubConfig c = in;
+    if (!sondehub::allowed()) c.enabled = false;   // 4.2: saved settings that had it on do not upload (issue #526)
     Impl& I = *impl_;
     {
         std::lock_guard<std::mutex> lk(I.mu);
@@ -441,6 +485,7 @@ void SondeHub::setStation(const SondeHubStation& st) { std::lock_guard<std::mute
 void SondeHub::setTiming(const SondeHubTiming& t) { std::lock_guard<std::mutex> lk(impl_->mu); impl_->tm = t; }
 
 void SondeHub::frame(const SondeInfo& s, double wallUtc) {
+    sondeactivity::noteFrame();
     if (!wanted()) return;
     Impl& I = *impl_;
     std::lock_guard<std::mutex> lk(I.mu);
@@ -449,7 +494,11 @@ void SondeHub::frame(const SondeInfo& s, double wallUtc) {
     sondehub::Ident id;
     const std::string js = sondehub::telemetryJson(I.cfg, I.st, s, wallUtc, &why, &id);
     if (js.empty()) { I.stat.skipped++; I.stat.skipWhy = (s.serial.empty() ? std::string(sondeKindName(s.kind)) : s.serial) + ": " + why; return; }
-    if (I.batch.add(id.serial, id.frame, js, id.slow, steadyNowSec())) I.sondesInBatch.insert(id.type + ":" + id.serial);
+    if (I.batch.add(id.serial, id.frame, js, id.slow, steadyNowSec())) {
+        I.sondesInBatch.insert(id.type + ":" + id.serial);
+        const std::string lp = sondehub::logPath();   // developers: every submitted object, one JSON per line
+        if (!lp.empty()) { if (FILE* f = fopen(lp.c_str(), "ab")) { fputs(js.c_str(), f); fputc('\n', f); fclose(f); } }
+    }
     else if (I.batch.size() >= sondehub::Batch::kMax) I.stat.dropped++;
 }
 

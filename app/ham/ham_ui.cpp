@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Ham view (third choice of the RX / TX / Ham switch): operation like WSJT-X on one screen. Always on top: the mode and band bars, the
 // station, the licence box, Halt TX and Arm. Then the tabs: Operate (meters, the slot timeline, the decode list coloured by CQ / new DXCC /
 // new grid / worked before, the QSO panel with the auto-sequence steps, the six messages, macros), Log, Awards, Map, Spots, Contest, Guide
 // (ham_log_ui.cpp, ham_map_ui.cpp, ham_setup_ui.cpp). The logic is in core/include/dect2/ham/ (tested). Transmission goes only through the
 // slot scheduler below and HamSlotTx, behind the gate hamTxAllowed (explicit Arm; no licence, a band outside the amateur bands, a country plan miss are warnings): docs/HAM_PLAN.md.
+#include "../ui/kit/kit.h"
 #include "../app.h"
 #include "ham_kbd_ui.h"
 #include "ham_ops_ui.h"
@@ -31,6 +35,7 @@
 #include <ctime>
 #include <string>
 #include "../ui/input_map.h"
+#include "../ui/font_size.h"
 
 using namespace dect2;
 
@@ -252,6 +257,7 @@ std::string hhmmss(double utc) {
 // a level bar: 0 .. 1, green / yellow / red
 void meter(const char* label, float v, bool on, const char* text) {
     ImGui::TextUnformatted(label); ImGui::SameLine();
+    if (kit::dialsOn()) { kit::DialSpec d; d.dim = !on; d.warnAt = 0.75f; d.errorAt = 0.9f; d.text = text; kit::dial(label, v, ImVec2(110 * gUi, 0), d); return; }
     const ImVec2 p = ImGui::GetCursorScreenPos(), sz(110 * gUi, ImGui::GetTextLineHeight());
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(40, 40, 40, 255), 2);
@@ -828,7 +834,7 @@ void hamPanel(App& a) {
         const std::string dx = !h.eng.dxCall().empty() ? h.eng.dxCall() : h.selCall;
         const std::string dxg = !h.eng.dxCall().empty() ? h.dxGrid : h.selGrid;
         if (!dx.empty()) {
-            ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.3f);
+            ImGui::PushFont(nullptr, fontBase() * 1.3f);
             ImGui::TextUnformatted(dx.c_str());
             ImGui::PopFont();
             ImGui::SameLine();

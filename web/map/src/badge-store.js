@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // badge-store.js - the hub's SQLite tables for accounts and badges (Durable Object storage, created with CREATE TABLE IF NOT EXISTS like
 // the other tables: no wrangler migration). The logic is in badge-stats.js / badge-service.js; the tests use their memory backends.
 //
@@ -5,6 +8,8 @@
 // bu_seen    the unique objects each user was credited for (uid, key), so an object counts once, ever
 // bu_tokens  SHA-256 hashes of session tokens (website sessions, and app tokens seen once) with expiry and a revoked flag
 // No IP address, home position or GitHub token is stored anywhere.
+
+import { noteAccount } from "./reports-store.js";
 
 export class SqlBadgeBackend {
   constructor(sql) {
@@ -72,4 +77,5 @@ export class SqlBadgeBackend {
   tokenRevokeUser(uid, kind) { this.sql.exec("UPDATE bu_tokens SET revoked = 1 WHERE uid = ? AND kind = ?", uid, kind); }
   tokenCount(uid, kind, nowSec) { const r = this.sql.exec("SELECT COUNT(*) AS n FROM bu_tokens WHERE uid = ? AND kind = ? AND revoked = 0 AND exp >= ?", uid, kind, nowSec).toArray()[0]; return r ? r.n : 0; }
   tokenPrune(nowSec) { this.sql.exec("DELETE FROM bu_tokens WHERE exp < ?", nowSec - 86400); }
+  accountSeen(uid, login, createdMs, nowMs) { noteAccount(this.sql, uid, login, createdMs, nowMs); }
 }

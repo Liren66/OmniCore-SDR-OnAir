@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web 3.9: the browser app's server side (server/app). Part 1 is the access layer alone (Sessions): who a request is, logins, the
 // fail limiter, CSRF, cookies, password rules, permissions. Part 2 runs the real thing: ServerHost on the built-in test signal, the web
 // server with the app mounted, and talks HTTP and WebSocket to it from 127.0.0.1 (an owner by address), through a trusted "proxy" header as
@@ -131,7 +134,21 @@ struct Ws {
     }
     void close() { if (s != kBadSock) { sockClose(s); s = kBadSock; } }
 };
+static void setEnv(const char* k, const std::string& v) {
+#ifdef _WIN32
+    _putenv_s(k, v.c_str());
+#else
+    setenv(k, v.c_str(), 1);
+#endif
+}
 static bool has(const std::string& s, const std::string& x) { return s.find(x) != std::string::npos; }
+// codecsJson: is the notice of codec id accepted
+static bool accepted(const std::string& codecs, const std::string& id) {
+    const size_t p = codecs.find("{\"id\":\"" + id + "\"");
+    if (p == std::string::npos) return false;
+    const size_t a = codecs.find("\"accepted\":", p);
+    return a != std::string::npos && codecs.compare(a + 11, 4, "true") == 0;
+}
 static int countOf(const std::vector<std::string>& v, const std::string& x) { int n = 0; for (const auto& s : v) if (has(s, x)) n++; return n; }
 
 int main() {
@@ -208,8 +225,10 @@ int main() {
     }
     // ================================================================ part 2: the server
     const auto dir = std::filesystem::temp_directory_path() / ("onair-webapp-test-" + std::to_string((long long)std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(dir);
+    std::filesystem::create_directories(dir / "codecs");
     const std::string cfgPath = (dir / "server.conf").string();
+    setEnv("DECT2_DATA_DIR", dir.string());   // accepting a codec notice below looks only in an empty codecs folder, not the user's
+    setEnv("ONAIR_CODEC_DIR", (dir / "codecs").string());
     ConfigFile cfg;
     cfg.set("device", "test");
     cfg.set("mode", "fm");
@@ -278,9 +297,18 @@ int main() {
     // CSRF: a POST without the header is refused, with a wrong origin too
     { Client noCsrf{port}; r = noCsrf.post("frequency", "{\"hz\":100e6}"); CHECK(r.status == 403 && has(r.body, "CSRF"), "POST needs the csrf header: %d", r.status); }
     { Client badOrigin = lan; badOrigin.origin = "http://evil.example"; r = badOrigin.post("frequency", "{\"hz\":100e6}"); CHECK(r.status == 403 && has(r.body, "origin"), "a foreign origin is refused: %d", r.status); }
+    { Client noCsrf{port}; r = noCsrf.post("codecs/accept", "{\"id\":\"ysf\"}"); CHECK(r.status == 403, "accepting a codec notice needs the csrf header: %d", r.status); }
     lan.origin = "http://127.0.0.1:" + std::to_string(port);
+    // the voice codec plug-ins (owner): their list, the notice accepted for one id
+    r = lan.get("codecs");
+    CHECK(r.status == 200 && has(r.body, "\"notice\":\"") && has(r.body, "\"id\":\"ysf\",") && has(r.body, "\"accepted\":false"), "codecs: %d %.200s", r.status, r.body.c_str());
+    r = lan.post("codecs/accept", "{\"id\":\"nonsense\"}");
+    CHECK(r.status == 400 && has(r.body, "no such codec"), "an unknown codec id is refused: %d %s", r.status, r.body.c_str());
+    r = lan.post("codecs/accept", "{\"id\":\"ysf\"}");
+    CHECK(r.status == 200 && accepted(r.body, "ysf") && !accepted(r.body, "tetra"), "the owner accepts the ysf notice, only that one: %d %.300s", r.status, r.body.c_str());
     r = lan.post("frequency", "{\"hz\":101300000}");
     CHECK(r.status == 200, "tune: %d %s", r.status, r.body.c_str());
+    lan.timeoutMs = 20000;   // starting the engine and switching its mode take seconds on a loaded Windows runner (status 0 = no answer in 4 s)
     r = lan.post("start", "{}");
     CHECK(r.status == 200, "start: %d %s", r.status, r.body.c_str());
     for (int i = 0; i < 100; i++) { r = lan.get("status"); if (has(r.body, "\"running\":true")) break; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
@@ -305,6 +333,7 @@ int main() {
     CHECK(r.status == 200, "mode by id");
     r = lan.post("mode", "{\"family\":99999,\"sub\":\"\"}");
     CHECK(r.status == 404, "an unknown mode");
+    lan.timeoutMs = 4000;
     r = lan.post("tx/start", "{}");
     CHECK(r.status == 501, "the server has no transmitter: %d %s", r.status, r.body.c_str());
     r = lan.post("nothing", "{}");
@@ -355,7 +384,7 @@ int main() {
         for (const auto& b : bins) { if (!b.empty() && b[0] == 1) spec++; if (!b.empty() && b[0] == 2) audio++; }
         CHECK(spec >= 5 && spec <= 40, "about 10 spectrum rows a second for 2.5 s: %d", spec);
         CHECK(audio >= 5, "audio frames arrive (%d)", audio);
-        if (audio) { const std::string& a = bins[0][0] == 2 ? bins[0] : bins[1]; CHECK(a.size() > 5 && (unsigned char)a[1] == 0x80 && (unsigned char)a[2] == 0x3E, "audio frame header says 16000 Hz"); }
+        if (audio) { const std::string* ap = nullptr; for (const auto& b : bins) if (!b.empty() && b[0] == 2) { ap = &b; break; } const std::string& a = *ap; CHECK(a.size() > 5 && (unsigned char)a[1] == 0x80 && (unsigned char)a[2] == 0x3E, "audio frame header says 16000 Hz"); }
         ws.send("{\"type\":\"tune\",\"hz\":98700000}");
         ws.send("{\"type\":\"ping\",\"t\":7}");
         texts.clear(); bins.clear();
@@ -412,7 +441,10 @@ int main() {
         ws.close();
 
         // the mode options: ADS-B (standard 12) has setCorrection; a visitor may not set them
+        lan.timeoutMs = 20000;   // a mode switch can take seconds on a loaded runner, as in the loop over every mode
         r = lan.post("mode", "{\"id\":\"adsb\"}");
+        if (r.status == 0) r = lan.post("mode", "{\"id\":\"adsb\"}");
+        lan.timeoutMs = 4000;
         CHECK(r.status == 200, "ADS-B: %d %s", r.status, r.body.c_str());
         r = lan.get("options");
         CHECK(r.status == 200 && has(r.body, "\"schemas\":{") && has(r.body, "\"12\":[") && has(r.body, "setCorrection"), "options: %.200s", r.body.c_str());
@@ -431,7 +463,10 @@ int main() {
         CHECK(has(r.body, "\"audioSource\":\"monitor\""), "ADS-B is heard through the monitor");
 
         // digital voice: M17 (Codec2 is part of OnAir) on the test signal; the browser gets the decoded speech, not the demodulator
+        lan.timeoutMs = 20000;   // a mode switch can take seconds on a loaded runner, as in the loop over every mode
         r = lan.post("mode", "{\"id\":\"m17\"}");
+        if (r.status == 0) r = lan.post("mode", "{\"id\":\"m17\"}");
+        lan.timeoutMs = 4000;
         CHECK(r.status == 200, "M17: %d %s", r.status, r.body.c_str());
         r = lan.get("status");
         CHECK(has(r.body, "\"audioSource\":\"voice\""), "M17 audio is the voice: %.200s", r.body.c_str());
@@ -448,7 +483,10 @@ int main() {
         if (dect2::m17Codec2Available()) CHECK(samples >= 8000 && rms > 100, "M17 speech reaches the browser (%zu samples, rms %.0f)", samples, rms);
         else printf("webapp: Codec2 is not available in this build: the M17 speech check is skipped\n");
         wv.close();
+        lan.timeoutMs = 20000;   // a mode switch can take seconds on a loaded runner, as in the loop over every mode
         r = lan.post("mode", "{\"id\":\"fm\"}");
+        if (r.status == 0) r = lan.post("mode", "{\"id\":\"fm\"}");
+        lan.timeoutMs = 4000;
         r = lan.get("status");
         CHECK(has(r.body, "\"audioSource\":\"fm\""), "FM is heard through its own audio");
     }
@@ -528,11 +566,21 @@ int main() {
     CHECK(r.status == 403, "a visitor cannot record");
     r = vis.post("tx/start", "{}");
     CHECK(r.status == 403, "a visitor cannot transmit");
+    r = vis.get("codecs");
+    CHECK(r.status == 403, "a visitor does not see the codec list: %d", r.status);
+    r = vis.post("codecs/accept", "{\"id\":\"tetra\"}");
+    CHECK(r.status == 403 && !accepted(lan.get("codecs").body, "tetra"), "a visitor cannot accept a codec notice: %d", r.status);
     r = lan.post("settings", "{\"app_public_tune\":true}");
+    auto centreOf = [](const std::string& s) { const size_t p = s.find("\"frequencyHz\":"); return p == std::string::npos ? std::string() : s.substr(p, s.find_first_of(",}", p) - p); };
+    const std::string centreBefore = centreOf(lan.get("status").body);
     r = vis.post("frequency", "{\"hz\":100100000}");
-    CHECK(r.status == 200, "public_tune: a visitor tunes: %d %s", r.status, r.body.c_str());
+    CHECK(r.status == 403 && has(r.body, "watching only"), "public_tune: a visitor may not retune the hardware: %d %s", r.status, r.body.c_str());
+    r = vis.post("gain", "{\"db\":20}");
+    CHECK(r.status == 403, "a visitor may not change the gain: %d", r.status);
+    CHECK(centreOf(lan.get("status").body) == centreBefore, "the centre is unchanged after the visitor's refused tune");
     r = vis.post("mode", "{\"family\":11,\"sub\":\"\"}");
     CHECK(r.status == 200, "a visitor picks ADS-B (web-safe): %d %s", r.status, r.body.c_str());
+    CHECK(centreOf(lan.get("status").body) == centreBefore, "a visitor's mode change keeps the owner's centre: %s", centreBefore.c_str());
     r = vis.post("mode", "{\"family\":9,\"sub\":\"\"}");
     CHECK(r.status == 403 && has(r.body, "private"), "a visitor cannot switch to DMR (voice, not on the allow-list): %d %s", r.status, r.body.c_str());
     r = vis.post("tx/start", "{}");

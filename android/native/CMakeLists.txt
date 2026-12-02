@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # libonair.so for Android = the desktop receiver library (dect2core, from this repository) + a JNI bridge.
 # The OnAir source tree is only read from here. By default it is this checkout itself (android/native/../..); ONAIR_SRC can point at
 # another checkout or worktree. Built by android/tools/build_native.sh (see android/README.md and android/docs/USB.md).
@@ -58,7 +61,7 @@ file(COPY "${_android_hackrf_header}" DESTINATION "${CMAKE_BINARY_DIR}/android-h
 target_include_directories(dect2core PRIVATE "${CMAKE_BINARY_DIR}/android-host-headers")
 
 option(ONAIR_ANDROID_OMNICORE "Build OmniCore Host with Android USB descriptor support" ON)
-set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 0.8.0 source; downloaded when empty")
+set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 0.9.1 source; downloaded when empty")
 if(ONAIR_ANDROID_OMNICORE)
   if(NOT _have_libusb)
     message(FATAL_ERROR "OmniCore Android needs LIBUSB_SRC; its USB transport cannot use stubs")
@@ -66,7 +69,7 @@ if(ONAIR_ANDROID_OMNICORE)
   if(NOT OMNICORE_HOST_SRC)
     include(FetchContent)
     FetchContent_Declare(omnicore_host_source
-      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/61aafbf9d720aeb5263c3f5e1d5399a20fb534b7.tar.gz
+      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/efb5604089c75a76569e4056ed21a7f94647427b.tar.gz
       DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_GetProperties(omnicore_host_source)
     if(NOT omnicore_host_source_POPULATED)
@@ -100,6 +103,7 @@ if(ONAIR_ANDROID_OMNICORE)
     ${_och}/src/core/firmware.cpp
     ${_och}/src/core/timebase.cpp
     ${_och}/src/core/sync.cpp
+    ${_och}/src/core/hop.cpp
     ${_och}/src/transport/posix/libusb_link.cpp
     ${_och}/src/capi/device.cpp
     ${_och}/src/capi/stream.cpp
@@ -108,6 +112,7 @@ if(ONAIR_ANDROID_OMNICORE)
     ${_och}/src/capi/firmware.cpp
     ${_och}/src/capi/timebase.cpp
     ${_och}/src/capi/sync.cpp
+    ${_och}/src/capi/hop.cpp
   )
   target_include_directories(omnicore PRIVATE "${_och}/include" "${_och}/src")
   target_compile_definitions(omnicore PRIVATE OCH_BUILD)
@@ -138,6 +143,7 @@ add_library(onair SHARED
   src/jni_onair.cpp
   src/jni_radio.cpp
   src/jni_tv.cpp
+  src/jni_xhe.cpp
   src/results_json.cpp
   src/stubs_ext.c
 )

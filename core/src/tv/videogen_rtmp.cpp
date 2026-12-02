@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // RTMP server input of the digital video generator (videogen_rtmp.h). One thread, "onair-rtmp": FFmpeg's RTMP protocol listens
 // (listen=1) until a sender connects, the FLV it sends is decoded, the newest picture is kept as YUV 4:2:0 and the sound goes into a short
 // queue of stereo float samples. When the sender stops (or sends nothing for kIdleSeconds) the connection is closed and the thread listens
@@ -19,6 +22,7 @@ extern "C" {
 #include <mutex>
 #include <string_view>
 #include <thread>
+#include "dect2/common/diag.h"
 
 namespace dect2::vgen {
 
@@ -47,6 +51,7 @@ bool splitUrl(const std::string& url, std::string& host, int& port, std::string&
     while (!u.empty() && (u.back() == ' ' || u.back() == '\t' || u.back() == '/')) u.remove_suffix(1);
     constexpr std::string_view scheme = "rtmp://";
     if (u.size() < scheme.size() || !std::equal(scheme.begin(), scheme.end(), u.begin(), [](char a, char b) { return a == (char)std::tolower((unsigned char)b); })) {
+        DIAG_DEBUG(753354, "The video generator address does not start with rtmp://, so it was refused.");
         err = "the address must start with rtmp:// (rtmps and other protocols are not served)";
         return false;
     }
@@ -62,7 +67,7 @@ bool splitUrl(const std::string& url, std::string& host, int& port, std::string&
         port = std::stoi(std::string(p));
         host = std::string(hostPort.substr(0, colon));
     }
-    if (port < 1 || port > 65535) { err = "the port must be 1 to 65535"; return false; }
+    if (port < 1 || port > 65535) { DIAG_DEBUG(902196, "The video generator address has a port outside 1 to 65535, so it was refused."); err = "the port must be 1 to 65535"; return false; }
     if (host.find_first_of(" /?#@") != std::string::npos) { err = "the address is not a host name or IP address"; return false; }
     if (path.empty()) { err = "add the application name after the port, e.g. rtmp://0.0.0.0:1935/live/stream"; return false; }
     const size_t s2 = path.find('/');
@@ -96,6 +101,11 @@ bool rtmpSupported(std::string& why) {
     void* it = nullptr;
     while (const char* p = avio_enum_protocols(&it, 0)) proto = proto || std::string_view(p) == "rtmp";
     if (!proto) { why = "this FFmpeg was built without the RTMP protocol (network support)"; return false; }
+    // an FFmpeg built with librtmp (MSYS2's, for one) uses it for rtmp://, and librtmp cannot listen: no server, every sender is refused
+    if (const char* cfg = avformat_configuration(); cfg && std::string_view(cfg).find("--enable-librtmp") != std::string_view::npos) {
+        why = "this FFmpeg uses librtmp for RTMP, which cannot act as a server (OnAir's own FFmpeg builds use FFmpeg's RTMP)";
+        return false;
+    }
     if (!av_find_input_format("flv")) { why = "this FFmpeg was built without the FLV demuxer"; return false; }
     return true;
 }

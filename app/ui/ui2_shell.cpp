@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The new interface: the shell around the body (menu bar, top bar with the mode combo and summary, bottom bar, the
 // mode list and side bar, the status line and the log console).
 // Split from ui2.cpp; the shared declarations are in ui2_internal.h.
+#include "streamer.h"
 #include "transcribe/transcribe_app.h"
 #include "input_map.h"
 #include "dect2/dsp/baseband_filter.h"
@@ -9,10 +13,12 @@
 #include "ui_preview.h"
 #include "../general/general_panels.h"
 #include "../state/listen_freq.h"
+#include "../memory/memory_options.h"
 #include "../codec/speech_codec_ui.h"
 #include "../voice/voice_monitor_ui.h"
 #include "ui_common.h"
 #include "tour_logic.h"
+#include "touch_logic.h"   // the touch control sizes (View > Touch control size)
 #include "status_strip.h"
 #include "row_tint.h"
 #include "dect2/common/time_fmt.h"
@@ -29,7 +35,7 @@
 #endif
 #include "dect2/engine/overload_hint.h"
 #include "../platform/discord_rpc.h"
-#include "../panels/report_problem.h"
+#include "../panels/debug_report.h"
 #include "../panels/backup_ui.h"
 #include "../badges/badges_ui.h"
 #include "../gfx/render_caps.h"
@@ -151,7 +157,7 @@ void modeList(App& a) {
         if (!members || (searching && !matches)) continue;
         if (shown++) ImGui::Dummy(ImVec2(0, 1 * gUi));   // the same small gap above every heading but the first: the untinted line between categories
         const ImVec4 catV = ImGui::ColorConvertU32ToFloat4(kGroupCols[g]);
-        const contrast::Rgb cat = rgb(catV);
+        const contrast::Rgb cat = rgb(T.bright), acc = rgb(T.accent);   // neutral rows; the category colour is only a thin accent on the heading
         // the group header: a fold arrow, the name, the member count, and the selected mode when folded, on the category's tint
         const float hh = ImGui::GetFrameHeight() - 4 * gUi, hw = ImGui::GetContentRegionAvail().x;
         ImGui::PushID(1000 + g);
@@ -160,8 +166,9 @@ void modeList(App& a) {
         const bool unfolded = searching || groupOpen(a, g);
         const ImVec2 g0 = ImGui::GetItemRectMin();
         const bool hovHead = ImGui::IsItemHovered();
-        const contrast::Rgb headFill = rowtint::rowFill(pane, cat, rowtint::kHeadAlpha + (hovHead ? 0.06f : 0.f), look);
+        const contrast::Rgb headFill = rowtint::rowFill(pane, cat, 0.07f + (hovHead ? 0.04f : 0.f), look);
         dl->AddRectFilled(g0, ImVec2(g0.x + hw, g0.y + hh + (unfolded ? sp : 0.f)), col(headFill));
+        dl->AddRectFilled(g0, ImVec2(g0.x + 2 * gUi, g0.y + hh), u32(ImVec4(catV.x, catV.y, catV.z, 1)));   // the category colour: a thin left accent
         if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) dl->AddRect(ImVec2(g0.x + 1, g0.y + 1), ImVec2(g0.x + hw - 1, g0.y + hh - 1), u32(T.accent), 0, 0, 1.f * gUi);
         const float ty = g0.y + (hh - ImGui::GetTextLineHeight()) * 0.5f;
         ImGui::RenderArrow(dl, ImVec2(g0.x + 7 * gUi, ty), textOn(headFill, T.dim), unfolded ? ImGuiDir_Down : ImGuiDir_Right, 0.7f);
@@ -190,7 +197,7 @@ void modeList(App& a) {
             const bool focus = ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
             const ImVec2 p0 = ImGui::GetItemRectMin();
             const bool sel = modeSelected(a, m);
-            const contrast::Rgb fill = rowtint::rowFill(pane, cat, sel ? rowtint::kSelAlpha : hov ? rowtint::kHoverAlpha : rowtint::kModeAlpha, look);
+            const contrast::Rgb fill = sel ? rowtint::rowFill(pane, acc, 0.22f, look) : rowtint::rowFill(pane, cat, hov ? 0.10f : 0.f, look);
             dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h + (i == last ? 0.f : sp)), col(fill));
             if (sel) dl->AddRectFilled(p0, ImVec2(p0.x + 3 * gUi, p0.y + h), u32(T.accent));   // the selection bar
             if (focus) dl->AddRect(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p0.x + w - 1, p0.y + h - 1), u32(T.accent), 0, 0, 1.f * gUi);   // keyboard focus: an outline, never a fill
@@ -320,10 +327,6 @@ void sideToolsBody(App& a) {
     tool("Search everything heard", a.heardOpen, N_("One box for a call sign, ICAO address, MMSI or frequency, across the history of every mode"));
     tool("Insights", a.insightOpen, N_("What your decodes show: who hears you, antenna pattern, APRS health, talkgroup busy hours, trunk load, automatic pages, overdue broadcasts"));
     tool("My station", a.stationOpen, N_("Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received"));
-    tool("Reception doctor", a.doctorOpen, N_("Why is nothing decoding? Checks overload, level, offset, bandwidth, interferers, drops and the mode from the live signal, with one-click fixes"));
-    tool("RF fingerprint", a.rfFpOpen, N_("Recognise an individual transmitter by its RF fingerprint (carrier offset, key-up transient, pilot, spurs), also when it sends only a carrier. Logs every transmission."));
-    tool("Station health", a.stationHealthOpen, N_("Noise floor, ADC level and reference stations per band, with plain advice on gain, filters and antenna placement"));
-    tool("Scanner (highly experimental)", a.scanViewOpen, "HIGHLY EXPERIMENTAL: memories, scan list and tones in one view; steps through them and stops on activity");
     ImGui::Separator();
     themeChoice(a, false);
     accentMenu();
@@ -439,11 +442,13 @@ void statusLine(App& a) {
     const SampleLoss sl = a.engine.sampleLoss();
     const ImVec2 o = ImGui::GetCursorScreenPos();
     const float R = o.x + ImGui::GetContentRegionAvail().x;
-    const float rowH = statusStripBlockHeight(), lh = ImGui::GetTextLineHeight(), ty = o.y + (rowH - lh) * 0.5f;
-    const float fs = ImGui::GetFontSize(), pad = 8 * gUi, divW = 2 * pad + 1, lamp = 10 * gUi, sparkW = 28 * gUi;
+    // #502 (m6c7l): the text is measured and drawn at fs directly. PushFont(f, fs) took fs (GetFontSize(), already scaled) as the unscaled
+    // size, so ImGui scaled it again by the interface scale: at 150 % or more (GNOME / Wayland at 2x) the text outgrew the bar and was cut off.
+    const float rowH = statusStripBlockHeight(), fs = ImGui::GetFontSize(), ty = o.y + (rowH - fs) * 0.5f;
+    const float pad = 8 * gUi, divW = 2 * pad + 1, lamp = 10 * gUi, sparkW = 28 * gUi;
     ImFont* mono = typo::fonts().mono ? typo::fonts().mono : a.mono;
-    const auto textW = [&](const std::string& t, ImFont* f) { ImGui::PushFont(f, fs); const float w = ImGui::CalcTextSize(t.c_str()).x; ImGui::PopFont(); return w; };
-    const auto put = [&](float x, ImFont* f, ImU32 c, const std::string& t) { ImGui::PushFont(f, fs); dl->AddText(ImVec2(x, ty), c, t.c_str()); const float w = ImGui::CalcTextSize(t.c_str()).x; ImGui::PopFont(); return x + w; };
+    const auto textW = [&](const std::string& t, ImFont* f) { if (!f) f = ImGui::GetFont(); return f->CalcTextSizeA(fs, FLT_MAX, 0.f, t.c_str()).x; };
+    const auto put = [&](float x, ImFont* f, ImU32 c, const std::string& t) { if (!f) f = ImGui::GetFont(); dl->AddText(f, fs, ImVec2(x, ty), c, t.c_str()); return x + textW(t, f); };
     // the state word: Locked / Searching / Running while the receiver runs (from the mode's own summary line), else Stopped or Channel scan
     std::string stateTxt = tr(scanning ? "Channel scan" : "Stopped");
     ImVec4 stateCol = scanning ? pal::warnAmber() : pal::grey();
@@ -534,7 +539,7 @@ void statusLine(App& a) {
                     ImGui::EndTooltip();
                 }
             } else if (it.k == KLoad || it.k == KDrop) lossTooltip(sl);
-            else if (it.k == KMode && hov) ImGui::SetTooltip("%s", cur->blurb);
+            else if (it.k == KMode && hov) ImGui::SetTooltip("%s", tr(cur->blurb));
             else if (it.k == KFreq && hov) ImGui::SetTooltip("%s", tr("The listening frequency, to the hertz"));
         }
         x += w;
@@ -550,7 +555,7 @@ void statusLine(App& a) {
         if (!lines.empty() && room > 60 * gUi) {
             divider(x + pad);
             const std::string t = ellipsize(lines.back(), room, fs);
-            dl->AddText(ImVec2(x + divW, ty), u32(T.dim), t.c_str());
+            dl->AddText(ImGui::GetFont(), fs, ImVec2(x + divW, ty), u32(T.dim), t.c_str());
         }
     }
     if (showClock) {
@@ -606,6 +611,7 @@ static void toolMenuItem(App& a, const menugroups::ToolItem& it) {
         case T::Conversations: ImGui::MenuItem(lab, nullptr, &a.ssbConvOpen); break;
         case T::Watchlists: ImGui::MenuItem(lab, nullptr, &a.watchlistOpen); break;
         case T::Automations: ImGui::MenuItem(lab, nullptr, &a.automationOpen); break;
+        case T::RecordOnDecode: ImGui::MenuItem(lab, nullptr, &a.triggerOpen); break;
         case T::Plugins: ImGui::MenuItem(lab, nullptr, &a.pluginsOpen); break;
         case T::PluginStore: if (ImGui::MenuItem(lab)) pluginStoreOpen(a);   // the plugin window on its Store tab (the marketplace)
             tip(tr("Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.")); break;
@@ -618,17 +624,14 @@ static void toolMenuItem(App& a, const menugroups::ToolItem& it) {
         case T::Transmit: ImGui::MenuItem(lab, nullptr, &txViewFlag()); break;
         case T::Map: ImGui::MenuItem(lab, nullptr, &a.mapOpen);
             tip(tr("A world map: find a position by coordinates or Maidenhead locator, distance and bearing from your location")); break;
+        case T::VoiceScout: ImGui::MenuItem(lab, nullptr, &a.voiceScoutOpen); break;
         case T::Sweep: ImGui::MenuItem(lab, nullptr, &a.sweepOpen); break;
-        case T::StationHealth: ImGui::MenuItem(lab, nullptr, &a.stationHealthOpen); break;
         case T::Heard: ImGui::MenuItem(lab, nullptr, &a.heardOpen); break;
         case T::Insights: ImGui::MenuItem(lab, nullptr, &a.insightOpen); break;
+        case T::SignalCheck: if (ImGui::MenuItem(lab)) signalCheckStart(a); break;
         case T::MyStation: ImGui::MenuItem(lab, nullptr, &a.stationOpen); break;
-        case T::Doctor: ImGui::MenuItem(lab, nullptr, &a.doctorOpen); break;
-        case T::RfFp: ImGui::MenuItem(lab, nullptr, &a.rfFpOpen); break;
         case T::WideAll: ImGui::MenuItem(lab, nullptr, &a.wideAllOpen); break;
         case T::Trunking: ImGui::MenuItem(lab, nullptr, &a.trunkPoolOpen); break;
-        case T::Scanner: ImGui::MenuItem(lab, nullptr, &a.scanViewOpen);
-            tip(tr("HIGHLY EXPERIMENTAL: step through a list of frequencies and modes, or a band, and stop on activity")); break;
         case T::Propagation: ImGui::MenuItem(lab, nullptr, &a.propOpen);
             tip(tr("Where a transmitter can be received: predicted SNR on the map from power, frequency, time and the SNR you need. No terrain.")); break;
         case T::AntDesigner: ImGui::MenuItem(lab, nullptr, &a.antdOpen);
@@ -636,16 +639,57 @@ static void toolMenuItem(App& a, const menugroups::ToolItem& it) {
         case T::Rotator: ImGui::MenuItem(lab, nullptr, &a.rotatorOpen); break;
         case T::VoiceKeys: ImGui::MenuItem(lab, nullptr, &a.voiceKeysOpen);
             tip(tr("Your own decryption keys for digital voice (P25, NXDN). Nothing is decrypted without a key you add.")); break;
+        case T::SharedChannels: if (ImGui::MenuItem(lab, nullptr, false, sharedChannelsAvailable(a))) openSharedChannels(a); break;   // the crowd-sourced OnAir-channels data
         case T::Calibrate: if (ImGui::MenuItem(lab)) calibrateFrequencyOpen(a);
             tip(tr("Measure this radio's frequency error (ppm) against an FM station, an ATSC pilot, a time-signal carrier, or by typing what you see")); break;
     }
 }
 
+// The Receive, Decode, Analyse and Advanced menus (app/ui/menu_groups.h holds the table; docs/MENUS-4.9.md). The Server menu's feed items are
+// drawn by mapSendServerMenu() through toolsOfMenu() (map_send.cpp).
+static void toolsOfMenu(App& a, menugroups::Menu m, bool memorySubmenu) {
+    int n = 0;
+    const menugroups::ToolItem* items = menugroups::toolItems(n);
+    for (int i = 0; i < n; i++) if (items[i].menu == m && items[i].sub == menugroups::kTopLevel) {
+        if (items[i].id == menugroups::Tool::Memory && memorySubmenu) memoryMenu(a, false);   // the Memory submenu: panel, store, show as a tab, the quick list
+        else toolMenuItem(a, items[i]);
+    }
+    {   // stubs of the removed items that sit directly in their menu (one release)
+        int nm = 0; const menugroups::MovedItem* mv = menugroups::movedItems(nm);
+        for (int i = 0; i < nm; i++) {
+            if (mv[i].menu != m || mv[i].sub != menugroups::kTopLevel) continue;
+            bool dup = false; for (int j = 0; j < i; j++) if (mv[j].menu == m && mv[j].sub == menugroups::kTopLevel && !strcmp(mv[j].label, mv[i].label)) dup = true;
+            if (!dup) ImGui::MenuItem(tr(mv[i].label), nullptr, false, false);
+        }
+    }
+    for (int s = 0; s < menugroups::kNumSubMenus; s++) {
+        if (menugroups::subMenu(s).menu != m) continue;
+        if (!ImGui::BeginMenu(tr(menugroups::subMenu(s).title))) continue;
+        for (int i = 0; i < n; i++) if (items[i].menu == m && items[i].sub == s) toolMenuItem(a, items[i]);
+        {   // stubs of the removed items (one release): one line per distinct text
+            int nm = 0; const menugroups::MovedItem* mv = menugroups::movedItems(nm);
+            for (int i = 0; i < nm; i++) {
+                if (mv[i].menu != m || mv[i].sub != s) continue;
+                bool dup = false; for (int j = 0; j < i; j++) if (mv[j].menu == m && mv[j].sub == s && !strcmp(mv[j].label, mv[i].label)) dup = true;
+                if (!dup) ImGui::MenuItem(tr(mv[i].label), nullptr, false, false);
+            }
+        }
+        ImGui::EndMenu();
+    }
+}
+static void toolMenu(App& a, menugroups::Menu m, menugroups::TopMenu accel) {
+    menuAccelOpen((int)accel, tr(menugroups::menuTitle(m)));
+    if (ImGui::BeginMenu(tr(menugroups::menuTitle(m)))) { toolsOfMenu(a, m, true); ImGui::EndMenu(); }
+}
+
 // the View menu: interface variants, text size, light / high contrast, language, accent, the classic interface
+static menugroups::TopMenu gAltMenu = menugroups::TopMenu::None;   // the menu Alt+letter asked for this frame (set in menuBar)
+
 static void viewMenu(App& a) {
     const float vx0 = ImGui::GetCursorScreenPos().x, vy0 = ImGui::GetWindowPos().y, vy1 = vy0 + ImGui::GetWindowHeight();
     struct Mark { float x0, y0, y1; ~Mark() { tourMark("view", ImVec2(x0, y0), ImVec2(ImGui::GetCursorScreenPos().x, y1)); } } mark{vx0, vy0, vy1};   // the tour points at the View menu
     gViewMenuCentre = ImVec2(ImGui::GetCursorScreenPos().x + ImGui::CalcTextSize(tr("View")).x * 0.5f + 6 * gUi, ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f);
+    menuAccelOpen((int)menugroups::TopMenu::View, tr("View"));
     if (ImGui::BeginMenu(tr("View"))) {
         // 4.0: a short top level of submenus (docs/MENUS-4.0.md). hover previews (app/ui/ui_preview.h) follow the items of Layout, Theme and Text.
         if (ImGui::BeginMenu(tr("Layout"))) {
@@ -668,6 +712,11 @@ static void viewMenu(App& a) {
             if (ImGui::MenuItem(tr("Touch interface"), nullptr, &a.touchUi)) savePrefs(a);   // the same flag as the side panel: big targets, bottom dock (ui/touch.h)
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("For tablets and touch screens: big buttons, an on-screen keypad for the frequency, a full-screen mode picker."));
             uiprev::item(a, uiprev::Opt::Touch, a.touchUi ? 0 : 1);
+            if (ImGui::BeginMenu(tr("Touch control size"))) {   // #139: the touch interface's buttons and bars, applied at once
+                for (int i = 0; i < touch::kTouchSizes; i++)
+                    if (ImGui::MenuItem(tr(touch::touchSizeNames()[i]), nullptr, a.touchSize == i)) { a.touchSize = i; savePrefs(a); }
+                ImGui::EndMenu();
+            }
             dockMenu(a);   // Docking (ui2_dock.cpp)
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Classic interface"))) { a.newUi = false; savePrefs(a); }   // keeps this menu bar; Ctrl+Shift+M or View > Reset view > Restore the default view comes back
@@ -750,7 +799,8 @@ static void viewMenu(App& a) {
             if (ImGui::MenuItem(tr("Restore the default view"), inputmap::shortcut(inputmap::Action::RestoreView).c_str())) restoreDefaultView(a);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode"));
             if (ImGui::MenuItem(tr("Reset layout"))) { if (!a.touchUi) layoutReset();   // forgets the saved window positions of every mode
-                a.splitSide = a.splitRight = a.splitBottom = a.splitDock = a.splitBot2 = 0; a.panelSizes.clear(); savePrefs(a); }
+                a.splitSide = a.splitRight = a.splitBottom = a.splitDock = a.splitBot2 = 0; a.panelSizes.clear();
+                specWaterfallSplit() = 0.5f; generalLayoutReset(); uniLayoutReset(a); savePrefs(a); }   // also the spectrum / waterfall bar, so a waterfall squeezed away comes back
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Forgets the saved window positions of every mode and the sizes of the panels"));
             if (ImGui::MenuItem(tr("Reset spectrum"))) resetSpectrum(a);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Put the panels back to their automatic sizes (drag the bars between panels to resize them)"));
@@ -758,29 +808,6 @@ static void viewMenu(App& a) {
         }
         if (ImGui::MenuItem(tr("Full screen"), inputmap::shortcut(inputmap::Action::Fullscreen).c_str(), gWindow && glfwGetWindowMonitor(gWindow))) toggleFullscreen();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", inputmap::tip(tr("Fill the display, hiding the taskbar (F11 or Alt+Enter). The same shortcut leaves it."), inputmap::Action::Fullscreen).c_str());
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu(tr("Tools"))) {
-        // grouped: the table is app/ui/menu_groups.h; a search entry filters across all groups (docs/MENUS-4.0.md)
-        static char q[64] = "";
-        ImGui::SetNextItemWidth(220 * gUi);
-        ImGui::InputTextWithHint("##toolsearch", tr("Search the tools"), q, sizeof q);
-        ImGui::Separator();
-        int n = 0;
-        const menugroups::ToolItem* items = menugroups::toolItems(n);
-        if (*q) {
-            bool any = false;
-            for (int i = 0; i < n; i++) if (menugroups::matchesQuery(tr(items[i].label), q)) { toolMenuItem(a, items[i]); any = true; }
-            if (!any) ImGui::TextDisabled("%s", tr("No tool matches"));
-        } else {
-            for (int i = 0; i < n; i++) if (items[i].group == menugroups::kTopLevel) toolMenuItem(a, items[i]);
-            ImGui::Separator();
-            for (int g = 0; g < menugroups::kNumToolGroups; g++) {
-                if (!ImGui::BeginMenu(tr(menugroups::toolGroupTitle(g)))) continue;   // hover the title: the next list opens beside it
-                for (int i = 0; i < n; i++) if (items[i].group == g) toolMenuItem(a, items[i]);
-                ImGui::EndMenu();
-            }
-        }
         ImGui::EndMenu();
     }
 }
@@ -826,19 +853,23 @@ static void menuBarRight(App& a) {
     const ImVec4 dimText(0.62f, 0.68f, 0.75f, 1);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 rule = IM_COL32(255, 255, 255, 34);
+    // SmallButton lowers itself by the line's text-baseline offset (ImGuiButtonFlags_AlignTextBaseLine): the menu bar line carries the bar's
+    // extra frame padding there, so every text button sat that much below the centre and touched the bar's bottom line. No shift: the
+    // items are placed at y exactly, the same y as the Discord button and the rules.
+    const auto noBaseShift = []() { ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset = 0.f; };
     const auto next = [&]() {   // a thin rule in the middle of the gap, then the next item on the same centred line
         const float rx = ImGui::GetItemRectMax().x + g, top = ImGui::GetWindowPos().y + y;
         dl->AddLine(ImVec2(rx + 0.5f, top + 2 * gUi), ImVec2(rx + 0.5f, top + lineH - 2 * gUi), rule);
-        ImGui::SameLine(0, 2 * g + 1); ImGui::SetCursorPosY(y);
+        ImGui::SameLine(0, 2 * g + 1); ImGui::SetCursorPosY(y); noBaseShift();
     };
     if (showBy) {
-        ImGui::SameLine(xRest - 2 * g - 1 - cw); ImGui::SetCursorPosY(y);
+        ImGui::SameLine(xRest - 2 * g - 1 - cw); ImGui::SetCursorPosY(y); noBaseShift();
         ImGui::PushStyleColor(ImGuiCol_Text, dimText);
         if (ImGui::SmallButton(credit)) { a.creditsOpen = true; a.creditsTab = 0; }
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Thank you to everyone who reported bugs, sent recordings and opened pull requests."));
         next();
-    } else { ImGui::SameLine(xRest); ImGui::SetCursorPosY(y); }
+    } else { ImGui::SameLine(xRest); ImGui::SetCursorPosY(y); noBaseShift(); }
     ImGui::PushStyleColor(ImGuiCol_Text, dimText);
     if (ImGui::SmallButton(tr("Credits"))) { a.creditsOpen = true; a.creditsTab = 0; }
     ImGui::PopStyleColor();
@@ -864,101 +895,182 @@ void restoreDefaultView(App& a) {
     savePrefs(a);
 }
 
+// Every menu of the full menu bar (File, Mode, View, Memory, Server, Settings, Help). Also the "More" menu of the simple bar, so nothing is lost.
+static void fullMenus(App& a) {
+    const bool running = a.engine.running();
+    menuAccelOpen((int)menugroups::TopMenu::File, tr("File"));
+    if (ImGui::BeginMenu(tr("File"))) {
+        if (ImGui::MenuItem(tr(running ? "Stop receiver" : "Start receiver"), "Space")) { if (running) a.engine.stop(); else startReceiver(a); }
+        ImGui::Separator();
+        workspaceMenu(a);
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Streamer mode"), nullptr, streamer::on())) plat::prefs().setB("streamerMode", !streamer::on());   // hides the location and addresses (Settings > Streamer)
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Exit program"), "Alt+F4")) { if (gWindow) glfwSetWindowShouldClose(gWindow, GLFW_TRUE); }
+        ImGui::EndMenu();
+    }
+    menuAccelOpen((int)menugroups::TopMenu::Mode, tr("Mode"));
+    if (ImGui::BeginMenu(tr("Mode"))) {
+        // one submenu per category of the Mode Browser (kGroupNames, table order); a category over 25 modes gets a second level of chunks
+        // (menu_groups.h). The keys 1-9 still pick the first nine listed modes in table order, whatever the submenus.
+        static std::vector<int> keyOf;
+        keyOf.assign(kNumModes, 0);
+        for (int g = 0, key = 0; g < kNumGroups; g++)
+            for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i])) keyOf[i] = ++key;
+        auto modeItem = [&](int i) {
+            char k[4]; snprintf(k, sizeof k, "%d", keyOf[i]);
+            if (ImGui::MenuItem(kModes[i].name, keyOf[i] <= 9 ? k : nullptr, modeSelected(a, kModes[i]))) selectMode(a, kModes[i].family, kModes[i].subId);   // only 1-9 are keys
+        };
+        for (int g = 0; g < kNumGroups; g++) {
+            if (!modeGroupListed(a, g)) continue;   // Modes shown: a hidden group leaves the menu
+            std::vector<int> rows;
+            bool hasCurrent = false;
+            for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i])) { rows.push_back(i); hasCurrent |= modeSelected(a, kModes[i]); }
+            const std::string title = std::string(tr(kGroupNames[g])) + "  (" + std::to_string(rows.size()) + ")" + (hasCurrent ? "  *" : "") + "###modegrp" + std::to_string(g);
+            if (!ImGui::BeginMenu(title.c_str())) continue;
+            const int n = (int)rows.size(), chunks = menugroups::chunkCount(n);
+            if (chunks == 1) { for (int i : rows) modeItem(i); }
+            else for (int c = 0; c < chunks; c++) {
+                int cb, ce; menugroups::chunkRange(n, c, cb, ce);
+                bool cur = false;
+                for (int j = cb; j < ce; j++) cur |= modeSelected(a, kModes[rows[j]]);
+                const std::string ct = std::string(kModes[rows[cb]].name) + "  ...  " + kModes[rows[ce - 1]].name + "  (" + std::to_string(ce - cb) + ")" + (cur ? "  *" : "") + "###modegrp" + std::to_string(g) + "_" + std::to_string(c);
+                if (!ImGui::BeginMenu(ct.c_str())) continue;
+                for (int j = cb; j < ce; j++) modeItem(rows[j]);
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Browse all modes..."), "M")) modePickerOpen(a);
+        if (ImGui::MenuItem(tr("Modes shown..."))) a.modeVisOpen = true;
+        ImGui::EndMenu();
+    }
+    viewMenu(a);
+    if (gAltMenu == menugroups::TopMenu::Memory) gAltMenu = menugroups::TopMenu::Receive;   // Alt+E: Memory is inside Receive in this menu bar
+    const float mx0 = ImGui::GetCursorScreenPos().x, my0 = ImGui::GetWindowPos().y, my1 = my0 + ImGui::GetWindowHeight();
+    toolMenu(a, menugroups::Menu::Receive, menugroups::TopMenu::Receive);
+    const float mx1 = ImGui::GetCursorScreenPos().x;
+    tourMark("memory", ImVec2(mx0, my0), ImVec2(mx1, my1));   // the tour's Memory step points at the Receive menu, which holds Memory
+    toolMenu(a, menugroups::Menu::Decode, menugroups::TopMenu::Decode);
+    toolMenu(a, menugroups::Menu::Analyse, menugroups::TopMenu::Analyse);
+    mapSendServerMenu(a);
+    toolMenu(a, menugroups::Menu::Advanced, menugroups::TopMenu::Advanced);
+    if (gAltMenu == menugroups::TopMenu::Settings) { settingsOpen() = !settingsOpen(); gAltMenu = menugroups::TopMenu::None; }   // Alt+S
+    if (ImGui::MenuItem(tr("Settings"), inputmap::shortcut(inputmap::Action::OpenSettings).c_str())) settingsOpen() = !settingsOpen();   // a window of its own, not a submenu (Ctrl+, by default; the menu shows the user's key)
+    const float sx1 = ImGui::GetCursorScreenPos().x;
+    tourMark("server", ImVec2(mx1, my0), ImVec2(sx1, my1));
+    const float hx0 = ImGui::GetCursorScreenPos().x;
+    menuAccelOpen((int)menugroups::TopMenu::Help, tr("Help"));
+    if (ImGui::BeginMenu(tr("Help"))) {
+        if (ImGui::BeginMenu(tr("Setup and lessons"))) {
+            if (ImGui::MenuItem(tr("Run setup again"))) setupWizardOpen(a);
+            if (ImGui::MenuItem(tr("Lessons"))) a.lessonsOpen = true;
+            if (ImGui::MenuItem(tr("Continue the lessons"))) lessonsStart(a);
+            ImGui::EndMenu();
+        }
+        ImGui::MenuItem(tr("Moved: use Signal check (was Checkup)"), nullptr, false, false);
+        ImGui::MenuItem(tr("Moved: use the (?) tips (was Concepts glossary)"), nullptr, false, false);
+        if (ImGui::BeginMenu(tr("Guided tours"))) {
+            if (ImGui::MenuItem(tr("Overview"))) tourStart(a);
+            ImGui::Separator();
+            int nt = 0;
+            const tour::Tour* ts = tour::tours(&nt);
+            for (int i = 0; i < nt; i++) if (ImGui::MenuItem(tr(ts[i].title))) tourStartTour(a, i);
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem(tr("Get me listening"))) listenWizardOpen(a);
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Documentation"))) dect2::openUrl("https://on-air.dev/docs/");
+        if (ImGui::MenuItem(tr("Troubleshooting"))) dect2::openUrl("https://on-air.dev/docs/troubleshooting/");
+        if (ImGui::MenuItem(tr("Hardware"))) a.hardwareOpen = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("This computer, the minimum requirements and which video and audio formats work here"));
+        if (ImGui::MenuItem(tr("Voice codecs"))) a.voiceCodecsOpen = true;
+        if (ImGui::MenuItem(tr("Voice monitor"))) voiceui::open();
+        if (ImGui::MenuItem(tr("Website"))) dect2::openUrl("https://on-air.dev/");
+        if (ImGui::MenuItem(tr("Join the OnAir Discord"))) dect2::openUrl(appcodec::discordInviteUrl());
+        if (ImGui::MenuItem(tr("Credits and licences"))) { a.creditsOpen = true; a.creditsTab = 1; }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Report a problem"), "Ctrl+D")) debugReportRequest();
+        ImGui::EndMenu();
+    }
+    tourMark("help", ImVec2(hx0, my0), ImVec2(ImGui::GetCursorScreenPos().x, my1));
+}
+
+// Simple menus (Settings > Appearance > Simple layout, #592): five task menus and one "More" with the complete set. Plain words; the
+// items are the ones of the full menus, not copies of their panels. DECT2_SIMPLEMENUS=1 forces it on (layout check, tools/ui_layout_check.sh).
+bool simpleMenus() {
+    if (const char* e = getenv("DECT2_SIMPLEMENUS")) return e[0] == '1';
+    return plat::prefs().getB("uiSimpleMenus", false);
+}
+
+static void toolById(App& a, menugroups::Tool id) {
+    int n = 0;
+    const menugroups::ToolItem* it = menugroups::toolItems(n);
+    for (int i = 0; i < n; i++) if (it[i].id == id) { toolMenuItem(a, it[i]); return; }
+}
+
+static void simpleMenuBar(App& a) {
+    using T = menugroups::Tool;
+    const bool running = a.engine.running();
+    if (ImGui::BeginMenu(tr("Listen"))) {
+        if (ImGui::MenuItem(tr(running ? "Stop receiver" : "Start receiver"), "Space")) { if (running) a.engine.stop(); else startReceiver(a); }
+        if (ImGui::MenuItem(tr("Choose a mode..."), "M")) modePickerOpen(a);
+        if (ImGui::MenuItem(tr("Get me listening"))) listenWizardOpen(a);
+        ImGui::Separator();
+        toolById(a, T::Frequencies);
+        memoryMenu(a);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("Decode"))) {
+        if (ImGui::MenuItem(tr("Choose a mode..."), "M")) modePickerOpen(a);
+        if (ImGui::MenuItem(tr("Modes shown..."))) a.modeVisOpen = true;
+        ImGui::Separator();
+        toolById(a, T::Messages);
+        toolById(a, T::Transcripts);
+        toolById(a, T::Map);
+        toolById(a, T::Heard);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("Record"))) {
+        if (ImGui::MenuItem(tr("Record the radio signal (IQ)"))) toggleIqRecording(a);
+        toolById(a, T::Recordings);
+        toolById(a, T::Scheduler);
+        toolById(a, T::Backup);
+        ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem(tr("Settings"), inputmap::shortcut(inputmap::Action::OpenSettings).c_str())) settingsOpen() = !settingsOpen();
+    if (ImGui::BeginMenu(tr("Help"))) {
+        if (ImGui::MenuItem(tr("Guided tour"))) tourStart(a);
+        ImGui::MenuItem(tr("Moved: use Signal check (was Checkup)"), nullptr, false, false);
+        ImGui::MenuItem(tr("Moved: use the (?) tips (was Concepts glossary)"), nullptr, false, false);
+        if (ImGui::MenuItem(tr("Run setup again"))) setupWizardOpen(a);
+        if (ImGui::MenuItem(tr("Documentation"))) dect2::openUrl("https://on-air.dev/docs/");
+        if (ImGui::MenuItem(tr("Troubleshooting"))) dect2::openUrl("https://on-air.dev/docs/troubleshooting/");
+        if (ImGui::MenuItem(tr("Report a problem"), "Ctrl+D")) debugReportRequest();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("More"))) {   // File, Mode, View, Memory, Server, Settings and Help as before
+        fullMenus(a);
+        ImGui::EndMenu();
+    }
+}
+
 float menuBar(App& a) {
     float menuH = 0;
+    // #596: Alt+letter opens the menu (ImGui has no mnemonics); not while typing, not with Ctrl/Shift/Super, not on macOS where Option types characters
+    gAltMenu = menugroups::TopMenu::None;
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (io.KeyAlt && !io.KeyCtrl && !io.KeyShift && !io.KeySuper && !io.WantTextInput && !io.ConfigMacOSXBehaviors)
+            for (int k = ImGuiKey_A; k <= ImGuiKey_Z; k++)
+                if (ImGui::IsKeyPressed((ImGuiKey)k, false)) { gAltMenu = menugroups::menuForAccelerator((char)('a' + (k - ImGuiKey_A))); break; }
+    }
     // a taller bar: the buttons at its right end (credit, Support, version, Clear all) and the menu titles get room below their text
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, ImGui::GetStyle().FramePadding.y + 3 * gUi));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, ImGui::GetStyle().FramePadding.y + (simpleMenus() ? 6 : 3) * gUi));   // simple menus: a taller bar, bigger targets
     if (ImGui::BeginMainMenuBar()) {
         menuH = ImGui::GetWindowHeight();
-        const bool running = a.engine.running();
-        if (ImGui::BeginMenu(tr("File"))) {
-            if (ImGui::MenuItem(tr(running ? "Stop receiver" : "Start receiver"), "Space")) { if (running) a.engine.stop(); else startReceiver(a); }
-            ImGui::Separator();
-            workspaceMenu(a);
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("Exit program"), "Alt+F4")) { if (gWindow) glfwSetWindowShouldClose(gWindow, GLFW_TRUE); }
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu(tr("Mode"))) {
-            // one submenu per category of the Mode Browser (kGroupNames, table order); a category over 25 modes gets a second level of chunks
-            // (menu_groups.h). The keys 1-9 still pick the first nine listed modes in table order, whatever the submenus.
-            static std::vector<int> keyOf;
-            keyOf.assign(kNumModes, 0);
-            for (int g = 0, key = 0; g < kNumGroups; g++)
-                for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i])) keyOf[i] = ++key;
-            auto modeItem = [&](int i) {
-                char k[4]; snprintf(k, sizeof k, "%d", keyOf[i]);
-                if (ImGui::MenuItem(kModes[i].name, keyOf[i] <= 9 ? k : nullptr, modeSelected(a, kModes[i]))) selectMode(a, kModes[i].family, kModes[i].subId);   // only 1-9 are keys
-            };
-            for (int g = 0; g < kNumGroups; g++) {
-                if (!modeGroupListed(a, g)) continue;   // Modes shown: a hidden group leaves the menu
-                std::vector<int> rows;
-                bool hasCurrent = false;
-                for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i])) { rows.push_back(i); hasCurrent |= modeSelected(a, kModes[i]); }
-                const std::string title = std::string(tr(kGroupNames[g])) + "  (" + std::to_string(rows.size()) + ")" + (hasCurrent ? "  *" : "") + "###modegrp" + std::to_string(g);
-                if (!ImGui::BeginMenu(title.c_str())) continue;
-                const int n = (int)rows.size(), chunks = menugroups::chunkCount(n);
-                if (chunks == 1) { for (int i : rows) modeItem(i); }
-                else for (int c = 0; c < chunks; c++) {
-                    int cb, ce; menugroups::chunkRange(n, c, cb, ce);
-                    bool cur = false;
-                    for (int j = cb; j < ce; j++) cur |= modeSelected(a, kModes[rows[j]]);
-                    const std::string ct = std::string(kModes[rows[cb]].name) + "  ...  " + kModes[rows[ce - 1]].name + "  (" + std::to_string(ce - cb) + ")" + (cur ? "  *" : "") + "###modegrp" + std::to_string(g) + "_" + std::to_string(c);
-                    if (!ImGui::BeginMenu(ct.c_str())) continue;
-                    for (int j = cb; j < ce; j++) modeItem(rows[j]);
-                    ImGui::EndMenu();
-                }
-                ImGui::EndMenu();
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("Browse all modes..."), "M")) modePickerOpen(a);
-            if (ImGui::MenuItem(tr("Modes shown..."))) a.modeVisOpen = true;
-            ImGui::EndMenu();
-        }
-        viewMenu(a);
-        const float mx0 = ImGui::GetCursorScreenPos().x, my0 = ImGui::GetWindowPos().y, my1 = my0 + ImGui::GetWindowHeight();
-        memoryMenu(a);
-        const float mx1 = ImGui::GetCursorScreenPos().x;
-        tourMark("memory", ImVec2(mx0, my0), ImVec2(mx1, my1));
-        mapSendServerMenu(a);
-        if (ImGui::MenuItem(tr("Settings"), inputmap::shortcut(inputmap::Action::OpenSettings).c_str())) settingsOpen() = !settingsOpen();   // a window of its own, not a submenu (Ctrl+, by default; the menu shows the user's key)
-        const float sx1 = ImGui::GetCursorScreenPos().x;
-        tourMark("server", ImVec2(mx1, my0), ImVec2(sx1, my1));
-        const float hx0 = ImGui::GetCursorScreenPos().x;
-        if (ImGui::BeginMenu(tr("Help"))) {
-            if (ImGui::MenuItem(tr("Credits"))) { a.creditsOpen = true; a.creditsTab = 0; }
-            ImGui::Separator();
-            if (ImGui::BeginMenu(tr("Setup and lessons"))) {
-                if (ImGui::MenuItem(tr("Run setup again"))) setupWizardOpen(a);
-                if (ImGui::MenuItem(tr("Lessons"))) a.lessonsOpen = true;
-                if (ImGui::MenuItem(tr("Continue the lessons"))) lessonsStart(a);
-                if (ImGui::MenuItem(tr("Concepts (glossary)"))) a.glossaryOpen = true;
-                if (ImGui::MenuItem(tr("Checkup"))) a.checkupOpen = true;
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu(tr("Guided tours"))) {
-                if (ImGui::MenuItem(tr("Overview"))) tourStart(a);
-                ImGui::Separator();
-                int nt = 0;
-                const tour::Tour* ts = tour::tours(&nt);
-                for (int i = 0; i < nt; i++) if (ImGui::MenuItem(tr(ts[i].title))) tourStartTour(a, i);
-                ImGui::EndMenu();
-            }
-            if (ImGui::MenuItem(tr("Get me listening"))) listenWizardOpen(a);
-            if (ImGui::MenuItem(tr("Guided tour"))) tourStart(a);
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("Documentation"))) dect2::openUrl("https://on-air.dev/docs/");
-            if (ImGui::MenuItem(tr("Troubleshooting"))) dect2::openUrl("https://on-air.dev/docs/troubleshooting/");
-            if (ImGui::MenuItem(tr("Voice codecs"))) a.voiceCodecsOpen = true;
-            if (ImGui::MenuItem(tr("Voice monitor"))) voiceui::open();
-            if (ImGui::MenuItem(tr("Website"))) dect2::openUrl("https://on-air.dev/");
-            if (ImGui::MenuItem(tr("Join the OnAir Discord"))) dect2::openUrl(appcodec::discordInviteUrl());
-            if (ImGui::MenuItem(tr("Credits and licences"))) { a.creditsOpen = true; a.creditsTab = 1; }
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("Report a problem"))) a.reportOpen = true;
-            ImGui::EndMenu();
-        }
-        tourMark("help", ImVec2(hx0, my0), ImVec2(ImGui::GetCursorScreenPos().x, my1));
+        if (simpleMenus()) simpleMenuBar(a); else fullMenus(a);
         menuBarRight(a);
         ImGui::EndMainMenuBar();
     }
@@ -966,11 +1078,11 @@ float menuBar(App& a) {
     workspaceDialogs(a);
     creditsWindow(a);
     appcodec::voiceCodecsWindow(a);
+    hardwareWindow(a);
     voiceui::window(a);
     voiceKeysWindow(a);
     inputmap::window();
     tx::windowPanel(a);
-    reportProblemWindow(a);
     modeVisibilityWindow(a);
     settingsWindow(a);
     badgesui::window(a);   // Server > Badges... and the "Badge earned" toast (app/badges)
@@ -988,7 +1100,7 @@ static void quickStrip(App& a, float x0, float x1, float y, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* mono = typo::fonts().mono ? typo::fonts().mono : a.mono;
     const float fs = ImGui::GetFontSize(), pad = 8 * gUi, divW = 2 * pad + 1, fh = ImGui::GetFrameHeight(), ty = y + (h - ImGui::GetTextLineHeight()) * 0.5f, by = y + (h - fh) * 0.5f;
-    const auto textW = [&](const std::string& t, ImFont* f) { ImGui::PushFont(f, fs); const float w = ImGui::CalcTextSize(t.c_str()).x; ImGui::PopFont(); return w; };
+    const auto textW = [&](const std::string& t, ImFont* f) { if (!f) f = ImGui::GetFont(); return f->CalcTextSizeA(fs, FLT_MAX, 0.f, t.c_str()).x; };   // at fs, not PushFont(f, fs): see statusLine
     char off[48], bwv[48];
     const double offKhz = (a.freqMhz - radioCenterMhz(a)) * 1e3;
     snprintf(off, sizeof off, "%+.3f kHz", std::fabs(offKhz) < 0.0005 ? 0.0 : offKhz);
@@ -1028,8 +1140,8 @@ static void quickStrip(App& a, float x0, float x1, float y, float h) {
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
         } else {
-            ImGui::PushFont(nullptr, fs); dl->AddText(ImVec2(x, ty), u32(T.dim), q.label.c_str()); const float lw = ImGui::CalcTextSize(q.label.c_str()).x; ImGui::PopFont();
-            ImGui::PushFont(mono, fs); dl->AddText(ImVec2(x + lw + 5 * gUi, ty), u32(T.text), q.value.c_str()); ImGui::PopFont();
+            dl->AddText(ImGui::GetFont(), fs, ImVec2(x, ty), u32(T.dim), q.label.c_str()); const float lw = textW(q.label, nullptr);
+            dl->AddText(mono ? mono : ImGui::GetFont(), fs, ImVec2(x + lw + 5 * gUi, ty), u32(T.text), q.value.c_str());
             ImGui::SetCursorScreenPos(ImVec2(x, by));
             ImGui::PushID(i);
             ImGui::InvisibleButton("##qs", ImVec2(std::max(1.f, segs[(size_t)i].w), fh));
@@ -1053,6 +1165,12 @@ void topBar(App& a, ImVec2 disp) {
         const float W = ImGui::GetContentRegionAvail().x;
         ImGui::SetCursorScreenPos(ImVec2(o.x + 58 * gUi, o.y));
         float digitsEnd = freqDigits(a);
+        {   // the star: one press keeps this frequency, mode and filter as a bookmark, the next removes it
+            const bool on = memoryQuickStarred(a);
+            ImGui::SetCursorScreenPos(ImVec2(digitsEnd + 6 * gUi, o.y + 8 * gUi));
+            if (iconFlat(Ic::Star, tr(on ? "Bookmarked. Click to remove" : "Click to bookmark this frequency, mode and filter"), on)) memoryStoreQuick(a);
+            digitsEnd = ImGui::GetItemRectMax().x;
+        }
         if (isGeneralFamily(a.family)) {   // 4.0: the General receiver's demodulator and filter as a button by the frequency (a click: the choices)
             ImGui::SetCursorScreenPos(ImVec2(digitsEnd + 12 * gUi, o.y + 8 * gUi));
             digitsEnd = generalDemodChip(a);
@@ -1082,10 +1200,15 @@ void topBar(App& a, ImVec2 disp) {
         modePickerButton(a, "##modes_top");
         const float sumMax = (mw > 0 ? meterX : o.x + W - vw) - 16 * gUi - sumX - modesW;
         summary(a, sumX + modesW, o.y + 6 * gUi, 1.f, sumMax);
-        quickStrip(a, sumX + modesW + std::min(summaryWidth(a), sumMax) + 24 * gUi, (mw > 0 ? meterX : o.x + W - vw) - 18 * gUi, o.y, 40 * gUi);
+        if (!simpleMenus()) quickStrip(a, sumX + modesW + std::min(summaryWidth(a), sumMax) + 24 * gUi, (mw > 0 ? meterX : o.x + W - vw) - 18 * gUi, o.y, 40 * gUi);
         if (mw > 0) levelMeter(a, meterX, o.y, mw);
         ImGui::SetCursorScreenPos(ImVec2(o.x + W - vw + 4 * gUi, o.y + 8 * gUi));
-        volumeControl(a, vw);
+        if (isGeneralFamily(a.family)) {   // 4.9: the round record button right of the volume
+            const float rw = 64 * gUi;
+            volumeControl(a, vw - rw);
+            ImGui::SameLine(0, 6 * gUi);
+            generalRecordButton(a);
+        } else volumeControl(a, vw);
         tourMark("audio", ImVec2(o.x + W - vw, o.y), ImVec2(o.x + W, o.y + 40 * gUi));
     }
     ImGui::EndChild();
@@ -1123,7 +1246,7 @@ void modeCombo(App& a, float w) {
             for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i], q)) {
                 ImGui::PushID(i);
                 if (ImGui::Selectable(modeHiddenNow(a, kModes[i]) ? (std::string(kModes[i].name) + " (" + tr("hidden") + ")").c_str() : kModes[i].name, modeSelected(a, kModes[i]))) selectMode(a, kModes[i].family, kModes[i].subId);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", kModes[i].tip, modeCreditsLine(kModes[i].name).c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", tr(kModes[i].tip), modeCreditsLine(kModes[i].name).c_str());
                 ImGui::PopID();
             }
         }
@@ -1144,3 +1267,11 @@ void displayControls(App& a, bool wide) {
 }
 
 }  // namespace ui2
+
+void serverToolItems(App& a) { ui2::toolsOfMenu(a, menugroups::Menu::Server, false); }   // the feeds submenu of the Server menu (map_send.cpp)
+
+void menuAccelOpen(int menu, const char* popupId) {   // #596: the popup id is the same string BeginMenu gets, in the same ID stack
+    if (menu <= 0 || (int)ui2::gAltMenu != menu) return;
+    ImGui::OpenPopup(popupId);
+    ui2::gAltMenu = menugroups::TopMenu::None;
+}

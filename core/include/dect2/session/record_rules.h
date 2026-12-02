@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Auto-record rules (docs/MODE-EXPERIENCE.md, 3.1 and 3.2): when a call, thread or track begins and a rule matches, the mode's recorder is asked
 // to save audio and/or channel IQ. Everything is OFF by default (the master switch and the rule list are empty); the user turns it on with one
 // click or adds a rule from a row ("Record this talkgroup"). A rule never blocks anything: it only says "record this", and an encrypted or
@@ -32,7 +35,7 @@ struct RecordRule {
     uint8_t actions = RecAudio;      // RecAudio | RecIq
     bool emergencyOnly = false;
     uint32_t maxSeconds = 3600;      // longest recording of one call (0 = no limit)
-    uint32_t iqSeconds = 10;         // length of an IQ clip (from the start of the call; no pre-roll exists for IQ)
+    uint32_t iqSeconds = 10;         // length of an IQ clip (from the start of the call; with the Rewind on, the clip also holds the Rewind's seconds from before it)
     uint32_t capMB = 0;              // disk cap of all files this rule has made (0 = no cap); at the cap the rule stops asking and says so
     uint64_t usedBytes = 0;          // files made so far (kept in the rules file)
 };

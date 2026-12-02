@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Full control over transmitting (3.8, docs/TX-CONTROL-3.8.md): the per-radio TX calibration, the IQ correction of the output stage, the schedule,
 // and the plan of what each radio driver is asked for (frequency, rate, filter, gain stages, amplifier) worked out from a TxTune without touching
 // the radio. Every driver's transmit sink calls its plan function and writes the values with its own library, so the tests check the real mapping
@@ -108,6 +111,10 @@ TxHwPlan hackrfTxPlan(const TxTune& t);
 TxHwPlan plutoTxPlan(const TxTune& t, double runRateHz, TxHwRange gain, double xoPpm);
 // USRP (UHD): the overall gain, the TX/RX connector
 TxHwPlan usrpTxPlan(const TxTune& t, double runRateHz, TxHwRange gain);
+// A USB B2xx has one converter clock for both directions: a transmit rate asked while the receiver of the same radio streams moves the receiver's
+// real rate (UHD re-picks the master clock), and the receiver goes on decoding with the old rate (#677: CP16 tones came back 1.12 times too high).
+// With a receiver running on a coupled radio the transmitter takes the receiver's rate; otherwise the asked rate stands.
+double usrpSharedTxRate(double askedHz, double rxRunHz, bool coupledClock);
 // SoapySDR (LimeSDR, bladeRF, USRP, XTRX, ... through SoapySDR): the overall gain clamped to its range, then the typed stages clamped to theirs
 TxHwPlan soapyTxPlan(const TxTune& t, double runRateHz, TxHwRange gain, const std::map<std::string, TxHwRange>& stages);
 

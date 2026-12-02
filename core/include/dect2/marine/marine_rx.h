@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Marine receiver: NAVTEX (SITOR-B FEC), DSC (MF/HF 100 bd and VHF channel 70 1200 bd) and HF weather fax on one tuned channel.
 // The channel is mixed to 0 Hz (setSignalOffset), brought to 24 kHz complex, and the services run on it. HF signals are taken as on a
 // communications receiver: the dial frequency is the carrier (FSK centre), fax is upper sideband with the tones above it.
@@ -19,6 +22,9 @@ public:
     ~MarineReceiver();
 
     void configure(double inputRateHz);
+    // A sound card or a WAV file: the samples are real audio that is already FM demodulated (VHF DSC: 1300 / 2100 Hz tones, 1200 baud), at any rate
+    // from 8 kHz (the engine hands over the card's rate, interpolated up to the mode's minimum). Only VHF DSC runs then. Call before or after configure().
+    void setAudioInput(bool on);
     void setSignalOffset(double hz);                     // where the wanted channel sits relative to 0 Hz in the input
     bool ready() const;                                  // false when the input rate is too low for this mode
     void reset();                                        // after a retune: forget the signal (the NAVTEX and DSC lists stay: clearResults)
@@ -40,6 +46,8 @@ public:
     void setMuted(bool m);
     void setSilent(bool s);                              // decode but never open the sound device
     void clearFax();                                     // clears the weather fax picture and the decoder's lines; phasing and the line count restart (any thread)
+    void faxStartNow();                                  // a picture starts at the current line without phasing (any thread)
+    void faxStopNow();                                   // ends the fax picture being drawn (any thread)
     void clearMessages();                                // empties the NAVTEX and DSC lists
     // The NAVTEX and DSC lists stay through reset(), configure() and retunes: only clearResults() (clearMessages()) empties them
     void clearResults();                                 // the NAVTEX and DSC lists and the fax picture

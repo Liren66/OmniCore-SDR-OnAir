@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Argos screens. Uplink: the bursts heard (PTT-A2 decoded to the platform ID and data, other modulations listed only), the platforms with
 // the frequencies of their bursts (Doppler and drift). Downlink: the carrier followed through the pass with the predicted Doppler of the
 // MetOp satellites above the horizon (from the pass planner's TLEs), and the HDLC frames in hex. Receive only.
 #include "app.h"
 #include "dect2/argos/argos_rx.h"
 #include "dect2/argos/argos_tel.h"
+#include "state/results_export.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -96,6 +100,15 @@ void burstsView(App& a) {
     if (t.log.empty()) { ImGui::TextDisabled("%s", tr("no burst heard yet; a PTT sends about once a minute, and only nearby ones are heard on the ground")); return; }
     S.sel = std::max(0, std::min((int)t.log.size() - 1, S.sel));
     const float tableH = std::max(110.f * gUi, ImGui::GetContentRegionAvail().y * 0.55f);
+    {
+        static std::string note;
+        resexp::Table x; x.cols = {"seen_utc", "format", "platform_id", "data_hex", "offset_hz", "level_dbfs", "snr_db"};
+        for (const auto& e : t.log)
+            x.add({clockText(e.wallTime), kindName(e.kind), e.kind == 1 ? e.msg.idHex : "-", e.kind == 1 ? argos::hexOf(e.msg.data) : "-",
+                   resexp::num(e.carrierHz, 0), resexp::num(e.levelDb, 0), resexp::num(e.snrDb, 0)});
+        resexp::saveButton(x, "argos_bursts", note, "svargos");
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     if (ImGui::BeginTable("##arglog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Seen"));

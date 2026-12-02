@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // My station window (View > My station): the user's radios and antennas, entered once. Radios the program finds are added by themselves; an antenna is one
 // click from the list of common ones, its details under Advanced. The verdicts come from core/src/station/station.cpp (docs/STATION-3.8.md); this file keeps the
 // data in the settings, maps it to the device list, answers the mode list, and moves a receiver to a better free radio when its mode is chosen.
@@ -215,7 +218,8 @@ void stationAutoPick(App& a, bool onlyIfBusy) {
     if (!m || cur < 0) return;   // the test signal or a file stay what they are
     const std::vector<bool> busy = busyFor(a);
     if (onlyIfBusy && !(cur < (int)busy.size() && busy[(size_t)cur])) return;   // Start never overrules a radio that is free
-    const st::ModeNeed n = needOf(*m);
+    st::ModeNeed n = needOf(*m);
+    if (a.freqMhz > 0) n.freqHz = a.freqMhz * 1e6;   // where the mode opens now (#707), not its band's lowest edge: a radio that reaches it stays
     const int want = st::pickRadio(S, n, cur, busy);
     if (want == cur) return;
     const int di = deviceOf(a, S.radios[(size_t)want]);
@@ -233,7 +237,7 @@ void stationSurprise(App& a) {
     std::vector<std::string> heard;
     if (dect2::msgdb::global().isOpen()) heard = dect2::msgdb::global().modes();
     for (const auto& m : allModes()) {
-        if (m.group == 13 || m.group == 14 || m.group == 15 || m.group == 16 || (m.needs & modepick::NPlugin) || (m.needs & modepick::NCodec)) continue;
+        if (m.group >= modegroups::Receivers || (m.needs & modepick::NPlugin) || (m.needs & modepick::NCodec)) continue;
         if (m.subId && !strncmp(m.subId, "auto:", 5)) continue;   // the "automatic" rows are not a station of their own
         st::SurpriseMode c;
         c.ready = modeFit(a, m).ok;

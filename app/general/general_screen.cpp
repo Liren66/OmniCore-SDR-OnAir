@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The General receiver screen of 4.0 (docs/GENERAL-4.0.md): the spectrum and the waterfall take almost the whole window, every control is
 // in one sidebar on the left with folding sections stacked top to bottom (no tabs), a thin bar over the spectrum has the step, Snap, Centre
 // and the channel level with its SNR, and a drawer under the waterfall holds the rest (Receiver details, History, Memory, Frequencies, a
@@ -7,6 +10,7 @@
 #include "ui/ui2_internal.h"
 #include "general/general_layout.h"
 #include "general/general_panels.h"
+#include "memory/memory_options.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -119,6 +123,8 @@ void sidebarBody(App& a) {
 // the drawer under the waterfall: what used to be the other tabs of the General receiver
 void drawerTabs(App& a) {
     modeActionBar(a);
+    static bool memFirst = false;   // the drawer opens on its Memory tab when there are memories (once per run)
+    if (!memFirst && !memoryBank().empty()) { memFirst = true; a.memoryTab = true; gForceTab = "Memory"; }
     gTabOwner = &a;
     gMainTabBar = nullptr;
     if (pal::dev() ? kit::beginTabs("##gdrawer") : ImGui::BeginTabBar("##gdrawer")) {
@@ -128,6 +134,7 @@ void drawerTabs(App& a) {
         if (tabItem(N_("History"), Ic::Chart)) { historyLogTab(a); ImGui::EndTabItem(); }
         memoryTabItem(a);
         freqdbTabItem(a);
+        if (tabItem(N_("Recordings"), Ic::Record)) { recordingLibraryBody(a); ImGui::EndTabItem(); }
         secondModeTabs(a);
         ImGui::EndTabBar();
     }
@@ -138,7 +145,7 @@ void drawerTabs(App& a) {
 }  // namespace
 
 bool generalScreenActive(const App& a) {
-    return a.family == 55 && a.newUi && !a.touchUi && !txViewFlag() && !hamViewFlag() && !dockActive(a) && (a.uiVariant == 0 || a.uiVariant == 1) &&
+    return a.family == 55 && a.newUi && !a.touchUi && !txViewFlag() && !hamViewFlag() && !scanViewFlag() && !dockActive(a) && (a.uiVariant == 0 || a.uiVariant == 1) &&
            plat::prefs().getB("gen40Screen", true);
 }
 
@@ -183,6 +190,8 @@ void generalScreen(App& a, float bodyH, ImVec2 disp) {
         ImGui::SameLine(0, 8 * gUi);
         generalBar(a);
     }
+    generalScanBar(a);
+    generalBandRow(a);
     const float hdrH = std::floor(ImGui::GetFrameHeight() + 2 * gUi);
     const float restH = ImGui::GetContentRegionAvail().y;
     float drawerH = L.drawerOpen ? std::floor(std::min(L.drawerH * gUi, std::max(genlayout::kDrawerMin * gUi, restH - hdrH - 2 * gap - 200 * gUi))) : 0;
@@ -230,3 +239,6 @@ void generalScreen(App& a, float bodyH, ImVec2 disp) {
     ImGui::PopStyleVar();
     ImGui::EndChild();
 }
+
+// View > Reset view > Reset layout: the sidebar, the spectrum / waterfall bar and the drawer of the General screen back to their defaults
+void generalLayoutReset() { lay() = genlayout::Layout{}; saveLay(); }

@@ -1,5 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The signal's own options in step 2 of the transmit panel: what to say (callsign, text, IDs), where the audio / video / file comes from, and the standard's
 // own choices, one block per kind of signal (TxPayloadKind). Empty fields fall back to the mode's demo signal; nothing here limits what is typed.
+#include "../ui/kit/kit.h"
+#include "../ui/ui_common.h"
 #include "tx_state.h"
 #include "dect2/mesh/mesh_tx.h"
 #include "dect2/fm/rds_live.h"
@@ -12,6 +17,8 @@
 #include "dect2/cp16/cp16_proto.h"
 #include "../ui/cjk_fonts.h"
 #include "dect2/tv/videogen.h"
+#include "dect2/tv/ts_udp_in.h"
+#include "dect2/tv/demo_ts.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -205,7 +212,8 @@ void audioSourceRow(TxUi& s, bool running) {
     }
     if (running) {
         const float pk = s.session.stats().audioPeak;
-        ImGui::ProgressBar(pk, ImVec2(220 * gUi, 0), tr("Mic level"));
+        if (kit::dialsOn()) { kit::DialSpec d; d.warnAt = 0.7f; d.errorAt = 0.95f; d.text = tr("Mic level"); kit::dial("##miclevel", pk, ImVec2(220 * gUi, 0), d); }
+        else ImGui::ProgressBar(pk, ImVec2(220 * gUi, 0), tr("Mic level"));
     }
     // the keypad where the audio goes out as analog voice (NFM / AM / SSB); broadcast FM and the vocoders do not carry it
     if (s.modeId != "fm" && (s.analogVoice || s.modeId == "airband" || s.modeId == "qo100")) dtmfKeypadRow(running);
@@ -223,7 +231,7 @@ void hellFontRow() {
     };
     if (!init) { init = true; snprintf(path, sizeof path, "%s", plat::prefs().getS("hellFont", "").c_str()); if (path[0]) apply(path); }
     if (!ImGui::TreeNode(trw("Advanced: font for other scripts"))) return;
-    ImGui::TextWrapped("%s", tr("Letters, digits, accented Latin, Cyrillic and Greek are built in. For Chinese, Japanese, Korean or symbols choose a .ttf or .otf font file that has them "
+    helpHint(tr("Which characters"), tr("Letters, digits, accented Latin, Cyrillic and Greek are built in. For Chinese, Japanese, Korean or symbols choose a .ttf or .otf font file that has them "
                                 "(for example GNU Unifont or Noto Sans CJK, downloaded from their own sites; OnAir does not ship it). Characters the font lacks stay '?'."));
     ImGui::SetNextItemWidth(320 * gUi);
     ImGui::InputText(tr("Font file"), path, sizeof path);
@@ -275,11 +283,54 @@ void generatorPick(TxUi& s) {
     { ImGui::SameLine(); ImGui::TextDisabled("(?)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Uses the stream of a generator of Tools > Digital video generator whose output is \"Transmitter\" (* = it is sending now). Start it there; click again to clear.")); }
 }
 
+// A live transport stream sent to this computer (OBS, ffmpeg, VLC): the same "video file" field takes udp://@:1234 (core: tv/ts_udp_in.h)
+void udpPick(TxUi& s, bool running) {
+    const bool on = dect2::isTsUdpSpec(s.file);
+    ImGui::TextDisabled("%s", tr("Live UDP stream:"));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(on ? tr("Clear##tvudp") : tr("Listen on udp://@:1234##tvudp"))) snprintf(s.file, sizeof s.file, "%s", on ? "" : "udp://@:1234");
+    ImGui::SameLine(); ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Send an MPEG-TS stream here from OBS, ffmpeg or another program, for example ffmpeg ... -f mpegts udp://127.0.0.1:1234. Type the address in the video file field to change the port or to join a multicast group (udp://239.1.1.1:1234); RTP works too. When nothing arrives the transmitter sends null packets, when too much arrives the oldest packets are dropped."));
+    if (on && running) {
+        const dect2::TsUdpStats u = dect2::tsUdpLastStats();
+        if (u.running) ImGui::TextDisabled(tr("Listening on %s: %llu packets in, %llu queued, %llu null packets inserted, %llu dropped, %llu re-syncs"), u.address.c_str(), (unsigned long long)u.packets, (unsigned long long)u.queued, (unsigned long long)u.nullsInserted, (unsigned long long)u.dropped, (unsigned long long)u.resyncs);
+    }
+}
+
 void analogNfmBox(TxUi& s, bool running) {
     if (s.modeId == "general")   // the general receiver sends the audio with the modulation its test signal is set to (#373)
         ImGui::Checkbox(tr("Send the microphone or a file with the modulation above, instead of the test signal"), &s.analogVoice);
     else ImGui::Checkbox(tr("Send analog NFM of the microphone or a file instead of the test scene"), &s.analogVoice);
     if (s.analogVoice) audioSourceRow(s, running);
+}
+
+// Per-programme encoding (#458) is remembered per input: a video file or a camera. The test card and the generator have none.
+std::string svcSourceKey(const TxUi& s, int i) {
+    if (s.svcSrc[i] == 1) return s.svcFile[i][0] ? std::string("file:") + s.svcFile[i] : std::string();
+    if (s.svcSrc[i] == 2) return s.svcCam[i][0] ? std::string("cam:") + s.svcCam[i] : std::string();
+    return std::string();
+}
+
+std::string svcEncPrefKey(const std::string& src) {
+    uint64_t h = 1469598103934665603ull;   // FNV-1a: the same key on every run
+    for (unsigned char c : src) { h ^= c; h *= 1099511628211ull; }
+    char b[40];
+    snprintf(b, sizeof b, "tx.svcenc.%016llx", (unsigned long long)h);
+    return b;
+}
+
+// The settings this source had last time, or the defaults when it has none.
+void loadSvcEnc(TxUi& s, int i) {
+    int v[4] = {0, 0, 0, 0};
+    sscanf(plat::basePrefs().getS(svcEncPrefKey(s.svcEncFor[i]).c_str(), "").c_str(), "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]);
+    s.svcRes[i] = v[0]; s.svcCodec[i] = v[1]; s.svcVKbps[i] = v[2]; s.svcAKbps[i] = v[3];
+}
+
+void saveSvcEnc(const TxUi& s, int i) {
+    if (s.svcEncFor[i].empty()) return;
+    char b[64];
+    snprintf(b, sizeof b, "%d,%d,%d,%d", s.svcRes[i], s.svcCodec[i], s.svcVKbps[i], s.svcAKbps[i]);
+    plat::basePrefs().setS(svcEncPrefKey(s.svcEncFor[i]).c_str(), b);
 }
 
 void muxIdentity(TxUi& s) {
@@ -295,7 +346,7 @@ void muxIdentity(TxUi& s) {
     if (ImGui::SliderInt(tr("Services"), &s.nsvc, 1, 4)) s.nsvc = std::max(1, std::min(4, s.nsvc));
     ImGui::TextDisabled("%s", tr("Each service is its own programme (own video and audio PIDs in the PAT / PMT / SDT). The whole-mux MPEG-TS above, if set, replaces this."));
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));   // wrapped: it is long
-    ImGui::TextWrapped("%s", tr("Source \"Video generator\": the live stream of Tools > Digital video generator N (Output: Transmitter), e.g. the same picture in H.264 and in H.265. Then only the generator services are sent."));
+    helpHint(tr("Video generator source"), tr("Source \"Video generator\": the live stream of Tools > Digital video generator N (Output: Transmitter), e.g. the same picture in H.264 and in H.265. Then only the generator services are sent."));
     ImGui::PopStyleColor();
     const auto cams = listVideoInputs();
     for (int i = 0; i < s.nsvc; i++) {
@@ -326,6 +377,56 @@ void muxIdentity(TxUi& s) {
             ImGui::TextDisabled("(?)");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("* = it is sending to the transmitter now. Start it in Tools > Digital video generator with Output \"Transmitter\" and the same number. An empty service name takes the generator's own. Its mux rate is its share of the channel."));
         }
+        if (s.svcSrc[i] != 3) {   // the encoder of this programme (#458); a generator programme is encoded by its generator
+            const std::string src = svcSourceKey(s, i);
+            if (src != s.svcEncFor[i]) { s.svcEncFor[i] = src; if (!src.empty()) loadSvcEnc(s, i); }
+            const int e0[4] = {s.svcRes[i], s.svcCodec[i], s.svcVKbps[i], s.svcAKbps[i]};
+            static const char* resn[] = {"Default (640x360)", "1920x1080", "1280x720", "720x576", "720x480"};
+            static const char* codn[] = {"MPEG-2", "H.264", "HEVC (H.265)"};
+            snprintf(lb, sizeof lb, "%s %d", tr("Resolution"), i + 1);
+            ImGui::SetNextItemWidth(160 * gUi);
+            if (ImGui::BeginCombo(lb, resn[std::max(0, std::min(4, s.svcRes[i]))])) {
+                for (int k = 0; k < 5; k++) if (ImGui::Selectable(resn[k], s.svcRes[i] == k)) s.svcRes[i] = k;
+                ImGui::EndCombo();
+            }
+            snprintf(lb, sizeof lb, "%s %d", tr("Video codec"), i + 1);
+            ImGui::SetNextItemWidth(160 * gUi);
+            if (ImGui::BeginCombo(lb, codn[std::max(0, std::min(2, s.svcCodec[i]))])) {
+                for (int k = 0; k < 3; k++) {
+                    const bool have = dect2::muxCodecAvailable(k);
+                    ImGui::BeginDisabled(!have);
+                    if (ImGui::Selectable(codn[k], s.svcCodec[i] == k)) s.svcCodec[i] = k;
+                    ImGui::EndDisabled();
+                    if (!have && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("This build has no encoder for it. Patented codecs are not shipped with OnAir; a system FFmpeg that has one is used."));
+                }
+                ImGui::EndCombo();
+            }
+            if (dect2::muxCodecNotCarried(s.modeId == "atsc", s.svcCodec[i])) {
+                ImGui::SameLine();
+                ImGui::TextColored(pal::warnAmber(), "%s", tr("ATSC 1.0 receivers only play MPEG-2 video"));
+            }
+            snprintf(lb, sizeof lb, "%s %d", tr("Video bit rate"), i + 1);
+            const char* vm[] = {tr("Default (1200 kbit/s)"), tr("Auto (share of the channel)"), tr("Custom")};
+            int mode = s.svcVKbps[i] < 0 ? 1 : s.svcVKbps[i] > 0 ? 2 : 0;
+            ImGui::SetNextItemWidth(200 * gUi);
+            if (ImGui::BeginCombo(lb, vm[mode])) {
+                for (int k = 0; k < 3; k++) if (ImGui::Selectable(vm[k], mode == k)) s.svcVKbps[i] = k == 0 ? 0 : k == 1 ? -1 : (s.svcVKbps[i] > 0 ? s.svcVKbps[i] : 1200);
+                ImGui::EndCombo();
+            }
+            if (s.svcVKbps[i] > 0) {
+                ImGui::SameLine();
+                snprintf(lb, sizeof lb, "kbit/s##vk%d", i);
+                ImGui::SetNextItemWidth(100 * gUi);
+                ImGui::InputInt(lb, &s.svcVKbps[i], 100, 1000);
+                s.svcVKbps[i] = std::max(100, std::min(100000, s.svcVKbps[i]));
+            }
+            snprintf(lb, sizeof lb, "%s %d", tr("Audio bit rate (kbit/s)"), i + 1);
+            ImGui::SetNextItemWidth(100 * gUi);
+            if (ImGui::InputInt(lb, &s.svcAKbps[i], 16, 64)) s.svcAKbps[i] = s.svcAKbps[i] <= 0 ? 0 : dect2::muxAudioKbps(s.svcAKbps[i]);
+            if (s.svcAKbps[i] == 0) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("0 = default (128)")); }
+            if (s.modeId == "atsc") ImGui::TextDisabled("%s", tr("The sound is MP2; ATSC receivers may expect AC-3."));
+            if (e0[0] != s.svcRes[i] || e0[1] != s.svcCodec[i] || e0[2] != s.svcVKbps[i] || e0[3] != s.svcAKbps[i]) saveSvcEnc(s, i);
+        }
         if (s.svcSrc[i] == 1) {
             snprintf(lb, sizeof lb, "%s %d", tr("Video file"), i + 1);
             ImGui::SetNextItemWidth(220 * gUi);
@@ -351,9 +452,10 @@ void muxIdentity(TxUi& s) {
 }
 
 // The DVB standard of the TV list entry, the digital video generator as the source, and what was done with the file last time
-void tvExtras(TxUi& s, const TxModeSpec& mode) {
+void tvExtras(TxUi& s, const TxModeSpec& mode, bool running) {
     const std::string id = mode.id ? mode.id : "";
     generatorPick(s);
+    udpPick(s, running);
     if (!s.fileNote.empty()) ImGui::TextWrapped("%s", s.fileNote.c_str());
     if (id == "dvbt2" || id == "dvbt") {
         const char* dvb[] = {"DVB-T2", "DVB-T"};
@@ -379,7 +481,10 @@ void atvPicture(TxUi& s) {
         ImGui::InputText(tr("Video file"), s.file, sizeof s.file);
         ImGui::SameLine();
         if (ImGui::Button(tr("Browse…##atvvid"))) { const std::string p = openFileDialog(); if (!p.empty()) snprintf(s.file, sizeof s.file, "%s", p.c_str()); }
+        int gid = 0;
+        const bool wasGen = dect2::vgen::parseGeneratorSpec(s.file, gid);
         generatorPick(s);
+        if (!wasGen && dect2::vgen::parseGeneratorSpec(s.file, gid) && s.audioSrc == 2) { s.audioSrc = 1; s.synth.modeOpt[3] = 0; }   // its sound too (#545)
     } else if (s.videoSrc == 2) {
         const auto cams = listVideoInputs();
         const char* cur = tr("Default camera");
@@ -398,7 +503,9 @@ void atvPicture(TxUi& s) {
 }
 
 void atvSound(TxUi& s, bool running) {
-    const char* sndn[] = {"1 kHz tone (with gaps)", "melody", "sound carrier only", "no sound carrier", "microphone", "WAV / MP3 file"};
+    int gid = 0;
+    const bool gen = s.videoSrc == 1 && dect2::vgen::parseGeneratorSpec(s.file, gid);   // the picture of a video generator: the file is its sound (#545)
+    const char* sndn[] = {"1 kHz tone (with gaps)", "melody", "sound carrier only", "no sound carrier", "microphone", gen ? tr("Sound of the video generator") : "WAV / MP3 file"};
     const int snd = s.audioSrc == 0 ? 4 : s.audioSrc == 1 ? 5 : std::max(0, std::min(3, s.synth.modeOpt[3]));
     ImGui::SetNextItemWidth(220 * gUi);
     if (ImGui::BeginCombo(tr("Sound carrier"), sndn[snd])) {
@@ -408,7 +515,8 @@ void atvSound(TxUi& s, bool running) {
         }
         ImGui::EndCombo();
     }
-    if (s.audioSrc == 0 || s.audioSrc == 1) audioSourceRow(s, running);
+    if (gen && s.audioSrc == 1) ImGui::TextDisabled("%s", tr("The sound the video generator encodes (its Sound setting), live."));
+    else if (s.audioSrc == 0 || s.audioSrc == 1) audioSourceRow(s, running);
 }
 
 void liveRds(bool running) {
@@ -464,7 +572,7 @@ void customRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
         if (!note.empty()) banner(Note::Info, tr(note.c_str()));
         if (id == "dmr") banner(Note::Info, tr("Your DMR ID and callsign go on the air. Voice bits are a test pattern (OnAir cannot encode AMBE+2). Not tested on air against a real repeater."));
     } else if (k == "dmr.slotSync") dmrSlotSyncRow(s);
-    else if (k == "tv.mux") { tvExtras(s, mode); muxIdentity(s); }
+    else if (k == "tv.mux") { tvExtras(s, mode, running); muxIdentity(s); }
     else if (k == "atv.picture") atvPicture(s);
     else if (k == "atv.sound") atvSound(s, running);
     else if (k == "dab.services") dabServices(s);

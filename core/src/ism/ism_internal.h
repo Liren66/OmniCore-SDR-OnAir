@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Private to the ISM sensor decoders: the bit buffer, the pulse-slicer types and the prototypes of the slicers and device decoders
 // shared by ism_proto.cpp, ism_slice.cpp and ism_dec_*.cpp. Not part of the API. Written from rtl_433 (GPL-2.0), see ism_proto.cpp.
 #pragma once
@@ -223,6 +226,17 @@ void decGmTpms(Bits& B, Out& out);
 void decEfergyOptical(Bits& B, Out& out);
 void decEmt7110(Bits& B, Out& out);
 void decScmPlus(Bits& B, Out& out);
+// 4.9 (ism_dec_davis.cpp)
+void decDavis(Bits& B, Out& out);
+// 4.9 (ism_dec_keeloq.cpp)
+void decKeeLoq(Bits& B, Out& out);
+// 4.9 (ism_dec_iohome.cpp)
+void decIohome(Bits& B, Out& out);
+
+// 4.9 (ism_dec_somfy.cpp)
+void decSomfyRts(Bits& B, Out& out);
+// 4.9 (ism_dec_secplus.cpp)
+void decSecplusV2(Bits& B, Out& out);
 
 } // namespace ism_detail
 using namespace ism_detail;

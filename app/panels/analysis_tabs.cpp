@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // receiver analysis tabs: sync, history, frame map, signalling, constellations, channel, impulse, SNR, FEC, transport stream, log
 #include "../app.h"
 #include "dect2/t2/tv_diag.h"
@@ -333,7 +336,7 @@ void signallingTab(App& a) {
         row("cell / network / system", "%d / 0x%04X / 0x%04X", p.cellId, p.networkId, p.systemId);
         row("T2 frames per super-frame", "%d", p.numFrames);
         row("data symbols per frame", "%d", p.numDataSyms);
-        row("T2 version", "%s%s", p.version < 3 ? verN[p.version] : "?", p.lite ? "  (T2-Lite)" : "");
+        row("T2 version", "%s%s", p.version < 3 ? verN[p.version] : "?", p.s1 == 3 || p.s1 == 4 ? "  (T2-Lite)" : p.lite ? "  (T2_BASE_LITE: T2-Lite receivers can take it too)" : "");
         row("RF channels", "%d (current %d)  regen %d  tx-id %d", p.numRf, p.curRf, p.regen, p.txIdAvail);
     } else ImGui::TextDisabled("not decoded yet");
     ImGui::Spacing();
@@ -891,8 +894,8 @@ static void tsTablesView(App& a, int view) {
         }
         if (si && !si->eitOther.empty()) {
             ImGui::Spacing();
-            ImGui::TextColored(pal::accent(), "guide of other transport streams (EIT other)");
-            for (const auto& e : si->eitOther) ImGui::Text("0x%04X/%d: %u events, %s to %s%s%s", e.tsid, e.sid, e.events, fmtUtc(e.first).c_str(), fmtUtc(e.last).c_str(), e.nowTitle.empty() ? "" : ", now: ", e.nowTitle.c_str());
+            ImGui::TextColored(pal::accent(), "%s", tr("guide of other transport streams (EIT other)"));
+            for (const auto& e : si->eitOther) ImGui::Text("0x%04X/%d: %u events, %s to %s%s%s%s%s", e.tsid, e.sid, e.events, fmtUtc(e.first).c_str(), fmtUtc(e.last).c_str(), e.nowTitle.empty() ? "" : ", now: ", e.nowTitle.c_str(), e.nextTitle.empty() ? "" : ", next: ", e.nextTitle.c_str());
         }
     } else if (view == 3) {   // bouquets
         if (!si || si->bouquets.empty()) none("no bouquet association table received yet");
@@ -965,7 +968,7 @@ static void tsTablesView(App& a, int view) {
 
 static int g_tsView = 0;
 void tsTab(App& a) {
-    subNav("tsv", g_tsView, {"PIDs", "Networks", "Other services", "Bouquets", "Time", "Conditional access", "Carousels", "Data", "Interactive"});
+    subNav("tsv", g_tsView, {"PIDs", "Networks", "Other services", "Bouquets", "Time", "Conditional access", "Data services", "Data", "Interactive"});
     if (g_tsView == 0) tsPidsView(a);
     else tsTablesView(a, g_tsView);
 }

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+#include "dect2/common/diag.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/dsp/simd.h"
 #if defined(DECT2_X86_DISPATCH)
@@ -478,20 +482,22 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfo, double cente
 // ---- frame decoding on worker threads
 
 struct Atsc3Sync::Pool {
-    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; };
-    struct Done { FrameResult fr; Bootstrap bs; };
+    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; bool gapBefore; };
+    struct Done { FrameResult fr; Bootstrap bs; bool gapBefore; };
     Atsc3Receiver* rx;
     std::mutex m;
     std::condition_variable cv, cvSpace;
     std::deque<Job> jobs;
     std::map<long, Done> done;
     long nextSeq = 0, nextCommit = 0;
+    long base = 0;                       // frames the receiver had committed when the pool started: job seq is frame number base + seq
     int inflight = 0, maxInflight = 2;
     bool committing = false, stop = false;
     double secDecode = 0;
     std::vector<std::thread> th;
 
-    Pool(Atsc3Receiver* r, int n) : rx(r), maxInflight(2 * n) {
+    // no more frames in flight than the receiver's decode plan looks back (Atsc3Receiver::decodePlan)
+    Pool(Atsc3Receiver* r, int n) : rx(r), base(r->framesCommitted()), maxInflight(std::min(2 * n, Atsc3Receiver::kPlanLag)) {
         for (int i = 0; i < n; i++) th.emplace_back(dect2::namedThread("onair-a3sync", [this] { run(); }));
     }
     ~Pool() {
@@ -500,10 +506,10 @@ struct Atsc3Sync::Pool {
         cv.notify_all();
         for (auto& t : th) t.join();
     }
-    void submit(std::vector<cf32>&& y, const Bootstrap& bs) {
+    void submit(std::vector<cf32>&& y, const Bootstrap& bs, bool gapBefore) {
         std::unique_lock<std::mutex> lk(m);
         cvSpace.wait(lk, [&] { return inflight < maxInflight; });
-        jobs.push_back({nextSeq++, std::move(y), bs});
+        jobs.push_back({nextSeq++, std::move(y), bs, gapBefore});
         inflight++;
         cv.notify_one();
     }
@@ -524,7 +530,8 @@ struct Atsc3Sync::Pool {
             }
             const auto t0 = std::chrono::steady_clock::now();
             DECT2_STAGE_VAR(stFr, "a3.frame");
-            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs), j.bs};
+            const DecodePlan plan = rx->decodePlan(base + j.seq);
+            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs, &plan), j.bs, j.gapBefore};
             stFr.stop();
             std::unique_lock<std::mutex> lk(m);
             secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -536,7 +543,11 @@ struct Atsc3Sync::Pool {
                 done.erase(done.begin());
                 nextCommit++;
                 lk.unlock();
-                { DECT2_STAGE("a3.upper"); rx->commitFrame(c.fr, c.bs); }
+                {
+                    DECT2_STAGE("a3.upper");
+                    if (c.gapBefore) rx->lostSamples();   // in the order of the frames: the ones before the gap are committed first
+                    rx->commitFrame(c.fr, c.bs);
+                }
                 lk.lock();
                 inflight--;
                 cvSpace.notify_all();
@@ -565,6 +576,25 @@ SyncStats Atsc3Sync::stats() const {
 void Atsc3Sync::push(const cf32* x, size_t n) {
     raw_.insert(raw_.end(), x, x + n);
     work();
+}
+
+void Atsc3Sync::skip(size_t n) {
+    if (n == 0) return;
+    // stream indices go on counting the lost samples, so the place of the next bootstrap is still known after the gap
+    const long gapEnd = rawStart_ + (long)raw_.size() + (long)n;
+    raw_.clear();
+    rawStart_ = gapEnd;
+    locked_ = false;          // a frame the gap cuts would decode to nothing, at the full cost of failing
+    frameSamples_ = 0;
+    predNext_ = -1;           // the clock is not measured across the gap
+    long from = gapEnd;
+    if (haveHint_ && period_ > 0) {   // frames follow each other: the first bootstrap after the gap, a little early for the clock error
+        const double k = std::ceil(((double)gapEnd - bsExact_) / period_);
+        from = std::max(gapEnd, (long)std::floor(bsExact_ + k * period_ - rate_ * 0.002));
+    }
+    searchFrom_ = from;
+    gapBefore_ = true;
+    DIAG_DEBUG_EVERY(731958, 10.0, "%.2f s of ATSC 3.0 samples were lost, so the frame they cut is skipped and the next bootstrap is searched %.0f ms after the gap.", n / rate_, (from - gapEnd) * 1e3 / rate_);
 }
 
 namespace {
@@ -601,7 +631,14 @@ bool Atsc3Sync::search() {
         pre = 0.0;
     }
     bf.cfoHz += pre;
-    if (haveHint_ && !bf.found && ++hintMisses_ > 100) { haveHint_ = false; hintMisses_ = 0; sroPpm_ = 0; sroCount_ = 0; predNext_ = -1; }   // lost: search widely again
+    if (haveHint_ && !bf.found && ++hintMisses_ > 100) {   // lost: search widely again
+        DIAG_DEBUG(418626, "No ATSC 3.0 bootstrap was found at the predicted position for 100 searches in a row, so the receiver lost frame timing and searches the whole capture again.");
+        haveHint_ = false;
+        hintMisses_ = 0;
+        sroPpm_ = 0;
+        sroCount_ = 0;
+        predNext_ = -1;
+    }
     if (!bf.found || !bf.det.valid) {
         // the bootstrap may straddle the end: keep an overlap of five symbols (a detection needs four after its start)
         searchFrom_ = from + take - (long)(rate * 5.0 * 3072 / kBootstrapRate);
@@ -630,6 +667,7 @@ bool Atsc3Sync::search() {
     haveHint_ = true;
     frameSamples_ = 0;
     st_.bootstraps++;
+    DIAG_DEBUG_EVERY(185662, 10.0, "An ATSC 3.0 bootstrap was found at a carrier offset of %.0f Hz (%d symbols, %d bootstraps so far), so the frame after it is read.", cfo_, bs_.numSymbols, (int)st_.bootstraps);
     st_.locked = true;
     st_.cfoHz = cfo_;
     st_.sroPpm = sroPpm_;
@@ -685,7 +723,12 @@ bool Atsc3Sync::cutFrame() {
     const double frameRate = postBootstrapRate(bs_);
     const double rate = rateEff();
     PreambleParams pp;
-    if (!preambleParams(bs_.preambleStructure, pp)) { locked_ = false; searchFrom_ = bsStart_ + (long)(rate * 0.01); return true; }
+    if (!preambleParams(bs_.preambleStructure, pp)) {
+        DIAG_DEBUG_EVERY(904828, 5.0, "The ATSC 3.0 bootstrap announces preamble structure %d, which is not defined, so its frame is skipped and the search goes on.", bs_.preambleStructure);
+        locked_ = false;
+        searchFrom_ = bsStart_ + (long)(rate * 0.01);
+        return true;
+    }
     const long availEnd = rawStart_ + (long)raw_.size();
     // 1. the Preamble tells the length of the frame (it can be longer than the signalled minimum time to the next frame)
     if (frameSamples_ == 0) {
@@ -706,6 +749,7 @@ bool Atsc3Sync::cutFrame() {
             frameSamples_ = (long)std::ceil(frameExact_);
         } else {
             // not a frame we can read: look for the next bootstrap
+            DIAG_DEBUG_EVERY(272126, 5.0, "The L1-Basic of the ATSC 3.0 frame after a bootstrap could not be decoded (%ld frames missed so far), so the frame is skipped and the next bootstrap is searched.", (long)missed_ + 1);
             missed_++;
             searchFrom_ = bsStart_ + (long)std::llround((minToNextSec_ - 0.002) * rate);
             locked_ = false;
@@ -716,10 +760,13 @@ bool Atsc3Sync::cutFrame() {
     // 2. the whole frame: carrier offset removed at the radio's rate, then the rate converted to the frame's
     std::vector<cf32> y;
     resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)(frameSamples_ + 16), rate, frameRate, y, cfo_, (double)frameStart_);
+    const bool gap = gapBefore_;
+    gapBefore_ = false;
     if (pool_) {
-        pool_->submit(std::move(y), bs_);
+        pool_->submit(std::move(y), bs_, gap);
         st_.frames++;
     } else {
+        if (gap) rx_->lostSamples();
         const auto td = std::chrono::steady_clock::now();
         bool ok = rx_->pushFrame(y.data(), y.size(), bs_);
         st_.secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - td).count();
@@ -731,6 +778,7 @@ bool Atsc3Sync::cutFrame() {
     long next = frameStart_ + frameSamples_ - (long)(rate * 0.0005);
     searchFrom_ = next;
     predNext_ = bsExact_ + bs_.numSymbols * 3072 / kBootstrapRate * rate + frameExact_;   // frames follow each other without a gap: the next bootstrap starts here
+    period_ = predNext_ - bsExact_;
     locked_ = false;
     frameSamples_ = 0;
     return true;

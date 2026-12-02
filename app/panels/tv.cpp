@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // the TV side: player, service list, programme guide, teletext
 #include "../app.h"
 #include "../transcribe/transcribe_app.h"
 #include "dect2/audio/ac4_dec.h"
 #include "tv_dolby_text.h"
 #include "dect2/tv/epg.h"
+#include "dect2/atsc3/atsc3_esg.h"
 
 #include <cctype>
 #include <ctime>
@@ -13,6 +17,8 @@
 #include "dect2/common/png.h"
 #include "dect2/common/u8file.h"
 #include "../ui/input_map.h"
+
+void castButton(App& a);   // scan/cast_panel.cpp (outside the anonymous namespace: defined there)
 
 namespace {
 // ---- channel logos: a PNG the user picked for a service, copied to <data>/tv-logos/<service>.png and shown on the service card
@@ -95,6 +101,7 @@ void tvRecordStart(App& a) {
 }
 
 // Record, timer, pause / live buffer
+
 void tvPlaybackRow(App& a) {
     Player& pl = a.engine.player();
     const Player::ShiftStats ss = pl.shift();
@@ -127,6 +134,8 @@ void tvPlaybackRow(App& a) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Memory for the live buffer (filled %.0f MB). When it is full the oldest part is dropped."), ss.bufferBytes / 1e6);
+    flowNext(6 * gUi);
+    castButton(a);
     ImGui::EndDisabled();
 }
 
@@ -278,6 +287,10 @@ void teletextTab(App& a) {
 
 const EpgEvent* epgCurrent(const App& a, int sid, const EpgEvent** next) {
     auto it = a.epg.find(sid);
+    if (a.rx.standard == 4 && sid >= 0 && sid < atsc3::kGuideSidBase) {   // ATSC 3.0: program 1 is the service selected in the receiver, its guide is by SLT id
+        Atsc3Telemetry t;
+        if (a.engine.atsc3Telemetry(t) && t.selected >= 0) { auto g = a.epg.find(atsc3::kGuideSidBase + t.selected); if (g != a.epg.end()) it = g; }
+    }
     if (it == a.epg.end()) return nullptr;
     const int64_t now = utcNowOf(a);
     const EpgEvent* cur = nullptr;
@@ -721,6 +734,16 @@ void rightPanel(App& a) {
                 t += "\n";
             }
             if (caSt != CaState::Clear) t += std::string("Conditional access: ") + caStateName(caSt) + (caSt == CaState::CaFlagClear ? " (the broadcaster sets the flag on free services too)" : "") + "\n";
+            for (const dect2::PmtCaEntry& c : sv.ca) {   // CA systems and their ECM PIDs from the PMT
+                char b[120];
+                snprintf(b, sizeof b, tr("CA: %04X (ECM PID %d)"), c.caSystemId, c.caPid);
+                t += std::string(b) + "\n";
+            }
+            for (const dect2::PmtSsu& u : sv.ssu) {   // system software update announced in the PMT
+                char b[120];
+                snprintf(b, sizeof b, tr("Update: OUI %06X, v%d"), (unsigned)u.oui, u.version);
+                t += std::string(b) + "\n";
+            }
             if (avsUndecodable) {
                 char b[260]; const std::string fam = avsFamilyName(vType, avsProf);
                 snprintf(b, sizeof b, tr("Video: %s (OnAir cannot decode this video) — audio, subtitles and data still work"), fam.c_str());

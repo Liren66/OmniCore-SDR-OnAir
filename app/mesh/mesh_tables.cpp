@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa) screens: the node table, telemetry table, packet log and the APRS station table.
 // Split from mesh_ui.cpp; the shared state is declared in mesh_internal.h.
 #include "dect2/common/time_source.h"
@@ -146,6 +149,7 @@ void telemetryTable(const App& a) {
                   "pressure_hpa", "lat", "lon", "alt_m"};
         const double now = dect2::timesrc::wallNow();
         for (const auto& r : t.readings) {
+            if (!shows(a, r.protocol)) continue;
             const double ep = meshEpochOf(t, r.unixTime, r.timeSec, now);
             x.add({meshTime(ep), resexp::num(a.freqMhz * 1e6, 0), protoName(r.protocol), nameOf(r), r.id, opt(r.batteryPct, 0), opt(r.voltage, 2), opt(r.channelUtilPct, 1),
                    opt(r.airUtilTxPct, 1), r.uptimeS >= 0 ? std::to_string(r.uptimeS) : "", r.hasEnv ? resexp::num(r.tempC, 1) : "", r.hasEnv ? resexp::num(r.humidity, 0) : "",
@@ -165,10 +169,12 @@ void telemetryTable(const App& a) {
     ImGui::TableHeadersRow();
     if (on) {
         ImGuiListClipper clip;   // up to 2000 rows: draw only the visible ones
-        clip.Begin((int)t.readings.size());
+        std::vector<const dect2::MeshReading*> rows;
+        for (size_t i = t.readings.size(); i-- > 0;) if (shows(a, t.readings[i].protocol)) rows.push_back(&t.readings[i]);
+        clip.Begin((int)rows.size());
         while (clip.Step())
             for (int row = clip.DisplayStart; row < clip.DisplayEnd; row++) {
-                const dect2::MeshReading& r = t.readings[t.readings.size() - 1 - (size_t)row];
+                const dect2::MeshReading& r = *rows[(size_t)row];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();   // clock time (this is a history), the date in the tooltip
                 {
@@ -200,6 +206,7 @@ void packetTable(const App& a) {
                   "detail", "raw", "packet_id", "relay_node", "next_hop", "via_mqtt", "cfo_hz", "jumps_fixed"};
         const double now = dect2::timesrc::wallNow();
         for (const dect2::MeshPacket& p : t.packets) {
+            if (!shows(a, p.protocol)) continue;
             const double ep = meshEpochOf(t, p.unixTime, p.timeSec, now);
             // Meshtastic header: the packet id ties together the copies of one packet (flood) and the same packet seen by the node or MQTT;
             // relay_node is who sent this copy, next_hop who should send it on (last byte of the node number, 0 = none)
@@ -227,6 +234,7 @@ void packetTable(const App& a) {
     if (on) {
         for (size_t i = t.packets.size(); i-- > 0;) {
             const dect2::MeshPacket& p = t.packets[i];
+            if (!shows(a, p.protocol)) continue;
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(p.timeSec).c_str());
             ImGui::TableNextColumn(); ImGui::TextColored(protoColour(p.protocol), "%s", protoTag(p.protocol));
@@ -300,13 +308,14 @@ void aprsTable(const App& a, bool compact) {
         if (!on || sortedStations(a).empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", none); ImGui::PopTextWrapPos(); }
         return;
     }
-    if (!ImGui::BeginTable("##maprs", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
+    if (!ImGui::BeginTable("##maprs", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Call", ImGuiTableColumnFlags_WidthFixed, hdrW("Call", "A61ABC-15")); ImGui::TableSetupColumn("Sym");
     ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthFixed, hdrW("Position", "25.0805N 155.1403E")); ImGui::TableSetupColumn("Last");
     ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5"));
     ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "9999")); ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, hdrW("Status", "Emergency"));
     ImGui::TableSetupColumn("Comment", ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
@@ -324,6 +333,7 @@ void aprsTable(const App& a, bool compact) {
             ImGui::TableNextColumn(); ImGui::Text("%.1f", s->lastSnrDb);
             ImGui::TableNextColumn(); ImGui::Text("%u", s->st.count);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s->st.isObject ? ("by " + s->st.via).c_str() : s->path.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(s->micEStatus.c_str());
             ImGui::TableNextColumn();
             if (s->batteryPct >= 0) { ImGui::Text("battery %d %%", s->batteryPct); ImGui::SameLine(0, 6 * gUi); }
             ImGui::TextUnformatted(s->st.comment.c_str());

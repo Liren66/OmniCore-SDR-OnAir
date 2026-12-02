@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The first-run setup and the lessons, pure part (no ImGui, no App): the goals, the antennas, the regions, a one-line note per radio,
-// the lesson table (data: add a row to add a lesson), the step checks, the saved progress, the checkup rules and the glossary.
-// Drawn by wizard.cpp (the setup) and learn.cpp (lessons, glossary, checkup); tested by tests/app/test_learn.cpp.
+// the lesson table (data: add a row to add a lesson), the step checks, the saved progress, and the checkup rules (the setup summary uses them).
+// Drawn by wizard.cpp (the setup) and learn.cpp (lessons); tested by tests/app/test_learn.cpp.
 // Texts are N_() and go through tr() when shown. House style: plain words, no exclamation marks.
 #pragma once
 #include <algorithm>
@@ -94,8 +97,12 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
     static const R k[] = {
         {"rtl_tcp", N_("rtl_tcp: an RTL-SDR shared by another computer over the network.")},
         {"rtltcp", N_("rtl_tcp: an RTL-SDR shared by another computer over the network.")},
+        {"iqstream", N_("IQ stream: the samples another program sends over the network. Receive only; the sender tunes its receiver.")},
+        {"rsa", N_("Tektronix RSA306: a USB real-time spectrum analyser, 9 kHz to 6.2 GHz, with up to 40 MHz of live bandwidth.")},
         {"airspyhf", N_("Airspy HF+: a very sensitive receiver for long, medium and short wave and FM, up to 260 MHz.")},
+        {"g33ddc", N_("WiNRADiO G33DDC: a wideband USB receiver with a digital down-converter. Windows only; needs the G33DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
         {"fobos", N_("Fobos SDR: a wideband receiver, 100 kHz to 6 GHz. Needs the radio's own library, see the ? in Radio settings.")},
+        {"perseus", N_("Perseus: an HF receiver, 10 kHz to 40 MHz. Needs the libperseus-sdr library, see the ? in Radio settings.")},
         {"rfnm", N_("RFNM: a wideband radio board with one or two daughter boards, on USB or the network.")},
         {"nrspst", N_("SDRplay nRSP-ST: a network radio, used through SDRconnect running on a computer.")},
         {"tci", N_("TCI: a radio of the ExpertSDR family (SunSDR and others) on the network. Receive only.")},
@@ -105,6 +112,7 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"rtl", N_("RTL-SDR: the cheap and popular USB stick, about 24 MHz to 1.7 GHz. Good for FM, airband, ADS-B and AIS.")},
         {"hydrasdr", N_("HydraSDR RFOne: a sensitive receive-only radio with three antenna inputs.")},
         {"airspy", N_("Airspy: a sensitive receiver with low noise, good for weak signals.")},
+        {"mirics", N_("SDRplay RSP1 or a Mirics MSi2500 stick on OnAir's own driver, 10 kHz to 2 GHz, no SDRplay API needed. Untested on hardware: please report how it works.")},
         {"sdrplay", N_("SDRplay RSP: covers long wave to 2 GHz, very good on short wave. Needs the SDRplay API.")},
         {"rsp", N_("SDRplay RSP: covers long wave to 2 GHz, very good on short wave. Needs the SDRplay API.")},
         {"pluto", N_("PlutoSDR: receives and transmits, 70 MHz to 6 GHz (more after the usual tweak).")},
@@ -114,8 +122,13 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"blade", N_("bladeRF: a wideband transceiver for advanced use.")},
         {"usrp", N_("USRP: a laboratory-grade transceiver.")},
         {"hermes", N_("Hermes Lite 2: a short-wave transceiver on the network.")},
+        {"hpsdr2", N_("ANAN or OpenHPSDR Protocol 2 radio (ANAN-7000DLE, 8000DLE, G2) on the network. Receive only.")},
         {"kiwi", N_("KiwiSDR: a short-wave receiver somewhere on the internet, shared by its owner.")},
         {"spyserver", N_("SpyServer: a radio shared by another computer over the network.")},
+        {"openwebrx", N_("OpenWebRX: a receiver shared on a web page by its owner, used through its address.")},
+        {"spectran", N_("Aaronia Spectran V6: a real-time spectrum analyser radio, up to 6 GHz or more with the wide models, with a very wide view. Receive only.")},
+        {"rsa", N_("Tektronix RSA306: a real-time spectrum analyser on USB 3, 9 kHz to 6.2 GHz. Needs Tektronix's RSA API library. Receive only.")},
+        {"g33ddc", N_("WiNRADiO G33DDC: a direct-sampling receiver on USB 3 for long, medium and short wave up to 50 MHz, through the maker's library (Windows only). Receive only.")},
         {"hamlib", N_("A transceiver controlled over CAT, with its sound card for audio.")},
     };
     for (const R& r : k) if (b.find(r.key) != std::string::npos) return r.text;
@@ -140,7 +153,7 @@ enum class Check {
     BandwidthChanged,   // the general receiver's filter width changed
     WindowOpen,     // a window opened (Observed::windows bit `window`)
 };
-enum Window { WinMap = 1, WinPasses = 2, WinSweep = 4, WinGlossary = 8 };
+enum Window { WinMap = 1, WinPasses = 2, WinSweep = 4 };
 // A button in the lesson that does the step for the person (they still see where it is).
 enum class Help { None, StartRadio, SetMode, TuneTarget, AutoGain, OpenMap, OpenPasses, OpenSweep };
 
@@ -288,7 +301,7 @@ inline int setupResumeStep(long saved, int steps) { return (int)std::max(0L, std
 
 // ---- checkup ----
 enum Level { Ok, Tip, Warn };
-struct CheckupIn {
+struct SetupSummaryIn {
     bool radio = false;          // a radio is selected (not the demo or a file)
     bool networkRadio = false;
     bool radioOpened = false;    // the receiver ran on it
@@ -301,7 +314,7 @@ struct CheckupIn {
     double fmMhz = 100;
 };
 struct CheckItem { Level level; const char* text; };   // text is N_()
-inline std::vector<CheckItem> checkup(const CheckupIn& c) {
+inline std::vector<CheckItem> checkup(const SetupSummaryIn& c) {
     std::vector<CheckItem> v;
     auto has = [&](Goal g) { return (c.goals >> g) & 1u; };
     if (!c.radio) v.push_back({Tip, N_("No radio is selected. The demo signal and recordings work; plug in a radio and press Look again in Setup to receive the real air.")});
@@ -344,38 +357,6 @@ inline std::vector<CheckItem> checkup(const CheckupIn& c) {
         else v.push_back({Tip, N_("Some lessons are still open: Help > Setup and lessons > Lessons continues where you stopped.")});
     }
     return v;
-}
-
-// ---- glossary ----
-enum class Pic { None, Snr, Gain, SampleRate, Bandwidth, Offset, Ppm, Squelch, Modulation, Decoder, Waterfall };
-struct Term { const char* word; const char* text; Pic pic; };   // N_()
-inline const Term* glossary(int* n) {
-    static const Term k[] = {
-        {N_("Signal and noise floor"), N_("The noise floor is the grainy hiss everywhere in the spectrum. A signal is anything that stands out above it."), Pic::Waterfall},
-        {N_("SNR (signal-to-noise ratio)"), N_("How far a signal stands above the noise floor, in decibels (dB). Around 10 dB is usable; 20 dB or more is clean."), Pic::Snr},
-        {N_("Gain"), N_("How much the radio amplifies before it measures. Too low: weak signals disappear. Too high: strong signals overload the radio and create false copies."), Pic::Gain},
-        {N_("Sample rate"), N_("How many measurements per second the radio sends. It sets how wide a piece of the spectrum you see at once: 2 million samples a second shows about 2 MHz."), Pic::SampleRate},
-        {N_("Bandwidth"), N_("How wide a slice around the frequency is used. A filter narrower than the signal loses it; much wider lets in noise and neighbours."), Pic::Bandwidth},
-        {N_("Offset"), N_("How far the wanted signal is from the radio's centre frequency. OnAir often tunes a little off centre to avoid the spike at the centre."), Pic::Offset},
-        {N_("ppm (frequency error)"), N_("Parts per million: how far the radio's clock is off. 1 ppm at 100 MHz is 100 Hz. Cheap radios can be off by 20 to 50 ppm; a TCXO radio by 1 or less."), Pic::Ppm},
-        {N_("Squelch"), N_("A gate that keeps the sound muted until a signal is stronger than its level, so you do not hear hiss between transmissions."), Pic::Squelch},
-        {N_("Modulation"), N_("How information rides on the radio wave: AM changes its strength, FM changes its frequency, digital modes switch between set states."), Pic::Modulation},
-        {N_("Decoder"), N_("The part of OnAir that turns a received signal back into sound, pictures, text or positions. Each mode has its own."), Pic::Decoder},
-        {N_("Spectrum and waterfall"), N_("The spectrum is a live graph of signal strength across frequency. The waterfall stacks those graphs over time, so steady and short signals look different."), Pic::Waterfall},
-        {N_("dB (decibel)"), N_("A ratio on a log scale: +3 dB is double the power, +10 dB is ten times, +20 dB a hundred times."), Pic::None},
-        {N_("IQ recording"), N_("A file of the raw radio samples. Played back, it behaves like the radio at that moment, so any mode can decode it again."), Pic::None},
-        {N_("Antenna"), N_("Catches the radio waves. It matters more than the radio: a good antenna in the right place beats an expensive receiver."), Pic::None},
-        {N_("Mode"), N_("In OnAir, a mode is one kind of signal with its decoder: FM, DVB-T, ADS-B, FT8 and so on."), Pic::None},
-        {N_("Driver"), N_("The software that lets the computer talk to the radio. On Windows it is usually WinUSB, installed with Zadig; on Linux, udev rules give your account access."), Pic::None},
-    };
-    if (n) *n = (int)(sizeof k / sizeof *k);
-    return k;
-}
-// case-insensitive search in the word and the explanation (given already translated); an empty query matches everything
-inline bool termMatches(const std::string& word, const std::string& text, const std::string& query) {
-    if (query.empty()) return true;
-    const std::string q = lower(query);
-    return lower(word).find(q) != std::string::npos || lower(text).find(q) != std::string::npos;
 }
 
 // preference keys

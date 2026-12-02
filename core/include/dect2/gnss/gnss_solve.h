@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Position and clock solution from pseudoranges: iterative weighted least squares with one clock unknown per system (inter-system bias),
 // atmosphere corrections from the elevation of each satellite, and a residual check that drops a bad satellite.
 #pragma once
@@ -38,6 +41,7 @@ struct GnssSolution {
     int nUsed = 0, nUnknowns = 0;
     float hdop = 0, vdop = 0, pdop = 0, tdop = 0;
     float hErrM = 0, vErrM = 0;                  // estimated 1-sigma errors: the weighted geometry times the measured scatter of the residuals
+    float hPlM = 0, vPlM = 0;                    // protection levels (6.0 and 5.33 sigma of the same weighted geometry): the error bound the fix is meant to stay inside
     double sigmaUere = 0;                        // the measured scatter of the residuals (floor 1.5 m), metres
     double rmsResidual = 0;
     int iterations = 0;

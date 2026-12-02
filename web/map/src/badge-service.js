@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // badge-service.js - accounts, sign-in and the badge pages' API for the hub (docs/MAP-BADGES-4.0.md). The MapHub owns one instance; the
 // tests run it against MemoryBadgeBackend and a scripted GitHub (test/badge-service.test.js).
 //
@@ -176,6 +179,7 @@ export class BadgeService {
     let gh;
     try { gh = await githubUser(this.fetch, this.env.GITHUB_CLIENT_ID, this.env.GITHUB_CLIENT_SECRET, url.searchParams.get("code"), this.redirectUri); }
     catch (e) { return page(502, "GitHub sign-in failed: " + String(e.message || e).slice(0, 120)); }
+    this.db.accountSeen(gh.id, gh.login, gh.createdAt, this.now());
     const exp = nowSec + SESSION_DAYS * 86400;
     const tok = await makeToken(webSecret(this.secret), { uid: gh.id, login: gh.login, iat: nowSec, exp, aud: "map-web" });
     this.db.tokenPut(await tokenHash(tok), gh.id, "web", exp);

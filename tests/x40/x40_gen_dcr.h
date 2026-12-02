@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Test signals for DCR (ARIB STD-T98 volume 3, 4-level FSK): frames built from the standard, 4-level FSK with the raised cosine pulse (roll-off 0.2) at
 // +-315 / +-945 Hz, with the impairments the receiver has to live with. Exists only in the tests; nothing here is reachable from the transmit side of the application.
 #pragma once
@@ -196,7 +199,7 @@ inline void addNoise(std::vector<cf32>& x, const Imp& m) {
     const double nb = m.amp * m.amp / std::pow(10.0, m.snrDb / 10);   // noise power in 6.25 kHz
     const float sg = (float)std::sqrt(nb * m.fs / 6250.0 / 2);
     Rng r(m.seed * 7919u + 3);
-    for (auto& v : x) v += cf32(sg * r.g(), sg * r.g());
+    for (auto& v : x) v += cg(r, sg, sg);
 }
 inline std::vector<cf32> capture(const std::vector<Seg>& segs, const Imp& m, double leadSec = 0.3, double tailSec = 2.0) {
     const std::vector<double> f = shape(segs, leadSec, m.devScale, m.invert);

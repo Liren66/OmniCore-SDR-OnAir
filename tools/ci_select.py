@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 """Affected-test selection for CI and tools/fast_check.sh.
 
 Reads the configured build dir (ctest test list + compile_commands.json, configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON),
@@ -33,7 +36,13 @@ NO_TEST_PREFIX = ("docs/", "android/", "firmware/", "packaging/", "shots/", "scr
 NO_TEST_EXT = (".md", ".txt", ".png", ".svg", ".toml")
 SRC_EXT = (".h", ".hpp", ".cpp", ".c", ".inc", ".mm")
 INC_ROOTS = ("core/include", "core/src", "app", "tests", ".", "sdk/include", "server")
+# 5.0 --subset: macOS and Windows run these in every wide check; the DSP rest gives the same answer on every system and rotates
+CHEAP_S = 5.0
+PLATFORM_RX = re.compile(r"gui|app|ui_|_ui|i18n|file|path|store|prefs|settings|session|record|wav|sigmf|export|import|audio|sound|net|http|tcp|udp|"
+                         r"server|socket|web|device|usb|soapy|hackrf|rtl|airspy|source|plugin|thread|timing|clock|time_|unicode|utf|font|shot|"
+                         r"credits|mode_numbers|tx_|_tx|codec|ffmpeg|hamlib|cat_|serial")
 DEFAULT_COST = 5.0   # seconds of a test with no measured time (a new test)
+SERIAL_SLOTS = 4     # ctest -j4: a RUN_SERIAL test keeps the other three slots idle
 
 def sh(*a):
     return subprocess.run(a, capture_output=True, text=True).stdout
@@ -159,15 +168,32 @@ def main():
     ap.add_argument("--changed", help="file with changed paths instead of git diff")
     ap.add_argument("--times", help="tools/ci_times.tsv: measured seconds per test and platform (balanced shards, ctest cost data)")
     ap.add_argument("--plat", default="linux", help="column of --times: linux, macos or windows")
+    ap.add_argument("--only", default="", help="these ctest names (space separated) and no others: their real build targets (quick.yml "
+                    "tests=..., the rerun command of tools/ci_failed.py)")
+    ap.add_argument("--subset", default="",
+                    help="R/i (5.0, macOS and Windows in the wide scope): every cheap test (<= 5 s), every platform test (files, threads, audio, "
+                         "network, devices, UI, timing) and 1/R of the rest, slice i (ci.yml passes the run number: R runs cover them all). "
+                         "Linux runs the whole selection; the full scope (nightly, before a release) runs everything everywhere")
+    ap.add_argument("--area-max-seconds", type=float, default=120.0,
+                    help="area scope: the changed areas' own tests stay in up to this many seconds (the tests most likely to catch the change)")
+    ap.add_argument("--max-seconds", type=float, default=20.0,
+                    help="scopes wide and area (the everyday checks): a test measured longer than this in --times runs only in the full "
+                         "scope (nightly, before a release) or when named with --only; 0 = no limit (docs/CI-FAST.md, 5.0)")
+    ap.add_argument("--no-slow", dest="slow", action="store_false",
+                    help="scope full without the slow tier (macOS and Windows: the slow tier runs on Linux, docs/CI-FAST.md (4.7))")
     a = ap.parse_args()
     bd, src = a.build_dir, os.path.realpath(a.src)
     tj = json.loads(sh("ctest", "--test-dir", bd, "--show-only=json-v1"))["tests"]
-    tests = {}
+    tests, serial, procs = {}, set(), {}
     for t in tj:
         lab = set()
         for pr in t.get("properties", []):
             if pr["name"] == "LABELS":
                 lab = set(pr["value"])
+            if pr["name"] == "RUN_SERIAL" and pr["value"]:
+                serial.add(t["name"])
+            if pr["name"] == "PROCESSORS":
+                procs[t["name"]] = max(1, int(pr["value"]))
         tests[t["name"]] = lab
     cc = json.load(open(os.path.join(bd, "compile_commands.json")))
     tgt_src = {}
@@ -180,9 +206,13 @@ def main():
     cmd = dict(re.findall(r"add_test\(\s*NAME\s+(\S+)\s+COMMAND\s+([\w-]+)", cm))
     for n, tg in re.findall(r"add_test\(\s*NAME\s+(\S+)\s+COMMAND[^\n]*?TARGET_FILE:(\w+)", cm):
         cmd.setdefault(n, tg)
+    # names made in a foreach loop (add_test(NAME qa_sweep_${kn} COMMAND test_qa_sweep ...)): the ${...} part matches any text
+    loop = [(re.compile("^" + ".+".join(re.escape(p) for p in re.split(r"\$\{[^}]*\}", k)) + "$"), v) for k, v in cmd.items() if "${" in k]
+    def cmds_of(n):   # every candidate program; a loop's COMMAND test_${t} reads as "test_" (cut at the ${): never a target, skipped
+        return ([cmd[n]] if n in cmd else []) + [v for rx, v in loop if rx.match(n) and not v.endswith("_")]
     test_tgt, test_area = {}, {}
     for n in tests:
-        tg = next((c for c in ("test_" + n, n, cmd.get(n)) if c in tgt_src), None)
+        tg = next((c for c in ["test_" + n, n] + cmds_of(n) if c in tgt_src), None)
         if tg in tgt_src:
             test_tgt[n] = tg
             test_area[n] = {s.split("/")[1] for s in tgt_src[tg] if s.startswith("tests/") and s.count("/") >= 2}
@@ -233,11 +263,23 @@ def main():
     if a.scope != "auto":
         scope = a.scope
     # tests changed directly are already covered by their area
-    def is_slow(n): return "slow" in tests[n] or "perf" in tests[n]
-    if scope == "full": sel = set(tests)
+    # snr, measure: on-demand measurements (quick.yml, ctest -L), never a CI tier
+    def is_measure(n): return "snr" in tests[n] or "measure" in tests[n] or "soak" in tests[n]
+    times = load_times(a.times, a.plat)
+    # 5.0: the everyday checks stay short: a test that takes more than --max-seconds on the CI runner moves to the full tier by itself
+    def is_long(n): return a.max_seconds > 0 and times.get(n, 0) > a.max_seconds
+    def is_slow(n): return "slow" in tests[n] or "perf" in tests[n] or is_measure(n) or is_long(n)
+    if a.only:
+        want = set(a.only.split())
+        missing = sorted(want - set(tests))
+        if missing: print("ci_select: no such test: " + " ".join(missing), file=sys.stderr)
+        scope, sel = "only", {n for n in tests if n in want}
+    elif scope == "full": sel = {n for n in tests if not is_measure(n) and (a.slow or not is_slow(n) or is_long(n))}
     elif scope == "wide": sel = {n for n in tests if not is_slow(n)}
-    elif scope == "area":
-        sel = {n for n in tests if (test_area.get(n, set()) & areas or n in direct) and not is_slow(n)} | {n for n in SMOKE if n in tests}
+    elif scope == "area":   # an area's own tests up to --area-max-seconds: they are the ones most likely to catch the change
+        own = lambda n: test_area.get(n, set()) & areas or n in direct
+        sel = {n for n in tests if own(n) and not is_measure(n) and "slow" not in tests[n] and "perf" not in tests[n]
+               and times.get(n, 0) <= a.area_max_seconds} | {n for n in SMOKE if n in tests}
         if not test_tgt.keys() & sel: sel = {n for n in SMOKE if n in tests}
     elif scope == "long":
         def has_long(n):
@@ -248,9 +290,19 @@ def main():
             return False
         sel = {n for n in tests if n in test_tgt and has_long(n)}
     else: sel = {n for n in SMOKE if n in tests}
+    if a.subset and scope in ("wide", "area"):
+        R, i = (int(x) for x in a.subset.split("/"))
+        before = len(sel)
+        sel = {n for n in sel if times.get(n, DEFAULT_COST) <= CHEAP_S or PLATFORM_RX.search(n) or "timing" in tests[n]
+               or zlib.crc32(n.encode()) % R == i % R}
+        why.append(f"platform subset {i % R + 1} of {R}: {len(sel)} of {before} tests (cheap, platform, and this run's slice)")
     k, n_sh = (int(x) for x in a.shard.split("/"))
-    times = load_times(a.times, a.plat)
-    cost = lambda n: times.get(n, DEFAULT_COST)
+    if scope in ("wide", "area"):
+        moved = sorted(n for n in tests if is_long(n) and (test_area.get(n, set()) & areas or n in direct or scope == "wide"))
+        if moved: why.append(f"{len(moved)} tests over {a.max_seconds:.0f} s left to the full tier: " + " ".join(moved[:20]) + (" ..." if len(moved) > 20 else ""))
+    # a RUN_SERIAL test has the runner to itself while it runs: for the shard balance it costs its time on every ctest slot
+    # a test with PROCESSORS p holds p of the slots
+    cost = lambda n: times.get(n, DEFAULT_COST) * (SERIAL_SLOTS if n in serial else min(SERIAL_SLOTS, procs.get(n, 1)))
     if times and n_sh > 1:
         # longest first onto the least loaded shard; ties by name, so every shard computes the same split
         load, mine = [0.0] * n_sh, set()

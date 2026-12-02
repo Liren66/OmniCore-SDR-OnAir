@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Meshtastic channel URLs (https://meshtastic.org/e/#<base64url ChannelSet>), the links and QR codes the phone app and the web client share.
 // ChannelSet (apponly.proto): 1 repeated ChannelSettings, 2 Config.LoRaConfig. ChannelSettings (channel.proto): 1 channel_num, 2 psk, 3 name, 4 id (fixed32),
 // 5 uplink_enabled, 6 downlink_enabled, 7 module_settings {1 position_precision, 2 is_muted}. LoRaConfig (config.proto): 1 use_preset, 2 modem_preset,
@@ -50,5 +53,14 @@ std::string meshtasticUrlChannelKey(const MeshtasticUrlChannel& c);
 // The radio setting the set asks for: frequency (override, else the slot of the primary channel name or channel_num, plus the offset), preset or
 // custom bandwidth, spreading factor and coding rate. False with err when the region or preset is not known or has no slot.
 bool meshtasticUrlLora(const MeshtasticChannelSet& s, MeshLoraSettings& out, std::string& err);
+
+// Channel key files (Settings > Mesh > Channel keys: Export keys / Import keys). One line per key: protocol, TAB, channel name, TAB, key as typed
+// (Meshtastic base64, MeshCore hex or base64). Protocol is "Meshtastic" or "MeshCore" (proto 1 or 2, as the key list uses). Lines starting with # are comments.
+struct MeshChannelKey { int proto = 0; std::string name, secret; };
+std::string meshKeysFormat(const std::vector<MeshChannelKey>& keys);
+// skipped counts the lines that are not a key: unknown protocol, no name, or a key that is neither base64 nor hex
+std::vector<MeshChannelKey> meshKeysParse(const std::string& text, size_t& skipped);
+// the keys of read whose protocol and name are not in have (a name already in the list is never replaced); a repeat inside read is kept once
+std::vector<MeshChannelKey> meshKeysNew(const std::vector<MeshChannelKey>& have, const std::vector<MeshChannelKey>& read);
 
 }  // namespace dect2

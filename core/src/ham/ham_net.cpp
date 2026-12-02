@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The spot feeds of the Ham screen (4.0): see ham_net.h.
 #include "dect2/ham/ham_net.h"
 #include "../net/tcp_client.h"
@@ -9,6 +12,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include "dect2/common/diag.h"
 
 namespace dect2::ham {
 
@@ -67,6 +71,8 @@ HttpGet curlGet() {
         cfg += "url = \"" + url + "\"\nheader = \"User-Agent: OnAir-ham-spots\"\noutput = \"" + outF + "\"\nwrite-out = \"%output{" + codeF + "}%{http_code}\"\n";
 #ifdef _WIN32
         FILE* p = popen("curl --config - >NUL 2>&1", "w");
+#elif defined(DECT2_IOS)
+        FILE* p = nullptr;   // no other programs on an iPhone
 #else
         FILE* p = popen("curl --config - >/dev/null 2>&1", "w");
 #endif
@@ -78,7 +84,7 @@ HttpGet curlGet() {
         r.status = std::atoi(code.c_str());
         std::ostringstream ss; ss << of.rdbuf(); r.body = ss.str();
         cf.close(); of.close();
-        if (!r.status) r.err = "connection failed";
+        if (!r.status) { DIAG(368161, "The ham network request got no HTTP answer from the server, so the lookup failed."); r.err = "connection failed"; }
         std::remove(outF.c_str()); std::remove(codeF.c_str());
         return r;
     };

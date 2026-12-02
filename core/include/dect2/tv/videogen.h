@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Digital video generator (Tools > Digital video generator): a camera, a still picture, a video file or the transmitter's test picture
 // (Test generator), with the overlay, encoded with
 // FFmpeg (the codec and settings of videogen_params.h) into one MPEG transport stream, written to a .ts file or sent over UDP / RTP.
@@ -74,6 +77,9 @@ void drawTestCard(uint8_t* y, int ys, uint8_t* u, int us, uint8_t* v, int vs, in
 // What a file is, by its extension (the drop zone uses it to put a dropped file in the right slot)
 enum class MediaKind { Unknown, Picture, Video, Audio };
 MediaKind mediaKind(const std::string& path);
+// The sound a source should have when the user picks it: a video file or the RTMP server brings its own sound (a test tone or silence left over from
+// another source would be sent instead, #545); a source without sound of its own cannot keep "sound of the file / stream". Everything else stays.
+AudioSource audioForSource(Source source, AudioSource current);
 // The files of a folder of that kind, sorted by name (not case sensitive); a file gives just itself (any kind); empty when nothing fits
 std::vector<std::string> listMedia(const std::string& path, MediaKind kind);
 
@@ -109,6 +115,12 @@ using FrameSink = std::function<void(int w, int h, const uint8_t* rgb24)>;
 void setGeneratorFrameSink(int id, FrameSink s);                     // the picture of every frame, RGB 8 bit packed; an empty function removes it
 bool generatorHasFrameSink(int id);
 void generatorPublishFrame(int id, int w, int h, const uint8_t* rgb24);
+// The sound the generator encodes, interleaved stereo float at its sample rate, for the analog transmitter's sound carrier (AudioIn::File
+// with generatorSpec(id), #545). Published only while a sink is set; an empty function removes it (and waits for a call in progress).
+using AudioSink = std::function<void(const float* stereo, int frames, int rate)>;
+void setGeneratorAudioSink(int id, AudioSink s);
+bool generatorHasAudioSink(int id);
+void generatorPublishAudio(int id, const float* stereo, int frames, int rate);
 
 // ---- free-text FFmpeg arguments ----
 // Split into an argument list (quotes group, nothing is expanded or run: there is no shell anywhere).

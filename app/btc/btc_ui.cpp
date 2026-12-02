@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Bluetooth Classic screens: the devices and piconets heard (LAP, and for a discoverable device its full address and class of device), the access
 // code log, the receiver details. Receive only: it never inquires, pages or answers; it listens to what devices and piconets send anyway.
 #include "dect2/common/time_fmt.h"
@@ -101,6 +104,7 @@ void devicesView(App& a) {
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(c, "%s", d.lapText.c_str()); ImGui::PopFont();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("first heard %s%s\nlast on %.0f MHz", clock(d.firstWall).c_str(), dect2::timefmt::sfx(), d.lastMhz);
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d.addr.c_str()); ImGui::PopFont();
+        if (!d.vendor.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", d.vendor.c_str()); }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.kind.c_str());
         ImGui::TableNextColumn();
         ImGui::Text("%4.0f", d.rssi);

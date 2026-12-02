@@ -23,6 +23,9 @@ on:
       trials:
         description: 'Trials per point (0 = the tier default)'
         default: '0'
+      adsb_fix:
+        description: 'ADS-B error correction for the sweep (empty: the receiver default; 0-3, test only)'
+        default: ''
       update_baseline:
         description: 'Write the result into tests/sens/baseline/sens-baseline.json (uploaded as an artifact; commit it by hand)'
         type: boolean
@@ -31,6 +34,7 @@ on:
 env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_COMPILERCHECK: content   # as the warm-up: part of the hash
   CCACHE_MAXSIZE: 1G
   CCACHE_COMPRESS: "true"
 
@@ -52,17 +56,34 @@ jobs:
           restore-keys: |
             ccache-sens-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
             ccache-sens-
+            ccache-linux-warm-${{ github.ref_name }}-
+            ccache-linux-warm-main-
       - name: Build sens_sweep
+        env: { MODES: "${{ inputs.modes || '.*' }}" }
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build --target sens_sweep -j 4
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          case "$MODES" in qa:*) cmake --build build --target test_qa_sweep -j 4 ;; *) cmake --build build --target sens_sweep -j 4 ;; esac
+      # modes "qa:REGEX" or "qa:REGEX@k/N": every engine mode through the QA sweep's generator and Engine stages (tools/sens/qa_sens.py,
+      # docs/SENSITIVITY-4.1-ALL.md) instead of sens_sweep; trials 0 = 2 a point; @k/N runs one shard of the matching modes
+      - name: Sweep (QA stages, every engine mode)
+        if: startsWith(inputs.modes, 'qa:')
+        env: { MODES: "${{ inputs.modes }}", TRIALS: "${{ inputs.trials }}" }
+        run: |
+          spec="${MODES#qa:}"; re="${spec%@*}"; shard="1/1"; case "$spec" in *@*) shard="${spec##*@}" ;; esac
+          t="$TRIALS"; [ "$t" = 0 ] || [ -z "$t" ] && t=2
+          mkdir -p sens-out
+          python3 tools/sens/qa_sens.py --bin build/test_qa_sweep --out sens-out --re "$re" --shard "$shard" --trials "$t" --jobs 3 --budget-min 290 | tee sens-out.txt
       - name: Sweep
+        if: ${{ !startsWith(inputs.modes, 'qa:') }}
+        env: { ADSB_FIX: "${{ inputs.adsb_fix }}" }
         run: |
+          if [ -n "$ADSB_FIX" ]; then export DECT2_SENS_ADSB_FIX="$ADSB_FIX"; fi
           args=(--${{ inputs.tier || 'full' }} --mode '${{ inputs.modes || '.*' }}' --scenario '${{ inputs.scenarios || '.*' }}' --out sens-out)
           trials='${{ inputs.trials || '8' }}'
           if [ "$trials" != '0' ]; then args+=(--trials "$trials"); fi
           ./build/sens_sweep "${args[@]}" | tee sens-out.txt
       - name: Compare with the baseline
+        if: ${{ !startsWith(inputs.modes, 'qa:') }}
         continue-on-error: true
         run: |
           if [ -f tests/sens/baseline/sens-baseline.json ]; then python3 tools/sens/compare.py tests/sens/baseline/sens-baseline.json sens-out/sens-baseline.json | tee -a sens-out.txt; fi

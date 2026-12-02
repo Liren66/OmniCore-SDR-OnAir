@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The analog TV picture decoder's private state (Impl), shared by atv_video.cpp and the atv_video_*.cpp files that hold its bigger
 // member functions (line sync, colour, picture output). Not part of the API.
 #pragma once
@@ -5,6 +8,7 @@
 #include "dect2/atv/atv_vbi.h"
 #include "atv_video.h"
 #include "atv_dsp.h"
+#include "atv_chroma_avg.h"
 #include "atv_secam.h"
 #include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
@@ -43,6 +47,10 @@ struct AtvVideo::Impl {
 
     // ---- rings
     std::vector<float> rv, ri, rq, vsr, m1r;
+    std::vector<float> fr;                       // the sample history of a colour frame (3-D comb): 45 ms, enough for PAL's 4 fields
+    uint64_t fMask = 0;
+    std::vector<float> comb2v, comb3v, backv;    // 3-D comb scratch
+    std::vector<float> backLumv, combBackv, bpBackv, combPrevBackv;    // 3-D comb luma motion: the frame-back line's luminance and its comb
     std::vector<double> wcs, wsc, wtp;               // weak-signal sync matching: prefix sums of the video, matched-filter scores
     uint64_t nAbs = 0;
 
@@ -110,6 +118,7 @@ struct AtvVideo::Impl {
     void flipPolarity() {
         pol = -pol;
         for (size_t k = 0; k < kRing; k++) { rv[k] = -rv[k]; ri[k] = -ri[k]; rq[k] = -rq[k]; vsr[k] = -vsr[k]; m1r[k] = -m1r[k]; }
+        for (float& a : fr) a = -a;
         sum1 = -sum1; sum2 = -sum2; prevVs = -prevVs;
         for (float& a : acq) a = -a;
     }
@@ -195,6 +204,7 @@ struct AtvVideo::Impl {
     void configure(double rate, bool colourOk) {
         fv = rate; spu = rate / 1e6; colourCapable = colourOk;
         rv.assign(kRing, 0.f); ri = rv; rq = rv; vsr = rv; m1r = rv;
+        { size_t fRing = 1; while (fRing < (size_t)(0.045 * rate) + 4096) fRing <<= 1; fr.assign(fRing, 0.f); fMask = fRing - 1; }
         setSlicerWidth(1.0);
         acqNeed = (size_t)(0.05 * fv);
         secamReady = colourOk;
@@ -240,6 +250,7 @@ struct AtvVideo::Impl {
         gainValid = false; Bline = 0; noiseVar = 0;
         fmtKnown = false;
         colourKind = startColour();
+        chromaAvg.reset();
         mainLock = Lock(); cands.clear(); candLines = 0; burstEma = 0; killCount = 0; killer = false; colourLocked = false; compEma = compK = 1; shiftEma = 0;
         prevValid = false; curField = -1; fieldLines = 0;
         phErr2 = 1; phGood = 0; phaseLockedFlag = false;
@@ -463,6 +474,8 @@ struct AtvVideo::Impl {
         int lines = 0;
         std::complex<double> last;               // the burst of the last line (against the reference, normalised video domain)
         double vacc[2] = {0, 0};                 // PAL: real part of the burst on even and odd lines, smoothed: its sign is the V switch
+        std::complex<double> fe[2];              // burst of one field: quality-weighted average of the bursts of the lines, per line parity (PAL), against the loop
+        double fz = 0, famp = 0;                 // how far the field average stands out from the noise (power ratio), and its size (share of nominal)
         double fsc0 = 0;
         void reset(double f) { *this = Lock(); fsc = fsc0 = f; }
     };
@@ -508,19 +521,19 @@ struct AtvVideo::Impl {
 
     // ------------------------------------------------------------------------------ SECAM
     // the complex baseband of samples [a, b] (absolute) copied into zsi, zsq; returns the first sample
-    long secamSpan(double a, double b) {
-        const long sa = (long)std::floor(a), sb = std::min((long)std::ceil(b), (long)nAbs - 1);
+    int64_t secamSpan(double a, double b) {
+        const int64_t sa = (int64_t)std::floor(a), sb = std::min((int64_t)std::ceil(b), (int64_t)nAbs - 1);
         const size_t n = sb >= sa ? (size_t)(sb - sa + 1) : 0;
         zsi.resize(n); zsq.resize(n);
-        for (size_t k = 0; k < n; k++) { const uint64_t idx = (uint64_t)(sa + (long)k) & kMask; zsi[k] = ri[idx]; zsq[k] = rq[idx]; }
+        for (size_t k = 0; k < n; k++) { const uint64_t idx = (uint64_t)(sa + (int64_t)k) & kMask; zsi[k] = ri[idx]; zsq[k] = rq[idx]; }
         return sa;
     }
     // position of an absolute sample in the outputs of the baseband that starts at sa
-    double secamOut(double tAbs, long sa) const { return (tAbs - (double)sa - secam.half()) / secam.decim(); }
+    double secamOut(double tAbs, int64_t sa) const { return (tAbs - (double)sa - secam.half()) / secam.decim(); }
 
     // The lead-in: the subcarrier at the rest frequency of the line from 5.6 us after 0H. 1 = D'R, 0 = D'B, -1 = nothing usable.
     // fHz and amp are what was measured (amp 0: nothing). The hard decision needs the frequency within 45 kHz of a rest frequency.
-    int secamLead(double tL, double g, const std::vector<AtvSecam::cx>& bb, long sa, double& amp, double* fHz = nullptr) {
+    int secamLead(double tL, double g, const std::vector<AtvSecam::cx>& bb, int64_t sa, double& amp, double* fHz = nullptr) {
         const double a = secamOut(tL + 6.6 * spu, sa), b = secamOut(tL + std::min(9.9, fmt.blankEndUs - 0.4) * spu, sa);
         amp = 0;
         if (a < 0 || b >= (double)bb.size()) return -1;
@@ -545,7 +558,7 @@ struct AtvVideo::Impl {
 
     // ------------------------------------------------------------------------------ the picture
     inline float interp(const float* x, double pos) const {          // x[0] is sample 0; pos in samples
-        const long i0 = (long)std::floor(pos);
+        const int64_t i0 = (int64_t)std::floor(pos);
         const double fr = pos - (double)i0;
         const int ph = (int)std::lround(fr * kInterpPhases);
         const float* k = &kern[(size_t)ph * kInterpTaps];
@@ -563,8 +576,11 @@ struct AtvVideo::Impl {
     static inline uint8_t to8(float v) { const int i = (int)(v * 255.f + 0.5f); return (uint8_t)(i < 0 ? 0 : i > 255 ? 255 : i); }
     bool lastColourNow = false;
     std::vector<float> bpf, lumBuf, bp, ti, tq, yiL, yqL, yRowP, cuRow, cvRow, cvtY, cvtU, cvtV, cvtR, czP, czW;
+    std::vector<float> combPrev, combC;         // NTSC line comb: the line one line period back, and the chrominance taken out
+    std::vector<float> palPrev, palD, palBpD, palOut;      // PAL two-line comb scratch (atv_comb_pal.h)
     std::vector<int> czIdx;
     int zdec = 2;
+    AtvChromaAvg chromaAvg;
     double zoff = 0;
 
     void finishField() {

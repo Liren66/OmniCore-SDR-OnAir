@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #pragma once
 // The optional libraries and plug-ins OnAir loads at run time and does not ship (docs/OPTIONAL-LIBRARIES.md): one entry per library with
 // the file names looked for on this OS, the official place to get it, and whether it was found now. The same list is shown in
@@ -24,5 +27,8 @@ bool optionalNameMatches(const std::string& pattern, const std::string& name);
 
 // The list for this OS, with the found state (looks at the OnAir codecs folders, the program's folder and the usual system folders).
 std::vector<OptionalLib> optionalLibraries();
+
+// The codec and plug-in entries (no radio drivers) with the Linux/Android file names, not looked up on disk (found stays false).
+std::vector<OptionalLib> optionalCodecDefs();
 
 } // namespace dect2::codec

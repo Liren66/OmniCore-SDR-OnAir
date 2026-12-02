@@ -162,6 +162,20 @@ Several branches picked numbers on their own; the later ones were moved (integ-3
 | GNSS interference detector | 893 | 895 | 894 | 893 | feat40-modes2 | 4.0; simulated signals only (docs/GNSSJAM-4.0.md) |
 | Passband signal classifier | 894 | 896 | 895 | 894 | feat40-modes2 | 4.0; simulated signals only (docs/PASSBAND-4.0.md) |
 | VLF MSK transmitter monitor | 895 | 897 | 896 | 895 | feat40-modes2 | 4.0; simulated signals only (docs/VLFMSK-4.0.md) |
+| ESP-NOW | 898 | 900 | 899 | 898 | feat41-espnow | 4.1; on the Wi-Fi demodulator (DSSS 1 / 2 Mbit/s, OFDM 6 / 12 Mbit/s), issue #500; 896 / 897 left for the 4.0 signal modes' macro; simulated signals only; numbers may need to move at merge |
+| CMMB | 901 | 903 | 902 | 901 | feat47-625 | 4.7; Chinese mobile TV broadcast channel (GY/T 220.1-2006), based on a patch by xxj737 in #625; kNumFamilies 902, kPollSeqSlots 902; CATS holds 900, so numbers may need to move at merge |
+| Robust Packet (RPR) | 899 | 901 | 900 | 899 | feat41-rpr | 4.1; physical layer only (8 OFDM carriers, bursts, speed level, symbols), the coding is not public: needs a recording and a user test; family 899 is the last of kNumFamilies = 900; numbers may need to move at merge |
+| Kenwood FleetSync | 347 | 349 | 348 | 218 (shared with the channelised voice modes) | feat42-fleetsync | 4.2; ID bursts only (fleet, unit), the rest of the burst is not published |
+| CATS | 900 | 902 | 901 | 900 | feat47-643c | 4.7; balloon packet radio (#643), 9600 bd 2-FSK, LDPC; simulated signals only |
+| MOBITEX | 910 | 912 | 911 | 910 | feat49-h-mobitex | 4.9; public packet data, 8 kbit/s 2-FSK in 12.5 kHz, receive only; simulated signals only |
+| Amazon Sidewalk | 905 | 907 | 906 | 905 | feat48-sidewalk | 4.8; sub-GHz FSK link headers only (beacons, message headers, hop sequence), payloads encrypted; simulated signals only |
+| DVB-NIP | 904 | 906 | 905 | 904 | feat48-dvbnip | 4.8; native IP over DVB-S2 (ETSI TS 103 876), FLUTE announcement and files; kNumFamilies 905, kPollSeqSlots 905; simulated signals only |
+| WirelessHART | 907 | 909 | 908 | 907 | feat48-whart | 4.8; 2.4 GHz 802.15.4 channels read as WirelessHART link and network headers (networks, devices, packet types), payloads encrypted; simulated signals only |
+| PilotAware P3i | 909 | 911 | 910 | 909 | feat48-p3i | 4.8; 869.525 MHz 2-FSK 38.4 kbit/s traffic broadcast (ICAO address, position, altitude, speed, track), table and live map; simulated signals only |
+| Auracast | 902 | 904 | 903 | 902 | feat48-auracast | 4.8; Bluetooth LE Audio broadcast metadata and LC3 sound (liblc3 installed by the user); simulated signals only |
+| LR-FHSS | 903 | 905 | 904 | 903 | feat48-lrfhss | 4.8; LoRa uplink with hopping (EU868 DR8-DR11, US915 DR5/DR6), LoRaWAN headers only; simulated signals only |
+| TBS Crossfire | 906 | 908 | 907 | 906 | feat48-crossfire | 4.8; identification only (150 Hz FSK hop pattern, band, rate, channels), the radio protocol is not public; runs the RC link receiver with only the Crossfire identifier on; simulated signals only |
+| MUSE | 908 | 910 | 909 | 908 | feat48-muse | 4.8; Japanese Hi-Vision analogue HDTV (1125 lines, 16:9, FM), picture only, no sound; simulated signals only |
 | Plugins | 999 | 1001 | - | - | | |
 | Mode Builder | 19999 | - | - | - | mode-builder-030 | |
 | custom modes (Mode Builder) | 20000+ | family + 2 | - | - | mode-builder-030 | kCustomFamilyBase, saved by number in modes/registered.txt |

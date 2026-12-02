@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // A fake radio for the SoapySDR source test: a SoapySDR driver ("onairtest") that streams OnAir's synthetic DVB-T2 signal.
 // Built as a plugin module; the test points SOAPY_SDR_PLUGIN_PATH at it.
 #include "dect2/common/ring.h"
@@ -113,7 +116,7 @@ public:
         SoapySDR::ArgInfo bt;
         bt.key = "biastee"; bt.value = "false"; bt.name = "Bias Tee"; bt.type = SoapySDR::ArgInfo::BOOL;
         SoapySDR::ArgInfo txt;
-        txt.key = "label"; txt.value = ""; txt.type = SoapySDR::ArgInfo::STRING;   // free text: not offered
+        txt.key = "label"; txt.value = ""; txt.type = SoapySDR::ArgInfo::STRING;   // free text: offered as a text field (RadioSetting::Text)
         return {ds, tm, bt, txt};
     }
     std::string readSetting(const std::string& key) const override {

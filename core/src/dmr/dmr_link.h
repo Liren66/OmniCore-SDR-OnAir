@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DMR link layer of the receiver: frame sync search on the demodulated symbols, time slot tracking, burst decoding and the call logic.
 // Input is the output of the matched filter at 48 kHz in Hz (ten samples per symbol), one sample at a time. Internal to the DMR receiver.
 #pragma once
@@ -170,6 +173,7 @@ private:
     double nco_ = 0;                                // where the front end's oscillator is (the sum of what it was told), for the acceptance limit
     double centre_ = 0;                             // where the channel is believed to be (setCentre): the acceptance limit is around it
     std::function<void(const std::string&)> log_;
+    dmr::CapPlus capPlus_;                          // Capacity Plus multi-block channel status (dmr_trunk.h)
     DmrTelemetry tel_;                              // counters and logs accumulate here
     std::vector<float> eye_;
     int cc_ = -1;

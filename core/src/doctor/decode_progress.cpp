@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Decode help: see decode_progress.h.
 #include "dect2/doctor/decode_progress.h"
 #include "dect2/source/gain.h"
@@ -58,6 +61,11 @@ bool AutoOpen::update(double now, bool running, bool decoding, const std::string
     return true;
 }
 
+bool autoOpenAllowed(double nowSec, double lastManualGainSec, bool userSetting) {
+    if (!userSetting) return false;
+    return lastManualGainSec < 0 || nowSec - lastManualGainSec >= kQuietAfterGainSec;
+}
+
 size_t clipBytes(size_t samples) { return std::min(samples, kMaxClipSamples) * 2; }
 
 std::string clipMeta(const ClipInfo& info) {
@@ -106,7 +114,7 @@ Coaching coach(const Report& rep, const Context& c, bool antennaKnown, bool ante
         out.advice.push_back(Advice::GainDown);
         out.gainDeltaDb = m.clipPct > 2 ? 12 : 6;
         gainSaid = true;
-    } else if (m.rmsDbfs < -45 && headroom > 3 && !adcLevelCompensated()) {   // (AirspyHF+: the level does not follow the gain)
+    } else if (m.rmsDbfs < -45 && m.strongestOverFloorDb <= 20 && headroom > 3 && !adcLevelCompensated()) {   // (AirspyHF+: the level does not follow the gain)
         out.advice.push_back(Advice::GainUp);
         out.gainDeltaDb = std::min(headroom, 10.0);
         gainSaid = true;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // dPMR mode 1 air interface (ETSI TS 102 490, peer to peer, 6.25 kHz): the parts both the receiver and the test signal use.
 //
 // Four-level FSK, 2400 symbols/s (4800 bit/s), outer deviation +-1050 Hz; dibits 01 +3, 00 +1, 10 -1, 11 -3.
@@ -70,6 +73,8 @@ bool endParse(const uint8_t info[48], End& e);
 // data block: block number, 21 characters, CRC-16; 192 bits
 void dataBits(int block, const std::string& text21, uint8_t info[192]);
 bool dataParse(const uint8_t info[192], int& block, std::string& text);
+// the 21 payload bytes as sent (zeros included): call after dataParse, which checks the CRC
+void dataBytes(const uint8_t info[192], uint8_t out[21]);
 
 const char* hdrTypeName(int t);
 const char* commModeName(int m);

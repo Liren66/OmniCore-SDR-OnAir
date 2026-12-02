@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "audioout_impl.h"
+#include "dect2/common/diag.h"
 #include "dect2/audio/audio_rec.h"
 #include "dect2/audio/clip_ring.h"
+#include "dect2/audio/audio_mirror.h"
 #include "dect2/transcribe/audio_tap.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/platform.h"
@@ -82,7 +87,7 @@ static void bitstreamThread(AudioOut::Impl* I, BitstreamState* b) {
         I->ir.store(ird + take, std::memory_order_release);
         const size_t total = (size_t)block * (size_t)ratio;
         std::fill(out.begin() + (std::ptrdiff_t)(2 * take), out.begin() + (std::ptrdiff_t)(2 * total), (int16_t)0);   // no burst: zeros, the receiver mutes
-        if (!dev->write(out.data(), (int)total)) { b->err = "the bitstream device stopped"; break; }
+        if (!dev->write(out.data(), (int)total)) { DIAG(638654, "The bitstream sound device stopped accepting data, so the compressed audio output ended."); b->err = "the bitstream device stopped"; break; }
     }
     dev.reset();   // closed on this thread (Windows COM)
 }
@@ -108,6 +113,7 @@ bool AudioOut::startBitstream(int pcmRate, int linkRate, int kind, const std::st
     b->th = dect2::namedThread("onair-iec", bitstreamThread, p_.get(), b);
     for (int i = 0; i < 500 && !b->opened; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (!(b->opened && b->ok)) {
+        DIAG(934315, "The bitstream sound device did not open (%s), so the compressed audio is not passed through.", b->opened ? b->err.c_str() : "it took longer than 5 seconds");
         if (err) *err = b->opened ? b->err : "the bitstream device did not open in time";
         b->stop = true;
         if (b->th.joinable()) b->th.join();
@@ -149,7 +155,10 @@ void AudioOut::Impl::render(float* out, uint32_t nFrames) {
             for (int c = 0; c < C; c++) out[(size_t)C * i + (size_t)c] = ring[k + (size_t)c];
         }
         if (C == 2) leveler.process(out, (int)n);   // the leveler is a stereo one; surround sound keeps the broadcaster's own levels
-        for (uint32_t i = 0; i < (uint32_t)C * n; i++) out[i] *= vol;
+        if (C == 2) {   // stereo: volume, then the loudness boost with the soft limiter (surround keeps the broadcaster's levels)
+            const float g = vol * outputBoostGain().load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < 2 * n; i++) out[i] = vol > 0.f ? softLimit(out[i] * g) : 0.f;
+        } else for (uint32_t i = 0; i < (uint32_t)C * n; i++) out[i] *= vol;
         r.store(rd + n, std::memory_order_release);
         played.fetch_add(n);
         if (n < nFrames) { underruns++; playing = false; leveler.reset(); }
@@ -210,6 +219,7 @@ int AudioOut::write(const float* s, int frames) {
     const int space = (int)(p_->frames - (w - r));
     const int n = std::min(frames, space);
     const size_t mask = p_->frames - 1;
+    const bool spMute = !monitor_ && AudioMirror::speakerMuted();   // "Also send to" with the speaker silenced: silence in the ring keeps the clock
     if (p_->channels != 2) {   // surround: straight into the ring; the voice chain, recorder, clips and transcripts get a stereo fold-down
         const int C = p_->channels;
         float fold[2 * 512];
@@ -218,7 +228,7 @@ int AudioOut::write(const float* s, int frames) {
             for (int i = 0; i < m; i++) {
                 const float* f = s + (size_t)C * (size_t)(off + i);
                 const size_t k = (size_t)((w + off + i) & mask) * (size_t)C;
-                for (int c = 0; c < C; c++) p_->ring[k + (size_t)c] = f[c];
+                for (int c = 0; c < C; c++) p_->ring[k + (size_t)c] = spMute ? 0.f : f[c];
                 // ITU-R BS.775 style: L + 0.707 C + 0.707 surrounds, the LFE left out
                 float l = f[0] + 0.7071f * f[2], rr = f[1] + 0.7071f * f[2];
                 for (int c = 4; c < C; c += 2) { l += 0.7071f * f[c]; rr += 0.7071f * f[c + 1]; }
@@ -227,6 +237,7 @@ int AudioOut::write(const float* s, int frames) {
             AudioRecorder::offer(this, fold, m, rate_);
             AudioClipRing::offer(this, fold, m, rate_);
             AudioTap::offer(this, fold, m, rate_);
+            if (!monitor_) AudioMirror::offer(fold, m, rate_);
             off += m;
         }
         p_->w.store(w + n, std::memory_order_release);
@@ -255,7 +266,7 @@ int AudioOut::write(const float* s, int frames) {
         }
         for (int i = 0; i < m; i++) {
             const size_t k = (size_t)((w + off + i) & mask) * 2;
-            p_->ring[k] = src[2 * i]; p_->ring[k + 1] = src[2 * i + 1];
+            p_->ring[k] = spMute ? 0.f : src[2 * i]; p_->ring[k + 1] = spMute ? 0.f : src[2 * i + 1];
         }
         // "Record audio": the raw sound, or the cleaned one when asked; with "skip silence" nothing while the gate holds the sound off
         // with "record only when the squelch is open" nothing is recorded while it is closed
@@ -266,6 +277,7 @@ int AudioOut::write(const float* s, int frames) {
         } else AudioRecorder::offer(this, raw, m, rate_);
         AudioClipRing::offer(this, raw, m, rate_);   // radio clips: the last seconds, kept in a ring
         AudioTap::offer(this, raw, m, rate_);        // live transcripts of the modes that have no channel audio of their own
+        if (!monitor_) AudioMirror::offer(raw, m, rate_);   // "Also send to": the copy for a second device
         off += m;
     }
     p_->w.store(w + n, std::memory_order_release);

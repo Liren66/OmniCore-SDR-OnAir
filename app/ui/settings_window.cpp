@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Settings (menu bar > Settings, Ctrl+,): one window with every preference gathered in categories, a search across all of them, a reset per
 // setting and per category, a marker for what differs from the default, and an Advanced foldout per category. The rows are in
 // settings_table.h; here each row is bound to the field that holds its value (the same fields the old menus use, saved by
@@ -11,6 +14,9 @@
 #include "settings_profile.h"
 #include "../badges/badges_ui.h"
 #include "input_map.h"
+#include "../adsb/adsb_map.h"
+#include "station/station_loc.h"
+#include "dect2/geo/station_location.h"
 #include "dect2/audio/audio_control.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/source/iq_record.h"
@@ -18,6 +24,7 @@
 #include "kit/mode_panel.h"
 #include "../codec/speech_codec_ui.h"
 #include "ui2_internal.h"
+#include "streamer.h"
 #include "ui_preview.h"
 #include "dect2/common/u8file.h"
 #include "dect2/engine/updater.h"
@@ -75,9 +82,9 @@ const std::map<std::string, Bind>& binds() {
         NB("powerLowMode", a.powerLowMode); NB("powerHidden", a.powerHidden); NB("reduceCpuHidden", a.reduceCpuHidden);
         NB("discordOn", a.discordOn); NB("discordFreq", a.discordFreq);
         NB("uiTheme", a.uiTheme); NB("uiVariant", a.uiVariant); NB("layoutUnified", a.layoutUnified); NB("uiTextScale", a.uiTextScale);
-        NB("touchUi", a.touchUi); NB("touchScale", a.touchScale); NB("perfOverlay", a.perfOverlay);
+        NB("touchUi", a.touchUi); NB("touchScale", a.touchScale); NB("touchSize", a.touchSize); NB("perfOverlay", a.perfOverlay);
         NB("wfMap3", a.wf.map); NB("wfAutoFloor", a.wf.autoTrack); NB("wfGamma", a.wf.gamma); NB("wfBright", a.wf.brightness); NB("wfSat", a.wf.sat);
-        NB("wfContrast", a.wf.contrast); NB("wfClock", a.wf.clockLabels); NB("wfAvg", a.wf.rowAverage); NB("wfLowPass", a.wfLowPass);
+        NB("wfContrast", a.wf.contrast); NB("wfClock", a.wf.clockLabels); NB("wfAvg", a.wf.rowAverage); NB("audioBoostDb", a.audioBoostDb); NB("wfRowTau", a.wf.rowTau); NB("wfLowPass", a.wfLowPass);
         NB("specAutoDb", a.specAutoDb); NB("specPerHz", a.specPerHz); NB("specDbm", a.specDbm); NB("specFill", a.specFill);
         NB("specGrid", a.specGrid); NB("specPeaks", a.specPeaks); NB("specReadout", a.specReadout); NB("specLine", a.specLine);
         NB("specAvgSec", a.specAvgSec); NB("holdDecay", a.holdDecay);
@@ -94,20 +101,32 @@ const std::map<std::string, Bind>& binds() {
         m["recFormat"] = Bind{[](App& a) -> double { return a.recFormat; }, [](App& a, double v) { a.recFormat = (int)v; plat::prefs().setI("recFormat", (long)v); }, nullptr, nullptr};
         NB("fmMono", a.fmMono); NB("fmStereo", a.fmStereo); NB("fmDeemph", a.fmDeemph); NB("fmRegion", a.fmRegion);
         NB("fmSquelch", a.fmSquelch); NB("ttxPage", a.ttxPage); SB("tvLang", a.tvLang);
-        PD("adsbLat"); PD("adsbLon");
+        // Settings > Location: the one station position. A change goes through setReceiverLocation (the ADS-B screen follows at once) and
+        // the screens that follow the global locator get the new one (station_loc.cpp)
+        m["adsbLat"] = Bind{[](App&) -> double { return plat::prefs().getD("adsbLat", 0); },
+                            [](App& a, double v) { setReceiverLocation(a, v, plat::prefs().getD("adsbLon", 0)); stationloc::propagate(a); }, nullptr, nullptr};
+        m["adsbLon"] = Bind{[](App&) -> double { return plat::prefs().getD("adsbLon", 0); },
+                            [](App& a, double v) { setReceiverLocation(a, plat::prefs().getD("adsbLat", 0), v); stationloc::propagate(a); }, nullptr, nullptr};
+        m["stationLocator"] = Bind{nullptr, nullptr, [](App&) -> std::string { return stationloc::locator(); },
+                                   [](App& a, const std::string& v) { stationloc::setFromText(a, v); }};
+        m["rxAltM"] = Bind{[](App&) -> double { return plat::prefs().getD("rxAltM", 0); },
+                           [](App&, double v) { plat::prefs().setD("rxAltM", dect2::station::clampHeightM(v)); }, nullptr, nullptr};
+        SW_PT("stationName");
+        SW_PB("midiOn", false); SW_PT("midiPort"); SW_PI("midiChannel", 0); SW_PI("midiCcLna", -1); SW_PI("midiCcVga", -1); SW_PI("midiCcGain", -1); SW_PI("midiCcBias", -1); SW_PB("midiBiasNote", false);   // #543, app/midi
+        SW_PI("threads", -1);   // #372: read in main.cpp before the first thread pool use, so a restart applies it
         PD("rxThread");   // 4.0: Engine::setRxThreadMode at the next Start (toolbar_source.cpp)
-        NB("updCheck", a.updCheck); NB("updBeta", a.updPre); NB("updAuto", a.updAuto); NB("updSrc", a.updSrc);
+        SW_PB("starPromptOn", true); NB("updCheck", a.updCheck); NB("updBeta", a.updPre); NB("updAuto", a.updAuto); NB("updSrc", a.updSrc);
         NB("updMirrorOn", a.updMirrorOn); SB("updMirror", a.updMirror);
         PS("staleVdl2", -1); PS("staleAcars", -1); PS("staleHfdl", -1); PS("staleAdsb", -1); PS("staleAis", -1); PS("staleUat", -1); PS("staleInmsat", -1); PS("staleCustomMin", 120);
         SB("udpHost", std::string(a.udpHost)); NB("udpPort", a.out.port); NB("udpRtp", a.out.rtp);
         // ---- 4.0
-        SW_PI("startFreqMode", 0); SW_PF("startFreqMhz", 100); SW_PB("autoStartRx", false); SW_PI("sessionRestore", 0); SW_PI("confirmExit", 0);
+        SW_PI("openIn", 0); SW_PI("startFreqMode", 0); SW_PF("startFreqMhz", 100); SW_PB("autoStartRx", false); SW_PB("reduceMotion", false); SW_PI("meterStyle", 0); SW_PB("screenReader", false); SW_PB("uiSimpleMenus", false); SW_PB("sliderWheel", true); SW_PF("viewSwitchScale", 1.0); SW_PB("streamerMode", false); SW_PB("streamerHideLocation", true); SW_PB("streamerHideCallsign", false); SW_PB("streamerHideNetwork", true); SW_PB("streamerHidePaths", true); SW_PI("sessionRestore", 0); SW_PI("confirmExit", 0);
         SW_PIA("adsbUnits", 0, adsbui::unitsFromPrefs()); SW_PIA("adsbSpeedUnit", 0, adsbui::unitsFromPrefs());
         NB("specFft", a.specFft);
         m["wfRate"] = Bind{[](App& a) -> double { return a.wf.rowsPerSec; }, [](App& a, double v) { a.wf.setRate((float)v); }, nullptr, nullptr};
         NB("specHold", a.peakHold); NB("minHold", a.minHold); NB("specNfMarker", a.specNfMarker); NB("specLabels", a.specLabels);
         NB("traceColor", a.traceColor); NB("holdColor", a.holdColor); NB("specSmoothTrace", a.specSmoothTrace); NB("specAxisLabels", a.specAxisLabels);
-        NB("specLabelSize", a.specLabelSize); NB("specSmoothZoom", a.specSmoothZoom); NB("wfFloorBelow", a.wf.autoBelow); NB("wfFloorSpan", a.wf.autoSpan);
+        NB("specLabelSize", a.specLabelSize); NB("specSmoothZoom", a.specSmoothZoom); NB("specWheelAction", a.specWheelAction); NB("wfFloorBelow", a.wf.autoBelow); NB("wfFloorSpan", a.wf.autoSpan);
         SW_PF("specDefLo", -110); SW_PF("specDefHi", -30); SW_PF("dbKeyStep", 5);
         SW_NBA("agcOn", a.agcOn, if (a.agcOn) agcReset(a));
         SW_FB("dcRemove", a.engine.iqFix().dc.load(), a.engine.iqFix().dc = on); SW_FB("iqCorrect", a.engine.iqFix().iq.load(), a.engine.iqFix().iq = on);
@@ -120,7 +139,7 @@ const std::map<std::string, Bind>& binds() {
         SW_NBA("recSigmf", a.recSigmf, a.engine.setRecordSigmf(a.recSigmf));
         NB("audioRecFmt", a.audioRecFmt); NB("audioRecGate", a.audioRecGate); NB("audioRecSplit", a.audioRecSplit); NB("audioRecKeep", a.audioRecKeep);
         SW_NBA("tvBufMb", a.tvBufMb, { a.engine.player().setBufferMB(a.tvBufMb); a.tvBufMb = a.engine.player().bufferMB(); });
-        SW_PB("notifySystem", true); SW_PB("notifyBanner", true); SW_PI("notifyBannerSec", 10); SW_PB("notifySound", true); SW_PB("notifyQuiet", false); SW_PI("notifyQuietFrom", 1320); SW_PI("notifyQuietTo", 420);
+        SW_PB("notifySystem", true); SW_PB("notifyBanner", true); SW_PI("notifyBannerSec", 10); SW_PB("notifySound", true); SW_PB("cueLock", false); SW_PB("cueLost", false); SW_PB("cueFound", false); SW_PB("cuePass", false); SW_PI("cueVol", 50); SW_PB("notifyQuiet", false); SW_PI("notifyQuietFrom", 1320); SW_PI("notifyQuietTo", 420);
         SW_PT("mapTileUrl"); SW_PI("mapCapMb", 500); SW_PB("mapKeepTiles", true); SW_PB("adsbMap", true);
         SW_PB("hfdlLiveOn", false); SW_PI("hfdlLiveMin", 5);   // 4.0: the HFDL live ground-station list (app/hfdl/hfdl_stations.cpp)
         SW_NBA("compute", a.computeMode, a.engine.setComputeMode(a.computeMode));
@@ -162,23 +181,25 @@ void writeVal(App& a, const Info& i, const Val& v) {
 bool customChanged(const App& a, const Info& i) {
     if (!strcmp(i.key, "themeMode")) return a.lightUi || a.highContrast;
     if (!strcmp(i.key, "uiLang")) return !a.uiLang.empty();
-    if (!strcmp(i.key, "uiTypography")) return plat::prefs().getI("uiTypography", 0) != 0;
+    if (!strcmp(i.key, "uiTypography")) return plat::prefs().getI("uiTypography", 1) != 1;
     if (!strcmp(i.key, "startMode")) return plat::prefs().getI("startFamily", -1) >= 0;
     if (!strcmp(i.key, "audioDevDefault")) return !plat::prefs().getS("audioDevDefault", "").empty();
     if (!strcmp(i.key, "keysEditor")) return !inputmap::settings().isDefault();
+    if (!strcmp(i.key, "mapColours")) return adsbmap::coloursChanged();
     return false;
 }
 void customReset(App& a, const Info& i) {
     if (!strcmp(i.key, "themeMode")) { a.lightUi = false; a.highContrast = false; savePrefs(a); }
     else if (!strcmp(i.key, "uiLang")) setUiLanguage(a, "");
-    else if (!strcmp(i.key, "uiTypography")) plat::prefs().setI("uiTypography", 0);
+    else if (!strcmp(i.key, "uiTypography")) plat::prefs().setI("uiTypography", 1);
     else if (!strcmp(i.key, "startMode")) { plat::prefs().setI("startFamily", -1); plat::prefs().setS("startSub", ""); }
     else if (!strcmp(i.key, "audioDevDefault")) { plat::prefs().setS("audioDevDefault", ""); audioDefaultDeviceChanged(); }
     else if (!strcmp(i.key, "keysEditor")) { inputmap::settings().reset(); inputmap::save(); }
+    else if (!strcmp(i.key, "mapColours")) adsbmap::coloursReset();
 }
 bool resettable(const Info& i) {
     if (!isCustom(i)) return true;
-    for (const char* k : {"themeMode", "uiLang", "uiTypography", "startMode", "audioDevDefault", "keysEditor"}) if (!strcmp(i.key, k)) return true;
+    for (const char* k : {"themeMode", "uiLang", "uiTypography", "startMode", "audioDevDefault", "keysEditor", "mapColours"}) if (!strcmp(i.key, k)) return true;
     return false;
 }
 
@@ -417,6 +438,7 @@ void customRow(App& a, const Info& i) {
     else if (k == "keysEditor") {   // the editor is drawn over the page's whole width (settingsWindow); in a search this row leads there
         if (ImGui::Button(tr("Open the key editor"))) { U.cat = catIndex(kKeys); U.query[0] = 0; }
     }
+    else if (k == "mapColours") { ImGui::PushID("mapcols"); adsbmap::colourSettings(); ImGui::PopID(); }
     else if (k == "profiles") profilesRow(a);
     else if (k == "recordingsFolder") {
         static char buf[1024]; static bool init = false;
@@ -471,7 +493,7 @@ void customRow(App& a, const Info& i) {
         if (ImGui::Button(tr("Open folder"))) dect2::openUrl(d);
         ImGui::SameLine();
         if (ImGui::Button(tr("Copy path"))) ImGui::SetClipboardText(d.c_str());
-    } else if (k == "privacyInfo") {
+    } else if (k == "privacyInfo" || k == "castInfo") {
         ImGui::TextWrapped("%s", tr(i.tip));
     } else if (k == "saveLog") {
         if (ImGui::Button(tr("Save log"))) {
@@ -512,6 +534,7 @@ void customRow(App& a, const Info& i) {
 // one row's control; true when the value changed
 void control(App& a, const Info& i) {
     const std::string k = i.key;
+    if (streamer::hiddenKey(i.key)) { ImGui::TextDisabled("%s", tr("Hidden in Streamer mode")); return; }   // the value stays stored, it is only not drawn
     Val cur = readVal(a, i);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (i.kind == Kind::Bool) {
@@ -618,6 +641,7 @@ void rows(App& a, const std::vector<size_t>& idx, bool showCat) {
 }   // namespace
 
 bool& settingsOpen() { static bool open = false; return open; }
+void settingsOpenPage(const char* name) { settingsOpen() = true; U.cat = catIndex(name); U.query[0] = 0; }
 
 void settingsWindow(App& a) {
     ImGuiIO& io = ImGui::GetIO();

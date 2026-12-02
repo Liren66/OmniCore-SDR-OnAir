@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF digital, the SSTV view of the main tab (called by hfdig_ui.cpp): the picture being received (scaled to fit, aspect kept) with a
 // progress bar and the mode and slant under it; beside it (under it in a narrow pane) the last finished pictures as thumbnails to click,
 // Save (PNG) and Clear, and "Save every picture" (PNG files in <data folder>/sstv/, named by the time and the mode).
@@ -31,6 +34,7 @@ struct Item {
 
 struct State {
     bool loaded = false;
+    bool noise = true;                 // "Reduce noise": the picture filter (saved in prefs)
     bool autoSave = false;
     std::vector<Item> items;             // finished pictures, newest first
     int sel = -1;                        // -1: the live picture, else an index into items
@@ -43,6 +47,9 @@ struct State {
     enhui::LiveTex enh;                  // the Enhance control: the picture on show, enhanced
     const void* enhIm = nullptr;         // the picture last given to it
     uint64_t enhSeq = ~0ull;
+    int modeSel = -1;                    // the Mode list: -1 Auto, else a table index
+    float slant = 0, shift = 0;          // the Adjust sliders (ppm, pixels) of the picture adjId
+    uint64_t adjId = 0;
 };
 State S;
 
@@ -108,11 +115,16 @@ void dropItem(Item& it) { delete it.tex; it.tex = nullptr; }
 
 // takes the pictures that finished since the last frame into the list, updates the live texture
 void update(const dect2::HfdigSstvTelemetry& t) {
-    if (!S.loaded) { S.loaded = true; S.autoSave = plat::prefs().getB("hfdigSstvAutoSave", false); S.enh.e.setSource("SSTV"); }
+    if (!S.loaded) { S.loaded = true; S.autoSave = plat::prefs().getB("hfdigSstvAutoSave", false); S.noise = plat::prefs().getB("hfdigSstvNoiseFilter", true); S.enh.e.setSource("SSTV"); }
     for (size_t k = t.history.size(); k-- > 0;) {
         const auto& h = t.history[k];
         if (!h || h->id <= S.lastId) continue;
         S.lastId = h->id;
+        if (h->supersedes) for (size_t q = 0; q < S.items.size(); q++) if (S.items[q].im && S.items[q].im->id == h->supersedes) {
+            dropItem(S.items[q]); S.items.erase(S.items.begin() + (long)q);
+            if (S.sel == (int)q) S.sel = -1; else if (S.sel > (int)q) S.sel--;
+            break;
+        }
         Item it;
         it.im = h;
         it.tex = makeTexture(*h);
@@ -195,7 +207,43 @@ void picture(dect2::HfdigSstvTelemetry const& t, bool running, ImVec2 size) {
     ImGui::PopTextWrapPos();
 }
 
-void side(App& a, float width, bool wrap) {
+// Start / Stop by hand, the Mode list (Auto + every mode) and Adjust (slant, shift) of the picture on show
+void manualControls(App& a, const dect2::HfdigSstvTelemetry& t, bool wrap) {
+    const bool rxing = t.state == 1;
+    ImGui::BeginDisabled(rxing || !a.engine.running());
+    if (ImGui::Button("Start")) a.engine.hfdig().sstvManualStart(S.modeSel >= 0 ? S.modeSel : (t.modeIndex >= 0 ? t.modeIndex : 0));
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Begin a picture now in the chosen mode, without the VIS header.");
+    if (wrap) flowNext(6 * gUi); else ImGui::SameLine();
+    ImGui::BeginDisabled(!rxing);
+    if (ImGui::Button("Stop")) a.engine.hfdig().sstvManualStop();
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("End the picture and keep it.");
+    if (wrap) flowEnd();
+    const char* cur = S.modeSel < 0 ? "Auto" : dect2::sstvModeInfo(S.modeSel).name;
+    ImGui::SetNextItemWidth(150 * gUi);
+    if (ImGui::BeginCombo("Mode", cur)) {
+        if (ImGui::Selectable("Auto", S.modeSel < 0)) { S.modeSel = -1; a.engine.hfdig().sstvRedecode(-1, 0, 0); S.slant = S.shift = 0; }
+        for (int i = 0; i < dect2::sstvModeCount(); i++)
+            if (ImGui::Selectable(dect2::sstvModeInfo(i).name, S.modeSel == i)) { S.modeSel = i; a.engine.hfdig().sstvRedecode(i, 0, 0); S.slant = S.shift = 0; }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto follows the VIS header. Picking a mode decodes the current picture again in that mode.");
+    if (t.image && t.image->id != S.adjId && !(t.image->supersedes && t.image->supersedes == S.adjId)) { S.adjId = t.image->id; S.slant = S.shift = 0; }
+    else if (t.image) S.adjId = t.image->id;
+    ImGui::BeginDisabled(!t.adjustable);
+    ImGui::TextUnformatted("Adjust"); ImGui::SameLine();
+    ImGui::SetNextItemWidth(90 * gUi);
+    bool ch = ImGui::SliderFloat("##sl", &S.slant, -5000.f, 5000.f, "slant %.0f");
+    ImGui::SetNextItemWidth(90 * gUi);
+    ch |= ImGui::SliderFloat("##sh", &S.shift, -80.f, 80.f, "shift %.0f px");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Straighten the last picture: slant in ppm, shift in pixels. It is cut again from the stored audio.");
+    if (ch && t.adjustable) a.engine.hfdig().sstvRedecode(t.modeIndex, S.slant, S.shift);
+}
+
+void side(App& a, const dect2::HfdigSstvTelemetry& tel, float width, bool wrap) {
+    manualControls(a, tel, wrap);
     const dect2::HfdigSstvImage* cur = nullptr;
     if (S.sel >= 0 && S.sel < (int)S.items.size()) cur = S.items[(size_t)S.sel].im.get();
     const bool canSave = cur != nullptr;
@@ -213,6 +261,10 @@ void side(App& a, float width, bool wrap) {
     }
     if (wrap) flowNext(12 * gUi);
     if (ImGui::Checkbox("Save every picture", &S.autoSave)) plat::prefs().setB("hfdigSstvAutoSave", S.autoSave);
+    if (wrap) flowNext(12 * gUi); else ImGui::SameLine();
+    if (ImGui::Checkbox("Reduce noise", &S.noise)) plat::prefs().setB("hfdigSstvNoiseFilter", S.noise);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Smooths the grain of a weak or noisy signal and keeps the edges.\nOff: the picture exactly as the decoder measured it.");
+    a.engine.hfdig().setSstvNoiseFilter(S.noise);   // every frame: a cheap flag, so the saved choice is in force from the first picture
     if (wrap) flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
@@ -264,8 +316,9 @@ void hfdigSetDemod(const App& a, int d);   // hfdig_ui.cpp
 struct SstvBand { const char* name; double mhz; int demod; const char* note; };
 const SstvBand kSstvBands[] = {{"80m", 3.730, dect2::HfDemodLsb, "Europe (3.845 in America)"}, {"40m", 7.171, dect2::HfDemodLsb, ""},
                                {"20m", 14.230, dect2::HfDemodUsb, "the busiest"}, {"15m", 21.340, dect2::HfDemodUsb, ""},
-                               {"10m", 28.680, dect2::HfDemodUsb, ""}, {"2m", 145.500, dect2::HfDemodNfm, "FM calling frequency (Europe)"},
-                               {"ISS", 145.800, dect2::HfDemodNfm, "the ISS's SSTV events, FM"}};
+                               {"10m", 28.680, dect2::HfDemodUsb, ""}, {"11m / CB band", 27.700, dect2::HfDemodUsb, "CB band: check your licence"}, {"2m", 145.500, dect2::HfDemodNfm, "FM calling frequency (Europe)"},
+                               {"ISS", 145.800, dect2::HfDemodNfm, "the ISS's SSTV events, FM"},
+                               {"ISS 437.550 MHz (UHF)", 437.550, dect2::HfDemodNfm, "the ISS on UHF, FM; follows the Doppler shift of about +-10 kHz with Follow the next pass"}};
 
 void sstvBandButtons(App& a) {
     ImGui::AlignTextToFramePadding();
@@ -306,14 +359,14 @@ void hfdigSstvTab(App& a, const dect2::HfdigTelemetry& t) {
         ImGui::EndChild();
         ImGui::SameLine(0, 10 * gUi);
         ImGui::BeginChild("##sstvside", ImVec2(sideW, avail.y), false);
-        side(a, sideW, false);
+        side(a, s, sideW, false);
         ImGui::EndChild();
     } else {
         ImGui::BeginChild("##sstvpic", ImVec2(avail.x, std::max(160 * gUi, avail.y * 0.62f)), false, ImGuiWindowFlags_NoScrollbar);
         picture(s, run, ImGui::GetContentRegionAvail());
         ImGui::EndChild();
         ImGui::BeginChild("##sstvside", ImVec2(avail.x, 0), false);
-        side(a, avail.x, true);
+        side(a, s, avail.x, true);
         ImGui::EndChild();
     }
 }

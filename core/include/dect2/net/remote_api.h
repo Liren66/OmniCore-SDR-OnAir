@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Remote-control API: a small HTTP/1.1 + WebSocket (RFC 6455) server so scripts and other programs can list the radios, start and stop the receiver,
 // set the mode, frequency, sample rate and gain, read the telemetry as JSON, subscribe to telemetry and the spectrum over a WebSocket, and fetch
 // the latest spectrum line. No dependencies (sockets only). Off until the user turns it on; it listens on 127.0.0.1 unless "lan" is set, and a
@@ -7,6 +10,7 @@
 // (so a web page cannot send one without a CORS preflight, which is never granted: the server sends no CORS headers), a request that carries an
 // Origin header must come from the server's own origin, and a loopback request must name a loopback Host (DNS rebinding).
 #pragma once
+#include "dect2/net/api_policy.h"
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -81,6 +85,7 @@ public:
     virtual bool txStart(const std::map<std::string, JsonVal>& /*body*/, std::string& /*json*/, std::string& err) { err = "not supported"; return false; }
     virtual bool txStop(std::string& /*json*/, std::string& err) { err = "not supported"; return false; }
     // Decoded messages (one JSON line each, see apipol::eventLine). cursor UINT64_MAX: from now. Fills `out` with the lines since the cursor and moves it. false: no message stream.
+    virtual bool metrics(apipol::Metrics& /*out*/) { return false; }   // numbers for GET /api/v1/metrics (false: not offered, 501)
     virtual bool eventsSince(uint64_t& /*cursor*/, size_t /*maxN*/, std::vector<std::string>& /*out*/, bool& /*gap*/) { return false; }
     // GET / POST under /api/v1/x/ (the program's own extras). Returns the HTTP status (0: not handled, the server answers 404) and the JSON body in `json`.
     virtual int handleExtra(const std::string& /*method*/, const std::string& /*path*/, const std::map<std::string, JsonVal>& /*body*/, std::string& /*json*/) { return 0; }

@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NOAA Weather Radio SAME screens: the weather channels (WX1 - WX7), the alert history with every field in plain English (event, originator, the
 // locations with the partial-county direction, purge and issue time, call sign, how many of the three repeats agreed), the 1050 Hz attention
 // tone, a map of the states and provinces named (an approximation: a marker at the centre of the state, nothing more precise) and the raw
 // messages. County names come only from a table the user loads (docs/same.md). Receive only: the text of an alert is a public broadcast.
+#include "state/results_export.h"
 #include "dect2/common/time_fmt.h"
 #include "app.h"
 #include "../adsb/adsb_map.h"
@@ -183,6 +187,18 @@ void alertsView(App& a) {
         }
         ImGui::EndTable();
     }
+    {
+        static std::string xnote;
+        resexp::Table x; x.cols = {"time", "valid", "event_code", "event", "originator", "areas", "purge_min", "issue_day", "issue_hour_utc", "issue_min_utc", "callsign", "repeats", "agreeing", "raw"};
+        for (const SameAlert& al : t.alerts) {
+            const bool ok = al.valid && !al.eom;
+            x.add({clockText(al.wall), al.valid ? "1" : "0", ok ? al.msg.event : "", eventTitle(al), ok ? al.msg.org : "", areasText(al, 999),
+                   ok ? std::to_string(al.msg.purgeMin) : "", ok ? std::to_string(al.msg.issueDay) : "", ok ? std::to_string(al.msg.issueHour) : "",
+                   ok ? std::to_string(al.msg.issueMin) : "", ok ? al.msg.callsign : "", std::to_string(al.bursts), std::to_string(al.agreeing), al.raw}, (double)al.wall);
+        }
+        resexp::saveButton(x, "same_alerts", xnote, "samex");
+        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+    }
     if (t.alerts.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no alert received yet: the weather radio sends one only when something is issued, and a test on Wednesdays (the required weekly test)"); ImGui::PopTextWrapPos(); }
     ImGui::BeginChild("##same_d", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (const SameAlert* s = selected(t)) details(a, *s);
@@ -237,7 +253,7 @@ void mapView(App& a, ImVec2 size) {
         ImU32 fill = (m.col & 0x00FFFFFF) | ((m.cur ? 150u : 60u) << 24);
         dl->AddCircleFilled(q, r, fill);
         dl->AddCircle(q, r, m.col, 24, m.cur ? 2.f : 1.f);
-        dl->AddText(ImVec2(q.x + r + 2 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(235, 238, 240, 255), m.label.c_str());
+        if (adsbmap::labelsAt(S.map.zoom, m.cur)) dl->AddText(ImVec2(q.x + r + 2 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(235, 238, 240, 255), m.label.c_str());
         const float d = std::hypot(q.x - click.x, q.y - click.y);
         if (clicked && d < best) { best = d; hit = m.al; }
     }
@@ -249,7 +265,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");

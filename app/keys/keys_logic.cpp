@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "keys_logic.h"
 #include "dect2/voicekeys/key_guard.h"
 #include <cctype>
@@ -9,7 +12,7 @@ namespace keyswin {
 using namespace dect2::voicekeys;
 
 const std::vector<Protocol>& protocolChoices() {
-    static const std::vector<Protocol> v = {Protocol::Any, Protocol::P25, Protocol::Nxdn, Protocol::Dmr, Protocol::Dpmr, Protocol::Zigbee, Protocol::ZWave, Protocol::WiSun, Protocol::WMBus, Protocol::LoRaWAN};
+    static const std::vector<Protocol> v = {Protocol::Any, Protocol::P25, Protocol::Nxdn, Protocol::Dmr, Protocol::Dpmr, Protocol::Zigbee, Protocol::ZWave, Protocol::WiSun, Protocol::WMBus, Protocol::LoRaWAN, Protocol::EspNow, Protocol::Thread};
     return v;
 }
 const std::vector<Algorithm>& algorithmChoices() {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Transmit: the list of modes, the TX session (underruns, stopping, failures, no frequency or power limit) and the round trip: the samples a TX session
 // sends to a recording sink are fed to OnAir's own receiver (through the engine) and must decode. The radios' own paths are tried against fakes:
 // with --soapy <module dir> the SoapySDR TX sink against the fake "onairtest" radio, with --fake <fake library> the PlutoSDR (libiio) TX sink against
@@ -865,7 +868,7 @@ static void soapyChecks(const std::string& moduleDir) {
 #endif
 
 static TxPayloadKind expectedKind(const std::string& id) {
-    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc") return TxPayloadKind::TvFile;
+    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc" || id == "dvbc2") return TxPayloadKind::TvFile;
     if (id == "atv") return TxPayloadKind::AnalogTv;
     if (id == "dab" || id == "drm" || id == "hdr" || id == "cdr") return TxPayloadKind::BroadcastAudio;
     if (id == "ft8" || id == "ft4" || id == "wspr" || id == "ft2" || id == "jt65" || id == "jt9" || id == "q65" || id == "fst4" || id == "msk144") return TxPayloadKind::Ftx;
@@ -915,7 +918,7 @@ static TxPayloadKind expectedKind(const std::string& id) {
     if (id == "meshcore") return TxPayloadKind::Keyboard;
     if (id == "vdl4" || id == "uat" || id == "wisun" || id == "zwave") return TxPayloadKind::SatScene;
     // modes that were once refused: a generic test scene, no custom message
-    static const char* scene[] = {"gnss", "ism", "cell", "gsmr", "specx", "specan", "astro", "ble", "iono", "wifi", "general", "rid", "nr", "timesig", "nbiot", "halow", "codar", "datawell", "multitone", "ant", "tetrapol", "ndb", "elektro", "lbj", "eczas", "fpv", "wmbus", "mt63", "fsq", "ifkp", "mscatter", "cquam", "ardop", "goesdcs", "modeac", "bletracker", "satbeacon", "nfc", "adsl", "winlinkpkt", "winlinkardop"};   // nfc: the fixed reader command script (no message to type)
+    static const char* scene[] = {"dvbsh", "isdbs", "sigfox", "espnow", "nrf24", "ssdv", "atis", "vdl3", "argos", "bgan", "cdma", "fbr", "btc", "ebicab", "pactor", "roshf", "rpr", "gnss", "ism", "cell", "gsmr", "specx", "specan", "astro", "ble", "iono", "wifi", "general", "rid", "nr", "timesig", "nbiot", "halow", "codar", "datawell", "multitone", "ant", "tetrapol", "ndb", "elektro", "lbj", "eczas", "fpv", "wmbus", "mt63", "fsq", "ifkp", "mscatter", "cquam", "ardop", "goesdcs", "modeac", "bletracker", "satbeacon", "nfc", "adsl", "winlinkpkt", "winlinkardop"};   // nfc: the fixed reader command script (no message to type)
     for (const char* w : scene) if (id == w) return TxPayloadKind::SatScene;
     return (TxPayloadKind)(-1);
 }

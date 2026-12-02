@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF digital, the FT8 / FT4 / FT2 / WSPR view of the main tab (called by hfdig_ui.cpp): which modes decode, the slot clock and its
 // error, and the decodes: a list per slot (UTC, dB, DT, Hz, mode, message; CQ calls highlighted), the stations on the map (the ADS-B
 // map, by their locators) and the WSPR spots.
@@ -13,6 +16,11 @@
 #include "dect2/hfdig/hfdig_rx.h"
 #include "dect2/hfdig/hfdig_tel.h"
 #include "dect2/hfdig/hfdig_balloon.h"
+#include "dect2/ham/ham_flag.h"
+#include "dect2/ham/ham_wsjtx_udp.h"
+#include <ctime>
+#include <set>
+#include "ham/ham_ops_ui.h"
 #include "dect2/map/contact_graph.h"
 #include "../map/contact_lines.h"
 #include <algorithm>
@@ -20,6 +28,7 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // hfdig_multiband_ui.cpp: the "Monitor bands" panel and the band filter of the combined list
@@ -66,6 +75,94 @@ bool shown(const dect2::FtxDecode& d) {
     return true;
 }
 
+// the country of a call as a small chip with its ISO code (the font has no flag emoji): colour from the code so a country keeps its colour; the tooltip names it (#708)
+void countryChip(const std::string& call) {
+    static std::unordered_map<std::string, std::string> cache;
+    static size_t tableSize = 0;
+    const size_t sz = hamOps().dxcc.prefixCount();
+    if (sz != tableSize || cache.size() > 4000) { cache.clear(); tableSize = sz; }
+    auto it = cache.find(call);
+    if (it == cache.end()) it = cache.emplace(call, dect2::ham::callIso(call, hamOps().dxcc)).first;
+    const std::string& iso = it->second;
+    if (iso.empty()) return;
+    const unsigned h = ((unsigned)iso[0] * 31u + (unsigned)iso[1]) * 2654435761u;
+    const ImVec4 bg = ImColor::HSV(((h >> 8) & 0xFF) / 255.0f, 0.45f, 0.55f).Value;
+    const ImVec2 ts = ImGui::CalcTextSize(iso.c_str()), p0 = ImGui::GetCursorScreenPos();
+    const float padX = 3 * gUi;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, ImVec2(p0.x + ts.x + 2 * padX, p0.y + ts.y), ImGui::GetColorU32(bg), 3 * gUi);
+    dl->AddText(ImVec2(p0.x + padX, p0.y), kit::u32(kit::tokens().text), iso.c_str());
+    ImGui::Dummy(ImVec2(ts.x + 2 * padX, ts.y));
+    if (ImGui::IsItemHovered()) { const std::string t = hamCountryTag(call); if (!t.empty()) ImGui::SetTooltip("%s", t.c_str()); }
+}
+
+// WSJT-X UDP (GridTracker, JTAlert, Log4OM listen on port 2237): Heartbeat every 15 s, a Status on a new slot and a Decode for every FT8 / FT4
+// decode that is not early. Opt-in, default off; the first pass after switching on only marks what is already listed as sent (#708).
+struct Udp {
+    bool loaded = false, on = false;
+    std::string host = "127.0.0.1";
+    int port = dect2::ham::wsjtx::kDefaultPort;
+    dect2::ham::wsjtx::Sender tx;
+    std::set<std::string> sent;
+    double lastHb = 0, lastStatusSlot = 0;
+    bool primed = false;
+    uint64_t packets = 0;
+};
+Udp U;
+
+void udpLoad() {
+    if (U.loaded) return;
+    U.loaded = true;
+    plat::Prefs& p = plat::basePrefs();
+    U.on = p.getB("ftx.udpOn", false); U.host = p.getS("ftx.udpHost", "127.0.0.1"); U.port = (int)p.getI("ftx.udpPort", dect2::ham::wsjtx::kDefaultPort);
+}
+
+void udpPump(const dect2::HfdigFtxTelemetry& f) {
+    namespace w = dect2::ham::wsjtx;
+    udpLoad();
+    if (!U.on) { U.primed = false; return; }
+    if (!U.tx.configure(U.host, U.port)) return;
+    const double now = (double)std::time(nullptr);
+    if (now - U.lastHb >= 15) { U.lastHb = now; if (U.tx.send(w::encodeHeartbeat("OnAir", "4.7", ""))) U.packets++; }
+    std::vector<std::vector<uint8_t>> out;
+    for (const dect2::FtxDecode& d : f.decodes) {
+        const std::string mc = w::modeChar(dect2::ftxModeName(d.mode));
+        if (mc.empty() || d.early) continue;
+        const std::string key = std::to_string((long long)d.slotUtc) + "|" + mc + "|" + std::to_string((int)d.hz) + "|" + d.msg;
+        if (!U.sent.insert(key).second) continue;
+        if (!U.primed) continue;   // what was listed before the switch-on is not sent
+        if (d.dialHz > 0 && d.slotUtc != U.lastStatusSlot) {
+            U.lastStatusSlot = d.slotUtc;
+            w::StatusMsg st; st.dialHz = (uint64_t)d.dialHz; st.mode = d.mode == 1 ? "FT4" : "FT8"; st.trPeriod = d.mode == 1 ? 8 : 15; st.rxDf = (uint32_t)d.hz;
+            out.push_back(w::encodeStatus("OnAir", st));
+        }
+        w::DecodeMsg m; m.msSinceMidnight = (uint32_t)(std::fmod(d.slotUtc, 86400.0) * 1000.0); m.snr = (int)std::lround(d.snrDb); m.dt = d.dt;
+        m.df = (uint32_t)std::max(0.0f, d.hz); m.mode = mc; m.text = d.msg;
+        out.push_back(w::encodeDecode("OnAir", m));
+    }
+    U.primed = true;
+    if (U.sent.size() > 6000) U.sent.clear();
+    for (const auto& pkt : out) if (U.tx.send(pkt)) U.packets++;
+}
+
+void udpSettingsUi() {
+    udpLoad();
+    plat::Prefs& p = plat::basePrefs();
+    if (ImGui::Checkbox("Send decodes to GridTracker / WSJT-X UDP", &U.on)) { p.setB("ftx.udpOn", U.on); p.flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sends the FT8 and FT4 decodes as WSJT-X network messages (Heartbeat, Status, Decode) to the address and port below, so GridTracker, JTAlert or Log4OM can show them. In GridTracker, set its WSJT-X / UDP port to the same number (2237 by default). Off by default.");
+    if (!U.on) return;
+    ImGui::SameLine(0, 8 * gUi);
+    static char host[96]; static bool init = false;
+    if (!init) { init = true; snprintf(host, sizeof host, "%s", U.host.c_str()); }
+    ImGui::SetNextItemWidth(110 * gUi);
+    if (ImGui::InputText("##ftxudph", host, sizeof host)) { U.host = host; p.setS("ftx.udpHost", U.host); p.flush(); }
+    ImGui::SameLine(0, 4 * gUi);
+    ImGui::SetNextItemWidth(60 * gUi);
+    if (ImGui::InputInt("##ftxudpp", &U.port, 0, 0)) { U.port = std::clamp(U.port, 1, 65535); p.setI("ftx.udpPort", U.port); p.flush(); }
+    ImGui::SameLine(0, 4 * gUi);
+    ImGui::TextDisabled("%llu sent%s%s", (unsigned long long)U.packets, U.tx.error().empty() ? "" : ", ", U.tx.error().c_str());
+}
+
 void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
     if (!wsprOnly)   // who hears me and the antenna pattern (View > Insights); the hub keeps only what is new
         for (const dect2::FtxDecode& d : f.decodes) if (d.mode != 3) insightFeedFtx(d.slotUtc, d.dialHz, d.msg, d.snrDb);
@@ -86,7 +183,7 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
     }
     const ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV;
     const bool mb = hfdigMultiBandActive();   // the monitor is on: the dial frequency of every decode is shown
-    const int cols = (wsprOnly ? 8 : 6) + (mb ? 2 : 0);
+    const int cols = (wsprOnly ? 9 : 7) + (mb ? 2 : 0);
     if (!ImGui::BeginTable(wsprOnly ? "##ftx_w" : "##ftx_d", cols, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC");
@@ -98,9 +195,11 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
         ImGui::TableSetupColumn("Call");
         ImGui::TableSetupColumn("Grid");
         ImGui::TableSetupColumn("dBm");
+        ImGui::TableSetupColumn("Ctry");
         ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
     } else {
         ImGui::TableSetupColumn("Mode");
+        ImGui::TableSetupColumn("Ctry");
         ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
     }
     ImGui::TableHeadersRow();
@@ -133,6 +232,7 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
         } else {
             ImGui::TableNextColumn(); ImGui::TextColored(modeColour(d.mode), "%s", dect2::ftxModeName(d.mode));
         }
+        ImGui::TableNextColumn(); countryChip(d.call);
         ImGui::TableNextColumn();
         if (d.cq && d.mode != 3) ImGui::TextColored(pal::okGreen(), "%s", d.msg.c_str());
         else ImGui::TextUnformatted(d.msg.c_str());
@@ -202,17 +302,12 @@ void mapView(App& a, const dect2::HfdigFtxTelemetry& f, ImVec2 size) {
         dl->AddCircleFilled(q, 4.5f * gUi, col);
         contactlines::markSelected(dl, p.call, q);
         dl->AddCircle(q, 4.5f * gUi, p.cq ? IM_COL32(120, 230, 140, 255) : IM_COL32(0, 0, 0, 150), 16, p.cq ? 1.8f : 1.f);
+        if (adsbmap::labelsAt(S.map.zoom, false)) {
         const ImVec2 ts = ImGui::CalcTextSize(p.call.c_str());
         const ImVec2 lp(q.x + 8 * gUi, q.y - ts.y * 0.5f - 2 * gUi);
         dl->AddRectFilled(lp, ImVec2(lp.x + ts.x + 8 * gUi, lp.y + ts.y + 4 * gUi), IM_COL32(10, 12, 14, 210), 2.f);
         dl->AddText(ImVec2(lp.x + 4 * gUi, lp.y + 2 * gUi), IM_COL32(235, 238, 240, 255), p.call.c_str());
-    }
-    if (receiverLocationSet()) {   // home
-        double rl, ro; receiverLocation(rl, ro);
-        const ImVec2 q = adsbmap::project(rl, ro);
-        dl->AddRectFilled(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(240, 200, 60, 255));
-        dl->AddRect(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(0, 0, 0, 200));
-        dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(240, 200, 60, 255), tr("home"));
+        }
     }
     dl->PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
@@ -221,7 +316,7 @@ void mapView(App& a, const dect2::HfdigFtxTelemetry& f, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     contactlines::controls();
@@ -377,11 +472,12 @@ void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
     if (!S.loaded) { S.loaded = true; S.map.zoom = (int)plat::prefs().getI("ftxZoom", 3); }
     const HfdigFtxTelemetry& f = t.ftx;
     HfdigFtx& dec = a.engine.hfdig().ftx();
+    udpPump(f);
     // the modes and the filter; an entry of one mode (FT8, FT4, FT2, WSPR) decodes and shows only that one
     const SubMode* sm = curSub(a);
     const int only = hfdigMultiBandActive() ? -1 : (sm ? sm->sel : -1);   // the monitor lists every mode of every band in one list
     if (only >= 0) S.filter = only + 1;
-    { void hfdigHopPanel(App& a, int mode); if (!hfdigMultiBandActive()) hfdigHopPanel(a, only >= 0 && only <= 3 ? only : -1); }   // band hopping (hfdig_hop_ui.cpp)
+    { void hfdigHopPanel(App& a, int mode); if (!hfdigMultiBandActive()) hfdigHopPanel(a, only >= 0 && only < kFtxModes ? only : -1); }   // band hopping (hfdig_hop_ui.cpp)
     hamBandOpenPanel();   // when is the band open (ham/ham_events_ui.h)
     for (int m = 0; m < kFtxModes && only < 0; m++) {
         bool on = dec.enabled(m);
@@ -398,6 +494,8 @@ void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
     bool early = dec.earlyDecode();
     if (ImGui::Checkbox("Early decode", &early)) dec.setEarlyDecode(early);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("FT8 and FT4: a first decode a few seconds before the slot ends, marked (early) and replaced by the full decode.");
+    flowNext(14 * gUi);
+    udpSettingsUi();
     flowNext(14 * gUi);
     if (only < 0) {
         ImGui::AlignTextToFramePadding();

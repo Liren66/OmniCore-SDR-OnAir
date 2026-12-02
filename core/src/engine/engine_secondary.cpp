@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The second mode that runs at the same time (setSecondary): capture shifter, start/stop/refresh of the secondary receiver and
 // its thread, and applySubMode().
 #include "dect2/engine/engine.h"
+#include "dect2/common/diag.h"
 #include "dect2/common/threadpool.h"
 #include "engine_internal.h"
 #include "dect2/source/converter.h"
@@ -158,7 +162,11 @@ bool Engine::startSecondaryLocked(bool keep) {
             }
         }
     }
-    if (!ok && !keep) { secStd_ = 0; setSecNote(why); log("second mode refused: " + why); return false; }
+    if (!ok && !keep) {
+        secStd_ = 0; setSecNote(why); log("second mode refused: " + why);
+        DIAG(936556, "The second mode %d was refused beside the first one: %s.", sm, why.c_str());
+        return false;
+    }
     for (auto& s : modeSeq2_) s = 0;
     {
         std::lock_guard<std::mutex> lk(secQMu_);
@@ -240,7 +248,10 @@ void Engine::pushSecondary(const cf32* x, size_t n) {
 
 void Engine::secondaryLoop(int a) {
     setThreadName(a >= 0 && a < 10 ? ("onair-rx" + std::to_string(a + 1)).c_str() : "onair-rx");   // one analysis thread per secondary receiver
-    setThreadPriority(ThreadPriority::Background);   // below the first mode's sample path
+    // below the first mode's sample path on a live radio; a recording has no deadline, and a throttled (EcoQoS) thread on a busy Windows machine
+    // starved the second mode there, so it runs at the normal priority (live_ is known once start() has run, hence the check in the loop)
+    bool bg = true;
+    setThreadPriority(ThreadPriority::Background);
     cpu::bindThread(cpuSec_.load());
     CaptureShifter mix;
     ExactResampler rs;   // the capture's rate down to the second mode's own
@@ -250,6 +261,7 @@ void Engine::secondaryLoop(int a) {
     auto nextPoll = std::chrono::steady_clock::now();
     for (;;) {
         b.clear();
+        if (const bool wantBg = live_.load(); wantBg != bg) { bg = wantBg; setThreadPriority(bg ? ThreadPriority::Background : ThreadPriority::Decode); }
         {
             std::unique_lock<std::mutex> lk(secQMu_);
             secQCv_.wait_for(lk, std::chrono::milliseconds(30), [&] { return secStop_ || !secQ_.empty(); });

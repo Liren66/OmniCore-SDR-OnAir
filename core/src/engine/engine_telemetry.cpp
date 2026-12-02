@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Engine::pollMode: reads the newest telemetry of one receiver into the shared RxTelemetry (the status bar, the results windows and the
 // logs all read that). One switch case per mode; the modes that copy the common fields use pollStd(), the few that differ have their own
 // pollNN() helper above the switch. The mode number is the engine standard (activeStd + 1).
@@ -157,6 +160,7 @@ int poll68(Rx& rx, RxTelemetry& t, uint64_t* seqs) {
             t.state = mt.state;
             t.dataValid = mt.heardNow > 0;
             t.dataSnrDb = 0;
+            for (const auto& b : mt.beacons) if (b.heard && b.conf == 2) t.blocksOk++;   // beacons identified by their keying (the decode of this mode)
             t.rateOk = rx.ready();
             t.hfb = std::move(mt);
             return 1;
@@ -267,6 +271,7 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 55: return pollStd(rxWifi_, 55, t, seqs[49], &RxTelemetry::wifi);
     case 56: return pollStd(rxGeneral_, 56, t, seqs[50], &RxTelemetry::general);
     case 57: return pollStd(rxRid_, 57, t, seqs[51], &RxTelemetry::rid);
+    case 899: return pollStd(rxEspnow_, 899, t, seqs[898], &RxTelemetry::espnow);   // ESP-NOW (slot 898)
     case 58: return pollStd(rxNr_, 58, t, seqs[52], &RxTelemetry::nr);
     case 59: return pollStd(rxTime_, 59, t, seqs[53], &RxTelemetry::timesig);
     case 60: return pollStd(rxMeteor_, 60, t, seqs[54], &RxTelemetry::meteor);
@@ -304,7 +309,11 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 71: return pollStd(rxHl_, 71, t, seqs[65], &RxTelemetry::halow);
     case 73: return pollStd(rxCd_, 73, t, seqs[67], &RxTelemetry::codar);
     case 74: return poll74(rxWb_, t, seqs);
-    case 75: return pollStd(rxDw_, 75, t, seqs[69], &RxTelemetry::datawell);
+    case 75: {   // the HXV vectors that passed their parity (clean or repaired) are this mode's checked blocks; the CRC attempt's frames count too
+        const int r = pollStd(rxDw_, 75, t, seqs[69], &RxTelemetry::datawell);
+        if (r) t.blocksOk += t.datawell.hxvClean + t.datawell.hxvRepaired;
+        return r;
+    }
     case 76: return pollStd(rxMt_, 76, t, seqs[70], &RxTelemetry::multitone);
     case 77: return pollStd(rxSame_, 77, t, seqs[71], &RxTelemetry::same);
     case 79: return pollStd(rxDect_, 79, t, seqs[73], &RxTelemetry::dect);
@@ -431,6 +440,18 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 237: return pollStd(rxFy3m_, 237, t, seqs[196], &RxTelemetry::fy3m);   // FY-3 MPT (slot 196)
     case 431: case 432: case 433: case 434: case 435: case 436: case 437: case 438: case 439: case 440: return pollStd(rxHfu_[a - 431], a, t, hfuSeq_[a - 431], &RxTelemetry::hfutil);   // HF utility modes
     case 604: case 605: case 606: case 607:   /* kHfuHdrFamily + 1 .. kHfu4481Family + 1 */ return pollStd(rxHfm_[a - kHfuExtraActiveFirst], a, t, hfmSeq_[a - kHfuExtraActiveFirst], &RxTelemetry::hfutil);   // STANAG 4539 (603), 3G-ALE (604), Link 11 (605), STANAG 4481 (606)
+    case 905: return pollStd(rxDvbNip_, 905, t, seqs[904], &RxTelemetry::dvbnip);   // DVB-NIP (slot 904)
+    case 901: return pollStd(rxCats_, 901, t, seqs[900], &RxTelemetry::cats);   // CATS (slot 900)
+    case 911: return pollStd(rxMobitex_, 911, t, seqs[910], &RxTelemetry::mobitexTel);   // MOBITEX (slot 910)
+    case 906: return pollStd(rxSidewalk_, 906, t, seqs[905], &RxTelemetry::sidewalk);   // Amazon Sidewalk (slot 905)
+    case 910: return pollStd(rxP3i_, 910, t, seqs[909], &RxTelemetry::p3i);   // PilotAware P3i (slot 909)
+    case 908: return pollStd(rxWhart_, 908, t, seqs[907], &RxTelemetry::whart);   // WirelessHART (slot 907)
+    case 909: return pollStd(rxMuse_, 909, t, seqs[908], &RxTelemetry::muse);   // MUSE (slot 908)
+    case 903: return pollStd(rxAuracast_, 903, t, seqs[902], &RxTelemetry::auracast);   // Auracast (slot 902)
+    case 904: return pollStd(rxLrfhss_, 904, t, seqs[903], &RxTelemetry::lrfhss);   // LR-FHSS (slot 903)
+    case 907: return pollStd(rxXf_, 907, t, seqs[906], &RxTelemetry::rclink);   // TBS Crossfire (slot 906), the RC link telemetry
+    case 902: return pollStd(rxCmmb_, 902, t, seqs[901], &RxTelemetry::cmmb);   // CMMB (slot 901)
+    case 900: return pollStd(rxRpr_, 900, t, seqs[899], &RxTelemetry::rpr);   // Robust Packet (slot 899)
     case 238: return pollStd(rxPh2_, 238, t, seqs[197], &RxTelemetry::pactorhf);   // PACTOR-II (slot 197)
     case 239: return pollStd(rxPh3_, 239, t, seqs[198], &RxTelemetry::pactorhf);   // PACTOR-III (slot 198)
     case 240: return pollStd(rxPh4_, 240, t, seqs[199], &RxTelemetry::pactorhf);   // PACTOR-IV (slot 199)
@@ -486,7 +507,7 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 322: return pollStd(rxTetraDmo_, 322, t, seqs[322], &RxTelemetry::tetradmo); // TETRA Direct Mode (slot 322)
     case 323: return pollStd(rxOpenSky_, 323, t, seqs[232], &RxTelemetry::opensky);   // OpenSky identifier (slot 232)
     case 156: return pollStd(rxMarineVhf_, 156, t, seqs[142], &RxTelemetry::marinevhf);   // Marine VHF voice (slot 142)
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: return pollStd(rxChv_, a, t, seqs[218], &RxTelemetry::chanvoice);   // channelised voice (slot 218, one receiver for all seven)
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: return pollStd(rxChv_, a, t, seqs[218], &RxTelemetry::chanvoice);   // channelised voice (slot 218, one receiver for all seven)
     case 181: return pollStd(rxP25p2_, 181, t, seqs[181], &RxTelemetry::p25p2); // P25 Phase 2 (slot 181)
     case 381: return pollStd(rxBtc_, 381, t, seqs[380], &RxTelemetry::btc);     // Bluetooth Classic discovery (slot 380)
     default: return -1;

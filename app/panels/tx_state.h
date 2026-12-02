@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Shared state and entry points of the transmit panel: one TxUi, the request builder, the start / stop calls and the block drawers.
 // Files: tx_ui.cpp (state, start / stop, the RX / TX switch), tx_payload_ui.cpp (the signal's own options), tx_panel.cpp (top bar, layout, shortcuts),
 // tx_step_signal.cpp (the signal list), tx_step_settings.cpp (Basic), tx_params.cpp (the table of advanced parameters, presets), tx_step_send.cpp + tx_preview.cpp (preview).
@@ -50,6 +53,8 @@ struct TxUi {
     std::string audioDevice;   // the microphone (listAudioInputs id: its name, which can be longer than 64 bytes); empty = default
     char provider[64] = {}, network[64] = {}, svc[4][48] = {}, svcFile[4][512] = {}, svcCam[4][96] = {}, videoDevice[96] = {};
     int nsvc = 1, serviceId = 1, videoSrc = 0, svcSrc[4] = {};   // svcSrc: 0 test card, 1 video file, 2 camera, 3 video generator (svcGen)
+    int svcRes[4] = {}, svcCodec[4] = {}, svcVKbps[4] = {}, svcAKbps[4] = {};   // per-programme encoding (#458): picture size, codec, video kbit/s (0 default, -1 auto), audio kbit/s (0 default)
+    std::string svcEncFor[4];   // the source each programme's encoding was loaded for (#458): its file path or camera; empty = not saved
     int svcGen[4] = {1, 2, 3, 4};   // svcSrc 3: which Digital video generator (1..8) is this service (#492)
     int kind = 0, baudIdx = 0, shiftIdx = 0, variant = 0, wpm = 20, dbm = 37, function = 3;
     unsigned address = 0;
@@ -130,7 +135,7 @@ struct TxUi {
     bool dmrSlotSync = true, dmrAligned = false, dmrSyncLoaded = false;   // DMR: wait for the repeater's inbound slot (dmr_slot_sync.h); aligned channel timing
     double dmrLatencyMs = 0;                 // DMR slot sync: the radio's delay to the air (Advanced)
     int kaalBitrate = 16;                    // voice codec 12 / 16 / 24 / 32 kbit/s
-    int kaalFrame = 3;                       // 3 = the v3 voice stream, 4 = frame version 4 (four slots, 20 kHz, docs/KAAL-NEXT.md)
+    int kaalFrame = 4;                       // 4 = frame version 4 (default), 3 = the v3 voice stream (four slots, 20 kHz, docs/KAAL-NEXT.md)
     int kaalV4Profile = 2;                   // v4 voice profile: 1 = 8.0, 2 = 6.0, 3 = 4.8, 4 = 3.2 kbit/s
     int kaalV4Voice = 1;                     // v4: slots that carry the microphone (0 .. 4)
     bool kaalLoaded = false;

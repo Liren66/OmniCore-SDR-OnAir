@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // P25 Phase 2 mode: the engine tuning is registered under its number (family 180, engine standard 182), the mode row, the family count, the poll slot and the
 // screen mapping agree, and the panel strings are in the screen source.
 #include "dect2/engine/mode_tuning.h"
@@ -26,7 +29,7 @@ int main() {
     CHECK(dect2::modeTuning(52) && std::string(dect2::modeTuning(52)->id) == "p25", "Phase 1 tuning disturbed");
 
     const std::string table = readFile("app/ui/mode_table.cpp");
-    CHECK(table.find("{180, \"P25 Phase 2\", 5,") != std::string::npos, "mode row for family 180 missing");
+    CHECK(table.find("{180, \"P25 Phase 2\", 15,") != std::string::npos, "mode row for family 180 missing");
     const std::string appH = readFile("app/app.h");
     { const size_t q = appH.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(appH.c_str() + q + 29) >= 181, "kNumFamilies does not cover family 180"); }
     const std::string eng = readFile("core/include/dect2/engine/engine.h");

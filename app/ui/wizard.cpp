@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The setup wizard (v3, six screens, every one skippable): 1 the radio (found and explained with a help link each, or no radio / the test
 // signal), 2 the location (a city search, a locator or coordinates, or skipped) which sets the country, ITU region, band plans, FM step,
 // DAB band III, TV channels, the ADS-B position and the time zone, 3 the interests (which modes come first, the starting mode and a
@@ -20,7 +23,7 @@
 #include "../codec/speech_codec_ui.h"
 #include "kit/mode_panel.h"
 
-// The first-run tour is in tour.cpp; the lessons, the glossary and the checkup in learn.cpp.
+// The first-run tour is in tour.cpp; the lessons in learn.cpp.
 
 namespace {
 
@@ -323,6 +326,7 @@ static void applyInterests(App& a, const setup::Derived& d) {
         if (!name.empty()) favs.insert(name);
     }
     a.modeFavs = modevis::joinList(favs);
+    modeVisibilitySync(a);
     auto& st = presetsapp::store();
     bool added = false;
     for (const setup::Starter& s : setup::starterPresets(a.setupInterests, d)) {
@@ -412,7 +416,8 @@ static void setupFinish(App& a, int how) {
         modepanel::setEasyMode(a.setupEasy);
         if (a.setupInterests) {
             applyInterests(a, d);
-            selectModeById(a, setup::startModeFor(a.setupInterests));
+            const std::string startId = setup::startModeFor(a.setupInterests);
+            if (!startOpenWizard(a, startId, setup::regionDefaults(d).fmMhz)) selectModeById(a, startId);   // 4.9: Listen (General) opens General on the FM band
         }
     }
     plat::prefs().setB("setupDone", true);

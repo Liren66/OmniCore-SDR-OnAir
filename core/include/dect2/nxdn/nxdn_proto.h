@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NXDN common air interface (NXDN TS 1-A): the parts both the receiver and the test signal use.
 //
 // A frame is 192 four-level symbols (384 bits): the 10-symbol frame sync word (FSW), then 182 symbols scrambled by PN9 (x^9 + x^5 + 1,
@@ -44,7 +47,7 @@ void encode(Ch c, const uint8_t* info, uint8_t* air);
 bool decode(Ch c, const float* soft, uint8_t* info, int* errs = nullptr);
 
 // Layer 3 messages (the first byte: 2 flag bits, 6-bit message type)
-enum : int { kVcall = 0x01, kTxRel = 0x08, kIdle = 0x10, kSiteInfo = 0x18, kSrvInfo = 0x19, kStatReq = 0x32, kSdHeader = 0x38, kSdData = 0x39 };
+enum : int { kVcall = 0x01, kVcallAssgn = 0x04, kTxRel = 0x08, kIdle = 0x10, kSiteInfo = 0x18, kSrvInfo = 0x19, kStatReq = 0x32, kSdHeader = 0x38, kSdData = 0x39 };
 struct Msg {
     int type = -1;
     int callType = 1;            // 0 broadcast, 1 group (conference), 4 individual, 6 interconnect
@@ -56,6 +59,7 @@ struct Msg {
     std::string text;            // short data: 8 characters per block
     uint32_t location = 0;       // SITE_INFO / SRV_INFO: the 24-bit location id
     int service = 0, channel = 0;
+    std::string body;            // the message bits packed MSB first (set by parseMsg): short data payload bytes are body[2..9]
 };
 // bytes: MSB first; returns the bit count used
 int buildMsg(const Msg& m, uint8_t* bits, int maxBits);

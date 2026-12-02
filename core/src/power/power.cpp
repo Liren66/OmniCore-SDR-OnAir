@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/power/power.h"
 #include "dect2/common/thread_name.h"
 #include <algorithm>
@@ -80,7 +83,7 @@ ReceivingActivity::ReceivingActivity() { if (gActive.fetch_add(1) == 0) activity
 ReceivingActivity::~ReceivingActivity() { if (gActive.fetch_sub(1) == 1) activityEnd(); }
 int receivingActivityCount() { return gActive.load(); }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) || defined(DECT2_IOS)
 void activityBegin() {}
 void activityEnd() {}
 #endif
@@ -110,7 +113,7 @@ Probe probePlatform() {
     p.onBattery = anyBat && !ac;
     return p;
 }
-#elif !defined(__APPLE__)
+#elif !defined(__APPLE__) || defined(DECT2_IOS)
 Probe probePlatform() { return {}; }
 #endif
 

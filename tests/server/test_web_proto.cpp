@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web protocol: the JSON reader, every client message's validation, the forbidden types, WebSocket framing both ways, SHA-1 / base64
 // (RFC vectors), IMA ADPCM, the binary frames, and a fuzz run: hundreds of thousands of mutated and random messages through the parser and the
 // frame reader must never crash, never hang, and never produce an accepted message with a value out of its range.
@@ -50,6 +53,12 @@ static void testMessages() {
     CHECK(!ok("{\"type\":\"rx\",\"deemph_us\":60}"), "bad de-emphasis");
     CHECK(!ok("{\"type\":\"rx\",\"agc\":\"medium\"}"), "bad agc");
     CHECK(!ok("{\"type\":\"rx\",\"gain_db\":100}"), "gain out of range");
+    CHECK(ok("{\"type\":\"bandwidth\",\"hz\":6000}"), "bandwidth");
+    CHECK(!ok("{\"type\":\"bandwidth\"}"), "bandwidth needs hz");
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":10}"), "bandwidth below 50 Hz");
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":1000000}"), "bandwidth above 400 kHz");
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":\"6000\"}"), "bandwidth as text");
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":6000,\"freq_hz\":145800000}"), "bandwidth takes no frequency");
     CHECK(ok("{\"type\":\"audio\",\"on\":true,\"codec\":\"pcm16\",\"rate\":24000}"), "audio");
     CHECK(!ok("{\"type\":\"audio\",\"on\":true,\"rate\":11025}"), "odd audio rate");
     CHECK(!ok("{\"type\":\"audio\",\"on\":true,\"codec\":\"opus\"}"), "unknown codec");
@@ -66,6 +75,27 @@ static void testMessages() {
     CHECK(codeOf("{\"type\":\"nope\"}") == err::UnknownType, "unknown type");
     CHECK(codeOf("[1]") == err::BadMessage && codeOf("{") == err::BadJson, "not an object");
     CHECK(codeOf("{\"type\":1}") == err::BadMessage, "type must be text");
+}
+
+// The listening bar's messages (web/onair-app/lib.js barMessage): a mode-only tune for each bar mode, with no frequency, and the bandwidth
+// presets (kHz) the bar offers, which must parse as bandwidth messages inside the accepted range.
+static void testBarModes() {
+    const struct { const char* name; Demod d; } modes[] = {{"am", Demod::Am}, {"nfm", Demod::Nfm}, {"wfm", Demod::Wfm},
+                                                             {"usb", Demod::Usb}, {"lsb", Demod::Lsb}, {"cw", Demod::Cw}};
+    for (const auto& md : modes) {
+        ClientMsg m; std::string c, w;
+        const std::string t = std::string("{\"type\":\"tune\",\"mode\":\"") + md.name + "\"}";
+        CHECK(parseClientMsg(t, m, c, w) && m.type == ClientMsg::Tune && !m.hasFreq && m.hasDemod && m.demod == md.d && !m.hasPass,
+              "bar mode-only tune %s: %s", md.name, w.c_str());
+    }
+    const double presetsHz[] = {250, 500, 1000, 2400, 2700, 3000, 6000, 8000, 10000, 150000, 200000, 12500, 16000};
+    for (double hz : presetsHz) {
+        ClientMsg m; std::string c, w;
+        const std::string t = "{\"type\":\"bandwidth\",\"hz\":" + std::to_string((long long)hz) + "}";
+        CHECK(parseClientMsg(t, m, c, w) && m.type == ClientMsg::Bandwidth && m.bwHz == hz, "bandwidth %.0f: %s", hz, w.c_str());
+    }
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":49}"), "bandwidth below 50 Hz refused");
+    CHECK(!ok("{\"type\":\"bandwidth\",\"hz\":400001}"), "bandwidth above 400 kHz refused");
 }
 
 static void testForbidden() {
@@ -199,6 +229,7 @@ int main() {
     }
     testJson();
     testMessages();
+    testBarModes();
     testForbidden();
     testWs();
     testAudio();

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ISM sensors: pulse slicers and device decoders. See ism_proto.h.
 //
 // Written from rtl_433 (GPL-2.0, https://github.com/merbanan/rtl_433): the slicers follow src/pulse_slicer.c, the bit helpers
@@ -156,6 +159,16 @@ const std::vector<Proto>& protos() {
         {{"Nissan TPMS", "tpms_nissan.c", "TPMS", true}, FskPcm, {120, 120, 250, 0, 0, 0}, decNissan},
         {{"Efergy Optical", "efergy_optical.c", "Energy", true}, FskPwm, {64, 136, 400, 0, 500, 0}, decEfergyOptical},
         {{"ESIC EMT7110 power meter", "esic_emt7110.c", "Energy", true}, FskPcm, {104, 104, 10000, 0, 0, 0}, decEmt7110},
+        // 4.9 (ism_dec_davis.cpp)
+        {{"Davis Vantage Pro2 / Vue ISS (868 / 915 MHz)", "DavisRFM69", "Weather", true}, FskPcm, {52.08f, 52.08f, 1000, 0, 0, 0}, decDavis},
+        // 4.9 (ism_dec_keeloq.cpp)
+        {{"KeeLoq code-hopping remotes (HCS200 / HCS300, 433 / 315 MHz)", "hcs200.c", "Remote", false}, OokPwm, {370, 772, 9000, 1500, 0, 152}, decKeeLoq},
+        // 4.9 (ism_dec_iohome.cpp)
+        {{"io-homecontrol blinds and remotes (868 MHz, 38.4 kbit/s)", "iown-homecontrol", "Remote", true}, FskPcm, {26.04f, 26.04f, 1000, 0, 0, 0}, decIohome},
+        // 4.9 (ism_dec_somfy.cpp)
+        {{"Somfy RTS remote (433.42 MHz)", "somfy_rts.c", "Remote", false}, OokPcm, {604, 604, 10000, 3000, 0, 0}, decSomfyRts},
+        // 4.9 (ism_dec_secplus.cpp)
+        {{"Security+ 2.0 garage door remotes (310 / 315 / 390 MHz)", "secplus_v2.c", "Remote", false}, OokPcm, {230, 230, 10000, 7400, 0, 40}, decSecplusV2},
     };
     return p;
 }

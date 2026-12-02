@@ -1,11 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The TV recorder in the interface: the programme guide grid (Guide tab), scheduled recordings and the recordings list (Recordings tab), and the
 // timeshift / playback bar of the Player tab. The work is in core/src/tv (epg, recorder, timeshift, playback); this file keeps the state, feeds it from
 // the engine's packet tap and draws it.
 #include "dect2/common/thread_name.h"
+#include "dect2/common/diag.h"
 #include "../app.h"
 #include "i18n/i18n.h"
 #include "dect2/net/remote_api.h"   // jsonEscape
 #include "dect2/tv/epg.h"
+#include "dect2/atsc3/atsc3_esg.h"
 #include "dect2/tv/playback.h"
 #include "dect2/tv/recorder.h"
 #include "dect2/tv/timeshift.h"
@@ -65,10 +70,13 @@ struct TvRec {
     int64_t viewStart = 0;
     float pph = 200;                       // pixels per hour
     bool scrollNow = true, onlyThisMux = false;
+    std::map<ServiceKey, std::string> a3Names;   // the names of the ATSC 3.0 guide's services (atsc3Ingest)
+    double scanGuideT = 0;
+    size_t scanGuideSig = 0;
     int padPre = 60, padPost = 300;
     std::vector<ServiceKey> order;
     std::map<ServiceKey, std::vector<EpgItem>> rows;
-    double rowsT = -10;
+    double rowsT = -10, psipT = 0;
     // recordings UI
     std::vector<RecordingEntry> recs;
     std::string msg;
@@ -105,14 +113,94 @@ ImU32 genreColor(int g, bool bright) {
     return v;
 }
 
+// ---- the ATSC 3.0 guide (ESG). Its rows are {kGuideOnid, broadcast stream id, kGuideSidBase + SLT service id}: see atsc3_esg.h
+static bool atsc3Key(const ServiceKey& k) { return k.onid == atsc3::kGuideOnid && k.sid >= atsc3::kGuideSidBase; }
+
+static std::string atsc3Label(const atsc3::SltService& sv) {
+    char b[96];
+    if (sv.majorChannel > 0) snprintf(b, sizeof b, "%d.%d %s", sv.majorChannel, sv.minorChannel, sv.shortName.c_str());
+    else snprintf(b, sizeof b, "%s", sv.shortName.c_str());
+    return b;
+}
+
+// The multiplex the receiver is on now: its broadcast stream id, 0 when it is not an ATSC 3.0 one
+static int atsc3BsidNow(App& a) {
+    Atsc3Telemetry t;
+    return a.engine.running() && a.rx.standard == 4 && a.engine.atsc3Telemetry(t) ? t.bsid : 0;
+}
+
+// The names of the guide's services ("7.1 NAME"), kept in <data>/tv/atsc3_services.tsv so that a multiplex scanned or watched earlier keeps
+// its row names when the receiver is elsewhere
+static void atsc3SaveNames() {
+    TvRec& s = S();
+    std::string out;
+    for (const auto& kv : s.a3Names) out += std::to_string(kv.first.tsid) + "\t" + std::to_string(kv.first.sid) + "\t" + kv.second + "\n";
+    if (FILE* f = u8fopen(s.dir + "/atsc3_services.tsv", "wb")) { fwrite(out.data(), 1, out.size(), f); fclose(f); }
+}
+static void atsc3LoadNames() {
+    TvRec& s = S();
+    std::string txt;
+    FILE* f = u8fopen(s.dir + "/atsc3_services.tsv", "rb");
+    if (!f) return;
+    char buf[4096];
+    for (size_t k; (k = fread(buf, 1, sizeof buf, f)) > 0 && txt.size() < (1u << 20);) txt.append(buf, k);
+    fclose(f);
+    size_t p = 0;
+    while (p < txt.size()) {
+        size_t e = txt.find('\n', p);
+        if (e == std::string::npos) e = txt.size();
+        const std::string ln = txt.substr(p, e - p);
+        p = e + 1;
+        const size_t t1 = ln.find('\t'), t2 = t1 == std::string::npos ? t1 : ln.find('\t', t1 + 1);
+        if (t2 == std::string::npos) continue;
+        s.a3Names[ServiceKey{atsc3::kGuideOnid, atoi(ln.c_str()), atoi(ln.c_str() + t1 + 1)}] = ln.substr(t2 + 1);
+    }
+}
+// Takes a multiplex's services and guide into the guide database; returns whether a name was new
+static bool atsc3Ingest(int bsid, const std::vector<atsc3::SltService>& services, const std::map<int, std::vector<EpgEvent>>& guide) {
+    TvRec& s = S();
+    if (bsid <= 0) return false;
+    bool named = false;
+    for (const auto& sv : services) {
+        if (sv.category == 4) continue;
+        const ServiceKey k{atsc3::kGuideOnid, bsid, atsc3::kGuideSidBase + sv.serviceId};
+        const std::string n = atsc3Label(sv);
+        auto it = s.a3Names.find(k);
+        if (it == s.a3Names.end() || it->second != n) { s.a3Names[k] = n; named = true; }
+    }
+    std::map<int, std::vector<EpgEvent>> g;
+    for (const auto& kv : guide) g[kv.first >= atsc3::kGuideSidBase ? kv.first : atsc3::kGuideSidBase + kv.first] = kv.second;
+    s.epg.ingestDemux(atsc3::kGuideOnid, bsid, g, nowUtc());
+    return named;
+}
+
+// Plays a service of the guide: an ATSC 3.0 one is selected in the receiver first (the transport stream plays it as its program 1)
+static void watchService(App& a, const ServiceKey& k) {
+    if (atsc3Key(k)) {
+        a.engine.atsc3Select(k.sid - atsc3::kGuideSidBase);
+        if (a.engine.player().selected() < 0) a.playReq = 1;
+        return;
+    }
+    a.engine.player().select(k.sid);
+    a.engine.player().setVolume(a.volume);
+}
+
 std::string serviceLabel(App& a, const ServiceKey& k) {
+    if (atsc3Key(k)) {
+        auto it = S().a3Names.find(k);
+        if (it != S().a3Names.end()) return it->second;
+        return "Service " + std::to_string(k.sid - atsc3::kGuideSidBase);
+    }
     for (const auto& sv : a.ts.services) if (sv.id == k.sid && (a.ts.tsid == 0 || a.ts.tsid == k.tsid) && !sv.name.empty()) return sv.name;
     const std::string n = S().col.serviceName(k);
     if (!n.empty()) return n;
     return "Service " + std::to_string(k.sid);
 }
 
-bool sameMux(App& a, const ServiceKey& k) { return a.ts.tsid != 0 && a.ts.tsid == k.tsid && a.ts.onid == k.onid; }
+bool sameMux(App& a, const ServiceKey& k) {
+    if (atsc3Key(k)) return k.tsid != 0 && k.tsid == atsc3BsidNow(a);
+    return a.ts.tsid != 0 && a.ts.tsid == k.tsid && a.ts.onid == k.onid;
+}
 
 int muxFor(App& a, const ServiceKey& k) {
     if (sameMux(a, k)) return S().muxKey;
@@ -160,6 +248,7 @@ void savePrefs() {
 void tap(const uint8_t* p, size_t n, const TsSnapshot* snap, double secs) {
     TvRec& s = *&S();
     if (!snap) return;
+    s.col.setTextEncoding(snap->textEncoding);
     s.col.advance(secs);
     for (size_t i = 0; i < n; i++) s.col.feed(p + i * 188);
     s.rec.feed(p, n, *snap, s.muxKey);
@@ -195,6 +284,7 @@ void init(App& a) {
     snprintf(s.dirBuf, sizeof s.dirBuf, "%s", s.cfg.dir.c_str());
     snprintf(s.tplBuf, sizeof s.tplBuf, "%s", s.cfg.nameTemplate.c_str());
     s.epg.load(s.dir + "/epg.json");
+    atsc3LoadNames();
     s.epg.prune(nowUtc());
     s.rec.schedule().load(s.dir + "/schedule.json");
     s.rec.setEpg(&s.epg);
@@ -296,8 +386,26 @@ void startFile(App& a, const RecordingEntry& e) {
             a.engine.player().select(-1);
             t.pSel = false;
             a.engine.teletext().reset();
+            if (t.file.t2mi()) { char b[96]; snprintf(b, sizeof b, "playback: T2-MI on PID 0x%X, playing PLP %d of %zu", t.file.t2miPid(), t.file.t2miPlp(), t.file.t2miPlps().size()); a.engine.log(b); }
             t.feeder.start(&t.file, 0, playSink);
-        } else t.msg = "cannot open " + path;
+        } else { DIAG(372551, "The recording %s could not be opened for playback (the file may be missing or not a transport stream).", path.c_str()); t.msg = "cannot open " + path; }
+        t.loading = false;
+    });
+}
+
+// a T2-MI recording: play another PLP (the file source rebuilds its transport stream, one pass over the recording)
+void switchT2miPlp(int plp) {
+    TvRec& s = S();
+    if (s.loading) return;
+    s.loading = true;
+    if (s.loader.joinable()) s.loader.join();
+    s.loader = dect2::namedThread("onair-tvload", [plp] {
+        TvRec& t = S();
+        t.feeder.stop();
+        if (!t.file.selectT2miPlp(plp)) { DIAG(879217, "The T2-MI recording could not rebuild PLP %d, so playback stays on the previous PLP.", plp); t.msg = "cannot rebuild PLP " + std::to_string(plp); }
+        { std::lock_guard<std::mutex> lk(t.pmu); t.pdemux.reset(); t.psnap = TsSnapshot(); t.psnapT = 0; }
+        resetPlayerLocked();
+        t.feeder.start(&t.file, 0, playSink);
         t.loading = false;
     });
 }
@@ -333,6 +441,29 @@ void tick(App& a) {
         if (s.mode == PmFile && !s.loading && s.feeder.atEnd()) { /* the bar shows "end"; Stop returns to live */ }
     }
     if (s.schedDirty && t - s.lastSave > 5) { s.rec.schedule().save(s.dir + "/schedule.json"); s.schedDirty = false; s.lastSave = t; }
+    // ATSC: the guide of the player (PSIP EIT/ETT) is the only one there is, the DVB collector above never sees it
+    if (a.engine.running() && !a.epg.empty() && t - s.psipT > 2.0 && a.engine.epgIsPsip()) {
+        s.psipT = t;
+        // the ATSC 3.0 guide (ESG) goes under its multiplex's broadcast stream id, the rest under the transport stream's ids
+        std::map<int, std::vector<EpgEvent>> ts, a3;
+        for (const auto& kv : a.epg) (kv.first >= atsc3::kGuideSidBase ? a3 : ts)[kv.first] = kv.second;
+        if (!ts.empty()) s.epg.ingestDemux(a.ts.onid, a.ts.tsid, ts, nowUtc());
+        Atsc3Telemetry at;
+        if (!a3.empty() && a.rx.standard == 4 && a.engine.atsc3Telemetry(at) && atsc3Ingest(at.bsid, at.services, a3)) atsc3SaveNames();
+    }
+    // ... and what a channel scan collected on every ATSC 3.0 multiplex it found
+    if (t - s.scanGuideT > 2.0) {
+        s.scanGuideT = t;
+        const auto res = a.scanner.guides();
+        size_t sig = res.size();
+        for (const auto& r : res) if (r.guide) sig = sig * 31 + r.guide->size() * 7 + (size_t)r.bsid;
+        if (sig != s.scanGuideSig) {
+            s.scanGuideSig = sig;
+            bool named = false;
+            for (const auto& r : res) if (r.guide && r.bsid > 0) named = atsc3Ingest(r.bsid, r.services, *r.guide) || named;
+            if (named) atsc3SaveNames();
+        }
+    }
     static double epgSave = 0;
     if (t - epgSave > 300 && s.epg.count() > 0) { epgSave = t; s.epg.save(s.dir + "/epg.json"); }
 }
@@ -405,10 +536,13 @@ void detailsPane(App& a) {
     const RecJob* one = findJob(jobs, s.selKey, e, false);
     const RecJob* ser = findJob(jobs, s.selKey, e, true);
     const bool ended = e.end() < nowUtc();
-    ImGui::BeginDisabled(ended);
+    // the recorder takes a program of the transport stream; an ATSC 3.0 service is in it only while it is the one selected
+    const bool noRec = atsc3Key(s.selKey);
+    ImGui::BeginDisabled(ended || noRec);
     if (one && !one->reminder) {
         if (ImGui::Button(tr("Cancel recording"))) { s.rec.stopJob(one->id, true); s.rec.schedule().remove(one->id); s.schedDirty = true; }
     } else if (ImGui::Button(tr("Record"))) scheduleEvent(a, s.selKey, e, false, false);
+    if (noRec && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Recording from the ATSC 3.0 guide is not supported yet: record the channel from the player while it plays."));
     ImGui::SameLine();
     if (ser) { if (ImGui::Button(tr("Stop series"))) { s.rec.schedule().remove(ser->id); s.schedDirty = true; } }
     else {
@@ -418,6 +552,8 @@ void detailsPane(App& a) {
         if (e.seriesCrid.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("The broadcaster sends no series identifier for this programme."));
     }
     ImGui::SameLine();
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(ended);   // a reminder needs no recorder
     const RecJob* rem = nullptr;
     for (auto& j : jobs) if (j.reminder && j.svc == s.selKey && j.eventId == e.eventId && j.state == RecJob::Scheduled) rem = &j;
     if (rem) { if (ImGui::Button(tr("No reminder"))) { s.rec.schedule().remove(rem->id); s.schedDirty = true; } }
@@ -425,11 +561,24 @@ void detailsPane(App& a) {
     ImGui::EndDisabled();
     if (sameMux(a, s.selKey)) {
         ImGui::SameLine();
-        if (ImGui::Button(tr("Watch"))) { a.engine.player().select(s.selKey.sid); a.engine.player().setVolume(a.volume); }
+        if (ImGui::Button(tr("Watch"))) watchService(a, s.selKey);
     }
     if (one) {
         for (auto& c : s.rec.conflicts()) if (c.id == one->id) { ImGui::TextColored(pal::warnAmber(), "%s", tr("Not enough tuners: this overlaps a recording on another multiplex and will not be recorded.")); break; }
         if (one->state == RecJob::Failed || one->state == RecJob::Missed) ImGui::TextColored(pal::warnAmber(), "%s", one->error.c_str());
+    }
+    if (ImGui::CollapsingHeader(trw("Schedule"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::BeginChild("evsched", ImVec2(0, 160), false);
+        const int64_t nowS = nowUtc();
+        for (const EpgItem& x : s.epg.events(s.selKey)) {
+            if (x.end() <= nowS) continue;
+            char dur[32]; snprintf(dur, sizeof dur, "%d %s", (x.duration + 30) / 60, tr("min"));
+            const std::string line = tvTime(x.start, "both") + "   " + dur + "   " + x.title;
+            ImGui::PushID(x.eventId);
+            if (ImGui::Selectable(line.c_str(), x.eventId == s.selEvent)) s.selEvent = x.eventId;
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
     }
     ImGui::Separator();
     ImGui::BeginChild("evtxt", ImVec2(0, 0));
@@ -489,7 +638,9 @@ void guideGrid(App& a) {
         if (y0 + rowH < wp.y || y0 > wp.y + ImGui::GetWindowHeight()) continue;
         dl->AddLine(ImVec2(visL, y0 + rowH), ImVec2(visR, y0 + rowH), line);
         for (const EpgItem& e : it->second) {
-            const float x0 = std::max(xOf(e.start), o.x + nameW), x1 = xOf(e.end()) - 1.f;
+            // not under the pinned name column: its background may be translucent (a theme's ChildBg), and a programme that began before the
+            // visible hours then showed through the channel names
+            const float x0 = std::max(xOf(e.start), visL), x1 = xOf(e.end()) - 1.f;
             if (x1 < visL || x0 > visR || x1 - x0 < 2) continue;
             const bool cur = e.start <= now && now < e.end(), sel = s.selKey == k && s.selEvent == e.eventId;
             const ImVec2 a0(x0, y0 + 2), a1(x1, y0 + rowH - 2);
@@ -507,7 +658,7 @@ void guideGrid(App& a) {
             if (ImGui::InvisibleButton(id, ImVec2(std::max(1.f, a1.x - a0.x), a1.y - a0.y))) { s.selKey = k; s.selEvent = e.eventId; }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s\n%s - %s", e.title.c_str(), tvTime(e.start, "time").c_str(), tvTime(e.end(), "time").c_str());
-                if (ImGui::IsMouseDoubleClicked(0) && sameMux(a, k)) { a.engine.player().select(k.sid); a.engine.player().setVolume(a.volume); }
+                if (ImGui::IsMouseDoubleClicked(0) && sameMux(a, k)) watchService(a, k);
             }
         }
     }
@@ -655,6 +806,17 @@ void tvPlaybackBar(App& a) {
         ImGui::TextDisabled("%d:%02d / %d:%02d%s", (int)(pos - t0) / 60, (int)(pos - t0) % 60, (int)dur / 60, (int)dur % 60, s.feeder.atEnd() ? "  (end)" : "");
         ImGui::SameLine();
         if (ImGui::Button(tr("Stop"))) stopPlayback(a, true);
+        if (s.file.t2mi()) {   // a modulator feed (T2-MI): the PLP whose transport stream plays
+            ImGui::SameLine();
+            const int cur = s.file.t2miPlp();
+            char lb[32]; snprintf(lb, sizeof lb, "PLP %d", cur);
+            ImGui::SetNextItemWidth(110 * gUi);
+            if (ImGui::BeginCombo("##t2miplp", lb)) {
+                for (int p : s.file.t2miPlps()) { char b[24]; snprintf(b, sizeof b, "PLP %d", p); if (ImGui::Selectable(b, p == cur) && p != cur) switchT2miPlp(p); }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("T2-MI on PID 0x%X: the transport stream of this PLP plays", s.file.t2miPid());
+        }
         // sidecar subtitles: show the current cue under the controls
     }
     (void)pl;
@@ -744,6 +906,14 @@ void tvRecordingsTab(App& a) {
     // ---- recorded
     if (ImGui::CollapsingHeader(trw("Recorded"), ImGuiTreeNodeFlags_DefaultOpen)) {
         if (t - s.lastRecs > 5) { s.recs = listRecordings(s.cfg.dir); s.lastRecs = t; }
+        if (ImGui::Button(tr("Open TS file...##tvopents"))) {
+            const std::string f = plat::openFileDialog();
+            if (!f.empty()) {   // any transport stream, T2-MI included: played like a recording, its services come from its own PAT / SDT
+                RecordingEntry oe; oe.tsPath = f; oe.title = f.substr(f.find_last_of("/\\") == std::string::npos ? 0 : f.find_last_of("/\\") + 1);
+                startFile(a, oe);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Plays a transport stream (.ts) from disk in the player, T2-MI recordings too."));
         if (s.recs.empty()) ImGui::TextDisabled("%s", tr("No recordings yet."));
         const auto act = s.rec.active();
         if (ImGui::BeginTable("recs", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, 260 * gUi))) {

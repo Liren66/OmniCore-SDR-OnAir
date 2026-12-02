@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NXDN receiver telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
@@ -26,6 +29,9 @@ struct NxdnCall {
     uint32_t voiceFrames = 0;
     bool voice = false;          // AMBE+2 decoded to sound
     std::string text;            // status: "status N"; short data: the text
+    bool emergency = false;      // VCALL option bit 7: flagged as an emergency
+    bool binary = false;         // short data: a payload byte is neither printable nor zero (the hex is shown)
+    std::string hex;             // short data: the payload bytes as hex, "--" for a lost block's byte
     float berPct = 0;
 };
 
@@ -53,6 +59,7 @@ struct NxdnTelemetry {
     bool inverted = false;       // the frequency comes upside down
     float berPct = 0;
     int ran = -1;
+    int ranLocked = -1;          // the RAN the receiver locked on (-1: any RAN is accepted until one is learned)
     uint64_t frames = 0, lichBad = 0, sacchOk = 0, sacchBad = 0, facchOk = 0, facchBad = 0, cacOk = 0, cacBad = 0;
     uint64_t voiceFrames = 0, voiceDecoded = 0, lateEntries = 0;
     bool ambe = false;           // mbelib found

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 """Reads the desktop mode table (app/ui/mode_table.cpp kBuiltinModes + kGroupNames + kGroupCols) and writes Modes.kt and res/values/modes.xml.
 A mode's index on Android is its position in tools/mode_order.txt: saved settings, favourites and hidden modes store that index, so it never
 changes: new modes are appended, removed ones stay as hidden placeholders. The order on screen follows the desktop table (ModeDef.order).
@@ -42,6 +45,11 @@ def cstr(s):
     return bytes(m.group(1), 'utf-8').decode('unicode_escape').encode('latin-1', 'ignore').decode('utf-8', 'ignore') if '\\' in m.group(1) else m.group(1)
 
 def vec4(s):
+    s = s.strip()
+    if re.fullmatch(r'[A-Za-z_]\w*', s):   # a named colour defined in mode_table.cpp (static const ImVec4 kName = ImVec4(...);)
+        m = re.search(r'ImVec4\s+' + s + r'\s*=\s*(ImVec4\([^)]*\))', src)
+        assert m, 'colour constant not found: ' + s
+        s = m.group(1)
     nums = re.findall(r'-?\d+\.?\d*f?', s)
     r, g, b = [max(0, min(255, round(float(x.rstrip('f')) * 255))) for x in nums[:3]]
     return 0xFF000000 | (r << 16) | (g << 8) | b
@@ -63,7 +71,7 @@ for line in body.splitlines():
 gm = re.search(r'kGroupNames\[kNumGroups\]\s*=\s*\{(.*?)\};', src, re.S)
 groups = re.findall(r'"((?:[^"\\]|\\.)*)"', gm.group(1))
 cm = re.search(r'kGroupCols\[kNumGroups\]\s*=\s*\{(.*?)\};', src, re.S)
-cols = [(int(a) << 16) | (int(b) << 8) | int(c) | 0xFF000000 for a, b, c in re.findall(r'IM_COL32\((\d+),\s*(\d+),\s*(\d+),\s*255\)', cm.group(1))]
+cols = [(int(a) << 16) | (int(b) << 8) | int(c) | 0xFF000000 for a, b, c in re.findall(r'(?:IM_COL32|rgb)\((\d+),\s*(\d+),\s*(\d+)(?:,\s*255)?\)', cm.group(1))]
 assert len(groups) == len(cols), (len(groups), len(cols))
 print(len(modes), 'modes', len(groups), 'groups')
 

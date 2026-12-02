@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Marine screens: the NAVTEX messages grouped by station with the text panel, the DSC calls (distress in red, the position on a small
 // map), the weather fax picture (zoom, pan, slant, save as PNG) and a tuning aid (the audio spectrum with the tones each service expects).
 #include "dect2/common/time_fmt.h"
@@ -19,6 +22,7 @@
 #include <sstream>
 #include "dect2/marine/marine_wefax_stations.h"
 #include "dect2/marine/wefax_rotate.h"
+#include "dect2/marine/wefax_phase.h"
 #include "wefax_gallery.h"
 #include "incident_ui.h"
 #include "../panels/picsave_ui.h"
@@ -104,6 +108,7 @@ struct State {
     uint64_t imgSeq = 0, telImgSeq = ~0ull;
     dect2::FaxImage last;            // the copy kept for saving
     enhui::LiveTex enh;              // the Enhance control on the fax picture
+    int phase = 0;                   // fax picture: hand phasing, pixels every line is moved right (circular); per picture, back to 0 for a new one
     int rot = 0;                     // fax picture: quarter turns clockwise (0..3), saved as faxRotate; applies to the shown and the saved pictures
     bool faxShown = false;           // the Fax view was drawn this frame (the top "clear" button also clears the picture then)
     float zoom = 0;                  // 0 = fit the width
@@ -428,10 +433,21 @@ void dscDetail(App& a, const DscCall* c, ImVec2 size) {
     const std::string head = c->kind.empty() ? c->formatName : c->kind;
     if (c->distress) ImGui::TextColored(pal::badRed(), "%s", head.c_str());
     else ImGui::TextColored(pal::heading(), "%s", head.c_str());
+    // one click copies the bare MMSI to the clipboard (for a ship database, AIS lookup or a call plan)
+    auto copyMmsi = [&](const std::string& m, const char* id) {
+        if (m.size() != 9 || m.find_first_not_of("0123456789") != std::string::npos) return;
+        ImGui::PushID(id);
+        ImGui::Dummy(ImVec2(96 * gUi, 0)); ImGui::SameLine(0, 0);
+        if (ImGui::SmallButton(tr("copy MMSI"))) ImGui::SetClipboardText(m.c_str());
+        ImGui::PopID();
+    };
     kv(tr("category"), c->categoryName);
     kv(tr("from"), c->fromMmsi.empty() ? tr("unreadable") : mmsiLine(c->fromMmsi, c->fromType, c->fromCountry));
+    copyMmsi(c->fromMmsi, "cpfrom");
     kv(tr("to"), c->to.size() == 9 && c->to.find_first_not_of("0123456789~") == std::string::npos ? mmsiLine(c->to, c->toType, c->toCountry) : c->to);
+    copyMmsi(c->to, "cpto");
     kv(tr("in distress"), mmsiLine(c->distressMmsi, "", c->distressCountry));
+    copyMmsi(c->distressMmsi, "cpdis");
     kv("nature", c->natureName);
     kv("position", c->posText);
     if (c->hasTime) { char b[16]; snprintf(b, sizeof b, "%02d:%02d UTC", c->utcHour, c->utcMin); kv("time", b); }
@@ -580,7 +596,15 @@ void dscView(App& a) {
 // ---------------------------------------------------------------- fax
 
 // The picture as the user wants it: S.last (the decoder's) turned by the Rotate setting. Used for the screen, PNG saves and the gallery.
-dect2::FaxImage rotatedFax(const dect2::FaxImage& im, int turns) {
+dect2::FaxImage rotatedFax(const dect2::FaxImage& im0, int turns) {
+    const dect2::FaxImage* src = &im0;
+    dect2::FaxImage ph;
+    if (S.phase != 0 && im0.width > 0 && im0.height > 0 && im0.pix.size() >= (size_t)im0.width * im0.height) {   // hand phasing first: it works on the lines as received
+        ph.width = im0.width; ph.height = im0.height;
+        dect2::wefaxPhaseShift(im0.pix.data(), im0.width, im0.height, S.phase, ph.pix);
+        src = &ph;
+    }
+    const dect2::FaxImage& im = *src;
     if (dect2::wefaxTurns(turns) == 0 || im.width <= 0 || im.height <= 0 || im.pix.size() < (size_t)im.width * im.height) return im;
     dect2::FaxImage o;
     dect2::wefaxRotate(im.pix.data(), im.width, im.height, turns, o.pix, o.width, o.height);
@@ -622,7 +646,7 @@ void uploadFax(App& a) {
     S.imgSeq = seq;
     S.telImgSeq = a.rx.marine.fax.imageSeq;
     if (im.width <= 0 || im.height <= 0 || im.pix.size() < (size_t)im.width * im.height) {
-        S.imgW = S.imgH = 0; S.last = dect2::FaxImage();      // the decoder started a new picture (cleared): drop the old one too
+        S.imgW = S.imgH = 0; S.last = dect2::FaxImage(); S.phase = 0;      // the decoder started a new picture (cleared): drop the old one too
         return;
     }
     S.last = std::move(im);
@@ -676,7 +700,7 @@ void faxView(App& a) {
     ImGui::SameLine();
     if (ImGui::SmallButton("0")) { S.slant = 0; plat::prefs().setD("marineSlant", 0.0); }
     flowNext(14 * gUi);
-    if (ImGui::SmallButton("fit")) { S.zoom = 0; S.pan = ImVec2(0, 0); }
+    if (ImGui::SmallButton(tr("fit"))) { S.zoom = 0; S.pan = ImVec2(0, 0); }
     ImGui::SameLine();
     if (ImGui::SmallButton("1:1")) { S.zoom = 1; }
     flowNext(14 * gUi);
@@ -686,6 +710,12 @@ void faxView(App& a) {
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("clear picture##faxclr"))) { a.engine.marine().clearFax(); marineFaxClearUi(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Clears the picture and the lines the decoder has collected, and starts a new picture at the next start tone or phasing. Pictures already in the list on the right stay."));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("start now##faxnow"))) a.engine.marine().faxStartNow();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Starts a picture at the current line, without phasing. Line it up with the phase control."));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("stop##faxstop"))) a.engine.marine().faxStopNow();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Ends the picture being drawn."));
     flowNext(14 * gUi);
     ImGui::TextDisabled("%s", tr("rotate"));
     ImGui::SameLine();
@@ -704,6 +734,25 @@ void faxView(App& a) {
         else if (ImGui::IsKeyPressed(ImGuiKey_Backslash, false)) setRotation(S.rot + 2);
     }
     flowEnd();
+    if (S.last.width > 0) {   // hand phasing: slide the picture sideways (every line, circular) until the black margin bar is at the left edge
+        ImGui::TextDisabled("%s", tr("phase"));
+        ImGui::SameLine();
+        const int pw = S.last.width;
+        auto setPhase = [&](int v) { v = dect2::wefaxPhaseWrap(v, pw); if (v != S.phase) { S.phase = v; presentLast(true); } };
+        if (ImGui::SmallButton("-##faxph-")) setPhase(S.phase - 1);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220 * gUi);
+        int pv = S.phase;
+        if (ImGui::SliderInt("##faxphase", &pv, 0, pw - 1, "%d px")) setPhase(pv);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Slides the whole picture sideways, wrapping round, like the phase control of other fax programs. Use it when the black bar of the left margin sits in the middle. Shown at once and applied to the PNGs you save."));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+##faxph+")) setPhase(S.phase + 1);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("auto##faxpha"))) setPhase(dect2::wefaxPhaseAuto(S.last.pix.data(), pw, S.last.height));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Finds the darkest vertical bar and moves it to the left edge."));
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("reset##faxphr"))) setPhase(0);
+    }
     S.enh.e.setSource("Weather fax");
     S.enh.controls("faxenh");
     static const char* const st[] = {"waiting for the start tone", "phasing", "receiving", "stopped"};
@@ -822,16 +871,20 @@ void stationsView(App& a) {
     ImGui::SetNextItemWidth(140 * gUi);
     ImGui::Combo("##wfreg", &S.region, kFaxRegions, 7);
     const std::string reg = S.region > 0 ? kFaxRegions[S.region] : "";
-    ImGui::SameLine();
-    ImGui::PushTextWrapPos(0);
+    ImGui::PushTextWrapPos(0);   // on its own line: beside the combo its first letters sat under the box and the text ran off the edge
     ImGui::TextDisabled("Frequencies are the carriers; a click tunes the USB dial 1.9 kHz lower. Times (UTC) marked ~ are approximate: "
                         "schedules change, check the NOAA Worldwide Marine Radiofacsimile Broadcast Schedules or the station.");
     ImGui::PopTextWrapPos();
     const float H = ImGui::GetContentRegionAvail().y, W = ImGui::GetContentRegionAvail().x;
     const long long now = (long long)time(nullptr);
-    ImGui::BeginChild("##wfnext", ImVec2(std::min(460.f * gUi, W * 0.5f), H), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##wfnext", ImVec2(std::min(520.f * gUi, W * 0.55f), H), ImGuiChildFlags_Borders);
     ImGui::TextColored(pal::heading(), "Next broadcasts");
-    if (ImGui::BeginTable("##wfnt", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+    if (ImGui::BeginTable("##wfnt", 4, ImGuiTableFlags_RowBg)) {
+        // the product column takes what is left and is clipped, the frequency button column keeps its width so the button is always whole
+        ImGui::TableSetupColumn("##wfnt0", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("##wfnt1", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("##wfnt2", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("##wfnt3", ImGuiTableColumnFlags_WidthFixed, 64 * gUi);
         for (const WefaxNext& n : wefaxNext(now, 40, reg)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -842,6 +895,7 @@ void stationsView(App& a) {
             ImGui::Text("%s%02d:%02d %s", n.b->approximate ? "~" : " ", n.b->utcMin / 60, n.b->utcMin % 60, t);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(n.s->callsign);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(n.b->product);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", n.b->product);
             ImGui::TableNextColumn();
             char b[48]; snprintf(b, sizeof b, "%.1f##wfn%p", n.s->carrierKhz.empty() ? 0.0 : n.s->carrierKhz[0], (const void*)n.b);
             if (!n.s->carrierKhz.empty() && ImGui::SmallButton(b)) tuneStation(a, n.s->carrierKhz[0]);
@@ -1350,7 +1404,7 @@ void mapView(App& a) {
         else dl->AddCircleFilled(q, r, col);
         if (e.heard) dl->AddCircle(q, r + 4 * gUi, col, 20, 1.6f);       // heard: a ring (and a full colour for a coast station)
         if (sel) dl->AddCircle(q, r + 8 * gUi, IM_COL32(255, 255, 255, 255), 24, 2.f);
-        if ((S.mapLabels && (S.map.zoom >= 8 || e.heard)) || sel) {
+        if ((S.mapLabels && adsbmap::labelsAt(S.map.zoom, false)) || sel) {
             const std::string lb = e.name.empty() ? e.mmsi : e.name;
             dl->AddText(ImVec2(q.x + r + 3 * gUi, q.y - 7 * gUi), IM_COL32(adsbmap::overlayText() >> 16 & 255, adsbmap::overlayText() >> 8 & 255, adsbmap::overlayText() & 255, e.heard ? 255 : 150), lb.c_str());
         }
@@ -1634,7 +1688,7 @@ const ModeUi kMarineUi = {
 // the last weather fax picture for the results file (results_ui.cpp): shown again until a new one comes in
 // the picture on screen and the saved copy: empty (the engine side is MarineReceiver::clearFax). Also used by the top bar's Clear all.
 void marineFaxClearUi() {
-    S.last = dect2::FaxImage();
+    S.last = dect2::FaxImage(); S.phase = 0;
     S.imgW = S.imgH = 0;
     S.zoom = 0; S.pan = ImVec2(0, 0);
     S.saveMsg.clear();

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # Checks the layout of the interface for overlapping, cut-off and squashed controls: runs the developer build of the app (configured with
 # -DDECT2_UI_LAYOUT_CHECK=ON, see app/ui/layout_check.cpp) hidden and muted for every mode and tab at the window sizes and display scales of
 # common Windows laptops and monitors, and sums up the reports. It never captures the screen and never plays sound. The app runs as a renamed
@@ -9,7 +12,7 @@
 #                MODES="dvb fm adsb ..." (only these), VARIANT=n (layout of the new interface, 0-7), CLASSIC=1 (the classic interface),
 #                SHOTS=1 (also a screenshot of each run), RADIO=1 (a fake radio, tests/source/native_fakes.cpp, selected and stopped instead of the
 #                running test signal: the radio's gain, bias-tee and settings controls show), UILEVEL=simple (the Simple view of every mode;
-#                the default is advanced, the tabs)
+#                the default is advanced, the tabs), SIMPLEMENUS=1 (the simple menu bar: Listen, Decode, Record, Settings, Help, More)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${1:-$ROOT/build-ui}"
@@ -124,6 +127,16 @@ esubghz	--mode esubghz	Overview|Flipper chat|Receiver|History
 roshf	--mode roshf	Overview|ROS|Receiver|History
 ssdv	--mode ssdv	Overview|SSDV|Receiver|History
 ebicab	--mode ebicab	Overview|Balise|Receiver|History
+cmmb	--mode cmmb	Overview|CMMB
+rpr	--mode rpr	Overview|Robust Packet|Receiver|History
+cats	--mode cats	Overview|CATS|Receiver|History
+mobitex	--mode mobitex	Overview|MOBITEX|Receiver|History
+sidewalk	--mode sidewalk	Overview|Sidewalk|Receiver|History
+dvbnip	--mode dvbnip	Overview|DVB-NIP|Receiver|History
+auracast	--mode auracast	Overview|Auracast|Receiver|History
+lrfhss	--mode lrfhss	Overview|LR-FHSS|Receiver|History
+crossfire	--mode crossfire	Overview|Crossfire|Receiver|History
+whart	--mode whart	Overview|WirelessHART|Receiver|History
 inmsat	--mode inmsat	Overview|Inmarsat|Receiver|History
 nrf24	--mode nrf24	Overview|nRF24|Receiver|History
 atis	--mode atis	Overview|ATIS|Receiver|History
@@ -202,6 +215,7 @@ cubesat	--mode cubesat	Overview|Frames|Receiver|History
 globalstar	--mode globalstar	Overview|Activity|Receiver|History
 vdes	--mode vdes	Overview|Messages|Receiver|History
 flarm	--mode flarm	Overview|Aircraft|Receiver|History
+p3i	--mode p3i	Overview|Aircraft|Receiver|History
 adsl	--mode adsl	Overview|Aircraft|Receiver|History
 hfbeacon	--mode hfbeacon	Overview|Beacons|Receiver|History
 dji	--mode dji	Overview|Signals|Receiver|History
@@ -239,7 +253,7 @@ worker() {   # worker n: every JOBS-th line of the job list, with its own copy o
         [ "${SHOTS:-0}" = 1 ] && extra=(DECT2_LAYOUT_AT=1000)   # the report at frame 390, the screenshot at 400
         # shellcheck disable=SC2086
         env HOME="$( [ "$(uname)" = Darwin ] && echo "$HOME" || echo "$OUT/home$n")" XDG_CONFIG_HOME="$OUT/home$n" \
-            DECT2_UILEVEL="${UILEVEL:-advanced}" DECT2_WINSIZE="$wh" DECT2_UISCALE="$sc" DECT2_LAYOUT_REPORT="$rep" DECT2_LAYOUT_TAG="$tag" "${extra[@]}" \
+            DECT2_SIMPLEMENUS="${SIMPLEMENUS:-0}" DECT2_UILEVEL="${UILEVEL:-advanced}" DECT2_WINSIZE="$wh" DECT2_UISCALE="$sc" DECT2_LAYOUT_REPORT="$rep" DECT2_LAYOUT_TAG="$tag" "${extra[@]}" \
             perl -e 'alarm shift; exec @ARGV' 90 "$OUT/bin/$name" --hidden --mute $args --tab "$tab" ${VARIANT:+--variant $VARIANT} ${CLASSIC:+--classic} $START --shot "$OUT/shots/$tag.png" \
             > "$OUT/reports/$tag.log" 2>&1
         [ -s "$rep" ] || echo "no report: $tag (see $OUT/reports/$tag.log)" >&2

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Wi-Fi OFDM receiver for non-HT 6 Mbit/s frames at 20 Msps (see wifi_ofdm.h; IEEE 802.11-2020 clause 17).
 //
 // Stage 1 (every sample): sliding lag-16 autocorrelation of the short training; a plateau of |C|^2 / P^2 above 0.5 triggers.
@@ -280,7 +283,7 @@ struct OfdmRx::Impl {
         if (crc32(f.data(), nn) != got) { st.framesBad++; return; }
         st.framesOk++;
         Info in;
-        in.cfoHz = pcfo; in.at = pd; in.length = plen;
+        in.cfoHz = pcfo; in.at = pd; in.length = plen; in.rateMbps = pqpsk ? 12 : 6;
         in.snrDb = nErr ? (float)(-10 * std::log10(err / (float)nErr + 1e-9)) : 0;
         double pw = 0;
         const int64_t a = std::max(base, pd - 320), z = std::min(n, pend);

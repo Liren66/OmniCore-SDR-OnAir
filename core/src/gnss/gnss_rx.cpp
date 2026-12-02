@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GNSS receiver: orchestrates the bands, the acquisition, the tracking channels, the navigation data base and the position solution.
 // This file: the public GnssReceiver API, the block loop and the tuning table. The state and the bigger member functions are in
 // gnss_rx_impl.h and gnss_rx_{plan,acq,nav,measure,telemetry}.cpp.
 #include "gnss_rx_impl.h"
+#include "dect2/common/diag.h"
 
 namespace dect2 {
 
@@ -30,6 +34,7 @@ void GnssReceiver::setClockCompare(bool on) { p_->clockCompare = on; }
 void GnssReceiver::feed(const cf32* x, size_t n) {
     Impl& p = *p_;
     std::lock_guard<std::mutex> lk(p.procMu);
+    if (p.rate <= 0 && n != 0) DIAG_DEBUG_EVERY(130004, 10.0, "The GNSS receiver got %zu samples before its sample rate was set, so they are dropped.", n);
     if (p.rate <= 0 || n == 0) return;
     if (p.planGen != p.settingsGen.load()) p.replan();
     // The input is cut into blocks of a fixed size whatever the size of the chunks it arrives in: the result does not depend on the chunking
@@ -78,6 +83,8 @@ void GnssReceiver::setFrequencyHint(double hz, bool valid) { p_->cfoHintHz = hz;
 void GnssReceiver::setAcquisitionRate(int u) { p_->acqRate = std::max(1, u); }
 void GnssReceiver::setApproxPosition(double lat, double lon, bool valid) { p_->hintLat = lat; p_->hintLon = lon; p_->hintValid = valid; }
 void GnssReceiver::setElevationMask(double deg) { p_->elMask = deg; }
+void GnssReceiver::setCarrierSmoothing(int epochs) { p_->smoothEpochs = epochs < 0 ? 0 : epochs; }
+void GnssReceiver::setKalman(bool on) { p_->kalmanOn = on; }
 bool GnssReceiver::getEphemeris(int prn, GpsEphemeris& e, int* week) const {
     std::lock_guard<std::mutex> lk(p_->procMu);
     if (prn < 1 || prn > 32 || !p_->sat[prn].hasEph) return false;

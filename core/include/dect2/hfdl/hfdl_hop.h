@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HFDL band hopping: HF only carries a band at a time of day, so the receiver follows the ground stations to the band that works now.
 // The hopper is pure logic (no radio, no clock): every second or so it is given the time, the band the radio is on, the count of good
 // PDUs so far, and the frequencies the heard squitters announce as active (the HFDL system table: each ground station's SPDU lists the
@@ -20,6 +23,13 @@ struct HfdlBand { const char* name; double centreMhz; int loKhz, hiKhz; bool com
 const std::vector<HfdlBand>& hfdlBands();               // the eight common HFDL bands, lowest first, then the rare ones
 int hfdlBandOfKhz(int khz);                             // index, -1 outside every band
 int hfdlBandOfMhz(double mhz);                          // the band whose range holds mhz (centre +- 0.1 MHz also counts), -1 none
+
+// Whether the automatic band choice (hop mode 1 or 2) runs. Whole span (decode every channel in the capture) does not stop it: a capture
+// narrower than the HF range (an RSP1B's 8 to 19 MHz) still has to be moved to the band that works. Whole span is on by default, so
+// stopping the hop there left "Find a working band" and "Busiest band" doing nothing (#685).
+inline bool hfdlHopRuns(int hopMode, bool liveHfdl, bool secondReceiverDrawing, bool /*wholeSpan*/) {
+    return hopMode != 0 && liveHfdl && !secondReceiverDrawing;
+}
 
 class HfdlBandHopper {
 public:

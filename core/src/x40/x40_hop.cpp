@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Frequency-hopper analyser: a 256-point spectrum every 128 samples over the whole captured span finds the strongest narrow signal in each frame; a run of at least 3 frames at
 // one frequency (within 1.6 bins, one missed frame allowed) is a dwell. From the dwells of the last 400 hops: the hop rate (one over the median time from the start of one dwell to the
 // start of the next), the dwell and the guard time, the number of channels (distinct frequencies visited at least twice), the channel spacing (median distance of neighbouring channels) and the
@@ -98,7 +101,7 @@ private:
         const bool changed = !reported_ || std::fabs(r.rate - lastRate_) > 0.05 * lastRate_ || r.channels != lastN_;
         if (changed) {
             reported_ = true; lastRate_ = r.rate; lastN_ = r.channels;
-            out->row("Hopper", fmt("%.0f hops/s", r.rate), fmt("%d channels %.1f kHz apart over %.0f kHz (%s to %s), dwell %.2f ms, guard %.2f ms", r.channels, r.spacing / 1000, r.span / 1000, f(r.lo).c_str(), f(r.hi).c_str(), r.dwell * 1000, r.guard * 1000), (float)r.db);
+            out->row("Hopper", fmt("%.0f hops/s", r.rate), fmt("%d channels %.1f kHz apart over %.0f kHz (%s to %s), dwell %.2f ms, guard %.2f ms", r.channels, r.spacing / 1000, r.span / 1000, f(r.lo).c_str(), f(r.hi).c_str(), r.dwell * 1000, r.guard * 1000), (float)r.db, 0.5 * (r.lo + r.hi));
         }
     }
     double fs_ = 1, binHz_ = 1, dt_ = 1, centre_ = 0, lastEval_ = -1e9, lastRate_ = 0; size_t pos_ = 0; int since_ = 0, curN_ = 0, miss_ = 0, nDwellAll_ = 0, lastN_ = 0; long fr_ = 0;

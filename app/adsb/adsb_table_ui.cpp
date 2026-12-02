@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-B screens: the aircraft table, the selected aircraft's detail, the statistics view, the sources panel and the
 // unit controls.
 // Split from adsb_ui.cpp; the shared state is declared in adsb_internal.h.
@@ -67,6 +70,8 @@ void displayControls() {
     }
     ImGui::SetNextItemWidth(140 * gUi);
     if (ImGui::SliderInt(tr("Track width (px)"), &S.disp.trackWidth, ad::kMinTrackWidth, ad::kMaxTrackWidth)) { S.disp.trackWidth = ad::clampTrackWidth(S.disp.trackWidth); ch = true; }
+    if (ImGui::Checkbox(tr("Show radar-only (Mode S) aircraft"), &S.disp.radarOnly)) ch = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Aircraft heard only in replies to radar. Their address comes from the parity, so a damaged reply can show an aircraft that is not there."));
     bool never = S.disp.dropSec == 0;
     if (ImGui::Checkbox(tr("Never drop silent aircraft"), &never)) { S.disp.dropSec = never ? 0 : ad::kDefaultDropSec; ch = true; }
     if (!never) {
@@ -78,7 +83,7 @@ void displayControls() {
     horizonControls();
     if (ch) {
         plat::Prefs& p = plat::prefs();
-        p.setB(ad::kPrefAltColour, S.disp.altColour); p.setB(ad::kPrefLabels, S.disp.labels); p.setI(ad::kPrefLabelScale, S.disp.labelScale); p.setI(ad::kPrefLabelFields, S.disp.labelFields); p.setI(ad::kPrefTrackWidth, S.disp.trackWidth); p.setI(ad::kPrefDropSec, S.disp.dropSec);
+        p.setB(ad::kPrefAltColour, S.disp.altColour); p.setB(ad::kPrefLabels, S.disp.labels); p.setI(ad::kPrefLabelScale, S.disp.labelScale); p.setI(ad::kPrefLabelFields, S.disp.labelFields); p.setI(ad::kPrefTrackWidth, S.disp.trackWidth); p.setI(ad::kPrefDropSec, S.disp.dropSec); p.setB(ad::kPrefRadarOnly, S.disp.radarOnly);
         p.flush();
     }
     ImGui::EndPopup();
@@ -109,7 +114,7 @@ void filterBar(App& a) {
     if (ImGui::InputTextWithHint("##adsbfind", tr("Search callsign, hex, reg, type"), txt, sizeof txt)) S.filter.text = txt;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Every word must be found in the address, callsign, registration, type or operator (any case)."));
     ImGui::SameLine();
-    const bool more = S.filter.altMinFt >= 0 || S.filter.altMaxFt >= 0 || !S.filter.squawks.empty() || !S.filter.categories.empty() || S.filter.ground || S.filter.militaryOnly;
+    const bool more = S.filter.altMinFt >= 0 || S.filter.altMaxFt >= 0 || !S.filter.squawks.empty() || !S.filter.categories.empty() || S.filter.ground || S.filter.militaryOnly || S.filter.hideModeS;
     if (ImGui::Button(more ? tr("Filter *##adsbflt") : tr("Filter##adsbflt"))) ImGui::OpenPopup("##adsbfltpop");
     if (ImGui::BeginPopup("##adsbfltpop")) {
         auto band = [](const char* id, int& v) {
@@ -141,6 +146,8 @@ void filterBar(App& a) {
         }
         ImGui::Checkbox(tr("Military address blocks only"), &S.filter.militaryOnly);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("US AE0000-AFFFFF and UK 43C000-43CFFF. Other countries' military aircraft are not in a known block."));
+        { bool ms = !S.filter.hideModeS; if (ImGui::Checkbox(tr("Mode S only"), &ms)) S.filter.hideModeS = !ms; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Aircraft heard only as radar replies: no position, so they are not on the map."));
         if (ImGui::Button(tr("Clear all##adsbflt"))) { S.filter = dect2::AdsbFilter(); txt[0] = 0; }
         ImGui::EndPopup();
     }
@@ -220,6 +227,7 @@ void aircraftTable(App& a, bool compact) {
             ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kWarn, "%s", pa->category.empty() ? "PA" : pa->category.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("plane-alert-db: %s\n%s %s\n%s", pa->operatorName.c_str(), pa->registration.c_str(), pa->type.c_str(), pa->tagText().c_str());
         }
+        if (ac.modeSOnly) { ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kWarn, "%s", tr("Mode S")); }
         if (seenNewToday(ac.icao)) {   // never heard before today (adsb_seen_ui.cpp)
             ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kGood, "new");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("First heard ever today (ADS-B, History)"));
@@ -372,6 +380,23 @@ void detail(App& a) {
     kv("wind", b);
     if (ac->hasSat) snprintf(b, sizeof b, "%+.0f C %s", ac->satC, ac->satDerived ? "derived" : "reported"); else snprintf(b, sizeof b, "-");
     kv("SAT", b);
+    kv(tr("roll"), ac->hasRoll ? num(true, "%+.1f deg", ac->rollDeg) : "-");
+    kv(tr("TAS"), ac->hasTas ? uSpd(ac->tasKt) + " " + au::speedUnit(S.units) : "-");
+    kv(tr("track rate"), ac->hasTrackRate ? num(true, "%+.2f deg/s", ac->trackRateDps) : "-");
+    kv(tr("QNH"), ac->hasBaroSet ? num(true, "%.1f hPa", ac->baroSetMb) : "-");
+    kv(tr("humidity"), ac->hasHumidity ? num(true, "%.0f %%", ac->humidityPct) : "-");
+    if (ac->tsModes >= 0) {   // target state (TC 29): the modes the autopilot holds
+        std::string ap;
+        auto on = [&](int bit, const char* n) { if (ac->tsModes & bit) ap += std::string(ap.empty() ? "" : ", ") + tr(n); };
+        on(1, "autopilot"); on(2, "VNAV"); on(16, "LNAV"); on(4, "alt hold"); on(8, "approach");
+        kv(tr("autopilot modes"), ap.empty() ? std::string(tr("none")) : ap);
+    } else kv(tr("autopilot modes"), "-");
+    {   // integrity and containment (TC 31 and TC 9-18)
+        std::string q;
+        auto add = [&](const char* n, int v) { if (v >= 0) q += std::string(q.empty() ? "" : ", ") + n + " " + std::to_string(v); };
+        add("SIL", ac->sil); add("NIC", ac->nic); add("NIC supp A", ac->nicSuppA); add("NIC baro", ac->nicBaro); add("GVA", ac->gva);
+        kv(tr("integrity"), q.empty() ? std::string("-") : q);
+    }
     {   // operational status (TC 31) and velocity quality (TC 19)
         std::string o;
         auto flag = [&](const char* n, int v) { if (v >= 0) o += std::string(o.empty() ? "" : ", ") + n + (v ? " yes" : " no"); };

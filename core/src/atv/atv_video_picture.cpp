@@ -1,6 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV picture decoder: turning a line into pixels (extractPicture), publishing fields and capturing lines.
 #include "atv_video_impl.h"
+#include "atv_luma_clean.h"
 #include "dect2/atv/atv_blend.h"
+#include "dect2/atv/atv_comb.h"
+#include "dect2/atv/atv_comb_pal.h"
+#include "dect2/atv/atv_comb3d.h"
 
 namespace dect2 {
 
@@ -12,15 +19,46 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     if (g <= 0) return;
     // the span of samples this line's active part needs, with margins for the filters
     const double a0 = tL + (F.blankEndUs - 1.0) * spu, a1 = tL + (F.blankEndUs + F.activeUs + 1.0) * spu;
-    const long sa = (long)std::floor(a0) - 24, sb = (long)std::ceil(a1) + 24;
+    const int64_t sa = (int64_t)std::floor(a0) - 24, sb = (int64_t)std::ceil(a1) + 24;
     const size_t len = (size_t)(sb - sa + 1);
     const bool useColour = (colourKind == kAtvPal || colourKind == kAtvNtsc) && !bpf.empty();
     const bool colourNow = useColour && colourLocked && !killer && colourCapable && prm.colourOn;
     const bool secamNow = colourKind == kAtvSecam && secamLineOk && !bpf.empty() && !killer && colourCapable && prm.colourOn;
     std::vector<float>& rawv = yv;
     rawv.resize(len);
-    for (size_t k = 0; k < len; k++) rawv[k] = rv[(uint64_t)(sa + (long)k) & kMask];
-    const double clampB = Bline;
+    for (size_t k = 0; k < len; k++) rawv[k] = rv[(uint64_t)(sa + (int64_t)k) & kMask];
+    double clampB = Bline;
+    // The black level of this line from the porches of the last lines, each weighted by how flat its own porch is: on a noisy signal the level of
+    // one line wobbles by more than the picture can hide (streaks). The number of lines follows the noise (one when it is clean), and the
+    // average stops at the first line whose level differs by more than noise does (a channel change, the field sync), so a real change follows at once.
+    if (gainValid && !fmVideo && noiseVar > 0 && P > 0) {
+        double tA, tB, bpA, bpB, fpA, fpB;
+        porches(tA, tB, bpA, bpB, fpA, fpB);
+        const double nPor = std::max(1.0, ((bpB - bpA) + (fpB > fpA ? fpB - fpA : 0.0)) * spu);
+        const double sigL = std::sqrt(noiseVar / nPor), span = std::max(1e-9, Tr - Br);
+        const double ratio = sigL / (0.004 * span);
+        const int nl = (int)std::min(12.0, std::ceil(ratio * ratio));
+        if (nl >= 2) {
+            double sw = 0, sm = 0;
+            int used = 0;
+            for (int k = 0; k < nl; k++) {
+                const double t = tL - (double)k * P;
+                if (t + std::min(bpA, fpB > fpA ? fpA : bpA) * spu < 0) break;
+                double s1 = 0, s2 = 0; int c = 0;
+                auto acc = [&](double ua, double ub) {
+                    for (uint64_t n = (uint64_t)std::ceil(t + ua * spu), e = (uint64_t)std::floor(t + ub * spu); n <= e; n++) { const double v = rvAt(n); s1 += v; s2 += v * v; c++; }
+                };
+                acc(bpA, bpB);
+                if (fpB > fpA) acc(fpA, fpB);
+                if (c < 4) break;
+                const double m = s1 / c, var = std::max(0.0, s2 / c - m * m);
+                if (used >= 1 && std::fabs(m - sm / sw) > 4.5 * sigL + 0.03 * span) break;
+                const double w = 1.0 / std::max(var, 0.25 * noiseVar + 1e-18);
+                sw += w; sm += w * m; used++;
+            }
+            if (used >= 2) clampB = sm / sw;
+        }
+    }
     // luminance: the video without the colour subcarrier band (or all of it for a picture without colour)
     std::vector<float>& lum = lumBuf;
     lum.assign(rawv.begin(), rawv.end());
@@ -33,7 +71,60 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         bp.resize(len);
         std::fill(bp.begin(), bp.end(), 0.f);
         desamp(rawv.data(), 1, bpf.data(), bp.data() + mb, (int)(len - (size_t)nb + 1), nb);
-        for (size_t k = 0; k < len; k++) lum[k] -= bp[k];
+        // NTSC: the line comb takes the chrominance out, using the line one period back (read from the sample ring)
+        if (colourKind == kAtvNtsc && colourNow && P > 0 && (double)sa - P - 8 >= 0) {
+            combPrev.resize(len); combC.resize(len);
+            combPrevLine(rv.data(), kMask, (double)sa - P, len, combPrev.data());
+            ntscCombChroma(rawv.data(), combPrev.data(), bp.data(), combC.data(), len);
+            for (size_t k = 0; k < len; k++) lum[k] = rawv[k] - combC[k];
+        } else if (kAtvPalCombOn && colourNow && colourKind == kAtvPal) {
+            // PAL: the chroma from the line two back (atv_comb_pal.h); the band-pass where the two lines disagree
+            palPrev.resize(len);
+            for (size_t k = 0; k < len; k++) {
+                const double x = (double)(sa + (int64_t)k) - 2.0 * P;
+                if (x < 0) { palPrev[k] = rawv[k]; continue; }
+                const uint64_t i = (uint64_t)x;
+                const float f = (float)(x - (double)i);
+                palPrev[k] = rvAt(i) * (1.f - f) + rvAt(i + 1) * f;
+            }
+            const double span = std::max(1e-9, Tr - Br);
+            const float thr2 = (float)(4.0 * noiseVar + (0.02 * span) * (0.02 * span));
+            atvPalCombLuma(rawv.data(), palPrev.data(), bpf.data(), nb, bp.data(), len, thr2, lum.data(), palD, palBpD, palOut);
+        } else {
+            for (size_t k = 0; k < len; k++) lum[k] -= bp[k];
+        }
+    }
+    // 3-D comb (opt-in): where the frame back agrees with the 2-D comb the chroma is half the difference of the two frames, else the 2-D result stays
+    if (prm.comb3d && colourNow && (colourKind == kAtvNtsc || colourKind == kAtvPal) && P > 0) {
+        const double D = (double)fmt.lines * P * (colourKind == kAtvPal ? 2.0 : 1.0);   // one colour frame back (NTSC), or 4 fields (PAL)
+        if ((double)sa - D - 16 >= 0 && (double)sa - D - 16 > (double)nAbs - (double)fr.size()) {
+            comb2v.resize(len); comb3v.resize(len); backv.resize(len);
+            combPrevLine(fr.data(), fMask, (double)sa - D, len, backv.data());
+            for (size_t k = 0; k < len; k++) comb2v[k] = rawv[k] - lum[k];
+            // luminance motion: the frame-back line's own luminance (NTSC: its line comb, one line period further back), so that a change of
+            // luminance is seen even where the chroma agrees
+            const int nbB = (int)bpf.size(), mbB = nbB / 2;
+            const bool backLuma = colourKind == kAtvNtsc && (double)sa - D - P - 8 >= 0 && (double)sa - D - P > (double)nAbs - (double)fr.size();
+            if (backLuma) {
+                backLumv.resize(len); combBackv.resize(len); bpBackv.resize(len); combPrevBackv.resize(len);
+                std::fill(bpBackv.begin(), bpBackv.end(), 0.f);
+                desamp(backv.data(), 1, bpf.data(), bpBackv.data() + mbB, (int)(len - (size_t)nbB + 1), nbB);
+                combPrevLine(fr.data(), fMask, (double)sa - D - P, len, combPrevBackv.data());
+                ntscCombChroma(backv.data(), combPrevBackv.data(), bpBackv.data(), combBackv.data(), len);
+                for (size_t k = 0; k < len; k++) backLumv[k] = backv[k] - combBackv[k];
+            }
+            const double span = std::max(1e-9, Tr - Br);
+            const float floorV = (float)((0.05 * span) * (0.05 * span));
+            if (backLuma) atvComb3DChromaMotion(rawv.data(), backv.data(), comb2v.data(), lum.data(), backLumv.data(), len, (float)noiseVar, floorV, comb3v.data());
+            else atvComb3DChroma(rawv.data(), backv.data(), comb2v.data(), len, (float)noiseVar, floorV, comb3v.data());
+            for (size_t k = 0; k < len; k++) lum[k] = rawv[k] - comb3v[k];
+        }
+    }
+    // the luminance low-pass follows the S/N measured on the blanking level: full width on a clean signal, narrower as it gets noisy
+    if (gainValid && noiseVar > 0) {
+        const double sig = std::sqrt(noiseVar) / g;
+        const double snrDb = 20 * std::log10(1.0 / std::max(sig, 1e-6));
+        if (snrDb < 25.0) atvLumaSmooth(lum.data(), lum.size(), atvLumaCutoffHz(snrDb), fv);
     }
     if (colourNow) {
         // chroma: mix the baseband down by the reference, low-pass at every Dz-th sample
@@ -96,6 +187,9 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     const bool avgPrev = pal && prevValid && prevLineNo + 1 == curNo;
     // luminance at the pixels: 8-tap windowed sinc, positions stepped along the line
     const float stepY = (float)(pxUs * spu), pos0 = (float)(tL + (F.blankEndUs + 0.5 * pxUs) * spu - (double)sa);
+    // a line whose pixels would reach outside the samples copied for it is not a line (a time that does not fit its position, #520: the sample
+    // counter passes 2^31 after 215 s at 10 Msps, which a 32-bit long of Windows could not hold): the picture keeps what it had
+    if (!(pos0 >= 3.f) || !(pos0 + (float)(W - 1) * stepY + 5.f < (float)len)) return;
     yRowP.resize((size_t)W);
     {
         const float* kt = kern.data();
@@ -149,10 +243,14 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             if (x + 1 < W + 2) { cuRow[(size_t)x + 1] = 0; cvRow[(size_t)x + 1] = 0; }
         }
         for (int x = 1; x < W; x += 2) { cuRow[(size_t)x] = 0.5f * (cuRow[(size_t)x - 1] + cuRow[(size_t)x + 1]); cvRow[(size_t)x] = 0.5f * (cvRow[(size_t)x - 1] + cvRow[(size_t)x + 1]); }
+        chromaAvg.apply(curNo, row, W, yRowP.data(), (float)clampB, invGY * scl, setup * scl, cuRow.data(), cvRow.data());
         for (int x = 0; x < W; x++) { uRow[(size_t)x] = cuRow[(size_t)x]; vRow[(size_t)x] = cvRow[(size_t)x]; }
     } else if (secamNow) {
         cuRow.resize((size_t)W); cvRow.resize((size_t)W);
         for (int x = 0; x < W; x++) { cuRow[(size_t)x] = secU[(size_t)x]; cvRow[(size_t)x] = secV[(size_t)x]; }
+        chromaAvg.apply(curNo, row, W, yRowP.data(), (float)clampB, invGY * scl, setup * scl, cuRow.data(), cvRow.data());
+    } else {
+        chromaAvg.reset();
     }
     const float* __restrict yp = yRowP.data();
     if (colourNow || secamNow) {
@@ -250,7 +348,7 @@ void AtvVideo::Impl::captureLine(double tL) {
     const double a = tL - 2.0 * spu, span = P;
     for (int k = 0; k < n; k++) {
         const double t = a + span * k / n;
-        const long i0 = (long)std::floor(t);
+        const int64_t i0 = (int64_t)std::floor(t);
         const double fr = t - (double)i0;
         const double r = rvAt((uint64_t)i0) * (1 - fr) + rvAt((uint64_t)i0 + 1) * fr;
         lineWave[(size_t)k] = (float)((Bline - r) / g);
@@ -268,7 +366,7 @@ void AtvVideo::Impl::vitsLine(double tL, int lineNo) {
     std::vector<double> raw((size_t)n);
     for (int k = 0; k < n; k++) {
         const double t = tL + k;
-        const long i0 = (long)std::floor(t);
+        const int64_t i0 = (int64_t)std::floor(t);
         const double fr = t - (double)i0;
         raw[(size_t)k] = rvAt((uint64_t)i0) * (1 - fr) + rvAt((uint64_t)i0 + 1) * fr;
     }
@@ -299,7 +397,7 @@ void AtvVideo::Impl::ghostLine(double tL) {
     const double a = tL - 2.0 * spu;
     for (int k = 0; k < n; k++) {
         const double t = a + P * k / n;
-        const long i0 = (long)std::floor(t);
+        const int64_t i0 = (int64_t)std::floor(t);
         const double fr = t - (double)i0;
         ghostAcc[(size_t)k] += (float)((Bline - (rvAt((uint64_t)i0) * (1 - fr) + rvAt((uint64_t)i0 + 1) * fr)) / g);
     }

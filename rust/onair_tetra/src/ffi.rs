@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 //! C ABI of `onair_tetra` (core/include/dect2/rs/tetra.h). Every export is `onair_tetra_*`; pointers come as (pointer, length) pairs and the caller owns all
 //! buffers. Bits are one per byte. A null pointer where a buffer is needed makes the function fail (nothing is written). Text goes into a caller buffer and
 //! the length written is returned; names are static NUL-terminated strings.
@@ -66,6 +69,16 @@ pub unsafe extern "C" fn onair_tetra_parse_sysinfo(bits: *const u8, len: usize, 
         return 0;
     }
     code(sysinfo::parse_sysinfo(rd(bits, len), &mut *out))
+}
+
+/// Name of a D-RELEASE disconnect cause (table 14.55); writes at most `cap` bytes (no NUL) and returns their count.
+#[no_mangle]
+pub unsafe extern "C" fn onair_tetra_disconnect_cause_text(v: i32, out: *mut u8, cap: usize) -> usize {
+    let s = crate::mac::disconnect_cause_name(v).as_bytes();
+    let o = wr(out, cap);
+    let n = s.len().min(o.len());
+    o[..n].copy_from_slice(&s[..n]);
+    n
 }
 
 /// Comma separated BS service names of a 12-bit details word, or "none"; writes at most `cap` bytes (no NUL) and returns their count.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // COSPAS-SARSAT 406 MHz screens: the beacon messages that were decoded (15 hex ID, type, country, protocol, identification, position, 121.5 MHz homing flag,
 // the two BCH checks), a map of the ones that carry a position, and the raw bits. Receive only: a real beacon means somebody may be in danger.
 #include "dect2/common/time_fmt.h"
@@ -248,7 +251,7 @@ void mapView(App& a, ImVec2 size) {
         const bool cur = (int)m.idx == S.sel;
         dl->AddCircleFilled(q, r, (m.col & 0x00FFFFFF) | ((cur ? 170u : 80u) << 24));
         dl->AddCircle(q, r, m.col, 24, cur ? 2.5f : 1.f);
-        dl->AddText(ImVec2(q.x + r + 2 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(235, 238, 240, 255), m.label.c_str());
+        if (adsbmap::labelsAt(S.map.zoom, cur)) dl->AddText(ImVec2(q.x + r + 2 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f), IM_COL32(235, 238, 240, 255), m.label.c_str());
         const float d = std::hypot(q.x - click.x, q.y - click.y);
         if (clicked && d < best) { best = d; S.sel = (int)m.idx; }
     }
@@ -383,12 +386,13 @@ void synth(App&, bool&) {
 }
 
 // the whole-capture search: on by itself on the L-band downlink (each satellite somewhere in 1544 - 1545 MHz), or by hand
-bool gWideSet = false, gWideLoaded = false;
+bool gWideSet = false, gWideLoaded = false, gExportSet = false;
+int gWideCh = 0;   // 0 = every 90 kHz finder the sample rate holds; fewer = less CPU on an old computer (#223)
 bool wideWanted(const App& a) { return gWideSet || (a.freqMhz > 1543.5 && a.freqMhz < 1546.0); }
 
 void tick(App& a) {
-    if (!gWideLoaded) { gWideLoaded = true; gWideSet = plat::prefs().getB("sarsatWide", false); }
-    if (a.engine.running()) a.engine.sarsat().setWideSearch(wideWanted(a));
+    if (!gWideLoaded) { gWideLoaded = true; gWideSet = plat::prefs().getB("sarsatWide", false); gWideCh = plat::prefs().getI("sarsatWideCh", 0); gExportSet = plat::prefs().getB("sarsatExport", false); }
+    if (a.engine.running()) { a.engine.sarsat().setWideMaxChannels(gWideCh); a.engine.sarsat().setWideSearch(wideWanted(a)); a.engine.sarsat().setBurstExport(gExportSet ? plat::dataDir() + "/sarsat" : std::string()); }
 }
 
 // issue #214: the satellites repeat the 406.0 - 406.1 MHz band on their L-band downlink (each one at its own place in 1544 - 1545 MHz)
@@ -413,8 +417,27 @@ void tuner(App& a, bool& retune) {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", tr("Look for beacon bursts across the whole sample rate (up to 1.1 MHz) instead of 100 kHz around the dial. On by itself on the 1544 - 1545 MHz downlink. Set the radio to 2 Msps to cover the whole downlink band."));
     if (automatic) { flowNext(4 * gUi); ImGui::TextDisabled("%s", tr("(on by itself for the downlink)")); }
+    if (w) {
+        flowNext(6 * gUi);
+        static const int kCh[] = {0, 1, 2, 4, 8};
+        static const char* const kLb[] = {"all channels", "1 channel (90 kHz)", "2 channels (180 kHz)", "4 channels (360 kHz)", "8 channels (720 kHz)"};
+        int sel = 0;
+        for (int i = 0; i < 5; i++) if (kCh[i] == gWideCh) sel = i;
+        ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
+        if (ImGui::BeginCombo("##sarwch", tr(kLb[sel]))) {
+            for (int i = 0; i < 5; i++) if (ImGui::Selectable(tr(kLb[i]), i == sel)) { gWideCh = kCh[i]; plat::prefs().setI("sarsatWideCh", gWideCh); }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How wide the search is. Each 90 kHz channel costs CPU time: on a slow computer that lags, choose fewer channels (centred on the dial)."));
+    }
     if (live(a) && a.rx.sarsat.wideSpanHz > 0) { flowNext(6 * gUi); ImGui::TextDisabled(tr("%.0f kHz searched"), a.rx.sarsat.wideSpanHz / 1e3); }
     flowEnd();
+    // issue #214: the burst's baseband as a WAV file (I/Q, 32 kHz, carrier at zero), to study the signal elsewhere
+    const std::string dir = plat::dataDir() + "/sarsat";
+    bool ex = gExportSet;
+    if (ImGui::Checkbox(tr("Save every burst as a baseband file##sarexp"), &ex)) { gExportSet = ex; plat::prefs().setB("sarsatExport", ex); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Each burst that looks like a beacon, decoded or not, is saved as a WAV file (I and Q, 32 kHz, the carrier at zero, 400 bit/s phase modulation) in %s"), dir.c_str());
+    if (live(a) && a.rx.sarsat.exportedBursts > 0) { ImGui::SameLine(); ImGui::TextDisabled(tr("%llu saved, last: %s"), (unsigned long long)a.rx.sarsat.exportedBursts, a.rx.sarsat.lastExport.c_str()); }
 }
 
 } // namespace

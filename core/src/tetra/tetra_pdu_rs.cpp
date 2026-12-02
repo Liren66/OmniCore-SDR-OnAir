@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // TETRA network information parsing on top of the Rust crate rust/onair_tetra: the parse side of tetra_pdu.h;
 // tetra_pdu.cpp keeps the encoders and the generator PDUs. Only broadcasts are read (see tetra_pdu.h).
 #include "dect2/tetra/tetra_pdu.h"
@@ -63,6 +66,12 @@ std::string serviceText(int v) {
     return std::string(reinterpret_cast<const char*>(buf), n);
 }
 
+std::string disconnectCauseText(int v) {
+    uint8_t buf[96];
+    const size_t n = onair_tetra_disconnect_cause_text(v, buf, sizeof buf);
+    return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
 Security parseSecurity(const Sysinfo& s) {
     Security o;
     const OnairTetraSysinfo c = toC(s);
@@ -90,7 +99,7 @@ void parseTlSdu(const Bits& b, int addr, int slots, int carrier, MacBlock& out) 
     onair_tetra_parse_sdu(b.data(), b.size(), addr, slots, carrier, &k, nw.data(), nw.size(), nb.data(), nb.size());
     for (int i = 0; i < k.n_call && i < 4; i++) {
         CallEvent e;
-        e.kind = k.call[i].kind; e.callId = k.call[i].call_id; e.enc = k.call[i].enc; e.slots = k.call[i].slots; e.carrier = k.call[i].carrier;
+        e.kind = k.call[i].kind; e.callId = k.call[i].call_id; e.enc = k.call[i].enc; e.slots = k.call[i].slots; e.carrier = k.call[i].carrier; e.cause = k.call[i].cause;
         if (e.enc == 0) { e.gssi = k.call[i].gssi; e.issi = k.call[i].issi; }
         out.calls.push_back(e);
     }
@@ -131,7 +140,7 @@ void parseMacBlock(const Bits& b, MacBlock& out) {
     for (int i = 0; i < 8; i++) out.byPd[i] += k.by_pd[i];
     for (int i = 0; i < k.n_call && i < 4; i++) {
         CallEvent e;
-        e.kind = k.call[i].kind; e.callId = k.call[i].call_id; e.enc = k.call[i].enc; e.slots = k.call[i].slots; e.carrier = k.call[i].carrier;
+        e.kind = k.call[i].kind; e.callId = k.call[i].call_id; e.enc = k.call[i].enc; e.slots = k.call[i].slots; e.carrier = k.call[i].carrier; e.cause = k.call[i].cause;
         if (e.enc == 0) { e.gssi = k.call[i].gssi; e.issi = k.call[i].issi; }   // IDs only of a call that said clear (defence in depth: the parser already drops them)
         out.calls.push_back(e);
     }

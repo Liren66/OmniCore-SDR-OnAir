@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HFDL band hopping: finds the band that works, stays on it, follows a change of propagation, uses the announced frequencies,
 // tours every band when all is silent, ignores a user's tuning off the HFDL bands, and the band table covers the station table.
 #include "dect2/hfdl/hfdl_hop.h"
@@ -112,6 +115,13 @@ int main() {
         CHECK(!h.status().empty());
         h.reset(); o.nowSec = 0; o.band = 99; CHECK(h.update(o) == 99 ? false : true);   // an out of range band index must not crash
     }
+    // 8: #685: the band choice runs with Whole span on (the default); only "stay", a non-HFDL mode or a second receiver drawing stop it
+    CHECK(hfdlHopRuns(1, true, false, true));
+    CHECK(hfdlHopRuns(2, true, false, true));
+    CHECK(hfdlHopRuns(2, true, false, false));
+    CHECK(!hfdlHopRuns(0, true, false, true));
+    CHECK(!hfdlHopRuns(1, false, false, true));
+    CHECK(!hfdlHopRuns(1, true, true, true));
     printf(fails ? "hfdl_hop: %d FAILED\n" : "hfdl_hop: all ok\n", fails);
     return fails ? 1 : 0;
 }

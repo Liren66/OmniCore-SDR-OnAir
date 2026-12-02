@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The action row every mode shows above its Simple view or its tabs: the "what do I do next" line, [Auto setup] and [Reset this mode].
 // Auto setup: Auto gain, the mode's own bandwidth and sample rate, and the fine frequency (a narrow capture only: the strongest peak near the tuned
 // frequency). Reset this mode: frequency, bandwidth and sample rate back to the mode's defaults, custom width and rate cleared. Both say what they did
@@ -75,8 +78,7 @@ void resetThisMode(App& a) {
 
 }  // namespace
 
-// 4.0: one row instead of four or five. Left: the next step (dot, line, its fix button such as Start); middle: the antenna hint as short muted
-// text (the whole of it in the tooltip); right: the Undo note, Auto setup, Reset this mode, Simple / Advanced. A window too narrow for that
+// 4.0: one row instead of four or five. Left: the next step (dot, line, its fix button such as Start); right: the Undo note, Auto setup, Reset this mode, Simple / Advanced. A window too narrow for that
 // puts the next step on a row of its own and the rest on a second row. The other hints (first start, next pass, satellite, navigation) follow
 // on their own rows only when they have something to say.
 void modeActionBar(App& a) {
@@ -89,27 +91,15 @@ void modeActionBar(App& a) {
     const bool undo = gUndo.have && ImGui::GetTime() < gUndo.until && gUndo.family == presetsapp::modeKey(a);
     if (gUndo.have && ImGui::GetTime() >= gUndo.until) gUndo.have = false;
     float rightW = 0;
-    if (radio) rightW += bw(tr("Auto setup")) + sp + bw(tr("Reset this mode"));
+    if (radio) rightW += bw(tr("Check signal")) + sp + bw(tr("Auto setup")) + sp + bw(tr("Reset this mode"));
     if (level) rightW += (rightW > 0 ? gap : 0.f) + modepanel::levelBarWidth();
     const float undoW = undo ? std::min(ImGui::CalcTextSize(gUndo.what.c_str()).x, 260 * gUi) + sp + bw(tr("Undo")) + sp : 0.f;
-    const std::string ant = modeAntennaHint(a);
-    const float antFull = ant.empty() ? 0.f : ImGui::CalcTextSize(ant.c_str()).x, antMin = ant.empty() ? 0.f : ImGui::CalcTextSize(tr("Antenna")).x;
     const float avail = ImGui::GetContentRegionAvail().x, x0 = ImGui::GetCursorPosX();
     const float leftMin = 220 * gUi;   // the next step needs this much to say anything useful on one row
-    const bool oneRow = avail >= leftMin + (antMin > 0 ? antMin + gap : 0.f) + undoW + rightW + gap;
+    const bool oneRow = avail >= leftMin + undoW + rightW + gap;
     // the middle part (antenna) and the right part, drawn after the next step (or on the second row)
     const auto rest = [&](float startX, float endX) {
         float x = startX;
-        if (!ant.empty()) {
-            const float room = endX - x - undoW - rightW - gap;
-            if (room >= antMin) {
-                ImGui::SameLine(0, 0); ImGui::SetCursorPosX(x);
-                const std::string t = antFull <= room ? ant : ellipsize(ant, std::max(antMin, std::min(room, antFull)));
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextDisabled("%s", (room < antMin * 3 ? std::string(tr("Antenna")) : t).c_str());
-                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30); ImGui::TextUnformatted(ant.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
-            }
-        }
         x = std::max(x, endX - undoW - rightW);
         if (undo) {
             ImGui::SameLine(0, 0); ImGui::SetCursorPosX(x);
@@ -123,6 +113,8 @@ void modeActionBar(App& a) {
         }
         if (radio) {
             ImGui::SameLine(0, 0); ImGui::SetCursorPosX(std::max(x, endX - rightW));
+            if (ImGui::SmallButton(tr("Check signal"))) signalCheckStart(a);
+            ImGui::SameLine();
             if (ImGui::SmallButton(tr("Auto setup"))) { const std::string s = autoSetup(a); gUndo.what = std::string(tr("Auto setup: ")) + s; }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("One click: Auto gain, this mode's own bandwidth and sample rate, and the frequency nudged onto the signal when it is a narrow one. Every step can be undone."));
             ImGui::SameLine();
@@ -136,18 +128,19 @@ void modeActionBar(App& a) {
     };
     const float endX = x0 + avail;
     if (oneRow) {
-        const float leftMax = avail - (antMin > 0 ? antMin + gap : 0.f) - undoW - rightW - gap;
+        const float leftMax = avail - undoW - rightW - gap;
         const bool said = nextStepLine(a, std::max(leftMin, std::min(leftMax, avail * 0.6f)));
         const float after = said ? ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + gap : x0;
-        if (!ant.empty() || undo || radio || level) {
+        if (undo || radio || level) {
             if (!said) ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));   // the row still holds the buttons
             rest(after, endX);
         }
     } else {
         nextStepLine(a, avail);
-        if (!ant.empty() || undo || radio || level) { ImGui::Dummy(ImVec2(0, 0)); rest(x0, endX); }
+        if (undo || radio || level) { ImGui::Dummy(ImVec2(0, 0)); rest(x0, endX); }
     }
-    modeHintsLine(a, false);   // the other hints, each a row of its own when it has something to say
+    signalCheckCard(a);   // the Signal check card opens below the row
+    modeHintsLine(a);   // the other hints, each a row of its own when it has something to say
     ImGui::PopID();
     ImGui::Spacing();
 }

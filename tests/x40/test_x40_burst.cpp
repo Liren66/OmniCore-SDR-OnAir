@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Burst finder: a periodic key-fob style burst (433.92 MHz area), an irregular narrow burst, a wide burst (a Wi-Fi-like 400 kHz) and a fast burst, in a 2 Msps and a 4 Msps capture with the radio's offset;
 // counts, frequencies, lengths, bandwidth class and the repetition period against the generator; a noise sweep; the false bursts on noise alone. Simulated signals only.
 #include "x40_gen3.h"
@@ -11,7 +14,7 @@ struct Scene {
     double fs, noise; std::vector<B> bursts; Rng rng{4}; std::vector<double> ph;
     std::vector<cf32> operator()(double t0, size_t n) {
         std::vector<cf32> x(n); const float sg = (float)std::sqrt(noise / 2);
-        for (auto& v : x) v = cf32(sg * rng.g(), sg * rng.g());
+        for (auto& v : x) v = cg(rng, sg, sg);
         if (ph.size() < bursts.size()) ph.assign(bursts.size(), 0.0);
         for (size_t k = 0; k < bursts.size(); k++) {
             const B& b = bursts[k]; if (b.t + b.dur < t0 || b.t > t0 + n / fs) continue;
@@ -46,6 +49,11 @@ int main() {
         CHECK(countNear(t, (centre + 500000 + lo) / 1e6, 60000, "wide") == 6, "wide bursts %d want 6", countNear(t, (centre + 500000 + lo) / 1e6, 60000, "wide"));
         CHECK(countNear(t, (centre - 700000 + lo) / 1e6, tol, nullptr) >= 4, "fast bursts %d want 5", countNear(t, (centre - 700000 + lo) / 1e6, tol, nullptr));
         CHECK(countNear(t, (centre + 120000 + lo) / 1e6, tol, "narrow") == 24, "fob not all narrow");
+        // every Burst row names its frequency as an offset from the centre (a click in the screen tunes there)
+        { int withHz = 0, nb = 0; for (auto& rw : t.rows) if (rw.kind == "Burst") { nb++; if (rw.hasHz) withHz++; }
+          CHECK(nb > 0 && withHz == nb, "burst rows with a frequency %d of %d", withHz, nb);
+          bool near = false; for (auto& rw : t.rows) if (rw.kind == "Burst" && rw.hasHz && std::fabs(rw.hz - (120000 + lo)) < tol) near = true;
+          CHECK(near, "no burst row carries the +120 kHz offset"); }
         // lengths
         double sum = 0; int c = 0; for (auto& rw : t.rows) if (rw.kind == "Burst" && std::fabs(atof(rw.id.c_str()) * 1e6 - (centre + 120000 + lo)) < tol) { sum += lenOf(rw.text); c++; }
         const double mean = c ? sum / c : 0; printf("  fs %.0f lo %.0f: fob length mean %.2f ms (true 3.20), sensor/wide/fast %d/%d/%d\n", fs, lo, mean, countNear(t, (centre - 310000 + lo) / 1e6, tol, nullptr), countNear(t, (centre + 500000 + lo) / 1e6, 60000, "wide"), countNear(t, (centre - 700000 + lo) / 1e6, tol, nullptr));

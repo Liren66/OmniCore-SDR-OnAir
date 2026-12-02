@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Mode Browser: a large window with every receiver mode as a button, grouped by family (docs/MODE-PICKER.md). The lists (combo, segmented
 // bar, Mode menu) stay; this is the visual way to pick. The logic (filter, layout, keys, radio fit) is in mode_picker_logic.h and is unit-tested.
 #include "dect2/ease/ease.h"
@@ -80,6 +83,7 @@ void toggleFav(App& a, const ModeDef& m) {
     std::set<std::string> f = modevis::parseList(a.modeFavs);
     if (!f.erase(m.name)) f.insert(m.name);
     a.modeFavs = modevis::joinList(f);
+    modeVisibilitySync(a);
     savePrefs(a);
 }
 
@@ -88,7 +92,7 @@ void card(const App& a, const ModeDef& m, const ModeFit& fit, float conf, bool d
     ImGui::PushTextWrapPos(380 * gUi);
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[m.group]), "%s", m.name);
     ImGui::SameLine(); ImGui::TextDisabled("%s", tr(kGroupNames[m.group]));
-    ImGui::TextUnformatted(m.blurb ? m.blurb : "");
+    ImGui::TextUnformatted(m.blurb ? tr(m.blurb) : "");
     if (const dect2::ModeTuning* t = dect2::modeTuning(m.family + 2)) {
         ImGui::Spacing();
         ImGui::TextDisabled("%s %.4g MHz   %s %.3g Msps   %s %.3g MHz", tr("Starts at"), t->defMhz, tr("Rate"), t->sampleRate / 1e6, tr("Width"), t->bandwidthMhz);
@@ -198,11 +202,14 @@ void modePicker(App& a) {
     }
     const std::set<std::string> favs = modevis::parseList(a.modeFavs);
     items.resize((size_t)kNumModes);
+    // "Only my region": modes used only in other countries than the one set in the setup count as hidden (Show hidden or a search lists them)
+    const bool onlyMyRegion = plat::prefs().getB("modesOnlyMyRegion", false);
+    const std::string myCountry = plat::prefs().getS("locCountry", "");
     for (int i = 0; i < kNumModes; i++) {
         const ModeDef& m = kModes[i];
         Item& it = items[i];
         it.name = m.name; it.groupIdx = m.group; it.tags = m.tags; it.text = baseText[i];
-        it.active = modeSelected(a, m); it.hidden = modeHiddenNow(a, m); it.fav = favs.count(m.name) > 0; it.fits = modeFit(a, m).ok;
+        it.active = modeSelected(a, m); it.hidden = modeHiddenNow(a, m) || (onlyMyRegion && !myCountry.empty() && m.name && dect2::ease::modeNotUsedIn(m.name, myCountry)); it.fav = favs.count(m.name) > 0; it.fits = modeFit(a, m).ok;
     }
     const std::vector<std::string> recent = recentOf(a);
     Query q;
@@ -210,13 +217,31 @@ void modePicker(App& a) {
 
     // ---- header: search, show hidden ----
     ImGui::AlignTextToFramePadding();
-    ImGui::SetNextItemWidth(std::max(160.f * gUi, ImGui::GetContentRegionAvail().x - 150 * gUi));
+    // widths measured, so the row never runs past the dialog in any language: the second checkbox drops to its own line when it does not fit
+    const float cbW1 = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Show hidden")).x;
+    const float cbW2 = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Only my region")).x;
+    const float hgap = 12 * gUi, hAvail = ImGui::GetContentRegionAvail().x;
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+    const bool oneRow = hAvail - cbW1 - cbW2 - 2 * hgap - 2 * sp >= 220 * gUi;   // both boxes beside a search field of a usable width, else the second one wraps
+    ImGui::SetNextItemWidth(std::max(120.f * gUi, hAvail - cbW1 - hgap - sp - (oneRow ? cbW2 + hgap + sp : 0.f)));
     if (S.focusSearch) { ImGui::SetKeyboardFocusHere(); S.focusSearch = false; }
     ImGui::InputTextWithHint("##mpq", tr("search: FT8, LoRa, APRS, 1090..."), S.q, sizeof S.q, ImGuiInputTextFlags_EscapeClearsAll);
     const bool searchActive = ImGui::IsItemActive();
-    ImGui::SameLine(0, 12 * gUi);
+    ImGui::SameLine(0, hgap);
     ImGui::Checkbox(tr("Show hidden"), &S.showHidden);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("List the modes you hid in Modes shown (a search finds them anyway)"));
+    {
+        const bool fits = ImGui::GetItemRectMax().x + hgap + cbW2 <= ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+        if (fits) ImGui::SameLine(0, hgap);
+        bool only = plat::prefs().getB("modesOnlyMyRegion", false);
+        if (ImGui::Checkbox(tr("Only my region"), &only)) plat::prefs().setB("modesOnlyMyRegion", only);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Hide the modes that are used only in other countries than the one in the setup (for example DTMB or DVB-T2 when you are in North America). Show hidden lists them again."));
+    }
+    {   // #651: choose the decoder for the signal you are on, without the radio jumping to the mode's usual frequency
+        bool keep = plat::prefs().getB("modeKeepFreq", false);
+        if (ImGui::Checkbox(tr("Keep frequency"), &keep)) plat::prefs().setB("modeKeepFreq", keep);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Picking a mode leaves the radio on the frequency it is on now (Shift-click does this for one pick)"));
+    }
 
     // ---- tabs ----
     Query qn = q; qn.tab = TabAll; qn.tags = 0;   // counts for the tab labels: everything but the tab and the chips
@@ -454,6 +479,8 @@ void modePicker(App& a) {
                         : q.tab == TabRecent ? tr("Modes you pick appear here.")
                         : tr("No mode matches. Clear the search or the filters.");
         ImGui::Spacing(); ImGui::TextDisabled("%s", msg);
+        // the chips narrow the list (every lit chip must match): two of them can leave nothing, so offer a way out
+        if (S.tags && (S.tags & (S.tags - 1)) && ImGui::SmallButton(tr("Clear"))) S.tags = 0;
     }
     if (S.open) S.scroll = ImGui::GetScrollY();
     S.lastSizes = sizes; S.lastFlat = flat;

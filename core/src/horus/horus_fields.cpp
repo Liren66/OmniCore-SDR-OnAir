@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Project Horus: the user-editable tables (horus_proto.h). The payload ID list ("id, callsign" lines) and the v2 custom field list
 // in the JSON shape the horusdemodlib wiki documents ("struct" with the characters < > B b H h f x, "fields" with the
 // post-processing names none, battery_5v_byte, divide_by_10, divide_by_100). Nothing is downloaded: the user pastes or edits them.
@@ -54,14 +57,17 @@ int parseIdList(const std::string& text, std::map<int, std::string>& out) {
 
 // ---------------------------------------------------------------- a small JSON reader for the custom field list
 namespace {
+struct JKV;   // an object member; not std::pair<std::string, J>, which clang rejects while J is incomplete
 struct J {
     enum T { Null, Str, Num, Arr, Obj } t = Null;
     std::string s;
     double n = 0;
     std::vector<J> a;
-    std::vector<std::pair<std::string, J>> o;
-    const J* get(const char* k) const { for (const auto& kv : o) if (kv.first == k) return &kv.second; return nullptr; }
+    std::vector<JKV> o;
+    const J* get(const char* k) const;
 };
+struct JKV { std::string first; J second; };
+inline const J* J::get(const char* k) const { for (const auto& kv : o) if (kv.first == k) return &kv.second; return nullptr; }
 struct Reader {
     const std::string& x; size_t i = 0; std::string err;
     explicit Reader(const std::string& s) : x(s) {}

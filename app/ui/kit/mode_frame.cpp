@@ -1,9 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+#include <algorithm>
 #include "mode_frame.h"
 #include "app.h"
 #include "mode_panel.h"
 #include "dect2/session/record_rules.h"
 #include "dect2/session/session_store.h"
 #include "dect2/session/track_book.h"
+#include "dect2/source/margin.h"
+#include "ui/theme.h"
 #include "i18n/i18n.h"
 #include "ui/scale.h"
 #include <cstdio>
@@ -106,13 +112,27 @@ void modeHeader(const HeaderInfo& h) {
     // fields in priority order: [text, tooltip-only when it does not fit]
     std::vector<std::string> f;
     f.push_back(h.name);
-    f.push_back(rr.enabled() ? std::string(tr("Record: ON")) : std::string(tr("Record: off")));
     f.push_back(std::string(tr("heard")) + " " + ago(c.last));
-    { char b[64]; snprintf(b, sizeof b, "%d %s, %d %s", c.active, tr("active"), c.today, tr("today")); f.push_back(b); }
     if (h.snrDb > -900.f) { char b[32]; snprintf(b, sizeof b, "SNR %.0f dB", h.snrDb); f.push_back(b); }
     if (h.freqHz > 0) { char b[32]; snprintf(b, sizeof b, "%.4f MHz", h.freqHz / 1e6); f.push_back(b); }
-    // below 360 px only the first three remain; otherwise drop from the end until the line fits
-    size_t keep = avail < 360 * u ? 3 : f.size();
+    f.push_back(rr.enabled() ? std::string(tr("Record: ON")) : std::string(tr("Record: off")));
+    { char b[64]; snprintf(b, sizeof b, "%d %s, %d %s", c.active, tr("active"), c.today, tr("today")); f.push_back(b); }
+    // signal margin (only when the mode publishes a locked SNR): "6 dB to spare" / "1 dB: about to lose it" / "below threshold", with the trend
+    dect2::Margin mg;
+    if (gTabOwner) mg = dect2::marginFor(gTabOwner->rx);
+    static dect2::MarginTrend trend;
+    std::string mgText;
+    if (mg.valid) {
+        trend.add(ImGui::GetTime(), mg.db);
+        mgText = dect2::marginText(mg);
+        if (mg.estimated) mgText += std::string(" (") + tr("estimated") + ")";
+        const char* w = trend.word();
+        if (std::string(w) != "steady") mgText += std::string(", ") + tr(w);
+        f.insert(f.begin() + 1, mgText);
+    } else trend.clear();
+    // below 360 px only the first three remain; otherwise cap at 4 and drop from the end until the line fits
+    // header shows at most 4 fields; the rest (record state, active/today, ...) show on hover
+    size_t keep = avail < 360 * u ? 3 : std::min<size_t>(f.size(), 4);
     auto width = [&](size_t n) { float w = 16 * u; for (size_t i = 0; i < n; i++) w += ImGui::CalcTextSize(f[i].c_str()).x + 14 * u; return w; };
     while (keep > 1 && width(keep) > avail) keep--;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -122,7 +142,20 @@ void modeHeader(const HeaderInfo& h) {
     ImGui::Dummy(ImVec2(2 * r + 6 * u, ImGui::GetTextLineHeight()));
     for (size_t i = 0; i < keep; i++) {
         ImGui::SameLine(0, i ? 14 * u : 0);
-        if (i == 0) ImGui::TextUnformatted(f[i].c_str()); else ImGui::TextDisabled("%s", f[i].c_str());
+        if (i == 0) {
+            ImGui::TextUnformatted(f[i].c_str());
+            const std::string ant = gTabOwner ? modeAntennaHint(*gTabOwner) : std::string();
+            if (!ant.empty()) {   // the antenna the mode needs: behind a (?) beside the name
+                ImGui::SameLine(0, 4 * u); ImGui::TextDisabled("(?)");
+                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30); ImGui::TextUnformatted(ant.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+            }
+        }
+        else if (mg.valid && f[i] == mgText) {   // a click opens the Check signal card under the action row
+            ImGui::TextColored(mg.level == dect2::MarginLevel::Green ? pal::okGreen() : mg.level == dect2::MarginLevel::Amber ? pal::warnAmber() : pal::badRed(), "%s", f[i].c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsItemClicked() && gTabOwner) signalCheckStart(*gTabOwner);
+        }
+        else ImGui::TextDisabled("%s", f[i].c_str());
     }
     if (ImGui::IsItemHovered() || ImGui::IsMouseHoveringRect(p, ImVec2(p.x + avail, p.y + ImGui::GetTextLineHeight()))) {
         std::string tip = h.lock == 1 ? tr("Locked on a signal") : h.lock == 2 ? tr("Searching") : tr("Receiver off");

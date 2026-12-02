@@ -17,7 +17,7 @@ The APRS-IS iGate (`Feeds::aprs`, core/src/net/feeds.cpp) is fed from one place 
 ## Wire format (dxlAPRS / radiosonde_auto_rx)
 
 - Login: `user CALL-SSID pass N vers OnAir <version>\r\n` (empty passcode is sent as -1; the iGate does the same). The `# logresp ... verified|unverified` answer is read; on `unverified` the sonde lines are not sent and are counted as dropped.
-- Beacon on connect and every N minutes (default 10), only when a location is set (View > Map): `CALL>APRS,TCPIP*:!DDMM.MMN/DDDMM.MME&OnAir Radiosonde RX`.
+- Beacon on connect and every N minutes (default 10), only when a location is set (View > Map): `CALL>APRS,TCPIP*:!DDMM.MMN/DDDMM.MME`OnAir Radiosonde tracker` (symbol /` dish antenna; radiosondy.info lists a receiver only with that symbol and the word "tracker").
 - Object per sonde: `CALL>APRS,TCPIP*:;NAME9*HHMMSShDDMM.MMN/DDDMM.MMEOCCC/SSS/A=AAAAAA Clb=x.xm/s t=x.xC h=x.x% p=x.xhPa 403.500MHz Type=T`.
   - Position in hundredths of a minute (carry handled), `N`/`E` for zero. Time: the sonde's UTC time, else the PC's.
   - Course 001 to 360 (APRS: 0 is unknown), speed in KNOTS (APRS data extension, as auto_rx does: m/s x 1.944), altitude in feet (`/A=` six digits, `-00328` when negative). The form in the request left the speed unit open; knots is the APRS definition.
@@ -47,3 +47,9 @@ The new code has its own sockets and shares nothing with the APRS iGate (`Feeds`
 hey, found it: the igate only ever got the 2 m afsk packets, the sonde decoder was never connected to it. 3.9 has a new "radiosonde upload" in data feeds, you can add wettersonde.net and radiosondy.info (or more) at the same time, with your own call-ssid and passcode.
 it sends a station beacon with your map location first, then one line per sonde (rs41, rs92, dfm, lms6, mrz, imet-54, ims-100). m10/m20 are not sent yet.
 tried it only against a fake local server so far, so tell me if the sites show you after you ticked it.
+
+## 4.2: SondeHub upload switched off (issue #526)
+
+SondeHub asked us to stop uploading until OnAir's decoders are validated. In 4.2 the SondeHub upload is off in the app: the Radiosonde upload panel shows one line ("SondeHub upload is switched off until SondeHub has validated OnAir's decoders (see issue #526)"), and a saved "on" from an earlier version does not upload (`SondeHub::configure` forces it off). aprs.fi / radiosondy.info / wettersonde.net (APRS-IS) uploads and all local features are unchanged. The code stays.
+
+Developers only: `ONAIR_SONDEHUB=1` re-enables it, and `ONAIR_SONDEHUB_LOG=<file>` then appends every telemetry object exactly as submitted, one JSON per line, for SondeHub's validation (wiki "Sonde Telemetry Validation": at least 30 minutes of a flight per sonde type). Time: the SondeHub convention is the sonde's own time as sent. An RS41 sends GPS time, so `datetime` is now GPS time (UTC + 18 s), not converted to UTC; `time_received` stays the computer's UTC. Sondes that send UTC or their own leap seconds (M10, M20, DFM, ...) are unchanged.

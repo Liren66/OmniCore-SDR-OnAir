@@ -29,7 +29,9 @@ looks for, the exact folders it searches, an **Open codecs folder** button (it m
    | Windows | MSYS2 with `mingw-w64-x86_64-gcc cmake make git` | `powershell -ExecutionPolicy Bypass -File tools\codec-builder\build-codecs.ps1` |
 
    Type `all` (or the ids you want: `ambe2` DMR/NXDN/dPMR, `ambe` D-STAR, `imbe` P25 phase 1, `tetra`, `ysf` Yaesu Fusion), read the patent and licence notice, type `yes`. The helper downloads the open-source mbelib-neo from its authors at a pinned commit, builds the plug-ins for **this** computer and copies them into the codecs folder. For an unattended run: `bash tools/codec-builder/build-codecs.sh --ids all --yes` (adds `--src <folder>` to use an mbelib-neo source you already have, `--out <folder>` for another codecs folder).
+   **The helper makes only these five ids (`tetra`, `ambe2`, `ambe`, `imbe`, `ysf`).** It does not make `onair-codec-aeroambe` (Inmarsat Aero voice: build `tools/addons/aeroambe` against libaeroambe's mbelib, see [AMBE (Inmarsat Aero voice)](#ambe-inmarsat-aero-voice)), `onair-codec-iridium` or `onair-codec-tetrapol` (OnAir has no source for these two: you need a plug-in of your own that exports the four `onair_speech_*` functions of `core/include/dect2/codec/speech_codec.h`, or a file somebody gave you). After following only the helper those three stay **missing** in Help > Voice codecs (issue #533); that is correct, not a scan fault. A missing row names the exact file OnAir looked for, every folder it looked in and how to get that plug-in, and says when it finds a file with a near-miss name in a codecs folder (`onair-codec-iridium (1).dll`, `onair-codec-iridium.dll.dll` from a hidden extension: rename it to exactly the name shown).
 3. Back in OnAir press **Rescan all**, open a voice mode once and accept the notice for each codec (shown once). Encrypted calls are never decoded.
+   On the headless `onair-server` there is no dialog: accept the notice in the browser app (Settings > **Voice codecs**), with `onair-server --accept-codec-notice tetra,ysf` (or `all`), or with `codec_notice_<id>=1` lines in `server.conf`. See [headless-server.md](headless-server.md#voice-codecs).
 
 The built files are yours: they are never committed to the OnAir repository and never added to a release package.
 
@@ -52,7 +54,7 @@ The built files are yours: they are never committed to the OnAir repository and 
 | Yaesu System Fusion (C4FM) voice | AMBE+2 (patented) | a **speech codec plug-in** with the codec id **`ysf`** (`onair-codec-ysf`) that you build yourself; callsigns, call mode and slow data work without it |
 | KA modes (KAAL, KAPP, KAFT, KAVB, KAIT, KAWS) | their own codecs (unpatented, written for OnAir) | nothing: nothing to install |
 | DAB, DRM, TV, FM | MP2, AAC, H.264 ... | nothing (FFmpeg is inside OnAir) |
-| ATSC 3.0 (US, South Korea) | Dolby AC-4 (patented) | optional **libavcodec + libavutil from an FFmpeg with an AC-4 decoder** (see below); without it the AC-4 sound is left out, picture and AAC / AC-3 sound still play |
+| ATSC 3.0 (US, South Korea) | Dolby AC-4 (patented) | optional **libac4dec**, or **libavcodec + libavutil from an FFmpeg with an AC-4 decoder** (see below); without it the AC-4 sound is left out, picture and AAC / AC-3 sound still play |
 
 **codec2 does not help DMR, P25, NXDN or dPMR.** Putting `codec2.dll` or `libcodec2.dll` in the codecs folder only matters for FreeDV
 and M17. If a digital-voice mode says "mbelib not found", you need **mbelib**, a different library.
@@ -336,13 +338,72 @@ cmake --build build-android
 on Windows; on Windows run it in a shell that has CMake and Ninja, and add `-G Ninja`.) Then:
 
 1. Copy `build-android/libonair_dra.so` to the phone (USB cable, cloud drive, e-mail to yourself: anywhere the file picker can reach).
-2. In OnAir, pick the CDR mode, open the **Sound** tab and tap **Import add-on (.so)**; choose the file.
+2. In OnAir open **Settings > Codecs** (the CDR **Sound** tab has an **Open Codecs** button) and tap **Import .so or .zip**; choose the file and confirm.
 3. The line turns green (*DRA+ decoder loaded*) and the first audio service plays; tap **Listen** on another service to change it.
+
+(Since 4.6 the import is in **Settings > Codecs**, with a check and the SHA-256; see [Codecs on Android](#codecs-on-android). The CDR tab's button opens that screen.)
 
 The file is copied into the app's own folder (`files/codecs/libonair_dra.so`; Android does not run code from shared storage) and stays there
 across updates. **Remove add-on** deletes it (it stays loaded until the app is closed). A file built for another processor (x86, 32-bit ARM)
 or a library without the five DRA functions is refused with the reason on the same tab. The CI builds the add-on with the NDK as a check that
 these steps work; it is never packaged. The add-on was not run on a phone when this was written (no phone and no CDR signal were available).
+
+## Codecs on Android
+
+OnAir for Android ships no patented codec and downloads none. Libraries you build or get yourself are imported in the app: **Settings > Codecs**.
+
+- The screen lists every optional codec and add-on (DRA+ for CDR, mbelib for DMR/P25/NXDN/dPMR/D-STAR voice, FAAD2, LAME, fdk-aac, libac4dec or FFmpeg for AC-4, FFmpeg for AVS+, the voice plug-ins ...) with what needs it, whether a library is installed, and its file and ABI. Radio drivers are not on it (the phone's USB path has its own).
+- **Import .so or .zip** opens the file picker. A zip may hold several libraries; other files in it are ignored. Each file is checked: its name must be one the list shows ("Accepted names", the same names the desktop looks for, ending in `.so` or `.so.<number>`), and it must be a 64-bit **arm64-v8a** ELF shared library. A file for x86, 32-bit ARM, or with another name is refused with the reason.
+- Before anything is copied, OnAir shows the file's **SHA-256** and a warning: the library runs inside OnAir with the same access as the app, so import only files you built yourself or trust; patent and licence rules are yours to follow.
+- On yes, the file is copied into the app's private folder (`files/codecs`, read-only; Android does not run code from shared storage) and the core looks again. DRA+ is picked up at once; a library another part already tried to load may need OnAir to be closed and opened again. **Remove** deletes the file (a loaded library stays loaded until the app is closed).
+- Where to get each one: the section of this page for that codec (and its source line on the screen). Build with the Android NDK for `arm64-v8a`, as in [DRA+ on Android](#dra-on-android). OnAir links to no ready-made binaries.
+- Modes that need a missing codec say so: "Install the X codec in Settings > Codecs", with a button that opens the screen (the CDR Sound tab so far).
+- Video and sound that the phone itself can decode (H.264, HEVC, AAC, AC-3, E-AC-3 through MediaCodec) need nothing from this screen.
+
+The check is `core/src/codec/codec_import.cpp` (test `codec_import`); the screen is `android/.../ui/settings/CodecsScreen.kt`.
+
+### Android: where the files go, and which build to use
+
+- **Where.** Import every file in the app: **Settings > Codecs > Import .so or .zip**, pick the file (or the zip) and say yes. The app copies it into its own private folder (`files/codecs`) by itself. Do **not** copy files by hand to `/storage/emulated/0/Android/data/...` or to Downloads: Android does not run code from shared storage, and OnAir does not look there.
+- **Android builds only.** The phone needs libraries built for **Android (bionic) and `arm64-v8a`**, for example with the Android NDK. A `.so` taken from a desktop Linux package or a Linux `aarch64` build (it needs `libc.so.6` or `ld-linux-aarch64.so.1`) cannot be loaded on Android. OnAir tells you at import: "This file is built for desktop Linux, not Android. Use the Android build of <codec>."
+- **"Installed" means it loads.** After the copy OnAir loads the file once (`dlopen`, then closes it again). If Android refuses it, the file is deleted again and the reason Android gives is shown. The Codecs screen and the receiver use the same test, so a codec listed as **Installed** is one the receiver can use. A file that is in the folder but cannot be loaded is shown as "cannot be used" with the reason, with a **Remove** button.
+- **The receiver names the missing file.** A voice panel that says "Voice decoder: not installed (silent)" lists the file names it looks for (`libmbe.so`, `libmbe-neo.so`, or an `onair-codec-<id>.so` plug-in). Codecs are never bundled, and this page links to no ready-made binaries.
+
+### Android: building `libmbe` / `libmbe-neo` for the phone (DMR, P25, NXDN, dPMR, D-STAR voice)
+
+You need one of the two, built on a computer with the **Android NDK** (r27 or newer; r28 and newer already align libraries to 16 KB pages). Use **arm64-v8a** only. Never take a `libmbe*.so` from a Linux package, a Linux `aarch64` build or a Discord archive of unknown origin: it is built for glibc and OnAir refuses it at import ("built for desktop Linux, not Android"). A library built for 4.6 imports fine in 4.7 when it is a real Android build; a file that 4.6 showed as present but that never loaded is now refused, which is the intended check.
+
+```
+export ANDROID_NDK=~/Library/Android/sdk/ndk/27.2.12479018     # your NDK folder
+git clone https://github.com/arancormonk/mbelib-neo && cd mbelib-neo      # or https://github.com/lwvmobile/mbelib
+cmake -S . -B build-android -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+      -DBUILD_SHARED_LIBS=ON -DMBELIB_BUILD_TESTS=OFF -DMBELIB_BUILD_EXAMPLES=OFF -DMBELIB_WARNINGS_AS_ERRORS=OFF \
+      -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+cmake --build build-android
+```
+(`-DMBELIB_*` options exist in mbelib-neo only; plain mbelib ignores them. On Windows add `-G Ninja` in a shell that has CMake and Ninja.)
+
+1. Take the shared library from `build-android`: `libmbe-neo.so` (or the numbered file next to it, `libmbe-neo.so.2`; they are the same library) for mbelib-neo, `libmbe.so` (or `libmbe.so.1`) for mbelib. Keep the name: OnAir accepts only `libmbe.so*` and `libmbe-neo.so*`. Use one of the two, not both.
+2. Check it before copying: `file libmbe-neo.so` must say `ELF 64-bit LSB shared object, ARM aarch64`, and `llvm-readelf -d libmbe-neo.so` (in the NDK, `toolchains/llvm/prebuilt/*/bin`) must list only `libc.so`, `libm.so` and `libdl.so` as NEEDED (no `libc.so.6`).
+3. Copy it to the phone and import it in **Settings > Codecs > Import .so or .zip**. It must show **Installed**; if it says "cannot be used", the reason Android gave is on the same line (send it with a bug report). A DMR call with voice then plays; if the file was added while the mode was running, close and open the mode once.
+
+Which part you need (the voice codecs are patented; you build or obtain them yourself):
+
+| Mode | Plug-in `onair-codec-<id>` | Decoder library | Desktop (Windows, macOS, Linux) | Android |
+|---|---|---|---|---|
+| DMR, NXDN, dPMR (AMBE+2) | `ambe2` (optional) | `mbelib` or `mbelib-neo` | the decoder library alone is enough (`libmbe`); a plug-in `ambe2` alone is enough too. A plug-in built around mbelib also needs that mbelib next to it: if either part is missing the mode says "codec not installed" | the same files, built for Android: `libmbe.so` / `libmbe-neo.so`, or `onair-codec-ambe2.so` (plus the mbelib it was built around, when it does not contain it) |
+| D-STAR (AMBE) | `ambe` (optional) | `mbelib` or `mbelib-neo` | as above | as above, `onair-codec-ambe.so` |
+| P25 phase 1 (IMBE) | `imbe` (optional) | `mbelib` or `mbelib-neo` | as above | as above, `onair-codec-imbe.so` |
+| TETRA voice | `tetra` (required) | whatever your plug-in is built around (for example mbelib-neo) | plug-in **and** that library | `onair-codec-tetra.so` **and** that library (if the plug-in does not contain it), both for arm64-v8a |
+| TETRAPOL, Yaesu Fusion, Inmarsat Aero, Iridium | `tetrapol`, `ysf`, `aeroambe`, `iridium` (required) | whatever the plug-in is built around | plug-in **and** its library | the same two, built for Android |
+| HD Radio sound | none | patched FAAD2 `libfaad_hdc` | the library | `libfaad_hdc.so` |
+| CDR sound | none | DRA+ add-on `libonair_dra` | the library | `libonair_dra.so` |
+| MP3 recording, xHE-AAC | none | `libmp3lame`, `libfdk-aac` (optional) | the library | `libmp3lame.so`, `libfdk-aac.so` (Android also has its own xHE-AAC decoder) |
+| FreeDV, M17 | none | `libcodec2` | the library | `libcodec2.so` |
+
+"Plug-in" and "decoder library" are two different files: when a mode needs both and one is missing, the mode says the codec is not installed even though the other file is there. On Android, both must be Android builds, and each one must show as **Installed** on **Settings > Codecs**.
 
 ## AVS+, AVS2, AVS3 and DRA (DTMB television in China)
 
@@ -442,6 +503,18 @@ Alternatively, **Save for iridium-toolkit** writes a `.bits` file. Then:
 3. Install the `ir77_ambe_decode` program from osmo-ir77 (<http://git.osmocom.org/osmo-ir77>), as the toolkit's README explains, and
    use its `stats-voc.py` or `voc-cluster.py` to play the voice.
 
+## Auracast (LC3)
+
+Auracast (Bluetooth LE Audio broadcast) carries its sound as LC3. OnAir finds, follows and shows every broadcast without any codec; to hear one you install **liblc3** (the free LC3 library from Google, Apache-2.0). OnAir loads it when it is needed and never ships it. Install the library for your computer, then press **Rescan all** in Help > Voice codecs:
+
+| OS | Install | File OnAir looks for |
+|---|---|---|
+| Linux | `sudo apt install liblc3-1` (Debian and Ubuntu; other distributions call it `liblc3` or `lc3`) | `liblc3.so.1`, `liblc3.so` |
+| macOS | `brew install lc3` or build it from <https://github.com/google/liblc3> with `meson` | `liblc3.1.dylib`, `liblc3.dylib` |
+| Windows | build it from the same source (MSYS2: `meson setup build && ninja -C build`) and put the DLL in the OnAir codecs folder | `lc3.dll`, `liblc3.dll` |
+
+The codecs folders are searched first, then the system. Without the library the mode says "install liblc3 for sound" and keeps showing the broadcast list, metadata and stream statistics. Encrypted broadcasts play only after you type their Broadcast Code.
+
 ## AAC, xHE-AAC and the other FFmpeg codecs
 
 DAB/DAB+ (MP2, AAC), DRM (AAC, xHE-AAC) and the TV modes decode with FFmpeg, which is built into every OnAir download (FFmpeg 8.0).
@@ -467,6 +540,13 @@ not loaded* with the reason: on Windows "a DLL it needs is missing" (an MSYS2/Mi
 Check the licence and your local patent situation before installing it. Status: the frames and the stream configuration follow ETSI ES 201 980;
 the decoding with a real libfdk-aac against a real DRM xHE-AAC recording has not been verified yet.
 
+### xHE-AAC for DRM on Android (the phone's own decoder)
+On Android OnAir ships no codec for xHE-AAC either. Android 9 (API 28) and later have an xHE-AAC (USAC) decoder in MediaCodec; OnAir hands
+the DRM access units to it (the AudioSpecificConfig, audio object type 42, is built from the SDC as on the desktop) and plays the PCM that
+comes back. A phone without that decoder shows "This phone has no xHE-AAC decoder; DRM audio of this service cannot play" as the DRM audio
+status (card **Audio**) instead of staying silent. The core side is a plain hand-off (`core/include/dect2/drm/drm_usac_ext.h`): compressed
+frames out, PCM in; a desktop plug-in can register the same way later. Order tried: libfdk-aac, this hand-off, FFmpeg.
+
 ## Your own FFmpeg (Settings > Advanced > FFmpeg libraries)
 
 Default **Bundled**: OnAir uses the FFmpeg inside it. Choose **External folder** and pick a folder with shared `libavcodec` / `libavutil` (for example
@@ -479,11 +559,32 @@ ATSC 3.0 broadcasts in the US and South Korea (and a few DVB services) carry the
 OnAir, has **no AC-4 decoder** (it knows the codec id but no decoder: `ffmpeg -h decoder=ac4` says so). OnAir therefore leaves AC-4 sound out
 and says so in the ATSC 3.0 tab and the TV tab, with a **?** card. Picture and any AAC or AC-3 sound track of the service play as usual.
 
-**Optional support.** If you provide `libavcodec` and `libavutil` (shared libraries) from an FFmpeg that contains a decoder named `ac4`, OnAir
-loads them at run time from the codecs folders (or the folder in `DECT2_AC4_DIR`), decodes the AC-4 access units of the selected service,
-mixes them to stereo or 5.1 and plays them (internally: decoded with your library, encoded as AC-3 by OnAir's own FFmpeg, put in the
-transport stream). The libraries are used through a small, stable interface, so an FFmpeg of another major version than OnAir's works.
-Put them, and the libraries they need (`libswresample` and others), together in the codecs folder, then press **Look again**.
+**Optional support.** OnAir loads an AC-4 decoder you install yourself, at run time, from the codecs folders (or the folder in
+`DECT2_AC4_DIR`), decodes the AC-4 access units of the selected service, mixes them to stereo or 5.1 and plays them (internally: decoded
+with your library, encoded as AC-3 by OnAir's own FFmpeg, put in the transport stream). Two kinds of library are accepted:
+
+- **libac4dec** (`libac4dec.so`, `libac4dec.dylib` or `ac4dec.dll`), described below. When it is there, it is used.
+- **`libavcodec` and `libavutil`** (shared libraries) from an FFmpeg that contains a decoder named `ac4`. They are used through a small, stable
+  interface, so an FFmpeg of another major version than OnAir's works. Put them, and the libraries they need (`libswresample` and others),
+  together in the codecs folder.
+
+Then press **Look again**. The **?** card says which one was found. `DECT2_AC4_BACKEND=ffmpeg` (or `libac4dec`) makes OnAir use only that kind.
+
+**libac4dec.** An AC-4 decoder library in C99 (no other libraries), Apache-2.0, published separately at
+<https://github.com/Felbs/ac4-decoder> (version 0.3.1 or later; older ones lack the run-time entry points). Build it with `make` in its `c`
+folder and copy `libac4dec.so` (or the `.dylib` / `.dll` you build) into the codecs folder. OnAir calls six plain functions (open with text
+options, decode into a float buffer, flush, delay, version, close); no structure is shared, so its versions need not match OnAir's.
+What it decodes, by its own documentation and measurements: stereo and 5.1, including 5.1 sent as a two-channel core plus the A-CPL
+surround upmix and the A-SPX high band; every frame rate (29.97 and 25 fps streams come out at the right speed); 7.1 and immersive
+streams (5.1.4, 7.1.4, objects) mixed down by the stream's own coefficients to the 5.1 or stereo OnAir asks for; loudness normalisation to
+-24 dB with the stream's dynamic range control. A comparison with the FFmpeg patch below, on 39 streams, is in its
+`docs/COMPARISON.md`: on 5.1 streams that use A-CPL the patch leaves the surround channels silent.
+It decodes with a delay of 8 frames (about 0.27 s at 29.97 fps); OnAir times every frame back to the access unit it came from, so lip
+sync is kept.
+Checked in OnAir (`test_ac4` with a stand-in library for the loader and the time line; by hand with the real library): a US broadcaster's
+5.1 and stereo tracks and Dolby's public AC-4 test streams (5.1, 5.1.4, immersive) went through the remux to AC-3 with every frame
+decoded, each channel at the level and in the place libac4dec gives on its own (correlation 0.996 or more after the AC-3 re-encoding).
+Not yet tried in the app on a live broadcast.
 
 **Where such an FFmpeg comes from.** The only public AC-4 decoder known to this project is the patch
 `ffmpeg_ac4.patch` in <https://github.com/funnymanva/ffmpeg-with-ac4> (FFmpeg 6.1 plus a 5,900 line decoder, `libavcodec/ac4dec.c`, by Paul B Mahol, 2019).
@@ -492,10 +593,10 @@ to FFmpeg 6.1 yourself and configure it with `--enable-shared --disable-static`.
 removed `avctx->channels`). OnAir's test of this path used a stock FFmpeg with the AC-3 decoder standing in for the AC-4 one; **it has not been
 tried on a real AC-4 broadcast**, and nobody has checked how complete the patch's decoder is (OnAir uses its first presentation, its default).
 
-**Licences.** The patch's decoder carries the LGPL-2.1-or-later header of FFmpeg, and the build script is MIT-licensed (it is derived from
+**Licences.** libac4dec is Apache-2.0. The patch's decoder carries the LGPL-2.1-or-later header of FFmpeg, and the build script is MIT-licensed (it is derived from
 markus-perl/ffmpeg-build-script): for copyright you may build and use them yourself. Copyright is not the whole story: AC-4 is a Dolby codec covered
 by patents, licensed to makers of products (and Dolby's AC-4 specification is ETSI TS 103 190, public, but implementing it is not a patent licence).
-OnAir ships no AC-4 code, no FFmpeg patch and downloads nothing; the build script above also pulls in GPL and non-free libraries if you ask it to
+OnAir ships no AC-4 code, no libac4dec, no FFmpeg patch and downloads nothing; the build script above also pulls in GPL and non-free libraries if you ask it to
 (`--enable-gpl-and-non-free`), which would make that binary unredistributable. Whether you may use it where you live is your responsibility.
 
 ## Speech codec plug-ins (voice modes)
@@ -505,7 +606,7 @@ A voice mode that needs a speech codec OnAir does not ship (TETRA voice with the
 `~/Library/Application Support/OnAir/codecs/`, Linux `~/.local/share/onair/codecs/`, Windows `%LOCALAPPDATA%\OnAir\codecs\`). Without it the
 mode says "Codec not installed" and links here. The first time, OnAir shows a legal notice: you are responsible for following the laws
 where you live on listening to radio traffic and for the codec's licence; OnAir does not include or distribute the codec. The codec loads only
-after you accept it once. The plug-in's C interface is in `core/include/dect2/codec/speech_codec.h`.
+after you accept it once (the headless server: [headless-server.md](headless-server.md#voice-codecs)). The plug-in's C interface is in `core/include/dect2/codec/speech_codec.h`.
 
 TETRA voice: OnAir removes the radio channel coding (ETSI EN 300 395-2 clause 5.5) and gives the plug-in one speech frame per call of `onair_speech_decode`: 137 bytes, one bit per byte (0 or 1), byte i is speech frame bit B(i+1) of table 4 of that standard (the output order of the source encoder). Two frames per burst, 30 ms each, in order. Frames whose CRC fails are dropped, not passed on. Encrypted calls, and calls whose set-up OnAir did not hear saying "clear", are never decoded and never reach the plug-in.
 Yaesu Fusion (id `ysf`) hands the plug-in one voice frame per call, as it was sent: 9 bytes (the 72 channel bits of V/D mode 1), 7 bytes (the 49 voice

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // PTT and duty-cycle logger: the start and length of transmissions against what the generator keyed, with fades inside a transmission (must not split it) and longer gaps
 // (must), kerchunks, a stuck key, an offset / drifting carrier, a noise sweep and the false transmissions on noise alone. Simulated signals only.
 #include "x40_gen3.h"
@@ -22,7 +25,7 @@ struct Keyed {
             for (auto& v : on) a = std::max(a, edge(t, v.a, v.b));
             for (auto& v : drop) a = std::min(a, 1.0 - edge(t, v.a, v.b));
             ph += 2 * kPi * (hz + drift * t) / fs;
-            x[i] = (float)a * cf32((float)std::cos(ph), (float)std::sin(ph)) + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = (float)a * cf32((float)std::cos(ph), (float)std::sin(ph)) + cg(rng, sg, sg);
         }
         return x;
     }

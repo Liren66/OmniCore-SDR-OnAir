@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.ui.receiver
 
 import androidx.compose.foundation.background
@@ -134,10 +137,12 @@ fun ReceiverHeader(vm: ReceiverViewModel, compact: Boolean, onModeClick: () -> U
     // only the lock state and SNR of the telemetry matter here: a derived value, so a new report with the same lock does not recompose
     val lock by remember { derivedStateOf { t?.lock } }
     val snr by remember { derivedStateOf { t?.snrDb?.let { Math.round(it * 10) / 10.0 } } }
+    // the decoder's good and bad block counts (the "Blocks ok / bad" card of the telemetry), shown under the SNR (#639)
+    val counts by remember { derivedStateOf { t?.cards?.firstOrNull { it.first == "Blocks ok / bad" }?.second?.split(" / ")?.takeIf { it.size == 2 }?.let { it[0] to it[1] } } }
     Column {
         HeaderContent(
             st = st, modeName = names.getOrElse(st.modeIndex) { "" }, lock = lock, snrDb = snr, meters = meters, stepHz = ui.stepHz,
-            compact = compact, onTune = vm::tune, onStepHz = vm::setStepHz, onModeClick = onModeClick, onToggle = onToggle,
+            compact = compact, onTune = vm::tune, onStepHz = vm::setStepHz, onModeClick = onModeClick, onToggle = onToggle, counts = counts,
         )
         RecordIqBar(vm)
     }
@@ -156,6 +161,7 @@ fun RecordIqBar(vm: ReceiverViewModel) {
     val rec by vm.rec.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     var capMb by remember { mutableStateOf(vm.recordingCapMb()) }
+    var autoSave by remember { mutableStateOf(vm.recordingAutoSave()) }
     var toast by remember { mutableStateOf("") }
     val last = if (open) vm.lastRecording() else null
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,6 +199,10 @@ fun RecordIqBar(vm: ReceiverViewModel) {
                         toast = ctx.getString(if (last != null && io.github.adswill.onair.data.IqFiles.saveToDownloads(ctx, last)) R.string.iq_saved else R.string.iq_save_failed)
                     },
                 )
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(if (autoSave) R.string.iq_autosave_on else R.string.iq_autosave_off)) },
+                    onClick = { autoSave = !autoSave; vm.setRecordingAutoSave(autoSave) },
+                )
                 val next = io.github.adswill.onair.data.IqRecording.capChoicesMb.let { c -> c[(c.indexOf(capMb) + 1) % c.size] }
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text(stringResource(R.string.iq_cap_title) + ": " + io.github.adswill.onair.data.IqRecording.size(capMb * 1048576L)) },
@@ -208,6 +218,7 @@ fun RecordIqBar(vm: ReceiverViewModel) {
 fun HeaderContent(
     st: ReceiverState, modeName: String, lock: LockState?, snrDb: Double?, meters: Meters, stepHz: Double, compact: Boolean,
     onTune: (Double) -> Unit, onStepHz: (Double) -> Unit, onModeClick: () -> Unit, onToggle: () -> Unit,
+    counts: Pair<String, String>? = null,
 ) {
     val p = LocalPalette.current
     val running = st.running
@@ -244,6 +255,9 @@ fun HeaderContent(
             }
             if (running && snrDb != null) Text(
                 stringResource(R.string.snr_db, String.format(Locale.US, "%.1f", snrDb)), color = p.muted, fontFamily = Mono, fontSize = TypeScale.SMALL.sp,
+            )
+            if (running && counts != null) Text(
+                stringResource(R.string.ok_bad, counts.first, counts.second), color = p.muted, fontFamily = Mono, fontSize = TypeScale.SMALL.sp,
             )
         }
         if (running) MetersRow(meters, Modifier.padding(horizontal = 8.dp, vertical = 2.dp))

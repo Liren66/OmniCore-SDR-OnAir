@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // IQ sample sources: HackRF, recorded file, built-in synthetic DVB-T2-like signal.
 #pragma once
 #include <functional>
@@ -24,14 +27,23 @@ struct SynthConfig {
     bool dab = false;      // generate a DAB (mode I) ensemble instead
     bool demoTv = false;   // DVB-T / ATSC: carry a looping test-card programme (picture and beep) instead of the small test stream
     bool dvbt = false;     // generate DVB-T (with a small test transport stream) instead of DVB-T2
-    int dvbtMode = 1, dvbtGuard = 2, dvbtMod = 2, dvbtRate = 1; // 8K, GI 1/8, 64-QAM, 2/3
+    int dvbtMode = 1, dvbtGuard = 2, dvbtMod = 2, dvbtRate = 1; // 8K (0 2K, 1 8K, 2 4K), GI 1/8, 64-QAM, 2/3
+    // DVB-T, transmitter only: hierarchy (0 none, 1/2/3 = alpha 1/2/4; the high-priority stream is QPSK, the low-priority one carries the rest), the low-priority code rate,
+    // the cell ID in the TPS, the in-depth interleaver and the DVB-H signalling (annex F)
+    int dvbtHier = 0, dvbtRateLp = 1;
+    bool dvbtCellOn = false; int dvbtCellId = 0;
+    bool dvbtInDepth = false, dvbtDvbh = false, dvbtTimeSlicing = false, dvbtMpeFec = false;
     int isdbtBwMhz = 6;    // ISDB-T test signal: channel width 6, 7 or 8 MHz
     int isdbtMode = 3, isdbtGuard = 2, isdbtMod = 3, isdbtRate = 2;   // ISDB-T: mode 1 - 3, guard 1/32 1/16 1/8 1/4 (0 - 3), layer B modulation (0 DQPSK, 1 QPSK, 2 16-QAM, 3 64-QAM) and code rate (0 1/2, 1 2/3, 2 3/4, 3 5/6, 4 7/8); the defaults are mode 3, 1/8, 64-QAM 3/4
     double pace = 1.0;     // 1 = real time; below 1 the signal runs in slow motion (tests on slow machines: the receiver gets 1/pace times the time)
     bool gainModel = false; // scale the level with the LNA/VGA/amp gains (for testing AGC): 62 dB total = the nominal level
     int mode = 0;           // 0: the DVB / ATSC / DAB settings above; 8 and up: the test signal of that engine standard (see mode_synth.h)
-    int modeOpt[8] = {};    // options of that test signal; every mode says what they mean in its <mode>_gen.h
+    int modeOpt[12] = {};    // options of that test signal; every mode says what they mean in its <mode>_gen.h
     double modeVal[4] = {};
+    // "Synthetic content" (synth_media.h): the picture / video and sound the test signal carries instead of the built-in ones. 0 = built-in (nothing changes).
+    int mediaKind = 0;      // 0 built-in, 1 picture file, 2 video file
+    std::string mediaPath;  // the picture or the video
+    std::string mediaAudio; // a sound file; empty: the video's own sound (kind 2) or the built-in sound
 };
 
 struct TuneSettings {
@@ -41,6 +53,7 @@ struct TuneSettings {
     SynthConfig synth;
     double signalBwMhz() const { return channelBwMhz > 0 ? channelBwMhz : bandwidthMhz; }   // the signal's own width (SNR in the channel, gain, the decoders that need it), not the custom capture width
     double centerHz = 522e6;
+    bool scanMode = false;             // opened by a scanner (hops often): a driver that can, uses small USB transfers so a retune settles in ms; takes effect when the radio is opened
     double sampleRate = 18285714.2857; // 2x native rate for an 8 MHz channel
     double basebandFilterHz = 0;       // 0 = auto
     bool rateChosen = false;           // the user chose this sample rate (Custom): a driver's own safety cap on the rate (an RTL-SDR's 2.56 Msps) does not hold it down; the driver may still refuse it and says so
@@ -48,6 +61,7 @@ struct TuneSettings {
     int lnaDb = 16;                    // 0..40 step 8
     int vgaDb = 20;                    // 0..62 step 2
     bool ampOn = false;
+    std::string rigSideband;           // Hamlib (#709): the sideband the mode needs ("USB", "PKTUSB", "LSB"); "" = none, see hamlibSidebandFor
     bool biasTee = false;              // DC power up the antenna input (active antennas, LNAs); only radios with DeviceInfo::hasBiasTee act on it
     // The radio's own settings the user changed (DeviceInfo::settings): key -> value. A key that is not here means the setting's default,
     // which is what the driver did before the setting existed.
@@ -58,7 +72,7 @@ struct TuneSettings {
 // The radio's entry lists the ones it has (DeviceInfo::settings); the app shows them, keeps the user's choices per radio and hands them to
 // the driver in TuneSettings::radio, which applies them on start and on every retune.
 struct RadioSetting {
-    enum Type { Bool, Choice, Number } type = Bool;
+    enum Type { Bool, Choice, Number, Text } type = Bool;   // Text: free text (a host, a port typed as text, a password)
     std::string key;                       // the key in TuneSettings::radio
     std::string label, help;               // what the app shows, and its tooltip
     std::vector<std::string> values;       // Choice: the values the driver understands ...
@@ -67,6 +81,7 @@ struct RadioSetting {
     std::string unit;                      // Number: "ppm", "dB", ...
     std::string def;                       // the default: "1"/"0" for Bool, one of values for Choice, a number
     bool restart = false;                  // takes effect when the radio is opened (the app restarts a running receiver)
+    bool secret = false;                   // Text: a password, shown as dots
 };
 
 // The values in TuneSettings::radio as the drivers read them (def when the user did not set the key)
@@ -171,12 +186,25 @@ struct DeviceInfo {
     std::vector<RadioSetting> settings;    // the radio's own settings the app offers (TuneSettings::radio); empty for files and the test signal
     bool isRadio() const { return kind == HackRF || kind == Soapy || kind == Native || kind == Hamlib || kind == Group; }
     bool isGeneric() const { return kind == Soapy || kind == Native || kind == Group; }   // one overall gain, a sample-rate range reported by the radio
+    // A generic radio whose one gain runs from negative (attenuation) up to 0 only, or from negative through positive (attenuation, then its LNA)
+    bool isAttenuator() const { return isGeneric() && gainMinDb < 0 && gainMaxDb <= 0; }
+    bool isAttPreamp() const { return isGeneric() && gainMinDb < 0 && gainMaxDb > 0; }
     bool isAudio() const { return kind == Audio; }
     // a sound card, or a rig (Hamlib) whose own receiver gives the audio: the samples are at the dial, there is no DC spike to tune away from,
     // so a mode's tuneOffsetHz must not move the rig (#358: FT8 on an IC-7300 came out 20 kHz high)
-    bool tunesAtDial() const { return kind == Audio || kind == Hamlib; }
+    // An IQ stream (source_iqstream.cpp) too: its sender has the receiver, so OnAir cannot move it off the dial
+    bool tunesAtDial() const { return kind == Audio || kind == Hamlib || (kind == Native && board == "iqstream"); }
+    // An IQ stream's gain only scales samples that somebody else's receiver took: it changes no noise floor, no overload and no
+    // intermodulation, so nothing that looks for the best gain (auto gain, Optimise gain) has anything to find there
+    bool gainIsDigital() const { return kind == Native && board == "iqstream"; }
     bool network = false;                  // reached over a network link, not USB (set where the name does not say "(network)": a Pluto found by mDNS)
     bool isNetwork() const { return network || name.find(" (network") != std::string::npos; }   // rtl_tcp, SpyServer, KiwiSDR, a Pluto by IP, ...
+};
+
+// A spectrum line that a radio makes itself over the span the engine shows (a KiwiSDR's waterfall: 12 kHz of IQ, but the whole band to look at)
+struct WideLine {
+    std::vector<float> db;   // dB per bin, DC-centred over the radio's sample-rate window around the tuned centre, as many bins as asked
+    uint64_t seq = 0;        // changes with each new line from the radio
 };
 
 class IqSource {
@@ -187,7 +215,14 @@ public:
     virtual bool retune(const TuneSettings& s, std::string& err) = 0; // live changes
     virtual double sampleRate() const = 0;
     virtual bool realtimeHardware() const { return false; }
+    // The radio's own spectrum over [centre - rate/2, centre + rate/2) in `bins` bins, when it has one that shows more than its IQ does (false: use the IQ's)
+    virtual bool wideSpectrum(size_t bins, WideLine& out) { (void)bins; (void)out; return false; }
     virtual std::string statusNote() const { return {}; }   // stream trouble for the status line (overflow counts ...); empty while clean
+    // Fast-scan hooks (sweep::SweepSource forwards them): scanBegin once with the settings and the range of hop centres the scan visits,
+    // retuneFast per hop (s.centerHz is the hop), scanEnd once. The defaults change nothing.
+    virtual bool scanBegin(const TuneSettings&, double /*lowHz*/, double /*highHz*/, double /*stepHz*/) { return false; }   // true: the fast path is taken
+    virtual bool retuneFast(const TuneSettings& s, std::string& err) { return retune(s, err); }
+    virtual void scanEnd() {}
 };
 
 // ---- transmit ---------------------------------------------------------------------------------------------------------------------------
@@ -247,6 +282,9 @@ bool soapySupported();
 // A SoapySDR radio that is not enumerated (a SoapyRemote server the user added) is listed with its ranges unknown (gain 0..0) until it is
 // opened; after a start this fills them from what the radio reported (rate, gain, frequency, settings). True when something changed (#228).
 bool soapyLearnRanges(DeviceInfo& d);
+// Open a SoapySDR radio that is not running, briefly, to learn its ranges and driver settings (getSettingInfo) before the user starts it, so
+// the Radio settings show the driver's own settings (a host, a port, ...) before Play. Nothing is streamed. False when it cannot be opened.
+bool probeSoapyRanges(const DeviceInfo& d);
 // Radios driven by their own libraries when those are installed: RTL-SDR, Airspy, BladeRF, LimeSDR, PlutoSDR, USRP, SDRplay (experimental).
 std::vector<DeviceInfo> listNativeDevices(std::string& err);
 std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d);

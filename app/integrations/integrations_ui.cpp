@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Integrations window (View > Integrations): decoded events out as MQTT messages (optionally with Home Assistant discovery), a webhook post and a
 // JSON-lines file. Everything is off until the user switches a sink on and types the broker / address; no server is ever contacted by default.
 // The password and token are written to integrations/integrations.json (owner-only) and never to a log or the status text. The work is in
 // core/src/integrations; this file is the window, the saved file and the web post.
 #include "../app.h"
+#include "dect2/common/diag.h"
 #include "dect2/automation/engine.h"
 #include "dect2/common/u8file.h"
 #include "dect2/integrations/integrations.h"
@@ -51,6 +55,7 @@ void save() {
     {
         std::ofstream o(dect2::u8file(path), std::ios::binary | std::ios::trunc);
         o << ig::toJson(S.set);
+        if (!o) DIAG(604326, "Writing the integrations file %s failed (the folder may be read-only or the disk full), so the latest settings were not saved.", path.c_str());
     }
     fs::permissions(fs::path(reinterpret_cast<const char8_t*>(path.c_str())), fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);   // the file holds the user's password and token
 }
@@ -63,7 +68,7 @@ void load() {
     std::string err;
     ig::Settings s;
     if (ig::fromJson(ss.str(), s, err)) S.set = s;
-    else S.note = std::string(tr("The integrations file could not be read:")) + " " + err;
+    else { DIAG(638118, "The integrations file could not be read (%s), so the integrations stay off until it is fixed.", err.c_str()); S.note = std::string(tr("The integrations file could not be read:")) + " " + err; }
 }
 
 void apply() {
@@ -81,6 +86,7 @@ void start() {
     ig::global().setPost([](const std::string& url, const std::string& body, const std::vector<std::string>& headers) {
         return plat::postRequest(url, body, "application/json", headers, std::string("OnAir/") + ONAIR_VERSION + " (integrations)");
     });
+    ig::global().setCommandHandler([](const std::string& name, const std::string& payload) { return remoteApiRunCommand(name, payload); });
     ig::global().start();
     apply();
 }
@@ -136,6 +142,12 @@ void mqttTab() {
         ImGui::TextWrapped("%s", tr("Announces five sensors (last aircraft, vessel, APRS station, pager message, radiosonde) and an online / offline state. The announcements are retained, as Home Assistant expects."));
         ch |= field(tr("Discovery prefix"), "hapre", S.haPrefix, sizeof S.haPrefix, m.haPrefix, 200);
         ch |= field(tr("State topic base"), "habase", S.haBase, sizeof S.haBase, m.haBase, 200);
+    }
+    ImGui::Separator();
+    ch |= ImGui::Checkbox(tr("Accept commands over MQTT"), &m.commands);
+    if (m.commands) {
+        ImGui::TextWrapped("%s", tr("Subscribes to <base>/cmd/<name> and runs the receiver controls: start, stop, frequency (145.5MHz), samplerate, gain, autogain, mode, volume, mute, record (iq, audio, stop). The answer goes to <base>/cmdresult. Receive only: there is no transmit command. Anyone who can publish to your broker can retune this receiver, so give the broker a login."));
+        if (!m.haDiscovery) ch |= field(tr("State topic base"), "habase", S.haBase, sizeof S.haBase, m.haBase, 200);
     }
     if (ImGui::Button(tr("Send a test message"))) { apply(); ig::global().sendTest(); }
     ImGui::SameLine();

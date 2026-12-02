@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Placing and configuring one receiver inside a running engine (configureReceiver, muteReceiver, placeReceiver...) and the
 // rules for which modes may run as the second receiver.
 #include "dect2/engine/engine.h"
@@ -268,6 +271,17 @@ void Engine::configureReceiver(int a, double r) {
     case 237: rxFy3m_.configure(r); break;
     case 431: case 432: case 433: case 434: case 435: case 436: case 437: case 438: case 439: case 440: rxHfu_[a - 431].configure(r); break;
     case kHfuHdrFamily + 1: case kHfuAle3gFamily + 1: case kHfuLink11Family + 1: case kHfu4481Family + 1: rxHfm_[a - kHfuExtraActiveFirst].configure(r); break;
+    case 901: rxCats_.configure(r); break;
+    case 911: rxMobitex_.configure(r); break;
+    case 906: rxSidewalk_.configure(r); break;
+    case 910: rxP3i_.configure(r); break;
+    case 905: rxDvbNip_.configure(r); break;
+    case 904: rxLrfhss_.configure(r); break;
+    case 903: { double c; { std::lock_guard<std::mutex> lk(tuneMu_); c = lastTune_.centerHz; } rxAuracast_.configure(r, c); break; }   // Auracast: the capture's RF centre
+    case 907: rxXf_.configure(r); break;
+    case 908: rxWhart_.configure(r); break;
+    case 909: rxMuse_.configure(r); break;
+    case 900: rxRpr_.configure(r); break;
     case 238: rxPh2_.configure(r); break;
     case 239: rxPh3_.configure(r); break;
     case 240: rxPh4_.configure(r); break;
@@ -299,6 +313,7 @@ void Engine::configureReceiver(int a, double r) {
     case 701: rxHrdcp_.configure(r); break;
     case 143: rxModeAc_.configure(r); break;
     case 144: rxBt_.configure(r); break;
+    case 899: rxEspnow_.configure(r); break;
     case 146: rxMilhf_.configure(r); break;
     case 151: rxSbas_.configure(r); break;
     case 152: break;
@@ -317,7 +332,7 @@ void Engine::configureReceiver(int a, double r) {
     case 322: rxTetraDmo_.configure(r); break;
     case 323: rxOpenSky_.configure(r); break;
     case 156: rxMarineVhf_.configure(r); break;
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: rxChv_.configure(r); rxChv_.setService((chv::Service)(a - 341)); break;   // the service of the mode (see engine_start.cpp)
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: rxChv_.configure(r); rxChv_.setService((chv::Service)(a - 341)); break;   // the service of the mode (see engine_start.cpp)
     case 181: rxP25p2_.configure(r); break;
     default: break;
     }
@@ -349,9 +364,17 @@ void Engine::muteReceiver(int a, bool m) {
     case 108: rxCq_.setMuted(m); break;
     case 123: rxKaal_.setMuted(m); break;
     case 156: rxMarineVhf_.setMuted(m); break;
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: rxChv_.setMuted(m); break;
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: rxChv_.setMuted(m); break;
     default: break;   // no sound
     }
+}
+
+void Engine::setVoiceScoutExclusiveAudio(bool enabled) {
+    hunterExclusiveAudio_.store(enabled, std::memory_order_relaxed);
+    // Standard receiver sound is produced independently from wideband VFOs.
+    // It must be muted or it remains audible behind Hunter's selected voice.
+    muteReceiver(activeStd_.load(), enabled);
+    if (secTh_.joinable()) muteReceiver(activeStdFor(secStd_.load()), enabled || !secSound_.load());
 }
 
 void Engine::setSecondarySound(bool on) {
@@ -505,6 +528,16 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 237: rxFy3m_.setSignalOffset(o); break;
     case 431: case 432: case 433: case 434: case 435: case 436: case 437: case 438: case 439: case 440: rxHfu_[a - 431].setSignalOffset(o); break;
     case kHfuHdrFamily + 1: case kHfuAle3gFamily + 1: case kHfuLink11Family + 1: case kHfu4481Family + 1: rxHfm_[a - kHfuExtraActiveFirst].setSignalOffset(o); break;
+    case 901: rxCats_.setSignalOffset(o); break;
+    case 911: rxMobitex_.setSignalOffset(o); break;
+    case 906: rxSidewalk_.setSignalOffset(o); rxSidewalk_.setCentreHz(centreHz); break;
+    case 910: rxP3i_.setSignalOffset(o); break;
+    case 904: rxLrfhss_.setSignalOffset(o); break;
+    case 903: rxAuracast_.setSignalOffset(o); break;
+    case 907: rxXf_.setSignalOffset(o); rxXf_.setCenterHz(centreHz); break;
+    case 908: rxWhart_.setCenterHz(lastDev_.isRadio() ? centreHz : 0.0); break;
+    case 909: rxMuse_.setSignalOffset(o); break;
+    case 900: rxRpr_.setSignalOffset(o); break;
     case 238: rxPh2_.setSignalOffset(o); break;
     case 239: rxPh3_.setSignalOffset(o); break;
     case 240: rxPh4_.setSignalOffset(o); break;
@@ -530,6 +563,7 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 701: rxHrdcp_.setSignalOffset(o); rxHrdcp_.setCenterHz(centreHz); break;
     case 143: rxModeAc_.setSignalOffset(o); break;
     case 144: rxBt_.setSignalOffset(o); rxBt_.setCenterHz(centreHz); break;
+    case 899: rxEspnow_.setSignalOffset(o); rxEspnow_.setCenterHz(centreHz); break;
     case 146: rxMilhf_.setSignalOffset(o); rxMilhf_.setCenterHz(centreHz); break;
     case 151: rxSbas_.setSignalOffset(o); rxSbas_.setCenterHz(centreHz); break;
     case 153: rxArgos_.setSignalOffset(o); rxArgos_.setDialHz(dialHz); break;
@@ -545,7 +579,7 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 322: rxTetraDmo_.setSignalOffset(o); break;
     case 323: rxOpenSky_.setSignalOffset(o); break;
     case 156: rxMarineVhf_.setSignalOffset(o); rxMarineVhf_.setCenterHz(centreHz); rxMarineVhf_.setDialHz(dialHz); break;
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: rxChv_.setSignalOffset(o); rxChv_.setCenterHz(centreHz); rxChv_.setDialHz(dialHz); break;
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: rxChv_.setSignalOffset(o); rxChv_.setCenterHz(centreHz); rxChv_.setDialHz(dialHz); break;
     case 181: rxP25p2_.setSignalOffset(o); break;
     case 134: rxKaws_.setSignalOffset(o); break;
     default: break;   // DMR, ADS-B, Mode S uplink: the channel on the centre, nothing to place

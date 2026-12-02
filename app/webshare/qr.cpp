@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "qr.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 
 namespace webshare {
 

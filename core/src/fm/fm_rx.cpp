@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // FM broadcast radio receiver: channel filter, discriminator, stereo decoder (19 kHz pilot PLL) and RDS (57 kHz BPSK).
 //
 //   input -> channel filter (decimate to ~500 kHz) -> discriminator -> multiplex (MPX) at ~250 kHz
@@ -374,6 +377,7 @@ struct FmReceiver::Impl {
     std::unique_ptr<AudioOut> audio;
     bool silent = false, muted = false;
     float volume = 1.f;
+    std::atomic<float> devGain{1.f};            // setReferenceDeviation(): 75 kHz / the deviation that means full level
     std::function<void(const float*, const float*, size_t)> tap;
 
     Impl() {
@@ -426,15 +430,18 @@ struct FmReceiver::Impl {
         chanPass = pass;
         chan.assign(chanStages.size(), DecimFir<cf32>());
         double r = inRate;
+        // #583: the transition band was 80 kHz whatever the width, so a narrowed filter (100 kHz wide) still let a neighbour 100 kHz away through.
+        // Below the standard width the transition shrinks with it (at least 25 kHz); the standard and wider filters are unchanged.
+        const double trans = pass >= kChanPass ? kChanStop - kChanPass : std::max(25e3, (kChanStop - kChanPass) * pass / kChanPass);
         for (size_t i = 0; i < chanStages.size(); i++) {
             const double out = r / chanStages[i];
             const bool last = i + 1 == chanStages.size();
-            chan[i].design(designLowpass(pass, last ? pass + (kChanStop - kChanPass) : out - pass, r), chanStages[i]);
+            chan[i].design(designLowpass(pass, last ? pass + trans : out - pass, r), chanStages[i]);
             r = out;
         }
     }
 
-    void applyAudio() { if (audio) { audio->setVolume(volume); audio->setMuted(muted); } }
+    void applyAudio() { if (audio) { audio->setVolume(volume * devGain.load(std::memory_order_relaxed)); audio->setMuted(muted); } }
 
     void reset() {
         for (auto& c : chan) c.reset();
@@ -871,6 +878,7 @@ bool FmReceiver::telemetry(FmTelemetry& out, uint64_t lastSeq) {
     return true;
 }
 void FmReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); p_->applyAudio(); }
+void FmReceiver::setReferenceDeviation(double hz) { p_->devGain = hz >= 1000 ? (float)std::min(8.0, std::max(0.125, 75000.0 / hz)) : 1.f; p_->applyAudio(); }
 void FmReceiver::setMuted(bool m) { p_->muted = m; p_->applyAudio(); }
 void FmReceiver::setDeemphasis(double us) {
     p_->deemphUs = us;

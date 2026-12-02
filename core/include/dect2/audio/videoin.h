@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Video capture for the transmitter: cameras and HDMI / SDI capture cards, plus a looping file.
 // The device is never opened until start() — TxSession does that only on START TRANSMITTING.
 #pragma once
@@ -14,6 +17,7 @@ struct VideoInputDevice {
 };
 
 std::vector<VideoInputDevice> listVideoInputs();   // cameras and capture cards; default first when the OS has one
+bool videoInputSupported();                        // this build can open cameras at all (libavdevice v4l2 / dshow, or AVFoundation); Help > Hardware
 
 class VideoIn {
 public:

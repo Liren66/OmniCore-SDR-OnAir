@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Carrier frequency accuracy meter: tune a carrier of a known frequency (a time-signal or broadcast station, a GPS-locked beacon, a calibrator) and read the error of the radio
 // in Hz and in parts per million of the tuned frequency. Every window the carrier is found in a +-2.8 kHz window (a Hann-windowed FFT of 1 to 2 s, a power of two of samples, log-parabolic peak), its offset from the
 // tuned frequency and its carrier-to-noise-density ratio are taken. From the readings: the average and the scatter of the last ten, the drift (straight-line fit over up to four minutes,
@@ -33,6 +36,7 @@ public:
         });
     }
     void fill(X40Telemetry& t) const override {
+        t.freqAcc = X40FreqAcc{};
         if (!have_) { t.headline = "waiting for data"; return; }
         if (lost_) { t.headline = "no carrier in +-2.8 kHz of the tuned frequency"; return; }
         const int m = (int)rd_.size(), k = std::min(m, 10);
@@ -40,6 +44,7 @@ public:
         double var = 0; for (int i = m - k; i < m; i++) var += (rd_[i].hz - mean) * (rd_[i].hz - mean); const double sd = k > 1 ? std::sqrt(var / (k - 1)) : 0;
         t.headline = centre_ > 0 ? fmt("carrier %+.2f Hz = %+.3f ppm from the tuned frequency (C/N0 %.0f dB-Hz)", mean, mean / centre_ * 1e6, cn0_) : fmt("carrier %+.2f Hz from the tuned frequency (C/N0 %.0f dB-Hz)", mean, cn0_);
         t.facts.push_back({"offset", fmt("%+.2f Hz (mean of the last %d readings, scatter %.2f Hz)", mean, k, sd)});
+        t.freqAcc = X40FreqAcc{true, nRead_, mean, sd, centre_};
         if (centre_ > 0) t.facts.push_back({"error", fmt("%+.3f ppm of %.6f MHz", mean / centre_ * 1e6, centre_ / 1e6)});
         t.facts.push_back({"carrier to noise density", fmt("%.1f dB-Hz", cn0_)});
         if (m >= 8) {
@@ -49,15 +54,18 @@ public:
             t.facts.push_back({"drift", centre_ > 0 ? fmt("%+.3f ppm per hour (%+.4f Hz/s)", slope * 3600 / centre_ * 1e6, slope) : fmt("%+.4f Hz/s", slope)});
         }
         std::string av;
+        X40Plot ap; ap.title = "Allan deviation"; ap.xLabel = "averaging time"; ap.xUnit = "s"; ap.logX = ap.logY = true;
+        ap.yLabel = centre_ > 0 ? "Allan deviation" : "Allan deviation (Hz)"; ap.yUnit = centre_ > 0 ? "" : "Hz";
+        X40PlotSeries as; as.name = "ADEV";
+        std::vector<double> yv; yv.reserve(rd_.size()); for (const Rd& r : rd_) yv.push_back(r.hz);
         for (int tau = 1; tau <= 16; tau *= 2) {
             // Allan deviation of the offset at tau = 2 * tau seconds: non-overlapping averages of `tau` readings
-            const int groups = m / tau; if (groups < 4) break;
-            std::vector<double> y; for (int g = 0; g < groups; g++) { double s = 0; for (int i = 0; i < tau; i++) s += rd_[g * tau + i].hz; y.push_back(s / tau); }
-            double s2 = 0; for (size_t g = 1; g < y.size(); g++) s2 += (y[g] - y[g - 1]) * (y[g] - y[g - 1]);
-            const double adevHz = std::sqrt(s2 / (2.0 * (y.size() - 1)));
+            const double adevHz = x40Adev(yv, (size_t)tau); if (adevHz < 0) break;
             if (!av.empty()) av += ", ";
             av += centre_ > 0 ? fmt("%.1f s: %.2e", tau * winSec_, adevHz / centre_) : fmt("%.1f s: %.3f Hz", tau * winSec_, adevHz);
+            if (adevHz > 0) as.pts.push_back({tau * winSec_, centre_ > 0 ? adevHz / centre_ : adevHz});
         }
+        if (as.pts.size() >= 2) { ap.series.push_back(as); t.plots.push_back(ap); }
         t.facts.push_back({"Allan deviation", av.empty() ? std::string("after about 15 readings") : av});
         t.facts.push_back({"readings", fmt("%d (one every %.2f s)", nRead_, winSec_)});
     }

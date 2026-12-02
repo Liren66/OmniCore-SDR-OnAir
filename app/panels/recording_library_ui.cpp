@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The recording library: the recordings in the recordings folder, with what their sidecars say (length, rate, centre frequency and the mode
 // they were made in) and two actions per row. Open makes the recording the IQ file source; Re-analyse does the same and then opens the
 // chosen mode (by default the one the recording was made in). Opened from the "Library" button in the diagnostics row. Lists only the
@@ -132,6 +135,13 @@ void recordingLibraryUi(App& a) {
     if (!gLib.open) return;
     firstWindowSize(900 * gUi, 440 * gUi);
     if (!ImGui::Begin("Recording library###reclib", &gLib.open)) { ImGui::End(); return; }
+    recordingLibraryBody(a);
+    ImGui::End();
+}
+
+// The library's contents, drawn into the current window: the window above, or a drawer tab.
+void recordingLibraryBody(App& a) {
+    const std::string dir = recordingsDir();
     if (ImGui::Button("Refresh")) reload(dir);
     ImGui::SameLine();
     ImGui::TextDisabled("%s", dir.c_str());
@@ -243,5 +253,4 @@ void recordingLibraryUi(App& a) {
         if (ImGui::Button(tr("Cancel##rectag"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    ImGui::End();
 }

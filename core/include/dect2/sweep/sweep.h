@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Fast wideband sweep scanner (rtl_power style): hops the tuner across a range, averages FFT power in fixed-width bins, stitches the hops
 // into one trace, measures the noise floor robustly (percentile of the bin power, corrected for the bias of averaged noise) and finds
 // signals above floor + threshold. Source-agnostic: see SweepSource (the radio adapter is IqSweepSource, tests use a fake one).
@@ -19,6 +22,7 @@ struct SweepConfig {
     double dwellSec = 0.010;      // capture time per hop (after the settle time); sets how many FFTs are averaged
     double settleSec = 0.003;     // discarded after each retune (calibrateSettle() measures it)
     double cropFrac = 0.15;       // fraction of the rate dropped at each edge of a hop (filter roll-off)
+    bool flattenHops = false;     // level-match the hops at their seams, so a gain step between retunes does not show (flattenHopGains); the panorama sets it
     double overlap = 0.5;         // FFT block overlap (Hann window)
     bool dcSkip = true;           // remove the DC spike: subtract the mean and replace the three bins at DC by their neighbours
     double floorPercentile = 50;  // noise floor = this percentile of the bin power of a hop (bias-corrected); raise it on empty bands, lower in crowded ones
@@ -26,6 +30,13 @@ struct SweepConfig {
     double minIntervalSec = 0;    // a sweep never starts sooner than this after the previous one (schedule / battery)
     int maxSweeps = 0;            // 0 = until stopped
     int threads = 0;              // 0 = the shared pool
+};
+
+// What a fast scan is about to do, for a driver that can retune faster when it knows (see SweepSource::scanBegin)
+struct ScanHints {
+    double stepHz = 0;              // nominal spacing of the hops (0 when there is one hop)
+    double dwellSec = 0;            // capture per hop after the settle
+    double lowHz = 0, highHz = 0;   // range swept: lowest and highest hop centre
 };
 
 // Where the samples come from. retune() returns when the radio is on the new frequency (the settle time is the caller's job).
@@ -36,6 +47,11 @@ public:
     virtual size_t capture(cf32* out, size_t n) = 0;   // blocks until n samples are there; returns how many came (< n: the source ended)
     virtual double sampleRate() const = 0;
     virtual void discard(double /*seconds*/) {}         // throw away what the radio delivered meanwhile (settle time)
+    // Fast-scan hooks. The fast scanner calls scanBegin once, retuneFast per hop and scanEnd once. A driver that can retune faster during a
+    // scan overrides them; the defaults change nothing (scanBegin returns false, retuneFast is retune, scanEnd does nothing).
+    virtual bool scanBegin(const ScanHints&) { return false; }   // true: the driver takes its fast path for this scan
+    virtual bool retuneFast(double centerHz, std::string& err) { return retune(centerHz, err); }
+    virtual void scanEnd() {}
 };
 
 struct Detection {
@@ -87,6 +103,11 @@ struct HopPlan {
 };
 HopPlan planHops(const SweepConfig& c, double sourceRateHz);
 
+// Gain flattening for contiguous hops (SweepConfig::flattenHops): hop h is hopBins wide. Returns the dB offset of each hop, averaging to zero, so that
+// its lower edge meets the upper edge of the hop before it. The step is a trimmed mean over edgeBins bins each side of the seam, so one strong signal
+// on a seam does not move it and the noise of a single bin does not either. Fewer than two hops give zeros.
+std::vector<float> flattenHopGains(const std::vector<float>& db, size_t hopBins, size_t edgeBins);
+
 // One complete sweep. false: cancelled or the source failed (err)
 bool runSweep(SweepSource& src, const SweepConfig& c, Sweep& out, std::string& err, const std::atomic<bool>* cancel = nullptr);
 // Repeats sweeps (honouring minIntervalSec / maxSweeps) and hands every one to onSweep; stops when cancel is set or onSweep returns false
@@ -130,7 +151,14 @@ public:
     size_t capture(cf32* out, size_t n) override;
     double sampleRate() const override;
     void discard(double seconds) override;
+    bool scanBegin(const ScanHints& h) override;          // forwards to the driver's IqSource (see IqSource::scanBegin)
+    bool retuneFast(double centerHz, std::string& err) override;
+    void scanEnd() override;
+    void setFastReads(bool on) { base_.scanMode = on; fast_ = on; }   // before open(): small USB blocks (scan mode); off = normal streaming
+    void useSourceForTest(std::unique_ptr<IqSource> s) { src_ = std::move(s); open_ = true; }   // tests: a fake driver instead of a radio
 private:
+    bool fast_ = false;
+    double retuneAt_ = 0;   // steady-clock seconds when the last retune started
     DeviceInfo dev_;
     TuneSettings base_;
     std::unique_ptr<IqSource> src_;

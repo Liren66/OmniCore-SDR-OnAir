@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "app.h"
+#include "dect2/common/diag.h"
 #include "wefax_gallery.h"
 #include "platform/platform.h"
 #include "dect2/marine/wefax_archive.h"
 #include "dect2/marine/wefax_rotate.h"
+#include "dect2/marine/wefax_phase.h"
 #include "dect2/marine/marine_wefax_stations.h"
 #include "dect2/engine/updater.h"
 #include <algorithm>
@@ -157,22 +162,45 @@ void makeThumb(const std::string& base) {
 void rotateSaved(const std::string& base, int turns) {
     int w = 0, h = 0; std::vector<uint32_t> px;
     const fs::path png = P(folder()) / P(base + ".png");
-    if (!plat::decodeImage(U(png), w, h, px) || w <= 0 || h <= 0) { g.msg = "could not read the picture"; return; }
+    if (!plat::decodeImage(U(png), w, h, px) || w <= 0 || h <= 0) { DIAG(201001, "The saved weather fax picture %s could not be read for rotating, so it was left as it is.", base.c_str()); g.msg = "could not read the picture"; return; }
     FaxImage grey;
     grey.pix.resize(px.size());
     for (size_t i = 0; i < px.size(); i++) grey.pix[i] = (uint8_t)(px[i] & 0xFF);
     FaxImage o;
     wefaxRotate(grey.pix.data(), w, h, turns, o.pix, o.width, o.height);
     const fs::path tmp = P(folder()) / P(base + ".rot.png");
-    if (!writeGreyPng(tmp, o)) { g.msg = "could not write the rotated picture"; return; }
+    if (!writeGreyPng(tmp, o)) { DIAG(198735, "Writing the rotated weather fax picture %s failed (the disk may be full), so the picture was not rotated.", base.c_str()); g.msg = "could not write the rotated picture"; return; }
     std::error_code ec;
     fs::rename(tmp, png, ec);
-    if (ec) { fs::remove(tmp, ec); g.msg = "could not replace the picture"; return; }
+    if (ec) { DIAG(387132, "Replacing the weather fax picture %s with its rotated copy failed, so the picture was not rotated.", base.c_str()); fs::remove(tmp, ec); g.msg = "could not replace the picture"; return; }
     auto mi = g.meta.find(base);
     if (mi != g.meta.end()) { mi->second.width = o.width; mi->second.height = o.height; writeMeta(base); }
     g.thumbs.erase(base);
     g.bigBase.clear();                  // reloaded by the big view
     g.msg = "rotated";
+    g.dirty = true;
+}
+
+// Phases a saved chart: every line moves `shift` pixels to the right (circular); `automatic` searches the black margin bar instead.
+// The PNG is rewritten, so a wrong step is undone by the opposite shift.
+void phaseSaved(const std::string& base, int shift, bool automatic) {
+    int w = 0, h = 0; std::vector<uint32_t> px;
+    const fs::path png = P(folder()) / P(base + ".png");
+    if (!plat::decodeImage(U(png), w, h, px) || w <= 0 || h <= 0) { g.msg = "could not read the picture"; return; }
+    std::vector<uint8_t> grey(px.size());
+    for (size_t i = 0; i < px.size(); i++) grey[i] = (uint8_t)(px[i] & 0xFF);
+    if (automatic) shift = wefaxPhaseAuto(grey.data(), w, h);
+    if (wefaxPhaseWrap(shift, w) == 0) { g.msg = automatic ? "no black bar found" : ""; return; }
+    FaxImage o; o.width = w; o.height = h;
+    wefaxPhaseShift(grey.data(), w, h, shift, o.pix);
+    const fs::path tmp = P(folder()) / P(base + ".rot.png");
+    if (!writeGreyPng(tmp, o)) { g.msg = "could not write the phased picture"; return; }
+    std::error_code ec;
+    fs::rename(tmp, png, ec);
+    if (ec) { fs::remove(tmp, ec); g.msg = "could not replace the picture"; return; }
+    g.thumbs.erase(base);
+    g.bigBase.clear();                  // reloaded by the big view
+    g.msg = "phased";
     g.dirty = true;
 }
 
@@ -219,9 +247,28 @@ void bigView(App&) {
     ImGui::SameLine();
     if (ImGui::SmallButton("180")) { rotateSaved(g.sel, 2); return; }
     ImGui::SameLine();
+    {   // hand phasing of the saved picture: the slider shows the step, it is applied when you let go (the PNG is rewritten)
+        static int step = 0; static std::string stepFor;
+        if (stepFor != g.sel) { step = 0; stepFor = g.sel; }
+        const int pw = g.bigW > 1 ? g.bigW : 2;
+        ImGui::TextDisabled("Phase");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("-##gph-")) { phaseSaved(g.sel, -1, false); return; }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(160 * gUi);
+        ImGui::SliderInt("##gphase", &step, -(pw / 2), pw / 2, "%d px");
+        if (ImGui::IsItemDeactivatedAfterEdit()) { const int s = step; step = 0; phaseSaved(g.sel, s, false); return; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Slide every line of this saved chart sideways (wrapping round), for a chart whose black margin bar is in the middle. Applied when you let go; the PNG on disk is rewritten, the opposite shift undoes it.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+##gph+")) { phaseSaved(g.sel, 1, false); return; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Auto##gpha")) { phaseSaved(g.sel, 0, true); return; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Finds the darkest vertical bar and moves it to the left edge.");
+    }
+    ImGui::SameLine();
     if (ImGui::SmallButton("Copy path")) ImGui::SetClipboardText(U(P(folder()) / P(g.sel + ".png")).c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("fit")) { g.zoom = 0; g.pan = ImVec2(0, 0); }
+    if (ImGui::SmallButton(tr("fit"))) { g.zoom = 0; g.pan = ImVec2(0, 0); }
     ImGui::SameLine();
     if (ImGui::SmallButton("1:1")) g.zoom = 1;
     ImGui::PushTextWrapPos(0);

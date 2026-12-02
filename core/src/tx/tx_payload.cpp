@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Transmit payload: turn the operator's own strings (callsign, text, a file) into a ModeSynth. Empty fields keep the mode's demo signal.
 #include "dect2/tx/tx.h"
 #include "dect2/acars/acars_gen.h"
@@ -26,6 +29,7 @@
 #include "dect2/hfdig/hfdig_gen.h"
 #include "dect2/hfdig/hfdig_hamdrm.h"
 #include "dect2/hfdig/hfdig_kbd.h"
+#include "dect2/ham/ham_kbd.h"
 #include "dect2/hfdig/hfdig_rtty.h"
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/hfdl/hfdl_gen.h"
@@ -446,6 +450,7 @@ std::unique_ptr<ModeSynth> makeTxPayloadSynth(const TxModeSpec& m, const TxReque
                 k.cfg.variant = std::max(0, std::min(kbdVariantCount(k.cfg.family) - 1, (int)std::lround(r.o("kbd.variant", kbdDefaultVariant(k.cfg.family)))));
             }
             k.cfg.autoParams = false;
+            k.cfg.edgeTones = ham::kbdEdgeTones();   // the same switch as the ham keyboard (Settings, ham.oliviaEdgeTones)
             auto audio = makeKbdTx(k);
             // the sideband is the mode's own key kbd.lsb, not r.variant: that is another payload's field (the RTTY sideband, the PSK variant, the SSTV
             // mode), which put the signal on the lower sideband, below the dial, whenever it was 1 (#225)
@@ -694,6 +699,8 @@ std::unique_ptr<ModeSynth> makeTxPayloadSynth(const TxModeSpec& m, const TxReque
         extra.ident = r.name.empty() ? r.callsign : r.name;
         if (r.pullAudio) extra.pullAudio = r.pullAudio;
         if (r.pullVideo) extra.pullVideo = r.pullVideo;
+        if (r.pullAspect) extra.pullAspect = r.pullAspect;
+        extra.aspect = std::max(0, std::min(2, (int)std::lround(r.o("atv.aspect", 0))));   // picture format: Auto, 4:3, 16:9 (atv_aspect.h)
         auto vid = makeAtvSynth(s, rate, extra);
         if (vid) return vid;
         return nullptr;

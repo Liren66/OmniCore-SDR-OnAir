@@ -1,14 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Airband screens: the channel list with live levels and squelch, adding and editing channels (validated to the 25 / 8.33 kHz raster),
 // scan, squelch and hang, the activity log, and the band spectrum with a marker for every channel.
 #include "app.h"
 #include "../d40/d40_ui.h"
 #include "transcribe/transcribe_app.h"
 #include "ui/ui_common.h"
+#include "ui/kit/kit.h"
 #include "gfx/plot.h"
 #include "dect2/airband/airband_gen.h"
 #include "dect2/airband/airband_mil.h"
 #include "airband/airport_ui.h"
 #include "dect2/airband/airband_store.h"
+#include "dect2/airband/airband_blacklist.h"
 #include "dect2/airband/airband_tel.h"
 #include "dect2/airband/airband_clips.h"
 #include "state/recdir.h"
@@ -31,6 +36,12 @@ struct State {
     float squelch = 6, hang = 0.5f;
     bool nrOn = false; float nrStr = 80;   // neural noise remover
     bool scan = false, hold = false;
+    bool autoOn = true, hopOn = true;    // 4.5: open what keys up by itself, hop across the whole band (no list needed)
+    bool hopBusy = false; double hopMhz = 0;   // the last move the scanner made by itself: why (busy / next) and where (MHz)
+    double nextHopLog = 0;              // the event log gets a move note at most every 5 s of signal time
+    uint32_t hopSeen = 0;                // the last hop the receiver asked for that was acted on
+    double nextLearnSave = 0;
+    std::string learnSaved;
     bool onlyActive = false;             // channels list: only those open or heard in the last 30 s
     bool defaultList = false;            // the list is the built-in one (test signal) or empty, never saved by the user
     int lastKind = -1;
@@ -38,6 +49,9 @@ struct State {
     int view = 0;                        // 0 channels, 1 on the air, 2 activity, 3 spectrum
     char addName[24] = "", addLabel[32] = "";
     std::string addErr;
+    std::vector<double> black;           // 587: carriers the autonomous scanner never opens (saved as airBlack)
+    char blackAdd[24] = "";
+    std::string blackErr;
     int editing = -1;
     bool editFocus = false;              // the rename field takes the keyboard on its first frame
     char editLabel[32] = "";
@@ -67,6 +81,8 @@ void save() {
     S.defaultList = false;
     d.setB("airHold", S.hold); d.setB("airOnlyActive", S.onlyActive);
     d.setB("airNr", S.nrOn); d.setD("airNrStr", S.nrStr);
+    d.setB("airAuto", S.autoOn); d.setB("airHop", S.hopOn);
+    d.setS("airBlack", dect2::airbandBlacklistEncode(S.black));
     d.flush();
     S.dirty = true;
 }
@@ -86,6 +102,9 @@ void load(const App& a) {
     S.squelch = (float)d.getD("airSquelch", 6); S.hang = (float)d.getD("airHang", 0.5); S.scan = d.getB("airScan", false);
     S.nrOn = d.getB("airNr", false); S.nrStr = (float)std::clamp(d.getD("airNrStr", 80), 0.0, 100.0);
     S.rec = d.getB("airRecEach", false);
+    S.autoOn = d.getB("airAuto", true); S.hopOn = d.getB("airHop", true);
+    S.black = dect2::airbandBlacklistDecode(d.getS("airBlack", ""));
+    S.learnSaved = d.getS("airLearn", "");
 }
 
 std::string clipFolder() { return recordingsDir() + "/airband"; }
@@ -114,6 +133,41 @@ const dect2::AirbandChannelState* stateOf(const App& a, size_t i) {
 // ---------------------------------------------------------------- the controls
 
 void controls(App& a) {
+    if (ImGui::Checkbox(tr("Auto##airauto"), &S.autoOn)) save();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Open every carrier that keys up on the airband raster by itself: no list and no airport needed. 121.500 (guard) is always open and has priority. What it hears is remembered."));
+    const bool blackOpen = ImGui::TreeNode("airblack", "%s (%d)", tr("Blacklist"), (int)S.black.size());   // 587: carriers the scanner never opens
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Carriers listed here are never opened by Auto. Block one from the seen carriers below, or type its frequency."));
+    if (blackOpen) {
+        ImGui::SetNextItemWidth(120 * gUi);
+        ImGui::InputText("##airblackadd", S.blackAdd, sizeof S.blackAdd);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Add##airblack"))) {
+            double f = 0; bool n833 = false;
+            if (dect2::airbandParse(S.blackAdd, f, n833)) {
+                if (!dect2::airbandBlocked(f, S.black)) S.black.push_back(f);
+                S.blackAdd[0] = 0; S.blackErr.clear(); save();
+            } else S.blackErr = tr("not a channel: 118.000 - 136.990 on the 25 or 8.33 kHz raster, or 225.000 - 399.975 (military UHF) on the 25 kHz raster");
+        }
+        if (!S.blackErr.empty()) ImGui::TextDisabled("%s", S.blackErr.c_str());
+        int drop = -1;
+        for (size_t i = 0; i < S.black.size(); i++) {
+            const double f = S.black[i], m = std::fmod(f, 25e3);
+            const bool is833 = std::min(m, 25e3 - m) > 1;
+            ImGui::PushID((int)i);
+            ImGui::Text("%s", dect2::airbandName(f, is833).c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Remove##airblack"))) drop = (int)i;
+            ImGui::PopID();
+        }
+        if (drop >= 0) { S.black.erase(S.black.begin() + drop); save(); }
+        ImGui::TreePop();
+    }
+    {
+        flowNext(6 * gUi);
+        if (ImGui::Checkbox(tr("Hop across the band##airhop"), &S.hopOn)) save();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("When the radio cannot take the whole band (or your whole channel list) at once: it moves between captures by itself, stays where something is said, and comes back to busy ones more often. Channels marked P are visited at least every fourth move. A list that fits in one capture never hops."));
+    }
+    flowNext(12 * gUi);
     if (ImGui::Checkbox("Scan", &S.scan)) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play one channel at a time: stop on the first that opens (the priority channel first), go on 2 s after it closed.\nOff: every open channel is mixed; an open priority channel pushes the others 12 dB down.");
     if (S.scan) {
@@ -225,20 +279,33 @@ void led(ImU32 col) {
     ImGui::SameLine(0, 2 * gUi);
 }
 
+// The panel's one warning line, queued for kit::warnFlush: channels outside what the radio takes in (the capture
+// buttons follow it), else the scanner note
+void queueWarning(const App& a) {
+    if (!live(a)) return;
+    const auto& t = a.rx.airband;
+    int in = 0;
+    for (size_t i = 0; i < t.channels.size() && i < S.chans.size(); i++) in += t.channels[i].inBand;
+    if (!S.chans.empty() && !(t.channels.size() < S.chans.size() || in == (int)S.chans.size())) {
+        char b[192];
+        if (in) snprintf(b, sizeof b, tr("%d of %zu channels are outside what the radio takes in now. Tune to a capture:"), (int)S.chans.size() - in, S.chans.size());
+        else snprintf(b, sizeof b, tr("None of the %zu channels is inside what the radio takes in now. Tune to a capture:"), S.chans.size());
+        kit::warnLine(2, b);
+        return;
+    }
+    if (t.hopOn && S.hopOn && t.hopGroups > 1) kit::warnLine(1, tr("Scanning: moves to busy channels by itself — turn off Hop across the band to stay on one frequency"));
+}
+
 // What is in the list but outside what the radio takes in: one button per capture that holds some of it
 void captureBanner(App& a) {
     if (!live(a) || S.chans.empty()) return;
     const auto& t = a.rx.airband;
     int in = 0;
-    for (const auto& c : t.channels) in += c.inBand;
-    if (t.channels.size() != S.chans.size() || in == (int)S.chans.size()) return;
+    for (size_t i = 0; i < t.channels.size() && i < S.chans.size(); i++) in += t.channels[i].inBand;
+    if (t.channels.size() < S.chans.size() || in == (int)S.chans.size()) return;
     std::vector<double> f;
     for (const auto& c : S.chans) f.push_back(c.freqHz);
     const auto g = dect2::airbandPlanGroups(f, dect2::airbandUsableSpanHz(a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate));
-    ImGui::PushTextWrapPos(0);
-    if (in) ImGui::TextColored(pal::warnAmber(), tr("%d of %zu channels are outside what the radio takes in now. Tune to a capture:"), (int)S.chans.size() - in, S.chans.size());
-    else ImGui::TextColored(pal::warnAmber(), tr("None of the %zu channels is inside what the radio takes in now. Tune to a capture:"), S.chans.size());
-    ImGui::PopTextWrapPos();
     for (size_t k = 0; k < g.size(); k++) {
         char b[96];
         snprintf(b, sizeof b, "%.3f - %.3f MHz (%zu)##capt%zu", g[k].loHz / 1e6, g[k].hiHz / 1e6, g[k].members.size(), k);
@@ -253,6 +320,10 @@ void channelView(App& a) {
     airportSection(a, applyChannels);
     addRow(a);
     ImGui::Spacing();
+    queueWarning(a);
+    ImGui::PushTextWrapPos(0);
+    kit::warnFlush();
+    ImGui::PopTextWrapPos();
     captureBanner(a);
     const auto& tel = a.rx.airband;
     if (live(a) && !S.chans.empty()) {
@@ -261,6 +332,25 @@ void channelView(App& a) {
         for (const auto& c : tel.channels) { inBand += c.inBand; if (c.open) { open++; names += (names.empty() ? "" : ", ") + (c.label.empty() ? c.name : c.label); } }
         if (open) ImGui::TextColored(pal::okGreen(), tr("On air: %s"), names.c_str());
         else if (inBand) ImGui::TextDisabled("%s", tr("No signal: every channel is quiet."));
+    }
+    if (S.autoOn) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Auto opens every carrier that transmits. Use Listen to hear a carrier you see. Guide: docs/AIRBAND-AUTO.md")); ImGui::PopTextWrapPos(); }   // #668
+    if (live(a) && S.hopOn && tel.hopOn && tel.hopGroups > 1) {   // the scanner moves the dial by itself: its warning line is queued above
+        ImGui::PushTextWrapPos(0);
+        if (S.hopMhz > 0) ImGui::TextDisabled(tr("Now at %.3f MHz, moved there: %s"), S.hopMhz, (S.hopBusy ? tr("busy") : tr("next")));
+        if (tel.hopNextHz > 0) ImGui::TextDisabled(tr("Window %d of %d, next %.3f MHz"), tel.hopGroup + 1, tel.hopGroups, tel.hopNextHz / 1e6);
+        ImGui::PopTextWrapPos();
+    }
+    if (live(a) && tel.autoMode) {   // what the scanner opened by itself
+        std::string on, idle;
+        for (size_t i = S.chans.size(); i < tel.channels.size(); i++) {
+            const auto& c = tel.channels[i];
+            std::string& dst = c.open ? on : idle;
+            dst += (dst.empty() ? "" : ", ") + c.name + (c.label == "guard" ? " (guard)" : c.continuous ? " (continuous)" : "");
+        }
+        if (!on.empty()) ImGui::TextColored(pal::okGreen(), tr("Auto, on air: %s"), on.c_str());
+        if (!idle.empty()) ImGui::TextDisabled(tr("Auto, watching: %s"), idle.c_str());
+        if (on.empty() && idle.empty()) ImGui::TextDisabled("%s", tr("Auto: waiting for a carrier to key up."));
+        if (tel.hopOn && tel.hopGroups > 1 && S.chans.empty()) ImGui::TextDisabled(tr("Scanning the band in %d captures, now %d."), tel.hopGroups, tel.hopGroup + 1);
     }
     const int nc = 11;
     if (!ImGui::BeginTable("##airch", nc, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()))) return;
@@ -365,7 +455,7 @@ void channelView(App& a) {
         ImGui::TableNextColumn(); if (ImGui::Checkbox("##s", &c.solo)) save();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: while any channel is solo, only the solo channels play.");
         ImGui::TableNextColumn();
-        if (ImGui::Checkbox("##p", &c.priority)) { if (c.priority) for (size_t k = 0; k < S.chans.size(); k++) if (k != i) S.chans[k].priority = false; save(); }
+        if (ImGui::Checkbox("##p", &c.priority)) save();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Priority: takes over the scan when it opens, and pushes the other channels down in the mix.");
         ImGui::PopID();
     }
@@ -400,7 +490,8 @@ void seenView(App& a) {
     }
     if (v.empty()) { flowNext(8 * gUi); ImGui::TextDisabled("%s", tr("Nothing yet: carriers show here a moment after they start transmitting.")); }
     flowEnd();
-    if (!v.empty() && v.front()->approx) ImGui::TextColored(pal::warnAmber(), "%s", tr("The radio's tuning error is not measured yet: names may be off by a channel."));
+    if (!v.empty() && v.front()->approx) kit::warnLine(1, tr("The radio's tuning error is not measured yet: names may be off by a channel."));
+    kit::warnFlush();
     if (!ImGui::BeginTable("##airseen", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Airport"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Heard");
@@ -421,10 +512,16 @@ void seenView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%u", x.hits);
         ImGui::TableNextColumn(); if (x.activeNow) ImGui::TextColored(pal::okGreen(), "%s", tr("now")); else ImGui::TextDisabled("%.0f s", a.rx.airband.timeSec - x.lastSec);
         ImGui::TableNextColumn();
+        if (ImGui::SmallButton(tr("Listen##seen"))) a.engine.airband().listenTo(x.freqHz, x.is833);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Hear it now without adding it to the list."));
+        ImGui::SameLine();
         if (ImGui::SmallButton(tr("Add##seen"))) {
             dect2::AirbandChannel c; c.freqHz = x.freqHz; c.is833 = x.is833; c.label = lb;
             applyChannels({c}, false);
         }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Block##seen"))) { if (!dect2::airbandBlocked(x.freqHz, S.black)) S.black.push_back(x.freqHz); save(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Auto never opens this carrier by itself. Undo it in Blacklist."));
         ImGui::PopID();
     }
     ImGui::EndTable();
@@ -464,7 +561,7 @@ void activityView(App& a) {
 
 void spectrumView(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Every channel of the list: green while open, the light band its filter (8.33 kHz: +-3.4 kHz, 25 kHz: +-5 kHz).");
+    ImGui::TextDisabled("Every channel of the list: green while open, the light band its filter (8.33 kHz: +-3.4 kHz, 25 kHz: +-5 kHz). Click the spectrum to hear that channel now.");
     ImGui::PopTextWrapPos();
     if (!plt::BeginPlot("##airspec", ImVec2(-1, ImGui::GetContentRegionAvail().y), plt::Flags_NoLegend | plt::Flags_NoTitle)) return;
     plt::SetupAxes("frequency (MHz)", "dBFS/bin");
@@ -496,6 +593,14 @@ void spectrumView(App& a) {
         plt::Spec ss; ss.LineColor = pal::accent(); ss.LineWeight = 1.2f;
         plt::PlotLine("spectrum", x.data(), y.data(), (int)std::min(x.size(), y.size()), ss);
     }
+    // a click on the spectrum: hear the nearest channel of the raster now (without adding it to the list)
+    if (live(a) && plt::IsPlotHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const double hz = plt::GetPlotMousePos().x * 1e6 - a.rx.airband.cfoHz;
+        double f = 0; bool n833 = false;
+        const double k25 = std::round(hz / 25e3) * 25e3, k833 = 118e6 + std::round((hz - 118e6) / (25e6 / 3000)) * (25e6 / 3000);
+        if (hz >= 117.99e6 && hz <= 137.01e6) { f = std::fabs(hz - k25) <= 3000 ? k25 : k833; n833 = f != k25; } else if (hz > 224.9e6 && hz < 400.1e6) f = k25;
+        if (f > 0) a.engine.airband().listenTo(f, n833);
+    }
     plt::EndPlot();
 }
 
@@ -514,6 +619,8 @@ void tick(App& a) {
     dect2::AirbandReceiver& r = a.engine.airband();
     r.setNoiseRemover(S.nrOn, S.nrStr / 100.f);
     if (!S.wasRunning || S.dirty) {
+        r.setAuto(S.autoOn); r.setHop(S.hopOn); r.setBlacklist(S.black);
+        if (!S.wasRunning && !S.learnSaved.empty()) r.setLearnedState(S.learnSaved);
         r.setChannels(S.chans); r.setSquelchDb(S.squelch); r.setHangSec(S.hang); r.setScan(S.scan); r.setScanHold(S.hold);
         clipChannels();
         S.dirty = false;
@@ -525,6 +632,23 @@ void tick(App& a) {
     if (!S.clips) { S.clips = std::make_shared<dect2::AirbandClipWriter>(clipFolder()); S.clips->setEnabled(S.rec); clipChannels(); }
     if (!S.wasRunning) { clipChannels(); r.setClipWriter(S.clips); }
     for (auto& c : S.clips->takeFinished()) { S.fresh.insert(S.fresh.begin(), c); if (S.fresh.size() > 300) S.fresh.pop_back(); }
+    if (live(a)) {
+        const auto& t = a.rx.airband;
+        if (S.hopOn && t.hopSeq != S.hopSeen && t.hopTargetHz > 0) {
+            S.hopSeen = t.hopSeq; airportTuneCentre(a, t.hopTargetHz);
+            S.hopBusy = t.hopBusy; S.hopMhz = t.hopTargetHz / 1e6;
+            if (t.timeSec >= S.nextHopLog || t.timeSec < S.nextHopLog - 60) {   // one note per 5 s at most: a move every few seconds would flood the log
+                S.nextHopLog = t.timeSec + 5;
+                char buf[120]; snprintf(buf, sizeof buf, "Airband scan: moved to %.3f MHz (%s)", S.hopMhz, S.hopBusy ? "busy" : "next");
+                a.engine.log(buf);
+            }
+        }
+        if (t.timeSec >= S.nextLearnSave || t.timeSec < S.nextLearnSave - 120) {   // what was learned goes with the settings now and then
+            S.nextLearnSave = t.timeSec + 30;
+            const std::string l = r.learnedState();
+            if (!l.empty() && l != S.learnSaved) { S.learnSaved = l; plat::prefs().setS("airLearn", l); plat::prefs().flush(); }
+        }
+    }
     S.wasRunning = true;
     (void)run;
 }

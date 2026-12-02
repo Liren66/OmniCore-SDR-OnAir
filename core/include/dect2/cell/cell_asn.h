@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers: ASN.1 unaligned PER of the broadcast system information (3GPP TS 36.331 for LTE, 38.331 for NR, 44.018 for GSM is
 // in cell_gsm.h). Only the cell's public broadcast is read: SIB1 (operator, area, cell identity, scheduling), SIB2 (common radio
 // configuration), SIB3/4/5 (reselection and neighbours), SIB9 (home eNB name), SIB10/11/12 (public warnings), SIB16 (time). Nothing subscriber-related exists in these messages.
@@ -40,6 +43,9 @@ int bitsFor(long nValues);            // bits of a constrained whole number with
 
 struct Plmn { int mcc = -1, mnc = -1, mncDigits = 2; bool reserved = false; };
 std::string plmnText(const Plmn& p);  // "246-01"
+// SIB2 AC-BarringConfig as shown: factor index 0..15 -> p00..p95 (percent), time index 0..7 -> s4..s512 (seconds); "" when the barring
+// is not sent (factor -1)
+std::string lteBarringText(int factor, int time);
 
 struct LteSib1 {
     std::vector<Plmn> plmns;
@@ -59,6 +65,7 @@ struct LteSib1 {
 
 struct LteSib2 {
     bool acBarring = false, acEmergencyBarred = false, acSignallingBarred = false, acDataBarred = false;
+    int acSigFactor = -1, acSigTime = -1, acDataFactor = -1, acDataTime = -1;   // AC-BarringConfig enumeration indices (factor 0..15, time 0..7), -1 absent
     int numRaPreambles = 0, preambleTransMax = 0, raRespWindow = 0;
     int modPeriodCoeff = 0, pagingCycleRf = 0;
     int rootSeqIndex = 0, prachConfigIndex = 0, prachFreqOffset = 0; bool highSpeed = false;
@@ -78,6 +85,40 @@ struct LteNeigh { int pci = 0, qOffsetDb = 0; };
 struct LteSib4 { std::vector<LteNeigh> neigh; std::vector<std::pair<int, int>> black; };   // black: start, count
 struct LteSib5Freq { int earfcn = 0, qRxLevMinDbm = 0, priority = -1, threshHigh = 0, threshLow = 0, bwRb = 0, qOffsetFreqDb = 0; std::vector<LteNeigh> neigh; };
 struct LteSib5 { std::vector<LteSib5Freq> freqs; };
+// SIB6 (36.331 SystemInformationBlockType6, spec clause 6.3.1): the UTRA FDD carrier list in full; TDD carriers are counted only
+struct LteUtraFdd { int carrierFreq = 0, cellReselPrio = -1, threshHigh = 0, threshLow = 0, qRxLevMinDbm = 0, pMaxUtra = 0, qQualMin = 0; };   // ARFCN-ValueUTRA; thresholds as indices
+struct LteSib6 { std::vector<LteUtraFdd> fdd; int tdd = 0; int tReselUtraSec = -1; int sfMedium = -1, sfHigh = -1; };   // sf: SpeedStateScaleFactors index 0..3 = 0.25, 0.5, 0.75, 1.0
+
+// SIB7 (36.331 6.3.1, SystemInformationBlockType7): T-reselection for GERAN and the GERAN carrier groups. Receive only: the test
+// signal does not send it. The ARFCN set of each group is expanded: startingARFCN, then the followingARFCNs as explicit list,
+// equally spaced (s + k*d, mod 1024) or bitmap (bit n of the map is s + n, mod 1024).
+struct LteGeranGroup {
+    int startArfcn = 0;               // startingARFCN, 0..1023
+    int band = 0;                     // BandIndicatorGERAN: 0 dcs1800, 1 pcs1900
+    std::vector<int> arfcns;          // the whole set, startingARFCN first
+    int cellReselPrio = -1;           // cellReselectionPriority 0..7, -1 absent
+    int qRxLevMinDbm = 0;             // q-RxLevMin: field value x 2 - 115 dBm
+};
+struct LteSib7 { int tReselGeran = 0; std::vector<LteGeranGroup> groups; };   // tReselGeran: seconds, 0..7
+
+// SIB13 (36.331 SystemInformationBlockType13-r9, spec line 18117; MBSFN-AreaInfo-r9, spec line 37344): the MBSFN (MBMS) areas of the
+// cell and the MCCH change notification. Enumerations are stored as their values: lengths in subframes or symbols, periods in frames.
+struct LteMbsfnArea {
+    int areaId = 0;                   // mbsfn-AreaId-r9, 0..255
+    int nonMbsfnSymbols = 1;          // non-MBSFNregionLength: s1 = 1, s2 = 2
+    int notificationIndicator = 0;    // 0..7
+    int mcchRepetitionRf = 32;        // mcch-RepetitionPeriod-r9: rf32, rf64, rf128, rf256
+    int mcchOffset = 0;               // 0..10
+    int mcchModificationRf = 512;     // mcch-ModificationPeriod-r9: rf512, rf1024
+    int sfAllocInfo = 0;              // sf-AllocInfo-r9, the 6-bit BIT STRING as its value
+    int signallingMcs = 2;            // signallingMCS-r9: n2, n7, n13, n19
+};
+struct LteSib13 {
+    std::vector<LteMbsfnArea> areas;  // mbsfn-AreaInfoList-r9, 1..8 entries
+    int notificationRepetition = 2;   // MBMS-NotificationConfig: notificationRepetitionCoeff n2 or n4
+    int notificationOffset = 0;       // 0..10
+    int notificationSfIndex = 1;      // 1..6
+};
 
 // SIB10 (ETWS primary), SIB11 (ETWS secondary, segmented) and SIB12 (CMAS, segmented), 36.331 sec 6.3.1. Public warnings, in the clear.
 struct LteWarnSeg {
@@ -92,11 +133,25 @@ struct LteWarnSeg {
 // SIB16: GPS-related UTC. timeUtc counts 10 ms units since 00:00:00 on Gregorian 1900-01-01 (36.331 timeInfoUTC-r11)
 struct LteSib16 { bool hasTime = false; uint64_t timeUtc = 0; int dst = -1, leapSeconds = -128, localOffsetQh = -64; };
 
+// SIB14 (36.331 SystemInformationBlockType14-r11, spec line 18144): the extended access barring (EAB) parameters, for all PLMNs
+// (eab-Common) or one entry per PLMN of SIB1 (eab-PerPLMN-List). category: 0 a, 1 b, 2 c. barring: the 10-bit bitmap for AC 0..9,
+// AC 0 is the leftmost (most significant) bit. perRsrp: eab-PerRSRP-r15, 0 thresh0 .. 3 thresh3, -1 absent.
+struct LteEabConfig { int category = 0; int barring = 0; };
+struct LteEabPlmn { bool present = false; LteEabConfig cfg; };   // eab-Config is OPTIONAL in each PLMN entry
+struct LteSib14 {
+    bool hasCommon = false; LteEabConfig common;
+    bool hasPerPlmn = false; std::vector<LteEabPlmn> perPlmn;
+    int perRsrp = -1;
+};
+
 struct LteBcch {
     bool isSib1 = false;
     LteSib1 sib1;
-    bool has2 = false, has3 = false, has4 = false, has5 = false;
-    LteSib2 sib2; LteSib3 sib3; LteSib4 sib4; LteSib5 sib5;
+    bool has2 = false, has3 = false, has4 = false, has5 = false, has6 = false;
+    LteSib2 sib2; LteSib3 sib3; LteSib4 sib4; LteSib5 sib5; LteSib6 sib6;
+    LteSib7 sib7; bool has7 = false;
+    bool has13 = false; LteSib13 sib13;
+    bool has14 = false; LteSib14 sib14;
     std::vector<int> sibsSeen;        // SIB numbers in an SI message (also those not read)
     std::vector<LteWarnSeg> warn;     // SIB10 / 11 / 12 in this message
     bool has9 = false, has16 = false;

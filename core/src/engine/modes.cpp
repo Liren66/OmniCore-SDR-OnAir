@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The modes added after FM, seen together: tuning table, test signals, status lines.
 #include "dect2/source/source.h"
+#include "dect2/common/diag.h"
 #include <map>
 #include <mutex>
 #include "dect2/engine/mode_tuning.h"
@@ -218,6 +222,31 @@
 #include "dect2/pactor/pactor_gen.h"
 #include "dect2/pactor/pactor_tel.h"
 #include "dect2/pactorhf/pactorhf_rx.h"
+#include "dect2/cmmb/cmmb_rx.h"
+#include "dect2/dvbnip/dvbnip_rx.h"
+#include "dect2/cmmb/cmmb_gen.h"
+#include "dect2/rpr/rpr_rx.h"
+#include "dect2/rpr/rpr_gen.h"
+#include "dect2/rpr/rpr_tel.h"
+#include "dect2/cats/cats_rx.h"
+#include "dect2/cats/cats_tel.h"
+#include "dect2/mobitex/mobitex_rcv.h"
+#include "dect2/mobitex/mobitex_tel.h"
+#include "dect2/sidewalk/sidewalk_rx.h"
+#include "dect2/p3i/p3i_rx.h"
+#include "dect2/p3i/p3i_tel.h"
+#include "dect2/p3i/p3i_gen.h"
+#include "dect2/sidewalk/sidewalk_tel.h"
+#include "dect2/lrfhss/lrfhss_rx.h"
+#include "dect2/auracast/auracast_rx.h"
+#include "dect2/auracast/auracast_tel.h"
+#include "dect2/lrfhss/lrfhss_tel.h"
+#include "dect2/muse/muse_rx.h"
+#include "dect2/muse/muse_tel.h"
+#include "dect2/muse/muse_gen.h"
+#include "dect2/whart/whart_rx.h"
+#include "dect2/whart/whart_tel.h"
+#include "dect2/whart/whart_gen.h"
 #include "dect2/pactorhf/pactorhf_gen.h"
 #include "dect2/pactorhf/pactorhf_tel.h"
 #include "dect2/roshf/roshf_rx.h"
@@ -395,6 +424,9 @@
 #include "dect2/rid/rid_rx.h"
 #include "dect2/rid/rid_tel.h"
 #include "dect2/rid/rid_gen.h"
+#include "dect2/espnow/espnow_rx.h"
+#include "dect2/espnow/espnow_tel.h"
+#include "dect2/espnow/espnow_gen.h"
 #include "dect2/meteor/meteor_rx.h"
 #include "dect2/meteor/meteor_tel.h"
 #include "dect2/meteor/meteor_gen.h"
@@ -409,6 +441,7 @@
 #include "dect2/hrpt/hrpt_gen.h"
 #include "dect2/engine/modes.h"
 #include "dect2/tv/demo_ts.h"
+#include "dect2/source/synth_media.h"
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/fm/fm_gen.h"
 #include "dect2/isdbt/isdbt_gen.h"
@@ -427,6 +460,11 @@ public:
         FmGenConfig g;
         g.rate = rate; g.cnrDb = c.snrDb >= 40 ? 200 : c.snrDb + 10; g.cfoHz = c.cfoHz;
         g.ps = "ONAIR FM"; g.rt = "OnAir FM test signal: 1 kHz left, 3 kHz right";
+        if (auto a = synthMediaAudioFor(c, kSynthMediaMaxSoundSeconds)) {   // Synthetic content: the user's sound is the programme
+            a->setPeak(0.7f);
+            g.rt = "OnAir FM: your sound file";
+            g.pull48k = [a](float* st, int n) { a->read(st, n); };
+        }
         gen_ = std::make_unique<FmGenerator>(g);
     }
     double sampleRate() const override { return rate_; }
@@ -531,7 +569,7 @@ static std::vector<ModeTuning> withSatDetect(std::vector<ModeTuning> t) {
 }
 static const std::vector<ModeTuning>& table() {
     static const std::vector<ModeTuning> t = withSatDetect(anyFrequency({dvbsTuning(), dtmbTuning(), atvTuning(), dmrTuning(), drmTuning(), adsbTuning(), gnssTuning(), sondeTuning(), aisTuning(), marineTuning(), acarsTuning(), inmcTuning(), aeroTuning(), iridiumTuning(), meshTuning(),
-                                               wxsatTuning(0), wxsatTuning(1), wxsatTuning(2), wxsatTuning(3), wxsatTuning(4), wxsatTuning(5), wxsatTuning(6), wxsatTuning(7), wxsatTuning(8), wxsatTuning(9), wxsatTuning(10), wxsatTuning(11), rcLinkTuning(), hdrTuning(), cdrTuning(), pagerTuning(), packetTuning(), hfdigTuning(), airbandTuning(), vdl2Tuning(), ismTuning(), vorTuning(), m17Tuning(), cellTuning(), cwTuning(), dstarTuning(), hfdlTuning(), nxdnTuning(), dpmrTuning(), gsmrTuning(), pskTuning(), js8Tuning(), specxTuning(), specanTuning(), dvbcTuning(), orbcommTuning(), uplinkTuning(), tetraTuning(), aleTuning(), macTuning(), astroTuning(), p25Tuning(), bleTuning(), ionoTuning(), qo100Tuning(), wifiTuning(), generalTuning(), timeTuning(), ridTuning(), meteorTuning(), nrTuning(), cubesatTuning(), goesTuning(), globalstarTuning(), vdesTuning(), hrptTuning(), zigbeeTuning(), threadTuning(), flarmTuning(), hfbeaconTuning(), djiTuning(), nbiotTuning(), halowTuning(), codarTuning(), wbTuning(), datawellTuning(), multitoneTuning(), sameTuning(), loraRawTuning(), antTuning(), dectTuning(), tetrapolTuning(), elektroTuning(), gk2aLritTuning(), gk2aHritTuning(), ndbTuning(), lbjTuning(), klwTuning(), tdcsTuning(), horusTuning(), dgpsTuning(), vdl4Tuning(), wisunTuning(), uatTuning(), eczasTuning(), wmbusTuning(), tonesTuning(), sarsatTuning(), mt63Tuning(), fsqTuning(), ifkpTuning(), kaalTuning(), kavbTuning(), kappTuning(), kaftTuning(), zwaveTuning(), mscatterTuning(), fpvTuning(), cquamTuning(), dmeTuning(), sitorTuning(), elLoranTuning(), mpt1327Tuning(), fusionTuning(), ardopTuning(), goesdcsTuning(), hrdcpTuning(), modeacTuning(), bletrkTuning(), kaitTuning(), satbeaconTuning(), kawsTuning(), milhfTuning(), sbasTuning(), asterixTuning(), ltrTuning(), edacsTuning(), lorawanTuning(), loraSatTuning(), pactorTuning(), esubghzTuning(), roshfTuning(), ssdvTuning(), ebicabTuning(), inmsatTuning(), iptvTuning(), nrf24Tuning(), atisTuning(), fy3AhrptTuning(), fy3MptTuning(), pactor2Tuning(), pactor3Tuning(), pactor4Tuning(), pskdTuning(), p25p2Tuning(), isdbsTuning(), marineVhfTuning(), selcalTuning(), argosTuning(), sigfoxTuning(), nfcTuning(), shortwaveTuning(), fy4LritTuning(), fy4aHritTuning(), fy2SvissrTuning(), sensorsTuning(), bganTuning(), sfericsTuning(), ltposTuning(), adslTuning(), smartnetTuning(), tetraDmoTuning(), openSkyTuning(), btcTuning(), chanVoiceTuning(chv::Service::Cb), chanVoiceTuning(chv::Service::Frs), chanVoiceTuning(chv::Service::Pmr), chanVoiceTuning(chv::Service::Ham), chanVoiceTuning(chv::Service::HfVoice), chanVoiceTuning(chv::Service::Mdc), chanVoiceTuning(chv::Service::Mic), avRoadTuning(0), avRoadTuning(1), avRoadTuning(2), avRoadTuning(3), avRoadTuning(4), avRoadTuning(5), avRoadTuning(6), avRoadTuning(7), avRoadTuning(8), avRoadTuning(9), avRoadTuning(10), avRoadTuning(11), x40Tuning(0), x40Tuning(1), x40Tuning(2), x40Tuning(3), x40Tuning(4), x40Tuning(5), x40Tuning(6), x40Tuning(7), x40Tuning(8), x40Tuning(9), x40Tuning(10), x40Tuning(11), x40Tuning(12), x40Tuning(13), x40Tuning(14), x40Tuning(15), x40Tuning(16), x40Tuning(17), x40Tuning(18), x40Tuning(19), x40Tuning(20), x40Tuning(21), x40Tuning(22), x40Tuning(23), x40Tuning(24), x40Tuning(25), x40Tuning(26), x40Tuning(27), x40Tuning(28), x40Tuning(29), x40Tuning(30), x40Tuning(31), x40Tuning(32), x40Tuning(33), x40Tuning(34), x40Tuning(35), x40Tuning(36), x40Tuning(37), x40Tuning(38), x40Tuning(39), x40Tuning(40), x40Tuning(41), x40Tuning(42), x40Tuning(43), x40Tuning(44), x40Tuning(45), x40Tuning(46), x40Tuning(47), x40Tuning(48), x40Tuning(49), x40Tuning(50), x40Tuning(51), sd3Tuning(0), sd3Tuning(1), sd3Tuning(2), sd3Tuning(3), sd3Tuning(4), sd3Tuning(5), sd3Tuning(6), sd3Tuning(7), sd3Tuning(8), sd3Tuning(9), sd3Tuning(10), hfUtilTuning(0), hfUtilTuning(1), hfUtilTuning(2), hfUtilTuning(3), hfUtilTuning(4), hfUtilTuning(5), hfUtilTuning(6), hfUtilTuning(7), hfUtilTuning(8), hfUtilTuning(9), hamsciTuning(0), hamsciTuning(1), hamsciTuning(2), hamsciTuning(3), hamsciTuning(4), hamsciTuning(5), hamsciTuning(6), hamsciTuning(7), hamsciTuning(8), hamsciTuning(9), hamsciTuning(10), hamsciTuning(11), hamsciTuning(12), hamsciTuning(13), hamsciTuning(14), hamsciTuning(15), xbandTuning(0), xbandTuning(1), xbandTuning(2), xbandTuning(3), xbandTuning(4), xbandTuning(5), xbandTuning(6), xbandTuning(7), xbandTuning(8), xbandTuning(9), xbandTuning(10), xbandTuning(11), xbandTuning(12), xbandTuning(13), xbandTuning(14), xbandTuning(15), xbandTuning(16), xbandTuning(17), xbandTuning(18), xbandTuning(19), xlinkTuning(), xlinkNarrowTuning(), umtsTuning(), isdbtsbTuning(), cdmaTuning(), tdscdmaTuning(), vdl3Tuning(), cp16Tuning(), dvbshTuning(), dvbc2Tuning(), cubesatViewTuning(0), cubesatViewTuning(1), cubesatViewTuning(2), cubesatViewTuning(3), cubesatViewTuning(4), cubesatViewTuning(5), fbrTuning()}));
+                                               wxsatTuning(0), wxsatTuning(1), wxsatTuning(2), wxsatTuning(3), wxsatTuning(4), wxsatTuning(5), wxsatTuning(6), wxsatTuning(7), wxsatTuning(8), wxsatTuning(9), wxsatTuning(10), wxsatTuning(11), rcLinkTuning(), hdrTuning(), cdrTuning(), pagerTuning(), packetTuning(), hfdigTuning(), airbandTuning(), vdl2Tuning(), ismTuning(), vorTuning(), m17Tuning(), cellTuning(), cwTuning(), dstarTuning(), hfdlTuning(), nxdnTuning(), dpmrTuning(), gsmrTuning(), pskTuning(), js8Tuning(), specxTuning(), specanTuning(), dvbcTuning(), orbcommTuning(), uplinkTuning(), tetraTuning(), aleTuning(), macTuning(), astroTuning(), p25Tuning(), bleTuning(), ionoTuning(), qo100Tuning(), wifiTuning(), generalTuning(), timeTuning(), ridTuning(), espnowTuning(), meteorTuning(), nrTuning(), cubesatTuning(), goesTuning(), globalstarTuning(), vdesTuning(), hrptTuning(), zigbeeTuning(), threadTuning(), flarmTuning(), hfbeaconTuning(), djiTuning(), nbiotTuning(), halowTuning(), codarTuning(), wbTuning(), datawellTuning(), multitoneTuning(), sameTuning(), loraRawTuning(), antTuning(), dectTuning(), tetrapolTuning(), elektroTuning(), gk2aLritTuning(), gk2aHritTuning(), ndbTuning(), lbjTuning(), klwTuning(), tdcsTuning(), horusTuning(), dgpsTuning(), vdl4Tuning(), wisunTuning(), uatTuning(), eczasTuning(), wmbusTuning(), tonesTuning(), sarsatTuning(), mt63Tuning(), fsqTuning(), ifkpTuning(), kaalTuning(), kavbTuning(), kappTuning(), kaftTuning(), zwaveTuning(), mscatterTuning(), fpvTuning(), cquamTuning(), dmeTuning(), sitorTuning(), elLoranTuning(), mpt1327Tuning(), fusionTuning(), ardopTuning(), goesdcsTuning(), hrdcpTuning(), modeacTuning(), bletrkTuning(), kaitTuning(), satbeaconTuning(), kawsTuning(), milhfTuning(), sbasTuning(), asterixTuning(), ltrTuning(), edacsTuning(), lorawanTuning(), loraSatTuning(), pactorTuning(), esubghzTuning(), roshfTuning(), ssdvTuning(), ebicabTuning(), inmsatTuning(), iptvTuning(), nrf24Tuning(), atisTuning(), fy3AhrptTuning(), fy3MptTuning(), pactor2Tuning(), pactor3Tuning(), pactor4Tuning(), rprTuning(), catsTuning(), mobitexTuning(), sidewalkTuning(), p3iTuning(), cmmb::cmmbTuning(), pskdTuning(), p25p2Tuning(), isdbsTuning(), marineVhfTuning(), selcalTuning(), argosTuning(), sigfoxTuning(), nfcTuning(), shortwaveTuning(), fy4LritTuning(), fy4aHritTuning(), fy2SvissrTuning(), sensorsTuning(), bganTuning(), sfericsTuning(), ltposTuning(), adslTuning(), smartnetTuning(), tetraDmoTuning(), openSkyTuning(), btcTuning(), chanVoiceTuning(chv::Service::Cb), chanVoiceTuning(chv::Service::Frs), chanVoiceTuning(chv::Service::Pmr), chanVoiceTuning(chv::Service::Ham), chanVoiceTuning(chv::Service::HfVoice), chanVoiceTuning(chv::Service::Mdc), chanVoiceTuning(chv::Service::Mic), chanVoiceTuning(chv::Service::Fsync), avRoadTuning(0), avRoadTuning(1), avRoadTuning(2), avRoadTuning(3), avRoadTuning(4), avRoadTuning(5), avRoadTuning(6), avRoadTuning(7), avRoadTuning(8), avRoadTuning(9), avRoadTuning(10), avRoadTuning(11), x40Tuning(0), x40Tuning(1), x40Tuning(2), x40Tuning(3), x40Tuning(4), x40Tuning(5), x40Tuning(6), x40Tuning(7), x40Tuning(8), x40Tuning(9), x40Tuning(10), x40Tuning(11), x40Tuning(12), x40Tuning(13), x40Tuning(14), x40Tuning(15), x40Tuning(16), x40Tuning(17), x40Tuning(18), x40Tuning(19), x40Tuning(20), x40Tuning(21), x40Tuning(22), x40Tuning(23), x40Tuning(24), x40Tuning(25), x40Tuning(26), x40Tuning(27), x40Tuning(28), x40Tuning(29), x40Tuning(30), x40Tuning(31), x40Tuning(32), x40Tuning(33), x40Tuning(34), x40Tuning(35), x40Tuning(36), x40Tuning(37), x40Tuning(38), x40Tuning(39), x40Tuning(40), x40Tuning(41), x40Tuning(42), x40Tuning(43), x40Tuning(44), x40Tuning(45), x40Tuning(46), x40Tuning(47), x40Tuning(48), x40Tuning(49), x40Tuning(50), x40Tuning(51), x40Tuning(52), x40Tuning(53), x40Tuning(54), sd3Tuning(0), sd3Tuning(1), sd3Tuning(2), sd3Tuning(3), sd3Tuning(4), sd3Tuning(5), sd3Tuning(6), sd3Tuning(7), sd3Tuning(8), sd3Tuning(9), sd3Tuning(10), hfUtilTuning(0), hfUtilTuning(1), hfUtilTuning(2), hfUtilTuning(3), hfUtilTuning(4), hfUtilTuning(5), hfUtilTuning(6), hfUtilTuning(7), hfUtilTuning(8), hfUtilTuning(9), hamsciTuning(0), hamsciTuning(1), hamsciTuning(2), hamsciTuning(3), hamsciTuning(4), hamsciTuning(5), hamsciTuning(6), hamsciTuning(7), hamsciTuning(8), hamsciTuning(9), hamsciTuning(10), hamsciTuning(11), hamsciTuning(12), hamsciTuning(13), hamsciTuning(14), hamsciTuning(15), xbandTuning(0), xbandTuning(1), xbandTuning(2), xbandTuning(3), xbandTuning(4), xbandTuning(5), xbandTuning(6), xbandTuning(7), xbandTuning(8), xbandTuning(9), xbandTuning(10), xbandTuning(11), xbandTuning(12), xbandTuning(13), xbandTuning(14), xbandTuning(15), xbandTuning(16), xbandTuning(17), xbandTuning(18), xbandTuning(19), xlinkTuning(), xlinkNarrowTuning(), umtsTuning(), isdbtsbTuning(), cdmaTuning(), tdscdmaTuning(), vdl3Tuning(), cp16Tuning(), dvbshTuning(), dvbc2Tuning(), cubesatViewTuning(0), cubesatViewTuning(1), cubesatViewTuning(2), cubesatViewTuning(3), cubesatViewTuning(4), cubesatViewTuning(5), fbrTuning(), dvbnipTuning(), lrfhssTuning(), auracastTuning(), crossfireTuning(), whartTuning(), museTuning()}));
     return t;
 }
 
@@ -614,7 +652,10 @@ static const SubMode kSubModes[] = {
     {"dominoex",   "DominoEX",   27, 32, 4, 14.0715, {30, 0, 0}},
     {"hell",       "Hellschreiber", 27, 32, 5, 14.0630, {31, 0, 0}},
     // AM broadcast (MW / SW): the general receiver (57) opened in AM with the MW and SW presets; the plain General receiver stays its own entry
-    {"am",         "AM broadcast", 57, 0, 0, 0.999, {0, 0, 0}},
+    {"am",         "AM broadcast", 57, 0, 0, 0.999, {2, 0, 0}},   // synth[0] = GenAm: its test signal and transmitter are AM (issue #660: it was 0, NFM)
+    // plain analogue FM voice entries of the general receiver (opened in narrow FM with squelch): amateur simplex and two-way radio (PMR446, FRS / GMRS, MURS)
+    {"simplexfm",  "Simplex FM",  57, 0, 0, 145.500, {0, 0, 0}},
+    {"twowayfm",   "FM (two-way radio)", 57, 0, 0, 446.00625, {0, 0, 0}},
 };
 const SubMode* subModes(int& count) { count = (int)(sizeof kSubModes / sizeof *kSubModes); return kSubModes; }
 const SubMode* subModeById(const std::string& id) {
@@ -652,10 +693,24 @@ double minSampleRateFor(int stdMode, double bandwidthMhz) {
     }
 }
 
+namespace {
+std::mutex gPluginSynthMu;
+std::map<int, PluginSynthMaker>& pluginSynths() { static std::map<int, PluginSynthMaker> m; return m; }
+}
+void registerPluginSynth(int stdMode, PluginSynthMaker maker) {
+    std::lock_guard<std::mutex> lk(gPluginSynthMu);
+    pluginSynths()[stdMode] = std::move(maker);
+}
+
 std::unique_ptr<ModeSynth> makeModeSynth(int stdMode, const SynthConfig& cfg, double sampleRate) {
+    if (isPluginStd(stdMode)) {
+        PluginSynthMaker mk;
+        { std::lock_guard<std::mutex> lk(gPluginSynthMu); auto it = pluginSynths().find(stdMode); if (it != pluginSynths().end()) mk = it->second; }
+        return mk ? mk(cfg, sampleRate) : nullptr;
+    }
     switch (stdMode) {
     case 4: return makeDabSynth(cfg, sampleRate);
-    case 3: if (sampleRate < 6.5e6 || sampleRate > 2 * atsc::kSymbolRate) return nullptr; return std::make_unique<AtscSynth>(cfg, sampleRate);
+    case 3: if (sampleRate < 6.5e6 || sampleRate > 2 * atsc::kSymbolRate) { DIAG_DEBUG(699551, "The ATSC test signal was asked for at %.0f Hz, outside the range it supports, so none is made.", sampleRate); return nullptr; } return std::make_unique<AtscSynth>(cfg, sampleRate);
     case 5: return makeAtsc3Synth(cfg, sampleRate);
     case 6: return std::make_unique<IsdbtSynth>(cfg, sampleRate);
     case 732: return std::make_unique<IsdbtSynth>(cfg, sampleRate, true);   // ISDB-TSB
@@ -873,8 +928,20 @@ std::unique_ptr<ModeSynth> makeModeSynth(int stdMode, const SynthConfig& cfg, do
     case 153: return makeAsterixSynth(cfg, sampleRate);
     case 156: return makeIsdbsSynth(cfg, sampleRate);
     case 748: return makeDvbshSynth(cfg, sampleRate);   // DVB-SH
-    case 342: case 343: case 344: case 345: case 346: case 347: case 348: return makeChanVoiceSynth(cfg, sampleRate, (chv::Service)(stdMode - 342));   // channelised voice (families 340 - 346)
+    case 342: case 343: case 344: case 345: case 346: case 347: case 348: case 349: return makeChanVoiceSynth(cfg, sampleRate, (chv::Service)(stdMode - 342));   // channelised voice (families 340 - 346)
     case 58: return makeRidSynth(cfg, sampleRate);
+    case 900: return makeEspnowSynth(cfg, sampleRate);
+    case 901: return makeRprSynth(cfg, sampleRate);
+    case 902: return makeCatsSynth(cfg, sampleRate);
+    case 912: return makeMobitexSynth(cfg, sampleRate);
+    case 907: return makeSidewalkSynth(cfg, sampleRate);
+    case 911: return makeP3iSynth(cfg, sampleRate);   // PilotAware P3i (family 909)
+    case 906: return makeDvbNipSynth(cfg, sampleRate);   // DVB-NIP
+    case 905: return makeLrfhssSynth(cfg, sampleRate);
+    case 904: return makeAuracastSynth(cfg, sampleRate);
+    case 909: return makeWhartSynth(cfg, sampleRate);
+    case 910: return makeMuseSynth(cfg, sampleRate);   // MUSE (family 908)
+    case 903: return makeCmmbSynth(cfg, sampleRate);   // CMMB (family 901)
     case 61: return makeMeteorSynth(cfg, sampleRate);
     case 59: return makeNrSynth(cfg, sampleRate);
     case 62: return makeGoesSynth(cfg, sampleRate);
@@ -885,7 +952,9 @@ std::unique_ptr<ModeSynth> makeModeSynth(int stdMode, const SynthConfig& cfg, do
     case 44: return makeSpecanSynth(cfg, sampleRate);
     case 50: return makeAstroSynth(cfg, sampleRate);
     case 54: return makeIonoSynth(cfg, sampleRate);
-    default: return nullptr;
+    default:
+        DIAG_DEBUG(376331, "The mode number %d has no built-in test signal, so no synthetic signal is made for it.", stdMode);
+        return nullptr;
     }
 }
 
@@ -1053,7 +1122,7 @@ std::string modeSummary(const RxTelemetry& t) {
     case 322: return tetraDmoSummary(t.tetradmo);
     case 323: return openSkySummary(t.opensky);
     case 156: return marineVhfSummary(t.marinevhf);
-    case 341: case 342: case 343: case 344: case 345: case 346: case 347: return chvSummary(t.chanvoice);
+    case 341: case 342: case 343: case 344: case 345: case 346: case 347: case 348: return chvSummary(t.chanvoice);
     case 181: return p25p2Summary(t.p25p2);
     case 132: return kaitSummary(t.kait);
     case 124: return kavbSummary(t.kavb);
@@ -1079,6 +1148,19 @@ std::string modeSummary(const RxTelemetry& t) {
     case 155: return isdbsSummary(t.isdbs);
     case 747: return dvbshSummary(t.dvbsh);
     case 57: return ridSummary(t.rid);
+    case 899: return espnowSummary(t.espnow);
+    case 900: return rprSummary(t.rpr);
+    case 901: return catsSummary(t.cats);
+    case 911: return mobitexSummary(t.mobitexTel);
+    case 906: return sidewalkSummary(t.sidewalk);
+    case 910: return p3iSummary(t.p3i);   // PilotAware P3i (active standard 910)
+    case 905: return dvbnipSummary(t.dvbnip);   // DVB-NIP
+    case 904: return lrfhssSummary(t.lrfhss);
+    case 903: return auracastSummary(t.auracast);
+    case 907: return rcSummary(t.rclink);   // TBS Crossfire
+    case 908: return whartSummary(t.whart);
+    case 909: return museSummary(t.muse);   // MUSE (active standard 909)
+    case 902: return cmmb::cmmbSummary(t.cmmb);   // CMMB (active standard 902)
     case 60: return meteorSummary(t.meteor);
     case 58: return nrSummary(t.nr);
     case 61: return goesSummary(t.goes);

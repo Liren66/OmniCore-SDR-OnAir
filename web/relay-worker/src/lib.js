@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir relay on Cloudflare: pure helpers shared by the Worker, the Durable Objects and the Node tests.
 // Protocol: docs/ONAIR-WEB-RELAY.md (version 1). Nothing here touches the network.
 
@@ -178,3 +181,15 @@ export class Attempts {
     return a.length > this.perMin;
   }
 }
+
+// Path labels: /l/<label>/rest goes to <label> as /rest (and sets the cookie); any other path that is not the relay's own goes to the cookie's label.
+export const LABEL_COOKIE = 'onair_rl';
+const RESERVED = /^\/(relay\/v1\/|api\/v1\/servers$)/;
+export function pathLabel(p, cookie) {
+  const m = /^\/l\/([a-z2-7]{10})(\/.*)?$/.exec(p);
+  if (m) return { label: m[1], rest: m[2] || '/' };
+  if (RESERVED.test(p)) return null;
+  const c = new RegExp('(?:^|;\\s*)' + LABEL_COOKIE + '=([a-z2-7]{10})(?:;|$)').exec(cookie || '');
+  return c ? { label: c[1], rest: null } : null;
+}
+

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DVB-C receiver: spectrum -> carrier offset and symbol rate, interpolating matched filter + Gardner timing loop (2 samples a symbol),
 // fractionally spaced equaliser (CMA, then decision directed LMS inside a carrier loop), QAM order and spectral inversion tried until the transport
 // stream sync bytes appear, differential decoding of the quadrant, then the DVB-T outer decoder (de-interleaver, Reed-Solomon, energy dispersal).
@@ -27,8 +30,12 @@ namespace dect2 {
 
 namespace {
 using dect2::math::kPi;
-#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__)
-#define DVBC_HOT __attribute__((target_clones("arch=haswell", "default")))   // the loops that set the CPU load: use AVX2 and FMA where the CPU has them
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__) && __GNUC__ >= 12
+// the loops that set the CPU load: use AVX2 and FMA where the CPU has them. "arch=x86-64-v3" is picked by the CPU's features; "arch=haswell"
+// (before 4.1) is picked by the CPU model, so only Haswell itself ran it: AMD and later Intel processors ran the baseline copy
+#define DVBC_HOT __attribute__((target_clones("arch=x86-64-v3", "default")))
+#elif defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__)
+#define DVBC_HOT __attribute__((target_clones("arch=haswell", "default")))
 #else
 #define DVBC_HOT
 #endif

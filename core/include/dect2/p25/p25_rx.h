@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // APCO Project 25 Phase 1 receiver (TIA-102): C4FM, 4800 symbols/s, 12.5 kHz. Receive only.
 //
 // The channel is mixed to 0 Hz, decimated to 48 kHz and FM-demodulated; a half-symbol filter gives the levels. The 24-symbol frame sync
@@ -31,6 +34,11 @@ public:
 
     void configure(double inputRateHz);
     void setSignalOffset(double hz);
+    void setAdaptiveChannel(bool on);    // on: once a frame decodes, the measured carrier error is moved into the oscillator; off (default) = AFC only
+    // C4FM (the usual P25 modulation), the simulcast CQPSK demodulator (p25_lsm.h), or Auto: C4FM, switching to the simulcast one while
+    // no frame sync is found for about 2 s with a signal present, and back after another 2 s without one
+    enum class Demod { Auto, C4fm, Lsm };
+    void setDemodulator(Demod d);
     bool ready() const;
     void reset();                                        // after a retune (the logs and the site stay: clearResults)
     void feed(const cf32* x, size_t n);

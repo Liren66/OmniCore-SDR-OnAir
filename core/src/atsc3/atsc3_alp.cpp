@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+#include "dect2/common/diag.h"
 #include "dect2/atsc3/atsc3_alp.h"
 #include <algorithm>
 #include "dect2/common/endian.h"
@@ -188,7 +192,10 @@ bool alpParse(const std::vector<uint8_t>& a, std::vector<AlpPacket>& out, bool* 
     const int n = (int)a.size();
     if (isSeg) *isSeg = false;
     Hdr h = readHeader(b, n);
-    if (!h.ok) return false;
+    if (!h.ok) {
+        DIAG_DEBUG_EVERY(622596, 5.0, "An ATSC 3.0 ALP packet of %d bytes has an invalid header, so it is dropped.", n);
+        return false;
+    }
     const int type = b[0] >> 5;
     if (type == 7) {
         int numts = (b[0] >> 1) & 15;
@@ -198,7 +205,10 @@ bool alpParse(const std::vector<uint8_t>& a, std::vector<AlpPacket>& out, bool* 
         const bool hdm = (b[0] & 1) && (b[1] & 0x80);
         // null packets (DNP) are not re-inserted here
         const uint8_t* t = b + h.header;
-        if (n < h.header + h.payload) return false;
+        if (n < h.header + h.payload) {
+            DIAG_DEBUG_EVERY(290864, 5.0, "An ATSC 3.0 ALP transport stream packet is shorter (%d bytes) than its header says (%d bytes), so it is dropped.", n, h.header + h.payload);
+            return false;
+        }
         uint8_t h1 = 0, h2 = 0, h3 = 0;   // the first packet's header, repeated by the others when header deletion is on
         for (int i = 0; i < numts; i++) {
             p.data.push_back(0x47);
@@ -226,15 +236,38 @@ bool alpParse(const std::vector<uint8_t>& a, std::vector<AlpPacket>& out, bool* 
     AlpPacket p;
     p.type = type;
     if (type == AlpSignaling && first) {
-        if (pos + 5 > n) return false;
+        if (pos + 5 > n) {
+            DIAG_DEBUG_EVERY(311803, 5.0, "An ATSC 3.0 ALP signalling packet is too short for its signalling header, so it is dropped.");
+            return false;
+        }
         p.signalingType = b[pos]; p.signalingExt = (b[pos + 1] << 8) | b[pos + 2]; p.signalingVersion = b[pos + 3];
         p.signalingFormat = b[pos + 4] >> 6; p.signalingEncoding = (b[pos + 4] >> 4) & 3;
         pos += 5;
     }
-    if (type == AlpTypeExt && first) { if (pos + 2 > n) return false; p.extendedType = (b[pos] << 8) | b[pos + 1]; pos += 2; }
-    if (sif) { if (pos + 1 > n) return false; p.sid = b[pos++]; }
-    if (hef) { if (pos + 2 > n) return false; pos += 2 + b[pos + 1] + 1; }
-    if (pos > n) return false;
+    if (type == AlpTypeExt && first) {
+        if (pos + 2 > n) {
+            DIAG_DEBUG_EVERY(113063, 5.0, "An ATSC 3.0 ALP extension packet is too short for its extended type, so it is dropped.");
+            return false;
+        }
+        p.extendedType = (b[pos] << 8) | b[pos + 1]; pos += 2; }
+    if (sif) {
+        if (pos + 1 > n) {
+            DIAG_DEBUG_EVERY(966691, 5.0, "An ATSC 3.0 ALP packet is too short for its sub-stream identifier, so it is dropped.");
+            return false;
+        }
+        p.sid = b[pos++];
+    }
+    if (hef) {
+        if (pos + 2 > n) {
+            DIAG_DEBUG_EVERY(562858, 5.0, "An ATSC 3.0 ALP packet is too short for its header extension, so it is dropped.");
+            return false;
+        }
+        pos += 2 + b[pos + 1] + 1;
+    }
+    if (pos > n) {
+        DIAG_DEBUG_EVERY(176007, 5.0, "The header extension of an ATSC 3.0 ALP packet runs past its end, so the packet is dropped.");
+        return false;
+    }
     const uint8_t* payload = b + pos;
     const int plen = n - pos;
     if (pc == 1 && hm == 0) {   // a segment
@@ -258,7 +291,10 @@ bool alpParse(const std::vector<uint8_t>& a, std::vector<AlpPacket>& out, bool* 
         int at = 0;
         for (size_t i = 0; i <= comp.size(); i++) {
             int l = i < comp.size() ? comp[i] : plen - at;
-            if (l <= 0 || at + l > plen) return false;
+            if (l <= 0 || at + l > plen) {
+                DIAG_DEBUG_EVERY(858566, 5.0, "A concatenated ATSC 3.0 ALP packet announces a component of %d bytes that does not fit in its %d byte payload, so the packet is dropped.", l, plen);
+                return false;
+            }
             AlpPacket q = p;
             q.data.assign(payload + at, payload + at + l);
             out.push_back(q);
@@ -277,12 +313,20 @@ void AlpReassembler::emit(const std::vector<uint8_t>& a, std::vector<AlpPacket>&
     std::vector<AlpPacket> parts;
     bool seg = false, last = false;
     int sn = 0;
-    if (!alpParse(a, parts, &seg, &sn, &last)) { errors_++; return; }
+    if (!alpParse(a, parts, &seg, &sn, &last)) {
+        errors_++;
+        return;
+    }
     if (!seg) { for (auto& p : parts) { out.push_back(p); packets_++; } return; }
     const AlpPacket& s = parts[0];
     if (sn == 0) { inSegments_ = true; segNext_ = 1; segPacket_ = s; }
     else if (inSegments_ && sn == segNext_) { segPacket_.data.insert(segPacket_.data.end(), s.data.begin(), s.data.end()); segNext_++; }
-    else { inSegments_ = false; errors_++; return; }
+    else {
+        DIAG_DEBUG_EVERY(396091, 5.0, "An ATSC 3.0 ALP segment arrived out of order (number %d, expected %d), so the segmented packet it belongs to is dropped.", sn, inSegments_ ? segNext_ : 0);
+        inSegments_ = false;
+        errors_++;
+        return;
+    }
     if (last && inSegments_) { out.push_back(segPacket_); packets_++; inSegments_ = false; }
 }
 
@@ -293,12 +337,30 @@ void AlpReassembler::push(const uint8_t* payload, int size, int pointer, std::ve
         else {   // the bytes before the pointer finish the packet in progress
             buf_.insert(buf_.end(), payload, payload + pointer);
             start = pointer;
+            // ... and must end it exactly. They do not when baseband packets in between were lost without a gap being reported (a frame
+            // that was never received, samples a live receiver dropped): the start of one packet and the end of another would be joined, and
+            // what follows read from a wrong place (for example as a transport stream packet). The joined bytes are dropped; the packet
+            // that starts at the pointer is good.
+            if (!buf_.empty() && packetLength(buf_) != (int)buf_.size()) {
+                DIAG_DEBUG_EVERY(530318, 5.0, "An ATSC 3.0 ALP packet does not end where the next baseband packet says the next one starts (%zu bytes held), so baseband packets were lost and the joined packet is dropped.", buf_.size());
+                errors_++;
+                buf_.clear();
+                inSegments_ = false;
+            }
         }
     } else if (!synced_) {
         return;   // no start seen yet, nothing to join
     } else {
         buf_.insert(buf_.end(), payload, payload + size);
         start = size;
+        // no packet starts in this baseband packet, so the one in progress cannot end before its end
+        const int len = packetLength(buf_);
+        if (len > 0 && len < (int)buf_.size()) {
+            DIAG_DEBUG_EVERY(530319, 5.0, "An ATSC 3.0 ALP packet ends inside a baseband packet that says no packet starts in it, so baseband packets were lost and reassembly waits for the next packet start.");
+            errors_++;
+            reset();
+            return;
+        }
     }
     // now buf_ may hold the rest of an earlier packet; drain complete packets and continue with the new bytes
     auto drain = [&]() {
@@ -317,6 +379,35 @@ void AlpReassembler::push(const uint8_t* payload, int size, int pointer, std::ve
         buf_.insert(buf_.end(), payload + start, payload + size);
         drain();
     }
+}
+
+bool parseLmt(const uint8_t* p, size_t n, std::vector<LmtFlow>& out) {
+    out.clear();
+    size_t pos = 0;
+    auto need = [&](size_t k) { return pos + k <= n; };
+    if (!need(1)) return false;
+    const int nPlp = (p[pos++] >> 2) + 1;
+    for (int i = 0; i < nPlp; i++) {
+        if (!need(2)) return false;
+        const int plp = p[pos] >> 2;
+        const int nFlows = p[pos + 1];
+        pos += 2;
+        for (int j = 0; j < nFlows; j++) {
+            if (!need(13)) return false;
+            LmtFlow f;
+            f.plp = plp;
+            f.srcIp = ((uint32_t)p[pos] << 24) | ((uint32_t)p[pos + 1] << 16) | ((uint32_t)p[pos + 2] << 8) | p[pos + 3];
+            f.dstIp = ((uint32_t)p[pos + 4] << 24) | ((uint32_t)p[pos + 5] << 16) | ((uint32_t)p[pos + 6] << 8) | p[pos + 7];
+            f.srcPort = (p[pos + 8] << 8) | p[pos + 9];
+            f.dstPort = (p[pos + 10] << 8) | p[pos + 11];
+            const bool sidFlag = (p[pos + 12] >> 7) & 1, compressed = (p[pos + 12] >> 6) & 1;
+            pos += 13;
+            if (sidFlag) { if (!need(1)) return false; f.sid = p[pos++]; }
+            if (compressed) { if (!need(1)) return false; f.contextId = p[pos++]; }
+            out.push_back(f);
+        }
+    }
+    return true;
 }
 
 } // namespace atsc3

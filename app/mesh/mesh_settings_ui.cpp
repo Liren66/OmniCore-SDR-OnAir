@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa) settings: band plan and region, protocols and presets, channel keys, the custom LoRa setting of each entry,
 // and the MeshCore preset list (with its optional refresh from the internet).
 // Split from mesh_ui.cpp; the shared state is declared in mesh_internal.h.
@@ -9,7 +12,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <thread>
 void meshWatchSettings();   // mesh_watch_ui.cpp
 void meshFwdSettings();
@@ -46,30 +51,42 @@ int effRegion(const App& a) {   // the selected plan, or the entry's first when 
 
 bool planCombo(App& a, const char* id, int& r, bool shortNames) {   // the band plans this entry can use
     bool ch = false;
-    if (ImGui::BeginCombo(id, shortNames ? kPlans[r].shortName : kPlans[r].name)) {
-        for (int i = 0; i < kNumPlans; i++) if (planFits(a, i) && ImGui::Selectable(shortNames ? kPlans[i].shortName : kPlans[i].name, i == r)) { r = i; ch = true; }
+    auto label = [&](int i) {   // the plan's name, with the frequency this entry really tunes to when that differs (MeshCore's channel is not the Meshtastic one)
+        static char buf[8][128]; static int n = 0; char* b = buf[n++ & 7];
+        const double mhz = planMhz(a, i);
+        if (std::fabs(mhz - kPlans[i].mhz) < 1e-6) snprintf(b, 128, "%s", shortNames ? kPlans[i].shortName : kPlans[i].name);
+        else snprintf(b, 128, "%s  (%s %.3f MHz)", shortNames ? kPlans[i].shortName : kPlans[i].name, subMask(a) == 2 ? "MeshCore" : "channel", mhz);
+        return (const char*)b;
+    };
+    if (ImGui::BeginCombo(id, label(r))) {
+        for (int i = 0; i < kNumPlans; i++) if (planFits(a, i) && ImGui::Selectable(label(i), i == r)) { r = i; ch = true; }
         ImGui::EndCombo();
     }
     return ch;
 }
 
+// The frequency a plan tunes to for this mode entry: the plan's channel (Meshtastic LongFast, LoRa APRS, MeshCom), MeshCore's own channel for MeshCore
+double planMhz(const App& a, int region) {
+    if (subMask(a) == 2) return region == 1 ? 910.525 : region == 8 ? 915.8 : region == 9 ? 915.075 : 869.618;   // MeshCore's own channel (AU or Mid in ANZ)
+    return kPlans[region].mhz;
+}
+
 void applyRegion(App& a, int region) {
     S.region = region;
     plat::prefs().setI("meshRegion", region);
-    a.freqMhz = kPlans[region].mhz;                    // the plan's channel (Meshtastic LongFast, LoRa APRS, MeshCom)
-    if (subMask(a) == 2) a.freqMhz = region == 1 ? 910.525 : region == 8 ? 915.8 : region == 9 ? 915.075 : 869.618;   // MeshCore's own channel (AU or Mid in ANZ)
     a.tune.synth.modeOpt[1] = kPlans[region].synthRegion;
+    tuneFreq(a, planMhz(a, region));   // an explicit plan choice retunes now (live or stopped), like a channel pick
 }
 
 // ---------------------------------------------------------------- custom LoRa setting, Meshtastic region
 
 // the standard LoRa bandwidths (SX126x), then the 2.4 GHz ones (SX128x, Meshtastic LORA_24)
-const double kBws[] = {7812.5, 10416.667, 15625, 20833.333, 31250, 41666.667, 62500, 125000, 250000, 500000, 812500, 1625000};
+const double* const kBws = dect2::meshCustomBandwidthsHz().data();   // 12 entries: the names below follow them
 
 const char* kBwNames[] = {"7.8 kHz", "10.4 kHz", "15.6 kHz", "20.8 kHz", "31.25 kHz", "41.7 kHz", "62.5 kHz", "125 kHz", "250 kHz", "500 kHz",
                           "812.5 kHz (2.4 GHz)", "1625 kHz (2.4 GHz)"};
 
-constexpr int kNumBws = (int)(sizeof(kBws) / sizeof(kBws[0]));
+const int kNumBws = (int)dect2::meshCustomBandwidthsHz().size();
 
 State::Custom& customOf(const App& a) {
     const int m = subMask(a);
@@ -138,7 +155,14 @@ static void meshCorePresets(App& a) {
     ImGui::TextDisabled("MeshCore radio preset");
     ImGui::SetNextItemWidth(340 * gUi);
     if (ImGui::BeginCombo("##mcpre", cur ? cur->title.c_str() : "Custom")) {
-        if (ImGui::Selectable("Custom", !cur)) { S.mcPreset.clear(); plat::prefs().setS("meshCorePreset", ""); }
+        if (ImGui::Selectable("Custom", !cur)) {   // Custom opens the custom LoRa setting (its bandwidth, spreading factor ... fields), on its own frequency (#659)
+            S.mcPreset.clear(); plat::prefs().setS("meshCorePreset", "");
+            double mhz = a.freqMhz;
+            const bool restart = dect2::meshChooseCustomPreset(customOf(a), mhz);
+            a.freqMhz = mhz;
+            saveCustom(a);
+            if (restart && a.engine.running()) startReceiver(a);
+        }
         for (const auto& reg : dect2::meshCoreRegions(S.mcList)) {
             ImGui::TextDisabled("%s", reg.c_str());
             for (const auto& p : S.mcList) {
@@ -368,12 +392,13 @@ void settingsView(App& a) {
     if (!subMask(a) || subMask(a) == 1)    if (ImGui::Checkbox("Search every Meshtastic preset of the region", &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: LongFast only (the default of every new node). On: also MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate\nand LongSlow, each on its own channel slot. Uses more CPU, and only the slots inside the captured band are searched.");
     {
-        static const char* sz[] = {"standard", "5 times", "20 times"};
-        int cur = S.tableScale == 20 ? 2 : S.tableScale == 5 ? 1 : 0;
+        static const char* sz[] = {"standard", "5 times", "20 times", "100 times", "200 times"};
+        static const int kScale[] = {1, 5, 20, 100, 200};   // (#455)
+        int cur = 0; for (int i = 0; i < 5; i++) if (S.tableScale == kScale[i]) cur = i;
         ImGui::TextUnformatted(tr("Table size")); ImGui::SameLine(0, 8 * gUi);
-        ImGui::SetNextItemWidth(120 * gUi);
+        ImGui::SetNextItemWidth(130 * gUi);
         if (ImGui::BeginCombo("##meshsz", sz[cur])) {
-            for (int i = 0; i < 3; i++) if (ImGui::Selectable(sz[i], cur == i)) { S.tableScale = i == 2 ? 20 : i == 1 ? 5 : 1; plat::prefs().setI("meshTableScale", S.tableScale); }
+            for (int i = 0; i < 5; i++) if (ImGui::Selectable(sz[i], cur == i)) { S.tableScale = kScale[i]; plat::prefs().setI("meshTableScale", S.tableScale); }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How many rows the lists keep before the oldest leave: standard is 100 packets, 150 nodes, 100 messages, 150 APRS stations, 200 LoRaWAN devices. Larger sizes use more memory and a little more CPU; Save results exports what is kept."));
@@ -421,6 +446,44 @@ void settingsView(App& a) {
         ImGui::PopID();
     }
     if (S.keys.empty()) ImGui::TextDisabled("no key added");
+    {   // a plain text file, one key per line (mesh_channel_url.h): back up, move to another PC, or edit by hand
+        static std::string keysFileMsg;
+        if (ImGui::SmallButton(tr("Export keys...##mkexp"))) {
+            const std::string path = saveFileDialog("mesh-keys.txt");
+            if (!path.empty()) {
+                std::vector<dect2::MeshChannelKey> ks;
+                for (const auto& k : S.keys) ks.push_back({k.proto, k.name, k.secret});
+                std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
+                f << dect2::meshKeysFormat(ks);
+                keysFileMsg = f ? std::to_string(ks.size()) + " key(s) exported to " + path : "could not write " + path;
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Saves every key to a text file: one line each, protocol, channel name and key. Keep it safe, the keys are not encrypted."));
+        ImGui::SameLine(0, 6 * gUi);
+        if (ImGui::SmallButton(tr("Import keys...##mkimp"))) {
+            const std::string path = openFileDialog();
+            if (!path.empty()) {
+                std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+                std::ostringstream buf;
+                buf << f.rdbuf();
+                size_t bad = 0;
+                const auto read = dect2::meshKeysParse(buf.str(), bad);
+                std::vector<dect2::MeshChannelKey> have;
+                for (const auto& k : S.keys) have.push_back({k.proto, k.name, k.secret});
+                const auto fresh = dect2::meshKeysNew(have, read);
+                size_t added = 0, failed = 0;
+                for (const auto& k : fresh) {
+                    const bool ok = k.proto == 1 ? a.engine.mesh().addMeshtasticChannel(k.name, k.secret) : a.engine.mesh().addMeshCoreChannel(k.name, k.secret);
+                    if (ok) { S.keys.push_back({k.proto, k.name, k.secret}); added++; }
+                    else failed++;
+                }
+                if (added) saveKeys();
+                keysFileMsg = std::to_string(added) + " key(s) added, " + std::to_string(read.size() - fresh.size()) + " already there, " +
+                              std::to_string(bad + failed) + " not valid";
+            }
+        }
+        if (!keysFileMsg.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", keysFileMsg.c_str()); }
+    }
     ImGui::Spacing();
     channelLink(a);
     ImGui::Spacing();

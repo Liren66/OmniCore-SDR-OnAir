@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Burst finder for a wide capture: every transmission shorter than a few seconds, wherever it is in the span: a 256-point spectrum every 128 samples (64 us at 4 Msps, 128 us at 2 Msps),
 // bins 14 dB over the frame's median are hot, hot bins within one bin of each other form a group, groups are followed from frame to frame (centre within two bins) and a group that lasts
 // at least 2 frames is a burst. Each finished burst is a row: frequency, length, bandwidth (width of the group 12 dB under its peak, the widest it got), level. Bursts at the same frequency (within 1.5 bins) are compared:
@@ -83,7 +86,7 @@ private:
         nAll_++;
         hist_.push_back({t0, b.centre, dur}); if (hist_.size() > (size_t)kMaxHist) hist_.pop_front();
         out->good((float)(b.dbSum / b.n), 0);
-        out->row("Burst", f(b.centre), fmt("at %.3f s, length %.2f ms, %s (%.1f kHz wide), %.0f dB over the noise", t0, dur * 1000, b.wMax <= 3.5 * binHz_ ? "narrow" : "wide", std::max(b.wMax, binHz_) / 1000, b.dbSum / b.n), (float)(b.dbSum / b.n));
+        out->row("Burst", f(b.centre), fmt("at %.3f s, length %.2f ms, %s (%.1f kHz wide), %.0f dB over the noise", t0, dur * 1000, b.wMax <= 3.5 * binHz_ ? "narrow" : "wide", std::max(b.wMax, binHz_) / 1000, b.dbSum / b.n), (float)(b.dbSum / b.n), b.centre);
     }
     void evaluate() {
         std::vector<Rep> reps; std::vector<char> used(hist_.size(), 0);
@@ -99,7 +102,7 @@ private:
         }
         for (auto& r : reps) {
             bool known = false; for (auto& o : repeats_) if (std::fabs(o.hz - r.hz) < 1.5 * binHz_) { known = true; r.logged = o.logged; if (!o.logged) { } }
-            if (!r.logged) { r.logged = true; out->row("Repeating", f(r.hz), fmt("every %.3f s (%d bursts, spread %.1f %%)", r.period, r.n, r.spread * 100), 0.f); }
+            if (!r.logged) { r.logged = true; out->row("Repeating", f(r.hz), fmt("every %.3f s (%d bursts, spread %.1f %%)", r.period, r.n, r.spread * 100), 0.f, r.hz); }
             (void)known;
         }
         repeats_ = reps;

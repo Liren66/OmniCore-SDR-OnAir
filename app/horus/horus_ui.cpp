@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Project Horus balloon screens: the map with every payload's track, the table of payloads heard, the detail of the selected one
 // (last packet, custom fields, the sentence), the packet log, the user's payload ID and custom field tables, and the bottom row with
 // altitude against time and the tone estimator's view of the dial channel.
+#include "state/results_export.h"
 #include "app.h"
 #include "dect2/horus/horus_rx.h"
 #include "dect2/geo/maidenhead.h"
@@ -61,7 +65,7 @@ const HorusPayload* selected(const HorusTelemetry& t) {
     return t.payloads.empty() ? nullptr : &t.payloads.front();
 }
 
-const char* kindName(int k) { return k == 2 ? "Binary v2" : k == 1 ? "Binary v1" : "RTTY"; }
+const char* kindName(int k) { return k == 3 ? "Binary v3" : k == 2 ? "Binary v2" : k == 1 ? "Binary v1" : "RTTY"; }
 
 std::string heardText(double s) {
     char b[24];
@@ -120,7 +124,7 @@ void mapView(App& a, ImVec2 size) {
         }
         if (isSel) dl->AddCircle(q, 10 * gUi, IM_COL32(255, 255, 255, 230), 28, 1.6f);
         char b[64]; snprintf(b, sizeof b, "%s  %.1f km", p.callsign.c_str(), last.altM / 1000.0);
-        dl->AddText(ImVec2(q.x + 9 * gUi, q.y - 8 * gUi), IM_COL32(235, 238, 240, p.active ? 255 : 150), b);
+        if (adsbmap::labelsAt(S.map.zoom, isSel)) dl->AddText(ImVec2(q.x + 9 * gUi, q.y - 8 * gUi), IM_COL32(235, 238, 240, p.active ? 255 : 150), b);
         const float d = std::hypot(q.x - click.x, q.y - click.y);
         if (clicked && d < hitD) { hitD = d; hit = &p; }
     }
@@ -149,6 +153,14 @@ void payloadTable(App& a, bool compact) {
     const HorusTelemetry& t = a.rx.horus;
     const bool on = live(a);
     const int cols = compact ? 4 : 13;
+    if (!compact) {
+        static std::string xnote;
+        resexp::Table x; x.cols = {"name", "time_unix", "lat", "lon", "alt_m"};
+        for (const HorusPayload& p : t.payloads)
+            for (const HorusTrackPoint& q : p.track) x.add({p.callsign, resexp::num(q.unixT, 0), resexp::num(q.lat, 6), resexp::num(q.lon, 6), resexp::num(q.altM, 0)}, q.unixT);
+        resexp::saveButton(x, "horus_tracks", xnote, "horx");
+        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+    }
     if (!ImGui::BeginTable(compact ? "##hr_s" : "##hr_f", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Payload"));

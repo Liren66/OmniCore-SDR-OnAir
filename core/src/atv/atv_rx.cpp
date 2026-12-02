@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV receiver: the glue between the radio side (atv_front), the picture side (atv_video), the sound and the outside world.
 //
 //   input -> DC removal -> [searching: spectrum -> vision carrier + sound carrier]
@@ -11,6 +14,7 @@
 #include "atv_video.h"
 #include "dect2/atv/atv_nbtv.h"
 #include "dect2/audio/audioout.h"
+#include "dect2/common/diag.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -42,6 +46,8 @@ struct AtvReceiver::Impl {
     A2Rx a2rx;                          // second sound: A2 (two FM carriers) and NICAM-728, found by themselves
     NicamRx nicrx;
     std::atomic<int> sndMode{0};        // 0 automatic, 1 FM sound only
+    std::atomic<bool> sndGate{false};   // FM sound: noise gate on (atv_soundgate.h)
+    std::atomic<bool> sndPll{false};    // FM sound: phase-locked loop demodulator on (atv_fm_pll.h)
     std::atomic<int> dualChoice{0};     // dual sound: 0 sound A / first channel, 1 sound B / second channel
     std::vector<float> audioR, a2l, a2r, nl, nr;
     uint64_t a2Next = 0, a2Until = 0;   // when A2 is looked for next, and until when this time
@@ -162,7 +168,10 @@ struct AtvReceiver::Impl {
     void configure(double rate) {
         fs = rate;
         ready = false;
-        if (rate < 7.9e6) return;
+        if (rate < 7.9e6) {
+            DIAG(118542, "Analog TV was given an input rate of %.2f Msps, below the 7.9 Msps it needs, so the analog TV receiver stays off.", rate / 1e6);
+            return;
+        }
         dcA = (float)(1.0 / (0.0005 * rate));
         search.configure(rate);
         searchInv.configure(rate);
@@ -212,7 +221,10 @@ struct AtvReceiver::Impl {
         active = m;
         if (m >= 2) startNbtv();
         else if (m == 1) {
-            if (fs < 15.9e6) log("analog TV, FM video: a link is about 17 MHz wide, this input rate is too low (use 20 Msps)");
+            if (fs < 15.9e6) {
+                DIAG(556842, "Analog FM video needs about 17 MHz of bandwidth but the input rate is only %.2f Msps, so the picture will be cut off.", fs / 1e6);
+                log("analog TV, FM video: a link is about 17 MHz wide, this input rate is too low (use 20 Msps)");
+            }
             fm.configure(fs);
             video.configure(fm.videoRate(), fm.videoRate() >= 9.5e6);
             video.setNoiseScale(1.0);
@@ -322,7 +334,7 @@ struct AtvReceiver::Impl {
         refDb = std::max(refDb - 0.1, lvl);
         if (prom < 12 || lvl < refDb - 12) {
             afcHave = false;
-            if (++goneN >= 4) { goneN = 0; log("analog TV: the vision carrier is gone"); backToSearch(); pending.clear(); }
+            if (++goneN >= 4) { goneN = 0; DIAG_DEBUG(214876, "The analog TV vision carrier near %.3f MHz disappeared from the spectrum, so the receiver searches for carriers again.", front.carrierHz() / 1e6); log("analog TV: the vision carrier is gone"); backToSearch(); pending.clear(); }
             return;
         }
         goneN = 0;
@@ -440,6 +452,7 @@ struct AtvReceiver::Impl {
                 mode = kRun; lostAt = 0;
                 log(std::string("analog TV, FM video: locked, the sync tip is the ") + (fmSyncLow ? "lowest" : "highest") + " frequency");
             } else if (nIn - fmFlipAt > (uint64_t)(1.2 * fs)) {
+                DIAG_DEBUG(633221, "No analog FM video lines were found within 1.2 seconds, so the sync tip polarity is flipped and the lock is tried again.");
                 fmSyncLow = !fmSyncLow; fm.setSyncLow(fmSyncLow);
                 video.reset();
                 fmFlipAt = nIn;
@@ -447,7 +460,7 @@ struct AtvReceiver::Impl {
             }
         } else if (mode == kRun) {
             if (video.lineLocked()) lostAt = 0;
-            else { if (!lostAt) lostAt = nIn; if (nIn - lostAt > (uint64_t)(2.0 * fs)) { log("analog TV, FM video: signal lost"); mode = kTrial; fmFlipAt = nIn; } }
+            else { if (!lostAt) lostAt = nIn; if (nIn - lostAt > (uint64_t)(2.0 * fs)) { DIAG_DEBUG(420169, "The analog FM video lost its line lock for more than 2 seconds, so the receiver tries the other sync polarity."); log("analog TV, FM video: signal lost"); mode = kTrial; fmFlipAt = nIn; } }
         }
         if (nIn - lastTelAt >= (uint64_t)(fs * 0.25)) { lastTelAt = nIn; publish(); }
     }
@@ -524,6 +537,8 @@ struct AtvReceiver::Impl {
         }
         sound.setCarrier(front.carrierHz() + soundOff);
         audioBuf.clear(); audioR.clear();
+        sound.setGate(sndGate.load());
+        sound.setPll(sndPll.load());
         sound.process(xd.data(), m, audioBuf);
         secondSound(m);
         emitAudio();
@@ -536,21 +551,26 @@ struct AtvReceiver::Impl {
                     startCarrier(carrier, true);
                 } else {
                     bad.push_back({carrier.visionHz, nIn + (uint64_t)(6 * fs)});
+                    DIAG_DEBUG(722867, "No analog TV lines were found on the carrier at %.3f MHz even with the weak-signal slicer, so this carrier is skipped for 6 seconds.", carrier.visionHz / 1e6);
                     log("analog TV: no picture signal on that carrier");
                     if (!nextCandidate()) backToSearch();
                 }
             }
         } else if (mode == kRun) {
             if (video.lineLocked()) lostAt = 0;
-            else { if (!lostAt) lostAt = nIn; if (nIn - lostAt > (uint64_t)(2.0 * fs)) { log("analog TV: signal lost"); backToSearch(); pending.clear(); } }
+            else { if (!lostAt) lostAt = nIn; if (nIn - lostAt > (uint64_t)(2.0 * fs)) { DIAG_DEBUG(130177, "The analog TV picture lost its line lock for more than 2 seconds at %.3f MHz, so the receiver searches for carriers again.", front.carrierHz() / 1e6); log("analog TV: signal lost"); backToSearch(); pending.clear(); } }
         }
     }
 
-    // NICAM-728 and A2 next to the FM sound (atv_sound2.h): when one of them is there and valid its sound replaces the mono FM sound
+    // NICAM-728 and A2 next to the FM sound (atv_sound2.h): when one of them is there and valid its sound replaces the mono FM sound.
+    // Each one runs only on the systems that carry it (atv_std.h): BTSC on NTSC-M and on NTSC-N (a 4.5 MHz PAL signal is PAL-N, never BTSC),
+    // NICAM-728 on B/G, I, D/K and L, A2 on B/G and D/K. Other systems are not looked at for it.
     void secondSound(size_t m) {
         soundSys = "FM";
         const double sp = carrier.spacingMhz;
         if (sp == 4.5 && sndMode.load() == 0 && !sound.am() && video.lineLocked()) {
+            const AtvFormat bf = video.format();
+            if (bf.sys != kAtvM && !(bf.sys == kAtvN && bf.colour == kAtvNtsc)) return;
             btl.clear(); btr.clear();
             const bool wantSap = dualChoice.load() != 0;
             btsc.process(xd.data(), m, front.carrierHz() + sp * 1e6 + sound.trimHz(), wantSap, btl, btr);
@@ -563,6 +583,8 @@ struct AtvReceiver::Impl {
         }
         const bool sysI = sp > 5.9 && sp < 6.1;
         if (sndMode.load() != 0 || !video.lineLocked() || !(sp == 5.5 || sp == 6.5 || sysI)) return;
+        const int sys = video.format().sys;
+        if (sys != kAtvG && sys != kAtvB && sys != kAtvI && sys != kAtvDK && sys != kAtvL) return;
         const double vis = front.carrierHz();
         // NICAM: its carrier is 5.85 MHz (system I: 6.552 MHz) above the vision carrier
         nl.clear(); nr.clear();
@@ -570,7 +592,7 @@ struct AtvReceiver::Impl {
         // A2: a second FM carrier 242 kHz above the first, with a pilot. Looked for for a second now and then (the two extra filter chains cost
         // as much as the sound channel itself), and followed for as long as the pilot is there.
         bool a2Active = false;
-        if ((sp == 5.5 || sp == 6.5) && !sound.am()) {
+        if ((sp == 5.5 || sp == 6.5) && !sound.am() && (sys == kAtvG || sys == kAtvB || sys == kAtvDK)) {
             if (nIn >= a2Next) { a2Until = nIn + (uint64_t)(1.2 * fs); a2Next = nIn + (uint64_t)(6 * fs); }
             a2Active = nIn < a2Until || a2rx.status().carrier2;
             if (a2Active) {
@@ -728,12 +750,16 @@ void AtvReceiver::setStandard(int system, int colour) { auto p = p_->curPrm(); p
 void AtvReceiver::setBlackSetup(int mode) { auto p = p_->curPrm(); p.setupMode = mode; p_->setPrm(p); }
 void AtvReceiver::setChromaDelayNs(double ns) { auto p = p_->curPrm(); p.chromaDelayNs = ns; p_->setPrm(p); }
 void AtvReceiver::setColour(bool on) { auto p = p_->curPrm(); p.colourOn = on; p_->setPrm(p); }
+void AtvReceiver::setComb3d(bool on) { auto p = p_->curPrm(); p.comb3d = on; p_->setPrm(p); }
 void AtvReceiver::setSaturation(float s) { auto p = p_->curPrm(); p.saturation = s; p_->setPrm(p); }
 void AtvReceiver::setHue(float d) { auto p = p_->curPrm(); p.hueDeg = d; p_->setPrm(p); }
 void AtvReceiver::setShowSnow(bool on) { p_->snowOn = on; }
 void AtvReceiver::setSoundSystem(int mode) { p_->sndMode = mode == 1 ? 1 : 0; }
+void AtvReceiver::setSoundGate(bool on) { p_->sndGate = on; }
+void AtvReceiver::setSoundPll(bool on) { p_->sndPll = on; }
 void AtvReceiver::setDualSound(int channel) { p_->dualChoice = channel == 1 ? 1 : 0; }
 void AtvReceiver::setDetector(int mode) { p_->detMode = mode; }
+uint64_t AtvReceiver::btscRuns() const { return p_->btsc.runs(); }
 void AtvReceiver::setModulation(int mode) { p_->modulation = mode >= 0 && mode <= 3 ? mode : 0; }
 void AtvReceiver::setNbtv(int lines, double frameHz, double devKhz, bool vertical) {
     NbtvFormat f = lines == 32 && frameHz == 12.5 ? nbtvStandard() : nbtvMechanical(lines, frameHz);

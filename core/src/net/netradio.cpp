@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radios on the network that the user adds by address: see netradio.h
 #include "tcp_client.h"
 #include "../source/native_common.h"
 #include "dect2/net/netradio.h"
 #include "dect2/net/net_proto.h"
 #include "dect2/net/kiwisdr.h"
+#include "dect2/net/openwebrx.h"
 #include <algorithm>
 #include <cstring>
 #include <chrono>
@@ -20,6 +24,13 @@ namespace dect2 {
 
 #ifdef DECT2_HAVE_SOAPY
 DeviceInfo soapyDeviceFor(const std::string& args, const std::string& board, const std::string& name);   // source_soapy.cpp
+std::vector<DeviceInfo> soapyAntennaEntries(const DeviceInfo& d);   // source_soapy.cpp
+// the radio, then one more entry per antenna input once the radio has been started (#619)
+static void pushSoapy(std::vector<DeviceInfo>& out, DeviceInfo d) {
+    const std::vector<DeviceInfo> ant = soapyAntennaEntries(d);
+    out.push_back(std::move(d));
+    for (const auto& e : ant) out.push_back(e);
+}
 #endif
 
 namespace {
@@ -35,13 +46,14 @@ std::string hostPort(const std::string& host, int port) {
 
 // the type tables and the settings text of the list are in net_proto.h (C++ or the Rust crate onair_net)
 const char* netRadioTypeName(NetRadio::Type t) {
-    static const std::string names[11] = {netp::radioTypeName(0), netp::radioTypeName(1), netp::radioTypeName(2), netp::radioTypeName(3), netp::radioTypeName(4), netp::radioTypeName(5), netp::radioTypeName(6), netp::radioTypeName(7), netp::radioTypeName(8), netp::radioTypeName(9), netp::radioTypeName(10)};
-    return names[(unsigned)t < 11 ? (unsigned)t : 1].c_str();
+    static const std::string names[15] = {netp::radioTypeName(0), netp::radioTypeName(1), netp::radioTypeName(2), netp::radioTypeName(3), netp::radioTypeName(4), netp::radioTypeName(5), netp::radioTypeName(6), netp::radioTypeName(7), netp::radioTypeName(8), netp::radioTypeName(9), netp::radioTypeName(10), netp::radioTypeName(11), netp::radioTypeName(12), netp::radioTypeName(13), netp::radioTypeName(14)};
+    return names[(unsigned)t < 15 ? (unsigned)t : 1].c_str();
 }
 int netRadioDefaultPort(NetRadio::Type t) { return netp::radioDefaultPort((uint32_t)t); }
 const char* netRadioDefaultHost(NetRadio::Type t) {
     static const std::string pluto = netp::radioDefaultHost(0);
-    return t == NetRadio::Pluto ? pluto.c_str() : "";
+    static const std::string udp = netp::radioDefaultHost((uint32_t)NetRadio::IqStreamUdp);   // this computer only by default (type 0.0.0.0 to listen on every interface)
+    return t == NetRadio::Pluto ? pluto.c_str() : t == NetRadio::IqStreamUdp ? udp.c_str() : "";
 }
 int netRadioPort(const NetRadio& r) { return netp::radioPort((uint32_t)r.type, r.port); }
 
@@ -231,8 +243,12 @@ std::string netRadioDeviceName(const NetRadio& r) {
     case NetRadio::HermesLite2: return native::hermesLite2Device(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::RedPitaya: return native::redPitayaDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::SdrppServer: return native::sdrppDevice(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::Hpsdr2: return native::hpsdr2Device(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::NrspSt: return native::nrspStDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::KiwiSdr: return native::kiwiSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::OpenWebRx: return native::openWebRxDevice(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::IqStream: return native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), false, r.remote).name;
+    case NetRadio::IqStreamUdp: return native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), true, r.remote).name;
     case NetRadio::SoapyArgs: return "SoapySDR " + r.remote;
     case NetRadio::Tci: return native::tciDevice(cleanHost(r.host), netRadioPort(r)).name;
     default: return native::rtlTcpDevice(cleanHost(r.host), netRadioPort(r)).name;
@@ -269,12 +285,21 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         switch (r.type) {
         case NetRadio::Pluto: out.push_back(native::plutoDevice(plutoUri(r))); break;
         case NetRadio::RtlTcp: out.push_back(native::rtlTcpDevice(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::IqStream: out.push_back(native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), false, r.remote)); break;
+        case NetRadio::IqStreamUdp: out.push_back(native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), true, r.remote)); break;
         case NetRadio::SpyServer: out.push_back(native::spyServerDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::HermesLite2: for (auto& d : native::hermesLite2Devices(cleanHost(r.host), netRadioPort(r))) out.push_back(d); break;   // one per receiver
         case NetRadio::RedPitaya: for (auto& d : native::redPitayaDevices(cleanHost(r.host), netRadioPort(r))) out.push_back(d); break;
+        case NetRadio::Hpsdr2: out.push_back(native::hpsdr2Device(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::SdrppServer: out.push_back(native::sdrppDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::NrspSt: out.push_back(native::nrspStDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::Tci: out.push_back(native::tciDevice(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::OpenWebRx: {
+            const auto d = native::openWebRxDevice(cleanHost(r.host), netRadioPort(r));
+            openWebRxSetPath(d.nativeArgs, r.remote);   // for the source; not in the device entry
+            out.push_back(d);
+            break;
+        }
         case NetRadio::KiwiSdr: {
             const auto d = native::kiwiSdrDevice(cleanHost(r.host), netRadioPort(r));
             kiwiSetPassword(d.nativeArgs, r.remote);   // for the source; not in the device entry
@@ -283,7 +308,7 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         }
         case NetRadio::SoapyArgs:
 #ifdef DECT2_HAVE_SOAPY
-            if (!r.remote.empty()) out.push_back(soapyDeviceFor(r.remote, "soapy", netRadioDeviceName(r)));
+            if (!r.remote.empty()) pushSoapy(out, soapyDeviceFor(r.remote, "soapy", netRadioDeviceName(r)));
 #endif
             break;
         case NetRadio::SoapyRemote:
@@ -291,12 +316,12 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         {
             const std::string hp = hostPort(cleanHost(r.host), netRadioPort(r));
             const auto offers = r.remote.empty() ? soapyRemoteListNoBlock(r) : std::vector<RemoteSoapyDevice>();
-            if (offers.empty()) out.push_back(soapyDeviceFor(soapyArgs(r), "remote", netRadioDeviceName(r)));
+            if (offers.empty()) pushSoapy(out, soapyDeviceFor(soapyArgs(r), "remote", netRadioDeviceName(r)));
             for (const auto& o : offers) {
                 NetRadio one = r;
                 one.remote = "driver=" + o.driver + (o.serial.empty() ? "" : ",serial=" + o.serial);
                 const std::string det = o.label.empty() ? o.serial : o.label;
-                out.push_back(soapyDeviceFor(soapyArgs(one), "remote", "SoapyRemote " + hp + ": " + o.driver + (det.empty() ? "" : " (" + det + ")") + " (network)"));
+                pushSoapy(out, soapyDeviceFor(soapyArgs(one), "remote", "SoapyRemote " + hp + ": " + o.driver + (det.empty() ? "" : " (" + det + ")") + " (network)"));
             }
         }
 #endif
@@ -347,10 +372,14 @@ bool probeNetRadio(const NetRadio& r, int timeoutMs, std::string& err) {
     if (r.type == NetRadio::SpyServer) return native::spyServerProbe(host, netRadioPort(r), timeoutMs, err);   // HELLO, then its DEVICE_INFO
     if (r.type == NetRadio::HermesLite2) return native::hermesLite2Probe(host, netRadioPort(r), timeoutMs, err);   // UDP: a discovery to it
     if (r.type == NetRadio::RedPitaya) return native::redPitayaProbe(host, netRadioPort(r), timeoutMs, err);
+    if (r.type == NetRadio::Hpsdr2) return native::hpsdr2Probe(host, netRadioPort(r), timeoutMs, err);   // UDP: a Protocol 2 discovery to it
     if (r.type == NetRadio::KiwiSdr) { kiwiSetPassword(hostPort(host, netRadioPort(r)), r.remote); return native::kiwiProbe(host, netRadioPort(r), timeoutMs, err); }   // upgrade, auth, sample_rate; then the slot is given back
+    if (r.type == NetRadio::OpenWebRx) { openWebRxSetPath(hostPort(host, netRadioPort(r)), r.remote); return native::openWebRxProbe(host, netRadioPort(r), timeoutMs, err); }
     if (r.type == NetRadio::Tci) return native::tciProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then the server's "ready;"
     if (r.type == NetRadio::NrspSt) return native::nrspStProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then api_version
     if (r.type == NetRadio::SdrppServer) return native::sdrppProbe(host, netRadioPort(r), timeoutMs, err);   // GET_UI, then its menu
+    if (r.type == NetRadio::IqStream) return native::iqStreamProbe(host, netRadioPort(r), timeoutMs, err, false, r.remote);   // a TCP connection; what arrives is looked at when the receiver starts
+    if (r.type == NetRadio::IqStreamUdp) return native::iqStreamProbe(host, netRadioPort(r), timeoutMs, err, true, r.remote);   // the port can be listened on
     const sock_t s = tcpConnect(host, netRadioPort(r), timeoutMs, err);
     if (s == kBadSock) return false;
     bool ok = true;

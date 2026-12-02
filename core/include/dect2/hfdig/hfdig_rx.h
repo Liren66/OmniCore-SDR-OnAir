@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF digital receiver: one upper sideband channel on the HF bands, demodulated once to audio, and three decoders that all listen to the
 // same audio at the same time: RTTY (hfdig_rtty.h), SSTV (hfdig_sstv.h), FreeDV digital voice (hfdig_freedv.h) and FT8 / FT4 / FT2 /
 // WSPR (hfdig_ftx.h).
@@ -52,6 +55,8 @@ public:
     // The RTTY text, SSTV pictures, FT8 / FT4 / FT2 / WSPR decodes and HamDRM files stay through reset(), configure() and retunes:
     // only clearResults() empties them (mask as setDecoders(): 1 RTTY, 2 SSTV, 8 FT8 / FT4 / FT2 / WSPR, 16 HamDRM)
     void clearResults(int mask = 31);
+    void sstvManualStart(int mode); void sstvManualStop(); void sstvRedecode(int mode, double slantPpm, double offsetPx);   // SSTV by hand (hfdig_sstv.h)
+    void setSstvNoiseFilter(bool on);                    // SSTV picture filter (on by default); takes effect at once, from any thread
     std::string saveResults() const;                     // for the results file (results_io.h)
     bool loadResults(const std::string& blob);           // false: not this build's format, nothing changes
     void setLogCallback(std::function<void(const std::string&)> cb);   // events for the log pane; may be called from the receiver thread

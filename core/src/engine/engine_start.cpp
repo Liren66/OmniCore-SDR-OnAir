@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Engine::start(): opens the source, plans offset tuning, configures every receiver for the new sample rate and channel, and
 // starts the worker threads. The long body is split into small steps called in the original order.
 #include "dect2/engine/engine.h"
+#include "dect2/common/diag.h"
 #include "dect2/automation/engine.h"
 #include "engine_ctl.h"
 #include "engine_internal.h"
@@ -43,19 +47,28 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     lastRadioMissNs_ = 0; lastCpuDropNs_ = 0; loadPct_ = 0; cpuPct_ = 0; loadT_ = 0; deliveredPct_ = -1; delivRate_.restart();
     holdDelivery(1000);   // a radio often stutters while its stream starts
     std::string err;
-    if (int holder = 0; !claimDevice(dev, receiverId_, &holder)) { log("this radio is in use by " + deviceHolderText(holder)); return false; }
+    if (int holder = 0; !claimDevice(dev, receiverId_, &holder)) {
+        log("this radio is in use by " + deviceHolderText(holder));
+        DIAG(368551, "The radio %s is already in use by another receiver, so this receiver does not start.", dev.name.c_str());
+        return false;
+    }
     if (dev.kind == DeviceInfo::File)
         src_ = makeFileSource(file.path, file.format, file.sampleRate, file.loop);
     else
         src_ = makeSource(dev);
-    if (!src_) { log("no source"); releaseDevice(receiverId_); return false; }
+    if (!src_) {
+        log("no source");
+        DIAG_ERROR(968464, "No sample source could be created for the device %s, so the receiver does not start.", dev.name.c_str());
+        releaseDevice(receiverId_);
+        return false;
+    }
     offHz_ = 0; offRate_ = 0; offsetDc_ = false;
     std::string offNote;
     if (autoOffset_ && dev.isRadio() && offsetAllowed() && mtvOn_.load() && multiChannelSupported(stdMode_.load()) && wholeSpanFits(stdMode_.load(), tune.sampleRate, tune.bandwidthMhz, 0)) {
         // a wide capture for multi-channel TV: the DC spike is inside the span whatever the offset (it would sit in a neighbouring channel), and
         // shifting 60 Msps back by the offset costs a double-precision mixer pass over every sample: the spike is removed instead
         offsetDc_ = true;
-    } else if (autoOffset_ && dev.isRadio() && dev.kind != DeviceInfo::Hamlib && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed()) {   // not a 12 kHz window
+    } else if (autoOffset_ && dev.isRadio() && !dev.tunesAtDial() && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed()) {   // not a 12 kHz window
         // a HackRF has no listed maximum (20 Msps); the HackRF Pro tunes exactly only at up to 10 Msps and at 20, so it gets 20 above 10
         double maxRate = dev.maxRateHz > 0 ? dev.maxRateHz : dev.kind == DeviceInfo::HackRF ? 20e6 : 0;
         // a link slower than the converter (a PlutoSDR on its USB cable): no faster than it carries, or than the mode already runs above it
@@ -72,6 +85,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     { std::lock_guard<std::mutex> lk(noteMu_); startErr_.clear(); }
     if (!src_->start(hwTune(tune), ring_, err)) {
         log("source start failed: " + err + " (" + dev.name + ")");   // the radio the user selected, so a failure names it
+        DIAG_ERROR(283584, "The radio %s did not start (%s), so the receiver stays stopped.", dev.name.c_str(), err.c_str());
         { std::lock_guard<std::mutex> lk(noteMu_); startErr_ = err.empty() ? "the radio did not start" : err; }
         src_.reset();
         releaseDevice(receiverId_);
@@ -82,7 +96,10 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         offNote = "offset tuning not possible (the radio runs at " + std::to_string(src_->sampleRate() / 1e6).substr(0, 5) + " Msps): removing the DC spike instead";
         offHz_ = 0; offRate_ = 0; offsetDc_ = true;
         std::string e2;
-        if (!src_->retune(hwTune(tune), e2)) log("retune failed: " + e2);
+        if (!src_->retune(hwTune(tune), e2)) {
+            log("retune failed: " + e2);
+            DIAG(150014, "Returning the radio to the channel centre after the offset rate was refused failed (%s), so the radio may stay tuned to the offset.", e2.c_str());
+        }
     }
     { std::lock_guard<std::mutex> lk(noteMu_); note_.clear(); retuneNote_.clear(); }
     setNote(offNote.empty() ? err : err.empty() ? offNote : err + "; " + offNote, false);
@@ -186,6 +203,9 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
     rxDtmb_.configure(rate_, chanBw);
     rxDtmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
     rxDtmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxCmmb_.configure(rate_, chanBw);
+    rxCmmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    rxCmmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxAtv_.configure(rate_);
     rxAtv_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxDmr_.configure(rate_);
@@ -230,6 +250,7 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         rxDme_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channel number of the tuned reply frequency
         rxAirband_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channels are placed from it
         rxIsm_.setSignalOffset(o);
+        rxIsm_.setRealtime(dev.kind != DeviceInfo::File);   // a radio: feed() never waits (#542); a file: nothing is dropped
         rxIsm_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the devices' frequencies
         rxVor_.setSignalOffset(o);
         rxVor_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // VOR, localizer, glide slope or marker by the frequency
@@ -244,6 +265,7 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         rxNxdn_.setSignalOffset(o);
         rxDpmr_.setSignalOffset(o);
         rxMac_.setSignalOffset(o);
+        rxMuse_.setSignalOffset(o);
         rxP25_.setSignalOffset(o);
         rxGsmr_.setSignalOffset(o);
         rxGsmr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the carriers' ARFCNs
@@ -307,6 +329,15 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         rxFy3m_.setSignalOffset(o);
         for (auto& h : rxHfu_) h.setSignalOffset(o);
         for (auto& h : rxHfm_) h.setSignalOffset(o);
+        rxRpr_.setSignalOffset(o);
+        rxCats_.setSignalOffset(o);
+        rxMobitex_.setSignalOffset(o);
+        rxSidewalk_.setSignalOffset(o);
+        rxP3i_.setSignalOffset(o);
+        rxLrfhss_.setSignalOffset(o);
+        rxAuracast_.setSignalOffset(o);
+        rxXf_.setSignalOffset(o);
+        rxXf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
         rxPh2_.setSignalOffset(o);
         rxPh3_.setSignalOffset(o);
         rxPh4_.setSignalOffset(o);
@@ -421,6 +452,8 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         // since the BLE whitening and the channel offsets follow from it (with no centre the receiver assumed a channel on the centre)
         const double fc = fileCentreHz_.load(), fc24 = fc >= 2.38e9 && fc <= 2.5e9 ? fc : 0.0;
         rxRid_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);
+        rxEspnow_.setSignalOffset(o);
+        rxEspnow_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);   // a recording: the channel from its centre when that is in the band
         rxMeteor_.setSignalOffset(o);
         rxNr_.setSignalOffset(o);
         // the sync raster points searched; a recording: its centre (the frequency entered for it) when it is in the NR bands (with none, only the
@@ -443,6 +476,7 @@ void Engine::configureDecoderReceivers(const DeviceInfo& dev, const TuneSettings
     rxSonde_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxAis_.configure(rate_);
     rxAis_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxMarine_.setAudioInput(dev.kind == DeviceInfo::Audio);   // a sound card or WAV gives the demodulated audio itself (VHF DSC tones), a radio gives an FM channel
     rxMarine_.configure(rate_);
     rxMarine_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxAcars_.configure(rate_);
@@ -652,7 +686,7 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     rxMarineVhf_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxChv_.configure(rate_);
     // the service of the mode: only the app's screen chose it, so headless runs (command line, web, the QA sweep) ran CB on every one
-    if (const int ca = activeStdFor(stdMode_.load()); ca >= 341 && ca <= 347) rxChv_.setService((chv::Service)(ca - 341));
+    if (const int ca = activeStdFor(stdMode_.load()); ca >= 341 && ca <= 348) rxChv_.setService((chv::Service)(ca - 341));
     rxChv_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxP25p2_.configure(rate_);
     rxP25p2_.setLogCallback([this](const std::string& s) { rxLog(s); });
@@ -721,6 +755,29 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     rxFy3m_.setLogCallback([this](const std::string& s) { rxLog(s); });
     for (auto& h : rxHfu_) { h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
     for (auto& h : rxHfm_) { h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    rxRpr_.configure(rate_);
+    rxRpr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxCats_.configure(rate_);
+    rxCats_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxMobitex_.configure(rate_);
+    rxMobitex_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxSidewalk_.configure(rate_);
+    rxSidewalk_.setCentreHz(tune.centerHz);
+    rxSidewalk_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxP3i_.configure(rate_);
+    rxP3i_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxDvbNip_.configure(rate_);
+    rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxLrfhss_.configure(rate_);
+    rxAuracast_.configure(rate_, tune.centerHz);
+    rxAuracast_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxWhart_.configure(rate_);
+    rxMuse_.configure(rate_);
+    rxMuse_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxLrfhss_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxXf_.configure(rate_);
+    rxXf_.setProtocols(rclink::Crossfire);
+    rxXf_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxPh2_.configure(rate_);
     rxPh2_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxPh3_.configure(rate_);
@@ -799,6 +856,8 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     for (auto& g : extraGeneral_) { g.configure(rate_); g.setSilent(true); g.setLogCallback([this](const std::string& s) { rxLog(s); }); }
     rxRid_.configure(rate_);
     rxRid_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxEspnow_.configure(rate_);
+    rxEspnow_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxNr_.configure(rate_);
     rxNr_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxWifi_.setLogCallback([this](const std::string& s) { rxLog(s); });

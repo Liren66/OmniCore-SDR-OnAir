@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Shared by the ADS-B screens (adsb_*.cpp): the screen state, the colours, the unit helpers and the functions more than
 // one file uses. Everything is in namespace adsbui; the mode entry is kAdsbUi (declared in modeui.cpp).
 // Included by adsb_ui.cpp, adsb_table_ui.cpp and adsb_map_ui.cpp only.
@@ -41,8 +44,10 @@ struct State {
     bool jamLayer = false;                      // draw it on the map (prefs adsbGpsJam)
     dect2::adsbd::Options disp;                 // Display options: altitude colours, track width, drop time (prefs adsbAltColour, adsbTrackWidth, adsbDropSec)
     int pushedDrop = -1;                        // the drop time last given to the receiver
+    int pushedRadarOnly = -1;                   // the radar-only (Mode S) switch last given to the receiver
     bool winds = false;                         // "winds aloft": wind arrows at the aircraft (from Comm-B)
     bool full = false;                          // the map or radar fills the whole window (Esc or the same button to leave)
+    int fullView = 0;                           // what fills it: 0 the map, 2 the radar (the screen whose button was pressed, not viewMode: #521)
     double ctxLat = 0, ctxLon = 0;              // where the map was right-clicked
     std::string locMsg;
     int locBusy = 0;

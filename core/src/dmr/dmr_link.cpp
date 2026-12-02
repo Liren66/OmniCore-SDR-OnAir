@@ -1,10 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DMR link layer of the receiver, see dmr_link.h.
 #include "dect2/dmr/dmr_vendor.h"
 #include "dmr_link.h"
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_lrrp.h"
 #include "dect2/dmr/dmr_nmea.h"
+#include "dect2/dmr/dmr_raw.h"
+#include "dect2/dmr/dmr_mbc.h"
 #include "dect2/dmr/dmr_repair.h"
+#include "dect2/dmr/dmr_response.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -89,6 +95,7 @@ void Link::reset() {
     nco_ = 0;
     centre_ = 0;
     tel_ = DmrTelemetry();
+    capPlus_ = dmr::CapPlus();
     tel_.seq = seq;
     tel_.locations = std::move(locs);
     setLogs(std::move(calls), std::move(msgs), nCalls);
@@ -488,8 +495,11 @@ void Link::decodeBurst(Track& t) {
         dataLike = st.ok && st.errors <= 2 && st.cc == t.cc && kindOk;
     }
     if (dataLike) {
-        const SlotTypeInfo st = burstSlotType(burst);
-        if (st.ok && st.errors <= (t.confirmed ? 3 : 1) && (t.cc < 0 || t.cc == st.cc || !t.confirmed)) {
+        // hard decode first; the soft decision (from the symbols) only where the hard one fails, and only on a confirmed track whose colour code it matches
+        const SlotTypeInfo st = burstSlotTypeSoft(burst, z);
+        const int maxErr = st.soft ? 6 : (t.confirmed ? 3 : 1);
+        const bool ccOk = st.soft ? (t.confirmed && t.cc == st.cc) : (t.cc < 0 || t.cc == st.cc || !t.confirmed);
+        if (st.ok && st.errors <= maxErr && ccOk) {
             structure = true;
             dataBurst = true;
             dt = st.dt;
@@ -688,7 +698,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
         o.valid = true;
         if (!idsFixed && rs == 0 && (f.flco == kFlcoGroupVoice || f.flco == kFlcoUnitVoice)) { heard_.note(f.src); heard_.note(f.dst); }
         int kind = f.flco == kFlcoUnitVoice ? 1 : (f.dst >= 0xFFFFF0 ? 2 : 0);
-        if (xptParseCall(f, now, tel_.xpt)) { t.lastBurst += " (XPT call set-up)"; break; }
+        if (xptParseCall(f, now, tel_.xpt)) { dmrTrunkNoteXpt(tel_.trunk, now); t.lastBurst += " (XPT call set-up)"; break; }
         if (f.flco != kFlcoGroupVoice && f.flco != kFlcoUnitVoice) { t.lastBurst += " (other LC)"; break; }
         if (!term) {
             if (t.inCall && t.call.idsKnown && t.call.src == f.src && t.call.dst == f.dst) { /* repeated header */ }
@@ -727,7 +737,8 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
             tel_.crcOk++;
             o.valid = true;
             endVoiceByData();
-            if (xptParseCsbk(c, now, tel_.xpt)) { t.lastBurst = "CSBK Hytera XPT"; break; }
+            if (xptParseCsbk(c, now, tel_.xpt)) { dmrTrunkNoteXpt(tel_.trunk, now); t.lastBurst = "CSBK Hytera XPT"; break; }
+            dmrTrunkFeed(c, now, tel_.trunk, capPlus_);
             const uint64_t key = (uint64_t)c.opcode << 56 | (uint64_t)c.fid << 48 | (uint64_t)be24(c.data + 2) << 24 | be24(c.data + 5);
             if (!(key == t.lastCsbkKey && now - t.lastCsbkSec < 3.0)) {
                 DmrCall e;
@@ -761,7 +772,13 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
         const int cor = bptcAssisted(burst, z, Validator{1, mask}, info, fixedByAssist);
         countBptc(cor);
         uint8_t d[10];
-        if (cor >= 0 && crcBlockCheck(info, mask, d)) { tel_.crcOk++; o.valid = true; }
+        if (cor >= 0 && crcBlockCheck(info, mask, d)) {
+            tel_.crcOk++; o.valid = true;
+            // PI header: layout not decoded, the 80 information bits as hex; MBC header and USBD: fields decoded (dmr_mbc.h)
+            if (dt == kDtPiHeader) t.lastBurst = "PI header raw " + dmr::rawHex(d, 10);
+            else if (dt == kDtMbcHeader) t.lastBurst = dmr::mbcHeaderText(d);
+            else t.lastBurst = dmr::usbdText(d);
+        }
         else { tel_.crcBad++; t.lastBurst += " (CRC)"; }
         break;
     }
@@ -809,6 +826,14 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
                                                    hd.dpf == kDpfResponse || hd.dpf == kDpfUdt);
             m.confirmed = hd.dpf == kDpfConfirmed;
             if (blocks) { m.active = true; }
+            else if (hd.dpf == kDpfResponse && hd.blocks == 0) {
+                // a response with no blocks to follow: the ACK / NACK / SACK is the whole message
+                DmrMessage msg;
+                msg.sec = now; msg.slot = slotOf(t); msg.src = hd.src; msg.dst = hd.dst; msg.group = hd.group; msg.crcOk = true;
+                msg.format = "response";
+                msg.text = dmr::responseText(dmr::responseHead((uint8_t)hd.status));
+                addMessage(msg);
+            }
             else if (hd.dpf == kDpfShortRaw && hd.blocks == 0) {
                 // status / precoded short data: no blocks follow
                 DmrMessage msg;
@@ -909,6 +934,10 @@ void Link::finishMessage(Track& t) {
         msg.format = fb;
         msg.text = textFromBytes(data.data(), data.size(), m.hdr.dd, false);
         break;
+    case kDpfResponse:
+        msg.format = "response";
+        msg.text = dmr::responseText(dmr::responseHead((uint8_t)m.hdr.status));   // the status octet of the header; the blocks after it are selective-retry flags
+        break;
     case kDpfShortRaw:
         msg.format = "short data, raw";
         msg.text = textFromBytes(data.data(), data.size(), 0, false);
@@ -921,6 +950,7 @@ void Link::finishMessage(Track& t) {
         bool printable = !data.empty();
         for (uint8_t c : data) if (c < 0x20 || c > 0x7E) printable = false;
         if (printable) msg.text = std::string((const char*)data.data(), data.size());
+        else if (!data.empty()) msg.text += ", hex " + dmr::rawHex(data.data(), data.size(), 32);   // no text in it: show the bytes
         break;
     }
     }
@@ -936,6 +966,7 @@ void Link::finishMessage(Track& t) {
         if (!have) {   // a plain-text NMEA sentence (e.g. $GNRMC) carried in a short-data / UDT message
             nmea = parseDmrNmea(msg.text.data(), msg.text.size(), loc) ||
                    parseDmrNmea((const char*)data.data(), data.size(), loc);
+            if (!nmea) nmea = parseDmrLocn(data.data(), data.size(), loc);   // #335: LOCN text position
             have = nmea;
         }
         if (have) haveLoc = true;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Inside the 4.0 signal receivers: the decoder interface and the small DSP pieces they share.
 #pragma once
 #include "dect2/x40/x40_rx.h"
@@ -18,7 +21,7 @@ using dect2::math::kPi;
 // What a decoder reports to the receiver
 struct Sink {
     virtual ~Sink() = default;
-    virtual void row(const char* kind, const std::string& id, const std::string& text, float levelDb) = 0;
+    virtual void row(const char* kind, const std::string& id, const std::string& text, float levelDb, double offsetHz = std::nan("")) = 0;   // offsetHz: the row's frequency as an offset from the centre (a click tunes there)
     virtual void good(float snrDb = 0, double cfoHz = 0) = 0;
     virtual void bad() = 0;
     virtual void energy() = 0;               // something is on the channel
@@ -91,6 +94,9 @@ std::unique_ptr<Decoder> makeCrowd36();
 std::unique_ptr<Decoder> makeF01();
 std::unique_ptr<Decoder> makeF06();
 std::unique_ptr<Decoder> makeGw();
+std::unique_ptr<Decoder> makeGsc();
+std::unique_ptr<Decoder> makeStl();
+std::unique_ptr<Decoder> makeScada();
 
 // Windowed-sinc low-pass FIR with decimation by an integer factor. Complex in, complex out. Self-contained so the decoders can be tested alone.
 class Decimator {

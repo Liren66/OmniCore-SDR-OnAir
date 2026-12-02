@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // General receiver screens: the listening frequency with a step selector, the demodulator (NFM, WFM, AM, USB, LSB, CW), filter width
 // presets, squelch (auto or level), AGC or a fixed gain, de-emphasis, CW pitch, the shared volume, an S-meter and recording to WAV,
 // over the spectrum and the waterfall. On those plots the channel is a marker: a click puts it there (inside the band the radio
 // covers, without retuning; outside it the radio is retuned), its filter edges can be dragged.
+#include "../ui/kit/kit.h"
 #include "app.h"
 #include "dect2/general/sig_guess.h"
 #include "gfx/plot.h"
@@ -13,7 +17,10 @@
 #include "dect2/geo/maidenhead.h"
 #include "state/freq_model.h"
 #include "gfx/drag_tune.h"
+#include "gfx/vfo_marker.h"
+#include "general/general_bands.h"
 #include "general/general_layout.h"
+#include "general/general_vfoab.h"
 #include "general/general_panels.h"
 #include "ui/touch.h"
 #include <algorithm>
@@ -23,6 +30,7 @@
 #include <ctime>
 #include <filesystem>
 #include "dect2/general/swbc.h"
+#include "dect2/general/cw_zerobeat.h"
 #include <string>
 #include <vector>
 
@@ -38,6 +46,7 @@ const char* const kDeemphNames[] = {"off", "50 us", "75 us", "750 us"};
 
 struct State {
     bool loaded = false;
+    genvfoab::VfoAB vfoAB;                   // 4.9: the stored A and B frequencies (the bar's A, B and Swap buttons)
     int demod = dect2::GenNfm;
     double width[dect2::GenDemodCount] = {};
     int step[dect2::GenDemodCount] = {};
@@ -46,6 +55,8 @@ struct State {
     bool agc = true;
     float gainDb = 20;
     int deNfm = 0, deWfm = 1;
+    bool wfmMono = false;                    // WFM: force mono (Advanced); stereo and RDS otherwise
+
     float pitch = 700;
     int amDet = 0;               // AM detector: 0 envelope, 1 synchronous, 2 sync upper sideband, 3 sync lower
     bool amAuto = true;          // AM Auto quality (on by default)
@@ -70,7 +81,7 @@ struct State {
     bool sqOnD[dect2::GenDemodCount] = {}, sqAutoD[dect2::GenDemodCount] = {}, agcD[dect2::GenDemodCount] = {};
     float sqDbD[dect2::GenDemodCount] = {}, gainD[dect2::GenDemodCount] = {};
     bool snapOn = true;          // clicks and drags of the VFO snap to the step (genSnap)
-    bool autoDemod = false;      // Auto: the demodulator and the filter from the band plan for the tuned frequency (genAutoDemod, off by default)
+    bool autoDemod = false;      // Auto: the demodulator and the filter from the band plan for the tuned frequency (genAutoDemod: on for a fresh profile, see main_start.cpp)
     double autoLastHz = -1;      // where Auto last looked (it acts when the frequency moves to another band)
     std::string autoWhy;         // what it picked, for the tooltip
     std::string autoBand;        // the band it picked for (a new band: a new pick; inside one band the user's choice stays)
@@ -138,12 +149,14 @@ void load() {
     S.sqOn = S.sqOnD[S.demod]; S.sqAuto = S.sqAutoD[S.demod]; S.sqDb = S.sqDbD[S.demod]; S.agc = S.agcD[S.demod]; S.gainDb = S.gainD[S.demod];
     S.snapOn = p.getB("genSnap", true);
     S.autoDemod = p.getB("genAutoDemod", false);
-    S.deNfm = (int)std::clamp(p.getI("genDeNfm", 0), 0L, 3L); S.deWfm = (int)std::clamp(p.getI("genDeWfm", 1), 0L, 3L);
+    S.deNfm = (int)std::clamp(p.getI("genDeNfm", 0), 0L, 3L); S.deWfm = (int)std::clamp(p.getI("genDeWfm", 1), 0L, 3L); S.wfmMono = p.getB("genWfmMono", false);
     S.pitch = (float)std::clamp(p.getD("genPitch", 700), 200.0, 1500.0);
     S.amDet = (int)std::clamp(p.getI("genAmDet", 0), 0L, 3L);
     S.amAuto = p.getB("genAmAuto", true); S.amNr = (int)std::clamp(p.getI("genAmNr", -1), -1L, 100L); S.amEnh = p.getB("genAmEnh", false);
     S.nb = p.getB("genNb", false); S.nbDb = (float)std::clamp(p.getD("genNbDb", 12), 6.0, 30.0);
     S.chanOff = p.getD("genOffset", 0);
+    S.vfoAB.store(genvfoab::Slot::A, std::max(0.0, p.getD("genVfoA", 0)));
+    S.vfoAB.store(genvfoab::Slot::B, std::max(0.0, p.getD("genVfoB", 0)));
     S.hvRegion = (int)std::clamp(p.getI("ham.voiceRegion", 0), 0L, 3L);
 }
 void save() {
@@ -167,15 +180,32 @@ void save() {
         snprintf(k, sizeof k, "genGain%d", d); p.setD(k, S.gainD[d]);
     }
     p.setB("genSnap", S.snapOn); p.setB("genAutoDemod", S.autoDemod);
-    p.setI("genDeNfm", S.deNfm); p.setI("genDeWfm", S.deWfm); p.setD("genPitch", S.pitch); p.setD("genOffset", S.chanOff);
+    p.setI("genDeNfm", S.deNfm); p.setI("genDeWfm", S.deWfm); p.setB("genWfmMono", S.wfmMono); p.setD("genPitch", S.pitch); p.setD("genOffset", S.chanOff);
     p.setI("genAmDet", S.amDet); p.setB("genNb", S.nb); p.setD("genNbDb", S.nbDb);
     p.setB("genAmAuto", S.amAuto); p.setI("genAmNr", S.amNr); p.setB("genAmEnh", S.amEnh);
+    p.setD("genVfoA", std::max(0.0, S.vfoAB.recall(genvfoab::Slot::A))); p.setD("genVfoB", std::max(0.0, S.vfoAB.recall(genvfoab::Slot::B)));
 }
 
 double listenHz(const App& a) { return a.freqMhz * 1e6 + S.chanOff; }
+
 bool channelIq(int demod) { return S.txIq < 0 ? (demod == dect2::GenUsb || demod == dect2::GenLsb || demod == dect2::GenRaw) : S.txIq > 0; }
 double stepHz() { return kSteps[S.step[S.demod]]; }
 void edges(double& lo, double& hi) { dect2::generalFilterEdges(S.demod, S.width[S.demod], lo, hi); }
+
+// CW zero beat (the button, key Z): the channel moves onto the strongest tone in the CW passband, so that tone sounds at the pitch
+bool zeroBeat(App& a) {
+    if (!dect2::generalIsCw(S.demod) || !a.engine.running() || a.spec.dbfs.empty()) return false;
+    double lo = 0, hi = 0;
+    edges(lo, hi);                                   // the passband, from the channel
+    const double centreHz = a.engine.captureCentreHz(), dialHz = a.freqMhz * 1e6;
+    const double listenFromCentre = listenHz(a) - centreHz;
+    const size_t n = a.spec.dbfs.size();
+    double peak = 0;
+    if (!dect2::cwPeakHz(a.spec.dbfs.data(), n, a.engine.sampleRate() / (double)n, listenFromCentre + lo, listenFromCentre + hi, peak)) return false;
+    S.chanOff = dect2::cwZeroBeatChannelHz(peak, centreHz - dialHz);
+    save();
+    return true;
+}
 
 // Put the channel on hz: inside the band the radio covers it only moves the marker; outside, the radio is retuned onto it
 void setListen(App& a, double hz, bool centre = false) {   // centre: the target button is on, so a click retunes the radio even inside the band (#301)
@@ -231,6 +261,20 @@ void startRecording(App& a) {
 void sMeter(const App& a) {
     const auto& t = T(a);
     const bool on = live(a) && t.levelDb > -199;
+    if (kit::dialsOn()) {   // the large dial: -130 to 0 dBFS, the squelch threshold as the amber mark, the noise as the held marker
+        kit::DialSpec d; d.big = true; d.dim = !on; d.warnAt = 0.8f; d.errorAt = 0.95f; d.loLabel = "-130"; d.hiLabel = "0";
+        if (on && t.squelchDb > -199) d.mark = std::min(1.f, std::max(0.f, (t.squelchDb + 130.f) / 130.f));
+        kit::dial("##smeter", on ? std::min(1.f, std::max(0.f, (t.levelDb + 130.f) / 130.f)) : 0.f, ImVec2(std::min(360 * gUi, ImGui::GetContentRegionAvail().x), 0), d);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel level, -130 to 0 dBFS (after the channel filter).\nAmber mark: the squelch threshold.");
+        nxt(8);
+        if (on) {
+            if (t.dataValid) ImGui::Text("%.1f dBFS  SNR %.1f dB", t.levelDb, t.snrDb);
+            else ImGui::Text("%.1f dBFS", t.levelDb);
+            nxt(8);
+            ImGui::TextColored(t.squelchOpen ? pal::okGreen() : pal::grey(), "%s", t.squelchOpen ? "open" : "closed");
+        } else ImGui::TextDisabled("%s", a.engine.running() ? "no level yet" : "stopped");
+        return;
+    }
     const float w = std::min(360 * gUi, ImGui::GetContentRegionAvail().x), h = ImGui::GetFrameHeight() * 0.7f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -270,7 +314,7 @@ void squelchUi(App& a) {
         ImGui::SliderFloat("##gsql", &S.sqDb, -130, 0, "%.0f dBFS");
         if (ImGui::IsItemDeactivatedAfterEdit()) save();
         nxt(4);
-        if (ImGui::SmallButton("Set") && live(a) && T(a).levelDb > -199) { S.sqDb = std::round(T(a).levelDb + 3); save(); }
+        if (ImGui::SmallButton(tr("Set")) && live(a) && T(a).levelDb > -199) { S.sqDb = std::round(T(a).levelDb + 3); save(); }
         tip("Threshold 3 dB over the level now (set it while no one transmits)");
     }
     sMeter(a);
@@ -278,6 +322,8 @@ void squelchUi(App& a) {
 
 void extraChannelsUi(App& a);
 bool amBroadcast(const App& a);
+bool fmVoice(const App& a);
+void fmVoicePresetsUi(App& a);
 void autoDemodTick(App& a);
 void demodGrid(int cols);
 void audioFiltersUi(App& a);
@@ -381,6 +427,35 @@ void guessUi(App& a) {
     }
 }
 
+// Simplex FM (amateur calling frequencies of the IARU region) and FM (two-way radio) (PMR446, FRS / GMRS, MURS): narrow FM, 12.5 or 25 kHz filter
+void fmVoicePresetsUi(App& a) {
+    struct P { const char* name; double mhz; };
+    static const P kR1[] = {{"2 m 145.500", 145.500}, {"70 cm 433.500", 433.500}, {"10 m 29.600", 29.600}};
+    static const P kR2[] = {{"2 m 146.520", 146.520}, {"70 cm 446.000", 446.000}, {"6 m 52.525", 52.525}, {"10 m 29.600", 29.600}};
+    static const P kR3[] = {{"2 m 146.500", 146.500}, {"10 m 29.600", 29.600}};
+    static const P kTw[] = {{"PMR446 1", 446.00625}, {"PMR446 8", 446.09375}, {"PMR446 16", 446.19375}, {"FRS 1", 462.5625}, {"FRS 8", 467.5625},
+                            {"GMRS 15", 462.550}, {"GMRS 20", 462.675}, {"MURS 1", 151.820}, {"MURS 4", 154.570}};
+    const dect2::SubMode* sm = curSub(a);
+    const bool simplex = sm && !strcmp(sm->id, "simplexfm");
+    const int reg = voiceRegion();
+    const P* list = simplex ? (reg == 2 ? kR2 : reg == 3 ? kR3 : kR1) : kTw;
+    const size_t n = simplex ? (reg == 2 ? sizeof kR2 : reg == 3 ? sizeof kR3 : sizeof kR1) / sizeof(P) : sizeof kTw / sizeof(P);
+    ImGui::TextDisabled("%s", simplex ? "simplex calling" : "channels");
+    for (size_t i = 0; i < n; i++) {
+        nxt(4);
+        if (ImGui::SmallButton(list[i].name)) { setDemod(dect2::GenNfm); S.chanOff = 0; tuneFreq(a, list[i].mhz); S.lastDial = a.freqMhz; save(); }
+    }
+    tip(simplex ? "The simplex calling frequencies of the IARU region (the region comes from the Ham setup or the locator)" : "Licence-free and common two-way radio channels: PMR446 (Europe), FRS / GMRS (USA), MURS (USA)");
+    nxt(10); ImGui::TextDisabled("filter");
+    for (double w : {12500.0, 25000.0}) {
+        nxt(4);
+        const bool on = std::fabs(S.width[dect2::GenNfm] - w) < 1;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::SmallButton(w < 20000 ? "12.5 kHz" : "25 kHz")) { setDemod(dect2::GenNfm); S.width[dect2::GenNfm] = dect2::generalClampWidth(dect2::GenNfm, w); save(); }
+        if (on) ImGui::PopStyleColor();
+    }
+}
+
 // medium wave and the shortwave broadcast bands (kHz: the band centre, or a common frequency): the AM broadcast entry's tune list
 void broadcastPresetsUi(App& a) {
     static const struct { const char* name; double khz; } kPre[] = {{"MW 531", 531}, {"MW 999", 999}, {"MW 1368", 1368}, {"MW 1566", 1566}};
@@ -425,6 +500,10 @@ void demodOptionsUi(App& a) {
         wid(85);
         if (ImGui::Combo("##gde", &de, kDeemphNames, 4)) save();
         tip("FM de-emphasis: 50 us in Europe, 75 us in the Americas for broadcast FM; 750 us for pre-emphasised narrow FM");
+        if (S.demod == dect2::GenWfm && ImGui::TreeNodeEx(trw("Advanced##gwfmadv"), ImGuiTreeNodeFlags_NoTreePushOnOpen)) {
+            if (ImGui::Checkbox(tr("Mono##gwfmmono"), &S.wfmMono)) save();
+            tip("Force mono: the 19 kHz pilot is ignored (less noise on a weak station). The pilot lamp and the station name keep working. Stereo and RDS need a capture of 500 kHz or more.");
+        }
     } else {
         if (ImGui::Checkbox("AGC", &S.agc)) save();
         tip("Automatic gain: AM follows the carrier, SSB and CW the envelope (fast attack, slow release)");
@@ -440,6 +519,8 @@ void demodOptionsUi(App& a) {
             ImGui::SliderFloat("##gpitch", &S.pitch, 200, 1500, "pitch %.0f Hz");
             if (ImGui::IsItemDeactivatedAfterEdit()) save();
             tip("BFO: the tone a carrier on the channel frequency gives");
+            if (ImGui::SmallButton(tr("Zero beat"))) zeroBeat(a);
+            tip("Moves the channel onto the strongest tone in the CW passband, so it sounds at the pitch (key Z)");
         }
         if (S.demod == dect2::GenAm) {
             flowNext(10 * gUi);
@@ -566,6 +647,7 @@ void controls(App& a) {
     demodGrid(ImGui::GetContentRegionAvail().x >= 10 * 54 * gUi ? 10 : 0);
     guessUi(a);
     if (amBroadcast(a)) broadcastPresetsUi(a);
+    if (fmVoice(a)) fmVoicePresetsUi(a);
     // filter width presets
     ImGui::SameLine(0, 16 * gUi);
     ImGui::TextDisabled("filter");
@@ -603,6 +685,7 @@ void controls(App& a) {
     audioFiltersUi(a);
     noiseRemoverUi(a);
     extraChannelsUi(a);
+    if (S.demod == dect2::GenAm) amFindPanel(a);   // 4.8: find the AM signals of the span and tune to them
 }
 
 // ---- audio filters: high-pass, low-pass and a notch for a whistle (they apply to what is heard and recorded)
@@ -705,9 +788,16 @@ void extraChannelsUi(App& a) {
 }
 
 bool amBroadcast(const App& a) { const dect2::SubMode* sm = curSub(a); return sm && !strcmp(sm->id, "am"); }
+bool fmVoice(const App& a) { const dect2::SubMode* sm = curSub(a); return sm && (!strcmp(sm->id, "simplexfm") || !strcmp(sm->id, "twowayfm")); }
 
 void tick(App& a) {
     load();
+    {   // the Simplex FM and FM (two-way radio) entries open in narrow FM with the squelch on (once per visit)
+        static bool wasFm = false;
+        const bool fm = fmVoice(a);
+        if (fm && !wasFm) { if (S.demod != dect2::GenNfm) setDemod(dect2::GenNfm); S.sqOn = true; S.sqAuto = true; }
+        wasFm = fm;
+    }
     {   // the AM broadcast entry opens in AM (once per visit; the demodulator can be changed afterwards)
         static bool wasAm = false;
         const bool am = amBroadcast(a);
@@ -724,6 +814,7 @@ void tick(App& a) {
     r.setSquelch(S.sqOn, S.sqAuto, S.sqDb);
     r.setAgc(S.agc, S.gainDb);
     r.setDeemphUs(S.demod == dect2::GenNfm ? kDeemph[S.deNfm] : S.demod == dect2::GenWfm ? kDeemph[S.deWfm] : 0);
+    r.setWfmMono(S.wfmMono);
     r.setCwPitchHz(S.pitch);
     r.setAmDetector(S.amDet);
     r.setAmAuto(S.amAuto, S.amNr, 0, S.amEnh);
@@ -827,7 +918,7 @@ void synth(App& a, bool& changed) {
 struct DemodBtn { const char* label; int demod; int amDet; ImGuiKey key; const char* keyName; const char* tip; };
 const DemodBtn kDemodBtns[] = {
     {"NFM", dect2::GenNfm, -1, ImGuiKey_N, "Alt+N", "Narrow FM: two-way radio, PMR, ham repeaters, marine VHF"},
-    {"WFM", dect2::GenWfm, -1, ImGuiKey_W, "Alt+W", "Wide FM: broadcast FM, mono (the FM broadcast mode has stereo and RDS)"},
+    {"WFM", dect2::GenWfm, -1, ImGuiKey_W, "Alt+W", "Wide FM: broadcast FM with stereo and RDS (the FM broadcast mode has more tools)"},
     {"AM", dect2::GenAm, 0, ImGuiKey_A, "Alt+A", "AM: broadcast and airband"},
     {"SAM", dect2::GenAm, 1, ImGuiKey_S, "Alt+S", "Synchronous AM: locks onto the carrier, no distortion when it fades on shortwave"},
     {"DSB", dect2::GenDsb, -1, ImGuiKey_D, "Alt+D", "Both sidebands, no carrier: tune exactly onto the missing carrier (snap off, a fine step)"},
@@ -940,6 +1031,7 @@ void autoDemodTick(App& a) {
 
 const char* shortcutHelp() {
     return "Alt+N NFM, Alt+W WFM, Alt+A AM, Alt+S SAM, Alt+D DSB, Alt+U USB, Alt+L LSB, Alt+C CW, Alt+X CW-L, Alt+R RAW (Option on a Mac).\n"
+           "PageUp / PageDown: band. [ ]: previous / next memory. /: scan. L: lock out. B: bookmark. R: record.\n"
            "Ctrl+B (Cmd+B): show or hide the sidebar. The wheel over the VFO band steps it; elsewhere it zooms around the mouse.";
 }
 
@@ -947,6 +1039,94 @@ void shortcuts() {
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || !io.KeyAlt || io.KeyCtrl || io.KeySuper || io.KeyShift) return;
     for (const DemodBtn& b : kDemodBtns) if (ImGui::IsKeyPressed(b.key, false)) { if (!demodBtnOn(b)) pickDemod(b); return; }
+}
+
+// ---- 4.9: the band buttons and the tuning keys (general_bands.h)
+genbands::BandMemory gBandMem;
+
+int bandIndexAt(double hz) {
+    size_t n = 0;
+    const genbands::BandSpec* b = genbands::bandList(n);
+    for (size_t i = 0; i < n; i++) if (hz >= b[i].loHz && hz <= b[i].hiHz) return (int)i;
+    return -1;
+}
+
+void bandTune(App& a, const genbands::BandSpec& b) {
+    const int cur = bandIndexAt(listenHz(a));
+    size_t n = 0;
+    const genbands::BandSpec* all = genbands::bandList(n);
+    if (cur >= 0) plat::prefs().setD((std::string("genBand.") + all[cur].name).c_str(), gBandMem.get(all[cur].name, listenHz(a)));   // kept for the next run
+    double hz = gBandMem.get(b.name, plat::prefs().getD((std::string("genBand.") + b.name).c_str(), 0));
+    if (hz < b.loHz || hz > b.hiHz) hz = b.loHz;
+    const genlayout::AutoPick pk = genlayout::autoPick(b.service, hz, 0);
+    if (pk.ok) { setDemod(pk.demod); S.width[pk.demod] = dect2::generalClampWidth(pk.demod, pk.widthHz); }
+    S.chanOff = 0;
+    tuneFreq(a, hz / 1e6);
+    S.lastDial = a.freqMhz;
+    save();
+}
+
+void bandStep(App& a, int dir) {
+    size_t n = 0;
+    const genbands::BandSpec* b = genbands::bandList(n);
+    const double hz = listenHz(a);
+    int i = bandIndexAt(hz);
+    if (i >= 0) i = (i + dir + (int)n) % (int)n;
+    else {   // between bands: the nearest one above (Page Up) or below (Page Down)
+        i = -1;
+        for (size_t k = 0; k < n; k++) {
+            const bool ok = dir > 0 ? b[k].loHz > hz : b[k].hiHz < hz;
+            if (ok && (i < 0 || (dir > 0 ? b[k].loHz < b[i].loHz : b[k].hiHz > b[i].hiHz))) i = (int)k;
+        }
+        if (i < 0) i = dir > 0 ? 0 : (int)n - 1;
+    }
+    bandTune(a, b[i]);
+}
+
+void memoryStep(App& a, int dir) {
+    const auto& all = memoryBank().all();
+    if (all.empty()) return;
+    const double hz = listenHz(a);
+    const dect2::Memory* best = nullptr;
+    const dect2::Memory* wrap = nullptr;   // the far end, when nothing lies in that direction
+    for (const dect2::Memory& m : all) {
+        const double d = (double)m.freqHz - hz;
+        if (dir > 0 ? d > 0.5 : d < -0.5) { if (!best || (dir > 0 ? m.freqHz < best->freqHz : m.freqHz > best->freqHz)) best = &m; }
+        if (!wrap || (dir > 0 ? m.freqHz < wrap->freqHz : m.freqHz > wrap->freqHz)) wrap = &m;
+    }
+    if (!best) best = wrap;
+    std::string note;
+    if (best) memoryRecallApp(a, *best, true, note);
+}
+
+void audioRecordToggle(App& a) {
+    if (grx(a).recording()) grx(a).stopRecording();
+    else if (a.engine.running()) startRecording(a);
+}
+
+// the keys that tune: not while a text field has the keyboard, and never with a modifier (Alt+letter is the demodulators)
+void bandKeys(App& a) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || io.KeyAlt || io.KeyCtrl || io.KeySuper) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { zeroBeat(a); return; }   // CW zero beat (no-op outside CW)
+    struct K { ImGuiKey key; int code; };
+    static const K kKeys[] = {{ImGuiKey_PageUp, genbands::kPageUp}, {ImGuiKey_PageDown, genbands::kPageDown}, {ImGuiKey_LeftBracket, '['},
+                              {ImGuiKey_RightBracket, ']'}, {ImGuiKey_Slash, '/'}, {ImGuiKey_L, 'L'}, {ImGuiKey_B, 'B'}, {ImGuiKey_R, 'R'}};
+    for (const K& k : kKeys) {
+        if (!ImGui::IsKeyPressed(k.key, false)) continue;
+        switch (genbands::keyAction(k.code)) {
+            case genbands::KeyAct::BandPrev: bandStep(a, -1); break;
+            case genbands::KeyAct::BandNext: bandStep(a, 1); break;
+            case genbands::KeyAct::MemPrev: memoryStep(a, -1); break;
+            case genbands::KeyAct::MemNext: memoryStep(a, 1); break;
+            case genbands::KeyAct::Scan: if (generalScanHook) generalScanHook(a); break;
+            case genbands::KeyAct::Lockout: if (generalLockoutHook) generalLockoutHook(a); break;
+            case genbands::KeyAct::Bookmark: if (generalBookmarkHook) generalBookmarkHook(a); break;
+            case genbands::KeyAct::Record: audioRecordToggle(a); break;
+            case genbands::KeyAct::None: break;
+        }
+        return;
+    }
 }
 
 // the S-meter, compact: a bar of w pixels, the SNR and the squelch state after it
@@ -978,6 +1158,7 @@ void levelCompact(const App& a, float w) {
 
 // the VFO menu (the right click on the VFO band): opened by generalPlotMouse, drawn in the same ID scope each frame
 int gVfoMenuFrame = -1000;
+double gVfoMenuMhz = 0;   // where the right click landed (#568: Add notch here)
 
 }  // namespace (4.0 pieces; the sidebar sections and the bar follow, outside it)
 
@@ -987,7 +1168,7 @@ void generalSideRadio(App& a) {
     gSide = true;
     demodGrid(0);
     if (ImGui::Checkbox(tr("Auto from the band plan"), &S.autoDemod)) { S.autoLastHz = -1; S.autoBand.clear(); save(); }
-    tip("Off by default. On: when the frequency moves to another band, the demodulator and the filter are set for it from the band plan (FM broadcast: WFM; AM and airband: AM; PMR and marine: NFM; amateur bands: CW, LSB, USB or FM by the segment). Inside one band a demodulator you pick yourself stays.");
+    tip("On for a new profile; off for an existing one, and a saved choice is kept. On: when the frequency moves to another band, the demodulator and the filter are set for it from the band plan (FM broadcast: WFM; AM and airband: AM; PMR and marine: NFM; amateur bands: CW, LSB, USB or FM by the segment). Inside one band a demodulator you pick yourself stays.");
     if (S.autoDemod && !S.autoWhy.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.autoWhy.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     widthPresets();
@@ -1024,6 +1205,7 @@ void generalSideBookmarks(App& a) {
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("Frequencies..."))) a.freqOpen = true;
     tip("Known frequencies of every mode (Ctrl+Shift+F)");
+    bookmarksList(a);
     hamVoiceUi(a);
     if (ImGui::TreeNodeEx(trw("Broadcast bands (AM)"), amBroadcast(a) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
         ImGui::PushTextWrapPos(0);
@@ -1064,11 +1246,67 @@ float generalDemodChip(App& a) {
     ImGui::PopStyleColor();
     const float right = ImGui::GetItemRectMax().x;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", tr("The demodulator and the filter: click to change them (also in the sidebar, and a right click on the VFO band)"), shortcutHelp());
+    float end = right;
+    if (S.autoDemod) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled("%s", tr("Auto")); end = ImGui::GetItemRectMax().x; }   // 4.9: the demodulator follows the band plan
     if (ImGui::BeginPopup("##gdchippop")) { demodMenuBody(); ImGui::EndPopup(); }
-    return right;
+    return end;
 }
 
-void generalShortcuts(App& a) { (void)a; load(); shortcuts(); }
+void (*generalScanHook)(App&) = nullptr;       // set by the scan bar (general_scan_ui.cpp); null does nothing
+void (*generalLockoutHook)(App&) = nullptr;
+void (*generalBookmarkHook)(App&) = nullptr;   // set by the scan bar to memoryStoreQuick
+
+void generalShortcuts(App& a) { load(); shortcuts(); bandKeys(a); }
+
+// the row of band buttons above the plots: one press tunes the band's last frequency with its demodulator; the band the dial is in is lit
+void generalBandRow(App& a) {
+    load();
+    size_t n = 0;
+    const genbands::BandSpec* b = genbands::bandList(n);
+    const double hz = listenHz(a);
+    const int in = bandIndexAt(hz);
+    if (in >= 0) gBandMem.note(b[in].name, hz);
+    ImGui::BeginChild("##gbands", ImVec2(0, ImGui::GetFrameHeight() + ImGui::GetStyle().ScrollbarSize * 0.5f), 0, ImGuiWindowFlags_HorizontalScrollbar);
+    for (size_t i = 0; i < n; i++) {
+        if (i) ImGui::SameLine(0, 2 * gUi);
+        const bool lit = (int)i == in;
+        if (lit) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.6f));
+        char id[40];
+        snprintf(id, sizeof id, "%s##gband%d", b[i].name, (int)i);
+        if (ImGui::SmallButton(id)) bandTune(a, b[i]);
+        if (lit) ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)"));
+}
+
+// the round record button of the top bar: audio on a click, the radio's IQ on Shift+click; red with the elapsed time while it records
+void generalRecordButton(App& a) {
+    load();
+    const bool iq = a.engine.recordingStats().active;
+    const bool au = grx(a).recording();
+    const float d = ImGui::GetFrameHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##grec", ImVec2(d, d));
+    const bool hov = ImGui::IsItemHovered();
+    if (ImGui::IsItemClicked()) {
+        if (ImGui::GetIO().KeyShift) toggleIqRecording(a); else audioRecordToggle(a);
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c(p.x + d * 0.5f, p.y + d * 0.5f);
+    const bool on = iq || au;
+    dl->AddCircle(c, d * 0.36f, ImGui::GetColorU32(hov ? ImGuiCol_Text : ImGuiCol_TextDisabled), 0, 1.5f * gUi);
+    dl->AddCircleFilled(c, d * (on ? 0.24f : 0.16f), ImGui::ColorConvertFloat4ToU32(pal::badRed()));
+    if (hov) ImGui::SetTooltip("%s", tr("Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio."));
+    if (on) {
+        const double sec = iq ? a.engine.recordingStats().seconds : live(a) ? T(a).recordSec : 0.0;
+        char t[24];
+        snprintf(t, sizeof t, "%d:%02d", (int)sec / 60, (int)sec % 60);
+        ImGui::SameLine(0, 3 * gUi);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal::badRed(), "%s", t);
+    }
+}
 const char* generalShortcutHelp() { return shortcutHelp(); }
 
 void generalBar(App& a) {
@@ -1091,6 +1329,46 @@ void generalBar(App& a) {
     ImGui::SameLine(0, 8 * gUi);
     if (ImGui::SmallButton(tr("Centre"))) { S.chanOff = 0; tuneFreq(a, snap(listenHz(a)) / 1e6); S.lastDial = a.freqMhz; save(); }
     tip("Tune the radio so the VFO sits in the middle of the captured band");
+    // 4.9: A and B: a click tunes to the stored frequency; Shift-click stores the frequency the VFO is on now. Swap exchanges A and B.
+    ImGui::SameLine(0, 6 * gUi);
+    ImGui::PushID("gvfoab");
+    for (const auto slot : {genvfoab::Slot::A, genvfoab::Slot::B}) {
+        if (ImGui::SmallButton(slot == genvfoab::Slot::A ? tr("A") : tr("B"))) {
+            if (ImGui::GetIO().KeyShift) S.vfoAB.store(slot, listenHz(a) / 1e6);
+            else if (const double mhz = S.vfoAB.recall(slot); mhz >= 0) { S.chanOff = 0; tuneFreq(a, mhz); S.lastDial = a.freqMhz; }
+            save();
+        }
+        tip(slot == genvfoab::Slot::A ? tr("Tune to the stored A frequency (empty until stored). Shift-click stores the VFO frequency in A.")
+                                      : tr("Tune to the stored B frequency (empty until stored). Shift-click stores the VFO frequency in B."));
+        ImGui::SameLine(0, 2 * gUi);
+    }
+    if (ImGui::SmallButton(tr("Swap"))) { S.vfoAB.swap(); save(); }
+    tip(tr("Exchange the A and B frequencies"));
+    ImGui::PopID();
+    if (S.chanOff != 0) {   // the RIT readout: how far the channel is moved off the dial
+        ImGui::SameLine(0, 4 * gUi);
+        ImGui::TextDisabled("%s", genlayout::offsetText(S.chanOff).c_str());
+        tip("The channel is moved this far off the dial. Centre puts it back.");
+    }
+    if (S.demod == dect2::GenWfm && live(a) && T(a).wfmFm) {   // 4.9: the pilot lamp, the station name and the radio text of broadcast FM
+        const auto& t = T(a);
+        ImGui::SameLine(0, 10 * gUi);
+        ImGui::TextColored(t.wfmStereo ? pal::okGreen() : pal::grey(), "%s", t.wfmStereo ? tr("STEREO") : t.wfmPilot ? tr("pilot") : tr("mono"));
+        tip("The 19 kHz stereo pilot: green STEREO when it is locked and the stereo decoder is on");
+        std::string ps = t.wfmPs, rt = t.wfmRt;
+        for (std::string* q : {&ps, &rt}) { while (!q->empty() && (q->back() == ' ' || q->back() == '\r')) q->pop_back(); size_t b = 0; while (b < q->size() && (*q)[b] == ' ') b++; q->erase(0, b); }
+        if (!ps.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextUnformatted(ps.c_str()); tip("The station name (RDS)"); }
+        if (!rt.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", rt.c_str()); tip("The radio text (RDS)"); }
+    }
+    if (S.demod == dect2::GenAm && live(a) && T(a).amssLock) {   // AMSS: the service identifier, and the label when it has come
+        const auto& t = T(a);
+        ImGui::SameLine(0, 10 * gUi);
+        ImGui::TextDisabled("%s", tr("AMSS"));
+        tip("The AM signalling system: the service identifier, and the label once it is received");
+        ImGui::SameLine(0, 8 * gUi);
+        ImGui::Text("%06X", (unsigned)t.amssServiceId);
+        if (!t.amssLabel.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextUnformatted(t.amssLabel.c_str()); }
+    }
     const float meterW = std::min(170 * gUi, std::max(0.f, ImGui::GetContentRegionAvail().x - 190 * gUi));
     if (meterW > 50 * gUi) {
         ImGui::SameLine(0, 14 * gUi);
@@ -1112,6 +1390,8 @@ void generalSetListenHz(App& a, double hz) { load(); setListen(a, hz, a.centreTu
 void generalRecallHz(App& a, double hz) { load(); S.chanOff = 0; a.freqMhz = hz / 1e6; S.lastDial = a.freqMhz; save(); }   // the channel back on the dial, the dial on hz
 // ---- the remote API (app/platform/remote_api_app.cpp): the demodulator and the squelch of the General receiver
 int generalApiDemod() { load(); return S.demod; }
+// the Scan bar (general_scan_ui.cpp): the squelch and the tuning step of the receiver on screen
+void generalScanInfo(const App& a, bool& sqOn, bool& squelchOpen, bool& isLive, double& stepHzOut) { load(); sqOn = S.sqOn; squelchOpen = T(a).squelchOpen; isLive = live(a); stepHzOut = stepHz(); }
 // Shortwave (app/shortwave): the General screen's pieces
 void generalControlsPanel(App& a) { controls(a); }
 void generalTick(App& a) { tick(a); }
@@ -1166,21 +1446,44 @@ void generalDemodPicker() {
     demodGrid(5);
 }
 
+// Drag to tune (Settings > Radio > Drag on spectrum, gfx/drag_tune.h): the press puts the channel there, the held drag keeps moving it
+static bool gPressOnPlot = false;   // the left press that is going on began on the spectrum (not on a popup over it)
+static struct { int plot = -1; bool moved = false; double last = NAN, press = NAN; ImVec2 p0; } gGDT;
+
+// The VFO marker (gfx/vfo_marker.h) on the spectrum (fill) or the waterfall: what is hovered and held comes from the same hit test and drag
+// state as generalPlotMouse, only to draw it
+static void drawVfoMarker(const App& a, bool spectrum, double lo, double hi) {
+    static vmark::Anim anim[2];
+    static char label[2][48];
+    const int plotId = spectrum ? 0 : 1;
+    plt::PlotVBandGradient(NAN, NAN, ImVec4(), ImVec4());   // draws nothing, but finishes the plot's setup: its background goes under the marker
+    const plt::Rect lim = plt::GetPlotLimits();
+    const ImVec2 pp = plt::GetPlotPos(), ps = plt::GetPlotSize();
+    const double span = std::max(1e-9, lim.X.Max - lim.X.Min), f = listenHz(a) / 1e6;
+    auto px = [&](double mhz) { return pp.x + (mhz - lim.X.Min) / span * ps.x; };
+    vmark::In I;
+    I.pmin = pp; I.psize = ps; I.spectrum = spectrum; I.sc = gUi; I.dt = ImGui::GetIO().DeltaTime;
+    I.xC = px(f); I.lo = lo; I.hi = hi; I.pxPerUnit = ps.x / (span * 1e6);
+    I.canLo = S.demod != dect2::GenUsb; I.canHi = S.demod != dect2::GenLsb;
+    I.accent = pal::accent(); I.tabBg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg); I.tabText = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    if (S.drag >= 0 && S.dragPlot == plotId) I.drag = S.drag == 0 ? vmark::EdgeLo : vmark::EdgeHi;
+    else if (S.vfoGrab == plotId || (gGDT.plot == plotId && gGDT.moved)) I.drag = vmark::Body;
+    else if (S.drag < 0 && S.vfoGrab < 0 && S.exDrag < 0 && plt::IsPlotHovered()) {
+        const genlayout::Hit h = genlayout::hitTest(ImGui::GetIO().MousePos.x, (float)px(f + lo / 1e6), (float)px(f + hi / 1e6), (float)I.xC, 5 * gUi, I.canLo, I.canHi);
+        I.hover = h == genlayout::Hit::EdgeLo ? vmark::EdgeLo : h == genlayout::Hit::EdgeHi ? vmark::EdgeHi : h == genlayout::Hit::Body ? vmark::Body : vmark::None;
+    }
+    char* b = label[plotId];
+    if (I.drag == vmark::Body) snprintf(b, sizeof label[0], "%+.3f kHz", (listenHz(a) - a.freqMhz * 1e6) / 1e3);   // the offset from the dial
+    else snprintf(b, sizeof label[0], "%s  %.4g kHz", demodLabel(), S.width[S.demod] / 1e3);
+    I.label = b;
+    vmark::draw(ImGui::GetWindowDrawList(), I, anim[plotId]);
+}
+
 void generalChannelBand(const App& a, bool fill) {
     load();
     double lo, hi;
     edges(lo, hi);
-    const double f = listenHz(a) / 1e6, x0 = f + lo / 1e6, x1 = f + hi / 1e6;
-    if (specLookActive(a)) specLookBand(a, x0, x1, f, fill, S.drag >= 0);   // the spectrum look's passband (the counter below still drawn)
-    else {
-        if (fill) { plt::Spec band; band.FillColor = pal::accent(pal::dev() ? 0.14f : 0.16f); plt::PlotVBand("band", x0, x1, band); }
-        const double e[2] = {x0, x1};
-        plt::Spec es; es.LineColor = pal::accent(fill ? 0.55f : 0.70f); es.LineWeight = S.drag >= 0 ? 2.f : 1.f;
-        plt::PlotInfLines("bandedges", e, 2, es);
-        const double c[1] = {f};
-        plt::Spec cs; cs.LineColor = ImVec4(0.95f, 0.35f, 0.30f, 0.85f); cs.LineWeight = 1.2f;
-        plt::PlotInfLines("channel", c, 1, cs);
-    }
+    drawVfoMarker(a, fill, lo, hi);   // the counter and the other channels below
     if (fill && S.nExtra > 0) {   // the counter at the top right of the spectrum
         char b[40]; snprintf(b, sizeof b, "%d decoders", S.nExtra + 1);
         const ImVec2 pp = plt::GetPlotPos(), ps = plt::GetPlotSize(), ts = ImGui::CalcTextSize(b);
@@ -1204,11 +1507,10 @@ void generalChannelBand(const App& a, bool fill) {
 
 bool generalDragging(int plotId) { return (S.drag >= 0 && S.dragPlot == plotId) || S.vfoGrab == plotId; }
 
-// Drag to tune (Settings > Radio > Drag on spectrum, gfx/drag_tune.h): the press puts the channel there, the held drag keeps moving it
-static struct { int plot = -1; bool moved = false; double last = NAN, press = NAN; ImVec2 p0; } gGDT;
 
 void generalPlotMouse(App& a, int plotId) {
     load();
+    if (ImGui::IsMouseClicked(0)) gPressOnPlot = false;   // set again below when the press is on the spectrum and reaches the click handling
     if (gGDT.plot == plotId) {
         ImGuiIO& io = ImGui::GetIO();
         if (!ImGui::IsMouseDown(0)) {   // let go: the target style centres the radio on a press that did not move (#301)
@@ -1285,6 +1587,7 @@ void generalPlotMouse(App& a, int plotId) {
     if (hit != genlayout::Hit::None && dragtune::menuOpens(specDragTunes(a) ? dragtune::Tune : dragtune::Pan, ImGui::IsMouseClicked(ImGuiMouseButton_Right),
                                                            ImGui::IsMouseReleased(ImGuiMouseButton_Right), std::sqrt(ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right]))) {
         gVfoMenuFrame = ImGui::GetFrameCount();
+        gVfoMenuMhz = mhz;
         return;
     }
     if (edgeNear >= 0) {
@@ -1299,7 +1602,7 @@ void generalPlotMouse(App& a, int plotId) {
         ImGui::SetTooltip("%s %.4g kHz: drag to tune, wheel: %s steps, right click: demodulator and filter", demodLabel(), S.width[S.demod] / 1e3, kStepNames[S.step[S.demod]]);
         return;
     }
-    if (ImGui::IsMouseClicked(0)) S.dragged = false;
+    if (ImGui::IsMouseClicked(0)) { S.dragged = false; gPressOnPlot = true; }
     const double to = snap(mhz * 1e6);
     if (specDragTunes(a) && !touch::on()) {   // drag to tune: the press tunes (the target style waits for the release), a drag goes on tuning
         if (ImGui::IsMouseClicked(0) && !plt::PressOnScale() && !ImGui::GetIO().KeyShift && !a.identifyTool) {
@@ -1310,7 +1613,7 @@ void generalPlotMouse(App& a, int plotId) {
         if (ImGui::IsMouseReleased(0)) return;   // a release here is the end of a pan of the scale, not a click
     }
     const ImVec2 dd = ImGui::GetMouseDragDelta(0, 0);
-    if (ImGui::IsMouseReleased(0) && !S.dragged && std::fabs(dd.x) < 4 && std::fabs(dd.y) < 4) { setListen(a, to, a.centreTuning); return; }
+    if (genlayout::plotClickTunes(gPressOnPlot, ImGui::IsMouseReleased(0), S.dragged, dd.x, dd.y)) { gPressOnPlot = false; setListen(a, to, a.centreTuning); return; }
     if (std::fabs(to - listenHz(a)) > 0.5) {
         const double lx[2] = {to / 1e6, to / 1e6}, ly[2] = {lim.Y.Min, lim.Y.Max};
         plt::Spec ls; ls.LineColor = ImVec4(0.95f, 0.25f, 0.25f, 0.5f); ls.LineWeight = 1.f;
@@ -1352,9 +1655,17 @@ void generalVfoWheel(App& a, ImVec2 p0, ImVec2 sz, double loMhz, double hiMhz) {
 
 // the VFO menu, once a frame after the plots (spectrumWaterfall): opened by a right click on the VFO band (generalPlotMouse)
 void generalVfoMenu(App& a) {
-    (void)a;
     if (gVfoMenuFrame == ImGui::GetFrameCount()) ImGui::OpenPopup("##gvfomenu");
-    if (ImGui::BeginPopup("##gvfomenu")) { load(); demodMenuBody(); ImGui::EndPopup(); }
+    if (ImGui::BeginPopup("##gvfomenu")) {
+        load(); demodMenuBody();
+        // #568: this menu replaces the spectrum's own one on the VFO band, so the notch has to be offered here too (inside the passband is where it matters)
+        ImGui::Separator();
+        const bool room = (int)notchList(a).size() < dect2::NotchBank::kMax;
+        if (ImGui::MenuItem(tr("Add notch here"), nullptr, false, room)) notchAdd(a, gVfoMenuMhz * 1e6);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", room ? tr("A narrow band-stop at the place you right-clicked, in front of the spectrum and the decoders. Edit its width or remove it in the Auto gain options (Notches).")
+                                                                                                    : tr("The notch list is full (8). Delete one in the Auto gain options (Notches)."));
+        ImGui::EndPopup();
+    }
 }
 
 extern const ModeUi kGeneralUi;

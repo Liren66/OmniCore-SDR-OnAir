@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF digital screens: the shell. One main tab with a view per decoder (RTTY, SSTV, FreeDV); each view is drawn by that decoder's own
 // file (hfdig_rtty_ui.cpp, hfdig_sstv_ui.cpp, hfdig_freedv_ui.cpp). The shell also keeps the sound controls in step for FreeDV's speech,
 // lists what happened (ACTIVITY, on the right) and draws the spectrum and waterfall of the 8 kHz audio at the bottom, to tune the tones by eye.
@@ -160,7 +163,7 @@ namespace {
 
 void tuner(App& a, bool&) {
     loadDemod(a);
-    hfDemodControl(a, S.demod, S.demodKey.c_str(), "hfdig");
+    hfDemodControl(a, S.demod, S.demodKey.c_str(), "hfdig", dect2::hfdigSidebandOnly(decMask(a)));
 }
 
 void tick(App& a) {
@@ -173,7 +176,7 @@ void tick(App& a) {
     if (!S.listenLoaded) { S.listenLoaded = true; S.listen = plat::prefs().getB("hfdigListen", false); }
     if (run && (!S.wasRunning || (int)S.listen != S.pushedListen)) { a.engine.hfdig().setListen(S.listen); S.pushedListen = S.listen; }
     loadDemod(a);
-    if (run) a.engine.hfdig().setDemod(dect2::hfDemodResolve(S.demod, a.freqMhz));   // Auto follows the dial
+    if (run) a.engine.hfdig().setDemod(dect2::hfDemodResolveFor(S.demod, a.freqMhz, dect2::hfdigSidebandOnly(decMask(a))));   // Auto follows the dial
     if (run && a.rx.standard == 26) {
         hfprop_ui::feedFtx(a, a.rx.hfdig.ftx);
         hamFeedFtx(a, a.rx.hfdig.ftx);   // ham.decode (ham/ham_events_ui.h)

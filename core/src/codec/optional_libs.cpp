@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/codec/optional_libs.h"
 #include "dect2/codec/codec_paths.h"
 #include <cctype>
@@ -61,6 +64,10 @@ const Def kDefs[] = {
      "airspyhf.dll|libairspyhf.dll", "libairspyhf*.dylib", "libairspyhf.so*", "https://github.com/airspy/airspyhf (Windows: https://airspy.us/downloads)"},
     {"fobos", "fobos_sdr (RigExpert Fobos SDR)", G2, "the Fobos SDR; not shipped",
      "fobos_sdr.dll|libfobos_sdr.dll", "libfobos_sdr*.dylib", "libfobos_sdr.so*", "https://rigexpert.com (the Fobos SDR software package; open-source library: libfobos)"},
+    {"perseus", "libperseus-sdr (Microtelecom Perseus)", G2, "the Perseus HF receiver; not shipped",
+     "perseus-sdr.dll|libperseus-sdr.dll", "libperseus-sdr*.dylib", "libperseus-sdr.so*", "https://github.com/Microtelecom/libperseus-sdr (LGPL-3.0)"},
+    {"g33ddc", "G33DDCAPI (WiNRADiO G33DDC)", G2, "the WiNRADiO G33DDC (Windows only); not shipped",
+     "G33DDCAPI.dll", "", "", "https://www.winradio.com/home/developer-g33ddc.htm (the library comes with the G33DDC application)"},
     {"bladerf", "libbladeRF (Nuand bladeRF)", G2, "bladeRF boards; not shipped",
      "bladeRF.dll|libbladeRF.dll", "libbladeRF*.dylib", "libbladeRF.so*", "https://github.com/Nuand/bladeRF and https://www.nuand.com"},
     {"hydrasdr", "libhydrasdr (HydraSDR)", G2, "HydraSDR radios; not shipped",
@@ -71,6 +78,8 @@ const Def kDefs[] = {
      "libiio.dll|iio.dll", "libiio*.dylib", "libiio.so*", "https://github.com/analogdevicesinc/libiio"},
     {"uhd", "UHD (Ettus USRP)", G2, "USRP radios; not shipped",
      "uhd.dll|libuhd.dll", "libuhd*.dylib", "libuhd.so*", "https://github.com/EttusResearch/uhd (Windows installer: https://files.ettus.com)"},
+    {"hamlib", "Hamlib (CAT rig control)", G2, "Source > Add Hamlib rig: a transceiver or receiver controlled over CAT or rigctld. The Windows package loads it at run time; the Linux and macOS packages include it",
+     "libhamlib-4.dll|hamlib-4.dll|libhamlib.dll|hamlib.dll", "libhamlib*.dylib", "libhamlib.so*", "https://github.com/Hamlib/Hamlib/releases (Windows: hamlib-w64-<version>.zip, the DLLs of its bin folder)"},
     {"sdrplay", "SDRplay API (RSP radios)", G2, "RSP1, RSP2, RSPdx, RSPduo: install the SDRplay API; its own installer puts the library where OnAir finds it",
      "sdrplay_api.dll", "libsdrplay_api.so*", "libsdrplay_api.so*", "https://www.sdrplay.com/api/"},
 };
@@ -162,6 +171,20 @@ bool optionalNameMatches(const std::string& pattern, const std::string& name) {
     return pi == p.size();
 }
 
+std::vector<OptionalLib> optionalCodecDefs() {
+    std::vector<OptionalLib> out;
+    for (const Def& d : kDefs) {
+        if (std::string(d.group) == G2) continue;
+        OptionalLib o;
+        o.id = d.id; o.name = d.name; o.group = d.group; o.usedFor = d.usedFor; o.source = d.source;
+        const std::vector<std::string> pats = splitBar(d.patLinux);
+        if (pats.empty()) continue;
+        for (size_t i = 0; i < pats.size(); ++i) { if (i) o.files += ", "; o.files += pats[i]; }
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
 std::vector<OptionalLib> optionalLibraries() {
     std::vector<OptionalLib> out;
     const std::vector<std::string> dirs = searchDirs();
@@ -177,6 +200,7 @@ std::vector<OptionalLib> optionalLibraries() {
 #else
         const std::vector<std::string> pats = splitBar(d.patLinux);
 #endif
+        if (pats.empty()) continue;   // a library that exists on other systems only (the G33DDC one is Windows only)
         for (size_t i = 0; i < pats.size(); ++i) { if (i) o.files += ", "; o.files += pats[i]; }
         for (const auto& dir : dirs) {
             for (const auto& f : listDir(cache, dir)) {

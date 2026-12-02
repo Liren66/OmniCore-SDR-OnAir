@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Ham keyboard modes: PSK31 .. PSK250, QPSK31 .. QPSK125, RTTY, MT63, FSQ, IFKP, Olivia, Contestia, MFSK, THOR, DominoEX, Hellschreiber and CW. The text of a transmission becomes
 // audio (kbdRender, one burst at a time, 48 kHz), the macros (CQ, answer, RST, QTH, name, 73) are filled from the station settings, the callsign
 // of the other station is picked from the decoded text, and the QSO is logged. Nothing here transmits: the burst goes through HamSlotTx::sendAudio,
@@ -40,7 +43,10 @@ constexpr int kKbdRate = 48000;
 // The text as one burst of audio at kKbdRate, peak 1 (the caller sets the level). cwWpm: CW speed. An empty result and err say why not
 // (nothing to send, too long, a character no mode can send is simply left out).
 std::vector<float> kbdRender(const KbdPreset& p, const std::string& text, double centreHz, double cwWpm, std::string& err);
-double kbdSeconds(const std::vector<float>& audio);   // its length
+double kbdSeconds(const std::vector<float>& audio);
+// Olivia and Contestia bursts start and end with the two edge tones (lowest and highest tone, 1 s, as other Olivia software does); on by default
+void kbdSetEdgeTones(bool on);
+bool kbdEdgeTones();   // its length
 
 // Per-station limit on how much of the time the transmitter may be on: at most maxFraction of the last windowSec seconds.
 class TxDuty {

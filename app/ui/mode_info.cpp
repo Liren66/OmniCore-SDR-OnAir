@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mode Browser data derived from the mode table: tags (from the group, then a few by name), what a mode needs, its minimum radio rate, and
 // whether the selected radio fits it. Nothing is parsed from the blurbs; the rows stay as they are (mode_picker_logic.h has the rules).
 #include "../app.h"
@@ -34,7 +37,7 @@ void modeInfoFill() {
         if (inList(m.name, {"GNSS", "Inmarsat-C", "Inmarsat Aero", "Iridium"})) m.needs |= modepick::NActiveAnt;
         if (inList(m.name, {"DVB-C"})) m.needs |= modepick::NCable;
         if (m.minRateMsps >= 8) m.needs |= modepick::NWideRadio;
-        if (m.group == 14) m.needs |= modepick::NPlugin;
+        if (m.group == modegroups::Plugins) m.needs |= modepick::NPlugin;
         for (const char* const* n = kNewModes; *n; n++) if (!strcmp(*n, m.name)) m.isNew = true;
         if (!m.tags) m.tags = 0x80000000u;   // "no tag": still a valid row (the General and custom groups)
     }

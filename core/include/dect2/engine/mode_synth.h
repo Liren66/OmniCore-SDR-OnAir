@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Test signals for the modes added after FM: a real-time generator that the built-in "synthetic" source plays (and the tools write to files).
 // Nothing is transmitted; the samples only exist in memory or in a file.
 #pragma once
 #include "dect2/common/ring.h"
 #include "dect2/source/source.h"
+#include <functional>
 #include <memory>
 
 namespace dect2 {
@@ -20,5 +24,9 @@ public:
 
 // The generator of the mode with this engine standard code (8 and up), or nullptr when the mode has no test signal.
 std::unique_ptr<ModeSynth> makeModeSynth(int stdMode, const SynthConfig& cfg, double sampleRate);
+
+// A plugin or custom mode (engine code 1001 and up) brings its own test signal: the program registers a maker for its code, makeModeSynth uses it.
+using PluginSynthMaker = std::function<std::unique_ptr<ModeSynth>(const SynthConfig&, double sampleRate)>;
+void registerPluginSynth(int stdMode, PluginSynthMaker maker);
 
 } // namespace dect2

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GNSS receiver: acquisition, tracking, navigation messages and position fix for the satellite navigation systems.
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry() and the setters from the interface thread (they must be safe while feed() runs).
@@ -24,6 +27,9 @@ struct GnssMeasurement {
                                  // (GPS, QZSS: GPS time; Galileo: GST; BeiDou: BDT) or of the day (GLONASS: the satellite's GLONASS time of day)
     double dopplerHz = 0;
     double cn0 = 0;
+    double carrierCycles = 0;    // the carrier since the channel started, cycles (see GnssTracker::carrierCycles); only its change means anything
+    bool hasCarrier = false;
+    int smoothed = 0;            // epochs of carrier smoothing in this satellite's pseudorange (0: not in the solution, 1: the code range alone)
     bool inFix = false;
     double residualM = 0;
 };
@@ -52,6 +58,10 @@ public:
     // Compare the computer's clock with the satellites' UTC (a radio or the test signal, not a file): GnssTelemetry::clockOffsetMs
     void setClockCompare(bool on);
     void setElevationMask(double deg);                   // satellites below this elevation are not used in the fix (default 5)
+    // Carrier smoothing of the pseudoranges (Hatch): the window in measurement epochs, one a second (default 100; 0 or 1 turns it off)
+    void setCarrierSmoothing(int epochs);
+    // The position/velocity Kalman filter on the epoch's pseudoranges and range rates (default on); off: the fix is the least-squares solution
+    void setKalman(bool on);
     // The navigation data base, for tests and tools (copies; false when the data is not complete yet)
     bool getEphemeris(int prn, GpsEphemeris& e, int* week = nullptr) const;               // GPS
     bool getEphemerisOf(int sys, int prn, GpsEphemeris& e, int* week = nullptr) const;   // any system with one (GPS, QZSS, Galileo, BeiDou)

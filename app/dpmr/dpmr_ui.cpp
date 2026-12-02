@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // dPMR screens: the current call (own / called id, call type, colour code, voice), the call log (voice, status, short messages, packet
 // data), the decoded headers and end frames, the PMR446 channel presets with "scan all 16", and a "?" about the mbelib library the
 // voice needs (docs/CODECS.md).
 #include "dect2/common/time_fmt.h"
+#include "dect2/dpmr/dpmr_slow.h"
 #include "app.h"
+#include "state/results_export.h"
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
@@ -97,6 +102,16 @@ void callsView(App& a) {
         }
         ImGui::SetClipboardText(txt.c_str());
     }
+    {
+        static std::string note;
+        resexp::Table x; x.cols = {"time", "kind", "from", "to", "type", "cc", "details", "duration_s"};
+        for (const auto& e : log)
+            x.add({clock(e.wallTime), kindOf(e), dect2::dpmrId(e.src), dect2::dpmrId(e.dst), dect2::dpmr::callTypeName(e.callType), ccText(e.cc),
+                   e.kind == 0 ? (e.voice ? "voice played" : "") : e.text, resexp::num(e.durSec, 1)}, (double)e.wallTime);
+        ImGui::SameLine();
+        resexp::saveButton(x, "dpmr", note, "svdpmr");
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     if (!ImGui::BeginTable("##dpmrlog", 8 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wideActive(a)) ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To");
@@ -114,7 +129,8 @@ void callsView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(ccText(e.cc).c_str());
         ImGui::TableNextColumn();
         if (e.emergency) { ImGui::TextColored(pal::warnAmber(), "emergency"); ImGui::SameLine(); }
-        ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
+        if (e.binary) { ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(e.hex.c_str()); ImGui::PopFont(); }
+        else ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s%s%s, %.1f %% bit errors", e.endSeen ? "ended with the end frame" : "signal lost", e.lateEntry ? ", joined late" : "",
@@ -194,7 +210,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    if (resultsClearButton("dpmr")) a.engine.dpmr().clearResults();
+    if (resultsClearButton("dpmr")) a.engine.clearResults(47);   // also the whole-span receivers
     const auto& log = a.rx.dpmr.log;
     if (!ImGui::BeginTable("##dpmrl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("Radio"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
@@ -215,6 +231,32 @@ void list(App& a) {
     ImGui::EndTable();
 }
 
+// the CCH slow data fields (ETSI TS 102 658 clauses 5.5.29.1 and 5.5.29.2), decoded for the last CCH's mode
+std::string slowText(const dect2::DpmrTelemetry& t) {
+    const auto f = dect2::dpmr::slowFields(t.slowData, t.cchMode);
+    char b[192];
+    if (f.userSlow) {
+        const auto byteText = [](uint8_t v) {
+            char s[24];
+            if (v >= 32 && v < 127) snprintf(s, sizeof s, "0x%02X '%c'", v, v);
+            else snprintf(s, sizeof s, "0x%02X", v);
+            return std::string(s);
+        };
+        snprintf(b, sizeof b, "%s, %s; %s, %s", byteText(f.user1).c_str(), f.cont1 ? tr("last") : tr("continues"),
+                 byteText(f.user2).c_str(), f.cont2 ? tr("last") : tr("continues"));
+    } else if (f.dataSlow && f.dp == 0) {
+        snprintf(b, sizeof b, "%s", tr("no data in this frame"));
+    } else if (f.dataSlow && f.dp == 3) {
+        snprintf(b, sizeof b, "%s, %s, %d bytes, %s", tr("data in this frame"), dect2::dpmr::slowFormatName(f.format), f.dataLength,
+                 f.dataEnds ? tr("finishes here") : tr("continues"));
+    } else if (f.dataSlow) {
+        snprintf(b, sizeof b, "%s", tr("reserved"));
+    } else {
+        snprintf(b, sizeof b, "%s", tr("none in this mode"));
+    }
+    return b;
+}
+
 void receiver(App& a) {
     wideCarriersTable(a, 0);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
@@ -226,7 +268,8 @@ void receiver(App& a) {
     kvRow(a, "frame syncs", "FS1 %llu, FS2 %llu, FS3 %llu, FS4 %llu", (unsigned long long)t.fs1, (unsigned long long)t.fs2, (unsigned long long)t.fs3, (unsigned long long)t.fs4);
     kvRow(a, "bit errors", "%.2f %% (corrected by the Hamming code)", t.berPct);
     kvRow(a, "header", "%llu good, %llu failed", (unsigned long long)t.hdrOk, (unsigned long long)t.hdrBad);
-    kvRow(a, "CCH", "%llu good, %llu failed CRC, slow data 0x%05X", (unsigned long long)t.cchOk, (unsigned long long)t.cchBad, t.slowData);
+    kvRow(a, "CCH", "%llu good, %llu failed CRC, slow data 0x%05X, version %d", (unsigned long long)t.cchOk, (unsigned long long)t.cchBad, t.slowData, t.cchVersion);
+    if (t.cchOk) kvRow(a, tr("slow data"), "%s", slowText(t).c_str());
     kvRow(a, "data blocks", "%llu good, %llu failed CRC", (unsigned long long)t.dataOk, (unsigned long long)t.dataBad);
     kvRow(a, "end frames", "%llu good, %llu failed", (unsigned long long)t.endOk, (unsigned long long)t.endBad);
     kvRow(a, "voice", "%llu frames, %llu decoded%s, %llu calls joined late", (unsigned long long)t.voiceFrames, (unsigned long long)t.voiceDecoded, t.ambe ? "" : " (mbelib not found: click ? for the file names and folders)",

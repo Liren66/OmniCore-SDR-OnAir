@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The directory heartbeat: a thread that POSTs a signed JSON body over HTTPS every few minutes, and keeps a status file that says what happened in words a
 // person can act on. The decisions about what is sent live in web_directory_proto.cpp; this file is the key file, the HTTP client and the loop.
 //
@@ -98,11 +101,11 @@ bool splitResponse(const std::string& raw, Http& h) {
         hdrStart = pos;
         bodyAt = endH + 4;
         pos = bodyAt;
-        const int st = atoi(raw.c_str() + hdrStart + 9);
+        const int st = dirHttpStatus(raw.c_str() + hdrStart);
         if (st != 100 && raw.compare(pos, 5, "HTTP/") != 0) break;   // the final block
     }
     if (hdrStart == std::string::npos) return false;
-    h.status = atoi(raw.c_str() + hdrStart + 9);
+    h.status = dirHttpStatus(raw.c_str() + hdrStart);
     const std::string hdr = raw.substr(hdrStart, bodyAt - hdrStart);
     for (size_t i = 0; i < hdr.size();) {
         size_t e = hdr.find("\r\n", i);

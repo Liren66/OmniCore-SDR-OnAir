@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The shared declarations of the new interface (ui2*.cpp): the theme, the small widgets, the shell (menu bar, top and
 // bottom bars, side bar) and the body layouts. Everything lives in namespace ui2 except the entry points in app.h.
 // Included by ui2.cpp, ui2_theme.cpp, ui2_widgets.cpp, ui2_shell.cpp and ui2_faces.cpp, and app/general/general_screen.cpp (the 4.0 General screen).
@@ -13,7 +16,7 @@ namespace ui2 {
 // Palettes. 0: "terminal" (warm greys, amber, lower-case labels, key hints, log line); 1: "instrument" (mid greys, yellow trace, plain labels);
 // 2: "mono" (neutral greys, white trace, no accent at all, plain labels).
 struct UiTheme {
-    ImVec4 bg, rail, edge, text, dim, bright, accent, frame, button, plotBg, series[8];
+    ImVec4 bg, rail, edge, ctlEdge, text, dim, bright, accent, frame, button, plotBg, series[8];   // ctlEdge: control outlines, 3:1 on bg
     ImU32 tone[5];      // what the classic interface's blues become: bright fill, dark fill, mid fill, soft icon, bright icon
     bool flair;         // lower-case labels, key hints and a log line
 };
@@ -67,6 +70,7 @@ bool sideDecoderShown(const App& a);
 void sideToolsBody(App& a);
 void sideLogBody(App& a);
 float menuBar(App& a);
+bool simpleMenus();   // Settings > Appearance > Simple layout (#592): five task menus and one More; ui2_shell.cpp
 void restoreDefaultView(App& a);   // the new interface, desktop (not touch), Sidebar layout, no docking: always reachable (Ctrl+Shift+M, View, Settings)
 void topBar(App& a, ImVec2 disp);
 void bottomBar(App& a, ImVec2 disp);

@@ -1,4 +1,4 @@
-# OmniCore-SDR-OnAir 4.0.0
+# OmniCore-SDR-OnAir 4.9
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -16,17 +16,17 @@
 - RX RSSI shown in the radio settings panel; the device is reopened after the control link fails.
 - Update checks point to this repository and never replace it with an upstream release.
 
-The version number follows upstream, currently **4.0.0** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `a63c3a8eb` and bundles OmniCore Host **0.8.0** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
+The version number follows upstream, currently **4.9** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `3899f2ad3` and bundles OmniCore Host **0.9.1** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
 
-> **Firmware requirement**: the bundled OmniCore Host **0.8.0** works with firmware [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) (and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
+> **Firmware requirement**: the bundled OmniCore Host **0.9.1** works with firmware [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) (and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
 
 | Package | Platform | OmniCore features |
 | --- | --- | --- |
-| `OmniCore-SDR-OnAir-4.0.0-windows-x64.zip` | Windows x64 | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.0.0-windows-x64-setup.exe` | Windows x64 installer | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.0.0-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.0.0-macos-arm64.dmg` | macOS 15+, Apple Silicon | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.0.0-android-arm64-v8a.apk` | Android 9+ ARM64, needs USB Host/OTG | USB RX |
+| `OmniCore-SDR-OnAir-4.9-windows-x64.zip` | Windows x64 | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-4.9-windows-x64-setup.exe` | Windows x64 installer | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-4.9-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-4.9-macos-arm64.dmg` | macOS 15+, Apple Silicon | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-4.9-android-arm64-v8a.apk` | Android 9+ ARM64, needs USB Host/OTG | USB RX |
 
 In the OmniCore builds workflow on GitHub Actions, pick a platform, or pick `all` to build all four. When the run finishes, download from Artifacts on the run page. The Android workflow can produce an unsigned APK; to install over a published app you need to sign it with the original release key.
 
@@ -36,7 +36,7 @@ Unzip the whole ZIP and run `OmniCore-SDR-OnAir.exe`. The package includes the O
 
 The command-line tools are `onair-cli.exe` and `onair-scan.exe`; `omnicore_probe.exe` is for manual hardware diagnostics. The probe tool may access real hardware, so read `--help` first. The program uses upstream OnAir's configuration folder so existing settings keep working.
 
-The Windows package uses a static LGPL FFmpeg without the system FFmpeg's camera capture components, and does not bundle the optional Hamlib, SoapySDR, or RFNM. Tests without hardware attached do not replace real RF acceptance testing.
+The Windows package uses a shared LGPL FFmpeg without the system FFmpeg's camera capture components, and does not bundle the optional Hamlib, SoapySDR, or RFNM. Tests without hardware attached do not replace real RF acceptance testing.
 
 ## Building and packaging from source
 
@@ -45,7 +45,7 @@ In an MSYS2 UCRT64 environment, install GCC, CMake, Ninja, pkgconf, Python, Rust
 ```sh
 mkdir -p build-release/deps
 curl -fL https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz -o build-release/deps/ffmpeg-8.0.tar.xz
-bash tools/package/build_ffmpeg_static.sh "$PWD/build-release/deps/ffmpeg" "$PWD/build-release/deps/ffmpeg-8.0.tar.xz"
+bash tools/package/build_ffmpeg.sh "$PWD/build-release/deps/ffmpeg" "$PWD/build-release/deps/ffmpeg-8.0.tar.xz"
 bash tools/package/build_omnicore_windows.sh
 cmake -S ../OmniCore-SDR-Host -B build-release/omnicore-host -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release/omnicore-host --target omnicore --parallel 4
@@ -58,7 +58,7 @@ The packaging script uses the real OmniCore Host library and refuses test double
 
 On Ubuntu 24.04 x86-64 you can unpack the Linux package and run `./OmniCore-SDR-OnAir` from its root folder in a graphical desktop. Run `./install-desktop.sh` to add a shortcut with an icon to your application menu; run it again if you move the program folder. The launcher script loads the bundled OmniCore Host library; system dependencies and USB permissions are covered in `RUN-LINUX.txt` in the package. Run it as a normal user; no `sudo` needed.
 
-Ubuntu 24.04 x86-64 build dependencies: `build-essential cmake ninja-build pkg-config cargo-1.89 rustc-1.89 nasm libhackrf-dev libusb-1.0-0-dev libglfw3-dev libasound2-dev`. Rust 1.89 or newer is recommended; Ubuntu's default 1.75 cannot build the current upstream. Prepare the static FFmpeg as above, then run `CARGO=/usr/bin/cargo-1.89 RUSTC=/usr/bin/rustc-1.89 bash tools/package/build_omnicore_linux.sh`. The resulting GUI is `build-release/dect2`.
+Ubuntu 24.04 x86-64 build dependencies: `build-essential cmake ninja-build pkg-config patchelf cargo-1.89 rustc-1.89 nasm libhackrf-dev libusb-1.0-0-dev libglfw3-dev libasound2-dev`. Rust 1.89 or newer is recommended; Ubuntu's default 1.75 cannot build the current upstream. Prepare the shared FFmpeg as above, then run `CARGO=/usr/bin/cargo-1.89 RUSTC=/usr/bin/rustc-1.89 bash tools/package/build_omnicore_linux.sh`. The resulting GUI is `build-release/dect2`.
 
 OmniCore Host can be installed separately, or `libomnicore.so` can be built from its source in the same build tree; add its folder to `LD_LIBRARY_PATH` when running the program. USB permission rules are in `packaging/linux/60-onair-sdr.rules`.
 
@@ -74,7 +74,7 @@ Earlier APKs failed to register the driver capability and did not connect the US
 
 The fixes carried over from 3.3.0 correct how the Table page exits early when there is no data or a search has no results, which resolves the UI crash in a user's log, and apply the same fix to the Messages, Aircraft, Vessels, and RDS pages.
 
-The public version is `4.0.0`; the Android internal version code is `4000099`, higher than the earlier APKs' `3030001` / `3030002`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
+The public version is `4.9`; the Android internal version code is `4090099`, higher than the earlier APKs' `3030001` / `3030002` / `4000099`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
 
 ## License and origin
 

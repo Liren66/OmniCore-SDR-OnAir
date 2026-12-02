@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // eLoran / Loran-C mode : the engine tuning is registered under its number, the mode row and the family
 // count agree with it, and the panel's strings are in the screen source.
 #include "dect2/eloran/eloran_engine.h"
@@ -26,7 +29,7 @@ int main() {
     if (reg) CHECK(std::string(reg->name) == "eLoran / Loran-C", "registered name '%s'", reg->name);
 
     const std::string table = readFile("app/ui/mode_table.cpp");
-    CHECK(table.find("{126, \"eLoran / Loran-C\", 2,") != std::string::npos, "mode row for family 126 missing");
+    CHECK(table.find("{126, \"eLoran / Loran-C\", 3,") != std::string::npos, "mode row for family 126 missing");
     const std::string appH = readFile("app/app.h");
     CHECK(appH.find("constexpr int kNumFamilies = ") != std::string::npos, "kNumFamilies missing");
     const std::string modeUi = readFile("app/panels/modeui.cpp");

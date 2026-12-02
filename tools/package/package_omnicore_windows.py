@@ -61,7 +61,7 @@ def main():
     shutil.copy2(host / 'libusbK.dll', out / 'libusbK.dll')
 
     ucrt = Path(shutil.which('gcc')).resolve().parent
-    search = [ucrt, host, host / 'stage/bin', build / 'third_party/whisper/src',
+    search = [ucrt, build / 'deps/ffmpeg/bin', host, host / 'stage/bin', build / 'third_party/whisper/src',
               build / 'third_party/whisper/ggml/src', build / 'third_party/whisper/ggml/src/ggml-cpu']
     # Only real optional libraries from the toolchain; never build/omnicore_fake.
     for name in ['libcodec2.dll', 'librtlsdr.dll', 'libairspy.dll', 'libairspyhf.dll',
@@ -93,9 +93,12 @@ def main():
             else:
                 raise SystemExit(f'Missing dependency: {path.name} -> {dll}')
 
-    for filename in ['LICENSE', 'THIRD_PARTY.md', 'README.md', 'README.upstream.md', 'DEVICES.md']:
-        shutil.copy2(ROOT / filename, out / filename)
+    for filename in ['LICENSE', 'THIRD_PARTY.md', 'README.md', 'README.zh-CN.md', 'README.upstream.md', 'DEVICES.md']:
+        if (ROOT / filename).is_file():
+            shutil.copy2(ROOT / filename, out / filename)
     shutil.copytree(ROOT / 'web/onair-web', out / 'web/onair-web')
+    if (ROOT / 'web/onair-app').is_dir():
+        shutil.copytree(ROOT / 'web/onair-app', out / 'web/onair-app')
     shutil.copy2(ROOT / 'LICENSE', out / 'LICENSE.txt')
     shutil.copytree(ROOT / 'LICENSES', out / 'LICENSES')
     licenses = out / 'LICENSES'
@@ -105,19 +108,21 @@ def main():
     shutil.copy2(source / 'LICENSE', licenses / 'OmniCore-Host-LICENSE.txt')
     shutil.copytree(source / 'third_party/driver/libusbK-3.1.0.0-src/license', licenses / 'libusbK')
     shutil.copy2(build / 'deps/ffmpeg/share/ffmpeg-configuration.txt', licenses / 'ffmpeg-configuration.txt')
-    shutil.copy2(ROOT / 'tools/package/build_ffmpeg_static.sh', licenses / 'build_ffmpeg_static.sh')
+    shutil.copy2(ROOT / 'tools/package/build_ffmpeg.sh', licenses / 'build_ffmpeg.sh')
     msys_licenses = ucrt.parent / 'share/licenses'
     # Carry the installed dependency notices, including GCC runtime exceptions.
     if msys_licenses.is_dir():
         shutil.copytree(msys_licenses, licenses / 'msys2')
+    och_ver_match = re.search(r'#define\s+OCH_VERSION\s+"([^"]+)"', (source / 'include/omnicore/och.h').read_text(encoding='utf-8'))
+    och_version = och_ver_match.group(1) if och_ver_match else 'unknown'
     (out / 'LICENSE-NOTICES-BINARIES.md').write_text(
         '# Binary source and licence notices\n\n'
         'OmniCore-SDR-OnAir: GPL-3.0-or-later; https://github.com/Liren66/OmniCore-SDR-OnAir.\n'
         'Based on OnAir by Kristijonas Adomaitis and contributors. Includes the original OnAir icon; its separate copyright notice is preserved in THIRD_PARTY.md. This is an independent fork.\n\n'
-        'FFmpeg 8.0: LGPL-2.1-or-later, statically linked without GPL/nonfree/version3 options. '
+        'FFmpeg 8.0: LGPL-2.1-or-later, dynamically linked without GPL/nonfree/version3 options. '
         'Source: https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz. '
-        'See LICENSES/ffmpeg-configuration.txt and build_ffmpeg_static.sh. Rebuild this open-source application to relink.\n\n'
-        'OmniCore Host 0.8.0: GPL-3.0; https://github.com/Liren66/OmniCore-SDR-Host. '
+        'See LICENSES/ffmpeg-configuration.txt and build_ffmpeg.sh. Replaceable with a compatible build of the same major versions.\n\n'
+        f'OmniCore Host {och_version}: GPL-3.0; https://github.com/Liren66/OmniCore-SDR-Host. '
         'Exact source: https://github.com/Liren66/OmniCore-SDR-Host/tree/' + run('git', 'rev-parse', 'HEAD', cwd=source).strip() + '. Commit and DLL hash are in BUILD-INFO.json.\n\n'
         'libusbK 3.1.0.0: bundled USB transport; notices are in LICENSES/libusbK, '
         'and corresponding sources are in the OmniCore Host source snapshot.\n\n'

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers screens: the cell table (operator, band, EARFCN, PCI, eNB / sector, TAC, bandwidth, RSRP / RSRQ, last seen), cells grouped
 // by site, the neighbour lists of SIB4 / SIB5, the strongest cell per operator, a band scan over the LTE EARFCN raster, and an optional
 // map of the towers: looked up on OpenCelliD with the user's own API key (only the cell identity and the key are sent; cached on disk), or
@@ -13,6 +16,7 @@
 #include "dect2/cell/cell_filter.h"
 #include "dect2/cell/cell_tel.h"
 #include "dect2/cell/cell_lte.h"
+#include "dect2/cell/cell_asn.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +35,7 @@ const int kScanBands[kNb] = {20, 8, 3, 1, 7, 28, 32, 38, 40, 41, 42, 43, 2, 4, 5
 
 struct Pos { double lat, lon; };
 struct State {
+    bool mbms = false;   // also look for 5G Broadcast carriers
     int view = adsbmap::devView(0);   // 0 cells, 1 sites, 2 neighbours, 3 operators, 4 map, 5 log
     int sel = -1;                 // selected cell (index in cells)
     bool bands[kNb] = {true, true, true, true, true};   // B20, B8, B3, B1, B7
@@ -169,6 +174,7 @@ ImU32 opColour(const dect2::CellTower& c, int alpha) {   // one colour per opera
 }
 
 std::string opText(const dect2::CellTower& c) {
+    if (dect2::cellMbms(c)) return "5G Broadcast";
     if (!c.hasSib1 || c.plmns.empty()) return "-";
     std::string s = c.op.empty() ? c.plmns[0] : c.plmns[0] + " " + c.op;
     if (c.plmns.size() > 1) s += " +" + std::to_string(c.plmns.size() - 1);   // shared network: the other PLMNs are in the detail line
@@ -263,6 +269,10 @@ void scanBar(App& a) {
     flowNext(10 * gUi);
     ImGui::Checkbox("Not barred##cbbar", &S.hideBarred);
     flowNext(10 * gUi);
+    ImGui::Checkbox("Also look for 5G Broadcast (FeMBMS)##cbmbms", &S.mbms);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also search each block for 5G Broadcast carriers (LTE-based FeMBMS, 3GPP TS 36.331 MIB-MBMS): cell ID, bandwidth and SFN. They are listed in the table as 5G Broadcast. Off by default; ordinary LTE results are not changed.");
+    a.engine.cell().setMbms(S.mbms);
+    flowNext(10 * gUi);
     ImGui::Checkbox("One per cell##cbdup", &S.collapse);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A cell heard on two frequencies (same PLMN and cell id) is listed once, at its stronger frequency.");
     flowNext(10 * gUi);
@@ -272,9 +282,9 @@ void scanBar(App& a) {
         const std::string now = resexp::stamp();
         for (const size_t ci : shown(a.rx.cell)) {
             const auto& c = a.rx.cell.cells[ci];
-            t.add({now, resexp::num(c.freqHz, 0), "LTE", opText(c), c.band ? std::to_string(c.band) : "", c.earfcn >= 0 ? std::to_string(c.earfcn) : "", std::to_string(c.pci),
+            t.add({now, resexp::num(c.freqHz, 0), dect2::cellMbms(c) ? "5G Broadcast" : "LTE", opText(c), c.band ? std::to_string(c.band) : "", c.earfcn >= 0 ? std::to_string(c.earfcn) : "", std::to_string(c.pci),
                    c.hasSib1 ? std::to_string(c.enb) : "", c.hasSib1 ? std::to_string(c.sector) : "", c.hasSib1 ? std::to_string(c.tac) : "",
-                   c.hasMib ? resexp::num(c.nRb * 0.2, 1) : "", resexp::num(c.rsrpDb, 1), resexp::num(c.rsrqDb, 1)});
+                   c.hasMib ? resexp::num(dect2::cellBwMhz(c), 1) : "", resexp::num(c.rsrpDb, 1), resexp::num(c.rsrqDb, 1)});
         }
         resexp::saveButton(t, "lte", note, "svcell");
         if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
@@ -299,7 +309,7 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[96]; snprintf(l, sizeof l, "%s##c%zu", wide ? opText(c).c_str() : (c.hasSib1 && !c.plmns.empty() ? c.plmns[0].c_str() : "-"), i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.1f MHz, TAC %u, %.1f MHz wide, RSRQ %.1f dB, seen %s ago", opText(c).c_str(), c.freqHz / 1e6, c.tac, c.nRb * 0.2, c.rsrqDb, ago(c.lastWall).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.1f MHz, TAC %u, %.1f MHz wide, RSRQ %.1f dB, seen %s ago", opText(c).c_str(), c.freqHz / 1e6, c.tac, dect2::cellBwMhz(c), c.rsrqDb, ago(c.lastWall).c_str());
         ImGui::TableNextColumn(); if (c.band) ImGui::TextUnformatted(bandText(c).c_str()); else ImGui::TextDisabled("?");
         if (c.freqHz > 0 && ImGui::IsItemHovered()) {   // a frequency can lie in several bands; the EARFCN follows from the band
             std::string o;
@@ -311,7 +321,7 @@ void cellTable(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%d", c.pci);
         ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u/%d", c.enb, c.sector); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u", c.tac); else ImGui::TextDisabled("-"); }
-        if (wide) { ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%.1f MHz", c.nRb * 0.2); else ImGui::TextDisabled("sync only"); }
+        if (wide) { ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%.1f MHz", dect2::cellBwMhz(c)); else ImGui::TextDisabled("sync only"); }
         ImGui::TableNextColumn(); ImGui::Text("%.0f", c.rsrpDb);
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.1f", c.rsrqDb); }
         if (wide) { ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(c.lastWall).c_str()); }
@@ -327,6 +337,11 @@ void detail(App& a) {
     const dect2::CellTelemetry& t = a.rx.cell;
     if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a cell"); return; }
     const auto& c = t.cells[(size_t)S.sel];
+    if (dect2::cellMbms(c)) {
+        ImGui::Text("5G Broadcast carrier: cell ID %d, %.1f MHz wide (%d RB), SFN %d, SNR %.1f dB, %.3f MHz", c.pci, dect2::cellBwMhz(c), c.nRb, c.sfn, c.sinrDb, c.freqHz / 1e6);
+        ImGui::Text("RSRP %.1f dBFS, offset %+.0f Hz; MIB-MBMS only, no system information is read", c.rsrpDb, c.cfoHz);
+        return;
+    }
     ImGui::Text("PCI %d, %s, %d RB, %d port%s, %s CP, PHICH %s Ng %d, SFN %d", c.pci, c.tdd ? "TDD" : "FDD", c.nRb, c.ports, c.ports == 1 ? "" : "s", c.extCp ? "extended" : "normal",
                 c.phichDur ? "extended" : "normal", c.phichRes, c.sfn);
     ImGui::Text("RSRP %.1f dBFS, RSRQ %.1f dB, SINR %.1f dB, offset %+.0f Hz", c.rsrpDb, c.rsrqDb, c.sinrDb, c.cfoHz);
@@ -343,6 +358,9 @@ void detail(App& a) {
             pl += c.plmns[k] + (nm && *nm ? std::string(" ") + nm : std::string()) + (k + 1 < c.plmns.size() ? ", " : " ");
         }
         ImGui::Text("SIB1: %s(%s) TAC %u, cell id %u (eNB %u, sector %d)%s", pl.c_str(), dect2::lteCountry(c.mcc), c.tac, c.cellId, c.enb, c.sector, c.barred ? ", barred" : "");
+        const std::string pmax = c.pMaxDbm > -99 ? std::to_string(c.pMaxDbm) + " dBm" : std::string("-");
+        ImGui::TextDisabled(tr("Max power %s, CSG %s, IMS emergency %s"), pmax.c_str(), c.csgIndication ? tr("yes") : tr("no"), c.imsEmergency ? tr("yes") : tr("no"));
+        if (c.tdd && c.sfAssign >= 0) ImGui::TextDisabled(tr("TDD: uplink-downlink config %d, special subframe config %d"), c.sfAssign, c.specialSf);
     }
     {   // SIB types 10, 11 and 12 in the scheduling list: the cell can broadcast warnings (ETWS / CMAS); the messages appear under Public warnings
         bool etws = false, cmas = false;
@@ -350,6 +368,42 @@ void detail(App& a) {
         if (etws || cmas) ImGui::TextDisabled("%s%s%s", etws ? "scheduled: SIB10/11 (ETWS earthquake and tsunami warning)" : "", etws && cmas ? "; " : "", cmas ? "SIB12 (CMAS / public warning)" : "");
     }
     if (c.hasSib2) ImGui::Text("SIB2: reference signal %d dBm, p-b %d, UL %s", c.refSignalPowerDbm, c.pb, c.ulEarfcn >= 0 ? std::to_string(c.ulEarfcn).c_str() : "default spacing");
+    if (c.hasSib2 && c.acBarring) {   // access barring (SIB2): raw indices of the barring factor and time, see lteBarringText
+        ImGui::TextDisabled(tr("Access barring: emergency calls %s"), c.acEmergencyBarred ? tr("barred") : tr("open"));
+        if (c.acSigFactor >= 0) ImGui::TextDisabled(tr("Access barring, signalling: %s"), dect2::cell::lteBarringText(c.acSigFactor, c.acSigTime).c_str());
+        if (c.acDataFactor >= 0) ImGui::TextDisabled(tr("Access barring, data: %s"), dect2::cell::lteBarringText(c.acDataFactor, c.acDataTime).c_str());
+    }
+    if (c.hasSib6) {   // SIB6: UTRA FDD carriers for cell reselection, raw values as sent
+        ImGui::TextDisabled(tr("UTRA FDD carriers: %d, T-Reselection %d s"), (int)c.utraFdd.size(), c.tReselUtraSec);
+        for (const std::string& l : c.utraFdd) ImGui::TextDisabled("%s", l.c_str());
+        if (c.tddCarriers > 0) ImGui::TextDisabled(tr("UTRA TDD carriers: %d"), c.tddCarriers);
+    }
+    if (c.hasSib7) {   // SIB7: GERAN reselection, the ARFCN list of each carrier group (ARFCN values per TS 45.005)
+        ImGui::TextDisabled(tr("GERAN reselection: %d s"), c.tReselGeran);
+        for (const auto& g : c.geran) {
+            std::string list;
+            for (size_t k = 0; k < g.arfcns.size(); k++) list += (k ? ", " : "") + std::to_string(g.arfcns[k]);
+            const std::string prio = g.cellReselPrio >= 0 ? std::to_string(g.cellReselPrio) : std::string("-");
+            ImGui::TextDisabled(tr("GERAN %s ARFCN %s (prio %s, Qrxlevmin %d dBm)"), g.band ? "PCS1900" : "DCS1800", list.c_str(), prio.c_str(), g.qRxLevMinDbm);
+        }
+    }
+    if (c.hasSib13 && !c.mbms.empty()) {   // SIB13: MBSFN (MBMS) areas, raw schedule values as in 36.331 (periods in radio frames)
+        ImGui::Text(tr("MBMS areas: %d"), (int)c.mbms.size());
+        for (const auto& a : c.mbms)
+            ImGui::TextDisabled(tr("Area %d: MCCH every %d frames at offset %d, changes every %d frames, MCS %d, non-MBSFN %d symbols"),
+                                a.areaId, a.mcchRepetitionRf, a.mcchOffset, a.mcchModificationRf, a.signallingMcs, a.nonMbsfnSymbols);
+    }
+    if (c.hasSib14) {   // SIB14: extended access barring (EAB), the raw category and the barred access classes as sent
+        if (c.eabCommon)
+            ImGui::TextDisabled(tr("SIB14 EAB, all PLMNs: category %s, barred %s"), dect2::cellEabCategoryName(c.eabCommonCfg.category).c_str(), dect2::cellEabAcText(c.eabCommonCfg.barring).c_str());
+        for (size_t k = 0; k < c.eabPlmns.size(); k++) {   // one entry per PLMN of SIB1, in the same order
+            const std::string who = k < c.plmns.size() ? c.plmns[k] : std::to_string(k + 1);
+            const CellEab& e = c.eabPlmns[k];
+            if (e.present) ImGui::TextDisabled(tr("SIB14 EAB %s: category %s, barred %s"), who.c_str(), dect2::cellEabCategoryName(e.category).c_str(), dect2::cellEabAcText(e.barring).c_str());
+            else ImGui::TextDisabled(tr("SIB14 EAB %s: not set"), who.c_str());
+        }
+        if (c.eabPerRsrp >= 0) ImGui::TextDisabled(tr("SIB14 EAB signal threshold index %d"), c.eabPerRsrp);
+    }
     if (!c.hnbName.empty()) ImGui::Text("SIB9: home eNB name %s", c.hnbName.c_str());
     if (c.hasTime) {
         char tb[40] = "";
@@ -387,6 +441,11 @@ void neighView(App& a) {
         char h[96]; snprintf(h, sizeof h, "PCI %d %s##n%d", c.pci, opText(c).c_str(), c.pci);
         if (!ImGui::TreeNode(h)) continue;
         if (c.hasSib4) { std::string s; for (const auto& n : c.intra) { s += std::to_string(n.pci) + " "; } ImGui::Text("same frequency: %s", s.c_str()); }
+        if (!c.black.empty()) {   // SIB4 black list: PCI ranges the phones are told to skip
+            std::string s;
+            for (const auto& r : c.black) s += (r.count > 1 ? std::to_string(r.start) + "-" + std::to_string(r.start + r.count - 1) : std::to_string(r.start)) + " ";
+            ImGui::TextDisabled(tr("Black-listed PCIs: %s"), s.c_str());
+        }
         for (const auto& q : c.inter) {
             std::string s; for (const auto& n : q.cells) s += std::to_string(n.pci) + " ";
             ImGui::Text("EARFCN %d (B%d, %.1f MHz), priority %d %s", q.earfcn, dect2::lteBandOfEarfcn(q.earfcn), dect2::lteEarfcnToHz(q.earfcn) / 1e6, q.priority, s.c_str());
@@ -481,7 +540,7 @@ void mapView(App& a) {
     if (haveRx) {
         const ImVec2 q = adsbmap::project(rLat, rLon);
         dl->AddRectFilled(ImVec2(q.x - 4 * gUi, q.y - 4 * gUi), ImVec2(q.x + 4 * gUi, q.y + 4 * gUi), IM_COL32(255, 255, 255, 230));
-        dl->AddText(ImVec2(q.x + 7 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), "receiver");
+        adsbmap::mapLabel(dl, ImVec2(q.x + 7 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), "receiver");
     }
     int shown = 0;
     for (const auto& c : a.rx.cell.cells) {
@@ -496,7 +555,7 @@ void mapView(App& a) {
         dl->AddCircleFilled(q, 5 * gUi, opColour(c, 255));
         dl->AddCircle(q, 5 * gUi, IM_COL32(0, 0, 0, 200));
         char b[96]; snprintf(b, sizeof b, "%s eNB %u/%d PCI %d", c.op.empty() ? (c.plmns.empty() ? "?" : c.plmns[0].c_str()) : c.op.c_str(), c.enb, c.sector, c.pci);
-        dl->AddText(ImVec2(q.x + 7 * gUi, q.y - 7 * gUi), IM_COL32(240, 240, 240, 255), b);
+        if (adsbmap::labelsAt(S.map.zoom, false)) adsbmap::mapLabel(dl, ImVec2(q.x + 7 * gUi, q.y - 7 * gUi), IM_COL32(240, 240, 240, 255), b);
     }
     dl->PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + sz.y - ImGui::GetTextLineHeight() - 6 * gUi));

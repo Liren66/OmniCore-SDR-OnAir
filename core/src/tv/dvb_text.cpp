@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DVB SI text (see dvb_text.h). convertCharset() is the iconv / Windows code page wrapper and stays C++; dvbText() is the prefix dispatch, which the Rust crate
 // rust/onair_dvbsi does (dvb_text_rs.cpp: it calls convertCharset back for the tables the system provides).
 #include "dect2/tv/dvb_text.h"
@@ -15,13 +18,21 @@
 #else
 #include <iconv.h>
 #endif
+#include <atomic>
 
 namespace dect2::dvbsi {
 namespace textns = dect2::text;
 
+namespace { std::atomic<ExternalConvert> gExternal{nullptr}; }
+void setExternalConvert(ExternalConvert f) { gExternal.store(f); }
+
 #ifdef _WIN32
 // Windows has the ISO 8859 tables built in (code pages 28591..28599, 28603, 28605): no iconv needed.
 std::string convertCharset(const char* charset, const uint8_t* p, int n) {
+    if (ExternalConvert ext = gExternal.load()) {   // a platform converter takes precedence here too (the test of it runs on Windows)
+        std::string r;
+        if (ext(charset, p, n, r)) return r;
+    }
     std::wstring w;
     if (!strcmp(charset, "UCS-2BE")) {
         for (int i = 0; i + 1 < n; i += 2) w += (wchar_t)((p[i] << 8) | p[i + 1]);
@@ -48,6 +59,10 @@ std::string convertCharset(const char* charset, const uint8_t* p, int n) {
 }
 #else
 std::string convertCharset(const char* charset, const uint8_t* p, int n) {
+    if (ExternalConvert ext = gExternal.load()) {
+        std::string r;
+        if (ext(charset, p, n, r)) return r;
+    }
     iconv_t cd = iconv_open("UTF-8", !strcmp(charset, "GB2312") ? "GB18030" : charset);   // GB 18030 holds GBK and GB 2312: names with extension characters convert whole
     if (cd == (iconv_t)-1) return std::string((const char*)p, n);
     std::string out(n * 4 + 8, '\0');

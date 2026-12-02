@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF digital SSTV: test audio -> decoder, every mode, at 20 dB (signal to noise in 3 kHz) with a +-100 Hz tuning error and +-100 ppm of sample
 // clock error; the mode picked from the line period when the VIS header is left out; and a Robot 36 picture through the engine.
 // The long modes are fed straight from the generator, faster than real time.
@@ -6,6 +9,7 @@
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/hfdig/hfdig_tel.h"
 #include "dect2/engine/modes.h"
+#include "../../core/src/hfdig/hfdig_sstv_modes.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -23,9 +27,10 @@ struct Noise {
 };
 
 // feeds the test audio of one mode to a decoder until a picture is done (or the time is up); returns the telemetry
-static HfdigSstvTelemetry run(const SynthConfig& cfg, double snrDb, double maxSec) {
+static HfdigSstvTelemetry run(const SynthConfig& cfg, double snrDb, double maxSec, bool noiseFilter = true) {
     auto gen = makeSstvTestAudio(cfg);
     auto dec = makeSstvDecoder();
+    dec->setNoiseFilter(noiseFilter);
     Noise nz;
     const double sigma = std::sqrt(0.125 / std::pow(10.0, snrDb / 10.0) * 4000.0 / 3000.0);
     std::vector<float> buf(800);
@@ -58,6 +63,8 @@ int main() {
         const HfdigSstvTelemetry t = run(cfg, 20, sec + 2);
         std::vector<uint8_t> ref;
         sstvTestPicture(mi.width, mi.height, ref);
+        const bool mono = std::string(mi.name).find("B&W") != std::string::npos;   // luminance only: the reference is the grey of the picture
+        if (mono) for (size_t i = 0; i + 2 < ref.size(); i += 3) { const uint8_t y = (uint8_t)(0.299 * ref[i] + 0.587 * ref[i + 1] + 0.114 * ref[i + 2] + 0.5); ref[i] = ref[i + 1] = ref[i + 2] = y; }
         const bool ok = t.picturesDone >= 1 && t.image && t.image->complete;
         const double e = ok ? mae(t.image->rgb, ref) : 255;
         printf("%-15s VIS %3d (sent %3d) lines %3d/%3d slant %+6.0f ppm offset %+5.1f Hz  mean error %.2f\n", mi.name, t.visCode, mi.vis, t.lines, mi.height,
@@ -112,6 +119,154 @@ int main() {
         printf("engine: %.1f s, '%s' VIS %d lines %d, mean error %.2f\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), s.mode.c_str(), s.visCode, s.lines, err);
         CHECK(done && s.mode == "Robot 36" && s.lines == 240, "engine: done %d mode '%s' lines %d", (int)done, s.mode.c_str(), s.lines);
         CHECK(err < 20, "engine: mean error %.2f", err);
+    }
+    {   // a 300 ms receive dropout (only noise heard) in the middle of a Robot 36 picture: the picture still comes out whole, and the lines before and after the gap match
+        const SstvModeInfo& mi = sstvModeInfo(0);
+        const int w = mi.width, h = mi.height;
+        const double leadMs = 400 + 910;                                  // leader and VIS header
+        const double gapStartMs = leadMs + 80 * mi.lineMs + 40, gapMs = 300;
+        const size_t total = (size_t)((leadMs + h * mi.lineMs + 1500) * 8);
+        std::vector<float> audio(total);
+        makeSstvTx(0, {})->generate(audio.data(), audio.size());
+        for (size_t i = (size_t)(gapStartMs * 8); i < (size_t)((gapStartMs + gapMs) * 8) && i < total; i++) audio[i] = 0.f;
+        Noise nz;
+        const double sigma = std::sqrt(0.125 / 100.0 * 4000.0 / 3000.0);   // 20 dB as in run()
+        auto dec = makeSstvDecoder();
+        for (size_t i = 0; i < total; i += 800) {
+            const size_t m = total - i < 800 ? total - i : 800;
+            for (size_t k = 0; k < m; k++) audio[i + k] += (float)(sigma * nz.g());
+            dec->feedAudio(audio.data() + i, m);
+        }
+        HfdigSstvTelemetry t;
+        dec->telemetry(t);
+        std::vector<uint8_t> ref;
+        sstvTestPicture(w, h, ref);
+        const bool whole = t.image && t.image->complete && (int)t.image->lines == h && t.image->height == h;
+        CHECK(whole, "dropout: picture %s, lines %d/%d", t.image ? (t.image->complete ? "complete" : "incomplete") : "missing", t.lines, h);
+        if (whole) {
+            const size_t rowBytes = (size_t)w * 3;
+            auto rowsMae = [&](int y0, int y1) {
+                double s = 0;
+                for (int y = y0; y < y1; y++) for (size_t x = 0; x < rowBytes; x++) s += std::abs((int)t.image->rgb[(size_t)y * rowBytes + x] - (int)ref[(size_t)y * rowBytes + x]);
+                return s / ((double)(y1 - y0) * rowBytes);
+            };
+            const double before = rowsMae(0, 78), after = rowsMae(85, h);
+            printf("dropout %s: lines before the gap %.2f, after %.2f\n", mi.name, before, after);
+            CHECK(before < 12, "dropout: rows before the gap, mean error %.2f", before);
+            CHECK(after < 12, "dropout: rows after the gap, mean error %.2f", after);
+        }
+    }
+    {   // a 3 s gap (20 lines, more than the 12 missed lines that used to end a picture): one whole picture, the rows after the gap right
+        const SstvModeInfo& mi = sstvModeInfo(0);
+        const int w = mi.width, h = mi.height;
+        const double leadMs = 400 + 910;
+        const double gapStartMs = leadMs + 80 * mi.lineMs + 40, gapMs = 3000;
+        const size_t total = (size_t)((leadMs + h * mi.lineMs + 1500) * 8);
+        std::vector<float> audio(total);
+        makeSstvTx(0, {})->generate(audio.data(), audio.size());
+        for (size_t i = (size_t)(gapStartMs * 8); i < (size_t)((gapStartMs + gapMs) * 8) && i < total; i++) audio[i] = 0.f;
+        Noise nz;
+        const double sigma = std::sqrt(0.125 / 100.0 * 4000.0 / 3000.0);
+        auto dec = makeSstvDecoder();
+        for (size_t i = 0; i < total; i += 800) {
+            const size_t m = total - i < 800 ? total - i : 800;
+            for (size_t k = 0; k < m; k++) audio[i + k] += (float)(sigma * nz.g());
+            dec->feedAudio(audio.data() + i, m);
+        }
+        HfdigSstvTelemetry t;
+        dec->telemetry(t);
+        std::vector<uint8_t> ref;
+        sstvTestPicture(w, h, ref);
+        const bool whole = t.image && t.image->complete && (int)t.image->lines == h && t.picturesDone == 1;
+        CHECK(whole, "long gap: picture %s, lines %d/%d, pictures %d", t.image ? (t.image->complete ? "complete" : "incomplete") : "missing", t.lines, h, (int)t.picturesDone);
+        if (whole) {
+            const size_t rowBytes = (size_t)w * 3;
+            double s = 0;
+            const int y0 = 80 + (int)(gapMs / mi.lineMs) + 6;
+            for (int y = y0; y < h; y++) for (size_t x = 0; x < rowBytes; x++) s += std::abs((int)t.image->rgb[(size_t)y * rowBytes + x] - (int)ref[(size_t)y * rowBytes + x]);
+            const double after = s / ((double)(h - y0) * rowBytes);
+            CHECK(after < 12, "long gap: rows after the gap, mean error %.2f", after);
+        }
+    }
+    {   // a second VIS header part-way through a picture: the first is saved as it stood, the second decodes whole
+        const SstvModeInfo& mi = sstvModeInfo(0);
+        const int w = mi.width, h = mi.height;
+        const double leadMs = 400 + 910;
+        const size_t cut = (size_t)((leadMs + 100 * mi.lineMs) * 8);
+        const size_t one = (size_t)((leadMs + h * mi.lineMs + 1500) * 8);
+        std::vector<float> full(one);
+        makeSstvTx(0, {})->generate(full.data(), full.size());
+        std::vector<float> audio(full.begin(), full.begin() + (long)cut);
+        audio.insert(audio.end(), full.begin(), full.end());
+        Noise nz;
+        const double sigma = std::sqrt(0.125 / 100.0 * 4000.0 / 3000.0);
+        auto dec = makeSstvDecoder();
+        const size_t total = audio.size();
+        for (size_t i = 0; i < total; i += 800) {
+            const size_t m = total - i < 800 ? total - i : 800;
+            for (size_t k = 0; k < m; k++) audio[i + k] += (float)(sigma * nz.g());
+            dec->feedAudio(audio.data() + i, m);
+        }
+        HfdigSstvTelemetry t;
+        dec->telemetry(t);
+        std::vector<uint8_t> ref;
+        sstvTestPicture(w, h, ref);
+        const bool two = t.picturesDone == 2 && t.history.size() >= 2 && t.image && t.image->complete && (int)t.image->lines == h;
+        CHECK(two, "new VIS: pictures %d, history %d, last %s", (int)t.picturesDone, (int)t.history.size(), t.image ? (t.image->complete ? "complete" : "incomplete") : "missing");
+        if (two) {
+            const auto& first = t.history[1];
+            CHECK(!first->complete && first->lines >= 90 && first->lines < h, "new VIS: first picture complete %d lines %d", (int)first->complete, (int)first->lines);
+            const size_t rowBytes = (size_t)w * 3;
+            double s = 0;
+            for (int y = 0; y < h; y++) for (size_t x = 0; x < rowBytes; x++) s += std::abs((int)t.image->rgb[(size_t)y * rowBytes + x] - (int)ref[(size_t)y * rowBytes + x]);
+            const double e = s / ((double)h * rowBytes);
+            CHECK(e < 12, "new VIS: second picture mean error %.2f", e);
+        }
+    }
+    {   // the picture filter switched off (the pixels as measured): the black and white Robot modes still come out with VIS and a picture
+        for (int m = 0; m < sstvModeCount(); m++) {
+            const SstvModeInfo& mi = sstvModeInfo(m);
+            if (std::string(mi.name).find("B&W") == std::string::npos) continue;
+            SynthConfig cfg;
+            cfg.modeOpt[1] = m;
+            cfg.modeVal[0] = 100;
+            cfg.sroPpm = 100;
+            const double sec = 0.4 + 0.91 + mi.lineMs * mi.height / 1000.0 + 3;
+            const HfdigSstvTelemetry t = run(cfg, 20, sec + 2, false);
+            std::vector<uint8_t> ref;
+            sstvTestPicture(mi.width, mi.height, ref);
+            for (size_t i = 0; i + 2 < ref.size(); i += 3) { const uint8_t y = (uint8_t)(0.299 * ref[i] + 0.587 * ref[i + 1] + 0.114 * ref[i + 2] + 0.5); ref[i] = ref[i + 1] = ref[i + 2] = y; }
+            const bool ok = t.picturesDone >= 1 && t.image && t.image->complete;
+            const double e = ok ? mae(t.image->rgb, ref) : 255;
+            printf("%-15s noise filter off: VIS %3d lines %3d mean error %.2f\n", mi.name, t.visCode, t.lines, e);
+            CHECK(ok && t.visCode == mi.vis && t.mode == mi.name, "%s noise filter off: VIS %d mode '%s'", mi.name, t.visCode, t.mode.c_str());
+            CHECK(e < 12, "%s noise filter off: mean error %.2f", mi.name, e);
+        }
+    }
+
+    {   // Robot B&W line timing: line period = 60000 / lines per minute, sync + porch + scan fills the line, scan starts after sync + porch
+        struct B { const char* name; int vis, w, h; double lpm, sync, scan; } const bw[4] = {
+            {"Robot 8 B&W", 2, 160, 120, 900, 10.0, 56.0}, {"Robot 12 B&W", 6, 160, 120, 600, 7.0, 93.0},
+            {"Robot 24 B&W", 10, 320, 240, 600, 9.0, 88.0}, {"Robot 36 B&W", 14, 320, 240, 400, 9.0, 138.0}};
+        for (const B& b : bw) {
+            const sstv::Spec* sp = nullptr;
+            for (const sstv::Spec& s : sstv::table()) if (std::string(s.info.name) == b.name) sp = &s;
+            CHECK(sp != nullptr, "%s missing from the table", b.name);
+            if (!sp) continue;
+            CHECK(sp->info.vis == b.vis && sp->info.width == b.w && sp->info.height == b.h, "%s: vis %d %dx%d", b.name, sp->info.vis, sp->info.width, sp->info.height);
+            CHECK(std::fabs(sp->info.lineMs - 60000.0 / b.lpm) < 1e-6, "%s: line %.3f ms, want %.3f", b.name, sp->info.lineMs, 60000.0 / b.lpm);
+            CHECK(std::fabs(sp->scans[0].lenMs - b.scan) < 1e-9, "%s: scan %.3f ms", b.name, sp->scans[0].lenMs);
+            const double porch = sp->scans[0].startMs - sp->info.syncMs;
+            CHECK(porch >= -1e-9 && std::fabs(sp->info.syncMs + porch + b.scan - sp->info.lineMs) < 1e-6, "%s: sync %.3f + porch %.3f + scan %.3f != line %.3f", b.name, sp->info.syncMs, porch, b.scan, sp->info.lineMs);
+            CHECK(std::fabs(sp->info.syncMs - b.sync) < 1e-9, "%s: sync %.3f ms", b.name, sp->info.syncMs);
+        }
+    }
+    {   // the table index is the modeOpt / modes number documented in hfdig_sstv.h, and the pulse log takes the first entry with a matching line period
+        const auto& tab = sstv::table();
+        const char* want[] = {"Robot 36", "Robot 72", "Martin M1", "Martin M2", "Scottie S1", "Scottie S2", "Scottie DX", "PD50", "PD90", "PD120", "PD180", "Wraase SC2-180", "Robot 24 B&W", "Robot 36 B&W", "Robot 8 B&W", "Robot 12 B&W"};
+        CHECK(tab.size() >= 16, "table has %zu entries", tab.size());
+        for (size_t k = 0; k < 16 && k < tab.size(); k++) CHECK(std::string(tab[k].info.name) == want[k], "table[%zu] is %s, want %s", k, tab[k].info.name, want[k]);
+        for (const sstv::Spec& s : tab) if (std::fabs(s.info.lineMs - 100.0) < 1e-9) { CHECK(std::string(s.info.name) == "Robot 24 B&W", "first 100 ms mode is %s", s.info.name); break; }
     }
     printf("%s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;

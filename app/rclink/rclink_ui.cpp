@@ -1,16 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // RC and mesh link screens: the links heard (Reticulum destinations, ExpressLRS links, MAVLink systems, FrSky and FlySky transmitters), their frames, and a map of
 // the MAVLink positions. Receive only. Encrypted or bound payload stays structure only; the ExpressLRS binding phrase is typed here, kept in memory and never saved.
 #include "app.h"
 #include "i18n/i18n.h"
 #include "../adsb/adsb_map.h"
+#include "rc_chart.h"
 #include "dect2/common/time_fmt.h"
 #include "dect2/rclink/rc_rx.h"
 #include "dect2/rclink/rc_tel.h"
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 namespace {
+
+using rcui::chart;
 
 struct State {
     int view = 0;
@@ -19,6 +26,8 @@ struct State {
     int air = 0;
     adsbmap::View map;
     bool mapFit = true;
+    dect2::TrendSeries volt, alt, link;   // the Trends view: MAVLink battery and altitude, link state (sampled while the tab is open)
+    uint64_t voltN = 0, altN = 0;         // MAVLink messages already sampled
 };
 State S;
 
@@ -38,7 +47,7 @@ void banner(App& a) {
             const auto& doms = dect2::rcElrsDomains();
             ImGui::SetNextItemWidth(120 * gUi);
             if (ImGui::BeginCombo(tr("Domain"), doms[S.domain].name)) {
-                for (int i = 0; i < (int)doms.size(); i++) if (ImGui::Selectable(doms[i].name, i == S.domain)) { S.domain = i; a.engine.rclink().setElrsDomain(i); }
+                for (int i = 0; i < (int)doms.size(); i++) if (ImGui::Selectable(doms[i].name, i == S.domain)) { S.domain = i; a.engine.rclink().setElrsDomain(i); if (doms[i].startHz > 0 && doms[i].stopHz > doms[i].startHz) tuneFreq(a, (doms[i].startHz + doms[i].stopHz) / 2e6); }   // a new domain retunes to the middle of its band
                 ImGui::EndCombo();
             }
         }
@@ -114,17 +123,35 @@ void mapTab(App& a) {
         const ImVec2 q = adsbmap::project(d.lat, d.lon);
         dl->AddCircleFilled(q, 6 * gUi, IM_COL32(230, 150, 60, 255), 20);
         dl->AddCircle(q, 6 * gUi, IM_COL32(20, 24, 26, 220), 20, 1.2f);
-        dl->AddText(ImVec2(q.x + 10 * gUi, q.y - 7 * gUi), IM_COL32(230, 233, 236, 255), d.id.c_str());
+        if (adsbmap::labelsAt(S.map.zoom, false)) dl->AddText(ImVec2(q.x + 10 * gUi, q.y - 7 * gUi), IM_COL32(230, 233, 236, 255), d.id.c_str());
     }
     dl->PopClipRect();
 }
 
+void sample(const App& a) {
+    if (!live(a)) return;
+    const dect2::RcTelemetry& t = a.rx.rclink;
+    if (t.mavVoltN != S.voltN) { S.voltN = t.mavVoltN; S.volt.add(t.timeSec, (float)t.mavVoltV); }
+    if (t.mavAltN != S.altN) { S.altN = t.mavAltN; S.alt.add(t.timeSec, (float)t.mavAltM); }
+    S.link.add(t.timeSec, (float)t.state);
+}
+
+void trendsView(App& a) {
+    const dect2::RcTelemetry& t = a.rx.rclink;
+    chart(tr("Battery voltage (V)"), S.volt.values(), FLT_MAX, FLT_MAX);
+    chart(tr("Altitude above home (m)"), S.alt.values(), FLT_MAX, FLT_MAX);
+    chart(tr("Link state (0 none, 1 heard, 2 decoded)"), S.link.values(), 0.f, 2.f);
+    chart(tr("ExpressLRS valid packets per second"), t.elrsPerSec, 0.f, FLT_MAX);
+    ImGui::Text("%s: %llu   %s: %llu", tr("Valid ExpressLRS packets"), (unsigned long long)t.elrsValid, tr("Lost (bad CRC)"), (unsigned long long)t.elrsInvalid);
+}
+
 void tab(App& a) {
+    sample(a);
     banner(a);
     ImGui::Spacing();
-    subNav("rcv", S.view, {"Links", "Frames", "Map"});
+    subNav("rcv", S.view, {"Links", "Frames", "Map", "Trends"});
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
-    if (S.view == 0) linksView(a); else if (S.view == 1) framesView(a); else mapTab(a);
+    if (S.view == 0) linksView(a); else if (S.view == 1) framesView(a); else if (S.view == 2) mapTab(a); else trendsView(a);
 }
 
 void list(App& a) {

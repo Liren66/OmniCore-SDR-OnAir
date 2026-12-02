@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Auto gain in the app (docs/AUTOGAIN.md): the "Auto gain" control on the gain row (Off / Auto / Optimise once / Safe start), the live meter
 // strip (ADC headroom bar with a clip lamp, noise floor, plain-language warnings), the advanced popup (targets, limits, stages, metric, history
 // graph, log, remembered gains, the radio's gain chain), and the glue that drives dect2::ag::AutoGainController (core/src/source/autogain.cpp)
@@ -6,8 +9,10 @@
 // "Auto" is a.agcOn (so everything that turns the AGC off when the user touches a gain, the remote API's "agc", --agc, still works); Optimise
 // once and Safe start run once and leave the result (with Undo). The amp and the antenna power are never switched unless the user allowed the
 // amp in the popup ("Let auto gain switch the amp", saved per radio as before: agcamp.<radio>).
+#include "../ui/kit/kit.h"
 #include "../app.h"
 #include "../ui/panel_layout.h"
+#include "../ui/touch.h"
 #include "../state/per_receiver.h"
 #include "../state/receivers.h"
 #include "dect2/source/autogain.h"
@@ -64,10 +69,17 @@ AgUi& forRx(int rxId) { return perReceiver<AgUi, kMaxReceivers>(rxId); }
 AgUi& S(const App& a) { return forRx(a.rxId); }
 
 const char* kModeNames[] = {"Off", "Auto", "Optimise once", "Safe start"};
+const char* kModeTips[] = {
+    "The gain stays where you set it. The meters keep running.",
+    "A slow continuous loop: keeps the ADC headroom the mode wants, cuts at once on an overload, raises the gain only while it buys sensitivity, "
+    "holds still while a decoder is locked, undoes a step that made the decoder worse. Touching a gain control turns it off.",
+    "Tries the gain range (and the stage splits) and keeps the gain with the best quality for this mode (MER / SNR while it locks, else the "
+    "SNR in the channel) that does not overload or create intermodulation. About 15-40 s; Undo puts the old gain back.",
+    "Starts at the lowest gain and ramps up until the noise floor rises (the antenna's noise is then above the radio's), stopping before "
+    "the ADC clips or intermodulation appears. The safest first setting for an unknown antenna."};
 
 std::string calKey(const DeviceInfo& d) { return d.serial.empty() ? d.name : d.serial; }
-bool radioOk(const App& a) { return a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[(size_t)a.devIdx].isRadio(); }
-
+bool radioOk(const App& a) { return a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[(size_t)a.devIdx].isRadio() && !a.devices[(size_t)a.devIdx].gainIsDigital(); }
 void loadSettings() {
     AgShared& s = shared();
     if (s.loaded) return;
@@ -184,6 +196,21 @@ void applyCmd(App& a, const ag::AgCommand& cmd) {
 void drawHeadroomBar(App& a, float w) {
     AgUi& s = S(a);
     const ag::AgMeters& m = s.c.meters();
+    if (kit::dialsOn()) {   // the headroom dial: full scale at the right, the target as a mark; the clip lamp stays a lamp after it
+        const double tgt = s.set.v2 ? s.c.target().minHeadroomDb : s.c.headroomTarget();
+        const double head = m.valid ? std::max(0.0, std::min(48.0, m.headroomDb)) : 48;
+        kit::DialSpec d; d.dim = !m.valid; d.mark = (float)(1.0 - std::min(48.0, tgt) / 48.0);
+        d.warnAt = (float)(1.0 - (tgt - 3) / 48.0); d.errorAt = (float)(1.0 - 1.0 / 48.0);
+        char tx[32]; snprintf(tx, sizeof tx, "%.0f dB", m.headroomDb);
+        if (m.valid) d.text = tx;
+        kit::dial("##aghd", (float)(1.0 - head / 48.0), ImVec2(std::min(w, 150 * gUi), 0), d);
+        if (m.clipping) s.lastClipAt = ImGui::GetTime();
+        const bool lamp = ImGui::GetTime() - s.lastClipAt < 2.0;
+        ImGui::SameLine(0, 6 * gUi);
+        ImGui::TextColored(lamp ? pal::badRed() : pal::grey(0.5f), "%s", lamp ? tr("CLIP") : "  ");
+        ImGui::SameLine(0, 6 * gUi);
+        return;
+    }
     const float h = ImGui::GetFrameHeight() * 0.62f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##aghb", ImVec2(w, ImGui::GetFrameHeight()));
@@ -239,7 +266,7 @@ void historyGraph(App& a, float w, float h) {
     }
 }
 
-void advancedPopup(App& a) {
+void advancedPopup(App& a, bool running) {
     AgUi& s = S(a);
     if (!ImGui::BeginPopup("##agadv")) return;
     bool changed = false;
@@ -251,6 +278,16 @@ void advancedPopup(App& a) {
     ImGui::TextDisabled("%s", s.c.target().why);
     ImGui::TextDisabled(tr("Now: %s, %s, %.1f dB"), ag::agModeName(s.run), ag::phaseName(s.c.phase()), s.c.current().totalDb);
     ImGui::PopTextWrapPos();
+    ImGui::Separator();
+    // the one-shot runs (they end by themselves; they need a running radio)
+    ImGui::TextDisabled("%s", tr("Advanced"));
+    for (int i = 2; i < 4; i++) {
+        const bool on = i == 2 ? s.oneShot == ag::AgMode::Once : s.oneShot == ag::AgMode::Safe;
+        ImGui::BeginDisabled(!running);
+        if (ImGui::Selectable(tr(kModeNames[i]), on)) { startMode(a, i == 2 ? ag::AgMode::Once : ag::AgMode::Safe); savePrefs(a); }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(kModeTips[i]));
+    }
     ImGui::Separator();
     // targets and limits
     bool own = s.set.headroomDb >= 0;
@@ -300,6 +337,8 @@ void advancedPopup(App& a) {
         const int lines = a.engine.spurNotchLines();
         if (a.engine.spurNotch() && lines > 0) { char b[96]; snprintf(b, sizeof b, tr("%d spur(s) cut"), lines); ImGui::SameLine(); ImGui::TextDisabled("%s", b); }
     }
+    ImGui::Spacing();
+    notchPanel(a);
     ImGui::Separator();
     // stages
     ImGui::TextDisabled("%s", tr("Stages it may adjust"));
@@ -432,6 +471,13 @@ void gear() {
 
 } // namespace
 
+const char* adcOverloadAdvice(const App& a, const char* byHand) {
+    const bool dev = a.devIdx >= 0 && a.devIdx < (int)a.devices.size();
+    if (dev && a.devices[(size_t)a.devIdx].gainIsDigital()) return N_("reduce the gain");
+    return a.agcOn ? N_("AGC is lowering the gain") : byHand;
+}
+
+
 // ------------------------------------------------------------------------------------------------------------------------------ the API
 void autogainSetTrace(const char* path) {
     AgUi& s = forRx(1);   // the debug trace follows the first receiver
@@ -450,7 +496,7 @@ bool autogainStep(App& a) {
     }
     // what should run: Auto follows a.agcOn (turned off by a manual gain change); a one-shot until it ends
     ag::AgMode want = s.oneShot != ag::AgMode::Off ? s.oneShot : a.agcOn ? ag::AgMode::Auto : ag::AgMode::Off;
-    if (a.dir.state() == DirectionFinder::State::Measuring || a.sweep.active() || a.gopt.opt.active() || s.calRun) want = ag::AgMode::Off;   // the gain must stay put
+    if (a.dir.state() == DirectionFinder::State::Measuring || a.sweep.active() || s.calRun) want = ag::AgMode::Off;   // the gain must stay put
     syncContext(a);
     if (want != s.run) {
         if (want == ag::AgMode::Off) { s.run = ag::AgMode::Off; s.c.stop(); }
@@ -528,10 +574,63 @@ void autogainMeterOnly(App& a) {   // Off: the meters still run
     s.c.tick(input(a), cmd);
 }
 
+bool manualStageControls(App& a, bool vertical) {
+    if (a.devIdx < 0 || a.devIdx >= (int)a.devices.size()) return false;
+    const DeviceInfo& d = a.devices[(size_t)a.devIdx];
+    // the profile of this radio, rebuilt only when another radio (or another list of its settings) is selected
+    static std::string key;
+    static ag::RadioProfile prof;
+    const std::string k = d.name + "|" + d.board + "|" + std::to_string(d.settings.size());
+    if (k != key) { key = k; prof = ag::radioProfileFor(d); }
+    const std::vector<int> stages = ag::manualStages(prof);
+    if (stages.empty()) return false;
+    bool changed = false;
+    ImGui::PushID("manualstages");
+    panel::subHeading(tr("Stages"));
+    for (int i : stages) {
+        const ag::GainStage& st = prof.stages[(size_t)i];
+        if (st.steps.empty()) continue;
+        ImGui::PushID(i);
+        const float w = panel::rowLabel(st.label.c_str(), st.note.empty() ? nullptr : st.note.c_str());
+        ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : w);
+        double v = 0;
+        const bool by = ag::manualStageValue(prof, i, a.tune, v);
+        int idx = by ? st.indexOf(v) : 0;
+        char fmt[48];
+        if (by) snprintf(fmt, sizeof fmt, "%g dB", st.steps[(size_t)idx]); else snprintf(fmt, sizeof fmt, "%s", tr("follows overall"));
+        if (ImGui::SliderInt("##st", &idx, 0, (int)st.steps.size() - 1, fmt, ImGuiSliderFlags_NoInput)) {
+            ag::setManualStage(prof, i, st.steps[(size_t)std::max(0, std::min(idx, (int)st.steps.size() - 1))], a.tune);
+            changed = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            std::string tip = st.note.empty() ? st.label : st.note;
+            tip += "\n\n";
+            tip += tr("Steps (dB):");
+            tip += " ";
+            for (size_t j = 0; j < st.steps.size() && j < 40; j++) { char b[24]; snprintf(b, sizeof b, "%s%g", j ? ", " : "", st.steps[j]); tip += b; }
+            if (st.steps.size() > 40) tip += " ...";
+            tip += "\n";
+            tip += tr("Set by hand it replaces what the overall gain gives this stage. Touching it turns Auto gain off.");
+            ImGui::SetTooltip("%s", tip.c_str());
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(!ag::anyManualStage(prof, a.tune));
+    if (ImGui::SmallButton(tr("Reset to overall gain"))) {
+        ag::resetManualStages(prof, a.tune);
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Every stage follows the overall gain again."));
+    ImGui::PopID();
+    if (changed) saveRadioSettings(a);   // remembered with this radio
+    return changed;
+}
+
 void autogainControl(App& a, bool vertical, bool running) {
     AgUi& s = S(a);
     loadSettings();
-    int cur = s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
+    int cur = !radioOk(a) ? 0 : s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
     ImGui::AlignTextToFramePadding();
     if (vertical) {   // the label column of the gain rows; the box fills the row up to the settings cog
         const float w = panel::rowLabel(tr("Auto gain"));
@@ -542,35 +641,21 @@ void autogainControl(App& a, bool vertical, bool running) {
         ImGui::SetNextItemWidth(120 * gUi);
     }
     ImGui::BeginDisabled(!radioOk(a));
-    if (ImGui::BeginCombo("##agmode", tr(kModeNames[cur]))) {
-        for (int i = 0; i < 4; i++) {
-            const bool needRun = i >= 2;
-            ImGui::BeginDisabled(needRun && !running);
+    if (ImGui::BeginCombo("##agmode", tr(kModeNames[cur]))) {   // Off / Auto; Optimise once and Safe start are in the gear popup under Advanced
+        for (int i = 0; i < 2; i++) {
             if (ImGui::Selectable(tr(kModeNames[i]), i == cur)) {
                 if (i == 0) { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = false; agcReset(a); }
-                else if (i == 1) { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = true; agcReset(a); }
-                else startMode(a, i == 2 ? ag::AgMode::Once : ag::AgMode::Safe);
+                else { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = true; agcReset(a); }
                 savePrefs(a);
             }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                static const char* tips[] = {
-                    "The gain stays where you set it. The meters keep running.",
-                    "A slow continuous loop: keeps the ADC headroom the mode wants, cuts at once on an overload, raises the gain only while it buys sensitivity, "
-                    "holds still while a decoder is locked, undoes a step that made the decoder worse. Touching a gain control turns it off.",
-                    "Tries the gain range (and the stage splits) and keeps the gain with the best quality for this mode (MER / SNR while it locks, else the "
-                    "SNR in the channel) that does not overload or create intermodulation. About 15-40 s; Undo puts the old gain back.",
-                    "Starts at the lowest gain and ramps up until the noise floor rises (the antenna's noise is then above the radio's), stopping before "
-                    "the ADC clips or intermodulation appears. The safest first setting for an unknown antenna."};
-                ImGui::SetTooltip("%s", tr(tips[i]));
-            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(kModeTips[i]));
         }
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
     ImGui::SameLine(0, 4 * gUi);
     gear();
-    if (radioOk(a)) { syncContext(a); advancedPopup(a); }
+    if (radioOk(a)) { syncContext(a); advancedPopup(a, running); }
     if (s.oneShot != ag::AgMode::Off && s.c.active()) {
         ImGui::SameLine(0, 6 * gUi);
         char ov[48];

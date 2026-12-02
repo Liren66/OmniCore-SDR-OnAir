@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // General / Auto state machine (dect2/engine/general_auto.h).
 #include "dect2/engine/general_auto.h"
 #include <algorithm>
@@ -15,6 +18,11 @@ bool fromResult(const sigid::Result& r, double rfHint, Detection& out) {
     out.snrDb = r.f.snrDb;
     out.name = c.name; out.modeId = c.modeId; out.subId = c.subId; out.family = c.family;
     out.confidence = c.confidence;
+    if (c.family == "Interference") {   // a local display's timing ("1920x1080 60 Hz (CEA-861 VIC 16), pixel clock ...") up to its first bracket or comma
+        const size_t e = c.why.find_first_of("(,");
+        out.detail = c.why.substr(0, e);
+        while (!out.detail.empty() && out.detail.back() == ' ') out.detail.pop_back();
+    }
     out.verify = c.verify;
     out.likely = r.verdict == sigid::VerdictLikely;
     out.bursty = r.f.duty < 0.9;

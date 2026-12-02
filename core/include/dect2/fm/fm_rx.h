@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // FM broadcast radio receiver (87.5 - 108 MHz): channel filter, discriminator, stereo decoder (19 kHz pilot) and RDS (57 kHz).
 // The station must be in the centre of the input; any input rate from 500 kHz up works.
 #pragma once
@@ -22,6 +25,8 @@ public:
 
     void setVolume(float v);                             // 0 .. 1
     void setMuted(bool m);
+    // The deviation that means full level for the sound device (default 75 kHz): a link that carries the programme at +-60 kHz gets 75 / 60 more gain (0.125 .. 8). Sound output only; the measurements and the audio tap are unchanged (any thread).
+    void setReferenceDeviation(double hz);
     void setMono(bool on);                               // force mono: the 19 kHz pilot and the stereo decoder are ignored (less noise on a weak station); off = stereo when the pilot is locked
     void setDeemphasis(double microseconds);             // 50 (Europe, Middle East, most of the world) or 75 (Americas, South Korea); 0: off
     // Issue #213 (any thread): 0 auto (stereo when the pilot is locked), 1 mono (as setMono(true)), 2 stereo whenever a pilot is there at all

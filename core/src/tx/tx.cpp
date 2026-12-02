@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Transmit: the list of modes OnAir can send (see tx.h for the reasoning), their generators, and the TxSession that feeds a radio.
 #include "dect2/common/thread_name.h"
 #include "dect2/tx/tx.h"
@@ -7,9 +10,11 @@
 #include "dect2/atsc/atsc_gen.h"
 #include "dect2/engine/device_claims.h"
 #include "dect2/tv/demo_ts.h"
+#include "dect2/tv/ts_udp_in.h"
 #include "dect2/tv/videogen.h"
 #include "dect2/dtmb/dtmb_gen.h"
 #include "dect2/dvbc/dvbc_rx.h"
+#include "dect2/dvbc2/dvbc2_gen.h"
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbt/dvbt.h"
 #include "dect2/dvbt/dvbt_gen.h"
@@ -82,7 +87,7 @@ TxModeSpec mk(const char* id, const char* name, int std, const char* gen, const 
 std::vector<TxModeSpec> makeTxTable() {
     // First eight: the original verified TV / ADS-B list. After that: every other generator-capable mode that is not on the deny-list.
     return {
-        mk("dvbt2", "DVB-T2", 0, "T2Generator, real PLP with the test transport stream", "FFT size, guard interval, pilot pattern, channel width", kTrip, 1, 64e6 / 7, true, 0),
+        mk("dvbt2", "DVB-T2", 0, "T2Generator, real PLP with the test transport stream", "T2-Base or T2-Lite, SISO / MISO, FFT size, guard interval, pilot pattern, constellation, code rate, channel width (1.7 to 8 MHz)", kTrip, 1, 64e6 / 7, true, 0),
         mk("dvbt", "DVB-T", 0, "dvbt::Generator, demo programme", "mode 2K/8K, guard, modulation, code rate, channel width", kTrip, 2, 64e6 / 7, true, 0),
         mk("atsc", "ATSC 1.0 (8-VSB)", 3, "atsc::Generator, demo programme", "none", kTrip, 0, 8e6, false, 6.5e6),
         mk("dab", "DAB / DAB+", 4, "makeDabSynth, transmission mode I with real audio", "none", kTrip, 0, 2.048e6, false, 2e6),
@@ -160,6 +165,7 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("js8", "JS8Call", 39, "makeJs8Synth", kOpt, kUnv),
         mk("nxdn", "NXDN", 40, "makeNxdnSynth", kOpt, kUnv),
         mk("dvbc", "DVB-C", 42, "makeDvbcSynth", kOpt, kUnv),
+        mk("dvbc2", "DVB-C2", 743, "makeDvbc2Synth (EN 302 769), demo programme or a transport stream file", "modulation and code rate, guard interval, data slice type, time interleaving, notch, FEC frame, second PLP", kUnv),
         mk("uplink", "Mode S uplink", 45, "makeUplinkSynth", kOpt, kUnv),
         mk("orbcomm", "Orbcomm", 46, "makeOrbcommSynth", kOpt, kUnv),
         mk("dpmr", "dPMR", 47, "makeDpmrSynth", kOpt, kUnv),
@@ -206,6 +212,23 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("ndb", "NDB beacons", 31, "makeNdbSynth", kOpt, kUnv),
         mk("elektro", "Elektro-L", 82, "makeElektroSynth", kOpt, kUnv),
         mk("lbj", "LBJ", 83, "makeLbjSynth", kOpt, kUnv),
+        mk("dvbsh", "DVB-SH", 748, "makeDvbshSynth", kOpt, kUnv),
+        mk("isdbs", "ISDB-S", 156, "makeIsdbsSynth", kOpt, kUnv),
+        mk("sigfox", "Sigfox", 155, "makeSigfoxSynth", kOpt, kUnv),
+        mk("espnow", "ESP-NOW", 900, "makeEspnowSynth", kOpt, kUnv),
+        mk("nrf24", "nRF24", 212, "makeNrf24Synth", kOpt, kUnv),
+        mk("ssdv", "SSDV", 208, "makeSsdvSynth", kOpt, kUnv),
+        mk("atis", "ATIS", 213, "makeAtisSynth", kOpt, kUnv),
+        mk("vdl3", "VDL Mode 3", 642, "makeVdl3Synth", kOpt, kUnv),
+        mk("argos", "Argos", 154, "makeArgosSynth", kOpt, kUnv),
+        mk("bgan", "Inmarsat BGAN", 247, "makeBganSynth", kOpt, kUnv),
+        mk("cdma", "CDMA", 662, "makeCdmaSynth", kOpt, kUnv),
+        mk("fbr", "FBR", 872, "makeFbrSynth", kOpt, kUnv),
+        mk("btc", "BTC", 382, "makeBtcSynth", kOpt, kUnv),
+        mk("ebicab", "EBICAB", 209, "makeEbicabSynth", kOpt, kUnv),
+        mk("pactor", "Pactor", 205, "makePactorSynth", kOpt, kUnv),
+        mk("roshf", "ROS HF", 207, "makeRoshfSynth", kOpt, kUnv),
+        mk("rpr", "RPR", 901, "makeRprSynth", kOpt, kUnv),
         mk("kait", "KAIT", 133, "makeKaitTxGenerator (kait::planBurst: wavelet image stream in layers, 10 s burst, sweeps, pilots)", "callsign, a PNG or PPM picture (empty: the demo picture), profile 0 balanced / 1 robust / 2 quality / 3 direct", kUnv, 0, 632000, false, 400000),
         mk("kaal", "KAAL", 124, "makeKaalTxGenerator (kaal::VoiceTx: 16 kbit/s voice codec, 16-QAM LDPC, beacon slice)", "callsign, grid, position, power, bio text, beacon on or off; the voice from a microphone or a WAV file", kUnv, 0, 48000, false, 48000),
         mk("kavb", "KAVB", 125, "makeKavbTxGenerator (kavb::Transmitter: 16-QAM / 64-QAM LDPC frames with the V sweep, container packets in FEC groups)", "callsign, a file of bytes or the synthetic test stream, profile A to D (700 / 1050 / 1400 ksym/s), FEC profile, test stream seconds", kUnv, 0, 2.8e6, false, 1.12e6),
@@ -273,7 +296,7 @@ const TxModeSpec* txModeForList(int family, const char* subId, int dvbVariant) {
 }
 
 TxPayloadKind txPayloadKind(const std::string& id) {
-    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc")
+    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc" || id == "dvbc2")
         return TxPayloadKind::TvFile;
     if (id == "atv") return TxPayloadKind::AnalogTv;
     if (id == "dab" || id == "drm" || id == "hdr" || id == "cdr") return TxPayloadKind::BroadcastAudio;
@@ -496,23 +519,147 @@ private:
     int fade_ = kFade;
 };
 
-std::function<void(uint8_t*)> loopingTsFile(const std::string& path, int stride = 188, int syncOff = 0) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return {};
-    auto hold = std::shared_ptr<FILE>(f, fclose);
-    return [hold, stride, syncOff](uint8_t* pkt) {
-        std::vector<uint8_t> raw((size_t)stride);
-        for (;;) {
-            if (fread(raw.data(), 1, (size_t)stride, hold.get()) == (size_t)stride) {
-                if (raw[(size_t)syncOff] == 0x47) { memcpy(pkt, raw.data() + syncOff, 188); return; }
-                fseek(hold.get(), -(stride - 1), SEEK_CUR);
-                continue;
+// A transport stream file sent over a channel (#722). The generator takes one packet per channel slot, so the file's packets are spaced
+// by the file's own PCR clock (null packets in between): a file at 3 Mbit/s on an 8 Mbit/s channel then plays at normal speed, and its
+// sound and picture stay together. When the file ends it starts again with PCR, PTS and DTS carried on and the continuity counters continued,
+// so the receiver sees one unbroken stream.
+class TsFileLoop {
+public:
+    TsFileLoop(const std::string& path, int stride, int syncOff) : stride_(stride), syncOff_(syncOff) {
+        f_ = fopen(path.c_str(), "rb");
+        if (f_) index();
+    }
+    ~TsFileLoop() { if (f_) fclose(f_); }
+    bool ok() const { return f_ != nullptr; }
+    bool canPace() const { return D_ > 0; }
+    double fileBps() const { return D_ > 0 ? (double)n_ * 188 * 8 * 27e6 / (double)D_ : 0; }
+    void setChannel(double bps) { step_ = bps > 1e5 ? 188.0 * 8 * 27e6 / bps : 0; }
+
+    void next(uint8_t* pkt) {
+        if (D_ <= 0 || step_ <= 0) { plain(pkt); return; }
+        if (!have_) {
+            if (!read(pend_)) {
+                if (!rewind()) { null(pkt); slot_ += step_; return; }
+                pass_++; idx_ = 0; seg_ = 0;
+                if (!read(pend_)) { null(pkt); slot_ += step_; return; }
             }
-            fseek(hold.get(), 0, SEEK_SET);
-            if (fread(raw.data(), 1, (size_t)stride, hold.get()) != (size_t)stride) { memset(pkt, 0, 188); pkt[0] = 0x47; return; }
-            if (raw[(size_t)syncOff] == 0x47) { memcpy(pkt, raw.data() + syncOff, 188); return; }
+            sched_ = (double)pass_ * (double)D_ + sched(idx_);
+            have_ = true;
         }
-    };
+        if (slot_ + 1e-6 >= sched_) {
+            memcpy(pkt, pend_, 188);
+            have_ = false; idx_++;
+            stamp(pkt);
+        } else null(pkt);
+        slot_ += step_;
+    }
+
+private:
+    bool read(uint8_t* pkt) {
+        uint8_t raw[192];
+        for (;;) {
+            if (fread(raw, 1, (size_t)stride_, f_) != (size_t)stride_) return false;
+            if (raw[syncOff_] == 0x47) { memcpy(pkt, raw + syncOff_, 188); return true; }
+            fseek(f_, -(stride_ - 1), SEEK_CUR);
+        }
+    }
+    bool rewind() { return fseek(f_, 0, SEEK_SET) == 0; }
+    static void null(uint8_t* p) { memset(p, 0xFF, 188); p[0] = 0x47; p[1] = 0x1F; p[2] = 0xFF; p[3] = 0x10; }
+    void plain(uint8_t* pkt) {
+        if (read(pkt)) return;
+        if (rewind() && read(pkt)) return;
+        null(pkt);
+    }
+    void index() {   // the PCR packets: where in the file, and what time
+        uint8_t p[188];
+        int64_t prev = -1, unwrap = 0;
+        uint64_t i = 0;
+        while (read(p)) {
+            const int pid = ((p[1] & 0x1F) << 8) | p[2];
+            if ((p[3] & 0x20) && p[4] >= 7 && (p[5] & 0x10) && (pcrPid_ < 0 || pcrPid_ == pid)) {
+                pcrPid_ = pid;
+                const int64_t base = ((int64_t)p[6] << 25) | ((int64_t)p[7] << 17) | ((int64_t)p[8] << 9) | ((int64_t)p[9] << 1) | (p[10] >> 7);
+                int64_t t = base * 300 + (((p[10] & 1) << 8) | p[11]) + unwrap;
+                if (prev >= 0 && t < prev - kWrap / 2) { unwrap += kWrap; t += kWrap; }
+                if (prev < 0 || (t > prev && t - prev < 27000000 * 5)) { pcr_.push_back({i, t}); prev = t; }
+            }
+            i++;
+        }
+        n_ = i;
+        rewind();
+        if (pcr_.size() < 2 || pcr_.back().second <= pcr_.front().second) { pcr_.clear(); return; }
+        const double d = sched(n_);
+        D_ = ((int64_t)std::llround(d) / 300) * 300;
+    }
+    double sched(uint64_t i) {   // ticks of the file's PCR clock at which packet i is due, from the first PCR
+        if (i <= pcr_.front().first) return 0;
+        size_t s = i < pcr_[seg_].first ? 0 : seg_;
+        while (s + 2 < pcr_.size() && i >= pcr_[s + 1].first) s++;
+        seg_ = s;
+        const auto& a = pcr_[s]; const auto& b = pcr_[s + 1];
+        const double slope = (double)(b.second - a.second) / (double)(b.first - a.first);
+        return (double)(a.second - pcr_.front().second) + (double)(i - a.first) * slope;
+    }
+    void stamp(uint8_t* p) {
+        const int pid = ((p[1] & 0x1F) << 8) | p[2];
+        const int afc = (p[3] >> 4) & 3;
+        if (pass_ == 0) { if (pid != 0x1FFF && (afc & 1)) cc_[pid] = (uint8_t)(p[3] & 15); return; }
+        const int64_t off = (int64_t)pass_ * D_;
+        if (pid != 0x1FFF) {
+            uint8_t c = cc_[pid];
+            if (afc & 1) c = (uint8_t)((c + 1) & 15);
+            cc_[pid] = c;
+            p[3] = (uint8_t)((p[3] & 0xF0) | c);
+        }
+        int pos = 4;
+        if (afc & 2) {
+            const int al = p[4];
+            if (al >= 7 && (p[5] & 0x10)) {
+                const int64_t base = ((int64_t)p[6] << 25) | ((int64_t)p[7] << 17) | ((int64_t)p[8] << 9) | ((int64_t)p[9] << 1) | (p[10] >> 7);
+                int64_t t = (base * 300 + (((p[10] & 1) << 8) | p[11]) + off) % kWrap;
+                const int64_t nb = t / 300, ne = t % 300;
+                p[6] = (uint8_t)(nb >> 25); p[7] = (uint8_t)(nb >> 17); p[8] = (uint8_t)(nb >> 9); p[9] = (uint8_t)(nb >> 1);
+                p[10] = (uint8_t)(((nb & 1) << 7) | 0x7E | (ne >> 8)); p[11] = (uint8_t)(ne & 0xFF);
+            }
+            pos = 5 + al;
+        }
+        if (!(p[1] & 0x40) || !(afc & 1) || pos + 19 > 188 || p[pos] != 0 || p[pos + 1] != 0 || p[pos + 2] != 1) return;
+        const int sid = p[pos + 3];
+        if (sid == 0xBC || sid == 0xBE || sid == 0xBF || sid == 0xF0 || sid == 0xF1 || sid == 0xFF || sid == 0xF2 || sid == 0xF8) return;
+        if ((p[pos + 6] & 0xC0) != 0x80) return;
+        const int fl = p[pos + 7] >> 6;
+        if (fl >= 2) restampTime(p + pos + 9, off / 300);
+        if (fl == 3) restampTime(p + pos + 14, off / 300);
+    }
+    static void restampTime(uint8_t* q, int64_t add) {
+        const int64_t v = (((int64_t)(q[0] >> 1) & 7) << 30) | ((int64_t)q[1] << 22) | (((int64_t)q[2] >> 1) << 15) | ((int64_t)q[3] << 7) | (q[4] >> 1);
+        const int64_t t = (v + add) & ((1LL << 33) - 1);
+        q[0] = (uint8_t)((q[0] & 0xF0) | (((t >> 30) & 7) << 1) | 1);
+        q[1] = (uint8_t)(t >> 22); q[2] = (uint8_t)((((t >> 15) & 0x7F) << 1) | 1);
+        q[3] = (uint8_t)(t >> 7); q[4] = (uint8_t)(((t & 0x7F) << 1) | 1);
+    }
+    static constexpr int64_t kWrap = (1LL << 33) * 300;
+    FILE* f_ = nullptr;
+    int stride_, syncOff_;
+    int pcrPid_ = -1;
+    std::vector<std::pair<uint64_t, int64_t>> pcr_;
+    uint64_t n_ = 0, idx_ = 0;
+    int64_t D_ = 0;
+    size_t seg_ = 0;
+    int64_t pass_ = 0;
+    double step_ = 0, slot_ = 0, sched_ = 0;
+    bool have_ = false;
+    uint8_t pend_[188] = {};
+    uint8_t cc_[8192] = {};
+};
+
+// factory: the file's packets spaced for a channel of the given bit rate
+std::function<void(uint8_t*)> loopingTsFile(const std::string& path, int stride, int syncOff, double channelBps, double* fileBps = nullptr) {
+    auto l = std::make_shared<TsFileLoop>(path, stride, syncOff);
+    if (!l->ok()) return {};
+    if (fileBps) *fileBps = l->fileBps();
+    l->setChannel(l->canPace() ? channelBps : 0);
+    return [l](uint8_t* pkt) { l->next(pkt); };
 }
 
 bool looksLikeMpegTs(const std::string& path, int& stride, int& syncOff) {
@@ -586,7 +733,7 @@ static bool remuxToMpegTs(const std::string& in, const std::string& out, std::st
     return true;
 }
 
-bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs, std::string& note) {
+bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs, std::string& note, TsFilePace* pace) {
     outTs = {};
     if (path.empty()) { note = "empty: the built-in demo programme"; return false; }
     if (int gid = 0; vgen::parseGeneratorSpec(path, gid)) {   // a running Digital video generator (Output: Transmitter): its stream, live
@@ -594,9 +741,17 @@ bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs,
         note = "video generator " + std::to_string(gid) + " (live; null packets while it is not running)";
         return true;
     }
+    if (isTsUdpSpec(path)) {   // a live transport stream sent to this computer (OBS, ffmpeg, VLC ...): udp://@:1234, a multicast group, or RTP
+        std::string err;
+        if (!tsUdpOpen(path, outTs, err)) { note = err; return false; }
+        const TsUdpStats us = tsUdpLastStats();
+        note = "live UDP stream on " + us.address + " (null packets while nothing arrives)";
+        return true;
+    }
     int stride = 188, syncOff = 0;
     if (looksLikeMpegTs(path, stride, syncOff)) {
-        outTs = loopingTsFile(path, stride, syncOff);
+        outTs = loopingTsFile(path, stride, syncOff, 0, pace ? &pace->fileBps : nullptr);
+        if (pace) pace->atRate = [path, stride, syncOff](double bps) { return loopingTsFile(path, stride, syncOff, bps); };
         note = "this file is used as a transport stream";
         return (bool)outTs;
     }
@@ -608,7 +763,8 @@ bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs,
 #endif
     std::string err;
     if (!remuxToMpegTs(path, tmp, err)) { note = err; return false; }
-    outTs = loopingTsFile(tmp, 188, 0);
+    outTs = loopingTsFile(tmp, 188, 0, 0, pace ? &pace->fileBps : nullptr);
+    if (pace) { const std::string t = tmp; pace->atRate = [t](double bps) { return loopingTsFile(t, 188, 0, bps); }; }
     note = "remuxed to MPEG-TS for the transmitter";
     return (bool)outTs;
 }
@@ -658,6 +814,8 @@ double txModeTuneOffsetHz(const TxModeSpec& m) {
     return mt ? mt->tuneOffsetHz : 0;
 }
 
+double txOwnIfTuneOffsetHz(const TxModeSpec& m, double ifHz) { return -ifHz - txModeTuneOffsetHz(m); }
+
 // The Multiplex services whose source is a Digital video generator (#492): their live streams remuxed into one multiplex, each its own
 // programme (ts_remux.h). Empty when no service names a generator. The other services are not in it (they are encoded test cards).
 static std::function<void(uint8_t*)> generatorMux(const TxRequest& r, double br) {
@@ -705,10 +863,11 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
     std::unique_ptr<TxGenerator> g;
     double native = 0;
     std::function<void(uint8_t*)> fileTs;
+    TsFilePace filePace;
     std::string fileNote;
-    const bool wantTs = m.stdMode == 0 || m.stdMode == 3 || m.stdMode == 6 || m.stdMode == 8 || m.stdMode == 9 || m.stdMode == 42;
+    const bool wantTs = m.stdMode == 0 || m.stdMode == 3 || m.stdMode == 6 || m.stdMode == 8 || m.stdMode == 9 || m.stdMode == 42 || m.stdMode == 743;
     if (wantTs && !r.file.empty()) {
-        if (!txOpenMpegTs(r.file, fileTs, fileNote)) {
+        if (!txOpenMpegTs(r.file, fileTs, fileNote, &filePace)) {
             if (fileNote.empty()) fileNote = "could not use this file as a transport stream; the demo programme is sent";
         }
     } else if (wantTs) fileNote = r.services.empty() && r.name.empty() ? "empty: the built-in demo programme" : "built-in test card with your service names";
@@ -724,8 +883,26 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         return id;
     };
     auto namedTs = [&](std::function<void(uint8_t*)> file, double br) {
-        if (file) return file;
+        if (file) {   // #722: the file's own timing against the channel: spaced by its PCR with null packets, not played at the channel's speed
+            if (!filePace.atRate) return file;
+            if (filePace.fileBps > br * 1.001 && br > 1e6) {
+                char t[200];
+                snprintf(t, sizeof t, ". Warning: the file is %.2f Mbit/s and the channel carries %.2f: it plays slower than real time", filePace.fileBps / 1e6, br / 1e6);
+                const_cast<TxRequest&>(r).fileNote += t;
+            }
+            return filePace.atRate(br > 1e6 ? br : 20e6);
+        }
         if (auto gm = generatorMux(r, br > 1e6 ? br : 20e6)) return gm;
+        {   // #458: the programmes' video and audio rates against the channel
+            std::vector<MuxEncode> e;
+            for (const auto& p : r.mux) e.push_back(p.enc);
+            const MuxBudget mb = muxBudget(br > 1e6 ? br : 20e6, e);
+            if (mb.over) {
+                char t[160];
+                snprintf(t, sizeof t, ". Warning: the programmes ask for %.2f Mbit/s, the channel carries %.2f: lower their bit rates, or pictures will lag and break up", mb.needBps / 1e6, mb.capBps / 1e6);
+                const_cast<TxRequest&>(r).fileNote += t;
+            }
+        }
         return demoTsSource(br > 1e6 ? br : 20e6, ident(r));
     };
     if (m.stdMode == 0) {
@@ -733,16 +910,29 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         native = nativeRateHz(bw);
         if (m.variant == 2) {
             dvbt::Params tp;
-            tp.mode = s.dvbtMode; tp.guard = s.dvbtGuard; tp.mod = s.dvbtMod; tp.crHp = tp.crLp = s.dvbtRate;
+            tp.mode = std::clamp(s.dvbtMode, 0, 2); tp.guard = s.dvbtGuard; tp.mod = s.dvbtMod; tp.crHp = tp.crLp = s.dvbtRate;
+            tp.hier = std::clamp(s.dvbtHier, 0, 3);
+            if (tp.hier) { tp.crLp = std::clamp(s.dvbtRateLp, 0, 4); tp.mod = std::max(tp.mod, (int)dvbt::k16Qam); }   // a hierarchy needs 16-QAM or 64-QAM
+            tp.cellIdLength = s.dvbtCellOn; tp.cellId = s.dvbtCellId & 0xFFFF;
+            tp.indepth = s.dvbtInDepth && tp.mode != dvbt::k8K;   // annex F: 2K and 4K only
+            tp.dvbh = s.dvbtDvbh; tp.timeSlicing = s.dvbtTimeSlicing; tp.mpeFec = s.dvbtMpeFec;
             auto gen = std::make_shared<dvbt::Generator>(tp, namedTs(fileTs, dvbt::netBitrate(tp, native)));
+            if (tp.hier) gen->setLpSource(dvbt::testTsSourceNamed(2, r.serviceId > 0 ? r.serviceId + 100 : 101, "ONAIR LP"));   // the low-priority stream: a second test service
             g = std::make_unique<FrameGen>(native, [gen](std::vector<cf32>& f) { gen->nextSymbol(f); }, 0.25f);
         } else {
-            TxParams tp = s.tx;
-            tp.payload = true;
+            // the frame within 250 ms, and T2-Lite within its 4 Mbit/s and time-interleaver memory (t2TxPlan)
+            const T2TxPlan plan = t2TxPlan(s.tx, bw);
+            TxParams tp = plan.params;
             auto ts = std::make_shared<std::function<void(uint8_t*)>>();   // the padding needs the bit rate, which the generator knows once built
             tp.tsSource = [ts](uint8_t* pk) { (*ts)(pk); };
             auto gen = std::make_shared<T2Generator>(tp);
             *ts = namedTs(fileTs, gen->tsBitrate(native));
+            if (plan.capped) {
+                std::array<char, 256> b{};
+                snprintf(b.data(), b.size(), "T2-Lite: the PLP is held to %.2f Mbit/s (%d of %d FEC blocks a frame: 4 Mbit/s and 2^18 time-interleaver cells, EN 302 755 I.10 and I.8), a transport stream of %.2f Mbit/s",
+                         plan.plpBps / 1e6, plan.blocks, plan.blocksFit, plan.tsBps / 1e6);
+                const_cast<TxRequest&>(r).fileNote += std::string(r.fileNote.empty() ? "" : "; ") + b.data();
+            }
             g = std::make_unique<FrameGen>(native, [gen](std::vector<cf32>& f) { gen->nextFrame(f); }, 0.25f);
         }
     } else if (m.stdMode == 3) {
@@ -768,11 +958,17 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         if (!ms) { char b[200]; snprintf(b, sizeof b, "the %s generator cannot make a signal at %.3f Msps with these options", m.name, rr / 1e6); err = b; return nullptr; }
         g = std::make_unique<SynthGen>(std::move(ms), rr);
         native = rr;
+    } else if (m.stdMode == 743) {
+        const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
+        auto ms = makeDvbc2Synth(s, rr, namedTs(fileTs, dvbc2SynthNetBitrate(s)));
+        if (!ms) { char b[200]; snprintf(b, sizeof b, "the %s generator cannot make a signal at %.3f Msps with these options", m.name, rr / 1e6); err = b; return nullptr; }
+        g = std::make_unique<SynthGen>(std::move(ms), rr);
+        native = rr;
     } else if (m.stdMode == 55 && r.variant == 1) {
         const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
         std::function<void(uint8_t*)> ts;
         std::string note;
-        if (!r.file.empty()) txOpenMpegTs(r.file, ts, note);
+        if (!r.file.empty()) txOpenMpegTs(r.file, ts, note, &filePace);
         const_cast<TxRequest&>(r).fileNote = note;
         auto ms = makeDvbsSynth(s, rr, namedTs(ts, dvbsNetBitrate(dvbs::dvbsConfigFromSynth(s, rr).tx)));
         if (!ms) ms = makeModeSynth(m.stdMode, s, rr);
@@ -922,7 +1118,7 @@ std::string txUnavailableReason(const DeviceInfo& d) {
     const std::string& b = d.board;
     if (b == "rtlsdr" || b == "rtltcp") return "RTL-SDR dongles can only receive";
     if (b == "airspy" || b == "airspyhf") return n + " cannot transmit: Airspy radios are receive-only";
-    if (b == "sdrplay") return n + " cannot transmit: SDRplay radios are receive-only";
+    if (b == "sdrplay" || b == "mirics") return n + " cannot transmit: SDRplay radios and Mirics sticks are receive-only";
     if (b == "usrp") return n + " cannot transmit in this build: the installed UHD has no transmit functions (UHD 3.15 or newer is needed)";
     if (b == "bladerf" || b == "lime") return n + " cannot transmit through its native driver here: it is receive-only in OnAir; install its SoapySDR module to transmit";
     if (d.kind == DeviceInfo::HackRF) return n + " cannot transmit in this build: no transmit path for this driver";
@@ -1103,6 +1299,8 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
             if (k == AudioIn::File) note("audio file not used: " + aerr + "; a 1 kHz tone is sent instead");
             audio_->start(AudioIn::Tone, 48000, {}, req_.toneHz > 0 ? req_.toneHz : 1000, aerr);
         }
+        if (int gid = 0; audio_->kind() == AudioIn::File && vgen::parseGeneratorSpec(arg, gid))
+            note("sound: video generator " + std::to_string(gid) + " (live; silence while it is not sending to the transmitter)");
         audio_->setMuted(req_.audioMute);
         audio_->setGain(req_.micGain > 0 ? req_.micGain : 1.f);
         if (audio_->kind() == AudioIn::File && sink_->name() == "IQ file" && audio_->fileSeconds() > 0) {   // into a file: the audio file is sent once, then the file is closed
@@ -1124,6 +1322,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         } else {
             const int waitMs = sink_->name() == "IQ file" ? 500 : 0;   // into a file the signal runs ahead of the clock: the picture waits for its frame
             req_.pullVideo = [this, waitMs](double t, int w, int h, float* y, float* u, float* v) { if (!video_) return false; video_->setClock(t, waitMs); return video_->copyYuv(w, h, y, u, v); };
+            req_.pullAspect = [this]() { return video_ && video_->height() > 0 ? (double)video_->width() / (double)video_->height() : 0.0; };
         }
     }
     try {

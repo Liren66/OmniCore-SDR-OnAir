@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // QO-100 (Es'hail-2) tools: the geostationary amateur satellite's downlink, 10489.5 - 10500 MHz, through a Ku-band LNB (IF 739.5 - 750
 // MHz with the usual 9750 MHz oscillator). No decoder of its own:
 //  - beacon lock: the two CW beacons of the narrowband transponder (10489.500 and 10490.000 MHz) are found in a +-600 kHz search, then
@@ -40,7 +43,9 @@ public:
     void setLo(double loHz);             // the LNB's nominal oscillator (default 9750 MHz; above the downlink = inverted spectrum)
     void setSearchHz(double hz);         // how far from nominal the beacons are looked for (default 600 kHz)
     void setDialHz(double rfHz);         // SSB dial (USB suppressed carrier), corrected RF
+    void setNbDetail(int d);             // narrowband spectrum detail: 1 normal (default; bins of ~60 Hz at 2 Msps), 2 fine (~30 Hz), 4 finest (~15 Hz); restarts the lock
     void setAutoCorrection(bool on);     // default on: the LNB error measured on the beacons corrects every frequency; off for a GPS-locked LNB
+    void setSeedErrorHz(double hz);      // the LNB error remembered from an earlier session: used until the beacons lock (0: none)
     void setListen(bool on);
     bool listening() const;
     void setVolume(float v);

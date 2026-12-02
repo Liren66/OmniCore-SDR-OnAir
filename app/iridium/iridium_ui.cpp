@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Iridium screens: the map of satellite sub-points with their recent track and the beam centres of the ring alerts, the frame
 // counters and burst rates, the ring alert list, the pager messages with a text panel, the Iridium time, and a burst scatter
 // (time against frequency) of the last 2 s.
@@ -8,6 +11,9 @@
 #include "ui/kit/session_list.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/iridium/iridium_tel.h"
+#include "dect2/export/mode_exports.h"
+#include "state/results_export.h"
+#include "ui/kit/mode_export_ui.h"
 #include "dect2/iridium/iridium_voice.h"
 #include "iridium_extra_ui.h"
 #include "dect2/codec/codec_registry.h"
@@ -146,11 +152,13 @@ void mapView(App& a, ImVec2 size) {
             const ImVec2 d[4] = {{q.x, q.y - r}, {q.x + r, q.y}, {q.x, q.y + r}, {q.x - r, q.y}};
             dl->AddConvexPolyFilled(d, 4, satColour(s.id));
             dl->AddPolyline(d, 4, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, sel ? 1.6f : 1.f);
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
             char b[16]; snprintf(b, sizeof b, "SV%03d", s.id);
             const ImVec2 lp(q.x + 10 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f);
             const ImVec2 ts = ImGui::CalcTextSize(b);
             dl->AddRectFilled(ImVec2(lp.x - 3 * gUi, lp.y - 1), ImVec2(lp.x + ts.x + 3 * gUi, lp.y + ts.y + 1), IM_COL32(10, 12, 14, 200), 2.f);
             dl->AddText(lp, IM_COL32(235, 238, 240, 255), b);
+            }
             const float dd = std::hypot(q.x - click.x, q.y - click.y);
             if (clicked && dd < best) { best = dd; hit = s.id; }
         }
@@ -163,7 +171,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never a position");
@@ -407,6 +415,23 @@ void scatter(App& a, ImVec2 size, bool legend = true) {
 void ringAlerts(App& a) {
     const IridiumTelemetry& t = a.rx.iridium;
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu ring alerts kept, %llu TMSIs paged in all (the identities are on the Pager tab)", t.ringAlerts.size(), (unsigned long long)t.pagedTotal); ImGui::PopTextWrapPos(); }
+    {
+        static std::string note, geoNote;
+        resexp::Table x; x.cols = {"time", "sat", "beam", "lat", "lon", "alt_km", "paged", "frequency_hz"};
+        for (const auto& r : t.ringAlerts) {
+            const double ut = t.hasTime ? t.iridiumUtc - (t.timeSec - r.time) : 0;
+            x.add({ut > 0 ? dect2::xport::isoUtc(ut) : "", resexp::num(r.time, 1), std::to_string(r.sat), std::to_string(r.beam),
+                   r.hasPos ? resexp::num(r.lat, 6) : "", r.hasPos ? resexp::num(r.lon, 6) : "", r.hasPos ? resexp::num(r.altKm, 0) : "", std::to_string(r.paged), resexp::num(r.freqHz, 0)}, ut);
+        }
+        resexp::saveButton(x, "iridium_ring_alerts", note, "svirira");
+        ImGui::SameLine();
+        const char* tip = tr("Every ring alert with a position as a point, for Google Earth (KML) or a GPS app (GPX)");
+        kit::exportButton(tr("Positions KML..."), tip, "iridium-ring-alerts", ".kml", [&] { const auto g = dect2::xport::iridiumGeo(t.ringAlerts); return dect2::xport::toKml(g.points, g.tracks, "Iridium"); }, geoNote);
+        ImGui::SameLine();
+        kit::exportButton(tr("Positions GPX..."), tip, "iridium-ring-alerts", ".gpx", [&] { const auto g = dect2::xport::iridiumGeo(t.ringAlerts); return dect2::xport::toGpx(g.points, g.tracks, "Iridium"); }, geoNote);
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!geoNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", geoNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##iri_ra", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Sat"); ImGui::TableSetupColumn("Beam"); ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch);
@@ -431,6 +456,38 @@ void messages(App& a, float W, float H) {
     const IridiumTelemetry& t = a.rx.iridium;
     const float lw = std::min(460.f * gUi, W * 0.5f);
     ImGui::BeginChild("##iri_ml", ImVec2(lw, H));
+    // what this list shows: pager messages (with ACARS below once it is heard), or ACARS only
+    static int show = -1;
+    if (show < 0) show = plat::prefs().getI("iriMainShow", 0);
+    if (ImGui::RadioButton(tr("Pager"), show == 0)) { show = 0; plat::prefs().setI("iriMainShow", 0); }
+    ImGui::SameLine();
+    if (ImGui::RadioButton(tr("ACARS"), show == 1)) { show = 1; plat::prefs().setI("iriMainShow", 1); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show the ACARS messages carried in short burst data here instead of the pager messages"));
+    if (show == 1) {
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("ACARS in short burst data (%llu packets)"), (unsigned long long)t.sbdPackets); ImGui::PopTextWrapPos(); }
+        if (ImGui::BeginTable("##iri_ac_main", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Label"));
+            ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            for (auto it = t.acars.rbegin(); it != t.acars.rend(); ++it) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(it->wall ? utcText((double)it->wall, false).c_str() : "");
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(it->flight.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(it->reg.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(it->label.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(it->text.c_str());
+            }
+            if (t.acars.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("none yet")); }
+            ImGui::EndTable();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##iri_mt", ImVec2(0, H), ImGuiChildFlags_Borders);
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("The ACARS screen (Iridium tabs) has the filters, the aircraft list and copy / save.")); ImGui::PopTextWrapPos(); }
+        ImGui::EndChild();
+        return;
+    }
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Pager messages (MSG)"); ImGui::PopTextWrapPos(); }
     const float tableH = t.acars.empty() ? ImGui::GetContentRegionAvail().y : ImGui::GetContentRegionAvail().y * 0.6f;
     if (ImGui::BeginTable("##iri_msg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
@@ -549,13 +606,14 @@ void panels(App& a) {
 void tab(App& a) {
     loadState();
     kit::modeHeader({19, "Iridium", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    kit::modeNav("iriv", S.view, {{tr("Live"), 0}, {tr("Tracks"), 8}, {tr("Messages"), 1, true}, {tr("Ring alerts"), 2, true}, {tr("Bursts"), 3, true}, {tr("Calls"), 4, true}, {tr("ACARS"), 5, true}, {tr("Log"), 6, true}, {tr("Pager"), 7, true}, {tr("Sky"), 9, true}});
+    kit::modeNav("iriv", S.view, {{tr("Live"), 0}, {tr("Tracks"), 8}, {tr("Messages"), 1, true}, {tr("Ring alerts"), 2, true}, {tr("Bursts"), 3, true}, {tr("Calls"), 4, true}, {tr("ACARS"), 5, true}, {tr("Log"), 6, true}, {tr("Pager"), 7, true}, {tr("SBD"), 10, true}, {tr("Sky"), 9, true}});
     if (S.view == 8) { kit::sessionItems(19, 3, "iridium"); return; }
     const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
     if (S.view == 4) { callsView(a); return; }
     if (S.view == 5) { iridiumui::acarsView(a); return; }
     if (S.view == 6) { iridiumui::packetsView(a); return; }
     if (S.view == 7) { iridiumui::pagerView(a); return; }
+    if (S.view == 10) { iridiumui::sbdView(a); return; }
     if (S.view == 9) { iridiumSkyView(a, W, H); return; }
     if (S.view == 1) { messages(a, W, H); return; }
     if (S.view == 2) { ringAlerts(a); return; }

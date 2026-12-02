@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // External modems for Winlink (3.9, docs/HFMODEMS-3.9.md): a mock ARDOP TNC, a mock VARA modem (HF and FM) and a mock Mercury, each a local TCP
 // listener on 127.0.0.1 that speaks the command set as published (ardopcf Host_Interface_Commands.md, VARA "Native TNC Commands", Mercury
 // docs/TNC.md). They are written from those descriptions: NO real ARDOP, VARA or Mercury program was used, and nothing here touches a real
@@ -222,7 +225,9 @@ struct MockModem {
             }
             if (ds == kBadSock) { if (FD_ISSET(ld, &rd)) ds = accept(ld, nullptr, nullptr); continue; }
             if (!dataGone && FD_ISSET(ds, &rd)) {
-                const long long k = sockRecv(ds, buf, sizeof buf);
+                // read no further than the drop point, so the modem goes away after exactly dropAfterBytes whatever the timing of the sends
+                const size_t want = dropAfterBytes && gotData.size() < dropAfterBytes ? std::min(sizeof buf, dropAfterBytes - gotData.size()) : sizeof buf;
+                const long long k = sockRecv(ds, buf, want);
                 if (k <= 0) { dataGone = true; continue; }   // a client may close the data port alone
                 onData((const uint8_t*)buf, (size_t)k);
                 if (dropAfterBytes && gotData.size() >= dropAfterBytes) { sockShutdown(cs); sockShutdown(ds); break; }

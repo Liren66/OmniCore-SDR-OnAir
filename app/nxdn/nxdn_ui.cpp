@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NXDN screens: the current call (unit id, talkgroup, call type, encryption, voice), the call log (voice, status and short data), the
 // decoded control messages, the site information, and a "?" about the mbelib library the voice needs (docs/CODECS.md).
 #include "../d40/d40_ui.h"
@@ -12,6 +15,7 @@
 #include "voice/voice_monitor_ui.h"
 #include "voice/watch_ui.h"
 #include "voice/radioid_ui.h"
+#include "voice/tgdir_ui.h"
 #include "dect2/codec/codec_registry.h"
 #include "../codec/speech_codec_ui.h"
 #include "dect2/nxdn/nxdn_ambe.h"
@@ -41,7 +45,10 @@ std::string clock(int64_t t) {
     return dect2::timefmt::clock(t);
 }
 
-std::string dstOf(const dect2::NxdnCall& c) { return (c.callType == 1 ? "TG " : "") + dect2::nxdnId(c.dst); }
+std::string dstOf(const dect2::NxdnCall& c) {
+    if (c.callType == 1 && c.dst >= 0) return tgdirui::withName(dect2::TgKind::Nxdn, "TG " + std::to_string(c.dst), (uint32_t)c.dst);   // with the directory's name
+    return (c.callType == 1 ? "TG " : "") + dect2::nxdnId(c.dst);
+}
 // the unit id, with the name from the radio ID list when one is loaded
 std::string unitOf(int id) { return radioidui::withName(dect2::RadioIdKind::Nxdn, dect2::nxdnId(id), id > 0 ? (uint32_t)id : 0); }
 const char* kindOf(const dect2::NxdnCall& c) { return c.kind == 1 ? "status" : c.kind == 2 ? "data" : "voice"; }
@@ -115,7 +122,9 @@ void callsView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%d", e.ran);
         ImGui::TableNextColumn();
         if (e.cipher) { ImGui::TextColored(pal::warnAmber(), "encrypted"); ImGui::SameLine(); }
-        ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
+        if (e.emergency) { ImGui::TextColored(pal::warnAmber(), "emergency"); ImGui::SameLine(); }
+        if (e.binary) { ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(e.hex.c_str()); ImGui::PopFont(); }
+        else ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("NXDN%d, %s%s, %.1f %% bit errors", e.baud == 4800 ? 96 : 48, e.endSeen ? "ended with TX_REL" : "signal lost", e.lateEntry ? ", joined late" : "", e.berPct);
@@ -184,7 +193,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    if (resultsClearButton("nxdn")) a.engine.nxdn().clearResults();
+    if (resultsClearButton("nxdn")) a.engine.clearResults(40);   // also the whole-span receivers
     const auto& log = a.rx.nxdn.log;
     if (!ImGui::BeginTable("##nxdnl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("Unit"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
@@ -207,6 +216,7 @@ void list(App& a) {
 
 void receiver(App& a) {
     radioidui::section(dect2::RadioIdKind::Nxdn);
+    tgdirui::section(dect2::TgKind::Nxdn);
     wideCarriersTable(a, 0);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NxdnTelemetry& t = a.rx.nxdn;
@@ -237,6 +247,9 @@ void status(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::nxdnSummary(a.rx.nxdn).c_str()); ImGui::PopFont();
+    ImGui::TextDisabled("|"); flowNext(10 * gUi);
+    ImGui::TextDisabled("RAN"); ImGui::SameLine(0, 5 * gUi);   // the RAN the channel is locked to (voice/access_learn.h): "any" until one is learned
+    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? "-" : a.rx.nxdn.ranLocked < 0 ? "any" : std::to_string(a.rx.nxdn.ranLocked).c_str()); ImGui::PopFont();
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

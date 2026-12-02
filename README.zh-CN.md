@@ -1,4 +1,4 @@
-# OmniCore-SDR-OnAir 4.0.0
+# OmniCore-SDR-OnAir 4.9
 
 [English](README.md) · **简体中文**
 
@@ -18,17 +18,17 @@ This is an independent fork of OnAir with native OmniCore SDR integration, inclu
 - 无线电设置面板显示 RX RSSI；控制链路失效后重新打开设备。
 - 更新检查指向本仓库，不会自动替换成上游发行包。
 
-版本号跟随上游，当前统一为 **4.0.0**，不再添加 `-omnicore.*` 或 Android 后缀。程序名称保留 **OmniCore-SDR-OnAir**，以区分本分支和上游。本版合并上游 `a63c3a8eb`，并在四个平台捆绑 OmniCore Host **0.8.0**；保留上游 Git 历史和本地 OmniCore 功能提交。
+版本号跟随上游，当前统一为 **4.9**，不再添加 `-omnicore.*` 或 Android 后缀。程序名称保留 **OmniCore-SDR-OnAir**，以区分本分支和上游。本版合并上游 `3899f2ad3`，并在四个平台捆绑 OmniCore Host **0.9.1**；保留上游 Git 历史和本地 OmniCore 功能提交。
 
-> **固件要求**：内置 OmniCore Host **0.8.0**，适配固件 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)（以及 v2026.11.07 起的成帧 USB 传输固件）。v2026.11.07 之前的旧固件需要先升级，旧版程序（内置 OCH 0.5.0）则无法打开新固件。板子运行 [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x 时固件已包含在镜像中。
+> **固件要求**：内置 OmniCore Host **0.9.1**，适配固件 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)（以及 v2026.11.07 起的成帧 USB 传输固件）。v2026.11.07 之前的旧固件需要先升级，旧版程序（内置 OCH 0.5.0）则无法打开新固件。板子运行 [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x 时固件已包含在镜像中。
 
 | 发布包 | 平台 | OmniCore 功能 |
 | --- | --- | --- |
-| `OmniCore-SDR-OnAir-4.0.0-windows-x64.zip` | Windows x64 | RX / TX / 全双工 |
-| `OmniCore-SDR-OnAir-4.0.0-windows-x64-setup.exe` | Windows x64 安装版 | RX / TX / 全双工 |
-| `OmniCore-SDR-OnAir-4.0.0-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / 全双工 |
-| `OmniCore-SDR-OnAir-4.0.0-macos-arm64.dmg` | macOS 15+，Apple Silicon | RX / TX / 全双工 |
-| `OmniCore-SDR-OnAir-4.0.0-android-arm64-v8a.apk` | Android 9+ ARM64，需 USB Host/OTG | USB RX |
+| `OmniCore-SDR-OnAir-4.9-windows-x64.zip` | Windows x64 | RX / TX / 全双工 |
+| `OmniCore-SDR-OnAir-4.9-windows-x64-setup.exe` | Windows x64 安装版 | RX / TX / 全双工 |
+| `OmniCore-SDR-OnAir-4.9-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / 全双工 |
+| `OmniCore-SDR-OnAir-4.9-macos-arm64.dmg` | macOS 15+，Apple Silicon | RX / TX / 全双工 |
+| `OmniCore-SDR-OnAir-4.9-android-arm64-v8a.apk` | Android 9+ ARM64，需 USB Host/OTG | USB RX |
 
 在 GitHub Actions 的 OmniCore builds 工作流中选择平台，或选择 `all` 同时构建四个平台。完成后可在运行页面的 Artifacts 下载。Android 工作流可生成未签名的 APK，覆盖安装已发布的应用需要使用原发布密钥签名。
 
@@ -38,7 +38,7 @@ This is an independent fork of OnAir with native OmniCore SDR integration, inclu
 
 命令行工具为 `onair-cli.exe`、`onair-scan.exe`；`omnicore_probe.exe` 用于手动硬件诊断。探测工具可能接入真实设备，请先阅读 `--help`。程序沿用上游 OnAir 的配置目录，以兼容现有设置。
 
-Windows 发布包使用静态 LGPL FFmpeg，不包含系统 FFmpeg 的摄像头采集组件，也不捆绑可选的 Hamlib、SoapySDR、RFNM。未连接硬件时的测试不能代替真实射频验收。
+Windows 发布包使用共享 LGPL FFmpeg，不包含系统 FFmpeg 的摄像头采集组件，也不捆绑可选的 Hamlib、SoapySDR、RFNM。未连接硬件时的测试不能代替真实射频验收。
 
 ## 从源码构建与打包
 
@@ -47,7 +47,7 @@ Windows 发布包使用静态 LGPL FFmpeg，不包含系统 FFmpeg 的摄像头�
 ```sh
 mkdir -p build-release/deps
 curl -fL https://ffmpeg.org/releases/ffmpeg-8.0.tar.xz -o build-release/deps/ffmpeg-8.0.tar.xz
-bash tools/package/build_ffmpeg_static.sh "$PWD/build-release/deps/ffmpeg" "$PWD/build-release/deps/ffmpeg-8.0.tar.xz"
+bash tools/package/build_ffmpeg.sh "$PWD/build-release/deps/ffmpeg" "$PWD/build-release/deps/ffmpeg-8.0.tar.xz"
 bash tools/package/build_omnicore_windows.sh
 cmake -S ../OmniCore-SDR-Host -B build-release/omnicore-host -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release/omnicore-host --target omnicore --parallel 4
@@ -60,7 +60,7 @@ python tools/package/package_omnicore_windows.py --host-build build-release/omni
 
 Ubuntu 24.04 x86-64 用户可以直接解压 Linux 发布包，并在图形桌面中运行根目录的 `./OmniCore-SDR-OnAir`。运行 `./install-desktop.sh` 可将带图标的快捷方式加入当前用户的应用菜单；移动程序目录后请重新运行此脚本。启动脚本会加载包内的 OmniCore Host 库；系统依赖和 USB 权限配置见包内 `RUN-LINUX.txt`。使用普通用户运行即可，无需 `sudo`。
 
-Ubuntu 24.04 x86-64 依赖：`build-essential cmake ninja-build pkg-config cargo-1.89 rustc-1.89 nasm libhackrf-dev libusb-1.0-0-dev libglfw3-dev libasound2-dev`。推荐 Rust 1.89 或更新版；Ubuntu 默认的 1.75 无法编译当前上游。按上面的步骤准备静态 FFmpeg，然后运行 `CARGO=/usr/bin/cargo-1.89 RUSTC=/usr/bin/rustc-1.89 bash tools/package/build_omnicore_linux.sh`。生成的 GUI 为 `build-release/dect2`。
+Ubuntu 24.04 x86-64 依赖：`build-essential cmake ninja-build pkg-config patchelf cargo-1.89 rustc-1.89 nasm libhackrf-dev libusb-1.0-0-dev libglfw3-dev libasound2-dev`。推荐 Rust 1.89 或更新版；Ubuntu 默认的 1.75 无法编译当前上游。按上面的步骤准备共享 FFmpeg，然后运行 `CARGO=/usr/bin/cargo-1.89 RUSTC=/usr/bin/rustc-1.89 bash tools/package/build_omnicore_linux.sh`。生成的 GUI 为 `build-release/dect2`。
 
 OmniCore Host 可以另行安装，或在同一构建树中从它的源码构建 `libomnicore.so`；运行程序时将其目录加入 `LD_LIBRARY_PATH`。USB 权限规则见 `packaging/linux/60-onair-sdr.rules`。
 
@@ -76,7 +76,7 @@ OmniCore Host 可以另行安装，或在同一构建树中从它的源码构建
 
 保留自 3.3.0 的修复，修正 Table 页无数据、搜索无结果时的提前退出方式，解决用户日志中的界面闪退，并修正消息、飞行器、船舶及 RDS 页的相同写法。
 
-对外版本为 `4.0.0`；Android 内部安装版本号为 `4000099`，高于早期 APK 的 `3030001` / `3030002`。应用包名和签名保持一致，可以直接覆盖安装并保留设置。环境配置、构建步骤和签名说明见 [Android README](android/README.md)。
+对外版本为 `4.9`；Android 内部安装版本号为 `4090099`，高于早期 APK 的 `3030001` / `3030002` / `4000099`。应用包名和签名保持一致，可以直接覆盖安装并保留设置。环境配置、构建步骤和签名说明见 [Android README](android/README.md)。
 
 ## 许可证与来源
 

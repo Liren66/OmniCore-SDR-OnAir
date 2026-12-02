@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Telemetry shared by the aviation, rail and road receivers of 3.8 (families 400 - 411, docs/AVIA-ROAD-3.8.md) and their screens.
 #pragma once
 #include <cstdint>
@@ -13,6 +16,14 @@ struct AvRoadRow {
     bool hasPos = false;
     double lat = 0, lon = 0;
     float levelDb = 0;
+    float speedMs = -1, headingDeg = -1;     // BSM only: speed and heading, -1 when not sent
+    int stationType = -1;                    // CAM only: the ITS station type, -1 when not sent
+};
+
+struct AvRoadSweep {                 // weather radar: one sweep of the scan
+    double timeSec = 0;
+    float peakDb = 0;                // the sweep's peak level over the noise
+    bool newVolume = false;          // this sweep starts a new volume (its level stepped up)
 };
 
 struct AvRoadTelemetry {
@@ -31,6 +42,7 @@ struct AvRoadTelemetry {
     std::string headline;            // one line on what is being heard
     std::vector<std::pair<std::string, std::string>> facts;   // label (English, shown through tr()), value
     std::vector<AvRoadRow> rows;     // newest first
+    std::vector<AvRoadSweep> sweeps; // weather radar: the last sweeps, oldest first (the sweep-peak chart)
 };
 
 } // namespace dect2

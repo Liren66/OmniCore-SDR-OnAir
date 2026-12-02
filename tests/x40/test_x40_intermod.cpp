@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Intermodulation finder: a receiver with a cubic nonlinearity makes products of two fading signals; the finder must list them as following the law, must call a real transmitter on
 // the same frequency independent, must say "cannot tell" when the signals stay steady, and must find nothing in noise or with a single signal. Simulated signals only.
 #include "x40_gen3.h"
@@ -18,7 +21,7 @@ struct Scene {
             cf32 v = (float)a1 * cf32((float)std::cos(p1), (float)std::sin(p1)) + (float)a2 * cf32((float)std::cos(p2), (float)std::sin(p2));
             const float pw = std::norm(v); v += (float)k * v * pw;
             if (withExtra) v += (float)extraAmp * cf32((float)std::cos(pe), (float)std::sin(pe));
-            x[i] = v + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = v + cg(rng, sg, sg);
         }
         return x;
     }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DMR burst layout and message formats on top of the Rust crate rust/onair_dmr: the functions of dmr_proto.h;
 // dmr_proto.cpp keeps the sync word table, the three burst slicers (vector copies), be24 / putBe24 and the talker alias PDU builder of the test signal.
 // Bit vectors that are shorter than the format needs are zero padded.
@@ -5,6 +8,7 @@
 #include "dect2/common/rs_abi.h"
 #include "dect2/rs/dmr.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -88,6 +92,26 @@ SlotTypeInfo burstSlotType(const Bits& burst) {
     if (!onair_dmr_burst_slot_type(burst.data(), burst.size(), &cc, &dt, &e)) return r;
     r.ok = true; r.errors = e; r.cc = cc; r.dt = dt;
     return r;
+}
+
+SlotTypeInfo burstSlotTypeSoft(const Bits& burst, const float* z) {
+    SlotTypeInfo r = burstSlotType(burst);
+    if (r.ok && r.errors <= 3) return r;
+    // the 20 slot type bits in air order: burst 98..107 then 156..165; bit 2k is the sign of symbol k, bit 2k+1 its distance to the outer threshold
+    uint8_t hard[20], rel[20];
+    for (int i = 0; i < 20; i++) {
+        const int b = i < 10 ? 98 + i : 156 + (i - 10);
+        const float zz = z[b / 2];
+        const float d = (b & 1) ? std::fabs(std::fabs(zz) - 2.f) : std::fabs(zz);
+        hard[i] = burst[b] & 1;
+        rel[i] = (uint8_t)std::min(255.f, d * 85.f);
+    }
+    unsigned info = 0;
+    const int e = golay2008SoftDecode(hard, rel, info);
+    if (e > 6) return SlotTypeInfo{};
+    SlotTypeInfo s;
+    s.ok = true; s.soft = true; s.errors = e; s.cc = (int)(info >> 4); s.dt = (int)(info & 15);
+    return s;
 }
 
 EmbInfo burstEmb(const Bits& burst) {

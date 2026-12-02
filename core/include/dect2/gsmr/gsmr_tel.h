@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GSM-R receiver telemetry, shared by the receiver and the UI.
 // Only what a GSM / GSM-R base station broadcasts to every mobile on its BCCH is here: its identity (BSIC, cell identity, location area,
 // operator code), its access parameters and the channel lists of System Information 1 to 4.
 // The first members of GsmrTelemetry are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
 #include "dect2/gsmr/gsmr_si.h"
+#include "dect2/gsmr/gsmr_si_cbq.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -30,6 +34,7 @@ struct GsmrCell {
     int rlTimeout = 0, dtx = 0, pwrc = 0;                     // cell options
     int reselHystDb = 0, msTxPwrMax = 0, rxLevAccessMin = 0;   // cell selection (dB, power control level, dBm)
     bool neci = false, acs = false;
+    gsmr::CellRest cellRest;      // SI3 / SI4 rest octets: CBQ, cell reselection and temporary offsets, penalty time
     int maxRetrans = 0, txInteger = 0;
     bool cellBar = false;
     uint16_t acBarred = 0;        // access classes 0 - 15 barred (bit n = class n), class 10 is the emergency flag
@@ -38,9 +43,15 @@ struct GsmrCell {
     std::vector<int> cellAlloc;   // ARFCNs of the cell allocation (SI1)
     std::vector<int> neigh;       // ARFCNs of the BCCH neighbours (SI2)
     std::vector<int> neighBis;    // more neighbours from SI2bis (the other band of a dual band network)
+    bool hasExtNeigh = false;     // the extended neighbour list of SI2ter was read
+    std::vector<int> neighExt;    // ARFCNs of the extended BCCH neighbours (SI2ter, 44.018 10.5.2.22a)
     gsmr::CcchCount ccch;         // common control channel blocks by message kind (the cell's paging and access load; no contents kept)
     int nccPermitted = 0;         // bit mask (SI2)
     std::vector<int> typesSeen;   // RR message types decoded (0x19 SI1, 0x1A SI2, 0x1B SI3, 0x1C SI4, others)
+    struct RawSi { int type = -1; gsmr::Frame23 frame{}; };
+    std::vector<RawSi> rawSi;     // the last frame of SI13, SI2ter and SI2quater as received: shown as hex, their contents are not decoded
+    bool hasSi13 = false;         // the last SI13 frame is parsed into si13 (GPRS cells)
+    gsmr::Si13Rest si13;
     // measurements (dBFS: relative to the radio's full scale, not calibrated)
     float levelDb = -200, snrDb = -99;
     double cfoHz = 0;

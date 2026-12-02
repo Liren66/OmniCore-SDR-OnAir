@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir Web directory: the pure part of the heartbeat. What is sent, in which exact form, and what is signed. No network, no threads, so it is
 // tested on its own (tests/server/test_web_directory.cpp). The Worker side is web/onair-directory/src/logic.js; both build the same signing
 // text and a shared test vector keeps them identical (docs/ONAIR-DIRECTORY.md describes the protocol).
@@ -81,6 +84,8 @@ DirOutcome dirClassifyPublic(int status, bool bodyLooksRight, const std::string&
 int dirRetryDelay(int fails, bool soon, int intervalSec);
 // "Sat, 31 Oct 2026 10:00:00 GMT" to unix seconds; false when it is not that form.
 bool dirParseHttpDate(const std::string& s, long long& unixSec);
+// The status code of a response's first line: "HTTP/1.1 200 OK" and "HTTP/2 404" (curl -i over HTTP/2 has no minor version); 0 when it is not one.
+int dirHttpStatus(const char* line);
 
 // The status file the heartbeat keeps up to date (<key file folder>/web_directory_status.json); the app reads it, nothing blocks on it.
 struct DirStatus {

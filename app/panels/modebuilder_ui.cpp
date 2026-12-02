@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Tools > Mode Builder: a decoder built without code. The user describes a protocol (form or JSON, docs/MODE-BUILDER.md) and the
 // receiver in core/src/modebuilder runs it on a recording, on a test signal made from the same description, or live as a mode of the
 // mode list (group CUSTOM MODES, receiver 1). This file is the window, the custom modes' main tab and the live plumbing; the
@@ -6,6 +9,7 @@
 #include "../app.h"
 #include "../ui/theme.h"
 #include "dect2/common/u8file.h"
+#include "dect2/engine/mode_synth.h"
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/modebuilder/modebuilder.h"
 #include "dect2/protolab/protolab.h"
@@ -93,6 +97,24 @@ struct Registry {
 };
 Registry R;
 
+// plays the Mode Builder test signal in a loop, at 0.5 peak (the source rounds to 8 bits)
+class LoopSynth : public dect2::ModeSynth {
+public:
+    LoopSynth(const mb::Definition& d, double fs) : fs_(fs > 0 ? fs : d.sampleRate), buf_(mb::synthLoop(d, fs_)) {
+        float pk = 0;
+        for (const auto& x : buf_) pk = std::max(pk, std::max(std::fabs(x.real()), std::fabs(x.imag())));
+        if (pk > 0) for (auto& x : buf_) x *= 0.5f / pk;
+    }
+    double sampleRate() const override { return fs_; }
+    void generate(dect2::cf32* out, size_t n) override {
+        for (size_t i = 0; i < n; i++) { out[i] = buf_.empty() ? dect2::cf32(0.f, 0.f) : buf_[pos_]; if (++pos_ >= buf_.size()) pos_ = 0; }
+    }
+private:
+    double fs_;
+    std::vector<mb::cf> buf_;
+    size_t pos_ = 0;
+};
+
 void addRow(const Registered& r, const mb::Definition& d) {
     std::string blurb = d.description.empty() ? r.name : d.description;
     if (blurb.size() > 200) blurb.resize(200);
@@ -101,6 +123,8 @@ void addRow(const Registered& r, const mb::Definition& d) {
     addCustomModeRow(r.family, r.name, blurb, sub);
     const double rate = std::max(d.sampleRate, std::max(4 * d.symbolRate, 2 * d.bandwidth()));
     dect2::registerPluginTuning(r.family + 2, "custom-" + r.id, r.name, 0.001, 300000, d.freqMhz, rate, std::max(0.001, d.bandwidth() / 1e6));
+    // the built-in test signal of this mode: random frames of the definition, played over and over (#666)
+    dect2::registerPluginSynth(r.family + 2, [d](const dect2::SynthConfig&, double fs) { return std::unique_ptr<dect2::ModeSynth>(new LoopSynth(d, fs)); });
 }
 
 bool loadRegistered(const Registered& r, mb::Definition& d, std::string& err) {
@@ -129,6 +153,8 @@ struct LiveView {
     std::deque<mb::Frame> frames;
     mb::RxStats stats;
     std::string msg;
+    mb::SignalView sig;            // the Signal view: filled only while its tab is on screen
+    bool wantSig = false;
 };
 LiveView V;
 
@@ -403,8 +429,20 @@ bool formView(mb::Definition& d) {
         num(tr("Sample rate (Hz)"), d.sampleRate, "%.0f");
     }
     if (ImGui::CollapsingHeader(trw("Modulation"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        static const char* mods[] = {"OOK", "ASK", "FSK", "GFSK", "GMSK", "PSK"};
-        if (combo(tr("Type"), d.mod, mods, 6, w)) ch = true;
+        static const char* mods[] = {"OOK", "ASK", "FSK", "GFSK", "GMSK", "PSK", "OFDM"};
+        if (combo(tr("Type"), d.mod, mods, 7, w)) ch = true;
+        if (d.mod == mb::Mod::OFDM) {
+            int oi = d.order >= 4 ? 1 : 0;
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::Combo(tr("Per subcarrier"), &oi, "BPSK\0QPSK\0")) { d.order = oi ? 4 : 2; ch = true; }
+            inum(tr("FFT size"), d.ofdmFft);
+            inum(tr("Cyclic prefix (samples)"), d.ofdmCp);
+            inum(tr("Carrier delay (symbols before each block)"), d.ofdmCarrierDelay);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Carrier-off lead-in before each OFDM block (the transmitter's key-up delay); 0 = none"));
+            inum(tr("Used subcarriers"), d.ofdmUsed);
+            inum(tr("Pilot every n subcarriers (0 = none)"), d.ofdmPilotEvery);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Symbol rate below is the OFDM symbol rate; the block runs at symbol rate x (FFT size + cyclic prefix)"));
+        }
         if (d.mod == mb::Mod::FSK || d.mod == mb::Mod::GFSK || d.mod == mb::Mod::PSK || d.mod == mb::Mod::ASK) {
             int oi = d.order >= 8 ? 2 : d.order >= 4 ? 1 : 0;
             ImGui::SetNextItemWidth(w);
@@ -436,6 +474,20 @@ bool formView(mb::Definition& d) {
         if (patternInput(tr("Sync word"), d.sync, w)) ch = true;
         inum(tr("Sync bit errors allowed"), d.syncMaxErrors);
         static const char* scr[] = {"none", "additive", "multiplicative"};
+        {
+            int wk = d.walshK;
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::InputInt(tr("Walsh coding k (0 = off, 2 to 6)"), &wk)) { d.walshK = wk < 2 ? 0 : std::min(wk, 6); ch = true; }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("k bits become one of 2^k Walsh code words of 2^k chips; the receiver picks the strongest correlation"));
+            int cy = d.cycleSymbols;
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::InputInt(tr("Cycle length (symbols, 0 = off)"), &cy)) { d.cycleSymbols = std::max(0, cy); ch = true; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Minimum"))) { const int mn = mb::minCycleSymbols(d); if (mn > 0) { d.cycleSymbols = mn; ch = true; } }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Sets the shortest cycle that holds the sync word and the longest frame"));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A frame repeats every N symbols with the sync word at the start; the receiver keeps sync across cycles"));
+            if (d.cycleSymbols > 0) inum(tr("Cycles it may miss"), d.flywheelMisses);
+        }
         if (combo(tr("Scrambler"), d.scrambler, scr, 3, w)) ch = true;
         if (d.scrambler != mb::Scrambler::None) {
             std::string taps;
@@ -461,6 +513,15 @@ bool formView(mb::Definition& d) {
             chk(tr("HDLC bit stuffing"), d.bitStuffing);
             inum(tr("Shortest (bytes)"), d.minBytes);
             inum(tr("Longest (bytes)"), d.maxBytes);
+        }
+        {
+            int pk = (int)d.payloadKind;
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::Combo(tr("Payload"), &pk, "none (random)\0text\0hex\0")) { d.payloadKind = (mb::PayloadKind)pk; ch = true; }
+            if (d.payloadKind != mb::PayloadKind::None) {
+                if (inputString(tr("Payload data"), d.payloadData, wide)) ch = true;
+                inum(tr("Payload offset (bytes)"), d.payloadOffset);
+            }
         }
         static const char* fecs[] = {"none", "repetition", "Hamming", "convolutional", "Reed-Solomon"};
         if (combo(tr("FEC"), d.fec, fecs, 5, w)) ch = true;
@@ -835,6 +896,91 @@ void builderOverview(App& a) {
     }
 }
 
+// ---------------------------------------------------------------- the Signal view: histogram (OOK, ASK, FSK, GFSK, GMSK) or constellation (PSK)
+void signalHistogram(const mb::SignalView& s) {
+    const bool fsk = s.mod == mb::Mod::FSK || s.mod == mb::Mod::GFSK || s.mod == mb::Mod::GMSK;
+    if (!plt::BeginPlot("##mbhist", ImVec2(-1, 220 * gUi), plt::Flags_NoLegend | plt::Flags_NoTitle)) return;
+    plt::SetupAxes(fsk ? tr("instantaneous frequency (Hz)") : tr("envelope (1 = full scale)"), tr("symbols"));
+    plt::SetupAxisLimits(plt::X1, s.histMin, s.histMax, plt::Cond_Always);
+    float h[64], x[64];
+    const double bw = (s.histMax - s.histMin) / 64;
+    float top = 1;
+    for (int i = 0; i < 64; i++) { h[i] = i < (int)s.hist.size() ? s.hist[(size_t)i] : 0.f; x[i] = (float)(s.histMin + (i + 0.5) * bw); top = std::max(top, h[i]); }
+    plt::SetupAxisLimits(plt::Y1, 0, top * 1.15, plt::Cond_Always);
+    plt::Spec bs; bs.FillColor = pal::accent(0.8f);
+    plt::PlotBars("##mbhbars", x, h, 64, bw, bs);
+    if (!s.thresholds.empty()) {   // the slicer's thresholds now
+        plt::Spec ts; ts.LineColor = ImVec4(0.95f, 0.55f, 0.25f, 0.95f); ts.LineWeight = 1.6f;
+        plt::PlotInfLines("##mbhthr", s.thresholds.data(), (int)s.thresholds.size(), ts);
+    }
+    if (!s.centres.empty()) {      // the measured level centres
+        plt::Spec cs; cs.LineColor = ImVec4(0.45f, 0.85f, 0.5f, 0.9f); cs.LineWeight = 1.2f;
+        plt::PlotInfLines("##mbhcen", s.centres.data(), (int)s.centres.size(), cs);
+    }
+    plt::EndPlot();
+}
+
+void signalConstellation(const mb::SignalView& s) {
+    const float side = std::min(ImGui::GetContentRegionAvail().x, 280 * gUi);
+    if (!plt::BeginPlot("##mbconst", ImVec2(side, side), plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Equal | plt::Flags_NoMouseText)) return;
+    plt::SetupAxes(nullptr, nullptr, plt::AxisFlags_NoTickLabels, plt::AxisFlags_NoTickLabels);
+    plt::SetupAxisLimits(plt::X1, -1.6, 1.6, plt::Cond_Always);
+    plt::SetupAxisLimits(plt::Y1, -1.6, 1.6, plt::Cond_Always);
+    if (!s.points.empty()) {
+        plt::Spec sp; sp.Marker = plt::Marker_Circle; sp.MarkerSize = 1.6f; sp.Stride = sizeof(mb::cf);
+        sp.MarkerFillColor = sp.MarkerLineColor = sp.LineColor = pal::accent(0.6f);
+        const float* d = reinterpret_cast<const float*>(s.points.data());
+        plt::PlotScatter("##mbcpts", d, d + 1, (int)s.points.size(), sp);
+    }
+    std::vector<mb::cf> ideal;
+    for (int k = 0; k < s.levels; k++) ideal.push_back(mb::cf((float)std::cos(2 * 3.14159265358979 * k / s.levels), (float)std::sin(2 * 3.14159265358979 * k / s.levels)));
+    plt::Spec gs; gs.Marker = plt::Marker_Cross; gs.MarkerSize = 5.f; gs.Stride = sizeof(mb::cf);
+    gs.MarkerFillColor = gs.MarkerLineColor = gs.LineColor = ImVec4(1, 1, 1, 0.85f);
+    const float* g = reinterpret_cast<const float*>(ideal.data());
+    plt::PlotScatter("##mbcideal", g, g + 1, (int)ideal.size(), gs);
+    plt::EndPlot();
+}
+
+// Advanced: write what the Signal view measured into the definition (FSK: deviation and offset; GMSK and PSK: offset) and reload the mode
+void applyMeasured(const Registered& r) {
+    const mb::SignalView& s = V.sig;
+    mb::Definition d = V.def;
+    if (s.mod == mb::Mod::FSK) d.deviationHz = std::round(s.deviationHz);   // Gaussian filtering shrinks the symbol-time frequency: not for GFSK / GMSK
+    d.offsetHz += std::round(s.offsetHz);
+    std::string err;
+    if (mb::writeText(modesDir() + "/" + r.id + ".json", mb::toJson(d), err)) { V.msg = tr("Measured values saved to the definition."); V.family = 0; }   // V.family = 0: the mode loads again
+    else V.msg = err;
+}
+
+void signalTab(App& a, const Registered& r) {
+    (void)a;
+    V.wantSig = true;
+    const mb::SignalView& s = V.sig;
+    const bool psk = s.mod == mb::Mod::PSK;
+    if (!s.have) { ImGui::TextDisabled("%s", tr("Waiting for a signal: the view fills while the squelch is open.")); return; }
+    if (psk) signalConstellation(s); else signalHistogram(s);
+    if (!psk) ImGui::TextDisabled("%s", tr("orange: slicer thresholds, green: measured level centres"));
+    else ImGui::TextDisabled("%s", tr("crosses: ideal points, dots: symbols after carrier recovery"));
+    ImGui::Text(tr("%d of %d level clusters found    separation %.1f    %s %.1f dB"), s.clusters, s.levels, s.separation, psk ? tr("Es/N0") : tr("eye SNR"), s.snrDb);
+    if (psk) ImGui::Text(tr("EVM %.1f %%    Eb/N0 %.1f dB    carrier offset %+.0f Hz"), s.evmPct, s.ebn0Db, s.offsetHz);
+    else {
+        const char* u = s.unit;
+        for (size_t i = 0; i < s.thresholds.size() && i < 3; i++) ImGui::Text(tr("threshold %zu: %.4g %s (measured %.4g)"), i + 1, s.thresholds[i], u, i < s.measuredThresholds.size() ? s.measuredThresholds[i] : 0.0);
+        if (s.resolved && s.unit[0]) ImGui::Text(tr("measured deviation %.0f Hz    offset %+.0f Hz"), s.deviationHz, s.offsetHz);
+    }
+    if (!s.resolved) ImGui::TextColored(pal::badRed(), "%s", tr("The clusters are not separate yet: weak signal, wrong symbol rate or deviation, or only noise."));
+    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+        const bool fskLike = s.mod == mb::Mod::FSK;
+        const bool canApply = s.resolved && (fskLike || psk || s.mod == mb::Mod::GMSK || s.mod == mb::Mod::GFSK);
+        ImGui::BeginDisabled(!canApply);
+        if (ImGui::Button(tr("Use measured deviation / offset"))) applyMeasured(r);
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("%s", fskLike ? tr("Writes the measured deviation and the carrier offset into the definition.") :
+                                psk || s.mod == mb::Mod::GMSK || s.mod == mb::Mod::GFSK ? tr("Writes the measured carrier offset into the definition.") :
+                                tr("The slicer thresholds follow the signal by themselves; nothing to write."));
+    }
+}
+
 void customTab(App& a) {
     if (a.family == kCustomFamilyBase - 1) { builderOverview(a); return; }
     const Registered* r = R.byFamily(a.family);
@@ -853,11 +999,22 @@ void customTab(App& a) {
     const mb::RxStats& st = V.stats;
     ImGui::TextDisabled(tr("%s %d, %.0f Bd    symbols %llu    sync words %llu    frames %llu    %s    last SNR %.0f dB"), mb::modName(V.def.mod), V.def.levels(), V.def.symbolRate,
                         (unsigned long long)st.symbols, (unsigned long long)st.syncHits, (unsigned long long)st.frames, st.open ? tr("signal") : tr("quiet"), st.snrDb);
-    exportButtons(V.def, V.frames, V.msg);
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Clear"))) V.frames.clear();
-    if (!V.msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", V.msg.c_str()); }
-    framesTable("##mblive", V.def, V.frames, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y));
+    if (ImGui::BeginTabBar("##mbview")) {
+        if (ImGui::BeginTabItem(trw("Frames"))) {
+            exportButtons(V.def, V.frames, V.msg);
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Clear"))) V.frames.clear();
+            if (!V.msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", V.msg.c_str()); }
+            framesTable("##mblive", V.def, V.frames, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y));
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(trw("Signal"))) {
+            if (!V.msg.empty()) ImGui::TextDisabled("%s", V.msg.c_str());
+            signalTab(a, *r);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
 }
 
 void customSummary(const App& a, std::string& l1, std::string& l2) {
@@ -924,6 +1081,7 @@ void modeBuilderFrame(App& a) {
         V.error.clear();
         V.msg.clear();
         V.stats = {};
+        V.sig = mb::SignalView();
         std::unique_ptr<mb::Receiver> rx;
         const Registered* r = R.byFamily(a.family);
         if (!r) V.error = tr("This custom mode is not registered any more.");
@@ -940,6 +1098,9 @@ void modeBuilderFrame(App& a) {
         if (!L.rx) return;
         got = L.rx->take();
         V.stats = L.rx->stats();
+        if (V.wantSig) V.sig = L.rx->signalView();
+        else V.sig = mb::SignalView();
+        V.wantSig = false;
     }
     for (mb::Frame& f : got) V.frames.push_back(std::move(f));
     while (V.frames.size() > kMaxFrames) V.frames.pop_front();

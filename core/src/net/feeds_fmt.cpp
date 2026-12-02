@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The data feed formats: SBS-1 BaseStation, Beast binary, KISS, APRS-IS, acarsdec and dumpvdl2 JSON.
 // References: the dump1090 / readsb "net_io.c" writers (SBS, Beast), the KISS protocol (Chepponis / Karn 1987),
 // aprs-is.net "IGate" and "q Construct" pages, acarsdec's JSON output, dumpvdl2's JSON output (as acarshub reads them).
@@ -278,6 +281,15 @@ std::string gnssRmc(const GnssFix& f) {
     return nmeaLine(body);
 }
 
+// VTG: course and speed over the ground, written next to RMC; no velocity gives empty fields
+std::string gnssVtg(const GnssFix& f) {
+    if (!f.valid) return "";
+    char body[120];
+    if (f.hasVelocity) snprintf(body, sizeof body, "GPVTG,%.1f,T,,M,%.2f,N,%.2f,K,A", f.courseDeg, f.speedMps * 1.943844, f.speedMps * 3.6);
+    else snprintf(body, sizeof body, "GPVTG,,T,,M,,N,,K,N");
+    return nmeaLine(body);
+}
+
 std::string gnssGga(const GnssFix& f) {
     if (!f.valid) return "";
     std::string slat, slon; char ns = 'N', ew = 'E';
@@ -286,6 +298,88 @@ std::string gnssGga(const GnssFix& f) {
     snprintf(body, sizeof body, "GPGGA,%s,%s,%c,%s,%c,1,%02d,%.1f,%.1f,M,0.0,M,,", utcHms(f).c_str(), slat.c_str(), ns, slon.c_str(), ew,
              std::max(0, std::min(12, f.nSats)), f.hdop > 0 ? f.hdop : 99.9, f.heightM);
     return nmeaLine(body);
+}
+
+// GSA: 3D fix, the satellites in the solution and the DOPs. With more than one system in the fix there is one sentence per NMEA 4.10
+// system, with its system ID (1 GPS and SBAS, 2 GLONASS, 3 Galileo, 4 BeiDou, 5 QZSS) and its own numbers; with one system it is one
+// sentence without the system ID. At most 12 numbers a sentence. Returns the sentences joined, empty without a fix.
+std::string gnssGsa(const GnssFix& f) {
+    if (!f.valid) return "";
+    auto systemId = [](int n) {
+        if (n <= 64) return 1;
+        if (n <= 96) return 2;
+        if (n >= 401) return 4;
+        if (n >= 301) return 3;
+        return 5;
+    };
+    auto inSystem = [](int n) { return n >= 401 ? n - 400 : n >= 301 ? n - 300 : n; };
+    std::vector<int> ids[6];
+    for (int n : f.usedPrns) if (n > 0) ids[systemId(n)].push_back(inSystem(n));
+    int groups = 0;
+    for (int s = 1; s <= 5; s++) if (!ids[s].empty()) groups++;
+    char dops[48];
+    snprintf(dops, sizeof dops, ",%.1f,%.1f,%.1f", f.pdop > 0 ? f.pdop : 99.9, f.hdop > 0 ? f.hdop : 99.9, f.vdop > 0 ? f.vdop : 99.9);
+    auto line = [&](const char* talker, std::vector<int> v, int sysId) {
+        std::sort(v.begin(), v.end());
+        std::string b = std::string(talker) + "GSA,A,3";
+        for (size_t i = 0; i < 12; i++) {
+            b += ',';
+            if (i < v.size()) { char t[8]; snprintf(t, sizeof t, "%02d", v[i]); b += t; }
+        }
+        b += dops;
+        if (sysId > 0) b += "," + std::to_string(sysId);
+        return nmeaLine(b);
+    };
+    if (groups == 0) return line("GP", {}, 0);
+    std::string out;
+    for (int s = 1; s <= 5; s++) {
+        if (ids[s].empty()) continue;
+        out += line(groups == 1 && s == 1 ? "GP" : "GN", ids[s], groups > 1 ? s : 0);
+    }
+    return out;
+}
+
+// GSV: the tracked satellites, one group per constellation (talker GP for GPS and SBAS, GL, GA, GB, GQ), at most four to a sentence. The
+// svid is the native PRN (SBAS: 33..64 as NMEA writes it, from PRN 120..151; GLONASS: the slot). Azimuth, elevation and C/N0 are empty when
+// unknown. The NMEA 4.11 signal ID comes last: GPS, SBAS, GLONASS, BeiDou and QZSS on L1 (1), Galileo on E1 (7). Empty without a fix.
+std::string gnssGsv(const GnssFix& f) {
+    if (!f.valid) return "";
+    static const char* talker[5] = {"GP", "GL", "GA", "GB", "GQ"};
+    static const int signalId[5] = {1, 1, 7, 1, 1};
+    std::vector<std::pair<int, const GnssSkySat*>> group[5];
+    for (const GnssSkySat& s : f.trackedSky) {
+        int g = s.sys == GnssGps || s.sys == GnssSbas ? 0 : s.sys == GnssGlonass ? 1 : s.sys == GnssGalileo ? 2 : s.sys == GnssBeidou ? 3 : s.sys == GnssQzss ? 4 : -1;
+        if (g < 0) continue;
+        if (s.sys == GnssSbas && (s.prn < 120 || s.prn > 151)) continue;
+        int svid = s.sys == GnssSbas ? s.prn - 87 : s.prn;
+        if (svid < 1 || svid > 99) continue;
+        group[g].push_back({svid, &s});
+    }
+    std::string out;
+    for (int g = 0; g < 5; g++) {
+        auto& v = group[g];
+        if (v.empty()) continue;
+        std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        const int n = (int)v.size();
+        const int msgs = (n + 3) / 4;
+        for (int m = 0; m < msgs; m++) {
+            std::string b = std::string(talker[g]) + "GSV," + std::to_string(msgs) + "," + std::to_string(m + 1) + "," + std::to_string(n);
+            for (int i = m * 4; i < std::min(n, m * 4 + 4); i++) {
+                const GnssSkySat& s = *v[i].second;
+                char t[40];
+                if (s.hasAzEl) {
+                    const int el = (int)std::lround(std::max(0.0f, std::min(90.0f, s.elDeg)));
+                    const int az = (int)std::lround(std::fmod(std::fmod(s.azDeg, 360.0f) + 360.0f, 360.0f)) % 360;
+                    snprintf(t, sizeof t, ",%02d,%d,%d", v[i].first, el, az);
+                } else snprintf(t, sizeof t, ",%02d,,", v[i].first);
+                b += t;
+                b += s.cn0 > 0 ? "," + std::to_string((int)std::lround(std::min(99.0f, s.cn0))) : std::string(",");
+            }
+            b += "," + std::to_string(signalId[g]);
+            out += nmeaLine(b);
+        }
+    }
+    return out;
 }
 
 std::string bleJson(const std::string& mac, const std::string& name, float rssi) {

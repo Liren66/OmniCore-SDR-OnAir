@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // RTTY decoder of the HF digital receiver (hfdig_rx.h): gets the 8 kHz upper sideband audio and decodes ITA2 (Baudot) frequency shift
 // keying: 1 start, 5 data (least significant bit first), 1.5 stop bits; 45.45, 50, 75 or 100 baud; shifts of 170, 200, 425, 450 or
 // 850 Hz. Normal: the mark tone is the lower one. The decoder looks for the pair of tones itself (300 .. 3300 Hz) and locks to it.
@@ -20,9 +23,10 @@
 
 namespace dect2 {
 
-constexpr int kRttyBauds = 4, kRttyShifts = 5;
+constexpr int kRttyBauds = 4, kRttyShifts = 6;
+constexpr int kRttyShiftsAuto = kRttyShifts;   // Auto searches every shift of the list, 85 Hz included (the decoder's trial decode tells 85 from 170 Hz, #539)
 constexpr double kRttyBaudTable[kRttyBauds] = {45.45, 50.0, 75.0, 100.0};
-constexpr double kRttyShiftTable[kRttyShifts] = {170.0, 200.0, 425.0, 450.0, 850.0};
+constexpr double kRttyShiftTable[kRttyShifts] = {170.0, 200.0, 425.0, 450.0, 850.0, 85.0};   // 85 Hz appended: saved settings keep their indices (DWD 147.3 kHz, #539)
 constexpr size_t kRttyTextMax = 8000;   // characters kept in the telemetry text
 
 // what the test transmission sends in one loop (a line feed ends it; letters, figures and the shifts between them)

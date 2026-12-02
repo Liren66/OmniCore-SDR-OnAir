@@ -12,11 +12,13 @@ OnAir supports the **HackRF One and HackRF Pro** natively, and drives these radi
 | **PlutoSDR** | ⚠️ | ✅ | Over its USB cable it streams about 4 Msps, too little for a 6 – 8 MHz channel. Library not included on macOS yet: install libiio 0.26 (Analog Devices' macOS package, or Homebrew) |
 | **Airspy R2 / Mini**, **SDRplay RSP** | Should work | ✅ | SDRplay: install the [Hardware API](https://sdrplay.com/hardware-api/) first (RSP1, RSP1A, RSP1B, RSP2, RSPdx, RSPdx-R2). An Airspy Mini lists 6 and 3 Msps; 10 Msps is an opt-in in its settings, untested on a Mini |
 | **HydraSDR RFOne** | Untested | ✅ | Native driver, receive only, 24 MHz to 1.8 GHz, 10 Msps. Needs `libhydrasdr` installed (loaded at run time, not included), see [DEVICES.md](../DEVICES.md) |
+| **Aaronia SPECTRAN V6 / V6 ECO** | Untested | V6 ECO: SSB and CW on short wave tested on Windows | Receive and transmit through Aaronia's RTSA API. The V6 ECO was tried by a user (receive from 1 MHz up, a transmitted tone); the full-size V6 still **needs a user test**. Install the RTSA-Suite PRO (Windows or Linux, not included), see [docs/SPECTRAN-V6.md](SPECTRAN-V6.md) |
+| **Tektronix RSA306** (RSA306B, RSA500A, RSA600A) | Untested | RSA306: SSB and CW on short wave tested on Windows | Receive only, through Tektronix's RSA API; rates of 56 Msps divided by 1 to 4096. Contributed, tried on an RSA306; the other models are untested. Install the RSA API (Windows or Linux, not included), see [docs/TEKTRONIX-RSA.md](TEKTRONIX-RSA.md) |
 | **SDRplay RSPduo** | Streaming tested at 10 MS/s; TV decoding untested | FM and RDS tested on Windows | Select Tuner 1 SMA, Tuner 2 SMA, or Tuner 1 Hi-Z; one input at a time. [Setup and validation](../DEVICES.md#sdrplay-rspduo) |
 | **RTL-SDR** | ❌ | ✅ | An RTL-SDR Blog V4 or V4 Lite works for HF on macOS too |
 | **Airspy HF+** | ❌ | Narrow channels only | Specified for HF and 60 – 260 MHz |
 | **Fobos SDR** (agile firmware) | ✅ | ✅ | Contributed, untested here. Specified for 50 MHz – 6 GHz on the RF input, HF on the HF1 / HF2 inputs. Library not included: put RigExpert's `fobos_sdr` library next to OnAir, see [DEVICES.md](../DEVICES.md) |
-| **RX888 MkII** | ✅ | ✅ | Native SDDC/USB driver (FX3 firmware, 16-bit ADC), still being hardened on real hardware. USB 3 required. Packages include `SDDC_FX3.img` (RAM load only); see [DEVICES.md](../DEVICES.md) |
+| **RX888 MkII** | ✅ | ✅ | Native SDDC/USB driver (FX3 firmware, 16-bit ADC), still being hardened on real hardware. Rates 0.25 to 130 Msps (custom up to the 140 MHz clock); HF span is half the ADC clock, at most 0 to 65 MHz; VHF about 8 MHz (R828D); see [RX888-RATES-4.1.md](RX888-RATES-4.1.md). USB 3 needed for the full rate (USB 2 works with a warning, most samples lost). Packages include `SDDC_FX3.img` (RAM load only); see [DEVICES.md](../DEVICES.md) |
 | **Icom IC-R8600 (I/Q OUT)** | ✅ | ✅ | Native USB driver, receive only, 10 kHz to 3 GHz, 0.24 to 5.12 Msps. Needs Icom's own firmware file (imported once, never shipped); **needs a user test**. See [DEVICES.md](../DEVICES.md#icom-ic-r8600-iq-out-receive-only) |
 | **RFNM** | ✅ | ✅ | Contributed. Only in builds made with [librfnm](https://github.com/rfnm/librfnm) installed (not the downloads yet), see [DEVICES.md](../DEVICES.md). One entry per receive channel of the daughterboards |
 | **ESP32 / nRF24L01 module** (USB serial) | ❌ | ❌ | nRF24 (2.4 GHz), BLE adverts and WiFi observation through your own ESP32 and the firmware in `firmware/esp32/`; WiFi is observed only, never transmitted. **Untested on real hardware**, see [docs/ESP32-NRF24-DESIGN.md](ESP32-NRF24-DESIGN.md) |
@@ -33,6 +35,15 @@ OnAir supports the **HackRF One and HackRF Pro** natively, and drives these radi
 - **Sound card** (the radio list: **Sound card: …**, including Default input): WebSDR, a virtual audio cable, or a handheld radio's speaker/line into the computer, for HF decoders (FT8, RTTY, CW, SSB) at the capture rate (usually 48 kHz). Four mappings: I/Q stereo, USB audio, LSB audio, mono real. The frequency field is the *dial* the decoder should assume; nothing is tuned. Unverified against a real WebSDR.
 - **Hamlib rig** (source list: **Add Hamlib rig…**): a CAT-controlled radio such as an Icom IC-R8600 or IC-7300. Search the model by name or type its Hamlib number, pick the serial port OnAir finds (or `host:port` for a `rigctld` on the network), and choose a sound card for the audio or IQ. The frequency and mode follow in both directions. If the rig is unplugged or `rigctld` stops, OnAir says so and reconnects by itself. Receiving never keys the transmitter. **Rotators** are driven the same way.
 </details>
+
+### SDRplay RSPs: radio AGC and low-IF mode (4.8)
+
+Two radio settings of the SDRplay driver (Radio settings, shown for every RSP):
+
+* **Radio gain control (AGC)**: off (default), slow, medium or fast. This is the SDRplay API's own AGC (`sdrplay_api_AgcT`), with an **AGC set point** of -72 to -20 dBFS (the API default is -60). The API then moves the IF gain reduction itself; the gain slider still sets the LNA state. Keep OnAir's Auto gain off while it is on, so the two loops do not fight.
+* **Tuner IF mode**: zero IF (default) or low IF 450 kHz (2 MS/s ADC, filters up to 600 kHz), 1620 kHz (6 MS/s, 1.536 MHz filter) or 2048 kHz (8 MS/s, 5-8 MHz filters). Low IF has no DC spike at the centre. The output rate is the ADC rate divided by 1, 2, 4 ... 32, the closest not below the chosen rate; the filter is forced to the class the mode allows. The API delivers the stream centred, so OnAir does not mix. The RSPduo is used on one tuner (no dual-tuner mode).
+
+Tested with the fake SDRplay API only (settings reach the API, rate / filter / decimation plans); not tried on a real RSP.
 
 ### Network radios
 
@@ -51,7 +62,9 @@ Add them from the source list: **Add network radio…**, choose the type, type i
 | **KiwiSDR** (HF receiver on the network, 12 kHz IQ; experimental, see [docs/kiwisdr.md](kiwisdr.md)) | the receiver (or **Find KiwiSDR** for the public list) | 8073 |
 | **SDRplay nRSP-ST** (through SDRconnect's WebSocket API; experimental, see [docs/nrsp-st.md](nrsp-st.md)) | the computer running SDRconnect, with its WebSocket server on | 5454 |
 | **TCI (network)** (Expert Electronics' Transceiver Control Interface of ExpertSDR3, SunSDR and other programs with a TCI server; receive only, see [docs/NETWORK_RADIOS.md](NETWORK_RADIOS.md)) | the computer running the TCI server | 50001 |
+| **IQ stream** and **IQ stream (UDP)** (the IQ samples another program sends, with a header that says the frequency and the rate or as bare samples; receive only, see [docs/IQ-STREAM.md](IQ-STREAM.md)) | TCP: the computer that sends. UDP: `127.0.0.1` by default (`0.0.0.0` to listen on every network interface) | the sender's |
 | **Hermes Lite 2** | found by itself on your networks (or type its address) | 1024 |
+| **ANAN / OpenHPSDR (Protocol 2)** | found by itself on your networks (or type its address); ANAN-7000DLE, 8000DLE, G2 (Saturn), ANAN-100/200 with Protocol 2 firmware; receive only, untested on real hardware, see [OPENHPSDR-P2.md](OPENHPSDR-P2.md) | 1024 |
 | **Red Pitaya** (SDR transceiver app, HPSDR protocol 1) | found by itself on your networks (or type its address) | 1024 |
 
 - rtl_tcp carries 8-bit samples at up to about 2.5 Msps (more with the Auto server radio setting). SoapyRemote needs SoapySDR with the SoapyRemote module on both computers; if it picks the wrong radio or lists none, type the radio's driver (for example `mirisdr`) in "Remote driver". Do not confuse SpyServer's port 5555 with SoapyRemote's 55132.

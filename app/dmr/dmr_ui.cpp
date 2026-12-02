@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DMR screens: the two time slots and the call log, the symbol plots, the receiver counters and the options of the test signal.
 #include "call_filter.h"
 #include "ui/kit/export.h"
@@ -8,6 +11,7 @@
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/mode_panel.h"
+#include "ui/ui_common.h"
 #include "dmr_map.h"
 #include <ctime>
 #include "dect2/trunkpool/tg_activity.h"
@@ -349,12 +353,8 @@ void callsView(App& a) {
         std::string vp;
         const bool plug = dect2::codec::pluginLoaded("ambe2", &vp);
         const bool mbe = plug || dect2::dmrAmbeAvailable(&vp);
-        ImGui::PushStyleColor(ImGuiCol_Text, mbe ? pal::okGreen() : pal::warnAmber());
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(mbe ? (plug ? "Voice codec loaded: AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded." : "Voice codec loaded: AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.")
-                                   : "Voice codec missing: DMR uses AMBE+2. Install the plug-in (see ?). Calls are still found and logged.");
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
+        if (mbe) helpHint(tr("Voice codec loaded"), plug ? tr("AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.") : tr("AMBE+2 through the mbelib you installed. Encrypted calls are not decoded."));
+        else helpHint(tr("Voice codec missing"), tr("DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged."));
         if (mbe) ImGui::TextDisabled("%s", vp.c_str());
         voiceKeysLink(a);   // encrypted DMR is detected and skipped (docs/KEYS.md); the Keys window explains what is supported
         ImGui::AlignTextToFramePadding();
@@ -370,9 +370,16 @@ void callsView(App& a) {
         if (ImGui::TreeNode("Install helper")) { appcodec::codecInstallHelper("ambe2"); ImGui::TreePop(); }
     }
     if (on && !t.cachInfo.empty() && t.cachInfo != "null") ImGui::TextDisabled("CACH: %s", t.cachInfo.c_str());
+    if (on && t.trunk.type && ImGui::TreeNode(trw("Trunked system"))) {   // type detected from the control blocks: no setting
+        ImGui::TextUnformatted(dect2::dmrTrunkSummary(t.trunk).c_str());
+        for (const auto& a : t.trunk.adjacent) ImGui::TextDisabled("%s %d: %s %d", tr("Adjacent site"), a.site, tr("rest channel"), a.rest);
+        for (const auto& a : t.trunk.active) ImGui::Text("LSN %2d: %s %d", a.lsn, tr("group"), a.tg);
+        for (const auto& g : t.trunk.grants) if (t.trunk.active.empty()) ImGui::Text("%d > %d  %s %d", g.src, g.tg, tr("channel"), g.channel);
+        ImGui::TreePop();
+    }
     if (on && t.xpt.seen && ImGui::TreeNode(trw("Hytera XPT"))) {   // recognised from its control blocks: no setting
         ImGui::TextUnformatted(dect2::xptSummary(t.xpt).c_str());
-        ImGui::TextDisabled("%s", tr("Field positions from DSD-FME's findings; the maker publishes no description."));
+        helpHint(tr("Field positions"), tr("Inferred from the control blocks. The maker publishes no description."));
         for (int i = 0; i < 24; i++) {
             const auto& l = t.xpt.lsn[i];
             if (l.status < 0) continue;
@@ -410,6 +417,7 @@ void watchPosition(App& a, const dect2::voice::WatchEntry& e) {
 void tab(App& a) {
     kit::modeHeader({9, "DMR", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
     kit::modeNav("dmrv", S.view, {{tr("Live"), 0}, {tr("Calls"), 3}, {tr("Map"), 1}, {tr("Table"), 2, true}, {tr("Watch"), 90, true}});
+    if (S.view != 0) voiceui::silenceLine(a, "dmr", live(a), dect2::codec::pluginLoaded("ambe2") || dect2::dmrAmbeAvailable(nullptr));   // the Live view's strip has it already
     if (S.view == 90) { watchui::watchView(a, "dmr", [&a](const dect2::voice::WatchEntry& e) { watchPosition(a, e); }); return; }
     if (S.view == 3) { kit::sessionItems(9, 1, "dmr"); return; }
     if (S.view == 1) { dmrMap(a); return; }
@@ -421,7 +429,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see calls"); ImGui::PopTextWrapPos(); } return; }
-    if (resultsClearButton("dmr")) a.engine.dmr().clearResults();
+    if (resultsClearButton("dmr")) a.engine.clearResults(11);   // also the whole-span receivers
     const DmrTelemetry& t = a.rx.dmr;
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%llu calls and messages", (unsigned long long)t.calls); ImGui::PopTextWrapPos(); }
     if (!ImGui::BeginTable("##dmrlist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;

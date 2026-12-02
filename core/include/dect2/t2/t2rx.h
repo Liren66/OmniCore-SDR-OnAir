@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DVB-T2 receiver front-end (phase 1): P1 detection and S1/S2 decoding, guard-interval detection,
 // symbol synchronisation, CFO / timing tracking and raw OFDM cell extraction.
 #pragma once
@@ -111,6 +114,17 @@
 #include "dect2/pactor/pactor_tel.h"
 #include "dect2/hfutil/hfutil_tel.h"
 #include "dect2/pactorhf/pactorhf_tel.h"
+#include "dect2/cmmb/cmmb_tel.h"
+#include "dect2/dvbnip/dvbnip_tel.h"
+#include "dect2/rpr/rpr_tel.h"
+#include "dect2/cats/cats_tel.h"
+#include "dect2/mobitex/mobitex_tel.h"
+#include "dect2/sidewalk/sidewalk_tel.h"
+#include "dect2/p3i/p3i_tel.h"
+#include "dect2/lrfhss/lrfhss_tel.h"
+#include "dect2/auracast/auracast_tel.h"
+#include "dect2/muse/muse_tel.h"
+#include "dect2/whart/whart_tel.h"
 #include "dect2/esubghz/esubghz_tel.h"
 #include "dect2/roshf/roshf_tel.h"
 #include "dect2/ssdv/ssdv_tel.h"
@@ -167,6 +181,7 @@
 #include "dect2/satmisc/satdetect_tel.h"
 #include "dect2/navic/navic.h"
 #include "dect2/rid/rid_tel.h"
+#include "dect2/espnow/espnow_tel.h"
 #include "dect2/meteor/meteor_tel.h"
 #include "dect2/nr/nr_tel.h"
 #include "dect2/goes/goes_tel.h"
@@ -279,6 +294,17 @@ struct RxTelemetry {
     XbTelemetry xband;        // valid when standard is 531 .. 550 (families 530 .. 549, xband_tel.h)
     Fy3Telemetry fy3a;        // valid when standard == 236 (FY-3 AHRPT, family 235, engine standard 237)
     Fy3Telemetry fy3m;        // valid when standard == 237 (FY-3 MPT, family 236, engine standard 238)
+    CatsTelemetry cats;
+    MobitexTelemetry mobitexTel;   // valid when standard == 911 (MOBITEX, family 910, engine standard 912)   // valid when standard == 901 (CATS, family 900, engine standard 902)
+    SidewalkTelemetry sidewalk;   // valid when standard == 906 (Amazon Sidewalk, family 905, engine standard 907)
+    P3iTelemetry p3i;   // valid when standard == 910 (PilotAware P3i, family 909, engine standard 911)
+    DvbNipTelemetry dvbnip;   // valid when standard == 905 (DVB-NIP, family 904, engine standard 906)
+    WhartTelemetry whart;   // valid when standard == 908 (WirelessHART, family 907, engine standard 909)
+    MuseTelemetry muse;   // valid when standard == 909 (MUSE, family 908, engine standard 910)
+    AuracastTelemetry auracast;   // valid when standard == 903 (Auracast, family 902, engine standard 904)
+    LrfhssTelemetry lrfhss;   // valid when standard == 904 (LR-FHSS, family 903, engine standard 905)
+    cmmb::Telemetry cmmb;   // valid when standard == 902 (CMMB, family 901, engine standard 903)
+    RprTelemetry rpr;   // valid when standard == 900 (Robust Packet, family 899, engine standard 901)
     PactorHfTelemetry pactorhf;   // valid when standard == 238, 239 or 240 (PACTOR-II / -III / -IV, families 237 .. 239, engine standards 239 .. 241)
     UmtsTelemetry umts;   // valid when standard == 481 (UMTS cells, family 480, engine standard 482)
     CdmaTelemetry cdma;   // valid when standard == 661 (CDMA2000 cells, family 660, engine standard 662)
@@ -342,6 +368,7 @@ struct RxTelemetry {
     MultitoneTelemetry multitone;   // valid when standard == 76 (Multitone paging)
     HalowTelemetry halow;     // valid when standard == 71 (Wi-Fi HaLow / 802.11ah)
     RidTelemetry rid;         // valid when standard == 57 (Drone Remote ID)
+    EspnowTelemetry espnow;   // valid when standard == 899 (ESP-NOW, family 898)
     MeteorTelemetry meteor;   // valid when standard == 60 (Meteor-M LRPT)
     NrTelemetry nr;           // valid when standard == 58 (5G NR cells)
     GoesTelemetry goes;       // valid when standard == 61 (GOES HRIT)

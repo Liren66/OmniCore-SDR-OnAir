@@ -382,6 +382,10 @@ IM_MSVC_RUNTIME_CHECKS_RESTORE
 //  TouchPlaceWindow: called for every top-level window and popup after ImGui placed it, to make it a bottom sheet / full screen.
 struct ImGuiWindow;
 extern float ImGuiTouchRowMin;
+// OnAir: false = the mouse wheel does not change a hovered slider / drag (it scrolls the panel). Set from the "sliderWheel" pref.
+extern bool ImGuiSliderWheel;
+// OnAir (#667): called for the keyboard-focused item (NavId) with its label and status flags while it is submitted; the screen reader support speaks it. NULL = off.
+extern void (*ImGuiA11yHook)(ImGuiID id, const char* label, int status_flags);
 extern bool (*ImGuiTouchTooltipGate)();
 extern void (*ImGuiTouchPlaceWindow)(ImGuiWindow*);
 extern void (*ImGuiTouchEndChild)(ImGuiWindow*);   // called as a child window ends (still the current window): drag-scroll it

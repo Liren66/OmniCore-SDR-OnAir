@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Frequency-hopper analyser: hop rate, dwell, channel count and spacing against a generated hopper (random channel order, FSK inside the dwell, guard time, jitter in the hop clock),
 // with a radio offset, a drifting radio, a noise sweep, and the false reports for noise, a steady carrier and a chirp. Simulated signals only.
 #include "x40_gen3.h"
@@ -21,7 +24,7 @@ struct Hopper {
             const bool on = t < tEnd;
             if (((long)(t * 10000)) != ((long)((t - 1.0 / fs) * 10000))) fskHz = ((g() & 1) ? 1 : -1) * 3000.0;      // 10 kbit/s FSK, +-3 kHz
             ph += 2 * kPi * (f + fskHz + lo + drift * t) / fs;
-            x[i] = (on ? (float)amp * cf32((float)std::cos(ph), (float)std::sin(ph)) : cf32(0, 0)) + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = (on ? (float)amp * cf32((float)std::cos(ph), (float)std::sin(ph)) : cf32(0, 0)) + cg(rng, sg, sg);
         }
         return x;
     }

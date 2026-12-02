@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // TETRA unencrypted voice path (receive only). Frame and burst structure follow the public ETSI EN 300 392-2 descriptions
 // (full slot traffic channel: two 216 bit blocks, scrambled and block interleaved over 432 bits).
 //
@@ -63,6 +66,10 @@ struct CallEncryption {
     int encMode = 0;
     bool cellOffersEncryption = false;   // the cell advertises the air interface encryption service (information only: a clear call on such a cell is decoded)
 };
+// Opt-in (default off, a process-wide switch set from the TETRA screen): a call whose set-up was not heard (OnAir tuned in mid-call) is treated as clear
+// when no encrypted PDU was seen in the capture. If it was in fact encrypted, the codec only produces noise; nothing is decrypted either way.
+void setPlayUnknownState(bool on);
+bool playUnknownState();
 VoiceVerdict voiceVerdict(const CallEncryption& e);
 const char* voiceVerdictText(VoiceVerdict v);   // "voice (clear)", "encrypted, not decoded", "encryption state unknown, not decoded"
 

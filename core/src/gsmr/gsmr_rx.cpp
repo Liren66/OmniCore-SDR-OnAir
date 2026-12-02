@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GSM-R receiver (gsmr_rx.h): blocks of input, 200 kHz carriers found in the spectrum, base stations synchronised and their BCCH decoded.
 #include "dect2/common/thread_name.h"
 #include "dect2/wirecap/wire.h"
@@ -368,6 +371,11 @@ struct GsmrReceiver::Impl {
             tel.blocksOk++;
             t->siMsgs++;
             if (std::find(t->typesSeen.begin(), t->typesSeen.end(), m.type) == t->typesSeen.end()) { t->typesSeen.push_back(m.type); std::sort(t->typesSeen.begin(), t->typesSeen.end()); }
+            if (m.type == gsmr::kSi13 || m.type == gsmr::kSi2ter || m.type == gsmr::kSi2quater) {
+                auto it = std::find_if(t->rawSi.begin(), t->rawSi.end(), [&](const GsmrCell::RawSi& r) { return r.type == m.type; });
+                if (it == t->rawSi.end()) t->rawSi.push_back(GsmrCell::RawSi{m.type, m.raw}); else it->frame = m.raw;
+            }
+            if (m.type == gsmr::kSi13) { t->si13 = gsmr::parseSi13Rest(m.raw.data()); t->hasSi13 = true; }
             if (m.hasLai) {
                 const bool first = !t->hasLai || t->lac != m.si3.lai.lac || t->mnc != m.si3.lai.mnc;
                 t->hasLai = true;
@@ -391,6 +399,7 @@ struct GsmrReceiver::Impl {
             }
             if (m.type == gsmr::kSi3 || m.type == gsmr::kSi4) {
                 t->reselHystDb = s.reselHystDb; t->msTxPwrMax = s.msTxPwrMax; t->rxLevAccessMin = s.rxLevAccessMin; t->neci = s.neci; t->acs = s.acs;
+                t->cellRest = gsmr::parseCellRest(m.raw.data(), m.type == gsmr::kSi3 ? 19 : 13);
             }
             if (m.type == gsmr::kSi1 || m.type == gsmr::kSi2 || m.type == gsmr::kSi3 || m.type == gsmr::kSi4) {
                 t->maxRetrans = s.maxRetrans; t->txInteger = s.txInteger; t->cellBar = s.cellBar; t->acBarred = s.acBarred;
@@ -398,6 +407,7 @@ struct GsmrReceiver::Impl {
             if (m.type == gsmr::kSi1 && !m.listUnparsed) { t->hasSi1 = true; t->cellAlloc = m.arfcns; }
             if (m.type == gsmr::kSi2 && !m.listUnparsed) { t->hasSi2 = true; t->neigh = m.arfcns; t->nccPermitted = m.nccPermitted; }
             if (m.type == gsmr::kSi2bis && !m.listUnparsed && m.hasList) t->neighBis = m.arfcns;
+            if (m.type == gsmr::kSi2ter && m.hasExtList && !m.extUnparsed) { t->hasExtNeigh = true; t->neighExt = m.extArfcns; }
         }
     }
 };

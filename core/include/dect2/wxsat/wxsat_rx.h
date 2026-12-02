@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Receiver of the wxsat links (wxsat_tel.h): one class, one profile per mode-list entry. PM with a residual carrier (the Manchester links, NOAA HRPT, DSB,
 // Meteor HRPT), BPSK (NOAA GAC, RDAS), QPSK with the CCSDS convolutional code (AWS), or the FM + 2400 Hz AM of APT. Arktika GGAK runs the Elektro GGAK receiver at
 // its own frequency. Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread, telemetry() and the setters from the
@@ -37,6 +40,7 @@ public:
     void setFilecastSymbolRate(double hz);            // Advanced: 0 is the link's own rate
     void setFilecastPid(int pid);                     // Advanced: 0 is the link's own PID
     void setAptNoiseFilter(bool on);                  // APT: the noise-adaptive line filter (on by default; a clean line passes unchanged)
+    void setAptFmFeedback(bool on);                   // 4.1 APT: FM feedback demodulator (threshold extension); off by default (docs/SENSITIVITY-4.1.md)
     wxsat::FilecastLayer* fileLayer();                // the file layer behind the radio, null for the other profiles
     void setBlocking(bool blocking);                  // file sources: before the first feed; wait for the decoder instead of losing frames
     void flush();                                     // tests and recordings: everything fed so far is decoded and reported

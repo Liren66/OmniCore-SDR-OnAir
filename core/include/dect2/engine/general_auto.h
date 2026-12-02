@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // General / Auto: the state machine behind "tune around and OnAir finds the signal". A background scan (sigid::Capture::startAll, every few seconds,
 // on the identifier's own thread) hands in the signals it found; this class turns them into labels that do not flicker (a label shows after it was
 // seen twice, or at once when the identifier is very sure, and goes after several misses), keeps the signals it saw outside the current view for a
@@ -22,6 +25,7 @@ struct Detection {
     double bwHz = 0;               // occupied width
     double snrDb = 0;
     std::string name, modeId, subId, family;   // the best candidate: "DVB-T / T2", mode id, sub-mode id, group
+    std::string detail;            // a short extra for the label: a display emission's timing ("1920x1080 60 Hz"); empty otherwise
     double confidence = 0;         // 0..1, the identifier's calibrated number
     int verify = 0;                // sigid::VerifyState of the candidate
     bool likely = false;           // sigid::VerdictLikely

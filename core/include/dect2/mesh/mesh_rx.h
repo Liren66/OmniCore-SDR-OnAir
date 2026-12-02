@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa) receiver: Meshtastic, MeshCore, LoRa APRS and MeshCom at the same time. Each LoRa setting of the region that falls inside the captured band
 // gets a channel filter and a demodulator (mesh_lora.h); good frames go to the packet layer (mesh_proto.h) and fill the tables of
 // MeshTelemetry. Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never
@@ -39,7 +42,8 @@ public:
     // settings (any thread; they take effect at the next feed())
     void setTunedHz(double hz);                          // the user's frequency (default: meshTuning().defMhz); places the channels
     void setRegion(int region);                          // 0 EU (default), 1 US (also LoRaWAN EU868 / US915), 2 ANZ (no LoRaWAN), 3 ANZ with MeshCore Mid
-    void setTableScale(int scale);                       // 1 (default: 100 packets, 150 nodes, 100 messages, 150 APRS stations, 200 LoRaWAN devices) .. 20 times that; the oldest still leave first
+    void setTableScale(int scale);                       // 1 (default: 100 packets, 150 nodes, 100 messages, 150 APRS stations, 200 LoRaWAN devices) .. 200 times that (#455); the oldest still leave first
+    int tableScale() const;
     void setProtocols(int mask);                         // 1 Meshtastic, 2 MeshCore, 4 LoRa APRS, 8 MeshCom, 16 LoRaWAN (default 15: all but LoRaWAN)
     void setPresetSearch(bool all);                      // also the other Meshtastic presets of the region (more CPU)
     // Meshtastic channel plan: a firmware region ("EU_433", "ANZ", "LORA_24", ...; "" = EU_868 / US from setRegion) and the primary

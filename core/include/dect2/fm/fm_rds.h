@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // RDS / RBDS data layer (IEC 62106, NRSC-4-B): block synchronisation, error correction and the group decoder.
 //
 // The bits come from the FM receiver's 1187.5 bit/s demodulator (after the differential decoding), each with its reliability. The decoder
@@ -8,6 +11,7 @@
 // other networks' names (EON, 14A). A group that holds a corrected block is used only when the same group has come before, so that a
 // miscorrection cannot put a wrong character on screen.
 #pragma once
+#include "rds_raw.h"
 #include "rds_tmc.h"
 #include <cstdint>
 #include <functional>
@@ -44,10 +48,13 @@ struct RdsInfo {
     int clockOffsetMin = 0;             // the local time offset sent with it, minutes
     double clockAt = 0;                 // when it was received (seconds since 1970, the computer's clock)
     std::vector<std::pair<int, int>> oda;   // open data applications (3A): (AID, group type code 0..31: type * 2 + version B)
+    std::vector<RdsRaw> raw;            // payload of the groups no other view decodes (5, 6, 7, 9, 13 and other open data applications), see rds_raw.h
     std::vector<RtPlusTag> rtPlus;      // RadioText+ tags of the current item, newest per type
     bool rtPlusRunning = false;         // RT+ "item running" flag
     std::string ert;                    // enhanced RadioText (UTF-8)
     std::vector<RdsEon> eon;            // other networks
+    std::string longPs;                 // long programme service name (group 15A, UTF-8, up to 32 bytes), "" when not received
+    int diKnown = 0, di = 0;            // decoder identification (group 0, one bit per segment): bits 0 stereo, 1 artificial head, 2 compressed, 3 dynamic PTY; diKnown says which have arrived
     std::string psPartial;              // the name being collected, '_' where nothing has come yet ("" when nothing has)
     uint64_t blocksGood = 0, blocksCorrected = 0, blocksBad = 0;
     uint64_t blocksVoted = 0;   // blocks rebuilt by voting over repeated copies (a subset of blocksCorrected)
@@ -148,6 +155,8 @@ private:
     char ptynBuf_[9] = "        ";
     uint8_t ptynSeen_ = 0;
     int ptynAb_ = -1;
+    uint8_t lpsBuf_[33] = {};
+    uint8_t lpsSeen_ = 0;
     int rtPlusGroup_ = -1, ertGroup_ = -1;   // the group type codes carrying RT+ / eRT (from 3A), -1 none
     int ertUtf8_ = 1;
     uint8_t ertBuf_[128] = {};

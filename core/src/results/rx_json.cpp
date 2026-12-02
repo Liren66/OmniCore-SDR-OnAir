@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/results/rx_json.h"
 #include "dect2/results/sessions_json.h"
 #include "dect2/source/gain_opt.h"
@@ -85,6 +88,12 @@ std::string rxTelemetryJson(const RxTelemetry& rx, const QualityReport* q) {
         break;
     case 8:
         d.num("snrDb", rx.dtmb.snrDb); d.num("merDb", rx.dtmb.merDb); d.num("carrierToNoiseDb", rx.dtmb.snrPnDb); d.b("tsLock", rx.dtmb.tsLock);
+        break;
+    case 902:   // CMMB
+        d.num("snrDb", rx.cmmb.snrDb); d.num("merDb", rx.cmmb.merDb); d.num("slotNumber", rx.cmmb.slotNumber);
+        d.num("modulation", rx.cmmb.modulation); d.num("ldpcRate", rx.cmmb.rate); d.num("rsCode", rx.cmmb.rsCode);
+        d.num("ldpcIterations", rx.cmmb.ldpcIterations); d.num("packets", rx.cmmb.packets); d.num("rsErrors", rx.cmmb.rsErrors);
+        d.num("netMbps", rx.cmmb.netMbps); d.b("dataValid", rx.cmmb.dataValid);
         break;
     case 41:
         d.num("symbolRate", rx.dvbc.symbolRate); d.num("qam", rx.dvbc.qam); d.num("merDb", rx.dvbc.merDb); d.num("levelDbfs", rx.dvbc.levelDbfs);

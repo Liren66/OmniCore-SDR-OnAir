@@ -1,8 +1,12 @@
-// Channelised analog voice screens (CB, FRS / GMRS, PMR446, ham FM repeaters, HFGCS / HF voice, MDC-1200, wireless mic finder): one UI for the seven
-// families 340 - 346 (engine standards 342 - 348, active standards 341 - 347). A channel plan that follows the location setting (or a manual choice),
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// Channelised analog voice screens (CB, FRS / GMRS, PMR446, ham FM repeaters, HFGCS / HF voice, MDC-1200, wireless mic finder, Kenwood FleetSync): one UI for the eight
+// families 340 - 347 (engine standards 342 - 349, active standards 341 - 348). A channel plan that follows the location setting (or a manual choice),
 // the busy-channel list with the CTCSS / DCS tone heard on each channel, a squelch, a multi-channel scan (a narrow radio, HF: the scan retunes the
 // radio), recording of every transmission, the call log, the MDC-1200 unit IDs and the wireless microphone candidates. Receive only (docs/CHANNELS-3.8.md).
 #include "app.h"
+#include "state/results_export.h"
 #include "ui/ui_common.h"
 #include "dect2/chanvoice/chv_plan.h"
 #include "dect2/chanvoice/chv_rx.h"
@@ -59,7 +63,7 @@ chv::Service curSvc(const App& a) {
 }
 SvcState& st(chv::Service s) { return S.s[(int)s]; }
 
-const char* kSvcKey[] = {"cb", "frs", "pmr", "ham", "hf", "mdc", "mic"};
+const char* kSvcKey[] = {"cb", "frs", "pmr", "ham", "hf", "mdc", "mic", "fsync"};
 std::string pk(chv::Service s, const char* k) { return std::string("chv.") + kSvcKey[(int)s] + "." + k; }
 
 void save(chv::Service sv) {
@@ -68,7 +72,7 @@ void save(chv::Service sv) {
     d.setI(pk(sv, "region").c_str(), x.regionMan); d.setI(pk(sv, "demod").c_str(), x.demod); d.setI(pk(sv, "squelch").c_str(), x.squelch);
     d.setB(pk(sv, "deemph").c_str(), x.deemph); d.setB(pk(sv, "scan").c_str(), x.scan); d.setB(pk(sv, "rec").c_str(), x.rec); d.setB(pk(sv, "onlyActive").c_str(), x.onlyActive);
     d.setD(pk(sv, "dwell").c_str(), x.dwell); d.setD(pk(sv, "hang").c_str(), x.hang);
-    d.setS(pk(sv, "scanList").c_str(), x.scanList); d.setS(pk(sv, "recDir").c_str(), x.recDir); d.setS(pk(sv, "listen").c_str(), x.listen);
+    d.setI(pk(sv, "micband").c_str(), x.micBand); d.setS(pk(sv, "scanList").c_str(), x.scanList); d.setS(pk(sv, "recDir").c_str(), x.recDir); d.setS(pk(sv, "listen").c_str(), x.listen);
     d.flush();
     S.dirty = true;
 }
@@ -82,7 +86,7 @@ void load() {
         x.regionMan = (int)d.getI(pk(sv, "region").c_str(), -1); x.demod = (int)d.getI(pk(sv, "demod").c_str(), -1); x.squelch = (int)d.getI(pk(sv, "squelch").c_str(), 50);
         x.deemph = d.getB(pk(sv, "deemph").c_str(), true); x.scan = d.getB(pk(sv, "scan").c_str(), false); x.rec = d.getB(pk(sv, "rec").c_str(), false); x.onlyActive = d.getB(pk(sv, "onlyActive").c_str(), false);
         x.dwell = (float)d.getD(pk(sv, "dwell").c_str(), sv == chv::Service::HfVoice ? 1.5 : 0.4); x.hang = (float)d.getD(pk(sv, "hang").c_str(), 2.0);
-        x.scanList = d.getS(pk(sv, "scanList").c_str(), ""); x.listen = d.getS(pk(sv, "listen").c_str(), "");
+        x.micBand = (int)d.getI(pk(sv, "micband").c_str(), -1); x.scanList = d.getS(pk(sv, "scanList").c_str(), ""); x.listen = d.getS(pk(sv, "listen").c_str(), "");
         const std::string dir = d.getS(pk(sv, "recDir").c_str(), recordingsSub("audio-recordings") + "/" + chv::serviceId(sv));
         snprintf(x.recDir, sizeof x.recDir, "%s", dir.c_str());
     }
@@ -143,6 +147,7 @@ const chv::Channel* selectedChannel(const App& a, chv::Service sv) {
 void pick(App& a, chv::Service sv, const chv::Channel& c) {
     st(sv).sel = c.label; st(sv).listen = c.label;
     if (live(a) && !covered(a.rx.chanvoice, c.mhz)) tuneDialTo(a, c.mhz);
+    else if (!a.engine.running()) tuneFreq(a, c.mhz);   // stopped: the channel sets the frequency too
     save(sv);
 }
 
@@ -179,7 +184,28 @@ void controls(App& a, chv::Service sv) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The channel plan of the service for your region. Automatic takes it from the country or position set in the setup; the channel numbers and frequencies differ between regions."));
-    if (sv != chv::Service::Mic && sv != chv::Service::Mdc) {
+    if (sv == chv::Service::Mic) {
+        // the band to search: UHF as before, and the VHF microphone bands (173.8 - 175.0 MHz and others); picking one tunes the radio to it
+        flowNext(10 * gUi);
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr("Band")); ImGui::SameLine(0, 5 * gUi);
+        const auto& mb = chv::micBandsAll(rg);
+        const bool have = x.micBand >= 0 && x.micBand < (int)mb.size();
+        ImGui::SetNextItemWidth(260 * gUi);
+        if (ImGui::BeginCombo("##chvmicband", have ? tr(mb[(size_t)x.micBand].name) : tr("Tune the radio yourself"))) {
+            if (ImGui::Selectable(tr("Tune the radio yourself"), !have)) { x.micBand = -1; a.engine.chanVoice().setMicBand(-1); save(sv); }
+            for (size_t i = 0; i < mb.size(); i++) {
+                if (ImGui::Selectable(tr(mb[i].name), x.micBand == (int)i)) {
+                    x.micBand = (int)i; a.engine.chanVoice().setMicBand(x.micBand);
+                    tuneDialTo(a, chv::micBandTuneMhz(mb[i]));
+                    save(sv);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(mb[i].note));
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Tunes the radio to the middle of the band (or the bottom 8 MHz of a wide one). The VHF bands use 25 kHz channels; the UHF bands use 100 kHz cells. Move the radio with the frequency box to look at another part of a wide band."));
+    }
+    if (sv != chv::Service::Mic && !chv::isIdService(sv)) {
         flowNext(10 * gUi);
         ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr("Channel")); ImGui::SameLine(0, 5 * gUi);
         const auto& chs = chv::channels(sv, rg);
@@ -268,13 +294,19 @@ void controls(App& a, chv::Service sv) {
 void detail(App& a, chv::Service sv) {
     if (sv == chv::Service::Mdc) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", tr("MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) is not decoded: its format is not publicly specified."));
+        ImGui::TextDisabled("%s", tr("MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode."));
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (sv == chv::Service::Fsync) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("%s", tr("FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published."));
         ImGui::PopTextWrapPos();
         return;
     }
     if (sv == chv::Service::Mic) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", tr("Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM."));
+        ImGui::TextDisabled("%s", tr("Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -359,7 +391,7 @@ void activity(App& a, chv::Service sv) {
         ImGui::PopID();
     };
     for (size_t i = 0; i < chs.size(); i++) draw(rowOf((int)i), &chs[i], (int)i);
-    if (t) for (const auto& r : t->rows) if (r.key >= (int)chs.size() || (sv == chv::Service::Mdc && r.key >= 0)) draw(&r, nullptr, 1000 + r.key);
+    if (t) for (const auto& r : t->rows) if (r.key >= (int)chs.size() || (chv::isIdService(sv) && r.key >= 0)) draw(&r, nullptr, 1000 + r.key);
     ImGui::EndTable();
 }
 
@@ -394,6 +426,18 @@ void mdcList(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver")); return; }
     const dect2::ChvTelemetry& t = a.rx.chanvoice;
     if (t.mdc.empty()) { ImGui::TextDisabled("%s", tr("no MDC-1200 burst heard yet")); return; }
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"time", "mhz", "unit_id", "op", "arg", "meaning"};
+        for (const dect2::ChvMdcEvent& e : t.mdc) {
+            char u[8], o[4], g[4], ex[32] = "";
+            snprintf(u, sizeof u, "%04X", e.unitId); snprintf(o, sizeof o, "%02X", e.op); snprintf(g, sizeof g, "%02X", e.arg);
+            if (e.dbl) snprintf(ex, sizeof ex, " [%02X %02X %02X %02X]", e.extra[0], e.extra[1], e.extra[2], e.extra[3]);
+            x.add({timeText(e.wallTime), resexp::num(e.mhz, 4), u, o, g, e.text + ex}, (double)e.wallTime);
+        }
+        resexp::saveButton(x, "mdc1200", saveNote, "svmdc");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##chvmdc", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Unit ID")); ImGui::TableSetupColumn("Op"); ImGui::TableSetupColumn(tr("Argument")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch);
@@ -407,6 +451,37 @@ void mdcList(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%02X", e.arg);
         ImGui::TableNextColumn();
         if (e.dbl) ImGui::Text("%s  [%02X %02X %02X %02X]", e.text.c_str(), e.extra[0], e.extra[1], e.extra[2], e.extra[3]); else ImGui::TextUnformatted(e.text.c_str());
+    }
+    ImGui::EndTable();
+}
+
+void fsyncList(App& a) {
+    if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver")); return; }
+    const dect2::ChvTelemetry& t = a.rx.chanvoice;
+    if (t.fsync.empty()) { ImGui::TextDisabled("%s", tr("no FleetSync burst heard yet")); return; }
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"time", "mhz", "fleet", "unit", "type", "raw_words"};
+        for (const dect2::ChvFsyncEvent& e : t.fsync) {
+            char w[24];
+            snprintf(w, sizeof w, "%08X %08X", e.word1, e.word2);
+            x.add({timeText(e.wallTime), resexp::num(e.mhz, 4), std::to_string(e.fleet), std::to_string(e.unit), e.fs2 ? "FleetSync II" : "FleetSync", w}, (double)e.wallTime);
+        }
+        resexp::saveButton(x, "fleetsync", saveNote, "svfsync");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
+    if (!ImGui::BeginTable("##chvfsync", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Fleet")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Raw words"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    for (const dect2::ChvFsyncEvent& e : t.fsync) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(timeText(e.wallTime).c_str());
+        ImGui::TableNextColumn(); ImGui::Text("%.4f", e.mhz);
+        ImGui::TableNextColumn(); ImGui::Text("%d", e.fleet);
+        ImGui::TableNextColumn(); ImGui::Text("%d", e.unit);
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(e.fs2 ? "FleetSync II" : "FleetSync");
+        ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text("%08X %08X", e.word1, e.word2); ImGui::PopFont();
     }
     ImGui::EndTable();
 }
@@ -486,6 +561,11 @@ void tab(App& a) {
         if (S.view == 0) activity(a, sv); else if (S.view == 1) mdcList(a); else callLog(a, sv);
         return;
     }
+    if (sv == chv::Service::Fsync) {
+        subNav("chvv", S.view, {tr("Carriers"), tr("FleetSync IDs"), tr("Call log")});
+        if (S.view == 0) activity(a, sv); else if (S.view == 1) fsyncList(a); else callLog(a, sv);
+        return;
+    }
     subNav("chvv", S.view, {tr("Channels"), tr("Call log")});
     if (S.view == 0 || S.view > 1) activity(a, sv); else callLog(a, sv);
 }
@@ -525,6 +605,7 @@ void receiver(App& a) {
     kv(tr("plays"), "%s", t.playingLabel.empty() ? tr("nothing") : t.playingLabel.c_str());
     kv(tr("calls"), "%llu, %d %s", (unsigned long long)t.callsTotal, t.recordedFiles, tr("recorded"));
     if ((chv::Service)t.service == chv::Service::Mdc) kv("MDC-1200", "%llu", (unsigned long long)t.mdcTotal);
+    if ((chv::Service)t.service == chv::Service::Fsync) kv("FleetSync", "%llu", (unsigned long long)t.fsyncTotal);
     kv(tr("radio centre"), "%.4f MHz, %.3f Msps", t.centerHz / 1e6, t.inputRate / 1e6);
     kv(tr("signal time"), "%.1f s", t.timeSec);
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DAB: the Map tab (the transmitters). The receiver names the transmitters of the network it hears by their TII codes (MainId / SubId, EN 300 401
 // clause 14.8); with a list of where each transmitter of an ensemble stands they go on the map, with the distance and bearing from the
 // antenna. Where a transmitter's position comes from, the first that has it winning:
@@ -539,7 +542,7 @@ void dabTransmittersTab(App& a) {
         dl->PushClipRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), true);
         const ImVec2 me = adsbmap::project(S.refLat, S.refLon);
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const bool inMap = ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + size.x, p0.y + size.y));
+        const bool inMap = ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + size.x, p0.y + size.y)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);   // not through a window on top of it (#click-through)
         const Row* hit = nullptr;
         float hitD = 12.f * gUi;
         for (const auto& r : rows) {
@@ -553,14 +556,9 @@ void dabTransmittersTab(App& a) {
             else dl->AddCircleFilled(q, (4.f + 4.f * rel) * gUi, col);
             char lab[160];
             snprintf(lab, sizeof lab, "%s  %d/%d  %.3f", r.site->src == Src::Air || approx || r.site->name.empty() ? r.h->ens.c_str() : r.site->name.c_str(), r.h->mainId, r.h->subId, r.h->mhz);
-            dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), lab);
+            if (adsbmap::labelsAt(S.map.zoom, false)) dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), lab);
             const float dd = std::hypot(mouse.x - q.x, mouse.y - q.y);
             if (inMap && dd < hitD) { hitD = dd; hit = &r; }
-        }
-        if (S.haveRef) {   // the antenna: a cross
-            const float c = 6.f * gUi;
-            dl->AddLine(ImVec2(me.x - c, me.y), ImVec2(me.x + c, me.y), IM_COL32(120, 200, 255, 255), 2.f);
-            dl->AddLine(ImVec2(me.x, me.y - c), ImVec2(me.x, me.y + c), IM_COL32(120, 200, 255, 255), 2.f);
         }
         dl->PopClipRect();
         if (hit) {
@@ -575,7 +573,7 @@ void dabTransmittersTab(App& a) {
         ImGui::SameLine(0, 4 * gUi);
         if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.fitted = true; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
         ImGui::SameLine(0, 4 * gUi);
-        if (ImGui::Button("fit")) { S.fitted = false; S.atLat = 1e9; }
+        if (ImGui::Button(tr("fit"))) { S.fitted = false; S.atLat = 1e9; }
         ImGui::SameLine(0, 8 * gUi);
         adsbmap::tileControls("never the position itself");
         ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + size.y - ImGui::GetTextLineHeightWithSpacing()));

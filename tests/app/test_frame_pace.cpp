@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The frame loop's redraw policy (app/ui/frame_pace.h): the rates of 0.2.9 stay where nothing new applies, a covered window and the
 // battery only ever slow it down, the picture of a playing TV service keeps 60 fps on battery, --shot stays unpaced.
 #include "../../app/ui/frame_pace.h"
@@ -40,6 +43,12 @@ int main() {
     CHECK(near(pace::interval(s), 0.25), "hidden without it");
     s.shot = true;
     CHECK(pace::interval(s) == 0, "--shot: unpaced");
+    {   // an analogue TV picture on screen: 60 a second without any input (wbus: Bob drew faster only while the mouse clicked), 30 on the battery saver
+        pace::State t; t.running = true; t.focused = true; t.picture = true;
+        CHECK(near(pace::interval(t), 1.0 / 60), "TV picture: 60 fps without input");
+        t.onBattery = true; CHECK(near(pace::interval(t), 1.0 / 30), "TV picture on battery: 30 fps");
+        t.picture = false; t.onBattery = false; CHECK(near(pace::interval(t), 1.0 / 30), "no picture: 30 fps as before");
+    }
     // never faster than before: every combination
     for (int m = 0; m < (1 << 11); m++) {
         pace::State a;

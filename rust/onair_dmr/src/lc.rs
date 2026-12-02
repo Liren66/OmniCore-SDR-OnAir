@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 //! DMR link control and control blocks (ETSI TS 102 361-1 clause 7 and annex B): the full link control of voice calls (FLCO, FID, service options, destination
 //! and source ids), header / terminator bursts (72 bit LC + Reed-Solomon (12,9) parity masked per data type), blocks of 96 bits that end in a CRC-CCITT
 //! (CSBK, data headers, PI header, MBC) and the CSBK itself.
@@ -200,12 +203,40 @@ pub fn csbk_name(op: i32, fid: i32) -> &'static str {
     if fid != 0 {
         return "manufacturer CSBK\0";
     }
+    // Opcode values: ETSI TS 102 361-2 Table B.2 (CSBKO list) and TS 102 361-4 Table B.1
+    // (CSBK/MBC/UDT opcode list). Table B.1 also lists 56 as TD_GRANT_MI; B.2 and the BS
+    // activation section both give 56 as BS_Dwn_Act, so 0x38 keeps the BS name.
     match op {
         0x04 => "unit to unit voice request\0",
         0x05 => "unit to unit answer\0",
         0x07 => "channel timing\0",
+        0x19 => "aloha (C_ALOHA)\0",
+        0x1A => "UDT outbound header\0",
+        0x1B => "UDT inbound header\0",
+        0x1C => "ahoy (C_AHOY / P_AHOY)\0",
+        0x1E => "ackvitation\0",
+        0x1F => "random access service request\0",
+        0x20 => "acknowledge outbound TSCC\0",
+        0x21 => "acknowledge inbound TSCC\0",
+        0x22 => "acknowledge outbound payload\0",
+        0x23 => "acknowledge inbound payload\0",
+        0x24 => "DGNA UDT outbound header\0",
+        0x25 => "DGNA UDT inbound header\0",
         0x26 => "negative acknowledge\0",
+        0x28 => "announcement / broadcast\0",
+        0x2A => "maintenance\0",
+        0x2E => "clear\0",
+        0x2F => "protect\0",
+        0x30 => "private voice channel grant\0",
+        0x31 => "talkgroup voice channel grant\0",
+        0x32 => "private broadcast voice channel grant\0",
+        0x33 => "private data channel grant (single item)\0",
+        0x34 => "talkgroup data channel grant (single item)\0",
+        0x35 => "duplex private voice channel grant\0",
+        0x36 => "duplex private data channel grant\0",
+        0x37 => "private data channel grant (multi-item)\0",
         0x38 => "BS outbound activation\0",
+        0x39 => "move\0",
         0x3D => "preamble\0",
         _ => "CSBK\0",
     }

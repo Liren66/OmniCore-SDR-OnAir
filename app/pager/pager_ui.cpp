@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Pagers screens: lamps for the signal, the sync and the two protocols; the message list with a filter; the statistics per speed.
 #include "../d40/d40_ui.h"
+#include "dect2/common/diag.h"
 #include "dect2/common/time_fmt.h"
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/session_list.h"
@@ -49,6 +53,7 @@ struct State {
     int pushedNarrow = -1;
     bool loaded = false;
     int readMode = dect2::kPocsagReadAuto;   // PocsagReadMode, saved as "pocsagRead"
+    bool hebHint = false;                    // the last pages look like Hebrew code: offer the switch (never done by itself)
     int charset = dect2::kPagerCharAscii;    // PagerCharset, saved as "pagerCharset"
     dect2::PagerAliases aliases;             // capcode names (#5), kept in pager_aliases.csv in the data folder
     std::string aliasNote;                   // the result of the last import / export
@@ -162,6 +167,9 @@ dect2::PagerMessage resolved(const dect2::PagerMessage& m) {
     if (v.type == dect2::kPagerAlpha) v.text = dect2::pagerApplyCharset(v.text, S.charset);
     return v;
 }
+
+// Hebrew text is stored in logical order; the list draws it left to right, so reorder it for the eye (display only)
+std::string dispText(const std::string& t) { return S.charset == dect2::kPagerCharHebrew ? dect2::hebrewVisual(t) : t; }
 
 std::string typeText(const dect2::PagerMessage& m) {
     std::string t = dect2::pagerTypeName(m.type);
@@ -329,7 +337,12 @@ void messageView(App& a) {
                 if (ImGui::Selectable(dect2::pagerCharsetName(i), S.charset == i)) { S.charset = i; saveRead(a); }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("German networks send ä ö ü ß and Ä Ö Ü in the place of [ ] { | } ~ \\ (DIN 66003). Choose German to show them as letters.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("German networks send ä ö ü ß and Ä Ö Ü in the place of [ ] { | } ~ \\ (DIN 66003). Choose German to show them as letters.\nHebrew (Israel): the old 7-bit Hebrew code, letters on ` a to z; shown right to left.");
+        if (S.hebHint && S.charset != dect2::kPagerCharHebrew) {
+            ImGui::SameLine(0, 5 * gUi);
+            if (ImGui::SmallButton("Hebrew?")) { S.charset = dect2::kPagerCharHebrew; saveRead(a); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("These pages look like Hebrew (old 7-bit code). Click to show them as Hebrew.");
+        }
         flowNext(12 * gUi);
     }
     const bool wide = wideActive(a);   // whole span: a Frequency column (the carrier each page came from)
@@ -374,7 +387,9 @@ void messageView(App& a) {
         size_t shown = 0, matching = 0, hiddenTones = 0;
         S.ignoredHidden = 0;
         if (on) {
+            bool hebSeen = false;
             for (const auto& raw : all) {
+                if (!raw.flex && dect2::looksHebrewCode(raw.alphaText)) hebSeen = true;
                 const dect2::PagerMessage m = resolved(raw);
                 if (!shows(m, &hiddenTones)) continue;
                 matching++;
@@ -450,7 +465,8 @@ void messageView(App& a) {
                         ImGui::SetTooltip(tr("Characters in [ ] were guessed from earlier pages of this address; ? could not be recovered.\n\n%s"), marked.c_str());
                     }
                 }
-                else ImGui::TextWrapped("%s%s%s", m.text.c_str(), m.damaged ? "  [incomplete]" : "", m.combined ? "  [combined]" : "");
+                else ImGui::TextWrapped("%s%s%s", dispText(m.text).c_str(), m.damaged ? "  [incomplete]" : "", m.combined ? "  [combined]" : "");
+                if (m.flex && ImGui::IsItemHovered() && !dect2::flexWhereText(m).empty()) ImGui::SetTooltip("%s", dect2::flexWhereText(m).c_str());
                 if (!m.fields.empty() || m.hasPos || m.incident) {
                     std::string info;
                     for (const dect2::PagerField& f : m.fields) info += f.key + ": " + f.value + "   ";
@@ -466,6 +482,7 @@ void messageView(App& a) {
                     ImGui::SetTooltip("Shown as %s, %s\n\nAlphanumeric: %s\nNumeric: %s", dect2::pagerTypeName(m.type), reason, oneLine(m.alphaText).c_str(), m.numText.c_str());
                 }
             }
+            S.hebHint = hebSeen;
         }
         ImGui::EndTable();
         if (on && S.ignoredHidden) {
@@ -564,7 +581,7 @@ void capcodeView(App& a) {
             const std::string p = openFileDialog();
             if (!p.empty()) {
                 std::ifstream f(p, std::ios::binary);
-                if (!f) S.aliasNote = tr("Could not read the file");
+                if (!f) { DIAG_DEBUG(650544, "The pager alias file %s could not be opened, so no aliases were imported.", p.c_str()); S.aliasNote = tr("Could not read the file"); }
                 else {
                     const std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
                     const dect2::PagerAliasImport r = S.aliases.importCsv(t);
@@ -579,7 +596,7 @@ void capcodeView(App& a) {
             const std::string p = saveFileDialog("pager-capcodes.csv");
             if (!p.empty()) {
                 std::ofstream f(p, std::ios::binary | std::ios::trunc);
-                if (f) { f << S.aliases.exportCsv(); S.aliasNote = std::string(tr("Saved")) + ": " + p; } else S.aliasNote = tr("Could not write the file");
+                if (f) { f << S.aliases.exportCsv(); S.aliasNote = std::string(tr("Saved")) + ": " + p; } else { DIAG(383284, "Writing the pager alias file %s failed (the folder may be read-only), so the aliases were not exported.", p.c_str()); S.aliasNote = tr("Could not write the file"); }
             }
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Save the capcode names as a CSV file (opens in a spreadsheet)."));
@@ -744,7 +761,7 @@ void list(App& a) {
         ImGui::TableNextRow();
         if (wide) { ImGui::TableNextColumn(); wideCarrierCell(a, m.carrierId, m.carrierHz); }
         ImGui::TableNextColumn(); ImGui::Text("%u", (unsigned)m.address);
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(ellipsize(m.type == dect2::kPagerTone ? std::string("(tone only)") : oneLine(m.text), ImGui::GetContentRegionAvail().x).c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(ellipsize(m.type == dect2::kPagerTone ? std::string("(tone only)") : oneLine(dispText(m.text)), ImGui::GetContentRegionAvail().x).c_str());
     }
     ImGui::EndTable();
 }
@@ -798,8 +815,47 @@ void findPagersRow(App& a) {
     }
 }
 
+// "Scan the span" (issue #269): lists the pager carriers of the whole capture with the speed they send and how many pages each gave; click to tune.
+void spanScanRows(App& a) {
+    if (!a.engine.running() || a.rx.standard != a.family + 1) return;
+    const bool wide = a.rx.pager.inputRate >= 400e3;
+    if (!wide && !a.engine.pagerFindOn()) return;   // a narrow radio sees one channel: nothing to scan
+    const bool on = a.engine.pagerFindOn();
+    if (!on) {
+        if (ImGui::SmallButton(tr("Scan the span for pagers"))) a.engine.setPagerFind(true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Looks at every 25 kHz channel of the capture for a minute and a half and lists those that send POCSAG or FLEX with their speed and page count. Click a row to tune to it."));
+        return;
+    }
+    const bool done = a.engine.pagerFindDone();
+    if (ImGui::SmallButton(done ? tr("Scan again##pgscan") : tr("Stop scanning##pgscan"))) { a.engine.setPagerFind(done); return; }   // finished: scan again; running: stop
+    ImGui::SameLine();
+    ImGui::TextDisabled(done ? tr("Scan finished (%.0f s of signal).") : tr("Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute."), a.engine.pagerFindSeconds());
+    const auto rows = a.engine.pagerFindRows();
+    if (rows.empty()) return;
+    if (!ImGui::BeginTable("##pgscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, std::min<float>(200.f, 26.f + 20.f * (float)rows.size()) * gUi))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn(tr("Frequency MHz")); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("");
+    ImGui::TableHeadersRow();
+    for (const auto& c : rows) {
+        const double mhz = c.absHz > 0 ? c.absHz / 1e6 : radioCenterMhz(a) + c.hz / 1e6;
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        char b[40]; snprintf(b, sizeof b, "%.4f##pgs%.0f", mhz, c.hz);
+        if (ImGui::Selectable(b, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) { a.engine.setPagerFind(false); tuneFreq(a, mhz); }   // the radio moves: the list would restart, so the scan ends here
+        ImGui::TableNextColumn(); if (c.speed >= 0) ImGui::TextUnformatted(dect2::pagerSpeedName(c.speed)); else ImGui::TextDisabled("%s", tr("no pages yet"));
+        ImGui::TableNextColumn(); if (c.pages) ImGui::Text("%llu", (unsigned long long)c.pages); else ImGui::TextDisabled("0");
+        ImGui::TableNextColumn(); ImGui::Text("%.0f", c.snrDb);
+        ImGui::TableNextColumn();
+        ImGui::PushID((int)c.hz);
+        if (ImGui::SmallButton(tr("Tune"))) { a.engine.setPagerFind(false); tuneFreq(a, mhz); }
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+}
+
 void receiver(App& a) {
     findPagersRow(a);
+    spanScanRows(a);
     wideCarriersTable(a, 0);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::PagerTelemetry& t = a.rx.pager;

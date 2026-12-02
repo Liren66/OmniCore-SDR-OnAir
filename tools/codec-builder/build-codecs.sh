@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # OnAir voice codec build helper for macOS and Linux.
 # Run it yourself:  bash tools/codec-builder/build-codecs.sh
 # It asks which plug-ins you want, shows a patent/licence notice, and fetches the upstream source ONLY after you type "yes".
@@ -46,6 +49,7 @@ echo "  ambe2  AMBE+2 for DMR, NXDN, dPMR"
 echo "  ambe   AMBE for D-STAR"
 echo "  imbe   IMBE for P25"
 echo "  ysf    Yaesu System Fusion (only the 7-byte V/D mode 2 frames)"
+echo "Not made by this helper: aeroambe (build tools/addons/aeroambe, docs/CODECS.md), iridium and tetrapol (no source in OnAir: bring your own plug-in)."
 echo
 if [ -n "$ARG_IDS" ]; then CHOICE="$ARG_IDS"; else
 printf 'Which ones? Type ids separated by spaces, or "all": '

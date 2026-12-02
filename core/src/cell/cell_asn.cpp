@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers: UPER of the LTE broadcast system information (36.331). One description of each message serves both directions (the
 // Coder reads or writes), so the test signal's encoder and the receiver's parser cannot drift apart; the real cells check both.
 #include "dect2/cell/cell_asn.h"
@@ -43,6 +46,18 @@ std::string plmnText(const Plmn& p) {
     char b[24];
     if (p.mncDigits == 3) snprintf(b, sizeof b, "%03d-%03d", p.mcc, p.mnc);
     else snprintf(b, sizeof b, "%03d-%02d", p.mcc, p.mnc);
+    return b;
+}
+
+// AC-BarringConfig (TS 36.331 ASN.1 in SystemInformationBlockType2, spec line 16733): ac-BarringFactor ENUMERATED { p00, p05, ..., p95 } (16 values)
+// and ac-BarringTime ENUMERATED { s4, s8, ..., s512 } (8 values); the names carry the percentage and the seconds.
+std::string lteBarringText(int factor, int time) {
+    static const int kPct[16] = {0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95};
+    static const int kSec[8] = {4, 8, 16, 32, 64, 128, 256, 512};
+    if (factor < 0 || factor > 15) return "";
+    const int t = time < 0 ? 0 : (time > 7 ? 7 : time);
+    char b[64];
+    snprintf(b, sizeof b, "%d %%, %d s", kPct[factor], kSec[t]);
     return b;
 }
 
@@ -231,16 +246,59 @@ void sib1(Coder& c, LteSib1& s) {
         }
         if (!c.ok()) return;
     }
+    if (c.rd()) s.tdd = hasTdd;                          // the flag was read: the TDD fields below belong to the cell
     if (hasTdd) { c.i(s.sfAssign, 0, 6); c.i(s.specialSf, 0, 8); }
     c.ev(s.siWindowMs, kSiWin, 7);
     c.i(s.valueTag, 0, 31);
     if (hasNce) sib1Ext(c, s);
 }
 
-void acConfig(Coder& c, bool& barred) {
-    int factor = barred ? 0 : 15; c.i(factor, 0, 15);
+void acConfig(Coder& c, bool& barred, int& factor, int& time) {   // AC-BarringConfig: factor (4 bits), time (3 bits), special AC (5 bits)
+    if (!c.rd()) { if (factor < 0) factor = barred ? 0 : 15; if (time < 0) time = 0; }
+    c.i(factor, 0, 15);
+    c.i(time, 0, 7);
     if (c.rd()) barred = factor < 15;
-    c.skipI(0, 7); uint32_t sp = 0; c.u(sp, 5);
+    uint32_t sp = 0; c.u(sp, 5);
+}
+
+// SIB6 (spec 17557; CarrierFreqUTRA-FDD 17584, CarrierFreqUTRA-TDD 17626). Read in full: in an SI message SIB6 has no length,
+// so the rest of the message cannot be found without decoding it.
+void utraFdd(Coder& c, LteUtraFdd& f) {
+    bool e; c.ext(e);
+    bool hasPrio = false; c.b(hasPrio);
+    c.i(f.carrierFreq, 0, 16383);                       // ARFCN-ValueUTRA
+    if (hasPrio) c.i(f.cellReselPrio, 0, 7); else f.cellReselPrio = -1;
+    c.i(f.threshHigh, 0, 31); c.i(f.threshLow, 0, 31);  // ReselectionThreshold: raw index
+    int q = 0; c.i(q, -60, -13); f.qRxLevMinDbm = 2 * q + 1;   // q-RxLevMin: field value * 2 + 1 dBm (spec field description)
+    c.i(f.pMaxUtra, -50, 33); c.i(f.qQualMin, -24, 0);
+    c.tail(e);
+}
+
+void utraTdd(Coder& c) {                                // counted only: read to reach what follows
+    bool e; c.ext(e);
+    bool hasPrio = false; c.b(hasPrio);
+    c.skipI(0, 16383); if (hasPrio) c.skipI(0, 7);
+    c.skipI(0, 31); c.skipI(0, 31); c.skipI(-60, -13); c.skipI(-50, 33);
+    c.tail(e);
+}
+
+void sib6(Coder& c, LteSib6& s) {
+    bool e; c.ext(e);
+    bool hasFdd = false, hasTdd = false, hasSf = false;
+    c.b(hasFdd); c.b(hasTdd); c.b(hasSf);
+    if (hasFdd) {
+        int n = 1; c.i(n, 1, 16);                        // SIZE (1..maxUTRA-FDD-Carrier)
+        s.fdd.assign((size_t)n, LteUtraFdd());
+        for (LteUtraFdd& f : s.fdd) utraFdd(c, f);
+    }
+    if (hasTdd) {
+        int n = 1; c.i(n, 1, 16);
+        s.tdd = n;
+        for (int k = 0; k < n && c.ok(); k++) utraTdd(c);
+    }
+    c.i(s.tReselUtraSec, 0, 7);                          // T-Reselection, seconds
+    if (hasSf) { c.i(s.sfMedium, 0, 3); c.i(s.sfHigh, 0, 3); }
+    c.tail(e);
 }
 
 void sib2(Coder& c, LteSib2& s) {
@@ -251,8 +309,8 @@ void sib2(Coder& c, LteSib2& s) {
         bool hs = s.acSignallingBarred, hd = s.acDataBarred;
         c.b(hs); c.b(hd);   // the preamble comes before the first component
         c.b(s.acEmergencyBarred);
-        if (hs) acConfig(c, s.acSignallingBarred);
-        if (hd) acConfig(c, s.acDataBarred);
+        if (hs) acConfig(c, s.acSignallingBarred, s.acSigFactor, s.acSigTime);
+        if (hd) acConfig(c, s.acDataBarred, s.acDataFactor, s.acDataTime);
         if (c.rd()) s.acBarring = true;
     }
     // radioResourceConfigCommon
@@ -440,6 +498,34 @@ void sib11or12Read(BitReader& r, LteWarnSeg& w, int sib) {
     if (ext) r.skipExtensions();
 }
 
+// SystemInformationBlockType13-r9 (36.331, spec line 18117): mbsfn-AreaInfoList-r9 (1..8 entries), notificationConfig-r9, the
+// lateNonCriticalExtension and later additions. MBSFN-AreaInfo-r9 (spec line 37344) has an extension marker; its mcch-Config-r9 has none.
+void sib13Read(BitReader& r, LteSib13& s) {
+    const bool ext = r.bit();
+    const bool hasLate = r.bit();
+    const int n = r.range(1, 8);
+    static const int kSig[4] = {2, 7, 13, 19};
+    for (int i = 0; i < n && r.ok(); i++) {
+        LteMbsfnArea a;
+        const bool aext = r.bit();
+        a.areaId = r.range(0, 255);
+        a.nonMbsfnSymbols = r.bit() ? 2 : 1;
+        a.notificationIndicator = r.range(0, 7);
+        a.mcchRepetitionRf = 32 << r.range(0, 3);
+        a.mcchOffset = r.range(0, 10);
+        a.mcchModificationRf = 512 << r.range(0, 1);
+        a.sfAllocInfo = (int)r.u(6);
+        a.signallingMcs = kSig[r.range(0, 3)];
+        if (aext) r.skipExtensions();
+        s.areas.push_back(a);
+    }
+    s.notificationRepetition = r.bit() ? 4 : 2;
+    s.notificationOffset = r.range(0, 10);
+    s.notificationSfIndex = r.range(1, 6);
+    if (hasLate) r.skip(octetLen(r) * 8);
+    if (ext) r.skipExtensions();
+}
+
 void sib16Read(BitReader& r, LteSib16& s) {
     const bool ext = r.bit();
     const bool hasTime = r.bit();
@@ -492,6 +578,96 @@ void putOpenAlt(BitWriter& w, int index, BitWriter& inner) {
     for (int b : inner.bits()) w.bit(b != 0);
 }
 
+// SIB7 (36.331 SystemInformationBlockType7 and CarrierFreqsInfoListGERAN / CarrierFreqsInfoGERAN / CarrierFreqsGERAN, spec ASN.1 at
+// 17700-17720 and 27029-27045). The extension tails are skipped with the group or the SIB; the speed scale factors and the
+// ncc-Permitted / threshX values are read past and not kept. The field values are the unit ones of the spec: T-reselection in seconds,
+// q-RxLevMin in dBm = 2 x value - 115 (SIB7 field descriptions).
+void sib7Read(BitReader& r, LteSib7& s) {
+    const bool ext = r.bit();
+    const bool hasSf = r.bit(), hasList = r.bit();
+    s.tReselGeran = r.range(0, 7);    // T-Reselection INTEGER (0..7)
+    if (hasSf) { r.u(2); r.u(2); }     // SpeedStateScaleFactors: sf-Medium, sf-High (4 values each)
+    if (hasList) {
+        const int n = r.range(1, 16);  // SIZE (1..maxGNFG), maxGNFG = 16
+        s.groups.assign(r.ok() ? (size_t)n : 0, LteGeranGroup());
+        for (auto& g : s.groups) {
+            if (!r.ok()) break;
+            const bool gext = r.bit();      // CarrierFreqsInfoGERAN extension marker
+            g.startArfcn = (int)r.u(10);    // ARFCN-ValueGERAN 0..1023
+            g.band = (int)r.u(1);           // BandIndicatorGERAN {dcs1800, pcs1900}
+            g.arfcns.push_back(g.startArfcn);
+            const uint32_t alt = r.u(2);    // followingARFCNs: 0 explicit list, 1 equally spaced, 2 bitmap
+            if (alt == 0) {
+                const int m = r.range(0, 31);            // SIZE (0..31)
+                for (int k = 0; k < m && r.ok(); k++) g.arfcns.push_back((int)r.u(10));
+            } else if (alt == 1) {
+                const int d = r.range(1, 8);             // arfcn-Spacing INTEGER (1..8)
+                const int m = r.range(0, 31);            // numberOfFollowingARFCNs INTEGER (0..31)
+                for (int k = 1; k <= m; k++) g.arfcns.push_back((g.startArfcn + k * d) % 1024);
+            } else if (alt == 2) {
+                const int oct = r.range(1, 16);          // OCTET STRING SIZE (1..16)
+                for (int j = 0; j < oct && r.ok(); j++) {
+                    const uint32_t by = r.u(8);
+                    for (int b = 7; b >= 0; b--)         // the leading bit of an octet is the lowest offset
+                        if ((by >> b) & 1) g.arfcns.push_back((g.startArfcn + j * 8 + (7 - b) + 1) % 1024);
+                }
+            } else {
+                r.fail();
+            }
+            // commonInfo: cellReselectionPriority and p-MaxGERAN are optional and come first as presence bits
+            const bool hasPrio = r.bit(), hasPmax = r.bit();
+            if (hasPrio) g.cellReselPrio = (int)r.u(3);
+            r.u(8);                                      // ncc-Permitted BIT STRING (SIZE 8)
+            g.qRxLevMinDbm = (int)r.u(6) * 2 - 115;     // q-RxLevMin INTEGER (0..45)
+            if (hasPmax) r.u(6);                         // p-MaxGERAN INTEGER (0..39)
+            r.u(5); r.u(5);                              // threshX-High, threshX-Low ReselectionThreshold (0..31)
+            if (gext) r.skipExtensions();
+        }
+    }
+    if (ext) r.skipExtensions();
+}
+
+// SIB14 (36.331 SystemInformationBlockType14-r11, spec line 18144). The eab-PerRSRP-r15 addition is read; any other addition is skipped.
+void eabConfigRead(BitReader& r, LteEabConfig& e) {
+    e.category = r.range(0, 2);       // ENUMERATED {a, b, c}
+    e.barring = (int)r.u(10);         // BIT STRING (SIZE (10)), AC 0 leftmost
+}
+
+void sib14Read(BitReader& r, LteSib14& s) {
+    const bool ext = r.bit();
+    const bool hasParam = r.bit(), hasLate = r.bit();
+    if (hasParam) {
+        if (!r.bit()) {                // CHOICE index 0: eab-Common
+            s.hasCommon = true;
+            eabConfigRead(r, s.common);
+        } else {                       // CHOICE index 1: eab-PerPLMN-List, SIZE (1..maxPLMN-r11), maxPLMN-r11 = 6
+            s.hasPerPlmn = true;
+            const int n = r.range(1, 6);
+            s.perPlmn.assign(r.ok() ? (size_t)n : 0, LteEabPlmn());
+            for (auto& p : s.perPlmn) {
+                if (!r.ok()) break;
+                p.present = r.bit();   // eab-Config OPTIONAL in EAB-ConfigPLMN-r11
+                if (p.present) eabConfigRead(r, p.cfg);
+            }
+        }
+    }
+    if (hasLate) { const size_t len = octetLen(r); r.skip(len * 8); }
+    if (ext) {                         // extension additions: normally small length, presence bitmap, one open type per present addition
+        if (r.bit()) r.fail();
+        const int n = (int)r.u(6) + 1;
+        std::vector<bool> pres((size_t)n);
+        for (int i = 0; i < n; i++) pres[(size_t)i] = r.bit();
+        for (int i = 0; i < n && r.ok(); i++) {
+            if (!pres[(size_t)i]) continue;
+            const size_t len = octetLen(r);
+            const size_t start = r.pos();
+            if (i == 0 && len > 0 && r.bit()) s.perRsrp = (int)r.u(2);   // eab-PerRSRP-r15: ENUMERATED {thresh0..thresh3}
+            const size_t used = r.pos() - start;
+            if (used < len * 8) r.skip(len * 8 - used);
+        }
+    }
+}
+
 } // namespace
 
 bool lteParseBcch(const Bits& msg, LteBcch& out) {
@@ -522,6 +698,14 @@ bool lteParseBcch(const Bits& msg, LteBcch& out) {
                 LteWarnSeg w;
                 sib11or12Read(in, w, 12);
                 if (in.ok() && in.pos() <= start + len * 8) out.warn.push_back(std::move(w));
+            } else if (sib == 13) {
+                LteSib13 t;
+                sib13Read(in, t);
+                if (in.ok() && in.pos() <= start + len * 8) { out.sib13 = t; out.has13 = true; }
+            } else if (sib == 14) {
+                LteSib14 t;
+                sib14Read(in, t);
+                if (in.ok() && in.pos() <= start + len * 8) { out.sib14 = t; out.has14 = true; }
             } else if (sib == 16) {
                 LteSib16 t;
                 sib16Read(in, t);
@@ -536,10 +720,12 @@ bool lteParseBcch(const Bits& msg, LteBcch& out) {
         else if (t == 3) { sib3(c, out.sib3); out.has3 = r.ok(); }
         else if (t == 4) { sib4(c, out.sib4); out.has4 = r.ok(); }
         else if (t == 5) { sib5(c, out.sib5); out.has5 = r.ok(); }
+        else if (t == 7) { sib7Read(r, out.sib7); out.has7 = r.ok(); }
         else if (t == 9) { sib9Read(r, out.hnbName); out.has9 = r.ok(); }
         else if (t == 10) { LteWarnSeg w; sib10Read(r, w); if (r.ok()) out.warn.push_back(std::move(w)); }
         else if (t == 11) { LteWarnSeg w; sib11or12Read(r, w, 11); if (r.ok()) out.warn.push_back(std::move(w)); }
-        else break;                        // SIB6 to SIB8 are not read (the rest of the message cannot be found without them)
+        else if (t == 6) { sib6(c, out.sib6); out.has6 = r.ok(); }
+        else break;                        // SIB7 and SIB8 are not read (the rest of the message cannot be found without them)
     }
     return !out.sibsSeen.empty();
 }

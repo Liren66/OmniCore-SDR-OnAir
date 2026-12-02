@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Carrier frequency accuracy meter: the offset and ppm read against a generated carrier, with offsets, a drifting carrier, steps, loss and return, a noise sweep (C/N0 and the
 // scatter of the reading), the Allan deviation of a carrier with a known random walk, and false readings on noise. Simulated signals only.
 #include "x40_gen3.h"
 #include <cstdlib>
+#include <random>
 using namespace x40gen; using namespace dect2;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -44,11 +48,22 @@ int main() {
     {
         const double fs = 48000; Rng r(5); std::vector<double> fq; for (int i = 0; i < 400; i++) fq.push_back(100 + 0.2 * r.g());
         double ph = 0; Rng nz(9); const float sg = (float)std::sqrt(48000.0 / std::pow(10.0, 7.0) / 2);
-        auto gen = [&](double t0, size_t n) { std::vector<cf32> x(n); for (size_t i = 0; i < n; i++) { const double t = t0 + i / fs; const int k = std::max(0, std::min(399, (int)((t - 0.2) / (16384 / 16000.0))));   /* the readings' windows start 0.2 s in */ ph += 2 * kPi * fq[k] / fs; x[i] = cf32((float)std::cos(ph), (float)std::sin(ph)) + cf32(sg * nz.g(), sg * nz.g()); } return x; };
+        auto gen = [&](double t0, size_t n) { std::vector<cf32> x(n); for (size_t i = 0; i < n; i++) { const double t = t0 + i / fs; const int k = std::max(0, std::min(399, (int)((t - 0.2) / (16384 / 16000.0))));   /* the readings' windows start 0.2 s in */ ph += 2 * kPi * fq[k] / fs; x[i] = cf32((float)std::cos(ph), (float)std::sin(ph)) + cg(nz, sg, sg); } return x; };
         auto t = runChunks(x40::FreqAcc, fs, 800.0, gen, 0, 10e6, 1.0);
         const std::string av = factStr(t, "Allan deviation"); double a2 = 0; sscanf(av.c_str(), "1.0 s: %lf", &a2);
         CHECK(a2 > 1.4e-8 && a2 < 2.6e-8, "Allan 2 s %.2e (%s)", a2, av.c_str());
     }
+    // 5b. the Allan deviation plot: white frequency noise follows the tau^-1/2 slope; the plot comes with the telemetry on log-log axes
+    { std::mt19937 g(7); std::normal_distribution<double> nd(0.0, 1.0); std::vector<double> y(1 << 16); for (double& v : y) v = nd(g);
+      double lx[7], ly[7]; int n = 0; for (size_t tau = 1; tau <= 64; tau *= 2) { const double a = x40Adev(y, tau); CHECK(a > 0, "adev tau %zu: %f", tau, a); lx[n] = std::log((double)tau); ly[n] = std::log(a); n++; }
+      double mx = 0, my = 0; for (int i = 0; i < n; i++) { mx += lx[i]; my += ly[i]; } mx /= n; my /= n;
+      double sxy = 0, sxx = 0; for (int i = 0; i < n; i++) { sxy += (lx[i] - mx) * (ly[i] - my); sxx += (lx[i] - mx) * (lx[i] - mx); }
+      CHECK(std::fabs(sxy / sxx + 0.5) < 0.05, "white-FM ADEV slope %.3f want -0.5", sxy / sxx);
+      CHECK(std::fabs(x40Adev(y, 1) - 1.0) < 0.02, "adev(1) %.3f want 1", x40Adev(y, 1));
+      CHECK(x40Adev(std::vector<double>(7, 1.0), 2) < 0, "too few averages must give -1");
+      ToneScene sc(48000, noiseFor(30, 1000, 48000), 11); SchedTone s; s.hz = 20; sc.tones.push_back(s);
+      auto t = runChunks(x40::FreqAcc, 48000, 120.0, std::ref(sc), 0, 10e6);
+      CHECK(t.plots.size() == 1 && t.plots[0].logX && t.plots[0].logY && t.plots[0].series.size() == 1 && t.plots[0].series[0].pts.size() >= 3, "ADEV plot missing or short (%zu plots)", t.plots.size()); }
     // 6. noise only for 10 minutes: no carrier, no rows
     { ToneScene sc(48000, 1.0, 2); auto t = runChunks(x40::FreqAcc, 48000, 600.0, std::ref(sc), 0, 10e6, 1.0); CHECK(t.rows.empty(), "false rows %zu", t.rows.size()); }
     printf(fails ? "x40 freqacc: %d FAILED\n" : "x40 freqacc: ok\n", fails);

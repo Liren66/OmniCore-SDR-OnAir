@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Shared by the Mesh (LoRa) screens (mesh_*.cpp): the screen state, the band plans and the helpers more than one file uses.
 // Everything is in namespace meshui; the mode entry is kMeshUi (declared in modeui.cpp).
 // Included by mesh_ui.cpp, mesh_tables.cpp, mesh_lorawan_ui.cpp, mesh_views.cpp and mesh_settings_ui.cpp only.
@@ -7,6 +10,7 @@
 #include "dect2/packet/packet_aprs.h"
 #include "dect2/mesh/mesh_proto.h"
 #include "dect2/mesh/mesh_presets.h"
+#include "dect2/mesh/mesh_custom.h"
 #include "state/results_export.h"
 #include "dect2/mesh/mesh_report.h"
 #include <atomic>
@@ -22,7 +26,7 @@ struct Key { int proto; std::string name, secret; };
 
 struct State {
     bool loaded = false;
-    int view = 0;                                // 0 nodes, 1 map, 2 chat, 3 packets, 4 settings, 5 APRS stations, 6 LoRaWAN devices, 7 LoRaWAN frames, 11 MeshCore device
+    int view = 0;                                // 0 nodes, 1 map, 2 chat, 3 packets, 4 settings, 5 APRS stations, 6 LoRaWAN devices, 7 LoRaWAN frames, 11 MeshCore device, 12 direct messages
     bool rawView = false;                        // packets: the raw payload instead of the detail line
     adsbmap::View map;
     bool mapFit = true;                          // centre on the nodes until the user drags the map
@@ -36,7 +40,7 @@ struct State {
     int pushedRegion = -1, pushedProtocols = -1, pushedPresets = -1;
     // Meshtastic region / modem preset ("" = from the band plan) and the custom LoRa setting of each entry (prefs "meshCustom<mask>")
     std::string mtRegion, mtPreset = "LongFast", pushedMt = "-", pushedCustom = "-";
-    struct Custom { bool on = false; double mhz = 869.525, bwHz = 125000; int sf = 9, cr = 5, sync = 0x2B, preamble = 16; };
+    using Custom = dect2::MeshCustomLora;
     std::map<int, Custom> custom;                // by entry (subMask)
     int customEntry = -1;                        // the entry whose custom frequency was last applied
     double pushedTuned = 0;
@@ -120,6 +124,10 @@ void mapView(App& a, ImVec2 size);
 void nodeCard(const App& a);
 void chatView(const App& a);
 
+// mesh_dm_ui.cpp: direct messages
+void dmView(const App& a);
+void dmLines(const App& a, ImDrawList* dl);   // map lines between the two nodes of a DM thread
+
 // meshcore_ui.cpp: the MeshCore device (send and receive as a MeshCore companion node)
 void meshcoreTick(App& a);
 void meshcoreView(App& a);
@@ -129,6 +137,7 @@ void pushKeys(App& a);
 int effRegion(const App& a);
 bool planCombo(App& a, const char* id, int& r, bool shortNames);
 void applyRegion(App& a, int region);
+double planMhz(const App& a, int region);   // the frequency a plan tunes to for this mode entry
 State::Custom& customOf(const App& a);
 void settingsView(App& a);
 

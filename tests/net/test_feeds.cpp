@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Data feeds out: the formats (SBS, Beast, AIVDM, KISS, APRS-IS, ACARS / VDL2 JSON) and the feeds' sockets on localhost.
 #include "dect2/net/feeds.h"
 #include "dect2/ais/ais_proto.h"
@@ -151,6 +154,25 @@ static void testJson() {
     const std::string rmc = feedfmt::gnssRmc(fix), gga = feedfmt::gnssGga(fix);
     CHECK(rmc.rfind("$GPRMC,", 0) == 0 && rmc.find("*") != std::string::npos && rmc.size() >= 4 && rmc.substr(rmc.size() - 2) == "\r\n", "RMC: %s", rmc.c_str());
     CHECK(gga.rfind("$GPGGA,", 0) == 0 && gga.find("54") != std::string::npos, "GGA: %s", gga.c_str());
+    // GSA: GPS 4, 5, 9, 12, 24 with PDOP 2.5, HDOP 1.3, VDOP 2.1: one sentence without a system ID
+    GnssFix gsaFix = fix;
+    gsaFix.usedPrns = {4, 5, 9, 12, 24}; gsaFix.pdop = 2.5f; gsaFix.hdop = 1.3f; gsaFix.vdop = 2.1f;
+    const std::string gsa1 = feedfmt::gnssGsa(gsaFix);
+    CHECK(gsa1 == "$GPGSA,A,3,04,05,09,12,24,,,,,,,,2.5,1.3,2.1*39\r\n", "GSA one system: %s", gsa1.c_str());
+    // GPS 4, 5, GLONASS slot 3 (NMEA 67) and Galileo 7 (NMEA 307): one sentence per system, each with its system ID
+    gsaFix.usedPrns = {4, 5, 67, 307};
+    const std::string gsa2 = feedfmt::gnssGsa(gsaFix);
+    CHECK(gsa2 == "$GNGSA,A,3,04,05,,,,,,,,,,,2.5,1.3,2.1,1*36\r\n$GNGSA,A,3,67,,,,,,,,,,,,2.5,1.3,2.1,2*35\r\n"
+                  "$GNGSA,A,3,07,,,,,,,,,,,,2.5,1.3,2.1,3*32\r\n", "GSA three systems: %s", gsa2.c_str());
+    // GSV: GPS 3, 4, 6, 13, 22 (6 has no azimuth or C/N0) and GLONASS slot 5: GPS two sentences, GLONASS one; one talker per constellation
+    GnssFix gsvFix = fix;
+    auto sky = [](int sys, int prn, bool az, float el, float azd, float cn) { GnssSkySat k; k.sys = sys; k.prn = prn; k.hasAzEl = az; k.elDeg = el; k.azDeg = azd; k.cn0 = cn; return k; };
+    gsvFix.trackedSky = {sky(GnssGps, 22, true, 20.2f, 90.4f, 42), sky(GnssGps, 3, true, 45.2f, 123.4f, 40), sky(GnssGlonass, 5, true, 30.0f, 100.0f, 41),
+                         sky(GnssGps, 6, false, 0, 0, 0), sky(GnssGps, 13, true, 60.0f, 300.0f, 35), sky(GnssGps, 4, true, 15.0f, 270.0f, 38)};
+    const std::string gsv = feedfmt::gnssGsv(gsvFix);
+    CHECK(gsv == "$GPGSV,2,1,5,03,45,123,40,04,15,270,38,06,,,,13,60,300,35,1*6D\r\n$GPGSV,2,2,5,22,20,90,42,1*5C\r\n"
+                 "$GLGSV,1,1,1,05,30,100,41,1*7B\r\n", "GSV: %s", gsv.c_str());
+    CHECK(feedfmt::gnssGsv(GnssFix()).empty(), "GSV without a fix is empty");
     const std::string ble = feedfmt::bleJson("C0:FF:EE:12:34:56", "Lock", -42.5f);
     CHECK(ble.find("\"type\":\"ble\"") != std::string::npos && ble.find("\"mac\":\"C0:FF:EE:12:34:56\"") != std::string::npos && ble.find("\"rssi\":-42.5") != std::string::npos, "BLE JSON: %s", ble.c_str());
     CHECK(depth(ble) == 0, "BLE JSON balanced");

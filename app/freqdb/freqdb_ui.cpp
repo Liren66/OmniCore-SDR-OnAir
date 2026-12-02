@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Frequencies panel: the built-in frequency database (core/include/dect2/channels/freq_db.h, data/frequencies) and the user's own entries.
 // A window (View > Frequencies, Ctrl+Shift+F), an optional tab of the main screen, and the "Known frequencies" drop-down of the Tuner panel.
 // Tuning goes through the Memory panel's recall (memory_options.h), so the mode is switched and its tuning applied exactly as a recalled memory does.
 #include "airband/airport_ui.h"
+#include "dect2/common/diag.h"
 #include "../memory/memory_options.h"
 #include "../ui/ui_common.h"
 #include "dect2/channels/freq_db.h"
@@ -56,10 +60,10 @@ void saveUser() {
     {
         std::ofstream f(dect2::u8file(tmp), std::ios::binary);
         f << dect2::freqExportJson(u.user);
-        if (!f) { say(std::string(tr("Could not save ")) + path, true); return; }
+        if (!f) { DIAG(419776, "Writing the frequency list %s failed (the folder may be read-only or the disk full), so your entries were not saved.", path.c_str()); say(std::string(tr("Could not save ")) + path, true); return; }
     }
     std::filesystem::rename(dect2::u8file(tmp), dect2::u8file(path), ec);
-    if (ec) say(std::string(tr("Could not save ")) + path, true);
+    if (ec) { DIAG(322109, "Replacing the frequency list %s with its new copy failed, so your latest changes were not saved.", path.c_str()); say(std::string(tr("Could not save ")) + path, true); }
 }
 
 void saveFav() {
@@ -418,12 +422,19 @@ void freqdbWindow(App& a) {
     if (inputmap::pressed(inputmap::Action::FreqDbWin)) a.freqOpen = !a.freqOpen;   // Ctrl+Shift+F by default
     (void)io;
     if (!u.tabLoaded) { u.tabLoaded = true; a.freqTab = a.freqTab || plat::prefs().getB("freqTab", false); }
-    if (!a.freqOpen) return;
+    if (!a.freqOpen || freqdbInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
     firstWindowSize(820 * gUi, 480 * gUi);
     if (!ImGui::Begin(trw("Frequencies"), &a.freqOpen)) { ImGui::End(); return; }
+    if (!gNoOsWindows) {
+        if (ImGui::SmallButton(tr("Pop out"))) freqdbSetOwnWindow(true);
+        if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Pop out into a window of its own"));
+        ImGui::Separator();
+    }
     panelBody(a);
     ImGui::End();
 }
+
+void freqdbPanelBody(App& a) { panelBody(a); }
 
 void freqdbTabItem(App& a) {
     if (!a.freqTab) return;

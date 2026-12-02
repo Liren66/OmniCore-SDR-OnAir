@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Auto gain 3.6: per radio model (every profile of radioProfiles(), synthetic levels through the simulated front end), the SDRplay LNA / IF split by policy, and the
 // per-mode targets (which modes the refinement touches; every other mode keeps its class numbers).
 #include "../../core/src/source/sdrplay_api_min.h"
@@ -116,7 +119,7 @@ static void sdrplaySplit() {
 // the class numbers of every mode are kept except for the listed ones
 static void perMode() {
     int n = 0, changed = 0;
-    const int refined[] = {16, 18, 21, 22, 25, 26, 29, 30, 37, 46, 53, 67, 73};
+    const int refined[] = {16, 18, 21, 22, 25, 26, 28, 29, 30, 37, 46, 53, 67, 73};   // 28: airband AM bursts (0907028b6, applyAirbandGainProfile) sets peak-hold on purpose
     for (int std_ = 0; std_ < 1200; std_++) {
         const dect2::ModeTuning* mt = dect2::modeTuning(std_);
         if (!mt) continue;

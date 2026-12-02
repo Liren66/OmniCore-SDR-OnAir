@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Weather fax (HF radiofax) on USB audio (no radio): the decoder and an endless test-signal audio source.
 // Audio convention: real USB audio, black 1500 Hz, white 2300 Hz, any audio rate from 8 kHz (12 kHz recommended).
 #pragma once
@@ -48,6 +51,9 @@ public:
     void setNoiseFilter(bool on);       // weak signals: the noise-adaptive row filter (default on); off: the rows as measured (3.9)
     void setMaxLines(int n);            // image height limit, default 8000 (JMH charts run to 4500 lines, #390); the image stops growing there
     void reset();
+    void startNow();                    // the operator's Start now: a picture from the current sample on, with no phasing and no start tone;
+                                        // the line rate set (default 120 lpm), IOC 576 unless set. The lines are lined up by the slant and the caller's phase.
+    void stopNow();                     // ends the picture as a stop tone does
     void push(const float* audio, size_t n);
     FaxStatus status() const;
     bool latestImage(FaxImage& out, uint64_t& seq) const;   // true and a copy when the image changed since seq

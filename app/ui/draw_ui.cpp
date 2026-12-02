@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The classic interface's root: drawUI() runs one receiver's per-frame work and draws either the new interface (drawShell2)
 // or the classic layout (top rows, status bar, main tabs, list, constellations), then the floating windows.
 // Split from main.cpp.
@@ -66,6 +69,7 @@ static void tickReceiver(App& a) {
     voiceInversionTick(a);
     voiceKeysTick(a);
     timeMachineTick(a);
+    triggerTick(a);
     gainControl(a);
     followBandwidth(a);
     feedDirection(a);
@@ -222,6 +226,7 @@ static void classicShell(App& a, ImVec2 disp) {
     ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings);
     txViewSwitch(a);   // RX / TX, top left
     if (hamViewFlag()) { ImGui::BeginChild("##hambody", ImVec2(0, 0)); hamPanel(a); ImGui::EndChild(); }
+    else if (scanViewFlag()) { ImGui::BeginChild("##scanbody", ImVec2(0, 0)); scanPanel(a); ImGui::EndChild(); }
     else if (txViewFlag()) classicTx(a, disp);
     else classicRx(a, disp);
 }
@@ -229,6 +234,7 @@ static void classicShell(App& a, ImVec2 disp) {
 // the windows over the interface (passes, images, scanner, tours, feeds, map, rotator) and the per-frame ticks of the shared services
 static void floatingWindows(App& a, ImVec2 disp) {
     passesWindow(a);
+    soundCuesTick(a);
     schedulerWindow(a);
     recmgrWindow(a);
     satnogsWindow(a);
@@ -237,14 +243,11 @@ static void floatingWindows(App& a, ImVec2 disp) {
     rfiWindow(a);
     galleryWindow(a);
     scannerWindow(a);
-    scanViewWindow(a);
+    voiceScoutWindow(a);
     sweepWindow(a);
-    stationHealthWindow(a);
     stationWindow(a);
     heardWindow(a);
     insightWindow(a);
-    receptionDoctorWindow(a);
-    rfFingerprintWindow(a);
     wideAllWindow(a);
     trunkPoolWindow(a);
     calibrateFrequencyDraw(a);
@@ -261,6 +264,7 @@ static void floatingWindows(App& a, ImVec2 disp) {
     listenWizard(a, disp);
     wizard(a, disp);
     lessonsUi(a, disp);
+    starCard(a, disp);
     if (gIdentifyDev && a.engine.running() && ImGui::GetFrameCount() > 120) { gIdentifyDev = false; identifyStart(a, radioCenterMhz(a) * 1e6, 0, 0, radioCenterMhz(a) * 1e6); }
     identifyWindow(a);
     generalAutoFrame(a);
@@ -286,11 +290,13 @@ static void floatingWindows(App& a, ImVec2 disp) {
     pluginManagerWindow(a);
     msgdbWindow(a);
     watchlistWindow(a);
+    triggerWindow(a);
     ssbConvWindow(a);
     integrationsWindow(a);
     txTick(a);
     autodetTick(a);
     shareTick(a);
+    midiTick(a);
     remoteApiTick(a);
     mapWindow(a);
     propagationWindow(a);
@@ -393,5 +399,6 @@ void drawUI(App& a, ImVec2 disp, bool draw) {
     crashNotePopup(disp);
     codecNotePopup(disp);
     hiddenPopOut(a);
+    if (a.dabMode) dabSlideWindow(a);
     dockFrameEnd(a);
 }

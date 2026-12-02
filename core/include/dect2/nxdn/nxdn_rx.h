@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // NXDN receiver: NXDN48 (2400 symbols/s, 6.25 kHz) and NXDN96 (4800 symbols/s, 12.5 kHz) four-level FSK, conventional and trunked.
 //
 // The channel is mixed to 0 Hz, decimated (CIC, windowed-sinc) to 48 kHz and FM-demodulated; two symbol filters (one per rate) feed two
@@ -23,6 +26,7 @@ namespace dect2 {
 namespace voice { class Monitor; }
 
 struct NxdnTelemetry;   // nxdn_tel.h
+namespace nxdn { struct Msg; }
 
 class NxdnReceiver {
 public:
@@ -46,6 +50,7 @@ public:
     void setSilent(bool s);              // decode but never open the sound device
     void setVoiceMonitor(voice::Monitor* m);   // the monitor that picks and records the call (voice_monitor.h); default voice::monitor("nxdn") while not silent
     void setAudioTap(std::function<void(const float* x, size_t n)> cb);   // tests: the 8 kHz voice (mbelib only)
+    void setGrantSink(std::function<void(const nxdn::Msg&)> cb);          // every VCALL_ASSGN heard on a control channel (trunking: tpool::grantFromNxdn turns it into a grant)
     void setVoiceTap(std::function<void(const uint8_t bits[72])> cb);      // tests: every voice frame's 72 bits as received
 
 private:

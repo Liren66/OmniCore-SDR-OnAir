@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Internet TV: https on macOS through the system's own TLS (NSURLSession: the system trust store, no extra library, nothing to license).
 // Plain http never comes here (iptv_http.cpp does it with sockets). The response body is handed over as it arrives.
 #import <Foundation/Foundation.h>
@@ -5,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include "dect2/common/diag.h"
 
 @interface OnAirIptvDelegate : NSObject <NSURLSessionDataDelegate, NSURLSessionTaskDelegate>
 @property(nonatomic) std::mutex* mu;
@@ -88,7 +92,7 @@ std::unique_ptr<HttpBody> httpOpenPlatform(const std::string& url, const HttpOpt
     handled = true;
     @autoreleasepool {
         NSURL* nu = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
-        if (!nu) { r.error = "not a valid address"; return nullptr; }
+        if (!nu) { DIAG_DEBUG(864755, "The address is not a valid URL for NSURLSession, so it is not opened."); r.error = "not a valid address"; return nullptr; }
         auto b = std::make_unique<CocoaBody>();
         b->readMs = o.readTimeoutMs; b->cancel = o.cancel;
         NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:nu];
@@ -116,7 +120,7 @@ std::unique_ptr<HttpBody> httpOpenPlatform(const std::string& url, const HttpOpt
                 if (o.cancel && o.cancel->load()) { r.error = "stopped"; return nullptr; }
                 if (b->cv.wait_for(l, std::chrono::milliseconds(200)) == std::cv_status::timeout && std::chrono::steady_clock::now() >= end) { r.error = "the server did not answer in time"; return nullptr; }
             }
-            if (b->status == 0) { r.error = b->err.empty() ? "no answer from the server" : b->err; return nullptr; }
+            if (b->status == 0) { DIAG_DEBUG(967054, "NSURLSession got no answer from the server (%s), so the request fails.", b->err.empty() ? "no reason given" : b->err.c_str()); r.error = b->err.empty() ? "no answer from the server" : b->err; return nullptr; }
         }
         r.status = b->status; r.headers = b->headers; r.finalUrl = url;
         if (r.headers.count("content-type")) r.contentType = r.headers["content-type"];

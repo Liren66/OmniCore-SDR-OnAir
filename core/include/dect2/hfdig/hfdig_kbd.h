@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Keyboard-to-keyboard modes as one decoder of the HF digital receiver (hfdig_rx.h, decoder bit 32): Olivia, Contestia, MFSK,
 // THOR, DominoEX and Hellschreiber. One family runs at a time (setConfig); each is its own entry in the mode list (modes.cpp).
 // This header, hfdig_kbd*.cpp and app/hfdig/hfdig_kbd_ui.cpp belong to these modes alone. The parameters follow fldigi (GPL, w1hkj/fldigi):
@@ -49,6 +52,7 @@ struct KbdConfig {
     int variant = -1;                   // the others (-1: the default of the family)
     double centreHz = 1500;             // audio frequency of the middle of the signal
     bool autoCentre = true;             // look for the signal in the audio while none is locked
+    bool edgeTones = false;             // Olivia / Contestia transmitter: start and end the burst with the two edge tones (lowest and highest tone together, 1 s each)
     bool autoParams = false;            // Auto: the tones and bandwidth, or the variant, are found from the signal (kbdAutoAnalyse); the values above are then only the starting point
 };
 

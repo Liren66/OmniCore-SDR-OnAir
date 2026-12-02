@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // D-STAR screens: the current call (callsigns, repeaters, flags, message, position, voice), the call log, the slow data messages, the
 // positions on a map (the ADS-B map underneath, as for APRS and M17), the calling-channel presets, and a "?" about the mbelib library the
 // voice needs (docs/CODECS.md).
+#include "dect2/dstar/dstar_slow.h"
 #include "app.h"
 #include "ease/ease_ui.h"
 #include "ui/kit/mode_panel.h"
@@ -82,6 +86,7 @@ void nowView(App& a) {
     else {
         kvRow(a, "RPT1 / RPT2", "%s / %s", n.rpt1.c_str(), n.rpt2.c_str());
         kvRow(a, "flags", "%s%s", n.flags.c_str(), n.headerFromSlow ? (n.lateEntry ? " (header from the slow data, joined late)" : " (header from the slow data)") : "");
+        kvRow(a, "flag bytes 2-3", "%s", dect2::dstar::flagBytesHex(n.flag).c_str());
         if (n.flag[0] & 0x08) { ImGui::TextDisabled("note"); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), "emergency flag set"); }
     }
     kvRow(a, "duration", "%.1f s, %u voice frames", n.durSec, n.voiceFrames);
@@ -90,6 +95,7 @@ void nowView(App& a) {
     if (!n.text.empty()) kvRow(a, "message", "%s%s", n.text.c_str(), n.textBlocks == 15 ? "" : " (part)");
     if (n.hasPos) kvRow(a, "position", "%.5f, %.5f", n.lat, n.lon);
     if (!n.gps.empty()) kvRow(a, "GPS text", "%s", n.gps.c_str());
+    for (const auto& r : n.slowRaw) if (!r.empty()) kvRow(a, "slow data", "%s", r.c_str());
     if (n.squelch >= 0) kvRow(a, "code squelch", "%d", n.squelch);
     kvRow(a, "bit errors", "%.2f %% (header and data syncs)", n.berPct);
 }
@@ -181,11 +187,13 @@ void mapView(App& a) {
             const float r = 5.f * gUi;
             dl->AddCircleFilled(q, r, v.dprs ? IM_COL32(110, 150, 240, 255) : IM_COL32(90, 200, 220, 255));
             dl->AddCircle(q, r, IM_COL32(0, 0, 0, 160), 16, 1.f);
+            if (adsbmap::labelsAt(S.map.zoom, false)) {
             const std::string lb = v.call.empty() ? std::string("?") : v.call;
             const ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
             const ImVec2 lp(q.x + 10 * gUi, q.y - ts.y * 0.5f - 2 * gUi);
             dl->AddRectFilled(lp, ImVec2(lp.x + ts.x + 8 * gUi, lp.y + ts.y + 4 * gUi), IM_COL32(10, 12, 14, 210), 2.f);
             dl->AddText(ImVec2(lp.x + 4 * gUi, lp.y + 2 * gUi), IM_COL32(235, 238, 240, 255), lb.c_str());
+            }
         }
     }
     dl->PopClipRect();
@@ -236,7 +244,7 @@ void tab(App& a) {
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    if (resultsClearButton("dstar")) a.engine.dstar().clearResults();
+    if (resultsClearButton("dstar")) a.engine.clearResults(35);   // also the whole-span receivers
     const auto& log = a.rx.dstar.log;
     if (!ImGui::BeginTable("##dstarl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);

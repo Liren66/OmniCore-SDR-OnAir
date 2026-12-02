@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Decoded results that outlive mode switches, retunes, restarts and the program itself (engine.h: clearResults ... refreshIdle).
 // Every receiver keeps its lists through reset() and configure(); here they are cleared on the user's Clear, and saved to and loaded
 // from one file per receiver (results_io.h format: a file of another build fails its signature check and is discarded).
@@ -10,6 +13,7 @@
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include "dect2/common/diag.h"
 
 namespace dect2 {
 
@@ -32,9 +36,9 @@ bool writeFile(const std::filesystem::path& p, const std::string& data) {
     tmp += ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
+        if (!f) { DIAG(716622, "The results file %s.tmp could not be created, so the results were not saved.", p.string().c_str()); return false; }
         f.write(data.data(), (std::streamsize)data.size());
-        if (!f) return false;
+        if (!f) { DIAG(926519, "Writing the results file %s.tmp failed (the disk may be full), so the results were not saved.", p.string().c_str()); return false; }
     }
     std::error_code ec;
     std::filesystem::rename(tmp, p, ec);
@@ -86,6 +90,8 @@ std::vector<Engine::ResultSlot> Engine::resultSlots() {
         DECT2_RESULT_SLOT("iono", 53, rxIono_),
         DECT2_RESULT_SLOT("wifi", 55, rxWifi_),
         DECT2_RESULT_SLOT("rid", 57, rxRid_),
+        DECT2_RESULT_SLOT("p3i", 910, rxP3i_),
+        DECT2_RESULT_SLOT("espnow", 899, rxEspnow_),
         DECT2_RESULT_SLOT("nr", 58, rxNr_),
         DECT2_RESULT_SLOT("time", 59, rxTime_),
         DECT2_RESULT_SLOT("meteor", 60, rxMeteor_),

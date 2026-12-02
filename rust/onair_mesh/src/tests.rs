@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 //! Unit tests of the mesh layers that do not need the C++ reference.
 use crate::abi::S64;
 use crate::{aprs, lorawan, meshcore, meshtastic, pb, tables};
@@ -175,4 +178,127 @@ fn more_ports() {
     p.extend_from_slice(&252791000i32.to_le_bytes());
     p.extend_from_slice(&[0x18, 100, 0x60, 150, 1, 0x78, 7, 0x80, 1, 0xC0, 0x84, 0x3D]);
     assert_eq!(pay(3, &p), "54.67890, 25.27910, 100 m, 7 m/s, track 10.0, HDOP 1.50");
+}
+
+#[test]
+fn meshtastic_reaction_back_route_neighbours_and_licence() {
+    let c = meshtastic::Ctx { from: 1, to: 2, hop_start: 3, hop_limit: 3, packet_id: 1 };
+    // Text (portnum 1) with emoji (field 8, fixed32) = 1: a reaction
+    let react = [0x08u8, 0x01, 0x12, 0x02, b'o', b'k', 0x45, 1, 0, 0, 0];
+    let d = meshtastic::parse_data(&react).unwrap();
+    assert_eq!(d.emoji, 1);
+    assert_eq!(meshtastic::decode_port(&d, &c).detail.as_bytes(), b"reaction: ok");
+    // Traceroute reply (portnum 70, request_id 1): route_back 0x11223344, 0xAABBCCDD and snr_back 20 (5.0 dB)
+    let payload = [0x1Du8, 0x44, 0x33, 0x22, 0x11, 0x1D, 0xDD, 0xCC, 0xBB, 0xAA, 0x20, 20];
+    let mut tr = vec![0x08u8, 70, 0x35, 1, 0, 0, 0, 0x12, payload.len() as u8];
+    tr.extend_from_slice(&payload);
+    let d = meshtastic::parse_data(&tr).unwrap();
+    assert_eq!(
+        meshtastic::decode_port(&d, &c).detail.as_bytes(),
+        b"traceroute reply: !00000002 > !00000001, back !11223344 > !aabbccdd (SNR 5.0 dB)"
+    );
+    // Neighbour info: interval 300 s, five neighbours (none dropped after the fourth)
+    let mut nb = vec![0x18u8, 0xAC, 0x02];
+    for i in 1..=5u8 {
+        nb.extend_from_slice(&[0x22, 7, 0x08, i, 0x15, 0, 0, 0, 0]);
+    }
+    let mut nbi = vec![0x08u8, 71, 0x12, nb.len() as u8];
+    nbi.extend_from_slice(&nb);
+    let d = meshtastic::parse_data(&nbi).unwrap();
+    assert_eq!(
+        meshtastic::decode_port(&d, &c).detail.as_bytes(),
+        b"5 neighbors, every 300 s: !00000001 0.0 dB, !00000002 0.0 dB, !00000003 0.0 dB, !00000004 0.0 dB, !00000005 0.0 dB"
+    );
+    // NodeInfo with is_licensed (field 6) = 1
+    let info = [0x08u8, 4, 0x12, 12, 0x12, 1, b'A', 0x1A, 1, b'B', 0x28, 0, 0x38, 0, 0x30, 1];
+    let d = meshtastic::parse_data(&info).unwrap();
+    assert!(meshtastic::decode_port(&d, &c).detail.as_bytes().ends_with(b", licensed"));
+}
+
+#[test]
+fn environment_map_report_and_nodeinfo_fields() {
+    let c = meshtastic::Ctx { from: 1, to: 2, hop_start: 3, hop_limit: 3, packet_id: 1 };
+    let pay = |port: u8, p: &[u8]| {
+        let mut v = vec![0x08, port, 0x12, p.len() as u8];
+        v.extend_from_slice(p);
+        meshtastic::decode_port(&meshtastic::parse_data(&v).unwrap(), &c)
+    };
+    // Environment (telemetry.proto EnvironmentMetrics, field 3): temperature 21.5, humidity 40, pressure 1013, then IAQ 50 (7), lux 120 (9),
+    // wind direction 270 (13), wind speed 3.5 (14), gust 5.0 (16) and rain in the last hour 0.5 mm (19)
+    let mut e = vec![0x0D];
+    e.extend_from_slice(&21.5f32.to_le_bytes());
+    e.push(0x15);
+    e.extend_from_slice(&40.0f32.to_le_bytes());
+    e.push(0x1D);
+    e.extend_from_slice(&1013.0f32.to_le_bytes());
+    e.extend_from_slice(&[0x38, 50, 0x4D]);
+    e.extend_from_slice(&120.0f32.to_le_bytes());
+    e.extend_from_slice(&[0x68, 0x8E, 0x02, 0x75]);
+    e.extend_from_slice(&3.5f32.to_le_bytes());
+    e.extend_from_slice(&[0x85, 0x01]);
+    e.extend_from_slice(&5.0f32.to_le_bytes());
+    e.extend_from_slice(&[0x9D, 0x01]);
+    e.extend_from_slice(&0.5f32.to_le_bytes());
+    let mut tel = vec![0x1A, e.len() as u8];
+    tel.extend_from_slice(&e);
+    assert_eq!(
+        pay(67, &tel).detail.as_bytes(),
+        b"environment 21.5 C, 40 %, 1013 hPa, IAQ 50, lux 120.0, wind dir 270 deg, wind 3.5 m/s, gust 5.0 m/s, rain 1h 0.5 mm"
+    );
+    // MapReport (mqtt.proto): name "Nod", role 2, hardware 4, region 6 (EU_868), preset 0 (LONG_FAST), altitude 120 m
+    let m = [0x0A, 3, b'N', b'o', b'd', 0x18, 2, 0x20, 4, 0x30, 3, 0x38, 0, 0x58, 120];
+    assert_eq!(
+        pay(73, &m).detail.as_bytes(),
+        b"map report: Nod, region EU_868, preset LONG_FAST, role ROUTER, hw TBEAM, alt 120 m"
+    );
+    // region 99 and preset 40 are not in config.proto: numbers only
+    let m = [0x0A, 3, b'N', b'o', b'd', 0x30, 99, 0x38, 40];
+    assert_eq!(pay(73, &m).detail.as_bytes(), b"map report: Nod, region REGION_99, preset PRESET_40");
+    // NodeInfo: names, MAC address (field 4) and a 32 byte public key (field 8) 00..1f
+    let mut info = vec![0x12, 1, b'A', 0x1A, 1, b'B', 0x22, 6, 1, 2, 3, 4, 5, 0xAB, 0x42, 32];
+    info.extend(0u8..32);
+    let key: &[u8] = b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let o = pay(4, &info);
+    assert!(o.detail.as_bytes().ends_with(b", public key 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, MAC 01:02:03:04:05:ab"));
+    assert_eq!(o.node.unwrap().public_key.as_bytes(), key);
+fn meshcore_control_trace_anon_multipart_raw_advert_features() {
+    // direct CONTROL discover request: 0x80 | reply-prefix bit, filter 0x04 (repeaters), tag 0x44332211
+    let p = [(11 << 2) | 2, 0, 0x81, 0x04, 0x11, 0x22, 0x33, 0x44];
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], false);
+    assert_eq!(o.detail.as_bytes(), b"discover request, Repeater, tag 44332211, reply key prefix");
+    // discover response: 0x90 | repeater, request SNR -12 (-3.00 dB), same tag, 8-byte key prefix
+    let p = [(11 << 2) | 2, 0, 0x92, 0xF4, 0x11, 0x22, 0x33, 0x44, 1, 2, 3, 4, 5, 6, 7, 8];
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], false);
+    assert_eq!(o.detail.as_bytes(), b"discover response, Repeater, request SNR -3.00 dB, tag 44332211, key 0102030405060708");
+    // direct TRACE: tag 1, auth 0, flags 0 (1-byte hashes), hops 0a 1b 2c; path SNRs 5.00 and -2.00 dB
+    let p = [(9 << 2) | 2, 2, 20, 0xF8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0x1b, 0x2c];
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &p[2..4], &p[4..], false);
+    assert_eq!(o.detail.as_bytes(), b"trace 00000001, 3 nodes: 0a,1b,2c, SNR 5.00 -2.00 dB");
+    // direct ANON_REQ: dest hash 9c, sender key 10..2f (32 bytes), two MAC bytes
+    let mut p = vec![(7 << 2) | 2, 0, 0x9c];
+    p.extend(0x10u8..0x30);
+    p.extend_from_slice(&[0, 0]);
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], false);
+    assert!(o.detail.as_bytes().starts_with(b"to 9c, sender key 101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"));
+    // MULTIPART: 2 more packets, inner ACK with CRC 0x12345678
+    let p = [(10 << 2) | 2, 0, 0x23, 0x78, 0x56, 0x34, 0x12];
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], false);
+    assert_eq!(o.detail.as_bytes(), b"multipart, 2 more, inner ACK 12345678");
+    // RAW_CUSTOM: four payload bytes shown as hex
+    let p = [(15 << 2) | 2, 0, 0xde, 0xad, 0xbe, 0xef];
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], false);
+    assert_eq!(o.detail.as_bytes(), b"4 bytes: deadbeef");
+    // ADVERT (flood-free direct, no location): app flags 0x61 = chat + feature1 + feature2, feature1 0x1234, feature2 0x0001
+    let mut p = vec![(4 << 2) | 2, 0];
+    p.extend(std::iter::repeat(0x55u8).take(32 + 4 + 64));
+    p.extend_from_slice(&[0x61, 0x34, 0x12, 0x01, 0x00]);
+    let h = meshcore::parse_header(&p).unwrap();
+    let o = meshcore::decode(&h, &[], &p[2..], true);
+    assert!(o.detail.as_bytes().starts_with(b"(no name), Chat, feat1 0x1234, feat2 0x0001, signature ok"));
 }

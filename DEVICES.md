@@ -100,6 +100,20 @@ OnAir --device "SDRplay RSPduo YOUR_SERIAL Tuner 1 (native, experimental)" --fm 
 `--device` starts that source and leaves the receiver stopped if it is absent. Bare `--autostart` is a developer option that starts
 the synthetic test signal; its FM test tones are not a received station, even when a broadcast frequency is displayed.
 
+# WiNRADiO G33DDC (Excalibur Pro)
+
+**Not tested on a real G33DDC.** The driver (`core/src/source/source_g33ddc.cpp`) was written from WiNRADiO's public API specification
+(winradio.com/home/g33ddc_sdk-doc.htm) without the radio and without the header file. Windows only: it loads WiNRADiO's `G33DDCAPI.dll`, which
+comes with the G33DDC application (install that first, or copy the DLL next to `OnAir.exe`; use the 64-bit one with the 64-bit program).
+
+- Streams the radio's DDC1 I/Q (9 kHz to 50 MHz). The DDC type with the smallest sample rate that is at least the one asked for is used; the
+  rates come from the radio.
+- The gain slider (0 to 21 dB) is the input attenuator in 3 dB steps (21 dB: no attenuation). Radio settings: preamplifier and ADC dithering.
+- Only the first radio is used. The layout of the API's device list is read as documented, and the order of the callback structure is the one
+  the specification describes: if the radio does not appear or no samples arrive, that is the first place to look. Please report what the log
+  (onair.log) says.
+- The radio's own DDC2 channels, demodulators and audio are not used: OnAir demodulates.
+
 # Fobos SDR (RigExpert)
 
 Not tested on a radio yet: the driver was written against RigExpert's library source and checked with a stand-in for the library
@@ -138,7 +152,7 @@ OnAir drives the OmniCoreSDR (AD9361 + Zynq + CH32H417 USB 3 bridge, USB id 1a86
 (OCH, `omnicore.dll` / `libomnicore.so`, C ABI 1). The library is not shipped with OnAir; OnAir loads it at run time and the radio is listed
 only when it is found:
 
-- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 0.8.0. Firmware v2026.11.07 and newer (framed USB transport,
+- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 0.9.1. Firmware v2026.11.07 and newer (framed USB transport,
   `SDK_CMD_1.1` or later) needs OmniCore Host 0.6.0 or later; older Host versions refuse to open it.
 - Windows: install OmniCore Host 0.4.6 or later (0.4.7 for the RX RSSI) (`OmniCoreHost-<version>-win64-setup.exe`) and its libusbK driver (`och-driver install`).
   OnAir looks for `omnicore.dll` next to `OnAir.exe`, then in `C:\Program Files\OmniCore Host\bin`, then on the PATH.
@@ -191,6 +205,24 @@ says which library was loaded, how many radios it lists, and the firmware and US
   and the level at +100 kHz; `--matrix` goes through rates, frequencies, gains and the radio settings, `--tx` transmits a tone 100 kHz
   above `--txfreq` (default -70 dB) while receiving: connect a dummy load or an attenuator first
 
+# Aaronia SPECTRAN V6 and V6 ECO
+
+Experimental: written from Aaronia's public RTSA API samples and checked against a stand-in library
+(`tests/source/spectran_fake.cpp`). The V6 ECO has since run on a real device (receive, also below 5 MHz, and transmit); the full-size
+V6 has not. Receive (any rate through the RTSA API's IQ receiver, or the raw clock / decimation rates) and
+transmit (the TX option). It needs Aaronia's **RTSA-Suite PRO** (Windows or Linux, [aaronia.com/downloads](https://aaronia.com/downloads)),
+which OnAir does not ship; close the RTSA-Suite PRO before starting the device in OnAir. Install steps, what is unverified and a test
+checklist: [docs/SPECTRAN-V6.md](docs/SPECTRAN-V6.md).
+
+# Tektronix RSA306 (and RSA306B, RSA500A, RSA600A)
+
+Experimental, receive only, tried on an RSA306: Tektronix's USB real-time spectrum analysers through Tektronix's **RSA API** (Windows
+or Linux, a free download from tek.com: Support > Software, search for "RSA API"; the Windows version 5.6.0295 is
+[here](https://www.tek.com/en/support/software/application/rsa-application-programming-interface-api-for-64bit-windows-v560295)), which OnAir does not ship. Rates
+of 56 Msps divided by 1 to 4096 (OnAir takes the slowest one that carries the mode), 9 kHz to 6.2 GHz on the RSA306. Close SignalVu-PC
+before starting the device in OnAir; it stays connected to OnAir until OnAir is closed. Install steps, what was measured and a test
+checklist for the other models: [docs/TEKTRONIX-RSA.md](docs/TEKTRONIX-RSA.md).
+
 # LimeSDR Mini (and Mini 2)
 
 **Experimental: written from LimeSuite's public C API (`LimeSuite.h`) and tested only against a fake library. It has not run on a real
@@ -216,20 +248,25 @@ OnAir loads `libLimeSuite` at run time (no link dependency; the Windows packages
 
 # ELAD FDM-DUO (and FDM-S2 / FDM-SW2 family)
 
-**Through its USB sound card; needs a user test. There is no native driver.** ELAD publishes no SDK or protocol document that a program can build on
-(only a closed Windows ExtIO DLL for SDR#, HDSDR and similar, and the vendor's own FDM-SW2 program), and OnAir does not reverse-engineer closed
-software or load a Windows-only closed DLL. What the radio does offer openly is the USB layout: three USB 2.0 interfaces (CAT control, IQ data,
-and a USB sound card). So the IQ can be taken as a sound card:
+**CAT control plus its USB sound card; needs a user test. There is no native driver.** ELAD publishes no SDK or IQ protocol document that a program
+can build on (only a closed Windows ExtIO DLL for SDR#, HDSDR and similar, and the vendor's own FDM-SW2 program), and OnAir does not reverse-engineer
+closed software, the USB protocol, or load a Windows-only closed DLL. What the radio does document openly (its user manual) is the CAT command set
+(ASCII commands ending in a semicolon over a USB serial port, 8N1 at 9600, 38400, 57600 or 115200 bit/s, a Kenwood TS-480 subset plus ELAD's own
+commands) and the USB layout: CAT control, IQ data and a USB sound card. OnAir uses those two public parts together:
 
-1. Start ELAD's own software (FDM-SW2 on Windows) or tune the radio with Hamlib (`rigctl`, model "ELAD FDM-DUO") to the frequency you want, and
-   pick its IQ output at the highest rate the radio offers (up to 192 kHz).
-2. In OnAir choose the radio's capture device in the radio list (**Sound card: ...**), set **Mode** to *I/Q stereo* and the sample rate to the same
-   rate, and type the radio's centre frequency in the frequency field.
-3. A narrow band (up to the sound-card rate) is what this route gives; the radio's full 1 MHz-wide panorama needs its own application.
+1. In OnAir add the radio as a **Hamlib rig** (Add rig / Hamlib): the serial port of the DUO and the model **Elad FDM-DUO** (or **Kenwood TS-480**
+   if your Hamlib has no DUO entry). When the port's name says ELAD / FDM-DUO the setup offers that model first. Set **Sound card** to the radio's
+   IQ capture device, mode **I/Q stereo**, at the highest rate the radio offers (up to 192 kHz).
+2. OnAir and the rig now follow each other's frequency (receive only; OnAir never transmits through this entry). Without Hamlib, or for a first try,
+   tune the radio in ELAD's software or with `rigctl` and type the same frequency in OnAir.
+3. A narrow band (up to the sound-card rate) is what this route gives; the radio's full 1 MHz-wide panorama needs its own application, or the vendor
+   publishing its IQ stream format.
 
-On macOS and Linux the sound-card interface is a class-compliant USB audio device; Windows may need ELAD's driver for the IQ interface. The
-frequency is not followed automatically (OnAir has no CAT link to the DUO): change it in the ELAD software or with `rigctl`, and type the same
-value in OnAir. Not tried on a real FDM-DUO.
+On macOS and Linux the sound-card interface is a class-compliant USB audio device; Windows may need ELAD's driver for the IQ interface. Not tried on
+a real FDM-DUO or DUO-R: only the rig-name hint is tested (test rig_control), on simulated port names.
+
+What is missing for a native driver: a published description of the IQ USB endpoint (or a documented TCP/IP IQ server of ELAD's software). If ELAD
+publishes one, a source entry is small to add.
 
 # RFNM
 
@@ -440,6 +477,15 @@ A KiwiSDR (0 to 30 MHz, often a public receiver run by a volunteer) as a network
 **Find KiwiSDR...** for the public list. The Kiwi's 12 kHz IQ is interpolated to 252 kHz (1.008 MHz for the general receiver); HF digital, CW, PSK, JS8, HFDL,
 ALE and the general receiver work on that window. One connection per receiver, a growing pause before reconnecting, a clear message for busy / time limit.
 **Not tested on a real KiwiSDR**: only against a fake one (`test_kiwisdr`). What is verified, assumed and the etiquette: [docs/kiwisdr.md](docs/kiwisdr.md).
+
+# IQ stream (network)
+
+The IQ samples another program sends, over TCP (OnAir connects) or UDP (OnAir listens), as a network radio: **Network radios > IQ stream** or
+**IQ stream (UDP)**. Receive only: the sender has the receiver. With the stream's 36-byte header the frequency, the rate and the sample type
+(8-bit, 16-bit half float, 32-bit float) come from the stream and OnAir follows them; without a header the sample type (cu8, cs8, cs16, cf32, also
+big endian) and the rate are typed. The gain is digital, auto gain is off. Run on a real sender with the header and 8-bit samples (FM through a
+VPN, DAB up to a 16 MHz span on the same computer); the other sample types and the stream without a header only against a fake sender
+(`test_iqstream`). Format, measurements and messages: [docs/IQ-STREAM.md](docs/IQ-STREAM.md).
 
 # SDRplay nRSP-ST (network)
 

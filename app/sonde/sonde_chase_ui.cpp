@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radiosonde chase: the live position of a moving receiver (chase car) for the sonde map and the SondeHub station record, and the
 // "my station" mark of the map. Core: dect2/sonde/sonde_chase.h (NMEA serial or file, gpsd). Off until a source is chosen.
 #include "app.h"
@@ -63,7 +66,6 @@ bool sondeStationMark(App& a, dect2::SondeMapStation& st) {
 }
 
 void sondeChaseControls(App& a) {
-    (void)a;
     load();
     Cs& c = C();
     if (ImGui::Checkbox(tr("Show my station on the map##sondeme"), &c.showMe)) save();
@@ -89,4 +91,11 @@ void sondeChaseControls(App& a) {
         else ImGui::TextDisabled("%s", c.gps.status().c_str());
         ImGui::TextDisabled("%s", tr("With a GPS fix the map shows a chase car, and SondeHub's Chase car option sends this position."));
     } else if (!receiverLocationSet()) ImGui::TextDisabled("%s", tr("No location set yet: View > Map, Use as my location."));
+    // the antenna height and the NMEA output left this popup: one place for everything that sends or shares station data
+    ImGui::PushTextWrapPos(420 * gUi);
+    ImGui::TextDisabled("%s", tr("Own height (m) and the NMEA / serial output moved to Data feeds."));
+    ImGui::PopTextWrapPos();
+    if (ImGui::SmallButton(tr("Data feeds > My station##sondehintst"))) feedsOpenTab(a, kFeedsTabStation);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Data feeds > Serial / NMEA output##sondehintnm"))) feedsOpenTab(a, kFeedsTabNmea);
 }

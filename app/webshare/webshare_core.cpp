@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "webshare_core.h"
 #include "web/web_json.h"
 #include "web/web_policy.h"
@@ -203,7 +206,7 @@ std::string settingsToText(const ShareSettings& s) {
       << "rig=" << s.rig << "\nwhole_span=" << b(s.wholeSpan) << "\ncentre_mhz=" << num(s.centreMHz) << "\nspan_mhz=" << num(s.spanMHz) << "\nrate_auto=" << b(s.rateAuto)
       << "\nrate_msps=" << num(s.rateMsps) << "\ngain_manual=" << b(s.gainManual) << "\ngain_db=" << num(s.gainDb) << "\ndata_off=" << joinSet(s.dataOff)
       << "\nrestricted_on=" << joinSet(s.restrictedOn) << "\nlegal_ack=" << b(s.legalAck) << "\ndemods=" << s.demods << "\nmax_users=" << s.maxUsers << "\nuser_kbps=" << s.userKbps
-      << "\naudio_only=" << b(s.audioOnly) << "\nlimit_to_range=" << b(s.limitToRange) << "\npassword_hash=" << s.passwordHash << "\naccess_password=" << b(s.accessPassword) << "\nlink=" << s.link << "\nown_url=" << s.ownUrl << "\nlist_public=" << b(s.listPublic)
+      << "\naudio_only=" << b(s.audioOnly) << "\nlimit_to_range=" << b(s.limitToRange) << "\npassword_hash=" << s.passwordHash << "\naccess_password=" << b(s.accessPassword) << "\nlink=" << s.link << "\nown_url=" << s.ownUrl << "\nlist_web=" << b(s.listPublic) << "\npublic_tune=" << b(s.publicTune)
       << "\nname=" << s.name << "\ndesc=" << s.desc << "\nloc=" << s.loc << "\ncontact=" << s.contact << "\nradio_label=" << s.radioLabel << "\ndir_url=" << s.dirUrl
       << "\nloc_decimals=" << s.locDecimals << "\nreach=" << b(s.reach) << "\nrelay_url=" << s.relayUrl << "\ninvite_only=" << b(s.inviteOnly) << "\nmax_per_ip=" << s.maxPerIp
       << "\ncpu_cap_pct=" << s.cpuCapPct << "\nmax_kbps_total=" << s.maxKbpsTotal << "\nidle_min=" << s.idleMin << "\nsession_min=" << s.sessionMin << "\nport=" << s.port
@@ -270,7 +273,8 @@ ShareSettings settingsFromText(const std::string& text) {
         else if (k == "auto_apply") s.autoApply = flag(v, true);
         else if (k == "antenna") s.antenna = v;
         else if (k == "own_url") s.ownUrl = v;
-        else if (k == "list_public") s.listPublic = flag(v, false);
+        else if (k == "list_web") s.listPublic = flag(v, true);
+        else if (k == "public_tune") s.publicTune = flag(v, true);   // list_public (before 4.9) was written as 0 for everyone who never chose: not read
         else if (k == "name") s.name = v;
         else if (k == "desc") s.desc = v;
         else if (k == "loc") s.loc = v;
@@ -359,12 +363,29 @@ void setGroup(ShareSettings& s, const std::string& group, bool on) {
 }
 
 // ---------------------------------------------------------------- server settings
+bool listsOnShare(const ShareSettings& s) { return s.listPublic && s.link != "lan"; }
+
+std::string relayStatusUrl(const std::string& relayUrl) {
+    std::string u = relayUrl;
+    if (u.compare(0, 6, "wss://") == 0) u = "https://" + u.substr(6);
+    else if (u.compare(0, 5, "ws://") == 0) u = "http://" + u.substr(5);
+    else return "";
+    const size_t path = u.find('/', u.find("://") + 3);
+    const std::string origin = path == std::string::npos ? u : u.substr(0, path);
+    return origin + "/relay/v1/status";
+}
+
 std::string buildServerConf(const ShareSettings& s, const Plan& plan, int port, int apiPort, const std::string& publicUrl, const std::string& adminToken) {
     std::ostringstream c;
     c << "# written by OnAir (Server > Share on web); changes made here are overwritten\n"
       << "web=1\nweb_port=" << port << "\nweb_bind=" << (s.link == "lan" || (s.link == "own" && s.bindAll) ? "0.0.0.0" : "127.0.0.1") << "\nweb_name=" << s.name << "\n"
       << "port=" << apiPort << "\nlan=0\nweb_trust_proxy=" << (s.link == "lan" || s.link == "relay" || s.link == "tunnel" || s.link == "own" || s.link == "auto" ? 1 : 0) << "\n";
     if (s.link == "relay" || s.link == "auto") c << "web_relay=1\nweb_relay_url=" << s.relayUrl << "\n";
+    if (s.link != "lan") {
+        // listeners from the internet: "/" is the listener page (each tunes their own channel inside the capture; the radio's centre, gain and mode stay
+        // the owner's), and the browser app at /app/ only watches, with no password wall
+        c << "app_home=0\napp_public=1\napp_public_tune=" << (s.publicTune ? 1 : 0) << "\napp_public_max=" << std::clamp(s.maxUsers, 1, 200) << "\n";
+    }
     if (!s.antenna.empty()) c << "web_antenna=" << s.antenna << "\n";
     if (!s.tlsCert.empty()) c << "web_tls_cert=" << s.tlsCert << "\nweb_tls_key=" << s.tlsKey << "\n";
     c << "web_max_per_ip=" << std::clamp(s.maxPerIp, 1, 100) << "\nweb_cpu_cap_pct=" << std::clamp(s.cpuCapPct, 5, 100) << "\n";
@@ -403,7 +424,8 @@ std::string buildServerConf(const ShareSettings& s, const Plan& plan, int port, 
     }
     c << "web_decoders_off=" << off << "\n";
     if (s.legalAck) c << "web_legal_ack=" << onair_web::kLegalNoticeVersion << "\nweb_decoders_on=" << on << "\n";
-    if (s.limitToRange && s.allowRanges.empty()) c << "web_allow_range=" << rangeSpecMHz(plan.loHz, plan.hiHz) << "MHz\n";
+    // the shared span is always the listeners' range on the internet (a visitor may not tune outside it); on a LAN link the owner decides
+    if (s.allowRanges.empty() && (s.limitToRange || s.link != "lan")) c << "web_allow_range=" << rangeSpecMHz(plan.loHz, plan.hiHz) << "MHz\n";
     return c.str();
 }
 

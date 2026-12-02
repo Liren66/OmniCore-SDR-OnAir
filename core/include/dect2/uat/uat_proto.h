@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // UAT message decode: ADS-B reports, FIS-B text, TIS-B relay (C decode from dump978).
 #pragma once
 #include "dect2/uat/uat_nexrad.h"
@@ -23,5 +26,9 @@ struct UatDecoded {
 bool uatDecodeFrame(const UatRawFrame& raw, UatDecoded& out);
 
 std::string uatFisbProductName(uint16_t productId);
+
+// One frame as a line of the dump978 raw text format: "-<hex>;" for a downlink frame, "+<hex>;" for an uplink one, then "rs=N;" when
+// Reed-Solomon corrected N bytes. No newline.
+std::string uatRawLine(const UatRawFrame& raw);
 
 } // namespace dect2

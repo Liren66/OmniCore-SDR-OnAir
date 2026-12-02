@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // LoRa satellite screens: the frame table (time, satellite, SF, bandwidth, carrier offset = Doppler, Doppler rate, SNR, level, payload as hex and text),
 // the Doppler curve of the pass drawn from the frames, the preset list (public frequencies and settings with how sure we are: all of them unverified),
 // and the settings. Receive only. The pass planner (Satellites tab) names the satellite and starts this mode; it does not retune for the Doppler shift here:
@@ -6,6 +9,7 @@
 #include "dect2/lorasat/lorasat_presets.h"
 #include "dect2/lorasat/lorasat_rx.h"
 #include "dect2/lorasat/lorasat_tel.h"
+#include "state/results_export.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -77,6 +81,16 @@ void framesView(App& a) {
     if (t.presetRunning >= 0) ImGui::TextDisabled("preset: %s", dect2::lorasat::presets()[(size_t)t.presetRunning].name); else ImGui::TextDisabled("manual settings");
     flowNext(10 * gUi);
     if (ImGui::Button("Clear")) a.engine.lorasat().clearResults();
+    ImGui::SameLine();
+    {
+        static std::string note;
+        resexp::Table x; x.cols = {"time_utc", "satellite", "sf", "bw_khz", "doppler_hz", "rate_hz_s", "snr_db", "level_db", "crc", "payload_hex", "text"};
+        for (const auto& r : t.log)
+            x.add({clock(r.wallTime), r.sat, std::to_string(r.sf), resexp::num(r.bwHz / 1e3, 1), resexp::num(r.cfoStartHz, 0), resexp::num(r.rateHzS, 0),
+                   resexp::num(r.snrDb, 1), resexp::num(r.levelDb, 0), !r.hasCrc ? "none" : r.crcOk ? "ok" : "bad", r.hex, r.ascii});
+        resexp::saveButton(x, "lorasat_frames", note, "svlsf");
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     flowBreak();
     if (!ImGui::BeginTable("##lslog", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;

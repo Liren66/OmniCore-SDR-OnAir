@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Data feeds out to other programs: ADS-B (SBS-1 BaseStation and Beast TCP servers), AIS (NMEA over UDP), APRS (APRS-IS igate
 // client and a KISS TCP server), ACARS and VDL2 (acarsdec / dumpvdl2 JSON over UDP). All off until the user turns one on.
 // The decoders hand their results to Feeds::get(); the network work runs on the feeds' own thread. A decoder never waits:
@@ -40,6 +43,7 @@ struct FeedConfig {
     AprsGateConfig aprsGate;                                   // rate limits and the duplicate window of the iGate (aprs_gate.h)
     std::vector<FeedTarget> targets;                           // outbound aggregator targets (feed_targets.h), each off until enabled
     std::vector<SondeUploadTarget> sondeTargets;               // radiosonde upload to APRS-IS aggregators (sonde_upload.h), each off until enabled
+    bool felinetOn = false; int felinetSsid = 0; std::string felinetId;   // CATS packets to FELiNET / aprs.fi (felinet.h): off by default; the random station id is made once and saved
     SondeHubConfig sondeHub;                                   // radiosonde upload to SondeHub (sondehub.h), off until enabled
     std::string stationId = "OnAir";                           // station_id in the ACARS / VDL2 JSON
 };
@@ -86,7 +90,11 @@ std::string acarsJson(const AcarsMessage& m, const std::string& station);
 std::string vdl2Json(const Vdl2Message& m, const std::string& station);
 std::string jsonEscape(const std::string& s);
 std::string gnssRmc(const GnssFix& f);
+std::string gnssVtg(const GnssFix& f);
 std::string gnssGga(const GnssFix& f);
+// GSA sentences (the satellites in the fix, DOPs), one per system when several are used; the sentences joined, empty without a fix
+std::string gnssGsa(const GnssFix& f);
+std::string gnssGsv(const GnssFix& f);
 std::string bleJson(const std::string& mac, const std::string& name, float rssi);
 // kind: "lora", "meshtastic", "meshcore", "lorawan", ... extra: more JSON object fields without braces (may be empty)
 std::string loraJson(const char* kind, const std::string& hex, float snrDb, double freqHz, int sf, const std::string& extra);

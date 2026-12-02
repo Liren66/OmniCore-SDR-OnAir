@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DVB-T and DVB-T2 through a lossy USB link (a PlutoSDR on its USB 2 cable run above the ~4 Msps it carries, rate_choice.h linkRateFor):
 // gaps of 1-10 ms of lost samples, spaced so 0.5 %, 2 % or 5 % of the samples are gone (tests/common/impair.h drop). Prints the packet (DVB-T)
 // and baseband-frame (DVB-T2) error rates, which are what the app can promise, and checks them against limits. Each gap moves the symbol
@@ -123,7 +126,8 @@ static void t2Case(Loss l) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
-    for (int i = 0, still = 0; i < 1500 && still < 300; i++) {
+    // 1 s with no new result ends the wait (was 3 s on every round trip: an error-correction block takes milliseconds; docs/CI-FAST.md (4.7))
+    for (int i = 0, still = 0; i < 1500 && still < 100; i++) {
         size_t n0; { std::lock_guard<std::mutex> lk(mu); n0 = results.size(); }
         r.telemetry(t, seq);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

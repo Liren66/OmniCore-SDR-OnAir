@@ -1,8 +1,8 @@
 --- a/src/capi/device.cpp
 +++ b/src/capi/device.cpp
-@@ -35,6 +35,19 @@
+@@ -30,6 +30,19 @@
          auto d = std::make_unique<och_device>();
-         d->open(match.front());
+         d->open(id);
          *out = d.release();
 +        return OCH_OK;
 +    });

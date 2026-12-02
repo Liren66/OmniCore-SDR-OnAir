@@ -1,9 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mode Builder receiver: the pipeline a definition describes, built at configure(). Mixer and decimating channel filter, demodulator
 // (envelope, frequency discriminator or carrier loop), matched filter, Gardner symbol clock with cubic interpolation, adaptive level
 // slicer (FSK / ASK) or decision-directed PSK carrier loop, then the frame engine: every polarity / PSK rotation and line-code phase is
 // searched for the sync word, and the frame after it is decoded (frames.cpp). Streams: feed() any number of samples, frames come out
 // of take(); flush() at the end of a recording.
 #include "dect2/modebuilder/modebuilder.h"
+#include "ofdm_rx.h"
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -63,6 +68,8 @@ struct Receiver::Impl {
     std::vector<float> Ssnr;
     std::vector<double> Tpos;
     long long symBase = 0, searchFrom = 0;
+    long long lockSym = -1;          // cyclic framing: where the next sync word is expected (-1: not locked)
+    int lockMiss = 0;                // cycles in a row without a good frame
     long long inCount = 0;
     // frame engine
     int needSyms = 0, syncSyms = 0, chunk = 256;
@@ -70,6 +77,14 @@ struct Receiver::Impl {
     std::mutex mu;
     std::vector<Frame> out;
     RxStats st;
+    // the Signal view: the symbol-timed values of the last kSigCap symbols
+    static constexpr size_t kSigCap = 2048;
+    mutable std::mutex sigMu;
+    std::vector<float> sigR;         // value at the strobe (FSK: in deviations; envelope: amplitude)
+    std::vector<uint8_t> sigLvl;
+    std::vector<cf> sigZ;            // PSK point after carrier recovery
+    size_t sigPos = 0, sigCnt = 0;
+    double sigLo = -1, sigHi = 1, sigCfreq = 0;
 
     explicit Impl(const Definition& def) : d(def) {}
 
@@ -166,13 +181,19 @@ struct Receiver::Impl {
         lo = -1; hi = 1;
         cph = 0; cfreq = 0; agc = 1; prevIdx = 0;
         S.clear(); Sopen.clear(); Ssnr.clear(); Tpos.clear();
+        {
+            std::lock_guard<std::mutex> sl(sigMu);
+            sigR.assign(kSigCap, 0.f); sigLvl.assign(kSigCap, 0); sigZ.assign(kSigCap, cf(0, 0));
+            sigPos = sigCnt = 0; sigLo = -1; sigHi = 1; sigCfreq = 0;
+        }
         symBase = 0; searchFrom = 0; inCount = 0;
+        lockSym = -1; lockMiss = 0;
         valueOf.assign((size_t)M, 0);
         for (int L = 0; L < M; L++) valueOf[(size_t)L] = !d.symbolMap.empty() ? d.symbolMap[(size_t)L] : (d.gray && M > 2) ? (L ^ (L >> 1)) : L;
         // what the frame engine must see after a sync word before it can decode the longest frame
         size_t needBits;
         if (d.lenMode == LenMode::EndFlag) needBits = (size_t)d.maxBytes * 8 + (d.bitStuffing ? (size_t)d.maxBytes * 8 / 5 + 1 : 0) + (size_t)d.flag.bits * 9;
-        else needBits = stage::codedBits(d, (size_t)d.longestFrameBytes() * 8);
+        else needBits = stage::chipBits(d, stage::codedBits(d, (size_t)d.longestFrameBytes() * 8));
         const double exp = stage::lineExpansion(d.line);
         needSyms = (int)std::ceil(needBits * exp / bps) + 12;
         syncSyms = (int)std::ceil(d.sync.bits * exp / bps) + 2;
@@ -182,6 +203,101 @@ struct Receiver::Impl {
         st = RxStats{};
         st.fs1 = fs1;
         st.symbolRateHz = Rs;
+    }
+
+
+    SignalView view() const {
+        SignalView v;
+        v.mod = d.mod;
+        v.levels = M;
+        std::lock_guard<std::mutex> sl(sigMu);
+        v.samples = sigCnt;
+        if (sigCnt < 64) return v;
+        v.have = true;
+        const size_t n = sigCnt, first = (sigPos + kSigCap - n) % kSigCap;
+        if (psk) {
+            // least-squares gain onto the ideal points: the displayed constellation and the EVM do not depend on the AGC's level
+            double num = 0;
+            for (size_t i = 0; i < n; i++) {
+                const size_t k = (first + i) % kSigCap;
+                const double ang = 2 * kPi * sigLvl[k] / M;
+                num += sigZ[k].real() * std::cos(ang) + sigZ[k].imag() * std::sin(ang);
+            }
+            const double gain = num > 1e-9 ? (double)n / num : 1.0;
+            double e2 = 0, p2 = 0;
+            for (size_t i = 0; i < n; i++) {
+                const size_t k = (first + i) % kSigCap;
+                const double ang = 2 * kPi * sigLvl[k] / M;
+                const double pe = wrap(std::atan2((double)sigZ[k].imag(), (double)sigZ[k].real()) - ang);
+                p2 += pe * pe;
+                const double dx = gain * sigZ[k].real() - std::cos(ang), dy = gain * sigZ[k].imag() - std::sin(ang);
+                e2 += dx * dx + dy * dy;
+            }
+            const double evm = std::sqrt(e2 / (double)n);
+            v.evmPct = 100 * evm;
+            // the decision is made on the phase: separation = angle between neighbouring points / rms phase error (the amplitude scatter
+            // is in the EVM but does not move a PSK decision)
+            const double sa = std::max(1e-6, std::sqrt(p2 / (double)n));
+            v.separation = std::min(99.0, (2 * kPi / M) / sa);
+            v.snrDb = -20 * std::log10(std::max(evm, 1e-6));
+            v.hasEbn0 = true;
+            v.ebn0Db = v.snrDb - 10 * std::log10((double)bps);
+            v.offsetHz = sigCfreq * Rs / (2 * kPi);
+            v.resolved = v.separation >= 4;
+            v.clusters = v.resolved ? M : 0;
+            const size_t keep = std::min<size_t>(n, 512);
+            for (size_t i = n - keep; i < n; i++) v.points.push_back(sigZ[(first + i) % kSigCap] * (float)gain);
+            return v;
+        }
+        const double sc = fsk ? dev : 1.0;
+        v.unit = fsk ? "Hz" : "";
+        std::vector<double> x(n);
+        std::vector<double> sum((size_t)M, 0.0), sum2((size_t)M, 0.0);
+        std::vector<size_t> cnt((size_t)M, 0);
+        for (size_t i = 0; i < n; i++) {
+            const size_t k = (first + i) % kSigCap;
+            x[i] = sigR[k] * sc;
+            const size_t L = std::min<size_t>(sigLvl[k], (size_t)M - 1);
+            sum[L] += x[i]; sum2[L] += x[i] * x[i]; cnt[L]++;
+        }
+        std::vector<double> srt = x;
+        std::sort(srt.begin(), srt.end());
+        double lo = srt[(size_t)((double)(n - 1) * 0.005)], hi = srt[(size_t)((double)(n - 1) * 0.995)];
+        for (int k = 0; k < M; k++) if (cnt[(size_t)k]) { const double c = sum[(size_t)k] / (double)cnt[(size_t)k]; lo = std::min(lo, c); hi = std::max(hi, c); }
+        const double pad = std::max((hi - lo) * 0.1, 1e-9);
+        v.histMin = lo - pad; v.histMax = hi + pad;
+        v.hist.assign(64, 0.f);
+        for (double xv : x) {
+            const int b = (int)std::floor((xv - v.histMin) / (v.histMax - v.histMin) * 64);
+            if (b >= 0 && b < 64) v.hist[(size_t)b] += 1.f;
+        }
+        // the slicer's thresholds now, and the midpoints of the measured level centres
+        for (int k = 0; k + 1 < M; k++) v.thresholds.push_back((sigLo + (k + 0.5) * (sigHi - sigLo) / (M - 1)) * sc);
+        bool all = true;
+        double var = 0;
+        size_t tot = 0;
+        std::vector<double> cen((size_t)M, 0.0);
+        for (int k = 0; k < M; k++) {
+            const size_t c = cnt[(size_t)k];
+            if (c < 3) { all = false; continue; }
+            cen[(size_t)k] = sum[(size_t)k] / (double)c;
+            var += sum2[(size_t)k] - (double)c * cen[(size_t)k] * cen[(size_t)k];
+            tot += c;
+        }
+        if (!all || tot == 0) return v;
+        const double sigma = std::max(std::sqrt(std::max(var, 0.0) / (double)tot), 1e-12 * std::max(1.0, std::fabs(hi - lo)));
+        double gap = 1e300;
+        for (int k = 0; k + 1 < M; k++) gap = std::min(gap, cen[(size_t)k + 1] - cen[(size_t)k]);
+        v.separation = std::min(99.0, gap / sigma);
+        v.snrDb = 20 * std::log10(std::max(v.separation, 1e-6) / 2);
+        for (int k = 0; k + 1 < M; k++) v.measuredThresholds.push_back((cen[(size_t)k] + cen[(size_t)k + 1]) / 2);
+        v.resolved = gap > 0 && v.separation >= 4;
+        if (v.resolved) {
+            v.clusters = M;
+            v.centres = cen;
+            if (fsk) { v.deviationHz = (cen.back() - cen.front()) / 2; v.offsetHz = (cen.back() + cen.front()) / 2; }
+        }
+        return v;
     }
 
     cf interp(double t) const {
@@ -369,6 +485,10 @@ struct Receiver::Impl {
         }
     }
 
+    // the Signal view takes a symbol only while the signal is really there: not in the squelch hang time after a burst, where the
+    // strobes sit on noise (it would smear every cluster), and not while the levels / the carrier loop settle at the start of a burst (24 symbols, PSK 48)
+    bool present() const { return open && sinceOpen > (psk ? 48 : 24) && pwS > noise * std::max(thrLin, 4.0); }
+
     void strobe() {
         const cf y = interp(tNext), ym = interp(tNext - sps / 2);
         sinceOpen++;
@@ -392,6 +512,12 @@ struct Receiver::Impl {
             e = (B - A) * Mi * 0.5;
             if (fsk && (std::fabs(r) > 1.4 || std::fabs(ym.real()) > 1.4 || std::fabs(yPrev.real()) > 1.4)) e = 0;   // a click (burst edge, impulse)
             yPrev = y;
+            if (present() && (!fsk || std::fabs(r) < 1.4)) {
+                std::lock_guard<std::mutex> sl(sigMu);
+                sigR[sigPos] = (float)r; sigLvl[sigPos] = (uint8_t)level;
+                sigPos = (sigPos + 1) % kSigCap; sigCnt = std::min(sigCnt + 1, kSigCap);
+                sigLo = lo; sigHi = hi;
+            }
         } else {
             const double a = std::abs(y);
             if (open) agc += 0.05 * (a - agc);
@@ -410,6 +536,12 @@ struct Receiver::Impl {
             const cf dz = z - zp;
             e = (dz.real() * zm.real() + dz.imag() * zm.imag()) * 0.5;
             yPrev = y;
+            if (present()) {
+                std::lock_guard<std::mutex> sl(sigMu);
+                sigZ[sigPos] = z; sigLvl[sigPos] = (uint8_t)idx;
+                sigPos = (sigPos + 1) % kSigCap; sigCnt = std::min(sigCnt + 1, kSigCap);
+                sigCfreq = cfreq;
+            }
             if (d.differential) { const int dv = ((idx - prevIdx) % M + M) % M; prevIdx = idx; level = dv; }
             else level = idx;
         }
@@ -466,6 +598,7 @@ struct Receiver::Impl {
         std::vector<Hit> hits;
         std::vector<uint8_t> chips;
         const bool gate = d.squelchDb > 0;
+        const int relaxMax = d.cycleSymbols > 0 && lockSym >= 0 ? std::max(d.syncMaxErrors, std::min(sl / 3, (sl - 1) / 2)) : d.syncMaxErrors;
         for (int v : variants) {
             variantBits(from, v, chips);
             for (int ph = 0; ph < phases; ph++) {
@@ -477,10 +610,12 @@ struct Receiver::Impl {
                     if ((int)i + 1 < sl) continue;
                     uint64_t x = wnd ^ want;
                     int errs = 0;
-                    while (x && errs <= d.syncMaxErrors) { x &= x - 1; errs++; }
-                    if (errs > d.syncMaxErrors) continue;
+                    while (x && errs <= relaxMax) { x &= x - 1; errs++; }
+                    if (errs > relaxMax) continue;
                     const long long chipStart = dc.pos[i + 1 - (size_t)sl];
                     const long long sym = from + chipStart / bps;
+                    // the flywheel: a damaged sync word is accepted where the cycle says one must be
+                    if (errs > d.syncMaxErrors && !(lockSym >= 0 && std::llabs(sym - lockSym) <= 1)) continue;
                     if (sym < searchFrom) continue;
                     if (gate && !Sopen[(size_t)(sym - symBase)]) continue;
                     hits.push_back({sym, errs, (int)decs.size(), ph, i + 1});
@@ -522,6 +657,7 @@ struct Receiver::Impl {
                 got.push_back(std::move(f));
                 cursor = std::max(hit.sym + 1, endS);
                 lastBad = -1000000;
+                if (d.cycleSymbols > 0) { lockSym = hit.sym + d.cycleSymbols; lockMiss = 0; }
             } else {
                 // a bad frame: shown only when asked, once per place, and only if no good frame starts at the same symbol
                 bool goodSame = false;
@@ -541,6 +677,11 @@ struct Receiver::Impl {
         }
         if (pending >= 0) searchFrom = std::max(cursor, pending);
         else searchFrom = std::max(cursor, final ? endSym : endSym - syncSyms - 8);
+        // cyclic framing: a cycle that passed without a good frame is skipped (the flywheel keeps turning for flywheelMisses cycles)
+        while (d.cycleSymbols > 0 && lockSym >= 0 && lockSym + 3 < searchFrom) {
+            lockSym += d.cycleSymbols;
+            if (++lockMiss > d.flywheelMisses) lockSym = -1;
+        }
         // drop the symbols nothing can use any more
         const long long keepFrom = std::max(symBase, searchFrom - 16);
         const size_t drop = (size_t)(keepFrom - symBase);
@@ -581,24 +722,33 @@ struct Receiver::Impl {
     }
 };
 
-Receiver::Receiver(const Definition& d) : p_(std::make_unique<Impl>(d)) { p_->configure(d.sampleRate, 0); }
+Receiver::Receiver(const Definition& d) {
+    if (d.mod == Mod::OFDM) { o_ = std::make_unique<OfdmImpl>(d); o_->configure(d.sampleRate, 0); }
+    else { p_ = std::make_unique<Impl>(d); p_->configure(d.sampleRate, 0); }
+}
 Receiver::~Receiver() = default;
-void Receiver::configure(double rate, double extra) { p_->configure(rate, extra); }
-void Receiver::feed(const cf* iq, size_t n) { p_->feed(iq, n); }
+void Receiver::configure(double rate, double extra) { if (o_) o_->configure(rate, extra); else p_->configure(rate, extra); }
+void Receiver::feed(const cf* iq, size_t n) {
+    if (o_) { o_->feed(iq, n); o_->process(false); }
+    else p_->feed(iq, n);
+}
 void Receiver::flush() {
+    if (o_) { o_->flush(); return; }
     // push the last symbols through the filters, then decode what is left
     std::vector<cf> z((size_t)std::min<double>(p_->fsIn, p_->taps.size() + (p_->sps * 8 + 16) * p_->D), cf(0, 0));
     p_->feed(z.data(), z.size());
     p_->process(true);
 }
 std::vector<Frame> Receiver::take() {
+    if (o_) return o_->take();
     std::lock_guard<std::mutex> lk(p_->mu);
     std::vector<Frame> v;
     v.swap(p_->out);
     return v;
 }
-RxStats Receiver::stats() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->st; }
-const Definition& Receiver::definition() const { return p_->d; }
+SignalView Receiver::signalView() const { return p_ ? p_->view() : SignalView{}; }
+RxStats Receiver::stats() const { if (o_) return o_->stats(); std::lock_guard<std::mutex> lk(p_->mu); return p_->st; }
+const Definition& Receiver::definition() const { return o_ ? o_->d : p_->d; }
 
 std::vector<Frame> decodeIq(const Definition& d, const std::vector<cf>& iq, double fs, double extra, RxStats* stats) {
     Receiver r(d);

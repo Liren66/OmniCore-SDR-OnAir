@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 'use strict';
 // End to end on 127.0.0.1: the real relay, a fake OnAir host (signs the hello like onair-server) and a fake browser. Nothing leaves this computer.
 const test = require('node:test');
@@ -116,8 +119,7 @@ test('directory lists only hosts that opted in', async () => {
   const a = await fakeHost(port, keypair(), { public: true, name: 'Public one' });
   const b = await fakeHost(port, keypair(), { public: false, name: 'Private one' });
   const j = JSON.parse((await browser(port, DOMAIN, `GET /api/v1/servers HTTP/1.1\r\nHost: ${DOMAIN}\r\n\r\n`)).text.split('\r\n\r\n')[1]);
-  assert.strictEqual(j.servers.length, 1); assert.strictEqual(j.servers[0].name, 'Public one');
-  assert.match(j.servers[0].url, /^https:\/\//);
+  assert.strictEqual(j.servers.length, 0);   // not listed by the relay any more: see relay.js listing()
   a.destroy(); await wait(100);
   const j2 = JSON.parse((await browser(port, DOMAIN, `GET /api/v1/servers HTTP/1.1\r\nHost: ${DOMAIN}\r\n\r\n`)).text.split('\r\n\r\n')[1]);
   assert.strictEqual(j2.servers.length, 0);

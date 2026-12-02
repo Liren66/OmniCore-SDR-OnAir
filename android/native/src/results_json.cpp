@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Telemetry of the active mode as JSON for the Kotlin screens (cards + tables). Modes with a dedicated exporter fill tables with the desktop's
 // column names; every other mode gets the common header, its one-line summary and its decoded lists as text (genericResults).
 #include "results_json.h"
@@ -163,6 +166,59 @@ void fm(Out& o, const FmTelemetry& f) {
     if (f.trafficAlert) o.card("Traffic", "announcement");
 }
 
+// The RDS items the station sends beyond the name and the text, as [label, value] rows for the phone's RDS panel (the desktop's "RDS details").
+std::string rdsRows(const FmTelemetry& f) {
+    const RdsInfo& r = f.rds;
+    std::string rows;
+    auto add = [&](const std::string& k, const std::string& v) { if (v.empty()) return; if (!rows.empty()) rows += ','; rows += "[" + q(k) + "," + q(v) + "]"; };
+    auto trim = [](std::string s) { while (!s.empty() && s.back() == ' ') s.pop_back(); size_t i = 0; while (i < s.size() && s[i] == ' ') i++; return s.substr(i); };
+    if (f.piCode) add("PI", fmt("%04X", f.piCode));
+    if (f.rdsSync) add("TP / TA / M/S", fmt("%s / %s / %s", f.trafficProgram ? "TP" : "-", f.trafficAlert ? "TA" : "-", f.music ? "music" : "speech"));
+    add("Long station name (LPS)", trim(r.longPs));
+    add("Programme type name (PTYN)", trim(r.ptyn));
+    if (r.ecc >= 0) add("Country code (ECC)", fmt("%02X  PI %04X", r.ecc, f.piCode));
+    if (r.language >= 0) add("Language", fmt("%s (%02X)", rdsLanguageName(r.language), r.language));
+    if (r.diKnown) {
+        std::string d;
+        auto flag = [&](int bit, const char* on, const char* off) { if (r.diKnown >> bit & 1) { if (!d.empty()) d += ", "; d += (r.di >> bit & 1) ? on : off; } };
+        flag(0, "stereo", "mono"); flag(1, "artificial head", "no artificial head"); flag(2, "compressed", "not compressed"); flag(3, "dynamic PTY", "static PTY");
+        add("Decoder identification (DI)", d);
+    }
+    if (r.clockUtc) {
+        const int64_t loc = r.clockUtc + (int64_t)r.clockOffsetMin * 60, day = loc / 86400, sec = loc % 86400;
+        const int64_t z = day + 719468, era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;   // civil date from days since 1970
+        const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        const int64_t mp = (5 * doy + 2) / 153, dd = doy - (153 * mp + 2) / 5 + 1, mm = mp < 10 ? mp + 3 : mp - 9, yy = yoe + era * 400 + (mm <= 2);
+        add("Station clock (CT)", fmt("%04d-%02d-%02d %02d:%02d (UTC%+d:%02d)", (int)yy, (int)mm, (int)dd, (int)(sec / 3600), (int)(sec / 60 % 60), r.clockOffsetMin / 60, std::abs(r.clockOffsetMin % 60)));
+    }
+    if (!r.afMhz.empty()) {
+        std::string a;
+        for (double m : r.afMhz) { if (!a.empty()) a += ", "; a += fmt("%.1f", m); }
+        add("Also on (AF, MHz)", a);
+    }
+    if (r.pinDay) add("Programme item (PIN)", fmt("day %d, %02d:%02d", r.pinDay, r.pinHour, r.pinMinute));
+    for (const auto& t : r.rtPlus) add(std::string("RT+ ") + t.name, t.text);
+    add("Enhanced RadioText (eRT)", r.ert);
+    for (const auto& e : r.eon) {
+        std::string x = e.ps.empty() ? "..." : trim(e.ps);
+        if (e.pty >= 0) x += fmt("  PTY %d", e.pty);
+        if (e.tp == 1) x += "  TP";
+        if (e.ta == 1) x += "  TA";
+        add(fmt("Other network (EON) %04X", e.pi), x);
+    }
+    if (!r.oda.empty()) {
+        std::string o;
+        for (const auto& p : r.oda) {
+            const char* n = p.first == 0x4BD7 ? "RT+" : p.first == 0x6552 ? "eRT" : (p.first == 0xCD46 || p.first == 0xCD47) ? "TMC" : nullptr;
+            if (!o.empty()) o += ", ";
+            o += n ? std::string(n) : fmt("%04X", p.first);
+            o += fmt(" %d%c", p.second / 2, p.second & 1 ? 'B' : 'A');
+        }
+        add("Data applications (ODA)", o);
+    }
+    return rows;
+}
+
 // ---- exporters added for the voice networks, aviation/satellite data links, DAB, SAME, BLE, ISM, mesh and the HF digital family ----
 std::string idOrQ(int64_t v) { return v < 0 ? std::string("?") : std::to_string(v); }
 std::string yn(bool b) { return b ? "yes" : ""; }
@@ -198,6 +254,12 @@ void textTable(Out& o, const char* name, const std::string& s, int maxLines = 40
     addTable(o, name, t);
 }
 
+// Which file is missing: the receiver loads the same files, with the same test, that Settings > Codecs shows as Installed.
+static std::string voiceMissing() {
+    return "not installed (silent): import libmbe.so or libmbe-neo.so (or an onair-codec-<id>.so plug-in) built for Android arm64-v8a in Settings > Codecs; "
+           "a file listed there as unusable does not load";
+}
+
 void dmr(Out& o, const DmrTelemetry& d) {
     static const char* const kind[] = {"Group voice", "Private voice", "All call", "Data", "Control"};
     static const char* const st[5] = {"-", "voice", "data", "idle", "control"};
@@ -207,7 +269,7 @@ void dmr(Out& o, const DmrTelemetry& d) {
     o.card("Slot 1 / 2", std::string(st[d.slot[0].state % 5]) + " / " + st[d.slot[1].state % 5]);
     o.card("BER", fmt("%.2f %%", d.ber * 100));
     o.card("Calls heard", std::to_string(d.calls));
-    o.card("Voice decoder", d.ambe ? "available" : "not installed (silent)");
+    o.card("Voice decoder", d.ambe ? "available" : voiceMissing());
     if (!d.cachInfo.empty()) o.card("CACH", d.cachInfo);
     Table t({"Slot", "Kind", "Source", "Target", "CC", "Seconds", "Voice frames", "FEC errors", "Flags", "Alias / note"});
     int n = 0;
@@ -232,7 +294,7 @@ void p25(Out& o, const P25Telemetry& p) {
     if (p.control) o.card("Control channel", "heard");
     if (p.site.valid) o.card("System / site", fmt("WACN %05X  sys %03X  site %d-%d", p.site.wacn < 0 ? 0 : p.site.wacn, p.site.sysId < 0 ? 0 : p.site.sysId, p.site.rfss, p.site.site));
     o.card("BER", fmt("%.2f %%", p.berPct));
-    o.card("Voice decoder", p.imbe ? "available" : "not installed (silent)");
+    o.card("Voice decoder", p.imbe ? "available" : voiceMissing());
     Table t({"Kind", "Source", "Target", "Seconds", "Frames", "BER %", "Freq MHz", "Flags", "Note"});
     static const char* const kind[] = {"Voice", "Grant", "Data"};
     int n = 0;
@@ -261,7 +323,7 @@ void nxdn(Out& o, const NxdnTelemetry& p) {
     if (p.baud) o.card("Rate", p.baud == 4800 ? "NXDN96 (4800)" : "NXDN48 (2400)");
     if (p.ran >= 0) o.card("RAN", std::to_string(p.ran));
     o.card("BER", fmt("%.2f %%", p.berPct));
-    o.card("Voice decoder", p.ambe ? "available" : "not installed (silent)");
+    o.card("Voice decoder", p.ambe ? "available" : voiceMissing());
     Table t({"Kind", "Source", "Target", "Type", "Seconds", "Frames", "BER %", "Flags", "Text"});
     static const char* const kind[] = {"Voice", "Status", "Data"};
     int n = 0;
@@ -281,7 +343,7 @@ void dpmr(Out& o, const DpmrTelemetry& p) {
     if (p.cc >= 0) o.card("Colour code", std::to_string(p.cc));
     if (p.channel) o.card("PMR446 channel", std::to_string(p.channel) + (p.scanning ? " (scanning)" : ""));
     o.card("BER", fmt("%.2f %%", p.berPct));
-    o.card("Voice decoder", p.ambe ? "available" : "not installed (silent)");
+    o.card("Voice decoder", p.ambe ? "available" : voiceMissing());
     Table t({"Kind", "Source", "Target", "CC", "Ch", "Seconds", "Frames", "BER %", "Flags", "Text"});
     static const char* const kind[] = {"Voice", "Status", "Message", "Packet"};
     int n = 0;
@@ -300,7 +362,7 @@ void dstar(Out& o, const DstarTelemetry& p) {
     common(o, p.state, p.snrDb, p.levelDb, p.cfoHz, p.blocksOk, p.blocksBad);
     o.card("Headers ok / bad", std::to_string(p.headersOk) + " / " + std::to_string(p.headersBad));
     o.card("BER", fmt("%.2f %%", p.berPct));
-    o.card("Voice decoder", p.ambe ? "available" : "not installed (silent)");
+    o.card("Voice decoder", p.ambe ? "available" : voiceMissing());
     Table t({"MY", "UR", "RPT1", "RPT2", "Seconds", "Frames", "BER %", "Position", "Message"});
     int n = 0;
     auto add = [&](const DstarCall& c) {
@@ -618,7 +680,7 @@ void cdrResults(Out& o, const CdrTelemetry& t, int listen, std::string& extra) {
     o.card("Carrier error", fmt("%.0f Hz", t.cfoHz));
     if (t.tm > 0) o.card("Transmission mode", std::to_string(t.tm));
     if (t.innerKhz > 0 || t.outerKhz > 0) o.card("Digital part", fmt("%d .. %d kHz either side", t.innerKhz, t.outerKhz));
-    o.card("LDPC ok / bad", std::to_string(t.blocksOk) + " / " + std::to_string(t.blocksBad));
+    o.card("Blocks ok / bad", std::to_string(t.blocksOk) + " / " + std::to_string(t.blocksBad));   // the shared label: the phone shows it under the SNR (#639)
     if (!t.network.empty()) o.card("Network", t.network);
     if (!t.country.empty()) o.card("Country", t.country);
     int playing = 0;      // the same choice as CdrReceiver makes for -1: the first audio service
@@ -705,7 +767,7 @@ void tvCards(Out& o, const RxTelemetry& rx) {
             o.card("System information", fmt("%s, rate %s, interleaver %d (index %d)", map[d.mapping], rt[d.rate], d.interleaver, d.siIndex));
         else o.card("System information", d.header >= 0 ? "not decoded yet" : "-");
         if (d.netMbps > 0) o.card("Payload rate", fmt("%.2f Mbit/s", d.netMbps));
-        o.card("LDPC ok / bad", std::to_string(d.blocksOk) + " / " + std::to_string(d.blocksBad));
+        o.card("Blocks ok / bad", std::to_string(d.blocksOk) + " / " + std::to_string(d.blocksBad));   // the shared label: the phone shows it under the SNR (#639)
         o.card("TS packets", std::to_string(d.packets));
         if (d.frames) o.card("Frames without a usable header", fmt("%.0f %%", d.frameLossPct));
         if (d.cwDropped) o.card("Codewords dropped (phone too slow)", std::to_string(d.cwDropped));
@@ -743,6 +805,8 @@ void genericResults(Out& o, const RxTelemetry& rx) {
 #include "results_generic_map.inc"
     default: break;
     }
+    // DRM: why there is no sound (e.g. a phone without an xHE-AAC decoder) is on the card list, past the generic cards' cap
+    if (rx.standard == 11 && !rx.drm.audioInfo.empty()) o.card("Audio", cell(rx.drm.audioInfo));
 }
 } // namespace
 
@@ -752,7 +816,8 @@ std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEns
     switch (rx.standard) {
     case 6: fm(o, rx.fm); extra = ",\"fm\":{\"ps\":" + q(rx.fm.psName) + ",\"rt\":" + q(rx.fm.radioText) + ",\"stereo\":" + (rx.fm.stereo ? "true" : "false") +
                                    ",\"rdsSync\":" + (rx.fm.rdsSync ? "true" : "false") + ",\"pty\":" + q(rx.fm.ptyText) + ",\"pi\":" + std::to_string(rx.fm.piCode) +
-                                   ",\"snrDb\":" + jsonNum(rx.fm.snrDb) + ",\"levelDbfs\":" + jsonNum(rx.fm.levelDbfs) + "}"; break;
+                                   ",\"snrDb\":" + jsonNum(rx.fm.snrDb) + ",\"levelDbfs\":" + jsonNum(rx.fm.levelDbfs) +
+                                   ",\"rdsRows\":[" + rdsRows(rx.fm) + "]}"; break;
     case 12: adsb(o, rx.adsb); break;
     case 15: ais(o, rx.ais); break;
     case 17: acars(o, rx.acars); break;

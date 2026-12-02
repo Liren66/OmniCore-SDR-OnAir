@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Helpers shared by several screens (see ui_common.h): clock text, key / value rows, the status-line IQ lamp and State label,
 // the map's zoom buttons and the wrapped-text tooltip.
 // Only screens that had the same lines written out use them; more can move here later.
@@ -55,10 +58,17 @@ void mapCornerButtons(adsbmap::View& map, bool& follow, const char* tileNote) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { map.zoom = std::max(adsbmap::kMinZoom, map.zoom - 1); follow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) follow = true;
+    if (ImGui::Button(tr("fit"))) follow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls(tileNote);
+}
+
+void helpHint(const char* label, const char* longText) {
+    ImGui::TextDisabled("%s", label);
+    ImGui::SameLine(0, 4 * gUi);
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, longText);
 }
 
 void wrapTooltip(float width, const char* text) {

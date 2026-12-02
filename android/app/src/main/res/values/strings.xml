@@ -23,6 +23,7 @@
     <string name="state_converging">Converging</string>
     <string name="state_locked">Locked</string>
     <string name="snr_db">SNR %1$s dB</string>
+    <string name="ok_bad">OK %1$s  BAD %2$s</string>
     <string name="spectrum_hint">Drag to tune, pinch to zoom</string>
     <string name="spectrum_title">Spectrum</string>
     <string name="waterfall_title">Waterfall</string>
@@ -37,6 +38,7 @@
     <string name="source_synth">Test signal</string>
     <string name="source_rtltcp">rtl_tcp</string>
     <string name="source_spy">SpyServer</string>
+    <string name="source_sdrpp">SDR++ server</string>
     <string name="source_file">IQ file</string>
     <string name="source_synth_note">A built-in test signal for the selected mode. Nothing is received or transmitted: use it to try the app without a radio.</string>
     <string name="host">Host</string>
@@ -46,6 +48,7 @@
     <string name="open_fdroid">F-Droid</string>
     <string name="open_driver">Open driver</string>
     <string name="driver_missing">The driver app is not installed.</string>
+    <string name="sdrpp_hint">SDR++ running as a server (sdrpp --server, default port 5259). It takes one client at a time: close other clients first.</string>
     <string name="spy_hint">A SpyServer on your network (an Airspy or RTL-SDR shared by a PC or a Raspberry Pi).</string>
     <string name="choose_file">Choose IQ file</string>
     <string name="no_file">No file chosen</string>
@@ -86,6 +89,7 @@
     <string name="update_check_now">Check now</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">OnAir is up to date.</string>
+    <string name="update_banner">Update %1$s is available. Tap to download and install it.</string>
     <string name="update_available">Version %1$s is available.</string>
     <string name="update_download">Download (%1$s)</string>
     <string name="update_download_anyway">Download anyway (the mirror alone vouches for the checksum)</string>
@@ -124,6 +128,7 @@
     <string name="fm_rds_none">no sync</string>
     <string name="fm_programme_type">Programme type</string>
     <string name="fm_pi">PI code</string>
+    <string name="fm_rds_details">RDS details</string>
     <string name="fm_force_mono">Mono switch is a desktop feature in this build</string>
     <string name="general_demod">Demodulator</string>
     <string name="general_squelch">Squelch</string>
@@ -200,6 +205,8 @@
 
     <!-- mode picker -->
     <string name="favourites">Favourites</string>
+    <!-- Android Auto: the folder with every radio the car can play -->
+    <string name="auto_all_radio">All radio</string>
     <string name="filter_hide_unused">Hide modes I do not use</string>
     <string name="filter_hide_unused_help">Modes you hide with Manage stay out of the list.</string>
     <string name="filter_only_capable">Only modes my radio can run</string>
@@ -316,6 +323,8 @@
     <string name="iq_share">Share recording</string>
     <string name="iq_save_downloads">Save to Downloads</string>
     <string name="iq_saved">Saved to Downloads/OnAir</string>
+    <string name="iq_autosave_on">Save to Downloads when finished: on</string>
+    <string name="iq_autosave_off">Save to Downloads when finished: off</string>
     <string name="iq_save_failed">Could not save to Downloads</string>
     <string name="iq_cap_title">Size limit</string>
     <string name="iq_cap_option">Limit %1$s</string>
@@ -325,4 +334,66 @@
     <string name="iq_not_started">Could not start the recording: %1$s</string>
     <string name="iq_needs_running">Start the receiver first</string>
     <string name="iq_privacy">Saved on this phone only. Nothing is uploaded; you choose where to share it.</string>
+    <string name="panel_drm_data">Data</string>
+    <string name="drm_slideshow">Slide show</string>
+    <string name="drm_journaline">Journaline</string>
+    <string name="drm_no_slide">No picture received yet. Slide show pictures appear here when the station sends them.</string>
+    <string name="drm_no_journaline">No Journaline page received yet. It can take a minute or two.</string>
+    <string name="drm_back">Back</string>
+    <string name="fox_title">Fox hunt</string>
+    <string name="fox_why">Fox hunt finds a hidden transmitter. Walk or drive with the phone and the radio: the signal strength is shown big and a beep gets higher and faster as you get closer. To place the readings on a map it needs your phone location while this screen is open. The location stays on the phone and nothing is uploaded.</string>
+    <string name="fox_allow">Allow location</string>
+    <string name="fox_denied">Location is off for OnAir. Allow it in the phone settings to use Fox hunt.</string>
+    <string name="fox_start">Start</string>
+    <string name="fox_pause">Pause</string>
+    <string name="fox_resume">Resume</string>
+    <string name="fox_clear">Clear</string>
+    <string name="fox_mark">Mark strongest</string>
+    <string name="fox_marked">Marked this spot.</string>
+    <string name="fox_beep">Beep</string>
+    <string name="fox_no_signal">No signal level yet: tune the frequency and start the radio.</string>
+    <string name="fox_strength">Signal strength, dB</string>
+    <string name="fox_gps">GPS %1$s   heading %2$s</string>
+    <string name="fox_turn">Turn slowly in place</string>
+    <string name="fox_turn_help">Hold the antenna pointing along the top of the phone and turn slowly one full circle. The strongest direction is the bearing.</string>
+    <string name="fox_turn_start">Start turning</string>
+    <string name="fox_turn_end">End turn (%1$d readings)</string>
+    <string name="fox_bearing">Bearing %1$d degrees, beam about %2$d degrees.</string>
+    <string name="fox_bearing_fail">Turn through at least three quarters of a full circle.</string>
+    <string name="fox_sat_clip">The input is overloaded. Lower the gain or add an attenuator, or the strength reading will be wrong near the transmitter.</string>
+    <string name="fox_sat_near">The signal is getting very strong. Lower the gain soon.</string>
+    <string name="fox_save_csv">Save CSV</string>
+    <string name="fox_save_gpx">Save GPX</string>
+    <string name="fox_saved">Saved.</string>
+    <string name="fox_save_failed">Could not save the file.</string>
+    <string name="fox_privacy">Saved where you choose; nothing is uploaded.</string>
+    <!-- Smartwatch alerts (4.8) -->
+    <string name="channel_watch">Watch-list alerts</string>
+    <string name="channel_watch_desc">A short alert when something on your watch list is received. Your smartwatch shows it too.</string>
+    <string name="watch_title">Watch alerts</string>
+    <string name="watch_send">Send alerts to my watch</string>
+    <string name="watch_send_help">When something on your list is received, OnAir sends a notification. A smartwatch paired with this phone shows it and can open the app or mute alerts for an hour. Off until you turn it on.</string>
+    <string name="watch_kind_aircraft">Aircraft (ICAO or callsign)</string>
+    <string name="watch_kind_ship">Ships (MMSI or name)</string>
+    <string name="watch_kind_ham">Ham call signs</string>
+    <string name="watch_kind_pager">Pager keywords or capcodes</string>
+    <string name="watch_kind_freq">Signals on a frequency (MHz)</string>
+    <string name="watch_kind_aircraft_short">ICAO</string>
+    <string name="watch_kind_ship_short">Ship</string>
+    <string name="watch_kind_ham_short">Call</string>
+    <string name="watch_kind_pager_short">Pager</string>
+    <string name="watch_kind_freq_short">Signal</string>
+    <string name="watch_add_kind">What to watch for</string>
+    <string name="watch_add_text">ICAO, MMSI, call sign, keyword or MHz</string>
+    <string name="watch_add">Add</string>
+    <string name="watch_remove">Remove</string>
+    <string name="watch_quiet">Quiet hours</string>
+    <string name="watch_quiet_help">No alerts between these hours.</string>
+    <string name="watch_quiet_from">From</string>
+    <string name="watch_quiet_to">Until</string>
+    <string name="watch_overhead">overhead</string>
+    <string name="watch_open">Open</string>
+    <string name="watch_mute_hour">Mute 1 h</string>
+    <string name="watch_digest_title">%d more on your watch list</string>
+    <string name="watch_digest_text">Open OnAir to see them.</string>
 </resources>

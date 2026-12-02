@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The engine's two worker threads: the spectrum thread (feedSpectrum, spectrumLoop) and the analysis thread (analysisLoop) that
 // moves samples from the ring into the active receiver.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/spec_light.h"
 #include "engine_internal.h"
 #include "dect2/source/converter.h"
 #include "dect2/net/share.h"
@@ -47,6 +51,9 @@ void Engine::spectrumLoop() {
     setThreadPriority(ThreadPriority::High);   // the display stays smooth (macOS: a performance core)
     cpu::bindThread(cpuSpec_.load());
     std::vector<cf32> chunk;
+    specLightStep_ = 0;
+    speclight::State light;   // #734: step the automatic bins down when this thread uses over 60% of real time
+    double busy = 0; auto winStart = std::chrono::steady_clock::now();
     for (;;) {
         cpu::tick();
         {
@@ -68,7 +75,18 @@ void Engine::spectrumLoop() {
         }
         analyzer_.feed(chunk.data(), chunk.size());
         zoom_.feed(chunk.data(), chunk.size());   // the zoom spectrum (nothing when off)
-        tSpec_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - a0).count();
+        const auto a1 = std::chrono::steady_clock::now();
+        const double dt = std::chrono::duration<double>(a1 - a0).count();
+        tSpec_ += dt; busy += dt;
+        if (const double wall = std::chrono::duration<double>(a1 - winStart).count(); wall >= 1.0) {
+            const int before = light.step;
+            speclight::update(light, busy / wall);
+            busy = 0; winStart = a1;
+            if (light.step != before) {
+                specLightStep_ = light.step;
+                if (specFft_.load() <= 0) analyzer_.resize(autoSpecBins());   // only the automatic size follows; a chosen one stays
+            }
+        }
         {   // the block's storage goes back for the next one
             std::lock_guard<std::mutex> lk(specQMu_);
             if (specFree_.size() < 8) specFree_.push_back(std::move(chunk));
@@ -151,6 +169,11 @@ void Engine::analysisLoop() {
         }
         size_t n;
         catchUp();
+        {   // the fast scan's pre-roll goes into the receiver first
+            std::vector<cf32> pre;
+            { std::lock_guard<std::mutex> lk(primeMu_); pre.swap(prime_); }
+            for (size_t o = 0; o < pre.size(); o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
+        }
         while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
         // 30 spectrum / telemetry updates a second; half of that in Low power mode, a few a second while the window is hidden and the user chose to save power
         next += std::chrono::milliseconds(power::pauseWhenHidden() ? 200 : power::lowPower() ? 66 : 33);
@@ -299,6 +322,7 @@ void Engine::analysisLoop() {
             } else autoSelect(rxTel_, dvbt && rxTel_.dvbt.tpsOk);
         }
         if (analyzer_.takeFrame(f)) {
+            if (src_ && !f.dbfs.empty()) { static thread_local WideLine wl; if (src_->wideSpectrum(f.dbfs.size(), wl) && wl.db.size() == f.dbfs.size()) f.dbfs = wl.db; }   // a KiwiSDR: its own waterfall, not the 12 kHz of IQ
             {
                 std::lock_guard<std::mutex> lk(specMu_);
                 spec_ = f;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // See avroad_rx.h. The receiver moves the signal to 0 Hz and hands it to the decoder of the active mode; it keeps the list of what was decoded.
 #include "avroad_int.h"
 #include "dect2/results/results_io.h"
@@ -36,10 +39,11 @@ struct AvRoadReceiver::Impl : Sink {
     std::function<void(const std::string&)> log;
 
     double now() const override { return fs > 0 ? (double)nIn / fs : 0; }
-    void row(const char* kind, const std::string& id, const std::string& text, float levelDb, const double* ll) override {
+    void row(const char* kind, const std::string& id, const std::string& text, float levelDb, const double* ll, const Motion& mo) override {
         if (v < 0) return;
         AvRoadRow r; r.timeSec = now(); r.kind = kind; r.id = id; r.text = text; r.levelDb = levelDb;
         if (ll) { r.hasPos = true; r.lat = ll[0]; r.lon = ll[1]; }
+        r.speedMs = mo.speedMs; r.headingDeg = mo.headingDeg; r.stationType = mo.stationType;
         rows[v].push_front(std::move(r));
         if (rows[v].size() > kMaxRows) rows[v].pop_back();
     }

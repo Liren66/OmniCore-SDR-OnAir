@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Pure helpers of the SoapySDR source: no SoapySDR types, so they are tested against a fake driver table without hardware.
 #pragma once
 #include <algorithm>
@@ -5,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <complex>
 #include <map>
 #include <string>
 #include <vector>
@@ -147,4 +151,43 @@ inline std::string busyHint(const std::string& what) {
     return {};
 }
 
+// Whether OnAir loads a SoapySDR module file found in a system folder (macOS: Homebrew, /usr/local). Modules are loaded here one by one so a bad one can be
+// left out: SoapySDRPlay's module calls the SDRplay API through a function pointer that is null when that library is not loadable, which crashed the whole
+// program while listing radios (issue #646). OnAir opens SDRplay radios with its own driver, so that module is not needed. `reason` says why not.
+inline bool moduleAllowed(const std::string& path, std::string* reason = nullptr) {
+    std::string base = path;
+    const size_t cut = base.find_last_of("/\\");
+    if (cut != std::string::npos) base = base.substr(cut + 1);
+    for (auto& c : base) c = (char)tolower((unsigned char)c);
+    if (base.empty()) { if (reason) *reason = "no file name"; return false; }
+    if (base.find("sdrplaysupport") != std::string::npos) { if (reason) *reason = "SDRplay radios are opened by OnAir's own driver (this module crashes when the SDRplay API is missing)"; return false; }
+    if (base.find(".dSYM") != std::string::npos || base.find(".dsym") != std::string::npos) { if (reason) *reason = "debug symbols"; return false; }
+    return true;
+}
+
+// #692: an opt-in 8-bit wire format (CS8) for PlutoSDR-type radios (also Tezuka firmware): half the bytes on the USB cable or the network
+inline bool isPlutoDriver(std::string driverKey) {
+    for (auto& c : driverKey) c = (char)std::tolower((unsigned char)c);
+    return driverKey.find("pluto") != std::string::npos || driverKey.find("tezuka") != std::string::npos;
+}
+// CS8 is asked for only when the user switched it on, the radio is a Pluto type and the driver lists CS8 among its stream formats
+inline bool useCs8(const std::string& driverKey, bool userOn, const std::vector<std::string>& formats) {
+    return userOn && isPlutoDriver(driverKey) && std::find(formats.begin(), formats.end(), std::string("CS8")) != formats.end();
+}
+// The Tezuka SoapyPlutoSDR module (F5OEO) sends the 8-bit wire only when the device is MADE with tezuka_format=CS8; asking for CS8 in
+// setupStream alone gives its ordinary path ("Using format CF32/CS8" without "Tezuka" in the log, no saving on the cable). So the
+// device arguments of a Pluto-type entry get the key when the user switched 8-bit on (other drivers and an existing key are left alone).
+inline std::string withTezukaFormat(const std::string& args, bool cs8On) {
+    if (!cs8On) return args;
+    std::string low = args;
+    for (auto& c : low) c = (char)std::tolower((unsigned char)c);
+    low.erase(std::remove(low.begin(), low.end(), ' '), low.end());
+    if (low.find("tezuka_format=") != std::string::npos) return args;
+    if (low.find("driver=tezuka") == std::string::npos && low.find("driver=plutosdr") == std::string::npos) return args;
+    return args + (args.empty() ? "" : ",") + "tezuka_format=CS8";
+}
+// Interleaved signed 8-bit I/Q to float, full scale 128 -> 1.0 (same scale as the 16-bit wire's 1/32768 after the driver's own scaling)
+inline void cs8ToCf32(const int8_t* in, std::complex<float>* out, size_t n) {
+    for (size_t i = 0; i < n; i++) out[i] = std::complex<float>((float)in[2 * i] * (1.0f / 128.0f), (float)in[2 * i + 1] * (1.0f / 128.0f));
+}
 }}  // namespace dect2::soapylogic

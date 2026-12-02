@@ -1,19 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // CW screens: the band presets (the CW segments of 160 to 10 m), the waterfall of the skimmer window (a click picks a signal), the table
 // of every signal (frequency, speed, SNR, text) and the focused signal's text in big letters, with the callsigns highlighted; the
 // sidetone switch for the focused signal (off until switched on).
 #include "app.h"
+#include "state/results_export.h"
 #include "../d40/d40_ui.h"
 #include "ham/ham_events_ui.h"
 #include "gfx/gfx.h"
 #include "dect2/cw/cw_morse.h"
 #include "dect2/cw/cw_rx.h"
 #include "dect2/cw/cw_tel.h"
+#include "dect2/cw/cw_keytrend.h"
+#include "ui/ui_common.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "../ui/font_size.h"
 
 namespace {
 
@@ -165,6 +172,15 @@ void waterfall(App& a, float h) {
 
 void signalTable(App& a, float h) {
     const dect2::CwTelemetry& t = a.rx.cw;
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"khz", "wpm", "snr_db", "call", "text"};
+        for (const auto& s : t.signals)
+            x.add({resexp::num(absKhz(a, s.offsetHz), 2), s.locked ? resexp::num(s.wpm, 0) : std::string(), resexp::num(s.snrDb, 0),
+                   s.calls.empty() ? std::string() : s.calls.back(), s.text});
+        resexp::saveButton(x, "cw_signals", saveNote, "svcwsig");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##cwsig", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("WPM"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Call and country")); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
@@ -206,7 +222,7 @@ void focusView(App& a) {
     for (const auto& c : f->calls) { ImGui::SameLine(0, 10 * gUi); hamCallText(c, a.freqMhz * 1e6 + f->offsetHz, "CW"); }
     ImGui::PopFont();
     if (ImGui::BeginChild("##cwbig", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
-        ImGui::PushFont(a.mono, ImGui::GetFontSize() * 1.6f);
+        ImGui::PushFont(a.mono, fontBase() * 1.6f);
         richText(f->text, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x);
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
         ImGui::PopFont();
@@ -231,6 +247,51 @@ void tick(App& a) {
     S.wasRunning = true;
 }
 
+// One plot of the keying trend: the focused signal's points, a grey reference line at the ideal value.
+void keyTrendPlot(const dect2::cw::KeyTrend& kt, dect2::cw::KeyMetric m, const char* id, const char* ylabel, double ymin, double ymax,
+                  double ideal, ImVec2 size) {
+    std::vector<double> xs, ys;
+    kt.series(m, xs, ys);
+    if (!plt::BeginPlot(id, size, plt::Flags_NoLegend | plt::Flags_NoTitle)) return;
+    const double x0 = xs.empty() ? 0 : xs.front(), x1 = xs.empty() ? 60 : std::max(xs.back(), x0 + 60);
+    plt::SetupAxes(tr("seconds"), ylabel, 0, 0);
+    plt::SetupAxisLimits(plt::X1, x0, x1, plt::Cond_Always);
+    plt::SetupAxisLimits(plt::Y1, ymin, ymax, plt::Cond_Always);
+    if (ideal > 0) {
+        const double rx[2] = {x0, x1}, ry[2] = {ideal, ideal};
+        plt::Spec r; r.LineColor = pal::grey(0.5f);
+        plt::PlotLine("ideal", rx, ry, 2, r);
+    }
+    if (!xs.empty()) {
+        plt::Spec sp; sp.LineColor = pal::accent(); sp.LineWeight = 1.6f;
+        plt::PlotLine("trend", xs.data(), ys.data(), (int)xs.size(), sp);
+    }
+    plt::EndPlot();
+}
+
+// The keying quality of the focused signal, a point a second since it was focused (a new focus or a new session starts over).
+void keyTrendCard(App& a) {
+    static dect2::cw::KeyTrend kt;
+    static int focusId = -1;
+    const dect2::CwTelemetry& t = a.rx.cw;
+    const dect2::CwSignal* f = dect2::cwFocus(t);
+    if ((f ? f->id : -1) != focusId) { kt.clear(); focusId = f ? f->id : -1; }
+    if (f && f->locked) kt.add(t.timeSec, f->wpm, f->dashRatio, f->charGapDots);
+    helpHint(tr("Keying trend"), tr("Speed, dit:dah ratio and character spacing of the focused signal, a point a second. Ideal keying: dashes 3 dots long (1:3) and gaps between characters 3 dots."));
+    ImGui::SameLine(0, 10 * gUi);
+    if (kt.size() == 0) { ImGui::TextDisabled("%s", tr("waiting for a locked signal")); }
+    else {
+        const dect2::cw::KeyMeans m = kt.means();
+        ImGui::Text("%.0f WPM, 1:%.1f, %.1f dots", m.wpm, m.dashRatio, m.gapDots);
+    }
+    const float gap = 8 * gUi, w = std::max(60.f, (ImGui::GetContentRegionAvail().x - 2 * gap) / 3.f), h = 110 * gUi;
+    keyTrendPlot(kt, dect2::cw::KeyMetric::Wpm, "##ktwpm", tr("WPM"), 0, 50, 0, ImVec2(w, h));
+    ImGui::SameLine(0, gap);
+    keyTrendPlot(kt, dect2::cw::KeyMetric::DashRatio, "##ktratio", tr("dash : dot"), 1, 5, dect2::cw::KeyTrend::kIdealDashRatio, ImVec2(w, h));
+    ImGui::SameLine(0, gap);
+    keyTrendPlot(kt, dect2::cw::KeyMetric::GapDots, "##ktgap", tr("gap, dots"), 1, 7, dect2::cw::KeyTrend::kIdealGapDots, ImVec2(w, h));
+}
+
 void tab(App& a) {
     load();
     presets(a);
@@ -241,12 +302,22 @@ void tab(App& a) {
     if (!live(a)) return;
     signalTable(a, std::max(80.f, ImGui::GetContentRegionAvail().y * 0.45f));
     ImGui::Spacing();
+    keyTrendCard(a);
+    ImGui::Spacing();
     d40CwCard(a, a.rx.cw);   // 4.0: stations heard, CQ callers (app/d40)
     focusView(a);
 }
 
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"call", "khz"};
+        for (const auto& s : a.rx.cw.signals)
+            for (const auto& c : s.calls) x.add({c, resexp::num(absKhz(a, s.offsetHz), 2)});
+        resexp::saveButton(x, "cw_callsigns", saveNote, "svcwcall");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##cwl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("kHz", ImGuiTableColumnFlags_WidthStretch);
     int n = 0;

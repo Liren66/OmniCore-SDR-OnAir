@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The status bar under the spectrum (lamps, lock state, signal readouts, level and quality gauges, advice) and the
 // gain control. Split from toolbar.cpp; the entry points statusBar() and gainControl() are declared in app.h.
 // Each line of the bar is one function: lamps, state and mode readouts, numbers, gauges, notes.
+#include "streamer.h"
 #include "../app.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/source/antenna_ports.h"
@@ -177,8 +181,7 @@ static void statusNotes(App& a, bool run, AdcStatus adc) {
         ImGui::AlignTextToFramePadding();
         if (a.sweep.active()) ImGui::TextColored(pal::heading(), tr("gain helper %d/%d ..."), std::max(0, a.sweep.current()) + 1, (int)a.sweep.entries().size());
         else if (autogainStatus(a)) {}
-        else if (gainOptStatus(a)) {}
-        else if (adc == AdcStatus::Overload) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), tr(a.agcOn ? "AGC is lowering the gain" : "reduce the gain (or enable AGC)"));
+        else if (adc == AdcStatus::Overload) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), tr(adcOverloadAdvice(a, N_("reduce the gain (or enable AGC)"))));
         else if (adc == AdcStatus::High) ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "%s", tr("ADC level high"));
         else if (adc == AdcStatus::Low) ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "%s", tr("ADC level low - raise the gain"));
         else if (adc == AdcStatus::NoSignal) ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "%s", tr("ADC sees almost nothing - antenna / gain?"));
@@ -187,22 +190,46 @@ static void statusNotes(App& a, bool run, AdcStatus adc) {
 }
 
 void statusBar(App& a) {
+    if (streamer::on()) {   // always visible while on, and one click ends it
+        ImGui::TextColored(pal::badRed(), "\xE2\x97\x8F"); ImGui::SameLine(0, 4 * gUi);
+        ImGui::TextDisabled("%s", tr("Streamer mode: location and addresses hidden"));   // a plain status, not a warning: dim text, like the transcript line
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Turn off"))) plat::prefs().setB("streamerMode", false);
+    }
     autodetStatus(a);   // "TV (auto)" / "Digital voice (auto)": what it found or is doing
     {   // live transcripts are on: always visible
         std::string t;
-        if (tx::indicator(t)) { ImGui::TextColored(pal::badRed(), "\xE2\x97\x8F"); ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(pal::warnAmber(), "%s", t.c_str()); }
+        if (tx::indicator(t)) { ImGui::TextColored(pal::badRed(), "\xE2\x97\x8F"); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%s", t.c_str()); }   // plain status, not a warning: normal dim text
     }
     // a radio on the network: the samples that did not arrive (the connection dropped and came back, or the receiver was too slow)
     if (a.engine.running() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].kind == DeviceInfo::Native &&
-        (a.devices[a.devIdx].board == "rtltcp" || a.devices[a.devIdx].board == "spyserver" || a.devices[a.devIdx].board == "sdrpp")) {
+        (a.devices[a.devIdx].board == "rtltcp" || a.devices[a.devIdx].board == "spyserver" || a.devices[a.devIdx].board == "sdrpp" || a.devices[a.devIdx].board == "iqstream")) {
+        // one chip; the details (rate, header, underruns) are in its tooltip
+        std::vector<std::string> det;
+        bool warn = false;
+        char b[256];
         const uint64_t lost = a.engine.droppedSamples();
-        if (lost) ImGui::TextColored(pal::warnAmber(), tr("Network radio: %llu samples lost (underruns)"), (unsigned long long)lost);
+        if (lost) { warn = true; snprintf(b, sizeof b, tr("Network radio: %llu samples lost (underruns)"), (unsigned long long)lost); det.push_back(b); }
+        IqStreamState iq;
+        if (a.devices[a.devIdx].board == "iqstream" && iqStreamState(a.devices[a.devIdx].nativeArgs, iq)) {
+            if (iq.header) snprintf(b, sizeof b, tr("IQ stream: %.6f MHz, %.6g Msps, %d-bit, %.1f Mbit/s"), iq.centreHz / 1e6, iq.rateHz / 1e6, iq.bits, iq.mbitPerSec);
+            else { if (!(iq.mbitPerSec > 0)) warn = true; snprintf(b, sizeof b, tr("IQ stream without a header: taken as %.6g Msps, %d-bit; %.1f Mbit/s arrive"), iq.rateHz / 1e6, iq.bits, iq.mbitPerSec); }
+            det.push_back(b);
+            if (iq.lostSamples) { warn = true; snprintf(b, sizeof b, tr("%llu samples of the stream lost"), (unsigned long long)iq.lostSamples); det.push_back(b); }
+        }
         RtlTcpThroughput tp;
         if (a.devices[a.devIdx].board == "rtltcp" && rtlTcpThroughput(a.devices[a.devIdx].nativeArgs, tp)) {
             const bool slow = tp.askedHz > 0 && tp.achievedHz < tp.askedHz * 0.95;
-            ImGui::TextColored(slow ? pal::warnAmber() : pal::okGreen(), tr("rtl_tcp: %.1f Mbit/s, %.2f of %.2f Msps"), tp.mbitPerSec, tp.achievedHz / 1e6, tp.askedHz / 1e6);
-            if (tp.lostBytes) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), tr("%llu bytes lost"), (unsigned long long)tp.lostBytes); }
-            if (slow) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "%s", tr("less than asked: the network or the server is the limit (8-bit IQ needs 16 Mbit/s per Msps; Wi-Fi often gives 100-300)")); }
+            if (slow) warn = true;
+            snprintf(b, sizeof b, tr("rtl_tcp: %.1f Mbit/s, %.2f of %.2f Msps"), tp.mbitPerSec, tp.achievedHz / 1e6, tp.askedHz / 1e6); det.push_back(b);
+            if (tp.lostBytes) { warn = true; snprintf(b, sizeof b, tr("%llu bytes lost"), (unsigned long long)tp.lostBytes); det.push_back(b); }
+            if (slow) det.push_back(tr("less than asked: the network or the server is the limit (8-bit IQ needs 16 Mbit/s per Msps; Wi-Fi often gives 100-300)"));
+        }
+        ImGui::TextColored(warn ? pal::warnAmber() : pal::okGreen(), "%s", warn ? tr("Network radio: check") : tr("Network radio: ok"));
+        if (ImGui::IsItemHovered() && !det.empty()) {
+            std::string tip;
+            for (const std::string& d : det) tip += (tip.empty() ? "" : "\n") + d;
+            ImGui::SetTooltip("%s", tip.c_str());
         }
     }
     // flowEnd(): the last group of the status line wraps too
@@ -212,8 +239,8 @@ void statusBar(App& a) {
             std::string l1, l2;
             if (mu->summary) mu->summary(a, l1, l2);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("State"); ImGui::SameLine();
-            ImGui::TextUnformatted(!a.engine.running() ? "stopped" : l2.empty() ? "running" : l2.c_str());
+            ImGui::TextDisabled("%s", tr("State")); ImGui::SameLine();
+            ImGui::TextUnformatted(!a.engine.running() ? tr("stopped") : l2.empty() ? tr("running") : l2.c_str());
             flowEnd(); return;
         }
     }
@@ -237,7 +264,6 @@ void statusBar(App& a) {
 }
 
 void gainControl(App& a) {
-    gainOptTick(a);
     if (!a.engine.running() || a.devices[a.devIdx].kind == DeviceInfo::File) { a.sweep = GainSweep(); return; }
     const DeviceInfo& cd = a.devices[a.devIdx];
     const bool generic = cd.isGeneric();

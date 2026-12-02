@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // CP16: fonts and recognition, the generator through the receiver (speeds, spacings, both sidebands, tuning error, clock error, noise), the
 // transmitter, and the CP16+ reference recordings (MIT, tests/cp16/data). Simulated signals only, apart from the CP16+ files (which are themselves
 // made by the CP16+ software, not received off the air).
@@ -160,6 +163,7 @@ static void testTx() {
     r.opt["cp16.base"] = 1200;
     const double rate = 250000;
     std::string err;
+    r.loop = false;   // one pass: the generator ends by itself
     auto g = makeCp16TxGenerator(r, rate, err);
     CHECK(g != nullptr, "tx: %s", err.c_str());
     if (!g) return;
@@ -182,6 +186,14 @@ static void testTx() {
     CHECK(peak < 1.0, "tx peak %.2f", peak);
     CHECK(fr >= 0.99, "tx: read %.0f %%", 100 * fr);
     if (gDebug && fr < 0.99) { std::printf("tx levels: state %d base %.1f spacing %.2f row %.1f ms snr %.1f\n", tel.state, tel.baseHz, tel.spacingHz, tel.rowSec * 1000, tel.snrDb); printPicture(tel, 0, 60); }
+    // loop: the same text goes on after the first pass (the generator does not end)
+    r.loop = true;
+    auto gl = makeCp16TxGenerator(r, rate, err);
+    CHECK(gl != nullptr, "tx loop: %s", err.c_str());
+    if (gl) {
+        for (int k = 0; k < blocks + 20; k++) gl->generate(buf.data(), buf.size());
+        CHECK(!gl->finished(), "tx loop: the transmission ended after one pass");
+    }
     TxRequest bad = r;
     bad.opt["cp16.spacing"] = 50;
     CHECK(makeCp16TxGenerator(bad, rate, err) == nullptr, "tx: 50 Hz spacing accepted");
@@ -302,6 +314,41 @@ static void testCp16Plus() {
     }
 }
 
+// One short pass, as typed into the transmitter: the text is sent once (no repeat), the receiver has listened to noise before and goes on listening after.
+// Issue 677: the text of a single short pass never showed up.
+static void testShortPass() {
+    struct SP { const char* text; double rate; double snr; double lead; };
+    const SP cases[] = {
+        {"\xE4\xBD\xA0\xE5\xA5\xBD", 250000, 200, 0.5},          // two characters, no noise, the transmitter's own lead
+        {"\xE4\xBD\xA0\xE5\xA5\xBD", 250000, 20, 4},
+        {"\xE4\xBD\xA0\xE5\xA5\xBD", 2000000, 20, 4},
+        {"CQ", 2000000, 20, 4},
+        {"BG1ABC", 2000000, 20, 4},
+        {"\xE6\xB5\x8B\xE8\xAF\x95", 2000000, 10, 8},
+        {"\xE6\x88\x91", 250000, 20, 4},                               // one character
+    };
+    for (const SP& c : cases) {
+        Cp16GenOptions o;
+        o.rate = c.rate; o.text = c.text; o.repeat = false; o.snrDb = c.snr; o.leadSec = c.lead; o.seed = 11;
+        o.dialOffsetHz = -cp16Tuning().tuneOffsetHz;
+        Cp16Generator gen(o);
+        Cp16Receiver rx;
+        if (gDebug) rx.setLogCallback([](const std::string& m) { std::printf("  log: %s\n", m.c_str()); });
+        rx.configure(c.rate);
+        rx.setSignalOffset(-cp16Tuning().tuneOffsetHz);
+        const size_t blk = (size_t)(c.rate / 10);
+        std::vector<cf32> buf(blk);
+        const double sec = o.leadSec + gen.messageSec() + 12;
+        for (double t = 0; t < sec; t += 0.1) { gen.generate(buf.data(), buf.size()); rx.feed(buf.data(), buf.size()); }
+        Cp16Telemetry tel;
+        rx.telemetry(tel, 0);
+        const double fr = readFraction(gen.cells(), tel.text);
+        std::printf("short pass %s at %.0f ksps, %.0f dB, lead %.1f s: state %d, %.1f ms rows, read %.0f %% \"%s\"\n", c.text, c.rate / 1000, c.snr, c.lead, tel.state, tel.rowSec * 1000, 100 * fr, tel.text.c_str());
+        CHECK(fr >= 0.99, "short pass \"%s\" (%.0f ksps, %.0f dB): read %.0f %% \"%s\"", c.text, c.rate / 1000, c.snr, 100 * fr, tel.text.c_str());
+        if (gDebug && fr < 0.99) printPicture(tel, 0, 60);
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);   // a crash keeps the lines before it
     const bool longRun = std::getenv("ONAIR_TEST_LONG") != nullptr;
@@ -334,6 +381,7 @@ int main() {
     for (const Case& c : cases) runCase(c, true);
     testNoise();
     testTx();
+    testShortPass();
     testCp16Plus();
     if (const char* crac = std::getenv("ONAIR_CP16_CRAC_WAV")) {
         const Cp16Telemetry t = runWav(crac, 8);

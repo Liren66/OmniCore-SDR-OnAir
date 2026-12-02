@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/uat/uat_proto.h"
 #include "dect2/uat/uat_decode_c.h"
 #include "dect2/uat/uat_frame.h"
@@ -47,7 +50,18 @@ static void testDecodeFrame() {
     CHECK(out.ac.icao == 0x7E6987, "icao");
 }
 
+static void testRawLine() {
+    UatRawFrame r;
+    r.dataBytes = 4; r.data[0] = 0x00; r.data[1] = 0x7E; r.data[2] = 0x69; r.data[3] = 0x87;
+    CHECK(uatRawLine(r) == "-007E6987;", "downlink line %s", uatRawLine(r).c_str());
+    r.rsErrors = 3;
+    CHECK(uatRawLine(r) == "-007E6987;rs=3;", "downlink with rs %s", uatRawLine(r).c_str());
+    r.uplink = true; r.rsErrors = 0;
+    CHECK(uatRawLine(r) == "+007E6987;", "uplink line %s", uatRawLine(r).c_str());
+}
+
 int main() {
+    testRawLine();
     testFecVector();
     testDecodeFrame();
     if (fails) { printf("%d failures\n", fails); return 1; }

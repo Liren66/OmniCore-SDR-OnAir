@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The GNSS receiver's private state (Impl) and its constants, shared by gnss_rx.cpp and the gnss_rx_*.cpp files that hold the bigger
 // member functions. Not part of the API.
 #pragma once
@@ -10,7 +13,11 @@
 #include "dect2/gnss/gnss_glo.h"
 #include "dect2/gnss/gnss_msg.h"
 #include "dect2/gnss/gnss_nav.h"
+#include "dect2/gnss/gnss_velocity.h"
+#include "gnss_kalman.h"
 #include "dect2/gnss/gnss_solve.h"
+#include "dect2/gnss/gnss_quality.h"
+#include <map>
 #include "dect2/gnss/gnss_track.h"
 #include "dect2/net/feeds.h"
 #include <algorithm>
@@ -20,6 +27,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <map>
 #include <mutex>
 
 namespace dect2 {
@@ -33,7 +41,7 @@ constexpr size_t kBlock = 16384;
 // 31 kHz on a HackRF (20 ppm) and 160 kHz on a dongle without one (100 ppm). The windows widen in that order while nothing is found.
 constexpr double kSatDopplerHz = 5500.0;
 constexpr double kMidHz = 45000.0, kWideHz = 170000.0;
-constexpr int kShortMs = 16, kLongMs = 64;
+constexpr int kShortMs = 16, kLongMs = 64, kMidMs = 128, kXLongMs = 256;
 
 struct SatNav {
     GpsEphemeris eph;            // the complete, consistent ephemeris
@@ -95,6 +103,14 @@ struct GnssReceiver::Impl {
     std::atomic<bool> cfoHintValid{false};
     std::atomic<int> acqRate{10};
     std::atomic<double> elMask{5.0};
+    std::atomic<int> smoothEpochs{100};
+    std::atomic<bool> kalmanOn{true};
+    std::map<int, SatQualityHistory> satQuality;   // per satellite (sys * 100 + prn): the last epochs, for the weights
+    GnssKalman kalman;                        // the position/velocity filter (gnss_kalman.cpp), fed by applyFix
+    // Carrier smoothing (Hatch) of the pseudoranges, one state per satellite (key: system * 256 + keyOf)
+    struct Hatch { int n = 0; double prS = 0, prRaw = 0, phaseM = 0; int clockOf = -1; };   // clockOf: the system whose clock unknown the range was taken against
+    std::map<int, Hatch> hatch;
+    void smoothPseudoranges(std::vector<GnssObs>& obs, std::vector<GnssMeasurement>& meas, const std::vector<size_t>& idx);
     std::atomic<double> hintLat{0}, hintLon{0};
     std::atomic<bool> hintValid{false};
     std::atomic<uint32_t> settingsGen{1};
@@ -140,7 +156,7 @@ struct GnssReceiver::Impl {
     int auxRoundHits = 0, auxEmptyRounds = 0;
     double auxIdleUntil = 0;
     uint32_t galRoundSeen = 0;
-    bool galLong = false;
+    bool galLong = false, galXLong = false;
     double codeRateFrac = 0;
     int galRoundHits = 0, galEmptyRounds = 0;
     double galIdleUntil = 0;
@@ -212,12 +228,17 @@ struct GnssReceiver::Impl {
     double clkOff = 0, clkAvg = 0, histNext = 0;
     uint64_t sbasTotal = 0;
     double cfoEst = 0, driftEst = 0;
+    struct RrPrev { double t = 0, cycles = 0; };
+    std::map<int, RrPrev> rrPrev;             // per satellite: the carrier of the last epoch (its change over the epoch is a far quieter Doppler than the tracker's instant one)
+    double velMidPrev[3] = {0, 0, 0}, velMidPrevT = -1e9;
+    std::vector<GnssRangeRateRow> rrRows;     // the Doppler range-rate rows of the last epoch (read by the velocity solve; part B's filter takes them too)
     bool cfoValid = false;
     // the search plan: the stage of widening while nothing is found, and the last frequency error that worked
     int stage = 0;
     uint32_t stageRounds = 0;
     int roundHits = 0, lastRoundHits = 0;   // finds in the round in progress and in the last one
     bool longRound = false;
+    int longLevel = 0;                      // with satellites locked: 0 short, 1 long (64 ms), 2 extra long (256 ms) rounds
     double lastCfo = 0;
     bool lastCfoValid = false;
     double firstLock = -1;
@@ -408,6 +429,8 @@ struct GnssReceiver::Impl {
     void measure(double S);
 
     // The receiver's own frequency error from the Doppler of the satellites: measured minus what the geometry says, and the clock drift
+    void runKalman(double S, const GnssSolution& sl, const std::vector<GnssObs>& obs);
+    void solveVelocity(const GnssSolution& sl, const std::vector<GnssObs>& obs, const std::vector<GnssMeasurement>& meas, const std::vector<size_t>& idx);
     void estimateClock(const GnssSolution& sl, const std::vector<GnssObs>& obs, const std::vector<GnssMeasurement>& meas, const std::vector<size_t>& idx, double tr0);
 
     void predictSky(double tow);

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 /* OnAir Web 3.9: the page. State, the API (fetch with the CSRF header), one WebSocket (status, panel, spectrum, audio), the mode picker,
  * the settings page, login and first-time setup, keyboard shortcuts and the phone layout (tabs). */
 (function () {
@@ -96,15 +99,45 @@
       if (typeof m.data === "string") { onText(JSON.parse(m.data)); return; }
       const d = new DataView(m.data);
       const t = d.getUint8(0);
-      if (t === 1) { const f = L.decodeSpectrum(m.data); if (f) { S.spec.push(f); $("specinfo").textContent = (f.rateHz / 1e6).toFixed(3) + " Msps, " + f.db.length + " bins"; } }
+      if (t === 1) { const f = L.decodeSpectrum(m.data); if (f) { S.spec.push(f); specInfo((f.rateHz / 1e6).toFixed(3) + " Msps, " + f.db.length + " bins"); } }
       else if (t === 2 && S.audio) { const a = L.decodeAudio(m.data); if (a) S.audio.push(a.samples, a.rate); }
     };
   }
+  let lastInfo = "";
+  function specInfo(text) { if (text !== lastInfo) { lastInfo = text; $("specinfo").textContent = text; } }   // not rewritten when unchanged
   function send(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
   function sub() { send({ type: "sub", panel: true, status: true, spectrum: $("specon").checked, bins: S.bins, fps: S.fps, panelMs: S.panelMs, audio: S.listening, rate: S.arate,
                           zoom: S.spec ? S.spec.zoom : 1, zoomHz: S.spec ? S.spec.zoomHz : 0 }); }
   function setState(cls, text) { $("dot").className = "dot " + cls; $("state").textContent = text; }
+  // the demodulator bar: the viewer's own mode, bandwidth, squelch and AGC (the server's state message gives the current values)
+  function fillBw(mode) {
+    const sel = $("bwsel");
+    sel.innerHTML = "";
+    for (const k of L.bandwidthPresets(mode)) {
+      const o = el("option"); o.value = k; o.textContent = k < 1 ? Math.round(k * 1000) + " Hz" : k + " kHz"; sel.appendChild(o);
+    }
+  }
+  function syncBar(s) {
+    if (S.spec) S.spec.setPassband(+s.low_hz, +s.high_hz);
+    for (const b of document.querySelectorAll("#demodbar [data-mode]")) b.classList.toggle("on", b.dataset.mode === s.mode);
+    if (s.mode !== S.barMode) {
+      S.barMode = s.mode; fillBw(s.mode);
+      if (isFinite(s.high_hz) && isFinite(s.low_hz)) {
+        const kHz = (s.high_hz - s.low_hz) / 1000, sel = $("bwsel");
+        let best = -1;
+        for (let i = 0; i < sel.options.length; i++) if (best < 0 || Math.abs(+sel.options[i].value - kHz) < Math.abs(+sel.options[best].value - kHz)) best = i;
+        if (best >= 0) sel.selectedIndex = best;
+      }
+    }
+    if (isFinite(s.squelch_db) && !S.focus("sq")) $("sq").value = s.squelch_db;
+    if (s.agc && !S.focus("agc")) $("agc").checked = s.agc !== "off";
+  }
+  function barSend(action, value) {
+    const msg = L.barMessage(action, value);
+    if (msg) send(msg);
+  }
   function onText(j) {
+    if (j.type === "state") { syncBar(j); return; }
     if (j.type === "hello") { S.perms = L.permissions(j); return; }
     if (j.type === "status") { onStatus(j.data); return; }
     if (j.type === "panel") { onPanel(j); return; }
@@ -196,6 +229,7 @@
     $("panelState").textContent = c.standardName ? c.standardName + (c.locked ? " - locked" : c.state === 1 ? " - converging" : " - searching") : "";
     const widgets = L.buildPanel(schema || [], d.fields, c, S.advanced);
     if (!schema && d.common && d.common.details) widgets.push({ kind: "obj", name: "details", label: "Details", value: d.common.details, tier: "s" });
+    if (/DAB/i.test(c.standardName || "")) widgets.push({ kind: "text", name: "dabnote", label: "Note", value: "The web app shows the DAB signal only: the station list and DAB audio are not available here. Use the desktop or Android app for DAB stations.", tier: "s" });
     S.panel.render(widgets, "No fields reported yet.");
   }
   $("advanced").checked = S.advanced;
@@ -289,12 +323,24 @@
   $("gain").onchange = () => api("gain", { db: Number($("gain").value) }).catch(e => toast(e.message, true));
   $("autogain").onchange = () => toast($("autogain").checked ? "Automatic gain is set in the desktop app; the server keeps a fixed gain" : "Fixed gain");
   $("demod").onchange = () => api("demod", { demod: $("demod").value }).catch(e => toast(e.message, true));
+  for (const b of document.querySelectorAll("#demodbar [data-mode]")) b.onclick = () => barSend("mode", b.dataset.mode);
+  $("bwsel").onchange = () => barSend("bandwidth", +$("bwsel").value * 1000);
+  $("sq").oninput = () => barSend("squelch", +$("sq").value);
+  $("agc").onchange = () => barSend("agc", $("agc").checked);
   $("autostart").onchange = () => api("autostart", { on: $("autostart").checked }).catch(e => toast(e.message, true));
   $("rate").onchange = () => api("samplerate", { hz: Number($("rate").value) * 1e6 }).catch(e => toast(e.message, true));
   $("bw").onchange = () => api("bandwidth", { hz: Number($("bw").value) * 1e6 }).catch(e => toast(e.message, true));
   $("dev").onchange = () => { if (S.status && S.status.running) api("start", { device: Number($("dev").value) }).catch(e => toast(e.message, true)); };
   $("fps").onchange = () => { S.fps = Number($("fps").value); sub(); };
-  $("bins").onchange = () => { S.bins = Number($("bins").value); sub(); };
+  // "Auto": one bin per canvas pixel (the server accepts 64 to 4096); the fixed choices stay
+  function wantBins() { return $("bins").value === "auto" ? L.autoBins(S.spec ? S.spec.wf.width : 1024) : Number($("bins").value); }
+  let binsTimer = 0;
+  function resizeBins() {   // the canvas changed size: in Auto ask for a matching count, once the resizing has settled
+    if ($("bins").value !== "auto") return;
+    clearTimeout(binsTimer);
+    binsTimer = setTimeout(() => { const b = wantBins(); if (b !== S.bins) { S.bins = b; sub(); } }, 250);
+  }
+  $("bins").onchange = () => { S.bins = wantBins(); sub(); };
   $("specon").onchange = () => { sub(); if (!$("specon").checked) S.spec.clear(); };
   $("panelrate").onchange = () => { S.panelMs = Math.round(1000 / Number($("panelrate").value)); sub(); };
   $("arate").onchange = () => { S.arate = Number($("arate").value); if (S.listening) { send({ type: "sub", audio: false }); sub(); } };
@@ -317,6 +363,15 @@
     sub();
   };
   $("vol").oninput = () => { if (S.audio) S.audio.setGain(Number($("vol").value) / 100); };
+  // buffering badge: an underrun in the last two seconds means the audio ran dry and is refilling
+  let bufUntil = 0, lastUnder = 0;
+  setInterval(() => {
+    if (!S.audio || !S.listening) { $("buf").hidden = true; return; }
+    const u = S.audio.poll().underruns;
+    if (u > lastUnder) bufUntil = Date.now() + 2000;
+    lastUnder = u;
+    $("buf").hidden = Date.now() >= bufUntil;
+  }, 500);
   $("audiorec").onclick = () => {
     if (!S.audio || !S.listening) { toast("Press Listen first", true); return; }
     if (!S.recAudio) { S.audio.recordStart(); S.recAudio = true; $("audiorec").textContent = "Stop and save audio"; $("audiorec").className = "on"; return; }
@@ -378,7 +433,44 @@
       try { const r = await api("settings", body); closeModal(); toast("Saved: " + r.changed.join(", ")); await loadSession(); } catch (e) { err.textContent = e.message; }
     };
     box.append(save, err);
+    box.appendChild(codecSection());
     modal("Settings", box);
+  }
+  // Voice codec plug-ins: OnAir includes none. The owner installs them on the server and accepts the notice here, as in the desktop app's dialog.
+  const CODEC_STATE = { ready: "loaded", notice: "installed: accept the notice to use it", failed: "installed, but it would not load", missing: "not installed" };
+  function codecSection() {
+    const sec = el("div", "codecs");
+    sec.appendChild(el("h3", "", "Voice codecs"));
+    const list = el("div");
+    sec.appendChild(list);
+    const fill = (c) => {
+      list.textContent = "";
+      list.appendChild(el("p", "muted", "Digital voice needs a codec plug-in that you install yourself in a codecs folder on the server: " + c.folders.join(" or ") +
+        ". OnAir includes none and downloads none (docs/CODECS.md). DMR, D-STAR, P25 and NXDN also play through mbelib in that folder."));
+      for (const k of c.codecs) list.appendChild(codecRow(k, c.notice, fill));
+    };
+    api("codecs").then(fill).catch(e => { list.appendChild(el("div", "err", e.message)); });
+    return sec;
+  }
+  function codecRow(k, notice, fill) {
+    const row = el("div", "it");
+    row.appendChild(el("div", "", k.name + " (" + k.modes + ")"));
+    row.appendChild(el("div", k.status === "ready" ? "" : "muted", CODEC_STATE[k.status] || k.status));
+    if (k.status === "missing") row.appendChild(el("div", "h", "File: " + k.file));
+    else if (k.status === "failed") row.appendChild(el("div", "h", k.message));
+    if (k.status !== "notice") return row;
+    const show = el("button", "", "Read the notice");
+    show.onclick = () => {
+      show.remove();
+      const err = el("div", "err"), ok = el("button", "p", "I accept");
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try { fill(await api("codecs/accept", { id: k.id })); toast("Notice accepted: " + k.name); } catch (e) { err.textContent = e.message; ok.disabled = false; }
+      };
+      row.append(el("p", "notice", notice), ok, err);
+    };
+    row.appendChild(show);
+    return row;
   }
   function showChangePassword() {
     const box = el("div", "login");
@@ -411,6 +503,10 @@
   // ---- start
   async function main() {
     S.spec = new window.SpectrumView($("spec"), $("wf"), $("tuneline"), (hz, live) => tune(hz, live));
+    S.spec.onResize = resizeBins;
+    S.spec.bindPassband($("passband"), () => S.barMode, (hz) => barSend("bandwidth", hz));
+    S.spec.resize();
+    S.bins = wantBins();
     S.spec.onZoom = (z) => { $("zoomtxt").textContent = z + "\u00d7"; sub(); };
     $("zoomin").onclick = () => S.spec.zoomBy(1);
     $("zoomout").onclick = () => S.spec.zoomBy(-1);

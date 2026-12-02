@@ -3,6 +3,7 @@
 // text). PACTOR-II, -III and -IV are separate modes that show the physical layer only (docs/pactorhf.md).
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "state/results_export.h"
 #include "gfx/gfx.h"
 #include "i18n/i18n.h"
 #include "dect2/pactor/pactor_rx.h"
@@ -91,6 +92,15 @@ std::string detail(const dect2::PactorFrameLog& f) {
 
 void packetsView(App& a) {
     const auto& fr = a.rx.pactor.frames;
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"utc", "kind", "baud", "count", "side", "snr_db", "detail"};
+        for (const auto& f : fr)
+            x.add({dect2::timefmt::clock(f.utc), f.kind, std::to_string(f.baud), f.count < 0 ? std::string() : std::to_string(f.count),
+                   std::to_string(f.sender), f.crcOk && f.snrDb > 0 ? resexp::num(f.snrDb, 0) : std::string(), detail(f)}, (double)f.utc);
+        resexp::saveButton(x, "pactor_packets", saveNote, "svpacf");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##pacf", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Baud")); ImGui::TableSetupColumn("#");
@@ -140,6 +150,13 @@ void textView(App& a) {
 
 void stationsView(App& a) {
     const auto& st = a.rx.pactor.stations;
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"station", "last_heard", "count", "seen_as"};
+        for (const auto& s : st) x.add({s.call, dect2::timefmt::clock(s.lastSeen), std::to_string(s.count), s.how}, (double)s.lastSeen);
+        resexp::saveButton(x, "pactor_stations", saveNote, "svpacs");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (!ImGui::BeginTable("##pacs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Count")); ImGui::TableSetupColumn(tr("Seen as"), ImGuiTableColumnFlags_WidthStretch);
@@ -202,6 +219,12 @@ void receiver(App& a) {
     const dect2::PactorTelemetry& t = a.rx.pactor;
     auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::pactorSummary(t).c_str());
+    if (t.hfVariant == 2 || t.hfVariant == 3) {
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "%s", tr(t.hfVariant == 3 ? "PACTOR-III signal on the channel" : "PACTOR-II signal on the channel"));
+        if (t.hfVariant == 3 && t.hfLevel > 0) kv(tr("speed level"), "%d (%d carriers)", t.hfLevel, t.hfCarriers);
+        else kv(tr("carriers"), "%d at %.0f baud", t.hfCarriers, t.hfBaud);
+        ImGui::TextDisabled("%s", tr("Detected from the signal only. The data cannot be decoded: PACTOR-II, -III and -IV are proprietary (SCS) and their coding is not public. The PACTOR-II / -III / -IV modes show the symbols."));
+    }
     if (t.pairLowHz > 0) kv(tr("tone pair"), "%.0f / %.0f Hz", t.pairLowHz, t.pairLowHz + 200);
     kv(tr("packets"), "%llu OK (%llu at 200 baud), %llu %s", (unsigned long long)t.blocksOk, (unsigned long long)t.fastPackets, (unsigned long long)t.blocksBad, tr("failed"));
     kv(tr("control signals"), "%llu", (unsigned long long)t.csCount);
@@ -219,7 +242,7 @@ void status(App& a) {
     const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
     lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
-    lamp(tr("Signal"), !on ? 0 : a.rx.pactor.state >= 1 ? 1 : 0); flowNext(10 * gUi);
+    lamp(tr("Signal"), !on ? 0 : (a.rx.pactor.state >= 1 || a.rx.pactor.hfVariant) ? 1 : 0); flowNext(10 * gUi);
     lamp(tr("Packets"), !on ? 0 : a.rx.pactor.dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();

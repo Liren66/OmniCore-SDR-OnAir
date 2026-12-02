@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Pure SoapySDR helper logic against fake driver tables (no hardware).
 #include "../../core/src/source/soapy_logic.h"
 #include <cstdio>
@@ -39,6 +42,24 @@ int main() {
     CHECK(streamStatus(0, 0, 0).empty());
     CHECK(streamStatus(1, 2, 3) == "1 overflow (host too slow), 2 underflows, 3 reconnects");
     CHECK(!busyHint("usb_claim_interface error -6").empty() && busyHint("timeout").empty());
+    // #646: the SoapySDRPlay module is never loaded (null function pointer into the SDRplay API); other modules are
+    { std::string why;
+      CHECK(!moduleAllowed("/usr/local/lib/SoapySDR/modules0.8/libsdrPlaySupport.so", &why) && !why.empty());
+      CHECK(!moduleAllowed("/opt/homebrew/lib/SoapySDR/modules0.8/libsdrplaysupport.dylib"));
+      CHECK(moduleAllowed("/usr/local/lib/SoapySDR/modules0.8/libremoteSupport.so"));
+      CHECK(moduleAllowed("libuhdSupport.so") && !moduleAllowed("")); }
+    // #692: CS8 wire format
+    { const int8_t raw[6] = {-128, 127, 64, -64, 0, 1}; std::complex<float> o[3];
+      cs8ToCf32(raw, o, 3);
+      CHECK(o[0].real() == -1.0f && o[0].imag() == 127.0f / 128.0f && o[1].real() == 0.5f && o[1].imag() == -0.5f && o[2].real() == 0.0f && o[2].imag() == 1.0f / 128.0f);
+      const std::vector<std::string> f = {"CS8", "CS16", "CF32"}, g = {"CS16", "CF32"};
+      CHECK(isPlutoDriver("plutosdr") && isPlutoDriver("Tezuka") && !isPlutoDriver("rtlsdr"));
+      CHECK(useCs8("plutosdr", true, f) && !useCs8("plutosdr", false, f) && !useCs8("plutosdr", true, g) && !useCs8("rtlsdr", true, f));
+      CHECK(withTezukaFormat("driver=tezuka,uri=usb:7.39.5", true) == "driver=tezuka,uri=usb:7.39.5,tezuka_format=CS8");
+      CHECK(withTezukaFormat("driver=plutosdr, uri=ip:libresdr.local", true).find("tezuka_format=CS8") != std::string::npos);
+      CHECK(withTezukaFormat("driver=tezuka,uri=usb:1", false) == "driver=tezuka,uri=usb:1");
+      CHECK(withTezukaFormat("driver=rtlsdr", true) == "driver=rtlsdr");
+      CHECK(withTezukaFormat("driver=tezuka,tezuka_format=CS16", true) == "driver=tezuka,tezuka_format=CS16"); }
     printf(fails ? "FAILED\n" : "soapy_logic OK\n");
     return fails ? 1 : 0;
 }

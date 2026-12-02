@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Iridium short burst data (Phase B): IDA frames joined into packets, the SBD headers, ACARS messages inside them.
 // Format knowledge about IDA reassembly and SBD headers (as documented by iridium-toolkit, which has no licence file; no code copied);
 // not checked against a real recording. ACARS parity and any ACARS checksum are not checked (the IDA frames carry their own CRC).
@@ -48,6 +51,7 @@ struct IridiumAcars {
 struct IridiumSbd {
     bool valid = false;
     int type = -1;                   // the first two bytes (0x0600, 0x7608 ...)
+    std::vector<uint8_t> header;     // the type bytes and the headers that follow them (the IMEI and the message counters are in there; not decoded)
     std::vector<uint8_t> payload;    // after the headers
     IridiumAcars acars;              // when the payload is an ACARS message (first byte 0x01)
 };

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HFDL screens: the message log with a filter and a detail pane (ACARS text), a map of the ground stations and the aircraft positions,
 // the aircraft, the ground stations with their status, the channel list with its activity, and the range plot (furthest position report
 // per bearing from the receiver). Band presets in the tuner.
@@ -11,10 +14,12 @@
 #include "app.h"
 #include "map/pos_predict.h"
 #include "map/derived_kin.h"
+#include "hfdl_expire.h"
 #include "state/results_export.h"
 #include "map/rangeplot_ui.h"
 #include "dect2/hfdl/hfdl_proto.h"
 #include "dect2/hfdl/hfdl_tel.h"
+#include "../adsb/ac_card.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -45,6 +50,8 @@ struct State {
     uint32_t selAir = 0;
     RangeView range;                     // the receiver-range plot (Range view)
     bool onlyPos = false;                // aircraft tables: only those with a position (pref hfdlOnlyPos)
+    int expireMin = 0;                   // map and list: take an aircraft off after this many minutes unheard, 0 = never (pref hfdlExpireMin)
+    hfdlexpire::State expire;            // the aircraft removed by expireMin, and the running count
     int hopMode = 0;                     // band choice: 0 stay on the band, 1 find a working band, 2 busiest band (pref hfdlHopMode; before 4.0 the bool hfdlHop)
     dect2::HfdlBandHopper hopper;        // "Find a working band"
     dect2::HfdlBusiestBand busiest;      // "Busiest band"
@@ -65,6 +72,7 @@ void loadState() {
     S.map.zoom = (int)d.getI("hfdlZoom", 2);
     S.hopMode = d.has("hfdlHopMode") ? (int)std::max(0L, std::min(2L, d.getI("hfdlHopMode", 0))) : (d.getB("hfdlHop", false) ? 1 : 0);
     S.onlyPos = d.getB("hfdlOnlyPos", false);
+    S.expireMin = hfdlexpire::clampMinutes(d.getI("hfdlExpireMin", 0));
     S.map.lat = 40; S.map.lon = -30;
     S.range.plot.configure(5.0, 0.0, 20040.0);   // HF reaches anywhere: the sanity limit is half way round the Earth, not the VHF 1000 km
     if (const char* e = getenv("DECT2_HFDL_VIEW")) S.viewMode = std::max(0, std::min(5, atoi(e)));   // dev: open on a view (screenshots)
@@ -166,7 +174,7 @@ void feedRange(const dect2::HfdlTelemetry& t) {
 void resetHop() { S.hopper.reset(); S.busiest.reset(); }
 
 void hopTick(App& a) {
-    if (S.hopMode == 0 || !live(a) || a.second.drawing || a.wideDecode) { if (S.hopWasOn) { resetHop(); S.hopWasOn = false; } return; }
+    if (!dect2::hfdlHopRuns(S.hopMode, live(a), a.second.drawing, a.wideDecode)) { if (S.hopWasOn) { resetHop(); S.hopWasOn = false; } return; }
     static double lastT = -10;
     const double now = ImGui::GetTime();
     if (now - lastT < 1.0) return;
@@ -253,7 +261,7 @@ bool passes(const dect2::HfdlMessage& m) {
     if (S.fKind == 1 && !m.acars) return false;
     if (S.fKind == 2 && !m.squitter) return false;
     if (S.fKind == 3 && !m.hasPos) return false;
-    if (S.fKind == 4 && (m.squitter || m.acars || !m.hfnpdu.empty())) return false;
+    if (S.fKind == 4 && (m.squitter || m.acars || (!m.hfnpdu.empty() && m.hfnpdu != "Delayed echo"))) return false;
     if (S.fAir[0] && !contains((m.icao ? hex6(m.icao) : "") + " " + m.reg + " " + m.flight + " " + gsLabel(m.gsId), S.fAir)) return false;
     if (S.fText[0] && !contains(m.summary, S.fText) && !contains(m.detail, S.fText)) return false;
     return true;
@@ -333,6 +341,19 @@ void messageView(App& a) {
 
 // ---------------------------------------------------------------- map
 
+// the "Remove after" choices as the combo shows them
+const char* expireLabel(int minutes) {
+    switch (minutes) {
+        case 10: return "10 min";
+        case 20: return "20 min";
+        case 30: return "30 min";
+        case 60: return "60 min";
+        default: return tr("Never");
+    }
+}
+
+bool expired(const dect2::HfdlAircraft& c) { return hfdlexpire::isHidden(S.expire, c.key); }
+
 void mapCanvas(App& a, ImVec2 size) {
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
     const bool on = live(a);
@@ -340,7 +361,7 @@ void mapCanvas(App& a, ImVec2 size) {
     if (S.mapFollow && on) {
         double la0 = 90, la1 = -90, lo0 = 180, lo1 = -180; int n = 0;
         auto add = [&](double la, double lo) { la0 = std::min(la0, la); la1 = std::max(la1, la); lo0 = std::min(lo0, lo); lo1 = std::max(lo1, lo); n++; };
-        for (const auto& c : t.aircraft) if (c.hasPos) add(c.lat, c.lon);
+        for (const auto& c : t.aircraft) if (c.hasPos && !expired(c)) add(c.lat, c.lon);
         for (const auto& g : t.stations) if (g.hasPos && g.heardDirect) add(g.lat, g.lon);
         if (n && receiverLocationSet()) { double rl, ro; receiverLocation(rl, ro); add(rl, ro); }
         if (n) {
@@ -357,6 +378,7 @@ void mapCanvas(App& a, ImVec2 size) {
     ImVec2 click; const bool clicked = adsbmap::clickedAt(click);
     float best = 18 * gUi; uint32_t hit = 0;
     int placed = 0;
+    ImVec2 cardAt; adsbmap::AcCard card; bool haveCard = false; uint32_t cardKey = 0;   // the picked aircraft's card (#394)
     for (const auto& s : dect2::hfdlStations()) {   // every station of the table; the ones heard are bright
         const dect2::HfdlGroundStation* g = nullptr;
         if (on) for (const auto& x : t.stations) if (x.id == s.id) g = &x;
@@ -365,10 +387,11 @@ void mapCanvas(App& a, ImVec2 size) {
         const ImU32 col = heard ? IM_COL32(120, 170, 230, 255) : g ? IM_COL32(100, 120, 150, 220) : IM_COL32(90, 96, 104, 180);
         dl->AddRectFilled(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), col);
         dl->AddRect(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(0, 0, 0, 160));
-        dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), heard ? IM_COL32(200, 220, 245, 255) : IM_COL32(140, 146, 152, 220), (std::to_string(s.id) + " " + s.name).c_str());
+        if (adsbmap::labelsAt(S.map.zoom, false)) adsbmap::mapLabel(dl, ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), heard ? IM_COL32(200, 220, 245, 255) : IM_COL32(140, 146, 152, 220), (std::to_string(s.id) + " " + s.name).c_str());
     }
     if (on) {
         for (const auto& c : t.aircraft) {
+            if (expired(c)) continue;   // taken off by "Remove after"
             const ImU32 col = adsbmap::acColour(adsbmap::AcSrc::Hfdl, t.nowSec - c.lastHeardSec);
             dect2::track::PosEstimate pe;
             const dect2::track::Key ekey = dect2::track::keyFromIcao(c.icao ? c.icao : c.key);
@@ -381,6 +404,12 @@ void mapCanvas(App& a, ImVec2 size) {
             for (size_t i = 1; i < c.track.size(); i++) dl->AddLine(adsbmap::project(c.track[i - 1].lat, c.track[i - 1].lon), adsbmap::project(c.track[i].lat, c.track[i].lon), (col & 0x00FFFFFF) | 0x90000000, 1.5f);
             const ImVec2 q = est ? adsbmap::project(pe.lat, pe.lon) : adsbmap::project(c.lat, c.lon);
             const bool sel = c.key == S.selAir;
+            if (sel) {
+                haveCard = true; cardAt = q; cardKey = c.key;
+                card.icao = c.icao; card.reg = c.reg; card.flight = c.flight; card.lat = est ? pe.lat : c.lat; card.lon = est ? pe.lon : c.lon;
+                card.hasAlt = c.hasAlt; card.altFt = c.altFt;
+                card.source = (c.posKind.empty() ? std::string("position") : c.posKind) + (est ? " (estimated), " : ", ") + ago(t.nowSec, c.posTime) + " ago";
+            }
             if (est) { pospred::drawPredictionMarks(dl, pe, q, col, gPred.ellipses); pospred::hoverTooltip(pe, q); }
             dl->AddCircleFilled(q, (sel ? 6.f : 5.f) * gUi, col);
             dl->AddCircle(q, (sel ? 6.f : 5.f) * gUi, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 160), 16, sel ? 1.6f : 1.f);
@@ -399,17 +428,15 @@ void mapCanvas(App& a, ImVec2 size) {
     const ImVec2 h = adsbmap::project(rl, ro);   // the receiver: a ringed dot, as on the main map
     if (const dect2::HfdlAircraft* sc = on ? findAir(t, S.selAir) : nullptr; sc && sc->hasPos && receiverLocationSet())
         dl->AddLine(h, adsbmap::project(sc->lat, sc->lon), IM_COL32(110, 210, 230, 110), 1.f * gUi);   // the range line to the picked aircraft
-    dl->AddCircleFilled(h, 4 * gUi, IM_COL32(110, 210, 230, 255));
-    dl->AddCircle(h, 8 * gUi, IM_COL32(110, 210, 230, 220), 24, 1.5f * gUi);
-    dl->AddText(ImVec2(h.x + 10 * gUi, h.y - 7 * gUi), IM_COL32(110, 210, 230, 255), receiverLocationSet() ? "me" : "me (placeholder: set it in View > Map)");
     dl->PopClipRect();
+    if (haveCard && S.selAir == cardKey) adsbmap::aircraftCard("##hfcard", p0, size, cardAt, card);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
     if (ImGui::Button("+", ImVec2(26 * gUi, 0))) { S.map.zoom = std::min(adsbmap::kMaxZoom, S.map.zoom + 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom in"));
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button("me")) { S.map.lat = rl; S.map.lon = ro; S.mapFollow = false; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Centre the map on my location");
@@ -417,12 +444,26 @@ void mapCanvas(App& a, ImVec2 size) {
     ImGui::SameLine(0, 6 * gUi);
     gPred.controls();
     ImGui::SameLine(0, 6 * gUi);
+    if (gPred.clearButton()) { a.engine.hfdl().clearResults(); S.expire = hfdlexpire::State{}; }
+    ImGui::SameLine(0, 6 * gUi);
+    ImGui::TextDisabled("%s", tr("Remove after"));
+    ImGui::SameLine(0, 4 * gUi);
+    ImGui::SetNextItemWidth(100 * gUi);
+    if (ImGui::BeginCombo("##hfexpire", expireLabel(S.expireMin))) {
+        for (int i = 0; i < hfdlexpire::kChoiceCount; i++) {
+            const int m = hfdlexpire::kChoices[i];
+            if (ImGui::Selectable(expireLabel(m), m == S.expireMin)) { S.expireMin = m; plat::prefs().setI("hfdlExpireMin", m); }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Take an aircraft off the map and the list this long after its last transmission. Never keeps every aircraft."));
+    ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
     plat::prefs().setI("hfdlZoom", S.map.zoom);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + size.y - ImGui::GetTextLineHeight() - 6 * gUi));
     if (!on) adsbmap::legend(size.x, "start the receiver");
     else if (!placed) adsbmap::legend(size.x, "no position report yet");
-    else adsbmap::legend(size.x, "%d of %zu aircraft placed", placed, t.aircraft.size());
+    else { size_t shown = 0; for (const auto& c : t.aircraft) if (!expired(c)) shown++; adsbmap::legend(size.x, "%d of %zu aircraft placed", placed, shown); }
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + size.y));
     ImGui::Dummy(ImVec2(0, 0));   // an item after SetCursorScreenPos: ImGui otherwise reports "extend window/parent boundaries"
 }
@@ -436,9 +477,10 @@ void mapSide(App& a) {
         ImGui::TextDisabled("Dots: aircraft positions from performance and frequency data and ACARS position reports. Squares: the ground stations (bright: heard).");
         ImGui::PopTextWrapPos();
         if (!on) return;
+        if (S.expireMin > 0) ImGui::TextDisabled("%ld aircraft removed (not heard for %d min)", S.expire.removed, S.expireMin);
         int n = 0;
         for (const auto& x : t.aircraft) {
-            if (!x.hasPos) continue;
+            if (!x.hasPos || expired(x)) continue;
             char id[16]; snprintf(id, sizeof id, "##hp%d", ++n);
             const std::string rg = rangeText(x, false);
             const std::string row = airName(x) + "  " + (rg == "-" ? "" : rg + "  ") + ago(t.nowSec, x.posTime) + " ago" + id;
@@ -471,6 +513,13 @@ void mapView(App& a) {
     const float sideW = std::max(220.f * gUi, std::min(340.f * gUi, av.x * 0.3f));
     const ImVec2 size(std::max(200.f, av.x - sideW - 8 * gUi), std::max(160.f, av.y));
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    if (live(a)) {   // "Remove after": once per frame, before the map and the list read the removed set
+        std::vector<hfdlexpire::Seen> seen;
+        seen.reserve(a.rx.hfdl.aircraft.size());
+        for (const auto& c : a.rx.hfdl.aircraft) seen.push_back({c.key, c.lastHeardSec});
+        hfdlexpire::update(S.expire, seen, a.rx.hfdl.nowSec, S.expireMin);
+        if (hfdlexpire::isHidden(S.expire, S.selAir)) S.selAir = 0;
+    }
     mapCanvas(a, size);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + size.x + 8 * gUi, p0.y));
     ImGui::BeginChild("##hfmapside", ImVec2(sideW, size.y));
@@ -541,7 +590,7 @@ void stationView(const App& a) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d %s", s.id, s.name);
         ImGui::TableNextColumn();
-        if (g && g->heardDirect) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.85f, 0.5f, 1)); ImGui::TextUnformatted(g->utcSync ? "heard, UTC" : "heard"); ImGui::PopStyleColor(); }
+        if (g && g->heardDirect) kit::statusText(kit::Status::Ok, g->utcSync ? "heard, UTC" : "heard");
         else ImGui::TextDisabled("%s", g ? "named by another station" : "not heard");
         ImGui::TableNextColumn(); ImGui::Text("%u", g ? g->squitters : 0u);
         ImGui::TableNextColumn(); if (g && g->freqHz > 0) ImGui::Text("%.0f", g->freqHz / 1e3); else ImGui::TextUnformatted("-");
@@ -604,7 +653,7 @@ void tab(App& a) {
     loadState();
     kit::modeHeader({35, "HFDL", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
     kit::modeNav("hfdlv", S.viewMode, {{tr("Live"), 0}, {tr("Tracks"), 6}, {tr("Map"), 1}, {tr("Aircraft"), 2, true}, {tr("Ground stations"), 3, true}, {tr("Nearby"), 7}, {tr("Channels"), 4, true}, {tr("Range"), 5, true}, {tr("Weather"), 9, true}});
-    if (S.viewMode == 9) { acarsWxView(); return; }
+    if (S.viewMode == 9) { acarsWxView(a); return; }
     if (S.viewMode == 6) { kit::sessionItems(35, 3, "hfdl"); return; }
     if (S.viewMode == 7) { hfdlst::panel(a); return; }
     if (S.viewMode == 0) messageView(a);
@@ -616,11 +665,11 @@ void tab(App& a) {
 }
 
 void list(App& a) {
-    if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see aircraft"); ImGui::PopTextWrapPos(); return; }
+    if (!live(a)) { kit::emptyState(a.engine.running() ? tr("Starting...") : tr("Start the receiver to see aircraft.")); return; }
     if (resultsClearButton("hfdl")) a.engine.hfdl().clearResults();
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
     int heard = 0; for (const auto& g : t.stations) heard += g.heardDirect;
-    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %d ground stations heard", t.aircraft.size(), heard); ImGui::PopTextWrapPos();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %d with a position, %d ground stations heard", t.aircraft.size(), dect2::hfdlCountWithPos(t.aircraft), heard); ImGui::PopTextWrapPos();
     onlyPosBox();
     if (!ImGui::BeginTable("##hfl_s", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -680,7 +729,7 @@ void status(App& a) {
     ro("State", t.state == 2 ? "Decoding" : t.state == 1 ? "Preambles" : "Listening");
     snprintf(b, sizeof b, "%d", act); ro("Active", b);
     snprintf(b, sizeof b, "%llu / %llu", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad); ro("PDUs / bad", b);
-    snprintf(b, sizeof b, "%zu", t.aircraft.size()); ro("Aircraft", b);
+    snprintf(b, sizeof b, "%zu, %d with a position", t.aircraft.size(), dect2::hfdlCountWithPos(t.aircraft)); ro("Aircraft", b);
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {
@@ -704,7 +753,7 @@ void tuner(App& a, bool&) {
         ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::Combo("##hfhop", &S.hopMode, kHop, 3)) { plat::prefs().setI("hfdlHopMode", S.hopMode); resetHop(); }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("How OnAir chooses the HFDL band (it retunes the radio by itself in the two automatic choices; off while Whole span is on):\n"
+            ImGui::SetTooltip("How OnAir chooses the HFDL band (it retunes the radio by itself in the two automatic choices, also with Whole span on):\n"
                               "Stay on this band: never retunes.\n"
                               "Find a working band: leaves a silent band and stays on the first band where it decodes something, even if another band is busier.\n"
                               "Busiest band: listens to each band for about a minute and a quarter, scores it (messages per minute, aircraft and ground stations heard,\n"

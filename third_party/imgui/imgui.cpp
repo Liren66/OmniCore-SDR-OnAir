@@ -11832,6 +11832,8 @@ bool ImGui::BeginItemTooltip()
 }
 
 float ImGuiTouchRowMin = 0.0f;
+bool ImGuiSliderWheel = true;
+void (*ImGuiA11yHook)(ImGuiID id, const char* label, int status_flags) = NULL;
 bool (*ImGuiTouchTooltipGate)() = NULL;
 void (*ImGuiTouchPlaceWindow)(ImGuiWindow*) = NULL;
 void (*ImGuiTouchEndChild)(ImGuiWindow*) = NULL;

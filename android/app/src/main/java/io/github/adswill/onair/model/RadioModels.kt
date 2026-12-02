@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.model
 
 import org.json.JSONArray
@@ -19,7 +22,7 @@ data class RadioInfo(
     val name: String,
     /** USB: the registry key ("/dev/bus/usb/001/004"); "" for a network radio. */
     val usbName: String,
-    /** "rtlsdr", "hackrf", "airspy", "airspyhf", "omnicore", "net". */
+    /** "rtlsdr", "hackrf", "airspy", "airspyhf", "mirics", "omnicore", "net". */
     val driver: String,
     val board: String,
     val serial: String,
@@ -69,13 +72,15 @@ data class RadioInfo(
 }
 
 /** What this build of the native library can drive (nativeUsbFeatures). */
-data class UsbFeatures(val rtlsdr: Boolean, val hackrf: Boolean, val airspy: Boolean, val airspyhf: Boolean, val omnicore: Boolean = false) {
-    fun supports(driver: String): Boolean = when (driver) { "rtlsdr" -> rtlsdr; "hackrf" -> hackrf; "airspy" -> airspy; "airspyhf" -> airspyhf; "omnicore" -> omnicore; else -> false }
+data class UsbFeatures(val rtlsdr: Boolean, val hackrf: Boolean, val airspy: Boolean, val airspyhf: Boolean, val mirics: Boolean = false, val omnicore: Boolean = false) {
+    fun supports(driver: String): Boolean = when (driver) {
+        "rtlsdr" -> rtlsdr; "hackrf" -> hackrf; "airspy" -> airspy; "airspyhf" -> airspyhf; "mirics" -> mirics; "omnicore" -> omnicore; else -> false
+    }
 
     companion object {
         val none = UsbFeatures(false, false, false, false)
         fun parse(json: String): UsbFeatures = try {
-            JSONObject(json).let { UsbFeatures(it.optBoolean("rtlsdr"), it.optBoolean("hackrf"), it.optBoolean("airspy"), it.optBoolean("airspyhf"), it.optBoolean("omnicore")) }
+            JSONObject(json).let { UsbFeatures(it.optBoolean("rtlsdr"), it.optBoolean("hackrf"), it.optBoolean("airspy"), it.optBoolean("airspyhf"), it.optBoolean("mirics"), it.optBoolean("omnicore")) }
         } catch (_: Exception) { none }
     }
 }

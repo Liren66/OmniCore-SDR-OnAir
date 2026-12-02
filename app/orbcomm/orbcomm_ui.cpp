@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Orbcomm screens: the satellites on the map (position from their own ephemeris, with the recent track), the satellite list (ID,
 // last heard, Doppler, position), the packet log by type, and per downlink the differential constellation and the eye.
 #include "app.h"
@@ -7,6 +10,7 @@
 #include "ui/ui_common.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/orbcomm/orbcomm_rx.h"
+#include "state/results_export.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -99,11 +103,13 @@ void mapView(App& a, ImVec2 size) {
             const ImVec2 d[4] = {{q.x, q.y - r}, {q.x + r, q.y}, {q.x, q.y + r}, {q.x - r, q.y}};
             dl->AddConvexPolyFilled(d, 4, satColour(s.id, s.chan >= 0 ? 1.f : 0.5f));
             dl->AddPolyline(d, 4, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, sel ? 1.6f : 1.f);
+            if (adsbmap::labelsAt(S.map.zoom, sel)) {
             char b[24]; snprintf(b, sizeof b, "FM%d", s.id);
             const ImVec2 lp(q.x + 10 * gUi, q.y - ImGui::GetTextLineHeight() * 0.5f);
             const ImVec2 ts = ImGui::CalcTextSize(b);
             dl->AddRectFilled(ImVec2(lp.x - 3 * gUi, lp.y - 1), ImVec2(lp.x + ts.x + 3 * gUi, lp.y + ts.y + 1), IM_COL32(10, 12, 14, 200), 2.f);
             dl->AddText(lp, IM_COL32(235, 238, 240, 255), b);
+            }
             const float dd = std::hypot(q.x - click.x, q.y - click.y);
             if (clicked && dd < best) { best = dd; hit = s.id; }
         }
@@ -157,6 +163,16 @@ void satTable(App& a, bool compact) {
     }
     ImGui::PopFont();
     ImGui::EndTable();
+    if (!compact && !v.empty()) {
+        static std::string note;
+        resexp::Table x; x.cols = {"id", "heard_s_ago", "doppler_hz", "lat", "lon", "alt_km", "freq_hz", "snr_db", "packets", "bad"};
+        for (const OrbcommSat* s : v)
+            x.add({std::to_string(s->id), resexp::num(t.timeSec - s->lastHeard, 0), resexp::num(s->dopplerHz, 0), s->hasPos ? resexp::num(s->lat, 4) : "",
+                   s->hasPos ? resexp::num(s->lon, 4) : "", s->hasPos ? resexp::num(s->altKm, 1) : "", resexp::num(s->freqHz, 0), resexp::num(s->snrDb, 1),
+                   std::to_string((unsigned long long)s->packets), std::to_string((unsigned long long)s->bad)});
+        resexp::saveButton(x, "orbcomm_sats", note, "svorbs");
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    }
 }
 
 void satDetail(App& a) {

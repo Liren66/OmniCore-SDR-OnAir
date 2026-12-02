@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // FM broadcast radio panels: tuning, status line, station panel with RDS, diagnostic plots and the band scanner.
 #include "../d40/d40_ui.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dab/played_ui.h"
 #include "../ui/typography.h"
 #include "state/results_export.h"
@@ -156,7 +160,7 @@ void fmStatus(App& a) {
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), 27, lossColour(l)); lossTooltip(l); }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", a.agcOn ? "AGC is lowering the gain" : "reduce the gain (strong FM stations nearby)"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (strong FM stations nearby)")); ImGui::PopTextWrapPos(); }
         else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
         else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
         else flowBreak();
@@ -415,6 +419,11 @@ void fmRadioPanel(App& a) {
             static int scaSel = -1;
             for (int i = 0; i < 2; i++) if (fm.sub.sca[i].present) { char b[64]; snprintf(b, sizeof b, "%sSCA %.0f kHz", subTxt.empty() ? "" : ", ", fm.sub.sca[i].carrierHz / 1e3); subTxt += b; }
             if (!subTxt.empty()) row(Ic::Wave, tr("Subcarriers"), "%s", subTxt.c_str());
+            for (const auto& c : fm.sub.rds2) {   // RDS2 name and radio text, shown like the RDS ones
+                std::string t = fmTrim(c.ps);
+                if (!c.rt.empty()) t += (t.empty() ? "" : "  ") + c.rt;
+                if (c.synced && !t.empty()) row(Ic::Wave, tr("RDS2 text"), "%s", t.c_str());
+            }
             if (fm.sub.sca[0].present || fm.sub.sca[1].present || scaSel >= 0) {
                 row(Ic::Speaker, tr("Listen to"), "%s", "");
                 ImGui::SameLine();
@@ -497,7 +506,6 @@ void fmRadioPanel(App& a) {
     }
     ImGui::Spacing();
     if (live) d40FmCard(a);   // 4.0: station names, DX opening alarm (app/d40)
-    if (live) smart5FmCard(a);   // round-5 smart checks: watchdog, BS.412 power, transmitter fingerprint (app/smart5)
     if (live && fm.rdsSync && (!fm.rds.afMhz.empty() || fm.rds.language >= 0 || !fm.rds.ptyn.empty() || fm.rds.clockUtc || fm.rds.ecc >= 0 || !fm.rds.eon.empty() || !fm.rds.oda.empty())) {
         // the rest of RDS: what the station sends beyond the name and the text
         if (typo::collapsingHeader(trw("RDS details"), 0)) {
@@ -540,6 +548,12 @@ void fmRadioPanel(App& a) {
                 }
                 ImGui::TextDisabled("%s: %s", tr("Data applications"), o.c_str());
             }
+            for (const auto& r : fm.rds.raw) {   // payload no other view decodes, as hex
+                char who[32];
+                if (r.aid >= 0) snprintf(who, sizeof who, "ODA %04X %s", r.aid, r.group.c_str());
+                else snprintf(who, sizeof who, "%s", r.group.c_str());
+                ImGui::TextDisabled("%s  B%02X  %s  x%llu", who, r.low, r.hex.c_str(), (unsigned long long)r.count);
+            }
             ImGui::TextDisabled("%s: %llu good, %llu repaired, %llu lost", tr("Blocks"), (unsigned long long)fm.rds.blocksGood,
                                 (unsigned long long)fm.rds.blocksCorrected, (unsigned long long)fm.rds.blocksBad);
             ImGui::PopTextWrapPos();
@@ -553,6 +567,7 @@ void fmRadioPanel(App& a) {
         }
         ImGui::Spacing();
     }
+    if (live) smart5FmCard(a);   // round-5 smart checks: watchdog, BS.412 power, transmitter fingerprint (app/smart5), below the RDS information
     {
         const float h = ImGui::GetCursorPosY() - rdsBlockY0;
         if (h < rdsBlockMaxH) ImGui::Dummy(ImVec2(1, rdsBlockMaxH - h));
@@ -652,7 +667,7 @@ void fmRadioTab(App& a) {
     sectionHeader(Ic::Radio, "Stations");
     size_t found = 0;
     for (const auto& r : a.fmScan.results) if (r.found) found++;
-    if (!found) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("No stations listed yet. Start the receiver and run the band scan in the Scan tab."); ImGui::PopTextWrapPos(); } return; }
+    if (!found) { ImGui::TextDisabled("%s", tr("No stations yet: run the band scan.")); return; }
     if (ImGui::BeginTable("fmsta", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
@@ -778,7 +793,7 @@ void fmScanTab(App& a) {
     const bool run = a.engine.running();
     double lo = 87.0, hi = 108.0;
     fmScanPrefsRange(lo, hi);
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Surveys an FM range for carriers, then listens to each one and reads its name. About two minutes for 87 - 108 MHz."); ImGui::PopTextWrapPos(); }
+    helpHint(tr("Band scan"), tr("Surveys an FM range for carriers, then listens to each one and reads its name. About two minutes for 87 - 108 MHz."));
     {
         ImGui::BeginDisabled(s.running);
         float flo = (float)lo, fhi = (float)hi;

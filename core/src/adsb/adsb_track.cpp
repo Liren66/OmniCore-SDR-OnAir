@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-B frame validation and the aircraft table.
 #include "dect2/limits.h"
 #include "dect2/adsb/adsb_track.h"
@@ -27,6 +30,7 @@ AdsbTracker::AdsbTracker() {}
 
 void AdsbTracker::reset() {
     rec_.clear();
+    cand_.clear();
     frames_.clear();
     good_ = bad_ = corrected_ = 0;
     std::memset(dfCount_, 0, sizeof dfCount_);
@@ -214,6 +218,40 @@ bool AdsbTracker::plausibleReply(const AdsbRaw& raw, int df, int len, uint32_t i
     return true;
 }
 
+// Candidate learner for radar-only aircraft. The address of an address / parity reply is whatever the parity leaves, so noise gives random
+// addresses that never come back. A reply counts only when it carries data: an altitude (DF4 / DF20) or a squawk (DF5 / DF21). Three such
+// replies within 10 s that agree (altitudes within 100 ft, or the same squawk) accept the address; a disagreeing reply starts that run again.
+bool AdsbTracker::learnModeS(const AdsbRaw& raw, int df, int len, uint32_t icao, double now) {
+    if (icao < 0x000100 || icao == 0xFFFFFF) return false;                        // all zeros, the lowest block and all ones are not aircraft addresses
+    if ((df != 4 && df != 5 && df != 20 && df != 21) || len < 56) return false;
+    if (bitsAt(raw, 6, 3) > 5 || bitsAt(raw, 9, 5) != 0) return false;          // flight status 6 / 7 and a downlink request are not in a plain reply
+    for (int pos = 0; pos < len; pos++) if (singleBitSyndrome(len, pos) == icao) return false;   // the remainder of a good message with one bad bit: damage, not an address
+    int alt = adsb::kNoAltitude, sq = -1;
+    if (df == 4 || df == 20) { if (!decodeAc13(bitsAt(raw, 20, 13), alt) || alt < -1200) return false; }
+    else sq = decodeId13(bitsAt(raw, 20, 13));
+    if (alt == adsb::kNoAltitude && sq < 0) return false;                         // no data: never counts
+    if (cand_.size() >= 256 && cand_.find(icao) == cand_.end()) {                // bounded: drop the candidate whose last reply is oldest
+        auto old = cand_.begin();
+        for (auto it = cand_.begin(); it != cand_.end(); ++it) if (it->second.last < old->second.last) old = it;
+        cand_.erase(old);
+    }
+    Cand& c = cand_[icao];
+    auto prune = [now](std::vector<CandHit>& v) { while (!v.empty() && now - v.front().t > 10.0) v.erase(v.begin()); };
+    prune(c.alt); prune(c.sq);
+    if (now - c.last < 1.0) return false;                                         // radar replies come seconds apart; a burst of near copies is one event (or damage)
+    c.last = now;
+    if (alt != adsb::kNoAltitude) {
+        for (const CandHit& p : c.alt) if (std::abs(alt - p.alt) > 100) { c.alt.clear(); break; }
+        c.alt.push_back({now, alt, -1});
+    } else {
+        for (const CandHit& p : c.sq) if (p.squawk != sq) { c.sq.clear(); break; }
+        c.sq.push_back({now, adsb::kNoAltitude, sq});
+    }
+    if (c.alt.size() < 3 && c.sq.size() < 3) return false;
+    cand_.erase(icao);
+    return true;
+}
+
 bool AdsbTracker::accept(AdsbRaw& raw, AdsbFrame& out, bool countBad) {
     const double now = raw.timeSec;
     now_ = std::max(now_, now);
@@ -235,6 +273,7 @@ bool AdsbTracker::accept(AdsbRaw& raw, AdsbFrame& out, bool countBad) {
         } else {
             icao = rem;                                                    // address / parity: the parity carries the address
             ok = knownAddress(icao, now) && plausibleReply(raw, df, len, icao);
+            if (!ok && opt_.learnModeS && !knownAddress(icao, now)) ok = learnModeS(raw, df, len, icao, now);
         }
         raw.bits = len;
     }
@@ -261,6 +300,13 @@ bool AdsbTracker::accept(AdsbRaw& raw, AdsbFrame& out, bool countBad) {
     touchedNew_ = false;
     apply(out);
     out.newAircraft = touchedNew_;
+    if (!trusted && (df == 0 || df == 4 || df == 5 || df == 16 || df == 20 || df == 21)) {   // a reply that carried its address in the parity
+        auto it = rec_.find(icao);
+        if (it != rec_.end()) {
+            if (out.newAircraft) it->second.a.modeSOnly = true;                      // new from this reply: no ADS-B heard
+            if (it->second.a.modeSOnly) it->second.lastTrusted = now;               // keeps the address known, so the next replies pass plausibleReply
+        }
+    }
     return true;
 }
 
@@ -322,7 +368,7 @@ void AdsbTracker::apply(const AdsbFrame& f, uint8_t src) {
     const uint32_t key = f.icao | (nonIcao ? 0x1000000u : 0u);
     Rec& r = touch(key, f.timeSec);
     const double posBefore = r.lastPos;
-    if (f.bits == 112 ? (f.df == 17 || f.df == 18 || f.df == 19) : f.df == 11) r.lastTrusted = f.timeSec;
+    if (f.bits == 112 ? (f.df == 17 || f.df == 18 || f.df == 19) : f.df == 11) { r.lastTrusted = f.timeSec; r.a.modeSOnly = false; }
     applyMsg(r, f);
     r.a.srcId = src;
     if (r.lastPos != posBefore) noteStats(r);
@@ -535,6 +581,10 @@ void AdsbTracker::applyMsg(Rec& r, const AdsbFrame& f) {
     if (m.atcSvc >= 0) a.atcSvc = m.atcSvc;
     if (m.lengthCode >= 0) a.lengthCode = m.lengthCode;
     if (m.sil >= 0) a.sil = m.sil;
+    if (m.nicSuppA >= 0) a.nicSuppA = m.nicSuppA;
+    if (m.gva >= 0) a.gva = m.gva;
+    if (m.nicBaro >= 0) a.nicBaro = m.nicBaro;
+    if (m.tsModeValid) a.tsModes = (m.autopilot ? 1 : 0) | (m.vnav ? 2 : 0) | (m.altHold ? 4 : 0) | (m.approach ? 8 : 0) | (m.lnav ? 16 : 0);
     if (m.hasCpr && !m.surface) {   // containment from the type code (DO-260B table, supplement bits ignored)
         static const int8_t nicOfTc[] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, 11, 10, 9, 7, 8, 5, 4, 3, 2, 0};   // TC 9 - 18
         if (m.tc >= 9 && m.tc <= 18) a.nic = nicOfTc[m.tc];
@@ -558,6 +608,8 @@ void AdsbTracker::applyMsg(Rec& r, const AdsbFrame& f) {
     }
     if (c.bds == 0x50) {
         if (c.hasRoll) { a.hasRoll = true; a.rollDeg = (float)c.rollDeg; }
+        if (c.hasTas) { a.hasTas = true; a.tasKt = c.tasKt; }
+        if (c.hasTrackRate) { a.hasTrackRate = true; a.trackRateDps = (float)c.trackRateDps; }
         if (now - r.lastVel > 10.0) {   // ADS-B velocity, when it is sent, is the better source
             if (c.hasGs) { a.hasSpeed = true; a.speedKt = (float)c.gsKt; a.speedKind = 0; }
             if (c.hasTrack) { a.hasHeading = true; a.headingDeg = (float)c.trackDeg; a.headingIsTrack = true; }
@@ -622,6 +674,10 @@ void AdsbTracker::applyMsg(Rec& r, const AdsbFrame& f) {
 
 void AdsbTracker::tick(double now) {
     now_ = std::max(now_, now);
+    for (auto it = cand_.begin(); it != cand_.end();) {   // candidates age out after 10 s
+        if (now - it->second.last > 10.0) it = cand_.erase(it);
+        else ++it;
+    }
     while (now >= stats_.nextSample && stats_.rateSeries.size() < 2000) {   // a point every 10 s: message rate and aircraft in the table
         stats_.rateSeries.push_back((float)(windows_[0] + windows_[1] + windows_[2] + windows_[3]));
         stats_.countSeries.push_back((uint16_t)std::min<size_t>(rec_.size(), 65535));

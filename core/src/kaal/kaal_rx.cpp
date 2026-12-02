@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // KAAL streaming voice receiver. Port of kaal_rx.py (batch) to a chunked pipeline; see kaal_rx.h for the overview.
 #include "dect2/kaal/kaal_rx.h"
 #include "dect2/dsp/fftutil.h"
@@ -6,6 +9,7 @@
 #include "dect2/kaal/kaal_fec.h"
 #include "dect2/kaal/kaal_phy.h"
 #include "dect2/kaal/kaal_sweepid.h"
+#include "dect2/common/diag.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -557,6 +561,7 @@ struct VoiceRx::Impl {
     std::vector<cd> acq;           // raw 48 kHz samples (DC not removed)
     size_t acqTry = 0;             // index into kAcqTry of the next acquisition attempt
     size_t minTry = 0;             // after a bad short lock the short tries (index < kLongTry) are skipped
+    double phOff = 0;              // keeps the symbol phase continuous when a carrier shift changes the rate (the phase is -rate * symbol index)
     bool probation = false;        // locked on a short buffer: the first words must decode, else the lock is dropped
     uint64_t probBase = 0, probGood = 0, probKeepGood = 0, probKeepBad = 0;
     bool tracking = false;
@@ -598,6 +603,7 @@ struct VoiceRx::Impl {
     std::vector<uint8_t> pending;  // first half of a pair
     int lastK = 240;               // information bits of the last good word, tried first
     std::deque<int16_t> out;
+    static constexpr size_t kLagKeep = 16000 * 120 / 1000;   // after a lock only the last 120 ms of the replayed buffer is played (the rest is decoded for the stats and text)
 
     bool fast = false;             // setFastAcquire: try the short acquisition buffers (off: the 3 s buffer only)
     double wAvg = 0;               // mean residual rotation per symbol (rad) left after the acquisition's rate
@@ -611,7 +617,7 @@ struct VoiceRx::Impl {
         tracking = false;
         locked = false;
         xr.clear(); xrBase = 0; mf.clear(); mfBase = 0;
-        ysym.clear(); ytime.clear(); yBase = 0; symNext = 0;
+        ysym.clear(); ytime.clear(); yBase = 0; symNext = 0; phOff = 0;
         pend.clear(); weak = 0;
         aligned = false; alignQ.clear(); blockQ.clear();
         pairKbit = 0; phase = 0; havePending = false; pending.clear();
@@ -653,9 +659,11 @@ struct VoiceRx::Impl {
                     std::vector<cd> buf;
                     buf.swap(acq);
                     ingest(buf.data(), buf.size());
+                    if (out.size() > kLagKeep) out.erase(out.begin(), out.end() - (std::ptrdiff_t)kLagKeep);   // old replayed audio is dropped
                     if (shortTry && !shortLockOk()) {
                         // the replay of the buffer itself shows a bad seed: undo, and go on with the longer buffers (nothing was heard)
                         say("KAAL: short-buffer lock rejected on the replay");
+                        DIAG_DEBUG(757215, "The KAAL lock found on a short buffer was bad on its own replay, so the receiver drops it and tries longer buffers.");
                         const uint64_t keepGood = probKeepGood, keepBad = probKeepBad, keepIn = st.samplesIn;
                         out.clear(); dec.reset(); primed = false;
                         minTry = kAcqN - 1;
@@ -685,6 +693,7 @@ struct VoiceRx::Impl {
                     probation = false;
                     if (tot - good >= 2) {
                         say("KAAL: short-buffer lock rejected, re-acquiring on a longer buffer");
+                        DIAG_DEBUG(147978, "The KAAL lock found on a short buffer lost %d of its first %d frames, so the receiver drops it and acquires again on a longer buffer.", (int)(tot - good), (int)tot);
                         const uint64_t keepGood = st.framesGood, keepBad = st.framesBad, keepIn = st.samplesIn;
                         minTry = kAcqN - 1;
                         out.clear();
@@ -706,7 +715,10 @@ struct VoiceRx::Impl {
         for (cd& v : x) v -= mean;
         s.dc = mean;
         SweepSeed sd;
-        if (!sweepSearch(x, sd)) return false;
+        if (!sweepSearch(x, sd)) {
+            DIAG_DEBUG_EVERY(638351, 10.0, "No KAAL sweep was found in the %zu acquisition samples, so the receiver keeps listening and tries again.", x.size());
+            return false;
+        }
         double ratio = 0;
         {   // first pass: the sweep out of the acquisition buffer with the offset found by the joint search
             std::vector<cd> xc;
@@ -823,7 +835,7 @@ struct VoiceRx::Impl {
         // pipeline init
         taps = tp;
         xr.clear(); xrBase = 0; mf.clear(); mfBase = 0;
-        ysym.clear(); ytime.clear(); yBase = 0; symNext = 0;
+        ysym.clear(); ytime.clear(); yBase = 0; symNext = 0; phOff = 0;
         tNext = P.tau0; step = kSps * (1.0 + P.eps);
         // the final sweep remover: with one variant in the buffer the offset shift is known better from the data CFO than from the search
         seed = sd;
@@ -893,7 +905,7 @@ struct VoiceRx::Impl {
             const int64_t i0 = (int64_t)std::floor(tNext);
             if (i0 + 8 >= mfEnd) break;
             cd y = interpAt(mf, mfBase, tNext);
-            const double ph = -P.rate * (double)symNext;
+            const double ph = -P.rate * (double)symNext + phOff;
             const double phw = pymod(ph, 2 * kPi);
             y *= cd(std::cos(phw), std::sin(phw));
             ysym.push_back(y);
@@ -928,6 +940,7 @@ struct VoiceRx::Impl {
                 fstart = fstart + kRtFrameSymbols;
                 if (weak >= kMaxPendingWeak) {
                     say("KAAL: sync lost");
+                    DIAG_DEBUG_EVERY(669202, 5.0, "The KAAL receiver lost frame sync after %d weak frames in a row, so it searches for the sweep again.", (int)weak);
                     minTry = kAcqN - 1;   // a lock that was lost is not trusted to a short buffer again: the full 3 s acquisition, as before
                     const uint64_t keepGood = st.framesGood, keepBad = st.framesBad, keepIn = st.samplesIn;
                     const float snr = st.snrDb;
@@ -1015,7 +1028,7 @@ struct VoiceRx::Impl {
         for (int i = 0; i < kPreambleLen; i++) {
             const int64_t k = j - yBase + i;
             const double t = ytime[(size_t)k];
-            const double ph = pymod(-P.rate * (double)(j + i), 2 * kPi);
+            const double ph = pymod(-P.rate * (double)(j + i) + phOff, 2 * kPi);
             const cd rot(std::cos(ph), std::sin(ph));
             const cd ref = std::conj(lay.pre[(size_t)i]);
             cp += interpAt(mf, mfBase, t + 0.5) * rot * ref;
@@ -1165,7 +1178,10 @@ void VoiceRx::shiftCarrier(double dHz) {
     Impl& s = *p_;
     if (!s.tracking) return;
     s.P.cfoHz += dHz;
-    s.P.rate += 2 * kPi * dHz / kSym;
+    const double dRate = 2 * kPi * dHz / kSym;
+    s.P.rate += dRate;
+    s.phOff = pymod(s.phOff + dRate * (double)s.symNext, 2 * kPi);   // no phase step at the change: the frames around it keep decoding
+    if (s.probation) { s.probBase = s.st.framesGood + s.st.framesBad; s.probGood = s.st.framesGood; }   // a refine is not a failed lock: judge the first 16 words after it
     s.st.cfoHz = (float)s.P.cfoHz;
     s.sw.shiftCarrier(dHz);
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The voice trunking modes of 3.8 (Motorola Type II, TETRA DMO, OpenSky identifier): the engine tunings are registered under their numbers, and the mode rows, the family count and the screen mapping agree.
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/opensky/opensky_rx.h"
@@ -26,7 +29,7 @@ int main() {
     for (int std : {322, 323, 324}) CHECK(dect2::modeTuning(std) != nullptr, "std %d not registered", std);
     for (const char* id : {"smartnet", "tetradmo", "opensky"}) CHECK(dect2::modeTuningById(id) != nullptr, "%s not registered", id);
     const std::string table = readFile("app/ui/mode_table.cpp");
-    for (const char* row : {"{320, \"Motorola Type II\", 5,", "{321, \"TETRA DMO\", 5,", "{322, \"OpenSky identifier\", 5,"}) CHECK(table.find(row) != std::string::npos, "row missing: %s", row);
+    for (const char* row : {"{320, \"Motorola Type II\", 15,", "{321, \"TETRA DMO\", 15,", "{322, \"OpenSky identifier\", 15,"}) CHECK(table.find(row) != std::string::npos, "row missing: %s", row);
     const std::string appH = readFile("app/app.h");
     { const size_t q = appH.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(appH.c_str() + q + 29) >= 340, "kNumFamilies does not cover the block"); }
     const std::string modeUi = readFile("app/panels/modeui.cpp");

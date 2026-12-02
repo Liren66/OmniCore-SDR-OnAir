@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // VDL Mode 2 screens: the message log with a filter and a detail pane, a map of the positions the messages carry, the aircraft and
 // ground stations, and the channel list with its activity.
 #include "acars/acars_wx_ui.h"
 #include "dect2/common/time_fmt.h"
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/session_list.h"
+#include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
 #include "../adsb/adsb_map.h"
 #include "app.h"
@@ -15,6 +19,9 @@
 #include <fstream>
 #include "dect2/adsb/adsb_tel.h"
 #include "dect2/vdl2/vdl2_tel.h"
+#include "dect2/vdl2/vdl2_gsname.h"
+#include <unordered_map>
+#include "../adsb/ac_card.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -56,6 +63,8 @@ struct State {
     adsbmap::View map;
     bool mapFollow = true;
     uint32_t selAir = 0;
+    bool showGs = true, showCov = true;   // map: ground stations, coverage circles (vdl2ShowGs / vdl2ShowCov)
+    std::unordered_map<uint32_t, std::pair<double, double>> estSmooth;   // drawn position of an estimated station (does not jump)
 };
 State S;
 vdl2log::Log gLog;   // every frame of the session, with its UTC date and time (the screen keeps 400)
@@ -68,6 +77,7 @@ void loadState() {
     plat::Prefs& d = plat::prefs();
     snprintf(S.chans, sizeof S.chans, "%s", d.getS("vdl2Chans", "").c_str());
     S.map.zoom = (int)d.getI("vdl2Zoom", 7);
+    S.showGs = d.getB("vdl2ShowGs", true); S.showCov = d.getB("vdl2ShowCov", true);
     S.map.lat = 51.47; S.map.lon = -0.45;
     if (const char* e = getenv("DECT2_VDL2_VIEW")) S.viewMode = std::max(0, std::min(4, atoi(e)));   // dev: open on a view (screenshots)
 }
@@ -346,27 +356,45 @@ void mapCanvas(App& a, ImVec2 size) {
     ImVec2 click; const bool clicked = adsbmap::clickedAt(click);
     float best = 18 * gUi; uint32_t hit = 0;
     int placed = 0, predicted = 0;
+    ImVec2 cardAt; adsbmap::AcCard card; bool haveCard = false;   // the picked aircraft's card (#394)
     if (on) {
-        for (const auto& g : t.stations) {   // estimated stations: an open square; every station with a coverage: its reach
-            if (!g.hasPos && !g.hasEstimate) continue;
-            const double la = g.hasPos ? g.lat : g.estLat, lo = g.hasPos ? g.lon : g.estLon;
+        const dect2::AirportDb& adb = dect2::AirportDb::builtin();
+        auto nameOf = [&](const dect2::Vdl2GroundStation& g) { std::string n = dect2::vdl2StationName(g, adb); return n.empty() ? hex6(g.addr) : n; };
+        auto tip = [&](const dect2::Vdl2GroundStation& g, const ImVec2& q, const char* kind) {   // hover: the address stays available here
+            const ImVec2 m = ImGui::GetIO().MousePos;
+            if (std::fabs(m.x - q.x) > 7 * gUi || std::fabs(m.y - q.y) > 7 * gUi) return;
+            ImGui::SetTooltip("%s\naddress %s, %u frames%s%s%s", nameOf(g).c_str(), hex6(g.addr).c_str(), g.messages, kind[0] ? "\n" : "", kind,
+                              (std::string(g.posFromList ? "\nposition from the station list (the decoded one was far off)" : "") + (g.posOutliers ? "\n" + std::to_string(g.posOutliers) + " odd position report(s) ignored" : "")).c_str());
+        };
+        for (const auto& g : t.stations) {   // estimated / unconfirmed stations: an open square; every station with a coverage: its reach
+            if (!g.hasPos && !g.hasEstimate && !g.hasPending) continue;
+            double la = g.hasPos ? g.lat : g.hasEstimate ? g.estLat : g.pendLat, lo = g.hasPos ? g.lon : g.hasEstimate ? g.estLon : g.pendLon;
+            if (!g.hasPos && g.hasEstimate) {   // estimates are smoothed so the square does not jump between frames
+                auto it = S.estSmooth.find(g.addr);
+                if (it == S.estSmooth.end() || std::fabs(it->second.second - lo) > 90) it = S.estSmooth.insert_or_assign(g.addr, std::make_pair(la, lo)).first;
+                else { it->second.first += 0.15 * (la - it->second.first); it->second.second += 0.15 * (lo - it->second.second); }
+                la = it->second.first; lo = it->second.second;
+            }
             const ImVec2 q = adsbmap::project(la, lo);
-            if (g.coverageNm > 1) {
+            if (S.showCov && g.coverageNm > 1) {
                 const ImVec2 e = adsbmap::project(la + g.coverageNm / 60.0, lo);
                 dl->AddCircle(q, std::fabs(q.y - e.y), IM_COL32(120, 170, 230, 70), 96);
             }
-            if (g.hasPos) continue;
+            if (g.hasPos || !S.showGs) continue;
             dl->AddRect(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(120, 170, 230, 230));
-            const std::string s = "~GS " + hex6(g.addr);
-            dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(200, 220, 245, 200), s.c_str());
+            const char* what = g.hasEstimate ? "estimated from the aircraft that talk to it" : "position reported once, not confirmed yet";
+            const std::string s = std::string(g.hasEstimate ? "~GS " : "?GS ") + nameOf(g) + (g.hasEstimate ? " (estimate)" : " (unconfirmed)");
+            if (adsbmap::labelsAt(S.map.zoom, false)) dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(200, 220, 245, 200), s.c_str());
+            tip(g, q, what);
         }
-        for (const auto& g : t.stations) {   // ground stations: squares
+        if (S.showGs) for (const auto& g : t.stations) {   // ground stations: squares at the confirmed position
             if (!g.hasPos) continue;
             const ImVec2 q = adsbmap::project(g.lat, g.lon);
             dl->AddRectFilled(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(120, 170, 230, 255));
             dl->AddRect(ImVec2(q.x - 5 * gUi, q.y - 5 * gUi), ImVec2(q.x + 5 * gUi, q.y + 5 * gUi), IM_COL32(0, 0, 0, 160));
-            const std::string s = "GS " + hex6(g.addr) + (g.airports.empty() ? "" : " " + g.airports);
-            dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(200, 220, 245, 255), s.c_str());
+            const std::string s = "GS " + nameOf(g);
+            if (adsbmap::labelsAt(S.map.zoom, false)) dl->AddText(ImVec2(q.x + 8 * gUi, q.y - 7 * gUi), IM_COL32(200, 220, 245, 255), s.c_str());
+            tip(g, q, "position confirmed by repeated reports");
         }
         for (const auto& c : t.aircraft) {
             double plat, plon;
@@ -390,6 +418,12 @@ void mapCanvas(App& a, ImVec2 size) {
             }
             const ImVec2 q = adsbmap::project(plat, plon);
             const bool sel = c.icao == S.selAir;
+            if (sel) {
+                haveCard = true; cardAt = q;
+                card.icao = c.icao; card.reg = c.reg; card.flight = c.flight; card.lat = plat; card.lon = plon;
+                card.hasAlt = c.hasAlt || altFt; card.altFt = pred && altFt ? altFt : c.altFt;
+                card.source = (c.posKind.empty() ? std::string("position") : c.posKind) + (pred ? " (predicted), " : ", ") + ago(t.nowSec, c.posTime) + " ago";
+            }
             const ImU32 drawCol = pred ? ((col & 0x00FFFFFF) | 0xB0000000) : col;
             if (gPred.predict && pe.valid) { pospred::drawPredictionMarks(dl, pe, q, col, gPred.ellipses); pospred::hoverTooltip(pe, q); }
             if (c.hasTrack) drawPlane(dl, q, (float)c.trackDeg, (sel ? 12.f : 10.f) * gUi, drawCol, sel);
@@ -411,16 +445,25 @@ void mapCanvas(App& a, ImVec2 size) {
     }
     if (clicked) S.selAir = hit;
     dl->PopClipRect();
+    if (haveCard && S.selAir == card.icao) adsbmap::aircraftCard("##vdcard", p0, size, cardAt, card);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
     if (ImGui::Button("+", ImVec2(26 * gUi, 0))) { S.map.zoom = std::min(adsbmap::kMaxZoom, S.map.zoom + 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom in"));
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
+    if (ImGui::Checkbox(tr("Ground stations"), &S.showGs)) { plat::prefs().setB("vdl2ShowGs", S.showGs); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show the ground station squares. A filled square is a position confirmed by two agreeing reports; an open one is an estimate or a single report. The hex address is in the tooltip."));
+    ImGui::SameLine(0, 6 * gUi);
+    if (ImGui::Checkbox(tr("Coverage"), &S.showCov)) { plat::prefs().setB("vdl2ShowCov", S.showCov); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show the coverage circle of each ground station (the farthest aircraft heard through it)."));
+    ImGui::SameLine(0, 6 * gUi);
     gPred.controls();
+    ImGui::SameLine(0, 6 * gUi);
+    if (gPred.clearButton()) a.engine.vdl2().clearResults();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
     plat::prefs().setI("vdl2Zoom", S.map.zoom);
@@ -577,7 +620,7 @@ void stationView(const App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%u", g.messages);
             ImGui::TableNextColumn(); if (g.freqHz > 0) ImGui::Text("%.3f", g.freqHz / 1e6); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(t.nowSec, g.lastHeardSec).c_str());
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(g.airports.empty() ? "-" : g.airports.c_str());
+            ImGui::TableNextColumn(); { const std::string nm = dect2::vdl2StationName(g, dect2::AirportDb::builtin()); ImGui::TextUnformatted(nm.empty() ? (g.airports.empty() ? "-" : g.airports.c_str()) : nm.c_str()); }
             ImGui::TableNextColumn(); if (g.hasPos) ImGui::Text("%.1f %.1f", g.lat, g.lon); else ImGui::TextUnformatted("-");
         }
     }
@@ -625,7 +668,7 @@ void tab(App& a) {
     loadState();
     kit::modeHeader({27, "VDL2", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
     kit::modeNav("vdl2v", S.viewMode, {{tr("Live"), 0}, {tr("Tracks"), 5}, {tr("Map"), 1}, {tr("Aircraft"), 2, true}, {tr("Ground stations"), 3, true}, {tr("Channels"), 4, true}, {tr("Weather"), 9, true}});
-    if (S.viewMode == 9) { acarsWxView(); return; }
+    if (S.viewMode == 9) { acarsWxView(a); return; }
     if (S.viewMode == 5) { kit::sessionItems(27, 3, "vdl2"); return; }
     if (S.viewMode == 0) messageView(a);
     else if (S.viewMode == 1) mapView(a);
@@ -635,7 +678,7 @@ void tab(App& a) {
 }
 
 void list(App& a) {
-    if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see aircraft"); ImGui::PopTextWrapPos(); return; }
+    if (!live(a)) { kit::emptyState(a.engine.running() ? tr("Starting...") : tr("Start the receiver to see aircraft.")); return; }
     if (resultsClearButton("vdl2")) a.engine.vdl2().clearResults();
     const dect2::Vdl2Telemetry& t = a.rx.vdl2;
     ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %zu ground stations", t.aircraft.size(), t.stations.size()); ImGui::PopTextWrapPos();

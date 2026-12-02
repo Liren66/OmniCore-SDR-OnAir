@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The app side of user-installed speech codecs (see speech_codec_ui.h and docs/CODECS.md).
 #include "speech_codec_ui.h"
 #include "../app.h"
@@ -49,6 +52,12 @@ void syncExtra() {
     dect2::codec::setExtraCodecDir(plat::basePrefs().getS(kExtraKey, ""));
 }
 bool fileExists(const std::string& p) { std::error_code ec; return std::filesystem::is_regular_file(std::filesystem::path(p), ec); }
+std::vector<std::string> listFolderFiles(const std::string& dir) {
+    std::vector<std::string> v;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(std::filesystem::path(dir), ec), end; !ec && it != end && v.size() < 500; it.increment(ec)) v.push_back(it->path().filename().string());
+    return v;
+}
 void openFolder(const std::string& folder) {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(folder), ec);
@@ -138,6 +147,7 @@ dect2::codec::CodecLookup speechCodecPoll(const char* id, std::unique_ptr<dect2:
     lastAt[codec] = now;
     const dect2::codec::CodecLookup r = dect2::codec::loadSpeechCodecInDirs(codec, codecSearchPaths(), accepted, out);
     last[codec] = r;
+    dect2::codec::notePluginLookup(codec, r);   // get_codec_status (MCP) says why an installed plug-in is not in use
     // Log the reason whenever it changes, so a user with no audio can send the line.
     if (lastLogged[codec] != r.message) {
         lastLogged[codec] = r.message;
@@ -306,6 +316,7 @@ static void codecSetupAssistant() {
     namespace vv = dect2::voice;
     vv::SetupProbe pr;
     pr.fileExists = fileExists;
+    pr.listDir = listFolderFiles;
     pr.archOfFile = [](const std::string& f) {
 #if defined(__APPLE__)
         return cd::machoArchOfFile(f);
@@ -374,6 +385,7 @@ void wizardCodecPanel() {
     namespace vv = dect2::voice;
     vv::SetupProbe pr;
     pr.fileExists = fileExists;
+    pr.listDir = listFolderFiles;
     pr.archOfFile = [](const std::string& f) {
 #if defined(__APPLE__)
         return cd::machoArchOfFile(f);

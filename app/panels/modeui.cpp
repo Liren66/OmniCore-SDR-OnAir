@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The screens of the modes added after FM: the table that maps a family to its ModeUi, and small helpers for the shell.
 #include "../app.h"
 
@@ -35,6 +38,7 @@ extern const ModeUi kHfdlUi;
 extern const ModeUi kNxdnUi;
 extern const ModeUi kDpmrUi;
 extern const ModeUi kMacUi;
+extern const ModeUi kMuseUi;
 extern const ModeUi kGsmrUi;
 extern const ModeUi kDvbcUi;
 extern const ModeUi kIsdbsUi;
@@ -113,6 +117,7 @@ extern const ModeUi kCisBeeUi, kCis14Ui, kCis12Ui, kCis36Ui, kCisHdrUi, kCis128U
 extern const ModeUi kW1aPacketUi, kW1aInvertUi, kW1aEltUi;   // app/w1a
 extern const ModeUi kSatbeaconUi;
 extern const ModeUi kRidUi;
+extern const ModeUi kEspnowUi;
 extern const ModeUi kMeteorUi;
 extern const ModeUi kNrUi;
 extern const ModeUi kGoesUi;
@@ -156,6 +161,14 @@ extern const ModeUi kPactorUi;
 extern const ModeUi kHfuUi[dect2::kHfuKindsAll];
 extern const ModeUi kPactor2Ui, kPactor3Ui, kPactor4Ui;
 extern const ModeUi kEsubghzUi;
+extern const ModeUi kRprUi, kCatsUi, kSidewalkUi;
+extern const ModeUi kRprUi, kCatsUi, kDvbNipUi;
+extern const ModeUi kRprUi, kCatsUi, kLrfhssUi, kAuracastUi;
+extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi;
+extern const ModeUi kMobitexUi;
+extern const ModeUi kWhartUi;
+extern const ModeUi kRprUi;
+extern const ModeUi kCmmbUi;
 extern const ModeUi kRoshfUi;
 extern const ModeUi kSsdvUi;
 extern const ModeUi kEbicabUi;
@@ -169,7 +182,7 @@ extern const ModeUi kBganUi;
 extern const ModeUi kSfericsUi;
 extern const ModeUi kLtposUi;
 extern const ModeUi kFbrUi;
-extern const ModeUi kX40Ui[52];   // app/x40: the 4.0 signal modes (families 881 - 895 and 752 - 759)
+extern const ModeUi kX40Ui[55];   // app/x40: the 4.0 signal modes (families 881 - 895 and 752 - 759)
 extern const ModeUi kHamsciUi[16];   // app/hamsci: the ham science modes by kind (families 460 - 465, 500 - 502, 750, event monitors 820, 823 .. 835)
 extern const ModeUi kAtisUi;
 extern const ModeUi kSelcalUi;
@@ -222,6 +235,7 @@ const ModeUi* modeUi(int family) {
     case 38: return &kNxdnUi;
     case 45: return &kDpmrUi;
     case 47: return &kMacUi;
+    case 908: return &kMuseUi;
     case 39: return &kGsmrUi;
     case 41: return &kSpecxUi;
     case 40: return &kDvbcUi;
@@ -282,7 +296,7 @@ const ModeUi* modeUi(int family) {
     case 152: return &kArgosUi;
     case 153: return &kSigfoxUi;
     case 155: return &kMarineVhfUi;
-    case 340: case 341: case 342: case 343: case 344: case 345: case 346: return &kChanVoiceUi;
+    case 340: case 341: case 342: case 343: case 344: case 345: case 346: case 347: return &kChanVoiceUi;
     case 200: return &kLorawanUi;
     case 201: return &kLoraSatUi;
     case 430: case 431: case 432: case 433: case 434: case 435: case 436: case 437: case 438: case 439: return &kHfuUi[family - 430];
@@ -307,7 +321,10 @@ const ModeUi* modeUi(int family) {
     case 870: return &kFbrUi;
     case 881: case 882: case 883: case 884: case 885: case 886: case 887: case 888: case 889: case 890: case 891: case 892: case 893: case 894: case 895: return &kX40Ui[family - 881];
     case 752: case 753: case 754: case 755: case 756: case 757: case 758: case 759: case 760: case 761: case 762: case 763: case 764: case 765: case 766: case 767: case 768: case 769: case 770: case 771: case 772: case 773: case 774: case 775: case 776: case 777: case 778: case 779: case 780: case 781: case 782: return &kX40Ui[15 + family - 752];
+    case 785: return &kX40Ui[53];   // STL link
+    case 862: return &kX40Ui[54];   // SCADA radio telemetry
     case 370: case 371: case 372: case 373: case 374: case 375: return &kX40Ui[46 + family - 370];   // the Rivet HF modes (x40 variants 46 - 51)
+    case 330: return &kX40Ui[52];
     case 460: case 461: case 462: case 463: case 464: case 465: return &kHamsciUi[family - 460];
     case 500: case 501: case 502: return &kHamsciUi[6 + family - 500];
     case 750: return &kHamsciUi[9];
@@ -379,6 +396,18 @@ const ModeUi* modeUi(int family) {
     case 802: return &kW1aEltUi;
     case 144: return &kSatbeaconUi;
     case 56: return &kRidUi;
+    case 898: return &kEspnowUi;
+    case 899: return &kRprUi;
+    case 900: return &kCatsUi;
+    case 910: return &kMobitexUi;
+    case 905: return &kSidewalkUi;
+    case 909: return &kP3iUi;
+    case 904: return &kDvbNipUi;
+    case 903: return &kLrfhssUi;
+    case 902: return &kAuracastUi;
+    case 906: return &kCrossfireUi;
+    case 907: return &kWhartUi;
+    case 901: return &kCmmbUi;   // CMMB
     case 59: return &kMeteorUi;
     case 57: return &kNrUi;
     case 60: return &kGoesUi;
@@ -487,6 +516,9 @@ bool wideFamOn(const App& a, int f) {
     if (f < 0 || f >= 192) return false;
     const uint64_t m = f < 64 ? a.wideFamMask : a.wideFamMaskHi[f / 64 - 1];
     return (m >> (f & 63)) & 1;
+}
+void applyWideDefaults(App& a) {   // Whole span is on by default for every mode that offers it; the user's later switch (saved per family) wins
+    for (int f = 0; f < 192; f++) if (modeSupportsWide(f)) setWideFam(a, f, true);
 }
 void setWideFam(App& a, int f, bool on) {
     if (f < 0 || f >= 192) return;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radio-control and mesh links, packet layer (no radio): Reticulum over RNode LoRa, ExpressLRS, MAVLink inside SiK radio packets, FrSky D8 / D16 and
 // FlySky AFHDS / AFHDS 2A. Receive only: nothing here builds a command for a transmitter. Facts and sources are in docs/MESH-RC-3.8.md.
 //
@@ -18,7 +21,7 @@
 namespace dect2 {
 namespace rclink {
 
-enum Proto { Reticulum = 1, Elrs = 2, Sik = 4, Frsky = 8, Flysky = 16, Sfhss = 32, Dsm = 64 };
+enum Proto { Reticulum = 1, Elrs = 2, Sik = 4, Frsky = 8, Flysky = 16, Sfhss = 32, Dsm = 64, Crossfire = 128 };
 const char* protoName(int p);
 
 // one decoded frame, protocol independent, as the tables show it
@@ -31,6 +34,8 @@ struct Decoded {
     bool encrypted = false;    // the payload stays opaque (structure only)
     bool hasPos = false;
     double lat = 0, lon = 0, altM = 0;
+    bool hasVolt = false; double voltV = 0;    // MAVLink SYS_STATUS battery voltage
+    bool hasAlt = false; double relAltM = 0;   // MAVLink GLOBAL_POSITION_INT altitude above home
 };
 
 std::string hexOf(const uint8_t* p, size_t n);

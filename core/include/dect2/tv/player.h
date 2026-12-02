@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Live player: decodes the selected service of the transport stream (video with VideoToolbox when possible, audio
 // through CoreAudio) and keeps audio and video in sync using the stream's timestamps.
 #pragma once
@@ -155,6 +158,8 @@ public:
     void setBufferMB(int mb);
     int bufferMB() const { return bufMb_; }
     void pause();
+    std::string captionAt(double pts) const;   // the CEA-608 / 708 caption on screen at this picture time (CaptionDecoder::at); empty: none
+    bool hasCaptions() const;                  // the playing service's video carries caption data
     std::string latestCaption(size_t* count = nullptr) const;   // newest CEA-608 / 708 caption decoded from the video (empty: none so far)
     void play();                       // resume after Pause (stays behind live)
     void seekBehind(double seconds);   // play from this far behind live (0 = live)

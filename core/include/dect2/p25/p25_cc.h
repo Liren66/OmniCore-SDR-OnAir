@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // P25 Phase 1 control messages beyond the voice grants: Motorola and Harris patches, affiliation and registration, deny / queue / acknowledge responses,
 // data channel grants, system services, time, and the multi-block (MBT) forms. Layouts: OP25 tk_p25.py and p25p1_fdma.cc, reason codes: SDRTrunk DenyReason /
 // QueuedResponseReason (both GPL-3 projects; layouts only).
@@ -10,7 +13,7 @@
 namespace dect2 {
 namespace p25 {
 
-enum CcKind { kCcNone = 0, kCcPatchAdd, kCcPatchDel, kCcPatchGrant, kCcAffiliation, kCcRegistration, kCcDeregistration, kCcDeny, kCcQueue, kCcAck, kCcDataGrant, kCcStatus, kCcOther };
+enum CcKind { kCcNone = 0, kCcPatchAdd, kCcPatchDel, kCcPatchGrant, kCcAffiliation, kCcRegistration, kCcDeregistration, kCcDeny, kCcQueue, kCcAck, kCcDataGrant, kCcStatus, kCcOther, kCcMessage };
 
 struct CcItem {
     int kind = kCcNone;
@@ -28,6 +31,8 @@ bool tsbkDescribe(int mfid, int opcode, uint64_t args, CcItem& out);
 const char* denyReasonText(int r);
 const char* queueReasonText(int r);
 const char* serviceText(int s);       // the ISP / OSP a response refers to
+// A payload whose layout is not decoded, shown as hex: a link control word (LCO, manufacturer id and its 56 bits)
+std::string lcRawText(int lco, int mfid, uint64_t raw);
 
 // A rate 1/2 PDU in 12-byte blocks: 'blocks' = header + data blocks. Multi-block trunking (SAP 61, format 0x15 or 0x17) is checked with its CRC-32 and turned
 // into the equivalent TSBKs where a short form exists, so the control channel logic treats it the same. False when the CRC or the layout is wrong.

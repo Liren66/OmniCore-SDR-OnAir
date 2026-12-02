@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The actions of the Automations inside OnAir: notification, sound (respects Mute), recording, tuning, memories, screenshot, webhook, run.
 #include "dect2/common/thread_name.h"
+#include "dect2/common/diag.h"
 #include "../app.h"
 #include "../memory/memory_options.h"
 #include "automation_internal.h"
@@ -115,7 +119,7 @@ void playSound(App& a, const std::string& file, std::string& note) {
     if (a.muted || a.volume <= 0.001f) { note = "muted: no sound"; return; }
     std::vector<float> pcm;
     if (!file.empty()) {
-        if (!readWav(file, pcm)) { note = "cannot read " + file + " (a 16 bit or float WAV file is needed)"; return; }
+        if (!readWav(file, pcm)) { DIAG(308279, "The automation sound file %s could not be read as a 16 bit or float WAV, so no sound was played for the rule.", file.c_str()); note = "cannot read " + file + " (a 16 bit or float WAV file is needed)"; return; }
     } else {   // three short beeps
         const int rate = 48000;
         for (int b = 0; b < 3; b++) {
@@ -283,6 +287,15 @@ void alertNow(App& a, const std::string& title, const std::string& body, bool so
     if (sound && soundsOn()) { std::string note; playSound(a, "", note); }
 }
 
+void playCue(App& a, const std::vector<float>& tone, float gain) {
+    if (tone.empty() || !soundsOn() || a.muted || a.volume <= 0.001f) return;
+    if (!gBeep) gBeep = new dect2::AudioOut();
+    if (!gBeep->running() && !gBeep->start(48000)) return;
+    gBeep->setVolume(std::min(1.f, a.volume) * std::min(1.f, std::max(0.f, gain)));
+    gBeep->setMuted(false);
+    gBeep->write(tone.data(), (int)(tone.size() / 2));
+}
+
 ActionSink& sink() {
     static AppSink s;
     return s;
@@ -318,8 +331,14 @@ void uiTick(App& a) {
             gArQ.pop_front();
         }
         Pending p;
-        p.kind = r.iq ? "record_iq" : "record_audio";
         p.p["seconds"] = std::to_string(r.sec);
+        // With the Rewind on, a rule's IQ clip also keeps the seconds before the call began; with it off, a plain clip starts now.
+        if (r.iq) {
+            p.kind = "save_rewind";
+            const auto rw = doOnUi(a, p);
+            if (rw.first) { a.engine.log("auto-record record_iq (with rewind): " + rw.second); continue; }
+        }
+        p.kind = r.iq ? "record_iq" : "record_audio";
         const auto res = doOnUi(a, p);
         a.engine.log(std::string("auto-record ") + p.kind + ": " + res.second);
     }

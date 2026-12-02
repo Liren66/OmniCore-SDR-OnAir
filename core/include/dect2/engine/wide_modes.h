@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Whole-span decoding for the narrowband channel modes: one WideBank per mode (DMR, M17, D-STAR, NXDN, dPMR, P25, pagers, APRS / packet,
 // the MPT1327 / LTR / EDACS trunking control channels and Yaesu Fusion). The engine routes the span to the bank of the running mode when the
 // switch is on, and takes its telemetry (the selected carrier in detail, every carrier's calls merged in, plus the carriers table and the
@@ -8,7 +11,9 @@
 #pragma once
 #include "dect2/dsp/carrierfind.h"
 #include "dect2/common/ring.h"
+#include "dect2/codec/speech_codec.h"
 #include <functional>
+#include <mutex>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,6 +60,11 @@ public:
     bool telemetry(int stdMode, RxTelemetry& t, uint64_t& lastSeq);
     void setSelected(int carrierId);
     void setMuted(bool m);
+    // Mute every decoder except the explicitly selected carrier in one mode.
+    void setAudioFocus(int standardMode, int carrierId);
+    // Yaesu Fusion: the user's codec plug-in for every carrier receiver (each needs its own decoder state, so a factory; new carriers too)
+    void setFusionCodecFactory(std::function<std::unique_ptr<codec::SpeechCodec>()> f);
+    void setHdrProgram(int p);                               // HD Radio Whole span: the program (0 = HD1) every carrier receiver plays, new ones too
     void setVolume(float v);                                // the sound level of the carrier that plays (all carrier receivers, new ones too)
     // The radio's centre frequency: carriers still inside the span after a retune keep running; those that have gone keep their absolute
     // frequency in the logs (any thread)

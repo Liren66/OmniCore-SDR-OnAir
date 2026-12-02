@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Tools > Digital video generator: a camera, a still picture or a video file encoded into an MPEG transport stream, written to a .ts
 // file or sent over UDP / RTP (port 5000 unless changed). Three tabs: "Sources and encoding" (the input, resolution and frame rate; with
 // Advanced ticked also the output and every encoder parameter; the bitrate estimate follows each change), "Preview" (the picture, with
@@ -92,7 +95,7 @@ const RowHelp kRowHelp[] = {
     {N_("Audio bitrate"), N_("Per track. 64 to 96 kbit/s is fine for speech in mono, 128 to 192 kbit/s for music in stereo (MPEG-1 Layer II needs the higher end).")},
     {N_("Sample rate"), N_("48 kHz is the broadcast standard; use 32 or 44.1 kHz only if your receiver needs it.")},
     {N_("Channels"), N_("Mono saves some bitrate; stereo needs more.")},
-    {N_("TS mux rate"), N_("The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. Auto uses the estimate on the right plus a small margin.")},
+    {N_("TS mux rate"), N_("The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.")},
     {N_("Service ID"), N_("The programme number in the PAT and PMT, and the service ID in the SDT. Receivers use it to find the programme; 1 is fine unless you test something specific.")},
     {N_("Service name"), N_("The channel name a receiver shows in its list (from the SDT).")},
     {N_("Provider"), N_("The provider name in the SDT; some receivers show it with the channel.")},
@@ -388,7 +391,7 @@ void applyDrops(State& s) {
         if (k == MediaKind::Picture) { c.source = Source::Picture; c.path = p; fitLength(s); s.note = std::string(tr("Picture set: ")) + p; }
         else if (k == MediaKind::Video) {
             c.source = Source::VideoFile; c.path = p;
-            if (c.audio == AudioSource::Silence) c.audio = AudioSource::FromFile;
+            c.audio = audioForSource(Source::VideoFile, c.audio);
             fitLength(s);
             s.note = std::string(tr("Video set: ")) + p;
         }
@@ -444,8 +447,7 @@ void sourceSection(State& s, float col, float w) {
     if (combo("##vgsrc", src, kSourceNames, 5, w)) {
         c.source = (Source)src;
         if ((c.source == Source::Picture || c.source == Source::Generator) && !s.lengthEdited) c.seconds = 60;   // one minute unless changed
-        if (c.source == Source::Rtmp) c.audio = AudioSource::FromFile;   // OBS sends its sound with the picture
-        else if (c.source != Source::VideoFile && c.audio == AudioSource::FromFile) c.audio = AudioSource::Tone;
+        c.audio = audioForSource(c.source, c.audio);   // a video file and OBS bring their own sound; the test tone stayed on before (#545)
     }
     if (c.source == Source::Camera) {
         rowLabel(N_("Camera"), col);

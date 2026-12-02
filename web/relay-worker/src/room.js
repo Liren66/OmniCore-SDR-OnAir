@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // One Durable Object per host link (one shared radio). It holds the host's WebSocket with the Hibernation API, so a shared
 // radio with nobody listening costs no duration. Browsers' requests arrive here from the Worker: plain HTTP is written to the
 // host as a request head + body and the host's answer is parsed back into a Response; a browser WebSocket is accepted here
@@ -84,7 +87,8 @@ export class Room extends DurableObject {
     const h = await checkHello(typeof msg === 'string' ? msg : '', a.nonce, Date.now() / 1000);
     if (!h.ok) return this.fail(ws, h.code, h.message);
     const e = this.env, port = e.RELAY_PUBLIC_PORT ? ':' + e.RELAY_PUBLIC_PORT : '';
-    const url = `${e.RELAY_SCHEME || 'https'}://${h.label}${e.RELAY_LABEL_SUFFIX || '-r.on-air.dev'}${port}/`;
+    const url = e.RELAY_PATH_LABELS === '1' ? `${e.RELAY_SCHEME || 'https'}://${e.RELAY_MAIN_HOST}${port}/l/${h.label}/`
+      : `${e.RELAY_SCHEME || 'https'}://${h.label}${e.RELAY_LABEL_SUFFIX || '-r.on-air.dev'}${port}/`;
     const room = this.ctx.id.toString();
     const r = await this.registry().claim({ id: h.id, label: h.label, room, name: h.name, url, listed: h.listed });
     if (!r.ok) return this.fail(ws, r.code, r.message);

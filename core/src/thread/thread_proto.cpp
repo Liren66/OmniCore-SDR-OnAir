@@ -1,7 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Thread frame layers above 802.15.4 (see thread_proto.h).
 #include "dect2/thread/thread_proto.h"
 #include <cstdio>
 #include <cstring>
+#include "dect2/mesh/mesh_crypto.h"
+#include "dect2/voicekeys/net_crypto.h"
 
 namespace dect2 {
 namespace thread {
@@ -23,6 +28,7 @@ const char* serviceOfPort(int p) {
         case kCoapPort: return "CoAP";
         case kTmfPort: return "Thread Management (CoAP)";
         case kJoinerPort: return "Joiner";
+        case kMatterPort: return "Matter";
         default: return "";
     }
 }
@@ -40,6 +46,20 @@ std::string coapCode(int c) {
     std::string s = b;
     if (c == 0x01) s += " GET"; else if (c == 0x02) s += " POST"; else if (c == 0x03) s += " PUT"; else if (c == 0x04) s += " DELETE";
     else if (c == 0x41) s += " Created"; else if (c == 0x44) s += " Changed"; else if (c == 0x45) s += " Content";
+    return s;
+}
+// Matter over Thread (UDP 5540): the clear message header in one line; the payload is never decoded
+std::string matterSummary(const MatterHeader& h) {
+    char b[160];
+    snprintf(b, sizeof b, "Matter message: session %u, counter %u", (unsigned)h.sessionId, (unsigned)h.counter);
+    std::string s = b;
+    if (h.hasSource) { snprintf(b, sizeof b, ", from node 0x%016llX", (unsigned long long)h.srcNode); s += b; }
+    if (h.hasDestNode) { snprintf(b, sizeof b, ", to node 0x%016llX", (unsigned long long)h.dstNode); s += b; }
+    if (h.hasDestGroup) { snprintf(b, sizeof b, ", to group 0x%04X", (unsigned)h.dstGroup); s += b; }
+    if (h.control) s += ", control message";
+    if (h.secured()) snprintf(b, sizeof b, ", payload encrypted, %zu bytes", h.payloadLen);
+    else snprintf(b, sizeof b, ", unsecured session, payload not encrypted, %zu bytes (not decoded)", h.payloadLen);
+    s += b;
     return s;
 }
 }
@@ -177,6 +197,10 @@ Frame analyse(const zigbee::Frame& zf, const uint8_t* psdu, size_t n) {
                 snprintf(b, sizeof b, ", CoAP %s %s", coapType(p[i] >> 4 & 3), coapCode(p[i + 1]).c_str());
                 what += b;
             }
+            if (!t.mle && !t.coap && i < pl && (t.srcPort == kMatterPort || t.dstPort == kMatterPort) && parseMatterHeader(p + i, pl - i, t.matterHdr)) {
+                t.matter = true;
+                what += ", " + matterSummary(t.matterHdr);
+            }
         } else if (t.nextHeader == 58) what += ", ICMPv6";
         else if (nh && !t.udp) what += ", compressed next header";
         t.info = what;
@@ -191,3 +215,20 @@ Frame analyse(const zigbee::Frame& zf, const uint8_t* psdu, size_t n) {
 
 } // namespace thread
 } // namespace dect2
+
+namespace dect2 {
+namespace thread {
+bool decryptMac(const zigbee::Frame& f, const uint8_t* psdu, size_t n, const uint8_t key[16], std::vector<uint8_t>& plain) {
+    if (!f.ok || f.secLevel != 5 || f.secKeyMode != 1 || f.srcMode != 3 || f.secKeyIndex < 1) return false;
+    if (f.payloadAt + f.payloadLen + 4 > n) return false;
+    uint8_t nonce[13];
+    for (int i = 0; i < 8; i++) nonce[i] = (uint8_t)(f.srcExt >> (56 - 8 * i));
+    for (int i = 0; i < 4; i++) nonce[8 + i] = (uint8_t)(f.frameCounter >> (24 - 8 * i));
+    nonce[12] = 5;
+    const uint8_t msg[10] = {0, 0, 0, (uint8_t)((f.secKeyIndex - 1) & 0x7F), 'T', 'h', 'r', 'e', 'a', 'd'};
+    uint8_t h[32];
+    meshcrypto::hmacSha256(key, 16, msg, sizeof msg, h);
+    return voicekeys::ccmStarDecrypt(h + 16, nonce, psdu, f.payloadAt, psdu + f.payloadAt, f.payloadLen, 4, plain);
+}
+}  // namespace thread
+}  // namespace dect2

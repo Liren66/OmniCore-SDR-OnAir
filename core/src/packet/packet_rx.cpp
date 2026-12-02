@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // APRS / Packet receiver: one 25 kHz FM channel, AX.25 at 1200 baud (Bell 202 AFSK) and 9600 baud (G3RUH) decoded at the same time.
 // Front end: mix out the signal offset, decimate to about 100 kHz, resample to exactly 96 kHz, channel filter, FM discriminator.
 // 1200 baud: the audio goes to 48 kHz and three tone-correlator pairs run side by side (different windows and clock-loop speeds), each
@@ -48,6 +51,14 @@ uint64_t hashBytes(const std::vector<uint8_t>& d) {
 
 struct Rec { PacketStation s; };
 
+// A callsign as the packet carries it, for comparing: blanks at the ends cut, upper case
+static std::string callKey(const std::string& c) {
+    const size_t a = c.find_first_not_of(' '), b = c.find_last_not_of(' ');
+    std::string s = a == std::string::npos ? std::string() : c.substr(a, b - a + 1);
+    for (char& ch : s) if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    return s;
+}
+
 } // namespace
 
 struct PacketReceiver::Impl {
@@ -83,6 +94,9 @@ struct PacketReceiver::Impl {
     std::unordered_map<std::string, double> heard;   // source > destination : text -> last time (signal seconds), for digipeated copies
     double twistSum = 0; int twistN = 0;
     std::vector<float> a48, f9[2];
+    float peakNow = 0;                     // largest |sample| of the audio fed to the AFSK demodulators, since the last report
+    float peakRing[4] = {0, 0, 0, 0};      // the last four reports (0.25 s each): the last second
+    unsigned peakPos = 0;
 
     int64_t nextReport = 0;
     uint64_t seq = 0;
@@ -95,6 +109,7 @@ struct PacketReceiver::Impl {
     std::deque<PacketFrameInfo> frames;
     std::unordered_map<std::string, Rec> stations;
     AprsMessageLog msgs;                   // messages and bulletins (aprs_board.h)
+    AprsTrendStore telTrends;              // the scaled telemetry series per station (aprs_trend.h)
     PacketTelemetry t;
     int lastState = 0;
     PacketTelemetry pub;
@@ -146,6 +161,7 @@ struct PacketReceiver::Impl {
         const double off = fe.offsetHz;
         fe.reset(); fe.offsetHz = off;
         audio48.reset(); audio8.reset(); listen.reset(); lp9600[0].reset(); lp9600[1].reset();
+        peakNow = 0; for (auto& v : peakRing) v = 0;
         for (auto& a : afsk) a.reset();
         for (auto& a : fsk) a.reset();
         emph.reset();
@@ -178,6 +194,7 @@ struct PacketReceiver::Impl {
             for (AprsWx& w : kv.second.s.wxHist) w.timeSec += dt;
         }
         msgs.shiftTimes(dt);
+        telTrends.shiftTimes(dt);
         paths.shiftTimes(dt);
     }
     void fillLists(PacketTelemetry& o) const {
@@ -188,6 +205,7 @@ struct PacketReceiver::Impl {
         o.stations.clear();
         for (const PacketStation* s : order) o.stations.push_back(*s);
         o.messages = msgs.list();
+        o.telTrends = telTrends;
         o.myCall = msgs.myCall();
     }
     void republish() {   // procMu held: the lists alone, with no signal to wait for
@@ -283,6 +301,7 @@ struct PacketReceiver::Impl {
             if (stations.size() >= kMaxStations()) {
                 auto old = stations.begin();
                 for (auto j = stations.begin(); j != stations.end(); ++j) if (j->second.s.lastHeardSec < old->second.s.lastHeardSec) old = j;
+                telTrends.forget(old->first);
                 stations.erase(old);
             }
             it = stations.emplace(call, Rec()).first;
@@ -370,7 +389,29 @@ struct PacketReceiver::Impl {
         } else touchStation(pf.from, isAprs ? &a : nullptr, false, "", tnow);
         if (isAprs && (a.type == "Object" || a.type == "Item") && !a.name.empty()) touchStation(a.name, &a, true, inner.empty() ? pf.from : inner, tnow);
         if (isAprs && a.type == "Message") noteMessage(inner.empty() ? pf.from : inner, a, tnow);
+        {   // telemetry: the definitions a station sends to itself, and its T# frames (aprs_telemetry.h)
+            const std::string src = inner.empty() ? pf.from : inner;
+            if (isAprs && a.type == "Message" && callKey(a.name) == callKey(src)) noteTelemetryDefs(src, a.text);
+            else if (f.isUi() && f.pid == 0xF0 && f.info.rfind("T#", 0) == 0) noteTelemetryFrame(src, f.info, tnow);
+        }
         clearFailsNear(baud, tt);
+    }
+
+    // the definitions a station sends to itself (PARM., UNIT., EQNS., BITS.): kept for that station
+    void noteTelemetryDefs(const std::string& src, const std::string& text) {
+        auto it = stations.find(src);
+        if (it != stations.end() && aprsTelemetryFeedDefs(text, it->second.s.tel)) it->second.s.hasTel = true;
+    }
+    // a T# frame: its raw values and bits kept, the scaled values into the station's trend series
+    void noteTelemetryFrame(const std::string& src, const std::string& info, double tnow) {
+        auto it = stations.find(src);
+        TelemetryFrame fr;
+        if (it == stations.end() || !aprsTelemetryParseT(info, fr)) return;
+        PacketStation& s = it->second.s;
+        s.hasTelFrame = true; s.telFrame = fr; s.telFrameSec = tnow;
+        const auto v = aprsTelemetryApply(s.tel, fr.raw);
+        for (size_t i = 0; i < 5; i++) s.telScaled[i] = v[i];
+        aprsTrendAddTelemetry(telTrends, src, tnow, s.tel, fr.raw);
     }
 
     // a message, bulletin, ack or reject: into the Messages view, and new ones to the automations (aprs.message)
@@ -407,6 +448,10 @@ struct PacketReceiver::Impl {
         t.cfoHz = audioIn ? 0 : fe.cfoHz();
         t.snrDb = (float)fe.snrEma;
         t.levelDb = fe.takeLevelDb();
+        peakRing[peakPos++ & 3] = peakNow; peakNow = 0;
+        float pk = 0;
+        for (float v : peakRing) pk = std::max(pk, v);
+        t.peakDbfs = (float)(20 * std::log10(std::max(pk, 1e-10f)));
         if (twistN) {
             t.twistDb = (float)(twistSum / twistN);
             t.twistFrames = (uint32_t)twistN;
@@ -439,6 +484,7 @@ struct PacketReceiver::Impl {
         if (listen.on.load() && !a48.empty()) { a8.clear(); audio8.process(a48.data(), a48.size(), a8); listen.play(a8.data(), a8.size()); }
         if (!a48.empty()) {
             emph.process(a48.data(), a48.size());
+            for (float v : a48) peakNow = std::max(peakNow, std::fabs(v));
             for (auto& a : afsk) a.process(a48.data(), a48.size());
         }
         for (int i = 0; i < 2; i++) {
@@ -473,7 +519,8 @@ void PacketReceiver::setMyCall(const std::string& call) {
     p_->msgs.setMyCall(call);
     p_->republish();
 }
-void PacketReceiver::setTableScale(int scale) { p_->capScale = std::max(1, std::min(20, scale)); }
+void PacketReceiver::setTableScale(int scale) { p_->capScale = std::max(1, std::min(200, scale)); }   // (#455: up to 200 times)
+int PacketReceiver::tableScale() const { return p_->capScale.load(); }
 void PacketReceiver::setNarrowChannel(bool on) {
     std::lock_guard<std::mutex> lk(p_->procMu);
     if (p_->narrow == on) return;
@@ -552,7 +599,7 @@ bool PacketReceiver::telemetry(PacketTelemetry& out, uint64_t lastSeq) {
 }
 void PacketReceiver::clearResults() {
     std::lock_guard<std::mutex> lk(p_->procMu);
-    p_->frames.clear(); p_->stations.clear(); p_->msgs.clear();
+    p_->frames.clear(); p_->stations.clear(); p_->msgs.clear(); p_->telTrends.clear();
     p_->paths.clear();
     p_->republish();
     { std::lock_guard<std::mutex> tl(p_->telMu); p_->pub.digis.clear(); p_->pub.edges.clear(); p_->pub.directFrames = 0; }

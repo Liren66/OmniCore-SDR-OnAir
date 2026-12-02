@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Zigbee / IEEE 802.15.4 monitor (see zigbee_rx.h).
 #include "dect2/zigbee/zigbee_rx.h"
 #include "dect2/wirecap/wire.h"
 #include "dect2/results/results_io.h"
 #include "dect2/zigbee/zigbee_tel.h"
 #include "dect2/zigbee/zigbee_proto.h"
+#include "dect2/zigbee/zigbee_pcap.h"
 #include "dect2/voicekeys/voice_keys.h"
 #include "zigbee_bpsk.h"
 #include "dect2/thread/thread_proto.h"
@@ -11,6 +15,7 @@
 #include "dect2/dsp/gen_util.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -61,9 +66,12 @@ const Tables& tables() { static const Tables t; return t; }
 
 struct ZigbeeReceiver::Impl {
     std::mutex mu;
+    std::mutex pcapMu;                 // the Save PCAP file (setPcapFile)
+    dect2::zigbee::PcapFrames pcap;
     std::function<void(const std::string&)> log;
     double rateSet = 0, offsetSet = 0, centerSet = 0;
     std::atomic<bool> resetReq{true}, clearReq{false};
+    std::atomic<bool> softOn{true};   // 4.1 setSoftDecisions()
     std::atomic<double> centerHz{0};
 
     double rate = 0, offset = 0;
@@ -77,6 +85,8 @@ struct ZigbeeReceiver::Impl {
     double step = 1;
     double outRate = kOut, cutoff = 1.3e6;   // demodulator rate and front-end cut-off: the O-QPSK values, or the BPSK ones
     bool thread = false;                    // Thread mode: frames are read as Thread / 6LoWPAN
+    std::function<void(const std::vector<uint8_t>&, float, double)> frameCb;   // every good frame (PSDU with FCS, level, signal time), set before feed()
+    bool rawOnly = false;                   // with frameCb: no tables, only the counters (the WirelessHART mode reads the frames itself)
     int phy = 0;                            // 0 2.4 GHz O-QPSK, 1 868 MHz BPSK (20 kbit/s), 2 915 MHz BPSK (40 kbit/s)
     Bpsk154Demod bp;
     int64_t outK = 0;
@@ -300,17 +310,19 @@ struct ZigbeeReceiver::Impl {
     // ---------------------------------------------------------------- frame decoder
 
     // the correlation of the 31 chips n = 1 .. 31 of a symbol ending (before it) at sample B with every sequence; the best symbol
-    int symbol(int64_t B, double w0, double& best, double* resid) const {
+    int symbol(int64_t B, double w0, double& best, double* resid, int* second = nullptr, double* secondSc = nullptr) const {
         const Tables& T = tables();
         float vv[32];
         for (int n = 1; n < 32; n++) vv[n] = at(B + (int64_t)kChipSamples * (n + 1)) - (float)w0;
-        int bs = 0; double bsc = -1e30;
+        int bs = 0, bs2 = 0; double bsc = -1e30, bsc2 = -1e30;
         for (int s = 0; s < 16; s++) {
             double sc = 0;
             for (int n = 1; n < 32; n++) sc += T.d[s][n] * vv[n];
-            if (sc > bsc) { bsc = sc; bs = s; }
+            if (sc > bsc) { bsc2 = bsc; bs2 = bs; bsc = sc; bs = s; } else if (sc > bsc2) { bsc2 = sc; bs2 = s; }
         }
         best = bsc;
+        if (second) *second = bs2;
+        if (secondSc) *secondSc = bsc2;
         if (resid) {
             double e = 0;
             for (int n = 1; n < 32; n++) { const double r = vv[n] - (kPi / 2) * T.d[bs][n]; e += r * r; }
@@ -342,13 +354,15 @@ struct ZigbeeReceiver::Impl {
         int zeros = 0, state = 0;   // state: 0 preamble, 1 SFD second symbol, 2 PHR first, 3 PHR second, 4 PSDU
         int len = 0, nibbles = 0, got = 0;
         std::vector<uint8_t> psdu;
+        struct Alt { int nib, sym; double margin; };
+        std::vector<Alt> alt;   // 4.1: the second choice of every PSDU symbol and how far behind it was
         double residSum = 0; int residN = 0;
         int phrLo = 0;
         for (int m = 0; m < kMaxSyms; m++) {
             // the symbol, tried with the timing a sample early and late: the clock of the sender is not the receiver's
-            double sc[3], rs[3];
-            int sy[3];
-            for (int k = 0; k < 3; k++) sy[k] = symbol(B + k - 1, w0, sc[k], &rs[k]);
+            double sc[3], rs[3], sc2[3];
+            int sy[3], sy2[3];
+            for (int k = 0; k < 3; k++) sy[k] = symbol(B + k - 1, w0, sc[k], &rs[k], &sy2[k], &sc2[k]);
             int pick = 1;
             if (sc[0] > sc[1] * 1.04 && sc[0] >= sc[2]) pick = 0;
             else if (sc[2] > sc[1] * 1.04) pick = 2;
@@ -378,14 +392,37 @@ struct ZigbeeReceiver::Impl {
             }
             const size_t bi = (size_t)(nibbles >> 1);
             if (nibbles & 1) psdu[bi] |= (uint8_t)(s << 4); else psdu[bi] = (uint8_t)s;
+            alt.push_back(Alt{nibbles, sy2[pick], (sc[pick] - sc2[pick]) / std::max(1e-9, std::fabs(sc[pick]))});
             nibbles++;
             if (nibbles >= 2 * len) { got = 1; break; }
         }
         if (!got) return;
         decodedUntil = B;
-        const uint16_t calc = zigbee::crc16(psdu.data(), psdu.size() - 2);
-        const uint16_t fcs = (uint16_t)(psdu[psdu.size() - 2] | psdu[psdu.size() - 1] << 8);
-        if (calc != fcs) { tel.blocksBad++; return; }
+        auto crcOk = [](const std::vector<uint8_t>& p) {
+            return zigbee::crc16(p.data(), p.size() - 2) == (uint16_t)(p[p.size() - 2] | p[p.size() - 1] << 8);
+        };
+        if (!crcOk(psdu)) {
+            // 4.1: the kChase PSDU symbols with the smallest lead over their second choice (and less than 30 % of the score) are tried with that second choice
+            // in every combination, each checked by the FCS (15 extra checks of a 16-bit CRC: a wrong frame passes about once in 4000 failed frames)
+            bool fixed = false;
+            if (softOn.load(std::memory_order_relaxed) && !alt.empty()) {
+                constexpr int kChase = 4;
+                std::vector<Alt> w = alt;
+                const size_t k = std::min<size_t>(kChase, w.size());
+                std::partial_sort(w.begin(), w.begin() + (ptrdiff_t)k, w.end(), [](const Alt& a, const Alt& b) { return a.margin < b.margin; });
+                size_t kk = 0;
+                while (kk < k && w[kk].margin < 0.3) kk++;
+                for (uint32_t m = 1; m < (1u << kk) && !fixed; m++) {
+                    std::vector<uint8_t> q = psdu;
+                    for (size_t j = 0; j < kk; j++) if ((m >> j) & 1) {
+                        const size_t bi = (size_t)(w[j].nib >> 1);
+                        if (w[j].nib & 1) q[bi] = (uint8_t)((q[bi] & 0x0F) | (w[j].sym << 4)); else q[bi] = (uint8_t)((q[bi] & 0xF0) | w[j].sym);
+                    }
+                    if (crcOk(q)) { psdu = q; fixed = true; }
+                }
+            }
+            if (!fixed) { tel.blocksBad++; return; }
+        }
         // the frame is good
         double pw = 0; int np = 0;
         for (int64_t k = std::max(base, B0 - 3 * kSymSamples); k < B0; k++) { pw += pb[(size_t)(k - base)]; np++; }
@@ -469,10 +506,26 @@ struct ZigbeeReceiver::Impl {
         using namespace zigbee;
         Frame f = parse(psdu.data(), psdu.size());
         if (!f.ok && f.info.empty()) { tel.blocksBad++; return; }
+        if (frameCb) { frameCb(psdu, rssi, sec); if (rawOnly) { tel.blocksOk++; lastGood = sigSec(); return; } }
         { const wire::Chan wc = thread ? wire::Thread : wire::Zigbee; if (wire::on(wc)) wire::Hub::get().publish(wc, psdu); }   // the PSDU with its FCS, as received (never decrypted)
+        { std::lock_guard<std::mutex> lk(pcapMu); if (pcap.isOpen()) pcap.add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count(), psdu.data(), psdu.size()); }
         dect2::thread::Frame th;
         if (thread) {   // Thread: no Zigbee NWK / APS reading, the 6LoWPAN layer instead
             th = dect2::thread::analyse(f, psdu.data(), psdu.size());
+            if (f.encrypted && f.secLevel == 5) {   // Thread: link-layer AES-CCM, only with a network key the user imported
+                voicekeys::CallKeyInfo ki; ki.protocol = voicekeys::Protocol::Thread;
+                for (const auto& k : voicekeys::KeyStore::instance().candidates(ki)) {
+                    std::vector<uint8_t> plain;
+                    if (k.key.size() != 16 || !dect2::thread::decryptMac(f, psdu.data(), psdu.size(), k.key.data(), plain)) continue;
+                    std::vector<uint8_t> clear(psdu.begin(), psdu.begin() + (long)f.payloadAt);
+                    clear.insert(clear.end(), plain.begin(), plain.end());
+                    zigbee::Frame zc = f; zc.encrypted = false; zc.decrypted = true; zc.payloadLen = plain.size();
+                    th = dect2::thread::analyse(zc, clear.data(), clear.size());
+                    if (!th.info.empty()) th.info = "decrypted with your key: " + th.info;
+                    f.decrypted = true; f.encrypted = false;
+                    break;
+                }
+            }
             f.hasNwk = f.hasAps = f.zbBeacon = false;
             if (!th.info.empty()) f.info = th.info;
         }
@@ -590,6 +643,8 @@ ZigbeeReceiver::~ZigbeeReceiver() = default;
 void ZigbeeReceiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->mu); p_->rateSet = r; p_->resetReq = true; }
 void ZigbeeReceiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> lk(p_->mu); if (hz != p_->offsetSet) { p_->offsetSet = hz; p_->resetReq = true; } }
 void ZigbeeReceiver::setThreadMode(bool on) { p_->thread = on; }
+void ZigbeeReceiver::setFrameCallback(std::function<void(const std::vector<uint8_t>&, float, double)> cb, bool rawOnly) { p_->frameCb = std::move(cb); p_->rawOnly = rawOnly; }
+void ZigbeeReceiver::setSoftDecisions(bool on) { p_->softOn = on; }
 void ZigbeeReceiver::setCenterHz(double hz) {
     // a move between the 2.4 GHz band and the sub-GHz bands changes the PHY and the front end: start the demodulator again
     const bool sub = hz > 0 && hz < 1e9, was = p_->centerHz.load() > 0 && p_->centerHz.load() < 1e9;
@@ -656,6 +711,13 @@ bool ZigbeeReceiver::telemetry(ZigbeeTelemetry& out, uint64_t lastSeq) {
     out = p_->pub;
     return true;
 }
+void ZigbeeReceiver::setPcapFile(const std::string& path) {
+    std::lock_guard<std::mutex> lk(p_->pcapMu);
+    p_->pcap.close();
+    if (!path.empty()) p_->pcap.open(path);
+}
+std::string ZigbeeReceiver::pcapFile() const { std::lock_guard<std::mutex> lk(p_->pcapMu); return p_->pcap.isOpen() ? p_->pcap.path : std::string(); }
+uint64_t ZigbeeReceiver::pcapPackets() const { std::lock_guard<std::mutex> lk(p_->pcapMu); return p_->pcap.packets; }
 void ZigbeeReceiver::setLogCallback(std::function<void(const std::string&)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->log = std::move(cb); }
 
 ModeTuning threadTuning() {

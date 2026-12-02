@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Cell towers, LTE: the cell search over one block of samples. PSS candidates are tracked, the SSS names the cell, the PBCH gives
 // its MIB and the system information is read on SI-RNTI. Decoded cells are cancelled from under weaker ones, in several passes.
 // The state of one search lives in LteSearch; lteSearchDecode() at the end is the public entry point.
@@ -155,8 +158,8 @@ struct LteSearch {
             R.meas.rsrqDb = (float)(10 * std::log10(std::max(1e-20, 6 * rsrp6 / std::max(1e-20, rssi6))));
             R.meas.sinrDb = (float)(10 * std::log10(std::max(1e-20, rsrp6 / std::max(1e-20, nv6))));
         }
-        MibTry mt = mibDecode(llr, pci, ext);
-        if (!mt.ok && hard) mt = mibCombine(llr, pci, ext);
+        MibTry mt = mibDecode(llr, pci, ext, o.mbms);
+        if (!mt.ok && hard && !o.mbms) mt = mibCombine(llr, pci, ext);
         return mt;
     }
 

@@ -108,7 +108,6 @@ Mic level
 Microphone
 Morse identification, up to four letters.
 NAVTEX sends the text (ZCZC / NNNN are added when missing). DSC (when that service is selected) uses the MMSI.
-No Red Pitaya answered on this computer's networks (is its SDR transceiver app running?): type its address.
 No group
 No identifier to look up
 No memories yet. Tune to a frequency you want to keep and press Store current; or import a list.
@@ -924,17 +923,7 @@ pilots
 Channels that nobody is using (from the last scan), spaced so the pilots do not clash: not within 20 MHz of a transmitter, at least 37 MHz apart. Channels never measured are not offered: scan first.
 Scan first.
 No free channel found.
-Search the tools
-No tool matches
-Analysis and measurement
-Scanning and hunting
-Propagation and planning
-Satellites and scheduling
-Voice, messages and archives
-Data feeds and network
-Automation and extending
 Transmit and generate
-Calibration and hardware
 Plugin store...
 Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.
 Screen arrangement
@@ -1242,3 +1231,987 @@ HF MFSK, 40 Bd
 HF FSK, 200 Bd 500 Hz
 HF FSK, 200 Bd 1000 Hz
 HF FSK, 100 Bd 200 Hz
+Touch control size
+Control size
+Small
+Compact
+Large
+Extra large
+Small|Compact|Default|Large|Extra large
+Height and padding of the touch interface's buttons, top bar and dock. Smaller leaves more room for the panels on small screens.
+Pagers, 300 / 600 bit/s
+Sound level
+Link settings (advanced)
+Deviation at 100 % (kHz)
+Channel width (kHz)
+75 us (US)
+50 us
+Flat (no de-emphasis)
+Automatic (stereo when the pilot is locked)
+Composite stereo
+the programme
+Automatic channel width and centre
+Follows the link: Carson's rule on the measured deviation and the multiplex content (RDS, SCA), or the occupied width, plus a margin; the carrier offset is removed first.
+Master > outstation
+Function
+Summary
+CRC
+Raw bytes
+answered by message
+answers message
+Last poll
+Polls / replies
+Response
+exceptions
+unanswered
+unsolicited
+CRC failed
+points
+Select a device to see its registers and points.
+Registers and points seen so far
+Point
+Receive only. Listening to non-broadcast utility traffic may be restricted in some countries; check local law. Not verified on a live signal.
+filter
+Hide not recognised
+Utility telemetry
+Profile
+Constellation
+QPSK
+Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.
+T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.
+The modes that would carry it have no C/N figure in the standards (T2-Lite code rates 1/3 and 2/5: TS 102 831 tables 44 and 45 start at 1/2), so they are not proposed.
+T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower the bitrate, or choose T2-Base.
+A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.
+T2-Lite carries at most
+The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.
+Enjoying OnAir? A star on GitHub helps others find it. Thank you!
+Star on GitHub
+Maybe later
+Don't ask again
+Star reminder
+Now and then a small card asks if you would star OnAir on GitHub. Off: it never shows. Nothing is sent anywhere.
+AIRCRAFT DATALINKS
+NAVAIDS & RADAR
+RADAR
+DRONES & LIGHT AVIATION
+NAVIGATION
+MOBILE & DATA SATELLITES
+CUBESATS & SMALL SATS
+RESCUE & TRACKING
+WEATHER SATS - LOW RATE
+WEATHER SATS - HIGH RATE
+WEATHER & SONDES
+SCIENCE & SENSING
+SMART DEVICES & RFID
+MESH & LORA
+RADIO CONTROL & DRONES
+WIRELESS NETWORKS
+VEHICLES & ROADS
+AMATEUR - WEAK SIGNAL
+AMATEUR - TEXT MODES
+AMATEUR - IMAGES & DATA
+HF DATA
+HF TELEGRAPH & FSK
+HF MONITORING
+RECEIVERS & ANALYSERS
+METERS
+INTERFERENCE HUNTING
+Pop out
+DAB picture
+Double-click: the picture in a window of its own
+Auto opens every carrier that transmits. Use Listen to hear a carrier you see. Guide: docs/AIRBAND-AUTO.md
+Spectrum detail: normal
+Spectrum detail: fine
+Spectrum detail: finest
+How finely the narrowband spectrum and waterfall are resolved: fine has half the bin width of normal, finest a quarter, so CW and digital carriers stand out and close stations separate. Costs a little more CPU, and the lock restarts when you change it.
+bw
+Fix
+Cyan
+Look
+Oman
+Peru
+Seam
+down
+east
+edit
+load
+pace
+role
+west
+Chile
+Clean
+Dev A
+Dev B
+Egypt
+India
+Italy
+Kenya
+Later
+Needs
+Qatar
+Spain
+armed
+nodes
+north
+south
+Africa
+Basics
+France
+Got it
+Greece
+Israel
+Kuwait
+Latvia
+Layout
+MW, SW
+Mexico
+Norway
+Russia
+Serbia
+Studio
+Sweden
+Turkey
+basics
+button
+Austria
+Back to
+Bahrain
+Belarus
+Belgium
+Croatia
+Current
+Czechia
+Denmark
+Docking
+Estonia
+Finland
+Gain dB
+General
+Hungary
+Iceland
+Ireland
+Lessons
+Morocco
+Nearest
+Nigeria
+Open in
+Privacy
+RC link
+Romania
+Ukraine
+Unified
+Use GPU
+Verbose
+Vietnam
+checked
+content
+cut off
+no file
+present
+relayed
+started
+Built-in
+Bulgaria
+Colombia
+Continue
+Controls
+Daylight
+Dropouts
+Fix more
+Malaysia
+Pakistan
+Playing 
+Portugal
+Save log
+Scanning
+Slovakia
+Slovenia
+Streamer
+Thailand
+Too slow
+Turn off
+Watch TV
+aligning
+built-in
+checkbox
+expanded
+mean SNR
+of slots
+(network)
+(skipped)
+0 is off.
+About TCI
+Argentina
+Cells, 3G
+Coherence
+Combining
+Copy path
+Delivered
+Drift ppm
+FM stereo
+File info
+Font look
+Ham radio
+Indonesia
+Keys held
+MIDI port
+New group
+Offset Hz
+Singapore
+Starts at
+Tuned MHz
+collapsed
+link gaps
+Appearance
+Bangladesh
+Centre MHz
+Edit group
+Everything
+FT8 basics
+Luxembourg
+Map badges
+More tools
+Save group
+Skip bytes
+Sound card
+Undock all
+Your radio
+delivering
+north-east
+north-west
+south-east
+south-west
+stop bits 
+unlabelled
+your sound
+A long wire
+Auto-detect
+Cable, OFDM
+Corrections
+Data folder
+Datasets...
+Direct Mode
+EchoLink...
+First steps
+HF ARQ, FSK
+HF FEC, FSK
+Load layout
+Map colours
+Mismatch dB
+Modes shown
+Mouse wheel
+Netherlands
+New Zealand
+No file at 
+Phase track
+Philippines
+Recalibrate
+Save log...
+Show hidden
+South Korea
+Switzerland
+Type a name
+Window tour
+frame build
+modes shown
+none ticked
+not checked
+process CPU
+%.1f deg/hop
+, on battery
+Add a radio…
+CUSTOM MODES
+Exit program
+GPU per mode
+Group radios
+Guided tours
+LAN swarm...
+More lessons
+Open the map
+Picture file
+RDS meanings
+Radar pulses
+Radio centre
+Saudi Arabia
+Save the log
+Saved groups
+Scheduler...
+Server setup
+Set the gain
+South Africa
+Station name
+TX studio...
+Time display
+UHF, wide FM
+Voice codecs
+Your station
+measuring...
+%d of %d done
+(some hidden)
+About KiwiSDR
+About nRSP-ST
+Antenna power
+Audio file...
+Choose a mode
+Delete layout
+Device string
+Driver status
+GNSS antennas
+Group radios…
+HF ALE, 8-PSK
+HF FSK, 96 Bd
+Interests: %s
+Measure again
+NFM, 12.5 kHz
+Recordings...
+Reduce motion
+Satellite, IP
+Scan and hunt
+Signal Lab...
+Simple layout
+Streamer mode
+Undo##gnsspos
+Voice monitor
+Weather radar
+choose a port
+for your goal
+identify only
+A loop antenna
+Advanced: hide
+Busiest relays
+Colour palette
+ESP32, 2.4 GHz
+FM de-emphasis
+FM: force mono
+Find and watch
+For your goals
+HF 12-tone PSK
+Hamlib + audio
+Keep frequency
+Low power mode
+Mirror address
+Modes shown...
+Only my region
+Open Badges...
+Open a scanner
+Place: skipped
+Propagation...
+Rig connected:
+Save layout as
+Show subtitles
+Skip this step
+Spectrum click
+Station checks
+Total span MHz
+Tune it for me
+Unified layout
+Yes, reset all
+built-in sound
+diversity pair
+heard directly
+not delivering
+restart needed
+the computer's
+%llu bytes lost
+About OpenWebRX
+Add Hamlib rig…
+Cells, CDMA2000
+Cells, TD-SCDMA
+Change my goals
+Change the mode
+Custom decoders
+Drone telemetry
+External folder
+Favourites only
+HF packet, OFDM
+Hide file paths
+Hide this radio
+Ignore DC spike
+Integrations...
+Lesson %d of %d
+MIDI controller
+Mode Builder...
+None (CAT only)
+Nothing matches
+Pagers, 169 MHz
+Port or address
+Receiving well.
+Run setup again
+Scan everything
+Signal detected
+Start it for me
+Start listening
+Station locator
+UDP output host
+UDP output port
+Use this folder
+connected parts
+e.g. 5x RTL-SDR
+the video's own
+, window covered
+About CAT radios
+About the search
+Chat, 433.92 MHz
+China, mobile TV
+Choose a mode...
+Conversations...
+Dev A (graphite)
+EME, 144.120 MHz
+FFmpeg libraries
+FM and DAB radio
+Find TV channels
+From other modes
+Get me listening
+Hide my location
+Japan, satellite
+NFM, 2 m / 70 cm
+Pulsars, 408 MHz
+Record the sound
+Station latitude
+Tune by clicking
+Type a frequency
+Weather pictures
+needs two radios
+none found (yet)
+radio runs at %s
+About raw streams
+About this stream
+Aircraft, 978 MHz
+Average slow rows
+Bundled (default)
+Feeds and network
+HF ARQ, 1800 baud
+HF broadcast, FSK
+LF telegrams, FSK
+Network radio: ok
+Over the spectrum
+Paragliders, LoRa
+Record and replay
+Recordings folder
+Satellite, L-band
+Setup and lessons
+Start the lessons
+Station longitude
+TDMA link, 25 kHz
+UDP output as RTP
+Waterfall colours
+matching settings
+%.1f%% of set rate
+Aircraft tone call
+All settings reset
+Antenna rotator...
+Device string help
+End of train, FFSK
+Forget my progress
+HF ARQ, 14.080 MHz
+HF FSK, 36 / 50 Bd
+HF data modem, PSK
+HF data modem, QAM
+Hide all except...
+Ident, 190-535 kHz
+IoT, 868 / 902 MHz
+LE Audio broadcast
+LPWAN, header only
+Listen to FM radio
+MUSE, 16:9 picture
+Mouse wheel action
+Open Passes for me
+Over the waterfall
+Read the waterfall
+Record the samples
+Road toll, 5.8 GHz
+Satellite carriers
+Slow CW, 137.5 kHz
+Station height (m)
+Trunking and voice
+Use the receiver's
+Waterfall contrast
+(star a mode below)
+AM / SSB + decoders
+Aircraft on the map
+Antenna designer...
+Browse all modes...
+FM squelch (dB SNR)
+HF ARQ / FEC, D-PSK
+HF data, pilot only
+IQ recording format
+IoT uplink, hopping
+Levels in dB per Hz
+Loudness boost (dB)
+Low power mode: off
+Network (rigctld) …
+Network and updates
+No tour, just start
+Open Modes shown...
+Open the map for me
+Performance overlay
+Rate per radio Msps
+Recording and files
+Reset docked layout
+Reset every setting
+Search all settings
+Sensors, 433.92 MHz
+Set the gain for me
+Shared channel list
+Shifts every level.
+Slow CW, 10.140 MHz
+SmartNet, SmartZone
+Switch to FM for me
+Switch to TV for me
+Teletext start page
+The mode's own step
+What the setup does
+Window tour instead
+a 1030 MHz vertical
+a loop or long wire
+for example Vilnius
+About remote drivers
+Continue the lessons
+Cosmic noise, 30 MHz
+From the signal time
+HF data modem, 8-PSK
+Imported %d settings
+Imported as profile 
+India and South Asia
+Network radio: check
+OnAir will start in:
+Range ring distances
+Scatter, 144.140 MHz
+Switch to AIS for me
+Switch to FT8 for me
+Train dispatch, FFSK
+United Arab Emirates
+Voice codec disabled
+Voice, channels 1-88
+Waterfall brightness
+27 MHz, AM / FM / SSB
+BPSK / QPSK, any rate
+Backup and restore...
+HF ARQ, multi-carrier
+L5 navigation message
+Local (this computer)
+Preferred TV language
+STDMA link, 136.9 MHz
+Stretches the levels.
+The big readout shows
+a long wire or a loop
+(click a window first)
+(no other radio found)
+1200 bit/s burst on FM
+2.4 GHz, channel 0-125
+About public receivers
+Add a network radio...
+Calibrate frequency...
+Centre frequency (MHz)
+Contactless, 13.56 MHz
+Country not recognised
+Daylight (light, blue)
+Decode ham radio modes
+Dev B (terminal green)
+Diversity pair running
+Good. AIS is selected.
+Good. The map is open.
+Hide network addresses
+IoT mesh, headers only
+Light or high contrast
+Low power mode: always
+MIDI channel (0 = any)
+Reset every setting...
+Save power when hidden
+Switch back to Classic
+Switch to ADS-B for me
+Waterfall and spectrum
+Wheel notches per step
+You can still pick it.
+nRF24 / ESP32 radio...
+2 m / 70 cm, FM + CTCSS
+6 m scatter, 50.230 MHz
+Click centres the radio
+Degrees, east positive.
+From the computer clock
+Hidden in Streamer mode
+Identification only, HF
+Layout of the interface
+Light aircraft, 868 MHz
+Lightning, below 30 MHz
+Mesh radio, header only
+Moved: use Signal check
+Packet radio, sync only
+Pick at least 2 radios.
+S-band CCSDS satellites
+Spectrum line thickness
+Studio (slate, rounded)
+Use GPU where available
+Vehicle safety, 5.9 GHz
+balloon packet, 9600 bd
+search modes and groups
+Airband (aircraft voice)
+Airport data link, 5 GHz
+Compatible with my radio
+Glider trackers, 868 MHz
+Landing system data, VHF
+None saved for this mode
+Restore the default view
+Show dBm instead of dBFS
+Show my location on maps
+Single points of failure
+Switch to Airband for me
+The radio's overall gain
+Track aircraft and ships
+Waterfall contrast curve
+Weather images, 1679 MHz
+Weather images, 1691 MHz
+Weather images, 1697 MHz
+a 45 cm dish with an LNB
+blank for the usual /ws/
+the computer's time zone
+ (Switch to it to use it)
+Amateur balloons, 434 MHz
+Click to make a favourite
+Export or import settings
+Inland waterways, 1200 Bd
+Keyboard chat, 14.075 MHz
+LoRa mesh, structure only
+Looking for the signal...
+Maximal-ratio (adds both)
+Microwave beacons, 10 GHz
+Open the General receiver
+Satellites, 436 / 868 MHz
+South and Central America
+USB, fixed HF frequencies
+VLF stations, 15 - 30 kHz
+Vehicle sidelink, 5.9 GHz
+Waterfall noise reduction
+a 137 MHz V-dipole or QFH
+a long wire or large loop
+ is open now: tuned there.
+446 MHz, NFM + CTCSS / DCS
+All your lessons are done.
+Any TV standard, automatic
+Casting to a TV or speaker
+Digital video generator...
+Download updates by itself
+Favourite: click to remove
+GOES GRB pictures, 1.7 GHz
+Good. You set the squelch.
+Receiver on its own thread
+Train telemetry, 457.9 MHz
+Video link, structure only
+    Record##tvrec
+  (open index.html there for a gallery)
+  zoom FFT
+ (automatic)
+ (complete)
+ (continuous)
+ (control message frame type)
+ (dial)
+ (image)
+ (learning the station's curve: 3 days)
+ (lengths vary)
+ (low power)
+ (measured)
+ (no RF)
+ (not from the marketplace)
+ (on air)
+ (receiver paused)
+ (spur)
+ (unconfirmed)
+ Reallocated or analog-only today.
+ ago
+ emergency
+ encrypted
+ hops
+ hops, direct
+ patch
+%+.1f kHz at AOS, %+.1f kHz at LOS
+%.0f Hz  (click: put the notch here)
+%.0f dB headroom
+%.0f kHz searched
+%.1f characters/s
+%.1f kB written
+%.2f%% blanked
+%.4f MHz, %.1f s ago
+%.4f MHz, %.1f s ago: click to tune
+%d do not fit in one capture on this radio and stay off until you tune to them.
+%d errors: the definition does not run until they are fixed
+%d frames late: the encoder is too slow for real time
+%d message(s) held part way:
+%d min left
+%d receive-only radios hidden
+%d receivers moved to a better radio.
+%d sent, %d failed
+%d snapshots
+%d sound files, played in name order
+%d vehicles
+%d videos, played in name order
+%g rows/s
+%llu IP packets received
+%llu detected
+%llu frames
+%llu good, %llu failed the CRC
+%llu samples of the stream lost
+%llu saved, last: %s
+%s (set by the driver)
+%s every %s
+%s may be a busted copy: %s
+%s: %d channels seen, the first hour is not over yet
+%s: only you switch it
+%u in the table
+%u stations
+%zu conversations, %zu active now
+%zu files, about %s in all
+%zu heard, %d active
+%zu ignored pages hidden
+%zu known launch sites (%d from your file)
+%zu of %zu shown
+%zu record(s), %zu error(s), %zu warning(s)
+%zu songs (kept in %s)
+%zu today; every day is kept in %s
+%zu vessels
+%zu vessels heading for %s
+(a wide signal is slow to make: turn this off and use Generate)
+(as received; its coding is not public)
+(as received; the pattern is not public)
+(choose)
+(connect and read position)
+(empty)
+(empty: all; numbers separated by commas)
+(encrypted)
+(kept in memory for this run only)
+(no history yet)
+(no identity)
+(no title)
+(none yet)
+(none, anonymous)
+(none, pick one in the Recording tab)
+(not checked: needs the device key)
+(not named yet)
+(not sent yet)
+(off by default)
+(on by itself for the downlink)
+(silence, noise, repeats)
+(simplified)
+(too slow)
+(unnamed network)
+(updating the orbits from celestrak.org)
++ Channel
++ Range
++ add generator##vgadd
+, CPU guard on
+, a standard rate
+, daylight saving
+, encrypted
+, fine
+, in the clear
+, lock lost
+, multipath
+, receiver paused
+, spectrum inverted
+, system information unchanged
+, voice
+-3 dB width
+. Still listening...
+... %zu more
+0 = automatic (2.4 for RTL-SDRs)
+0 = default (128)
+0 uses the mode's own step.
+0: any altitude
+1 Channel
+1 day
+1 hour
+1 minute
+1 receive-only radio hidden
+1. Sign in
+11 m / CB band
+15 minutes
+2 hours
+2. Choose the plugin file (.onairplugin, up to 25 MiB)
+3 Symbol rate
+3. Describe it
+30 days
+30 days##bo
+365 days
+3D view
+4. Preview
+4.0 General layout
+433.92 MHz is the app's default; the Flippers must all use the same frequency
+48 kHz is the broadcast standard; use 32 or 44.1 kHz only if your receiver needs it.
+5 minutes
+6 hours
+60 Hz mains
+7 days##bo
+90 left##faxrl
+90 right##faxrr
+: a different transmitter of this network
+: no dial frequency for this mode
+: press Calibrate before measuring.
+; next: 
+< Back to the list
+A Maidenhead locator (JN55wi) or coordinates (54.68, 25.28). Press Enter.
+A PNG, JPEG, BMP or other picture. It is scaled to the resolution below with the picture fit you choose.
+A band with text running through it; direction and speed per block
+A carrier must be this far above the noise floor to be found
+A click on the spectrum puts the radio centre there.
+A conversation ends after silence of (s)
+A dipole (two rods in a V or a line)
+A dipole is poor at this frequency.
+A discone (a cone of rods, usually outdoors)
+A discone covers FM, airband, AIS and ADS-B. It is a good all-round choice.
+A discone is poor above 1.3 GHz.
+A discone is poor below 25 MHz.
+A drag moves the view, a click tunes
+A file with errors is never imported. Fix the lines above and try again.
+A grid is 2 letters, 2 digits and optionally 2 letters (KO24 / KO24pq).
+A hit starts this far above the dynamic noise floor of its own channel.
+A large level bar with peak hold, for pointing a dish.
+A long wire is good for short wave and FT8.
+A loop is good for long, medium and short wave.
+A moved or resized block settles on the grid and against the edges of the others
+A name for this place (e.g. Home, Field day). Shown in exports; every screen uses the same one.
+A network needs both MCC and MNC (or neither).
+A network radio is limited by its link: keep the sample rate low if the sound breaks up.
+A new carrier must stay on this long before it is decoded
+A new over starts after a pause of (s)
+A password is set. It is stored only as a salted hash, never as text.
+A quiet carrier keeps its decoder this long
+A radio on the network is not found by looking: add it under Setup wizard or the source list.
+A receiver set to the wrong width finds nothing: leave it on Automatic unless the channel plan says otherwise.
+A recording is the usual way to use this link
+A regular 100 / 120 Hz impulse train (mains interference) is being ignored.
+A repeat needs an end: turn off Repeat until stopped, or set the timeout timer.
+A satellite is only heard while it passes overhead, a few minutes at a time. The Passes window lists when the next ones come, from your location.
+A second sensor fills what the first does not send (for example a rain gauge next to a thermometer).
+A short telescopic or magnet whip. Fine for FM and strong local signals.
+A short-wave loop is weak above 30 MHz: for VHF and UHF use a whip, a dipole or a discone.
+A slow waterfall shows the average of the frames in between, not the highest level.
+A station's pilot is not always exact: repeat on two or three stations. Strong, steady stations are best.
+A test signal made inside OnAir (a TV programme, FM and more). You can try everything with it; recordings (IQ files) open from Source.
+A transceiver controlled over CAT, with its sound card for audio.
+A weak station is quieter in mono.
+A wire many metres long. Good for short wave, needs an unun or tuner.
+A zero-hop advert: only the nodes that hear you directly
+ACTIVE now
+ADVANCED
+AIS age
+ALE channel
+ALE channels##alechans
+APRS network health
+APRS packets
+ARM
+ARMED
+ARMED: click to disarm
+ATC services
+ATIS number
+ATIS number to call sign
+ATIS number##atisnum
+ATSC 1.0 receivers only play MPEG-2 video
+ATSC 8-VSB receiver
+Abort
+About 1 km
+About 1 m
+About 10 km (default)
+About 10 m
+About 100 km (very private)
+About 100 m
+About 6 s on each channel, so a whole frame fits. Every station heard is listed once with its strongest frequency; Stop keeps the list.
+About SDR++ server
+About adding a PlutoSDR
+About rules
+About the Doppler fit
+About this mode
+Absorption, one value per minute (right = now)
+Accept calls from other stations
+Accept commands over MQTT
+Access
+Access and listing
+Access barring, data: %s
+Access barring, signalling: %s
+Access barring: emergency calls %s
+Account
+Actions
+Active
+Active (has an amplifier)
+Active only
+Active scan
+Active: 
+Activity by hour
+Activity monitor
+Adaptive deinterlace##vdeint
+Add Aaronia's udev rule as its installer explains, then unplug and replug the SPECTRAN.
+Add QSO
+Add a Radio source block first
+Add a field
+Add a gateway
+Add a marker here
+Add a notch at the tuned frequency
+Add a rule
+Add a stop
+Add all (keep both)
+Add all##seenall
+Add antenna
+Add as##wideall_addkind
+Add block
+Add built-in list...
+Add channel
+Add decoder here
+Add here
+Add key...
+Add notch here
+Add rule
+Add selected region##wideall_addsel
+Add server
+Add source
+Add the alert##sensal
+Add the current level
+Add to favourites
+Add to list##aptadd
+Add to loop
+Add to the carrier book
+Add to the conference
+Add tuned signal##wideall_addtun
+Add##airblack
+Add##alech
+Add##csm_add
+Add##seen
+Add##tg
+Add##tn
+Add##tp_radd
+Added %zu, merged %zu, left out %zu.
+Added rigs (listed with the others)
+Added to the definition's own offset; read it off the waterfall of the recording
+Address (hex, first byte first)
+Address width (3-5)
+Address##hook
+Address##netaddr
+Adds a row at the present output level; type what the meter reads next to it.
+Adds the band-plan ranges of the chosen country to the list
+Adds the talkgroup, or replaces the name when the number is already in the list
+Adds this channel from your last scan to the public list. You see exactly what is sent first.
+Adjacent site
+Adjust (bytes)
+Advanced network output (address, port, TTL, RTP, HTTP server, multicast adapter)
+Advanced parameters
+Advanced##adv
+Advanced##aprsgate
+Advanced##ftxopt
+Advanced##ghostadv
+Advanced##gwfmadv
+Advanced##hvadv
+Advanced##kbd
+Advanced##libadv
+Advanced##lt
+Advanced##mcadv
+Advanced##rtty
+Advanced##sondehubadv
+Advanced##ssdv
+Advanced##tp_adv
+Advanced##tpoladv
+Advanced##wxadv
+Advanced: DMR slot timing
+Advanced: DTMF timing and level
+Advanced: every tab of this mode with all the detail
+Advanced: font for other scripts
+Advanced: forward over UDP
+Advanced: how listeners reach you
+Advanced: sample rate and gain
+Advert to neighbours

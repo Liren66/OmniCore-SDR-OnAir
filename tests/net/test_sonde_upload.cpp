@@ -1,7 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Radiosonde upload (sonde_upload.h): golden APRS lines for every sonde type OnAir decodes, the login and the beacon, units and rounding,
 // the 9 character object name, and the sockets against a MOCK APRS-IS server on localhost (never a real server): login, beacon, objects,
 // two targets at once, the packet counter, the per-sonde rate limit, reconnect, an unverified login, and "nothing while off".
 #include "dect2/net/sonde_upload.h"
+#include "dect2/net/sonde_activity.h"
+#include "dect2/common/timecompat.h"
 #include "../../core/src/net/tcp_client.h"
 #include <chrono>
 #include <cstdio>
@@ -64,7 +69,7 @@ int main() {
     CHECK(sondeup::loginLine("dg9bfc-10", "12345").find("user DG9BFC-10 pass 12345 vers OnAir ") == 0, "login line");
     CHECK(sondeup::loginLine(C, "") .find(" pass -1 vers OnAir ") != std::string::npos, "empty passcode is -1");
     CHECK(sondeup::loginLine(C, "1").size() > 2 && sondeup::loginLine(C, "1").substr(sondeup::loginLine(C, "1").size() - 2) == "\r\n", "login ends with CRLF");
-    CHECK(sondeup::beaconLine(C, 52.6812, 8.7954) == "DG9BFC-10>APRS,TCPIP*:!5240.87N/00847.72E&OnAir Radiosonde RX\r\n", "beacon: %s", sondeup::beaconLine(C, 52.6812, 8.7954).c_str());
+    CHECK(sondeup::beaconLine(C, 52.6812, 8.7954) == "DG9BFC-10>APRS,TCPIP*:!5240.87N/00847.72E`OnAir Radiosonde tracker\r\n", "beacon: %s", sondeup::beaconLine(C, 52.6812, 8.7954).c_str());
     CHECK(sondeup::beaconLine(C, 91, 0).empty(), "beacon with a bad latitude is refused");
     CHECK(sondeup::latText(10.999999) == "1100.00N" && sondeup::lonText(-179.999999) == "18000.00W", "minutes carry into degrees: %s %s", sondeup::latText(10.999999).c_str(), sondeup::lonText(-179.999999).c_str());
     CHECK(sondeup::latText(0) == "0000.00N" && sondeup::latText(-0.5) == "0030.00S" && sondeup::lonText(-0.5) == "00030.00W", "zero and signs");
@@ -133,7 +138,13 @@ int main() {
     CHECK(acceptWait(l1, 300) == kBadSock, "no connection while disabled");
     CHECK(U.status(0).state == "off", "status off");
 
+    // no radiosonde decoded lately (DAB, TV, ...): enabled targets stay disconnected, so no station shows as active
+    sondeactivity::noteFrameAt(steadyNowSec() - 1000);
     a.enabled = b.enabled = true;
+    U.configure({a, b});
+    CHECK(acceptWait(l1, 700) == kBadSock && acceptWait(l2, 100) == kBadSock, "no connection while no radiosonde is decoded");
+    CHECK(U.status(0).state.compare(0, 4, "idle") == 0, "status idle: %s", U.status(0).state.c_str());
+    sondeactivity::noteFrame();   // a sonde is decoded: the targets connect (the flow below)
     U.configure({a, b});
     CHECK(U.wanted(), "wanted once enabled");
     sock_t c1 = acceptWait(l1, 3000), c2 = acceptWait(l2, 3000);
@@ -141,7 +152,7 @@ int main() {
     if (c1 == kBadSock || c2 == kBadSock) { printf("sonde_upload: %d failures\n", ++fails); return 1; }
     std::vector<std::string> h1 = readLines(c1, 2, 2000), h2 = readLines(c2, 2, 2000);
     CHECK(h1.size() == 2 && h1[0].rfind("user DG9BFC-10 pass 12345 vers OnAir ", 0) == 0, "target A login: %s", h1.empty() ? "(none)" : h1[0].c_str());
-    CHECK(h1.size() == 2 && h1[1] == "DG9BFC-10>APRS,TCPIP*:!5240.87N/00847.72E&OnAir Radiosonde RX", "target A beacon on connect");
+    CHECK(h1.size() == 2 && h1[1] == "DG9BFC-10>APRS,TCPIP*:!5240.87N/00847.72E`OnAir Radiosonde tracker", "target A beacon on connect");
     CHECK(h2.size() == 2 && h2[0].rfind("user DG9BFC-11 pass -1 vers OnAir ", 0) == 0, "target B login with -1");
     say(c1, "# logresp DG9BFC-10 verified, server T2TEST\r\n");
     say(c2, "# logresp DG9BFC-11 verified, server T2TEST\r\n");

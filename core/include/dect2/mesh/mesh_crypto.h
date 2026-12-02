@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Crypto for the Meshtastic and MeshCore packet layers, written for this project: AES-128/256 (ECB, CTR), SHA-256,
 // HMAC-SHA256, SHA-512 and Ed25519 (MeshCore adverts are signed). Checked against FIPS 197, SP 800-38A, RFC 3686,
 // FIPS 180-4, RFC 4231 and RFC 8032 vectors in tests/mesh/test_mesh_crypto_kat.cpp. Not hardened against timing attacks except the
@@ -58,6 +61,9 @@ void ed25519SignPrivate(const uint8_t prv[64], const uint8_t pub[32], const uint
 // orlp ed25519_key_exchange (MeshCore's shared secret of two identities): the other Ed25519 public key turned into its Montgomery form,
 // then X25519 with the private key's first half. The ladder does not branch on the key; the signing above is variable-time.
 void ed25519KeyExchange(uint8_t shared[32], const uint8_t otherPub[32], const uint8_t prv[64]);
+
+// X25519 (RFC 7748): out = scalar * u (scalar clamped here). Meshtastic 2.5+ direct messages use it (mesh_dm.h).
+void x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t u[32]);
 
 // text helpers
 bool base64Decode(const std::string& s, std::vector<uint8_t>& out);   // standard alphabet, padding optional, spaces ignored

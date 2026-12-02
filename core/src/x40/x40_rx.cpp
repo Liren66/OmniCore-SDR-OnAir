@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // See x40_rx.h. The receiver moves the signal to 0 Hz and hands it to the decoder of the active mode; it keeps the list of what was decoded.
 #include "x40_int.h"
 #include <deque>
@@ -8,7 +11,7 @@ namespace dect2 {
 using namespace x40;
 
 const char* x40::variantName(int v) {
-    static const char* n[kNumVariants] = {"RC model PPM (72 MHz)", "UVB-76 buzzer monitor", "GRAVES meteor echoes", "Radio Jove bursts", "Beacon propagation monitor", "EM4100 LF RFID (125 kHz)", "UHF RFID reader (EPC Gen2)", "Qi wireless charging", "FM modulation monitor", "AM modulation monitor", "Power-line noise locator", "Radar pulse analyser", "GNSS interference detector", "Passband signal classifier", "VLF MSK transmitter monitor", "Spectrum occupancy monitor", "Modulation quality (MER) meter", "Carrier frequency accuracy meter", "PTT and duty-cycle logger", "Intermodulation finder", "Spur and image finder", "Satellite Doppler curve logger", "Frequency-hopper analyser", "Persistent carrier (birdie) finder", "Burst finder", "Fading analyser", "SDR input health meter", "Phase noise meter", "SSB transmitter test meter", "FM SINAD meter", "FSK parameter analyser", "Noise figure (Y-factor) meter", "CW keying quality meter", "Noise floor logger", "Narrowband FM deviation and CTCSS meter", "AFSK (TNC) tone tuner", "OOK / ASK pulse analyser", "Transmitter frequency stability meter", "Occupied bandwidth meter", "Crest factor (PAPR / CCDF) meter", "Spectral kurtosis RFI finder", "SDR stream glitch detector", "ILS marker beacons (75 MHz)", "FSK modems (Bell 103, V.21, V.23, Bell 202)", "SSR interrogations (1030 MHz)", "DCR (Japan digital convenience radio)", "XPA (10 / 20 Bd)", "XPA2", "CROWD36", "FSK200/500 (F01)", "FSK200/1000 (F06, F06a)", "GW FSK (100 Bd)"};
+    static const char* n[kNumVariants] = {"RC model PPM (72 MHz)", "UVB-76 buzzer monitor", "GRAVES meteor echoes", "Radio Jove bursts", "Beacon propagation monitor", "EM4100 LF RFID (125 kHz)", "UHF RFID reader (EPC Gen2)", "Qi wireless charging", "FM modulation monitor", "AM modulation monitor", "Power-line noise locator", "Radar pulse analyser", "GNSS interference detector", "Passband signal classifier", "VLF MSK transmitter monitor", "Spectrum occupancy monitor", "Modulation quality (MER) meter", "Carrier frequency accuracy meter", "PTT and duty-cycle logger", "Intermodulation finder", "Spur and image finder", "Satellite Doppler curve logger", "Frequency-hopper analyser", "Persistent carrier (birdie) finder", "Burst finder", "Fading analyser", "SDR input health meter", "Phase noise meter", "SSB transmitter test meter", "FM SINAD meter", "FSK parameter analyser", "Noise figure (Y-factor) meter", "CW keying quality meter", "Noise floor logger", "Narrowband FM deviation and CTCSS meter", "AFSK (TNC) tone tuner", "OOK / ASK pulse analyser", "Transmitter frequency stability meter", "Occupied bandwidth meter", "Crest factor (PAPR / CCDF) meter", "Spectral kurtosis RFI finder", "SDR stream glitch detector", "ILS marker beacons (75 MHz)", "FSK modems (Bell 103, V.21, V.23, Bell 202)", "SSR interrogations (1030 MHz)", "DCR (Japan digital convenience radio)", "XPA (10 / 20 Bd)", "XPA2", "CROWD36", "FSK200/500 (F01)", "FSK200/1000 (F06, F06a)", "GW FSK (100 Bd)", "Golay paging (GSC)", "STL link (studio-to-transmitter)", "SCADA radio telemetry (Modbus, DNP3)"};
     return v >= 0 && v < kNumVariants ? n[v] : "";
 }
 
@@ -35,9 +38,9 @@ struct X40Receiver::Impl : Sink {
     std::function<void(const std::string&)> log;
 
     double now() const override { return fs > 0 ? (double)nIn / fs : 0; }
-    void row(const char* kind, const std::string& id, const std::string& text, float levelDb) override {
+    void row(const char* kind, const std::string& id, const std::string& text, float levelDb, double offsetHz) override {
         if (v < 0) return;
-        X40Row r; r.timeSec = now(); r.kind = kind; r.id = id; r.text = text; r.levelDb = levelDb;
+        X40Row r; r.timeSec = now(); r.kind = kind; r.id = id; r.text = text; r.levelDb = levelDb; r.hasHz = !std::isnan(offsetHz); r.hz = r.hasHz ? offsetHz : 0;
         rows[v].push_front(std::move(r));
         if (rows[v].size() > kMaxRows) rows[v].pop_back();
     }

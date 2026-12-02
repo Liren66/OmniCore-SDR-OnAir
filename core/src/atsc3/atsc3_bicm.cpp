@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+#include "dect2/common/diag.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/atsc3/atsc3_bicm.h"
 #include "atsc3_data_tables.h"
@@ -185,15 +189,27 @@ std::vector<int> blockInterleaverMap(int n, int eta, int type) {
 
 Bicm::Bicm(const BicmConfig& c) : cfg_(c) {
     const int n = c.nInner, eta = c.bitsPerCell;
-    if ((n != 16200 && n != 64800) || c.rate15 < 2 || c.rate15 > 13 || eta < 2 || eta > 12 || eta % 2) return;
-    if (n == 16200 && eta > 8) return;
+    if ((n != 16200 && n != 64800) || c.rate15 < 2 || c.rate15 > 13 || eta < 2 || eta > 12 || eta % 2) {
+        DIAG_DEBUG_EVERY(437104, 10.0, "An ATSC 3.0 FEC block with %d inner bits, code rate %d/15 and %d bits per cell is not a valid combination, so its PLP cannot be decoded.", n, c.rate15, eta);
+        return;
+    }
+    if (n == 16200 && eta > 8) {
+        DIAG_DEBUG_EVERY(464614, 10.0, "An ATSC 3.0 16200-bit FEC block cannot use %d bits per cell (8 at most), so its PLP cannot be decoded.", eta);
+        return;
+    }
     const Ldpc& ldpc = ldpcCode(n, c.rate15);
-    if (!ldpc.ok()) return;
+    if (!ldpc.ok()) {
+        DIAG_DEBUG_EVERY(944753, 10.0, "The ATSC 3.0 LDPC code for %d bits at rate %d/15 could not be built, so its PLP cannot be decoded.", n, c.rate15);
+        return;
+    }
     kLdpc_ = ldpc.k();
     const int mouter = c.outer == 0 ? (n == 64800 ? 192 : 168) : c.outer == 1 ? 32 : 0;
     kPayload_ = kLdpc_ - mouter;
     points_ = buildPoints(eta, c.rate15);
-    if (points_.empty()) return;
+    if (points_.empty()) {
+        DIAG_DEBUG_EVERY(709268, 10.0, "No ATSC 3.0 constellation exists for %d bits per cell at rate %d/15, so its PLP cannot be decoded.", eta, c.rate15);
+        return;
+    }
     if (eta >= 2 && eta <= 8) {   // one quadrant and its reflections?
         const int B = 1 << (eta - 2);
         bool q = true;
@@ -205,7 +221,10 @@ Bicm::Bicm(const BicmConfig& c) : cfg_(c) {
     }
     int type = blockInterleaverType(n, eta, c.rate15);
     const unsigned short* pi = groupPermutation(n, eta, c.rate15);
-    if (type < 0 || !pi) return;
+    if (type < 0 || !pi) {
+        DIAG_DEBUG_EVERY(206413, 10.0, "No ATSC 3.0 bit interleaver is defined for %d bits, %d bits per cell and rate %d/15, so its PLP cannot be decoded.", n, eta, c.rate15);
+        return;
+    }
     auto m1 = parityMap(ldpc);
     auto m3 = blockInterleaverMap(n, eta, type);
     perm_.resize(n);
@@ -296,12 +315,18 @@ bool Bicm::finish(const std::vector<uint8_t>& hard, std::vector<uint8_t>& payloa
     std::vector<uint8_t> bits(hard.begin(), hard.begin() + kLdpc_);
     if (cfg_.outer == 0) {
         const BchCode bch(cfg_.nInner == 16200, 12);
-        if (bch.decode(bits) < 0) return false;
+        if (bch.decode(bits) < 0) {
+            DIAG_DEBUG_EVERY(104677, 5.0, "An ATSC 3.0 FEC block passed LDPC but failed its BCH check, so the block is lost.");
+            return false;
+        }
         bits.resize(kPayload_);
     } else if (cfg_.outer == 1) {
         uint32_t want = l1Crc32(bits.data(), kPayload_), got = 0;
         for (int i = kPayload_; i < kLdpc_; i++) got = (got << 1) | bits[i];
-        if (want != got) return false;
+        if (want != got) {
+            DIAG_DEBUG_EVERY(997927, 5.0, "An ATSC 3.0 FEC block passed LDPC but its CRC-32 does not match, so the block is lost.");
+            return false;
+        }
         bits.resize(kPayload_);
     }
     payload.swap(bits);
@@ -313,7 +338,10 @@ bool Bicm::decode(const cf32* cells, float noiseVar, std::vector<uint8_t>& paylo
     std::vector<float> llr;
     llrs(cells, noiseVar, llr);
     std::vector<uint8_t> hard;
-    if (!decodeLlr(llr, hard, iters)) return false;
+    if (!decodeLlr(llr, hard, iters)) {
+        DIAG_DEBUG_EVERY(929266, 5.0, "An ATSC 3.0 FEC block did not converge in LDPC decoding (rate %d/15), so the block is lost.", cfg_.rate15);
+        return false;
+    }
     return finish(hard, payload);
 }
 
@@ -359,16 +387,46 @@ void Bicm::decodeBatch(const std::vector<const cf32*>& cells, float noiseVar, st
             }
             std::vector<int> it((size_t)nb);
             gHard.resize((size_t)nb * (size_t)cfg_.nInner); gOk.resize((size_t)nb);
-            if (!all.empty() && GpuLdpc::instance().decode(*qc, all.data(), nb, 50, gHard.data(), gOk.data(), it.data(), qcAlpha(cfg_.nInner, cfg_.rate15), true)) gpupol::reportGpu(gpupol::Atsc3, true);
-            else { gOk.clear(); gpupol::reportGpu(gpupol::Atsc3, false); }
-        } else gpupol::reportGpu(gpupol::Atsc3, false);
-        for (int b = 0; b < nb; b++) {
-            if (!gOk.empty() && gOk[(size_t)b]) {
-                hard.assign(gHard.begin() + (size_t)b * (size_t)cfg_.nInner, gHard.begin() + (size_t)(b + 1) * (size_t)cfg_.nInner);
-                if (finish(hard, payload[(size_t)b])) { ok[(size_t)b] = 1; continue; }
+            // A word that cannot decode (a weak signal, a damaged frame) holds its whole batch for all 50 iterations, and one GPU serves every
+            // PLP and frame: on a weak 256QAM 11/15 PLP those words were 70 % of the GPU's work and kept the receiver behind real time. Such a
+            // word is abandoned after iteration 8 with more than half of its checks failing, or after 20 with more than a quarter (a 40 s
+            // capture: 4 more failed words of 18800 that decoded, peak load 1.58 -> 0.51 of real time).
+            static const int kGiveUp[4] = {8, 2, 20, 4};
+            if (!all.empty() && GpuLdpc::instance().decode(*qc, all.data(), nb, 50, gHard.data(), gOk.data(), it.data(), qcAlpha(cfg_.nInner, cfg_.rate15), true, kGiveUp)) gpupol::reportGpu(gpupol::Atsc3, true);
+            else {
+                gOk.clear();
+                gpupol::reportGpu(gpupol::Atsc3, false);
+                DIAG_DEBUG_EVERY(998925, 10.0, "The GPU LDPC decoder refused a batch of %d ATSC 3.0 FEC blocks, so the CPU decodes them instead.", nb);
             }
+        } else gpupol::reportGpu(gpupol::Atsc3, false);
+        int decoded = 0;
+        if (!gOk.empty())
+            for (int b = 0; b < nb; b++) {
+                if (!gOk[(size_t)b]) continue;
+                hard.assign(gHard.begin() + (size_t)b * (size_t)cfg_.nInner, gHard.begin() + (size_t)(b + 1) * (size_t)cfg_.nInner);
+                if (finish(hard, payload[(size_t)b])) { ok[(size_t)b] = 1; decoded++; }
+            }
+        // A GPU kernel with the two-minimum correction runs the arithmetic of the CPU decoder (decodeFast, the same normalisation and 50 iterations):
+        // a word it failed on fails again on the CPU, after 25 to 75 ms that a 256QAM PLP on a weak signal cannot spare (the receiver falls behind
+        // the samples and loses the frames that would have decoded). Only a batch the GPU did not run goes to the CPU.
+        if (!gOk.empty() && GpuLdpc::instance().boxCorrKernels()) return;
+        // A word the CPU decoder fails on costs it all 50 iterations (50 to 75 ms for a 64800 bit word). When it has failed on more than a quarter
+        // of a full batch and no word of the batch decoded, it is a damaged frame or a signal below the threshold: as on the Type A path below, the
+        // rest of the batch is not tried, or the whole receiver waits for seconds and falls behind the samples. Counted on the CPU decoder, not on
+        // the GPU: a GPU kernel without the two-minimum correction failed near the threshold of 256QAM 11/15 on almost every word that the CPU
+        // then decoded (that is the batch the GPU did not run now, above). A batch
+        // in which words decode (a weak signal, not a hopeless one) and a short batch (the end of a frame) are decoded in full. The words are tried
+        // spread over the batch (bit-reversed order), so a gap that damages the first few blocks does not decide for the clean ones after it.
+        static_assert(Ldpc::kBatch == 16, "the order below is for batches of 16");
+        static const int kOrder[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+        int failed = 0;
+        for (int i = 0; i < Ldpc::kBatch && (decoded > 0 || failed * 4 <= Ldpc::kBatch); i++) {
+            const int b = kOrder[i];
+            if (b >= nb || ok[(size_t)b]) continue;
             llrs(cells[(size_t)b], noiseVar, llr, wOf(b));   // the CPU decoder: no GPU, or the GPU did not converge on this word (it also has the 8-bit first pass)
             ok[(size_t)b] = decodeLlr(llr, hard) && finish(hard, payload[(size_t)b]);
+            decoded += ok[(size_t)b];
+            failed += !ok[(size_t)b];
         }
         return;
     }

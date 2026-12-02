@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // badge-stats.js - per-user stats and badges, kept by the hub from what a signed-in user actually shares (docs/MAP-BADGES-4.0.md).
 // Pure (no Cloudflare APIs): all storage goes through a backend object (src/badge-store.js has the SQLite one, the tests a memory one).
 //
@@ -230,7 +233,11 @@ export function showcase(s) {
 // ---------------------------------------------------------------- the book
 
 export class MemoryBadgeBackend {
-  constructor() { this.users = new Map(); this.seen = new Map(); this.tokens = new Map(); }
+  constructor() { this.users = new Map(); this.seen = new Map(); this.tokens = new Map(); this.accounts = new Map(); }
+  accountSeen(uid, login, createdMs, nowMs) {
+    const prev = this.accounts.get(uid);
+    this.accounts.set(uid, { login, gh_created: createdMs ?? prev?.gh_created ?? null, gh_checked: nowMs });
+  }
   tokenGet(h) { const t = this.tokens.get(h); return t ? { ...t } : null; }
   tokenPut(h, uid, kind, exp) { if (!this.tokens.has(h)) this.tokens.set(h, { uid, kind, exp, revoked: 0 }); }
   tokenRevoke(h) { const t = this.tokens.get(h); if (t) t.revoked = 1; }

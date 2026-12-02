@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // D-STAR receiver (see dstar_rx.h).
 #include "dect2/dstar/dstar_rx.h"
 #include "dect2/dsp/up6.h"
@@ -7,6 +10,7 @@
 #include "dect2/dstar/dstar_tel.h"
 #include "dect2/dstar/dstar_proto.h"
 #include "dect2/dstar/dstar_ambe.h"
+#include "dect2/dstar/dstar_slow.h"
 #include "dect2/dstar/dstar_repair.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/voice/voice_monitor.h"
@@ -492,6 +496,8 @@ struct DstarReceiver::Impl {
             }
         } else if (type == 0xC) {
             tel.now.squelch = b[1];
+        } else {
+            tel.now.slowRaw[type] = dstar::slowRawHex(b);
         }
     }
 

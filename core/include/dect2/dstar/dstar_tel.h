@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // D-STAR receiver telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
@@ -41,6 +44,7 @@ struct DstarCall {
     std::string my, sfx, ur, rpt1, rpt2;   // "" until known
     std::string text;            // slow data message (20 characters)
     int textBlocks = 0;          // which of its 4 blocks arrived (bits)
+    std::string slowRaw[16];     // slow data blocks of a type not decoded, by type nibble: the six bytes as hex
     bool hasPos = false;
     double lat = 0, lon = 0;
     std::string gps;             // the last GPS line

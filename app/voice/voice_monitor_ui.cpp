@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The voice monitor on screen (voice_monitor_ui.h). English only, like the codec helper.
 #include "voice_monitor_ui.h"
 #include "voice_clips_ui.h"
@@ -19,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "../ui/font_size.h"
 
 namespace voiceui {
 
@@ -149,6 +153,30 @@ void open(const char* mode) { if (mode) S.mode = mode; S.open = true; }
 
 // ---------------------------------------------------------------- the strip in the mode's tab
 
+// "No audio: why" (dect2/voice/voice_silence.h): one amber line, only while calls are heard and nothing is played, with the button that fixes it
+void silenceLine(App& a, const char* mode, bool live, bool codecReady) {
+    load();
+    vm::Monitor& m = vm::monitor(mode);
+    const vm::Silence sl = vm::whySilent(m.silenceInput(live, codecReady, a.volume, a.muted));
+    if (sl.why == vm::SilenceWhy::None) return;
+    ImGui::PushID(mode);
+    ImGui::PushStyleColor(ImGuiCol_Text, pal::warnAmber());
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(sl.text.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    if (sl.canReleaseHold) { ImGui::SameLine(); if (ImGui::SmallButton("Release hold##sil")) m.releaseHold(), save(); }
+    if (sl.canUseDefaultOutput) {
+        vm::Settings s = m.settings();
+        if (!s.device.empty()) { ImGui::SameLine(); if (ImGui::SmallButton("Use default output##sil")) { s.device.clear(); apply(m, s); } }
+    }
+    if (sl.why == vm::SilenceWhy::ModeVolume) {
+        vm::Settings s = m.settings();
+        ImGui::SameLine(); if (ImGui::SmallButton("Set volume to 100 %##sil")) { s.volume = 1.f; apply(m, s); }
+    }
+    ImGui::PopID();
+}
+
 void strip(App& a, const char* mode, const char* title, const Link& l) {
     load();
     S.titles[mode] = title;
@@ -202,13 +230,14 @@ void strip(App& a, const char* mode, const char* title, const Link& l) {
     if (ImGui::SmallButton("Voice monitor...")) open(mode);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Calls, history search, talkgroup filters, mute list, priority, squelch and the output device of %s", title);
     flowEnd();
+    silenceLine(a, mode, l.live, l.codecReady);
 
     // the "now talking" card
     const float cardH = ImGui::GetTextLineHeightWithSpacing() * 3.2f;
     ImGui::BeginChild("##vmcard", ImVec2(0, cardH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
     if (talking || haveOther) {
         const vm::CallEntry& e = talking ? now : other;
-        ImGui::PushFont(a.ui, ImGui::GetFontSize() * 1.45f);
+        ImGui::PushFont(a.ui, fontBase() * 1.45f);
         ImGui::TextColored(talking ? pal::okGreen() : pal::grey(0.75f), "%s", ellipsize(target(e), ImGui::GetContentRegionAvail().x * 0.62f).c_str());
         ImGui::SameLine();
         ImGui::TextColored(pal::grey(0.85f), "from %s", ellipsize(source(e), ImGui::GetContentRegionAvail().x).c_str());
@@ -233,7 +262,7 @@ void strip(App& a, const char* mode, const char* title, const Link& l) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Never play %s again (the Voice monitor's mute list)", tok.c_str());
         }
     } else {
-        ImGui::PushFont(a.ui, ImGui::GetFontSize() * 1.3f);
+        ImGui::PushFont(a.ui, fontBase() * 1.3f);
         ImGui::TextDisabled("%s", !l.live ? "Start the receiver to listen" : !l.locked ? "Looking for a signal" : "Nobody is talking");
         ImGui::PopFont();
         if (l.live) {

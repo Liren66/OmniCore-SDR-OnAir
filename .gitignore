@@ -51,3 +51,8 @@ sdk/rust/**/Cargo.lock
 */onair-codec-*.dylib
 */onair-codec-*.so
 */onair-codec-*.dll
+
+# agents' CI watch logs
+.ci*.log
+ios/OnAir.xcodeproj/
+ios/build/

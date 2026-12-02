@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Server > Send data to map server: opted-in POST of decoded positions to map.on-air.dev /ingest.
 // Only positions the signal itself sent (no TLE catalogue, receiver GNSS, RID operator, FLARM stealth, cell towers, synthetic test signal).
 #include <cstdlib>
@@ -1032,6 +1035,7 @@ void sendToggle(App& a, bool menu) {
 } // namespace
 
 void mapSendServerMenu(App& a) {
+    menuAccelOpen(6, tr("Server"));   // Alt+R (menugroups::TopMenu::Server)
     if (!ImGui::BeginMenu(tr("Server"))) { mapPopups(a); webshare::drawPopups(a); return; }   // the Share on web window stays up after the menu closes
     sendToggle(a, true);
     nameItem(rootApp(a), true);
@@ -1046,6 +1050,8 @@ void mapSendServerMenu(App& a) {
     ImGui::TextDisabled("%s", tr("The map is at map.on-air.dev"));
     ImGui::Separator();
     webshare::drawItems(a, true);
+    ImGui::Separator();
+    serverToolItems(a);   // the Feeds and network submenu (4.9: moved here from the Tools menu)
     ImGui::EndMenu();
     mapPopups(a);
     webshare::drawPopups(a);

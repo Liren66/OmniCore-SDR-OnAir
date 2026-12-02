@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 # The quick gate: every check that fails a release late, in a few minutes, with no build of the receiver library.
 # CI runs it on every push (.github/workflows/gate.yml; the "Lint (seconds)" job of ci.yml). It works the same on a laptop:
 #   tools/gate/run.sh               everything
@@ -28,7 +31,7 @@ workflow_yaml() {
     fi
     python3 -c "import sys,yaml;[yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml .github/actions/*/action.yml
 }
-python_syntax() { python3 -m py_compile tools/*.py tools/gate/*.py android/tools/*.py; }
+python_syntax() { python3 -m py_compile tools/*.py tools/gate/*.py tools/lint/*.py android/tools/*.py; }
 credits() {
     python3 tools/gen_credits.py > /dev/null || return 1
     git diff --exit-code --stat -- THIRD_PARTY.md app/panels/credits_data.h docs/credits-for-website.md || { echo "credits out of date: run python3 tools/gen_credits.py and commit"; return 1; }
@@ -42,16 +45,28 @@ android_generated() {
 step "shell syntax" shell_syntax
 step "workflow YAML" workflow_yaml
 step "python syntax" python_syntax
+step "literal colours in panels (tools/lint/ui_literals.py, only goes down)" python3 tools/lint/ui_literals.py
+step "wrapped paragraphs in panels (tools/lint/ui_text_wrapped.py, only goes down)" python3 tools/lint/ui_text_wrapped.py
 step "FFI widths" python3 tools/check_ffi_widths.py
 step "CI test selection (tools/ci_select.py)" python3 tools/test_ci_select.py
 step "mode numbers (source)" python3 tools/gate/gate_check.py modes
-step "MODES.md is current" python3 tools/gen_modes_list.py --check
+step "MODES.md and README mode list are current" python3 tools/gen_modes_list.py --check
 step "web schema is current" python3 tools/gen_web_schema.py --check
 step "web mode options are current" python3 tools/gen_web_options.py --check
 step "web_policy classification (source)" python3 tools/gate/gate_check.py web_policy
 step "Android native link (stand-ins)" python3 tools/gate/gate_check.py android
 step "credits generator" credits
 step "Android JNI table and generated files" android_generated
+step "licences: every tracked file covered (tools/release/check_spdx.py)" python3 tools/release/check_spdx.py
+spdx_headers() {   # warns only, so a merged branch with new files does not stop CI; ONAIR_SPDX_STRICT=1 makes it fail
+    python3 tools/release/add_spdx.py --check && return 0
+    [ "${ONAIR_SPDX_STRICT:-0}" = 1 ] && return 1
+    echo "warning only (set ONAIR_SPDX_STRICT=1 to fail)"; return 0
+}
+step "SPDX headers on OnAir source files (tools/release/add_spdx.py --check)" spdx_headers
+step "socket timeouts are a DWORD on Windows (tools/lint/sock_timeo.py)" bash -c "python3 tools/lint/sock_timeo.py --self-test && python3 tools/lint/sock_timeo.py"
+step "diagnostic code rules (tools/lint/diag_check.py --self-test)" python3 tools/lint/diag_check.py --self-test
+step "diagnostic codes: numbers, unique codes and messages, permanence (tools/lint/diag_check.py)" python3 tools/lint/diag_check.py
 
 # The real tests that need no receiver library: built with the same sources and defines as CMakeLists.txt.
 if [ $COMPILE = 1 ]; then

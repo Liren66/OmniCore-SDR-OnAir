@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // OnAir receiver directory page. Fetches /api/v1/servers once a minute and filters, sorts and draws everything in the browser.
 // Server values go in with textContent only (never innerHTML); links only for http(s) URLs the Worker already validated.
 // Location, if the visitor shares it, is used for distances in this page only and is never sent anywhere. No analytics, no cookies.
@@ -11,6 +14,8 @@ function route() {
 }
 addEventListener("hashchange", route);
 route();
+// the search form never submits (the page filters as you type): a listener, since the CSP blocks inline handlers
+document.getElementById("tools").addEventListener("submit", (e) => e.preventDefault());
 const $ = (id) => document.getElementById(id);
 const M = 1e6;
 // Bands in Hz, as the API's band filter defines them (approximate for the chips).

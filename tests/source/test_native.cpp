@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The native radio drivers (source_native.cpp) against fake vendor libraries: listing, streaming a known tone, retuning, changing the rate, stopping.
 // (The SDRplay fake checks the driver's calls and settings; the struct layouts themselves are checked in sdrplay_api_min.h.)
 #include "dect2/source/source.h"
@@ -389,7 +392,14 @@ static void radiosChecks(const char* dir, const char* ext) {
         t.centerHz = 7e6; t.sampleRate = 2.048e6; t.bandwidthMhz = 0.2;
         e.clear();
         CHECK(v4->start(t, ring, e), "V4 at 7 MHz: %s", e.c_str());
-        CHECK(std::max(0.0, st("rtl.dsCalls")) == calls && st("rtl.freq") == 7e6 && e.empty(), "V4: direct sampling switched (%.0f calls), note '%s'", st("rtl.dsCalls") - calls, e.c_str());
+        // the fake is a stock osmocom librtlsdr (no rtlsdr_check_dongle_model): a V4 below 24 MHz then gets the note that HF needs the Blog
+        // library (the macOS and Windows builds bundle it); with a Blog library there is no note
+        {
+            void* rh = dlopen((std::string(dir) + "/librtlsdr" + ext).c_str(), RTLD_NOW | RTLD_NOLOAD);
+            const bool blogFake = rh && dlsym(rh, "rtlsdr_check_dongle_model");
+            const bool noted = has(e, "this dongle is an RTL-SDR Blog V4: HF needs librtlsdr from rtl-sdr-blog");
+            CHECK(std::max(0.0, st("rtl.dsCalls")) == calls && st("rtl.freq") == 7e6 && noted != blogFake, "V4: direct sampling switched (%.0f calls), Blog library %d, note '%s'", st("rtl.dsCalls") - calls, blogFake, e.c_str());
+        }
         // a V4 goes down to 9 MHz (and below) and up through the same call: nothing is refused, direct sampling is never asked for
         for (double fq : {9e6, 100e3, 1e9, 2e9}) {
             t.centerHz = fq; e.clear();
@@ -844,10 +854,14 @@ static void radioSettingsChecks(const char* dir, const char* ext) {
         }
         src.reset();
         // a model with antenna power
+        // The listing no longer opens an HF+ once one was opened here (#78: list_devices races stop/close), so it shows what the radio said at
+        // its last open. In the app the first listing (before any open) reads it; here the radio was already used, so it is opened once first.
         set("airspyhf.biasCount", 1);
+        t.radio.clear(); t.biasTee = false;
+        { auto once = makeSource(d); e.clear(); if (once->start(t, ring, e)) once->stop(); }
         d = first("airspyhf");
         CHECK(d.hasBiasTee, "HF+ with a bias-tee: not offered");
-        t.radio.clear(); t.biasTee = true;
+        t.biasTee = true;
         auto b = makeSource(d);
         e.clear();
         ok = b->start(t, ring, e);
@@ -860,6 +874,17 @@ static void radioSettingsChecks(const char* dir, const char* ext) {
     if (use("libsdrplay_api.so")) {
         const unsigned kPpm = 0x2, kNotch1a = 0x20, kDab1a = 0x40;
         DeviceInfo d = first("sdrplay");
+        {   // #681: a plugged-in RSP the API lists nothing for says why, instead of an empty list
+            CHECK(native::sdrplayApiProblem(true).empty(), "RSP listed: no hint (%s)", native::sdrplayApiProblem(true).c_str());
+            set("sdrplay.absent", 1);
+            std::string le;
+            listNativeDevices(le);
+            const std::string why = native::sdrplayApiProblem(true);
+            CHECK(why.find("lists none") != std::string::npos && native::sdrplayApiProblem(false).empty(), "RSP not listed: hint '%s'", why.c_str());
+            set("sdrplay.absent", 0);
+            listNativeDevices(le);
+            CHECK(native::sdrplayApiProblem(true).empty(), "RSP back: hint gone");
+        }
         CHECK(hasSetting(d, "ppm") && hasSetting(d, "rfnotch") && hasSetting(d, "dabnotch") && !hasSetting(d, "hdr"), "RSP1B settings");
         CHECK(d.minFreqHz == 1e3 && d.maxFreqHz == 2e9, "RSP1B range %.0f-%.0f", d.minFreqHz, d.maxFreqHz);
         TuneSettings t;
@@ -1632,7 +1657,8 @@ int main(int argc, char** argv) {
             auto toneHz = [&](IqRing& ring, double rate, double& amp) {
                 std::vector<cf32> buf(1 << 14), got;
                 while (ring.read(buf.data(), buf.size())) {}   // what the earlier rate left behind
-                const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+                // (a restart for another rate first collects the last stream's cancelled transfers, about 0.5 s: collectTransfers())
+                const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
                 while (std::chrono::steady_clock::now() < end && got.size() < 4096) {
                     const size_t n = ring.read(buf.data(), buf.size());
                     got.insert(got.end(), buf.begin(), buf.begin() + n);

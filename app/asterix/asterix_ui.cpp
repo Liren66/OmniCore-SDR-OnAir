@@ -1,7 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ASTERIX screens: the track table, the map (the shared slippy map of ADS-B), the data sources and the record viewer, and the input controls (UDP port,
 // multicast group, a file, demo traffic, the radar's position). The data comes from a network or a file, not from the radio: the receiver (in the engine
 // object) runs by itself. Receive only; the UDP port is closed until Listen is pressed and listens on this computer only unless the box is ticked.
 #include "app.h"
+#include "dect2/common/diag.h"
+#include "ui/kit/mode_export_ui.h"
+#include "dect2/export/mode_exports.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/asterix/asterix_engine.h"
 #include "dect2/geo/maidenhead.h"
@@ -120,13 +126,25 @@ void controls(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Made-up aircraft in all three categories (a radar, an ADS-B ground station and a system track server), sent through the same decoder.");
     ImGui::SameLine(0, 8 * gUi);
     if (ImGui::Button("Clear")) { rx.clear(); S.sel = 0; }
+    {
+        static std::string note;
+        ImGui::SameLine(0, 8 * gUi);
+        if (kit::exportButton("Save tracks CSV...", "The tracks as a table", "asterix-tracks", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::asterixTable(t.tracks)); }, note) < 0) DIAG(481204, "The ASTERIX track table could not be written (%s).", note.c_str());
+        ImGui::SameLine(0, 4 * gUi);
+        if (kit::exportButton("Sources CSV...", "What each sensor or system centre sent", "asterix-sources", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::asterixSourcesTable(t.sources)); }, note) < 0) DIAG(481205, "The ASTERIX source table could not be written (%s).", note.c_str());
+        ImGui::SameLine(0, 4 * gUi);
+        if (kit::exportButton("KML...", "Track positions and trails for Google Earth", "asterix", ".kml", [&] { const auto g = dect2::xport::asterixGeo(t.tracks); return dect2::xport::toKml(g.points, g.tracks, "ASTERIX"); }, note) < 0) DIAG(481206, "The ASTERIX positions file could not be written (%s).", note.c_str());
+        ImGui::SameLine(0, 4 * gUi);
+        if (kit::exportButton("GPX...", "Track positions and trails for a GPS app", "asterix", ".gpx", [&] { const auto g = dect2::xport::asterixGeo(t.tracks); return dect2::xport::toGpx(g.points, g.tracks, "ASTERIX"); }, note) < 0) DIAG(481214, "The ASTERIX GPX file could not be written (%s).", note.c_str());
+        kit::exportNote(note);
+    }
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("radar / system centre"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
     const bool enter = ImGui::InputText("##astpos", S.posText, sizeof S.posText, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(0, 5 * gUi);
-    if (ImGui::Button("Set") || enter) {
+    if (ImGui::Button(tr("Set")) || enter) {
         double la, lo;
         if (parseCoordinates(S.posText, la, lo)) { setPosition(a, la, lo); S.map.lat = la; S.map.lon = lo; S.msg = "position set"; }
         else if (fromMaidenhead(S.posText, la, lo)) { setPosition(a, la, lo); S.map.lat = la; S.map.lon = lo; S.msg = "position set from the locator"; }
@@ -178,10 +196,10 @@ void mapView(App& a) {
             dl->AddCircleFilled(q, (sel ? 6.f : 4.5f) * gUi, col);
             dl->AddCircle(q, (sel ? 6.f : 4.5f) * gUi, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150), 0, 1.2f);
         }
-        if (S.labels) {
+        if (S.labels && adsbmap::labelsAt(S.map.zoom, false)) {
             char b[96];
             if (k.hasLevel) snprintf(b, sizeof b, "%s  FL%03.0f", label(k).c_str(), k.flightLevel); else snprintf(b, sizeof b, "%s", label(k).c_str());
-            dl->AddText(ImVec2(q.x + 9 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), b);
+            adsbmap::mapLabel(dl, ImVec2(q.x + 9 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), b);
         }
         if (clicked) { const float dd = std::hypot(click.x - q.x, click.y - q.y); if (dd < bestD) { bestD = dd; S.sel = k.key; } }
     }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Landing prediction 4.0 (dect2/sonde/sonde_predict.h), the pieces on generated data: the atmosphere, the ascent wind extraction with a
 // swing, GPS noise, glitches and a dropout, the descent fit (with and without a parachute, thinned track), the Kalman drift, the
 // terrain loop, the ensemble, the forecast parser on a saved Open-Meteo answer, the Tawhiri path winds, and the old API. No network.
@@ -217,6 +220,27 @@ int main() {
         const ForecastWinds T = windsFromPath(p);
         double ve = 0, vn = 0;
         CHECK(!T.empty() && T.at(kLat0, kLon0, 10000, 1.7e9, ve, vn) && std::fabs(ve - 10) < 0.2 && std::fabs(vn) < 0.2, "path winds %.2f %.2f", ve, vn);
+    }
+    // ---- rates averaged over a window, not point to point
+    {
+        // a descent at a true -6 m/s and 4 m/s east, one fix a second, 1.5 m of height noise and 2 m of position noise
+        std::mt19937 rng(7); std::normal_distribution<double> nz(0, 1.5), np(0, 2);
+        std::vector<Fix> f; double worstP2P = 0, worstLs = 0;
+        for (int i = 0; i < 80; i++) {
+            Fix x; x.t = 1.7e9 + i; x.alt = 10000 - 6.0 * i + nz(rng);
+            x.lat = kLat0 + np(rng) / (kR * kD); x.lon = kLon0 + (4.0 * i + np(rng)) / (kR * std::cos(kLat0 * kD) * kD);
+            f.push_back(x);
+            if (i >= 20) {
+                worstP2P = std::max(worstP2P, std::fabs((x.alt - f[i - 1].alt) / 1.0 + 6.0));
+                const Rates r = smoothedRates(f, 0, 10);
+                CHECK(r.ok && r.n >= 10, "rates ok at %d", i);
+                worstLs = std::max(worstLs, std::max(std::fabs(r.vz + 6.0), std::fabs(r.ve - 4.0)));
+            }
+        }
+        printf("fall rate error: point to point up to %.2f m/s, 10 s fit up to %.2f m/s\n", worstP2P, worstLs);
+        CHECK(worstLs < 0.8 && worstP2P > 2 * worstLs, "10 s least squares stays within 0.8 m/s, point to point jumps (%.2f vs %.2f)", worstLs, worstP2P);
+        CHECK(!smoothedRates(std::vector<Fix>(f.begin(), f.begin() + 2), 0, 10).ok, "two fixes: no rate");
+        CHECK(!smoothedRates(f, f.size() - 2, 10).ok, "i0 leaves fewer than three fixes: no rate");
     }
     // ---- the old API is unchanged
     {

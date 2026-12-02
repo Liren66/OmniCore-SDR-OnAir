@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // CDR generator -> noise and carrier offset -> receiver, for every transmission mode, every spectrum mode (with the analogue FM programme
 // in the hybrid ones), the three constellations, the four code rates and the three sub-frame allocations: synchronisation, the system
 // information, the control tables, the service list and the text must come out exactly, with no failed LDPC code word.
@@ -81,6 +84,26 @@ int main() {
         {{1, 2, 2, 3, 0, 1, 1, 0}, 24, 50, 3.0, "1/2 64QAM 1/2"},
     };
     for (const Case& k : cases) run(k);
+    // noisy: the high-rate 64QAM 3/4 allocation at 16 dB must fail some LDPC code words, and the counter must show them
+    {
+        SynthConfig sc;
+        const int opt[8] = {3, 3, 2, 0, 1, 3, 0, 0};
+        for (int i = 0; i < 8; i++) sc.modeOpt[i] = opt[i];
+        sc.snrDb = 16;
+        sc.cfoHz = 300;
+        auto synth = makeCdrSynth(sc, 2e6);
+        CdrReceiver rx;
+        rx.configure(2e6);
+        std::vector<cf32> x(50000);
+        for (double t = 0; t < 6.5; t += x.size() / 2e6) {
+            synth->generate(x.data(), x.size());
+            rx.feed(x.data(), x.size());
+        }
+        CdrTelemetry tl;
+        rx.telemetry(tl, 0);
+        printf("noisy 64QAM 3/4 at 16 dB: LDPC %llu ok %llu bad\n", (unsigned long long)tl.blocksOk, (unsigned long long)tl.blocksBad);
+        CHECK(tl.blocksBad > 0, "noisy: no failed LDPC code word counted (ok %llu)", (unsigned long long)tl.blocksOk);
+    }
     // noise only: no lock, no services
     {
         SynthConfig sc;

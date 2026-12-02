@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+#
+# Diagnostic codes that left their place on purpose (docs/DIAGNOSTICS.md, "Codes are permanent").
+# tools/lint/diag_check.py fails when a committed code disappears or turns up in another file, unless it is listed here.
+#
+#   <code> retired: <why>      the diagnostic is gone; the code may never be used again
+#   <code> moved: <why>        the diagnostic moved to another file with its code (the same condition, reworded or not)
+#
+# Example:
+#   482917 retired: the recording dialog no longer opens files itself (4.2)
+867922 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+679876 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+345151 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+978054 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+129305 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+520329 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+905644 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+973362 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+991877 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+219666 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
+481220 retired: committed with an invalid number on this branch, replaced before release
+474387 moved: PR 702 (ATSC 3.0 service change remux) reverted from integ-47 until its atsc3_remux test is fixed; returns with it in core/src/atsc3/atsc3_remux.cpp

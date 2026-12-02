@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The Memory panel: the frequencies the user keeps with their mode and settings. A window (View > Memory, Ctrl+M), an optional tab of the main
 // screen, and the "M" menu of the quick list. The model and the files are in core (dect2/channels/memory_bank.h), what is captured from and
 // applied to a receiver in memory_options.cpp, the edit dialog in memory_edit.cpp.
@@ -10,6 +13,8 @@
 #include <ctime>
 #include <set>
 #include "../ui/input_map.h"
+#include "../general/general_panels.h"
+#include "bookmarks_logic.h"
 
 namespace {
 
@@ -60,6 +65,27 @@ void storeCurrent(App& a) {
     m.name = memorySuggestName(*t);
     memui::openEdit(m, true);
 }
+
+}  // namespace
+
+// The star at the top bar: one press stores, the next removes; the name is the station's or the band's, no dialog.
+void memoryStoreQuick(App& a) {
+    App* t = targetApp(a);
+    std::string band, svc; double w = 0;
+    bandPlanServiceAt(*t, (double)memoryCurrentFreqHz(*t), svc, w, band);
+    const bookmarks::Toggle r = bookmarks::toggle(memoryBank(), memoryCapture(*t), memoryStationName(*t), band, 0);
+    if (r.changed) memoryChanged();
+    if (r.added) say(tr("Bookmark stored."));
+    else if (r.changed) say(tr("Bookmark removed."));
+}
+
+bool memoryQuickStarred(const App& a) {
+    const MemoryBank& b = memoryBank();
+    if (b.empty()) return false;
+    return bookmarks::find(b, memoryCurrentFreqHz(a), memoryCurrentModeKey(a)) != nullptr;
+}
+
+namespace {
 
 void loadPrefsOnce() {
     if (u.loaded) return;
@@ -126,6 +152,7 @@ void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& 
         u.sel = m.id;
         if (ImGui::MenuItem(tr("Recall"))) recall(a, m.id, true);
         if (ImGui::MenuItem(tr("Recall frequency only"))) recall(a, m.id, false);
+        if (ImGui::MenuItem(tr("Listen to this too"))) vfoAddAt(a, m.freqHz / 1e6);
         if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(m, false);
         if (ImGui::MenuItem(tr("Include in the memory scan"), nullptr, m.scan)) { Memory c = m; c.scan = !m.scan; b.update(m.id, c); memoryChanged(); }
         if (ImGui::MenuItem(tr("Delete"))) u.pendingDel = m.id;
@@ -322,19 +349,27 @@ void memoryWindow(App& a) {
     if (inputmap::pressed(inputmap::Action::MemoryWin)) a.memoryOpen = !a.memoryOpen;   // Ctrl+M by default
     (void)io;
     if (!u.tabLoaded) { u.tabLoaded = true; a.memoryTab = a.memoryTab || plat::prefs().getB("memTab", false); }
-    if (!a.memoryOpen) return;
+    if (!a.memoryOpen || memoryInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
     firstWindowSize(720 * gUi, 460 * gUi);
     if (!ImGui::Begin(trw("Memory"), &a.memoryOpen)) { ImGui::End(); return; }
+    if (!gNoOsWindows) {
+        if (ImGui::SmallButton(tr("Pop out"))) memorySetOwnWindow(true);
+        if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Pop out into a window of its own"));
+        ImGui::Separator();
+    }
     panelBody(a, true);
     ImGui::End();
 }
+
+void memoryPanelBody(App& a) { panelBody(a, true); }
 
 void memoryTabItem(App& a) {
     if (!a.memoryTab) return;
     if (tabItem(N_("Memory"), Ic::Star)) { panelBody(a, false); ImGui::EndTabItem(); }
 }
 
-void memoryMenu(App& a) {
+void memoryMenu(App& a, bool altE) {
+    if (altE) menuAccelOpen(5, "###memmenu");   // Alt+E (menugroups::TopMenu::Memory); off inside the Receive menu, where Alt+E opens Receive
     if (ImGui::BeginMenu((std::string(tr("Memory")) + "###memmenu").c_str())) {
         if (ImGui::MenuItem(tr("Memory panel..."), inputmap::shortcut(inputmap::Action::MemoryWin).c_str(), a.memoryOpen)) a.memoryOpen = !a.memoryOpen;
         if (ImGui::MenuItem(tr("Store current..."))) { a.memoryOpen = true; storeCurrent(a); }

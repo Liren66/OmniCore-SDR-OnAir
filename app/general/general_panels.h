@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The General receiver screen of 4.0 (general_screen.cpp, docs/GENERAL-4.0.md): the pieces general_ui.cpp draws into it, and the hooks of the
 // shared spectrum (plots.cpp) and top bar (ui2_shell.cpp). The layout state and the maths under it are in general_layout.h.
 #pragma once
@@ -19,6 +22,11 @@ void generalSideChannels(App& a);    // more channels from the same capture
 void generalBar(App& a);             // the thin bar over the spectrum: bandwidth, step, snap, centre, the channel level with its SNR, squelch
 float generalDemodChip(App& a);      // the demodulator as a small button (the top bar, next to the frequency): a click opens the same choices; its right edge
 void generalShortcuts(App& a);       // Alt + a letter picks a demodulator (docs/GENERAL-4.0.md); called once a frame by the screen
+void generalBandRow(App& a);         // the band buttons above the plots (general_bands.h)
+void generalRecordButton(App& a);    // the round record button of the top bar: audio on a click, IQ on Shift+click
+extern void (*generalScanHook)(App&);       // the / key: set by the scan; null does nothing
+extern void (*generalLockoutHook)(App&);    // the L key
+extern void (*generalBookmarkHook)(App&);   // the B key: set by the bookmarks (memoryStoreQuick)
 const char* generalShortcutHelp();   // the list, for the "?" tooltips
 
 // the shared spectrum (plots.cpp)
@@ -30,3 +38,9 @@ void generalVfoMenu(App& a);         // after the plots, once a frame: that menu
 void generalAutoListBody(App& a);
 // app/bandplan/bandplan_ui.cpp: the service of the active band plan's band at hz ("fm", "am", "air", "ham" ...) and its channel width; false: none
 bool bandPlanServiceAt(const App& a, double hz, std::string& service, double& widthHz, std::string& bandName);
+
+// the Scan bar (general_scan_ui.cpp, logic in general_scan.h): drawn once a frame under the General bar; also steps the scan
+void generalScanBar(App& a);
+void generalScanInfo(const App& a, bool& sqOn, bool& squelchOpen, bool& isLive, double& stepHzOut);   // general_ui.cpp: squelch on / open, the receiver delivering, the tuning step
+// app/bandplan/bandplan_ui.cpp: the bounds of the active plan's narrowest band holding hz, with its channel raster (Hz, 0: none); false: none
+bool bandPlanBoundsAt(const App& a, double hz, double& loHz, double& hiHz, double& stepHz, std::string& bandName);

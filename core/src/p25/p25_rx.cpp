@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // P25 Phase 1 receiver (see p25_rx.h).
 #include "dect2/p25/p25_rx.h"
 #include "dect2/p25/p25_cc.h"
@@ -6,6 +9,7 @@
 #include "dect2/results/results_io.h"
 #include "dect2/p25/p25_tel.h"
 #include "dect2/p25/p25_proto.h"
+#include "dect2/p25/p25_lsm.h"
 #include "dect2/p25/p25_imbe.h"
 #include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/audio/audioout.h"
@@ -22,6 +26,7 @@
 #include <vector>
 #include "dect2/common/mathconst.h"
 #include "dect2/dsp/mean_afc.h"
+#include "dect2/dsp/adaptive_chan.h"
 
 namespace dect2 {
 
@@ -73,6 +78,7 @@ int mlHex(const float* sb, int n, const HexTab& t) {
 struct P25Receiver::Impl {
     std::mutex mu;
     double rateSet = 0, offsetSet = 0;
+    bool adaptSet = false, adaptOn = false;   // adaptive re-centring off by default: on, it cost short bursts and the trunked control channel
     std::atomic<bool> resetReq{true};
     std::function<void(const std::string&)> log;
     std::function<void(const float*, size_t)> tapSet, tap;
@@ -111,6 +117,12 @@ struct P25Receiver::Impl {
         afcHz += hz;
         loStep = std::polar(1.0, -2 * kPi * (offset + afcHz) / rate);
     }
+    // Adaptive re-centring: once a frame decodes, the measured residual carrier error is moved into the oscillator, ahead of the channel filter.
+    // The channel filter itself stays the fixed +-6 kHz design (same bandwidth). Residuals inside the 300 Hz margin are left alone.
+    void adaptChan(double residualHz) {
+        if (!adaptOn || std::fabs(residualHz) <= kAdaptChanMarginHz) return;
+        moveLo(residualHz);
+    }
 
     void initFront() {
         afc.reset(); afc.enableFine(true, 3600.0); afcHz = 0;
@@ -144,6 +156,54 @@ struct P25Receiver::Impl {
         }
         rp = M + 2;
         prevZ = cf32(0, 0);
+        lsm = std::make_unique<P25LsmDemod>(fd > 0 ? fd : kFs, true);
+        lsmIn.clear();
+    }
+
+    // ------------------------------------------------------------ demodulator choice: C4FM, or the simulcast CQPSK demodulator (p25_lsm.h)
+    // The simulcast path takes the decimated baseband, makes dibits, and writes each one into the symbol-rate stream the C4FM path fills:
+    // kSps samples at the level of its dibit. The frame sync, NID and frame code then run unchanged.
+    static constexpr int kPresentDb = -55, kAutoSecs = 2;   // "a signal present": input power above this (dB); the Auto switch time
+    std::atomic<int> demodSet{0};         // setDemodulator: 0 Auto, 1 C4FM, 2 simulcast (LSM)
+    int demodPref = 0;                    // the choice the feed thread has applied
+    bool useLsm = false;
+    double modeSince = 0;                 // sigSec when the current demodulator was chosen
+    std::unique_ptr<P25LsmDemod> lsm;
+    std::vector<cf32> lsmIn;
+    std::vector<uint8_t> lsmOut;
+
+    void runLsm() {
+        if (lsmIn.empty()) return;
+        if (useLsm) {
+            lsmOut.clear();
+            lsm->process(lsmIn.data(), lsmIn.size(), lsmOut);
+            for (uint8_t d : lsmOut) {
+                const float lv = (float)(p25::dibitToSym(d) * kUnit);
+                for (int j = 0; j < kSps; j++) { y[(size_t)(yN & kYMask)] = lv; yN++; step(); }
+            }
+        }
+        lsmIn.clear();
+    }
+    void setLsm(bool on, bool announce = true) {   // announce: false for the Auto search, which toggles every 2 s with no signal
+        runLsm();   // the samples so far are decoded with the old choice
+        if (on == useLsm) return;
+        useLsm = on;
+        modeSince = sigSec();
+        if (lsm) lsm->reset();
+        pend.clear(); candN = -1; candR = 0;
+        if (announce) event(on ? "Demodulator: simulcast (LSM)" : "Demodulator: C4FM");
+    }
+    // called every report (0.25 s of input): applies the setting, and in Auto switches while no frame sync is found for about 2 s
+    void updateDemod() {
+        const int pref = demodSet.load();
+        const double now = sigSec();
+        if (pref != demodPref) {
+            demodPref = pref;
+            setLsm(pref == 2);
+            modeSince = now;
+        }
+        if (demodPref != 0 || now - modeSince < kAutoSecs) return;
+        if (tel.levelDb > kPresentDb && now - lastGood > kAutoSecs) setLsm(!useLsm, false);
     }
 
     void input(std::complex<double> x) {
@@ -154,6 +214,7 @@ struct P25Receiver::Impl {
         if (++decCount >= D) {
             decCount = 0;
             const std::complex<double> c = cic.comb();
+            if (useLsm) { lsmIn.push_back(cf32((float)(c.real() * inv), (float)(c.imag() * inv))); return; }
             dbuf[(size_t)(dN & 8191)] = cf32((float)(c.real() * inv), (float)(c.imag() * inv));
             dN++;
             while (dN > (int64_t)std::floor(rp) + M) {
@@ -296,6 +357,7 @@ struct P25Receiver::Impl {
     std::unique_ptr<voicekeys::Decryptor> dec;
     uint8_t curMi[9] = {};
     bool triedKey = false;              // we have already looked up a key for this encryption state (so we do not re-match every frame)
+    int lcOtherShown = -1;              // the last link control LCO other than group or unit that was shown for this call (its payload as hex)
     std::string decStatus;              // "decrypted with key <name>" / "encrypted: add your key" / "key mismatch"
     std::vector<float> aud8, pcmOut;
     Up6 up;   // 8 -> 48 kHz (dsp/up6.h)
@@ -403,6 +465,7 @@ struct P25Receiver::Impl {
             tel.inverted = g < 0;
             tel.deviationHz = (float)(3 * std::fabs(g));
             tel.cfoHz = d + afcHz;
+            adaptChan(d);
             snrAvg = snrAvg == 0 ? snr : 0.8 * snrAvg + 0.2 * snr;
             tel.snrDb = (float)snrAvg;
         }
@@ -434,7 +497,7 @@ struct P25Receiver::Impl {
         tel.now = n;
         if (late) tel.lateEntries++;
         imbe = tel.imbe ? std::make_unique<P25Imbe>() : nullptr;
-        dec.reset(); triedKey = false; decStatus.clear();
+        dec.reset(); triedKey = false; decStatus.clear(); lcOtherShown = -1;
         std::memset(curMi, 0, sizeof curMi);
     }
 
@@ -500,7 +563,12 @@ struct P25Receiver::Impl {
         if (one) {
             (ok ? tel.lcOk : tel.lcBad)++;
             p25::Lc l;
-            if (ok && p25::lcParse(hex, l) && (l.lco == p25::kLcGroup || l.lco == p25::kLcUnit) && l.mfid <= 1) {
+            const bool lcOk = ok && p25::lcParse(hex, l);
+            if (lcOk && l.lco != p25::kLcGroup && l.lco != p25::kLcUnit && l.lco != lcOtherShown) {   // talker alias, location, terminator: payload as hex
+                lcOtherShown = l.lco;
+                event(p25::lcRawText(l.lco, l.mfid, l.raw));
+            }
+            if (lcOk && (l.lco == p25::kLcGroup || l.lco == p25::kLcUnit) && l.mfid <= 1) {
                 const bool grp = l.lco == p25::kLcGroup;
                 const int dst = grp ? l.tg : l.dst;
                 P25Call& n = tel.now;
@@ -678,7 +746,7 @@ struct P25Receiver::Impl {
             if (tel.affiliations.size() > 2000) tel.affiliations.pop_back();
             break;
         }
-        case p25::kCcDeny: case p25::kCcQueue: {
+        case p25::kCcDeny: case p25::kCcQueue: case p25::kCcMessage: {
             P25Call r; r.wallTime = wall; r.startSec = sigSec(); r.kind = 3; r.src = c.unit; r.group = false; r.nac = nac; r.endSeen = true; r.text = c.text;
             pushLog(r);
             break;
@@ -801,9 +869,14 @@ struct P25Receiver::Impl {
         }
         if (!clear) return;   // encrypted with no usable key: reported, never decoded
         tel.now.clearFrames++;
-        if (!imbe || !imbe->ok()) return;
+        if (!imbe || !imbe->ok()) { if (mon) mon->noteSound(voice::Monitor::Sound::CodecUnavailable); return; }
         int16_t pcm[160];
         imbe->decode(fr, pcm);
+        if (mon) {   // "No audio: why" (voice_silence.h): a codec that only returns zeros
+            bool any = false;
+            for (int16_t v : pcm) if (v) { any = true; break; }
+            mon->noteSound(any ? voice::Monitor::Sound::Decoded : voice::Monitor::Sound::DecodedSilent);
+        }
         for (int16_t s : pcm) aud8.push_back(s / 32768.f);
         tel.voiceDecoded++;
         tel.now.voice = true;
@@ -846,14 +919,14 @@ struct P25Receiver::Impl {
         if (loadReq) { shiftTimes(loaded, tel.timeSec - loadedAt); moveLists(tel, loaded); loadReq = false; }
     }
     void resetState() {
-        { std::lock_guard<std::mutex> lk(mu); rate = rateSet; offset = offsetSet; }
+        { std::lock_guard<std::mutex> lk(mu); rate = rateSet; offset = offsetSet; adaptOn = adaptSet; }
         if (tel.now.active) endCall(false);
         initFront();
         initFilter();
         std::fill(y.begin(), y.end(), 0.f); yN = 0;
         candN = -1; candR = 0; pend.clear(); busyUntil = -1;
         power = 0; nPower = 0; nIn = 0; nextReport = 0.25 * rate;
-        lastGood = lastTsbk = lastVoice = -10; berErr = berBits = 0; snrAvg = 0;
+        lastGood = lastTsbk = lastVoice = -10; berErr = berBits = 0; snrAvg = 0; modeSince = 0;
         grants.clear();
         const uint64_t seq = tel.seq;
         P25Telemetry keep;                          // the lists stay (clearResults): the clock starts again, they move back by the time it had reached
@@ -871,6 +944,7 @@ struct P25Receiver::Impl {
         tel.timeSec = sigSec();
         tel.levelDb = nPower ? (float)(10 * std::log10(power / (double)nPower + 1e-20)) : -200.f;
         power = 0; nPower = 0;
+        updateDemod();
         if (!tel.imbe && tel.seq % 40 == 0) tel.imbe = p25ImbeAvailable(&tel.imbePath);   // installed while running ("Look again")
         if (tel.now.active && sigSec() - lastVoice > 1.0) endCall(false);
         if (tel.now.active) tel.now.durSec = sigSec() - tel.now.startSec;
@@ -888,6 +962,7 @@ P25Receiver::P25Receiver() : p_(std::make_unique<Impl>()) {}
 P25Receiver::~P25Receiver() = default;
 
 void P25Receiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->mu); p_->rateSet = r; p_->resetReq = true; }
+void P25Receiver::setAdaptiveChannel(bool on) { std::lock_guard<std::mutex> lk(p_->mu); if (on != p_->adaptSet) { p_->adaptSet = on; p_->resetReq = true; } }
 void P25Receiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> lk(p_->mu); if (hz != p_->offsetSet) { p_->offsetSet = hz; p_->resetReq = true; } }
 bool P25Receiver::ready() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->rateSet >= p25Tuning().minSampleRate - 1; }
 void P25Receiver::reset() { p_->resetReq = true; }
@@ -906,8 +981,11 @@ void P25Receiver::feed(const cf32* x, size_t n) {
         m.nIn++;
         if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
     }
+    m.runLsm();
     m.nPower += (int64_t)n;
 }
+
+void P25Receiver::setDemodulator(Demod d) { p_->demodSet = (int)d; }
 
 void P25Receiver::clearResults() {
     std::lock_guard<std::mutex> lk(p_->mu);

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-B receiver telemetry, shared by the receiver and the UI.
 #pragma once
 #include "dect2/common/ring.h"
@@ -33,6 +36,7 @@ struct AdsbAircraft {
     bool hasIas = false; int iasKt = 0; bool hasMach = false; float mach = 0;     // Comm-B 6,0
     bool hasSelAlt = false; int selAltFt = 0; bool hasSelHdg = false; float selHdgDeg = 0; bool hasBaroSet = false; float baroSetMb = 0;   // target state, Comm-B 4,0
     bool hasRoll = false; float rollDeg = 0;                 // Comm-B 5,0
+    bool hasTas = false; int tasKt = 0; bool hasTrackRate = false; float trackRateDps = 0;   // Comm-B 5,0: true airspeed, turn rate
     // weather: derived from 5,0 (track, ground speed, TAS) + 6,0 (magnetic heading, Mach) heard within 4 s, smoothed; or reported in 4,4
     bool hasWindDer = false; float windDerDir = 0, windDerKt = 0;      // direction the wind blows from, degrees true (heading corrected by a model declination: +-3 deg)
     bool hasWindRep = false; float windRepDir = 0, windRepKt = 0;      // 4,4
@@ -47,6 +51,8 @@ struct AdsbAircraft {
     int nacv = -1, lengthCode = -1;                         // velocity quality (TC 19), surface length/width code (TC 31)
     int capAcas = -1, cap1090In = -1, capUatIn = -1, raActive = -1, identOn = -1, atcSvc = -1;   // operational status: -1 unknown, 0/1
     int sil = -1; int nic = -1;                              // source integrity level (operational status); NIC from the airborne position type code (supplement bits not applied)
+    int nicSuppA = -1, gva = -1, nicBaro = -1;   // operational status (TC 31): NIC supplement-A, GVA, NIC baro; -1 unknown
+    int tsModes = -1;                // target state (TC 29) mode bits: 1 autopilot, 2 VNAV, 4 altitude hold, 8 approach, 16 LNAV; -1 not sent
     uint8_t srcId = 0;               // the source that last updated this aircraft: 0 this receiver, 1.. the feeds from other receivers (AdsbTelemetry::sources)
     uint32_t messages = 0;           // messages received from this address
     float ageSec = 0;                // since the last message
@@ -55,6 +61,7 @@ struct AdsbAircraft {
     int emergency = 0;               // emergency state 0 - 7 (TC 28), 0 none; 7500, 7600 and 7700 squawks count as well
     bool ground = false;             // on the ground
     bool alert = false, spi = false;
+    bool modeSOnly = false;          // known only from address / parity replies (DF0/4/5/16/20/21): no ADS-B heard, so no position
     bool tisb = false;               // seen in DF18 (TIS-B / ADS-R / non-transponder)
     std::vector<AdsbTrackPoint> track;   // recent positions, oldest first (for the map)
     int cprHave = 0;                 // bit 0: even CPR in the last 15 s, bit 1: odd (table Fix column when there is still no lat/lon)

@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV picture decoder: sync detection, the line phase-locked loop and the per-line processing.
 #include "atv_video_impl.h"
+#include "dect2/common/diag.h"
 
 namespace dect2 {
 
@@ -24,6 +28,13 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
                 }
                 done += c;
             }
+        }
+        // the sample history of a colour frame (3-D comb), with the same polarity as the rings
+        for (size_t done = 0; done < m;) {
+            const size_t idx = (size_t)((n0 + done) & fMask), c = std::min(m - done, fr.size() - idx);
+            if (pol > 0) std::memcpy(&fr[idx], v + k0 + done, c * sizeof(float));
+            else for (size_t t = 0; t < c; t++) fr[idx + t] = -v[k0 + done + t];
+            done += c;
         }
         // two running means; what leaves the sum is read back from the rings
         {
@@ -235,7 +246,7 @@ void AtvVideo::Impl::weakBlock(int g, int pre, int post, int len) {
     } else {
         weakLock = false;
         syncQ *= 0.6f;
-        if (++weakLow >= 8) { weakLow = 0; loseLock(); }
+        if (++weakLow >= 8) { weakLow = 0; DIAG_DEBUG(726414, "The analog TV matched-filter line tracker lost lock after 8 weak lines, so line sync is searched for again."); loseLock(); }
     }
 }
 
@@ -591,6 +602,7 @@ void AtvVideo::Impl::processLines() {
         if (!weakMode && vsyncMiss >= 2 && levelsValid && noiseVar > 0 && (Tr - Br) < 1.6 * std::sqrt(noiseVar)) {
             weakMode = true; weakMidPending = false; weakQ = 0.6f; weakLow = 0; weakN = 0; weakLock = true; weakStrong = 0;
             pState = 0; bCount = 0; goodRun = std::max(goodRun, 8);
+            DIAG_DEBUG(353057, "Analog TV field syncs were missed %d times in a noisy signal, so the receiver switches to matched filters for line and field sync.", vsyncMiss);
             doLog("analog TV: noisy signal, line and field sync by matched filters");
         }
         if (vsyncMiss > 12) haveVsync = false;
@@ -715,7 +727,7 @@ void AtvVideo::Impl::processLine(const LineRec& r) {
         if (g > 0) {
             const auto level = [&](double us) -> float {
                 const double t = tL + us * spu;
-                const long i0 = (long)std::floor(t);
+                const int64_t i0 = (int64_t)std::floor(t);
                 const double fr = t - (double)i0;
                 return (float)((Bline - (rvAt((uint64_t)i0) * (1 - fr) + rvAt((uint64_t)i0 + 1) * fr)) / g);
             };

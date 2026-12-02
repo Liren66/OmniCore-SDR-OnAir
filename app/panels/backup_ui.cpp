@@ -1,7 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "backup_ui.h"
+#include "dect2/common/diag.h"
 #include "../i18n/i18n.h"
 #include "../ui/scale.h"
 #include "dect2/backup/backup.h"
+#include "../state/session_bundle.h"
+#include "../clips/clips.h"
+#include "dect2/source/iq_record.h"
 #include "dect2/common/u8file.h"
 #include <algorithm>
 #include <chrono>
@@ -60,7 +67,7 @@ bool readAll(const fs::path& p, std::string& out, uintmax_t maxBytes) {
     const uintmax_t n = fs::file_size(p, ec);
     if (ec || n > maxBytes) return false;
     std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
+    if (!in) { DIAG_DEBUG(146427, "The backup file %s could not be opened for reading, so it was not loaded.", p.c_str()); return false; }
     out.assign((size_t)n, '\0');
     in.read(&out[0], (std::streamsize)n);
     return (bool)in;
@@ -331,7 +338,8 @@ std::string doRestore(State& s, bool dryRun) {
         fs::create_directories(dect2::u8file(backupsDir()), ec);
         const std::string safety = backupsDir() + "/onair-before-restore-" + bk::autoBackupName(nowEpoch()).substr(11);
         if (!buildArchive(all, false, "", bytes, err, left) || !writeArchive(safety, bytes))
-            return std::string(tr("Could not make the safety backup, so nothing was restored: ")) + err;
+        { DIAG(582714, "The safety backup before restoring could not be written to %s (%s), so nothing was restored.", safety.c_str(), err.c_str());
+            return std::string(tr("Could not make the safety backup, so nothing was restored: ")) + err; }
     }
     bk::ExtractReport r = bk::extractTo(dataRoot(), src, plan, false);
     int nPref = 0;
@@ -357,6 +365,46 @@ std::string doRestore(State& s, bool dryRun) {
                     tr("Close OnAir and start it again now, without changing anything first: a running OnAir would write its old settings over the restored ones.");
     for (const auto& e : r.errors) o += "\n" + e;
     return o;
+}
+
+// Tools > Backup and restore > Export this session: one zip for forum posts and logs (docs/SESSION-BUNDLE.md).
+std::string exportSession(App& a, bool withRec, bool withSet, bool withLoc) {
+    sessionbundle::Input in;
+    in.version = ONAIR_VERSION;
+    const double now = (double)std::time(nullptr);
+    in.t1 = now;
+    in.freqHz = a.freqMhz * 1e6;
+    in.sampleRateHz = a.engine.sampleRate();
+    in.device = a.gainDev.substr(0, a.gainDev.find(':'));   // the board name, not its serial number
+    std::string l1, l2;
+    if (const ModeUi* mu = modeUi(a.family)) if (mu->summary) mu->summary(a, l1, l2);
+    in.mode = l1.empty() ? dect2::recordingModeId(a.engine.standardMode()) : l1;
+    in.log = clips::tableLog().range({0, now + 1});
+    if (!in.log.epoch.empty()) in.t0 = in.log.epoch.front();
+    in.withRecordings = withRec; in.withSettings = withSet; in.withLocation = withLoc;
+    if (withRec) {
+        std::error_code ec;
+        for (fs::directory_iterator it(dect2::u8file(recordingsDir()), ec), e; !ec && it != e; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            sessionbundle::Recording r;
+            r.name = it->path().filename().generic_string();
+            r.bytes = (uint64_t)fs::file_size(it->path(), ec);
+            const auto ft = fs::last_write_time(it->path(), ec);
+            if (!ec) r.mtime = (int64_t)std::chrono::duration_cast<std::chrono::seconds>(
+                (ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now()).time_since_epoch()).count();
+            in.recordings.push_back(r);
+        }
+        std::sort(in.recordings.begin(), in.recordings.end(), [](const sessionbundle::Recording& x, const sessionbundle::Recording& y) { return x.name < y.name; });
+    }
+    if (withSet) in.prefs = collectPrefs();
+    if (withLoc && receiverLocationSet()) {
+        in.hasLocation = true;
+        in.lat = plat::prefs().getD("adsbLat", 0); in.lon = plat::prefs().getD("adsbLon", 0);
+        in.grid = plat::prefs().getS("setupLoc", "");
+    }
+    const std::string path = plat::saveFileDialog(sessionbundle::fileName((int64_t)now).c_str());
+    if (path.empty()) return "";
+    return bk::writeFileAtomic(path, sessionbundle::build(in)) ? std::string(tr("Saved")) + " " + path : std::string(tr("Could not write the file.")) + " " + path;
 }
 
 void helpText(const char* t) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(t)); }
@@ -476,6 +524,16 @@ void backupWindow(App& a) {
         if (s.confirmReplace) ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1), "%s", tr("Click Restore now again to overwrite. A safety backup is made first."));
         if (!s.dry.empty()) ImGui::TextWrapped("%s", s.dry.c_str());
     }
+    ImGui::Spacing();
+    ImGui::SeparatorText(tr("Export this session"));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(tr("One zip with the decoded log (CSV, KML, GPX), a list of your recordings, settings, the radio and a text summary. Good for forum posts and bug reports. Credentials and folders are never included."));
+    ImGui::PopTextWrapPos();
+    static bool exRec = true, exSet = true, exLoc = false;
+    ImGui::Checkbox(tr("Recordings list"), &exRec);
+    ImGui::Checkbox(tr("Settings"), &exSet);
+    ImGui::Checkbox(tr("My location"), &exLoc);
+    if (ImGui::Button(tr("Export this session..."))) { const std::string r = exportSession(a, exRec, exSet, exLoc); if (!r.empty()) { s.msg = r; s.msgBad = false; } }
     if (!s.msg.empty()) {
         ImGui::Spacing();
         if (s.msgBad) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1));

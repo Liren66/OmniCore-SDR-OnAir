@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The touch interface's pickers and sheets: the numeric keypad for the frequency, the tuning step picker, the full-screen mode picker
 // (a grid of big tiles in the mode list's group colours, searchable) and the menu sheet that replaces the menu bar.
 #include "touch.h"
 #include "../app.h"
+#include "view_switch_ui.h"
 #include "ui2_internal.h"
 #include "../platform/platform.h"
 #include "theme.h"
@@ -208,15 +212,21 @@ void menuSheet(App& a, ImVec2 disp) {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderInt("##ttxt", &pct, 100, 200, "%d%%")) a.touchScale = std::max(1.f, std::min(2.f, pct / 100.f));
     if (ImGui::IsItemDeactivatedAfterEdit()) savePrefs(a);
+    ImGui::TextDisabled("%s", tr("Control size"));   // #139: button height, paddings, top bar and dock, applied at once (touch_logic.h)
+    {
+        const float cw = (w - sp * (kTouchSizes - 1)) / kTouchSizes;
+        for (int i = 0; i < kTouchSizes; i++) {
+            if (i) ImGui::SameLine();
+            ImGui::PushID(i);
+            if (bigButton(tr(touchSizeNames()[i]), ImVec2(cw, 0), a.touchSize == i)) { a.touchSize = i; savePrefs(a); }
+            ImGui::PopID();
+        }
+    }
     ui2::themeChoice(a, false);
     const float hw = (w - sp) / 2;
-    if (bigButton(txViewFlag() ? tr("Receive view") : tr("Transmit view"), ImVec2(hw, 0))) { hamViewFlag() = false; txViewFlag() = !txViewFlag(); closeSheet(); }
-    if (bigButton(hamViewFlag() ? tr("Receive view") : tr("Ham view"), ImVec2(w, 0))) { txViewFlag() = false; hamViewFlag() = !hamViewFlag(); closeSheet(); }
-    ImGui::SameLine();
+    drawViewSwitch(false, w);
     if (bigButton(tr("Tour"), ImVec2(hw, 0))) { tourStart(a); closeSheet(); }
     if (bigButton(tr("Lessons"), ImVec2(hw, 0))) { a.lessonsOpen = true; closeSheet(); }
-    ImGui::SameLine();
-    if (bigButton(tr("Concepts (glossary)"), ImVec2(hw, 0))) { a.glossaryOpen = true; closeSheet(); }
     languageButton(a);
     endSheet();
 }

@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // KAPP screens: the receiver panel (state, the last burst, counts, a profile histogram, the constellation of the last burst and the list of messages
 // that arrived whole) and the transmit options (callsign, a text or a file, profile, passes) that the TX panel draws for the KAPP signal. English texts only.
 // KAPP only listens here: it sends no acknowledgement, so the panel says so.
 #include "app.h"
+#include "state/results_export.h"
 #include "../panels/tx_state.h"
 #include "dect2/kapp/kapp_tel.h"
 #include "dect2/kapp/kapp_txgen.h"
@@ -103,6 +107,15 @@ void tab(App& a) {
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Messages");
     if (t.packets.empty()) { ImGui::TextDisabled("%s", "none received yet"); return; }
+    {
+        static std::string saveNote;
+        resexp::Table x; x.cols = {"time", "from", "bytes", "profile", "es_n0_db", "content"};
+        for (const dect2::KappPacket& p : t.packets)
+            x.add({clock(p.atSec), p.callsign, std::to_string(p.bytes), std::to_string(p.profile), resexp::num(p.snrDb, 1),
+                   p.binary ? "(binary data) " + p.preview : p.preview}, p.atSec);
+        resexp::saveButton(x, "kapp_packets", saveNote, "svkapp");
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    }
     if (ImGui::BeginTable("kappPackets", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("time", ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
         ImGui::TableSetupColumn("from", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);

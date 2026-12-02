@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 package io.github.adswill.onair.tv
 
 import org.junit.Assert.assertEquals
@@ -84,6 +87,27 @@ class TvServicesTest {
         assertTrue(videoPlayability(TvStream(1, 0x42, "AVS", "video", "", 0.0, false), typical) is Playability.NotHandled)
     }
 
+    @Test fun avsAndDolbyPlayWithTheUserInstalledAddOnOnly() {
+        fun withAddon(vararg names: String) = object : DecoderCatalog {
+            override fun decoderFor(mime: String): String? = null
+            override fun addonAvailable(name: String) = name in names
+        }
+        val avs = TvStream(1, 0x42, "AVS", "video", "", 0.0, false)
+        val ac3 = TvStream(2, 6, "AC-3", "audio", "", 0.0, false)
+        assertTrue(videoPlayability(avs, withAddon()) is Playability.NotHandled)
+        assertTrue(videoPlayability(avs, withAddon("ac3")) is Playability.NotHandled)   // another decoder of the add-on is no AVS+
+        assertEquals(ADDON_DECODER, (videoPlayability(avs, withAddon("avsplus")) as Playability.Plays).decoder)
+        assertTrue(videoPlayability(TvStream(1, 0x42, "AVS", "video", "", 0.0, true), withAddon("avsplus")) is Playability.Scrambled)
+        assertTrue(audioPlayability(ac3, withAddon()) is Playability.NoDecoder)
+        assertEquals(ADDON_DECODER, (audioPlayability(ac3, withAddon("ac3")) as Playability.Plays).decoder)
+        assertTrue(audioPlayability(ac3, withAddon("eac3")) is Playability.NoDecoder)
+        // the phone's own decoder is preferred
+        assertEquals("dec.audio/ac3", (audioPlayability(ac3, object : DecoderCatalog {
+            override fun decoderFor(mime: String) = "dec.$mime"
+            override fun addonAvailable(name: String) = true
+        }) as Playability.Plays).decoder)
+    }
+
     @Test fun plainNotesForWhatThePhoneCannotPlay() {
         val s = TvMux.parse(json).services
         // MPEG-2 video without a phone decoder: said plainly; its MP2 sound plays with the app's own layer II decoder
@@ -97,5 +121,58 @@ class TvServicesTest {
         assertTrue(dolby.single().contains("AC-3") && dolby.single().contains("Dolby"))
         assertTrue(playabilityNotes(s[1], s[1].audio[0], typical).single().contains("scrambled"))
         assertTrue(playabilityNotes(s[3], s[3].audio[0], typical).isEmpty())   // radio: no picture is not a problem
+    }
+
+    // issue #517: DTMB multiplexes without a NIT (474, 506, 554 MHz) showed nothing as the header; the SDT's provider name stands in, for any original network id
+    private fun svc(id: Int, provider: String, vararg st: TvStream) = TvService(id, "S$id", provider, 1, 4096 + id, 256, false, false, 0, true, "", "", st.toList())
+    private fun stream(pid: Int, type: Int, codec: String, kind: String, lang: String = "") = TvStream(pid, type, codec, kind, lang, 0.0, false)
+
+    @Test fun providerNameStandsInForAMissingNetworkName() {
+        val noNit = TvMux(1, "", 4, listOf(svc(41, "SZTC"), svc(42, "SZMG"), svc(43, "SZMG"), svc(44, "")), onid = 1)
+        assertEquals("SZTC, SZMG", muxLabel(noNit))
+        val other = TvMux(1, "", 7, listOf(svc(1, "TVB")), onid = 0x2025)   // any original network id, not only 1
+        assertEquals("TVB", muxLabel(other))
+        assertEquals("SZTVM", muxLabel(TvMux(1, "  SZTVM ", 1, listOf(svc(1, "Other")), onid = 1)))
+        assertEquals("", muxLabel(TvMux(1, "", 1, listOf(svc(1, "")))))
+        assertEquals("SZMG", providerNote(svc(42, "SZMG"), ""))
+        assertEquals("", providerNote(svc(42, "SZMG"), "szmg"))
+        assertEquals("", providerNote(svc(42, ""), "x"))
+        assertEquals(0x2025, TvMux.parse("""{"packets":1,"network":"","tsid":1,"onid":8229,"services":[]}""").onid)
+    }
+
+    @Test fun subtitlesAndDataAreListedEvenWhenThePhoneCannotShowThem() {
+        val tvb = svc(1, "TVB", stream(256, 0x1B, "H.264", "video"), stream(257, 0x81, "AC-3", "audio", "chi"), stream(258, 0x81, "AC-3", "audio", "eng"),
+            stream(259, 0x06, "DVB subtitles", "subtitles", "chi"), stream(260, 0x0B, "DSM-CC", "data"), stream(261, 0x05, "private", "data"))
+        assertEquals(listOf(259), tvb.subtitles.map { it.pid })
+        assertEquals(listOf(260), tvb.interactive.map { it.pid })
+        assertEquals("CHI - DVB subtitles - not supported yet", subtitleTrackText(tvb.subtitleTracks[0], "Unknown language", "hearing impaired", "not supported yet"))
+        assertTrue(interactiveLabel(tvb.interactive[0]).contains("not supported on this phone"))
+        assertEquals("chi AC-3 (needs a decoder: this phone has none)", audioLabel(tvb.audio[0], typical))
+        assertEquals("chi AC-3", audioLabel(tvb.audio[0], all.let { s -> DecoderCatalog { m -> if (m in s) "dec" else null } }))
+    }
+
+    private fun sub(pid: Int, lang: String, hi: Boolean = false, ttx: Boolean = false, type: String = "DVB subtitles", page: Int = 0) =
+        TvStream(pid, 0x06, type, "subtitles", lang, 0.0, false, listOf(TvSubEntry(lang, "", type, hi, ttx, page)))
+
+    @Test fun subtitleTracksComeFromTheDescriptorsAndTheLanguageIsPicked() {
+        val json = """{"packets":1,"services":[{"id":1,"name":"TVB","streams":[
+            {"pid":300,"type":6,"codec":"DVB subtitles","kind":"subtitles","lang":"chs","subs":[
+              {"lang":"chs","name":"Chinese (simplified)","kind":"DVB subtitles","hi":false,"ttx":false,"page":1},
+              {"lang":"cht","name":"Chinese (traditional)","kind":"DVB subtitles","hi":true,"ttx":false,"page":2}]},
+            {"pid":301,"type":6,"codec":"Teletext","kind":"teletext","lang":"eng","subs":[
+              {"lang":"eng","name":"English","kind":"Teletext subtitles","hi":false,"ttx":true,"page":888},
+              {"lang":"eng","name":"English","kind":"Teletext initial page","hi":false,"ttx":true,"page":100}]}]}]}"""
+        val tracks = TvMux.parse(json).services[0].subtitleTracks
+        assertEquals(3, tracks.size)   // the teletext initial page is not a subtitle
+        assertEquals("Chinese (traditional) - DVB subtitles (hearing impaired) - not supported yet", subtitleTrackText(tracks[1], "?", "hearing impaired", "not supported yet"))
+        assertEquals("English - Teletext subtitles 888 - not supported yet", subtitleTrackText(tracks[2], "?", "hearing impaired", "not supported yet"))
+        assertNull(pickSubtitle(tracks, emptyList(), null))                       // nothing preferred: off
+        assertEquals(tracks[0].key, pickSubtitle(tracks, listOf("zho"), null)?.key)   // CHS satisfies a preferred Chinese, normal before hearing impaired
+        assertEquals(tracks[2].key, pickSubtitle(tracks, listOf("fra", "eng"), null)?.key)
+        assertNull(pickSubtitle(tracks, listOf("eng"), ""))                       // the user chose Off
+        assertEquals(tracks[1].key, pickSubtitle(tracks, listOf("eng"), tracks[1].key)?.key)
+        assertEquals("zho", subtitleLangKey("CHT")); assertEquals("deu", subtitleLangKey("ger"))
+        val plain = svc(2, "X", sub(5, "ger", hi = true))
+        assertEquals(1, plain.subtitleTracks.size)
     }
 }

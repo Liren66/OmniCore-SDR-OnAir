@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Modulation quality (MER / EVM) meter for a blind M-PSK carrier (BPSK, QPSK, 8-PSK; 300 baud up to about a third of the working rate, i.e. 40 kBd at the default 250 ksps).
 // Every 2 seconds of the channel: the symbol rate from the cyclic line of the squared envelope, the order M and the carrier from the M-th power line (smallest of 2, 4, 8 with a
 // clear line; the alias of a wrapped line is resolved with the spectral centroid), a root-raised-cosine matched filter (roll-off 0.2, 0.35 or 0.5: the best reading is kept),
@@ -6,6 +9,7 @@
 // says "poor", not how poor; QAM, APSK, FSK and OFDM are not measured; the carrier must be alone in the 90 kHz of the channel. A reading of this signal as this radio receives it
 // (including its phase noise and clock), not a type-approval measurement. Receive only.
 #include "x40_dsp.h"
+#include "dect2/x40/mer_const.h"
 #include <complex>
 #include <cstdlib>
 
@@ -16,7 +20,7 @@ constexpr double kWorkTarget = 100000, kCut = 45000, kMinBaud = 300, kBlockSec =
 
 inline cf32 cpow(cf32 z, int m) { cf32 r = z; for (int i = 1; i < m; i++) r *= z; return r; }
 
-struct Meas { bool ok = false; int M = 0; double mer = 0, evm = 0, baud = 0, fcHz = 0, alpha = 0; int nSym = 0; };
+struct Meas { bool ok = false; int M = 0; double mer = 0, evm = 0, baud = 0, fcHz = 0, alpha = 0; int nSym = 0; std::vector<cf32> syms; };
 
 class EvmDec : public Decoder {
 public:
@@ -41,6 +45,7 @@ public:
         if (!have_) { t.headline = "waiting for data"; return; }
         if (!locked_) { t.headline = "no PSK carrier found (needs a carrier with a clear symbol rate)"; return; }
         t.headline = fmt("%s %.2f kBd: MER %.1f dB, EVM %.1f %%", name(meas_.M), meas_.baud / 1000, meas_.mer, meas_.evm);
+        t.evmSyms = meas_.syms; t.evmM = meas_.M;
         t.facts.push_back({"modulation", fmt("%s (M-th power line of order %d)", name(meas_.M), meas_.M)});
         t.facts.push_back({"MER", fmt("%.1f dB", meas_.mer)});
         t.facts.push_back({"EVM", fmt("%.1f %% of the RMS amplitude", meas_.evm)});
@@ -228,6 +233,7 @@ private:
         for (size_t k = ns / 4; k < ns; k++) sErr += std::norm(z[k] - (float)g * d[k]);
         if (used < 200 || sErr <= 0) return out_;
         out_.ok = true; out_.mer = 10 * std::log10(g * g * sIdeal / sErr); out_.evm = 100 * std::sqrt(sErr / (g * g * sIdeal)); out_.nSym = (int)used;
+        { std::vector<cf32> keep; for (size_t k = ns / 4; k < ns; k++) keep.push_back(z[k] / (float)std::max(g, 1e-9)); out_.syms = merLastSymbols(keep, kMerSymbols); }
         return out_;
     }
 

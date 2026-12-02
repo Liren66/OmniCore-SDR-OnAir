@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // FM station watchdog (3.9, docs/SMART5-broadcast-3.9.md item 1): flags a broken station before the listener notices.
 // Fed once per receiver report (a few times a second) with what the FM receiver already measures; no audio is needed.
 //  - dead air: the carrier is clean but the peak deviation stays at the level of the pilot and RDS alone for deadAirSec
@@ -69,6 +72,7 @@ private:
     FmWatchStatus st_;
     std::vector<FmWatchEvent> ev_;
     std::map<int, PiState> pis_;
+    int lastPi_ = 0;
     double last_ = -1, silentSince_ = -1, noPilotSince_ = -1;
     std::vector<uint8_t> over_; size_t overPos_ = 0; int overN_ = 0;
 };

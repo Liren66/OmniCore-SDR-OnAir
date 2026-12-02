@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Wi-Fi network screens: the network table (SSID, hidden ones as hidden, BSSID and vendor, band, channel, width, standard, security, level with a
 // short history, first and last seen, beacons, interval, capabilities) with name, level, band and security filters, the beacon log (beacons,
 // probe responses, FILS discovery), and the channels view. The band selector, channel list and hop scan are in wifi_ui_scan.cpp, the channel
@@ -10,6 +13,9 @@
 #include "dect2/wifi/wifi_proto.h"
 #include "dect2/wifi/wifi_rx.h"
 #include "dect2/wifi/wifi_tel.h"
+#include "dect2/wifi/wigle_csv.h"
+#include "dect2/common/u8file.h"
+#include "state/results_export.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -17,6 +23,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -76,10 +84,48 @@ void filters(App& a) {
     flowBreak();
 }
 
+// The best-signal position of every network (per BSSID), kept while the mode runs. Sampled each frame from the GNSS fix.
+std::map<std::string, dect2::wifi::BestFix>& bestFixes() {
+    static std::map<std::string, dect2::wifi::BestFix> m;
+    return m;
+}
+
+void noteBestFixes(const App& a) {
+    const auto& fix = a.rx.gnss.fix;
+    if (!fix.valid) return;
+    auto& m = bestFixes();
+    for (const auto& d : a.rx.wifi.aps)
+        dect2::wifi::noteBestFix(m[d.bssid], d.rssi, true, fix.latDeg, fix.lonDeg, fix.heightM, fix.hErrM);
+}
+
+// "Save Wigle CSV": every network heard so far, in the wardriving column layout; each row at the position it was heard with the strongest signal
+void saveWigle(App& a) {
+    static std::string note;
+    if (ImGui::SmallButton(tr("Save Wigle CSV...##wigle"))) {
+        const auto& m = bestFixes();
+        std::vector<dect2::wifi::WigleRow> rows;
+        for (const auto& d : a.rx.wifi.aps) {
+            auto it = m.find(d.bssid);
+            rows.push_back(dect2::wifi::wigleRowOf(d, it != m.end() ? it->second : dect2::wifi::BestFix()));
+        }
+        const std::string p = saveFileDialog(("wifi-" + resexp::stamp() + ".csv").c_str());
+        if (!p.empty()) {
+            std::ofstream o(dect2::u8file(p), std::ios::binary);
+            o << dect2::wifi::toWigleCsv(rows);
+            note = o ? tr("saved") : tr("could not write the file");
+        }
+    }
+    ImGui::SameLine(0, 4 * gUi);
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("WigleWifi-1.4 CSV for wardriving sites. Each row has the position the network was heard at with the strongest signal, when the receiver had a fix. The level is the radio's dBFS, not a calibrated dBm."));
+    if (!note.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+}
+
 void networksView(App& a) {
     passiveNote();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the networks around you"); return; }
     filters(a);
+    saveWigle(a);
     const dect2::WifiTelemetry& t = a.rx.wifi;
     if (!ImGui::BeginTable("##wfnet", 14, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
@@ -207,7 +253,7 @@ void clientsView(App& a) {
 
 // ---------------------------------------------------------------- hooks
 
-void tick(App& a) { wfui::hopTick(a); }
+void tick(App& a) { wfui::hopTick(a); noteBestFixes(a); }
 
 void tuner(App& a, bool& retune) { wfui::tunerControls(a, retune); }
 

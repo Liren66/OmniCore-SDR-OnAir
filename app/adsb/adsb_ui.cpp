@@ -1,9 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-B mode entry: the screen state, the receiver position, the tick, and the entry points the shell calls (tab,
 // list, receiver, panels, status, summary, tuner, decoder, synth, meters). The table views are in adsb_table_ui.cpp, the
 // radar and map in adsb_map_ui.cpp.
 #include "../d40/d40_ui.h"
 #include "adsb_internal.h"
 #include "ui/kit/session_list.h"
+#include "ui/streamer.h"
+#include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/mode_panel.h"
 void vdl2NoteAdsb(const dect2::AdsbTelemetry& t);   // vdl2_ui.cpp: VDL2 links its aircraft to what ADS-B heard
@@ -67,6 +72,7 @@ void loadState() {
     S.disp.labelFields = (int)d.getI(dect2::adsbd::kPrefLabelFields, dect2::adsbd::kAllLabelFields) & dect2::adsbd::kAllLabelFields;
     S.disp.trackWidth = dect2::adsbd::clampTrackWidth((int)d.getI(dect2::adsbd::kPrefTrackWidth, dect2::adsbd::kDefaultTrackWidth));
     S.disp.dropSec = dect2::adsbd::clampDropSec((int)d.getI(dect2::adsbd::kPrefDropSec, dect2::adsbd::kDefaultDropSec));
+    S.disp.radarOnly = d.getB(dect2::adsbd::kPrefRadarOnly, false);
     S.map.lat = S.refLat; S.map.lon = S.refLon;
     S.srcText = d.getS("adsbSources", "");
     for (char& c : S.srcText) if (c == '|') c = '\n';
@@ -87,6 +93,7 @@ void setReference(App& a, double lat, double lon) {
 
 // the antenna position as two numbers and the Locate button: in the Tuner section and in the map's "position" menu
 void positionFields(App& a) {
+    if (streamer::hideLocation()) { ImGui::TextDisabled("%s", tr("Position hidden in Streamer mode")); return; }   // no latitude, longitude or locator on screen
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     double la = S.refLat, lo = S.refLon;
     bool ch = ImGui::InputDouble("##alat", &la, 0, 0, "%.4f N");
@@ -95,6 +102,7 @@ void positionFields(App& a) {
     ch |= ImGui::InputDouble("##alon", &lo, 0, 0, "%.4f E");
     if (ch) setReference(a, la, lo);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
+    S.refAltM = plat::prefs().getD("rxAltM", S.refAltM);   // Settings > Location can change it too
     double al = S.refAltM;
     if (ImGui::InputDouble("##aalt", &al, 0, 0, "%.0f m")) {
         S.refAltM = std::max(-500.0, std::min(9000.0, al));
@@ -131,10 +139,12 @@ void tick(App& a) {
         if (!S.wasRunning) {
             a.engine.adsb().setCorrection(S.correction);
             S.pushedDrop = -1;
+            S.pushedRadarOnly = -1;
             S.pushedLat = S.pushedLon = 1e9;   // receiver may have been running in another tab: push antenna position again
         }
         syncAdsbReference(a);
         if (S.pushedDrop != S.disp.dropSec) { a.engine.adsb().setDropSec(dect2::adsbd::trackerDropSec(S.disp.dropSec)); S.pushedDrop = S.disp.dropSec; }
+        if (S.pushedRadarOnly != (int)S.disp.radarOnly) { a.engine.adsb().setLearnModeS(S.disp.radarOnly); S.pushedRadarOnly = S.disp.radarOnly; }
     }
     if (run && (!S.srcPushed || S.pushedSrc != S.srcText || S.pushedAny != S.srcAny)) {
         std::vector<std::string> v;
@@ -223,7 +233,7 @@ void command(App& a) {
 }
 
 void list(App& a) {
-    if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see aircraft"); ImGui::PopTextWrapPos(); } return; }
+    if (!live(a)) { kit::emptyState(a.engine.running() ? tr("Starting...") : tr("Start the receiver to see aircraft.")); return; }
     if (resultsClearButton("adsb")) a.engine.adsb().clearResults();
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%u aircraft, %u with position", a.rx.adsb.aircraftCount, a.rx.adsb.withPosition); ImGui::PopTextWrapPos(); }
     aircraftTable(a, true);
@@ -435,11 +445,18 @@ void syncAdsbReference(App& a) {
     S.pushedLat = S.refLat; S.pushedLon = S.refLon;
 }
 
-void receiverLocation(double& lat, double& lon) { loadState(); lat = S.refLat; lon = S.refLon; }
+void receiverLocation(double& lat, double& lon) { loadState(); lat = streamer::hideLocation() ? 0.0 : S.refLat; lon = streamer::hideLocation() ? 0.0 : S.refLon; }   // Streamer mode: no home position leaves this function
 
-bool receiverLocationSet() { return plat::prefs().has("adsbLat") && plat::prefs().has("adsbLon") && !plat::prefs().getB("adsbLocCleared", false); }
+bool receiverLocationSet() { return !streamer::hideLocation() && plat::prefs().has("adsbLat") && plat::prefs().has("adsbLon") && !plat::prefs().getB("adsbLocCleared", false); }
 
-double receiverAltitudeM() { loadState(); return S.refAltM; }
+double receiverAltitudeM() { loadState(); S.refAltM = plat::prefs().getD("rxAltM", S.refAltM); return S.refAltM; }
+// The antenna height above sea level (the one value the ADS-B planner, the sonde screens and the uploads share), -500 .. 9000 m
+void setReceiverAltitudeM(App& a, double m) {
+    loadState();
+    if (!(m == m)) m = 0;
+    S.refAltM = std::max(-500.0, std::min(9000.0, m));
+    plat::prefs().setD("rxAltM", S.refAltM); savePrefs(a);
+}
 
 void setReceiverLocation(App& a, double lat, double lon) { loadState(); plat::prefs().setB("adsbLocCleared", false); setReference(a, lat, lon); }
 // Undo of an automatic position (E12): back to the old placeholder and to "not set"
@@ -451,6 +468,11 @@ std::string adsbTypeOfIcao(uint32_t icao) {
     adsbui::loadState();
     const dect2::AdsbRegEntry* e = icao >> 24 ? nullptr : adsbui::S.db.find(icao);
     return e ? e->type : "";
+}
+std::string adsbRegOfIcao(uint32_t icao) {
+    adsbui::loadState();
+    const dect2::AdsbRegEntry* e = icao >> 24 ? nullptr : adsbui::S.db.find(icao);
+    return e ? e->registration : "";
 }
 std::string adsbDistText(double nm) { adsbui::loadState(); return adsbui::au::fmt(adsbui::au::distOut(adsbui::S.units, nm), 0); }
 const char* adsbDistUnit() { adsbui::loadState(); return adsbui::au::distUnit(adsbui::S.units); }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ADS-L screens: one aircraft table and one map for ADS-L and for the FLARM aircraft heard in the same capture (the engine feeds both receivers in this mode, docs/ADSL-3.8.md).
 // One click: the mode tunes 868.875 MHz at 2 Msps and needs no settings. The receiver position only adds distance and bearing and lives under Advanced.
 #include "app.h"
@@ -195,7 +198,7 @@ void mapView(App&, const std::vector<Row>& v) {
         dl->AddConcavePolyFilled(g, 12, col);
         dl->AddPolyline(g, 12, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150), ImDrawFlags_Closed, sel ? 1.6f : 1.f);
         char b[96]; snprintf(b, sizeof b, "%s  %s  %d m", ac.id.c_str(), ac.cat.c_str(), ac.altM);
-        dl->AddText(ImVec2(q.x + 9 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), b);
+        if (adsbmap::labelsAt(S.map.zoom, sel)) adsbmap::mapLabel(dl, ImVec2(q.x + 9 * gUi, q.y - 7 * gUi), IM_COL32(255, 255, 255, 230), b);
         if (clicked) { const float dd = std::hypot(click.x - q.x, click.y - q.y); if (dd < bestD) { bestD = dd; S.sel = ac.key; } }
     }
     dl->PopClipRect();
@@ -301,7 +304,7 @@ void receiver(App& a) {
 
 void decoder(App& a, bool&) {
     loadState();
-    if (ImGui::SmallButton(trw("Clear"))) { a.engine.adsl().clearResults(); a.engine.flarm().clearResults(); S.sel = ~0ull; }
+    if (resultsClearButton("adsl")) { a.engine.adsl().clearResults(); a.engine.flarm().clearResults(); S.sel = ~0ull; }
     if (ImGui::CollapsingHeader(trw("Advanced"))) positionControls(a);
 }
 

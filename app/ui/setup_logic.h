@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The setup wizard v2, pure part (no ImGui, no App): places (cities and countries), the mapping from a place to the country, the ITU region,
 // the band plan, the FM step, DAB band III, the TV channel plan and the time zone; the interests and what they set (the modes listed first,
 // the starting mode, a starter preset list); and the rule for who gets the wizard at all. Drawn by wizard.cpp; tested by tests/app/test_setup.cpp.
@@ -412,7 +415,7 @@ inline unsigned goalBitsFor(unsigned bits) {
 // ---- the antenna screen: what the chosen antenna means for the ticked interests (the lines of the checkup, without the radio and gain lines) ----
 struct AntennaTip { learn::Level level; const char* text; };   // text is N_()
 inline std::vector<AntennaTip> antennaTips(int antenna, unsigned interestBits) {
-    learn::CheckupIn in;
+    learn::SetupSummaryIn in;
     in.radio = true; in.radioOpened = true; in.agcOn = true; in.location = true;
     in.antenna = std::max(0, std::min((int)learn::AntCount - 1, antenna));
     in.goals = goalBitsFor(interestBits);
@@ -442,6 +445,7 @@ inline const char* radioHelpUrl(const std::string& board, const std::string& nam
         {"blade", "https://www.nuand.com/bladerf-1/"},
         {"kiwi", "http://kiwisdr.com/quickstart/"},
         {"fobos", "https://rigexpert.com/software-defined-radio/"},
+        {"perseus", "https://github.com/Microtelecom/libperseus-sdr"},
         {"rfnm", "https://rfnm.com/"},
         {"sdrpp", "https://www.sdrpp.org/"},
         {"nrsp", "https://www.sdrplay.com/nrsp-st/"},

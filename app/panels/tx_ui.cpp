@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The transmitter: the RX / TX switch at the top left of the interface and the Transmit panel that fills the main area in TX view. What can be sent is the
 // table in core/include/dect2/tx/tx.h; the session, the radios' sinks and the rules are in core/src/tx/tx.cpp and the radios' sources.
 //
@@ -9,8 +12,12 @@
 // view itself opens as RX), and stops when it is stopped, the radio fails or the program ends. Nothing is limited here: frequency and gain go to the
 // driver as typed, and the driver's own refusal is shown as it came.
 #include "../app.h"
+#include "../ui/view_switch.h"
+#include "../ui/view_switch_ui.h"
+#include "dect2/common/diag.h"
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/tv/videogen.h"
+#include "dect2/general/general_rx.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -284,12 +291,15 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
         DemoTsService p;
         p.name = s.svc[i][0] ? s.svc[i] : (s.name[0] && i == 0 ? s.name : std::string("OnAir ") + std::to_string(i + 1));
         p.picture = i % 3;
+        p.enc.res = s.svcRes[i]; p.enc.codec = s.svcCodec[i]; p.enc.videoKbps = s.svcVKbps[i]; p.enc.audioKbps = s.svcAKbps[i];
         if (s.svcSrc[i] == 1) p.file = s.svcFile[i];
         if (s.svcSrc[i] == 2) { p.liveCamera = true; p.camera = s.svcCam[i]; }
         if (s.svcSrc[i] == 3) { p.generator = std::max(1, std::min(dect2::vgen::kMaxInstances, s.svcGen[i])); p.name = s.svc[i]; }   // empty name: the generator's own
         r.mux.push_back(std::move(p));
     }
     paramsApply(s, r);
+    // the General receiver and AM broadcast (issue #660): "Same as the receiver" sends the modulation the receiver's demodulator is set to
+    if (std::string(mode.id) == "general" && r.o("general.mod", 0) < 0.5) r.synth.modeOpt[0] = std::max(0, std::min(dect2::GenDemodCount - 1, generalApiDemod()));
     controlApply(s, r);   // the radio's filter, gain stages and calibration (tx_control_ui.cpp)
     return r;
 }
@@ -329,10 +339,10 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         sink = makeNullTxSink();
         if (radio) lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
     } else {
-        if (!txClaimRadio(*radio, err)) { s.error = err; return false; }
+        if (!txClaimRadio(*radio, err)) { DIAG(505722, "The transmit radio could not be claimed (%s), so transmitting did not start.", err.c_str()); s.error = err; return false; }
         s.claimed = true;
         sink = makeTxSink(*radio);
-        if (!sink) { s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir."); release(s); return false; }
+        if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir."); release(s); return false; }
         lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
         mapPauseForTransmit(a);   // before the radio is keyed, so this frame cannot post what the receiver hears from it
     }
@@ -498,46 +508,12 @@ void txTick(App& a) {
     dl->AddText(ImVec2(x + pad, 4 * gUi + pad), IM_COL32(255, 255, 255, 255), b);
 }
 
-// The RX / TX / Ham selector's cells: flat, equal width, the selected one in the same blue as a selected tab; the click rule is the plain
-// three-way choice. Returns the total width.
-static float drawSwitch(TxUi& s, bool& ham, const char* const labs[3], bool tx) {
-    const float h = ImGui::GetFrameHeight();
-    const float pad = 9 * gUi, gap = 2 * gUi, rad = 2 * gUi;
-    float seg = h * 1.6f;
-    for (int i = 0; i < 3; i++) seg = std::max(seg, ImGui::CalcTextSize(labs[i]).x + 2 * pad);
-    const int cur = ham ? 2 : s.view ? 1 : 0;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImU32 blue = ImGui::GetColorU32(ImGuiCol_TabSelected), dark = IM_COL32(26, 27, 29, 255), darkHot = IM_COL32(44, 46, 50, 255);
-    for (int i = 0; i < 3; i++) {
-        ImGui::PushID(i);
-        if (i) ImGui::SameLine(0, gap);
-        const ImVec2 p = ImGui::GetCursorScreenPos(), p1(p.x + seg, p.y + h);
-        const bool clicked = ImGui::InvisibleButton("##cell", ImVec2(seg, h));
-        const bool hot = ImGui::IsItemHovered();
-        if (hot) ImGui::SetTooltip("%s", tr("Receive (RX), transmit (TX) or Ham (amateur operation with a rig: FT8 / FT4 / FT2 contacts, log). The transmitter has its own radio, so a receiver can keep receiving while you transmit."));
-        if (clicked) { s.view = i == 1; ham = i == 2; }
-        const bool sel = i == cur;
-        dl->AddRectFilled(p, p1, sel ? blue : hot ? darkHot : dark, rad);
-        const ImU32 txt = sel ? IM_COL32(255, 255, 255, 255) : hot ? IM_COL32(225, 226, 228, 255) : IM_COL32(150, 154, 160, 255);
-        const ImVec2 ts = ImGui::CalcTextSize(labs[i]);
-        dl->AddText(ImVec2(p.x + std::floor((seg - ts.x) * 0.5f), p.y + std::floor((h - ts.y) * 0.5f)), txt, labs[i]);
-        if (ImGui::IsItemFocused()) dl->AddRect(ImVec2(p.x + 1, p.y + 1), ImVec2(p1.x - 1, p1.y - 1), IM_COL32(255, 255, 255, 230));
-        ImGui::PopID();
-    }
-    if (tx && cur != 1) dl->AddRect(p0, ImVec2(p0.x + seg * 3 + gap * 2, p0.y + h), IM_COL32(200, 48, 44, 255), rad);
-    return seg * 3 + gap * 2;
-}
-
-// The RX / TX / Ham selector at the top left. Switching the view starts and stops nothing.
+// The RX / TX / Ham / Scan switch at the top left. Switching the view starts and stops nothing.
 void txViewSwitch(App&) {
     TxUi& s = ui();
-    bool& ham = hamViewFlag();
-    if (ham && s.view) ham = false;   // set by another route (menu): TX and Ham exclude each other
-    const char* labs[3] = {tr("RX"), tr("TX"), tr("Ham")};
     const bool tx = s.session.running();
-    const float w = drawSwitch(s, ham, labs, tx);
-    if (tx && (ham || !s.view)) { ImGui::SameLine(); ImGui::TextColored(kRed, "%s", tr("TRANSMITTING")); }
+    const float w = drawViewSwitch(tx);
+    if (tx && currentView() != View::Tx) { ImGui::SameLine(); ImGui::TextColored(kRed, "%s", tr("TRANSMITTING")); }
     ImGui::Dummy(ImVec2(w, 1.f));   // grow ##root so SetCursorPos of the slider does not extend past the window
 }
 
@@ -562,7 +538,7 @@ bool txModeHighlighted(const ModeDef& m) {
 // the dev flags --tx and --txdry <id>: TX view on a signal; the test starts by itself only with --txdry (it sends nothing, no radio is opened)
 void txDevOpen(App& a, const char* modeId, bool dryRun) {
     TxUi& s = ui();
-    s.view = true;
+    setView(View::Tx);
     if (getenv("DECT2_TXLINK")) s.linkRx = true;   // dev: the transmit frequency follows the receiver
     if (getenv("DECT2_TXADV")) s.advOpen = true;   // dev: the Advanced block starts open
     if (getenv("DECT2_TXPOP")) s.popped = true;   // dev: the panel starts in its own window

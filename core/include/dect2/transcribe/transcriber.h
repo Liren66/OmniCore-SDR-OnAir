@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Live transcription: voice audio in, transcript entries out. Per source (a channel) a VoiceSegmenter cuts the audio into transmissions; each
 // transmission goes to a bounded queue (the oldest is dropped when the engine cannot keep up); worker threads run the speech engine on it (a
 // SpeechBackend: whisper.cpp in the program, a fake one in the tests), the result goes through the hallucination filters, the callsigns in it
@@ -33,6 +36,7 @@ struct SpeechResult {
     float noSpeechProb = 0;        // the engine's own probability that there was no speech
     float avgLogprob = 0;          // mean log probability of the tokens (<= 0)
     float confidence = 0;          // mean probability of the tokens, 0..1
+    bool confidenceAvailable = true; // false for engines that do not report token probabilities
     std::string lang;              // the language the engine detected or was told ("de"), "" when not known
 };
 
@@ -48,6 +52,24 @@ public:
 // whisper.cpp behind SpeechBackend. nullptr and *err when the model cannot be loaded, or when this build has no whisper.cpp.
 std::shared_ptr<SpeechBackend> makeWhisperBackend(const std::string& modelPath, int workers, std::string* err);
 bool whisperAvailable();
+const char* whisperLibraryVersion();
+
+// Moonshine is implemented on Linux desktop; all other platforms link stubs.
+std::shared_ptr<SpeechBackend> makeMoonshineBackend(const std::string& modelDir, int workers, std::string* err);
+bool moonshineAvailable();
+struct MoonshineDiscoveredLibraries {
+    std::vector<std::string> moonshine, onnx;
+    std::string selectedMoonshine, selectedOnnx; // first lexicographic directory containing both
+};
+MoonshineDiscoveredLibraries discoverMoonshineLibraries(const std::string& modelsRoot);
+// Snapshot of the last actual Moonshine initialization, never a discovery-time probe.
+struct MoonshineEngineInfo {
+    std::string moonshinePath, onnxPath, moonshineVersion, onnxVersion, detail;
+    bool initialized = false;
+};
+MoonshineEngineInfo moonshineEngineInfo();
+void initializeMoonshineEngineInfo(const std::string& modelsRoot); // once on first Transcripts window opening
+
 
 // What the filters decide on
 struct FilterConfig {

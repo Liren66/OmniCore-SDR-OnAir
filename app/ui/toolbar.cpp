@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The top bar: toolbarParts() draws its groups (source, frequency, tuner, gain, start / stop, decoder options) for the
 // classic bar and the side panels, and the tuning helpers (tuneFreq, spectrumTune, the second-mode control) live here.
 // The source, rig windows, status bar and mode selection are in toolbar_source.cpp, toolbar_rig.cpp, statusbar.cpp and mode_select.cpp.
 #include "../app.h"
+#include "ui_common.h"
 #include "dect2/dsp/gpu_policy.h"
 #include "touch.h"
 #include "panel_layout.h"
@@ -244,21 +248,25 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
     if (!vertical) flowNext();
     autogainControl(a, vertical, running);
     static bool showManual = false;
-    if (a.agcOn) {
+    const bool autoOn = a.agcOn && !curDev.gainIsDigital();   // (an IQ stream has no auto gain: its slider stays in view)
+    if (autoOn) {
         if (!vertical) ImGui::SameLine(0, 6 * gUi);
         if (ImGui::SmallButton(showManual ? tr("Advanced: hide") : tr("Advanced"))) showManual = !showManual;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Set the gain by hand. Touching a gain turns Auto off."));
     }
-    if (!a.agcOn || showManual) {
+    if (!autoOn || showManual) {
     if (generic) {
         // in the side panel the slider gets its own row (on the header's row it pushed AGC and Auto-tune past the panel edge)
         if (vertical) { const float w = panel::rowLabel(tr("Gain"), tr("The radio's overall gain")); ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : w); }
         else { ImGui::SameLine(); ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : 150 * gUi); }   // touch: the sheet's full width
         float gdb = (float)a.tune.gainDb;
-        ImGui::SliderFloat("##gain", &gdb, (float)curDev.gainMinDb, (float)std::max(curDev.gainMaxDb, curDev.gainMinDb + 1.0), "%.0f dB");
+        // a range not known yet (max not above min) leaves the slider open rather than capping it at 1 dB
+        ImGui::SliderFloat("##gain", &gdb, (float)curDev.gainMinDb, (float)(curDev.gainMaxDb > curDev.gainMinDb ? curDev.gainMaxDb : 200.0), "%.0f dB");
         a.tune.gainDb = std::round(gdb);
         if (!curDev.gainNote.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", curDev.gainNote.c_str());
         if (ImGui::IsItemDeactivatedAfterEdit()) retune = true, a.agcOn = false;
+        if (!vertical) flowNext();
+        if (manualStageControls(a, vertical)) retune = true, a.agcOn = false;   // the stages of the chain (Airspy, USRP, E4000), where the driver has them
     } else {
     gainLabel(tr("LNA"), tr("The RF amplifier's gain (the radio sets it in 8 dB steps)"), 78);
     int lna = a.tune.lnaDb;
@@ -321,7 +329,7 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
         else panel::subHeading(tr("Antenna power"));
         if (ImGui::Checkbox(tr("Bias-tee (antenna power)"), &a.tune.biasTee)) { retune = true; saveBiasTee(a); }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Sends DC power up the antenna cable for an active antenna or LNA (e.g. a GNSS patch antenna). Leave it off with a passive antenna, and never with a DC short in the antenna path (some antennas, splitters or filters): it can damage the radio."));
-        if ((a.family == 12 || a.family == 150) && !a.tune.biasTee) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Most GNSS antennas are active and need this on.")); ImGui::PopTextWrapPos(); }
+        if ((a.family == 12 || a.family == 150) && !a.tune.biasTee) helpHint(tr("GNSS antennas"), tr("Most GNSS antennas are active and need this on."));
     }
     if (vertical) radioSettingsUi(a, true);   // radio_ui.cpp: the selected radio's own settings (frequency correction, notch filters, ...); a one-line bar has its button elsewhere
 }
@@ -513,6 +521,7 @@ void toolbarParts(App& a, int mask, bool vertical) {
     if (mask & TbDecoder) { bbfSyncImpl(); if (const char* bk = dect2::bbf::keyForFamily(a.family); *bk) { if (!vertical) vSeparator(); bbfWidget(a, bk); } }
     if (!vertical) flowEnd();
 
+    if (running && a.devices[a.devIdx].kind == DeviceInfo::Native && a.devices[a.devIdx].board == "iqstream") iqStreamFollow(a);   // the sender's frequency moves the frequency box
     if (running && a.devices[a.devIdx].kind == DeviceInfo::Hamlib) hamlibFollowRig(a);   // the rig's knob moves the frequency box
     else if (!running) a.hamlibRigSeq = 0;
     if (retune && running && !a.second.drawing && fileVfoActive(a)) {   // a recording: the typed / stepped frequency is the tune box
@@ -556,6 +565,7 @@ double settingsRetuneCentreHz(const App& a) {
 }
 
 void spectrumTune(App& a, double absMhz) {
+    if (voiceScoutSelectFrequency(a, absMhz)) return;
     if (!a.second.drawing && !isGeneralFamily(a.family) && fileVfoActive(a)) { fileSetVfo(a, absMhz); return; }   // a recording: the tune box moves, the spectrum stays
     if (a.tuningMode == 1) {
         if (a.fmMode) { a.freqMhz = std::round(std::max(0.0, dialMhzFromAbs(a, absMhz)) * 10.0) / 10.0; tuneDecode(a, absMhz); }
@@ -593,6 +603,7 @@ void tuneFreq(App& a, double mhz) {
 // The big readout's frequency typed, clicked or scrolled (SDR++): inside the captured band only the VFO moves (no radio call at all),
 // past its edge the radio centre goes to it. FM keeps its station stepping; a file or a stopped radio simply takes the frequency.
 void tuneListen(App& a, double mhz) {
+    if (voiceScoutSelectFrequency(a, mhz)) return;
     mhz = std::min(dect2::kMaxTuneMhz, std::max(0.001, mhz));
     if (isGeneralFamily(a.family)) { generalSetListenHz(a, mhz * 1e6); return; }
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].isAudio());

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Analog TV receiver: PAL, SECAM and NTSC with FM sound.
 // The channel is centred in the input; the receiver finds the vision carrier (and the sound carrier), locks to it, demodulates the picture
 // (synchronous detection against the recovered carrier, envelope detector as the fall-back), finds line and field sync, decodes luminance
@@ -44,6 +47,7 @@ public:
     void setBlackSetup(int mode);                        // -1 by system (7.5 IRE in M), 0 none, 1 7.5 IRE
     void setChromaDelayNs(double ns);                    // < 0: what the standard says (170 ns)
     void setColour(bool on);
+    void setComb3d(bool on);
     void setSaturation(float s);                         // 1 = as sent
     void setHue(float degrees);                          // NTSC tint
     void setChannelWidth(int mhz);                       // 6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)
@@ -51,8 +55,11 @@ public:
     // for hunting weak signals. Off by default. Such pictures have AtvFrame::untuned set.
     void setShowSnow(bool on);
     void setSoundSystem(int mode);                       // 0 automatic (NICAM-728 or A2 when there, else the FM sound), 1 the FM / AM sound carrier only
+    void setSoundGate(bool on);                          // FM sound: the noise gate mutes the sound between words (off by default; the click suppressor always runs)
+    void setSoundPll(bool on);                           // FM sound: a phase-locked loop demodulates instead of the discriminator, for weak signals (off by default)
     void setDualSound(int channel);                      // two-language NICAM or A2: 0 the first channel (sound A), 1 the second (sound B)
     void setDetector(int mode);                          // 0 automatic (synchronous when the carrier is locked), 1 envelope detector only
+    uint64_t btscRuns() const;                           // blocks the BTSC decoder has run on (diagnostics: 0 on a system that cannot carry BTSC)
     // 0 broadcast TV (amplitude modulated vision carrier, found by a search), 1 FM video as analog FPV links send it (the channel is the centre of
     // the input; the polarity is found by trial). FM needs 16 Msps or more (a 17 MHz wide signal); the picture decoder is the same.
     // 2 NBTV / mechanical television on an AM carrier, 3 the same on narrow FM: the carrier at the centre of the input (within +-50 kHz), its

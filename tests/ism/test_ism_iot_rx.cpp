@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // ISM sensors, smart-home buses over the air (synthetic): KNX RF and HomeMatic BidCoS in the 868.3 MHz scene (ismTestScene(3)) through the
 // receiver with an offset, noise, a second transmitter on the same frequency and cut-off packets. Every reading must be one of the two test
 // devices with its right values (a wrong reading fails every case); the clean cases must hear both. Simulated signals only.
@@ -29,6 +32,7 @@ static Result run(const std::vector<cf32>& x) {
     for (size_t i = 0; i < x.size(); i += 65536) rx.feed(x.data() + i, std::min<size_t>(65536, x.size() - i));
     std::vector<cf32> z(65536, cf32(0, 0));
     rx.feed(z.data(), z.size());
+    rx.flush();
     return r;
 }
 static std::vector<cf32> make(const IsmGenConfig& c, double sec) {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // TV picture and sound on the phone (docs/ANDROID-4.0.md): the transport stream of the TV modes, cut down to the packets of the service
 // the user picked, for the app's own demultiplexer (tv/TsDemux.kt) and the phone's decoders (MediaCodec). Nothing is decoded here and
 // no codec is in this library: the elementary streams go to the decoders Android itself provides.
@@ -11,11 +14,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "dect2/engine/engine.h"
+#include "dect2/tv/avsplus_dec.h"
+#include "dect2/tv/dvb_text.h"
 #include "jni_radio.h"
 
 using namespace dect2;
@@ -99,6 +105,71 @@ void installTap(bool on) {
 
 } // namespace
 
+
+// Character sets for the programme guide and service names. Bionic's iconv has no Big5, GBK or GB 18030, so Chinese DTMB text (Hong Kong Big5, mainland GB 2312)
+// came out as raw bytes (issue #517). java.nio.charset on the phone has them: String(bytes, name).getBytes("UTF-8"), from any thread (attached on first use).
+namespace {
+JavaVM* gTvVm = nullptr;
+jclass gStringCls = nullptr;
+jmethodID gStrNew = nullptr, gStrBytes = nullptr;
+
+bool javaConvert(const char* charset, const uint8_t* p, int n, std::string& out) {
+    if (!gTvVm || !gStringCls || n <= 0) return false;
+    JNIEnv* e = nullptr;
+    bool attached = false;
+    if (gTvVm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
+        if (gTvVm->AttachCurrentThread(&e, nullptr) != JNI_OK) return false;
+        attached = true;
+    }
+    std::string name = charset;
+    if (name == "GB2312") name = "GB18030";
+    else if (name == "BIG5") name = "Big5-HKSCS";   // superset of Big5 with the Hong Kong characters
+    else if (name == "UCS-2BE") name = "UTF-16BE";
+    bool ok = false;
+    jbyteArray in = e->NewByteArray(n);
+    jstring cs = e->NewStringUTF(name.c_str());
+    jstring utf8 = e->NewStringUTF("UTF-8");
+    if (in && cs && utf8) {
+        e->SetByteArrayRegion(in, 0, n, reinterpret_cast<const jbyte*>(p));
+        jobject str = e->NewObject(gStringCls, gStrNew, in, cs);
+        if (!e->ExceptionCheck() && str) {
+            jbyteArray res = (jbyteArray)e->CallObjectMethod(str, gStrBytes, utf8);
+            if (!e->ExceptionCheck() && res) {
+                const jsize m = e->GetArrayLength(res);
+                out.resize((size_t)m);
+                if (m) e->GetByteArrayRegion(res, 0, m, reinterpret_cast<jbyte*>(&out[0]));
+                ok = true;
+            }
+            if (res) e->DeleteLocalRef(res);
+        }
+        if (str) e->DeleteLocalRef(str);
+    }
+    if (e->ExceptionCheck()) e->ExceptionClear();   // unknown charset name: iconv gets its turn
+    if (in) e->DeleteLocalRef(in);
+    if (cs) e->DeleteLocalRef(cs);
+    if (utf8) e->DeleteLocalRef(utf8);
+    if (attached) gTvVm->DetachCurrentThread();
+    return ok;
+}
+} // namespace
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    gTvVm = vm;
+    JNIEnv* e = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) == JNI_OK && e) {
+        jclass c = e->FindClass("java/lang/String");
+        if (c) {
+            gStringCls = (jclass)e->NewGlobalRef(c);
+            gStrNew = e->GetMethodID(c, "<init>", "([BLjava/lang/String;)V");
+            gStrBytes = e->GetMethodID(c, "getBytes", "(Ljava/lang/String;)[B");
+            e->DeleteLocalRef(c);
+        }
+        if (e->ExceptionCheck()) { e->ExceptionClear(); gStringCls = nullptr; }
+        if (gStringCls && gStrNew && gStrBytes) dect2::dvbsi::setExternalConvert(javaConvert);
+    }
+    return JNI_VERSION_1_6;
+}
+
 #define TFN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_adswill_onair_tv_TvNative_##name
 
 // The services of the transport stream (PAT, PMT, SDT of the core's demultiplexer) as JSON:
@@ -119,7 +190,15 @@ TFN(jstring, nativeTvServices)(JNIEnv* e, jobject) {
         for (size_t i = 0; i < sv.streams.size(); i++) {
             const TsStream& st = sv.streams[i];
             o += std::string(i ? "," : "") + "{\"pid\":" + std::to_string(st.pid) + ",\"type\":" + std::to_string(st.streamType) + ",\"codec\":" + q(st.codec) +
-                 ",\"kind\":" + q(st.kind) + ",\"lang\":" + q(st.lang) + ",\"kbps\":" + num(st.kbps) + ",\"scrambled\":" + (st.scrambled ? "true" : "false") + "}";
+                 ",\"kind\":" + q(st.kind) + ",\"lang\":" + q(st.lang) + ",\"kbps\":" + num(st.kbps) + ",\"scrambled\":" + (st.scrambled ? "true" : "false") + ",\"subs\":[";
+            for (size_t k = 0; k < st.subs.size(); k++) {
+                const TsSubEntry& se = st.subs[k];
+                bool hi = false;
+                const std::string kind = subtitleTypeName(se, &hi);
+                o += std::string(k ? "," : "") + "{\"lang\":" + q(se.lang) + ",\"name\":" + q(isoLanguageName(se.lang)) + ",\"kind\":" + q(kind) +
+                     ",\"hi\":" + (hi ? "true" : "false") + ",\"ttx\":" + (se.teletext ? "true" : "false") + ",\"page\":" + std::to_string(se.page) + "}";
+            }
+            o += "]}";
         }
         o += "]}";
     }
@@ -181,4 +260,122 @@ TFN(jstring, nativeTvStats)(JNIEnv* e, jobject) {
     std::lock_guard<std::mutex> lk(gRing.mu);
     return mkAscii(e, std::to_string(gRing.seen) + "\t" + std::to_string(gRing.kept) + "\t" + std::to_string(gRing.dropped) + "\t" +
                           std::to_string(gRing.count) + "\t" + num(gRing.streamSecs));
+}
+
+// The newest picture of the analogue TV modes (docs/ANDROID-PLAYER-4.1.md): which = 0 Analog TV (AtvReceiver), 1 MAC (MacReceiver), 2 FPV video
+// (FpvReceiver). The receivers already make these pictures for the desktop; nothing is decoded here. meta (at least 6): in meta[0] the number of
+// the picture shown last; out: meta = {seq, width, height, colour 0/1, untuned (snow) 0/1, field rate}. The RGBA goes into out with alpha 255.
+// Returns the bytes copied, 0 when there is no newer picture, or -(bytes needed) when out is too small (meta is filled then).
+TFN(jint, nativeAnalogFrame)(JNIEnv* e, jobject, jint which, jdoubleArray meta, jbyteArray out) {
+    Engine* eng = onair::bridgeEngine();
+    if (!eng || !meta || !out || e->GetArrayLength(meta) < 6) return 0;
+    jdouble m[6] = {0, 0, 0, 0, 0, 0};
+    e->GetDoubleArrayRegion(meta, 0, 1, m);
+    uint64_t seq = m[0] > 0 ? (uint64_t)m[0] : 0;
+    std::shared_ptr<const AtvFrame> f;
+    if (which == 0) f = eng->atv().frame(seq);
+    else if (which == 1) f = eng->mac().frame(seq);
+    else if (which == 2) f = eng->fpv().frame(seq);
+    if (!f || f->width <= 0 || f->height <= 0 || f->rgba.size() < (size_t)f->width * (size_t)f->height * 4) return 0;
+    m[0] = (double)f->seq; m[1] = f->width; m[2] = f->height; m[3] = f->colour ? 1 : 0; m[4] = f->untuned ? 1 : 0; m[5] = f->fieldRate;
+    e->SetDoubleArrayRegion(meta, 0, 6, m);
+    const size_t bytes = (size_t)f->width * (size_t)f->height * 4;
+    if ((size_t)e->GetArrayLength(out) < bytes) return -(jint)bytes;
+    jbyte* dst = e->GetByteArrayElements(out, nullptr);
+    if (!dst) return 0;
+    const uint8_t* src = f->rgba.data();
+    for (size_t i = 0; i < bytes; i += 4) { dst[i] = (jbyte)src[i]; dst[i + 1] = (jbyte)src[i + 1]; dst[i + 2] = (jbyte)src[i + 2]; dst[i + 3] = (jbyte)0xFF; }
+    e->ReleaseByteArrayElements(out, dst, 0);
+    return (jint)bytes;
+}
+
+
+// ---- the user-installed add-on (docs/CODECS.md): AVS+ video and AC-3 / E-AC-3 sound from a stock FFmpeg library the user put in the add-on folder.
+// Nothing is bundled. The player thread is the only caller of the open / send / read calls, so the decoders need no lock.
+namespace {
+std::unique_ptr<AvsPlusDecoder> gAvs(new AvsPlusDecoder);   // a closed decoder is a new one (the class cannot be assigned)
+std::unique_ptr<AddonAudioDecoder> gAud(new AddonAudioDecoder);
+
+inline uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+// YUV 4:2:0 (limited or full range) to RGBA, BT.601 for pictures up to 576 lines and BT.709 above
+bool yuvToRgba(const AvsPicture& p, uint8_t* dst) {
+    const bool full = (p.format == 12);   // AV_PIX_FMT_YUVJ420P
+    if (p.format != 0 && p.format != 12) return false;   // AV_PIX_FMT_YUV420P
+    const bool hd = p.h > 576;
+    const int crv = hd ? 459 : 409, cgu = hd ? 55 : 100, cgv = hd ? 136 : 208, cbu = hd ? 541 : 516;   // x256
+    for (int y = 0; y < p.h; y++) {
+        const uint8_t* yp = p.data[0] + (size_t)y * p.linesize[0];
+        const uint8_t* up = p.data[1] + (size_t)(y >> 1) * p.linesize[1];
+        const uint8_t* vp = p.data[2] + (size_t)(y >> 1) * p.linesize[2];
+        uint8_t* o = dst + (size_t)y * p.w * 4;
+        for (int x = 0; x < p.w; x++) {
+            const int Y = full ? yp[x] * 256 : (yp[x] - 16) * 298;
+            const int U = up[x >> 1] - 128, V = vp[x >> 1] - 128;
+            o[0] = clamp8((Y + crv * V + 128) >> 8);
+            o[1] = clamp8((Y - cgu * U - cgv * V + 128) >> 8);
+            o[2] = clamp8((Y + cbu * U + 128) >> 8);
+            o[3] = 255; o += 4;
+        }
+    }
+    return true;
+}
+std::string jstr(JNIEnv* e, jstring s) {
+    std::string r;
+    if (s) { const char* c = e->GetStringUTFChars(s, nullptr); if (c) { r = c; e->ReleaseStringUTFChars(s, c); } }
+    return r;
+}
+} // namespace
+
+// Is the add-on's decoder there: "avsplus" (AVS+ video), "ac3" or "eac3" (Dolby sound).
+TFN(jboolean, nativeAddonStatus)(JNIEnv* e, jobject, jstring name) {
+    const std::string n = jstr(e, name);
+    avsPlusPoll();
+    return (n == "avsplus" ? avsPlusAvailable() : addonDecoderAvailable(n)) ? JNI_TRUE : JNI_FALSE;
+}
+TFN(jboolean, nativeAvsOpen)(JNIEnv*, jobject) { return gAvs->open() ? JNI_TRUE : JNI_FALSE; }
+TFN(void, nativeAvsClose)(JNIEnv*, jobject) { gAvs.reset(new AvsPlusDecoder); }
+TFN(void, nativeAvsFlush)(JNIEnv*, jobject) { if (gAvs->isOpen()) gAvs->flush(); }
+// One access unit in (bytes 0..size of data, presentation time in microseconds, key frame flag).
+TFN(jboolean, nativeAvsSend)(JNIEnv* e, jobject, jbyteArray data, jint size, jlong ptsUs, jboolean key) {
+    if (!data || size <= 0 || !gAvs->isOpen()) return JNI_FALSE;
+    const jsize n = std::min(size, e->GetArrayLength(data));
+    std::vector<uint8_t> tmp((size_t)n);
+    e->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(tmp.data()));
+    return gAvs->send(tmp.data(), tmp.size(), ptsUs, key == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+// The next picture as RGBA into out; meta (3) = {width, height, pts}. The bytes copied, 0 when none is ready, -(bytes needed) when out is too small.
+TFN(jint, nativeAvsFrame)(JNIEnv* e, jobject, jlongArray meta, jbyteArray out) {
+    if (!meta || !out || e->GetArrayLength(meta) < 3 || !gAvs->isOpen()) return 0;
+    AvsPicture p;
+    if (!gAvs->receive(p) || p.w <= 0 || p.h <= 0 || !p.data[0] || !p.data[1] || !p.data[2]) return 0;
+    const size_t bytes = (size_t)p.w * (size_t)p.h * 4;
+    jlong m[3] = {p.w, p.h, p.pts};
+    e->SetLongArrayRegion(meta, 0, 3, m);
+    if ((size_t)e->GetArrayLength(out) < bytes) return -(jint)bytes;   // the picture is lost; the caller sizes the buffer from meta
+    std::vector<uint8_t> rgba(bytes);
+    if (!yuvToRgba(p, rgba.data())) return 0;
+    e->SetByteArrayRegion(out, 0, (jsize)bytes, reinterpret_cast<const jbyte*>(rgba.data()));
+    return (jint)bytes;
+}
+
+TFN(jboolean, nativeAudOpen)(JNIEnv* e, jobject, jstring name) { return gAud->open(jstr(e, name)) ? JNI_TRUE : JNI_FALSE; }
+TFN(void, nativeAudClose)(JNIEnv*, jobject) { gAud.reset(new AddonAudioDecoder); }
+TFN(jboolean, nativeAudFeed)(JNIEnv* e, jobject, jbyteArray data, jint size, jlong ptsUs) {
+    if (!data || size <= 0 || !gAud->isOpen()) return JNI_FALSE;
+    const jsize n = std::min(size, e->GetArrayLength(data));
+    std::vector<uint8_t> tmp((size_t)n);
+    e->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(tmp.data()));
+    return gAud->send(tmp.data(), tmp.size(), ptsUs) ? JNI_TRUE : JNI_FALSE;
+}
+// The next block of sound (interleaved stereo S16) into out; meta (2) = {sample rate, pts}. Samples copied (both channels counted), 0 when none yet, -(needed) when out is too small.
+TFN(jint, nativeAudRead)(JNIEnv* e, jobject, jshortArray out, jlongArray meta) {
+    if (!out || !meta || e->GetArrayLength(meta) < 2 || !gAud->isOpen()) return 0;
+    AddonPcm pcm;
+    if (!gAud->receive(pcm) || pcm.samples.empty()) return 0;
+    jlong m[2] = {pcm.sampleRate, pcm.pts};
+    e->SetLongArrayRegion(meta, 0, 2, m);
+    if ((size_t)e->GetArrayLength(out) < pcm.samples.size()) return -(jint)pcm.samples.size();
+    e->SetShortArrayRegion(out, 0, (jsize)pcm.samples.size(), reinterpret_cast<const jshort*>(pcm.samples.data()));
+    return (jint)pcm.samples.size();
 }

@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/dsp/gpu_fft.h"
 #include "dect2/dsp/gpu_policy.h"
 #include "dect2/dsp/spectrum.h"
+#include "dect2/engine/spec_light.h"
 #include "dect2/dsp/zoom_spectrum.h"
 #include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
@@ -404,7 +408,7 @@ size_t SpectrumAnalyzer::autoSize(double fs) {
     size_t n = 8192;
     if (legacySpectrum()) { while (n < 32768 && fs / (double)n > 250.0) n *= 2; return n; }
     while (n < 65536 && fs / (double)n > 125.0) n *= 2;
-    return n;
+    return speclight::capBins(n, fs);   // 10 Msps: 32768 bins (#734)
 }
 
 void SpectrumAnalyzer::resize(size_t fftSize) {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Yaesu System Fusion receiver (WIP): C4FM 4800 symbols/s in a 12.5 kHz channel, frame sync D471C9634D, FICH, header / communication /
 // terminator frames, callsigns and slow data. Written from Yaesu's public Amateur Radio Digital Specs (revision 1.01).
 //
@@ -19,11 +22,21 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace dect2 {
 namespace voice { class Monitor; }
 
+// One finished transmission of the call log: who called whom, through which repeater, when, and the position the radio sent
+struct FusionCall {
+    int64_t utc = 0;                // when it ended (UTC seconds)
+    std::string src, dest, down, up;
+    bool hasGps = false; double lat = 0, lon = 0;
+};
+constexpr size_t kFusionCallsMax = 200;
+
 struct FusionTelemetry {
+    std::vector<FusionCall> calls;  // newest first
     uint64_t seq = 0;
     int state = 0;                  // 0 no input, 1 listening, 2 a transmission is being received
     double cfoHz = 0;
@@ -48,6 +61,8 @@ struct FusionTelemetry {
     std::string dest, src, down, up;            // the callsign fields (empty: not received yet)
     std::string rem[4];                         // supplementary fields (radio IDs), printable or hex
     std::string slowText;                       // the slow data bytes received, printable characters only
+    std::string slowHex;                        // the same bytes as hex, chunk by chunk ("--" for a chunk not received)
+    std::string gpsExtraHex;                    // GPS block bytes after its lat/lon/model fields, as hex (their layout is not confirmed)
     bool hasGps = false; double gpsLat = 0, gpsLon = 0; std::string radioModel;   // GPS block of the slow data
     bool haveCsd[3] = {false, false, false};    // CSD1 (dest, src), CSD2 (down, up), CSD3 (rem) seen
     // voice
@@ -76,6 +91,7 @@ public:
     void setVolume(float v);
     void setMuted(bool m);
     void setSilent(bool s);                                        // decode but do not open the sound device
+    void setMbeFallback(bool on);                                  // V/D mode 1 through the user's mbelib when the 'ysf' plug-in is not there (default on)
     void setVoiceMonitor(voice::Monitor* m);   // the monitor that picks and records the call (voice_monitor.h); default voice::monitor("ysf") while not silent
     void setAudioTap(std::function<void(const float* x, size_t n, int sampleRate)> cb);   // tests: the decoded voice
 

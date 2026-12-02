@@ -1,6 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // GNSS receiver, the measurement epoch: pseudoranges, the position solution, the clock estimate and the sky prediction.
 #include "gnss_rx_impl.h"
+#include "dect2/common/diag.h"
 #include "dect2/automation/engine.h"
+#include "dect2/gnss/gnss_velocity.h"
+#include "gnss_kalman.h"
 
 namespace dect2 {
 
@@ -26,6 +32,11 @@ void GnssReceiver::Impl::applyFix(double S, bool solved, GnssSolution& sl, std::
         fix.nSats = sl.nUsed;
         for (int s = 0; s < GnssSystems; s++) fix.nSatsPerSystem[s] = 0;
         for (size_t k = 0; k < obs.size(); k++) if (sl.used[k]) fix.nSatsPerSystem[meas[idx[k]].sys]++;
+        fix.usedPrns.clear();
+        for (size_t k = 0; k < obs.size(); k++) if (sl.used[k]) {
+            const int n = gnssNmeaSatNumber(meas[idx[k]].sys, meas[idx[k]].prn);
+            if (n > 0) fix.usedPrns.push_back(n);
+        }
         if (fix.nSatsPerSystem[GnssQzss] > 0) { fix.systemInFix[GnssQzss] = true; fix.clockBiasM[GnssQzss] = fix.clockBiasM[GnssGps]; }
         fix.ggtoApplied = false; fix.ggtoNs = ggtoValid ? ggtoAt(tr0) * 1e9 : 0.0;
         if (fix.nSatsPerSystem[GnssGalileo] > 0 && !sl.sysUsed[GnssGalileo]) {
@@ -43,6 +54,7 @@ void GnssReceiver::Impl::applyFix(double S, bool solved, GnssSolution& sl, std::
         fix.hdop = sl.hdop; fix.vdop = sl.vdop; fix.pdop = sl.pdop; fix.tdop = sl.tdop;
         fix.hErrM = sl.hErrM;
         fix.vErrM = sl.vErrM;
+        fix.hPlM = sl.hPlM; fix.vPlM = sl.vPlM;
         fix.residualRmsM = (float)sl.rmsResidual;
         std::string names;
         for (int s = 0; s < GnssSystems; s++) if (fix.nSatsPerSystem[s] > 0) names += std::string(names.empty() ? "" : " + ") + gnssSystemName(s);
@@ -75,12 +87,37 @@ void GnssReceiver::Impl::applyFix(double S, bool solved, GnssSolution& sl, std::
                     double sm = 0;
                     for (float o : offWin) sm += o;
                     clkOff = offNow; clkAvg = sm / (double)offWin.size(); clkValid = true;
-                } else offNow = NAN;
+                } else {
+                    DIAG_DEBUG_EVERY(352685, 10.0, "The receiver clock comparison gave an offset of %.0f ms, which is not plausible, so this reading is ignored.", (double)offNow);
+                    offNow = NAN;
+                }
             }
         }
         fix.timeValid = week > 0;
         if (fix.timeValid) gpsTimeToCalendar(week, tow, utc.valid ? utc.dtls : 18, &fix.year, &fix.month, &fix.day, &fix.hour, &fix.minute, &fix.second);
+        solveVelocity(sl, obs, meas, idx);
+        runKalman(S, sl, obs);
         fix.fixCount = (uint32_t)(++fixCount);
+        // the tracked sky for the GSV sentences: every channel, its azimuth and elevation when the ephemeris or almanac and the position give them
+        fix.trackedSky.clear();
+        for (auto& tr : trackers) {
+            if (fix.trackedSky.size() >= 64) break;
+            GnssSkySat k;
+            k.sys = tr->sys; k.prn = tr->prn;
+            const int key = keyOf(tr->sys, tr->prn, tr->fcn);
+            const SatNav& s = navOf(tr->sys, key);
+            const SolInfo& si = solOf(tr->sys, key);
+            if (fix.valid && s.hasEph) {
+                double pos[3], az, el;
+                if (tr->sys == GnssGlonass) gloEphemerisState(gloEph[key], gpsToGloTod(fix.gpsTow), pos, nullptr, nullptr);
+                else gpsEphemerisState(s.eph, fix.gpsTow - (tr->sys == GnssBeidou ? kBdtGpsSeconds : 0.0), pos, nullptr);
+                azElFromEcef(fix.ecef, pos, &az, &el);
+                k.hasAzEl = true; k.azDeg = (float)az; k.elDeg = (float)el;
+            } else if (si.has) { k.hasAzEl = true; k.azDeg = si.az; k.elDeg = si.el; }
+            k.cn0 = tr->cn0();
+            k.used = si.used && fix.valid;
+            fix.trackedSky.push_back(k);
+        }
         if (Feeds::get().wantGnss()) Feeds::get().gnss(fix);
         if (automation::wants(automation::FGnss) && fix.valid && (fix.fixCount % 10) == 1) {   // the automations: about every tenth fix
             automation::Event ev("gnss.fix");
@@ -101,7 +138,97 @@ void GnssReceiver::Impl::applyFix(double S, bool solved, GnssSolution& sl, std::
     } else if (fix.valid && S - lastFixSignal > 20.0) {
         fix.valid = false; fix.type = "no fix";
         logf("position fix lost");
+        DIAG(595353, "The position fix was lost because no new solution was computed for over 20 s, so the receiver reports no fix until it solves again.");
     }
+}
+
+// ------------------------------------------------------------------ carrier smoothing
+// The code pseudorange is noisy (metres) but unbiased; the carrier's CHANGE from one epoch to the next is good to millimetres. Hatch's filter blends
+// them: smoothed = range / n + (n - 1) / n * (smoothed before + the carrier's change), n growing to the window.
+// Two things the textbook form leaves out and this receiver needs. The pseudoranges here are taken against a reference time that is rounded and
+// re-chosen every epoch, and the radio's oscillator adds its own rate to every carrier: both move the code-minus-carrier change of EVERY satellite by
+// the same amount, so that common change is taken out first: the median over the satellites picks those that have not slipped, and their mean is
+// removed; what is left is each satellite's own noise, which is what the filter is for. And a satellite whose change then still differs by more than
+// 30 m has slipped a cycle count or was started again: its filter starts again. (The method and the first correction are those of gr-gpsrx's
+// hatch_smooth, measured there on air.)
+// "The same amount" holds only among satellites on ONE carrier: the oscillator's rate enters a carrier in proportion to its frequency, and a sample
+// clock that is off moves each band's carrier by its own mixing offset. So the common change is taken per carrier frequency (GPS, QZSS and Galileo E1
+// together; BeiDou B1I by itself), and GLONASS, whose satellites each have a carrier of their own, is left unsmoothed: with a +-5 kHz tuning error or
+// a 20 ppm sample clock its channels drift 2 m/s against each other, which smoothing turned into a position error of 60 - 190 m (test_gnss_glonass).
+void GnssReceiver::Impl::smoothPseudoranges(std::vector<GnssObs>& obs, std::vector<GnssMeasurement>& meas, const std::vector<size_t>& idx) {
+    const int M = smoothEpochs.load();
+    if (M <= 1) { hatch.clear(); for (size_t k = 0; k < obs.size(); k++) meas[idx[k]].smoothed = 1; return; }
+    const double kSlipM = 30.0;
+    const size_t n = obs.size();
+    std::vector<int> key(n);
+    std::vector<double> phaseM(n, 0.0), d(n, 0.0);
+    std::vector<char> has(n, 0);
+    std::vector<long long> group(n, 0);           // the carrier frequency in Hz: satellites of one group share the common term; 0: not smoothed
+    std::map<long long, std::vector<double>> ds;
+    for (size_t k = 0; k < n; k++) {
+        const GnssMeasurement& m = meas[idx[k]];
+        key[k] = m.sys * 256 + keyOf(m.sys, m.prn, m.fcn);
+        if (!m.hasCarrier || m.sys == GnssGlonass) continue;
+        double rf = 0;
+        for (auto& t : trackers) if (t->sys == m.sys && t->prn == m.prn && t->fcn == m.fcn) { rf = t->spec.rfHz; break; }
+        if (rf <= 0) continue;
+        group[k] = std::llround(rf);
+        phaseM[k] = -(kC / rf) * m.carrierCycles;
+        auto it = hatch.find(key[k]);
+        // The moment the broadcast offset between two time scales arrives (Galileo word type 10, the BeiDou A0GPS page), a satellite's range is
+        // moved onto the GPS clock: a step of the size of that offset (7.5 m in the simulator), too small to look like a slip, which the filter
+        // then held for the rest of its window - the Galileo satellites stood 7 - 15 m off in height (test_gnss_galileo). A new clock: a new filter.
+        if (it == hatch.end() || it->second.n < 1 || it->second.clockOf != obs[k].sys) continue;
+        d[k] = (obs[k].pr - it->second.prRaw) - (phaseM[k] - it->second.phaseM);
+        has[k] = 1;
+        ds[group[k]].push_back(d[k]);
+    }
+    std::map<long long, double> commonOf;         // only for a group with two satellites or more that were smoothed before
+    for (auto& g : ds) {
+        std::vector<double>& v = g.second;
+        if (v.size() < 2) continue;
+        std::sort(v.begin(), v.end());
+        const double med = v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+        // The MEAN of the satellites that have not slipped (the median only says which those are). A median is not linear: the medians of the
+        // epoch-to-epoch changes do not add up to the change of anything, so their sum wandered by 5 - 10 m in a minute (measured on the simulator).
+        // One group alone hides that in its clock; two groups (GPS and BeiDou) wandered apart, and the fix with a shared clock was 7 m off in height.
+        // The mean of changes is the change of the mean: its sum stays within the code noise of the group.
+        double sum = 0; int cnt = 0;
+        for (double x : v) if (std::fabs(x - med) < kSlipM) { sum += x; cnt++; }
+        commonOf[g.first] = cnt ? sum / cnt : med;
+    }
+    std::map<int, Hatch> next;
+    std::vector<Hatch> hs(n);
+    for (size_t k = 0; k < n; k++) {
+        Hatch h;
+        const double raw = obs[k].pr;
+        const auto cm = commonOf.find(group[k]);
+        const double common = cm == commonOf.end() ? 0.0 : cm->second;
+        if (has[k] && cm != commonOf.end() && std::fabs(d[k] - common) < kSlipM) {
+            const Hatch& p = hatch[key[k]];
+            h.n = std::min(p.n + 1, M);
+            h.prS = raw / h.n + (double)(h.n - 1) / h.n * (p.prS + (phaseM[k] - p.phaseM) + common);
+        } else {
+            h.n = 1; h.prS = raw;
+        }
+        h.prRaw = raw; h.phaseM = phaseM[k]; h.clockOf = obs[k].sys;
+        hs[k] = h;
+    }
+    // What the filters of a group have in common is put back on the code ranges every epoch. The common term above is an estimate, and what is
+    // left of its errors stays in every filter that was running at the time - the same in all of them, so harmless until a satellite joins: a new
+    // filter starts on its code range and does not have it. Measured on the simulator: Galileo joining GPS filters 40 s old stood 7 - 15 m off in
+    // height until the old filters forgot. So the mean of (smoothed - code range) over the running filters of a group is taken out of them: the
+    // satellites keep their smoothing against EACH OTHER, which is what steadies the position, and the group as a whole follows its code ranges.
+    std::map<long long, std::pair<double, int>> lag;
+    for (size_t k = 0; k < n; k++) if (group[k] != 0 && hs[k].n >= 2) { auto& l = lag[group[k]]; l.first += hs[k].prS - hs[k].prRaw; l.second++; }
+    for (size_t k = 0; k < n; k++) {
+        Hatch& h = hs[k];
+        if (group[k] != 0 && h.n >= 2) { const auto& l = lag[group[k]]; h.prS -= l.first / l.second; }
+        if (group[k] != 0) next[key[k]] = h;
+        obs[k].pr = h.prS;
+        meas[idx[k]].smoothed = h.n;
+    }
+    hatch.swap(next);       // a satellite that is not measured this epoch starts again when it returns
 }
 
 // ------------------------------------------------------------------ the fix
@@ -117,6 +244,8 @@ void GnssReceiver::Impl::measure(double S) {
         if (!t->transmitTime(S, &tow)) continue;
         GnssMeasurement m;
         m.sys = t->sys; m.prn = t->prn; m.fcn = t->fcn; m.rxTime = S; m.txTow = tow; m.dopplerHz = t->dopplerHz(); m.cn0 = t->cn0();
+        // only a phase-locked loop follows the carrier; a channel in pull-in (FLL) or after a phase drop starts its smoothing again
+        m.hasCarrier = t->carrierLocked() && t->carrierCycles(S, &m.carrierCycles);
         if (m.sys == GnssGlonass) m.txTow = std::fmod(tow, 86400.0);
         meas.push_back(m);
     }
@@ -181,6 +310,12 @@ void GnssReceiver::Impl::measure(double S) {
         obs.push_back(o);
         idx.push_back(i);
     }
+    smoothPseudoranges(obs, meas, idx);
+    // a satellite whose C/N0 dropped or whose residuals stayed large over the last epochs counts for less
+    for (auto& o : obs) {
+        auto it = satQuality.find(o.sys * 100 + o.prn);
+        if (it != satQuality.end()) o.weight *= it->second.factor();
+    }
     for (auto& s : sol) s = SolInfo();
     for (auto& s : gsol) s = SolInfo();
     for (auto& s : bsol) s = SolInfo();
@@ -194,11 +329,15 @@ void GnssReceiver::Impl::measure(double S) {
         for (int k = 0; k < 3; k++) opt.prior[k] = prior[k];
         opt.maskDeg = elMask.load();
         solved = gnssSolve(obs, opt, sl);
+        if (!solved) DIAG_DEBUG_EVERY(674781, 10.0, "The position solver found no solution from %zu satellites with ephemerides, so no fix is updated this second.", obs.size());
         if (solved) {
             double lat, lon, h;
             ecefToLla(sl.x, &lat, &lon, &h);
             // sanity: on or near the earth, residuals not absurd
-            if (!(h > -1000 && h < 30000) || sl.rmsResidual > 200.0) solved = false;
+            if (!(h > -1000 && h < 30000) || sl.rmsResidual > 200.0) {
+                DIAG_DEBUG_EVERY(846892, 10.0, "A position solution at %.0f m height with %.0f m residual was refused as implausible, so the previous fix is kept.", h, sl.rmsResidual);
+                solved = false;
+            }
         }
     }
     for (size_t k = 0; k < obs.size(); k++) {
@@ -206,10 +345,131 @@ void GnssReceiver::Impl::measure(double S) {
         SolInfo& si = solOf(meas[idx[k]].sys, obs[k].prn);
         si.used = sl.used[k] != 0; si.resid = (float)sl.residual[k]; si.az = (float)sl.azDeg[k]; si.el = (float)sl.elDeg[k]; si.has = true;
         meas[idx[k]].inFix = si.used; meas[idx[k]].residualM = sl.residual[k];
+        satQuality[obs[k].sys * 100 + obs[k].prn].add(meas[idx[k]].cn0, sl.residual[k]);
     }
     applyFix(S, solved, sl, obs, meas, idx, tr0);
     lastMeas = meas;
     if (measCb) measCb(meas);
+}
+
+// Velocity from the Doppler: one range-rate row per used satellite (GLONASS left out: each channel has a carrier and an error of its own), then the
+// weighted solve of gnss_velocity.cpp. The satellite velocity is the earth-fixed finite difference of its position either side of the transmit time.
+void GnssReceiver::Impl::solveVelocity(const GnssSolution& sl, const std::vector<GnssObs>& obs, const std::vector<GnssMeasurement>& meas, const std::vector<size_t>& idx) {
+    rrRows.clear();
+    std::map<int, RrPrev> nowCyc;
+    double tEpoch = 0, tRx = 0;
+    int nMid = 0;
+    for (size_t k = 0; k < obs.size(); k++) {
+        if (!sl.used[k]) continue;
+        const GnssMeasurement& m = meas[idx[k]];
+        if (m.sys == GnssGlonass) continue;
+        // the carrier's change since the last epoch gives the Doppler averaged over the epoch (the tracker's own value is its loop's instant, noisy
+        // at a few tenths of m/s); it is a midpoint value, so the satellite state is taken at the midpoint too and the user's change is extrapolated below
+        double dop = m.dopplerHz, dtAvg = 0;
+        if (m.hasCarrier) {
+            const int key = m.sys * 1000 + obs[k].prn;
+            nowCyc[key] = {m.rxTime, m.carrierCycles};
+            auto it = rrPrev.find(key);
+            if (it != rrPrev.end()) {
+                const double dt = m.rxTime - it->second.t;
+                if (dt > 0.5 && dt < 1.6) {
+                    const double avg = (m.carrierCycles - it->second.cycles) / dt;
+                    if (std::fabs(avg - m.dopplerHz) < 30.0) { dop = avg; dtAvg = dt; }
+                }
+            }
+        }
+        tRx = m.rxTime;
+        if (dtAvg > 0) { tEpoch += dtAvg; nMid++; }
+        const SatNav& s = navOf(m.sys, obs[k].prn);
+        double p1[3], p2[3], p3[3], c1, c2, c3;
+        const double tm = m.txTow - dtAvg * 0.5;
+        gpsEphemerisState(s.eph, tm - 0.25, p1, &c1);
+        gpsEphemerisState(s.eph, tm + 0.25, p2, &c2);
+        gpsEphemerisState(s.eph, tm, p3, &c3);
+        GnssRangeRateRow r;
+        r.index = (int)k;
+        r.group = m.sys == GnssBeidou ? 1 : 0;
+        double d[3] = {p3[0] - sl.x[0], p3[1] - sl.x[1], p3[2] - sl.x[2]};
+        const double rg = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (rg < 1e6) continue;
+        for (int a = 0; a < 3; a++) { r.u[a] = d[a] / rg; r.satVel[a] = (p2[a] - p1[a]) / 0.5; }
+        r.rangeRate = -dop * kC / carrierOf(m.sys, m.fcn);
+        r.elDeg = sl.elDeg[k]; r.cn0 = m.cn0;
+        const double se = std::sin(std::max(r.elDeg, 5.0) * 3.14159265358979 / 180.0);
+        r.weight = se * se * std::min(4.0, std::pow(10.0, (m.cn0 - 44.0) / 10.0));
+        rrRows.push_back(r);
+    }
+    rrPrev.swap(nowCyc);
+    GnssVelocity v = gnssVelocitySolve(rrRows, fix.latDeg, fix.lonDeg);
+    const GnssVelocity vm = v;
+    if (v.ok && v.used.size() == rrRows.size()) {      // the rows the solve rejected are not the filter's either
+        size_t w = 0;
+        for (size_t i = 0; i < rrRows.size(); i++) if (v.used[i]) rrRows[w++] = rrRows[i];
+        rrRows.resize(w);
+    }
+    // a carrier-averaged velocity belongs to the middle of the epoch: when moving, carry it forward by half an epoch with the change since the last one
+    if (v.ok && nMid * 2 >= (int)rrRows.size() && nMid > 0) {
+        const double dtE = tEpoch / nMid, tNow = tRx;
+        if (v.speedMps > 1.0 && tNow - velMidPrevT > 0.5 && tNow - velMidPrevT < 1.6) {
+            const double f = 0.5 * dtE / (tNow - velMidPrevT);
+            for (int a = 0; a < 3; a++) v.enu[a] += f * (v.enu[a] - velMidPrev[a]);
+            v.speedMps = std::sqrt(v.enu[0] * v.enu[0] + v.enu[1] * v.enu[1]);
+            v.courseDeg = std::fmod(std::atan2(v.enu[0], v.enu[1]) * 180.0 / 3.14159265358979 + 360.0, 360.0);
+            v.vertSpeedMps = v.enu[2];
+        }
+        velMidPrevT = tNow;
+        // keep the unextrapolated midpoint velocity for the next epoch
+        for (int a = 0; a < 3; a++) velMidPrev[a] = vm.enu[a];
+    }
+
+    fix.hasVelocity = v.ok;
+    if (!v.ok) { fix.speedMps = 0; fix.courseDeg = 0; fix.vertSpeedMps = 0; fix.velSats = 0; fix.velSigmaMps = 0; for (int a = 0; a < 3; a++) fix.velEnuMps[a] = 0; return; }
+    fix.speedMps = v.speedMps; fix.courseDeg = v.courseDeg; fix.vertSpeedMps = v.vertSpeedMps;
+    for (int a = 0; a < 3; a++) fix.velEnuMps[a] = v.enu[a];
+    fix.velSigmaMps = v.sigmaEnuMps; fix.velSats = v.nUsed;
+}
+
+// The Kalman filter (gnss_kalman.cpp) takes the least-squares fix, the pseudorange rows and the Doppler range-rate rows of the epoch. The fix keeps the
+// least-squares numbers in its plain* fields and carries the filtered ones; `prior` stays the least-squares position so the filter never feeds the solver.
+void GnssReceiver::Impl::runKalman(double S, const GnssSolution& sl, const std::vector<GnssObs>& obs) {
+    fix.plainLatDeg = fix.latDeg; fix.plainLonDeg = fix.lonDeg; fix.plainHeightM = fix.heightM;
+    fix.plainSpeedMps = fix.speedMps; fix.plainCourseDeg = fix.courseDeg; fix.plainVertSpeedMps = fix.vertSpeedMps;
+    fix.kalmanUsed = false;
+    if (!kalmanOn.load()) { kalman.reset(); return; }
+    GnssKfIn in;
+    in.t = S;
+    for (int a = 0; a < 3; a++) in.lsX[a] = sl.x[a];
+    for (int k = 0; k < 4; k++) in.lsBias[k] = sl.bias[k];
+    in.sigmaUere = sl.sigmaUere;
+    const double la = fix.latDeg * 3.14159265358979 / 180.0, lo = fix.lonDeg * 3.14159265358979 / 180.0;
+    const double sla = std::sin(la), cla = std::cos(la), slo = std::sin(lo), clo = std::cos(lo);
+    in.haveVel = fix.hasVelocity;
+    if (fix.hasVelocity) {
+        const double e = fix.velEnuMps[0], n = fix.velEnuMps[1], u = fix.velEnuMps[2];
+        in.lsVel[0] = -slo * e - sla * clo * n + cla * clo * u;
+        in.lsVel[1] = clo * e - sla * slo * n + cla * slo * u;
+        in.lsVel[2] = cla * n + sla * u;
+        in.plainSpeed = fix.speedMps; in.velSigma = fix.velSigmaMps;
+    }
+    for (size_t k = 0; k < obs.size() && k < sl.used.size(); k++) {
+        if (!sl.used[k] || obs[k].sys < 0 || obs[k].sys > 3) continue;
+        GnssKfPr p;
+        p.sys = obs[k].sys; p.pr = obs[k].pr - obs[k].iono - obs[k].tropo;
+        for (int a = 0; a < 3; a++) p.sat[a] = obs[k].sat[a];
+        const double se = std::sin(std::max(sl.elDeg[k], 3.0) * 3.14159265358979 / 180.0);
+        p.weight = se * se * obs[k].weight; p.lsResidual = sl.residual[k];
+        in.pr.push_back(p);
+    }
+    in.rr = rrRows;
+    GnssKfOut o;
+    if (!kalman.update(in, o)) { kalman.reset(); return; }
+    double lat, lon, h;
+    ecefToLla(o.x, &lat, &lon, &h);
+    if (!(h > -1000 && h < 30000)) { kalman.reset(); return; }
+    fix.kalmanUsed = true;
+    for (int a = 0; a < 3; a++) fix.ecef[a] = o.x[a];
+    fix.latDeg = lat; fix.lonDeg = lon; fix.heightM = h;
+    // the velocity stays the Doppler one: carrier-averaged, it is already better than the filter's (which only uses it to carry the position forward)
 }
 
 // The receiver's own frequency error from the Doppler of the satellites: measured minus what the geometry says, and the clock drift

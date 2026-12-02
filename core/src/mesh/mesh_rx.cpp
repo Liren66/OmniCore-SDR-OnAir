@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Mesh (LoRa) receiver: the channel plan of the region, one channel filter per frequency and bandwidth, one LoRa demodulator per
 // setting, the packet layer on every good frame, and the tables of MeshTelemetry.
 #include "dect2/session/mode_adapters.h"
@@ -377,6 +380,8 @@ struct MeshReceiver::Impl {
         row.detail = pk.detail;
         row.viaMqtt = pk.viaMqtt; row.nextHop = pk.nextHop; row.relayNode = pk.relayNode;
         row.path = pk.path;
+        row.dm = pk.dm; row.pki = pk.pki; row.wantAck = pk.wantAck; row.channelHash = pk.channelHash; row.routeType = pk.routeType; row.pathLen = pk.pathHashCount;
+        row.payloadLen = pk.payloadLen; row.srcHash = pk.srcHash; row.dstHash = pk.dstHash; row.dmFor = pk.dmFor; row.dmKey = pk.dmKey;
         count(proto_, pk.type.empty() ? "?" : pk.type);
         const int hops = proto_ == 1 ? (pk.hopStart > 0 && pk.hopLimit >= 0 && pk.hopStart >= pk.hopLimit ? pk.hopStart - pk.hopLimit : -1)
                                           : pk.pathHashCount;
@@ -488,6 +493,7 @@ struct MeshReceiver::Impl {
                 s.st.isObject = isObj;
                 s.st.via = isObj ? r.aprsSource : std::string();
                 if (r.batteryPct >= 0) s.batteryPct = r.batteryPct;
+                if (!a.micEStatus.empty()) s.micEStatus = a.micEStatus;
                 if (a.hasPos) {
                     s.st.hasPos = true; s.st.lat = a.lat; s.st.lon = a.lon;
                     s.st.hasAlt = a.hasAlt; s.st.altM = a.altM;
@@ -748,7 +754,8 @@ void MeshReceiver::setLogCallback(std::function<void(const std::string&)> cb) { 
 void MeshReceiver::setFrameCallback(std::function<void(int, const std::vector<uint8_t>&, float, double)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->frameCb = std::move(cb); }
 void MeshReceiver::setTunedHz(double hz) { std::lock_guard<std::mutex> lk(p_->mu); p_->tunedHz = hz; p_->dirty = true; }
 void MeshReceiver::setRegion(int r) { std::lock_guard<std::mutex> lk(p_->mu); p_->region = r >= 1 && r <= 3 ? r : 0; p_->dirty = true; }
-void MeshReceiver::setTableScale(int scale) { p_->capScale = std::max(1, std::min(20, scale)); }
+void MeshReceiver::setTableScale(int scale) { p_->capScale = std::max(1, std::min(200, scale)); }   // (#455: up to 200 times)
+int MeshReceiver::tableScale() const { return p_->capScale.load(); }
 void MeshReceiver::setProtocols(int mask) { std::lock_guard<std::mutex> lk(p_->mu); p_->protocols = mask & 31; p_->dirty = true; }
 void MeshReceiver::setPresetSearch(bool all) { std::lock_guard<std::mutex> lk(p_->mu); p_->presetSearch = all; p_->dirty = true; }
 void MeshReceiver::setMeshtasticPlan(const std::string& region, const std::string& preset) {

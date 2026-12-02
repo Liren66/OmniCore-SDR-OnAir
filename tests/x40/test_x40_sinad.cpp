@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // FM SINAD meter: SINAD, deviation, THD and carrier offset against a generated FM signal (1 kHz tone, 3 kHz deviation) with known distortion and noise, against the FM noise theory
 // (the noise in the demodulated 300 - 3000 Hz band is N0 (f2^3 - f1^3) / (3 A^2) in Hz^2), at three input rates, with a carrier offset and drift; the 12 dB crossing; noise alone. Simulated signals only.
 #include "x40_gen3.h"
@@ -14,7 +17,7 @@ struct FmSrc {
             const double t = t0 + i / fs, w = 2 * kPi * tone * t;
             const double m = std::sin(w) + h2 * std::sin(2 * w + 0.4) + h3 * std::sin(3 * w + 1.1);              // the audio, with its distortion
             ph += 2 * kPi * (lo + drift * t + dev * m) / fs;
-            x[i] = cf32((float)std::cos(ph), (float)std::sin(ph)) + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = cf32((float)std::cos(ph), (float)std::sin(ph)) + cg(rng, sg, sg);
         }
         return x;
     }

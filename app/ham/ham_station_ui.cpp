@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The 4.0 station layer of the Ham view: see ham_station_ui.h.
 #include "ham_station_ui.h"
 #include "ham_ops_ui.h"
+#include "../ui/view_switch.h"
 #include "../platform/platform.h"
 #include "dect2/geo/maidenhead.h"
 #include "dect2/ham/ham.h"
@@ -13,6 +17,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include "../ui/font_size.h"
 
 using namespace dect2;
 
@@ -155,7 +160,7 @@ void hamStationSave() {
 void hamStationHeader(App& a, double txAudioHz, const std::string& modeClass, double rxDb) {
     HamOps& o = hamOps();
     const double hz = a.freqMhz * 1e6;
-    ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.8f);
+    ImGui::PushFont(nullptr, fontBase() * 1.8f);
     ImGui::Text("%.4f", a.freqMhz);
     ImGui::PopFont();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The dial frequency (MHz). The band bar below goes to the frequency you last used on that band in this mode."));
@@ -260,7 +265,7 @@ void hamMoreModesCombo(App& a) {
             for (const auto& d : allModes())
                 if (d.name && !strcmp(d.name, m.screen)) {
                     selectMode(a, d.family, d.subId);
-                    hamViewFlag() = false;
+                    setView(View::Rx);
                     hamToast(std::string(m.name) + ": opened its own screen. The Ham view keeps your log and spots.");
                     break;
                 }

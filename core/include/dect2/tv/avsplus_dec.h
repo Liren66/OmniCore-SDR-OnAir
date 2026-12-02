@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // AVS+ video (DTMB television in China, PMT stream_type 0x42, sequence header profile_id 0x48) through an OPTIONAL FFmpeg add-on.
 // The FFmpeg inside OnAir decodes AVS1 only in its JiZhun profile (profile 0x20) and OnAir ships no patented codec. As with AC-4 (ac4_dec.h): the
 // user may put libavcodec + libavutil, built from an FFmpeg patched for AVS+ (github.com/maliwen2015/ffmpeg_cavs_dra: a patch for FFmpeg 7.1.2 that
@@ -68,6 +71,38 @@ public:
     bool receive(AvsPicture& out);
     std::string error() const;
     uint64_t sent = 0, pictures = 0;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+// ---- Other decoders of the same add-on library (AC-3 / E-AC-3 audio on Android, #577 / #684). The add-on's libavcodec is searched in the same folders;
+// a decoder name has its own state ("ac3", "eac3"). Never bundled: only used when the user installed it.
+bool addonDecoderAvailable(const std::string& name);
+
+struct AddonPcm {
+    int sampleRate = 0;              // from the AC-3 sync header (fscod)
+    int channels = 2;                // always 2: the decoder's channels are downmixed to stereo
+    std::vector<int16_t> samples;    // interleaved S16
+    int64_t pts = INT64_MIN;
+};
+
+// The AC-3 / E-AC-3 sync frame header: sample rate (fscod) and channel layout (acmod, lfeon). False when not a frame.
+struct Ac3Header { int sampleRate = 0, acmod = 0, lfe = 0, channels = 0; bool eac3 = false; };
+bool parseAc3Header(const uint8_t* d, size_t n, Ac3Header& h);
+
+class AddonAudioDecoder {
+public:
+    AddonAudioDecoder();
+    ~AddonAudioDecoder();
+    AddonAudioDecoder(const AddonAudioDecoder&) = delete;
+    AddonAudioDecoder& operator=(const AddonAudioDecoder&) = delete;
+    bool open(const std::string& decoderName);   // "ac3" or "eac3"
+    bool isOpen() const;
+    void flush();
+    bool send(const uint8_t* frame, size_t size, int64_t pts);    // one whole sync frame
+    bool receive(AddonPcm& out);                                  // false when the decoder wants more
+    std::string error() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

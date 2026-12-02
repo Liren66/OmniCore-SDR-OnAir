@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The hover preview of the appearance choices (docs/UI-PREVIEW-4.0.md): hovering a palette, light / high contrast, layout, Classic or
 // Unified, font look, text size, touch, Easy mode, waterfall colour map, trace colour or tuner style shows a small live picture of the
 // interface with that choice. This header is the pure half: the settings in use (Look), the hovered option applied to a copy of them
@@ -20,7 +23,7 @@ struct Look {
     int mode = 0;             // 0 dark, 1 light (App::lightUi), 2 high contrast (App::highContrast)
     int variant = 0;          // App::uiVariant: 0 sidebar ... 7 panel
     bool unified = false;     // App::layoutUnified
-    int typography = 0;       // the "uiTypography" preference: 0 current, 1 clean, 2 compact
+    int typography = 1;       // the "uiTypography" preference: 0 current, 1 clean (default), 2 compact
     float textScale = 1.f;    // App::uiTextScale
     bool touch = false;       // App::touchUi
     float touchScale = 1.35f; // App::touchScale

@@ -19,6 +19,8 @@
 #include "dect2/atv/atv_rx.h"
 #include "dect2/avroad/avroad_rx.h"
 #include "dect2/bletrk/bletrk_live.h"
+#include "dect2/cell/cell_rx.h"
+#include "dect2/cmmb/cmmb_rx.h"
 #include "dect2/cp16/cp16_rx.h"
 #include "dect2/cquam/cquam_rx.h"
 #include "dect2/cw/cw_rx.h"
@@ -29,14 +31,17 @@
 #include "dect2/dtmb/dtmb_rx.h"
 #include "dect2/dvbc/dvbc_rx.h"
 #include "dect2/dvbc2/dvbc2_rx.h"
+#include "dect2/dvbnip/dvbnip_rx.h"
 #include "dect2/dvbs/dvbs_rx.h"
 #include "dect2/dvbsh/dvbsh_engine.h"
 #include "dect2/edacs/edacs_rx.h"
 #include "dect2/elektro/elektro_rx.h"
+#include "dect2/espnow/espnow_rx.h"
 #include "dect2/fbr/fbr_rx.h"
 #include "dect2/flarm/flarm_rx.h"
 #include "dect2/fpv/fpv_live.h"
 #include "dect2/fsq/fsq_rx.h"
+#include "dect2/fusion/fusion_rx.h"
 #include "dect2/fygeo/fygeo_rx.h"
 #include "dect2/general/general_rx.h"
 #include "dect2/globalstar/globalstar_rx.h"
@@ -56,6 +61,7 @@
 #include "dect2/iono/iono_rx.h"
 #include "dect2/iridium/iridium_rx.h"
 #include "dect2/ism/ism_rx.h"
+#include "dect2/lrfhss/lrfhss_rx.h"
 #include "dect2/m17/m17_rx.h"
 #include "dect2/marine/marine_rx.h"
 #include "dect2/mesh/mesh_rx.h"
@@ -64,10 +70,13 @@
 #include "dect2/mpt1327/mpt1327_engine.h"
 #include "dect2/mscatter/mscatter_live.h"
 #include "dect2/mt63/mt63_rx.h"
+#include "dect2/muse/muse_rx.h"
 #include "dect2/ndb/ndb_rx.h"
 #include "dect2/nfc/nfc_engine.h"
 #include "dect2/orbcomm/orbcomm_rx.h"
+#include "dect2/p25/p25_rx.h"
 #include "dect2/p25p2/p25p2_rx.h"
+#include "dect2/p3i/p3i_rx.h"
 #include "dect2/packet/packet_rx.h"
 #include "dect2/pactor/pactor_rx.h"
 #include "dect2/pager/pager_rx.h"
@@ -76,6 +85,7 @@
 #include "dect2/rclink/rc_rx.h"
 #include "dect2/rid/rid_rx.h"
 #include "dect2/roshf/roshf_rx.h"
+#include "dect2/rpr/rpr_rx.h"
 #include "dect2/same/same_rx.h"
 #include "dect2/sarsat/sarsat_rx.h"
 #include "dect2/satmisc/satdetect_live.h"
@@ -96,11 +106,13 @@
 #include "dect2/vdes/vdes_rx.h"
 #include "dect2/vdl2/vdl2_rx.h"
 #include "dect2/vor/vor_rx.h"
+#include "dect2/whart/whart_rx.h"
 #include "dect2/wifi/wifi_rx.h"
 #include "dect2/wisun/wisun_rx.h"
 #include "dect2/wmbus/wmbus_live.h"
 #include "dect2/x40/x40_rx.h"
 #include "dect2/xlink/xlink_rx.h"
+#include "dect2/zigbee/zigbee_rx.h"
 #include "dect2/zwave/zwave_rx.h"
 namespace dect2::webschema {
 namespace {
@@ -125,13 +137,14 @@ static bool set_7(Engine& e, const std::string& n, double v) {
     if (n == "setBlocking") { call(r, &Rx<decltype(r)>::setBlocking, v); return true; }
     return false;
 }
-static const char kOpt_8[] = R"JSON([{"n":"setAutoWidth","k":"bool","l":"Auto Width","h":"the channel width (8 or 6 MHz) follows the occupied band of the input while nothing is locked; any thread","u":"MHz","t":"s"}])JSON";
+static const char kOpt_8[] = R"JSON([{"n":"setAutoWidth","k":"bool","l":"Auto Width","h":"the channel width (8 or 6 MHz) follows the occupied band of the input while nothing is locked; any thread","u":"MHz","t":"s"},{"n":"setLossless","k":"bool","l":"Lossless","t":"s"}])JSON";
 static bool set_8(Engine& e, const std::string& n, double v) {
     auto& r = e.dtmb();
     if (n == "setAutoWidth") { call(r, &Rx<decltype(r)>::setAutoWidth, v); return true; }
+    if (n == "setLossless") { call(r, &Rx<decltype(r)>::setLossless, v); return true; }
     return false;
 }
-static const char kOpt_9[] = R"JSON([{"n":"setDeinterlace","k":"int","l":"Deinterlace","h":"0 weave (default), 1 bob","t":"s"},{"n":"setNoiseReduction","k":"int","l":"Noise Reduction","h":"temporal noise reduction of the picture: -1 automatic (default; by the video S/N), 0 off, 1 light, 2 medium, 3 strong","t":"s"},{"n":"setBlackSetup","k":"int","l":"Black Setup","h":"-1 by system (7.5 IRE in M), 0 none, 1 7.5 IRE","t":"s"},{"n":"setChromaDelayNs","k":"num","l":"Chroma Delay Ns","h":"< 0: what the standard says (170 ns)","t":"s"},{"n":"setColour","k":"bool","l":"Colour","t":"a"},{"n":"setSaturation","k":"num","l":"Saturation","h":"1 = as sent","t":"a"},{"n":"setHue","k":"num","l":"Hue","h":"NTSC tint","t":"a"},{"n":"setChannelWidth","k":"int","l":"Channel Width","h":"6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)","u":"MHz","t":"a"},{"n":"setSoundSystem","k":"int","l":"Sound System","h":"0 automatic (NICAM-728 or A2 when there, else the FM sound), 1 the FM / AM sound carrier only","t":"a"},{"n":"setDualSound","k":"int","l":"Dual Sound","h":"two-language NICAM or A2: 0 the first channel (sound A), 1 the second (sound B)","t":"a"},{"n":"setDetector","k":"int","l":"Detector","h":"0 automatic (synchronous when the carrier is locked), 1 envelope detector only","t":"a"},{"n":"setModulation","k":"int","l":"Modulation","t":"a"}])JSON";
+static const char kOpt_9[] = R"JSON([{"n":"setDeinterlace","k":"int","l":"Deinterlace","h":"0 weave (default), 1 bob","t":"s"},{"n":"setNoiseReduction","k":"int","l":"Noise Reduction","h":"temporal noise reduction of the picture: -1 automatic (default; by the video S/N), 0 off, 1 light, 2 medium, 3 strong","t":"s"},{"n":"setBlackSetup","k":"int","l":"Black Setup","h":"-1 by system (7.5 IRE in M), 0 none, 1 7.5 IRE","t":"s"},{"n":"setChromaDelayNs","k":"num","l":"Chroma Delay Ns","h":"< 0: what the standard says (170 ns)","t":"s"},{"n":"setColour","k":"bool","l":"Colour","t":"a"},{"n":"setComb3d","k":"bool","l":"Comb3d","t":"a"},{"n":"setSaturation","k":"num","l":"Saturation","h":"1 = as sent","t":"a"},{"n":"setHue","k":"num","l":"Hue","h":"NTSC tint","t":"a"},{"n":"setChannelWidth","k":"int","l":"Channel Width","h":"6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)","u":"MHz","t":"a"},{"n":"setSoundSystem","k":"int","l":"Sound System","h":"0 automatic (NICAM-728 or A2 when there, else the FM sound), 1 the FM / AM sound carrier only","t":"a"},{"n":"setSoundGate","k":"bool","l":"Sound Gate","h":"FM sound: the noise gate mutes the sound between words (off by default; the click suppressor always runs)","t":"a"},{"n":"setSoundPll","k":"bool","l":"Sound Pll","h":"FM sound: a phase-locked loop demodulates instead of the discriminator, for weak signals (off by default)","t":"a"},{"n":"setDualSound","k":"int","l":"Dual Sound","h":"two-language NICAM or A2: 0 the first channel (sound A), 1 the second (sound B)","t":"a"},{"n":"setDetector","k":"int","l":"Detector","h":"0 automatic (synchronous when the carrier is locked), 1 envelope detector only","t":"a"},{"n":"setModulation","k":"int","l":"Modulation","t":"a"}])JSON";
 static bool set_9(Engine& e, const std::string& n, double v) {
     auto& r = e.atv();
     if (n == "setDeinterlace") { call(r, &Rx<decltype(r)>::setDeinterlace, v); return true; }
@@ -139,10 +152,13 @@ static bool set_9(Engine& e, const std::string& n, double v) {
     if (n == "setBlackSetup") { call(r, &Rx<decltype(r)>::setBlackSetup, v); return true; }
     if (n == "setChromaDelayNs") { call(r, &Rx<decltype(r)>::setChromaDelayNs, v); return true; }
     if (n == "setColour") { call(r, &Rx<decltype(r)>::setColour, v); return true; }
+    if (n == "setComb3d") { call(r, &Rx<decltype(r)>::setComb3d, v); return true; }
     if (n == "setSaturation") { call(r, &Rx<decltype(r)>::setSaturation, v); return true; }
     if (n == "setHue") { call(r, &Rx<decltype(r)>::setHue, v); return true; }
     if (n == "setChannelWidth") { call(r, &Rx<decltype(r)>::setChannelWidth, v); return true; }
     if (n == "setSoundSystem") { call(r, &Rx<decltype(r)>::setSoundSystem, v); return true; }
+    if (n == "setSoundGate") { call(r, &Rx<decltype(r)>::setSoundGate, v); return true; }
+    if (n == "setSoundPll") { call(r, &Rx<decltype(r)>::setSoundPll, v); return true; }
     if (n == "setDualSound") { call(r, &Rx<decltype(r)>::setDualSound, v); return true; }
     if (n == "setDetector") { call(r, &Rx<decltype(r)>::setDetector, v); return true; }
     if (n == "setModulation") { call(r, &Rx<decltype(r)>::setModulation, v); return true; }
@@ -160,29 +176,33 @@ static bool set_11(Engine& e, const std::string& n, double v) {
     if (n == "setChannelFilterHz") { call(r, &Rx<decltype(r)>::setChannelFilterHz, v); return true; }
     return false;
 }
-static const char kOpt_12[] = R"JSON([{"n":"setCorrection","k":"int","l":"Correction","h":"error correction of DF11 / 17 / 18: 0 off, 1 one bit, 2 up to three bits among the least certain ones (the app default)","t":"s"},{"n":"setDropSec","k":"num","l":"Drop Sec","h":"the display option: how long a silent aircraft stays in the table and on the map (0: the expiry above; a huge value: never)","u":"s","t":"s"},{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft that has been silent this long leaves the table (default 60)","t":"s"},{"n":"setCoherent","k":"bool","l":"Coherent","t":"s"},{"n":"setOverlap","k":"bool","l":"Overlap","h":"test knob: overlapping-reply recovery (AdsbDemod::setOverlap), on by default","t":"a"},{"n":"setEffort","k":"int","l":"Effort","t":"a"}])JSON";
+static const char kOpt_12[] = R"JSON([{"n":"setCorrection","k":"int","l":"Correction","h":"error correction of DF11 / 17 / 18: 0 off, 1 one bit, 2 up to three bits among the least certain ones (the app default), 3 up to five for known aircraft whose altitude fits","t":"s"},{"n":"setDropSec","k":"num","l":"Drop Sec","h":"the display option: how long a silent aircraft stays in the table and on the map (0: the expiry above; a huge value: never)","u":"s","t":"s"},{"n":"setLearnModeS","k":"bool","l":"Learn Mode S","h":"Show radar-only (Mode S) aircraft","t":"s"},{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft that has been silent this long leaves the table (default 60)","t":"s"},{"n":"setCoherent","k":"bool","l":"Coherent","t":"a"},{"n":"setOverlap","k":"bool","l":"Overlap","h":"test knob: overlapping-reply recovery (AdsbDemod::setOverlap), on by default","t":"a"},{"n":"setEffort","k":"int","l":"Effort","t":"a"}])JSON";
 static bool set_12(Engine& e, const std::string& n, double v) {
     auto& r = e.adsb();
     if (n == "setCorrection") { call(r, &Rx<decltype(r)>::setCorrection, v); return true; }
     if (n == "setDropSec") { call(r, &Rx<decltype(r)>::setDropSec, v); return true; }
+    if (n == "setLearnModeS") { call(r, &Rx<decltype(r)>::setLearnModeS, v); return true; }
     if (n == "setExpiry") { call(r, &Rx<decltype(r)>::setExpiry, v); return true; }
     if (n == "setCoherent") { call(r, &Rx<decltype(r)>::setCoherent, v); return true; }
     if (n == "setOverlap") { call(r, &Rx<decltype(r)>::setOverlap, v); return true; }
     if (n == "setEffort") { call(r, &Rx<decltype(r)>::setEffort, v); return true; }
     return false;
 }
-static const char kOpt_13[] = R"JSON([{"n":"setSystems","k":"int","l":"Systems","h":"gnssSystemBit() of the wanted systems (default: all that the build supports)","t":"s"},{"n":"setSearchRange","k":"num","l":"Search Range","h":"half width of the first search window (default 10 kHz); wider ones follow while nothing is found","u":"kHz","t":"s"},{"n":"setElevationMask","k":"num","l":"Elevation Mask","h":"satellites below this elevation are not used in the fix (default 5)","t":"s"}])JSON";
+static const char kOpt_13[] = R"JSON([{"n":"setSystems","k":"int","l":"Systems","h":"gnssSystemBit() of the wanted systems (default: all that the build supports)","t":"s"},{"n":"setSearchRange","k":"num","l":"Search Range","h":"half width of the first search window (default 10 kHz); wider ones follow while nothing is found","u":"kHz","t":"s"},{"n":"setElevationMask","k":"num","l":"Elevation Mask","h":"satellites below this elevation are not used in the fix (default 5)","t":"s"},{"n":"setCarrierSmoothing","k":"int","l":"Carrier Smoothing","t":"s"},{"n":"setKalman","k":"bool","l":"Kalman","t":"a"}])JSON";
 static bool set_13(Engine& e, const std::string& n, double v) {
     auto& r = e.gnss();
     if (n == "setSystems") { call(r, &Rx<decltype(r)>::setSystems, v); return true; }
     if (n == "setSearchRange") { call(r, &Rx<decltype(r)>::setSearchRange, v); return true; }
     if (n == "setElevationMask") { call(r, &Rx<decltype(r)>::setElevationMask, v); return true; }
+    if (n == "setCarrierSmoothing") { call(r, &Rx<decltype(r)>::setCarrierSmoothing, v); return true; }
+    if (n == "setKalman") { call(r, &Rx<decltype(r)>::setKalman, v); return true; }
     return false;
 }
-static const char kOpt_14[] = R"JSON([{"n":"setToneDetection","k":"bool","l":"Tone Detection","h":"symbols decided by tone energies (default on; off: the discriminator only, as in 3.9); applies to channels opened afterwards","t":"s"},{"n":"setKindMask","k":"int","l":"Kind Mask","t":"s"},{"n":"setMaxChannels","k":"int","l":"Max Channels","h":"1 to 8 (default 8)","t":"s"}])JSON";
+static const char kOpt_14[] = R"JSON([{"n":"setToneDetection","k":"bool","l":"Tone Detection","h":"symbols decided by tone energies (default on; off: the discriminator only, as in 3.9); applies to channels opened afterwards","t":"s"},{"n":"setSoftDecisions","k":"bool","l":"Soft Decisions","t":"s"},{"n":"setKindMask","k":"int","l":"Kind Mask","t":"s"},{"n":"setMaxChannels","k":"int","l":"Max Channels","h":"1 to 8 (default 8)","t":"s"}])JSON";
 static bool set_14(Engine& e, const std::string& n, double v) {
     auto& r = e.sonde();
     if (n == "setToneDetection") { call(r, &Rx<decltype(r)>::setToneDetection, v); return true; }
+    if (n == "setSoftDecisions") { call(r, &Rx<decltype(r)>::setSoftDecisions, v); return true; }
     if (n == "setKindMask") { call(r, &Rx<decltype(r)>::setKindMask, v); return true; }
     if (n == "setMaxChannels") { call(r, &Rx<decltype(r)>::setMaxChannels, v); return true; }
     return false;
@@ -220,16 +240,18 @@ static bool set_18(Engine& e, const std::string& n, double v) {
     if (n == "setSearchSpan") { call(r, &Rx<decltype(r)>::setSearchSpan, v); return true; }
     return false;
 }
-static const char kOpt_19[] = R"JSON([{"n":"setSearchLimit","k":"num","l":"Search Limit","h":"0 = whole input; else the band search only looks within +-hz of 0 (the Inmarsat window's pass-band: the rest of its input is empty)","t":"s"}])JSON";
+static const char kOpt_19[] = R"JSON([{"n":"setFastAcquisition","k":"bool","l":"Fast Acquisition","t":"s"},{"n":"setSearchLimit","k":"num","l":"Search Limit","h":"0 = whole input; else the band search only looks within +-hz of 0 (the Inmarsat window's pass-band: the rest of its input is empty)","t":"s"}])JSON";
 static bool set_19(Engine& e, const std::string& n, double v) {
     auto& r = e.aero();
+    if (n == "setFastAcquisition") { call(r, &Rx<decltype(r)>::setFastAcquisition, v); return true; }
     if (n == "setSearchLimit") { call(r, &Rx<decltype(r)>::setSearchLimit, v); return true; }
     return false;
 }
-static const char kOpt_20[] = R"JSON([{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"burst detection threshold over the noise floor per FFT bin (default 13)","u":"dB","t":"s"}])JSON";
+static const char kOpt_20[] = R"JSON([{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"burst detection threshold over the noise floor per FFT bin (default 13)","u":"dB","t":"s"},{"n":"setSoftDecisions","k":"bool","l":"Soft Decisions","t":"s"}])JSON";
 static bool set_20(Engine& e, const std::string& n, double v) {
     auto& r = e.iridium();
     if (n == "setThresholdDb") { call(r, &Rx<decltype(r)>::setThresholdDb, v); return true; }
+    if (n == "setSoftDecisions") { call(r, &Rx<decltype(r)>::setSoftDecisions, v); return true; }
     return false;
 }
 static const char kOpt_21[] = R"JSON([{"n":"setRegion","k":"int","l":"Region","h":"0 EU (default), 1 US (also LoRaWAN EU868 / US915), 2 ANZ (no LoRaWAN), 3 ANZ with MeshCore Mid","t":"s"},{"n":"setProtocols","k":"mask","c":[{"v":1,"l":"Meshtastic"},{"v":2,"l":"MeshCore"},{"v":4,"l":"LoRa APRS"},{"v":8,"l":"MeshCom"},{"v":16,"l":"LoRaWAN"}],"l":"Protocols","h":"1 Meshtastic, 2 MeshCore, 4 LoRa APRS, 8 MeshCom, 16 LoRaWAN (default 15: all but LoRaWAN)","t":"s"},{"n":"setPresetSearch","k":"bool","l":"Preset Search","h":"also the other Meshtastic presets of the region (more CPU)","t":"s"}])JSON";
@@ -267,21 +289,24 @@ static bool set_25(Engine& e, const std::string& n, double v) {
     if (n == "setEmphasis") { call(r, &Rx<decltype(r)>::setEmphasis, v); return true; }
     return false;
 }
-static const char kOpt_26[] = R"JSON([{"n":"setDecoders","k":"int","l":"Decoders","h":"which decoders run: 1 RTTY, 2 SSTV, 4 FreeDV, 8 FT8 / FT4 / FT2 / WSPR, 16 HamDRM, 32 the keyboard modes (default 31: all but the keyboard modes)","t":"s"},{"n":"setDemod","k":"int","l":"Demod","h":"the front end's demodulator (HfDemod, hf_demod.h): USB (default), LSB, NFM, AM; Auto counts as USB","t":"s"},{"n":"setDialHz","k":"num","l":"Dial Hz","u":"Hz","t":"s"}])JSON";
+static const char kOpt_26[] = R"JSON([{"n":"setSstvNoiseFilter","k":"bool","l":"Sstv Noise Filter","h":"SSTV picture filter (on by default); takes effect at once, from any thread","t":"s"},{"n":"setDecoders","k":"int","l":"Decoders","h":"which decoders run: 1 RTTY, 2 SSTV, 4 FreeDV, 8 FT8 / FT4 / FT2 / WSPR, 16 HamDRM, 32 the keyboard modes (default 31: all but the keyboard modes)","t":"s"},{"n":"setDemod","k":"int","l":"Demod","h":"the front end's demodulator (HfDemod, hf_demod.h): USB (default), LSB, NFM, AM; Auto counts as USB","t":"s"},{"n":"setDialHz","k":"num","l":"Dial Hz","u":"Hz","t":"s"}])JSON";
 static bool set_26(Engine& e, const std::string& n, double v) {
     auto& r = e.hfdig();
+    if (n == "setSstvNoiseFilter") { call(r, &Rx<decltype(r)>::setSstvNoiseFilter, v); return true; }
     if (n == "setDecoders") { call(r, &Rx<decltype(r)>::setDecoders, v); return true; }
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     if (n == "setDialHz") { call(r, &Rx<decltype(r)>::setDialHz, v); return true; }
     return false;
 }
-static const char kOpt_27[] = R"JSON([{"n":"setSquelchDb","k":"num","l":"Squelch dB","h":"carrier to noise threshold, -5 .. 30 dB (default 6)","u":"dB","t":"s"},{"n":"setHangSec","k":"num","l":"Hang Sec","h":"0 .. 3 s (default 0.5)","u":"s","t":"s"},{"n":"setScan","k":"bool","l":"Scan","t":"s"},{"n":"setScanHold","k":"bool","l":"Scan Hold","h":"scan: stay on the channel it stopped on, also after it closed","t":"s"}])JSON";
+static const char kOpt_27[] = R"JSON([{"n":"setSquelchDb","k":"num","l":"Squelch dB","h":"carrier to noise threshold, -5 .. 30 dB (default 6)","u":"dB","t":"s"},{"n":"setHangSec","k":"num","l":"Hang Sec","h":"0 .. 3 s (default 0.5)","u":"s","t":"s"},{"n":"setScan","k":"bool","l":"Scan","t":"s"},{"n":"setScanHold","k":"bool","l":"Scan Hold","h":"scan: stay on the channel it stopped on, also after it closed","t":"s"},{"n":"setAuto","k":"bool","l":"Auto","t":"a"},{"n":"setHop","k":"bool","l":"Hop","t":"a"}])JSON";
 static bool set_27(Engine& e, const std::string& n, double v) {
     auto& r = e.airband();
     if (n == "setSquelchDb") { call(r, &Rx<decltype(r)>::setSquelchDb, v); return true; }
     if (n == "setHangSec") { call(r, &Rx<decltype(r)>::setHangSec, v); return true; }
     if (n == "setScan") { call(r, &Rx<decltype(r)>::setScan, v); return true; }
     if (n == "setScanHold") { call(r, &Rx<decltype(r)>::setScanHold, v); return true; }
+    if (n == "setAuto") { call(r, &Rx<decltype(r)>::setAuto, v); return true; }
+    if (n == "setHop") { call(r, &Rx<decltype(r)>::setHop, v); return true; }
     return false;
 }
 static const char kOpt_28[] = R"JSON([{"n":"setWholeSpan","k":"bool","l":"Whole Span","h":"Whole span: the worldwide channel set (vdl2WorldChannels) in the capture plus the list; off: the list or the European set","t":"s"},{"n":"setTrackTuning","k":"bool","l":"Track Tuning","h":"follow the tuning error from the decoded bursts (default on)","t":"s"}])JSON";
@@ -315,6 +340,12 @@ static const char kOpt_32[] = R"JSON([{"n":"setCanFilter","k":"int","l":"Can Fil
 static bool set_32(Engine& e, const std::string& n, double v) {
     auto& r = e.m17();
     if (n == "setCanFilter") { call(r, &Rx<decltype(r)>::setCanFilter, v); return true; }
+    return false;
+}
+static const char kOpt_33[] = R"JSON([{"n":"setMbms","k":"bool","l":"Mbms","h":"also look for 5G Broadcast carriers (CAS with a MIB-MBMS, TS 36.331); off by default","t":"s"}])JSON";
+static bool set_33(Engine& e, const std::string& n, double v) {
+    auto& r = e.cell();
+    if (n == "setMbms") { call(r, &Rx<decltype(r)>::setMbms, v); return true; }
     return false;
 }
 static const char kOpt_35[] = R"JSON([{"n":"setFocusHz","k":"num","l":"Focus Hz","h":"the signal nearest this offset from the dial becomes the focus (a new one when none is near)","u":"Hz","t":"s"},{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"how far over the noise floor a carrier must be to be followed (default 10)","u":"dB","t":"s"},{"n":"setSidetone","k":"bool","l":"Sidetone","h":"a tone for the focused signal (off by default)","t":"s"},{"n":"setSidetoneHz","k":"num","l":"Sidetone Hz","u":"Hz","t":"s"},{"n":"setSpotShiftHz","k":"num","l":"Spot Shift Hz","h":"internal (slice skimmers): added to a signal's offset for the PSK Reporter spot","u":"Hz","t":"a"},{"n":"setTimingDecoder","k":"int","l":"Timing Decoder","t":"a"}])JSON";
@@ -405,6 +436,13 @@ static bool set_50(Engine& e, const std::string& n, double v) {
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     return false;
 }
+static const char kOpt_51[] = R"JSON([{"n":"setAdaptiveChannel","k":"bool","l":"Adaptive Channel","h":"on: once a frame decodes, the measured carrier error is moved into the oscillator; off (default) = AFC only","t":"s"},{"n":"setDemodulator","k":"choice","c":[{"v":0,"l":"Auto"},{"v":1,"l":"C4fm"},{"v":2,"l":"Lsm"}],"l":"Demodulator","t":"s"}])JSON";
+static bool set_51(Engine& e, const std::string& n, double v) {
+    auto& r = e.p25();
+    if (n == "setAdaptiveChannel") { call(r, &Rx<decltype(r)>::setAdaptiveChannel, v); return true; }
+    if (n == "setDemodulator") { call(r, &Rx<decltype(r)>::setDemodulator, v); return true; }
+    return false;
+}
 static const char kOpt_53[] = R"JSON([{"n":"setTimeOrigin","k":"num","l":"Time Origin","h":"the time of the first sample: UTC seconds for a radio, 0 for a file or the test signal","t":"s"},{"n":"setLocked","k":"bool","l":"Locked","h":"sweeps start on whole seconds (GPS-timed sounders); off: delays relative to the first echo","t":"s"},{"n":"setSelected","k":"int","l":"Selected","h":"the sounder whose ionogram the telemetry carries (-1: the latest heard)","t":"s"}])JSON";
 static bool set_53(Engine& e, const std::string& n, double v) {
     auto& r = e.iono();
@@ -413,12 +451,13 @@ static bool set_53(Engine& e, const std::string& n, double v) {
     if (n == "setSelected") { call(r, &Rx<decltype(r)>::setSelected, v); return true; }
     return false;
 }
-static const char kOpt_54[] = R"JSON([{"n":"setLo","k":"num","l":"Lo","h":"the LNB's nominal oscillator (default 9750 MHz; above the downlink = inverted spectrum)","u":"MHz","t":"s"},{"n":"setSearchHz","k":"num","l":"Search Hz","h":"how far from nominal the beacons are looked for (default 600 kHz)","u":"Hz","t":"s"},{"n":"setDialHz","k":"num","l":"Dial Hz","h":"SSB dial (USB suppressed carrier), corrected RF","u":"Hz","t":"s"},{"n":"setAutoCorrection","k":"bool","l":"Auto Correction","h":"default on: the LNB error measured on the beacons corrects every frequency; off for a GPS-locked LNB","t":"s"},{"n":"setAutoDecoders","k":"int","l":"Auto Decoders","h":"Qo100Dec bits: FT8, FT4, JS8, PSK31, CW, SSTV, RTTY (kQoDecSsb: the conversation list needs no decoder)","t":"a"},{"n":"setAutoMaxSlots","k":"int","l":"Auto Max Slots","h":"decoder channels at most (default 6)","t":"a"},{"n":"setAutoCpuLimit","k":"num","l":"Auto Cpu Limit","h":"the weakest channel is dropped above this load (default 0.7 of a core)","t":"a"},{"n":"setConversationGapSec","k":"num","l":"Conversation Gap Sec","h":"silence that ends one (default 90 s)","u":"s","t":"a"},{"n":"setListenConversation","k":"int","l":"Listen Conversation","h":"Listen follows this conversation (the dial moves with its drift; 0: the dial as set)","t":"a"},{"n":"setSquelch","k":"bool","l":"Squelch","h":"mute the listening channel while only noise is there","t":"a"}])JSON";
+static const char kOpt_54[] = R"JSON([{"n":"setLo","k":"num","l":"Lo","h":"the LNB's nominal oscillator (default 9750 MHz; above the downlink = inverted spectrum)","u":"MHz","t":"s"},{"n":"setSearchHz","k":"num","l":"Search Hz","h":"how far from nominal the beacons are looked for (default 600 kHz)","u":"Hz","t":"s"},{"n":"setDialHz","k":"num","l":"Dial Hz","h":"SSB dial (USB suppressed carrier), corrected RF","u":"Hz","t":"s"},{"n":"setNbDetail","k":"int","l":"Nb Detail","h":"narrowband spectrum detail: 1 normal (default; bins of ~60 Hz at 2 Msps), 2 fine (~30 Hz), 4 finest (~15 Hz); restarts the lock","u":"Hz","t":"s"},{"n":"setAutoCorrection","k":"bool","l":"Auto Correction","h":"default on: the LNB error measured on the beacons corrects every frequency; off for a GPS-locked LNB","t":"a"},{"n":"setAutoDecoders","k":"int","l":"Auto Decoders","h":"Qo100Dec bits: FT8, FT4, JS8, PSK31, CW, SSTV, RTTY (kQoDecSsb: the conversation list needs no decoder)","t":"a"},{"n":"setAutoMaxSlots","k":"int","l":"Auto Max Slots","h":"decoder channels at most (default 6)","t":"a"},{"n":"setAutoCpuLimit","k":"num","l":"Auto Cpu Limit","h":"the weakest channel is dropped above this load (default 0.7 of a core)","t":"a"},{"n":"setConversationGapSec","k":"num","l":"Conversation Gap Sec","h":"silence that ends one (default 90 s)","u":"s","t":"a"},{"n":"setListenConversation","k":"int","l":"Listen Conversation","h":"Listen follows this conversation (the dial moves with its drift; 0: the dial as set)","t":"a"},{"n":"setSquelch","k":"bool","l":"Squelch","h":"mute the listening channel while only noise is there","t":"a"}])JSON";
 static bool set_54(Engine& e, const std::string& n, double v) {
     auto& r = e.qo100();
     if (n == "setLo") { call(r, &Rx<decltype(r)>::setLo, v); return true; }
     if (n == "setSearchHz") { call(r, &Rx<decltype(r)>::setSearchHz, v); return true; }
     if (n == "setDialHz") { call(r, &Rx<decltype(r)>::setDialHz, v); return true; }
+    if (n == "setNbDetail") { call(r, &Rx<decltype(r)>::setNbDetail, v); return true; }
     if (n == "setAutoCorrection") { call(r, &Rx<decltype(r)>::setAutoCorrection, v); return true; }
     if (n == "setAutoDecoders") { call(r, &Rx<decltype(r)>::setAutoDecoders, v); return true; }
     if (n == "setAutoMaxSlots") { call(r, &Rx<decltype(r)>::setAutoMaxSlots, v); return true; }
@@ -428,21 +467,24 @@ static bool set_54(Engine& e, const std::string& n, double v) {
     if (n == "setSquelch") { call(r, &Rx<decltype(r)>::setSquelch, v); return true; }
     return false;
 }
-static const char kOpt_55[] = R"JSON([{"n":"setReportInterval","k":"num","l":"Report Interval","h":"seconds of signal between telemetry reports (default 0.25; for tests)","t":"s"}])JSON";
+static const char kOpt_55[] = R"JSON([{"n":"setReportInterval","k":"num","l":"Report Interval","h":"seconds of signal between telemetry reports (default 0.25; for tests)","t":"s"},{"n":"setOfdmQpsk","k":"bool","l":"Ofdm Qpsk","h":"also read OFDM frames at 12 Mbit/s (QPSK 1/2); off by default (beacons are 6 Mbit/s)","t":"s"}])JSON";
 static bool set_55(Engine& e, const std::string& n, double v) {
     auto& r = e.wifi();
     if (n == "setReportInterval") { call(r, &Rx<decltype(r)>::setReportInterval, v); return true; }
+    if (n == "setOfdmQpsk") { call(r, &Rx<decltype(r)>::setOfdmQpsk, v); return true; }
     return false;
 }
-static const char kOpt_56[] = R"JSON([{"n":"setChannelOffsetHz","k":"num","l":"Channel Offset Hz","h":"the channel relative to the dial frequency (click-to-tune)","u":"Hz","t":"s"},{"n":"setDemod","k":"int","l":"Demod","h":"GeneralDemod","t":"s"},{"n":"setWidthHz","k":"num","l":"Width Hz","h":"filter width (clamped to the demodulator's range)","u":"Hz","t":"s"},{"n":"setDeemphUs","k":"num","l":"Deemph Us","h":"NFM / WFM: 0 off, 50, 75, 750","u":"us","t":"s"},{"n":"setCwPitchHz","k":"num","l":"Cw Pitch Hz","u":"Hz","t":"a"},{"n":"setAmDetector","k":"int","l":"Am Detector","t":"a"},{"n":"setListenHz","k":"num","l":"Listen Hz","u":"Hz","t":"a"}])JSON";
+static const char kOpt_56[] = R"JSON([{"n":"setChannelOffsetHz","k":"num","l":"Channel Offset Hz","h":"the channel relative to the dial frequency (click-to-tune)","u":"Hz","t":"s"},{"n":"setDemod","k":"int","l":"Demod","h":"GeneralDemod","t":"s"},{"n":"setWidthHz","k":"num","l":"Width Hz","h":"filter width (clamped to the demodulator's range)","u":"Hz","t":"s"},{"n":"setDeemphUs","k":"num","l":"Deemph Us","h":"NFM / WFM: 0 off, 50, 75, 750","u":"us","t":"s"},{"n":"setFmPll","k":"int","l":"Fm Pll","t":"a"},{"n":"setCwPitchHz","k":"num","l":"Cw Pitch Hz","u":"Hz","t":"a"},{"n":"setAmDetector","k":"int","l":"Am Detector","t":"a"},{"n":"setWfmMono","k":"bool","l":"Wfm Mono","t":"a"},{"n":"setListenHz","k":"num","l":"Listen Hz","u":"Hz","t":"a"}])JSON";
 static bool set_56(Engine& e, const std::string& n, double v) {
     auto& r = e.general();
     if (n == "setChannelOffsetHz") { call(r, &Rx<decltype(r)>::setChannelOffsetHz, v); return true; }
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     if (n == "setWidthHz") { call(r, &Rx<decltype(r)>::setWidthHz, v); return true; }
     if (n == "setDeemphUs") { call(r, &Rx<decltype(r)>::setDeemphUs, v); return true; }
+    if (n == "setFmPll") { call(r, &Rx<decltype(r)>::setFmPll, v); return true; }
     if (n == "setCwPitchHz") { call(r, &Rx<decltype(r)>::setCwPitchHz, v); return true; }
     if (n == "setAmDetector") { call(r, &Rx<decltype(r)>::setAmDetector, v); return true; }
+    if (n == "setWfmMono") { call(r, &Rx<decltype(r)>::setWfmMono, v); return true; }
     if (n == "setListenHz") { call(r, &Rx<decltype(r)>::setListenHz, v); return true; }
     return false;
 }
@@ -474,10 +516,11 @@ static bool set_61(Engine& e, const std::string& n, double v) {
     if (n == "setQpsk") { call(r, &Rx<decltype(r)>::setQpsk, v); return true; }
     return false;
 }
-static const char kOpt_63[] = R"JSON([{"n":"setDialHz","k":"num","l":"Dial Hz","h":"the frequency tuned (0: unknown, a file: the band centre is assumed)","u":"Hz","t":"s"}])JSON";
+static const char kOpt_63[] = R"JSON([{"n":"setDialHz","k":"num","l":"Dial Hz","h":"the frequency tuned (0: unknown, a file: the band centre is assumed)","u":"Hz","t":"s"},{"n":"setLocalFloorCap","k":"bool","l":"Local Floor Cap","t":"s"}])JSON";
 static bool set_63(Engine& e, const std::string& n, double v) {
     auto& r = e.globalstar();
     if (n == "setDialHz") { call(r, &Rx<decltype(r)>::setDialHz, v); return true; }
+    if (n == "setLocalFloorCap") { call(r, &Rx<decltype(r)>::setLocalFloorCap, v); return true; }
     return false;
 }
 static const char kOpt_64[] = R"JSON([{"n":"setDialHz","k":"num","l":"Dial Hz","h":"the frequency tuned (0: unknown, a file: 161.9 MHz is assumed)","u":"Hz","t":"s"},{"n":"setForwardNmea","k":"bool","l":"Forward Nmea","h":"AIS-like ASM frames also go out as !AIVDM sentences on the AIS data feed (UDP), when that feed is on (default on)","t":"s"}])JSON";
@@ -491,6 +534,12 @@ static const char kOpt_65[] = R"JSON([{"n":"setVariant","k":"choice","c":[{"v":0
 static bool set_65(Engine& e, const std::string& n, double v) {
     auto& r = e.hrpt();
     if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
+    return false;
+}
+static const char kOpt_66[] = R"JSON([{"n":"setSoftDecisions","k":"bool","l":"Soft Decisions","t":"s"}])JSON";
+static bool set_66(Engine& e, const std::string& n, double v) {
+    auto& r = e.zigbee();
+    if (n == "setSoftDecisions") { call(r, &Rx<decltype(r)>::setSoftDecisions, v); return true; }
     return false;
 }
 static const char kOpt_67[] = R"JSON([{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft silent this long leaves the table (default 60)","t":"s"}])JSON";
@@ -595,10 +644,12 @@ static bool set_102(Engine& e, const std::string& n, double v) {
     if (n == "setAudioSubcarrier") { call(r, &Rx<decltype(r)>::setAudioSubcarrier, v); return true; }
     return false;
 }
-static const char kOpt_105[] = R"JSON([{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"detection level over the background (default 13)","u":"dB","t":"s"},{"n":"setBeaconMhz","k":"num","l":"Beacon Mhz","h":"the transmit frequency for the Doppler scale (default 143.050)","u":"MHz","t":"s"}])JSON";
+static const char kOpt_105[] = R"JSON([{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"detection level over the background (default 13)","u":"dB","t":"s"},{"n":"setFftSize","k":"int","l":"Fft Size","h":"spectrogram size 1024..8192 (default 2048): finer in frequency or in time","t":"s"},{"n":"setBandwidthHz","k":"num","l":"Bandwidth Hz","h":"analysis bandwidth = work rate after the decimator, 3..48 kHz (default 12 kHz)","u":"Hz","t":"s"},{"n":"setBeaconMhz","k":"num","l":"Beacon Mhz","h":"the transmit frequency for the Doppler scale (default 143.050)","u":"MHz","t":"s"}])JSON";
 static bool set_105(Engine& e, const std::string& n, double v) {
     auto& r = e.mscatter();
     if (n == "setThresholdDb") { call(r, &Rx<decltype(r)>::setThresholdDb, v); return true; }
+    if (n == "setFftSize") { call(r, &Rx<decltype(r)>::setFftSize, v); return true; }
+    if (n == "setBandwidthHz") { call(r, &Rx<decltype(r)>::setBandwidthHz, v); return true; }
     if (n == "setBeaconMhz") { call(r, &Rx<decltype(r)>::setBeaconMhz, v); return true; }
     return false;
 }
@@ -629,6 +680,12 @@ static bool set_128(Engine& e, const std::string& n, double v) {
     if (n == "setFollow") { call(r, &Rx<decltype(r)>::setFollow, v); return true; }
     if (n == "setVoiceSlots") { call(r, &Rx<decltype(r)>::setVoiceSlots, v); return true; }
     if (n == "setListenTg") { call(r, &Rx<decltype(r)>::setListenTg, v); return true; }
+    return false;
+}
+static const char kOpt_129[] = R"JSON([{"n":"setMbeFallback","k":"bool","l":"Mbe Fallback","h":"V/D mode 1 through the user's mbelib when the 'ysf' plug-in is not there (default on)","t":"s"}])JSON";
+static bool set_129(Engine& e, const std::string& n, double v) {
+    auto& r = e.fusion();
+    if (n == "setMbeFallback") { call(r, &Rx<decltype(r)>::setMbeFallback, v); return true; }
     return false;
 }
 static const char kOpt_131[] = R"JSON([{"n":"setInverted","k":"bool","l":"Inverted","h":"no effect: the polarity is found from the sync word and the check bits (kept for the callers)","t":"s"},{"n":"setFollow","k":"bool","l":"Follow","h":"listen to the voice channel of an announced call","t":"s"},{"n":"setFollowActivity","k":"bool","l":"Follow Activity","h":"... also to a carrier on a channel of the table that no message announced","t":"s"},{"n":"setVoiceSlots","k":"int","l":"Voice Slots","h":"calls decoded at once, 1 .. 16 (default 4)","t":"s"}])JSON";
@@ -776,6 +833,12 @@ static bool set_244(Engine& e, const std::string& n, double v) {
     if (n == "setMergeMs") { call(r, &Rx<decltype(r)>::setMergeMs, v); return true; }
     return false;
 }
+static const char kOpt_245[] = R"JSON([{"n":"setSoftDecisions","k":"bool","l":"Soft Decisions","t":"s"}])JSON";
+static bool set_245(Engine& e, const std::string& n, double v) {
+    auto& r = e.thread();
+    if (n == "setSoftDecisions") { call(r, &Rx<decltype(r)>::setSoftDecisions, v); return true; }
+    return false;
+}
 static const char kOpt_301[] = R"JSON([{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft silent this long leaves the table (default 60)","t":"s"}])JSON";
 static bool set_301(Engine& e, const std::string& n, double v) {
     auto& r = e.adsl();
@@ -789,6 +852,12 @@ static bool set_321(Engine& e, const std::string& n, double v) {
     if (n == "setFollowPrivate") { call(r, &Rx<decltype(r)>::setFollowPrivate, v); return true; }
     if (n == "setListenTg") { call(r, &Rx<decltype(r)>::setListenTg, v); return true; }
     if (n == "setVoiceSlots") { call(r, &Rx<decltype(r)>::setVoiceSlots, v); return true; }
+    return false;
+}
+static const char kOpt_331[] = R"JSON([{"n":"setVariant","k":"int","l":"Variant","h":"before configure()","t":"s"}])JSON";
+static bool set_331(Engine& e, const std::string& n, double v) {
+    auto& r = e.x40();
+    if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
     return false;
 }
 static const char kOpt_361[] = R"JSON([{"n":"setProtocols","k":"int","l":"Protocols","h":"rclink::Proto bits","t":"s"},{"n":"setElrsDomain","k":"int","l":"Elrs Domain","h":"index into elrsDomains()","t":"s"}])JSON";
@@ -1209,6 +1278,18 @@ static bool set_783(Engine& e, const std::string& n, double v) {
     if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
     return false;
 }
+static const char kOpt_786[] = R"JSON([{"n":"setVariant","k":"int","l":"Variant","h":"before configure()","t":"s"}])JSON";
+static bool set_786(Engine& e, const std::string& n, double v) {
+    auto& r = e.x40();
+    if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
+    return false;
+}
+static const char kOpt_863[] = R"JSON([{"n":"setVariant","k":"int","l":"Variant","h":"before configure()","t":"s"}])JSON";
+static bool set_863(Engine& e, const std::string& n, double v) {
+    auto& r = e.x40();
+    if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
+    return false;
+}
 static const char kOpt_871[] = R"JSON([{"n":"setInvert","k":"bool","l":"Invert","h":"flip the bit polarity (the real polarity is not published)","t":"s"}])JSON";
 static bool set_871(Engine& e, const std::string& n, double v) {
     auto& r = e.fbr();
@@ -1317,6 +1398,58 @@ static bool set_897(Engine& e, const std::string& n, double v) {
     if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
     return false;
 }
+static const char kOpt_899[] = R"JSON([{"n":"setShowBadFcs","k":"bool","l":"Show Bad Fcs","h":"also list ESP-NOW frames whose FCS failed (marked; never added to the devices)","t":"s"},{"n":"setReportInterval","k":"num","l":"Report Interval","h":"seconds of signal between reports (default 0.25; tests)","t":"s"}])JSON";
+static bool set_899(Engine& e, const std::string& n, double v) {
+    auto& r = e.espnow();
+    if (n == "setShowBadFcs") { call(r, &Rx<decltype(r)>::setShowBadFcs, v); return true; }
+    if (n == "setReportInterval") { call(r, &Rx<decltype(r)>::setReportInterval, v); return true; }
+    return false;
+}
+static const char kOpt_900[] = R"JSON([{"n":"setAnalysisInterval","k":"num","l":"Analysis Interval","h":"tests (default 4 s)","t":"s"}])JSON";
+static bool set_900(Engine& e, const std::string& n, double v) {
+    auto& r = e.rpr();
+    if (n == "setAnalysisInterval") { call(r, &Rx<decltype(r)>::setAnalysisInterval, v); return true; }
+    return false;
+}
+static const char kOpt_902[] = R"JSON([{"n":"setLossless","k":"bool","l":"Lossless","t":"s"}])JSON";
+static bool set_902(Engine& e, const std::string& n, double v) {
+    auto& r = e.cmmb();
+    if (n == "setLossless") { call(r, &Rx<decltype(r)>::setLossless, v); return true; }
+    return false;
+}
+static const char kOpt_904[] = R"JSON([{"n":"setOcwKhz","k":"int","l":"Ocw Khz","h":"0 automatic (137, 336, 1523 tried), else the operating channel width","u":"kHz","t":"s"}])JSON";
+static bool set_904(Engine& e, const std::string& n, double v) {
+    auto& r = e.lrfhss();
+    if (n == "setOcwKhz") { call(r, &Rx<decltype(r)>::setOcwKhz, v); return true; }
+    return false;
+}
+static const char kOpt_905[] = R"JSON([{"n":"setRollOff","k":"num","l":"Roll Off","t":"s"},{"n":"setIsi","k":"int","l":"Isi","t":"s"},{"n":"setPlScrambling","k":"int","l":"Pl Scrambling","t":"s"},{"n":"setBlocking","k":"bool","l":"Blocking","t":"s"}])JSON";
+static bool set_905(Engine& e, const std::string& n, double v) {
+    auto& r = e.dvbnip();
+    if (n == "setRollOff") { call(r, &Rx<decltype(r)>::setRollOff, v); return true; }
+    if (n == "setIsi") { call(r, &Rx<decltype(r)>::setIsi, v); return true; }
+    if (n == "setPlScrambling") { call(r, &Rx<decltype(r)>::setPlScrambling, v); return true; }
+    if (n == "setBlocking") { call(r, &Rx<decltype(r)>::setBlocking, v); return true; }
+    return false;
+}
+static const char kOpt_908[] = R"JSON([{"n":"setChannelMask","k":"int","l":"Channel Mask","t":"s"}])JSON";
+static bool set_908(Engine& e, const std::string& n, double v) {
+    auto& r = e.whart();
+    if (n == "setChannelMask") { call(r, &Rx<decltype(r)>::setChannelMask, v); return true; }
+    return false;
+}
+static const char kOpt_909[] = R"JSON([{"n":"setDeviationHz","k":"num","l":"Deviation Hz","h":"FM deviation of 112 levels (default 1.9 MHz)","u":"Hz","t":"s"}])JSON";
+static bool set_909(Engine& e, const std::string& n, double v) {
+    auto& r = e.muse();
+    if (n == "setDeviationHz") { call(r, &Rx<decltype(r)>::setDeviationHz, v); return true; }
+    return false;
+}
+static const char kOpt_910[] = R"JSON([{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft silent this long leaves the table (default 120)","t":"s"}])JSON";
+static bool set_910(Engine& e, const std::string& n, double v) {
+    auto& r = e.p3i();
+    if (n == "setExpiry") { call(r, &Rx<decltype(r)>::setExpiry, v); return true; }
+    return false;
+}
 struct OptEntry { int standard; const char* schema; bool (*set)(Engine&, const std::string&, double); };
 const OptEntry kOpt[] = {
     {7, kOpt_7, set_7},
@@ -1344,6 +1477,7 @@ const OptEntry kOpt[] = {
     {30, kOpt_30, set_30},
     {31, kOpt_31, set_31},
     {32, kOpt_32, set_32},
+    {33, kOpt_33, set_33},
     {35, kOpt_35, set_35},
     {36, kOpt_36, set_36},
     {37, kOpt_37, set_37},
@@ -1355,6 +1489,7 @@ const OptEntry kOpt[] = {
     {47, kOpt_47, set_47},
     {49, kOpt_49, set_49},
     {50, kOpt_50, set_50},
+    {51, kOpt_51, set_51},
     {53, kOpt_53, set_53},
     {54, kOpt_54, set_54},
     {55, kOpt_55, set_55},
@@ -1366,6 +1501,7 @@ const OptEntry kOpt[] = {
     {63, kOpt_63, set_63},
     {64, kOpt_64, set_64},
     {65, kOpt_65, set_65},
+    {66, kOpt_66, set_66},
     {67, kOpt_67, set_67},
     {71, kOpt_71, set_71},
     {75, kOpt_75, set_75},
@@ -1386,6 +1522,7 @@ const OptEntry kOpt[] = {
     {114, kOpt_114, set_114},
     {117, kOpt_117, set_117},
     {128, kOpt_128, set_128},
+    {129, kOpt_129, set_129},
     {131, kOpt_131, set_131},
     {141, kOpt_141, set_141},
     {142, kOpt_142, set_142},
@@ -1406,8 +1543,10 @@ const OptEntry kOpt[] = {
     {241, kOpt_241, set_241},
     {242, kOpt_242, set_242},
     {244, kOpt_244, set_244},
+    {245, kOpt_245, set_245},
     {301, kOpt_301, set_301},
     {321, kOpt_321, set_321},
+    {331, kOpt_331, set_331},
     {361, kOpt_361, set_361},
     {371, kOpt_371, set_371},
     {372, kOpt_372, set_372},
@@ -1475,6 +1614,8 @@ const OptEntry kOpt[] = {
     {781, kOpt_781, set_781},
     {782, kOpt_782, set_782},
     {783, kOpt_783, set_783},
+    {786, kOpt_786, set_786},
+    {863, kOpt_863, set_863},
     {871, kOpt_871, set_871},
     {881, kOpt_881, set_881},
     {882, kOpt_882, set_882},
@@ -1493,6 +1634,14 @@ const OptEntry kOpt[] = {
     {895, kOpt_895, set_895},
     {896, kOpt_896, set_896},
     {897, kOpt_897, set_897},
+    {899, kOpt_899, set_899},
+    {900, kOpt_900, set_900},
+    {902, kOpt_902, set_902},
+    {904, kOpt_904, set_904},
+    {905, kOpt_905, set_905},
+    {908, kOpt_908, set_908},
+    {909, kOpt_909, set_909},
+    {910, kOpt_910, set_910},
 };
 } // namespace
 

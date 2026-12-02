@@ -10,6 +10,7 @@ KEEP long av_bsf_init(void) { return -1; }
 KEEP long av_bsf_list_parse_str(void) { return -1; }
 KEEP long av_bsf_receive_packet(void) { return -1; }
 KEEP long av_bsf_send_packet(void) { return -1; }
+KEEP void* av_buffer_ref(void) { return NULL; }
 KEEP long av_buffer_unref(void) { return -1; }
 KEEP long av_channel_layout_copy(void) { return -1; }
 KEEP long av_channel_layout_default(void) { return -1; }
@@ -18,6 +19,7 @@ KEEP long av_dict_free(void) { return -1; }
 KEEP void* av_dict_get(void) { return NULL; }
 KEEP void* av_dict_iterate(void) { return NULL; }
 KEEP long av_dict_set(void) { return -1; }
+KEEP long av_dict_set_int(void) { return -1; }
 KEEP long av_find_best_stream(void) { return -1; }
 KEEP void* av_find_input_format(void) { return NULL; }
 KEEP void* av_frame_alloc(void) { return NULL; }
@@ -25,8 +27,13 @@ KEEP long av_frame_free(void) { return -1; }
 KEEP long av_frame_get_buffer(void) { return -1; }
 KEEP long av_frame_make_writable(void) { return -1; }
 KEEP long av_frame_unref(void) { return -1; }
+KEEP long av_frame_ref(void) { return -1; }
 KEEP long av_free(void) { return -1; }
+KEEP long av_hwdevice_ctx_create(void) { return -1; }
+KEEP const char* av_hwdevice_get_type_name(void) { return NULL; }
+KEEP long av_hwframe_transfer_data(void) { return -1; }
 KEEP long av_freep(void) { return -1; }
+KEEP void* av_guess_format(void) { return NULL; }
 KEEP int64_t av_guess_sample_aspect_ratio(void) { return 0; }
 KEEP long av_interleaved_write_frame(void) { return -1; }
 KEEP int64_t av_log_get_level(void) { return 0; }
@@ -48,15 +55,18 @@ KEEP int64_t av_rescale(void) { return 0; }
 KEEP int64_t av_rescale_q(void) { return 0; }
 KEEP long av_seek_frame(void) { return -1; }
 KEEP long av_strerror(void) { return -1; }
+KEEP const char* av_version_info(void) { return "unavailable"; }
 KEEP long av_write_frame(void) { return -1; }
 KEEP long av_write_trailer(void) { return -1; }
 KEEP void* avcodec_alloc_context3(void) { return NULL; }
 KEEP long avcodec_decode_subtitle2(void) { return -1; }
 KEEP void* avcodec_find_decoder(void) { return NULL; }
+KEEP void* avcodec_find_decoder_by_name(void) { return NULL; }
 KEEP void* avcodec_find_encoder(void) { return NULL; }
 KEEP void* avcodec_find_encoder_by_name(void) { return NULL; }
 KEEP long avcodec_flush_buffers(void) { return -1; }
 KEEP long avcodec_free_context(void) { return -1; }
+KEEP void* avcodec_get_hw_config(void) { return NULL; }
 KEEP const char* avcodec_get_name(void) { return "unavailable"; }
 KEEP long avcodec_open2(void) { return -1; }
 KEEP void* avcodec_parameters_alloc(void) { return NULL; }
@@ -83,6 +93,7 @@ KEEP long avio_close_dyn_buf(void) { return -1; }
 KEEP long avio_closep(void) { return -1; }
 KEEP long avio_context_free(void) { return -1; }
 KEEP void* avio_enum_protocols(void) { return NULL; }
+KEEP const char* avformat_configuration(void) { return ""; }
 KEEP long avio_flush(void) { return -1; }
 KEEP long avio_open(void) { return -1; }
 KEEP long avio_open_dyn_buf(void) { return -1; }
@@ -114,6 +125,8 @@ KEEP long hackrf_stop_rx(void) { return -1; }
  * from the app's descriptor but cannot be opened (libusb_wrap_sys_device answers LIBUSB_ERROR_NOT_SUPPORTED). The two entry points the
  * descriptor path uses (libusb_set_option, libusb_wrap_sys_device) were added by hand. */
 KEEP long libusb_set_option(void) { return -1; }
+KEEP long libusb_set_interface_alt_setting(void) { return -1; }   /* the Mirics driver (mirics_usb.cpp) */
+KEEP long libusb_clear_halt(void) { return -1; }   /* the Mirics driver clears an endpoint halt before it streams (mirics_usb.cpp) */
 KEEP long libusb_wrap_sys_device(void) { return -12; }   /* LIBUSB_ERROR_NOT_SUPPORTED */
 KEEP void* libusb_alloc_transfer(void) { return NULL; }
 KEEP long libusb_cancel_transfer(void) { return -1; }
@@ -153,3 +166,4 @@ KEEP void* sws_getContext(void) { return NULL; }
 KEEP long sws_scale(void) { return -1; }
 KEEP long sws_setColorspaceDetails(void) { return -1; }
 KEEP void* av_frame_get_side_data(void* frame, int type) { (void)frame; (void)type; return NULL; }
+KEEP void* av_pix_fmt_desc_get(void) { return NULL; }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Phase noise meter: a carrier with white-FM phase noise (Lorentzian, linewidth dnu: L(f) = dnu / (2 pi f^2)) and a white phase floor, with a discrete phase-modulation spur, read against the theory
 // at 100 Hz to 100 kHz, at three sample rates, with a carrier offset and drift, and additive noise. Simulated signals only.
 #include "x40_gen3.h"
@@ -16,7 +19,7 @@ struct Osc {
             const double total = phi + sfl * rng.g() + spurAmp * std::sin(ps);
             ph += 2 * kPi * (hz + drift * t) / fs;
             const double a = ph + total;
-            x[i] = cf32((float)std::cos(a), (float)std::sin(a)) + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = cf32((float)std::cos(a), (float)std::sin(a)) + cg(rng, sg, sg);
         }
         return x;
     }
@@ -34,6 +37,10 @@ int main() {
             const double got = L(t, name), want = theory(20.0, -125.0, f);
             CHECK(std::fabs(got - want) < 1.5, "fs %.0f %s: %.1f dBc/Hz want %.1f (%s)", fs, name, got, want, t.headline.c_str());
         }
+        // the plotted curve is the same spectrum: log x, points rising in offset, and it agrees with the 1 kHz reading
+        { const X40Plot* pl = t.plots.empty() ? nullptr : &t.plots[0]; CHECK(pl && pl->logX && !pl->logY && pl->series.size() == 1 && pl->series[0].pts.size() >= 20, "phase-noise plot missing (fs %.0f)", fs);
+          if (pl && pl->series.size() == 1) { double near1k = 1e9, v = 0; for (auto& q : pl->series[0].pts) if (std::fabs(std::log10(q.first / 1000.0)) < near1k) { near1k = std::fabs(std::log10(q.first / 1000.0)); v = q.second; }
+            CHECK(std::fabs(v - L(t, "1 kHz")) < 1.0, "curve at 1 kHz %.1f vs reading %.1f", v, L(t, "1 kHz")); } }
         if (fs == 250000) printf("  fs 250000: L 100 Hz / 1 / 10 / 100 kHz read %.1f / %.1f / %.1f / %.1f, theory %.1f / %.1f / %.1f / %.1f\n", L(t, "100 Hz"), L(t, "1 kHz"), L(t, "10 kHz"), L(t, "100 kHz"), theory(20, -125, 100), theory(20, -125, 1e3), theory(20, -125, 1e4), theory(20, -125, 1e5));
     }
     // 2. a spur of -62 dBc at 1.5 kHz is listed with its level; the jitter against the integral of the theory

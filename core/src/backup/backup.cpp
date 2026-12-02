@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/backup/backup.h"
 #include "dect2/common/u8file.h"
 #include "dect2/mesh/mesh_crypto.h"
@@ -149,14 +152,14 @@ static const char* const kRestoreSafe[] = {
     "ac.adv", "adslZoom", "acarsChans", "acarsThr", "acarsZoom", "adsbLat", "adsbLon", "adsbMap", "adsbSources", "adsbSpeedUnit", "adsbSrcAny", "adsbUnits",
     "adsbWinds", "adsbZoom", "aeroSat", "aeroSnrSound", "aeroZoom", "airChans", "airHang", "airHold", "airNr", "airNrStr", "airOnlyActive",
     "airScan", "airSquelch", "aisZoom", "aleListen", "antWheelMm", "ardopListen", "astroCustom", "astroDeg", "astroFft", "astroInt", "astroLine",
-    "astroXVel", "astroY", "atvDeint", "audioRecFmt", "audioRecGate", "audioRecKeep", "audioRecSplit", "bleHop", "bleHopSec", "bletrkMin",
+    "astroXVel", "astroY", "atvAspect0", "atvAspect1", "atvAspect2", "atvAspect3", "atvDeint", "audioRecFmt", "audioRecGate", "audioRecKeep", "audioRecSplit", "bleHop", "bleHopSec", "bletrkMin",
     "bletrkNear", "capBg", "capLines", "capModes", "capOn", "capSave", "capShow", "capSize", "capSource", "capTop", "cdDwell", "cdScan", "clipAudio",
     "clipAudioSec", "clipRows", "clipWf", "clipWfMB", "clipWfMin", "cquamMode", "cquamSquelch", "ctlKeys", "ctlNotch", "ctlStep", "ctlWhSpec", "ctlWhWf", "cquamWidth", "cubesatCcsdsLen", "cubesatKiss",
     "cubesatSats", "cwPitch", "cwSidetone", "cwThreshold", "dabAnnMask", "dabAnnOn", "dabFollow", "dabRecFmt", "dabRecLog", "dabTiiCountry",
     "devName", "dfCal", "dfCompass", "dfGeo", "dfLock", "dfMethod", "dfMhz", "dfN", "dfOrient", "dfShare", "dfSpacing", "dfSrc", "dfUseCal",
-    "djiDecode", "dpmrScan", "dstarZoom", "dtmbThreads", "dvbcAnnexC", "dvbcQam", "dvbcSr", "dvbsLnbPol", "dvbsSr", "dvbsStd", "dvbsTxPol", "dwFmt",
+    "djiDecode", "dpmrScan", "dstarZoom", "dtmbThreads", "dvbcAnnexC", "dvbcQam", "dvbcSr", "dvbsLnbPol", "dvbsSr", "dvbsStd", "dvbsTxPol", "dwFmt", "espnowBadFcs", "espnowCh14", "espnowChan", "espnowDwellMs",
     "eczasAudio", "eczasTone", "elektroAutoSave", "elektroCraft", "elektroFilter", "elektroLink", "family", "faxListen", "flarmZoom", "fmSaved",
-    "fmScanFullRds", "fmScanHiMhz", "fmScanLoMhz", "fmStations", "fpvDeint", "fpvSub", "freqFav", "freqTab", "ftxLineColour", "ftxLineDone",
+    "fmScanFullRds", "fmScanHiMhz", "fmScanLoMhz", "fmStations", "fpvAspect", "fpvDeint", "fpvSub", "freqFav", "freqTab", "ftxLineColour", "ftxLineDone",
     "sd3Linkgoesgrb", "sd3AutoLinkgoesgrb", "sd3Savegoesgrb", "sd3Linkgoesgvar", "sd3AutoLinkgoesgvar", "sd3Savegoesgvar", "sd3Linkgoescda", "sd3AutoLinkgoescda", "sd3Savegoescda", "sd3Linkgoesmdl", "sd3AutoLinkgoesmdl", "sd3Savegoesmdl", "sd3Linkgk2auhrit", "sd3AutoLinkgk2auhrit", "sd3Savegk2auhrit", "sd3Linkgk2acdas", "sd3AutoLinkgk2acdas", "sd3Savegk2acdas", "sd3Linksband", "sd3AutoLinksband", "sd3Savesband", "sd3Linkgeoscan", "sd3AutoLinkgeoscan", "sd3Savegeoscan", "sd3Linklucky7", "sd3AutoLinklucky7", "sd3Savelucky7", "sd3Linkspino", "sd3AutoLinkspino", "sd3Savespino", "sd3Linkerminaz", "sd3AutoLinkerminaz", "sd3Saveerminaz",
     "wxViewnoaaapt", "wxAutoSavenoaaapt", "wxViewnoaahrpt", "wxAutoSavenoaahrpt", "wxViewnoaagac", "wxAutoSavenoaagac", "wxViewnoaadsb", "wxAutoSavenoaadsb", "wxViewmeteorhrpt", "wxAutoSavemeteorhrpt", "wxViewelektrordas", "wxAutoSaveelektrordas", "wxViewarktikardas", "wxAutoSavearktikardas", "wxViewarktikaggak", "wxAutoSavearktikaggak", "wxViewawsl", "wxAutoSaveawsl", "ftxLineFade", "ftxLineLabels", "ftxLineMin", "ftxLineSel", "ftxLines", "ftxZoom", "fy3aPre", "fy3aRs", "fy3aView", "fy3mPre", "fy3mRs", "fy3mView", "galleryCapMb", "genAfHp", "genAfLp", "genAfNotch", "genAgc", "genAmAuto", "genAmDet", "genAmEnh", "genAmNr",
     "genDeNfm", "genDeWfm", "genDemod", "genFlac", "genGain", "genMp3", "genNb", "genNbDb", "genOffset", "genPitch", "genPreRoll", "genSqAuto", "genSqDb", "genSqOn",
@@ -191,7 +194,7 @@ static const char* const kRestoreSafe[] = {
     "wbCmap", "wbDbMax", "wbDbMin", "wbFft", "wbKind", "wbOvl", "wbWin", "wfMax", "wfMin", "wfRate", "wideMaskHi", "wideMaskLo", "wifiBand",
     "wifiDomain", "wifiDwellMs", "wifiHop", "wifiPsc", "workspaces", "wsBand", "wsRegion", "zbDwell", "zbScan", "zwRegion",
     // 4.0 Settings (docs/SETTINGS-4.0.md)
-    "startFreqMode", "startFreqMhz", "startFamily", "startSub", "autoStartRx", "confirmExit", "sessionRestore", "specDefLo", "specDefHi", "dbKeyStep", "aclDefAgc", "aclDefSq", "aclDefSqDb", "audioDevDefault", "recNamePattern", "recSplitMb", "recMinFreeMb", "notifySystem", "notifySound", "notifyBanner", "notifyBannerSec", "notifyQuiet", "notifyQuietFrom", "notifyQuietTo", "settingsProfile",
+    "startFreqMode", "startFreqMhz", "startFamily", "startSub", "autoStartRx", "confirmExit", "sessionRestore", "specDefLo", "specDefHi", "dbKeyStep", "aclDefAgc", "aclDefSq", "aclDefSqDb", "audioDevDefault", "recNamePattern", "recSplitMb", "recMinFreeMb", "notifySystem", "notifySound", "cueLock", "cueLost", "cueFound", "cuePass", "cueVol", "notifyBanner", "notifyBannerSec", "notifyQuiet", "notifyQuietFrom", "notifyQuietTo", "settingsProfile",
 };
 static const char* const kRestoreConfirm[] = {
     "mapTileUrl",   // 4.0: where the map tiles are fetched from (a network address)

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Transmit: which modes OnAir can send, how it makes the signal, and the session that feeds a radio's TxSink (source.h).
 //
 // THE LIST (txModes() in tx.cpp is the single source of truth). Deny-list, not allow-list: every engine mode that has a generator is offered,
@@ -6,7 +9,7 @@
 // *_gen.h / *_tx.h chain; their roundTrip field says so when that loop-back was not run.
 //
 //   id      mode               generator
-//   dvbt2   DVB-T2             T2Generator with a real PLP and the test transport stream
+//   dvbt2   DVB-T2             T2Generator with a real PLP and the test transport stream; T2-Base or T2-Lite (annex I), SISO / MISO, 1.7 to 8 MHz
 //   dvbt    DVB-T              dvbt::Generator + the demo programme
 //   atsc    ATSC 1.0 (8-VSB)   atsc::Generator + the demo programme
 //   dab     DAB / DAB+         makeDabSynth
@@ -85,7 +88,13 @@ TxPayloadKind txPayloadKind(const std::string& id);
 // Open a video / MPEG-TS path for a TV generator. On success `outTs` is a looping 188-byte packet source (raw .ts, or remuxed via libavformat).
 // "generator:N": the live stream of Digital video generator N (tv/videogen.h), null packets while it is not sending to the transmitter.
 // Empty path: false, note says demo. A file that is not TS and cannot be remuxed: false with an error in note (the caller keeps the demo).
-bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs, std::string& note);
+// A transport stream file's way to a channel (#722): atRate(bit rate of the channel) gives the packet source spaced by the file's PCR clock
+// (null packets between), looping with PCR/PTS/DTS and continuity carried on; fileBps is the file's own mean rate. Set for files only.
+struct TsFilePace {
+    std::function<std::function<void(uint8_t*)>(double)> atRate;
+    double fileBps = 0;
+};
+bool txOpenMpegTs(const std::string& path, std::function<void(uint8_t*)>& outTs, std::string& note, TsFilePace* pace = nullptr);
 
 // Power spectrum of n complex samples (Hann, FFT size nfft, DC at bin 0). For a carrier at IF centre, bin 0 is the peak.
 void txSpectrumDb(const cf32* x, size_t n, int nfft, std::vector<float>& db);
@@ -117,6 +126,9 @@ std::unique_ptr<TxSink> makeNullTxSink();
 // radio's DC spike, and the mode's generator puts its signal tuneOffsetHz below the radio's centre; a transmitter must tune the same way, or the
 // signal goes out that far below the frequency asked for (APRS 50 kHz down, #351). The modes with their own transmit chain place theirs themselves.
 double txModeTuneOffsetHz(const TxModeSpec& m);
+// For a sender that puts its frames ifHz above the radio's centre itself (the MeshCore and Flipper chat screens): the TxTune::offsetHz that leaves the
+// radio ifHz below the dial. A session adds txModeTuneOffsetHz(m) on top, so that part is taken off here (#726: MeshCore went out 300 kHz high).
+double txOwnIfTuneOffsetHz(const TxModeSpec& m, double ifHz);
 
 // The analog FM voice's CTCSS tone: fm.ctcssIdx 1 .. 50 is the standard tone of that number (67.0 .. 254.1 Hz), 0 or beyond is none.
 double txCtcssToneHz(int idx);
@@ -185,6 +197,7 @@ struct TxRequest {
     int videoSrc = 0;              // analog TV: 0 test card, 1 video file, 2 camera / capture card
     std::string videoDevice;       // camera unique id (listVideoInputs); empty = default
     std::function<bool(double t, int w, int h, float* y, float* u, float* v)> pullVideo;   // analog YUV; empty = test card
+    std::function<double()> pullAspect;   // analog TV: the live picture's width / height (the picture format row "atv.aspect" fits it into the 4:3 or 16:9 frame); empty: 4:3
     std::vector<DemoTsService> mux; // DVB/ATSC/ISDB/DVB-S programmes (own video+audio each). Empty: services[] names.
     std::string fileNote;          // after start / makeTxGenerator: how the video/TS file was used (demo, remux, error)
     // The advanced parameters of the panel (app/panels/tx_params.cpp has the one table): numbers by key, e.g. "am.depth". A generator reads the keys it knows with

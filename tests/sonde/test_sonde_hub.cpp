@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // SondeHub upload (dect2/net/sondehub.h): the names SondeHub expects for every sonde type OnAir decodes, the telemetry and listener JSON
 // (field names, units, what is left out, the rules that keep a frame back), the times, gzip (checked with stb_image's own inflate and the
 // CRC-32 check value), the batch interval and duplicates, the answer text, and the upload thread against a MOCK HTTP server on localhost
@@ -6,6 +9,7 @@
 #include "dect2/common/timecompat.h"
 #include "../../core/src/net/tcp_client.h"
 #include "../common/test_util.h"
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -264,6 +268,55 @@ static void testAnswer() {
     CHECK(sondehub::answerText(std::string(1000, 'x')).size() < 420, "long answers are cut");
 }
 
+static void testReply() {
+    const std::string rej = "{\"message\":\"some or all payloads could not be processed\",\"errors\":[{\"error_message\":\"Serial number is not valid for DFM\",\"payload\":{\"serial\":\"123\",\"type\":\"DFM\"}},{\"error_message\":\"z-check failed - payload GPS may not be valid for M3423108.\",\"payload\":{\"serial\":\"M3423108\"}}]}";
+    const sondehub::Reply r = sondehub::analyseReply(rej);
+    CHECK(r.rejected == 1 && r.zcheck == 1 && r.serials.size() == 2 && r.serials[0] == "123" && has(r.text, "not valid"), "reply: 1 refused, 1 z-check (%d %d)", r.rejected, r.zcheck);
+    const sondehub::Reply ok = sondehub::analyseReply("Telemetry Saved into Database Successfuly");
+    CHECK(ok.rejected == 0 && ok.zcheck == 0 && ok.serials.empty(), "a plain 200 text has no errors");
+}
+
+// every sonde type OnAir decodes: the JSON has the mandatory fields with the types of SondeHub's swagger (strings, integer frame, numbers)
+static void testSchemaPerType() {
+    const double now = 1700000000.0;
+    SondeHubConfig c; c.call = "DL1ABC";
+    SondeHubStation st; st.set = true; st.lat = 52.5; st.lon = 13.4; st.altM = 40;
+    struct T { SondeKind k; const char* type; const char* sub; const char* ser; const char* man; const char* wtype; const char* wser; };
+    const T ts[] = {
+        {SondeRs41, "RS41", "RS41-SG", "T1234567", "Vaisala", "RS41", "T1234567"},
+        {SondeRs92, "RS92", "RS92-SGP", "M1234567", "Vaisala", "RS92", "M1234567"},
+        {SondeDfm, "DFM", "DFM-09", "21034567", "Graw", "DFM", "21034567"},
+        {SondeM10, "M10", "M10", "123-4-56789", "Meteomodem", "M10", "123-4-56789"},
+        {SondeM20, "M20", "M20", "123-4-56789", "Meteomodem", "M20", "123-4-56789"},
+        {SondeLms6, "LMS6", "LMS6", "LMS6-12345", "Lockheed Martin", "LMS6-400", "12345"},
+        {SondeImet54, "iMet-54", "iMet-54", "iMet54-55012345", "Intermet Systems", "iMet-54", "55012345"},
+        {SondeMrz, "MRZ", "MRZ-N1", "MRZ-5667-39155", "Meteo-Radiy", "MRZ", "5667-39155"},
+        {SondeMeisei, "iMS-100", "iMS-100", "1234567", "Meisei", "iMS-100", "1234567"},
+    };
+    for (const T& t : ts) {
+        SondeInfo s = rs41(now - 1); s.kind = t.k; s.type = t.type; s.subtype = t.sub; s.serial = t.ser; s.freqHz = 403.5e6;
+        std::string why;
+        const std::string js = sondehub::telemetryJson(c, st, s, now, &why);
+        CHECK(!js.empty() && validJson(js), "%s: JSON (%s)", t.type, why.c_str());
+        for (const char* k : {"software_name", "software_version", "uploader_callsign", "time_received", "manufacturer", "type", "serial", "datetime"})
+            CHECK(has(js, std::string("\"") + k + "\":\""), "%s: %s is a string", t.type, k);
+        for (const char* k : {"frame", "lat", "lon", "alt"}) {
+            const std::string v = field(js, k);
+            CHECK(v != "<none>" && !v.empty() && v[0] != '"' && (std::isdigit((unsigned char)v[0]) || v[0] == '-'), "%s: %s is a number (%s)", t.type, k, v.c_str());
+        }
+        CHECK(field(js, "frame").find('.') == std::string::npos, "%s: frame is an integer", t.type);
+        for (const char* k : {"time_received", "datetime"}) {
+            const std::string v = field(js, k);
+            CHECK(v.size() == 27 && v[10] == 'T' && v[19] == '.' && v.back() == 'Z', "%s: %s is ISO 8601 UTC with microseconds (%s)", t.type, k, v.c_str());
+        }
+        CHECK(field(js, "manufacturer") == t.man && field(js, "type") == t.wtype && field(js, "serial") == t.wser, "%s: names %s/%s/%s", t.type, field(js, "manufacturer").c_str(), field(js, "type").c_str(), field(js, "serial").c_str());
+        CHECK(field(js, "sats").find('.') == std::string::npos && std::atof(field(js, "frequency").c_str()) > 100 && std::atof(field(js, "frequency").c_str()) < 2000, "%s: sats integer, frequency in MHz", t.type);
+        const std::string up = field(js, "uploader_position");
+        CHECK(up.front() == '[' && std::count(up.begin(), up.end(), ',') == 2, "%s: uploader_position has 3 numbers", t.type);
+        CHECK(js.front() == '{' && js.back() == '}' && validJson(sondehub::jsonArray({js})), "%s: goes out as an array of objects", t.type);
+    }
+}
+
 // ---- the mock SondeHub ----
 struct Req { std::string method, path, body; std::vector<std::pair<std::string, std::string>> headers; std::string header(const std::string& k) const { for (auto& h : headers) { std::string a = h.first; for (auto& c : a) c = (char)std::tolower((unsigned char)c); if (a == k) return h.second; } return {}; } };
 struct Mock {
@@ -338,6 +391,7 @@ static void testUploader() {
     if (!m.start()) { CHECK(false, "mock server"); return; }
     m.answer = [](const Req& r, int nth) -> std::pair<int, std::string> {
         if (r.path == "/sondes/telemetry" && nth == 0) return {500, "{\"message\":\"busy\"}"};   // the first upload: busy once, then fine
+        if (r.path == "/sondes/telemetry" && nth == 3) return {202, "{\"message\":\"some or all payloads could not be processed\",\"errors\":[{\"error_message\":\"Serial number invalid\",\"payload\":{\"serial\":\"S1234567\"}},{\"error_message\":\"Altitude = 0\",\"payload\":{\"serial\":\"S1234567\"}}]}"};
         if (r.path == "/sondes/telemetry" && nth == 2) return {400, "{\"message\":\"bad data\",\"errors\":[{\"error_message\":\"serial wrong\"}]}"};
         return {200, "{\"message\":\"ok\"}"};
     };
@@ -365,17 +419,18 @@ static void testUploader() {
     for (const Req& r : rq) {
         if (r.path == "/listeners") {
             CHECK(r.method == "PUT" && r.header("content-encoding").empty() && r.header("content-type") == "application/json", "listener: PUT, plain JSON");
+            CHECK(!r.body.empty() && r.body.front() == '{' && r.body.back() == '}', "the listener body is ONE object, not an array");
             CHECK(validJson(r.body) && field(r.body, "uploader_callsign") == "DL1ABC" && field(r.body, "mobile") == "false" && field(r.body, "uploader_antenna") == "Yagi", "listener body %s", r.body.c_str());
         }
         if (r.path == "/sondes/telemetry") {
             telem++;
             CHECK(r.method == "PUT" && r.header("content-encoding") == "gzip" && r.header("content-type") == "application/json", "telemetry: PUT gzip JSON");
-            CHECK(r.header("user-agent") == sondehub::userAgent() && has(r.header("user-agent"), "OnAir-"), "user agent %s", r.header("user-agent").c_str());
+            CHECK(r.header("user-agent") == sondehub::userAgent() && has(r.header("user-agent"), "OnAir/"), "user agent %s", r.header("user-agent").c_str());
             const std::string d = r.header("date");
             CHECK(d.size() == 29 && d.compare(d.size() - 4, 4, " GMT") == 0 && d[3] == ',', "Date header RFC 7231: '%s'", d.c_str());
             bool ok = false;
             const std::string js = gunzip(r.body, ok);
-            CHECK(ok && validJson(js) && js[0] == '[', "body gunzips to a JSON array");
+            CHECK(ok && validJson(js) && js[0] == '[' && js.back() == ']', "body gunzips to a JSON array");
             size_t n = 0; for (size_t p = 0; (p = js.find("\"serial\":", p)) != std::string::npos; p++) n++;
             CHECK(n == 6, "6 frames in the upload (duplicate and the bad fix left out): %zu", n);
         }
@@ -384,6 +439,7 @@ static void testUploader() {
     SondeHubStatus s = h.status();
     CHECK(s.reconnects == 1 && s.uploads == 1 && s.skipped == 1 && has(s.skipWhy, "satellites") && s.lastError.empty(), "status: 1 retry, 1 upload, 1 kept back (%llu %llu %llu '%s' '%s')", (unsigned long long)s.reconnects, (unsigned long long)s.uploads, (unsigned long long)s.skipped, s.skipWhy.c_str(), s.lastError.c_str());
     CHECK(has(s.lastLine, "6 frames of 1 sonde") && has(s.lastLine, "HTTP 200"), "last line: %s", s.lastLine.c_str());
+    CHECK(has(s.lastListenerLine, "PUT /listeners: HTTP 200"), "the station record's status code is shown: %s", s.lastListenerLine.c_str());
     CHECK(has(h.lastJson(), "\"frame\":100") && validJson(h.lastJson()), "what was sent is kept for the panel");
     // a 400: shown, not retried, the frames counted as dropped
     for (int i = 0; i < 3; i++) { SondeInfo x = rs41(now + i); x.frame = 300 + i; h.frame(x, now); }
@@ -392,6 +448,12 @@ static void testUploader() {
     s = h.status();
     int t3 = 0; for (auto& r : m.got()) t3 += r.path == "/sondes/telemetry";
     CHECK(t3 == 3 && has(s.lastError, "HTTP 400") && has(s.lastError, "serial wrong"), "400 not retried and its text shown (%d, %s)", t3, s.lastError.c_str());
+    // a 202 that refuses 2 of the 3 frames: those are not counted as sent, the reply is kept and shown
+    const uint64_t sentBefore = h.status().sent;
+    for (int i = 0; i < 3; i++) { SondeInfo x = rs41(now + i); x.frame = 500 + i; h.frame(x, now); }
+    CHECK(waitFor([&] { return h.status().rejected == 2; }, 6000), "a 202 with errors counts the refused frames (rejected %llu)", (unsigned long long)h.status().rejected);
+    s = h.status();
+    CHECK(s.sent == sentBefore + 1 && has(s.lastError, "refused 2 of 3") && has(s.lastError, "S1234567") && has(s.lastError, "Serial number invalid") && has(s.lastReply, "some or all payloads"), "reported to the user: %s", s.lastError.c_str());
     // off again: frames are ignored
     c.enabled = false; h.configure(c);
     const size_t before = m.got().size();
@@ -409,13 +471,65 @@ static void testUploader() {
     m.stop();
 }
 
+static void setEnv(const char* k, const char* v) {
+#ifdef _WIN32
+    _putenv_s(k, v);
+#else
+    setenv(k, v, 1);
+#endif
+}
+
+// 4.2: switched off in the app (issue #526); the time of an RS41 is the sonde's own GPS time; the developer log
+static void testOffAndLog() {
+    setEnv("ONAIR_SONDEHUB", "0");
+    CHECK(!sondehub::allowed() && sondehub::logPath().empty(), "not allowed without ONAIR_SONDEHUB=1");
+    SondeHub& h = SondeHub::get();
+    SondeHubConfig c; c.call = "DL1ABC"; c.enabled = true; c.server = "http://127.0.0.1:9";   // never a real server
+    h.configure(c);
+    CHECK(!h.wanted() && !h.config().enabled && h.status().state == "off", "a saved 'on' does not upload");
+    h.frame(rs41((double)unixNow()), (double)unixNow());
+    CHECK(h.status().sent == 0 && h.status().skipped == 0, "no frame is even queued");
+    setEnv("ONAIR_SONDEHUB", "1");
+    CHECK(sondehub::allowed(), "allowed with ONAIR_SONDEHUB=1");
+
+    const double now = 1700000000.0;
+    SondeHubStation st;
+    SondeInfo s = rs41(now - 1.5); s.sondeAheadS = 18;   // what the RS41 decoder sets: its unixTime is UTC, the frame carried GPS time
+    const std::string js = sondehub::telemetryJson(c, st, s, now);
+    CHECK(field(js, "datetime") == "2023-11-14T22:13:36.500000Z", "RS41 datetime is the sonde's GPS time (UTC + 18 s), got %s", field(js, "datetime").c_str());
+    CHECK(field(js, "time_received") == "2023-11-14T22:13:20.000000Z", "time_received stays the computer's UTC");
+    SondeInfo m = rs41(now - 1.5); m.kind = SondeM10; m.type = "M10"; m.subtype.clear(); m.serial = "802-2-11234";
+    CHECK(field(sondehub::telemetryJson(c, st, m, now), "datetime") == "2023-11-14T22:13:18.500000Z", "a sonde that sends UTC is left as it is");
+
+    const std::string path = std::string("sondehub_dev_log_") + std::to_string((long long)unixNow()) + ".jsonl";
+    remove(path.c_str());
+    setEnv("ONAIR_SONDEHUB_LOG", path.c_str());
+    CHECK(sondehub::logPath() == path, "log path from ONAIR_SONDEHUB_LOG");
+    { SondeHubTiming tm; tm.retryWaitS = 0.05; h.setTiming(tm); }
+    h.configure(c);   // enabled now; its listener/telemetry PUTs go to a closed local port and fail quietly
+    const double t0 = (double)unixNow();
+    for (int i = 0; i < 3; i++) { SondeInfo f = rs41(t0 - 3 + i); f.frame = 700 + i; f.sondeAheadS = 18; h.frame(f, t0); }
+    h.stop();
+    setEnv("ONAIR_SONDEHUB_LOG", "");
+    std::string all; if (FILE* f = fopen(path.c_str(), "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) all.append(b, n); fclose(f); }
+    remove(path.c_str());
+    int lines = 0; for (char ch : all) lines += ch == '\n';
+    CHECK(lines == 3 && all.find("\"frame\":700") != std::string::npos && all.find("\"datetime\"") != std::string::npos, "the log has the 3 submitted objects, one per line (%d lines)", lines);
+    std::string first = all.substr(0, all.find('\n'));
+    CHECK(validJson(first), "a log line is valid JSON");
+}
+
 int main() {
+    testOffAndLog();
+    setEnv("ONAIR_SONDEHUB", "1");   // the existing tests exercise the code with a mock server on localhost
     testIdentify();
     testTimes();
     testTelemetry();
     testGzip();
     testBatch();
     testAnswer();
+    testReply();
+    testSchemaPerType();
     testUploader();
     return testSummary("sonde_hub");
 }

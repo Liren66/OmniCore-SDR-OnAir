@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/umts/umts_rx.h"
 #include "dect2/engine/mode_synth.h"
 #include "dect2/engine/engine.h"
@@ -51,6 +54,7 @@ struct UmtsReceiver::Impl {
                 r->cfoHz = c.cfoHz; r->ecIoDb = c.ecIoDb; r->rscpDbfs = c.rscpDbfs; r->frameOffset = c.frameOffsetChips; r->blocks++; r->lastSeen = now;
                 if (c.mcc >= 0) { r->mcc = c.mcc; r->mnc = c.mnc; r->mncDigits = c.mncDigits; }
                 if (c.cellIdentity >= 0) r->cellIdentity = c.cellIdentity;
+                if (!c.cnDomains.empty()) r->coreNetwork = umts::cnDomainsText(c.cnDomains);
                 r->bchBlocks += (uint64_t)c.bchBlocks;
             }
             std::sort(tel.cells.begin(), tel.cells.end(), [](const UmtsCellRow& a, const UmtsCellRow& b2) { return a.ecIoDb > b2.ecIoDb; });

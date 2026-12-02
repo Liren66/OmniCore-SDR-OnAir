@@ -1,8 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // onair-server: OnAir without a window. The radio is attached to this computer (a Raspberry Pi, a Linux box, a Windows PC with no screen); it is
 // controlled from a web browser (the page this program serves) or by any program that speaks the remote-control API (docs/headless-server.md).
 // No cloud and no relay: the browser connects straight to this program. Access from other computers needs a token; TLS is optional.
+#include "dect2/codec/codec_registry.h"
+#include "dect2/codec/speech_codec.h"
 #include "dect2/common/platform.h"
+#include "dect2/common/thread_name.h"
 #include "dect2/engine/crash_report.h"
+#include "dect2/integrations/commands.h"
+#include "dect2/integrations/integrations.h"
 #include "app/webapp.h"
 #include "dect2/mcp/mcp.h"
 #include "dect2/net/remote_api.h"
@@ -12,16 +20,22 @@
 #include "web/web_config.h"
 #include "web/web_decoders.h"
 #include "web/web_json.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 #include <streambuf>
 #include <ostream>
 #include <iostream>
@@ -54,17 +68,48 @@ private:
     uint64_t seq_ = 0;
 };
 
+// --accept-codec-notice ID[,ID...] or all: the patented codec ids it names, empty with why set when one is unknown
+static std::vector<std::string> codecIdsFromArg(const std::string& arg, std::string& why) {
+    std::vector<std::string> ids;
+    if (arg == "all") {
+        for (const dect2::codec::CodecInfo& c : dect2::codec::codecTable())
+            if (c.kind == dect2::codec::CodecKind::Patented && *c.id) ids.emplace_back(c.id);
+        return ids;
+    }
+    size_t from = 0;
+    while (from <= arg.size()) {
+        const size_t comma = std::min(arg.find(',', from), arg.size());
+        const std::string id = arg.substr(from, comma - from);
+        const dect2::codec::CodecInfo* c = dect2::codec::findCodec(id);
+        if (!c || c->kind != dect2::codec::CodecKind::Patented) {
+            why = "unknown codec \"" + id + "\"; the codec ids are";
+            for (const dect2::codec::CodecInfo& k : dect2::codec::codecTable())
+                if (k.kind == dect2::codec::CodecKind::Patented && *k.id) why += std::string(" ") + k.id;
+            why += ", or all";
+            return {};
+        }
+        ids.push_back(id);
+        from = comma + 1;
+    }
+    return ids;
+}
+
 static void usage() {
     printf("onair-server %s: OnAir with no window, controlled from a web browser or the remote-control API\n\n"
            "  onair-server [--config FILE] [options]\n\n"
            "  --config FILE      settings file (default %s)\n"
            "  --port N           web / API port (default 8765)\n"
            "  --app-password PW  set the password of the browser app (OnAir Web 3.9; stored hashed), then continue\n"
+           "  --accept-codec-notice ID[,ID...]|all   accept the speech codec notice (printed) for these codec plug-ins, e.g. tetra,ysf; stored as\n"
+           "                     codec_notice_<id>=1, then continue (docs/CODECS.md; OnAir includes no codec)\n"
            "  --lan              accept other computers (needs a token; made and printed when there is none)\n"
            "  --token TEXT       use this access token (16 characters or more) for this run\n"
            "  --new-token        make a new token, save it in the settings file and print it\n"
            "  --tls-cert FILE --tls-key FILE   serve HTTPS (PEM files; needs a build with OpenSSL, DECT2_WITH_TLS)\n"
            "  --device NAME|N    radio to use (see the device list in the page); 'test' is the built-in test signal\n"
+           "  --audio-device NAME|N   use a sound card (an audio input: a receiver's audio / IF out, an SDR that appears as a sound card) as the input; same as --device\n"
+           "  --list-audio       list the sound-card inputs (the names for --audio-device) and exit\n"
+           "  --audio-iq N       sound card: 0 stereo I/Q (left = I, right = Q), 1 USB, 2 LSB, 3 mono real (audio_iq); more keys in docs/headless-server.md\n"
            "  --mode ID          receiver mode, e.g. fm, dab, t2, adsb, dvbs (see /api/v1/modes)\n"
            "  --freq MHZ         tuning frequency\n"
            "  --autostart        start the receiver at once and keep it running (comes back when the radio is replugged)\n"
@@ -85,6 +130,30 @@ static void usage() {
            ONAIR_SERVER_VERSION, defaultConfigPath().c_str());
 }
 
+// Integrations (MQTT, JSON lines, saved messages, MQTT commands) for the headless server: the same settings file the desktop app writes
+// (docs/INTEGRATIONS.md), read from the config key integrations_file or integrations.json next to the config file. No file: nothing is sent.
+// The webhook sink needs the desktop app's web client and stays off here.
+static bool startIntegrations(ServerHost& host, const std::string& configPath, const ConfigFile& cfg) {
+    namespace ig = dect2::integrations;
+    const std::filesystem::path cp(configPath);
+    std::string file = cfg.get("integrations_file", "");
+    if (file.empty()) file = (cp.has_parent_path() ? cp.parent_path() : std::filesystem::path(".")).string() + "/integrations.json";
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return false;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    ig::Settings s;
+    std::string err;
+    if (!ig::fromJson(ss.str(), s, err)) { fprintf(stderr, "onair-server: %s could not be read (%s): integrations stay off\n", file.c_str(), err.c_str()); return false; }
+    ig::Hub& hub = ig::global();
+    hub.setSettings(s);
+    hub.setCommandHandler([&host](const std::string& name, const std::string& payload) { return ig::runCommand(host, name, payload); });
+    hub.start();
+    if (s.hookFamilies()) dect2::automation::global().setPublisher([](const dect2::automation::Event& e) { dect2::integrations::global().submit(e); }, s.hookFamilies());
+    printf("onair-server: integrations on (%s)%s\n", file.c_str(), s.mqtt.enabled && s.mqtt.commands ? ", MQTT commands accepted" : "");
+    return true;
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);   // a log file (the app's easy setup reads the directory preview from it) sees each line at once
     setvbuf(stdout, nullptr, _IOLBF, 4096);   // size 0 is invalid with _IOLBF on the Windows CRT (#291); a service log (journald, a file) shows lines as they happen
@@ -94,6 +163,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h") { usage(); return 0; }
+        if (a == "--list-audio") {
+            const auto devs = dect2::listAudioDevices();
+            if (devs.empty()) printf("no sound-card inputs found\n");
+            for (size_t k = 0; k < devs.size(); k++) printf("%zu: %s\n", k, devs[k].name.c_str());
+            return 0;
+        }
         if (a == "--version") { printf("onair-server %s\n", ONAIR_SERVER_VERSION); return 0; }
         if (a == "--config" && i + 1 < argc) path = argv[++i];
     }
@@ -114,6 +189,7 @@ int main(int argc, char** argv) {
     int mcpPort = (int)cfg.num("mcp_port", 8766);
     std::string mcpToken = cfg.get("mcp_token");
     bool appPassword = false;   // --app-password: the settings file gets the hash
+    bool codecNotice = false;   // --accept-codec-notice: the settings file gets the codec_notice_<id> keys
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -126,12 +202,25 @@ int main(int argc, char** argv) {
             cfg.set("app_password_hash", onair_web::hashPassword(pw));
             appPassword = true;
         }
+        else if (a == "--accept-codec-notice") {
+            std::string why;
+            const std::vector<std::string> ids = codecIdsFromArg(next(), why);
+            if (ids.empty()) { fprintf(stderr, "--accept-codec-notice: %s\n", why.c_str()); return 2; }
+            if (!codecNotice) fprintf(stderr, "%s\n\n", dect2::codec::speechCodecNotice().c_str());
+            for (const std::string& id : ids) {
+                cfg.set("codec_notice_" + id, "1");
+                fprintf(stderr, "onair-server: speech codec notice accepted for %s\n", id.c_str());
+            }
+            codecNotice = true;
+        }
         else if (a == "--lan") api.lan = true;
         else if (a == "--token") api.token = next();
         else if (a == "--new-token") newToken = true;
         else if (a == "--tls-cert") api.tlsCert = next();
         else if (a == "--tls-key") api.tlsKey = next();
         else if (a == "--device") cfg.set("device", next());
+        else if (a == "--audio-device") cfg.set("device", next());
+        else if (a == "--audio-iq") cfg.set("audio_iq", next());
         else if (a == "--mode") cfg.set("mode", next());
         else if (a == "--freq") cfg.set("freq_mhz", next());
         else if (a == "--autostart") cfg.set("autostart", "1");
@@ -153,7 +242,7 @@ int main(int argc, char** argv) {
     if (api.port < 1 || api.port > 65535) { fprintf(stderr, "the port must be 1 to 65535\n"); return 2; }
     if (api.tlsCert.empty() != api.tlsKey.empty()) { fprintf(stderr, "TLS needs both tls_cert and tls_key\n"); return 2; }
 
-    bool saveCfg = !haveFile || appPassword;   // a first run leaves a file to edit; --app-password stores the hash
+    bool saveCfg = !haveFile || appPassword || codecNotice;   // a first run leaves a file to edit; --app-password stores the hash; so does --accept-codec-notice
     if (newToken || (api.lan && api.token.size() < 16)) {
         api.token = dect2::remoteApiNewToken();
         cfg.set("token", api.token);
@@ -234,12 +323,24 @@ int main(int argc, char** argv) {
         fprintf(stderr, "onair-server: MCP on stdio (transmit tools %s)\n", mcpTx ? "ON" : "off");
         FileBuf fb(proto);
         std::ostream os(&fb);
+        // the codec plug-ins as in the other modes (an accepted one copied in while it runs is found within 10 s); runStdio owns this thread
+        std::mutex tickMu;
+        std::condition_variable tickCv;
+        bool stdinDone = false;
+        std::thread codecTicker = dect2::namedThread("onair-codectick", [&] {
+            std::unique_lock<std::mutex> lk(tickMu);
+            while (!tickCv.wait_for(lk, std::chrono::seconds(1), [&stdinDone] { return stdinDone; })) host.codecTick(false);
+        });
         dect2::mcp::runStdio(mcp, std::cin, os);
+        { std::lock_guard<std::mutex> lk(tickMu); stdinDone = true; }
+        tickCv.notify_one();
+        codecTicker.join();
         host.shutdown();
         return 0;
     }
     ServerHost host(cfg);
     host.init();
+    const bool integrationsOn = startIntegrations(host, path, cfg);
     dect2::RemoteApiServer server(host);
     if (!server.configure(api)) {
         fprintf(stderr, "onair-server: %s\n", server.status().lastError.c_str());
@@ -330,6 +431,7 @@ int main(int argc, char** argv) {
         hub->setLogIp(webCfg.logIp);
         hub->setServerInfo(webCfg.name, webCfg.location, webCfg.antenna);
         hub->setLog([](const std::string& l) { printf("onair-server: %s\n", l.c_str()); });
+        hub->setReceiverControl([&host](std::string& e) { return host.start(-1, e) || e == "already running"; }, [&host] { return host.lastError(); });   // Play on a stopped receiver starts it (#496)
         hub->registerDecoder(onair_web::DecoderFactory{"host", "This server's receiver (its mode's results)", 0, false,
                                                        [&host](double) { return std::unique_ptr<onair_web::WebDecoder>(new HostDecoder(host)); }});
         onair_web::registerWebDecoders(*hub);   // ADS-B, AIS, APRS, FT8 / FT4 / WSPR, SSTV, fax, Meteor, RDS, CW, RTTY (server/web/web_decoders.h)
@@ -399,6 +501,7 @@ int main(int argc, char** argv) {
     if (web) web->stop();
     host.setWebHub(nullptr);
     if (hub) hub->stop();
+    if (integrationsOn) { dect2::automation::global().setPublisher(nullptr, 0); dect2::integrations::global().stop(); }
     host.supervise(path);
     host.shutdown();   // the receiver stops; the saved "autostart" keeps what the user last chose, so a restart brings it back
     dect2::ShareServer::get().configure(dect2::ShareConfig{});

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 #include "dect2/common/tg_dir.h"
 #include <algorithm>
 #include <atomic>
@@ -58,13 +61,16 @@ bool kindFromText(const std::string& t, TgKind& k, bool& any) {
     if (n == "dmr") { k = TgKind::Dmr; return true; }
     if (n == "tetra") { k = TgKind::Tetra; return true; }
     if (n == "p25") { k = TgKind::P25; return true; }
+    if (n == "nxdn") { k = TgKind::Nxdn; return true; }
+    if (n == "edacs") { k = TgKind::Edacs; return true; }
+    if (n == "smartnet") { k = TgKind::SmartNet; return true; }
     if (n == "any" || n.empty() || n == "all") { any = true; return true; }
     return false;
 }
 
 }  // namespace
 
-const char* tgKindName(TgKind k) { return k == TgKind::Tetra ? "TETRA" : k == TgKind::P25 ? "P25" : "DMR"; }
+const char* tgKindName(TgKind k) { return k == TgKind::Tetra ? "TETRA" : k == TgKind::P25 ? "P25" : k == TgKind::Nxdn ? "NXDN" : k == TgKind::Edacs ? "EDACS" : k == TgKind::SmartNet ? "SmartNet" : "DMR"; }
 
 size_t TgDir::import(const std::string& csvIn, TgKind panelKind, size_t* skipped) {
     size_t added = 0, skip = 0;

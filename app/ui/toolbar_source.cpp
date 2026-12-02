@@ -1,7 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The source side of the top bar: starting the receiver, the sample-rate control, the DVB bandwidth,
 // the ADC-bits table and the options of the selected source (test signal, IQ file, sound card, Hamlib rig).
 // Split from toolbar.cpp; shared declarations are in app.h and toolbar_internal.h.
+#include "kit/kit.h"
 #include "../app.h"
+#include "../state/tune_worker.h"
 #include "../gfx/file_vfo.h"
 #include "ui_common.h"
 #include "dect2/engine/rate_choice.h"
@@ -10,6 +15,7 @@
 #include "dect2/hdr/hdr_rx.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/iq_file.h"
+#include "dect2/source/synth_media.h"
 #include "dect2/ssdv/ssdv_audio.h"
 #include <filesystem>
 #include <cstring>
@@ -25,9 +31,10 @@
 // 14 bits to 6.048 MHz, 12 to 8.064, 10 to 9.216, 8 above). Unknown radios, files and the test signal count as 8 bits (as before).
 int adcBitsFor(const DeviceInfo& d, double rateHz) {
     if (d.kind != DeviceInfo::Native) return 8;
-    if (d.board == "sdrplay") return rateHz <= 6.048e6 ? 14 : rateHz <= 8.064e6 ? 12 : rateHz <= 9.216e6 ? 10 : 8;
+    if (d.board == "sdrplay" || d.board == "mirics") return rateHz <= 6.048e6 ? 14 : rateHz <= 8.064e6 ? 12 : rateHz <= 9.216e6 ? 10 : 8;   // (mirics: the same MSi2500 formats, own driver)
     if (d.board == "airspy" || d.board == "lime" || d.board == "pluto" || d.board == "bladerf" || d.board == "usrp" || d.board == "rfnm" || d.board == "omnicore") return 12;
     if (d.board == "airspyhf") return 16;
+    if (d.board == "perseus") return 16;   // LTC2206, 16 bits at 80 MS/s (the driver scales its 24-bit samples to full scale 1.0)
     if (d.board == "fobos") return 14;   // (the driver scales its samples to full scale 1.0)
     if (d.board == "icr8600") return 16;   // the IC-R8600 I/Q output is 16 bit (the driver scales to full scale 1.0)
     if (d.board == "rx888") return 16;   // the RX888 MkII's converter (the driver scales to full scale 1.0)
@@ -101,6 +108,7 @@ void startReceiver(App& a) {
     stationAutoPick(a, true);   // My station: another free radio when this one is held by a different receiver
     // a running scan has the radio: the receiver opening it too would take it away from the scan (SDRplay) or fail
     if (a.scanner.progress().running && a.devices[a.devIdx].isRadio()) { a.engine.log("a scan is using the radio: stop the scan first"); return; }
+    tunework::discard(a.engine);   // a retune still queued for the previous mode or rate would re-tune the radio the engine opens now
     const bool isFile = a.devices[a.devIdx].kind == DeviceInfo::File;
     a.tune.centerHz = a.freqMhz * 1e6;
     fileStartPrep(a);   // a recording keeps its centre; the frequency box is the tune box (VFO)
@@ -226,12 +234,18 @@ void sampleRateControl(App& a) {
         else if (a.scanner.progress().running) ImGui::TextWrapped("%s", tr("A scan is using the radio and sets its own rate."));
         else {
             ImGui::TextWrapped("%s", tr("Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate."));
-            if (need > 0) ImGui::TextWrapped(tr("This mode needs at least %s."), mspsText(need).c_str());
-            if (L.minHz > 0 || L.maxHz > 0) ImGui::TextWrapped(tr("This radio: %s to %s."), L.minHz > 0 ? mspsText(L.minHz).c_str() : "?", L.maxHz > 0 ? mspsText(L.maxHz).c_str() : "?");
-            ImGui::TextWrapped("%s", tr("A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate."));
-            if (run && a.engine.radioRate() > 0) ImGui::TextWrapped(tr("The radio runs at %s."), mspsText(a.engine.radioRate()).c_str());
         }
         ImGui::PopTextWrapPos(); ImGui::EndTooltip();
+    }
+    if (radio && !a.scanner.progress().running) {   // the detail behind the RATE tooltip: one (?) beside the box
+        std::string more;
+        char b[256];
+        if (need > 0) { snprintf(b, sizeof b, tr("This mode needs at least %s."), mspsText(need).c_str()); more += std::string(b) + "\n"; }
+        if (L.minHz > 0 || L.maxHz > 0) { snprintf(b, sizeof b, tr("This radio: %s to %s."), L.minHz > 0 ? mspsText(L.minHz).c_str() : "?", L.maxHz > 0 ? mspsText(L.maxHz).c_str() : "?"); more += std::string(b) + "\n"; }
+        more += tr("A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate.");
+        if (run && a.engine.radioRate() > 0) { snprintf(b, sizeof b, tr("The radio runs at %s."), mspsText(a.engine.radioRate()).c_str()); more += std::string("\n") + b; }
+        ImGui::SameLine(0, 4 * gUi);
+        helpHint(tr("About the sample rate"), more.c_str());
     }
     // 3.5: the rate the radio really runs at (what its driver confirmed), not the rate after OnAir's own resampling: a chosen rate that is not
     // what the radio runs (a driver that rounds, offset tuning that runs the radio faster, "Decimate in OnAir") is said, with the reason
@@ -345,8 +359,60 @@ bool sourceOptionsOpen(const App& a) {
     return k == DeviceInfo::Synthetic || (k == DeviceInfo::File && !a.engine.running()) || k == DeviceInfo::Audio || k == DeviceInfo::Hamlib;
 }
 
-// the synthetic generator: noise, offset and signal-shape controls (per mode)
+// "Synthetic content": the picture / video and sound the test signal carries (built-in unless the user picks files). One setting for every mode
+// that can carry them; the others say why they keep the built-in content.
+static void synthContentOptions(App& a, bool running) {
+    SynthConfig& sc = a.tune.synth;
+    std::string note;
+    const int sup = synthMediaSupport(sc, &note);
+    ImGui::TextDisabled("%s", tr("content"));
+    ImGui::SameLine();
+    if (sup == 0) {
+        ImGui::TextDisabled("%s", tr("built-in"));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", note.c_str());
+        flowEnd();
+        return;
+    }
+    bool ch = false;
+    static const char* kinds[] = {N_("Built-in"), N_("Picture file"), N_("Video file")};
+    ImGui::SetNextItemWidth(110 * gUi);
+    if (sup & kSynthMediaPicture) {
+        if (ImGui::BeginCombo("##scontent", tr(kinds[std::max(0, std::min(2, sc.mediaKind))]))) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(tr(kinds[i]), i == sc.mediaKind)) { sc.mediaKind = i; ch = true; }
+            ImGui::EndCombo();
+        }
+        if (sc.mediaKind != 0) {
+            flowNext();
+            if (ImGui::SmallButton(tr("Choose..."))) { const std::string p = openFileDialog(); if (!p.empty()) { sc.mediaPath = p; ch = true; } }
+            ImGui::SameLine(); ImGui::TextDisabled("%s", sc.mediaPath.empty() ? tr("no file") : std::filesystem::path(sc.mediaPath).filename().string().c_str());
+        }
+    } else {
+        if (sc.mediaAudio.empty() && !(sc.mediaKind == 2 && !sc.mediaPath.empty())) ImGui::TextDisabled("%s", tr("built-in sound"));
+        else ImGui::TextDisabled("%s", tr("your sound"));
+    }
+    if (sup & kSynthMediaAudio) {
+        flowNext(); ImGui::TextDisabled("%s", tr("sound"));
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Audio file..."))) { const std::string p = openFileDialog(); if (!p.empty()) { sc.mediaAudio = p; ch = true; } }
+        if (!sc.mediaAudio.empty()) {
+            ImGui::SameLine(); ImGui::TextDisabled("%s", std::filesystem::path(sc.mediaAudio).filename().string().c_str());
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Clear##saud"))) { sc.mediaAudio.clear(); ch = true; }
+        } else if (sc.mediaKind == 2 && (sup & kSynthMediaPicture)) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("the video's own")); }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", note.c_str());
+    const std::string st = synthMediaStatus();
+    if (!st.empty() && (sc.mediaKind != 0 || !sc.mediaAudio.empty())) { flowNext(); ImGui::TextDisabled("%s", st.c_str()); }
+    flowEnd();
+    if (ch) { savePrefsSoon(a); if (running) a.engine.retune(a.tune); }
+}
+
+static void synthSourceOptionsBody(App& a, bool running);
+// the synthetic generator: noise, offset and signal-shape controls (per mode), and its content
 static void synthSourceOptions(App& a, bool running) {
+    synthSourceOptionsBody(a, running);
+    synthContentOptions(a, running);
+}
+static void synthSourceOptionsBody(App& a, bool running) {
     SynthConfig& sc = a.tune.synth;
     bool ch = false;
     ImGui::TextDisabled("%s", tr("synthetic"));
@@ -625,9 +691,12 @@ static void audioSourceOptions(App& a, bool running) {
     if (running) {   // the input level: the bar fills to full scale, red when it clips
         flowNext();
         const float lv = audioSourceLevel();
+        if (kit::dialsOn()) { kit::DialSpec d; d.warnAt = 0.7f; d.errorAt = 0.95f; kit::dial("##srclevel", lv, ImVec2(70 * gUi, 0), d); }
+        else {
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, lv > 0.95f ? ImVec4(0.9f, 0.25f, 0.2f, 1) : ImVec4(0.3f, 0.7f, 0.4f, 1));
         ImGui::ProgressBar(std::min(1.f, lv), ImVec2(70 * gUi, 0), "");
         ImGui::PopStyleColor();
+        }
         ImGui::SameLine();
         if (audioSourceClipping()) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.3f, 1), "%s", tr("Clipping: lower the input level"));
         else ImGui::TextDisabled("%s", tr("Level"));

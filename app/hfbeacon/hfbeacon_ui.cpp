@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // HF beacons screens: a propagation monitor. A table of the beacon list (NCDXF/IARU, Long Dashes, single letters, your own): lamp, name,
 // frequency, last heard (UTC), SNR now, best in the last hour and 24 hours, distance and bearing from the receiver, a trend; a "bands open"
 // summary (10 / 12 / 15 / 17 / 20 m and the others: the beacons of the band heard now and the farthest); a great-circle map from the receiver to
@@ -5,6 +8,9 @@
 // offset, stepping through bands when the capture is narrower than the list). Clicking a row tunes and listens (Listen).
 #include "dect2/common/timecompat.h"
 #include "app.h"
+#include "dect2/common/diag.h"
+#include "ui/kit/mode_export_ui.h"
+#include "dect2/export/mode_exports.h"
 #include "../d40/d40_ui.h"
 #include "hfprop_ui.h"
 #include "iono_obs_ui.h"
@@ -206,6 +212,12 @@ void beaconsView(App& a) {
     if (ImGui::BeginCombo("##hfbs", so[S.sort])) { for (int i = 0; i < 4; i++) if (ImGui::Selectable(so[i], S.sort == i)) S.sort = i; ImGui::EndCombo(); }
     flowNext();
     if (resultsClearButton("hfbeacon")) a.engine.clearResults(69);
+    {
+        static std::string note;
+        flowNext(6 * gUi);
+        if (kit::exportButton("Save CSV...", "Every beacon of the list with what was heard, as a table", "hf-beacons", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::hfbBeaconTable(S.list, t.beacons)); }, note) < 0) DIAG(481217, "The beacon table could not be written (%s).", note.c_str());
+        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+    }
     if (!S.listErr.empty()) ImGui::TextColored(pal::warnAmber(), "%s", S.listErr.c_str());
     if (on && t.clockValid && std::fabs(t.clockOffsetSec) < 1e-9) {
         // the NCDXF slots are 10 s long and follow the computer clock
@@ -355,7 +367,6 @@ void mapView(App& a) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), true);
     double rl, ro; receiverLocation(rl, ro);
-    const ImVec2 h = adsbmap::project(rl, ro);
     int drawn = 0;
     for (size_t i = 0; i < S.list.size() && i < t.beacons.size(); i++) {
         const hfb::Beacon& b = S.list[i];
@@ -372,9 +383,6 @@ void mapView(App& a) {
             dl->AddCircle(q, 3 * gUi, IM_COL32(150, 155, 160, 140), 10, 1.f);
         }
     }
-    dl->AddCircleFilled(h, 4 * gUi, IM_COL32(110, 210, 230, 255));
-    dl->AddCircle(h, 8 * gUi, IM_COL32(110, 210, 230, 220), 24, 1.5f * gUi);
-    dl->AddText(ImVec2(h.x + 10 * gUi, h.y - 7 * gUi), IM_COL32(110, 210, 230, 255), receiverLocationSet() ? "me" : "me (placeholder: set it in View > Map)");
     dl->PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));

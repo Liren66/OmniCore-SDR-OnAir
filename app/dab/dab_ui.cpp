@@ -1,12 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // DAB / DAB+ digital radio panels.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "d40/d40_ui.h"
 #include "dab/played_ui.h"
 #include "panels/journaline_view.h"
 #include "panels/enhance_ui.h"
 #include "state/results_export.h"
+#include "ui/kit/kit.h"
 #include "dect2/dab/dab_announce.h"
 #include "dect2/dab/dab_fig.h"
+#include "dect2/dab/slide_fit.h"
 #include "dect2/dab/dab_watch.h"
 #include <ctime>
 #include <filesystem>
@@ -142,7 +148,7 @@ void dabStatus(App& a) {
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", a.agcOn ? "AGC is lowering the gain" : "reduce the gain (or enable AGC)"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
         else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
         else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
         else flowBreak();
@@ -455,6 +461,37 @@ static void dabSlideUpdate(App& a) {
     gDabEnh.feed(reinterpret_cast<const uint32_t*>(s.rgba.data()), s.w, s.h, true);
     gDabSlide.w = s.w; gDabSlide.h = s.h; gDabSlide.name = s.name;
 }
+// #656: the picture in a window of its own, any size; double-click fills the main window, Esc or another double-click goes back
+static bool gDabSlidePop = false, gDabSlideFull = false;
+void dabSlideWindow(App& a) {
+    if (!gDabSlidePop) { gDabSlideFull = false; return; }
+    dabSlideUpdate(a);
+    ImGuiWindowFlags fl = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    if (gDabSlideFull) {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->Pos); ImGui::SetNextWindowSize(vp->Size);
+        fl |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
+    } else {
+        firstWindowSize(560 * gUi, 440 * gUi);
+        ImGui::SetNextWindowPos(ImVec2(180, 140), ImGuiCond_FirstUseEver);
+    }
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(0xFF000000u));
+    if (ImGui::Begin(trw("DAB picture"), &gDabSlidePop, fl)) {
+        if (gDabSlide.img) {
+            const ImVec2 av = ImGui::GetContentRegionAvail();
+            const float sc = dect2::dabSlideScale(gDabSlide.w, gDabSlide.h, av.x, av.y, 8.f);
+            if (sc > 0.f) {
+                const ImVec2 sz((float)gDabSlide.w * sc, (float)gDabSlide.h * sc);
+                ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::max(0.f, (av.x - sz.x) * 0.5f), ImGui::GetCursorPosY() + std::max(0.f, (av.y - sz.y) * 0.5f)));
+                ImGui::Image(gDabEnh.texture(gDabSlide.img)->texture(), sz);
+            }
+        } else ImGui::TextDisabled("%s", tr("no picture received yet (not every station sends one)"));
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseDoubleClicked(0)) gDabSlideFull = !gDabSlideFull;
+        if (gDabSlideFull && ImGui::IsKeyPressed(ImGuiKey_Escape)) gDabSlideFull = false;
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
 // The latest slide show picture of the playing service with the name it came with (and the label), in a box at most `maxH` high
 static std::string dlPlusShort(const DabService& sv);
 void dabSlidePanel(App& a, const DabEnsemble& ens, float maxH) {
@@ -472,8 +509,11 @@ void dabSlidePanel(App& a, const DabEnsemble& ens, float maxH) {
     const float bw = ImGui::GetContentRegionAvail().x;
     const float sc = std::max(0.1f, std::min(std::min(bw / (float)gDabSlide.w, maxH / (float)gDabSlide.h), 6.f));
     ImGui::Image(gDabEnh.texture(gDabSlide.img)->texture(), ImVec2((float)gDabSlide.w * sc, (float)gDabSlide.h * sc));
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) gDabSlidePop = true;   // #656: double-click opens the picture window
     ImGui::SameLine(0, 10 * gUi);
     ImGui::BeginGroup();
+    if (ImGui::SmallButton(tr("Pop out"))) gDabSlidePop = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Pop out into a window of its own"));
     gDabEnh.controls("dabenh");
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.f * gUi, bw - (float)gDabSlide.w * sc - 14 * gUi));
     if (!gDabSlide.name.empty()) ImGui::TextUnformatted(gDabSlide.name.c_str());
@@ -509,6 +549,11 @@ static std::string programmeText(const DabEnsemble& ens, const DabService& sv) {
 static void dabRecordUi(App& a, const DabEnsemble& ens) {
     const DabRecStats rs = a.engine.dabAudio().recording();
     const DabAudioStats au = a.rx.dab.audio;
+    {   // a recording that stopped by itself goes to the message log once, not onto the panel
+        static std::string loggedRecErr;
+        if (rs.error.empty()) loggedRecErr.clear();
+        else if (rs.error != loggedRecErr) { a.engine.log("DAB recording stopped: " + rs.error); loggedRecErr = rs.error; }
+    }
     sectionHeader(Ic::Record, "Recording");
     kit::recordingsButton("dab", "dab-recordings");
     if (!rs.active) {
@@ -536,8 +581,7 @@ static void dabRecordUi(App& a, const DabEnsemble& ens) {
             if (ImGui::Checkbox("Label log", &a.dabRecLog)) plat::prefs().setB("dabRecLog", a.dabRecLog);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also write the dynamic labels, with the time, to a text file beside the recording");
         }
-        if (!rs.error.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::badRed(), "stopped: %s", rs.error.c_str()); ImGui::PopTextWrapPos(); }
-        if (!a.dabRecErr.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::badRed(), "%s", a.dabRecErr.c_str()); ImGui::PopTextWrapPos(); }
+        if (!a.dabRecErr.empty()) kit::warnLine(3, a.dabRecErr.c_str(), true);   // the user's Record press failed: needs action
         if (au.sub < 0) ImGui::TextDisabled("play a DAB or DAB+ station to record it");
     } else {
         if (ImGui::Button("Stop")) a.engine.dabAudio().stopRecording();
@@ -563,14 +607,12 @@ static void dabAnnouncementUi(App& a, const DabEnsemble& ens) {
     }
     if (ImGui::Checkbox("Follow to other frequencies", &a.dabFollow)) plat::prefs().setB("dabFollow", a.dabFollow);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the signal is lost for a few seconds, look for the station on the other frequencies of its ensemble and on the other ensembles that carry it (frequency information of the broadcast)");
-    if (a.dabFollowing) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "signal lost: looking on other frequencies"); ImGui::PopTextWrapPos(); }
+    if (a.dabFollowing) kit::warnLine(2, tr("signal lost: looking on other frequencies"));
     else if (a.dabFollow && !a.dabAlts.empty()) ImGui::TextDisabled("%zu alternative frequencies known", a.dabAlts.size());
     if (a.dabAnnActive) {
         std::string who = "sub-channel " + std::to_string(a.dabAnnSub);
         for (const auto& kv : ens.services) for (const auto& c : kv.second.comps) if (c.subId == a.dabAnnSub) who = kv.second.label;
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(pal::warnAmber(), "%s: %s", dabAnnouncementTypeName(a.dabAnnType), who.c_str());
-        ImGui::PopTextWrapPos();
+        kit::warnLine(1, (std::string(dabAnnouncementTypeName(a.dabAnnType)) + ": " + who).c_str());
         if (ImGui::SmallButton("Back to the station")) {
             a.dabAnnSuspended = true; a.dabAnnActive = false;
             dabPlaySub(a, a.dabUserSub);
@@ -686,6 +728,7 @@ void dabStations(App& a) {
     ImGui::Spacing();
     dabAnnouncementUi(a, ens);
     if (!video) dabRecordUi(a, ens);
+    kit::warnFlush();   // one warning line for the announcement, signal, and recording lines above
     ImGui::Spacing();
     {   // a "now playing" box where the video preview sits in the other modes
         const float vh = std::max(60.f, ImGui::GetContentRegionAvail().y - 30.f);
@@ -715,6 +758,7 @@ void dabStations(App& a) {
                 const ImVec2 sz((float)gDabSlide.w * sc, (float)gDabSlide.h * sc);
                 ImGui::SetCursorPosX(std::max(0.f, (bw - sz.x) * 0.5f));
                 ImGui::Image(gDabEnh.texture(gDabSlide.img)->texture(), sz);
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tr("Double-click: the picture in a window of its own")); if (ImGui::IsMouseDoubleClicked(0)) gDabSlidePop = true; }
             }
             drawTags(bw);
             if (!dls.empty() && tags.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", dls.c_str()); ImGui::PopTextWrapPos(); }
@@ -818,7 +862,7 @@ void dabRadioTab(App& a) {
 void dabEnsembleTab(App& a) {
     const DabTelemetry& d = a.rx.dab;
     const DabEnsemble ens = a.engine.dabEnsemble();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("DAB receiver, transmission mode I: null symbol and phase reference sync, DQPSK, fast information channel, EEP sub-channels, DAB+ superframes"); ImGui::PopTextWrapPos(); }
+    helpHint(tr("DAB receiver"), tr("DAB receiver, transmission mode I: null symbol and phase reference sync, DQPSK, fast information channel, EEP sub-channels, DAB+ superframes"));
     ImGui::Spacing();
     auto row = [&](const char* k, const char* fmt, auto... v) {   // a long value wraps under itself in a narrow tab
         ImGui::TextDisabled("%s", k); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
@@ -861,7 +905,7 @@ static void dabCensusSection(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("With a capture of several MHz: reads every Band III ensemble in it at once, no scanning. Click a channel to listen."));
     if (!on) return;
     const auto rows = a.engine.dabCensusRows();
-    if (rows.empty()) { ImGui::TextDisabled("%s", tr("No ensemble in the capture yet (needs at least 3 MHz of Band III).")); return; }
+    if (rows.empty()) { kit::warnLine(0, tr("No ensemble in the capture yet (needs at least 3 MHz of Band III).")); return; }
     if (ImGui::BeginTable("##dabcens", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("TII")); ImGui::TableHeadersRow();
         int id = 0;
@@ -913,8 +957,9 @@ void dabAutoScan(App& a) { App::DabScan& s = a.dabScan; s.running = true; s.idx 
 void dabScanTab(App& a) {
     App::DabScan& s = a.dabScan;
     dabCensusSection(a);
+    kit::warnFlush();
     const bool run = a.engine.running();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Tunes through the 38 Band III channels (5A to 13F) and lists the ensembles with their stations. Channels without DAB are left after 0.7 s, so it takes 30 s to a minute."); ImGui::PopTextWrapPos(); }
+    helpHint(tr("Band III scan"), tr("Tunes through the 38 Band III channels (5A to 13F) and lists the ensembles with their stations. Channels without DAB are left after 0.7 s, so it takes 30 s to a minute."));
     ImGui::Spacing();
     if (!s.running) {
         ImGui::BeginDisabled(!run);
@@ -1031,9 +1076,7 @@ void dabJournalineTab(App& a) {
     static uint32_t chosen = 0;
     static bool have = false;
     static JlViewState jv;
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Journaline: text and menus ('news and information'), ETSI TS 102 979. Pick a service; the pages arrive in a carousel, so a page can take a while to show up. Packet mode services need no audio; for a station with Journaline in its PAD the audio plays as well.");
-    ImGui::PopTextWrapPos();
+    helpHint(tr("Journaline"), tr("Journaline: text and menus ('news and information'), ETSI TS 102 979. Pick a service; the pages arrive in a carousel, so a page can take a while to show up. Packet mode services need no audio; for a station with Journaline in its PAD the audio plays as well."));
     int shown = 0;
     for (const auto& kv : ens.services) {
         const DabService& sv = kv.second;

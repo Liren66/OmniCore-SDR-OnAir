@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // The satellite tracker (View > Passes, docs/SATTRACK-3.8.md, 4.0 layout in docs/TRACKER-4.0.md): what is overhead now and the passes of the next two days over the
 // receiver's position, for the satellites OnAir's modes receive (the weather and ISS lists here, the CubeSat table of the Smart decoder, the LoRa presets, Orbcomm,
 // Globalstar and Iridium), with a satellite search and groups, filters on peak elevation and what the radio and antenna can hear; a world map with the chosen
@@ -6,6 +9,7 @@
 // the receiver. TLEs: the built-in CubeSat snapshot, then Celestrak / Keplerpass downloads (newest epoch wins), pasted ones on top.
 #include "dect2/common/thread_name.h"
 #include "../app.h"
+#include "../ui/ui_common.h"
 #include "dect2/wxsat/wxsat_pass.h"
 #include "dect2/ham/ham_ops.h"
 #include "../ui/typography.h"
@@ -35,6 +39,7 @@
 #include <sstream>
 #include <thread>
 #include <vector>
+#include "../ui/font_size.h"
 
 void rotatorPassStep(const dect2::MountPlan& m);   // rotator_ui.cpp
 void hfdigSetDemod(const App& a, int d);           // hfdig_ui.cpp
@@ -46,7 +51,7 @@ namespace fs = std::filesystem;
 fs::path fsPath(const std::string& p) { return fs::path(reinterpret_cast<const char8_t*>(p.c_str())); }
 
 constexpr int kNoaaApt = 260, kNoaaHrpt = 261, kNoaaDsb = 263, kMeteorHrpt = 264, kArktikaGgak = 267, kAws = 268;   // families of the wxsat links
-constexpr int kIssSstv = kPassFamilyIssSstv, kHfdig = 25;   // the ISS's SSTV events: the SSTV entry of the HF digital family on FM (AppHost)
+constexpr int kIssSstv = kPassFamilyIssSstv, kIssSstvU = kPassFamilyIssSstvUhf, kHfdig = 25;   // the ISS's SSTV events: the SSTV entry of the HF digital family on FM (AppHost)
 constexpr int kGeoscanCs = 297, kSpino = 299;   // cubesat families of the SatDump tier 3 links
 constexpr int kSpecx = 41, kAprs = 24, kOrbcomm = 44, kMeteor = 59, kCubesat = 61, kGlobalstar = 62, kArgos = 152, kLoraSat = 201;   // mode families: Spectrum explorer (no decoder), APRS (AFSK), Orbcomm, Meteor-M LRPT, CubeSat telemetry, Argos, LoRa satellites
 constexpr int kIridium = 19;   // the Iridium burst decoder (4.0: the Iridium group of the tracker)
@@ -108,6 +113,7 @@ const Known kKnown[] = {
     {"HORIZON", 61755, 435.430, "9k6 FSK", kGeoscanCs, Amateur, 0, false},
     {"Spino", 56211, 435.200, "2k4 FSK", kSpino, Amateur, 0, false},
     {"ISS APRS", 25544, 145.825, "APRS", kAprs, Iss, 0, false},
+    {"ISS SSTV (UHF)", 25544, 437.550, "SSTV events", kIssSstvU, Iss, 0, false},   // the UHF downlink: the radio follows the Doppler shift of about +-10 kHz like on 145.800
     {"ISS voice", 25544, 145.800, "FM voice", kSpecx, Iss, 0, false},
     {"ISS SSTV", 25544, 145.800, "SSTV events", kIssSstv, Iss, 0, false},   // only during announced events: never the default link (SatLink::eventOnly)
     {"ISS repeater", 25544, 437.800, "FM voice", kSpecx, Iss, 0, false},
@@ -130,7 +136,7 @@ const char* yieldsOf(const dect2::SatLink& l) {
         case kArktikaGgak: return N_("Space-weather telemetry");
         case kAws: return N_("Microwave scans");
         case kArgos: return N_("Platform messages");
-        case kIssSstv: return N_("Pictures, during announced events");
+        case kIssSstv: case kIssSstvU: return N_("Pictures, during announced events");
         case kAprs: return N_("APRS packets");
         case kOrbcomm: return N_("Decoded messages");
         case kGlobalstar: return N_("Activity monitor");
@@ -287,7 +293,7 @@ void buildSats() {
     auto link = [](double hz, int fam, const std::string& mode, double need = 0, bool dec = true) {
         dect2::SatLink l; l.hz = hz; l.family = fam; l.mode = mode; l.needRateHz = need; l.decoder = dec;
         l.radioFollowsDoppler = fam != kLoraSat && fam != kIridium;   // a retune in the middle of a frame would break it, and the decoder follows the shift (Iridium: many satellites at once)
-        l.eventOnly = fam == kIssSstv;
+        l.eventOnly = fam == kIssSstv || fam == kIssSstvU;
         return l;
     };
     std::map<int, bool> amateur;
@@ -623,7 +629,7 @@ std::string armNextOfFamily(int family) {
     const int keepLink = s.link; const bool keepChosen = s.linkChosen;
     for (int i = 0; i < (int)s.links.size(); i++) if (s.links[i].family == family) { s.link = i; s.linkChosen = true; }
     armRow(*best);
-    if (family == kIssSstv) { s.link = keepLink; s.linkChosen = keepChosen; }   // an event, not the ISS's usual downlink: the queue keeps the link for this pass
+    if (family == kIssSstv || family == kIssSstvU) { s.link = keepLink; s.linkChosen = keepChosen; }   // an event, not the ISS's usual downlink: the queue keeps the link for this pass
     return "armed " + s.name + " at " + timeText(best->p.aos) + ": the receiver starts, follows the Doppler shift and records by itself";
 }
 
@@ -694,12 +700,13 @@ public:
     bool running() const override { return a_.engine.running(); }
     bool transmitting() const override { return txActive(); }
     int family() const override {
-        if (a_.family == kHfdig && a_.sub == subIndexOf("sstv") && std::fabs(a_.freqMhz - 145.8) < 0.1) return kIssSstv;   // already there: not switched, not restored
+        if (a_.family == kHfdig && a_.sub == subIndexOf("sstv") && std::fabs(a_.freqMhz - 145.8) < 0.1) return kIssSstv;
+        if (a_.family == kHfdig && a_.sub == subIndexOf("sstv") && std::fabs(a_.freqMhz - 437.55) < 0.1) return kIssSstvU;   // already there: not switched, not restored
         return a_.family;
     }
     double tunedHz() const override { return a_.freqMhz * 1e6; }
     void setMode(int f) override {
-        if (f == kIssSstv) {   // the SSTV entry on FM, and what to put back afterwards (the HF digital family is one family of many entries)
+        if (f == kIssSstv || f == kIssSstvU) {   // the SSTV entry on FM, and what to put back afterwards (the HF digital family is one family of many entries)
             if (!gIssSstv.taken) { gIssSstv.taken = true; gIssSstv.family = a_.family; gIssSstv.sub = a_.sub; }
             selectMode(a_, kHfdig, "sstv");
             gIssSstv.demod = hfdigDemod(a_);
@@ -1111,7 +1118,7 @@ void dopplerPlot(float w, float h) {
 
 void dopplerSection(App& a) {
     if (!ImGui::CollapsingHeader(trw("Orbit from Doppler"))) return;
-    ImGui::TextWrapped("%s", tr("Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset."));
+    helpHint(tr("About the Doppler fit"), tr("Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset."));
     if (ImGui::Checkbox(tr("Measure the carrier during tracked passes"), &D.measure)) plat::prefs().setB("passDopMeasure", D.measure);
     ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi); ImGui::SliderFloat("##dopgate", &D.gateKhz, 1, 10, tr("gate +-%.0f kHz"));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How far from the predicted carrier the peak is looked for"));
@@ -1492,7 +1499,7 @@ void passPanel(App& a, const Row* r, double now, float w, float h) {
         const ImVec2 dp = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(dp.x + 4 * gUi, dp.y + ImGui::GetTextLineHeight() * 0.5f), 4 * gUi, ImGui::GetColorU32(groupColour(s.group)));
         ImGui::Dummy(ImVec2(10 * gUi, 1)); ImGui::SameLine(0, 2 * gUi);
-        if (ImFont* sb = typo::fonts().semibold) { ImGui::PushFont(sb, ImGui::GetFontSize()); ImGui::TextUnformatted(s.name.c_str()); ImGui::PopFont(); }
+        if (ImFont* sb = typo::fonts().semibold) { ImGui::PushFont(sb, fontBase()); ImGui::TextUnformatted(s.name.c_str()); ImGui::PopFont(); }
         else ImGui::TextUnformatted(s.name.c_str());
     }
     {   // the countdown, large and monospaced
@@ -1502,7 +1509,7 @@ void passPanel(App& a, const Row* r, double now, float w, float h) {
         ImGui::TextDisabled("%s", tr(on ? "LOS in" : "AOS in"));
         ImGui::SameLine();
         ImFont* mono = typo::fonts().mono ? typo::fonts().mono : a.mono;
-        ImGui::PushFont(mono, ImGui::GetFontSize() * 1.5f);
+        ImGui::PushFont(mono, fontBase() * 1.5f);
         ImGui::TextColored(on ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", b);
         ImGui::PopFont();
     }
@@ -1748,16 +1755,24 @@ void drawWindow(App& a) {
         ImGui::TextDisabled("%s", tr("Receiver position"));
         ImGui::SameLine();
         receiverPositionFields(a);
-        if (!receiverLocationSet()) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "%s", tr("not set: the times are for a placeholder position")); }
+        // one row while it fits, else the parts wrap: at 150 % on a 1280 px window the orbit age, Show map, Advanced and full screen ran
+        // past the right edge, out of reach
+        const float fp2 = 2 * ImGui::GetStyle().FramePadding.x;
+        const auto bw = [&](const char* s) { return ImGui::CalcTextSize(s).x + fp2; };
+        if (!receiverLocationSet()) {
+            const char* ns = tr("not set: the times are for a placeholder position");
+            sameLineIf(ImGui::CalcTextSize(ns).x);
+            ImGui::TextColored(pal::warnAmber(), "%s", ns);
+        }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The same position as the ADS-B antenna position"));
-        ImGui::SameLine();
+        sameLineIf(ImGui::CalcTextSize(tr("Orbits: built-in set, %.0f days old")).x + ImGui::GetStyle().ItemSpacing.x + bw(tr("Update orbits")));
         orbitStatus();
-        ImGui::SameLine();
+        sameLineIf(bw(tr(S.bigMap ? "Hide map" : "Show map")));
         if (ImGui::SmallButton(tr(S.bigMap ? "Hide map" : "Show map"))) { S.bigMap = !S.bigMap; plat::prefs().setB("passBigMap", S.bigMap); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The world map with the chosen satellites' orbits, footprints and day and night"));
-        ImGui::SameLine();
+        sameLineIf(bw(tr(S.advanced ? "Back" : "Advanced")));
         if (ImGui::SmallButton(tr(S.advanced ? "Back" : "Advanced"))) S.advanced = !S.advanced;
-        ImGui::SameLine();
+        sameLineIf(ImGui::GetFrameHeight() * 2);
         if (adsbmap::fullButton(full, "screen")) full = !full;
     }
     if (S.advanced) { advancedPage(a); ImGui::End(); return; }
@@ -1869,6 +1884,8 @@ void passesMapSatellites(std::vector<MapSatRef>& out) {
     loadState();
     for (const Sat& s : S.sats) if (s.onMap) out.push_back({s.name, s.norad, &s.sgp});
 }
+
+bool passesRunActive() { return S.run.active(); }
 
 void passesWindow(App& a) {
     loadState();

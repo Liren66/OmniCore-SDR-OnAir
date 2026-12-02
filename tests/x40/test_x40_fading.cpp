@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
 // Fading analyser: a carrier through a Rician / Rayleigh channel (sum of 48 Doppler-shifted paths, Jakes style) with the maximum Doppler of 5 and 50 Hz; the K-factor, the fade rate and length
 // at -10 dB and the Doppler spread are compared with theory, with a carrier offset and drift, a noise sweep, the loss and return of the carrier and noise alone. Simulated signals only.
 #include "x40_gen3.h"
@@ -19,7 +22,7 @@ struct Chan {
             if ((i & 1023) == 0) for (int k = 0; k < N; k++) ph[k] /= std::abs(ph[k]);      // keep the rotators on the unit circle
             ph0 += 2 * kPi * (lo + drift * t) / fs; const cf32 car((float)std::cos(ph0), (float)std::sin(ph0));
             const bool on = t >= from && t < to;
-            x[i] = (on ? (los + sc * s) * car : cf32(0, 0)) + cf32(sg * rng.g(), sg * rng.g());
+            x[i] = (on ? (los + sc * s) * car : cf32(0, 0)) + cg(rng, sg, sg);
         }
         return x;
     }
