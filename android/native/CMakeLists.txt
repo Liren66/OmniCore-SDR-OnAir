@@ -61,7 +61,7 @@ file(COPY "${_android_hackrf_header}" DESTINATION "${CMAKE_BINARY_DIR}/android-h
 target_include_directories(dect2core PRIVATE "${CMAKE_BINARY_DIR}/android-host-headers")
 
 option(ONAIR_ANDROID_OMNICORE "Build OmniCore Host with Android USB descriptor support" ON)
-set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 0.9.1 source; downloaded when empty")
+set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 1.0.1 source; downloaded when empty")
 if(ONAIR_ANDROID_OMNICORE)
   if(NOT _have_libusb)
     message(FATAL_ERROR "OmniCore Android needs LIBUSB_SRC; its USB transport cannot use stubs")
@@ -69,7 +69,7 @@ if(ONAIR_ANDROID_OMNICORE)
   if(NOT OMNICORE_HOST_SRC)
     include(FetchContent)
     FetchContent_Declare(omnicore_host_source
-      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/efb5604089c75a76569e4056ed21a7f94647427b.tar.gz
+      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/0ba1b062f2d158e5c94b2ecbf518e1fb68ad9f78.tar.gz
       DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_GetProperties(omnicore_host_source)
     if(NOT omnicore_host_source_POPULATED)
@@ -104,6 +104,7 @@ if(ONAIR_ANDROID_OMNICORE)
     ${_och}/src/core/timebase.cpp
     ${_och}/src/core/sync.cpp
     ${_och}/src/core/hop.cpp
+    ${_och}/src/core/uhsif_train.cpp
     ${_och}/src/transport/posix/libusb_link.cpp
     ${_och}/src/capi/device.cpp
     ${_och}/src/capi/stream.cpp
@@ -113,6 +114,7 @@ if(ONAIR_ANDROID_OMNICORE)
     ${_och}/src/capi/timebase.cpp
     ${_och}/src/capi/sync.cpp
     ${_och}/src/capi/hop.cpp
+    ${_och}/src/capi/uhsif_train.cpp
   )
   target_include_directories(omnicore PRIVATE "${_och}/include" "${_och}/src")
   target_compile_definitions(omnicore PRIVATE OCH_BUILD)

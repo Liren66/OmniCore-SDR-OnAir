@@ -16,9 +16,9 @@
 - RX RSSI shown in the radio settings panel; the device is reopened after the control link fails.
 - Update checks point to this repository and never replace it with an upstream release.
 
-The version number follows upstream, currently **4.9** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `3899f2ad3` and bundles OmniCore Host **0.9.1** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
+The version number follows upstream, currently **4.9** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `3899f2ad3` and bundles OmniCore Host **1.0.1** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
 
-> **Firmware requirement**: the bundled OmniCore Host **0.9.1** works with firmware [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) (and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
+> **Firmware requirement**: the bundled OmniCore Host **1.0.1** works with firmware [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) (and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
 
 | Package | Platform | OmniCore features |
 | --- | --- | --- |

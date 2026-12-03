@@ -3,8 +3,8 @@ Application source and build scripts: https://github.com/Liren66/OmniCore-SDR-On
 Upstream OnAir: https://github.com/adswill/OnAir
 The original OnAir icon has separate copyright terms described in THIRD_PARTY.md.
 
-This Android package includes OmniCore Host 0.9.1 (GPL-3.0).
-Original source: https://github.com/Liren66/OmniCore-SDR-Host/tree/efb5604089c75a76569e4056ed21a7f94647427b
+This Android package includes OmniCore Host 1.0.1 (GPL-3.0).
+Original source: https://github.com/Liren66/OmniCore-SDR-Host/tree/0ba1b062f2d158e5c94b2ecbf518e1fb68ad9f78
 Android changes: android/native/omnicore-host-android.patch in the application source.
 The patch accepts Android's permission-granted USB descriptor and does not require root.
 
