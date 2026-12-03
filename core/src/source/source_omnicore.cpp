@@ -153,7 +153,7 @@ constexpr double kMinRateHz = 2.084e6, kMaxRateHz = 61.44e6;
 constexpr double kMinBwHz = 0.2e6, kMaxBwHz = 56e6;
 constexpr double kMaxAttenDb = 89.75;
 constexpr double kUsb2RateHz = 14e6;   // OmniCore Host docs/usb2.md: one channel of 12-bit samples on USB 2.0 High-Speed
-constexpr size_t kChunk = 1 << 15;     // samples per och_recv
+constexpr size_t kChunk = 1 << 16;     // samples per och_recv (matches one 196608 B transfer payload: 65472 1-ch 12-bit samples)
 
 std::string mhz(double hz) {
     char b[32];
@@ -402,6 +402,15 @@ private:
         args.usb_queue_depth = 16;
         args.host_buffer_bytes = 32 * args.transfer_bytes;
     }
+    // Scale RX USB transfers to ~5 ms in multiples of 49152 B (49152..196608 B): keeps latency
+    // low at 2-8 Msps (~4 ms/transfer) and avoids DeliveryCheck false positives even with older
+    // OCH 1.0.1 runtimes, while preserving full 196608 B transfers up to 61.44 Msps.
+    static void rxArgs(och::stream_args& args, double rate) {
+        constexpr uint32_t kUnit = 49152, kMaxTransfer = 196608;
+        const double wireBytes = rate * 3;                         // 12-bit samples, one channel
+        const uint32_t units = (uint32_t)std::clamp(std::lround(wireBytes * 0.005 / kUnit), 1L, (long)(kMaxTransfer / kUnit));
+        args.transfer_bytes = units * kUnit;
+    }
     bool open(int dir, bool on, std::string& err) {
         if (!on) return true;
         auto& a = ochApi();
@@ -409,6 +418,7 @@ private:
         a.default_stream_args(&args, dir);
         args.format = och::FC32;
         if (dir == och::TX) txArgs(args, cfg.sample_rate);
+        else rxArgs(args, cfg.sample_rate);
         och::stream* s = nullptr;
         if (const int r = a.create_stream(dev, &args, &s); r != och::OK || !s) {
             err = std::string("OmniCoreSDR: the ") + (dir == och::RX ? "receive" : "transmit") + " stream could not be created: " + a.why(r);
