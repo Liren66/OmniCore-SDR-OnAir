@@ -537,7 +537,18 @@ void receiver(App& a) {
         ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(value.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-    kv(N_("state"), dect2::ismSummary(t));
+    std::string state;
+    if (t.state == 0) {
+        state = tr("waiting for samples");
+    } else {
+        state = std::to_string(t.devices.size()) + " " + tr("devices") + ", " +
+                std::to_string(t.blocksOk) + " " + tr("packets");
+        if (t.sigfox.active && t.sigfox.frames)
+            state += ", " + std::to_string(t.sigfox.messages.size()) + " " + tr("Sigfox messages");
+        else
+            state += ", " + std::to_string(t.blocksBad) + " " + tr("unknown packets");
+    }
+    kv(N_("state"), state);
     kv(N_("bursts"), std::to_string(t.bursts) + " " + tr("bursts detected") + ", " + std::to_string(t.blocksOk) + " " + tr("decoded packets") + ", " + std::to_string(t.blocksBad) + " " + tr("unknown packets"));
     kv(N_("last packet"), fixed1(t.snrDb) + " dB " + tr("over the noise"));
     kv(N_("noise floor"), fixed1(t.noiseDb) + " dBFS " + tr("per bin"));

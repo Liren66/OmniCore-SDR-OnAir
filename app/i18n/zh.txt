@@ -12379,3 +12379,5 @@ Manchester (half-bit %.0f us)	曼彻斯特编码（半比特时间 %.0f μs）
 PCM / NRZ-like (unit %.0f us)	PCM / NRZ 类编码（时间单位 %.0f μs）
 PWM	PWM
 PPM	PPM
+devices	台设备
+Sigfox messages	条 Sigfox 消息
