@@ -37,6 +37,11 @@ std::string guideText();                          // onair://guide: how an assis
 Json modesTable(ToolCtx& c);                      // [{number, id, name, sub, ...}] merged from the host and the mode tables
 Json resourceModeInfo(ToolCtx& c, const std::string& idOrName, bool& found);
 Json bandPlanFor(double hz);
+// The radio's own DC spike (zero-IF offset, LO leak: HackRF, RTL-SDR) sits on the exact tuned centre. dcGuardHz: how far from the centre a
+// narrow line counts as that spike (a HackRF's is about 4 kHz wide with its skirts, wider than a few FFT bins); dcSpikeAt: is a line at
+// offsetHz from the centre, bwHz wide, that spike.
+double dcGuardHz(double rateHz);
+bool dcSpikeAt(double offsetHz, double bwHz, double rateHz);
 
 } // namespace mcp
 } // namespace dect2
