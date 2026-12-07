@@ -469,6 +469,39 @@ std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t m
     return all;
 }
 
+// ---------------------------------------------------------------- recordings
+// The assistant is told a recording's file name, never its folder (it holds the user's name): a host's "path" becomes "file", at any depth,
+// and a path inside a message is cut to its last part.
+std::string baseName(const std::string& p) {
+    const size_t k = p.find_last_of("/\\");
+    return k == std::string::npos ? p : p.substr(k + 1);
+}
+Json namesOnly(const Json& j) {
+    if (j.isArr()) { Json a = Json::array(); for (const Json& v : j.arr) a.push(namesOnly(v)); return a; }
+    if (!j.isObj()) return j;
+    Json o = Json::object();
+    for (const auto& kv : j.obj) {
+        if (kv.first == "path" && kv.second.isStr()) o.setStr("file", baseName(kv.second.str));
+        else o.set(kv.first, namesOnly(kv.second));
+    }
+    return o;
+}
+Json recordingView(const std::string& hostText) { return namesOnly(hostJson(hostText)); }
+std::string fileNamesOnly(const std::string& msg) {
+    // "a recording is running: C:\\Users\\x\\OnAir-recordings\\onair-....cf32" -> "a recording is running: onair-....cf32"
+    std::string out;
+    size_t i = 0;
+    while (i < msg.size()) {
+        const size_t sp = msg.find(' ', i);
+        const std::string w = msg.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+        out += w.find_first_of("/\\") != std::string::npos ? baseName(w) : w;
+        if (sp == std::string::npos) break;
+        out += ' ';
+        i = sp + 1;
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- diagnostics
 Json diagnose(ToolCtx& c, const Json& st, const Json& tel, const SpecInfo& sp) {
     Json hints = Json::array();
@@ -1050,15 +1083,23 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "start_recording"; t.title = "Start recording";
-        t.description = "Start recording the raw IQ samples or the demodulated audio. The file is kept by the program (you get its name, not a path).";
-        t.schema = Schema().add("kind", enumProp("What to record.", {"iq", "audio"}), true).done();
+        t.description = "Start recording the raw IQ samples or the demodulated audio. The file is kept by the program (you get its name, not a path). "
+                        "It stops by itself after max_seconds (default 60): IQ at a few Msps is tens of MB a second. stop_recording ends it earlier.";
+        t.schema = Schema()
+                       .add("kind", enumProp("What to record.", {"iq", "audio"}), true)
+                       .add("max_seconds", prop("number", "Stop by itself after this many seconds (default 60, 1 to 3600)."))
+                       .done();
         t.fn = [](ToolCtx& c, const Json& a) {
             const std::string k = a.strOr("kind");
             if (k != "iq" && k != "audio") throw ToolError("kind must be 'iq' or 'audio'");
+            const double maxS = a.has("max_seconds") ? needNum(a, "max_seconds") : 60;
+            if (maxS < 1 || maxS > 3600) throw ToolError("max_seconds must be 1 to 3600");
             std::string err;
-            if (!c.host.recordStart(k, err)) throw ToolError("recording: " + err);
+            if (!c.host.recordStart(k, err)) throw ToolError("recording: " + fileNamesOnly(err));
+            if (c.recordingLimit) c.recordingLimit(maxS);
             Json o = Json::object();
-            o.set("recording", hostJson(c.host.recordingJson()));
+            o.set("recording", recordingView(c.host.recordingJson()));
+            o.setNum("stops_by_itself_after_s", maxS);
             return o;
         };
         add(t);
@@ -1071,9 +1112,10 @@ std::vector<Tool> makeTools() {
         t.idempotent = true;
         t.fn = [](ToolCtx& c, const Json&) {
             std::string err;
-            if (!c.host.recordStop(err)) throw ToolError("recording: " + err);
+            if (c.recordingLimit) c.recordingLimit(0);
+            if (!c.host.recordStop(err)) throw ToolError("recording: " + fileNamesOnly(err));
             Json o = Json::object();
-            o.set("recording", hostJson(c.host.recordingJson()));
+            o.set("recording", recordingView(c.host.recordingJson()));
             return o;
         };
         add(t);
@@ -1088,7 +1130,7 @@ std::vector<Tool> makeTools() {
             const std::string j = c.host.recordingJson();
             if (j.empty()) throw ToolError("this host has no recorder");
             Json o = Json::object();
-            o.set("recording", hostJson(j));
+            o.set("recording", recordingView(j));
             return o;
         };
         add(t);

@@ -102,7 +102,7 @@ All frequencies are in MHz. Every tool has a typed JSON schema (`tools/list`).
 | `get_messages` | decoded messages since a cursor: pager text, ADS-B aircraft, AIS vessels, ACARS, APRS ... (the app keeps a message stream; the headless server does not yet, it answers with the decoder state) |
 | `get_spectrum` | centre, span, noise floor, strongest peaks with width, optionally the bins; the DC spike on the centre is not a peak (`dc_spike_over_floor_db`) |
 | `get_receiver_health` | SNR, lock, level, clipping, load and plain-language hints on why nothing decodes |
-| `start_recording`, `stop_recording`, `get_recording_status` | IQ or audio recording (app host); file name only |
+| `start_recording`, `stop_recording`, `get_recording_status` | IQ recording (app and server) or audio (app); it stops by itself after `max_seconds` (default 60, at most 3600) so a forgotten recording cannot fill the disk; file name only, never the folder |
 | `search_frequencies` | the frequency database by words, mode, region |
 | `get_band_plan` | what the built-in band plans say about a frequency |
 | `get_codec_status` | which user-installed voice codecs exist: installed, loaded and, when installed but not loaded, why (`status`: `notice_required`, `load_failed`, ...; no path); OnAir ships none, see [CODECS.md](CODECS.md) |
@@ -122,7 +122,7 @@ An AI should say "ambiguous" or "unknown" when the identifier says so, not guess
 * One receiver at a time; the assistant shares the app's radio with you. Scanning retunes the radio and starts a capture of the signal identifier; if you use Identify in the window at the same moment the two can step on each other.
 * The radio's own DC spike (HackRF, RTL-SDR: a narrow line on the exact tuned centre) is not reported as a signal by `scan_band`, `get_spectrum` or `get_receiver_health`; the health check says so when a decoder reports a lock while that spike is the only strong line.
 * On the test signal the radio produces the signal of the **currently selected mode**, whatever the frequency, so a test of "find DRM" needs the test radio in a mode that generates the signal (the end-to-end test uses DRM).
-* The headless server keeps no message stream yet (`get_messages` falls back to the decoder state); recording tools need the app.
+* The headless server keeps no message stream yet (`get_messages` falls back to the decoder state); it records IQ only (audio needs the app).
 * HF (3 to 30 MHz) needs a radio that covers it.
 * Voice codecs stay yours to install ([CODECS.md](CODECS.md)); encrypted traffic is never decoded.
 * The assistant is a client of your radio, but its words come from a model that can be wrong: check what it decodes before relying on it, and read the activity log if something looks odd.

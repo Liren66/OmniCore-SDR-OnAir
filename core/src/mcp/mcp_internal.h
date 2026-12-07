@@ -18,6 +18,7 @@ struct ToolCtx {
     RemoteApiHost& host;
     Engine* eng;
     Options opt;
+    std::function<void(double)> recordingLimit;   // seconds > 0: stop the recording by itself then; 0: forget it (set by the server)
 };
 
 struct Tool {
