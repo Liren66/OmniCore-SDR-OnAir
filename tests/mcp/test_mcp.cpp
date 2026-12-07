@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <thread>
 using namespace dect2;
@@ -400,6 +401,33 @@ static void testActivityAndLimits(ServerHost& host, Server& s) {
     (void)host;
 }
 
+// ---------------------------------------------------------------- a recording the assistant started stops by itself
+static void testRecordingLimit(ServerHost& host, Server& s, const std::string& recDir) {
+    Client c{s};
+    bool err = false;
+    std::string txt;
+    (void)host;
+    c.call("start_receiver", obj(), &err, &txt);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    c.call("start_recording", obj().setStr("kind", "iq").setNum("max_seconds", 0.5), &err, &txt);
+    CHECK(err && txt.find("1 to 3600") != std::string::npos, "max_seconds is validated: %s", txt.c_str());
+    Json r = c.call("start_recording", obj().setStr("kind", "iq").setNum("max_seconds", 1), &err, &txt);
+    CHECK(!err && r.numOr("stops_by_itself_after_s", 0) == 1, "start_recording says when it stops: %s", txt.c_str());
+    const Json* rec = r.get("recording");
+    CHECK(rec && !rec->has("path") && rec->strOr("file").find_first_of("/\\") == std::string::npos && !rec->strOr("file").empty(),
+          "the recording is named, its folder is not shown: %s", txt.c_str());
+    c.call("start_recording", obj().setStr("kind", "iq"), &err, &txt);
+    CHECK(err && txt.find(recDir) == std::string::npos && txt.find_first_of("/\\") == std::string::npos, "a second start names no folder: %s", txt.c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    r = c.call("get_recording_status", obj(), &err, &txt);
+    CHECK(!err && r.get("recording") && !r.get("recording")->boolOr("recording", true), "the recording stopped by itself after max_seconds: %s", txt.c_str());
+    bool logged = false;
+    for (const Activity& a : s.activity()) if (a.outcome.find("max_seconds reached") != std::string::npos) logged = true;
+    CHECK(logged, "the automatic stop is in the activity log");
+    std::error_code ec;
+    std::filesystem::remove_all(recDir, ec);
+}
+
 static void testTxSwitch(ServerHost& host) {
     Options o;
     o.allowTx = true;
@@ -523,6 +551,8 @@ int main() {
     ConfigFile cfg;
     cfg.set("device", "test");
     cfg.set("mode", "fm");
+    const std::string recDir = (std::filesystem::temp_directory_path() / "onair-test-mcp-rec").string();   // never the user's recordings folder
+    cfg.set("rec_dir", recDir);
     ServerHost host(cfg);
     host.init();
     Options o;
@@ -531,6 +561,7 @@ int main() {
     testProtocol(s);
     testToolList(s);
     testTools(host, s);
+    testRecordingLimit(host, s, recDir);
     testResourcesPrompts(s);
     testStdio(s);
     testHttp(s);
