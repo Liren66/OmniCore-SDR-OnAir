@@ -7,6 +7,7 @@
 #include "app.h"
 #include "../d40/d40_ui.h"
 #include "state/results_export.h"
+#include "dect2/gsmr/gsmr_cbch.h"
 #include "dect2/gsmr/gsmr_rx.h"
 #include "dect2/gsmr/gsmr_si.h"
 #include "dect2/gsmr/gsmr_tel.h"
@@ -155,6 +156,66 @@ void detail(App& a) {
     if (c.cellRest.present)
         ImGui::Text(tr("Cell reselection: CBQ %s, reselect offset %d dB, temporary offset %d dB, penalty time code %d"), c.cellRest.cbq ? tr("set") : tr("not set"),
                     c.cellRest.reselOffset * 2, c.cellRest.tempOffset * 10, c.cellRest.penaltyTime);
+    {
+        const auto& e = c.ext;
+        const auto& r3 = e.hasSi3 ? e.si3 : e.si4;
+        if (e.hasSi3 || e.hasSi4)
+            ImGui::Text(tr("GPRS / EDGE: %s%s"), r3.gprs ? tr("yes") : tr("no"), r3.gprs ? (std::string(", RA colour ") + std::to_string(r3.raColour)).c_str() : "");
+        if (e.gprsOpts.present)
+            ImGui::Text(tr("GPRS: network mode of operation %d, T3168 code %d, T3192 code %d, DRX timer max %d, BS_CV_MAX %d"), e.gprsOpts.nmo + 1, e.gprsOpts.t3168, e.gprsOpts.t3192, e.gprsOpts.drxTimerMax, e.gprsOpts.bsCvMax);
+        if (e.si2ter.hasFdd) ImGui::Text(tr("3G neighbour (SI2ter): UARFCN %d"), e.si2ter.fddUarfcn);
+        if (e.cbch.hasChannel) ImGui::Text(tr("Cell broadcast channel (SI4): type %d, timeslot %d, TSC %d, %s"), e.cbch.chanType, e.cbch.tn, e.cbch.tsc, e.cbch.hopping ? tr("hopping") : (std::string("ARFCN ") + std::to_string(e.cbch.arfcn)).c_str());
+        char hh[64]; snprintf(hh, sizeof hh, "%s##si_ext%d_%d", tr("More cell parameters"), c.arfcn, c.bsic);
+        if ((e.hasSi3 || e.hasSi4 || e.si2ter.present || e.si2q.present || e.gprsPower.present || e.hasSi9 || e.hasSi21) && ImGui::TreeNode(hh)) {
+            if (e.hasSi3) {
+                ImGui::Text(tr("SI3: power offset %s, early classmark %s, SI2quater on %s BCCH, SI13 on %s BCCH"), e.si3.hasPowerOffset ? std::to_string(e.si3.powerOffset).c_str() : "-",
+                            e.si3.earlyClassmark ? tr("yes") : tr("no"), e.si3.si2qOnExt ? "extended" : "normal", e.si3.si13OnExt ? "extended" : "normal");
+            }
+            if (e.hasSi4 && e.si4.hasCbq3) ImGui::Text(tr("SI4: CBQ3 %d"), e.si4.cbq3);
+            if (e.si2ter.present) ImGui::Text(tr("SI2ter: index %d of %d, 3G change mark %d, Qsearch_I code %d"), e.si2ter.index, e.si2ter.count, e.si2ter.threeGChangeMark, e.si2ter.qsearchI);
+            if (e.si2q.present) ImGui::Text(tr("SI2quater: index %d of %d, BA_IND %d, 3G_BA_IND %d"), e.si2q.index, e.si2q.count, e.si2q.baInd, e.si2q.threeGBaInd);
+            if (e.hasSi9) {
+                static const int kRetrans[4] = {1, 2, 4, 7};
+                ImGui::Text(tr("SI9 RACH control: max %d retransmissions, tx-integer code %d, %s, access classes barred: 0x%04X"), kRetrans[e.si9Info.maxRetrans & 3], e.si9Info.txInteger,
+                            e.si9Info.cellBarAccess ? tr("cell access barred") : tr("cell access open"), (unsigned)e.si9Info.acBarred);
+                std::string h; char hb[4];
+                for (size_t i = 6; i < e.si9.size(); i++) { snprintf(hb, sizeof hb, i > 6 ? " %02X" : "%02X", e.si9[i]); h += hb; }
+                ImGui::TextDisabled(tr("SI9 rest octets (not decoded): %s"), h.c_str());
+            }
+            if (e.hasSi21 && e.si21Rest.present) {
+                ImGui::Text(tr("SI21: change mark %d, index %d of %d"), e.si21Rest.changeMark, e.si21Rest.index, e.si21Rest.count);
+                if (e.si21Rest.hasEab) ImGui::Text(tr("Extended access barring: classes 0 - 9 barred mask 0x%03X, subcategory %d"), e.si21Rest.eabMask, e.si21Rest.eabSubcategory);
+            }
+            if (e.gprsPower.present) ImGui::Text(tr("GPRS power control: alpha code %d, T_AVG_W %d, T_AVG_T %d, N_AVG_I %d"), e.gprsPower.alpha, e.gprsPower.tAvgW, e.gprsPower.tAvgT, e.gprsPower.nAvgI);
+            ImGui::TreePop();
+        }
+    }
+    {   // 3G / 4G neighbours from SI2quater: collapsed by default
+        int n3 = 0, n4 = 0;
+        for (const auto& q : c.ext.si2qParts) { n3 += (int)q.threeG.size(); n4 += (int)q.eutran.size(); }
+        if (n3 + n4 > 0) {
+            char nh[96]; snprintf(nh, sizeof nh, "%s (%d 3G, %d 4G)##si2q%d_%d", tr("3G / 4G neighbours"), n3, n4, c.arfcn, c.bsic);
+            if (ImGui::TreeNode(nh)) {
+                for (const auto& q : c.ext.si2qParts) {
+                    for (const auto& f : q.threeG) {
+                        std::string cells;
+                        for (const auto& cl : f.cells) {
+                            cells += (cells.empty() ? "" : ", ") + std::to_string(cl.code) + (cl.diversity ? "d" : "");
+                            if (cells.size() > 400) { cells += " ..."; break; }
+                        }
+                        ImGui::Text(f.tdd ? tr("3G TDD UARFCN %d: cell parameters %s") : tr("3G FDD UARFCN %d: scrambling codes %s"), f.uarfcn, cells.empty() ? "-" : cells.c_str());
+                    }
+                    for (const auto& g : q.eutran) {
+                        std::string fr;
+                        for (const auto& f : g.freqs) fr += (fr.empty() ? "" : ", ") + std::to_string(f.earfcn);
+                        ImGui::Text(tr("4G EARFCN %s%s"), fr.c_str(), g.hasPriority ? (std::string(", priority ") + std::to_string(g.priority)).c_str() : "");
+                    }
+                }
+                ImGui::TextDisabled("%s", tr("d: diversity. Only broadcast neighbour lists; nothing about users."));
+                ImGui::TreePop();
+            }
+        }
+    }
     const dect2::gsmr::Frame23* si13 = nullptr;
     for (const auto& r : c.rawSi) if (r.type == dect2::gsmr::kSi13) si13 = &r.frame;
     if (c.hasSi13 && si13) {
@@ -169,6 +230,7 @@ void detail(App& a) {
         }
     }
     for (const auto& r : c.rawSi) {
+        if (r.type == dect2::gsmr::kSi2quater || r.type == dect2::gsmr::kSi21 || r.type == dect2::gsmr::kSi9) continue;   // decoded above
         ImGui::TextDisabled("%s, %s", dect2::gsmr::siName(r.type), tr("contents not decoded, raw octets:"));
         ImGui::TextUnformatted(frameHex(r.frame).c_str());
     }
@@ -210,6 +272,38 @@ void listsView(App& a) {
     ImGui::EndChild();
 }
 
+// Cell broadcast: the public SMSCB messages of combined BCCH + SDCCH/4 cells, newest first
+void cbchView(App& a) {
+    const dect2::GsmrTelemetry& t = a.rx.gsmr;
+    struct Row { const dect2::GsmrCell* c; const dect2::gsmr::CbMessage* m; };
+    std::vector<Row> rows;
+    int combined = 0, other = 0;
+    for (const auto& c : t.cells) {
+        if (c.cbchCombined) combined++; else if (c.hasSi3) other++;
+        for (const auto& m : c.cb.messages) rows.push_back({&c, &m});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& x, const Row& y) { return x.m->wall > y.m->wall; });
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", tr("Cell broadcast: public messages (warnings, area information) that a cell sends to every mobile. They are readable only on a cell whose control channel is combined with its SDCCH/4; a cell broadcast channel on another timeslot cannot be read."));
+    if (other) ImGui::TextDisabled(tr("%d cell(s) have no combined control channel here: their cell broadcast channel, if any, is on another timeslot and cannot be read."), other);
+    if (!combined) ImGui::TextDisabled("%s", tr("No combined cell found yet."));
+    ImGui::PopTextWrapPos();
+    for (const auto& c : t.cells) if (c.cbchCombined)
+        ImGui::TextDisabled(tr("ARFCN %d: %llu blocks, %llu idle, %llu messages"), c.arfcn, (unsigned long long)c.cb.blocks, (unsigned long long)c.cb.nulls, (unsigned long long)c.cb.messages.size());
+    if (!ImGui::BeginChild("##gcb")) { ImGui::EndChild(); return; }
+    for (const auto& r : rows) {
+        const dect2::gsmr::CbMessage& m = *r.m;
+        const dect2::gsmr::CbSerial sn = dect2::gsmr::splitSerial(m.serial);
+        const char* cat = dect2::gsmr::cbCategory(m.msgId);
+        ImGui::Text("ARFCN %d  id %u  %s  %s", r.c->arfcn, (unsigned)m.msgId, *cat ? cat : tr("other"), ago(m.wall).c_str());
+        ImGui::TextDisabled(tr("serial: %s, message code %d, update %d, %d page(s), seen %d time(s)%s%s"), dect2::gsmr::cbScopeName(sn.scope), sn.code, sn.update, m.pages, m.count, m.lang.empty() ? "" : ", language ", m.lang.c_str());
+        ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(m.text.c_str()); ImGui::PopTextWrapPos();
+        ImGui::Separator();
+    }
+    if (rows.empty()) ImGui::TextDisabled("%s", tr("no cell broadcast message received yet"));
+    ImGui::EndChild();
+}
+
 void carrierView(App& a) {
     const dect2::GsmrTelemetry& t = a.rx.gsmr;
     if (t.carriers.empty()) { ImGui::TextDisabled("no carriers in the last block"); return; }
@@ -239,7 +333,7 @@ void tab(App& a) {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("Receive only: the public information every GSM / GSM-R base station broadcasts to all mobiles (identity, operator code, location area). Nothing addressed to a mobile is decoded.");
     ImGui::PopTextWrapPos();
-    subNav("gsmrv", S.view, {"Cells", "Channel lists", "Carriers", "Log"});
+    subNav("gsmrv", S.view, {"Cells", "Channel lists", "Carriers", "Log", "Cell broadcast"});
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to find the railway cells around you"); return; }
     if (S.view == 0) {
         const float h = ImGui::GetContentRegionAvail().y;
@@ -248,7 +342,8 @@ void tab(App& a) {
         detail(a);
     } else if (S.view == 1) listsView(a);
     else if (S.view == 2) carrierView(a);
-    else logView(a);
+    else if (S.view == 3) logView(a);
+    else cbchView(a);
 }
 
 void list(App& a) {

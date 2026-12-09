@@ -60,7 +60,7 @@ const char* kHelp =
     "the control channel: listen to the control channel first and the traffic channel's call gets its group and encryption state from there.\n\n"
     "Polarity, band coding (VHF / UHF) and the scrambling constant are found automatically; Advanced sets them by hand.\n\n"
     "Voice: most TETRAPOL networks encrypt their calls. A call is played only when its signalling says it is a clear call (key type 0 or 15 with key index 0, PAS 0001-3-2 5.3.41). "
-    "Encrypted calls and calls whose state is not known are never decoded: no key is used, guessed or stored. OnAir does not include the TETRAPOL speech codec (RP-CELP, patented). To hear clear calls you install a codec "
+    "Encrypted calls and calls whose state is not known are never decoded: no key is used, guessed or stored. OnAir SDR does not include the TETRAPOL speech codec (RP-CELP, patented). To hear clear calls you install a codec "
     "plug-in yourself (onair-codec-tetrapol, see the Install helper and docs/CODECS.md); without it calls are found and counted, silently.\n\n"
     "Record calls writes one WAV per clear call into the recordings folder (the file name holds the date and time only). The call, message "
     "and neighbour tables are never saved or exported.\n\n"
@@ -358,19 +358,28 @@ void followTick(App& a) {
         return;
     }
     if (S.ccChan < 0) return;
-    for (const auto& act : t.activations) {
-        if (act.verdict != 1 || act.channelId < 0 || act.lastWall <= S.seenWall || act.channelId == S.ccChan) continue;
-        S.seenWall = act.lastWall;
-        const double hz = dect2::tetrapolChannelHz(a.freqMhz * 1e6, S.ccChan, act.channelId, spacingHz());
-        if (hz <= 0) return;
-        S.following = true; S.followStart = now; S.lastVoice = now; S.followedCh = act.channelId; S.ccMhz = a.freqMhz;
-        tuneFreq(a, hz / 1e6);
-        return;
-    }
+    const int pick = dect2::tetrapolPickFollow(t.activations, S.ccChan, S.seenWall, (int64_t)std::time(nullptr));
+    if (pick < 0) return;
+    const dect2::TetrapolActivation& act = t.activations[(size_t)pick];
+    S.seenWall = act.lastWall;
+    const double hz = dect2::tetrapolChannelHz(a.freqMhz * 1e6, S.ccChan, act.channelId, spacingHz());
+    if (hz <= 0) return;
+    S.following = true; S.followStart = now; S.lastVoice = now; S.followedCh = act.channelId; S.ccMhz = a.freqMhz;
+    tuneFreq(a, hz / 1e6);
 }
 
 void followControls(App& a) {
-    (void)a;
+    {   // the raster is needed to find the voice channel, so it is also here, not only beside the frequency (France 10 kHz, Switzerland 12.5 kHz)
+        int cur = spacingHz() == 10000 ? 1 : 0;
+        static const char* const items[] = {"12.5 kHz", "10 kHz"};
+        ImGui::SetNextItemWidth(90 * gUi);
+        if (ImGui::Combo("Channel spacing##tpolfsp", &cur, items, 2)) {
+            S.spacing = cur == 1 ? 10000 : 12500;
+            plat::prefs().setI("tpolSpacing", S.spacing);
+            a.engine.tetrapol().setSpacingHz(S.spacing);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("10 kHz in France, 12.5 kHz in Switzerland and others. Following needs the right one: voice channel = this frequency + (granted number - control channel number) x spacing.");
+    }
     if (ImGui::Checkbox("Follow clear calls to their traffic channel", &S.follow)) plat::prefs().setI("tpolFollow", S.follow ? 1 : 0);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the control channel announces a clear (unencrypted) group call, the radio retunes to that channel and returns to the control channel afterwards.\nEncrypted calls are never followed and never decoded.\nNeeds the channel number of this control channel, below.");
     ImGui::SameLine();

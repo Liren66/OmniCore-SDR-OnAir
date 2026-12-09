@@ -119,8 +119,16 @@ FloorEstimate estimateFloor(const std::vector<float>& dbfs, double rateHz, doubl
     return e;
 }
 
-ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi, double dg) {
+ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi, double dg, int nLo, int nHi) {
     ImdReport r;
+    // Two mean spectra of a noise-like signal differ bin by bin by their own scatter: 4.34 dB / sqrt(transforms) per bin, less the 3-bin smoothing
+    // (worth 1.5 independent bins, not 3: a Hann window ties the neighbours).
+    // With few transforms that scatter passes for products (a bin 3 dB over the gain step) and, where the lines are picked from the lower
+    // spectrum alone, for compression (the bins that read high there read lower in the other: seen as a slope of 0.0 to 0.5 dB per dB on an
+    // ATSC 3.0 channel whose power followed the gain exactly). Known counts: thresholds 4 sigma wide, lines picked from both spectra.
+    const bool counted = nLo > 0 && nHi > 0;
+    const double sigma = counted ? 4.34 * std::sqrt((1.0 / nLo + 1.0 / nHi) / 1.5) : 0.0;
+    const double guard = std::max(0.0, 4.0 * sigma - 3.0);
     const size_t n = std::min(lo.size(), hi.size());
     if (n < 64 || !(dg > 0.5)) return r;
     // smooth over 3 bins (the spectra are noisy), find the floor of the higher one
@@ -141,17 +149,20 @@ ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi,
     for (size_t i = 0; i < n; i++) {
         if (i < 3 || i + 3 >= n || (i > n / 2 - 3 && i < n / 2 + 3)) continue;   // the edges and the DC spike
         const double h = db10(sm(hi, i)), l = db10(sm(lo, i));
-        if (l >= floorLo + 10) { pLo += lin10(lo[i]); pHi += lin10(hi[i]); }
-        if (h < floorHi + 10) continue;   // only clear lines count
+        const double pick = counted ? (nLo * l + nHi * (h - dg)) / (double)(nLo + nHi) : l;   // weighted by what each spectrum averages: its scatter does not lean the slope
+        if (pick >= floorLo + 10) { pLo += lin10(lo[i]); pHi += lin10(hi[i]); }
         const double rise = h - l;
+        // a level change no front end makes over this step (more than a third-order product's 3 dB per dB, and 6 dB of room): the scene changed
+        if ((h >= floorHi + 10 || l >= floorLo + 10) && std::fabs(rise - dg) > 2.0 * dg + 6.0 + guard) r.sceneChanged = true;
+        if (h < floorHi + 10) continue;   // only clear lines count
         const double excess = rise - dg;
         // an n-th order product rises n dB per dB; a real signal 1 dB per dB. A line that rose at least twice the gain change and by 3 dB
         // more than it, or came out of the floor of the lower spectrum, is a product of the front end.
         // A line can only be judged where the lower spectrum showed it: one hidden in the ADC's own noise at the lower gain comes out of it
         // faster than the gain (unmasking, not a product). A line that came out of the floor counts only when that floor itself followed the gain.
         if (l < floorLo + 3) {
-            if (floorMoved && h > floorHi + 13 && rise > dg + 6) { r.appeared++; r.bins.push_back((int)i); r.worstExcessDb = std::max(r.worstExcessDb, excess); }
-        } else if (l >= floorLo + 6 && rise > 2.0 * dg && excess > 3.0) { r.spurs++; r.bins.push_back((int)i); r.worstExcessDb = std::max(r.worstExcessDb, excess); }
+            if (floorMoved && h > floorHi + 13 && rise > dg + 6 + guard) { r.appeared++; r.bins.push_back((int)i); r.worstExcessDb = std::max(r.worstExcessDb, excess); }
+        } else if (l >= floorLo + 6 && rise > 2.0 * dg + guard && excess > 3.0 + guard) { r.spurs++; r.bins.push_back((int)i); r.worstExcessDb = std::max(r.worstExcessDb, excess); }
     }
     // neighbouring bins of one product count once
     int groups = 0;
@@ -159,6 +170,7 @@ ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi,
     r.spurs = std::min(r.spurs + r.appeared, groups);
     r.slopeDbPerDb = pLo > 0 ? (db10(pHi) - db10(pLo)) / dg : 1.0;
     r.compressed = pLo > 0 && r.slopeDbPerDb < 0.6;
+    if (r.sceneChanged) { r.spurs = 0; r.appeared = 0; r.bins.clear(); r.worstExcessDb = 0; r.compressed = false; }   // no verdict on the front end
     r.overload = r.spurs >= 1 || r.compressed;
     r.valid = true;
     return r;
@@ -174,6 +186,19 @@ Quality qualityFrom(const RxTelemetry& rx) {
     case 2: q.locked = rx.atsc.fieldSync; if (q.locked && std::isfinite(rx.atsc.snrDb)) { q.snrValid = true; q.snrDb = rx.atsc.snrDb; } break;
     case 3: q.locked = rx.dab.sync; if (q.locked && std::isfinite(rx.dab.snrDb)) { q.snrValid = true; q.snrDb = rx.dab.snrDb; } break;
     case 6: q.locked = rx.fm.carrier && rx.fm.state >= 1; if (q.locked && std::isfinite(rx.fm.snrDb)) { q.snrValid = true; q.snrDb = rx.fm.snrDb; } break;
+    case 4:   // ATSC 3.0: locked once frames decode (state 2), not only once the chosen service's signalling has come (dataValid). The pilots give
+              // the SNR from the first frame on; waiting for the service left the first gain search, which matters most, to the signal level (it
+              // went 20 dB too high and overloaded), and a multiplex whose service PLP does not decode never gave the loop a decoder figure at all.
+        q.locked = rx.state == 2;
+        if (q.locked && rx.dataSnrDb > 0 && std::isfinite(rx.dataSnrDb)) { q.snrValid = true; q.snrDb = rx.dataSnrDb; }
+        if (rx.blocksOk + rx.blocksBad > 0) q.fecOk = (double)rx.blocksOk / (double)(rx.blocksOk + rx.blocksBad);
+        break;
+    case 47:   // TETRA: a cell stays "found" for 30 s after its last decode, and the block counts run from the start; the gain loop wants the decoder
+               // as it is now: locked while blocks decoded in the last 20 s, and their share of good ones
+        q.locked = rx.dataValid && rx.tetra.recentOk > 0;
+        if (q.locked && std::isfinite(rx.dataSnrDb)) { q.snrValid = true; q.snrDb = rx.dataSnrDb; }
+        if (rx.tetra.recentOk + rx.tetra.recentBad > 0) q.fecOk = (double)rx.tetra.recentOk / (double)(rx.tetra.recentOk + rx.tetra.recentBad);
+        break;
     default:
         q.locked = rx.dataValid;
         if (q.locked && std::isfinite(rx.dataSnrDb)) { q.snrValid = true; q.snrDb = rx.dataSnrDb; }
@@ -326,6 +351,10 @@ ModeTarget modeTargetFor(int std_, double bwHz, double rateHz, double freqHz) {
         t.headroomDb = 14; t.windowDb = 4; t.marginGoalDb = 10; t.floorRiseDb = 6; t.lockSnrDb = 10;
         t.why = "narrowband data: the SNR in the channel; weak signals want the noise floor above the ADC's own";
     }
+    // TETRA decodes every 25 kHz carrier of a 1.8 MHz span, and that span is its channel width. Measured as one channel it fills the capture: no
+    // floor beside it, a channel SNR that does not follow the gain, and a cut that never climbs back to the gain that clipped (a TETRA traffic
+    // carrier that keys up in the span took the gain down step by step over a long session). The loop measures the carrier at the dial instead.
+    if (std_ == 48) { t.chanBwHz = 25e3; bwHz = 25e3; }
     // a capture much wider than the channel holds more strong signals: keep more headroom
     if (rateHz > 0 && bwHz > 0 && rateHz / bwHz > 50 && t.kind != ModeKind::Pulsed) t.headroomDb += 2;
     // Auto v2 constraints per kind (the climb maximises the objective; headroom is only a floor): see docs/AUTOGAIN.md

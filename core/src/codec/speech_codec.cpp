@@ -5,6 +5,7 @@
 #include "dect2/codec/speech_codec.h"
 #include "dect2/codec/codec_guard.h"
 #include "dect2/codec/codec_arch.h"
+#include "dect2/codec/wasm_module.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -22,7 +23,7 @@ namespace dect2::codec {
 
 namespace {
 
-constexpr const char* kDocUrl = "https://github.com/adswill/OnAir/blob/main/docs/CODECS.md";
+constexpr const char* kDocUrl = "https://github.com/adswill/OnAir-SDR/blob/main/docs/CODECS.md";
 constexpr size_t kMaxSamplesPerFrame = 16000;   // a bit over one second at 16 kHz: no coded frame is longer
 
 struct Api {
@@ -53,6 +54,10 @@ void* openLibrary(const std::string& path, std::string& err) {
         return nullptr;
     }
     return reinterpret_cast<void*>(m);
+#elif defined(__EMSCRIPTEN__)
+    (void)path;
+    err = "codec plug-ins are not available in the browser yet";
+    return nullptr;
 #else
     void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) {
@@ -119,7 +124,66 @@ private:
     int rate_;
 };
 
+#ifdef __EMSCRIPTEN__
+// The browser: the plug-in is a WebAssembly module (onair-codec-<id>.wasm, wasm_module.h) with the same four functions. It runs on its
+// own thread with its own memory, so a crash in it stops only the codec (the module traps, the call returns no sound).
+class WasmPluginCodec final : public SpeechCodec {
+public:
+    WasmPluginCodec(std::shared_ptr<wasm::Module> m, uint32_t state, int rate) : m_(std::move(m)), state_(state), rate_(rate) {}
+    ~WasmPluginCodec() override {
+        const uint32_t s = state_, in = in_, out = out_;
+        m_->run([s, in, out](wasm::Module& m) { m.fn("onair_speech_close", s); m.release(in); m.release(out); });
+    }
+    int sampleRate() const override { return rate_; }
+    std::vector<int16_t> decode(const std::vector<uint8_t>& coded) override {
+        std::vector<int16_t> pcm;
+        if (coded.empty()) return pcm;
+        m_->run([&](wasm::Module& m) {
+            if (coded.size() > inCap_) { m.release(in_); inCap_ = coded.size() + 256; in_ = m.alloc(inCap_); }
+            if (!out_) out_ = m.alloc(kMaxSamplesPerFrame * sizeof(int16_t));
+            if (!in_ || !out_) return;
+            m.write(in_, coded.data(), coded.size());
+            const int n = (int)m.fn("onair_speech_decode", state_, in_, (double)coded.size(), out_, (double)kMaxSamplesPerFrame);
+            if (n <= 0 || m.broken()) return;
+            pcm.resize(std::min((size_t)n, kMaxSamplesPerFrame));   // a count larger than the buffer is not believed
+            m.read(out_, pcm.data(), pcm.size() * sizeof(int16_t));
+        });
+        return pcm;
+    }
+private:
+    std::shared_ptr<wasm::Module> m_;
+    uint32_t state_ = 0, in_ = 0, out_ = 0;
+    size_t inCap_ = 0;
+    int rate_;
+};
+
+std::unique_ptr<SpeechCodec> openWasmPlugin(const std::string& path, std::string& err) {
+    auto m = wasm::load(path, err);
+    if (!m) return nullptr;
+    std::string miss;
+    uint32_t state = 0;
+    int rate = 0, abi = kSpeechAbi;
+    m->run([&](wasm::Module& w) {
+        for (const char* f : {"onair_speech_open", "onair_speech_close", "onair_speech_sample_rate", "onair_speech_decode", "malloc", "free"})
+            if (!w.has(f)) miss += std::string(" ") + f;
+        if (!miss.empty()) return;
+        if (w.has("onair_speech_abi")) abi = (int)w.fn("onair_speech_abi");
+        if (abi != kSpeechAbi) return;
+        state = (uint32_t)w.fn("onair_speech_open");
+        rate = state ? (int)w.fn("onair_speech_sample_rate") : 0;
+    });
+    if (m->broken()) { err = m->error(); return nullptr; }
+    if (!miss.empty()) { err = "it does not export the codec functions (missing:" + miss + "; build it with tools/codec-builder for the web)"; return nullptr; }
+    if (abi != kSpeechAbi) { err = "it was built for codec interface version " + std::to_string(abi) + ", this OnAir SDR uses version " + std::to_string(kSpeechAbi) + ": build it again from docs/CODECS.md"; return nullptr; }
+    if (!state) { err = "its decoder would not start"; return nullptr; }
+    return std::make_unique<WasmPluginCodec>(std::move(m), state, rate >= 4000 && rate <= 96000 ? rate : 8000);
+}
+#endif
+
 std::unique_ptr<SpeechCodec> openSharedLibrary(const std::string& path, std::string& err) {
+#ifdef __EMSCRIPTEN__
+    return openWasmPlugin(path, err);
+#endif
     void* lib = openLibrary(path, err);
     if (!lib) return nullptr;
     Api a;
@@ -143,7 +207,7 @@ std::unique_ptr<SpeechCodec> openSharedLibrary(const std::string& path, std::str
         const int v = abi();
         if (v != kSpeechAbi) {
             closeLibrary(lib);
-            err = "it was built for codec interface version " + std::to_string(v) + ", this OnAir uses version " + std::to_string(kSpeechAbi) + ": build it again from docs/CODECS.md";
+            err = "it was built for codec interface version " + std::to_string(v) + ", this OnAir SDR uses version " + std::to_string(kSpeechAbi) + ": build it again from docs/CODECS.md";
             return nullptr;
         }
     }
@@ -171,7 +235,7 @@ bool validId(const std::string& id) {
 } // namespace
 
 std::string speechCodecNotice() {
-    return "Legal notice. OnAir does not include, download or distribute this speech codec. You install it yourself, and you are "
+    return "Legal notice. OnAir SDR does not include, download or distribute this speech codec. You install it yourself, and you are "
            "responsible for it: for following the laws where you live on receiving and listening to radio transmissions, and for the "
            "licence and patent terms of the codec. Install only a codec you are allowed to use.";
 }
@@ -179,6 +243,8 @@ std::string speechCodecNotice() {
 std::string speechCodecFileName(const std::string& id) {
 #ifdef _WIN32
     const char* ext = ".dll";
+#elif defined(__EMSCRIPTEN__)
+    const char* ext = ".wasm";   // the browser loads WebAssembly modules (wasm_module.h)
 #elif defined(__APPLE__)
     const char* ext = ".dylib";
 #else
@@ -201,7 +267,7 @@ CodecLookup loadSpeechCodec(const std::string& id, const std::string& folder, bo
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         r.status = CodecStatus::NotInstalled;
-        r.message = "Codec not installed: this mode needs the " + id + " speech codec. OnAir does not include it. Install it yourself "
+        r.message = "Codec not installed: this mode needs the " + id + " speech codec. OnAir SDR does not include it. Install it yourself "
                     "(see " + std::string(kDocUrl) + ") and put the plug-in file " + file + " in " + folder + ".";
         return r;
     }
@@ -242,7 +308,7 @@ CodecLookup loadSpeechCodecInDirs(const std::string& id, const std::vector<std::
         std::string list;
         for (const auto& f : folders) list += (list.empty() ? "" : ", ") + f;
         r.status = CodecStatus::NotInstalled;
-        r.message = "Codec not installed: this mode needs the " + id + " speech codec. OnAir does not include it. Install it yourself "
+        r.message = "Codec not installed: this mode needs the " + id + " speech codec. OnAir SDR does not include it. Install it yourself "
                     "(see " + std::string(kDocUrl) + ") and put the plug-in file " + file + " in one of these folders: " + list + ".";
         return r;
     }

@@ -1173,7 +1173,7 @@ struct DrmReceiver::Impl {
             DIAG_DEBUG(513441, "The DRM FAC failed in %d frames in a row outside fades, so the lock is dropped and the search restarts.", facBadRun - fadedRun);
             restartSearch("the FAC is lost");
         } else if (facBadRun >= 60 * k) {
-            DIAG_DEBUG(940012, "The DRM FAC has failed for %d frames (24 s) without recovering, so OnAir gives up the lock and searches again.", facBadRun);
+            DIAG_DEBUG(940012, "The DRM FAC has failed for %d frames (24 s) without recovering, so OnAir SDR gives up the lock and searches again.", facBadRun);
             restartSearch("no signal for 24 s");
         }
     }
@@ -1243,6 +1243,9 @@ struct DrmReceiver::Impl {
         if (f.afterGap) { adec.reset(); pendHave = false; }
         pcm.clear(); gaps.clear();
         playout.setSuperFrameSecs(E ? 0.2 : 0.4);
+#ifdef __ANDROID__
+        playout.setSlackSecs(0.4);   // MediaCodec xHE-AAC answers in bursts and can stall the receiver thread: about 400 ms more buffer (#795 #516)
+#endif
         if (E) {
             // DRM+: the audio super frame is the first half (the logical frame at an even position of the super frame) and the second
             if (f.position % 2 == 0) { pendE.assign(f.data, f.data + audioLen); pendIdx = f.index; pendHave = true; return; }
@@ -1269,7 +1272,7 @@ struct DrmReceiver::Impl {
         if (dev && !audioOut) {
             audioOut = std::make_unique<AudioOut>();
             audioOut->start(48000);
-            audioOut->setStartThreshold(drm::Playout::kDeviceStartFrames);
+            audioOut->setStartThreshold(playout.deviceStartFrames());
             audioOut->setVolume(volume.load()); audioOut->setMuted(muted.load());
         }
         outPcm.clear();

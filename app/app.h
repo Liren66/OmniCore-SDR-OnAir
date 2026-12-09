@@ -161,7 +161,7 @@ using SavedChannel = plat::Channel;
 // parts of the window the tour points at
 enum WizTarget { TgNone = 0, TgSwitch, TgToolbar, TgMain, TgRight, TgConst, TgCount };
 
-constexpr int kNumFamilies = 911;   // App::family runs from 0 to kNumFamilies - 1
+constexpr int kNumFamilies = 912;   // App::family runs from 0 to kNumFamilies - 1
 constexpr int kShortwaveFamily = 212;   // Shortwave (engine standard 213): the general receiver with one-click HF decoders
 // The two modes that listen with the General receiver's screen (app/general): the General receiver and Shortwave
 inline bool isGeneralFamily(int f) { return f == 55 || f == kShortwaveFamily; }
@@ -483,7 +483,7 @@ struct App {
     bool peakHold = false;             // the max-hold line (off by default: one trace; the orange max-hold line is for those who switch it on)
     float holdDecay = 4.5f;             // dB a second the max-hold line falls (0: it stays until it is reset)
     float specAvgSec = 0.08f;           // time constant of the averaged trace in seconds (0: the raw frames)
-    bool specLabels = true; int specLabelMask = 63;   // names drawn on the spectrum and the waterfall (gfx/autolabel.cpp); the mask: which sources (band plan, frequency database, FM, DAB, DVB, memories)
+    bool specLabels = true; bool wfLabels = true; int specLabelMask = 63;   // names drawn on the spectrum and the waterfall (gfx/autolabel.cpp); the mask: which sources (band plan, frequency database, FM, DAB, DVB, memories)
     int specFft = 0;           // spectrum FFT size: 0 = automatic from the sample rate (8192..65536 bins), else 4096..1048576 (#243; 1M since 4.0)
     int traceColor = 0;        // the trace colour (cmap::kTracePresets; 0: soft white, dark grey on a light theme)
     int holdColor = -1;        // the max-hold line: -1 the usual grey, else a trace preset
@@ -1000,11 +1000,15 @@ bool rememberedFreqOk(const ModeTuning* mt, double def, double fr);   // #393: a
 int modeSlot(const App& a);                    // index of famFreq / famGain for the current entry
 int engineStd(const App& a);
 void refreshDevices(App& a);
+#ifdef __EMSCRIPTEN__
+void webRadioPoll();            // the browser: puts the worker thread's radio list into the receivers when it is ready (every frame)
+#endif
 void kiwiFindWindow(App& a);    // the "Find KiwiSDR" window (toolbar_rig.cpp)
 void netRadioWindow(App& a);
 void synthGroupWindow(App& a);   // the "Group radios" window: define, save and watch synthetic wideband groups (synth_group_ui.cpp)   // the "Add network radio" window (toolbar_rig.cpp)
 void hamlibRigWindow(App& a);  // the "Add Hamlib rig" window (toolbar_rig.cpp)
 void applyBandwidth(App& a);
+void atvFollowSynth(App& a);      // analog TV on the test signal: the receiver's modulation, line count and system E follow the signal's system (atv/atv_ui.cpp)
 double halowWantedRateHz();       // Wi-Fi HaLow (halow/halow_ui.cpp): the radio rate the chosen receive width needs (4 / 20 Msps for Auto, else the width's own)
 double halowWantedWidthMhz();     // and the widest channel it means, for the spectrum's channel marker
 // The sample rate chosen per mode and per radio (prefs "rate.<mode id>.<radioKeyOf>", in Hz; absent or 0 = Auto, the mode's own rate)
@@ -1472,6 +1476,8 @@ void vfoAddAt(App& a, double mhz);
 void generalPlotMouse(App& a, int plotId);
 void generalLayoutReset();                      // general_screen.cpp: the General screen's sidebar, spectrum / waterfall bar and drawer back to the defaults
 void uniLayoutReset(App& a);                    // main_tabs.cpp: the unified layout's split shares and fold state (every mode) back to the defaults
+double currentTuneStepHz(const App& a);        // plots.cpp: the step of the wheel and the Step keys in the mode on screen (Hz)
+double generalStepHz(const App& a);             // the step the general receiver tunes by now (Hz)
 void generalWheelTune(App& a, int n, double stepHzOverride);   // wheel tuning in the general receiver (#409)
 void generalChannelBand(const App& a, bool fill);
 bool generalDragging(int plotId);

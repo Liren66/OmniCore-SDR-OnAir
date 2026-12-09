@@ -112,6 +112,11 @@ struct Decoded {
     int bad = 0;
     std::vector<gsmr::Bcch> msgs;
     gsmr::CcchCount ccch;   // the CCCH blocks of the capture by message kind (no contents are kept)
+    // Frame 32 of the 51 multiframe: a CCCH block on a non-combined cell, the CBCH on a combined one. Which it is comes from SI3 (CCCH_CONF), so it is
+    // kept as it is and counted in merge().
+    struct CbchCand { gsmr::Frame23 f{}; gsmr::CcchKind kind = gsmr::CcchKind::Other; };
+    std::vector<CbchCand> cbch;
+    int cbchBad = 0;
 };
 
 } // namespace
@@ -291,6 +296,11 @@ struct GsmrReceiver::Impl {
             float l456[456];
             xcchDeinterleave(dat, l456);
             uint8_t m[23];
+            if (t51 == 32) {
+                if (xcchDecode(l456, m)) { Decoded::CbchCand cc; std::copy(m, m + 23, cc.f.begin()); cc.kind = ccchKind(m); d.cbch.push_back(cc); }
+                else if (all) d.cbchBad++;
+                continue;
+            }
             if (ccchBlk) {   // only the message kind is counted; the contents (paging identities) are neither read nor kept
                 if (xcchDecode(l456, m)) d.ccch.add(ccchKind(m)); else if (all) d.ccch.bad++;
                 continue;
@@ -371,10 +381,11 @@ struct GsmrReceiver::Impl {
             tel.blocksOk++;
             t->siMsgs++;
             if (std::find(t->typesSeen.begin(), t->typesSeen.end(), m.type) == t->typesSeen.end()) { t->typesSeen.push_back(m.type); std::sort(t->typesSeen.begin(), t->typesSeen.end()); }
-            if (m.type == gsmr::kSi13 || m.type == gsmr::kSi2ter || m.type == gsmr::kSi2quater) {
+            if (m.type == gsmr::kSi13 || m.type == gsmr::kSi2ter || m.type == gsmr::kSi2quater || m.type == gsmr::kSi9 || m.type == gsmr::kSi21 || m.type == gsmr::kSi23) {
                 auto it = std::find_if(t->rawSi.begin(), t->rawSi.end(), [&](const GsmrCell::RawSi& r) { return r.type == m.type; });
                 if (it == t->rawSi.end()) t->rawSi.push_back(GsmrCell::RawSi{m.type, m.raw}); else it->frame = m.raw;
             }
+            gsmr::applySiExt(m.raw.data(), t->ext);
             if (m.type == gsmr::kSi13) { t->si13 = gsmr::parseSi13Rest(m.raw.data()); t->hasSi13 = true; }
             if (m.hasLai) {
                 const bool first = !t->hasLai || t->lac != m.si3.lai.lac || t->mnc != m.si3.lai.mnc;
@@ -399,7 +410,7 @@ struct GsmrReceiver::Impl {
             }
             if (m.type == gsmr::kSi3 || m.type == gsmr::kSi4) {
                 t->reselHystDb = s.reselHystDb; t->msTxPwrMax = s.msTxPwrMax; t->rxLevAccessMin = s.rxLevAccessMin; t->neci = s.neci; t->acs = s.acs;
-                t->cellRest = gsmr::parseCellRest(m.raw.data(), m.type == gsmr::kSi3 ? 19 : 13);
+                t->cellRest = gsmr::parseCellRest(m.raw.data(), m.type == gsmr::kSi3 ? 19 : t->ext.cbch.restAt);
             }
             if (m.type == gsmr::kSi1 || m.type == gsmr::kSi2 || m.type == gsmr::kSi3 || m.type == gsmr::kSi4) {
                 t->maxRetrans = s.maxRetrans; t->txInteger = s.txInteger; t->cellBar = s.cellBar; t->acBarred = s.acBarred;
@@ -409,6 +420,19 @@ struct GsmrReceiver::Impl {
             if (m.type == gsmr::kSi2bis && !m.listUnparsed && m.hasList) t->neighBis = m.arfcns;
             if (m.type == gsmr::kSi2ter && m.hasExtList && !m.extUnparsed) { t->hasExtNeigh = true; t->neighExt = m.extArfcns; }
         }
+        mergeCbch(*t, d);
+    }
+
+    // Frame 32 blocks: the cell broadcast channel on a combined BCCH + SDCCH/4 cell (CCCH_CONF 1), a CCCH block otherwise (or while SI3 is unknown)
+    void mergeCbch(GsmrCell& c, const Decoded& d) {
+        const bool combined = c.hasSi3 && c.ccchConf == 1;
+        c.cbchCombined = combined;
+        if (!combined) {
+            for (const auto& b : d.cbch) c.ccch.add(b.kind);
+            c.ccch.bad += (uint64_t)d.cbchBad;
+            return;
+        }
+        for (const auto& b : d.cbch) c.cb.feed(b.f.data(), wallNow());
     }
 };
 

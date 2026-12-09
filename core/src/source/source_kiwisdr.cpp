@@ -5,7 +5,7 @@
 // Protocol: see the facts and their VERIFIED / ASSUMED marks in kiwisdr_proto.h. Public Kiwis are somebody's hobby: one connection per radio, a
 // keepalive every second (what the official page does), SET ident_user=OnAir so the owner sees who listens, and a growing pause (5 s .. 2 min,
 // a minute at least after "busy" or a time limit) before every new connection after one was lost. A first connection that fails is not repeated.
-// Not tested against a real KiwiSDR: only against a fake one in tests/source/test_kiwisdr.cpp.
+// The waterfall line geometry was checked against a real public KiwiSDR (1.902) on 2026-12-04; the rest against the fake in tests/source/test_kiwisdr.cpp.
 #include "../net/tcp_client.h"
 #include "../net/ws_client.h"
 #include "kiwisdr_proto.h"
@@ -55,7 +55,8 @@ void kiwiSetStallForTest(int ms) { gStallMs = ms; }
 namespace {
 
 constexpr int kConnectMs = 4000, kAnswerMs = 2000, kKeepaliveMs = 1000;
-constexpr size_t kMaxMessage = 1u << 16;     // an SND frame is about 2 KiB; a W/F line about 1 KiB
+constexpr size_t kMaxMessage = 4u << 20;     // an SND frame is about 2 KiB, a W/F line about 1 KiB, but the MSG load_cfg / load_dxcfg / load_dxcomm_cfg a
+                                              // real Kiwi sends on every connection are 25 to 40 KiB (2026-12-04) and grow with the owner's DX labels
 constexpr size_t kMaxFrameSamples = 8192;
 constexpr double kMinFreq = 10e3, kMaxFreq = 30e6;
 constexpr int kStableMs = 30000;
@@ -172,7 +173,7 @@ public:
     bool line(double centerHz, double spanHz, size_t bins, WideLine& out) {
         std::lock_guard<std::mutex> lk(mu_);
         if (!have_ || std::chrono::steady_clock::now() - lineAt_ > std::chrono::seconds(5)) return false;
-        if (!kiwi::wfResample(frame_.data(), hdr_, maxHzNow(), hdr_.pixels, centerHz, spanHz, bins, out.db)) return false;
+        if (!kiwi::wfResample(frame_.data(), hdr_, maxHzNow(), fftBins_ > 0 ? (size_t)fftBins_ : hdr_.pixels, centerHz, spanHz, bins, out.db, zoomMax_)) return false;
         out.seq = lines_;
         return true;
     }
@@ -201,9 +202,10 @@ private:
         bool refused = false;
         const std::string path = "/kiwi/" + std::to_string((long long)std::time(nullptr)) + "/W/F";
         std::string e;
-        if (ws.handshake(host_, port_, path, e) && ws.sendText(kiwi::authCmd(pw_)) && ws.sendText("SET ident_user=OnAir") &&
+        if (ws.handshake(host_, port_, path, e) && ws.sendText(kiwi::authCmd(pw_)) && ws.sendText("SET ident_user=OnAir SDR") &&
             ws.sendText(kiwi::wfLevelCmd(-10, -110)) && ws.sendText("SET wf_speed=2") && ws.sendText("SET wf_comp=0")) {
             sentZoom_ = -1; sentCf_ = 0;
+            { std::lock_guard<std::mutex> lk(mu_); zoomMax_ = kiwi::kWfZoomMax; fftBins_ = 0; }
             auto lastKeep = std::chrono::steady_clock::time_point{};
             std::vector<unsigned char> m;
             std::vector<std::pair<std::string, std::string>> kv;
@@ -220,6 +222,8 @@ private:
                         std::string text;
                         if (classify(p.first, p.second, text) != Why::None) refused = true;
                         if (p.first == "bandwidth") { const double b = atof(p.second.c_str()); if (b > 1e6 && b < 1e9) { std::lock_guard<std::mutex> lk(mu_); maxHzLine_ = b; } }
+                        if (p.first == "zoom_max") { const int z = atoi(p.second.c_str()); if (z >= 1 && z <= 20) { std::lock_guard<std::mutex> lk(mu_); zoomMax_ = z; } }
+                        if (p.first == "wf_fft_size") { const int b = atoi(p.second.c_str()); if (b >= 64 && b <= 8192) { std::lock_guard<std::mutex> lk(mu_); fftBins_ = b; } }
                     }
                     if (refused) break;
                     continue;
@@ -242,8 +246,9 @@ private:
         const double span = wantSpan_, cf = wantCf_;
         if (span <= 0) return true;
         double maxHz; { std::lock_guard<std::mutex> lk(mu_); maxHz = maxHzNow(); }
-        const int z = kiwi::wfZoomForSpan(maxHz, span);
-        const double binHz = kiwi::wfBinHz(maxHz, 1024, z);
+        int zMax, bins; { std::lock_guard<std::mutex> lk(mu_); zMax = zoomMax_; bins = fftBins_ > 0 ? fftBins_ : 1024; }
+        const int z = kiwi::wfZoomForSpan(maxHz, span, zMax);
+        const double binHz = kiwi::wfBinHz(maxHz, (size_t)bins, z);
         if (z == sentZoom_ && std::fabs(cf - sentCf_) < 8 * binHz) return true;
         if (!ws.sendText(kiwi::wfViewCmd(z, cf))) return false;
         sentZoom_ = z; sentCf_ = cf;
@@ -253,6 +258,7 @@ private:
     std::string host_, pw_;
     int port_ = 0;
     double maxHz_ = kMaxFreq, maxHzLine_ = 0;
+    int zoomMax_ = kiwi::kWfZoomMax, fftBins_ = 0;   // from the MSG "zoom_max" and "wf_fft_size" (0: the line's pixel count)
     std::atomic<bool> run_{false};
     std::atomic<double> wantCf_{0}, wantSpan_{0};
     std::thread th_;
@@ -321,7 +327,7 @@ protected:
         maxHz_ = info.maxHz;
         wfOn_ = !radioFlag(s, "nowf", false);   // the receiver's own waterfall next to the IQ stream (a second connection, as the Kiwi's page does)
         // set-up commands that need no tuning
-        bool ok = ws_.sendText("SET ident_user=OnAir") && ws_.sendText("SET compression=0") && ws_.sendText("SET squelch=0 max=0") && ws_.sendText("SET genattn=0") && ws_.sendText("SET gen=0 mix=-1");
+        bool ok = ws_.sendText("SET ident_user=OnAir SDR") && ws_.sendText("SET compression=0") && ws_.sendText("SET squelch=0 max=0") && ws_.sendText("SET genattn=0") && ws_.sendText("SET gen=0 mix=-1");
         if (!ok) { closeWs(ws_); err = "KiwiSDR: the connection to " + addr_ + " dropped"; if (established_) schedule(Why::Closed); else openFailure_ = OpenFailure::Final; return false; }
         sockRecvTimeout(ws_.sock(), kKeepaliveMs);
         if (!configure(s, err, false)) { closeWs(ws_); if (established_) schedule(Why::Closed); else openFailure_ = OpenFailure::Final; return false; }
@@ -530,7 +536,7 @@ static void setCaps(DeviceInfo& d) {
                                        {"3000", "5000", "5900"}, {"+-3.0 kHz", "+-5.0 kHz", "+-5.9 kHz"}, "5000"));
     d.settings.push_back(choiceSetting("agc", "Gain control", "Automatic gain (the Kiwi's AGC), or the manual gain set by the gain slider (0 to 120 dB in the Kiwi's own scale).",
                                        {"auto", "manual"}, {"AGC", "Manual (gain slider)"}, "auto"));
-    d.settings.push_back(boolSetting("nowf", "No wide waterfall", "By default OnAir also opens the receiver's waterfall connection (what its web page does) and shows that as the spectrum, so you see the band around the frequency, not only the 12 kHz of IQ. Turn on to use the 12 kHz of IQ only (one connection fewer on a busy receiver).", false, true));
+    d.settings.push_back(boolSetting("nowf", "No wide waterfall", "By default OnAir SDR also opens the receiver's waterfall connection (what its web page does) and shows that as the spectrum, so you see the band around the frequency, not only the 12 kHz of IQ. Turn on to use the 12 kHz of IQ only (one connection fewer on a busy receiver).", false, true));
     d.settings.push_back(boolSetting("swapiq", "Swap I and Q", "Mirrors the spectrum. Turn on if signals that should be on the upper side of the frequency appear on the lower side."));
 }
 

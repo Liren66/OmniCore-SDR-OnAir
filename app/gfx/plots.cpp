@@ -77,7 +77,7 @@ static float identifyButton(App& a, ImVec2 plotMin, ImVec2 plotSize, float right
     ImGui::PushStyleColor(ImGuiCol_Button, bg);
     if (ImGui::SmallButton(lb)) a.identifyTool = !a.identifyTool;
     ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("What is this? Click a signal, or drag across it, and OnAir says what it is and how sure it is. Key I. Shift+drag does it without the tool."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("What is this? Click a signal, or drag across it, and OnAir SDR says what it is and how sure it is. Key I. Shift+drag does it without the tool."));
     if (a.identifyTool && plotSize.y > 3 * sz.y + 6 * m) {
         const char* hint = tr("Identify: click a signal or drag across it. Esc or I leaves the tool.");
         const ImVec2 hs = ImGui::CalcTextSize(hint);
@@ -169,7 +169,7 @@ static double gXLo = 0, gXHi = 0;   // the frequency view the spectrum and the w
 // ---- drag to tune (drag_tune.h): a left press tunes there and the held drag keeps tuning, snapped; Shift or Ctrl: fine steps
 static struct { int plot = -1; bool moved = false, centreDefer = false, touch = false; double lastMhz = NAN, pressMhz = NAN; ImVec2 p0; } gDT;
 static int gDTMenu = -1;
-static struct { ImVec2 mn, sz; int frame = -100; } gSpecRect;   // where the spectrum plot was drawn (--drag-selftest)   // a touch long press let go without moving on this plot: its menu opens (the spectrum's)
+static struct { ImVec2 mn, sz; int frame = -100; } gSpecRect, gWaterfallRect;   // plot positions for --drag-selftest
 bool specDragTunes(const App& a) { return a.specDrag == dragtune::Tune; }
 // the mode's own channel step in Hz (FM, DMR, the user's snap), 0 when the mode has none (the drag then follows the zoom)
 static double modeChannelStepHz(const App& a) {
@@ -187,7 +187,7 @@ static void dragTuneTo(App& a, double mhz) {
     a.centreTuning = keep;
 }
 // Capture the scale at the grab so a hardware retune that moves the view does not feed back into the drag.
-static struct { int plot = -1; float startX = 0; double startMhz = 0, mhzPerPx = 0, lastMhz = 0; } gBandDrag;
+static struct { int plot = -1; float startX = 0; double startMhz = 0, mhzPerPx = 0, lastMhz = 0, pressMhz = NAN; bool moved = false; } gBandDrag;
 
 static void setupMainBandDrag(const App& a) {
     if (isGeneralFamily(a.family) || fileVfoActive(a) || a.second.drawing || touch::on() ||
@@ -199,9 +199,16 @@ static void setupMainBandDrag(const App& a) {
 
 static bool mainBandDrag(App& a, int plotId) {
     if (gBandDrag.plot == plotId) {
-        if (!ImGui::IsMouseDown(0)) { gBandDrag.plot = -1; return true; }
+        if (!ImGui::IsMouseDown(0)) {   // let go: a press that never moved was a click (#750), so it tunes where it landed, as a click beside the box does
+            const bool click = !gBandDrag.moved && std::isfinite(gBandDrag.pressMhz);
+            const double at = gBandDrag.pressMhz;
+            gBandDrag.plot = -1;
+            if (click && tunedrag::targetClickActs(at, a.freqMhz, radioCenterMhz(a), a.centreTuning && a.tuningMode != 1 && !a.fmMode)) spectrumTune(a, at);
+            return true;
+        }
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         const double dx = ImGui::GetIO().MousePos.x - gBandDrag.startX;
+        if (std::fabs(dx) >= 4) gBandDrag.moved = true;
         if (std::fabs(dx) >= 1 || gBandDrag.lastMhz != gBandDrag.startMhz) {
             const double target = clickTuneMhz(a, gBandDrag.startMhz + dx * gBandDrag.mhzPerPx, false);
             const double snap = modeChannelStepHz(a);
@@ -218,7 +225,8 @@ static bool mainBandDrag(App& a, int plotId) {
     if (ImGui::IsMouseClicked(0)) {
         const auto limits = plt::GetPlotLimits();
         gBandDrag = {plotId, ImGui::GetIO().MousePos.x, a.freqMhz,
-                     (limits.X.Max - limits.X.Min) / plt::GetPlotSize().x, a.freqMhz};
+                     (limits.X.Max - limits.X.Min) / plt::GetPlotSize().x, a.freqMhz,
+                     clickTuneMhz(a, plt::GetPlotMousePos().x), false};
         return true;
     }
     return false;
@@ -1716,7 +1724,7 @@ void specDisplayPopup(App& a) {
     if (ImGui::RadioButton(tr("Tune (like SDR++)"), a.specDrag == dragtune::Tune)) { a.specDrag = dragtune::Tune; save = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Press to tune there and drag to keep tuning (Shift or Ctrl: fine steps). Drag the frequency scale, right- or middle-drag, or turn the wheel over the scale to pan."));
     ImGui::SameLine();
-    if (ImGui::RadioButton(tr("Pan (old OnAir)"), a.specDrag == dragtune::Pan)) { a.specDrag = dragtune::Pan; save = true; }
+    if (ImGui::RadioButton(tr("Pan (old OnAir SDR)"), a.specDrag == dragtune::Pan)) { a.specDrag = dragtune::Pan; save = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A drag moves the view, a click tunes"));
     ImGui::TextDisabled("%s", tr("Spectrum click (a pan past the band retunes the radio)"));
     if (ImGui::RadioButton(tr("Retune radio"), a.tuningMode == 0)) { a.tuningMode = 0; save = true; }
@@ -1929,6 +1937,11 @@ static double gWfScrollLo = 0, gWfScrollHi = 0; static bool gWfScrollPending = f
 // The tuning step in Hz: the setting, or the mode's own
 static double wheelStepHz(const App& a) { return inputmap::stepHzFor(inputmap::settings(), ownTuneGridMhz(a) * 1e6); }
 
+double currentTuneStepHz(const App& a) {   // for the "step" text beside the readout
+    if (isGeneralFamily(a.family)) return generalStepHz(a);
+    return wheelStepHz(a);
+}
+
 static void tuneBySteps(App& a, int n) {
     if (!n || a.fmScan.running) return;
     if (isGeneralFamily(a.family)) { generalWheelTune(a, n, inputmap::settings().stepHz > 0 ? inputmap::settings().stepHz : 0); return; }
@@ -1957,7 +1970,8 @@ static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
     // This simple, unmodified-wheel preference takes precedence over the advanced Controls mappings.
     // Modified-wheel shortcuts (Ctrl/Shift/Alt) still follow their existing mappings.
     if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.KeySuper) {
-        if (a.specWheelAction == 2) { plt::SetNextWheelAxes(3); return; } // always zoom, including on the VFO
+        // always zoom, including on the VFO; the waterfall zooms frequency only, its rows are time
+        if (a.specWheelAction == 2) { plt::SetNextWheelAxes(area == inputmap::Area::Waterfall ? 1 : 3); return; }
         if (a.specWheelAction == 1) {
             plt::SetNextWheelAxes(0); // never let BeginPlot zoom with a tuning notch
             if (io.MouseWheel == 0) return;
@@ -2490,6 +2504,7 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
         sharedLayer(a, false);
         notchLayer(a, false);
         plotMin = plt::GetPlotPos(); plotSize = plt::GetPlotSize();
+        gWaterfallRect = {plotMin, plotSize, ImGui::GetFrameCount()};
         if (look) {
             specLookCursor(a, 1, plotMin, plotSize);
             if (a.specReadout && curLook(a).tooltipBox && plt::IsPlotHovered() && !ImGui::IsMouseDown(0) && a.wf.rows > 0) {
@@ -2779,6 +2794,25 @@ int dragTuneSelfTest(App& a) {
     };
     constexpr int nG = (int)(sizeof gs / sizeof gs[0]);
     if (gi >= nG) {
+        // the "zoom only" wheel setting: a plain wheel over the waterfall zooms the frequency range
+        static int wheelAction = 0;
+        if (gWaterfallRect.frame >= ImGui::GetFrameCount() - 2 && gWaterfallRect.sz.y > 60) {
+            if (t == 1) {
+                wheelAction = a.specWheelAction; a.specWheelAction = 2;
+                lo0 = gXLo; hi0 = gXHi; f0 = a.freqMhz;
+                io.AddMousePosEvent(gWaterfallRect.mn.x + gWaterfallRect.sz.x * 0.5f,
+                                    gWaterfallRect.mn.y + gWaterfallRect.sz.y * 0.5f);
+            }
+            if (t == 3) io.AddMouseWheelEvent(0, 1);
+            if (t == 20) {
+                check(span() < (hi0 - lo0) * 0.98 && a.freqMhz == f0, "waterfall, zoom only: wheel up zoomed in without tuning");
+                hi0 = span();
+                io.AddMouseWheelEvent(0, -1);
+            }
+            if (t < 40) return -1;
+            check(span() > hi0 * 1.02 && a.freqMhz == f0, "waterfall, zoom only: wheel down zoomed out without tuning");
+            a.specWheelAction = wheelAction;
+        }
         a.specDrag = dragtune::Tune;
         printf("drag selftest: %d failed\n", fails);
         return fails;

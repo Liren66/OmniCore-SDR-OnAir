@@ -4,6 +4,7 @@
 // What Settings does outside its own window (4.0, docs/SETTINGS-4.0.md): the start-up frequency and mode, starting the receiver at launch,
 // the crash-restore choice, Confirm before quitting, the IQ recording's split size and free-space guard, and the Record IQ key.
 // Every value is read from the preferences keys of the Settings rows (settings_table.h), so nothing here has a switch of its own.
+#include "a11y_options.h"
 #include "../app.h"
 #include "../i18n/i18n.h"
 #include "../platform/platform.h"
@@ -13,6 +14,7 @@
 #include "dect2/source/iq_record.h"
 #include "scale.h"
 #include "a11y_speech.h"
+#include "a11y_tree.h"
 #include "dect2/a11y/screen_reader.h"
 #include "kit/kit.h"
 #include <algorithm>
@@ -48,13 +50,13 @@ void exitGuard(App& a) {
         glfwSetWindowShouldClose(gWindow, GLFW_FALSE);
         gExitAsk = true;
     }
-    const char* id = trw("Quit OnAir?##exitask");
+    const char* id = trw("Quit OnAir SDR?##exitask");
     if (gExitAsk) { ImGui::OpenPopup(id); gExitAsk = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (a.engine.recordingStats().active || a.engine.player().recording().active) ImGui::TextUnformatted(tr("A recording is running: it ends when OnAir quits."));
+        if (a.engine.recordingStats().active || a.engine.player().recording().active) ImGui::TextUnformatted(tr("A recording is running: it ends when OnAir SDR quits."));
         else if (a.engine.running()) ImGui::TextUnformatted(tr("The receiver is running."));
-        ImGui::TextUnformatted(tr("Quit OnAir?"));
+        ImGui::TextUnformatted(tr("Quit OnAir SDR?"));
         ImGui::TextDisabled("%s", tr("Settings > General > Confirm before quitting"));
         if (ImGui::Button(tr("Quit"), ImVec2(110 * gUi, 0))) { gExitOk = true; ImGui::CloseCurrentPopup(); if (gWindow) glfwSetWindowShouldClose(gWindow, GLFW_TRUE); }
         ImGui::SameLine();
@@ -77,7 +79,7 @@ void recordingGuard(App& a) {
             a.engine.stopRecording();
             const std::string msg = std::string(tr("IQ recording stopped: the disk is almost full")) + " (" + folderOf(st.path) + ")";
             a.engine.log(msg);
-            automationapp::alertNow(a, "OnAir", msg, false);
+            automationapp::alertNow(a, "OnAir SDR", msg, false);
             return;
         }
     }
@@ -122,14 +124,17 @@ static void screenReaderFrame(App& a) {
     if (!userSet && sysOn) plat::prefs().setB("screenReader", true);
     const bool on = dect2::screen_reader::screenReaderOn(userSet, plat::prefs().getB("screenReader", false), sysOn);
     ImGuiA11yHook = on ? a11yHook : nullptr;
-    // keyboard navigation (Tab, arrows, Space, Enter) and a visible focus ring only while the screen reader support is on
+    // keyboard navigation (Tab, arrows, Space, Enter) and a visible focus ring only while the screen reader support is on, or a screen reader reads the tree (a11y_tree.h)
     ImGuiIO& io = ImGui::GetIO();
-    if (on) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigNavCursorVisibleAlways = on;
+    const bool nav = a11y::keyboardNav((int)plat::prefs().getI("a11yKeyboard", 0), on || a11y::treeActive());   // Settings > Accessibility > Keyboard control
+    if (nav) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCursorVisibleAlways = nav;
+    ImGuiNavCursorThickness = a11y::focusRingThickness((int)plat::prefs().getI("a11yFocusRing", 0), gUi);
+    a11y::setSpeech((float)plat::prefs().getD("a11ySpeechSpeed", 1.0), (float)plat::prefs().getD("a11ySpeechVolume", 100.0));
     if (!on) { gFocus = A11yFocus(); gSpokenFocus = A11yFocus(); gA11yFamily = -1; a11y::messageQueue().pending.clear(); return; }
     const double now = ImGui::GetTime();
     // the focus: the hook of the last frame saw the focused item (gFocus.id != 0)
-    if (gFocus.id && gFocus.id != gSpokenFocus.id) {
+    if (gFocus.id && gFocus.id != gSpokenFocus.id && a11y::speakFocus(on, plat::prefs().getB("a11ySpeakFocus", true))) {
         using K = a11y::Kind;
         const int f = gFocus.flags;
         K k = (f & (1 << 22)) ? K::Checkbox : (f & (1 << 20)) ? K::Tree : (f & (1 << 24)) ? K::Input : K::Button;   // ImGuiItemStatusFlags_Checkable / Openable / Inputable
@@ -151,12 +156,26 @@ static void screenReaderFrame(App& a) {
     // the frequency, once it has been still for a moment
     if (a.freqMhz != gA11yFreq) { gA11yFreq = a.freqMhz; gA11yFreqChangedAt = now; }
     else if (gA11yFreq != gA11yFreqSpoken && now - gA11yFreqChangedAt > 0.7) {
-        if (gA11yFreqSpoken >= 0) { char b[64]; std::snprintf(b, sizeof b, "%.4f", gA11yFreq); a11y::speak(std::string(b) + " MHz", true); }
+        if (gA11yFreqSpoken >= 0) a11y::speak(a11y::spokenFrequency(gA11yFreq), true);
         gA11yFreqSpoken = gA11yFreq;
+    }
+    // read-out keys (#667): Ctrl+Alt+F the frequency, Ctrl+Alt+M the mode, Ctrl+Alt+R the last decoded message (not while typing in a field)
+    if (!io.WantTextInput) {
+        const ImGuiKeyChord mods = ImGuiMod_Ctrl | ImGuiMod_Alt;
+        if (ImGui::IsKeyChordPressed(mods | ImGuiKey_F)) a11y::speak(a11y::spokenFrequency(a.freqMhz), true);
+        if (ImGui::IsKeyChordPressed(mods | ImGuiKey_M)) {
+            std::string nm = tr("unknown");
+            for (const auto& m : allModes()) if (m.family == a.family) { nm = tr(m.name); break; }
+            a11y::speak(std::string(tr("Mode")) + ", " + nm, true);
+        }
+        if (ImGui::IsKeyChordPressed(mods | ImGuiKey_R)) {
+            const std::string& l = a11y::messageQueue().last;
+            a11y::speak(l.empty() ? std::string(tr("No message decoded yet")) : l, true);
+        }
     }
     // the newest decoded message, at most one per 3 s (msglog_ui::bar offers them)
     std::string msg;
-    if (a11y::messageQueue().due(now, msg)) a11y::speak(msg, false);
+    if (a11y::messageQueue().due(now, msg) && plat::prefs().getB("a11ySpeakDecodes", true)) a11y::speak(msg, false);
 }
 
 void settingsFrame(App& a) {

@@ -21,6 +21,7 @@
 #include "touch_logic.h"   // the touch control sizes (View > Touch control size)
 #include "status_strip.h"
 #include "row_tint.h"
+#include "title_text_logic.h"
 #include "dect2/common/time_fmt.h"
 #include "../platform/proc_cpu.h"
 #include <thread>
@@ -204,18 +205,35 @@ void modeList(App& a) {
             const bool hid = searching && modeHiddenNow(a, m);   // found by the search only: tagged
             const std::string name = hid ? std::string(m.name) + " (" + tr("hidden") + ")" : std::string(m.name);
             const ImVec2 np(p0.x + 28 * gUi, p0.y + (h - ImGui::GetTextLineHeight()) * 0.5f);
-            if (sel) {
-                const ImU32 nc = textOn(fill, T.bright);
-                if (semi) dl->AddText(semi, ImGui::GetFontSize(), np, nc, name.c_str());
-                else { dl->AddText(np, nc, name.c_str()); dl->AddText(ImVec2(np.x + 0.6f * gUi, np.y), nc, name.c_str()); }   // semibold by drawing twice
-            } else dl->AddText(np, textOn(fill, running || hid ? T.dim : T.text), name.c_str());
-            const char* sub = hid ? "" : tr(m.sub);
-            const ImVec2 ss = ImGui::CalcTextSize(sub);
-            const float nameW = sel && semi ? semi->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0, name.c_str()).x : ImGui::CalcTextSize(name.c_str()).x + (sel ? 0.6f * gUi : 0.f);
-            if (np.x + nameW + 10 * gUi < p0.x + w - ss.x - 6 * gUi)   // no room: the name alone, not both on top of each other
-                dl->AddText(ImVec2(p0.x + w - ss.x - 6 * gUi, p0.y + (h - ss.y) * 0.5f), textOn(fill, sel ? T.text : T.dim), sub);
+            const int parts = titletext::clampParts(plat::prefs().getI(titletext::kPrefKey, titletext::Both));   // Settings > Appearance > Mode list: title and subtitle (#744)
+            const titletext::Measure meas = [](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x; };
+            const std::string subFull = hid ? std::string() : std::string(tr(m.sub));
+            const float rowRight = p0.x + w - 6 * gUi, nameRoom = rowRight - np.x;
+            bool cut = false;
+            auto drawName = [&](const std::string& txt) {
+                const std::string shown = titletext::ellipsize(txt, nameRoom, meas);
+                cut = cut || shown != txt;
+                if (sel) {
+                    const ImU32 nc = textOn(fill, T.bright);
+                    if (semi) dl->AddText(semi, ImGui::GetFontSize(), np, nc, shown.c_str());
+                    else { dl->AddText(np, nc, shown.c_str()); dl->AddText(ImVec2(np.x + 0.6f * gUi, np.y), nc, shown.c_str()); }   // semibold by drawing twice
+                } else dl->AddText(np, textOn(fill, running || hid ? T.dim : T.text), shown.c_str());
+                return shown;
+            };
+            if (parts == titletext::SubOnly && !subFull.empty()) drawName(subFull);
+            else {
+                const std::string shown = drawName(name);
+                if (parts == titletext::Both && !subFull.empty()) {
+                    const float nameW = meas(shown) + (sel && !semi ? 0.6f * gUi : 0.f);
+                    const float subRoom = rowRight - (np.x + nameW + 10 * gUi);   // what is left of the row for the subtitle: it is cut, not dropped
+                    const std::string sh = titletext::ellipsize(subFull, subRoom, meas);
+                    if (sh != subFull) cut = true;
+                    if (!sh.empty()) dl->AddText(ImVec2(rowRight - ImGui::CalcTextSize(sh.c_str()).x, p0.y + (h - ImGui::GetTextLineHeight()) * 0.5f), textOn(fill, sel ? T.text : T.dim), sh.c_str());
+                }
+            }
             if (clicked) selectMode(a, m.family, m.subId);
-            if (hov && running && !sel) ImGui::SetTooltip("%s", tr("Click to switch mode and restart receiver automatically"));
+            if (hov && cut) ImGui::SetTooltip("%s%s%s", name.c_str(), subFull.empty() ? "" : "\n", subFull.c_str());   // all of the text, when the row cut it
+            else if (hov && running && !sel) ImGui::SetTooltip("%s", tr("Click to switch mode and restart receiver automatically"));
         }
     }
     if (!shown) ImGui::TextDisabled(tr("no mode matches \"%s\""), q);
@@ -301,7 +319,7 @@ void sideToolsBody(App& a) {
     tool("Data feeds...", a.feedsOpen, "Send decoded data to other programs and services");
     tool("EchoLink...", a.echolinkOpen, N_("Talk to EchoLink stations, links, repeaters and conferences over the Internet"));
     tool("Wireshark...", a.wiresharkOpen, N_("Packets of a mode in Wireshark: capture interface, pcapng files and GSMTAP"));
-    tool("LAN swarm...", a.swarmOpen, "See and cooperate with other OnAir programs on this network (opt-in)");
+    tool("LAN swarm...", a.swarmOpen, "See and cooperate with other OnAir SDR programs on this network (opt-in)");
     tool("Messages...", a.msgdbOpen, N_("Every decoded message in one searchable database, with filters and export"));
     tool("Protocol lab...", a.protolabOpen, N_("Work out an unknown digital signal: modulation, baud rate, sync word, CRC and fields, with an export"));
     tool("nRF24 / ESP32 radio...", a.esp32Open, N_("An ESP32 board (with an nRF24L01+ module) on USB: receive nRF24 packets, Bluetooth LE and WiFi networks; transmit behind the Arm switch"));
@@ -313,7 +331,7 @@ void sideToolsBody(App& a) {
     tool("Conversations...", a.ssbConvOpen, N_("Finds SSB voice on the span and organises it into conversations you can just listen to: auto-listen, record, timeline"));
     tool("Watchlists...", a.watchlistOpen, N_("Alerts when listed aircraft, ships, call signs, frequencies or words are heard: notification, sound, ntfy, Telegram or webhook"));
     tool("Automations...", a.automationOpen, N_("Rules and scripts: when something is decoded, notify, record, tune or call a webhook"));
-    tool("Plugins...", a.pluginsOpen, N_("Add decoders and actions without rebuilding OnAir: install, enable and set up plugins"));
+    tool("Plugins...", a.pluginsOpen, N_("Add decoders and actions without rebuilding OnAir SDR: install, enable and set up plugins"));
     tool("Memory...", a.memoryOpen, "The frequencies you keep, with mode and settings (Ctrl+M)");
     tool("Datasets...", a.datasetsOpen, N_("Reference data (frequency lists, airports, band plans): source, licence, your own files over the bundled ones, opt-in updates"));
     tool("Data packs...", a.packsOpen, N_("Download map tiles, satellite elements and airports once, to work without internet"));
@@ -791,7 +809,7 @@ static void viewMenu(App& a) {
                 ImGui::SameLine();
                 ImGui::TextDisabled("(?)");
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("%s", tr(have ? "Shows on your Discord profile that you are using OnAir, the mode and the frequency. Needs the Discord desktop app running." : "Discord application ID not set in this build"));
+                    ImGui::SetTooltip("%s", tr(have ? "Shows on your Discord profile that you are using OnAir SDR, the mode and the frequency. Needs the Discord desktop app running." : "Discord application ID not set in this build"));
             }
             ImGui::EndMenu();
         }
@@ -827,7 +845,7 @@ static bool discordButton() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (hov) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(88, 101, 242, 255), 2.f * gUi);
     icons::draw(Ic::Discord, ImVec2(p.x + sz.x * 0.5f, p.y + sz.y * 0.5f), h * 0.72f, hov ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 165, 245, 255), dl);
-    if (hov) ImGui::SetTooltip("%s", tr("Join the OnAir Discord"));
+    if (hov) ImGui::SetTooltip("%s", tr("Join the OnAir SDR Discord"));
     ImGui::PopID();
     return clicked;
 }
@@ -988,7 +1006,7 @@ static void fullMenus(App& a) {
         if (ImGui::MenuItem(tr("Voice codecs"))) a.voiceCodecsOpen = true;
         if (ImGui::MenuItem(tr("Voice monitor"))) voiceui::open();
         if (ImGui::MenuItem(tr("Website"))) dect2::openUrl("https://on-air.dev/");
-        if (ImGui::MenuItem(tr("Join the OnAir Discord"))) dect2::openUrl(appcodec::discordInviteUrl());
+        if (ImGui::MenuItem(tr("Join the OnAir SDR Discord"))) dect2::openUrl(appcodec::discordInviteUrl());
         if (ImGui::MenuItem(tr("Credits and licences"))) { a.creditsOpen = true; a.creditsTab = 1; }
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Report a problem"), "Ctrl+D")) debugReportRequest();

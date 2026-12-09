@@ -29,7 +29,20 @@ struct IridiumBurstBits {
     std::vector<float> rel;
 };
 
-enum class IridiumType { Unknown, IRA, IBC, ISY, ITL, MSG, IDA, IIP, IIQ, IIR, IIU, IMS, Voice };
+enum class IridiumType { Unknown, IRA, IBC, ISY, ITL, MSG, IDA, IIP, IIQ, IIR, IIU, IMS, Voice, I38, I36, IAQ };
+
+// One used slot of the 8-slot table that "empty" IDA frames (length 0) carry instead of zeros. Found in community recordings (2026-12-05):
+// the same table goes out on many channels at once and lasts minutes, so it is network information. What A, B and C mean is not known.
+// Each slot is 20 bits: valid flag, 3-bit slot number, 7-bit A, a 1 marker, 4-bit B, a 0, 3-bit C; an unused slot is 0, its number, A = 127, zeros.
+struct IridiumIdleSlot { int slot = 0, a = 0, b = 0, c = 0; };
+
+// One channel assignment of a broadcast frame (IBC). The random id is a short number the phone picked for its request; it is not an identity.
+struct IridiumAssignment {
+    bool empty = false;
+    int type = 0;                       // 0 = classic assignment; other types are kept raw in raw
+    int randomId = -1, timeslot = 0, ulSubband = 0, dlSubband = 0, access = 0, dtoa = 0, dfoa = 0;
+    std::string raw;                    // 39 data bits as 0/1 text for types the toolkit does not decode
+};
 
 struct IridiumFrame {
     IridiumType type = IridiumType::Unknown;
@@ -53,11 +66,37 @@ struct IridiumFrame {
     bool crcOk = false;                 // IDA/IIP: the frame check sequence matches
     int idaCtr = -1, idaLen = -1;       // IDA: counter and number of payload bytes
     bool idaCont = false;               // IDA: another part follows
+    bool idaIdle = false;               // IDA: length 0, and its 20 bytes hold the 8-slot table (idleSlots; hex = the 20 bytes)
+    std::vector<IridiumIdleSlot> idleSlots;   // IDA idle table: the used slots, in slot order
+    bool pagerData = false;             // a full-length downlink burst on a pager (messaging) channel without the pager header: an unknown
+                                        // format (Global Data Broadcast is the likely candidate); hex = its bits as sent
     int msgFmt = -1;                    // MSG: 5 ASCII, 3 BCD
     int msgChecksum = -1;               // MSG: 7-bit checksum of the whole text, as sent in every part
     std::string msgRaw;                 // MSG: the 7-bit characters of this part as sent
     int lbfc = -1;                      // IBC: raw frame counter ("Iridium time") when this frame carries it
     bool uplink = false;
+    // IBC in full (hasBc is set when block type 0 was read)
+    bool hasBc = false;
+    int bcSlot = 0, svBlocking = 0;
+    uint32_t acqClasses = 0;            // 16 access-class bits as sent (bit 15 = first)
+    int acqSubband = 0, acqChannels = 0;
+    int bcInfoType = -1;                // 0 max uplink power, 1 time, 2 TMSI expiry, other raw
+    int maxUlPower = -1;
+    bool hasTmsiExpiry = false; double tmsiExpiryUnix = 0;
+    std::string bcUnknown;              // the unknown bits of the info block, as 0/1 text
+    std::vector<IridiumAssignment> assignments;
+    // IAQ (uplink acquisition request): 4 flag bits, random id, CRC
+    int aqFlags = -1, aqRid = -1;
+    // link control word meaning
+    std::string lcwName;                // "sync", "switch", "geoloc", "maint", "acchl", "handoff_cand", "handoff_resp", "silent", ... empty without LCW
+    int lcwLqi = -1, lcwPower = -1;     // link quality 0..3 and power 0..7 (maint)
+    bool lcwSyncCorr = false;           // sync or switch word: a timing/frequency correction was carried
+    int lcwDtoa = 0, lcwDfoa = 0;
+    bool hoDenied = false;              // handoff response
+    int hoSlot = 0, hoSbUp = 0, hoSbDown = 0, hoAccess = 0; bool hoSecondary = false;
+    // Reed-Solomon state of IIQ/IIR/I38/I36: 0 not used, 1 clean, 2 repaired
+    int rsState = 0;
+    int iiqFlags = -1, iiqCounter = -1;
     std::string vtype;                  // Voice slot content: "VOC" vocoder frame (the only kind for the codec), "VO6"/"VOD"/"VOZ" data in a voice slot (toolkit)
 };
 
@@ -69,7 +108,15 @@ struct IridiumPagerMessage {
     bool complete = false;              // all parts received and the checksum of the whole text matches
     int fmt = -1;                       // 5 alphanumeric (ASCII), 3 numeric (BCD)
     double timeSec = 0;
+    bool burst = false;                 // Iridium Burst (toolkit "GDB"): the text is base64 (with * for / and - for =) of bytes that end in a CRC-16/XMODEM
+    std::vector<uint8_t> burstBytes;    // the decoded bytes, CRC included, when burst
 };
+
+// The Iridium Burst test of the pager text: '*' -> '/', '-' -> '=', base64 decode, CRC-16/XMODEM over all decoded bytes is 0.
+// Needs at least 3 decoded bytes. Returns true and the bytes when it is one.
+bool iridiumDecodeBurstText(const std::string& text, std::vector<uint8_t>& bytes);
+// Test signal: the pager text of an Iridium Burst carrying payload (the XMODEM CRC is appended before the base64).
+std::string iridiumBuildBurstText(const std::vector<uint8_t>& payload);
 
 // Joins the parts of pager messages; returns the messages that completed (or timed out incomplete) with this frame.
 class IridiumMsgAssembler {
@@ -89,6 +136,17 @@ private:
 // lat is the geocentric latitude (what the ring alert carries; the decoder returns the same kind).
 std::vector<uint8_t> iridiumBuildIra(int satId, int beamId, double lat, double lon, double altKm, const std::vector<uint32_t>& tmsis);
 std::vector<uint8_t> iridiumBuildIbc(int satId, int beamId, double unixTime);
+// Full broadcast frame. info: 0 max uplink power (maxPwr), 1 time (unixTime), 2 TMSI expiry (unixTime). Up to 2 assignments.
+std::vector<uint8_t> iridiumBuildIbcFull(int satId, int beamId, int slot, int svBlocking, uint32_t acqClasses, int acqSubband, int acqChannels,
+                                         int info, double unixTime, int maxPwr, const std::vector<IridiumAssignment>& assignments);
+// Uplink acquisition request: 4 flag bits, an 8-bit random id, CRC; in the bit order of IridiumBurstBits (uplink).
+std::vector<uint8_t> iridiumBuildIaq(int flags, int randomId);
+// Reed-Solomon of the data slot: 31 message bytes + 8 check bytes (RS8, 39 bytes) or 42 + 10 six-bit symbols (RS6, 52 symbols as 312 bits).
+std::vector<uint8_t> iridiumRs8Encode(const std::vector<uint8_t>& msg31);   // returns the 39 bytes
+std::vector<uint8_t> iridiumRs6Encode(const std::vector<uint8_t>& sym42);   // 6-bit symbols; returns the 312 bits (one per byte)
+// Sets bytes 29 and 30 of a 31-byte RS8 message so that the toolkit's checksum_16 of it is 0 (an IIR frame).
+std::vector<uint8_t> iridiumRs8Seal(std::vector<uint8_t> msg31);
+
 std::vector<uint8_t> iridiumBuildIsy();
 // One part of a pager message with the checksum computed over textPart: right for a one-part message (block 0 of 1).
 // For several parts use iridiumBuildMsgParts, which splits the text and puts the checksum of the whole text in every part.
@@ -108,6 +166,8 @@ std::vector<uint8_t> iridiumBuildIraRaw(int satId, int beamId, int x, int y, int
                                         const std::vector<IridiumPage>& pages);
 // Short burst data frame (IDA): payload up to 20 bytes, counter 0..7.
 std::vector<uint8_t> iridiumBuildIda(const std::vector<uint8_t>& payload, int ctr, bool cont);
+// The same with the length field set apart from the 20 payload bytes (len 0 with a non-zero payload = an idle-table frame).
+std::vector<uint8_t> iridiumBuildIdaRaw(const std::vector<uint8_t>& payload20, int len, int ctr, bool cont);
 // Link control word: 46 bits in the toolkit's order (ft 3 bits, lcw2 6 bits, lcw3 21 bits), then 312 payload bits. Returns the 358 bits.
 std::vector<uint8_t> iridiumBuildLcwFrame(int ft, int lcw2, int lcw3, const std::vector<uint8_t>& payload312);
 

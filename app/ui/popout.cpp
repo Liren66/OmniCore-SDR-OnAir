@@ -7,7 +7,11 @@
 // or viewport is involved and the main window's keyboard shortcuts are untouched (the window has no ImGui input callbacks).
 #include "../app.h"
 
+#ifdef __EMSCRIPTEN__
+bool gNoOsWindows = true;   // the browser has one canvas: the pop-out and the own windows stay docked in the main window
+#else
 bool gNoOsWindows = false;
+#endif
 
 namespace {
 
@@ -89,7 +93,7 @@ bool openWindow(const App& a) {
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
     glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);   // it becomes fullscreen later; a focus change must never minimise it (#71)
     glfwWindowHint(GLFW_FLOATING, a.popTop ? GLFW_TRUE : GLFW_FALSE);
-    gPop = glfwCreateWindow(w, h, "OnAir video", nullptr, gGfx->shareWindow());
+    gPop = glfwCreateWindow(w, h, "OnAir SDR video", nullptr, gGfx->shareWindow());
     glfwDefaultWindowHints();
     if (!gPop) return false;
     gTop = a.popTop;

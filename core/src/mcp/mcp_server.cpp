@@ -3,14 +3,17 @@
 
 // MCP server: JSON-RPC 2.0 dispatch (initialize, tools, resources, prompts, ping), the activity log, the rate limit, the stdio transport and the
 // streamable HTTP host. The tools are in mcp_tools.cpp.
+#include "dect2/common/thread_name.h"
 #include "dect2/engine/engine.h"
 #include "dect2/mcp/mcp.h"
 #include "mcp_internal.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <iostream>
+#include <thread>
 
 namespace dect2 {
 namespace mcp {
@@ -65,7 +68,42 @@ struct Server::Impl {
     double clientAt = -1e9;
     std::string clientName, protocol = "2025-06-18";
 
+    // A recording the assistant started stops by itself at its deadline: a model that forgets stop_recording, or a client that goes away,
+    // would otherwise fill the disk (IQ at a few Msps is tens of MB a second).
+    std::mutex recMu;
+    std::condition_variable recCv;
+    double recDeadline = 0;         // steady clock; 0: none
+    bool recQuit = false;
+    std::thread recThread;
+
     Impl(RemoteApiHost& h, Engine* e, Options o) : host(h), eng(e), opt(std::move(o)) {}
+    ~Impl() {
+        { std::lock_guard<std::mutex> lk(recMu); recQuit = true; }
+        recCv.notify_all();
+        if (recThread.joinable()) recThread.join();
+    }
+
+    void recordingLimit(double sec) {
+        std::lock_guard<std::mutex> lk(recMu);
+        recDeadline = sec > 0 ? steadyNow() + sec : 0;
+        if (sec > 0 && !recThread.joinable()) recThread = dect2::namedThread("onair-mcp-rec", [this] { recordingWatch(); });
+        recCv.notify_all();
+    }
+    void recordingWatch() {
+        std::unique_lock<std::mutex> lk(recMu);
+        while (!recQuit) {
+            if (recDeadline <= 0) { recCv.wait(lk); continue; }
+            const double left = recDeadline - steadyNow();
+            if (left > 0) { recCv.wait_for(lk, std::chrono::duration<double>(left)); continue; }
+            recDeadline = 0;
+            lk.unlock();
+            std::string err;
+            bool ok;
+            { std::lock_guard<std::mutex> tl(toolMu); ok = host.recordStop(err); }
+            record("start_recording", Json(), ok, ok ? "recording stopped by itself: max_seconds reached" : "could not stop the recording at max_seconds: " + err);
+            lk.lock();
+        }
+    }
 
     void record(const std::string& tool, const Json& args, bool ok, const std::string& outcome) {
         Activity a;
@@ -126,11 +164,11 @@ struct Server::Impl {
             record(name, args, false, m);
             return res;
         };
-        if (!tool || (tool->needsTx && !o.allowTx)) return fail(tool ? "Transmit control is switched off in OnAir (Settings > AI assistant > Allow transmit)." : "Unknown tool '" + name + "'.");
+        if (!tool || (tool->needsTx && !o.allowTx)) return fail(tool ? "Transmit control is switched off in OnAir SDR (Settings > AI assistant > Allow transmit)." : "Unknown tool '" + name + "'.");
         if (!args.isNull() && !args.isObj()) return fail("arguments must be an object");
         if (!rateOk()) return fail("Rate limit: more than " + std::to_string(o.maxCallsPerMinute) + " tool calls in a minute. Wait a little.");
         std::lock_guard<std::mutex> tl(toolMu);
-        ToolCtx ctx{host, eng, o};
+        ToolCtx ctx{host, eng, o, [this](double sec) { recordingLimit(sec); }};
         try {
             Json out = tool->fn(ctx, args.isNull() ? Json::object() : args);
             std::string txt = out.dump();
@@ -156,10 +194,10 @@ struct Server::Impl {
             r.setStr("uri", uri); r.setStr("name", name); r.setStr("description", desc); r.setStr("mimeType", mime);
             arr.push(r);
         };
-        add("onair://guide", "OnAir guide for AI assistants", "How to use the OnAir tools: the typical flow, limits and safety notes.", "text/plain");
+        add("onair://guide", "OnAir SDR guide for AI assistants", "How to use the OnAir SDR tools: the typical flow, limits and safety notes.", "text/plain");
         add("onair://status", "Receiver status", "Running, radio, mode, frequency, sample rate, gain.", "application/json");
         add("onair://modes", "Decoder modes", "All decoder modes with number, id, name, band and known frequencies.", "application/json");
-        add("onair://activity", "AI activity log", "The tool calls an AI made in this session (what the user sees in OnAir).", "application/json");
+        add("onair://activity", "AI activity log", "The tool calls an AI made in this session (what the user sees in OnAir SDR).", "application/json");
         Json o = Json::object();
         o.set("resources", arr);
         return o;
@@ -259,16 +297,16 @@ struct Server::Impl {
         if (name == "find_and_decode") {
             const std::string sig = args.strOr("signal"), f = args.strOr("frequency_mhz");
             if (sig.empty()) { err = "argument 'signal' is required"; return false; }
-            text = "Use the OnAir tools to find " + sig + (f.empty() ? "" : " around " + f + " MHz") + " and decode it. Start with get_status, then call auto_decode" +
+            text = "Use the OnAir SDR tools to find " + sig + (f.empty() ? "" : " around " + f + " MHz") + " and decode it. Start with get_status, then call auto_decode" +
                    (f.empty() ? "" : " with frequency_mhz " + f) + " and mode set to the matching id from list_modes. If it does not lock, call get_receiver_health, fix what it suggests (gain, sample rate, frequency) and try again. "
                    "When it locks, summarise what you decoded (get_decoder_state, get_messages) and tell me how reliable it is.";
         } else if (name == "survey_band") {
             const std::string a = args.strOr("start_mhz"), b = args.strOr("stop_mhz");
             if (a.empty() || b.empty()) { err = "arguments 'start_mhz' and 'stop_mhz' are required"; return false; }
-            text = "Survey " + a + " - " + b + " MHz with OnAir: call get_status, set a wide sample rate if the radio allows, then scan_band. Report each signal with its frequency, bandwidth and what it most likely is (and how sure the identifier is), "
+            text = "Survey " + a + " - " + b + " MHz with OnAir SDR: call get_status, set a wide sample rate if the radio allows, then scan_band. Report each signal with its frequency, bandwidth and what it most likely is (and how sure the identifier is), "
                    "and use search_frequencies / get_band_plan to say what is expected there. Offer to decode the interesting ones.";
         } else if (name == "why_not_decoding") {
-            text = "OnAir is not decoding anything. Call get_status and get_receiver_health, look at get_spectrum, and explain in plain words what is wrong and what I should change (antenna, gain, frequency, sample rate, mode). Apply safe fixes yourself (gain, sample rate) and tell me what you changed.";
+            text = "OnAir SDR is not decoding anything. Call get_status and get_receiver_health, look at get_spectrum, and explain in plain words what is wrong and what I should change (antenna, gain, frequency, sample rate, mode). Apply safe fixes yourself (gain, sample rate) and tell me what you changed.";
         } else { err = "unknown prompt"; return false; }
         Json m = Json::object();
         m.setStr("role", "user");
@@ -313,7 +351,7 @@ struct Server::Impl {
             Json info = Json::object();
             const Options o = options();
             info.setStr("name", o.serverName);
-            info.setStr("title", "OnAir software-defined radio");
+            info.setStr("title", "OnAir SDR software-defined radio");
             info.setStr("version", o.serverVersion);
             Json caps = Json::object();
             Json tools = Json::object(); tools.setBool("listChanged", false);
@@ -324,7 +362,7 @@ struct Server::Impl {
             r.setStr("protocolVersion", use);
             r.set("capabilities", caps);
             r.set("serverInfo", info);
-            r.setStr("instructions", "OnAir drives a software-defined radio. Read the onair://guide resource first. Typical: get_status, then auto_decode {frequency_mhz, mode}. All your calls are shown to the user.");
+            r.setStr("instructions", "OnAir SDR drives a software-defined radio. Read the onair://guide resource first. Typical: get_status, then auto_decode {frequency_mhz, mode}. All your calls are shown to the user.");
             {
                 std::lock_guard<std::mutex> lk(mu);
                 clientAt = steadyNow();

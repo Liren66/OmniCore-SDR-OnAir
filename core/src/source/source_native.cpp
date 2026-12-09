@@ -24,6 +24,9 @@ std::unique_ptr<IqSource> makePerseus(const DeviceInfo& d);
 // ---- g33ddc
 void listG33ddc(std::vector<DeviceInfo>& out);
 std::unique_ptr<IqSource> makeG33ddc(const DeviceInfo& d);
+// ---- winradio (G39DDCe, G69DDCe, G305e)
+void listWinradio(std::vector<DeviceInfo>& out);
+std::unique_ptr<IqSource> makeWinradio(const DeviceInfo& d);
 // ---- rx888
 void listRx888(std::vector<DeviceInfo>& out);
 std::unique_ptr<IqSource> makeRx888(const DeviceInfo& d);
@@ -44,6 +47,10 @@ std::unique_ptr<TxSink> makeSpectranTx(const DeviceInfo& d);
 // ---- rsa (Tektronix RSA306 / RSA500A / RSA600A through the RSA API, source_rsa.cpp)
 void listRsa(std::vector<DeviceInfo>& out);
 std::unique_ptr<IqSource> makeRsa(const DeviceInfo& d);
+// ---- signalhound (Signal Hound BB60 / SP145 / SM200 through the BB, SP and SM APIs, source_signalhound.cpp)
+void listSignalHound(std::vector<DeviceInfo>& out);
+std::unique_ptr<IqSource> makeSignalHound(const DeviceInfo& d);
+std::unique_ptr<TxSink> makeSignalHoundTx(const DeviceInfo& d);
 #ifdef DECT2_HAVE_RFNM
 // ---- rfnm
 void listRfnm(std::vector<DeviceInfo>& out);
@@ -67,11 +74,13 @@ std::vector<DeviceInfo> listNativeDevices(std::string& err) {
         native::listFobos(out);      // ---- fobos
         native::listPerseus(out);    // ---- perseus
         native::listG33ddc(out);     // ---- g33ddc
+        native::listWinradio(out);   // ---- winradio
         native::listRx888(out);      // ---- rx888
         native::listIcom(out);       // ---- icom
         native::listOmnicore(out);   // ---- omnicore
         native::listSpectran(out);   // ---- spectran
         native::listRsa(out);        // ---- rsa
+        native::listSignalHound(out);   // ---- signalhound
         native::listMirics(out);     // ---- mirics
 #ifdef DECT2_HAVE_RFNM
         native::listRfnm(out);       // ---- rfnm
@@ -114,6 +123,7 @@ std::unique_ptr<TxSink> makeNativeTxSink(const DeviceInfo& d) {
     if (d.board == "usrp") return native::makeUsrpTx(d);
     if (d.board == "omnicore") return native::makeOmnicoreTx(d);   // ---- omnicore
     if (d.board == "spectran") return native::makeSpectranTx(d);   // ---- spectran
+    if (d.board == "signalhound") return native::makeSignalHoundTx(d);   // ---- signalhound (the VSG60A / VSG200 generators)
     return nullptr;
 }
 
@@ -141,11 +151,13 @@ std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d) {
     if (d.board == "fobos") return native::makeFobos(d);         // ---- fobos
     if (d.board == "perseus") return native::makePerseus(d);     // ---- perseus
     if (d.board == "g33ddc") return native::makeG33ddc(d);       // ---- g33ddc
+    if (d.board == "g39ddc" || d.board == "g69ddc" || d.board == "g305") return native::makeWinradio(d);   // ---- winradio
     if (d.board == "rx888") return native::makeRx888(d);         // ---- rx888
     if (d.board == "icr8600") return native::makeIcom(d);        // ---- icom
     if (d.board == "omnicore") return native::makeOmnicore(d);   // ---- omnicore
     if (d.board == "spectran") return native::makeSpectran(d);   // ---- spectran
     if (d.board == "rsa") return native::makeRsa(d);             // ---- rsa
+    if (d.board == "signalhound") return native::makeSignalHound(d);   // ---- signalhound
     if (d.board == "mirics") return native::makeMirics(d);       // ---- mirics
 #ifdef DECT2_HAVE_RFNM
     if (d.board == "rfnm") return native::makeRfnm(d);           // ---- rfnm

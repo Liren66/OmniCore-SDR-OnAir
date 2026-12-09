@@ -1,8 +1,8 @@
-# OmniCore-SDR-OnAir 4.9
+# OmniCore-SDR-OnAir 5.1
 
 **English** · [简体中文](README.zh-CN.md)
 
-**This is an independent project forked from [adswill/OnAir](https://github.com/adswill/OnAir), with OmniCore SDR (AD9361) support added.** The desktop version uses the native OmniCore Host device interface for receive (RX), transmit (TX), and full duplex, and keeps upstream's TV, broadcast, and digital signal decoding. The Android version supports direct USB receive, keeps upstream's receive-only interface, and does not offer TX yet.
+**This is an independent project forked from [adswill/OnAir-SDR](https://github.com/adswill/OnAir-SDR), with OmniCore SDR (AD9361) support added.** The desktop version uses the native OmniCore Host device interface for receive (RX), transmit (TX), and full duplex, and keeps upstream's TV, broadcast, and digital signal decoding. The Android version supports direct USB receive, keeps upstream's receive-only interface, and does not offer TX yet.
 
 - [Download builds for all four platforms](https://github.com/Liren66/OmniCore-SDR-OnAir/actions/workflows/omnicore-build.yml)
 - [OmniCore Host driver library](https://github.com/Liren66/OmniCore-SDR-Host)
@@ -16,17 +16,17 @@
 - RX RSSI shown in the radio settings panel; the device is reopened after the control link fails.
 - Update checks point to this repository and never replace it with an upstream release.
 
-The version number follows upstream, currently **4.9** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `3899f2ad3` and bundles OmniCore Host **1.0.2** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
+The version number follows upstream, currently **5.1** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release merges upstream `751283019` (OnAir SDR 5.1 + post-5.1 fixes) and bundles OmniCore Host **1.0.3** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
 
-> **Firmware requirement**: the bundled OmniCore Host **1.0.2** works with firmware [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) (and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
+> **Firmware requirement**: the bundled OmniCore Host **1.0.3** (symmetric round-half-to-even 8-bit TX IQ packing) pairs with firmware [v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07) (and also works with [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) and any framed-USB firmware since v2026.11.07). Firmware older than v2026.11.07 must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware. When the board runs [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x, the firmware is already in the image.
 
 | Package | Platform | OmniCore features |
 | --- | --- | --- |
-| `OmniCore-SDR-OnAir-4.9-windows-x64.zip` | Windows x64 | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.9-windows-x64-setup.exe` | Windows x64 installer | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.9-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.9-macos-arm64.dmg` | macOS 15+, Apple Silicon | RX / TX / full duplex |
-| `OmniCore-SDR-OnAir-4.9-android-arm64-v8a.apk` | Android 9+ ARM64, needs USB Host/OTG | USB RX |
+| `OmniCore-SDR-OnAir-5.1-windows-x64.zip` | Windows x64 | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-5.1-windows-x64-setup.exe` | Windows x64 installer | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-5.1-linux-x86_64.tar.gz` | Ubuntu 24.04 x86-64 | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-5.1-macos-arm64.dmg` | macOS 15+, Apple Silicon | RX / TX / full duplex |
+| `OmniCore-SDR-OnAir-5.1-android-arm64-v8a.apk` | Android 9+ ARM64, needs USB Host/OTG | USB RX |
 
 In the OmniCore builds workflow on GitHub Actions, pick a platform, or pick `all` to build all four. When the run finishes, download from Artifacts on the run page. The Android workflow can produce an unsigned APK; to install over a published app you need to sign it with the original release key.
 
@@ -74,7 +74,7 @@ Earlier APKs failed to register the driver capability and did not connect the US
 
 The fixes carried over from 3.3.0 correct how the Table page exits early when there is no data or a search has no results, which resolves the UI crash in a user's log, and apply the same fix to the Messages, Aircraft, Vessels, and RDS pages.
 
-The public version is `4.9`; the Android internal version code is `4090099`, higher than the earlier APKs' `3030001` / `3030002` / `4000099`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
+The public version is `5.1`; the Android internal version code is `5010099`, higher than the earlier APKs' `3030001` / `3030002` / `4000099` / `4090099`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
 
 ## License and origin
 

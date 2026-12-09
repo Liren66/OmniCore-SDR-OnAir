@@ -1,6 +1,6 @@
 # Any frequency, on every radio
 
-OnAir does not limit the frequency you can enter, in any mode and on any radio. The numbers in this file (and in the radio list) are
+OnAir SDR does not limit the frequency you can enter, in any mode and on any radio. The numbers in this file (and in the radio list) are
 the range a radio is **specified** for, not a limit OnAir enforces: the frequency is passed to the driver as you typed it. Outside the
 specified range you get a note in plain words ("this radio is specified for X to Y MHz; the driver may not reach this frequency or the
 signal may be weak or absent") and the radio keeps running. What stays an error is only what the hardware or its driver itself refuses
@@ -114,6 +114,20 @@ comes with the G33DDC application (install that first, or copy the DLL next to `
   (onair.log) says.
 - The radio's own DDC2 channels, demodulators and audio are not used: OnAir demodulates.
 
+# WiNRADiO G39DDCe, G69DDCe and G305e
+
+**Not tested on real hardware.** The driver (`core/src/source/source_winradio.cpp`) was written from WiNRADiO's published API documents
+(winradio.com g39ddc, g69ddc and g305 SDK pages) without the radios and without the header files. Windows only: it loads WiNRADiO's own
+`G39DDCAPI.dll`, `G69DDCAPI.dll` or `WRG305API.DLL`, which come with each radio's application (install it, or copy the DLL next to `OnAir.exe`).
+
+- G39DDCe and G69DDCe: the wide DDC1 I/Q stream; the DDC type with the smallest sample rate that is at least the one asked for is used. The gain
+  slider is the input attenuator (G39: 0 to 18 dB in 6 dB steps, G69: 0 to 21 dB in 3 dB steps; the top of the slider is no attenuation). Setting: preamplifier.
+  The G69DDCe is found on USB; network radios are not listed yet.
+- G305e: the radio has no I/Q stream. OnAir reads its IF codec samples and mixes them to baseband at an assumed 48 kHz, so the usable width is narrow.
+  The gain slider is the IF gain (0 to 100). Settings: AGC, preamplifier, attenuator. Radios are found by index.
+- The record layouts of the device lists and the order of the callback structures are read as documented: if a radio does not appear or no samples
+  arrive, that is the first place to look. Please report what the log (onair.log) says.
+
 # Fobos SDR (RigExpert)
 
 Not tested on a radio yet: the driver was written against RigExpert's library source and checked with a stand-in for the library
@@ -152,7 +166,7 @@ OnAir drives the OmniCoreSDR (AD9361 + Zynq + CH32H417 USB 3 bridge, USB id 1a86
 (OCH, `omnicore.dll` / `libomnicore.so`, C ABI 1). The library is not shipped with OnAir; OnAir loads it at run time and the radio is listed
 only when it is found:
 
-- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.0.2. Firmware v2026.11.07 and newer (framed USB transport,
+- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.0.3. Firmware v2026.11.07 and newer (framed USB transport,
   `SDK_CMD_1.1` or later) needs OmniCore Host 0.6.0 or later; older Host versions refuse to open it.
 - Windows: install OmniCore Host 0.4.6 or later (0.4.7 for the RX RSSI) (`OmniCoreHost-<version>-win64-setup.exe`) and its libusbK driver (`och-driver install`).
   OnAir looks for `omnicore.dll` next to `OnAir.exe`, then in `C:\Program Files\OmniCore Host\bin`, then on the PATH.
@@ -222,6 +236,19 @@ or Linux, a free download from tek.com: Support > Software, search for "RSA API"
 of 56 Msps divided by 1 to 4096 (OnAir takes the slowest one that carries the mode), 9 kHz to 6.2 GHz on the RSA306. Close SignalVu-PC
 before starting the device in OnAir; it stays connected to OnAir until OnAir is closed. Install steps, what was measured and a test
 checklist for the other models: [docs/TEKTRONIX-RSA.md](docs/TEKTRONIX-RSA.md).
+
+# Signal Hound BB60, SP145, SM200 and VSG60A
+
+Experimental, tried on a BB60D, an SP145 and a VSG60A: Signal Hound's USB real-time spectrum analysers (BB60A / BB60C / BB60D, SP145,
+SM200A / SM200B / SM435B) as receivers, and the VSG60A / VSG200 vector signal generators as transmitters, through Signal Hound's
+device APIs (`bb_api`, `sp_api`, `sm_api`, `vsg_api`), which OnAir does not ship. On Windows install
+[Spike](https://signalhound.com/spike/): it brings the USB driver and the analysers' libraries; `vsg_api` and the Linux libraries
+are in Signal Hound's [SDK](https://signalhound.com/software/signal-hound-software-development-kit-sdk/). Rates of 40 Msps (BB60),
+61.44 Msps (SP145) or 50 Msps (SM200) divided by a power of two (OnAir takes the slowest one that carries the mode); a BB60 shows
+27 MHz at most. The gain is the reference level and is set by hand: OnAir's automatic gain is off for these devices. Keep it low
+on a busy band (20 to 35 dB). Close Spike before starting the device in OnAir; it stays open in OnAir until OnAir is closed. The
+SM200 and the VSG200 are untested. Install steps, what was measured and a test checklist for the other models:
+[docs/SIGNAL-HOUND.md](docs/SIGNAL-HOUND.md).
 
 # LimeSDR Mini (and Mini 2)
 

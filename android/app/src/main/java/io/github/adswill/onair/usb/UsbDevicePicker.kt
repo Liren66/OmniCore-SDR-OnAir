@@ -3,6 +3,7 @@
 
 package io.github.adswill.onair.usb
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +50,7 @@ fun UsbDevicePicker(
                 !hostSupported -> Text("This phone has no USB host (OTG) support. Use a network radio (rtl_tcp, SpyServer, KiwiSDR) instead.")
                 radios.isEmpty() -> Text(
                     "No supported radio is plugged in.\n\nConnect an OmniCore SDR, RTL-SDR, HackRF or Airspy through a USB OTG adapter. " +
-                        "Android then asks whether OnAir may use it.\n\nSDRplay radios cannot be used on Android (their driver does not exist for it).",
+                        "Android then asks whether OnAir SDR may use it.\n\nSDRplay radios cannot be used on Android (their driver does not exist for it).",
                 )
                 else -> LazyColumn {
                     items(radios, key = { it.key }) { r ->
@@ -64,7 +65,7 @@ fun UsbDevicePicker(
 
 @Composable
 private fun RadioRow(r: UsbRadio, i: RadioInfo?, selected: Boolean, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp)) {
         Text((if (selected) "● " else "") + (i?.name?.takeIf { it.isNotBlank() } ?: r.label), style = MaterialTheme.typography.titleSmall)
         Text(statusText(r), style = MaterialTheme.typography.bodySmall, color = if (r.ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         capsText(r, i)?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
@@ -75,7 +76,7 @@ private fun RadioRow(r: UsbRadio, i: RadioInfo?, selected: Boolean, onClick: () 
 
 private fun statusText(r: UsbRadio): String = when (r.status) {
     UsbRadioStatus.READY -> "Ready"
-    UsbRadioStatus.NEEDS_PERMISSION -> "Tap to allow OnAir to use it"
+    UsbRadioStatus.NEEDS_PERMISSION -> "Tap to allow OnAir SDR to use it"
     UsbRadioStatus.ASKING -> "Waiting for your answer in Android's dialog"
     UsbRadioStatus.DENIED -> "Not allowed: tap to ask again"
     UsbRadioStatus.FAILED -> "Could not be opened: tap to try again"

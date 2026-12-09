@@ -291,7 +291,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
             s.radioFor(s.source),
         )
         AppLog.i("engine", "start ${s.source} ${"%.6f".format(st.freqMhz)} MHz, mode ${st.modeIndex}")
-        val err = try { engine.call("start") { it.start(cfg) } } catch (e: Throwable) { "Start failed: ${e.message ?: e.javaClass.simpleName}" }
+        val err = try { engine.call("start") { it.dtmbWidth(s.dtmbBwMhz); it.start(cfg) } } catch (e: Throwable) { "Start failed: ${e.message ?: e.javaClass.simpleName}" }
         val running = err.isEmpty() && try { engine.call("running") { it.running() } } catch (_: Throwable) { false }
         if (running) {
             engine.agc = s.agc
@@ -551,6 +551,8 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
     /** DRM (#645): the newest slide show picture when newer than [lastSeq]; null when none or the engine is not ready. */
     suspend fun drmSlide(lastSeq: Long): io.github.adswill.onair.engine.DrmSlide? = if (engine.ready) engine.call("drmSlide") { it.drmSlide(lastSeq) } else null
     /** DRM (#645): one Journaline page; -1 is the root. */
+    suspend fun drmServices(): List<io.github.adswill.onair.engine.DrmSvc> = if (engine.ready) engine.call("drmServices") { it.drmServices() } else emptyList()
+    suspend fun drmSelect(id: Int) { if (engine.ready) engine.call("drmSelect") { it.drmSelect(id) } }
     suspend fun drmJournaline(id: Int): io.github.adswill.onair.engine.JlPage? = if (engine.ready) engine.call("drmJournaline") { it.drmJournaline(id) } else null
 
     fun openFile(uri: Uri) {
@@ -564,10 +566,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
             _state.update { it.copy(file = PickedFile(name, "/proc/self/fd/${pfd.fd}")) }
             if (old != null) { if (_state.value.active) stop(); scope.launch { ops.withLock { old.close() } } }   // after any running engine let go of it
             val fmt = FileFormat.guess(name)
-            val rate = Regex("""(\d+(?:[.,]\d+)?)\s*([mk])sps""", RegexOption.IGNORE_CASE).find(name)?.let { m ->
-                val v = m.groupValues[1].replace(',', '.').toDouble()
-                if (m.groupValues[2].equals("m", true)) v * 1e6 else v * 1e3
-            }
+            val rate = FileFormat.rateFromName(name)
             updateSettings { it.copy(fileFormat = fmt ?: it.fileFormat, fileRateHz = rate ?: it.fileRateHz) }
             AppLog.i("app", "file $name (${fmt ?: "format unknown"})")
         } catch (e: Exception) {

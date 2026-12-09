@@ -6,6 +6,7 @@
 #include "render_caps.h"
 #include "gl_level.h"
 #include "tex_shrink.h"
+#include "../platform/power.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #define GLFW_INCLUDE_NONE
@@ -180,7 +181,11 @@ void main() {
 }
 )";
 
+#ifdef __EMSCRIPTEN__
+int gLevel = kGlesLevel;   // the browser has one level: WebGL 2 = OpenGL ES 3.0
+#else
 int gLevel = 0;   // index into kGlLevels: set by setLevel() before the windows are created
+#endif
 
 GLuint compile(GLenum type, const char* body) {
     static char text[4096];
@@ -271,7 +276,7 @@ struct GlSurface : Surface {
         glfwMakeContextCurrent(prev);
     }
     void present(ImDrawData* dd, int fbW, int fbH) override {
-        if (fbW <= 0 || fbH <= 0) return;
+        if (fbW <= 0 || fbH <= 0 || power::sessionAway()) return;   // (a Remote Desktop disconnect mid-frame, #783)
         GLFWwindow* prev = glfwGetCurrentContext();
         if (prev) glFlush();   // the picture converted in the main context must reach the GPU before another context samples it
         glfwMakeContextCurrent(win);
@@ -295,6 +300,7 @@ struct GlBackend : Backend {
     float clear[4] = {0, 0, 0, 1};
     void newFrame(int w, int h, const float c[4]) override { fbW = w; fbH = h; std::memcpy(clear, c, sizeof clear); ImGui_ImplOpenGL3_NewFrame(); }
     void endFrame(ImDrawData* dd, const char* shotPath) override {
+        if (!shotPath && power::sessionAway()) return;   // the display went away while the frame was built: no GL call (#783)
         glBindFramebuffer(FRAMEBUFFER, 0);
         glViewport(0, 0, fbW, fbH);
         glClearColor(clear[0], clear[1], clear[2], clear[3]);
@@ -318,9 +324,22 @@ struct GlBackend : Backend {
 
 } // namespace
 
-int levelCount() { return kGlLevelCount; }
+int levelCount() {
+#ifdef __EMSCRIPTEN__
+    return 1;
+#else
+    return kGlLevelCount;
+#endif
+}
 int level() { return gLevel; }
-void setLevel(int l) { gLevel = l < 0 ? 0 : l >= kGlLevelAll ? kGlLevelAll - 1 : l; }
+void setLevel(int l) {
+#ifdef __EMSCRIPTEN__
+    (void)l;
+    gLevel = kGlesLevel;   // the browser gives WebGL 2 whatever level is asked for
+#else
+    gLevel = l < 0 ? 0 : l >= kGlLevelAll ? kGlLevelAll - 1 : l;
+#endif
+}
 const char* levelName() {
     static const char* n[] = {"OpenGL 3.2 core", "OpenGL 3.1", "OpenGL 3.0", "OpenGL ES 3.0 (EGL)"};
     static_assert(sizeof n / sizeof n[0] == kGlLevelAll, "a name per level");
@@ -332,6 +351,10 @@ void windowHints() {
     const GlLevel& l = glLevel(gLevel);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, l.major);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, l.minor);
+#ifdef __EMSCRIPTEN__
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);   // the browser's WebGL 2 context: no profile hints
+    return;
+#endif
     if (l.es) {   // #470: OpenGL ES through EGL (on X11 too): Mesa picks the GPU's driver for it where GLX gave llvmpipe
         glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
         glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
@@ -368,7 +391,9 @@ Backend* create(GLFWwindow* window) {
     }
     // OpenGL ES (#470): ImGui's loader takes its functions from this context's own GetProcAddress (it would otherwise go to libGL / libOpenGL,
     // which may belong to another driver); ImGui finds the ES context by its version string and uses its ES shaders
+#ifndef __EMSCRIPTEN__   // the browser's WebGL2 functions are linked in directly: no loader (and no imgl3w in ImGui's ES3 build)
     if (glLevel(gLevel).es && imgl3wInit2([](const char* n) { return (GL3WglProc)glfwGetProcAddress(n); }) != 0) { fprintf(stderr, "OpenGL ES: the function loader failed\n"); return nullptr; }
+#endif
     if (!ImGui_ImplOpenGL3_Init(glLevel(gLevel).glsl)) return nullptr;
     return new GlBackend(window);
 }

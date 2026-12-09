@@ -170,6 +170,8 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
     private var lastLogVolume = -1f
 
     private fun runLoop() {
+        // the sound is fed from this thread: at normal priority a busy DSP or UI thread starves it and the sound breaks up
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: Throwable) {}
         surface = surfaceForStart
         val buf = ByteArray(TS_PACKET * 700)
         try {
@@ -476,8 +478,8 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
                 writePcm()
                 continue
             }
-            if ((cfg.mime == "audio/ac3" || cfg.mime == "audio/eac3") && catalog.decoderFor(cfg.mime) == null) {   // Dolby without a phone decoder: the add-on
-                val name = if (cfg.mime == "audio/ac3") "ac3" else "eac3"
+            if ((cfg.mime == "audio/ac3" || cfg.mime == "audio/eac3" || cfg.mime == "audio/dra") && catalog.decoderFor(cfg.mime) == null) {   // Dolby without a phone decoder: the add-on
+                val name = if (cfg.mime == "audio/ac3") "ac3" else if (cfg.mime == "audio/dra") "dra" else "eac3"
                 if (!catalog.addonAvailable(name)) { notes += "This phone has no ${labelOfMime(cfg.mime)} decoder, so there is no sound."; aFailures = 3; audioQueue.clear(); return }
                 if (pcm != null) return   // the sink is full: wait
                 audioQueue.removeFirst()
@@ -568,7 +570,7 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         val t = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
             .setAudioFormat(PcmFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(enc).build())
-            .setBufferSizeInBytes(maxOf(min * 2, rate * ch * bytesPerSample / 4))   // about 250 ms
+            .setBufferSizeInBytes(trackBufferBytes(min, rate, ch, bytesPerSample))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         t.setVolume(if (muted) 0f else volume)
@@ -656,10 +658,15 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
     companion object {
         private const val WAIT_FOR_SOUND = Long.MAX_VALUE
 
+        /** The AudioTrack buffer: at least two minimum buffers and about half a second (a phone that falls behind for a moment keeps playing). */
+        fun trackBufferBytes(minBytes: Int, rate: Int, channels: Int, bytesPerSample: Int): Int =
+            maxOf(minBytes * 2, rate.toLong().times(channels).times(bytesPerSample).div(2).toInt())
+
         fun labelOfMime(m: String): String = when (m) {
             "audio/mp4a-latm" -> "AAC"
             "audio/ac3" -> "AC-3 (Dolby Digital)"
             "audio/eac3" -> "E-AC-3 (Dolby Digital Plus)"
+            "audio/dra" -> "DRA"
             MpegAudioFramer.MIME_MPEG_L2 -> "MPEG audio layer II (MP2)"
             MpegAudioFramer.MIME_MPEG_L1 -> "MPEG audio layer I"
             MpegAudioFramer.MIME_MPEG_L3 -> "MP3"

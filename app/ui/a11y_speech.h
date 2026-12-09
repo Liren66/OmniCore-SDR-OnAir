@@ -5,6 +5,7 @@
 // tests/app/test_a11y_speech.cpp runs the very functions the interface uses. The speech itself is in a11y_speech.cpp (Windows, Linux) and
 // a11y_speech_cocoa.mm (macOS); the focus hook is in third_party/imgui (ImGuiA11yHook).
 #pragma once
+#include <cstdio>
 #include <string>
 
 namespace a11y {
@@ -67,8 +68,8 @@ inline std::string idName(const std::string& label) {
 
 // Decoded messages: the newest one waiting is spoken, at most once per `minGap` seconds; a message that arrives while another waits replaces it.
 struct MessageQueue {
-    std::string pending; double lastT = -1e9;
-    void offer(const std::string& text) { if (!text.empty()) pending = text; }
+    std::string pending, last; double lastT = -1e9;   // last: the newest message offered, kept for the "read the last decode" key
+    void offer(const std::string& text) { if (!text.empty()) { pending = text; last = text; } }
     bool due(double now, std::string& out, double minGap = 3.0) {
         if (pending.empty() || now - lastT < minGap) return false;
         out = pending; pending.clear(); lastT = now;
@@ -77,8 +78,20 @@ struct MessageQueue {
 };
 inline MessageQueue& messageQueue() { static MessageQueue q; return q; }
 
+// The frequency as it is spoken: "522.0000 MHz" (below 1 MHz: "kHz").
+inline std::string spokenFrequency(double mhz) {
+    char b[64];
+    if (mhz > 0 && mhz < 1.0) std::snprintf(b, sizeof b, "%.3f kHz", mhz * 1000.0); else std::snprintf(b, sizeof b, "%.4f MHz", mhz);
+    return b;
+}
+
 // A screen reader is running (macOS: VoiceOver; Windows: the screen reader flag; Linux: always false). Platform code in a11y_speech.cpp / a11y_speech_cocoa.mm.
 bool systemScreenReaderRunning();
+
+// Speech speed (0.5 to 2, 1 normal) and volume (0 to 100), from Settings > Accessibility; read by speak() in the platform files.
+struct SpeechParams { float speed = 1.f, volume = 100.f; };
+inline SpeechParams& speechParams() { static SpeechParams p; return p; }
+inline void setSpeech(float speed, float volume) { speechParams().speed = speed; speechParams().volume = volume; }
 
 // Platform speech (a11y_speech.cpp / a11y_speech_cocoa.mm). interrupt: cut off what is being said. Returns false when no speech is available.
 bool speak(const std::string& text, bool interrupt = true);

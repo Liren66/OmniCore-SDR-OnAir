@@ -18,6 +18,7 @@
 #include "dect2/astro/astro_rx.h"
 #include "dect2/atv/atv_rx.h"
 #include "dect2/avroad/avroad_rx.h"
+#include "dect2/bgan/bgan_rx.h"
 #include "dect2/bletrk/bletrk_live.h"
 #include "dect2/cell/cell_rx.h"
 #include "dect2/cmmb/cmmb_rx.h"
@@ -71,6 +72,7 @@
 #include "dect2/mscatter/mscatter_live.h"
 #include "dect2/mt63/mt63_rx.h"
 #include "dect2/muse/muse_rx.h"
+#include "dect2/nbiot/nbiot_rx.h"
 #include "dect2/ndb/ndb_rx.h"
 #include "dect2/nfc/nfc_engine.h"
 #include "dect2/orbcomm/orbcomm_rx.h"
@@ -100,6 +102,7 @@
 #include "dect2/ssdv/ssdv_rx.h"
 #include "dect2/tetra/tetra_rx.h"
 #include "dect2/tetrapol/tetrapol_rx.h"
+#include "dect2/thuraya/thuraya_rx.h"
 #include "dect2/time/time_rx.h"
 #include "dect2/tones/tones_rx.h"
 #include "dect2/uat/uat_rx.h"
@@ -348,11 +351,12 @@ static bool set_33(Engine& e, const std::string& n, double v) {
     if (n == "setMbms") { call(r, &Rx<decltype(r)>::setMbms, v); return true; }
     return false;
 }
-static const char kOpt_35[] = R"JSON([{"n":"setFocusHz","k":"num","l":"Focus Hz","h":"the signal nearest this offset from the dial becomes the focus (a new one when none is near)","u":"Hz","t":"s"},{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"how far over the noise floor a carrier must be to be followed (default 10)","u":"dB","t":"s"},{"n":"setSidetone","k":"bool","l":"Sidetone","h":"a tone for the focused signal (off by default)","t":"s"},{"n":"setSidetoneHz","k":"num","l":"Sidetone Hz","u":"Hz","t":"s"},{"n":"setSpotShiftHz","k":"num","l":"Spot Shift Hz","h":"internal (slice skimmers): added to a signal's offset for the PSK Reporter spot","u":"Hz","t":"a"},{"n":"setTimingDecoder","k":"int","l":"Timing Decoder","t":"a"}])JSON";
+static const char kOpt_35[] = R"JSON([{"n":"setFocusHz","k":"num","l":"Focus Hz","h":"the signal nearest this offset from the dial becomes the focus (a new one when none is near)","u":"Hz","t":"s"},{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"how far over the noise floor a carrier must be to be followed (default 10)","u":"dB","t":"s"},{"n":"setSingle","k":"bool","l":"Single","t":"s"},{"n":"setSidetone","k":"bool","l":"Sidetone","h":"a tone for the focused signal (off by default)","t":"s"},{"n":"setSidetoneHz","k":"num","l":"Sidetone Hz","u":"Hz","t":"a"},{"n":"setSpotShiftHz","k":"num","l":"Spot Shift Hz","h":"internal (slice skimmers): added to a signal's offset for the PSK Reporter spot","u":"Hz","t":"a"},{"n":"setTimingDecoder","k":"int","l":"Timing Decoder","t":"a"}])JSON";
 static bool set_35(Engine& e, const std::string& n, double v) {
     auto& r = e.cw();
     if (n == "setFocusHz") { call(r, &Rx<decltype(r)>::setFocusHz, v); return true; }
     if (n == "setThresholdDb") { call(r, &Rx<decltype(r)>::setThresholdDb, v); return true; }
+    if (n == "setSingle") { call(r, &Rx<decltype(r)>::setSingle, v); return true; }
     if (n == "setSidetone") { call(r, &Rx<decltype(r)>::setSidetone, v); return true; }
     if (n == "setSidetoneHz") { call(r, &Rx<decltype(r)>::setSidetoneHz, v); return true; }
     if (n == "setSpotShiftHz") { call(r, &Rx<decltype(r)>::setSpotShiftHz, v); return true; }
@@ -436,7 +440,7 @@ static bool set_50(Engine& e, const std::string& n, double v) {
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     return false;
 }
-static const char kOpt_51[] = R"JSON([{"n":"setAdaptiveChannel","k":"bool","l":"Adaptive Channel","h":"on: once a frame decodes, the measured carrier error is moved into the oscillator; off (default) = AFC only","t":"s"},{"n":"setDemodulator","k":"choice","c":[{"v":0,"l":"Auto"},{"v":1,"l":"C4fm"},{"v":2,"l":"Lsm"}],"l":"Demodulator","t":"s"}])JSON";
+static const char kOpt_51[] = R"JSON([{"n":"setAdaptiveChannel","k":"bool","l":"Adaptive Channel","h":"on (default): once a strong frame decodes, the measured carrier error is moved into the oscillator (capped per step); off = AFC only","t":"s"},{"n":"setDemodulator","k":"choice","c":[{"v":0,"l":"Auto"},{"v":1,"l":"C4fm"},{"v":2,"l":"Lsm"}],"l":"Demodulator","t":"s"}])JSON";
 static bool set_51(Engine& e, const std::string& n, double v) {
     auto& r = e.p25();
     if (n == "setAdaptiveChannel") { call(r, &Rx<decltype(r)>::setAdaptiveChannel, v); return true; }
@@ -548,6 +552,12 @@ static bool set_67(Engine& e, const std::string& n, double v) {
     if (n == "setExpiry") { call(r, &Rx<decltype(r)>::setExpiry, v); return true; }
     return false;
 }
+static const char kOpt_70[] = R"JSON([{"n":"setNtnMode","k":"int","l":"Ntn Mode","t":"s"}])JSON";
+static bool set_70(Engine& e, const std::string& n, double v) {
+    auto& r = e.nbiot();
+    if (n == "setNtnMode") { call(r, &Rx<decltype(r)>::setNtnMode, v); return true; }
+    return false;
+}
 static const char kOpt_71[] = R"JSON([{"n":"setWidthMask","k":"int","l":"Width Mask","h":"bit w (0 = 1 MHz ... 4 = 16 MHz): the widths tried; 31 = all (auto-detect), one bit = a manual width","u":"MHz","t":"s"}])JSON";
 static bool set_71(Engine& e, const std::string& n, double v) {
     auto& r = e.halow();
@@ -613,10 +623,11 @@ static bool set_90(Engine& e, const std::string& n, double v) {
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     return false;
 }
-static const char kOpt_93[] = R"JSON([{"n":"setFalseBurstBudget","k":"num","l":"False Burst Budget","t":"s"},{"n":"setRepairCostLimit","k":"num","l":"Repair Cost Limit","t":"s"}])JSON";
+static const char kOpt_93[] = R"JSON([{"n":"setFalseBurstBudget","k":"num","l":"False Burst Budget","t":"s"},{"n":"setAsyncSearch","k":"bool","l":"Async Search","t":"s"},{"n":"setRepairCostLimit","k":"num","l":"Repair Cost Limit","t":"s"}])JSON";
 static bool set_93(Engine& e, const std::string& n, double v) {
     auto& r = e.sarsat();
     if (n == "setFalseBurstBudget") { call(r, &Rx<decltype(r)>::setFalseBurstBudget, v); return true; }
+    if (n == "setAsyncSearch") { call(r, &Rx<decltype(r)>::setAsyncSearch, v); return true; }
     if (n == "setRepairCostLimit") { call(r, &Rx<decltype(r)>::setRepairCostLimit, v); return true; }
     return false;
 }
@@ -837,6 +848,12 @@ static const char kOpt_245[] = R"JSON([{"n":"setSoftDecisions","k":"bool","l":"S
 static bool set_245(Engine& e, const std::string& n, double v) {
     auto& r = e.thread();
     if (n == "setSoftDecisions") { call(r, &Rx<decltype(r)>::setSoftDecisions, v); return true; }
+    return false;
+}
+static const char kOpt_246[] = R"JSON([{"n":"setCaptureData","k":"bool","l":"Capture Data","h":"user data of forward bearers: counts and a pcap the user saves; off by default","t":"s"}])JSON";
+static bool set_246(Engine& e, const std::string& n, double v) {
+    auto& r = e.bgan();
+    if (n == "setCaptureData") { call(r, &Rx<decltype(r)>::setCaptureData, v); return true; }
     return false;
 }
 static const char kOpt_301[] = R"JSON([{"n":"setExpiry","k":"num","l":"Expiry","h":"an aircraft silent this long leaves the table (default 60)","t":"s"}])JSON";
@@ -1290,6 +1307,18 @@ static bool set_863(Engine& e, const std::string& n, double v) {
     if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
     return false;
 }
+static const char kOpt_866[] = R"JSON([{"n":"setVariant","k":"int","l":"Variant","h":"before configure()","t":"s"}])JSON";
+static bool set_866(Engine& e, const std::string& n, double v) {
+    auto& r = e.x40();
+    if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
+    return false;
+}
+static const char kOpt_869[] = R"JSON([{"n":"setVariant","k":"int","l":"Variant","h":"before configure()","t":"s"}])JSON";
+static bool set_869(Engine& e, const std::string& n, double v) {
+    auto& r = e.x40();
+    if (n == "setVariant") { call(r, &Rx<decltype(r)>::setVariant, v); return true; }
+    return false;
+}
 static const char kOpt_871[] = R"JSON([{"n":"setInvert","k":"bool","l":"Invert","h":"flip the bit polarity (the real polarity is not published)","t":"s"}])JSON";
 static bool set_871(Engine& e, const std::string& n, double v) {
     auto& r = e.fbr();
@@ -1450,6 +1479,12 @@ static bool set_910(Engine& e, const std::string& n, double v) {
     if (n == "setExpiry") { call(r, &Rx<decltype(r)>::setExpiry, v); return true; }
     return false;
 }
+static const char kOpt_912[] = R"JSON([{"n":"setMaxCarriers","k":"int","l":"Max Carriers","h":"carriers demodulated at once (default 24)","t":"s"}])JSON";
+static bool set_912(Engine& e, const std::string& n, double v) {
+    auto& r = e.thuraya();
+    if (n == "setMaxCarriers") { call(r, &Rx<decltype(r)>::setMaxCarriers, v); return true; }
+    return false;
+}
 struct OptEntry { int standard; const char* schema; bool (*set)(Engine&, const std::string&, double); };
 const OptEntry kOpt[] = {
     {7, kOpt_7, set_7},
@@ -1503,6 +1538,7 @@ const OptEntry kOpt[] = {
     {65, kOpt_65, set_65},
     {66, kOpt_66, set_66},
     {67, kOpt_67, set_67},
+    {70, kOpt_70, set_70},
     {71, kOpt_71, set_71},
     {75, kOpt_75, set_75},
     {77, kOpt_77, set_77},
@@ -1544,6 +1580,7 @@ const OptEntry kOpt[] = {
     {242, kOpt_242, set_242},
     {244, kOpt_244, set_244},
     {245, kOpt_245, set_245},
+    {246, kOpt_246, set_246},
     {301, kOpt_301, set_301},
     {321, kOpt_321, set_321},
     {331, kOpt_331, set_331},
@@ -1616,6 +1653,8 @@ const OptEntry kOpt[] = {
     {783, kOpt_783, set_783},
     {786, kOpt_786, set_786},
     {863, kOpt_863, set_863},
+    {866, kOpt_866, set_866},
+    {869, kOpt_869, set_869},
     {871, kOpt_871, set_871},
     {881, kOpt_881, set_881},
     {882, kOpt_882, set_882},
@@ -1642,6 +1681,7 @@ const OptEntry kOpt[] = {
     {908, kOpt_908, set_908},
     {909, kOpt_909, set_909},
     {910, kOpt_910, set_910},
+    {912, kOpt_912, set_912},
 };
 } // namespace
 

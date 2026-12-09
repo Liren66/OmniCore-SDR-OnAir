@@ -4,6 +4,8 @@
 // Iridium receiver telemetry, shared by the receiver and the UI. Every vector is capped; a report stays well below 100 kB.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
+#include "dect2/iridium/iridium_net.h"
+#include "iridium_safetycast.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -13,9 +15,9 @@
 namespace dect2 {
 
 // Frame type counters: the index is (int)IridiumType of iridium_frame.h (0 = not recognised).
-constexpr int kIridiumTypeSlots = 13;
+constexpr int kIridiumTypeSlots = 16;
 inline const char* iridiumTypeLabel(int i) {
-    static const char* n[kIridiumTypeSlots] = {"other", "IRA", "IBC", "ISY", "ITL", "MSG", "IDA", "IIP", "IIQ", "IIR", "IIU", "IMS", "voice"};
+    static const char* n[kIridiumTypeSlots] = {"other", "IRA", "IBC", "ISY", "ITL", "MSG", "IDA", "IIP", "IIQ", "IIR", "IIU", "IMS", "voice", "I38", "I36", "IAQ"};
     return i >= 0 && i < kIridiumTypeSlots ? n[i] : "?";
 }
 
@@ -36,7 +38,24 @@ struct IridiumRingAlert {            // IRA
     double lat = 0, lon = 0, altKm = 0;   // as the frame carries it: the satellite (hundreds of km) or the beam centre (near 0)
     int paged = 0;                   // TMSIs paged
     double freqHz = 0;
-    std::vector<uint32_t> tmsis;     // the paged temporary identities (at most 12 per alert)
+};
+
+struct IridiumPagedBeam {            // ring-alert paging load of one beam in the last minute (identities are counted, never kept in the telemetry)
+    int sat = -1, beam = -1;
+    int pagesPerMin = 0;             // TMSIs paged in the last 60 s
+    int distinctPerMin = 0;          // different TMSIs among them
+    double last = 0;                 // receiver time of the newest ring alert of the beam
+};
+
+struct IridiumBurstRec {             // an Iridium Burst (toolkit "GDB"): a pager message that is base64 plus CRC-16/XMODEM
+    uint64_t serial = 0;
+    double time = 0;
+    int64_t wall = 0;
+    int ric = -1, seq = -1;
+    uint32_t length = 0;             // decoded bytes, CRC included
+    std::string hex;                 // the decoded bytes, "xx xx ..."
+    std::string ascii;               // and as a printable column
+    bool safetycast = false;         // the payload carried a SafetyCast message (listed on its tab)
 };
 
 struct IridiumIbcInfo {              // IBC
@@ -175,6 +194,14 @@ struct IridiumCall {                 // a voice call: the traffic frames on one 
     bool audible = false;            // played now (listen choice, mute and solo applied)
 };
 
+struct IridiumIdleTableRec {         // one distinct 8-slot table from "empty" IDA frames (IridiumIdleSlot)
+    std::vector<IridiumIdleSlot> slots;
+    std::string hex;                 // the 20 bytes as sent
+    double first = 0, last = 0;      // receiver time first and last heard
+    uint64_t frames = 0;
+    std::vector<int> channels;       // channels it was heard on (at most 64)
+};
+
 struct IridiumTelemetry {
     uint64_t seq = 0;            // grows with every report
     int state = 0;               // 0 searching, 1 signal (bursts with a unique word), 2 decoding (frames with good codes)
@@ -211,8 +238,17 @@ struct IridiumTelemetry {
     std::vector<IridiumPacketRec> packets;     // newest last, at most 300
     std::vector<IridiumFrameRec> frameDump;    // newest last, at most 600
     uint64_t acarsSerial = 0;                  // serial of the newest listed ACARS message
+    std::vector<IridiumBurstRec> burstMsgs;     // Iridium Burst messages, newest last, at most 200 (not listed as pager text)
+    uint64_t burstSerial = 0;
+    std::vector<IridiumPagedBeam> pagedBeams;   // beams paged in the last minute, by satellite and beam
+    std::vector<IridiumSafetyCastMsg> safetycast;   // SafetyCast messages, newest last, at most 200 (inferred carrier, see iridium_safetycast.h)
+    uint64_t safetycastSerial = 0;
+    IridiumNetwork net;                        // beam load, access classes, handoffs, link quality (iridium_net.h)
     uint64_t acarsDuplicates = 0;              // retransmitted blocks dropped
     uint64_t acarsCrcBad = 0, acarsParityBad = 0;
+    uint64_t idleFrames = 0;                   // "empty" IDA frames that carried the 8-slot table
+    std::vector<IridiumIdleTableRec> idleTables;   // distinct tables, most recently heard last, at most 32
+    uint64_t pagerData = 0;                    // pager-channel bursts in the unknown format (IridiumFrame::pagerData)
 };
 
 inline std::string iridiumSummary(const IridiumTelemetry& t) {

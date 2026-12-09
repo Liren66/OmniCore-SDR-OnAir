@@ -7,6 +7,7 @@
 #include "dect2/dsp/simd.h"
 #include "dect2/results/results_io.h"
 #include "dect2/iridium/iridium_bits.h"
+#include "dect2/iridium/iridium_unknown.h"
 #include <chrono>
 #include "dect2/iridium/iridium_frame.h"
 #include "dect2/iridium/iridium_phy.h"
@@ -21,6 +22,7 @@
 #include <exception>
 #include <deque>
 #include <map>
+#include <set>
 #include <mutex>
 #include <thread>
 #include "dect2/common/timecompat.h"
@@ -85,7 +87,55 @@ struct IridiumReceiver::Impl {
     IridiumBitsWriter bitsOut;
     std::atomic<double> bitsWall0{0}, bitsT0{0};
     static double wallNow() { return dect2::systemNowSec(); }
-    void bitsReanchor() { bitsT0 = 0; bitsWall0 = wallNow(); }   // the sample clock restarted (configure / reset)
+    // unknown-burst log (iridium_unknown.h): same clock mapping, own anchors
+    IridiumUnknownLog unkOut;
+    std::atomic<double> unkWall0{0}, unkT0{0};
+    std::vector<cf32> clipSeg;
+    std::vector<int8_t> clipOut;
+    void bitsReanchor() { bitsT0 = 0; bitsWall0 = wallNow(); unkT0 = 0; unkWall0 = wallNow(); }   // the sample clock restarted (configure / reset)
+    // worker (wmu): one line for a burst the decoder could not read, with its clip when asked. Without a unique word the detector's frequency
+    // is up to 15 kHz off: the line and the clip take the burst's spectral centre; a detection under 1 ms, or one that overlaps a logged one
+    // within 60 kHz in the last 100 ms (the detector's second find of the same burst), writes nothing.
+    struct UnkSeen { uint64_t c0, c1; double absHz; };
+    std::deque<UnkSeen> unkSeen;
+    void logUnknown(const DetectedBurst& b, const DemodResult& d, bool frame, double r) {
+        uint64_t c0 = b.core0, c1 = b.core1;
+        if (c1 <= c0 || c0 < b.start || c1 > b.end) { c0 = b.start; c1 = b.end; }
+        const double lenMs = (c1 - c0) / r * 1e3;
+        if (!frame && lenMs < 1.0) return;
+        IridiumUnknownEntry e;
+        e.unixTime = unkWall0.load() + (c0 / r - unkT0.load());
+        double cHz;
+        { std::lock_guard<std::mutex> lk(mu); cHz = centerHz; }
+        double fHz = d.found ? d.freqHz : b.freqHz;
+        size_t nClip = 0;
+        const bool clip = unkOut.wantsClip();
+        if (clip || !frame) {
+            const uint64_t m = (uint64_t)(1e-3 * r), w = written.load();
+            const uint64_t lo = c0 > m ? c0 - m : 0, hi = std::min(c1 + m, w);
+            bool have = false;
+            if (hi > lo && w - lo <= ringSize && hi - lo <= ringSize / 2) {
+                clipSeg.resize(hi - lo);
+                constexpr float k = 1.f / 8192;
+                for (uint64_t i = lo; i < hi; i++) { const size_t q = (size_t)(i & ringMask); clipSeg[i - lo] = cf32(ring[2 * q] * k, ring[2 * q + 1] * k); }
+                have = written.load() - lo <= ringSize;   // not overwritten meanwhile
+            }
+            if (have && !frame) fHz += iridiumCentroidHz(clipSeg.data() + (c0 - lo), (size_t)(std::min(c1, hi) - c0), r, fHz);
+            if (!frame) {
+                const double abs = cHz + fHz;
+                while (!unkSeen.empty() && unkSeen.front().c1 + (uint64_t)(0.1 * r) < c0) unkSeen.pop_front();
+                for (const UnkSeen& u : unkSeen) if (u.c0 < c1 && c0 < u.c1 && std::fabs(u.absHz - abs) < 60e3) return;
+            }
+            if (have && clip) nClip = iridiumClip(clipSeg.data(), clipSeg.size(), r, fHz, clipOut);
+        }
+        unkSeen.push_back({c0, c1, cHz + fHz});
+        e.absHz = cHz + fHz;
+        e.lenMs = lenMs;
+        e.peakDb = b.peakDb;
+        e.snrDb = d.found ? d.snrDb : b.peakDb;
+        e.frame = frame;
+        unkOut.write(e, nClip ? clipOut.data() : nullptr, nClip);
+    }
 
     // results (mu)
     IridiumTelemetry tel;                     // persistent parts (counters, tables)
@@ -182,6 +232,7 @@ struct IridiumReceiver::Impl {
             if (bitsOut.active() && bb.timeSec >= bitsT0.load()) bitsOut.write(bb, bitsWall0.load() + (bb.timeSec - bitsT0.load()));
             haveFrame = true;
         }
+        if (!dup && unkOut.isOpen() && (!d.uwOk || (haveFrame && f.type == IridiumType::Unknown))) logUnknown(b, d, d.uwOk, r);
         if (haveFrame && burstCb) burstCb(bb, f);
         if (haveFrame) voice.feed(bb, f);
         std::vector<IridiumPagerMessage> done;
@@ -216,17 +267,31 @@ struct IridiumReceiver::Impl {
                     lastOkTime = bb.timeSec;
                     const int ch = nearestChannel(bb.freqHz);
                     t.cfoHz = bb.freqHz - channelHz(std::clamp(ch, 0, kDuplexChannels + kSimplexChannels - 1));
-                } else if (f.type != IridiumType::Voice) {
+                } else if (f.type != IridiumType::Voice && !f.idaIdle && !f.pagerData) {
                     t.blocksBad++;
                 }
-                if (f.type == IridiumType::IDA || (f.type >= IridiumType::IIP && f.type <= IridiumType::IMS) || f.type == IridiumType::ITL || f.type == IridiumType::MSG) {
+                if (f.idaIdle) {
+                    t.idleFrames++;
+                    auto it = std::find_if(t.idleTables.begin(), t.idleTables.end(), [&](const IridiumIdleTableRec& r) { return r.hex == f.hex; });
+                    IridiumIdleTableRec r;
+                    if (it != t.idleTables.end()) { r = std::move(*it); t.idleTables.erase(it); }
+                    else { r.slots = f.idleSlots; r.hex = f.hex; r.first = bb.timeSec; }
+                    r.last = bb.timeSec; r.frames++;
+                    const int ch = nearestChannel(bb.freqHz);
+                    if (r.channels.size() < 64 && std::find(r.channels.begin(), r.channels.end(), ch) == r.channels.end()) r.channels.push_back(ch);
+                    t.idleTables.push_back(std::move(r));
+                    if (t.idleTables.size() > 32) t.idleTables.erase(t.idleTables.begin());
+                }
+                if (f.pagerData) t.pagerData++;
+                if (f.type == IridiumType::IBC || f.type == IridiumType::IAQ || !f.lcwName.empty()) { netStats.feed(f, bb.timeSec); t.net = netStats.snapshot(bb.timeSec); }
+                if (f.type == IridiumType::IDA || (f.type >= IridiumType::IIP && f.type <= IridiumType::IMS) || f.type == IridiumType::I38 || f.type == IridiumType::I36 || f.type == IridiumType::ITL || f.type == IridiumType::MSG || f.pagerData) {
                     IridiumFrameRec fr;
                     fr.serial = frameTag; fr.time = bb.timeSec; fr.freqHz = bb.freqHz; fr.wall = (int64_t)wallNow(); fr.downlink = bb.downlink;
                     fr.type = (uint8_t)f.type; fr.ok = f.ok; fr.crcOk = f.crcOk; fr.corrected = f.corrected; fr.ctr = f.idaCtr; fr.cont = f.idaCont;
                     const std::string hx = f.hex.substr(0, 128);
                     fr.hex = hx;
                     fr.length = f.idaLen >= 0 ? (uint32_t)f.idaLen : (uint32_t)(f.hex.size() / 2);
-                    fr.status = !f.ok ? "code failed" : ((f.type == IridiumType::IDA || f.type == IridiumType::IIP) && !f.crcOk) ? "crc failed" : "ok";
+                    fr.status = f.idaIdle ? "idle table" : f.pagerData ? "pager-channel data" : !f.ok ? "code failed" : ((f.type == IridiumType::IDA || f.type == IridiumType::IIP) && !f.crcOk) ? "crc failed" : "ok";
                     t.frameDump.push_back(fr);
                     if (t.frameDump.size() > 600) t.frameDump.erase(t.frameDump.begin(), t.frameDump.begin() + 100);
                 }
@@ -252,7 +317,8 @@ struct IridiumReceiver::Impl {
                 if (f.ok && f.type == IridiumType::IRA) {
                     IridiumRingAlert ra;
                     ra.time = bb.timeSec; ra.sat = f.satId; ra.beam = f.beamId; ra.hasPos = f.hasPosition;
-                    ra.lat = f.lat; ra.lon = f.lon; ra.altKm = f.altKm; ra.paged = f.paged; ra.freqHz = bb.freqHz; ra.tmsis = f.tmsis;
+                    ra.lat = f.lat; ra.lon = f.lon; ra.altKm = f.altKm; ra.paged = f.paged; ra.freqHz = bb.freqHz;
+                    notePaged(f.satId, f.beamId, bb.timeSec, f.tmsis);
                     t.ringAlerts.push_back(ra);
                     if (t.ringAlerts.size() > 100) t.ringAlerts.erase(t.ringAlerts.begin());
                     t.pagedTotal += std::max(0, f.paged);
@@ -288,6 +354,23 @@ struct IridiumReceiver::Impl {
                 }
             }
             for (const auto& m : done) {
+                if (m.burst) {
+                    IridiumBurstRec br;
+                    br.serial = ++t.burstSerial; br.time = m.timeSec; br.wall = (int64_t)wallNow(); br.ric = m.ric; br.seq = m.seq;
+                    br.length = (uint32_t)m.burstBytes.size();
+                    br.hex = iridiumHexDump(m.burstBytes, 256); br.ascii = iridiumAsciiDump(m.burstBytes, 256);
+                    // SafetyCast may travel in a Burst: try the payload (CRC cut off) as an SBD packet, else as a bare payload
+                    IridiumIdaPacket pk; pk.timeSec = m.timeSec; pk.downlink = true;
+                    pk.data.assign(m.burstBytes.begin(), m.burstBytes.end() - 2);
+                    IridiumSbd sbd = iridiumParseSbd(pk.data, true);
+                    if (!sbd.valid) { sbd = IridiumSbd(); sbd.valid = true; sbd.payload = pk.data; }
+                    const int sc = iridiumSafetyCastIngest(t.safetycast, t.safetycastSerial, pk, sbd, br.wall);
+                    br.safetycast = sc != 0;
+                    t.burstMsgs.push_back(br);
+                    if (t.burstMsgs.size() > 200) t.burstMsgs.erase(t.burstMsgs.begin());
+                    logs.push_back("Iridium Burst " + std::to_string(br.length) + " bytes" + (sc ? ", SafetyCast" : ""));
+                    continue;
+                }
                 IridiumPagerMsg pm;
                 pm.time = m.timeSec; pm.ric = m.ric; pm.seq = m.seq; pm.text = m.text.substr(0, 400); pm.complete = m.complete; pm.fmt = m.fmt;
                 t.messages.push_back(pm);
@@ -309,7 +392,18 @@ struct IridiumReceiver::Impl {
                     pr.sbdType = sbd.valid ? sbd.type : -1;
                     if (sbd.valid) { pr.headerHex = iridiumHexDump(sbd.header, 64); pr.payloadHex = iridiumHexDump(sbd.payload, 256); pr.payloadLength = (uint32_t)sbd.payload.size(); }
                     if (!sbd.valid) pr.status = "not SBD";
-                    else if (!sbd.acars.valid) pr.status = "SBD";
+                    else if (!sbd.acars.valid) {
+                        pr.status = "SBD";
+                        // SafetyCast message layer in the payload (carrier inferred, not verified on air)
+                        const int sc = iridiumSafetyCastIngest(t.safetycast, t.safetycastSerial, pk, sbd, pr.wall);
+                        if (sc) {
+                            pr.status = sc == 1 ? "SafetyCast" : "SafetyCast repeat";
+                            if (sc == 1) {
+                                const IridiumSafetyCast& m = t.safetycast.back().m;
+                                logs.push_back("Iridium SafetyCast " + m.priority + " " + m.service + " " + m.area + ": " + m.text.substr(0, 100));
+                            }
+                        }
+                    }
                     else {
                         uint64_t ser = 0;
                         const IridiumAcarsOutcome oc = iridiumAcarsIngest(t, pk, sbd, pr.wall, &ser);
@@ -401,6 +495,25 @@ struct IridiumReceiver::Impl {
         const size_t from = dots.size() > 2000 ? dots.size() - 2000 : 0;
         for (size_t i = from; i < dots.size(); i++) t.scatter.push_back(IridiumBurstDot{(float)std::max(0.0, now - dots[i].t), dots[i].fk, dots[i].kind});
     }
+    // paged TMSIs of the last 60 s per sat/beam: kept here only to count distinct ones, never shown or exported (mu)
+    std::map<std::pair<int, int>, std::deque<std::pair<double, uint32_t>>> pageLog;
+    void notePaged(int sat, int beam, double now, const std::vector<uint32_t>& ids) {
+        auto& q = pageLog[{sat, beam}];
+        for (uint32_t id : ids) q.emplace_back(now, id);
+        tel.pagedBeams.clear();
+        for (auto it = pageLog.begin(); it != pageLog.end();) {
+            auto& d = it->second;
+            while (!d.empty() && d.front().first < now - 60.0) d.pop_front();
+            if (d.empty()) { it = pageLog.erase(it); continue; }
+            std::set<uint32_t> u;
+            for (const auto& e : d) u.insert(e.second);
+            IridiumPagedBeam pb;
+            pb.sat = it->first.first; pb.beam = it->first.second; pb.pagesPerMin = (int)d.size(); pb.distinctPerMin = (int)u.size(); pb.last = d.back().first;
+            tel.pagedBeams.push_back(pb);
+            ++it;
+        }
+    }
+    IridiumNetStats netStats;
     uint64_t burstsFound = 0;   // (mu)
     double lastReportAt = 0;    // (mu)
 
@@ -408,20 +521,24 @@ struct IridiumReceiver::Impl {
         to.ringAlerts = std::move(from.ringAlerts); to.ibc = std::move(from.ibc); to.messages = std::move(from.messages);
         to.positions = std::move(from.positions); to.acars = std::move(from.acars);
         to.aircraft = std::move(from.aircraft); to.packets = std::move(from.packets); to.frameDump = std::move(from.frameDump);
-        to.pagedTotal = from.pagedTotal; to.sbdPackets = from.sbdPackets;
+        to.net = std::move(from.net); to.pagedTotal = from.pagedTotal; to.burstMsgs = std::move(from.burstMsgs); to.burstSerial = from.burstSerial; to.pagedBeams = std::move(from.pagedBeams); to.sbdPackets = from.sbdPackets;
         to.acarsSerial = from.acarsSerial; to.acarsDuplicates = from.acarsDuplicates; to.acarsCrcBad = from.acarsCrcBad; to.acarsParityBad = from.acarsParityBad;
+        to.idleTables = std::move(from.idleTables); to.idleFrames = from.idleFrames; to.pagerData = from.pagerData;
+        from.idleTables.clear();
         from.ringAlerts.clear(); from.ibc.clear(); from.messages.clear(); from.positions.clear(); from.acars.clear();
-        from.aircraft.clear(); from.packets.clear(); from.frameDump.clear();
+        from.aircraft.clear(); from.packets.clear(); from.frameDump.clear(); from.burstMsgs.clear(); from.pagedBeams.clear();
     }
     void shiftTimes(IridiumTelemetry& t, double dt) {
         for (auto& r : t.ringAlerts) r.time += dt;
         for (auto& b : t.ibc) b.time += dt;
         for (auto& m : t.messages) m.time += dt;
+        for (auto& m : t.burstMsgs) m.time += dt;
         for (auto& p : t.positions) p.time += dt;
         for (auto& a : t.acars) { a.time += dt; a.updated += dt; }
         for (auto& a : t.aircraft) { a.lastHeard += dt; a.posTime += dt; }
         for (auto& a : t.packets) a.time += dt;
         for (auto& a : t.frameDump) a.time += dt;
+        for (auto& a : t.idleTables) { a.first += dt; a.last += dt; }
         for (auto& kv : sats) kv.second.lastHeard += dt;
         t.sats.clear();
         for (const auto& kv : sats) t.sats.push_back(kv.second);
@@ -429,7 +546,7 @@ struct IridiumReceiver::Impl {
     void clearLists() {          // mu held: the user's Clear
         IridiumTelemetry e;
         moveLists(e, tel);
-        tel.pagedTotal = tel.sbdPackets = 0;
+        tel.pagedTotal = tel.sbdPackets = tel.idleFrames = tel.pagerData = 0;
         tel.acarsDuplicates = tel.acarsCrcBad = tel.acarsParityBad = 0;
         sats.clear(); tel.sats.clear();
         voice.clear(); tel.calls.clear();
@@ -623,6 +740,21 @@ bool IridiumReceiver::startBitsFile(const std::string& path, std::string* err) {
     p_->bitsWall0 = Impl::wallNow();
     return p_->bitsOut.open(path, err);
 }
+bool IridiumReceiver::startUnknownLog(const std::string& path, bool clips, uint64_t capBytes, std::string* err) {
+    std::lock_guard<std::mutex> wl(p_->wmu);
+    double r;
+    { std::lock_guard<std::mutex> lk(p_->mu); r = p_->rate; }
+    p_->unkT0 = p_->written.load() / std::max(1.0, r);
+    p_->unkWall0 = Impl::wallNow();
+    p_->unkSeen.clear();
+    return p_->unkOut.open(path, clips, capBytes, err);
+}
+void IridiumReceiver::stopUnknownLog() { std::lock_guard<std::mutex> wl(p_->wmu); p_->unkOut.close(); }
+bool IridiumReceiver::unknownLogOpen() const { return p_->unkOut.isOpen(); }
+uint64_t IridiumReceiver::unknownLines() const { return p_->unkOut.lines(); }
+uint64_t IridiumReceiver::unknownClipBytes() const { return p_->unkOut.clipBytes(); }
+bool IridiumReceiver::unknownClipsFull() const { return p_->unkOut.clipsFull(); }
+std::string IridiumReceiver::unknownPath() const { return p_->unkOut.path(); }
 void IridiumReceiver::stopBitsFile() { std::lock_guard<std::mutex> wl(p_->wmu); p_->bitsOut.close(); }
 bool IridiumReceiver::bitsFileOpen() const { return p_->bitsOut.isOpen(); }
 uint64_t IridiumReceiver::bitsLines() const { return p_->bitsOut.lines(); }

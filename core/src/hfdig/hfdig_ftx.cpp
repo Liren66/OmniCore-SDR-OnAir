@@ -1083,6 +1083,7 @@ private:
             for (int i = 0; i < 77; i++) b77[i] = (uint8_t)(cw[i] ^ (j_.mode == kFt8 ? 0 : kFt4Rvec[i]));
             const std::string msg = unpack77(b77, &hash_);
             if (msg.empty()) return false;
+            if (mir && !messageCallsPlausible(msg)) return false;   // #776: the mirrored spectrum gave a noise word with a call no one holds
             tones = ftxTones(j_.mode, b77);
             d.msg = msg;
             d.how = lastHow_;
@@ -1328,11 +1329,13 @@ struct HfdigFtx::Impl {
             window(m, search, a, b, dtMin, dtMax);
             const double uStart = utcOfAudio(r.inputPos((double)bufBase[st]));
             const double uEnd = utcOfAudio(r.inputPos((double)(bufBase[st] + (int64_t)buf[st].size())));
+            if (!std::isfinite(uStart) || !std::isfinite(uEnd)) continue;   // no usable clock: nothing to schedule, and no endless slot loops below (#776)
             if (std::isnan(nextSlot[m]) && search) nextSlot[m] = uStart;   // no clock yet: the first window starts with the audio
             if (std::isnan(nextSlot[m])) {
                 double S = std::floor(uStart / P) * P;
                 const double late = search ? 0.1 : 1.0;   // start mid-slot: a transmission missing more than its first second waits for the next slot
-                while (uStart > S + (search ? a : sp(m).t0) + late) S += P;
+                const double over = uStart - S - (search ? a : sp(m).t0) - late;
+                if (over > 0) S += P * std::ceil(over / P);   // the first slot whose start the audio has not passed by more than 'late'
                 nextSlot[m] = S;
             }
             // an early decode: the first part of the slot, once the decoder is idle (never ahead of a full decode)
@@ -1362,7 +1365,8 @@ struct HfdigFtx::Impl {
                     cv.notify_one();
                 }
             }
-            for (;;) {
+            for (int step = 0;; step++) {
+                if (step == 400) { nextSlot[m] = std::floor((uEnd - b) / P) * P + P; break; }   // the clock jumped far ahead: skip to the current slot, not slot by slot (#776)
                 const double S = nextSlot[m];
                 const bool complete = uEnd >= S + b;
                 const bool partial = flushAll && uEnd > S + sp(m).t0 + 0.5 * sp(m).nn * sp(m).symSec;

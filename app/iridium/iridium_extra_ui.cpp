@@ -38,6 +38,8 @@ struct State {
     int sbDir = 0;
     bool sbAcars = false;
     uint64_t sbSel = 0;
+    uint64_t scSel = 0;
+    uint64_t buSel = 0;
     std::string note;
 };
 State S;
@@ -409,6 +411,95 @@ bool mostlyText(const std::vector<uint8_t>& b) {
 }
 } // namespace
 
+void safetycastView(App& a) {
+    const IridiumTelemetry& t = a.rx.iridium;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("Iridium SafetyCast: maritime safety information sent to ships (navigational and weather warnings, SAR, piracy).");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(inferred)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The message layer follows IMO MSC.1/Circ.1613/Rev.2. How the message is carried over the air is not public: it is looked for in short burst data packets. Inferred, unverified on air.");
+    ImGui::PopTextWrapPos();
+    const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
+    ImGui::BeginChild("##irsc_l", ImVec2(W - std::min(430.f * gUi, W * 0.42f) - 8 * gUi, H));
+    if (ImGui::BeginTable("##irsc_t", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("Priority"); ImGui::TableSetupColumn("Service"); ImGui::TableSetupColumn("Area");
+        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        for (auto it = t.safetycast.rbegin(); it != t.safetycast.rend(); ++it) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::PushID((int)(it->serial & 0x7fffffff));
+            if (ImGui::Selectable(utc(it->wall).c_str(), S.scSel == it->serial, ImGuiSelectableFlags_SpanAllColumns)) S.scSel = it->serial;
+            ImGui::PopID();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(it->m.priority.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(it->m.service.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(it->m.area.c_str());
+            ImGui::TableNextColumn(); if (it->m.msgId >= 0) ImGui::Text("%d", it->m.msgId); else ImGui::TextDisabled("-");
+            ImGui::TableNextColumn(); ImGui::Text("%dx", it->repeats + 1);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(it->m.text.substr(0, 90).c_str());
+        }
+        if (t.safetycast.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(live(a) ? "no SafetyCast messages yet" : "start the receiver"); }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("##irsc_r", ImVec2(0, H), ImGuiChildFlags_Borders);
+    const dect2::IridiumSafetyCastMsg* sel = nullptr;
+    for (auto& m : t.safetycast) if (m.serial == S.scSel) sel = &m;
+    if (!sel) ImGui::TextDisabled("click a message");
+    else {
+        ImGui::TextColored(pal::heading(), "%s, %s", sel->m.priority.c_str(), sel->m.service.c_str());
+        ImGui::TextDisabled("%s, %.4f MHz, header %d %d %02d %s %02d %02d%s", sel->m.area.c_str(), sel->freqHz / 1e6, sel->m.c0, sel->m.c1, sel->m.c2, sel->m.c3.c_str(), sel->m.c4, sel->m.c5, sel->m.test ? ", test message" : "");
+        ImGui::Separator();
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(sel->m.text.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        if (ImGui::SmallButton("copy text##irsc")) ImGui::SetClipboardText(sel->m.text.c_str());
+    }
+    ImGui::EndChild();
+}
+
+void burstView(App& a) {
+    const IridiumTelemetry& t = a.rx.iridium;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("Iridium Burst: pager-channel messages that are base64 data with a CRC-16, not text. %llu heard.", (unsigned long long)t.burstSerial);
+    ImGui::PopTextWrapPos();
+    const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
+    ImGui::BeginChild("##irbu_l", ImVec2(W - std::min(430.f * gUi, W * 0.42f) - 8 * gUi, H));
+    if (ImGui::BeginTable("##irbu_t", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("RIC"); ImGui::TableSetupColumn("Bytes"); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("Data", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        for (auto it = t.burstMsgs.rbegin(); it != t.burstMsgs.rend(); ++it) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::PushID((int)(it->serial & 0x7fffffff));
+            if (ImGui::Selectable(utc(it->wall).c_str(), S.buSel == it->serial, ImGuiSelectableFlags_SpanAllColumns)) S.buSel = it->serial;
+            ImGui::PopID();
+            ImGui::TableNextColumn(); ImGui::Text("%d", it->ric);
+            ImGui::TableNextColumn(); ImGui::Text("%u", it->length);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(it->safetycast ? "SafetyCast" : "data");
+            ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(it->ascii.substr(0, 60).c_str()); ImGui::PopFont();
+        }
+        if (t.burstMsgs.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(live(a) ? "no Iridium Burst messages yet" : "start the receiver"); }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("##irbu_r", ImVec2(0, H), ImGuiChildFlags_Borders);
+    const dect2::IridiumBurstRec* sel = nullptr;
+    for (auto& m : t.burstMsgs) if (m.serial == S.buSel) sel = &m;
+    if (!sel) ImGui::TextDisabled("click a message");
+    else {
+        ImGui::TextColored(pal::heading(), "RIC %d, %u bytes%s", sel->ric, sel->length, sel->safetycast ? ", SafetyCast" : "");
+        ImGui::Separator();
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(sel->hex.c_str()); ImGui::Separator(); ImGui::TextUnformatted(sel->ascii.c_str());
+        ImGui::PopTextWrapPos(); ImGui::PopFont();
+        if (ImGui::SmallButton("copy hex##irbu")) ImGui::SetClipboardText(sel->hex.c_str());
+    }
+    ImGui::EndChild();
+}
+
 void sbdView(App& a) {
     const IridiumTelemetry& t = a.rx.iridium;
     ImGui::PushTextWrapPos(0);
@@ -505,11 +596,10 @@ void sbdView(App& a) {
 void pagerView(App& a) {
     const IridiumTelemetry& t = a.rx.iridium;
     { ImGui::PushTextWrapPos(0);
-      ImGui::TextDisabled("Pager channel. Messages are joined from the MSG frames (alphanumeric or numeric). The ring alerts (IRA) name the temporary identities (TMSI) that are being paged; they are not phone numbers and say nothing more about who is paged. %llu paged in all.",
-                          (unsigned long long)t.pagedTotal);
+      ImGui::TextDisabled("Pager channel. Messages are joined from the MSG frames (alphanumeric or numeric). Ring alerts (IRA) page temporary identities; only counts per beam are shown. Iridium Burst messages are on their own tab.");
       ImGui::PopTextWrapPos(); }
     filterRow("##irpg_q", S.pgText, sizeof S.pgText);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Text, a pager number (RIC), or a TMSI in hex.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Text or a pager number (RIC).");
     ImGui::SameLine(); ImGui::SetNextItemWidth(130 * gUi); ImGui::Combo("##irpg_f", &S.pgFmt, "All formats\0Alphanumeric\0Numeric\0");
     ImGui::SameLine(); ImGui::Checkbox("Complete only##irpg", &S.pgComplete);
     const std::string q = lower(S.pgText);
@@ -565,26 +655,21 @@ void pagerView(App& a) {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##irpg_r", ImVec2(0, H), ImGuiChildFlags_Borders);
-    // identities paged in the ring alerts kept (at most 100 alerts)
-    struct Tm { int count = 0; int sat = -1, beam = -1; double last = 0; };
-    std::map<uint32_t, Tm> ids;
-    for (const auto& r : t.ringAlerts) for (uint32_t id : r.tmsis) { Tm& x = ids[id]; x.count++; x.sat = r.sat; x.beam = r.beam; x.last = std::max(x.last, r.time); }
-    ImGui::TextDisabled("Paged identities (TMSI), %zu in the last %zu ring alerts", ids.size(), t.ringAlerts.size());
-    std::vector<std::pair<uint32_t, Tm>> rows(ids.begin(), ids.end());
-    std::sort(rows.begin(), rows.end(), [](const auto& x, const auto& y) { return x.second.last > y.second.last; });
+    // paging load per satellite and beam over the last minute: the identities themselves are never kept or shown
+    ImGui::TextDisabled("Paged per minute, by satellite and beam (%llu pages in all)", (unsigned long long)t.pagedTotal);
+    std::vector<dect2::IridiumPagedBeam> rows = t.pagedBeams;
+    std::sort(rows.begin(), rows.end(), [](const auto& x, const auto& y) { return x.pagesPerMin > y.pagesPerMin; });
     if (ImGui::BeginTable("##irpg_t", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("TMSI"); ImGui::TableSetupColumn("Pages"); ImGui::TableSetupColumn("Sat"); ImGui::TableSetupColumn("Beam");
+        ImGui::TableSetupColumn("Sat"); ImGui::TableSetupColumn("Beam"); ImGui::TableSetupColumn("Pages/min"); ImGui::TableSetupColumn("Distinct");
         ImGui::TableHeadersRow();
         for (const auto& r : rows) {
-            char hx[12];
-            snprintf(hx, sizeof hx, "%08X", r.first);
-            if (!q.empty() && !has(hx, q)) continue;
+            if (t.timeSec - r.last > 60) continue;
             ImGui::TableNextRow();
-            ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(hx); ImGui::PopFont();
-            ImGui::TableNextColumn(); ImGui::Text("%d", r.second.count);
-            ImGui::TableNextColumn(); ImGui::Text("%d", r.second.sat);
-            ImGui::TableNextColumn(); ImGui::Text("%d", r.second.beam);
+            ImGui::TableNextColumn(); ImGui::Text("%d", r.sat);
+            ImGui::TableNextColumn(); ImGui::Text("%d", r.beam);
+            ImGui::TableNextColumn(); ImGui::Text("%d", r.pagesPerMin);
+            ImGui::TableNextColumn(); ImGui::Text("%d", r.distinctPerMin);
         }
         if (rows.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("none yet"); }
         ImGui::EndTable();

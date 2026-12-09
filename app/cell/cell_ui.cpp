@@ -210,7 +210,7 @@ void scanBar(App& a) {
         if (ImGui::BeginPopup("lteother")) {
             int col = 0;
             for (const auto& b : dect2::lteBands()) {
-                if (b.band == 46 || b.band == 47 || b.band == 49) continue;
+                if (b.band == 46 || b.band == 47 || b.band == 49 || b.band == 249) continue;   // 249: NB-IoT only
                 bool listed = false; for (int k : kScanBands) if (k == b.band) listed = true;
                 if (listed) continue;
                 bool on = S.extraBands.count(b.band) > 0;
@@ -474,7 +474,7 @@ void keyHelpButton() {
         ImGui::TextUnformatted("OpenCelliD API key");
         ImGui::Separator();
         ImGui::TextUnformatted("Cell towers broadcast who they are (operator, area code, cell id) but not where they stand. OpenCelliD is an open, "
-                               "crowd-sourced database of tower positions; OnAir asks it where each decoded cell is. It needs a free personal API key.");
+                               "crowd-sourced database of tower positions; OnAir SDR asks it where each decoded cell is. It needs a free personal API key.");
         ImGui::Spacing();
         ImGui::TextUnformatted("1. Sign up (free) at https://opencellid.org and confirm the e-mail.\n2. Log in and open your account page (My Account / API "
                                "access): your API token (pk.\xE2\x80\xA6) is shown there.\n3. Paste it into the key field here. It is saved with the other settings.");

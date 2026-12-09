@@ -164,7 +164,7 @@ extern const ModeUi kEsubghzUi;
 extern const ModeUi kRprUi, kCatsUi, kSidewalkUi;
 extern const ModeUi kRprUi, kCatsUi, kDvbNipUi;
 extern const ModeUi kRprUi, kCatsUi, kLrfhssUi, kAuracastUi;
-extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi;
+extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi, kThurayaUi;
 extern const ModeUi kMobitexUi;
 extern const ModeUi kWhartUi;
 extern const ModeUi kRprUi;
@@ -182,7 +182,7 @@ extern const ModeUi kBganUi;
 extern const ModeUi kSfericsUi;
 extern const ModeUi kLtposUi;
 extern const ModeUi kFbrUi;
-extern const ModeUi kX40Ui[55];   // app/x40: the 4.0 signal modes (families 881 - 895 and 752 - 759)
+extern const ModeUi kX40Ui[57];   // app/x40: the 4.0 signal modes (families 881 - 895 and 752 - 759)
 extern const ModeUi kHamsciUi[16];   // app/hamsci: the ham science modes by kind (families 460 - 465, 500 - 502, 750, event monitors 820, 823 .. 835)
 extern const ModeUi kAtisUi;
 extern const ModeUi kSelcalUi;
@@ -322,7 +322,9 @@ const ModeUi* modeUi(int family) {
     case 881: case 882: case 883: case 884: case 885: case 886: case 887: case 888: case 889: case 890: case 891: case 892: case 893: case 894: case 895: return &kX40Ui[family - 881];
     case 752: case 753: case 754: case 755: case 756: case 757: case 758: case 759: case 760: case 761: case 762: case 763: case 764: case 765: case 766: case 767: case 768: case 769: case 770: case 771: case 772: case 773: case 774: case 775: case 776: case 777: case 778: case 779: case 780: case 781: case 782: return &kX40Ui[15 + family - 752];
     case 785: return &kX40Ui[53];   // STL link
+    case 865: return &kX40Ui[56];   // DARC
     case 862: return &kX40Ui[54];   // SCADA radio telemetry
+    case 868: return &kX40Ui[55];   // RTK radio (RTCM3)
     case 370: case 371: case 372: case 373: case 374: case 375: return &kX40Ui[46 + family - 370];   // the Rivet HF modes (x40 variants 46 - 51)
     case 330: return &kX40Ui[52];
     case 460: case 461: case 462: case 463: case 464: case 465: return &kHamsciUi[family - 460];
@@ -402,6 +404,7 @@ const ModeUi* modeUi(int family) {
     case 910: return &kMobitexUi;
     case 905: return &kSidewalkUi;
     case 909: return &kP3iUi;
+    case 911: return &kThurayaUi;
     case 904: return &kDvbNipUi;
     case 903: return &kLrfhssUi;
     case 902: return &kAuracastUi;
@@ -588,7 +591,7 @@ void wideSettingsPopup(App& a) {
             for (int i = 0; i < 4; i++) if (ImGui::Selectable(tr(kNames[i]), i == cur)) { w.rasterKhz = kSteps[i]; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Channel spacing of the search. Automatic uses the mode's own (12.5 kHz for DMR). The raster passes through the channel you are tuned to."));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Channel spacing of the search. Automatic uses the mode's own (12.5 kHz for DMR). A carrier on a known channel is shown on that channel; otherwise the raster passes through the channel you are tuned to when it is a known one, else the absolute channel grid."));
         if (ImGui::Checkbox(tr("Snap found frequencies to the raster"), &w.snapFreq)) ch = true;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show each carrier on its channel centre instead of the measured frequency, which wanders a few hundred Hz with the transmitter's drift."));
     }

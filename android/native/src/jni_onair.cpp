@@ -119,6 +119,8 @@ std::string tuningJson(int std, const SubMode* sm) {
 }
 
 // what the radio and the sample rate should be for the active mode (the desktop's applyBandwidth, without its screens)
+int gDtmbWidth = 0;   // DTMB channel width the user picked: 0 automatic (the receiver measures it), 6 or 8 MHz (#785)
+
 void applyModeTuning(Bridge& b, double wantRate) {
     TuneSettings& t = b.tune;
     t.synth.atsc = b.std == 3;
@@ -135,6 +137,12 @@ void applyModeTuning(Bridge& b, double wantRate) {
     default:
         if (const ModeTuning* mt = modeTuning(b.std)) {
             t.bandwidthMhz = mt->bandwidthMhz; t.sampleRate = mt->sampleRate; t.basebandFilterHz = mt->basebandHz;
+            if (mt->stdMode == 9) {   // DTMB: as the desktop does, automatic captures the whole 8 MHz and the receiver measures the width
+                const int w = gDtmbWidth == 6 ? 6 : 8;
+                t.bandwidthMhz = w; t.basebandFilterHz = w * 1e6;
+                t.synth.modeOpt[7] = gDtmbWidth == 6 ? 1 : 0;
+                b.eng.dtmb().setAutoWidth(gDtmbWidth == 0);
+            }
             const bool rtl = b.sourceKind == kRtlTcp || (b.sourceKind == onair::kSrcUsb && b.dev.board == "rtlsdr");
             if (rtl && mt->minSampleRate <= 2.56e6 && t.sampleRate > 2.56e6) t.sampleRate = 2.4e6;
             if (b.sourceKind == onair::kSrcSoundCard) t.sampleRate = 48000;   // the card's rate; the source interpolates for modes that want more
@@ -274,6 +282,14 @@ FN(jstring, nativeStart)(JNIEnv* e, jobject, jint kind, jstring host, jint port,
         static const FileFormat f[] = {FileFormat::CS8, FileFormat::CU8, FileFormat::CF32, FileFormat::CI16, FileFormat::CU16};
         b.file.format = f[fmt < 0 || fmt > 4 ? 0 : fmt];
         b.file.sampleRate = fileRate > 0 ? fileRate : 2e6;
+        {   // a WAV (or BLUE) file carries its own rate and sample format; the picked file is a /proc/self/fd path with no extension, so it is recognised by its header (#789)
+            IqFileInfo info; std::string perr;
+            if (probeIqFile(b.file.path, info, perr)) {
+                b.file.path = info.dataPath; b.file.format = info.format; b.file.bigEndian = info.bigEndian;
+                b.file.offsetBytes = info.offsetBytes; b.file.endBytes = info.endBytes;
+                if (info.sampleRate > 0) b.file.sampleRate = info.sampleRate;
+            }
+        }
         b.file.loop = true;
         b.dev.serial = b.file.path;
     }
@@ -404,6 +420,7 @@ FN(void, nativeGeneral)(JNIEnv*, jobject, jint demod, jdouble widthHz, jboolean 
     if (widthHz > 0) g.setWidthHz(widthHz);
     g.setSquelch(sqOn, sqAuto, sqDb);
 }
+FN(void, nativeSetDtmbWidth)(JNIEnv*, jobject, jint mhz) { gDtmbWidth = mhz == 6 || mhz == 8 ? mhz : 0; }
 FN(void, nativeFmDeemphasis)(JNIEnv*, jobject, jdouble us) { gB->eng.fm().setDeemphasis(us); }
 
 // IQ recording of the radio's raw samples (the core's IqRecorder: CS8 + SigMF meta). Returns "ok\t<path>" or "err\t<reason>".
@@ -473,6 +490,19 @@ FN(jstring, nativeDrmJournaline)(JNIEnv* e, jobject, jint objectId) {
     for (const auto& it : o.items) s += "\nT\t" + clean(it);
     return mk(e, s);
 }
+// DRM services of the multiplex (#795 #516): one line per service "shortId\taudio(1/0)\tlabel\tcodec", and the one that plays is chosen with nativeDrmSelect.
+FN(jstring, nativeDrmServices)(JNIEnv* e, jobject) {
+    dect2::DrmTelemetry t;
+    std::string s;
+    if (gB->eng.drm().telemetry(t, 0))
+        for (const auto& v : t.services) {
+            auto clean = [](std::string x) { for (char& c : x) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return x; };
+            if (!s.empty()) s += "\n";
+            s += std::to_string(v.shortId) + "\t" + (v.audio ? "1" : "0") + "\t" + clean(v.label) + "\t" + clean(v.codecText);
+        }
+    return mk(e, s);
+}
+FN(void, nativeDrmSelect)(JNIEnv*, jobject, jint shortId) { gB->eng.drm().selectService(shortId); }
 // The app's codecs folder (files/codecs: the add-ons the user imported, docs/CODECS.md) and a new look for the DRA+ add-on.
 // Returns "found\tpath\tproblem" (found 1 or 0; problem empty when no library was found at all).
 FN(jstring, nativeCodecs)(JNIEnv* e, jobject, jstring dir) {

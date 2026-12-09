@@ -322,6 +322,26 @@ inline Bw_MHzT ifBandwidth(double channelHz, double filterHz, double rate, doubl
     return bws[i];
 }
 
+// Why a plugged-in RSP is not in the API's list (issue #790): an API older than 3.15 does not know the RSPdx-R2 at all, so it lists nothing
+// for it while SDRconnect (which ships the newer API) works. Said first, since closing other programs cannot help then.
+inline const char* noRadioHint(float apiVersion) {
+    if (apiVersion < 3.145f) return "SDRplay RSP plugged in but the API lists none: the installed SDRplay API is older than 3.15, which an RSPdx-R2 needs; install the current API from sdrplay.com (otherwise close SDRconnect or other SDRplay apps, then replug)";
+    return "SDRplay RSP plugged in but the API lists none: close SDRconnect or other SDRplay apps, then replug";
+}
+
+// The RSPdx's HDR mode has its own analogue filter (hdrBw: 200 kHz, 500 kHz, 1.2 MHz, 1.7 MHz) that the API leaves at whatever it last held
+// (its default is the 1.7 MHz class): the narrowest that holds the channel and the app's filter, never wider than the sample rate. A filter much
+// wider than the channel lets the HDR mode's spurs and its switching noise in ("chuff", issue #790).
+inline RspDx_HdrModeBwT hdrBandwidth(double channelHz, double filterHz, double rate) {
+    static const RspDx_HdrModeBwT bws[] = {RspDx_HDRMODE_BW_0_200, RspDx_HDRMODE_BW_0_500, RspDx_HDRMODE_BW_1_200, RspDx_HDRMODE_BW_1_700};
+    static const double hz[] = {200e3, 500e3, 1.2e6, 1.7e6};
+    const double want = channelHz > filterHz ? channelHz : filterHz;
+    size_t i = 0;
+    while (i + 1 < 4 && hz[i] < want * 0.999) i++;
+    while (i > 0 && hz[i] > rate * 1.001) i--;
+    return bws[i];
+}
+
 }   // namespace sdrplay
 }   // namespace dect2
 

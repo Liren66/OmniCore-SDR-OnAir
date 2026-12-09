@@ -10,7 +10,7 @@ if not built_version or built_version.group(1).strip() != version:
 
 host_src = build / 'omnicore-host-source'
 och_ver_match = re.search(r'#define\s+OCH_VERSION\s+"([^"]+)"', (host_src / 'include/omnicore/och.h').read_text(encoding='utf-8'))
-och_version = och_ver_match.group(1) if och_ver_match else '1.0.2'
+och_version = och_ver_match.group(1) if och_ver_match else '1.0.3'
 run = lambda *args, cwd=root: subprocess.check_output(args, cwd=cwd, text=True).strip()
 host_commit = run('git', 'rev-parse', 'HEAD', cwd=host_src)
 

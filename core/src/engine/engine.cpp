@@ -87,6 +87,11 @@ void Engine::ingest(cf32* x, size_t n) {
         const double gr = srcRate_ > 0 ? srcRate_ : rate_.load();
         if (gr != gmRate_) { gmRate_ = gr; gainMeter_.configure(gr, 8); }
         gainMeter_.process(x, n);
+        if (src_) {   // a radio that reports an overdriven converter by itself: those samples count as clipped
+            const uint64_t over = src_->adcOverloadSamples();
+            if (over > gmOverSeen_) gainMeter_.addClipped(over - gmOverSeen_);
+            gmOverSeen_ = over;
+        }
     }
     cleanSamples(iqFix_, offMix_, offsetDc_.load(), x, n, activeStd_.load());
     if (nbOn_.load(std::memory_order_relaxed)) {   // the noise blanker: clicks out before the spectrum and the decoders see them
@@ -138,7 +143,8 @@ void Engine::ingest(cf32* x, size_t n) {
     } else if (spurLines_.load(std::memory_order_relaxed) != 0 || spurRate_ != 0) { spurLines_ = 0; spurRate_ = 0; spurn_.reset(); }
     {
         cpu::Scope cs(cpuDec_.load(std::memory_order_relaxed));   // the receiver's CPU (and its pool jobs) to the decoder account
-        if (!wholeSpan) decodeMix_.mix(x, n);
+        // a whole-span bank (one decoder per carrier) covers the capture: a click shift must not slide it under the row frequencies (#757)
+        if (!wholeSpan && !(wideOn_.load(std::memory_order_relaxed) && WideModes::supports(act))) decodeMix_.mix(x, n);
         if (rxPipe_) {   // 4.0: the receiver on its own thread gets this block, in order (rxPipeRun)
             RxBlock b;
             { std::lock_guard<std::mutex> lk(rxFreeMu_); if (!rxFree_.empty()) { b.x = std::move(rxFree_.back()); rxFree_.pop_back(); } }
@@ -427,6 +433,7 @@ void Engine::applyReset() {
     rxMobitex_.reset();
     rxSidewalk_.reset();
     rxP3i_.reset();
+    rxThuraya_.reset();
     rxDvbNip_.reset();
     rxLrfhss_.reset();
     rxAuracast_.reset();
@@ -615,6 +622,7 @@ void Engine::feedReceiver(int a, const cf32* x, size_t n) {
     if (a == 911) { rxMobitex_.feed(x, n); return; }   // MOBITEX
     if (a == 906) { rxSidewalk_.feed(x, n); return; }   // Amazon Sidewalk
     if (a == 910) { rxP3i_.feed(x, n); return; }   // PilotAware P3i
+    if (a == 912) { rxThuraya_.feed(x, n); return; }   // Thuraya GMR-1
     if (a == 905) { rxDvbNip_.feed(x, n); return; }   // DVB-NIP
     if (a == 904) { rxLrfhss_.feed(x, n); return; }   // LR-FHSS
     if (a == 903) { rxAuracast_.feed(x, n); return; }   // Auracast
@@ -826,6 +834,7 @@ void Engine::resetReceiver(int a) {
     case 911: rxMobitex_.reset(); break;
     case 906: rxSidewalk_.reset(); break;
     case 910: rxP3i_.reset(); break;
+    case 912: rxThuraya_.reset(); break;
     case 905: rxDvbNip_.reset(); break;
     case 904: rxLrfhss_.reset(); break;
     case 903: rxAuracast_.reset(); break;

@@ -99,7 +99,11 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"rtltcp", N_("rtl_tcp: an RTL-SDR shared by another computer over the network.")},
         {"iqstream", N_("IQ stream: the samples another program sends over the network. Receive only; the sender tunes its receiver.")},
         {"rsa", N_("Tektronix RSA306: a USB real-time spectrum analyser, 9 kHz to 6.2 GHz, with up to 40 MHz of live bandwidth.")},
+        {"signalhound", N_("Signal Hound BB60, SP145 or SM200: a USB real-time spectrum analyser, with 27 to 40 MHz of live bandwidth.")},
         {"airspyhf", N_("Airspy HF+: a very sensitive receiver for long, medium and short wave and FM, up to 260 MHz.")},
+        {"g39ddc", N_("WiNRADiO G39DDCe: a wideband receiver with a digital down-converter. Windows only; needs the G39DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
+        {"g69ddc", N_("WiNRADiO G69DDCe: a wideband receiver (USB or network) with a digital down-converter. Windows only; needs the G69DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
+        {"g305", N_("WiNRADiO G305e: a receiver used through its IF output (about 48 kHz wide). Windows only; needs the WRG305API library from the WiNRADiO application, see the ? in Radio settings.")},
         {"g33ddc", N_("WiNRADiO G33DDC: a wideband USB receiver with a digital down-converter. Windows only; needs the G33DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
         {"fobos", N_("Fobos SDR: a wideband receiver, 100 kHz to 6 GHz. Needs the radio's own library, see the ? in Radio settings.")},
         {"perseus", N_("Perseus: an HF receiver, 10 kHz to 40 MHz. Needs the libperseus-sdr library, see the ? in Radio settings.")},
@@ -112,7 +116,7 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"rtl", N_("RTL-SDR: the cheap and popular USB stick, about 24 MHz to 1.7 GHz. Good for FM, airband, ADS-B and AIS.")},
         {"hydrasdr", N_("HydraSDR RFOne: a sensitive receive-only radio with three antenna inputs.")},
         {"airspy", N_("Airspy: a sensitive receiver with low noise, good for weak signals.")},
-        {"mirics", N_("SDRplay RSP1 or a Mirics MSi2500 stick on OnAir's own driver, 10 kHz to 2 GHz, no SDRplay API needed. Untested on hardware: please report how it works.")},
+        {"mirics", N_("SDRplay RSP1 or a Mirics MSi2500 stick on OnAir SDR's own driver, 10 kHz to 2 GHz, no SDRplay API needed. Untested on hardware: please report how it works.")},
         {"sdrplay", N_("SDRplay RSP: covers long wave to 2 GHz, very good on short wave. Needs the SDRplay API.")},
         {"rsp", N_("SDRplay RSP: covers long wave to 2 GHz, very good on short wave. Needs the SDRplay API.")},
         {"pluto", N_("PlutoSDR: receives and transmits, 70 MHz to 6 GHz (more after the usual tweak).")},
@@ -128,11 +132,12 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"openwebrx", N_("OpenWebRX: a receiver shared on a web page by its owner, used through its address.")},
         {"spectran", N_("Aaronia Spectran V6: a real-time spectrum analyser radio, up to 6 GHz or more with the wide models, with a very wide view. Receive only.")},
         {"rsa", N_("Tektronix RSA306: a real-time spectrum analyser on USB 3, 9 kHz to 6.2 GHz. Needs Tektronix's RSA API library. Receive only.")},
+        {"signalhound", N_("Signal Hound BB60, SP145 or SM200: a real-time spectrum analyser on USB 3 (a VSG60A: a signal generator, to transmit). Needs Signal Hound's API library.")},
         {"g33ddc", N_("WiNRADiO G33DDC: a direct-sampling receiver on USB 3 for long, medium and short wave up to 50 MHz, through the maker's library (Windows only). Receive only.")},
         {"hamlib", N_("A transceiver controlled over CAT, with its sound card for audio.")},
     };
     for (const R& r : k) if (b.find(r.key) != std::string::npos) return r.text;
-    return N_("A software-defined radio. OnAir talks to it through its driver.");
+    return N_("A software-defined radio. OnAir SDR talks to it through its driver.");
 }
 
 // ---- lessons ----
@@ -185,7 +190,7 @@ inline const Lesson* lessons(int* n) {
          "freq", Check::TuneTo, 0, 1, 0, 0, nullptr, 0, Help::TuneTarget, N_("Tune it for me"), N_("Well done. You tuned to %.3f MHz."), kAll},
         {"gain", N_("Set the gain"), N_("Gain is how much the radio amplifies before it measures the signal. Too little and weak signals vanish in the noise; too much and strong ones distort everything.\nThe easy way: turn on automatic gain, which finds a good level for this mode."),
          "gain", Check::GainAuto, 0, 0, 0, 0, nullptr, 0, Help::AutoGain, N_("Set the gain for me"), N_("Good. Automatic gain is on."), kAll},
-        {"mode", N_("Change the mode"), N_("The mode decides what OnAir decodes: FM sound, TV pictures, aircraft positions and more. Pick another one in the Mode list, or type a name in its search box."),
+        {"mode", N_("Change the mode"), N_("The mode decides what OnAir SDR decodes: FM sound, TV pictures, aircraft positions and more. Pick another one in the Mode list, or type a name in its search box."),
          "modes", Check::ModeChanged, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Well done. You changed the mode."), kAll},
         {"bandwidth", N_("Bandwidth"), N_("The General receiver listens to any frequency. Its filter width (bandwidth) decides how much around the frequency you hear: narrow cuts noise and neighbours, wide lets a broad signal through.\nPick another width in the mode panel."),
          "panel", Check::BandwidthChanged, 0, 0, 0, 0, "general", 0, Help::SetMode, N_("Open the General receiver"), N_("Good. You changed the bandwidth."), kAll},

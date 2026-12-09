@@ -371,7 +371,7 @@ std::string txVocoderNote(const TxModeSpec& m) {
             : "libcodec2 is not loaded: live encode is off. A 1 kHz tone, silence or a WAV/MP3 can still be sent.";
     }
     if (id == "dmr" || id == "p25" || id == "nxdn" || id == "dpmr" || id == "dstar")
-        return "This vocoder cannot encode: OnAir loads mbelib for decode only (AMBE/IMBE). Destination ID / talkgroup / colour code still go on the air; voice bits are the test pattern. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead.";
+        return "This vocoder cannot encode: OnAir SDR loads mbelib for decode only (AMBE/IMBE). Destination ID / talkgroup / colour code still go on the air; voice bits are the test pattern. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead.";
     if (id == "tetra")
         return "TETRA ACELP is not encoded here. Colour code and IDs are shown; the downlink test pattern is sent. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead.";
     return {};
@@ -455,6 +455,7 @@ public:
     SynthGen(std::unique_ptr<ModeSynth> s, double rate) : s_(std::move(s)), rate_(rate) {}
     double sampleRate() const override { return rate_; }
     void generate(cf32* out, size_t n) override { s_->generate(out, n); }
+    bool finished() const override { return s_->finished(); }
 private:
     std::unique_ptr<ModeSynth> s_;
     double rate_;
@@ -466,6 +467,7 @@ public:
     ResampledGen(std::unique_ptr<TxGenerator> in, double outRate) : in_(std::move(in)), out_(outRate) {}
     bool configure() { return rs_.configure(in_->sampleRate(), out_); }
     double sampleRate() const override { return out_; }
+    bool finished() const override { return in_->finished(); }
     void generate(cf32* out, size_t n) override {
         if (in_buf_.empty()) in_buf_.resize(1 << 14);
         while (pending_.size() - pos_ < n) {
@@ -995,7 +997,7 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         return g;
     } else {
         const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
-        if (m.minRateHz > 0 && rr < m.minRateHz) { char b[160]; snprintf(b, sizeof b, "%s needs at least %.3g Msps; the radio runs %.3g Msps", m.name, m.minRateHz / 1e6, rr / 1e6); err = b; return nullptr; }
+        if (const double need = txMinRateHz(m, r, r.basebandSink); need > 0 && rr < need) { char b[160]; snprintf(b, sizeof b, "%s needs at least %.3g Msps; the radio runs %.3g Msps", m.name, need / 1e6, rr / 1e6); err = b; return nullptr; }
         auto ms = makeTxPayloadSynth(m, r, s, rr);
         if (!ms && m.stdMode == 27 && txPayloadKind(m.id) == TxPayloadKind::Ftx && !txFtxMessage(r).empty()) {
             err = std::string("the message \"") + txFtxMessage(r) + "\" cannot be sent as " + m.name +
@@ -1112,7 +1114,7 @@ std::string txUnavailableReason(const DeviceInfo& d) {
     case DeviceInfo::Synthetic: return "the test signal is not a radio";
     case DeviceInfo::File: return "a recording is not a radio";
     case DeviceInfo::Audio: return "a sound card is not a radio";
-    case DeviceInfo::Hamlib: return n + " is controlled through CAT only: OnAir has no transmit path for it";
+    case DeviceInfo::Hamlib: return n + " is controlled through CAT only: OnAir SDR has no transmit path for it";
     default: break;
     }
     const std::string& b = d.board;
@@ -1120,9 +1122,9 @@ std::string txUnavailableReason(const DeviceInfo& d) {
     if (b == "airspy" || b == "airspyhf") return n + " cannot transmit: Airspy radios are receive-only";
     if (b == "sdrplay" || b == "mirics") return n + " cannot transmit: SDRplay radios and Mirics sticks are receive-only";
     if (b == "usrp") return n + " cannot transmit in this build: the installed UHD has no transmit functions (UHD 3.15 or newer is needed)";
-    if (b == "bladerf" || b == "lime") return n + " cannot transmit through its native driver here: it is receive-only in OnAir; install its SoapySDR module to transmit";
+    if (b == "bladerf" || b == "lime") return n + " cannot transmit through its native driver here: it is receive-only in OnAir SDR; install its SoapySDR module to transmit";
     if (d.kind == DeviceInfo::HackRF) return n + " cannot transmit in this build: no transmit path for this driver";
-    return n + " cannot transmit in this build: it is receive-only in OnAir (no transmit channel was found)";
+    return n + " cannot transmit in this build: it is receive-only in OnAir SDR (no transmit channel was found)";
 }
 
 std::vector<int> txRadioChoices(const std::vector<DeviceInfo>& devs) {
@@ -1184,6 +1186,19 @@ std::unique_ptr<TxSink> makeNullTxSink() { return std::make_unique<NullTxSink>()
 namespace {
 constexpr size_t kBlock = 1 << 15;
 std::string mhzText(double hz) { char b[48]; snprintf(b, sizeof b, "%.6f MHz", hz / 1e6); return b; }
+}
+double txMinRateHz(const TxModeSpec& m, const TxRequest& r, bool baseband) {
+    double minimum = m.minRateHz;
+    // Generators that refuse a rate below their own (checked at 48 kHz, tests/source/test_tx_rate.cpp): the narrow rule does not apply to them
+    const bool ownMinimum = m.stdMode == 11 || m.stdMode == 17 || m.stdMode == 26 || m.stdMode == 63 || m.stdMode == 81;   // DMR 1 Msps, marine, APRS / packet / Winlink packet, CubeSat, TETRAPOL
+    if (baseband && !ownMinimum && m.stdMode != 0 && m.stdMode != 6) {   // the radio's minimum is an SDR rule: the signal needs only its own bandwidth
+        if (const ModeTuning* mt = modeTuning(m.stdMode); mt && mt->bandwidthMhz > 0) minimum = std::min(minimum, mt->bandwidthMhz * 1e6 * 1.1);
+    }
+    if (m.stdMode == 0) minimum = std::max(minimum, (r.bandwidthMhz > 0 ? r.bandwidthMhz : 8) * 1e6);
+    if (m.stdMode == 6) minimum = std::max(minimum, (r.synth.isdbtBwMhz >= 7 ? r.synth.isdbtBwMhz : 6) * 1e6);
+    return minimum;
+}
+namespace {
 std::string manualRateProblem(const TxModeSpec& m, const TxRequest& r, const TxRateLimits& lim) {
     const double rate = r.tune.sampleRate;
     if (rate == 0) return {};
@@ -1193,9 +1208,7 @@ std::string manualRateProblem(const TxModeSpec& m, const TxRequest& r, const TxR
         snprintf(b, sizeof b, "requested TX rate %.6g Msps is outside the radio's range (minimum %.6g, maximum %.6g Msps; 0 means unknown)", rate / 1e6, lim.minHz / 1e6, lim.maxHz / 1e6);
         return b;
     }
-    double minimum = m.minRateHz;
-    if (m.stdMode == 0) minimum = std::max(minimum, (r.bandwidthMhz > 0 ? r.bandwidthMhz : 8) * 1e6);
-    if (m.stdMode == 6) minimum = std::max(minimum, (r.synth.isdbtBwMhz >= 7 ? r.synth.isdbtBwMhz : 6) * 1e6);
+    const double minimum = txMinRateHz(m, r, r.basebandSink);
     if (!r.carrierTune && rate < minimum) {
         snprintf(b, sizeof b, "%s needs at least %.6g Msps; requested TX rate is %.6g Msps", m.name, minimum / 1e6, rate / 1e6);
         return b;
@@ -1243,9 +1256,9 @@ void TxSession::closeSink() {
 bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const TxRateLimits& lim, std::string& err) {
     stop();
     std::lock_guard<std::mutex> ctl(ctl_);
-    if (!sink) { err = "this radio has no transmit path in OnAir"; return false; }
+    if (!sink) { err = "this radio has no transmit path in OnAir SDR"; return false; }
     const TxModeSpec* mode = txModeById(r.modeId);
-    if (!mode) { err = "this mode cannot be transmitted by OnAir"; return false; }
+    if (!mode) { err = "this mode cannot be transmitted by OnAir SDR"; return false; }
     dry_ = sink->name() == "test (no RF)";
     sink_ = std::move(sink);
     req_ = r;
@@ -1264,7 +1277,8 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         std::lock_guard<std::mutex> lk(rtMu_);
         rtPending_ = false; rtDone_ = false;
     }
-    const std::string rateProblem = manualRateProblem(*mode, r, lim);
+    req_.basebandSink = sink_->basebandOnly();
+    const std::string rateProblem = manualRateProblem(*mode, req_, lim);
     if (!rateProblem.empty()) { err = rateProblem; note("could not start: " + err); sink_.reset(); return false; }
     TxTune t = r.tune;
     t.sampleRate = txRequestRate(*mode, r, lim);

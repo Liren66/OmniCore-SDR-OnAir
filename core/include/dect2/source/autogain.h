@@ -176,10 +176,16 @@ struct ImdReport {
     double slopeDbPerDb = 1;      // wideband power change per dB of gain (1: linear; < 0.6: compression)
     bool compressed = false;
     bool overload = false;        // spurs or compression: the front end is overloaded at the higher gain
+    // a line rose or fell by far more than any front end makes of this gain step (more than 3 dB per dB, a third-order product, plus 6 dB): a
+    // signal keyed up or went away between the two spectra (a TETRA traffic carrier, a handheld, a burst). Nothing else in the report is then a
+    // verdict on the front end (spurs, compressed and overload stay false)
+    bool sceneChanged = false;
     std::vector<int> bins;
 };
 // Two spectra (same size, DC-centred) at gain g and g + dgDb (dg > 0)
-ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi, double dgDb);
+// nLo, nHi: how many transforms each spectrum averages (0: not known). Known counts widen the product test by the spectra's own scatter and
+// take the lines for the slope from both spectra, so a pair of short averages is not read as compression or as products.
+ImdReport imdCompare(const std::vector<float>& lo, const std::vector<float>& hi, double dgDb, int nLo = 0, int nHi = 0);
 
 struct Quality {
     bool locked = false;
@@ -214,6 +220,8 @@ struct ModeTarget {
     double improveDb = 0.8;      // a step must buy at least this much of the objective (and 1.5 sigma of its noise) to be kept
     double comfortDb = 6;        // a decoder this far over its lock threshold lets the loop rest; under it the loop keeps optimising
     bool usePeakHold = false;    // judge the headroom from the peak-hold (pulses), not the 99.99 % point
+    double chanBwHz = 0;         // the width of the channel the gain loop measures at the tuned frequency, when it is not the mode's capture width
+                                 // (TETRA: one 25 kHz carrier, while the mode's width is the 1.8 MHz of carriers it decodes); 0 = the caller's width
     const char* why = "";
     const char* bandNote = "";   // what the band the radio is tuned to changes (set by modeTargetFor when freqHz is given), for the user
     const char* bandName = "";
@@ -257,6 +265,7 @@ struct AgInput {
     double now = 0;
     BlockStats adc;
     const std::vector<float>* spectrum = nullptr;   // DC-centred dBFS bins over rateHz
+    int spectrumFrames = -1;   // transforms averaged into spectrum since the measurement before (0: the same spectrum again); -1: not known
     double rateHz = 0, chanBwHz = 0, offsetHz = 0;   // the channel the mode listens to
     Quality q;
 };
@@ -434,7 +443,8 @@ private:
     bool cutWasOob_ = false;              // the cut came from a signal outside the channel (it can leave while the channel stays idle)
     double lastSigAt_ = -1e9, lastRecoverAt_ = -1e9, recWait_ = 1.5;   // when a signal was last seen (the gain holds through a call that ended), the back-off of re-clipping recoveries
     StagePlan basePlan_; Policy basePol_ = Policy::Balanced;
-    std::vector<double> specPow_; int specCnt_ = 0;     // mean power spectrum of this dwell (linear)
+    std::vector<double> specPow_; int specCnt_ = 0;     // mean power spectrum of this dwell (linear); the count is transforms where the input says so
+    int specBaseN_ = 0; bool specCounted_ = false;      // the baseline spectrum's count; whether the counts are transforms
     std::vector<float> specBase_;                        // ... of the baseline, dB
     double clMark_ = -1, dwellFrom_ = 0, statusAt_ = -1e9;
     int clDir_ = 1;

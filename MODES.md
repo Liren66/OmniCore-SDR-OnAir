@@ -2,7 +2,7 @@
 
 Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/mode_table.cpp` by `tools/gen_modes_list.py`; don't edit by hand. The quick gate fails when this file is out of date.
 
-**407 modes.**
+**410 modes.**
 
 ## TV (20)
 
@@ -27,7 +27,7 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **MUSE** - MUSE Hi-Vision: the 1125-line 16:9 analogue HDTV of the Japanese BS satellites, FM, about 27 MHz wide; picture only, the sound is not decoded
 - **CMMB** - CMMB, the Chinese mobile multimedia broadcasting channel (GY/T 220.1-2006): beacon, OFDM, RS and LDPC, transport stream out
 
-## Broadcast Radio (10)
+## Broadcast Radio (11)
 
 - **DAB / DAB+** - DAB and DAB+ digital radio
 - **FM** - FM broadcast radio with stereo and RDS
@@ -38,6 +38,7 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **CDR** - CDR: China's digital radio in the FM band
 - **FM modulation monitor** - FM monitor: deviation, pilot, RDS, MPX power
 - **STL link (studio-to-transmitter)** - STL link: composite or mono analogue studio-to-transmitter audio
+- **DARC** - FM 76 kHz data subcarrier
 - **AM modulation monitor** - AM monitor: depth, peaks, hum, bandwidth
 
 ## Aircraft Datalinks (12)
@@ -96,20 +97,22 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **Marine VHF** - Marine VHF: channel picker, scan, 16 watch, whole-span activity list, recording; regional plans (ITU, Europe, Baltic, USA, Canada)
 - **ATIS (inland waterways)** - ATIS: identity of the ship that just stopped talking (country, call sign, name), message list, stations heard, narrow FM audio of the channel
 
-## Navigation (5)
+## Navigation (6)
 
 - **GNSS** - GNSS: satellite tracking and position fix
 - **DGPS beacon** - DGPS beacons: the differential correction stations that broadcast GPS corrections
 - **GNSS interference detector** - GNSS interference: class, level, sweep
 - **NavIC** - NavIC navigation message, L5
 - **SBAS** - SBAS: the correction messages of the geostationary augmentation satellites
+- **RTK radio (RTCM3)** - RTK radio links: RTCM 3 corrections, base position and message counts (receive only)
 
-## Mobile & Data Satellites (15)
+## Mobile & Data Satellites (16)
 
 - **Inmarsat-C** - Inmarsat-C: satellite safety and news broadcasts, needs an L-band antenna
 - **Inmarsat Aero** - Inmarsat Aero: aircraft satellite data link, needs an L-band antenna
 - **Iridium** - Iridium satellite downlink bursts, needs an L-band antenna
 - **Orbcomm** - Orbcomm satellite downlinks: satellite IDs, positions, channel assignments, messages
+- **Thuraya** - Thuraya: spot beams, system information, paging, assignments, calls (receive only)
 - **Globalstar** - Globalstar: channel activity and Doppler (content is not decoded)
 - **UHF SATCOM skimmer** - Active channels on UHF military satellites (detection only)
 - **Fleet Broadcast (UHF SATCOM)** - Fleet Broadcast: 16 x 75 Bd UHF SATCOM multiplex, framing and channel activity (receive only, nothing decoded)
@@ -416,7 +419,7 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 
 ## HF Data (16)
 
-- **PACTOR-II** - PACTOR-II: HF D-PSK carriers, symbols and frame structure (physical layer only; no text)
+- **PACTOR-II** - PACTOR-II: HF D-PSK carriers, symbols and frame structure (physical layer, PACTOR-II text unvalidated)
 - **PACTOR-III** - PACTOR-III: HF multi-carrier D-PSK, carrier set and frame structure (physical layer only; no text)
 - **PACTOR-IV** - PACTOR-IV: HF 1800 baud single carrier, detection and constellation estimate (physical layer only; no text)
 - **MIL-STD-188-110 serial** - MIL-STD-188-110: serial tone HF data modem with STANAG 5066 framing

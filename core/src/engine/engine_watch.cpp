@@ -47,7 +47,7 @@ void Engine::watchRadio() {
             automation::receiverState("dropped", "the radio stopped sending samples");
             nextReconnect_ = now + seconds(1);
             lostSince_ = lastSamples_;
-            DIAG(805884, "The radio stopped sending samples for more than 2 seconds, so OnAir waits for it to come back (or reopens it).");
+            DIAG(805884, "The radio stopped sending samples for more than 2 seconds, so OnAir SDR waits for it to come back (or reopens it).");
             // a HackRF is reopened below and the native radios reopen themselves; a SoapySDR (SoapyRemote too), Hamlib or audio radio does not
             const bool reopens = lastDev_.kind == DeviceInfo::HackRF || lastDev_.kind == DeviceInfo::Native;
             log(!reopens ? "radio stopped sending samples - press Stop and Start to open it again"
@@ -95,7 +95,7 @@ void Engine::watchRadio() {
     } else if (err != reconnectErr_) {
         reconnectErr_ = err;
         log("radio not available yet: " + err);
-        DIAG(230972, "Reopening the radio after it stopped sending samples failed (%s), so OnAir keeps trying every two seconds.", err.c_str());
+        DIAG(230972, "Reopening the radio after it stopped sending samples failed (%s), so OnAir SDR keeps trying every two seconds.", err.c_str());
     }
 }
 
@@ -107,7 +107,11 @@ void Engine::catchUp() {
     const size_t skipped = ring_.dropBacklog();
     if (!skipped) return;
     rxPipeFlush();   // the gap mark comes after the blocks before it (the receiver on its own thread, 4.0)
-    if (activeStd_.load() == 0) rx_.markGap(skipped);
+    const int standard = activeStd_.load();
+    if (standard == 0) rx_.markGap(skipped);
+    // DTMB's fixed PN header cannot tell how many whole frames the ring skipped.
+    // Restart its timing and deinterleaver before the first block after the gap.
+    else if (standard == 8) rxDtmb_.reset();
     skippedSamples_ += skipped;
     skipEvents_++;
     const auto now = std::chrono::steady_clock::now();

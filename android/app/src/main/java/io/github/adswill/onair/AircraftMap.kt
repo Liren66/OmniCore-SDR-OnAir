@@ -3,6 +3,9 @@
 
 package io.github.adswill.onair
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
 import io.github.adswill.onair.model.ResultTable
 
 import android.Manifest
@@ -11,6 +14,8 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.location.LocationManager
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,7 +72,7 @@ private fun lastLocation(ctx: Context): Pair<Double, Double>? = try {
 
 // ---- OpenStreetMap raster tiles: on demand for the visible area only, disk cache >= 7 days, 2 downloads at a time ----
 
-private val TILE_UA = "OnAir-Android/" + io.github.adswill.onair.BuildConfig.VERSION_NAME + " (+https://github.com/adswill/OnAir)"
+private val TILE_UA = "OnAir-Android/" + io.github.adswill.onair.BuildConfig.VERSION_NAME + " (+https://github.com/adswill/OnAir-SDR)"
 private const val MIN_AGE_MS = 7L * 24 * 3600 * 1000
 
 private object TileStore {
@@ -155,6 +160,12 @@ private object TileStore {
     }
 }
 
+/** Map zoom limits. The walk-around DF map starts at zoom 17: capping the zoom at 12 (the old limit) snapped it back to 12 on the first touch, where a whole walk is a few pixels under the home dot (#777). */
+internal const val MAP_MIN_ZOOM = 3f
+internal const val MAP_MAX_ZOOM = 19f
+internal fun clampMapZoom(z: Float) = z.coerceIn(MAP_MIN_ZOOM, MAP_MAX_ZOOM)
+internal fun mapTileZoom(z: Float) = floor(clampMapZoom(z)).toInt()
+
 private fun mercX(lon: Double) = (lon + 180.0) / 360.0
 private fun mercY(lat: Double): Double {
     val s = sin(Math.toRadians(lat.coerceIn(-85.0, 85.0)))
@@ -229,14 +240,14 @@ fun PositionMap(
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Show the map with OpenStreetMap tiles? Tiles are downloaded from tile.openstreetmap.org for the area you look at.",
                     Modifier.weight(1f), color = p.text, fontSize = TextUnit(11f, TextUnitType.Sp))
-                Text("Yes", Modifier.clickable { onConsent(1) }.padding(8.dp), color = p.accent, fontFamily = Mono)
-                Text("No", Modifier.clickable { onConsent(2) }.padding(8.dp), color = p.muted, fontFamily = Mono)
+                Text("Yes", Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onConsent(1) }.padding(8.dp), color = p.accent, fontFamily = Mono)
+                Text("No", Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onConsent(2) }.padding(8.dp), color = p.muted, fontFamily = Mono)
             }
         }
         if (layers.size > 1) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             for (l in layers) {
                 val on = l !in hidden
-                Text((if (on) "\u25CF " else "\u25CB ") + l, Modifier.clickable { hidden = if (on) hidden + l else hidden - l }.padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
+                Text((if (on) "\u25CF " else "\u25CB ") + l, Modifier.clickable(role = Role.Button) { hidden = if (on) hidden + l else hidden - l }.padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
                     color = if (on) p.text else p.muted, fontFamily = Mono, fontSize = TextUnit(11f, TextUnitType.Sp))
             }
         }
@@ -266,19 +277,27 @@ private fun SlippyMap(list: List<Ac>, trails: Map<String, List<Pair<Double, Doub
         val span = (pts.maxOfOrNull { max(abs(it.first - c.first), abs(it.second - c.second)) } ?: 0.0) * 2.4
         z = if (pts.isEmpty()) (if (home != null) (startZoom ?: 8f) else 3f)
             else if (span <= 1e-7) 8f
-            else log2(min(size.width, size.height) / (256.0 * dens) / span).toFloat().coerceIn(3f, 12f)
+            else log2(min(size.width, size.height) / (256.0 * dens) / span).toFloat().let(::clampMapZoom)
     }
     fun toScreen(lat: Double, lon: Double): Offset {
         val w = worldPx()
         return Offset((size.width / 2.0 + (mercX(lon) - cx) * w).toFloat(), (size.height / 2.0 + (mercY(lat) - cy) * w).toFloat())
     }
-    LaunchedEffect(size, list.isEmpty()) { if (size.width > 0 && !inited && (list.isNotEmpty() || home != null)) { recentre(); inited = true } }
-    Box(modifier.background(p.plate).border(1.dp, p.border)) {
+    // the first fit may happen with only the home dot (no marker has arrived yet): fit once more when the first markers come, unless the user already moved the map (#777)
+    var fitted by remember { mutableStateOf(false) }
+    var touched by remember { mutableStateOf(false) }
+    LaunchedEffect(size, list.isEmpty()) {
+        if (size.width > 0 && (list.isNotEmpty() || home != null) && (!inited || (!fitted && !touched && list.isNotEmpty()))) { recentre(); inited = true; fitted = list.isNotEmpty() }
+    }
+    val recentreDesc = androidx.compose.ui.res.stringResource(R.string.a11y_recentre)
+    val mapDesc = if (list.isEmpty()) androidx.compose.ui.res.stringResource(R.string.a11y_map_empty) else androidx.compose.ui.res.stringResource(R.string.a11y_map_aircraft, list.size)
+    Box(modifier.background(p.plate).border(1.dp, p.border).semantics { contentDescription = mapDesc }) {
         Canvas(Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 detectTransformGestures { cen, d, zf, _ ->
+                    touched = true
                     val oldW = worldPx()
-                    val nz = (z + log2(zf.toDouble()).toFloat()).coerceIn(3f, 12f)
+                    val nz = clampMapZoom(z + log2(zf.toDouble()).toFloat())
                     val nw = worldPx(nz)
                     val dx = cen.x - size.width / 2.0; val dy = cen.y - size.height / 2.0
                     val fx = cx + dx / oldW; val fy = cy + dy / oldW
@@ -296,7 +315,7 @@ private fun SlippyMap(list: List<Ac>, trails: Map<String, List<Pair<Double, Doub
             }) {
             size = IntSize(this.size.width.toInt(), this.size.height.toInt())
             @Suppress("UNUSED_VARIABLE") val t = TileStore.tick // redraw when a tile arrives
-            val tz = floor(z).toInt().coerceIn(3, 12)
+            val tz = mapTileZoom(z)
             val ts = (256.0 * dens * 2.0.pow((z - tz).toDouble()))
             val w = worldPx()
             val n = 1 shl tz
@@ -318,7 +337,7 @@ private fun SlippyMap(list: List<Ac>, trails: Map<String, List<Pair<Double, Doub
         }
         Text("© OpenStreetMap contributors", Modifier.align(Alignment.BottomEnd).background(Color.White.copy(alpha = 0.8f)).padding(horizontal = 4.dp, vertical = 1.dp),
             color = Color(0xFF222222), fontSize = TextUnit(9f, TextUnitType.Sp))
-        Text("⌖", Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.White.copy(alpha = 0.85f)).clickable { recentre() }.padding(horizontal = 10.dp, vertical = 4.dp),
+        Text("⌖", Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.White.copy(alpha = 0.85f)).clickable(role = Role.Button) { recentre() }.semantics { contentDescription = recentreDesc }.heightIn(min = 48.dp).widthIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 4.dp),
             color = Color(0xFF111418), fontSize = TextUnit(18f, TextUnitType.Sp))
     }
 }
@@ -376,7 +395,8 @@ private fun OfflinePlot(list: List<Ac>, trails: Map<String, List<Pair<Double, Do
         val y = -(lat - c.first) * 111.0 * k
         return Offset(size.width / 2f + pan.x + x.toFloat(), size.height / 2f + pan.y + y.toFloat())
     }
-    Box(modifier.background(p.plate).border(1.dp, p.border)) {
+    val mapDesc = if (list.isEmpty()) androidx.compose.ui.res.stringResource(R.string.a11y_map_empty) else androidx.compose.ui.res.stringResource(R.string.a11y_map_aircraft, list.size)
+    Box(modifier.background(p.plate).border(1.dp, p.border).semantics { contentDescription = mapDesc }) {
         Canvas(Modifier.fillMaxSize()
             .pointerInput(Unit) { detectTransformGestures { _, d, z, _ -> zoom = (zoom * z).coerceIn(0.3f, 40f); pan += d } }
             .pointerInput(list, centre, zoom, pan) {

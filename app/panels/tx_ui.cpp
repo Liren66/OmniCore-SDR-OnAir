@@ -48,7 +48,7 @@ namespace {
     N_("libcodec2 is not loaded: live encode is off. Destination callsigns still go on the air; voice bits are the known test pattern. A 1 kHz tone, silence or a WAV/MP3 can still be sent as analog NFM."),
     N_("Live voice is encoded with Codec 2 (FreeDV)."),
     N_("libcodec2 is not loaded: live encode is off. A 1 kHz tone, silence or a WAV/MP3 can still be sent."),
-    N_("This vocoder cannot encode: OnAir loads mbelib for decode only (AMBE/IMBE). Destination ID / talkgroup / colour code still go on the air; voice bits are the test pattern. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead."),
+    N_("This vocoder cannot encode: OnAir SDR loads mbelib for decode only (AMBE/IMBE). Destination ID / talkgroup / colour code still go on the air; voice bits are the test pattern. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead."),
     N_("TETRA ACELP is not encoded here. Colour code and IDs are shown; the downlink test pattern is sent. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead."),
 };
 }
@@ -145,7 +145,15 @@ void loadPayloadPrefs(TxUi& s) {
     s.meshNodeInfo = p.getB("tx.meshNodeInfo", true);
     s.offsetMhz = p.getD("tx.offsetMhz", 0);
     s.dryRun = p.getB("tx.dryRun", false);
-    s.destKind = p.getI("tx.destKind", 0) == 1 ? 1 : 0;
+    s.destKind = std::max(0, std::min(3, (int)p.getI("tx.destKind", 0)));
+    s.netUdp = p.getB("tx.netUdp", true);
+    snprintf(s.netHost, sizeof s.netHost, "%s", p.getS("tx.netHost", "127.0.0.1").c_str());
+    s.netPort = std::max(1, std::min(65535, (int)p.getI("tx.netPort", kTxNetPort)));
+    s.netRateHz = std::max(0.0, p.getD("tx.netRateHz", 0));
+    s.soundDevice = p.getS("tx.soundDevice", "");
+    s.soundRateHz = std::max(8000, std::min(384000, (int)p.getI("tx.soundRateHz", 48000)));
+    s.soundMono = p.getB("tx.soundMono", false);
+    s.soundLevel = (float)std::max(0.05, std::min(1.0, p.getD("tx.soundLevel", 0.7)));
     snprintf(s.ifPath, sizeof s.ifPath, "%s", p.getS("tx.ifPath", "").c_str());
     s.ifFormat = std::max(0, std::min(kIqFileFormats - 1, (int)p.getI("tx.ifFormat", 0)));
     s.ifRateHz = p.getD("tx.ifRateHz", 48000);
@@ -199,6 +207,8 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     r.tune.offsetHz = s.offsetMhz * 1e6;
     r.tune.sampleRate = s.autoSampleRate ? 0 : s.sampleRateMsps * 1e6;
     if (s.destKind == 1 && s.ifRateHz > 0) r.tune.sampleRate = s.ifRateHz;   // an IQ file: the rate the user chose
+    if (s.destKind == 2 && s.netRateHz > 0) r.tune.sampleRate = s.netRateHz;   // the network: automatic (the signal's own rate) unless chosen
+    if (s.destKind == 3) r.tune.sampleRate = s.soundRateHz;                    // a sound card: the card's rate
     r.tune.gainDb = s.gainDb;
     r.tune.ampOn = s.ampOn;
     r.tune.channel = s.txCh < 0 ? 0 : s.txCh;
@@ -289,7 +299,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     r.videoDevice = s.videoDevice;
     for (int i = 0; i < std::max(1, std::min(4, s.nsvc)); i++) {
         DemoTsService p;
-        p.name = s.svc[i][0] ? s.svc[i] : (s.name[0] && i == 0 ? s.name : std::string("OnAir ") + std::to_string(i + 1));
+        p.name = s.svc[i][0] ? s.svc[i] : (s.name[0] && i == 0 ? s.name : std::string("OnAir SDR ") + std::to_string(i + 1));
         p.picture = i % 3;
         p.enc.res = s.svcRes[i]; p.enc.codec = s.svcCodec[i]; p.enc.videoKbps = s.svcVKbps[i]; p.enc.audioKbps = s.svcAKbps[i];
         if (s.svcSrc[i] == 1) p.file = s.svcFile[i];
@@ -314,11 +324,13 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
     s.error.clear();
     s.info.clear();
     const bool toFile = s.destKind == 1;
-    if (!s.autoSampleRate && !toFile && (!std::isfinite(s.sampleRateMsps) || s.sampleRateMsps <= 0)) {
+    const bool toNet = s.destKind == 2, toSound = s.destKind == 3;
+    const bool noRf = toFile || toNet || toSound;   // none of these opens or claims a radio
+    if (!s.autoSampleRate && !noRf && (!std::isfinite(s.sampleRateMsps) || s.sampleRateMsps <= 0)) {
         s.error = tr("Manual TX sample rate must be greater than zero.");
         return false;
     }
-    if (!s.dryRun && !toFile && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
+    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
     std::unique_ptr<TxSink> sink;
@@ -335,6 +347,17 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         fc.counters = s.ifCounters;
         s.ifPathUsed = fc.path;
         sink = makeIqFileTxSink(fc);
+    } else if (toNet || toSound) {   // the network or a sound card: no radio, no claim, no map suspension
+        s.sinkCounters = std::make_shared<TxSinkCounters>();
+        if (toNet) {
+            TxNetConfig nc;
+            nc.udp = s.netUdp; nc.host = s.netHost; nc.port = s.netPort; nc.modeId = mode->id ? mode->id : ""; nc.counters = s.sinkCounters;
+            sink = makeNetTxSink(nc);
+        } else {
+            TxAudioConfig ac;
+            ac.device = s.soundDevice; ac.mono = s.soundMono; ac.level = s.soundLevel; ac.counters = s.sinkCounters;
+            sink = makeAudioTxSink(ac);
+        }
     } else if (s.dryRun) {   // no radio, no claim, no map suspension: the generator runs at the radio's rate into a paced null sink
         sink = makeNullTxSink();
         if (radio) lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
@@ -342,18 +365,19 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         if (!txClaimRadio(*radio, err)) { DIAG(505722, "The transmit radio could not be claimed (%s), so transmitting did not start.", err.c_str()); s.error = err; return false; }
         s.claimed = true;
         sink = makeTxSink(*radio);
-        if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir."); release(s); return false; }
+        if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir SDR, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir SDR."); release(s); return false; }
         lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
         mapPauseForTransmit(a);   // before the radio is keyed, so this frame cannot post what the receiver hears from it
     }
     txIqStreamSetConfig(txIqStreamFromPrefs());
     txExternalPtt(a, s, true);   // the amplifier / sequencer first, then the radio's RF
     if (s.session.start(std::move(sink), req, lim, err)) {
-        s.radioName = toFile ? std::string("IQ file ") + s.ifPathUsed : s.dryRun ? std::string(tr("test (no RF)")) : radio->name;
+        s.sessionOut = toNet ? (s.netUdp ? tr("Sending to RX (UDP)") : tr("Sending to RX (TCP)")) : toSound ? tr("Playing on the sound card") : "";
+        s.radioName = toNet ? std::string("network ") + (s.netUdp ? "UDP " : "TCP ") + s.netHost + ":" + std::to_string(s.netPort) : toSound ? std::string("sound card ") + (s.soundDevice.empty() ? "(default)" : s.soundDevice) : toFile ? std::string("IQ file ") + s.ifPathUsed : s.dryRun ? std::string(tr("test (no RF)")) : radio->name;
         s.modeName = mode->name; s.freqSent = req.tune.centerHz;
         s.fileNote = s.session.stats().fileNote;
         s.carrierOnly = carrier;
-        s.sessionDry = s.dryRun || toFile;
+        s.sessionDry = s.dryRun || noRf;
         s.sessionFile = toFile;
         s.startedAt = ImGui::GetTime();
         s.appliedMhz = s.freqMhz; s.appliedGain = s.gainDb;
@@ -372,7 +396,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
             s.current.utc = tb;
             s.current.mode = carrier ? std::string(tr("Carrier tune")) : std::string(mode->name);
             s.current.mhz = s.freqMhz;
-            s.current.rf = !s.dryRun && !toFile;
+            s.current.rf = !s.dryRun && !noRf;
             std::string what = !req.callsign.empty() ? req.callsign : "";
             if (!req.text.empty()) what += (what.empty() ? "" : ": ") + req.text.substr(0, 40);
             if (what.empty() && !req.file.empty()) what = req.file.substr(req.file.find_last_of("/\\") == std::string::npos ? 0 : req.file.find_last_of("/\\") + 1);
@@ -380,12 +404,12 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
             s.current.what = what;
         }
         if (!carrier) pushRecent(s, mode->id, s.freqMhz, s.gainDb);
-        a.engine.log(std::string(toFile ? "transmit into an IQ file: " : s.dryRun ? "transmit test (no RF): " : "transmit: ") + (carrier ? "carrier tune " : "") + mode->name + " on " + s.radioName + " at " + std::to_string(s.freqMhz) + " MHz");
+        a.engine.log(std::string(toNet ? "transmit to the network: " : toSound ? "transmit to the sound card: " : toFile ? "transmit into an IQ file: " : s.dryRun ? "transmit test (no RF): " : "transmit: ") + (carrier ? "carrier tune " : "") + mode->name + " on " + s.radioName + " at " + std::to_string(s.freqMhz) + " MHz");
         return true;
     }
     s.error = err;
     txExternalPtt(a, s, false);
-    if (!s.session.running()) { release(s); if (!s.dryRun && !toFile) mapTransmitAbort(a); }
+    if (!s.session.running()) { release(s); if (!s.dryRun && !noRf) mapTransmitAbort(a); }
     return false;
 }
 
@@ -421,7 +445,7 @@ void stopTx(App& a, TxUi& s, const char* why) {
     s.session.stop();
     txExternalPtt(a, s, false);
     release(s);
-    s.radioName.clear(); s.carrierOnly = false; s.carrierHeld = false; s.sessionDry = false; s.sessionFile = false; s.pendingStart = false; s.pendingCarrier = false;
+    s.radioName.clear(); s.carrierOnly = false; s.carrierHeld = false; s.sessionDry = false; s.sessionFile = false; s.sessionOut.clear(); s.pendingStart = false; s.pendingCarrier = false;
     if (s.schedArmed) a.engine.log("transmit: the schedule is cancelled");
     s.schedArmed = false; s.schedRunning = false;   // Stop also cancels a schedule
     if (was) a.engine.log(std::string("transmit: stopped ") + why);
@@ -452,11 +476,11 @@ void txNoticePopup(TxUi& s) {
         ImGui::Spacing();
         ImGui::TextUnformatted(tr("Transmitting needs a licence or permission where you are. You are responsible for what you emit and for not interfering with others "
                                   "(including services that people rely on for safety). Connect an antenna, an attenuator or a dummy load to the radio before you start. "
-                                  "OnAir does not limit the frequency or the power: the radio's own limits are the only ones."));
+                                  "OnAir SDR does not limit the frequency or the power: the radio's own limits are the only ones."));
         ImGui::Spacing();
         ImGui::TextUnformatted(tr("You are also responsible for your hardware: overdriving the output, an amplifier left on or a long duty cycle can damage the radio."));
         ImGui::Spacing();
-        ImGui::TextUnformatted(tr("One rule: while you transmit, and for 10 minutes after, nothing is uploaded to the OnAir map server, and nothing you transmitted in the last 24 hours (callsign, MMSI, ICAO address) is uploaded. Decoding on your screen goes on."));
+        ImGui::TextUnformatted(tr("One rule: while you transmit, and for 10 minutes after, nothing is uploaded to the OnAir SDR map server, and nothing you transmitted in the last 24 hours (callsign, MMSI, ICAO address) is uploaded. Decoding on your screen goes on."));
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         if (ImGui::Button(tr("I understand"), ImVec2(-1, 0))) { plat::basePrefs().setB("txNoticeAccepted", true); plat::basePrefs().flush(); ImGui::CloseCurrentPopup(); }
@@ -491,13 +515,13 @@ void txTick(App& a) {
         s.carrierOnly = false;
         if (!s.sessionDry) mapTransmitEnded();
         s.sessionDry = false;
-        s.sessionFile = false;
+        s.sessionFile = false; s.sessionOut.clear();
     }
     scheduleTick(a, s);   // a planned start, or the next one after a scheduled transmission has ended
     if (!s.session.running()) return;
     char b[220];
     const TxSession::Stats st = s.session.stats();
-    snprintf(b, sizeof b, "%s   %s   %.6f MHz   %.0f s", s.sessionFile ? "WRITING IQ FILE" : s.sessionDry ? tr("TEST - NO RF") : tr("TRANSMITTING"), s.modeName.c_str(), s.freqSent / 1e6, st.seconds);
+    snprintf(b, sizeof b, "%s   %s   %.6f MHz   %.0f s", s.sessionFile ? "WRITING IQ FILE" : !s.sessionOut.empty() ? s.sessionOut.c_str() : s.sessionDry ? tr("TEST - NO RF") : tr("TRANSMITTING"), s.modeName.c_str(), s.freqSent / 1e6, st.seconds);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 ts = ImGui::CalcTextSize(b);
     const float pad = 8 * gUi;

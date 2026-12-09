@@ -111,7 +111,7 @@ void resetControl(TxUi& s) {
 
 // the radio's choices and its calibration into a request. An IQ file is not a radio: its mixer needs no correction and it has no filter or gain stages.
 void controlApply(const TxUi& s, TxRequest& r) {
-    if (s.destKind == 1) return;
+    if (s.destKind != 0) return;
     if (s.filterKhz > 0) r.tune.bandwidthHz = s.filterKhz * 1e3;
     if (s.stageGains[0]) txParseStageGains(s.stageGains, r.tune.radio);
     txApplyCalibration(calibrationFor(s.radioKey), r);   // a test (no RF) shows what the radio would be sent, its correction included
@@ -208,7 +208,7 @@ void scheduleTick(App& a, TxUi& s) {
 }
 
 void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
-    if (!radio || s.destKind == 1) { ImGui::TextDisabled("%s", tr("The calibration belongs to a radio: choose the transmit radio first.")); return; }
+    if (!radio || s.destKind != 0) { ImGui::TextDisabled("%s", tr("The calibration belongs to a radio: choose the transmit radio first.")); return; }
     TxCalibration c = calibrationFor(s.radioKey);
     bool ch = false;
     ImGui::TextDisabled(tr("Saved for %s. Applied to every transmission on this radio."), txRadioLabel(*radio).c_str());
@@ -242,7 +242,7 @@ void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
     // the power table
     ImGui::Spacing();
     ImGui::TextUnformatted(tr("Output power at the gain settings (measured with Carrier tune)"));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Send Carrier tune (a full-scale carrier) into a power meter or a calibrated receiver and write down what it reads at a few gain settings. OnAir then shows the predicted output power of every signal (moved by its own level) and can set the level for a power you type. It never limits the power."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Send Carrier tune (a full-scale carrier) into a power meter or a calibrated receiver and write down what it reads at a few gain settings. OnAir SDR then shows the predicted output power of every signal (moved by its own level) and can set the level for a power you type. It never limits the power."));
     int del = -1;
     for (size_t i = 0; i < c.power.size(); i++) {
         ImGui::PushID((int)i);
@@ -273,7 +273,7 @@ void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
 }
 
 void powerReadout(TxUi& s, const DeviceInfo* radio) {
-    if (!radio || s.destKind == 1) return;
+    if (!radio || s.destKind != 0) return;
     loadControlPrefs(s);
     const TxCalibration c = calibrationFor(s.radioKey);
     const double p = txCalPowerDbm(c, s.gainDb, s.ampOn);

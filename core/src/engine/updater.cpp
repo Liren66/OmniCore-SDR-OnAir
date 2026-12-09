@@ -44,6 +44,11 @@ extern char** environ;
 #include "dect2/common/timecompat.h"
 #endif
 
+#if defined(__EMSCRIPTEN__)
+// The web build's transport for runCurl (core/src/engine/http_web.cpp): the same argument list, one synchronous browser request.
+namespace dect2 { int webCurl(const std::vector<std::string>& args, std::string* out, const std::atomic<bool>& cancel, const std::function<void()>& tick); }
+#endif
+
 namespace dect2 {
 
 // ---------------------------------------------------------------- SHA-256
@@ -485,7 +490,9 @@ void spawnDetached(const std::string& script, const std::vector<std::string>& ar
 // closing OnAir never waits for a download. The exit code of curl; kCurlMissing when it could not be started, kCurlCancelled when stopped.
 constexpr int kCurlMissing = -2, kCurlCancelled = -1;
 int runCurl(const std::vector<std::string>& args, std::string* out, const std::atomic<bool>& cancel, const std::function<void()>& tick = {}) {
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+    return webCurl(args, out, cancel, tick);
+#elif defined(_WIN32)
     auto wide = [](const std::string& a) {   // the paths come from the system in the ANSI code page
         const int w = MultiByteToWideChar(CP_ACP, 0, a.c_str(), -1, nullptr, 0);
         std::wstring ws((size_t)(w > 0 ? w : 1), L'\0');
@@ -1058,8 +1065,8 @@ bool Updater::prepare(const std::string& file, std::string& err) {
         staged_ = file;
         return true;
     default:
-        DIAG_DEBUG(438976, "The update package cannot be prepared because this copy of OnAir is not an install that can replace itself.");
-        err = "this copy of OnAir cannot replace itself";
+        DIAG_DEBUG(438976, "The update package cannot be prepared because this copy of OnAir SDR is not an install that can replace itself.");
+        err = "this copy of OnAir SDR cannot replace itself";
         return false;
     }
 }
@@ -1159,7 +1166,7 @@ bool Updater::apply(bool restart, std::string* err) {
         return false;
     }
 #endif
-    if (err) *err = "this copy of OnAir cannot replace itself";
+    if (err) *err = "this copy of OnAir SDR cannot replace itself";
     return false;
 }
 
@@ -1190,12 +1197,16 @@ int curlDownloadFile(const std::string& url, const std::string& outFile, uint64_
     if (url.compare(0, 8, "https://") != 0) return 1;
     const std::vector<std::string> a = {"-fsSL", "--connect-timeout", "15", "--max-time", std::to_string(maxTime), "--max-redirs", "5", "--max-filesize", std::to_string(maxBytes),
                                         "--speed-limit", "1000", "--speed-time", "40", "--proto", "=https", "--proto-redir", "=https", "--retry", "2",
-                                        "-H", "User-Agent: OnAir", "-o", outFile, url};
+                                        "-H", "User-Agent: OnAir SDR", "-o", outFile, url};
     return runCurl(a, nullptr, cancel, tick);
 }
 int curlRun(const std::vector<std::string>& args, std::string* out, const std::atomic<bool>& cancel) { return runCurl(args, out, cancel, {}); }
 std::string curlDownloadError(int rc) {
     if (rc == kCurlCancelled) return "cancelled";
+#if defined(__EMSCRIPTEN__)
+    if (rc == -3) return "this download must run on a worker thread (the page's main thread cannot wait for it)";
+    if (rc == -4) return "this download option is not available in the web version";
+#endif
     if (rc == kCurlMissing) return curlError(rc, "the download");
     if (rc == 6 || rc == 7 || rc == 28 || rc == 35 || rc == 56) return std::string("could not reach the server (") + (rc == 28 ? "it timed out;" : "is the network up?") + " curl error " + std::to_string(rc) + ")";
     return curlError(rc, "the download");

@@ -4,6 +4,7 @@
 // Builders -> decoder: every frame type bit-exact, pager messages in parts through the assembler, bit errors injected at the bit level
 // (single errors everywhere, random double errors), random bits that must not be taken for a frame, and the cost of one decode.
 #include "dect2/iridium/iridium_frame.h"
+#include "dect2/iridium/iridium_net.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -73,6 +74,53 @@ int main() {
         for (uint8_t c : p) { want += hx[c >> 4]; want += hx[c & 15]; }
         CHECK(f.type == IridiumType::IDA && f.ok && f.crcOk && f.hex == want && f.idaLen == len && f.idaCtr == ctr && f.idaCont == bool(len & 1),
               "IDA len %d ctr %d: %s ok %d crc %d hex %s", len, ctr, f.typeName.c_str(), f.ok, f.crcOk, f.hex.c_str());
+    }
+    // ---- IDA "empty" frames that carry the 8-slot table (IridiumIdleSlot) ----
+    {
+        // slots 0-5 used, 6-7 unused: valid, slot, A, marker 1, B, 0, C; unused = 0, slot, A = 127, zeros
+        const int A[6] = { 3, 44, 97, 81, 18, 70 }, B[6] = { 11, 2, 14, 0, 8, 5 }, C[6] = { 0, 2, 6, 3, 0, 5 };
+        Bits tb;
+        auto put = [&](uint32_t v, int n) { for (int i = n - 1; i >= 0; i--) tb.push_back(uint8_t((v >> i) & 1)); };
+        for (int k = 0; k < 8; k++) {
+            if (k < 6) { put(1, 1); put(uint32_t(k), 3); put(uint32_t(A[k]), 7); put(1, 1); put(uint32_t(B[k]), 4); put(0, 1); put(uint32_t(C[k]), 3); }
+            else { put(0, 1); put(uint32_t(k), 3); put(127, 7); put(0, 9); }
+        }
+        std::vector<uint8_t> pay;
+        for (size_t i = 0; i < 160; i += 8) { uint8_t v = 0; for (int j = 0; j < 8; j++) v = uint8_t(v << 1 | tb[i + j]); pay.push_back(v); }
+        IridiumFrame f = dec(iridiumBuildIdaRaw(pay, 0, 5, false));
+        CHECK(f.type == IridiumType::IDA && f.idaLen == 0 && f.idaIdle && f.idleSlots.size() == 6 && f.hex.size() == 40, "idle table: idle %d slots %zu hex %s",
+              f.idaIdle, f.idleSlots.size(), f.hex.c_str());
+        for (size_t k = 0; k < f.idleSlots.size() && k < 6; k++)
+            CHECK(f.idleSlots[k].slot == int(k) && f.idleSlots[k].a == A[k] && f.idleSlots[k].b == B[k] && f.idleSlots[k].c == C[k], "idle slot %zu: %d %d/%d/%d", k,
+                  f.idleSlots[k].slot, f.idleSlots[k].a, f.idleSlots[k].b, f.idleSlots[k].c);
+        CHECK(!f.ok, "an idle frame is not a data frame (it must stay out of SBD joining)");
+        // truly empty frames and random payloads with length 0 are not tables
+        IridiumFrame z = dec(iridiumBuildIdaRaw(std::vector<uint8_t>(20, 0), 0, 1, false));
+        CHECK(!z.idaIdle && z.idleSlots.empty(), "all-zero IDA read as a table");
+        int fake = 0;
+        for (int r = 0; r < 200; r++) { std::vector<uint8_t> p(20); for (auto& c : p) c = uint8_t(rng()); fake += dec(iridiumBuildIdaRaw(p, 0, 2, false)).idaIdle; }
+        CHECK(fake == 0, "random length-0 payloads read as tables: %d of 200", fake);
+        // a data frame with the same bytes is ordinary data
+        IridiumFrame d = dec(iridiumBuildIda(pay, 3, false));
+        CHECK(d.ok && d.crcOk && !d.idaIdle && d.idaLen == 20, "data frame with table bytes: ok %d idle %d", d.ok, d.idaIdle);
+    }
+    // ---- pager-channel bursts without the pager header (IridiumFrame::pagerData) ----
+    {
+        auto burst = [&](const Bits& b, double hz) { IridiumBurstBits x; x.bits = b; x.freqHz = hz; return decodeIridiumBurst(x); };
+        int pd = 0, elsewhere = 0, short_ = 0;
+        for (int r = 0; r < 50; r++) {
+            Bits b(864);
+            for (auto& v : b) v = uint8_t(rng() & 1);
+            b[0] = b[1] = 1; b[2] = b[3] = 1; b[4] = b[5] = 1; b[6] = b[7] = 1;   // far from the pager header 0011...
+            IridiumFrame f = burst(b, 1626.4375e6 + (r % 3) * 10e3);
+            pd += f.pagerData && f.typeName == "IPD" && f.hex.size() == 216;
+            elsewhere += burst(b, 1626.27e6).pagerData;                 // the ring alert channel: not a pager channel
+            short_ += burst(Bits(b.begin(), b.begin() + 400), 1626.4375e6).pagerData;   // too short for a pager burst
+        }
+        CHECK(pd == 50 && elsewhere == 0 && short_ == 0, "pager data: %d of 50, elsewhere %d, short %d", pd, elsewhere, short_);
+        // real pager frames on the same channel stay pager frames
+        IridiumFrame m = burst(iridiumBuildMsg(1234, 3, 0, 1, "HELLO"), 1626.4375e6);
+        CHECK(m.type == IridiumType::MSG && !m.pagerData, "pager message on a pager channel: %s pagerData %d", m.typeName.c_str(), m.pagerData);
     }
     // ---- voice-like bursts are voice, nothing else ----
     {
@@ -214,6 +262,85 @@ int main() {
         // A burst reaching this layer has passed the unique word, so chance matches are rarer still; the bound is 1e-4 per burst.
         int taken = cls[int(IridiumType::IRA)] + cls[int(IridiumType::IBC)] + cls[int(IridiumType::MSG)] + cls[int(IridiumType::IDA)] + cls[int(IridiumType::ISY)];
         CHECK(taken <= n / 10000 && cls[int(IridiumType::MSG)] + cls[int(IridiumType::IDA)] + cls[int(IridiumType::ISY)] == 0, "random bits taken for a frame that carries data: %d", taken);
+    }
+    // ---- 5.1: IBC in full, IAQ, link control meanings, Reed-Solomon ----
+    {
+        std::vector<IridiumAssignment> as(2);
+        as[0].randomId = 0xA7; as[0].timeslot = 3; as[0].ulSubband = 17; as[0].dlSubband = 9; as[0].access = 5; as[0].dtoa = -37; as[0].dfoa = 41;
+        as[1].empty = true;
+        IridiumFrame f = dec(iridiumBuildIbcFull(33, 12, 1, 1, 0xA5C3, 21, 5, 0, 0, 44, as), 1.78e9);
+        CHECK(f.type == IridiumType::IBC && f.ok && f.hasBc && f.satId == 33 && f.beamId == 12, "IBC full header");
+        CHECK(f.bcSlot == 1 && f.svBlocking == 1 && f.acqClasses == 0xA5C3 && f.acqSubband == 21 && f.acqChannels == 5, "IBC full acquisition fields");
+        CHECK(f.bcInfoType == 0 && f.maxUlPower == 44, "IBC max uplink power %d", f.maxUlPower);
+        CHECK(f.assignments.size() == 2 && !f.assignments[0].empty && f.assignments[1].empty, "IBC assignments %zu", f.assignments.size());
+        const IridiumAssignment& a = f.assignments[0];
+        CHECK(a.randomId == 0xA7 && a.timeslot == 3 && a.ulSubband == 17 && a.dlSubband == 9 && a.access == 5 && a.dtoa == -37 && a.dfoa == 41,
+              "IBC assignment round trip: rid %d ts %d ul %d dl %d acc %d dtoa %d dfoa %d", a.randomId, a.timeslot, a.ulSubband, a.dlSubband, a.access, a.dtoa, a.dfoa);
+        IridiumFrame g = dec(iridiumBuildIbcFull(5, 3, 0, 0, 0xffff, 1, 1, 2, 1.78e9, 0, {}), 1.78e9);
+        CHECK(g.ok && g.bcInfoType == 2 && g.hasTmsiExpiry && std::fabs(g.tmsiExpiryUnix - 1.78e9) < 0.1, "IBC TMSI expiry");
+        IridiumFrame h = dec(iridiumBuildIbcFull(5, 3, 0, 0, 0xffff, 1, 1, 1, 1.78e9, 0, {}), 1.78e9);
+        CHECK(h.ok && h.hasTime && std::fabs(h.unixTime - 1.78e9) < 0.1, "IBC time info");
+    }
+    {
+        for (int fl = 0; fl < 16; fl += 5) for (int rid : { 0, 1, 0x5a, 0xff }) {
+            IridiumBurstBits x; x.bits = iridiumBuildIaq(fl, rid); x.downlink = false;
+            IridiumFrame f = decodeIridiumBurst(x);
+            CHECK(f.type == IridiumType::IAQ && f.ok && f.crcOk && f.aqFlags == fl && f.aqRid == rid, "IAQ %d/%d: %s ok %d flags %d rid %d", fl, rid, f.typeName.c_str(), f.ok, f.aqFlags, f.aqRid);
+            x.bits[10] ^= 1; x.bits[11] ^= 1;   // flip one symbol: the CRC must fail
+            IridiumFrame bad = decodeIridiumBurst(x);
+            CHECK(!bad.ok && !bad.crcOk, "IAQ with a wrong symbol must fail its CRC");
+        }
+    }
+    {
+        // handoff response: lcw2 = ft 2 | code 3 = 0x23; lcw3 bits (21): cand[2]=1, denied[3]=0, ref[4]=1, slot[6:8]=2, up[8:13]=19, down[13:18]=7, access[18:21]=4
+        uint32_t l3 = (1u << 18) | (1u << 16) | (2u << 13) | (19u << 8) | (7u << 3) | 4u;
+        IridiumFrame f = dec(iridiumBuildLcwFrame(0, 0x23, int(l3), Bits(312, 0)));
+        CHECK(f.lcwName == "handoff_resp" && f.hoSecondary && !f.hoDenied && f.hoSlot == 3 && f.hoSbUp == 19 && f.hoSbDown == 7 && f.hoAccess == 5,
+              "handoff response: %s sec %d slot %d up %d dn %d acc %d", f.lcwName.c_str(), f.hoSecondary, f.hoSlot, f.hoSbUp, f.hoSbDown, f.hoAccess);
+        IridiumFrame m = dec(iridiumBuildLcwFrame(0, 0x0c, (2 << 2) | 3, Bits(312, 0)));
+        CHECK(m.lcwName == "maint" && m.lcwLqi == 3 && m.lcwPower == 2, "maint lqi %d power %d", m.lcwLqi, m.lcwPower);
+    }
+    {
+        // RS8: IIR (checksum good) and IIQ, I38 in the inband-signalling slot; then 3 byte errors that the code must repair
+        std::vector<uint8_t> msg(31);
+        for (int i = 0; i < 31; i++) msg[size_t(i)] = uint8_t(i * 7 + 3);
+        std::vector<uint8_t> sealed = iridiumRs8Seal(msg);
+        auto pay = [](const std::vector<uint8_t>& by39) { Bits b; for (uint8_t v : by39) for (int i = 7; i >= 0; i--) b.push_back((v >> i) & 1); return b; };
+        std::vector<uint8_t> w = iridiumRs8Encode(sealed);
+        IridiumFrame r = dec(iridiumBuildLcwFrame(1, 0x01, 0x1234, pay(w)));
+        CHECK(r.type == IridiumType::IIR && r.ok && r.rsState == 1, "IIR: %s rs %d", r.typeName.c_str(), r.rsState);
+        std::vector<uint8_t> w2 = w; w2[3] ^= 0x5a; w2[17] ^= 0x01; w2[35] ^= 0xff;   // two in the message, one in a check byte
+        IridiumFrame c = dec(iridiumBuildLcwFrame(1, 0x01, 0x1234, pay(w2)));
+        CHECK(c.type == IridiumType::IIR && c.ok && c.rsState == 2 && c.hex == r.hex, "RS8 corrected frame: %s rs %d", c.typeName.c_str(), c.rsState);
+        std::vector<uint8_t> w3 = iridiumRs8Encode(msg);   // checksum not sealed: IIQ
+        IridiumFrame q = dec(iridiumBuildLcwFrame(1, 0x01, 0x1234, pay(w3)));
+        CHECK(q.type == IridiumType::IIQ && q.ok && q.iiqFlags == (msg[0] | (msg[1] << 8)) % 8, "IIQ: %s flags %d", q.typeName.c_str(), q.iiqFlags);
+        IridiumFrame t3 = dec(iridiumBuildLcwFrame(3, 0x05, 0x0abcd, pay(w)));
+        CHECK(t3.type == IridiumType::I38 && t3.ok, "I38: %s", t3.typeName.c_str());
+        std::vector<uint8_t> s42(42);
+        for (int i = 0; i < 42; i++) s42[size_t(i)] = uint8_t((i * 5 + 1) & 63);
+        Bits b6 = iridiumRs6Encode(s42);
+        IridiumFrame t6 = dec(iridiumBuildLcwFrame(3, 0x05, 0x0abcd, b6));
+        CHECK(t6.type == IridiumType::I36 && t6.ok && t6.rsState == 1, "I36: %s", t6.typeName.c_str());
+        Bits b6e = b6; b6e[12] ^= 1; b6e[100] ^= 1; b6e[200] ^= 1;
+        IridiumFrame t6e = dec(iridiumBuildLcwFrame(3, 0x05, 0x0abcd, b6e));
+        CHECK(t6e.type == IridiumType::I36 && t6e.rsState == 2 && t6e.hex == t6.hex, "I36 corrected: %s", t6e.typeName.c_str());
+        Bits junk(312); std::mt19937 jr(9); for (auto& x : junk) x = jr() & 1;
+        IridiumFrame u = dec(iridiumBuildLcwFrame(1, 0x01, 0x1234, junk));
+        CHECK(u.type == IridiumType::IIU, "random data in an IP slot stays IIU: %s", u.typeName.c_str());
+    }
+    {   // network statistics: a request that gets a grant with the same random id within 5 s counts as answered
+        IridiumNetStats ns;
+        std::vector<IridiumAssignment> as(1);
+        as[0].randomId = 77; as[0].timeslot = 1; as[0].access = 1;
+        auto aq = [&](int rid, double t) { IridiumBurstBits x; x.bits = iridiumBuildIaq(3, rid); x.downlink = false; ns.feed(decodeIridiumBurst(x), t); };
+        aq(77, 10.0); aq(12, 10.5);
+        ns.feed(dec(iridiumBuildIbcFull(9, 4, 0, 0, 0x00ff, 2, 1, 0, 0, 30, as), 1.78e9), 11.0);
+        IridiumNetwork n = ns.snapshot(12.0);
+        CHECK(n.requestsPerMin == 2 && n.grantsPerMin == 1 && std::fabs(n.answeredPct - 50.f) < 0.1f, "net: req %d grants %d answered %.0f", n.requestsPerMin, n.grantsPerMin, n.answeredPct);
+        CHECK(n.beams.size() == 1 && n.beams[0].accessClasses == 0x00ff && n.beams[0].maxUlPower == 30 && n.beams[0].grantsPerMin == 1, "net: beam load");
+        IridiumNetwork later = ns.snapshot(200.0);
+        CHECK(later.requestsPerMin == 0 && later.answeredPct < 0 && later.beams[0].grantsPerMin == 0, "net: old events expire");
     }
     // ---- cost ----
     {

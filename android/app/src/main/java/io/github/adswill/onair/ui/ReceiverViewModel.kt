@@ -180,6 +180,8 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun setEndpoint(kind: SourceKind, host: String, port: Int) = repo.setEndpoint(kind, host, port)
     fun refreshCaps() = repo.refreshCaps()
     fun openFile(uri: Uri) = repo.openFile(uri)
+    /** DTMB channel width (0 automatic, 6, 8 MHz); takes effect at the next start. */
+    fun setDtmbWidth(mhz: Int) = repo.updateSettings { it.copy(dtmbBwMhz = mhz) }
     fun setFileFormat(code: Int) = repo.updateSettings { it.copy(fileFormat = io.github.adswill.onair.model.FileFormat.of(code)) }
     fun setFileRate(hz: Double) = repo.updateSettings { it.copy(fileRateHz = hz) }
     fun setRate(hz: Double) = repo.setRate(hz)
@@ -214,6 +216,8 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun cdrListen(serviceId: Int) = repo.cdrListen(serviceId)
     suspend fun drmSlide(lastSeq: Long) = repo.drmSlide(lastSeq)
     suspend fun drmJournaline(id: Int) = repo.drmJournaline(id)
+    suspend fun drmServices() = repo.drmServices()
+    suspend fun drmSelect(id: Int) = repo.drmSelect(id)
     fun setGeneral(demod: Demod, squelch: Boolean, squelchAuto: Boolean, squelchDb: Float) = repo.setGeneral(demod, squelch, squelchAuto, squelchDb)
 
     // display
@@ -236,6 +240,8 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun setDiscovery(on: Boolean) = uiStore.update { it.copy(discoveryOptIn = on) }
     fun setTypeLook(l: TypeLook) = uiStore.update { it.copy(typeLook = l) }
     fun setReduceMotion(on: Boolean) = uiStore.update { it.copy(reduceMotion = on) }
+    fun setSpeakDecodes(on: Boolean) = uiStore.update { it.copy(speakDecodes = on) }
+    fun setHighContrast(on: Boolean) = uiStore.update { it.copy(highContrast = on) }
     fun setFollowSystemTheme(on: Boolean) = uiStore.update { it.copy(followSystemTheme = on) }
     fun finishOnboarding() = uiStore.update { it.copy(onboardingDone = true) }
     fun restartOnboarding() = uiStore.update { it.copy(onboardingDone = false) }

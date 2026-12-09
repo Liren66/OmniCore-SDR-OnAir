@@ -147,6 +147,8 @@ int rangeValue(const std::vector<int>& w, int k, int rootBits) {
 
 } // namespace
 
+int rangeFormulaValue(const std::vector<int>& w, int k, int rootBits) { return rangeValue(w, k, rootBits); }
+
 bool decodeFreqList(const uint8_t* cd, std::vector<int>& out) {
     out.clear();
     std::vector<char> in(1024, 0);
@@ -273,7 +275,7 @@ bool parseBcch(const uint8_t* m, Bcch& o) {
         if (!decodeSi2terList(m, o.extArfcns)) o.extUnparsed = true;
         o.ok = true;
         break;
-    case kSi2quater: case kSi13: o.ok = true; break;
+    case kSi2quater: case kSi13: case 0x1F: case 0x18: case 0x04: case 0x44: case 0x46: case 0x4F: o.ok = true; break;   // SI7, 8, 9, 13alt, 21, 23 (gsmr_si_ext.h)
     case kSi3:
         if (!getLai(m + 5, o.si3.lai)) return false;
         o.hasLai = o.hasSi3 = true;
@@ -298,7 +300,7 @@ bool parseBcch(const uint8_t* m, Bcch& o) {
 const char* siName(int t) {
     switch (t) {
     case kSi1: return "SI1"; case kSi2: return "SI2"; case kSi2bis: return "SI2bis"; case kSi2ter: return "SI2ter"; case kSi2quater: return "SI2quater";
-    case kSi3: return "SI3"; case kSi4: return "SI4"; case kSi13: return "SI13"; default: return "?";
+    case kSi3: return "SI3"; case kSi4: return "SI4"; case kSi13: return "SI13"; case 0x1F: return "SI7"; case 0x18: return "SI8"; case 0x04: return "SI9"; case 0x44: return "SI13alt"; case 0x46: return "SI21"; case 0x4F: return "SI23"; default: return "?";
     }
 }
 

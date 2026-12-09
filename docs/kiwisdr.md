@@ -1,7 +1,7 @@
 # KiwiSDR (network HF receiver)
 
 A KiwiSDR is a software defined receiver that covers 0 to 30 MHz and is reached over the internet or a local network. Many owners make theirs public
-(list: <https://kiwisdr.com/public/>). OnAir uses one as a radio: **Network radios > Type KiwiSDR**, the receiver's address and port (default 8073),
+(list: <https://kiwisdr.com/public/>). OnAir SDR uses one as a radio: **Network radios > Type KiwiSDR**, the receiver's address and port (default 8073),
 the password if the owner set one, **Connect**. **Find KiwiSDR...** downloads the public list when you click it (never at startup) and adds a receiver
 with one click. The password is kept in OnAir's settings (the same file as the rest of the list) and is not shown in a name, a log line or a command.
 
@@ -50,8 +50,10 @@ GPS block, big-endian 16-bit IQ), the commands (`SET auth`, `SET mod=... low_cut
 
 Assumed (marked in `core/src/source/kiwisdr_proto.h`): the path prefix `/kiwi/<time>/SND`; `p=#` for no password; that in IQ mode the tuned frequency is the
 centre of the 12 kHz; I first, Q second (the setting "Swap I and Q" mirrors it if a Kiwi disagrees); the names of the time-limit and kick messages
-(`inactivity_timeout`, `kick_by_admin`); the list's field names and address (below). OnAir was **not tried on a real KiwiSDR**: only against a fake server in
-`tests/source/test_kiwisdr.cpp` (handshake, commands, keepalive, IQ with sequence gaps, short / odd / compressed / oversize frames, busy, bad password,
+(`inactivity_timeout`, `kick_by_admin`). Checked on a real public KiwiSDR (v1.902) on 2026-12-04: the IQ frames (flag 0x08, 512 samples, 20-byte header,
+`sample_rate` 11999 Hz), the waterfall lines (1024 pixels; the start `x_bin_server` is counted in bins of the finest zoom, 14, at every zoom; pixel 0 is
+not a level), MSG messages of 25 to 40 KiB at every connection, and the public list (844 receivers parsed, a trailing comma before `]`). Everything else
+is tested against a fake server in `tests/source/test_kiwisdr.cpp` (handshake, commands, keepalive, IQ with sequence gaps, short / odd / compressed / oversize frames, busy, bad password,
 down, time limit, reconnect pauses, fuzzed parsers, the list parser, the interpolator).
 
 ## The public list

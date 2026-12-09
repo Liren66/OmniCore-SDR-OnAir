@@ -37,7 +37,7 @@ void codecNotLoadedReason(const std::string& id, std::string& status, std::strin
     codec::CodecLookup r;
     if (!codec::lastPluginLookup(id, r)) {
         status = "not_checked";
-        reason = "not loaded yet: no voice mode has asked for this codec since OnAir started";
+        reason = "not loaded yet: no voice mode has asked for this codec since OnAir SDR started";
         return;
     }
     switch (r.status) {
@@ -48,7 +48,7 @@ void codecNotLoadedReason(const std::string& id, std::string& status, std::strin
         return;
     case codec::CodecStatus::LoadFailed:
         status = "load_failed";
-        reason = "the plug-in file is there but would not load (built for another system or processor, or functions missing); OnAir's log says why";
+        reason = "the plug-in file is there but would not load (built for another system or processor, or functions missing); OnAir SDR's log says why";
         return;
     case codec::CodecStatus::Ready:
         status = "found";
@@ -135,6 +135,28 @@ SpecInfo spectrum(ToolCtx& c, int bins) {
     s.clip = j.numOr("clipFraction", 0);
     for (const Json& v : d->arr) s.db.push_back((float)v.num);
     return s;
+}
+
+// The radio's DC spike in a spectrum: the strongest bin within dcGuardHz of the centre, if what stands there is narrow (falls 6 dB within
+// 2 x dcGuardHz). A station tuned onto the centre is wider and stays a signal. top: the strongest bin that is not the spike; dc: the spike
+// (-1e9 when there is none).
+struct SpecTop { float top = -1e9f, dc = -1e9f; size_t dcLo = 1, dcHi = 0; };
+SpecTop specTop(const SpecInfo& s) {
+    SpecTop t;
+    const size_t n = s.db.size();
+    if (!n || s.rateHz <= 0) return t;
+    const double bin = s.rateHz / (double)n, g = std::max(dcGuardHz(s.rateHz), bin);
+    auto off = [&](size_t i) { return ((double)i + 0.5) * bin - s.rateHz / 2; };
+    size_t im = n;
+    for (size_t i = 0; i < n; i++) if (std::fabs(off(i)) <= g && (im == n || s.db[i] > s.db[im])) im = i;
+    if (im < n) {
+        size_t l = im, r = im;
+        while (l > 0 && s.db[l - 1] > s.db[im] - 6) l--;
+        while (r + 1 < n && s.db[r + 1] > s.db[im] - 6) r++;
+        if ((double)(r - l + 1) * bin <= 2 * g) { t.dc = s.db[im]; t.dcLo = l; t.dcHi = r; }
+    }
+    for (size_t i = 0; i < n; i++) if (i < t.dcLo || i > t.dcHi) t.top = std::max(t.top, s.db[i]);
+    return t;
 }
 
 void needSpectrumWait(ToolCtx& c, SpecInfo& s, int bins, double sec) {
@@ -396,13 +418,18 @@ Json foundJson(const Found& g, size_t topN = 3) {
 }
 
 // Scans [startHz, stopHz]: hops across it at the radio's current capture width, identifies every signal in each hop.
-std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t maxSignals, int& hopsDone, std::string& note) {
+// The DC spike at the centre of each hop is left out (it was listed as the strongest "signal" of every hop); the hop centres where a narrow
+// line was left out go to dcSkipped. A range that fits in half the capture window is tuned beside it, so its centre is not blind.
+std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t maxSignals, int& hopsDone, std::string& note,
+                             std::vector<double>* dcSkipped = nullptr) {
     if (!(stopHz > startHz)) throw ToolError("stop must be above start");
     SigCtx x = sigContext(c);
     const double usable = x.rate * 0.8;
     const double span = stopHz - startHz;
+    const double guard = dcGuardHz(x.rate);
     std::vector<double> centres;
-    if (span <= usable) centres.push_back((startHz + stopHz) / 2);
+    if (span <= usable / 2 - 2 * guard) centres.push_back(startHz - 2 * guard);   // the whole range on one side of the spike
+    else if (span <= usable) centres.push_back((startHz + stopHz) / 2);
     else {
         const int need = (int)std::ceil(span / usable);
         if (need > 40) throw ToolError("that range needs " + std::to_string(need) + " hops at the current sample rate (" + std::to_string((long long)(x.rate / 1e6 * 100) / 100.0) +
@@ -427,6 +454,10 @@ std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t m
         hopsDone++;
         for (Found& g : f) {
             if (g.rfHz < startHz - g.bwHz / 2 || g.rfHz > stopHz + g.bwHz / 2) continue;
+            if (dcSpikeAt(g.rfHz - x.rc, g.bwHz, x.rate)) {
+                if (dcSkipped && x.rc >= startHz && x.rc <= stopHz) dcSkipped->push_back(x.rc);
+                continue;
+            }
             bool dup = false;
             for (Found& h : all)
                 if (std::fabs(h.rfHz - g.rfHz) < std::max(5e3, 0.5 * std::max(h.bwHz, g.bwHz))) { if (g.snr > h.snr) h = g; dup = true; break; }
@@ -436,6 +467,39 @@ std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t m
     std::sort(all.begin(), all.end(), [](const Found& a, const Found& b) { return a.snr > b.snr; });
     if (all.size() > maxSignals) all.resize(maxSignals);
     return all;
+}
+
+// ---------------------------------------------------------------- recordings
+// The assistant is told a recording's file name, never its folder (it holds the user's name): a host's "path" becomes "file", at any depth,
+// and a path inside a message is cut to its last part.
+std::string baseName(const std::string& p) {
+    const size_t k = p.find_last_of("/\\");
+    return k == std::string::npos ? p : p.substr(k + 1);
+}
+Json namesOnly(const Json& j) {
+    if (j.isArr()) { Json a = Json::array(); for (const Json& v : j.arr) a.push(namesOnly(v)); return a; }
+    if (!j.isObj()) return j;
+    Json o = Json::object();
+    for (const auto& kv : j.obj) {
+        if (kv.first == "path" && kv.second.isStr()) o.setStr("file", baseName(kv.second.str));
+        else o.set(kv.first, namesOnly(kv.second));
+    }
+    return o;
+}
+Json recordingView(const std::string& hostText) { return namesOnly(hostJson(hostText)); }
+std::string fileNamesOnly(const std::string& msg) {
+    // "a recording is running: C:\\Users\\x\\OnAir-recordings\\onair-....cf32" -> "a recording is running: onair-....cf32"
+    std::string out;
+    size_t i = 0;
+    while (i < msg.size()) {
+        const size_t sp = msg.find(' ', i);
+        const std::string w = msg.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+        out += w.find_first_of("/\\") != std::string::npos ? baseName(w) : w;
+        if (sp == std::string::npos) break;
+        out += ' ';
+        i = sp + 1;
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- diagnostics
@@ -454,8 +518,14 @@ Json diagnose(ToolCtx& c, const Json& st, const Json& tel, const SpecInfo& sp) {
         if (sp.clip > 0.01) add("The input is clipping (" + std::to_string((int)(sp.clip * 100)) + " % of samples at full scale): lower the gain, or an attenuator may be needed.");
         std::vector<float> s = sp.db;
         std::sort(s.begin(), s.end());
-        const float floor = s[s.size() / 2], top = s.back();
-        if (top - floor < 6) add("There is no signal standing out of the noise in the capture window (strongest peak only " + std::to_string((int)(top - floor)) + " dB over the floor): wrong frequency, an antenna problem, or the gain is too low.");
+        const SpecTop stp = specTop(sp);   // the radio's DC spike does not count as a signal
+        const float floor = s[s.size() / 2], top = stp.top;
+        const bool onlyDc = top - floor < 6 && stp.dc - floor >= 15;
+        if (onlyDc && tel.isObj() && tel.boolOr("locked", false))
+            add("The decoder reports a lock, but the only strong line in the capture window is the radio's own DC spike on the exact tuned centre: "
+                "it is probably locked onto that, not onto a station. Use scan_band or identify_signal to find a real signal.");
+        if (top - floor < 6) add("There is no signal standing out of the noise in the capture window (strongest peak only " + std::to_string((int)(top - floor)) + " dB over the floor" +
+                                 (onlyDc ? ", the radio's DC spike on the centre left out" : "") + "): wrong frequency, an antenna problem, or the gain is too low.");
         else if (sp.rms > -12) add("The input level is very high (" + std::to_string((int)sp.rms) + " dBFS): lower the gain to avoid overload.");
         else if (sp.rms < -70 && !adcLevelCompensated()) add("The input level is very low (" + std::to_string((int)sp.rms) + " dBFS): raise the gain.");
     } else add("No spectrum yet: the radio is not delivering samples.");
@@ -501,7 +571,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "list_radios"; t.title = "List radios";
-        t.description = "List the radios and sources OnAir knows (SDRs, the built-in test signal, recordings): index, name, kind, tuning and gain range. Use the index with set_radio / start_receiver.";
+        t.description = "List the radios and sources OnAir SDR knows (SDRs, the built-in test signal, recordings): index, name, kind, tuning and gain range. Use the index with set_radio / start_receiver.";
         t.schema = Schema().done();
         t.readOnly = true; t.idempotent = true;
         t.fn = [](ToolCtx& c, const Json&) {
@@ -626,7 +696,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "list_modes"; t.title = "List decoder modes";
-        t.description = "The decoder modes OnAir has (several hundred): number, id, name, usual band, and well-known frequencies. Use query to narrow it (e.g. 'drm', 'ais', 'weather', 'pager'). Use the id with set_mode.";
+        t.description = "The decoder modes OnAir SDR has (several hundred): number, id, name, usual band, and well-known frequencies. Use query to narrow it (e.g. 'drm', 'ais', 'weather', 'pager'). Use the id with set_mode.";
         t.schema = Schema().add("query", prop("string", "Words to look for in the mode name or id.")).add("limit", prop("integer", "At most this many (default 40, at most 200).")).done();
         t.readOnly = true; t.idempotent = true;
         t.fn = [](ToolCtx& c, const Json& a) {
@@ -699,11 +769,19 @@ std::vector<Tool> makeTools() {
             const size_t mx = (size_t)std::max(1.0, std::min(60.0, a.numOr("max_signals", 20)));
             int hops = 0;
             std::string note;
-            const std::vector<Found> f = scanRange(c, lo, hi, mx, hops, note);
+            std::vector<double> dc;
+            const std::vector<Found> f = scanRange(c, lo, hi, mx, hops, note, &dc);
             Json o = Json::object();
             o.setNum("start_mhz", lo / 1e6);
             o.setNum("stop_mhz", hi / 1e6);
             o.setNum("hops", hops);
+            if (!dc.empty()) {
+                // say where the scan is blind instead of listing the radio's own spike as a signal
+                Json d = Json::array();
+                for (double h : dc) d.push(Json::number(std::round(h) / 1e6));
+                o.set("dc_spike_left_out_mhz", d);
+                o.setNum("dc_spike_guard_khz", std::round(dcGuardHz(c.eng ? c.eng->sampleRate() : 0) / 100) / 10);
+            }
             Json arr = Json::array();
             for (const Found& g : f) arr.push(foundJson(g));
             o.setNum("signals_found", (double)f.size());
@@ -720,7 +798,7 @@ std::vector<Tool> makeTools() {
         t.description = "Work out what the signal at a frequency is (modulation, bandwidth, symbol rate, ranked candidate modes with confidence and the evidence). Without bandwidth_khz it looks for the signal nearest to the frequency in the current capture window.";
         t.schema = Schema()
                        .add("frequency_mhz", prop("number", "Frequency of the signal in MHz."), true)
-                       .add("bandwidth_khz", prop("number", "Width of the signal in kHz if you know it (e.g. 10 for DRM, 8000 for DVB-T); omit to let OnAir find it."))
+                       .add("bandwidth_khz", prop("number", "Width of the signal in kHz if you know it (e.g. 10 for DRM, 8000 for DVB-T); omit to let OnAir SDR find it."))
                        .done();
         t.readOnly = false;
         t.fn = [](ToolCtx& c, const Json& a) {
@@ -828,7 +906,7 @@ std::vector<Tool> makeTools() {
                 o.setBool("locked", false);
                 o.setStr("result", "no_decodable_signal");
                 o.set("steps", steps);
-                o.setStr("note", "No signal was found that OnAir can decode in this range. Try a wider range, another time of day (HF propagation changes), or check the antenna and gain (get_receiver_health).");
+                o.setStr("note", "No signal was found that OnAir SDR can decode in this range. Try a wider range, another time of day (HF propagation changes), or check the antenna and gain (get_receiver_health).");
                 return o;
             }
             steps.push(Json::string("mode " + pick->name + " at " + std::to_string(pickHz / 1e6) + " MHz"));
@@ -919,7 +997,8 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "get_spectrum"; t.title = "Spectrum";
-        t.description = "The current spectrum of the capture window: centre, span, noise floor, the strongest peaks (frequency, dB over the floor, rough width) and optionally the bins (dBFS) downsampled to at most 512 values.";
+        t.description = "The current spectrum of the capture window: centre, span, noise floor, the strongest peaks (frequency, dB over the floor, rough width) and optionally the bins (dBFS) downsampled to at most 512 values. "
+                        "The radio's own DC spike on the exact centre is not a peak; its level is given apart (dc_spike_over_floor_db).";
         t.schema = Schema()
                        .add("bins", prop("integer", "Resolution used to look for peaks (default 512, 16 to 4096)."))
                        .add("include_bins", prop("boolean", "Also return the downsampled bins (at most 256 values, default false)."))
@@ -942,9 +1021,12 @@ std::vector<Tool> makeTools() {
             o.setNum("noise_floor_dbfs", std::round(floor * 10) / 10);
             o.setNum("rms_dbfs", std::round(s.rms * 10) / 10);
             o.setNum("clip_fraction", s.clip);
-            // peaks: local maxima 8 dB over the floor; width where it falls 6 dB
+            // peaks: local maxima 8 dB over the floor; width where it falls 6 dB. The DC spike on the centre is reported apart, not as a peak.
+            const SpecTop st = specTop(s);
+            if (st.dc >= floor + 8) o.setNum("dc_spike_over_floor_db", std::round((st.dc - floor) * 10) / 10);
             std::vector<std::pair<float, size_t>> pk;
-            for (size_t i = 1; i + 1 < n; i++) if (s.db[i] >= floor + 8 && s.db[i] >= s.db[i - 1] && s.db[i] > s.db[i + 1]) pk.push_back({s.db[i], i});
+            for (size_t i = 1; i + 1 < n; i++)
+                if (s.db[i] >= floor + 8 && s.db[i] >= s.db[i - 1] && s.db[i] > s.db[i + 1] && (i < st.dcLo || i > st.dcHi)) pk.push_back({s.db[i], i});
             std::sort(pk.begin(), pk.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
             std::vector<size_t> taken;
             Json arr = Json::array();
@@ -1001,15 +1083,23 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "start_recording"; t.title = "Start recording";
-        t.description = "Start recording the raw IQ samples or the demodulated audio. The file is kept by the program (you get its name, not a path).";
-        t.schema = Schema().add("kind", enumProp("What to record.", {"iq", "audio"}), true).done();
+        t.description = "Start recording the raw IQ samples or the demodulated audio. The file is kept by the program (you get its name, not a path). "
+                        "It stops by itself after max_seconds (default 60): IQ at a few Msps is tens of MB a second. stop_recording ends it earlier.";
+        t.schema = Schema()
+                       .add("kind", enumProp("What to record.", {"iq", "audio"}), true)
+                       .add("max_seconds", prop("number", "Stop by itself after this many seconds (default 60, 1 to 3600)."))
+                       .done();
         t.fn = [](ToolCtx& c, const Json& a) {
             const std::string k = a.strOr("kind");
             if (k != "iq" && k != "audio") throw ToolError("kind must be 'iq' or 'audio'");
+            const double maxS = a.has("max_seconds") ? needNum(a, "max_seconds") : 60;
+            if (maxS < 1 || maxS > 3600) throw ToolError("max_seconds must be 1 to 3600");
             std::string err;
-            if (!c.host.recordStart(k, err)) throw ToolError("recording: " + err);
+            if (!c.host.recordStart(k, err)) throw ToolError("recording: " + fileNamesOnly(err));
+            if (c.recordingLimit) c.recordingLimit(maxS);
             Json o = Json::object();
-            o.set("recording", hostJson(c.host.recordingJson()));
+            o.set("recording", recordingView(c.host.recordingJson()));
+            o.setNum("stops_by_itself_after_s", maxS);
             return o;
         };
         add(t);
@@ -1022,9 +1112,10 @@ std::vector<Tool> makeTools() {
         t.idempotent = true;
         t.fn = [](ToolCtx& c, const Json&) {
             std::string err;
-            if (!c.host.recordStop(err)) throw ToolError("recording: " + err);
+            if (c.recordingLimit) c.recordingLimit(0);
+            if (!c.host.recordStop(err)) throw ToolError("recording: " + fileNamesOnly(err));
             Json o = Json::object();
-            o.set("recording", hostJson(c.host.recordingJson()));
+            o.set("recording", recordingView(c.host.recordingJson()));
             return o;
         };
         add(t);
@@ -1039,7 +1130,7 @@ std::vector<Tool> makeTools() {
             const std::string j = c.host.recordingJson();
             if (j.empty()) throw ToolError("this host has no recorder");
             Json o = Json::object();
-            o.set("recording", hostJson(j));
+            o.set("recording", recordingView(j));
             return o;
         };
         add(t);
@@ -1047,7 +1138,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "search_frequencies"; t.title = "Search the frequency database";
-        t.description = "Search OnAir's built-in database of well-known frequencies (broadcast, aviation, marine, ham, satellites, beacons, utility ...). Query words match name, notes, mode, region and category; a number matches a frequency in MHz ('15', '162.4').";
+        t.description = "Search OnAir SDR's built-in database of well-known frequencies (broadcast, aviation, marine, ham, satellites, beacons, utility ...). Query words match name, notes, mode, region and category; a number matches a frequency in MHz ('15', '162.4').";
         t.schema = Schema()
                        .add("query", prop("string", "Words or a frequency in MHz."))
                        .add("mode", prop("string", "Limit to one mode id (see list_modes)."))
@@ -1102,7 +1193,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "get_codec_status"; t.title = "Voice codec status";
-        t.description = "Which user-installed voice codecs are present (OnAir ships none; digital voice modes need the user to install a codec plug-in, see docs/CODECS.md). Shows per codec whether "
+        t.description = "Which user-installed voice codecs are present (OnAir SDR ships none; digital voice modes need the user to install a codec plug-in, see docs/CODECS.md). Shows per codec whether "
                         "its plug-in file is installed, whether it is loaded (in use) and, when installed but not loaded, why (status, reason), and which modes need it. Does not load or run anything.";
         t.schema = Schema().done();
         t.readOnly = true; t.idempotent = true;
@@ -1136,7 +1227,7 @@ std::vector<Tool> makeTools() {
             }
             Json o = Json::object();
             o.set("codecs", arr);
-            o.setStr("note", "OnAir never ships patented speech codecs; the user installs them (docs/CODECS.md). The AI cannot install one.");
+            o.setStr("note", "OnAir SDR never ships patented speech codecs; the user installs them (docs/CODECS.md). The AI cannot install one.");
             return o;
         };
         add(t);
@@ -1233,6 +1324,12 @@ std::vector<Tool> makeTools() {
 
 } // namespace
 
+double dcGuardHz(double rateHz) { return std::max(6e3, 3.0 * rateHz / 4096); }
+bool dcSpikeAt(double offsetHz, double bwHz, double rateHz) {
+    const double g = dcGuardHz(rateHz);
+    return std::fabs(offsetHz) <= g && bwHz <= 2 * g;
+}
+
 const std::vector<Tool>& allTools() {
     static const std::vector<Tool> t = makeTools();
     return t;
@@ -1285,9 +1382,9 @@ Json bandPlanFor(double hz) {
 
 std::string guideText() {
     return
-        "OnAir MCP guide for AI assistants\n"
+        "OnAir SDR MCP guide for AI assistants\n"
         "\n"
-        "OnAir is a software-defined-radio receiver with several hundred decoder modes. You drive it with tools.\n"
+        "OnAir SDR is a software-defined-radio receiver with several hundred decoder modes. You drive it with tools.\n"
         "\n"
         "Typical flow for 'find X around F MHz and decode it':\n"
         "1. get_status / list_radios: is a radio there and running? (A radio index 'Test signal' is a built-in synthetic signal, not real RF.)\n"
@@ -1297,7 +1394,7 @@ std::string guideText() {
         "4. If it does not lock: get_receiver_health gives plain-language hints (gain, clipping, wrong frequency, sample rate).\n"
         "\n"
         "Notes:\n"
-        "- Every tool call is shown to the user in OnAir's AI activity log.\n"
+        "- Every tool call is shown to the user in OnAir SDR's AI activity log.\n"
         "- Frequencies are in MHz. HF (3-30 MHz) needs a radio that covers it (HackRF, RSP, RX-888 ... not a plain RTL-SDR without an upconverter).\n"
         "- Digital voice modes need a codec the user installs themselves (get_codec_status). Encrypted traffic is never decoded.\n"
         "- There are no transmit tools unless the user switched on 'Allow transmit' for the assistant.\n"

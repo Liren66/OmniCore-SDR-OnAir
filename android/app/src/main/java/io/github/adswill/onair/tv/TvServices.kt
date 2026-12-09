@@ -79,7 +79,7 @@ fun interface DecoderCatalog {
 }
 
 /** The decoder name shown when the picture or sound comes from the user-installed add-on. */
-const val ADDON_DECODER = "OnAir add-on (user-installed)"
+const val ADDON_DECODER = "OnAir SDR add-on (user-installed)"
 
 /** How a stream of the service will be handled on this phone. */
 sealed class Playability {
@@ -108,6 +108,7 @@ fun audioFormatOf(s: TvStream, firstPayload: ByteArray? = null): AudioFormat? = 
     s.streamType == 0x0F -> AudioFormat.AAC_ADTS
     s.streamType == 0x11 -> AudioFormat.AAC_LATM
     s.streamType == 0x03 || s.streamType == 0x04 -> AudioFormat.MPEG_AUDIO
+    s.streamType == 0x14 || s.codec.uppercase().startsWith("DRA") -> AudioFormat.DRA
     s.streamType == 0x81 || s.codec == "AC-3" -> AudioFormat.AC3
     s.streamType == 0x87 || s.codec == "E-AC-3" -> AudioFormat.EAC3
     s.codec == "AAC" || s.codec == "HE-AAC" -> detectAac(firstPayload) ?: AudioFormat.AAC_ADTS
@@ -126,13 +127,14 @@ fun detectAac(b: ByteArray?): AudioFormat? {
 }
 
 /** The decoder name shown for MPEG audio layer II when the phone has none: the app's own (Mp2Decoder). */
-const val BUILTIN_MP2 = "OnAir MP2 decoder (built in)"
+const val BUILTIN_MP2 = "OnAir SDR MP2 decoder (built in)"
 
 /** The MIME type the phone's decoder must offer for an audio format (MPEG audio: layer II, by far the common one in broadcasting). */
 fun audioMimeOf(f: AudioFormat): String = when (f) {
     AudioFormat.AAC_ADTS, AudioFormat.AAC_LATM -> "audio/mp4a-latm"
     AudioFormat.AC3 -> "audio/ac3"
     AudioFormat.EAC3 -> "audio/eac3"
+    AudioFormat.DRA -> "audio/dra"
     AudioFormat.MPEG_AUDIO -> MpegAudioFramer.MIME_MPEG_L2
 }
 
@@ -146,7 +148,7 @@ fun videoPlayability(s: TvStream, cat: DecoderCatalog): Playability {
 }
 
 /** The add-on's name for a Dolby format ("ac3" / "eac3"), or null for any other. */
-fun addonAudioName(f: AudioFormat): String? = when (f) { AudioFormat.AC3 -> "ac3"; AudioFormat.EAC3 -> "eac3"; else -> null }
+fun addonAudioName(f: AudioFormat): String? = when (f) { AudioFormat.AC3 -> "ac3"; AudioFormat.EAC3 -> "eac3"; AudioFormat.DRA -> "dra"; else -> null }
 
 fun audioPlayability(s: TvStream, cat: DecoderCatalog, firstPayload: ByteArray? = null): Playability {
     if (s.scrambled) return Playability.Scrambled
@@ -164,12 +166,12 @@ fun audioPlayability(s: TvStream, cat: DecoderCatalog, firstPayload: ByteArray? 
 fun playabilityNotes(service: TvService, audio: TvStream?, cat: DecoderCatalog): List<String> {
     val out = ArrayList<String>()
     if (service.scrambled) {
-        out += "${service.title} is scrambled (pay TV). OnAir does not descramble, so it cannot be shown."
+        out += "${service.title} is scrambled (pay TV). OnAir SDR does not descramble, so it cannot be shown."
         return out
     }
     val v = service.video
     if (v != null) when (val p = videoPlayability(v, cat)) {
-        is Playability.NoDecoder -> out += "This phone has no ${p.codecLabel} video decoder, so there is no picture. OnAir uses the phone's own decoders and ships none."
+        is Playability.NoDecoder -> out += "This phone has no ${p.codecLabel} video decoder, so there is no picture. OnAir SDR uses the phone's own decoders and ships none."
         is Playability.NotHandled -> out += notHandledNote(p.codecLabel, v.streamType, video = true)
         Playability.Scrambled -> out += "The video of ${service.title} is scrambled: no picture."
         is Playability.Plays -> {}
@@ -177,7 +179,8 @@ fun playabilityNotes(service: TvService, audio: TvStream?, cat: DecoderCatalog):
     if (audio == null) {
         if (service.audio.isEmpty()) out += "This service has no sound track." else out += "None of the sound tracks of ${service.title} can be played on this phone."
     } else when (val p = audioPlayability(audio, cat)) {
-        is Playability.NoDecoder -> out += "This phone has no ${p.codecLabel} sound decoder, so there is no sound." +
+        is Playability.NoDecoder -> out += if (p.mime == "audio/dra") notHandledNote(p.codecLabel, audio.streamType, video = false)   // DRA: only the add-on plays it
+            else "This phone has no ${p.codecLabel} sound decoder, so there is no sound." +
             (if (p.mime == "audio/ac3" || p.mime == "audio/eac3") " Dolby decoders come with some phones only." else "")
         is Playability.NotHandled -> out += notHandledNote(p.codecLabel, audio.streamType, video = false)
         Playability.Scrambled -> out += "The sound of ${service.title} is scrambled: no sound."
@@ -197,10 +200,10 @@ fun notHandledNote(codecLabel: String, streamType: Int, video: Boolean): String 
     val dra = c.startsWith("DRA")
     val what = if (video) "picture" else "sound"
     return when {
-        avs && video -> "${if (c.startsWith("AVS")) codecLabel else "AVS/AVS+"} video: Android phones have no decoder for it and OnAir ships none, so there is no picture here. " +
-            "On the desktop, OnAir shows it with the AVS+ add-on you install yourself (docs/CODECS.md)."
-        dra && !video -> "DRA sound: Android phones have no decoder for it and OnAir ships none, so there is no sound here. " +
-            "On the desktop, OnAir plays it with the DRA add-on you install yourself (docs/CODECS.md)."
+        avs && video -> "${if (c.startsWith("AVS")) codecLabel else "AVS/AVS+"} video: Android phones have no decoder for it and OnAir SDR ships none, so there is no picture here. " +
+            "On the desktop, OnAir SDR shows it with the AVS+ add-on you install yourself (docs/CODECS.md)."
+        dra && !video -> "DRA sound: Android phones have no decoder for it and OnAir SDR ships none, so there is no sound here. " +
+            "On the desktop, OnAir SDR plays it with the DRA add-on you install yourself (docs/CODECS.md)."
         else -> "$codecLabel ${if (video) "video" else "sound"} is not handed to the phone's decoders (Android has no decoder for it): no $what."
     }
 }

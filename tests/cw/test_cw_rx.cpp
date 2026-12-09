@@ -7,6 +7,7 @@
 #include "dect2/cw/cw_gen.h"
 #include "dect2/cw/cw_rx.h"
 #include "dect2/cw/cw_tel.h"
+#include "dect2/dsp/exact_resampler.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -19,7 +20,7 @@ constexpr double kOff = -20000;   // the dial sits 20 kHz below the centre, as w
 
 struct Run { CwTelemetry t; double toneRms = 0; };
 
-static Run run(const std::vector<CwGenSignal>& sigs, double secs, double cfo = 0, double focusHz = 1e9, bool tone = false, bool toneOn = true) {
+static Run run(const std::vector<CwGenSignal>& sigs, double secs, double cfo = 0, double focusHz = 1e9, bool tone = false, bool toneOn = true, bool single = false) {
     CwGenConfig c;
     c.rate = kRate; c.dialOffsetHz = kOff; c.cfoHz = cfo; c.signals = sigs; c.seed = 11;
     CwGenerator g(c);
@@ -27,6 +28,7 @@ static Run run(const std::vector<CwGenSignal>& sigs, double secs, double cfo = 0
     r.setSilent(true);
     r.configure(kRate);
     r.setSignalOffset(kOff);
+    r.setSingle(single);
     Run res;
     double e = 0; size_t ne = 0;
     if (tone) { r.setSidetone(toneOn); r.setSidetoneTap([&](const float* x, size_t n) { for (size_t i = 0; i < n; i++) e += (double)x[i] * x[i]; ne += n; }); }
@@ -65,7 +67,37 @@ static void expect(const char* name, const CwTelemetry& t, double hz, const std:
     CHECK(wpm <= 0 || std::fabs(s->wpm - wpm) < 0.12 * wpm, "%s %+.0f Hz: %.1f WPM, sent %.0f", name, hz, s->wpm, wpm);
 }
 
+// VLF through a sound card: a 48 kHz capture is interpolated up (x2, x3 to 288 kHz) to the rate the receiver needs, as the engine does for audio sources.
+// The decoder works on the baseband, so the same Morse decodes whatever the RF frequency (SAQ Grimeton, 17.2 kHz, is just a carrier at the dial).
+static void vluSoundCard() {
+    CwGenConfig c;
+    c.rate = 48000; c.dialOffsetHz = kOff; c.signals = {sig(1000, 18, "CQ CQ DE SAQ SAQ SAQ", 30)}; c.seed = 5;
+    CwGenerator g(c);
+    ExactResampler r1, r2;
+    CHECK(r1.configure(48000, 96000) && r2.configure(96000, 288000), "resamplers");
+    CwReceiver r;
+    r.setSilent(true);
+    r.configure(288000);
+    r.setSignalOffset(kOff);
+    CHECK(r.ready(), "288 kHz is enough for the receiver");
+    std::vector<cf32> x(4800), a, b;
+    CwTelemetry last;
+    uint64_t seq = 0;
+    for (int i = 0; i < 400; i++) {
+        g.generate(x.data(), x.size());
+        a.clear(); b.clear();
+        r1.process(x.data(), x.size(), a);
+        r2.process(a.data(), a.size(), b);
+        r.feed(b.data(), b.size());
+        CwTelemetry tt;
+        if (r.telemetry(tt, seq)) { seq = tt.seq; last = std::move(tt); }
+    }
+    const CwSignal* s = nearBy(last, 1000);
+    CHECK(s && s->text.find("DE SAQ SAQ") != std::string::npos, "48 kHz sound card: \"%s\"", s ? s->text.c_str() : "(no signal)");
+}
+
 int main() {
+    vluSoundCard();
     const ModeTuning mt = cwTuning();
     CHECK(mt.stdMode == 36 && std::string(mt.id) == "cw", "tuning");
     int nb = 0;
@@ -129,6 +161,13 @@ int main() {
         CHECK(r.toneRms > 0.02, "sidetone rms %.3f", r.toneRms);
         const Run q = run({sig(1200, 25, "TEST DL1XYZ", 25)}, 8, 0, 1210, true, false);
         CHECK(q.toneRms == 0, "sidetone off: audio rms %.3f", q.toneRms);
+    }
+    {   // single frequency: only the picked signal gets a decoder, the other one is left alone
+        const Run r = run({sig(-2000, 20, "CQ DE LY2ABC K", 25), sig(1200, 25, "TEST DL1XYZ", 25)}, 14, 0, 1210, false, true, true);
+        CHECK(r.t.signals.size() == 1, "single: %zu signals", r.t.signals.size());
+        const CwSignal* f = cwFocus(r.t);
+        CHECK(f && std::fabs(f->offsetHz - 1200) < 30, "single focus %+.0f", f ? f->offsetHz : 0.0);
+        CHECK(f && f->text.find("TEST") != std::string::npos, "single text \"%s\"", f ? f->text.c_str() : "");
     }
     printf(fails ? "cw rx: %d FAILED\n" : "cw rx: all passed\n", fails);
     return fails ? 1 : 0;

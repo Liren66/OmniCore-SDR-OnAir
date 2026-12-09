@@ -108,6 +108,7 @@ const std::set<std::string>& restrictedKnownKinds() {
     "crossfire",    // 4.8: TBS Crossfire identification; blocked until the owner approves it for web listeners
     "sidewalk",     // 4.8: Amazon Sidewalk FSK link; blocked until the owner approves it for web listeners
     "p3i",          // 4.8: PilotAware P3i traffic awareness; blocked until the owner approves it for web listeners
+    "thuraya",      // 5.1: Thuraya GMR-1 satellite phone downlink; blocked until the owner approves it for web listeners
     "auracast",     // 4.8: Auracast (LE Audio broadcast); blocked until the owner approves it for web listeners
     "lrfhss",   // 4.8: LR-FHSS (LoRa satellite uplink); blocked until the owner approves it for web listeners
     "whart",        // 4.8: WirelessHART monitor; blocked until the owner approves it for web listeners
@@ -139,7 +140,7 @@ const char* legalNoticeText() {
            "In many countries it is an offence to disclose, publish or pass on the content of radio messages that are not meant for the general "
            "public (for example the EU member states' telecommunications laws, the UK Wireless Telegraphy Act 2006 s.48, the US 47 U.S.C. 605 and "
            "the ECPA). Pager messages often carry personal and medical data. Turning a decoder on here makes its output available to everyone who "
-           "can open your OnAir Web page. You, the host, are responsible for what your server makes available. OnAir never decodes encrypted "
+           "can open your OnAir Web page. You, the host, are responsible for what your server makes available. OnAir SDR never decodes encrypted "
            "traffic and never gives web listeners keys. By accepting you confirm that you have checked this and take that responsibility.";
 }
 

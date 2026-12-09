@@ -378,7 +378,7 @@ inline const char* usbErrorMeaning(int code, bool windows = kOnWindows) {
     case -3:
         if (windows) return "Windows refused access: another program has the radio open, or the radio does not have the WinUSB driver.";
 #ifdef __linux__
-        return "This user has no permission to open the radio: OnAir's udev rules are not installed.";
+        return "This user has no permission to open the radio: OnAir SDR's udev rules are not installed.";
 #else
         return "Access was refused: another program may be using the radio.";
 #endif
@@ -650,6 +650,7 @@ bool limeLibraryState(std::string* path, int* radios);   // LimeSuite: loaded or
 std::string sdrplayApiProblem(bool radioOnBus);   // one-line reason a plugged-in RSP is not listed, "" if none
 bool sdrplayApiInstalled();   // the SDRplay API library (sdrplay_api.dll / libsdrplay_api) was found
 bool rsaApiInstalled();       // Tektronix's RSA API library (RSA_API) was found (source_rsa.cpp)
+bool signalHoundApiInstalled();   // one of Signal Hound's API libraries (bb_api, sp_api, sm_api) was found (source_signalhound.cpp)
 bool spectranApiInstalled();  // Aaronia's RTSA API library (AaroniaRTSAAPI, from the RTSA-Suite PRO) was found (source_spectran.cpp)
 std::unique_ptr<IqSource> makeRtl(const DeviceInfo& d);
 std::unique_ptr<IqSource> makeAirspy(const DeviceInfo& d);

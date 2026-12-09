@@ -1,6 +1,6 @@
-# OnAir documentation index
+# OnAir SDR documentation index
 
-The user guides and notes that live in the repository. The same text is on the [wiki](https://github.com/adswill/OnAir/wiki) and at [on-air.dev/docs](https://on-air.dev/docs/). The main README is [../README.md](../README.md); radios are in [../DEVICES.md](../DEVICES.md); the code layout is in [../ARCHITECTURE.md](../ARCHITECTURE.md).
+The user guides and notes that live in the repository. The same text is on the [wiki](https://github.com/adswill/OnAir-SDR/wiki) and at [on-air.dev/docs](https://on-air.dev/docs/). The main README is [../README.md](../README.md); radios are in [../DEVICES.md](../DEVICES.md); the code layout is in [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
 
 **Start here (OnAir 4.1.0):**
@@ -87,6 +87,7 @@ The table below is the list of topic pages.
 | [cats.md](cats.md) | CATS | Balloon packet radio, 9600 baud 2-FSK: callsign, time, position, altitude, comment (clean packets only; simulated signals). |
 | [crossfire.md](crossfire.md) | TBS Crossfire | 868 / 915 MHz RC link identified from its 150 Hz hop pattern: band, packet rate, hop channels, level (identification only; simulated signals). |
 | [sidewalk.md](sidewalk.md) | Amazon Sidewalk | Sub-GHz 50 kbit/s FSK: beacons and message headers on every 200 kHz channel at once, payloads encrypted (simulated signals). |
+| [thuraya.md](thuraya.md) | Thuraya | GMR-1 satellite phone downlink, 1525 - 1559 MHz: every carrier of a spot beam, system information, paging, assignments, cell broadcast, clear call setup (simulated signals). |
 | [p3i.md](p3i.md) | PilotAware P3i | 869.525 MHz 2-FSK traffic awareness: ICAO address, position, altitude, speed and track on a table and map (simulated signals). |
 | [dvbnip.md](dvbnip.md) | DVB-NIP | Native IP over DVB-S2 (ETSI TS 103 876): announcement channel, service lists, files you can save (ROUTE, IPv6 and DASH playback not covered; simulated signals). |
 | [whart.md](whart.md) | WirelessHART | Industrial 2.4 GHz mesh: networks, devices, packet types and advertisements from the headers (payloads encrypted; simulated signals). |

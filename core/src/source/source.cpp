@@ -49,6 +49,10 @@ namespace dect2 {
 
 // hackrf_usb.cpp
 std::unique_ptr<IqSource> makeUsbHackrfSource(const std::string& serial);
+#ifdef __EMSCRIPTEN__
+std::unique_ptr<IqSource> webUsbWorkerSource(std::unique_ptr<IqSource> inner);   // hackrf_usb.cpp: USB work off the page's main thread
+std::unique_ptr<TxSink> webUsbWorkerTxSink(std::unique_ptr<TxSink> inner);
+#endif
 std::vector<DeviceInfo> listUsbHackrfDevices(std::string& err);
 uint32_t hackrfAutoFilterHz(double sampleRate, double channelMhz);
 void hackrfBoardRange(int id, double& lo, double& hi);
@@ -286,6 +290,7 @@ public:
     bool retune(const TuneSettings& s, std::string& err) override { return impl_ ? impl_->retune(s, err) : false; }
     double sampleRate() const override { return impl_ ? impl_->sampleRate() : 0; }
     bool realtimeHardware() const override { return true; }
+    std::string statusNote() const override { return impl_ ? impl_->statusNote() : std::string(); }
 private:
     std::string serial_;
     std::unique_ptr<IqSource> impl_;
@@ -686,6 +691,11 @@ std::vector<DeviceInfo> listRadios(std::string& err) {
         for (const auto& o : out) if (o.kind == d.kind && o.board == d.board && o.nativeArgs == d.nativeArgs && o.soapyArgs == d.soapyArgs) dup = true;
         if (!dup) out.push_back(d);
     }
+    for (auto& d : onAirTxDevices()) {   // OnAir's own transmitter over the network: one click on the receiver, nothing to type
+        bool dup = false;
+        for (const auto& o : out) if (o.kind == d.kind && o.board == d.board && o.nativeArgs == d.nativeArgs) dup = true;
+        if (!dup) out.push_back(d);
+    }
     for (auto& d : hamlibRigDevices(hamlibRigs())) out.push_back(d);
     for (auto& d : synthGroupDevices(out)) out.push_back(d);   // the radio groups the user saved whose members are here (synth_group.h)
     const std::vector<std::string> hid = hiddenRadios();
@@ -703,7 +713,11 @@ std::unique_ptr<IqSource> makeSource(const DeviceInfo& d) {
 #ifdef DECT2_HAVE_SOAPY
     case DeviceInfo::Soapy: return makeSoapySource(d);
 #endif
+#ifdef __EMSCRIPTEN__
+    case DeviceInfo::Native: return webUsbWorkerSource(makeNativeSource(d));   // the browser: libusb only off the main thread
+#else
     case DeviceInfo::Native: return makeNativeSource(d);
+#endif
     case DeviceInfo::Synthetic: return std::make_unique<SyntheticSource>();
     case DeviceInfo::Audio: return makeAudioSource(d);
     case DeviceInfo::Hamlib: return makeHamlibSource(d);
@@ -721,7 +735,11 @@ std::unique_ptr<TxSink> makeTxSink(const DeviceInfo& d) {
     if (!d.canTransmit) return nullptr;
     switch (d.kind) {
     case DeviceInfo::HackRF: return makeUsbHackrfTxSink(d.serial);
+#ifdef __EMSCRIPTEN__
+    case DeviceInfo::Native: return webUsbWorkerTxSink(makeNativeTxSink(d));
+#else
     case DeviceInfo::Native: return makeNativeTxSink(d);
+#endif
 #ifdef DECT2_HAVE_SOAPY
     case DeviceInfo::Soapy: return makeSoapyTxSink(d);
 #endif

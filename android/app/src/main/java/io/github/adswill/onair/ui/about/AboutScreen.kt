@@ -83,14 +83,14 @@ fun AboutContent(
         when (tab) {
             0 -> Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(OnAirIcons.Glyph, contentDescription = null, tint = p.accent, modifier = Modifier.size(72.dp))
-                Text("OnAir", color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.HERO.sp, fontWeight = FontWeight.SemiBold,
+                Text("OnAir SDR", color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.HERO.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() })
                 Text(version, color = p.muted, fontFamily = Mono, fontSize = TypeScale.BODY.sp)
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.about_text, version), color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PanelButton(stringResource(R.string.about_source)) { onLink("https://github.com/adswill/OnAir") }
+                    PanelButton(stringResource(R.string.about_source)) { onLink("https://github.com/adswill/OnAir-SDR") }
                     PanelButton(stringResource(R.string.about_support)) { onLink("https://ko-fi.com/adswill") }
                 }
             }

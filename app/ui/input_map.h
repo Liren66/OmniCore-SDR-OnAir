@@ -228,7 +228,7 @@ inline int zoomAxes(Wheel w) { return w == Wheel::ZoomBoth ? 3 : w == Wheel::Zoo
 
 // The tuning steps the Step action and the wheel use (Hz). 0 in the settings: the mode's own step (the click snap)
 inline const std::vector<int>& stepList() {
-    static const std::vector<int> s = {10, 100, 500, 1000, 5000, 6250, 8330, 10000, 12500, 25000, 100000, 200000, 1000000};
+    static const std::vector<int> s = {10, 100, 500, 1000, 5000, 6250, 8330, 10000, 12500, 15000, 25000, 100000, 200000, 1000000};
     return s;
 }
 
@@ -498,7 +498,7 @@ inline void loadWheel(Settings& s, Area a, const std::string& t) {
 //   wheel.spectrum = 01002
 // importText() starts from the defaults, so a file that lists only some actions leaves the others at their defaults.
 inline std::string exportText(const Settings& s) {
-    std::string o = "# OnAir keyboard and mouse bindings. One action per line: name = key[, second key]. none clears a key.\n";
+    std::string o = "# OnAir SDR keyboard and mouse bindings. One action per line: name = key[, second key]. none clears a key.\n";
     for (int i = 0; i < kActions; i++) {
         o += defs()[i].id_s;
         o += " = " + bindingSpec(s.bind[i]);

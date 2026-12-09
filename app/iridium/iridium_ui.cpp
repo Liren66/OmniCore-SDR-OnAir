@@ -5,6 +5,7 @@
 // counters and burst rates, the ring alert list, the pager messages with a text panel, the Iridium time, and a burst scatter
 // (time against frequency) of the last 2 s.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "iridium_sky.h"
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
@@ -49,6 +50,10 @@ struct State {
     char netHost[64] = "127.0.0.1";
     int netPort = 4242;
     std::string netErr;
+    char unkName[256] = "iridium_unknown.txt";   // unknown-burst log, in the recordings folder unless a full path is typed
+    std::string unkErr;
+    bool unkOn = false, unkClips = true, unkTried = false;
+    int unkCapMb = 450;
 };
 State S;
 
@@ -67,6 +72,11 @@ void loadState() {
     S.netTcp = d.getI("iridiumNetTcp", 0) != 0;
     S.fileAuto = d.getI("iridiumBitsOn", 0) != 0;
     S.netPort = (int)d.getI("iridiumNetPort", 4242);
+    const std::string un = d.getS("iridiumUnkName", "iridium_unknown.txt");
+    snprintf(S.unkName, sizeof S.unkName, "%s", un.empty() ? "iridium_unknown.txt" : un.c_str());
+    S.unkOn = d.getI("iridiumUnkOn", 0) != 0;
+    S.unkClips = d.getI("iridiumUnkClips", 1) != 0;
+    S.unkCapMb = (int)std::max<int64_t>(1, d.getI("iridiumUnkCapMb", 450));
     const std::string nh = d.getS("iridiumNetHost", "127.0.0.1");
     snprintf(S.netHost, sizeof S.netHost, "%s", nh.empty() ? "127.0.0.1" : nh.c_str());
 }
@@ -138,6 +148,11 @@ void mapView(App& a, ImVec2 size) {
             const float age = (float)(t.timeSec - p.time);
             const float al = std::max(0.25f, 1.f - age / 120.f);
             dl->AddCircleFilled(adsbmap::project(p.lat, p.lon), 2.5f * gUi, satColour(p.sat, 0.6f * al));
+            if (age < 120.f) {   // approximate spot-beam footprint, about 400 km across, fading out with age
+                const ImVec2 c0 = adsbmap::project(p.lat, p.lon), c1 = adsbmap::project(std::min(85.f, p.lat + 1.8f), p.lon);
+                const float r = std::hypot(c1.x - c0.x, c1.y - c0.y);
+                if (r > 2.f) dl->AddCircle(c0, r, satColour(p.sat, 0.45f * (1.f - age / 120.f)), 48, 1.f);
+            }
         }
         std::map<int, std::vector<ImVec2>> tracks;
         for (const auto& p : t.positions) if (p.satellite) tracks[p.sat].push_back(adsbmap::project(p.lat, p.lon));
@@ -414,7 +429,7 @@ void scatter(App& a, ImVec2 size, bool legend = true) {
 
 void ringAlerts(App& a) {
     const IridiumTelemetry& t = a.rx.iridium;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu ring alerts kept, %llu TMSIs paged in all (the identities are on the Pager tab)", t.ringAlerts.size(), (unsigned long long)t.pagedTotal); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu ring alerts kept, %llu TMSIs paged in all (per-beam counts are on the Pager tab)", t.ringAlerts.size(), (unsigned long long)t.pagedTotal); ImGui::PopTextWrapPos(); }
     {
         static std::string note, geoNote;
         resexp::Table x; x.cols = {"time", "sat", "beam", "lat", "lon", "alt_km", "paged", "frequency_hz"};
@@ -606,7 +621,7 @@ void panels(App& a) {
 void tab(App& a) {
     loadState();
     kit::modeHeader({19, "Iridium", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    kit::modeNav("iriv", S.view, {{tr("Live"), 0}, {tr("Tracks"), 8}, {tr("Messages"), 1, true}, {tr("Ring alerts"), 2, true}, {tr("Bursts"), 3, true}, {tr("Calls"), 4, true}, {tr("ACARS"), 5, true}, {tr("Log"), 6, true}, {tr("Pager"), 7, true}, {tr("SBD"), 10, true}, {tr("Sky"), 9, true}});
+    kit::modeNav("iriv", S.view, {{tr("Live"), 0}, {tr("Tracks"), 8}, {tr("Messages"), 1, true}, {tr("Ring alerts"), 2, true}, {tr("Bursts"), 3, true}, {tr("Calls"), 4, true}, {tr("ACARS"), 5, true}, {tr("Log"), 6, true}, {tr("Pager"), 7, true}, {tr("SBD"), 10, true}, {tr("SafetyCast"), 11, true}, {tr("Burst"), 12, true}, {tr("Sky"), 9, true}});
     if (S.view == 8) { kit::sessionItems(19, 3, "iridium"); return; }
     const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
     if (S.view == 4) { callsView(a); return; }
@@ -614,6 +629,8 @@ void tab(App& a) {
     if (S.view == 6) { iridiumui::packetsView(a); return; }
     if (S.view == 7) { iridiumui::pagerView(a); return; }
     if (S.view == 10) { iridiumui::sbdView(a); return; }
+    if (S.view == 11) { iridiumui::safetycastView(a); return; }
+    if (S.view == 12) { iridiumui::burstView(a); return; }
     if (S.view == 9) { iridiumSkyView(a, W, H); return; }
     if (S.view == 1) { messages(a, W, H); return; }
     if (S.view == 2) { ringAlerts(a); return; }
@@ -648,6 +665,33 @@ void list(App& a) {
     satTable(a, true);
 }
 
+// The 8-slot table that "empty" data frames carry, and the pager-channel bursts in the unknown format (IRIDIUM-REPORT section 6). Network data only.
+void idleTables(App& a) {
+    const IridiumTelemetry& t = a.rx.iridium;
+    char b[96];
+    snprintf(b, sizeof b, "%llu frames, %zu tables", (unsigned long long)t.idleFrames, t.idleTables.size()); kvLine(a, "network table", b, 130);
+    snprintf(b, sizeof b, "%llu bursts, unknown format", (unsigned long long)t.pagerData); kvLine(a, "pager-channel data", b, 130);
+    if (t.idleTables.empty() || !ImGui::CollapsingHeader("Network table in empty data frames")) return;
+    if (ImGui::BeginTable("##iri_idle", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 9))) {
+        ImGui::TableSetupColumn("last"); ImGui::TableSetupColumn("for"); ImGui::TableSetupColumn("frames"); ImGui::TableSetupColumn("channels");
+        ImGui::TableSetupColumn("slots (A/B/C)", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        for (auto it = t.idleTables.rbegin(); it != t.idleTables.rend(); ++it) {
+            const IridiumIdleTableRec& r = *it;
+            std::string sl;
+            for (const IridiumIdleSlot& x : r.slots) { char c[32]; snprintf(c, sizeof c, "%s%d:%d/%d/%d", sl.empty() ? "" : "  ", x.slot, x.a, x.b, x.c); sl += c; }
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::Text("%.0f s", r.last);
+            ImGui::TableNextColumn(); ImGui::Text("%.0f s", r.last - r.first);
+            ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)r.frames);
+            ImGui::TableNextColumn(); ImGui::Text("%zu", r.channels.size());
+            ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(sl.c_str()); ImGui::PopFont();
+        }
+        ImGui::EndTable();
+    }
+    helpHint("What is this?", "Empty data frames carry this table instead of zeros. The same table goes out on many channels at once, so it is network information. What A, B and C mean is not known yet.");
+}
+
 void receiver(App& a) {
     const IridiumTelemetry& t = a.rx.iridium;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
@@ -662,6 +706,8 @@ void receiver(App& a) {
     timeBox(a);
     ImGui::Spacing();
     counters(a);
+    ImGui::Spacing();
+    idleTables(a);
     ImGui::Spacing();
     satTable(a, false);
 }
@@ -726,7 +772,7 @@ void toolkitSave(App& a) {
     int fmt = 0;
     static const char* fmts[] = {".bits (RAW)"};
     ImGui::Combo("##irbfmt", &fmt, fmts, 1);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("RAW lines as iridium-extractor writes them. For output.parsed run the toolkit's iridium-parser.py on this file:\nOnAir does not write .parsed itself.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("RAW lines as iridium-extractor writes them. For output.parsed run the toolkit's iridium-parser.py on this file:\nOnAir SDR does not write .parsed itself.");
     ImGui::BeginDisabled(on);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::InputText("##irbname", S.bitsName, sizeof S.bitsName)) plat::prefs().setS("iridiumBitsName", S.bitsName);
@@ -786,6 +832,58 @@ void toolkitSave(App& a) {
     if (!S.netErr.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", S.netErr.c_str());
 }
 
+// Unknown bursts: a text line (and optionally a clip of the samples) for every burst OnAir cannot read, for research and bug reports.
+void unknownBursts(App& a) {
+    dect2::IridiumReceiver& r = a.engine.iridium();
+    const bool on = r.unknownLogOpen();
+    ImGui::Spacing();
+    ImGui::TextDisabled("UNKNOWN BURSTS");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bursts OnAir SDR finds but cannot read: one text line each (time, frequency, length, level),\nwith the samples of the burst in a .cs8 file next to it if IQ clips is on.\nFor research on bursts OnAir SDR cannot decode yet.");
+    ImGui::BeginDisabled(on);
+    ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
+    if (ImGui::InputText("##irunkname", S.unkName, sizeof S.unkName)) plat::prefs().setS("iridiumUnkName", S.unkName);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("File name in the recordings folder, or a full path.");
+    if (ImGui::Checkbox("IQ clips##irunkclips", &S.unkClips)) plat::prefs().setI("iridiumUnkClips", S.unkClips ? 1 : 0);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also save the samples of each burst (500 kHz, 8 bit) to a .cs8 file with the same name.");
+    ImGui::SameLine(0, 8 * gUi);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("max MB"); ImGui::SameLine(0, 4 * gUi);
+    ImGui::SetNextItemWidth(70 * gUi);
+    if (ImGui::InputInt("##irunkcap", &S.unkCapMb, 0, 0)) { S.unkCapMb = std::max(1, S.unkCapMb); plat::prefs().setI("iridiumUnkCapMb", S.unkCapMb); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The clip file stops growing at this size; the text lines go on.");
+    ImGui::EndDisabled();
+    auto pathFor = [&]() {
+        const std::string name = S.unkName[0] ? S.unkName : "iridium_unknown.txt";
+        return name.find_first_of("/\\") != std::string::npos ? name : recordingsDir() + "/" + name;
+    };
+    auto start = [&]() {
+        S.unkErr.clear();
+        if (!r.startUnknownLog(pathFor(), S.unkClips, (uint64_t)S.unkCapMb << 20, &S.unkErr) && S.unkErr.empty()) S.unkErr = "cannot write the file";
+    };
+    // settings persist: what was on when the app closed starts again with the receiver
+    if (!S.unkTried && a.engine.running()) {
+        S.unkTried = true;
+        if (S.unkOn && !r.unknownLogOpen()) start();
+    }
+    ImGui::BeginDisabled(!a.engine.running() && !on);
+    if (ImGui::Button(on ? "Stop##irunk" : "Start##irunk")) {
+        if (on) { r.stopUnknownLog(); S.unkOn = false; }
+        else { start(); S.unkOn = S.unkErr.empty(); }
+        plat::prefs().setI("iridiumUnkOn", S.unkOn ? 1 : 0);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, 8 * gUi);
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%llu lines", (unsigned long long)r.unknownLines());
+    if (S.unkClips || r.unknownClipBytes()) {
+        ImGui::SameLine(0, 8 * gUi);
+        ImGui::Text("%.1f MB", (double)r.unknownClipBytes() / (1024.0 * 1024.0));
+    }
+    if (r.unknownClipsFull()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), "clips full"); }
+    ImGui::TextDisabled("%s", (on ? r.unknownPath() : pathFor()).c_str());
+    if (!S.unkErr.empty()) ImGui::TextColored(pal::badRed(), "%s", S.unkErr.c_str());
+}
+
 void decoder(App& a, bool&) {
     loadState();
     ImGui::TextDisabled("THRESHOLD"); ImGui::SameLine(0, 5 * gUi);
@@ -793,6 +891,7 @@ void decoder(App& a, bool&) {
     if (ImGui::SliderFloat("##irthr", &S.thrDb, 8.f, 24.f, "%.0f dB")) plat::prefs().setD("iridiumThr", S.thrDb);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Burst level over the noise floor needed to demodulate a burst. Lower finds weaker bursts but costs more CPU on noise.");
     toolkitSave(a);
+    unknownBursts(a);
 }
 
 void synth(App& a, bool& changed) {

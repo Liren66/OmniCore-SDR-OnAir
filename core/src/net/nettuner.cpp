@@ -28,6 +28,7 @@ namespace dect2 {
 
 namespace {
 constexpr size_t kMaxQueueBytes = 6u << 20;   // a client that falls this far behind loses its oldest data instead of stalling the receiver
+constexpr size_t kCatchUpBytes = 1u << 20;    // more than this waiting for a client: its pacing is switched off until it has caught up
 
 std::string xmlEscape(const std::string& s) {
     std::string o;
@@ -257,13 +258,19 @@ struct NetTuner::Impl {
             auto next = std::chrono::steady_clock::now();
             while (running) {
                 Piece chunk;
+                size_t waiting = 0;
                 {
                     std::unique_lock<std::mutex> lk(c->mu);
                     c->cv.wait_for(lk, std::chrono::milliseconds(250), [&] { return !c->q.empty() || !running; });
-                    if (!c->q.empty()) { chunk = std::move(c->q.front()); c->q.pop_front(); c->bytes -= chunk.data.size(); }
+                    if (!c->q.empty()) { chunk = std::move(c->q.front()); c->q.pop_front(); c->bytes -= chunk.data.size(); waiting = c->bytes; }
                 }
                 if (chunk.data.empty()) { if (sockPeekClosed(fd) == 0) break; continue; }
-                const double span = (chunk.secs > 0 && chunk.secs < 2.0) ? chunk.secs : 0;
+                double span = (chunk.secs > 0 && chunk.secs < 2.0) ? chunk.secs : 0;
+                // The pacing must never fall behind the receiver: a start-up lump (an ATSC 3.0 service hands over seconds of programme at once) or
+                // stream times that add up to more than the clock would otherwise fill the queue, and from then on the client loses its oldest data
+                // all the time. With data waiting, send faster; with a lot waiting, send as fast as the client takes it.
+                if (waiting > kCatchUpBytes) span = 0;
+                else if (waiting > kCatchUpBytes / 4) span *= 0.5;
                 size_t off = 0;
                 bool dead = false;
                 while (off < chunk.data.size() && running) {
@@ -318,7 +325,7 @@ struct NetTuner::Impl {
             }
             reply(200, "application/json", j + "]");
         } else if (path == "/" || path == "/index.html") {
-            std::string h = "<!doctype html><meta charset=utf-8><title>OnAir</title><body style=\"font:15px monospace;background:#101214;color:#d0d4d6;padding:20px\"><h2>OnAir network tuner</h2>";
+            std::string h = "<!doctype html><meta charset=utf-8><title>OnAir SDR</title><body style=\"font:15px monospace;background:#101214;color:#d0d4d6;padding:20px\"><h2>OnAir SDR network tuner</h2>";
             h += "<p><a style=color:#7fb8cf href=\"/lineup.m3u" + keyQ + "\">lineup.m3u</a> &middot; <a style=color:#7fb8cf href=\"/guide.xml" + keyQ + "\">guide.xml</a></p>";
             if (svc.empty()) h += "<p>No channels yet: start the receiver and wait for a lock.</p>";
             for (auto* s : svc) h += "<p>" + xmlEscape(s->name) + " &mdash; <a style=color:#7fb8cf href=\"/stream/" + std::to_string(s->id) + keyQ + "\">stream</a> &middot; <a style=color:#7fb8cf href=\"/hls/" + std::to_string(s->id) + "/index.m3u8" + keyQ + "\">HLS</a></p>";
@@ -357,7 +364,7 @@ bool NetTuner::start(const NetTunerConfig& c) {
     a.sin_addr.s_addr = htonl(c.localOnly ? INADDR_LOOPBACK : INADDR_ANY);
     if (bind(s, (sockaddr*)&a, sizeof a) < 0 || listen(s, 16) < 0) { p_->error = "port " + std::to_string(c.port) + " is not available"; sockClose(s); return false; }
     p_->lsock = s; p_->running = true;
-    p_->acceptor = dect2::namedThread("onair-nettune", [this] { p_->acceptLoop(); });
+    if (!kBrowserNoNet) p_->acceptor = dect2::namedThread("onair-nettune", [this] { p_->acceptLoop(); });
     p_->eng.setPacketTap([this](const uint8_t* pk, size_t n, const TsSnapshot* sn, double secs) { p_->tap(pk, n, sn, secs); });
     return true;
 }

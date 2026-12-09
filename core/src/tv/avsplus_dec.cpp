@@ -134,6 +134,11 @@ std::vector<std::string> candidates(const std::string& dir, const char* stem) {
     return v;
 }
 
+// Loads (and keeps loaded) the libraries `stem` of a folder that a libavcodec may depend on. A failure is not an error: not every build needs them.
+void preloadSiblings(const std::string& dir, const char* stem) {
+    for (const std::string& p : candidates(dir, stem)) { if (openLib(p)) break; }
+}
+
 std::vector<std::string> searchFolders(const std::string& override) {
     std::vector<std::string> v;
     if (!override.empty()) { v.push_back(override); return v; }
@@ -143,8 +148,13 @@ std::vector<std::string> searchFolders(const std::string& override) {
     return v;
 }
 
+// A search that replaces the library must not free the old one: a decoder (or a parked context) still points at it, and a freed table of function
+// pointers is a crash on the next call.
+std::vector<std::unique_ptr<Lib>>& retiredLibs() { static std::vector<std::unique_ptr<Lib>> v; return v; }
+
 void doSearch(LibState& s) {
     s.info = AvsPlusLibInfo();
+    if (s.lib) { static std::mutex rm; std::lock_guard<std::mutex> lk(rm); retiredLibs().push_back(std::move(s.lib)); }
     s.lib.reset();
     std::string anyFound, abiMsg;
     const std::string name = wantedName(s);
@@ -156,6 +166,7 @@ void doSearch(LibState& s) {
                 auto L = std::make_unique<Lib>();
                 L->util = openLib(up);
                 if (!L->util) continue;
+                preloadSiblings(dir, "swresample");   // libavcodec of some builds needs libswresample (#753, #743): loaded after libavutil, before libavcodec
                 L->codec = openLib(cp);
                 if (!L->codec) { closeLib(L->util); continue; }
                 std::string miss;
@@ -181,6 +192,11 @@ void doSearch(LibState& s) {
 }
 
 } // namespace
+
+bool avsPictureSane(const AvsPicture& p) {
+    // a broken decoder's picture size would make the RGBA copy ask for gigabytes (bad_alloc, an abort with no log): 16 M pixels at most
+    return p.w > 0 && p.h > 0 && p.w <= 8192 && p.h <= 8192 && (int64_t)p.w * p.h <= 16 * 1024 * 1024 && p.data[0];
+}
 
 bool avsPlusAbiOk(unsigned v) { const unsigned major = v >> 16; return major >= 59 && major <= 64; }   // FFmpeg 5.0 (59) .. 9.x (63), one more for the next
 
@@ -218,6 +234,12 @@ std::string avsPlusNote(const AvsPlusLibInfo& info) {
 // the decoder
 // ===================================================================================================================================
 
+namespace {
+std::mutex gParkMu;
+std::vector<std::pair<const Lib*, AVCodecContext*>>& parked() { static std::vector<std::pair<const Lib*, AVCodecContext*>> v; return v; }
+}
+size_t avsPlusParkedContexts() { std::lock_guard<std::mutex> lk(gParkMu); return parked().size(); }
+
 struct AvsPlusDecoder::Impl {
     const Lib* L = nullptr;
     AVCodecContext* ctx = nullptr;
@@ -227,7 +249,9 @@ struct AvsPlusDecoder::Impl {
     std::multiset<std::pair<int64_t, bool>> pending;   // (pts, key) of the packets sent whose picture has not come out yet
     ~Impl() {
         if (!L) return;
-        if (ctx) L->free_context(&ctx);
+        // The add-on's decoder is never closed: a closing FFmpeg decoder of a user build crashed the app (#753, #743, a fault in the decoder's
+        // close function). The context is flushed and parked; the next open() takes it back.
+        if (ctx) { L->flush_buffers(ctx); std::lock_guard<std::mutex> lk(gParkMu); parked().push_back({L, ctx}); ctx = nullptr; }
         if (pkt) L->packet_free(&pkt);
         if (frame) L->frame_free(&frame);
     }
@@ -253,9 +277,20 @@ bool AvsPlusDecoder::open() {
     p_->L = L;
     const AVCodec* c = L->find_decoder_by_name(name.c_str());
     if (!c) { DIAG(203683, "The AVS+ decoder add-on has no decoder named %s, so AVS+ video has no picture.", name.c_str()); p_->err = "the add-on has no \"" + name + "\" decoder"; return false; }
-    p_->ctx = L->alloc_context3(c);
-    if (!p_->ctx) { p_->err = "out of memory"; return false; }
-    if (L->open2(p_->ctx, c, nullptr) < 0) { DIAG(536967, "The AVS+ decoder %s from the add-on did not open, so AVS+ video has no picture.", name.c_str()); L->free_context(&p_->ctx); p_->err = "the AVS+ decoder would not open"; return false; }
+    {
+        std::lock_guard<std::mutex> lk(gParkMu);
+        auto& pk = parked();
+        for (size_t i = 0; i < pk.size(); i++) if (pk[i].first == L) { p_->ctx = pk[i].second; pk.erase(pk.begin() + (long)i); break; }
+    }
+    if (!p_->ctx) {
+        AVCodecContext* x = L->alloc_context3(c);
+        if (!x) { p_->err = "out of memory"; return false; }
+        if (L->open2(x, c, nullptr) < 0) {   // x is left alone (not freed): freeing a half-opened decoder of a user build is not safe
+            DIAG(536967, "The AVS+ decoder %s from the add-on did not open, so AVS+ video has no picture.", name.c_str());
+            p_->err = "the AVS+ decoder would not open"; return false;
+        }
+        p_->ctx = x;
+    }
     p_->pkt = L->packet_alloc();
     p_->frame = L->frame_alloc();
     if (!p_->pkt || !p_->frame) { p_->err = "out of memory"; return false; }
@@ -296,7 +331,7 @@ bool AvsPlusDecoder::receive(AvsPicture& out) {
     for (int i = 0; i < 4; i++) { out.data[i] = f->data[i]; out.linesize[i] = f->linesize[i]; }
     if (!p_->pending.empty()) { out.pts = p_->pending.begin()->first; out.key = p_->pending.begin()->second; p_->pending.erase(p_->pending.begin()); }
     pictures++;
-    return out.w > 0 && out.h > 0 && out.data[0];
+    return avsPictureSane(out);
 }
 
 // ===================================================================================================================================

@@ -3,6 +3,7 @@
 
 // Engine::start(): opens the source, plans offset tuning, configures every receiver for the new sample rate and channel, and
 // starts the worker threads. The long body is split into small steps called in the original order.
+#include "dect2/engine/wide_freq.h"
 #include "dect2/engine/engine.h"
 #include "dect2/common/diag.h"
 #include "dect2/automation/engine.h"
@@ -110,7 +111,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         char b[200];
         if (std::fabs(srcRate_ - tune.sampleRate) > tune.sampleRate * 1e-3 || std::fabs(asked - srcRate_) > srcRate_ * 1e-3) {
             snprintf(b, sizeof b, "sample rate: the mode asks %.3f Msps, the radio was set to %.3f and confirmed %.3f Msps%s", tune.sampleRate / 1e6, asked / 1e6, srcRate_ / 1e6,
-                     offHz_ > 0 ? " (offset tuning)" : radioDecimation(tune) > 1 ? " (decimation in OnAir)" : std::fabs(asked - srcRate_) > srcRate_ * 1e-3 ? " (the driver rounded it)" : "");
+                     offHz_ > 0 ? " (offset tuning)" : radioDecimation(tune) > 1 ? " (decimation in OnAir SDR)" : std::fabs(asked - srcRate_) > srcRate_ * 1e-3 ? " (the driver rounded it)" : "");
         } else snprintf(b, sizeof b, "sample rate: the radio runs at %.3f Msps as asked", srcRate_ / 1e6);
         log(b);
     }
@@ -132,7 +133,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         // "Decimate in OnAir" (#233): the radio was asked for a multiple of the mode's rate (radioTune); the receivers get the mode's rate
         offRs_.reset(); offResample_ = true; rate_ = tune.sampleRate;
         char b[160];
-        snprintf(b, sizeof b, "decimation in OnAir: the radio runs at %.3f Msps, the receiver gets %.3f Msps", srcRate_ / 1e6, rate_.load() / 1e6);
+        snprintf(b, sizeof b, "decimation in OnAir SDR: the radio runs at %.3f Msps, the receiver gets %.3f Msps", srcRate_ / 1e6, rate_.load() / 1e6);
         log(b);
     }
     if (dev.kind == DeviceInfo::File) {   // a recording: the spectrum stays on its centre, the tune frequency is the VFO (a decode shift)
@@ -228,7 +229,7 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -mto->tuneOffsetHz : 0.0;
         for (int wm : WideModes::modes()) wide_.configure(wm, rate_, o);
         // offset tuning: the radio sits offHz_ below, the samples are mixed back to the channel centre (offMix_), so the span centre is the channel's
-        { const double wc_ = dev.kind != DeviceInfo::File ? radioTune(tune).centerHz + offHz_.load() : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune
+        { const double wc_ = dev.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune
         rxSonde_.setSignalOffset(o);
         rxAis_.setSignalOffset(o);
         rxAis_.setCenterHz(dev.isRadio() ? radioTune(tune).centerHz : dev.kind == DeviceInfo::File && rate_ >= 5e6 ? fileCentreHz_.load() : 0.0);   // a wide capture holds the long-range channels too
@@ -334,6 +335,8 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         rxMobitex_.setSignalOffset(o);
         rxSidewalk_.setSignalOffset(o);
         rxP3i_.setSignalOffset(o);
+        rxThuraya_.setSignalOffset(o);
+        rxThuraya_.setDialFreqHz(tune.centerHz);   // carrier numbers come from the tuned frequency (a recording: the frequency set for it)
         rxLrfhss_.setSignalOffset(o);
         rxAuracast_.setSignalOffset(o);
         rxXf_.setSignalOffset(o);
@@ -766,6 +769,9 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     rxSidewalk_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxP3i_.configure(rate_);
     rxP3i_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxThuraya_.configure(rate_);
+    rxThuraya_.setWallClock(true);
+    rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxDvbNip_.configure(rate_);
     rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxLrfhss_.configure(rate_);
@@ -797,6 +803,7 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     rxTones_.configure(rate_);
     rxTones_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxSar_.configure(rate_);
+    rxSar_.setAsyncSearch(true);   // #771: the burst search must not stall the thread that feeds the waterfall and the audio (COSPAS-SARSAT only)
     rxSar_.setLogCallback([this](const std::string& s) { rxLog(s); });
     rxMt63_.configure(rate_);
     rxMt63_.setLogCallback([this](const std::string& s) { rxLog(s); });

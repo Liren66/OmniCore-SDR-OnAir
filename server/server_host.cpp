@@ -883,7 +883,7 @@ std::string ServerHost::indexHtml() { return kIndexHtml; }
 int ServerHost::handleExtra(const std::string& method, const std::string& path, const std::map<std::string, JsonVal>& body, std::string& json) {
     if (path == "/api/v1/x/server" && method == "GET") {
         std::lock_guard<std::mutex> lk(mu_);
-        json = std::string("{\"name\":\"OnAir headless server\",\"version\":\"") + ONAIR_SERVER_VERSION + "\",\"demod\":\"" + demodName(demod_) + "\",\"autostart\":" + (cfg_.flag("autostart", false) ? "true" : "false") + "}";
+        json = std::string("{\"name\":\"OnAir SDR headless server\",\"version\":\"") + ONAIR_SERVER_VERSION + "\",\"demod\":\"" + demodName(demod_) + "\",\"autostart\":" + (cfg_.flag("autostart", false) ? "true" : "false") + "}";
         return 200;
     }
     if (path == "/api/v1/x/demod" && method == "POST") {
@@ -922,7 +922,7 @@ bool ServerHost::recordStart(const std::string& kind, std::string& err) {
     if (kind != "iq") { err = "the server records IQ only (kind iq); audio is recorded by the browser"; return false; }
     std::lock_guard<std::mutex> lk(mu_);
     if (!e_.running()) { err = "the receiver is not running"; return false; }
-    if (!recPath_.empty()) { err = "a recording is running: " + recPath_; return false; }
+    if (!recPath_.empty()) { err = "a recording is running: " + std::filesystem::path(recPath_).filename().string(); return false; }
     const std::string dir = cfg_.get("rec_dir", defaultRecDir());
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);

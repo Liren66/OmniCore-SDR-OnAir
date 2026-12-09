@@ -65,7 +65,19 @@ endif()
 
 set(_want "")
 set(_arch "${CMAKE_SYSTEM_PROCESSOR}")
-if(APPLE)
+# A shell that does not pass PROCESSOR_ARCHITECTURE (some MSYS2 installs, for example the scoop copy) leaves CMAKE_SYSTEM_PROCESSOR
+# empty on Windows: take the host processor, else the pointer size of the compiler
+if(_arch STREQUAL "" AND WIN32)
+  set(_arch "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+  if(_arch STREQUAL "" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_arch "x86_64")
+  elseif(_arch STREQUAL "" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(_arch "X86")
+  endif()
+endif()
+if(EMSCRIPTEN)
+  set(_want "wasm32-unknown-emscripten")   # the 5.0 web build (install it: rustup target add wasm32-unknown-emscripten)
+elseif(APPLE)
   if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     _onair_rust_unavailable("no tvOS support")
     return()
@@ -132,7 +144,15 @@ endif()
 
 set(_cross_flag "")
 if(NOT _want STREQUAL _host_triple)
-  if(NOT EXISTS "${_sysroot}/lib/rustlib/${_want}/lib")
+  if(EMSCRIPTEN)
+    # the browser build compiles core/alloc itself with nightly -Zbuild-std (below): it needs nightly's rust-src, not the prebuilt target,
+    # and the target lives in the nightly toolchain, not in the default one ${_sysroot} points at
+    execute_process(COMMAND ${ONAIR_RUSTC} +nightly --print sysroot OUTPUT_VARIABLE _nsys OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT _nsys OR NOT EXISTS "${_nsys}/lib/rustlib/src/rust/library/core")
+      _onair_rust_unavailable("the browser build needs nightly Rust with rust-src (rustup toolchain install nightly --component rust-src)")
+      return()
+    endif()
+  elseif(NOT EXISTS "${_sysroot}/lib/rustlib/${_want}/lib")
     _onair_rust_unavailable("Rust target ${_want} is not installed (rustup target add ${_want}); nothing is downloaded")
     return()
   endif()
@@ -160,10 +180,23 @@ endif()
 file(GLOB_RECURSE _ws_src CONFIGURE_DEPENDS "${_ws_dir}/*/src/*.rs")
 file(GLOB _ws_toml CONFIGURE_DEPENDS "${_ws_dir}/Cargo.toml" "${_ws_dir}/*/Cargo.toml")
 
+# The browser build links with -pthread (shared memory): the Rust objects need the atomics and bulk-memory features too.
+# rustup's prebuilt core/alloc for wasm32-unknown-emscripten have no atomics, and wasm-ld refuses them with --shared-memory, so the
+# browser build compiles core and alloc itself (nightly -Zbuild-std; the archive is no_std, panic=abort). It needs the network once
+# (compiler_builtins), so no --offline there. Install: rustup toolchain install nightly --component rust-src (.github/actions/web-setup).
+set(_rustflags_env "")
+set(_cargo_pre "")
+set(_cargo_post --offline)
+if(EMSCRIPTEN)
+  set(_rustflags_env "RUSTFLAGS=-Ctarget-feature=+atomics,+bulk-memory,+mutable-globals")
+  set(_cargo_pre +nightly)
+  set(_cargo_post -Zbuild-std=core,alloc)
+endif()
+
 # `--features bare`: the archive is no_std and carries the panic handler (see rust/onair/src/lib.rs)
 add_custom_command(
   OUTPUT "${_lib}"
-  COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS RUSTC=${ONAIR_RUSTC} CARGO_TARGET_DIR=${_cargo_target} ${ONAIR_CARGO} build ${_prof_flag} --offline ${_cross_flag}
+  COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS RUSTC=${ONAIR_RUSTC} CARGO_TARGET_DIR=${_cargo_target} ${_rustflags_env} ${ONAIR_CARGO} ${_cargo_pre} build ${_prof_flag} ${_cargo_post} ${_cross_flag}
           --manifest-path ${_ws_dir}/Cargo.toml -p onair --features bare
   DEPENDS ${_ws_src} ${_ws_toml}
   COMMENT "cargo build onair_rs (${_want}, ${_prof_dir})"

@@ -7,6 +7,7 @@
 //
 // Both backends run one thread that asks AudioOut::Impl::render() for a short block of audio and hands it to the device. The thread has a
 // high priority: if it is late, the sound breaks up.
+#ifndef __EMSCRIPTEN__   // the browser build uses audioout_miniaudio.cpp only
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
 #include "audioout_impl.h"
@@ -221,6 +222,9 @@ int audioDeviceChannels(const std::string& name) {
 
 bool audioBackendStart(AudioOut::Impl* I, int rate) {
     const char* want = getenv("DECT2_AUDIO");
+#ifdef __ANDROID__
+    want = "miniaudio";   // no libasound on Android: the AAudio backend of miniaudio
+#endif
     if (!(want && !strcmp(want, "miniaudio")) && I->device.empty()) {   // a named device goes through miniaudio
         auto* b = new NativeBackend;
         b->th = dect2::namedThread("onair-aud", threadMain, b, I, rate);
@@ -248,3 +252,5 @@ void audioBackendStop(AudioOut::Impl* I) {
 }
 
 } // namespace dect2
+
+#endif // __EMSCRIPTEN__

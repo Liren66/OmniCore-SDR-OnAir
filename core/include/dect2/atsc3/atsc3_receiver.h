@@ -45,6 +45,8 @@ struct FrameInfo {
     bool valid = false;
     int fftSize = 0, guard = 0, spDx = 0, spDy = 0, symbols = 0, preambleSymbols = 0;
     int bootstrapMinor = 0, bandwidthMhz = 0, preambleStructure = 0;
+    bool snrValid = false;   // snrDb is a measurement
+    double snrDb = 0;        // signal to noise of the data cells, from the pilots of the frame's first subframe (in-band interference counts as noise)
     struct Plp { int id = 0, bitsPerCell = 0, rate15 = 0, nInner = 0, blocks = 0, blocksOk = 0; bool leftOut = false; };   // leftOut: not decoded (plpDecodeMask())
     std::vector<Plp> plps;
 };
@@ -122,8 +124,8 @@ private:
     void onUdp(const UdpDatagram& d, int plpId);
     void startRoute();
     void onObject(uint64_t gen, const RouteComponent& c, const RouteObject& o);
-    void deliver(const std::string& key, bool init, bool repeatedInit, const std::vector<uint8_t>& data);   // to the remuxer, init segments once
-    int componentId(const std::string& key);       // the remuxer's id of a component, given on first sight
+    void deliver(const std::string& key, bool init, bool repeatedInit, const std::vector<uint8_t>& data, int service);   // to the remuxer, init segments once; `service`: remuxGen_ as the caller read it, older data is dropped
+    int componentId(const std::string& key, int service);   // the remuxer's id of a component, given on first sight; 0 for data of a service that was left
 
     mutable std::mutex mu_;
     std::map<int, AlpReassembler> reasm_;
@@ -140,6 +142,7 @@ private:
     std::shared_ptr<RouteService> route_;   // shared: onUdp keeps its copy while a service change (another thread) replaces route_
     std::shared_ptr<MmtpService> mmtp_;            // shared for the same reason; an MMTP service counts in routeGen_ as a route does
     std::map<std::string, int> remuxIds_;          // component key -> remux component id
+    int remuxGen_ = 0;                             // the remux's service number (newService), changed under mu_ with the clearing of remuxIds_
     int lastRemuxId_ = 0;                          // the last remux component id given out; ids are not reused after a service change (#650)
     std::map<int, std::vector<uint8_t>> lastInit_;
     struct CtiPlp;

@@ -35,20 +35,24 @@ bool loadLibrary(const std::string& path, const Manifest& m, Lib& out, std::stri
         void* h = (void*)LoadLibraryA(path.c_str());
         if (!h) { err = "cannot load the library (error " + std::to_string(GetLastError()) + ")"; return false; }
         auto fn = (onair_plugin_entry_fn)GetProcAddress((HMODULE)h, "onair_plugin_entry");
+#elif defined(__EMSCRIPTEN__)
+        void* h = nullptr; onair_plugin_entry_fn fn = nullptr;   // the names used below; no plug-ins in the browser
+        (void)path;
+        err = "native plug-ins are not available in the browser yet"; return false;
 #else
         void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) { const char* e = dlerror(); err = std::string("cannot load the library: ") + (e ? e : "unknown error"); return false; }
         auto fn = (onair_plugin_entry_fn)dlsym(h, "onair_plugin_entry");
 #endif
-        if (!fn) { err = "the library has no onair_plugin_entry (not an OnAir plugin)"; return false; }
+        if (!fn) { err = "the library has no onair_plugin_entry (not an OnAir SDR plugin)"; return false; }
         lib.handle = h;
         lib.vt = fn(ONAIR_PLUGIN_ABI_VERSION);
         gLibs[path] = lib;
     }
     const OnAirPluginVTable* v = lib.vt;
-    if (!v) { err = "the plugin refused this OnAir (entry returned nothing)"; return false; }
+    if (!v) { err = "the plugin refused this OnAir SDR (entry returned nothing)"; return false; }
     if (v->struct_size < offsetof(OnAirPluginVTable, process_iq)) { err = "plugin table is too small"; return false; }
-    if (v->abi_version != ONAIR_PLUGIN_ABI_VERSION) { err = "the library was built for plugin ABI " + std::to_string(v->abi_version) + ", this OnAir speaks " + std::to_string(ONAIR_PLUGIN_ABI_VERSION); return false; }
+    if (v->abi_version != ONAIR_PLUGIN_ABI_VERSION) { err = "the library was built for plugin ABI " + std::to_string(v->abi_version) + ", this OnAir SDR speaks " + std::to_string(ONAIR_PLUGIN_ABI_VERSION); return false; }
     if (!v->id || m.id != v->id) { err = "the library's id does not match manifest.json"; return false; }
     if (!v->create || !v->destroy) { err = "the plugin has no create / destroy"; return false; }
     if (m.kind == "action" && !((v->caps & ONAIR_CAP_EVENTS) && inVt(v, offsetof(OnAirPluginVTable, on_event), sizeof(void*)) && v->on_event)) { err = "an action plugin must implement on_event"; return false; }

@@ -148,7 +148,7 @@ bool hamTxAllowed(const HamTxCheck& c, std::string& why) {
 }
 
 // ---- ADIF ----
-std::string adifHeader() { return "OnAir ADIF export\n<ADIF_VER:5>3.1.4 <PROGRAMID:5>OnAir <EOH>\n"; }
+std::string adifHeader() { return "OnAir SDR ADIF export\n<ADIF_VER:5>3.1.4 <PROGRAMID:5>OnAir SDR <EOH>\n"; }
 std::string adifRecord(const QsoRecord& q) {
     std::string o, d1, t1, d2, t2;
     dateTime(q.startUtc, d1, t1);
@@ -396,6 +396,7 @@ void QsoEngine::logQso(double now) {
     q.rstSent = reportText(dxSnr_); q.rstRcvd = rstRcvd_;
     q.myCall = up(c_.myCall); q.myGrid = up(c_.myGrid);
     q.startUtc = startUtc_ > 0 ? startUtc_ : now; q.endUtc = now;
+    q.freqHz = c_.dialHz;
     if (c_.contest) {   // the exchange: Field Day has no RST, RTTY Roundup starts with one
         auto splitRst = [this](const std::string& e, std::string& rst, std::string& rest) {
             const auto w = split(up(e));

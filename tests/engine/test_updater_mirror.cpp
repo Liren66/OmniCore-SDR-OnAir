@@ -80,7 +80,8 @@ int main() {
     CHECK(mirrorUrl("https://m.example/{url}", "https://evil.example/x").empty() && mirrorUrl("https://m.example/{url}", "https://github.com/other/repo/releases/download/x").empty(), "only the project's own addresses go to a mirror");
     CHECK(mirrorUrl("https://m.example/" + std::string(500, 'a') + "/{url}", api).empty(), "too long refused");
     CHECK(isOfficialUrl(api) && isOfficialUrl(asset) && !isOfficialUrl("https://github.com/Liren66/OmniCore-SDR-OnAir-evil/releases/x") && !isOfficialUrl("https://api.github.com.evil.example/repos/Liren66/OmniCore-SDR-OnAir/releases"), "official addresses");
-    CHECK(!isOfficialUrl("https://github.com/adswill/OnAir/releases/download/v9/a.zip"), "upstream is not this fork update source");
+    CHECK(!isOfficialUrl("https://github.com/adswill/OnAir/releases/download/v9/a.zip"), "upstream OnAir is not this fork update source");
+    CHECK(!isOfficialUrl("https://github.com/adswill/OnAir-SDR/releases/download/v9/a.zip"), "upstream OnAir-SDR is not this fork update source");
     CHECK(!isOfficialUrl(api.substr(0, api.find('?')) + "-evil"), "release API path boundary");
     // ---- who may be contacted
     MirrorConfig c; c.tmpl = "https://m.example/{url}";

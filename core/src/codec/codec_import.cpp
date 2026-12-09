@@ -60,8 +60,8 @@ bool cstrAt(const unsigned char* d, size_t size, uint64_t off, std::string& out)
 }
 
 struct Extra { const char* pattern; const char* id; };
-// FFmpeg's other half: the add-on needs libavutil next to libavcodec
-const Extra kExtra[] = {{"libavutil.so*", "ffmpeg"}};
+// FFmpeg's other halves: the add-on needs libavutil next to libavcodec, and some builds libswresample too
+const Extra kExtra[] = {{"libavutil.so*", "ffmpeg"}, {"libswresample.so*", "ffmpeg"}};
 
 } // namespace
 
@@ -83,7 +83,7 @@ ElfInfo elfCheck(const unsigned char* d, size_t n) {
         default: r.abi = "unknown"; break;
     }
     if (r.abi != "arm64-v8a" || cls != 2) {
-        r.problem = "this library is built for " + r.abi + "; OnAir on Android needs arm64-v8a (build it with the NDK for arm64-v8a)";
+        r.problem = "this library is built for " + r.abi + "; OnAir SDR on Android needs arm64-v8a (build it with the NDK for arm64-v8a)";
         return r;
     }
     if (type != 3) { r.problem = "this is not a shared library (.so) but an executable or object file"; return r; }
@@ -155,8 +155,16 @@ FileCheck checkCodecFile(const std::string& fileName, const std::string& path, b
     r.abi = e.abi;
     if (!e.ok) { r.problem = e.problem; return r; }
     if (const std::string g = desktopLinuxProblem(elfDeps(b, bytes.size()), fileName); !g.empty()) { r.problem = g; return r; }
-#ifndef _WIN32
+#if defined(__EMSCRIPTEN__)
+    if (tryLoad) { r.problem = "codec plug-ins are not available in the browser yet"; return r; }
+#elif !defined(_WIN32)
     if (tryLoad) {
+        const size_t sl = path.find_last_of('/');
+        const std::string dir = sl == std::string::npos ? std::string() : path.substr(0, sl + 1);
+        for (const std::string& sib : codecSiblingLibs(fileName)) {   // the FFmpeg libraries it needs, from the same folder first: Android's loader does not look there (#743)
+            const std::string sp = dir + sib;
+            if (std::ifstream(sp).good()) dlopen(sp.c_str(), RTLD_NOW | RTLD_LOCAL);
+        }
         dlerror();
         void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) {
@@ -172,6 +180,20 @@ FileCheck checkCodecFile(const std::string& fileName, const std::string& path, b
     r.ok = true;
     r.id = nm.id; r.name = nm.name; r.usedFor = nm.usedFor;
     return r;
+}
+
+int codecLoadRank(const std::string& fileName) {
+    const std::string n = lowerOf(fileName);
+    if (n.find("avutil") != std::string::npos) return 0;      // everything else depends on it
+    if (n.find("swresample") != std::string::npos) return 1;  // depends on libavutil only
+    return 2;                                                 // libavcodec and the rest
+}
+
+std::vector<std::string> codecSiblingLibs(const std::string& fileName) {
+    const std::string n = lowerOf(fileName);
+    if (n.find("swresample") != std::string::npos) return {"libavutil.so"};
+    if (n.find("avcodec") != std::string::npos) return {"libavutil.so", "libswresample.so"};
+    return {};
 }
 
 ImportCheck checkCodecName(const std::string& fileName) {
@@ -199,7 +221,7 @@ ImportCheck checkCodecName(const std::string& fileName) {
         }
     }
     if (r.id.empty()) {
-        r.problem = "OnAir does not use a library with this name; see Settings > Codecs for the names it accepts";
+        r.problem = "OnAir SDR does not use a library with this name; see Settings > Codecs for the names it accepts";
         return r;
     }
     r.ok = true;
@@ -222,7 +244,7 @@ std::vector<ImportableCodec> importableCodecs() {
     for (const OptionalLib& o : optionalCodecDefs()) {
         ImportableCodec c;
         c.id = o.id; c.name = o.name; c.usedFor = o.usedFor; c.files = o.files; c.source = o.source;
-        if (c.id == "ffmpeg") c.files += ", libavutil.so*";
+        if (c.id == "ffmpeg") c.files += ", libavutil.so*, libswresample.so*";
         v.push_back(std::move(c));
     }
     return v;

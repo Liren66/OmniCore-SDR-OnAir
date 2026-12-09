@@ -6,6 +6,7 @@
 // The source, rig windows, status bar and mode selection are in toolbar_source.cpp, toolbar_rig.cpp, statusbar.cpp and mode_select.cpp.
 #include "../app.h"
 #include "ui_common.h"
+#include "../web/usb_web.h"
 #include "dect2/dsp/gpu_policy.h"
 #include "touch.h"
 #include "panel_layout.h"
@@ -67,6 +68,15 @@ static void toolbarSource(App& a, bool vertical, bool running) {
                 }
             ImGui::EndMenu();
         }
+#ifdef __EMSCRIPTEN__
+        // in the browser a USB radio is listed only after the user picks it in the browser's own chooser
+        if (webusb::available(a)) {
+            if (ImGui::Selectable(tr("Add USB radio (HackRF, RTL-SDR…)"))) webusb::request();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The browser asks which USB radio OnAir SDR may use. Pick it there and it is added to this list."));
+        } else {
+            ImGui::TextDisabled("%s", tr("USB radios: use Chrome or Edge (this browser has no WebUSB)"));
+        }
+#endif
         if (ImGui::Selectable(tr("Add network radio…"))) a.netAddOpen = true;
         {   // off by default (#215): only radios on USB are looked for; a network radio is added by its address
             bool net = networkDiscovery();
@@ -110,6 +120,10 @@ static void toolbarSource(App& a, bool vertical, bool running) {
     // not while a scan has the radio open: a radio in use may not be listed (or its limits not be readable), and the choice would move to another one
     ImGui::BeginDisabled(a.scanner.progress().running || running);
     if (iconFlat(Ic::Refresh, tr("Rescan for devices"))) refreshDevices(a), a.devIdx = std::min(a.devIdx, (int)a.devices.size() - 1);
+#ifdef __EMSCRIPTEN__
+    // the browser lists a USB radio only after the user picks it in its chooser; its own line (beside the rescan it was cut off)
+    webusb::button(a, tr("Add USB radio (HackRF, RTL-SDR...)"));
+#endif
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     radioMessagesUi(a, vertical);
@@ -248,7 +262,7 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
     if (!vertical) flowNext();
     autogainControl(a, vertical, running);
     static bool showManual = false;
-    const bool autoOn = a.agcOn && !curDev.gainIsDigital();   // (an IQ stream has no auto gain: its slider stays in view)
+    const bool autoOn = a.agcOn && !curDev.noAutoGain();   // (an IQ stream has no auto gain: its slider stays in view)
     if (autoOn) {
         if (!vertical) ImGui::SameLine(0, 6 * gUi);
         if (ImGui::SmallButton(showManual ? tr("Advanced: hide") : tr("Advanced"))) showManual = !showManual;
@@ -489,7 +503,9 @@ void toolbarParts(App& a, int mask, bool vertical) {
 
     const DeviceInfo& curDev = a.devices[a.devIdx];
     setAdcBits(adcBitsFor(curDev, a.engine.running() ? a.engine.sampleRate() : a.tune.sampleRate));
-    setAdcLevelCompensated(curDev.board == "airspyhf");   // the HF+ firmware scales its output itself: its dBFS level does not follow the slider
+    // the HF+ firmware scales its output itself: its dBFS level does not follow the slider. A Signal Hound hands out calibrated floats
+    // whose full scale is the reference level: a signal far below it is the normal case, not a converter that sees nothing
+    setAdcLevelCompensated(curDev.board == "airspyhf" || curDev.board == "signalhound");
 
     if (mask & TbFreq) toolbarFreq(a, vertical, retune);
     const ModeUi* mu = modeUi(a.family);

@@ -41,6 +41,13 @@ namespace dect2 {
 
 bool dmrTalking(const DmrTelemetry& t) { return t.slot[0].state == 1 || t.slot[1].state == 1; }   // DmrSlot::state 1: voice
 
+void dmrMergeLocations(DmrTelemetry& into, const DmrTelemetry& from, double carrierHz) {
+    for (DmrLocation l : from.locations) { l.carrierId = 1; l.carrierHz = carrierHz; into.locations.push_back(l); }
+    std::stable_sort(into.locations.begin(), into.locations.end(), [](const DmrLocation& a, const DmrLocation& b) { return a.unixSec < b.unixSec; });
+    constexpr size_t kLocCap = 512;
+    if (into.locations.size() > kLocCap) into.locations.erase(into.locations.begin(), into.locations.end() - (long)kLocCap);
+}
+
 namespace {
 
 constexpr size_t kLogCap = 200;
@@ -93,6 +100,7 @@ struct BankBase {
     virtual void setMaxCarriers(int n) = 0;
     virtual void setCpuBudget(double f) = 0;
     virtual void setPriorsAbs(std::vector<double> hz, bool only) = 0;
+    virtual void setKnownAbs(std::vector<double> hz) = 0;
     virtual std::string startRecording(int id, const std::string& dir) = 0;
     virtual void stopRecording(int id) = 0;
     virtual void setLoadOverride(double v) = 0;
@@ -119,6 +127,7 @@ template <class Rx, class Tel> struct Bank : BankBase {
     void setMaxCarriers(int n) override { b.setMaxCarriers(n); }
     void setCpuBudget(double f) override { b.setCpuBudget(f); }
     void setPriorsAbs(std::vector<double> hz, bool only) override { b.setPriorsAbs(std::move(hz), only); }
+    void setKnownAbs(std::vector<double> hz) override { b.setKnownAbs(std::move(hz)); }
     std::string startRecording(int id, const std::string& dir) override { return b.startRecording(id, dir); }
     void stopRecording(int id) override { b.stopRecording(id); }
     void setLoadOverride(double v) override { b.setLoadOverride(v); }
@@ -226,6 +235,15 @@ struct WideModes::Impl {
                     if (std::find(ids.begin(), ids.end(), e.mode) != ids.end() && std::fabs((double)e.hz - centerHz) < bk->rate / 2) v.push_back((double)e.hz);
                 for (double f : extraPriors) if (std::fabs(f - centerHz) < bk->rate / 2) v.push_back(f);
             }
+            // the reported row frequency snaps to a known channel even when "Known channels first" is off (#757)
+            std::vector<double> known;
+            if (!tuning.usePriors && bk->rate > 0 && centerHz > 0) {
+                const std::vector<std::string> ids = freqDbModes(m);
+                for (const FreqEntry& e : db)
+                    if (std::find(ids.begin(), ids.end(), e.mode) != ids.end() && std::fabs((double)e.hz - centerHz) < bk->rate / 2) known.push_back((double)e.hz);
+                for (double f : extraPriors) if (std::fabs(f - centerHz) < bk->rate / 2) known.push_back(f);
+            }
+            bk->setKnownAbs(std::move(known));
             bk->setPriorsAbs(std::move(v), tuning.usePriors && tuning.priorsOnly);
         }
     }
@@ -246,10 +264,11 @@ struct WideModes::Impl {
     }
     Impl() {
         auto d = baseOps<DmrReceiver, DmrTelemetry>(1.2e6);
-        d.clearLists = [](DmrTelemetry& t) { t.callLog.clear(); t.messages.clear(); };
+        d.clearLists = [](DmrTelemetry& t) { t.callLog.clear(); t.messages.clear(); t.locations.clear(); };   // the fixes of every carrier, not only the best one's (#756)
         d.append = [](DmrTelemetry& t, const DmrTelemetry& s, double hz) {
             for (DmrCall c : s.callLog) { c.carrierId = 1; c.carrierHz = hz; t.callLog.push_back(c); }
             for (DmrMessage m : s.messages) { m.carrierId = 1; m.carrierHz = hz; t.messages.push_back(m); }
+            dmrMergeLocations(t, s, hz);
             if (t.callLog.size() > kLogCap) t.callLog.erase(t.callLog.begin(), t.callLog.end() - (long)kLogCap);
             if (t.messages.size() > kLogCap) t.messages.erase(t.messages.begin(), t.messages.end() - (long)kLogCap);
         };

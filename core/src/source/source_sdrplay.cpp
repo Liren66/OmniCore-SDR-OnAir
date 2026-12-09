@@ -94,7 +94,7 @@ struct SdrplayApi {
              lib.get(ReleaseDevice, "sdrplay_api_ReleaseDevice") && lib.get(GetErrorString, "sdrplay_api_GetErrorString") &&
              lib.get(GetDeviceParams, "sdrplay_api_GetDeviceParams") && lib.get(Init, "sdrplay_api_Init") && lib.get(Uninit, "sdrplay_api_Uninit") &&
              lib.get(Update, "sdrplay_api_Update");
-        if (!ok) { DIAG(720491, "The SDRplay API library %s lacks functions OnAir needs, so SDRplay radios cannot be used (an API older than 3.x?).", lib.path.c_str()); fprintf(stderr, "SDRplay API library %s lacks functions OnAir needs (an API older than 3.x?)\n", lib.path.c_str()); fflush(stderr); }
+        if (!ok) { DIAG(720491, "The SDRplay API library %s lacks functions OnAir SDR needs, so SDRplay radios cannot be used (an API older than 3.x?).", lib.path.c_str()); fprintf(stderr, "SDRplay API library %s lacks functions OnAir SDR needs (an API older than 3.x?)\n", lib.path.c_str()); fflush(stderr); }
         if (ok) lib.opt(GetLastError, "sdrplay_api_GetLastError");
     }
     // The API wants Open() first and Close() last; it stays open while OnAir runs (a service that was not running yet is tried again on the
@@ -128,12 +128,12 @@ struct SdrplayApi {
         if (v < 3.065f || v >= 4.0f) {
             problem = "SDRplay API version not supported: install the current 3.x from sdrplay.com";
             DIAG(105794, "SDRplay API version %.2f is not supported (3.07 or a newer 3.x is needed), so SDRplay radios cannot be used.", v);
-            fprintf(stderr, "SDRplay API %.2f is not supported: OnAir needs SDRplay API 3.07 or a newer 3.x (install the current one from sdrplay.com)\n", v);
+            fprintf(stderr, "SDRplay API %.2f is not supported: OnAir SDR needs SDRplay API 3.07 or a newer 3.x (install the current one from sdrplay.com)\n", v);
             fflush(stderr);
             Close();
             return false;
         }
-        if (v > sp::kHeaderVersion + 0.005f) fprintf(stderr, "SDRplay API %.2f (newer than the %.2f OnAir was written for; 3.x keeps its layouts, so it should work)\n", v, sp::kHeaderVersion);
+        if (v > sp::kHeaderVersion + 0.005f) fprintf(stderr, "SDRplay API %.2f (newer than the %.2f OnAir SDR was written for; 3.x keeps its layouts, so it should work)\n", v, sp::kHeaderVersion);
         else fprintf(stderr, "SDRplay API %.2f\n", v);
         fflush(stderr);
         version = v;
@@ -275,8 +275,8 @@ static std::vector<RadioSetting> sdrplaySettings(unsigned char hw) {
     {   // the radio's own gain control and the tuner's IF mode
         RadioSetting a;
         a.type = RadioSetting::Choice; a.key = "agc"; a.label = "Radio gain control (AGC)"; a.restart = false;
-        a.values = {"off", "slow", "medium", "fast"}; a.names = {"Off (OnAir's gain slider / Auto gain)", "Slow (5 Hz)", "Medium (50 Hz)", "Fast (100 Hz)"}; a.def = "off";
-        a.help = "The SDRplay API's own AGC: it moves the IF gain reduction to keep the ADC level at the set point. When on, leave OnAir's Auto gain off (two loops would fight); the gain slider then sets the LNA state only.";
+        a.values = {"off", "slow", "medium", "fast"}; a.names = {"Off (OnAir SDR's gain slider / Auto gain)", "Slow (5 Hz)", "Medium (50 Hz)", "Fast (100 Hz)"}; a.def = "off";
+        a.help = "The SDRplay API's own AGC: it moves the IF gain reduction to keep the ADC level at the set point. When on, leave OnAir SDR's Auto gain off (two loops would fight); the gain slider then sets the LNA state only.";
         v.push_back(a);
         RadioSetting sp_;
         sp_.type = RadioSetting::Number; sp_.key = "agc_setpoint"; sp_.label = "AGC set point"; sp_.unit = "dBFS"; sp_.minV = -72; sp_.maxV = -20; sp_.step = 1; sp_.def = "-60";
@@ -322,6 +322,7 @@ public:
         if (cut != std::string::npos) port_ = atoi(args.c_str() + cut + 1);
     }
     ~SdrplaySource() override { stop(); }
+    uint64_t adcOverloadSamples() const override { return overSamples_.load(std::memory_order_relaxed); }
 
 protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
@@ -356,7 +357,7 @@ protected:
             if (!(dev_.rspDuoMode & sp::RspDuoMode_Single_Tuner)) {
                 api.UnlockDeviceApi();
                  DIAG_ERROR(228663, "The SDRplay RSPduo is in use by another program and only its second tuner is free, so it is not opened.");
-                 err = "SDRplay: the RSPduo is in use by another program (only its second tuner is free, which OnAir does not use)";
+                 err = "SDRplay: the RSPduo is in use by another program (only its second tuner is free, which OnAir SDR does not use)";
                 return false;
             }
             dev_.tuner = port_ == 1 ? sp::Tuner_B : sp::Tuner_A;   // the socket the user picked: "Tuner 1", "Tuner 2" or "Tuner 1 Hi-Z"
@@ -386,6 +387,7 @@ protected:
         ch_ = chan;
         conv_.assign(8192, cf32(0, 0));   // the stream callback converts into this; no allocation there
         overloads_ = 0;
+        overloaded_ = false;
         removed_ = false;
         return configure(s, err, false);
     }
@@ -606,7 +608,14 @@ private:
             if (dp) {
                 put(dp->rspDxParams.rfNotchEnable, rf, why1, sp::Update_RspDx_RfNotchControl);
                 put(dp->rspDxParams.rfDabNotchEnable, dab, why1, sp::Update_RspDx_RfDabNotchControl);
-                put(dp->rspDxParams.hdrEnable, radioFlag(s, "hdr") && f < kHdrBelowHz, why1, sp::Update_RspDx_HdrEnable);
+                const bool hdr = radioFlag(s, "hdr") && f < kHdrBelowHz;
+                put(dp->rspDxParams.hdrEnable, hdr, why1, sp::Update_RspDx_HdrEnable);
+                if (hdr) {   // its own filter follows the channel, not the API's last value (issue #790)
+                    double offHz = 0;
+                    { auto it = s.radio.find("tune_offset_hz"); if (it != s.radio.end()) offHz = atof(it->second.c_str()); }
+                    const sp::RspDx_HdrModeBwT hb = sp::hdrBandwidth(s.bandwidthMhz * 1e6 + 2 * std::fabs(offHz), s.basebandFilterHz, rate_);
+                    if (ch.rspDxTunerParams.hdrBw != hb) { ch.rspDxTunerParams.hdrBw = hb; why1 |= sp::Update_RspDx_HdrBw; }
+                }
             }
             break;
         default: break;
@@ -635,6 +644,9 @@ private:
         auto* self = static_cast<SdrplaySource*>(ctx);
         if (!self || !self->run_ || !xi || !xq || self->conv_.empty()) return;
         const float k = 1.0f / 32768.0f;
+        // samples taken while the API says the converter is overloaded: after the radio's own filter and decimation a strong signal outside
+        // the stream clips the ADC and leaves no sample near full scale, so only this report lets the gain meter / Auto Gain see it
+        if (self->overloaded_.load(std::memory_order_relaxed)) self->overSamples_.fetch_add(numSamples, std::memory_order_relaxed);
         while (numSamples) {
             const unsigned int m = std::min<unsigned int>(numSamples, (unsigned int)self->conv_.size());
             cf32* o = self->conv_.data();
@@ -649,6 +661,7 @@ private:
         auto* self = static_cast<SdrplaySource*>(ctx);
         if (!self) return;
         if (id == sp::PowerOverloadChange) {
+            if (p) self->overloaded_.store(p->powerOverloadParams.powerOverloadChangeType == sp::Overload_Detected, std::memory_order_relaxed);
             if (p && p->powerOverloadParams.powerOverloadChangeType == sp::Overload_Detected) {
                 const unsigned n = ++self->overloads_;
                 if (n <= 5 || n % 100 == 0) {
@@ -676,6 +689,8 @@ private:
     std::atomic<int> initState_{0};   // 0 waiting for Init(), 1 streaming, -1 refused
     std::string initErr_;
     std::atomic<unsigned> overloads_{0};
+    std::atomic<bool> overloaded_{false};        // the API reported an overload that it has not yet reported as corrected
+    std::atomic<uint64_t> overSamples_{0};       // samples delivered while overloaded_ (IqSource::adcOverloadSamples)
     std::atomic<bool> removed_{false};
     std::atomic<bool> uninitStuck_{false};
 };
@@ -689,7 +704,7 @@ std::string sdrplayApiProblem(bool radioOnBus) {
     if (!api.ok || !radioOnBus) return "";
     std::lock_guard<std::mutex> lk(api.mu);
     if (!api.problem.empty()) return api.problem;
-    if (api.opened && api.listed == 0) return "SDRplay RSP plugged in but the API lists none: close SDRconnect or other SDRplay apps, then replug";
+    if (api.opened && api.listed == 0) return sp::noRadioHint(api.version);
     return "";
 }
 

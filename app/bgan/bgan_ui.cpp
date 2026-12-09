@@ -10,6 +10,7 @@
 #include "dect2/bgan/bgan_gen.h"
 #include "platform/platform.h"
 #include "ui/kit/kit.h"
+#include "ui/ui_common.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_export_ui.h"
@@ -33,7 +34,7 @@ bool live(const App& a) { return a.rx.standard == 246; }
 void notRunning(const App& a) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); }
 
 void intro() {
-    ImGui::TextWrapped("%s", tr("BGAN is the Inmarsat data service. This lists its forward carriers (the satellite to terminal side) and reads the system information each one broadcasts: which satellite, which spot beam, which network, how busy the return channels are. It does not decode voice or data, does not show who is connected, and has only been tested on signals made by the test generator, never on a real BGAN recording."));
+    helpHint(tr("About BGAN"), tr("BGAN is the Inmarsat data service. This lists its forward carriers (the satellite to terminal side) and reads the system information each one broadcasts: which satellite, which spot beam, which network, how busy the return channels are. It does not decode voice or data, does not show who is connected, and has only been tested on signals made by the test generator, never on a real BGAN recording."));
 }
 
 void startScan(App& a) {
@@ -70,6 +71,18 @@ void header(App& a) {
         flowNext(4 * gUi);
         if (kit::exportButton(tr("Save signalling..."), tr("The network, satellites, spot beams and log as plain text"), "bgan-signalling", ".txt", [&] { return dect2::xport::bganText(a.rx.bgan); }, note) < 0) DIAG(481215, "The BGAN signalling text could not be written (%s).", note.c_str());
         if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+    }
+    {
+        static bool cap = false;
+        flowNext(10 * gUi);
+        if (ImGui::Checkbox(tr("Keep user data##bgan"), &cap)) a.engine.bgan().setCaptureData(cap);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off by default. Keeps the IP packets found in decoded forward-bearer data so you can save them as a pcap file. Only counts are shown here; nobody's content is displayed."));
+        if (cap) {
+            static std::string pnote;
+            flowNext(4 * gUi);
+            if (kit::exportButton(tr("Save packets (pcap)..."), tr("The IPv4 packets found, as a pcap file you can open in Wireshark"), "bgan-packets", ".pcap", [&] { return a.engine.bgan().dataPcap(); }, pnote) < 0) DIAG(481222, "The BGAN packet file could not be written (%s).", pnote.c_str());
+            if (!pnote.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", pnote.c_str()); }
+        }
     }
     flowNext(10 * gUi);
     if (live(a)) {
@@ -109,6 +122,7 @@ void carriersTable(App& a) {
 void logList(App& a) {
     if (!live(a)) return;
     const dect2::BganTelemetry& t = a.rx.bgan;
+    if (t.dataCapture && !t.dataSummary.empty()) { ImGui::TextDisabled("%s", tr("User data (counts only)")); ImGui::TextWrapped("%s", t.dataSummary.c_str()); ImGui::Spacing(); }
     ImGui::TextDisabled("%s", tr("What the network broadcasts"));
     if (ImGui::BeginChild("##bganlog", ImVec2(0, 0), true)) {
         for (const auto& l : t.log) ImGui::TextUnformatted(l.c_str());
