@@ -174,7 +174,11 @@ GLFWwindow* createMainWindow(int argc, char** argv) {
         glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "OmniCore-SDR-OnAir");
 #endif
         glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);   // a fullscreen main window stays up when another window or monitor is clicked (#71)
+#ifdef _WIN32
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);   // shown in main.cpp after AccessKit attaches (AccessKit panics if the HWND is already visible)
+#else
         if (hidden) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#endif
         int winW = 1500, winH = 900;
         if (const char* ws = getenv("ONAIR_WINSIZE")) sscanf(ws, "%dx%d", &winW, &winH);   // dev: the size of a --shot window, e.g. 1000x700
         window = glfwCreateWindow(winW, winH, "OmniCore-SDR-OnAir", nullptr, nullptr);

@@ -552,6 +552,10 @@ static int appMain(int argc, char** argv) {
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop_arg(frame, &ctx, 0, true);   // the browser calls frame(); this call does not return
 #else
+#ifdef _WIN32
+    a11y::treeInit(window);
+    if (!gNoOsWindows) glfwShowWindow(window);
+#endif
     while (!glfwWindowShouldClose(window)) frame(&ctx);
 #endif
     shutdownApp(app, gfxBackend, window);

@@ -192,6 +192,7 @@ inline uint64_t focusNode(const std::vector<Node>& nodes, uint32_t navId) {
 // The app side (a11y_tree.cpp): call treeFrame() after ImGui::Render() of the main window, treeShutdown() before the window goes.
 // treeActive(): a screen reader is reading the tree (keyboard navigation and the decoded-message live region are on then).
 bool treeActive();
+void treeInit(GLFWwindow* window);
 void treeFrame(GLFWwindow* window);
 void treeShutdown();
 

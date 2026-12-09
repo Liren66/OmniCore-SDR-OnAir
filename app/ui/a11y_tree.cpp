@@ -293,7 +293,8 @@ void adapterCreate(GLFWwindow* w) {
     accesskit_macos_add_focus_forwarder_to_window_class("GLFWWindow");
     if (void* nsw = a11yCocoaWindow(w)) gAdapter = accesskit_macos_subclassing_adapter_for_window(nsw, onActivate, nullptr, onAction, nullptr);
 #elif defined(_WIN32)
-    if (HWND h = glfwGetWin32Window(w)) gAdapter = accesskit_windows_subclassing_adapter_new(h, onActivate, nullptr, onAction, nullptr);
+    if (HWND h = glfwGetWin32Window(w); h && !IsWindowVisible(h))
+        gAdapter = accesskit_windows_subclassing_adapter_new(h, onActivate, nullptr, onAction, nullptr);
 #else
     gAdapter = accesskit_unix_adapter_new(onActivate, nullptr, onAction, nullptr, onDeactivate, nullptr);
 #endif
@@ -341,6 +342,12 @@ void windowState() {
 namespace a11y {
 
 bool treeActive() { return gAdapter && gActive; }
+
+void treeInit(GLFWwindow* window) {
+    const bool on = plat::prefs().getB("screenReaderTree", true);
+    if (!on || !window || gAdapter) return;
+    adapterCreate(window);
+}
 
 void treeFrame(GLFWwindow* window) {
     const bool on = plat::prefs().getB("screenReaderTree", true);
@@ -390,6 +397,7 @@ void treeShutdown() { hooksOn(false); clearFrame(); adapterFree(); }
 
 namespace a11y {
 bool treeActive() { return false; }
+void treeInit(GLFWwindow*) {}
 void treeFrame(GLFWwindow*) {}
 void treeShutdown() {}
 }  // namespace a11y
