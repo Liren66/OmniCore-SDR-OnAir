@@ -1410,7 +1410,8 @@ if(DECT2_BUILD_APP)
           endif()
         endif()
         if(NOT APPLE AND NOT _ak_err)
-          execute_process(COMMAND ${CMAKE_OBJCOPY} --wildcard "--keep-global-symbol=accesskit_*" ${_ak_tmp} ${_ak_pre}
+          # Strip LLVM bitcode sections (.llvmbc/.llvmcmd) from prebuilt Rust staticlibs: MinGW ld places .llvmbc at RVA 0xc0000000, pushing PE SizeOfImage past Windows' 2 GiB limit.
+          execute_process(COMMAND ${CMAKE_OBJCOPY} --wildcard "--keep-global-symbol=accesskit_*" --remove-section=.llvmbc --remove-section=.llvmcmd ${_ak_tmp} ${_ak_pre}
                           RESULT_VARIABLE _ak_rc OUTPUT_VARIABLE _ak_out ERROR_VARIABLE _ak_out)
           if(NOT _ak_rc EQUAL 0)
             set(_ak_err "objcopy: ${_ak_out}")

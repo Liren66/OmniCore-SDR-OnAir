@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Package a verified UCRT64 build without copying build logs or test DLLs."""
 import argparse
+import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -22,6 +24,55 @@ def run(*args, cwd=ROOT):
 def sha(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_pe_images(out):
+    """Ensure every packaged EXE/DLL is a valid x64 PE image under 2 GiB and passes Windows' loader."""
+    load_lib = free_lib = None
+    if os.name == 'nt':
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        load_lib = k32.LoadLibraryExW
+        load_lib.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32]
+        load_lib.restype = ctypes.c_void_p
+        free_lib = k32.FreeLibrary
+        free_lib.argtypes = [ctypes.c_void_p]
+        free_lib.restype = ctypes.c_int
+
+    binaries = sorted(list(out.rglob('*.exe')) + list(out.rglob('*.dll')))
+    for path in binaries:
+        data = path.read_bytes()
+        if len(data) < 0x40 or data[:2] != b'MZ':
+            raise SystemExit(f'Invalid PE (missing MZ): {path.name}')
+        pe_off = struct.unpack_from('<I', data, 0x3c)[0]
+        if pe_off + 24 > len(data) or data[pe_off:pe_off + 4] != b'PE\0\0':
+            raise SystemExit(f'Invalid PE signature: {path.name}')
+        mach, nsects, _, _, _, opt_sz, _ = struct.unpack_from('<HHIIIHH', data, pe_off + 4)
+        opt_off = pe_off + 24
+        if mach != 0x8664 or opt_off + opt_sz > len(data) or opt_sz < 112:
+            raise SystemExit(f'Unsupported PE machine/header in {path.name}: machine=0x{mach:x}')
+        magic = struct.unpack_from('<H', data, opt_off)[0]
+        if magic != 0x20b:
+            raise SystemExit(f'Expected PE32+ image in {path.name}, got 0x{magic:x}')
+        size_of_image = struct.unpack_from('<I', data, opt_off + 56)[0]
+        if size_of_image == 0 or size_of_image >= 0x80000000:
+            raise SystemExit(f'PE SizeOfImage out of range in {path.name}: 0x{size_of_image:x}')
+        sec_off = opt_off + opt_sz
+        if sec_off + nsects * 40 > len(data):
+            raise SystemExit(f'Truncated PE section table in {path.name}')
+        for i in range(nsects):
+            s = sec_off + i * 40
+            sname = data[s:s + 8].split(b'\0', 1)[0].decode('ascii', 'replace')
+            if sname in ('.llvmbc', '.llvmcmd'):
+                raise SystemExit(f'Disallowed LLVM bitcode section {sname} in {path.name}')
+            vsz, vrva, rsz, rptr = struct.unpack_from('<IIII', data, s + 8)
+            if rptr + rsz > len(data) or vrva + vsz > size_of_image:
+                raise SystemExit(f'Invalid PE section {sname} bounds in {path.name}')
+        if load_lib is not None:
+            handle = load_lib(str(path), None, 0x00000020)  # LOAD_LIBRARY_AS_IMAGE_RESOURCE
+            if not handle:
+                err = ctypes.get_last_error()
+                raise SystemExit(f'Windows PE loader rejected {path.name} (WinError {err})')
+            free_lib(handle)
 
 
 def main():
@@ -131,6 +182,7 @@ def main():
         'MSYS2 source recipes: https://github.com/msys2/MINGW-packages; '
         'corresponding package versions are recorded in BUILD-INFO.json.\n', encoding='utf-8')
     subprocess.check_call([sys.executable, 'tools/package/scrub_paths.py', str(out)], cwd=ROOT)
+    verify_pe_images(out)
     info = {
         'product': 'OmniCore-SDR-OnAir', 'version': VERSION,
         'source_commit': run('git', 'rev-parse', 'HEAD').strip(),
