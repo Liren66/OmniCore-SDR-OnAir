@@ -81,8 +81,8 @@ internal fun TablesContent(
     tables: List<ResultTable>,
     modifier: Modifier = Modifier,
     standard: Int = 0,
-    mapConsent: Boolean = false,
-    onMapConsent: (Boolean) -> Unit = {},
+    mapConsent: Int = 0,
+    onMapConsent: (Int) -> Unit = {},
     onClearResults: () -> Unit = {},
     onDabListen: (Int) -> Unit = {},
 ) {
