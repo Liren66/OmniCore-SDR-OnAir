@@ -1,5 +1,6 @@
 // Debug report (debug_report.h). Files of the last capture are kept in <logDir>/debug-report until the next one; the zip is written
 // only when the user presses Save, to a file the user picks. Nothing here uses the network.
+#include "dect2/common/incognito.h"
 #include "debug_report.h"
 #include "report_problem.h"
 #include "sysinfo.h"
@@ -28,6 +29,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "dect2/common/version.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -38,9 +40,6 @@
 #include <windows.h>
 #endif
 
-#ifndef ONAIR_VERSION
-#define ONAIR_VERSION "?"
-#endif
 
 namespace fs = std::filesystem;
 
@@ -142,7 +141,7 @@ std::atomic<int64_t> gHangSince{0};
 std::atomic<bool> gStop{false};
 std::mutex gDogMu;
 std::condition_variable gDogCv;
-std::thread gDog;
+dect2::StaticThread gDog;
 std::string gHangPath;                  // <logDir>/hang.dmp (set before the thread starts)
 
 void watchdogMain() {
@@ -244,7 +243,7 @@ std::string gatherLog(App& a, bool lastRun) {
 void clearDir(const fs::path& dir) {
     std::error_code ec;
     fs::create_directories(dir, ec);
-    for (const char* f : {"dump.dmp", "screenshot.png"}) fs::remove(dir / f, ec);
+    for (const char* f : {"dump.dmp", "screenshot.png"}) dect2::saveRemove(dir / f, ec);
 }
 
 // everything but the screenshot (taken by the main loop at the end of this frame) and the answers
@@ -261,7 +260,7 @@ void capture(App& a, Trigger t, const std::string& existingDump, const std::stri
         if (!s.haveDump) s.dumpErr = err;
     } else {
         std::error_code ec;
-        fs::copy_file(u8path(existingDump), dmp, fs::copy_options::overwrite_existing, ec);
+        dect2::saveCopyFile(u8path(existingDump), dmp, fs::copy_options::overwrite_existing, ec);
         s.haveDump = !ec;
         if (ec) s.dumpErr = "could not copy " + existingDump + ": " + ec.message();
     }
@@ -521,7 +520,7 @@ void debugReportFrame(App& a) {
         if (!s.open) {
             capture(a, Trigger::Hang, gHangPath, "");
             std::error_code ec;
-            fs::remove(u8path(gHangPath), ec);
+            dect2::saveRemove(u8path(gHangPath), ec);
         }
     }
     if (dect2::crash::failedStarts() == 0 && ImGui::GetFrameCount() > 120 && gBeat.load() == 0) gBeat.store(now);   // the watchdog acts once the program is up
@@ -530,7 +529,7 @@ void debugReportFrame(App& a) {
     if (s.lastRunPending && gCrashNote.empty() && !s.open && ImGui::GetFrameCount() > 30) {   // after the crash note has been closed
         s.lastRunPending = false;
         capture(a, s.lastRunTrigger, s.lastRunDump, s.lastRunTrigger == Trigger::Crash ? s.lastRunText : std::string());
-        if (s.lastRunTrigger == Trigger::HangLastRun) { std::error_code ec; fs::remove(u8path(s.lastRunDump), ec); }
+        if (s.lastRunTrigger == Trigger::HangLastRun) { std::error_code ec; dect2::saveRemove(u8path(s.lastRunDump), ec); }
     }
     if (ctrlD() && !s.open) s.pendingCapture = true;   // not while the window is open: that would throw the answers away
     if (s.pendingCapture) {

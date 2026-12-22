@@ -3,12 +3,14 @@
 
 // Audio capture: a ring for the microphone, a looped file (WAV / MP3 through FFmpeg), a tone, or silence.
 #include "audioin_impl.h"
+#include "audio_file_stream.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
 #include "dect2/common/diag.h"
 #include "dect2/tv/videogen.h"
+#include "dect2/tx/tx_station.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -77,77 +79,6 @@ bool loadPcmWav(const std::string& path, std::vector<float>& stereo, int wantRat
 }
 
 } // namespace
-
-// An audio file opened with FFmpeg and decoded a packet at a time into interleaved stereo float at the session rate. A short file is
-// decoded whole into memory; a longer one (more than kMemorySeconds) stays open and is decoded while it is sent, so it plays to its end
-// and then loops like a short one (#471: a file longer than 10 minutes used to restart at the 10 minute mark).
-struct AudioFileStream {
-    AVFormatContext* fmt = nullptr;
-    AVCodecContext* ctx = nullptr;
-    SwrContext* swr = nullptr;
-    AVPacket* pk = nullptr;
-    AVFrame* fr = nullptr;
-    AVChannelLayout outL{};
-    int si = -1, wantRate = 48000;
-    double seconds = 0;   // from the container, 0 when it does not say
-
-    ~AudioFileStream() {
-        if (fr) av_frame_free(&fr);
-        if (pk) av_packet_free(&pk);
-        if (swr) swr_free(&swr);
-        if (ctx) avcodec_free_context(&ctx);
-        if (fmt) avformat_close_input(&fmt);
-        av_channel_layout_uninit(&outL);
-    }
-    bool open(const std::string& path, int rate) {
-        wantRate = rate;
-        if (avformat_open_input(&fmt, path.c_str(), nullptr, nullptr) < 0) { fmt = nullptr; return false; }
-        if (avformat_find_stream_info(fmt, nullptr) < 0) return false;
-        si = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
-        if (si < 0) return false;
-        AVStream* st = fmt->streams[si];
-        const AVCodec* codec = avcodec_find_decoder(st->codecpar->codec_id);
-        ctx = codec ? avcodec_alloc_context3(codec) : nullptr;
-        if (!ctx || avcodec_parameters_to_context(ctx, st->codecpar) < 0 || avcodec_open2(ctx, codec, nullptr) < 0) return false;
-        av_channel_layout_default(&outL, 2);
-        swr_alloc_set_opts2(&swr, &outL, AV_SAMPLE_FMT_FLT, wantRate, &ctx->ch_layout, ctx->sample_fmt, ctx->sample_rate, 0, nullptr);
-        if (!swr || swr_init(swr) < 0) return false;
-        pk = av_packet_alloc();
-        fr = av_frame_alloc();
-        if (!pk || !fr) return false;
-        if (st->duration > 0 && st->time_base.den > 0) seconds = (double)st->duration * av_q2d(st->time_base);
-        else if (fmt->duration > 0) seconds = (double)fmt->duration / AV_TIME_BASE;
-        return true;
-    }
-    void append(AVFrame* f, std::vector<float>& stereo) {
-        uint8_t* out[1] = {nullptr};
-        const int maxOut = (int)((int64_t)f->nb_samples * wantRate / std::max(1, ctx->sample_rate) + 256);
-        const size_t at = stereo.size();
-        stereo.resize(at + (size_t)maxOut * 2);
-        out[0] = (uint8_t*)(stereo.data() + at);
-        const int got = swr_convert(swr, out, maxOut, (const uint8_t**)f->extended_data, f->nb_samples);
-        stereo.resize(at + (size_t)std::max(0, got) * 2);
-    }
-    // Decodes the next packet of the audio stream, appending to `stereo`. false at the end of the file (the decoder is drained then).
-    bool decodeSome(std::vector<float>& stereo) {
-        while (av_read_frame(fmt, pk) >= 0) {
-            if (pk->stream_index != si) { av_packet_unref(pk); continue; }
-            if (avcodec_send_packet(ctx, pk) == 0)
-                while (avcodec_receive_frame(ctx, fr) == 0) append(fr, stereo);
-            av_packet_unref(pk);
-            return true;
-        }
-        avcodec_send_packet(ctx, nullptr);
-        while (avcodec_receive_frame(ctx, fr) == 0) append(fr, stereo);
-        return false;
-    }
-    // Back to the start for the next loop.
-    bool rewind() {
-        if (av_seek_frame(fmt, si, 0, AVSEEK_FLAG_BACKWARD) < 0 && av_seek_frame(fmt, -1, 0, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_BYTE) < 0) return false;
-        avcodec_flush_buffers(ctx);
-        return true;
-    }
-};
 
 namespace {
 
@@ -252,6 +183,13 @@ bool AudioIn::start(Kind k, int sampleRate, const std::string& pathOrDevice, dou
     p_->genId = 0;
     p_->genRate = 0;
     p_->genPlaying = false;
+    p_->songList = false;
+    if (k == File && txIsSongListSpec(pathOrDevice)) {   // the station's song list (tx_station.h): it decodes its songs as they are read
+        p_->songList = true;
+        TxStation::global().setRate(rate_);
+        running_ = true;
+        return true;
+    }
     if (int gid = 0; k == File && vgen::parseGeneratorSpec(pathOrDevice, gid)) {   // a Digital video generator's sound, live (#545)
         p_->genId = gid;
         Impl* impl = p_.get();
@@ -272,7 +210,7 @@ bool AudioIn::start(Kind k, int sampleRate, const std::string& pathOrDevice, dou
     if (k == File) {
         if (!loadFfmpeg(pathOrDevice, p_->file, rate_, p_->stream) && !loadPcmWav(pathOrDevice, p_->file, rate_)) {
             DIAG(882253, "The audio file %s could not be opened as WAV or MP3, so no audio input started.", pathOrDevice.c_str());
-            err = "could not open the audio file (WAV or MP3)";
+            err = "could not open the audio file (MP3, WAV, FLAC, OGG, M4A ...)";
             kind_ = None;
             return false;
         }
@@ -291,6 +229,7 @@ bool AudioIn::start(Kind k, int sampleRate, const std::string& pathOrDevice, dou
 void AudioIn::stop() {
     if (kind_ == Mic) audioInMicStop(p_.get());
     if (p_->genId > 0) { vgen::setGeneratorAudioSink(p_->genId, {}); p_->genId = 0; }
+    p_->songList = false;
     running_ = false;
     kind_ = None;
     p_->file.clear();
@@ -329,6 +268,12 @@ int AudioIn::read(float* stereo, int n) {
     if (n <= 0) return 0;
     const float g = p_->gain.load();
     const bool mute = p_->muted.load();
+    if (kind_ == File && p_->songList) {
+        TxStation::global().read(stereo, n);
+        for (int i = 0; i < 2 * n; i++) stereo[i] = mute ? 0.f : stereo[i] * g;
+        measure(p_->peak, stereo, n, 1.f);
+        return n;
+    }
     if (kind_ == File && p_->genId > 0) {   // a video generator's sound: a prebuffer, then what has come; silence while it is not running
         const uint64_t wr = p_->w.load(std::memory_order_acquire);
         uint64_t rd = p_->r.load(std::memory_order_relaxed);

@@ -94,9 +94,31 @@ static int realFile(int argc, char** argv) {
     return 0;
 }
 
+// A lock on a sync word with no check of its own: `errs` are the wrong bits in each sync word of a run of frames. Returns the frames handed out.
+static int confirmedFrames(const std::vector<int>& errs) {
+    const uint32_t sync = 0x0BEBCC80u;
+    const int bits = 464 * 8;
+    wxsat::Deframer d;
+    int got = 0;
+    d.onFrame = [&](const uint8_t*) { got++; };
+    d.configure(sync, 32, bits, 3, 5);
+    d.setConfirm(true);
+    for (int e : errs) {
+        const uint32_t w = sync ^ ((1u << e) - 1u);
+        for (int b = 31; b >= 0; b--) d.push((int)(w >> b & 1));
+        for (int i = 32; i < bits; i++) d.push(i & 1);   // alternating bits hold no sync word
+    }
+    return got;
+}
+
 int main(int argc, char** argv) {
     if (argc > 3 && std::string(argv[1]) == "real") return realFile(argc, argv);
     const bool sweep = argc > 1 && std::string(argv[1]) == "sweep";
+    // frames without a check of their own: what noise looks like (two poor sync words) gives none, a real signal with bit errors does
+    CHECK(confirmedFrames({3, 5}) == 0, "two poor sync words are not a frame: %d", confirmedFrames({3, 5}));
+    CHECK(confirmedFrames({3, 16, 5, 5}) == 0, "a try that failed is not carried on: %d", confirmedFrames({3, 16, 5, 5}));
+    CHECK(confirmedFrames({2, 3, 5, 5}) == 3, "a proven lock rides through poor sync words: %d", confirmedFrames({2, 3, 5, 5}));
+    CHECK(confirmedFrames({0, 0, 16, 0, 0}) == 3, "a proven lock survives a lost sync word: %d", confirmedFrames({0, 0, 16, 0, 0}));
     // APT
     { Case k{kWxApt, 960e3, 12, 40, 2500, 30, 80, 15, 15}; WxsatTelemetry t = run(k); CHECK(t.blocksOk >= 15 && t.state == 3, "apt lines");
       if (t.image) { int nb = 0; for (auto& l : t.image->line) if (l) nb += l->px[100 + 86] > 60 ? 1 : 0; printf("    apt line count %d\n", (int)t.image->line.size()); } }
@@ -113,6 +135,23 @@ int main(int argc, char** argv) {
     // RDAS
     { Case k{kWxElektroRdas, 45e6, 0.5, 18, 300e3, 0, 30, 2, 400}; WxsatTelemetry t = run(k); CHECK(t.blocksOk >= 400, "rdas"); CHECK(t.packets >= 50, "rdas packets %llu", (unsigned long long)t.packets); }
     { Case k{kWxArktikaRdas, 45e6, 0.4, 18, -200e3, 0, -20, 1, 200}; expect(k); }
+    // Meteor HRPT and GAC on noise: no frames (a 32 bit sync word turns up by chance a few times a second)
+    for (int prof : {(int)kWxMeteorHrpt, (int)kWxNoaaGac}) {
+        const double fs = prof == (int)kWxMeteorHrpt ? 4e6 : 8e6;
+        WxsatReceiver rx(prof);
+        rx.configure(fs);
+        std::mt19937 rng(7);
+        std::normal_distribution<float> nd(0.f, 0.35f);
+        std::vector<cf32> buf(1 << 16);
+        WxsatTelemetry t;
+        uint64_t seq = 0;
+        for (double fed = 0; fed < 6 * fs; fed += (double)buf.size()) {
+            for (auto& v : buf) v = cf32(nd(rng), nd(rng));
+            rx.feed(buf.data(), buf.size());
+            if (rx.telemetry(t, seq)) seq = t.seq;
+        }
+        CHECK(t.blocksOk == 0, "profile %d on noise: %llu frames", prof, (unsigned long long)t.blocksOk);
+    }
     {   // RDAS on noise: no frames (the sync word has no check of its own), the demodulator off for most of it, a report every 0.1 s;
         // then the signal comes up and is decoded
         const double fs = 45e6;

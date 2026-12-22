@@ -4,6 +4,8 @@
 // Protocol lab: CRC models, and the search for the CRC of an unknown protocol (catalog, then the difference method of CRC RevEng:
 // for equal-length messages the init and xorout cancel in m1^m2, so the polynomial can be solved from the packets alone).
 #include "dect2/protolab/protolab.h"
+#include "dect2/common/exit_stop.h"
+#include <mutex>
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -216,6 +218,7 @@ std::vector<CrcHit> searchCrc(const std::vector<std::vector<uint8_t>>& pk, int h
         for (int s = 0; s <= o.maxSlack; s++)
             for (int d : starts)
                 for (int be = 0; be < (w == 8 ? 1 : 2); be++) {
+                    exitstop::point();
                     const Geo g{w, d, s, be == 0};
                     std::vector<uint32_t> val(usable.size());
                     std::vector<size_t> len(usable.size());
@@ -279,17 +282,18 @@ std::vector<CrcHit> searchCrc(const std::vector<std::vector<uint8_t>>& pk, int h
     bool hasCrc = false;
     for (const CrcHit& h : hits) hasCrc |= !h.isChecksum && h.matches >= need && total >= 3;
     if (o.generic && !hasCrc && total >= o.minPackets) {
+        static std::once_flag once[2];
         static std::vector<Tab> tabs[2][2];   // [w==16][refin] indexed by poly >> 0 (filled lazily, odd polynomials only)
         for (int w : {8, 16}) {
             if (w < o.minWidth) continue;
             const uint32_t npoly = 1u << w;
             auto& t0 = tabs[w == 16][0];
             auto& t1 = tabs[w == 16][1];
-            if (t0.empty()) {
+            std::call_once(once[w == 16], [&] {
                 t0.resize(npoly / 2);
                 t1.resize(npoly / 2);
                 for (uint32_t i = 0; i < npoly / 2; i++) { buildTab(t0[i], w, 2 * i + 1, false); buildTab(t1[i], w, 2 * i + 1, true); }
-            }
+            });
             for (int s = 0; s <= o.maxSlack; s++)
                 for (int d : starts)
                     for (int be = 0; be < (w == 8 ? 1 : 2); be++) {
@@ -320,6 +324,7 @@ std::vector<CrcHit> searchCrc(const std::vector<std::vector<uint8_t>>& pk, int h
                             for (int ro = 0; ro < 2; ro++) {
                                 const auto& tabv = ri ? t1 : t0;
                                 for (uint32_t i = 0; i < npoly / 2; i++) {
+                                    if (i % 1024 == 0) exitstop::point();
                                     bool ok = true;
                                     for (size_t k = 0; k < diff.size() && ok; k++) ok = rawCrc(tabv[i], w, ri, ro, diff[k].data(), L) == dval[k];
                                     if (!ok) continue;

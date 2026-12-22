@@ -176,13 +176,10 @@ class WalkMathTest {
         assertNull(intersectBearings(par.take(1)))
     }
 
-    @Test fun geigerRateAndClicks() {
+    @Test fun beepRate() {
         assertEquals(0.5, geigerRateHz(-50.0, -50.0, -10.0), 1e-9)
         assertEquals(25.0, geigerRateHz(0.0, -50.0, -10.0), 1e-9)
         assertTrue(geigerRateHz(-30.0, -50.0, -10.0) < geigerRateHz(-20.0, -50.0, -10.0))
-        val rng = Random(5)
-        val mean = (0 until 5000).map { nextClickMs(10.0, rng.nextDouble()) }.average()
-        assertEquals(100.0, mean, 8.0)
     }
 
     @Test fun exports() {

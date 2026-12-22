@@ -10,14 +10,12 @@ Baud	ボー
 Browse…	参照…
 Carrier tune	キャリア調整
 Clear all	すべて消去
-Clears all previous data: the decoded lists of every mode (aircraft, ships, messages, pictures and so on), on every open receiver. The saved copy on disk is emptied too.	すべてのモードのデコード済みリスト (航空機、船舶、メッセージ、画像など) を、開いているすべての受信機で消去します。ディスク上の保存コピーも空になります。
 Comment	コメント
 CQ	CQ
 DATV (DVB-S/S2 file)	DATV (DVB-S/S2 ファイル)
 Default input	既定の入力
 Destination	宛先
 Device ID	デバイス ID
-Dial frequency the decoder should assume (the sound card is not tuned)	デコーダーが仮定するダイヤル周波数（サウンドカードはチューニングしません）
 DVB standard	DVB 規格
 File	ファイル
 Free text	フリーテキスト
@@ -69,7 +67,6 @@ Start the receiver	受信機を開始
 Stop the receiver	受信機を停止
 %s (space)	%s (スペース)
 Start the receiver first	先に受信機を開始してください
-Click to switch mode and restart receiver automatically	クリックでモードを切り替え、受信機は自動的に再起動します
 Start	開始
 Stop	停止
 Receiving	受信中
@@ -129,76 +126,29 @@ now	今
 Listen	聴く
 Mute	ミュート
 Unmute	ミュート解除
-Volume (shared with the other modes)	音量 (他のモードと共通)
 #  the new interface: menus and layout
 Light (dark on white)	ライト (白地に暗い文字)
-Sidebar	サイドバー
-Scope	スコープ
-Tiles	タイル
-Faceplate	フェースプレート
-Scope: Cinema	スコープ: シネマ
-Scope: Meters	スコープ: メーター
-Scope: Dock	スコープ: ドック
-Panel	パネル
-Terminal palette	ターミナルのパレット
-Instrument palette	計器のパレット
-Mono palette	モノクロのパレット
 Show in Discord	Discord に表示
 Show the frequency	周波数を表示
 Shows on your Discord profile that you are using OnAir SDR, the mode and the frequency. Needs the Discord desktop app running.	OnAir SDR を使用中であることを、モードと周波数とともに Discord のプロフィールに表示します。Discord のデスクトップアプリが起動している必要があります。
 Discord application ID not set in this build	このビルドでは Discord のアプリケーション ID が設定されていません
 Passes	衛星パス
-Data feeds...	データフィード...
 Data feeds	データフィード
-Scanner (highly experimental)	スキャナー (非常に実験的)
-HIGHLY EXPERIMENTAL	非常に実験的
-Classic interface	クラシックインターフェース
-New interface	新しいインターフェース
-Try the new interface. You can switch back at any time.	新しいインターフェースを試せます。いつでも元に戻せます。
-Guided tour	ガイドツアー
-Tour	ツアー
-by: Kristijonas Adomaitis, made with help from the community	作者: Kristijonas Adomaitis、コミュニティの協力で制作
 Thank you to everyone who reported bugs, sent recordings and opened pull requests.	不具合の報告、録音の提供、プルリクエストをしてくださったみなさん、ありがとうございます。
 Source	ソース
-source	ソース
 Tuner	チューナー
-Tuner (FM)	チューナー (FM)
-Tuner (DAB)	チューナー (DAB)
-tuner	チューナー
 Gain	ゲイン
-gain	ゲイン
 GAIN	ゲイン
 Display	表示
 Decoder	デコーダー
-decoder	デコーダー
 Log	ログ
 mode	モード
-MODE	モード
 Peak hold	ピークホールド
-peak hold	ピークホールド
 Spectrum	スペクトラム
 Waterfall	ウォーターフォール
-search modes (FT8, LoRa, APRS...)	モードを検索 (FT8, LoRa, APRS...)
 search (FT8, LoRa, APRS...)	検索 (FT8, LoRa, APRS...)
-no mode matches "%s"	「%s」に一致するモードはありません
-Controls  ▴	コントロール  ▴
-Controls  ▾	コントロール  ▾
-INSTRUMENTS	計器
 Analysis	解析
-ANALYSIS	解析
 Receiver	受信機
-CONTROLS	コントロール
-LOG	ログ
-DISPLAY	表示
-SPECTRUM	スペクトラム
-SPECTRUM / WATERFALL	スペクトラム / ウォーターフォール
-SOURCE / GAIN	ソース / ゲイン
-MODE / TUNER	モード / チューナー
-STATUS	状態
-CONSTELLATIONS	コンスタレーション
-ADC level	ADC レベル
-no stations yet: run the scan	放送局がまだありません: スキャンを実行してください
-no saved channels yet: run the scan	保存されたチャンネルがまだありません: スキャンを実行してください
 Hz	Hz
 Frequency in MHz (%.3f to %.3f)	周波数 (MHz) (%.3f ～ %.3f)
 OnAir SDR crashed	OnAir SDR がクラッシュしました
@@ -313,10 +263,6 @@ EGC, L-band	EGC、L バンド
 #  source, tuner, gain, sample rate
 SRC	ソース
 FREQ	周波数
-RATE	レート
-STD	規格
-COMPUTE	計算
-Centre frequency	中心周波数
 DAB channel	DAB チャンネル
 FM station	FM 局
 Channel bandwidth	チャンネル帯域幅
@@ -329,7 +275,6 @@ Cannot connect: %s	接続できません: %s
 Added radios (listed with the others)	追加した無線機 (他の無線機と一緒に一覧表示されます)
 This build has no SoapySDR, which SoapyRemote needs.	このビルドには SoapyRemote に必要な SoapySDR が含まれていません。
 Antenna port%s%s	アンテナ端子%s%s
-Sample rate of the radio for this mode	このモードで使う無線機のサンプルレート
 Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate.	このモードで使う無線機のサンプルレートで、この無線機ごとに記憶されます。自動はモード固有のレートです。
 Sample rate (Msps)	サンプルレート (Msps)
 The test signal is made at the mode's own rate (%s).	テスト信号はモード固有のレート (%s) で生成されます。
@@ -367,7 +312,6 @@ echo	エコー
 file	ファイル
 rate	レート
 loop	ループ
-ext	外部
 #  status bar and quality
 Level	レベル
 Quality	品質
@@ -423,7 +367,6 @@ The receiver's filters are made for the signal (or for the group of channels it 
 Channel width: the band the receiver works with (the light band).\nClick to choose automatic or a manual width.	チャンネル幅: 受信機が扱う帯域 (明るい帯)。\nクリックして自動または手動の幅を選択します。
 Channel width: the band the receiver works with (the light band), set by the standard.	チャンネル幅: 受信機が扱う帯域 (明るい帯)。規格で決まります。
 power (dBFS/bin)	電力 (dBFS/ビン)
-seconds ago	秒前
 Identify this signal	この信号を識別
 #  radio settings
 Radio settings	無線機の設定
@@ -483,7 +426,6 @@ Server	サーバー
 Station ID	局 ID
 %s, %llu sent, %llu dropped	%s、送信 %llu、破棄 %llu
 #  scanner
-Steps through the list or a band, stops on activity. A mode change restarts the receiver.	リストまたはバンドを順に巡回し、信号があると停止します。モードが変わると受信機が再起動します。
 Start scan	スキャン開始
 Stop scan	スキャン停止
 List	リスト
@@ -494,20 +436,10 @@ Dwell s	滞留 秒
 dwell s	滞留 秒
 Priority	優先
 Lockout	ロックアウト
-Add current	現在を追加
-Adds the frequency and mode the receiver is on now	受信機が現在使っている周波数とモードを追加します
-Clear lockouts	ロックアウトを解除
-Import CSV...	CSV をインポート...
 Export CSV...	CSV をエクスポート...
-Columns: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is a mode id: fm, dab, airband, dmr, pocsag, ft8 ...	列: frequency_mhz, mode, name, dwell_s, lockout, priority。\nmode はモード ID です: fm, dab, airband, dmr, pocsag, ft8 ...
-imported %d entries%s	%d 件をインポートしました%s
- (some with a mode OnAir SDR does not know)	 (OnAir SDR が知らないモードを含むものあり)
 exported	エクスポートしました
 could not write	書き込めませんでした
-start MHz	開始 MHz
-stop MHz	終了 MHz
 step kHz	ステップ kHz
-%d steps, %d locked out	%d ステップ、%d 件ロックアウト
 Time	時刻
 For	継続
 Decoded	デコード
@@ -527,7 +459,6 @@ hang	ハング
   (priority)	  (優先)
 signal only	信号のみ
 nothing left to scan	スキャン対象がもうありません
-the band has no steps (check start, stop and step)	バンドにステップがありません (開始、終了、ステップを確認してください)
 the list has nothing to scan (empty, or every entry locked out)	リストにスキャン対象がありません (空か、すべてロックアウト)
 #  identify
 Identify signal	信号を識別
@@ -578,7 +509,6 @@ restart to update	再起動して更新
 DAB ensemble, transmission mode I	DAB アンサンブル、伝送モード I
 ATSC 8-VSB receiver: matched filter, pilot loop, symbol clock, field sync, per-field equaliser, trellis, Reed-Solomon	ATSC 8-VSB 受信機: マッチドフィルター、パイロットループ、シンボルクロック、フィールド同期、フィールドごとのイコライザー、トレリス、リード・ソロモン
 #  the classic interface's tabs, the diagnostics buttons
-Overview	概要
 Stream	ストリーム
 Scan	スキャン
 Antenna	アンテナ
@@ -588,14 +518,10 @@ Ensemble	アンサンブル
 Map	地図
 Analyzer	アナライザー
 Record IQ	IQ 録音
-Recordings of a file are not needed	ファイルの録音は不要です
-Start the radio first	先に無線機を開始してください
 Saves the radio's raw samples to a file, for a bug report	不具合報告用に、無線機の生サンプルをファイルに保存します
 Copy diagnostics	診断情報をコピー
 Copied	コピーしました
 Copies the version, system, radios, messages and radio log lines, for a bug report	不具合報告用に、バージョン、システム、無線機、メッセージ、無線機のログ行をコピーします
-spectrum dB	スペクトラム dB
-waterfall dB	ウォーターフォール dB
 # added for 0.2.6: setup wizard, radio troubleshooting, converter, spectrum and waterfall options
   (mirrored: I/Q swapped)	  (ミラー: I/Q 入れ替え)
 %s, %d client%s, %llu sent, %llu dropped	%s、クライアント %d%s、送信 %llu、破棄 %llu
@@ -676,7 +602,6 @@ IoT, sub-GHz	IoT、サブ GHz
 It is streaming to another program: stop it there first.	別のプログラムにストリーミング中です。先にそちらで停止してください。
 Japan	日本
 Journaline	Journaline
-Just explore	まずは見てみる
 LO (MHz)	LO (MHz)
 LO correction (ppm)	LO 補正 (ppm)
 Let other computers connect (LAN)	他のコンピューターからの接続を許可 (LAN)
@@ -721,7 +646,6 @@ Open the device list	デバイス一覧を開く
 Or choose another radio from the list.	または、一覧から別の無線機を選んでください。
 Or install OnAir SDR's blacklist file (the .deb package does it).	または、OnAir SDR のブラックリストファイルをインストールしてください (.deb パッケージなら自動で行われます)。
 Or set the UHD_IMAGES_DIR variable to the folder with the images.	または、環境変数 UHD_IMAGES_DIR をイメージのあるフォルダーに設定してください。
-Own accent colour	独自のアクセントカラー
 PSK Reporter	PSK Reporter
 Pagers, tones and FFSK	ポケットベル、トーンと FFSK
 Pause	一時停止
@@ -750,12 +674,9 @@ Run in a terminal: sudo systemctl restart sdrplay	ターミナルで次を実行
 Run once in a terminal: uhd_images_downloader	ターミナルで一度だけ実行してください: uhd_images_downloader
 Run: sudo modprobe -r msi2500 msi001	次を実行してください: sudo modprobe -r msi2500 msi001
 Running several radios at the same time needs a lot of processing power. Performance may limit what is possible: with too many or too fast receivers samples are dropped and decoding gets worse.	複数の無線機を同時に動かすには多くの処理能力が必要です。性能によって実行できる範囲が制限される場合があります。受信機が多すぎたり速すぎたりすると、サンプルが欠落してデコード性能が低下します。
-SDR	SDR
 SNR dB	SNR dB
 Satellites	衛星
 Satellites, 1.6 GHz	衛星、1.6 GHz
-Save bug report	不具合報告を保存
-Saves one zip file with the diagnostics, the log and the last crash report: attach it to a GitHub issue	診断情報、ログ、直近のクラッシュレポートを 1 つの zip ファイルに保存します。GitHub の issue に添付してください
 Search	検索
 Seen	確認日時
 Send spots to PSK Reporter (pskreporter.info)	スポットを PSK Reporter (pskreporter.info) に送信
@@ -771,7 +692,6 @@ Speed (rows a second)	速度 (1 秒あたりの行数)
 Spots are public. A valid amateur radio callsign is required; the dial frequency is the tuned frequency.	スポットは公開されます。有効なアマチュア無線のコールサインが必要です。ダイヤル周波数は同調している周波数です。
 Stop adding rows: the picture stays, and drag or the wheel on the waterfall scroll and zoom back through it	行の追加を止めます。画像は残り、ウォーターフォール上のドラッグやホイールでスクロール・ズームして過去に戻れます
 Text size	文字サイズ
-Text size %d%%	文字サイズ %d%%
 The FreeDV / M17 voice codec (codec2) was not found	FreeDV / M17 の音声コーデック (codec2) が見つかりません
 The HackRF firmware does not match	HackRF のファームウェアが一致しません
 The HackRF is not found	HackRF が見つかりません
@@ -806,14 +726,11 @@ This frequency is not reachable through the converter.	この周波数はコン�
 This is a Linux problem. On this system, unplug the radio, plug it in again and press the refresh button.	これは Linux 側の問題です。このシステムでは、無線機を抜いて差し直し、更新ボタンを押してください。
 This user may not open the radio	このユーザーは無線機を開く権限がありません
 Time constant of the averaged line: longer is calmer	平均線の時定数: 長いほど動きが穏やかになります
-Tools	ツール
 Trace	トレース
 Try another USB port and a short cable.	別の USB ポートと短いケーブルを試してください。
 Try another USB port, directly on the computer (not a hub), and a short cable.	コンピューター本体の (ハブではない) 別の USB ポートと、短いケーブルを試してください。
 Try another USB port, directly on the computer (not a hub).	コンピューター本体の (ハブではない) 別の USB ポートを試してください。
 Try another USB port, directly on the computer.	コンピューター本体の別の USB ポートを試してください。
-Tuner (DAB)###Tuner	チューナー (DAB)###Tuner
-Tuner (FM)###Tuner	チューナー (FM)###Tuner
 Unit	単位
 United Kingdom and Ireland	イギリスとアイルランド
 Unplug and replug the radio, then press the refresh button.	無線機を抜いて差し直してから、更新ボタンを押してください。
@@ -850,8 +767,6 @@ point %s	地点 %s
 searching for Hermes Lite 2 radios…	Hermes Lite 2 を検索中…
 up-converter	アップコンバーター
 waiting	待機中
-waterfall dB##wfdb	ウォーターフォール dB##wfdb
-spectrum dB##specdb	スペクトラム dB##specdb
 Clear##log	クリア##log
 # added for 0.2.6: remaining acronyms, frequency labels and long texts
 ADS-B	ADS-B
@@ -869,10 +784,8 @@ GI	GI
 LNB	LNB
 LoRa, 433.175 MHz	LoRa、433.175 MHz
 LoRa, 433.775 MHz	LoRa、433.775 MHz
-ONAIR	ONAIR
 SNR	SNR
 SRO	SRO
-TR	TR
 WSJT, 1.8366 MHz	WSJT、1.8366 MHz
 WSJT, 14.074 MHz	WSJT、14.074 MHz
 WSJT, 14.076 MHz	WSJT、14.076 MHz
@@ -936,8 +849,6 @@ Undo gain	ゲインを元に戻す
 listening on %s port %d, %d HTTP and %d WebSocket client(s), %d requests, %d refused	%s ポート %d で待ち受け中、HTTP クライアント %d 件、WebSocket クライアント %d 件、リクエスト %d 件、拒否 %d 件
 
 #  transmit (RX / TX switch, Transmit panel)
-Transmit...	送信...
-Send this mode's own signal through a radio that can transmit. Off until you start it; needs a licence or permission.	このモード自身の信号を、送信できる無線機から送ります。開始するまでオフです。免許または許可が必要です。
 TRANSMITTING	送信中
 Channel width	チャンネル幅
 Frequency (MHz)	周波数 (MHz)
@@ -951,8 +862,6 @@ I understand	了解しました
 TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch	TX VGA は 0〜47 dB。+14 dB アンプには専用のスイッチがあります
 the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)	AD9361 の送信減衰量をゲインとして表示: -89.75 dB(最小出力)〜0 dB(最大)
 the driver's own TX gain scale (known after the radio has been opened once)	ドライバー自身の送信ゲイン範囲(無線機を一度開くと分かります)
-RX	RX
-TX	TX
 Transmit radio	送信用無線機
 Choose a radio to transmit with.	送信に使う無線機を選んでください。
 %s (in use by RX %d)	%s(RX %d が使用中)
@@ -1147,8 +1056,6 @@ Mirror the spectrum: for a receiver whose output is the other sideband.	スペ�
 The sound card's sample rate, 8 to 192 kHz. A wider rate shows more of an IF. It applies when the receiver is started.	サウンドカードのサンプルレート（8〜192 kHz）。高いほどIFをより広く表示します。受信機の開始時に適用されます。
 For WebSDR, a virtual audio cable (VAC), or a radio's speaker or line into the computer. Not a replacement for an SDR when you need megahertz of bandwidth.	WebSDR、仮想オーディオケーブル（VAC）、無線機のスピーカー／ライン入力用。MHz単位の帯域が必要なときのSDRの代わりにはなりません。
 # the touch interface (app/ui/touch*.cpp)
-Touch	タッチ
-Switch to the touch interface (big buttons, on-screen keypad). You can switch back at any time.	タッチ操作用の画面に切り替えます（大きなボタン、画面上のテンキー）。いつでも元に戻せます。
 Touch interface	タッチ操作画面
 For tablets and touch screens: big buttons, an on-screen keypad for the frequency, a full-screen mode picker.	タブレットやタッチ画面向け：大きなボタン、周波数用の画面テンキー、全画面のモード選択。
 now %s MHz	現在 %s MHz
@@ -1172,7 +1079,6 @@ Drop the lock and search for the CDR signal again without stopping the radio.\nU
 (nothing stored or used yet)	(まだ保存・使用されたものはありません)
 0 keeps the mode's own rate (Auto)	0 でモード固有のレートを使用 (自動)
 Add another	もう1つ追加
-Back to my list	自分のリストに戻る
 Bandwidth	帯域幅
 Bandwidth (kHz)	帯域幅 (kHz)
 Click a heading of the table to sort by it too	表の見出しをクリックしてもソートできます
@@ -1210,13 +1116,10 @@ Sample rate (kHz)	サンプルレート (kHz)
 Save	保存
 Scan memories	メモリをスキャン
 Search name, tag, mode, frequency (162.4)	名前、タグ、モード、周波数で検索 (162.4)
-Show Memory as a tab	メモリをタブとして表示
 Stars only	お気に入りのみ
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.	「メモリスキャンに含める」にしたメモリをスキャナーで順にたどります。各メモリに同調してモードを切り替え、滞留時間だけ聴き、受信機が信号またはロックを報告している間は停止します。モードのないメモリは対象外です。
 Store current	現在を保存
 Store current...	現在を保存...
 Tags	タグ
-The list is the memories flagged for scan (Memory panel).	リストはスキャン対象に設定されたメモリです (メモリパネル)。
 The memory bank is full.	メモリバンクがいっぱいです。
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).	モードの設定。1行につき key=value (復調器、ディエンファシス、幅 ...)。
 The receiver Store current and Recall work on	受信機の「現在を保存」と「呼び出し」の対象
@@ -1250,10 +1153,6 @@ A mirror is a third-party web address you chose. It sees that you check for upda
 The list of versions came through the mirror and GitHub could not be reached to confirm the checksum: only the mirror vouches for this package. Nothing is installed without your confirmation.	バージョン一覧はミラー経由で、GitHub に接続できずチェックサムを確認できませんでした。このパッケージを保証するのはミラーだけです。確認なしにはインストールしません。
 I understand, download it anyway	理解しました。それでもダウンロードする
 The list came through the mirror; the checksum was confirmed by GitHub.	一覧はミラー経由ですが、チェックサムは GitHub で確認されました。
-Noise remover (neural)##gennr	ノイズ除去（ニューラル）##gennr
-Mix of cleaned and original audio: right removes more noise, left keeps more of the original. Adds about 20 ms of delay.	処理後と元の音声の混ぜ具合：右へ動かすほどノイズが減り、左は元の音に近づきます。約20 msの遅延が加わります。
-Speech only; do not use on music or data modes.	音声専用。音楽やデータモードでは使わないでください。
-Noise remover (neural)##airnr	ノイズ除去（ニューラル）##airnr
 Photo / info	写真 / 情報
 No identifier to look up	検索する識別子がありません
 Opens %s in your browser (nothing is loaded until you click)	%s をブラウザで開きます (クリックするまで何も読み込まれません)
@@ -1371,7 +1270,6 @@ rtl_power compatible CSV: opens in Heatmap.py, rtl_power_fftw tools and spreadsh
 Load as baseline...	基準として読み込む...
 Keep this scan as baseline	このスキャンを基準にする
 Save signal log...	信号ログを保存...
-Sweep scanner	スイープスキャナー
 from MHz	開始 MHz
 to MHz	終了 MHz
 bin %.0f kHz	ビン %.0f kHz
@@ -1400,7 +1298,6 @@ Best SNR dB	最大SNR dB
 Sweep	スイープ
 every %.0f s	%.0f 秒ごと
 back to back	連続
-Fast wideband sweep with a noise-floor measurement, signal log and waterfall	ノイズフロア測定、信号ログ、ウォーターフォール付きの高速広帯域スイープ
 Record audio	音声を録音
 Split	分割
 Show recording	録音を表示
@@ -1435,7 +1332,6 @@ Only the entries you added or imported	自分で追加またはインポート�
 Open the Frequencies panel...	周波数パネルを開く...
 Reads a CSV or JSON file written by Export (or by the Memory panel), or a plain list of 'frequency,name' lines (MHz). Entries on a frequency and mode that exist already are skipped.	エクスポート(または Memory パネル)で書き出した CSV / JSON ファイル、または「周波数,名前」の行の単純なリスト(MHz)を読み込みます。周波数とモードがすでにある項目はスキップされます。
 Search name, notes, mode, frequency (162.4)	名前・メモ・モード・周波数で検索 (162.4)
-Show Frequencies as a tab	周波数をタブとして表示
 Source...	出典...
 Switches to the entry's mode, applies the mode's tuning and tunes to the frequency. A double-click on a row does the same. A running receiver restarts when the mode changes.	項目のモードに切り替え、そのモードの同調設定を適用して周波数に同調します。行をダブルクリックしても同じです。動作中の受信機はモードが変わると再起動します。
 Tuned: %s  %s MHz	同調: %s  %s MHz
@@ -1457,25 +1353,10 @@ Europe, most of Asia, Africa, Australia: the common DECT band	ヨーロッパ、
 Your radio cannot tune %.3f - %.3f MHz (the %s band); its range is %.6g - %.6g MHz. Use a radio that reaches it (HackRF, PlutoSDR, LimeSDR, BladeRF) or a converter set under the radio's settings.	このラジオでは %.3f - %.3f MHz (%s バンド) に同調できません。対応範囲は %.6g - %.6g MHz です。届くラジオ (HackRF、PlutoSDR、LimeSDR、BladeRF) を使うか、ラジオの設定でコンバーターを指定してください。
 The nRSP-ST is reached through SDRconnect: run SDRconnect (or its headless build) on a computer with the WebSocket server on (port 5454) and its nRSP-ST selected, and type that computer's address. No password is needed or stored.	nRSP-STにはSDRconnect経由で接続します。WebSocketサーバー（ポート5454）を有効にし、nRSP-STを選択した状態で、コンピューター上のSDRconnect（またはヘッドレス版）を起動し、そのコンピューターのアドレスを入力してください。パスワードは不要で、保存もされません。
 #  the guided tour
-Tuning and gain	チューニングとゲイン
 Modes	モード
 Spectrum and waterfall	スペクトルとウォーターフォール
-Mode panel	モードパネル
-Memory and frequencies	メモリと周波数
 Receivers	受信機
 Audio	オーディオ
-Server and support	サーバーとサポート
-Take the guided tour	ガイドツアーを開始
-Choose the radio or recording that supplies samples. Record IQ saves the raw signal for later playback.	サンプルを供給する無線機または録音を選びます。Record IQ は生の信号を保存し、後で再生できます。
-Set the frequency, band and sample rate here. Gain and AGC set the input level; Second mode decodes another mode from the same capture.	ここで周波数、バンド、サンプルレートを設定します。ゲインと AGC は入力レベルを決め、セカンドモードは同じ受信データから別のモードをデコードします。
-%d modes, grouped by family. Use the search box to find one by name.	%d 個のモードをファミリーごとに分類しています。検索ボックスで名前から探せます。
-Click to tune and scroll to zoom. Peak hold keeps the strongest level seen on each frequency.	クリックで同調し、スクロールで拡大します。ピークホールドは各周波数で観測した最大レベルを保持します。
-Each mode has its own tabs for decoded output, settings and tools. They change with the selected mode.	各モードには、デコード結果、設定、ツール用の専用タブがあります。選択したモードに応じて変わります。
-Memory stores frequencies with their mode and settings. Frequencies and band plans list what is on air, per mode.	メモリは周波数をモードと設定とともに保存します。周波数とバンドプランは、モードごとの運用状況を示します。
-Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound.	各受信機は無線機とモードの組み合わせです。このバーで切り替え、音声を出す受信機を選びます。
-Listen plays the demodulated signal. Volume and mute are here; Record audio saves it to a file.	Listen は復調した信号を再生します。音量とミュートはここにあり、Record audio はファイルに保存します。
-Server sends decoded positions to the public map. Support helps fund development.	サーバーはデコードした位置情報を公開マップに送信します。サポートは開発資金に役立ちます。
-Documentation, troubleshooting, credits and licences are here. Guided tour starts this tour again.	ドキュメント、トラブルシューティング、クレジット、ライセンスはここにあります。ガイドツアーでこのツアーを再開できます。
 Auto: USB below 30 MHz, narrow FM above	自動: 30 MHz未満はUSB、以上は狭帯域FM
 Volume of the monitor	モニターの音量
 Fine tuning from the tuned frequency, in Hz (an SSB signal is heard 1 to 2 kHz above or below its carrier)	同調周波数からの微調整(Hz)。SSB信号はキャリアの1〜2 kHz上または下で聞こえます
@@ -1560,7 +1441,6 @@ Back to built-in	内蔵に戻す
 Using the built-in table again.	再び内蔵の表を使います。
 Hold	ホールド
 Stay on the channel the scan stopped on, also after it has gone quiet.	スキャンが止まったチャンネルに、静かになった後も留まります。
-Noise remover (neural)	ノイズ除去（ニューラル）
 %d of %zu channels are outside what the radio takes in now. Tune to a capture:	%d / %zu チャンネルが現在の受信範囲外です。取り込みに同調してください:
 None of the %zu channels is inside what the radio takes in now. Tune to a capture:	%zu 個のチャンネルはどれも現在の受信範囲に入っていません。取り込みに同調してください:
 On air: %s	送信中: %s
@@ -1638,7 +1518,6 @@ Position fix	位置の算出
 Sharing	共有
 Share my bearing on the map server	自分の方位を地図サーバーで共有
 Needs Server > Send data to map server. Only the bearing, its uncertainty, the frequency and your station position go up; the map shows where bearings from several stations cross.	サーバー > 地図サーバーにデータを送信 が必要です。送信されるのは方位とその不確かさ、周波数、あなたの局の位置だけです。地図には複数の局の方位が交差する場所が表示されます。
-Bearing and position of a transmitter from an antenna array such as the KrakenSDR	KrakenSDRのようなアンテナアレイによる送信機の方位と位置
 Decoded only	デコード済みのみ
 Hides tone-only pages and pages whose text could not be decoded.	トーンのみの呼び出しと、テキストをデコードできなかったメッセージを非表示にします。
 %zu tone-only or undecoded pages hidden (Decoded only)	トーンのみまたは未デコードのメッセージを%zu件非表示（デコード済みのみ）
@@ -1717,7 +1596,7 @@ Could not download the list. Check the internet connection.	リストをダウ�
 # live transcripts (docs/TRANSCRIBE.md)
 Voice (radio calls)	音声（無線交信）
 No radio call with this aircraft's callsign heard yet	この機体のコールサインでの交信はまだ聞こえていません
-Live transcription is off (View > Transcripts). Airband calls would be listed here by callsign.	ライブ文字起こしはオフです（表示 > 文字起こし）。航空無線の交信はここにコールサイン別に並びます。
+Live transcription is off (Decode > Transcripts). Airband calls would be listed here by callsign.	ライブ文字起こしはオフです（表示 > 文字起こし）。航空無線の交信はここにコールサイン別に並びます。
 Live captions: off.	ライブ字幕: オフ。
 Set up transcripts	文字起こしの設定
 Turns what is said on the airband channels into text as it is heard. It needs a speech model that you download or put in the models folder.	航空無線チャンネルで話された内容を、聞こえたそばから文字にします。ダウンロードするか、モデルフォルダーに置いた音声モデルが必要です。
@@ -1758,7 +1637,6 @@ Click to copy this line	クリックでこの行をコピー
 Aircraft on the screen	画面上の機体
 Also share transcripts of aircraft radio calls (text becomes public on the map)	航空機の無線交信の文字起こしも共有する（テキストは地図上で公開されます）
 The text of airband radio calls that a speech engine on this computer made from what you receive (Transcripts window), linked to the aircraft by the callsign spoken in it, shown on that aircraft's card on the public map for 48 hours. It can contain mistakes. Phone numbers are removed first. Only airband is shared, never marine, amateur or other channels. Off until you choose it, and you can turn it off at any time.	受信した内容からこのコンピューター上の音声認識が作った航空無線の交信テキスト（文字起こしウィンドウ）を、話されたコールサインで機体に結び付け、地図上のその機体のカードに48時間公開します。誤りを含むことがあります。電話番号は先に取り除かれます。共有するのは航空無線のみで、海上、アマチュア、その他のチャンネルは共有しません。選ぶまでオフで、いつでもオフにできます。
-Transcripts ...	文字起こし ...
 What is said on the airband and other voice channels, as text: live captions, search, export. Off until you turn it on.	航空無線やその他の音声チャンネルで話された内容をテキストで: ライブ字幕、検索、書き出し。オンにするまでオフです。
 # Automations window
 %d firings. Dropped events: %llu	%d 件の実行。破棄されたイベント: %llu
@@ -1775,7 +1653,6 @@ Arguments, one per line	引数（1行に1つ）
 Arguments:	引数:
 At most per hour (0: no limit)	1時間あたり最大（0: 無制限）
 Automations	自動化
-Automations...	自動化...
 Bot token	ボットトークン
 Cannot write the file.	ファイルを書き込めません。
 Chat id	チャット ID
@@ -1834,7 +1711,6 @@ Recall a memory	メモリーを呼び出す
 Receives these events	受け取るイベント
 Recipes	レシピ
 Recipes...	レシピ...
-Rules and scripts: when something is decoded, notify, record, tune or call a webhook	ルールとスクリプト: 何かがデコードされたら、通知・録音・同調・Webhook 呼び出しを行います
 Rules: when something is decoded (an aircraft squawks 7700, a pager message says fire, a vessel enters an area ...), do something (notify, record, tune, log, call a webhook). Scripts do the same in Lua.	ルール: 何かがデコードされたとき（航空機が 7700 を発信、ポケベルのメッセージに「火災」、船舶がエリアに進入 など）に、何かを行います（通知、録音、同調、ログ、Webhook 呼び出し）。スクリプトは Lua で同じことができます。
 Run a program (advanced)	プログラムを実行（上級）
 Run a program?	プログラムを実行しますか？
@@ -1896,8 +1772,6 @@ DRA+ audio needs a decoder add-on that is not included (the codec's patent and l
 The DRA+ decoder add-on cannot be used: %s. How to install:	DRA+デコーダーアドオンを使用できません: %s。インストール方法:
 How to install	インストール方法
 The services, signal information and data work without it.	サービス、信号情報、データはアドオンなしでも動作します。
-Interface and windows	インターフェースとウィンドウ
-View switches the layout (Sidebar, Scope, Tiles, Faceplate, Panel), the classic interface, text size and palette; Touch interface is under Tools. Windows such as Frequencies, Sweep scanner, Direction finder and Automations open from here.	表示メニューでは、レイアウト（Sidebar、Scope、Tiles、Faceplate、Panel）、クラシックインターフェース、文字サイズ、パレットを切り替えられます。タッチインターフェースは「ツール」にあります。周波数、スイープスキャナー、方向探知、オートメーションなどのウィンドウもここから開きます。
 # programme guide (SPI)
 Guide	番組ガイド
 until	終了
@@ -1941,8 +1815,6 @@ Every frame Reed-Solomon passes, as 1024 byte CADUs into <data folder>/goes/fram
 Open CADU	CADUを開く
 Decode a .cadu file (1024 byte frames, from this program or SatDump) through Reed-Solomon, the packets and the files; GOES HRIT must be running	このプログラムまたはSatDumpの.caduファイル(1024バイトのフレーム)をReed-Solomon、パケット、ファイルの順にデコードします。GOES HRITを実行しておく必要があります
 Messages	メッセージ
-Messages...	メッセージ...
-Every decoded message in one searchable database, with filters and export	デコードしたすべてのメッセージを、検索・フィルター・エクスポートできる1つのデータベースに
 The message database could not be opened:	メッセージデータベースを開けませんでした:
 Search text (words, prefix*)	検索テキスト(単語、前方一致*)
 Identity	識別子
@@ -2054,10 +1926,9 @@ Forget the history	履歴を消去
 What this receiver has heard, by band: beacons (NCDXF/IARU, Long Dashes, single letters, carriers) and the FT8 / FT4 / FT2 / WSPR stations decoded in the HF digital screen. A band is open when at least 3 stations were heard in the last 30 minutes. Own receiver only: nothing is downloaded, so no solar flux or K index.	この受信機がバンド別に聞いたもの:ビーコン(NCDXF/IARU、Long Dashes、単文字、キャリア)と、HFデジタル画面でデコードしたFT8 / FT4 / FT2 / WSPR局。直近30分に3局以上が聞こえたバンドはオープンです。自分の受信機のみ:何もダウンロードしないため、太陽フラックスやKインデックスはありません。
 Nothing heard in the last 30 minutes: start the HF beacons or the HF digital screen and leave it running.	直近30分は何も聞こえていません:HFビーコンまたはHFデジタル画面を起動したままにしてください。
 Last 24 hours (UTC), 15 minute cells, darker: fewer stations	直近24時間(UTC)、15分ごとのセル、濃いほど局が少ない
-# plugins (plugin/plugin_app.cpp, the PLUGINS group, View > Plugins)
+# plugins (plugin/plugin_app.cpp, the PLUGINS group, Advanced > Plugins)
 %s asks for these permissions:	%s は次の権限を要求しています:
 A crash or a hang of the plugin then only ends its helper process. Takes effect the next time the plugin starts.	プラグインがクラッシュまたはフリーズしても、ヘルパープロセスが終了するだけです。次回プラグインを起動したときに有効になります。
-Add decoders and actions without rebuilding OnAir SDR: install, enable and set up plugins	OnAir SDR を再ビルドせずにデコーダーやアクションを追加: プラグインのインストール、有効化、設定
 Add-ons	拡張
 Allow	許可
 Asks for	要求する権限
@@ -2083,7 +1954,6 @@ Plugin modes run on receiver 1.	プラグインのモードは受信機 1 で動
 Plugin running	プラグイン実行中
 Plugins	プラグイン
 Plugins are not available on this receiver.	このレシーバーではプラグインを使えません。
-Plugins...	プラグイン...
 Programs: start other programs	プログラム: 他のプログラムの起動
 Recording: save audio or IQ	録音: 音声または IQ の保存
 Refresh	更新
@@ -2132,7 +2002,7 @@ Save CSV	CSV を保存
 Save FITS	FITS を保存
 Save SigMF text	SigMF テキストを保存
 Save session	セッションを保存
-Site is the receiver location (View > Map). Time is the computer clock, UTC.	地点は受信機の位置 (表示 > マップ)、時刻はコンピュータの時計 (UTC) です。
+Site is the receiver location (Decode > Map). Time is the computer clock, UTC.	地点は受信機の位置 (表示 > マップ)、時刻はコンピュータの時計 (UTC) です。
 Sun	太陽
 The rotation curve needs spectra at several longitudes between 0 and 90 (or 270 and 360).	回転曲線には 0〜90 (または 270〜360) の複数の銀経のスペクトルが必要です。
 Towards the target: Earth rotation %+.2f, orbit %+.2f, Sun %+.2f; total %+.2f km/s (add to the topocentric velocity)	目標方向: 地球自転 %+.2f、公転 %+.2f、太陽 %+.2f、合計 %+.2f km/s (トポセントリック速度に加算)
@@ -2252,8 +2122,6 @@ Bytes	バイト
 Fields	フィールド
 Compare	比較
 Protocol lab	プロトコルラボ
-Protocol lab...	プロトコルラボ...
-Work out an unknown digital signal: modulation, baud rate, sync word, CRC and fields, with an export	未知のデジタル信号の構造を割り出す: 変調、ボーレート、同期ワード、CRC、フィールド（エクスポート付き）
 Orbit from Doppler	ドップラーからの軌道
 Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset.	追跡中の衛星のパス中に搬送波を追い、軌道をドップラー曲線に合わせます。安定した周波数基準が必要です(GPS同期または十分に校正された受信機)。受信機のクロック誤差は一定のオフセットとして推定されます。
 Measure the carrier during tracked passes	追跡中のパスで搬送波を測定
@@ -2344,7 +2212,6 @@ skipped: SDR reserved	スキップ: SDR予約中
 skipped: too short	スキップ: 短すぎる
 skipped: higher priority	スキップ: 優先度が高い通過あり
 # passive radar
-Aircraft from the echoes of a broadcast transmitter, with two coherent channels	放送局の反射波から航空機を検出（コヒーレントな2チャンネル）
 Baseline %.1f km, transmitter bearing %.0f degrees	基線 %.1f km、送信所の方位 %.0f 度
 Cancellation taps	キャンセレーションのタップ数
 Cannot open the recording.	録音ファイルを開けません。
@@ -2392,8 +2259,6 @@ In the General receiver mode; for other events use an automation rule with the a
 Save now	今すぐ保存
 Save the rewind	巻き戻しを保存
 Seconds to keep after the event	イベント後に保持する秒数
-FM broadcast	FMラジオ
-Airband	航空無線
 Pick a radio first (the test signal and files cannot be measured)	先に無線機を選んでください (テスト信号とファイルは測定できません)
 A carrier whose frequency you trust (an ATSC pilot, a cell tower's beacon, a time signal). The report gives the radio's clock error in ppm from it. Leave at 0 to skip.	周波数を信頼できるキャリア (ATSC パイロット、携帯基地局のビーコン、標準時信号など)。レポートはそこから無線機のクロック誤差を ppm で出します。0 のままにすると省略します。
 none found	見つかりません
@@ -2470,7 +2335,6 @@ Strongest spur MHz	最強スプリアス MHz
 Interference hunter	干渉ハンター
 Monitor	監視
 Walk	歩き回り
-Watch a band for new interference, tell what kind it is, and walk to find it with a loud / quiet meter	バンドの新しい干渉を監視し、種類を判別し、大きい/小さいのメーターを頼りに歩いて発生源を探します
 The watchlist file could not be read:	ウォッチリストのファイルを読み込めませんでした:
 APRS call signs	APRSコールサイン
 Words in messages	メッセージ内の単語
@@ -2506,8 +2370,6 @@ held back: rate limit	保留: 上限に到達
 Watchlists	ウォッチリスト
 Watch for these	これらを監視する
 Lists	リスト
-Watchlists...	ウォッチリスト...
-Alerts when listed aircraft, ships, call signs, frequencies or words are heard: notification, sound, ntfy, Telegram or webhook	リストにある航空機、船舶、コールサイン、周波数、単語を受信したときに通知: 通知、音、ntfy、Telegram、Webhook
 # FPV video
 Scan done. Strongest: %s	スキャン完了。最も強い局: %s
 Scan done. No transmitter found.	スキャン完了。送信機は見つかりませんでした。
@@ -2568,9 +2430,8 @@ colour bars	カラーバー
 no transmitter (noise only)	送信機なし (ノイズのみ)
 The test signal is a transmitter on the channel the radio is tuned to: FM video with a 1 kHz tone on the sound subcarrier.	テスト信号は、ラジオが同調しているチャンネル上の送信機です。音声サブキャリア上に 1 kHz トーンを載せた FM 映像です。
 5.8 / 1.2 GHz video	5.8 / 1.2 GHz 映像
-TX sample rate	TX サンプルレート
-Requested transmit IQ sample rate. For a shared RX/TX radio, set the same hardware rate on both sides. Stop transmitting before changing it.	要求された送信 IQ サンプルレート。RX と TX で無線機を共有する場合は、両方に同じハードウェアレートを設定してください。変更する前に送信を停止してください。
-Manual TX sample rate must be greater than zero.	手動の TX サンプルレートは 0 より大きくする必要があります。
+TX sample rate	TXサンプルレート
+Manual TX sample rate must be greater than zero.	手動TXサンプルレートは0より大きい値にしてください。
 Data (off)	データ（オフ）
 Generic	汎用
 AM / airband	AM / 航空無線
@@ -2578,7 +2439,6 @@ NFM / VHF / UHF	NFM / VHF / UHF
 WFM broadcast	WFM 放送
 SSB / HF	SSB / HF
 CW	CW
-Audio cleanup: noise reduction, notch, leveller ...	音声クリーンアップ: ノイズ低減、ノッチ、レベラー ...
 Audio cleanup	音声クリーンアップ
 Basic	基本
 Settings for	設定の対象
@@ -2720,8 +2580,6 @@ Keep this projected pass to stitch with others in the Mosaic view	この投影�
 Stitch several projected passes into one map	投影済みの複数のパスを1枚の地図につなぎ合わせます
 The mosaic is empty. Open a pass with a map, switch Map projection on and press Add to mosaic. Several passes are stitched into one map.	モザイクは空です。地図付きのパスを開き、地図投影をオンにして「モザイクに追加」を押してください。複数のパスが1枚の地図につなぎ合わされます。
 Data packs	データパック
-Data packs...	データパック...
-Download map tiles, satellite elements and airports once, to work without internet	地図タイル、衛星の軌道要素、空港を一度ダウンロードして、インターネットなしで使えます
 Map tiles	地図タイル
 Transmitters	送信所
 Downloaded: 	ダウンロード済み: 
@@ -2894,7 +2752,6 @@ active	活動中
 , daytime: best for radio	, 昼間: 電波観測に最適
 not active	活動なし
 start the receiver to see the echoes	エコーを見るには受信を開始してください
-echoes: +-500 Hz around the beacon line, the last 30 seconds (brighter = stronger over the background)	エコー: ビーコン線の前後±500 Hz、直近30秒(明るいほど背景より強い)
 beacon	ビーコン
 ping	ピング
 long-term spectrum around the beacon (dB over the noise)	ビーコン周辺の長期スペクトル(雑音からのdB)
@@ -2911,7 +2768,6 @@ Ping	ピング
 with interference bursts	干渉バースト付き
 The test signal is a beacon 420 Hz off the centre with simulated meteor echoes: short underdense ones and a few long overdense ones.	テスト信号は中心から420 Hz離れたビーコンと模擬流星エコーです。短い低密のものと、いくつかの長い過密のものを含みます。
 Beacon echoes, 143.050 MHz	ビーコンエコー、143.050 MHz
-Voice inversion: undo a simple voice scrambler	音声反転：簡易音声スクランブルを元に戻す
 Voice inversion	音声反転
 Frequency inversion only mirrors the sound of a voice; it is not encryption. In many countries it may be illegal to listen to private communications. You are responsible for what you listen to and for following the law where you are. Encrypted traffic is never touched.	周波数反転は声のスペクトルを反転させるだけで、暗号化ではありません。多くの国では、私的な通信を傍受することは違法となる場合があります。何を聞くか、また所在地の法律を守ることは、あなた自身の責任です。暗号化された通信には一切手を加えません。
 I understand and accept	理解して同意する
@@ -3012,7 +2868,7 @@ behind real time (%.1f x): the oldest speech is skipped	リアルタイムに遅
 speed %.2f x real time	速度 リアルタイムの %.2f 倍
 music skipped %llu	スキップした音楽:%llu
 auto captions	自動字幕
-Captions made on your computer from the speech you hear, with the offline speech model (View > Transcripts > Settings). Nothing is sent anywhere.	聞こえている音声から、オフラインの音声モデルでお使いのコンピューター上で作られる字幕です(表示 > 文字起こし > 設定)。何も送信されません。
+Captions made on your computer from the speech you hear, with the offline speech model (Decode > Transcripts > Settings). Nothing is sent anywhere.	聞こえている音声から、オフラインの音声モデルでお使いのコンピューター上で作られる字幕です(表示 > 文字起こし > 設定)。何も送信されません。
 Station's own subtitles	放送局自身の字幕
 Generated from speech	音声から生成
 Both	両方
@@ -3226,7 +3082,6 @@ The picture holds the last %.0f minutes.	The picture holds the last %.0f minutes
 Average the rows	Average the rows
 Clock time on the time scale	Clock time on the time scale
 The waterfall's time scale shows the time of day of each row instead of seconds ago	The waterfall's time scale shows the time of day of each row instead of seconds ago
-time of day	time of day
 Watched only	Watched only
 Show only the capcodes of the watch list (set it in the Capcodes view)	Show only the capcodes of the watch list (set it in the Capcodes view)
 Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.	Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.
@@ -3268,7 +3123,6 @@ TCI: a radio of the ExpertSDR family (SunSDR and others) on the network. Receive
 SDR++ server: a radio shared by another computer running SDR++.	SDR++ サーバー: SDR++ を実行する別のコンピューターが共有する無線機。
 A sound card or a web radio used as the input.	サウンドカードまたはウェブラジオを入力として使用。
 Run setup again...	セットアップをもう一度実行...
-Easy mode	かんたんモード
 European Union (generic)	欧州連合(汎用)
 Lithuania	リトアニア
 United Kingdom	英国
@@ -3293,16 +3147,12 @@ Digital voice (DMR, P25, NXDN, dPMR, D-STAR, Yaesu, TETRA) is silent until you i
 Only digital voice modes need a codec. You can skip this screen and come back from Help > Voice codecs.	コーデックが必要なのはデジタル音声モードだけです。この画面はスキップして、後でヘルプ > 音声コーデックから戻れます。
 OnAir SDR does not include or download these codecs (they are patented). You build or install them on your own computer; whether you may use them is your own responsibility. FreeDV, M17, DAB, DRM and TV need nothing.	OnAir SDR はこれらのコーデック(特許あり)を含まず、ダウンロードもしません。お使いのコンピューターでビルドまたはインストールしてください。使用してよいかは自己責任です。FreeDV、M17、DAB、DRM、TV は何も必要ありません。
 Antenna: %s	アンテナ: %s
-Easy mode (recommended)	かんたんモード(推奨)
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).	各モードはシンプル表示で開きます。スペクトラムと、スタートボタンと主要な操作がある1つの画面です。詳細タブは1クリックで開けます(上の シンプル | 詳細)。
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.	これらはいつでも変更できます: ヘルプ > セットアップとレッスン > セットアップをもう一度実行、モード > 表示するモード、表示 > 言語、設定 > 外観 > フォントの見た目。
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.	セットアップは短い6つの画面で、どれもスキップできます。強制されるものはありません。\n\n無線機: OnAir SDR は USB とネットワークの無線機を探し、1つを選びます。無線機の横の「?」でヘルプページを開きます。無線機がなくてもテスト信号で OnAir SDR を試せます。\n\n場所: 地域プリセット(リトアニア、EU など)をクリックするか、都市・ロケーター・座標で、国、バンドプラン、TV チャンネル、FM 帯とステップ、既定の周波数、単位が設定されます。\n\nアンテナ: お持ちのアンテナで何が聞けるかのヒント。\n\n興味: 星印を付けて先頭に並べるモード、OnAir SDR の開始場所、いくつかの開始プリセットを決めます。すべて引き続き利用できます。\n\nコーデック: デジタル音声にはご自身でインストールするコーデックのプラグインが必要です。もう一度探すでフォルダーを確認します。\n\n最後の画面のかんたんモードで、すべてのモードがシンプル表示で開きます。セットアップはいつでも ヘルプ > セットアップとレッスン > セットアップをもう一度実行、または設定から再実行できます。
+The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nRun the setup again any time from Help > Run setup again, or from Settings.	セットアップは短い6つの画面で、どれもスキップできます。強制されるものはありません。\n\n無線機: OnAir SDR は USB とネットワークの無線機を探し、1つを選びます。無線機の横の「?」でヘルプページを開きます。無線機がなくてもテスト信号で OnAir SDR を試せます。\n\n場所: 地域プリセット(リトアニア、EU など)をクリックするか、都市・ロケーター・座標で、国、バンドプラン、TV チャンネル、FM 帯とステップ、既定の周波数、単位が設定されます。\n\nアンテナ: お持ちのアンテナで何が聞けるかのヒント。\n\n興味: 星印を付けて先頭に並べるモード、OnAir SDR の開始場所、いくつかの開始プリセットを決めます。すべて引き続き利用できます。\n\nコーデック: デジタル音声にはご自身でインストールするコーデックのプラグインが必要です。もう一度探すでフォルダーを確認します。\n\nセットアップはいつでも ヘルプ > セットアップをもう一度実行、または設定から再実行できます。
 Interests	興味
 Codecs	コーデック
 Done	完了
 Region preset	地域プリセット
 First-run setup	初回セットアップ
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. Off: the detailed tabs.	各モードはシンプル表示で開きます。スペクトラムと、スタートボタンと主要な操作がある1つの画面です。オフ: 詳細タブ。
 One click sets the band plan, TV channels, FM band and step, default frequencies and units for a region (Lithuania, EU, ...).	1クリックで地域のバンドプラン、TV チャンネル、FM 帯とステップ、既定の周波数、単位を設定します(リトアニア、EU など)。
 Open the setup again: radio, region, antenna, interests, voice codecs.	セットアップをもう一度開く: 無線機、地域、アンテナ、興味、音声コーデック。
 Why	理由
@@ -3312,20 +3162,16 @@ frame syncs found, but their identity (NID, LICH, slot type) is unreadable: the 
 frame syncs found, but the payload fails its FEC / CRC: weak signal, fading or a sample clock error	フレーム同期は見つかりましたが、ペイロードがFEC / CRCで失敗します: 信号が弱い、フェージング、またはサンプルクロック誤差
 decoding, but over a third of the blocks are lost: a stronger signal or a better antenna would help	デコードできていますが、ブロックの3分の1以上が失われています: より強い信号か良いアンテナが有効です
 decoding well	良好にデコードしています
-Base stations	基地局
 Calls	通話
-Channel options	チャンネルオプション
 Chat	チャット
 Devices	デバイス
 Ground stations	地上局
 Neighbours	隣接局
 Nodes	ノード
 On air	送信中
-Selected	選択中
 Site	サイト
 Table	表
 Trunking	トランキング
-Vessels	船舶
 some stations are hidden	一部の局は非表示です
 File...	ファイル...
 Auto-save to file	ファイルに自動保存
@@ -3492,13 +3338,7 @@ just now	たった今
 min ago	分前
 Show on map	地図で表示
 # custom bandwidth chip and reset (3.6)
-custom	カスタム
-default	標準
-How much spectrum the radio captures. Default is the mode's own width; click to set any width you like.	ラジオが取り込むスペクトルの幅です。標準はモード固有の幅です。クリックして任意の幅を設定できます。
-Back to this mode's own bandwidth and sample rate. Your custom values stay saved for the next time you tick Custom.	このモード固有の帯域幅とサンプルレートに戻します。カスタム値は、次にカスタムをオンにするときのために保存されたままです。
 16-bit	16-bit
-Share##rec	Share##rec
-Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.	Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.
 Copy CSV	CSVをコピー
 copied	コピーしました
 rows	行
@@ -3594,22 +3434,11 @@ Subtitles over the picture (S in the pop-out window)	Subtitles over the picture 
 Subtitle language, or Off (L in the pop-out window)	Subtitle language, or Off (L in the pop-out window)
 #  DVB-T2-Lite in the video generator (machine translation, listed in unreviewed/ja.txt)
 Profile	プロファイル
-FFT size	FFT サイズ
+FFT size	FFTサイズ
 Constellation	コンスタレーション
 QPSK	QPSK
-Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.	システムごとに必要なパラメーターを設定するか、Any のままにします。横のリストには、この C/N で帯域幅内にビットレートを運べるモードが良い順に表示されます。まず帯域幅が最も小さいもの、次に C/N マージンが最も大きいものです。衛星モードのシンボルレートは自由です。帯域幅はビットレートに必要な分、容量は帯域幅全体で運べる分です。しきい値は規格の理想的な AWGN 値です (実装マージン、位相雑音、マルチパスは含みません)。数 dB の余裕を持たせてください。DVB-T2 のビットレートは理想的なセル容量 (P1/P2 シンボルとシグナリングを差し引いていない値) なので、実際は数パーセント低くなります。DVB-T2 にはプロファイルがあります。T2-Lite (EN 302 755 附属書 I、簡易なモバイル受信機向け) は 1 番組あたり最大 4 Mbit/s を運び、符号化率 1/3 と 2/5 を追加します。これらは規格に C/N 値がないため、提案されることはありません。
-T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.	T2-Lite ではこれらのパラメーターは使えません (EN 302 755 附属書 I)。1K と 32K の FFT なし、PP8 なし、16 200 ビットの FEC フレームのみ、符号化率 4/5 と 5/6 なし、2/3 と 3/4 の 256-QAM なし。
-The modes that would carry it have no C/N figure in the standards (T2-Lite code rates 1/3 and 2/5: TS 102 831 tables 44 and 45 start at 1/2), so they are not proposed.	これを運べるモードには規格上の C/N 値がありません (T2-Lite の符号化率 1/3 と 2/5: TS 102 831 の表 44 と 45 は 1/2 から始まります)。そのため提案されません。
-T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower the bitrate, or choose T2-Base.	T2-Lite は 1 番組あたり最大 4 Mbit/s しか運べません (EN 302 755 附属書 I.10)。ビットレートを下げるか、T2-Base を選んでください。
-A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.	T2-Lite 専用の符号化率です (EN 302 755 附属書 I、表 I.1)。プロファイルを T2-Lite または Any にしてください。
-T2-Lite carries at most	T2-Lite の上限
-The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	トランスポートストリームの合計レート: 映像、音声、テーブル、そして一定レートにするための NULL パケット。DVB リンクの正味ビットレート以下にしてください。例えば DVB-T 8 MHz、64-QAM、符号化率 2/3、ガードインターバル 1/4 は約 19.9 Mbit/s、QPSK 1/2 は約 5 Mbit/s を運びます。DVB-T2-Lite では、T2-Lite の番組が運べる最大値である 4 Mbit/s 以下にしてください (正確なレートは送信機が表示します)。Auto は右側の推定値に少し余裕を加えた値を使います。
-Enjoying OnAir SDR? A star on GitHub helps others find it. Thank you!	OnAir SDR SDRを気に入っていただけましたか？GitHubでスターを付けると、他の人が見つけやすくなります。ありがとうございます！
-Star on GitHub	GitHubでスターを付ける
-Maybe later	あとで
-Don't ask again	今後は表示しない
-Star reminder	スターのお願い
-Now and then a small card asks if you would star OnAir SDR on GitHub. Off: it never shows. Nothing is sent anywhere.	ときどき、GitHubでOnAir SDR SDRにスターを付けるかどうか小さなカードで尋ねます。オフ：表示しません。何も送信されません。
+T2-Lite carries at most	T2-Liteの最大伝送量：
+The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	トランスポートストリームの総レートです。映像、音声、テーブル、および一定レートにするためのヌルパケットを含みます。DVBリンクの正味ビットレート以下にしてください。例：DVB-T 8 MHz、64-QAM、符号化率2/3、ガードインターバル1/4で約19.9 Mbit/s、QPSK 1/2で約5 Mbit/s。DVB-T2-Liteでは、T2-Liteの1番組の上限である4 Mbit/s以下にしてください（正確なレートは送信機が表示します）。Autoは右の推定値に小さな余裕を加えた値を使います。
 Export this session	このセッションを書き出す
 Export this session...	このセッションを書き出す…
 One zip with the decoded log (CSV, KML, GPX), a list of your recordings, settings, the radio and a text summary. Good for forum posts and bug reports. Credentials and folders are never included.	デコードしたログ (CSV, KML, GPX)、録音一覧、設定、無線機、テキスト概要を1つのzipにまとめます。フォーラム投稿や不具合報告に便利です。認証情報とフォルダは含まれません。
@@ -3653,10 +3482,8 @@ Set the gain by hand. Touching a gain turns Auto off.	ゲインを手動で設�
 The radio's overall gain	ラジオ全体のゲイン
 The RF amplifier's gain (the radio sets it in 8 dB steps)	RF アンプのゲイン (ラジオは 8 dB 刻みで設定します)
 The baseband gain after the mixer (2 dB steps)	ミキサー後のベースバンドゲイン (2 dB 刻み)
-Corrections	補正
 DC spike	DC スパイク
 What to do about the radio's own spike in the middle of the spectrum	スペクトラム中央にあるラジオ自身のスパイクへの対処
-Antenna power	アンテナ電源
 GNSS antennas	GNSS アンテナ
 Look for ANAN / OpenHPSDR radios on this computer's networks again	このコンピューターのネットワークで ANAN / OpenHPSDR ラジオを再度探す
 searching for ANAN / OpenHPSDR radios…	ANAN / OpenHPSDR ラジオを検索中…
@@ -3712,8 +3539,6 @@ Hamlib + audio	Hamlib + 音声
 Hamlib follows the rig's frequency and mode both ways; IQ or audio is captured at the sound card's rate.	Hamlib は周波数とモードを双方向で同期します。IQ または音声はサウンドカードのレートで取り込まれます。
 radio runs at %s	ラジオは %s で動作中
 The radio is running at %s; %s was asked for. The driver rounded the rate, or OnAir SDR runs the radio faster on purpose (offset tuning away from the DC spike, Decimate in OnAir SDR) and brings it back to the asked rate itself.	ラジオは %s で動作中です。要求は %s でした。ドライバーがレートを丸めたか、OnAir SDR が意図的に速く動かしています (DC スパイクから離すオフセット同調、OnAir SDR でのデシメーション) ので、要求されたレートには自動で戻します。
-The radio's sample rate for this mode, remembered for this radio. The standard rate is the mode's own; tick Custom to choose any rate: the ones the radio lists, or a typed one that goes to the driver as it is. A rate the radio does not list, or below what the decoder needs, only gets a warning.	このラジオのこのモードのサンプルレート。このラジオ用に記憶されます。標準レートはモード固有のものです。カスタムにチェックを入れると任意のレートを選べます: ラジオが一覧にあるもの、または入力した値 (そのままドライバーに渡ります)。ラジオが一覧にないレート、またはデコーダーに必要な値未満のレートは警告のみ表示されます。
-Custom##srcustom	カスタム##srcustom
 content	内容
 built-in	内蔵
 Built-in	内蔵
@@ -3733,28 +3558,7 @@ Ignore DC spike	DC スパイクを無視
 A notch at the recording's centre in front of the demodulator: the SDR's own DC spike / LO leakage does not reach the signal. The spectrum still shows the spike.	録音の中心に復調器の前段のノッチを入れます。SDR 自身の DC スパイク / LO 漏れが信号に届かなくなります。スペクトラムにはスパイクが表示されたままです。
 Hamlib CAT	Hamlib CAT
 Frequency and mode go to the rig over the serial port. Set a sound card id when adding the rig for IQ or a speaker tap; leave it empty for CAT-only (silence IQ).	周波数とモードはシリアルポート経由でリグに送られます。IQ やスピーカー出力のためにリグ追加時にサウンドカード ID を設定してください。CAT のみの場合は空欄 (IQ は無音)。
-Unified	統合
-Unified: the spectrum and waterfall stay on screen above the decoded views (F6 folds them)	統合: スペクトラムとウォーターフォールはデコード表示の上に残ります (F6 で折りたたみ)
-Look	見た目
-Dev A	開発 A
-Dev B	開発 B
-Studio	スタジオ
-Mono Pro	モノプロ
-Daylight	デイライト
-Talk to EchoLink stations, links, repeaters and conferences over the Internet	インターネット経由で EchoLink の局、リンク、中継局、会議に接続します
-Packets of a mode in Wireshark: capture interface, pcapng files and GSMTAP	Wireshark でモードのパケットを確認: キャプチャインターフェース、pcapng ファイル、GSMTAP
-An ESP32 board (with an nRF24L01+ module) on USB: receive nRF24 packets, Bluetooth LE and WiFi networks; transmit behind the Arm switch	USB 接続の ESP32 ボード (nRF24L01+ モジュール付き): nRF24 パケット、Bluetooth LE、WiFi ネットワークを受信。送信は Arm スイッチの後ろ
-Blind analysis of an unknown digital signal from the spectrum or a recording, stage by stage with confidences, a bit viewer and a Mode Builder export	スペクトラムまたは録音からの未知のデジタル信号のブラインド解析。段階ごとに確度、ビットビューア、モードビルダーへの書き出し付き
-Build a decoder without code: describe the modulation, sync word, frame, FEC, CRC and fields, test it on a recording, add it to the mode list	コードを書かずにデコーダーを作成: 変調、同期ワード、フレーム、FEC、CRC、フィールドを記述し、録音で試して、モード一覧に追加
-Make a transmit signal as a file: spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted	送信信号をファイルとして作成: スペクトラム、ウォーターフォール、測定、デコーダーの確認。ラジオ不要、何も送信されません
-Encode a camera, a still picture or a video file with an overlay into an MPEG transport stream: a .ts file or a UDP / RTP stream (port 5000)	カメラ、静止画、またはオーバーレイ付きの動画ファイルを MPEG トランスポートストリームにエンコード: .ts ファイルまたは UDP / RTP ストリーム (ポート 5000)
-Send decoded events (aircraft, ships, APRS, pagers, sondes ...) to an MQTT broker, Home Assistant, a webhook or a JSON-lines file. Off until you set it up	デコードしたイベント (航空機、船舶、APRS、ページャー、ゾンデなど) を MQTT ブローカー、Home Assistant、Webhook、または JSON 行ファイルに送信。設定するまでオフ
-Finds SSB voice on the span and organises it into conversations you can just listen to: auto-listen, record, timeline	帯域内の SSB 音声を見つけて会話ごとに整理します。自動再生、録音、タイムライン付き
-Reference data (frequency lists, airports, band plans): source, licence, your own files over the bundled ones, opt-in updates	参照データ (周波数リスト、空港、バンドプラン): 出典、ライセンス、同梱データより自分のファイルを優先、任意の更新
 Design and model wire antennas: templates, impedance and SWR across a band, radiation pattern, optimiser, calculators	ワイヤーアンテナの設計とモデリング: テンプレート、帯域全体のインピーダンスと SWR、放射パターン、最適化、計算機
-One box for a call sign, ICAO address, MMSI or frequency, across the history of every mode	コールサイン、ICAO アドレス、MMSI、周波数を 1 か所で、すべてのモードの履歴をまたいで検索
-What your decodes show: who hears you, antenna pattern, APRS health, talkgroup busy hours, trunk load, automatic pages, overdue broadcasts	デコード結果の表示: 誰があなたを受信しているか、アンテナパターン、APRS の状態、トークグループの繁忙時間、トランク負荷、自動ページ、期限切れの放送
-Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received	ラジオとアンテナを一度入力すれば、モードが適切なものを選び、モード一覧に受信可能なものが表示されます
 Verbose	詳細
 Adds USB transfer counts, bytes per second, stall restarts and frame times to the log.	USB 転送回数、1 秒あたりのバイト数、ストール再開、フレーム時間をログに追加します。
 Save log...	ログを保存…
@@ -3763,27 +3567,11 @@ load	読み込み
 The receiver is running; the word follows the mode's lock	受信機は動作中です。表示はモードのロックに従います
 A channel scan has the radio	チャンネルスキャン中はラジオを使用しています
 The receiver is stopped: press Start (Space)	受信機は停止中です: 開始 (Space) を押してください
-The listening frequency, to the hertz	受信周波数 (ヘルツ単位)
 The time, as set in Settings > Time display	時刻 (設定 > 時刻表示 で設定したもの)
-Timed jobs and satellite passes: tune the radio, record audio, IQ or the log, then put everything back	時間指定ジョブと衛星パス: ラジオを同調し、音声、IQ、またはログを録音し、その後すべてを元に戻します
-Every recording in one list: search, play, trim, convert, tag, delete with undo, and a size budget per folder	すべての録音を 1 つの一覧で: 検索、再生、トリム、変換、タグ付け、取り消し付き削除、フォルダーごとの容量制限
 Blind analysis of an unknown digital signal: select it on the spectrum (Identify or Shift+drag) or load a recording	未知のデジタル信号のブラインド解析: スペクトラムで選択 (特定または Shift+ドラッグ) するか、録音を読み込んでください
-Make a transmit signal as a file, with spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted.	送信信号をファイルとして作成。スペクトラム、ウォーターフォール、測定、デコーダーの確認付き。ラジオ不要、何も送信されません。
-Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.	署名付きプラグインレジストリからプラグインを閲覧、インストール、更新します。要求するまで何も取得されません。
 Where a transmitter can be received: predicted SNR on the map from power, frequency, time and the SNR you need. No terrain.	送信機がどこで受信できるか: 出力、周波数、時刻、必要な SNR から予測 SNR を地図に表示。地形は考慮しません。
 Your own decryption keys for digital voice (P25, NXDN). Nothing is decrypted without a key you add.	デジタル音声 (P25、NXDN) の自分の復号鍵。追加した鍵がない限り復号されません。
 Measure this radio's frequency error (ppm) against an FM station, an ATSC pilot, a time-signal carrier, or by typing what you see	FM 局、ATSC パイロット、時刻信号の搬送波、または見えた値の入力によって、このラジオの周波数誤差 (ppm) を測定
-Screen arrangement	画面の配置
-Try the new layout: the spectrum and waterfall stay on screen above the decoded views	新しいレイアウトを試す: スペクトラムとウォーターフォールはデコード表示の上に残ります
-Fit panels to their content	パネルを内容に合わせる
-The list on the right and the lower row take only the room they need: an empty row is hidden, a small plot moves beside the list, a list of a line or two becomes a strip over the spectrum. Off: the fixed sizes.	右側のリストと下段は必要なスペースだけを使います。空の行は隠れ、小さなプロットはリストの横に移動し、1、2 行のリストはスペクトラム上の帯になります。オフ: 固定サイズ。
-Theme	テーマ
-Colour scheme	配色
-Dev A (graphite)	開発 A (グラファイト)
-Dev B (terminal green)	開発 B (ターミナルグリーン)
-Studio (slate, rounded)	スタジオ (スレート、角丸)
-Mono Pro (OLED, amber)	モノプロ (OLED、アンバー)
-Daylight (light, blue)	デイライト (ライト、ブルー)
 Controls (keys and mouse) ...	操作 (キーとマウス) ...
 What the mouse wheel, keys and extra mouse buttons do on the spectrum and waterfall: zoom, tune, pan, step size, shortcuts	スペクトラムとウォーターフォールでマウスホイール、キー、追加のマウスボタンが行う操作: ズーム、同調、パン、ステップ幅、ショートカット
 Power and system	電源とシステム
@@ -3796,25 +3584,15 @@ Save power when hidden: off	非表示時の省電力: オフ
 Save power when hidden: on battery	非表示時の省電力: バッテリー駆動時
 Save power when hidden: always	非表示時の省電力: 常にオン
 While the window is minimised or hidden: the spectrum and telemetry update a few times a second and scans wait. Decoding and audio go on.	ウィンドウが最小化または非表示の間: スペクトラムとテレメトリーは数回/秒の更新になり、スキャンは待機します。デコードと音声は続きます。
-Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode	標準のインターフェースに戻す: 従来のパネルを使う新しいインターフェース、サイドバー配置、ドッキングなし、タッチモードなし
 Forgets the saved window positions of every mode and the sizes of the panels	すべてのモードの保存済みウィンドウ位置とパネルのサイズを忘れます
 Fill the display, hiding the taskbar (F11 or Alt+Enter). The same shortcut leaves it.	タスクバーを隠して画面全体に表示 (F11 または Alt+Enter)。同じショートカットで戻ります。
 Exit program	プログラムを終了
 Browse all modes...	すべてのモードを閲覧…
 Modes shown...	表示するモード…
-Setup and lessons	セットアップとレッスン
 Run setup again	セットアップをやり直す
-Continue the lessons	レッスンを続ける
-Moved: use Signal check (was Checkup)	移動済み: 信号チェックを使用 (旧チェックアップ)
-Moved: use the (?) tips (was Concepts glossary)	移動済み: (?) のヒントを使用 (旧用語集)
-Guided tours	ガイド付きツアー
 This computer, the minimum requirements and which video and audio formats work here	このコンピューター、最低要件、ここで動作する映像・音声形式
 Voice codecs	音声コーデック
 Voice monitor	音声モニター
-Choose a mode...	モードを選択…
-Record the radio signal (IQ)	ラジオの信号を録音 (IQ)
-How far the listening frequency is from the radio's centre frequency	受信周波数がラジオの中心周波数からどれだけ離れているか
-The bandwidth of the mode's channel filter (Reset this mode puts the default back)	モードのチャンネルフィルターの帯域幅 (このモードをリセットすると既定値に戻ります)
 Ham voice	アマチュア無線音声
 Click: tune	クリック: 同調
 Amateur voice by the IARU band plan of your region: lower sideband below 10 MHz, upper sideband above (60 m upper), FM for the 10 m, 6 m, 2 m and 70 cm segments. A click tunes the segment's calling or middle frequency and sets the demodulator and filter. The segments are the IARU plans; your country's plan can be narrower. 30 m has no voice; 11 m is CB, not amateur. The region follows your locator (Ham setup, receiver position or setup location); choose it by hand under Advanced. See docs/ham-voice.md.	地域の IARU バンドプランによるアマチュア音声。10 MHz 未満は下側波帯、それ以上は上側波帯 (60 m は上側波帯)、10 m、6 m、2 m、70 cm の区間は FM。クリックで区間の呼出しまたは中央周波数に同調し、復調器とフィルターを設定します。区間は IARU のプランで、国のプランはより狭い場合があります。30 m は音声なし、11 m は CB でアマチュアではありません。地域はロケーター (ハムのセットアップ、受信機の位置、またはセットアップ場所) に従います。詳細で手動選択できます。docs/ham-voice.md を参照。
@@ -3833,14 +3611,12 @@ Detector: auto	検出器: 自動
 Synchronous	同期
 Sync upper only	上側波帯のみ同期
 Sync lower only	下側波帯のみ同期
-Use the 4.0 layout	4.0 のレイアウトを使う
 Auto from the band plan##gautom	バンドプランから自動##gautom
 Auto from the band plan	バンドプランから自動
 shortcuts	ショートカット
 Broadcast bands (AM)	放送バンド (AM)
 The demodulator and the filter: click to change them (also in the sidebar, and a right click on the VFO band)	復調器とフィルター: クリックで変更 (サイドバーや VFO 帯の右クリックでも可)
 Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)	バンド: 押すと、そのバンドで最後に使った周波数と復調器に同調します (PageUp / PageDown)
-Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio.	録音: クリックで音声、Shift+クリックでラジオ信号 (IQ)。R キーでも音声を録音します。
 step	ステップ
 Tune to the stored A frequency (empty until stored). Shift-click stores the VFO frequency in A.	保存済みの A 周波数に同調 (保存するまで空)。Shift+クリックで VFO の周波数を A に保存します。
 Tune to the stored B frequency (empty until stored). Shift-click stores the VFO frequency in B.	保存済みの B 周波数に同調 (保存するまで空)。Shift+クリックで VFO の周波数を B に保存します。
@@ -3929,28 +3705,13 @@ Never|While receiving or recording|Always	しない|受信または録音中|常
 Rich Presence: tell Discord which mode you listen to. Off until you turn it on.	リッチプレゼンス: 聴いているモードを Discord に表示します。オンにするまでオフです。
 Show the frequency in Discord	Discord に周波数を表示
 Include the tuned frequency in the Discord status.	Discord のステータスに同調中の周波数を含めます。
-Colour palette	配色
-Terminal, Instrument, Mono, Dev A (graphite) or Dev B (terminal green).	ターミナル、インストゥルメント、モノ、開発 A (グラファイト)、開発 B (ターミナルグリーン)。
-Simple layout	シンプルなレイアウト
-Fewer menus: Listen, Decode, Record, Settings and Help, larger buttons, everything else under More. Off by default; nothing else changes.	メニューを減らします: 受信、デコード、録音、設定、ヘルプ。ボタンは大きくなり、その他はすべて「その他」の下に入ります。既定はオフで、他は変わりません。
 Speak the interface (screen reader)	インターフェースを読み上げる (スクリーンリーダー)
 Reduce motion	動きを減らす
-Indicators that pulse (the transmit lamp, the direction finder, the guided tour) stay steady instead.	点滅するインジケーター (送信ランプ、方向探知、ガイドツアー) は点滅せず、常時表示になります。
 Light or high contrast	明るい配色またはハイコントラスト
 Dark (default), light, or black/white/yellow high contrast.	暗い (既定)、明るい、または黒・白・黄のハイコントラスト。
-Replace the accent colour of the interface.	インターフェースのアクセント色を変えます。
-Layout of the interface	インターフェースのレイアウト
-Sidebar (default), Scope, Tiles, Faceplate and the Scope variants, Panel.	サイドバー (既定)、スコープ、タイル、フェースプレート、スコープの派生、パネル。
 Level, gain and S-meter bars: Bars (default) or Analogue dials, small moving-coil meters with a needle, a peak marker and coloured zones.	レベル、ゲイン、S メーターのバー: バー (既定) またはアナログ計器 (針、ピークマーカー、色分けされた小型可動コイルメーター)。
 Bars|Analogue dials	バー|アナログ計器
-Unified layout	統合レイアウト
-Spectrum and waterfall stay above the decoded views instead of separate tabs.	スペクトラムとウォーターフォールは、別タブではなく、デコード表示の上に残ります。
-RX / TX / Ham / Scan buttons size	RX / TX / ハム / スキャン ボタンのサイズ
-Size of the big RX, TX, Ham and Scan buttons at the top. 1 is the default; smaller leaves more room.	上部の大きな RX、TX、ハム、スキャンボタンのサイズ。1 が既定です。小さくすると余白が増えます。
 Scale of all text and controls (also Ctrl+ and Ctrl-).	すべての文字と操作部の拡大率 (Ctrl+ と Ctrl- でも可)。
-Font look	フォントの見た目
-Clean (default), Current or Compact.	クリーン (既定)、現在、またはコンパクト。
-Back to the new interface, Sidebar layout, no touch mode, no docking. Also Ctrl+Shift+M and View > Restore the default view.	新しいインターフェース、サイドバー配置、タッチモードなし、ドッキングなしに戻します。Ctrl+Shift+M、または 表示 > 既定の表示に戻す でも可能です。
 Big buttons, an on-screen keypad and a full-screen mode picker for tablets.	タブレット向けの大きなボタン、画面上のキーパッド、全画面のモード選択。
 Touch control size	タッチ操作のサイズ
 Height and padding of the touch interface's buttons, top bar and dock. Smaller leaves more room for the panels on small screens.	タッチインターフェースのボタン、上部バー、ドックの高さと余白。小さくすると、小さな画面でパネルの余白が増えます。
@@ -3964,8 +3725,6 @@ ADS-B, Mode A/C and HFDL: aviation units (knots, feet, nautical miles) or metric
 Aviation (kt, ft, nm)|Metric	航空 (kt、ft、nm)|メートル法
 Metric speed	メートル法の速度
 km/h or m/s, when the aircraft units are metric.	航空機の単位がメートル法のとき、km/h または m/s。
-Previews of the looks	見た目のプレビュー
-Hover a colour palette, layout, font look, text size or waterfall colour map (in Settings and the View menu) to see a small picture of the interface with it. Nothing changes until you pick one.	配色、レイアウト、フォントの見た目、文字サイズ、ウォーターフォールのカラーマップ (設定と表示メニュー) にマウスを重ねると、その見た目の小さな画像が表示されます。選ぶまで何も変わりません。
 Mouse wheel action	マウスホイールの動作
 Without modifiers, choose whether the wheel tunes by the step on the VFO band and zooms elsewhere, always tunes, or always zooms. Ctrl and Shift retain their usual zoom actions.	修飾キーなしのとき、ホイールが VFO 帯ではステップ幅で同調し、他では拡大するか、常に同調するか、常に拡大するかを選びます。Ctrl と Shift は通常のズーム動作を保ちます。
 tune on VFO band else zoom|tune only|zoom only	VFO 帯で同調、それ以外は拡大|同調のみ|拡大のみ
@@ -4213,7 +3972,7 @@ The UDP output host, the update mirror and the map tile server are not shown in 
 Hide file paths	ファイルパスを隠す
 The data folder path is not shown in Settings.	データフォルダーのパスは設定に表示されません。
 What leaves this computer	このコンピューターから出る通信
-The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (View > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	アップデート確認 (オンの場合) は、api.github.com またはミラーへ User-Agent: OnAir/<version> ヘッダー付きの HTTPS リクエストを 1 回送ります。GitHub に見えるのは IP アドレスとアプリのバージョンだけです。プラグインストア (表示 > プラグイン > ストア) は、更新を押した時、プラグインのページを開いた時、またはインストールした時だけレジストリに接続します (User-Agent: OnAir-Store/<version>)。局の情報を地図サーバーへ送ることと Discord の状態表示は任意で、オンにするまでオフです。HFDL のライブ地上局一覧 (下記) もオンにするまでオフです。
+The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (Advanced > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	アップデート確認 (オンの場合) は、api.github.com またはミラーへ User-Agent: OnAir/<version> ヘッダー付きの HTTPS リクエストを 1 回送ります。GitHub に見えるのは IP アドレスとアプリのバージョンだけです。プラグインストア (表示 > プラグイン > ストア) は、更新を押した時、プラグインのページを開いた時、またはインストールした時だけレジストリに接続します (User-Agent: OnAir-Store/<version>)。局の情報を地図サーバーへ送ることと Discord の状態表示は任意で、オンにするまでオフです。HFDL のライブ地上局一覧 (下記) もオンにするまでオフです。
 Casting to a TV or speaker	テレビやスピーカーへのキャスト
 OnAir SDR looks for TVs, speakers and Chromecasts on your network only when you press Find devices in the Cast list: one search packet (SSDP or mDNS) goes to your local network, never to the Internet. Casting sends the playing service from this computer to that device on your own network, using an address with a secret key; nothing is uploaded.	OnAir SDR がテレビ、スピーカー、Chromecast を探すのは、キャスト一覧で「機器を検索」を押した時だけです。検索パケット 1 つ (SSDP または mDNS) が自分のローカルネットワークに送られ、インターネットには送られません。キャストは再生中のサービスをこのコンピューターから自分のネットワーク上の機器へ送るもので、何もアップロードされません。
 Fetch online map tiles	オンライン地図タイルを取得
@@ -4369,7 +4128,7 @@ needs the ICAO address	ICAO アドレスが必要
 Flight	便名
 Altitude	高度
 From me	自局から
-set my location (View > Map)	自分の位置を設定 (表示 > 地図)
+set my location (Decode > Map)	自分の位置を設定 (表示 > 地図)
 nearest	最寄り
 ICAO or IATA code, Enter. Empty: the nearest large or medium airport to the receiver.	ICAO または IATA コード、Enter。空欄: 受信機に最も近い大型または中型の空港。
 Landed: came down near the field and reported the ground, or was lost low on the approach. Took off: from the ground (or first heard low) climbing out. Within 8 km, below 2000 ft above the field.	着陸: 飛行場の近くに降下して地上を報告したか、進入の低高度で途絶えた。離陸: 地上から (または低高度で初めて聞こえて) 上昇。飛行場から 8 km 以内、飛行場の上空 2000 ft 未満。
@@ -4618,7 +4377,6 @@ all four (159.400)	4 つすべて (159.400)
 One capture of %.1f Msps or more holds AIS 1, AIS 2 and the long-range channels 75 and 76 (message 27)	%.1f Msps 以上の取り込みには、AIS 1、AIS 2 と長距離チャンネル 75、76 (メッセージ 27) が入ります
 Hop: AIS 1 + 2 for 1 min, 75 + 76 for 3 min 20 s	移動: AIS 1 + 2 を 1 分、75 + 76 を 3 分 20 秒
 For a radio that cannot hold all four channels: message 27 comes every 3 minutes, so a dwell a little longer than that hears every class A ship in range once	4 チャンネルを保持できない無線機の場合: メッセージ 27 は 3 分ごとに届くため、それより少し長く滞在すれば範囲内のクラス A 船をすべて 1 回ずつ受信できます
-Satellite mode (Doppler +-4.5 kHz, collisions)	衛星モード (ドップラー ±4.5 kHz、衝突)
 For IQ received by a satellite in low earth orbit: wider channel filters, Doppler tracking, and decoding of bursts that land on top of each other (more CPU)	低軌道衛星で受信した IQ 向け: チャンネルフィルターを広げ、ドップラーを追跡し、重なったバーストも復号します (CPU 負荷は増えます)
 Vessels ever heard: %zu   today: %u, of them new: %u   farthest today: %.0f km	これまでに受信した船: %zu 隻　今日: %u 隻、うち新規: %u 隻　今日の最遠: %.0f km
 Farthest ever: class A %.0f km (%s), class B %.0f km (%s), others %.0f km (%s)	これまでの最遠: クラス A %.0f km (%s)、クラス B %.0f km (%s)、その他 %.0f km (%s)
@@ -4702,7 +4460,7 @@ no A2 platform decoded yet	まだ A2 のプラットフォームを復号して�
 Last data	最終データ
 Burst frequencies of	バースト周波数:
 a PTT on the ground drifts slowly; one on a moving vehicle or aircraft shows its Doppler	地上の PTT はゆっくり漂います。移動する車両や航空機の PTT にはドップラーが現れます
-The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.	受信機はアップリンクに合わせています。MetOp の通過中は 465.9875 MHz に合わせるか (または上の「ダウンリンク」を選択)、パス計画 (ツール > 衛星の通過) で MetOp-B / -C の Argos ダウンリンクを確認してください。
+The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.	受信機はアップリンクに合わせています。MetOp の通過中は 465.9875 MHz に合わせるか (または上の「ダウンリンク」を選択)、パス計画 (ツール > 衛星の通過) で MetOp-B / -C の Argos ダウンリンクを確認してください。
 followed	追跡中
 line over noise	雑音の上の線
 Bits	ビット
@@ -4885,7 +4643,6 @@ narrow	ナロー
 Frame structure only: this bearer type's tables are not published, or it is below the code's limit	フレーム構造のみ: このベアラー種別の表は公開されていないか、コードの限界を下回っています
 What the network broadcasts	ネットワークが送信する内容
 Primary bearers announced	通知された一次ベアラー
-System information	システム情報
 BGAN bearers	BGAN ベアラー
 GMR-2 class carriers	GMR-2 クラスのキャリア
 FEC blocks good / bad	FEC ブロック 正常 / 不良
@@ -5008,7 +4765,10 @@ One WAV file per transmission, for every channel of the span: time, channel and 
 MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode.	MDC-1200 は Motorola 無線機の 1200 bit/s のデータバーストで、通話ボタンを押したときや離したときに機器 ID を送ります。範囲内の FM キャリアはすべて追跡されます。ID は下の一覧に表示されます。FleetSync (Kenwood) は別のモードです。
 FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published.	FleetSync は Kenwood 無線機の 1200 bit/s のデータバーストで、送信の開始時にフリートと機器番号を送ります (FleetSync と FleetSync II)。範囲内の FM キャリアはすべて追跡され、各バーストは下の一覧に表示されます。復号するのはフリートと機器番号のみです。メッセージ種別、状態テキスト、位置ビットは配置が公開されていないため、生のワードとして表示します。
 Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM.	ワイヤレスマイクの送信機を探します。お住まいの地域の UHF 帯では広帯域 FM キャリア (約 40 ～ 200 kHz)、VHF 帯の 169 - 171、173.8 - 175.0、174 - 216 MHz では狭帯域 FM (25 kHz チャンネル) を探します。帯域を選ぶと無線機をそこに合わせます。候補をクリックすると聴けます。多くのシステムは音声を圧縮 (コンパンド) しており、対応する伸張器がないと、きつく息づくような音に聞こえます。デジタル方式は FM ではない広帯域キャリアとして表示されます。
-Automatic: the strongest open channel plays. Click a channel in the list to listen to it.	自動: 最も強く開いているチャンネルを再生します。一覧のチャンネルをクリックすると聴けます。
+Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.	自動: 同調中の周波数が開いていればそれを再生し、そうでなければ最も強い開いたチャンネルを再生します。一覧のチャンネルをクリックすると聴けます。
+Automatic: the tuned frequency, else the strongest open channel	自動: 同調中の周波数、なければ最も強い開いたチャンネル
+DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md).	DMR の音声には、ご自身でインストールする AMBE+2 コーデックが必要です (docs/CODECS.md)。
+encrypted (silent)	暗号化 (無音)
 Listen on	聴取先
 On the air at minutes	送信される分
 past the hour (5 minute slots, UTC)	毎時の分 (5 分単位、UTC)
@@ -5384,8 +5144,6 @@ TACAN radial	TACAN ラジアル
 Voice codec loaded	音声コーデック読み込み済み
 AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2 プラグイン。暗号化された通話は ENC と表示され、デコードしません。
 AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	インストールした mbelib による AMBE+2。暗号化された通話はデコードしません。
-Voice codec missing	音声コーデックがありません
-DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged.	DMR は AMBE+2 を使用します。ヘルプからプラグインをインストールしてください。通話は引き続き検出され、記録されます。
 Trunked system	トランキングシステム
 Adjacent site	隣接サイト
 rest channel	待機チャンネル
@@ -5520,11 +5278,11 @@ Repeaters near me	近くの中継局
 Lists the repeaters closest to your position from a list you import. Clicking one tunes to it.	読み込んだリストから現在地に最も近い中継局を一覧表示します。クリックするとその局に合わせます。
 Import list...	リストを読み込む...
 Download from Open Repeater	Open Repeater からダウンロード
-Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below.	openrepeater.org (CC0 データ) から、現在地から 300 km 以内の中継局を、ご自身の API キー (無料アカウント、1 日 30 回) でダウンロードし、このコンピューターにコピーを保存します。現在地 (表示 > 地図) と下のキーが必要です。
+Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below.	openrepeater.org (CC0 データ) から、現在地から 300 km 以内の中継局を、ご自身の API キー (無料アカウント、1 日 30 回) でダウンロードし、このコンピューターにコピーを保存します。現在地 (表示 > 地図) と下のキーが必要です。
 Open Repeater API key	Open Repeater API キー
 Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled.	中継局データ: Open Repeater (openrepeater.org)、CC0。キーとリストはこのコンピューターに残ります。OnAir SDR には同梱していません。
 OnAir SDR ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer.	OnAir SDR には中継局リストを同梱していません。ご自身の無料 API キーで Open Repeater からダウンロードするか、お使いの中継局ディレクトリから CSV を書き出して (出力周波数と位置の列を含む) ここで読み込んでください。データはこのコンピューターに残ります。
-Set your position (View > Map) to see the ones near you.	近くの中継局を見るには現在地を設定してください (表示 > 地図)。
+Set your position (Decode > Map) to see the ones near you.	近くの中継局を見るには現在地を設定してください (表示 > 地図)。
 None within 300 km in this list.	このリストには 300 km 以内の中継局はありません。
 Call	コールサイン
 Transponders this network announces	このネットワークが告知するトランスポンダー
@@ -5832,7 +5590,6 @@ GPS	GPS
 GPS bytes after the fields	フィールドの後の GPS バイト
 Hex	16 進
 New picture	新しい画像
-Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scanner window.	この復調器で「メモリースキャンに含める」と設定されたメモリーを順に切り替え、スケルチが開いている間は停止します。別のモードが必要なメモリーは、スキャンをスキャナーウィンドウに引き渡します。
 Scan this band	このバンドをスキャン
 Steps through the band the VFO is in, from the band plan, at its channel spacing.	バンドプランに従い、VFO のあるバンドをチャンネル間隔で順に切り替えます。
 The VFO is not inside a band of the active band plan.	VFO は現在のバンドプランのバンド内にありません。
@@ -5843,22 +5600,15 @@ Marks this memory as the priority channel (one at a time): it is looked at every
 Resume delay: how long after the squelch closes the scan stays before moving on.	再開遅延: スケルチが閉じてから、スキャンが次へ進むまで待つ時間。
 Squelch is off: the scan will not stop.	スケルチがオフ: スキャンは停止しません。
 FFT size: bins in the spectrum. More is finer but costs more CPU; Auto follows the sample rate.	FFT サイズ: スペクトラムのビン数。多いほど細かくなりますが CPU 負荷が増えます。自動はサンプルレートに従います。
-averaging off	平均化オフ
-averaging %.2f s	平均化 %.2f 秒
 Time constant of the averaged spectrum line: longer is calmer	平均化したスペクトラム線の時定数: 長いほど穏やかになります
-waterfall: max speed	ウォーターフォール: 最高速度
-waterfall: %g rows/s	ウォーターフォール: %g 行/秒
 max (a row a frame)	最大 (1 フレームに 1 行)
 %g rows/s (CW, fast)	%g 行/秒 (CW、高速)
 %g rows/s	%g 行/秒
 Waterfall speed. Slower rows hold a longer time in the picture; the Waterfall corner button has every rate, the detail and the export.	ウォーターフォールの速度。遅いほど行が画面に長く残ります。ウォーターフォールの隅のボタンで、すべての速度、詳細、書き出しを設定できます。
-4.0 General layout	4.0 全般レイアウト
-Off: the General receiver goes back to the layout of 3.9 (the Listen tab). The same switch is in its Listen tab.	オフ: 全般受信機は 3.9 のレイアウト (受信タブ) に戻ります。同じスイッチは受信タブにもあります。
-Output device and levels: the speaker settings button above	出力デバイスとレベル: 上のスピーカー設定ボタン
 Bookmarks	ブックマーク
 Signals	信号
 MORE  receiver details, history, memories, second mode	もっと見る  受信機の詳細、履歴、メモリー、2 つ目のモード
-Bandwidth lines use the free space beside each name and fade at neighbouring labels. Hover a name for its full bandwidth.	帯域線は各名称の横の空きスペースを使い、隣の表示と重なる部分は薄くなります。名称にカーソルを合わせると帯域全体を表示します。
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.	名前にカーソルを合わせると、その帯域が網掛け表示されます。受信中のチャンネル名は、その帯域の上部のバーに表示されます。
 Bandwidth: %s	帯域: %s
 Identify: on###idbtn	識別: オン###idbtn
 Identify###idbtn	識別###idbtn
@@ -5885,14 +5635,8 @@ Each receiver uses CPU. The default is 3 on a computer with 8 cores or more, 2 o
 Notch (follows the tuning). The spectrum shows the signal after the notch, so a carrier under it reads low here.	ノッチ (合わせた周波数に追従)。スペクトラムはノッチ後の信号を表示するため、その下の搬送波はここでは低く表示されます。
 Notch (stays at this RF frequency). The spectrum shows the signal after the notch, so a carrier under it reads low here.	ノッチ (この RF 周波数に固定)。スペクトラムはノッチ後の信号を表示するため、その下の搬送波はここでは低く表示されます。
 Zoom	ズーム
-Frequency zoom (top = narrowest view, down to about 1 kHz)	周波数ズーム (上 = 最も狭い表示、約 1 kHz まで)
-Max	最大
-Top of the dB range (higher = more vertical stretch)	dB 範囲の上限 (高いほど縦方向に伸びる)
-Min	最小
-Bottom of the dB range (raises or lowers the trace on screen)	dB 範囲の下限 (画面上の波形を上下させる)
 Keep the spectrum and waterfall ranges on the noise floor of the view (click again to stop following; moving Min or Max stops it too)	スペクトラムとウォーターフォールの範囲を表示のノイズフロアに保ちます (もう一度クリックで追従を停止。最小または最大を動かすと停止します)
 The waterfall's colours. Navy heat (the default) and Blue green keep the noise floor dark with its texture; the auto range puts the floor where each palette reads best.	ウォーターフォールの色。ネイビーヒート (既定) と青緑は、ノイズフロアをテクスチャーとともに暗く保ちます。自動範囲は各パレットが最もよく読める位置にフロアを置きます。
-Reads the same with the common colour blindnesses	一般的な色覚特性でも同じように読めます
 Start from	開始点
 Add a stop	色の段階を追加
 Reset spectrum	スペクトラムをリセット
@@ -6503,7 +6247,6 @@ Remove after	以下の後に削除
 Take an aircraft off the map and the list this long after its last transmission. Never keeps every aircraft.	最後の送信からこの時間が経過すると、航空機を地図と一覧から除きます。「しない」は全機を保持します。
 Only aircraft with a position	位置が分かっている航空機のみ
 Nearby	近く
-Band and channels	バンドとチャンネル
 Automatic (needs a start-of-message pattern)	自動 (メッセージ開始パターンが必要)
 2400 bit/s coded, short	2400 bit/s 符号化、短
 1200 bit/s coded, short	1200 bit/s 符号化、短
@@ -6653,7 +6396,7 @@ Pick a channel in the list on the right, or add a playlist or a stream address a
 Press the ? button for what is supported and where to find free public channels.	? ボタンを押すと、対応している形式と無料の公開チャンネルの探し方が表示されます。
 No channels yet. Add a playlist on the left.	まだチャンネルがありません。左側で再生リストを追加してください。
 Set the receiver position (Settings) to see the satellites above you.	上空の衛星を表示するには、受信位置（設定）を設定してください。
-No Iridium elements in the TLE files: download them in View > Passes (the Iridium group), or paste them there.	TLE ファイルに Iridium の要素がありません。表示 > 通過（Iridium グループ）でダウンロードするか、そこに貼り付けてください。
+No Iridium elements in the TLE files: download them in Receive > Passes (the Iridium group), or paste them there.	TLE ファイルに Iridium の要素がありません。表示 > 通過（Iridium グループ）でダウンロードするか、そこに貼り付けてください。
 Iridium satellites above the horizon (grey: not heard, green: identified)	地平線上の Iridium 衛星（灰色: 未受信、緑: 識別済み）
 Receiver frequency error from the satellites:	衛星から得た受信機の周波数誤差:
 The common offset between the measured and the predicted Doppler of the identified satellites: a free frequency calibration at 1.6 GHz.	識別された衛星の、測定されたドップラーと予測されたドップラーの共通のずれ。1.6 GHz での周波数校正に使用します。
@@ -6773,7 +6516,6 @@ Retrying connecting with server	サーバーへの接続を再試行していま
 Map sharing paused while transmitting	送信中は地図への共有を一時停止しています
 Send data to map server	地図サーバーにデータを送信
 The map is at map.on-air.dev	地図は map.on-air.dev にあります
-Send decoded positions to the public map	復号した位置を公開地図に送信
 connecting	接続中
 retrying	再試行中
 Point antenna rotator	アンテナローテーターを向ける
@@ -6813,7 +6555,7 @@ Timeline	タイムライン
 about to start	まもなく開始
 in %d min	%d 分後
 in %d h %d min	%d 時間 %d 分後
-Each station sends for ten minutes every four hours. Set your position (View > Map) to see the nearest ones and when they send.	各局は 4 時間ごとに 10 分間送信します。最寄りの局と送信時刻を見るには、位置（表示 > 地図）を設定してください。
+Each station sends for ten minutes every four hours. Set your position (Decode > Map) to see the nearest ones and when they send.	各局は 4 時間ごとに 10 分間送信します。最寄りの局と送信時刻を見るには、位置（表示 > 地図）を設定してください。
 No station on this frequency in the list.	一覧にこの周波数の局はありません。
 Next from your nearest stations: %s (%c), %s.	最寄りの局からの次の放送: %s (%c)、%s。
 Stations and times come from a community list and may be out of date. Range is usually about 400 nautical miles.	局と時刻はコミュニティのリストによるもので、古い場合があります。到達距離は通常約 400 海里です。
@@ -6876,7 +6618,6 @@ Skip the ones I have	既に持っているものを飛ばす
 Replace mine with the file's	自分のものをファイルのもので置き換える
 Fill in what mine is missing	自分のものに不足している分を補う
 Could not read 	読み込めませんでした 
-Reads OnAir SDR memories (JSON or CSV), SDR++ Frequency Manager, SDR# frequency lists, CHIRP CSV, plain frequency CSV files or 'frequency,name' lines. You see what is new and what you have already before anything is added.	OnAir SDR のメモリー（JSON または CSV）、SDR++ の周波数マネージャー、SDR# の周波数リスト、CHIRP の CSV、単純な周波数の CSV、または 'frequency,name' 形式の行を読み込みます。追加する前に、新しいものと既に持っているものが表示されます。
 Export as...	形式を選んで書き出す...
 Writes the memories of the lists that are switched on. CHIRP and SDR# files keep repeater offsets, tones and the demodulator; OnAir SDR files keep everything.	オンになっているリストのメモリーを書き出します。CHIRP と SDR# のファイルではリピーターのオフセット、トーン、復調方式が保持されます。OnAir SDR のファイルではすべて保持されます。
 lines had no frequency and are left out	周波数のない行があったため除外されました
@@ -6989,7 +6730,7 @@ Analysis bandwidth around the centre. A narrower one lowers the noise, a wider o
 Satellites seen in the GRAVES radar's reflection: lines that last longer than a meteor and sweep in Doppler, named from the bistatic Doppler curve of every satellite with known elements (Dijon to your location).	GRAVES レーダーの反射で見える衛星: 流星より長く続き、ドップラーが変化する線。軌道要素が既知の各衛星のバイスタティックなドップラー曲線から名前を付けます（ディジョンからご自身の位置まで）。
 echoes	エコー
 named	名前付き
-No orbital elements yet: open View > Passes once to download them.	軌道要素はまだありません: 表示 > 通過 を一度開いてダウンロードしてください。
+No orbital elements yet: open Receive > Passes once to download them.	軌道要素はまだありません: 表示 > 通過 を一度開いてダウンロードしてください。
 or a neighbour	または近隣局
 NavIC L5, 1176.45 MHz. Needs an L5 antenna, and the satellites are receivable around India only. Checked on simulated signals only.	NavIC L5、1176.45 MHz。L5 用アンテナが必要で、衛星はインド周辺でのみ受信できます。確認はシミュレーション信号のみで行っています。
 Subframes	サブフレーム
@@ -7105,7 +6846,7 @@ Version	バージョン
 Status / updated	状態 / 更新日
 Actions	操作
 Credit	クレジット
-View > Data packs	表示 > データパック
+Decode > Data and backup > Data packs	表示 > データパック
 Folder...	フォルダー...
 Really reset	本当にリセットしますか
 Back to the bundled data: 	同梱データに戻す: 
@@ -7127,7 +6868,7 @@ offline mode is on	オフラインモードがオンです
 Install	インストール
 Ignored (address outside your sources):	無視されたもの（登録された情報源以外のアドレス）:
 Manifest format (JSON): {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}	マニフェスト形式（JSON）: {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}
-The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in View > Data packs.	OnAir SDR SDRが使う参照データです。データセットの上に重ねたご自身のファイルは、同梱版より優先されます（リストはキー単位）。「同梱版に戻す」で取り消せます。ダウンロードした地図タイル、衛星軌道要素、局リストは「表示 > データパック」にあります。
+The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in Decode > Data and backup > Data packs.	OnAir SDR SDRが使う参照データです。データセットの上に重ねたご自身のファイルは、同梱版より優先されます（リストはキー単位）。「同梱版に戻す」で取り消せます。ダウンロードした地図タイル、衛星軌道要素、局リストは「表示 > データパック」にあります。
 Credits and licences of every dataset: Help > Credits (THIRD_PARTY.md). Data you import stays on your computer.	各データセットのクレジットとライセンスは「ヘルプ > クレジット」（THIRD_PARTY.md）にあります。インポートしたデータはご自身のコンピューター内に残ります。
 Datasets	データセット
 Huffman table loaded	ハフマンテーブルを読み込みました
@@ -7173,7 +6914,6 @@ POCSAG is the ITU-R M.584 / CCIR Radiopaging Code No. 1 (RPC1): the same signal,
 Selective call tones (CCIR / ZVEI / EEA / EIA / DZVEI...)	選択呼び出しトーン（CCIR / ZVEI / EEA / EIA / DZVEI...）
 Also decode five-tone sequential calls (CCIR, ZVEI1/2, EEA, EIA, DZVEI) on the same channel audio, alongside POCSAG and FLEX. They appear in the table with the standard in the Protocol column and the digits as the message.	POCSAG、FLEXと並行して、同じチャンネル音声の5トーン逐次呼び出し（CCIR、ZVEI1/2、EEA、EIA、DZVEI）もデコードします。表には「プロトコル」列に規格が、メッセージとして数字が表示されます。
 Hide automatic pages	自動ページを非表示
-Hides the capcodes that send the same text at a steady pace (test and keep-alive pages), as found in View > Insights > Pagers.	「表示 > インサイト > ページャー」で見つかった、一定間隔で同じテキストを送るキャプコード（テストおよびキープアライブのページ）を非表示にします。
 Combine repeats	繰り返しを統合
 Networks send a page more than once. When a copy has code words the error correction cannot repair, the same words from an earlier copy of the same page are used, so the message comes out complete. Pages made this way are marked.	ネットワークは同じページを複数回送信します。ある複製のコードワードを誤り訂正で修復できない場合、同じページの前の複製から同じ単語を使うため、メッセージが完全に得られます。このように作成されたページには印が付きます。
 Repair text	テキストを修復
@@ -7252,9 +6992,6 @@ Remove CTCSS/DCS tone	CTCSS/DCSトーンを除去
 Cuts the sub-audible tone (CTCSS 67 to 254 Hz, DCS) that two-way radios send under the voice, with a steep 300 Hz high-pass like the radios use. Leave it off for music.	無線機が音声に重ねて送る可聴域未満のトーン（CTCSS 67～254 Hz、DCS）を、無線機と同様の急峻な300 Hzハイパスフィルターで除去します。音楽の場合はオフのままにしてください。
 %.0f Hz  (click: put the notch here)	%.0f Hz（クリック: ここにノッチを設定）
 Stop recording	録音を停止
-Record audio (WAV)	音声を録音（WAV）
-only while the squelch is open	スケルチが開いている間のみ
-Nothing is written to the recording while the squelch holds the sound off.	スケルチが音声を止めている間は、録音に何も書き込まれません。
 Swap L/R	L/R を入れ替え
 Left only	左のみ
 Right only	右のみ
@@ -7271,3 +7008,68 @@ RadioReference...	RadioReference...
 Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.	Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.
 User name	User name
 ZIP code	ZIP code
+Transverter offset	トランスバーターオフセット
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.	無線機は表示周波数からこのオフセットを引いた周波数で送信します。無線機の後段のトランスバーターやアップコンバーター用です。0: 変更なし。
+radio transmits at %.6f MHz	無線機の送信周波数 %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.	無線機は %.6f MHz で送信する必要がありますが、不可能です。周波数とトランスバーターオフセットを確認してください。
+Known frequencies	既知の周波数
+Scan hits	スキャン検出
+Signals in view	表示中の信号
+Data and backup	データとバックアップ
+Signal generators	信号発生器
+Open in another mode	別のモードで開く
+Record on decode	デコード時に録音
+Survey	サーベイ
+Schedule	スケジュール
+Uses	使用
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)	音声設定(Alt+上 / Alt+下: 音量、Alt+M: ミュート)
+Averaging	平均化
+Choose a mode (M)	モードを選ぶ (M)
+Hide the spectrum and waterfall (F6)	スペクトラムとウォーターフォールを隠す (F6)
+Show the spectrum and waterfall (F6)	スペクトラムとウォーターフォールを表示 (F6)
+Search: ft8, 1090, pager	検索: ft8, 1090, pager
+Spectrum dB	スペクトラム dB
+Waterfall dB	ウォーターフォール dB
+Tools	ツール
+The memory this program uses now	このプログラムが現在使っているメモリ
+Back to the default interface: no workspace, no docking, no touch mode	標準の画面に戻す: ワークスペース、ドッキング、タッチモードなし
+Capture width	取り込み幅
+Clear all decoded data...	復号したデータをすべて消去...
+Empties the decoded lists of every mode, on every open receiver. Asks first.	開いているすべての受信機で、全モードの復号リストを空にします。先に確認します。
+Frequency zoom (right = narrowest view, down to about 1 kHz). The wheel over the spectrum zooms too.	周波数ズーム (右 = 最も狭い表示、約 1 kHz まで)。スペクトラム上のホイールでもズームできます。
+How much spectrum the radio captures around the frequency. Auto is the mode's own width.	無線機が周波数の周りで取り込む範囲。自動はモード固有の幅です。
+Bottom and top of the level scale (drag)	レベル目盛の下端と上端 (ドラッグ)
+It also reads the PDF of the German Frequenzplan, downloaded from the Bundesnetzagentur.	ドイツの Frequenzplan（Bundesnetzagentur からダウンロードした PDF）も読み込めます。
+Close the details	詳細を閉じる
+Satellite mode	衛星モード
+extended carriers	拡張キャリア
+tone reservation	トーン予約
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).	DVB-T2 拡張キャリアモード: チャンネルの両端に少し多くのキャリアを置きます (8K、16K、32K)。
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.	DVB-T2 トーン予約: 信号のピークを下げる予約キャリア (PAPR)。受信機はそれらを飛ばします。
+On: the test signal is first-generation DVB-T. Off: DVB-T2.	オン: テスト信号は第 1 世代の DVB-T。オフ: DVB-T2。
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.	これまでに %d 行。衛星の通過中に画像は下へ伸びます。1 回の通過全体は数千行です。
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.	位置がまだ設定されていません (0, 0)。地図、通過予報、距離に必要です。下にロケーターか座標を入力してください。
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.	まだチャンネルはありません。高速スキャン開始 (左の範囲) か全範囲を押してください。2 回のスイープで見えたチャンネルがここに並びます。
+Scanning. A channel is listed here once it was seen in two sweeps.	スキャン中。2 回のスイープで見えたチャンネルがここに表示されます。
+not in an amateur band: pick one in the band bar below	アマチュアバンド外です: 下のバンドバーで選んでください
+Reset this mode	このモードをリセット
+No stations yet: run the band scan.	まだ局はありません: バンドスキャンを実行してください。
+excellent	非常に良好
+fair	まずまず
+poor	不良
+Traffic	交通情報
+RDS	RDS
+ACARS and VDL2 aggregators	ACARS と VDL2 のアグリゲーター
+FlightDeck (ACARS and VDL2)	FlightDeck (ACARS と VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.	デコードした ACARS と VDL2 のメッセージを FlightDeck (acars.tryflightdeck.com) に送ります。プログラムタブの ACARS と VDL2 の出力を使うため、オンの間はローカルのプログラムには送られません。
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.	FlightDeck は ADS-B を ADSB.im フィーダー経由でのみ、航空管制の音声を独自の受信機構成からのみ受け付けます。
+Standards	規格
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.	デコードする5トーン規格を選びます。お住まいの地域で使われていない規格はオフにしてください。地元のFMレピーターの音声がEIA呼び出しとして読まれることがあります。
+Hear the signal	信号を聞く
+Stop hearing the signal	信号を聞くのをやめる
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)	これまでのデータをすべて消去します：開いているすべての受信機の全モードのデコード一覧（先に確認します）
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.	このモードのデコード一覧を空にします。メニューバー右側の「すべて消去」は全モードを空にします。
+Record TV	TVを録画
+Separate files	別々のファイル
+One file with both	両方を1つのファイルに
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	受信した映像と音声を保存します。映像は.mkvファイルのMPEG-2、音声は音声録音の横で選んだWAVまたはFLACです。

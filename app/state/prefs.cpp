@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/audio/clip_min.h"
 #include "dect2/codec/codec_paths.h"
 #include "dect2/net/ws_trace.h"
 // Saved settings: loadPrefs() and savePrefs(). The plain keys (a flag, a number with limits, a text) are one table, kKeys,
@@ -8,6 +9,7 @@
 // spectrum range, the FM station lists, the wide-capture mask) are written out below the table.
 #include "dect2/limits.h"
 #include "dect2/engine/retired_modes.h"
+#include "dect2/source/iq_file.h"
 #include "../app.h"
 #include "state_internal.h"
 #include "../ais/ais_alerts_ui.h"
@@ -15,6 +17,9 @@
 #include <climits>
 #include <cstring>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
 
 namespace {
 
@@ -132,7 +137,7 @@ const std::vector<PrefKey>& keyTable() {
         flagB("specHold", AT(a.peakHold), false, false, true),
         real("holdDecay", AT(a.holdDecay), 0, 60),
         real("specAvg", AT(a.specAvgSec), 0, 5), num("specFft", AT(a.specFft), 0, 0, 1048576, true), real("specLine", AT(a.specLine), 0.6, 3),
-        flagB("specFill", AT(a.specFill), true, false, true), flagB("specGrid", AT(a.specGrid), false, false, true), flagB("specPeaks", AT(a.specPeaks), false, false, true), flagB("specLabels", AT(a.specLabels), true, false, true), flagB("wfLabels", AT(a.wfLabels), true, false, true), num("specLabelMask", AT(a.specLabelMask), 63, 0, 63, true),
+        flagB("specFill", AT(a.specFill), true, false, true), flagB("specGrid", AT(a.specGrid), false, false, true), flagB("specPeaks", AT(a.specPeaks), false, false, true), flagB("specLabels", AT(a.specLabels), true, false, true), flagB("wfNames", AT(a.wfLabels), false, false, true), flagB("wfBandBar", AT(a.wfBandBar), true, false, true), num("specLabelMask", AT(a.specLabelMask), 63, 0, 63, true),
         flagB("specReadout", AT(a.specReadout), false, false, true), flagB("specDbm", AT(a.specDbm), false, false, true),
         num("specLook", AT(a.specLook), 1, 0, slook::NumLooks - 1, true), num("tunerLook", AT(a.tunerStyle), 1, 0, 1, true), num("specAxisLabels", AT(a.specAxisLabels), -1, -1, 1, true),
         real("specLabelSize", AT(a.specLabelSize), 0.7, 1.6), num("specSmoothTrace", AT(a.specSmoothTrace), -1, -1, 4, true),
@@ -156,17 +161,13 @@ const std::vector<PrefKey>& keyTable() {
         num("bw", AT(a.bwIdx), 0, 0, (int)(sizeof kBw / sizeof *kBw) - 1),
         shared(flagB("bwAuto", AT(a.bwAuto), false, true, true)),
         // ---- shared by all receivers (written by receiver 1)
-        shared(flagB("newUi", AT(a.newUi), true, true)),
         shared(flagB("dockOn", AT(a.dockOn), false, true)),
-        shared(flagB("videoGenOpen", AT(a.videoGenOpen), false)),   // Tools > Digital video generator
+        shared(flagB("videoGenOpen", AT(a.videoGenOpen), false)),   // Advanced > Signal generators > Digital video generator
         shared(scaled("splitSide", AT(a.splitSide), 1, 0, 1, 0, false)), shared(scaled("splitRight", AT(a.splitRight), 1, 0, 1, 0, false)),
-        shared(scaled("splitBottom", AT(a.splitBottom), 1, 0, 1, 0, false)), shared(scaled("splitDock", AT(a.splitDock), 1, 0, 1, 0, false)),
-        shared(scaled("splitBot2", AT(a.splitBot2), 1, 0, 1, 0, false)),
-        shared(text("modeGroupsOpen", AT(a.modeGroupsOpen))),
+        shared(scaled("splitBottom", AT(a.splitBottom), 1, 0, 1, 0, false)),
         shared(text("modeHidden", AT(a.modeHidden))), shared(text("modeHiddenGroups", AT(a.modeHiddenGroups))), shared(text("modeFavs", AT(a.modeFavs))),
         shared(text("modeRecent", AT(a.modeRecent))),
         shared(flagB("modeFavsOnly", AT(a.modeFavsOnly), false)),
-        shared(num("uiVariant", AT(a.uiVariant), 0, 0, 7, true)),
         shared(numFix("dtmbBw", AT(a.dtmbBwMhz), 8, fixDtmbBw)),
         shared(numFix("isdbtBw", AT(a.isdbtBwMhz), 0, fixIsdbtBw)),
         shared(flagI("atvFm", AT(a.atvFm), false)),
@@ -174,7 +175,22 @@ const std::vector<PrefKey>& keyTable() {
         shared(text("synthMediaPath", AT(a.tune.synth.mediaPath))),
         shared(text("synthMediaAudio", AT(a.tune.synth.mediaAudio))),
         shared(num("atvNbtv", AT(a.atvNbtv), 0, 0, 2, true)),
-        shared(num("atvNbtvLines", AT(a.atvNbtvLines), 32, 24, 240, true)),
+        shared(num("atvNbtvLines", AT(a.atvNbtvLines), 32, 24, 1000, true)),
+        shared(num("atvRasterMod", AT(a.atvRasterMod), 0, 0, 4, true)),
+        shared(flagI("atvRasterAcross", AT(a.atvRasterAcross), false)),
+        shared(scaled("atvRasterAspect", AT(a.atvRasterAspect), 100, 0, 0, 4, true)),
+        shared(scaled("atvRasterSync", AT(a.atvRasterSyncPct), 10, 60, 1, 30, true)),
+        shared(scaled("atvRasterBlack", AT(a.atvRasterBlackPct), 10, 300, 5, 60, true)),
+        shared(scaled("atvRasterBfo", AT(a.atvRasterBfoHz), 1, 0, -2000, 2000, true)),
+        shared(scaled("atvRasterIn", AT(a.atvRasterInKhz), 10, 0, 0, 20000, true)),
+        shared(scaled("atvRasterOpp", AT(a.atvRasterOppKhz), 10, -10, -1, 20000, true)),
+        shared(scaled("atvRasterDev", AT(a.atvRasterDevKhz), 10, 50, 1, 20000, true)),
+        shared(flagI("atvManHSync", AT(a.atvManHSync), true)),
+        shared(flagI("atvManVSync", AT(a.atvManVSync), true)),
+        shared(flagI("atvManHalf", AT(a.atvManHalf), false)),
+        shared(num("atvManPol", AT(a.atvManPol), 0, -1, 1, true)),
+        shared(scaled("atvManLevel", AT(a.atvManSyncLevel), 10, -10, -1, 90, true)),
+        shared(scaled("atvManTrim", AT(a.atvManTrimPpm), 1, 0, -50000, 50000, true)),
         shared(scaled("atvNbtvFps", AT(a.atvNbtvFps), 10, 125, 1, 60, true)),
         shared(flagI("mtvOn", AT(a.mtvOn), false)),
         shared(num("mtvMax", AT(a.mtvMax), 0, 0, 8, true)),
@@ -187,13 +203,11 @@ const std::vector<PrefKey>& keyTable() {
         shared(rx1(flagI("mapSend", AT(a.mapSend), false, false))), shared(rx1(flagI("mapConsent", AT(a.mapConsent), false, false))), shared(rx1(flagI("mapMsgs", AT(a.mapMsgs), false, false))), shared(rx1(flagI("mapJam", AT(a.mapJam), false, false))), shared(rx1(flagI("mapHam", AT(a.mapHam), false, false))), shared(rx1(flagI("mapHamConsent", AT(a.mapHamConsent), false, false))), shared(rx1(flagI("mapHam6", AT(a.mapHam6), false, false))), shared(rx1(flagI("mapVoice", AT(a.mapVoice), false, false))),
         shared(rx1(flagI("mapDeclined", AT(a.mapDeclined), false, false))), shared(rx1(text("mapDeclinedVersion", AT(a.mapDeclinedVersion)))),
         shared(rx1(text("mapStationId", AT(a.mapStationId)))), shared(rx1(text("mapServer", AT(a.mapServer)))), shared(rx1(text("mapName", AT(a.mapName)))),
+        shared(num("uiBgTone", AT(a.uiBgTone), 32, 8, 48, true)),
         shared(flagI("lightUi", AT(a.lightUi), false)), shared(flagI("highContrast", AT(a.highContrast), false)),
         shared(text("uiLang", AT(a.uiLang))),
         shared(text("bandPlan", AT(a.bandPlan))),
-        shared(num("uiTheme32", AT(a.uiTheme), 3, 0, 7, true)),   // 3.2: Dev A is the default look; an older "uiTheme" is carried over once in loadPrefs
-        shared(flagB("layoutUnified", AT(a.layoutUnified), false, true)), shared(flagB("sideCollapsed", AT(a.sideCollapsed), false, true)),
-        shared(num("uniSide", AT(a.uniSide), 0, 0, 2, true)), shared(text("uniSplit", AT(a.uniSplit))),
-        shared(flagB("fitPanels", AT(a.fitPanels), true, true)), shared(text("panelSizes", AT(a.panelSizes))),
+        shared(text("uniSplit", AT(a.uniSplit))),
         shared(num("audioIq", AT(a.audioIqMode), 0, 0, 3)),
         shared(num("audioChan", AT(a.audioChan), 0, 0, 2)), shared(dbl("audioIfHz", AT(a.audioIfHz), 0)), shared(flagI("audioInvert", AT(a.audioInvert), false)),
         shared(flagI("audioDc", AT(a.audioDc), true)), shared(flagI("audioAfView", AT(a.audioAfView), true)), shared(dbl("audioGainDb", AT(a.audioGainDb), 0)), shared(num("audioRate", AT(a.audioRate), 48000, 8000, 192000)),
@@ -427,13 +441,16 @@ void loadPrefs(App& a) {
         for (char c : d.getS("hiddenRadios", "") + "\n") { if (c == '\n') { if (!cur.empty()) a.hiddenRadios.push_back(cur); cur.clear(); } else cur += c; }
         setHiddenRadios(a.hiddenRadios);
     }
-    setNetworkDiscovery(d.getB("netDiscovery", false));   // listing searches the LAN by itself only when the user turned it on (#215)
+    setNetworkDiscovery(d.getB("netDiscovery", false));
+    if (uhdExtraArgs().empty()) setUhdExtraArgs(d.getS("uhdArgs", ""));   // #946 (a --args on the command line wins)   // listing searches the LAN by itself only when the user turned it on (#215)
     loadKeys(d, a, true);   // the Hamlib picker, the frequency and the gains
     a.recFormat = fixRecFormat((int)d.getI("recFormat", 0));
     a.recSigmf = d.getB("recSigmf", true);
     a.dtmbAuto = d.getB("dtmbAuto", true);
-    a.audioRecFmt = std::max(0, std::min(2, (int)d.getI("audioRecFmt", 0)));
+    a.audioRecFmt = std::max(0, std::min(2, (int)d.getI("audioRecFmt", d.getB("genMp3", false) ? 2 : d.getB("genFlac", false) ? 1 : 0)));
     a.audioRecGate = d.getB("audioRecGate", false); a.audioRecSplit = d.getB("audioRecSplit", false); a.audioRecKeep = d.getB("audioRecKeep", false);
+    a.atvRecPic = d.getB("atvRecPic", true); a.atvRecSnd = d.getB("atvRecSnd", true); a.atvRecOne = d.getB("atvRecOne", true);
+    dect2::clipmin::setSeconds(d.getD("clipMinSec", 0.0));
     a.monOn = d.getB("monOn", false); a.monDemod = std::max(0, std::min(4, (int)d.getI("monDemod", 4)));
     a.monVol = (float)d.getD("monVol", 1.0); a.monVol2 = (float)d.getD("monVol2", 1.0);
     a.monLatency = std::max(20, std::min(1000, (int)d.getI("monLatency", 100))); a.monYield = d.getB("monYield", true);
@@ -463,6 +480,7 @@ void loadPrefs(App& a) {
         w.maxCarriers = (int)d.getI("wideMax", w.maxCarriers); w.cpuBudget = d.getD("wideCpu", w.cpuBudget);
         w.usePriors = d.getI("widePriors", w.usePriors ? 1 : 0) != 0; w.priorsOnly = d.getI("widePriorsOnly", w.priorsOnly ? 1 : 0) != 0;
         w.rasterKhz = d.getD("wideRasterKhz", w.rasterKhz); w.snapFreq = d.getI("wideSnap", w.snapFreq ? 1 : 0) != 0;
+        dect2::wideSkipParse(d.getS("wideSkip", ""), w.skipHz);
         a.wideTuningDirty = true;
     }
     if (a.rxId == 1 && a.mapSend && !a.mapConsent) a.mapSend = false;   // never on without consent
@@ -477,11 +495,50 @@ void loadPrefs(App& a) {
     if (a.rxId == 1) loadFeedPrefs(a);   // the feeds are shared by all receivers: RX 1 owns their settings
     a.channels = d.getChannels();
     tvHdLoad(a);
-    if (!d.has("uiTheme32") && d.has("uiTheme")) {   // 3.2: the old key defaulted to Classic (1), so 1 means "never changed" and moves to Dev A; any other choice is kept
-        const int t = (int)d.getI("uiTheme", 1);
-        a.uiTheme = (t >= 0 && t <= 4 && t != 1) ? t : 3;
-        if (t == 1 && !d.getB("lookNoticeDone", false)) a.lookNotice = true;   // not a new install: tell them once
+    if (!a.file.path.empty()) {   // only the path is stored: without this a restored .cs16 / .cf32 was read as cs8 (#841)
+        const IqFileInfo i = iqFileSettings(a.file.path);
+        a.file.path = i.dataPath; a.file.format = i.format; a.file.bigEndian = i.bigEndian;
+        a.file.offsetBytes = i.offsetBytes; a.file.endBytes = i.endBytes;
+        if (i.sampleRate > 0) a.file.sampleRate = i.sampleRate;
     }
+}
+
+// #1000: undo / redo (state/undo_ui.cpp) of this receiver's own settings: the table keys that are not shared by all receivers, as text. Left out:
+// the frequency (undo keeps it apart), the view of the 3D waterfall and the zoom (they move with every drag), and the gains while Auto gain sets them.
+namespace {
+struct MemPrefs : plat::Prefs {
+    std::map<std::string, std::string> m;
+    const std::string* at(const char* k) const { auto it = m.find(k); return it == m.end() ? nullptr : &it->second; }
+    bool has(const char* k) override { return at(k) != nullptr; }
+    double getD(const char* k, double d) override { const std::string* v = at(k); return v ? std::strtod(v->c_str(), nullptr) : d; }
+    long getI(const char* k, long d) override { const std::string* v = at(k); return v ? std::strtol(v->c_str(), nullptr, 10) : d; }
+    bool getB(const char* k, bool d) override { const std::string* v = at(k); return v ? *v == "1" : d; }
+    std::string getS(const char* k, const std::string& d) override { const std::string* v = at(k); return v ? *v : d; }
+    void setD(const char* k, double v) override { char b[40]; snprintf(b, sizeof b, "%.17g", v); m[k] = b; }
+    void setI(const char* k, long v) override { m[k] = std::to_string(v); }
+    void setB(const char* k, bool v) override { m[k] = v ? "1" : "0"; }
+    void setS(const char* k, const std::string& v) override { m[k] = v; }
+    std::vector<plat::Channel> getChannels() override { return {}; }
+    void setChannels(const std::vector<plat::Channel>&) override {}
+    std::string setAside() override { return std::string(); }
+};
+bool undoSkips(const App& a, const char* key) {
+    static const char* const kView[] = {"freqMhz", "specZoom", "wf3dYaw", "wf3dPitch", "wf3dDist"};
+    for (const char* k : kView) if (!std::strcmp(k, key)) return true;
+    if (a.agcOn) for (const char* k : {"lna", "vga", "gain", "amp"}) if (!std::strcmp(k, key)) return true;
+    return false;
+}
+}  // namespace
+
+std::map<std::string, std::string> prefsUndoSnapshot(const App& a) {
+    MemPrefs d;
+    for (const PrefKey& k : keyTable()) if (!k.shared && !undoSkips(a, k.key)) saveKey(d, a, k);
+    return std::move(d.m);
+}
+void prefsUndoRestore(App& a, const std::map<std::string, std::string>& s) {
+    MemPrefs d;
+    d.m = s;
+    for (const PrefKey& k : keyTable()) if (!k.shared && !undoSkips(a, k.key) && d.has(k.key)) loadKey(d, a, k);
 }
 
 // Tuning events (a click, a drag, the wheel, a step button) used to rewrite the whole settings file at once, on the UI thread, every time:
@@ -517,6 +574,7 @@ void savePrefs(const App& a) {
         d.setS("hamlibRigs", hamlibRigsToString(a.hamlibRigs));
         { std::string j; for (const auto& n : a.hiddenRadios) j += n + "\n"; d.setS("hiddenRadios", j); }
         d.setB("netDiscovery", networkDiscovery());
+        d.setS("uhdArgs", uhdExtraArgs());
     }
     d.setS("devName", a.devIdx >= 2 && a.devIdx < (int)a.devices.size() ? a.devices[a.devIdx].name : std::string());   // the radio of this receiver, found again at the next start
     saveModeAndGains(d, a);
@@ -536,6 +594,7 @@ void savePrefs(const App& a) {
         d.setD("wideHold", w.holdSec); d.setI("wideMax", w.maxCarriers); d.setD("wideCpu", w.cpuBudget);
         d.setI("widePriors", w.usePriors ? 1 : 0); d.setI("widePriorsOnly", w.priorsOnly ? 1 : 0);
         d.setD("wideRasterKhz", w.rasterKhz); d.setI("wideSnap", w.snapFreq ? 1 : 0);
+        d.setS("wideSkip", dect2::wideSkipText(w.skipHz));
     }
     saveFmStations(d, a);
     d.setS("fmSaved", fmSavedEncode(a.fmSaved));   // the saved-stations library, not the scan results
@@ -543,5 +602,6 @@ void savePrefs(const App& a) {
     tvHdSave(a);
     saveWiresharkPrefs(a);
     saveFeedPrefs(a);
+    if (a.touchNarrow) d.setI("touchUi", 0);   // 5.2: the narrow-window touch interface is not the user's choice: the next start opens as before
     d.flush();
 }

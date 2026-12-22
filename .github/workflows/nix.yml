@@ -1,6 +1,6 @@
 name: nix
 # Disabled by default: runs only when started by hand (Actions tab, "Run workflow"; gh workflow run nix.yml --ref <branch>).
-# Part of the release checklist (docs/RELEASE-3.0-CHECKLIST.md): green on the release commit before publishing.
+# Part of the release checklist: green on the release commit before publishing.
 on:
   release:
     types: [published]        # every published release fills the binary cache, so Nix users download instead of building

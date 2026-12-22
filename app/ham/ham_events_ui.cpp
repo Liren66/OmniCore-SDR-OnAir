@@ -3,6 +3,8 @@
 
 // ham.decode for every station heard on FT8 / FT4 / FT2 / WSPR / the other WSJT modes and in the CW skimmer, with the logbook's marks.
 // Only built when something listens (automations, Integrations, the message database): automation::wants(FHam).
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "i18n/i18n.h"
 #include <algorithm>
 #include "app.h"
@@ -46,7 +48,7 @@ void boLoad() {
 void boSave() {
     std::error_code ec;
     std::filesystem::create_directories(boFile().parent_path(), ec);
-    std::ofstream o(boFile(), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(boFile(), std::ios::binary | std::ios::trunc);
     o << gBo.st.serialize();
     gBo.st.clearDirty();
 }
@@ -106,7 +108,7 @@ void hamFeedFtx(App& a, const dect2::HfdigFtxTelemetry& f) {
 void hamBandOpenPanel() {
     boLoad();
     { const double now = (double)time(nullptr); if (gBo.st.dirty() && now - gBo.lastSave > 600) { gBo.lastSave = now; boSave(); } }
-    if (!ImGui::CollapsingHeader(trw("When is the band open##bandopen"))) return;
+    if (!typo::collapsingHeader(trw("When is the band open##bandopen"))) return;
     ImGui::RadioButton(tr("7 days##bo"), &gBo.days, 7); ImGui::SameLine(); ImGui::RadioButton(tr("30 days##bo"), &gBo.days, 30);
     ImGui::SameLine(); ImGui::TextDisabled("%s", tr("your own spots by band and UTC hour: the number is the days with spots in that hour; the tooltip has the spots and the farthest"));
     const auto m = gBo.st.matrix((int64_t)time(nullptr), gBo.days);

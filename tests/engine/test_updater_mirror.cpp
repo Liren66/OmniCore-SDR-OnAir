@@ -61,7 +61,7 @@ struct Fake {
     ~Fake() { stop = true; if (th.joinable()) th.join(); if (fd >= 0) close(fd); }
 };
 
-static bool waitPhase(Updater& u, std::function<bool(Updater::Phase)> ok, int ms = 20000) {
+static bool waitPhase(Updater& u, std::function<bool(Updater::Phase)> ok, int ms = 60000) {   // curl alone may take 15 s to connect on a busy computer
     for (int i = 0; i < ms / 20; i++) { if (ok(u.status().phase)) return true; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
     return false;
 }

@@ -41,8 +41,8 @@ int main() {
         int flagged = 0;
         for (int k = 40; k < 120; k++) for (int i = 0; i < 20; i++) {
             const double r = 15 + k * 2.0 + i * 0.12;
-            std::normal_distribution<double> extra(0, k < 80 ? 0.0 : 3.0);
-            m.observe(at(0x500000 + k, t + i * 3.0, r, k * 11.0, s.gain(r) + extra(s.rng)));
+            std::normal_distribution<double> extra(0, 1);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
+            m.observe(at(0x500000 + k, t + i * 3.0, r, k * 11.0, s.gain(r) + extra(s.rng) * (k < 80 ? 0.0 : 3.0)));
         }
         for (int k = 40; k < 120; k++) if (m.verdict(0x500000 + k, t + 60).doubtful()) flagged++;
         CHECK(flagged <= 1, "honest aircraft flagged: %d of 80", flagged);

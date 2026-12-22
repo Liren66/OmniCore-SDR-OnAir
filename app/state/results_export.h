@@ -12,7 +12,7 @@ struct Table {
     std::vector<std::string> cols;
     std::vector<std::vector<std::string>> rows;
     std::vector<double> epoch;   // optional, one UTC unix time per row (0 = unknown); the logbook formats and the "since start" filter use it
-    void add(std::vector<std::string> r, double t = 0) { rows.push_back(std::move(r)); epoch.push_back(t); }
+    void add(std::vector<std::string> r, double t = 0);   // in the .cpp: growing the rows was compiled in every file that includes this
 };
 
 // Logbook formats. Columns are found by name (case-insensitive): call/callsign, grid/locator, frequency_hz/freq_hz/frequency_mhz, band,

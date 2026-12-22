@@ -49,16 +49,26 @@ public:
     uint64_t playedFrames() const;      // real frames consumed by the device (silence is not counted)
     void setVolume(float v);
     void setMuted(bool m);
+    // One slider for the whole process (the phone app): the volume 0..1 replaces every output's own, the mute adds to it, so a receiver added
+    // later follows without being listed anywhere. Not called by the desktop. A negative volume goes back to the outputs' own.
+    static void setMasterSound(float volume, bool muted);
     int sampleRate() const { return rate_; }
     bool running() const { return running_; }
     int underruns() const;
     bool playing() const;               // false while (re)buffering
     // Playback only begins once this many frames are queued (and again after an underrun).
     void setStartThreshold(int frames);
+    // A receiver's sound: while the radio delivers unevenly (BurstyInput) playback starts, and starts again, with at least
+    // BurstyInput::kStartMs queued. Not for tones, recordings or TV.
+    void setReceiveRole(bool r);
+    bool bursty() const;                // the receive role, and such a radio is open
+    // How many queued frames mean "too far behind, throw it away": `normal`, or more while bursty()
+    int catchUpFrames(int normal) const;
 
     struct Impl;
 
 private:
+    void reopenIfDead();
     static void bitstreamStop(Impl* I);
     std::unique_ptr<Impl> p_;
     int rate_ = 48000;

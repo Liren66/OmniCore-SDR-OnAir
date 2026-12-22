@@ -26,7 +26,7 @@ object MapPanel : ModePanel {
     @Composable
     override fun Content(vm: ReceiverViewModel, ctx: PanelContext, modifier: Modifier) {
         val t by vm.telemetry.collectAsStateWithLifecycle()
-        val settings by vm.settings.collectAsStateWithLifecycle()
+        val settings by vm.viewSettings.collectAsStateWithLifecycle()
         var sel by remember { mutableStateOf<String?>(null) }
         val tabs = (t?.tables ?: emptyList()).filter { hasPositions(it) }
         PositionMap(tabs, sel, { sel = it }, settings.mapConsent, vm::setMapConsent, modifier)
@@ -35,5 +35,5 @@ object MapPanel : ModePanel {
 
 /** Registers the built-in dedicated panels (found by ServiceLoader, see META-INF/services). */
 class BuiltinPanelProvider : ModePanelProvider {
-    override fun panels(): List<ModePanel> = listOf(TvPanel, CdrPanel, DrmPanel, RdsPanel, AircraftPanel, VesselPanel, MapPanel, MessagesPanel, TablesPanel, io.github.adswill.onair.ui.panels.walkdf.WalkDfPanel)
+    override fun panels(): List<ModePanel> = listOf(TvPanel, CdrPanel, HdrPanel, DrmPanel, RdsPanel, AircraftPanel, VesselPanel, MapPanel, MessagesPanel, TablesPanel)
 }

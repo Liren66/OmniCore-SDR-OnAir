@@ -8,6 +8,7 @@
 #include "tx_state.h"
 #include "dect2/mesh/mesh_tx.h"
 #include "dect2/fm/rds_live.h"
+#include "dect2/tx/tx_station.h"
 #include "dect2/tx/tx_dtmf.h"
 #include "dect2/dmr/dmr_slot_sync.h"
 #include "platform/platform.h"
@@ -19,6 +20,11 @@
 #include "dect2/tv/videogen.h"
 #include "dect2/tv/ts_udp_in.h"
 #include "dect2/tv/demo_ts.h"
+#include "dect2/drm/drm_xhe_enc.h"
+#include "dect2/hdr/hdr_hdc_enc.h"
+#include "dect2/engine/updater.h"
+#include "dect2/hfdig/hfdig_freedv.h"
+#include <filesystem>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -42,7 +48,7 @@ bool isKbdId(const std::string& id) {
 }
 bool isTvId(const std::string& id) {
     return id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "dab" ||
-           id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc";
+           id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc" || id == "dvbc2" || id == "dvbsh" || id == "isdbs";
 }
 
 // Mesh (LoRa) transmit: who the message comes from. Nothing here refuses a transmission: problems are listed as warnings.
@@ -105,7 +111,7 @@ void dtmfKeypadRow(bool running) {
         q.setTiming(t);
     }
     if (!running && (q.pending() > 0 || !q.sent().empty())) q.clear();   // nothing waits for the next transmission
-    if (!ImGui::CollapsingHeader(trw("DTMF keypad (EchoLink, IRLP, repeater commands)"))) return;
+    if (!typo::collapsingHeader(trw("DTMF keypad (EchoLink, IRLP, repeater commands)"))) return;
     if (!running) ImGui::TextDisabled("%s", tr("Press START TRANSMITTING first: the keys go out while you transmit."));
     ImGui::BeginDisabled(!running);
     static const char* rows[4] = {"123A", "456B", "789C", "*0#D"};
@@ -181,11 +187,70 @@ void dmrSlotSyncRow(TxUi& s) {
     }
 }
 
+// The station's song list (tx_station.h): it plays as the sound, FM sends each song over RDS, the remote API controls it too
+void songListRow() {
+    dect2::TxStation& st = dect2::TxStation::global();
+    static std::string msg;
+    static char folder[512] = "";
+    if (!folder[0]) snprintf(folder, sizeof folder, "%s", st.folder().c_str());
+    std::string err;
+    ImGui::TextDisabled("%s", tr("The songs play in turn. FM sends each song's artist and title over RDS. The remote API controls the list too (/api/v1/tx/songs)."));
+    if (ImGui::Button(tr("Add a song…"))) { const std::string p = openFileDialog(); if (!p.empty() && !st.addFile(p, 0, err)) msg = err; }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Add the music folder"))) { const int n = st.addAllFromFolder(0); msg = n ? std::string() : std::string(tr("The music folder has no songs.")); }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Previous##songs")) && !st.previous(err)) msg = err;
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Next##songs")) && !st.next(err)) msg = err;
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Clear##songs"))) st.clear();
+    bool sh = st.shuffle();
+    if (ImGui::Checkbox(tr("Shuffle"), &sh)) st.setShuffle(sh);
+    ImGui::SameLine();
+    const char* rep[] = {tr("Repeat the list"), tr("Repeat one song"), tr("Play the list once")};
+    int ri = (int)st.repeat();
+    ImGui::SetNextItemWidth(180 * gUi);
+    if (ImGui::Combo("##repeat", &ri, rep, 3)) st.setRepeat((dect2::TxRepeat)ri);
+    const std::vector<dect2::TxSong> songs = st.songs();
+    const int cur = st.current();
+    if (songs.empty()) ImGui::TextDisabled("%s", tr("No songs yet."));
+    else if (ImGui::BeginChild("##songlist", ImVec2(0, std::min(8, (int)songs.size()) * ImGui::GetFrameHeightWithSpacing() + 4 * gUi), true)) {
+        int drop = 0;
+        for (int i = 0; i < (int)songs.size(); i++) {
+            ImGui::PushID(i);
+            if (ImGui::SmallButton("x")) drop = i + 1;
+            ImGui::SameLine();
+            const dect2::TxSong& so = songs[(size_t)i];
+            const std::string line = std::to_string(i + 1) + ". " + (so.artist.empty() ? so.title : so.artist + " - " + so.title);
+            if (ImGui::Selectable(line.c_str(), cur == i + 1, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0) && !st.play(i + 1, err)) msg = err;
+            ImGui::PopID();
+        }
+        if (drop && !st.remove(drop, err)) msg = err;
+    }
+    if (!songs.empty()) ImGui::EndChild();
+    const dect2::TxNowPlaying np = st.nowPlaying();
+    if (!np.title.empty()) ImGui::Text("%s %s", tr("Now playing:"), (np.artist.empty() ? np.title : np.artist + " - " + np.title).c_str());
+    ImGui::SetNextItemWidth(320 * gUi);
+    if (ImGui::InputText(tr("Music folder"), folder, sizeof folder, ImGuiInputTextFlags_EnterReturnsTrue)) { plat::basePrefs().setS("tx.station.folder", folder); stationFolderLoad(); }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Browse…##musicfolder"))) {
+        const std::string p = plat::openFolderDialog();
+        if (!p.empty()) { snprintf(folder, sizeof folder, "%s", p.c_str()); plat::basePrefs().setS("tx.station.folder", folder); stationFolderLoad(); }
+    }
+    if (!msg.empty()) ImGui::TextDisabled("%s", msg.c_str());
+}
+
 void audioSourceRow(TxUi& s, bool running) {
-    const char* src[] = {tr("Microphone"), tr("WAV / MP3 file"), tr("1 kHz test tone"), tr("Silence")};
+    const char* src[] = {tr("Microphone"), tr("WAV / MP3 file"), tr("1 kHz test tone"), tr("Silence"), tr("Song list")};
+    const bool songsOn = s.audioSrc == 1 && dect2::txIsSongListSpec(s.file);
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::BeginCombo(tr("Audio input"), src[std::max(0, std::min(3, s.audioSrc))])) {
-        for (int i = 0; i < 4; i++) if (ImGui::Selectable(src[i], s.audioSrc == i)) s.audioSrc = i;
+    if (ImGui::BeginCombo(tr("Audio input"), src[songsOn ? 4 : std::max(0, std::min(3, s.audioSrc))])) {
+        for (int i = 0; i < 5; i++) {
+            const bool sel = i == 4 ? songsOn : s.audioSrc == i && !songsOn;
+            if (!ImGui::Selectable(src[i], sel)) continue;
+            if (i == 4) { s.audioSrc = 1; snprintf(s.file, sizeof s.file, "%s", dect2::kTxSongListSpec); }
+            else { if (dect2::txIsSongListSpec(s.file)) s.file[0] = 0; s.audioSrc = i; }
+        }
         ImGui::EndCombo();
     }
     if (s.audioSrc == 0) {
@@ -204,6 +269,8 @@ void audioSourceRow(TxUi& s, bool running) {
         ImGui::SetNextItemWidth(180 * gUi);
         ImGui::SliderFloat(tr("Mic level"), &s.micGain, 0.f, 2.f, "%.2f");
         ImGui::TextDisabled("%s", tr("The microphone starts only when you press START TRANSMITTING."));
+    } else if (s.audioSrc == 1 && dect2::txIsSongListSpec(s.file)) {
+        songListRow();
     } else if (s.audioSrc == 1) {
         ImGui::SetNextItemWidth(320 * gUi);
         ImGui::InputText(tr("Audio file"), s.file, sizeof s.file);
@@ -270,7 +337,7 @@ void fileRow(TxUi& s, const char* label, const char* btnId) {
     if (ImGui::Button(btnId)) browseFile(s, btnId);
 }
 
-// Tools > Digital video generator, as the video source: its running stream (Output: Transmitter) is read by the name generator:N
+// Advanced > Signal generators > Digital video generator, as the video source: its running stream (Output: Transmitter) is read by the name generator:N
 void generatorPick(TxUi& s) {
     ImGui::TextDisabled("%s", tr("Video generator:"));
     for (int i = 1; i <= 4; i++) {
@@ -280,7 +347,7 @@ void generatorPick(TxUi& s) {
         char lb[40]; snprintf(lb, sizeof lb, "%d%s##tvgen%d", i, dect2::vgen::generatorQueued(i) > 0 ? " *" : "", i);
         if (ImGui::SmallButton(lb)) snprintf(s.file, sizeof s.file, "%s", on ? "" : spec.c_str());
     }
-    { ImGui::SameLine(); ImGui::TextDisabled("(?)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Uses the stream of a generator of Tools > Digital video generator whose output is \"Transmitter\" (* = it is sending now). Start it there; click again to clear.")); }
+    { ImGui::SameLine(); ImGui::TextDisabled("(?)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Uses the stream of a generator of Advanced > Signal generators > Digital video generator whose output is \"Transmitter\" (* = it is sending now). Start it there; click again to clear.")); }
 }
 
 // A live transport stream sent to this computer (OBS, ffmpeg, VLC): the same "video file" field takes udp://@:1234 (core: tv/ts_udp_in.h)
@@ -334,30 +401,34 @@ void saveSvcEnc(const TxUi& s, int i) {
 }
 
 void muxIdentity(TxUi& s) {
+    // the label left of its field, as in Settings (it sat on the right, which is hard to scan); the id stays the label
+    auto lrow = [](const char* label, float w) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine(std::max(std::floor(180 * gUi), ImGui::GetItemRectSize().x + 12 * gUi));
+        ImGui::SetNextItemWidth(w * gUi);
+        return std::string("##") + label;
+    };
     typo::separatorText(tr("Multiplex"));
-    ImGui::SetNextItemWidth(200 * gUi);
-    ImGui::InputText(tr("Network name"), s.network, sizeof s.network);
-    ImGui::SetNextItemWidth(200 * gUi);
-    ImGui::InputText(tr("Provider"), s.provider, sizeof s.provider);
-    ImGui::SetNextItemWidth(100 * gUi);
-    ImGui::InputInt(tr("First service ID"), &s.serviceId);
+    ImGui::InputText(lrow(tr("Network name"), 200).c_str(), s.network, sizeof s.network);
+    ImGui::InputText(lrow(tr("Provider"), 200).c_str(), s.provider, sizeof s.provider);
+    ImGui::InputInt(lrow(tr("First service ID"), 100).c_str(), &s.serviceId);
     if (s.serviceId < 1) s.serviceId = 1;
-    ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::SliderInt(tr("Services"), &s.nsvc, 1, 4)) s.nsvc = std::max(1, std::min(4, s.nsvc));
+    if (ImGui::SliderInt(lrow(tr("Services"), 120).c_str(), &s.nsvc, 1, 4)) s.nsvc = std::max(1, std::min(4, s.nsvc));
+    ImGui::PushTextWrapPos(0);   // it was cut at the right edge
     ImGui::TextDisabled("%s", tr("Each service is its own programme (own video and audio PIDs in the PAT / PMT / SDT). The whole-mux MPEG-TS above, if set, replaces this."));
+    ImGui::PopTextWrapPos();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));   // wrapped: it is long
-    helpHint(tr("Video generator source"), tr("Source \"Video generator\": the live stream of Tools > Digital video generator N (Output: Transmitter), e.g. the same picture in H.264 and in H.265. Then only the generator services are sent."));
+    helpHint(tr("Video generator source"), tr("Source \"Video generator\": the live stream of Advanced > Signal generators > Digital video generator N (Output: Transmitter), e.g. the same picture in H.264 and in H.265. Then only the generator services are sent."));
     ImGui::PopStyleColor();
     const auto cams = listVideoInputs();
     for (int i = 0; i < s.nsvc; i++) {
         char lb[48];
         snprintf(lb, sizeof lb, "%s %d", tr("Service name"), i + 1);
-        ImGui::SetNextItemWidth(220 * gUi);
-        ImGui::InputText(lb, s.svc[i], sizeof s.svc[i]);
+        ImGui::InputText(lrow(lb, 220).c_str(), s.svc[i], sizeof s.svc[i]);
         const char* srcn[] = {tr("Test card"), tr("Video file"), tr("Camera / capture card"), tr("Video generator")};
         snprintf(lb, sizeof lb, "%s %d", tr("Programme source"), i + 1);
-        ImGui::SetNextItemWidth(220 * gUi);
-        if (ImGui::BeginCombo(lb, srcn[std::max(0, std::min(3, s.svcSrc[i]))])) {
+        if (ImGui::BeginCombo(lrow(lb, 220).c_str(), srcn[std::max(0, std::min(3, s.svcSrc[i]))])) {
             for (int k = 0; k < 4; k++) if (ImGui::Selectable(srcn[k], s.svcSrc[i] == k)) s.svcSrc[i] = k;
             ImGui::EndCombo();
         }
@@ -365,8 +436,7 @@ void muxIdentity(TxUi& s) {
             snprintf(lb, sizeof lb, "%s %d", tr("Generator"), i + 1);
             const int cur = std::max(1, std::min(dect2::vgen::kMaxInstances, s.svcGen[i]));
             const std::string curName = std::to_string(cur) + (dect2::vgen::generatorRate(cur) > 0 ? " *" : "");
-            ImGui::SetNextItemWidth(120 * gUi);
-            if (ImGui::BeginCombo(lb, curName.c_str())) {
+            if (ImGui::BeginCombo(lrow(lb, 120).c_str(), curName.c_str())) {
                 for (int g = 1; g <= dect2::vgen::kMaxInstances; g++) {
                     const std::string n = std::to_string(g) + (dect2::vgen::generatorRate(g) > 0 ? " *" : "");
                     if (ImGui::Selectable(n.c_str(), g == cur)) s.svcGen[i] = g;
@@ -375,7 +445,7 @@ void muxIdentity(TxUi& s) {
             }
             ImGui::SameLine();
             ImGui::TextDisabled("(?)");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("* = it is sending to the transmitter now. Start it in Tools > Digital video generator with Output \"Transmitter\" and the same number. An empty service name takes the generator's own. Its mux rate is its share of the channel."));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("* = it is sending to the transmitter now. Start it in Advanced > Signal generators > Digital video generator with Output \"Transmitter\" and the same number. An empty service name takes the generator's own. Its mux rate is its share of the channel."));
         }
         if (s.svcSrc[i] != 3) {   // the encoder of this programme (#458); a generator programme is encoded by its generator
             const std::string src = svcSourceKey(s, i);
@@ -384,14 +454,12 @@ void muxIdentity(TxUi& s) {
             static const char* resn[] = {"Default (640x360)", "1920x1080", "1280x720", "720x576", "720x480"};
             static const char* codn[] = {"MPEG-2", "H.264", "HEVC (H.265)"};
             snprintf(lb, sizeof lb, "%s %d", tr("Resolution"), i + 1);
-            ImGui::SetNextItemWidth(160 * gUi);
-            if (ImGui::BeginCombo(lb, resn[std::max(0, std::min(4, s.svcRes[i]))])) {
+            if (ImGui::BeginCombo(lrow(lb, 160).c_str(), resn[std::max(0, std::min(4, s.svcRes[i]))])) {
                 for (int k = 0; k < 5; k++) if (ImGui::Selectable(resn[k], s.svcRes[i] == k)) s.svcRes[i] = k;
                 ImGui::EndCombo();
             }
             snprintf(lb, sizeof lb, "%s %d", tr("Video codec"), i + 1);
-            ImGui::SetNextItemWidth(160 * gUi);
-            if (ImGui::BeginCombo(lb, codn[std::max(0, std::min(2, s.svcCodec[i]))])) {
+            if (ImGui::BeginCombo(lrow(lb, 160).c_str(), codn[std::max(0, std::min(2, s.svcCodec[i]))])) {
                 for (int k = 0; k < 3; k++) {
                     const bool have = dect2::muxCodecAvailable(k);
                     ImGui::BeginDisabled(!have);
@@ -408,29 +476,26 @@ void muxIdentity(TxUi& s) {
             snprintf(lb, sizeof lb, "%s %d", tr("Video bit rate"), i + 1);
             const char* vm[] = {tr("Default (1200 kbit/s)"), tr("Auto (share of the channel)"), tr("Custom")};
             int mode = s.svcVKbps[i] < 0 ? 1 : s.svcVKbps[i] > 0 ? 2 : 0;
-            ImGui::SetNextItemWidth(200 * gUi);
-            if (ImGui::BeginCombo(lb, vm[mode])) {
+            if (ImGui::BeginCombo(lrow(lb, 200).c_str(), vm[mode])) {
                 for (int k = 0; k < 3; k++) if (ImGui::Selectable(vm[k], mode == k)) s.svcVKbps[i] = k == 0 ? 0 : k == 1 ? -1 : (s.svcVKbps[i] > 0 ? s.svcVKbps[i] : 1200);
                 ImGui::EndCombo();
             }
             if (s.svcVKbps[i] > 0) {
                 ImGui::SameLine();
                 snprintf(lb, sizeof lb, "kbit/s##vk%d", i);
-                ImGui::SetNextItemWidth(100 * gUi);
+                ImGui::SetNextItemWidth(100 * gUi);   // beside the bit rate choice, its unit on the right
                 ImGui::InputInt(lb, &s.svcVKbps[i], 100, 1000);
                 s.svcVKbps[i] = std::max(100, std::min(100000, s.svcVKbps[i]));
             }
             snprintf(lb, sizeof lb, "%s %d", tr("Audio bit rate (kbit/s)"), i + 1);
-            ImGui::SetNextItemWidth(100 * gUi);
-            if (ImGui::InputInt(lb, &s.svcAKbps[i], 16, 64)) s.svcAKbps[i] = s.svcAKbps[i] <= 0 ? 0 : dect2::muxAudioKbps(s.svcAKbps[i]);
+            if (ImGui::InputInt(lrow(lb, 100).c_str(), &s.svcAKbps[i], 16, 64)) s.svcAKbps[i] = s.svcAKbps[i] <= 0 ? 0 : dect2::muxAudioKbps(s.svcAKbps[i]);
             if (s.svcAKbps[i] == 0) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("0 = default (128)")); }
             if (s.modeId == "atsc") ImGui::TextDisabled("%s", tr("The sound is MP2; ATSC receivers may expect AC-3."));
             if (e0[0] != s.svcRes[i] || e0[1] != s.svcCodec[i] || e0[2] != s.svcVKbps[i] || e0[3] != s.svcAKbps[i]) saveSvcEnc(s, i);
         }
         if (s.svcSrc[i] == 1) {
             snprintf(lb, sizeof lb, "%s %d", tr("Video file"), i + 1);
-            ImGui::SetNextItemWidth(220 * gUi);
-            ImGui::InputText(lb, s.svcFile[i], sizeof s.svcFile[i]);
+            ImGui::InputText(lrow(lb, 220).c_str(), s.svcFile[i], sizeof s.svcFile[i]);
             ImGui::SameLine();
             snprintf(lb, sizeof lb, "%s##svcfile%d", tr("Browse…"), i);
             if (ImGui::Button(lb)) { const std::string p = openFileDialog(); if (!p.empty()) snprintf(s.svcFile[i], sizeof s.svcFile[i], "%s", p.c_str()); }
@@ -438,8 +503,7 @@ void muxIdentity(TxUi& s) {
             snprintf(lb, sizeof lb, "%s %d", tr("Camera"), i + 1);
             const char* cur = tr("Default camera");
             for (const auto& d : cams) if (s.svcCam[i][0] && std::string(s.svcCam[i]) == d.id) { cur = d.name.c_str(); break; }
-            ImGui::SetNextItemWidth(280 * gUi);
-            if (ImGui::BeginCombo(lb, cur)) {
+            if (ImGui::BeginCombo(lrow(lb, 280).c_str(), cur)) {
                 if (ImGui::Selectable(tr("Default camera"), s.svcCam[i][0] == 0)) s.svcCam[i][0] = 0;
                 for (const auto& d : cams) {
                     const bool sel = std::string(s.svcCam[i]) == d.id;
@@ -456,7 +520,7 @@ void tvExtras(TxUi& s, const TxModeSpec& mode, bool running) {
     const std::string id = mode.id ? mode.id : "";
     generatorPick(s);
     udpPick(s, running);
-    if (!s.fileNote.empty()) ImGui::TextWrapped("%s", s.fileNote.c_str());
+    if (!s.fileNote.empty()) ImGui::TextWrapped("%s", tr(s.fileNote.c_str()));   // also the refused HD Radio logo
     if (id == "dvbt2" || id == "dvbt") {
         const char* dvb[] = {"DVB-T2", "DVB-T"};
         const int vi = s.dvbVariant == 2 ? 1 : 0;
@@ -473,14 +537,19 @@ void atvPicture(TxUi& s) {
     const char* vsrc[] = {tr("Test card / bars / ramp"), tr("Video file"), tr("Camera / capture card")};
     ImGui::SetNextItemWidth(240 * gUi);
     if (ImGui::BeginCombo(tr("Picture source"), vsrc[std::max(0, std::min(2, s.videoSrc))])) {
-        for (int i = 0; i < 3; i++) if (ImGui::Selectable(vsrc[i], s.videoSrc == i)) s.videoSrc = i;
+        for (int i = 0; i < 3; i++) if (ImGui::Selectable(vsrc[i], s.videoSrc == i)) {
+            // a video file: its own sound on the sound carrier (the tone stayed before, and the file box is shared, so another sound file replaced the video)
+            if (i == 1 && s.videoSrc != 1 && s.audioSrc != 0) { s.audioSrc = 1; s.synth.modeOpt[3] = 0; }
+            else if (i != 1 && s.videoSrc == 1 && s.audioSrc == 1) { s.audioSrc = 2; s.synth.modeOpt[3] = 0; }   // the video's sound has no video now
+            s.videoSrc = i;
+        }
         ImGui::EndCombo();
     }
     if (s.videoSrc == 1) {
         ImGui::SetNextItemWidth(220 * gUi);
         ImGui::InputText(tr("Video file"), s.file, sizeof s.file);
         ImGui::SameLine();
-        if (ImGui::Button(tr("Browse…##atvvid"))) { const std::string p = openFileDialog(); if (!p.empty()) snprintf(s.file, sizeof s.file, "%s", p.c_str()); }
+        if (ImGui::Button(tr("Browse…##atvvid"))) { const std::string p = openFileDialog(); if (!p.empty()) { snprintf(s.file, sizeof s.file, "%s", p.c_str()); if (s.audioSrc != 0) { s.audioSrc = 1; s.synth.modeOpt[3] = 0; } } }
         int gid = 0;
         const bool wasGen = dect2::vgen::parseGeneratorSpec(s.file, gid);
         generatorPick(s);
@@ -505,24 +574,28 @@ void atvPicture(TxUi& s) {
 void atvSound(TxUi& s, bool running) {
     int gid = 0;
     const bool gen = s.videoSrc == 1 && dect2::vgen::parseGeneratorSpec(s.file, gid);   // the picture of a video generator: the file is its sound (#545)
-    const char* sndn[] = {"1 kHz tone (with gaps)", "melody", "sound carrier only", "no sound carrier", "microphone", gen ? tr("Sound of the video generator") : "WAV / MP3 file"};
-    const int snd = s.audioSrc == 0 ? 4 : s.audioSrc == 1 ? 5 : std::max(0, std::min(3, s.synth.modeOpt[3]));
+    const bool vidFile = s.videoSrc == 1 && !gen;   // the picture is a video file: its own sound is the file choice (one file box for both)
+    const char* sndn[] = {"1 kHz tone (with gaps)", "melody", "sound carrier only", "no sound carrier", "microphone", gen ? tr("Sound of the video generator") : vidFile ? tr("Sound of the video file") : "WAV / MP3 file",
+                          tr("Sync beep (with the test card's flash)")};
+    const int snd = s.audioSrc == 0 ? 4 : s.audioSrc == 1 ? 5 : s.synth.modeOpt[3] == 5 ? 6 : std::max(0, std::min(3, s.synth.modeOpt[3]));
     ImGui::SetNextItemWidth(220 * gUi);
     if (ImGui::BeginCombo(tr("Sound carrier"), sndn[snd])) {
-        for (int i = 0; i < 6; i++) if (ImGui::Selectable(sndn[i], i == snd)) {
-            if (i < 4) { s.audioSrc = 2; s.synth.modeOpt[3] = i; }
+        for (int i = 0; i < 7; i++) if (ImGui::Selectable(sndn[i], i == snd)) {
+            if (i < 4 || i == 6) { s.audioSrc = 2; s.synth.modeOpt[3] = i == 6 ? 5 : i; }
             else { s.audioSrc = i == 4 ? 0 : 1; s.synth.modeOpt[3] = 0; }
         }
         ImGui::EndCombo();
     }
+    if (snd == 6) ImGui::TextDisabled("%s", tr("A short beep at each whole second, when the white square beside the circle flashes: watch and listen to see whether sound and picture are in step."));
     if (gen && s.audioSrc == 1) ImGui::TextDisabled("%s", tr("The sound the video generator encodes (its Sound setting), live."));
+    else if (vidFile && s.audioSrc == 1) ImGui::TextDisabled("%s", tr("The video's own soundtrack. A video without sound sends silence."));
     else if (s.audioSrc == 0 || s.audioSrc == 1) audioSourceRow(s, running);
 }
 
 void liveRds(bool running) {
     auto& L = RdsLive::global();
     if (running) ImGui::TextDisabled("%s", tr("On the air: changes to the name, text and PI are sent with the next RDS group."));
-    if (!ImGui::CollapsingHeader(trw("Live RDS control (programme type, flags, clock, network commands)"))) return;
+    if (!typo::collapsingHeader(trw("Live RDS control (programme type, flags, clock, network commands)"))) return;
     RdsState st = L.get();
     if (ImGui::SliderInt(tr("Programme type (PTY)"), &st.pty, 0, 31)) { std::string e; L.apply("PTY", std::to_string(st.pty), e); }
     if (ImGui::Checkbox(tr("Traffic programme (TP)"), &st.tp)) { std::string e; L.apply("TP", st.tp ? "1" : "0", e); }
@@ -548,22 +621,73 @@ void liveRds(bool running) {
 }
 
 void dabServices(TxUi& s) {
-    ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::SliderInt(tr("Named services"), &s.nsvc, 1, 4)) s.nsvc = std::max(1, std::min(4, s.nsvc));
-    for (int i = 0; i < s.nsvc; i++) {
+    const auto it = s.pv.find("dab.n");
+    const int k = std::max(1, std::min(4, it == s.pv.end() ? 1 : (int)it->second));   // the Services row above sets how many
+    s.nsvc = k;
+    for (int i = 0; i < k; i++) {
         char lb[40]; snprintf(lb, sizeof lb, "%s %d", tr("Service"), i + 1);
         ImGui::SetNextItemWidth(220 * gUi);
         ImGui::InputText(lb, s.svc[i], sizeof s.svc[i]);
     }
-    ImGui::TextDisabled("%s", tr("The audio is the built-in tones / melody: this encoder does not take a playlist."));
+    ImGui::TextDisabled("%s", tr("Each service has its own sound, coding and bit rate below. \"Audio input\" is the microphone or file chosen above."));
 }
 
 // the rows the mode draws with its own widget (tx_params.h custom rows)
+// DRM xHE-AAC: is exhale there, and the one-click way to get it (it is never shipped: docs/CODECS.md)
+static void drmXheRow() {
+    const dect2::XheEncoderStatus st = dect2::xheEncoderStatus();
+    if (st.live()) ImGui::TextColored(pal::okGreen(), "exhale library found: live sound and files (%s)", st.lib.c_str());
+    else if (!st.exe.empty()) {
+        ImGui::TextColored(pal::okGreen(), "exhale program found: sound files (%s)", st.exe.c_str());
+        ImGui::TextDisabled("The microphone needs the exhale library (exhaleLib); until then it is sent as AAC.");
+    } else {
+        ImGui::TextColored(pal::warnAmber(), "exhale is not installed: DRM sends AAC until you get it.");
+        helpHint("How to add exhale", "1. Get exhale (free, open source). 2. Put exhale (exhale.exe on Windows) or its library in the codecs folder. 3. Press Look again.");
+    }
+    for (const auto& f : st.failed) ImGui::TextColored(pal::warnAmber(), "%s", f.c_str());
+    if (ImGui::Button("Get exhale")) dect2::openUrl(dect2::xheEncoderGetUrl());
+    ImGui::SameLine();
+    const auto folders = dect2::codecFolderList();
+    if (!folders.empty()) {
+        if (ImGui::Button("Open codecs folder")) {
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::u8path(folders.back()), ec);
+            dect2::openUrl(folders.back());
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", folders.back().c_str());
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Look again")) dect2::xheEncoderRescan();
+}
+
+// HD Radio: is the user's HDC encoder there (it is never shipped: docs/CODECS.md)
+static void hdcEncoderRow() {
+    std::string path, problem;
+    if (dect2::hdr::hdcEncoderAvailable(&path, &problem)) { ImGui::TextColored(pal::okGreen(), "%s (%s)", tr("HDC encoder found: the digital programmes carry your sound"), path.c_str()); return; }
+    if (!problem.empty()) ImGui::TextColored(pal::warnAmber(), "%s: %s (%s)", tr("HDC encoder not usable"), problem.c_str(), path.c_str());
+    else ImGui::TextColored(pal::warnAmber(), "%s", tr("No HDC encoder: only the analog signal carries your sound."));
+    if (ImGui::Button(tr("How to add it"))) dect2::openUrl("https://github.com/adswill/OnAir-SDR/blob/main/docs/CODECS.md");
+    ImGui::SameLine();
+    const auto folders = dect2::codecFolderList();
+    if (!folders.empty()) {
+        if (ImGui::Button("Open codecs folder")) {
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::u8path(folders.back()), ec);
+            dect2::openUrl(folders.back());
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Look again")) dect2::hdr::hdcEncoderRescan();
+}
+
 void customRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
     const std::string k = d.key, id = mode.id ? mode.id : "";
     if (k == "audio.source") audioSourceRow(s, running);
+    else if (k == "drm.xhe") drmXheRow();
+    else if (k == "hdr.enc") hdcEncoderRow();
     else if (k == "analog.voice") {
-        const char* lab = id == "general" ? tr("Send the microphone or a file with the generator's modulation, instead of the test signal")
+        const char* lab = std::string(s.subId) == "am" ? tr("Send the microphone or a file as AM, instead of the test signal")
+                        : id == "general" ? tr("Send the microphone or a file with the generator's modulation, instead of the test signal")
                         : txPayloadKind(id) == TxPayloadKind::VoiceDigital ? tr("Send analog NFM of the audio instead of the digital test pattern")
                         : tr("Send analog NFM of the microphone or a file instead of the test scene");
         ImGui::Checkbox(lab, &s.analogVoice);
@@ -574,7 +698,12 @@ void customRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
     } else if (k == "dmr.slotSync") dmrSlotSyncRow(s);
     else if (k == "tv.mux") { tvExtras(s, mode, running); muxIdentity(s); }
     else if (k == "atv.picture") atvPicture(s);
-    else if (k == "atv.sound") atvSound(s, running);
+    else if (k == "atv.sound") {
+        const TxRequest rq = makeReq(s, mode, false);
+        // narrow band TV: the Sound row plays on the sound carrier; with the carrier off there is nothing to pick
+        if (id == "hamtv" && rq.o("hamtv.signal", 0) > 1.5 && rq.o("hamtv.nbSound", 0) < 0.5) ImGui::TextDisabled("%s", tr("Sound: turn on the Sound carrier below to send sound with the picture."));
+        else atvSound(s, running);
+    }
     else if (k == "dab.services") dabServices(s);
     else if (k == "bfm.live") liveRds(running);
     else if (k == "qo100.path") {
@@ -593,6 +722,7 @@ void customRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
     else if (k == "kaft.panel") kaftPanel(s, running);
     else if (k == "kaws.panel") kawsPanel(s, running);
     else if (k == "winlink.session") ImGui::TextDisabled("%s", tr("The Winlink screen fills this transmission with its session's frames. From here: one test frame."));
+    else if (k == "video.rate") { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(d.help)); ImGui::PopTextWrapPos(); }   // #869: FPV and MAC need a wide radio
     // scene.options is drawn by stepSettings (it needs the receiver's own options widget)
 }
 
@@ -606,8 +736,8 @@ void payloadPanel(TxUi& s, const TxModeSpec& mode, bool running) {
     if (id == "sstv") sstvEditorPanel(s, running);
     if (id == "hell") hellFontRow();
     if (id == "cp16") cp16FontRow();
-    if (id == "atsc3") ImGui::TextDisabled("%s", tr("ATSC 3.0 sends its own ROUTE / fMP4 test programme: there is no file or name to set."));
-    if (id == "hdr" || id == "cdr") ImGui::TextDisabled("%s", tr("This generator sends its built-in demo programme: there is nothing to type."));
+    if (id == "atsc3") ImGui::TextDisabled("%s", tr("ATSC 3.0 encodes your picture or video file with its sound into the programme (up to 64 s of it go round)."));
+    if (id == "cdr") ImGui::TextDisabled("%s", tr("This generator sends its built-in demo programme: there is nothing to type."));
     if (id == "tetra") ImGui::TextDisabled("%s", tr("TETRA sends the downlink test pattern: there is nothing to type."));
     if (id == "marine" && std::string(s.subId) == "wefax") ImGui::TextDisabled("%s", tr("The weather fax sends its test chart (a custom image is not wired)."));
     if (k == TxPayloadKind::Ais || k == TxPayloadKind::AdsB) {
@@ -635,6 +765,9 @@ void payloadPanel(TxUi& s, const TxModeSpec& mode, bool running) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("The frequency of the chosen LoRa APRS preset; the transmitter is on another one."));
         }
     }
+    if (const double w = txNarrowTvWidthHz(makeReq(s, mode, false)); w > 0) ImGui::TextDisabled(tr("Width on the air: about %.0f kHz"), w / 1e3);
+    if (const TxRequest rq = makeReq(s, mode, false); txNarrowTvSoundWidthHz(rq) > 0)
+        ImGui::TextDisabled(tr("Sound carrier: %+.1f kHz from the picture, about %.0f kHz wide"), txNarrowTvSoundOffsetHz(rq) / 1e3, txNarrowTvSoundWidthHz(rq) / 1e3);
     for (const std::string& w : txParamWarnings(mode, makeReq(s, mode, false))) banner(Note::Warn, tr(w.c_str()));
 }
 

@@ -19,7 +19,7 @@ const Limit kLimits[] = {
     {"cell", 0.99, 0, kNone, kNone, -20, true},
     {"codar", 0.95, 0, -69, 57, -20, true},
     {"contestia", 0.95, 0, -78, 85, -20, true},
-    {"cquam", 0.95, 0, -107, 80, -20, true},
+    {"cquam", 0.95, 0, -40, 28, -20, true},   // true C-QUAM since 5.2: L - R in the phase adds sidebands beside the tones (plain QUAM measured -107 / 80)
     {"cubesat", 0.95, 0, -48, 31, -20, true},
     {"cw", 0.95, 0, -31, 21, -20, true},
     {"dab", 0.95, 0, kNone, kNone, -20, false},

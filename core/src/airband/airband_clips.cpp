@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Airband clips per transmission: see airband_clips.h.
+#include "dect2/audio/clip_min.h"
+#include "dect2/common/incognito.h"
 #include "dect2/airband/airband_clips.h"
 #include <algorithm>
 #include <cctype>
@@ -23,7 +25,8 @@ void le32(std::string& o, uint32_t v) { for (int i = 0; i < 4; i++) o += (char)(
 
 AirbandClipWriter::AirbandClipWriter(std::string folder, int rate) : folder_(std::move(folder)), rate_(rate), clock_(sysNow) {}
 
-void AirbandClipWriter::setEnabled(bool on) { std::lock_guard<std::mutex> lk(mu_); enabled_ = on; }
+void AirbandClipWriter::setEnabled(bool on) {
+    on = on && dect2::incognito::maySave(); std::lock_guard<std::mutex> lk(mu_); enabled_ = on; }
 bool AirbandClipWriter::enabled() const { std::lock_guard<std::mutex> lk(mu_); return enabled_; }
 void AirbandClipWriter::setClock(std::function<int64_t()> c) { std::lock_guard<std::mutex> lk(mu_); clock_ = std::move(c); }
 void AirbandClipWriter::setChannels(const std::vector<AirbandClipChannel>& ch) {
@@ -59,7 +62,7 @@ std::string AirbandClipWriter::writeWav(const std::string& path, const std::vect
     o += "RIFF"; le32(o, (uint32_t)(36 + x.size() * 2)); o += "WAVEfmt "; le32(o, 16); le16(o, 1); le16(o, 1); le32(o, (uint32_t)rate_); le32(o, (uint32_t)rate_ * 2); le16(o, 2); le16(o, 16);
     o += "data"; le32(o, (uint32_t)(x.size() * 2));
     for (float v : x) { const int s = (int)std::lround(std::max(-1.f, std::min(1.f, v)) * 32767.f); le16(o, (uint16_t)(int16_t)s); }
-    std::ofstream f(P(path), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(P(path), std::ios::binary | std::ios::trunc);
     if (!f) { err = "cannot write " + path; return ""; }
     f.write(o.data(), (std::streamsize)o.size());
     return f ? path : "";
@@ -70,7 +73,7 @@ void AirbandClipWriter::finish(int chan, Ch& c) {
     if (c.zeros < c.clip.size()) c.clip.resize(c.clip.size() - c.zeros);   // the trailing silence out
     c.zeros = 0;
     const double sec = (double)c.clip.size() / rate_;
-    if (sec >= minSec_ && enabled_) {
+    if (sec >= minSec_ && enabled_ && !dect2::clipmin::tooShort(sec)) {
         const AirbandClipChannel& ch = (size_t)chan < chans_.size() ? chans_[(size_t)chan] : AirbandClipChannel();
         std::string path = folder_ + "/" + fileName(ch.name, ch.freqHz, c.startUtc);
         // two transmissions that start in the same second would share the name: the later one gets -2, -3 ... instead of overwriting

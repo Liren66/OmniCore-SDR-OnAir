@@ -108,7 +108,7 @@ const std::vector<FreqEntry>& builtinFrequencies() {
             for (const std::string& l : rep.log) fprintf(stderr, "frequencies: file %zu %s\n", i, l.c_str());
             all.insert(all.end(), one.begin(), one.end());
         }
-        const std::string over = dect2::datasets::userText("frequencies");   // Tools > Data packs: the user's records win by frequency + mode + name
+        const std::string over = dect2::datasets::userText("frequencies");   // Decode > Data and backup > Data packs: the user's records win by frequency + mode + name
         if (!over.empty()) {
             FreqParseReport rep;
             std::vector<FreqEntry> mine = parseFreqTsv(over, rep);

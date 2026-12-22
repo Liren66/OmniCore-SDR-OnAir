@@ -4,6 +4,7 @@
 // ATSC 3.0 test signal, see atsc3_synth.h.
 #include "dect2/atsc3/atsc3_synth.h"
 #include "atsc3_synth_content.h"
+#include "dect2/source/synth_media.h"
 #include "atsc3_synth_resampler.h"
 #include "dect2/atsc3/atsc3_alp.h"
 #include "dect2/atsc3/atsc3_bb.h"
@@ -79,8 +80,9 @@ public:
             if (room < kbps * 1000.0) kbps = std::max(60, (int)(room / 1000.0));
         }
         int pref = std::min(std::max(cfg_.modeOpt[4], 0), 3);
-        content_ = atsc3synth::getContent(pref, kbps);
-        if (!content_ && pref) content_ = atsc3synth::getContent(0, kbps);
+        const SynthMedia* media = SynthMediaScope::current();   // the transmitter's own file, when one is open around the construction
+        content_ = atsc3synth::getContent(pref, kbps, media);
+        if (!content_ && pref) content_ = atsc3synth::getContent(0, kbps, media);
         if (!content_) return false;
 
         // size of the traffic of a slot, to set the number of baseband packets per frame: the slot's data must be out before the next slot

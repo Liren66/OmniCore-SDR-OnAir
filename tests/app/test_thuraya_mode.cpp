@@ -33,7 +33,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "thurayaTuning()") && has(modes, "case 913: return makeThurayaSynth") && has(modes, "case 912: return thurayaSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 912) { rxThuraya_.feed(x, n); return; }") && has(eng, "case 912: rxThuraya_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 912) { rxThuraya_.feed(x, n); return; }") && has(eng, "case 912: f(rxThuraya_); break;"), "engine feed and reset");
     CHECK(has(readFile("core/src/results/engine_results.cpp"), "DECT2_RESULT_SLOT(\"thuraya\", 912, rxThuraya_)"), "results slot");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Thuraya | 911 | 913 | 912 | 911 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "Thuraya"), "MODES.md entry");

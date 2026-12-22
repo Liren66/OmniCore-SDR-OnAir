@@ -31,7 +31,7 @@ struct SpiNode {
 };
 
 // TS 102 371 binary object -> tree (clause 4). Defensive: bounded depth, size and element count; false when the object is not a valid binary object.
-bool spiParseBinary(const uint8_t* d, size_t n, SpiNode& top);
+bool spiParseBinary(const uint8_t* d, size_t n, SpiNode& top, bool drm = false);
 // Plain XML (TS 102 818) -> tree. Tolerant: prefixes are dropped, entities expanded, comments / processing instructions / DOCTYPE skipped.
 bool spiParseXml(const char* d, size_t n, SpiNode& top);
 
@@ -112,6 +112,8 @@ struct SpiStats {
 
 class SpiStore {
 public:
+    explicit SpiStore(bool drm = false) : drm_(drm) {}
+    int drmScopeId(const MotObject& o) const;   // PI service from the MOT header, or -1
     // One MOT object (header mode, or from a directory). true: it was SPI and accepted.
     bool addObject(const MotObject& o);
     // Already parsed
@@ -132,7 +134,8 @@ public:
     std::vector<SpiEvent> upcoming(uint32_t sid, int64_t from, size_t max = 64) const;
 
 private:
-    void handleEpg(const SpiNode& top);
+    bool drm_;
+    void handleEpg(const SpiNode& top, int scopeId);
     void handleSi(const SpiNode& top);
     mutable std::mutex mu_;
     uint64_t seq_ = 0;
@@ -145,7 +148,7 @@ private:
 // MSC data groups of the SPI data service (packet mode or X-PAD) -> MOT directory mode objects -> SpiStore, with the acquisition progress.
 class DabSpiDecoder {
 public:
-    DabSpiDecoder();
+    explicit DabSpiDecoder(bool drm = false);
     void reset();                                       // forgets the carousel position; the store is kept (clearStore() empties it)
     void clearStore();   // the model and the pictures
     void dataGroup(const uint8_t* d, size_t n);

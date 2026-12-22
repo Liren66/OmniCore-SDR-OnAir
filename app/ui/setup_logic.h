@@ -399,7 +399,7 @@ inline std::vector<Starter> starterPresets(unsigned bits, const Derived& d) {
     }
     return v;
 }
-// the Interest bits that match the old learn::Goal bits, so the hands-on lessons follow the interests
+// the Interest bits as learn::Goal bits (the antenna tips)
 inline unsigned goalBitsFor(unsigned bits) {
     unsigned g = 0;
     if (bits & (1u << IntFm)) g |= 1u << learn::GoalListen;

@@ -15,8 +15,12 @@
 #include "dect2/general/general_tel.h"
 #include "dect2/fm/fm_tel.h"
 #include "dect2/cdr/cdr_tel.h"
+#include "dect2/hdr/hdr_tel.h"
+#include "dect2/hdr/hdr_names.h"
 #include "dect2/dtmb/dtmb_tel.h"
+#include "dect2/atsc3/atsc3_rx.h"
 #include "dect2/engine/engine.h"
+#include "dect2/codec/codec_registry.h"
 #include <cstdio>
 #include <ctime>
 #include <cstdarg>
@@ -55,8 +59,8 @@ struct Table {
 void addTable(Out& o, const char* name, const Table& t) { if (!o.tables.empty()) o.tables += ','; o.tables += t.json(name); }
 
 std::string hhmmss(int64_t wall) {
-    time_t t = (time_t)wall; struct tm tm; gmtime_r(&t, &tm);
-    return fmt("%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+    const int64_t d = ((wall % 86400) + 86400) % 86400;   // UTC time of day from the count itself: no gmtime_r, which MinGW lacks
+    return fmt("%02d:%02d:%02d", (int)(d / 3600), (int)(d / 60 % 60), (int)(d % 60));
 }
 std::string ago(double s) { return s < 90 ? fmt("%.0f s", s) : s < 5400 ? fmt("%.0f min", s / 60) : fmt("%.1f h", s / 3600); }
 std::string num(double v, const char* f) { return fmt(f, v); }
@@ -260,6 +264,12 @@ static std::string voiceMissing() {
            "a file listed there as unusable does not load";
 }
 
+// TETRA takes a plug-in of its own; mbelib (DMR, P25, NXDN...) does not decode it
+void tetraVoiceCard(Out& o) {
+    o.card("Voice decoder", codec::pluginLoaded("tetra") ? "available" :
+           "not installed (silent): TETRA needs the onair-codec-tetra.so plug-in built for Android arm64-v8a, imported in Settings > Codecs; libmbe.so does not do TETRA");
+}
+
 void dmr(Out& o, const DmrTelemetry& d) {
     static const char* const kind[] = {"Group voice", "Private voice", "All call", "Data", "Control"};
     static const char* const st[5] = {"-", "voice", "data", "idle", "control"};
@@ -387,6 +397,7 @@ void tetra(Out& o, const TetraTelemetry& p) {
     common(o, p.state >= 2 ? 2 : p.state ? 1 : 0, p.snrDb, p.levelDb, p.cfoHz, p.blocksOk, p.blocksBad);
     o.card("Carriers seen", std::to_string(p.carriers.size()));
     o.card("Cells", std::to_string(p.cells.size()));
+    tetraVoiceCard(o);
     Table t({"MHz", "MCC", "MNC", "CC", "LA", "Main", "Level dB", "SNR dB", "Load", "Encryption", "Seen"});
     int n = 0;
     for (const TetraCell& c : p.cells) {
@@ -500,7 +511,20 @@ void dab(Out& o, const DabTelemetry& d, const DabEnsemble* e) {
     o.card("SNR", fmt("%.1f dB", d.snrDb));
     o.card("FIC blocks ok / bad", std::to_string(d.fibOk) + " / " + std::to_string(d.fibBad));
     if (!d.ensembleLabel.empty()) o.card("Ensemble", d.ensembleLabel);
-    o.card("Audio decoder", d.audio.decoding ? d.audio.codec : "FFmpeg not built in (no sound)");
+    if (d.scrambled) o.card("Audio decoder", "Scrambled service");
+    else if (d.audio.sampleRate > 0) o.card("Audio decoder", d.audio.codec + " (" + d.audio.decoder + fmt(", %d Hz)", d.audio.sampleRate));
+    else if (d.audio.sub < 0) {
+        bool mp2 = false, plus = false;
+        if (e) for (const auto& kv : e->services) {
+            const auto* a = kv.second.audio();
+            if (!a || a->ca) continue;
+            if (a->ascty == 63) plus = true;
+            if (a->ascty == 0) mp2 = true;
+        }
+        o.card("Audio decoder", mp2 && !plus ? "DAB MP2 audio unavailable on Android" : "Waiting for a clear DAB+ service");
+    }
+    else if (d.audio.superframesOk && !d.audio.auOk && !d.audio.decoder.empty()) o.card("Audio decoder", d.audio.decoder);
+    else o.card("Audio decoder", "Waiting for DAB+ audio");
     if (!e || !e->valid) return;
     Table t({"Service", "Id", "Type", "kbit/s", "Subch", "Programme type", "Now playing"});
     int n = 0;
@@ -510,7 +534,8 @@ void dab(Out& o, const DabTelemetry& d, const DabEnsemble* e) {
         const DabComponent* a = s.audio();
         int br = 0;
         if (a) { auto it = e->subs.find(a->subId); if (it != e->subs.end()) br = it->second.bitrate; }
-        t.row({s.label, fmt("%X", s.sid), a ? (a->ascty == 63 ? "DAB+" : "DAB") : s.dmb() ? "DMB" : "data", br ? std::to_string(br) : "", a ? std::to_string(a->subId) : "",
+        if (a && a->subId == d.audio.sub) o.card("Selected service", s.label.empty() ? fmt("%X", s.sid) : s.label);
+        t.row({s.label, fmt("%X", s.sid), a ? (a->ca ? "Scrambled" : a->ascty == 63 ? "DAB+" : "DAB") : s.dmb() ? "DMB" : "data", br ? std::to_string(br) : "", a ? std::to_string(a->subId) : "",
                s.pty >= 0 ? std::to_string(s.pty) : "", s.dls});
     }
     addTable(o, "Services", t);
@@ -717,6 +742,94 @@ void cdrResults(Out& o, const CdrTelemetry& t, int listen, std::string& extra) {
             ",\"pcmFrames\":" + std::to_string(t.draPcmFrames) + ",\"services\":[" + svc + "]}";
 }
 
+// HD Radio (NRSC-5): the station, the programs (HD1, HD2 ...) with their song data, the alert, the HDC sound state; the phone's HD Radio panel
+// reads the "hdr" object (the program to play is chosen with nativeHdrProgram, the pictures come as file bytes from nativeHdrImage)
+const HdrLotInfo* hdrLot(const HdrTelemetry& t, int port, int lot) {
+    for (const auto& l : t.lots) if (l.lot == lot && (port < 0 || l.port == port) && l.complete) return &l;
+    return nullptr;
+}
+const HdrLotInfo* hdrNewestOn(const HdrTelemetry& t, int port) {
+    for (const auto& l : t.lots) if (l.port == port && l.complete) return &l;   // newest first
+    return nullptr;
+}
+// the same choices as the desktop (app/hdr/hdr_ui.cpp): the album art the program data names; the program's logo service, else the station's
+const HdrLotInfo* hdrArt(const HdrTelemetry& t, const HdrProgram& p) {
+    if (p.xhdrLot < 0) return nullptr;
+    const HdrLotInfo* l = p.artPort >= 0 ? hdrLot(t, p.artPort, p.xhdrLot) : nullptr;
+    return l ? l : hdrLot(t, -1, p.xhdrLot);
+}
+const HdrLotInfo* hdrLogo(const HdrTelemetry& t, const HdrProgram* p) {
+    if (p && p->logoPort >= 0) if (const HdrLotInfo* l = hdrNewestOn(t, p->logoPort)) return l;
+    for (const auto& d : t.dataServices)
+        if (d.fromSig && d.mime == dect2::hdr::kMimeStationLogo && d.program < 0) if (const HdrLotInfo* l = hdrNewestOn(t, d.port)) return l;
+    for (const auto& l : t.lots) if (l.complete && l.mime == dect2::hdr::kMimeStationLogo) return &l;
+    return nullptr;
+}
+std::string hdrPic(const HdrLotInfo* l) {
+    if (!l) return "null";
+    return "{\"port\":" + std::to_string(l->port) + ",\"lot\":" + std::to_string(l->lot) + ",\"version\":" + std::to_string(l->version) + "}";
+}
+void hdrResults(Out& o, const HdrTelemetry& t, std::string& extra) {
+    static const char* st[4] = {"searching", "signal found", "locked", "decoding"};
+    o.card("State", t.state >= 0 && t.state < 4 ? st[t.state] : "-");
+    o.card("SNR", fmt("%.1f dB", t.snrDb));
+    o.card("Carrier error", fmt("%.0f Hz", t.cfoHz));
+    if (!t.modeName.empty()) o.card("Service mode", std::string(t.band == 2 ? "AM " : t.band == 1 ? "FM " : "") + t.modeName);
+    o.card("Blocks ok / bad", std::to_string(t.blocksOk) + " / " + std::to_string(t.blocksBad));
+    if (t.merLower != 0 || t.merUpper != 0) o.card("MER lower / upper", fmt("%.1f / %.1f dB", t.merLower, t.merUpper));
+    if (t.levelDb > -199) o.card("Level", fmt("%.1f dBFS", t.levelDb));
+    if (!t.callSign.empty()) o.card("Call sign", t.callSign);
+    if (!t.stationName.empty() && t.stationName != t.callSign) o.card("Station", t.stationName);
+    if (!t.longName.empty()) o.card("Long name", t.longName);
+    if (!t.slogan.empty()) o.card("Slogan", t.slogan);
+    if (!t.message.empty()) o.card("Message", t.message);
+    if (t.facilityId >= 0) o.card("Facility ID", std::to_string(t.facilityId));
+    if (t.haveLocation) o.card("Transmitter", fmt("%.4f, %.4f, %d m", t.latitude, t.longitude, t.altitudeM));
+    std::string sound;
+    if (!t.hdcFound) sound = t.hdcProblem.empty() ? "silent: the HDC codec is not installed" : "silent: the HDC codec cannot be used";
+    else if (t.hdcPlaying) sound = "HD" + std::to_string(t.soundProgram + 1) + " playing";
+    else sound = "HDC codec loaded, waiting for sound";
+    o.card("Sound", sound);
+    std::string alert = t.alert;
+    if (!alert.empty()) {
+        std::string cat;
+        for (int c : {t.alertCategory1, t.alertCategory2}) if (c >= 0 && *hdrAlertCategoryName(c)) cat += (cat.empty() ? "" : ", ") + std::string(hdrAlertCategoryName(c));
+        if (!cat.empty()) alert = cat + ": " + alert;
+        o.card("Alert", alert);
+    }
+    Table tb({"Program", "Name", "Type", "Title", "Artist", "Album", "Kbps", "Playing"});
+    std::string prog;
+    const HdrProgram* playing = nullptr;
+    for (const auto& p : t.programs) {
+        if (p.number == t.soundProgram) playing = &p;
+        const std::string type = p.type >= 0 ? hdrProgramTypeName(p.type) : "";
+        tb.row({"HD" + std::to_string(p.number + 1), p.name, type, p.title, p.artist, p.album, fmt("%.1f", p.kbps), p.number == t.soundProgram ? "yes" : ""});
+        if (!prog.empty()) prog += ',';
+        prog += "{\"n\":" + std::to_string(p.number) + ",\"name\":" + q(p.name) + ",\"type\":" + q(type) + ",\"title\":" + q(p.title) +
+                ",\"artist\":" + q(p.artist) + ",\"album\":" + q(p.album) + ",\"kbps\":" + jsonNum(p.kbps) + ",\"onAir\":" + (p.onAir ? "true" : "false") +
+                ",\"restricted\":" + (p.access == 1 ? "true" : "false") + ",\"art\":" + hdrPic(hdrArt(t, p)) + "}";
+    }
+    if (!t.programs.empty()) addTable(o, "Programs", tb);
+    if (!t.dataServices.empty()) {
+        Table ds({"Service", "Name", "Program", "Port", "Packets", "Bytes"});
+        for (const auto& d : t.dataServices)
+            ds.row({d.service >= 0 ? std::to_string(d.service) : "", d.name, d.program >= 0 ? "HD" + std::to_string(d.program + 1) : "station",
+                    d.port >= 0 ? fmt("0x%04X", d.port) : "", std::to_string(d.packets), std::to_string(d.bytes)});
+        addTable(o, "Data services", ds);
+    }
+    if (!t.lots.empty()) {
+        Table lt({"Port", "Id", "Name", "Size", "Received", "Expires"});
+        for (const auto& l : t.lots)
+            lt.row({fmt("0x%04X", l.port), std::to_string(l.lot), l.name, std::to_string(l.size), l.complete ? "complete" : std::to_string(l.have), l.expires});
+        addTable(o, "Files", lt);
+    }
+    extra = ",\"hdr\":{\"callSign\":" + q(t.callSign) + ",\"station\":" + q(t.stationName) + ",\"longName\":" + q(t.longName) + ",\"slogan\":" + q(t.slogan) +
+            ",\"message\":" + q(t.message) + ",\"alert\":" + q(alert) + ",\"mode\":" + q(t.modeName) + ",\"band\":" + std::to_string(t.band) +
+            ",\"hdcFound\":" + (t.hdcFound ? "true" : "false") + ",\"hdcPath\":" + q(t.hdcPath) + ",\"hdcProblem\":" + q(t.hdcProblem) +
+            ",\"hdcPlaying\":" + (t.hdcPlaying ? "true" : "false") + ",\"program\":" + std::to_string(t.soundProgram) +
+            ",\"logo\":" + hdrPic(hdrLogo(t, playing)) + ",\"programs\":[" + prog + "]}";
+}
+
 // Cards for the video standards from their telemetry (lock, SNR, MER, error counters): the phone has no plots yet
 void tvCards(Out& o, const RxTelemetry& rx) {
     auto cnt = [](uint64_t a, uint64_t b, uint64_t c) { return std::to_string(a) + " / " + std::to_string(b) + " / " + std::to_string(c); };
@@ -791,9 +904,18 @@ void tvCards(Out& o, const RxTelemetry& rx) {
 namespace {
 template <class T> std::string cell(const T& v) {
     if constexpr (std::is_same_v<T, std::string>) return v.size() > 400 ? v.substr(0, 400) : v;
-    else if constexpr (std::is_floating_point_v<T>) return std::isfinite(v) ? fmt("%.6g", (double)v) : std::string();
+    else if constexpr (std::is_floating_point_v<T>) {   // never 9.22142e+08: large values in full, small ones with six digits (#998)
+        if (!std::isfinite(v)) return std::string();
+        return std::fabs((double)v) >= 1e6 ? fmt("%.0f", (double)v) : fmt("%.6g", (double)v);
+    }
     else if constexpr (std::is_arithmetic_v<T>) return std::to_string(v);
     else return std::string();
+}
+// a frequency with its unit: "922.142 MHz", "12.50 kHz", "350 Hz"; empty for 0 (#998)
+std::string hzText(double v) {
+    if (!std::isfinite(v) || v == 0) return std::string();
+    const double a = std::fabs(v);
+    return a >= 1e6 ? fmt("%.3f MHz", v / 1e6) : a >= 1e3 ? fmt("%.2f kHz", v / 1e3) : fmt("%.0f Hz", v);
 }
 // a card only when the field says something (not empty, not zero)
 template <class T> void cardIf(Out& o, const char* k, const T& v) {
@@ -808,9 +930,87 @@ void genericResults(Out& o, const RxTelemetry& rx) {
     // DRM: why there is no sound (e.g. a phone without an xHE-AAC decoder) is on the card list, past the generic cards' cap
     if (rx.standard == 11 && !rx.drm.audioInfo.empty()) o.card("Audio", cell(rx.drm.audioInfo));
 }
+
+void atsc3Cards(Out& o, const RxTelemetry& rx, const dect2::Atsc3Telemetry* a3) {
+    tvCards(o, rx);
+    if (!a3) return;
+    o.card("Frames ok / fail", std::to_string(a3->frames) + " / " + std::to_string(a3->framesFailed));
+    o.card("Baseband packets", std::to_string(a3->bbPackets) + " (" + std::to_string(a3->bbBad) + " bad)");
+    o.card("Link layer", std::to_string(a3->alpPackets) + " ALP, " + std::to_string(a3->udp) + " UDP, " +
+                           std::to_string(a3->llsTables) + " LLS, " + std::to_string(a3->routeObjects) + " ROUTE");
+    o.card("SLT services", std::to_string(a3->services.size()));
+    if (a3->selected >= 0) {
+        std::string sel = "#" + std::to_string(a3->selected);
+        for (const auto& s : a3->services) {
+            if (s.serviceId == a3->selected && !s.shortName.empty()) {
+                sel = s.shortName + " (" + sel + ")";
+                break;
+            }
+        }
+        o.card("Selected service", sel + (a3->serviceReady ? " - receiving" : " - waiting"));
+    }
+    if (a3->alpCompressedIp > 0)
+        o.card("Compressed IP (ROHC)", std::to_string(a3->alpCompressedIp) + " packets (unsupported)");
+}
+
+// GSM-R (#999): BSIC as NCC-BCC as on the desktop, MCC and MNC, the cell identity; the whole System Information of a cell (its carriers from SI1,
+// the neighbour lists of SI2 / 2bis / 2ter) in the hidden "Details" column, which the app shows when the row is tapped
+std::string arfcnList(const std::vector<int>& v) {
+    std::string s;
+    for (int a : v) { if (!s.empty()) s += ", "; s += std::to_string(a); }
+    return s;
+}
+std::string gsmrDetails(const GsmrCell& c) {
+    std::string d;
+    auto line = [&](const std::string& x) { if (!d.empty()) d += '\n'; d += x; };
+    if (c.bsic >= 0) line(fmt("BSIC %d-%d (NCC %d, BCC %d; as one number %d)", c.ncc, c.bcc, c.ncc, c.bcc, c.bsic));
+    if (c.hasLai) line(fmt(c.mncDigits == 3 ? "MCC %d, MNC %03d" : "MCC %d, MNC %02d", c.mcc, c.mnc) + (c.op.empty() ? "" : " (" + c.op + ")") + fmt(", LAC %u", c.lac));
+    if (c.hasSi3) line(fmt("Cell ID %u", c.cellId));
+    if (c.fn >= 0) line(fmt("Frame number %d: the cell's TDMA frame counter, read from its sync burst (0 to 2715647, one frame is 4.615 ms)", c.fn));
+    line("SI 1, cell carriers (ARFCN): " + (c.hasSi1 ? (c.cellAlloc.empty() ? std::string("none listed") : arfcnList(c.cellAlloc)) : std::string("not received yet")));
+    line("SI 2, neighbour cells (ARFCN): " + (c.hasSi2 ? (c.neigh.empty() ? std::string("none listed") : arfcnList(c.neigh)) : std::string("not received yet")));
+    if (!c.neighBis.empty()) line("SI 2bis, more neighbours (ARFCN): " + arfcnList(c.neighBis));
+    if (c.hasExtNeigh) line("SI 2ter, extended neighbours (ARFCN): " + (c.neighExt.empty() ? std::string("none listed") : arfcnList(c.neighExt)));
+    line(std::string("SI 3: ") + (c.hasSi3 ? fmt("received; minimum access level %d dBm, reselect hysteresis %d dB%s", c.rxLevAccessMin, c.reselHystDb, c.cellBar ? ", cell barred" : "")
+                                          : "not received yet"));
+    if (c.levelDb > -199) line(fmt("Level %.1f dBFS, SNR %.1f dB", c.levelDb, c.snrDb));
+    return d;
+}
+void gsmrResults(Out& o, const GsmrTelemetry& t) {
+    cardIf(o, "Cfo", hzText(t.cfoHz));
+    cardIf(o, "Snr dB", t.snrDb);
+    if (t.levelDb > -199) o.card("Level dB", fmt("%.1f", t.levelDb));
+    cardIf(o, "Blocks OK", t.blocksOk);
+    cardIf(o, "Blocks Bad", t.blocksBad);
+    cardIf(o, "Center", hzText(t.centerHz));
+    {
+        Table tb({"Freq", "ARFCN", "BSIC", "MCC", "MNC", "Op", "LAC", "Cell ID", "Level dB", "Details"});
+        int n = 0;
+        for (auto it = t.cells.begin(); it != t.cells.end() && n < 80; ++it, ++n) {
+            const GsmrCell& e = *it;
+            const std::string mnc = e.hasLai && e.mnc >= 0 ? fmt(e.mncDigits == 3 ? "%03d" : "%02d", e.mnc) : std::string();
+            tb.row({hzText(e.freqHz), e.arfcn >= 0 ? std::to_string(e.arfcn) : std::string(), e.bsic >= 0 ? fmt("%d-%d", e.ncc, e.bcc) : std::string(),
+                    e.hasLai && e.mcc >= 0 ? std::to_string(e.mcc) : std::string(), mnc, e.op, e.hasLai ? std::to_string(e.lac) : std::string(),
+                    e.hasSi3 ? std::to_string(e.cellId) : std::string(), e.levelDb > -199 ? fmt("%.1f", e.levelDb) : std::string(), gsmrDetails(e)});
+        }
+        if (n) addTable(o, "Cells", tb);
+    }
+    {
+        Table tb({"Freq", "Level dB"});
+        int n = 0;
+        for (auto it = t.carriers.begin(); it != t.carriers.end() && n < 80; ++it, ++n) tb.row({hzText(it->freqHz), fmt("%.1f", it->levelDb)});
+        if (n) addTable(o, "Carriers", tb);
+    }
+    {
+        Table tb({"Time UTC", "Text"});
+        int n = 0;
+        for (auto it = t.events.begin(); it != t.events.end() && n < 80; ++it, ++n) tb.row({it->wallTime > 0 ? hhmmss(it->wallTime) : std::string(), it->text});
+        if (n) addTable(o, "Events", tb);
+    }
+}
 } // namespace
 
-std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEnsemble* dabEns, const dect2::SampleLoss* loss, int cdrListen) {
+std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEnsemble* dabEns, const dect2::SampleLoss* loss, int cdrListen, const dect2::Atsc3Telemetry* atsc3) {
     Out o;
     std::string extra;
     switch (rx.standard) {
@@ -826,7 +1026,9 @@ std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEns
     case 56: general(o, rx.general); extra = ",\"general\":{\"demod\":" + std::to_string(rx.general.demod) + ",\"squelchOpen\":" + (rx.general.squelchOpen ? "true" : "false") +
                                        ",\"levelDb\":" + jsonNum(rx.general.levelDb) + ",\"audioDb\":" + jsonNum(rx.general.audioDb) + ",\"squelchDb\":" + jsonNum(rx.general.squelchDb) + "}"; break;
     case 0: case 1: case 2: case 7: case 8: case 41: tvCards(o, rx); break;
+    case 4: atsc3Cards(o, rx, atsc3); break;
     case 23: cdrResults(o, rx.cdr, cdrListen, extra); break;
+    case 22: hdrResults(o, rx.hdr, extra); break;
     case 3: dab(o, rx.dab, dabEns); break;
     case 10: dmr(o, rx.dmr); break;
     case 51: p25(o, rx.p25); break;
@@ -847,6 +1049,7 @@ std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEns
     case 37: psk(o, rx.psk); break;
     case 35: cw(o, rx.cw); break;
     case 38: js8(o, rx.js8); break;
+    case 40: gsmrResults(o, rx.gsmr); break;
     default: genericResults(o, rx); break;
     }
     // #435: a network radio that does not deliver every sample (SpyServer over Wi-Fi at 10 Msps) breaks the wideband modes without an error of

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The classic interface's main tabs (Overview, Receiver, Stream and the mode's own tab) and the small helpers they share.
+// The mode's tabs (Receiver, Stream, History and the mode's own tab) and the small helpers they share.
 // Split from main.cpp; mainTabs() is called by drawUI() in draw_ui.cpp.
 // The tab bodies are small; the larger panels they show live in analysis_tabs.cpp, tv.cpp and the mode folders.
 #ifdef __linux__
@@ -12,7 +12,6 @@
 #include "ease/ease_ui.h"
 #include "imgui_internal.h"
 #include "ui/kit/kit.h"
-#include "ui/kit/mode_panel.h"
 #include "adsb/adsb_map.h"
 #include "ui/contrast.h"
 #include "dect2/source/iq_file.h"
@@ -37,15 +36,7 @@ ImU32 ttxColour(int c, float alpha) {
 int64_t utcNowOf(const App& a) { return a.ts.utcNow ? a.ts.utcNow : (int64_t)time(nullptr); }
 
 void overviewTab(App& a) {
-    if (!pal::dev()) {   // the new interface has these in its sidebar (Display)
-    if (ImGui::Checkbox(tr("peak hold"), &a.peakHold)) savePrefs(a);
-    ImGui::SameLine(0, 16 * gUi); ImGui::SetNextItemWidth(170 * gUi);
-    if (ImGui::DragFloatRange2(tr("spectrum dB##specdb"), &a.yMin, &a.yMax, 1, -160, 20, "%.0f", "%.0f")) a.specAutoDb = false;
-    ImGui::SameLine(0, 16 * gUi); ImGui::SetNextItemWidth(170 * gUi);
-    if (ImGui::DragFloatRange2(tr("waterfall dB##wfdb"), &a.wf.minDb, &a.wf.maxDb, 1, -160, 20, "%.0f", "%.0f")) a.wf.autoTrack = a.specAutoDb = false;
-    ImGui::SameLine(0, 4 * gUi); wfAutoButton(a);
-    }
-    spectrumWaterfall(a, specWaterfallSplit(), pal::dev());   // the new interface: the boundary is a divider you can drag, as in SDR++
+    spectrumWaterfall(a, specWaterfallSplit(), true);   // the boundary is a divider you can drag, as in SDR++
 }
 
 void receiverTab(App& a) {
@@ -115,7 +106,7 @@ ImU32 scoreColour(double sc) {
     return IM_COL32((int)(230 * (1 - t) + 40 * t), (int)(70 + 150 * t), (int)(60 + 30 * t), 255);
 }
 
-static void mainTabsInner(App& a, bool unified);
+static void mainTabsInner(App& a);
 #include "ui/input_map.h"
 #include "main_tabs_unified.inc"
 
@@ -130,48 +121,49 @@ void mainTabs(App& a) {
     }
     gTabOwner = &a;
     gMainTabBar = nullptr;
-    if (a.layoutUnified && pal::dev()) unifiedCentre(a, [&a] { mainTabsInner(a, true); });
-    else mainTabsInner(a, false);
+    unifiedCentre(a, [&a] { mainTabsInner(a); });
     if (!mine.empty() && gForceTab == mine) gForceTab.clear();   // this receiver's mode has no such tab: do not jump to it later
     gTabOwner = nullptr;
     gMainTabBar = nullptr;
 }
 
-static void mainTabsInner(App& a, bool unified) {
-    if (unified && gForceTab == "Overview") gForceTab.clear();
+void decoderColumn(App& a) {
+    gTabOwner = &a;
+    gMainTabBar = nullptr;
+    const bool was = gSpectrumInShell;
+    gSpectrumInShell = true;   // the middle of the window has the spectrum: no mode tab draws a second one
+    mainTabsInner(a);
+    gSpectrumInShell = was;
+    gTabOwner = nullptr;
+    gMainTabBar = nullptr;
+}
+
+static void mainTabsInner(App& a) {
+    if (gForceTab == "Overview") gForceTab.clear();
     // a narrow pane: the tabs get less padding (the bar takes it from the style when it begins, each tab when it is added), so that they keep
     // their whole names instead of being cut short or scrolled out of view
-    // a mode with a Simple view: the switch above, then either the one Command view (Simple) or the tabs below (Advanced)
-    if (const ModeUi* mu = modeUi(a.family); mu && modepanel::available(a)) {
-        if (modepanel::simple(a)) {
-            if (!unified) {   // the Overview tab (the spectrum) is not a tab here: the spectrum stays above the Command view
-                const float h = std::floor(std::min(330 * gUi, std::max(210 * gUi, ImGui::GetContentRegionAvail().y * 0.32f)));
-                ImGui::BeginChild("##simpleSpec", ImVec2(0, h), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-                overviewTab(a);
-                ImGui::EndChild();
-            }
-            adsbmap::FullScope fs(&a, [&a, mu]{ modepanel::commandView(a, *mu); });
-            modepanel::commandView(a, *mu);   // in the window of the tabs (it scrolls like a tab body), not in a child of its own
-            return;
-        }
-    }
-    modeActionBar(a);   // 3.7: the same row (next step, Auto setup, Reset this mode) above the tabs of every mode; 4.0: one row, Simple / Advanced at its right end
+    modeActionBar(a);   // the Undo of "Reset this mode" and the first start's note, while there is one
     gTightTabs = ImGui::GetContentRegionAvail().x < 760 * gUi;
     if (gTightTabs) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * gUi, ImGui::GetStyle().FramePadding.y));
-    const bool bar = pal::dev() ? kit::beginTabs("tabs") : ImGui::BeginTabBar("tabs", 0);
+    const bool bar = kit::beginTabs("tabs");
     if (gTightTabs) ImGui::PopStyleVar();
     if (bar) {
         gMainTabBar = ImGui::GetCurrentTabBar();
-        if (!unified && tabItem(N_("Overview"), Ic::Grid)) { adsbmap::FullScope fs(&a, [&a]{ overviewTab(a); }); overviewTab(a); ImGui::EndTabItem(); }
+        // Clear, at the right end of the tab row in every mode (5.4): each mode's own Clear sits in its list, which the layout hides while the
+        // list is short, so in most modes there was none in sight
+        if (ImGui::TabItemButton(tr("Clear##modeclear"), ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) {
+            a.engine.clearResults(engineStd(a));
+            a.engine.log("results: this mode's decoded lists cleared");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode."));
         if (const ModeUi* mu = modeUi(a.family)) {   // a mode added after FM: its own tabs
             if (mu->tab && tabItem(mu->tabName ? mu->tabName : "Mode", mu->tabIcon)) { adsbmap::FullScope fs(&a, [&a, mu]{ mu->tab(a); }); easeui::codecNotice(a); mu->tab(a); ImGui::EndTabItem(); }
             else if (!mu->tab && mu->stream && tabItem(N_("TV"), Ic::Tv)) { adsbmap::FullScope fs(&a, [&a]{ tvTab(a); }); tvTab(a); ImGui::EndTabItem(); }
             if (mu->receiver && tabItem(N_("Receiver"), Ic::Antenna)) { adsbmap::FullScope fs(&a, [&a]{ receiverTab(a); }); receiverTab(a); ImGui::EndTabItem(); }
             if (mu->stream && tabItem(N_("Stream"), Ic::Layers)) { adsbmap::FullScope fs(&a, [&a]{ streamTab(a); }); streamTab(a); ImGui::EndTabItem(); }
             if (mu->scan && tabItem(N_("Scan"), Ic::Scan)) { adsbmap::FullScope fs(&a, [&a]{ scanTab(a); }); scanTab(a); ImGui::EndTabItem(); }
-            if (unified && (!mu->panels ? false : true) && tabItem(N_("Analysis"), Ic::Pulse)) { adsbmap::FullScope fs(&a, [&a]{ constellationsTab(a); }); constellationsTab(a); ImGui::EndTabItem(); }
+            if (mu->panels && tabItem(N_("Analysis"), Ic::Pulse)) { adsbmap::FullScope fs(&a, [&a]{ constellationsTab(a); }); constellationsTab(a); ImGui::EndTabItem(); }
             if (tabItem(N_("History"), Ic::Chart)) { adsbmap::FullScope fs(&a, [&a]{ historyLogTab(a); }); historyLogTab(a); ImGui::EndTabItem(); }
-            memoryTabItem(a); freqdbTabItem(a);
             secondModeTabs(a);
             ImGui::EndTabBar();
             return;
@@ -188,9 +180,8 @@ static void mainTabsInner(App& a, bool unified) {
         if (!a.dabMode && !a.fmMode && tabItem(N_("Stream"), Ic::Layers)) { adsbmap::FullScope fs(&a, [&a]{ streamTab(a); }); streamTab(a); ImGui::EndTabItem(); }
         if (tabItem(N_("Scan"), Ic::Scan)) { adsbmap::FullScope fs(&a, [&a]{ scanTab(a); }); scanTab(a); ImGui::EndTabItem(); }
         if (!a.fmMode && tabItem(N_("Antenna"), Ic::Compass)) { adsbmap::FullScope fs(&a, [&a]{ antennaTab(a); }); antennaTab(a); ImGui::EndTabItem(); }
-        if (unified && !a.atsc3Mode && tabItem(N_("Analysis"), Ic::Pulse)) { adsbmap::FullScope fs(&a, [&a]{ constellationsTab(a); }); constellationsTab(a); ImGui::EndTabItem(); }
+        if (!a.atsc3Mode && tabItem(N_("Analysis"), Ic::Pulse)) { adsbmap::FullScope fs(&a, [&a]{ constellationsTab(a); }); constellationsTab(a); ImGui::EndTabItem(); }
         if (tabItem(N_("History"), Ic::Chart)) { adsbmap::FullScope fs(&a, [&a]{ historyLogTab(a); }); historyLogTab(a); ImGui::EndTabItem(); }
-        memoryTabItem(a); freqdbTabItem(a);
         secondModeTabs(a);
         ImGui::EndTabBar();
     }

@@ -3,6 +3,7 @@
 
 // The options of the ATSC 3.0 test signal (SynthConfig::modeOpt, see atsc3_synth.h): every choice of modulation, code rate, FEC frame, guard interval, video
 // codec and L1-Detail mode must give a signal the real receiver decodes into a transport stream with video and sound.
+#include "dect2/dsp/quant8.h"
 #include "atsc3_sim.h"
 #include "dect2/atsc3/atsc3_rx.h"
 #include "dect2/atsc3/atsc3_synth.h"
@@ -21,7 +22,7 @@ static std::atomic<int> fails{0};
 
 // the 8-bit samples of the synthetic source: the receiver gets what a HackRF would send
 static void quantize(cf32* v, size_t n) {
-    auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
+    auto q = [](float x) { return dect2::quant8(x); };
     for (size_t i = 0; i < n; i++) v[i] = cf32(q(v[i].real()), q(v[i].imag()));
 }
 

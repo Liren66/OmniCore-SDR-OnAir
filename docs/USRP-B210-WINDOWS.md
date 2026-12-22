@@ -33,6 +33,10 @@ installed once by the user. OnAir then talks to UHD through its C API (`uhd_usrp
   `uhd.dll` with old images (or the other way round) makes the radio disappear.
 - Use a B210 with sample rates up to about 30 Msps on USB 3 (61.44 Msps needs one channel and a good USB 3 controller). On USB 2 only a
   few Msps work.
+- OnAir asks UHD for the largest USB frame a B2xx takes (`recv_frame_size=16360`). With UHD's default (8176 bytes) Windows ran out of
+  USB transfers above about 20 Msps: on one PC (USB 3, UHD 4.11) a B210 delivered about 15 Msps of a 30 Msps stream and the rest overflowed;
+  with 16360 bytes it ran 35 Msps without a drop. UHD's own `benchmark_rate --rx_rate 30e6 --args type=b200,recv_frame_size=16360`
+  shows what a PC and port can carry.
 - Receive and transmit use the same UHD handle; see `docs/DEVICES.md` for the transmit notes.
 
 ## If the radio is not found

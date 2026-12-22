@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     cfg.tune = t;
     // the scan tab's order: the receiver lets go of the radio, and the scan opens it at once
     rx.stop();
+    setenv("ONAIR_TEST_DEAD_NEXT", "1", 1);   // and gets a silent stream, also when this computer took longer than 0.3 s
     Scanner s;
     CHECK(s.start(radio, cfg, err), "the scan starts (%s)", err.c_str());
     for (int i = 0; i < 1200 && (s.progress().running || i < 5); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));

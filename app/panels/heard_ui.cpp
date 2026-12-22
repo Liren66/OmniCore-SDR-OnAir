@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Search everything heard (View > Search everything heard): one box for a call sign, ICAO address, MMSI or frequency, over the history of every mode.
+// Search everything heard (Decode > Messages > Search everything heard): one box for a call sign, ICAO address, MMSI or frequency, over the history of every mode.
 // The search and the grouping are core/src/station/heard.cpp; live positions come from the map screens' tracks.
+#include "../ui/kit/kit.h"
 #include "../app.h"
+#include "../ui/typography.h"
+#include "../ui/window_groups.h"
 #include "dect2/common/time_fmt.h"
 #include "dect2/msgdb/msgdb.h"
 #include "dect2/station/fun.h"
@@ -87,22 +90,38 @@ void rareTick() {
 
 void rareBanner() {
     if (S.alerts.empty()) return;
-    const ImGuiViewport* v = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(v->WorkPos.x + v->WorkSize.x - 12 * gUi, v->WorkPos.y + 40 * gUi), ImGuiCond_Always, ImVec2(1, 0));
-    ImGui::SetNextWindowBgAlpha(0.92f);
-    if (ImGui::Begin("##rarecatch", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+    // a row of the notice strip above the status line (kit::noticeSlot): over a plot or the decoder's status box it hid what it was about.
+    // It goes by itself 20 s after the last new catch (the catches stay in the History tab)
+    static size_t seen = 0;
+    static double since = 0;
+    const double now = ImGui::GetTime();
+    if (S.alerts.size() != seen) { seen = S.alerts.size(); since = now; }
+    if (now - since > 20) { S.alerts.clear(); seen = 0; return; }
+    const float fade = (float)std::clamp((20 - (now - since)) / 2, 0.0, 1.0);
+    const ImGuiWindowFlags fl = kit::noticeSlot("##rarecatch");
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, fade);
+    if (ImGui::Begin("##rarecatch", nullptr, fl)) {
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImVec4(1, .8f, .3f, 1), "%s", tr("Rare catch"));
-        int drop = -1;
-        for (int i = 0; i < (int)S.alerts.size(); i++) {
-            ImGui::PushID(i);
-            ImGui::TextUnformatted(S.alerts[(size_t)i].text.c_str());
+        // the newest catch on the line; the others wait behind it (the count says how many, its tooltip lists them). Dismiss comes first:
+        // a long catch is cut at its end, never the button.
+        const int cur = (int)S.alerts.size() - 1;
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Dismiss"))) { S.alerts.erase(S.alerts.begin() + cur); seen = S.alerts.size(); ImGui::End(); ImGui::PopStyleVar(); return; }
+        if (cur > 0) {
             ImGui::SameLine();
-            if (ImGui::SmallButton(tr("Dismiss"))) drop = i;
-            ImGui::PopID();
+            ImGui::TextDisabled(tr("+%d more"), cur);
+            if (ImGui::IsItemHovered()) {
+                std::string all;
+                for (int i = cur - 1; i >= 0; i--) { all += S.alerts[(size_t)i].text; all += '\n'; }
+                ImGui::SetTooltip("%s", all.c_str());
+            }
         }
-        if (drop >= 0) S.alerts.erase(S.alerts.begin() + drop);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(S.alerts[(size_t)cur].text.c_str());
     }
     ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void dossierWindow(App& a) {
@@ -142,8 +161,7 @@ void heardWindow(App& a) {
     rareBanner();
     dossierWindow(a);
     if (!a.heardOpen) return;
-    firstWindowSize(820 * gUi, 480 * gUi);
-    if (!ImGui::Begin(trw("Search everything heard"), &a.heardOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::heardOpen)) { ImGui::End(); return; }
     ImGui::SetNextItemWidth(-1);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::InputTextWithHint("##heardq", tr("Call sign, ICAO address, MMSI, frequency (162.025) or a word"), S.q, sizeof S.q);
@@ -180,7 +198,7 @@ void heardWindow(App& a) {
         }
         ImGui::EndTable();
     }
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         if (ImGui::Checkbox(tr("Rare catch alerts"), &S.rareOn)) plat::prefs().setB("rareCatchAlerts", S.rareOn);
     }
     ImGui::End();

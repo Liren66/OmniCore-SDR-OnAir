@@ -11,6 +11,8 @@
 
 namespace resexp {
 
+void Table::add(std::vector<std::string> r, double t) { rows.push_back(std::move(r)); epoch.push_back(t); }
+
 std::string num(double v, int dec) {
     if (dec < 0) dec = 0;
     if (dec > 9) dec = 9;

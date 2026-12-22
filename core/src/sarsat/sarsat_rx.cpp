@@ -6,6 +6,7 @@
 // Demodulator: the burst is rotated to zero frequency; each bit is two half-bit vector sums, and the angle between them (Manchester phase modulation of
 // +-1.1 rad turns the carrier phase by +2.2 rad between the halves of a bit, whatever the carrier phase is) gives the bit. Bit timing, bit rate (+-1 %) and
 // polarity are found by sliding the 24 sync bits over the burst; the best candidates are decoded and the one the BCH check repairs with the fewest changes wins.
+#include "dect2/common/incognito.h"
 #include "dect2/sarsat/sarsat_rx.h"
 #include "dect2/sarsat/sarsat_tel.h"
 #include "dect2/sarsat/sgb_rx.h"
@@ -204,7 +205,7 @@ template <class T> bool chaseDecode(const std::vector<T>& y, const std::vector<u
         for (const auto& f : failedWords) if (sameWord(w, f)) { bad = true; break; }
         if (bad) continue;
         Beacon t;
-        if (!decode(b, t) || t.country.empty()) { if (failedWords.size() < 32) failedWords.push_back(std::move(w)); continue; }
+        if (!decode(b, t) || !midInItuRange(t.mid)) { if (failedWords.size() < 32) failedWords.push_back(std::move(w)); continue; }
         const int nb = std::min(n0, t.longMsg ? kLongBits : kShortBits);
         double dist = 0;
         for (int k = kSyncBits; k < nb; k++) if ((b[(size_t)k] & 1) != (hard[(size_t)k] & 1)) dist += std::fabs((double)y[(size_t)k]);
@@ -245,7 +246,7 @@ bool tryDecode(const Slicer& s, const Cand& c, Beacon& out, int& matches) {
     // BCH-1 repairs any 82-bit word within 3 bits of a codeword (4.4 % of random words), and this search tries thousands of timings/rates/polarities.
     // So a candidate that needed the full repair must at least have a perfect sync word, a country code that exists and, for a long message,
     // an intact second check; otherwise it is noise or a second-generation burst (issue #404).
-    if (o.country.empty()) return false;
+    if (!midInItuRange(o.mid)) return false;
     if (o.corrected >= 3 && matches < kSyncBits) return false;
     if (o.corrected >= 2 && o.longMsg && !o.bch2Ok) return false;
     o.selfTest = c.test;
@@ -286,7 +287,7 @@ bool decodeCombined(const std::vector<float>& soft, Beacon& out, double costPerB
         o.repairMargin = margin;
         if (costPerBit < 1e8 && o.corrected > 0 && margin < kRepairMargin) return false;
     }
-    if (o.country.empty() || (costPerBit < 1e8 && o.corrected > 6)) return false;
+    if (!midInItuRange(o.mid) || (costPerBit < 1e8 && o.corrected > 6)) return false;
     if (o.longMsg && o.corrected >= 2 && !o.bch2Ok) return false;
     if (o.corrected >= 2 && best < kSyncBits) return false;
     o.selfTest = test;
@@ -433,7 +434,7 @@ bool writeBasebandWav(const std::string& path, const std::vector<cf32>& y, doubl
     float peak = 0;
     for (const cf32& v : y) peak = std::max(peak, std::max(std::fabs(v.real()), std::fabs(v.imag())));
     const float g = peak > 0 ? 0.9f / peak : 1.f;
-    FILE* fp = std::fopen(path.c_str(), "wb");
+    FILE* fp = dect2::saveFopen(path.c_str(), "wb");
     if (!fp) return false;
     auto u32 = [&](uint32_t v) { uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)}; return std::fwrite(b, 1, 4, fp) == 4; };
     auto u16 = [&](uint16_t v) { uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)}; return std::fwrite(b, 1, 2, fp) == 2; };
@@ -458,7 +459,8 @@ struct SarsatReceiver::Impl {
     std::deque<std::function<std::pair<uint64_t, std::function<void()>>()>> jobs;
     std::deque<std::pair<uint64_t, std::function<void()>>> done;
     std::thread worker;
-    bool jstop = false;
+    bool jstop = false, running = false;   // running: the worker holds a job (under jm)
+    uint64_t dropped = 0;                   // searches not queued because two were waiting (under mu)
     ~Impl() {
         { std::lock_guard<std::mutex> lk(jm); jstop = true; }
         jcv.notify_all();
@@ -466,7 +468,7 @@ struct SarsatReceiver::Impl {
     }
     void submit(std::function<std::pair<uint64_t, std::function<void()>>()> job) {
         std::lock_guard<std::mutex> lk(jm);
-        if (jobs.size() >= 2) { falseSkipped++; return; }   // a storm of bursts: the search does not queue up
+        if (jobs.size() >= 2) { falseSkipped++; dropped++; return; }   // a storm of bursts: the search does not queue up
         jobs.push_back(std::move(job));
         if (!worker.joinable()) worker = std::thread([this] {
             for (;;) {
@@ -477,10 +479,12 @@ struct SarsatReceiver::Impl {
                     if (jstop) return;
                     j = std::move(jobs.front());
                     jobs.pop_front();
+                    running = true;
                 }
                 auto r = j();
                 std::lock_guard<std::mutex> lk(jm);
                 done.push_back(std::move(r));
+                running = false;
             }
         });
         jcv.notify_one();
@@ -660,7 +664,7 @@ struct SarsatReceiver::Impl {
         snprintf(name, sizeof name, "sarsat-%04d%02d%02d-%02d%02d%02d-%03llu-c%+.0fHz-%s.wav", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec,
                  (unsigned long long)(n % 1000), offHz + carrier, hexId.empty() ? "undecoded" : hexId.c_str());
         const std::string path = dir + "/" + name;
-        if (!writeBasebandWav(path, y, sarsat::kFs)) { std::remove(path.c_str()); if (log) log("COSPAS-SARSAT: the baseband file could not be written to " + dir); return; }
+        if (!writeBasebandWav(path, y, sarsat::kFs)) { dect2::saveRemoveC(path.c_str()); if (log) log("COSPAS-SARSAT: the baseband file could not be written to " + dir); return; }
         std::lock_guard<std::mutex> lk(ex->mu);
         ex->count++; ex->last = path;
     }
@@ -984,6 +988,18 @@ bool SarsatReceiver::telemetry(SarsatTelemetry& out, uint64_t lastSeq) {
 
 void SarsatReceiver::setFalseBurstBudget(double seconds) { std::lock_guard<std::mutex> lk(p_->mu); p_->falseLimit = seconds; }
 uint64_t SarsatReceiver::falseBurstsSkipped() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->falseSkipped; }
+bool SarsatReceiver::searchBusy() const {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    for (auto& k : p_->kids) if (k->searchBusy()) return true;
+    std::lock_guard<std::mutex> jl(p_->jm);
+    return p_->running || !p_->jobs.empty();
+}
+uint64_t SarsatReceiver::searchesDropped() const {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    uint64_t n = p_->dropped;
+    for (auto& k : p_->kids) n += k->searchesDropped();
+    return n;
+}
 void SarsatReceiver::setRepeatCombining(bool on, double periodMinSec, double periodMaxSec) {
     std::lock_guard<std::mutex> lk(p_->mu);
     p_->combineOn = on;

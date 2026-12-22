@@ -80,7 +80,7 @@ void importStations() {
 
 // The heard stations on a map; the others stay off it
 void stationMap(const std::vector<bool>& hit) {
-    const ImVec2 size(std::max(200.f * gUi, ImGui::GetContentRegionAvail().x), 240.f * gUi);
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, 240.f * gUi);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     adsbmap::draw(S.map, size);
     ImDrawList* dl = ImGui::GetWindowDrawList();

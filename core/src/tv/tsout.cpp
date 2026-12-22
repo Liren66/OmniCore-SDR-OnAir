@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/tv/tsout.h"
 
@@ -52,9 +53,9 @@ FILE* openForWriting(const std::string& path) {
     if (n <= 0) return nullptr;
     std::wstring w((size_t)n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
-    return _wfopen(w.c_str(), L"wb");
+    return dect2::saveWfopen(w.c_str(), L"wb");
 #else
-    return fopen(path.c_str(), "wb");
+    return dect2::saveFopen(path.c_str(), "wb");
 #endif
 }
 }
@@ -144,7 +145,7 @@ struct OutputManager::Impl {
         a.sin_family = AF_INET;
         a.sin_addr.s_addr = htonl(c.httpLan ? INADDR_ANY : INADDR_LOOPBACK);
         a.sin_port = htons((uint16_t)c.httpPort);
-        if (bind(l, (sockaddr*)&a, sizeof a) != 0 || ::listen(l, 8) != 0) { st.error = "HTTP server: cannot listen on port " + std::to_string(c.httpPort); DIAG_ERROR(100458, "The built-in HTTP stream server could not listen on port %d (it may be in use), so the stream is not served.", c.httpPort); sockClose(l); return; }
+        if (dect2::netgate::bind(l, (sockaddr*)&a, sizeof a) != 0 || ::listen(l, 8) != 0) { st.error = "HTTP server: cannot listen on port " + std::to_string(c.httpPort); DIAG_ERROR(100458, "The built-in HTTP stream server could not listen on port %d (it may be in use), so the stream is not served.", c.httpPort); sockClose(l); return; }
         socklen_t al = sizeof a;
         getsockname(l, (sockaddr*)&a, &al);
         hsock = l;
@@ -153,9 +154,7 @@ struct OutputManager::Impl {
         const std::string key = c.httpKey;
         hthread = std::thread([this, l, key] {
             while (hrun) {
-                fd_set rd; FD_ZERO(&rd); FD_SET(l, &rd);
-                timeval tv{0, 100000};
-                if (select((int)l + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+                if (sockWait(l, false, 100) <= 0) continue;
                 sock_t c = accept(l, nullptr, nullptr);
                 if (c == kBadSock) continue;
                 // the request line and headers (at most 2 s, 4 KB)
@@ -163,9 +162,7 @@ struct OutputManager::Impl {
                 const auto t0 = Clock::now();
                 char b[512];
                 while (req.find("\r\n\r\n") == std::string::npos && req.size() < 4096 && Clock::now() - t0 < std::chrono::seconds(2)) {
-                    fd_set r2; FD_ZERO(&r2); FD_SET(c, &r2);
-                    timeval t2{0, 100000};
-                    if (select((int)c + 1, &r2, nullptr, nullptr, &t2) <= 0) continue;
+                    if (sockWait(c, false, 100) <= 0) continue;
                     const long long n = sockRecv(c, b, sizeof b);
                     if (n <= 0) break;
                     req.append(b, (size_t)n);

@@ -56,12 +56,13 @@ static modepick::Radio radioOf(const App& a) {
 }
 
 ModeFit modeFit(const App& a, const ModeDef& m) {
-    if (ModeFit st; stationFit(a, m, st)) return st;   // the whole station when the user entered one
     modepick::ModeNeed n;
     n.minRateHz = m.minRateMsps * 1e6;
     n.defMhz = m.bandMinMhz;
     const modepick::Fit f = modepick::fit(radioOf(a), n);
-    return {f.ok, f.reason, modeGeoNote(m), modeAntennaNote(m)};
+    ModeFit out{f.ok, f.reason, modeGeoNote(m), modeAntennaNote(m)};
+    radiosFit(a, m, out.ok, out.reason);   // all of them when several radios are connected
+    return out;
 }
 
 // a voice mode whose vocoder the user has to install (docs/CODECS.md) and has not: the calls and data still decode, the sound stays off.

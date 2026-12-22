@@ -24,6 +24,27 @@ int main() {
         CHECK(std::fabs((b->offsetHz - a->offsetHz) - spacing) < 600, "spacing %.0f: measured %.0f", spacing, b->offsetHz - a->offsetHz);
         CHECK(r.tel.channelsUsed == 2, "channels %d", r.tel.channelsUsed);
     }
+    { // the list: one sonde removed (right-click > Remove this sonde), the other keeps its data and track; the saved results lose it too
+        SynthConfig c; c.mode = 15; c.snrDb = 30; c.modeOpt[0] = 1; c.modeOpt[1] = 2; c.modeVal[2] = 450000.0;
+        const double rate = 8e6;
+        auto syn = makeSondeSynth(c, rate);
+        SondeReceiver rx; rx.setSynchronous(true); rx.configure(rate); rx.setCenterMhz(0);
+        std::vector<cf32> buf(65536);
+        for (size_t done = 0, total = (size_t)(10 * rate); done < total; ) { const size_t m = std::min(buf.size(), total - done); syn->generate(buf.data(), m); rx.feed(buf.data(), m); done += m; }
+        SondeTelemetry t0; uint64_t seq = 0; rx.telemetry(t0, seq);
+        const SondeInfo* keep0 = find(t0, "N4750456");
+        CHECK(find(t0, "N4750123") && keep0, "remove: both heard first");
+        const size_t keepFrames = keep0 ? keep0->framesOk : 0;
+        CHECK(!rx.removeSonde("NOSUCH"), "remove: an unknown serial changes nothing");
+        CHECK(rx.removeSonde("N4750123"), "remove: the listed sonde is removed");
+        SondeTelemetry t1; rx.telemetry(t1, t0.seq);
+        const SondeInfo* keep = find(t1, "N4750456");
+        CHECK(!find(t1, "N4750123") && keep && t1.sondes.size() == 1, "remove: only the other sonde is left (%zu)", t1.sondes.size());
+        CHECK(keep && keep->framesOk == keepFrames, "remove: the other sonde keeps its frames");
+        const std::string saved = rx.saveResults();
+        CHECK(saved.find("N4750123") == std::string::npos && saved.find("N4750456") != std::string::npos, "remove: the saved results drop it too");
+        printf("remove one sonde: %zu left, other kept %zu frames\n", t1.sondes.size(), keepFrames);
+    }
     { // carrier drifts +2 kHz in 60 s
         SynthConfig c; c.mode = 15; c.snrDb = 25; c.modeOpt[0] = 1; c.modeOpt[1] = 1; c.modeVal[1] = 2000.0;
         Result r = run(c, 2e6, 66);

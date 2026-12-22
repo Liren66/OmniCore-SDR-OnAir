@@ -27,6 +27,11 @@ void setEnabled(bool on);
 uint32_t golay23Encode(uint32_t data12);
 uint32_t golay24Encode(uint32_t data12);
 
+// The 49 data bits of a vocoder frame in the codec's order (C0 data, C1 data with its whitening removed, C2, C3: mbelib's ambe_d), and the
+// frame again from them (both Golay words re-encoded, C1 whitened from the new C0 data). Encrypted DMR voice is a key stream over these 49 bits.
+void ambeData49(const char fr[4][24], uint8_t d[49]);
+void ambeFrameFrom49(const uint8_t d[49], char fr[4][24]);
+
 struct Decoded {
     uint32_t data = 0;      // 12 data bits
     uint32_t word = 0;      // the chosen code word (23 or 24 bits)

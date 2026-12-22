@@ -10,11 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 
-/** Opens Settings > Codecs from anywhere (the mode panels that need a codec the user has not installed). */
+/** Opens the codecs page from anywhere (the mode panels that need a codec the user has not installed). */
 val LocalOpenCodecs = staticCompositionLocalOf<() -> Unit> { {} }
 
 /**
- * The app's destinations. Top-level ones are in the bottom bar / rail; the others are pushed on top of the current one.
+ * The app's destinations. Top-level ones are the tabs; the others are pushed on top of the current one.
  * [PANELS] is a top-level destination on phones only: on a tablet the panels sit next to the spectrum.
  */
 enum class Dest(val route: String, val topLevel: Boolean) {
@@ -22,7 +22,7 @@ enum class Dest(val route: String, val topLevel: Boolean) {
     PANELS("panels", true),
     MODES("modes", true),
     RADIO("radio", true),
-    SETTINGS("settings", true),
+    SETTINGS("settings", false),
     LOG("log", false),
     ABOUT("about", false),
     CODECS("codecs", false),

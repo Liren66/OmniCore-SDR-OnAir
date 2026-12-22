@@ -53,7 +53,7 @@ double airportDistanceKm(double lat1, double lon1, double lat2, double lon2);   
 
 struct AirportHit { size_t index = 0; double km = -1; };   // km: distance from the position given to search / near, -1 when none was given
 
-const char* builtinAirportText();   // data/airports/airports.tsv as compiled in (Tools > Data packs exports it)
+const char* builtinAirportText();   // data/airports/airports.tsv as compiled in (Decode > Data and backup > Data packs exports it)
 
 class AirportDb {
 public:

@@ -110,6 +110,10 @@ void AtvCard::buildStatic() {
         rampX0_ = 0; rampX1_ = W; rampY0_ = 0; rampY1_ = H;
         ramp(0, W, 0, H);
     } else {
+        // geometry: a grid on the background (straight lines stay straight), under everything drawn after it
+        const Yuv gridC = fromRgb(0.55f, 0.55f, 0.55f);
+        for (int k = 1; k < 12; k++) c.rect(X(k / 12.0) - 1, 0, X(k / 12.0) + 1, H, gridC);
+        for (int k = 1; k < 9; k++) c.rect(0, Y(k / 9.0) - 1, W, Y(k / 9.0) + 1, gridC);
         const int x0 = X(0.06), x1 = X(0.94);
         barX0_ = x0; barX1_ = x1; barY0_ = Y(0.07); barY1_ = Y(0.30);
         bars(x0, x1, barY0_, barY1_);
@@ -135,6 +139,27 @@ void AtvCard::buildStatic() {
         const int ts = textScale_;
         const std::string title = title_.empty() ? std::string("ONAIR TEST") : title_;
         c.text((W - textWidth((int)title.size(), ts)) / 2, Y(0.50), ts, title, white);
+        // black level: on black, a bar 4 % below black, one 4 % above and one 10 % above (a set adjusted right shows the last two only)
+        {
+            const int py0 = Y(0.49), py1 = Y(0.58), px0 = x0, px1 = X(0.30), bw = (px1 - px0) / 7;
+            c.rect(px0, py0, px1, py1, fromRgb(0, 0, 0));
+            const float lv[3] = {-0.04f, 0.04f, 0.10f};
+            for (int i = 0; i < 3; i++) { Yuv b{lv[i], 0.f, 0.f}; c.rect(px0 + bw * (2 * i + 1), py0, px0 + bw * (2 * i + 2), py1, b); }
+        }
+        // a 2T sine-squared pulse and a bar with 2T edges, on black: ringing, overshoot and smearing of the video chain
+        {
+            const int qy0 = Y(0.49), qy1 = Y(0.58), qx0 = X(0.70), qx1 = x1;
+            c.rect(qx0, qy0, qx1, qy1, fromRgb(0, 0, 0));
+            const double pxPerUs = W / f_.activeUs, had = std::max(1.5, 1.0 / std::min(f_.videoBwMhz, 5.0) * pxPerUs);   // 2T = 1 / video bandwidth
+            const double pc = qx0 + 0.2 * (qx1 - qx0), b0 = qx0 + 0.42 * (qx1 - qx0), b1 = qx0 + 0.9 * (qx1 - qx0);
+            auto edge = [&](double d) { return d <= -had ? 0.0 : d >= 0 ? 1.0 : std::pow(std::cos(kPi * d / (2 * had)), 2); };
+            for (int x = qx0; x < qx1; x++) {
+                const double xc = x + 0.5, dp = xc - pc;
+                double g = std::fabs(dp) < had ? std::pow(std::cos(kPi * dp / (2 * had)), 2) : 0.0;
+                g = std::max(g, std::min(edge(xc - b0), edge(b1 - xc)));
+                c.rect(x, qy0, x + 1, qy1, fromRgb((float)g, (float)g, (float)g));
+            }
+        }
         // resolution wedge: a sine sweep from 12 pixels to 2.2 pixels a period
         const int wx0 = x0, wx1 = X(0.30), wy0 = Y(0.60), wy1 = Y(0.75);
         {
@@ -153,8 +178,9 @@ void AtvCard::buildStatic() {
         const double cx = 0.5 * W, cyc = 0.76 * H, R = 0.16 * H;
         c.disk(cx, cyc, R, white);
         c.disk(cx, cyc, R - 4, fromRgb(0.3f, 0.3f, 0.3f));
-        c.rect((int)(cx - R - 8), (int)cyc - 1, (int)(cx + R + 8), (int)cyc + 1, white);
-        c.rect((int)cx - 1, (int)(cyc - R - 8), (int)cx + 1, (int)(cyc + R + 8), white);
+        c.rect((int)(cx - R - 6), (int)cyc - 1, (int)(cx + R + 6), (int)cyc + 1, white);
+        c.rect((int)cx - 1, (int)(cyc - R - 6), (int)cx + 1, (int)(cyc + R + 6), white);
+        circX_ = cx; circY_ = cyc; circR_ = R;
         std::string l1 = f_.colourName + " " + f_.sysName, l2 = std::to_string(f_.lines) + "/" + (f_.lines == 525 ? "60" : "50");
         if (f_.colour == kAtvMono) l1 = f_.sysName;
         c.rect((int)(cx - R + 8), (int)(cyc - 18), (int)(cx + R - 8), (int)(cyc + 18), fromRgb(0.3f, 0.3f, 0.3f));
@@ -165,8 +191,51 @@ void AtvCard::buildStatic() {
         boxSize_ = (int)std::lround(0.11 * H);
         c.rect(trackX0_, trackY0_, trackX1_, trackY1_, white);
         c.rect(trackX0_ + 2, trackY0_ + 2, trackX1_ - 2, trackY1_ - 2, black);
+        // colour: skin tone, 75 % red and 75 % blue (colour accuracy, and the noise and smear of the colour)
+        {
+            const int gx0 = X(0.305), gx1 = X(0.355);
+            c.rect(gx0, Y(0.60), gx1, Y(0.70), fromRgb(0.91f, 0.70f, 0.57f));
+            c.rect(gx0, Y(0.71), gx1, Y(0.81), fromRgb(0.75f, 0.f, 0.f));
+            c.rect(gx0, Y(0.82), gx1, Y(0.92), fromRgb(0.f, 0.f, 0.75f));
+        }
+        // the frame strip (top), the sync flash and the field number (beside the circle): drawn each field
+        stripCells_ = (int)std::lround(f_.fieldHz / 2);
+        stripX0_ = x0; stripX1_ = x1; stripY0_ = Y(0.036); stripY1_ = Y(0.062);
+        flashX0_ = X(0.645); flashX1_ = X(0.695); flashY0_ = Y(0.60); flashY1_ = Y(0.70);
+        fieldX0_ = flashX0_; fieldX1_ = flashX1_; fieldY0_ = Y(0.71); fieldY1_ = Y(0.92);
         // the clock strip
-        clockY0_ = Y(0.935); clockY1_ = Y(0.985);
+        clockY0_ = Y(0.928); clockY1_ = Y(0.966);
+        // overscan and centring: black and white blocks along the edges, an arrow into each corner
+        {
+            // The blocks are light and dark grey, not white and black, and the side blocks stand a little in
+            // from the line ends: full-contrast steps that change every few lines at the very start and end
+            // of each line upset the receiver's line timing and colour burst, and the top and bottom rows its
+            // carrier search, so the card would test the card instead of the receiver.
+            const int tb = Y(0.03), sb = X(0.025), si = X(0.03);
+            const Yuv cw = fromRgb(0.9f, 0.9f, 0.9f), ck = fromRgb(0.05f, 0.05f, 0.05f);
+            const Yuv bw = fromRgb(0.7f, 0.7f, 0.7f), bk = fromRgb(0.3f, 0.3f, 0.3f);
+            // the side blocks are dimmer still: below half grey, so they never pass for the start of the white bar beside them
+            const Yuv sw = fromRgb(0.5f, 0.5f, 0.5f), sk = fromRgb(0.3f, 0.3f, 0.3f);
+            for (int i = 0; i < 24; i++) {
+                c.rect(X(i / 24.0), 0, X((i + 1) / 24.0), tb, (i & 1) ? bw : bk);
+                c.rect(X(i / 24.0), H - tb, X((i + 1) / 24.0), H, (i & 1) ? bk : bw);
+            }
+            for (int j = 0; j < 18; j++) {
+                c.rect(si, Y(j / 18.0), si + sb, Y((j + 1) / 18.0), (j & 1) ? sw : sk);
+                c.rect(W - si - sb, Y(j / 18.0), W - si, Y((j + 1) / 18.0), (j & 1) ? sk : sw);
+            }
+            const int aw = X(0.05), ah = Y(0.065);
+            for (int k = 0; k < 4; k++) {
+                const bool right = k & 1, bottom = k & 2;
+                const int ax0 = right ? W - aw : 0, ay0 = bottom ? H - ah : 0;
+                c.rect(ax0, ay0, ax0 + aw, ay0 + ah, ck);
+                for (int r = ay0; r < ay0 + ah; r++)
+                    for (int x = ax0; x < ax0 + aw; x++) {
+                        const double fx = right ? (ax0 + aw - x - 0.5) / aw : (x + 0.5 - ax0) / aw, fy = bottom ? (ay0 + ah - r - 0.5) / ah : (r + 0.5 - ay0) / ah;
+                        if (fx + fy < 0.85) c.rect(x, r, x + 1, r + 1, cw);
+                    }
+            }
+        }
         // a white line round the picture, to see where the picture edge is
         c.rect(0, 0, W, 3, white); c.rect(0, H - 3, W, H, white); c.rect(0, 0, 3, H, white); c.rect(W - 3, 0, W, H, white);
     }
@@ -190,10 +259,40 @@ void AtvCard::drawDynamic(Canvas& c, double t, uint64_t frameNo) const {
     c.rect(inX0, inY0, inX1, inY1, black);
     c.rect(bx, by, bx + boxSize_, by + boxSize_, white);
     c.rect(bx + 3, by + 3, bx + boxSize_ - 3, by + boxSize_ - 3, red);
+    // the frame strip: one cell lit per frame, so a dropped frame skips a cell and a repeated one holds it
+    {
+        const int n = std::max(1, stripCells_);
+        c.rect(stripX0_, stripY0_, stripX1_, stripY1_, fromRgb(0.02f, 0.02f, 0.02f));
+        const int lit = (int)(frameNo % (uint64_t)n);
+        for (int i = 0; i < n; i++) {
+            const int a = stripX0_ + (stripX1_ - stripX0_) * i / n, b = stripX0_ + (stripX1_ - stripX0_) * (i + 1) / n;
+            c.rect(a + 1, stripY0_ + 2, b - 1, stripY1_ - 2, i == lit ? white : i % 5 == 0 ? fromRgb(0.35f, 0.35f, 0.35f) : fromRgb(0.22f, 0.22f, 0.22f));
+        }
+    }
+    // the hand: one turn in 4 s round the circle, outside the system's name
+    {
+        const double a = 2 * kPi * t / 4.0, R = circR_, ca = std::sin(a), sa = -std::cos(a);
+        const Yuv yellow = fromRgb(1.f, 0.85f, 0.f);
+        for (double r = 0.25 * R; r < R - 6; r += 1.0) {
+            const double px = circX_ + r * ca, py = circY_ + r * sa;
+            if (std::fabs(py - circY_) < 20 && std::fabs(px - circX_) < R - 6) continue;
+            c.disk(px, py, 1.6, yellow);
+        }
+    }
+    // the sync flash: white for kAtvSyncFlashSec after each whole second, when the sync beep sounds
+    c.rect(flashX0_, flashY0_, flashX1_, flashY1_, t - std::floor(t) < kAtvSyncFlashSec ? white : black);
+    // the field number: 1 on the rows of the first field, 2 on the second (a display that weaves the fields shows both, combed)
+    {
+        c.rect(fieldX0_, fieldY0_, fieldX1_, fieldY1_, black);
+        const int fs = std::max(2, std::min((fieldX1_ - fieldX0_ - 4) / 5, (fieldY1_ - fieldY0_ - 4) / 7));
+        const char* d = c.parity == 1 ? "2" : "1";
+        c.text((fieldX0_ + fieldX1_ - 5 * fs) / 2, (fieldY0_ + fieldY1_ - 7 * fs) / 2, fs, d, white);
+    }
     // the clock and the frame counter
     const int s = std::max(2, textScale_ - 1);
     const int ty = clockY0_ + std::max(0, (clockY1_ - clockY0_ - 7 * s) / 2);
-    c.rect(0, clockY0_, W, clockY1_, fromRgb(0.2f, 0.2f, 0.2f));
+    const int sb = (int)std::lround(0.05 * W);   // clear of the corner arrows' boxes
+    c.rect(sb, clockY0_, W - sb, clockY1_, fromRgb(0.2f, 0.2f, 0.2f));
     const long secs = (long)t;
     char buf[40];
     snprintf(buf, sizeof buf, "%02ld:%02ld:%02ld", (secs / 3600) % 100, (secs / 60) % 60, secs % 60);
@@ -212,7 +311,9 @@ void AtvCard::drawDynamic(Canvas& c, double t, uint64_t frameNo) const {
         }
     };
     band(inX0 - 8, inY0, inX1 + 8, inY1);
-    band(0, clockY0_, W, clockY1_);
+    band(sb, clockY0_, W - sb, clockY1_);
+    band(stripX0_ - 8, stripY0_, stripX1_ + 8, stripY1_);
+    band(flashX0_ - 8, flashY0_, flashX1_ + 8, fieldY1_);
 }
 
 void AtvCard::renderField(int field, double t, uint64_t frameNo, float* y, float* u, float* v) const {

@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "dect2/drm/drm_usac_ext.h"
+#include "dect2/engine/engine.h"
+#include "jni_radio.h"
 
 using namespace dect2::drm;
 
@@ -80,6 +82,7 @@ public:
         JNIEnv* e = env();
         if (!e || !ok_) { why = usacNoDecoderText(); return false; }
         jbyteArray a = e->NewByteArray(static_cast<jsize>(asc.size()));
+        if (!a) { e->ExceptionClear(); why = "out of memory"; return false; }
         e->SetByteArrayRegion(a, 0, static_cast<jsize>(asc.size()), reinterpret_cast<const jbyte*>(asc.data()));
         const std::string r = str(e, static_cast<jstring>(e->CallObjectMethod(obj_, mOpen_, a, rateHz, channels)));
         e->DeleteLocalRef(a);
@@ -92,6 +95,7 @@ public:
         JNIEnv* e = env();
         if (!e || !ok_) return Result::kError;
         jbyteArray a = e->NewByteArray(static_cast<jsize>(au.size()));
+        if (!a) { e->ExceptionClear(); return Result::kError; }
         e->SetByteArrayRegion(a, 0, static_cast<jsize>(au.size()), reinterpret_cast<const jbyte*>(au.data()));
         jshortArray out = static_cast<jshortArray>(e->CallObjectMethod(obj_, mDecode_, a));
         e->DeleteLocalRef(a);
@@ -138,5 +142,16 @@ XFN(jboolean, nativeXheRegister)(JNIEnv* e, jobject, jobject decoder) {
     auto d = std::make_shared<AndroidUsac>(e, decoder);
     if (!d->ok()) { __android_log_print(ANDROID_LOG_ERROR, "onair", "xHE-AAC decoder object has no matching methods"); return JNI_FALSE; }
     usac_ext::setShared(d);
+    return JNI_TRUE;
+}
+
+// Same MediaCodec bridge, separate instance: DRM and DAB+ must never flush or close each other's codec.
+XFN(jboolean, nativeDabRegister)(JNIEnv* e, jobject, jobject decoder) {
+    auto* engine = onair::bridgeEngine();
+    if (!engine || !decoder) return JNI_FALSE;
+    if (!gVm) e->GetJavaVM(&gVm);
+    auto d = std::make_shared<AndroidUsac>(e, decoder);
+    if (!d->ok()) return JNI_FALSE;
+    engine->dabAudio().setExternalAac(d);
     return JNI_TRUE;
 }

@@ -218,8 +218,7 @@ std::vector<cf> headerSymbols(const FrameHeader& h) {
 
 const std::vector<cf>& preambleSymbols(Width w) {
     static std::vector<cf> tab[kNumWidths];
-    static bool init = false;
-    if (!init) {   // built on first use; the table is tiny, a benign race would only compute the same values
+    [[maybe_unused]] static const bool init = [&] {   // built on first use
         for (int i = 0; i < kNumWidths; i++) {
             const std::vector<cf> zc = kris::zadoffChu(kWidths[i].zcRoot, kZcLen);
             std::vector<cf> p;
@@ -229,8 +228,8 @@ const std::vector<cf>& preambleSymbols(Width w) {
             p.insert(p.end(), zc.begin(), zc.end());
             tab[i] = std::move(p);
         }
-        init = true;
-    }
+        return true;
+    }();
     return tab[(int)w];
 }
 

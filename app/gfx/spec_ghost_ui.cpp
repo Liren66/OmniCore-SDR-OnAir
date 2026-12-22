@@ -5,6 +5,7 @@
 // since then in an orange band with a "+N dB" tag, the controls in the spectrum menu, and the rolling auto-snapshot. The averaged trace is what
 // is stored and compared. Nothing here touches the receiver or the other plots.
 #include "../app.h"
+#include "../ui/typography.h"
 #include "../i18n/i18n.h"
 #include "../platform/platform.h"
 #include "../state/spec_ghost.h"
@@ -117,7 +118,7 @@ void ghostMenu(App& a, bool& save) {
     if (!a.specGhost) return;
     if (ImGui::SmallButton(tr("Save snapshot now"))) { if (takeSnapshot(a, "")) g.note = tr("snapshot saved"); else if (g.note.empty()) g.note = tr("nothing to save: start the receiver first"); }
     if (!g.note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", g.note.c_str()); }
-    if (ImGui::CollapsingHeader(trw("Advanced##ghostadv"))) {
+    if (typo::collapsingHeader(trw("Advanced##ghostadv"))) {
         static const char* names[4] = {"Yesterday", "Last week", "Latest snapshot", "A saved snapshot"};
         ImGui::SetNextItemWidth(180 * gUi);
         if (ImGui::BeginCombo(tr("Compare with"), tr(names[std::max(0, std::min(3, a.ghostWhich))]))) {

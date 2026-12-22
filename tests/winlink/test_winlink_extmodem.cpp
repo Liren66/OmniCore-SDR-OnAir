@@ -9,6 +9,7 @@
 // answers, a rejected call, user stop, the Test connection helper, profile storage, and command-injection safety.
 #include "winlink_harness.h"
 #include "../../core/src/net/tcp_client.h"
+#include <random>
 #include <algorithm>
 #include <atomic>
 #include <chrono>

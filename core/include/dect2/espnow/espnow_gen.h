@@ -16,7 +16,7 @@
 
 namespace dect2 {
 
-// The key of the scene's encrypted sender (00 01 02 ... 0F): enter it under Tools > Keys (protocol ESP-NOW) to see its payload.
+// The key of the scene's encrypted sender (00 01 02 ... 0F): enter it under Decode > Voice keys (protocol ESP-NOW) to see its payload.
 extern const uint8_t kEspnowTestKey[16];
 
 // Five senders: a temperature sensor broadcasting text at 1 Mbit/s (24:6F:28:11:22:33), a button board sending a binary struct to a peer at

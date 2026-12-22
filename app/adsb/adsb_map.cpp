@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
 #include "dect2/map/scroll_zoom.h"
 #include "dect2/common/thread_name.h"
 #include "adsb_map.h"
+#include "map_fit.h"
 #include "app.h"
 #include "dect2/geo/mbtiles.h"
 #include "dect2/geo/tilecache.h"
@@ -27,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "dect2/common/version.h"
 
 namespace adsbmap {
 namespace {
@@ -53,7 +56,7 @@ bool fetchTile(const std::string& url, const std::string& part) {
     const plat::HttpResult r = plat::httpCall("GET", url, "", "", {}, kUserAgent, 12, 4u << 20);
     if (r.status == 403 || r.status == 429) { blockedCode = r.status; return false; }
     if (r.status != 200 || r.body.size() < 100) return false;
-    FILE* f = fopen(part.c_str(), "wb");
+    FILE* f = dect2::saveFopen(part.c_str(), "wb");
     if (!f) return false;
     const bool ok = fwrite(r.body.data(), 1, r.body.size(), f) == r.body.size();
     fclose(f);
@@ -101,7 +104,7 @@ void mbOpen(const std::string& path, int mode) {
     mbClose();
     mbPath = path; mbError.clear();
     std::error_code ec;
-    fs::remove_all(fsPath(mbx), ec);   // the copies of another file
+    dect2::saveRemoveAll(fsPath(mbx), ec);   // the copies of another file
     if (path.empty() || mode == 0) return;
     if (mb.open(path, &mbError)) mbMode = mode;
 }
@@ -115,12 +118,12 @@ std::string fromMb(int z, int x, int y) {   // the file of a tile of the MBTiles
     std::error_code ec;
     fs::create_directories(fsPath(p).parent_path(), ec);
     const std::string part = p + ".part";
-    FILE* f = fopen(part.c_str(), "wb");
+    FILE* f = dect2::saveFopen(part.c_str(), "wb");
     if (!f) return std::string();
     const bool w = fwrite(d.data(), 1, d.size(), f) == d.size();
     fclose(f);
-    if (!w) { fs::remove(fsPath(part), ec); return std::string(); }
-    fs::rename(fsPath(part), fsPath(p), ec);
+    if (!w) { dect2::saveRemove(fsPath(part), ec); return std::string(); }
+    dect2::saveRename(fsPath(part), fsPath(p), ec);
     return !ec && exists(p) ? p : std::string();
 }
 
@@ -141,7 +144,7 @@ void moveTree(const std::string& from, const std::string& to) {
     if (!fs::exists(f, ec)) return;
     if (!fs::exists(t, ec)) {   // the usual case: a single rename
         fs::create_directories(t.parent_path(), ec);
-        fs::rename(f, t, ec);
+        dect2::saveRename(f, t, ec);
         if (!ec) return;
     }
     std::vector<fs::path> files;
@@ -153,10 +156,10 @@ void moveTree(const std::string& from, const std::string& to) {
         std::error_code e;
         if (fs::exists(d, e)) continue;
         fs::create_directories(d.parent_path(), e);
-        fs::rename(p, d, e);
-        if (e) { e.clear(); fs::copy_file(p, d, e); }   // on another disk
+        dect2::saveRename(p, d, e);
+        if (e) { e.clear(); dect2::saveCopyFile(p, d, e); }   // on another disk
     }
-    fs::remove_all(f, ec);
+    dect2::saveRemoveAll(f, ec);
 }
 
 // the folders, once: this session's starts empty (a crash leaves one behind), the tiles of versions that kept them in the cache are moved over
@@ -180,7 +183,7 @@ void init() {
     gridColor = std::clamp((int)plat::prefs().getI("mapGridColor", 2), 0, 4);
     gridThicknessTenths = std::clamp((int)plat::prefs().getI("mapGridThickness10", 15), 5, 30);
     std::error_code ec;
-    fs::remove_all(fsPath(temp), ec);
+    dect2::saveRemoveAll(fsPath(temp), ec);
     moveTree(cache + "/osm", kept);
     mbOpen(plat::prefs().getS("mapMbPath", ""), (int)plat::prefs().getI("mapMbMode", 1));
 }
@@ -220,10 +223,10 @@ void run(int workerIndex) {
             const std::string url = tileurl::expand(tileTpl, z, x, y);
             const std::string part = path + ".part";
             if (!ec && fetchTile(url, part)) {
-                fs::rename(fsPath(part), fsPath(path), ec);
+                dect2::saveRename(fsPath(part), fsPath(path), ec);
                 ok = !ec && exists(path);
             }
-            if (!ok) fs::remove(fsPath(part), ec);
+            if (!ok) dect2::saveRemove(fsPath(part), ec);
             else if (++fetchCount % 50 == 0) {
                 std::lock_guard<std::mutex> capLock(capMu);
                 enforceCaps();   // periodic disk-cap maintenance, never in parallel with itself
@@ -396,7 +399,7 @@ std::string sizeText(uint64_t b) {
 
 const char* zoomName(int z) { return z <= 4 ? "continents" : z <= 7 ? "countries" : z <= 10 ? "regions" : z <= 13 ? "cities" : z <= 16 ? "streets" : "buildings"; }
 
-void removeZoom(const std::string& root, int z) { std::error_code ec; fs::remove_all(fsPath(root + "/" + std::to_string(z)), ec); }
+void removeZoom(const std::string& root, int z) { std::error_code ec; dect2::saveRemoveAll(fsPath(root + "/" + std::to_string(z)), ec); }
 
 } // namespace
 
@@ -536,6 +539,7 @@ void drawCoordinateGrid(ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
 
 bool draw(View& v, ImVec2 size) {
     init();
+    size.x = mapfit::width(size.x, ImGui::GetContentRegionAvail().x);   // a screen's "at least 200" floor must not push the map past its panel (#991)
     if (onlineMap) start();
     decodedThisFrame = 0; uploadedThisFrame = 0;
     v.zoom = std::max(kMinZoom, std::min(kMaxZoom, v.zoom));
@@ -545,6 +549,7 @@ bool draw(View& v, ImVec2 size) {
     ImGui::SetNextItemAllowOverlap();   // the screens put buttons on the map afterwards: they must get the clicks, not the map under them
     ImGui::InvisibleButton("##map", size, ImGuiButtonFlags_MouseButtonLeft);
     const bool hov = ImGui::IsItemHovered();
+    if (hov) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);   // the wheel zooms the map and never scrolls the panes around it
     gClicked = false;
     static bool panned = false;   // IsMouseDragging is false on the release frame itself: remember that this press was a drag (#235)
     if (ImGui::IsItemActivated()) panned = false;
@@ -652,7 +657,7 @@ namespace {
 // ---------------------------------------------------------------- "download this area for offline use"
 // One thread, one tile every 0.4 s, at most dect2::kMaxDownloadTiles tiles per download, tiles already on disk skipped, stoppable.
 // The OpenStreetMap tile usage policy forbids bulk downloading: this is for the area you look at, never the world.
-std::thread dlThread;
+dect2::StaticThread dlThread;
 std::atomic<bool> dlStop{false}, dlRunning{false};
 std::atomic<int> dlDone{0}, dlTotal{0}, dlFailed{0};
 
@@ -674,10 +679,10 @@ void dlStart(std::vector<dect2::TileKey> list) {
             const std::string part = path + ".part";
             bool ok = false;
             if (!ec && fetchTile(url, part)) {
-                fs::rename(fsPath(part), fsPath(path), ec);
+                dect2::saveRename(fsPath(part), fsPath(path), ec);
                 ok = !ec && exists(path);
             }
-            if (!ok) { fs::remove(fsPath(part), ec); dlFailed++; }
+            if (!ok) { dect2::saveRemove(fsPath(part), ec); dlFailed++; }
             consecutive = ok ? 0 : consecutive + 1;
             dlDone++;
             if (ok && ++fetched % 50 == 0) enforceCaps();
@@ -860,7 +865,7 @@ void tilesMenu(ImVec4 buttonColour) {
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "Delete all %ld tiles (%s)?", nk + nt, sizeText(uk.size() + ut.size()).c_str());
             if (ImGui::Button("Delete")) {
                 std::error_code ec;
-                fs::remove_all(fsPath(kept), ec); fs::remove_all(fsPath(temp), ec);
+                dect2::saveRemoveAll(fsPath(kept), ec); dect2::saveRemoveAll(fsPath(temp), ec);
                 countedAt = -1e9; confirm = false;
             }
             ImGui::SameLine();
@@ -923,6 +928,8 @@ void fullToggle() {
 }  // namespace
 
 bool fullActive() { return gFullOn; }
+namespace { float gCtlBottom = 0; }
+float controlsBottom() { return gCtlBottom; }
 
 void fullCorner(ImVec2 p0, ImVec2 size) {
     if (!gFullCtx.body && !gFullOn) return;
@@ -945,12 +952,21 @@ void tileControls(const char* privacy, bool fullBtn) {
     const float tileW = ImGui::CalcTextSize("tiles").x + 2 * st.FramePadding.x;
     const float gridW = ImGui::CalcTextSize("grid").x + 2 * st.FramePadding.x;
     const float gap = 6 * gUi;
-    const float need = tileW + gap + gridW + 10 * gUi + ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize("online map").x
-                       + (canFull ? ImGui::CalcTextSize(tr("Exit full screen")).x + 2 * st.FramePadding.x + 6 * gUi : 0.f);
-    if (ImGui::GetCursorScreenPos().x + need > gOrigin.x + gSize.x - 8 * gUi) ImGui::SetCursorScreenPos(ImVec2(gOrigin.x + 8 * gUi, ImGui::GetItemRectMax().y + 4 * gUi));
-    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float onlineW = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize("online map").x;
+    const float fullW = ImGui::CalcTextSize(gFullOn ? tr("Exit full screen") : tr("Full screen")).x + 2 * st.FramePadding.x;
+    // each button goes on the line it fits on, else under the one before it at the map's left edge: on a narrow map (Iridium's side
+    // panel) the row used to run past the right edge with the switch drawn over the grid button
+    const float left = gOrigin.x + 8 * gUi, rightEdge = gOrigin.x + gSize.x - 8 * gUi;
+    const auto place = [&](float w, bool first) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        const float x = first ? c.x : ImGui::GetItemRectMax().x + gap;
+        const float y = first ? c.y : ImGui::GetItemRectMin().y;
+        if (x + w > rightEdge && x > left + 1) ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetItemRectMax().y + 4 * gUi));
+        else ImGui::SetCursorScreenPos(ImVec2(x, y));
+    };
+    place(tileW, true);
     tilesMenu(ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
-    ImGui::SetCursorScreenPos(ImVec2(at.x + tileW + gap, at.y));
+    place(gridW, false);
     // The button opens settings like the tiles button. Visibility is controlled
     // inside the popup and persisted together with the formatting preferences.
     ImGui::PushStyleColor(ImGuiCol_Button, showCoordinateGrid ? ImVec4(0.15f, 0.35f, 0.43f, 0.90f) : ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
@@ -993,7 +1009,7 @@ void tileControls(const char* privacy, bool fullBtn) {
         ImGui::TextDisabled("Thickness: %.1f px", gridThicknessTenths / 10.0f);
         ImGui::EndPopup();
     }
-    ImGui::SetCursorScreenPos(ImVec2(at.x + tileW + gap + gridW + 10 * gUi, at.y));
+    place(onlineW + 4 * gUi, false);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.8f, 0.82f, 0.84f, 1));
     if (ImGui::Checkbox("online map", &onlineMap)) { plat::prefs().setB("adsbMap", onlineMap); plat::prefs().flush(); }
     ImGui::PopStyleColor();
@@ -1003,7 +1019,7 @@ void tileControls(const char* privacy, bool fullBtn) {
                           keepNew ? "keep them on this computer until you delete them (the tiles menu)" : "keep them only until OnAir SDR closes (the tiles menu)",
                           privacy ? ", " : "", privacy ? privacy : "");
     if (canFull) {
-        ImGui::SameLine(0, 6 * gUi);
+        place(fullW, false);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
         static bool autoFull = std::getenv("ONAIR_MAP_FULL") != nullptr;   // dev: screenshots of the full-screen view (--shot) enter it by themselves
         const bool autoHit = autoFull && !gFullOn && (autoFull = false, true);
@@ -1012,6 +1028,7 @@ void tileControls(const char* privacy, bool fullBtn) {
         }
         ImGui::PopStyleColor();
     }
+    gCtlBottom = ImGui::GetItemRectMax().y;
 }
 
 bool fullButton(bool on, const char* what) {
@@ -1052,7 +1069,7 @@ void shutdown() {
         for (auto& worker : workers) if (worker.joinable()) worker.join();
         workers.clear();
     }
-    if (inited && !temp.empty()) { std::error_code ec; fs::remove_all(fsPath(temp), ec); }   // this session's tiles (those kept are elsewhere)
+    if (inited && !temp.empty()) { std::error_code ec; dect2::saveRemoveAll(fsPath(temp), ec); }   // this session's tiles (those kept are elsewhere)
 }
 
 namespace { struct Closer { ~Closer() { shutdown(); } } closer; }   // the downloader thread must be joined before the program ends

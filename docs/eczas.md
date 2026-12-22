@@ -47,7 +47,8 @@ the number itself stands for, and no signal with a known clock has been compared
 
 - An IQ file (`.cs8`, `.cu8`, `.cf32`, SigMF, a stereo WAV with I and Q) with the carrier on the centre: open it as usual. A file holds the channel as recorded, no 12 kHz offset is applied.
 - A recording of a receiver's audio (SSB or CW tuned a little off 225 kHz, the carrier is then a tone; 1000 Hz when the dial was 224 kHz upper sideband): save it as a stereo WAV with the audio on the left and silence on the right, open it and tick **Audio, not IQ** with the tone in the Receiver tab.
-  A mono WAV can be read with the command line tool: `eczastool rx file.wav --tone 1000`. `--offline` runs the first, whole-file chain for comparison.
+  A mono WAV can be read with the command line tool: `eczastool rx file.wav --tone 1000`.
+  With `--offline` the whole recording is decoded in one pass, with the carrier estimated from all of it.
 - `eczastool gen out.cf32 --snr 25` writes the test signal.
 
 The test signal (the built-in simulator) carries the computer's time, with a time packet every 12 s; its clock offset is near zero (the simulator's own buffering shows in it).
@@ -60,5 +61,5 @@ and the sample recordings (`scratchpad/eczas_recordings/`, not in the repository
 
 ## Credits
 
-The frame layout, the CRC and the first sync search and bit slicer come from [sp5wwp/e-Czas](https://github.com/sp5wwp/e-Czas) (GPL-3.0, like OnAir); see THIRD_PARTY.md.
+Thanks to [sp5wwp/e-Czas](https://github.com/sp5wwp/e-Czas), the starting point of this mode (frame layout, CRC, first sync search and bit slicer).
 The streaming receiver, the generator and the screens are new.

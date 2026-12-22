@@ -1,10 +1,10 @@
 # Signal Lab
 
-Tools > Signal Lab works out an unknown digital signal without knowing anything about it in advance. It runs six stages, each one a
+Analyse > Signal Lab works out an unknown digital signal without knowing anything about it in advance. It runs six stages, each one a
 pure function with its own unit test (`core/src/signallab`, `tests/signallab`), and shows what every stage found and how sure it is.
 Everything runs locally. Nothing is decrypted: encrypted or compressed data shows up as high-entropy bits.
 
-It sits beside the older Protocol lab (Tools > Protocol lab), which tries a fixed set of demodulators on recordings. Signal Lab
+It sits beside the older Protocol lab (Analyse > Signal Lab > Protocol lab), which tries a fixed set of demodulators on recordings. Signal Lab
 starts from the spectrum selection, classifies the modulation with confidences, recovers symbols with loops, tests line codes and
 scramblers, has a bit viewer and exports a description for Mode Builder.
 

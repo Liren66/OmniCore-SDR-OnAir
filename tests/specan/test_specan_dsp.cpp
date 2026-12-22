@@ -7,10 +7,12 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/specan/specan_rx.h"
 #include "dect2/specan/specan_tel.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
 #include <string>
+#include <vector>
 using namespace dect2;
 #include "../common/test_util.h"
 
@@ -121,7 +123,9 @@ int main() {
         rx.configure(2e6);
         rx.setBinHz(10e3);
         rx.setRange(100e6, 106e6);
-        rx.setRetuneCallback([&](double hz) { radioHz = hz; retunes++; return true; });
+        // a made-up radio with nothing buffered: what comes after the retune is from the new frequency (the engine says so once it has
+        // emptied its ring, Engine::flushAfterSweepRetune)
+        rx.setRetuneCallback([&](double hz) { radioHz = hz; retunes++; rx.inputFresh(); return true; });
         std::mt19937 rng(3);
         dect2::normal_distribution<float> g(0, 0.003f);
         std::vector<cf32> blk(8192);
@@ -149,6 +153,104 @@ int main() {
             CHECK(std::fabs(t.peakHz - 101.3e6) < 2e4, "peak at %.0f", t.peakHz);
             CHECK(t.blocksBad == 0, "gaps");
         }
+    }
+    {   // the step order (saStepOrder): every step once, and within a window every tune stays within reach of the window's first, so a radio
+        // that calibrates whenever it tunes more than 100 MHz from its last calibration (an AD9361) does so once a window
+        auto calibrations = [](const std::vector<double>& v) {
+            int n = 0;
+            double cal = -1e12;
+            for (double f : v) if (std::fabs(f - cal) > 100e6) { n++; cal = f; }
+            return n;
+        };
+        std::vector<double> lin;
+        for (double c = 1e6 + 7.5e6; c - 7.5e6 < 6000e6; c += 15e6) lin.push_back(c);   // 20 Msps: 15 MHz steps over 1 - 6000 MHz
+        const std::vector<double> o = saStepOrder(lin);
+        std::vector<double> s = o;
+        std::sort(s.begin(), s.end());
+        CHECK(s == lin, "the order is a permutation (%zu of %zu steps)", o.size(), lin.size());
+        const int a = calibrations(lin), b = calibrations(o);
+        CHECK(a >= 55 && b <= 32, "calibrations: in frequency order %d, in step order %d", a, b);
+        CHECK(saStepOrder({}).empty() && saStepOrder({5e6}) == std::vector<double>{5e6}, "no step / one step");
+        CHECK(saStepOrder({100e6, 300e6}) == (std::vector<double>{100e6, 300e6}), "steps far apart keep their order");
+        CHECK(saStepOrder({100e6, 150e6, 190e6, 250e6}) == (std::vector<double>{190e6, 100e6, 150e6, 250e6}), "a window starts at its highest step within reach");
+    }
+    {   // the step plan inside what the radio tunes to (a B210's LO: 50-6000 MHz); 20 Msps steps of 15 MHz over 1-6000 MHz
+        double a = 0, b = 0;
+        std::vector<double> p = saStepPlan(1e6, 6000e6, 15e6, 0, 0, &a, &b);
+        CHECK(p.size() == 400 && p.front() == 8.5e6 && a == 1e6 && b == 6000e6, "no range: %zu steps from %.0f", p.size(), p.empty() ? 0.0 : p.front());
+        p = saStepPlan(1e6, 6000e6, 15e6, 50e6, 6000e6, &a, &b);
+        bool inside = true, sorted = true;
+        for (size_t i = 0; i < p.size(); i++) { inside = inside && p[i] >= 50e6 && p[i] <= 6000e6; if (i) sorted = sorted && p[i] > p[i - 1]; }
+        CHECK(inside && sorted && p.front() == 50e6 && a == 42.5e6 && b == 6000e6, "B210: %zu steps, first %.1f MHz, covers %.1f-%.1f MHz", p.size(), p.front() / 1e6, a / 1e6, b / 1e6);
+        CHECK(p.back() + 7.5e6 >= 6000e6, "the top still covered");
+        p = saStepPlan(1e6, 6000e6, 15e6, 24e6, 1766e6, &a, &b);
+        CHECK(p.front() == 24e6 && p.back() == 1766e6 && a == 16.5e6 && b == 1773.5e6, "both ends: %.1f-%.1f MHz", a / 1e6, b / 1e6);
+        p = saStepPlan(1e6, 30e6, 15e6, 50e6, 6000e6, &a, &b);
+        CHECK(p.size() == 1 && p[0] == 50e6 && a == b, "nothing reachable: one step at the range's end, nothing covered");
+        p = saStepPlan(1e6, 6000e6, 15e6, 6000e6, 50e6, &a, &b);
+        CHECK(p.size() == 400 && a == 1e6, "a reversed range is not a range");
+    }
+    {   // stepped receiver on a radio that tunes from 103 MHz: swept 100 .. 106 MHz at 2 Msps, the bins below 102.25 MHz stay empty
+        SpecanReceiver rx;
+        double radioHz = 0, lowest = 1e12;
+        rx.configure(2e6);
+        rx.setBinHz(10e3);
+        rx.setRange(100e6, 106e6);
+        rx.setTuneRange(103e6, 6000e6);
+        rx.setRetuneCallback([&](double hz) { radioHz = hz; lowest = std::min(lowest, hz); rx.inputFresh(); return true; });
+        std::mt19937 rng(5);
+        dect2::normal_distribution<float> g(0, 0.003f);
+        std::vector<cf32> blk(8192);
+        double ph = 0;
+        SpecanTelemetry t;
+        bool got = false;
+        for (int it = 0; it < 4000 && !got; it++) {
+            for (auto& v : blk) {
+                v = cf32{g(rng), g(rng)};
+                if (std::fabs(104.2e6 - radioHz) < 1e6) { ph += 2 * M_PI * (104.2e6 - radioHz) / 2e6; v += 0.1f * cf32((float)std::cos(ph), (float)std::sin(ph)); }
+            }
+            rx.feed(blk.data(), blk.size());
+            got = rx.telemetry(t, 0) && t.blocksOk >= 2;
+        }
+        CHECK(got, "no sweep (tune range)");
+        if (got) {
+            SaGrid gr = saMakeGrid(t.loHz, t.loHz + t.binHz * t.live.size(), t.binHz);
+            auto at = [&](double hz) { return t.live[(size_t)gr.index(hz)]; };
+            printf("  tune range: %d steps, lowest centre %.2f MHz, 101 MHz %.1f, 102.5 MHz %.1f, 104.2 MHz %.1f\n", t.steps, lowest / 1e6, at(101e6), at(102.5e6), at(104.2e6));
+            CHECK(lowest >= 103e6, "a step below the radio's range: %.0f", lowest);
+            CHECK(at(100.5e6) == -200 && at(102.2e6) == -200, "below the reach: empty");
+            CHECK(at(102.5e6) > -150 && at(105.5e6) > -150, "the reachable part has data");
+            CHECK(std::fabs(at(104.2e6) + 20) < 3, "tone %.1f", at(104.2e6));
+            CHECK(t.blocksBad == 0, "the unreachable bins are not counted as gaps");
+        }
+    }
+    {   // the settling after a retune: 4 ms and 32768 samples unless the radio says how long it is (IqSource::retuneSettleSeconds)
+        auto samplesPerSweep = [](double settleSec) {
+            SpecanReceiver rx;
+            rx.configure(2e6);
+            rx.setBinHz(10e3);
+            rx.setRange(100e6, 106e6);   // 4 steps
+            rx.setRetuneSettle(settleSec);
+            rx.setRetuneCallback([&](double) { rx.inputFresh(); return true; });
+            std::mt19937 rng(5);
+            dect2::normal_distribution<float> g(0, 0.003f);
+            std::vector<cf32> blk(256);
+            SpecanTelemetry t;
+            size_t fed = 0, first = 0;
+            for (int it = 0; it < 20000; it++) {
+                for (auto& v : blk) v = cf32{g(rng), g(rng)};
+                rx.feed(blk.data(), blk.size());
+                fed += blk.size();
+                if (!rx.telemetry(t, 0)) continue;
+                if (t.blocksOk == 1 && !first) first = fed;
+                if (t.blocksOk >= 2) return fed - first;   // one whole sweep
+            }
+            return (size_t)0;
+        };
+        const size_t dflt = samplesPerSweep(-1), quick = samplesPerSweep(0.001);
+        const double saved = (double)dflt - (double)quick, want = 4 * (2e6 * 0.003 + 32768);   // per step: 8000 + 32768 against 2000 samples
+        printf("  settling: %zu samples a sweep by default, %zu with the radio's 1 ms\n", dflt, quick);
+        CHECK(dflt > 0 && quick > 0 && std::fabs(saved - want) < 4 * 256 + 1, "a sweep took %zu samples by default and %zu with 1 ms of settling (%.0f fewer, want %.0f)", dflt, quick, saved, want);
     }
     printf(fails ? "specan dsp: %d FAILED\n" : "specan dsp: all passed\n", fails);
     return fails ? 1 : 0;

@@ -4,6 +4,7 @@
 // Switching mode while the radio runs (stop, new standard, start at the new mode's own rate) must leave samples flowing: after every switch of
 // ADS-B -> DMR -> FM -> DMR the spectrum frames keep coming, at the rate of the new mode, on the built-in test signal of that mode.
 #include "dect2/engine/engine.h"
+#include "dect2/general/general_rx.h"
 #include "dect2/engine/mode_tuning.h"
 #include <chrono>
 #include <cmath>

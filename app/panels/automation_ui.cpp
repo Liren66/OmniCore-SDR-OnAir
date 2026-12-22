@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Automations: rules ("when this happens, do that") and Lua scripts that act on what the receivers decode. The rules are built from
+// Decode > Alerts > Automations: rules ("when this happens, do that") and Lua scripts that act on what the receivers decode. The rules are built from
 // drop-down lists; an expression and a script editor are there for the rest. Recipes are single JSON files in <data folder>/automations.
 // The engine itself (events, rules, limits, the sandbox) is in core/src/automation; the actions are in automation_sink.cpp.
+#include "dect2/common/incognito.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../ui/ui_common.h"
 #include "dect2/common/diag.h"
 #include "automation_internal.h"
@@ -90,13 +92,13 @@ std::string& nameOf(Item& i) { return i.r.kind == Recipe::KindRule ? i.r.rule.na
 void saveItem(Item& i) {
     std::error_code ec;
     fs::create_directories(pth(dirPath()), ec);
-    std::ofstream f(pth(dirPath() + "/" + idOf(i) + ".json"), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(pth(dirPath() + "/" + idOf(i) + ".json"), std::ios::binary | std::ios::trunc);
     if (f) f << au::recipeToText(i.r);
 }
 void saveConfirmed() {
     std::error_code ec;
     fs::create_directories(pth(dirPath()), ec);
-    std::ofstream f(pth(confirmPath()), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(pth(confirmPath()), std::ios::binary | std::ios::trunc);
     for (const std::string& c : S.confirmed) f << c << "\n";
 }
 
@@ -665,14 +667,13 @@ void recipesPopup() {
 void deleteSelected() {
     if (S.sel < 0 || S.sel >= (int)S.items.size()) return;
     std::error_code ec;
-    fs::remove(pth(dirPath() + "/" + idOf(S.items[(size_t)S.sel]) + ".json"), ec);
+    dect2::saveRemove(pth(dirPath() + "/" + idOf(S.items[(size_t)S.sel]) + ".json"), ec);
     S.items.erase(S.items.begin() + S.sel);
     S.sel = -1; S.deleteAsk = -1; S.dirty = true;
 }
 
 void windowPanel(App& a) {
-    firstWindowSize(980 * gUi, 640 * gUi);
-    if (!ImGui::Begin(trw("Automations"), &a.automationOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::automationOpen)) { ImGui::End(); return; }
     if (ImGui::Button(tr("New rule"))) addItem(newRule());
     ImGui::SameLine();
     if (ImGui::Button(tr("New script"))) addItem(newScript());
@@ -696,7 +697,7 @@ void windowPanel(App& a) {
         Item& it = S.items[(size_t)S.sel];
         const std::string p = plat::saveFileDialog((idOf(it) + ".json").c_str());
         if (!p.empty()) {
-            std::ofstream f(pth(p), std::ios::binary | std::ios::trunc);
+            dect2::SaveStream f(pth(p), std::ios::binary | std::ios::trunc);
             Recipe copy = it.r;
             if (copy.kind == Recipe::KindRule) copy.rule.enabled = true; else copy.script.enabled = true;
             if (f) { f << au::recipeToText(copy); S.msg = std::string(tr("Saved to")) + " " + p; } else { DIAG(737493, "Writing the automation recipe file %s failed (the folder may be read-only), so the recipe was not exported.", p.c_str()); S.msg = tr("Cannot write the file."); }

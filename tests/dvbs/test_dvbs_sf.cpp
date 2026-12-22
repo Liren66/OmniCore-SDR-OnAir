@@ -1,6 +1,6 @@
 // DVB-S2X super-frames (Annex E): the sequences, the stripper on generated super-framed symbols (format 0 with and without super-frame pilots, format 1, noise and a
 // carrier offset), a carrier without super-frames passed through unchanged, and the whole receiver on a super-framed signal. The tests follow those of DecSAT (Arclamp,
-// GPL-3.0-or-later), whose super-frame code this is adapted from.
+// GPL-3.0-or-later).
 #include "../../core/src/dvbs/dvbs_sf.h"
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbs/dvbs_rx.h"
@@ -92,10 +92,31 @@ int main() {
         const auto x = superframed(0, false, 4 * (size_t)kSfl, 0.0, 12.0, -1);
         SfStripper st;
         std::vector<cf32> out;
+        bool bypassed = false;
+        for (size_t i = 0; i < x.size(); i += 16384) {
+            const size_t n = std::min<size_t>(16384, x.size() - i);
+            if (st.passthrough()) {
+                CHECK(out.size() == i, "pass-through starts only after all buffered symbols were released");
+                out.insert(out.end(), x.data() + i, x.data() + i + n);
+                bypassed = true;
+            } else st.push(x.data() + i, n, out);
+        }
+        const SfView v = st.view();
+        CHECK(!v.locked && v.noneFound && bypassed, "a carrier without super-frames: pass-through reached");
+        CHECK(out.size() == x.size() && memcmp(out.data(), x.data(), x.size() * sizeof(cf32)) == 0, "passed through unchanged");
+        st.reset();
+        CHECK(!st.passthrough(), "reset re-enables super-frame acquisition");
+    }
+    // super-frames that begin after the first search ended are still found
+    {
+        auto x = superframed(0, false, 3 * (size_t)kSfl, 0.001, 12.0, -1);
+        const auto y = superframed(0, true, 6 * (size_t)kSfl, 0.001, 12.0, 0);
+        x.insert(x.end(), y.begin(), y.end());
+        SfStripper st;
+        std::vector<cf32> out;
         runStripper(x, st, out);
         const SfView v = st.view();
-        CHECK(!v.locked && v.noneFound, "a carrier without super-frames: none found");
-        CHECK(out.size() == x.size() && memcmp(out.data(), x.data(), x.size() * sizeof(cf32)) == 0, "passed through unchanged");
+        CHECK(v.locked && !v.noneFound && v.format == 0 && v.pilots && out.size() < x.size(), "late super-frames: locked %d none %d format %d pilots %d", v.locked, v.noneFound, v.format, v.pilots);
     }
     // the whole receiver on a super-framed signal: format 0 with and without super-frame pilots
     for (int pil = 0; pil < 3; pil++) {

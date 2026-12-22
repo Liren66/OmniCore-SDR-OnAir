@@ -4,6 +4,7 @@
 // Auracast (Bluetooth LE Audio broadcast) screens, receive only: the broadcasts heard (name, language, program info, public or encrypted, codec, signal)
 // and Listen, which plays the LC3 sound of one broadcast. Encrypted broadcasts play only with the Broadcast Code the user types in.
 #include "app.h"
+#include "../ui/typography.h"
 #include "dect2/common/diag.h"
 #include "gfx/gfx.h"
 #include "i18n/i18n.h"
@@ -111,7 +112,7 @@ void tab(App& a) {
         ImGui::EndTable();
     }
     if (bc.empty()) ImGui::TextDisabled("%s", tr("no broadcast yet"));
-    if (ImGui::CollapsingHeader(trw("Listen"), ImGuiTreeNodeFlags_DefaultOpen)) listen(a, bc);
+    if (typo::collapsingHeader(trw("Listen"), ImGuiTreeNodeFlags_DefaultOpen)) listen(a, bc);
 }
 
 void list(App& a) {

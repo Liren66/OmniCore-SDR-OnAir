@@ -5,6 +5,7 @@
 // Wide-band scenes are made in one-second chunks so that a 2 Msps run does not hold hundreds of megabytes.
 #pragma once
 #include "x40_gen2.h"
+#include <random>
 #include <functional>
 #include <map>
 

@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adswill.onair.Label
 import io.github.adswill.onair.LocalPalette
-import io.github.adswill.onair.LocalTextFamily
+import io.github.adswill.onair.Sans
 import io.github.adswill.onair.Mono
 import io.github.adswill.onair.PanelButton
 import io.github.adswill.onair.R
@@ -91,7 +91,7 @@ fun CodecsScreen(vm: ReceiverViewModel, modifier: Modifier = Modifier) {
 private fun CodecRow(c: CodecEntry, vm: ReceiverViewModel) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(p.panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(c.name, color = p.text, fontFamily = LocalTextFamily.current, fontSize = 14.sp)
+        Text(c.name, color = p.text, fontFamily = Sans, fontSize = 14.sp)
         Text(
             stringResource(if (c.installed) R.string.codecs_installed else R.string.codecs_not_installed),
             color = if (c.installed) p.ok else p.warn, fontFamily = Mono, fontSize = 12.sp,

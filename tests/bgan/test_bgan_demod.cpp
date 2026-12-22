@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <vector>
 using namespace dect2; using namespace dect2::bgan;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("FAIL %d: ", __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
@@ -51,6 +52,20 @@ static double nominalCn0(int bi) {
 int main(int argc, char** argv) {
     bool sweep = argc > 1 && !std::strcmp(argv[1], "sweep");
     if (!sweep) {
+        {   // a channel too narrow for the symbol rate, then a symbol rate no bearer has: configure refuses, and feeding noise afterwards is safe (the
+            // manager feeds such carriers; the engine fuzz test aborted in the search on an empty bearer list)
+            std::mt19937 rng(7);
+            std::normal_distribution<float> n(0, 1);
+            std::vector<cf32> buf(200000);
+            for (auto& v : buf) v = cf32(n(rng), n(rng));
+            BearerDemod d;
+            CHECK(!d.configure(1.0 * bearer(0).symRate, bearer(0).symRate), "a rate below 2.2 symbols was accepted");
+            d.feed(buf.data(), buf.size());
+            CHECK(!d.configure(100000.0, 12345), "a symbol rate no bearer has was accepted");
+            d.feed(buf.data(), buf.size());
+            CHECK(d.status().frames == 0, "frames from an unconfigured demodulator");
+            std::printf("refused rates: fed safely\n");
+        }
         for (int bi = 0; bi < bearerCount(); bi++) {
             const Bearer& b = bearer(bi);
             const Res r = run(bi, 8, nominalCn0(bi) + 6, 1.2, 150.0, 0, 0, 0, 2.0, uint32_t(bi + 1));

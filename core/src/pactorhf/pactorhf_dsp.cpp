@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "dect2/common/mathconst.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/pactorhf/pactorhf_tel.h"
 
 namespace dect2 { namespace pactorhf {
@@ -17,15 +18,22 @@ namespace {
 using dect2::math::kPi;
 using cd = std::complex<double>;
 
-// x * exp(-j 2 pi fc t)
+// x * exp(-j 2 pi fc t): the phase of a block's first sample times a table of its steps
 void mixDown(const float* x, size_t n, double fc, std::vector<cd>& z) {
     z.resize(n);
-    const cd rot = std::polar(1.0, -2 * kPi * fc / kFs);
-    cd ph(1, 0);
-    for (size_t i = 0; i < n; i++) {
-        z[i] = ph * (double)x[i];
-        ph *= rot;
-        if ((i & 1023) == 1023) ph /= std::abs(ph);
+    constexpr size_t B = 256;
+    const double w = -2 * kPi * fc / kFs;
+    double tc[B], ts[B];
+    for (size_t k = 0; k < B; k++) { tc[k] = std::cos(w * (double)k); ts[k] = std::sin(w * (double)k); }
+    double* o = reinterpret_cast<double*>(z.data());
+    for (size_t i = 0; i < n; i += B) {
+        const double c0 = std::cos(w * (double)i), s0 = std::sin(w * (double)i);
+        const size_t m = std::min(B, n - i);
+        for (size_t k = 0; k < m; k++) {
+            const double v = x[i + k];
+            o[2 * (i + k)] = (c0 * tc[k] - s0 * ts[k]) * v;
+            o[2 * (i + k) + 1] = (c0 * ts[k] + s0 * tc[k]) * v;
+        }
     }
 }
 
@@ -100,17 +108,86 @@ void fftInPlace(std::vector<cd>& a) {
     }
 }
 
+constexpr int kLanes = 8;    // frequencies the searches take at once
+constexpr int kTurn = 80;    // samples after which the 100 and the 1800 baud lines repeat at 8 kHz
+
+struct LineTable {
+    double c[kTurn], s[kTurn];
+    explicit LineTable(double baud) {
+        for (int i = 0; i < kTurn; i++) { const double a = -2 * kPi * baud * i / kFs; c[i] = std::cos(a); s[i] = std::sin(a); }
+    }
+};
+
+struct LaneSums { double e[kLanes], ee[kLanes], c[kLanes], s[kLanes]; };
+
+// mixDown(), boxcar() and the sums of lineStat() at kLanes frequencies in one pass; w: the boxcar's width (below 64). mixed: the mixed samples
+// too, kLanes real and kLanes imaginary parts a sample (may be null)
+DECT2_SIMD_BODY void envelopeLanesBody(const float* x, size_t n, const double* fc, size_t w, const LineTable& line, LaneSums& out, double* mixed) {
+    constexpr int L = kLanes;
+    double ringR[64][L] = {}, ringI[64][L] = {};
+    double stepR[L], stepI[L], pr[L], pi[L], ar[L] = {}, ai[L] = {};
+    double se[L] = {}, see[L] = {}, sc[L] = {}, ss[L] = {};
+    for (int l = 0; l < L; l++) { const double a = -2 * kPi * fc[l] / kFs; stepR[l] = std::cos(a); stepI[l] = std::sin(a); pr[l] = 1; pi[l] = 0; }
+    size_t m = (w - 1 - w / 2) % (size_t)kTurn;
+    for (size_t i = 0; i < n + w / 2; i++) {
+        const double v = i < n ? (double)x[i] : 0.0;
+        double nr[L], ni[L];
+        for (int l = 0; l < L; l++) { nr[l] = pr[l] * v; ni[l] = pi[l] * v; }
+        const double* oldR = ringR[(i - w) & 63];   // zero before the first w samples
+        const double* oldI = ringI[(i - w) & 63];
+        for (int l = 0; l < L; l++) { ar[l] += nr[l] - oldR[l]; ai[l] += ni[l] - oldI[l]; }
+        std::copy(nr, nr + L, ringR[i & 63]);
+        std::copy(ni, ni + L, ringI[i & 63]);
+        if (mixed && i < n) { std::copy(nr, nr + L, mixed + 2 * L * i); std::copy(ni, ni + L, mixed + 2 * L * i + L); }
+        for (int l = 0; l < L; l++) { const double t = pr[l] * stepR[l] - pi[l] * stepI[l]; pi[l] = pr[l] * stepI[l] + pi[l] * stepR[l]; pr[l] = t; }
+        if ((i & 1023) == 1023) for (int l = 0; l < L; l++) { const double g = 1.0 / std::sqrt(pr[l] * pr[l] + pi[l] * pi[l]); pr[l] *= g; pi[l] *= g; }
+        if (i + 1 < w) continue;
+        const double lc = line.c[m], ls = line.s[m];
+        if (++m == (size_t)kTurn) m = 0;
+        for (int l = 0; l < L; l++) {
+            const double e = ar[l] * ar[l] + ai[l] * ai[l];
+            se[l] += e; see[l] += e * e; sc[l] += e * lc; ss[l] += e * ls;
+        }
+    }
+    for (int l = 0; l < L; l++) { out.e[l] = se[l]; out.ee[l] = see[l]; out.c[l] = sc[l]; out.s[l] = ss[l]; }
+}
+DECT2_AVX2_DISPATCH(void, envelopeLanes, (const float* x, size_t n, const double* fc, size_t w, const LineTable& line, LaneSums& out, double* mixed), (x, n, fc, w, line, out, mixed))
+
+// the 100 baud line of the envelope at one frequency: lineStat() and its phase, and the mean of the envelope
+struct Line { double stat = 0, mean = 0; cd c; };
+
+// up to kLanes frequencies at once
+void lines100(const float* x, size_t n, const double* fcs, size_t nf, Line* out, double* mixed = nullptr) {
+    static const LineTable line(100);
+    double fc[kLanes];
+    for (size_t l = 0; l < (size_t)kLanes; l++) fc[l] = fcs[std::min(l, nf - 1)];
+    LaneSums t;
+    envelopeLanes(x, n, fc, (size_t)boxWidth(100), line, t, mixed);
+    double pc = 0, ps = 0;   // the sum of the line itself, to take the mean out: whole turns add up to nothing
+    for (size_t i = 0; i < n % (size_t)kTurn; i++) { pc += line.c[i]; ps += line.s[i]; }
+    for (size_t l = 0; l < nf; l++) {
+        Line& o = out[l];
+        o.mean = t.e[l] / (double)std::max<size_t>(1, n);
+        const double var = t.ee[l] - o.mean * t.e[l];
+        o.c = cd(t.c[l] - o.mean * pc, t.s[l] - o.mean * ps);
+        o.stat = var <= 1e-30 ? 0.0 : std::norm(o.c) / var;
+    }
+}
+
+std::vector<Line> linesAt(const float* x, size_t n, const std::vector<double>& fcs) {
+    std::vector<Line> out(fcs.size());
+    for (size_t i = 0; i < fcs.size(); i += kLanes) lines100(x, n, &fcs[i], std::min<size_t>(kLanes, fcs.size() - i), &out[i]);
+    return out;
+}
+
 struct Peak { double hz, db, pw = 0; };
 
-std::vector<Peak> scanLines(const float* x, size_t n, double lo, double hi, double step, double baud) {
+std::vector<Peak> scanLines(const float* x, size_t n, double lo, double hi, double step) {
+    std::vector<double> fcs;
+    for (double fc = lo; fc <= hi + 1e-9; fc += step) fcs.push_back(fc);
+    const std::vector<Line> li = linesAt(x, n, fcs);
     std::vector<Peak> all;
-    std::vector<double> e;
-    for (double fc = lo; fc <= hi + 1e-9; fc += step) {
-        envelopeOf(x, n, fc, baud, e);
-        double m = 0;
-        for (double v : e) m += v;
-        all.push_back({fc, toDb(lineStat(e, baud)), m / (double)std::max<size_t>(1, e.size())});
-    }
+    for (size_t i = 0; i < fcs.size(); i++) all.push_back({fcs[i], toDb(li[i].stat), li[i].mean});
     return all;
 }
 
@@ -129,16 +206,16 @@ std::vector<Peak> localMaxima(const std::vector<Peak>& a, double minDb, int half
     return out;
 }
 
-// refine a carrier frequency by the line strength (parabolic over +-12 Hz in 3 Hz steps)
-double refineLine(const float* x, size_t n, double fc, double baud) {
-    std::vector<double> e;
-    double bestF = fc, bestV = -1;
-    for (double f = fc - 12; f <= fc + 12.01; f += 3) {
-        envelopeOf(x, n, f, baud, e);
-        const double v = lineStat(e, baud);
-        if (v > bestV) { bestV = v; bestF = f; }
+// refine the carrier frequencies by the line strength (+-12 Hz in 3 Hz steps)
+void refineLines(const float* x, size_t n, std::vector<Peak>& pk) {
+    std::vector<double> fcs;
+    for (const Peak& p : pk) for (int k = 0; k < 9; k++) fcs.push_back(p.hz - 12 + 3 * k);
+    const std::vector<Line> li = linesAt(x, n, fcs);
+    for (size_t i = 0; i < pk.size(); i++) {
+        size_t b = 9 * i;
+        for (size_t k = 9 * i; k < 9 * i + 9; k++) if (li[k].stat > li[b].stat) b = k;
+        pk[i].hz = fcs[b];
     }
-    return bestF;
 }
 
 struct Timing { double t0 = 0, sps = 80; double ppm = 0; double snrDb = 0; };
@@ -200,22 +277,24 @@ Timing findTiming(const std::vector<std::vector<double>>& envs, double baud) {
 
 double wrapPi(double a) { while (a > kPi) a -= 2 * kPi; while (a < -kPi) a += 2 * kPi; return a; }
 
-struct SymbolRun {
-    std::vector<cd> s;      // symbol samples
-};
+// the weights of a symbol's samples -w/2 .. w/2 - 1: a raised-cosine taper, or all alike
+std::vector<double> taper(int w, bool rect) {
+    std::vector<double> t;
+    for (int i = -(w / 2); i < w / 2; i++) t.push_back(rect ? 1.0 : 0.5 + 0.5 * std::cos(kPi * (i + 0.5) / (w / 2.0 + 0.5)));
+    return t;
+}
 
-// integrate one symbol at time t (samples, fractional) over w samples with a raised-cosine taper
-cd symbolAt(const std::vector<cd>& z, double t, int w, bool rect = false) {
-    const long c = (long)std::floor(t);
-    cd acc(0, 0);
-    double sw = 0;
-    for (int i = -w / 2; i < w / 2; i++) {
-        const long j = c + i;
-        if (j < 0 || j >= (long)z.size()) continue;
-        const double wt = rect ? 1.0 : 0.5 + 0.5 * std::cos(kPi * (i + 0.5) / (w / 2.0 + 0.5));
-        acc += z[(size_t)j] * wt; sw += wt;
+// integrate one symbol at time t (samples, fractional) with the weights of taper()
+cd symbolAt(const std::vector<cd>& z, double t, const std::vector<double>& wt) {
+    const long first = (long)std::floor(t) - (long)(wt.size() / 2);
+    const double* v = reinterpret_cast<const double*>(z.data());
+    const long lo = std::max(0L, -first), hi = std::min((long)wt.size(), (long)z.size() - first);
+    double re = 0, im = 0, sw = 0;
+    for (long i = lo; i < hi; i++) {
+        const double g = wt[(size_t)i];
+        re += v[2 * (first + i)] * g; im += v[2 * (first + i) + 1] * g; sw += g;
     }
-    return sw > 0 ? acc / sw : acc;
+    return sw > 0 ? cd(re / sw, im / sw) : cd(re, im);
 }
 
 } // namespace
@@ -233,35 +312,47 @@ int levelForCarriers(int n) {
 namespace {
 
 // How well one carrier frequency fits a D-PSK signal: the 4th power of the differential phases (ambiguous by baud / 4 = 25 Hz, so the caller keeps
-// the search within +- 12 Hz of a good guess) times the power squared. Timing is found on the segment itself.
-double scoreCarrier(const float* x, size_t n, double f, size_t segN, bool rect = false) {
-    const int win = rect ? 67 : 56;
+// the search within +- 12 Hz of a good guess) times the power squared. Timing is found on the segment itself. One score a frequency.
+std::vector<double> scoreCarriers(const float* x, size_t n, const std::vector<double>& fs, size_t segN, bool rect = false) {
     segN = std::min(n, segN);
-    std::vector<double> e;
-    envelopeOf(x, segN, f, 100, e);
-    cd c;
-    lineStat(e, 100, &c);
-    double t0 = -std::arg(c) / (2 * kPi) * 80;
-    while (t0 < 48) t0 += 80;
-    std::vector<cd> z;
-    mixDown(x, segN, f, z);
-    cd acc(0, 0); double pw = 0; size_t kk = 0;
-    cd prev = symbolAt(z, t0, win, rect);
-    for (double t = t0 + 80; t + 40 < (double)segN; t += 80) {
-        const cd sk = symbolAt(z, t, win, rect);
-        const cd dd = sk * std::conj(prev);
-        acc += std::pow(dd / (std::abs(dd) + 1e-12), 4); pw += std::norm(sk);
-        prev = sk; kk++;
+    const std::vector<double> wt = taper(rect ? 67 : 56, rect);
+    double sw = 0;
+    for (double g : wt) sw += g;
+    const long half = (long)(wt.size() / 2);
+    std::vector<double> out(fs.size(), 0.0), mixed(segN * 2 * kLanes);
+    for (size_t b = 0; b < fs.size(); b += kLanes) {
+        const size_t nf = std::min<size_t>(kLanes, fs.size() - b);
+        Line li[kLanes];
+        lines100(x, segN, &fs[b], nf, li, mixed.data());
+        double t0[kLanes], pw[kLanes] = {}; size_t kk[kLanes] = {};
+        cd prev[kLanes], acc[kLanes];
+        for (size_t l = 0; l < nf; l++) { t0[l] = -std::arg(li[l].c) / (2 * kPi) * 80; while (t0[l] < 48) t0[l] += 80; }
+        // symbol by symbol over the frequencies: their samples lie side by side
+        for (size_t k = 0; (double)k * 80 < (double)segN; k++) for (size_t l = 0; l < nf; l++) {
+            const double t = t0[l] + 80.0 * (double)k;
+            if (t + 40 >= (double)segN) continue;
+            const double* v = &mixed[(size_t)((long)std::floor(t) - half) * 2 * kLanes + l];
+            double re = 0, im = 0;
+            for (size_t i = 0; i < wt.size(); i++) { re += v[i * 2 * kLanes] * wt[i]; im += v[i * 2 * kLanes + kLanes] * wt[i]; }
+            const cd sk(re / sw, im / sw);
+            if (k) {
+                const double dr = sk.real() * prev[l].real() + sk.imag() * prev[l].imag(), di = sk.imag() * prev[l].real() - sk.real() * prev[l].imag();
+                const double g = 1.0 / (std::sqrt(dr * dr + di * di) + 1e-12), ur = dr * g, ui = di * g;
+                const double qr = ur * ur - ui * ui, qi = 2 * ur * ui;   // squared twice: the 4th power
+                acc[l] += cd(qr * qr - qi * qi, 2 * qr * qi);
+                pw[l] += std::norm(sk); kk[l]++;
+            }
+            prev[l] = sk;
+        }
+        for (size_t l = 0; l < nf; l++) if (kk[l]) { const double pm = pw[l] / (double)kk[l]; out[b + l] = std::abs(acc[l]) / (double)kk[l] * pm * pm; }
     }
-    if (!kk) return 0;
-    const double pm = pw / (double)kk;
-    return std::abs(acc) / (double)kk * pm * pm;
+    return out;
 }
 
 // -------------------------------------------------------------------- the 100 baud multi-carrier demodulator
 void demod100(const float* x, size_t n, const std::vector<double>& fcs, Analysis& a, bool rect) {
     const double baud = 100;
-    const int w = rect ? 67 : boxWidth(baud);
+    const std::vector<double> wt = taper(rect ? 67 : boxWidth(baud), rect);
     std::vector<std::vector<double>> envs(fcs.size());
     for (size_t c = 0; c < fcs.size(); c++) envelopeOf(x, n, fcs[c], baud, envs[c]);
     Timing tm = findTiming(envs, baud);
@@ -279,17 +370,19 @@ void demod100(const float* x, size_t n, const std::vector<double>& fcs, Analysis
         std::vector<double> d(K ? K - 1 : 0);
         for (int it = 0; it < 7; it++) {
             mixDown(x, n, fc, z);
-            for (size_t k = 0; k < K; k++) sy[k] = symbolAt(z, tm.t0 + (double)k * tm.sps, w, rect);
-            // differential phases (power weighted off: all symbols count equally by phase only)
-            for (size_t k = 1; k < K; k++) d[k - 1] = std::arg(sy[k] * std::conj(sy[k - 1]));
-            auto R = [&](int m, double* ang) {
-                cd s(0, 0);
-                for (double v : d) s += std::polar(1.0, m * v);
-                if (ang) *ang = std::arg(s) / m;
-                return d.empty() ? 0.0 : std::abs(s) / (double)d.size();
-            };
+            for (size_t k = 0; k < K; k++) sy[k] = symbolAt(z, tm.t0 + (double)k * tm.sps, wt);
+            // the 2nd, 4th, 8th and 16th powers of the phase steps (power weighted off: all symbols count equally by phase only)
+            double pr[4] = {}, pi[4] = {};
+            for (size_t k = 1; k < K; k++) {
+                const double ar = sy[k].real(), ai = sy[k].imag(), br = sy[k - 1].real(), bi = sy[k - 1].imag();
+                double ur = ar * br + ai * bi, ui = ai * br - ar * bi;
+                const double g = std::sqrt(ur * ur + ui * ui);
+                if (g > 0) { ur /= g; ui /= g; } else { ur = 1; ui = 0; }
+                for (int q = 0; q < 4; q++) { const double t = ur * ur - ui * ui; ui = 2 * ur * ui; ur = t; pr[q] += ur; pi[q] += ui; }
+            }
+            auto R = [&](int q, double* ang) { *ang = std::atan2(pi[q], pr[q]) / (double)(2 << q); return d.empty() ? 0.0 : std::hypot(pr[q], pi[q]) / (double)d.size(); };
             double a2, a4, a8, a16;
-            const double r2 = R(2, &a2), r4 = R(4, &a4), r8 = R(8, &a8), r16 = R(16, &a16);
+            const double r2 = R(0, &a2), r4 = R(1, &a4), r8 = R(2, &a8), r16 = R(3, &a16);
             // the carrier frequency comes from the 4th power (valid for 2 and 4 phase steps) while it is still off; the order is only decided
             // when that has converged (a constant phase step per symbol would otherwise look like 8 or 16 steps)
             const double hzErr4 = a4 * baud / (2 * kPi);
@@ -305,6 +398,7 @@ void demod100(const float* x, size_t n, const std::vector<double>& fcs, Analysis
             if (std::abs(hzErr) < 0.15) break;
             fc += hzErr;
         }
+        for (size_t k = 1; k < K; k++) d[k - 1] = std::arg(sy[k] * std::conj(sy[k - 1]));
         // final symbols
         const double step = 2 * kPi / order;
         double angRes = 0;
@@ -353,17 +447,21 @@ void findFrames(Analysis& a) {
     struct Cand { int lag; double score; double mean; };
     std::vector<Cand> cands;
     const size_t maxLag = std::min<size_t>(K / 5, 3000);
-    std::vector<double> prof, cnt;
+    std::vector<uint16_t> prof, cnt;
     for (size_t L = 40; L <= maxLag; L++) {
         prof.assign(L, 0); cnt.assign(L, 0);
         double tot = 0, totN = 0;
         for (size_t c : use) {
-            const auto& s = a.car[c].sym;
-            for (size_t k = 1; k + L < K; k++) {
-                const double eq = s[k] == s[k + L] ? 1.0 : 0.0;
-                prof[k % L] += eq; cnt[k % L] += 1; tot += eq; totN += 1;
+            const uint8_t* s = a.car[c].sym.data();
+            for (size_t k = 1; k + L < K;) {   // one turn of the lag at a time
+                const size_t at = k % L, m = std::min(L - at, K - L - k);
+                uint16_t* pf = &prof[at]; uint16_t* pn = &cnt[at];
+                for (size_t i = 0; i < m; i++) pf[i] = (uint16_t)(pf[i] + (s[k + i] == s[k + L + i]));
+                for (size_t i = 0; i < m; i++) pn[i]++;
+                k += m;
             }
         }
+        for (size_t i = 0; i < L; i++) { tot += prof[i]; totN += cnt[i]; }
         if (totN < 4.0 * L * (double)use.size()) continue;
         // best cyclic window, as a z-score against chance (the number of comparisons differs with the lag)
         double bestZ = -1e9, bestMean = 0;
@@ -375,7 +473,9 @@ void findFrames(Analysis& a) {
         auto zOf = [&](double e, double c) { return c > 0 ? (e - ch * c) / std::sqrt(c * ch * (1 - ch)) : -1e9; };
         bestZ = zOf(se, sc); bestMean = sc > 0 ? se / sc : 0;
         for (size_t i = 1; i < L; i++) {
-            se += pe[(i + win - 1) % L] - pe[(i - 1) % L]; sc += pc[(i + win - 1) % L] - pc[(i - 1) % L];
+            size_t in = i + win - 1;
+            if (in >= L) in -= L;   // a lag is longer than the window
+            se += pe[in] - pe[i - 1]; sc += pc[in] - pc[i - 1];
             const double z = zOf(se, sc);
             if (z > bestZ) { bestZ = z; bestMean = se / sc; }
         }
@@ -436,7 +536,7 @@ bool analyse100(const float* x, size_t n, int variant, Analysis& out) {
     // use the last 12 s for the search, everything for the demodulation
     const size_t scanN = std::min<size_t>(n, (size_t)(12 * kFs));
     const float* xs = x + (n - scanN);
-    auto coarse = scanLines(xs, scanN, 300, 3300, 10, 100);
+    auto coarse = scanLines(xs, scanN, 300, 3300, 10);
     double maxDb = 0;
     for (auto& p : coarse) maxDb = std::max(maxDb, p.db);
     if (maxDb < 22) return false;   // noise alone reaches 14 .. 17 dB over ~600 candidate frequencies
@@ -446,9 +546,7 @@ bool analyse100(const float* x, size_t n, int variant, Analysis& out) {
     auto pk = localMaxima(coarse, std::max(10.0, maxDb - 12), 6);
     if (pk.size() < 2) return false;
     // refine all peaks
-    for (auto& p : pk) {
-        p.hz = refineLine(xs, scanN, p.hz, 100);
-    }
+    refineLines(xs, scanN, pk);
     std::vector<Peak> sel;
     int kind = 0;   // 2 or 3
     double gridOff = 0;
@@ -456,27 +554,31 @@ bool analyse100(const float* x, size_t n, int variant, Analysis& out) {
     // on the grid shows a tight 4th power of its phase steps, the others do not.
     if (variant != 2) {
         const size_t segN = std::min<size_t>(n, (size_t)(6 * kFs));
-        std::vector<std::vector<double>> sc;   // [offset][n + 1]
+        // the scores of the 20 grid points at each of the tuning errors, one error after the other
+        auto grid = [&](const std::vector<double>& offs) {
+            std::vector<double> fs;
+            for (double o : offs) for (int g = -1; g <= 18; g++) fs.push_back(480 + 120.0 * g + o);
+            return scoreCarriers(x, n, fs, segN, true);
+        };
+        auto sumOf = [](const std::vector<double>& sc, size_t oi) { double v = 0; for (size_t g = 0; g < 20; g++) v += sc[20 * oi + g]; return v; };
         std::vector<double> offs;
         for (double o = -60; o < 60; o += 8) offs.push_back(o);
         double bestSum = -1; size_t bestO = 0;
-        for (size_t oi = 0; oi < offs.size(); oi++) {
-            std::vector<double> row;
-            double sum = 0;
-            for (int g = -1; g <= 18; g++) { const double v = scoreCarrier(x, n, 480 + 120.0 * g + offs[oi], segN, true); row.push_back(v); sum += v; }
-            sc.push_back(row);
-            if (sum > bestSum) { bestSum = sum; bestO = oi; }
+        {
+            const std::vector<double> sc = grid(offs);
+            for (size_t oi = 0; oi < offs.size(); oi++) { const double sum = sumOf(sc, oi); if (sum > bestSum) { bestSum = sum; bestO = oi; } }
         }
         // fine offset around the best one
         double bo = offs[bestO], bs = bestSum;
-        for (double o = offs[bestO] - 6; o <= offs[bestO] + 6.01; o += 2) {
-            double sum = 0;
-            for (int g = -1; g <= 18; g++) sum += scoreCarrier(x, n, 480 + 120.0 * g + o, segN, true);
-            if (sum > bs) { bs = sum; bo = o; }
+        {
+            std::vector<double> fine;
+            for (double o = offs[bestO] - 6; o <= offs[bestO] + 6.01; o += 2) fine.push_back(o);
+            const std::vector<double> sc = grid(fine);
+            for (size_t oi = 0; oi < fine.size(); oi++) { const double sum = sumOf(sc, oi); if (sum > bs) { bs = sum; bo = fine[oi]; } }
         }
-        std::vector<double> row;
+        const std::vector<double> row = grid({bo});
         double mx = 0;
-        for (int g = -1; g <= 18; g++) { row.push_back(scoreCarrier(x, n, 480 + 120.0 * g + bo, segN, true)); mx = std::max(mx, row.back()); }
+        for (double v : row) mx = std::max(mx, v);
         std::vector<Peak> g3;
         for (int g = -1; g <= 18; g++) if (row[(size_t)(g + 1)] >= 0.3 * mx && mx > 0) g3.push_back({480 + 120.0 * g + bo, 0, row[(size_t)(g + 1)]});
         if (g3.size() >= 3 || (variant == 3 && g3.size() >= 2)) { sel = g3; kind = 3; gridOff = bo; }
@@ -519,19 +621,21 @@ bool analyse100(const float* x, size_t n, int variant, Analysis& out) {
         if (kind == 2) {
             const double c0 = (fcs[0] + fcs[1]) / 2;
             double bs = -1, bc = c0;
-            for (double c = c0 - 24; c <= c0 + 24.01; c += 2) {
-                const double sc = scoreCarrier(x, n, c - 100, segN) + scoreCarrier(x, n, c + 100, segN);
-                if (sc > bs) { bs = sc; bc = c; }
-            }
+            std::vector<double> fs;
+            for (double c = c0 - 24; c <= c0 + 24.01; c += 2) { fs.push_back(c - 100); fs.push_back(c + 100); }
+            const std::vector<double> sc = scoreCarriers(x, n, fs, segN);
+            for (size_t i = 0; i + 1 < fs.size(); i += 2) if (sc[i] + sc[i + 1] > bs) { bs = sc[i] + sc[i + 1]; bc = fs[i] + 100; }
             fcs = {bc - 100, bc + 100};
         } else if (kind == 3 && fcs.size() >= 2) {
             std::vector<int> idx;
             for (double f : fcs) idx.push_back((int)std::lround((f - 480 - gridOff) / 120.0));
             double bs = -1, bo = gridOff;
+            const size_t step = std::max<size_t>(1, idx.size() / 4);
             for (double o = gridOff - 6; o <= gridOff + 6.01; o += 2) {
+                std::vector<double> fs;
+                for (size_t i = 0; i < idx.size(); i += step) fs.push_back(480 + 120.0 * idx[i] + o);
                 double sc = 0;
-                const size_t step = std::max<size_t>(1, idx.size() / 4);
-                for (size_t i = 0; i < idx.size(); i += step) sc += scoreCarrier(x, n, 480 + 120.0 * idx[i] + o, segN, true);
+                for (double v : scoreCarriers(x, n, fs, segN, true)) sc += v;
                 if (sc > bs) { bs = sc; bo = o; }
             }
             for (size_t i = 0; i < fcs.size(); i++) fcs[i] = 480 + 120.0 * idx[i] + bo;
@@ -569,8 +673,7 @@ void lowpassTaps(std::vector<double>& h, double cutHz, int ntap) {
 }
 
 void baseband1500(const float* x, size_t n, double fc, std::vector<cd>& z) {
-    static std::vector<double> h;
-    if (h.empty()) lowpassTaps(h, 1350, 41);
+    static const std::vector<double> h = [] { std::vector<double> t; lowpassTaps(t, 1350, 41); return t; }();
     std::vector<cd> m;
     mixDown(x, n, fc, m);
     z.assign(n, cd(0, 0));
@@ -582,24 +685,62 @@ void baseband1500(const float* x, size_t n, double fc, std::vector<cd>& z) {
     }
 }
 
-// The clock line over blocks of 2 s added as powers: a sender clock that is off by 50 ppm moves the symbols by a third of a symbol in 2 s (coherent
-// over 10 s it would smear the line)
-double blockLine(const std::vector<double>& e, double baud, size_t from, size_t to) {
-    const size_t B = (size_t)(2 * kFs);
-    double num = 0, den = 0;
-    for (size_t b0 = from; b0 + B <= to; b0 += B) {
-        cd c;
-        const double r = lineStat(e, baud, &c, b0, b0 + B);
-        if (r <= 0) continue;
-        // lineStat returns |c|^2 / var: add |c|^2 and var separately
-        double mean = 0;
-        for (size_t i = b0; i < b0 + B; i++) mean += e[i];
-        mean /= (double)B;
-        double var = 0;
-        for (size_t i = b0; i < b0 + B; i++) var += (e[i] - mean) * (e[i] - mean);
-        num += r * var; den += var;
+// One turn (kTurn samples) of the squared output of baseband1500() at one centre frequency, summed as lineStat() does. The mixer's phase does not
+// change the magnitude, so the low-pass turned to the centre frequency runs on the audio itself; its taps are symmetric, so the sums and the
+// differences of the samples d before and after (even, odd: kHalf rows of kTurn) serve every frequency. gr, gi: the turned taps 0 .. kHalf
+constexpr int kHalf = 20;
+DECT2_SIMD_BODY void turn1800Body(const double* x, const double* even, const double* odd, const double* gr, const double* gi, const LineTable& line, double* sum) {
+    double re[kTurn], im[kTurn], e[kTurn];
+    for (int i = 0; i < kTurn; i++) { re[i] = gr[0] * x[i]; im[i] = 0; }
+    for (int d = 0; d < kHalf; d += 4) {
+        const double *a = even + d * kTurn, *b = odd + d * kTurn, *r = gr + d + 1, *q = gi + d + 1;
+        for (int i = 0; i < kTurn; i++) re[i] += r[0] * a[i] + r[1] * a[i + kTurn] + r[2] * a[i + 2 * kTurn] + r[3] * a[i + 3 * kTurn];
+        for (int i = 0; i < kTurn; i++) im[i] += q[0] * b[i] + q[1] * b[i + kTurn] + q[2] * b[i + 2 * kTurn] + q[3] * b[i + 3 * kTurn];
     }
-    return den > 0 ? num / den : 0;
+    for (int i = 0; i < kTurn; i++) e[i] = re[i] * re[i] + im[i] * im[i];
+    double s0[4] = {}, s1[4] = {}, s2[4] = {}, s3[4] = {};
+    for (int i = 0; i < kTurn; i += 4) for (int l = 0; l < 4; l++) {
+        const double v = e[i + l];
+        s0[l] += v; s1[l] += v * v; s2[l] += v * line.c[i + l]; s3[l] += v * line.s[i + l];
+    }
+    for (int l = 0; l < 4; l++) { sum[0] += s0[l]; sum[1] += s1[l]; sum[2] += s2[l]; sum[3] += s3[l]; }
+}
+DECT2_AVX2_DISPATCH(void, turn1800, (const double* x, const double* even, const double* odd, const double* gr, const double* gi, const LineTable& line, double* sum), (x, even, odd, gr, gi, line, sum))
+
+// The 1800 baud clock line at each centre frequency, over blocks of 2 s added as powers: a sender clock that is off by 50 ppm moves the symbols by
+// a third of a symbol in 2 s (coherent over 10 s it would smear the line). from: at least kHalf samples in, and to as many before the end
+std::vector<double> blockLines(const float* x, const std::vector<double>& fcs, size_t from, size_t to) {
+    static const LineTable line(1800);
+    std::vector<double> h;
+    lowpassTaps(h, 1350, 2 * kHalf + 1);
+    const size_t nf = fcs.size(), B = (size_t)(2 * kFs);   // 200 turns
+    std::vector<double> gr(nf * (kHalf + 1)), gi(nf * (kHalf + 1));
+    for (size_t f = 0; f < nf; f++) for (int d = 0; d <= kHalf; d++) {
+        const double a = 2 * kPi * fcs[f] / kFs * d;
+        gr[f * (kHalf + 1) + (size_t)d] = h[(size_t)(kHalf + d)] * std::cos(a); gi[f * (kHalf + 1) + (size_t)d] = h[(size_t)(kHalf + d)] * std::sin(a);
+    }
+    std::vector<double> num(nf, 0.0), den(nf, 0.0), sum(nf * 4);
+    double mid[kTurn];
+    std::vector<double> even(kHalf * kTurn), odd(kHalf * kTurn);
+    for (size_t b0 = from; b0 + B <= to; b0 += B) {
+        std::fill(sum.begin(), sum.end(), 0.0);
+        for (size_t t = b0; t < b0 + B; t += kTurn) {
+            const float* p = x + t;
+            for (int i = 0; i < kTurn; i++) mid[i] = p[i];
+            for (int d = 1; d <= kHalf; d++) for (int i = 0; i < kTurn; i++) {
+                even[(size_t)((d - 1) * kTurn + i)] = (double)p[i + d] + (double)p[i - d];
+                odd[(size_t)((d - 1) * kTurn + i)] = (double)p[i + d] - (double)p[i - d];
+            }
+            for (size_t f = 0; f < nf; f++) turn1800(mid, even.data(), odd.data(), &gr[f * (kHalf + 1)], &gi[f * (kHalf + 1)], line, &sum[f * 4]);
+        }
+        for (size_t f = 0; f < nf; f++) {
+            const double* v = &sum[f * 4];
+            const double var = v[1] - v[0] * v[0] / (double)B, line2 = v[2] * v[2] + v[3] * v[3];   // whole turns: the mean adds nothing to the line
+            if (var > 1e-30 && line2 > 0) { num[f] += line2; den[f] += var; }
+        }
+    }
+    for (size_t f = 0; f < nf; f++) num[f] = den[f] > 0 ? num[f] / den[f] : 0;
+    return num;
 }
 
 bool analyse1800(const float* x, size_t n, Analysis& out) {
@@ -609,11 +750,11 @@ bool analyse1800(const float* x, size_t n, Analysis& out) {
     double bestDb = -1e9, bestF = 1500;
     std::vector<cd> z;
     std::vector<double> e(N);
-    for (double fc = 1220; fc <= 1780; fc += 20) {
-        baseband1500(xs, N, fc, z);
-        for (size_t i = 0; i < N; i++) e[i] = std::norm(z[i]);
-        const double db = toDb(blockLine(e, baud, 64, N - 64));
-        if (db > bestDb) { bestDb = db; bestF = fc; }
+    {
+        std::vector<double> fcs;
+        for (double fc = 1220; fc <= 1780; fc += 20) fcs.push_back(fc);
+        const std::vector<double> li = blockLines(xs, fcs, 64, N - 64);
+        for (size_t f = 0; f < fcs.size(); f++) if (const double db = toDb(li[f]); db > bestDb) { bestDb = db; bestF = fcs[f]; }
     }
     if (bestDb < 9) return false;   // 2 s blocks added as powers: noise alone stays below about 5 dB
     // refine the centre: maximize the 4th/2nd order spectral purity later; the clock line is flat in fc, so use 1500 +- offset from the band edges
@@ -621,8 +762,6 @@ bool analyse1800(const float* x, size_t n, Analysis& out) {
     baseband1500(xs, N, bestF, z);
     for (size_t i = 0; i < N; i++) e[i] = std::norm(z[i]);
     cd ph;
-    const double lineBest = blockLine(e, baud, 64, N - 64);
-    (void)lineBest;
     lineStat(e, baud, &ph, 64, N - 64);
     const double tau = -std::arg(ph) / (2 * kPi) * (kFs / baud);   // envelope maximum
     const double sps = kFs / baud;

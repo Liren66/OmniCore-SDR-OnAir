@@ -24,7 +24,7 @@ data class AudioConfig(val mime: String, val sampleRate: Int, val channels: Int,
     override fun hashCode(): Int = mime.hashCode() * 31 + sampleRate * 7 + channels + (csd?.contentHashCode() ?: 0)
 }
 
-enum class AudioFormat(val label: String) { AAC_ADTS("AAC"), AAC_LATM("AAC (LATM)"), AC3("AC-3"), EAC3("E-AC-3"), MPEG_AUDIO("MPEG audio"), DRA("DRA") }
+enum class AudioFormat(val label: String) { AAC_ADTS("AAC"), AAC_LATM("AAC (LATM)"), AC3("AC-3"), EAC3("E-AC-3"), AC4("AC-4"), MPEG_AUDIO("MPEG audio"), DRA("DRA") }
 
 /** Cuts one audio stream into frames. Feed it PES packets in order; frames come out through [out] with their configuration. */
 abstract class AudioFramer {
@@ -38,7 +38,7 @@ abstract class AudioFramer {
     var skippedBytes = 0L; protected set
 
     /** [ptsUs]: the PES's unwrapped presentation time in microseconds, or [NO_PTS]. */
-    fun push(data: ByteArray, ptsUs: Long, damaged: Boolean, out: (AudioFrame, AudioConfig) -> Unit) {
+    open fun push(data: ByteArray, ptsUs: Long, damaged: Boolean, out: (AudioFrame, AudioConfig) -> Unit) {
         if (damaged) { accLen = 0; anchors.clear(); nextPtsUs = NO_PTS }   // frames across a gap are broken: start at the next sync
         if (accLen + data.size > acc.size) acc = acc.copyOf(maxOf(acc.size * 2, accLen + data.size))
         if (ptsUs != NO_PTS) { anchors.addLast(longArrayOf(accLen.toLong(), ptsUs)); if (anchors.size > 64) anchors.removeFirst() }
@@ -75,7 +75,7 @@ abstract class AudioFramer {
         if (accLen > 1 shl 20) { skippedBytes += accLen; accLen = 0 }   // garbage that never synced
     }
 
-    fun reset() { accLen = 0; anchors.clear(); nextPtsUs = NO_PTS }
+    open fun reset() { accLen = 0; anchors.clear(); nextPtsUs = NO_PTS }
 
     protected class Cut(val frame: ParsedFrame?, val consumed: Int, val skip: Int = 0)
     protected class ParsedFrame(val data: ByteArray, val rate: Int, val channels: Int, val samples: Int, val config: AudioConfig)
@@ -90,6 +90,7 @@ abstract class AudioFramer {
             AudioFormat.AAC_ADTS -> AdtsFramer()
             AudioFormat.AAC_LATM -> LatmFramer()
             AudioFormat.AC3, AudioFormat.EAC3 -> Ac3Framer()
+            AudioFormat.AC4 -> Ac4Framer()
             AudioFormat.MPEG_AUDIO -> MpegAudioFramer()
             AudioFormat.DRA -> DraFramer()
         }
@@ -269,6 +270,29 @@ class LatmFramer : AudioFramer() {
         }
         if (channels == 0) channels = 2
     }
+}
+
+/** AC-4 (ETSI TS 103 190): one PES payload from the ATSC 3.0 remux (or DVB AC-4) carries one access unit for the user's AC-4 add-on ("audio/ac4"). */
+class Ac4Framer : AudioFramer() {
+    private val cfg = AudioConfig("audio/ac4", 48000, 2)
+    private var nextAuPtsUs = NO_PTS
+
+    override fun push(data: ByteArray, ptsUs: Long, damaged: Boolean, out: (AudioFrame, AudioConfig) -> Unit) {
+        if (damaged || data.isEmpty()) return
+        val pts = if (ptsUs != NO_PTS) ptsUs else nextAuPtsUs
+        if (pts == NO_PTS) return
+        val f = AudioFrame(data.copyOf(), pts, 48000, 2, 2048)
+        nextAuPtsUs = pts + f.durationUs
+        config = cfg
+        out(f, cfg)
+    }
+
+    override fun reset() {
+        super.reset()
+        nextAuPtsUs = NO_PTS
+    }
+
+    override fun scan(at: Int): Cut? = null
 }
 
 /** DRA (GB/T 22726, #740): frames start with 0x7FFF; the header's size field (32-bit words) gives the length. The user's add-on decodes them (mime "audio/dra"). */

@@ -93,5 +93,17 @@ struct Lookup {
 };
 Lookup lookupForCall(const CallKeyInfo& info, bool encrypted, int frameBits, const uint8_t* iv = nullptr, size_t ivLen = 0);
 
+// ---- DMR enhanced privacy with RC4 (the PI header's algorithm 0x21, manufacturer 0x10) ----
+// Not an ETSI standard. The structure follows the open-source decoder DSD-FME (github.com/lwvmobile/dsd-fme, src/dsd_mbe.c, src/dmr_pi.c,
+// ISC licence, credited in THIRD_PARTY.md): RC4 keyed with the 5-byte key followed by the 32-bit message indicator (big-endian), the first 256
+// bytes dropped, then 7 bytes per vocoder frame, 18 frames a voice superframe (6 bursts A..F of 3 frames); bit i of the frame's 49 data bits
+// is xored with bit 7 - i % 8 of byte i / 8. The next superframe uses the next message indicator (dmrRc4NextMi) and starts again at 256.
+// Silence and all-zero frames are not encrypted but use up their 7 bytes. Only with a key the user loaded; nothing is searched.
+constexpr int kDmrRc4SuperframeBytes = 18 * 7;
+void dmrRc4Superframe(const uint8_t key5[5], uint32_t mi, uint8_t out[kDmrRc4SuperframeBytes]);
+uint32_t dmrRc4NextMi(uint32_t mi);   // 32 steps of the LFSR x^32 + x^4 + x^2 + 1 (taps at bits 31, 3 and 1)
+// Applies frame f (0..17) of the superframe's key stream to the 49 data bits; false (bits unchanged) for a silence or all-zero frame.
+bool dmrRc4ApplyFrame(const uint8_t ks[kDmrRc4SuperframeBytes], int f, uint8_t d49[49]);
+
 } // namespace voicekeys
 } // namespace dect2

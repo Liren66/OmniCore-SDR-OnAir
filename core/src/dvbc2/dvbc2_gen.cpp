@@ -13,6 +13,7 @@
 #include "dect2/source/source.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/dvbs/dvbs_ip.h"
+#include <random>
 #include <algorithm>
 #include <cmath>
 #include <cstring>

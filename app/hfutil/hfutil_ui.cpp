@@ -1,6 +1,7 @@
 // HF utility mode panels (families 430 .. 439, 603 STANAG 4539, 604 3G-ALE, 605 Link 11, 606 STANAG 4481): band presets, decoded text, events. Automatic by default; speed and shift under Advanced for the FSK modes,
 // the STANAG 4285 profile for that modem (it signals no rate itself).
 #include "dect2/common/time_fmt.h"
+#include "../ui/typography.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "i18n/i18n.h"
@@ -36,7 +37,7 @@ template <int K> void presets(App& a) {
     char cl[40]; snprintf(cl, sizeof cl, "%s##hfu%d", tr("Clear"), K);
     if (ImGui::Button(cl)) a.engine.hfUtil(K).clearResults();
     flowEnd();
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         if (K == 1) {
             static const char* prof[] = {N_("Automatic (needs a start-of-message pattern)"), N_("2400 bit/s coded, short"), N_("1200 bit/s coded, short"), N_("600 bit/s coded, short"), N_("300 bit/s coded, short"), N_("150 bit/s coded, short"), N_("75 bit/s coded, short"), N_("3600 bit/s uncoded"), N_("2400 bit/s uncoded"), N_("1200 bit/s uncoded")};
             int v = S[K].prof + 1;

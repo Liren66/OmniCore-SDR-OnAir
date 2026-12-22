@@ -6,6 +6,7 @@
 // see a gain of a fraction of a dB. Usage: sens_curve <mode> <snrFrom> <snrTo> <step> <trials> [cfoHz] [sroPpm] [offFrac]
 // Simulated signals only (the mode's own generator through tools/sens/sens_modes.h).
 #include "sens_modes_d.h"
+#include <random>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>

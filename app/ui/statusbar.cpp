@@ -6,6 +6,7 @@
 // Each line of the bar is one function: lamps, state and mode readouts, numbers, gauges, notes.
 #include "streamer.h"
 #include "../app.h"
+#include "theme.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/source/antenna_ports.h"
 #include "dect2/hdr/hdr_rx.h"
@@ -78,7 +79,8 @@ static void statusLamps(App& a, bool run, const RxTelemetry& rx, AdcStatus adc) 
         const bool pl = run && ps.active;
         lamp("Video", !pl || !ps.hasVideo ? 0 : (ps.shown > 0 && ps.videoQueue > 2) ? 1 : 2, (int)Ic::Tv); flowNext(12 * gUi);
         lamp("Audio", !pl || !ps.hasAudio ? 0 : (ps.audioBufferMs > 150) ? 1 : 2, (int)Ic::Speaker); flowNext(10 * gUi);
-        ImGui::TextDisabled("|"); flowNext(10 * gUi);
+        // a wider gap before the state on the same line; no bar: on a wrapped line the "|" stood alone at the start
+        ImGui::Dummy(ImVec2(ImGui::GetCursorScreenPos().x > ImGui::GetItemRectMax().x ? 10 * gUi : 0.f, 1)); flowNext(0);   // always one item: flowNext counts them
 }
 
 // line 1, after the lamps: lock state and the signal mode (standard, FFT, guard interval, pilots, PLP)
@@ -86,6 +88,10 @@ static void statusState(App& a, bool run, const RxTelemetry& rx) {
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = ImVec4(0.93f, 0.95f, 0.97f, 1)) { statusReadout(a, label, val, col); };
     char b[96];
     if (!run) ro(N_("State"), a.scanner.progress().running ? tr("channel scan has the radio") : tr("stopped"), ImVec4(0.6f, 0.64f, 0.68f, 1));
+    else if (const auto rc = a.engine.remote()) {   // an OnAir server: the link, not a lock (its receiver's results stay on the server)
+        if (rc->connected()) { snprintf(b, sizeof b, "%s, %.0f kbit/s", tr("OnAir server"), rc->kbitPerSec()); ro("State", b, pal::okGreen()); }
+        else ro("State", rc->lastError().empty() ? std::string(tr("connecting to the OnAir server")) : rc->lastError(), pal::warnAmber());
+    }
     else if (a.engine.radioLost()) ro("State", tr("radio disconnected"), ImVec4(0.95f, 0.35f, 0.3f, 1));
     else if (rx.state == 2) ro("State", tr("Locked"), ImVec4(0.35f, 0.90f, 0.45f, 1));
     else if (rx.state == 1) ro("State", tr("syncing"), ImVec4(0.95f, 0.75f, 0.2f, 1));
@@ -230,6 +236,33 @@ void statusBar(App& a) {
             std::string tip;
             for (const std::string& d : det) tip += (tip.empty() ? "" : "\n") + d;
             ImGui::SetTooltip("%s", tip.c_str());
+        }
+    }
+    if (a.engine.running() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
+        a.devices[a.devIdx].kind == DeviceInfo::Native && a.devices[a.devIdx].board == "pluto") {
+        PlutoFastState pf;
+        if (plutoFastState(a.devices[a.devIdx].nativeArgs, pf)) {
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            const float fs = ImGui::GetFontSize();
+            const float padX = 6.f * gUi, padY = 2.f * gUi, dotR = 2.5f * gUi;
+            const char* lbl = "piiod-fast";
+            const ImVec2 tsz = ImGui::CalcTextSize(lbl);
+            const float w = padX * 2.f + dotR * 2.f + 5.f * gUi + tsz.x;
+            const float h = fs + padY * 2.f;
+            ImGui::InvisibleButton("##piiod_fast_flag", ImVec2(w, h));
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(36, 130, 68, 64), 3.f * gUi);
+            dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(68, 200, 108, 190), 3.f * gUi);
+            dl->AddCircleFilled(ImVec2(p0.x + padX + dotR, p0.y + h * 0.5f), dotR, ImGui::ColorConvertFloat4ToU32(pal::okGreen()));
+            dl->AddText(ImVec2(p0.x + padX + dotR * 2.f + 5.f * gUi, p0.y + padY), ImGui::ColorConvertFloat4ToU32(pal::okGreen()), lbl);
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::Text("piiod-fast (%s)  %s:%d", pf.udp ? "UDP" : "TCP", pf.host.c_str(), pf.port);
+                ImGui::Text("%.1f Mbit/s   lost: %llu B   xruns: %llu", pf.mbitPerSec, (unsigned long long)pf.lostBytes, (unsigned long long)pf.xruns);
+                if (pf.lateDatagrams || pf.dmaTimeouts)
+                    ImGui::Text("late datagrams: %llu   DMA timeouts: %llu", (unsigned long long)pf.lateDatagrams, (unsigned long long)pf.dmaTimeouts);
+                ImGui::EndTooltip();
+            }
         }
     }
     // flowEnd(): the last group of the status line wraps too

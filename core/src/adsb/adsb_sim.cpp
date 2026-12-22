@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // ADS-B simulation harness (see adsb_sim.h).
+#include "dect2/dsp/quant8.h"
 #include "dect2/adsb/adsb_sim.h"
 #include "dect2/common/cpu_meter.h"
 #include <algorithm>
@@ -120,8 +121,8 @@ AdsbSimResult adsbSimulate(const AdsbSimConfig& c, AdsbReceiver& rx) {
             if (c.clipFactor != 1) { re *= (float)c.clipFactor; imq *= (float)c.clipFactor; }
             if (c.gapAtSec >= 0 && t >= c.gapAtSec && t < c.gapAtSec + c.gapMs * 1e-3) { re = 0; imq = 0; }
             if (c.quantise) {
-                re = std::round(std::min(127.f, std::max(-128.f, re * 128.f))) / 128.f;
-                imq = std::round(std::min(127.f, std::max(-128.f, imq * 128.f))) / 128.f;
+                re = quant8(re);
+                imq = quant8(imq);
             }
             buf[i] = cf32(re, imq);
         }

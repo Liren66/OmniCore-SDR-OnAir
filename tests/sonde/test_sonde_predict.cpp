@@ -242,6 +242,27 @@ int main() {
         CHECK(!smoothedRates(std::vector<Fix>(f.begin(), f.begin() + 2), 0, 10).ok, "two fixes: no rate");
         CHECK(!smoothedRates(f, f.size() - 2, 10).ok, "i0 leaves fewer than three fixes: no rate");
     }
+    // ---- still climbing (5.4: the only predictor): the burst point at the assumed height, then the landing, from the wind forecast above
+    {
+        Gen G = fly(5.0, 25000, 0, 9, false);
+        const sondepred::Fix B = G.tr.fixes()[G.tr.burstIndex()];
+        SondeLandTracker t;
+        for (const auto& f : G.tr.fixes()) { if (f.alt > 15000) break; t.addFix(f.t, f.lat, f.lon, f.alt, f.tempC); }
+        ForecastWinds F; F.source = "test";
+        ForecastWinds::Column c; c.lat = kLat0; c.lon = kLon0; c.times = {1.6e9, 1.8e9};
+        std::vector<ForecastWinds::Level> L;
+        for (double z = 0; z <= 30000; z += 250) L.push_back({z, wE(z), wN(z)});
+        c.levels = {L, L}; F.cols.push_back(c);
+        SondePredictOpts o; o.members = 0; o.groundM = 0; o.useTerrain = false; o.burstM = 25000; o.defaultSeaLevelDescentMs = 5.0;
+        SondePredictEnv env; env.forecast = &F;
+        const SondePrediction p = t.predict(o, env);
+        const double eb = dist(p.burstLat, p.burstLon, B.lat, B.lon), el = dist(p.lat, p.lon, G.landLat, G.landLon);
+        printf("climbing at 15 km: burst %.0f m off, landing %.0f m off\n", eb, el);
+        CHECK(p.valid && p.climbing && p.hasBurst && p.burstAltM == 25000, "a climbing sonde has a burst point: valid %d climbing %d burst %d %.0f m", (int)p.valid, (int)p.climbing, (int)p.hasBurst, p.burstAltM);
+        CHECK(p.burstUnix > t.lastT() && p.burstUnix < p.landUnix, "the burst comes after now and before the landing");
+        // measured 2026-12-19: macOS burst 3844 m, landing 4247 m (the flight differs by standard library: its noise comes from std::normal_distribution)
+        CHECK(eb < 5000 && el < 5000, "burst within 5 km (%.0f m) and landing within 5 km (%.0f m) of the truth", eb, el);
+    }
     // ---- the old API is unchanged
     {
         const SondeLanding l = predictSondeLanding(54, 25, 5000, -8, 10, 90);

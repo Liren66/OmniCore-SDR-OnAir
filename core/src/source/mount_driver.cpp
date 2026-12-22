@@ -45,17 +45,15 @@ public:
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
         addrinfo* res = nullptr;
-        if (getaddrinfo(h.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) { DIAG_ERROR(426765, "The mount host %s could not be resolved, so no connection is made.", host.c_str()); err = "unknown host " + host; return false; }
+        if (dect2::netgate::resolve(h.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) { DIAG_ERROR(426765, "The mount host %s could not be resolved, so no connection is made.", host.c_str()); err = "unknown host " + host; return false; }
         sock_t s = socket(AF_INET, SOCK_STREAM, 0);
         if (s == kBadSock) { DIAG_ERROR(630902, "No socket could be opened for the mount connection, so no connection is made."); freeaddrinfo(res); err = "cannot open a socket"; return false; }
         setBlocking(s, false);
-        int rc = ::connect(s, res->ai_addr, (int)res->ai_addrlen);
+        int rc = dect2::netgate::connect(s, res->ai_addr, (int)res->ai_addrlen);
         freeaddrinfo(res);
         bool ok = rc == 0;
         if (!ok) {   // in progress: wait for writable, then check the socket error
-            fd_set wr; FD_ZERO(&wr); FD_SET(s, &wr);
-            timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
-            if (select((int)s + 1, nullptr, &wr, nullptr, &tv) > 0) {
+            if (sockWait(s, true, timeoutMs) > 0) {
                 int soerr = 0;
                 socklen_t sl = sizeof soerr;
                 getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&soerr, &sl);
@@ -109,9 +107,7 @@ private:
     bool fill(std::chrono::steady_clock::time_point deadline) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
         if (left <= 0) return false;
-        fd_set rd; FD_ZERO(&rd); FD_SET(s_, &rd);
-        timeval tv{(long)(left / 1000), (int)((left % 1000) * 1000)};
-        if (select((int)s_ + 1, &rd, nullptr, nullptr, &tv) <= 0) return false;
+        if (sockWait(s_, false, (int)left) <= 0) return false;
         char buf[2048];
         const long long r = sockRecv(s_, buf, sizeof buf);
         if (r <= 0) return false;
@@ -360,9 +356,7 @@ std::vector<std::string> alpacaDiscover(int timeoutMs, const std::string& target
     for (;;) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
         if (left <= 0) break;
-        fd_set rd; FD_ZERO(&rd); FD_SET(s, &rd);
-        timeval tv{(long)(left / 1000), (int)((left % 1000) * 1000)};
-        if (select((int)s + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+        if (sockWait(s, false, (int)left) <= 0) break;
         char buf[512];
         sockaddr_in from{};
         socklen_t fl = sizeof from;

@@ -4,6 +4,7 @@
 #pragma once
 #include "x40_gen.h"
 #include "dect2/x40/gsc_proto.h"
+#include <random>
 #include <algorithm>
 #include <cmath>
 #include <string>

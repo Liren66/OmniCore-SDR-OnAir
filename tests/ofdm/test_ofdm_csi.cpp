@@ -23,17 +23,66 @@ using namespace dect2;
 struct Chan { const char* name; double echoDb; int echoDelay; double dopplerHz; int cwCount; double cwDbc; };
 struct Out { bool locked = false; size_t good = 0, bad = 0; };
 
-static Out run(const dvbt::Params& p, int frames, double snrDb, const Chan& ch) {
-    const double fn = nativeRateHz(8);
-    uint32_t counter = 0;
-    dvbt::Generator gen(p, [&](uint8_t* pkt) {
-        pkt[0] = 0x47; pkt[1] = 0x01; pkt[2] = 0x00; pkt[3] = 0x10;
-        memcpy(pkt + 4, &counter, 4);
-        for (int i = 8; i < 188; i++) pkt[i] = (uint8_t)(counter * 31 + i * 7);
-        counter++;
-    });
+// What the receiver hears of one channel, without the noise's level: the signal (with its echo), the noise at level 1 and the CW tones. Made once
+// per channel: the runs of a channel (every SNR, every receiver variant) differ only in how much of the noise is added.
+struct Signal {
+    std::vector<cf32> lead, clean, noise, cw;   // lead: noise alone before the signal; cw: one period of the tones
+    Signal(const dvbt::Params& p, int frames, const Chan& ch) {
+        const double fn = nativeRateHz(8);
+        uint32_t counter = 0;
+        dvbt::Generator gen(p, [&](uint8_t* pkt) {
+            pkt[0] = 0x47; pkt[1] = 0x01; pkt[2] = 0x00; pkt[3] = 0x10;
+            memcpy(pkt + 4, &counter, 4);
+            for (int i = 8; i < 188; i++) pkt[i] = (uint8_t)(counter * 31 + i * 7);
+            counter++;
+        });
+        std::vector<cf32> sym, tx;
+        for (int s = 0; s < frames * 68; s++) { gen.nextSymbol(sym); tx.insert(tx.end(), sym.begin(), sym.end()); }
+        // signal power per sample (for the CW level in dBc)
+        double pw = 0; for (auto& v : tx) pw += std::norm(v); pw /= (double)tx.size();
+        const int N = p.mode == dvbt::k8K ? 8192 : 2048;
+        const double cwAmp = std::sqrt(pw / 1705.0) * std::pow(10.0, ch.cwDbc / 20.0);   // cwDbc: dB above the power of one data carrier
+        // the CW tones sit on carrier bins (40 + 55 t cycles per N samples), so their sum repeats every N samples: one period, computed once
+        if (ch.cwCount) {
+            cw.assign((size_t)N, cf32(0, 0));
+            for (int k = 0; k < N; k++) {
+                cf32 v(0, 0);
+                for (int t = 0; t < ch.cwCount; t++) {
+                    const double ph = 2 * M_PI * ((double)(40 + 55 * t) / (double)N) * (double)k;
+                    v += cf32((float)(cwAmp * std::cos(ph)), (float)(cwAmp * std::sin(ph)));
+                }
+                cw[(size_t)k] = v;
+            }
+        }
+        std::mt19937 rng(11);
+        dect2::normal_distribution<float> nd(0, 1);
+        lead.resize(40000); for (auto& v : lead) v = cf32{nd(rng), nd(rng)};
+        noise.resize(tx.size()); for (auto& v : noise) v = cf32{nd(rng), nd(rng)};
+        clean = tx;
+        if (ch.echoDb > 0) {
+            std::vector<cf32> delayed((size_t)std::max(1, ch.echoDelay), cf32(0, 0));
+            const float eg = (float)std::pow(10.0, -ch.echoDb / 20.0);
+            for (size_t n = 0; n < tx.size(); n++) {
+                const cf32 e = delayed[n % delayed.size()]; delayed[n % delayed.size()] = tx[n];
+                const double ph = 2 * M_PI * ch.dopplerHz * (double)n / fn;
+                clean[n] += e * eg * cf32((float)std::cos(ph), (float)std::sin(ph));
+            }
+        }
+    }
+    void at(double snrDb, std::vector<cf32>& out) const {
+        const float sigma = (float)(std::pow(10.0, -snrDb / 20.0) / std::sqrt(2.0));
+        out.resize(lead.size() + clean.size());
+        for (size_t i = 0; i < lead.size(); i++) out[i] = lead[i] * sigma;
+        cf32* o = out.data() + lead.size();
+        for (size_t n = 0; n < clean.size(); n++) o[n] = clean[n] + noise[n] * sigma;
+        // tones exactly on carriers (the worst case for one carrier), spread over the channel
+        if (!cw.empty()) for (size_t n = 0, k = 0; n < clean.size(); n++) { o[n] += cw[k]; if (++k == cw.size()) k = 0; }
+    }
+};
+
+static Out run(const Signal& sig, double snrDb) {
     DvbtReceiver rx;
-    rx.configure(fn, 8);
+    rx.configure(nativeRateHz(8), 8);
     Out r;
     rx.setPacketCallback([&](const uint8_t* pk, size_t n, double) {
         for (size_t i = 0; i < n; i++) {
@@ -45,44 +94,8 @@ static Out run(const dvbt::Params& p, int frames, double snrDb, const Chan& ch) 
             if (ok) r.good++; else if (r.good) r.bad++;
         }
     });
-    std::mt19937 rng(11);
-    dect2::normal_distribution<float> nd(0, 1);
-    const double sigma = std::pow(10.0, -snrDb / 20.0) / std::sqrt(2.0);
-    std::vector<cf32> sym, tx;
-    for (int s = 0; s < frames * 68; s++) { gen.nextSymbol(sym); tx.insert(tx.end(), sym.begin(), sym.end()); }
-    // signal power per sample (for the CW level in dBc)
-    double pw = 0; for (auto& v : tx) pw += std::norm(v); pw /= (double)tx.size();
-    std::vector<cf32> out;
-    for (int i = 0; i < 40000; i++) out.push_back(cf32{nd(rng), nd(rng)} * (float)sigma);
-    const int N = p.mode == dvbt::k8K ? 8192 : 2048;
-    const double cwAmp = std::sqrt(pw / 1705.0) * std::pow(10.0, ch.cwDbc / 20.0);   // cwDbc: dB above the power of one data carrier
-    std::vector<cf32> delayed((size_t)std::max(1, ch.echoDelay), cf32(0, 0));
-    const float eg = ch.echoDb > 0 ? (float)std::pow(10.0, -ch.echoDb / 20.0) : 0.f;
-    // the CW tones sit on carrier bins (40 + 55 t cycles per N samples), so their sum repeats every N samples: one period, computed once,
-    // instead of 24 cos + sin per sample on every SNR step (most of this test's CPU; perf, run 46003230799)
-    std::vector<cf32> cwSum;
-    if (ch.cwCount) {
-        cwSum.assign((size_t)N, cf32(0, 0));
-        for (int k = 0; k < N; k++) {
-            cf32 v(0, 0);
-            for (int t = 0; t < ch.cwCount; t++) {
-                const double ph = 2 * M_PI * ((double)(40 + 55 * t) / (double)N) * (double)k;
-                v += cf32((float)(cwAmp * std::cos(ph)), (float)(cwAmp * std::sin(ph)));
-            }
-            cwSum[(size_t)k] = v;
-        }
-    }
-    for (size_t n = 0; n < tx.size(); n++) {
-        cf32 v = tx[n];
-        if (ch.echoDb > 0) {
-            const cf32 e = delayed[n % delayed.size()]; delayed[n % delayed.size()] = tx[n];
-            const double ph = 2 * M_PI * ch.dopplerHz * (double)n / fn;
-            v += e * eg * cf32((float)std::cos(ph), (float)std::sin(ph));
-        }
-        v += cf32{nd(rng), nd(rng)} * (float)sigma;
-        if (ch.cwCount) v += cwSum[n % (size_t)N];   // tones exactly on carriers (the worst case for one carrier), spread over the channel
-        out.push_back(v);
-    }
+    static std::vector<cf32> out;
+    sig.at(snrDb, out);
     for (size_t i = 0; i < out.size(); i += 1 << 14) rx.feed(out.data() + i, std::min<size_t>(1 << 14, out.size() - i));
     rx.flush();
     RxTelemetry t; rx.telemetry(t, 0);
@@ -93,11 +106,11 @@ static Out run(const dvbt::Params& p, int frames, double snrDb, const Chan& ch) 
 static bool passes(const Out& o) { return o.locked && o.good > 80 && o.bad * 20 <= o.good + o.bad; }
 
 // lowest SNR (0.5 dB steps, descending from `start`) at which the packets still come out; 99 if none
-static double threshold(const dvbt::Params& p, int frames, double start, const Chan& ch) {
+static double threshold(const Signal& sig, double start) {
     double last = 99;
     int fails = 0;
     for (double snr = start; snr > 0; snr -= 0.5) {
-        if (passes(run(p, frames, snr, ch))) { last = snr; fails = 0; } else if (++fails >= 2) break;
+        if (passes(run(sig, snr))) { last = snr; fails = 0; } else if (++fails >= 2) break;
     }
     return last;
 }
@@ -118,11 +131,12 @@ int main() {
     int fails = 0;
     printf("%-48s %12s %15s %22s   gain csi  gain erase\n", "channel (2K 16-QAM 2/3 GI 1/4, threshold = SNR dB for <=5%% damaged packets)", vars[0].name, vars[1].name, vars[2].name);
     for (const Chan& ch : chans) {
+        const Signal sig(p, frames, ch);
         double th[3];
         for (int v = 0; v < 3; v++) {
             if (vars[v].flat) setenv("DECT2_OFDM_FLAT_N0", vars[v].flat, 1); else unsetenv("DECT2_OFDM_FLAT_N0");
             if (vars[v].noerase) setenv("DECT2_OFDM_NO_ERASE", vars[v].noerase, 1); else unsetenv("DECT2_OFDM_NO_ERASE");
-            th[v] = threshold(p, frames, ch.cwCount ? 30 : 26, ch);
+            th[v] = threshold(sig, ch.cwCount ? 30 : 26);
         }
         printf("%-48s %12.1f %15.1f %22.1f   %+.1f dB   %+.1f dB\n", ch.name, th[0], th[1], th[2], th[0] - th[1], th[1] - th[2]);
         fflush(stdout);

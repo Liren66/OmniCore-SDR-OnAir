@@ -23,12 +23,11 @@ uint64_t mix64(uint64_t z) {
 // m-sequence x^5 + x^3 + 1, period 31
 int pn31(uint64_t frame) {
     static int seq[31];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         unsigned s = 0x1F;
         for (int i = 0; i < 31; i++) { seq[i] = (int)(s & 1); unsigned nb = ((s >> 4) ^ (s >> 2)) & 1; s = ((s << 1) | nb) & 0x1F; }
-        init = true;
-    }
+        return true;
+    }();
     return seq[frame % 31];
 }
 } // namespace

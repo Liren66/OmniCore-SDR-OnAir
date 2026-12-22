@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace dect2 {
+struct SynthMedia;
 namespace atsc3synth {
 
 struct Content {
@@ -25,6 +26,9 @@ struct Content {
 // codecPref: 0 automatic (HEVC, then H.264, then MPEG-2 video: the first encoder that works), 1 HEVC, 2 H.264, 3 MPEG-2 video.
 // videoKbps: the bit rate asked from the video encoder. The result is made once per combination and kept. Null when nothing could be encoded.
 std::shared_ptr<const Content> getContent(int codecPref, int videoKbps);
+// The same carrying the transmitter's own file instead (media->path: a picture or video, with its sound; up to 64 s of it go round, the loop a
+// multiple of 8 s). Null or inactive media: the test card.
+std::shared_ptr<const Content> getContent(int codecPref, int videoKbps, const SynthMedia* media);
 
 // A copy of fragment `slot` of the loop as it goes out in loop number `cycle`: the media time and the sequence number go on from the loops before,
 // so that the stream never jumps back.

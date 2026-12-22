@@ -68,8 +68,8 @@ maker's, and is never guessed). All frames seen are analysed, word by word and b
 - **Decoded**: the sync word FAF320; byte 3 (0xFE, constant); the minor frame counter in byte 4 (0 to 31, a major frame of 13.65 s); a **checksum in the last byte**, which is the
   sum of the other 255 bytes modulo 256 (true in all 512 frames of the recording, which is also how a good frame is told from a damaged one); a copy of the counter in byte 122.
 - **Estimated**: a **clock** in byte 15 that goes up by one at 1.000 per second and never otherwise (a seconds counter, 8 bit, it carries no date); the satellite and orbital
-  slot from the measured frequency against a table of 87 published Ku-band beacons (110 to 180 E): the nearest is BSAT-4b, 110 E, 11705.7 MHz, 214 kHz from the measured
-  11705.486 MHz, which is a guess (the radio's and the LNB's frequency errors can be that large, the list is a community list and unconfirmed).
+  slot from the measured frequency against a short table of published Ku-band beacons: a listed beacon within 600 kHz is named as a
+  guess. No listed beacon is that close to the recording's 11705.486 MHz, so its satellite is not named.
 - **Unknown meaning**, shown raw and grouped: constant words (bytes 5-9 are 00 00 1E A3 2B; DecSAT's Intelsat 19 frames have 00 01 9E A3 2B there), idle fill (FB/FC), about
   twenty words that depend only on the position in the major frame (a table of 32 values each), and about sixty words that change from frame to frame (range and mean, as raw
   counts; some are noisy like sensor readings, some drift slowly).
@@ -84,8 +84,8 @@ position, confidence and the reason, and the frames.
 When the frames start with the attached sync marker 1ACFFC1D (found by the sync search like FAF320), the codeblock layout is worked out from the first blocks (the pseudo-randomiser
 on or off, Reed-Solomon (255,223) or (255,239) in the dual or the conventional basis, interleave depth 1 to 8, or no Reed-Solomon with the frame CRC) and every block is decoded: the
 transfer frame header (TM or AOS: spacecraft, virtual channel, master and virtual channel counts, idle data), the frame CRC, symbols corrected, lost frames by the counters; the
-decoded frames are analysed like any frames (constants, clock, counters, samples) and the Decoded view shows them. The Reed-Solomon, randomiser and header code is adapted from DecSAT
-(`core/src/ccsds/ccsds_tm.cpp`, from `decsat-modem/ccsds.rs`). Not done: the CCSDS convolutional code (K = 7) under the symbols, and the identification of the spacecraft from its identifier.
+decoded frames are analysed like any frames (constants, clock, counters, samples) and the Decoded view shows them. The Reed-Solomon, randomiser and header code (`core/src/ccsds/ccsds_tm.cpp`) is written
+from CCSDS 131.0-B; thanks to DecSAT (Arclamp), which the first version came from. Not done: the CCSDS convolutional code (K = 7) under the symbols, and the identification of the spacecraft from its identifier.
 
 ## What is not done
 
@@ -95,7 +95,7 @@ not interpreted (a spacecraft maker's words stay raw).
 ## Credits
 
 The format of this class of beacon (PCM/PSK/PM, bi-phase on a subcarrier, IRIG 106 and CCSDS sync words, the minor frame counter) was recognised thanks to the published
-description in the README of DecSAT by Arclamp ([CasualArclamp](https://github.com/CasualArclamp/DecSAT), GPL-3.0-or-later). No code of DecSAT is in this mode; the table of published Ku-band beacons (`core/src/satbeacon/satbeacon_ku.cpp`) is DecSAT's `ku_beacons.csv` (the author's research of October 2026, GPL-3.0-or-later) turned into a C++ table, with its notice kept.
+description in the README of DecSAT by Arclamp ([CasualArclamp](https://github.com/CasualArclamp/DecSAT), GPL-3.0-or-later). The table of published Ku-band beacons (`core/src/satbeacon/satbeacon_ku.cpp`) holds frequencies from public satellite listing pages.
 
 ## Tests
 

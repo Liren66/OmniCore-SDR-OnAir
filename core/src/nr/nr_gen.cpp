@@ -45,39 +45,6 @@ std::vector<NrTestCell> nrTestScene(int scene) {
 
 namespace {
 
-// A polyphase resampler for a rational step p / q (7.68 MHz to 20 MHz is 48 / 125): the q filter phases are worked out once, so every output
-// sample is one plain dot product of 2H taps. It is the same Blackman-windowed sinc as cell::Resampler, which interpolates its table per tap
-// and per output sample and was most of the NR generator's time (0.7 x real time at 20 Msps with two cells).
-struct PolyResampler {
-    int H = 0, q = 0;
-    long p = 0;
-    std::vector<float> taps;   // q phases of 2H taps, tap k for the input sample c - H + 1 + k, in firDot's doubled layout
-    bool build(double cutoff, double step) {
-        for (int qq = 1; qq <= 4096; qq++) {
-            const double pp = std::round(step * qq);
-            if (pp >= 1 && std::fabs(pp / qq - step) < 1e-12) { q = qq; p = (long)pp; break; }
-        }
-        if (!q) return false;
-        const double fc = std::max(0.005, std::min(0.5, cutoff));
-        H = std::max(8, (int)std::ceil(4.0 / fc));
-        taps.assign((size_t)q * 4 * (size_t)H, 0.f);
-        for (int j = 0; j < q; j++) {
-            const double fr = (double)j / q;
-            for (int k = 0; k < 2 * H; k++) {
-                const double t = fr + (double)(H - 1 - k);   // tau - i for i = c - H + 1 + k
-                const double a = 2 * fc * t;
-                const double sn = std::fabs(a) < 1e-9 ? 1.0 : std::sin(M_PI * a) / (M_PI * a);
-                const double u = t / H;
-                const double w = std::fabs(u) >= 1 ? 0.0 : 0.42 + 0.5 * std::cos(M_PI * u) + 0.08 * std::cos(2 * M_PI * u);
-                const float v = (float)(2 * fc * sn * w);
-                taps[(size_t)j * 4 * (size_t)H + 2 * (size_t)k] = v;
-                taps[(size_t)j * 4 * (size_t)H + 2 * (size_t)k + 1] = v;
-            }
-        }
-        return true;
-    }
-};
-
 class NrSynth : public ModeSynth {
 public:
     NrSynth(const SynthConfig& c, double rate) : out_(rate), rng_(17) {
@@ -137,7 +104,7 @@ private:
         double off = 0, native = 1, step = 1, pos = 0, ph = 0;
         int half = 0;   // half frames made so far
         std::unique_ptr<cell::Resampler> rs;
-        PolyResampler poly;
+        cell::PolyResampler poly;
         bool polyOk = false;
         long ipos = 0;   // polyphase: the input sample c of the next output, and its phase j (tau = c + j / q)
         int jph = 0;
@@ -156,7 +123,7 @@ private:
         }
     }
     void resamplePoly(Src& s, cf32* t, size_t n) {
-        const PolyResampler& P = s.poly;
+        const cell::PolyResampler& P = s.poly;
         const int L2 = 4 * P.H;   // floats: 2H interleaved samples
         for (size_t o = 0; o < n; o++) {
             if (s.ipos + P.H + 1 >= (long)s.buf.size()) { more(s); o--; continue; }

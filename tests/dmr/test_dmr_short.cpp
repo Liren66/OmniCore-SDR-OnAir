@@ -4,6 +4,7 @@
 // Short DMR transmissions (0.4 to 1 s, a handset in direct mode) through the real receiver, from a cold start and under real-world faults:
 // carrier offset, clock offset, noise, a strong neighbour. Measures the share of calls that decode (right IDs, most voice frames) and the delay from
 // the start of the call to the first voice burst handed on. 3.2 quality pass; run with an argument to print only (no thresholds).
+#include "dect2/dsp/quant8.h"
 #include "dect2/dmr/dmr_eval.h"
 #include "dect2/dmr/dmr_rx.h"
 #include <algorithm>
@@ -50,7 +51,7 @@ static void runOne(const Case& c, uint32_t seed, Agg& a) {
         }
         // the radio rounds to 8 bits
         for (size_t i = 0; i < chunk; i++) {
-            auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
+            auto q = [](float x) { return dect2::quant8(x); };
             buf[i] = cf32(q(buf[i].real()), q(buf[i].imag()));
         }
         now = (double)(done + chunk) / g.rate;

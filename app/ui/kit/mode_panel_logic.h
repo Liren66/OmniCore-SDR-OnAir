@@ -1,37 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The pure parts of the per-mode Simple / Advanced view (docs/SIMPLE-ADVANCED.md): the preference key of a mode, the stored text, the
-// default for a profile, and the pane widths of the layout helper. No ImGui here, so tests/app/test_mode_panel.cpp can check them.
+// The pane widths of the layout helper (mode_panel.h). No ImGui here, so tests/app/test_mode_panel.cpp can check them.
 #pragma once
 #include <algorithm>
-#include <cstdio>
-#include <string>
 #include <vector>
 
 namespace modepanel {
-
-enum class Level { Simple = 0, Advanced = 1 };
-
-// "uiLevel.<family>" or "uiLevel.<family>.<sub>" (sub 0 is the family's own row)
-inline std::string prefKey(int family, int sub) {
-    char b[64];
-    if (sub > 0) std::snprintf(b, sizeof b, "uiLevel.%d.%d", family, sub);
-    else std::snprintf(b, sizeof b, "uiLevel.%d", family);
-    return b;
-}
-
-inline const char* levelText(Level l) { return l == Level::Simple ? "simple" : "advanced"; }
-
-// anything unknown (empty, an older version's value) gives the default
-inline Level parseLevel(const std::string& v, Level def) {
-    if (v == "simple") return Level::Simple;
-    if (v == "advanced") return Level::Advanced;
-    return def;
-}
-
-// A profile that has been used before keeps the look it knew (Advanced = the tabs); a new profile starts with the Simple view.
-inline Level profileDefault(bool profileUsedBefore) { return profileUsedBefore ? Level::Advanced : Level::Simple; }
 
 // Widths of the panes of the layout helper. weights: relative widths; minW: the narrowest a pane may be. When all panes do not fit side by
 // side, `columns` says how many go on the first row (the rest wrap to the next rows); a single column stacks them all.

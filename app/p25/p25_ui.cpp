@@ -4,6 +4,7 @@
 // P25 Phase 1 screens: the current call (unit ID, talkgroup, emergency, encryption, voice), the call log (calls, voice grants, data
 // packets), the trunking system (site, adjacent sites, channel identifiers), the talkgroups with their activity, the decoded control
 // messages, and a "?" about the mbelib library the voice needs (docs/CODECS.md). Receive only; encrypted calls are only reported.
+#include "dect2/common/incognito.h"
 #include "../d40/d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/common/time_fmt.h"
@@ -11,7 +12,6 @@
 #include "app.h"
 #include "ui/voice_why_ui.h"
 #include "dect2/voice/voice_why_modes.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
 #include "voice/voice_monitor_ui.h"
@@ -110,7 +110,7 @@ void tgLoad(const std::string& path, bool merge) {
     T.status = std::to_string(n) + " talkgroups read" + (skipped ? ", " + std::to_string(skipped) + " rows skipped. " + err : std::string());
 }
 void tgSave(const std::string& path) {
-    std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
+    dect2::SaveStream f(std::filesystem::u8path(path), std::ios::binary);
     if (f) f << T.ctl.tgs.exportCsv();
     else { DIAG(404247, "Writing the P25 talkgroup list %s failed (the folder may be read-only), so it was not saved.", path.c_str()); T.status = "cannot write " + path; }
 }
@@ -621,7 +621,7 @@ void trunkTick(App& a) {
         case Action::RecordStart: {
             dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
             if (!dect2::p25ImbeAvailable() || rec.active()) break;   // no vocoder: there is no sound to save
-            dect2::AudioRecOptions o; o.gated = true;
+            dect2::AudioRecOptions o; o.gated = true; o.autoClip = true;
             char nm[96]; time_t tt = time(nullptr); struct tm g;
 #ifdef _WIN32
             localtime_s(&g, &tt);
@@ -635,7 +635,11 @@ void trunkTick(App& a) {
             break;
         }
         case Action::RecordStop:
-            if (T.recCall == ac.callId) { dect2::AudioRecorder::instance().stop(); T.recCall = 0; }
+            if (T.recCall == ac.callId) {
+                dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
+                rec.stop(); T.recCall = 0;
+                if (rec.stats().files == 0) if (auto* r = T.ctl.log.byId(ac.callId)) r->audioPath.clear();
+            }
             break;
         default: break;
         }
@@ -838,7 +842,7 @@ void followView(App& a) {
     }
     ImGui::Spacing();
     ImGui::TextDisabled("Call log");
-    if (ImGui::Button("Export log CSV")) { const std::string p = saveFileDialog("call_log.csv"); if (!p.empty()) { std::ofstream f(std::filesystem::u8path(p), std::ios::binary); f << T.ctl.log.exportCsv(&T.ctl.tgs); } }
+    if (ImGui::Button("Export log CSV")) { const std::string p = saveFileDialog("call_log.csv"); if (!p.empty()) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << T.ctl.log.exportCsv(&T.ctl.tgs); } }
     if (ImGui::BeginTable("##tlog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(120.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Talkgroup"); ImGui::TableSetupColumn("Unit"); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Channel");
@@ -979,16 +983,6 @@ void p25VoiceRadioOff(bool off) {
     else if (!off && T.voicePick < 0) T.voicePick = saved;
 }
 
-// Simple view: the voice strip, then what is on air, the call list and the trunking state side by side
-static void command(App& a) {
-    voiceBar(a);
-    kit::modeHeader({50, "P25", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (live(a)) voiceWhyRow(a, dect2::p25Why(a.rx.p25));
-    modepanel::panes({{"##p25cnow", tr("On air"), [&a] { nowView(a); }, 0.9f, 220.f},
-                      {"##p25ccalls", tr("Calls"), [&a] { callsView(a); }, 1.5f, 240.f},
-                      {"##p25ctrunk", tr("Trunking"), [&a] { trunkingView(a); }, 1.f, 220.f}}, 300.f);
-}
-
 extern const ModeUi kP25Ui;
 const ModeUi kP25Ui = {
     .sideTitle = "TALKGROUPS",
@@ -1000,5 +994,4 @@ const ModeUi kP25Ui = {
     .status = status,
     .summary = summary,
     .tick = tick,
-    .command = command,
 };

@@ -4,7 +4,9 @@
 // Tools > "nRF24 / ESP32 radio": an ESP32 board (with an nRF24L01+ module on its SPI bus) on a USB serial port as a receiver and, behind the Arm switch,
 // a transmitter. Receive first: nRF24 packets, BLE advertising, WiFi networks / clients / signal / channel load (observation only). Every parameter is under
 // Advanced. The driver is core/src/esp32; the firmware is firmware/esp32. Untested on a real board (docs/ESP32-NRF24-DESIGN.md).
+#include "dect2/common/exit_stop.h"
 #include "app.h"
+#include "../ui/typography.h"
 #include "state/receivers.h"
 #include "i18n/i18n.h"
 #include "dect2/common/time_fmt.h"
@@ -19,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "dect2/common/thread_name.h"
 
 namespace {
 using namespace dect2::esp32;
@@ -29,7 +32,7 @@ struct State {
     std::vector<std::string> ports;
     int portIdx = 0;                 // 0 = automatic
     int baud = 115200;
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<int> busy{0};        // 1 connecting
     std::mutex mu; std::string msg;
     int kind = 0;                    // 0 nRF24, 1 WiFi, 2 BLE, 3 802.15.4, 4 CC1101
@@ -46,6 +49,7 @@ struct State {
     bool scanned = false, advOpen = false;
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { if (S.th.joinable()) S.th.join(); });
 
 void say(const std::string& m) { std::lock_guard<std::mutex> l(S.mu); S.msg = m; }
 std::string said() { std::lock_guard<std::mutex> l(S.mu); return S.msg; }
@@ -330,7 +334,7 @@ void advancedBody(const Snapshot& sn, bool connected) {
 }
 
 void advanced(const Snapshot& sn, bool connected) {
-    S.advOpen = ImGui::CollapsingHeader(trw("Advanced"));
+    S.advOpen = typo::collapsingHeader(trw("Advanced"));
     if (!S.advOpen) return;
     ImGui::BeginChild("##e32adv", ImVec2(0, 0));
     advancedBody(sn, connected);

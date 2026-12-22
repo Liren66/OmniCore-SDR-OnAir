@@ -9,7 +9,6 @@
 #include "dect2/halow/halow_rx.h"
 #include <algorithm>
 #include <cmath>
-#include <deque>
 #include <random>
 #include "dect2/common/mathconst.h"
 
@@ -33,7 +32,8 @@ PpduSpec specOfFrame(const HalowGenFrame& f) {
 
 struct HalowGenerator::Impl {
     HalowGenConfig cfg;
-    std::deque<cf32> q;
+    std::vector<cf32> q;   // queued samples; q[qpos..] are still to be sent
+    size_t qpos = 0;
     size_t idx = 0;
     bool done = false;
     double ph = 0;
@@ -42,6 +42,17 @@ struct HalowGenerator::Impl {
     float sigma = 0;
     std::unique_ptr<ExactResampler> rs[kNumWidths];   // 8 and 16 MHz PPDUs: the long filter keeps the band edge tones (the 24 tap sinc below droops there)
     explicit Impl(const HalowGenConfig& c) : cfg(c), rng(c.seed), noise(c.seed) {}
+
+    // The 2 kHalf windowed-sinc taps for fractional position fr, with the given cutoff (the weights interp() uses).
+    static void taps(double fr, double cutoff, double* h) {
+        for (int k = -kHalf + 1; k <= kHalf; k++) {
+            const double d = (double)k - fr;
+            const double a = d * cutoff * kPi;
+            const double sn = std::fabs(a) < 1e-9 ? 1.0 : std::sin(a) / a;
+            const double w = 0.5 + 0.5 * std::cos(kPi * d / kHalf);
+            h[k + kHalf - 1] = sn * w * cutoff;
+        }
+    }
 
     // Windowed sinc interpolation of the PPDU at position u (samples), with the given cutoff for a lower radio rate.
     static cf32 interp(const std::vector<cf32>& x, double u, double cutoff) {
@@ -60,7 +71,13 @@ struct HalowGenerator::Impl {
         return cf32((float)s.real(), (float)s.imag());
     }
 
-    void silence(double sec) { const size_t n = (size_t)std::llround(sec * cfg.rate); for (size_t i = 0; i < n; i++) q.push_back(cf32(0.f, 0.f)); }
+    void silence(double sec) { q.resize(q.size() + (size_t)std::llround(sec * cfg.rate), cf32(0.f, 0.f)); }
+
+    // Samples still queued; refills (dropping the sent ones) when none are.
+    size_t avail() {
+        if (qpos >= q.size()) { q.clear(); qpos = 0; refill(); }
+        return q.size() - qpos;
+    }
 
     // one echo of the PPDU (multipath): x[n] + g e^{j phi} x[n - d], d in samples of the PPDU's grid
     void addEcho(std::vector<cf32>& x, int w) {
@@ -96,9 +113,49 @@ struct HalowGenerator::Impl {
             const double frac = (double)(rng() & 0xFFFF) / 65536.0;
             const size_t ns = (size_t)std::ceil(((double)x.size() - kHalf - 1) / step);
             const double cutoff = std::min(1.0, cfg.rate / grid);
-            for (size_t i = 0; i < ns; i++) {
-                const double u = ((double)i - frac) * step;
-                y.push_back(step == 1.0 && frac == 0.0 ? x[(size_t)u] : interp(x, u, cutoff));
+            y.reserve(ns);
+            // When step is a ratio of small integers (no clock offset: 4 Msps grid to 6 Msps is 2/3), the fractional
+            // positions repeat every per outputs: the taps are computed once per phase instead of 24 sines and cosines a sample.
+            int per = 0;
+            for (int p = 1; p <= 64 && !per; p++) if (std::fabs(step * p - std::round(step * p)) < 1e-12) per = p;
+            if (step == 1.0 && frac == 0.0) {
+                for (size_t i = 0; i < ns; i++) y.push_back(x[i]);
+            } else if (per > 0) {
+                constexpr int T = 2 * kHalf;
+                std::vector<double> h((size_t)per * T);
+                std::vector<int64_t> base((size_t)per);   // first input sample of each phase's taps
+                for (int p = 0; p < per; p++) {
+                    const double u = ((double)p - frac) * step;
+                    base[(size_t)p] = (int64_t)std::floor(u) - kHalf + 1;
+                    taps(u - std::floor(u), cutoff, &h[(size_t)p * T]);
+                }
+                const int64_t adv = (int64_t)std::llround(step * per);   // input samples per period
+                const int64_t nx = (int64_t)x.size();
+                int p = 0;
+                int64_t at = 0;
+                for (size_t i = 0; i < ns; i++) {
+                    const int64_t j0 = base[(size_t)p] + at;
+                    const double* hp = &h[(size_t)p * T];
+                    double re = 0, im = 0;
+                    if (j0 >= 0 && j0 + T <= nx) {
+                        const float* xp = reinterpret_cast<const float*>(&x[(size_t)j0]);
+                        double r4[4] = {0, 0, 0, 0}, i4[4] = {0, 0, 0, 0};   // four partial sums: no single long add chain
+                        for (int k = 0; k < T; k += 4)
+                            for (int l = 0; l < 4; l++) { r4[l] += (double)xp[2 * (k + l)] * hp[k + l]; i4[l] += (double)xp[2 * (k + l) + 1] * hp[k + l]; }
+                        re = (r4[0] + r4[1]) + (r4[2] + r4[3]);
+                        im = (i4[0] + i4[1]) + (i4[2] + i4[3]);
+                    } else {
+                        for (int k = 0; k < T; k++) {
+                            const int64_t j = j0 + k;
+                            if (j < 0 || j >= nx) continue;
+                            re += (double)x[(size_t)j].real() * hp[k]; im += (double)x[(size_t)j].imag() * hp[k];
+                        }
+                    }
+                    y.push_back(cf32((float)re, (float)im));
+                    if (++p == per) { p = 0; at += adv; }
+                }
+            } else {
+                for (size_t i = 0; i < ns; i++) y.push_back(interp(x, ((double)i - frac) * step, cutoff));
             }
         }
         {   // the frame's offset by a rotating phasor (renormalised every 1024 samples), not a sine and a cosine per sample
@@ -106,6 +163,7 @@ struct HalowGenerator::Impl {
             cf32 z((float)std::cos(ph), (float)std::sin(ph));
             const cf32 st((float)std::cos(w), (float)std::sin(w));
             size_t k = 0;
+            q.reserve(q.size() + y.size());
             for (const cf32& s : y) {
                 z *= st;
                 if ((++k & 1023) == 0) z /= std::abs(z);
@@ -129,9 +187,8 @@ HalowGenerator::HalowGenerator(const HalowGenConfig& c) : p_(std::make_unique<Im
     p_->sigma = (float)noiseSigma(c);
     p_->silence(c.leadSec);
     for (size_t left = c.skipSamples; left > 0;) {   // start inside a PPDU: the first samples are produced and dropped
-        if (p_->q.empty()) p_->refill();
-        const size_t k = std::min(left, p_->q.size());
-        p_->q.erase(p_->q.begin(), p_->q.begin() + (ptrdiff_t)k);
+        const size_t k = std::min(left, p_->avail());
+        p_->qpos += k;
         left -= k;
     }
 }
@@ -143,10 +200,11 @@ HalowGenerator::~HalowGenerator() = default;
 // Fills out with n samples of the schedule plus noise.
 void HalowGenerator::generate(cf32* out, size_t n) {
     Impl& m = *p_;
-    for (size_t i = 0; i < n; i++) {
-        if (m.q.empty()) m.refill();
-        out[i] = m.q.front();
-        m.q.pop_front();
+    for (size_t i = 0; i < n;) {
+        const size_t k = std::min(n - i, m.avail());
+        std::copy(m.q.begin() + (ptrdiff_t)m.qpos, m.q.begin() + (ptrdiff_t)(m.qpos + k), out + i);
+        m.qpos += k;
+        i += k;
     }
     if (m.sigma > 0) m.noise.add(out, n, m.sigma);
 }

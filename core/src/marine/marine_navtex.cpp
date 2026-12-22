@@ -254,7 +254,9 @@ void NavtexDecoder::onChar(const Slot& s) {
     }
 }
 
-bool NavtexDecoder::combine(const Slot& a, const Slot& b, uint8_t& code) const {
+bool NavtexDecoder::combine(const Slot& a, const Slot& b, uint8_t& code, bool& sure, bool& idle) const {
+    sure = true;
+    idle = false;
     if (a.valid && b.valid && a.code == b.code) { code = a.code; return true; }
     // Soft decision over both copies (time diversity): the code word with four marks that best matches the sum of the soft values of the
     // DX and RX bits. A copy with four marks can still be wrong (two bits swapped); the other copy's soft values then overrule it.
@@ -266,14 +268,51 @@ bool NavtexDecoder::combine(const Slot& a, const Slot& b, uint8_t& code) const {
     }
     if (tot <= 0) return false;
     static const std::vector<uint8_t> valid = [] { std::vector<uint8_t> v; for (unsigned c = 0; c < 128; c++) if (popcount7(c) == 4) v.push_back((uint8_t)c); return v; }();
-    float best = -1e9f; uint8_t bc = 0;
+    float best = -1e9f, second = -1e9f; uint8_t bc = 0;
     for (uint8_t c : valid) {
         float m = 0;
         for (int i = 0; i < 7; i++) m += ((c >> i) & 1) ? llr[i] : -llr[i];
-        if (m > best) { best = m; bc = c; }
+        if (m > best) { second = best; best = m; bc = c; }
+        else if (m > second) second = m;
     }
+    sure = best - second >= 1.2f;   // one good copy alone gives about 1.6, two noisy ones less than 1
     code = bc;
+    // Between messages the two copies are not the same word: phasing signal 2 first, then alpha. Summed as one character they gave any letter
+    // once noise was on them, and a fade after a message filled it with junk.
+    for (uint8_t first : {kBeta, kRep}) {
+        float m = 0;
+        for (int i = 0; i < 7; i++) {
+            const float x = (a.bit[i] ? 1.f : -1.f) * a.conf[i], y = (b.bit[i] ? 1.f : -1.f) * b.conf[i];
+            m += (((first >> i) & 1) ? x : -x) + (((kAlpha >> i) & 1) ? y : -y);
+        }
+        if (m > best) { best = m; code = kAlpha; idle = true; }
+    }
     return true;
+}
+
+// One character (or idle signal) of the body was read; bodyBefore: the body's length before it.
+void NavtexDecoder::noteToken(bool idle, size_t bodyBefore) {
+    if (mstate_ != 2) return;
+    for (int i = kIdleWin - 1; i > 0; i--) bodyAt_[i] = bodyAt_[i - 1];
+    bodyAt_[0] = bodyBefore;
+    idleMask_ = ((idleMask_ << 1) | (idle ? 1u : 0u)) & ((1u << kIdleWin) - 1);
+    if (!idleMask_) idleFrom_ = std::string::npos;   // the text went on after a pause
+    if (idleFrom_ != std::string::npos || __builtin_popcount(idleMask_) < kIdleWin - 2) return;
+    int oldest = kIdleWin - 1;
+    while (!((idleMask_ >> oldest) & 1)) oldest--;
+    idleFrom_ = std::min(bodyAt_[oldest], body_.size());
+    if (endsLikeNnnn()) finish(false);   // the end mark was damaged: the message is over all the same
+}
+
+// The last line before the idle signal is NNNN with one letter lost or misread (a comma is N in the figure set)
+bool NavtexDecoder::endsLikeNnnn() const {
+    if (idleFrom_ == std::string::npos) return false;
+    size_t b = std::min(idleFrom_, body_.size());
+    while (b > 0 && (body_[b - 1] == '\n' || body_[b - 1] == ' ')) b--;
+    size_t a = b;
+    while (a > 0 && body_[a - 1] != '\n') a--;
+    const auto n = std::count_if(body_.begin() + (std::ptrdiff_t)a, body_.begin() + (std::ptrdiff_t)b, [](char c) { return c == 'N' || c == ','; });
+    return b - a <= 5 && n >= 3;
 }
 
 void NavtexDecoder::process(bool force) {
@@ -285,11 +324,15 @@ void NavtexDecoder::process(bool force) {
         Slot none;
         const Slot& b = (nextDx_ + 5 < slotNext_) ? slots_[(size_t)(nextDx_ + 5 - slotBase_)] : none;
         uint8_t code = 0;
-        if (combine(a, b, code)) {
-            if (code == kLtrs) figs_ = false;
-            else if (code == kFigs) figs_ = true;
+        bool sure = false, idle = false;
+        const size_t before = body_.size();
+        if (combine(a, b, code, sure, idle)) {
+            // a shift read out of the noise of a fade turns all the text after it into figures (or letters): only a sure one counts
+            if (code == kLtrs) { if (sure) figs_ = false; }
+            else if (code == kFigs) { if (sure) figs_ = true; }
             else if (!isControl(code)) { const int ch = ccir476Char(code, figs_); if (ch) emitChar(ch, false); }
         } else emitChar('*', true);
+        noteToken(idle, before);
         nextDx_ += 2;
     }
 }
@@ -330,6 +373,15 @@ void NavtexDecoder::finish(bool complete) {
     if (mstate_ == 0) return;
     const bool had = mstate_ == 2 || !hdr_.empty();
     mstate_ = 0;
+    if (!complete && idleFrom_ != std::string::npos && idleFrom_ <= body_.size()) {
+        complete = endsLikeNnnn();
+        body_.resize(idleFrom_);
+        if (complete) {   // without the damaged end mark
+            while (!body_.empty() && (body_.back() == '\n' || body_.back() == ' ')) body_.pop_back();
+            while (!body_.empty() && body_.back() != '\n') body_.pop_back();
+        }
+    }
+    idleFrom_ = std::string::npos; idleMask_ = 0;
     if (!had) { tail_.clear(); return; }
     NavtexMessage m;
     // trim blank lines at both ends

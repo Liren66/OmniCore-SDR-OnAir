@@ -7,9 +7,9 @@
 #include "map/my_location.h"
 #include "../d40/d40_ui.h"
 #include "../panels/photo_links_ui.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
+#include "ui/kit/kit.h"
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
 #include "app.h"
@@ -186,6 +186,9 @@ void detail(App& a) {
     ImGui::TextColored(pal::heading(), "%s", nameOf(*v).c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", dect2::aisClassText(v->cls));
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x##aisdet")) S.sel = 0;   // closes the details: the list gets the whole width again
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Close the details"));
     char b[96];
     auto kv = [&](const char* k, const char* s) {
         ImGui::TextDisabled("%s", k); kvColumn(96 * gUi);
@@ -504,11 +507,15 @@ void vesselTable(App& a, bool compact) {
         }
         if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
     }
+    // the full table scrolls sideways with the name kept at the left: fixed widths, so a narrow panel never squeezes the name and type to
+    // nothing (the stretch columns used to give way to the fixed ones)
     ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Sortable;
+    if (!compact) fl |= ImGuiTableFlags_ScrollX;
     if (!ImGui::BeginTable(compact ? "##ais_s" : "##ais_f", cols, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0, 0);
-    if (!compact) { ImGui::TableSetupColumn("MMSI", 0, 0, 1); ImGui::TableSetupColumn(tr("Flag"), 0, 0, 7); ImGui::TableSetupColumn(tr("MMSI type"), 0, 0, 8); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0, 2); }
+    ImGui::TableSetupScrollFreeze(compact ? 0 : 1, 1);
+    if (compact) ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0, 0);
+    else ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 150 * gUi, 0);
+    if (!compact) { ImGui::TableSetupColumn("MMSI", 0, 0, 1); ImGui::TableSetupColumn(tr("Flag"), 0, 0, 7); ImGui::TableSetupColumn(tr("MMSI type"), 0, 0, 8); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 120 * gUi, 2); }
     ImGui::TableSetupColumn("SOG kn", 0, 0, 3);
     ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_DefaultSort, 0, 4);
     if (!compact) { ImGui::TableSetupColumn("Pos", 0, 0, 5); ImGui::TableSetupColumn("Ch", 0, 0, 6); }
@@ -672,15 +679,23 @@ void tab(App& a) {
     if (S.view == 8) { reportsView(a); return; }
     if (S.view == 9) { aisSeenView(a); return; }
     if (S.view == 10) { aisArrivalsView(a); return; }
-    const float cw = std::min(320.f * gUi, W * 0.34f);
-    ImGui::BeginChild("##ais_l", ImVec2(W - cw - 8 * gUi, H));
+    // the station's details beside the list or map only once one is picked: until then the list has the whole width
+    // #970: on the map the details are a panel over its right side (as the ADS-B map's), and only while a station is picked: the map keeps
+    // the whole area. Beside the table they are a pane of their own.
+    const bool picked = live(a) && findVessel(a.rx.ais, S.sel) != nullptr;
+    const bool pane = picked && S.view != 0;
+    const float cw = picked ? std::min(320.f * gUi, W * 0.34f) : 0.f;
+    ImGui::BeginChild("##ais_l", ImVec2(pane ? W - cw - 8 * gUi : W, H));
     if (S.view == 0) {
         aisFilterBar(a);
         if (aisUiFilter().active()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("some stations are hidden")); }
-        mapView(a, ImGui::GetContentRegionAvail());
+        const ImVec2 m0 = ImGui::GetCursorScreenPos(), ms = ImGui::GetContentRegionAvail();
+        mapView(a, ms);
+        if (picked) kit::overlayPanel("##ais_det", m0, ImVec2(m0.x + ms.x, m0.y + ms.y), std::max(cw, 280.f * gUi), [&] { detail(a); });
     }
     else vesselTable(a, false);
     ImGui::EndChild();
+    if (!pane) return;
     ImGui::SameLine();
     ImGui::BeginChild("##ais_r", ImVec2(0, H));
     detail(a);
@@ -758,15 +773,6 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 } // namespace
 
-// Simple view: the map with the filter bar and the vessel table side by side; the readout of a picked vessel as a third pane
-static void command(App& a) {
-    loadState();
-    kit::modeHeader({14, "AIS", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    modepanel::panes({{"##aiscmdm", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.4f, 280.f},
-                      {"##aiscmdt", tr("Vessels"), [&a] { vesselTable(a, ImGui::GetContentRegionAvail().x < 560 * gUi); }, 1.f, 240.f},
-                      {"##aiscmdd", tr("Selected"), [&a] { detail(a); }, 0.8f, 200.f}}, 300.f);
-}
-
 extern const ModeUi kAisUi;
 const ModeUi kAisUi = {
     .sideTitle = "VESSELS",
@@ -779,5 +785,4 @@ const ModeUi kAisUi = {
     .tuner = tuner,
     .decoder = decoder,
     .tick = tick,
-    .command = command,
 };

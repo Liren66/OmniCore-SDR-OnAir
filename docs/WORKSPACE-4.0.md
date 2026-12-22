@@ -44,15 +44,13 @@ leaves the Workspace layout. It needs the new interface and is not used with the
 | Audio output | Hear this source (one receiver is heard at a time), the volume row with the audio control (output device, AGC ...), the monitor and its outputs (the Listen group), and the source's demodulator blocks mixed in (on, volume, mute) | yes |
 | Decoder | The mode list (any mode of the mode table), Pause, and the mode's results views (`mainTabs()`); the cog has the mode's decoder settings | yes |
 | Transmitter | The guided TX panel (`txPanel()`) with its usual warnings; nothing is blocked | yes |
-| Recorder | IQ and audio recording (the Record group of the Source panel) | yes |
+| Recorder | IQ and audio recording (what the record button opens) | yes |
 | Log | The receiver's log | yes |
 | History | The decoded history (`historyLogTab()`) | yes |
 | Map | The Map window (aircraft, ships, sondes, satellites, stations) | tool window |
 | Satellite tracker | The Passes window (passes, sky plot, Doppler, follow) | tool window |
 | Antenna rotator | The rotator window: GS-232, Hamlib rotctld, ASCOM Alpaca, calibration, limits, pass tracking | tool window |
-| Scanner | The scanner window | tool window |
 | Frequency list | The Frequencies window | tool window |
-| Bookmarks | The Memory window | tool window |
 | Clock | UTC (large) and local time | none |
 | Notes | Free text, saved with the workspace | none |
 

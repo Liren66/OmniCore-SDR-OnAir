@@ -1,6 +1,6 @@
 # Satellite tracker redesign (4.0)
 
-Owner order (2026-11-12): "make that way nicer UI-wise". Window: View > Passes. Branch `feat40-trackui`.
+Window: Receive > Passes.
 Code: `app/panels/passes_ui.cpp` (the screen), `core/include/dect2/geo/sat_plan.h` (one new tag), `tests/geo/test_sat_plan.cpp`.
 The 3.8 rework (lists, planner, runner, filters) is in `docs/SATTRACK-3.8.md`; none of its logic changed here, only the screen.
 

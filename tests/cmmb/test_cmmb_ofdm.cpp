@@ -386,6 +386,83 @@ int main() {
         (void)worst;
     }
 
+    // ---- multi-slot tracking fast path and relock after signal disruption + CFO shift
+    {
+        auto buildStream = [&](int nSlots, double cfoHz, size_t tailZeros) {
+            std::vector<cf32> stream((size_t)(nSlots - 1) * (size_t)g.slotSamples + slot.size() + tailZeros, cf32(0, 0));
+            for (int k = 0; k < nSlots; k++) {
+                const size_t base = (size_t)k * (size_t)g.slotSamples;
+                for (size_t i = 0; i < slot.size(); i++) stream[base + i] += slot[i];
+            }
+            impair(stream, cfoHz, 10e6, 0);
+            return stream;
+        };
+        auto checkSlots = [&](const char* label, const std::vector<cf32>& carriers, const std::vector<uint8_t>& bits, int expectSlots) {
+            const size_t perSlot = (size_t)g.symbols * (size_t)g.validCarriers;
+            CHECK(carriers.size() == (size_t)expectSlots * perSlot, "%s: %d carriers instead of %d",
+                  label, (int)carriers.size(), expectSlots * (int)perSlot);
+            CHECK(bits.size() == (size_t)expectSlots * 16, "%s: %d information bits instead of %d",
+                  label, (int)bits.size(), expectSlots * 16);
+            if (carriers.size() != (size_t)expectSlots * perSlot || bits.size() != (size_t)expectSlots * 16) return;
+            for (int k = 0; k < expectSlots; k++) {
+                int wrong = 0;
+                for (int b = 0; b < 16; b++) {
+                    if (bits[(size_t)k * 16 + (size_t)b] != data.txInfo[(size_t)b]) wrong++;
+                }
+                CHECK(wrong == 0, "%s slot %d: %d of 16 information bits wrong", label, k, wrong);
+                double worstPilot = 0;
+                for (int s = 0; s < g.symbols; s++) {
+                    const cf32* car = &carriers[(size_t)k * perSlot + (size_t)s * (size_t)g.validCarriers];
+                    cf32 acc(0, 0);
+                    double energyWant = 0, energyGot = 0;
+                    for (int i = 0; i < g.validCarriers; i++) {
+                        if (isScatteredPilot(s, i)) {
+                            worstPilot = std::max(worstPilot, std::fabs(std::abs(car[(size_t)i]) - 1.0));
+                        } else {
+                            const cf32 want = data.carriers[(size_t)s * (size_t)g.validCarriers + (size_t)i];
+                            acc += car[(size_t)i] * std::conj(want);
+                            energyWant += (double)std::norm(want);
+                            energyGot += (double)std::norm(car[(size_t)i]);
+                        }
+                    }
+                    const double coh = std::abs(acc) / std::sqrt(energyWant * energyGot);
+                    CHECK(coh > 0.85, "%s slot %d symbol %d: low coherence %.3f", label, k, s, coh);
+                }
+                CHECK(worstPilot < 0.15, "%s slot %d: scattered pilots off (worst %.3g)", label, k, worstPilot);
+            }
+        };
+        auto feedChunked = [](FrontEnd& fe, const std::vector<cf32>& in, size_t chunk,
+                              std::vector<cf32>& carriers, std::vector<uint8_t>& bits) {
+            std::vector<cf32> outCarriers;
+            std::vector<uint8_t> outBits;
+            for (size_t pos = 0; pos < in.size(); pos += chunk) {
+                const size_t n = std::min(chunk, in.size() - pos);
+                fe.process(in.data() + pos, n, outCarriers, outBits);
+                carriers.insert(carriers.end(), outCarriers.begin(), outCarriers.end());
+                bits.insert(bits.end(), outBits.begin(), outBits.end());
+            }
+        };
+
+        FrontEnd fe;
+        fe.configure(10e6);
+        std::vector<cf32> carriers;
+        std::vector<uint8_t> bits;
+
+        const std::vector<cf32> stage1 = buildStream(3, 15000.0, 4000);
+        feedChunked(fe, stage1, 50000, carriers, bits);
+        checkSlots("tracking stage1 (15 kHz)", carriers, bits, 3);
+
+        carriers.clear();
+        bits.clear();
+        const std::vector<cf32> gap(120000, cf32(0, 0));
+        feedChunked(fe, gap, 40000, carriers, bits);
+        CHECK(carriers.empty() && bits.empty(), "gap unexpectedly produced %zu carriers", carriers.size());
+
+        const std::vector<cf32> stage2 = buildStream(3, 42000.0, 4000);
+        feedChunked(fe, stage2, 50000, carriers, bits);
+        checkSlots("relock stage2 (42 kHz)", carriers, bits, 3);
+    }
+
     printf("%s: %d failure(s)\n", g_fail ? "FAILED" : "ok", g_fail);
     return g_fail ? 1 : 0;
 }

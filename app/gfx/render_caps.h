@@ -70,6 +70,8 @@ bool software();                                // the renderer is a CPU rasteri
 const char* rendererName();
 void forceLowPower(bool on);                    // --low-power-draw
 void setUnpaced(bool on);                       // --shot: no floor (the shot runs count frames)
+void setNoVsync(bool on);                       // before create(): frames do not wait for the display (the click-through test)
+bool noVsync();
 double frameStart();                            // glfwGetTime() when frameGate() let the current frame start
 bool lowPowerDraw();                            // draw less: lower frame rate cap, simplified ADS-B map (no trails, no labels but the selected)
 void setLowPowerChoice(int c);                  // View > Low-power drawing (saved)

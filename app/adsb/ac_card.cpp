@@ -51,7 +51,7 @@ void aircraftCard(const char* id, ImVec2 p0, ImVec2 size, ImVec2 q, const AcCard
         if (c.icao) row("ICAO", hex);
         if (c.hasAlt) { char b[40]; snprintf(b, sizeof b, "FL%03d  (%d ft)", (c.altFt + 50) / 100, c.altFt); row(tr("Altitude"), b); }
         std::string from;
-        row(tr("From me"), mylocmap::describeFromMe(c.lat, c.lon, from) ? from : std::string(tr("set my location (View > Map)")));
+        row(tr("From me"), mylocmap::describeFromMe(c.lat, c.lon, from) ? from : std::string(tr("set my location (Decode > Map)")));
         ImGui::EndTable();
     }
     if (!c.source.empty()) ImGui::TextDisabled("%s", c.source.c_str());

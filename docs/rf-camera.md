@@ -1,6 +1,6 @@
 # RF camera
 
-The RF camera lays the direction finder's bearing spectrum over a picture as a heat map, so you see roughly where in a scene a signal comes from. It is a section of the Direction finder window (View > Direction finder > RF camera, tick "Enable RF camera").
+The RF camera lays the direction finder's bearing spectrum over a picture as a heat map, so you see roughly where in a scene a signal comes from. It is a section of the Direction finder window (Analyse > Direction finder > RF camera, tick "Enable RF camera").
 
 Azimuth only. The array is planar, so there is no elevation estimate: the heat map is the same down every column of the picture, and the picture is a backdrop, not a measurement. Nothing here has been tried with real hardware; the checks below are with the built-in simulator and synthetic signals.
 

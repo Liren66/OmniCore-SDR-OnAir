@@ -5,6 +5,7 @@
 // One button at the top right of the spectrum turns it on: the receiver stops (nothing is decoded while it scans), the radio is retuned in steps of
 // its own sample rate and the steps are stitched into one trace (core/src/sweep/panorama.cpp, runSweep). A click on the strip tunes the radio there,
 // turns the panorama off and starts the receiver again. Off until clicked; nothing else changes.
+#include "dect2/common/exit_stop.h"
 #include "../app.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/sweep/panorama.h"
@@ -19,7 +20,7 @@ namespace {
 using namespace dect2::sweep;
 
 struct Pano {
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> cancel{false}, running{false};
     std::mutex mu;
     Sweep last;
@@ -51,6 +52,7 @@ void stopWorker() {
     if (P.th.joinable()) P.th.join();
     P.running = false;
 }
+const dect2::exitstop::AtExit gStop(stopWorker);
 
 void begin(App& a) {
     stopWorker();

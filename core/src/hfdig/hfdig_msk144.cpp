@@ -114,7 +114,7 @@ public:
         auto lines = [&](const std::vector<float>& sp, int& bi, double& fcOut) {
             float best = 0;
             bi = 0;
-            for (int i = std::max(2, iLo); i <= iHi && i + off + 1 < NF / 2; i++) {
+            for (int i = std::max(2, iLo); i <= iHi && i + off + 2 < NF / 2; i++) {   // +2: peak() below reads one bin above the upper line's window
                 const float v = std::max(sp[(size_t)i - 1], std::max(sp[(size_t)i], sp[(size_t)i + 1])) +
                                 std::max(sp[(size_t)i + off - 1], std::max(sp[(size_t)i + off], sp[(size_t)i + off + 1]));
                 if (v > best) { best = v; bi = i; }
@@ -150,8 +150,10 @@ public:
             double fcv;
             rat[(size_t)k] = lines(spec, bi, fcv);
             fcEst[(size_t)k] = (float)fcv;
-            const float v = std::max(spec[(size_t)bi - 1], std::max(spec[(size_t)bi], spec[(size_t)bi + 1])) + std::max(spec[(size_t)bi + off - 1], std::max(spec[(size_t)bi + off], spec[(size_t)bi + off + 1]));
-            det[(size_t)k] = bi > 2 ? v : 0.f;
+            // no line found (silence, noise 0) leaves bi at 0: spec[bi - 1] would be out of range
+            float v = 0.f;
+            if (bi > 2) v = std::max(spec[(size_t)bi - 1], std::max(spec[(size_t)bi], spec[(size_t)bi + 1])) + std::max(spec[(size_t)bi + off - 1], std::max(spec[(size_t)bi + off], spec[(size_t)bi + off + 1]));
+            det[(size_t)k] = v;
         }
         int biAvg;
         double fcAvg;

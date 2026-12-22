@@ -13,7 +13,8 @@
 #                       are used, which needs the prefix of tools/release/upload_win_prefix.sh on the draft release ci-windows-prefix
 #   --dist DIR          where the files are collected (default: ./release-dist-<version>); files already there are reused
 #   --reuse-runs        do not start the builds; use the newest finished successful runs of the commit (release.yml per platform, android.yml)
-#   --skip-ci-check     do not require green CI runs on the commit
+#   --skip-ci-check     do not require a green "CI full long (release check)" run on the commit (refused together with --publish); without
+#                       it a run of that kind still going is waited for before the builds start (tools/release/ci_full_state.sh)
 #   --no-draft          stop after collecting the assets (dry run: no GitHub release object is created)
 #   --publish           after the draft is complete and verified, make it public (GitHub creates the tag v<version> on the commit then)
 #
@@ -24,7 +25,7 @@
 set -eu
 V=${1:?usage: release.sh <x.y> [--ref BRANCH] [--apk FILE] [--windows DIR] [--dist DIR] [--reuse-runs] [--skip-ci-check] [--no-draft] [--publish]}; shift
 REPO=adswill/OnAir-SDR; TAG=v$V
-REF=""; APK=""; WINDIR=""; DIST=""; REUSE=0; SKIPCI=0; DRAFT=1; PUBLISH=0
+CIWAIT=""; REF=""; APK=""; WINDIR=""; DIST=""; REUSE=0; SKIPCI=0; DRAFT=1; PUBLISH=0
 while [ $# -gt 0 ]; do
   case $1 in
     --ref) REF=$2; shift;; --apk) APK=$2; shift;; --windows) WINDIR=$2; shift;; --dist) DIST=$2; shift;;
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1"; exit 2;;
   esac; shift
 done
+[ $PUBLISH = 0 ] || [ $SKIPCI = 0 ] || { echo "--publish refuses --skip-ci-check: a release goes public only with green CI on its commit"; exit 2; }
 case $V in [0-9]*.[0-9]*.[0-9]*) echo "version must have two numbers like 4.8, never 4.8.0"; exit 2;; esac
 case $V in [0-9]*.[0-9]*) ;; *) echo "version must look like 4.8"; exit 2;; esac
 cd "$(dirname "$0")/../.."
@@ -50,9 +52,15 @@ echo "commit $SHA on pub/$REF"
 bash tools/release/check_versions.sh "$V" --final || die "version / credits / changelog checks failed (above)"
 tools/gate/run.sh --no-compile || die "the quick gate failed (above)"
 if [ $SKIPCI = 0 ]; then
-  # the quick CI (ci.yml) must be green on exactly this commit
-  c=$(gh run list --repo $REPO --workflow ci.yml --commit "$SHA" --json conclusion,status --jq '[.[]|select(.status=="completed")|.conclusion]|join(",")')
-  case ",$c," in *,success,*) echo "ci.yml green on $SHA";; *) die "no successful ci.yml run on $SHA (found: '${c:-none}'). Run it (gh workflow run ci.yml --repo $REPO --ref $REF), or the laptop worker with the full test list, then use --skip-ci-check if you accept that";; esac
+  # the release's tests ("CI full long (release check)": ci.yml with scope=full long=true) must be green on exactly this commit, BEFORE the
+  # builds start. 5.3 ran them side by side: the 56 test jobs took the 20 runners and the release's own jobs waited 7-25 min each (docs/CI-FAST.md).
+  ci_state() { tools/release/ci_full_state.sh $REPO "$SHA"; }
+  c=$(ci_state)
+  case $c in
+    green) echo "CI full long green on $SHA";;
+    none) die "no successful or running 'CI full long (release check)' run on $SHA. Run it (gh workflow run ci.yml --repo $REPO --ref $REF -f scope=full -f long=true), or pass --skip-ci-check";;
+    running*) CIWAIT=${c#running }; echo "CI full long is still running on $SHA (run $CIWAIT): the builds start once it is green";;
+  esac
 fi
 # the Nix flake (nix.yml, started by hand): a warning only, the flake is not a release asset
 n=$(gh run list --repo $REPO --workflow nix.yml --commit "$SHA" --json conclusion,status --jq '[.[]|select(.status=="completed")|.conclusion]|join(",")' 2>/dev/null || true)
@@ -96,6 +104,10 @@ wait_run() { # id label
   done
 }
 
+if [ -n "$CIWAIT" ]; then
+  wait_run "$CIWAIT" "ci.yml" || die "the tests failed on $SHA: no release from it"
+  [ "$(ci_state)" = green ] || die "CI full long is not green on $SHA"
+fi
 mkdir -p "$DIST"
 say "2. Build every asset"
 T0=$(date +%s)
@@ -117,19 +129,45 @@ else
   bad=0; for p in $p1 $p2 $p3 $p4; do wait "$p" || bad=1; done
   [ $bad = 0 ] || die "a build failed (above); fix it, push, and start again, or run the failed jobs by hand and use --reuse-runs"
 fi
-for pair in "windows:$WID" "macos:$MID" "linux:$LID" "android:$AID"; do
-  n=0; until gh run download "${pair#*:}" --repo $REPO --dir "$DL/${pair%%:*}-$n"; do n=$((n+1)); [ $n -lt 4 ] || die "could not download the artifacts of run ${pair#*:}"; sleep 20; done
-done
+# #803: Windows files go on a release only from a run whose "Windows start check" job (a real Windows machine starts
+# the zip's and the installer's OnAir.exe) passed. No local Windows files (--windows), no runs without the check.
+[ -z "$WINDIR" ] || die "--windows is not allowed: Windows files must come from a release.yml run that passed the Windows start check"
+ws=$(gh run view "$WID" --repo $REPO --json jobs --jq '[.jobs[]|select(.name=="Windows start check")|.conclusion]|first // "missing"')
+[ "$ws" = success ] || die "the Windows start check of run $WID is '$ws', not success: https://github.com/$REPO/actions/runs/$WID"
+# the same for macOS and Linux: every "macOS start check" (2 architectures) and "Linux start check" (2 architectures x 3 distributions) job must have passed
+check_start() { # run-id job-name-prefix expected-count
+  local all ok
+  all=$(gh run view "$1" --repo $REPO --json jobs --jq "[.jobs[]|select(.name|startswith(\"$2\"))]|length")
+  ok=$(gh run view "$1" --repo $REPO --json jobs --jq "[.jobs[]|select(.name|startswith(\"$2\"))|select(.conclusion==\"success\")]|length")
+  [ "$all" = "$3" ] && [ "$ok" = "$3" ] || die "the '$2' jobs of run $1: $ok of $3 passed ($all found): https://github.com/$REPO/actions/runs/$1"
+}
+check_start "$MID" "macOS start check" 2
+check_start "$LID" "Linux start check" 6
+# the click-through of the shipped programs, in jobs of its own next to the start checks
+check_start "$WID" "Windows click-through" 4
+check_start "$MID" "macOS click-through" 5
+check_start "$LID" "Linux click-through" 8
+# only the artifacts that go on the release (each run also keeps GBs of compile parts, symbols and check output), all runs at once
+dl_run() { # platform run-id artifact...
+  local plat=$1 id=$2 n=0; shift 2
+  local args=(); for a in "$@"; do args+=(-n "$a"); done
+  until gh run download "$id" --repo $REPO --dir "$DL/$plat-$n" "${args[@]}"; do n=$((n+1)); [ $n -lt 4 ] || return 1; sleep 20; done
+}
+dl_run windows "$WID" windows-x64 & d1=$!
+dl_run macos "$MID" macos-dmg-arm64 macos-dmg-x86_64 & d2=$!
+dl_run linux "$LID" linux-x86_64 linux-arm64 & d3=$!
+dl_run android "$AID" onair-android-apk & d4=$!
+for p in $d1 $d2 $d3 $d4; do wait "$p" || die "could not download the release artifacts (see above)"; done
 
 say "3. Collect"
 find "$DL" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*-portable.tar.gz' -o -name '*.AppImage' -o -name '*-windows-x64.zip' -o -name '*-windows-x64-setup.exe' \) -exec cp {} "$DIST/" \;
 if [ -n "$WINDIR" ]; then cp "$WINDIR"/OnAir-"$V"-windows-x64.zip "$WINDIR"/OnAir-"$V"-windows-x64-setup.exe "$DIST/"; fi
 if [ -n "$APK" ]; then cp "$APK" "$DIST/OnAir-$V-android.apk"
 else
-  f=$(find "$DL/android" -name '*.apk' | head -1)
+  f=$(find "$DL"/android-* -name '*.apk' | head -1)
   case "$f" in
     "") die "no APK in the android.yml run";;
-    *unsigned*) die "the CI built an UNSIGNED APK (no signing secrets in $REPO). Build the signed one on your Mac (docs/RELEASE-3.0-CHECKLIST.md, step 'Android') and pass --apk FILE";;
+    *unsigned*) die "the CI built an UNSIGNED APK (no signing secrets in $REPO). Build the signed one on your Mac (android/README.md, Signing) and pass --apk FILE";;
     *) cp "$f" "$DIST/OnAir-$V-android.apk";;
   esac
 fi
@@ -163,7 +201,7 @@ if [ $PUBLISH = 1 ]; then
   say "5. Publish"
   gh release edit "$TAG" --repo $REPO --draft=false --latest
   echo "published. GitHub created the tag $TAG on $SHA; release.yml starts for it and skips the rebuild (it only pushes the Docker image)."
-  echo "next: website (docs/RELEASE-3.0-CHECKLIST.md), merge $REF into main if not done, announcements."
+  echo "next: website, merge $REF into main if not done, announcements."
 else
   echo "not published (no --publish). Review the draft, then re-run with --reuse-runs --publish, or publish it on the release page."
 fi

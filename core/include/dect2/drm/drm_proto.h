@@ -24,6 +24,9 @@ int aacHeaderBytes(int numFrames);
 bool aacSuperFrameParse(const uint8_t* lf, int len, int lenA, int numFrames, drm::AacSuperFrame& out);
 
 std::string languageName(int code);                  // table 18
+// The name to show for the ISO 639-2 code of SDC type 12 ("chi" -> "Chinese"); the FAC's name when the code is empty, "---" or one the table
+// does not know (the code in capitals when there is no FAC name either)
+std::string sdcLanguageName(const std::string& iso639, const std::string& facName);
 std::string programmeTypeName(int code);             // table 19
 std::string mscModeName(bool modeE, int mscMode);
 std::string occupancyName(bool modeE, int occ);

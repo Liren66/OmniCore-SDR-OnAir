@@ -11,7 +11,7 @@ Argos collects data from small platform transmitters (PTTs) on buoys, profiling 
 | PTT uplink (Argos 2 / 3) | 401.650 MHz nominal, 401.618 - 401.680 MHz | the bursts of PTTs near the receiver; a satellite is not needed to hear them |
 | Satellite downlink | 465.9875 MHz | MetOp-B, MetOp-C (A-DCS), SARAL; the NOAA-19 downlink was switched off |
 
-The pass planner (Tools > Satellite passes) lists MetOp-B and MetOp-C with the Argos downlink (NORAD 38771 and 43689, TLEs from the CelesTrak weather group) and can start this mode at AOS.
+The pass planner (Receive > Passes) lists MetOp-B and MetOp-C with the Argos downlink (NORAD 38771 and 43689, TLEs from the CelesTrak weather group) and can start this mode at AOS.
 
 ## What is decoded, and what is public
 

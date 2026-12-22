@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Native driver for the PlutoSDR: the radio's own library is loaded at run time when it is installed. See native_common.h.
+#include "dect2/net/netgate.h"
+#define PIIOD_FAST_IMPL
+#include "piiod_fast.h"
 #include "dect2/tx/tx_control.h"
 #include "dect2/common/diag.h"
 #include "dect2/engine/rate_choice.h"
+#include "dect2/net/netradio.h"
 #include "dect2/source/pluto_ports.h"
 #include "dect2/df/source.h"
 #include "native_common.h"
@@ -50,44 +54,37 @@ struct IioApi {
     const char* (DECT2_CALL* context_get_attr_value)(const iio_context*, const char*) = nullptr;
     int (DECT2_CALL* device_set_kernel_buffers_count)(const iio_device*, unsigned) = nullptr;   // optional: more buffers queued in the kernel
     long long (DECT2_CALL* buffer_push)(iio_buffer*) = nullptr;   // optional: sends a transmit buffer (without it the radio cannot transmit here)
+    unsigned (DECT2_CALL* device_get_channels_count)(const iio_device*) = nullptr;                // optional: exact channel mask for piiod-fast
+    iio_channel* (DECT2_CALL* device_get_channel)(const iio_device*, unsigned) = nullptr;         // optional: exact channel mask for piiod-fast
     bool ok = false;
-    bool v1 = false;   // libiio 1.x: another API (iio_create_context(params, uri), blocks instead of buffers), not supported yet
     DynLib lib;
     IioApi() {
+        if (nativeDisabled()) return;
         std::vector<std::string> names = libNames("iio", {".0", ".1"}, {"libiio.dll", "iio.dll"});
 #if defined(__APPLE__)
         names.insert(names.begin(), "/Library/Frameworks/iio.framework/iio");   // Analog Devices' macOS installer ships libiio as a framework
 #endif
-        if (nativeDisabled() || !lib.open(names)) return;
-        {
-            void (DECT2_CALL* get_version)(unsigned*, unsigned*, char*) = nullptr;
-            void* (DECT2_CALL* scan1)(const void*, const char*) = nullptr;
-            unsigned major = 0, minor = 0;
-            char tag[8] = {0};
-            if (lib.opt(get_version, "iio_library_get_version")) get_version(&major, &minor, tag);
-            if (major >= 1 || (!lib.opt(create_scan_context, "iio_create_scan_context") && lib.opt(scan1, "iio_scan"))) {
-                v1 = true;
-                fprintf(stderr, "%s\n", kV1Msg);
-                fflush(stderr);
-                return;
-            }
-        }
-        ok = lib.get(create_scan_context, "iio_create_scan_context") && lib.get(scan_context_destroy, "iio_scan_context_destroy") &&
-             lib.get(scan_context_get_info_list, "iio_scan_context_get_info_list") && lib.get(context_info_list_free, "iio_context_info_list_free") &&
-             lib.get(context_info_get_description, "iio_context_info_get_description") && lib.get(context_info_get_uri, "iio_context_info_get_uri") &&
-             lib.get(create_context_from_uri, "iio_create_context_from_uri") && lib.get(context_destroy, "iio_context_destroy") &&
-             lib.get(context_find_device, "iio_context_find_device") && lib.get(context_set_timeout, "iio_context_set_timeout") &&
-             lib.get(device_find_channel, "iio_device_find_channel") && lib.get(channel_attr_write, "iio_channel_attr_write") &&
-             lib.get(channel_attr_write_longlong, "iio_channel_attr_write_longlong") && lib.get(channel_enable, "iio_channel_enable") &&
-             lib.get(channel_disable, "iio_channel_disable") && lib.get(device_create_buffer, "iio_device_create_buffer") &&
-             lib.get(buffer_destroy, "iio_buffer_destroy") && lib.get(buffer_refill, "iio_buffer_refill") && lib.get(buffer_cancel, "iio_buffer_cancel") &&
-             lib.get(buffer_start, "iio_buffer_start") && lib.get(buffer_end, "iio_buffer_end");
+        // The 1.x compatibility library reports the underlying version and exports the 0.x ABI.
+        ok = lib.open(names, [this] {
+            return lib.opt(create_scan_context, "iio_create_scan_context") && lib.opt(scan_context_destroy, "iio_scan_context_destroy") &&
+                   lib.opt(scan_context_get_info_list, "iio_scan_context_get_info_list") && lib.opt(context_info_list_free, "iio_context_info_list_free") &&
+                   lib.opt(context_info_get_description, "iio_context_info_get_description") && lib.opt(context_info_get_uri, "iio_context_info_get_uri") &&
+                   lib.opt(create_context_from_uri, "iio_create_context_from_uri") && lib.opt(context_destroy, "iio_context_destroy") &&
+                   lib.opt(context_find_device, "iio_context_find_device") && lib.opt(context_set_timeout, "iio_context_set_timeout") &&
+                   lib.opt(device_find_channel, "iio_device_find_channel") && lib.opt(channel_attr_write, "iio_channel_attr_write") &&
+                   lib.opt(channel_attr_write_longlong, "iio_channel_attr_write_longlong") && lib.opt(channel_enable, "iio_channel_enable") &&
+                   lib.opt(channel_disable, "iio_channel_disable") && lib.opt(device_create_buffer, "iio_device_create_buffer") &&
+                   lib.opt(buffer_destroy, "iio_buffer_destroy") && lib.opt(buffer_refill, "iio_buffer_refill") && lib.opt(buffer_cancel, "iio_buffer_cancel") &&
+                   lib.opt(buffer_start, "iio_buffer_start") && lib.opt(buffer_end, "iio_buffer_end");
+        });
         if (ok) {
             lib.opt(channel_attr_read, "iio_channel_attr_read"); lib.opt(strerror_, "iio_strerror");
             lib.opt(device_attr_read, "iio_device_attr_read"); lib.opt(device_attr_write_longlong, "iio_device_attr_write_longlong"); lib.opt(device_attr_write, "iio_device_attr_write");
             lib.opt(context_get_attr_value, "iio_context_get_attr_value");
             lib.opt(device_set_kernel_buffers_count, "iio_device_set_kernel_buffers_count");
             lib.opt(buffer_push, "iio_buffer_push");
+            lib.opt(device_get_channels_count, "iio_device_get_channels_count");
+            lib.opt(device_get_channel, "iio_device_get_channel");
         }
     }
     // libiio reports failures as negative errno values (or NULL and errno)
@@ -98,14 +95,8 @@ struct IioApi {
         else snprintf(b, sizeof b, "%s", strerror(e));
         return std::string(b) + " (" + std::to_string(e) + ")";
     }
-    static constexpr const char* kV1Msg = "libiio 1.x found: OnAir SDR needs libiio 0.23-0.26 for now";
 };
-#if defined(__APPLE__)
-constexpr const char* kNoIioMsg = "PlutoSDR: libiio is not installed. Install libiio 0.26 (Analog Devices' macOS package, which puts iio.framework in "
-                                  "/Library/Frameworks, or Homebrew), then start OnAir again";
-#else
-constexpr const char* kNoIioMsg = "PlutoSDR: libiio is not installed (OnAir SDR needs libiio 0.23-0.26)";
-#endif
+constexpr const char* kNoIioMsg = "PlutoSDR: install libiio 0.23-0.26 or libiio 1.x with its 0.x compatibility library, then restart OnAir";
 IioApi& iio() { static IioApi a; return a; }
 
 namespace {
@@ -215,6 +206,70 @@ bool rangeIn(const char* s, double& a, double& b) {
     return true;
 }
 
+// ---- piiod-fast (optional silent upgrade over TCP/UDP port 30433 for network Plutos) ----
+constexpr int kPiiodFastPort = 30433;
+constexpr int kPiiodConnectTimeoutMs = 250;
+
+std::mutex gFastStateMu;
+std::map<std::string, PlutoFastState> gFastState;
+
+void setPlutoFastState(const std::string& uri, const PlutoFastState& st) {
+    std::lock_guard<std::mutex> lk(gFastStateMu);
+    if (st.active) gFastState[uri] = st;
+    else gFastState.erase(uri);
+}
+
+// Extracts the host and piiod-fast port from a network Pluto URI ("ip:192.168.2.1", "ip:pluto.local", "ip:host:30431").
+// Returns false for USB URIs or during fake-libiio tests unless DECT2_PIIOD_PORT is explicitly set.
+bool plutoFastHost(const std::string& uri, std::string& host, int& port) {
+    if (uri.rfind("ip:", 0) != 0) return false;
+    const char* envPort = getenv("DECT2_PIIOD_PORT");
+    if (getenv("DECT2_NATIVE_LIBDIR") && (!envPort || !*envPort)) return false;
+    std::string h = uri.substr(3);
+    if (h.empty()) return false;
+    if (h.front() == '[') {
+        const size_t rb = h.find(']');
+        if (rb == std::string::npos) return false;
+        h = h.substr(1, rb - 1);
+    } else {
+        const size_t colon = h.rfind(':');
+        if (colon != std::string::npos && h.find(':') == colon) h.resize(colon);
+    }
+    if (h.empty()) return false;
+    host = h;
+    port = (envPort && atoi(envPort) > 0) ? atoi(envPort) : kPiiodFastPort;
+    return true;
+}
+
+// Builds the libiio/piiod channel bitmask hex string (most significant 32-bit word first) for `enabled` channels on `dev`.
+std::string plutoChannelMask(IioApi::iio_device* dev, const std::vector<IioApi::iio_channel*>& enabled, const char* fallbackHex) {
+    if (!dev || !iio().device_get_channels_count || !iio().device_get_channel) return fallbackHex;
+    const unsigned count = iio().device_get_channels_count(dev);
+    if (count == 0 || count > 256) return fallbackHex;
+    const unsigned words = (count + 31u) / 32u;
+    std::vector<uint32_t> mask(words, 0);
+    unsigned matched = 0;
+    for (unsigned idx = 0; idx < count; idx++) {
+        IioApi::iio_channel* ch = iio().device_get_channel(dev, idx);
+        for (IioApi::iio_channel* want : enabled) {
+            if (want && ch == want) {
+                mask[idx / 32u] |= (1u << (idx % 32u));
+                matched++;
+                break;
+            }
+        }
+    }
+    if (matched == 0) return fallbackHex;
+    std::string hex;
+    hex.reserve(words * 8u);
+    for (unsigned w = words; w > 0; w--) {
+        char b[16];
+        snprintf(b, sizeof b, "%08x", mask[w - 1]);
+        hex += b;
+    }
+    return hex;
+}
+
 } // namespace
 
 namespace {
@@ -249,12 +304,12 @@ std::shared_ptr<PlutoRadio> openPluto(std::string& uri, const std::string& seria
     if (auto active = gPlutoRadios[key].lock()) return active;
     auto r = std::make_shared<PlutoRadio>();
     errno = 0;
-    r->ctx = iio().create_context_from_uri(uri.c_str());
+    r->ctx = (dect2::netgate::uriAllowed(uri) ? iio().create_context_from_uri(uri.c_str()) : nullptr);
     if (!r->ctx && uri.rfind("usb:", 0) == 0 && !serial.empty()) {
         const std::string now = usbUriOf(serial);
         if (!now.empty() && now != uri) {
             uri = now; errno = 0;
-            r->ctx = iio().create_context_from_uri(uri.c_str());
+            r->ctx = (dect2::netgate::uriAllowed(uri) ? iio().create_context_from_uri(uri.c_str()) : nullptr);
         }
     }
     if (!r->ctx) return {};
@@ -291,7 +346,6 @@ public:
 
 protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
-        if (iio().v1) { DIAG_ERROR(320896, "The installed libiio is version 1.x, which OnAir SDR does not support, so the PlutoSDR cannot be opened."); err = IioApi::kV1Msg; openFailure_ = OpenFailure::Final; return false; }
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
         // Address-based entries can exist even when libiio is missing.
         if (!iio().ok) { DIAG_ERROR(132719, "The libiio library could not be loaded, so the PlutoSDR cannot be opened."); err = kNoIioMsg; openFailure_ = OpenFailure::Final; return false; }
@@ -378,14 +432,20 @@ protected:
         if (!canRetune(s, err)) {
             // A transmitter may have started after retune's preflight and before
             // the RX thread stopped. Recreate its cancelled buffer at the old rate.
-            if (!live && buf_) {
-                iio().buffer_destroy(buf_); buf_ = nullptr; createBuffer();
-                retuneRestored_ = buf_ != nullptr;
+            if (!live && (buf_ || fastActive_)) {
+                if (fastActive_) {
+                    closeFast();
+                    if (!tryOpenFast(s)) createBuffer();
+                } else {
+                    iio().buffer_destroy(buf_); buf_ = nullptr; createBuffer();
+                }
+                retuneRestored_ = fastActive_ || buf_ != nullptr;
             }
             openFailure_ = OpenFailure::Final;
             return false;
         }
         if (!live) {
+            closeFast();
             if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
             // the converter runs 0.52 - 61.44 Msps; below 2.083 Msps it needs a decimation filter: stay at or above that
             double want = s.rateChosen && s.sampleRate > 0 ? s.sampleRate : std::min(std::max(s.sampleRate > 0 ? s.sampleRate : 10e6, 2.1e6), 61.44e6);   // (3.4: a chosen rate goes to the AD9361 as it is)
@@ -422,12 +482,14 @@ protected:
             iio().channel_enable(i_);
             if (cs8_) iio().channel_disable(q_); else iio().channel_enable(q_);
             if (dual_) { iio().channel_enable(i2_); iio().channel_enable(q2_); }
-            // 8 kernel buffers (as SDR++ does) to ride out a late reader, on every firmware (libiio 0.x has the call, 1.x does not)
+            // Queue 8 buffers to ride out a late reader.
             if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(rx_, kKernelBuffers);
             // over a network every refill is a round trip to iiod: a buffer of ~25 ms keeps 16 Msps and more flowing (#114); USB keeps 64k
             block_ = uri_.rfind("ip:", 0) == 0 ? netBlock(rate_) : kBlock;
-            createBuffer();
-            if (!buf_) { DIAG_ERROR(133414, "The PlutoSDR receive buffer could not be allocated, so the receiver is not started."); err = "PlutoSDR: cannot allocate the sample buffer"; return false; }
+            if (!tryOpenFast(s)) {
+                createBuffer();
+                if (!buf_) { DIAG_ERROR(133414, "The PlutoSDR receive buffer could not be allocated, so the receiver is not started."); err = "PlutoSDR: cannot allocate the sample buffer"; return false; }
+            }
             radio_->rxRate = rate_;
             radio_->rxFir = firOn_;
             radio_->rxCs8 = cs8_;
@@ -507,6 +569,7 @@ protected:
             iio().channel_attr_write_longlong(rxCh_, "sampling_frequency", (long long)std::llround(2 * rate_));
             setFir(false);
         }
+        closeFast();
         if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
         if (i_) iio().channel_disable(i_);
         if (q_) iio().channel_disable(q_);
@@ -520,6 +583,10 @@ protected:
         ctx_ = nullptr; phy_ = rx_ = nullptr; rxCh_ = lo_ = i_ = q_ = nullptr; rxCh2_ = i2_ = q2_ = nullptr;
     }
     void streamLoop() override {
+        if (fastActive_) {
+            streamLoopFast();
+            return;
+        }
         if (!buf_) return;   // a failed buffer restore is retried by NativeSource's reconnect loop
         conv_.resize(block_);
         int failures = 0;
@@ -546,16 +613,153 @@ protected:
             push(conv_.data(), n);
         }
     }
-    void interrupt() override { if (buf_) iio().buffer_cancel(buf_); }
+    void interrupt() override {
+        if (fastActive_) piiod_cancel(&fast_);
+        if (buf_) iio().buffer_cancel(buf_);
+    }
     bool resumeAfterConfigureFailure() const override { return retuneRestored_; }
     bool retuneRestored_ = false;
     double lastTuneHz_ = -1;
 
 private:
+    bool tryOpenFast(const TuneSettings& s) {
+        const std::string mode = radioOption(s, "piiodfast", "off");
+        if (mode == "off") return false;
+        std::string host;
+        int port = kPiiodFastPort;
+        if (!plutoFastHost(uri_, host, port)) return false;
+        const bool useUdp = mode != "tcp";
+        const size_t expectSs = dual_ ? 8u : cs8_ ? 2u : 4u;
+        const bool rx2 = plutoRxPort(s.radio) == 1;
+        std::vector<IioApi::iio_channel*> en;
+        if (i_) en.push_back(i_);
+        if (!cs8_ && q_) en.push_back(q_);
+        if (dual_) {
+            if (i2_) en.push_back(i2_);
+            if (q2_) en.push_back(q2_);
+        }
+        const char* fb = dual_ ? "0000000f" : rx2 ? "0000000c" : cs8_ ? "00000001" : "00000003";
+        const std::string mask = plutoChannelMask(rx_, en, fb);
+        const unsigned fastSamples = (unsigned)std::min<size_t>(block_, 262144u);
+        const bool twoWorkers = useUdp && mode != "udp1" && (!radio_ || !radio_->tx);
+        const char* opts = !useUdp ? "" : twoWorkers ? "udp workers=2" : "udp";
+        if (piiod_open_timeout(&fast_, host.c_str(), port, "cf-ad9361-lpc", mask.c_str(), fastSamples, opts, kPiiodConnectTimeoutMs) != 0)
+            return false;
+        if (fast_.sample_size != expectSs) {
+            piiod_close(&fast_);
+            return false;
+        }
+        fastActive_ = true;
+        fastUdp_ = useUdp;
+        fastHost_ = host;
+        fastPort_ = port;
+        fastCarryLen_ = 0;
+        PlutoFastState st;
+        st.active = true;
+        st.udp = useUdp;
+        st.host = host;
+        st.port = port;
+        setPlutoFastState(uri_, st);
+        fprintf(stderr, "PlutoSDR: piiod-fast active (%s, %s:%d, mask %s, %u samples/block)\n",
+                useUdp ? "UDP" : "TCP", host.c_str(), port, mask.c_str(), fastSamples);
+        fflush(stderr);
+        return true;
+    }
+    void closeFast() {
+        if (!fastActive_) return;
+        piiod_close(&fast_);
+        fastActive_ = false;
+        fastCarryLen_ = 0;
+        PlutoFastState off;
+        setPlutoFastState(uri_, off);
+    }
+    void streamLoopFast() {
+        const size_t sampleBytes = dual_ ? 8u : cs8_ ? 2u : 4u;
+        // Batch ~4 ms of samples per ring push (8k..64k samples): avoids per-datagram ring/clock overhead at 20+ Msps.
+        const size_t targetSamples = std::clamp<size_t>((size_t)(rate_ * 0.004), 8192u, 65536u);
+        const size_t chunkSamples = std::min<size_t>(block_, targetSamples);
+        const size_t chunkBytes = chunkSamples * sampleBytes;
+        fastRaw_.resize(chunkBytes + 8u);
+        conv_.resize(chunkSamples + 2u);
+        fastCarryLen_ = 0;
+        auto lastStat = std::chrono::steady_clock::now();
+        uint64_t lastBytes = 0;
+        int timeouts = 0;
+        unsigned batchCount = 0;
+        while (run_) {
+            const piiod_ssize got = piiod_read(&fast_, fastRaw_.data() + fastCarryLen_, chunkBytes);
+            if (got == 0) {
+                if (!run_) break;
+                if (++timeouts > 40) {   // ~10 s without any data: reconnect
+                    fprintf(stderr, "PlutoSDR: piiod-fast timed out, reconnecting\n");
+                    fflush(stderr);
+                    break;
+                }
+                continue;
+            }
+            if (got < 0) {
+                if (run_) {
+                    fprintf(stderr, "PlutoSDR: piiod-fast stream ended, stopping the source\n");
+                    fflush(stderr);
+                }
+                break;
+            }
+            timeouts = 0;
+            const size_t total = fastCarryLen_ + (size_t)got;
+            const size_t n = total / sampleBytes;
+            const size_t used = n * sampleBytes;
+            if (n > 0) {
+                if (conv_.size() < n) conv_.resize(n);
+                if (dual_) {
+                    const int16_t* p = reinterpret_cast<const int16_t*>(fastRaw_.data());
+                    if (conv2_.size() < n) conv2_.resize(n);
+                    plutoSplitDual(p, n, conv_.data(), conv2_.data());
+                    if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); if (hub_->sink) hub_->sink(conv2_.data(), n); }
+                } else if (cs8_) {
+                    const int8_t* p = reinterpret_cast<const int8_t*>(fastRaw_.data());
+                    for (size_t k = 0; k < n; k++) conv_[k] = cf32(p[2 * k] / 128.f, p[2 * k + 1] / 128.f);
+                } else {
+                    const int16_t* p = reinterpret_cast<const int16_t*>(fastRaw_.data());
+                    for (size_t k = 0; k < n; k++) conv_[k] = cf32(p[2 * k] / 2048.f, p[2 * k + 1] / 2048.f);
+                }
+                push(conv_.data(), n);
+            }
+            fastCarryLen_ = total - used;
+            if (fastCarryLen_ > 0) memmove(fastRaw_.data(), fastRaw_.data() + used, fastCarryLen_);
+
+            if ((++batchCount & 15u) == 0) {
+                const auto now = std::chrono::steady_clock::now();
+                const double dt = std::chrono::duration<double>(now - lastStat).count();
+                if (dt >= 0.25) {
+                    PlutoFastState st;
+                    st.active = true;
+                    st.udp = fastUdp_;
+                    st.host = fastHost_;
+                    st.port = fastPort_;
+                    st.bytes = fast_.bytes;
+                    st.lostBytes = fast_.lost_bytes;
+                    st.lateDatagrams = fast_.late_datagrams;
+                    st.xruns = fast_.xruns;
+                    st.dmaTimeouts = fast_.dma_timeouts;
+                    st.mbitPerSec = (double)(fast_.bytes - lastBytes) * 8.0 / (dt * 1e6);
+                    setPlutoFastState(uri_, st);
+                    lastBytes = fast_.bytes;
+                    lastStat = now;
+                }
+            }
+        }
+    }
     void createBuffer() {
         buf_ = iio().device_create_buffer(rx_, block_, false);
         if (!buf_ && block_ > kBlock) buf_ = iio().device_create_buffer(rx_, block_ = kBlock, false);
     }
+    piiod_stream fast_{};
+    bool fastActive_ = false;
+    bool fastUdp_ = false;
+    std::string fastHost_;
+    int fastPort_ = kPiiodFastPort;
+    std::vector<uint8_t> fastRaw_;
+    size_t fastCarryLen_ = 0;
     std::shared_ptr<PlutoRadio> radio_;
     bool ownsRx_ = false;
     static constexpr size_t kBlock = 1 << 16;
@@ -632,7 +836,6 @@ public:
     bool open(const TxTune& t, std::string& err) override {
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
         close();
-        if (iio().v1) { err = IioApi::kV1Msg; return false; }
         if (!iio().ok) { err = kNoIioMsg; return false; }
         if (!iio().buffer_push) { DIAG_ERROR(460156, "This libiio has no iio_buffer_push function, so the PlutoSDR cannot transmit."); err = "PlutoSDR: this libiio has no iio_buffer_push, it cannot transmit"; return false; }
         radio_ = openPluto(uri_, serial_);
@@ -697,8 +900,10 @@ public:
         iio().channel_enable(i_);
         iio().channel_enable(q_);
         if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(dev_, 4);
-        buf_ = iio().device_create_buffer(dev_, kBlock, false);
-        if (!buf_) { DIAG_ERROR(920055, "The PlutoSDR transmit buffer could not be allocated, so the transmitter does not start."); err = "PlutoSDR: cannot allocate the transmit buffer"; shut(); return false; }
+        if (!tryOpenFastTx(t, ch)) {
+            buf_ = iio().device_create_buffer(dev_, kBlock, false);
+            if (!buf_) { DIAG_ERROR(920055, "The PlutoSDR transmit buffer could not be allocated, so the transmitter does not start."); err = "PlutoSDR: cannot allocate the transmit buffer"; shut(); return false; }
+        }
         fill_ = 0;
         radio_->txRate = rate_;
         return true;
@@ -707,7 +912,7 @@ public:
     // frequency, gain and filter while sending (the rate stays: it is shared with the receiver in full duplex)
     bool retune(const TxTune& t, std::string& err) override {
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
-        if (!buf_ || !radio_) { err = "the PlutoSDR is not open for transmitting"; return false; }
+        if ((!buf_ && !fastActive_) || !radio_) { err = "the PlutoSDR is not open for transmitting"; return false; }
         const TxHwPlan plan = plutoTxPlan(t, rate_, {gmin_, gmax_}, radio_->xoPpm);
         if (!plan.err.empty()) { err = plan.err; return false; }
         iio().channel_attr_write_longlong(txCh_, "rf_bandwidth", (long long)plan.filterHz);
@@ -715,10 +920,10 @@ public:
     }
 
     bool write(const cf32* x, size_t n, std::string& err) override {
-        if (!buf_) { err = "the PlutoSDR is not open for transmitting"; return false; }
+        if (!buf_ && !fastActive_) { err = "the PlutoSDR is not open for transmitting"; return false; }
         size_t i = 0;
         while (i < n) {
-            int16_t* p = static_cast<int16_t*>(iio().buffer_start(buf_));
+            int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
             const size_t m = std::min(n - i, kBlock - fill_);
             for (size_t k = 0; k < m; k++) { p[2 * (fill_ + k)] = q16(x[i + k].real()); p[2 * (fill_ + k) + 1] = q16(x[i + k].imag()); }
             fill_ += m; i += m;
@@ -727,7 +932,7 @@ public:
         return true;
     }
 
-    void close() override { std::lock_guard<std::recursive_mutex> lk(gPlutoMu); if (radio_ || buf_) shut(); }
+    void close() override { std::lock_guard<std::recursive_mutex> lk(gPlutoMu); if (radio_ || buf_ || fastActive_) shut(); }
     double sampleRate() const override { return rate_; }
     bool fullDuplex() const override { return true; }
     std::string name() const override { return "PlutoSDR"; }
@@ -748,21 +953,56 @@ private:
     double gmin_ = -89.75, gmax_ = 0;
     static constexpr size_t kBlock = 1 << 15;
     static int16_t q16(float v) { const float r = std::nearbyint(v * 16384.f); return (int16_t)(r > 32767.f ? 32767 : r < -32768.f ? -32768 : r); }
+    bool tryOpenFastTx(const TxTune& t, int ch) {
+        const auto it = t.radio.find("piiodfast");
+        if (it == t.radio.end() || it->second == "off") return false;
+        std::string host;
+        int port = kPiiodFastPort;
+        if (!plutoFastHost(uri_, host, port)) return false;
+        const std::string mask = plutoChannelMask(dev_, {i_, q_}, ch == 0 ? "00000003" : "0000000c");
+        if (piiod_open_timeout(&fast_, host.c_str(), port, "cf-ad9361-dds-core-lpc", mask.c_str(), (unsigned)kBlock, "", kPiiodConnectTimeoutMs) != 0)
+            return false;
+        if (fast_.sample_size != 4u) {
+            piiod_close(&fast_);
+            return false;
+        }
+        fastTxBuf_.resize(2u * kBlock);
+        fastActive_ = true;
+        fprintf(stderr, "PlutoSDR TX: piiod-fast active (TCP, %s:%d, mask %s)\n", host.c_str(), port, mask.c_str());
+        fflush(stderr);
+        return true;
+    }
+    void closeFast() {
+        if (!fastActive_) return;
+        piiod_close(&fast_);
+        fastActive_ = false;
+    }
     bool push(std::string& err) {
+        if (fastActive_) {
+            const size_t bytes = fill_ * 4u;
+            fill_ = 0;
+            if (piiod_write(&fast_, fastTxBuf_.data(), bytes) < 0) {
+                err = "the PlutoSDR stopped taking samples (piiod-fast)";
+                return false;
+            }
+            return true;
+        }
         const long long r = iio().buffer_push(buf_);
         fill_ = 0;
         if (r < 0) { DIAG_ERROR(689903, "The PlutoSDR stopped taking transmit samples (libiio code %d), so sending stops.", (int)-r); err = "the PlutoSDR stopped taking samples: " + iio().text((int)-r); return false; }
         return true;
     }
     void shut() {
-        if (buf_ && fill_ > 0) {   // the rest of the last block goes out as silence
-            int16_t* p = static_cast<int16_t*>(iio().buffer_start(buf_));
+        if ((buf_ || fastActive_) && fill_ > 0) {   // the rest of the last block goes out as silence
+            int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
             std::fill(p + 2 * fill_, p + 2 * kBlock, (int16_t)0);
+            fill_ = kBlock;
             std::string e;
             push(e);
         }
         if (txCh_) { iio().channel_attr_write(txCh_, "hardwaregain", "-89.75"); }   // least power, and the TX LO off, before OnAir lets go of the radio
         if (lo_) iio().channel_attr_write_longlong(lo_, "powerdown", 1);
+        closeFast();
         if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
         if (i_) iio().channel_disable(i_);
         if (q_) iio().channel_disable(q_);
@@ -782,6 +1022,9 @@ private:
     IioApi::iio_channel* i_ = nullptr;
     IioApi::iio_channel* q_ = nullptr;
     IioApi::iio_buffer* buf_ = nullptr;
+    piiod_stream fast_{};
+    bool fastActive_ = false;
+    std::vector<int16_t> fastTxBuf_;
     size_t fill_ = 0;
     double rate_ = 0;
 };
@@ -849,8 +1092,8 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
         if (t != gTezuka.end()) { tez = t->second; known = true; }
     }
     // a board on the network the user added can be asked which firmware it runs without taking anything from a receiver (a USB one is learnt when opened)
-    if (plutoProbeAllowed(uri, userAdded) && !known && iio().context_get_attr_value && !iio().v1) {
-        if (IioApi::iio_context* c = iio().create_context_from_uri(uri.c_str())) {
+    if (plutoProbeAllowed(uri, userAdded) && !known && iio().ok && iio().context_get_attr_value) {
+        if (IioApi::iio_context* c = (dect2::netgate::uriAllowed(uri) ? iio().create_context_from_uri(uri.c_str()) : nullptr)) {
             tez = isTezukaFw(iio().context_get_attr_value(c, "fw_version"));
             iio().context_destroy(c);
             std::lock_guard<std::mutex> lk(gRangeMu);
@@ -863,7 +1106,12 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
                                            "gadget network, which carries about 3 Msps without loss. Ethernet: a Pluto+ (or a Pluto on a USB Ethernet\n"
                                            "adapter) with a real network link: no limit but the converter's. USB cable: held to the USB rate.",
                                            {"auto", "usb", "ethernet"}, {"Auto", "USB cable", "Ethernet"}, "auto"));
-    if (tez)
+    if (uri.rfind("ip:", 0) == 0)
+        d.settings.push_back(choiceSetting("piiodfast", "Fast streaming (piiod)",
+                                           "For a Pluto whose firmware has piiod's fast mode (port 30433): less load at high rates. Without it the normal link is used.\n"
+                                           "Auto uses UDP (2 workers for RX-only, 1 for full duplex); UDP (1 worker) avoids reordering; TCP uses piiod-fast over TCP; Off uses standard libiio.",
+                                           {"auto", "udp1", "tcp", "off"}, {"Auto (UDP, 2 workers)", "piiod-fast (UDP, 1 worker)", "piiod-fast (TCP)", "Off (libiio)"}, "off", true));
+    if (!known || tez)
         d.settings.push_back(choiceSetting("iqformat", "IQ format",
                                            "Tezuka firmware only. CS16: 16-bit samples (the 12-bit converter, the default).\n"
                                            "CS8: 8-bit samples, half the data on the cable, so a higher sample rate over USB or a slow network; less dynamic range.",
@@ -888,7 +1136,7 @@ DeviceInfo plutoDevice(const std::string& uri) { DeviceInfo d = plutoEntry(uri, 
 bool plutoProbeAllowed(const std::string& uri, bool userAdded) { return userAdded && uri.rfind("ip:", 0) == 0; }
 
 void listPluto(std::vector<DeviceInfo>& out) {
-    if (!iio().ok && !iio().v1) return;
+    if (!iio().ok) return;
     auto add = [&](const std::string& uri, const std::string& desc) {
         for (const auto& d : out) if (d.board == "pluto" && d.nativeArgs == uri) return;
         // a scan result is never a network probe, unless the user turned on "Search the network for radios": the network boards found then
@@ -908,7 +1156,7 @@ void listPluto(std::vector<DeviceInfo>& out) {
     // listed when the user adds its address (Add network radio), so no network device is contacted just by listing (#215)
     for (const char* backends : {"usb", "ip"}) {
         if (backends[0] == 'i' && !networkDiscovery()) continue;
-        IioApi::iio_scan_context* sc = iio().v1 ? nullptr : iio().create_scan_context(backends, 0);
+        IioApi::iio_scan_context* sc = iio().create_scan_context(backends, 0);
         if (!sc) continue;
         IioApi::iio_context_info** info = nullptr;
         const auto n = iio().scan_context_get_info_list(sc, &info);
@@ -957,9 +1205,8 @@ class PlutoDualSource : public df::MultiChannelSource {
 public:
     ~PlutoDualSource() override { close(); }
     bool open(const std::string& uri, double freqHz, double rateHz, double gainDb, std::string& err) {
-        if (iio().v1) { err = IioApi::kV1Msg; return false; }
         if (!iio().ok) { err = kNoIioMsg; return false; }
-        ctx_ = iio().create_context_from_uri(uri.c_str());
+        ctx_ = (dect2::netgate::uriAllowed(uri) ? iio().create_context_from_uri(uri.c_str()) : nullptr);
         if (!ctx_) { err = "PlutoSDR: cannot connect (" + uri + ")"; return false; }
         iio().context_set_timeout(ctx_, 3000);
         phy_ = iio().context_find_device(ctx_, "ad9361-phy");
@@ -1030,5 +1277,14 @@ std::unique_ptr<df::MultiChannelSource> df::makePlutoDualSource(const std::strin
     auto s = std::make_unique<native::PlutoDualSource>();
     if (!s->open(uri, freqHz, rateHz, gainDb, err)) return nullptr;
     return s;
+}
+
+bool plutoFastState(const std::string& uri, PlutoFastState& out) {
+    std::lock_guard<std::mutex> lk(native::gFastStateMu);
+    const std::string base = plutoBaseUri(uri);
+    auto it = native::gFastState.find(base);
+    if (it == native::gFastState.end() || !it->second.active) return false;
+    out = it->second;
+    return true;
 }
 } // namespace dect2

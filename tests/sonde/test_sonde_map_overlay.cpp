@@ -3,8 +3,7 @@
 
 // Radiosonde map overlay (dect2/sonde/sonde_map_overlay.h, sonde_chase.h): the launch sites in view with their names, a learned site
 // hiding the known one it sits on, the station and the chase car with the callsign, a view across the 180 degree line, the thinning when
-// zoomed out; the Tawhiri request built from a climbing and a falling sonde, its URL, and the parse of an answer and of an error; the
-// chase GPS lines (NMEA GGA with altitude, RMC, no fix, a bad checksum; gpsd TPV).
+// zoomed out; the chase GPS lines (NMEA GGA with altitude, RMC, no fix, a bad checksum; gpsd TPV).
 #include "dect2/sonde/sonde_map_overlay.h"
 #include "dect2/sonde/sonde_chase.h"
 #include "../common/test_util.h"
@@ -12,7 +11,6 @@
 #include <string>
 using namespace dect2;
 
-static bool has(const std::string& s, const std::string& x) { return s.find(x) != std::string::npos; }
 static const SondeMapMark* find(const std::vector<SondeMapMark>& v, SondeMapMark::Kind k, const std::string& label) {
     for (const auto& m : v) if (m.kind == k && m.label == label) return &m;
     return nullptr;
@@ -51,53 +49,6 @@ static void testMarks() {
     CHECK(sondeMapMarks(de, nullptr, {l}, none).size() == 1, "known sites off: only the learned one");
 }
 
-static void testTawhiri() {
-    const double now = 1763000000;
-    SondeInfo s; s.serial = "S1"; s.hasPos = true; s.lat = 52.8; s.lon = -1.5; s.altM = 8000; s.hasVel = true; s.vSpeed = 5.3; s.hSpeed = 10;
-    s.maxAltM = 8000; s.hasTime = true; s.unixTime = now - 2;
-    tawhiri::Request r; std::string why;
-    CHECK(tawhiri::requestFor(s, 30000, 5, now, r) && !r.descending && std::fabs(r.ascentMs - 5.3) < 1e-9 && r.burstM == 30000 && r.descentMs == 5 && r.unixT == now - 2, "climbing: the measured climb up to the assumed burst");
-    s.altM = 31000; s.maxAltM = 31000;
-    CHECK(tawhiri::requestFor(s, 30000, 5, now, r) && r.burstM == 31100, "above the assumed burst: 100 m higher");
-    s.vSpeed = 0.01; s.altM = 500; s.maxAltM = 500;
-    CHECK(tawhiri::requestFor(s, 30000, 5, now, r) && r.ascentMs == 0.1, "climb at least 0.1 m/s");
-    s.vSpeed = -20; s.altM = 14000; s.maxAltM = 33000;
-    CHECK(tawhiri::requestFor(s, 30000, 5, now, r) && r.descending && r.burstM == 14001 && std::fabs(r.descentMs - 20 * std::exp(-1.0)) < 1e-6, "falling: burst 1 m above, sea-level rate (%g)", r.descentMs);
-    CHECK(std::fabs(tawhiri::seaLevelDescent(-5, 0) - 5) < 1e-12, "at sea level the rate is the rate");
-    s.hasVel = false; CHECK(!tawhiri::requestFor(s, 30000, 5, now, r, &why) && has(why, "climb"), "no speed: no request");
-    s.hasVel = true; s.hasPos = false; CHECK(!tawhiri::requestFor(s, 30000, 5, now, r, &why), "no position: no request");
-    s.hasPos = true; s.hasTime = false;
-    CHECK(tawhiri::requestFor(s, 30000, 5, now, r) && r.unixT == now, "no sonde time: the clock");
-    tawhiri::Request q; q.lat = 52.8; q.lon = -1.5; q.altM = 8000; q.unixT = 1700000000; q.ascentMs = 5; q.burstM = 30000; q.descentMs = 5;
-    const std::string u = tawhiri::url("https://api.v2.sondehub.org/", q);
-    CHECK(u == "https://api.v2.sondehub.org/tawhiri?profile=standard_profile&launch_latitude=52.80000&launch_longitude=358.50000&launch_altitude=8000.0&launch_datetime=2023-11-14T22:13:20Z&ascent_rate=5.00&burst_altitude=30000.0&descent_rate=5.00", "url %s", u.c_str());
-    const std::string ans = "{\"metadata\":{\"complete_datetime\":\"2023-11-14T22:13:21.5Z\",\"start_datetime\":\"2023-11-14T22:13:20Z\"},"
-        "\"prediction\":[{\"stage\":\"ascent\",\"trajectory\":[{\"altitude\":8000.0,\"datetime\":\"2023-11-14T22:13:20Z\",\"latitude\":52.8,\"longitude\":358.5},"
-        "{\"altitude\":30000.0,\"datetime\":\"2023-11-14T23:26:40Z\",\"latitude\":52.9,\"longitude\":359.9}]},"
-        "{\"stage\":\"descent\",\"trajectory\":[{\"altitude\":30000.0,\"datetime\":\"2023-11-14T23:26:40Z\",\"latitude\":52.9,\"longitude\":359.9},"
-        "{\"altitude\":60.5,\"datetime\":\"2023-11-14T23:58:00.25Z\",\"latitude\":53.0,\"longitude\":0.6}]}],"
-        "\"request\":{\"version\":1}}";
-    const tawhiri::Result res = tawhiri::parse(ans);
-    CHECK(res.ok && res.path.size() == 4 && res.hasBurst && res.burst.altM == 30000 && std::fabs(res.burst.lon - (-0.1)) < 1e-9, "parsed: 4 points, burst at -0.1 E (%zu)", res.path.size());
-    CHECK(std::fabs(res.landing.lat - 53.0) < 1e-12 && std::fabs(res.landing.lon - 0.6) < 1e-12 && std::fabs(res.landing.unixT - (1700000000 + 6280.25)) < 1e-6, "landing point and time (%.2f)", res.landing.unixT);
-    const tawhiri::Result er = tawhiri::parse("{\"error\":{\"type\":\"RequestException\",\"description\":\"Parameter 'launch_datetime' not provided in request.\"},\"metadata\":{}}");
-    CHECK(!er.ok && has(er.error, "launch_datetime"), "error text: %s", er.error.c_str());
-    CHECK(!tawhiri::parse("<html>").ok && !tawhiri::parse("{\"prediction\":[]}").ok, "junk and empty predictions are no prediction");
-}
-
-static void testPlausible() {
-    tawhiri::Request rq; rq.lat = 52.0; rq.lon = 9.0; rq.altM = 2500; rq.unixT = 1700000000; rq.descending = true; rq.burstM = 2501;
-    tawhiri::Result ok; ok.ok = true; ok.path = {{52.0, 9.0, 2500, 1700000000}, {52.05, 9.1, 0, 1700000400}}; ok.landing = ok.path.back();
-    std::string why;
-    CHECK(tawhiri::plausible(ok, rq, &why), "a landing 8 km away from 2.5 km height is sane (%s)", why.c_str());
-    tawhiri::Result far = ok; far.landing = {-30.0, 120.0, 0, 1700000400}; far.path.back() = far.landing;
-    CHECK(!tawhiri::plausible(far, rq, &why), "a landing thousands of km away is rejected");
-    tawhiri::Result past = ok; past.landing.unixT = 1699990000;
-    CHECK(!tawhiri::plausible(past, rq, &why), "a landing in the past is rejected");
-    tawhiri::Result bad = ok; bad.ok = false;
-    CHECK(!tawhiri::plausible(bad, rq, &why), "a failed answer is not plausible");
-}
-
 static void testChase() {
     ChaseFix f;
     CHECK(chase::nmeaLine("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n", f, 10) && f.valid && std::fabs(f.lat - 48.1173) < 1e-4 && std::fabs(f.lon - 11.5166667) < 1e-6 && f.hasAlt && f.altM == 545.4 && f.sats == 8 && f.steadyT == 10, "GGA with altitude");
@@ -116,9 +67,7 @@ static void testChase() {
 }
 
 int main() {
-    testPlausible();
     testMarks();
-    testTawhiri();
     testChase();
     return testSummary("sonde_map_overlay");
 }

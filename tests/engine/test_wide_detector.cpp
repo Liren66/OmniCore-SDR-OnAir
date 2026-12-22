@@ -15,6 +15,7 @@
 //      the IQ recording of one carrier writes a WAV file
 #include "dect2/dsp/carrierfind.h"
 #include "dect2/engine/wide_bank.h"
+#include "dect2/engine/wide_modes.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -350,7 +351,41 @@ void preRoll() {
 
 } // namespace
 
+// #971: a skipped frequency never gets a decoder (the carrier tracked there is let go at once), a skipped range neither; the list's text form
+void skip() {
+    std::vector<std::pair<double, double>> z;
+    CHECK(wideSkipParse("145.5, 446.0-446.2; 433.92 MHz", z) && z.size() == 3 && std::fabs(z[1].first - 446.0e6) < 1 && std::fabs(z[1].second - 446.2e6) < 1, "skip list parsed");
+    CHECK(wideSkipText(z) == "145.5000, 446.0000-446.2000, 433.9200", "skip list text: %s", wideSkipText(z).c_str());
+    std::vector<std::pair<double, double>> keep = z;
+    CHECK(!wideSkipParse("145.5, banana", keep) && keep.size() == 3, "a bad entry leaves the list unchanged");
+    CHECK(wideSkipParse("", keep) && keep.empty(), "an empty field clears the list");
+    const double fs = 250000, out = 25000;
+    WideOps<FakeRx, FakeTel> ops;
+    ops.outRate = out; ops.occupiedHz = 10000; ops.preRollSec = 0.5;
+    WideBank<FakeRx, FakeTel> b(ops);
+    CarrierCfg cfg = cfgBase(); cfg.maxCarriers = 8;
+    b.configure(fs, cfg);
+    b.setCenterHz(100e6);
+    Span sp(fs);
+    sp.sig = {{-75000, 30}, {-25000, 25}, {25000, 20}, {75000, 15}};
+    std::vector<cf32> x;
+    auto run = [&](double secs) { const double end = sp.t + secs; while (sp.t < end - 1e-9) { sp.block(x, (size_t)(fs * 0.1)); b.feed(x.data(), x.size()); } };
+    run(3.0);
+    CHECK(b.liveCount() == 4, "skip: %zu carriers before, expected 4", b.liveCount());
+    b.setSkipAbs({{100e6 - 25000, 100e6 - 25000}, {100e6 + 70000, 100e6 + 80000}});
+    CHECK(b.liveCount() == 2, "skip: the two skipped carriers are let go at once (%zu left)", b.liveCount());
+    run(2.0);
+    std::vector<double> hz = b.liveHz();
+    bool skipped = false;
+    for (double f : hz) if (std::fabs(f + 25000) < 3000 || std::fabs(f - 75000) < 3000) skipped = true;   // relative to the centre
+    CHECK(b.liveCount() == 2 && !skipped, "skip: never found again (%zu carriers)", b.liveCount());
+    b.setSkipAbs({});
+    run(3.0);
+    CHECK(b.liveCount() == 4, "skip: back when the list is cleared (%zu)", b.liveCount());
+}
+
 int main() {
+    skip();
     busySpan();
     noiseOnly();
     noPrior();

@@ -77,7 +77,7 @@ TetraDmoGenOut tetraDmoSignal(const TetraDmoGenConfig& c) {
     const double ratio = c.rate / kRate * (1.0 + c.sroPpm * 1e-6);
     const size_t N = (size_t)(base.size() * ratio);
     out.iq.resize(N);
-    std::normal_distribution<float> g(0.f, (float)c.noise);
+    std::normal_distribution<float> g(0.f, 1.f);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
     std::mt19937 nrng(c.seed + 77);
     for (size_t i = 0; i < N; i++) {
         const double pos = (double)i / ratio;
@@ -88,7 +88,7 @@ TetraDmoGenOut tetraDmoSignal(const TetraDmoGenConfig& c) {
         v *= gate[k] ? 0.5f : 0.f;
         const double ph = 2 * M_PI * c.cfoHz * (double)i / c.rate;
         v *= cf32((float)std::cos(ph), (float)std::sin(ph));
-        if (c.noise > 0) v += cf32(g(nrng), g(nrng));
+        if (c.noise > 0) v += cf32(g(nrng) * (float)c.noise, g(nrng) * (float)c.noise);
         out.iq[i] = v;
     }
     return out;

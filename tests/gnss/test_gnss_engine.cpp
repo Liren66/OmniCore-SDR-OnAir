@@ -4,6 +4,7 @@
 // GNSS through the engine as the interface and dect2cli use it: the synthetic source plays the simulated sky (8 bit samples, paced twice as fast as a
 // radio), the engine must lock, decode, keep every sample, find the position and report through latestRx().
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/gnss/gnss_gen.h"
 #include <chrono>
 #include <cmath>
@@ -47,14 +48,16 @@ int main() {
     bool seqOk = true, tracked = false, fixed = false;
     double firstTrack = -1, firstFix = -1;
     int reports = 0;
+    // counted in seconds of signal, not of the clock: on a machine that keeps up with half the pace the same signal is judged by the same limits
+    // (at most 10 minutes)
     const auto t0 = std::chrono::steady_clock::now();
     const double wall = signalSecs / pace;
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < wall) {
+    while (enginetest::signalSecs(e) < signalSecs && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 600) {
         if (e.latestRx(rx, seq)) {
             reports++;
             seqOk &= rx.seq > last; last = rx.seq; seq = rx.seq;
             CHECK(rx.standard == 13, "report standard %d", rx.standard);
-            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * pace;
+            const double now = enginetest::signalSecs(e);
             if (rx.state >= 1 && !tracked) { tracked = true; firstTrack = now; }
             if (rx.state == 2 && !fixed) { fixed = true; firstFix = now; }
         }
@@ -83,8 +86,10 @@ int main() {
     t2.centerHz = 1575.5e6;
     const uint64_t before = rx.seq;
     e.retuneReset(t2);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-    e.latestRx(rx, 0);
+    for (int i = 0; i < 100 && rx.seq <= before; i++) {   // the next report: up to 10 s on a loaded runner
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        e.latestRx(rx, 0);
+    }
     CHECK(rx.seq > before, "report numbers after the retune: %llu after %llu", (unsigned long long)rx.seq, (unsigned long long)before);
     e.stop();
     printf(fails ? "gnss engine: %d FAILED\n" : "gnss engine: all passed\n", fails);

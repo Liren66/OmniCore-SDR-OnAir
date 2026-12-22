@@ -51,7 +51,7 @@ step() {   # step <name> <log> <command...>: runs it, writes "<ok|FAIL> <seconds
 
 mac() {
     step "macOS build" "$LOGS/mac-build.log" \
-        bash -c "cmake -S '$ROOT' -B '$ROOT/build' -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON && cmake --build '$ROOT/build' -j $MAC_JOBS" &&
+        bash -c "cmake -S '$ROOT' -B '$ROOT/build' -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON && cmake --build '$ROOT/build' -j $MAC_JOBS" &&
     [ $BUILD_ONLY = 0 ] || return 0
     step "macOS tests" "$LOGS/mac-test.log" \
         env CI=true ctest --test-dir "$ROOT/build" -j $MAC_JOBS ${LABEL[@]+"${LABEL[@]}"} --output-on-failure --timeout 1500
@@ -62,7 +62,7 @@ linux() {
     # container no network
     step "Linux arm64 build" "$LOGS/linux-build.log" \
         docker run --rm -v "$ROOT":/src:ro -v onair-build-ci:/b onair-linux-dev bash -c \
-        "cmake -S /src -B /b -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF && cmake --build /b -j $LINUX_JOBS" &&
+        "cmake -S /src -B /b -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DDECT2_BUILD_TESTS=ON && cmake --build /b -j $LINUX_JOBS" &&
     [ $BUILD_ONLY = 0 ] || return 0
     step "Linux arm64 tests" "$LOGS/linux-test.log" \
         docker run --rm -e CI=true -v "$ROOT":/src:ro -v onair-build-ci:/b onair-linux-dev \
@@ -73,7 +73,7 @@ windows() {
     local emu="-DCMAKE_CROSSCOMPILING_EMULATOR=" wine=0   # (the path has a space: quoted inside the bash -c below)
     if "$ROOT/tools/wine_test.sh" --version > /dev/null 2>&1; then wine=1; emu="-DCMAKE_CROSSCOMPILING_EMULATOR='$ROOT/tools/wine_test.sh'"; fi
     step "Windows build (MinGW)" "$LOGS/windows-build.log" \
-        bash -c "cmake -S '$ROOT' -B '$ROOT/build-windows' -DCMAKE_TOOLCHAIN_FILE='$ROOT/packaging/windows/mingw-toolchain.cmake' -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON $emu && cmake --build '$ROOT/build-windows' -j $WIN_JOBS" || return
+        bash -c "cmake -S '$ROOT' -B '$ROOT/build-windows' -DCMAKE_TOOLCHAIN_FILE='$ROOT/packaging/windows/mingw-toolchain.cmake' -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON $emu && cmake --build '$ROOT/build-windows' -j $WIN_JOBS" || return
     # updater is left out as on Linux (it fetches from GitHub); the GPU decoder needs Direct3D 11, which Wine on a Mac does not give
     [ $BUILD_ONLY = 0 ] || return 0
     [ $wine = 1 ] && step "Windows tests (Wine)" "$LOGS/windows-test.log" \

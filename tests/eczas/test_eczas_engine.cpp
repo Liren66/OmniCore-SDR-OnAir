@@ -4,6 +4,7 @@
 // e-Czas through the engine (setStandard(87)): the synthetic source plays the 225 kHz test signal at the computer's clock and the receiver reports
 // through latestRx() with a clock offset; then a recording (IQ file, looped) is played, which has no clock to compare. No sound.
 #include "dect2/eczas/eczas_gen.h"
+#include "../common/test_env.h"
 #include "../common/tmp_path.h"
 #include "dect2/eczas/eczas_live.h"
 #include "dect2/eczas/eczas_tel.h"
@@ -53,6 +54,9 @@ int main() {
         CHECK(e.droppedSamples() == 0, "dropped %llu", (unsigned long long)e.droppedSamples());
         e.stop();
     }
+    // the recordings have no clock to compare: they play as fast as the receiver takes them (at real time they were 2 x 10-20 s of waiting for
+    // packets 3 s apart; docs/CI-FAST.md, 5.4). Only the test signal above, which carries the computer's clock, has to run at real time.
+    noPace();
     {   // a recording: IQ at 48 ksps with the carrier on the centre (a file holds the channel as recorded, no offset), looped; no clock to compare
         const std::string path = tmpPath("eczas_engine_test.cf32");
         {

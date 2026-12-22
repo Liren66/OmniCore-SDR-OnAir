@@ -14,7 +14,7 @@
 //      cannot do only produces a warning, never a refusal;
 //   4. the choice persists per family and per protocol entry (save, load, another mode unaffected, tick off gives the default back);
 //   5. the engine starts on the test signal at the planned rate (default, wide, typed rate) and is processing signal;
-//   6. the control is in every layout (the source places the Advanced row and the Simple view's chip) and the chip is wired.
+//   6. the capture width row is in the parts every layout draws, and goes back to the mode's own width.
 // `--csv` prints the table docs/BANDWIDTH-AUDIT.md is made from.
 #include "../../app/state/rx_width.h"
 #include "dect2/engine/engine.h"
@@ -317,7 +317,11 @@ int main(int argc, char** argv) {
     // 5b. a custom capture bandwidth must not break decoding: DVB-T2 on the test signal (an 8 MHz channel) still locks (P1, L1-pre and L1-post decoded)
     // when the radio is asked for 12 MHz, 20 MHz or 40 MHz around it. (Before 3.6 the custom width replaced the channel width the receiver decodes with.)
     if (!quick) {
+        int shK = 1, shN = 1;   // ONAIR_TEST_SHARD=k/N: each part runs its share of the four widths (every part ran all four)
+        if (const char* sh = std::getenv("ONAIR_TEST_SHARD")) if (std::sscanf(sh, "%d/%d", &shK, &shN) != 2 || shN < 1) shK = shN = 1;
+        int wi = 0;
         for (double wMhz : {0.0, 12.0, 20.0, 40.0}) {
+            if (wi++ % shN != shK - 1) continue;
             TuneSettings t = ownTune(classic[0]);   // DVB (auto T2 / T): 8 MHz, 10 Msps
             t.synth.mode = 0; t.synth.snrDb = 30; t.synth.pace = enginetest::kFastPace;
             rxApplyWidth(t, wMhz, minSampleRateFor(1, 8));
@@ -332,13 +336,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 6. the control is in every layout: the Advanced row where the source places it (the classic bar, the side panels, the setup rows) and the
-    // Simple view's chip in the Command view; the chip and the row share one implementation of the change
-    const char* layouts[] = {"app/ui/toolbar.cpp", "app/ui/ui2.cpp", "app/ui/ui2_faces.cpp", "app/ui/ui2_shell.cpp"};
-    for (const char* f : layouts) CHECK(readFile(f).find("captureRowShown") != std::string::npos, "%s does not place the Advanced bandwidth row", f);
-    CHECK(readFile("app/ui/toolbar.cpp").find("rxWidthControl(a, retune)") != std::string::npos, "the Advanced row is not drawn by the toolbar");
-    CHECK(readFile("app/ui/kit/mode_panel.cpp").find("rxWidthChip(a)") != std::string::npos, "the Simple view has no bandwidth chip");
-    CHECK(readFile("app/state/rx_width.cpp").find("rxbwreset") != std::string::npos && readFile("app/state/rx_width.cpp").find("rxbwchipreset") != std::string::npos, "no Reset to default button");
+    // 6. the one row is drawn by the parts of the side panel, which every layout uses, and has the mode's own width as its first choice
+    CHECK(readFile("app/ui/toolbar.cpp").find("captureRowShown(a)") != std::string::npos, "the side panel does not place the capture width row");
+    CHECK(readFile("app/ui/toolbar.cpp").find("rxWidthControl(a, vertical)") != std::string::npos, "the capture width row is not drawn by the toolbar");
+    CHECK(readFile("app/state/rx_width.cpp").find("pick = 0") != std::string::npos, "the capture width cannot go back to the mode's own");
     // every mode goes through the one applyBandwidth(): the shared call is the one it makes
     CHECK(readFile("app/state/app_state.cpp").find("rxApplyWidth(a.tune") != std::string::npos, "applyBandwidth() does not use the shared receive path");
     CHECK(readFile("app/state/app_state.cpp").find("rxApplyRate(a.tune") != std::string::npos, "applyBandwidth() does not use the shared rate path");

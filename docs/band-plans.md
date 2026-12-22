@@ -6,6 +6,7 @@ Where it shows:
 
 - **Scan tab (TV modes): Band plan.** Pick a country (or **Automatic**, which uses the interface language and then the system's region). The range list under it holds the TV bands of the plan for the mode you are in: DVB-T / T2, ATSC, ISDB-T or DTMB. **None** keeps the old fixed ranges.
 - **Toolbar, next to the channel width: the channel list** of the same plan. Choosing a channel sets the frequency.
+- **The bars over the spectrum** (and a thin strip along the top of the waterfall, which the Waterfall menu turns off): every band of the active plan, each in the colour of its service (TV, FM, DAB, AM, aviation, PMR, marine, amateur, ISM, other) or in the `color` its file gives it. A narrow band is drawn over the wide one it sits in; pointing at a bar shows the band's name, edges and note. With **None** the strip shows the built-in European allocations as before.
 - The ranges are named by band function: **VHF TV** and **UHF TV**. The UHF band is not only DVB-T: it carries DVB-T2, ATSC, ISDB-T and DTMB depending on the country.
 
 ## Built-in plans
@@ -65,9 +66,22 @@ To check or update:
 3. If rows do not fit, change the `fm-br`, `mw-r2` or `tv-br` template in `data/bandplans/builtin.json`, update the dates in this section and run `test_bandplan`.
 4. For the amateur bands, compare Tabela I of the current Ato (Anatel, Legislação, Atos de Requisitos Técnicos de Gestão do Espectro) with the `ham-br` template. A newer Ato replaces 926/2024 when the PDFF cites it for the amateur service.
 
+## Your own plan as a file you edit
+
+The band plan picker is in Decode > Data and backup > Datasets and on the TV scan tab. **Edit file** opens the active plan's JSON file in your text editor; a
+built-in plan is first copied to one of your own ("... (my copy)") and chosen. Your plans are the files `user-*.json` in the `bandplans`
+folder of the settings folder. OnAir reads them at every start, and again within two seconds when one is saved, added or removed, so the
+spectrum names, the band edges and the channels follow at once. A file with a mistake is left out and the message says where.
+
 ## Import and export
 
 In the Scan tab: **Import...** reads a CSV or JSON file, checks it, and keeps it in your settings folder (`bandplans/user-<name>.json`, written atomically). A plan with the same name is replaced. **Export...** saves the selected plan (JSON, or CSV when the name ends in `.csv`); a built-in plan exported this way is the easiest start for your own. **Delete** removes one of your plans (asks twice); the built-in ones cannot be deleted. A file with a mistake changes nothing; the message names the line or band and the field.
+
+### Germany: the Frequenzplan of the Bundesnetzagentur
+
+**Import...** also takes the PDF of the German Frequenzplan. Download it free from the Bundesnetzagentur (www.bundesnetzagentur.de/Frequenzplan) and pick the PDF; OnAir reads it on your computer and makes the plan "Germany - Frequenzplan (Bundesnetzagentur)" from it: every Frequenzteilbereich (0 to 300 GHz) with its use, about 1800 bands. Names and notes stay in German as in the plan: the band is named after its Frequenznutzung (Seefunk, Betriebsfunk, Richtfunk ...) and its note lists the radio services and whether the use is civil (zivil) or military (militärisch). Ranges with the same use from several entries become one band. Broadcasting, amateur, marine, aviation and short-range (SRD) bands get their service, so they show with the matching modes; the rest is "other". Importing a newer edition replaces the plan. OnAir ships none of the plan itself, and only the Bundesnetzagentur's own document is binding.
+
+OnAir reads this PDF only: another PDF gives the message that it is not the Frequenzplan. The PDF reader opens files protected by an owner password (the Frequenzplan is: it may be copied from but not changed), not files that need a password to open or are encrypted with AES.
 
 ### JSON
 
@@ -122,10 +136,11 @@ The header may use `_khz` or `_mhz` instead of `_hz` for `start`, `end`, `step`,
 | `channels` | Instead of a raster: an explicit list of `{label, centre_hz}` (DAB blocks, Australia's 9A). Cannot be combined with `step_hz`. |
 | `modes` | Suggested modes, by the names in OnAir's mode list. For `tv` bands the standard decides which bands a TV mode uses: `DVB-T2` / `DVB-T`, `ATSC`, `ATSC 3.0`, `ISDB-T`, `DTMB`. |
 | `note`, `source` | Free text. |
+| `color` | The colour of the band's bar over the spectrum and the waterfall, `#rrggbb` (for example `#3a7bd5`; `colour` is read too). Missing: the colour of its service. |
 
 Plan fields: `name` (required), `region`, `itu_region` (1, 2 or 3), `countries` (ISO codes), `source`, `note`, `verified` (JSON: `false` shows the "not fully verified" note; CSV: `# verified: no`).
 
-Limits, so a damaged file cannot hurt: 4 MB per file, 500 bands, 5000 explicit channels per band, 200000 channels per raster. A common mistake is a step in MHz where Hz is expected; the message says "check step_hz (in Hz)".
+Limits, so a damaged file cannot hurt: 4 MB per CSV or JSON file (64 MB for the Frequenzplan PDF), 5000 bands, 5000 explicit channels per band, 200000 channels per raster. A common mistake is a step in MHz where Hz is expected; the message says "check step_hz (in Hz)".
 
 ## Shortwave broadcast bands
 

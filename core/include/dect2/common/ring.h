@@ -13,11 +13,21 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <new>
 #include <thread>
 
 namespace dect2 {
 
 using cf32 = std::complex<float>;
+
+// Samples the engine's ring holds for a radio at `rate` samples/s: a power of two of at least 1.5 s up to 11 Msps, 0.8 s at 20 Msps and 0.6 s at 56.
+// 1 M samples (8 MB) at least: files and sound cards write in pieces and may start slowly. It was 16 M (128 MB) at every rate.
+inline size_t ringCapacityFor(double rate) {
+    const size_t top = rate > 32e6 ? size_t(1) << 25 : size_t(1) << 24;
+    size_t n = size_t(1) << 20;
+    while (n < top && (double)n < rate * 1.5) n <<= 1;
+    return n;
+}
 
 class IqRingCpp {
 public:
@@ -64,6 +74,14 @@ public:
     }
 
     size_t capacity() const { return buf_.size(); }
+    // Another size (a power of two). What is in the ring is thrown away. Only while no producer and no consumer runs. The old size stays when
+    // there is no memory for the new one.
+    void setCapacity(size_t capacityPow2) {
+        if (capacityPow2 == buf_.size()) return;
+        try { std::vector<cf32> b(capacityPow2); buf_.swap(b); } catch (const std::bad_alloc&) { return; }
+        mask_ = capacityPow2 - 1;
+        clear();
+    }
 
     // Consumer.
     size_t read(cf32* dst, size_t n) {
@@ -169,6 +187,11 @@ public:
     }
     bool lastWrite(uint64_t& offered, int64_t& ns, size_t& n) const { return onair_ring_last_write(hdr_, &offered, &ns, &n) != 0; }
     size_t capacity() const { return onair_ring_capacity(hdr_); }
+    void setCapacity(size_t capacityPow2) {   // as IqRingCpp
+        if (capacityPow2 == buf_.size()) return;
+        try { std::vector<cf32> b(capacityPow2); buf_.swap(b); } catch (const std::bad_alloc&) { return; }
+        onair_ring_init(hdr_, reinterpret_cast<uint8_t*>(buf_.data()), capacityPow2, sizeof(cf32), 0);
+    }
     size_t read(cf32* dst, size_t n) { return onair_ring_read(hdr_, reinterpret_cast<uint8_t*>(dst), n); }
     size_t skipToNewest(size_t keep) { return onair_ring_skip_to_newest(hdr_, keep); }
     size_t dropBacklog() { return onair_ring_drop_backlog(hdr_); }

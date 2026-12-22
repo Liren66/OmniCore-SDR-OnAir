@@ -4,6 +4,7 @@
 // AFSK tone tuner: Bell 202 packet bursts (random bits, continuous-phase 1200 / 2200 Hz audio, NRZI-like random mix) on an FM carrier with known deviation, tone level difference (twist) and clock error; the mark
 // and space frequencies, twist, peak deviation, burst length and count are compared with the generator; noise sweep; false bursts on noise, speech-like audio and a steady tone. Simulated signals only.
 #include "x40_gen3.h"
+#include <random>
 #include <cstdlib>
 using namespace x40gen; using namespace dect2;
 static int fails = 0;

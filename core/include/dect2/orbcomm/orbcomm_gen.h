@@ -8,7 +8,6 @@
 #include "dect2/common/ring.h"
 #include <cstdint>
 #include <memory>
-#include <random>
 #include <vector>
 
 namespace dect2::orbcomm {

@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include "dect2/common/thread_name.h"
 
 namespace tunework {
 namespace {
@@ -21,7 +22,7 @@ struct Worker {
     dect2::Engine* e = nullptr;
     dect2::LatestSlot<Job> slot;
     std::atomic<bool> stop{false};
-    std::thread th;
+    dect2::StaticThread th;
 };
 
 std::mutex gMu;                                         // the map of workers

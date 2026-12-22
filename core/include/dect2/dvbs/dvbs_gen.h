@@ -36,7 +36,6 @@
 #include "dect2/engine/mode_synth.h"
 #include <functional>
 #include <memory>
-#include <random>
 #include "dect2/common/mathconst.h"
 
 namespace dect2 {

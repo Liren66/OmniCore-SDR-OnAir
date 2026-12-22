@@ -39,6 +39,9 @@ struct WifiGenConfig {
     double leadSec = 0.001;
     bool loop = true;
     uint32_t seed = 1;
+    // each DSSS 1 Mbit/s frame made once, in the constructor, and sent again turned to the running carrier phase (for a fixed looped
+    // schedule, such as Remote ID's beacons; the other PHYs are made as before)
+    bool cacheBursts = false;
     std::vector<WifiGenFrame> frames;
 };
 

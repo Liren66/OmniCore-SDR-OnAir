@@ -73,6 +73,8 @@ struct Options {
     // called once after configure() (setters such as a remembered frequency offset)
     std::function<void(GnssReceiver&)> setup;
     double reportEvery = 2.0;
+    // called on every new telemetry: true ends the run there (the rest of the signal is neither made nor fed); signalSecs is then where it ended
+    std::function<bool(const GnssTelemetry&)> until;
 };
 
 inline Run run(GnssSim& sim, const Options& o) {
@@ -91,9 +93,11 @@ inline Run run(GnssSim& sim, const Options& o) {
     std::deque<Chunk> q;
     std::mutex mu;
     std::condition_variable cv;
+    bool stop = false;   // under mu: `until` ended the run
     std::thread maker([&] {
         dect2::setThreadName("onair-gnssmk");
         for (size_t done = 0; done < total; done += o.chunk) {
+            { std::lock_guard<std::mutex> lk(mu); if (stop) break; }
             Chunk c;
             c.n = std::min(o.chunk, total - done);
             c.done = done;
@@ -104,14 +108,16 @@ inline Run run(GnssSim& sim, const Options& o) {
             c.m = c.n;
             if (o.hook) c.m = o.hook(c.buf, done);
             std::unique_lock<std::mutex> lk(mu);
-            cv.wait(lk, [&] { return q.size() < 6; });
+            cv.wait(lk, [&] { return q.size() < 6 || stop; });
+            if (stop) break;
             q.push_back(std::move(c));
             cv.notify_all();
         }
     });
     uint64_t seq = 0;
     double nextRep = o.reportEvery;
-    for (size_t got = 0; got < total; ) {
+    bool ended = false;
+    for (size_t got = 0; got < total && !ended; ) {
         Chunk c;
         {
             std::unique_lock<std::mutex> lk(mu);
@@ -134,11 +140,14 @@ inline Run run(GnssSim& sim, const Options& o) {
             if (r.firstFix < 0 && t.fix.valid) r.firstFix = t.fix.firstFixSecs;
             if (r.firstLock < 0 && t.nTracked > 0) r.firstLock = t.signalSecs;
             if (t.signalSecs >= nextRep) { r.reports.push_back(t); nextRep += o.reportEvery; }
+            if (o.until && o.until(t)) ended = true;
         }
         if (o.after) o.after(rx, done + n);
+        if (ended) r.signalSecs = (double)(done + n) / o.rate;
     }
+    if (ended) { std::lock_guard<std::mutex> lk(mu); stop = true; cv.notify_all(); }
     maker.join();
-    r.signalSecs = o.secs;
+    if (!ended) r.signalSecs = o.secs;
     for (int p = 1; p <= 32; p++) {
         r.hasEph[p] = rx.getEphemeris(p, r.eph[p], &r.week[p]);
         rx.getAlmanac(p, r.alm[p]);
@@ -160,12 +169,21 @@ inline std::function<size_t(std::vector<cf32>&, size_t)> radio8Hook(const Radio8
         const float g = (float)std::pow(10.0, r.gainDb / 20.0);
         const float sp = (float)std::sin(r.phaseDeg * 3.14159265358979 / 180.0), cp = (float)std::cos(r.phaseDeg * 3.14159265358979 / 180.0);
         auto q8 = [](float x) { return (std::max(0.f, std::min(255.f, std::round(x * 127.5f + 127.5f))) - 127.5f) / 127.5f; };
+        // The drift turns the phase by c t^2, so from one sample to the next the turn itself grows by the same small angle: two complex
+        // products a sample, from the exact phase again every 256 samples (a sine and a cosine per sample were 40 % of test_gnss_glonass).
+        const double c = 2 * 3.14159265358979 * 0.5 * r.driftHzPerS / (rate * rate), gr = std::cos(2 * c), gi = std::sin(2 * c);
+        double zr = 1, zi = 0, tr = 1, ti = 0;
         for (size_t k = 0; k < b.size(); k++) {
             cf32 v = b[k];
             if (r.driftHzPerS != 0) {
-                const double t = (double)(done + k) / rate;
-                const double a = 2 * 3.14159265358979 * 0.5 * r.driftHzPerS * t * t;
-                v *= cf32((float)std::cos(a), (float)std::sin(a));
+                if ((k & 255) == 0) {
+                    const double n = (double)(done + k), a = c * n * n, d = c * (2 * n + 1);
+                    zr = std::cos(a); zi = std::sin(a); tr = std::cos(d); ti = std::sin(d);
+                }
+                v *= cf32((float)zr, (float)zi);
+                const double z = zr * tr - zi * ti, t = tr * gr - ti * gi;
+                zi = zr * ti + zi * tr; zr = z;
+                ti = tr * gi + ti * gr; tr = t;
             }
             const float i = v.real() * g, q = v.imag() * cp - v.real() * sp;
             b[k] = cf32(q8(i + (float)r.dcI), q8(q + (float)r.dcQ));

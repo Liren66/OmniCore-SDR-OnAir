@@ -8,7 +8,7 @@
 //  1. the wind the sonde itself measured on the way up: the ascent track cut into layers (200 m), each layer's wind the least squares
 //     slope of position against time, GPS glitches thrown out first. Its error grows with the time since it was measured (1 m/s per hour
 //     by default) and with the distance from where it was measured.
-//  2. a public wind forecast (Open-Meteo GFS pressure-level winds, or the SondeHub / Tawhiri prediction turned into a wind profile) for
+//  2. a public wind forecast (Open-Meteo GFS pressure-level winds; the public prediction API is never called, an optional Tawhiri server the user runs or the radiosonde network's prediction feed may add one more path, see sonde_extpred.h) for
 //     the layers the ascent did not measure (above the highest point heard, or all of them when the ascent was missed). Opt-in, cached.
 //  3. the descent measured so far: the parachute's sea-level descent rate K = v * sqrt(rho / rho0) is fitted to the measured vertical speed
 //     in an atmosphere built from the sonde's own temperatures (ISA where it sent none), refitted on every call, recent points weighted
@@ -73,14 +73,16 @@ struct LayerWinds {
 
 // Forecast winds: columns (lat, lon), each with times and levels (height above sea level, wind).
 struct ForecastWinds {
-    struct Level { double zM = 0, ve = 0, vn = 0; };
+    struct Level { double zM = 0, ve = 0, vn = 0; double sig = 0; };   // sig: 1-sigma m/s, 0 = unknown (forecastSigmaMs is used)
     struct Column { double lat = 0, lon = 0; std::vector<double> times; std::vector<std::vector<Level>> levels; };   // levels[time], by height
     std::vector<Column> cols;
-    std::string source;            // "Open-Meteo GFS", "Tawhiri"
+    std::string source;            // "Open-Meteo GFS", "Tawhiri" (the default label), "your Tawhiri server", "network prediction"
     double fetchedUnix = 0;
     bool empty() const { return cols.empty(); }
     // inverse-distance weighting over the columns, linear in time (held at the ends) and height (held at the ends)
     bool at(double lat, double lon, double hM, double unixT, double& ve, double& vn) const;
+    // sig (may be null): the weighted 1-sigma of the levels it came from, 0 when any of them has none
+    bool at(double lat, double lon, double hM, double unixT, double& ve, double& vn, double* sig) const;
     double topM() const;
 };
 
@@ -90,9 +92,17 @@ std::string openMeteoUrl(const std::vector<std::pair<double, double>>& latLon, d
 bool parseOpenMeteo(const std::string& json, ForecastWinds& out, std::string& err);
 // The points to ask for: the sonde, the first-guess landing and the midpoint, rounded to 0.25 degrees (the GFS grid; also the cache key).
 std::vector<std::pair<double, double>> forecastPoints(double lat, double lon, double landLat, double landLon);
-// A predicted trajectory (Tawhiri): the wind of each step is its displacement over its time, at the step's mean height and place.
+// A predicted trajectory (from the user's own Tawhiri server or the network's prediction feed; never the public prediction API): the wind of each step is its displacement over its time, at the step's mean height and place.
 struct PathPoint { double lat = 0, lon = 0, altM = 0, unixT = 0; };
 ForecastWinds windsFromPath(const std::vector<PathPoint>& path, const std::string& source = "Tawhiri");
+
+class WindBank;   // sonde_wind_bank.h
+struct BurstPrior;   // sonde_burst_prior.h
+// A probability area of the landing points (sonde_land_area.h makes them); defined here because SondePrediction holds them.
+struct LandArea {
+    double level = 0;   // the probability inside the area, e.g. 0.5
+    std::vector<std::vector<std::pair<double, double>>> rings;   // (lat, lon); a region with holes or lobes has several rings
+};
 
 // ---- the fixes -------------------------------------------------------------------------------------------------------------------
 struct Fix { double t = 0, lat = 0, lon = 0, alt = 0, tempC = -999; };
@@ -143,6 +153,9 @@ struct SondePredictOpts {
     double windChangeMsPer100Km = 2.0;   // and by this per 100 km from where it was measured
     double forecastSigmaMs = 2.5;
     double gpsSigmaM = 4;
+    // Scales every member's offset from the nominal landing point by spreadScale(height above ground now, metres); empty = 1. The ellipse,
+    // radii and areas are taken from the scaled members.
+    std::function<double(double aglM)> spreadScale;
     int members = 200;              // ensemble size (0: no ensemble)
     unsigned seed = 1;
     double groundM = 0;             // ground when there is no terrain model
@@ -156,6 +169,9 @@ struct SondePredictOpts {
 struct SondePredictEnv {
     std::function<bool(double lat, double lon, double& hM)> ground;   // terrain model; empty or false: opts.groundM
     const sondepred::ForecastWinds* forecast = nullptr;
+    const sondepred::WindBank* bank = nullptr;   // winds measured by other sondes (never the one in `serial`)
+    std::string serial;
+    const sondepred::BurstPrior* burst = nullptr;   // burst height and fall rate priors; null: opts.burstM and defaultSeaLevelDescentMs
 };
 
 struct SondePrediction {
@@ -165,6 +181,8 @@ struct SondePrediction {
     double landUnix = 0;
     double groundM = 0; bool groundFromTerrain = false;
     bool climbing = false;          // still going up: the burst height is assumed
+    bool hasBurst = false;          // climbing: where and when the nominal flight bursts (at the assumed height)
+    double burstLat = 0, burstLon = 0, burstAltM = 0, burstUnix = 0;
     // uncertainty (ensemble)
     bool hasSpread = false;
     double r50M = 0, r95M = 0;      // radius around the nominal point holding 50 % / 95 % of the members
@@ -172,6 +190,10 @@ struct SondePrediction {
     double secondsSigma = 0;
     std::vector<std::pair<double, double>> members;    // landing points of the members (lat, lon)
     std::vector<std::pair<double, double>> path;       // nominal ground track, every ~20 s
+    std::vector<sondepred::PathPoint> pathFull;        // the same points with height and time (unix s)
+    std::vector<sondepred::LandArea> areas;            // probability areas of the members (50 members or more)
+    std::string burstFrom;                             // climbing with a prior: "settings", "site" or "timer"
+    bool usedBank = false;                             // winds of other sondes went in
     // what went in
     double seaLevelDescentMs = 0; bool fitted = false, noParachute = false;
     int ascentLayers = 0; bool usedForecast = false; bool usedDrift = false;
@@ -207,8 +229,8 @@ private:
 // Stateless form for code that has only the receiver's track (thinned): builds a tracker from it.
 SondePrediction predictSondeLanding40(const std::vector<SondeTrackPoint>& track, const SondePredictOpts& o, const SondePredictEnv& env);
 
-// Open-Meteo wind forecasts in the background, one request at a time, only when the user turned the network on. The answers are kept
-// in memory and, when cacheDir is set, as files named after the points and the 3-hour slot, so the same flight never asks twice.
+// Wind forecasts in the background (Open-Meteo, several models combined; NOAA NOMADS when it fails), one request at a time, only when the user turned the network on. The answers are kept
+// in memory and, when cacheDir is set, as files named after the points and the 3-hour slot plus the source (_multi.json, _noaa.grib2), so the same flight never asks twice.
 class SondeWindFetcher {
 public:
     SondeWindFetcher();
@@ -216,12 +238,16 @@ public:
     SondeWindFetcher(const SondeWindFetcher&) = delete;
     SondeWindFetcher& operator=(const SondeWindFetcher&) = delete;
     std::string base = "https://api.open-meteo.com";
+    std::string nomadsBase = "https://nomads.ncep.noaa.gov";   // the fallback when Open-Meteo does not answer (sonde_wx_noaa.h)
     std::string cacheDir;
     double minGapS = 120;              // between two network requests
     static std::string cacheKey(const std::vector<std::pair<double, double>>& pts, double unixT);
     // true when a fetch started or the answer was already here (memory or file)
     bool request(const std::vector<std::pair<double, double>>& pts, double unixT, double nowSteady);
     bool get(const std::vector<std::pair<double, double>>& pts, double unixT, sondepred::ForecastWinds& out) const;
+    // The models behind get() (for adding one more model with sondepred::combineModels); false when the answer came from NOAA or is not here.
+    bool getParts(const std::vector<std::pair<double, double>>& pts, double unixT, std::vector<sondepred::ForecastWinds>& models,
+                  sondepred::ForecastWinds& nearGround) const;
     bool busy() const;
     std::string status() const;        // the last error or "forecast from ..." line
     std::string lastUrl() const;

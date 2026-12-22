@@ -151,6 +151,19 @@ void Engine::rxPipeRun(RxBlock&& b) {
     if (rxFree_.size() < 8) rxFree_.push_back(std::move(b.x));
 }
 
+// The analyser's stepped sweep has just retuned the radio (its retune callback): everything in the ring was sent before, at the previous
+// step, and so is what the receiver may still have queued. The receiver finishes what it has (it drops it: SpecanReceiver waits for the
+// new input), the ring is emptied, and the analyser is told that what comes next is from the new step. Without this, a sweep step takes
+// a few ms of signal but 20-30 ms of wall time (UHD's retune on a B210), the reads fall further behind every step, and each step shows
+// the spectrum of an earlier one: carriers land at the wrong frequency (tests/specan/test_specan_stepped.cpp). The emptied samples are
+// the sweep's own choice, not a loss: clear() does not count them as dropped.
+void Engine::flushAfterSweepRetune() {
+    if (!sweepFlush_.exchange(false)) return;
+    rxPipeFlush();
+    ring_.clear();
+    rxSpecan_.inputFresh();
+}
+
 void Engine::analysisLoop() {
     setThreadName("onair-analysis");
     setThreadPriority(ThreadPriority::Realtime); // the sample path must never wait for decoders or the UI
@@ -174,7 +187,8 @@ void Engine::analysisLoop() {
             { std::lock_guard<std::mutex> lk(primeMu_); pre.swap(prime_); }
             for (size_t o = 0; o < pre.size(); o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
         }
-        while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
+        flushAfterSweepRetune();
+        while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
         // 30 spectrum / telemetry updates a second; half of that in Low power mode, a few a second while the window is hidden and the user chose to save power
         next += std::chrono::milliseconds(power::pauseWhenHidden() ? 200 : power::lowPower() ? 66 : 33);
         rxPipeFlush();   // telemetry, the radio watch and the mode switches below see the receiver as on one thread
@@ -183,15 +197,22 @@ void Engine::analysisLoop() {
         syncMultiTv();
         syncWideAll();
         syncSmartCube();
-        loopMarks_.push(steadyNs(), tRx_, tRxCpu_, nSamp_);   // the loop's own figures for the overflow classification (overflow_cause.h)
+        const double wait = (double)retuneWaitNs_.load() * 1e-9;   // the receiver waiting for the radio to retune: not load (retuneWaitNs_)
+        loopMarks_.push(steadyNs(), tRx_ - wait, tRxCpu_, nSamp_);   // the loop's own figures for the overflow classification (overflow_cause.h)
         if (ring_.dropped() != ringDroppedSeen_.load()) noteRingLoss();
         {   // the receiver's load: its time on this thread against the signal time it handled, over about two seconds
             const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (loadT_ == 0 || nSamp_ < loadSamp_) { loadT_ = now; loadRx_ = tRx_; loadRxCpu_ = tRxCpu_; loadSamp_ = nSamp_; }
+            if (loadT_ == 0 || nSamp_ < loadSamp_) { loadT_ = now; loadRx_ = tRx_; loadRxCpu_ = tRxCpu_; loadSamp_ = nSamp_; loadWait_ = wait; }
             else if (now - loadT_ >= 2.0) {
                 const double sig = (nSamp_ - loadSamp_) / std::max(1.0, rate_.load());
-                if (sig > 0.05) { loadPct_ = (float)(100.0 * (tRx_ - loadRx_) / sig); cpuPct_ = (float)(100.0 * (tRxCpu_ - loadRxCpu_) / sig); }
-                loadT_ = now; loadRx_ = tRx_; loadRxCpu_ = tRxCpu_; loadSamp_ = nSamp_;
+                // the retune waits come off the wall time; with the receiver on its own thread they are only partly in it, so the CPU time
+                // is the floor (the wall time is never less)
+                if (sig > 0.05) {
+                    const double busy = tRx_ - loadRx_, onCpu = tRxCpu_ - loadRxCpu_;
+                    loadPct_ = (float)(100.0 * std::max(onCpu, busy - (wait - loadWait_)) / sig);
+                    cpuPct_ = (float)(100.0 * onCpu / sig);
+                }
+                loadT_ = now; loadRx_ = tRx_; loadRxCpu_ = tRxCpu_; loadSamp_ = nSamp_; loadWait_ = wait;
             }
         }
         {
@@ -343,7 +364,7 @@ void Engine::analysisLoop() {
             if (now >= next) break;
             catchUp();
             size_t m = ring_.read(buf.data(), buf.size());
-            if (m) ingest(buf.data(), m);
+            if (m) { ingest(buf.data(), m); flushAfterSweepRetune(); }
             else ring_.waitData(minN, std::chrono::duration_cast<std::chrono::microseconds>(next - now));
         }
     }

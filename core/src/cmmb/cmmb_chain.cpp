@@ -16,6 +16,7 @@
 // The LDPC decoding runs on the worker threads. The slots come back in order through poll(), so a
 // slot that is late never reorders the packets; when the workers are too far behind the oldest
 // waiting slot is dropped (the stream keeps flowing) and counted.
+#include "dect2/common/incognito.h"
 #include "dect2/cmmb/cmmb_chain.h"
 #include "dect2/common/stage_prof.h"
 #include <cstdlib>
@@ -25,6 +26,7 @@
 #include "dect2/cmmb/cmmb_mfs.h"
 #include "dect2/cmmb/cmmb_ofdm.h"
 #include "cmmb_slotinfo.h"
+#include "dect2/common/platform.h"
 #include "dect2/common/thread_name.h"
 
 #include <algorithm>
@@ -206,7 +208,7 @@ void ChainState::start(const TxConfig& c, int w) {
         varIndex.assign(kLdpcLength, 0);
         for (int i = 0; i < kLdpcLength; i++) varIndex[colOrder[(size_t)i]] = (uint16_t)i;
     }
-    workers = std::max(0, w);
+    workers = dect2::fecWorkers(std::max(0, w));
     const Geometry& g = geometry();
     isContinuous.assign((size_t)g.validCarriers, 0);
     for (int p : continuousPilotPositions()) isContinuous[(size_t)p] = 1;
@@ -252,7 +254,7 @@ void ChainState::decodeSlot(LdpcDecoder& dec, const Job& job, Result& r) {
     static const bool diag = std::getenv("CMMB_DIAG") != nullptr;
     static const bool dumpBits = std::getenv("CMMB_DUMPBITS") != nullptr;
     static const bool dump3 = std::getenv("CMMB_DUMP3") != nullptr;
-    const bool dump = std::getenv("CMMB_DUMP2") != nullptr;
+    static const bool dump = std::getenv("CMMB_DUMP2") != nullptr;
     if (dump) dumpCw.reserve((size_t)nCw * (kLdpcLength + 7) / 8);
     for (int c = 0; c < nCw; c++) {
         const float* cl = &job.llr[(size_t)c * kLdpcLength];
@@ -318,7 +320,7 @@ void ChainState::decodeSlot(LdpcDecoder& dec, const Job& job, Result& r) {
     }
     // TEMPORARY: the decoded codewords of the first slots
     if (dump && job.seq < 2) {
-        FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_cw.bin", job.seq == 0 ? "wb" : "ab");
+        FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_cw.bin", job.seq == 0 ? "wb" : "ab");
         if (f) {
             std::fwrite(dumpCw.data(), 1, dumpCw.size(), f);
             std::fclose(f);
@@ -326,7 +328,7 @@ void ChainState::decodeSlot(LdpcDecoder& dec, const Job& job, Result& r) {
     }
     // TEMPORARY: the raw byte stream of the first slots, before the byte interleaver is undone
     if (dump3 && job.seq < 40) {
-        FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_raw.bin", "ab");
+        FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_raw.bin", "ab");
         if (f) {
             std::fwrite(r.bytes.data(), 1, r.bytes.size(), f);
             std::fclose(f);
@@ -336,7 +338,7 @@ void ChainState::decodeSlot(LdpcDecoder& dec, const Job& job, Result& r) {
     // Nothing is extracted or permuted here: this is the payload of the slot as the LDPC gives it,
     // so the position of the transport stream grid can be found from the data itself.
     if (dumpBits && job.seq < 2) {
-        FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_bits.bin", "ab");
+        FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_bits.bin", "ab");
         if (f) {
             std::fwrite(r.allBits.data(), 1, r.allBits.size(), f);
             std::fclose(f);
@@ -345,6 +347,7 @@ void ChainState::decodeSlot(LdpcDecoder& dec, const Job& job, Result& r) {
 }
 
 void ChainState::workerLoop() {
+    dect2::fecWorkerPriority();
     LdpcDecoder dec(cfg.rate);
     for (;;) {
         Job job;
@@ -432,7 +435,7 @@ void ChainState::processBlocks(const Chain::PacketCb& cb) {
         // TEMPORARY: the payload of the first blocks, to look at the byte stream itself
         if (std::getenv("CMMB_DUMP2") && dumpedBlocks < 2) {
             dumpedBlocks++;
-            FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_payload.bin", dumpedBlocks == 1 ? "wb" : "ab");
+            FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_payload.bin", dumpedBlocks == 1 ? "wb" : "ab");
             if (f) {
                 // the whole matrix of the byte interleaver, the MI rows of 240 bytes: the
                 // information region and the parity region of every row
@@ -487,7 +490,7 @@ void ChainState::processBlocks(const Chain::PacketCb& cb) {
                 if (std::getenv("CMMB_DUMP_MFS")) {
                     static int mfsDumped = 0;
                     if (mfsDumped < 8) {
-                        FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_mfs.bin",
+                        FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_mfs.bin",
                                              mfsDumped == 0 ? "wb" : "ab");
                         if (f) {
                             std::fwrite(packets.data(), 1, packets.size(), f);
@@ -615,11 +618,16 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
     // TEMPORARY: the scattered pilots as the front end leaves them. 5.5.2: every scattered pilot
     // carries 1 + 0j, so the phase of these values is the phase error of the receiver, and their
     // magnitude is the gain. A flat 180 degrees here is a sign the constellation is turned.
-    if (std::getenv("CMMB_DUMPP")) {
+    static const bool dumpP = std::getenv("CMMB_DUMPP") != nullptr;
+    static const bool dbg = std::getenv("CMMB_DBG") != nullptr;
+    static const bool inv = std::getenv("CMMB_INV") != nullptr;
+    static const int hypVal = []() { const char* h = std::getenv("CMMB_HYP"); return h ? std::atoi(h) : 0; }();
+    static const bool dumpEq = std::getenv("CMMB_DUMP") != nullptr;
+    if (dumpP) {
         static int done = 0;
         if (done < 1) {
             done++;
-            FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_pilots.txt", "w");
+            FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_pilots.txt", "w");
             if (f) {
                 for (int n = 0; n < g.symbols; n++) {
                     const cf32* c = carriers + (size_t)n * (size_t)g.validCarriers;
@@ -633,11 +641,9 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
         }
     }
 
-    // The noise of the equalised carriers: the distance of every symbol to the nearest point of the
-    // constellation is the error the receiver has, the noise of the channel and the error of the
-    // channel estimate together. That is the scale the soft bits need.
+    // Skip the full 138,240-symbol noise variance scan when per-carrier scales from the front end are active.
     float noiseVar = 1e-6f;
-    {
+    if (dbg || !hasCarrierNoise(symBuf.size())) {
         const QamPoint* cp = constellation(cfg.mod);
         const int cn = constellationSize(cfg.mod);
         if (cp && cn > 0) {
@@ -661,21 +667,18 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
     demodulate(cfg.mod, symBuf.data(), (size_t)g.payloadCarriers, noiseVar, llrBuf.data());
     // TEMPORARY: the hypothesis that the constellation is turned by 180 degrees, which turns both
     // bits of every symbol and leaves the constellation itself unchanged
-    if (std::getenv("CMMB_INV")) {
+    if (inv) {
         for (size_t i = 0; i < llrBuf.size(); i++) llrBuf[i] = -llrBuf[i];
     }
     // TEMPORARY: the hypotheses for the order of the bits, to be scanned on the real IQ.
     // 1: the two bits of every symbol swapped.
-    {
-        const char* hyp = std::getenv("CMMB_HYP");
-        if (hyp && atoi(hyp) == 1) {
-            for (size_t s = 0; s < (size_t)g.payloadCarriers; s++) {
-                const size_t a = s * (size_t)bps, b = a + 1;
-                const float t = llrBuf[a]; llrBuf[a] = llrBuf[b]; llrBuf[b] = t;
-            }
+    if (hypVal == 1) {
+        for (size_t s = 0; s < (size_t)g.payloadCarriers; s++) {
+            const size_t a = s * (size_t)bps, b = a + 1;
+            const float t = llrBuf[a]; llrBuf[a] = llrBuf[b]; llrBuf[b] = t;
         }
     }
-    if (std::getenv("CMMB_DBG")) {
+    if (dbg) {
         double m = 0, sym = 0, err = 0;
         for (size_t i = 0; i < llrBuf.size(); i++) m += std::fabs((double)llrBuf[i]);
         for (size_t i = 0; i < symBuf.size(); i++) sym += std::abs(symBuf[i]);
@@ -689,11 +692,11 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
         }
         err /= (double)symBuf.size();
         // a dump of the equalised carriers, so the structure of the error can be looked at
-        if (std::getenv("CMMB_DUMP")) {
+        if (dumpEq) {
             static int dumped = 0;
             if (dumped < 2) {
                 dumped++;
-                FILE* f = std::fopen("/tmp/eq_dump.txt", dumped == 1 ? "w" : "a");
+                FILE* f = dect2::saveFopen("/tmp/eq_dump.txt", dumped == 1 ? "w" : "a");
                 if (f) {
                     for (size_t i = 0; i < symBuf.size() && i < 40000; i++)
                         std::fprintf(f, "%zu %.6f %.6f\n", i, (double)symBuf[i].real(), (double)symBuf[i].imag());
@@ -707,9 +710,8 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
                      (int)(20.0 * std::log10(std::max(0.70710678118654752 / std::max(err, 1e-12), 1.0))));
     }
 
-    // the bit de-interleaver (5.3): a 384 x 360 block, bps blocks per slot. The FEC module has the
-    // same permutation for hard bits; the soft values are moved with the same index arithmetic so
-    // that the LDPC decoder keeps the soft information.
+    // the bit de-interleaver (5.3): a 384 x 360 block, bps blocks per slot. Tiled 16x16 transpose
+    // avoids integer division/modulo and improves L1 cache locality while remaining bit-exact.
     deintBuf.resize(llrBuf.size());
     {
         const size_t rowsN = (size_t)bitInterleaverRows();
@@ -718,9 +720,17 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
         for (int b = 0; b < bps; b++) {
             const float* in = &llrBuf[(size_t)b * blockBits];
             float* out = &deintBuf[(size_t)b * blockBits];
-            for (size_t i = 0; i < blockBits; i++) {
-                const size_t row = i / colsN, col = i % colsN;
-                out[i] = in[col * rowsN + row];
+            for (size_t r0 = 0; r0 < rowsN; r0 += 16) {
+                const size_t rEnd = std::min(r0 + 16, rowsN);
+                for (size_t c0 = 0; c0 < colsN; c0 += 16) {
+                    const size_t cEnd = std::min(c0 + 16, colsN);
+                    for (size_t row = r0; row < rEnd; row++) {
+                        float* __restrict dst = out + row * colsN;
+                        for (size_t col = c0; col < cEnd; col++) {
+                            dst[col] = in[col * rowsN + row];
+                        }
+                    }
+                }
             }
         }
     }
@@ -729,9 +739,8 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
     // TEMPORARY: the hypotheses for the order of the bits, to be scanned on the real IQ.
     // 2: the two interleaver blocks of the slot swapped.
     // 3: the two halves of every codeword swapped (the parity and the information part).
-    {
-        const char* hyp = std::getenv("CMMB_HYP");
-        const int h = hyp ? atoi(hyp) : 0;
+    if (hypVal == 2 || hypVal == 3) {
+        const int h = hypVal;
         const size_t blockBits = (size_t)bitInterleaverRows() * (size_t)bitInterleaverCols();
         if (h == 2) {
             for (size_t i = 0; i < blockBits; i++) {
@@ -755,7 +764,7 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
         static int dumped = 0;
         if (dumped < 1) {
             dumped++;
-            FILE* f = std::fopen("/Volumes/data-ext/tmp/cmmb_slot.bin", "wb");
+            FILE* f = dect2::saveFopen("/Volumes/data-ext/tmp/cmmb_slot.bin", "wb");
             if (f) {
                 std::fwrite(deintBuf.data(), sizeof(float), deintBuf.size(), f);
                 std::fclose(f);

@@ -449,6 +449,7 @@ struct AtvVideo::Impl {
     // sync height no pulse is found any more and the levels would stay where they were: the decoder gave up after 40 lines. The levels of a missed
     // line are measured where its pulse is due instead, and used when they look like a sync pulse (about the height known).
     void trackLevelsOnMiss(double tL);
+    void rescaleOnMiss(double tL);              // AM video: a missed pulse after a step in the signal level (fading, a gain change) rescales the levels
 
     // the blanking level of a line: the back porch and the front porch, weighted by their lengths
     double blankingAt(double tL, double bpA, double bpB, double fpA, double fpB) const {

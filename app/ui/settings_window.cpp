@@ -5,6 +5,10 @@
 // setting and per category, a marker for what differs from the default, and an Advanced foldout per category. The rows are in
 // settings_table.h; here each row is bound to the field that holds its value (the same fields the old menus use, saved by
 // app/state/prefs.cpp), so a row without a field is not shown. Docs: docs/SETTINGS.md.
+#include <algorithm>
+#include "dect2/audio/clip_min.h"
+#include "typography.h"
+#include "dect2/common/incognito.h"
 #include "a11y_options.h"
 #include "dect2/audio/dolby_audio.h"
 #include "../app.h"
@@ -22,11 +26,9 @@
 #include "dect2/audio/audioout.h"
 #include "dect2/source/iq_record.h"
 #include "setup_logic.h"
-#include "kit/mode_panel.h"
 #include "../codec/speech_codec_ui.h"
 #include "ui2_internal.h"
 #include "streamer.h"
-#include "ui_preview.h"
 #include "dect2/common/u8file.h"
 #include "dect2/engine/updater.h"
 #include "dect2/limits.h"
@@ -39,6 +41,7 @@
 #include <sstream>
 #include <type_traits>
 #include <filesystem>
+#include "../ext/extension.h"
 
 using namespace settings;
 namespace adsbui { void unitsFromPrefs(); }   // adsb_ui.cpp: the aircraft units again from the preferences (Settings > Units)
@@ -82,7 +85,7 @@ const std::map<std::string, Bind>& binds() {
         std::map<std::string, Bind> m;
         NB("powerLowMode", a.powerLowMode); NB("powerHidden", a.powerHidden); NB("reduceCpuHidden", a.reduceCpuHidden);
         NB("discordOn", a.discordOn); NB("discordFreq", a.discordFreq);
-        NB("uiTheme", a.uiTheme); NB("uiVariant", a.uiVariant); NB("layoutUnified", a.layoutUnified); NB("uiTextScale", a.uiTextScale);
+        NB("uiTextScale", a.uiTextScale); NB("uiTextScaleApp", a.uiTextScale);
         NB("touchUi", a.touchUi); NB("touchScale", a.touchScale); NB("touchSize", a.touchSize); NB("perfOverlay", a.perfOverlay);
         NB("wfMap3", a.wf.map); NB("wfAutoFloor", a.wf.autoTrack); NB("wfGamma", a.wf.gamma); NB("wfBright", a.wf.brightness); NB("wfSat", a.wf.sat);
         NB("wfContrast", a.wf.contrast); NB("wfClock", a.wf.clockLabels); NB("wfAvg", a.wf.rowAverage); NB("audioBoostDb", a.audioBoostDb); NB("wfRowTau", a.wf.rowTau); NB("wfLowPass", a.wfLowPass);
@@ -112,20 +115,26 @@ const std::map<std::string, Bind>& binds() {
                                    [](App& a, const std::string& v) { stationloc::setFromText(a, v); }};
         m["rxAltM"] = Bind{[](App&) -> double { return plat::prefs().getD("rxAltM", 0); },
                            [](App&, double v) { plat::prefs().setD("rxAltM", dect2::station::clampHeightM(v)); }, nullptr, nullptr};
-        SW_PT("stationName");
+        SW_PT("stationName"); SW_PB("stationFollowGps", false); SW_PI("sondeChaseSrc", 0); SW_PT("sondeChasePath"); SW_PT("sondeChaseHost"); SW_PI("sondeChasePort", 2947);
         SW_PB("midiOn", false); SW_PT("midiPort"); SW_PI("midiChannel", 0); SW_PI("midiCcLna", -1); SW_PI("midiCcVga", -1); SW_PI("midiCcGain", -1); SW_PI("midiCcBias", -1); SW_PB("midiBiasNote", false);   // #543, app/midi
         SW_PI("threads", -1);   // #372: read in main.cpp before the first thread pool use, so a restart applies it
         PD("rxThread");   // 4.0: Engine::setRxThreadMode at the next Start (toolbar_source.cpp)
-        SW_PB("starPromptOn", true); NB("updCheck", a.updCheck); NB("updBeta", a.updPre); NB("updAuto", a.updAuto); NB("updSrc", a.updSrc);
+        NB("updCheck", a.updCheck); NB("updBeta", a.updPre); NB("updAuto", a.updAuto); NB("updSrc", a.updSrc);
         NB("updMirrorOn", a.updMirrorOn); SB("updMirror", a.updMirror);
         PS("staleVdl2", -1); PS("staleAcars", -1); PS("staleHfdl", -1); PS("staleAdsb", -1); PS("staleAis", -1); PS("staleUat", -1); PS("staleInmsat", -1); PS("staleCustomMin", 120);
         SB("udpHost", std::string(a.udpHost)); NB("udpPort", a.out.port); NB("udpRtp", a.out.rtp);
+        // rows read straight from the preferences by the code that uses them (#744: a row with no entry here is not shown)
+        SW_PB("modeKeepFreq", false); SW_PB("modeKeepRadio", false);
+        SW_PB("audioMirrorOn", false); SW_PT("audioMirrorDev"); SW_PF("audioMirrorVol", 100); SW_PB("audioMirrorMuteSpk", false);   // applied each frame by audioControlTick
+        SW_PB("mapMyLoc", true); SW_PB("mapMyLocRings", false);
+        m["mapMyLocRingList"] = Bind{nullptr, nullptr, [](App&) -> std::string { return plat::prefs().getS("mapMyLocRingList", "50,100,200"); },
+                                     [](App&, const std::string& v) { plat::prefs().setS("mapMyLocRingList", v); }};
         // ---- 4.0
-        SW_PI("openIn", 0); SW_PI("startFreqMode", 0); SW_PF("startFreqMhz", 100); SW_PB("autoStartRx", false); SW_PB("reduceMotion", false); SW_PI("meterStyle", 0); SW_PB("screenReader", false); SW_PB("screenReaderTree", true); SW_PI("a11yKeyboard", 0); SW_PI("a11yFocusRing", 0); SW_PB("a11ySpeakFocus", true); SW_PB("a11ySpeakDecodes", true); SW_PF("a11ySpeechSpeed", 1.0); SW_PF("a11ySpeechVolume", 100); SW_PB("uiSimpleMenus", false); SW_PB("sliderWheel", true); SW_PF("viewSwitchScale", 1.0); SW_PB("streamerMode", false); SW_PB("streamerHideLocation", true); SW_PB("streamerHideCallsign", false); SW_PB("streamerHideNetwork", true); SW_PB("streamerHidePaths", true); SW_PI("sessionRestore", 0); SW_PI("confirmExit", 0);
+        SW_PI("openIn", 0); SW_PI("startFreqMode", 0); SW_PF("startFreqMhz", 100); SW_PB("autoStartRx", false); SW_PB("reduceMotion", false); SW_PB("touchNarrowAuto", true); SW_PI("meterStyle", 0); SW_PB("screenReader", false); SW_PB("screenReaderTree", true); SW_PI("a11yKeyboard", 0); SW_PI("a11yFocusRing", 0); SW_PB("a11ySpeakFocus", true); SW_PB("a11ySpeakDecodes", true); SW_PF("a11ySpeechSpeed", 1.0); SW_PF("a11ySpeechVolume", 100); SW_PB("sliderWheel", true); SW_PB("streamerMode", false); SW_PB("streamerHideLocation", true); SW_PB("streamerHideCallsign", false); SW_PB("streamerHideNetwork", true); SW_PB("streamerHidePaths", true); SW_PI("sessionRestore", 0); SW_PI("confirmExit", 0);
         SW_PIA("adsbUnits", 0, adsbui::unitsFromPrefs()); SW_PIA("adsbSpeedUnit", 0, adsbui::unitsFromPrefs());
         NB("specFft", a.specFft);
         m["wfRate"] = Bind{[](App& a) -> double { return a.wf.rowsPerSec; }, [](App& a, double v) { a.wf.setRate((float)v); }, nullptr, nullptr};
-        NB("specHold", a.peakHold); NB("minHold", a.minHold); NB("specNfMarker", a.specNfMarker); NB("specLabels", a.specLabels); NB("wfLabels", a.wfLabels);
+        NB("specHold", a.peakHold); NB("minHold", a.minHold); NB("specNfMarker", a.specNfMarker); NB("specLabels", a.specLabels); NB("wfNames", a.wfLabels);
         NB("traceColor", a.traceColor); NB("holdColor", a.holdColor); NB("specSmoothTrace", a.specSmoothTrace); NB("specAxisLabels", a.specAxisLabels);
         NB("specLabelSize", a.specLabelSize); NB("specSmoothZoom", a.specSmoothZoom); NB("specWheelAction", a.specWheelAction); NB("wfFloorBelow", a.wf.autoBelow); NB("wfFloorSpan", a.wf.autoSpan);
         SW_PF("specDefLo", -110); SW_PF("specDefHi", -30); SW_PF("dbKeyStep", 5);
@@ -139,13 +148,13 @@ const std::map<std::string, Bind>& binds() {
         SW_PTA("recNamePattern", dect2::setRecordingNamePattern(plat::prefs().getS("recNamePattern", ""))); SW_PI("recSplitMb", 0); SW_PI("recMinFreeMb", 200);
         SW_NBA("recSigmf", a.recSigmf, a.engine.setRecordSigmf(a.recSigmf));
         NB("audioRecFmt", a.audioRecFmt); NB("audioRecGate", a.audioRecGate); NB("audioRecSplit", a.audioRecSplit); NB("audioRecKeep", a.audioRecKeep);
+        m["clipMinSec"] = Bind{[](App&) -> double { return dect2::clipmin::seconds(); }, [](App&, double v) { dect2::clipmin::setSeconds(v); plat::prefs().setD("clipMinSec", dect2::clipmin::seconds()); }, nullptr, nullptr};
         SW_NBA("tvBufMb", a.tvBufMb, { a.engine.player().setBufferMB(a.tvBufMb); a.tvBufMb = a.engine.player().bufferMB(); });
         SW_PB("notifySystem", true); SW_PB("notifyBanner", true); SW_PI("notifyBannerSec", 10); SW_PB("notifySound", true); SW_PB("cueLock", false); SW_PB("cueLost", false); SW_PB("cueFound", false); SW_PB("cuePass", false); SW_PI("cueVol", 50); SW_PB("notifyQuiet", false); SW_PI("notifyQuietFrom", 1320); SW_PI("notifyQuietTo", 420);
         SW_PT("mapTileUrl"); SW_PI("mapCapMb", 500); SW_PB("mapKeepTiles", true); SW_PB("adsbMap", true);
         SW_PB("hfdlLiveOn", false); SW_PI("hfdlLiveMin", 5);   // 4.0: the HFDL live ground-station list (app/hfdl/hfdl_stations.cpp)
         SW_NBA("compute", a.computeMode, a.engine.setComputeMode(a.computeMode));
         NB("verboseLog", a.verboseLog);
-        m["uiPreviews"] = Bind{[](App&) -> double { return uiprev::enabled() ? 1.0 : 0.0; }, [](App&, double v) { uiprev::enabled() = v != 0; plat::prefs().setB("uiPreviews", v != 0); }, nullptr, nullptr};
         return m;
     }();
     return mm;
@@ -180,9 +189,8 @@ void writeVal(App& a, const Info& i, const Val& v) {
 
 // the three custom rows that have a default to go back to
 bool customChanged(const App& a, const Info& i) {
-    if (!strcmp(i.key, "themeMode")) return a.lightUi || a.highContrast;
+    if (!strcmp(i.key, "themeMode") || !strcmp(i.key, "themeModeApp")) return a.lightUi || a.highContrast;
     if (!strcmp(i.key, "uiLang")) return !a.uiLang.empty();
-    if (!strcmp(i.key, "uiTypography")) return plat::prefs().getI("uiTypography", 1) != 1;
     if (!strcmp(i.key, "startMode")) return plat::prefs().getI("startFamily", -1) >= 0;
     if (!strcmp(i.key, "audioDevDefault")) return !plat::prefs().getS("audioDevDefault", "").empty();
     if (!strcmp(i.key, "keysEditor")) return !inputmap::settings().isDefault();
@@ -190,9 +198,8 @@ bool customChanged(const App& a, const Info& i) {
     return false;
 }
 void customReset(App& a, const Info& i) {
-    if (!strcmp(i.key, "themeMode")) { a.lightUi = false; a.highContrast = false; savePrefs(a); }
+    if (!strcmp(i.key, "themeMode") || !strcmp(i.key, "themeModeApp")) { a.lightUi = false; a.highContrast = false; savePrefs(a); }
     else if (!strcmp(i.key, "uiLang")) setUiLanguage(a, "");
-    else if (!strcmp(i.key, "uiTypography")) plat::prefs().setI("uiTypography", 1);
     else if (!strcmp(i.key, "startMode")) { plat::prefs().setI("startFamily", -1); plat::prefs().setS("startSub", ""); }
     else if (!strcmp(i.key, "audioDevDefault")) { plat::prefs().setS("audioDevDefault", ""); audioDefaultDeviceChanged(); }
     else if (!strcmp(i.key, "keysEditor")) { inputmap::settings().reset(); inputmap::save(); }
@@ -200,7 +207,7 @@ void customReset(App& a, const Info& i) {
 }
 bool resettable(const Info& i) {
     if (!isCustom(i)) return true;
-    for (const char* k : {"themeMode", "uiLang", "uiTypography", "startMode", "audioDevDefault", "keysEditor", "mapColours"}) if (!strcmp(i.key, k)) return true;
+    for (const char* k : {"themeMode", "themeModeApp", "uiLang", "startMode", "audioDevDefault", "keysEditor", "mapColours"}) if (!strcmp(i.key, k)) return true;
     return false;
 }
 
@@ -211,17 +218,6 @@ bool changedNow(App& a, const Info& i) {
 void resetOne(App& a, const Info& i) {
     if (isCustom(i)) { customReset(a, i); return; }
     writeVal(a, i, defaultOf(i));
-}
-
-// the rows whose choices show a hover preview of the look (ui_preview.h); -1: none
-int previewOpt(const char* k) {
-    using O = uiprev::Opt;
-    if (!strcmp(k, "uiTheme")) return (int)O::Theme;
-    if (!strcmp(k, "uiVariant")) return (int)O::Variant;
-    if (!strcmp(k, "layoutUnified")) return (int)O::Unified;
-    if (!strcmp(k, "touchUi")) return (int)O::Touch;
-    if (!strcmp(k, "wfMap3")) return (int)O::WfMap;
-    return -1;
 }
 
 std::string settingsFilePath() { return plat::dataDir() + "/onair-settings-export.txt"; }
@@ -245,6 +241,7 @@ int importAll(App& a, const std::string& text) {
 struct Ui {
     char query[64] = "";
     int cat = 0;
+    bool extPage = false;   // the extension module's own page is shown
     bool focusSearch = false;
     std::string status;
     std::map<std::string, double> pendNum;
@@ -281,7 +278,7 @@ std::string profileText(App& a) {
     const size_t nl = e.find('\n');   // the "# OnAir settings" line: the profile has its own header
     return profileCompose(nl == std::string::npos ? e : e.substr(nl + 1), inputmap::exportText(inputmap::settings()));
 }
-bool writeFile(const std::string& path, const std::string& text) { std::ofstream f(dect2::u8file(path)); f << text; return (bool)f; }
+bool writeFile(const std::string& path, const std::string& text) { dect2::SaveStream f(dect2::u8file(path)); f << text; return (bool)f; }
 bool readFile(const std::string& path, std::string& text) { std::ifstream f(dect2::u8file(path)); if (!f) return false; std::stringstream ss; ss << f.rdbuf(); text = ss.str(); return true; }
 // apply a profile's text: the settings, then the keys when the file has them; the number of settings read (-1: not a profile)
 int applyProfile(App& a, const std::string& text) {
@@ -318,7 +315,7 @@ void profilesRow(App& a) {
     else {
         if (ImGui::Button(tr("Yes, delete it"))) {
             std::error_code ec;
-            std::filesystem::remove(u8p(profileDir() + "/" + names[(size_t)U.profSel] + kProfileExt), ec);
+            dect2::saveRemove(u8p(profileDir() + "/" + names[(size_t)U.profSel] + kProfileExt), ec);
             if (cur == names[(size_t)U.profSel]) plat::prefs().setS("settingsProfile", "");
             U.status = ec ? tr("Could not delete it") : tr("Profile deleted");
             U.profSel = -1; U.profDelAsk = false;
@@ -412,15 +409,6 @@ void customRow(App& a, const Info& i) {
     const std::string k = i.key;
     if (k == "uiLang") languageButton(a);
     else if (k == "setupRun") { if (ImGui::Button(tr("Run setup again..."))) setupWizardOpen(a); }
-    else if (k == "easyMode") {
-        bool on = modepanel::easyModeOn();
-        if (ImGui::Checkbox(tr("Easy mode"), &on)) modepanel::setEasyMode(on);
-        uiprev::item(a, uiprev::Opt::Easy, on ? 0 : 1);
-    } else if (k == "regionPreset") {
-        const std::string cur = setup::presetOfCountry(plat::prefs().getS("locCountry", ""));
-        std::string picked;
-        if (regionPresetRow(cur, picked)) setupApplyPreset(a, picked, (int)plat::prefs().getI("setupUnits", 0));
-    }
     else if (k == "pluginsLink") { if (ImGui::Button(tr("Open Plug-ins..."))) a.pluginsOpen = true; }
     else if (k == "badgesLink") { if (ImGui::Button(tr("Open Badges..."))) badgesui::windowOpen() = true; }
     else if (k == "automationLink") {
@@ -432,13 +420,23 @@ void customRow(App& a, const Info& i) {
     else if (k == "a11yShortcuts") {   // 5.1 (#667)
         int n = 0;
         const a11y::Shortcut* sc = a11y::shortcuts(n);
-        for (int j = 0; j < n; j++) { ImGui::TextDisabled("%s", sc[j].keys); ImGui::SameLine(190 * gUi); ImGui::TextUnformatted(tr(sc[j].what)); }
+        // the keys as wide as the longest, the words wrap beside them; a narrow column puts the words under the keys ("Say the freque" was cut)
+        float kw = 0;
+        for (int j = 0; j < n; j++) kw = std::max(kw, ImGui::CalcTextSize(sc[j].keys).x);
+        kw += 12 * gUi;
+        const bool beside = ImGui::GetContentRegionAvail().x >= kw + 140 * gUi;
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::PushTextWrapPos(0);
+        for (int j = 0; j < n; j++) {
+            ImGui::TextDisabled("%s", sc[j].keys);
+            if (beside) ImGui::SameLine(x0 + kw); else ImGui::SetCursorPosX(x0 + 12 * gUi);
+            ImGui::TextUnformatted(tr(sc[j].what));
+        }
+        ImGui::PopTextWrapPos();
     }
     else if (k == "a11yHelp") { if (ImGui::Button(tr("Open the accessibility guide"))) dect2::openUrl("https://on-air.dev/docs/ACCESSIBILITY"); }
-    else if (k == "themeMode") ui2::themeChoice(a, false);
-    else if (k == "accent") ui2::accentMenu();
+    else if (k == "themeMode" || k == "themeModeApp") ui2::themeChoice(a, false);
     else if (k == "restoreView") { if (ImGui::Button(tr("Restore the default view"))) ui2::restoreDefaultView(a); }
-    else if (k == "uiTypography") ui2::typographyChoice(false, &a);   // its own heading says it applies after a restart
     else if (k == "timeDisplay") ui2::timeDisplayChoice(false);
     else if (k == "startMode") startModeRow();
     else if (k == "audioDevDefault") audioDeviceRow();
@@ -500,6 +498,7 @@ void customRow(App& a, const Info& i) {
         if (ImGui::Button(tr("Open folder"))) dect2::openUrl(d);
         ImGui::SameLine();
         if (ImGui::Button(tr("Copy path"))) ImGui::SetClipboardText(d.c_str());
+        ui2::dataFolderChoice();
     } else if (k == "privacyInfo" || k == "castInfo") {
         ImGui::TextWrapped("%s", tr(i.tip));
     } else if (k == "saveLog") {
@@ -507,14 +506,14 @@ void customRow(App& a, const Info& i) {
             size_t n = 0;
             const std::vector<std::string> lines = a.engine.logSnapshot(n);
             const std::string path = plat::dataDir() + "/onair-log.txt";
-            std::ofstream f(dect2::u8file(path));
+            dect2::SaveStream f(dect2::u8file(path));
             for (const std::string& l : lines) f << l << "\n";
             U.status = f ? std::string(tr("Saved ")) + path : std::string(tr("Could not write ")) + path;
         }
     } else if (k == "exportImport") {
         const std::string path = settingsFilePath();
         if (ImGui::Button(tr("Export"))) {
-            std::ofstream f(dect2::u8file(path));
+            dect2::SaveStream f(dect2::u8file(path));
             f << exportAll(a);
             U.status = f ? std::string(tr("Exported to ")) + path : std::string(tr("Could not write ")) + path;
         }
@@ -547,7 +546,6 @@ void control(App& a, const Info& i) {
     if (i.kind == Kind::Bool) {
         bool v = cur.d != 0;
         if (ImGui::Checkbox("##v1", &v)) { cur.d = v; writeVal(a, i, cur); }
-        if (const int o = previewOpt(i.key); o >= 0) uiprev::item(a, (uiprev::Opt)o, v ? 0 : 1);   // the look a click gives
     } else if (i.kind == Kind::Choice) {
         const std::vector<std::string> items = split(i.choices ? i.choices : "", '|');
         const int sel = std::max(0, std::min((int)items.size() - 1, choiceIndex(i, cur.d)));
@@ -555,7 +553,6 @@ void control(App& a, const Info& i) {
             for (int n = 0; n < (int)items.size(); n++)
             {
                 if (ImGui::Selectable(tr(items[(size_t)n].c_str()), n == sel)) { cur.d = choiceValue(i, n); writeVal(a, i, cur); }
-                if (const int o = previewOpt(i.key); o >= 0) uiprev::item(a, (uiprev::Opt)o, choiceValue(i, n));
             }
             ImGui::EndCombo();
         }
@@ -584,7 +581,9 @@ void control(App& a, const Info& i) {
         if (!act) es = cur.s;
         char b[512];
         snprintf(b, sizeof b, "%s", es.c_str());
-        if (ImGui::InputText("##v7", b, sizeof b)) es = b;
+        // an empty name box shows what an empty value means (the IQ file name was a blank box with no example)
+        const char* hint = !strcmp(i.key, "recNamePattern") ? "onair_{mode}_{freq}MHz_{rate}Msps_{date}-{time}" : "";
+        if (ImGui::InputTextWithHint("##v7", hint, b, sizeof b)) es = b;
         act = ImGui::IsItemActive();
         if (ImGui::IsItemDeactivatedAfterEdit()) { cur.s = es; writeVal(a, i, cur); }
     } else customRow(a, i);
@@ -615,12 +614,29 @@ void highlighted(const char* text, const std::vector<std::pair<size_t, size_t>>&
 void rows(App& a, const std::vector<size_t>& idx, bool showCat) {
     const std::vector<Info>& t = table();
     if (idx.empty()) return;
-    if (!ImGui::BeginTable("##rows", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) return;
-    ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch, 0.46f);
-    ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthStretch, 0.42f);
-    ImGui::TableSetupColumn("c", ImGuiTableColumnFlags_WidthFixed, 78.f * gUi);
+    int part = 0;
+    const auto begin = [&] {
+        if (!ImGui::BeginTable(("##rows" + std::to_string(part++)).c_str(), 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) return false;
+        ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch, 0.46f);
+        ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn("c", ImGuiTableColumnFlags_WidthFixed, 78.f * gUi);
+        return true;
+    };
+    if (!begin()) return;
     for (size_t n : idx) {
         const Info& i = t[n];
+        if (!strcmp(i.key, "privacyInfo") || !strcmp(i.key, "castInfo")) {   // a paragraph: the page's whole width, not squeezed into the value column
+            ImGui::EndTable();
+            ImGui::Spacing();
+            ImGui::TextUnformatted(tr(i.label));
+            ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(i.tip)); ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            if (!begin()) return;
+            continue;
+        }
+        // Streamer: the Hide switches act only while Streamer mode is on, so they are greyed out while it is off
+        const bool idle = !strncmp(i.key, "streamerHide", 12) && !plat::prefs().getB("streamerMode", false);
+        if (idle) ImGui::BeginDisabled();
         ImGui::PushID(i.key);
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
@@ -634,13 +650,14 @@ void rows(App& a, const std::vector<size_t>& idx, bool showCat) {
         if (i.tip[0] && i.kind != Kind::Custom) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(i.tip)); }
         else if (i.tip[0] && showCat && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(i.tip));
         if (showCat) ImGui::TextDisabled("%s%s", tr(i.cat), i.advanced ? " / Advanced" : "");
-        if (i.restart) ImGui::TextDisabled("%s", tr("restart needed"));
+        if (i.restart) { const std::string r = std::string("(") + tr("restart needed") + ")"; sameLineIf(ImGui::CalcTextSize(r.c_str()).x); ImGui::TextDisabled("%s", r.c_str()); }
         ImGui::TableSetColumnIndex(1);
         control(a, i);
         ImGui::TableSetColumnIndex(2);
         if (ch && resettable(i))
             if (ImGui::SmallButton(tr("Reset"))) resetOne(a, i);
         ImGui::PopID();
+        if (idle) ImGui::EndDisabled();
     }
     ImGui::EndTable();
 }
@@ -648,7 +665,7 @@ void rows(App& a, const std::vector<size_t>& idx, bool showCat) {
 }   // namespace
 
 bool& settingsOpen() { static bool open = false; return open; }
-void settingsOpenPage(const char* name) { settingsOpen() = true; U.cat = catIndex(name); U.query[0] = 0; }
+void settingsOpenPage(const char* name) { settingsOpen() = true; U.extPage = false; U.cat = catIndex(name); U.query[0] = 0; }
 
 void settingsWindow(App& a) {
     ImGuiIO& io = ImGui::GetIO();
@@ -663,7 +680,11 @@ void settingsWindow(App& a) {
     const std::vector<Info>& t = table();
     if (getenv("DECT2_SETTINGS_DEBUG")) for (const Info& i : t) if (!isCustom(i) && bindOf(i) && changedNow(a, i)) { const Val v = readVal(a, i); fprintf(stderr, "settings: %s differs: %g / %s (default %g)\n", i.key, v.d, v.s.c_str(), i.def); }
     static const std::vector<std::string> cats = categories(t);
-    firstWindowSize(880 * gUi, 600 * gUi);
+    {   // larger on a large screen (it opened at about 600 x 400 on 1440 x 900, with cramped long pages), and never smaller than its pages need
+        const ImVec2 d = ImGui::GetIO().DisplaySize;
+        firstWindowSize(std::max(880 * gUi, std::min(1180 * gUi, d.x * 0.62f)), std::max(600 * gUi, std::min(820 * gUi, d.y * 0.75f)));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(d.x, 640 * gUi), std::min(d.y, 420 * gUi)), ImVec2(FLT_MAX, FLT_MAX));
+    }
     if (!ImGui::Begin(trw("Settings##settingswin"), &settingsOpen())) { ImGui::End(); return; }
     if (a.touchUi) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * gUi, 12 * gUi));
     if (U.focusSearch) { ImGui::SetKeyboardFocusHere(); U.focusSearch = false; }
@@ -671,6 +692,7 @@ void settingsWindow(App& a) {
     ImGui::InputTextWithHint("##setsearch", tr("Search all settings"), U.query, sizeof U.query);
     const bool searching = U.query[0] != 0;
     const float footer = ImGui::GetTextLineHeightWithSpacing() * 2 + 8 * gUi;
+    if (searching) U.extPage = false;
     ImGui::BeginChild("##setcats", ImVec2(200 * gUi, -footer), ImGuiChildFlags_Borders);
     for (int c = 0; c < (int)cats.size(); c++) {
         // only categories that have a row we can show
@@ -681,17 +703,25 @@ void settingsWindow(App& a) {
         const int n = [&] { int x = 0; for (const Info& i : t) if (cats[(size_t)c] == i.cat && changedNow(a, i)) x++; return x; }();
         if (n) snprintf(l, sizeof l, "%s  (%d)##cat%d", tr(cats[(size_t)c].c_str()), n, c);
         else snprintf(l, sizeof l, "%s##cat%d", tr(cats[(size_t)c].c_str()), c);
-        if (ImGui::Selectable(l, !searching && U.cat == c, 0, ImVec2(0, a.touchUi ? 40 * gUi : 0))) { U.cat = c; U.query[0] = 0; }
+        if (ImGui::Selectable(l, !searching && !U.extPage && U.cat == c, 0, ImVec2(0, a.touchUi ? 40 * gUi : 0))) { U.cat = c; U.query[0] = 0; U.extPage = false; }
     }
+    if (const char* e = ext::settingsTitle()) if (ImGui::Selectable(e, U.extPage, 0, ImVec2(0, a.touchUi ? 40 * gUi : 0))) { U.extPage = true; U.query[0] = 0; }
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##setbody", ImVec2(0, -footer));
+    if (U.extPage) ext::settingsPanel();
+    else {
     const std::string catName = cats[(size_t)std::max(0, std::min((int)cats.size() - 1, U.cat))];
     std::vector<size_t> all = filter(t, U.query, catName);
     std::vector<size_t> plain, adv;
     for (size_t n : all) {
         const Info& i = t[n];
         if (!isCustom(i) && !bindOf(i)) continue;   // no field behind it: not shown
+        if (!searching) {   // the GPS rows that belong to the chosen receiver only (gpsd host and port showed with GPS receiver None)
+            const long gps = plat::prefs().getI("sondeChaseSrc", 0);
+            if ((!strcmp(i.key, "sondeChaseHost") || !strcmp(i.key, "sondeChasePort")) && gps != 2) continue;
+            if (!strcmp(i.key, "sondeChasePath") && gps != 1) continue;
+        }
         (i.advanced && !searching ? adv : plain).push_back(n);
     }
     int keyHits = 0;
@@ -709,6 +739,11 @@ void settingsWindow(App& a) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Reset this page"))) for (const Info& i : t) if (catName == i.cat) resetOne(a, i);
         ImGui::Separator();
+        if (catName == kLocation && plat::prefs().getD("adsbLat", 0) == 0 && plat::prefs().getD("adsbLon", 0) == 0) {   // 0, 0 is not a place anyone lives
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(pal::warnAmber(), "%s", tr("Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below."));
+            ImGui::PopTextWrapPos();
+        }
     }
     if (!searching && catName == kKeys) {   // the key editor needs the page's whole width
         plain.erase(std::remove_if(plain.begin(), plain.end(), [&](size_t n) { return !strcmp(t[n].key, "keysEditor"); }), plain.end());
@@ -717,7 +752,8 @@ void settingsWindow(App& a) {
         ImGui::PopID();
     }
     rows(a, plain, searching);
-    if (!adv.empty() && ImGui::CollapsingHeader(trw("Advanced##adv"))) rows(a, adv, false);
+    if (!adv.empty() && typo::collapsingHeader(trw("Advanced##adv"))) rows(a, adv, false);
+    }
     ImGui::EndChild();
     ImGui::Separator();
     if (!U.status.empty()) ImGui::TextWrapped("%s", U.status.c_str());

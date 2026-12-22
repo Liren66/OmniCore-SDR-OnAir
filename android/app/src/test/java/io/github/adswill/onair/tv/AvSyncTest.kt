@@ -66,4 +66,12 @@ class AvSyncTest {
         assertEquals(192000, TvPlayer.trackBufferBytes(4096, 48000, 2, 4))     // stereo float: half a second
         assertEquals(200000, TvPlayer.trackBufferBytes(100000, 48000, 1, 2))   // a large minimum wins: twice it
     }
+
+    @Test fun idleWaitNeverBusySpinsWhenHeldOrPending() {
+        assertEquals(20, TvPlayer.idleWaitMs(queuesEmpty = true, hasHeld = false, heldUntilMs = 0L, softHeldUntilMs = 0L, nowMs = 1000L, pcmPending = false))
+        assertEquals(3, TvPlayer.idleWaitMs(queuesEmpty = false, hasHeld = true, heldUntilMs = 1003L, softHeldUntilMs = 0L, nowMs = 1000L, pcmPending = false))
+        assertEquals(5, TvPlayer.idleWaitMs(queuesEmpty = false, hasHeld = true, heldUntilMs = 1050L, softHeldUntilMs = 0L, nowMs = 1000L, pcmPending = false))
+        assertEquals(5, TvPlayer.idleWaitMs(queuesEmpty = false, hasHeld = false, heldUntilMs = 0L, softHeldUntilMs = 0L, nowMs = 1000L, pcmPending = true))
+        assertEquals(1, TvPlayer.idleWaitMs(queuesEmpty = true, hasHeld = true, heldUntilMs = 995L, softHeldUntilMs = 0L, nowMs = 1000L, pcmPending = false))
+    }
 }

@@ -11,11 +11,13 @@
 
 namespace dect2 {
 
-constexpr double kZeroBeatMinProminenceDb = 6.0;   // the peak must stand this far over the median of its window, or it is noise
+constexpr double kZeroBeatMinProminenceDb = 6.0;   // the peak must stand this far over the noise floor around it, or it is noise
+constexpr long kZeroBeatFloorBins = 8;              // bins each side of a window too narrow to hold its own noise floor
 
 // Bin i of a DC-centred frame of n bins, binHz apart, is at (i - n/2) * binHz from the centre of the capture. Looks at the bins whose frequency
 // lies in [loHz, hiHz] (from the capture centre) and returns the frequency of the strongest one, moved to the top of a parabola through it and its
-// two neighbours (in dB). False when the window holds fewer than three bins or the peak does not stand minProminenceDb over the window median.
+// two neighbours (in dB). False when the window holds fewer than three bins or the peak does not stand minProminenceDb over the median of the
+// window's other bins (the peak and its neighbours left out).
 inline bool cwPeakHz(const float* dbfs, size_t n, double binHz, double loHz, double hiHz, double& outHz,
                      double minProminenceDb = kZeroBeatMinProminenceDb) {
     if (!dbfs || n < 3 || !(binHz > 0) || !std::isfinite(loHz) || !std::isfinite(hiHz) || hiHz < loHz) return false;
@@ -25,9 +27,16 @@ inline bool cwPeakHz(const float* dbfs, size_t n, double binHz, double loHz, dou
     if (hi - lo < 2) return false;
     long best = lo;
     for (long i = lo + 1; i <= hi; i++) if (dbfs[i] > dbfs[best]) best = i;
-    std::vector<float> sorted(dbfs + lo, dbfs + hi + 1);
-    std::nth_element(sorted.begin(), sorted.begin() + (long)sorted.size() / 2, sorted.end());
-    if (!(dbfs[best] - sorted[sorted.size() / 2] >= (float)minProminenceDb)) return false;
+    // the noise floor: the window without the peak and its two neighbours (a tone fills those, and in a CW passband of a few bins they would be
+    // most of the window); when nothing is left, the window widened by kZeroBeatFloorBins each side
+    std::vector<float> floorBins;
+    for (int pass = 0; pass < 2 && floorBins.empty(); pass++) {
+        const long a = pass ? std::max<long>(0, lo - kZeroBeatFloorBins) : lo, b = pass ? std::min<long>((long)n - 1, hi + kZeroBeatFloorBins) : hi;
+        for (long i = a; i <= b; i++) if (i < best - 1 || i > best + 1) floorBins.push_back(dbfs[i]);
+    }
+    if (floorBins.empty()) return false;
+    std::nth_element(floorBins.begin(), floorBins.begin() + (long)floorBins.size() / 2, floorBins.end());
+    if (!(dbfs[best] - floorBins[floorBins.size() / 2] >= (float)minProminenceDb)) return false;
     const double a = dbfs[best - 1], b = dbfs[best], c = dbfs[best + 1];
     const double denom = a - 2 * b + c;
     double delta = denom < 0 ? 0.5 * (a - c) / denom : 0;   // the vertex of the parabola, within half a bin of the strongest bin

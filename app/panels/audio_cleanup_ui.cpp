@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// "Audio cleanup" (core/include/dect2/audio/audio_cleanup.h): one small button next to the volume opens a pop-up with the cleanup chain for
+// "Audio cleanup" (core/include/dect2/audio/audio_cleanup.h): the first tab of the sound pop-up (audio_control_ui.cpp), the cleanup chain for
 // listening: noise reduction, automatic and manual notch, leveller, silence gate, voice emphasis and de-esser. Every kind of mode (AM / airband,
 // NFM, WFM, SSB, CW, digital voice, generic; data modes have none) keeps its own settings, started from the preset in audioCleanupPreset() and
 // saved in the preferences ("ac.<kind>.<field>"). Basic: a switch and one strength slider. Advanced: every stage.
@@ -80,7 +80,7 @@ AudioProfile autoProfile(int family) {
         case 5: case 21: case 2: return AudioProfile::WFM;        // FM broadcast, HD Radio, DAB
         case 26: return AudioProfile::AM;                          // airband
         case 34: return AudioProfile::CW;
-        case 55: return AudioProfile::Generic;                     // the General receiver (its own demodulators)
+        case 55: case kShortwaveFamily: return AudioProfile::Generic;   // the General receiver and Shortwave (their own demodulators)
         case 9: case 31: case 33: case 38: case 45: case 46: case 568: case 19: return AudioProfile::DigitalVoice;   // DMR, M17, D-STAR, NXDN, dPMR, TETRA, P25, Iridium
         default: return AudioProfile::Off;                          // data modes, TV, spectrum: no cleanup
     }
@@ -106,13 +106,41 @@ bool slider(const char* id, float& v, float lo, float hi, const char* fmt, float
     return ImGui::SliderFloat(id, &v, lo, hi, fmt);
 }
 
-bool gDevOpen = false;
+// switching the chain on for one thing must not bring the other stages of the preset along
+void onlyStages(AudioCleanupSettings& s) {
+    if (s.master) return;
+    s.nr = s.neural = s.autoNotch = s.notch = s.level = s.gate = s.voice = s.deess = s.subHp = false;
+    s.master = true;
+}
 
 }  // namespace
 
 int audioCleanupProfileOf(const App& a) { load(); return profileFor(a); }
 
-void audioCleanupDevOpen(bool advanced) { gDevOpen = true; load(); S.advanced = advanced; }
+void audioCleanupAdvanced(bool on) { load(); S.advanced = on; }
+
+bool audioCleanupOn() { load(); return S.cur >= 0 && S.s[S.cur].master; }
+
+void audioCleanupNotch(int p, float hz, float width, bool automatic) {
+    load();
+    if (p < 0 || p >= kProfiles) return;
+    AudioCleanupSettings& s = S.s[p];
+    onlyStages(s);
+    if (hz > 0) { s.notch = true; s.notchHz = std::clamp(hz, 20.f, 20000.f); if (width >= 0) s.notchWidth = std::min(width, 1.f); }
+    if (automatic) s.autoNotch = true;
+    saveProfile(p);
+    if (p == S.cur) apply();
+}
+
+void audioCleanupNeural(int p, float strength) {
+    load();
+    if (p < 0 || p >= kProfiles) return;
+    AudioCleanupSettings& s = S.s[p];
+    onlyStages(s);
+    s.neural = true; s.neuralStrength = std::clamp(strength, 0.f, 1.f);
+    saveProfile(p);
+    if (p == S.cur) apply();
+}
 
 void audioCleanupTick(App& a) {
     load();
@@ -120,26 +148,17 @@ void audioCleanupTick(App& a) {
     if (p != S.cur) { S.cur = p; apply(); }
 }
 
-bool audioCleanupButton(App& a) {
+bool audioCleanupBody(App& a) {
     load();
     if (S.cur < 0) audioCleanupTick(a);
     AudioCleanupSettings& s = S.s[S.cur];
-    const bool active = s.master;
-    ImGui::PushID("audioclean");
-    if (iconFlat(Ic::Sliders, tr("Audio cleanup: noise reduction, notch, leveller ..."), active)) ImGui::OpenPopup("##acpop");
-    if (gDevOpen && ImGui::GetFrameCount() > 40) { gDevOpen = false; ImGui::OpenPopup("##acpop"); }
-    const ImVec2 bmax = ImGui::GetItemRectMax();
     bool changed = false;
-    ImGui::SetNextWindowPos(ImVec2(bmax.x, bmax.y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1.f, 0.f));   // under the button, right-aligned with it
-    ImGui::SetNextWindowSizeConstraints(ImVec2(S.advanced ? 400 * gUi : 330 * gUi, 0), ImVec2(520 * gUi, 700 * gUi));
-    if (ImGui::BeginPopup("##acpop")) {
+    ImGui::PushID("audioclean");
+    {
         const int cur = S.cur;
-        ImGui::TextUnformatted(tr("Audio cleanup"));
-        ImGui::SameLine(0, 12 * gUi);
         if (pillButton(tr("Basic"), !S.advanced)) { S.advanced = false; plat::prefs().setB("ac.adv", false); }
         ImGui::SameLine(0, 4 * gUi);
         if (pillButton(tr("Advanced"), S.advanced)) { S.advanced = true; plat::prefs().setB("ac.adv", true); }
-        ImGui::Separator();
         // the kind of mode: automatic from the mode, or chosen
         {
             ImGui::AlignTextToFramePadding();
@@ -156,7 +175,7 @@ bool audioCleanupButton(App& a) {
                 ImGui::EndCombo();
             }
         }
-        if (S.cur != cur) { ImGui::EndPopup(); ImGui::PopID(); return false; }
+        if (S.cur != cur) { ImGui::PopID(); return false; }
         if (cur == (int)AudioProfile::Off) {
             ImGui::TextWrapped("%s", tr("A data mode: its sound is left as it is. Pick another kind above to clean it up anyway."));
         }
@@ -249,7 +268,6 @@ bool audioCleanupButton(App& a) {
             if (ImGui::SmallButton(tr("Reset to the preset"))) { const bool m = s.master; S.s[cur] = dect2::audioCleanupPreset((AudioProfile)cur); S.s[cur].master = m; c = true; }
         }
         if (c) { saveProfile(cur); apply(); changed = true; }
-        ImGui::EndPopup();
     }
     ImGui::PopID();
     return changed;

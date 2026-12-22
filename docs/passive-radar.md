@@ -1,4 +1,4 @@
-# Passive radar (View > Passive radar)
+# Passive radar (Analyse > Passive radar)
 
 Detects aircraft from the echoes of a transmitter that already exists (an FM or DVB-T station), with no transmitter of your own. **Status: the processing is tested against a built-in simulator only. It has never been run on a real radio, and OnAir SDR makes no claim about what it will detect with real hardware.**
 

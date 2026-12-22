@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Scheduler: jobs that tune the radio, start the receiver, record audio / IQ / the log, then stop and put everything back. When a job is due
+// Decode > Recordings > Schedule: jobs that tune the radio, start the receiver, record audio / IQ / the log, then stop and put everything back. When a job is due
 // (time, daily, weekly, cron-like, or a satellite pass above N degrees), how overlapping jobs are handled and what happens to jobs missed while the
 // computer slept are all in core/src/sched/sched.cpp (tested without a radio); this file is the window, the App as the scheduler's radio, and the
 // storage (scheduler.json and scheduler_history.json in the data folder). The tick runs every frame from floatingWindows(), with the window shut,
 // like the pass tracking does; it is a once-a-second clock check, nothing more.
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
+#include "../ui/theme.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
 #include "dect2/audio/audio_rec.h"
 #include "dect2/geo/passes.h"
 #include "dect2/sched/sched.h"
+#include "dect2/net/remote_api.h"
+#include "dect2/results/web_import.h"
 #include "dect2/source/iq_record.h"
 #include "panels/gallery.h"
 #include <algorithm>
@@ -164,7 +170,7 @@ struct AppHost : sd::Host {
             else if (kind == "log") {
                 size_t total = 0;
                 const std::vector<std::string> lines = a->engine.logSnapshot(total);
-                std::ofstream f(fs::path(path), std::ios::binary);
+                dect2::SaveStream f(fs::path(path), std::ios::binary);
                 const size_t n = total > logStart ? std::min(total - logStart, lines.size()) : 0;
                 for (size_t i = lines.size() - n; i < lines.size(); i++) f << lines[i] << "\n";
                 f.close();
@@ -239,7 +245,21 @@ struct State {
     int64_t nextAt = 0;
     std::vector<sd::PlannedRun> upcoming;
     int64_t upcomingAt = 0;
+    bool onServer = false;   // connected to an OnAir server: the jobs shown and edited are the server's (they run with this app shut)
 };
+// The OnAir server's jobs (GET /api/v1/scheduler), as last fetched
+struct ServerList {
+    std::vector<sd::Job> jobs;
+    std::vector<sd::RunRecord> hist;
+    std::vector<sd::PlannedRun> up;
+    std::string active, warn, shown;
+    int64_t activeEnd = 0, now = 0;
+    int queued = 0;
+    uint64_t seq = 0;
+    uint64_t epoch = 0;     // the connection these came from (Engine::startEpoch)
+    bool have = false;
+};
+ServerList SV;
 State S;
 
 std::string jobsPath() { return plat::dataDir() + "/scheduler.json"; }
@@ -248,9 +268,9 @@ std::string histPath() { return plat::dataDir() + "/scheduler_history.json"; }
 std::string readAll(const std::string& p) { std::ifstream f(fs::path(p), std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
 void writeAll(const std::string& p, const std::string& t) {
     const std::string tmp = p + ".tmp";
-    { std::ofstream f(fs::path(tmp), std::ios::binary); f << t; }
+    { dect2::SaveStream f(fs::path(tmp), std::ios::binary); f << t; }
     std::error_code ec;
-    fs::rename(fs::path(tmp), fs::path(p), ec);
+    dect2::saveRename(fs::path(tmp), fs::path(p), ec);
 }
 
 void load(App& a) {
@@ -322,6 +342,23 @@ bool commitEdit(App& a) {
     if (!j.action.recordAudio && !j.action.recordIq && !j.action.recordLog && j.action.freqHz <= 0 && j.action.mode.empty()) { S.msg = "the job does nothing: tune something or record something"; return false; }
     const std::string bad = sd::validateName(j.action.namePattern);
     if (!bad.empty()) { S.msg = "file name: " + bad; return false; }
+    if (S.onServer) {   // the server checks it again and stores it; its list comes back in a moment
+        const auto rc = a.engine.remote();
+        if (!rc) { S.msg = "not connected to an OnAir server"; return false; }
+        if (j.when.kind == sd::Schedule::Pass) { S.msg = "satellite pass jobs run in this app: the server has no pass predictions"; return false; }
+        std::string t, raw = sd::toJson({j}, sd::Settings());   // the spaces outside strings go: the server takes at most 4 KB
+        bool inStr = false, escNext = false;
+        for (char c : raw) {
+            if (inStr) { t += c; if (escNext) escNext = false; else if (c == '\\') escNext = true; else if (c == '"') inStr = false; }
+            else if (c == '"') { inStr = true; t += c; }
+            else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') t += c;
+        }
+        const std::string body = "{\"job\":\"" + dect2::jsonEscape(t) + "\"}";
+        if (body.size() > 4000) { S.msg = "the job is too long for the server: shorten its name or file name"; return false; }
+        rc->jobPost("save", body);
+        S.editing = false;
+        return true;
+    }
     bool found = false;
     for (sd::Job& x : S.sc.jobs) if (x.id == j.id) { x = j; found = true; }
     if (!found) S.sc.jobs.push_back(j);
@@ -612,6 +649,7 @@ void drawSettings() {
 
 // Every frame: the clock check. Cheap: it returns at once unless a second has passed.
 void schedulerTick(App& a) {
+    if (!dect2::incognito::maySave()) return;   // the scheduler is off in incognito
     load(a);
     static int64_t last = 0;
     const int64_t now = nowUtc();
@@ -622,16 +660,169 @@ void schedulerTick(App& a) {
     else if (std::time(nullptr) - S.lastSave > 60) save();   // lastSeen, for the missed-job rule after a restart
 }
 
+// ---------------------------------------------------------------- jobs on the OnAir server
+void serverRefresh(dect2::OnAirClient& rc) {
+    std::string js;
+    uint64_t sq = 0;
+    if (!rc.jobs(js, SV.seq, sq)) return;
+    SV.seq = sq;
+    std::string err;
+    sd::Settings ignored;
+    if (!sd::fromJson(js, SV.jobs, ignored, err)) return;
+    sd::historyFromJson(js, SV.hist, err);
+    namespace wi = dect2::webimport;
+    wi::JN j;
+    if (!wi::parse(js, j)) return;
+    auto str = [&](const char* k) { const wi::JN* x = j.get(k); return x && x->k == wi::JN::Str ? x->str : std::string(); };
+    auto num = [&](const char* k) { const wi::JN* x = j.get(k); return x && x->k == wi::JN::Num ? x->i : 0LL; };
+    SV.active = str("active"); SV.warn = str("warning");
+    SV.activeEnd = num("activeEnd"); SV.now = num("now"); SV.queued = (int)num("queued");
+    SV.up.clear();
+    if (const wi::JN* u = j.get("upcoming"))
+        for (const wi::JN& r : u->a) {
+            sd::PlannedRun p;
+            if (const wi::JN* x = r.get("id")) p.jobId = x->str;
+            if (const wi::JN* x = r.get("start")) p.start = x->i;
+            if (const wi::JN* x = r.get("end")) p.end = x->i;
+            if (const wi::JN* x = r.get("state")) p.state = (sd::PlannedRun::State)x->i;
+            SV.up.push_back(p);
+        }
+    SV.have = true;
+}
+
+std::string idBody(const std::string& id, const char* extra = "") { return "{\"id\":\"" + dect2::jsonEscape(id) + "\"" + extra + "}"; }
+std::string fileName(const std::string& p) { const size_t k = p.find_last_of("/\\"); return k == std::string::npos ? p : p.substr(k + 1); }
+
+void drawServer(App& a, dect2::OnAirClient& rc) {
+    serverRefresh(rc);
+    std::string res;
+    if (rc.takeJobResult(res)) {   // {"t":utc,"panel":{...}}: shown on the mode's screens
+        const size_t k = res.find("\"panel\":");
+        long long t = 0;
+        sscanf(res.c_str(), "{\"t\":%lld", &t);
+        if (k != std::string::npos && res.size() > k + 9) {
+            rc.showPanel(res.substr(k + 8, res.size() - k - 9));
+            SV.shown = "The mode's screens show what the job had decoded at " + localText(t, true) + ". Starting the radio shows live results again.";
+        }
+    }
+    if (!SV.have) { ImGui::TextDisabled("%s", "Reading the server's jobs..."); return; }
+    if (ImGui::Button("New job")) beginEdit(nullptr);
+    ImGui::SameLine();
+    if (!SV.active.empty()) {
+        std::string nm = SV.active;
+        for (const sd::Job& j : SV.jobs) if (j.id == SV.active) nm = j.name;
+        ImGui::TextColored(pal::badRed(), "Running on the server: %s until %s", nm.c_str(), localText(SV.activeEnd, true).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Stop now")) rc.jobPost("stop", "{}");
+    } else ImGui::TextDisabled("%s", "Idle");
+    if (SV.queued) { ImGui::SameLine(); ImGui::TextDisabled("(%d waiting)", SV.queued); }
+    if (!SV.warn.empty()) ImGui::TextColored(pal::warnAmber(), "%s", SV.warn.c_str());
+    const std::string m = rc.jobMessage();
+    if (!m.empty()) ImGui::TextColored(pal::warnAmber(), "%s", m.c_str());
+    if (!SV.shown.empty()) ImGui::TextColored(pal::okGreen(), "%s", SV.shown.c_str());
+    if (SV.jobs.empty()) ImGui::TextDisabled("%s", "No jobs on the server yet. They run there with this app shut: the server tunes, decodes and records, then puts the radio back.");
+    else if (ImGui::BeginTable("##srvjobs", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX)) {
+        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("When");
+        ImGui::TableSetupColumn("Next run");
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < SV.jobs.size(); i++) {
+            sd::Job& j = SV.jobs[i];
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            bool on = j.enabled;   // the box shows the server's state: it changes when the server's list says so, not if the post fails
+            if (ImGui::Checkbox("##on", &on)) rc.jobPost("enable", idBody(j.id, on ? ",\"on\":true" : ",\"on\":false"));
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(j.name.c_str());
+            ImGui::TableSetColumnIndex(2);
+            ImGui::TextUnformatted(sd::describe(j.when).c_str());
+            ImGui::TableSetColumnIndex(3);
+            int64_t next = -1;
+            for (const sd::PlannedRun& r : SV.up) if (r.jobId == j.id && r.state != sd::PlannedRun::Dropped) { next = r.start; break; }
+            if (!j.enabled) ImGui::TextDisabled("off");
+            else if (next < 0) ImGui::TextDisabled("%s", "not in the next 24 h");
+            else ImGui::TextUnformatted(localText(next).c_str());
+            ImGui::TableSetColumnIndex(4);
+            if (ImGui::SmallButton("Run now")) rc.jobPost("run", idBody(j.id));
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Edit")) beginEdit(&j);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Delete")) rc.jobPost("delete", idBody(j.id));
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (!typo::collapsingHeader("History on the server", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (SV.hist.empty()) { ImGui::TextDisabled("%s", "No runs yet."); return; }
+    if (ImGui::SmallButton("Clear history##srv")) rc.jobPost("clear", "{}");
+    if (ImGui::BeginTable("##srvhist", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, 200 * gUi))) {
+        ImGui::TableSetupColumn("When"); ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Result");
+        ImGui::TableSetupColumn("Size"); ImGui::TableSetupColumn("Files on the server / error", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        for (size_t n = SV.hist.size(); n-- > 0;) {
+            const sd::RunRecord& r = SV.hist[n];
+            ImGui::PushID((int)n);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(localText(r.start ? r.start : r.planned, true).c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(r.jobName.c_str());
+            ImGui::TableSetColumnIndex(2); ImGui::TextColored(resultColour(r.result), "%s", sd::resultName(r.result));
+            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(r.bytes() ? sizeText(r.bytes()).c_str() : "");
+            ImGui::TableSetColumnIndex(4);
+            if (!r.error.empty()) ImGui::TextColored(pal::warnAmber(), "%s", r.error.c_str());
+            for (size_t f = 0; f < r.files.size(); f++) {
+                const sd::FileResult& fr = r.files[f];
+                ImGui::PushID((int)f);
+                if (fr.kind == "results") {
+                    if (ImGui::SmallButton("Show results")) rc.jobPost("result", "{\"file\":\"" + dect2::jsonEscape(fr.path) + "\"}");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Shows on the mode's screens what this run had decoded when it ended (pick the job's mode first)");
+                } else {
+                    ImGui::TextUnformatted(fileName(fr.path).c_str());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %s, on the server: %s", fr.kind.c_str(), sizeText(fr.bytes).c_str(), fr.path.c_str());
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+}
+
 void schedulerWindow(App& a) {
     schedulerTick(a);
-    if (!a.schedulerOpen) return;
-    firstWindowSize(980 * gUi, 640 * gUi);
-    if (!ImGui::Begin("Scheduler###scheduler", &a.schedulerOpen)) { ImGui::End(); return; }
+    if (!a.schedulerOpen) { if (const auto rc = a.engine.remote()) rc->watchJobs(false); return; }
+    if (!toolTabBegin(a, &App::schedulerOpen)) { ImGui::End(); return; }
+    const auto rc = a.engine.remote();
+    if (!rc) S.onServer = false;
+    if (rc) {   // connected to an OnAir server: its own jobs, which run with this app shut
+        ImGui::TextUnformatted("Jobs run on:");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("This computer", !S.onServer)) { S.onServer = false; S.editing = false; }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("The OnAir server", S.onServer)) { S.onServer = true; S.editing = false; }
+    }
+    if (rc) rc->watchJobs(S.onServer);
+    if (rc && a.engine.startEpoch() != SV.epoch) {   // a new connection, maybe to another server: its jobs, never the last server's ids
+        const bool editingServer = S.onServer && S.editing;
+        SV = ServerList();
+        SV.epoch = a.engine.startEpoch();
+        if (editingServer) S.editing = false;
+    }
+    if (S.onServer && rc) {
+        ImGui::TextDisabled("%s", "These jobs run on the server, with this app shut. Their files stay in the server's recordings folder.");
+        drawServer(a, *rc);
+        if (S.editing) drawEditor(a);
+        ImGui::End();
+        return;
+    }
     ImGui::TextDisabled("%s", "Jobs run while this window is shut and while the program window is hidden. They need OnAir SDR to be running.");
     drawJobs(a);
     if (S.editing) drawEditor(a);
-    if (ImGui::CollapsingHeader("Next 24 hours", ImGuiTreeNodeFlags_DefaultOpen)) drawUpcoming();
-    if (ImGui::CollapsingHeader("History", ImGuiTreeNodeFlags_DefaultOpen)) drawHistory();
-    if (ImGui::CollapsingHeader("Conflicts and disk space")) drawSettings();
+    if (typo::collapsingHeader("Next 24 hours", ImGuiTreeNodeFlags_DefaultOpen)) drawUpcoming();
+    if (typo::collapsingHeader("History", ImGuiTreeNodeFlags_DefaultOpen)) drawHistory();
+    if (typo::collapsingHeader("Conflicts and disk space")) drawSettings();
     ImGui::End();
 }

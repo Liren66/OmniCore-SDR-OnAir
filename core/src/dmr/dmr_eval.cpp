@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Compare what the DMR receiver reported with what the test signal sent (see dmr_eval.h).
+#include "dect2/dsp/quant8.h"
 #include "dect2/dmr/dmr_eval.h"
 #include "dect2/dmr/dmr_rx.h"
 #include <chrono>
@@ -100,10 +101,7 @@ DmrRunResult dmrRun(const DmrScenario& s) {
         sig.generate(buf.data(), n);
         if (s.mod) s.mod(buf.data(), n, done, s.cfg.rate);
         if (s.quantise)
-            for (size_t i = 0; i < n; i++) {
-                auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
-                buf[i] = cf32(q(buf[i].real()), q(buf[i].imag()));
-            }
+            quant8(buf.data(), n);
         const auto t0 = std::chrono::steady_clock::now();
         rx.feed(buf.data(), n);
         r.cpu += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

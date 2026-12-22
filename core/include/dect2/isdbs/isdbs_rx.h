@@ -79,5 +79,7 @@ std::string isdbsSummary(const IsdbsTelemetry& t);
 // offset; modeOpt[0] the layout: 0 (default) three streams in three modulations (TC8PSK 2/3 in 36 slots with the test programme, QPSK 3/4 in 8 slots and BPSK 1/2
 // in 4, null packets in the last two), 1 TC8PSK 2/3 in all 48 slots, 2 QPSK 1/2 in all 48 slots. nullptr when the rate is under 39 Msample/s.
 std::unique_ptr<ModeSynth> makeIsdbsSynth(const SynthConfig& cfg, double sampleRate);
+// The same with the transmitter's own transport stream in the main stream: tsAtRate(its bit rate) gives the packet source (null: the test stream)
+std::unique_ptr<ModeSynth> makeIsdbsSynth(const SynthConfig& cfg, double sampleRate, const std::function<std::function<void(uint8_t*)>(double)>& tsAtRate);
 
 }  // namespace dect2

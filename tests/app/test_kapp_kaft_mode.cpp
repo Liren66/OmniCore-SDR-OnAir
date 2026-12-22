@@ -134,8 +134,8 @@ int main() {
 
     const std::string engine = readSource("core/src/engine/engine.cpp");
     need("core/src/engine/engine.cpp", engine, "else if (a == 125) rxKapp_.feed(x, n); else if (a == 126) rxKaft_.feed(x, n);");
-    need("core/src/engine/engine.cpp", engine, "case 125: rxKapp_.reset(); break;");
-    need("core/src/engine/engine.cpp", engine, "case 126: rxKaft_.reset(); break;");
+    need("core/src/engine/engine.cpp", engine, "case 125: f(rxKapp_); break;");
+    need("core/src/engine/engine.cpp", engine, "case 126: f(rxKaft_); break;");
 
     const std::string place = readSource("core/src/engine/engine_place.cpp");
     need("core/src/engine/engine_place.cpp", place, "case 125: rxKapp_.configure(r); break;");

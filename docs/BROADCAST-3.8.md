@@ -35,7 +35,7 @@ Branch `feat38-broadcast`. Every item has a unit test on generated signals: noth
 - **5G Broadcast (#441)**: not attempted. FeMBMS needs the CAS with MIB-MBMS and the long-CP PMCH; the existing LTE receiver covers none of the PMCH side.
 - **DAB TPEG**: not built. The TPEG application specifications are ISO/CEN documents (ISO 18234), not public, so no decoder can be checked against them.
 - **DRM packet FEC**: the SDC parameters are read; the FEC itself is not applied.
-- RDS2 RFT (IEC 62106-2, not public).
+- RDS2 RFT: added later, from the layout two open programs use (`rds2_rft`, see CREDITS).
 
 ## Numbers
 

@@ -64,6 +64,9 @@ public:
     virtual int audioOpen(int /*rateHz*/) { return -1; }           // a listener at this rate (mono, 16 bit); -1: the host has no audio
     virtual bool audioRead(int, std::string& /*pcm16le*/) { return false; }   // the audio since the last call (empty: none yet); false: the listener is gone
     virtual void audioClose(int) {}
+    // The mode's whole results for a desktop app on this server (dect2::webschema::panelJsonFull): seq changes with each new report;
+    // empty: this program has none (the WebSocket's "panel" option)
+    virtual std::string remotePanelJson(uint64_t& seq) { seq = 0; return std::string(); }
     // ---- optional: the rest of the control surface (docs/REMOTE-API.md). A getter returning an empty string / a setter returning false with err
     // "not supported" make the server answer 501. None of these can transmit or touch keys, credentials or security settings.
     virtual std::string sessionsJson(const std::string& query) { (void)query; return std::string(); }   // calls, threads and tracks, paged (results/sessions_json.h); empty = not offered
@@ -73,7 +76,7 @@ public:
     virtual std::string recordingJson() { return std::string(); }     // is a recording running, which file, how long
     virtual bool setVolume(double /*level0to1*/, std::string& err) { err = "not supported"; return false; }
     virtual bool setMute(bool /*on*/, std::string& err) { err = "not supported"; return false; }
-    virtual bool setSquelch(bool /*on*/, bool /*autoLevel*/, double /*levelDb*/, std::string& err) { err = "not supported"; return false; }
+    virtual bool setSquelch(bool /*on*/, bool /*autoLevel*/, double /*levelDb*/, const std::string& /*tone*/, std::string& err) { err = "not supported"; return false; }
     virtual bool setBandwidthHz(double /*hz*/, std::string& err) { err = "not supported"; return false; }
     // The custom capture bandwidth of the mode on screen (the "Custom" bandwidth of the Advanced row): any positive width; 0 = the mode's own bandwidth again
     virtual bool setCaptureBandwidthHz(double /*hz*/, std::string& err) { err = "not supported"; return false; }
@@ -95,6 +98,9 @@ public:
     virtual int handleMcp(const std::string& /*method*/, const std::string& /*body*/, std::string& /*out*/) { return 0; }
     // true: this server carries nothing but /mcp (every /api/v1 path and the page answer 404). Used by the separate MCP listener.
     virtual bool mcpOnly() const { return false; }
+    // The user's band plan for the AI assistant's band plan answers (docs/MCP.md): a built-in plan id ("pl", "us", ...) or a country code, "none" for
+    // none, "" when the host has no setting (the MCP server then goes by the system language and region).
+    virtual std::string bandPlanId() { return std::string(); }
 };
 
 class RemoteApiServer {

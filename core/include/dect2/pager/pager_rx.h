@@ -35,6 +35,10 @@ public:
     void setProtocols(int mask);                         // 1 POCSAG, 2 FLEX (default 3: both)
     void setSelcall(bool on);                            // also decode five-tone selective calls (CCIR, ZVEI, EEA, EIA, DZVEI) on the channel audio (default off)
     bool selcall() const;
+    // which five-tone standards are reported: bit i = tones::kSeqSets[i] (CCIR, EEA, ZVEI1, ...); default all. A call whose tones fit a standard
+    // that is off is dropped (a local FM repeater's speech can read as EIA where only CCIR is used)
+    void setSelcallStandards(uint32_t mask);
+    uint32_t selcallStandards() const;
     void setPocsagSecondPath(bool on);                   // 4.0: a second decoder behind a 7 kHz channel filter (POCSAG and the two level FLEX speeds) next to the 10 kHz one the 4 level FLEX speeds need (default on, 25 kHz channels)
     bool pocsagSecondPath() const;
     void setPocsagBauds(int mask);                       // 1 512, 2 1200, 4 2400 bd (default 7: all three)

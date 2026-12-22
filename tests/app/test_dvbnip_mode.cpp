@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "dvbnipTuning()") && has(modes, "case 906: return makeDvbNipSynth") && has(modes, "case 905: return dvbnipSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 905) { rxDvbNip_.feed(x, n); return; }") && has(eng, "case 905: rxDvbNip_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 905) { rxDvbNip_.feed(x, n); return; }") && has(eng, "case 905: f(rxDvbNip_); break;"), "engine feed and reset");
     CHECK(has(readFile("server/web/web_policy.cpp"), "\"dvbnip\""), "web policy");
     CHECK(has(readFile("android/tools/mode_order.txt"), "904|"), "android order");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| DVB-NIP | 904 | 906 | 905 | 904 |"), "numbers table");

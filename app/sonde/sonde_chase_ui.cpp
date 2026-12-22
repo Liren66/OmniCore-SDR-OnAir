@@ -7,6 +7,8 @@
 #include "state/receivers.h"
 #include "dect2/sonde/sonde_chase.h"
 #include "dect2/sonde/sonde_map_overlay.h"
+#include "station/station_loc.h"
+#include <cmath>
 #include <cstdio>
 
 void sondeChaseControls(App& a);
@@ -42,6 +44,38 @@ void restart() {
 }
 }  // namespace
 
+// #831: Settings > Location can follow this GPS. Every 2 s: a source changed in Settings (same preferences as the chase controls) restarts
+// the GPS; with "Follow a GPS receiver" on and a fix, a move of more than 100 m sets the station position, and every screen that follows
+// it gets the new locator (maps, ADS-B, AIS, FT8, WSPR, PSK Reporter ...).
+void stationGpsTick(App& a) {
+    static double next = 0;
+    const double now = ImGui::GetTime();
+    if (now < next) return;
+    next = now + 2;
+    load();
+    Cs& c = C();
+    plat::Prefs& p = plat::prefs();
+    const int src = std::max(0, std::min(2, (int)p.getI("sondeChaseSrc", 0)));
+    const std::string path = p.getS("sondeChasePath", ""), host0 = p.getS("sondeChaseHost", "127.0.0.1");
+    const std::string host = host0.empty() ? std::string("127.0.0.1") : host0;
+    const int port = (int)p.getI("sondeChasePort", 2947);
+    if (src != c.src || path != c.path || host != c.host || port != c.port) {
+        c.src = src; std::snprintf(c.path, sizeof c.path, "%s", path.c_str()); std::snprintf(c.host, sizeof c.host, "%s", host.c_str()); c.port = port;
+        if (c.src == 1) c.gps.start(dect2::ChaseGps::Nmea, c.path);
+        else if (c.src == 2) c.gps.start(dect2::ChaseGps::Gpsd, c.host, c.port);
+        else c.gps.stop();
+    }
+    if (!p.getB("stationFollowGps", false)) return;
+    dect2::ChaseFix f;
+    if (!c.gps.fix(f)) return;
+    double lat = 0, lon = 0;
+    receiverLocation(lat, lon);
+    const double kx = std::cos(f.lat * M_PI / 180) * 111320.0, dx = (f.lon - lon) * kx, dy = (f.lat - lat) * 110540.0;
+    if (receiverLocationSet() && dx * dx + dy * dy < 100.0 * 100.0) return;
+    setReceiverLocation(a, f.lat, f.lon);
+    stationloc::propagate(a);
+}
+
 bool sondeChasePosition(double& lat, double& lon, double& altM) {
     load();
     dect2::ChaseFix f;
@@ -50,7 +84,7 @@ bool sondeChasePosition(double& lat, double& lon, double& altM) {
     return true;
 }
 
-// the station mark of the map: the chase GPS while it has a fix, else the location set in View > Map; labelled with the callsign
+// the station mark of the map: the chase GPS while it has a fix, else the location set in Decode > Map; labelled with the callsign
 bool sondeStationMark(App& a, dect2::SondeMapStation& st) {
     load();
     st = dect2::SondeMapStation();
@@ -71,7 +105,7 @@ void sondeChaseControls(App& a) {
     if (ImGui::Checkbox(tr("Show my station on the map##sondeme"), &c.showMe)) save();
     ImGui::TextDisabled("%s", tr("My position:"));
     bool ch = false;
-    ch |= ImGui::RadioButton(tr("Location set in View > Map##chs0"), &c.src, 0); ImGui::SameLine();
+    ch |= ImGui::RadioButton(tr("Location set in Decode > Map##chs0"), &c.src, 0); ImGui::SameLine();
     ch |= ImGui::RadioButton(tr("GPS (NMEA)##chs1"), &c.src, 1); ImGui::SameLine();
     ch |= ImGui::RadioButton(tr("gpsd##chs2"), &c.src, 2);
     if (c.src == 1) {
@@ -90,7 +124,7 @@ void sondeChaseControls(App& a) {
         if (c.gps.fix(f)) ImGui::TextColored(pal::okGreen(), "%s: %.5f, %.5f%s", c.gps.status().c_str(), f.lat, f.lon, f.hasAlt ? (", " + std::to_string((int)f.altM) + " m").c_str() : "");
         else ImGui::TextDisabled("%s", c.gps.status().c_str());
         ImGui::TextDisabled("%s", tr("With a GPS fix the map shows a chase car, and SondeHub's Chase car option sends this position."));
-    } else if (!receiverLocationSet()) ImGui::TextDisabled("%s", tr("No location set yet: View > Map, Use as my location."));
+    } else if (!receiverLocationSet()) ImGui::TextDisabled("%s", tr("No location set yet: Decode > Map, Use as my location."));
     // the antenna height and the NMEA output left this popup: one place for everything that sends or shares station data
     ImGui::PushTextWrapPos(420 * gUi);
     ImGui::TextDisabled("%s", tr("Own height (m) and the NMEA / serial output moved to Data feeds."));

@@ -120,6 +120,28 @@ int main() {
         const DjiTelemetry t = run(o);
         CHECK(t.tracks.empty() && t.drones.empty() && t.state == 0, "noise alone: %zu tracks", t.tracks.size());
     }
+    // the signal goes on as before once more than 2^31 samples have been made (107 s at 20 Msps; the app crashed there on Windows)
+    {
+        SynthConfig sc;
+        sc.modeOpt[0] = 1; sc.modeVal[0] = 0.64; sc.snrDb = 25;
+        std::unique_ptr<ModeSynth> g = makeDjiSynth(sc, 20e6);
+        DjiReceiver r;
+        r.configure(20e6);
+        r.setCenterHz(2440e6);
+        std::vector<cf32> buf(1 << 18);
+        DjiTelemetry last;
+        uint64_t seq = 0;
+        const uint64_t from = (1ull << 31) + (1ull << 18), to = from + (uint64_t)(3.5 * 20e6);
+        for (uint64_t done = 0; done < to; done += buf.size()) {
+            g->generate(buf.data(), buf.size());
+            if (done < from) continue;
+            r.feed(buf.data(), buf.size());
+            DjiTelemetry t;
+            if (r.telemetry(t, seq)) { seq = t.seq; last = std::move(t); }
+        }
+        printf("  after 2^31 samples: %llu packets ok, %llu failed, %zu drones\n", (unsigned long long)last.blocksOk, (unsigned long long)last.blocksBad, last.drones.size());
+        CHECK(last.blocksOk >= 4 && last.drones.size() == 1 && last.drones[0].serial == kDjiGenSerial, "after 2^31 samples: %llu packets", (unsigned long long)last.blocksOk);
+    }
     // a rate the receiver cannot work with
     {
         DjiReceiver r; r.configure(10e6);

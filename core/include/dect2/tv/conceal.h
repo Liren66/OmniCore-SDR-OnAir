@@ -8,7 +8,6 @@
 #include "player.h"
 #include <cstdint>
 #include <memory>
-#include <random>
 #include <vector>
 
 namespace dect2 {

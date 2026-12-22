@@ -1,6 +1,8 @@
 # Audio control
 
-One "Audio" pop-up (the wave button next to the volume, in every mode) holds everything that shapes the sound you hear. The decoders always get
+The sound has one place: the mute, the volume, the sound settings and the record button stand together at the top right, in every mode.
+The sound settings (the sliders button) hold everything that shapes the sound you hear: audio cleanup (docs/audio-cleanup.md), squelch, tone,
+level, voice inversion (analog voice), "Hear this channel" and the output. The decoders always get
 the untouched sound; only the speaker (and the recorder, see below) hears the chain. Everything is off or transparent by default: a mode you
 have not touched sounds as before. Code: `core/include/dect2/audio/audio_control.h`, `core/src/audio/audio_control.cpp`, UI
 `app/panels/audio_control_ui.cpp`, tests `tests/audio/test_audio_control.cpp`.
@@ -13,19 +15,20 @@ have not touched sounds as before. Code: `core/include/dect2/audio/audio_control
 | Squelch | off / level (dBFS) / SNR (speech band over the high-band noise, so it follows noise, not level) / CTCSS (50 standard tones) / DCS (octal code); open threshold, hysteresis (closes lower than it opens), hang time, tail elimination (the sound runs behind by up to 300 ms so the noise burst at the end of a transmission is cut before it is heard) |
 | Filters | high-pass and low-pass, cut-off sliders, 12 or 24 dB/octave; the right audio bandwidth is pre-set per kind of mode (AM 100-5000, NFM 300-3000, SSB 300-2700, CW 400-900, digital voice 300-3400 Hz) |
 | EQ | 5 bands (120, 400, 1k, 2.5k, 6k Hz; low and high shelf), presets Flat / Voice / Music / CW / Custom |
-| Notch | manual (centre and Q), automatic (an adaptive line enhancer that learns a steady whistle and cuts it, following drift); click the AF spectrum to put the manual notch there |
+| Notch | in the Audio cleanup tab: manual and automatic; click the AF spectrum to put the manual notch there |
 | AGC | off / fast / slow, target level; it never boosts the noise between transmissions |
 | De-emphasis | off / 50 us / 75 us (only for modes that do not de-emphasise themselves) |
 | Stereo | stereo / mono / swap / left only / right only |
 | Clarifier | -1000..+1000 Hz shift (Hilbert-transform single-sideband shifter); CW tone pitch 300-1200 Hz (receivers make 700 Hz) |
 | Meters | peak + RMS bar of what is played, CLIP light (red for 2 s after a sample at full scale); AF spectrum and waterfall strip |
 | Output | device per mode (falls back to the system default when the device has gone), latency slider |
-| Recorder | "Record audio (WAV)" next to the volume; "only while the squelch is open" writes nothing while it is closed |
+| Recorder | the red button beside the sound settings: the sound (WAV, FLAC, MP3) or the radio's samples, the same in every mode; "Skip silence" writes only while there is sound. While it records it shows the time and a click stops it; a right click opens the choices |
 | Receivers | with several receivers: solo (that receiver's sound plays, the others are muted) and mute |
 | Reset | "Reset audio to defaults" puts the mode's chain back (volume and device are kept) |
 
-Noise reduction (spectral gating, off by default) is the existing Audio cleanup chain (`audio_cleanup.h`, the button beside this one); it runs
-before this chain. The noise blanker of the spectrum work acts on the IQ; its audio-side switch has a slot at the start of the chain
+Noise reduction (spectral gating and the neural voice noise remover, both off by default) is the Audio cleanup chain (`audio_cleanup.h`, the first
+tab); it runs before this chain. The General receiver, Shortwave and the airband use it too: up to 5.2 they had noise removers and audio filters of
+their own, whose settings move over the first time the mode opens. The noise blanker of the spectrum work acts on the IQ; its audio-side switch has a slot at the start of the chain
 (`kSlotBlanker` in the header comment) and is not wired here.
 
 ## Signal path

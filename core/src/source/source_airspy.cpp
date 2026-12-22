@@ -423,6 +423,11 @@ void listAirspy(std::vector<DeviceInfo>& out) {
                     "Airspy does not list it: the radio runs warm and may drop samples, so use it for short sessions. Without it a Mini runs at 6 Msps at most.",
                     false, true));
         }
+        if (airspy().set_packing)   // #937: was read but not offered, so on a computer it could not be turned on
+            d.settings.push_back(boolSetting("packing", "Sample packing (12-bit)",
+                "The radio sends 12-bit samples packed, a quarter less data on the USB cable. Helps where the cable or the port drops samples\n"
+                "at 10 Msps (a Windows laptop: 9.5 instead of 10 Msps without it). On by default on a phone, off on a computer.",
+                usbFdPlatform(), true));
         if (airspy().set_sensitivity_gain)
             d.settings.push_back(choiceSetting("gainmode", "Gain mode",
                                                "How the gain steps share out over the LNA, mixer and IF amplifiers (libairspy's two tables).\n"

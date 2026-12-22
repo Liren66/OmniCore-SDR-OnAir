@@ -27,6 +27,7 @@ struct Band {
     std::vector<std::string> modes;   // suggested modes (names as in the mode list: "DVB-T2", "FM", "Airband" ...)
     std::vector<NamedChannel> channels;   // explicit channels instead of a raster
     std::string note, source;
+    std::string colour;               // #969: the colour of its bar over the spectrum, "#rrggbb"; empty: the colour of its service
 
     int count() const;                          // number of channels (0 for a plain range)
     std::vector<Channel> list(size_t cap = 100000) const;
@@ -51,9 +52,15 @@ struct Plan {
 bool validate(Plan& p, std::string& err);   // checks every field, fills in the defaults; the message names the band and the field
 bool parseJson(const std::string& text, Plan& out, std::string& err);   // one plan; never throws, malformed input gives false and a message
 bool parseCsv(const std::string& text, Plan& out, std::string& err);
+// The Frequenzplan of the Bundesnetzagentur (Germany) from the PDF the user downloaded from the Bundesnetzagentur: every Frequenzteilbereich with
+// its use, in German as in the plan (docs/band-plans.md). OnAir ships none of it. The lines variant takes the PDF's text, page by page.
+bool parseFrequenzplanPdf(const std::string& pdfBytes, Plan& out, std::string& err);
+bool parseFrequenzplanLines(const std::vector<std::vector<std::string>>& pages, Plan& out, std::string& err);
 std::string toJson(const Plan& p);
 std::string toCsv(const Plan& p);
 std::string slug(const std::string& name);   // "My plan (DE)" -> "my-plan-de"
+// #969: "#rrggbb" (or "rrggbb", either case) to 0xRRGGBB; false for anything else
+bool parseColour(const std::string& s, unsigned& rgb);
 
 // The built-in plans plus the ones in the user's folder. A user plan is one JSON file <id>.json, written atomically.
 class Registry {
@@ -62,7 +69,7 @@ public:
     void setUserDir(const std::string& dir);      // and load what is in it (damaged files are skipped and listed in log())
     const std::vector<Plan>& plans() const { return plans_; }
     const Plan* find(const std::string& id) const;
-    // import a CSV or JSON file (by its content); the plan gets the id "user-<slug of its name>", a plan with the same name is replaced
+    // import a CSV or JSON file, or the PDF of the German Frequenzplan (by its content); the plan gets the id "user-<slug of its name>", a plan with the same name is replaced
     bool importFile(const std::string& path, std::string& id, std::string& err, bool* replaced = nullptr);
     bool importText(const std::string& text, std::string& id, std::string& err, bool* replaced = nullptr);
     bool remove(const std::string& id, std::string& err);   // user plans only
@@ -79,7 +86,7 @@ private:
     bool store(Plan& p, std::string& err, bool* replaced);
 };
 
-const char* builtinBandPlanText();   // data/bandplans/builtin.json as compiled in (Tools > Data packs exports it)
+const char* builtinBandPlanText();   // data/bandplans/builtin.json as compiled in (Decode > Data and backup > Data packs exports it)
 const std::vector<Plan>& builtinPlans();   // parsed once
 
 } // namespace dect2::bandplan

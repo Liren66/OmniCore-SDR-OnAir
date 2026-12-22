@@ -8,6 +8,7 @@
 #include "dect2/kaal/kaal_beacon.h"
 #include "dect2/kaal/kaal_tx.h"
 #include "dect2/kaal/kaal_rx.h"
+#include <random>
 #include <chrono>
 #include <cstdio>
 #include <cstring>

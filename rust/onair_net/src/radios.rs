@@ -35,6 +35,8 @@ pub const IQ_STREAM: u32 = 12;
 pub const IQ_STREAM_UDP: u32 = 13;
 /// ANAN / OpenHPSDR Protocol 2 radio (ANAN-7000DLE, 8000DLE, G2 / Saturn), UDP.
 pub const HPSDR2: u32 = 14;
+/// OnAir server (onair-server's remote-control API, port 8765): the server keeps the radio and the receiver, no IQ crosses the link; its `remote` text is the token.
+pub const ONAIR_SERVER: u32 = 15;
 
 /// The key of a type in the settings text (an unknown type is written as rtl_tcp).
 pub fn type_key(t: u32) -> &'static str {
@@ -53,6 +55,7 @@ pub fn type_key(t: u32) -> &'static str {
         IQ_STREAM => "iqstream",
         IQ_STREAM_UDP => "iqstreamudp",
         HPSDR2 => "hpsdr2",
+        ONAIR_SERVER => "onair",
         _ => "rtltcp",
     }
 }
@@ -74,6 +77,7 @@ pub fn type_name(t: u32) -> &'static str {
         IQ_STREAM => "IQ stream",
         IQ_STREAM_UDP => "IQ stream (UDP)",
         HPSDR2 => "ANAN / OpenHPSDR (Protocol 2)",
+        ONAIR_SERVER => "OnAir server",
         _ => "rtl_tcp",
     }
 }
@@ -90,6 +94,7 @@ pub fn default_port(t: u32) -> i32 {
         KIWI_SDR | OPENWEBRX => 8073,
         SOAPY_ARGS => 0,
         TCI => 50001,
+        ONAIR_SERVER => 8765,
         IQ_STREAM | IQ_STREAM_UDP => 12000,
         _ => 1234,
     }
@@ -178,6 +183,7 @@ fn type_from_key(t: &[u8]) -> Option<u32> {
         b"iqstream" => IQ_STREAM,
         b"iqstreamudp" => IQ_STREAM_UDP,
         b"hpsdr2" => HPSDR2,
+        b"onair" => ONAIR_SERVER,
         _ => return None,
     })
 }

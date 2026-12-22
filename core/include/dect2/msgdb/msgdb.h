@@ -28,7 +28,7 @@ struct Record {
     bool hasPos = false;
     std::string extra;        // all fields as "key=value" lines (searched)
     std::string source;       // the recording / IQ file this was decoded from (event field file / source_file / recording), empty for a live receiver
-    int64_t sessionId = 0;    // the session (core/include/dect2/session) this record summarises: View > Messages jumps to the mode's Items tab with it; 0 = none
+    int64_t sessionId = 0;    // the session (core/include/dect2/session) this record summarises: Decode > Messages jumps to the mode's Items tab with it; 0 = none
 };
 
 struct Filter {

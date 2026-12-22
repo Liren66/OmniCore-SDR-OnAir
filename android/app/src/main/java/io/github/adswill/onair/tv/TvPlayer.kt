@@ -83,10 +83,14 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
     @Volatile private var surfaceForStart: Surface? = null
 
     @Volatile private var lastSurface: Surface? = null
+    @Volatile private var videoPtsSec: Double = -1.0
+
+    fun currentPtsSec(): Double = videoPtsSec
 
     fun start(sel: Selection, surface: Surface?) {
         wanted = sel
         if (running) { if (surface !== lastSurface) setSurface(surface); return }
+        thread?.let { if (it !== Thread.currentThread() && it.isAlive) it.join(2000) }   // a previous loop that was slow to end must not overlap this one
         surfaceForStart = surface
         lastSurface = surface
         running = true
@@ -95,19 +99,25 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
 
     fun select(sel: Selection) { wanted = sel }
 
-    /** A new Surface (or none: the view is going away). Returns once the old one is no longer used (at most a second). */
+    /**
+     * A new Surface (or none: the view is going away). This is called from the main thread (SurfaceHolder callbacks), so a new Surface is
+     * handed to the player thread and the call returns at once: the old Surface stays valid until its own surfaceDestroyed. Only "none"
+     * waits, briefly, because surfaceDestroyed must not return while the codec still draws to that Surface (X2-6).
+     */
     fun setSurface(s: Surface?) {
         lastSurface = s
         if (!running) { surfaceForStart = s; return }
         val sw = SurfaceSwap(s)
         swap = sw
-        sw.done.await(1, TimeUnit.SECONDS)
+        if (s == null) sw.done.await(250, TimeUnit.MILLISECONDS)
     }
 
+    /** Ends playback; never call it from the main thread. A thread that is slow to end (a long codec call) is kept so [start] waits for it. */
     fun stop() {
         running = false
+        videoPtsSec = -1.0
         thread?.let { if (it !== Thread.currentThread()) it.join(1500) }
-        thread = null
+        if (thread?.isAlive != true) thread = null
     }
 
     // ---- the player thread ----------------------------------------------------------------------------------------------------
@@ -174,14 +184,23 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: Throwable) {}
         surface = surfaceForStart
         val buf = ByteArray(TS_PACKET * 700)
+        var idle = false
         try {
             while (running) {
+                if (swap != null || (wanted != null && wanted !== current)) idle = false
                 swap?.let { sw -> swap = null; releaseVideo(); surface = sw.surface; vFailures = 0; videoFramer?.reset(); sw.done.countDown() }
                 val sel = wanted
                 if (sel != null && sel !== current) apply(sel)
-                val n = if (TvNative.loaded) TvNative.nativeTvRead(buf, if (videoQueue.isEmpty() && audioQueue.isEmpty() && held == null) 20 else 0) else -1
+                val waitMs = if (!idle) 0 else idleWaitMs(videoQueue.isEmpty() && audioQueue.isEmpty(), held != null, heldUntilMs, softHeldUntilMs, SystemClock.uptimeMillis(), pcm != null)
+                val n = if (TvNative.loaded) TvNative.nativeTvRead(buf, waitMs) else -1
                 if (n > 0) demux.feed(buf, n) else if (n < 0) Thread.sleep(20)
-                pumpVideoIn(); pumpVideoOut(); pumpAudioIn(); pumpAudioOut(); writePcm()
+                var moved = n > 0
+                if (pumpVideoIn()) moved = true
+                if (pumpVideoOut()) moved = true
+                if (pumpAudioIn()) moved = true
+                if (pumpAudioOut()) moved = true
+                if (writePcm()) moved = true
+                idle = !moved
                 val now = SystemClock.uptimeMillis()
                 if (now - lastStatsMs >= 500) { lastStatsMs = now; publish() }
             }
@@ -203,7 +222,7 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         releaseVideo(); releaseAudio()
         videoQueue.clear(); audioQueue.clear(); notes.clear(); avsFailures = 0
         unwrap.reset(); audioClock.reset(); wallClock.reset(); sync.reset()
-        firstVideoOutMs = 0; audioFrames = 0; vFailures = 0; aFailures = 0; width = 0; height = 0
+        firstVideoOutMs = 0; audioFrames = 0; vFailures = 0; aFailures = 0; width = 0; height = 0; videoPtsSec = -1.0
         softAudio = false; mp2.reset()
         val v = sel.service.video
         videoPid = v?.takeIf { !it.scrambled }?.pid ?: -1
@@ -271,26 +290,37 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         }
     }
 
-    private fun pumpVideoIn() {
+    private fun pumpVideoIn(): Boolean {
+        var moved = false
         while (videoQueue.isNotEmpty()) {
             val (au, cfg) = videoQueue.first()
-            if (cfg.codec == VideoCodec.AVS) { if (!softVideoIn(au, cfg)) return; continue }
+            if (cfg.codec == VideoCodec.AVS) {
+                if (!softVideoIn(au, cfg)) return moved
+                moved = true
+                continue
+            }
             val c = ensureVideo(cfg)
             if (c == null) {   // no surface or no decoder: the pictures go nowhere
                 if (surface == null || vFailures >= 3 || catalog.decoderFor(cfg.codec.mime) == null) videoQueue.clear()
-                return
+                return moved
             }
-            val idx = try { c.dequeueInputBuffer(0) } catch (e: Exception) { videoError(e); return }
-            if (idx < 0) return
+            val idx = try { c.dequeueInputBuffer(0) } catch (e: IllegalStateException) { videoError(e); return moved }
+            if (idx < 0) return moved
             videoQueue.removeFirst()
+            moved = true
             try {
-                val b = c.getInputBuffer(idx) ?: return
+                val b = c.getInputBuffer(idx) ?: return moved
                 b.clear()
                 val n = minOf(au.data.size, b.remaining())
                 b.put(au.data, 0, n)
                 c.queueInputBuffer(idx, 0, n, if (au.ptsUs == NO_PTS) 0 else au.ptsUs, 0)
-            } catch (e: Exception) { videoError(e); return }
+            } catch (e: IllegalStateException) {
+                videoError(e); return moved
+            } catch (e: MediaCodec.CryptoException) {
+                videoError(e); return moved
+            }
         }
+        return moved
     }
 
     private val info = MediaCodec.BufferInfo()
@@ -337,25 +367,28 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         return true
     }
 
-    private fun pumpSoftOut() {
+    private fun pumpSoftOut(): Boolean {
+        var moved = false
         repeat(4) {
-            val f = softFrames.firstOrNull() ?: return
-            if (SystemClock.uptimeMillis() < softHeldUntilMs) return
+            val f = softFrames.firstOrNull() ?: return moved
+            if (SystemClock.uptimeMillis() < softHeldUntilMs) return moved
             val nowNs = System.nanoTime()
             if (firstVideoOutMs == 0L) firstVideoOutMs = SystemClock.uptimeMillis()
             var clock = videoClockUs(nowNs)
-            if (clock == WAIT_FOR_SOUND) { softHeldUntilMs = SystemClock.uptimeMillis() + 20; return }
+            if (clock == WAIT_FOR_SOUND) { softHeldUntilMs = SystemClock.uptimeMillis() + 20; return moved }
             if (clock == NO_PTS) { wallClock.start(f.ptsUs, nowNs); clock = f.ptsUs }
             when (val a = sync.decide(f.ptsUs, clock, nowNs)) {
                 is FrameAction.Show -> {
                     val waitMs = (a.atWallNs - nowNs) / 1_000_000
-                    if (waitMs > 4) { softHeldUntilMs = SystemClock.uptimeMillis() + waitMs; return }
-                    softFrames.removeFirst(); drawSoft(f)
+                    if (waitMs > 4) { softHeldUntilMs = SystemClock.uptimeMillis() + waitMs; return moved }
+                    softFrames.removeFirst(); drawSoft(f); moved = true
+                    if (f.ptsUs != NO_PTS) videoPtsSec = f.ptsUs / 1e6
                 }
-                FrameAction.Drop -> softFrames.removeFirst()
-                is FrameAction.Hold -> { softHeldUntilMs = SystemClock.uptimeMillis() + a.retryMs; return }
+                FrameAction.Drop -> { softFrames.removeFirst(); moved = true }
+                is FrameAction.Hold -> { softHeldUntilMs = SystemClock.uptimeMillis() + a.retryMs; return moved }
             }
         }
+        return moved
     }
 
     private fun drawSoft(f: SoftFrame) {
@@ -375,43 +408,50 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         } catch (e: Exception) { AppLog.e("tv", "drawing an AVS+ picture failed", e) }
     }
 
-    private fun pumpVideoOut() {
-        if (avsOpen || softFrames.isNotEmpty()) { pumpSoftOut(); return }
-        val c = vCodec ?: return
+    private fun pumpVideoOut(): Boolean {
+        if (avsOpen || softFrames.isNotEmpty()) return pumpSoftOut()
+        val c = vCodec ?: return false
+        var moved = false
         repeat(4) {
             val nowNs = System.nanoTime()
             val h = held
             val idx: Int
             val pts: Long
             if (h != null) {
-                if (SystemClock.uptimeMillis() < heldUntilMs) return
+                if (SystemClock.uptimeMillis() < heldUntilMs) return moved
                 idx = h.first; pts = h.second; held = null
             } else {
-                val r = try { c.dequeueOutputBuffer(info, 0) } catch (e: Exception) { videoError(e); return }
+                val r = try { c.dequeueOutputBuffer(info, 0) } catch (e: IllegalStateException) { videoError(e); return moved }
                 when {
                     r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val f = c.outputFormat
                         val w = f.getIntegerOr("crop-right", -1).let { if (it >= 0) it - f.getIntegerOr("crop-left", 0) + 1 else f.getIntegerOr(MediaFormat.KEY_WIDTH, width) }
                         val hh = f.getIntegerOr("crop-bottom", -1).let { if (it >= 0) it - f.getIntegerOr("crop-top", 0) + 1 else f.getIntegerOr(MediaFormat.KEY_HEIGHT, height) }
                         width = w; height = hh
+                        moved = true
                         return@repeat
                     }
-                    r < 0 -> return
+                    r < 0 -> return moved
                 }
                 idx = r; pts = info.presentationTimeUs
                 if (firstVideoOutMs == 0L) firstVideoOutMs = SystemClock.uptimeMillis()
             }
             var clock = videoClockUs(nowNs)
-            if (clock == WAIT_FOR_SOUND) { held = idx to pts; heldUntilMs = SystemClock.uptimeMillis() + 20; return }   // waiting for the sound
+            if (clock == WAIT_FOR_SOUND) { held = idx to pts; heldUntilMs = SystemClock.uptimeMillis() + 20; return moved }   // waiting for the sound
             if (clock == NO_PTS) { wallClock.start(pts, nowNs); clock = pts }
             try {
                 when (val a = sync.decide(pts, clock, nowNs)) {
-                    is FrameAction.Show -> c.releaseOutputBuffer(idx, a.atWallNs)
-                    FrameAction.Drop -> c.releaseOutputBuffer(idx, false)
-                    is FrameAction.Hold -> { held = idx to pts; heldUntilMs = SystemClock.uptimeMillis() + a.retryMs; return }
+                    is FrameAction.Show -> {
+                        c.releaseOutputBuffer(idx, a.atWallNs)
+                        if (pts != NO_PTS) videoPtsSec = pts / 1e6
+                        moved = true
+                    }
+                    FrameAction.Drop -> { c.releaseOutputBuffer(idx, false); moved = true }
+                    is FrameAction.Hold -> { held = idx to pts; heldUntilMs = SystemClock.uptimeMillis() + a.retryMs; return moved }
                 }
-            } catch (e: Exception) { videoError(e); return }
+            } catch (e: IllegalStateException) { videoError(e); return moved }
         }
+        return moved
     }
 
     private fun videoError(e: Exception) {
@@ -462,12 +502,14 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         }
     }
 
-    private fun pumpAudioIn() {
+    private fun pumpAudioIn(): Boolean {
+        var moved = false
         while (audioQueue.isNotEmpty()) {
             val (fr, cfg) = audioQueue.first()
             if (cfg.mime == MpegAudioFramer.MIME_MPEG_L2 && catalog.decoderFor(cfg.mime) == null) {   // MP2: the app's own decoder (Mp2Decoder)
-                if (pcm != null) return   // the sink is full: wait
+                if (pcm != null) return moved   // the sink is full: wait
                 audioQueue.removeFirst()
+                moved = true
                 val out = mp2.decode(fr.data) ?: continue
                 if (track == null || trackRate != out.sampleRate || trackChannels != out.channels) openTrack(out.sampleRate, out.channels, PcmFormat.ENCODING_PCM_16BIT)
                 val bytes = ByteArray(out.samples.size * 2)
@@ -478,27 +520,39 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
                 writePcm()
                 continue
             }
-            if ((cfg.mime == "audio/ac3" || cfg.mime == "audio/eac3" || cfg.mime == "audio/dra") && catalog.decoderFor(cfg.mime) == null) {   // Dolby without a phone decoder: the add-on
-                val name = if (cfg.mime == "audio/ac3") "ac3" else if (cfg.mime == "audio/dra") "dra" else "eac3"
-                if (!catalog.addonAvailable(name)) { notes += "This phone has no ${labelOfMime(cfg.mime)} decoder, so there is no sound."; aFailures = 3; audioQueue.clear(); return }
-                if (pcm != null) return   // the sink is full: wait
+            if ((cfg.mime == "audio/ac3" || cfg.mime == "audio/eac3" || cfg.mime == "audio/ac4" || cfg.mime == "audio/dra") && catalog.decoderFor(cfg.mime) == null) {   // add-on decoder
+                val name = when (cfg.mime) {
+                    "audio/ac3" -> "ac3"
+                    "audio/ac4" -> "ac4"
+                    "audio/dra" -> "dra"
+                    else -> "eac3"
+                }
+                if (!catalog.addonAvailable(name)) { notes += "This phone has no ${labelOfMime(cfg.mime)} decoder, so there is no sound."; aFailures = 3; audioQueue.clear(); return moved }
+                if (pcm != null) return moved   // the sink is full: wait
                 audioQueue.removeFirst()
+                moved = true
                 softDolby(fr, name)
                 continue
             }
-            val c = ensureAudio(cfg) ?: run { if (aFailures >= 3) audioQueue.clear(); return }
-            val idx = try { c.dequeueInputBuffer(0) } catch (e: Exception) { audioError(e); return }
-            if (idx < 0) return
+            val c = ensureAudio(cfg) ?: run { if (aFailures >= 3) audioQueue.clear(); return moved }
+            val idx = try { c.dequeueInputBuffer(0) } catch (e: IllegalStateException) { audioError(e); return moved }
+            if (idx < 0) return moved
             audioQueue.removeFirst()
+            moved = true
             try {
-                val b = c.getInputBuffer(idx) ?: return
+                val b = c.getInputBuffer(idx) ?: return moved
                 b.clear()
                 val n = minOf(fr.data.size, b.remaining())
                 b.put(fr.data, 0, n)
                 c.queueInputBuffer(idx, 0, n, fr.ptsUs, 0)
                 audioFrames++
-            } catch (e: Exception) { audioError(e); return }
+            } catch (e: IllegalStateException) {
+                audioError(e); return moved
+            } catch (e: MediaCodec.CryptoException) {
+                audioError(e); return moved
+            }
         }
+        return moved
     }
 
     private fun softDolby(fr: AudioFrame, name: String) {
@@ -526,14 +580,15 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         }
     }
 
-    private fun pumpAudioOut() {
-        val c = aCodec ?: return
+    private fun pumpAudioOut(): Boolean {
+        val c = aCodec ?: return false
+        var moved = false
         repeat(8) {
-            if (pcm != null) return   // the sink is full: let it drain first
-            val r = try { c.dequeueOutputBuffer(info, 0) } catch (e: Exception) { audioError(e); return }
+            if (pcm != null) return moved   // the sink is full: let it drain first
+            val r = try { c.dequeueOutputBuffer(info, 0) } catch (e: IllegalStateException) { audioError(e); return moved }
             when {
-                r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { openTrack(c.outputFormat); return@repeat }
-                r < 0 -> return
+                r == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { openTrack(c.outputFormat); moved = true; return@repeat }
+                r < 0 -> return moved
             }
             try {
                 if (track == null) openTrack(c.outputFormat)
@@ -545,9 +600,15 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
                     pcm = bytes; pcmOff = 0; pcmPtsUs = info.presentationTimeUs
                 }
                 c.releaseOutputBuffer(r, false)
-            } catch (e: Exception) { audioError(e); return }
+                moved = true
+            } catch (e: IllegalStateException) {
+                audioError(e); return moved
+            } catch (e: IllegalArgumentException) {
+                audioError(e); return moved
+            }
             writePcm()
         }
+        return moved
     }
 
     private fun openTrack(f: MediaFormat) =
@@ -581,13 +642,13 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         AppLog.i("tv", "sound out $rate Hz, $ch channels")
     }
 
-    private fun writePcm() {
-        val t = track ?: return
+    private fun writePcm(): Boolean {
+        val t = track ?: return false
         val v = if (muted) 0f else volume
         if (v != lastLogVolume) { t.setVolume(v); lastLogVolume = v }
-        val b = pcm ?: return
+        val b = pcm ?: return false
         val n = try { t.write(b, pcmOff, b.size - pcmOff, AudioTrack.WRITE_NON_BLOCKING) } catch (e: Exception) { -1 }
-        if (n < 0) { pcm = null; return }
+        if (n < 0) { pcm = null; return true }
         val frames = n / pcmFrameBytes
         if (frames > 0) {
             audioClock.wrote(frames, pcmPtsUs)
@@ -595,6 +656,7 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
         }
         pcmOff += frames * pcmFrameBytes
         if (pcmOff >= b.size - pcmFrameBytes + 1) pcm = null
+        return frames > 0
     }
 
     private fun audioError(e: Exception) {
@@ -658,6 +720,15 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
     companion object {
         private const val WAIT_FOR_SOUND = Long.MAX_VALUE
 
+        /** How long the player thread may sleep on nativeTvRead when an iteration made no progress, so holding a frame or a full AudioTrack never busy-spins. */
+        fun idleWaitMs(queuesEmpty: Boolean, hasHeld: Boolean, heldUntilMs: Long, softHeldUntilMs: Long, nowMs: Long, pcmPending: Boolean): Int {
+            if (queuesEmpty && !hasHeld && !pcmPending) return 20
+            var wait = 5L
+            if (hasHeld) wait = minOf(wait, (heldUntilMs - nowMs).coerceAtLeast(1L))
+            if (softHeldUntilMs > nowMs) wait = minOf(wait, softHeldUntilMs - nowMs)
+            return wait.coerceIn(1L, 10L).toInt()
+        }
+
         /** The AudioTrack buffer: at least two minimum buffers and about half a second (a phone that falls behind for a moment keeps playing). */
         fun trackBufferBytes(minBytes: Int, rate: Int, channels: Int, bytesPerSample: Int): Int =
             maxOf(minBytes * 2, rate.toLong().times(channels).times(bytesPerSample).div(2).toInt())
@@ -666,6 +737,7 @@ class TvPlayer(private val catalog: DecoderCatalog, private val onStats: (TvPlay
             "audio/mp4a-latm" -> "AAC"
             "audio/ac3" -> "AC-3 (Dolby Digital)"
             "audio/eac3" -> "E-AC-3 (Dolby Digital Plus)"
+            "audio/ac4" -> "AC-4 (Dolby AC-4)"
             "audio/dra" -> "DRA"
             MpegAudioFramer.MIME_MPEG_L2 -> "MPEG audio layer II (MP2)"
             MpegAudioFramer.MIME_MPEG_L1 -> "MPEG audio layer I"

@@ -1,5 +1,6 @@
 // DVB-S/S2 receiver, hard cases: how close to the threshold it works, a gap in the samples, reset in the middle, phase noise, VCM, an adjacent carrier.
 // The thresholds are compared with the Es/N0 of table 13 of EN 302 307-1 (DVB-S2, ideal demodulator) and the Eb/N0 of EN 300 421 (DVB-S).
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_testkit.h"
 #include <cstdio>
 #include <cstdlib>
@@ -129,7 +130,7 @@ int main() {
             sa.generate(x.data(), x.size()); sb.generate(y.data(), y.size());
             for (size_t i = 0; i < x.size(); i++) {
                 cf32 v = x[i] + y[i];
-                auto q = [](float f) { return std::round(std::min(127.f, std::max(-128.f, f * 128.f))) / 128.f; };
+                auto q = [](float f) { return dect2::quant8(f); };
                 x[i] = cf32(q(v.real()), q(v.imag()));
             }
             rx.feed(x.data(), x.size());
@@ -171,7 +172,7 @@ int main() {
             sa.generate(x.data(), x.size()); sb.generate(y.data(), y.size());
             for (size_t i = 0; i < x.size(); i++) {
                 cf32 v = x[i] + y[i];
-                auto q = [](float f) { return std::round(std::min(127.f, std::max(-128.f, f * 128.f))) / 128.f; };
+                auto q = [](float f) { return dect2::quant8(f); };
                 x[i] = cf32(q(v.real()), q(v.imag()));
             }
             rx.feed(x.data(), x.size());

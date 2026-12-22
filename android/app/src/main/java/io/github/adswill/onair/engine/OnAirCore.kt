@@ -22,7 +22,7 @@ import io.github.adswill.onair.model.Tuning
 class OnAirCore internal constructor() {
     val libraryLoaded: Boolean get() = OnAirNative.loaded
 
-    /** Also hands the core the phone's xHE-AAC decoder for DRM sound (audio/XheAacDecoder.kt); a phone without one gets a status line instead. */
+    /** Registers separate MediaCodec decoders for DRM and DAB+ audio. */
     fun init(resultsDir: String): Boolean = OnAirNative.nativeInit(resultsDir).also { if (it) io.github.adswill.onair.audio.XheAacDecoder.register() }
     fun modeTable(): ModeTable = ModeTable.parse(OnAirNative.nativeModeTable())
     fun setMode(family: Int, subId: String?): Tuning = Tuning.parse(OnAirNative.nativeSetMode(family, subId ?: ""))
@@ -35,6 +35,8 @@ class OnAirCore internal constructor() {
 
     fun stop() = OnAirNative.nativeStop()
     fun running(): Boolean = OnAirNative.nativeRunning()
+    /** Fewer spectrum and telemetry updates in power saving ([saving]) and with the screen off ([hidden]). */
+    fun setPower(saving: Boolean, hidden: Boolean) = OnAirNative.nativeSetPower(saving, hidden)
     fun note(): String = OnAirNative.nativeNote()
     fun retune(hz: Double) = OnAirNative.nativeRetune(hz)
     fun setGain(db: Double, agc: Boolean) = OnAirNative.nativeSetGain(db, agc)
@@ -72,11 +74,19 @@ class OnAirCore internal constructor() {
     fun version(): String = OnAirNative.nativeVersion()
 
     /** CDR (#463): the service whose sound plays; -1 the first audio service, 0 none. */
+    fun dabListen(serviceId: Int) = OnAirNative.nativeDabListen(serviceId)
     fun cdrListen(serviceId: Int) = OnAirNative.nativeCdrListen(serviceId)
+    fun hdrProgram(program: Int) = OnAirNative.nativeHdrProgram(program)
+    fun hdrImage(port: Int, lot: Int): ByteArray = OnAirNative.nativeHdrImage(port, lot)
     /** DRM (#645): the newest slide show picture when it is newer than [lastSeq], else null. */
     fun drmSlide(lastSeq: Long): DrmSlide? = DrmSlide.parse(OnAirNative.nativeDrmSlide(lastSeq))
+    fun drmEpg(lastLogoHash: Long): DrmEpg? = DrmEpg.parse(OnAirNative.nativeDrmEpg(lastLogoHash))
     /** DRM services of the multiplex (#795 #516). */
     fun drmServices(): List<DrmSvc> = DrmSvc.parse(OnAirNative.nativeDrmServices())
+    /** The DRM alarm or announcement line, empty when there is none. */
+    fun drmAlert(): String = OnAirNative.nativeDrmAlert()
+    /** #904: the text message of the playing service, empty when none. */
+    fun drmText(): String = OnAirNative.nativeDrmText()
     /** Which DRM audio service plays (short id 0..3). */
     fun drmSelect(shortId: Int) = OnAirNative.nativeDrmSelect(shortId)
     /** DRM (#645): one Journaline page ([objectId] < 0: the root); null when it has not arrived. */

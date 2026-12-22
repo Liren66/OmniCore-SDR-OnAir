@@ -2,25 +2,27 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // "Audio" (core/include/dect2/audio/audio_control.h, docs/AUDIO.md): one compact pop-up, reachable from every mode, with everything that shapes the
-// sound you hear: volume (remembered per mode), squelch (level / SNR / CTCSS / DCS, hysteresis, hang, tail), high-pass / low-pass, 5-band EQ with
-// presets, notch (manual and automatic), AGC, de-emphasis, stereo, clarifier / CW pitch, output device, latency, recorder, mute / solo of the
-// receivers, a level meter with a clip light and the audio spectrum + waterfall strip (click it to put the notch there).
+// sound you hear: the cleanup chain with its notches (audio_cleanup_ui.cpp), squelch (level / SNR / CTCSS / DCS, hysteresis, hang, tail),
+// high-pass / low-pass, 5-band EQ with presets, AGC, de-emphasis, stereo, clarifier / CW pitch, voice inversion (voice_inversion_ui.cpp), "Hear this
+// channel", output device, latency, which receiver plays, a level meter with a clip light and the audio spectrum + waterfall strip (click it to put
+// the notch there). The volume and the mute are beside its button and nowhere else.
 // The settings of a mode are saved in the preferences as one string, "acl.<family>"; the decoders always get the untouched sound.
+#include "../ui/kit/anim.h"
 #include "../ui/kit/kit.h"
 #include "../app.h"
 #include "state/presets_app.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
+#include "dect2/audio/audio_cleanup.h"
 #include "dect2/audio/audio_control.h"
-#include "dect2/audio/audio_rec.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/audio/audio_mirror.h"
 #include "dect2/audio/audiolevel.h"
-#include "dect2/source/iq_record.h"
 #include "ui/icons.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -40,7 +42,6 @@ struct State {
     double clipSeenAt = -100; unsigned lastClips = 0;
     float wf[kRows][kCols] = {};
     int wfRow = 0; double wfT = 0;
-    bool recGateOpenOnly = false;
 };
 State S;
 
@@ -67,6 +68,35 @@ void newModeDefaults(AudioControlSettings& s) {
 
 void savePrefs(int family) { plat::prefs().setS(keyFor(family).c_str(), audioControlToString(S.s)); }
 
+// up to 5.2 the General receiver, Shortwave and the airband had noise removers and audio filters of their own: their settings move here, once per mode
+bool adoptOldFilters(App& a, AudioControlSettings& s) {
+    auto& d = plat::prefs();
+    const std::string done = "acl.merged." + std::to_string(a.family);
+    const bool general = isGeneralFamily(a.family);
+    if ((!general && a.family != 26) || d.getB(done.c_str(), false)) return false;
+    d.setB(done.c_str(), true);
+    const int prof = audioCleanupProfileOf(a);
+    if (!general) {
+        if (d.getB("airNr", false)) audioCleanupNeural(prof, (float)d.getD("airNrStr", 80) / 100.f);
+        return false;
+    }
+    for (int dem = 0; dem < 16; dem++) {
+        const std::string n = std::to_string(dem);
+        if (d.getB(("genNrOn" + n).c_str(), false)) { audioCleanupNeural(prof, (float)d.getD(("genNrStr" + n).c_str(), 80) / 100.f); break; }
+    }
+    const float hp = (float)d.getD("genAfHp", 0), lp = (float)d.getD("genAfLp", 0), notch = (float)d.getD("genAfNotch", 0);
+    if (notch > 0) audioCleanupNotch(prof, notch, -1.f, false);
+    if (hp <= 0 && lp <= 0) return false;
+    if (!s.on) {   // the chain was off: only these two come on
+        const AudioControlSettings off;
+        s.eq = off.eq; s.deemph = off.deemph; s.agc = off.agc; s.sqKind = off.sqKind; s.stereo = off.stereo; s.shiftHz = off.shiftHz; s.cwToneHz = off.cwToneHz;
+        s.hp = s.lp = false; s.on = true;
+    }
+    if (hp > 0) { s.hp = true; s.hpHz = hp; }
+    if (lp > 0) { s.lp = true; s.lpHz = lp; }
+    return true;
+}
+
 void loadFamily(App& a) {
     S.curFamily = a.family;
     const AudioControlSettings d = audioControlDefaults(audioCleanupProfileOf(a));
@@ -74,7 +104,15 @@ void loadFamily(App& a) {
     const bool had = !str.empty();
     AudioControlSettings s = had ? audioControlFromString(str, d) : d;
     if (!had) { s.volume = a.volume; s.muted = a.muted; newModeDefaults(s); }   // a mode never visited starts at the volume you have now
+    s.recordOnlyOpen = false;   // "Skip silence" of the recorder does it
+    bool moved = adoptOldFilters(a, s);
+    if (s.notch || s.autoNotch) {   // the notches are in the cleanup only
+        if (s.on) audioCleanupNotch(audioCleanupProfileOf(a), s.notch ? s.notchHz : 0.f, std::clamp(std::log(60.f / std::max(2.f, s.notchQ)) / std::log(20.f), 0.f, 1.f), s.autoNotch);
+        s.notch = s.autoNotch = false;
+        moved = true;
+    }
     S.s = s;
+    if (moved) savePrefs(a.family);
     if (had) { a.volume = s.volume; a.muted = s.muted; push(a); }   // this mode's own volume
     S.savedVol = a.volume; S.savedMute = a.muted;
     S.devs = dect2::AudioOut::devices();
@@ -101,7 +139,7 @@ bool combo(const char* id, int& v, const char* const* names, int n, float w = 11
 }
 
 // the AF strip: spectrum line on top, waterfall under it; a click puts the notch on that frequency
-bool afStrip(float w, AudioControlSettings& s) {
+void afStrip(App& a, float w) {
     AudioControlConfig& cfg = AudioControlConfig::global();
     cfg.afWanted.store(true);
     const int rate = std::max(8000, cfg.afRate.load());
@@ -136,16 +174,17 @@ bool afStrip(float w, AudioControlSettings& s) {
         }
     }
     for (int k = 1; k < 8; k++) { dl->AddLine(ImVec2(xOf(k * 1000.f), p.y + hSpec - 4 * gUi), ImVec2(xOf(k * 1000.f), p.y + hSpec), IM_COL32(150, 160, 170, 255)); }
-    if (s.notch) dl->AddLine(ImVec2(xOf(s.notchHz), p.y), ImVec2(xOf(s.notchHz), p.y + hSpec + hWf), IM_COL32(255, 170, 60, 220), 1.5f);
-    const float an = cfg.statNotchHz.load();
-    if (s.autoNotch && an > 0) dl->AddLine(ImVec2(xOf(an), p.y), ImVec2(xOf(an), p.y + hSpec + hWf), IM_COL32(120, 200, 255, 220), 1.5f);
-    bool changed = false;
+    const dect2::AudioCleanupConfig& cc = dect2::AudioCleanupConfig::global();
+    const bool cleaning = cc.master.load();
+    const float mn = cc.notchHz.load();
+    if (cleaning && cc.notch.load()) dl->AddLine(ImVec2(xOf(mn), p.y), ImVec2(xOf(mn), p.y + hSpec + hWf), IM_COL32(255, 170, 60, 220), 1.5f);
+    const float an = cc.statNotchHz.load();
+    if (cleaning && cc.autoNotch.load() && an > 0) dl->AddLine(ImVec2(xOf(an), p.y), ImVec2(xOf(an), p.y + hSpec + hWf), IM_COL32(120, 200, 255, 220), 1.5f);
     if (ImGui::IsItemHovered()) {
         const float hz = std::min(maxHz, std::max(0.f, (ImGui::GetIO().MousePos.x - p.x) / w * maxHz));
         ImGui::SetTooltip(tr("%.0f Hz  (click: put the notch here)"), hz);
-        if (ImGui::IsItemClicked()) { s.notchHz = std::max(50.f, hz); s.notch = true; changed = true; }
+        if (ImGui::IsItemClicked()) audioCleanupNotch(audioCleanupProfileOf(a), std::max(50.f, hz), -1.f, false);
     }
-    return changed;
 }
 
 void meter(float w) {
@@ -175,41 +214,11 @@ void meter(float w) {
     const float lw = w - 34 * gUi;
     dl->AddRectFilled(p, ImVec2(p.x + lw, p.y + h), IM_COL32(30, 34, 40, 255), 2 * gUi);
     auto fx = [&](float db) { return p.x + lw * std::min(1.f, std::max(0.f, (db + 60.f) / 60.f)); };
-    dl->AddRectFilled(p, ImVec2(fx(rms), p.y + h), IM_COL32(90, 170, 120, 255), 2 * gUi);
+    dl->AddRectFilled(p, ImVec2(fx(anim::glide(ImGui::GetID("##acrms"), rms, 0.045f, 0.05f)), p.y + h), IM_COL32(90, 170, 120, 255), 2 * gUi);   // the level glides (ui/kit/anim.h)
     dl->AddLine(ImVec2(fx(pk), p.y), ImVec2(fx(pk), p.y + h), IM_COL32(255, 255, 255, 230), 2.f);
     const bool clipping = now - S.clipSeenAt < 2.0;
     dl->AddRectFilled(ImVec2(p.x + lw + 4 * gUi, p.y), ImVec2(p.x + w, p.y + h), clipping ? IM_COL32(220, 50, 40, 255) : IM_COL32(60, 40, 40, 255), 2 * gUi);
     dl->AddText(ImVec2(p.x + lw + 8 * gUi, p.y - 3 * gUi), IM_COL32(255, 255, 255, 200), "CLIP");
-}
-
-bool recordButton(App& a, AudioControlSettings& s) {
-    dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
-    const dect2::AudioRecStats rs = rec.stats();
-    bool changed = false;
-    if (rs.active) {
-        char b[96];
-        snprintf(b, sizeof b, "%s  %.1f s  %.1f MB###acrecstop", tr("Stop recording"), rs.seconds, rs.bytes / 1e6);
-        ImGui::PushStyleColor(ImGuiCol_Text, pal::badRed());
-        if (ImGui::SmallButton(b)) rec.stop();
-        ImGui::PopStyleColor();
-    } else {
-        ImGui::BeginDisabled(!a.engine.running());
-        kit::recordingsButton("ac"); ImGui::SameLine();
-        if (ImGui::SmallButton(tr("Record audio (WAV)"))) {
-            dect2::AudioRecOptions o;
-            o.format = dect2::AudioRecFormat::Wav;
-            const int m = a.engine.standardMode();
-            char tag[96]; snprintf(tag, sizeof tag, "OnAir SDR %s %.3f MHz", dect2::recordingModeId(m).c_str(), a.freqMhz);
-            o.tag = tag;
-            const std::string path = recordingsDir() + "/" + dect2::AudioRecorder::fileName(dect2::recordingModeId(m), a.freqMhz * 1e6, o.format);
-            std::string err;
-            if (!rec.start(path, o, err)) a.engine.log("audio recording failed: " + err);
-        }
-        ImGui::EndDisabled();
-    }
-    ImGui::SameLine(0, 8 * gUi);
-    changed |= sw(tr("only while the squelch is open"), s.recordOnlyOpen, tr("Nothing is written to the recording while the squelch holds the sound off."));
-    return changed;
 }
 
 const char* const kStereoN[] = {N_("Stereo"), N_("Mono"), N_("Swap L/R"), N_("Left only"), N_("Right only")};
@@ -218,9 +227,12 @@ const char* const kAgcN[] = {N_("Off"), N_("Fast"), N_("Slow")};
 const char* const kSqN[] = {N_("Off"), N_("Level"), N_("SNR (noise)"), N_("CTCSS tone"), N_("DCS code")};
 const char* const kEqN[] = {N_("Flat"), N_("Voice"), N_("Music"), N_("CW"), N_("Custom")};
 
-bool gDevOpen = false;
+const char* gDevOpen = nullptr;   // the tab to open at the start
+const char* gOpenTab = nullptr; int gOpenTabFrames = 0;
 
 }  // namespace
+
+void audioControlDevOpen(const char* tab) { gDevOpen = tab; }
 
 namespace {
 // The per-mode presets (app/state/presets_app.h) save and apply the audio settings of the mode on screen: the "audio.*" keys of
@@ -292,8 +304,8 @@ bool audioControlButton(App& a) {
     AudioControlSettings& s = S.s;
     bool open = false;
     ImGui::PushID("audioctl");
-    if (iconFlat(Ic::Wave, tr("Audio: squelch, filters, EQ, notch, AGC, output ...  (Alt+Up / Alt+Down: volume, Alt+M: mute)"), s.on)) ImGui::OpenPopup("##acpop2");
-    if (gDevOpen && ImGui::GetFrameCount() > 40) { gDevOpen = false; ImGui::OpenPopup("##acpop2"); }
+    if (iconFlat(Ic::Sliders, tr("Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)"), s.on || audioCleanupOn() || voiceInversionOn(), true)) ImGui::OpenPopup("##acpop2");
+    if (gDevOpen && ImGui::GetFrameCount() > 40) { gOpenTab = gDevOpen; gOpenTabFrames = 3; gDevOpen = nullptr; ImGui::OpenPopup("##acpop2"); }
     const ImVec2 bmax = ImGui::GetItemRectMax();
     bool changed = false;
     ImGui::SetNextWindowPos(ImVec2(bmax.x, bmax.y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1.f, 0.f));
@@ -301,22 +313,18 @@ bool audioControlButton(App& a) {
     if (ImGui::BeginPopup("##acpop2")) {
         open = true;
         bool c = false;
-        ImGui::TextUnformatted(tr("Audio"));
+        ImGui::TextUnformatted(tr("Sound"));
         ImGui::SameLine(0, 10 * gUi);
         ImGui::TextDisabled("%s", tr("settings are kept for this mode"));
-        // volume, mute, meter, spectrum
-        if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, tr(a.muted ? "Unmute" : "Mute"))) { a.muted = !a.muted; push(a); }
-        ImGui::SameLine(0, 4 * gUi);
-        float vol = a.volume * 100.f;
-        if (slider("##acvol", vol, 0, 100, "%.0f %%", 200)) { a.volume = vol / 100.f; push(a); }
-        ImGui::SameLine(0, 8 * gUi);
-        c |= sw(tr("Audio control on"), s.on, tr("Switches the whole chain below. Off: the sound is exactly as the mode makes it."));
         meter(ImGui::GetContentRegionAvail().x);
-        c |= afStrip(ImGui::GetContentRegionAvail().x, s);
-        c |= recordButton(a, s);
+        afStrip(a, ImGui::GetContentRegionAvail().x);
         ImGui::Separator();
+        auto flags = [](const char* tab) { return gOpenTab && gOpenTabFrames > 0 && !strcmp(gOpenTab, tab) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
+        auto chainSwitch = [&] { c |= sw(tr("Audio control on"), s.on, tr("Switches the whole chain below. Off: the sound is exactly as the mode makes it.")); };
         if (ImGui::BeginTabBar("##acpt")) {
+            if (ImGui::BeginTabItem(trw("Audio cleanup"), nullptr, flags("clean"))) { changed |= audioCleanupBody(a); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem(trw("Squelch"))) {
+                chainSwitch();
                 int k = (int)s.sqKind;
                 ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr("Type")); ImGui::SameLine();
                 if (combo("##sqk", k, kSqN, 5, 140)) {
@@ -354,6 +362,7 @@ bool audioControlButton(App& a) {
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(trw("Tone"))) {
+                chainSwitch();
                 c |= sw(tr("High-pass"), s.hp); ImGui::SameLine();
                 c |= slider("##hpf", s.hpHz, 20, 2000, "%.0f Hz", 130); ImGui::SameLine();
                 { int sl = s.hpSlope == 24 ? 1 : 0; const char* const n[] = {"12 dB", "24 dB"}; if (combo("##hps", sl, n, 2, 70)) { s.hpSlope = sl ? 24 : 12; c = true; } }
@@ -375,18 +384,13 @@ bool audioControlButton(App& a) {
                     }
                 }
                 ImGui::Separator();
-                c |= sw(tr("Notch"), s.notch); ImGui::SameLine();
-                c |= slider("##ntf", s.notchHz, 100, 6000, "%.0f Hz", 120); ImGui::SameLine();
-                c |= slider("##ntq", s.notchQ, 2, 40, "Q %.0f", 80);
-                c |= sw(tr("Auto notch"), s.autoNotch, tr("Finds a steady whistle and cuts it, following it as it drifts (an adaptive line enhancer)."));
-                { const float hz = AudioControlConfig::global().statNotchHz.load(); if (s.autoNotch && hz > 0) { ImGui::SameLine(); ImGui::TextDisabled(tr("cutting about %.0f Hz"), hz); } }
-                ImGui::Separator();
                 { int d = (int)s.deemph; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr("De-emphasis")); ImGui::SameLine(); if (combo("##de", d, kDeempN, 3, 80)) { s.deemph = (Deemph)d; c = true; } }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Leave off unless the mode does not de-emphasise by itself (FM broadcast: 50 us Europe, 75 us Americas)."));
                 { int st = (int)s.stereo; ImGui::SameLine(0, 14 * gUi); if (combo("##st", st, kStereoN, 5, 100)) { s.stereo = (StereoMode)st; c = true; } }
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(trw("Level"))) {
+                chainSwitch();
                 int g = (int)s.agc; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("AGC"); ImGui::SameLine();
                 if (combo("##agc", g, kAgcN, 3, 80)) { s.agc = (AgcMode)g; c = true; }
                 if (s.agc != AgcMode::Off) {
@@ -399,10 +403,10 @@ bool audioControlButton(App& a) {
                 float cw = s.cwToneHz > 0 ? s.cwToneHz : kCwNominalHz;
                 if (slider("##cwt", cw, 300, 1200, tr("CW tone %.0f Hz"), 200)) { s.cwToneHz = std::fabs(cw - kCwNominalHz) < 1.f ? 0.f : cw; c = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The pitch of the CW tone you hear. The receiver makes 700 Hz; this moves it."));
-                ImGui::Separator();
-                ImGui::TextDisabled("%s", tr("Noise reduction (spectral gating) is in Audio cleanup, the button next to this one."));
                 ImGui::EndTabItem();
             }
+            if (voiceInversionOffered(a) && ImGui::BeginTabItem(trw("Voice inversion"), nullptr, flags("inv"))) { changed |= voiceInversionBody(a); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem(trw("Listen"))) { listenGroupUi(a); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem(trw("Output"))) {
                 ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr("Device")); ImGui::SameLine();
                 ImGui::SetNextItemWidth(250 * gUi);
@@ -453,7 +457,6 @@ bool audioControlButton(App& a) {
                         char b[48]; snprintf(b, sizeof b, "RX %d", r->rxId);
                         if (pillButton(heard ? (std::string(b) + "  " + tr("solo")).c_str() : b, heard)) receiverHear(r->rxId);
                         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Solo: only this receiver's sound plays, the others are muted."));
-                        if (heard) { ImGui::SameLine(0, 6 * gUi); if (sw(tr("mute"), a.muted)) push(a); }
                         ImGui::PopID();
                     }
                 }
@@ -461,6 +464,7 @@ bool audioControlButton(App& a) {
             }
             ImGui::EndTabBar();
         }
+        if (gOpenTabFrames > 0 && --gOpenTabFrames == 0) gOpenTab = nullptr;
         ImGui::Separator();
         if (ImGui::SmallButton(tr("Reset audio to defaults"))) {
             const float v = s.volume; const bool m = s.muted; const std::string dev = s.device;

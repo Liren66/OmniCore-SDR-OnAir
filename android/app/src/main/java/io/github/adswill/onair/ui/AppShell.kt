@@ -18,22 +18,19 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,8 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -57,15 +56,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adswill.onair.LocalPalette
 import io.github.adswill.onair.LocalReducedMotion
-import io.github.adswill.onair.LocalTextFamily
 import io.github.adswill.onair.Modes
 import io.github.adswill.onair.Mono
 import io.github.adswill.onair.OnAirIconButton
 import io.github.adswill.onair.OnAirIcons
 import io.github.adswill.onair.R
+import io.github.adswill.onair.Sans
 import io.github.adswill.onair.TypeScale
 import io.github.adswill.onair.diag.CrashLog
-import io.github.adswill.onair.ui.settings.Battery
+import io.github.adswill.onair.ruleBelow
 import io.github.adswill.onair.ui.about.AboutScreen
 import io.github.adswill.onair.ui.log.LogScreen
 import io.github.adswill.onair.ui.modes.ModePickerScreen
@@ -74,22 +73,17 @@ import io.github.adswill.onair.ui.nav.Dest
 import io.github.adswill.onair.ui.nav.Navigator
 import io.github.adswill.onair.ui.onboarding.OnboardingScreen
 import io.github.adswill.onair.ui.panels.PanelHost
+import io.github.adswill.onair.ui.panels.PanelPlace
 import io.github.adswill.onair.ui.radio.RadioScreen
 import io.github.adswill.onair.ui.receiver.ReceiverScreen
+import io.github.adswill.onair.ui.settings.Battery
 import io.github.adswill.onair.ui.settings.SettingsScreen
 
-private class TopItem(val dest: Dest, val label: Int, val icon: ImageVector)
-
-private val topItems = listOf(
-    TopItem(Dest.RECEIVER, R.string.tab_receiver, OnAirIcons.Spectrum),
-    TopItem(Dest.PANELS, R.string.tab_results, OnAirIcons.Panels),
-    TopItem(Dest.MODES, R.string.tab_mode, OnAirIcons.Modes),
-    TopItem(Dest.RADIO, R.string.tab_radio, OnAirIcons.Radio),
-    TopItem(Dest.SETTINGS, R.string.tab_settings, OnAirIcons.Settings),
-)
+/** The tabs, in order. Found is left out where the panels sit next to the spectrum. */
+private val topItems = listOf(Dest.RECEIVER to R.string.tab_listen, Dest.MODES to R.string.tab_modes, Dest.PANELS to R.string.tab_found, Dest.RADIO to R.string.tab_radio)
 
 /**
- * The app shell: adaptive navigation (bottom bar on phones in portrait, rail in landscape and on tablets), the back stack, deep
+ * The app shell: four text tabs (along the bottom on phones in portrait, down the side in landscape and on tablets), the back stack, deep
  * links, the error and crash banners, edge-to-edge insets and the first-run guide.
  *
  * @param pendingLink an `onair://` link the activity received (launch or onNewIntent); handled once, then [onLinkHandled].
@@ -103,7 +97,7 @@ fun OnAirApp(vm: ReceiverViewModel, pickFile: () -> Unit, pendingLink: String? =
     val uiLoaded by vm.uiLoaded.collectAsStateWithLifecycle()
     val nav = rememberSaveable(saver = Navigator.Saver) { Navigator() }
     val ask = rememberPermissionRequest(ctx)
-    // the play button: the first start asks for the notification permission (the foreground service shows one); it starts either way
+    // the Start button: the first start asks for the notification permission (the foreground service shows one); it starts either way
     val toggle = { if (!st.active && vm.shouldAskNotifications()) ask(listOf(AppPermission.NOTIFICATIONS)) { vm.toggle() } else vm.toggle() }
     var crashBanner by remember { mutableStateOf(CrashLog.hasUnseen(ctx)) }
     val names = stringArrayResource(R.array.mode_names).toList()
@@ -144,7 +138,7 @@ private fun MainShell(
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val st by vm.state.collectAsStateWithLifecycle()
-    val items = if (layout.twoPane) topItems.filter { it.dest != Dest.PANELS } else topItems
+    val items = if (layout.twoPane) topItems.filter { it.first != Dest.PANELS } else topItems
     val selected = nav.selectedTop.let { if (layout.twoPane && it == Dest.PANELS) Dest.RECEIVER else it }
     val content = @Composable { m: Modifier ->
         Column(m) {
@@ -163,38 +157,37 @@ private fun MainShell(
     }
     if (layout.useRail) {
         Row(Modifier.fillMaxSize()) {
-            NavigationRail(containerColor = p.rail, contentColor = p.text) {
-                for (item in items) NavigationRailItem(
-                    selected = selected == item.dest, onClick = { nav.navigate(item.dest) },
-                    icon = { Icon(item.icon, contentDescription = null) }, label = { NavLabel(item.label) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = p.accent, selectedTextColor = p.accent, indicatorColor = p.selected,
-                        unselectedIconColor = p.muted, unselectedTextColor = p.muted,
-                    ),
-                )
-            }
+            Column(
+                Modifier.width(88.dp).fillMaxHeight().background(p.panel).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).verticalScroll(rememberScrollState()),
+            ) { for ((dest, label) in items) Tab(stringResource(label), selected == dest, vertical = true, Modifier.fillMaxWidth()) { nav.navigate(dest) } }
             Box(Modifier.width(1.dp).fillMaxHeight().background(p.border))
-            content(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End)))
+            content(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)))
         }
     } else {
         Column(Modifier.fillMaxSize()) {
             content(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
-            NavigationBar(containerColor = p.rail, contentColor = p.text, tonalElevation = 0.dp) {
-                for (item in items) NavigationBarItem(
-                    selected = selected == item.dest, onClick = { nav.navigate(item.dest) },
-                    icon = { Icon(item.icon, contentDescription = null) }, label = { NavLabel(item.label) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = p.accent, selectedTextColor = p.accent, indicatorColor = p.selected,
-                        unselectedIconColor = p.muted, unselectedTextColor = p.muted,
-                    ),
-                )
+            Column(Modifier.fillMaxWidth().background(p.panel).windowInsetsPadding(WindowInsets.navigationBars)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+                Row(Modifier.fillMaxWidth()) { for ((dest, label) in items) Tab(stringResource(label), selected == dest, vertical = false, Modifier.weight(1f)) { nav.navigate(dest) } }
             }
         }
     }
 }
 
+/** One text tab; the chosen one has the accent line on its edge. */
 @Composable
-private fun NavLabel(res: Int) = Text(stringResource(res), fontFamily = LocalTextFamily.current, fontSize = TypeScale.CAPTION.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun Tab(text: String, on: Boolean, vertical: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        modifier.heightIn(min = 52.dp).selectable(on, role = Role.Tab, onClick = onClick).drawBehind {
+            val w = 2.dp.toPx()
+            if (on) drawRect(p.accent, size = if (vertical) Size(w, size.height) else Size(size.width, w))
+        }.padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (on) p.bright else p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 @Composable
 private fun Destination(vm: ReceiverViewModel, nav: Navigator, pickFile: () -> Unit, toggle: () -> Unit, modifier: Modifier) {
@@ -204,17 +197,15 @@ private fun Destination(vm: ReceiverViewModel, nav: Navigator, pickFile: () -> U
         when (d) {
             Dest.RECEIVER, Dest.ONBOARDING -> ReceiverScreen(vm, onModeClick = { nav.navigate(Dest.MODES) }, onToggle = toggle, modifier = Modifier.fillMaxSize())
             Dest.PANELS -> if (layout.twoPane) ReceiverScreen(vm, onModeClick = { nav.navigate(Dest.MODES) }, onToggle = toggle, modifier = Modifier.fillMaxSize())
-                else Column(Modifier.fillMaxSize()) {
-                    // the panels full screen, with the receiver header on top so tuning stays at hand
-                    io.github.adswill.onair.ui.receiver.ReceiverHeader(vm, compact = true, onModeClick = { nav.navigate(Dest.MODES) }, onToggle = toggle)
-                    PanelHost(vm, Modifier.weight(1f).fillMaxWidth())
-                }
+                else PanelHost(vm, Modifier.fillMaxSize(), PanelPlace.FOUND)
             Dest.MODES -> ModePickerScreen(vm, onPicked = { nav.navigate(Dest.RECEIVER) }, modifier = Modifier.fillMaxSize())
-            Dest.RADIO -> RadioScreen(vm, pickFile, Modifier.fillMaxSize())
-            Dest.SETTINGS -> SettingsScreen(
-                vm, onOpenLog = { nav.navigate(Dest.LOG) }, onOpenAbout = { nav.navigate(Dest.ABOUT) }, onOpenCodecs = { nav.navigate(Dest.CODECS) }, onOpenFoxHunt = { nav.navigate(Dest.FOXHUNT) },
-                onRunSetup = { vm.restartOnboarding() }, modifier = Modifier.fillMaxSize(),
-            )
+            Dest.RADIO -> RadioScreen(vm, pickFile, onOpenSettings = { nav.navigate(Dest.SETTINGS) }, onOpenFoxHunt = { nav.navigate(Dest.FOXHUNT) }, modifier = Modifier.fillMaxSize())
+            Dest.SETTINGS -> Secondary(stringResource(R.string.tab_settings), nav) { m ->
+                SettingsScreen(
+                    vm, onOpenLog = { nav.navigate(Dest.LOG) }, onOpenAbout = { nav.navigate(Dest.ABOUT) }, onOpenCodecs = { nav.navigate(Dest.CODECS) },
+                    onRunSetup = { vm.restartOnboarding() }, modifier = m,
+                )
+            }
             Dest.LOG -> Secondary(stringResource(R.string.log_title), nav) { LogScreen(vm, it) }
             Dest.ABOUT -> Secondary(stringResource(R.string.about_title), nav) { AboutScreen(vm, it) }
             Dest.FOXHUNT -> Secondary(stringResource(R.string.fox_title), nav) { io.github.adswill.onair.ui.panels.walkdf.FoxHuntScreen(vm, it) }
@@ -228,9 +219,9 @@ private fun Destination(vm: ReceiverViewModel, nav: Navigator, pickFile: () -> U
 private fun Secondary(title: String, nav: Navigator, content: @Composable (Modifier) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(p.window), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(p.panel).ruleBelow(p.border), verticalAlignment = Alignment.CenterVertically) {
             OnAirIconButton(OnAirIcons.Back, stringResource(R.string.back), framed = false) { nav.back() }
-            Text(title, color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.TITLE.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            Text(title, color = p.text, fontFamily = Sans, fontSize = TypeScale.TITLE.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         }
         content(Modifier.weight(1f).fillMaxWidth())
     }
@@ -240,7 +231,7 @@ private fun Secondary(title: String, nav: Navigator, content: @Composable (Modif
 private fun Banner(text: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     val p = LocalPalette.current
     Text(
-        text, Modifier.fillMaxWidth().background(p.panel).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+        text, Modifier.fillMaxWidth().background(p.panel).ruleBelow(p.border).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
         color = color, fontFamily = Mono, fontSize = TypeScale.SMALL.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
     )
 }

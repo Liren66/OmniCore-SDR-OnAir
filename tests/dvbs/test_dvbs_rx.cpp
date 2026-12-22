@@ -50,6 +50,21 @@ int main() {
         printf("%s: %llu packets, first after %.2f s, MER %.1f dB, symbol rate %.1f Hz, LDPC iterations %.1f\n", what, (unsigned long long)r.good, r.firstPacketSecs, r.tel.merDb, r.tel.symbolRate, r.tel.ldpcIterAvg);
     }
 
+    // ---- Wide DVB-S2 carrier: interpolate or decimate to two samples/symbol, including partial mixer blocks.
+    for (double fs : {48e6, 61.44e6}) {
+        RunConfig rc = makeRun(2, kQpsk, 8, 24.76e6, fs, 10.0, 1.0);
+        rc.manualRs = rc.sig.tx.symbolRate;
+        rc.rollOffHint = rc.sig.tx.rollOff;
+        rc.sig.cfoHz = 300e3;
+        rc.chunkPattern = {65533, 32771};
+        const RunResult r = runCase(rc);
+        char what[64];
+        snprintf(what, sizeof what, "DVB-S2 QPSK 5/6 at %.2f Msps", fs / 1e6);
+        expectClean(r, what, dvbsNetBitrate(rc.sig.tx) / 1504.0 * 0.35, 0.60);
+        CHECK(r.tel.tsLock && r.tel.codeRate == "5/6", "%s: %s", what, dvbsSummary(r.tel).c_str());
+        printf("%s: %llu packets, first after %.2f s\n", what, (unsigned long long)r.good, r.firstPacketSecs);
+    }
+
     // ---- DVB-S2 frame variants: short frames, pilots, both
     for (int v = 1; v < 4; v++) {
         RunConfig rc = makeRun(2, k8psk, 5, 2e6, 4e6, s2QefEsN0(k8psk, 5, false) + 4.0, 3.0);
@@ -85,6 +100,20 @@ int main() {
         expectClean(r, what, dvbsNetBitrate(rc.sig.tx) / 1504.0 * 1.8, 1.0);
         CHECK(std::fabs(r.tel.rollOff - ro) < 0.011 && r.tel.rollOffSource >= 1, "%s: roll-off %.2f (source %d)", what, r.tel.rollOff, r.tel.rollOffSource);
         printf("%s: %llu packets, roll-off %.2f (source %d)\n", what, (unsigned long long)r.good, r.tel.rollOff, r.tel.rollOffSource);
+    }
+
+    // ---- automatic PLS Gold code detection (pilots on, receiver in default auto mode)
+    for (int code : {262140, 131070}) {
+        RunConfig rc = makeRun(2, k16apsk, 5, 2e6, 4e6, s2QefEsN0(k16apsk, 5, false) + 4.0, 3.0);
+        rc.sig.tx.pilots = true;
+        rc.sig.tx.plScramble = code;
+        rc.sig.inverted = (code == 131070);
+        const RunResult r = runCase(rc);
+        char what[64];
+        snprintf(what, sizeof what, "DVB-S2 16APSK 2/3 pilots Gold %d%s", code, rc.sig.inverted ? " inv" : "");
+        expectClean(r, what, dvbsNetBitrate(rc.sig.tx) / 1504.0 * 1.6, 1.2);
+        CHECK(r.tel.plScramblingCode == code && r.tel.tsLock, "%s: detected code %d (wanted %d); %s", what, r.tel.plScramblingCode, code, dvbsSummary(r.tel).c_str());
+        printf("%s: %llu packets, detected Gold %d, first after %.2f s\n", what, (unsigned long long)r.good, r.tel.plScramblingCode, r.firstPacketSecs);
     }
 
     printf(fails ? "dvbs rx: FAILED (%d)\n" : "dvbs rx: ok\n", fails);

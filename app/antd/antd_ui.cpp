@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Antenna designer: a wire antenna modeller in the spirit of the NEC-based programs. Pick a template (or import a NEC deck, or draw
+// Analyse > Antenna designer: a wire antenna modeller in the spirit of the NEC-based programs. Pick a template (or import a NEC deck, or draw
 // wires in the 3D view), see the impedance and SWR across a band, the radiation pattern in 3D and as azimuth / elevation cuts, the gain,
 // front to back, beamwidth, take-off angle and efficiency, the current on every wire; trim or optimise the dimensions; calculators for the
-// feed side; export the pattern for Tools > Propagation (docs/ANTENNA.md). The solver is core/include/dect2/antd/antd.h (method of moments).
+// feed side; export the pattern for Analyse > Propagation (docs/ANTENNA.md). The solver is core/include/dect2/antd/antd.h (method of moments).
 #include "antd_ui.h"
+#include "../ui/typography.h"
 #include "../gfx/colormap.h"
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/u8file.h"
 #include <algorithm>
 #include <atomic>
@@ -97,6 +99,11 @@ struct State {
     ~State() { cancel = true; if (th.joinable()) th.join(); }
 };
 State S;
+const dect2::exitstop::AtExit gStop([] {   // before the tables it works with are gone
+    S.cancel = true; S.opt.stop = true;
+    if (S.th.joinable()) S.th.join();
+    if (S.opt.th.joinable()) S.opt.th.join();
+});
 
 double now() { return ImGui::GetTime(); }
 void touch(bool sweepToo = true) { S.dirty = true; if (sweepToo) S.sweepDirty = true; S.lastEdit = now(); if (S.busy) S.cancel = true; }
@@ -623,7 +630,7 @@ void wiresTab() {
             S.selWire = -1; ch = true;
         }
     }
-    if (ImGui::CollapsingHeader("Add a wire")) {
+    if (typo::collapsingHeader("Add a wire")) {
         const char* lb[6] = {"x1##n", "y1##n", "z1##n", "x2##n", "y2##n", "z2##n"};
         for (int k = 0; k < 6; ++k) { if (k % 3) ImGui::SameLine(); lenInput(lb[k], &S.nw[k]); }
         double rr = S.u.rad(S.nw[6]);
@@ -644,7 +651,7 @@ void wiresTab() {
             }
         }
     }
-    if (ImGui::CollapsingHeader("Move, mirror, array")) {
+    if (typo::collapsingHeader("Move, mirror, array")) {
         lenInput("dx##mv", &S.moveBy[0]); ImGui::SameLine(); lenInput("dy##mv", &S.moveBy[1]); ImGui::SameLine(); lenInput("dz##mv", &S.moveBy[2]);
         if (ImGui::Button("Move all")) { ad::translate(m, Vec3(S.moveBy[0], S.moveBy[1], S.moveBy[2])); ch = true; }
         ImGui::SameLine();
@@ -668,7 +675,7 @@ void wiresTab() {
             ad::arrayCopy(m, all, S.arrN, Vec3(S.arrStep[0], S.arrStep[1], S.arrStep[2])); ch = true;
         }
     }
-    if (ImGui::CollapsingHeader("Feeds, loads, lines", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader("Feeds, loads, lines", ImGuiTreeNodeFlags_DefaultOpen)) {
         const int nwires = (int)m.wires.size();
         for (size_t i = 0; i < m.sources.size(); ++i) {
             ad::Source& s = m.sources[i];
@@ -689,7 +696,11 @@ void wiresTab() {
             bool vc = ImGui::InputDouble("V##s", &mag, 0, 0, "%.2f");
             ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi);
             vc |= ImGui::InputDouble("deg##s", &ph, 0, 0, "%.0f");
-            if (vc) { s.volts = std::polar(std::max(mag, 1e-6), ph * ad::kPi / 180); ch = true; }
+            if (vc) {   // an extreme value made the voltage "not a number", and the next edit then aborted in std::polar
+                if (!std::isfinite(mag)) mag = 1;
+                if (!std::isfinite(ph)) ph = 0;
+                s.volts = std::polar(std::clamp(mag, 1e-6, 1e9), std::fmod(ph, 360.0) * ad::kPi / 180); ch = true;
+            }
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) { m.sources.erase(m.sources.begin() + i); ch = true; ImGui::PopID(); break; }
             ImGui::PopID();
@@ -880,7 +891,7 @@ void filesTab() {
     if (ImGui::Button("Export the pattern for Propagation")) {
         ad::Model m = S.res.m; m.name = S.name;
         const std::string p = antennaDir() + "/" + safeName(S.name) + ".csv";
-        S.msg = writeText(p, ad::writePatternCsv(m, S.res.sol, 5, 5)) ? "saved " + p + " (Tools > Propagation reads this folder)" : "could not write " + p;
+        S.msg = writeText(p, ad::writePatternCsv(m, S.res.sol, 5, 5)) ? "saved " + p + " (Analyse > Propagation reads this folder)" : "could not write " + p;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The pattern at the selected frequency, 5-degree grid, compass azimuth (+y = north, +x = east); docs/ANTENNA.md");
     ImGui::SameLine();

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Software-renderer detection, low-power drawing, the frame-rate floor and frame-time statistics (render_caps.h, docs/PERF-LINUX.md).
+#include "../ui/kit/kit.h"
 #include "render_caps.h"
 #include "app.h"
 #include <cstdio>
@@ -73,6 +74,9 @@ bool software() { return gSoftware; }
 const char* rendererName() { return gRenderer.c_str(); }
 void forceLowPower(bool on) { force(); gForce = on ? 1 : 0; }
 void setUnpaced(bool on) { gUnpaced = on; }
+static bool gNoVsync = false;
+void setNoVsync(bool on) { gNoVsync = on; }
+bool noVsync() { return gNoVsync; }
 bool lowPowerDraw() { return lowPowerWanted(choice(), force()); }
 int lowPowerChoice() { return choice(); }
 void setLowPowerChoice(int c) {
@@ -122,22 +126,19 @@ double frameStart() { return gLastStart; }
 
 void hintWindow(App&) {
     if (!showHint(gSoftware, choice(), force())) return;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float w = std::min(vp->WorkSize.x - 16 * gUi, 460 * gUi);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 8 * gUi, vp->WorkPos.y + vp->WorkSize.y - 40 * gUi), ImGuiCond_Always, ImVec2(1, 1));
-    ImGui::SetNextWindowSize(ImVec2(w, 0));
-    if (!ImGui::Begin("##swrenderhint", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)) { ImGui::End(); return; }
+    // one row of the notice strip above the status line (kit::noticeSlot), so it covers nothing; the explanation is in the tooltip
+    if (!ImGui::Begin("##swrenderhint", nullptr, kit::noticeSlot("##swrenderhint"))) { ImGui::End(); return; }
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Performance"));
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled(tr("OpenGL runs in software here (%s): the processor draws every frame, beside the receiver."), gRenderer.c_str());
-    ImGui::TextUnformatted(tr("Low-power drawing lowers the frame rate and simplifies the aircraft map (no trails, labels only for the selected aircraft). "
-                              "Installing the graphics driver for your GPU is the real fix."));
-    ImGui::PopTextWrapPos();
-    if (ImGui::Button(tr("Use low-power drawing"))) setLowPowerChoice(On);
+    ImGui::SameLine();   // the choices first: a narrow window or large text cuts only the end of the sentence after them
+    if (ImGui::SmallButton(tr("Use low-power drawing"))) setLowPowerChoice(On);
     ImGui::SameLine();
-    if (ImGui::Button(tr("Keep full drawing"))) setLowPowerChoice(Off);
-    ImGui::TextDisabled("%s", tr("View > Low-power drawing changes it later."));
+    if (ImGui::SmallButton(tr("Keep full drawing"))) setLowPowerChoice(Off);
+    ImGui::SameLine();
+    ImGui::TextDisabled(tr("OpenGL runs in software here (%s): the processor draws every frame, beside the receiver."), gRenderer.c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s\n%s", tr("Low-power drawing lowers the frame rate and simplifies the aircraft map (no trails, labels only for the selected aircraft). "
+                                       "Installing the graphics driver for your GPU is the real fix."), tr("View > Low-power drawing changes it later."));
     ImGui::End();
 }
 

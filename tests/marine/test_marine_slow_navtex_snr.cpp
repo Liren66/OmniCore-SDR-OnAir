@@ -27,6 +27,8 @@ int main() {
             if (sc.exact < 5 && firstFail[fade] == 99) firstFail[fade] = snr;       // about 5.5 messages are sent in 100 s
             if (!fade && snr >= -4) { CHECK(sc.exact >= 5 && cer < 0.005, "no fading, %.1f dB: %d exact, CER %.4f", snr, sc.exact, cer); }
             if (fade && snr >= 6) { CHECK(sc.exact >= 5, "fading, %.1f dB: %d exact", snr, sc.exact); }
+            if (fade && snr >= 0 && cer >= 0.05)
+                for (const auto& m : o.tel.navtex) printf("    %s%s x%d: %s\n", m.header.c_str(), m.complete ? "" : " (cut)", (int)m.repeats, m.text.c_str());
             if (fade && snr >= 0) { CHECK(cer < 0.05, "fading, %.1f dB: CER %.4f", snr, cer); }
         }
     }

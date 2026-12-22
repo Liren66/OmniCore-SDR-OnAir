@@ -211,5 +211,14 @@ int main() {
     testTables();
     for (long i = 0; i < iters; i++) { testFac(); testSdc(); testAac(); testMisc(); }
     printf("drm proto: ok: fac %ld sdc %ld sdc-other %ld sdc-crc %ld aac bad %ld good %ld group %ld text %ld segment %ld\n", okc[0], okc[1], okc[2], okc[3], okc[4], okc[5], okc[6], okc[7], okc[8]);
-    return golden::check("drm_proto_rs", dig, 0x9214822683311cdfull, !getenv("ONAIR_DIFF_ITERS"));
+    // SDC type 12 carries an ISO 639-2 code: the receiver shows its name ("chi" was shown as is, Discord 2026-12-20)
+    const struct { const char* iso; const char* fac; const char* want; } kLang[] = {
+        {"chi", "", "Chinese"}, {"zho", "Mandarin", "Chinese"}, {"ger", "-", "German"}, {"xyz", "Hindi", "Hindi"}, {"xyz", "", "XYZ"}, {"---", "Arabic", "Arabic"}, {"", "", ""},
+    };
+    for (const auto& k : kLang) {
+        const std::string got = A::sdcLanguageName(k.iso, k.fac);
+        if (got != k.want) { fprintf(stderr, "FAIL sdcLanguageName(\"%s\", \"%s\") = \"%s\", want \"%s\"\n", k.iso, k.fac, got.c_str(), k.want); return 1; }
+    }
+    // Type 5 ignores incomplete packet descriptors and clears stale fields on packet framing changes.
+    return golden::check("drm_proto_rs", dig, 0x0d1f56f7340dc9fbull, !getenv("ONAIR_DIFF_ITERS"));
 }

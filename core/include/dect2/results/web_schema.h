@@ -19,6 +19,10 @@ namespace webschema {
 bool panelJson(const RxTelemetry& rx, std::string& out, size_t maxBytes = 256 * 1024);
 // The mode's own block alone (the generated exporter); false: no schema for this standard
 bool putModeFields(const RxTelemetry& rx, int standard, std::string& out);
+// RxTelemetry's own members (not the modes' structs), as one object: the TV modes keep their results there
+void putTopFields(const RxTelemetry& rx, std::string& out);
+// panelJson() plus "top": what a desktop app on an OnAir server reads back (dect2/results/web_import.h) to fill its own screens
+bool panelJsonFull(const RxTelemetry& rx, std::string& out, size_t maxBytes = 1024 * 1024);
 // The schema of a standard's own block: a JSON array of {"n":name,"k":kind,"l":label,"u":unit?,"s":row struct?,"map":{...}?}; nullptr: none.
 // Kinds: num, bool, text, list (numbers), lines (strings), table (rows of a struct), const (I/Q points), obj (a nested block), image (a PNG data URL).
 const char* schemaJson(int standard);

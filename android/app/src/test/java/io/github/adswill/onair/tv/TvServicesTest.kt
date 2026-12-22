@@ -82,8 +82,9 @@ class TvServicesTest {
         val privAac = TvStream(1, 6, "AAC", "audio", "", 0.0, false)
         assertEquals(AudioFormat.AAC_LATM, audioFormatOf(privAac, byteArrayOf(0x56, 0xE1.toByte())))
         assertEquals(AudioFormat.AAC_ADTS, audioFormatOf(privAac, byteArrayOf(0xFF.toByte(), 0xF1.toByte())))
-        assertNull(audioFormatOf(TvStream(1, 6, "AC-4", "audio", "", 0.0, false)))
-        assertTrue(audioPlayability(TvStream(1, 6, "AC-4", "audio", "", 0.0, false), typical) is Playability.NotHandled)
+        assertEquals(AudioFormat.AC4, audioFormatOf(TvStream(1, 6, "AC-4", "audio", "", 0.0, false)))
+        assertTrue(audioPlayability(TvStream(1, 6, "AC-4", "audio", "", 0.0, false), typical) is Playability.NoDecoder)
+        assertTrue(audioPlayability(TvStream(1, 6, "MPEG-H", "audio", "", 0.0, false), typical) is Playability.NotHandled)
         assertTrue(videoPlayability(TvStream(1, 0x42, "AVS", "video", "", 0.0, false), typical) is Playability.NotHandled)
     }
 
@@ -94,6 +95,7 @@ class TvServicesTest {
         }
         val avs = TvStream(1, 0x42, "AVS", "video", "", 0.0, false)
         val ac3 = TvStream(2, 6, "AC-3", "audio", "", 0.0, false)
+        val ac4 = TvStream(3, 6, "AC-4", "audio", "eng", 0.0, false)
         assertTrue(videoPlayability(avs, withAddon()) is Playability.NotHandled)
         assertTrue(videoPlayability(avs, withAddon("ac3")) is Playability.NotHandled)   // another decoder of the add-on is no AVS+
         assertEquals(ADDON_DECODER, (videoPlayability(avs, withAddon("avsplus")) as Playability.Plays).decoder)
@@ -101,6 +103,8 @@ class TvServicesTest {
         assertTrue(audioPlayability(ac3, withAddon()) is Playability.NoDecoder)
         assertEquals(ADDON_DECODER, (audioPlayability(ac3, withAddon("ac3")) as Playability.Plays).decoder)
         assertTrue(audioPlayability(ac3, withAddon("eac3")) is Playability.NoDecoder)
+        assertTrue(audioPlayability(ac4, withAddon()) is Playability.NoDecoder)
+        assertEquals(ADDON_DECODER, (audioPlayability(ac4, withAddon("ac4")) as Playability.Plays).decoder)
         // the phone's own decoder is preferred
         assertEquals("dec.audio/ac3", (audioPlayability(ac3, object : DecoderCatalog {
             override fun decoderFor(mime: String) = "dec.$mime"
@@ -145,7 +149,8 @@ class TvServicesTest {
             stream(259, 0x06, "DVB subtitles", "subtitles", "chi"), stream(260, 0x0B, "DSM-CC", "data"), stream(261, 0x05, "private", "data"))
         assertEquals(listOf(259), tvb.subtitles.map { it.pid })
         assertEquals(listOf(260), tvb.interactive.map { it.pid })
-        assertEquals("CHI - DVB subtitles - not supported yet", subtitleTrackText(tvb.subtitleTracks[0], "Unknown language", "hearing impaired", "not supported yet"))
+        assertEquals("CHI - DVB subtitles", subtitleTrackText(tvb.subtitleTracks[0], "Unknown language", "hearing impaired", "not supported yet"))
+        assertTrue(tvb.subtitleTracks[0].supported)
         assertTrue(interactiveLabel(tvb.interactive[0]).contains("not supported on this phone"))
         assertEquals("chi AC-3 (needs a decoder: this phone has none)", audioLabel(tvb.audio[0], typical))
         assertEquals("chi AC-3", audioLabel(tvb.audio[0], all.let { s -> DecoderCatalog { m -> if (m in s) "dec" else null } }))
@@ -157,14 +162,18 @@ class TvServicesTest {
     @Test fun subtitleTracksComeFromTheDescriptorsAndTheLanguageIsPicked() {
         val json = """{"packets":1,"services":[{"id":1,"name":"TVB","streams":[
             {"pid":300,"type":6,"codec":"DVB subtitles","kind":"subtitles","lang":"chs","subs":[
-              {"lang":"chs","name":"Chinese (simplified)","kind":"DVB subtitles","hi":false,"ttx":false,"page":1},
-              {"lang":"cht","name":"Chinese (traditional)","kind":"DVB subtitles","hi":true,"ttx":false,"page":2}]},
+              {"lang":"chs","name":"Chinese (simplified)","kind":"DVB subtitles","hi":false,"ttx":false,"page":1,"anc":1},
+              {"lang":"cht","name":"Chinese (traditional)","kind":"DVB subtitles","hi":true,"ttx":false,"page":2,"anc":3}]},
             {"pid":301,"type":6,"codec":"Teletext","kind":"teletext","lang":"eng","subs":[
-              {"lang":"eng","name":"English","kind":"Teletext subtitles","hi":false,"ttx":true,"page":888},
-              {"lang":"eng","name":"English","kind":"Teletext initial page","hi":false,"ttx":true,"page":100}]}]}]}"""
+              {"lang":"eng","name":"English","kind":"Teletext subtitles","hi":false,"ttx":true,"page":888,"anc":0},
+              {"lang":"eng","name":"English","kind":"Teletext initial page","hi":false,"ttx":true,"page":100,"anc":0}]}]}]}"""
         val tracks = TvMux.parse(json).services[0].subtitleTracks
         assertEquals(3, tracks.size)   // the teletext initial page is not a subtitle
-        assertEquals("Chinese (traditional) - DVB subtitles (hearing impaired) - not supported yet", subtitleTrackText(tracks[1], "?", "hearing impaired", "not supported yet"))
+        assertTrue(tracks[0].supported)
+        assertTrue(tracks[1].supported)
+        assertEquals(3, tracks[1].entry.ancPage)
+        assertEquals(false, tracks[2].supported)
+        assertEquals("Chinese (traditional) - DVB subtitles (hearing impaired)", subtitleTrackText(tracks[1], "?", "hearing impaired", "not supported yet"))
         assertEquals("English - Teletext subtitles 888 - not supported yet", subtitleTrackText(tracks[2], "?", "hearing impaired", "not supported yet"))
         assertNull(pickSubtitle(tracks, emptyList(), null))                       // nothing preferred: off
         assertEquals(tracks[0].key, pickSubtitle(tracks, listOf("zho"), null)?.key)   // CHS satisfies a preferred Chinese, normal before hearing impaired
@@ -174,5 +183,27 @@ class TvServicesTest {
         assertEquals("zho", subtitleLangKey("CHT")); assertEquals("deu", subtitleLangKey("ger"))
         val plain = svc(2, "X", sub(5, "ger", hi = true))
         assertEquals(1, plain.subtitleTracks.size)
+    }
+}
+
+/** The file info of a transport stream played from disk (#498): a T2-MI feed lists its PLPs, a bad answer is null. */
+class TvFileInfoTest {
+    @org.junit.Test fun t2miFileListsItsPlps() {
+        val f = TvFileInfo.parse("kcb.ts", """{"t2mi":true,"pid":4096,"plp":1,"plps":[0,1,2],"duration":12.5}""")!!
+        org.junit.Assert.assertTrue(f.t2mi)
+        org.junit.Assert.assertEquals(4096, f.t2miPid)
+        org.junit.Assert.assertEquals(1, f.plp)
+        org.junit.Assert.assertEquals(listOf(0, 1, 2), f.plps)
+        org.junit.Assert.assertEquals(12.5, f.durationSec, 1e-9)
+        org.junit.Assert.assertEquals("kcb.ts", f.name)
+    }
+    @org.junit.Test fun plainFileHasNoPlps() {
+        val f = TvFileInfo.parse("a.ts", """{"t2mi":false,"pid":-1,"plp":-1,"plps":[],"duration":0}""")!!
+        org.junit.Assert.assertFalse(f.t2mi)
+        org.junit.Assert.assertTrue(f.plps.isEmpty())
+    }
+    @org.junit.Test fun failureIsNull() {
+        org.junit.Assert.assertNull(TvFileInfo.parse("x.ts", ""))
+        org.junit.Assert.assertNull(TvFileInfo.parse("x.ts", "[1,2]"))
     }
 }

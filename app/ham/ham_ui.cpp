@@ -7,11 +7,13 @@
 // (ham_log_ui.cpp, ham_map_ui.cpp, ham_setup_ui.cpp). The logic is in core/include/dect2/ham/ (tested). Transmission goes only through the
 // slot scheduler below and HamSlotTx, behind the gate hamTxAllowed (explicit Arm; no licence, a band outside the amateur bands, a country plan miss are warnings): docs/HAM_PLAN.md.
 #include "../ui/kit/kit.h"
+#include "../ui/typography.h"
 #include "../app.h"
 #include "ham_kbd_ui.h"
 #include "ham_ops_ui.h"
 #include "ham_station_ui.h"
 #include "../platform/platform.h"
+#include "dect2/common/exit_stop.h"
 #include "dect2/ham/ham.h"
 #include "dect2/ham/ham_upload.h"
 #include "dect2/audio/audioout.h"
@@ -124,7 +126,11 @@ struct HamUi {
     long long lastLogId = 0;
     ~HamUi() { tx.abort(); if (worker.joinable()) worker.join(); }
 };
-HamUi& H() { static HamUi h; return h; }
+HamUi& H() {
+    static HamUi h;
+    static const dect2::exitstop::AtExit stop([] { HamUi& u = H(); u.tx.abort(); if (u.worker.joinable()) u.worker.join(); });
+    return h;
+}
 
 struct HamMode { int num; const char* name; const char* subId; };
 const HamMode kHam[] = {{0, "FT8", "ft8"}, {1, "FT4", "ft4"}, {2, "FT2", "ft2"}, {6, "Q65", "q65"}, {7, "FST4", "fst4"}, {8, "MSK144", "msk144"},
@@ -192,7 +198,7 @@ void save(HamUi& h) {
     p.flush();
 }
 void uploadSection(HamUi& h) {
-    if (!ImGui::CollapsingHeader(trw("Logbook uploads (off by default)"))) return;
+    if (!typo::collapsingHeader(trw("Logbook uploads (off by default)"))) return;
     plat::Prefs& p = plat::basePrefs();
     auto fld = [](char* b, size_t n, const std::string& v) { snprintf(b, n, "%s", v.c_str()); };
     if (!h.upFieldsInit) {
@@ -727,8 +733,8 @@ void hamPanel(App& a) {
                 }
             }
         }
-        if (ImGui::CollapsingHeader(trw("Rig and audio"))) rigWidgets();
-        if (ImGui::CollapsingHeader(trw("Automation: band hopping"))) hamHopUi();
+        if (typo::collapsingHeader(trw("Rig and audio"))) rigWidgets();
+        if (typo::collapsingHeader(trw("Automation: band hopping"))) hamHopUi();
 
         // meters and the timeline
         const HfdigTelemetry& ht = a.rx.hfdig;

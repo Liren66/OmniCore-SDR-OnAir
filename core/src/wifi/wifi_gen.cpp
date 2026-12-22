@@ -137,6 +137,35 @@ struct WifiGenerator::Impl {
             if (++idx >= cfg.frames.size()) { idx = 0; if (!cfg.loop) done = true; }
             return;
         }
+        if (cfg.cacheBursts) {
+            // the stored frame turned to the running phase (by hand: a std::complex product may go through the NaN-checking library call)
+            const Burst& c = bursts[idx];
+            const float cr = (float)std::cos(ph), ci = (float)std::sin(ph);
+            const size_t at = q.size();
+            q.resize(at + c.w.size());
+            for (size_t i = 0; i < c.w.size(); i++) {
+                const cf32 v = c.w[i];
+                q[at + i] = cf32(v.real() * cr - v.imag() * ci, v.real() * ci + v.imag() * cr);
+            }
+            ph = std::remainder(ph + c.dph, 2 * kPi);
+            nGen += c.w.size();
+        } else {
+            const size_t at = q.size();
+            dsss1Frame(fr, mp, ph, q);
+            nGen += q.size() - at;
+        }
+        silence(fr.gapSec);
+        if (++idx >= cfg.frames.size()) { idx = 0; if (!cfg.loop) done = true; }
+    }
+    struct Burst { std::vector<cf32> w; double dph = 0; };   // a DSSS 1 Mbit/s frame from carrier phase 0, and the phase it ends on
+    std::vector<Burst> bursts;                                 // cacheBursts: one per frame of the schedule (empty for the other PHYs)
+    static std::vector<uint8_t> sentMpdu(const WifiGenFrame& fr) {
+        std::vector<uint8_t> mp = fr.mpdu;
+        if (fr.badFcs && !mp.empty()) mp.back() ^= 0x10;
+        return mp;
+    }
+    // a DSSS 1 Mbit/s PPDU (DBPSK, Barker-11 chips) appended to dst, the carrier phase carried in phase
+    void dsss1Frame(const WifiGenFrame& fr, const std::vector<uint8_t>& mp, double& phase, std::vector<cf32>& dst) const {
         const std::vector<uint8_t> bits = wifi::ppduBits(mp);
         // DBPSK: a one turns the phase by pi
         std::vector<int8_t> sym(bits.size());
@@ -148,15 +177,22 @@ struct WifiGenerator::Impl {
         const double off = cfg.cfoHz + fr.cfoHz + fr.offHz;
         const double amp = cfg.amp * fr.ampScale;
         const double dph = 2 * kPi * off / cfg.rate;
+        // the carrier as a phasor turned by a fixed step (renormalised every 4096 samples), not remainder, cos and sin per sample: those were
+        // most of Remote ID's time at 40 Msps, and a whole beacon made at once was a block three times its own duration
+        double lr = std::cos(phase), li = std::sin(phase);
+        const double sr = std::cos(dph), si = std::sin(dph);
+        dst.reserve(dst.size() + ns);
         for (size_t i = 0; i < ns; i++) {
             const size_t k = (size_t)(i * chipsPerSample);
             const double v = k < nChips ? sym[k / 11] * wifi::kBarker[k % 11] : 0;
-            ph = std::remainder(ph + dph, 2 * kPi);
-            q.push_back(cf32((float)(amp * v * std::cos(ph)), (float)(amp * v * std::sin(ph))));
-            nGen++;
+            const double nr = lr * sr - li * si;
+            li = lr * si + li * sr;
+            lr = nr;
+            if ((i & 4095) == 4095) { const double g = 1.0 / std::sqrt(lr * lr + li * li); lr *= g; li *= g; }
+            const double av = amp * v;
+            dst.push_back(cf32((float)(av * lr), (float)(av * li)));
         }
-        silence(fr.gapSec);
-        if (++idx >= cfg.frames.size()) { idx = 0; if (!cfg.loop) done = true; }
+        phase = std::atan2(li, lr);
     }
 };
 
@@ -169,6 +205,12 @@ double WifiGenerator::noiseSigma(const WifiGenConfig& c) {
 WifiGenerator::WifiGenerator(const WifiGenConfig& c) : p_(std::make_unique<Impl>(c)) {
     p_->sigma = (float)noiseSigma(c);
     p_->silence(c.leadSec);
+    if (c.cacheBursts)
+        for (const WifiGenFrame& fr : c.frames) {
+            Impl::Burst b;
+            if (fr.phy == 0) p_->dsss1Frame(fr, Impl::sentMpdu(fr), b.dph, b.w);
+            p_->bursts.push_back(std::move(b));
+        }
 }
 WifiGenerator::~WifiGenerator() = default;
 

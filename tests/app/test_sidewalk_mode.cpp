@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "sidewalkTuning()") && has(modes, "case 907: return makeSidewalkSynth") && has(modes, "case 906: return sidewalkSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 906) { rxSidewalk_.feed(x, n); return; }") && has(eng, "case 906: rxSidewalk_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 906) { rxSidewalk_.feed(x, n); return; }") && has(eng, "case 906: f(rxSidewalk_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Amazon Sidewalk | 905 | 907 | 906 | 905 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "Amazon Sidewalk"), "MODES.md entry");
     std::printf(fails ? "sidewalk mode: %d FAILED\n" : "sidewalk mode: all passed\n", fails);

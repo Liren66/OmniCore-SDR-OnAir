@@ -136,6 +136,21 @@ static void plutoUsrpSoapyChecks() {
         CHECK(usrpSharedTxRate(2e6, 8e6, true) == 8e6, "usrp B2xx transmit follows the running receiver rate");
         CHECK(usrpSharedTxRate(2e6, 0, true) == 2e6, "usrp B2xx without a receiver keeps the asked rate");
         CHECK(usrpSharedTxRate(2e6, 8e6, false) == 2e6, "usrp with independent rates keeps the asked rate");
+        // #880: an even decimation from the B2xx master clock
+        CHECK(std::fabs(usrpB2xxMasterClock(0.96e6) - 30.72e6) < 1, "0.96 Msps: 30.72 MHz clock (decimation 32)");
+        CHECK(std::fabs(usrpB2xxMasterClock(1e6) - 16e6) < 1, "1 Msps: 16 MHz clock");
+        CHECK(std::fabs(usrpB2xxMasterClock(0.25e6) - 16e6) < 1, "0.25 Msps: 16 MHz clock");
+        CHECK(usrpB2xxMasterClock(20e6) == 0 && usrpB2xxMasterClock(0) == 0, "fast or no rate: UHD picks");
+        // a stepped sweep on a radio of its own: up to the AD9361's 61.44 MHz, still an even decimation
+        CHECK(std::fabs(usrpB2xxMasterClock(20e6, 61.44e6) - 40e6) < 1, "sweep at 20 Msps: 40 MHz clock");
+        CHECK(std::fabs(usrpB2xxMasterClock(30e6, 61.44e6) - 60e6) < 1, "sweep at 30 Msps: 60 MHz clock");
+        CHECK(std::fabs(usrpB2xxMasterClock(30.72e6, 61.44e6) - 61.44e6) < 1 && std::fabs(usrpB2xxMasterClock(10e6, 61.44e6) - 40e6) < 1, "sweep at 30.72 and 10 Msps");
+        CHECK(usrpB2xxMasterClock(40e6, 61.44e6) == 0 && usrpB2xxMasterClock(56e6, 61.44e6) == 0, "sweep faster than 30.72 Msps: UHD picks");
+        for (double r : {0.048e6, 0.96e6, 1.2e6, 2.4e6, 9.14e6, 15.36e6}) {
+            const double m = usrpB2xxMasterClock(r);
+            const double d = m / r;
+            CHECK(m <= 30.72e6 + 1 && m >= 15.36e6 - 1 && std::fabs(d - std::round(d)) < 1e-6 && ((long)std::llround(d) % 2) == 0, "rate %.0f: clock %.0f, decimation %.2f", r, m, d);
+        }
         CHECK(usrpTxPlan(tune(1.2e9, 1e6, 120), 1e6, {0, 76}).gains[0].second == 76, "usrp gain clamped to the reported range only");
         TxTune t = tune(1.2e9, 4e6, 10); t.offsetHz = -2e3; t.radio["ppm"] = "-1";
         CHECK(near(usrpTxPlan(t, 4e6, {}).loHz, (1.2e9 - 2e3) / (1 - 1e-6), 1e-3), "usrp offset and ppm");
@@ -162,6 +177,21 @@ static void plutoUsrpSoapyChecks() {
         CHECK(near(soapyTxPlan(t, 5e6, {}, {}).filterHz, 4.75e6, 1), "soapy automatic filter from the running rate");
         CHECK(soapyTxPlan(tune(433e6, 2e6, 500), 2e6, {}, {}).gains[0].second == 500, "soapy unknown range: the gain is passed as typed");
     }
+}
+
+// ---- transverter offset --------------------------------------------------------------------------------------------------------------------
+static void transverterChecks() {
+    const struct { double airMhz, offMhz, radioMhz; } c[] = {{2405.250, 1968.000, 437.250}, {10494.250, 10057.500, 436.750}, {437.250, 0, 437.250}, {144.0, 200.0, -56.0}};
+    for (const auto& v : c) {
+        TxTune t = tune(v.airMhz * 1e6, 2e6, 0);
+        txApplyTransverter(t, v.offMhz * 1e6);
+        CHECK(near(txRadioHz(t), v.radioMhz * 1e6, 0.5), "transverter %g - %g: radio %.1f", v.airMhz, v.offMhz, txRadioHz(t));
+        CHECK(t.centerHz == v.airMhz * 1e6, "the on-air frequency changed");
+    }
+    TxTune t = tune(2405.25e6, 2e6, 0);
+    t.offsetHz = 1000;   // the radio's own correction stays
+    txApplyTransverter(t, 1968e6);
+    CHECK(near(txRadioHz(t), 437.251e6, 0.5), "transverter with a frequency offset: %.1f", txRadioHz(t));
 }
 
 // ---- calibration ---------------------------------------------------------------------------------------------------------------------------
@@ -386,6 +416,7 @@ int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     hackrfChecks();
     plutoUsrpSoapyChecks();
+    transverterChecks();
     calibrationChecks();
     iqChecks();
     timeoutChecks();

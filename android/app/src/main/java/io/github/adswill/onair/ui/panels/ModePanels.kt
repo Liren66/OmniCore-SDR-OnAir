@@ -4,35 +4,46 @@
 package io.github.adswill.onair.ui.panels
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.adswill.onair.Chip
 import io.github.adswill.onair.LocalPalette
 import io.github.adswill.onair.ModeDef
-import io.github.adswill.onair.Modes
 import io.github.adswill.onair.R
-import io.github.adswill.onair.ResultsTab
+import io.github.adswill.onair.Sans
+import io.github.adswill.onair.TypeScale
 import io.github.adswill.onair.data.ReceiverState
 import io.github.adswill.onair.diag.AppLog
-import io.github.adswill.onair.groupAccent
+import io.github.adswill.onair.ruleBelow
 import io.github.adswill.onair.ui.ReceiverViewModel
 import java.util.ServiceLoader
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,9 +57,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  *           app/src/main/resources/META-INF/services/io.github.adswill.onair.ui.panels.ModePanelProvider (one class name per line;
  *           R8 keeps providers, see proguard-rules.pro), or
  *        b) ModePanels.register(MyPanel()) from code that runs at start-up (your own initialiser).
- *   3. That is all: the panel host (right pane on tablets, below the spectrum and on the Panels tab on phones) shows every panel whose
- *      [ModePanel.appliesTo] is true for the current mode, as tabs ordered by [ModePanel.order]. The generic Results panel (cards and
- *      tables of every mode) is always there at order 0, so a mode only adds what the generic view cannot show.
+ *   3. That is all: the panel host shows every panel whose [ModePanel.appliesTo] is true for the current mode, as tabs ordered by
+ *      [ModePanel.order]: on phones under the spectrum ([PanelPlace.LISTEN]) or on the Found page ([PanelPlace.FOUND]), on tablets all
+ *      of them next to the spectrum. The generic panels, Signal (facts) and Tables, are there for every mode, so a mode only adds what
+ *      they cannot show.
  *
  * Rules: read state through the view model's StateFlows (collectAsStateWithLifecycle), send actions through view-model or repository
  * intents, never call OnAirNative from a panel (ARCHITECTURE.md "Threading rules"); use the theme tokens (LocalPalette, MaterialTheme
@@ -70,12 +82,16 @@ data class PanelContext(
     }
 }
 
+/** Where a panel belongs: next to the spectrum (what is on the air now), or on the Found page (lists, tables, maps). */
+enum class PanelPlace { LISTEN, FOUND }
+
 /** One panel: a tab in the panel host. */
 interface ModePanel {
     /** Unique and stable (it is saved as the selected tab), e.g. "results" or "adsb.map". */
     val id: String
-    /** Lower comes first; the built-in Results panel is 0. */
+    /** Lower comes first; the built-in Signal panel is 0. */
     val order: Int get() = 100
+    val place: PanelPlace get() = PanelPlace.FOUND
     @Composable fun title(): String
     fun appliesTo(ctx: PanelContext): Boolean
     @Composable fun Content(vm: ReceiverViewModel, ctx: PanelContext, modifier: Modifier)
@@ -100,39 +116,44 @@ object ModePanels {
         if (registered.none { it.id == panel.id }) registered.add(panel)
     }
 
-    fun all(): List<ModePanel> = (listOf(ResultsPanel) + fromProviders + registered).distinctBy { it.id }.sortedBy { it.order }
+    fun all(): List<ModePanel> = (listOf(SignalPanel) + fromProviders + registered).distinctBy { it.id }.sortedBy { it.order }
 
     fun forMode(ctx: PanelContext): List<ModePanel> = all().filter { p ->
         try { p.appliesTo(ctx) } catch (e: Throwable) { AppLog.e("app", "panel ${p.id} failed", e); false }
     }
 }
 
-/** The built-in panel: the mode's cards and tables, FM and general-receiver panels, the map (ResultsTab). */
-object ResultsPanel : ModePanel {
-    override val id = "results"
-    override val order = 0
-    @Composable override fun title() = stringResource(R.string.tab_results)
-    override fun appliesTo(ctx: PanelContext) = true
-    @Composable override fun Content(vm: ReceiverViewModel, ctx: PanelContext, modifier: Modifier) = ResultsTab(vm, modifier)
-}
-
-/** Shows the panels of the current mode, as a row of tabs when there are several. */
+/**
+ * Shows the panels of the current mode under one bar: their names, the shown one lit. [place] limits them to one page (phones); null
+ * shows all (two panes). [onDragBar] makes the bar the handle that resizes the panel.
+ */
 @Composable
-fun PanelHost(vm: ReceiverViewModel, modifier: Modifier = Modifier) {
+fun PanelHost(vm: ReceiverViewModel, modifier: Modifier = Modifier, place: PanelPlace? = null, onDragBar: ((Float) -> Unit)? = null, onDragEnd: () -> Unit = {}) {
     val p = LocalPalette.current
     val st by vm.state.collectAsStateWithLifecycle()
     val ctx = remember(st.modeIndex, st.mode) { PanelContext.of(st) }
-    val panels = remember(ctx) { ModePanels.forMode(ctx) }
-    var selectedId by rememberSaveable(ctx.modeIndex) { mutableStateOf(panels.firstOrNull()?.id ?: "") }
+    val panels = remember(ctx, place) { ModePanels.forMode(ctx).filter { place == null || it.place == place } }
+    var selectedId by rememberSaveable(ctx.modeIndex, place) { mutableStateOf(panels.firstOrNull()?.id ?: "") }
     val sel = panels.firstOrNull { it.id == selectedId } ?: panels.firstOrNull()
-    val accent = groupAccent(Modes.all.getOrNull(ctx.modeIndex)?.group ?: 0)
+    val drag by rememberUpdatedState(onDragBar)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    val handle = stringResource(R.string.cd_split_handle)
     Column(modifier.background(p.window)) {
-        if (panels.size > 1) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (panel in panels) Chip(panel.title(), color = if (panel == sel) accent else p.muted, selected = panel == sel) { selectedId = panel.id }
+        Row(
+            Modifier.fillMaxWidth().background(p.header).ruleBelow(p.border)
+                .then(if (onDragBar == null) Modifier else Modifier.semantics { contentDescription = handle }
+                    .pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { dragEnd() }) { _, dy -> drag?.invoke(dy) } })
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (panel in panels) {
+                val on = panel == sel
+                Text(
+                    panel.title(),
+                    Modifier.then(if (panels.size > 1) Modifier.background(if (on) p.selected else p.header).selectable(on, role = Role.Tab) { selectedId = panel.id } else Modifier)
+                        .heightIn(min = if (place == PanelPlace.LISTEN) 36.dp else 44.dp).wrapContentHeight().padding(horizontal = 12.dp),
+                    color = if (on) p.text else p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                )
             }
         }
         Box(Modifier.fillMaxSize()) { sel?.Content(vm, ctx, Modifier.fillMaxSize()) }

@@ -166,12 +166,11 @@ void npssSeq(cf32 d[11]) {
 
 void nsssSeq(int pci, int mfi, cf32 d[132]) {
     static int bq[4][128];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         static const int rows[4] = {0, 31, 63, 127};
         for (int q = 0; q < 4; q++) for (int m = 0; m < 128; m++) bq[q][m] = (__builtin_popcount((unsigned)(rows[q] & m)) & 1) ? -1 : 1;
-        init = true;
-    }
+        return true;
+    }();
     const int u = pci % 126 + 3, q = pci / 126;
     for (int n = 0; n < 132; n++) {
         const int np = n % 131, m = n % 128;

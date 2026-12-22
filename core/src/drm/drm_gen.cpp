@@ -114,6 +114,9 @@ struct DrmTransmitter::Impl {
     bool xhe = false;                         // xHE-AAC: the audio super frame comes from the packer (hdr, nAudio and hp are 0)
     XheSuperFramePacker xhePack;
     std::vector<uint8_t> xheLast;             // the last access unit, repeated when the source has none
+    double xheClock = 0;                      // a real-time source: seconds of sound owed to the stream
+    bool xheDropping = false;                 // a real-time source ran over: access units are dropped up to the next independent one
+    uint64_t xheDropped = 0;
     // the data service (packet mode stream 1)
     int dataLen = 0;                          // bytes of its logical frame: whole packets
     std::vector<uint8_t> dataQ;               // the data unit being cut into packets
@@ -282,7 +285,22 @@ struct DrmTransmitter::Impl {
         muxMade++;
         if (!modeE || pos % 2 == 0 || secondHalf.empty()) {
             const int total = modeE ? 2 * halfBytes : halfBytes;
-            if (xhe) {
+            const double aus = xhe ? audio->accessUnitSeconds() : 0;
+            if (xhe && aus > 0) {   // a source in real time: the access units of this audio super frame's time
+                xheClock += modeE ? 0.2 : 0.4;
+                while (xheClock >= aus) {
+                    xheClock -= aus;
+                    std::vector<uint8_t> au;
+                    if (!audio->nextAccessUnit(au) || au.empty()) continue;   // nothing from the encoder: a gap the receiver conceals
+                    const bool indep = (au[0] & 0x80) != 0;                  // usacIndependencyFlag
+                    if ((int)xhePack.queuedBytes() > 2 * total) xheDropping = true;   // more than a super frame behind: drop up to an independent frame
+                    if (xheDropping && !indep) { xheDropped++; continue; }
+                    xheDropping = false;
+                    xhePack.push(au);
+                }
+                if ((int)xhePack.queuedBytes() < total) xhePack.pad(total - (int)xhePack.queuedBytes());
+                if (!xhePack.pack(total, lf)) lf.assign((size_t)total, 0);
+            } else if (xhe) {
                 while ((int)xhePack.queuedBytes() < total) {
                     std::vector<uint8_t> au;
                     if (audio->nextAccessUnit(au) && !au.empty()) xheLast = au; else au = xheLast;
@@ -363,7 +381,7 @@ struct DrmTransmitter::Impl {
         sdcPutEntity(field, 9, 0, sdcEntityAudio(a));
         if (hasData()) {
             SdcApp ap;
-            ap.present = true; ap.shortId = df ? 0 : 1; ap.streamId = df ? 0 : 1; ap.packet = true; ap.domain = 0; ap.dataUnit = cfg.dataUnitMode;
+            ap.present = true; ap.shortId = df ? 0 : 1; ap.streamId = df ? 0 : 1; ap.packet = true; ap.domain = drm::kAppDomainDab; ap.dataUnit = cfg.dataUnitMode;
             ap.packetId = cfg.dataPacketId; ap.packetLen = cfg.dataPacketLen;
             ap.appData = {(uint8_t)((cfg.dataApp >> 8) & 7), (uint8_t)(cfg.dataApp & 0xFF)};
             sdcPutEntity(field, 5, 0, sdcEntityApp(ap));
@@ -401,7 +419,8 @@ struct DrmTransmitter::Impl {
         // FAC: one block per transmission frame
         for (int f = 0; f < L->frames; f++) {
             FacInfo fi;
-            fi.identity = modeE ? f : f == 0 ? 0 : f == 1 ? 1 : 2;   // mode E: four frames, 00 .. 11
+            fi.identity = f == 0 ? 0 : f == L->frames - 1 ? 2 : 1;   // first, intermediate, last (ES 201 980 6.3.3, #951)
+            fi.toggle = modeE ? f % 2 : 0;                            // mode E: the toggle tells its two intermediate frames apart
             fi.modeE = modeE;
             fi.occupancy = cfg.occupancy;
             fi.interleaver = cfg.longInterleave ? 0 : 1;
@@ -657,8 +676,8 @@ namespace {
 class DrmSynth : public ModeSynth {
 public:
     DrmSynth(const SynthConfig& sc, double rate) : DrmSynth(drmTxConfigFromSynth(sc), sc, rate) {}
-    DrmSynth(DrmTxConfig tc, const SynthConfig& sc, double rate) : sc_(sc), rate_(rate), rng_(4242) {
-        tx_ = std::make_unique<DrmTransmitter>(tc, drmAudioFromSynth(sc, tc));
+    DrmSynth(DrmTxConfig tc, const SynthConfig& sc, double rate, std::unique_ptr<DrmAudioSource> audio = nullptr) : sc_(sc), rate_(rate), rng_(4242) {
+        tx_ = std::make_unique<DrmTransmitter>(tc, audio ? std::move(audio) : drmAudioFromSynth(sc, tc));
         if (!tx_->ok()) {   // a combination with no room for the audio: the usual signal (mode B, 10 kHz, 64-QAM, protection 1) instead
             const std::string label = tc.label, text = tc.text;
             tc = DrmTxConfig{};
@@ -817,6 +836,11 @@ std::unique_ptr<ModeSynth> makeDrmSynth(const SynthConfig& cfg, double sampleRat
 std::unique_ptr<ModeSynth> makeDrmSynth(const DrmTxConfig& tc, const SynthConfig& cfg, double sampleRate) {
     if (sampleRate < 48000.0 || sampleRate > 40e6) return nullptr;
     return std::make_unique<DrmSynth>(tc, cfg, sampleRate);
+}
+
+std::unique_ptr<ModeSynth> makeDrmSynth(const DrmTxConfig& tc, const SynthConfig& cfg, double sampleRate, std::unique_ptr<DrmAudioSource> audio) {
+    if (sampleRate < 48000.0 || sampleRate > 40e6) return nullptr;
+    return std::make_unique<DrmSynth>(tc, cfg, sampleRate, std::move(audio));
 }
 
 } // namespace dect2

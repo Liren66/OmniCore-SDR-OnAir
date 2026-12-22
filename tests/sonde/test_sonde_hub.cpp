@@ -249,8 +249,8 @@ static void testBatch() {
     CHECK(b.intervalS(15) == 15, "plain interval");
     const auto v = b.take(115);
     CHECK(v.size() == 3 && b.size() == 0, "take gives all");
-    CHECK(b.add("D1", 1700000000, "{}", true, 116) && b.intervalS(15) == 22 && !b.due(115 + 21.9, 15) && b.due(115 + 22, 15), "DFM in the batch: 1.5 x 15 = 22 s");
-    CHECK(b.intervalS(30) == 30 && b.intervalS(60) == 60 && b.intervalS(10) == 15, "with DFM: at most 30 s, never shorter than the interval (%g %g %g)", b.intervalS(30), b.intervalS(60), b.intervalS(10));
+    CHECK(b.add("D1", 1700000000, "{}", true, 116) && b.intervalS(15) == 30 && !b.due(115 + 29.9, 15) && b.due(115 + 30, 15), "DFM in the batch: every 30 s (SondeHub's z-check)");
+    CHECK(b.intervalS(30) == 30 && b.intervalS(60) == 60 && b.intervalS(20) == 30, "with DFM: at least 30 s, never shorter than the interval (%g %g %g)", b.intervalS(30), b.intervalS(60), b.intervalS(20));
     b.take(140);
     CHECK(b.intervalS(15) == 15, "the longer interval ends with the batch");
     CHECK(b.add("S1", 3, "{}", false, 141) && !b.due(154.9, 15) && b.due(155, 15), "the next interval counts from the last upload");
@@ -479,18 +479,18 @@ static void setEnv(const char* k, const char* v) {
 #endif
 }
 
-// 4.2: switched off in the app (issue #526); the time of an RS41 is the sonde's own GPS time; the developer log
+// 5.5: on again (SondeHub asked for it, #526); ONAIR_SONDEHUB=0 switches it off; the time of an RS41 is the sonde's own GPS time; the validation log
 static void testOffAndLog() {
     setEnv("ONAIR_SONDEHUB", "0");
-    CHECK(!sondehub::allowed() && sondehub::logPath().empty(), "not allowed without ONAIR_SONDEHUB=1");
+    CHECK(!sondehub::allowed() && sondehub::logPath().empty(), "not allowed with ONAIR_SONDEHUB=0");
     SondeHub& h = SondeHub::get();
     SondeHubConfig c; c.call = "DL1ABC"; c.enabled = true; c.server = "http://127.0.0.1:9";   // never a real server
     h.configure(c);
     CHECK(!h.wanted() && !h.config().enabled && h.status().state == "off", "a saved 'on' does not upload");
     h.frame(rs41((double)unixNow()), (double)unixNow());
     CHECK(h.status().sent == 0 && h.status().skipped == 0, "no frame is even queued");
-    setEnv("ONAIR_SONDEHUB", "1");
-    CHECK(sondehub::allowed(), "allowed with ONAIR_SONDEHUB=1");
+    setEnv("ONAIR_SONDEHUB", "");
+    CHECK(sondehub::allowed(), "allowed by default (5.5: SondeHub asked for the uploads to come back, #526)");
 
     const double now = 1700000000.0;
     SondeHubStation st;
@@ -498,19 +498,26 @@ static void testOffAndLog() {
     const std::string js = sondehub::telemetryJson(c, st, s, now);
     CHECK(field(js, "datetime") == "2023-11-14T22:13:36.500000Z", "RS41 datetime is the sonde's GPS time (UTC + 18 s), got %s", field(js, "datetime").c_str());
     CHECK(field(js, "time_received") == "2023-11-14T22:13:20.000000Z", "time_received stays the computer's UTC");
+    CHECK(field(js, "ref_datetime") == "GPS", "an RS41's datetime is marked GPS time, got '%s'", field(js, "ref_datetime").c_str());
     SondeInfo m = rs41(now - 1.5); m.kind = SondeM10; m.type = "M10"; m.subtype.clear(); m.serial = "802-2-11234";
     CHECK(field(sondehub::telemetryJson(c, st, m, now), "datetime") == "2023-11-14T22:13:18.500000Z", "a sonde that sends UTC is left as it is");
+    CHECK(field(sondehub::telemetryJson(c, st, m, now), "ref_datetime") == "UTC", "and its datetime is marked UTC");
 
     const std::string path = std::string("sondehub_dev_log_") + std::to_string((long long)unixNow()) + ".jsonl";
     remove(path.c_str());
     setEnv("ONAIR_SONDEHUB_LOG", path.c_str());
-    CHECK(sondehub::logPath() == path, "log path from ONAIR_SONDEHUB_LOG");
+    sondehub::setLogPath("set_by_the_app.jsonl");
+    CHECK(sondehub::logPath() == path, "log path from ONAIR_SONDEHUB_LOG first");
+    setEnv("ONAIR_SONDEHUB_LOG", "");
+    CHECK(sondehub::logPath() == "set_by_the_app.jsonl", "else the app's validation log path");
+    sondehub::setLogPath(path);
     { SondeHubTiming tm; tm.retryWaitS = 0.05; h.setTiming(tm); }
     h.configure(c);   // enabled now; its listener/telemetry PUTs go to a closed local port and fail quietly
     const double t0 = (double)unixNow();
     for (int i = 0; i < 3; i++) { SondeInfo f = rs41(t0 - 3 + i); f.frame = 700 + i; f.sondeAheadS = 18; h.frame(f, t0); }
     h.stop();
-    setEnv("ONAIR_SONDEHUB_LOG", "");
+    sondehub::setLogPath("");
+    CHECK(sondehub::logPath().empty(), "no log when the app's box is off");
     std::string all; if (FILE* f = fopen(path.c_str(), "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) all.append(b, n); fclose(f); }
     remove(path.c_str());
     int lines = 0; for (char ch : all) lines += ch == '\n';

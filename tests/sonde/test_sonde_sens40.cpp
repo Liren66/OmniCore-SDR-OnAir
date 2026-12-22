@@ -7,6 +7,7 @@
 // at 20 dB; noise alone gives no frame. The 3.9 receiver decodes the RS41 case at 7 dB in none of the frames, so this fails on it.
 // Simulated signals only.
 #include "../../tools/sens/sens_modes.h"
+#include <random>
 #include <cstdio>
 using namespace sens;
 

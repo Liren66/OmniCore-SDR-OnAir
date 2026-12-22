@@ -63,7 +63,12 @@ def is_scalar(t): return t in SCALAR or t.split('::')[-1] in SCALAR
 def is_string(t): return t == 'std::string'
 def label(n):
     s = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', n).replace('_', ' ').strip()
+    if is_hz(n): s = s[:-3].rstrip()   # the value carries its unit: hzText() gives Hz, kHz or MHz
+    s = re.sub(r'\bDb\b', 'dB', re.sub(r'\bOk\b', 'OK', s))
     return s[:1].upper() + s[1:]
+# a frequency field: shown as "922.142 MHz", never as 9.22142e+08 (#998)
+def is_hz(n): return n.endswith('Hz') and len(n) > 2 and not n[-3:-2].isupper()
+def val(n, t, pre): return f'hzText({pre}{n})' if is_hz(n) and is_scalar(t) and not is_string(t) else f'{pre}{n}' 
 def elem_of(t):
     m = re.fullmatch(r'std::(?:vector|deque|list)<\s*([\w:]+(?: (?:int|char))?)\s*>', t)
     return m.group(1) if m else None
@@ -94,11 +99,11 @@ for std in sorted(pairs):
     lines, nc, nt = [], 0, 0
     for t, n in fs:
         if nc < MAX_CARDS and n not in SKIP_CARD and (is_string(t) or (is_scalar(t) and t != 'bool')):
-            lines.append(f'    cardIf(o, "{label(n)}", t.{n});'); nc += 1
+            lines.append(f'    cardIf(o, "{label(n)}", {val(n, t, "t.")});'); nc += 1
     for t, n in fs:
         e = elem_of(t)
         if not e or nt >= MAX_TABLES: continue
-        if is_string(e): cols = [('Item', None)]
+        if is_string(e): cols = [('Item', None, None)]
         else:
             d = find(e, top[0])
             if not d: continue
@@ -106,10 +111,10 @@ for std in sorted(pairs):
             strs = [x for x in ef if is_string(x[0])]
             nums = [x for x in ef if is_scalar(x[0]) and x[0] != 'bool']
             picked = (strs + nums)[:MAX_COLS]
-            cols = [(label(x[1]), x[1]) for x in ef if x in picked]
+            cols = [(label(x[1]), x[1], x[0]) for x in ef if x in picked]
             if not any(is_string(x[0]) for x in ef) and len(cols) < 2: continue   # plain sample or level lists are plots, not lists to read
         head = ', '.join('"%s"' % c[0] for c in cols)
-        cells = ', '.join('cell(e)' if c[1] is None else f'cell(e.{c[1]})' for c in cols)
+        cells = ', '.join('cell(e)' if c[1] is None else f'cell({val(c[1], c[2], "e.")})' for c in cols)
         lines.append(f'    {{ Table tb({{{head}}}); int n = 0; for (auto it = t.{n}.rbegin(); it != t.{n}.rend() && n < {MAX_ROWS}; ++it, ++n) {{ const auto& e = *it; tb.row({{{cells}}}); }} if (n) addTable(o, "{label(n)}", tb); }}')
         nt += 1
     if not lines: continue

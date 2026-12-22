@@ -46,7 +46,8 @@ void statusIqLamp(const App& a) {
 
 void statusStateLabel(const App& a, bool live, const std::string& summaryText) {
     const bool run = a.engine.running();
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
+    // a wider gap before the state on the same line; no bar: on a wrapped line the "|" stood alone at the start
+    ImGui::Dummy(ImVec2(ImGui::GetCursorScreenPos().x > ImGui::GetItemRectMax().x ? 10 * gUi : 0.f, 1)); flowNext(0);   // always one item: flowNext counts them
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!live ? (run ? "starting" : "stopped") : summaryText.c_str()); ImGui::PopFont();

@@ -11,6 +11,8 @@
 #include "dect2/source/gain.h"
 #include "dect2/tetra/tetra_voice_codec.h"
 #include "server_config.h"
+#include "server_jobs.h"
+#include <memory>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -46,9 +48,11 @@ public:
     std::string statusJson() override;
     bool metrics(dect2::apipol::Metrics& m) override;
     std::string devicesJson() override;
+    std::string bandPlanId() override;   // the settings key band_plan (docs/headless-server.md)
     std::string modesJson() override;
     std::string telemetryJson(uint64_t& seq) override;
-    std::string panelJson(uint64_t& seq);   // the mode's web panel (dect2::webschema::panelJson), built once per new telemetry report; "null" when not running
+    std::string panelJson(uint64_t& seq);
+    std::string remotePanelJson(uint64_t& seq) override;   // panelJsonFull (the "top" block too), for the desktop app as a client   // the mode's web panel (dect2::webschema::panelJson), built once per new telemetry report; "null" when not running
     void captureInfo(double& centreHz, double& rateHz);   // what the spectrum frames describe
     std::string spectrumJson(int maxBins, uint64_t& seq) override;
     bool start(int deviceIndex, std::string& err) override;
@@ -78,6 +82,10 @@ public:
     bool recordStart(const std::string& kind, std::string& err) override;   // "iq": a .cf32 file in rec_dir (default: ~/OnAir-recordings); audio is not recorded here
     bool recordStop(std::string& err) override;
     std::string recordingJson() override;
+    std::string recordPath() const;          // the IQ recording running now, "" when none
+    std::string recordDir() const;           // rec_dir (default ~/OnAir-recordings)
+    void radioState(double& freqHz, double& gainDb, bool& running) const;
+    std::string schedulerJson() override;    // the server's own scheduled jobs (server_jobs.h)
 
     // Resolves a mode id or number text ("fm", "dvbs", "ft8", "7") to a mode entry; nullptr when it is none.
     const ModeEntry* findMode(const std::string& idOrNumber) const;
@@ -100,6 +108,7 @@ public:
 
 private:
     ConfigFile& cfg_;
+    std::unique_ptr<ServerJobs> jobs_;      // scheduled jobs: run with no client connected
     // TETRA and TETRA DMO voice: clear traffic frames to the user's codec plug-in, the speech to the browser. Declared before the engine,
     // so that it outlives the receivers that hold a pointer to it.
     dect2::tetra::TetraVoiceSink tetraVoice_;
@@ -121,10 +130,13 @@ private:
     std::string telJson_ = "{\"running\":false,\"available\":false}";
     uint64_t telSeq_ = 0;
     std::string recPath_;                   // the IQ recording running now (under mu_), empty: none
-    double recStart_ = 0;
+    std::string recLast_;                   // the last recording that ended, as JSON (under mu_), empty: none since the start
+    std::string recEndReason() const;
+    std::string recObject(const std::string& reason) const;
+    void recFinish();
     dect2::RxTelemetry rxSnap_;             // the latest report, for the web panel (built on demand under snapMu_)
-    uint64_t rxSnapSeq_ = 0, panelSeq_ = 0;
-    std::string panelJson_;
+    uint64_t rxSnapSeq_ = 0, panelSeq_ = 0, fullSeq_ = 0;
+    std::string panelJson_, fullJson_;   // fullJson_: panelJsonFull for desktop clients, built only when one asks
     dect2::SpectrumFrame spec_;
     double specCentreHz_ = 0, specRateHz_ = 0;
     std::thread snapTh_;

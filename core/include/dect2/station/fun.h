@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Four small extras on top of My station and the message history: Surprise me, rare catch alerts, the aircraft and ship dossier, plain-English messages.
+// Three small extras on top of the message history: rare catch alerts, the aircraft and ship dossier, plain-English messages.
 // Simple versions; pure logic except the dossier, which reads the message database. Tests in tests/station/test_fun.cpp.
 #pragma once
 #include "dect2/msgdb/msgdb.h"
@@ -12,14 +12,6 @@
 #include <vector>
 
 namespace dect2::station {
-
-// ---- Surprise me
-struct SurpriseMode {
-    bool ready = true;     // can be received with this station
-    bool heard = false;    // already in the history
-};
-// A mode to try, or -1 when none is ready. Modes never heard are three times as likely. The same seed gives the same choice.
-int surprise(const std::vector<SurpriseMode>& modes, uint32_t seed);
 
 // ---- Rare catch alerts
 enum class RareKind { EmergencySquawk, SartBeacon, FirstOfMode };

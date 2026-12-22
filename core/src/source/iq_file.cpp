@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
 #include "dect2/common/u8file.h"
 #include "dect2/common/diag.h"
 #include "dect2/source/iq_file.h"
@@ -35,6 +36,10 @@ std::filesystem::path fsPath(const std::string& p) { return dect2::u8file(p); }
 bool readAll(const std::string& path, std::string& out) {
     std::ifstream f(fsPath(path), std::ios::binary);
     if (!f) return false;
+    f.seekg(0, std::ios::end);
+    const std::streamoff sz = f.tellg();
+    if (sz < 0 || sz > (std::streamoff)(16 << 20)) return false;   // a meta file is a few kB: not 16 MiB or more
+    f.seekg(0);
     std::ostringstream ss; ss << f.rdbuf(); out = ss.str();
     return true;
 }
@@ -87,24 +92,35 @@ bool probeSigmf(const std::string& metaPath, const std::string& dataPathIn, IqFi
 
 uint32_t rd32(const uint8_t* p) { return (uint32_t)dect2::endian::loadLe32(p); }
 
+// RIFF, or RF64 / BW64 (EBU Tech 3306 / ITU-R BS.2088: the 64-bit WAV that SDR# and others write for large recordings, #899)
+static bool wavRiffId(const uint8_t* h) { return !memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4) || !memcmp(h, "BW64", 4); }
+static uint64_t rd64le(const uint8_t* p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | p[i]; return v; }
+
 bool hasWavMagic(const std::string& path) {
     std::ifstream f(fsPath(path), std::ios::binary);
     uint8_t h[12];
-    return f && f.read((char*)h, 12) && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4);
+    return f && f.read((char*)h, 12) && wavRiffId(h) && !memcmp(h + 8, "WAVE", 4);
 }
 
 bool probeWav(const std::string& path, IqFileInfo& out, std::string& err) {
     std::ifstream f(fsPath(path), std::ios::binary);
     if (!f) { DIAG_ERROR(545445, "The file %s could not be read, so the recording is not opened.", path.c_str()); err = "cannot read " + path; return false; }
     uint8_t h[12];
-    if (!f.read((char*)h, 12) || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { DIAG_ERROR(239047, "The file %s is not a WAV file, so it is not opened as an IQ recording.", path.c_str()); err = "not a WAV file: " + path; return false; }
+    if (!f.read((char*)h, 12) || !wavRiffId(h) || memcmp(h + 8, "WAVE", 4)) { DIAG_ERROR(239047, "The file %s is not a WAV file, so it is not opened as an IQ recording.", path.c_str()); err = "not a WAV file: " + path; return false; }
     uint16_t tag = 0, ch = 0, bits = 0; uint32_t rate = 0;
     bool haveFmt = false;
+    uint64_t ds64Data = 0;   // RF64: the real length of the data chunk (its 32-bit field says 0xFFFFFFFF)
     IqFileInfo r;
     uint8_t ck[8];
     while (f.read((char*)ck, 8)) {
         const uint32_t len = rd32(ck + 4);
-        if (!memcmp(ck, "fmt ", 4)) {
+        if (!memcmp(ck, "ds64", 4) && len >= 24 && len <= 64u * 1024) {
+            std::vector<uint8_t> b(len);
+            if (!f.read((char*)b.data(), len)) break;
+            ds64Data = rd64le(b.data() + 8);   // riffSize, dataSize, sampleCount, table
+            if (len & 1) f.seekg(1, std::ios::cur);
+        } else if (!memcmp(ck, "fmt ", 4)) {
+            if (len > 64u * 1024) { DIAG_ERROR(239048, "The WAV format chunk of %s claims %u bytes, so the file is not opened as an IQ recording.", path.c_str(), (unsigned)len); err = "not a valid WAV file (the format chunk is too long): " + path; return false; }
             std::vector<uint8_t> b(std::max<uint32_t>(len, 16));
             if (!f.read((char*)b.data(), len)) break;
             const filesp::WavFmt w = filesp::wavFmt(b.data(), b.size(), len);   // the fields of the chunk: files_proto.cpp (C++) or the Rust crate onair_files
@@ -123,6 +139,7 @@ bool probeWav(const std::string& path, IqFileInfo& out, std::string& err) {
             std::error_code ec;
             const uint64_t size = std::filesystem::file_size(fsPath(path), ec);
             r.endBytes = filesp::wavDataEnd(r.offsetBytes, len, size);
+            if (len == 0xFFFFFFFFu && ds64Data > 0 && r.offsetBytes + ds64Data <= size) r.endBytes = r.offsetBytes + ds64Data;   // RF64 (#899)
             r.dataPath = path;
             // SDR programs put the centre frequency in the name: "..._100.000MHz_..."
             r.centerHz = filesp::wavCenterFromName(fsPath(path).filename().string());
@@ -169,10 +186,10 @@ static bool convertPrivately(const std::string& src, const std::filesystem::path
     fchmod(fd, 0600);
     close(fd);
     const std::string tmp = buf.data();
-    if (!blue::convertToCf32(src, tmp, err)) { std::remove(tmp.c_str()); return false; }
+    if (!blue::convertToCf32(src, tmp, err)) { dect2::saveRemoveC(tmp.c_str()); return false; }
     std::error_code ec;
-    std::filesystem::rename(tmp, target, ec);
-    if (ec) { DIAG_ERROR(383811, "The converted copy of the BLUE file could not be moved into place, so the file is not opened."); std::remove(tmp.c_str()); err = "cannot place the converted copy"; return false; }
+    dect2::saveRename(tmp, target, ec);
+    if (ec) { DIAG_ERROR(383811, "The converted copy of the BLUE file could not be moved into place, so the file is not opened."); dect2::saveRemoveC(tmp.c_str()); err = "cannot place the converted copy"; return false; }
     return true;
 #endif
 }
@@ -244,6 +261,16 @@ bool probeIqFile(const std::string& path, IqFileInfo& out, std::string& err, boo
     return false;
 }
 
+IqFileInfo iqFileSettings(const std::string& path) {
+    IqFileInfo info; std::string err;
+    if (probeIqFile(path, info, err)) return info;
+    info = IqFileInfo();
+    info.dataPath = path;
+    info.format = guessFormat(path);
+    info.sampleRate = guessSampleRate(path);
+    return info;
+}
+
 std::vector<RecordingListing> listRecordingFiles(const std::string& dir) {
     std::vector<RecordingListing> out;
     std::error_code ec;
@@ -312,7 +339,7 @@ const char* sigmfDatatype(FileFormat fmt, bool be) {
 
 bool writeSigmfMeta(const std::string& metaPath, FileFormat fmt, bool be, double rate, double center, uint64_t sampleStart,
                     const std::string& description, std::string& err) {
-    std::ofstream f(fsPath(metaPath), std::ios::binary);
+    dect2::SaveStream f(fsPath(metaPath), std::ios::binary);
     if (!f) { DIAG_ERROR(873979, "The SigMF meta file %s could not be created, so the recording has no meta file.", metaPath.c_str()); err = "cannot create " + metaPath; return false; }
     const std::string b = filesp::sigmfToolMeta(sigmfDatatype(fmt, be), rate, center, sampleStart, description);   // the text: files_proto.cpp (C++) or the Rust crate onair_files
     f << b;

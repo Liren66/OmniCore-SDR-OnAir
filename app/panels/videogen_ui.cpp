@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Digital video generator: a camera, a still picture or a video file encoded into an MPEG transport stream, written to a .ts
+// Advanced > Signal generators > Digital video generator: a camera, a still picture or a video file encoded into an MPEG transport stream, written to a .ts
 // file or sent over UDP / RTP (port 5000 unless changed). Three tabs: "Sources and encoding" (the input, resolution and frame rate; with
 // Advanced ticked also the output and every encoder parameter; the bitrate estimate follows each change), "Preview" (the picture, with
 // a red cross while nothing is sent, and the overlay: a logo, parameter blocks, free text and rolling text, placed by drag and drop) and "Digital Television Mode Selector" (the DVB modes that carry the stream on a link,
 // videogen_modes_ui.cpp). A standalone tool: it does not touch the receiver or the transmitter; a .ts file it writes can be given to the
 // transmitter as its "MPEG-TS / video file". The engine is core/src/tv/videogen*.cpp.
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../platform/platform.h"
 #include "videogen_modes_ui.h"
 #include "dect2/audio/audioin.h"
@@ -79,7 +80,7 @@ const RowHelp kRowHelp[] = {
     {N_("Length"), N_("How long the .ts file is. One minute for a still picture unless you change it; the file's own length for a video. A stream has no length: it runs until you press Stop.")},
     {N_("TS content"), N_("Which streams go into the transport stream. Audio uses part of the capacity. Multiple audio tracks carry the same sound on their own PIDs, to test receivers that offer a language choice.")},
     {N_("Audio tracks"), N_("How many audio tracks, each at the audio bitrate below.")},
-    {N_("Video codec"), N_("H.264 is widely supported and the safe choice for DVB-T. H.265 needs about 30 % less bitrate, but only newer receivers (DVB-T2 sets) decode it: check your whole chain. MPEG-2 works everywhere but needs about twice the bitrate of H.264. Only the encoders that work on this computer are listed. The FFmpeg in the Linux and macOS packages has MPEG-2 only; on Windows H.264 and H.265 come from Media Foundation (the graphics card when it has an encoder). An orange (!) next to the list tells which hardware encoders are missing here and why.")},
+    {N_("Video codec"), N_("H.264 is widely supported and the safe choice for DVB-T. H.265 needs about 30 percent less bitrate, but only newer receivers (DVB-T2 sets) decode it: check your whole chain. MPEG-2 works everywhere but needs about twice the bitrate of H.264. Only the encoders that work on this computer are listed. The FFmpeg in the Linux and macOS packages has MPEG-2 only; on Windows H.264 and H.265 come from Media Foundation (the graphics card when it has an encoder). An orange (!) next to the list tells which hardware encoders are missing here and why.")},
     {N_("Rate control"), N_("CBR: a constant rate, predictable, what a broadcast link needs. Constrained VBR: the rate varies with the scene up to 1.5 times the bitrate, so the mux rate needs headroom for the peaks. VBR / CRF: a constant quality instead of a rate (x264 and x265 only), capped at twice the bitrate.")},
     {N_("Video bitrate"), N_("More bitrate generally gives a better picture but uses more of the channel. Auto follows a rule of thumb for this codec, resolution, frame rate and frame types; the estimate on the right shows what the whole stream then needs. Untick Auto to set your own. MPEG-2 has a lowest bitrate for each picture size (about 160 bit/s per 16x16 block, e.g. 150 kbit/s at 640x360): a picture must reach the receiver within about 0.7 s.")},
     {N_("CRF"), N_("The quality level: lower is better and costs more bits. 18 is close to transparent, 23 is the x264 default, 28 is clearly softer.")},
@@ -1280,6 +1281,7 @@ void videoGenWindow(App& a) {
     State& s = S();
     if (!a.videoGenOpen) {
         gWantDrops = false;
+        if (windowGroupOpen(a, WinGroup::Generators)) return;   // another tab is in front: the streams go on
         for (auto& g : gInst) if (g->init && g->gen.running()) g->gen.stop();   // closing the window stops every stream and file (they are closed properly)
         return;
     }
@@ -1297,8 +1299,7 @@ void videoGenWindow(App& a) {
         const auto& ae = audioEncoders();
         if (!ae.empty() && std::none_of(ae.begin(), ae.end(), [&](const EncoderInfo& i) { return i.name == s.cfg.enc.audioEncoder; })) s.cfg.enc.audioEncoder = ae.front().name;
     }
-    firstWindowSize(1180 * gUi, 820 * gUi);
-    if (!ImGui::Begin(trw("Digital video generator"), &a.videoGenOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::videoGenOpen)) { ImGui::End(); return; }
     {   // the generators: one tab each, "+" adds another (up to kMaxInstances), each runs on its own
         for (int i = 0; i < (int)gInst.size(); i++) {
             char lb[48]; snprintf(lb, sizeof lb, "%s %d%s##vginst%d", tr("Generator"), i + 1, gInst[(size_t)i]->gen.running() && !gInst[(size_t)i]->previewing ? " *" : "", i);

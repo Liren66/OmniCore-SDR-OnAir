@@ -54,6 +54,7 @@ struct TuneSettings {
     double signalBwMhz() const { return channelBwMhz > 0 ? channelBwMhz : bandwidthMhz; }   // the signal's own width (SNR in the channel, gain, the decoders that need it), not the custom capture width
     double centerHz = 522e6;
     bool scanMode = false;             // opened by a scanner (hops often): a driver that can, uses small USB transfers so a retune settles in ms; takes effect when the radio is opened
+    bool stepSweep = false;            // the spectrum analyser steps the radio across a span (many retunes, most of them far): a driver may set itself up so a far retune is quicker; takes effect when the radio is opened
     double sampleRate = 18285714.2857; // 2x native rate for an 8 MHz channel
     double basebandFilterHz = 0;       // 0 = auto
     bool rateChosen = false;           // the user chose this sample rate (Custom): a driver's own safety cap on the rate (an RTL-SDR's 2.56 Msps) does not hold it down; the driver may still refuse it and says so
@@ -172,6 +173,8 @@ struct DeviceInfo {
     std::string gainNote;                  // shown with the gain slider when the "gain" is not the usual analog one (Red Pitaya: digital gain only)
     double minFreqHz = 0, maxFreqHz = 0;   // the range the radio is SPECIFIED for (0 = unknown): information and a note only, OnAir asks the driver for any frequency
     bool hasBiasTee = false;               // the radio and its library can power the antenna input (TuneSettings::biasTee)
+    // Receive. canReceive: OnAir has a receive path for this radio (most radios have one, but some SoapySDR devices may be TX-only).
+    bool canReceive = true;
     // Transmit (TxSink below). canTransmit: OnAir has a transmit path for this radio (HackRF, PlutoSDR, SoapySDR radios that have a TX channel);
     // every other radio is receive-only here. The ranges are the radio's own TX scale (0 = not known until the radio has been opened); OnAir
     // adds no limit of its own to the frequency or the level. txFullDuplex: the radio can receive while it transmits, through the same open
@@ -219,6 +222,10 @@ public:
     virtual bool retune(const TuneSettings& s, std::string& err) = 0; // live changes
     virtual double sampleRate() const = 0;
     virtual bool realtimeHardware() const { return false; }
+    // How long the radio still delivers samples from the old frequency after a live retune() has returned. A receiver that retunes the
+    // radio itself (the spectrum analyser's stepped sweep) skips that much after each step. Negative: not known (the receiver keeps its
+    // own, wider margin)
+    virtual double retuneSettleSeconds() const { return -1; }
     // The radio's own spectrum over [centre - rate/2, centre + rate/2) in `bins` bins, when it has one that shows more than its IQ does (false: use the IQ's)
     virtual bool wideSpectrum(size_t bins, WideLine& out) { (void)bins; (void)out; return false; }
     virtual std::string statusNote() const { return {}; }   // stream trouble for the status line (overflow counts ...); empty while clean
@@ -265,6 +272,7 @@ public:
     virtual bool fullDuplex() const { return false; }
     virtual std::string name() const { return "radio"; }
     virtual bool basebandOnly() const { return false; }   // true: a sound card, an IQ file or the network takes the signal as made, so the mode needs only its own bandwidth as a sample rate, not a radio's minimum
+    virtual bool anyRate() const { return false; }   // true: the other end runs at whatever rate its user set (SimTX), so no mode minimum applies: below its working rate the signal is made there and resampled down
     virtual bool takesIq() const { return true; }   // false: the samples are not what goes out (a Hamlib rig is keyed, its audio comes from elsewhere), so the mode's tuning offset must not move its frequency
 };
 // The transmit path of a radio, nullptr when it has none (DeviceInfo::canTransmit false) or the build lacks it
@@ -281,6 +289,10 @@ std::vector<std::string> hiddenRadios();
 // then only radios on USB (or PCIe) are looked for, and a network radio is listed when the user adds its address (Add network radio).
 void setNetworkDiscovery(bool on);
 bool networkDiscovery();
+// #946: UHD device arguments the user typed ("type=my_plugin", "addr=192.168.10.2"): the native USRP listing also asks UHD for these, so a
+// device UHD finds only with them (a frontend plugin, a USRP on a network the broadcast does not reach) is listed. "" = none.
+void setUhdExtraArgs(const std::string& args);
+std::string uhdExtraArgs();
 // The SoapySDR enumerate arguments for one module while network discovery is off: "" = skip the module (it searches the network), else the
 // arguments that keep it to local devices ("driver=uhd,type=b200": USB USRPs only)
 std::string soapyLocalEnumerateArgs(const std::string& module);

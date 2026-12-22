@@ -12,7 +12,6 @@
 #include "ui/kit/kit.h"
 #include "ui/ui_common.h"
 #include "ui/kit/mode_frame.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
 #include <algorithm>
@@ -147,13 +146,6 @@ void tab(App& a) {
     logList(a);
 }
 
-void command(App& a) {
-    kit::modeHeader({245, "Inmarsat BGAN", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (!live(a)) { intro(); notRunning(a); return; }
-    modepanel::panes({{"##bgancar", tr("Carriers"), [&a] { header(a); ImGui::Spacing(); carriersTable(a); }, 1.2f, 420.f},
-                      {"##bganlog2", tr("System information"), [&a] { beams(a); ImGui::Spacing(); logList(a); }, 1.f, 260.f}}, 340.f);
-}
-
 void receiver(App& a) {
     if (!live(a)) { notRunning(a); return; }
     const dect2::BganTelemetry& t = a.rx.bgan;
@@ -231,5 +223,4 @@ const ModeUi kBganUi = {
     .decoder = decoder,
     .synth = synth,
     .tick = tick,
-    .command = command,
 };

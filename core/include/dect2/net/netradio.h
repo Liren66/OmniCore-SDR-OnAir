@@ -13,16 +13,34 @@
 namespace dect2 {
 
 struct NetRadio {
-    enum Type { Pluto = 0, RtlTcp = 1, SoapyRemote = 2, SpyServer = 3, HermesLite2 = 4, RedPitaya = 5, SdrppServer = 6, NrspSt = 7, KiwiSdr = 8, SoapyArgs = 9, Tci = 10, OpenWebRx = 11, IqStream = 12, IqStreamUdp = 13, Hpsdr2 = 14 } type = RtlTcp;
+    enum Type { Pluto = 0, RtlTcp = 1, SoapyRemote = 2, SpyServer = 3, HermesLite2 = 4, RedPitaya = 5, SdrppServer = 6, NrspSt = 7, KiwiSdr = 8, SoapyArgs = 9, Tci = 10, OpenWebRx = 11, IqStream = 12, IqStreamUdp = 13, Hpsdr2 = 14, OnAirServer = 15 } type = RtlTcp;
     std::string host;   // name or address ("ip:" in front of a Pluto's is accepted and dropped)
     int port = 0;       // 0 = the type's default (a Pluto: libiio's own, 30431)
-    std::string remote; // KiwiSDR: the password ("" = none; stored in the settings, never shown or logged). SoapyRemote: which of the server's radios to ask for, "mirisdr" or "driver=mirisdr,serial=1" (empty: the ones it lists). SoapyArgs: the SoapySDR device string (host is only a label)
+    std::string remote; // OnAir server: its token (stored like a password, never shown or logged). KiwiSDR: the password ("" = none; stored in the settings, never shown or logged). SoapyRemote: which of the server's radios to ask for, "mirisdr" or "driver=mirisdr,serial=1" (empty: the ones it lists). SoapyArgs: the SoapySDR device string (host is only a label)
     bool operator==(const NetRadio& o) const { return type == o.type && host == o.host && port == o.port && remote == o.remote; }
 };
+
+// Last CLIENT_SYNC for this address. Reading it never opens a second connection.
+struct SpyServerStatus {
+    bool known = false, canControl = false;
+    uint32_t gainIndex = 0, maxGainIndex = 0;
+};
+SpyServerStatus spyServerStatus(const DeviceInfo& d);
 
 // What an rtl_tcp stream measured over its last second (valid = a window completed), for the status line
 struct RtlTcpThroughput { bool valid = false; double mbitPerSec = 0, achievedHz = 0, askedHz = 0; uint64_t bytes = 0, lostBytes = 0; };
 bool rtlTcpThroughput(const std::string& addr, RtlTcpThroughput& out);   // addr = DeviceInfo::nativeArgs of the rtl_tcp radio
+
+// Whether a running PlutoSDR source has silently upgraded to piiod's fast streaming mode (UDP/TCP on port 30433)
+struct PlutoFastState {
+    bool active = false;
+    bool udp = false;
+    std::string host;
+    int port = 30433;
+    double mbitPerSec = 0;
+    uint64_t bytes = 0, lostBytes = 0, lateDatagrams = 0, xruns = 0, dmaTimeouts = 0;
+};
+bool plutoFastState(const std::string& uri, PlutoFastState& out);   // uri = DeviceInfo::nativeArgs of the PlutoSDR; false when not in piiod-fast
 
 // What a running IQ stream (source_iqstream.cpp) says of itself: the sender has the receiver, so the frequency and the rate are the
 // stream's. change counts the changes of the frequency and the sample type (and the start): the app then puts its frequency box there.
@@ -84,9 +102,14 @@ std::vector<NetRadio> networkRadios();
 // The device entries of these radios: a Pluto as the native "ip:<host>" entry, rtl_tcp as the native "rtltcp" one, SoapyRemote as the
 // SoapySDR device "driver=remote,remote=tcp://host:port" (left out when built without SoapySDR)
 std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v);
+// A share link of another OnAir ("rtltcp://host:port#token", what its Share dialog copies): fills host, port and the token (in `remote`) of an rtl_tcp radio. False: not a link.
+bool parseShareLink(const std::string& text, NetRadio& r);
+std::string makeShareLink(const std::string& host, int port, const std::string& token);
 // The sources that take what OnAir's own transmitter sends over the network (tx_netsink.h): "OnAir TX (UDP)" and "OnAir TX (TCP)" on the default port.
 // Always in the radio list; the stream says its rate and centre frequency, so the receiver tunes itself.
 std::vector<DeviceInfo> onAirTxDevices();
+bool isOnAirTxDevice(const DeviceInfo& d);   // one of those: never picked as the receiver's radio by itself (it shows nothing until OnAir transmits)
+DeviceInfo simtxRadioDevice(const std::string& host, int port);   // a SimTX game server as a radio (source_simtx.cpp, dect2/net/simtx.h)
 // "host:port" of r as the radio's device entry keys it (nativeArgs of a native radio)
 std::string netRadioHostPort(const NetRadio& r);
 // The name the entry of r has in the radio list (a Hermes Lite 2 or Red Pitaya: its RX1; one entry per receiver is listed)

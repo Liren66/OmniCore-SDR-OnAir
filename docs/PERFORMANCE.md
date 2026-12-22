@@ -44,7 +44,12 @@ the screen off or locked) and the computer runs on its battery (IOKit power sour
 | TV playing, on battery | 60 | 60 (the picture keeps its rate) |
 | minimised | 10 | 10 |
 
-A covered window also does no GPU work at all on Metal (`Backend::skipFrame()`): the interface keeps running (decoders, lists,
+Ten seconds without input and without a receiver bring the idle rates down to 4 / 2 (5.3); input wakes the window at once.
+
+A frame that looks the same as the last one is not drawn either (5.3, `app/gfx/same_frame.h`): its draw lists are hashed, and while no
+texture changed and the hash is the same, the GPU does nothing. It is drawn once a second anyway, in case the window system lost it.
+
+A covered window also does no GPU work at all (`Backend::skipFrame()`): the interface keeps running (decoders, lists,
 waterfall), but no drawable is taken and nothing is encoded. When it is uncovered the next frame (at most 100 ms, at once on a click)
 draws again.
 

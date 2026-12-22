@@ -6,7 +6,7 @@ uploader and three things on the radiosonde map.
 
 ## 1. SondeHub uploader
 
-View > Data feeds > Radiosonde upload has a fixed first entry, **SondeHub (tracker.sondehub.org)**. It is off by default, like the
+Server > Data feeds > Radiosonde upload has a fixed first entry, **SondeHub (tracker.sondehub.org)**. It is off by default, like the
 APRS-IS targets. Its fields are the uploader callsign, an optional antenna text, "Send my station position", "Chase car", and, under
 Advanced, the upload interval, an optional contact e-mail and the server. It has the same status line as the APRS-IS targets: frames
 uploaded, station uploads, dropped, retries, the last error in red and the last upload line. Below that are the frames that were held
@@ -116,8 +116,71 @@ view, but OnAir had no list of real launch sites, so every site started as "Site
 ### b. My station and the chase car
 
 The map draws the receiver as a small house labelled with the callsign: the SondeHub uploader callsign, or else the APRS-IS one. The
-position is the location set in View > Map. The "me / prediction" button on the map sets the position source:
-- Location set in View > Map (default),
+position is the location set in Decode > Map. The "me / prediction" button on the map sets the position source:
+- Location set in Decode > Map (default),
+- GPS (NMEA): a serial GPS (raw 9600 baud on macOS and Linux; Windows `\\.\COM3`) or an NMEA log file, read through the RFI
+  mapper's GGA/RMC parser. GGA also gives the altitude,
+- gpsd: TCP, port 2947 by default, `?WATCH={"enable":true,"json":true}`, TPV reports (mode 2/3, `altMSL`).
+
+With a fix younger than 10 s, the station is drawn as a chase car (a ringed dot, "<callsign> (GPS)"), so the chase car and the sonde
+are on the same map. The same live position is used for SondeHub's station record. "Chase car" in the SondeHub entry sends it every 30 s
+as `mobile: true`. Code: `core/include/dect2/sonde/sonde_chase.h`, `app/sonde/sonde_chase_ui.cpp`. Before 4.0, no screen read a GPS
+for the receiver position: the RFI mapper had its own NMEA reader, and the GNSS mode only offers its fix once in the first-start helper.
+
+### c. Predicted flight path and landing
+
+OnAir's own landing estimate (the cross at the end of a dashed line while falling, `sonde_land.h`) is unchanged. Since 5.4 the
+whole flight of a climbing sonde (burst and landing) comes from OnAir's own predictor, docs/SONDE-PREDICT-4.0.md. The online flight
+prediction through Tawhiri, the SondeHub predictor, was removed in 5.4: SondeHub limited it to approved apps.
+
+### Tests (`tests/sonde/test_sonde_hub.cpp`, ctest `sonde_hub`)
+
+- Names and serials for every type, plus the cases held back (iMet-1/4, an unknown or half-known serial, an unknown type).
+- The telemetry JSON. A separate strict JSON checker validates it, and the test checks every mandatory field name, the units (MHz,
+  m/s, the heading wrapped to 0-360, hPa), which fields are left out when the sonde did not send them, the uploader position with and
+  without the privacy box, and string escaping.
+- The rules that hold a frame back: no position, 0,0, out of range, 3 satellites, too high, no time, more than an hour off, no callsign.
+- Times: ISO 8601 with microseconds, the RFC 7231 date (including a leap day).
+- gzip: the CRC-32 check value 0xCBF43926. The test inflates the output with stb_image's own inflate, checks the trailer's CRC and
+  size, and checks that 40 frames compress at least 4 times. An empty input and a one-byte input are also covered.
+- The batch: the 15 s interval, 22 s with a DFM, the 30 s cap that never shortens the interval, duplicates, the queue bound.
+- The upload thread against a mock HTTP server on localhost, never the real SondeHub. It checks that nothing is sent while off, the
+  station record at the start, the gzip PUT and its headers, a 500 retried once, a 400 shown and not retried (the frames counted as
+  dropped), nothing after switching off, and the chase-car record repeated.
+
+Not tested against the real SondeHub server: this was built while the laptop was on battery, with CI only. The HTTPS path is the same
+one Internet TV uses. The first real upload should be checked on tracker.sondehub.org.
+
+## 2. The radiosonde map
+
+### a. Launch sites: "Site 1" at Bergen
+
+The cause: the sites on the map came only from what the station had learned. `SondeSites::update` (`core/src/sonde/sonde_sites.cpp`)
+makes a site from the first low, climbing fix of a sonde and named it `"Site " + id`. The user could rename it with a click in the Sites
+view, but OnAir had no list of real launch sites, so every site started as "Site 1", "Site 2" and so on. The map showed nothing else.
+
+4.0:
+- There is a built-in list of launch sites, `core/src/sonde/sonde_sites_known.cpp`. It has 885 stations: the stations in NOAA NCEI's
+  Integrated Global Radiosonde Archive version 2 station list that have soundings in 2025 or later. That list is a US Government work,
+  in the public domain. It is cited in the header, in THIRD_PARTY.md and in the in-app Credits: Durre et al. 2016, doi:10.7289/V5X63K0Q,
+  https://www.ncei.noaa.gov/data/integrated-global-radiosonde-archive/doc/igra2-station-list.txt. `tools/gen_sonde_sites.py`
+  regenerates it. The names are the archive's names (at most 30 characters, put in title case). Some are truncated or spelled the
+  archive's way, for example "Oberschleia Heim (Aerology)" for Oberschleissheim.
+- The user's own file is `<data folder>/sonde-sites-known.txt`, one site per line: `name; latitude; longitude[; altitude]`. Commas or
+  tabs also work, and `#` starts a comment. Within 15 km a user site is named before a built-in one, and on the map it hides a built-in
+  site within 2 km.
+- A new learned site takes the name of the nearest known site within 15 km (first fixes are often a few km from the launch site). The
+  learned launch clock per site is unchanged. A 3.9 sites file is renamed when it is loaded: a site still called "Site <its id>" takes the
+  known name ("Site 1" at Bergen becomes "Bergen"). A name the user gave is kept.
+- The map shows every launch site in view. A learned site is a filled triangle with its name, plus its landing heat map. A known site
+  OnAir has not heard yet is an outline triangle, with its name from zoom 6. Far out, at most 150 are drawn (400 from zoom 6), thinned
+  evenly. A learned site hides the known site it sits on. The Sites view has an "All known launch sites" switch and the count.
+
+### b. My station and the chase car
+
+The map draws the receiver as a small house labelled with the callsign: the SondeHub uploader callsign, or else the APRS-IS one. The
+position is the location set in Decode > Map. The "me / prediction" button on the map sets the position source:
+- Location set in Decode > Map (default),
 - GPS (NMEA): a serial GPS (raw 9600 baud on macOS and Linux; Windows `\\.\COM3`) or an NMEA log file, read through the RFI
   mapper's GGA/RMC parser. GGA also gives the altitude,
 - gpsd: TCP, port 2947 by default, `?WATCH={"enable":true,"json":true}`, TPV reports (mode 2/3, `altMSL`).
@@ -155,9 +218,7 @@ altitude, rates and time, nothing about the station.
   - a view across the 180 degree line (Shemya and a user site at 170 W),
   - the world view thinned to 100 with user sites first, and unthinned.
 
-  It checks the Tawhiri requests for climbing, above the burst, slow, falling (sea-level rate), and without speed, position or time. It
-  checks the exact URL (longitude 0-360, RFC 3339). It parses an answer (burst at 359.9 E back to -0.1, the landing point and time) and
-  an error answer, and rejects junk. For the chase GPS it checks NMEA GGA with altitude and satellites, RMC, RMC without a fix, a bad
+  For the chase GPS it checks NMEA GGA with altitude and satellites, RMC, RMC without a fix, a bad
   checksum, and gpsd TPV in 3D and 2D, mode 1 and other reports.
 
 Simulated and offline only: neither the predictor nor gpsd was called during the tests. The map drawing was compiled but not looked at

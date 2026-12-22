@@ -23,7 +23,7 @@ Without network access (or with the online map off) the map shows coastlines and
 
 ## Which satellite
 
-The mode names the satellite by itself, from three independent clues that are scored together: the **decoded content** (the Aero P channel system table gives the satellite id, its longitude and spot or global beam; the Inmarsat-C bulletin board gives the ocean region), the **frequency fingerprint** (the set of P carriers against the published channel list of each satellite), and the **geometry** (where each geostationary slot stands in your sky from your location; a satellite below your horizon cannot be the one you hear). The Carriers tab shows the satellite, its longitude, the beam type, a confidence and the evidence behind it; every Aero carrier row gets the satellite name. Choose one under Advanced to override. Set your location under View > Map. The satellite tables come from public channel lists (credit: github.com/alphafox02/inmarsat-sniffer) and nominal ocean-region slots, and the system-table reading is JAERO's. Checked on Alphasat 25E with a real capture (2026-10-30: system table, 600/1200 and 10500 bit/s P carriers, 87% confidence); its 10500 bit/s P pair was found at 1545.315 / 1545.3275 MHz, not where the list said, so the other satellites' lists remain to be confirmed. A TLE is not used (geostationary slots only); the beam's own name is not in the signal we decode.
+The mode names the satellite by itself, from three independent clues that are scored together: the **decoded content** (the Aero P channel system table gives the satellite id, its longitude and spot or global beam; the Inmarsat-C bulletin board gives the ocean region), the **frequency fingerprint** (the set of P carriers against the published channel list of each satellite), and the **geometry** (where each geostationary slot stands in your sky from your location; a satellite below your horizon cannot be the one you hear). The Carriers tab shows the satellite, its longitude, the beam type, a confidence and the evidence behind it; every Aero carrier row gets the satellite name. Choose one under Advanced to override. Set your location under Decode > Map. The satellite tables come from public channel lists (credit: github.com/alphafox02/inmarsat-sniffer) and nominal ocean-region slots, and the system-table reading is JAERO's. Checked on Alphasat 25E with a real capture (2026-10-30: system table, 600/1200 and 10500 bit/s P carriers, 87% confidence); its 10500 bit/s P pair was found at 1545.315 / 1545.3275 MHz, not where the list said, so the other satellites' lists remain to be confirmed. A TLE is not used (geostationary slots only); the beam's own name is not in the signal we decode.
 
 ## What radios do
 
@@ -55,8 +55,8 @@ Sound: the AMBE vocoder is patented and **never shipped**. You build the plug-in
 
 - **R and T channels** are aircraft-to-satellite signals on 1626.5 to 1660.5 MHz. A ground receiver sees them only from nearby aircraft; they are not decoded.
 
-## How it relates to other tools
+## All channels at once
 
-JAERO decodes one Aero channel at a time. InmarScope shows and decodes several channels. OnAir finds the carriers itself, decodes all of them in parallel and puts messages and aircraft from every channel in one place. Details and open questions: [INMARSAT-REVAMP.md](INMARSAT-REVAMP.md).
+OnAir finds the carriers itself, decodes all of them in parallel and puts messages and aircraft from every channel in one place. Details and open questions: [INMARSAT-REVAMP.md](INMARSAT-REVAMP.md).
 
 Carriers view: the line above the table counts the decoded P channels per rate (600, 1200, 10500 bit/s). A wide carrier that no decoder holds yet shows `~10500` in the Rate column (a guess from its width); it turns into a plain `10500` when frames lock. 10500 bit/s carriers are wide (about 10 kHz) so they look weaker on the spectrum than the narrow ones: the receiver gives them priority when it picks carriers.

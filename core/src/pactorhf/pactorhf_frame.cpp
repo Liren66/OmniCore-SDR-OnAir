@@ -3,9 +3,12 @@
 
 // PACTOR-II data frames: channel coding and compression (see pactorhf_frame.h for the sources and the assumptions).
 #include "dect2/pactorhf/pactorhf_frame.h"
+#include "dect2/dsp/simd.h"
+#include <mutex>
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace dect2 { namespace pactorhf {
 
@@ -81,13 +84,16 @@ const char* dataTypeName(int t) {
     return n[t & 7];
 }
 
-uint16_t crc16ccitt(const uint8_t* p, size_t n) {
+uint16_t p2Crc(const uint8_t* p, size_t n, bool msbFirst) {
     uint16_t c = 0xFFFF;
     for (size_t i = 0; i < n; i++) {
-        c ^= (uint16_t)((uint16_t)p[i] << 8);
-        for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+        c ^= msbFirst ? (uint16_t)((uint16_t)p[i] << 8) : (uint16_t)p[i];
+        for (int k = 0; k < 8; k++) {
+            if (msbFirst) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+            else c = (c & 1) ? (uint16_t)((c >> 1) ^ 0x8408) : (uint16_t)(c >> 1);
+        }
     }
-    return c;
+    return (uint16_t)~c;
 }
 
 // ------------------------------------------------------------------------------------------------ compression
@@ -166,7 +172,9 @@ void walk(size_t base, unsigned node, std::vector<uint8_t>& path, Codes& out, in
     }
 }
 const Codes& codesFor(size_t base) {
-    static std::map<size_t, Codes> cache;
+    static std::mutex mu;
+    static std::map<size_t, Codes> cache;   // (an entry stays where it is)
+    std::lock_guard<std::mutex> lk(mu);
     auto it = cache.find(base);
     if (it != cache.end()) return it->second;
     Codes c; std::vector<uint8_t> path;
@@ -221,9 +229,8 @@ void p2Encode(const std::vector<uint8_t>& field, uint8_t status, int sl, bool dm
     std::vector<uint8_t> body = field;
     body.resize((size_t)p2DataBytes(sl, dm), (uint8_t)kIdle);
     body.push_back(status);
-    uint16_t c = crc16ccitt(body.data(), body.size());
-    if (h.crcInv) c = (uint16_t)~c;
-    body.push_back((uint8_t)(c >> 8)); body.push_back((uint8_t)(c & 0xFF));
+    const uint16_t c = p2Crc(body.data(), body.size(), h.crcMsb);
+    body.push_back((uint8_t)(c & 0xFF)); body.push_back((uint8_t)(c >> 8));
     std::vector<uint8_t> info = toBits(body, h.msbFirst);
     info.resize(info.size() + 8, 0);   // flush
     unsigned m1, m2; masks(h, m1, m2);
@@ -254,78 +261,136 @@ void p2Encode(const std::vector<uint8_t>& field, uint8_t status, int sl, bool dm
 }
 
 namespace {
-// hard-decision Viterbi for the K = 9 rate 1/2 code. r[2*i], r[2*i+1]: received bits of step i, 2 = erased.
-// Returns the path metric (corrected errors) or -1 when the best path was abandoned.
-int viterbi(const std::vector<uint8_t>& r, size_t steps, unsigned m1, unsigned m2, std::vector<uint8_t>& out, int abortPer16) {
-    const int NS = 256;
-    std::vector<int> pm((size_t)NS, 1 << 20), npm((size_t)NS);
-    pm[0] = 0;
-    std::vector<uint8_t> dec(steps * NS);   // the survivor's predecessor bit (lowest bit of the previous state's 8 bits is shifted out: store its top bit)
-    // registers are 9 bits: the state is the previous 8 inputs (bit 0 newest), the new register = (state << 1) | in
-    uint8_t o1[512], o2[512];
-    for (int reg = 0; reg < 512; reg++) { o1[reg] = (uint8_t)par((unsigned)reg & m1); o2[reg] = (uint8_t)par((unsigned)reg & m2); }
-    for (size_t t = 0; t < steps; t++) {
-        const uint8_t a = r[2 * t], b = r[2 * t + 1];
-        std::fill(npm.begin(), npm.end(), 1 << 20);
-        for (int s = 0; s < NS; s++) {
-            const int base = pm[(size_t)s];
-            if (base >= (1 << 20)) continue;
-            for (int in = 0; in < 2; in++) {
-                const int reg = (s << 1) | in;
-                const int ns = reg & 0xFF;
-                int m = base;
-                if (a != 2) m += o1[reg] != a;
-                if (b != 2) m += o2[reg] != b;
-                if (m < npm[(size_t)ns]) { npm[(size_t)ns] = m; dec[t * NS + (size_t)ns] = (uint8_t)(s >> 7); }
-            }
+constexpr int kStates = 256;
+constexpr int kFar = 16000;   // a state no path has reached yet (the first 8 steps); the longest packet has 4480 coded bits
+
+// the disagreements of a step's two code bits with the received ones (0, 1 or 2 = erased), index 3 * first + second, for the register values
+// 2 i, 2 i + 1, 256 + 2 i and 256 + 2 i + 1
+struct Branches {
+    int16_t m[9][4][kStates / 2];
+    Branches(unsigned m1, unsigned m2) {
+        for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int i = 0; i < kStates / 2; i++) for (int q = 0; q < 4; q++) {
+            const unsigned reg = (unsigned)(2 * i + (q & 1) + (q & 2 ? 256 : 0));
+            m[3 * a + b][q][i] = (int16_t)((a != 2 && par(reg & m1) != a) + (b != 2 && par(reg & m2) != b));
         }
-        pm.swap(npm);
+    }
+};
+
+DECT2_SIMD_BODY int viterbiForwardBody(const uint8_t* r, size_t steps, const Branches& br, uint8_t* dec, int abortPer16) {
+    constexpr int H = kStates / 2;
+    int16_t metric[2][kStates];
+    std::fill(metric[0], metric[0] + kStates, (int16_t)kFar);
+    metric[0][0] = 0;
+    for (size_t t = 0; t < steps; t++) {
+        const int16_t* pm = metric[t & 1];
+        int16_t* npm = metric[(t + 1) & 1];
+        const auto& m = br.m[3 * r[2 * t] + r[2 * t + 1]];
+        int16_t ne[H], no[H], de[H], dn[H];
+        // states 2 i and 2 i + 1 are reached from i and from i + 128; the lower one wins a tie
+        for (int i = 0; i < H; i++) {
+            const int16_t x = (int16_t)(pm[i] + m[0][i]), y = (int16_t)(pm[i + H] + m[2][i]);
+            de[i] = y < x; ne[i] = y < x ? y : x;
+        }
+        for (int i = 0; i < H; i++) {
+            const int16_t x = (int16_t)(pm[i] + m[1][i]), y = (int16_t)(pm[i + H] + m[3][i]);
+            dn[i] = y < x; no[i] = y < x ? y : x;
+        }
+        for (int i = 0; i < H; i++) { npm[2 * i] = ne[i]; npm[2 * i + 1] = no[i]; }
+        uint8_t* d = dec + t * H;
+        for (int i = 0; i < H; i++) d[i] = (uint8_t)(de[i] | (dn[i] << 1));
         if (abortPer16 > 0 && (t & 7) == 7) {
-            const int best = *std::min_element(pm.begin(), pm.end());
+            int16_t best = npm[0];
+            for (int i = 1; i < kStates; i++) best = npm[i] < best ? npm[i] : best;
             if (best * 16 > abortPer16 * (int)(t + 1) + 16 * 6) return -1;
         }
     }
+    return metric[steps & 1][0];
+}
+DECT2_AVX2_DISPATCH(int, viterbiForward, (const uint8_t* r, size_t steps, const Branches& br, uint8_t* dec, int abortPer16), (r, steps, br, dec, abortPer16))
+
+// hard-decision Viterbi for the K = 9 rate 1/2 code. r[2*i], r[2*i+1]: received bits of step i, 2 = erased.
+// Returns the path metric (corrected errors) or -1 when the best path was abandoned.
+int viterbi(const std::vector<uint8_t>& r, size_t steps, const FrameHyp& h, std::vector<uint8_t>& out, int abortPer16) {
+    // registers are 9 bits: the state is the previous 8 inputs (bit 0 newest), the new register = (state << 1) | in
+    static const Branches branches[2] = {Branches(rev9(kG1), rev9(kG2)), Branches(kG1, kG2)};   // as masks()
+    thread_local std::vector<uint8_t> dec;   // per state the bit its best predecessor shifted out, two states a byte
+    dec.resize(steps * (kStates / 2));
+    const int fin = viterbiForward(r.data(), steps, branches[h.polyRev], dec.data(), abortPer16);
+    if (fin < 0) return -1;
     // the stream ends with 8 flush zeros: state 0
     int s = 0;
-    const int fin = pm[0];
     out.assign(steps, 0);
     for (size_t t = steps; t-- > 0;) {
         out[t] = (uint8_t)(s & 1);   // input bit that led into state s is bit 0
-        const int top = dec[t * NS + (size_t)s];
+        const int top = (dec[t * (kStates / 2) + (size_t)(s >> 1)] >> (s & 1)) & 1;
         s = (s >> 1) | (top << 7);
     }
     return fin;
 }
-} // namespace
 
-bool p2Decode(const uint8_t* t0, const uint8_t* t1, int sl, bool dm, const FrameHyp& h, P2Packet& out) {
-    const P2Level& L = p2Level(sl);
-    const int pulses = p2Pulses(dm), N = airBits(sl, dm);
+// where each coded bit of a packet is on the air: the tone, the pulse and the bit of its label; pulse -1: punctured
+struct AirBit { int16_t pulse; uint8_t tone, shift; };
+
+const std::vector<AirBit>& airLayout(int sl, bool dm, bool toneMajor) {
+    static const std::vector<std::vector<AirBit>> all = [] {
+        std::vector<std::vector<AirBit>> v;
+        for (int sl = 1; sl <= 4; sl++) for (int dm = 0; dm < 2; dm++) for (int tm = 0; tm < 2; tm++) {
+            const P2Level& L = p2Level(sl);
+            const int N = airBits(sl, dm != 0), ib = infoBits(sl, dm != 0);
+            const std::vector<int> perm = permutation(N, L.depth);
+            std::vector<AirBit> sent((size_t)N);
+            for (int k = 0; k < N; k++) {
+                int t, p, j; place(k, L.bps, p2Pulses(dm != 0), tm != 0, t, p, j);
+                sent[(size_t)perm[(size_t)k]] = {(int16_t)p, (uint8_t)t, (uint8_t)(L.bps - 1 - j)};
+            }
+            std::vector<AirBit> r((size_t)ib * 2, AirBit{-1, 0, 0});
+            size_t src = 0;
+            for (int i = 0; i < ib * 2; i++) if (kept(L, i)) { if (src < sent.size()) r[(size_t)i] = sent[src]; src++; }
+            v.push_back(std::move(r));
+        }
+        return v;
+    }();
+    return all[(size_t)((clampSl(sl) - 1) * 4 + (dm ? 2 : 0) + (toneMajor ? 1 : 0))];
+}
+
+// the received coded bits (deinterleaved, punctured places = 2) when the phase-step index of tone t is turned by rot[t]
+std::vector<uint8_t> receivedBits(const uint8_t* t0, const uint8_t* t1, int sl, bool dm, const FrameHyp& h, const int rot[2]) {
+    const int order = p2Level(sl).order;
     const uint8_t* tn[2] = {t0, t1};
-    std::vector<uint8_t> z((size_t)N);
-    for (int k = 0; k < N; k++) {
-        int t, p, j; place(k, L.bps, pulses, h.toneMajor, t, p, j);
-        int v = tn[t][p] & (L.order - 1);
-        if (h.gray) v ^= v >> 1;
-        z[(size_t)k] = (uint8_t)((v >> (L.bps - 1 - j)) & 1);
+    uint8_t label[2][16];
+    for (int t = 0; t < 2; t++) for (int v = 0; v < 16; v++) { const int q = (v + rot[t]) & (order - 1); label[t][v] = (uint8_t)(h.gray ? q ^ (q >> 1) : q); }
+    const std::vector<AirBit>& at = airLayout(sl, dm, h.toneMajor);
+    std::vector<uint8_t> r(at.size());
+    for (size_t i = 0; i < at.size(); i++) {
+        const AirBit b = at[i];
+        r[i] = b.pulse < 0 ? 2 : (uint8_t)((label[b.tone][tn[b.tone][b.pulse] & 15] >> b.shift) & 1);
     }
-    const std::vector<int> perm = permutation(N, L.depth);
-    std::vector<uint8_t> c((size_t)N);
-    for (int i = 0; i < N; i++) c[(size_t)perm[(size_t)i]] = z[(size_t)i];
+    return r;
+}
+
+// failed parity checks c1 * g2 + c2 * g1 of an unpunctured stream (zero state before it and after the flush bits): zero without channel errors
+int syndromeWeight(const std::vector<uint8_t>& r, unsigned m1, unsigned m2) {
+    const size_t steps = r.size() / 2;
+    unsigned a = 0, b = 0;
+    int w = 0;
+    for (size_t t = 0; t < steps + 8; t++) {
+        a = ((a << 1) | (t < steps ? r[2 * t] : 0u)) & 0x1FF;
+        b = ((b << 1) | (t < steps ? r[2 * t + 1] : 0u)) & 0x1FF;
+        w += par(a & m2) ^ par(b & m1);
+    }
+    return w;
+}
+
+bool decodeBits(const std::vector<uint8_t>& r, int sl, bool dm, const FrameHyp& h, P2Packet& out) {
     const int ib = infoBits(sl, dm);
-    std::vector<uint8_t> r((size_t)ib * 2, 2);
-    size_t src = 0;
-    for (int i = 0; i < ib * 2; i++) if (kept(L, i)) { if (src < c.size()) r[(size_t)i] = c[src]; src++; }
-    unsigned m1, m2; masks(h, m1, m2);
     std::vector<uint8_t> bits;
-    const int errs = viterbi(r, (size_t)ib, m1, m2, bits, 5);   // abort when more than about 31 % of the coded bits disagree
+    const int errs = viterbi(r, (size_t)ib, h, bits, 5);   // abort when more than about 31 % of the coded bits disagree
     if (errs < 0) return false;
     std::vector<uint8_t> bytes((size_t)ib / 8 - 1);   // the last byte of the information bits is the flush
     for (size_t i = 0; i < bytes.size() * 8; i++) if (bits[i]) bytes[i / 8] |= (uint8_t)(h.msbFirst ? 0x80 >> (i % 8) : 1u << (i % 8));
     const size_t nb = bytes.size();
-    const uint16_t rx = (uint16_t)((bytes[nb - 2] << 8) | bytes[nb - 1]);
-    const uint16_t cc = crc16ccitt(bytes.data(), nb - 2);
-    if (rx != cc && rx != (uint16_t)~cc) return false;
+    const uint16_t rx = (uint16_t)(bytes[nb - 2] | (bytes[nb - 1] << 8));
+    if (rx != p2Crc(bytes.data(), nb - 2) && rx != p2Crc(bytes.data(), nb - 2, true)) return false;
     out.ok = true; out.sl = sl; out.dataMode = dm; out.errors = errs;
     out.status = bytes[nb - 3];
     out.seq = out.status & 3; out.type = (out.status >> 2) & 7;
@@ -334,6 +399,37 @@ bool p2Decode(const uint8_t* t0, const uint8_t* t1, int sl, bool dm, const Frame
     out.text = p2Decompress(out.data, out.type);
     return true;
 }
+} // namespace
+
+bool p2Decode(const uint8_t* t0, const uint8_t* t1, int sl, bool dm, const FrameHyp& h, P2Packet& out) {
+    const int none[2] = {0, 0};
+    return decodeBits(receivedBits(t0, t1, sl, dm, h, none), sl, dm, h, out);
+}
+
+namespace {
+// p2Decode for tone streams whose phase-step indices are off by an unknown constant on each tone (SCS sends steps of 45 / 225 degrees, and the
+// carrier estimate of the receiver is only good to a multiple of one step). The parity checks rank the rotations, so that the Viterbi decoder
+// runs once for a start that holds no packet. A turn of both tones by a half circle differs in the checks only at the two ends of the packet,
+// hence the next best ones are decoded too when the checks look like a packet. Punctured levels (3, 4) are decoded unturned.
+bool decodeTurned(const uint8_t* t0, const uint8_t* t1, int sl, bool dm, const FrameHyp& h, P2Packet& out) {
+    const P2Level& L = p2Level(sl);
+    if (L.punctLen != 1) return p2Decode(t0, t1, sl, dm, h, out);
+    unsigned m1, m2; masks(h, m1, m2);
+    std::vector<std::pair<int, int>> rank;   // (failed checks, rot0 * order + rot1)
+    for (int k = 0; k < L.order * L.order; k++) {
+        const int rot[2] = {k / L.order, k % L.order};
+        rank.push_back({syndromeWeight(receivedBits(t0, t1, sl, dm, h, rot), m1, m2), k});
+    }
+    std::sort(rank.begin(), rank.end());
+    const int checks = infoBits(sl, dm) + 8;
+    const size_t tries = rank[0].first * 100 < checks * 40 ? 3 : 1;
+    for (size_t i = 0; i < tries; i++) {
+        const int rot[2] = {rank[i].second / L.order, rank[i].second % L.order};
+        if (decodeBits(receivedBits(t0, t1, sl, dm, h, rot), sl, dm, h, out)) return true;
+    }
+    return false;
+}
+} // namespace
 
 std::vector<P2Packet> p2Scan(const std::vector<uint8_t>& t0, const std::vector<uint8_t>& t1, const FrameHyp& h, int levels) {
     std::vector<P2Packet> res;
@@ -346,7 +442,7 @@ std::vector<P2Packet> p2Scan(const std::vector<uint8_t>& t0, const std::vector<u
         bool locked = false;
         int lockOff = 0, lockSl = 0;
         auto tryAt = [&](size_t s, int sl, int sw, P2Packet& p) {
-            return p2Decode(sw ? &t1[s] : &t0[s], sw ? &t0[s] : &t1[s], sl, dm != 0, h, p);
+            return decodeTurned(sw ? &t1[s] : &t0[s], sw ? &t0[s] : &t1[s], sl, dm != 0, h, p);
         };
         for (int o = 0; o < cyc && !locked; o++) {
             for (int sl = 1; sl <= 4 && !locked; sl++) {
@@ -369,7 +465,7 @@ std::vector<P2Packet> p2Scan(const std::vector<uint8_t>& t0, const std::vector<u
                 bool got = false;
                 for (int sw = 0; sw < 2 && !got; sw++) {
                     P2Packet p;
-                    if (p2Decode(sw ? &t1[s] : &t0[s], sw ? &t0[s] : &t1[s], sl, dm != 0, h, p)) { p.swapped = sw; p.startPulse = (int)s; res.push_back(std::move(p)); got = true; }
+                    if (tryAt(s, sl, sw, p)) { p.swapped = sw; p.startPulse = (int)s; res.push_back(std::move(p)); got = true; }
                 }
                 if (got) break;
             }

@@ -56,7 +56,7 @@ struct SdcAudio {
     int coding = 0;             // 0 AAC, 3 xHE-AAC
     int sbr = 0;                // AAC only
     int mode = 0;               // AAC: 0 mono, 1 parametric stereo, 2 stereo; xHE-AAC: 0 mono, 2 stereo
-    int rateCode = 0;           // AAC: 1 12 kHz, 3 24 kHz, 5 48 kHz; xHE-AAC: 2 16, 3 19.2, 4 24, 5 32, 6 38.4, 7 48 kHz
+    int rateCode = 0;           // AAC: 1 12 kHz, 3 24 kHz, 5 48 kHz; xHE-AAC: 0 9.6, 1 12, 2 16, 3 19.2, 4 24, 5 32, 6 38.4, 7 48 kHz
     bool text = false;
     bool enhancement = false;
     int mps = 0;                // MPEG Surround mode
@@ -66,20 +66,30 @@ struct SdcAudio {
 struct SdcLabel { bool present = false; int shortId = 0; int textControl = 0; std::string text; };
 struct SdcLang { bool present = false; int shortId = 0; std::string language, country; };   // ISO 639-2 and ISO 3166 codes
 struct SdcTime { bool present = false; int mjd = 0, hour = 0, minute = 0; bool hasOffset = false; int offsetHalfHours = 0; };
+// SDC application domain (TS 101 968 table 2): 0 DRM specified, 1 DAB specified (#873: 0 was taken as DAB, so every DAB-domain
+// service of a real station, Journaline, MOT slide show, TPEG, was never decoded)
+constexpr int kAppDomainDrm = 0, kAppDomainDab = 1;
 struct SdcApp {
     bool present = false; int shortId = 0, streamId = 0; bool packet = false; int domain = 0;
     bool dataUnit = false; int packetId = 0, packetLen = 0;   // packet mode: single packets or data units, the Packet Id, the data field length of every packet
     std::vector<uint8_t> appData;                              // the application data bytes (DAB domain: 5 bits rfa, 11 bits user application type, user application data)
-    int dabUserApp() const { return domain == 0 && appData.size() >= 2 ? ((appData[0] & 7) << 8) | appData[1] : -1; }
+    int dabUserApp() const { return domain == kAppDomainDab && appData.size() >= 2 ? ((appData[0] & 7) << 8) | appData[1] : -1; }
 };
 
 // SDC data entities beyond the ones the receiver acts on (ES 201 980 clause 6.4.3): schedules, regions, announcements, alternative frequencies, CA and packet FEC parameters.
 struct SdcSchedule { int id = 0, dayCode = 0, startMin = 0, durationMin = 0; };
 struct SdcRegion { int id = 0, latDeg = 0, lonDeg = 0, latExt = 0, lonExt = 0; std::vector<int> ciraf; };
 struct SdcAnnounce { int shortFlags = 0; bool otherService = false; int shortOrAnn = 0, support = 0, switching = 0; };
-struct SdcAltFreq { int shortFlags = 0; bool synchronous = false; int region = 0, schedule = 0; std::vector<int> freqKhz; };
+struct SdcAltFreq {
+    int shortFlags = 0; bool synchronous = false, enhancement = false; int region = 0, schedule = 0;
+    bool restricted = false, hasRegionSchedule = false;   // the header flags: the services mask / the region and schedule ids were present
+    std::vector<int> freqKhz;       // in kHz (a DRM+ frequency, flagged in modeE, is carried in units of 10 kHz and is already multiplied)
+    std::vector<uint8_t> modeE;     // per frequency: 1 when it is a DRM+ (mode E) frequency
+};
 struct SdcCa { int shortId = 0; bool audio = false, data = false; std::vector<uint8_t> info; };
 struct SdcPacketFec { int streamId = 0, r = 0, c = 0, packetLen = 0; };
+// A data entity of a type this receiver does not interpret: kept as it came, so it can be listed and nothing the signal carries is hidden.
+struct SdcOther { int type = 0, version = 0, nibble = 0; std::vector<uint8_t> bytes; };
 struct SdcExtra {
     std::vector<SdcSchedule> schedules;
     std::vector<SdcRegion> regions;
@@ -87,6 +97,7 @@ struct SdcExtra {
     std::vector<SdcAltFreq> altFreq;
     std::vector<SdcCa> ca;
     std::vector<SdcPacketFec> packetFec;
+    std::vector<SdcOther> others;   // entity types without an interpretation (10, 13, 15, and any other reserved one)
 };
 struct SdcInfo {
     int afsIndex = 0;
@@ -95,7 +106,8 @@ struct SdcInfo {
     SdcAudio audio[4];          // by short id
     SdcLabel label[4];
     SdcLang lang[4];
-    SdcApp app[4];
+    SdcApp app[4];              // last descriptor for each short id
+    SdcApp packetApps[16][4];   // by (short id * 4 + stream id, packet id)
     SdcTime time;
     std::vector<int> otherTypes;   // data entity types that are present but not interpreted
     SdcExtra extra;                // types 2, 3, 4, 6, 7, 14
@@ -105,6 +117,14 @@ struct SdcInfo {
 // data: the SDC data field (bytes). Returns the number of entities read.
 int sdcParse(const uint8_t* data, int bytes, SdcInfo& out);
 void sdcParseExtra(const uint8_t* data, int bytes, SdcExtra& out);   // also called by sdcParse
+// The one reader of an AFS entity body, used by sdcParseExtra and by the AFS list (drm_afs.cpp), so the two cannot disagree.
+// Type 4: every 4 byte slot of the body (nibble = schedule id). Type 3: nibble = the header flags, body = the lists.
+void sdcParseSchedules(int scheduleId, const uint8_t* body, int len, std::vector<SdcSchedule>& out);
+void sdcParseAltFreq(int nibble, const uint8_t* body, int len, SdcAltFreq& out);
+// Names of the announcement types set in a 10 bit support or switching mask of SDC type 6 (bit 0 is the alarm), and of the entity types.
+std::vector<std::string> announcementNames(int mask);
+inline bool announcementHasAlarm(int mask) { return (mask & 8) != 0; }   // b3 warning/alarm (b4 is only the test flag)
+const char* sdcEntityName(int type);   // "" for the types without a description here
 // Writing: append one entity to a data field
 void sdcPutEntity(std::vector<uint8_t>& field, int type, int version, const std::vector<uint8_t>& body4plus);   // body: first nibble in the high bits of body[0], then whole bytes
 std::vector<uint8_t> sdcEntityMux(const SdcMux& m);

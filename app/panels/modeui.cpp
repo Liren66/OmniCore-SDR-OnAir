@@ -3,6 +3,7 @@
 
 // The screens of the modes added after FM: the table that maps a family to its ModeUi, and small helpers for the shell.
 #include "../app.h"
+#include "dect2/railway/railway_modes.h"
 
 extern const ModeUi kDvbsUi;
 extern const ModeUi kDtmbUi;
@@ -88,8 +89,8 @@ extern const ModeUi kAntUi;
 extern const ModeUi kDectUi;
 extern const ModeUi kMultitoneUi;
 extern const ModeUi kLoraRawUi;
-extern const ModeUi kWisunUi;
 extern const ModeUi kEczasUi;
+extern const ModeUi kWisunUi;
 extern const ModeUi kFpvUi;
 extern const ModeUi kWmbusUi;
 extern const ModeUi kTonesUi;
@@ -135,6 +136,7 @@ extern const ModeUi kFy3MptUi;
 extern const ModeUi kLbjUi;
 extern const ModeUi kKlwUi;
 extern const ModeUi kTdcsUi;
+extern const ModeUi kEsubghzUi;
 extern const ModeUi kHorusUi;
 extern const ModeUi kSitorUi;
 extern const ModeUi kDgpsUi;
@@ -160,11 +162,10 @@ extern const ModeUi kLoraSatUi;
 extern const ModeUi kPactorUi;
 extern const ModeUi kHfuUi[dect2::kHfuKindsAll];
 extern const ModeUi kPactor2Ui, kPactor3Ui, kPactor4Ui;
-extern const ModeUi kEsubghzUi;
 extern const ModeUi kRprUi, kCatsUi, kSidewalkUi;
 extern const ModeUi kRprUi, kCatsUi, kDvbNipUi;
 extern const ModeUi kRprUi, kCatsUi, kLrfhssUi, kAuracastUi;
-extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi, kThurayaUi;
+extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi, kThurayaUi, kDtrUi;
 extern const ModeUi kMobitexUi;
 extern const ModeUi kWhartUi;
 extern const ModeUi kRprUi;
@@ -278,8 +279,6 @@ const ModeUi* modeUi(int family) {
     case 79: return &kTetrapolUi;
     case 80: return &kElektroUi;
     case 81: return &kLbjUi;
-    case dect2::railway::kKlwFamily: return &kKlwUi;
-    case dect2::railway::kTdcsFamily: return &kTdcsUi;
     case dect2::horus::kFamily: return &kHorusUi;
     case 120: return &kDgpsUi;
     case 127: return &kMpt1327Ui;
@@ -312,7 +311,7 @@ const ModeUi* modeUi(int family) {
     case 208: return &kInmsatUi;
     case 209: return &kIptvUi;
     case 360: return &kRcLinkUi;
-    case 600: return &kXlinkUi;
+    case 600: case 601: return &kXlinkUi;   // 601: the narrow-band members (NPR-70, WINMOR, mioty, DECT NR+)
     case 210: return &kNrf24Ui;
     case 241: return &kSensorsUi;
     case 245: return &kBganUi;
@@ -325,7 +324,7 @@ const ModeUi* modeUi(int family) {
     case 865: return &kX40Ui[56];   // DARC
     case 862: return &kX40Ui[54];   // SCADA radio telemetry
     case 868: return &kX40Ui[55];   // RTK radio (RTCM3)
-    case 370: case 371: case 372: case 373: case 374: case 375: return &kX40Ui[46 + family - 370];   // the Rivet HF modes (x40 variants 46 - 51)
+    case 370: case 371: case 372: case 373: case 374: case 375: return &kX40Ui[46 + family - 370];   // the HF utility station modes (x40 variants 46 - 51)
     case 330: return &kX40Ui[52];
     case 460: case 461: case 462: case 463: case 464: case 465: return &kHamsciUi[family - 460];
     case 500: case 501: case 502: return &kHamsciUi[6 + family - 500];
@@ -358,8 +357,10 @@ const ModeUi* modeUi(int family) {
     case 83: return &kUatUi;
     case 75: return &kMultitoneUi;
     case 71: return &kLoraRawUi;
-    case 84: return &kWisunUi;
     case 85: return &kEczasUi;
+    case 84: return &kWisunUi;
+    case dect2::railway::kKlwFamily: return &kKlwUi;
+    case dect2::railway::kTdcsFamily: return &kTdcsUi;
     case 101: return &kFpvUi;
     case 86: return &kWmbusUi;
     case 89: return &kTonesUi;
@@ -405,6 +406,7 @@ const ModeUi* modeUi(int family) {
     case 905: return &kSidewalkUi;
     case 909: return &kP3iUi;
     case 911: return &kThurayaUi;
+    case 912: return &kDtrUi;
     case 904: return &kDvbNipUi;
     case 903: return &kLrfhssUi;
     case 902: return &kAuracastUi;
@@ -505,6 +507,8 @@ void secondModeTabs(App& a) {
 #include <map>
 #include <cctype>
 #include "../platform/platform.h"
+#include "../memory/memory_options.h"
+#include "../ui/theme.h"
 static std::set<int>& wideFamilies() {
     // DMR, M17, D-STAR, NXDN, dPMR, P25, pagers, APRS / packet, MPT1327, Yaesu Fusion, LTR, EDACS: one decoder per carrier (core/wide_modes.h)
     static std::set<int> s = {9, 10, 21, 31, 33, 38, 45, 49, 50, 23, 24, 127, 128, 129, 130};
@@ -513,7 +517,6 @@ static std::set<int>& wideFamilies() {
 bool modeSupportsWideChannels(int family) { return family == 27 || family == 35; }   // VDL2, HFDL: the receiver decodes every channel in the capture (setWholeSpan)
 bool modeSupportsWide(int family) { return modeSupportsWideHf(family) || modeSupportsWideChannels(family) || wideFamilies().count(family) > 0; }
 void registerWideMode(int family) { wideFamilies().insert(family); }
-bool wideActive(const App& a) { return (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && a.engine.running() && Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1; }
 
 bool wideFamOn(const App& a, int f) {
     if (f < 0 || f >= 192) return false;
@@ -529,16 +532,21 @@ void setWideFam(App& a, int f, bool on) {
     if (on) m |= 1ull << (f & 63); else m &= ~(1ull << (f & 63));
 }
 
+bool wideActive(const App& a) {
+    return (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && a.engine.running() &&
+           Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1;
+}
+
 void wideSync(App& a) {
     static int lastFam = -1; static bool lastOn = false, lastMuted = false; static int lastSel = -1;
     if (a.family != lastFam) {   // the switch is kept per mode
         lastFam = a.family;
         a.wideDecode = wideFamOn(a, a.family);
         a.wideSel = 0; lastSel = -1;
-        if (a.wideFollow) { a.wideFollow = false; a.engine.setWideFollow(false, {}); }   // the follower belongs to the mode left
+        if (a.wideFollow) { a.wideFollow = false; a.engine.setWideFollow(false, {}); }   // the follower belongs to the mode that was left
     }
-    if (a.wideTuningDirty) { a.engine.setWideTuning(a.wideTuning); a.wideTuningDirty = false; }
     const bool on = (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && Engine::wideSupported(a.family + 1);
+    if (a.wideTuningDirty) { a.engine.setWideTuning(a.wideTuning); a.wideTuningDirty = false; }
     if (on != lastOn) { a.engine.setWideVoice(on); lastOn = on; a.wideSel = 0; lastSel = -1; }
     if (!on) return;
     if (a.wideSel != lastSel) { a.engine.setWideSelected(a.wideSel); lastSel = a.wideSel; }
@@ -549,6 +557,12 @@ void wideSync(App& a) {
         char key[128]; snprintf(key, sizeof key, "%d|%s|%.0f", a.family, a.bandPlan.c_str(), std::round(c / 1e5));
         if (lastKey != key) { lastKey = key; a.engine.setWideExtraPriors(bandPlanChannels(a, c - 10e6, c + 10e6)); }
     }
+}
+
+void wideNameCell(const App& a, int carrierId, double relHz) {
+    const std::string n = memoryNameAt((carrierId > 0 ? radioCenterMhz(a) + relHz / 1e6 : a.freqMhz) * 1e6);
+    if (n.empty()) ImGui::TextDisabled("-");
+    else ImGui::TextUnformatted(n.c_str());
 }
 
 void wideCarrierCell(const App& a, int carrierId, double relHz) {
@@ -598,6 +612,21 @@ void wideSettingsPopup(App& a) {
     if (ImGui::Checkbox(tr("Known channels first"), &w.usePriors)) ch = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Channels of this mode in the frequency database are found at a 3 dB lower threshold"));
     if (w.usePriors) { ImGui::SameLine(); if (ImGui::Checkbox(tr("only"), &w.priorsOnly)) ch = true; }
+    {   // #971: frequencies Whole span never decodes (a busy or misidentified signal would take a decoder)
+        static char buf[512] = "";
+        static std::string shown;
+        static bool typing = false;   // the list changed elsewhere (a Skip button) is shown unless the user is typing in the field
+        const std::string cur = dect2::wideSkipText(w.skipHz);
+        if (cur != shown && !typing) { shown = cur; snprintf(buf, sizeof buf, "%s", cur.c_str()); }
+        ImGui::SetNextItemWidth(260 * gUi);
+        const bool edited = ImGui::InputTextWithHint(tr("Skip (MHz)"), "145.5, 446.0-446.2", buf, sizeof buf);
+        typing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Frequencies and ranges in MHz that never get a decoder in Whole span, separated by commas. The Skip button of a carrier adds it here."));
+        std::vector<std::pair<double, double>> z;
+        if (edited && dect2::wideSkipParse(buf, z)) { w.skipHz = z; shown = dect2::wideSkipText(z); ch = true; }
+        else if (edited) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "%s", tr("not a frequency list")); }
+        if (!w.skipHz.empty()) { ImGui::SameLine(); if (ImGui::SmallButton(tr("Clear##wideskip"))) { w.skipHz.clear(); ch = true; } }
+    }
     if (ImGui::SmallButton(tr("Defaults"))) { w = dect2::WideTuning(); ch = true; }
     if (ch) { a.wideTuningDirty = true; savePrefs(a); }
     ImGui::EndPopup();
@@ -681,6 +710,14 @@ void wideCarriersTable(App& a, float h) {
         if (ImGui::SmallButton(c.selected && a.wideSel == c.id ? tr("Auto") : tr("Listen"))) a.wideSel = (a.wideSel == c.id) ? 0 : c.id;
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Tune"))) tuneFreq(a, mhz);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Skip"))) {   // #971: never decode this frequency again (Settings: the skip list)
+            const double hz = std::round(mhz * 1e6);
+            a.wideTuning.skipHz.emplace_back(hz, hz);
+            a.wideTuningDirty = true; savePrefs(a);
+            a.engine.log("Whole span skips " + dect2::wideSkipText({{hz, hz}}) + " MHz");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Never decode this frequency in Whole span (undo: Settings, Skip)"));
         ImGui::SameLine();
         const bool rec = c.recording;
         if (ImGui::SmallButton(rec ? tr("Stop") : tr("Rec"))) {

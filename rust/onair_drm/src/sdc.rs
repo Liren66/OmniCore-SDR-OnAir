@@ -207,6 +207,8 @@ pub struct SdcInfo {
     pub lang: [SdcLang; 4],
     /// Applications by short id.
     pub app: [SdcApp; 4],
+    /// Packet applications by (short id * 4 + stream id, packet id).
+    pub packet_apps: [[SdcApp; 4]; 16],
 }
 
 /// Parse the data field of an SDC (`d`): returns the number of entities read. Entity types that are not interpreted are appended to `other` (as many as fit;
@@ -258,26 +260,48 @@ pub fn sdc_parse(d: &[u8], info: &mut SdcInfo, other: &mut [u8]) -> i32 {
                 }
             }
         } else if typ == 5 && len >= 1 && ver == 0 {
-            let a = &mut info.app[((nib >> 2) & 3) as usize];
-            a.present = 1;
-            a.short_id = (nib >> 2) & 3;
-            a.stream_id = nib & 3;
-            a.packet = (b[0] & 0x80 != 0) as u8;
-            a.domain = (b[0] & 7) as i32;
-            let mut at = 1;
-            if a.packet != 0 {
+            let packet = b[0] & 0x80 != 0;
+            if packet && (len < 2 || b[1] == 0) {
+                pos += 2 + len;
+                continue;
+            }
+            let mut a = SdcApp {
+                present: 1,
+                short_id: (nib >> 2) & 3,
+                stream_id: nib & 3,
+                packet: packet as u8,
+                domain: (b[0] & 7) as i32,
+                ..Default::default()
+            };
+            let at = if packet {
                 a.data_unit = (b[0] & 0x40 != 0) as u8;
                 a.packet_id = ((b[0] >> 4) & 3) as i32;
-                a.packet_len = if len >= 2 { b[1] as i32 } else { 0 };
-                at = 2;
-            }
-            a.n_app = 0;
-            for &c in b.iter().take(len).skip(at) {
-                if (a.n_app as usize) < FIELD {
-                    a.app_data[a.n_app as usize] = c;
-                    a.n_app += 1;
+                a.packet_len = b[1] as i32;
+                2
+            } else {
+                1
+            };
+            let payload = &b[at..];
+            a.app_data[..payload.len()].copy_from_slice(payload);
+            a.n_app = payload.len() as u32;
+            if packet {
+                // Packet length is shared by the stream. A new length invalidates its old application declarations.
+                for stream in (a.stream_id as usize..16).step_by(4) {
+                    let apps = &mut info.packet_apps[stream];
+                    if apps.iter().any(|old| old.present != 0 && old.packet_len != a.packet_len) {
+                        *apps = [SdcApp::default(); 4];
+                    }
                 }
+                for old in &mut info.app {
+                    if old.present != 0 && old.packet != 0 && old.stream_id == a.stream_id && old.packet_len != a.packet_len {
+                        *old = SdcApp::default();
+                    }
+                }
+                info.packet_apps[nib as usize][a.packet_id as usize] = a;
+            } else {
+                info.packet_apps[nib as usize] = [SdcApp::default(); 4];
             }
+            info.app[a.short_id as usize] = a;
         } else if typ == 8 && len >= 3 {
             // the 4 bit nibble of the entity header, then up to 4 bytes: MJD (17), hours (5), minutes (6), and with a fourth byte the offset (2 + 1 + 5)
             let mut bits = [0u8; 40];

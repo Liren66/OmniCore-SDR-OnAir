@@ -2,7 +2,7 @@
 
 4.0 adds a community marketplace beside this registry (uploads from the app, likes, downloads): `docs/PLUGIN-MARKETPLACE-4.0.md`. This registry stays as the "Reviewed registry" source of the Store tab.
 
-**Design in two sentences.** The marketplace is a *static registry*: a signed `index.json` plus one page and one package per plugin, hosted as plain files on any HTTPS host (GitHub Pages is enough) or in a local folder, so no server exists to run or attack. OnAir SDR's Store tab (View > Plugins > Store) reads it only when asked, accepts it only if the index is signed with the registry's Ed25519 key, checks every package against the sha256 in the signed listing before a byte reaches the plugins folder, and then uses the existing install path, watchdog, helper process and safe mode.
+**Design in two sentences.** The marketplace is a *static registry*: a signed `index.json` plus one page and one package per plugin, hosted as plain files on any HTTPS host (GitHub Pages is enough) or in a local folder, so no server exists to run or attack. OnAir SDR's Store tab (Advanced > Plugins > Store) reads it only when asked, accepts it only if the index is signed with the registry's Ed25519 key, checks every package against the sha256 in the signed listing before a byte reaches the plugins folder, and then uses the existing install path, watchdog, helper process and safe mode.
 
 Status: the registry is live at https://adswill.github.io/onair-plugins/ (repository adswill/onair-plugins). It is signed and empty: no plugins are listed yet. Its public key is built into OnAir (`kBuiltInRegistryKeyHex` in `core/src/pstore/store.cpp`); the private key is kept offline by the owner. The section below, "Host a registry", is for anyone who wants a custom registry.
 
@@ -66,7 +66,7 @@ The maintainer merges, then runs `index` (builds `index.json` from the pages and
 | --- | --- |
 | `core/include/dect2/pstore/store.h`, `core/src/pstore/store.cpp` | the client: fetch (https or local folder), verify, cache, filter, detail, install with rollback, updates, uninstall, revocations |
 | `core/src/plugin/manager.cpp` (`setRevoked`) | the kill switch: `plugins/revoked.json`, revoked entries are invalid and cannot be enabled |
-| `app/pstore/store_ui.cpp`, `app/plugin/plugin_app.cpp` | the Store tab beside Installed in View > Plugins; background thread for network work |
+| `app/pstore/store_ui.cpp`, `app/plugin/plugin_app.cpp` | the Store tab beside Installed in Advanced > Plugins; background thread for network work |
 | `tools/marketplace/onair_registry.py` | lint, index, sign, verify, keygen, artefact |
 | `tools/marketplace/sample-registry/` | a complete registry (3 stub packages, 5 platforms each, about 90 KB), signed with a published test key; policy, contributing guide and CI workflow ready to copy |
 | `tools/marketplace/make_sample_registry.py` | regenerates the sample |

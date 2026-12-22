@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "dect2/common/u8file.h"
 
 namespace {
 
@@ -227,7 +228,8 @@ std::string kaitPictureFile(const std::string& path) {
         im.rgb[3 * i + 1] = (uint8_t)((px[i] >> 8) & 0xFF);
         im.rgb[3 * i + 2] = (uint8_t)((px[i] >> 16) & 0xFF);
     }
-    const std::string out = (std::filesystem::temp_directory_path() / "onair_kait_picture.ppm").string();
+    std::error_code tec;
+    const std::string out = dect2::u8str(std::filesystem::temp_directory_path(tec) / "onair_kait_picture.ppm");   // UTF-8 (#1006)
     return dect2::kait::writePpm(out, dect2::kait::fitPicture(im)) ? out : path;
 }
 

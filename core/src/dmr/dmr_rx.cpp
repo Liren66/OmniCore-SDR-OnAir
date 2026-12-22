@@ -8,6 +8,7 @@
 #include "dect2/results/results_io.h"
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_ambe.h"
+#include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/voice/voice_monitor.h"
 #include "dect2/dsp/exact_resampler.h"
@@ -202,23 +203,53 @@ struct DmrReceiver::Impl {
     // The voice monitor (voice_monitor.h) chooses which call is played: one at a time per mode, the user's mute / allow / priority lists,
     // hold, squelch. A silent receiver (a wide-capture carrier not listened to, a test) asks none unless one was set (setVoiceMonitor).
     voice::Monitor* monSet = nullptr;
+    std::function<bool(const voice::CallInfo&)> filter;
     voice::CallInfo playing;                 // the call whose voice is in aud8
     voice::Monitor* activeMonitor() { return monSet ? monSet : silent.load() ? nullptr : &voice::monitor("dmr"); }
 
-    void voiceBurstAudio(int slot, const Bits& vs) {
+    // #972: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21) decrypted with a key the USER loaded (voicekeys, never a
+    // search). One state per slot: the key, the message indicator of the current superframe and its 126 key stream bytes.
+    struct Crypt { bool on = false; uint64_t tag = 0; std::vector<uint8_t> key; std::string name; uint32_t mi = 0; int lastPos = -1; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {}; };
+    Crypt crypt[2];
+    bool cryptReady(int s, const Link::VoiceCtx& v, int pos) {
+        Crypt& c = crypt[s];
+        if (!v.pi || (v.piAlg & 0x07) != 1) { c.on = false; return false; }
+        const uint64_t tag = (uint64_t)v.piMi << 32 ^ (uint64_t)(v.piKey & 0xFF) << 24 ^ v.src ^ (uint64_t)v.dst << 8;
+        if (c.tag != tag) {
+            c = Crypt();
+            c.tag = tag;
+            voicekeys::CallKeyInfo info;
+            info.protocol = voicekeys::Protocol::Dmr; info.keyId = v.piKey; info.algId = 0x21; info.colourCode = v.cc;
+            info.talkgroup = v.dst ? (long)v.dst : -1; info.unitId = v.src ? (long)v.src : -1;
+            for (const voicekeys::VoiceKey& k : voicekeys::store().candidates(info))
+                if (k.algorithm == voicekeys::Algorithm::Rc4 && k.key.size() == 5) { c.key = k.key; c.name = k.name; c.on = true; break; }
+            if (!c.on) return false;
+            c.mi = v.piMi;
+            voicekeys::dmrRc4Superframe(c.key.data(), c.mi, c.ks);
+        }
+        if (!c.on) return false;
+        if (c.lastPos >= 0 && pos <= c.lastPos) { c.mi = voicekeys::dmrRc4NextMi(c.mi); voicekeys::dmrRc4Superframe(c.key.data(), c.mi, c.ks); }   // the next superframe
+        c.lastPos = pos;
+        return true;
+    }
+
+    void voiceBurstAudio(int slot, int pos, const Bits& vs) {
         const int s = slot == 2 ? 1 : 0;
         const int want = listenSlot.load();               // 0 the first slot heard, 1 or 2 only that slot
         if (want != 0 && want != slot) return;
         voice::Monitor* mon = activeMonitor();
         voice::CallInfo ci;
-        if (mon) {
+        if (mon || filter) {
             const Link::VoiceCtx v = link.slotContext(slot);
             ci.src = v.src; ci.dst = v.dst; ci.group = v.kind != 1; ci.slot = slot; ci.emergency = v.emergency; ci.errorRate = v.ber; ci.alias = v.alias;
             if (v.kind == 2) ci.dst = 0xFFFFFF;
             if (v.cc >= 0) ci.access = "CC " + std::to_string(v.cc);
         }
-        // an encrypted call is never decoded: no vocoder, no sound (the call log shows ENC)
-        if (link.slotEncrypted(slot)) { encryptedSkipped++; if (mon) { ci.encrypted = true; mon->offer(ci); } return; }
+        // an encrypted call is never decoded (no vocoder, no sound, the call log shows ENC) unless the user loaded its key
+        const bool enc = link.slotEncrypted(slot);
+        if (enc && !cryptReady(s, link.slotContext(slot), pos)) { encryptedSkipped++; if (mon) { ci.encrypted = true; mon->offer(ci); } return; }
+        if (enc) ci.access += (ci.access.empty() ? "" : ", ") + std::string("decrypted with key ") + crypt[s].name;
+        if (filter && !filter(ci)) return;
         voiceTick++;
         if (mon) {
             if (!ambeOk) ambeOk = dmrAmbeAvailable(&ambePath);
@@ -237,6 +268,8 @@ struct DmrReceiver::Impl {
         if (!ambeOk) { ambeOk = dmrAmbeAvailable(&ambePath); if (!ambeOk) return; }   // (the monitor already said NoCodec)
         if (!ambe[s] || !ambe[s]->ok()) ambe[s] = std::make_unique<DmrAmbe>();   // again after a codec plug-in was installed while running
         if (!ambe[s]->ok()) { if (mon) mon->noteSound(voice::Monitor::Sound::CodecUnavailable); return; }
+        if (enc) ambe[s]->data49 = [this, s, pos](int k, uint8_t* d) { voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d); };
+        else ambe[s]->data49 = nullptr;
         int16_t pcm[480];
         ambe[s]->decodeBurstSoft(vs, link.voiceReliability(), pcm);
         if (mon) {   // "No audio: why" (voice_silence.h): a codec that only returns zeros
@@ -279,7 +312,7 @@ struct DmrReceiver::Impl {
         mf.design(rrcTaps(kSps, 6));
         link.onBurstTiming = [this](double sec, int family, int slot, int at) { if (timingEv.size() < 4096) timingEv.push_back({sec, family, slot, at}); };
         link.onVoiceBurst = [this](int slot, int pos, const Bits& vs) {
-            voiceBurstAudio(slot, vs);
+            voiceBurstAudio(slot, pos, vs);
             std::function<void(int, int, const uint8_t*)> cb;
             { std::lock_guard<std::mutex> lk(cbMu); cb = voiceCb; }
             if (!cb) return;
@@ -335,7 +368,7 @@ struct DmrReceiver::Impl {
         chan.reset(); mf.reset();
         prevB = cf32(1, 0);
         link.reset();
-        ambe[0].reset(); ambe[1].reset(); audioSlot = -1; aud8.clear(); up.reset();
+        ambe[0].reset(); ambe[1].reset(); audioSlot = -1; aud8.clear(); up.reset(); crypt[0] = Crypt(); crypt[1] = Crypt();
         powAcc = 0; powN = 0; levelDb = -120;
         specBuf.clear();
         std::fill(specPow.begin(), specPow.end(), 0.0);
@@ -701,6 +734,7 @@ void DmrReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, 
 void DmrReceiver::setMuted(bool m) { p_->muted = m; }
 void DmrReceiver::setSilent(bool s) { p_->silent = s; }
 void DmrReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
+void DmrReceiver::setVoiceFilter(std::function<bool(const voice::CallInfo&)> cb) { p_->filter = std::move(cb); }
 void DmrReceiver::setListenSlot(int s) { p_->listenSlot = s == 1 || s == 2 ? s : 0; }
 uint64_t DmrReceiver::encryptedBurstsSkipped() const { return p_->encryptedSkipped; }
 void DmrReceiver::setAudioTap(std::function<void(const float*, const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->cbMu); p_->tap = std::move(cb); }

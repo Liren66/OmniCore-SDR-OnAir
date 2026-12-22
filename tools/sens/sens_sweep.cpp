@@ -13,6 +13,7 @@
 // point below 90 %) and the packet / block error ratio. Trials are deterministic: seed = hash(mode, scenario, snr, trial), the result of a trial never
 // depends on which thread ran it.
 #include "sens_modes.h"
+#include <random>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -128,6 +129,7 @@ struct Point {
     int n = 0, ok = 0;
     double lockMed = -1, lockP90 = -1, goodMean = 0, per = -1;
     double rate() const { return n ? (double)ok / n : 0; }
+    std::vector<Trial> trials;   // trial i ran with the seed of index i (measure() reuses them when the point is measured again with more trials)
 };
 
 double pct(std::vector<double> v, double p) {
@@ -145,9 +147,13 @@ struct Cfg {
     std::string out = ".";
 };
 
-Point measure(const Mode& m, const Prepared& P, const Scenario& sc, double snr, int n, double need, const Cfg& cfg, int nthreads) {
+// prev: the same point measured before with fewer trials. Trial i's seed depends on its index only, so those trials are taken as they are and only
+// the rest run.
+Point measure(const Mode& m, const Prepared& P, const Scenario& sc, double snr, int n, double need, const Cfg& cfg, int nthreads, const Point* prev = nullptr) {
     std::vector<Trial> res((size_t)n);
-    std::atomic<int> next{0};
+    int first = 0;
+    if (prev) for (; first < n && first < (int)prev->trials.size(); first++) res[(size_t)first] = prev->trials[(size_t)first];
+    std::atomic<int> next{first};
     const uint64_t key = mix64(hashStr(m.id) ^ mix64(hashStr(sc.name)) ^ mix64((uint64_t)llround(snr * 10) + 1000) ^ cfg.seed);
     auto work = [&] {
         for (;;) {
@@ -157,7 +163,7 @@ Point measure(const Mode& m, const Prepared& P, const Scenario& sc, double snr, 
         }
     };
     std::vector<std::thread> th;
-    for (int t = 0; t < std::min(nthreads, n); t++) th.emplace_back(work);
+    for (int t = 0; t < std::min(nthreads, n - first); t++) th.emplace_back(work);
     for (auto& t : th) t.join();
     Point p; p.snr = snr; p.n = n;
     std::vector<double> lock;
@@ -170,6 +176,7 @@ Point measure(const Mode& m, const Prepared& P, const Scenario& sc, double snr, 
     p.goodMean /= n;
     p.lockMed = pct(lock, 0.5); p.lockP90 = pct(lock, 0.9);
     p.per = pn ? pe / pn : -1;
+    p.trials = std::move(res);
     return p;
 }
 
@@ -209,6 +216,7 @@ ScenResult sweep(const Mode& m, const Prepared& P, const Scenario& sc, double ne
         const int k = (int)llround(snr * 10);
         auto it = done.find(k);
         if (it != done.end() && it->second.n >= n) return it->second;
+        if (it != done.end()) return it->second = measure(m, P, sc, snr, n, need, cfg, nthreads, &it->second);   // keeps its first trials
         return done[k] = measure(m, P, sc, snr, n, need, cfg, nthreads);
     };
     // coarse scan from the top until the success rate first falls under 90 %

@@ -1,5 +1,6 @@
 // HF utility FSK / MFSK decoders and test generators, see hfu_fsk.h.
 #include "dect2/hfutil/hfu_fsk.h"
+#include "dect2/dsp/fftutil.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -266,14 +267,13 @@ struct FskRx::Impl {
 
     // ---- symbol processing ----
     double tNext = 0;
-    double phase0 = 0, phase1 = 0;
     std::vector<float> softs;       // one per symbol: > 0 means tone 1 (mark)
     size_t softBase = 0;
 
     explicit Impl(FskKind k) : kind(k) { clear(); }
 
     void clear() {
-        y.clear(); decCnt = 0; decAcc = {0, 0}; ph = 0; consumed = 0;
+        y.clear(); decCnt = 0; decAcc = {0, 0}; ph = 0; consumed = 0; searched = 0;
         haveTones = false; haveMfsk = false; refined = false; pairPhase = -1; mfReady = false; f0 = f1 = 0; baud = 0; tNext = 0; softs.clear(); softBase = 0;
         lockOff = -1; lockPol = 0; lockCycle = 0; lockPhase = 0; lockDepth = 1;
         text.clear(); ita = Ita2(); words = 0; mbits.clear(); mPos = 0;
@@ -287,28 +287,26 @@ struct FskRx::Impl {
     void out(const std::string& s) { if (!s.empty() && textCb) textCb(s); if (!s.empty()) { text += s; st.state = 2; st.good += s.size(); } }
     void ev(const std::string& s) { if (evCb) evCb(s); }
 
-    // FFT size N of a real-valued power spectrum of the last n samples
-    static void fftc(std::vector<cf>& a) {
-        const size_t n = a.size();
-        for (size_t i = 1, j = 0; i < n; i++) { size_t b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) std::swap(a[i], a[j]); }
-        for (size_t len = 2; len <= n; len <<= 1) {
-            const double ang = -2 * kPi / (double)len;
-            const cf wl((float)std::cos(ang), (float)std::sin(ang));
-            for (size_t i = 0; i < n; i += len) { cf w(1, 0); for (size_t k = 0; k < len / 2; k++) { cf u = a[i + k], v = a[i + k + len / 2] * w; a[i + k] = u + v; a[i + k + len / 2] = u - v; w *= wl; } }
-        }
-    }
+    // the power spectrum (Hann window) of the N samples that start startFromEnd before the end: always of kLook samples
+    static constexpr size_t kLook = 8192;
+    Fft fft{(int)kLook};
     std::vector<double> power(size_t startFromEnd, size_t N) {
+        static const std::vector<float> win = [] {
+            std::vector<float> w(kLook);
+            for (size_t i = 0; i < kLook; i++) w[i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (double)i / (double)kLook));
+            return w;
+        }();
         std::vector<cf> b(N, cf(0, 0));
         const size_t s = y.size() - startFromEnd;
-        for (size_t i = 0; i < N; i++) { const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)i / (double)N); b[i] = y[s + i] * (float)w; }
-        fftc(b);
+        for (size_t i = 0; i < N; i++) b[i] = y[s + i] * win[i];
+        fft.forward(b.data());
         std::vector<double> p(N / 2);
         for (size_t i = 0; i < N / 2; i++) p[i] = std::norm(b[i]);   // positive audio frequencies only
         return p;
     }
 
     bool findFskTones() {
-        const size_t N = 8192;
+        const size_t N = kLook;
         if (y.size() < N) return false;
         auto p = power(N, N);
         const double bin = kFs / (double)N;
@@ -456,17 +454,28 @@ struct FskRx::Impl {
             const double start = tNext - (double)consumed;
             if (start < 0) { tNext += period; continue; }
             const size_t a = (size_t)start, b = std::min<size_t>(y.size(), (size_t)(start + period));
-            cf e0(0, 0), e1(0, 0);
-            double pa = phase0, pb = phase1;
-            const double da = -2 * kPi * f0 / kFs, db = -2 * kPi * f1 / kFs;
-            for (size_t i = a; i < b; i++) { e0 += y[i] * cf((float)std::cos(pa), (float)std::sin(pa)); e1 += y[i] * cf((float)std::cos(pb), (float)std::sin(pb)); pa += da; pb += db; }
-            phase0 = std::remainder(pa, 2 * kPi); phase1 = std::remainder(pb, 2 * kPi);
-            softs.push_back(std::norm(e1) - std::norm(e0));
+            softs.push_back((float)(toneEnergy(a, b, f1) - toneEnergy(a, b, f0)));
             tNext += period;
         }
     }
 
     // symbol clock: over the available symbols pick the sub-symbol offset with the sharpest decisions
+    // |sum of y[a .. b) turned by -f|^2: the energy of a tone over a symbol. The turn is a running product (two sines a symbol, not two a sample);
+    // where it starts does not change the energy
+    double toneEnergy(size_t a, size_t b, double f) const {
+        const double w = -2 * kPi * f / kFs, dc = std::cos(w), ds = std::sin(w);
+        double c = 1, d = 0, re = 0, im = 0;
+        for (size_t i = a; i < b; i++) {
+            const double xr = y[i].real(), xi = y[i].imag();
+            re += xr * c - xi * d;
+            im += xr * d + xi * c;
+            const double t = c * dc - d * ds;
+            d = c * ds + d * dc;
+            c = t;
+        }
+        return re * re + im * im;
+    }
+
     bool timing() {
         const double Ts = kFs / baud;
         const size_t want = (size_t)(160 * Ts);
@@ -477,44 +486,37 @@ struct FskRx::Impl {
             const double off = Ts * k / 12.0;
             double metric = 0;
             for (double t = off; t + Ts < (double)want; t += Ts) {
-                cf e0(0, 0), e1(0, 0);
-                const size_t i0 = (size_t)t, i1 = (size_t)(t + Ts);
-                double pa = -2 * kPi * f0 * ((double)a + (double)i0) / kFs, pb = -2 * kPi * f1 * ((double)a + (double)i0) / kFs;
-                const double da = -2 * kPi * f0 / kFs, db = -2 * kPi * f1 / kFs;
-                for (size_t i = i0; i < i1; i++) { e0 += y[a + i] * cf((float)std::cos(pa), (float)std::sin(pa)); e1 += y[a + i] * cf((float)std::cos(pb), (float)std::sin(pb)); pa += da; pb += db; }
-                metric += std::fabs(std::norm(e1) - std::norm(e0));
+                const size_t i0 = a + (size_t)t, i1 = a + (size_t)(t + Ts);
+                metric += std::fabs(toneEnergy(i0, i1, f1) - toneEnergy(i0, i1, f0));
             }
             if (metric > bestS) { bestS = metric; bestPh = off; }
         }
         if (!refined) {
-            // the spectrum peaks of keyed tones sit near but not on the tones: search the pair around them for the sharpest symbol decisions
+            // the spectrum peaks of keyed tones sit near but not on the tones: search the pair around them for the sharpest symbol decisions. The
+            // energies of each tone at its 13 places first, then the 169 pairs from them
             refined = true;
-            double bestM = -1, bf0 = f0, bf1 = f1;
+            constexpr int K = 13;
+            std::vector<double> e0[K], e1[K];
             const size_t i0 = (size_t)bestPh;
-            auto metricAt = [&](double fa, double fb) {
-                double total = 0;
+            for (int k = 0; k < K; k++)
                 for (double t = (double)i0; t + Ts < (double)want; t += Ts) {
-                    cf e0(0, 0), e1(0, 0);
-                    const size_t q0 = (size_t)t, q1 = (size_t)(t + Ts);
-                    double pa = -2 * kPi * fa * ((double)a + (double)q0) / kFs, pb = -2 * kPi * fb * ((double)a + (double)q0) / kFs;
-                    const double da = -2 * kPi * fa / kFs, db = -2 * kPi * fb / kFs;
-                    for (size_t i = q0; i < q1; i++) { e0 += y[a + i] * cf((float)std::cos(pa), (float)std::sin(pa)); e1 += y[a + i] * cf((float)std::cos(pb), (float)std::sin(pb)); pa += da; pb += db; }
-                    total += std::fabs(std::norm(e1) - std::norm(e0));
+                    const size_t q0 = a + (size_t)t, q1 = a + (size_t)(t + Ts);
+                    e0[k].push_back(toneEnergy(q0, q1, f0 + 6 * (k - K / 2)));
+                    e1[k].push_back(toneEnergy(q0, q1, f1 + 6 * (k - K / 2)));
                 }
-                return total;
-            };
-            for (int d0 = -36; d0 <= 36; d0 += 6) for (int d1 = -36; d1 <= 36; d1 += 6) {
-                const double m = metricAt(f0 + d0, f1 + d1);
-                if (m > bestM) { bestM = m; bf0 = f0 + d0; bf1 = f1 + d1; }
+            double bestM = -1;
+            int b0 = K / 2, b1 = K / 2;
+            for (int k0 = 0; k0 < K; k0++) for (int k1 = 0; k1 < K; k1++) {
+                double m = 0;
+                for (size_t i = 0; i < e0[k0].size(); i++) m += std::fabs(e1[k1][i] - e0[k0][i]);
+                if (m > bestM) { bestM = m; b0 = k0; b1 = k1; }
             }
-            f0 = bf0; f1 = bf1;
+            f0 += 6 * (b0 - K / 2); f1 += 6 * (b1 - K / 2);
             st.shiftHz = f1 - f0; st.centreHz = (f0 + f1) / 2;
             return timing();
         }
         const double rel = (double)a + bestPh - Ts * std::floor(((double)a + bestPh) / Ts);   // back to the oldest buffered symbol with this clock phase
         tNext = (double)consumed + rel;
-        phase0 = -2 * kPi * f0 * rel / kFs;
-        phase1 = -2 * kPi * f1 * rel / kFs;
         softs.clear();
         return true;
     }
@@ -784,7 +786,7 @@ struct FskRx::Impl {
     double toneSpacing() const { return kind == FskKind::Piccolo6 ? 20.0 : 26.67; }
 
     bool findMfsk() {
-        const size_t N = 8192;
+        const size_t N = kLook;
         if (y.size() < N) return false;
         auto p = power(N, N);
         const double bin = kFs / (double)N, sp = toneSpacing();
@@ -853,11 +855,7 @@ struct FskRx::Impl {
         const size_t a = (size_t)t, b = (size_t)(t + Ts);
         for (int k = 0; k < nTones(); k++) {
             const double f = mfBase + k * toneSpacing();
-            cf s(0, 0);
-            double ph2 = -2 * kPi * f * t / kFs;
-            const double dp = -2 * kPi * f / kFs;
-            for (size_t i = a; i < b && i < y.size(); i++) { s += y[i] * cf((float)std::cos(ph2), (float)std::sin(ph2)); ph2 += dp; }
-            e[k] = std::norm(s);
+            e[k] = toneEnergy(a, std::min(b, y.size()), f);
         }
     }
 
@@ -922,8 +920,21 @@ struct FskRx::Impl {
     int idleRun = 0;
     bool isSyncP(int a, int b) const { return (a == 3 && b == 4) || (a == 4 && b == 3); }
 
+    // While there is no signal yet, the search runs again for every 32 ms of new samples (its window is one second), not for every block, however
+    // short; and the samples it has given up on are let go (they used to pile up for as long as nothing was found, 230 MB an hour).
+    static constexpr size_t kSearchHop = 256;
+    size_t searched = 0;             // samples since the start at the last search
+    size_t held() const { return y.size(); }
+
     void pump() {
-        if (kind == FskKind::Piccolo6 || kind == FskKind::Coquelet8) {
+        const bool multi = kind == FskKind::Piccolo6 || kind == FskKind::Coquelet8;
+        if (multi ? !haveMfsk || !mfReady : !haveTones || baud <= 0) {
+            const size_t total = consumed + y.size();
+            if (total < searched + kSearchHop) return;
+            searched = total;
+            trim();
+        }
+        if (multi) {
             if (!haveMfsk) { if (!findMfsk()) return; }
             if (!mfReady) { if (!mfTiming()) return; }
             slotsMfsk();
@@ -972,5 +983,6 @@ void FskRx::push(const cf32* x, size_t n) { p_->push(x, n); }
 void FskRx::setTextSink(std::function<void(const std::string&)> cb) { p_->textCb = std::move(cb); }
 void FskRx::setEventSink(std::function<void(const std::string&)> cb) { p_->evCb = std::move(cb); }
 FskStatus FskRx::status() const { return p_->st; }
+size_t FskRx::heldSamples() const { return p_->held(); }
 
 }  // namespace dect2::hfu

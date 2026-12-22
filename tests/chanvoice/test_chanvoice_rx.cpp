@@ -265,6 +265,29 @@ int main() {
         CHECK(at2 >= 0 && chs[(size_t)at2].number == 19, "scan: key %d plays at 2 s while both are on, wanted channel 19 held", at2);
         CHECK(atEnd < 0 || rx.playingKey() < 0 || true, "scan end");
     }
+    // ---- #956: an ignored channel never takes the sound by itself: the strong carrier on 19 is ignored, so the weaker 11 plays
+    {
+        GenScene sc; sc.rate = 1e6; sc.centreMhz = 27.185; sc.durSec = 3.0; sc.noiseSigma = 0.004;
+        GenTx a; a.mhz = 27.185; a.mod = Demod::Am; a.amp = 0.3; a.startSec = 0.3; a.durSec = 2.5;
+        GenTx b; b.mhz = 27.085; b.mod = Demod::Am; b.amp = 0.06; b.startSec = 0.3; b.durSec = 2.5;
+        sc.tx = {a, b};
+        const auto x = makeChanVoiceScene(sc);
+        const auto& chs = channels(Service::Cb, 0);
+        for (int ignore = 0; ignore < 2; ignore++) {
+            ChanVoiceReceiver rx; rx.setService(Service::Cb); rx.setRegion(0); rx.setSilent(true);
+            rx.configure(sc.rate); rx.setCenterHz(sc.centreMhz * 1e6);
+            if (ignore) rx.setIgnored({27.185});
+            int at = -2;
+            const size_t step = 50000;
+            for (size_t i = 0; i < x.size(); i += step) {
+                rx.feed(x.data() + i, std::min(step, x.size() - i));
+                if ((double)(i + step) / sc.rate >= 2.0 && at == -2) at = rx.playingKey();
+            }
+            const double mhz = at >= 0 && at < (int)chs.size() ? chs[(size_t)at].mhz : 0;
+            if (!ignore) CHECK(std::fabs(mhz - 27.185) < 0.001, "the strongest channel plays when nothing is ignored (key %d, %.4f MHz)", at, mhz);
+            else CHECK(std::fabs(mhz - 27.085) < 0.001, "the ignored strong channel stands aside for the weaker one (key %d, %.4f MHz)", at, mhz);
+        }
+    }
     // ---- adjacent channel: a strong AM carrier on 19 and a weak FM on 20 (10 kHz away, 30 dB down): the AM audio stays clean
     {
         GenScene sc; sc.rate = 1e6; sc.centreMhz = 27.185; sc.durSec = 3.5; sc.noiseSigma = 0.003;

@@ -29,7 +29,6 @@
 7 app/badges/badges_ui.cpp
 2 app/bandplan/bandplan_ui.cpp
 5 app/canvas/canvas_ui.cpp
-1 app/cdr/cdr_ui.cpp
 6 app/cell/cell_ui.cpp
 4 app/clips/clips_ui.cpp
 6 app/codar/codar_ui.cpp
@@ -42,14 +41,14 @@
 2 app/dab/dab_fic_ui.cpp
 10 app/dab/dab_guide_ui.cpp
 10 app/dab/dab_tii_ui.cpp
-41 app/dab/dab_ui.cpp
+38 app/dab/dab_ui.cpp
 15 app/datawell/datawell_ui.cpp
 1 app/dect/dect_ui.cpp
 19 app/df/df_ui.cpp
 4 app/df/rfcam_ui.cpp
 7 app/dji/dji_ui.cpp
 7 app/dmr/dmr_ui.cpp
-7 app/drm/drm_ui.cpp
+5 app/drm/drm_ui.cpp
 6 app/dstar/dstar_ui.cpp
 9 app/dtmb/dtmb_ui.cpp
 1 app/dvbc/dvbc_ui.cpp
@@ -65,7 +64,7 @@
 15 app/flarm/flarm_ui.cpp
 1 app/fm/fm_smart_ui.cpp
 2 app/fm/fm_tmc_ui.cpp
-27 app/fm/fm_ui.cpp
+24 app/fm/fm_ui.cpp
 21 app/fpv/fpv_ui.cpp
 1 app/fusion/fusion_ui.cpp
 1 app/fy3/fy3_ui.cpp
@@ -84,7 +83,7 @@
 16 app/ham/ham_station_ui.cpp
 42 app/ham/ham_ui.cpp
 6 app/hamsci/hamsci_ui.cpp
-20 app/hdr/hdr_ui.cpp
+18 app/hdr/hdr_ui.cpp
 24 app/hfbeacon/hfbeacon_ui.cpp
 7 app/hfbeacon/hfprop_ui.cpp
 17 app/hfbeacon/iono_obs_ui.cpp
@@ -135,7 +134,7 @@
 1 app/nrf24/nrf24_ui.cpp
 14 app/orbcomm/orbcomm_ui.cpp
 4 app/packet/packet_board_ui.cpp
-12 app/packet/packet_ui.cpp
+10 app/packet/packet_ui.cpp
 1 app/packs/packs_ui.cpp
 8 app/pactor/pactor_ui.cpp
 2 app/pactorhf/pactorhf_ui.cpp
@@ -147,7 +146,6 @@
 4 app/panels/diag_ui.cpp
 2 app/panels/gallery_ui.cpp
 2 app/panels/heard_ui.cpp
-3 app/panels/insight_ui.cpp
 3 app/panels/modebuilder_ui.cpp
 16 app/panels/passes_ui.cpp
 7 app/panels/protolab_ui.cpp
@@ -155,14 +153,13 @@
 3 app/panels/recmgr_ui.cpp
 12 app/panels/scheduler_ui.cpp
 20 app/panels/signallab_ui.cpp
-2 app/panels/station_ui.cpp
 1 app/panels/subs_ui.cpp
 3 app/panels/timemachine_ui.cpp
 21 app/panels/tvrec_ui.cpp
 1 app/panels/tx_payload_ui.cpp
 5 app/panels/tx_ui.cpp
 14 app/panels/update_ui.cpp
-2 app/panels/videogen_modes_ui.cpp
+1 app/panels/videogen_modes_ui.cpp
 24 app/panels/videogen_ui.cpp
 10 app/panels/wide_all_ui.cpp
 24 app/prop/prop_ui.cpp
@@ -200,7 +197,7 @@
 1 app/tetra/tetra_ui.cpp
 2 app/ui/draw_ui.cpp
 5 app/ui/meter_ui.cpp
-819 app/ui/mode_table.cpp
+825 app/ui/mode_table.cpp
 12 app/ui/synth_group_ui.cpp
 1 app/uplink/uplink_ui.cpp
 26 app/vdl2/vdl2_ui.cpp

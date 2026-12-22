@@ -37,7 +37,7 @@ bool loadFile(const std::string& path) {
 void workOut() {
     dect2::prop::Terrain t;
     std::string errs;
-    const std::string tf = plat::prefs().getS("prop_terrain", "");   // the elevation files of the propagation tool (Tools > Propagation, Terrain)
+    const std::string tf = plat::prefs().getS("prop_terrain", "");   // the elevation files of the propagation tool (Analyse > Propagation, Terrain)
     std::stringstream ss(tf);
     std::string f;
     while (std::getline(ss, f)) if (!f.empty()) { std::string e; if (!dect2::prop::loadElevationFile(f, t, e)) errs += f + ": " + e + "; "; }

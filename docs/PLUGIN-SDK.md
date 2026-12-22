@@ -7,8 +7,8 @@ Status on integ-36 (2026-11-03). Full reference: `docs/plugins.md`, `docs/automa
 - **Stable C ABI**: `sdk/include/onair_plugin.h` (CC0, `abi_version` 1, struct sizes first, host function table; IQ in, tables/status/log/plots/images/map out, events, optional audio out, declared settings).
 - **SDK folder**: `sdk/template`, three examples (`tone-detector`, `burst-counter`, `log-to-file`), `sdk/cmake/OnAirPlugin.cmake` for a standalone build, a dependency-free Rust crate.
 - **Host** (`core/src/plugin/`): manifest parser with bounds, ABI-mismatch refusal with a reason, loader, in-process runner with a 2 s watchdog, helper-process runner (`onair-plugin-host`), crash marker and safe mode, permissions, `.onairplugin` install, stable mode numbers.
-- **UI**: View > Plugins manager (loaded/failed reason, log, permissions, safe mode); plug-in modes in the mode list under PLUGINS; the safety note is in the manager and docs.
-- **Scripting hook**: Automations (`View > Automations`): rules with an `run` action (program + args templated with event fields), Lua scripts, webhook. Running programs is off until "Allow running programs" is ticked; a rule that runs a program needs confirmation.
+- **UI**: Advanced > Plugins manager (loaded/failed reason, log, permissions, safe mode); plug-in modes in the mode list under PLUGINS; the safety note is in the manager and docs.
+- **Scripting hook**: Automations (`Decode > Alerts > Automations`): rules with an `run` action (program + args templated with event fields), Lua scripts, webhook. Running programs is off until "Allow running programs" is ticked; a rule that runs a program needs confirmation.
 - **Tests**: `tests/plugin/test_plugin.cpp` (fake plug-in load, wrong ABI refused, crash/hang contained, failed plug-in switched off, safe mode), `tests/automation`.
 
 ## What was missing (and now done)

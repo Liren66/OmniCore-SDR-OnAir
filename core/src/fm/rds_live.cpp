@@ -89,6 +89,27 @@ void RdsLive::seed(const RdsState& in) {
     p_->ver++;
 }
 
+void RdsLive::setSongText(const std::string& rtIn, const RdsTag& a, const RdsTag& b) {
+    std::string v = rtIn;
+    while (!v.empty() && (v.back() == '\n' || v.back() == '\r')) v.pop_back();
+    if (v.size() > 64) v.resize(64);
+    std::lock_guard<std::mutex> lk(p_->mu);
+    RdsState& s = p_->st;
+    const RdsTag in[2] = {a, b};
+    RdsTag t[2];
+    for (int i = 0; i < 2; i++) {   // a tag must lie inside the text as sent (the receiver checks it), the second one is 32 characters at most
+        if (in[i].type <= 0 || in[i].type > 63 || in[i].start < 0 || in[i].len < 0 || in[i].start >= (int)v.size()) continue;
+        t[i] = in[i];
+        t[i].len = std::min({t[i].len, (int)v.size() - 1 - t[i].start, 63 - t[i].start, i == 0 ? 63 : 31});
+    }
+    const bool newItem = v != s.rt || t[0].type != s.rtPlus[0].type || t[1].type != s.rtPlus[1].type;
+    if (v != s.rt) s.abFlag ^= 1;
+    if (newItem) s.rtPlusToggle ^= 1;
+    s.rt = v;
+    s.rtPlus[0] = t[0]; s.rtPlus[1] = t[1];
+    p_->ver++;
+}
+
 bool RdsLive::apply(const std::string& keyIn, const std::string& valIn, std::string& err) {
     const std::string key = upper(trim(keyIn));
     std::lock_guard<std::mutex> lk(p_->mu);
@@ -104,6 +125,7 @@ bool RdsLive::apply(const std::string& keyIn, const std::string& valIn, std::str
         if (v.size() > 64) v.resize(64);
         if (v != s.rt) s.abFlag ^= 1;
         s.rt = v;
+        s.rtPlus[0] = s.rtPlus[1] = RdsTag();
     } else if (key == "PI") {
         char* end = nullptr;
         const std::string v = trim(valIn);
@@ -167,9 +189,7 @@ std::string RdsLive::command(const std::string& lineIn) {
 // ---------------------------------------------------------------- command port
 namespace {
 bool waitReadable(sock_t s, int ms) {
-    fd_set rd; FD_ZERO(&rd); FD_SET(s, &rd);
-    timeval tv{ms / 1000, (ms % 1000) * 1000};
-    return select((int)s + 1, &rd, nullptr, nullptr, &tv) > 0;
+    return sockWait(s, false, ms) > 0;
 }
 }
 
@@ -192,13 +212,13 @@ bool RdsLive::listen(int port, bool lan, const std::string& token, std::string& 
     sock_t t = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
     if (t != kBadSock) setsockopt(t, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one);
-    if (u == kBadSock || t == kBadSock || bind(u, (sockaddr*)&a, sizeof a) != 0) { err = "cannot listen on the RDS command port"; if (u != kBadSock) sockClose(u); if (t != kBadSock) sockClose(t); return false; }
+    if (u == kBadSock || t == kBadSock || dect2::netgate::bind(u, (sockaddr*)&a, sizeof a) != 0) { err = "cannot listen on the RDS command port"; if (u != kBadSock) sockClose(u); if (t != kBadSock) sockClose(t); return false; }
     if (port == 0 || true) {
         // the TCP side uses the number the UDP side got (port 0 asks for any free one)
         socklen_t l = sizeof a;
         getsockname(u, (sockaddr*)&a, &l);
     }
-    if (bind(t, (sockaddr*)&a, sizeof a) != 0 || ::listen(t, 4) != 0) { err = "cannot listen on the RDS command port (TCP)"; sockClose(u); sockClose(t); return false; }
+    if (dect2::netgate::bind(t, (sockaddr*)&a, sizeof a) != 0 || ::listen(t, 4) != 0) { err = "cannot listen on the RDS command port (TCP)"; sockClose(u); sockClose(t); return false; }
     I.udp = u; I.tcp = t; I.port = ntohs(a.sin_port); I.token = token; I.run = true;
     I.th = std::thread([this, u, t, token] {
         Impl& I = *p_;
@@ -229,7 +249,7 @@ bool RdsLive::listen(int port, bool lan, const std::string& token, std::string& 
                             pos = e + 1;
                         }
                     }
-                    if (!reply.empty()) { reply += "\n"; sendto(u, reply.data(), (int)reply.size(), 0, (sockaddr*)&from, fl); }
+                    if (!reply.empty()) { reply += "\n"; dect2::netgate::sendTo(u, reply.data(), reply.size(), 0, (sockaddr*)&from, fl); }
                 }
             }
             if (FD_ISSET(t, &rd)) {

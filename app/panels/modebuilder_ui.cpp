@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Mode Builder: a decoder built without code. The user describes a protocol (form or JSON, docs/MODE-BUILDER.md) and the
+// Analyse > Mode Builder: a decoder built without code. The user describes a protocol (form or JSON, docs/MODE-BUILDER.md) and the
 // receiver in core/src/modebuilder runs it on a recording, on a test signal made from the same description, or live as a mode of the
 // mode list (group CUSTOM MODES, receiver 1). This file is the window, the custom modes' main tab and the live plumbing; the
 // receiver, generator and the JSON are in the library dect2_modebuilder.
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/thread_name.h"
+#include "../ui/typography.h"
 #include "../app.h"
 #include "../ui/theme.h"
 #include "dect2/common/u8file.h"
@@ -98,9 +100,22 @@ struct Registry {
 Registry R;
 
 // plays the Mode Builder test signal in a loop, at 0.5 peak (the source rounds to 8 bits)
+// the channel of the built-in test signal and of "Generate and decode" (Advanced under Test signal); the SNR and the frequency error come from the
+// app's test source settings (SynthConfig), so the SNR slider of the source works for custom modes too (#666)
+mb::Channel gTestChannel = mb::Channel::None;
+bool gTestContinuous = false;
+
 class LoopSynth : public dect2::ModeSynth {
 public:
-    LoopSynth(const mb::Definition& d, double fs) : fs_(fs > 0 ? fs : d.sampleRate), buf_(mb::synthLoop(d, fs_)) {
+    static mb::SynthOptions options(const dect2::SynthConfig& c) {
+        mb::SynthOptions o;
+        o.snrDb = c.snrDb;
+        o.cfoHz = c.cfoHz;
+        o.channel = gTestChannel;
+        o.continuous = gTestContinuous;
+        return o;
+    }
+    LoopSynth(const mb::Definition& d, double fs, const mb::SynthOptions& o) : fs_(fs > 0 ? fs : d.sampleRate), buf_(mb::synthLoop(d, fs_, o)) {
         float pk = 0;
         for (const auto& x : buf_) pk = std::max(pk, std::max(std::fabs(x.real()), std::fabs(x.imag())));
         if (pk > 0) for (auto& x : buf_) x *= 0.5f / pk;
@@ -124,7 +139,7 @@ void addRow(const Registered& r, const mb::Definition& d) {
     const double rate = std::max(d.sampleRate, std::max(4 * d.symbolRate, 2 * d.bandwidth()));
     dect2::registerPluginTuning(r.family + 2, "custom-" + r.id, r.name, 0.001, 300000, d.freqMhz, rate, std::max(0.001, d.bandwidth() / 1e6));
     // the built-in test signal of this mode: random frames of the definition, played over and over (#666)
-    dect2::registerPluginSynth(r.family + 2, [d](const dect2::SynthConfig&, double fs) { return std::unique_ptr<dect2::ModeSynth>(new LoopSynth(d, fs)); });
+    dect2::registerPluginSynth(r.family + 2, [d](const dect2::SynthConfig& c, double fs) { return std::unique_ptr<dect2::ModeSynth>(new LoopSynth(d, fs, LoopSynth::options(c))); });
 }
 
 bool loadRegistered(const Registered& r, mb::Definition& d, std::string& err) {
@@ -191,6 +206,7 @@ struct State {
     ~State() { if (worker.joinable()) worker.join(); }
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { if (S.worker.joinable()) S.worker.join(); });   // before the tables it works with are gone
 
 void setText(const std::string& t) { S.text = t; S.lastParsed.clear(); }
 
@@ -251,6 +267,8 @@ void testGenerated(bool save) {
     g.snrDb = S.genSnr;
     g.cfoHz = S.genCfo;
     g.clockPpm = S.genPpm;
+    g.channel = gTestChannel;
+    if (gTestContinuous) g.gapSymbols = 0;
     g.seed = (uint32_t)std::time(nullptr);
     const int n = std::clamp(S.genFrames, 1, 500);
     std::string savePath;
@@ -422,14 +440,14 @@ bool formView(mb::Definition& d) {
     auto num = [&](const char* label, double& v, const char* fmt = "%.6g") { ImGui::SetNextItemWidth(w); if (ImGui::InputDouble(label, &v, 0, 0, fmt)) ch = true; };
     auto inum = [&](const char* label, int& v) { ImGui::SetNextItemWidth(w); if (ImGui::InputInt(label, &v)) ch = true; };
     auto chk = [&](const char* label, bool& v) { if (ImGui::Checkbox(label, &v)) ch = true; };
-    if (ImGui::CollapsingHeader(trw("Mode"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Mode"), ImGuiTreeNodeFlags_DefaultOpen)) {
         if (inputString(tr("Name"), d.name, wide)) { ch = true; }
         if (inputString(tr("Id (file name)"), d.id, wide)) ch = true;
         if (inputString(tr("Description"), d.description, wide)) ch = true;
         num(tr("Frequency (MHz)"), d.freqMhz, "%.6f");
         num(tr("Sample rate (Hz)"), d.sampleRate, "%.0f");
     }
-    if (ImGui::CollapsingHeader(trw("Modulation"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Modulation"), ImGuiTreeNodeFlags_DefaultOpen)) {
         static const char* mods[] = {"OOK", "ASK", "FSK", "GFSK", "GMSK", "PSK", "OFDM"};
         if (combo(tr("Type"), d.mod, mods, 7, w)) ch = true;
         if (d.mod == mb::Mod::OFDM) {
@@ -462,7 +480,7 @@ bool formView(mb::Definition& d) {
         if (combo(tr("Pulse shape"), p, pulses, 4, w)) { d.pulse = p; d.pulseSet = true; ch = true; }
         if (p == mb::Pulse::Rrc || p == mb::Pulse::Rc) num(tr("Roll-off"), d.rolloff, "%.2f");
     }
-    if (ImGui::CollapsingHeader(trw("Bits"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Bits"), ImGuiTreeNodeFlags_DefaultOpen)) {
         static const char* lines[] = {"NRZ", "NRZI", "Manchester", "Manchester-Thomas", "Differential-Manchester", "Miller", "4b5b", "8b10b"};
         if (combo(tr("Line code"), d.line, lines, 8, w)) ch = true;
         if (d.line == mb::Line::NRZI) { bool m = d.nrziToggleOn == 1; if (ImGui::Checkbox(tr("A 1 changes the level (NRZ-M)"), &m)) { d.nrziToggleOn = m ? 1 : 0; ch = true; } }
@@ -501,7 +519,7 @@ bool formView(mb::Definition& d) {
             if (ImGui::InputInt(tr("Seed"), &seed, 0, 0, ImGuiInputTextFlags_CharsHexadecimal)) { d.seed = (uint32_t)seed; ch = true; }
         }
     }
-    if (ImGui::CollapsingHeader(trw("Frame"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Frame"), ImGuiTreeNodeFlags_DefaultOpen)) {
         static const char* lm[] = {"fixed length", "length field", "end flag"};
         if (combo(tr("Length"), d.lenMode, lm, 3, w)) ch = true;
         if (d.lenMode == mb::LenMode::Fixed) inum(tr("Bytes"), d.fixedBytes);
@@ -564,7 +582,7 @@ bool formView(mb::Definition& d) {
         inum(tr("Interleaver rows"), d.ilRows);
         inum(tr("Interleaver columns"), d.ilCols);
     }
-    if (ImGui::CollapsingHeader(trw("Check value"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Check value"), ImGuiTreeNodeFlags_DefaultOpen)) {
         std::vector<std::string> names = mb::crcPresetNames();
         names.insert(names.begin(), "none");
         names.push_back("custom");
@@ -604,7 +622,7 @@ bool formView(mb::Definition& d) {
             chk(tr("List frames with a wrong check value"), d.showBadFrames);
         }
     }
-    if (ImGui::CollapsingHeader(trw("Fields"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Fields"), ImGuiTreeNodeFlags_DefaultOpen)) {
         static const char* types[] = {"uint", "int", "bool", "enum", "bitflags", "ascii", "bcd", "float32", "lat", "lon", "hex"};
         int remove = -1;
         if (ImGui::BeginTable("##mbfields", 9, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
@@ -667,7 +685,7 @@ bool formView(mb::Definition& d) {
         }
         ImGui::TextDisabled("%s", tr("Offsets count bits from the first bit after the sync word (after FEC and descrambling)."));
     }
-    if (ImGui::CollapsingHeader(trw("Display"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Display"), ImGuiTreeNodeFlags_DefaultOpen)) {
         if (d.display.empty()) d.display.push_back({});
         for (size_t i = 0; i < d.display.size(); i++) {
             ImGui::PushID((int)i);
@@ -824,6 +842,18 @@ void testTab() {
     ImGui::InputFloat(tr("Frequency error (Hz)"), &S.genCfo, 0, 0, "%.0f");
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::InputFloat(tr("Clock error (ppm)"), &S.genPpm, 0, 0, "%.0f");
+    ImGui::PushID("testsig");
+    const bool advOpen = typo::collapsingHeader(trw("Advanced"));
+    if (advOpen) {
+        const char* names[] = {tr("None"), tr("Flat fading"), tr("HF good"), tr("HF moderate"), tr("HF poor")};
+        int c = (int)gTestChannel;
+        ImGui::SetNextItemWidth(160 * gUi);
+        if (ImGui::Combo(tr("Fading channel"), &c, names, 5)) gTestChannel = (mb::Channel)c;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Two-path Rayleigh fading as on HF (ITU-R F.1487), applied before the noise. Used by Generate and decode and by the built-in test signal."));
+        ImGui::Checkbox(tr("Broadcast: no gaps between frames"), &gTestContinuous);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The carrier stays on and the frames follow each other without a pause, for ever on the built-in test signal."));
+    }
+    ImGui::PopID();
     ImGui::BeginDisabled(busy || !S.parsed.ok);
     if (ImGui::Button(tr("Generate and decode"))) testGenerated(false);
     ImGui::SameLine();
@@ -977,7 +1007,7 @@ void signalTab(App& a, const Registered& r) {
         if (s.resolved && s.unit[0]) ImGui::Text(tr("measured deviation %.0f Hz    offset %+.0f Hz"), s.deviationHz, s.offsetHz);
     }
     if (!s.resolved) ImGui::TextColored(pal::badRed(), "%s", tr("The clusters are not separate yet: weak signal, wrong symbol rate or deviation, or only noise."));
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         const bool fskLike = s.mod == mb::Mod::FSK;
         const bool canApply = s.resolved && (fskLike || psk || s.mod == mb::Mod::GMSK || s.mod == mb::Mod::GFSK);
         ImGui::BeginDisabled(!canApply);
@@ -1036,6 +1066,8 @@ void customStatus(App&) {
 }
 
 }   // namespace
+
+bool modebuilderBusy() { return S.run == 1; }
 
 extern const ModeUi kModeBuilderUi;
 const ModeUi kModeBuilderUi = {

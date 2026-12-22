@@ -44,7 +44,7 @@ int main() {
 
     // the engine: reset, feed, configure, offset, telemetry (the activeStd is the engine standard minus one: 129)
     CHECK(has(readFile("core/src/engine/engine.cpp"), "else if (a == 129) rxFusion_.feed(x, n);"), "feed");
-    CHECK(has(readFile("core/src/engine/engine.cpp"), "case 129: rxFusion_.reset(); break;"), "reset");
+    CHECK(has(readFile("core/src/engine/engine.cpp"), "case 129: f(rxFusion_); break;"), "reset");
     CHECK(has(readFile("core/src/engine/engine_place.cpp"), "case 129: rxFusion_.configure(r); break;"), "configure");
     CHECK(has(readFile("core/src/engine/engine_telemetry.cpp"), "case 129: return pollStd(rxFusion_, 129,"), "telemetry");
     CHECK(has(readFile("core/src/engine/modes.cpp"), "fusionTuning()"), "tuning list");

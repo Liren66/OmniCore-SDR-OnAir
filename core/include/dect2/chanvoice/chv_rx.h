@@ -15,7 +15,8 @@
 // A channel plays when it opens: the one the user picked (listen()), or the scan's (whole span: the first active channel in order, held until quiet;
 // single tuner, HF: the scan asks the app to retune, tuneRequest in the telemetry), or the strongest open channel. Every channel keeps a call log,
 // a CTCSS tone or DCS code reading (FM) and can be recorded (one WAV per transmission). In the MDC-1200 service the discriminator audio of every open
-// carrier also goes to an MDC-1200 decoder.
+// carrier also goes to an MDC-1200 decoder. In the amateur FM service every carrier is also given to the DMR receiver (dmr/dmr_rx.h): while DMR
+// decodes there, the FM sound of that channel is muted, the DMR voice is played instead (encrypted calls stay silent) and the row says who talks.
 //
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks), telemetry() and the
 // setters from the interface thread.
@@ -64,6 +65,8 @@ public:
     void listen(int key);                             // play this plan channel (-1: automatic: the scan, else the strongest open channel)
     void setScan(bool on);
     void setScanKeys(const std::vector<int>& keys);   // the channels to scan (empty: every channel of the plan)
+    void setIgnored(const std::vector<double>& mhz);  // #956: channels (plan or off it, by frequency) that never take the sound by themselves:
+                                                      // the automatic choice and the scan pass them by; a channel the user picks still plays
     void setScanTiming(double dwellSec, double hangSec);
     void setSingleTuner(bool on);                     // the scan retunes the radio (HF): update asks for one channel at a time
     void setRecording(bool on, const std::string& dir, double minSec = 0.5);

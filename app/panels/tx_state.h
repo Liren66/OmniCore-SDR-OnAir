@@ -40,6 +40,7 @@ struct TxUi {
     bool autoSampleRate = true;
     double sampleRateMsps = 4;
     double offsetMhz = 0;                    // added only to the frequency sent to the radio; the typed frequency stays freqMhz
+    double transverterMhz = 0;               // a transverter after the radio: the radio is told freqMhz minus this (txApplyTransverter)
     float gainDb = 0;
     bool gainSet = false, ampOn = false, loop = true;
     int txCh = 0;                            // 0 = TX1. Shown when the radio has, or may have, more than one output
@@ -49,7 +50,8 @@ struct TxUi {
     std::string error, radioName, modeName, fileNote;
     double freqSent = 0;
     int tickFrame = -1;
-    char callsign[16] = {}, grid[8] = {}, dest[24] = {}, name[16] = {}, path[64] = {}, file[512] = {}, text[256] = {};
+    char callsign[16] = {}, grid[8] = {}, dest[24] = {}, name[16] = {}, path[512] = {}, file[512] = {}, logo[512] = {}, text[256] = {};
+    std::string loraHex;
     std::string rdsRt;
     std::string audioDevice;   // the microphone (listAudioInputs id: its name, which can be longer than 64 bytes); empty = default
     char provider[64] = {}, network[64] = {}, svc[4][48] = {}, svcFile[4][512] = {}, svcCam[4][96] = {}, videoDevice[96] = {};
@@ -76,7 +78,7 @@ struct TxUi {
     bool pendingStart = false, pendingCarrier = false;   // Start was pressed: the transmission starts on the next frame so "Preparing" is shown
     bool sessionDry = false;                 // the running session is a test
     double startedAt = 0;                    // ImGui time of the start (the elapsed time shown)
-    double appliedMhz = 0; float appliedGain = 0;   // what the running radio has now (a retune is offered when the fields differ)
+    double appliedMhz = 0, appliedTransverterMhz = 0; float appliedGain = 0;   // what the running radio has now (a retune is offered when the fields differ)
     char search[64] = {};                    // the signal list's search box
     std::string info;                        // an inline note under the header (not an error)
     struct Recent { std::string id; double mhz = 0; float gain = 0; };
@@ -119,12 +121,15 @@ struct TxUi {
     double targetDbm = 10;                   // "Set the level for" (from the radio's power table)
     bool radioLoaded = false;                // filter / stages / schedule read from the settings
     // the destination of the signal: 0 a radio, 1 an IQ file, 2 the network (the receiver's source "OnAir TX"), 3 a sound card
-    // (1, 2 and 3: no radio is opened or claimed, no radio-only notice applies)
+    // (1 to 3: no radio is opened or claimed, no radio-only notice applies)
     int destKind = 0;
     bool netUdp = true;                      // network: UDP (sent to the address) or TCP (served on it, the receiver connects)
     char netHost[64] = "127.0.0.1";
     int netPort = kTxNetPort;
+    bool netSimtx = false;                   // network: connect to SimTX (or GNU Radio) and send it bare IQ, instead of serving an OnAir receiver
+    int simtxPort = 7355;                    // SimTX's suggested IQ Port, kept apart from the OnAir receiver's port
     double netRateHz = 0;                    // 0: the signal's own rate
+    double simtxRateHz = 0;                  // typed to match SimTX's Bandwidth; 0: automatic
     std::string soundDevice;                 // sound card: an output device by name; empty = the system default
     int soundRateHz = 48000;
     bool soundMono = false;                  // false: left = I, right = Q
@@ -189,6 +194,7 @@ std::vector<int> txRadios(const App& a);               // indices of the radios 
 int rxHolder(const DeviceInfo& d);                     // the receiver holding a radio (0 none)
 void release(TxUi& s);                                 // gives the claimed radio back
 inline bool noRadio(const TxUi& s) { return s.dryRun || s.destKind != 0; }   // a test, an IQ file, the network or a sound card: no radio is opened or claimed
+void stationFolderLoad();                               // the station's music folder (tx_station.h) from the settings, made when missing
 void loadPayloadPrefs(TxUi& s);                        // callsign, grid, text, offset, recent list from the settings
 void saveStr(const char* key, const char* v);        // one text into the settings
 void saveRecent(const TxUi& s);                        // writes the recent list
@@ -233,6 +239,7 @@ void txNoticePopup(TxUi& s);                           // the one-time notice be
 // the panel (tx_panel.cpp): the top bar is txTopBar (app.h); the body has the signal list, the Basic block with Advanced folded, and the preview
 enum class Note { Info, Warn, Error };
 void banner(Note kind, const char* text);              // an inline message box (no popup)
+void txSelectById(App& a, const char* modeId);                                                                        // tx_ui.cpp: choose a signal by its transmit id
 void stepSignal(App& a, TxUi& s, bool running, float listH);                                                         // tx_step_signal.cpp: the signal list
 void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const TxModeSpec* mode, bool running);   // tx_step_settings.cpp: Basic + Advanced
 // full control (tx_control_ui.cpp, docs/TX-CONTROL-3.8.md)

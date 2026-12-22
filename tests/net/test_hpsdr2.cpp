@@ -37,7 +37,8 @@ static sock_t bindUdp(int& port) {
     return s;
 }
 
-// A radio on the fixed Protocol 2 ports: 1024 discovery and General packet, 1025 DDC specific, 1027 high priority from the PC.
+// A radio on the fixed Protocol 2 ports: 1024 discovery and General packet, 1025 DDC specific, 1027 high priority from the PC. Like the real
+// one it sends back to the address and port the General packet came from: the samples from 1035, the status from 1025 (#939).
 struct FakeP2 {
     int base = 0;
     std::atomic<bool> stop{false};
@@ -46,15 +47,16 @@ struct FakeP2 {
     std::atomic<int> att{-1};
     std::atomic<int> highPackets{0};
     std::atomic<bool> running{false};   // the run bit of the last high priority packet from the PC
-    std::atomic<int> ddcPort{0}, statusPort{0};
+    std::atomic<int> hostPort{0};          // where the General packet came from: everything goes back there
+    std::atomic<int> generalPortFields{-1};   // the sum of the port fields of the General packet (0: the radio's defaults)
     std::thread th, sender;
     sock_t sb = kBadSock, sd = kBadSock, sh = kBadSock, tx = kBadSock;
-    bool start() {   // the real fixed ports: 1024 discovery + General, 1025 DDC specific, 1027 high priority
-        int p = 1024, p1 = 1025, p3 = 1027, z = 0;
+    bool start() {   // the real fixed ports: 1024 discovery + General, 1025 DDC specific and status, 1027 high priority, 1035 DDC0 samples
+        int p = 1024, p1 = 1025, p3 = 1027, p11 = 1035;
         sb = bindUdp(p);
         sd = bindUdp(p1);
         sh = bindUdp(p3);
-        tx = bindUdp(z);
+        tx = bindUdp(p11);
         if (sb == kBadSock || sd == kBadSock || sh == kBadSock || tx == kBadSock) return false;
         base = 1024;
         th = std::thread([this] { control(); });
@@ -71,10 +73,12 @@ struct FakeP2 {
             if (n >= 60 && b[4] == 0x02) {   // discovery: Orion MkII, protocol 4.1, firmware 23, two ADCs
                 unsigned char r[60] = {};
                 r[4] = 0x02; r[5] = 0x00; r[6] = 0x1C; r[7] = 0xC0; r[8] = 0xA2; r[9] = 0x12; r[10] = 0x34; r[11] = 5; r[12] = 41; r[13] = 23; r[20] = 2;
-                sockSendTo(tx, r, sizeof r, from);
+                sockSendTo(sb, r, sizeof r, from);   // the reply comes from 1024, like a real radio
             } else if (n >= 60 && b[4] == 0) {
-                statusPort = b[11] << 8 | b[12];
-                ddcPort = b[17] << 8 | b[18];
+                int sum = 0;
+                for (int k = 5; k <= 22; k++) sum += b[k];
+                generalPortFields = sum;
+                hostPort = ntohs(from.sin_port);
             }
             n = recvfrom(sd, (char*)b, sizeof b, 0, (sockaddr*)&from, &fl);
             if (n == 1444) rateKhz = b[18] << 8 | b[19];
@@ -97,7 +101,7 @@ struct FakeP2 {
         bool started = false;
         std::chrono::steady_clock::time_point t0{}, lastStatus{};
         while (!stop) {
-            const int dp = ddcPort;
+            const int dp = hostPort;
             if (!running || !dp || rateKhz <= 0) {
                 started = false;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -125,14 +129,11 @@ struct FakeP2 {
                 sockSendTo(tx, p, sizeof p, to);
                 seq++; sentPackets++;
             }
-            const int sp = statusPort;
-            if (sp && now - lastStatus >= std::chrono::milliseconds(20)) {
+            if (now - lastStatus >= std::chrono::milliseconds(20)) {   // the status from 1025, to the same host port
                 lastStatus = now;
                 unsigned char st[60] = {};
                 st[5] = 1;
-                sockaddr_in t = to;
-                t.sin_port = htons((uint16_t)sp);
-                sockSendTo(tx, st, sizeof st, t);
+                sockSendTo(sd, st, sizeof st, to);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -164,8 +165,10 @@ static void testPackets() {
     const uint32_t pw = (uint32_t)h[9] << 24 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 8 | h[12];
     CHECK(h.size() == 1444 && (h[4] & 1) && pw == (uint32_t)std::llround(7.1e6 * 4294967296.0 / 122.88e6) && h[1443] == 12);
     CHECK(!(native::hpsdr2HighPriorityPacket(1, false, 7.1e6, 99)[4] & 1) && native::hpsdr2HighPriorityPacket(1, true, 1e6, 99)[1443] == 31);
-    const auto g = native::hpsdr2GeneralPacket(0, 1024, 40001, 40002);
-    CHECK(g.size() == 60 && (g[5] << 8 | g[6]) == 1025 && (g[9] << 8 | g[10]) == 1027 && (g[11] << 8 | g[12]) == 40001 && (g[17] << 8 | g[18]) == 40002 && g[37] == 8);
+    const auto g = native::hpsdr2GeneralPacket(0);
+    int portFields = 0;
+    for (int k = 5; k <= 22; k++) portFields += g[k];
+    CHECK(g.size() == 60 && portFields == 0 && g[37] == 8 && g[38] == 1);   // the radio's default ports (#939), phase words, hardware timer
     // 24 bit big endian, signed
     unsigned char p[16 + 12] = {0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 2};
     unsigned char* s = p + 16;
@@ -181,7 +184,7 @@ static void testPackets() {
 
 static void testStream() {
     FakeP2 fake;
-    if (!fake.start()) { printf("hpsdr2: ports 1024/1025/1027 busy here, stream test skipped\n"); fake.end(); return; }
+    if (!fake.start()) { printf("hpsdr2: ports 1024/1025/1027/1035 busy here, stream test skipped\n"); fake.end(); return; }
     NetRadio nr; nr.type = NetRadio::Hpsdr2; nr.host = "127.0.0.1"; nr.port = fake.base;
     std::string err;
     CHECK(probeNetRadio(nr, 1500, err));
@@ -210,6 +213,7 @@ static void testStream() {
     }
     src->stop();
     CHECK(fake.rateKhz == 192);
+    CHECK(fake.generalPortFields == 0);   // the radio keeps its default ports, so the samples come back to the port the client sends from
     CHECK(fake.phase == (uint32_t)std::llround(7.1e6 * 4294967296.0 / 122.88e6) && fake.att == 12 && fake.highPackets > 0);
     CHECK(got.size() >= 20000);
     // the tone: the phase advance per sample, over the first packets before the gap (4 packets of 238)

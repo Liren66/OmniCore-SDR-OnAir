@@ -500,11 +500,6 @@ void drawDemod(App& a) {
         else if (ImGui::Button("Stop")) stopAudio();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play the demodulated audio through OnAir SDR's audio output (volume and mute are the app's)");
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::SetNextItemWidth(90 * gUi);
-        ImGui::SliderFloat("##wbvol", &a.volume, 0.f, 1.f, "vol %.2f");
-        ImGui::SameLine(0, 6 * gUi);
-        ImGui::Checkbox("mute", &a.muted);
-        ImGui::SameLine(0, 8 * gUi);
         ImGui::TextDisabled("%.1f s of audio", (double)r.audio.size() / 48000);
     }
     // the plots

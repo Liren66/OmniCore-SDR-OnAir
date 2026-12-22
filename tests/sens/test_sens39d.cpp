@@ -147,10 +147,14 @@ int main() {
         for (const std::string& sn : scl) {
             const Scenario* sc = findScenario(scs, sn.c_str());
             if (!sc) continue;
-            const ScenResult r = sweep(m, P, *sc, need, cfg, nth, m.snrHi, -8);
             const double lim = (sn == "cfo20ppm" ? row.cfo20 : row.awgn) + 1;
+            // the check is "no worse than the limit": the search starts 8 dB above it and stops at it (the same coarse and fine steps and
+            // 90 % rule as the full search, which ran from the top of the mode's range to -8 dB to print the exact threshold: 3 x 40 trials a
+            // mode, docs/CI-FAST.md, 5.4). ONAIR_SENS_FULL=1 runs the full search, for the doc's figures.
+            const bool full = getenv("ONAIR_SENS_FULL") != nullptr;
+            const ScenResult r = sweep(m, P, *sc, need, cfg, nth, full ? m.snrHi : std::min(m.snrHi, lim + 8), full ? -8 : lim);
             const bool ok = r.hasThreshold && r.threshold <= lim + 1e-9;
-            printf("   %-9s threshold %s dB (limit %.0f), lock %.2f s %s\n", sn.c_str(), r.hasThreshold ? jnum(r.threshold).c_str() : "-", lim, r.lockMed, ok ? "ok" : "FAIL");
+            printf("   %-9s threshold %s%s dB (limit %.0f), lock %.2f s %s\n", sn.c_str(), full || !ok ? "" : "<= ", r.hasThreshold ? jnum(r.threshold).c_str() : "-", lim, r.lockMed, ok ? "ok" : "FAIL");
             if (!ok) fails++;
             printf("     ");
             for (const auto& p : r.pts) printf(" %g:%d/%d", p.snr, p.ok, p.n);

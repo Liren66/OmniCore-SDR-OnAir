@@ -6,7 +6,7 @@
 
 Every run saves its ccache under a new key (run id or commit hash at the end), so each family piled up copies until the repository passed
 GitHub's 10 GB and the newest caches were the ones evicted. A family is the key without its run-id / commit-hash / file-hash parts, per
-branch; the most recently used entry of each family stays. Only keys starting with "ccache-" are touched (the apt, MSYS2 and FFmpeg
+branch; the most recently used entry of each family stays. Only keys starting with "ccache-" or "debs-" are touched (the MSYS2 and FFmpeg
 caches are keyed by their contents). Every cache of a branch that no longer exists goes too, whatever its key: nothing can restore it
 (a worker's quick.yml cache and MSYS2 packages, 0.2-0.5 GB a branch). Needs gh with a token that has actions: write.
   tools/ci_cache_prune.py --repo adswill/OnAir-SDR [--dry-run]
@@ -32,7 +32,7 @@ def main():
     caches = [c for c in caches if c not in gone]
     groups = {}
     for c in caches:
-        if not c["key"].startswith("ccache-"):
+        if not c["key"].startswith(("ccache-", "debs-")):   # debs: one per package set; last month's copy goes once this month's is saved
             continue
         groups.setdefault((family(c["key"]), c["ref"]), []).append(c)
     freed, n = 0, 0

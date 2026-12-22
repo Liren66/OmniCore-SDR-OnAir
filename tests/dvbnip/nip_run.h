@@ -4,6 +4,7 @@
 // Shared by the DVB-NIP signal tests: the test stream goes through the DVB-S2 generator, an optional fault, 8-bit quantisation like a HackRF, and the
 // receiver; the result says which files came out byte for byte and what the receiver reported.
 #pragma once
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbnip/dvbnip_gen.h"
 #include "dect2/dvbnip/dvbnip_rx.h"
 #include <algorithm>
@@ -34,7 +35,7 @@ inline NipRun runNip(dvbs::DvbsSignalConfig c, GseKind kind, const AlcParams& an
     sig.generate(x.data(), x.size());
     if (fault) fault(x);
     for (auto& v : x) {
-        auto q = [](float a) { return std::round(std::min(127.f, std::max(-128.f, a * 128.f))) / 128.f; };
+        auto q = [](float a) { return dect2::quant8(a); };
         v = cf32(q(v.real()), q(v.imag()));
     }
     DvbNipReceiver rx;

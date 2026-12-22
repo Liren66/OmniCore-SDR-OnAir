@@ -141,7 +141,6 @@ It does this:
 
 The lint already reads these call forms. The helpers arrive with the first module of each language.
 
-**Kotlin**: `android/.../diag/Diag.kt`, on top of `AppLog`.
 
 ```kotlin
 object Diag {
@@ -169,8 +168,6 @@ diag_debug!(358927, "The FIG 0/1 subchannel list is {} bits, longer than its {} 
 
 `$code:literal` and `$fmt:literal` make a non-literal a compile error. `diag!` and `diag_text!` follow the same pattern.
 
-**Python** (tools): `tools/diag.py`.
-
 ```python
 def diag(code: int, msg: str, *args) -> None:      # to stderr
     print(f"[E{code}] " + (msg % args if args else msg), file=sys.stderr)
@@ -190,8 +187,8 @@ know.
 
 ## The DAB pilot
 
-`core/src/dab` has the codes in all the files that OnAir owns. The FIG analyser (`dab_fig*`) is third-party code and has none. The
-test-signal generators (`dab_gen*`) have none either.
+`core/src/dab` has the codes in all the files that OnAir owns. The FIG analyser (`dab_fig*`) and the
+test-signal generators (`dab_gen*`) have none.
 
 - **Recording errors.** The recording line of the DAB panel now shows them with their codes, for example "could not be created" and
   "write failed".

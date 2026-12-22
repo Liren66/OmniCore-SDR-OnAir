@@ -4,6 +4,7 @@
 // Signal Lab: synthetic "unknown" signals with a known truth, and the evaluation harness that runs the pipeline on many of them and
 // counts how often each stage gets the truth back. None of the generated signals is a real protocol.
 #include "dect2/signallab/signallab.h"
+#include "dect2/common/exit_stop.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -229,6 +230,7 @@ EvalReport evaluate(int cases, uint32_t seed, bool verbose) {
                 {"line code"}, {"sync word"}, {"frame length"}, {"frames recovered (80 %)"}, {"checksum algorithm"}, {"no false checksum"}};
     std::ostringstream log;
     for (int c = 0; c < cases; c++) {
+        exitstop::point();
         const GenSpec g = randomSpec(seed + (uint32_t)c);
         GenTruth t;
         const std::vector<cf> x = generate(g, &t);

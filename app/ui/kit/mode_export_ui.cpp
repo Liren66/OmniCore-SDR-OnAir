@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
 #include "mode_export_ui.h"
 #include "../../app.h"
 #include "../../state/results_export.h"
 #include "dect2/common/u8file.h"
 #include <fstream>
+#include "../../ext/extension.h"
 
 namespace kit {
 
@@ -13,11 +15,12 @@ int exportSave(const char* base, const char* ext, const std::string& text, std::
     const std::string nm = std::string(base) + "-" + resexp::stamp() + ext;
     const std::string path = saveFileDialog(nm.c_str());
     if (path.empty()) return 0;
-    std::ofstream o(dect2::u8file(path), std::ios::binary);
+    dect2::SaveStream o(dect2::u8file(path), std::ios::binary);
     o << text;
     o.flush();
     if (!o) { note = std::string(tr("could not write")) + " " + path; return -1; }
     note = std::string(tr("saved")) + " " + path;
+    ext::exportWritten(path, base);
     return 1;
 }
 

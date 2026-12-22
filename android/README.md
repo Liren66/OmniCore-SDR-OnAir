@@ -16,7 +16,7 @@ the live USB device list to the source picker. Install it over an earlier APK, r
 then select the **OmniCore SDR** row in the Radio screen. `Ready` means Android has handed its USB descriptor to the app;
 press Start to open the radio and begin receiving. The source-picker fix also has offline regression coverage.
 The public version follows upstream without a fork suffix. The same package id and signing key are retained;
-`versionCode=5010099` is greater than the early APKs' `3030001`, `3030002`, `4000099`, and `4090099`, so updates preserve settings.
+`versionCode=5050099` is greater than the early APKs' `3030001`, `3030002`, `4000099`, `4090099`, and `5010099`, so updates preserve settings.
 
 The release also corrects non-local returns inside Compose layout lambdas: opening Tables with no data,
 or filtering out every row, must display an empty message without unbalancing the composition stack.
@@ -24,7 +24,7 @@ The same pattern is corrected in Messages, aircraft/vessel lists and RDS. Tables
 by offline Robolectric tests for empty, populated and filtered states; these do not require a phone or radio.
 
 For this fork, set `LIBUSB_SRC` to libusb 1.0.27 source when building. OmniCore support defaults to ON;
-`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `b7d1aca9f455fe002ee3e8710ba93f3077b2ff87 (1.0.3)`,
+`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `03eb2f8bc10eb3dd9e141dcd7f1ce1bd4b3f8d82 (1.0.4)`,
 otherwise CMake downloads it. The Android patch is applied only to a build-local copy.
 `ONAIR_ANDROID_OMNICORE=OFF` restores the upstream build without this additional library.
 The native build enables 16 KB page compatibility for Android 15+ devices.
@@ -55,7 +55,7 @@ android/
       diag/                 AppLog (structured log), CrashLog (crash guard, crash log, share)
       ui/                   ReceiverViewModel, Waterfall, Permissions, the shell (AppShell, AppLayout, nav/), the screens
                             (receiver/, panels/, modes/, radio/, settings/, log/, about/, onboarding/), UiPrefs, Previews
-      *.kt                  Theme (OnAir palette, fonts, shapes), OnAirIcons, Widgets, ResultsTab, AircraftMap and the generated
+      *.kt                  Theme (OnAir palette, fonts, shapes), OnAirIcons, Widgets, AircraftMap and the generated
                             mode list (Modes.kt)
     src/main/res/           strings, generated modes.xml, theme, icons, fonts (Inter, JetBrains Mono: OFL), FileProvider paths
     src/test/               JVM unit tests of the UI logic (./gradlew testDebugUnitTest)
@@ -139,10 +139,11 @@ touches `android/` runs a quick Kotlin-only check (no native library).
 
 Sources: the built-in **test signal**, **rtl_tcp** (a USB RTL-SDR served by a driver app on the phone or over the network),
 **SpyServer**, and **IQ files** picked with the system file picker (cs8, cu8, cf32, ci16, cu16). The first start runs a short setup
-(radio, permissions, interests, lessons). Pick a source on the Radio tab, a mode on the Modes tab (search, favourites, filters), press
-play. Tap the spectrum to tune, pinch to zoom, double tap to see the whole capture; drag tunes in centre tuning and moves the view in
-normal tuning (the chip on the spectrum switches). Tap the frequency digits to type one; − and + step. Receiving goes on with the
-screen off; the notification has a Stop button. Settings > Log shows the app and core log and shares it (with the crash log, if any).
+(radio, permissions, interests). Pick a device on the Radio tab and a mode on the Modes tab (search, or hold a row to make it a
+favourite or hide it), then press Start. Tap the spectrum to tune, pinch to zoom, double tap to see the whole capture. Tap the frequency
+digits to type one or to change the step of − and +. Lists, tables and maps are on the Found tab. The record button keeps the raw
+signal as a file on the phone. Receiving goes on with the screen off; the notification has a Stop button. Radio > Settings > Log shows
+the app and core log and shares it (with the crash log, if any).
 Links `onair://tune?freq=100.5M&mode=FM%20broadcast` open the receiver there.
 
 USB radios (RTL-SDR always; HackRF and Airspy when built with `LIBUSB_SRC` etc.), network radios (rtl_tcp, SpyServer, KiwiSDR, TCI,

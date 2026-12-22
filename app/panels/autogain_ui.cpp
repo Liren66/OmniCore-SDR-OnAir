@@ -9,6 +9,7 @@
 // "Auto" is a.agcOn (so everything that turns the AGC off when the user touches a gain, the remote API's "agc", --agc, still works); Optimise
 // once and Safe start run once and leave the result (with Undo). The amp and the antenna power are never switched unless the user allowed the
 // amp in the popup ("Let auto gain switch the amp", saved per radio as before: agcamp.<radio>).
+#include "dect2/common/incognito.h"
 #include "../ui/kit/kit.h"
 #include "../app.h"
 #include "../ui/panel_layout.h"
@@ -78,8 +79,14 @@ const char* kModeTips[] = {
     "Starts at the lowest gain and ramps up until the noise floor rises (the antenna's noise is then above the radio's), stopping before "
     "the ADC clips or intermodulation appears. The safest first setting for an unknown antenna."};
 
+// a selected radio with a gain to control (streams and finished-sample sources have none)
+bool radioOk(const App& a) {
+    if (a.devIdx < 0 || a.devIdx >= (int)a.devices.size()) return false;
+    const DeviceInfo& d = a.devices[(size_t)a.devIdx];
+    return d.isRadio() && !d.noAutoGain();
+}
+
 std::string calKey(const DeviceInfo& d) { return d.serial.empty() ? d.name : d.serial; }
-bool radioOk(const App& a) { return a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[(size_t)a.devIdx].isRadio() && !a.devices[(size_t)a.devIdx].noAutoGain(); }
 void loadSettings() {
     AgShared& s = shared();
     if (s.loaded) return;
@@ -125,8 +132,17 @@ ag::AgInput input(App& a) {
     AgUi& s = S(a);
     // the engine thread's meter (every sample, the radio's own rate; works with the window hidden); the display analyser only before it has data
     ag::BlockStats mb; std::vector<float> ms;
-    int frames = 0;   // no new samples this frame: the spectrum is the one before
-    if (a.engine.running() && a.engine.gainMeter().take(mb, ms)) { s.mAdc = mb; if (!ms.empty()) s.mSpec = ms; s.haveMeter = true; frames = a.engine.gainMeter().lastSpecFrames(); }
+    int frames = 0;   // 0: no new samples this frame, the spectrum is the previous one
+    if (a.engine.running()) {
+        if (a.engine.gainMeter().take(mb, ms)) {
+            s.mAdc = mb;
+            s.mSpec = ms;
+            s.haveMeter = true;
+            frames = a.engine.gainMeter().lastSpecFrames();
+        }
+    } else {
+        s.haveMeter = false;
+    }
     if (s.haveMeter && !s.mSpec.empty()) {
         in.adc = s.mAdc;
         in.spectrum = &s.mSpec;
@@ -138,7 +154,7 @@ ag::AgInput input(App& a) {
         in.rateHz = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate;
     }
     if (in.rateHz <= 0) in.rateHz = a.tune.sampleRate;
-    in.chanBwHz = s.c.target().chanBwHz > 0 ? s.c.target().chanBwHz : a.tune.signalBwMhz() * 1e6;   // TETRA: the carrier at the dial, not its 1.8 MHz span
+    in.chanBwHz = s.c.target().chanBwHz > 0 ? s.c.target().chanBwHz : a.tune.signalBwMhz() * 1e6;
     in.offsetHz = (a.freqMhz - radioCenterMhz(a)) * 1e6;   // a mode tuned beside the DC spike listens off the centre
     in.q = ag::qualityFrom(a.rx);
     return in;
@@ -473,19 +489,19 @@ void gear() {
 
 } // namespace
 
+// the text after "ADC OVERLOAD - ": auto gain is at work, or what the caller says to do by hand
 const char* adcOverloadAdvice(const App& a, const char* byHand) {
-    const bool dev = a.devIdx >= 0 && a.devIdx < (int)a.devices.size();
-    if (dev && a.devices[(size_t)a.devIdx].noAutoGain()) return N_("reduce the gain");
-    return a.agcOn ? N_("AGC is lowering the gain") : byHand;
+    if (a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[(size_t)a.devIdx].noAutoGain()) return N_("reduce the gain");
+    if (a.agcOn) return N_("AGC is lowering the gain");
+    return byHand;
 }
-
 
 // ------------------------------------------------------------------------------------------------------------------------------ the API
 void autogainSetTrace(const char* path) {
     AgUi& s = forRx(1);   // the debug trace follows the first receiver
     if (s.trace) { fclose(s.trace); s.trace = nullptr; }
     if (!path || !*path) return;
-    s.trace = fopen(path, "w");
+    s.trace = dect2::saveFopen(path, "w");
     if (s.trace) { fprintf(s.trace, "%s\n", ag::AutoGainController::traceHeader()); fflush(s.trace); }
 }
 
@@ -499,10 +515,8 @@ bool autogainStep(App& a) {
     // what should run: Auto follows a.agcOn (turned off by a manual gain change); a one-shot until it ends
     ag::AgMode want = s.oneShot != ag::AgMode::Off ? s.oneShot : a.agcOn ? ag::AgMode::Auto : ag::AgMode::Off;
     if (a.dir.state() == DirectionFinder::State::Measuring || a.sweep.active() || s.calRun) want = ag::AgMode::Off;   // the gain must stay put
-    // The scanner listens a few seconds on each channel. Auto started a new gain search at every hop (a retune of more than 5 % of the rate), so the
-    // gain moved in steps while the scanner judged the channel; on an RTL-SDR every step also takes an I2C write. The gain stays where it is while
-    // the scanner steps; Auto starts again when it stops on activity or the scan ends.
-    if (const ScanLive sl = scannerLive(); sl.running && sl.state == 1) want = ag::AgMode::Off;
+    { const ScanLive sl = scannerLive(); if (sl.running && sl.state == 1) want = ag::AgMode::Off; }
+    // (the scanner listening on a channel: no gain search at each hop; a retune of more than 5 % of the rate starts one, and on an RTL-SDR every step is an I2C write. Auto resumes when the scanner stops on activity or the scan ends)
     syncContext(a);
     if (want != s.run) {
         if (want == ag::AgMode::Off) { s.run = ag::AgMode::Off; s.c.stop(); }
@@ -542,21 +556,22 @@ bool autogainStep(App& a) {
         return false;
     }
     if (std::fabs(a.freqMhz - s.ctxFreq) > 1e-9) s.ctxFreq = a.freqMhz;   // the small step inside the span (above): noted, no search
-    // A signal identification ("Identify", Digital voice (auto), TV (auto)) collects a few seconds of samples: a gain step inside them is a level
-    // step that the symbol levels, the sync search and the measured width read as part of the signal. Auto holds the gain until the capture is
-    // complete (it does not stop: its state and its search go on after it); a hard overload still acts.
-    if (s.run == ag::AgMode::Auto && (a.engine.sigid().armed() || a.engine.autodet().armed())) {
-        const ag::AgInput in = input(a);
-        if (!(in.adc.clipFraction > 0.01)) return false;
-    }
     ag::AgCommand cmd;
-    const bool ch = s.c.tick(input(a), cmd);
+    const ag::AgInput ain = input(a);
+    // a signal identification collecting samples: a gain step inside the capture would be read as part of the signal (a hard overload still acts)
+    if (s.run == ag::AgMode::Auto && (a.engine.sigid().armed() || a.engine.autodet().armed()) && ain.adc.clipFraction <= 0.01) return false;
+    const bool ch = s.c.tick(ain, cmd);
     if (ch) applyCmd(a, cmd);
     if (s.run == ag::AgMode::Auto && s.c.takeBracketDone()) {   // the quick search's result is remembered for this radio, mode and band
         ag::GainMemoryEntry e;
         e.plan = s.c.current(); e.metric = s.c.bestMetric(); e.metricName = "quick search"; e.when = (int64_t)time(nullptr);
-        s.mem.put(memKey(a), e);
-        saveSettings();
+        const ag::GainMemoryEntry* old = s.mem.find(memKey(a));
+        if (ag::shouldRemember(old, e.plan, s.c.trials())) { s.mem.put(memKey(a), e); saveSettings(); }
+        else {
+            char b[160];
+            snprintf(b, sizeof b, "auto gain: the search chose %.0f dB but measured nothing at the remembered %.0f dB; %.0f dB stays remembered", e.plan.totalDb, old->plan.totalDb, old->plan.totalDb);
+            a.engine.log(b);
+        }
     }
     // a one-shot that finished: the result, undo, memory
     if (s.oneShot != ag::AgMode::Off && !s.c.active()) {
@@ -643,7 +658,7 @@ bool manualStageControls(App& a, bool vertical) {
 void autogainControl(App& a, bool vertical, bool running) {
     AgUi& s = S(a);
     loadSettings();
-    int cur = !radioOk(a) ? 0 : s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
+    const int cur = !radioOk(a) ? 0 : s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
     ImGui::AlignTextToFramePadding();
     if (vertical) {   // the label column of the gain rows; the box fills the row up to the settings cog
         const float w = panel::rowLabel(tr("Auto gain"));
@@ -657,7 +672,11 @@ void autogainControl(App& a, bool vertical, bool running) {
     if (ImGui::BeginCombo("##agmode", tr(kModeNames[cur]))) {   // Off / Auto; Optimise once and Safe start are in the gear popup under Advanced
         for (int i = 0; i < 2; i++) {
             if (ImGui::Selectable(tr(kModeNames[i]), i == cur)) {
-                if (i == 0) { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = false; agcReset(a); }
+                if (i == 0) {
+                    if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off);
+                    a.agcOn = false; agcReset(a);
+                    if (a.tune.radio.erase("gainsplit") && a.engine.running()) a.engine.retune(a.tune);   // #870: manual gain drops Auto's split choice
+                }
                 else { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = true; agcReset(a); }
                 savePrefs(a);
             }

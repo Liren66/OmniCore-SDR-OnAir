@@ -32,6 +32,7 @@ struct AudioIn::Impl {
     std::vector<float> streamBuf;     // decoded and not yet read, interleaved stereo
     size_t streamPos = 0;             // samples (not frames) of streamBuf already read
     double toneHz = 1000, tph = 0;
+    bool songList = false;            // kind File of kTxSongListSpec: the station's song list as it plays (tx_station.h)
     int genId = 0;                    // kind File of generatorSpec(n): the sound of that Digital video generator (#545), pushed into the ring
     int genRate = 0;                  // its sample rate as last seen (the generator thread only; the resampler follows it)
     bool genPlaying = false;          // the reader has its prebuffer and plays out

@@ -4,11 +4,13 @@
 // The source side of the top bar: starting the receiver, the sample-rate control, the DVB bandwidth,
 // the ADC-bits table and the options of the selected source (test signal, IQ file, sound card, Hamlib rig).
 // Split from toolbar.cpp; shared declarations are in app.h and toolbar_internal.h.
+#include "kit/anim.h"
 #include "kit/kit.h"
 #include "../app.h"
 #include "../state/tune_worker.h"
 #include "../gfx/file_vfo.h"
 #include "ui_common.h"
+#include "panel_layout.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/source/antenna_ports.h"
 #include "dect2/source/audio_if.h"
@@ -90,6 +92,7 @@ std::string rateWarning(const App& a) {
     const double bw = a.family == 4 ? (a.isdbtBwMhz ? a.isdbtBwMhz : 6) : run && a.family == 0 && a.engine.activeBandwidth() > 0 ? a.engine.activeBandwidth() : kBw[a.bwIdx].mhz;
     double need = minSampleRateFor(engineStd(a), bw);
     if (engineStd(a) == 23) need = hdrMinSampleRate(a.freqMhz);   // HD Radio AM works from 200 ksps
+    if (a.family == 8 && a.atvNbtv) need = modeMinSampleRate(a);   // narrow band TV: only as wide as its lines and pictures need
     if (a.family == 8 && (a.atvFm || a.atvWide) && !a.atvNbtv) need = std::max(need, 16e6);   // FM video: a link is about 17 MHz wide; system E 14 MHz
     // a PlutoSDR on its USB cable run above what the cable carries (linkRateFor): why it may break up, and the fix
     if (run && linkCapHz(d, a.tune) > 0 && rate >= need - 1) return linkNote(d, a.tune, rate);
@@ -106,7 +109,7 @@ std::string rateWarning(const App& a) {
 
 void startReceiver(App& a) {
     if (std::string why; receiverModeBusy(a, &why)) { a.engine.log(why); return; }   // two receivers in one mode share screen state (docs/multi-sdr.md)
-    stationAutoPick(a, true);   // My station: another free radio when this one is held by a different receiver
+    radioAutoPick(a, true);   // another free radio when this one is held by a different receiver
     // a running scan has the radio: the receiver opening it too would take it away from the scan (SDRplay) or fail
     if (a.scanner.progress().running && a.devices[a.devIdx].isRadio()) { a.engine.log("a scan is using the radio: stop the scan first"); return; }
     tunework::discard(a.engine);   // a retune still queued for the previous mode or rate would re-tune the radio the engine opens now
@@ -183,13 +186,17 @@ bool lowerSampleRate(App& a, double& prevChoiceHz, double& newHz) {
 }
 void restoreSampleRate(App& a, double choiceHz) { chooseSampleRate(a, choiceHz); }
 
-void sampleRateControl(App& a) {
+void sampleRateControl(App& a, bool row) {
     const DeviceInfo& d = a.devices[a.devIdx];
     const bool run = a.engine.running();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", tr("RATE"));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Sample rate of the radio for this mode"));
-    ImGui::SameLine(0, 5 * gUi);
+    if (row) panel::gridRow(tr("Sample rate"));
+    else { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr("Sample rate")); ImGui::SameLine(0, 5 * gUi); }
+    const auto say = [&](const ImVec4& col, const char* mark, const char* text) {   // beside the box a short mark with the text as its tooltip; in the side panel the text itself under the row
+        if (row) { ImGui::PushStyleColor(ImGuiCol_Text, col); ImGui::PushTextWrapPos(0.f); ImGui::TextUnformatted(text); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); return; }
+        ImGui::SameLine(0, 6 * gUi);
+        ImGui::TextColored(col, "%s", mark);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+    };
     if (d.kind == DeviceInfo::File) {   // the file's own rate (set in the source options); nothing to choose
         ImGui::TextUnformatted((mspsText(run ? a.engine.radioRate() : a.file.sampleRate) + " (file)").c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A recording plays at the rate it was made at: set it with the file."));
@@ -209,7 +216,7 @@ void sampleRateControl(App& a) {
     // one width wherever the box lands: sized from the space left on the line, it was wider on a line of its own, so in a wrapping
     // row it moved between the lines every frame
     const float w = std::min(150.f * gUi, std::max(110.f * gUi, ImGui::GetWindowWidth() - 2 * ImGui::GetStyle().WindowPadding.x));
-    ImGui::SetNextItemWidth(w);
+    if (!row) ImGui::SetNextItemWidth(w);
     const bool radio = d.isRadio() || d.kind == DeviceInfo::Synthetic;   // the test signal follows a chosen rate too
     const RateLimits L = rateLimitsOf(d);
     const double need = modeMinSampleRate(a);
@@ -235,37 +242,28 @@ void sampleRateControl(App& a) {
         else if (a.scanner.progress().running) ImGui::TextWrapped("%s", tr("A scan is using the radio and sets its own rate."));
         else {
             ImGui::TextWrapped("%s", tr("Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate."));
+            std::string more;
+            char b[256];
+            if (need > 0) { snprintf(b, sizeof b, tr("This mode needs at least %s."), mspsText(need).c_str()); more += std::string(b) + "\n"; }
+            if (L.minHz > 0 || L.maxHz > 0) { snprintf(b, sizeof b, tr("This radio: %s to %s."), L.minHz > 0 ? mspsText(L.minHz).c_str() : "?", L.maxHz > 0 ? mspsText(L.maxHz).c_str() : "?"); more += std::string(b) + "\n"; }
+            more += tr("A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate.");
+            if (run && a.engine.radioRate() > 0) { snprintf(b, sizeof b, tr("The radio runs at %s."), mspsText(a.engine.radioRate()).c_str()); more += std::string("\n") + b; }
+            ImGui::TextWrapped("%s", more.c_str());
         }
         ImGui::PopTextWrapPos(); ImGui::EndTooltip();
-    }
-    if (radio && !a.scanner.progress().running) {   // the detail behind the RATE tooltip: one (?) beside the box
-        std::string more;
-        char b[256];
-        if (need > 0) { snprintf(b, sizeof b, tr("This mode needs at least %s."), mspsText(need).c_str()); more += std::string(b) + "\n"; }
-        if (L.minHz > 0 || L.maxHz > 0) { snprintf(b, sizeof b, tr("This radio: %s to %s."), L.minHz > 0 ? mspsText(L.minHz).c_str() : "?", L.maxHz > 0 ? mspsText(L.maxHz).c_str() : "?"); more += std::string(b) + "\n"; }
-        more += tr("A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate.");
-        if (run && a.engine.radioRate() > 0) { snprintf(b, sizeof b, tr("The radio runs at %s."), mspsText(a.engine.radioRate()).c_str()); more += std::string("\n") + b; }
-        ImGui::SameLine(0, 4 * gUi);
-        helpHint(tr("About the sample rate"), more.c_str());
     }
     // 3.5: the rate the radio really runs at (what its driver confirmed), not the rate after OnAir's own resampling: a chosen rate that is not
     // what the radio runs (a driver that rounds, offset tuning that runs the radio faster, "Decimate in OnAir") is said, with the reason
     if (run && radio && a.tune.sampleRate > 0 && a.engine.radioRate() > 0 && std::fabs(a.engine.radioRate() - a.tune.sampleRate) > a.tune.sampleRate * 1e-3) {
-        ImGui::SameLine(0, 6 * gUi);
-        ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), tr("radio runs at %s"), mspsText(a.engine.radioRate()).c_str());
+        if (!row) ImGui::SameLine(0, 6 * gUi);
+        ImGui::TextDisabled(tr("radio runs at %s"), mspsText(a.engine.radioRate()).c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio is running at %s; %s was asked for. The driver rounded the rate, or OnAir SDR runs the radio faster on purpose (offset tuning away from the DC spike, Decimate in OnAir SDR) and brings it back to the asked rate itself."), mspsText(a.engine.radioRate()).c_str(), mspsText(a.tune.sampleRate).c_str());
     }
     if (!a.rateRefusal.empty()) {   // the radio refused what was typed: its own message, the previous rate is back
-        ImGui::SameLine(0, 6 * gUi);
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", tr("refused"));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.rateRefusal.c_str());
+        say(ImVec4(0.95f, 0.45f, 0.35f, 1), tr("refused"), a.rateRefusal.c_str());
     } else if (a.chosenRateHz > 0 && radio) {   // a chosen rate outside the radio's list or below the decoder's need: warned, never blocked
         const RateCheck wc = checkManualRate(L, need, a.chosenRateHz);
-        if (!wc.why.empty()) {
-            ImGui::SameLine(0, 6 * gUi);
-            ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "!");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", wc.why.c_str());
-        }
+        if (!wc.why.empty()) say(ImVec4(0.9f, 0.7f, 0.28f, 1), "!", wc.why.c_str());
     }
     manualRatePopup(a, "##srateman", openManual, L, need);
 }
@@ -295,58 +293,6 @@ static void manualRatePopup(App& a, const char* id, bool open, const RateLimits&
         ImGui::EndPopup();
     }
 }
-
-// The sample-rate half of the Advanced row (rx_width.cpp): the mode's standard rate as text and a Custom tick that opens the list of rates the radio
-// lists and a free entry. The choice is the same one the RATE box of the top bar makes (saved per mode and radio).
-bool sampleRateAdvanced(App& a) {
-    const DeviceInfo& d = a.devices[a.devIdx];
-    if (!(d.isRadio() || d.kind == DeviceInfo::Synthetic)) return false;   // a recording, a sound card: their own rate
-    const RateLimits L = rateLimitsOf(d);
-    const double need = modeMinSampleRate(a);
-    static std::map<std::string, double> lastCustom;   // the custom rate of a mode while its tick is off
-    const std::string lk = rateModeId(a) + "|" + std::to_string(a.devIdx);
-    bool custom = a.chosenRateHz > 0, openManual = false, changed = false;
-    flowNext(14 * gUi);
-    char sb[96];
-    snprintf(sb, sizeof sb, "%s: %s (%s)", tr("Sample rate"), mspsText(a.autoRateHz > 0 ? a.autoRateHz : a.tune.sampleRate).c_str(), tr("standard"));
-    ImGui::TextDisabled("%s", custom ? tr("Sample rate") : sb);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The radio's sample rate for this mode, remembered for this radio. The standard rate is the mode's own; tick Custom to choose any rate: the ones the radio lists, or a typed one that goes to the driver as it is. A rate the radio does not list, or below what the decoder needs, only gets a warning."));
-    flowNext(8 * gUi);
-    if (ImGui::Checkbox(tr("Custom##srcustom"), &custom)) {
-        changed = true;
-        if (custom) chooseSampleRate(a, lastCustom.count(lk) ? lastCustom[lk] : (a.autoRateHz > 0 ? a.autoRateHz : a.tune.sampleRate));
-        else { lastCustom[lk] = a.chosenRateHz; chooseSampleRate(a, 0); }
-    }
-    if (custom) {
-        flowNext(6 * gUi);
-        ImGui::SetNextItemWidth(130 * gUi);
-        if (ImGui::BeginCombo("##srateadv", mspsText(a.chosenRateHz).c_str())) {
-            for (const RateEntry& e : rateEntries(L, 0)) {   // all the radio's rates, none hidden for being below the mode's need (that only warns)
-                std::string label = mspsText(e.getHz);
-                if (std::fabs(e.askHz - e.getHz) > 1) label += " (for " + mspsText(e.askHz) + ")";
-                const bool sel = std::fabs(deliveredRate(L, a.chosenRateHz) - e.getHz) <= 1;
-                if (ImGui::Selectable(label.c_str(), sel) && !sel) { chooseSampleRate(a, e.getHz); changed = true; }
-            }
-            ImGui::Separator();
-            if (ImGui::Selectable(tr("Other…"))) openManual = true;
-            ImGui::EndCombo();
-        }
-        const RateCheck wc = checkManualRate(L, need, a.chosenRateHz);
-        if (!wc.why.empty()) {
-            ImGui::SameLine(0, 6 * gUi);
-            ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "!");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", wc.why.c_str());
-        }
-    }
-    if (!a.rateRefusal.empty()) {
-        ImGui::SameLine(0, 6 * gUi);
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "%s", tr("refused"));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.rateRefusal.c_str());
-    }
-    manualRatePopup(a, "##srateman2", openManual, L, need);
-    return changed;
-}
-
 
 void setDvbBandwidth(App& a, int idx) {
     if (idx < 0) a.bwAuto = true;   // followBandwidth() hands the detection back to the engine
@@ -442,7 +388,11 @@ static void synthSourceOptionsBody(App& a, bool running) {
         if (ch && running) a.engine.retune(a.tune);
         return;
     }
-    if (a.family == 0) { if (ImGui::Checkbox(tr("DVB-T"), &sc.dvbt)) ch = true; flowNext(); }
+    if (a.family == 0) {
+        if (ImGui::Checkbox(tr("DVB-T"), &sc.dvbt)) ch = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("On: the test signal is first-generation DVB-T. Off: DVB-T2."));
+        flowNext();
+    }
     if (a.family == 1) {
         ImGui::TextDisabled("%s", tr("ATSC 8-VSB, 6 MHz"));
     } else if (a.family == 2) {
@@ -474,7 +424,8 @@ static void synthSourceOptionsBody(App& a, bool running) {
         ImGui::EndCombo();
     }
     flowNext();
-    if (ImGui::Checkbox(tr("ext"), &sc.tx.ext)) ch = true;
+    if (ImGui::Checkbox(tr("extended carriers"), &sc.tx.ext)) ch = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K)."));
     flowNext(); ImGui::SetNextItemWidth(62 * gUi);
     {
         char ppl[8]; snprintf(ppl, sizeof ppl, "PP%d", sc.tx.pp + 1);
@@ -484,7 +435,8 @@ static void synthSourceOptionsBody(App& a, bool running) {
         }
     }
     flowNext();
-    if (ImGui::Checkbox(tr("TR"), &sc.tx.tr)) ch = true;
+    if (ImGui::Checkbox(tr("tone reservation"), &sc.tx.tr)) ch = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them."));
     }
     flowNext(a.family == 1 || a.family == 2 ? 14 * gUi : -1); ImGui::TextDisabled("%s", tr("SNR")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##ssnr", &snr, 0, 40, "%.0f dB")) { sc.snrDb = snr; ch = true; }
@@ -695,7 +647,7 @@ static void audioSourceOptions(App& a, bool running) {
         if (kit::dialsOn()) { kit::DialSpec d; d.warnAt = 0.7f; d.errorAt = 0.95f; kit::dial("##srclevel", lv, ImVec2(70 * gUi, 0), d); }
         else {
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, lv > 0.95f ? ImVec4(0.9f, 0.25f, 0.2f, 1) : ImVec4(0.3f, 0.7f, 0.4f, 1));
-        ImGui::ProgressBar(std::min(1.f, lv), ImVec2(70 * gUi, 0), "");
+        ImGui::ProgressBar(anim::glide(ImGui::GetID("##srclevelbar"), std::min(1.f, lv)), ImVec2(70 * gUi, 0), "");   // glides (kit/anim.h)
         ImGui::PopStyleColor();
         }
         ImGui::SameLine();

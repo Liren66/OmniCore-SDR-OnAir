@@ -4,6 +4,7 @@
 // Band hopping for FT8 / FT4 / FT2 / WSPR on one narrow radio: the plan (bands per UTC hour, coordinated or in turn) and the retune at each
 // 2-minute slot. Core: dect2/hfdig/hfdig_hop.h; the dial frequencies are the multiband ones (WSJT-X defaults).
 #include "app.h"
+#include "../ui/typography.h"
 #include "dect2/hfdig/hfdig_ftx.h"
 #include "dect2/hfdig/hfdig_hop.h"
 #include "dect2/hfdig/hfdig_multiband.h"
@@ -64,7 +65,7 @@ void hfdigHopTick(App& a) {
 void hfdigHopPanel(App& a, int mode) {
     load();
     if (mode >= 0 && mode < dect2::kFtxModes && mode != H.mode) { H.mode = mode; save(); }
-    if (!ImGui::CollapsingHeader(trw("Band hopping##hfhop"))) return;
+    if (!typo::collapsingHeader(trw("Band hopping##hfhop"))) return;
     if (ImGui::Checkbox(tr("Hop bands every 2 minutes"), &H.on)) { save(); H.lastSlot = 0; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("For one narrow radio: at the start of each 2-minute slot the dial moves to the next band switched on for this UTC hour. The radio follows when it is under OnAir SDR's control."));
     ImGui::SameLine();

@@ -61,7 +61,7 @@ file(COPY "${_android_hackrf_header}" DESTINATION "${CMAKE_BINARY_DIR}/android-h
 target_include_directories(dect2core PRIVATE "${CMAKE_BINARY_DIR}/android-host-headers")
 
 option(ONAIR_ANDROID_OMNICORE "Build OmniCore Host with Android USB descriptor support" ON)
-set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 1.0.3 source; downloaded when empty")
+set(OMNICORE_HOST_SRC "" CACHE PATH "Unmodified OmniCore Host 1.0.4 source; downloaded when empty")
 if(ONAIR_ANDROID_OMNICORE)
   if(NOT _have_libusb)
     message(FATAL_ERROR "OmniCore Android needs LIBUSB_SRC; its USB transport cannot use stubs")
@@ -69,7 +69,7 @@ if(ONAIR_ANDROID_OMNICORE)
   if(NOT OMNICORE_HOST_SRC)
     include(FetchContent)
     FetchContent_Declare(omnicore_host_source
-      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/b7d1aca9f455fe002ee3e8710ba93f3077b2ff87.tar.gz
+      URL https://github.com/Liren66/OmniCore-SDR-Host/archive/03eb2f8bc10eb3dd9e141dcd7f1ce1bd4b3f8d82.tar.gz
       DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_GetProperties(omnicore_host_source)
     if(NOT omnicore_host_source_POPULATED)
@@ -145,6 +145,7 @@ add_library(onair SHARED
   src/jni_onair.cpp
   src/jni_radio.cpp
   src/jni_tv.cpp
+  src/jni_voice.cpp
   src/jni_xhe.cpp
   src/results_json.cpp
   src/stubs_ext.c

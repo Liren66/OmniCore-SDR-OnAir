@@ -7,6 +7,7 @@
 #include "atsc3_bootstrap.h"
 #include "atsc3_receiver.h"
 #include "dect2/dsp/resampler.h"
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <vector>
@@ -58,9 +59,7 @@ public:
     // Waits until every frame handed over so far has reached the receiver.
     void flush();
     void push(const cf32* x, size_t n);
-    // `n` samples that followed the ones pushed so far were lost (the receiver fell behind and dropped them). The frame the gap cuts is
-    // abandoned, the search goes straight to where the next bootstrap must be, and the next frame tells the receiver that its time
-    // interleavers and packet reassembly cannot carry on from the frames before.
+    // Reports `n` samples lost after those pushed: what is buffered is dropped and the search starts again after the gap.
     void skip(size_t n);
     SyncStats stats() const;
     double sampleRate() const { return rate_; }
@@ -72,22 +71,24 @@ private:
     bool search();
     bool cutFrame();
 
+    L1ApInput prevAp_, curAp_;           // the additional parity of the next frame's L1-Detail from the last frame read / of the frame being cut
     double rate_;
     Atsc3Receiver* rx_;
     std::vector<cf32> raw_;              // the radio samples not yet consumed
-    long rawStart_ = 0;                  // stream index of raw_[0]
-    long consumed_ = 0;
+    // stream indices are 64-bit: long has 32 on Windows, which is five minutes of samples
+    int64_t rawStart_ = 0;               // stream index of raw_[0]
+    int64_t consumed_ = 0;
     // locked state
     bool locked_ = false;
     Bootstrap bs_;
     double cfo_ = 0;
-    long frameStart_ = 0;                // stream index of the first sample after the bootstrap
-    long frameSamples_ = 0;              // length of the frame in radio samples, once the Preamble has been read
-    long bsStart_ = 0;                   // stream index of the bootstrap start
+    int64_t frameStart_ = 0;                // stream index of the first sample after the bootstrap
+    int64_t frameSamples_ = 0;              // length of the frame in radio samples, once the Preamble has been read
+    int64_t bsStart_ = 0;                   // stream index of the bootstrap start
     double minToNextSec_ = 0;
-    long searchFrom_ = 0;
-    double period_ = 0;                  // the last frame's bootstrap-to-bootstrap length in radio samples (0: none read yet)
-    bool gapBefore_ = false;             // samples were lost before the next frame
+    int64_t searchFrom_ = 0;
+    double period_ = 0;                  // samples between two bootstraps at the radio's rate, 0 when not known
+    bool gap_ = false;                   // samples were lost before the frame being cut
     SyncStats st_;
     int missed_ = 0;
     int hintMisses_ = 0;

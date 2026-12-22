@@ -32,7 +32,9 @@ namespace dect2 {
 
 namespace {
 
+uint16_t rd16(const uint8_t* p) { return (uint16_t)((uint16_t)p[0] << 8 | p[1]); }
 uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+uint64_t rd64(const uint8_t* p) { return (uint64_t)rd32(p) << 32 | rd32(p + 4); }
 
 struct Box { std::array<char, 4> type; size_t start, body, end; };   // body: where the content starts (after the size, type and a 64-bit size)
 
@@ -60,6 +62,578 @@ bool boxesOf(const uint8_t* d, size_t from, size_t to, std::vector<Box>& out) {
 }
 
 bool is(const Box& b, const char* t) { return !memcmp(b.type.data(), t, 4); }
+
+// Probe once whether libavformat's mpegts muxer and mov demuxer are linked and functional (Android builds use stubbed FFmpeg symbols).
+bool hasFfmpegRemux() {
+    static const bool kOk = []() {
+        const char* env = std::getenv("ONAIR_ATSC3_SIMPLE_REMUX");
+        if (env && env[0] == '1') return false;
+        AVFormatContext* oc = nullptr;
+        if (avformat_alloc_output_context2(&oc, nullptr, "mpegts", nullptr) < 0 || !oc) return false;
+        avformat_free_context(oc);
+        return av_find_input_format("mov") != nullptr;
+    }();
+    return kOk;
+}
+
+uint32_t mpeg2Crc32(const uint8_t* d, size_t n) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        crc ^= (uint32_t)d[i] << 24;
+        for (int b = 0; b < 8; b++) crc = (crc & 0x80000000u) ? ((crc << 1) ^ 0x04C11DB7u) : (crc << 1);
+    }
+    return crc;
+}
+
+// Self-contained ISOBMFF (fMP4) to MPEG-2 TS remuxer for platforms without FFmpeg (Android).
+struct SimpleFmp4TsMux {
+    enum class Codec { None, Hevc, H264, Aac, Ac3, Eac3, Ac4 };
+    struct TrexDefaults { uint32_t dur = 0, size = 0, flags = 0; };
+    struct Track {
+        int compId = 0;
+        uint32_t trackId = 0;
+        uint32_t timescale = 90000;
+        Codec codec = Codec::None;
+        uint8_t streamType = 0;
+        uint8_t pesStreamId = 0;
+        uint16_t pid = 0;
+        uint8_t cc = 0;
+        int nalLenSize = 4;
+        std::vector<uint8_t> paramSets;   // Annex-B VPS/SPS/PPS
+        int aacProfile = 1, aacFreqIdx = 3, aacChanCfg = 2;
+        std::string lang;
+        bool needParamSets = true;
+        TrexDefaults trex;
+    };
+
+    std::mutex smu;
+    int expectedGen = 0;
+    uint16_t nextPid = 0x0100;
+    uint8_t patCc = 0, pmtCc = 0, psiVer = 0;
+    std::map<int, std::vector<Track>> compTracks;
+    std::map<int, std::map<uint32_t, TrexDefaults>> compTrex;
+
+    static void appendNal(std::vector<uint8_t>& out, const uint8_t* p, size_t len) {
+        static const uint8_t sc[4] = {0, 0, 0, 1};
+        out.insert(out.end(), sc, sc + 4);
+        out.insert(out.end(), p, p + len);
+    }
+
+    static bool parseHvcc(const uint8_t* d, size_t n, int& nalLen, std::vector<uint8_t>& ps) {
+        if (n < 23) return false;
+        nalLen = (d[21] & 3) + 1;
+        const int numArrays = d[22];
+        size_t p = 23;
+        ps.clear();
+        for (int a = 0; a < numArrays && p + 3 <= n; a++) {
+            const int cnt = rd16(d + p + 1);
+            p += 3;
+            for (int j = 0; j < cnt && p + 2 <= n; j++) {
+                const size_t l = rd16(d + p);
+                p += 2;
+                if (p + l > n) return false;
+                appendNal(ps, d + p, l);
+                p += l;
+            }
+        }
+        return true;
+    }
+
+    static bool parseAvcc(const uint8_t* d, size_t n, int& nalLen, std::vector<uint8_t>& ps) {
+        if (n < 7) return false;
+        nalLen = (d[4] & 3) + 1;
+        ps.clear();
+        size_t p = 6;
+        const int nSps = d[5] & 0x1F;
+        for (int i = 0; i < nSps && p + 2 <= n; i++) {
+            const size_t l = rd16(d + p);
+            p += 2;
+            if (p + l > n) return false;
+            appendNal(ps, d + p, l);
+            p += l;
+        }
+        if (p >= n) return true;
+        const int nPps = d[p++];
+        for (int i = 0; i < nPps && p + 2 <= n; i++) {
+            const size_t l = rd16(d + p);
+            p += 2;
+            if (p + l > n) return false;
+            appendNal(ps, d + p, l);
+            p += l;
+        }
+        return true;
+    }
+
+    static size_t readDescLen(const uint8_t* d, size_t n, size_t& p) {
+        size_t len = 0;
+        for (int i = 0; i < 4 && p < n; i++) {
+            const uint8_t b = d[p++];
+            len = (len << 7) | (b & 0x7F);
+            if (!(b & 0x80)) break;
+        }
+        return len;
+    }
+
+    static void parseEsds(const uint8_t* d, size_t n, int& prof, int& freqIdx, int& chanCfg) {
+        if (n < 4) return;
+        size_t p = 4;
+        if (p >= n || d[p++] != 0x03) return;
+        readDescLen(d, n, p);
+        if (p + 3 > n) return;
+        const uint8_t flags = d[p + 2];
+        p += 3;
+        if (flags & 0x80) p += 2;
+        if (flags & 0x40) { if (p < n) p += 1 + d[p]; }
+        if (flags & 0x20) p += 2;
+        if (p >= n || d[p++] != 0x04) return;
+        readDescLen(d, n, p);
+        if (p + 13 > n) return;
+        p += 13;
+        if (p >= n || d[p++] != 0x05) return;
+        const size_t ascLen = readDescLen(d, n, p);
+        if (ascLen < 2 || p + 2 > n) return;
+        const uint8_t a0 = d[p], a1 = d[p + 1];
+        const int obj = (a0 >> 3) & 0x1F;
+        prof = (obj >= 1 && obj <= 4) ? (obj - 1) : 1;
+        freqIdx = ((a0 & 0x07) << 1) | ((a1 >> 7) & 1);
+        chanCfg = (a1 >> 3) & 0x0F;
+    }
+
+    static void parseStsdChildren(const uint8_t* d, size_t from, size_t to, Track& tr) {
+        std::vector<Box> kids;
+        if (!boxesOf(d, from, to, kids)) return;
+        for (const auto& k : kids) {
+            if (is(k, "hvcC") && tr.codec == Codec::Hevc) parseHvcc(d + k.body, k.end - k.body, tr.nalLenSize, tr.paramSets);
+            else if (is(k, "avcC") && tr.codec == Codec::H264) parseAvcc(d + k.body, k.end - k.body, tr.nalLenSize, tr.paramSets);
+            else if (is(k, "esds") && tr.codec == Codec::Aac) parseEsds(d + k.body, k.end - k.body, tr.aacProfile, tr.aacFreqIdx, tr.aacChanCfg);
+            else if (is(k, "wave") && tr.codec == Codec::Aac) parseStsdChildren(d, k.body, k.end, tr);
+        }
+    }
+
+    static void parseInit(const uint8_t* d, size_t n, int compId, uint16_t& nextPid,
+                          std::vector<Track>& outTracks, std::map<uint32_t, TrexDefaults>& outTrex, bool& sawAc4) {
+        outTracks.clear();
+        outTrex.clear();
+        sawAc4 = false;
+        std::vector<Box> top, moov;
+        if (!boxesOf(d, 0, n, top)) return;
+        for (const auto& tb : top) {
+            if (!is(tb, "moov") || !boxesOf(d, tb.body, tb.end, moov)) continue;
+            for (const auto& mb : moov) {
+                std::vector<Box> mvex;
+                if (is(mb, "mvex") && boxesOf(d, mb.body, mb.end, mvex)) {
+                    for (const auto& x : mvex) {
+                        if (is(x, "trex") && x.end - x.body >= 24) {
+                            TrexDefaults td;
+                            const uint32_t tid = rd32(d + x.body + 4);
+                            td.dur = rd32(d + x.body + 12);
+                            td.size = rd32(d + x.body + 16);
+                            td.flags = rd32(d + x.body + 20);
+                            outTrex[tid] = td;
+                        }
+                    }
+                }
+                if (!is(mb, "trak")) continue;
+                std::vector<Box> trak;
+                if (!boxesOf(d, mb.body, mb.end, trak)) continue;
+                Track tr;
+                tr.compId = compId;
+                for (const auto& kb : trak) {
+                    if (is(kb, "tkhd") && kb.end - kb.body >= 4) {
+                        const uint8_t ver = d[kb.body];
+                        if (ver == 0 && kb.end - kb.body >= 20) tr.trackId = rd32(d + kb.body + 12);
+                        else if (ver == 1 && kb.end - kb.body >= 28) tr.trackId = rd32(d + kb.body + 20);
+                    }
+                    std::vector<Box> mdia;
+                    if (!is(kb, "mdia") || !boxesOf(d, kb.body, kb.end, mdia)) continue;
+                    for (const auto& db : mdia) {
+                        if (is(db, "mdhd") && db.end - db.body >= 4) {
+                            const uint8_t ver = d[db.body];
+                            uint16_t lp = 0;
+                            if (ver == 0 && db.end - db.body >= 22) { tr.timescale = std::max(1u, rd32(d + db.body + 12)); lp = rd16(d + db.body + 20); }
+                            else if (ver == 1 && db.end - db.body >= 34) { tr.timescale = std::max(1u, rd32(d + db.body + 20)); lp = rd16(d + db.body + 32); }
+                            const char l[4] = {(char)(((lp >> 10) & 0x1F) + 0x60), (char)(((lp >> 5) & 0x1F) + 0x60), (char)((lp & 0x1F) + 0x60), 0};
+                            if (l[0] >= 'a' && l[0] <= 'z' && l[1] >= 'a' && l[1] <= 'z' && l[2] >= 'a' && l[2] <= 'z' && strcmp(l, "und") != 0) tr.lang = l;
+                        }
+                        std::vector<Box> minf, stbl, entries;
+                        if (!is(db, "minf") || !boxesOf(d, db.body, db.end, minf)) continue;
+                        for (const auto& fb : minf) {
+                            if (!is(fb, "stbl") || !boxesOf(d, fb.body, fb.end, stbl)) continue;
+                            for (const auto& sb : stbl) {
+                                if (!is(sb, "stsd") || sb.end - sb.body < 8) continue;
+                                if (!boxesOf(d, sb.body + 8, sb.end, entries)) continue;
+                                for (const auto& se : entries) {
+                                    if (is(se, "hvc1") || is(se, "hev1")) {
+                                        tr.codec = Codec::Hevc; tr.streamType = 0x24; tr.pesStreamId = 0xE0;
+                                        if (se.end - se.body > 78) parseStsdChildren(d, se.body + 78, se.end, tr);
+                                    } else if (is(se, "avc1") || is(se, "avc3")) {
+                                        tr.codec = Codec::H264; tr.streamType = 0x1B; tr.pesStreamId = 0xE0;
+                                        if (se.end - se.body > 78) parseStsdChildren(d, se.body + 78, se.end, tr);
+                                    } else if (is(se, "mp4a")) {
+                                        tr.codec = Codec::Aac; tr.streamType = 0x0F; tr.pesStreamId = 0xC0;
+                                        if (se.end - se.body > 20) parseStsdChildren(d, se.body + 20, se.end, tr);
+                                    } else if (is(se, "ac-3")) {
+                                        tr.codec = Codec::Ac3; tr.streamType = 0x81; tr.pesStreamId = 0xBD;
+                                    } else if (is(se, "ec-3")) {
+                                        tr.codec = Codec::Eac3; tr.streamType = 0x87; tr.pesStreamId = 0xBD;
+                                    } else if (is(se, "ac-4")) {
+                                        tr.codec = Codec::Ac4; tr.streamType = 0x06; tr.pesStreamId = 0xBD;
+                                        sawAc4 = true;
+                                    }
+                                    if (tr.codec != Codec::None) break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (tr.codec != Codec::None) {
+                    tr.pid = nextPid++;
+                    outTracks.push_back(std::move(tr));
+                }
+            }
+        }
+        for (auto& tr : outTracks) {
+            auto it = outTrex.find(tr.trackId);
+            if (it != outTrex.end()) tr.trex = it->second;
+        }
+    }
+
+    static void appendTsSection(std::vector<uint8_t>& out, uint16_t pid, uint8_t& cc, const uint8_t* sec, size_t secLen) {
+        size_t pos = 0;
+        bool first = true;
+        while (pos < secLen) {
+            uint8_t pkt[188];
+            std::fill_n(pkt, 188, (uint8_t)0xFF);
+            pkt[0] = 0x47;
+            pkt[1] = (uint8_t)((first ? 0x40 : 0x00) | ((pid >> 8) & 0x1F));
+            pkt[2] = (uint8_t)(pid & 0xFF);
+            pkt[3] = (uint8_t)(0x10 | (cc & 0x0F));
+            cc = (uint8_t)((cc + 1) & 0x0F);
+            size_t hdr = 4;
+            if (first) { pkt[hdr++] = 0x00; first = false; }   // pointer_field
+            const size_t n = std::min(188 - hdr, secLen - pos);
+            std::copy_n(sec + pos, n, pkt + hdr);
+            out.insert(out.end(), pkt, pkt + 188);
+            pos += n;
+        }
+    }
+
+    void emitPsi(std::vector<uint8_t>& out) {
+        std::vector<const Track*> active;
+        uint16_t pcrPid = 0;
+        for (const auto& kv : compTracks) {
+            for (const auto& tr : kv.second) {
+                active.push_back(&tr);
+                if (!pcrPid && tr.pesStreamId == 0xE0) pcrPid = tr.pid;
+            }
+        }
+        if (active.empty()) return;
+        if (!pcrPid) pcrPid = active.front()->pid;
+
+        // PAT (PID 0x0000): program 1 -> PMT PID 0x1000
+        uint8_t pat[16];
+        pat[0] = 0x00;
+        pat[1] = 0xB0; pat[2] = 13;
+        pat[3] = 0x00; pat[4] = 0x01;
+        pat[5] = (uint8_t)(0xC1 | ((psiVer & 0x1F) << 1));
+        pat[6] = 0; pat[7] = 0;
+        pat[8] = 0x00; pat[9] = 0x01;
+        pat[10] = 0xF0; pat[11] = 0x00;
+        const uint32_t patCrc = mpeg2Crc32(pat, 12);
+        pat[12] = (uint8_t)(patCrc >> 24); pat[13] = (uint8_t)(patCrc >> 16);
+        pat[14] = (uint8_t)(patCrc >> 8);  pat[15] = (uint8_t)patCrc;
+        appendTsSection(out, 0x0000, patCc, pat, 16);
+
+        // PMT (PID 0x1000)
+        std::vector<uint8_t> pmt;
+        pmt.push_back(0x02);
+        pmt.push_back(0xB0); pmt.push_back(0);   // section_length filled below
+        pmt.push_back(0x00); pmt.push_back(0x01);   // program_number = 1
+        pmt.push_back((uint8_t)(0xC1 | ((psiVer & 0x1F) << 1)));
+        pmt.push_back(0); pmt.push_back(0);
+        pmt.push_back((uint8_t)(0xE0 | ((pcrPid >> 8) & 0x1F)));
+        pmt.push_back((uint8_t)(pcrPid & 0xFF));
+        pmt.push_back(0xF0); pmt.push_back(0x00);   // program_info_length = 0
+        for (const Track* tr : active) {
+            pmt.push_back(tr->streamType);
+            pmt.push_back((uint8_t)(0xE0 | ((tr->pid >> 8) & 0x1F)));
+            pmt.push_back((uint8_t)(tr->pid & 0xFF));
+            std::vector<uint8_t> esInfo;
+            if (tr->codec == Codec::Ac4) {
+                // EN 300 468 annex D.7 extension descriptor: AC-4 (tag 0x7F, ext 0x15)
+                esInfo.push_back(0x7F); esInfo.push_back(0x01); esInfo.push_back(0x15);
+            }
+            if (tr->lang.size() == 3) {
+                esInfo.push_back(0x0A); esInfo.push_back(4);
+                esInfo.push_back((uint8_t)tr->lang[0]);
+                esInfo.push_back((uint8_t)tr->lang[1]);
+                esInfo.push_back((uint8_t)tr->lang[2]);
+                esInfo.push_back(0x00);
+            }
+            pmt.push_back((uint8_t)(0xF0 | ((esInfo.size() >> 8) & 0x0F)));
+            pmt.push_back((uint8_t)(esInfo.size() & 0xFF));
+            pmt.insert(pmt.end(), esInfo.begin(), esInfo.end());
+        }
+        const size_t secLen = (pmt.size() - 3) + 4;
+        pmt[1] = (uint8_t)(0xB0 | ((secLen >> 8) & 0x0F));
+        pmt[2] = (uint8_t)(secLen & 0xFF);
+        const uint32_t pmtCrc = mpeg2Crc32(pmt.data(), pmt.size());
+        pmt.push_back((uint8_t)(pmtCrc >> 24)); pmt.push_back((uint8_t)(pmtCrc >> 16));
+        pmt.push_back((uint8_t)(pmtCrc >> 8));  pmt.push_back((uint8_t)pmtCrc);
+        appendTsSection(out, 0x1000, pmtCc, pmt.data(), pmt.size());
+    }
+
+    static void writePts(uint8_t* dst, uint8_t prefix, int64_t pts90) {
+        const uint64_t v = (uint64_t)pts90 & 0x1FFFFFFFFULL;
+        dst[0] = (uint8_t)((prefix << 4) | (((v >> 30) & 0x07) << 1) | 1);
+        dst[1] = (uint8_t)((v >> 22) & 0xFF);
+        dst[2] = (uint8_t)((((v >> 15) & 0x7F) << 1) | 1);
+        dst[3] = (uint8_t)((v >> 7) & 0xFF);
+        dst[4] = (uint8_t)(((v & 0x7F) << 1) | 1);
+    }
+
+    static void appendPesTs(std::vector<uint8_t>& out, Track& tr, const uint8_t* payload, size_t len,
+                            int64_t pts90, int64_t dts90, bool keyframe) {
+        const bool haveDts = dts90 >= 0 && pts90 >= 0 && dts90 != pts90;
+        const uint8_t hdrDataLen = haveDts ? 10 : 5;
+        std::vector<uint8_t> pesHdr(9 + hdrDataLen);
+        pesHdr[0] = 0; pesHdr[1] = 0; pesHdr[2] = 1;
+        pesHdr[3] = tr.pesStreamId;
+        const size_t pesTotal = 3 + hdrDataLen + len;
+        const uint16_t pesLenField = (tr.pesStreamId == 0xE0 || pesTotal > 65535) ? 0 : (uint16_t)pesTotal;
+        pesHdr[4] = (uint8_t)(pesLenField >> 8);
+        pesHdr[5] = (uint8_t)(pesLenField & 0xFF);
+        pesHdr[6] = 0x80;
+        pesHdr[7] = haveDts ? 0xC0 : 0x80;
+        pesHdr[8] = hdrDataLen;
+        writePts(&pesHdr[9], haveDts ? 3 : 2, pts90);
+        if (haveDts) writePts(&pesHdr[14], 1, dts90);
+
+        const size_t total = pesHdr.size() + len;
+        size_t pos = 0;
+        bool first = true;
+        while (pos < total) {
+            uint8_t pkt[188];
+            pkt[0] = 0x47;
+            pkt[1] = (uint8_t)((first ? 0x40 : 0x00) | ((tr.pid >> 8) & 0x1F));
+            pkt[2] = (uint8_t)(tr.pid & 0xFF);
+            const bool emitPcr = first && keyframe && tr.pesStreamId == 0xE0 && dts90 >= 0;
+            const size_t minAdapt = emitPcr ? 8 : 0;
+            const size_t rem = total - pos;
+            const size_t availWithMinAdapt = 184 - minAdapt;
+            const size_t take = std::min(rem, availWithMinAdapt);
+            const size_t pad = availWithMinAdapt - take;
+            const size_t adaptTotal = minAdapt + pad;
+            pkt[3] = (uint8_t)((adaptTotal > 0 ? 0x30 : 0x10) | (tr.cc & 0x0F));
+            tr.cc = (uint8_t)((tr.cc + 1) & 0x0F);
+            size_t idx = 4;
+            if (adaptTotal > 0) {
+                pkt[idx++] = (uint8_t)(adaptTotal - 1);
+                if (adaptTotal > 1) {
+                    pkt[idx++] = emitPcr ? (keyframe ? 0x50 : 0x10) : 0x00;
+                    if (emitPcr) {
+                        const uint64_t pcr = (uint64_t)dts90 & 0x1FFFFFFFFULL;
+                        pkt[idx++] = (uint8_t)(pcr >> 25);
+                        pkt[idx++] = (uint8_t)(pcr >> 17);
+                        pkt[idx++] = (uint8_t)(pcr >> 9);
+                        pkt[idx++] = (uint8_t)(pcr >> 1);
+                        pkt[idx++] = (uint8_t)(((pcr & 1) << 7) | 0x7E);
+                        pkt[idx++] = 0;
+                    }
+                    while (idx < 4 + adaptTotal) pkt[idx++] = 0xFF;
+                }
+            }
+            for (size_t k = 0; k < take; k++, pos++) {
+                pkt[idx++] = pos < pesHdr.size() ? pesHdr[pos] : payload[pos - pesHdr.size()];
+            }
+            first = false;
+            out.insert(out.end(), pkt, pkt + 188);
+        }
+    }
+
+    static void appendSamplePayload(Track& tr, const uint8_t* src, size_t n, bool sync, std::vector<uint8_t>& out, bool& outSync) {
+        out.clear();
+        outSync = sync;
+        if (tr.codec == Codec::Hevc || tr.codec == Codec::H264) {
+            size_t p = 0;
+            const int nls = tr.nalLenSize;
+            if (nls < 1 || nls > 4) return;
+            std::vector<uint8_t> nalBuf;
+            bool hasParam = false;
+            while (p + (size_t)nls <= n) {
+                size_t l = 0;
+                for (int b = 0; b < nls; b++) l = (l << 8) | src[p + b];
+                p += (size_t)nls;
+                if (l == 0 || p + l > n) break;
+                if (tr.codec == Codec::Hevc) {
+                    const int nt = (src[p] >> 1) & 0x3F;
+                    if (nt >= 16 && nt <= 21) outSync = true;
+                    if (nt == 32 || nt == 33 || nt == 34) hasParam = true;
+                } else {
+                    const int nt = src[p] & 0x1F;
+                    if (nt == 5) outSync = true;
+                    if (nt == 7 || nt == 8) hasParam = true;
+                }
+                appendNal(nalBuf, src + p, l);
+                p += l;
+            }
+            if ((outSync || tr.needParamSets) && !hasParam && !tr.paramSets.empty()) {
+                out.insert(out.end(), tr.paramSets.begin(), tr.paramSets.end());
+            }
+            out.insert(out.end(), nalBuf.begin(), nalBuf.end());
+            if (!out.empty()) tr.needParamSets = false;
+        } else if (tr.codec == Codec::Aac) {
+            const size_t fullLen = 7 + n;
+            uint8_t adts[7] = {
+                0xFF, 0xF1,
+                (uint8_t)(((tr.aacProfile & 3) << 6) | ((tr.aacFreqIdx & 0x0F) << 2) | ((tr.aacChanCfg >> 2) & 1)),
+                (uint8_t)(((tr.aacChanCfg & 3) << 6) | ((fullLen >> 11) & 3)),
+                (uint8_t)((fullLen >> 3) & 0xFF),
+                (uint8_t)(((fullLen & 7) << 5) | 0x1F),
+                0xFC
+            };
+            out.insert(out.end(), adts, adts + 7);
+            out.insert(out.end(), src, src + n);
+        } else {
+            out.assign(src, src + n);
+        }
+    }
+
+    int countActiveStreams() const {
+        int n = 0;
+        for (const auto& kv : compTracks) n += (int)kv.second.size();
+        return n;
+    }
+
+    void reset(int gen) {
+        std::lock_guard<std::mutex> lk(smu);
+        expectedGen = gen;
+        compTracks.clear();
+        compTrex.clear();
+        if (nextPid > 0x1E00) nextPid = 0x0100;
+        psiVer = (uint8_t)((psiVer + 1) & 0x1F);
+    }
+
+    bool onInit(int compId, int gen, const std::vector<uint8_t>& data, bool& sawAc4) {
+        std::lock_guard<std::mutex> lk(smu);
+        if (gen != expectedGen) return false;
+        std::vector<Track> tracks;
+        std::map<uint32_t, TrexDefaults> trex;
+        parseInit(data.data(), data.size(), compId, nextPid, tracks, trex, sawAc4);
+        compTrex[compId] = std::move(trex);
+        if (tracks.empty()) {
+            compTracks.erase(compId);
+            return true;
+        }
+        compTracks[compId] = std::move(tracks);
+        psiVer = (uint8_t)((psiVer + 1) & 0x1F);
+        return true;
+    }
+
+    static int64_t scaleTo90k(int64_t t, uint32_t ts) {
+        if (ts == 90000u) return t;
+        const int64_t q = t / (int64_t)ts, r = t % (int64_t)ts;
+        return q * 90000LL + (r * 90000LL) / (int64_t)ts;
+    }
+
+    void onSegment(int compId, int gen, const std::vector<uint8_t>& seg, std::vector<uint8_t>& tsOut, int& activeStreams) {
+        std::lock_guard<std::mutex> lk(smu);
+        tsOut.clear();
+        activeStreams = countActiveStreams();
+        if (gen != expectedGen) return;
+        auto it = compTracks.find(compId);
+        if (it == compTracks.end() || it->second.empty()) return;
+
+        emitPsi(tsOut);
+        const uint8_t* d = seg.data();
+        std::vector<Box> top, moof, traf;
+        if (!boxesOf(d, 0, seg.size(), top)) return;
+        std::vector<uint8_t> sampleBuf;
+        for (size_t i = 0; i < top.size(); i++) {
+            if (!is(top[i], "moof")) continue;
+            const Box* mdat = nullptr;
+            for (size_t j = i + 1; j < top.size() && !is(top[j], "moof") && !mdat; j++) if (is(top[j], "mdat")) mdat = &top[j];
+            if (!mdat || !boxesOf(d, top[i].body, top[i].end, moof)) continue;
+            bool firstTraf = true;
+            uint64_t runPos = mdat->body;
+            for (const auto& tb : moof) {
+                if (!is(tb, "traf") || !boxesOf(d, tb.body, tb.end, traf)) continue;
+                uint32_t tfFlags = 0, trackId = 0, defDur = 0, defSize = 0, defFlags = 0;
+                uint64_t baseOffset = 0;
+                bool hasBaseOff = false, hasDefDur = false, hasDefSize = false, hasDefFlags = false;
+                uint64_t decodeTime = 0;
+                for (const auto& x : traf) {
+                    if (is(x, "tfhd") && x.end - x.body >= 8) {
+                        tfFlags = rd32(d + x.body) & 0xFFFFFFu;
+                        trackId = rd32(d + x.body + 4);
+                        size_t p = x.body + 8;
+                        if (tfFlags & 0x1) { if (p + 8 <= x.end) { baseOffset = rd64(d + p); hasBaseOff = true; } p += 8; }
+                        if (tfFlags & 0x2) p += 4;
+                        if (tfFlags & 0x8) { if (p + 4 <= x.end) { defDur = rd32(d + p); hasDefDur = true; } p += 4; }
+                        if (tfFlags & 0x10) { if (p + 4 <= x.end) { defSize = rd32(d + p); hasDefSize = true; } p += 4; }
+                        if (tfFlags & 0x20) { if (p + 4 <= x.end) { defFlags = rd32(d + p); hasDefFlags = true; } }
+                    } else if (is(x, "tfdt") && x.end - x.body >= 8) {
+                        const uint8_t ver = d[x.body];
+                        if (ver == 1 && x.end - x.body >= 12) decodeTime = rd64(d + x.body + 4);
+                        else decodeTime = rd32(d + x.body + 4);
+                    }
+                }
+                Track* tr = nullptr;
+                for (auto& cand : it->second) if (cand.trackId == trackId) { tr = &cand; break; }
+                if (!tr && it->second.size() == 1) tr = &it->second[0];
+                if (!tr) { firstTraf = false; continue; }
+                if (!hasDefDur) defDur = tr->trex.dur;
+                if (!hasDefSize) defSize = tr->trex.size;
+                if (!hasDefFlags) defFlags = tr->trex.flags;
+
+                const bool fromMoof = !hasBaseOff && ((tfFlags & 0x20000u) || firstTraf);
+                firstTraf = false;
+                uint64_t pos = hasBaseOff ? baseOffset : (fromMoof ? top[i].start : runPos);
+                for (const auto& x : traf) {
+                    if (!is(x, "trun") || x.end - x.body < 8) continue;
+                    const uint8_t ver = d[x.body];
+                    const uint32_t fl = rd32(d + x.body) & 0xFFFFFFu, n = rd32(d + x.body + 4);
+                    size_t p = x.body + 8;
+                    int32_t dataOff = 0;
+                    const bool hasOff = (fl & 0x1u) != 0;
+                    if (hasOff) { if (p + 4 > x.end) break; dataOff = (int32_t)rd32(d + p); p += 4; }
+                    uint32_t firstFlags = defFlags;
+                    const bool hasFirstFlags = (fl & 0x4u) != 0;
+                    if (hasFirstFlags) { if (p + 4 > x.end) break; firstFlags = rd32(d + p); p += 4; }
+                    if (hasOff) {
+                        const uint64_t base = hasBaseOff ? baseOffset : top[i].start;
+                        pos = (uint64_t)((int64_t)base + dataOff);
+                    }
+                    const size_t per = 4u * (!!(fl & 0x100u) + !!(fl & 0x200u) + !!(fl & 0x400u) + !!(fl & 0x800u));
+                    if ((uint64_t)n * per > x.end - p) break;
+                    for (uint32_t k = 0; k < n; k++) {
+                        size_t sp = p + (size_t)k * per;
+                        const uint32_t dur = (fl & 0x100u) ? rd32(d + sp) : defDur;
+                        if (fl & 0x100u) sp += 4;
+                        const uint32_t sz = (fl & 0x200u) ? rd32(d + sp) : defSize;
+                        if (fl & 0x200u) sp += 4;
+                        const uint32_t sFlags = (fl & 0x400u) ? rd32(d + sp) : ((k == 0 && hasFirstFlags) ? firstFlags : defFlags);
+                        if (fl & 0x400u) sp += 4;
+                        const int64_t cts = (fl & 0x800u) ? (ver == 1 ? (int64_t)(int32_t)rd32(d + sp) : (int64_t)rd32(d + sp)) : 0;
+                        if (sz > 0 && pos >= mdat->body && pos <= mdat->end && sz <= mdat->end - pos) {
+                            const bool sync = (sFlags & 0x00010000u) == 0;
+                            bool outSync = sync;
+                            appendSamplePayload(*tr, d + pos, sz, sync, sampleBuf, outSync);
+                            if (!sampleBuf.empty()) {
+                                const int64_t dts90 = scaleTo90k((int64_t)decodeTime, tr->timescale);
+                                const int64_t pts90 = scaleTo90k((int64_t)decodeTime + cts, tr->timescale);
+                                appendPesTs(tsOut, *tr, sampleBuf.data(), sampleBuf.size(), pts90, dts90, outSync);
+                            }
+                        }
+                        pos += sz;
+                        decodeTime += dur;
+                    }
+                    runPos = pos;
+                }
+            }
+        }
+    }
+};
 
 }   // namespace
 
@@ -167,6 +741,9 @@ struct Atsc3Remux::Impl {
         size_t pos = 0;                 // read position in chunks.front()
         bool ended = false;
         std::atomic<bool> retired{false};   // ended for good by newService(): later data is ignored and the output no longer holds it
+        int retiredGen = 0;             // the service that retired it (guarded by mu)
+        bool reaped = false;            // retired, and its demuxer thread has been joined or never ran (guarded by mu)
+        bool freed = false;             // retired and its demuxer freed (freeRetired; guarded by mu): only this small record stays until stop()
         // media segments with samples that the demuxer has read to the end since it gave its last packet: a demuxer that has lost the box
         // boundaries reads on and gives nothing, and is started again on the next segment
         std::atomic<int> segsNoPacket{0};
@@ -199,7 +776,9 @@ struct Atsc3Remux::Impl {
     std::condition_variable pcv;
     int opens = 0;                      // components opened so far (guarded by pmu): the muxer looks for new ones when it changes
     int gen = 0;                        // services so far (newService; written under pmu and mu): the output starts again when it changes
-    std::vector<std::unique_ptr<Comp>> retired;   // components of services before (guarded by mu): their threads end, freed in stop()
+    std::vector<std::unique_ptr<Comp>> retired;   // components of services before (guarded by mu): their threads end, their demuxers are
+                                                  // freed by freeRetired, the records (which late data may still point at) in stop()
+    int muxGen = 0;                     // the service the muxer's output runs for now (guarded by pmu and mu): it holds no older component
 
     // output bytes
     std::mutex omu;
@@ -212,40 +791,70 @@ struct Atsc3Remux::Impl {
     std::atomic<int> nStreams{0};
     std::atomic<bool> hdr{false};
     std::thread muxThread;
+    SimpleFmp4TsMux simpleMux;
     // retired demuxer threads wait here for the reaper, which joins them, so a service change never waits for a demuxer to wind down
     std::mutex rmu;
     std::condition_variable rcv;
-    std::deque<std::thread> reapQ;
+    std::deque<std::pair<std::thread, Comp*>> reapQ;
     std::thread reaper;
     void reapLoop() {
         std::unique_lock<std::mutex> lk(rmu);
         for (;;) {
             rcv.wait(lk, [&] { return !reapQ.empty() || stopping.load(); });
             if (reapQ.empty()) return;   // stopping, and nothing left to join
-            std::thread t = std::move(reapQ.front());
+            auto t = std::move(reapQ.front());
             reapQ.pop_front();
             lk.unlock();
-            t.join();
+            t.first.join();
+            joined(t.second);
             lk.lock();
         }
     }
     // hands retired demuxer threads (told to end already) to the reaper; empty is fine. Each thread is joined exactly once: here, or by stop().
-    void reapLater(std::vector<std::thread>& old) {
+    void reapLater(std::vector<std::pair<std::thread, Comp*>>& old) {
         if (old.empty()) return;
         // the demuxer threads end by themselves (their input is ended); one reaper joins them, off the switching thread
         std::lock_guard<std::mutex> rl(rmu);
-        if (stopping.load()) { for (auto& t : old) t.join(); return; }   // stop() is running: the threads have been told to end
+        if (stopping.load()) { for (auto& t : old) t.first.join(); return; }   // stop() is running: the threads have been told to end
         if (!reaper.joinable()) reaper = dect2::namedThread("onair-a3reap", [this] { reapLoop(); });
         for (auto& t : old) reapQ.push_back(std::move(t));
         // a bound: under fast switching the demuxers wind down slower than services change, so the queue grew without end. Past a few waiting
         // threads the switch joins the oldest itself (they were told to end a service or more ago, so the wait is short and only under fast switching).
         constexpr size_t kMaxRetired = 2;
         while (reapQ.size() > kMaxRetired) {
-            std::thread t = std::move(reapQ.front());
+            auto t = std::move(reapQ.front());
             reapQ.pop_front();
-            t.join();
+            t.first.join();
+            joined(t.second);   // lock order: rmu, then pmu and mu (nothing takes rmu while holding those)
         }
         rcv.notify_one();
+    }
+    // The demuxer of one component: its packets, FFmpeg contexts and buffered input. Freeing twice is harmless (stop() frees everything).
+    static void freeMedia(Comp* c) {
+        for (auto* pk : c->q) av_packet_free(&pk);
+        c->q.clear();
+        if (c->ic) avformat_close_input(&c->ic);
+        if (c->io) { av_freep(&c->io->buffer); avio_context_free(&c->io); }
+        for (auto* ic : c->oldIc) avformat_close_input(&ic);
+        for (auto* io : c->oldIo) if (io) { av_freep(&io->buffer); avio_context_free(&io); }
+        c->oldIc.clear();
+        c->oldIo.clear();
+        std::lock_guard<std::mutex> l3(c->mu);
+        std::deque<Chunk>().swap(c->chunks);
+        std::vector<uint8_t>().swap(c->init);
+    }
+    // Frees the demuxers of retired components that nothing uses any more: their thread has ended and the output runs for a later service
+    // (an output for the service they belonged to may still be reading their streams). Caller holds pmu and mu.
+    void freeRetired() {
+        for (auto& c : retired)
+            if (c->reaped && !c->freed && c->retiredGen <= muxGen) { freeMedia(c.get()); c->freed = true; }
+    }
+    // the demuxer thread of retired component `c` has been joined
+    void joined(Comp* c) {
+        std::lock_guard<std::mutex> lk(pmu);
+        std::lock_guard<std::mutex> l2(mu);
+        c->reaped = true;
+        if (!stopping.load()) freeRetired();
     }
     bool muxStarted = false;
 
@@ -298,8 +907,11 @@ struct Atsc3Remux::Impl {
     static AVFormatContext* openDemuxer(Comp* c, AVIOContext** io) {
         const int kBuf = 1 << 16;
         uint8_t* buf = (uint8_t*)av_malloc(kBuf);
+        if (!buf) return nullptr;
         *io = avio_alloc_context(buf, kBuf, 0, c, &Impl::readCb, nullptr, nullptr);
+        if (!*io) { av_free(buf); return nullptr; }
         AVFormatContext* ic = avformat_alloc_context();
+        if (!ic) { av_freep(&(*io)->buffer); avio_context_free(io); return nullptr; }
         ic->pb = *io;
         ic->flags |= AVFMT_FLAG_CUSTOM_IO;
         if (avformat_open_input(&ic, "", av_find_input_format("mov"), nullptr) < 0) return nullptr;   // frees ic
@@ -490,6 +1102,8 @@ struct Atsc3Remux::Impl {
             std::lock_guard<std::mutex> lk(pmu);
             std::lock_guard<std::mutex> l2(mu);
             runGen = gen;
+            muxGen = runGen;    // the output before this one has ended: components retired before this service are no longer read here
+            freeRetired();
             // the clock of a service is decided here, with the components this output takes: a change that came during waitFirst or the wait
             // for a component is seen too (it would otherwise give a late sound track an epoch of its own, seconds off the picture)
             if (runGen != tl.gen) { tl.serviceEpoch = tl.epochBases.size(); tl.gen = runGen; }
@@ -504,7 +1118,13 @@ struct Atsc3Remux::Impl {
             return RunEnd::Ended;
         }
         uint8_t* obuf = (uint8_t*)av_malloc(1 << 16);
-        AVIOContext* oio = avio_alloc_context(obuf, 1 << 16, 1, this, nullptr, &Impl::writeCb, nullptr);
+        AVIOContext* oio = obuf ? avio_alloc_context(obuf, 1 << 16, 1, this, nullptr, &Impl::writeCb, nullptr) : nullptr;
+        if (!oio) {
+            if (obuf) av_free(obuf);
+            avformat_free_context(oc);
+            fail("the transport stream muxer is not available");
+            return RunEnd::Ended;
+        }
         oc->pb = oio;
         oc->flags |= AVFMT_FLAG_CUSTOM_IO;
         std::vector<AVBSFContext*> bsfs;
@@ -806,6 +1426,12 @@ Atsc3Remux::Atsc3Remux() : p_(new Impl) {}
 Atsc3Remux::~Atsc3Remux() { stop(); }
 
 size_t Atsc3Remux::componentCount() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->comps.size(); }
+size_t Atsc3Remux::heldRetired() const {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    size_t n = 0;
+    for (const auto& c : p_->retired) if (!c->freed) n++;
+    return n;
+}
 
 void Atsc3Remux::addComponent(int id) { p_->find(id, true); }
 void Atsc3Remux::addComponent(int id, int service) { p_->find(id, true, service); }
@@ -816,11 +1442,16 @@ void Atsc3Remux::push(int id, const std::vector<uint8_t>& data, int service) { p
 void Atsc3Remux::pushTo(int id, const std::vector<uint8_t>& data, int service) {
     Impl::Comp* c = p_->find(id, true, service);
     if (!c) return;   // data of a service that was left
+    const bool useFfmpeg = hasFfmpegRemux();
+    bool isInit = false;
+    bool ac4Seen = false;
+    int genSnap = 0;
     {
         std::lock_guard<std::mutex> lk(c->mu);
         if (c->retired) return;
         // an init segment that comes round again (a repeating or looped broadcast) would confuse the running demuxer: it has it already
         const bool init = data.size() >= 8 && (!memcmp(&data[4], "ftyp", 4) || !memcmp(&data[4], "moov", 4));
+        isInit = init;
         long samples = 0;
         if (init) {
             if (!c->init.empty() && c->init == data) return;
@@ -830,6 +1461,7 @@ void Atsc3Remux::pushTo(int id, const std::vector<uint8_t>& data, int service) {
             int ch = 0;
             if (findAc4InInit(data.data(), data.size(), &dsi, &ch)) {
                 c->ac4 = true;
+                ac4Seen = true;
                 c->ac4Channels = ch;
                 char b[96];
                 snprintf(b, sizeof b, "AC-4%s%s", dsi.valid ? (dsi.sampleRate() == 48000 ? ", 48 kHz" : ", 44.1 kHz") : "", ch > 0 ? (ch >= 6 ? ", 5.1 or more" : ", stereo or mono") : "");
@@ -841,13 +1473,42 @@ void Atsc3Remux::pushTo(int id, const std::vector<uint8_t>& data, int service) {
                 if (di.immersive) d += ", Dolby Atmos (AC-4" + (di.bed.empty() ? std::string() : ", " + di.bed) + ")";
                 ac4NoteSeen(d);
             }
-        }
-        else if (!segmentUsable(data, c->trex, &samples)) {
+        } else if (!segmentUsable(data, c->trex, &samples)) {
             DIAG_DEBUG_EVERY(552818, 10.0, "A media segment of ATSC 3.0 component %d is cut short or damaged (%zu bytes, its boxes do not add up), so it is left out instead of being given to the MP4 demuxer.", id, data.size());
             return;
         }
-        c->chunks.push_back(Impl::Chunk{data, samples > 0});
-        if (!c->th.joinable()) c->th = dect2::namedThread("onair-a3dmx", [this, c] { p_->demuxLoop(c); });
+        if (useFfmpeg) {
+            c->chunks.push_back(Impl::Chunk{data, samples > 0});
+            if (!c->th.joinable()) c->th = dect2::namedThread("onair-a3dmx", [this, c] { p_->demuxLoop(c); });
+        }
+    }
+    if (!useFfmpeg) {
+        { std::lock_guard<std::mutex> lk(p_->mu); genSnap = p_->gen; }
+        if (service >= 0 && service != genSnap) return;
+        if (isInit) {
+            bool sawAc4 = false;
+            p_->simpleMux.onInit(id, genSnap, data, sawAc4);
+            if ((ac4Seen || sawAc4) && !ac4Available()) {
+                ac4NoteDropped();
+                std::lock_guard<std::mutex> lk(p_->mu);
+                if (std::find(p_->dropped.begin(), p_->dropped.end(), "AC-4") == p_->dropped.end()) p_->dropped.push_back("AC-4");
+            }
+        } else {
+            std::vector<uint8_t> tsOut;
+            int activeStreams = 0;
+            p_->simpleMux.onSegment(id, genSnap, data, tsOut, activeStreams);
+            if (!tsOut.empty()) {
+                p_->nStreams = activeStreams;
+                p_->hdr = true;
+                std::lock_guard<std::mutex> ol(p_->omu);
+                if (!p_->outEnded) {
+                    if (p_->out.size() > (32u << 20)) p_->out.erase(p_->out.begin(), p_->out.begin() + (16u << 20));
+                    p_->out.insert(p_->out.end(), tsOut.begin(), tsOut.end());
+                    p_->ocv.notify_all();
+                }
+            }
+        }
+        return;
     }
     c->cv.notify_all();
     {
@@ -884,27 +1545,35 @@ int Atsc3Remux::readTimed(uint8_t* buf, int size, int timeoutMs) {
 
 int Atsc3Remux::newService() {
     int newGen = 0;
-    std::vector<std::thread> old;
+    std::vector<std::pair<std::thread, Impl::Comp*>> old;
     {
         std::lock_guard<std::mutex> lk(p_->pmu);   // the muxer's order: pmu, then mu
         std::lock_guard<std::mutex> l2(p_->mu);
         // The components are kept (in `retired`, freed in stop()) because the muxer may still hold pointers to them; they leave the map, so
         // an id may be used again by the new service. Retired ends their input, ignores their later data, and drops what they queued.
+        newGen = p_->gen + 1;
         for (auto& c : p_->comps) {
             Impl::Comp* cp = c.second.get();
+            cp->retiredGen = newGen;
             {
                 std::lock_guard<std::mutex> l3(cp->mu);
                 cp->retired = true; cp->ended = true;
                 cp->chunks.clear(); cp->pos = 0;
                 cp->cv.notify_all();
-                if (cp->th.joinable()) old.push_back(std::move(cp->th));   // joined once, by reapLater (stop() joins only what is still joinable)
+                if (cp->th.joinable()) old.emplace_back(std::move(cp->th), cp);   // joined once, by reapLater (stop() joins only what is still joinable)
+                else cp->reaped = true;
             }
             for (auto* pk : cp->q) av_packet_free(&pk);
             cp->q.clear();
             p_->retired.push_back(std::move(c.second));
         }
         p_->comps.clear();
-        newGen = ++p_->gen;
+        p_->gen = newGen;
+    }
+    if (!hasFfmpegRemux()) {
+        p_->simpleMux.reset(newGen);
+        p_->hdr = false;
+        p_->nStreams = 0;
     }
     p_->pcv.notify_all();
     p_->reapLater(old);
@@ -927,16 +1596,7 @@ void Atsc3Remux::stop() {
     for (Impl::Comp* c : all) if (c->th.joinable()) c->th.join();
     if (p_->muxThread.joinable()) p_->muxThread.join();
     p_->finishOut();   // also when no data ever arrived
-    for (Impl::Comp* c : all) {
-        for (auto* pk : c->q) av_packet_free(&pk);
-        c->q.clear();
-        if (c->ic) avformat_close_input(&c->ic);
-        if (c->io) { av_freep(&c->io->buffer); avio_context_free(&c->io); }
-        for (auto* ic : c->oldIc) avformat_close_input(&ic);
-        for (auto* io : c->oldIo) if (io) { av_freep(&io->buffer); avio_context_free(&io); }
-        c->oldIc.clear();
-        c->oldIo.clear();
-    }
+    for (Impl::Comp* c : all) Impl::freeMedia(c);
 }
 
 std::string Atsc3Remux::error() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->err; }

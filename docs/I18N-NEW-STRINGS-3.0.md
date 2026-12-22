@@ -173,7 +173,7 @@ Column "Missing in" shows the catalogs that lack it ("all" = every catalog).
 | `Added the current frequency.` | all |
 | `Added to the definition's own offset; read it off the waterfall of the recording` | all |
 | `Adjust (bytes)` | all |
-| `ADS-B mode decodes the positions planes send on 1090 MHz. Start it, then open View > Map to see them. A short whip sees planes about 50 to 100 km away; an antenna up high sees much further.` | all |
+| `ADS-B mode decodes the positions planes send on 1090 MHz. Start it, then open Decode > Map to see them. A short whip sees planes about 50 to 100 km away; an antenna up high sees much further.` | all |
 | `Advanced parameters` | all |
 | `Africa` | all |
 | `after` | all |
@@ -1446,8 +1446,8 @@ Column "Missing in" shows the catalogs that lack it ("all" = every catalog).
 | `The pseudo-spectrum fills in as the scan goes through the bands.` | all |
 | `The radio did not start the last time. Help > Troubleshooting and the How to fix box next to the error explain the usual causes (driver, permission, USB cable).` | all |
 | `The RC2 / RC4 rate instead of 100 bit/s.` | all |
-| `The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.` | all |
-| `The reference data OnAir uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in View > Data packs.` | all |
+| `The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.` | all |
+| `The reference data OnAir uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in Decode > Data and backup > Data packs.` | all |
 | `The round button at the top left starts and stops the receiver. Nothing is received while it is stopped.` | all |
 | `the sample rate does not reach far enough past the band` | all |
 | `The scan found %zu channel. Do you want to share the result?` | all |
@@ -1564,7 +1564,7 @@ Column "Missing in" shows the catalogs that lack it ("all" = every catalog).
 | `Verified` | all |
 | `Version` | all |
 | `Video fills the screen (press F or Esc to leave)` | all |
-| `View > Data packs` | all |
+| `Decode > Data and backup > Data packs` | all |
 | `View > Low-power drawing changes it later.` | all |
 | `Voice` | all |
 | `Voice keys` | all |

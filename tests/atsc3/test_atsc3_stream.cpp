@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
     std::thread reader([&] { uint8_t buf[8192]; for (;;) { int k = rx.readTs(buf, sizeof buf); if (k <= 0) break; ts.insert(ts.end(), buf, buf + k); } });
     Atsc3Sync sync(radio, &rx);
     sync.setThreads(3);   // the frames are decoded on worker threads and must still arrive in order
+    sync.skip((size_t)2147000000u);   // as after five minutes of reception: the stream index passes 2^31 in this signal
     const size_t chunk = 65536 + 777;   // blocks of a size unrelated to the frame structure
     for (size_t i = 0; i < rxw.size(); i += chunk) sync.push(rxw.data() + i, std::min(chunk, rxw.size() - i));
     sync.flush();

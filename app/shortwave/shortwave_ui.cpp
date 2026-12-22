@@ -7,6 +7,8 @@
 // text or picture, Clear / Save / Log / Stop, and an Advanced foldout. Pressing a decoder starts it on the channel being listened to; tuning
 // moves the decoders with the marker (the mode never changes and the frequency is never reset). Docs: docs/SHORTWAVE-MODE.md.
 #include "app.h"
+#include "../ui/typography.h"
+#include "sw_band_memory.h"
 #include "d40/d40_ui.h"
 #include "gfx/gfx.h"
 #include "ui/icons.h"
@@ -55,8 +57,7 @@ const Band kDig[] = {
 struct Ui {
     bool loaded = false;
     int group = 0;                           // 0 broadcast, 1 ham, 2 utility, 3 digital
-    std::map<std::string, double> lastKhz;   // the last frequency in each band (preferences "sw.last.<band>")
-    std::string lastBand;                    // the band the listening frequency is in now
+    swbands::Memory bands;                   // the last frequency in each band (preferences "sw.last.<key>")
     double enterKhz = 0;
     char enterBuf[32] = "";
     bool adv = false;
@@ -73,25 +74,32 @@ void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDi
 
 void say(const std::string& s) { U.msg = s; U.msgAt = ImGui::GetTime(); }
 
+const std::vector<swbands::Span>& broadcastSpans() {
+    static const std::vector<swbands::Span> v = [] {
+        std::vector<swbands::Span> o;
+        size_t n = 0;
+        const dect2::SwBand* sb = dect2::swBroadcastBands(n);
+        for (size_t i = 0; i < n; i++) o.push_back({sb[i].name, sb[i].startKhz, sb[i].endKhz, dect2::swBandCentreKhz(sb[i])});
+        return o;
+    }();
+    return v;
+}
+swbands::Span hamSpan(const Band& b) { return {std::string("ham.") + b.name, b.loKhz, b.hiKhz, b.tuneKhz}; }
+
 void load() {
     if (U.loaded) return;
     U.loaded = true;
     auto& p = plat::prefs();
     U.group = (int)std::clamp(p.getI("sw.group", 0), 0L, 3L);
-    auto rd = [&](const char* nm) { const double v = p.getD((std::string("sw.last.") + nm).c_str(), 0); if (v > 0) U.lastKhz[nm] = v; };
-    size_t n = 0;
-    const dect2::SwBand* sb = dect2::swBroadcastBands(n);
-    for (size_t i = 0; i < n; i++) rd(sb[i].name);
-    for (const auto& b : kHam) rd(b.name);
-    for (const auto& b : kUtil) rd(b.name);
-    for (const auto& b : kDig) rd(b.name);
+    for (const auto& b : broadcastSpans()) U.bands.keep(b, p.getD(("sw.last." + b.key).c_str(), 0));
+    for (const auto& b : kHam) { const auto h = hamSpan(b); U.bands.keep(h, p.getD(("sw.last." + h.key).c_str(), 0)); }
 }
 
-// the band a frequency (kHz) is in, or "" (broadcast bands, then ham, utility, digital)
-std::string bandOf(double khz) {
-    if (const dect2::SwBand* b = dect2::swBandAt(khz)) return b->name;
-    for (const auto& b : kHam) if (khz >= b.loKhz && khz <= b.hiKhz) return b.name;
-    return "";
+// the band a frequency (kHz) is in, with an empty key when there is none (broadcast bands, then ham)
+swbands::Span bandAt(double khz) {
+    for (const auto& b : broadcastSpans()) if (swbands::holds(b, khz)) return b;
+    for (const auto& b : kHam) if (swbands::holds(hamSpan(b), khz)) return hamSpan(b);
+    return {};
 }
 
 dect2::ShortwaveReceiver& rx(App& a) { return a.engine.shortwave(); }
@@ -143,22 +151,12 @@ void bandButtons(App& a) {
     }
     tip("Tune by typing a frequency in kHz and pressing Enter (7040, 10130.5 ...). The decoders that run follow it.");
     // the buttons of the group
-    auto jump = [&](const char* name, double khz) {
-        const double cur = generalListenHz(a) / 1e3;
-        const std::string was = bandOf(cur);
-        if (!was.empty() && was != name) U.lastKhz[was] = cur;   // leaving a band keeps where we were in it
-        double go = khz;
-        auto it = U.lastKhz.find(name);
-        if (it != U.lastKhz.end() && U.group != 3 && U.group != 2) go = it->second;
-        generalSetListenHz(a, go * 1e3);
-        plat::prefs().setD((std::string("sw.last.") + name).c_str(), go);
-    };
-    const std::string here = bandOf(generalListenHz(a) / 1e3);
-    auto draw = [&](const char* name, double khz, const char* tipText) {
-        const bool on = here == name;
-        ImGui::PushID(name);
+    const swbands::Span here = bandAt(generalListenHz(a) / 1e3);
+    auto draw = [&](const char* name, const swbands::Span& b, const char* tipText, bool remembers) {
+        const bool on = remembers ? here.key == b.key : swbands::holds(b, generalListenHz(a) / 1e3);
+        ImGui::PushID(b.key.c_str());
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (flowNext(3 * gUi), ImGui::SmallButton(name)) jump(name, khz);
+        if (flowNext(3 * gUi), ImGui::SmallButton(name)) generalSetListenHz(a, (remembers ? U.bands.open(b) : b.tuneKhz) * 1e3);
         if (on) ImGui::PopStyleColor();
         if (*tipText) tip(tipText);
         ImGui::PopID();
@@ -170,18 +168,16 @@ void bandButtons(App& a) {
         for (size_t i = 0; i < n; i++) {
             char t[160];
             snprintf(t, sizeof t, "%.0f - %.0f kHz%s. Opens at the last frequency you used in this band.", sb[i].startKhz, sb[i].endKhz, sb[i].tropical ? " (tropical zone)" : "");
-            draw(sb[i].name, dect2::swBandCentreKhz(sb[i]), t);
+            draw(sb[i].name, broadcastSpans()[i], t, true);
         }
-    } else if (U.group == 1) for (const auto& b : kHam) { char t[96]; snprintf(t, sizeof t, "%.1f - %.1f kHz. Opens at the last frequency you used in this band.", b.loKhz, b.hiKhz); draw(b.name, b.tuneKhz, t); }
-    else if (U.group == 2) for (const auto& b : kUtil) draw(b.name, b.tuneKhz, "A published station: time signal, NAVTEX or weather fax.");
-    else for (const auto& b : kDig) draw(b.name, b.tuneKhz, "A calling frequency (upper sideband dial). The marker sits 1.5 kHz above the dial, in the middle of the signals.");
+    } else if (U.group == 1) for (const auto& b : kHam) { char t[96]; snprintf(t, sizeof t, "%.1f - %.1f kHz. Opens at the last frequency you used in this band.", b.loKhz, b.hiKhz); draw(b.name, hamSpan(b), t, true); }
+    else if (U.group == 2) for (const auto& b : kUtil) draw(b.name, {b.name, b.loKhz, b.hiKhz, b.tuneKhz}, "A published station: time signal, NAVTEX or weather fax.", false);
+    else for (const auto& b : kDig) draw(b.name, {b.name, b.loKhz, b.hiKhz, b.tuneKhz}, "A calling frequency (upper sideband dial). The marker sits 1.5 kHz above the dial, in the middle of the signals.", false);
     flowEnd();
-    // remember the frequency of the band we are in
+    // keep the frequency for the band it is in now (a button above may just have changed the band)
     const double khz = generalListenHz(a) / 1e3;
-    if (!here.empty() && std::fabs(U.lastKhz[here] - khz) > 0.4) {
-        U.lastKhz[here] = khz;
-        plat::prefs().setD(("sw.last." + here).c_str(), khz);
-    }
+    const swbands::Span now = bandAt(khz);
+    if (U.bands.keep(now, khz)) plat::prefs().setD(("sw.last." + now.key).c_str(), khz);
 }
 
 ImVec4 stateColor(int st) { return st >= 2 ? ImVec4(0.35f, 0.85f, 0.45f, 1) : st == 1 ? ImVec4(0.92f, 0.72f, 0.25f, 1) : ImVec4(0.55f, 0.58f, 0.62f, 1); }
@@ -430,7 +426,7 @@ void tab(App& a) {
         ImGui::BeginChild("##swpanes", ImVec2(0, ph), false);
         panes(a);
         ImGui::EndChild();
-        if (ImGui::CollapsingHeader("Receiver controls", ImGuiTreeNodeFlags_DefaultOpen)) generalControlsPanel(a);
+        if (typo::collapsingHeader("Receiver controls", ImGuiTreeNodeFlags_DefaultOpen)) generalControlsPanel(a);
     }
 }
 

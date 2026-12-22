@@ -4,6 +4,7 @@
 // Analog TV: helpers shared by the tests and the tool: run the generator through the receiver with impairments, measure the pictures and the sound.
 // Header only; nothing here is used by the receiver.
 #pragma once
+#include "dect2/dsp/quant8.h"
 #include "atv_card.h"
 #include "atv_gen.h"
 #include "atv_rx.h"
@@ -111,10 +112,7 @@ inline Run run(const AtvGenConfig& cfg, double secs, const Options& o = Options(
         if (o.scale != 1.0) for (auto& s : buf) s *= (float)o.scale;
         if (o.impair) o.impair(buf.data(), n, done);
         if (o.quantise)
-            for (auto& s : buf) {
-                auto q = [](float v) { return std::round(std::min(127.f, std::max(-128.f, v * 128.f))) / 128.f; };
-                s = cf32(q(s.real()), q(s.imag()));
-            }
+            quant8(buf.data(), buf.size());
         const uint64_t c0 = cpu::processNs();
         rx.feed(buf.data(), n);
         cpu += (double)(cpu::processNs() - c0) * 1e-9;             // CPU time of the process: does not grow when the machine is busy with other things

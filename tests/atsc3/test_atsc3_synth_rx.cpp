@@ -7,6 +7,7 @@
 //   test_atsc3_synth_rx                 a few cases of 12 s (the ctest test)
 //   test_atsc3_synth_rx --full [secs]   the whole matrix (rates 6.144, 8, 10, 20 Msps; SNR 25 and 15 dB; carrier +-3 kHz; clock +-20 ppm; chunks 1, 7, 4096, 65536)
 //   test_atsc3_synth_rx --one rate_msps snr cfo ppm chunk secs [modeOpt0 modeOpt1 modeOpt2 modeOpt3 modeOpt4]
+#include "dect2/dsp/quant8.h"
 #include "atsc3_sim.h"
 #include "dect2/atsc3/atsc3_rx.h"
 #include "dect2/atsc3/atsc3_synth.h"
@@ -25,7 +26,7 @@ static double wall() { return std::chrono::duration<double>(std::chrono::steady_
 
 // the 8-bit samples of the synthetic source: the receiver gets what a HackRF would send
 static void quantize(cf32* v, size_t n) {
-    auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
+    auto q = [](float x) { return dect2::quant8(x); };
     for (size_t i = 0; i < n; i++) v[i] = cf32(q(v[i].real()), q(v[i].imag()));
 }
 

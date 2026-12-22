@@ -249,6 +249,47 @@ static void testPersistence() {
     fs::remove_all(dir);
 }
 
+static void testDrmScope() {
+    MotObject pi;
+    pi.name = "guide.xml"; pi.contentType = 7; pi.subtype = 1;
+    pi.params = {{0x27, {0xd0, 0xd0, 1}}};
+    auto setBody = [&](const std::string& scope, const std::string& bearer) {
+        const std::string xml = "<epg><schedule>" + scope + "<programme shortId='1'><location>" + bearer +
+            "<time time='2026-10-17T17:00:00Z' duration='PT1H'/></location></programme></schedule></epg>";
+        pi.body.assign(xml.begin(), xml.end());
+    };
+    setBody("", "");
+    DabSpiDecoder drm(true);
+    drm.motObject(pi);
+    pi.params[0].data.back() = 2;
+    drm.motObject(pi);
+    const auto events = drm.store().snapshot().events;
+    CHECK(events.size() == 2, "same named PI with different service headers");
+    SpiStore dab;
+    CHECK(dab.addObject(pi) && dab.snapshot().events.empty(), "DAB must not use a DRM ScopeID");
+    auto check = [&](uint32_t expected) {
+        SpiStore store(true);
+        CHECK(store.addObject(pi), "XML PI");
+        const auto e = store.snapshot().events;
+        CHECK(expected ? e.size() == 1 && e[0].sid == expected : e.empty(), "expected scope %06x", expected);
+    };
+    pi.params[0].data.pop_back();
+    check(0);
+    pi.params[0].data.push_back(1);
+    pi.subtype = 0;
+    check(0);
+    pi.subtype = 1;
+    const std::string scope = "<scope><serviceScope id='drm:e12345'/></scope>";
+    setBody(scope, "");
+    check(0xe12345);
+    setBody(scope, "<bearer id='drm:e12346'/>");
+    check(0xe12346);
+    setBody("", "<bearer id='dab:ce1.ce15.c224.0'/>");
+    check(0);
+    setBody("<scope><serviceScope id='drm:xyz'/></scope>", "");
+    check(0);
+}
+
 // ---- MOT directory mode carousel through DabSpiDecoder
 static Bytes group(int type, uint16_t tid, int segNo, bool last, const Bytes& seg) {
     Bytes g = {(uint8_t)(0x40 | 0x20 | 0x10 | type), 0x00, (uint8_t)((last ? 0x80 : 0) | (segNo >> 8)), (uint8_t)segNo, 0x12, (uint8_t)(tid >> 8), (uint8_t)tid,
@@ -420,6 +461,7 @@ static void testRecording() {
 }
 
 int main() {
+    testDrmScope();
     testTime();
     testAnnexC();
     testServiceInformation();

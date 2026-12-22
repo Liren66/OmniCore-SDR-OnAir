@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Data packs window (View > Data packs): what can be downloaded to work without internet (map tiles of a region, satellite elements, airports,
+// The Data packs window (Decode > Data and backup > Data packs): what can be downloaded to work without internet (map tiles of a region, satellite elements, airports,
 // transmitter lists), with size, source, licence and the date of the last download. Every download starts with the user's click on that pack; nothing is
 // fetched by itself. Progress, cancel (a started pack continues where it stopped), checksum check, delete, and a guard against a full disk.
 // The logic is core/src/packs/packs.cpp; extra packs can be listed in <data folder>/packs/catalog.tsv.
 #include "../app.h"
+#include "../ui/typography.h"
+#include "../ui/window_groups.h"
 #include "../airband/airport_ui.h"
 #include "../ui/ui_common.h"
 #include "dect2/common/u8file.h"
@@ -215,7 +217,7 @@ void body() {
     snprintf(fb, sizeof fb, "%s", u.filter.c_str());
     if (ImGui::InputTextWithHint("##packfilter", tr("Search"), fb, sizeof fb)) u.filter = fb;
     // the area around the station
-    if (ImGui::CollapsingHeader(trw("Map tiles around a position"))) {
+    if (typo::collapsingHeader(trw("Map tiles around a position"))) {
         bool ch = false;
         ImGui::SetNextItemWidth(110 * gUi); ch |= ImGui::InputDouble(tr("Latitude"), &u.lat, 0, 0, "%.4f");
         ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi); ch |= ImGui::InputDouble(tr("Longitude"), &u.lon, 0, 0, "%.4f");
@@ -247,8 +249,7 @@ void body() {
 
 void packsWindow(App& a) {
     if (!a.packsOpen) return;
-    firstWindowSize(980 * gUi, 520 * gUi);
-    if (!ImGui::Begin(trw("Data packs"), &a.packsOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::packsOpen)) { ImGui::End(); return; }
     body();
     ImGui::End();
 }

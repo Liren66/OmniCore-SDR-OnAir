@@ -17,8 +17,11 @@ constexpr int kPulseRes = 128;
 
 using dect2::dsp::rrc;
 const std::vector<float>& pulse() {
-    static std::vector<float> p;
-    if (p.empty()) { p.resize(2 * kSpan * kPulseRes + 2); for (size_t i = 0; i < p.size(); i++) p[i] = (float)rrc((double)i / kPulseRes - kSpan, kHfdlRrcAlpha); }
+    static const std::vector<float> p = [] {
+        std::vector<float> v(2 * kSpan * kPulseRes + 2);
+        for (size_t i = 0; i < v.size(); i++) v[i] = (float)rrc((double)i / kPulseRes - kSpan, kHfdlRrcAlpha);
+        return v;
+    }();
     return p;
 }
 float pulseAt(double t) {          // t in symbols

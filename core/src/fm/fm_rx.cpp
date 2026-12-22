@@ -403,6 +403,9 @@ struct FmReceiver::Impl {
             if (rest % p == 0) { if (!chanStages.empty() && chanStages.back() * p <= 10) chanStages.back() *= p; else chanStages.push_back(p); rest /= p; }
             else p++;
         }
+        // an input already at about 500 kHz (the General receiver's stereo path) has nothing to decimate, but it still needs the channel
+        // filter: without it the discriminator takes whatever station is strongest within +-250 kHz
+        if (chanStages.empty()) chanStages.push_back(1);
         designChan(chanWant.load());
         mpxDecim.design(designLowpass(112e3, 138e3, fo), 2);
         mpxDecimR.design(designLowpass(112e3, 138e3, fo), 2);
@@ -421,7 +424,7 @@ struct FmReceiver::Impl {
         subs.configure(fm);
         ready = true;
         reset();
-        if (!silent && !audio) { audio = std::make_unique<AudioOut>(); audio->start(kAudioRate); audio->setStartThreshold(kAudioRate / 5); applyAudio(); }
+        if (!silent && !audio) { audio = std::make_unique<AudioOut>(); audio->start(kAudioRate); audio->setReceiveRole(true); audio->setStartThreshold(kAudioRate / 5); applyAudio(); }
     }
 
     // the channel filter, passing +-pass Hz; the last stage is down by pass + 80 kHz (190 kHz for the standard 110)
@@ -595,7 +598,7 @@ struct FmReceiver::Impl {
             if (declickNow) dip[i] = std::norm(raw) < 0.3f * cmaP;
             prev = c; prevRaw = raw;
             pwSum += std::norm(c);
-            envSum += std::abs(c);
+            envSum += std::sqrt(std::norm(c));   // not std::abs: on libstdc++ that is a hypotf call a sample (8% of fm_neighbour with the canceller's)
         }
         if (declickNow) { clicks += declick(freq, dip, clickL, cn / fo); if (split) declick(freqR, dip, clickLR, cn / fo); }
         pwN += cn;
@@ -660,6 +663,7 @@ struct FmReceiver::Impl {
         if (pilotLock && (unlockT >= 0.2 || 2 * pI < 0.012)) pilotLock = false;
 
         if (analysis) { runRds(n); return; }
+        subs.setPi(rds.synced ? rds.pi : 0);
         subs.feed(sIn.data(), n);
         mOut.clear(); dOut.clear();
         lpM.process(sIn.data(), n, mOut);
@@ -721,12 +725,14 @@ struct FmReceiver::Impl {
             }
             for (size_t i = 0; i < lr48.size(); i++) { inter[2 * i] = outL[i]; inter[2 * i + 1] = outR[i]; }
             if (audio && !lr48.empty()) {
-                // the radio's clock and the sound card's differ by a few ppm: keep the queue near 0.2 s by adding or removing one frame per block
+                // the radio's clock and the sound card's differ by a few ppm: keep the queue near 0.2 s (0.45 s with an uneven radio) by adding or
+                // removing one frame per block
                 int frames = (int)lr48.size();
                 if (audio->playing()) {
                     const int queued = audio->bufferedFrames();
-                    if (queued > 14400 && frames > 1) frames--;
-                    else if (queued < 4800 && frames > 0) { inter.push_back(inter[inter.size() - 2]); inter.push_back(inter[inter.size() - 2]); frames++; }
+                    const bool uneven = audio->bursty();
+                    if (queued > (uneven ? 28800 : 14400) && frames > 1) frames--;
+                    else if (queued < (uneven ? 14400 : 4800) && frames > 0) { inter.push_back(inter[inter.size() - 2]); inter.push_back(inter[inter.size() - 2]); frames++; }
                 }
                 audio->write(inter.data(), frames);
             }

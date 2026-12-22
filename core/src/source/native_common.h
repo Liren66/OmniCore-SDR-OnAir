@@ -6,6 +6,7 @@
 #pragma once
 #include "dect2/common/verbose_log.h"
 #include "dect2/common/thread_name.h"
+#include "dect2/common/platform.h"
 #include "dect2/source/source.h"
 #include "dect2/codec/codec_paths.h"
 #include "dect2/common/ring.h"
@@ -56,26 +57,46 @@ struct DynLib {
     void* h = nullptr;
     std::string path;
     bool open(const std::vector<std::string>& names) {
+        return open(names, [] { return true; });
+    }
+    template <class Accept> bool open(const std::vector<std::string>& names, Accept accept) {
+        bool rejected = false;
+        const auto openCandidate = [&](const std::string& name) {
+            if (!tryOpen(name)) return false;
+            if (accept()) return true;
+#ifdef _WIN32
+            FreeLibrary(static_cast<HMODULE>(h));
+#else
+            dlclose(h);
+#endif
+            h = nullptr;
+            path.clear();
+            rejected = true;
+            return false;
+        };
         if (const char* dir = getenv("DECT2_NATIVE_LIBDIR")) {   // tests: fake libraries in one folder
             for (const auto& n : names) {
                 std::string b = base(n);
                 const size_t so = b.find(".so.");
                 if (so != std::string::npos) b.resize(so + 3);   // the test libraries carry no version number
-                if (tryOpen(std::string(dir) + "/" + b)) return true;
+                if (openCandidate(std::string(dir) + "/" + b)) return true;
             }
             return false;
         }
         // The outcome always goes to the log (stderr; onair.log on Windows): when a radio does not show up, this says which library was used or why none was
-        for (const auto& n : names) if (tryOpen(n)) { fprintf(stderr, "radio library: %s\n", n.c_str()); fflush(stderr); return true; }
+        for (const auto& n : names) if (openCandidate(n)) { fprintf(stderr, "radio library: %s\n", n.c_str()); fflush(stderr); return true; }
 #if defined(__APPLE__)
         // a bare name is looked up in /usr/local/lib and /usr/lib only: Homebrew on Apple silicon installs to /opt/homebrew/lib
         for (const auto& n : names) {
             if (n.find('/') != std::string::npos) continue;
             for (const char* dir : {"/opt/homebrew/lib/", "/usr/local/lib/"})
-                if (tryOpen(dir + n)) { fprintf(stderr, "radio library: %s%s\n", dir, n.c_str()); fflush(stderr); return true; }
+                if (openCandidate(dir + n)) { fprintf(stderr, "radio library: %s%s\n", dir, n.c_str()); fflush(stderr); return true; }
         }
 #endif
-        if (!names.empty()) { fprintf(stderr, "radio library not found: %s\n", base(names.back()).c_str()); fflush(stderr); }
+        if (!names.empty()) {
+            fprintf(stderr, "%s: %s\n", rejected ? "no compatible radio library found" : "radio library not found", base(names.back()).c_str());
+            fflush(stderr);
+        }
         return false;
     }
     // a function the driver cannot work without: when it is missing, the log says so (once per library), since the radio then silently
@@ -424,6 +445,18 @@ inline size_t scrubNonFinite(cf32* p, size_t n) {
     return bad;
 }
 
+// Radios whose driver library calls us on its own thread (SDRplay, Airspy, Airspy HF+ ...) deliver samples on a thread at normal priority,
+// and a busy computer then holds it up for a few ms every now and then: a gap in the signal and a pop in FM (#665). The first push from
+// a thread raises that thread like the USB radios' own reader threads (best effort). callbackRaises() counts the raises (tests).
+inline std::atomic<int>& callbackRaises() { static std::atomic<int> n{0}; return n; }
+inline void raiseCallbackThreadOnce() {
+    thread_local bool done = false;
+    if (done) return;
+    done = true;
+    callbackRaises()++;
+    setThreadPriority(ThreadPriority::Realtime);
+}
+
 class NativeSource : public IqSource {
 public:
     ~NativeSource() override = default;
@@ -458,7 +491,7 @@ public:
         if (!open_) { last_ = s; lastGen_++; return true; }   // the radio is away: it gets the new settings when it is back
         if (!canRetune(s, err)) return false;   // refuse shared-resource conflicts before interrupting a working stream
         const bool rateChange = s.sampleRate > 0 && std::fabs(s.sampleRate - requested_) > 1.0;
-        if (rateChange && restartForRate()) {   // most radios change their sample rate only while not streaming
+        if ((rateChange && restartForRate()) || needsRestart(s)) {   // most radios change their sample rate only while not streaming
             stopStream();
             if (open_ && !configure(s, err, false)) {
                 if (resumeAfterConfigureFailure()) startStream();
@@ -492,6 +525,8 @@ protected:
     // true inside an openDevice() of the stream thread's reopen once stop() was asked for: the open should give up
     bool openCancelled() const { return reopening_.load() && !run_.load(); }
     virtual bool restartForRate() const { return true; }
+    // a change other than the sample rate that the radio takes only with the stream stopped: retune() restarts it as for a new rate
+    virtual bool needsRestart(const TuneSettings&) const { return false; }
     virtual bool waitForStreamStart(std::string&) { return true; }
     virtual bool canRetune(const TuneSettings&, std::string&) { return true; }
     // Only a driver that restored its unchanged configuration may resume after refusing a retune.
@@ -520,7 +555,7 @@ protected:
         { std::lock_guard<std::mutex> lk(devMu_); interrupt(); }
         th_.join();
     }
-    void push(const cf32* p, size_t n) { if (ring_ && n) ring_->write(p, n); }
+    void push(const cf32* p, size_t n) { raiseCallbackThreadOnce(); if (ring_ && n) ring_->write(p, n); }
     // reports a rate below what the channel needs (the receiver may still work for narrower channels)
     void checkRate(double want, std::string& err) {
         if (rate_ < want * 0.97) {
@@ -670,7 +705,8 @@ bool plutoFromSoapy(const std::string& soapyArgs, const std::string& name, Devic
 double plutoLinkRate(const std::string& uri);
 // whether listing may ask the Pluto at uri which firmware it runs: only an "ip:" address the user added (never a scanned one, #215)
 bool plutoProbeAllowed(const std::string& uri, bool userAdded);
-DeviceInfo rtlTcpDevice(const std::string& host, int port);
+DeviceInfo rtlTcpDevice(const std::string& host, int port, const std::string& token = "");   // token: a shared OnAir radio on the LAN wants it (nativeArgs gets "#token")
+bool rtlTcpSendToken(long long s, const std::string& token);   // s: a socket (sock_t, kept out of this header)
 std::unique_ptr<IqSource> makeRtlTcp(const DeviceInfo& d);
 // An rtl_tcp greeting (12 bytes): any 4 printable characters ("RTL0", rsp_tcp's, ...), a tuner type and a gain count. other: not an RTL-SDR
 // (not RTL0, or a tuner type outside librtlsdr's 1 to 6). rtlTcpNoteServer remembers that per address (nativeArgs) for the rate limits.
@@ -727,6 +763,9 @@ std::unique_ptr<IqSource> makeIqStream(const DeviceInfo& d);
 bool iqStreamProbe(const std::string& host, int port, int timeoutMs, std::string& err, bool udp = false, const std::string& raw = "");
 bool iqStreamStateOf(const std::string& addr, dect2::IqStreamState& out);
 void iqStreamSetFirstPacketMsForTest(int ms);   // how long a start waits for the first packet (5 s)
+// A SimTX game server (source_simtx.cpp): the IQ its simulated world gives at the station's place, over TLS (dect2/net/simtx.h)
+DeviceInfo simtxDevice(const std::string& host, int port);
+std::unique_ptr<IqSource> makeSimTx(const DeviceInfo& d);
 DeviceInfo kiwiSdrDevice(const std::string& host, int port);
 std::unique_ptr<IqSource> makeKiwiSdr(const DeviceInfo& d);
 bool kiwiProbe(const std::string& host, int port, int timeoutMs, std::string& err);
@@ -784,7 +823,7 @@ std::vector<unsigned char> hpsdr2DiscoveryPacket();
 bool hpsdr2ParseDiscovery(const unsigned char* b, size_t n, Hpsdr2Info& out);
 const char* hpsdr2BoardName(int board);
 std::string hpsdr2Detail(const Hpsdr2Info& i);
-std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq, int basePort, int statusPort, int ddcPort);
+std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq);   // the port fields left at the radio's defaults
 std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsigned ddcMask, int rateKhz);
 std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb);
 uint32_t hpsdr2PhaseWord(double hz);

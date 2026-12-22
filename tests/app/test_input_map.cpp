@@ -15,9 +15,11 @@ static void check(bool ok, const char* w) { if (!ok) { printf("FAIL: %s\n", w); 
 int main() {
     Settings s;
     check(s.isDefault() && s.wheelIsDefault(), "fresh settings are the defaults");
-    // the wheel defaults are the old rule: plain and Alt both axes, Ctrl the frequency only, with Shift (which selects signals) nothing
-    check(zoomAxes(s.wheelFor(Area::Spectrum, C_None)) == 3, "plain wheel zooms both axes");
-    check(zoomAxes(s.wheelFor(Area::Spectrum, C_Ctrl)) == 1, "Ctrl+wheel zooms the frequency only");
+    // the wheel defaults (5.4, #917): over the spectrum plain = frequency only, Ctrl both axes; the waterfall keeps the old rule (plain and Alt
+    // both axes, Ctrl the frequency only); with Shift (which selects signals) nothing
+    check(zoomAxes(s.wheelFor(Area::Spectrum, C_None)) == 1, "plain wheel over the spectrum zooms the frequency only");
+    check(zoomAxes(s.wheelFor(Area::Spectrum, C_Ctrl)) == 3, "Ctrl+wheel over the spectrum zooms both axes");
+    check(zoomAxes(s.wheelFor(Area::Waterfall, C_None)) == 3 && zoomAxes(s.wheelFor(Area::Waterfall, C_Ctrl)) == 1, "the waterfall wheel is unchanged");
     check(s.wheelFor(Area::Spectrum, C_Shift) == Wheel::Nothing && s.wheelFor(Area::Waterfall, C_CtrlShift) == Wheel::Nothing, "Shift+wheel does nothing, as before");
     check(zoomAxes(s.wheelFor(Area::Waterfall, C_Alt)) == 3, "Alt+wheel zooms both");
     check(comboOf(false, false, false) == C_None && comboOf(true, false, false) == C_Shift && comboOf(false, true, false) == C_Ctrl && comboOf(true, true, false) == C_CtrlShift && comboOf(false, false, true) == C_Alt, "combo from modifiers");
@@ -46,7 +48,7 @@ int main() {
     bool same = true;
     for (int i = 0; i < kActions; i++) same = same && t.bind[i] == s.bind[i];
     check(same, "bindings round-trip");
-    check(t.wheelFor(Area::Spectrum, C_Shift) == Wheel::Tune && t.wheelFor(Area::Waterfall, C_None) == Wheel::ScrollTime && t.wheelFor(Area::Spectrum, C_Ctrl) == Wheel::ZoomFreq, "wheel table round-trips");
+    check(t.wheelFor(Area::Spectrum, C_Shift) == Wheel::Tune && t.wheelFor(Area::Waterfall, C_None) == Wheel::ScrollTime && t.wheelFor(Area::Spectrum, C_Ctrl) == Wheel::ZoomBoth, "wheel table round-trips");
     check(!t.bind[(int)Action::Mode1].bound(), "a cleared key stays cleared");
 
     // garbage in the saved text is ignored, not crashed on
@@ -88,6 +90,9 @@ int main() {
     check(clampStepHz(-5) == 0 && clampStepHz(7500) == 7500 && clampStepHz(999999999L) == 100000000, "a custom step is clamped");
     check(snapToStep(100012345.0, 12500) == 100012500.0 && snapToStep(5.0, 0) == 5.0, "snap to the step grid");
     check(wheelDefault(Area::Spectrum, C_None) != Wheel::Tune && wheelDefault(Area::Spectrum, C_Shift) == Wheel::Nothing, "defaults are unchanged: the wheel zooms");
+    check(wheelDefault(Area::Spectrum, C_None) == Wheel::ZoomFreq && wheelDefault(Area::Spectrum, C_Ctrl) == Wheel::ZoomBoth && wheelDefault(Area::Spectrum, C_Alt) == Wheel::ZoomLevel,
+          "#917: over the spectrum the plain wheel zooms the frequency only; Ctrl both axes, Alt the level");
+    check(wheelDefault(Area::Waterfall, C_None) == Wheel::ZoomBoth, "the waterfall wheel still zooms frequency and time");
 
     // the tuning step
     check(stepHzFor(s, 12500) == 12500, "setting 0: the mode's own step");
@@ -106,7 +111,7 @@ int main() {
         check(d.bind[(int)Action::Fullscreen] == key(ImGuiKey_F11) && d.alt[(int)Action::Fullscreen] == key(ImGuiKey_Enter, M_Alt), "F11 and Alt+Enter");
         check(d.bind[(int)Action::TextBigger] == key(ImGuiKey_Equal, M_Ctrl) && d.alt[(int)Action::TextBigger] == key(ImGuiKey_KeypadAdd, M_Ctrl), "Ctrl+= and Ctrl+Keypad+");
         check(d.bind[(int)Action::HamCq] == key(ImGuiKey_F6) && d.bind[(int)Action::UnifiedColumn] == key(ImGuiKey_F6), "F6 is CQ in the FT8 screen and the side column elsewhere");
-        check(d.bind[(int)Action::LayoutToggle] == key(ImGuiKey_L, M_Ctrl | M_Shift) && d.bind[(int)Action::HamAddLog] == key(ImGuiKey_L, M_Ctrl), "Ctrl+Shift+L and Ctrl+L");
+        check(d.bind[(int)Action::HamAddLog] == key(ImGuiKey_L, M_Ctrl), "Ctrl+L");
         check(!anyConflict(d) && conflictCount(d) == 0, "the 4.0 defaults have no conflicts");
         // ids are unique and found by name
         bool uniq = true;
@@ -165,7 +170,7 @@ int main() {
         const int n = importText(f, txt, &bad);
         same = true;
         for (int i = 0; i < kActions; i++) same = same && f.bind[i] == e.bind[i] && f.alt[i] == e.alt[i];
-        check(same && bad.empty() && n == kActions + 4, "export / import round trip of every action");
+        check(same && bad.empty() && n == kActions + 5, "export / import round trip of every action");
         check(f.wheelFor(Area::Waterfall, C_Ctrl) == Wheel::Tune && f.stepHz == 12500 && f.wheelNotch == 3, "the wheel, step and notches round-trip");
         Settings g2;
         bad.clear();
@@ -189,6 +194,40 @@ int main() {
         // the editor's search
         check(actionMatches(d, (int)Action::CommandPalette, "palette") && actionMatches(d, (int)Action::CommandPalette, "ctrl+k") && !actionMatches(d, (int)Action::Mute, "palette"), "search by name and by key");
         check(actionMatches(d, (int)Action::HamCq, "ft8 cq"), "every word, group included");
+    }
+    // 5.2 (#806): the knob keys tune anywhere, with a step of their own
+    {
+        Settings k;
+        check(!k.bind[(int)Action::KnobUp].bound() && !k.bind[(int)Action::KnobDown].bound(), "the knob keys start unbound");
+        check(defs()[(int)Action::KnobUp].scope == Scope::Global && defs()[(int)Action::KnobDown].scope == Scope::Global, "the knob keys work wherever the mouse is");
+        check(knobStepSetting(k) == 0, "no knob step: the tuning step (the mode's own)");
+        k.stepHz = 5000;
+        check(knobStepSetting(k) == 5000, "no knob step of its own follows the tuning step");
+        k.knobStepHz = 100;
+        check(knobStepSetting(k) == 100 && k.stepHz == 5000, "the knob step is its own, the tuning step stays");
+        k.bind[(int)Action::KnobUp] = key(ImGuiKey_F13); k.bind[(int)Action::KnobDown] = key(ImGuiKey_F14);
+        check(!anyConflict(k) && !k.isDefault(), "knob keys on free keys do not conflict");
+        Settings r;
+        importText(r, exportText(k));
+        check(r.knobStepHz == 100 && r.bind[(int)Action::KnobUp] == key(ImGuiKey_F13) && r.bind[(int)Action::KnobDown] == key(ImGuiKey_F14), "knob keys and step survive export and import");
+        Settings l;
+        loadBindings(l, saveBindings(k));
+        check(l.bind[(int)Action::KnobUp] == key(ImGuiKey_F13), "knob keys round-trip in the saved text");
+        Settings bad;
+        importText(bad, "knobstep = 999999999999\n");
+        check(bad.knobStepHz == 0, "an absurd knob step is dropped");
+    }
+    // 5.4: volume (#928), the listening filter (#930), the transmit key (#929)
+    {
+        Settings k;
+        check(k.bind[(int)Action::VolUp].bound() && k.bind[(int)Action::VolDown].bound() && k.bind[(int)Action::FilterWider].bound() && k.bind[(int)Action::FilterNarrower].bound(),
+              "volume and filter keys have default keys");
+        check(!k.bind[(int)Action::TxPtt].bound(), "the transmit key starts unbound: nothing transmits on a key the user did not choose");
+        check(!anyConflict(k), "the 5.4 defaults do not clash with the others");
+        k.bind[(int)Action::TxPtt] = key(ImGuiKey_F12);
+        Settings l;
+        loadBindings(l, saveBindings(k));
+        check(l.bind[(int)Action::TxPtt] == key(ImGuiKey_F12), "the transmit key round-trips in the saved text");
     }
     printf(fails ? "%d FAILED\n" : "input_map: all passed\n", fails);
     return fails ? 1 : 0;

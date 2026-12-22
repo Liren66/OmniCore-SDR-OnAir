@@ -6,6 +6,7 @@
 #include "dect2/ais/ais_testutil.h"
 #include "dect2/dsp/gen_util.h"
 #include "../common/impair.h"
+#include <random>
 #include <cmath>
 #include <cstdio>
 using namespace dect2;

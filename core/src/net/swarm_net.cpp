@@ -83,10 +83,7 @@ struct SwarmNet::Impl {
                 std::lock_guard<std::mutex> g(mu);
                 table.expire(now);
             }
-            fd_set rd;
-            FD_ZERO(&rd); FD_SET(rx, &rd);
-            timeval tv{0, 500000};
-            if (select((int)rx + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+            if (sockWait(rx, false, 500) <= 0) continue;
             uint8_t buf[kMaxAnnounceBytes + 64];
             sockaddr_in from{}; socklen_t fl = sizeof from;
 #ifdef _WIN32
@@ -133,7 +130,7 @@ bool SwarmNet::start(const std::string& ownId, AnnounceFn announce, std::string&
     setsockopt(d.rx, SOL_SOCKET, SO_REUSEPORT, (const char*)&one, sizeof one);
 #endif
     sockaddr_in me{}; me.sin_family = AF_INET; me.sin_port = htons(kPort); me.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(d.rx, (sockaddr*)&me, sizeof me) != 0) { err = "cannot listen on the swarm port"; d.closeAll(); return false; }
+    if (dect2::netgate::bind(d.rx, (sockaddr*)&me, sizeof me) != 0) { err = "cannot listen on the swarm port"; d.closeAll(); return false; }
     int joined = 0;
     for (auto& f : d.ifs) {
         ip_mreq m{};

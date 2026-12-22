@@ -4,9 +4,12 @@
 // OnAir: the program entry. main() sets up the window, the graphics back end and the App, then runs the frame loop;
 // the per-frame steps and the shutdown are small functions above it. The window and fonts are in main_window.cpp,
 // start-up and the developer flags in main_start.cpp, the main layout in ui/draw_ui.cpp and ui/main_tabs.cpp.
+#include "ui/text_overlap.h"
+#include "ui/kit/anim.h"
 #ifdef __linux__
 #include <unistd.h>
 #endif
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/time_source.h"
 #include "dect2/session/mode_adapters.h"
 #include "dect2/session/session_store.h"
@@ -17,6 +20,7 @@
 #include "transcribe/transcribe_app.h"
 #include "state/tune_worker.h"
 #include "ui/touch.h"
+#include "ui/incognito_ui.h"
 #include "dect2/source/iq_file.h"
 #include "panels/gallery.h"
 #include "panels/debug_report.h"
@@ -30,7 +34,9 @@
 #include <dlfcn.h>
 #endif
 #include "main_internal.h"
+#include <algorithm>
 #include "gfx/render_caps.h"
+#include "gfx/same_frame.h"
 #include "ui/typography.h"
 #include "state/workspace.h"
 #include "state/layout.h"
@@ -40,8 +46,10 @@
 #include "dect2/power/power.h"
 #include "ui/input_map.h"
 #include "ui/a11y_tree.h"
+#include "ui/ui_drive.h"
 #include "web/ui_web.h"
 #include "web/store_web.h"
+#include "ext/extension.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -97,7 +105,7 @@ struct PaceInfo { double interval = 0; bool battery = false, occluded = false; }
 static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double& frameNext, double& lastInputT) {
     const double t = glfwGetTime();
     pace::State ps;
-    ps.shot = o.shotPath != nullptr;
+    ps.shot = o.shotPath != nullptr || uidrive::active();
     ps.shown = glfwGetWindowAttrib(window, GLFW_VISIBLE) && !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
     ps.occluded = ps.shown && ::power::windowOccluded(window);
     ps.popOut = popOutShown();
@@ -105,15 +113,18 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
     ps.reduceCpuHidden = app.reduceCpuHidden;
     ps.focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;
     ps.recentInput = t - lastInputT < 1.0;
+    ps.untouched = t - lastInputT > 10.0;
     ps.video = app.engine.player().selected() >= 0;
     ps.running = anyRunning();
     ps.picture = ps.running && (app.rx.standard == 9 || app.rx.standard == 102) && analogHasPicture(app);
     ps.liveWaterfall = ps.running && !app.wf.paused;   // a shown window with a live waterfall keeps 30 frames a second, focused or not (#246)
     ps.fastWaterfall = app.wf.fast();
+    ps.animating = anim::busy();   // a section slides or a window fades: smooth frames until it settles
     ps.batterySaver = app.powerLowMode != 0;                                // View > Power > Low power mode (one setting for both)
     ps.onBattery = ps.batterySaver && dect2::power::lowPower();             // manual on, or automatic with the battery or serious heat
     ::power::setReceiving(ps.running);   // no App Nap while a receiver runs
-    const double interval = pace::interval(ps);
+    // --drag-selftest counts pictures: 30 a second, not the 4 of a hidden window (its 260 pictures took over a minute, nearly all of it waiting)
+    const double interval = o.dragSelfTest ? 1.0 / 30 : pace::interval(ps);
     if (interval > 0 && frameNext > t) {
 #ifndef __EMSCRIPTEN__   // the browser paces frames itself (requestAnimationFrame); GLFW cannot wait there
         glfwWaitEventsTimeout(frameNext - t);
@@ -126,10 +137,27 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
 
 // true when the main window has nothing to draw this frame (minimised, or hidden with the CPU saver); the pop-out keeps playing
 static bool minimisedFrame(GLFWwindow* window, App& app, const DevOpts& o, int& w, int& h) {
+#if !defined(__EMSCRIPTEN__)
+    {   // the desktop layout needs about 760 x 480 points (the layout check's smallest is 1008 x 513): smaller, the mode button and the control row were squeezed to nothing. The touch
+        // layout is made for narrow screens and keeps no limit beyond the usual one.
+        static int lastTouch = -1;
+        const int t = touch::on() ? 1 : 0;
+        if (t != lastTouch) {
+            lastTouch = t;
+            float xs = 1, ys = 1;
+            glfwGetWindowContentScale(window, &xs, &ys);
+#if defined(__APPLE__)
+            xs = ys = 1;   // macOS counts window sizes in points
+#endif
+            if (t) glfwSetWindowSizeLimits(window, GLFW_DONT_CARE, GLFW_DONT_CARE, GLFW_DONT_CARE, GLFW_DONT_CARE);
+            else glfwSetWindowSizeLimits(window, (int)(760 * xs), (int)(480 * ys), GLFW_DONT_CARE, GLFW_DONT_CARE);
+        }
+    }
+#endif
     glfwGetFramebufferSize(window, &w, &h);
     // Remote Desktop disconnected or screen locked: no window is drawn (any GL call can crash the driver) until the desktop is back (#783)
-    if (!o.shotPath && ::power::sessionAway()) { glfwWaitEventsTimeout(0.25); return true; }
-    const bool skipDraw = !o.shotPath && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
+    if (!o.shotPath && !uidrive::active() && ::power::sessionAway()) { glfwWaitEventsTimeout(0.25); return true; }
+    const bool skipDraw = !o.shotPath && !uidrive::active() && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
                 if (skipDraw || w == 0 || h == 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
                     // minimised: nothing to draw in the main window, but the pop-out video window stays and keeps playing
                     if (!popOutShown() && !ownWindowShown()) { glfwWaitEventsTimeout(0.1); return true; }
@@ -216,7 +244,7 @@ static void devAutomation(App& app, DevOpts& o) {
         bool found = o.startDevice.empty() && o.startAntenna.empty();
         if (!found) {   // --device (index of --list-devices, serial, name part, or the exact name) and --antenna, among the radios
             std::vector<DeviceInfo> radios; std::vector<int> at;
-            for (int i = 0; i < (int)app.devices.size(); i++) if (app.devices[i].isRadio()) { radios.push_back(app.devices[i]); at.push_back(i); }
+            for (int i = 0; i < (int)app.devices.size(); i++) if (app.devices[i].isRadio() && app.devices[i].canReceive) { radios.push_back(app.devices[i]); at.push_back(i); }
             std::string perr;
             const int k = dect2::pickDevice(radios, o.startDevice, o.startAntenna, perr);
             if (k >= 0) { app.devIdx = at[(size_t)k]; found = true; }
@@ -232,6 +260,7 @@ static void devAutomation(App& app, DevOpts& o) {
         }
     }
     if (o.fileVfoMhz > 0 && fileVfoActive(app) && glfwGetTime() > 2.0) { fileSetVfo(app, o.fileVfoMhz); o.fileVfoMhz = 0; }
+    if (double hz = 0; app.engine.takeAutoVfo(hz)) { app.freqMhz = hz / 1e6; app.tune.centerHz = hz; app.peak.clear(); }   // the receiver found its station in a recording
     if (o.fmScanAuto && app.fmMode && app.engine.running() && glfwGetTime() > 3.0) {
         o.fmScanAuto = false;
         app.fmScan.running = true; app.fmScan.phase = 0; app.fmScan.idx = -1; app.fmScan.t0 = 0; app.fmScan.results.clear(); app.fmScan.cand.clear(); app.fmScan.savedFreq = app.freqMhz;
@@ -275,9 +304,13 @@ static void statusLog(App& app) {
     }
 }
 
+extern float gContentOverflow;   // ui/ui2.cpp
+
 // after the --shot picture: the stream and player state on stderr
 static void shotReport(App& app) {
     tx::shotReport();
+    fprintf(stderr, "screen: the receiver body scrolls by %.0f px\n", gContentOverflow);   // tools/ui_shots.sh lists the shots where it is above 0
+    textOverlapReport(stderr);   // 5.5: text drawn over text in this frame (ui/text_overlap.cpp); tools/ui_shots.sh counts the lines
     { for (int i = 0; i < 20; i++) savePrefs(app);   // the cost of the save that every tuning event used to cost on the UI thread, 20 runs
       const tunestat::Stats& ts = tuneStats(); fprintf(stderr, "tune: settings save mean %.2f ms max %.2f ms (n=%u); retunes %u mean %.2f ms max %.2f ms; saves deferred by the debounce %u\n", ts.saveMsMean(), ts.saveMsMax, ts.saves, ts.retunes, ts.retuneMsMean(), ts.retuneMsMax, ts.savesDeferred);
       const tunework::Stats tw = tunework::stats(); fprintf(stderr, "tune thread: posted %llu, radio calls %llu, coalesced %llu, UI post max %.3f ms, driver call mean %.2f ms max %.2f ms\n", (unsigned long long)tw.posted, (unsigned long long)tw.done, (unsigned long long)tw.coalesced, tw.postMsMax, tw.callMsMean, tw.callMsMax); }
@@ -290,6 +323,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
 #ifndef __EMSCRIPTEN__
     debugReportShutdown();   // the hang watchdog first: shutting down may take longer than a frame
 #endif
+    dect2::exitstop::runAll();   // scans, downloads and checks that panels started end before anything they use goes away
     webshare::stopAll();   // the OnAir Web easy setup's server and tunnel end with the app
     savePrefsFlush();
     plat::prefs().flush();   // anything set since the last write (a retry of a refused write, a key set without a save)
@@ -301,11 +335,13 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
     iptvShutdown();    // an Internet TV stream stops reading before the player and the engine go away
     txShutdown();      // the transmitter goes quiet before anything else is closed
     echolinkShutdown();   // the EchoLink connection says BYE and logs out
+    ext::shutdown();
     pluginShutdown();  // plugin threads and helper processes end, the crash marker goes
     receiversShutdown(app);
     tvRecShutdown(app);   // the recordings that run are finished and closed before the receiver stops
     app.engine.stop();
     app.engine.flushResults();
+    tetraShutdown();   // #800: the codec plug-in closes before the program is torn down, not in a static destructor
     appResultsSave(app, true);
     dect2::sess::adaptersEndAll();   // open tracks end now, not at the next start
     dect2::sess::global().close();
@@ -314,9 +350,13 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
 #endif
     ownWindowShutdown();
     popOutShutdown();   // its window and surface go before the back end
-    a11y::treeShutdown();   // the screen reader adapter lets go of the window first
+    carouselViewShutdown();   // its preview textures too: left to the static destructors they would be freed after the back end (a crash at exit)
     gfxBackend->shutdown();
     ImGui_ImplGlfw_Shutdown();
+    // The screen reader adapter goes after the ImGui back end: on Windows both hook the window's message
+    // handler, AccessKit first (before the window is shown), so they come off in the opposite order (#803).
+    a11y::treeShutdown();
+    anim::shutdown();
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
@@ -369,6 +409,7 @@ static void frame(void* p) {
     discordTick(app);
 #endif
     savePrefsTick();   // a deferred tuning save (savePrefsSoon), once the tuning has been still
+    ext::tick(app);
     {
         const PaceInfo pi = paceFrame(window, app, o, frameNext, lastInputT);
         glfwPollEvents();
@@ -380,13 +421,30 @@ static void frame(void* p) {
         rcaps::frameGate(anyRunning());   // Linux / software OpenGL: input never draws faster than 60 fps; low-power drawing caps lower
         int w, h;
         if (minimisedFrame(window, app, o, w, h)) return;
-        static const float kClear[4] = {0.04f, 0.045f, 0.05f, 1.f}, kClearLight[4] = {0.955f, 0.95f, 0.96f, 1.f};
+        static const float kClearLight[4] = {0.955f, 0.95f, 0.96f, 1.f};
         static const float kClearHc[4] = {0.f, 0.f, 0.f, 1.f};
-        gfxBackend->newFrame(w, h, app.highContrast ? kClearHc : (app.lightUi || (app.newUi && app.uiTheme == 7)) ? kClearLight : kClear);
+        // dark: the colour of the main window, which then need not paint its background over the whole picture (ui2.cpp, ##root)
+        static float clear[4] = {};
+        if (app.highContrast || app.lightUi) std::copy_n(app.highContrast ? kClearHc : kClearLight, 4, clear);
+        else { const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg); clear[0] = bg.x; clear[1] = bg.y; clear[2] = bg.z; clear[3] = 1.f; }
+        gfxBackend->newFrame(w, h, clear);
         webUiFrame();   // the browser build: canvas size, keys and cursor (empty elsewhere)
         ImGui_ImplGlfw_NewFrame();
+        uidrive::input();   // the click-through test (ui/ui_drive.h); nothing otherwise
+        {   // 5.2: a narrow window gets the touch interface while it is narrow (Settings > Appearance: "Touch layout in a narrow window")
+            static bool declined = false;   // the user went back to the desktop interface in a narrow window: not again until the next start
+            if (app.touchNarrow && !app.touchUi) { app.touchNarrow = false; declined = true; }
+            if (!o.shotPath && !declined && plat::prefs().getB("touchNarrowAuto", true)) {
+                const float wPt = ImGui::GetIO().DisplaySize.x / std::max(0.5f, touch::dpi());
+                const bool want = touch::narrowTouch(wPt, app.touchNarrow);
+                if (want && !app.touchUi) { app.touchUi = true; app.touchNarrow = true; }
+                else if (!want && app.touchNarrow) { app.touchUi = false; app.touchNarrow = false; }
+            }
+        }
         applyDisplayScale(window, app, baseStyle);
         ImGui::NewFrame();
+        anim::setStill(o.shotPath != nullptr || uidrive::active());   // the pictures of --shot and the click-through never move (ui/kit/anim.h)
+        anim::frameBegin();
         textSizeKeys(app);
         if (static bool up = false; !up && ImGui::GetFrameCount() > 120 && glfwGetTime() > 5) { up = true;
 #ifndef __EMSCRIPTEN__
@@ -400,15 +458,20 @@ static void frame(void* p) {
         last = now;
         const double tUi0 = glfwGetTime();
         receiversFrame(app, io.DisplaySize);
+        if (uidrive::active()) uidrive::addWorkTime(glfwGetTime() - tUi0);   // the click-through's log: building the windows is the frame's own work too
         debugReportFrame(app);   // Ctrl+D, the watchdog's heartbeat, the debug report window
         perfOverlayDraw(app);
         popOutFrame(app);
         ownWindowFrame(app);   // the Memory window on another screen: its own context, switched in and out
         keepWindowsReachable();
+        incognitoBadge();
         ImGui::Render();
         a11y::treeFrame(window);   // #667: the screen reader tree of this frame (ui/a11y_tree.h)
+        uidrive::frameEnd(app, window);
+        anim::afterRender(ImGui::GetDrawData());   // fades of windows and pop-ups, on the colours before Light / High contrast turns them
         if (app.highContrast) lightenDrawData(ImGui::GetDrawData(), false, true);   // High contrast wins over Light
-        else if (app.lightUi || (app.newUi && app.uiTheme == 7)) lightenDrawData(ImGui::GetDrawData());
+        else if (app.lightUi) lightenDrawData(ImGui::GetDrawData());
+        if (uidrive::active()) uidrive::shrinkPicture(ImGui::GetDrawData());
         perfLog(tUi0);
         perfFrame(glfwGetTime(), glfwGetTime() - tUi0, pi.interval, pi.battery, pi.occluded, app.perfOverlay);
         const bool shotNow = o.shotPath && (o.shotAfter > 0 ? glfwGetTime() > o.shotAfter : ++o.shotFrame == (o.hackrfStart ? (app.playReq >= 0 || app.engine.player().selected() >= 0 ? 2400 : 900) : 400));
@@ -416,8 +479,16 @@ static void frame(void* p) {
         const bool autoShot = !shotNow && !gAutomationShotPath.empty();   // the Automations' screenshot action: the program's own window
         const std::string autoPath = autoShot ? gAutomationShotPath : std::string();
         if (autoShot) gAutomationShotPath.clear();
-        if (pi.occluded && !shotNow && !autoShot && gfxBackend->canSkipFrame()) gfxBackend->skipFrame();   // nobody can see it: no GPU work
-        else gfxBackend->endFrame(ImGui::GetDrawData(), shotNow ? o.shotPath : autoShot ? autoPath.c_str() : nullptr);
+        static gfx::SameFrame onScreen;
+        const bool mustDraw = o.shotPath || autoShot || uidrive::drawThisFrame();   // a picture of the window is wanted: every frame
+        if (uidrive::active() && !mustDraw) { gfxBackend->skipFrame(); }   // DECT2_UIDRIVE_DRAW_EVERY: the click-through's frames between drawn ones
+        else if (!mustDraw && (pi.occluded || onScreen.unchanged(ImGui::GetDrawData(), w, h, clear, gfx::gPictureEpoch, glfwGetTime()))) {
+            gfxBackend->skipFrame(); perfSkipped();   // nobody can see it, or it is the picture on the screen already: no GPU work
+        } else {
+            const double tDraw0 = uidrive::active() ? glfwGetTime() : 0;
+            gfxBackend->endFrame(ImGui::GetDrawData(), shotNow ? o.shotPath : autoShot ? autoPath.c_str() : nullptr);
+            if (uidrive::active()) uidrive::addWorkTime(glfwGetTime() - tDraw0);   // the click-through's log: drawing's share of its time
+        }
         popOutPresent();
         ownWindowPresent();
         if (shotNow) {
@@ -429,6 +500,7 @@ static void frame(void* p) {
 }
 
 static int appMain(int argc, char** argv) {
+    incognitoArgs(argc, argv);   // before anything starts: nothing may reach the network first
 #ifndef __EMSCRIPTEN__
     dect2::crash::install();   // first: a crash from here on leaves a report
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -462,6 +534,7 @@ static int appMain(int argc, char** argv) {
     void layoutCheckInstall();   // layout_check.cpp (developer build)
     layoutCheckInstall();
 #endif
+    if (uidrive::wanted()) rcaps::setNoVsync(true);
     gfx::Backend* gfxBackend = gfx::create(window);
     if (!gfxBackend) {
         fprintf(stderr, "could not start the graphics back end (%s)\n", gfx::levelName());
@@ -475,10 +548,7 @@ static int appMain(int argc, char** argv) {
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    {   // the font look saved in View > Font look (Clean when never changed); read here, before the fonts load
-        const long v = plat::prefs().getI("uiTypography", 1);
-        typo::setVariant(v == 1 ? typo::Clean : v == 2 ? typo::Compact : typo::Classic);
-    }
+    typo::setVariant(typo::Clean);   // before the fonts load; Classic is what they fall back to
     {   // #372: the number of decoding threads (0 = none beyond the caller, 1..64), saved as "threads" in the settings; automatic when absent. Read before the first pool use;
         // DECT2_THREADS in the environment wins. Takes effect at the next start.
         if (plat::prefs().has("threads") && !std::getenv("DECT2_THREADS")) {
@@ -519,7 +589,7 @@ static int appMain(int argc, char** argv) {
 
     ImGui_ImplGlfw_InitForOther(window, true);
     webUiInit(window);   // the browser build: canvas, clipboard, keys (empty elsewhere)
-    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
+    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !sstvEditorQueueDrop(n, paths) && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
 #ifndef __EMSCRIPTEN__
     watchMonitors();
 #endif
@@ -537,6 +607,8 @@ static int appMain(int argc, char** argv) {
     if (!o.shotPath && argc <= 1 && touch::autoTouch(gWorkAreaW, gWorkAreaH, touch::touchChosen(app.touchUi, plat::prefs().has("touchAutoSeen")))) {   // #139: a small screen starts in the touch interface (View > Touch interface turns it off)
         app.touchUi = true; plat::prefs().setB("touchAutoSeen", true); savePrefs(app);
     }
+    if (uidrive::wanted()) rcaps::setUnpaced(true);
+    uidrive::start(app);
 #ifdef __EMSCRIPTEN__
     static LoopCtx ctx;
 #else
@@ -549,16 +621,14 @@ static int appMain(int argc, char** argv) {
     ctx.baseStyle = baseStyle;
     ctx.fontLanguage = fontLanguage;
     ctx.last = glfwGetTime();
+    ext::start(app);
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop_arg(frame, &ctx, 0, true);   // the browser calls frame(); this call does not return
 #else
-#ifdef _WIN32
-    a11y::treeInit(window);
-    if (!gNoOsWindows) glfwShowWindow(window);
-#endif
     while (!glfwWindowShouldClose(window)) frame(&ctx);
 #endif
     shutdownApp(app, gfxBackend, window);
+    if (const int r = uidrive::exitCode()) return r;   // the click-through test failed, or the window closed before it ended
     return gIdCheckFailed ? 3 : 0;
 }
 

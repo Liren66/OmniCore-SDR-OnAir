@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "ease/ease_ui.h"
+#include "../ui/typography.h"
 // The Ham view's station setup wizard, the in-app Ham guide and the keyboard shortcut table: see ham_ops_ui.h.
 #include "ham_ops_ui.h"
 #include "ham_station_ui.h"
@@ -60,7 +61,7 @@ void hamSetupWizard(App& a, char* call, size_t callN, char* grid, size_t gridN, 
         ImGui::InputText(tr("Callsign"), call, callN, U);
         ImGui::SetNextItemWidth(100 * gUi);
         ImGui::InputText(tr("Grid"), grid, gridN, U);
-        if (receiverLocationSet()) {   // 4.0: the locator from the receiver position (View > Map, GPS)
+        if (receiverLocationSet()) {   // 4.0: the locator from the receiver position (Decode > Map, GPS)
             double la = 0, lo = 0;
             receiverLocation(la, lo);
             const std::string g = toMaidenhead(la, lo, 6);
@@ -103,8 +104,8 @@ void hamSetupWizard(App& a, char* call, size_t callN, char* grid, size_t gridN, 
         ImGui::TextWrapped("%s", tr("Written into the log (TX_PWR) and shown to you; OnAir SDR does not set the rig's power."));
         ImGui::SetNextItemWidth(80 * gUi); ImGui::InputText(tr("Power W"), pwr, sizeof pwr, ImGuiInputTextFlags_CharsDecimal);
         ImGui::SetNextItemWidth(320 * gUi); ImGui::InputText(tr("Antenna"), ant, sizeof ant);
-        if (ImGui::CollapsingHeader(trw("Country file"))) hamCountryUi();
-        if (ImGui::CollapsingHeader(trw("Callsign lookup (optional)"))) hamCallbookSettings();
+        if (typo::collapsingHeader(trw("Country file"))) hamCountryUi();
+        if (typo::collapsingHeader(trw("Callsign lookup (optional)"))) hamCallbookSettings();
         break;
     case 3:
         ImGui::TextWrapped("%s", tr("PTT: a Hamlib rig keys the transmitter over CAT; none means VOX (the rig keys on the audio). Audio out is the sound card that feeds the rig. Receive audio comes from the radio source chosen in the toolbar (an SDR, or the rig's sound card as an audio source)."));
@@ -155,7 +156,7 @@ void hamGuideTab(App& a) {
     (void)a;
     ImGui::BeginChild("##hamguide");
     auto sec = [](const char* title, const char* body, bool open = false) {
-        if (ImGui::CollapsingHeader(trw(title), open ? ImGuiTreeNodeFlags_DefaultOpen : 0)) { ImGui::Indent(); ImGui::TextWrapped("%s", tr(body)); ImGui::Unindent(); ImGui::Spacing(); }
+        if (typo::collapsingHeader(trw(title), open ? ImGuiTreeNodeFlags_DefaultOpen : 0)) { ImGui::Indent(); ImGui::TextWrapped("%s", tr(body)); ImGui::Unindent(); ImGui::Spacing(); }
     };
     sec("Getting started",
         "1. Station setup (F2): callsign, grid, licence, band plan, power, rig and audio.\n"
@@ -212,6 +213,6 @@ void hamGuideTab(App& a) {
     sec("Macros",
         "The Messages box keeps your own texts. {MYCALL} {MYGRID} {CALL} {GRID} {RST} {SNR} {SERIAL} {EXCH} {NAME} {QTH} are filled in. Click "
         "Send next to send one in the next slot (FT8 free text: 13 characters).");
-    if (ImGui::CollapsingHeader(trw("Keyboard shortcuts"), ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Indent(); hamShortcutsHelp(); ImGui::Unindent(); }
+    if (typo::collapsingHeader(trw("Keyboard shortcuts"), ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Indent(); hamShortcutsHelp(); ImGui::Unindent(); }
     ImGui::EndChild();
 }

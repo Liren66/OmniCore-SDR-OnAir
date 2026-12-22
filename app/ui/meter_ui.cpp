@@ -92,6 +92,12 @@ std::vector<Step> reliefSteps(App& a) {
 
 }  // namespace
 
+bool signalSnr(const App& a, float& db) {
+    const Signal s = signalOf(a);
+    if (s.haveSnr) db = (float)s.snrDb;
+    return s.haveSnr;
+}
+
 void signalBars(ImDrawList* dl, ImVec2 p, float h, int quality) {
     const Quality q = (Quality)std::clamp(quality, 0, 3);
     const int on = qualitySegments(q);

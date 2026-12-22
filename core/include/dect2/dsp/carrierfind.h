@@ -48,6 +48,7 @@ struct CarrierCfg {
     double priorDb = 3;             // their threshold is this much lower
     bool snapReported = true;       // a whole-span row/log reports the nearest raster channel centre, not the measured centroid (WideBank)
     bool priorOnly = false;         // only the known channels are searched
+    bool preferTuned = false;       // WideBank: with no row chosen, the carrier on the tuned frequency is the one shown and heard, not a stronger neighbour (#990)
 };
 
 struct Carrier {

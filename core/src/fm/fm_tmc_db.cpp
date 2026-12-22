@@ -5,6 +5,7 @@
 // The column names below are those of ISO 14819-2 / -3 event lists, the LCL lists (German BASt and others) and the TISA location table
 // exchange format as they are commonly published; they are recognised loosely (case, spaces and punctuation ignored) and the content
 // decides where the names say nothing.
+#include "dect2/common/file_done.h"
 #include "dect2/fm/tmc_db.h"
 #include "dect2/common/text_charset.h"
 #include "dect2/common/timecompat.h"
@@ -622,6 +623,21 @@ Plain describe(const TmcMessage& m, const Database* db, const std::string& lang)
         if (sec) p.extent = "from " + locText(sec) + " (" + std::to_string(m.extent) + (m.extent == 1 ? " location)" : " locations)");
         else p.extent = "+" + std::to_string(m.extent) + (m.extent == 1 ? " location" : " locations");
     }
+    if (l) {   // #838: from, to and the places between
+        p.to = locName(*l);
+        p.from = p.to;
+        std::vector<std::string> back{p.to};
+        int c = m.location;
+        for (int i = 0; i < m.extent; i++) {
+            const int nx = db->follow(c, 1, m.negative);
+            const Location* n = nx ? db->location(nx) : nullptr;
+            if (!n) break;
+            c = nx;
+            back.push_back(locName(*n));
+            p.from = back.back();
+        }
+        for (auto it = back.rbegin(); it != back.rend(); ++it) if (!it->empty() && (p.route.empty() || p.route.back() != *it)) p.route.push_back(*it);
+    }
     p.duration = m.durationText;
     if (db && m.durationCode) {
         const Event* e = db->event(m.event);
@@ -662,13 +678,13 @@ std::string piText(int pi) { char b[8]; snprintf(b, sizeof b, "%04X", pi & 0xFFF
 }
 
 Log::~Log() {
-    if (csv_) fclose(csv_);
+    if (csv_) { fclose(csv_); dect2::filedone::done(base_ + ".csv", "log"); }
     if (txt_) fclose(txt_);
 }
 
 void Log::setPath(const std::string& basePath) {
     if (basePath == base_) return;
-    if (csv_) { fclose(csv_); csv_ = nullptr; }
+    if (csv_) { fclose(csv_); csv_ = nullptr; dect2::filedone::done(base_ + ".csv", "log"); }
     if (txt_) { fclose(txt_); txt_ = nullptr; }
     base_ = basePath;
     err_.clear();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
 #include "dect2/backup/backup.h"
 #include "dect2/common/u8file.h"
 #include "dect2/mesh/mesh_crypto.h"
@@ -152,7 +153,7 @@ static const char* const kRestoreSafe[] = {
     "ac.adv", "adslZoom", "acarsChans", "acarsThr", "acarsZoom", "adsbLat", "adsbLon", "adsbMap", "adsbSources", "adsbSpeedUnit", "adsbSrcAny", "adsbUnits",
     "adsbWinds", "adsbZoom", "aeroSat", "aeroSnrSound", "aeroZoom", "airChans", "airHang", "airHold", "airNr", "airNrStr", "airOnlyActive",
     "airScan", "airSquelch", "aisZoom", "aleListen", "antWheelMm", "ardopListen", "astroCustom", "astroDeg", "astroFft", "astroInt", "astroLine",
-    "astroXVel", "astroY", "atvAspect0", "atvAspect1", "atvAspect2", "atvAspect3", "atvDeint", "audioRecFmt", "audioRecGate", "audioRecKeep", "audioRecSplit", "bleHop", "bleHopSec", "bletrkMin",
+    "astroXVel", "astroY", "atvAspect0", "atvAspect1", "atvAspect2", "atvAspect3", "atvDeint", "audioRecFmt", "audioRecGate", "audioRecKeep", "audioRecSplit", "bleHop", "bleHopSec", "bletrkMin", "clipMinSec",
     "bletrkNear", "capBg", "capLines", "capModes", "capOn", "capSave", "capShow", "capSize", "capSource", "capTop", "cdDwell", "cdScan", "clipAudio",
     "clipAudioSec", "clipRows", "clipWf", "clipWfMB", "clipWfMin", "cquamMode", "cquamSquelch", "ctlKeys", "ctlNotch", "ctlStep", "ctlWhSpec", "ctlWhWf", "cquamWidth", "cubesatCcsdsLen", "cubesatKiss",
     "cubesatSats", "cwPitch", "cwSidetone", "cwThreshold", "dabAnnMask", "dabAnnOn", "dabFollow", "dabRecFmt", "dabRecLog", "dabTiiCountry",
@@ -160,7 +161,7 @@ static const char* const kRestoreSafe[] = {
     "djiDecode", "dpmrScan", "dstarZoom", "dtmbThreads", "dvbcAnnexC", "dvbcQam", "dvbcSr", "dvbsLnbPol", "dvbsSr", "dvbsStd", "dvbsTxPol", "dwFmt", "espnowBadFcs", "espnowCh14", "espnowChan", "espnowDwellMs",
     "eczasAudio", "eczasTone", "elektroAutoSave", "elektroCraft", "elektroFilter", "elektroLink", "family", "faxListen", "flarmZoom", "fmSaved",
     "fmScanFullRds", "fmScanHiMhz", "fmScanLoMhz", "fmStations", "fpvAspect", "fpvDeint", "fpvSub", "freqFav", "freqTab", "ftxLineColour", "ftxLineDone",
-    "sd3Linkgoesgrb", "sd3AutoLinkgoesgrb", "sd3Savegoesgrb", "sd3Linkgoesgvar", "sd3AutoLinkgoesgvar", "sd3Savegoesgvar", "sd3Linkgoescda", "sd3AutoLinkgoescda", "sd3Savegoescda", "sd3Linkgoesmdl", "sd3AutoLinkgoesmdl", "sd3Savegoesmdl", "sd3Linkgk2auhrit", "sd3AutoLinkgk2auhrit", "sd3Savegk2auhrit", "sd3Linkgk2acdas", "sd3AutoLinkgk2acdas", "sd3Savegk2acdas", "sd3Linksband", "sd3AutoLinksband", "sd3Savesband", "sd3Linkgeoscan", "sd3AutoLinkgeoscan", "sd3Savegeoscan", "sd3Linklucky7", "sd3AutoLinklucky7", "sd3Savelucky7", "sd3Linkspino", "sd3AutoLinkspino", "sd3Savespino", "sd3Linkerminaz", "sd3AutoLinkerminaz", "sd3Saveerminaz",
+    "sd3Linkgoesgrb", "sd3AutoLinkgoesgrb", "sd3Savegoesgrb", "sd3Linkgoesgvar", "sd3AutoLinkgoesgvar", "sd3Savegoesgvar", "sd3Linkgoescda", "sd3AutoLinkgoescda", "sd3Savegoescda", "sd3Linkgoesmdl", "sd3AutoLinkgoesmdl", "sd3Savegoesmdl", "sd3Linkgk2auhrit", "sd3AutoLinkgk2auhrit", "sd3Savegk2auhrit", "sd3Linkgk2acdas", "sd3AutoLinkgk2acdas", "sd3Savegk2acdas", "sd3Linksband", "sd3AutoLinksband", "sd3Savesband", "sd3Linkgeoscan", "sd3AutoLinkgeoscan", "sd3Savegeoscan", "sd3Linklucky7", "sd3AutoLinklucky7", "sd3Savelucky7", "sd3Linkspino", "sd3AutoLinkspino", "sd3Savespino", "sd3Linkerminaz", "sd3AutoLinkerminaz", "sd3Saveerminaz", "sd3Linkgoessd", "sd3AutoLinkgoessd", "sd3Savegoessd",
     "wxViewnoaaapt", "wxAutoSavenoaaapt", "wxViewnoaahrpt", "wxAutoSavenoaahrpt", "wxViewnoaagac", "wxAutoSavenoaagac", "wxViewnoaadsb", "wxAutoSavenoaadsb", "wxViewmeteorhrpt", "wxAutoSavemeteorhrpt", "wxViewelektrordas", "wxAutoSaveelektrordas", "wxViewarktikardas", "wxAutoSavearktikardas", "wxViewarktikaggak", "wxAutoSavearktikaggak", "wxViewawsl", "wxAutoSaveawsl", "ftxLineFade", "ftxLineLabels", "ftxLineMin", "ftxLineSel", "ftxLines", "ftxZoom", "fy3aPre", "fy3aRs", "fy3aView", "fy3mPre", "fy3mRs", "fy3mView", "galleryCapMb", "genAfHp", "genAfLp", "genAfNotch", "genAgc", "genAmAuto", "genAmDet", "genAmEnh", "genAmNr",
     "genDeNfm", "genDeWfm", "genDemod", "genFlac", "genGain", "genMp3", "genNb", "genNbDb", "genOffset", "genPitch", "genPreRoll", "genSqAuto", "genSqDb", "genSqOn",
     "genTxHang", "genTxIq", "gnssElMask", "gnssZoom", "goesAutoSave", "goesFilter", "goesSaveCadu", "ham.audioOut", "ham.call", "ham.cwWpm",
@@ -184,7 +185,7 @@ static const char* const kRestoreSafe[] = {
     "rcCenter", "rcFloor", "rcFov", "rcHi", "rcLo", "rcMarkers", "rcMin", "rcOn", "rcPic", "rcProj", "recFormat", "recSigmf", "rfiBin", "rfiEvery",
     "rfiFrom", "rfiLat", "rfiLon", "rfiTo", "ridZoom", "rxAltM", "rxOpen", "sameCounties", "sameCountry", "sameListen", "sameZoom", "sarsatView",
     "sarsatZoom", "scanBandDwell", "scanBandMode", "scanBandStart", "scanBandStep", "scanBandStop", "scanDbCity", "scanDbCountry", "scanHang",
-    "scanList", "scanPrio", "scanThr", "scanUseBand", "selfcal.hist", "setupGoals", "setupLoc", "setupRegion", "sondeZoom", "specMax", "specMin",
+    "scanList", "scanPrio", "scanThr", "scanUseBand", "selfcal.hist", "setupLoc", "setupRegion", "sondeZoom", "specMax", "specMin",
     "specanAutoKeep", "specanAutoSecs", "specxAuto", "specxAvg", "specxBookmarks", "specxFft", "specxLnbKind", "specxLnbLo", "specxLnbOn",
     "specxLnbPreset", "specxPeak", "subMode", "timeAudio", "timeClockPermille", "timeListen", "timePref60", "timeStation", "timeTone", "tmDecim",
     "tmMB", "tmOn", "tmPost", "tmPre", "tmSec", "tmSquelch", "tonesGateCode", "tonesGateInv", "tonesGateKind", "tonesGateMode", "tonesGateTone",
@@ -204,7 +205,7 @@ static const char* const kRestoreConfirm[] = {
     "feedKissPort", "feedLan", "feedLoraHost", "feedLoraPort", "feedSbsPort", "feedStationId", "feedTgtCount", "feedVdl2Host", "feedVdl2Port",
     "ham.up.auto", "ham.up.club", "ham.up.clubApi", "ham.up.clubEmail", "ham.up.clubPw", "ham.up.eqsl", "ham.up.eqslPw", "ham.up.eqslUser",
     "ham.up.qrz", "ham.up.qrzKey", "hamlibRigs", "iridiumNetHost", "iridiumNetOn", "iridiumNetPort", "iridiumNetTcp", "kaft.saveDir", "kavb.listen",
-    "kavb.outFile", "listenWizardHide", "mapMbPath", "mapServer", "marineAutoSlant", "marineSlant", "meshKeys", "meshProtocols", "monBindAll",
+    "kavb.outFile", "mapMbPath", "mapServer", "marineAutoSlant", "marineSlant", "meshKeys", "meshProtocols", "monBindAll",
     "monNet", "monOn", "monPort", "netRadios", "ocidKey", "packetListen", "packetZoom", "packsMaxZoom", "packsRadiusKm", "pluginsSafeMode",
     "prop_feed", "pskrAntenna", "pskrCall", "pskrLocator", "pskrOn", "rcPath", "rcUrl", "rfiGps", "rfiNmea", "rotAuto", "rotAzLim", "rotAzMax",
     "rotAzMin", "rotAzOff", "rotBaud", "rotElLim", "rotElMax", "rotElMin", "rotElOff", "rotHost", "rotLink", "rotParkAz", "rotParkEl", "rotSerial",
@@ -214,7 +215,7 @@ static const char* const kRestoreConfirm[] = {
     "tx.kaft.file", "tx.kaft.passes", "tx.kaft.profile", "tx.kaft.width", "tx.kait.callsign", "tx.kait.file", "tx.kait.profile", "tx.kapp.callsign",
     "tx.kapp.file", "tx.kapp.passes", "tx.kapp.profile", "tx.kapp.text", "tx.kavb.callsign", "tx.kavb.fec", "tx.kavb.file", "tx.kavb.profile",
     "tx.kavb.seconds", "tx.kaws.align", "tx.kaws.callsign", "tx.kaws.dest", "tx.kaws.eirp", "tx.kaws.grid", "tx.kaws.kind", "tx.kaws.passes",
-    "tx.kaws.profile", "tx.kaws.text", "tx.offsetMhz", "tx.recent", "tx.text", "txAirband", "txDays", "txEnabled", "txLang", "txMarine", "txModel",
+    "tx.kaws.profile", "tx.kaws.text", "tx.offsetMhz", "tx.recent", "tx.text", "tx.transverterMhz", "txAirband", "txDays", "txEnabled", "txLang", "txMarine", "txModel",
     "txNoticeAccepted", "txOther", "txThreads", "txTranslate", "vi.accepted", "wifiSkipDfs", "wsprNetCall", "wsprNetLocator", "wsprNetOn",
 };
 
@@ -459,14 +460,14 @@ static bool writeAtomicP(const fs::path& p, const std::string& data) {
     if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
     fs::path tmp = p; tmp += ".onairtmp";
     {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        dect2::SaveStream o(tmp, std::ios::binary | std::ios::trunc);
         if (!o) return false;
         o.write(data.data(), (std::streamsize)data.size());
         o.flush();
-        if (!o) { o.close(); fs::remove(tmp, ec); return false; }
+        if (!o) { o.close(); dect2::saveRemove(tmp, ec); return false; }
     }
-    fs::rename(tmp, p, ec);
-    if (ec) { fs::remove(tmp, ec); return false; }
+    dect2::saveRename(tmp, p, ec);
+    if (ec) { dect2::saveRemove(tmp, ec); return false; }
     return true;
 }
 bool writeFileAtomic(const std::string& path, const std::string& data) { return writeAtomicP(u8file(path), data); }

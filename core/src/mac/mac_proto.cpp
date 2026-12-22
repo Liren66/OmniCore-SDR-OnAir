@@ -3,6 +3,7 @@
 
 // MAC/packet codes and tables (see mac_proto.h).
 #include "dect2/mac/mac_proto.h"
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -117,16 +118,15 @@ uint8_t ham84(int d) {
 }
 int unham84(uint8_t byte) {
     static int tab[256];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         for (int i = 0; i < 256; i++) tab[i] = -1;
         for (int d = 0; d < 16; d++) {
             const uint8_t c = ham84(d);
             tab[c] = d;
             for (int b = 0; b < 8; b++) tab[c ^ (1 << b)] = d;
         }
-        init = true;
-    }
+        return true;
+    }();
     return tab[byte];
 }
 
@@ -144,13 +144,14 @@ const std::vector<int>& interleave() {
 
 const std::vector<uint8_t>& prbsFrame(int variant) {
     static std::vector<uint8_t> t[2];
+    static std::once_flag once[2];
     std::vector<uint8_t>& v = t[variant == kD ? 1 : 0];
-    if (v.empty()) {
+    std::call_once(once[variant == kD ? 1 : 0], [&] {
         const int per = line625Bits(variant);
         v.resize((size_t)per * kLines);
         Prbs p; p.reset();
         for (auto& b : v) b = (uint8_t)p.next();
-    }
+    });
     return v;
 }
 

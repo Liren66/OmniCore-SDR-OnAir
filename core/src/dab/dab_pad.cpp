@@ -20,8 +20,12 @@ namespace dect2 {
 
 bool decodeSlideImage(const uint8_t* data, size_t n, int subtype, int& w, int& h, std::vector<uint8_t>& rgba) {
     if (!data || n < 8) return false;
-    if (subtype == 3) return decodePng(data, n, w, h, rgba);
-    const AVCodecID id = subtype == 1 ? AV_CODEC_ID_MJPEG : subtype == 0 ? AV_CODEC_ID_GIF : subtype == 2 ? AV_CODEC_ID_BMP : AV_CODEC_ID_NONE;
+    if (subtype == 3) {
+        if (!decodePng(data, n, w, h, rgba)) return false;
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) { w = h = 0; rgba.clear(); return false; }
+        return true;
+    }
+    const AVCodecID id = subtype == 1 ? AV_CODEC_ID_MJPEG : subtype == 0 ? AV_CODEC_ID_GIF : subtype == 2 ? AV_CODEC_ID_BMP : subtype == kStillMpeg2 ? AV_CODEC_ID_MPEG2VIDEO : subtype == kStillH264 ? AV_CODEC_ID_H264 : AV_CODEC_ID_NONE;
     const AVCodec* codec = id == AV_CODEC_ID_NONE ? nullptr : avcodec_find_decoder(id);
     if (!codec) {
         DIAG_DEBUG(430656, "No picture decoder is available for MOT image subtype %d (%s), so the picture cannot be shown.", subtype, id == AV_CODEC_ID_NONE ? "not a picture type" : "missing in FFmpeg");
@@ -38,11 +42,23 @@ bool decodeSlideImage(const uint8_t* data, size_t n, int subtype, int& w, int& h
         if (r >= 0 && fr->width > 0 && fr->height > 0 && fr->width <= 4096 && fr->height <= 4096) {
             SwsContext* sws = sws_getContext(fr->width, fr->height, (AVPixelFormat)fr->format, fr->width, fr->height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
             if (sws) {
-                w = fr->width; h = fr->height;
-                rgba.assign((size_t)w * (size_t)h * 4, 0);
-                uint8_t* dst[1] = {rgba.data()};
-                const int ls[1] = {w * 4};
-                ok = sws_scale(sws, fr->data, fr->linesize, 0, h, dst, ls) == h;
+                // Let FFmpeg pad the output rows for SIMD, then return tightly packed pixels to the UI.
+                AVFrame* dst = av_frame_alloc();
+                if (dst) {
+                    dst->format = AV_PIX_FMT_RGBA;
+                    dst->width = fr->width;
+                    dst->height = fr->height;
+                    if (av_frame_get_buffer(dst, 0) >= 0 &&
+                        sws_scale(sws, fr->data, fr->linesize, 0, fr->height, dst->data, dst->linesize) == fr->height) {
+                        w = fr->width; h = fr->height;
+                        const size_t row = (size_t)w * 4;
+                        rgba.resize(row * h);
+                        for (int y = 0; y < h; ++y)
+                            std::copy_n(dst->data[0] + y * dst->linesize[0], row, rgba.data() + y * row);
+                        ok = true;
+                    }
+                    av_frame_free(&dst);
+                }
                 sws_freeContext(sws);
             }
         }
@@ -228,12 +244,20 @@ void DabPadDecoder::motObject(const MotObject& m) {
             imageOrder_.push_back(name);
         }
         images_[name] = s;
+        size_t total = 0;                                               // cap the stored picture bytes as well as their count
+        for (const auto& kv : images_) total += kv.second.rgba.size();
+        while (total > (96u << 20) && imageOrder_.size() > 1) {
+            auto old = images_.find(imageOrder_.front());
+            if (old != images_.end()) { total -= old->second.rgba.size(); images_.erase(old); }
+            imageOrder_.pop_front();
+        }
     }
     if (catLogo) {                                                      // a logo sent through the slide show: of the service that carries it
         bool same = false;
         for (DabLogo& l : logos_) if (l.sid == 0 && l.name == name) { same = l.rgba == s.rgba; l.w = s.w; l.h = s.h; l.rgba = s.rgba; }
         if (!same) {
             if (std::none_of(logos_.begin(), logos_.end(), [&](const DabLogo& l) { return l.sid == 0 && l.name == name; })) {
+                if (logos_.size() >= 64) logos_.erase(logos_.begin());
                 DabLogo l; l.sid = 0; l.name = name; l.w = s.w; l.h = s.h; l.rgba = s.rgba; logos_.push_back(std::move(l));
             }
             logoSeq_++;
@@ -344,7 +368,7 @@ void DabPadDecoder::resolveLogos() {
         DabLogo* cur = nullptr;
         for (DabLogo& l : logos_) if (l.sid == kv.first) cur = &l;
         if (cur && cur->name == pic.name && cur->rgba == pic.rgba) continue;
-        if (!cur) { logos_.emplace_back(); cur = &logos_.back(); cur->sid = kv.first; }
+        if (!cur) { if (logos_.size() >= 64) logos_.erase(logos_.begin()); logos_.emplace_back(); cur = &logos_.back(); cur->sid = kv.first; }
         cur->type = kv.second->type; cur->name = pic.name; cur->w = pic.w; cur->h = pic.h; cur->rgba = pic.rgba;
         changed = true;
     }

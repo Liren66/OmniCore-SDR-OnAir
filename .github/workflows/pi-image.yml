@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Tools
         run: |
-          tools/release/retry.sh sudo apt-get update
+          tools/release/retry.sh tools/release/apt_update.sh
           tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 qemu-user-static binfmt-support parted e2fsprogs zerofree dosfstools xz-utils file
           test -x /usr/bin/qemu-aarch64-static
       - name: The OnAir arm64 .deb

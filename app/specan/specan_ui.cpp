@@ -4,6 +4,9 @@
 // Spectrum analyser screens: the sweep controls (range and presets, resolution, gains, averaging), one wide chart with live, peak-hold
 // and averaged traces or a persistence display, the band allocations in a strip above the chart (height from the font), a hover read-out, a marker and a delta marker,
 // the waterfall of the sweeps below, and CSV export of the current sweep.
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "dect2/common/thread_name.h"
 #include "app.h"
 #include "dect2/specan/burst_monitor.h"
@@ -25,6 +28,7 @@
 #include <ctime>
 #include <string>
 #include <vector>
+#include "ui/kit/kit.h"
 
 namespace {
 
@@ -55,7 +59,7 @@ struct State {
     std::string autoLast;                     // text: when the last file was saved
     std::vector<std::string> autoFiles;
     std::atomic<bool> autoBusy{false};
-    std::thread autoTh;
+    dect2::StaticThread autoTh;
     bool prefsLoaded = false;
     // burst monitor: one level per sweep at the watched frequency
     bool monOn = false, monOpen = false;
@@ -120,6 +124,8 @@ void saveAutoPrefs() {
     p.setI("specanAutoSecs", S.autoSecs); p.setI("specanAutoKeep", S.autoKeep); p.setS("specanAutoDir", S.autoDir);
     p.flush();
 }
+
+const dect2::exitstop::AtExit gStop([] { if (S.autoTh.joinable()) S.autoTh.join(); });   // the file being written is finished
 
 // One automatic save: the sweep is copied here, the file is written on a worker thread (the UI keeps running)
 void autoSave(const App& a) {
@@ -380,7 +386,7 @@ void controls(App& a) {
     flowNext(6 * gUi);
     ImGui::TextDisabled("keep"); ImGui::SameLine();
     ImGui::SetNextItemWidth(60 * gUi);
-    if (ImGui::InputInt("files (0 = all)##saakeep", &S.autoKeep, 0, 0)) { S.autoKeep = std::max(0, S.autoKeep); pc = true; }
+    if (kit::inputIntDone("files (0 = all)##saakeep", &S.autoKeep, 0, 2000000000, 0, 0)) pc = true;
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(260 * gUi);
     if (ImGui::InputText("##saadir", S.autoDir, sizeof S.autoDir)) pc = true;
@@ -403,7 +409,7 @@ void controls(App& a) {
     }
     if (S.autoKeep > 0 && !S.autoBusy.load()) {   // trim the oldest of the files this run wrote
         std::lock_guard<std::mutex> lk(autoMu());
-        while ((int)S.autoFiles.size() > S.autoKeep) { std::error_code ec; std::filesystem::remove(S.autoFiles.front(), ec); S.autoFiles.erase(S.autoFiles.begin()); }
+        while ((int)S.autoFiles.size() > S.autoKeep) { std::error_code ec; dect2::saveRemove(S.autoFiles.front(), ec); S.autoFiles.erase(S.autoFiles.begin()); }
     }
     if (range || other || !S.applied) { if (S.hiMhz < S.loMhz + 0.1f) S.hiMhz = S.loMhz + 0.1f; pushSettings(a, range); S.applied = true; }
 }
@@ -496,7 +502,7 @@ void chart(App& a, float h) {
 
 // LEO monitor (WIP, detect only): carriers in the watched slice whose frequency drifts like a satellite downlink.
 void leoMonitor(App& a) {
-    if (!ImGui::CollapsingHeader("LEO monitor (WIP, detect only)")) return;
+    if (!typo::collapsingHeader("LEO monitor (WIP, detect only)")) return;
     ImGui::TextWrapped("Detect only: lists carriers that drift like a satellite downlink. Nothing is decoded.");
     bool changed = ImGui::Checkbox("Watch##leo", &S.leoOn);
     ImGui::SameLine();
@@ -535,7 +541,7 @@ void waterfall(App& a, float h) {
 
 // Burst monitor: watch one frequency sweep by sweep; a rise of Rise dB above the running median for at least Minimum ms is logged.
 void monitor(App& a) {
-    if (!ImGui::CollapsingHeader("Burst monitor (solar and Jupiter bursts)")) return;
+    if (!typo::collapsingHeader("Burst monitor (solar and Jupiter bursts)")) return;
     bool changed = ImGui::Checkbox("Watch", &S.monOn);
     ImGui::SameLine();
     changed |= ImGui::InputDouble("MHz", &S.monMhz, 0.01, 1.0, "%.3f");
@@ -561,7 +567,7 @@ void monitor(App& a) {
 // Dish alignment (WIP): the beacon level in dB with a peak hold, a 60 s strip chart and a level bar, and a geostationary look-angle helper.
 // Pointing arc and LNB calibration are not done yet.
 void dish(App& a) {
-    if (!ImGui::CollapsingHeader("Dish alignment (WIP): beacon level and look angles")) return;
+    if (!typo::collapsingHeader("Dish alignment (WIP): beacon level and look angles")) return;
     ImGui::TextDisabled("Work in progress: no dish-pointing arc and no LNB calibration yet.");
     ImGui::SetNextItemWidth(130 * gUi);
     if (ImGui::InputDouble("Beacon IF (MHz)", &S.dishMhz, 1.0, 10.0, "%.3f")) {

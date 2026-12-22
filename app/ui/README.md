@@ -1,12 +1,12 @@
 # app/ui
 
-Shared look and widgets: ImGui widgets, theme and contrast, the toolbar (toolbar*.cpp, statusbar.cpp, the mode table and selector), the new interface shell (ui2*.cpp), the classic layout (draw_ui.cpp), ui_common (helpers several screens share), scaling, icons, the mascot, the pop-out video window, the first-run wizard and the layout checker.
+Shared look and widgets: ImGui widgets, theme and contrast, the toolbar (toolbar*.cpp, statusbar.cpp, the mode table and selector), the main window (ui2*.cpp, docs/UI-LAYOUT.md; draw_ui.cpp is its root), ui_common (helpers several screens share), scaling, icons, the mascot, the pop-out video window, the first-run wizard and the layout checker.
 
 Same topic folder as core/src/<topic>/; see ARCHITECTURE.md. Mode folders hold one decoder mode each.
 
 ## Touch interface
 
-`App::touchUi` (saved as `touchUi`; `--touch` on the command line, View side panel > Touch interface, the "Touch" button of the classic top bar) is a theme / layout mode, not a second set of panels. The panels, tabs and widgets are the ones of the normal interface; touch.cpp raises their metrics and touch_shell.cpp arranges them.
+`App::touchUi` (saved as `touchUi`; `--touch` on the command line, View side panel > Touch interface) is a theme / layout mode, not a second set of panels. The panels, tabs and widgets are the ones of the normal interface; touch.cpp raises their metrics and touch_shell.cpp arranges them.
 
 | File | What it does |
 |---|---|

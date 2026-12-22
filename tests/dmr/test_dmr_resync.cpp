@@ -5,6 +5,7 @@
 // with a carrier offset the receiver has not learned yet, noise and a clock error. Measures the share of first calls that decode and the delay from the
 // start of the call to the first voice burst. Also: after the carrier has gone away for a while the receiver keeps what it learned, so the next short
 // call (same radio) is as fast as a warm one. Run with an argument to print only.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dmr/dmr_eval.h"
 #include "dect2/dmr/dmr_rx.h"
 #include <algorithm>
@@ -34,7 +35,7 @@ static Res runCold(double cfo, double snr, double ppm, bool mobile, uint32_t see
     for (size_t done = 0; done < total; done += chunk) {
         sig.generate(buf.data(), chunk);
         for (auto& v : buf) {
-            auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
+            auto q = [](float x) { return dect2::quant8(x); };
             v = cf32(q(v.real()), q(v.imag()));
         }
         now = (double)(done + chunk) / g.rate;

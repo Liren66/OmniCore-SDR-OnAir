@@ -211,7 +211,7 @@ jobs:
           { echo "## Undefined symbols (link)"; echo '```'; grep -a -E "undefined (reference|symbol)" build-web.log | sed -E 's/.*(undefined (reference|symbol).*)/\1/' | sort | uniq -c | sort -rn | head -150 | cut -c1-240; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
       - name: Save the compiler cache (also after compile errors, so the next round recompiles only what changed)
-        if: always() && (steps.cc.outputs.cache-matched-key != '' || success())
+        if: always() && (steps.cc.outputs.cache-matched-key != '' || success()) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         uses: actions/cache/save@v6
         with:
           path: .ccache

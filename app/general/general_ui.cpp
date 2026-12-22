@@ -5,8 +5,12 @@
 // presets, squelch (auto or level), AGC or a fixed gain, de-emphasis, CW pitch, the shared volume, an S-meter and recording to WAV,
 // over the spectrum and the waterfall. On those plots the channel is a marker: a click puts it there (inside the band the radio
 // covers, without retuning; outside it the radio is retuned), its filter edges can be dragged.
+#include "dect2/audio/clip_min.h"
+#include "dect2/tones/tones_proto.h"
+#include "../ui/incognito_ui.h"
 #include "../ui/kit/kit.h"
 #include "app.h"
+#include "codec/speech_codec_ui.h"
 #include "dect2/general/sig_guess.h"
 #include "gfx/plot.h"
 #include "memory/memory_options.h"
@@ -53,6 +57,8 @@ struct State {
     int step[dect2::GenDemodCount] = {};
     bool sqOn = true, sqAuto = true;
     float sqDb = -60;
+    bool sqTone = false;          // NFM: the Tone squelch (auto carrier squelch plus the chosen CTCSS tone or DCS code)
+    std::string tone = "88.5";
     bool agc = true;
     float gainDb = 20;
     int deNfm = 0, deWfm = 1;
@@ -71,13 +77,11 @@ struct State {
     bool dragged = false;
     std::string recErr;
     bool txRec = false;
+    int recFmt = -1;             // the record format (App::audioRecFmt) last given to the receiver
     float preRoll = 1.5f;        // seconds of signal kept from before the squelch opens
     float txHang = 1.5f;         // the file stays open this long after the squelch shuts
     int txIq = -1;               // -1 follows the mode (on for USB / LSB), 0 off, 1 on
     int hvRegion = 0;            // the ham voice plan: 0 picks the IARU region from the locator or the settings, 1 2 3 chosen (Advanced)
-    float afHp = 0, afLp = 0, afNotch = 0;   // audio filters in Hz, 0 = off
-    bool nrOn[dect2::GenDemodCount] = {};    // neural noise remover per demodulator (speech modes only), off by default
-    float nrStr[dect2::GenDemodCount] = {80, 80, 80, 80, 80, 80, 80, 80, 80};   // its strength in percent
     // 4.0: each demodulator keeps its own squelch, AGC and gain (and its width and step above); sqOn ... gainDb are the current one's
     bool sqOnD[dect2::GenDemodCount] = {}, sqAutoD[dect2::GenDemodCount] = {}, agcD[dect2::GenDemodCount] = {};
     float sqDbD[dect2::GenDemodCount] = {}, gainD[dect2::GenDemodCount] = {};
@@ -112,7 +116,6 @@ bool live(const App& a) { return a.rx.standard == (isSw(a) ? 213 : 56); }   // t
 const dect2::GeneralTelemetry& T(const App& a) { return isSw(a) ? a.rx.shortwave.general : a.rx.general; }
 dect2::GeneralReceiver& grx(App& a) { return isSw(a) ? a.engine.shortwave().general() : a.engine.general(); }
 
-bool nrOffered(int demod) { return demod == dect2::GenNfm || demod == dect2::GenWfm || demod == dect2::GenAm; }   // speech: not SSB data, CW or music
 const int kDefStep[dect2::GenDemodCount] = {9, 12, 2, 1, 1, 1, 1, 2, 1};   // 12.5 kHz NFM, 50 kHz WFM, 1 kHz AM, 100 Hz SSB / CW / DSB / CW-L, 1 kHz RAW
 
 void load() {
@@ -125,15 +128,8 @@ void load() {
         snprintf(k, sizeof k, "genWidth%d", d); S.width[d] = dect2::generalClampWidth(d, p.getD(k, dect2::generalDefaultWidth(d)));
         snprintf(k, sizeof k, "genStep%d", d); S.step[d] = (int)std::clamp(p.getI(k, kDefStep[d]), 0L, (long)kNumSteps - 1);
     }
-    S.flac = p.getB("genFlac", false);
-    S.mp3 = p.getB("genMp3", false) && dect2::GeneralReceiver::mp3Available();
-    S.afHp = (float)p.getD("genAfHp", 0); S.afLp = (float)p.getD("genAfLp", 0); S.afNotch = (float)p.getD("genAfNotch", 0);
-    for (int d = 0; d < dect2::GenDemodCount; d++) {
-        char k[24];
-        snprintf(k, sizeof k, "genNrOn%d", d); S.nrOn[d] = nrOffered(d) && p.getB(k, false);
-        snprintf(k, sizeof k, "genNrStr%d", d); S.nrStr[d] = (float)std::clamp(p.getD(k, 80), 0.0, 100.0);
-    }
     S.sqOn = p.getB("genSqOn", true); S.sqAuto = p.getB("genSqAuto", true); S.sqDb = (float)p.getD("genSqDb", -60);
+    S.sqTone = p.getB("genSqTone", false); S.tone = p.getS("genTone", "88.5");
     S.preRoll = (float)std::clamp(p.getD("genPreRoll", 1.5), 0.0, 3.0);
     S.txHang = (float)std::clamp(p.getD("genTxHang", 1.5), 0.0, 3.0);
     S.txIq = (int)p.getI("genTxIq", -1);
@@ -170,6 +166,7 @@ void save() {
         snprintf(k, sizeof k, "genStep%d", d); p.setI(k, S.step[d]);
     }
     p.setB("genSqOn", S.sqOn); p.setB("genSqAuto", S.sqAuto); p.setD("genSqDb", S.sqDb);
+    p.setB("genSqTone", S.sqTone); p.setS("genTone", S.tone);
     p.setB("genAgc", S.agc); p.setD("genGain", S.gainDb);   // (the shared keys too: an older version reads these)
     S.sqOnD[S.demod] = S.sqOn; S.sqAutoD[S.demod] = S.sqAuto; S.sqDbD[S.demod] = S.sqDb; S.agcD[S.demod] = S.agc; S.gainD[S.demod] = S.gainDb;
     for (int d = 0; d < dect2::GenDemodCount; d++) {
@@ -244,7 +241,13 @@ std::vector<std::string> recTags(const App& a, double hz) {
     return {t, std::string("DATE=") + ts, "COMMENT=Recorded with OnAir SDR"};
 }
 
-void startRecording(App& a) {
+void setRecFormat(const App& a) {   // the format chosen at the record button, for the files this receiver writes itself
+    S.flac = a.audioRecFmt == 1;
+    S.mp3 = a.audioRecFmt == 2 && dect2::GeneralReceiver::mp3Available();
+}
+
+void startRecording(App& a) {   // for the remote API
+    setRecFormat(a);
     std::error_code ec;
     const std::string dir = recordingsSub("audio-recordings");
     std::filesystem::create_directories(dir, ec);
@@ -299,17 +302,53 @@ void sMeter(const App& a) {
     } else ImGui::TextDisabled("%s", a.engine.running() ? "no level yet" : "stopped");
 }
 
-// the squelch: Off / Level / Auto in one combo, with the live level and the threshold; the same block in the controls, the receiver tab and the
+bool toneOn(int demod) { return S.sqTone && demod == dect2::GenNfm; }
+void applySquelch(dect2::GeneralReceiver& r, int demod) {
+    const bool on = toneOn(demod);
+    dect2::GeneralTone t;
+    if (on) dect2::generalParseTone(S.tone, t);
+    r.setSquelch(on || S.sqOn, on || S.sqAuto, S.sqDb);
+    r.setToneGate(t.ctcssIdx, t.dcsCode, t.dcsInverted);
+}
+// the tone picker and what is heard now (so an unknown tone can be found)
+void toneUi(App& a) {
+    nxt(6);
+    wid(100);
+    if (ImGui::BeginCombo("##gtone", S.tone.c_str())) {
+        auto item = [&](const dect2::GeneralTone& t) {
+            const std::string n = dect2::generalToneName(t);
+            if (ImGui::Selectable(n.c_str(), n == S.tone)) { S.tone = n; save(); }
+        };
+        for (int i = 0; i < dect2::tones::kCtcssN; i++) item({i, -1, false});
+        for (int inv = 0; inv < 2; inv++) for (int c = 0; c < 778; c++) if (dect2::tones::dcsStandard(c)) item({-1, c, inv != 0});
+        ImGui::EndCombo();
+    }
+    tip("The CTCSS tone (Hz) or DCS code (D...) that opens the squelch");
+    if (!live(a)) return;
+    const std::string heard = dect2::generalToneName({T(a).toneCtcss, T(a).toneDcs, T(a).toneDcsInv});
+    nxt(6);
+    ImGui::TextDisabled("%s: %s", tr("Heard"), heard.empty() ? "-" : heard.c_str());
+    if (!heard.empty() && heard != S.tone) {
+        nxt(4);
+        if (ImGui::SmallButton(tr("Use"))) { S.tone = heard; save(); }
+    }
+}
+
+// the squelch: Off / Level / Auto (NFM: or Tone) in one combo, with the live level and the threshold; the same block in the controls, the receiver tab and the
 // "squelch closed" popup of the Listen list, so it is the same for every mode (NFM, WFM, AM, USB, LSB, CW)
 void squelchUi(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Squelch"));
     nxt(6);
-    int sm = !S.sqOn ? 0 : S.sqAuto ? 2 : 1;
+    int sm = toneOn(S.demod) ? 3 : !S.sqOn ? 0 : S.sqAuto ? 2 : 1;
+    const bool nfm = S.demod == dect2::GenNfm;
     wid(90);
-    if (comboTr("##gsqm", &sm, {N_("Off"), N_("Level"), N_("Auto")})) { S.sqOn = sm != 0; S.sqAuto = sm == 2; save(); }
-    tip("Off: everything is heard, no muting. Level: opens at the threshold in dBFS (drag the slider, or Set). Auto: USB and LSB open when the voice passband is 6 dB over its own noise (speech, no carrier needed). NFM, WFM, AM and CW open 6 dB over the noise beside the channel. CW holds the squelch open for a second so keyed signals and beacons do not chatter.");
-    if (S.sqOn && !S.sqAuto) {
+    if (nfm ? comboTr("##gsqm", &sm, {N_("Off"), N_("Level"), N_("Auto"), N_("Tone")}) : comboTr("##gsqm", &sm, {N_("Off"), N_("Level"), N_("Auto")})) {
+        S.sqOn = sm != 0; S.sqAuto = sm >= 2; if (nfm) S.sqTone = sm == 3; save();
+    }
+    tip("Off: everything is heard, no muting. Level: opens at the threshold in dBFS (drag the slider, or Set). Auto: USB and LSB open when the voice passband is 6 dB over its own noise (speech, no carrier needed). NFM, WFM, AM and CW open 6 dB over the noise beside the channel. CW holds the squelch open for a second so keyed signals and beacons do not chatter. Tone (NFM): like Auto, but only while the chosen CTCSS tone or DCS code is heard; it takes about a second to read.");
+    if (toneOn(S.demod)) toneUi(a);
+    else if (S.sqOn && !S.sqAuto) {
         nxt(6);
         wid(140);
         ImGui::SliderFloat("##gsql", &S.sqDb, -130, 0, "%.0f dBFS");
@@ -327,8 +366,6 @@ bool fmVoice(const App& a);
 void fmVoicePresetsUi(App& a);
 void autoDemodTick(App& a);
 void demodGrid(int cols);
-void audioFiltersUi(App& a);
-void noiseRemoverUi(App& a);
 
 
 // ---- the ham voice band plan: one click tunes a segment and sets the demodulator and the filter (core/src/ham/ham_voice.cpp, docs/ham-voice.md) ----
@@ -566,26 +603,10 @@ void demodOptionsUi(App& a) {
     if (gSide) flowEnd();   // (the old row goes on with the volume)
 }
 
-// recording: one file, or one per transmission (with pre-roll, hang and the channel IQ), WAV, FLAC or MP3
+// recording: one file per transmission, with pre-roll, hang and the channel IQ, in the format of the record button. One file of everything heard
+// is the record button beside the volume.
 void recordingUi(App& a) {
-    const bool rec = live(a) ? T(a).recording : grx(a).recording();
-    if (!rec) {
-        ImGui::BeginDisabled(!a.engine.running());
-        if (ImGui::SmallButton(S.mp3 ? "Record MP3" : S.flac ? "Record FLAC" : "Record WAV")) startRecording(a);
-        ImGui::EndDisabled();
-        tip("Record what you hear (after the squelch, before the volume) to a 16-bit 48 kHz WAV file in the audio-recordings folder");
-    } else if (ImGui::SmallButton("Stop recording")) grx(a).stopRecording();
-    nxt(-1); kit::recordingsButton("gen", "audio-recordings");
-    nxt(6);
-    if (ImGui::Checkbox("FLAC", &S.flac)) { plat::prefs().setB("genFlac", S.flac); grx(a).setRecordFormat(S.flac, recTags(a, listenHz(a))); grx(a).setRecordMp3(S.mp3); }
-    tip("Save recordings as FLAC (lossless, about half the size of WAV, with the frequency and date as tags) instead of WAV");
-    nxt(6);
-    ImGui::BeginDisabled(!dect2::GeneralReceiver::mp3Available());
-    if (ImGui::Checkbox("MP3", &S.mp3)) { plat::prefs().setB("genMp3", S.mp3); grx(a).setRecordMp3(S.mp3); }
-    ImGui::EndDisabled();
-    tip(dect2::GeneralReceiver::mp3Available() ? "Save recordings as MP3 (64 kbit/s mono, small files); wins over FLAC" : "MP3 needs the LAME library (libmp3lame): install it (brew install lame, apt install libmp3lame0, or put libmp3lame.dll in the OnAir SDR codecs folder, %LOCALAPPDATA%\\OnAir\\codecs, which updates do not touch). OnAir SDR does not ship it.");
     {   // one file per transmission, for the voice modes
-        nxt(8);
         if (ImGui::Checkbox("One file per transmission", &S.txRec)) {
             std::error_code ec;
             const std::string dir = recordingsSub("audio-recordings");
@@ -609,6 +630,14 @@ void recordingUi(App& a) {
     }
     const std::string& err = S.recErr.empty() && live(a) ? T(a).recordError : S.recErr;
     if (!err.empty()) { nxt(8); ImGui::TextColored(pal::warnAmber(), "%s", err.c_str()); }
+    {
+        float sec = (float)dect2::clipmin::seconds();
+        wid(190);
+        if (ImGui::DragFloat("##gclipmin", &sec, 0.1f, 0.f, 600.f, sec > 0 ? "delete under %.1f s" : "delete short: off", ImGuiSliderFlags_AlwaysClamp)) dect2::clipmin::setSeconds(sec);
+        if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("clipMinSec", dect2::clipmin::seconds());
+        tip("Delete a transmission file when the squelch was open for less than this many seconds (drag, or double-click to type). 0 keeps all. A recording started with the Record button is kept.");
+        nxt(8);
+    }
     wid(155);
     ImGui::SliderFloat("##gpr", &S.preRoll, 0.f, 3.f, "pre-roll %.1f s");
     if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("genPreRoll", S.preRoll);
@@ -626,10 +655,6 @@ void recordingUi(App& a) {
 
 void controls(App& a) {
     load();
-    if (a.family == 55 && a.newUi && !a.touchUi && !plat::prefs().getB("gen40Screen", true)) {   // the 3.9 layout chosen: the way back
-        if (ImGui::SmallButton(tr("Use the 4.0 layout"))) plat::prefs().setB("gen40Screen", true);
-        tip("The spectrum and the waterfall over the whole window, every control in one sidebar (docs/GENERAL-4.0.md). Needs View > Layout: Sidebar or Scope.");
-    }
     // the listening frequency and the step
     ImGui::PushFont(a.mono, 0);
     ImGui::Text("%.4f MHz", listenHz(a) / 1e6);
@@ -677,59 +702,13 @@ void controls(App& a) {
     squelchUi(a);
     flowNext(14 * gUi);
     demodOptionsUi(a);
-    flowNext(14 * gUi);
-    if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, a.muted ? "Unmute" : "Mute")) a.muted = !a.muted;
-    ImGui::SameLine(0, 4 * gUi);
-    ImGui::SetNextItemWidth(100 * gUi);
-    float vol = a.volume * 100.f;
-    if (ImGui::SliderFloat("##gvol", &vol, 0, 100, "%.0f %%")) a.volume = vol / 100.f;
-    tip("Volume (shared with the other modes)");
     flowEnd();
 
     // S-meter and recording
     sMeter(a);
     recordingUi(a);
-    audioFiltersUi(a);
-    noiseRemoverUi(a);
     extraChannelsUi(a);
     if (S.demod == dect2::GenAm) amFindPanel(a);   // 4.8: find the AM signals of the span and tune to them
-}
-
-// ---- audio filters: high-pass, low-pass and a notch for a whistle (they apply to what is heard and recorded)
-void audioFiltersUi(App& a) {
-    (void)a;
-    bool ch = false;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Audio filters");
-    auto one = [&](const char* id, const char* lab, float* v, float lo, float hi, const char* tipText) {
-        nxt(8);
-        ImGui::TextDisabled("%s", lab);
-        nxt(3);
-        wid(62);
-        if (ImGui::DragFloat(id, v, 10.f, 0.f, hi, *v > 0 ? "%.0f Hz" : "off")) { if (*v > 0 && *v < lo) *v = *v < lo * 0.5f ? 0.f : lo; ch = true; }   // under half the floor snaps to off, so a drag can reach 0 (#762)
-        tip(tipText);
-    };
-    one("##afhp", "high-pass", &S.afHp, 50.f, 3000.f, "Cut the low rumble below this frequency (drag; 0 = off)");
-    one("##aflp", "low-pass", &S.afLp, 500.f, 12000.f, "Cut the hiss above this frequency (drag; 0 = off). 3000 Hz is typical for voice");
-    one("##afnt", "notch", &S.afNotch, 100.f, 12000.f, "Remove one steady whistle (carrier, heterodyne) at this audio frequency (drag; 0 = off)");
-    if (ch) { auto& p = plat::prefs(); p.setD("genAfHp", S.afHp); p.setD("genAfLp", S.afLp); p.setD("genAfNotch", S.afNotch); }
-}
-
-// ---- neural noise remover (RNNoise): NFM, WFM and AM only, remembered per demodulator, off until switched on
-void noiseRemoverUi(App& a) {
-    (void)a;
-    if (!nrOffered(S.demod)) return;
-    const int d = S.demod;
-    bool ch = ImGui::Checkbox(tr("Noise remover (neural)##gennr"), &S.nrOn[d]);
-    if (S.nrOn[d]) {
-        nxt(8);
-        wid(110);
-        if (ImGui::SliderFloat("##gennrs", &S.nrStr[d], 0.f, 100.f, "%.0f%%")) ch = true;
-        tip(tr("Mix of cleaned and original audio: right removes more noise, left keeps more of the original. Adds about 20 ms of delay."));
-    }
-    nxt(8);
-    ImGui::TextDisabled("%s", tr("Speech only; do not use on music or data modes."));
-    if (ch) { auto& p = plat::prefs(); char k[24]; snprintf(k, sizeof k, "genNrOn%d", d); p.setB(k, S.nrOn[d]); snprintf(k, sizeof k, "genNrStr%d", d); p.setD(k, S.nrStr[d]); }
 }
 
 // ---- more channels from the same capture
@@ -815,20 +794,22 @@ void tick(App& a) {
     S.lastDial = a.freqMhz;
     autoDemodTick(a);   // 4.0 Auto (off by default): the demodulator and filter for a new band
     auto& r = grx(a);
+    if (S.recFmt != a.audioRecFmt) { S.recFmt = a.audioRecFmt; setRecFormat(a); r.setRecordFormat(S.flac, recTags(a, listenHz(a))); r.setRecordMp3(S.mp3); }
     if (isSw(a)) { a.engine.shortwave().setDemod(S.demod); a.engine.shortwave().setChannelOffsetHz(S.chanOff); }   // the decoders follow the channel marker
     else { r.setDemod(S.demod); r.setChannelOffsetHz(S.chanOff); }
     r.setWidthHz(S.width[S.demod]);
-    r.setSquelch(S.sqOn, S.sqAuto, S.sqDb);
+    applySquelch(r, S.demod);
     r.setAgc(S.agc, S.gainDb);
     r.setDeemphUs(S.demod == dect2::GenNfm ? kDeemph[S.deNfm] : S.demod == dect2::GenWfm ? kDeemph[S.deWfm] : 0);
     r.setWfmMono(S.wfmMono);
+    const bool dmr = curSub(a) && !strcmp(curSub(a)->id, "simplexfm");
+    r.setDmr(dmr);
+    if (dmr && a.engine.running()) appcodec::voiceCodecTick("ambe2");   // DMR voice: the user's codec plug-in
     r.setCwPitchHz(S.pitch);
     r.setAmDetector(S.amDet);
     r.setAmAuto(S.amAuto, S.amNr, 0, S.amEnh);
     r.setNoiseBlanker(S.nb && S.demod != dect2::GenWfm, S.nbDb);
     r.setVolume(a.volume); r.setMuted(a.muted);
-    r.setAudioFilters(S.afHp, S.afLp, S.afNotch);
-    r.setNoiseRemover(nrOffered(S.demod) && S.nrOn[S.demod], S.nrStr[S.demod] / 100.f);
     r.setListenHz(listenHz(a));
     r.setTransmissionGate(S.preRoll, S.txHang, channelIq(S.demod), true);
     if (isSw(a)) return;   // Shortwave has no extra channels: its decoders are the extra listeners
@@ -839,15 +820,13 @@ void tick(App& a) {
         x.setDemod(S.exDemod[i]);
         x.setWidthHz(S.width[S.exDemod[i]]);
         x.setChannelOffsetHz(S.exOff[i]);
-        x.setSquelch(S.sqOn, S.sqAuto, S.sqDb);
+        applySquelch(x, S.exDemod[i]);
         x.setAgc(S.agc, S.gainDb);
         x.setDeemphUs(S.exDemod[i] == dect2::GenNfm ? kDeemph[S.deNfm] : S.exDemod[i] == dect2::GenWfm ? kDeemph[S.deWfm] : 0);
         x.setCwPitchHz(S.pitch);
         x.setAmDetector(S.amDet);
         x.setAmAuto(S.amAuto, S.amNr, 0, S.amEnh);
         x.setNoiseBlanker(S.nb && S.exDemod[i] != dect2::GenWfm, S.nbDb);
-        x.setAudioFilters(S.afHp, S.afLp, S.afNotch);
-        x.setNoiseRemover(nrOffered(S.exDemod[i]) && S.nrOn[S.exDemod[i]], S.nrStr[S.exDemod[i]] / 100.f);
         x.setListenHz(a.freqMhz * 1e6 + S.exOff[i]);
         x.setTransmissionGate(S.preRoll, S.txHang, channelIq(S.exDemod[i]), true);
         dect2::GeneralTelemetry g;
@@ -871,6 +850,10 @@ void receiver(App& a) {
     if (t.noiseDb > -199) ImGui::Text("Noise in the channel %.1f dBFS", t.noiseDb); else ImGui::TextDisabled("Noise not measured yet");
     if (t.squelchDb > -199) ImGui::Text("Squelch threshold %.1f dBFS", t.squelchDb);
     if (t.demod <= dect2::GenWfm && t.squelchOpen) ImGui::Text("FM offset %+.0f Hz", t.cfoHz);
+    if (t.dmrHeard) {
+        ImGui::Text("DMR  CC %d  %s%u  <  %u  %s", t.dmrCc, t.dmrKind == 0 ? "TG " : "", t.dmrDst, t.dmrSrc, t.dmrEncrypted ? tr("encrypted (silent)") : "");
+        if (!t.dmrCodec) ImGui::TextDisabled("%s", tr("DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md)."));
+    }
     ImGui::Text("Audio %.1f dBFS", t.audioDb);
 }
 
@@ -1106,11 +1089,6 @@ void memoryStep(App& a, int dir) {
     if (best) memoryRecallApp(a, *best, true, note);
 }
 
-void audioRecordToggle(App& a) {
-    if (grx(a).recording()) grx(a).stopRecording();
-    else if (a.engine.running()) startRecording(a);
-}
-
 // the keys that tune: not while a text field has the keyboard, and never with a modifier (Alt+letter is the demodulators)
 void bandKeys(App& a) {
     ImGuiIO& io = ImGui::GetIO();
@@ -1129,7 +1107,7 @@ void bandKeys(App& a) {
             case genbands::KeyAct::Scan: if (generalScanHook) generalScanHook(a); break;
             case genbands::KeyAct::Lockout: if (generalLockoutHook) generalLockoutHook(a); break;
             case genbands::KeyAct::Bookmark: if (generalBookmarkHook) generalBookmarkHook(a); break;
-            case genbands::KeyAct::Record: audioRecordToggle(a); break;
+            case genbands::KeyAct::Record: toggleAudioRecording(a); break;
             case genbands::KeyAct::None: break;
         }
         return;
@@ -1169,6 +1147,21 @@ double gVfoMenuMhz = 0;   // where the right click landed (#568: Add notch here)
 
 }  // namespace (4.0 pieces; the sidebar sections and the bar follow, outside it)
 
+// #930: a key widens or narrows the listening filter: to the next preset of the demodulator, past the last one by 20 %
+void generalFilterStep(App& a, int dir) {
+    (void)a;
+    int np = 0;
+    const double* pr = dect2::generalWidthPresets(S.demod, np);
+    const double cur = S.width[S.demod];
+    double next = dir > 0 ? cur * 1.2 : cur / 1.2;
+    for (int i = 0; i < np; i++) {
+        if (dir > 0 && pr[i] > cur + 1) { next = pr[i]; break; }
+        if (dir < 0 && pr[np - 1 - i] < cur - 1) { next = pr[np - 1 - i]; break; }
+    }
+    S.width[S.demod] = dect2::generalClampWidth(S.demod, next);
+    save();
+}
+
 // ---- the sidebar sections of the 4.0 screen (general/general_panels.h)
 void generalSideRadio(App& a) {
     load();
@@ -1185,14 +1178,6 @@ void generalSideRadio(App& a) {
     ImGui::Spacing();
     ImGui::TextDisabled("(?) %s", tr("shortcuts"));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", shortcutHelp());
-    gSide = false;
-}
-
-void generalSideAudio(App& a) {
-    load();
-    gSide = true;
-    audioFiltersUi(a);
-    noiseRemoverUi(a);
     gSide = false;
 }
 
@@ -1287,33 +1272,6 @@ void generalBandRow(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)"));
 }
 
-// the round record button of the top bar: audio on a click, the radio's IQ on Shift+click; red with the elapsed time while it records
-void generalRecordButton(App& a) {
-    load();
-    const bool iq = a.engine.recordingStats().active;
-    const bool au = grx(a).recording();
-    const float d = ImGui::GetFrameHeight();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##grec", ImVec2(d, d));
-    const bool hov = ImGui::IsItemHovered();
-    if (ImGui::IsItemClicked()) {
-        if (ImGui::GetIO().KeyShift) toggleIqRecording(a); else audioRecordToggle(a);
-    }
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 c(p.x + d * 0.5f, p.y + d * 0.5f);
-    const bool on = iq || au;
-    dl->AddCircle(c, d * 0.36f, ImGui::GetColorU32(hov ? ImGuiCol_Text : ImGuiCol_TextDisabled), 0, 1.5f * gUi);
-    dl->AddCircleFilled(c, d * (on ? 0.24f : 0.16f), ImGui::ColorConvertFloat4ToU32(pal::badRed()));
-    if (hov) ImGui::SetTooltip("%s", tr("Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio."));
-    if (on) {
-        const double sec = iq ? a.engine.recordingStats().seconds : live(a) ? T(a).recordSec : 0.0;
-        char t[24];
-        snprintf(t, sizeof t, "%d:%02d", (int)sec / 60, (int)sec % 60);
-        ImGui::SameLine(0, 3 * gUi);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(pal::badRed(), "%s", t);
-    }
-}
 const char* generalShortcutHelp() { return shortcutHelp(); }
 
 void generalBar(App& a) {
@@ -1406,7 +1364,8 @@ void generalApiSetWidthHz(double hz) { load(); S.width[S.demod] = dect2::general
 double generalApiWidthHz() { load(); return S.width[S.demod]; }
 dect2::GeneralReceiver& generalRx(App& a) { return grx(a); }
 bool generalApiSetDemod(int d) { load(); if (d < 0 || d >= dect2::GenDemodCount) return false; setDemod(d); return true; }
-void generalApiSquelch(bool on, bool autoLevel, double db) { load(); S.sqOn = on; S.sqAuto = autoLevel; if (db > -140 && db < 20) S.sqDb = (float)db; save(); }
+bool generalToneSquelch() { load(); return toneOn(S.demod); }
+void generalApiSquelch(bool on, bool autoLevel, double db, const std::string& tone) { load(); S.sqTone = on && !tone.empty(); if (S.sqTone) { S.tone = tone; autoLevel = true; } S.sqOn = on; S.sqAuto = autoLevel; if (db > -140 && db < 20) S.sqDb = (float)db; save(); }
 bool generalApiRecord(App& a, bool on, std::string& err) {
     load();
     if (!on) { grx(a).stopRecording(); return true; }
@@ -1425,8 +1384,10 @@ const bool gGenOptions = [] {
                         [](App&, const std::string& v) { load(); setDemod(std::clamp((int)numV(v, S.demod), 0, (int)dect2::GenDemodCount - 1)); save(); }});
     MemoryOptionReg r2({"genWidthHz", is, [](const App&) { load(); return numS(S.width[S.demod]); },
                         [](App&, const std::string& v) { load(); S.width[S.demod] = dect2::generalClampWidth(S.demod, numV(v, S.width[S.demod])); save(); }});
-    MemoryOptionReg r3({"genSquelch", is, [](const App&) { load(); return std::string(S.sqOn ? (S.sqAuto ? "auto" : "level") : "off"); },
-                        [](App&, const std::string& v) { load(); S.sqOn = v != "off"; S.sqAuto = v != "level"; save(); }});
+    MemoryOptionReg r3({"genSquelch", is, [](const App&) { load(); return std::string(S.sqTone ? "tone" : S.sqOn ? (S.sqAuto ? "auto" : "level") : "off"); },
+                        [](App&, const std::string& v) { load(); S.sqOn = v != "off"; S.sqAuto = v != "level"; S.sqTone = v == "tone"; save(); }});
+    MemoryOptionReg r3t({"genTone", is, [](const App&) { load(); return S.tone; },
+                         [](App&, const std::string& v) { load(); dect2::GeneralTone t; if (dect2::generalParseTone(v, t)) { S.tone = dect2::generalToneName(t); save(); } }});
     MemoryOptionReg r4({"genSquelchDb", is, [](const App&) { load(); return numS(S.sqDb); },
                         [](App&, const std::string& v) { load(); S.sqDb = (float)std::clamp(numV(v, S.sqDb), -130.0, 0.0); save(); }});
     MemoryOptionReg r5({"genAgc", is, [](const App&) { load(); return std::string(S.agc ? "1" : "0"); }, [](App&, const std::string& v) { load(); S.agc = v == "1"; save(); }});
@@ -1590,6 +1551,7 @@ void generalPlotMouse(App& a, int plotId) {
         return;
     }
     if (!hov) return;
+    if (generalAutoHovered()) { gPressOnPlot = false; return; }   // the mouse is on a suggested-mode badge (its Decode / X): that press is the badge's, nothing tunes (#989)
     // a right click on the VFO band: its menu (the demodulators and the filter presets), instead of the spectrum's own
     if (hit != genlayout::Hit::None && dragtune::menuOpens(specDragTunes(a) ? dragtune::Tune : dragtune::Pan, ImGui::IsMouseClicked(ImGuiMouseButton_Right),
                                                            ImGui::IsMouseReleased(ImGuiMouseButton_Right), std::sqrt(ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right]))) {
@@ -1620,7 +1582,7 @@ void generalPlotMouse(App& a, int plotId) {
         if (ImGui::IsMouseReleased(0)) return;   // a release here is the end of a pan of the scale, not a click
     }
     const ImVec2 dd = ImGui::GetMouseDragDelta(0, 0);
-    if (genlayout::plotClickTunes(gPressOnPlot, ImGui::IsMouseReleased(0), S.dragged, dd.x, dd.y)) { gPressOnPlot = false; setListen(a, to, a.centreTuning); return; }
+    if (genlayout::plotClickTunes(gPressOnPlot, ImGui::IsMouseReleased(0), S.dragged, dd.x, dd.y, generalAutoHovered())) { gPressOnPlot = false; setListen(a, to, a.centreTuning); return; }
     if (std::fabs(to - listenHz(a)) > 0.5) {
         const double lx[2] = {to / 1e6, to / 1e6}, ly[2] = {lim.Y.Min, lim.Y.Max};
         plt::Spec ls; ls.LineColor = ImVec4(0.95f, 0.25f, 0.25f, 0.5f); ls.LineWeight = 1.f;

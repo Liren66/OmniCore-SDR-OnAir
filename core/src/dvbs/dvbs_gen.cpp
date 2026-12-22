@@ -5,6 +5,7 @@
 #include "dvbs_simd.h"
 #include "dvbs_vlsnr.h"
 #include "dect2/dsp/dsp_compat.h"
+#include <random>
 #include <algorithm>
 #include <cmath>
 #include <cstring>

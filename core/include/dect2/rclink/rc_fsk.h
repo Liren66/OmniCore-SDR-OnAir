@@ -45,6 +45,10 @@ private:
     std::vector<cf32> hist_;
     std::vector<float> win_, floor_, power_, smooth_;
     std::vector<cf32> fft_;
+    std::vector<std::array<int, 2>> swaps_;   // the bit-reversal swaps of the FFT
+    std::vector<cf32> tw_;                    // the twiddles of every stage, one after the other (len / 2 for stage len)
+    std::vector<int> shifted_;                // bin i of the shifted spectrum -> FFT bin, its neighbours below and above
+    std::vector<std::array<int, 2>> segs_;    // the lit runs of one frame
     std::vector<Open> open_;
     bool floorSet_ = false;
 };

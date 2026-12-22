@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <string>
 #include <vector>
@@ -126,7 +127,6 @@ constexpr double kBandSec = 1.5;      // pre-rendered band; a sweep is a window 
 constexpr double kWinSec = 0.9;       // one look: the proofs need this much (test_hunt uses 0.9 s)
 constexpr double kMaxStartSec = 0.5;  // the POCSAG sync word starts at 0.48 s of the band: windows start before it
 constexpr double kThresholdDb = 10;   // HuntConfig default
-constexpr int kKeep = 4;              // the hunt keeps the best four candidates per look
 
 // The mode targets and where their real carrier sits (offset from the centre). Each mode is hunted in turn on the same band.
 struct ModeCase { const char* id; double realOffHz; };
@@ -185,9 +185,14 @@ int main() {
 
     ModeStats st[kNumModes];
     std::mt19937_64 rng(42);
+    int shard = 1, shards = 1;   // ONAIR_TEST_SHARD=k/N: every N-th sweep (one process took over 50 min for all of them on a CI runner)
+    if (const char* e = std::getenv("ONAIR_TEST_SHARD")) std::sscanf(e, "%d/%d", &shard, &shards);
     for (int sw = 0; sw < kSweeps; sw++) {
-        const size_t start = (size_t)(rng() % maxStart);
+        const size_t start = (size_t)(rng() % maxStart);   // drawn for every sweep, so the shards together look at the same places as one run
+        if (sw % std::max(1, shards) != shard - 1) continue;
         const cf32* win = iqBand.data() + start;
+        // the window's power spectrum once for every mode, as the hunt does (it computed the same spectrum again for each mode)
+        const std::vector<double> sp = hopPower(win, nWin);
         for (size_t m = 0; m < kNumModes; m++) {
             const HuntTarget* t = huntTarget(kModes[m].id);
             CHECK(t != nullptr);
@@ -197,14 +202,14 @@ int main() {
             const double tgtHz = kCentre + kModes[m].realOffHz;
             const auto t0 = std::chrono::steady_clock::now();
 
-            // stage 1: candidates by power and width; snap to the raster and keep the best few, as the hunt does
-            auto cands = huntLook(win, nWin, kRate, *t, t->bwHz, kThresholdDb);
+            // stage 1: candidates by power and width, snapped to the raster. The hunt tries four a look and passes over those that failed before,
+            // so it comes to the weaker ones in time; here every one of them is proven in every sweep (the weak AM station is behind five spurs).
+            auto cands = huntLookPower(sp, kRate, *t, t->bwHz, kThresholdDb);
             std::vector<HuntCandidate> keep;
             for (auto c : cands) {
                 const double fs = std::round((kCentre + c.offHz) / t->rasterHz) * t->rasterHz;
                 c.offHz = fs - kCentre;
                 keep.push_back(c);
-                if ((int)keep.size() >= kKeep) break;
             }
             s.cands += (long)keep.size();
 
@@ -214,6 +219,7 @@ int main() {
                 const bool atTarget = std::fabs(kCentre + c.offHz - tgtHz) <= t->bwHz;
                 if (!atTarget) s.falseCands++;
                 const Proof pr = proveTarget(*t, win, nWin, kRate, c.offHz);
+                if (s.sweeps == 1) printf("  %s, first sweep: candidate %+.0f Hz, %.1f dB, proof %s: %s\n", kModes[m].id, c.offHz, c.snrDb, pr.ok ? "yes" : "no", pr.what.c_str());
                 if (!pr.ok) continue;
                 s.holds++;
                 if (atTarget) { s.trueHolds++; held = true; }

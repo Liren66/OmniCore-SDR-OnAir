@@ -13,6 +13,7 @@
 #include "dect2/wxsat/wxsat_proto.h"
 #include "dect2/wxsat/wxsat_rx.h"
 #include "dect2/wxsat/wxsat_tel.h"
+#include <random>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,7 +43,8 @@ int trialsDefault(int n) { const char* e = getenv("ONAIR_SENS41_TRIALS"); return
 
 struct Case { Mode m; std::shared_ptr<const Sig> base; double power = 0; size_t trialN = 0, maxOff = 0; double ref = 1; };   // the signal is shared by the 4.0 and 4.1 cases
 
-double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+// the signal of one trial, as the receiver gets it
+Sig trialSignal(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
     std::mt19937 rng((uint32_t)(seed ^ (seed >> 32)));
     const size_t off = C.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % C.maxOff) : 0;
     const Sig& B = *C.base;
@@ -53,10 +55,16 @@ double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, bool nois
     std::uniform_real_distribution<double> U(0, 2 * M_PI);
     shift(x, cfoHz, C.m.rate, U(rng));
     addNoise(x, C.power * (C.m.rate / C.m.bwHz) / std::pow(10.0, snrDb / 10), rng);
+    return x;
+}
+double decode(const Case& C, const Sig& x) {
     auto s = C.m.make(C.m.rate);
     for (size_t o = 0; o < x.size(); o += 65536) s->feed(x.data() + o, std::min<size_t>(65536, x.size() - o));
     s->finish();
     return s->poll().good;
+}
+double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+    return decode(C, trialSignal(C, snrDb, cfoHz, sroPpm, noiseOnly, seed));
 }
 
 Mode findMode(const char* id) {
@@ -82,11 +90,16 @@ Case withMake(const Case& c, Factory f) {
     C.ref = std::max(1.0, trial(C, 60, 0, 0, false, 77));
     return C;
 }
+uint64_t trialSeed(double snr, int i, uint64_t salt) { return mix64(salt * 1000 + (uint64_t)((snr + 50) * 10) + (uint64_t)i * 7919); }
 double frac(const Case& C, double snr, double cfo, double sro, int n, uint64_t salt, double ref = 0) {
     double s = 0;
     if (ref <= 0) ref = C.ref;
-    for (int i = 0; i < n; i++) s += std::min(1.0, trial(C, snr, cfo, sro, false, mix64(salt * 1000 + (uint64_t)((snr + 50) * 10) + (uint64_t)i * 7919)) / ref);
+    for (int i = 0; i < n; i++) s += std::min(1.0, trial(C, snr, cfo, sro, false, trialSeed(snr, i, salt)) / ref);
     return s / n;
+}
+// do the two cases get the same signal in a trial (they differ in the receiver only)?
+bool sameSignal(const Case& a, const Case& b) {
+    return a.base == b.base && a.trialN == b.trialN && a.maxOff == b.maxOff && a.power == b.power && a.m.rate == b.m.rate && a.m.bwHz == b.m.bwHz;
 }
 double falses(const Case& C, int n, uint64_t salt) {
     double f = 0;
@@ -100,7 +113,15 @@ double curve(const char* name, const Case& oldC, const Case& newIn, const std::v
     double gain = 0;
     printf("%-14s carrier %+6.0f Hz clock %3.0f ppm (clean units %.0f / %.0f):", name, cfo, sro, oldC.ref, newIn.ref);
     for (double snr : snrs) {
-        const double a = frac(oldC, snr, cfo, sro, n, salt), b = frac(newC, snr, cfo, sro, n, salt, oldC.ref);
+        double a = 0, b = 0;
+        if (sameSignal(oldC, newC)) {   // each trial's signal made once and given to both: making it takes longer than decoding it
+            for (int i = 0; i < n; i++) {
+                const Sig x = trialSignal(oldC, snr, cfo, sro, false, trialSeed(snr, i, salt));
+                a += std::min(1.0, decode(oldC, x) / oldC.ref);
+                b += std::min(1.0, decode(newC, x) / oldC.ref);
+            }
+            a /= n; b /= n;
+        } else { a = frac(oldC, snr, cfo, sro, n, salt); b = frac(newC, snr, cfo, sro, n, salt, oldC.ref); }
         printf("  %g dB %.0f->%.0f %%", snr, 100 * a, 100 * b);
         gain += b - a;
     }

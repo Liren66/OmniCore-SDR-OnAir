@@ -7,12 +7,35 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 namespace dect2::tetra {
 
 namespace {
 uint64_t take(const Bits& b, size_t& p, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v = v << 1 | (b[p++] & 1); return v; }
 void put(Bits& b, uint64_t v, int n) { for (int i = n - 1; i >= 0; i--) b.push_back((uint8_t)((v >> i) & 1)); }
+// #973: a payload that is plain ASCII (some systems send text under their own protocol identifier or coding scheme): the text, after up to
+// `maxSkip` header octets. Every octet must be printable (or CR / LF / TAB; NUL padding at the end is dropped) and at least 3 must be left, so
+// binary data stays hex. skipped: the header octets passed over.
+bool asciiPayload(const Bits& b, size_t at, size_t n, int maxSkip, std::string& out, int& skipped) {
+    const size_t nb = n / 8;
+    std::vector<uint8_t> d(nb);
+    for (size_t i = 0; i < nb; i++) { uint8_t v = 0; for (int k = 0; k < 8; k++) v = (uint8_t)(v << 1 | (b[at + 8 * i + k] & 1)); d[i] = v; }
+    size_t end = nb;
+    while (end > 0 && d[end - 1] == 0) end--;
+    for (int s = 0; s <= maxSkip && (size_t)s + 3 <= end; s++) {
+        bool ok = true;
+        for (size_t i = (size_t)s; i < end && ok; i++) ok = (d[i] >= 0x20 && d[i] < 0x7F) || d[i] == '\r' || d[i] == '\n' || d[i] == '\t';
+        if (!ok) continue;
+        out.assign(d.begin() + s, d.begin() + (long)end);
+        for (char& c : out) if (c == '\r' || c == '\t') c = ' ';
+        skipped = s;
+        return true;
+    }
+    return false;
+}
+
 // a payload whose layout is not decoded: the PID, the bit count and the n bits from `at` as hex bytes (the last byte padded with zero bits)
 std::string pidHex(const Bits& b, size_t at, size_t n, int pid) {
     char head[48]; snprintf(head, sizeof head, "PID 0x%02X, %zu bits: ", (unsigned)pid, n);
@@ -25,6 +48,99 @@ std::string pidHex(const Bits& b, size_t at, size_t n, int pid) {
         s += h;
     }
     return s;
+}
+// SDS-TRANSFER (EN 300 392-2 table 29.14) from its message type: passes q over the header to the user data. False when it is another message
+// type or cut short. The forward address is any of table 29.18: short number, SSI, TSI or an external subscriber number (a digit count, 4 bits
+// a digit, a dummy digit after an odd count).
+bool tlTransfer(const Bits& b, size_t& q, size_t end, int& msgRef) {
+    if (q + 16 > end) return false;
+    if (take(b, q, 4) != 0) return false;            // message type 0: SDS-TRANSFER
+    take(b, q, 3);                                    // delivery report request, service selection / short form report
+    const bool stored = take(b, q, 1);
+    msgRef = (int)take(b, q, 8);
+    if (!stored) return true;
+    if (q + 8 > end) return false;
+    take(b, q, 5);                                    // validity period
+    const int fat = (int)take(b, q, 3);
+    size_t al;
+    if (fat == 0) al = 8;
+    else if (fat == 1) al = 24;
+    else if (fat == 2) al = 48;
+    else if (fat == 7) al = 0;
+    else if (fat == 3) {
+        if (q + 8 > end) return false;
+        const size_t n = (size_t)take(b, q, 8);
+        al = 4 * (n + (n & 1));
+    } else return false;
+    if (q + al > end) return false;
+    q += al;
+    return true;
+}
+// "timestamp used" and the text coding scheme (tables 29.28, 29.45, 29.48), then the timestamp when it is used: q ends on what follows
+bool tsTcs(const Bits& b, size_t& q, size_t end, int& tcs) {
+    if (q + 8 > end) return false;
+    const bool ts = take(b, q, 1);
+    tcs = (int)take(b, q, 7);
+    if (ts) { if (q + 24 > end) return false; q += 24; }
+    return true;
+}
+// the text from q to end in coding scheme tcs; a scheme not decoded here: plain ASCII as text, else "coding N, hex ..."
+std::string textOf(const Bits& b, size_t q, size_t end, int tcs) {
+    std::string t;
+    int skip = 0;
+    if (decodeSdsText(b, q, end - q, tcs, t) || asciiPayload(b, q, end - q, 0, t, skip)) return t;
+    t = "coding " + std::to_string(tcs) + ", hex";
+    for (size_t i = q; i + 8 <= end; i += 8) { size_t k = i; char h[4]; snprintf(h, sizeof h, " %02X", (unsigned)take(b, k, 8)); t += h; }
+    return t;
+}
+std::string partText(int seq, int count) { char s[48]; snprintf(s, sizeof s, "part %d of %d", seq, count); return s; }
+// the user data header (tables 29.45 to 29.47) from its length octet, then the text: a concatenated text message header (clause 29.5.10, an
+// 8-bit or 16-bit reference, the number of parts and this part's number) makes the message a part
+bool udhText(const Bits& b, size_t q, size_t end, int tcs, SdsMsg& o) {
+    if (q + 8 > end) return false;
+    const size_t udhl = 8 * (size_t)take(b, q, 8);    // octets of header elements after this length octet
+    const size_t hend = q + udhl;
+    if (hend > end) return false;
+    while (q + 16 <= hend) {
+        const int id = (int)take(b, q, 8);
+        const size_t len = 8 * (size_t)take(b, q, 8);
+        if (q + len > hend) return false;
+        if ((id == 0 && len == 24) || (id == 8 && len == 32)) {
+            size_t k = q;
+            const int ref = (int)take(b, k, id == 0 ? 8 : 16), count = (int)take(b, k, 8), seq = (int)take(b, k, 8);
+            if (count > 0 && seq >= 1 && seq <= count) {   // a count of 0: the element is ignored (clause 29.5.11.8)
+                o.partKind = 1; o.partRef = id == 8 ? 0x10000 | ref : ref; o.partCount = count; o.partSeq = seq;
+            }
+        }
+        q += len;
+    }
+    q = hend;
+    o.kind = "text";
+    o.text = textOf(b, q, end, tcs);
+    if (o.partKind) o.source = partText(o.partSeq, o.partCount);
+    return true;
+}
+// the whole user data of a concatenated SDS (clause 29.5.14.12): under a text PID the text SDU without any SDS-TL header (0x02 / 0x09: the
+// reserved bit and the coding scheme; 0x82 / 0x89 / 0x8A: the timestamp flag, coding scheme and timestamp); any other PID is read as a
+// D-SDS-DATA with that PID would be
+bool decodeInner(const Bits& ud, int innerPid, int issi, SdsMsg& o) {
+    if (innerPid < 0 || innerPid == 0x0C || innerPid == 0x8C) return false;
+    const bool text = innerPid == 0x02 || innerPid == 0x09 || innerPid == 0x82 || innerPid == 0x89 || innerPid == 0x8A;
+    if (text) {
+        size_t q = 0;
+        int tcs = 0;
+        if (innerPid < 0x80) { if (ud.size() < 8) return false; q = 1; tcs = (int)take(ud, q, 7); }
+        else if (!tsTcs(ud, q, ud.size(), tcs)) return false;
+        o = SdsMsg();
+        o.valid = true; o.callingIssi = issi; o.dataType = 3; o.pid = innerPid;
+        if (innerPid == 0x8A) return udhText(ud, q, ud.size(), tcs, o);
+        o.kind = "text"; o.text = textOf(ud, q, ud.size(), tcs);
+        return true;
+    }
+    if (ud.size() + 8 > 2047) return false;           // longer than one D-SDS-DATA can say: shown as hex by the caller
+    if (!parseSdsData(buildSdsData(issi < 0 ? 0 : issi, ud, innerPid), o)) return false;
+    o.callingIssi = issi;
+    return true;
 }
 int64_t signedOf(uint64_t v, int n) { return (v & (1ull << (n - 1))) ? (int64_t)v - (int64_t)(1ull << n) : (int64_t)v; }
 const int kErrM[8] = {2, 20, 200, 2000, 20000, 200000, 1000000, -1};   // position error upper bounds (code 7 unknown)
@@ -234,14 +350,85 @@ bool parseSdsData(const Bits& b, SdsMsg& o) {
         } else if ((o.pid == 0x02 || o.pid == 0x09) && rest >= 8) {
             const int tcs = (int)(take(b, p, 8) & 0x7F);   // reserved bit, then the text coding scheme (table 29.29)
             std::string t;
-            if (!decodeSdsText(b, p, rest - 8, tcs, t)) {  // a scheme not decoded here: the bytes as hex
+            int skip = 0;
+            if (!decodeSdsText(b, p, rest - 8, tcs, t) && !asciiPayload(b, p, rest - 8, 0, t, skip)) {  // a scheme not decoded here: plain ASCII as text, else hex
                 t = "coding " + std::to_string(tcs) + ", hex";
                 for (size_t i = 0; i + 8 <= rest - 8; i += 8) { char h[4]; snprintf(h, sizeof h, " %02X", (unsigned)take(b, p, 8)); t += h; }
             }
             o.kind = "text"; o.text = t;
             decoded = true;
+        } else if ((o.pid == 0x82 || o.pid == 0x89 || o.pid == 0x8A) && rest >= 4) {
+            // text messaging over the SDS transport layer (EN 300 392-2 clause 29.4.2): SDS-TRANSFER (message type, delivery report request,
+            // service selection, storage, message reference, when stored the validity and forward address), then the timestamp flag, the text
+            // coding scheme, the timestamp and the text; PID 0x8A puts a user data header before the text (one part of a long text, #973)
+            size_t q = p;
+            const size_t end = p + rest;
+            size_t k = p;
+            const int mt = (int)take(b, k, 4);
+            int ref = -1, tcs = 0;
+            if (mt == 0) {
+                if (tlTransfer(b, q, end, ref) && tsTcs(b, q, end, tcs)) {
+                    o.msgRef = ref;
+                    if (o.pid == 0x8A) decoded = udhText(b, q, end, tcs, o);
+                    else {
+                        std::string t;
+                        int skip = 0;
+                        if (decodeSdsText(b, q, end - q, tcs, t) || asciiPayload(b, q, end - q, 0, t, skip)) { o.kind = "text"; o.text = t; decoded = true; }
+                    }
+                }
+            } else if ((mt == 1 || mt == 2) && rest >= 4 + 4 + 16) {   // SDS-REPORT / SDS-ACK: 4 control bits, the delivery status, the message reference
+                q = k;
+                take(b, q, 4);
+                const int status = (int)take(b, q, 8);
+                o.msgRef = (int)take(b, q, 8);
+                char t[80]; snprintf(t, sizeof t, "%s: message %d, delivery status 0x%02X", mt == 1 ? "delivery report" : "acknowledgement", o.msgRef, (unsigned)status);
+                o.text = t; decoded = true;
+            }
+        } else if ((o.pid == 0x0C || o.pid == 0x8C) && rest >= 24) {
+            // a concatenated SDS (clause 29.5.14, #973): with PID 0x8C the SDS-TRANSFER header first, then the concatenation control (table
+            // 29.60: PDU type 0, reference type, the reference extension when present, the short reference, the number of parts, this part's
+            // number), the protocol identifier of the whole message in part 1, then this part's share of the user data
+            size_t q = p;
+            const size_t end = p + rest;
+            int ref = -1;
+            const bool tlOk = o.pid == 0x0C || tlTransfer(b, q, end, ref);
+            if (o.pid == 0x8C && tlOk) o.msgRef = ref;
+            if (tlOk && q + 8 + 16 <= end && take(b, q, 3) == 0) {
+                const bool extRef = take(b, q, 1);
+                int cref = 0;
+                bool ok = true;
+                if (extRef) { if (q + 8 + 4 + 16 > end) ok = false; else cref = (int)take(b, q, 8) << 4; }
+                if (ok) {
+                    cref |= (int)take(b, q, 4);
+                    const int count = (int)take(b, q, 8), seq = (int)take(b, q, 8);
+                    int inner = -1;
+                    if (seq == 1) { if (q + 8 > end) ok = false; else inner = (int)take(b, q, 8); }
+                    if (ok && count >= 1 && seq >= 1 && seq <= count) {
+                        o.partKind = 2; o.partRef = cref; o.partCount = count; o.partSeq = seq; o.innerPid = inner;
+                        o.partBits.assign(b.begin() + (long)q, b.begin() + (long)end);
+                        // the part alone: part 1 decodes as far as it goes, a later part as ASCII when it is plain text
+                        SdsMsg one;
+                        std::string t;
+                        int skip = 0;
+                        if (seq == 1 && decodeInner(o.partBits, inner, o.callingIssi, one) && one.kind == "text") { o.kind = "text"; o.text = one.text; }
+                        else if (asciiPayload(b, q, end - q, 0, t, skip)) { o.kind = "text"; o.text = t; }
+                        else o.text = "waiting for the other parts";
+                        o.source = partText(seq, count);
+                        decoded = true;
+                    }
+                }
+            }
         }
-        // any other protocol identifier, or a payload that did not decode: the raw bits as hex, not dots
+        // any other protocol identifier: plain ASCII as text (after at most 2 header octets), else the raw bits as hex, not dots. Not for the
+        // identifiers that are binary by definition (EN 300 392-2 table 29.21): OTAK key management (1), end-to-end encrypted (8), location (10)
+        if (!decoded && rest >= 24 && o.pid != 0x01 && o.pid != 0x08 && o.pid != 0x0A && o.pid != 0x0C && o.pid != 0x8C) {
+            std::string t;
+            int skip = 0;
+            if (asciiPayload(b, payloadAt, rest, 2, t, skip)) {
+                char s[64]; snprintf(s, sizeof s, "PID 0x%02X, ASCII text", (unsigned)o.pid);
+                o.kind = "text"; o.text = t; o.source = s; decoded = true;
+            }
+        }
         if (!decoded && rest > 0) o.text = pidHex(b, payloadAt, rest, o.pid);
     }
     return true;
@@ -318,6 +505,99 @@ Bits buildSdsText(int issi, const std::string& s) {
     put(ud, 1, 8);   // coding scheme: ISO 8859-1
     for (char c : s) put(ud, (uint8_t)c, 8);
     return buildSdsData(issi, ud, 0x02);
+}
+
+namespace {
+void putTransfer(Bits& b, int msgRef) { put(b, 0, 4); put(b, 0, 2); put(b, 0, 1); put(b, 0, 1); put(b, (uint64_t)msgRef & 0xFF, 8); }   // not stored
+}
+
+Bits buildSdsTlText(int issi, int msgRef, int tcs, const std::vector<uint8_t>& text) {
+    Bits ud;
+    putTransfer(ud, msgRef);
+    put(ud, 0, 1); put(ud, (uint64_t)tcs & 0x7F, 7);
+    for (uint8_t c : text) put(ud, c, 8);
+    return buildSdsData(issi, ud, 0x82);
+}
+
+std::vector<Bits> buildSdsUdhText(int issi, int msgRef, int ref, int tcs, const std::vector<std::vector<uint8_t>>& segments) {
+    std::vector<Bits> out;
+    for (size_t i = 0; i < segments.size(); i++) {
+        Bits ud;
+        putTransfer(ud, msgRef + (int)i);
+        put(ud, 0, 1); put(ud, (uint64_t)tcs & 0x7F, 7);
+        put(ud, 5, 8);                                                  // header length: one element of 2 + 3 octets
+        put(ud, 0, 8); put(ud, 3, 8);                                   // concatenated text message, 8-bit reference
+        put(ud, (uint64_t)ref & 0xFF, 8); put(ud, segments.size(), 8); put(ud, i + 1, 8);
+        for (uint8_t c : segments[i]) put(ud, c, 8);
+        out.push_back(buildSdsData(issi, ud, 0x8A));
+    }
+    return out;
+}
+
+std::vector<Bits> buildSdsConcat(int issi, bool tl, int msgRef, int ref, int innerPid, const Bits& userData, size_t partOctets) {
+    std::vector<Bits> out;
+    const size_t per = std::max<size_t>(1, partOctets) * 8;
+    const size_t n = std::max<size_t>(1, (userData.size() + per - 1) / per);
+    for (size_t i = 0; i < n; i++) {
+        Bits ud;
+        if (tl) putTransfer(ud, msgRef + (int)i);
+        const bool ext = ref > 15;
+        put(ud, 0, 3); put(ud, ext, 1);
+        if (ext) put(ud, (uint64_t)(ref >> 4) & 0xFF, 8);
+        put(ud, (uint64_t)ref & 15, 4); put(ud, n, 8); put(ud, i + 1, 8);
+        if (i == 0) put(ud, (uint64_t)innerPid, 8);
+        const size_t a = i * per, e = std::min(userData.size(), a + per);
+        ud.insert(ud.end(), userData.begin() + (long)a, userData.begin() + (long)e);
+        out.push_back(buildSdsData(issi, ud, tl ? 0x8C : 0x0C));
+    }
+    return out;
+}
+
+std::vector<uint8_t> packSds7bit(const std::string& ascii) {
+    const size_t nbits = ascii.size() * 7;
+    std::vector<uint8_t> o((nbits + 7) / 8, 0);
+    for (size_t k = 0; k < ascii.size(); k++)
+        for (int j = 0; j < 7; j++) { const size_t bit = 7 * k + (size_t)j; o[bit / 8] |= (uint8_t)((((uint8_t)ascii[k] >> j) & 1) << (bit % 8)); }
+    return o;
+}
+
+bool SdsJoin::add(const SdsMsg& m, int to, double now, SdsMsg& whole) {
+    if (m.partKind == 0 || m.partCount < 1 || m.partSeq < 1 || m.partSeq > m.partCount) return false;
+    open_.erase(std::remove_if(open_.begin(), open_.end(), [&](const Open& e) { return now - e.t0 > kLifeSec || now < e.t0; }), open_.end());
+    auto it = std::find_if(open_.begin(), open_.end(), [&](const Open& e) {
+        return e.kind == m.partKind && e.issi == m.callingIssi && e.to == to && e.ref == m.partRef && e.count == m.partCount;
+    });
+    if (it == open_.end()) {
+        if (open_.size() >= 32) open_.erase(open_.begin());   // the oldest unfinished message gives way
+        Open e;
+        e.kind = m.partKind; e.issi = m.callingIssi; e.to = to; e.ref = m.partRef; e.count = m.partCount; e.t0 = now;
+        e.have.assign((size_t)m.partCount, 0); e.texts.resize((size_t)m.partCount); e.bits.resize((size_t)m.partCount);
+        open_.push_back(std::move(e));
+        it = open_.end() - 1;
+    }
+    Open& e = *it;
+    const size_t k = (size_t)m.partSeq - 1;
+    if (e.have[k]) return false;
+    e.have[k] = 1; e.texts[k] = m.text; e.bits[k] = m.partBits;
+    if (m.partSeq == 1) e.innerPid = m.innerPid;
+    if (std::find(e.have.begin(), e.have.end(), 0) != e.have.end()) return false;
+    if (e.kind == 1) {
+        whole = SdsMsg();
+        whole.valid = true; whole.callingIssi = e.issi; whole.dataType = 3; whole.pid = 0x8A; whole.kind = "text";
+        for (const std::string& t : e.texts) whole.text += t;
+    } else {
+        Bits all;
+        for (const Bits& p : e.bits) all.insert(all.end(), p.begin(), p.end());
+        if (!decodeInner(all, e.innerPid, e.issi, whole)) {
+            whole = SdsMsg();
+            whole.valid = true; whole.callingIssi = e.issi; whole.dataType = 3; whole.pid = e.innerPid; whole.kind = "status / data";
+            whole.text = pidHex(all, 0, all.size(), e.innerPid);
+        }
+    }
+    char src[64]; snprintf(src, sizeof src, "joined from %d parts", e.count);
+    whole.source = whole.source.empty() ? std::string(src) : whole.source + ", " + src;
+    open_.erase(it);
+    return true;
 }
 
 } // namespace dect2::tetra

@@ -8,10 +8,10 @@
 #include <string>
 
 namespace rxbar {
-// the label "1 · ADS-B · 1090.000 MHz"; the mode name is what gives way first (see ellipsize)
+// the label "1: ADS-B 1090.000"; the mode name is what gives way first (see ellipsize)
 inline std::string label(int rx, const char* mode, double mhz) {
     char b[160];
-    snprintf(b, sizeof b, "%d \xC2\xB7 %s \xC2\xB7 %.3f MHz", rx, mode, mhz);
+    snprintf(b, sizeof b, "%d: %s %.3f", rx, mode, mhz);
     return b;
 }
 // cut s to at most maxChars UTF-8 characters, ending in "..." (an ellipsis character) when cut; never splits a multi-byte character

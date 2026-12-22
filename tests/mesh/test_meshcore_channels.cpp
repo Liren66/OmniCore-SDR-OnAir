@@ -20,9 +20,9 @@ int main() {
         const std::string n = e.name;
         CHECK(n.size() >= 2 && n[0] == '#', "entry %d '%s' is not a hashtag channel", i, e.name);
         CHECK(seen.insert(std::string(e.country) + n).second, "entry %d '%s' repeats in %s", i, e.name, e.country);
-        Channel c;
+        meshcore::Channel c;
         std::string why;
-        CHECK(makeChannel(n, "", c, &why), "entry %d '%s' refused: %s", i, e.name, why.c_str());
+        CHECK(meshcore::makeChannel(n, "", c, &why), "entry %d '%s' refused: %s", i, e.name, why.c_str());
     }
     const auto countries = meshCoreKnownCountries();
     CHECK(countries.size() > 5, "countries %zu", countries.size());

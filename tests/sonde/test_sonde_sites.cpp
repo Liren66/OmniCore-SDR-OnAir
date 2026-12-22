@@ -4,6 +4,8 @@
 // Radiosonde sites (round 4 #39): two launches 2 km apart are one site, one 40 km away another, a sonde first heard at 9 km is no launch,
 // landings after a burst go to their site (not one still in the air, not one without a burst), renaming, the saved text.
 #include "dect2/sonde/sonde_sites.h"
+#include <cmath>
+#include <string>
 #include "../common/test_util.h"
 using namespace dect2;
 
@@ -36,6 +38,16 @@ int main() {
     CHECK(r.sites()[0].launchTimes.size() == 2 && r.sites()[0].launchTimes[0] == t, "launch times kept and read back");
     r.update({flight("D1", 54.70, 25.31, 100, false, false)}, t + 9000);
     CHECK(r.sites()[0].launches == 3 && r.sites().size() == 2, "new launch at a known site after loading");
+    {   // atof reads nan / inf and huge numbers: those never enter the lists, and only the last 80 of a list stay
+        std::string txt = "S\t1\tSite 1\t52.80\t9.90\t12\t1800000000\nB\t1\tnan\nB\t1\t1e9\nB\t1\tinf\nB\t1\t-5\nF\t1\tnan\nF\t1\t99\nC\t1\t0.1\nC\t1\t5.5\n";
+        for (int i = 0; i < 200; i++) txt += "B\t1\t" + std::to_string(30000 + i) + "\n";
+        SondeSites q; q.parse(txt);
+        const SondeSite& z = q.sites()[0];
+        bool ok = z.burstsM.size() == 80;
+        for (float v : z.burstsM) ok = ok && std::isfinite(v) && v >= 3000 && v <= 45000;
+        CHECK(ok && z.burstsM.back() == 30199 && z.burstsM.front() == 30120, "bad burst values dropped, the last 80 kept (%zu)", z.burstsM.size());
+        CHECK(z.fallK.empty() && z.climbMs.size() == 1 && z.climbMs[0] == 5.5f, "K and climb ranges (%zu, %zu)", z.fallK.size(), z.climbMs.size());
+    }
     // 4.0: names from the known launch sites (built-in IGRA 2 list, the user's file) instead of "Site 1"
     KnownSondeSites known;
     CHECK(known.all().size() > 500, "built-in list (%zu sites)", known.all().size());

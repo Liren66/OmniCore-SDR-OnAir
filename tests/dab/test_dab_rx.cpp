@@ -5,6 +5,7 @@
 // and decodes the audio of every service to the right tones (DAB+ AAC-LC at 48 and 32 kHz, a DAB+ melody, DAB MP2). Then the impairments: a C/N sweep, carrier
 // offsets, clock offsets, the sample rates of the radios and chunk sizes from 1 to 65536 samples. The signal is rounded to 8 bits like the source does.
 #include "dect2/dab/dab.h"
+#include "dect2/drm/drm_usac_ext.h"
 #include "dect2/dab/dab_gen.h"
 #include "../common/jobs.h"
 extern "C" {
@@ -158,7 +159,7 @@ static void checkEnsemble(const Result& r, const dabgen::TxConfig& tc, const cha
     const DabEnsemble& e = r.ens;
     CHECK(r.tel.state == 2, "%s: not locked (state %d)", what, r.tel.state);
     CHECK(e.valid && e.eid == 0xCE15, "%s: ensemble id %04X valid %d", what, e.eid, e.valid);
-    CHECK(e.label == "OnAir DAB", "%s: ensemble label \"%s\"", what, e.label.c_str());
+    CHECK(e.label == "OnAir SDR DAB", "%s: ensemble label \"%s\"", what, e.label.c_str());
     const auto& svc = tx.config().services;
     CHECK(e.services.size() == svc.size(), "%s: %zu services, expected %zu", what, e.services.size(), svc.size());
     for (size_t i = 0; i < svc.size(); i++) {
@@ -305,7 +306,7 @@ static void testSnr() {
     for (size_t k = 0; k < snrs.size(); k++) {
         const double snr = snrs[k];
         const Result& r = runs[k];
-        bool labels = r.ens.valid && r.ens.label == "OnAir DAB" && r.ens.services.size() == 4;
+        bool labels = r.ens.valid && r.ens.label == "OnAir SDR DAB" && r.ens.services.size() == 4;
         for (const auto& kv : r.ens.services) labels &= !kv.second.label.empty();
         jprintf("  %5.1f   %-6s %6.1f%%   %-8s  %-6s  %llu / %llu\n", snr, r.tel.state == 2 ? "yes" : "no", 100 * fibRatio(r), r.ens.valid ? "yes" : "no", labels ? "all" : "no", (unsigned long long)r.st.auOk,
                (unsigned long long)r.st.auBad);
@@ -406,7 +407,59 @@ static void testStartOffsets() {
     }
 }
 
+// Platform path without FFmpeg: the decoder primes once, then returns 32 kHz mono.
+static void testExternalAac() {
+    struct Decoder : drm::UsacExternalDecoder {
+        int opens = 0, calls = 0, closes = 0;
+        bool reject = false;
+        const char* name() const override { return "test decoder"; }
+        std::string unavailableReason() override { return {}; }
+        bool open(const std::vector<uint8_t>& asc, int rate, int, std::string& why) override {
+            opens++;
+            CHECK(asc.size() == 2 && (asc[1] & 4) && rate == 32000, "expected a 960-sample AAC-LC config");
+            if (reject) why = "not supported";
+            return !reject;
+        }
+        Result decode(const std::vector<uint8_t>& au, std::vector<int16_t>& pcm, int& rate, int& channels) override {
+            CHECK(!au.empty(), "empty AAC access unit");
+            if (++calls == 1) return Result::kNoOutput;
+            rate = 32000; channels = 1; pcm.assign(960, 8192);
+            return Result::kPcm;
+        }
+        void flush() override {}
+        void close() override { closes++; }
+    };
+    auto tc = baseConfig();
+    tc.services = dabgen::defaultServices();
+    tc.services[0].ca = true;
+    tc.services.resize(2);
+    SynthConfig sc;
+    sc.snrDb = 40;
+    auto syn = makeDabSynth(tc, sc, 2048000);
+    auto decoder = std::make_shared<Decoder>();
+    DabReceiver rx;
+    rx.configure(2048000);
+    auto& a = rx.audio();
+    a.setSilent(true);
+    a.setExternalAac(decoder);
+    rx.select(DabReceiver::kAutoDabPlus);
+    std::vector<cf32> x(32768);
+    auto feed = [&] { for (int i = 0; i < 125; i++) { syn->generate(x.data(), x.size()); rx.feed(x.data(), x.size()); } };
+    feed();
+    const auto st = a.stats();
+    CHECK(st.sub == 2 && decoder->opens == 1 && decoder->calls > 30, "failed to auto-select the clear DAB+ service");
+    CHECK(st.concealedFrames == 0 && st.pcmFrames > 40000, "priming or resampling failed");
+    std::vector<float> pcm;
+    CHECK(a.recent(pcm, 48) == 48 && std::abs(pcm[0] - .25f) < .01f && pcm[0] == pcm[1], "mono to stereo");
+    rx.reset();
+    CHECK(decoder->closes == 1 && a.stats().sub == -1, "decoder survived reset");
+    decoder->reject = true;
+    feed();
+    CHECK(decoder->opens == 2 && !a.stats().decoding, "refused configuration reopened or played");
+}
+
 int main() {
+    testExternalAac();
     testAudio();
     testRates();
     testSnr();

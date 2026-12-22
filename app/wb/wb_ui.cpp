@@ -4,6 +4,7 @@
 // Signal workbench: open a recording (audio or IQ), look at it (overview, waveform, spectrogram with cursors and a selection of time and band),
 // measure it, demodulate a band and read the bits. The work is in core/src/wb_*.cpp; this file is the screens: loading, the plots with their
 // mouse handling, the mode hooks. The other tabs are in wb_tabs.cpp.
+#include "dect2/common/exit_stop.h"
 #include "wb_state.h"
 #include "ui/scale.h"
 #include <algorithm>
@@ -18,7 +19,11 @@ using dect2::cf32;
 
 namespace wbui {
 
-State& S() { static State s; return s; }
+State& S() {
+    static State s;
+    static const dect2::exitstop::AtExit stop([] { S().mJob.stop(); S().dJob.stop(); });
+    return s;
+}
 
 static const int kFft[] = {256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536};
 static const int kNFft = 9;

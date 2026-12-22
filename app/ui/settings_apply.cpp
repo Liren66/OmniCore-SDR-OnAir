@@ -4,6 +4,7 @@
 // What Settings does outside its own window (4.0, docs/SETTINGS-4.0.md): the start-up frequency and mode, starting the receiver at launch,
 // the crash-restore choice, Confirm before quitting, the IQ recording's split size and free-space guard, and the Record IQ key.
 // Every value is read from the preferences keys of the Settings rows (settings_table.h), so nothing here has a switch of its own.
+#include "kit/anim.h"
 #include "a11y_options.h"
 #include "../app.h"
 #include "../i18n/i18n.h"
@@ -182,6 +183,7 @@ void settingsFrame(App& a) {
     screenReaderFrame(a);
     const int frame = ImGui::GetFrameCount();
     pal::reduceMotion() = plat::prefs().getB("reduceMotion", false);
+    anim::setReduced(pal::reduceMotion());   // 5.5: no sliding sections, fades or gliding meters either (kit/anim.h)
     kit::dialsOn() = plat::prefs().getI("meterStyle", 0) == 1;   // Settings > Appearance > Meters
     ImGuiSliderWheel = plat::prefs().getB("sliderWheel", true);
     if (gPendingMode && frame >= 2) {

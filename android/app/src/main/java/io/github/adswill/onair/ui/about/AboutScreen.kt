@@ -42,7 +42,7 @@ import io.github.adswill.onair.Chip
 import io.github.adswill.onair.Label
 import io.github.adswill.onair.LocalPalette
 import io.github.adswill.onair.LocalSpacing
-import io.github.adswill.onair.LocalTextFamily
+import io.github.adswill.onair.Sans
 import io.github.adswill.onair.Mono
 import io.github.adswill.onair.OnAirIcons
 import io.github.adswill.onair.PanelButton
@@ -78,16 +78,16 @@ fun AboutContent(
     val tabs = listOf(R.string.about_title, R.string.credits_title, R.string.contributors_title, R.string.supporters_title, R.string.licences_title)
     Column(modifier.fillMaxSize().background(p.window)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            tabs.forEachIndexed { i, t -> Chip(stringResource(t), color = if (i == tab) p.accent else p.muted, selected = i == tab) { tab = i } }
+            tabs.forEachIndexed { i, t -> Chip(stringResource(t), selected = i == tab) { tab = i } }
         }
         when (tab) {
             0 -> Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(OnAirIcons.Glyph, contentDescription = null, tint = p.accent, modifier = Modifier.size(72.dp))
-                Text("OnAir SDR", color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.HERO.sp, fontWeight = FontWeight.SemiBold,
+                Text("OnAir SDR", color = p.text, fontFamily = Sans, fontSize = TypeScale.HERO.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() })
                 Text(version, color = p.muted, fontFamily = Mono, fontSize = TypeScale.BODY.sp)
                 Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.about_text, version), color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
+                Text(stringResource(R.string.about_text, version), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY_LARGE.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PanelButton(stringResource(R.string.about_source)) { onLink("https://github.com/adswill/OnAir-SDR") }
@@ -104,7 +104,7 @@ fun AboutContent(
             }
             3 -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 item { Label(stringResource(R.string.supporters_intro), Modifier.padding(vertical = 8.dp)) }
-                items(supporters) { s -> Text(s, color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp, modifier = Modifier.padding(vertical = 6.dp)) }
+                items(supporters) { s -> Text(s, color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY_LARGE.sp, modifier = Modifier.padding(vertical = 6.dp)) }
             }
             else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 item { Label(stringResource(R.string.fonts_licence_intro), Modifier.padding(vertical = 8.dp)) }
@@ -121,7 +121,7 @@ private fun LinkLine(title: String, detail: String, url: String, onLink: (String
         Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch)
             .then(if (url.startsWith("http")) Modifier.clickable(role = Role.Button) { onLink(url) } else Modifier).padding(vertical = 6.dp),
     ) {
-        Text(title, color = if (url.startsWith("http")) p.accent else p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
-        Text(detail, color = p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp)
+        Text(title, color = if (url.startsWith("http")) p.accent else p.text, fontFamily = Sans, fontSize = TypeScale.BODY_LARGE.sp)
+        Text(detail, color = p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp)
     }
 }

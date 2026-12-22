@@ -32,9 +32,9 @@ struct Atsc3Receiver::CtiPlp {
     std::unique_ptr<CtiDeinterleaver> deint;
     std::unique_ptr<CtiDeinterleaver> deintW;   // the same de-interleaver for the cells' channel state weights (as real parts); null: none
     std::unique_ptr<Bicm> bicm;
-    long pushed = 0;           // cells fed to the de-interleaver since it started; the transmit index of the next frame's first cell, counted from there
-    long outPos = 0;           // position in the de-interleaved stream (one cell out per cell in) of buf[0]
-    long nextBlock = -1;       // position in that stream where the next FEC block starts; -1 until known
+    int64_t pushed = 0;           // cells fed to the de-interleaver since it started; the transmit index of the next frame's first cell, counted from there
+    int64_t outPos = 0;           // position in the de-interleaved stream (one cell out per cell in) of buf[0]
+    int64_t nextBlock = -1;       // position in that stream where the next FEC block starts; -1 until known
     std::vector<cf32> buf;     // de-interleaved cells from outPos on, not yet cut into blocks
     std::vector<float> bufW;   // their weights (with deintW)
 };
@@ -75,7 +75,7 @@ PlpResult Atsc3Receiver::runCti(const PlpResult& in, int probe) {
     const long fbs = in.ctiFecBlockStart, row0 = in.ctiStartRow % c->rows;
     const long cStart = fbs - (long)c->rows * ((row0 + fbs % c->rows) % c->rows);
     if (cStart >= 0) {
-        const long pos = c->pushed + cStart + lat;   // where the first complete FEC block of this frame is in the de-interleaved stream
+        const int64_t pos = c->pushed + cStart + lat;   // where the first complete FEC block of this frame is in the de-interleaved stream
         if (c->nextBlock < 0 || (pos - c->nextBlock) % cb != 0) c->nextBlock = pos;
     }
     // cells the equaliser blew up (a deep fade at a carrier makes the channel estimate near zero) are far outside the constellation: they are
@@ -97,11 +97,11 @@ PlpResult Atsc3Receiver::runCti(const PlpResult& in, int probe) {
         const std::vector<cf32> dw = c->deintW->process(wIn);
         for (const cf32& v : dw) c->bufW.push_back(v.real());
     }
-    c->pushed += (long)in.cells.size();
+    c->pushed += (int64_t)in.cells.size();
     c->buf.insert(c->buf.end(), d.begin(), d.end());
     std::vector<std::vector<cf32>> blocks;
     std::vector<std::vector<float>> wblocks;
-    while (c->nextBlock >= 0 && c->nextBlock + cb <= c->outPos + (long)c->buf.size()) {
+    while (c->nextBlock >= 0 && c->nextBlock + cb <= c->outPos + (int64_t)c->buf.size()) {
         if (c->nextBlock >= c->outPos) {
             const size_t o = (size_t)(c->nextBlock - c->outPos);
             blocks.emplace_back(c->buf.begin() + o, c->buf.begin() + o + cb);
@@ -113,13 +113,53 @@ PlpResult Atsc3Receiver::runCti(const PlpResult& in, int probe) {
         const size_t drop = std::min<size_t>((size_t)(c->nextBlock - c->outPos), c->buf.size());
         c->buf.erase(c->buf.begin(), c->buf.begin() + drop);
         if (c->deintW) c->bufW.erase(c->bufW.begin(), c->bufW.begin() + (long)std::min(drop, c->bufW.size()));
-        c->outPos += (long)drop;
+        c->outPos += (int64_t)drop;
     }
     // the blocks are independent: they go to the decoder in batches, the batches on a few threads
     decodeFecBlocks(*c->bicm, blocks, in.noise, wblocks.empty() ? nullptr : &wblocks, probe, std::max(1, std::min(8, (int)std::thread::hardware_concurrency())), out);
     return out;
 }
 
+
+// The state of a PLP in hybrid time interleaving across subframes, which lasts from frame to frame.
+struct Atsc3Receiver::HtiPlp {
+    int fec = -1, mod = -1, cod = -1, cells = 0, niu = 0, nFecMax = 0, ci = 0;
+    std::unique_ptr<Bicm> bicm;
+    std::unique_ptr<HtiInterRx> rx;
+};
+
+PlpResult Atsc3Receiver::runHtiInter(const PlpResult& in, int probe) {
+    DECT2_STAGE("a3.ti");
+    PlpResult out;
+    out.id = in.id;
+    std::unique_ptr<HtiPlp>& up = hti_[in.id];
+    const int niu = in.hti.htiNumTiBlocks + 1, nFecMax = in.hti.htiNumFecBlocksMax + 1;
+    if (!up || !up->bicm || !up->rx || up->fec != in.cfg.fecType || up->mod != in.cfg.mod || up->cod != in.cfg.cod || up->niu != niu || up->nFecMax != nFecMax ||
+        up->ci != in.hti.htiCellInterleaver) {
+        up.reset(new HtiPlp());
+        up->fec = in.cfg.fecType; up->mod = in.cfg.mod; up->cod = in.cfg.cod; up->niu = niu; up->nFecMax = nFecMax; up->ci = in.hti.htiCellInterleaver;
+        up->bicm.reset(new Bicm(plpBicm(in.cfg)));
+        if (!up->bicm->ok()) {
+            DIAG_DEBUG_EVERY(498312, 10.0, "ATSC 3.0 PLP %d uses inter-subframe time interleaving with a modulation and code rate the receiver cannot set up, so its data is skipped.", in.id);
+            up->bicm.reset();
+            return out;
+        }
+        up->cells = up->bicm->cells();
+        up->rx.reset(new HtiInterRx(up->cells, niu, nFecMax, in.hti.htiCellInterleaver != 0));
+    }
+    std::vector<int> numFec;
+    for (int v : in.hti.htiNumFecBlocks) numFec.push_back(v + 1);
+    const bool haveW = in.cellW.size() == in.cells.size() && !in.cells.empty();
+    std::vector<std::vector<cf32>> blocks;
+    std::vector<std::vector<float>> wblocks;
+    if (!up->rx->push(in.cells, haveW ? &in.cellW : nullptr, numFec, blocks, &wblocks)) {
+        DIAG_DEBUG_EVERY(615037, 10.0, "The cells of ATSC 3.0 PLP %d do not fit the FEC block counts of its inter-subframe time interleaver, so the interleaver restarts.", in.id);
+        return out;
+    }
+    decodeFecBlocks(*up->bicm, blocks, in.noise, wblocks.size() == blocks.size() && !wblocks.empty() ? &wblocks : nullptr, probe,
+                    std::max(1, std::min(8, (int)std::thread::hardware_concurrency())), out);
+    return out;
+}
 
 PlpResult Atsc3Receiver::joinStraddle(const PlpResult& in) {
     Straddle& st = straddle_[in.id];
@@ -161,9 +201,9 @@ PlpResult Atsc3Receiver::joinStraddle(const PlpResult& in) {
     return out;
 }
 
-bool Atsc3Receiver::pushFrame(const cf32* x, size_t n, const Bootstrap& bs) {
+bool Atsc3Receiver::pushFrame(const cf32* x, size_t n, const Bootstrap& bs, const L1ApInput* prevAp) {
     const DecodePlan plan = decodePlan(framesCommitted());
-    return commitFrame(decodeFrame(x, n, bs, &plan), bs);
+    return commitFrame(decodeFrame(x, n, bs, &plan, prevAp), bs);
 }
 
 DecodePlan Atsc3Receiver::decodePlan(long frameIndex) const {
@@ -209,6 +249,7 @@ void Atsc3Receiver::updateHealth(const std::vector<const PlpResult*>& plps) {
 void Atsc3Receiver::lostSamples() {
     std::lock_guard<std::mutex> lk(mu_);
     cti_.clear();
+    hti_.clear();
     straddle_.clear();
     for (auto& r : reasm_) r.second.reset();
 }
@@ -220,6 +261,7 @@ bool Atsc3Receiver::commitFrame(const FrameResult& fr, const Bootstrap& bs) {
         if (!fr.ok) {
             st_.framesFailed++;
             cti_.clear();
+            hti_.clear();
             straddle_.clear();
             updateHealth({});
             cleanSince_ = sigTime_;
@@ -249,15 +291,17 @@ bool Atsc3Receiver::commitFrame(const FrameResult& fr, const Bootstrap& bs) {
             std::lock_guard<std::mutex> lk(mu_);
             st_.plpsLeftOut++;
             cti_.erase(p.id);
+            hti_.erase(p.id);
             straddle_.erase(p.id);
             reasm_[p.id].reset();
             continue;
         }
-        if (p.cti) ctiOut.push_back(runCti(p, fr.plan.probeBlocks(p.id))); else if (p.straddle) ctiOut.push_back(joinStraddle(p));
+        if (p.cti) ctiOut.push_back(runCti(p, fr.plan.probeBlocks(p.id))); else if (p.htiInter) ctiOut.push_back(runHtiInter(p, fr.plan.probeBlocks(p.id)));
+        else if (p.straddle) ctiOut.push_back(joinStraddle(p));
     }
     size_t ci = 0;
     std::vector<const PlpResult*> todo;
-    for (auto& p : fr.plps) if (!p.leftOut) todo.push_back(p.cti || p.straddle ? &ctiOut[ci++] : &p);
+    for (auto& p : fr.plps) if (!p.leftOut) todo.push_back(p.cti || p.htiInter || p.straddle ? &ctiOut[ci++] : &p);
     {
         std::lock_guard<std::mutex> lk(mu_);
         updateHealth(todo);

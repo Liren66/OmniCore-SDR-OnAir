@@ -7,6 +7,7 @@ The changed .cpp/.c/.mm files, plus the source files that include a changed head
 compiled with ninja -k 0 (every error of them in one round). quick.yml runs it before its build; ci.yml runs it in a job of its own that
 cancels the whole run when it fails, instead of letting the compile jobs and every shard find the same error 15-30 minutes later.
   tools/ci_compile_changed.py --build-dir build --base <ref> [--limit 400] [--dry-run]
+      [--targets FILE] [--extra "dect2 ..."]   only the files these build targets use (a check of one test compiles no app file)
 Exit status: ninja's (0 when there is nothing to compile).
 """
 import argparse, json, os, re, subprocess, sys
@@ -59,6 +60,8 @@ def main():
     ap.add_argument("--base", required=True, help="a ref or commit; the change is measured from the merge base with HEAD")
     ap.add_argument("--limit", type=int, default=400)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--targets", default="", help="file with build targets, one per line: only objects they are made of")
+    ap.add_argument("--extra", default="", help="more targets, space separated")
     a = ap.parse_args()
     changed, srcs, hdrs = affected(a.build_dir, a.base)
     if changed is None:
@@ -72,6 +75,15 @@ def main():
         if f in srcs and "output" in e:
             o = e["output"]   # ninja wants build-relative targets (CMake on macOS writes absolute paths here)
             objs.append(os.path.relpath(o, bd) if os.path.isabs(o) else o)
+    tg = [t.strip() for t in open(a.targets)] if a.targets and os.path.exists(a.targets) else []
+    tg = [t for t in tg if t]
+    if tg:
+        need = set()
+        for t in tg + a.extra.split():   # a target ninja does not know is skipped, as the build step does
+            out = subprocess.run(["ninja", "-C", a.build_dir, "-t", "commands", t], capture_output=True, text=True).stdout
+            need.update(os.path.normpath(m) for m in re.findall(r"\s-o\s+(\S+\.(?:o|obj))(?=\s|$)", out))
+        if need:
+            objs = [o for o in objs if os.path.normpath(o) in need]
     objs = sorted(set(objs))[: a.limit]
     print("%d changed files since %s (%d sources, %d headers): %d objects to compile first" % (len(changed), a.base, len(srcs), len(hdrs), len(objs)))
     if not objs or a.dry_run:

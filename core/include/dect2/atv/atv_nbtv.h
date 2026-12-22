@@ -23,8 +23,36 @@
 
 namespace dect2 {
 
+constexpr int kNbtvMaxLines = 1000;
+
+// The modulation of the picture carrier: AM (carrier at its lowest at the sync tip), narrow or wide FM, and the single and vestigial sideband
+// forms of AM, with the carrier sent: USB / LSB keep one sideband (and a sliver of the other round the carrier), VSB keeps the upper one and a
+// part of the lower one (the vestige).
+enum NbtvMod { kNbtvAm = 0, kNbtvFm = 1, kNbtvUsb = 2, kNbtvLsb = 3, kNbtvVsb = 4, kNbtvModCount };
+const char* nbtvModName(int mod);   // "AM", "FM", "USB", "LSB", "VSB"
+
+// The decoder's settings by hand. Everything is automatic by default; a signal the automatic sync cannot hold can be locked with these.
+struct NbtvManual {
+    bool hSync = true;            // false: no line sync; the lines run free at the format's line rate (and the line length trim)
+    bool vSync = true;            // false: no picture sync; the picture wraps every `lines` lines
+    int polarity = 0;             // 0 found by the decoder, 1 as received, -1 turned over (invert video)
+    float syncLevel = -1;         // the slicer: < 0 automatic (15 % up from the sync tips), else this share of the way from the tips to the top (0.02 .. 0.9)
+    double lineTrimPpm = 0;       // line length: the nominal line period scaled by (1 + ppm / 1e6), -50000 .. 50000
+    bool halfFrames = false;      // show every other picture (slow computers and phones)
+};
+
+// The radio side of the NBTV / any-raster receiver
+struct NbtvRadioOpts {
+    int mod = kNbtvAm;            // NbtvMod
+    double devHz = 5000;          // FM: peak deviation
+    double bfoHz = 0;             // USB, LSB, VSB: the carrier this far from the centre (fine tune, -2000 .. 2000 Hz)
+    double inBandHz = 0;          // the filter on the kept sideband: <= 0 the video bandwidth of the format
+    double oppBandHz = -1;        // the filter on the other sideband: < 0 by modulation (AM, FM: the same as the kept side; USB / LSB 5 % of the
+                                  // video bandwidth, VSB 20 %); a smaller value than inBandHz is the asymmetric filter (AM too)
+};
+
 struct NbtvFormat {
-    int lines = 32;               // lines per picture (24 .. 240)
+    int lines = 32;               // lines per picture (24 .. 1000: NBTV, mechanical and any raster the user sets)
     double frameHz = 12.5;        // pictures a second
     double aspect = 2.0 / 3;      // picture width / height
     bool vertical = true;         // lines run top to bottom (and follow each other left to right); false: left to right, top to bottom
@@ -41,17 +69,28 @@ struct NbtvFormat {
     double activeStartFrac() const { return syncFrac + porchFrac; }
     double videoBwHz() const { return 0.5 * lineHz() * alongLine() / activeFrac(); }   // the highest frequency the pixels along a line need
     std::string name() const;     // "NBTV 32 lines 12.5/s" or "mechanical 60 lines 25/s"
-    bool valid() const { return lines >= 24 && lines <= 240 && frameHz >= 1 && frameHz <= 60 && aspect > 0.1 && aspect < 10; }
+    bool valid() const { return lines >= 24 && lines <= kNbtvMaxLines && frameHz >= 1 && frameHz <= 60 && aspect > 0.1 && aspect < 10; }
 };
 NbtvFormat nbtvStandard();                                   // the NBTVA 32-line standard
 NbtvFormat nbtvMechanical(int lines, double frameHz);         // the same scanning with another line count and rate
+double nbtvWidthHz(const NbtvFormat& f, bool fm, double devHz = 5000);   // the width on the air: both sidebands of the picture, with FM the deviation too
+double nbtvWidthHz(const NbtvFormat& f, const NbtvRadioOpts& o);          // the same for any modulation (one sideband and the other's filter for USB, LSB and VSB)
+
+// The named mechanical / narrow-bandwidth systems the interface offers in one list (each is a separate system, not a point on a 24 .. 240 scale).
+// The line counts are the historical ones; the picture rate is the usual one for the system (12.5 a second unless the system ran faster).
+// Systems with a different scanning (the 45-line interlaced one) are not in the list.
+struct NbtvSystem { const char* name; int lines; double frameHz; };
+const NbtvSystem* nbtvSystems(int& count);
 
 // The test picture: pattern 0: the top part is luminance bars across the lines (the luminances of the EBU colour bars, white to black), the
-// bottom part a grey ramp along the lines (black at the top, white at the bottom of the picture); 1: bars only; 2: ramp only.
+// bottom part a grey ramp along the lines (black at the top, white at the bottom of the picture); 1: bars only; 2: ramp only; 3: a chess
+// board of 8 x 6 squares; 4: a grey ramp across (black on the left, white on the right).
 // x: 0..1 across the picture, y: 0..1 down it. Returns the luminance 0..1.
 float nbtvTestPicture(int pattern, double x, double y);
 
 // ---- the video as a sound signal
+constexpr int kNbtvPictureCard = 5;   // the picture number of the analog TV test card (0 .. 4: nbtvTestPicture)
+
 class AtvNbtvGen {
 public:
     AtvNbtvGen(const NbtvFormat& f, double rate, int pattern = 0);
@@ -60,7 +99,19 @@ public:
     void generate(float* out, size_t n);
     // the video level at time t seconds from the start (the generator is a function of time)
     float at(double t) const;
+    // a live picture (camera, file) in place of the test picture; the same source as AtvGenConfig::pullVideo, its middle is cut to the tall frame
+    void setSource(std::function<bool(double t, int w, int h, float* y, float* u, float* v)> pull, std::function<double()> aspect) { pull_ = std::move(pull); aspect_ = std::move(aspect); }
+    // a line of text (a callsign) in white on a black band near the bottom of the picture, over the test picture or the live one; empty: none
+    void setText(const std::string& t) { text_ = t.substr(0, 24); }
 private:
+    float textAt(double px, double py, float Y) const;
+    std::string text_;
+    void grab(int64_t frame);
+    std::function<bool(double, int, int, float*, float*, float*)> pull_;
+    std::function<double()> aspect_;
+    int64_t picFrame_ = -1;
+    int picW_ = 0, picH_ = 0;        // 0: the test picture
+    std::vector<float> picY_, picU_, picV_;
     NbtvFormat f_;
     double rate_;
     int pattern_;
@@ -72,12 +123,17 @@ struct NbtvRfConfig {
     NbtvFormat fmt;
     double rate = 1e6;
     bool fm = false;
+    int mod = -1;                 // NbtvMod; -1: AM or FM from `fm`
+    double oppBandHz = -1;        // USB, LSB, VSB: the other sideband kept up to this (< 0 by modulation, as NbtvRadioOpts)
     double devHz = 5000;          // FM: peak deviation
     double cfoHz = 0;
     double cnrDb = 40;            // carrier to noise in 2 * the video bandwidth; 100 and above: no noise
     double level = 0.4;
     int pattern = 0;
     uint64_t seed = 1;
+    std::function<bool(double t, int w, int h, float* y, float* u, float* v)> pullVideo;   // a live picture; empty: the test picture
+    std::function<double()> pullAspect;
+    std::string text;             // a line of text over the picture (AtvNbtvGen::setText)
 };
 class AtvNbtvRfGen {
 public:
@@ -106,6 +162,7 @@ public:
     AtvNbtvDecoder();
     ~AtvNbtvDecoder();
     void configure(double rate, const NbtvFormat& f);
+    void setManual(const NbtvManual& m);   // takes effect at once (the line search starts again)
     void reset();
     // any number of samples; the polarity is found by itself (sync pulses are the lowest level; an inverted signal is turned round)
     void process(const float* x, size_t n);
@@ -127,6 +184,8 @@ public:
     AtvNbtvRadio();
     ~AtvNbtvRadio();
     void configure(double fs, const NbtvFormat& f, bool fm, double devHz = 5000);
+    void configure(double fs, const NbtvFormat& f, const NbtvRadioOpts& o);
+    float bfoLock() const;         // USB, LSB, VSB: 0 .. 1, how steady the carrier the detector follows is (1: locked; below 0.5: tune the BFO)
     void reset();
     void process(const cf32* x, size_t n);
     AtvNbtvDecoder& decoder();

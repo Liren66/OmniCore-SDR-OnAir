@@ -27,6 +27,12 @@ int main() {
     q.text = "1090 aircraft";
     check(filter(v, q).size() == 1, "every word must match");
     q.text = "ship"; check(filter(v, q).size() == 1 && v[filter(v, q)[0]].name == "AIS", "search blurb text");
+    {   // the kept search score follows the search text, and a changed item is scored again
+        Item e = mk("Pager", 1, "alpha");
+        check(itemScore(e, "alpha") >= 0 && itemScore(e, "beta") < 0 && itemScore(e, "alpha") >= 0, "kept score follows the search text");
+        e.text = lower("pager beta"); e.scoredOk = false;
+        check(itemScore(e, "beta") >= 0 && itemScore(e, "alpha") < 0, "a changed item is scored again");
+    }
     q = Query();
     q.tags = TAviation; check(filter(v, q).size() == 1, "tag filter");
     q.tags = TMarine | TVoice; check(filter(v, q).size() == 1 && v[filter(v, q)[0]].name == "Marine VHF", "tags are AND");

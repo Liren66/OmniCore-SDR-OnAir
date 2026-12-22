@@ -17,6 +17,7 @@ struct State {
     bool reduceCpuHidden = true;    // View > Reduce CPU when hidden
     bool focused = true;
     bool recentInput = false;       // typing, dragging, hovering in the last second
+    bool untouched = false;         // no input for ten seconds
     bool video = false;             // a TV service is playing
     bool picture = false;           // an analogue TV or FPV picture is on screen: its fields come 50 a second
     bool running = false;           // a receiver runs: spectrum and waterfall move
@@ -24,6 +25,7 @@ struct State {
     bool fastWaterfall = false;     // the waterfall makes fast rows (the CW preset): a focused window draws 60 a second so the rows scroll in small steps
     bool onBattery = false;         // the computer runs on its battery
     bool batterySaver = true;       // View > Power > Low power mode is not off (onBattery then means: it applies now)
+    bool animating = false;         // a section slides or a window fades (ui/kit/anim.h): a fifth of a second of smooth frames
 };
 
 inline double shownInterval(const State& s) {
@@ -31,8 +33,10 @@ inline double shownInterval(const State& s) {
     if (s.video) return 1.0 / 60;                               // the picture keeps its frame rate, on battery too
     if (s.picture) return saver ? 1.0 / 30 : 1.0 / 60;           // a moving picture drawn at 30 dropped fields (bob) until the mouse moved (60 with input)
     if (s.recentInput) return saver ? 1.0 / 30 : 1.0 / 60;     // typing, dragging
+    if (s.animating) return saver ? 1.0 / 30 : 1.0 / 60;       // a movement under way (it lasts 120-160 ms)
     if (s.running && s.focused && s.liveWaterfall && s.fastWaterfall && !saver) return 1.0 / 60;   // (not on battery power-saving)
     if (s.running) return s.focused || (s.liveWaterfall && !saver) ? 1.0 / 30 : saver ? 0.1 : 1.0 / 15;   // spectrum and waterfall (#246)
+    if (s.untouched) return s.focused ? 0.25 : 0.5;             // nothing is moving and nobody is there: clocks and lists only
     return s.focused ? 0.1 : 0.25;                              // nothing is moving
 }
 

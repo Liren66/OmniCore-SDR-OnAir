@@ -4,6 +4,13 @@
 // Band plans (core/src/bandplan): the built-in channel tables against known values, validation messages, JSON / CSV round trips,
 // the user's registry (import, replace, delete, reload) and damaged input (truncated, mutated and nonsense files must not crash).
 #include "dect2/bandplan/bandplan.h"
+#include "dect2/common/pdf_text.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <tuple>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -31,6 +38,232 @@ static void ch(const Band* b, int n, double hz, const char* what) {
 }
 static uint32_t rng = 12345;
 static uint32_t rnd() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+
+// ------------------------------------------------------------------ the German Frequenzplan from a PDF (parseFrequenzplanPdf, dect2/common/pdf_text.h)
+// The real PDF is the Bundesnetzagentur's and is not in the repository: these PDFs are made here, with the same layout (a label column and a
+// value column on one line), a Type0 font with a ToUnicode map and both forms of /W, FlateDecode (stored blocks), an object stream, and the
+// standard security handler with RC4 at 128 bit (revision 3) and 40 bit (revision 2).
+namespace pdft {
+static std::string hex(const std::string& s) { static const char* h = "0123456789ABCDEF"; std::string o = "<"; for (unsigned char c : s) { o += h[c >> 4]; o += h[c & 15]; } return o + ">"; }
+static std::string zstored(const std::string& raw) {   // zlib with stored (uncompressed) deflate blocks
+    std::string o("\x78\x01", 2);
+    size_t i = 0;
+    do {
+        const size_t n = std::min<size_t>(65535, raw.size() - i);
+        const bool last = i + n >= raw.size();
+        o += (char)(last ? 1 : 0); o += (char)(n & 255); o += (char)(n >> 8); o += (char)(~n & 255); o += (char)((~n >> 8) & 255);
+        o += raw.substr(i, n);
+        i += n;
+    } while (i < raw.size());
+    return o + std::string(4, '\0');
+}
+static std::vector<uint32_t> cps(const std::string& u) {   // UTF-8 -> code points
+    std::vector<uint32_t> o;
+    for (size_t i = 0; i < u.size();) {
+        const unsigned char c = (unsigned char)u[i];
+        if (c < 0x80) { o.push_back(c); i++; }
+        else if ((c & 0xE0) == 0xC0) { o.push_back((uint32_t)(c & 31) << 6 | ((unsigned char)u[i + 1] & 63)); i += 2; }
+        else { o.push_back((uint32_t)(c & 15) << 12 | (uint32_t)((unsigned char)u[i + 1] & 63) << 6 | ((unsigned char)u[i + 2] & 63)); i += 3; }
+    }
+    return o;
+}
+static std::string codes(const std::string& u) { std::string o; for (uint32_t c : cps(u)) { o += (char)(c >> 8); o += (char)(c & 255); } return o; }
+static const uint8_t kPad[32] = {0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
+                                 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A};
+struct Opts { int rev = 0; bool objStm = false; bool badU = false; bool aes = false; };
+// pages: each a list of (x, y, text); a text "A|B" is written as [(A) -15 (B)] TJ (kerning that must not split the word)
+static std::string build(const std::vector<std::vector<std::tuple<int, int, std::string>>>& pages, const Opts& op) {
+    const std::string id0 = "0123456789abcdef", O(32, 'O');
+    const int P = -1324;
+    std::string key;
+    if (op.rev) {
+        std::string in((const char*)kPad, 32);
+        in += O;
+        for (int i = 0; i < 4; i++) in += (char)((uint32_t)P >> (8 * i));
+        in += id0;
+        uint8_t h[16];
+        dect2::pdf::md5((const uint8_t*)in.data(), in.size(), h);
+        const size_t n = op.rev == 2 ? 5 : 16;
+        if (op.rev >= 3) for (int i = 0; i < 50; i++) dect2::pdf::md5(h, n, h);
+        key.assign((const char*)h, n);
+    }
+    auto objKey = [&](int num) {
+        std::string in = key;
+        in += (char)(num & 255); in += (char)(num >> 8 & 255); in += (char)(num >> 16 & 255); in += '\0'; in += '\0';
+        uint8_t h[16];
+        dect2::pdf::md5((const uint8_t*)in.data(), in.size(), h);
+        return std::string((const char*)h, std::min<size_t>(key.size() + 5, 16));
+    };
+    auto enc = [&](int num, std::string s) { if (!op.rev || s.empty()) return s; const std::string k = objKey(num); dect2::pdf::rc4((const uint8_t*)k.data(), k.size(), (uint8_t*)&s[0], s.size()); return s; };
+    std::map<int, std::string> obj;
+    auto streamObj = [&](int num, const std::string& dict, const std::string& data) {
+        const std::string z = enc(num, zstored(data));
+        obj[num] = "<<" + dict + "/Filter/FlateDecode/Length " + std::to_string(z.size()) + ">>\nstream\n" + z + "\nendstream";
+    };
+    const int nPages = (int)pages.size();
+    std::string kids;
+    for (int i = 0; i < nPages; i++) kids += std::to_string(20 + 2 * i) + " 0 R ";
+    obj[1] = "<</Type/Catalog/Pages 2 0 R>>";
+    obj[2] = "<</Type/Pages/Kids[" + kids + "]/Count " + std::to_string(nPages) + "/Resources<</Font<</F1 5 0 R>>>>>>";
+    for (int i = 0; i < nPages; i++) {
+        std::string c;
+        for (const auto& t : pages[(size_t)i]) {
+            const std::string& txt = std::get<2>(t);
+            c += "BT /F1 10 Tf 1 0 0 1 " + std::to_string(std::get<0>(t)) + " " + std::to_string(std::get<1>(t)) + " Tm ";
+            const size_t bar = txt.find('|');
+            if (bar == std::string::npos) c += hex(codes(txt)) + " Tj ET\n";
+            else c += "[" + hex(codes(txt.substr(0, bar))) + " -15 " + hex(codes(txt.substr(bar + 1))) + "] TJ ET\n";
+        }
+        obj[20 + 2 * i] = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents " + std::to_string(21 + 2 * i) + " 0 R>>";
+        streamObj(21 + 2 * i, "", c);
+    }
+    const std::string font5 = "<</Type/Font/Subtype/Type0/BaseFont/Test/Encoding/Identity-H/DescendantFonts[6 0 R]/ToUnicode 7 0 R>>";
+    const std::string font6 = "<</Type/Font/Subtype/CIDFontType2/BaseFont/Test/DW 600/W[32[250]33 126 500 196[700]]>>";
+    streamObj(7, "", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange\n"
+                     "1 beginbfrange <0020> <00FF> <0020> endbfrange\n1 beginbfchar <2013> <2013> endbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end");
+    if (op.objStm) {
+        const std::string body = font5 + "\n" + font6 + "\n";
+        const std::string hdr = "5 0 6 " + std::to_string(font5.size() + 1) + " ";
+        const std::string data = hdr + body;
+        const std::string z = enc(9, zstored(data));
+        obj[9] = "<</Type/ObjStm/N 2/First " + std::to_string(hdr.size()) + "/Filter/FlateDecode/Length " + std::to_string(z.size()) + ">>\nstream\n" + z + "\nendstream";
+    } else { obj[5] = font5; obj[6] = font6; }
+    if (op.rev) {
+        std::string U;
+        if (op.rev == 2) { uint8_t x[32]; std::memcpy(x, kPad, 32); dect2::pdf::rc4((const uint8_t*)key.data(), key.size(), x, 32); U.assign((const char*)x, 32); }
+        else {
+            std::string t((const char*)kPad, 32); t += id0;
+            uint8_t x[16];
+            dect2::pdf::md5((const uint8_t*)t.data(), t.size(), x);
+            for (int i = 0; i < 20; i++) { std::string k = key; for (char& ch : k) ch = (char)((uint8_t)ch ^ i); dect2::pdf::rc4((const uint8_t*)k.data(), k.size(), x, 16); }
+            U.assign((const char*)x, 16); U += std::string(16, '\0');
+        }
+        if (op.badU) U[0] ^= 1;
+        obj[8] = std::string("<</Filter/Standard") + (op.rev == 2 ? "/V 1/R 2" : op.aes ? "/V 4/R 4/Length 128/CF<</StdCF<</CFM/AESV2/Length 16>>>>/StmF/StdCF/StrF/StdCF" : "/V 2/R 3/Length 128") +
+                 "/O" + hex(O) + "/U" + hex(U) + "/P " + std::to_string(P) + ">>";
+    }
+    std::string f = "%PDF-1.6\n%\xE2\xE3\xCF\xD3\n";
+    for (const auto& kv : obj) f += std::to_string(kv.first) + " 0 obj\n" + kv.second + "\nendobj\n";
+    f += "trailer\n<</Root 1 0 R/Size 40" + std::string(op.rev ? "/Encrypt 8 0 R" : "") + "/ID[" + hex(id0) + hex(id0) + "]>>\nstartxref\n0\n%%EOF\n";
+    return f;
+}
+} // namespace pdft
+
+static void testFrequenzplanPdf() {
+    {   // MD5 (RFC 1321) and RC4 known answers
+        auto md = [](const std::string& s) { uint8_t h[16]; dect2::pdf::md5((const uint8_t*)s.data(), s.size(), h); char b[33]; for (int i = 0; i < 16; i++) std::snprintf(b + 2 * i, 3, "%02x", h[i]); return std::string(b); };
+        CHECK(md("") == "d41d8cd98f00b204e9800998ecf8427e", "md5 of nothing");
+        CHECK(md("abc") == "900150983cd24fb0d6963f7d28e17f72", "md5 abc");
+        CHECK(md("12345678901234567890123456789012345678901234567890123456789012345678901234567890") == "57edf4a22be3c955ac49da2e2107b67a", "md5 of 80 digits (two blocks)");
+        std::string t = "Plaintext";
+        dect2::pdf::rc4((const uint8_t*)"Key", 3, (uint8_t*)&t[0], t.size());
+        CHECK(pdft::hex(t) == "<BBF316E8D940AF0AD3>", "rc4 Key/Plaintext: %s", pdft::hex(t).c_str());
+    }
+    auto entry = [](std::vector<std::tuple<int, int, std::string>>& pg, int& y, const char* teil, const char* range, const char* svc, const char* nutz, const char* use, std::vector<const char*> sub) {
+        auto row = [&](const char* label, const std::string& v) { pg.emplace_back(50, y, label); if (!v.empty()) pg.emplace_back(200, y, v); y -= 12; };
+        row("Frequenzteilplan:", std::string(teil) + " Stand: M\xC3\x84RZ 2022");
+        row("Frequenzbereich:", range);
+        row("Nutzungsbestimmung(en):", "D64 2 5");
+        row("Funkdienst:", svc);
+        row("Nutzung:", nutz);
+        row("Frequenz|nutzung:", use);   // kerned: still one word
+        row("Frequenzteilbereich(e):", sub.empty() ? "" : sub[0]);
+        for (size_t i = 1; i < sub.size(); i++) { pg.emplace_back(200, y, sub[i]); y -= 12; }
+        row("Frequenznutzungs-", "\xC3\x9C" "bertragung von Nachrichten");
+        row("bedingungen:", "");
+    };
+    std::vector<std::vector<std::tuple<int, int, std::string>>> pages(2);
+    int y = 820;
+    pages[0].emplace_back(50, y, "FREQUENZPLAN"); y -= 12;
+    pages[0].emplace_back(50, y, "Stand: AUGUST 2026"); y -= 20;
+    pages[0].emplace_back(50, y, "\xC2\xA9 Bundesnetzagentur Frequenzplan"); y -= 20;
+    entry(pages[0], y, "13 Eintrag: 13002", "110 - 112 kHz", "MOBILER SEEFUNKDIENST 3", "ziv", "Seefunk", {"110 - 112 kHz"});
+    entry(pages[0], y, "13 Eintrag: 13003", "110 - 112 kHz", "MOBILER SEEFUNKDIENST 3", "mil", "Seefunk", {"110 - 112 kHz"});
+    entry(pages[0], y, "1 Eintrag: 1001", "0 - 8,3 kHz", "(nicht zugewiesen)", "", "", {"0 - 8,3 kHz"});
+    entry(pages[0], y, "205 Eintrag: 205001", "87,5 - 108 MHz", "RUNDFUNKDIENST D186", "ziv", "D186: Ton-Rundfunk (UKW)", {"87,5 - 108 MHz"});
+    y = 820;
+    pages[1].emplace_back(50, y, "\xC2\xA9 Bundesnetzagentur Frequenzplan"); y -= 20;
+    entry(pages[1], y, "211 Eintrag: 211003", "144 - 146 MHz", "AMATEURFUNKDIENST", "ziv", "Amateurfunk", {"144 \xE2\x80\x93 146 MHz"});
+    entry(pages[1], y, "310 Eintrag: 310002", "1215 - 1350 MHz", "FLUGNAVIGATIONSFUNKDIENST \xC3\x9C" "BER SATELLITEN", "ziv, mil", "Flugnavigation", {"1215 - 1240 MHz", "1300 - 1350 MHz"});
+    entry(pages[1], y, "999 Eintrag: 999001", "275 - 3000 GHz", "RADIOASTRONOMIEFUNKDIENST", "ziv", "Radioastronomie", {"300 - 3000 GHz"});
+
+    const pdft::Opts variants[] = {{0, false}, {3, true}, {2, false}, {0, true}};
+    for (const pdft::Opts& o : variants) {
+        const std::string pdf = pdft::build(pages, o);
+        char what[64];
+        std::snprintf(what, sizeof what, "PDF (rc4 revision %d, object stream %s)", o.rev, o.objStm ? "yes" : "no");
+        std::vector<std::vector<std::string>> lines;
+        std::string err;
+        CHECK(dect2::pdf::textLines(pdf, lines, err), "%s: read: %s", what, err.c_str());
+        CHECK(lines.size() == 2, "%s: 2 pages, got %zu", what, lines.size());
+        if (lines.size() == 2) {
+            auto has = [&](int pg, const char* l) { for (const std::string& x : lines[(size_t)pg]) if (x == l) return true; return false; };
+            CHECK(has(0, "Frequenzbereich: 110 - 112 kHz"), "%s: a label and its value make one line", what);
+            CHECK(has(0, "Frequenznutzung: Seefunk"), "%s: a kerned word stays one word", what);
+            CHECK(has(0, "Frequenzteilplan: 13 Eintrag: 13002 Stand: M\xC3\x84RZ 2022"), "%s: umlauts through the ToUnicode map", what);
+            CHECK(has(1, "Frequenzteilbereich(e): 144 \xE2\x80\x93 146 MHz"), "%s: a character outside Latin-1", what);
+            CHECK(!lines[0].empty() && lines[0][0] == "FREQUENZPLAN", "%s: lines from the top of the page: %s", what, lines[0].empty() ? "-" : lines[0][0].c_str());
+            if (lines[0].size() < 3) for (const std::string& x : lines[0]) std::printf("  line: %s\n", x.c_str());
+        }
+        Plan p;
+        CHECK(parseFrequenzplanPdf(pdf, p, err), "%s: plan: %s", what, err.c_str());
+        CHECK(p.bands.size() == 5, "%s: 5 bands, got %zu", what, p.bands.size());
+        if (!o.rev && !o.objStm) for (const Band& b : p.bands) std::printf("  band %s %s %.0f-%.0f Hz (%s)\n", b.service.c_str(), b.name.c_str(), b.startHz, b.endHz, b.note.c_str());
+        const Band* sea = B(&p, "marine", "Seefunk");
+        CHECK(sea && sea->startHz == 110e3 && sea->endHz == 112e3, "%s: the marine band", what);
+        CHECK(sea && sea->note.find("Mobiler Seefunkdienst (zivil)") != std::string::npos && sea->note.find("Mobiler Seefunkdienst (milit\xC3\xA4risch)") != std::string::npos,
+              "%s: two entries of one range and use are one band, both in its note: %s", what, sea ? sea->note.c_str() : "-");
+        const Band* fm = B(&p, "fm", "Ton-Rundfunk (UKW)");
+        CHECK(fm && fm->startHz == 87.5e6 && fm->endHz == 108e6, "%s: FM broadcasting, footnote code gone from the name", what);
+        const Band* ham = B(&p, "ham", "Amateurfunk");
+        CHECK(ham && ham->startHz == 144e6 && ham->endHz == 146e6, "%s: a range written with an en dash", what);
+        const Band* a1 = B(&p, "air", "Flugnavigation", 0);
+        const Band* a2 = B(&p, "air", "Flugnavigation", 1);
+        CHECK(a1 && a2 && a1->startHz == 1215e6 && a1->endHz == 1240e6 && a2->startHz == 1300e6 && a2->endHz == 1350e6, "%s: two Frequenzteilbereiche on two lines", what);
+        CHECK(a1 && a1->note.find("Flugnavigationsfunkdienst \xC3\xBC" "ber Satelliten (zivil und milit\xC3\xA4risch)") != std::string::npos, "%s: capitals to lower case, umlaut too: %s", what, a1 ? a1->note.c_str() : "-");
+        CHECK(p.source.find("Stand AUGUST 2026") != std::string::npos && p.countries.size() == 1 && p.countries[0] == "DE", "%s: edition and country: %s", what, p.source.c_str());
+        // damaged copies never crash
+        uint32_t s = 12345;
+        auto rnd = [&]() { s = s * 1103515245u + 12345u; return s >> 8; };
+        for (int i = 0; i < 300; i++) {
+            std::string m = pdf;
+            if (i % 3 == 0) m.resize(rnd() % m.size());
+            else for (int k = 0; k < 1 + (int)(rnd() % 8); k++) m[rnd() % m.size()] = (char)rnd();
+            Plan q; std::string e;
+            (void)parseFrequenzplanPdf(m, q, e);
+        }
+    }
+    {
+        Plan p; std::string err;
+        pdft::Opts bad; bad.rev = 3; bad.badU = true;
+        CHECK(!parseFrequenzplanPdf(pdft::build(pages, bad), p, err) && err.find("password") != std::string::npos, "a PDF that needs a password: %s", err.c_str());
+        pdft::Opts aes; aes.rev = 3; aes.aes = true;
+        err.clear();
+        CHECK(!parseFrequenzplanPdf(pdft::build(pages, aes), p, err) && err.find("AES") != std::string::npos, "an AES encrypted PDF: %s", err.c_str());
+        err.clear();
+        CHECK(!parseFrequenzplanPdf(pdft::build({{{50, 800, "Hello"}}}, pdft::Opts()), p, err) && err.find("Frequenzplan") != std::string::npos, "another PDF: %s", err.c_str());
+        err.clear();
+        CHECK(!parseFrequenzplanPdf("not a pdf at all", p, err) && !err.empty(), "not a PDF");
+    }
+    {   // the registry takes the PDF through the same Import as CSV and JSON
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "onair_test_bandplan_pdf";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        Registry r;
+        r.setUserDir(dir.string());
+        std::string id, err;
+        bool replaced = true;
+        CHECK(r.importText(pdft::build(pages, pdft::Opts{3, true}), id, err, &replaced) && !replaced, "registry import of the PDF: %s", err.c_str());
+        const Plan* p = r.find(id);
+        CHECK(p && p->bands.size() == 5 && id == "user-germany-frequenzplan-bundesnetzagentur", "the imported plan: %s", id.c_str());
+        CHECK(r.importText(pdft::build(pages, pdft::Opts()), id, err, &replaced) && replaced, "importing it again replaces it");
+        Registry again;
+        again.setUserDir(dir.string());
+        const Plan* q = again.find(id);
+        CHECK(q && q->bands.size() == 5, "it is kept in the settings folder");
+        std::filesystem::remove_all(dir);
+    }
+}
 
 int main() {
     Registry reg;
@@ -250,6 +483,8 @@ int main() {
         std::string deep(100000, '['); CHECK(!parseJson(deep, p, e), "deeply nested JSON is refused");
         std::printf("fuzz: %d accepted\n", accepted);
     }
+
+    testFrequenzplanPdf();
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("bandplan: all checks passed\n");

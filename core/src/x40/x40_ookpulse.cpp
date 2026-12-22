@@ -125,7 +125,8 @@ private:
         if (bin == lastBits_ && t_ - lastFrameEnd_ < 0.5) repeats_++; else repeats_ = 1;
         lastBits_ = bin; lastFrameEnd_ = t_; res_ = r;
         out->good(0, 0);
-        out->row("Frame", fmt("%s %d bits", r.mod.substr(0, r.mod.find(' ')).c_str(), r.nbits), fmt("%s (hex %s); %s; %d pulses in %.1f ms", r.bin.c_str(), r.hex.c_str(), r.timing.c_str(), r.pulses, r.durMs), (float)(pk_));
+        // the whole frame: the table and its CSV file are where it is read from (only the panel line above is shortened)
+        out->row("Frame", fmt("%s %d bits", r.mod.substr(0, r.mod.find(' ')).c_str(), r.nbits), bin + " (hex " + hexOf(bin) + "); " + r.timing + fmt("; %d pulses in %.1f ms", r.pulses, r.durMs), (float)(pk_));
     }
     Decimator dec_; double rate_ = 1, t_ = 0, env_ = 0, nf_ = 0, pk_ = 0, curStart_ = 0, frameStart_ = 0, lastEdge_ = 0, lastFrameEnd_ = -1e9, lastFrameEndT_ = 0; long n_ = 0; int frames_ = 0, repeats_ = 0, sinceNf_ = 0; size_t skip_ = 0; float sm_ = 0;
     bool high_ = false, have_ = false; std::deque<float> recent_; std::deque<std::vector<std::pair<float, float>>> scatter_; std::vector<Pulse> pulses_; std::string lastBits_; Res res_;

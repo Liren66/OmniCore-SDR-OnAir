@@ -1,4 +1,4 @@
-# Propagation (Tools > Propagation)
+# Propagation (Analyse > Propagation)
 
 **4.0:** the models were rebuilt on the ITU-R recommendations (P.1812-8, P.533-14 / P.1239-4, P.676-13, P.838-3, P.618-14) with
 validation against the ITU test data; see [PROPAGATION-4.0.md](PROPAGATION-4.0.md). The sections below describe the 3.9 models, which

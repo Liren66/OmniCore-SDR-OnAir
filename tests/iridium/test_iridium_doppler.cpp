@@ -36,7 +36,7 @@ struct Out { int right = 0, wrong = 0, none = 0; double offErr = 0; int offN = 0
 
 static Out trial(const Case& c, int seed) {
     std::mt19937 rng(seed);
-    std::normal_distribution<double> noise(0, c.sigma), tn(0, c.timeErr);
+    std::normal_distribution<double> noise(0, 1), tn(0, 1);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
     std::uniform_real_distribution<double> u(0, 1);
     const Observer ob{55.0, 24.0, 0.1};
     const auto truthT = constellation(c.dM, c.dN, 0), known = constellation();
@@ -56,7 +56,7 @@ static Out trial(const Case& c, int seed) {
             if (u(rng) > 0.1) continue;   // about one burst in ten seconds per satellite
             Look lk;
             if (!lookAt(truth[a.second], ob, t, lk) || lk.elDeg < 8) continue;
-            d.addBurst(t + tn(rng), a.first, kIridiumRingHz + dopplerHz(kIridiumRingHz, lk.rangeRateKmS) + c.offset + noise(rng));
+            d.addBurst(t + tn(rng) * c.timeErr, a.first, kIridiumRingHz + dopplerHz(kIridiumRingHz, lk.rangeRateKmS) + c.offset + noise(rng) * c.sigma);
         }
     Out o;
     const auto id = d.identify(t0 + 300);

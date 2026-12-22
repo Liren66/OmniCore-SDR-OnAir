@@ -10,6 +10,11 @@ struct GLFWwindow;
 
 namespace gfx {
 
+// Counts everything that changes the picture without changing a vertex: a texture upload, or the window system asking for the picture again
+// (uncovered, restored). A frame with the same draw data and the same count is on the screen already (same_frame.h). Interface thread only.
+inline uint32_t gPictureEpoch = 0;
+inline void pictureChanged() { gPictureEpoch++; }
+
 // Picture produced by the video player: converts NV12 (or takes RGBA) into a texture the UI can show.
 struct Video {
     virtual ~Video() {}
@@ -42,10 +47,9 @@ struct Backend {
     virtual void newFrame(int fbW, int fbH, const float clear[4]) = 0;   // before ImGui::NewFrame(); sizes in pixels
     // render the draw data and present; if shotPath is set the finished frame is written there as a PNG
     virtual void endFrame(ImDrawData* dd, const char* shotPath) = 0;
-    // A frame that nobody can see (the window is covered): true when the back end can end it without drawing (skipFrame() instead of
-    // endFrame()), so the interface keeps running but the GPU does nothing. Metal; the OpenGL back end draws every frame.
-    virtual bool canSkipFrame() const { return false; }
-    virtual void skipFrame() {}
+    // Instead of endFrame() for a frame that nobody can see (the window is covered) or that is on the screen already (same_frame.h): the
+    // interface keeps running but the GPU draws nothing.
+    virtual void skipFrame() = 0;
     // The window a new Surface's window must share its context with (OpenGL), or null (Metal: the window has no context).
     virtual GLFWwindow* shareWindow() const { return nullptr; }
     // After the window exists (created after windowHints() and with shareWindow()); delete the Surface before destroying the window.

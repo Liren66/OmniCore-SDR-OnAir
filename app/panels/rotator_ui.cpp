@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Antenna rotator / mount: GS-232, Hamlib rotctld or ASCOM Alpaca mount, calibration offsets, limits, park, satellite pass tracking.
+// Analyse > Antenna rotator / mount: GS-232, Hamlib rotctld or ASCOM Alpaca mount, calibration offsets, limits, park, satellite pass tracking.
 #include "../app.h"
 #include "../ui/typography.h"
+#include "dect2/common/exit_stop.h"
 #include "dect2/geo/passes.h"
 #include "dect2/source/rotator.h"
 #include "dect2/source/mount_driver.h"
@@ -271,6 +272,8 @@ void applyConnect() {
 
 } // namespace
 
+static const dect2::exitstop::AtExit gStop([] { dect2::Rotator::get().disconnect(); });   // its thread logs: it ends before the engine does
+
 void rotatorLoadPrefs() {
     load();
     if (S.autoConnect && S.linkUi != 0) dect2::Rotator::get().configure(buildCfg());
@@ -460,7 +463,7 @@ void rotatorWindow(App& a) {
         ImGui::TextDisabled("%s", tr("Peak the dish on a DVB-S signal from the satellite (signal meter or OnAir SDR lock). Leave the rotator as it is — even if it reads 0° when you are not on north. OnAir SDR compares the true sky direction to the mechanical reading and stores the offset."));
         ImGui::PopTextWrapPos();
         if (!receiverLocationSet()) {
-            ImGui::TextColored(pal::warnAmber(), "%s", tr("Set the receiver position in ADS-B or View > Map first."));
+            ImGui::TextColored(pal::warnAmber(), "%s", tr("Set the receiver position in ADS-B or Decode > Map first."));
         } else {
             double lat = 0, lon = 0;
             receiverLocation(lat, lon);
@@ -577,7 +580,7 @@ void rotatorWindow(App& a) {
 
     if (typo::collapsingHeader(tr("Satellite passes"), ImGuiTreeNodeFlags_DefaultOpen)) {
         changed |= ImGui::Checkbox(tr("Point the mount at the tracked satellite"), &S.passDrive);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Turn on Track in View > Satellite passes. The mount waits at the rise point before AOS, follows the satellite through the pass (with axis speeds on mounts that take them) and parks or stops at LOS."));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Turn on Track in Receive > Passes. The mount waits at the rise point before AOS, follows the satellite through the pass (with axis speeds on mounts that take them) and parks or stops at LOS."));
         ImGui::BeginDisabled(!S.passDrive);
         changed |= ImGui::Checkbox(tr("Park after the pass (otherwise stop)"), &S.passPark);
         ImGui::EndDisabled();
@@ -643,7 +646,7 @@ void rotatorWindow(App& a) {
                 if (!on) applyConnect();
                 rot.gotoAzEl(mapBrg, S.cmdEl);
             }
-        } else ImGui::TextDisabled("%s", tr("Set the receiver position in ADS-B or View > Map to use bearings."));
+        } else ImGui::TextDisabled("%s", tr("Set the receiver position in ADS-B or Decode > Map to use bearings."));
     }
     ImGui::End();
 }

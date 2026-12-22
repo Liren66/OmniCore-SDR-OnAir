@@ -7,6 +7,7 @@
 #include "dect2/voicekeys/hytera.h"
 #include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/voicekeys/voice_keys.h"
+#include "dect2/voice/vocoder_fec.h"
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -86,7 +87,48 @@ static void storeRules() {
     CHECK(wrongBits.status() == DecryptStatus::Unsupported, "72-bit frames refused for Hytera");
 }
 
+// #972 DMR RC4 enhanced privacy (PI algorithm 0x21): key stream values from an independent RC4 (Python, the DSD-FME structure: key || MI,
+// 256 bytes dropped, 7 bytes a frame, the 32-bit MI LFSR), the 49-bit frame order of the vocoder, and decrypt(encrypt(x)) = x
+static void dmrRc4() {
+    const uint8_t key[5] = {0x12, 0x34, 0x56, 0x78, 0x9A};
+    uint8_t ks[kDmrRc4SuperframeBytes];
+    dmrRc4Superframe(key, 0xDEADBEEF, ks);
+    const uint8_t head[8] = {0xA9, 0xEE, 0x1D, 0x60, 0xF2, 0x73, 0x46, 0x56}, tail[7] = {0x89, 0x9F, 0x31, 0x36, 0xB5, 0x9F, 0x49};
+    CHECK(memcmp(ks, head, 8) == 0 && memcmp(ks + 119, tail, 7) == 0, "dmr rc4 key stream of the superframe");
+    CHECK(dmrRc4NextMi(0xDEADBEEF) == 0xD65FAFEBu && dmrRc4NextMi(0xD65FAFEBu) == 0x8DFFBAFAu, "dmr rc4 next MI %08X", (unsigned)dmrRc4NextMi(0xDEADBEEF));
+    dmrRc4Superframe(key, 0xD65FAFEBu, ks);
+    CHECK(ks[0] == 0x02 && ks[1] == 0x02 && ks[2] == 0xBF && ks[3] == 0x44, "dmr rc4 second superframe");
+    // frame 0: bit i of the 49 xored with bit 7 - i % 8 of byte i / 8 (bit 48 is the top bit of byte 6)
+    dmrRc4Superframe(key, 0xDEADBEEF, ks);
+    std::mt19937 rng(7);
+    uint8_t d[49], e[49];
+    for (int i = 0; i < 49; i++) d[i] = (uint8_t)(rng() & 1);
+    d[30] = 1;   // not an all-zero frame
+    memcpy(e, d, 49);
+    CHECK(dmrRc4ApplyFrame(ks, 0, e), "frame 0 applied");
+    bool order = true;
+    for (int i = 0; i < 49; i++) order = order && (e[i] ^ d[i]) == ((ks[i >> 3] >> (7 - (i & 7))) & 1);
+    CHECK(order, "dmr rc4 bit order");
+    CHECK(dmrRc4ApplyFrame(ks, 0, e) && memcmp(e, d, 49) == 0, "decrypt(encrypt(x)) = x");
+    uint8_t z[49] = {};
+    CHECK(!dmrRc4ApplyFrame(ks, 5, z), "an all-zero frame is not encrypted");
+    // the vocoder frame and its 49 data bits: through the frame and back (C1 whitening from the C0 data, both Golay words re-encoded)
+    char fr[4][24];
+    for (int t = 0; t < 50; t++) {
+        for (int i = 0; i < 49; i++) d[i] = (uint8_t)(rng() & 1);
+        dect2::voicefec::ambeFrameFrom49(d, fr);
+        dect2::voicefec::ambeData49(fr, e);
+        if (memcmp(d, e, 49)) { CHECK(false, "49 bits through the frame and back (try %d)", t); break; }
+    }
+    // a valid frame passes the frame protection untouched (its fast path: both words are code words)
+    dect2::voicefec::AmbeProtector prot;
+    char out[4][24];
+    prot.processHard(fr, out);
+    CHECK(memcmp(fr, out, sizeof fr) == 0, "a clean frame is left as it is");
+}
+
 int main() {
+    dmrRc4();
     bpKat(); enhKat();
     roundTrip(Algorithm::HyteraBp, seq(0x11, 5, 0x11), false);
     roundTrip(Algorithm::HyteraBp, seq(0x20, 16), false);

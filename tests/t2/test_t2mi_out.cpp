@@ -96,22 +96,14 @@ static void runCase(const Case& c) {
             v += cf32{nd(rng), nd(rng)} * (float)sigma;
         }
         for (size_t o = 0; o < frame.size(); o += 1 << 16) rx.feed(frame.data() + o, std::min<size_t>(1 << 16, frame.size() - o));
+        // the frame's error correction finished, its result collected, before the next frame (no sleeps: docs/CI-FAST.md, 5.4)
         RxTelemetry tt; uint64_t sq = 0;
-        for (int w = 0; w < 200; w++) {
-            rx.telemetry(tt, sq);
-            size_t n; { std::lock_guard<std::mutex> lk(mu); n = results.size(); }
-            if ((int)n + 3 >= i) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        rx.waitDecoded();
+        rx.telemetry(tt, sq);
     }
-    RxTelemetry t; uint64_t seq = 0; size_t seen = 0;
-    // 1 s with no new result ends the wait (was 3 s on every round trip: an error-correction block takes milliseconds; docs/CI-FAST.md (4.7))
-    for (int i = 0, still = 0; i < 1500 && still < 100; i++) {
-        rx.telemetry(t, seq);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        size_t n; { std::lock_guard<std::mutex> lk(mu); n = results.size(); }
-        still = n == seen ? still + 1 : 0; seen = n;
-    }
+    RxTelemetry t; uint64_t seq = 0;
+    rx.waitDecoded();
+    rx.telemetry(t, seq);
     const std::string fb = std::string("t2mi_test_") + c.name + ".bbf", fm = std::string("t2mi_test_") + c.name + ".ts";
     T2Export eb, em;
     T2ExportConfig cb; cb.format = T2ExportConfig::Bbf; cb.file = fb;

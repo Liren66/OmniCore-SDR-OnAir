@@ -3,7 +3,6 @@
 
 // Screens of the SatDump-list weather links (families 260 - 268, one receiver class): the picture of the pass growing line by line, the instrument and channel,
 // Save PNG, the one-click "follow the next pass" button, and the receiver state. docs/SATDUMP-TIER1-3.7.md.
-#include "ui/kit/mode_panel.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "platform/platform.h"
@@ -168,8 +167,8 @@ void filesTab(App& a, int P) {
     const bool on = live(a, P);
     if (!on && f.recent.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", P == kWxHimawariCast ? "Point a C-band dish (about 1.8 m or more) at JCSAT-2B with a 5150 MHz LNB and start: the receiver finds the carrier by itself. Full discs appear here, a channel at a time, every 10 to 30 minutes."
-                                                       : "GeoNetCast needs a C-band dish and 52 Msps or more, so most radios can only play a recording. Use File > Open recording, or Test signal.");
+        ImGui::TextDisabled("%s", P == kWxHimawariCast ? tr("Point a C-band dish (about 1.8 m or more) at JCSAT-2B with a 5150 MHz LNB and start: the receiver finds the carrier by itself. Full discs appear here, a channel at a time, every 10 to 30 minutes.")
+                                                       : tr("GeoNetCast needs a C-band dish and 52 Msps or more, so most radios can only play a recording. Use File > Open recording, or Test signal."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -205,14 +204,14 @@ void filesTab(App& a, int P) {
             ImGui::Image(s.tex->texture(), ImVec2(p.w * z, p.h * z));
         }
         ImGui::EndChild();
-        if (!p.path.empty()) ImGui::TextDisabled("saved: %s", p.path.c_str());
+        if (!p.path.empty()) ImGui::TextDisabled("%s: %s", tr("saved"), p.path.c_str());
     }
-    ImGui::TextDisabled("%llu files complete, %llu incomplete, %llu failed. Saved in <data folder>/wxsat/%s/", (unsigned long long)f.filesComplete, (unsigned long long)f.filesPartial, (unsigned long long)f.filesFailed, wxProfile(P).id);
+    ImGui::TextDisabled(tr("%llu files complete, %llu incomplete, %llu failed. Saved in <data folder>/wxsat/%s/"), (unsigned long long)f.filesComplete, (unsigned long long)f.filesPartial, (unsigned long long)f.filesFailed, wxProfile(P).id);
     ImGui::BeginChild("##fclist");
     ImGui::PushFont(a.mono, 0);
     for (const auto& r : f.recent) {
         if (r.complete) ImGui::Text("%-60s %10llu", r.name.c_str(), (unsigned long long)r.size);
-        else ImGui::TextDisabled("%-60s %10llu  %d/%d parts", r.name.c_str(), (unsigned long long)r.size, r.have, r.parts);
+        else ImGui::TextDisabled(tr("%-60s %10llu  %d/%d parts"), r.name.c_str(), (unsigned long long)r.size, r.have, r.parts);
     }
     ImGui::PopFont();
     ImGui::EndChild();
@@ -272,7 +271,7 @@ void tab(App& a) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
         const GgakTelemetry& g = t.ggak;
-        ImGui::TextDisabled("%s", on ? wxsatSummary(t).c_str() : "Start the receiver while Arktika-M N1 or N2 is high in the sky (a dish or a good patch at 1703 MHz).");
+        ImGui::TextDisabled("%s", on ? wxsatSummary(t).c_str() : tr("Start the receiver while Arktika-M N1 or N2 is high in the sky (a dish or a good patch at 1703 MHz)."));
         if (on && g.magOk) ImGui::Text("Magnetometer: Bx %.1f  By %.1f  Bz %.1f nT, |B| %.1f nT", g.bx, g.by, g.bz, g.bmag);
         ImGui::PopTextWrapPos();
         return;
@@ -281,10 +280,10 @@ void tab(App& a) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
         const char* idle = P == kWxApt || P == kWxNoaaHrpt || P == kWxNoaaGac || P == kWxNoaaDsb
-            ? "NOAA-15, -18 and -19 stopped transmitting in 2025: this mode opens recordings. Use File > Open recording with the right sample rate, or Test signal."
-            : P == kWxMsgRaw ? "Point a dish (about 1.2 m or more) with an LNA at 1686.83 MHz at Meteosat-9, -10 or -11 and start: a disc takes 15 minutes and saves itself."
-            : P == kWxElektroRdas || P == kWxArktikaRdas ? "Needs an X-band dish, a down-converter and 40 Msps or more (RDAS is 30.72 Msym/s); recordings work too."
-            : "Press Follow the next pass, or start the receiver during a pass. Needs a dish on 1.7 GHz (about 1 m, following the satellite), an LNA at the feed and a fast radio.";
+            ? tr("NOAA-15, -18 and -19 stopped transmitting in 2025: this mode opens recordings. Use File > Open recording with the right sample rate, or Test signal.")
+            : P == kWxMsgRaw ? tr("Point a dish (about 1.2 m or more) with an LNA at 1686.83 MHz at Meteosat-9, -10 or -11 and start: a disc takes 15 minutes and saves itself.")
+            : P == kWxElektroRdas || P == kWxArktikaRdas ? tr("Needs an X-band dish, a down-converter and 40 Msps or more (RDAS is 30.72 Msym/s); recordings work too.")
+            : tr("Press Follow the next pass, or start the receiver during a pass. Needs a dish on 1.7 GHz (about 1 m, following the satellite), an LNA at the feed and a fast radio.");
         ImGui::TextDisabled("%s", on ? wxsatSummary(t).c_str() : idle);
         ImGui::PopTextWrapPos();
         return;
@@ -295,13 +294,20 @@ void tab(App& a) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddImage(s.tex->texture(), p0, ImVec2(p0.x + W, p0.y + h), ImVec2(0, 0), ImVec2(1, (float)im->lines / (float)s.texCap));
     ImGui::Dummy(ImVec2(W, h));
+    if (!isGeo(P) && h < ImGui::GetWindowHeight() * 0.5f) {   // the first lines are a thin strip: say what is coming, not an empty panel
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled(tr("%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines."), im->lines);
+        if (on) ImGui::TextDisabled("%s", wxsatSummary(t).c_str());
+        ImGui::PopTextWrapPos();
+    }
     if (s.follow) ImGui::SetScrollY(ImGui::GetScrollMaxY());
     ImGui::EndChild();
 }
 
 template<int P>
 void list(App& a) {
-    if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
+    if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const WxsatTelemetry& t = a.rx.wxsat;
     kvRow(a, "frames", "%llu good, %llu failed", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     if (t.lines) kvRow(a, "lines", "%llu", (unsigned long long)t.lines);
@@ -314,7 +320,7 @@ void list(App& a) {
 
 template<int P>
 void receiver(App& a) {
-    if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
+    if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const WxsatTelemetry& t = a.rx.wxsat;
     kvRow(a, "state", "%s", wxsatSummary(t).c_str());
     kvRow(a, "carrier", "offset %+.2f kHz, lock %.2f, symbol SNR %.1f dB", t.cfoHz / 1e3, t.carrierLock, t.snrDb);
@@ -412,15 +418,9 @@ void tuner(App& a, bool& retune) {
     flowEnd();
 }
 
-template<int P>
-void command(App& a) {
-    modepanel::panes({{"##wxp", nullptr, [&a] { tab<P>(a); }, 2.2f, 300.f},
-                      {"##wxs", tr("Signal"), [&a] { receiver<P>(a); ImGui::Spacing(); list<P>(a); }, 1.f, 240.f}}, 340.f);
-}
-
 template<int P> constexpr ModeUi makeUi() {
     return ModeUi{.sideTitle = "FRAMES", .tabName = "Picture", .tabIcon = Ic::Camera, .tab = tab<P>, .receiver = receiver<P>, .list = list<P>, .panels = panels<P>,
-                  .status = status<P>, .summary = summary<P>, .tuner = tuner<P>, .meters = meters<P>, .command = command<P>};
+                  .status = status<P>, .summary = summary<P>, .tuner = tuner<P>, .meters = meters<P>};
 }
 
 } // namespace

@@ -31,7 +31,7 @@ struct Table {
     std::vector<std::string> cols;
     std::vector<std::vector<std::string>> rows;
     std::vector<double> epoch;
-    void add(std::vector<std::string> r, double t = 0) { rows.push_back(std::move(r)); epoch.push_back(t); }
+    void add(std::vector<std::string> r, double t = 0);   // in the .cpp: growing the rows was compiled in every file that includes this
 };
 
 // one logbook contact for ADIF

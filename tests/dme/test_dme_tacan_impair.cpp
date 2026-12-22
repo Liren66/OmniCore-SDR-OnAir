@@ -38,9 +38,9 @@ static std::vector<float> make(const Scene& s, double seconds, double fs) {
     struct P { double t; float a; };
     std::vector<P> ps;
     std::mt19937 g(s.seed);
-    std::normal_distribution<double> jit(0.0, s.jitterUs * 1e-6);
+    std::normal_distribution<double> jit(0.0, 1.0);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
     const double gap = s.y ? 30e-6 : 12e-6;
-    auto pair = [&](double t) { const double j = s.jitterUs > 0 ? jit(g) : 0; ps.push_back({t + j, amp(t)}); ps.push_back({t + j + gap, amp(t)}); };
+    auto pair = [&](double t) { const double j = s.jitterUs > 0 ? jit(g) * (s.jitterUs * 1e-6) : 0; ps.push_back({t + j, amp(t)}); ps.push_back({t + j + gap, amp(t)}); };
     for (int c = 0; c < (int)(seconds * f15); c++) {   // main reference bursts
         const double t = c / f15;
         if (!s.y) for (int k = 0; k < 12; k++) { ps.push_back({t + k * 30e-6, amp(t)}); ps.push_back({t + k * 30e-6 + 12e-6, amp(t)}); }

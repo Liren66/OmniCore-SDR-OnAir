@@ -23,6 +23,7 @@ static std::mutex outMu;
 
 struct Run {
     DrmDataView view;                       // the last view
+    DrmEpgView epg;
     std::map<std::string, DrmSlide> slides; // every picture that came, by name
     std::vector<DrmService> services;
     DrmTelemetry tel;
@@ -62,6 +63,7 @@ static Run run(DrmTxConfig cfg, double maxSecs, const std::function<bool(const D
     }
     r.secs = t;
     rx.dataView(1, r.view);
+    rx.epgView(0, cfg.serviceId, r.epg);
     DrmTelemetry tel;
     uint64_t seq = 0;
     if (rx.telemetry(tel, seq)) { r.tel = tel; r.services = tel.services; }
@@ -92,9 +94,9 @@ static void checkServiceTable(const char* what, const Run& r, const char* app) {
     if (!d) return;
     CHECK(d->appName == app, "%s: application name '%s' (expected '%s')", what, d->appName.c_str(), app);
     CHECK(d->appMode.find("packet mode, data units, packet id 1") == 0, "%s: mode text '%s'", what, d->appMode.c_str());
-    CHECK(d->appDecoded && d->label == "OnAir Data", "%s: decoded %d label '%s'", what, (int)d->appDecoded, d->label.c_str());
+    CHECK(d->appDecoded && d->label == "OnAir SDR Data", "%s: decoded %d label '%s'", what, (int)d->appDecoded, d->label.c_str());
     bool audio = false;
-    for (const DrmService& s : r.services) audio |= s.audio && s.label == "OnAir DRM";
+    for (const DrmService& s : r.services) audio |= s.audio && s.label == "OnAir SDR DRM";
     CHECK(audio, "%s: the audio service is missing", what);
     CHECK(r.tel.blocksOk > 0 && r.tel.blocksOk >= 3 * r.tel.blocksBad, "%s: audio blocks %llu ok, %llu bad", what, (unsigned long long)r.tel.blocksOk, (unsigned long long)r.tel.blocksBad);
 }
@@ -152,7 +154,7 @@ static void testSlideshowLossy() {
     CHECK(v.mot.objects >= 3 && v.mot.headerSegments >= 3 && v.mot.bodySegments > 30, "MOT: %llu objects, %llu header / %llu body segments", (unsigned long long)v.mot.objects, (unsigned long long)v.mot.headerSegments, (unsigned long long)v.mot.bodySegments);
     CHECK(v.objects.size() == 3, "object list: %zu", v.objects.size());
     checkServiceTable("slide show (lossy)", r, "MOT slide show");
-    CHECK(r.tel.textMessage == "OnAir DRM test signal", "text message '%s' next to the data service", r.tel.textMessage.c_str());
+    CHECK(r.tel.textMessage == "OnAir SDR DRM test signal", "text message '%s' next to the data service", r.tel.textMessage.c_str());
     CHECK(r.newSlides == 3 && v.slide.seq == 3, "pictures taken: %d, sequence %llu", r.newSlides, (unsigned long long)v.slide.seq);
     printf("slide show lossy: %.0f s of signal, packets %llu (lost %llu, bad CRC %llu, other id %llu), units ok %llu dropped %llu, repeats %llu\n", r.secs, (unsigned long long)v.packets,
            (unsigned long long)v.lostPackets, (unsigned long long)v.badPackets, (unsigned long long)v.otherIdPackets, (unsigned long long)v.unitsOk, (unsigned long long)v.unitsDropped, (unsigned long long)v.mot.repeats);
@@ -267,6 +269,41 @@ static void testEpg() {
     checkServiceTable("EPG", r, "EPG");
 }
 
+static void testBinaryEpg() {
+    // TS 102 371: binary SI, a programme schedule scoped to DRM service e12345, and a logo referenced by name.
+    const DrmMotObject logo = slides().front();
+    DrmMotObject si;
+    si.name = "service.EIB"; si.contentType = 7;
+    si.body = {0x03, 47, 0x26, 45, 0x28, 43,
+               0x29, 5, 0x80, 3, 0xe1, 0x23, 0x45,
+               0x11, 7, 1, 5, 'R', 'a', 'd', 'i', 'o',
+               0x13, 25, 0x2b, 23, 0x82, 10, 's','l','i','d','e','1','.','p','n','g',
+               0x83, 1, 0x06, 0x84, 2, 0, 32, 0x85, 2, 0, 24};
+    DrmMotObject programme;
+    programme.name = "guide.EHB"; programme.contentType = 7; programme.subtype = 1;
+    programme.body = {0x02, 38, 0x21, 36,
+                      0x24, 7, 0x25, 5, 0x80, 3, 0xe1, 0x23, 0x45,
+                      0x1c, 25, 0x81, 3, 0, 0, 1,
+                      0x11, 4, 1, 2, 'P', 'M',
+                      0x19, 12, 0x2c, 10, 0x80, 4, 0x33, 0xbf, 0xc4, 0x40, 0x81, 2, 0x0e, 0x10};
+    DrmMotObject xml;
+    xml.name = "guide.xml";
+    xml.body = text("<?xml version=\"1.0\"?><epg><schedule><programme shortId=\"2\"/></schedule></epg>");
+    DrmTxConfig c = base(0x007, makeDrmMotSource({si, programme, logo, xml}, 64, true));
+    // A second Type 5 on short ID 1, stream 1, for packet ID 2. It must not reset packet ID 1.
+    c.extraEntities.push_back({5, {0x50, 0xe1, 45, 0x05, 0xe0}});
+    const Run r = run(c, 90, [](const DrmDataView& w) { return w.objects.size() >= 4; }, 1.5);
+    CHECK(r.epg.expectedObjects == 4 && r.epg.receivedObjects == 4, "EPG carousel %d/%d", r.epg.receivedObjects, r.epg.expectedObjects);
+    CHECK(r.epg.serviceName == "Radio" && r.epg.logo == logo.body, "EPG service '%s' and logo (%zu bytes)",
+          r.epg.serviceName.c_str(), r.epg.logo.size());
+    CHECK(r.epg.programmes.size() == 1, "EPG programmes %zu", r.epg.programmes.size());
+    if (!r.epg.programmes.empty()) {
+        const auto& p = r.epg.programmes.front();
+        CHECK(p.title == "PM" && p.duration == 3600 && p.start == 1071766800, "EPG '%s' at %lld, %d seconds",
+              p.title.c_str(), (long long)p.start, p.duration);
+    }
+}
+
 // single packets (not data units) are named, not decoded
 static void testSinglePackets() {
     DrmTxConfig c = base(0x002, makeDrmMotSource(slides(), 60, false));
@@ -285,6 +322,7 @@ int main() {
     jobs.push_back(std::async(std::launch::async, [] { testWebsite(true); }));
     jobs.push_back(std::async(std::launch::async, testTpeg));
     jobs.push_back(std::async(std::launch::async, testEpg));
+    jobs.push_back(std::async(std::launch::async, testBinaryEpg));
     jobs.push_back(std::async(std::launch::async, testSinglePackets));
     for (auto& j : jobs) j.get();
     if (fails) { printf("%d failures\n", (int)fails.load()); return 1; }

@@ -80,11 +80,11 @@ public:
         }
         for (size_t i = 0; i < pending_.size();) {
             Pending& p = pending_[i];
-            const long a = p.start - (long)pos_;
-            const long b = a + (long)p.w.size();
-            const long lo = std::max(0L, a), hi = std::min((long)n, b);
-            for (long k = lo; k < hi; k++) out[k] += p.w[(size_t)(k - a)];
-            if (b <= (long)n) pending_.erase(pending_.begin() + (long)i); else i++;
+            const int64_t a = p.start - (int64_t)pos_;
+            const int64_t b = a + (int64_t)p.w.size();
+            const int64_t lo = std::max<int64_t>(0, a), hi = std::min<int64_t>((int64_t)n, b);
+            for (int64_t k = lo; k < hi; k++) out[k] += p.w[(size_t)(k - a)];
+            if (b <= (int64_t)n) pending_.erase(pending_.begin() + (long)i); else i++;
         }
         if (cfg_.cfoHz != 0) dji::mixInPlace(out, n, cfg_.cfoHz, rate_, (double)pos_);
         noise_.add(out, n, sigma_);
@@ -93,7 +93,7 @@ public:
 
 private:
     struct Src { int kind = 0; double next = 0; int count = 0; };
-    struct Pending { long start; std::vector<cf32> w; };
+    struct Pending { int64_t start; std::vector<cf32> w; };   // 64-bit: long has 32 on Windows, 107 s at 20 Msps
 
     void prerender(int kind) {
         Rng r(100 + (uint32_t)kind);
@@ -127,7 +127,7 @@ private:
         for (auto& v : w) v *= g;
         if (offMhz != 0) dji::mixInPlace(w.data(), w.size(), offMhz * 1e6, rate_, 0);
         Pending pe;
-        pe.start = (long)std::floor(sec * rate_);
+        pe.start = (int64_t)std::floor(sec * rate_);
         pe.w = std::move(w);
         pending_.push_back(std::move(pe));
     }

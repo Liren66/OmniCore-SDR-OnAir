@@ -318,8 +318,6 @@ void smart5BroadcastTick(App& a) {
     hdTick(a);
 }
 
-void smart5BroadcastClear() { F.dog.reset(); F.evSeen = 0; F.seq = 0; }
-
 // ---------------------------------------------------------------------------------------------------------------- cards
 void smart5FmCard(App& a) {
     if (!s5ui::card("s5fm")) return;
@@ -481,19 +479,3 @@ void smart5HdCard(App& a) {
     }
 }
 
-void smart5InsightBroadcast(App& a) {
-    (void)a;
-    ImGui::SeparatorText(tr("FM"));
-    const std::string s = F.dog.status().summary();
-    ImGui::TextUnformatted(F.seq ? (s.empty() ? tr("Station watchdog: nothing wrong") : s.c_str()) : tr("Tune an FM station: watchdog, BS.412 power and transmitter fingerprint run by themselves."));
-    ImGui::SeparatorText(tr("AM"));
-    if (A.have) ImGui::Text(tr("%.1f kHz: %zu carrier(s); %s"), A.khz, A.carriers.size(), A.health.summary().empty() ? tr("modulation healthy") : A.health.summary().c_str());
-    else ImGui::TextDisabled("%s", tr("Check carriers and modulation from an AM station's screen."));
-    ImGui::SeparatorText(tr("DAB"));
-    if (!D.ens.empty()) ImGui::Text(tr("%s: %zu services, %zu changes logged"), D.ens.c_str(), D.log.services(), D.log.events().size());
-    else ImGui::TextDisabled("-");
-    ImGui::SeparatorText(tr("DRM"));
-    ImGui::Text(tr("%zu station and frequency entries in the best-hour book"), R.book.entries());
-    ImGui::SeparatorText(tr("HD Radio"));
-    if (H.rep.valid) ImGui::TextUnformatted(H.rep.summary().c_str()); else ImGui::TextDisabled("-");
-}

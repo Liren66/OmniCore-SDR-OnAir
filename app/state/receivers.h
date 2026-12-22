@@ -15,7 +15,10 @@ void receiverHear(int id);                        // solo: this receiver's sound
 std::vector<App*> receiversAll();                 // open receivers, RX 1 first
 App* addReceiver();                               // a new receiver (nullptr: no more room); it becomes the selected tab
 void closeReceiver(int id);                       // stops it and lets go of its radio (done at the start of the next frame)
-void receiversFrame(App& first, ImVec2 disp);     // every frame: ticks all receivers, draws the selected one and the tab strip
+void receiversFrame(App& first, ImVec2 disp);     // every frame: ticks all receivers, draws the selected one (and, with the touch interface, the tabs at the bottom)
+float receiverTabsHeight(const App& a);
+void receiverTabs(float width);                   // the receiver tabs, drawn at the cursor of the main window
+void receiverTabsWindow(ImVec2 pos, float width); // the same in a window of their own (the workspace, the touch interface)
 void receiversShutdown(App& first);
 bool receiverModeBusy(const App& a, std::string* why);   // another receiver runs this mode: its screen state is not separated yet
 extern float gCpuPct;                             // the CPU meter of the status bar (process, 100 = one core), 0 until measured

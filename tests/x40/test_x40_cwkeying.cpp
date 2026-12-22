@@ -4,6 +4,7 @@
 // CW keying quality meter: Morse sent by a generated keyer or hand (speed 12 to 30 wpm, dah ratio, weight, scatter, character and word gaps, shaped edges, chirp), with a carrier offset and drift, noise,
 // fades; the speed, ratios, rise and fall times and chirp are compared with what the generator did; noise alone gives nothing. Simulated signals only.
 #include "x40_gen3.h"
+#include <random>
 #include <cstdlib>
 using namespace x40gen; using namespace dect2;
 static int fails = 0;

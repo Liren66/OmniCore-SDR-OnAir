@@ -36,6 +36,9 @@ struct In {
     int hover = None;            // the part under the mouse (Part)
     int drag = None;             // the part held
     const char* label = nullptr; // the tab's text, shown on hover or drag (nullptr: none)
+    const char* name = nullptr;  // the spectrum's header bar: the channel's name at its left (nullptr or "": the width alone)
+    const char* width = nullptr; // and its width at the right (nullptr: no header bar, the cap and the hover tab as before)
+    float textL = 0, textR = 0;  // the header bar's text stays between these x (the axis title at the left, the corner buttons at the right; 0: no limit)
     ImVec4 accent = ImVec4(0.45f, 0.72f, 0.82f, 1);   // the theme's accent
     ImVec4 tabBg = ImVec4(0.075f, 0.078f, 0.083f, 1), tabText = ImVec4(0.82f, 0.84f, 0.85f, 1);
     float sc = 1.f;              // interface scale (gUi)
@@ -85,7 +88,9 @@ inline void draw(ImDrawList* dl, const In& I, Anim& A) {
     if (A.band > 0.01f) {
         const float ba = A.band, body = A.hov[Body];
         const float bl = std::floor(xl), bh = std::max(bl + 1.f, std::floor(xh) + 1.f);
-        if (I.spectrum) {   // the band: stronger at the top, fading towards the noise floor
+        if (I.spectrum && I.width) {   // the band: one quiet tint (the header bar on top carries the name)
+            dl->AddRectFilled(ImVec2(bl, y0), ImVec2(bh, y1), col(acc, (0.10f + 0.05f * body) * ba));
+        } else if (I.spectrum) {   // the band: stronger at the top, fading towards the noise floor
             const float top = (0.26f + 0.08f * body) * ba, bot = (0.07f + 0.04f * body) * ba;
             dl->AddRectFilledMultiColor(ImVec2(bl, y0), ImVec2(bh, y1), col(acc, top), col(acc, top), col(acc, bot), col(acc, bot));
         } else {
@@ -111,17 +116,39 @@ inline void draw(ImDrawList* dl, const In& I, Anim& A) {
             }
         }
     }
+    // the header bar (spectrum): a solid strip along the top of the band with the channel's name at the left and its width at the right;
+    // the name goes first when the band is too narrow for both, the text when it is too narrow for the width
+    float lineTop = y0;
+    const bool bar = I.spectrum && I.width && A.band > 0.5f;
+    if (bar) {
+        ImFont* f = ImGui::GetFont();
+        const float fs = ImGui::GetFontSize() * 0.9f, padX = 6.f * sc, bhh = fs + 6.f * sc;
+        const float bx0 = std::max(std::floor(xl), I.pmin.x), bx1 = std::min(std::floor(xh) + 1.f, xr);
+        if (bx1 > bx0) {
+            const float hb = A.hov[Body];
+            dl->AddRectFilled(ImVec2(bx0, y0), ImVec2(bx1, y0 + bhh), col(mix(acc, shade, 0.45f), (0.92f + 0.08f * hb) * A.band));
+            const ImVec2 ws = f->CalcTextSizeA(fs, 1e9f, 0.f, I.width);
+            const ImVec2 ns = I.name && *I.name ? f->CalcTextSizeA(fs, 1e9f, 0.f, I.name) : ImVec2(0, 0);
+            // the text: inside the bar and clear of what sits on the plot's top row (it overlapped the axis title and the buttons in 5.4)
+            const float tx0 = I.textL > 0 ? std::max(bx0, I.textL) : bx0, tx1 = I.textR > 0 ? std::min(bx1, I.textR) : bx1;
+            const float room = tx1 - tx0 - 2 * padX, ty = std::round(y0 + (bhh - fs) * 0.5f);
+            const bool showW = ws.x <= room, showN = ns.x > 0 && ns.x + ws.x + 3 * padX <= room;
+            if (showN) dl->AddText(f, fs, ImVec2(std::round(tx0 + padX), ty), col(mix(acc, ImVec4(1, 1, 1, 1), 0.88f), A.band), I.name);
+            if (showW) dl->AddText(f, fs, ImVec2(std::round(showN ? tx1 - padX - ws.x : 0.5f * (tx0 + tx1 - ws.x)), ty), col(mix(acc, ImVec4(1, 1, 1, 1), 0.62f), A.band), I.width);
+        }
+        lineTop = y0 + bhh;
+    }
     // the centre line: a dark halo under a light hairline
     const float hb = A.hov[Body];
-    dl->AddLine(ImVec2(xc, y0), ImVec2(xc, y1), col(shade, 0.45f), t1 * 3.f);
-    dl->AddLine(ImVec2(xc, y0), ImVec2(xc, y1), col(lineC, 0.92f + 0.08f * hb), t1 * (1.f + 0.5f * hb));
-    if (I.spectrum || A.tab > 0.01f) {   // the cap: a small flag pointing down onto the line (it opens into the tab)
+    dl->AddLine(ImVec2(xc, lineTop), ImVec2(xc, y1), col(shade, 0.45f), t1 * 3.f);
+    dl->AddLine(ImVec2(xc, lineTop), ImVec2(xc, y1), col(lineC, (bar ? 0.55f : 0.92f) + 0.08f * hb), t1 * (1.f + 0.5f * hb));
+    if (!bar && (I.spectrum || A.tab > 0.01f)) {   // the cap: a small flag pointing down onto the line (it opens into the tab)
         const float cw = 5.f * sc, chh = 6.f * sc;
         const ImVec2 p1(xc - cw, y0), p2(xc + cw, y0), p3(xc, y0 + chh);
         dl->AddTriangleFilled(ImVec2(p1.x - t1, p1.y), ImVec2(p2.x + t1, p2.y), ImVec2(p3.x, p3.y + 1.5f * t1), col(shade, 0.5f));
         dl->AddTriangleFilled(p1, p2, p3, col(lineC, 1.f));
     }
-    if (A.tab > 0.01f && I.label && *I.label) {   // the tab with its label, kept inside the plot
+    if (!bar && A.tab > 0.01f && I.label && *I.label) {   // the tab with its label, kept inside the plot
         ImFont* f = ImGui::GetFont();
         const float fs = ImGui::GetFontSize();
         const ImVec2 ts = f->CalcTextSizeA(fs, 1e9f, 0.f, I.label);

@@ -40,7 +40,8 @@ public:
     // the call on this slot (1 or 2) is marked private/encrypted by its service options: its voice must not be decoded
     bool slotEncrypted(int slot) const { for (const auto& t : tr_) if (t.inCall && slotOf(t) == slot && t.call.privacy) return true; return false; }
     // the call on this slot as the voice monitor lists it (voice_monitor.h): IDs, kind, flags, colour code, bit error rate (-1 not known)
-    struct VoiceCtx { bool inCall = false; uint32_t src = 0, dst = 0; int kind = 0; bool emergency = false, privacy = false; int cc = -1; float ber = -1.f; std::string alias; };
+    struct VoiceCtx { bool inCall = false; uint32_t src = 0, dst = 0; int kind = 0; bool emergency = false, privacy = false; int cc = -1; float ber = -1.f; std::string alias;
+                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0; };
     VoiceCtx slotContext(int slot) const {
         VoiceCtx v;
         for (const auto& t : tr_) {
@@ -49,6 +50,7 @@ public:
             v.emergency = t.call.emergency; v.privacy = t.call.privacy; v.cc = t.cc >= 0 ? t.cc : cc_;
             v.ber = t.berDen > 50 ? (float)(t.berNum / t.berDen) : -1.f;
             v.alias = !t.call.alias.empty() ? t.call.alias : t.alias;
+            v.pi = t.pi; v.piAlg = t.piAlg; v.piKey = t.piKey; v.piMi = t.piMi;
             break;
         }
         return v;
@@ -109,6 +111,8 @@ private:
         // call state
         bool inCall = false;
         DmrCall call;
+        // the PI header of this call (manufacturer 0x10 layout): algorithm, key id and the 32-bit message indicator; pi false until one decoded
+        bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0;
         std::string lastBurst;
         int state = 0;                              // as DmrSlot::state
         uint64_t bursts = 0;

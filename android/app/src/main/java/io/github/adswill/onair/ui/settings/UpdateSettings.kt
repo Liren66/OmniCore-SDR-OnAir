@@ -22,10 +22,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adswill.onair.AppGraph
 import io.github.adswill.onair.Dropdown
 import io.github.adswill.onair.LocalPalette
-import io.github.adswill.onair.LocalTextFamily
+import io.github.adswill.onair.Sans
 import io.github.adswill.onair.PanelButton
 import io.github.adswill.onair.R
-import io.github.adswill.onair.SwitchRow
+import io.github.adswill.onair.CheckRow
 import io.github.adswill.onair.TextBox
 import io.github.adswill.onair.ToolRow
 import io.github.adswill.onair.TypeScale
@@ -50,10 +50,10 @@ fun UpdateSettings(s: Settings) {
     val sources = listOf(stringResource(R.string.update_src_auto), stringResource(R.string.update_src_github), stringResource(R.string.update_src_mirror))
     val rel = st.release
     Column {
-        SwitchRow(stringResource(R.string.update_check), s.updateCheck, { on -> save { x -> x.copy(updateCheck = on) } }, help = stringResource(R.string.update_check_help))
+        CheckRow(stringResource(R.string.update_check), s.updateCheck, { on -> save { x -> x.copy(updateCheck = on) } }, help = stringResource(R.string.update_check_help))
         Dropdown(sources, s.updateSource.coerceIn(0, 2), { i -> save { x -> x.copy(updateSource = i) } }, label = stringResource(R.string.update_source))
         if (s.updateSource == 0) {
-            SwitchRow(stringResource(R.string.update_mirror_fallback), s.updateMirrorOn, { on -> save { x -> x.copy(updateMirrorOn = on) } }, help = stringResource(R.string.update_mirror_fallback_help))
+            CheckRow(stringResource(R.string.update_mirror_fallback), s.updateMirrorOn, { on -> save { x -> x.copy(updateMirrorOn = on) } }, help = stringResource(R.string.update_mirror_fallback_help))
         }
         if (s.updateSource == 2 || (s.updateSource == 0 && s.updateMirrorOn)) {
             var mirror by remember { mutableStateOf(s.updateMirror) }   // kept here while typing so the cursor does not jump
@@ -69,9 +69,9 @@ fun UpdateSettings(s: Settings) {
             UpdatePhase.INSTALLING -> stringResource(R.string.update_installing)
             UpdatePhase.FAILED -> stringResource(R.string.update_failed, st.error)
         }
-        if (line.isNotEmpty()) Text(line + if (st.viaMirror) " (" + stringResource(R.string.update_via_mirror) + ")" else "", Modifier.padding(vertical = 6.dp), color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
-        if (st.needConfirm) Text(stringResource(R.string.update_mirror_only_note), Modifier.padding(bottom = 6.dp), color = p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp)
-        if (st.needInstallPermission && st.phase == UpdatePhase.READY) Text(stringResource(R.string.update_install_permission), Modifier.padding(bottom = 6.dp), color = p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp)
+        if (line.isNotEmpty()) Text(line + if (st.viaMirror) " (" + stringResource(R.string.update_via_mirror) + ")" else "", Modifier.padding(vertical = 6.dp), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY_LARGE.sp)
+        if (st.needConfirm) Text(stringResource(R.string.update_mirror_only_note), Modifier.padding(bottom = 6.dp), color = p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp)
+        if (st.needInstallPermission && st.phase == UpdatePhase.READY) Text(stringResource(R.string.update_install_permission), Modifier.padding(bottom = 6.dp), color = p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp)
         ToolRow {
             when (st.phase) {
                 UpdatePhase.AVAILABLE, UpdatePhase.FAILED -> {

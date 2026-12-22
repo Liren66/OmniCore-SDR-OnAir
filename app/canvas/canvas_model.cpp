@@ -30,9 +30,7 @@ const KindInfo kInfo[(int)Kind::Count] = {
     {Kind::Recorder, "recorder", "Recorder", 0, "IQ and audio recording of a source.", true, false, 420, 190},
     {Kind::Log, "log", "Log", 4, "The log of a source's receiver.", true, false, 520, 220},
     {Kind::History, "history", "History", 4, "The decoded history of a source.", true, false, 560, 320},
-    {Kind::Frequencies, "frequencies", "Frequency list", 4, "The frequency database: known frequencies by mode and place.", false, true, 560, 400},
-    {Kind::Bookmarks, "bookmarks", "Bookmarks", 4, "The memories (bookmarked frequencies) and their lists.", false, true, 520, 400},
-    {Kind::Scanner, "scanner", "Scanner", 1, "The scanner: steps through a list of frequencies and stops on activity.", false, true, 560, 420},
+    {Kind::Frequencies, "frequencies", "Frequency list", 4, "Your memories, the known frequencies by mode and place, and the satellite transmitters.", false, true, 560, 400},
     {Kind::Clock, "clock", "Clock", 4, "UTC and local time.", false, false, 240, 120},
     {Kind::Notes, "notes", "Notes", 4, "Free text, saved with the workspace.", false, false, 300, 200},
 };
@@ -72,6 +70,7 @@ std::vector<std::string> tokens(const std::string& line) {
 
 const KindInfo& info(Kind k) { return kInfo[std::max(0, std::min((int)Kind::Count - 1, (int)k))]; }
 const KindInfo* infoByKey(const std::string& key) {
+    if (key == "bookmarks") return infoByKey("frequencies");   // one block since 5.3
     for (const KindInfo& i : kInfo) if (key == i.key) return &i;
     return nullptr;
 }
@@ -359,6 +358,7 @@ void parseBody(const std::vector<std::string>& lines, size_t from, size_t to, Wo
         else if (k == "block" && t.size() >= 11) {
             const KindInfo* ki = infoByKey(t[2]);
             if (!ki) continue;   // a block of a newer version: left out
+            if (ki->hosted && std::any_of(w.blocks.begin(), w.blocks.end(), [ki](const Block& o) { return o.kind == ki->kind; })) continue;   // a tool window exists once
             Block b;
             b.id = std::atoi(t[1].c_str());
             if (b.id <= 0 || w.find(b.id)) continue;

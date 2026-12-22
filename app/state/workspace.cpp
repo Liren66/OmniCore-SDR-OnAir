@@ -5,6 +5,7 @@
 // The saved list is the prefs key "workspaces" (one record per line); the last session is dataDir()/last-session.txt:
 //   line 1: "clean 0" while running, "clean 1" after a normal exit
 //   line 2: the record of the session (the same fields as a workspace)
+#include "dect2/common/incognito.h"
 #include "workspace.h"
 #include "workspace_record.h"
 #include "dect2/engine/retired_modes.h"
@@ -20,9 +21,9 @@ struct PanelFlag { const char* name; bool App::*flag; };
 const PanelFlag kPanels[] = {
     {"gallery", &App::galleryOpen}, {"direction-finder", &App::dfOpen}, {"interference", &App::rfiOpen},
     {"passive-radar", &App::passiveRadarOpen}, {"passes", &App::passesOpen}, {"everything-in-view", &App::wideAllOpen}, {"multi-radio-trunking", &App::trunkPoolOpen},
-    {"fm-hunter", &App::voiceScoutOpen}, {"sweep", &App::sweepOpen}, {"scanner", &App::scannerOpen}, {"memory", &App::memoryOpen}, {"packs", &App::packsOpen}, {"datasets", &App::datasetsOpen},
+    {"memory", &App::memoryOpen}, {"packs", &App::packsOpen}, {"datasets", &App::datasetsOpen},
     {"frequencies", &App::freqOpen}, {"map", &App::mapOpen}, {"propagation", &App::propOpen}, {"rotator", &App::rotatorOpen}, {"feeds", &App::feedsOpen}, {"echolink", &App::echolinkOpen},
-    {"conversations", &App::ssbConvOpen}, {"watchlist", &App::watchlistOpen}, {"triggered-recordings", &App::triggerOpen}, {"integrations", &App::integrationsOpen}, {"messages", &App::msgdbOpen}, {"protocol-lab", &App::protolabOpen}, {"mode-builder", &App::modeBuilderOpen}, {"signal-lab", &App::signallabOpen},
+    {"conversations", &App::ssbConvOpen}, {"watchlist", &App::watchlistOpen}, {"triggered-recordings", &App::triggerOpen}, {"scan-alerts", &App::scanAlertsOpen}, {"integrations", &App::integrationsOpen}, {"messages", &App::msgdbOpen}, {"protocol-lab", &App::protolabOpen}, {"mode-builder", &App::modeBuilderOpen}, {"signal-lab", &App::signallabOpen},
     {"automation", &App::automationOpen},
     {"antenna-designer", &App::antdOpen},
 };
@@ -55,14 +56,14 @@ std::string sessionPath() { return plat::dataDir() + "/last-session.txt"; }
 
 void writeSession(bool clean, const Workspace& w) {
     const std::string path = sessionPath(), tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = dect2::saveFopen(tmp.c_str(), "wb");
     if (!f) return;
     fprintf(f, "clean %d\n%s\n", clean ? 1 : 0, encodeRecord(w).c_str());
     fclose(f);
 #ifdef _WIN32
-    std::remove(path.c_str());   // rename does not replace an existing file on Windows
+    dect2::saveRemoveC(path.c_str());   // rename does not replace an existing file on Windows
 #endif
-    std::rename(tmp.c_str(), path.c_str());
+    dect2::saveRenameC(tmp.c_str(), path.c_str());
 }
 
 bool readSession(bool& clean, Workspace& w) {

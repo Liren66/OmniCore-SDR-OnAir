@@ -7,7 +7,6 @@
 #include "../adsb/adsb_map.h"
 #include "app.h"
 #include "ease/ease_ui.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/kit.h"
@@ -768,15 +767,6 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 } // namespace
 
-// Simple view: the live messages, the aircraft and the channels side by side
-static void command(App& a) {
-    loadState();
-    kit::modeHeader({18, "Inmarsat Aero", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    modepanel::panes({{"##aecmsg", tr("Messages"), [&a] { messageView(a); }, 1.7f, 260.f},
-                      {"##aecair", tr("Aircraft"), [&a] { aircraftView(a); }, 1.f, 220.f},
-                      {"##aecch", tr("Channels"), [&a] { channelView(a); }, 0.9f, 200.f}}, 320.f);
-}
-
 extern const ModeUi kAeroUi;
 const ModeUi kAeroUi = {
     .sideTitle = "AIRCRAFT",
@@ -791,7 +781,6 @@ const ModeUi kAeroUi = {
     .decoder = decoder,
     .synth = synth,
     .meters = meters,
-    .command = command,
 };
 
 void aeroToolsTick(App& a) { tickTone(a); }

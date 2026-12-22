@@ -36,10 +36,29 @@ struct BleGenerator::Impl {
 
     void silence(double sec) { const size_t n = (size_t)std::llround(sec * cfg.rate); q.insert(q.end(), n, cf32(0.f, 0.f)); }
 
+    struct Burst { std::vector<cf32> w; double dph = 0; };   // a packet's burst from carrier phase 0, and the phase it ends on
+    std::vector<Burst> bursts;                                 // cacheBursts: one per packet of the schedule
     void refill() {
         if (qPos > 0) { q.erase(q.begin(), q.begin() + (ptrdiff_t)qPos); qPos = 0; }
         if (done || cfg.pkts.empty()) { silence(0.001); return; }
         const BleGenPacket& p = cfg.pkts[idx];
+        if (cfg.cacheBursts) {
+            // the stored burst turned to the running phase (by hand: a std::complex product may go through the NaN-checking library call)
+            const Burst& b = bursts[idx];
+            const float cr = (float)std::cos(ph), ci = (float)std::sin(ph);
+            const size_t at = q.size();
+            q.resize(at + b.w.size());
+            for (size_t i = 0; i < b.w.size(); i++) {
+                const cf32 v = b.w[i];
+                q[at + i] = cf32(v.real() * cr - v.imag() * ci, v.real() * ci + v.imag() * cr);
+            }
+            ph = std::remainder(ph + b.dph, 2 * kPi);
+        } else burst(p, ph, q);
+        silence(p.gapSec);
+        if (++idx >= cfg.pkts.size()) { idx = 0; if (!cfg.loop) done = true; }
+    }
+    // one packet's burst appended to dst, the carrier phase carried in phase
+    void burst(const BleGenPacket& p, double& phase, std::vector<cf32>& dst) const {
         std::vector<uint8_t> bits;
         ble::packetBits(p.pdu, cfg.channel ? cfg.channel : p.channel, bits);
         if (p.badCrc) bits.back() ^= 1;
@@ -64,7 +83,7 @@ struct BleGenerator::Impl {
         };
         const double rampBits = 2;
         const FastSinCos& st = FastSinCos::get();   // table sin / cos (below -130 dB): std::cos and std::sin in double were the rest of the cost
-        q.reserve(q.size() + ns);
+        dst.reserve(dst.size() + ns);
         for (size_t i = 0; i < ns; i++) {
             const double u = i * bitsPerSample - pad;   // bit time from the first bit's start
             double f = 0;
@@ -73,15 +92,13 @@ struct BleGenerator::Impl {
                 if (k < 0 || k >= nb) continue;
                 f += (bits[(size_t)k] ? 1.0 : -1.0) * g(u - k - 0.5);
             }
-            ph += 2 * kPi * (f * ble::kDevHz + off) / cfg.rate;
-            while (ph > kPi) ph -= 2 * kPi;
-            while (ph < -kPi) ph += 2 * kPi;
+            phase += 2 * kPi * (f * ble::kDevHz + off) / cfg.rate;
+            while (phase > kPi) phase -= 2 * kPi;
+            while (phase < -kPi) phase += 2 * kPi;
             const double edge = std::min(u + pad, nb + pad - u) / rampBits;   // bits from the burst's nearer end, in ramp lengths
             const double a = edge >= 1 ? amp : edge <= 0 ? 0.0 : amp * (0.5 - 0.5 * std::cos(kPi * edge));
-            q.push_back(st.polar((float)a, ph));
+            dst.push_back(st.polar((float)a, phase));
         }
-        silence(p.gapSec);
-        if (++idx >= cfg.pkts.size()) { idx = 0; if (!cfg.loop) done = true; }
     }
 };
 
@@ -94,6 +111,12 @@ double BleGenerator::noiseSigma(const BleGenConfig& c) {
 BleGenerator::BleGenerator(const BleGenConfig& c) : p_(std::make_unique<Impl>(c)) {
     p_->sigma = (float)noiseSigma(c);
     p_->silence(c.leadSec);
+    if (c.cacheBursts)
+        for (const BleGenPacket& p : c.pkts) {
+            Impl::Burst b;
+            p_->burst(p, b.dph, b.w);
+            p_->bursts.push_back(std::move(b));
+        }
 }
 BleGenerator::~BleGenerator() = default;
 

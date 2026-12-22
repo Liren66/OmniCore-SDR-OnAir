@@ -3,7 +3,7 @@
 
 // Iridium > Sky: every Iridium satellite above the horizon from the user's TLEs, the ones identified by their Doppler marked with the number the
 // header gives them, the receiver's frequency error that falls out of the fit, and the ground circle of the newest beams. Automatic: it needs the
-// receiver position (Settings) and TLEs (View > Passes downloads them); nothing is configured here.
+// receiver position (Settings) and TLEs (Receive > Passes downloads them); nothing is configured here.
 #include "iridium_sky.h"
 #include "dect2/iridium/iridium_doppler.h"
 #include "dect2/iridium/iridium_tel.h"
@@ -67,7 +67,7 @@ void iridiumSkyTick(App& a) {
 void iridiumSkyView(App& a, float W, float H) {
     const double now = wallNow();
     if (!receiverLocationSet()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Set the receiver position (Settings) to see the satellites above you.")); ImGui::PopTextWrapPos(); return; }
-    if (K.id.satellites() == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("No Iridium elements in the TLE files: download them in View > Passes (the Iridium group), or paste them there.")); ImGui::PopTextWrapPos(); return; }
+    if (K.id.satellites() == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("No Iridium elements in the TLE files: download them in Receive > Passes (the Iridium group), or paste them there.")); ImGui::PopTextWrapPos(); return; }
     (void)a;
     const auto idents = K.id.identify(now);
     const auto sky = K.id.sky(now);

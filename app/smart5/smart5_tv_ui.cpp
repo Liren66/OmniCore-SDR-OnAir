@@ -271,15 +271,3 @@ void smart5AtvCard(App& a) {
     }
 }
 
-void smart5InsightTv(App& a) {
-    ImGui::SeparatorText(tr("TV"));
-    if (T.tsid < 0) ImGui::TextDisabled("%s", tr("Receive a TV multiplex: off-air services, fault split and interferers are checked by themselves."));
-    else {
-        ImGui::Text(tr("Multiplex %d: %zu services off air, %s"), T.tsid, T.off.offAir().size(), s5::FaultSplit::name(T.split.overall()));
-        const int c = cellNow(a);
-        if (c >= 0) ImGui::TextUnformatted(C.book.text((uint16_t)c).c_str());
-    }
-    for (const auto& i : O.found) ImGui::BulletText("%s", s5::interfText(i).c_str());
-    if (S.log.clearSkyDb() != 0) ImGui::TextUnformatted(S.log.text().c_str());
-    for (const auto& kv : V.lines) ImGui::BulletText("%s %d: %s", tr("Line"), kv.first, kv.second.text().c_str());
-}

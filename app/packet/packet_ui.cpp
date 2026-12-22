@@ -6,7 +6,6 @@
 #include "winlink/winlink_ui.h"
 #include "adsb/records_ui.h"
 #include "ui/kit/export.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/kit.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
@@ -557,6 +556,7 @@ void tab(App& a) {
     if (S.view == 1) { mapView(a, ImGui::GetContentRegionAvail()); return; }
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver"); ImGui::PopTextWrapPos(); return; }
     if (ImGui::TreeNode(trw("Channel use"))) { channelUse(a); ImGui::TreePop(); }
+    if (ImGui::TreeNode(trw("Digipeaters"))) { digiTable(a); ImGui::TreePop(); }
     stationTable(a, false);
 }
 
@@ -613,19 +613,6 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 } // namespace
 
-// Simple view: the stations, the map and the frame log side by side; the channel options in a closed section above them
-static void command(App& a) {
-    loadState();
-    lamps(a);
-    flowNext(10 * gUi);
-    kit::modeHeader({24, "APRS / Packet", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (kit::collapsingSection(tr("Channel options"), false)) controls(a);
-    modepanel::panes({{"##pktcst", tr("Stations"), [&a] { if (live(a)) stationTable(a, false); else ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver"); }, 1.2f, 240.f},
-                      {"##pktcmap", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.2f, 260.f},
-                      {"##pktcdg", tr("Digipeaters"), [&a] { if (live(a)) digiTable(a); else ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver"); }, 1.f, 220.f},
-                      {"##pktclog", tr("Log"), [&a] { packetLog(a); }, 1.f, 220.f}}, 320.f);
-}
-
 extern const ModeUi kPacketUi;
 const ModeUi kPacketUi = {
     .sideTitle = "STATIONS",
@@ -637,5 +624,4 @@ const ModeUi kPacketUi = {
     .status = status,
     .summary = summary,
     .tick = tick,
-    .command = command,
 };

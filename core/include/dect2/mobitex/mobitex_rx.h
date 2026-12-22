@@ -36,7 +36,9 @@ public:
     explicit MobitexRx(Callback cb, std::vector<uint16_t> knownSyncs = {});
 
     // one hard bit (0 or 1); every frame with at least one good block is passed to the callback
-    void pushBit(uint8_t bit);
+    void pushBit(uint8_t bit) { pushSoft(bit ? 1.f : -1.f); }
+    // one symbol as the discriminator gives it: each frame is cut at the mean of its own preamble, so a carrier offset does not matter
+    void pushSoft(float v);
     void addSync(uint16_t sync);
     std::vector<uint16_t> syncs() const;
 
@@ -44,18 +46,19 @@ private:
     struct Cand {
         uint64_t start = 0;         // absolute bit index of the first header bit
         uint16_t sync = 0;
+        float level = 0;            // the mean of the preamble: a symbol above it is a 1
         int blocks = -1;            // known once the header decoded
         uint8_t base = 0, control = 0;
     };
     bool advance(Cand& c);         // true when the candidate is finished (done or rejected)
-    bool decodeBlock(uint64_t first, uint8_t* out18) const;
-    uint8_t bitAt(uint64_t abs) const { return buf_[(size_t)(abs - base_)]; }
+    bool decodeBlock(uint64_t first, float level, uint8_t* out18) const;
+    uint8_t bitAt(uint64_t abs, float level) const { return buf_[(size_t)(abs - base_)] > level ? 1 : 0; }
 
     Callback cb_;
-    uint64_t hist_ = 0;             // newest bit in bit 0
-    uint64_t total_ = 0;            // bits pushed so far
+    float last_[32] = {};           // the newest 32 symbols, symbol k of the stream at k % 32
+    uint64_t total_ = 0;            // symbols pushed so far
     uint64_t base_ = 0;             // absolute index of buf_[0]
-    std::vector<uint8_t> buf_;      // recent bits, trimmed to what the pending candidates still need
+    std::vector<float> buf_;        // recent symbols, trimmed to what the pending candidates still need
     std::vector<Cand> cands_;
     std::vector<uint16_t> syncs_;
     std::map<uint16_t, int> votes_;

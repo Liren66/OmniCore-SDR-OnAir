@@ -1,6 +1,6 @@
 #!/bin/sh
 # curl examples for the OnAir remote API (docs/REMOTE-API.md).  Usage: TOKEN=... ./onair.sh
-# The token: View > Data feeds > Remote control API > Copy token.
+# The token: Server > Data feeds > Remote control API > Copy token.
 BASE=${BASE:-http://127.0.0.1:8765/api/v1}
 H="Authorization: Bearer ${TOKEN:?set TOKEN}"
 J="Content-Type: application/json"

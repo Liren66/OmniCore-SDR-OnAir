@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > EchoLink: log in with the user's callsign and password, list and search the stations, connect to a station, link, repeater or
+// Server > EchoLink: log in with the user's callsign and password, list and search the stations, connect to a station, link, repeater or
 // conference, talk with push-to-talk or VOX and listen on the speakers. An optional RF bridge (off by default, with a licensing note) links
 // a radio on a sound card to the connection. The protocol and audio are in core/src/echolink; this file is the window and the sound cards.
 // The password lives in the settings under "echolinkPassword" (a credential key: kept out of plain backups) and is never shown or logged.
@@ -592,13 +592,13 @@ void echolinkWindow(App& a) {
     ImGui::SameLine();
     ImGui::TextUnformatted(st.busy ? tr("working...") : st.directory.c_str());
     if (!e.error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", e.error.c_str());
-    if (!e.call[0] || e.password.empty() || ImGui::CollapsingHeader(trw("Account"))) accountSection();
+    if (!e.call[0] || e.password.empty() || typo::collapsingHeader(trw("Account"))) accountSection();
     typo::separatorText(tr("Stations"));
     stationList();
     typo::separatorText(tr("Connection"));
     qsoSection(st);
-    if (ImGui::CollapsingHeader(trw("RF link"))) bridgeSection();
-    if (ImGui::CollapsingHeader(trw("Advanced"))) advancedSection();
+    if (typo::collapsingHeader(trw("RF link"))) bridgeSection();
+    if (typo::collapsingHeader(trw("Advanced"))) advancedSection();
     if (st.viaProxy) ImGui::TextDisabled("%s %s", tr("Proxy:"), st.proxy.c_str());
     else ImGui::TextDisabled("%s", tr("UDP ports 5198 and 5199 must reach this computer (forward them on the router) for stations to hear you, or use a proxy (Advanced)."));
     ImGui::End();

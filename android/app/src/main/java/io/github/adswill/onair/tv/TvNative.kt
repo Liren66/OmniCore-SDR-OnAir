@@ -22,8 +22,25 @@ object TvNative {
     external fun nativeTvSelect(pids: String): Boolean
     /** Whole 188-byte packets into [buf], waiting up to [timeoutMs] for the first; the bytes copied, 0 none yet, -1 nothing selected. */
     external fun nativeTvRead(buf: ByteArray, timeoutMs: Int): Int
+    /**
+     * Play a transport stream file (also a T2-MI recording, cut down to one PLP) in place of the live multiplex (#498). [scratchDir] holds the rebuilt T2-MI
+     * stream. JSON {"t2mi","pid","plp","plps":[..],"duration"}, or "" when the file could not be opened. Slow on a big file: not on the main thread.
+     */
+    external fun nativeTvFileOpen(path: String, scratchDir: String): String
+    /** Stop the file; the live multiplex is the source again. */
+    external fun nativeTvFileClose()
+    /** A T2-MI file: play PLP [plp]. */
+    external fun nativeTvFilePlp(plp: Int): Boolean
     /** "seen\tkept\tdropped\tqueued\tstreamSeconds" */
     external fun nativeTvStats(): String
+    /** JSON: {"active":bool,"locked":bool,"selected":N,"ready":bool,"services":[{"id","major","minor","name","category","protocol","hidden"}]} */
+    external fun nativeAtsc3Services(): String
+    /** Select an ATSC 3.0 SLT service ID to receive its ROUTE/MMTP stream. */
+    external fun nativeAtsc3Select(serviceId: Int)
+    /** Select a DVB subtitling PID and composition/ancillary page IDs (pid -1 disables decoding). */
+    external fun nativeTvSubSelect(pid: Int, compPage: Int, ancPage: Int)
+    /** Composited DVB subtitle overlay at [clockSec]; meta (3) = {seq, width, height}. Returns 0 clear, 1 unchanged, -bytes grow, >1 bytes copied. */
+    external fun nativeTvSubFrame(clockSec: Double, meta: DoubleArray, out: ByteArray): Int
     /**
      * The newest picture of an analogue TV mode ([AnalogSource]: 0 Analog TV, 1 MAC, 2 FPV video), made by the core's receiver as on the desktop.
      * meta (6): in meta[0] the picture number shown last; out {seq, width, height, colour, untuned, field rate}. RGBA (alpha 255) into [out].

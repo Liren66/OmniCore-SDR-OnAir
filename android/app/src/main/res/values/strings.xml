@@ -2,17 +2,10 @@
 <resources>
     <string name="app_name">OmniCore-SDR-OnAir</string>
 
-    <!-- tabs -->
-    <string name="tab_receiver">Receiver</string>
-    <string name="tab_mode">Mode</string>
-    <string name="tab_results">Results</string>
-    <string name="tab_log">Log</string>
-
     <!-- top bar -->
-    <string name="run">Run</string>
+    <string name="run">Start</string>
     <string name="stop">Stop</string>
     <string name="hz">Hz</string>
-    <string name="mhz">MHz</string>
     <string name="enter_frequency">Frequency</string>
     <string name="frequency_mhz">Frequency in MHz</string>
     <string name="ok">OK</string>
@@ -23,24 +16,17 @@
     <string name="state_converging">Converging</string>
     <string name="state_locked">Locked</string>
     <string name="snr_db">SNR %1$s dB</string>
-    <string name="ok_bad">OK %1$s  BAD %2$s</string>
-    <string name="spectrum_hint">Drag to tune, pinch to zoom</string>
-    <string name="spectrum_title">Spectrum</string>
-    <string name="waterfall_title">Waterfall</string>
-    <string name="not_running_hint">Pick a source and press run. The test signal needs no radio.</string>
+    <string name="not_running_hint">Pick a device under Radio and press Start. The test signal needs no radio.</string>
 
     <!-- receiver tab -->
     <string name="section_source">Source</string>
-    <string name="section_tuner">Tuner</string>
     <string name="section_sound">Sound</string>
     <string name="section_display">Display</string>
-    <string name="section_about">About</string>
     <string name="source_synth">Test signal</string>
     <string name="source_rtltcp">rtl_tcp</string>
     <string name="source_spy">SpyServer</string>
     <string name="source_sdrpp">SDR++ server</string>
     <string name="source_file">IQ file</string>
-    <string name="source_synth_note">A built-in test signal for the selected mode. Nothing is received or transmitted: use it to try the app without a radio.</string>
     <string name="host">Host</string>
     <string name="port">Port</string>
     <string name="rtltcp_hint">An RTL-SDR on USB is served to this app by a driver app on the same phone: install an rtl_tcp driver app (for example \"SDR driver\"), start it, then run here with host 127.0.0.1 and port 1234. It also works with an rtl_tcp server on your network.</string>
@@ -49,7 +35,6 @@
     <string name="open_driver">Open driver</string>
     <string name="driver_missing">The driver app is not installed.</string>
     <string name="sdrpp_hint">SDR++ running as a server (sdrpp --server, default port 5259). It takes one client at a time: close other clients first.</string>
-    <string name="spy_hint">A SpyServer on your network (an Airspy or RTL-SDR shared by a PC or a Raspberry Pi).</string>
     <string name="choose_file">Choose IQ file</string>
     <string name="no_file">No file chosen</string>
     <string name="file_format">Format</string>
@@ -57,13 +42,24 @@
     <string name="dtmb_width_auto">Automatic</string>
     <string name="file_rate">Sample rate (Msps)</string>
     <string name="file_open_failed">The file could not be opened.</string>
-    <string name="file_hint">Raw recordings: .cu8, .cs8, .cf32 and similar. The format is guessed from the file name; set the sample rate the recording was made at.</string>
+    <string name="file_hint">Raw recordings: .cu8, .cs8, .cf32 and similar. The format is guessed from the file name; set the sample rate the recording was made at. WAV recordings (.wav) carry their own format and rate.</string>
+    <string name="wav_info">WAV recording: %1$s, %2$s Msps. The file sets the format and the sample rate; every mode can play it.</string>
+    <string name="wav_centre">Centre frequency from the file: %1$s MHz (tuned there).</string>
+    <string name="wav_channels">This WAV has %1$d channel(s). IQ playback needs two: I and Q.</string>
+    <string name="wav_unsupported">This WAV stores %1$d-bit samples that cannot play as IQ. 8-bit, 16-bit and 32-bit float can.</string>
+    <string name="converter">Converter</string>
+    <string name="converter_none">None</string>
+    <string name="converter_up">Upconverter (radio tunes above)</string>
+    <string name="converter_down">Downconverter or LNB (radio tunes below)</string>
+    <string name="converter_lo">Converter oscillator (MHz)</string>
+    <string name="converter_radio_at">The radio tunes to %1$s MHz.</string>
+    <string name="converter_hint">Kept for this radio only. The app shows the frequency on the air. Upconverter 125 MHz: the radio tunes 125 MHz higher. LNB 9750 MHz: 9750 MHz lower.</string>
     <string name="format_cs8">cs8 (signed 8 bit)</string>
     <string name="format_cu8">cu8 (unsigned 8 bit)</string>
     <string name="format_cf32">cf32 (float)</string>
     <string name="format_ci16">ci16 (16 bit)</string>
     <string name="format_cu16">cu16 (unsigned 16 bit)</string>
-    <string name="rate">Rate</string>
+    <string name="rate">Sample rate</string>
     <string name="rate_auto">Auto</string>
     <string name="gain">Gain</string>
     <string name="gain_db">%1$s dB</string>
@@ -72,11 +68,8 @@
     <string name="volume">Volume</string>
     <string name="mute">Mute</string>
     <string name="colours">Colours</string>
-    <string name="spectrum_range">Spectrum (dB)</string>
-    <string name="waterfall_range">Waterfall (dB)</string>
-    <string name="auto">Auto</string>
-    <string name="range_min">min dB</string>
-    <string name="range_max">max dB</string>
+    <string name="range_min">Bottom</string>
+    <string name="range_max">Top</string>
     <string name="peak_hold">Peak hold</string>
     <string name="update_title">Updates</string>
     <string name="update_check">Check for updates</string>
@@ -104,23 +97,16 @@
     <string name="update_installing">Waiting for Android\'s install screen…</string>
     <string name="update_failed">Update failed: %1$s</string>
     <string name="update_via_mirror">via the mirror</string>
-    <string name="verbose_log">Verbose logging</string>
-    <string name="verbose_log_help">Adds USB transfer counts, bytes per second, stall restarts and frame times to the log. Switch it on, reproduce the problem, then Log &gt; share and send the file.</string>
-    <string name="dark_theme">Dark theme</string>
     <string name="about_text">OnAir SDR %1$s. Receive only: nothing is transmitted and nothing is sent to any server. The decoders are the ones of the OnAir SDR desktop program.</string>
-    <string name="settings_setting_on">On</string>
 
     <!-- mode tab -->
     <string name="search_modes">Search modes</string>
     <string name="needs_wide_radio">Needs a wider radio than this source gives (%1$s Msps or more)</string>
-    <string name="mode_range">%1$s to %2$s MHz</string>
-    <string name="selected_mode">Mode</string>
 
-    <!-- results tab -->
+    <!-- results -->
     <string name="results_waiting">Waiting for the first report from the receiver.</string>
     <string name="results_none">Nothing yet.</string>
     <string name="results_clear">Clear</string>
-    <string name="results_rows">%1$d rows</string>
     <string name="fm_station">Station</string>
     <string name="fm_radiotext">Radio text</string>
     <string name="fm_stereo">Stereo</string>
@@ -130,8 +116,6 @@
     <string name="fm_rds_none">no sync</string>
     <string name="fm_programme_type">Programme type</string>
     <string name="fm_pi">PI code</string>
-    <string name="fm_rds_details">RDS details</string>
-    <string name="fm_force_mono">Mono switch is a desktop feature in this build</string>
     <string name="general_demod">Demodulator</string>
     <string name="general_squelch">Squelch</string>
     <string name="general_squelch_auto">Auto</string>
@@ -146,7 +130,6 @@
     <string name="demod_usb">USB</string>
     <string name="demod_lsb">LSB</string>
     <string name="demod_cw">CW</string>
-    <string name="mode_summary">Summary</string>
 
     <!-- log tab -->
     <string name="log_empty">The receiver has not said anything yet.</string>
@@ -179,14 +162,9 @@
     <!-- receiver screen -->
     <string name="step">Step</string>
     <string name="step_auto">Auto (%1$s)</string>
-    <string name="step_auto_plain">Auto (from the mode)</string>
     <string name="frequency_hint">100.5 or 100.5M is MHz; 7074k is kHz; 1.09G is GHz; a number above 100000 is Hz.</string>
     <string name="frequency_invalid">Not a frequency</string>
-    <string name="noise_floor">Noise</string>
-    <string name="adc">ADC</string>
     <string name="clipping">clipping</string>
-    <string name="tuning_centre">Centre</string>
-    <string name="tuning_normal">Normal</string>
     <string name="cd_spectrum">Spectrum and waterfall, tuned to %1$s. Tap to tune, pinch to zoom, drag to move.</string>
     <string name="cd_zoom_in">Zoom in</string>
     <string name="cd_zoom_out">Zoom out</string>
@@ -195,13 +173,6 @@
     <string name="cd_edit_frequency">Frequency %1$s. Double tap to type a frequency.</string>
     <string name="cd_step_up">Up one step, %1$s</string>
     <string name="cd_step_down">Down one step, %1$s</string>
-    <string name="cd_mute">Mute</string>
-    <string name="cd_unmute">Sound on</string>
-    <string name="cd_squelch_on">Squelch on</string>
-    <string name="cd_squelch_off">Squelch off</string>
-    <string name="cd_record_start">Start recording</string>
-    <string name="cd_record_stop">Stop recording</string>
-    <string name="cd_record_unavailable">Recording is not in this build yet</string>
     <string name="cd_split_handle">Drag to change the size of the spectrum and the panels</string>
     <string name="crash_banner">OnAir SDR closed unexpectedly last time. Tap to see and share the log.</string>
 
@@ -209,16 +180,9 @@
     <string name="favourites">Favourites</string>
     <!-- Android Auto: the folder with every radio the car can play -->
     <string name="auto_all_radio">All radio</string>
-    <string name="filter_hide_unused">Hide modes I do not use</string>
-    <string name="filter_hide_unused_help">Modes you hide with Manage stay out of the list.</string>
     <string name="filter_only_capable">Only modes my radio can run</string>
-    <string name="filter_only_capable_help">Leave out the modes that need a higher sample rate than the chosen source gives.</string>
-    <string name="filter_manage">Manage</string>
     <string name="no_modes_match">No mode matches. Clear the search or the filters.</string>
     <string name="cd_clear_search">Clear the search</string>
-    <string name="cd_favourite">Add %1$s to the favourites</string>
-    <string name="cd_unfavourite">Remove %1$s from the favourites</string>
-    <string name="cd_hide_mode">Hide %1$s from the list</string>
     <string name="cd_collapsed">collapsed</string>
     <string name="cd_expanded">expanded</string>
 
@@ -227,12 +191,9 @@
     <string name="source_synth_short">No radio needed</string>
     <string name="usb_not_in_build">Direct USB radios come with the next update; an RTL-SDR works now through the rtl_tcp driver app.</string>
     <string name="usb_none">No USB radio connected. Plug one in with an OTG adapter, then tap here.</string>
-    <string name="usb_ready">Ready</string>
     <string name="usb_needs_permission">Tap to allow OnAir SDR to open it</string>
     <string name="usb_setup_hint">Plug the radio in with an OTG adapter; Android asks once whether OnAir SDR may open it.</string>
     <string name="add_network_radio">Add a network radio…</string>
-    <string name="section_selected_source">Chosen source</string>
-    <string name="network_unsaved">Not saved: add it with “Add a network radio”</string>
     <string name="network_kind">Kind</string>
     <string name="network_name">Name</string>
     <string name="network_name_hint">Roof antenna</string>
@@ -243,22 +204,12 @@
     <string name="cd_remove_radio">Remove %1$s</string>
 
     <!-- settings -->
-    <string name="search_settings">Search settings</string>
-    <string name="no_settings_match">No setting matches.</string>
-    <string name="settings_display">Display</string>
-    <string name="settings_tuning">Tuning</string>
-    <string name="settings_modes">Mode list</string>
-    <string name="settings_sound">Sound</string>
     <string name="settings_access">Accessibility</string>
-    <string name="settings_privacy">Privacy</string>
     <string name="settings_help">Help and information</string>
-    <string name="follow_system_theme">Follow the system theme</string>
-    <string name="font_look">Font look</string>
-    <string name="look_current">Current (monospace)</string>
-    <string name="look_clean">Clean</string>
-    <string name="look_compact">Compact</string>
     <string name="tuning_centre_setting">Centre tuning</string>
     <string name="tuning_centre_help">On: the view follows the dial and dragging tunes. Off (normal): the view stays and the marker moves inside it.</string>
+    <string name="tap_steps_setting">Tap tunes in steps</string>
+    <string name="tap_steps_help">On: a tap on the spectrum tunes to the nearest step of the − and + buttons. Dragging still tunes freely.</string>
     <string name="reduce_motion">Reduce motion</string>
     <string name="reduce_motion_help">No animations. The system\'s “Remove animations” does the same.</string>
     <string name="map_tiles">Online map tiles</string>
@@ -297,46 +248,39 @@
     <string name="setup_allow_notifications">Allow notifications</string>
     <string name="setup_usb_permission">USB radios: Android asks once per radio when you plug it in. No other permission is needed.</string>
     <string name="setup_interests">What do you want to receive? Tick anything that interests you: those become your favourites.</string>
-    <string name="setup_lessons">Short lessons to get going. Open any, or come back to them from Settings.</string>
-    <string name="setup_no_lessons">This build has no lessons yet. Settings has the setup again any time.</string>
     <string name="setup_done">All set.</string>
-    <string name="setup_done_hint">Press the play button to start. Tap the spectrum to tune, pinch to zoom. Change the mode any time from the mode chip.</string>
-    <string name="lesson_pages">%1$d pages</string>
-    <string name="lesson_page_of">Page %1$d of %2$d</string>
-    <string name="lesson_try">Try it</string>
-    <string name="section_advanced">Advanced</string>
-    <string name="map_smaller">Map: smaller</string>
-    <string name="map_larger">Map: larger</string>
+    <string name="setup_done_hint">Press Start to receive. Tap the spectrum to tune, pinch to zoom. Change the mode any time under Modes.</string>
     <string name="auto_start">Start when I pick a mode</string>
-    <string name="auto_start_help">Picking a mode in the list starts receiving straight away.</string>
     <string name="battery_title">Keep receiving in the background</string>
     <string name="battery_ok">Background running is allowed</string>
     <string name="battery_hint">Android may stop a long decode to save battery. Tap to let OnAir SDR keep running.</string>
     <string name="mode_note_desktop">Not available on Android: this needs the desktop program\'s own screens.</string>
-    <string name="mode_note_picture">Shows signal, lock and service information. No picture or TV sound on Android: the video decoders are not in this build.</string>
-    <string name="mode_note_sound">Shows signal and programme data. Compressed audio (DAB+, xHE-AAC, HD Radio) needs a codec that is not in this build.</string>
-    <string name="mode_note_voice">Calls and data are decoded. Voice needs a codec plug-in, which the Android app cannot load yet.</string>
+    <string name="mode_note_sound">Shows signal and programme data. Audio plays when the app or your phone can decode it: DRM xHE-AAC is built in, CDR needs the DRA+ add-on.</string>
+    <string name="mode_note_voice">Calls and data are decoded. Voice plays once you import a codec plug-in in Settings, Codecs.</string>
     <string name="mode_note_image">Picture data is decoded. The phone has no picture view yet, see the results for the progress.</string>
     <string name="mode_note_auto">On Android this opens the first receiver of the family; the automatic detector is on the desktop.</string>
     <string name="mode_note_heavy">Heavy: wideband, most phones cannot decode this in real time. It may lose lock or drop data.</string>
-    <string name="iq_menu">More</string>
     <string name="iq_record">Record IQ</string>
     <string name="iq_stop">Stop recording</string>
     <string name="iq_share">Share recording</string>
     <string name="iq_save_downloads">Save to Downloads</string>
     <string name="iq_saved">Saved to Downloads/OnAir</string>
-    <string name="iq_autosave_on">Save to Downloads when finished: on</string>
-    <string name="iq_autosave_off">Save to Downloads when finished: off</string>
     <string name="iq_save_failed">Could not save to Downloads</string>
     <string name="iq_cap_title">Size limit</string>
-    <string name="iq_cap_option">Limit %1$s</string>
     <string name="iq_recording_status">Recording IQ  %1$s  %2$s of %3$s</string>
     <string name="iq_near_cap">Recording is close to its size limit</string>
     <string name="iq_cap_reached">The recording stopped at its size limit</string>
     <string name="iq_not_started">Could not start the recording: %1$s</string>
-    <string name="iq_needs_running">Start the receiver first</string>
     <string name="iq_privacy">Saved on this phone only. Nothing is uploaded; you choose where to share it.</string>
     <string name="panel_drm_data">Data</string>
+    <string name="drm_text">Text message</string>
+    <string name="drm_epg">Programme guide</string>
+    <string name="drm_epg_progress">MOT objects %1$d/%2$d</string>
+    <string name="drm_epg_waiting">Waiting for the programme schedule</string>
+    <string name="drm_epg_now">Now: %1$s</string>
+    <string name="drm_epg_next">Next: %1$s</string>
+    <string name="drm_epg_show">Show schedule</string>
+    <string name="drm_epg_hide">Hide schedule</string>
     <string name="drm_slideshow">Slide show</string>
     <string name="drm_journaline">Journaline</string>
     <string name="drm_no_slide">No picture received yet. Slide show pictures appear here when the station sends them.</string>
@@ -345,7 +289,6 @@
     <string name="drm_services">Services</string>
     <string name="fox_title">Fox hunt</string>
     <string name="fox_why">Fox hunt finds a hidden transmitter. Walk or drive with the phone and the radio: the signal strength is shown big and a beep gets higher and faster as you get closer. To place the readings on a map it needs your phone location while this screen is open. The location stays on the phone and nothing is uploaded.</string>
-    <string name="fox_allow">Allow location</string>
     <string name="fox_denied">Location is off for OnAir SDR. Allow it in the phone settings to use Fox hunt.</string>
     <string name="fox_start">Start</string>
     <string name="fox_pause">Pause</string>
@@ -407,10 +350,64 @@
     <string name="a11y_new_decode">New: %1$s</string>
     <string name="a11y_map_aircraft">Map with %1$d targets. Pinch to zoom, drag to pan, tap a marker to select it.</string>
     <string name="a11y_map_empty">Map with no targets yet.</string>
-    <string name="a11y_selected">Selected</string>
     <string name="a11y_fox_map">Walk map with %1$d signal samples.</string>
     <string name="a11y_fox_arrow">Direction arrow to the transmitter: %1$s</string>
     <string name="a11y_fox_arrow_none">Direction arrow, no direction yet</string>
     <string name="a11y_fox_arrow_deg">%1$d degrees from straight ahead</string>
     <string name="a11y_recentre">Recentre the map</string>
+
+    <!-- pages, rows and menus of 5.3 -->
+    <string name="tab_listen">Listen</string>
+    <string name="tab_modes">Modes</string>
+    <string name="tab_found">Found</string>
+    <string name="panel_signal">Signal</string>
+    <string name="device">Device</string>
+    <string name="bandwidth">Bandwidth</string>
+    <string name="input_level">Input level</string>
+    <string name="section_app">App</string>
+    <string name="settings_receiving">Receiving</string>
+    <string name="sound_settings">Sound and recording</string>
+    <string name="auto_range">Set from the signal</string>
+    <string name="state_on">on</string>
+    <string name="state_off_plain">off</string>
+    <string name="search_modes_hint">Search: ft8, 1090, pager</string>
+    <string name="mode_filters">Which modes to show</string>
+    <string name="filter_show_hidden">Show hidden modes</string>
+    <string name="mode_options">Mode options</string>
+    <string name="mode_favourite">Add to favourites</string>
+    <string name="mode_unfavourite">Remove from favourites</string>
+    <string name="mode_hide">Hide from the list</string>
+    <string name="mode_unhide">Show in the list again</string>
+    <string name="tag_desktop">desktop only</string>
+    <string name="tag_heavy">heavy</string>
+    <string name="tag_rate">%1$s Msps+</string>
+    <string name="iq_autosave">Save to Downloads when finished</string>
+    <string name="iq_saving">Saving…</string>
+    <string name="fox_buzz">Vibrate</string>
+    <string name="fox_trend">Trend</string>
+    <string name="fox_hotter">getting stronger, %1$s dB per 10 m</string>
+    <string name="fox_colder">getting weaker, %1$s dB per 10 m</string>
+    <string name="fox_flat">no change</string>
+    <string name="fox_walk">keep walking</string>
+    <string name="fox_estimate">Estimate</string>
+    <string name="fox_estimate_wait">after 8 s of walking over at least 10 m</string>
+    <string name="fox_uncertainty">Uncertainty</string>
+    <string name="fox_outside">The transmitter looks outside the area you walked: take this as a direction and walk that way.</string>
+    <string name="fox_position">You</string>
+    <string name="fox_show_map">Show the online map</string>
+    <string name="fox_cross">Bearings cross at</string>
+    <string name="fox_mark_heading">Mark this direction</string>
+    <string name="fox_heading_marked">Marked %1$d degrees.</string>
+    <string name="fox_heading_fail">No compass or GPS fix yet.</string>
+    <string name="fox_no_compass">This phone has no compass: the arrow and the bearings are off.</string>
+    <string name="fox_no_gps">GPS is not available: %1$s</string>
+    <string name="fox_save_kml">Save KML</string>
+    <string name="spy_query">Query SpyServer</string>
+    <string name="spy_gain">Gain index</string>
+    <string name="spy_read_only">%1$d (read only)</string>
+    <string name="rate_next">Rate on next start</string>
+    <string name="rate_actual">Current rate</string>
+    <string name="spy_rate">IQ stream sample rate</string>
+    <string name="spy_rate_next">IQ stream sample rate (next start)</string>
+    <string name="spy_rate_actual">Current IQ stream sample rate</string>
 </resources>

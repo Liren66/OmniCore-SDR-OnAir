@@ -47,7 +47,7 @@ static void testSlotsAndRates() {
     e = rateEntries(rateLimitsOf(hack), 0);
     CHECK(!has(e, 25e6) && has(e, 20e6), "HackRF list unchanged");
     DeviceInfo unknown; unknown.kind = DeviceInfo::Soapy;
-    CHECK(rateEntries(rateLimitsOf(unknown), 0).size() == 17, "an unknown radio keeps the 17-step ladder");
+    CHECK(rateEntries(rateLimitsOf(unknown), 0).size() == 21, "an unknown radio keeps the 21-step ladder (12 - 15 Msps added, #961)");
 }
 
 // the default run: a quarter second of the capture through each channeliser, 2.5 s into MultiTv (the sibling tests list services from 2-3 s), a

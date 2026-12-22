@@ -33,7 +33,7 @@ unsafe fn wr<'a>(p: *mut u8, n: usize) -> &'a mut [u8] {
 /// ABI version of this module's C interface; bump it when an exported signature changes.
 #[no_mangle]
 pub extern "C" fn onair_drm_version() -> u32 {
-    1
+    2
 }
 
 /// sizeof of the record structs in the order FacInfo, SdcInfo, AacInfo, TextSeg.

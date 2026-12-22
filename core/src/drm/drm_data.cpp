@@ -58,20 +58,22 @@ DrmDataService::DrmDataService() : mot_(24, 1u << 20) {
 
 void DrmDataService::configure(const drm::SdcApp& a) {
     const int app = a.dabUserApp();
-    const int key = (int)((a.shortId << 28) ^ (a.streamId << 24) ^ (a.packetId << 20) ^ ((a.packet ? 1 : 0) << 19) ^ ((a.dataUnit ? 1 : 0) << 18) ^ (a.packetLen << 10) ^ (a.domain << 8) ^ ((app + 1) & 0x7FF));
-    if (key == key_) return;
-    key_ = key;
+    if (view_.seq && view_.shortId == a.shortId && view_.streamId == a.streamId &&
+        view_.packetId == a.packetId && view_.packet == a.packet && view_.dataUnit == a.dataUnit &&
+        view_.packetLen == a.packetLen && view_.domain == a.domain && view_.userApp == app) return;
     const uint64_t seq = view_.seq + 1;
     view_ = DrmDataView();
     view_.seq = seq;
     mot_.reset();
+    if (a.domain == drm::kAppDomainDab && app == 0x007) spi_ = std::make_unique<DabSpiDecoder>(true);
+    else spi_.reset();
     demux_ = DrmPacketDemux();
     nextOrder_ = 1; slideHash_ = 0; fresh_.clear();
     DrmDataView& v = view_;
     v.shortId = a.shortId; v.domain = a.domain; v.userApp = app;
     v.appName = drmAppName(a.domain, app);
     v.packet = a.packet; v.dataUnit = a.dataUnit; v.streamId = a.streamId; v.packetId = a.packetId; v.packetLen = a.packetLen;
-    v.journaline = a.domain == 0 && app == 0x44A;
+    v.journaline = a.domain == drm::kAppDomainDab && app == 0x44A;
     char b[160];
     if (!a.packet) {
         v.modeText = "stream mode data, not decoded";
@@ -80,8 +82,8 @@ void DrmDataService::configure(const drm::SdcApp& a) {
         v.modeText = b;
         if (a.packetLen > 0) demux_.configure(a.packetLen, a.packetId);
     }
-    const bool mot = a.domain == 0 && (app == 0x002 || app == 0x003 || app == 0x007);
-    const bool tpeg = a.domain == 0 && app == 0x004;
+    const bool mot = a.domain == drm::kAppDomainDab && (app == 0x002 || app == 0x003 || app == 0x007);
+    const bool tpeg = a.domain == drm::kAppDomainDab && app == 0x004;
     v.decoded = a.packet && a.dataUnit && a.packetLen > 0 && (mot || tpeg || v.journaline);
     if (a.packet && !a.dataUnit && (mot || tpeg)) v.modeText += " (single packets: not decoded)";
 }
@@ -89,7 +91,7 @@ void DrmDataService::configure(const drm::SdcApp& a) {
 void DrmDataService::feed(const uint8_t* d, size_t n) {
     if (!view_.packet || !view_.dataUnit || view_.packetLen <= 0 || view_.journaline) return;
     const int app = view_.userApp;
-    if (view_.domain != 0 || (app != 0x002 && app != 0x003 && app != 0x007 && app != 0x004)) return;
+    if (view_.domain != drm::kAppDomainDab || (app != 0x002 && app != 0x003 && app != 0x007 && app != 0x004)) return;
     demux_.feed(d, n, [this](const uint8_t* g, size_t m) { unit(g, m); });
     view_.seq++;
 }
@@ -116,6 +118,7 @@ void DrmDataService::unit(const uint8_t* g, size_t n) {
 
 void DrmDataService::motObject(const MotObject& m) {
     DrmDataView& v = view_;
+    if (spi_) spi_->motObject(m);
     char nb[64];
     DrmObjectInfo o;
     o.tid = m.tid;
@@ -128,7 +131,10 @@ void DrmDataService::motObject(const MotObject& m) {
     o.text = m.contentType == 1 || (m.contentType != 2 && looksText(m.body)) ||
              endsWith(o.name, ".html") || endsWith(o.name, ".htm") || endsWith(o.name, ".txt") || endsWith(o.name, ".css") || endsWith(o.name, ".xml");
     if (o.text) o.content = displayText(m.body);
-    if (v.userApp == 0x007) o.note = xml ? "XML in the clear" : m.body.empty() ? "" : "binary coded, not decoded";
+    if (v.userApp == 0x007) {
+        if (xml) o.note = "XML in the clear";
+        else if (!m.body.empty()) o.note = m.contentType == 7 ? "binary SPI" : "binary coded, not decoded";
+    }
     if (v.userApp == 0x002 || m.contentType == 2) {
         if (!m.category.empty()) o.note += (o.note.empty() ? "" : ", ") + std::string("category ") + m.category;
         if (m.hasTrigger) o.note += (o.note.empty() ? "" : ", ") + std::string("trigger ") + motTimeText(m.trigger);
@@ -183,6 +189,35 @@ void DrmDataService::fill(DrmDataView& v) const {
     if (view_.userApp != 0x004) v.mot = s;
     v.directory = mot_.directory();
     for (MotObject& m : v.directory) m.body.clear();
+}
+
+bool DrmDataService::fillEpg(uint32_t sid, DrmEpgView& out) const {
+    if (!spi_) return false;
+    out = DrmEpgView();
+    const SpiSnapshot snap = spi_->store().snapshot();
+    for (const SpiEvent& event : snap.events) {
+        if (event.sid != sid) continue;
+        const auto programme = snap.programmes.find(event.progKey);
+        if (programme != snap.programmes.end()) {
+            const SpiProgramme& p = programme->second;
+            out.programmes.push_back({event.start, event.duration, p.title(), p.description()});
+        }
+    }
+    out.expectedObjects = (int)mot_.directory().size();
+    out.receivedObjects = (int)mot_.receivedInDirectory();
+    const auto service = snap.services.find(sid);
+    if (service == snap.services.end()) return true;
+    out.serviceName = service->second.display();
+    int best = -1;
+    for (const SpiMedia& media : service->second.media) {
+        // Prefer the square logo intended for station lists; accept smaller images while the carousel fills.
+        const int size = std::min<int>(512, std::max(0, std::min(media.w, media.h)));
+        const int score = (media.w == 128 && media.h == 128 ? 1024 : 0) + size;
+        if (score <= best || !spi_->image(media.url, out.logoSubtype, out.logo)) continue;
+        best = score;
+    }
+    if (!out.logo.empty()) out.logoHash = fnv(out.logo);
+    return true;
 }
 
 } // namespace dect2

@@ -13,11 +13,14 @@
 #include "dect2/hfdl/hfdl_proto.h"
 #include "dect2/vdl2/vdl2_proto.h"
 #include "dect2/mesh/mesh_lora.h"
+#include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/simd.h"
 #include <mutex>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 
 namespace dect2 {
@@ -83,47 +86,116 @@ double fastHopSec(const RadioProfile& r, double settleSec, double blockBytes, do
 namespace {
 using cd = std::complex<double>;
 
+// In place, forward (exp(-j 2 pi k n / N)), N a power of two: the shared single-precision FFT (fftSplit, the AVX2 / NEON kernels). These spectra
+// are powers and peak bins, where float is ample; the double radix-2 loop this replaced was a fifth of the scan's time (scan_bench, 5.4).
 void fft(std::vector<cd>& a) {
     const size_t n = a.size();
-    for (size_t i = 1, j = 0; i < n; i++) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const double ang = -2 * M_PI / (double)len;
-        const cd wl(std::cos(ang), std::sin(ang));
-        for (size_t i = 0; i < n; i += len) {
-            cd w(1, 0);
-            for (size_t k = 0; k < len / 2; k++) {
-                const cd u = a[i + k], v = a[i + k + len / 2] * w;
-                a[i + k] = u + v;
-                a[i + k + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
+    if (n < 2) return;
+    int lg = 0;
+    while (((size_t)1 << lg) < n) lg++;
+    thread_local std::vector<float> re, im;
+    re.resize(n); im.resize(n);
+    for (size_t i = 0; i < n; i++) { re[i] = (float)a[i].real(); im[i] = (float)a[i].imag(); }
+    fftSplit(re.data(), im.data(), lg, false);
+    for (size_t i = 0; i < n; i++) a[i] = cd(re[i], im[i]);
 }
 
-// Mix offHz to zero, two cascaded boxcars of length d (a CIC of order 2) and decimate by d.
-std::vector<cd> channel(const cf32* x, size_t n, double rate, double offHz, int d) {
-    std::vector<cd> m(n);
-    const double w = -2 * M_PI * offHz / rate;
-    for (size_t i = 0; i < n; i++) m[i] = cd(x[i].real(), x[i].imag()) * std::polar(1.0, w * (double)i);
-    auto box = [&](std::vector<cd>& v) {
-        std::vector<cd> o(v.size());
-        cd acc(0, 0);
-        for (size_t i = 0; i < v.size(); i++) {
-            acc += v[i];
-            if (i >= (size_t)d) acc -= v[i - d];
-            o[i] = acc / (double)d;
-        }
-        v.swap(o);
-    };
-    box(m); box(m);
+// the Hann window of n points (periodic), kept per size and thread
+const std::vector<double>& hann(size_t n) {
+    thread_local std::map<size_t, std::vector<double>> kept;
+    std::vector<double>& w = kept[n];
+    if (w.empty()) {
+        w.resize(n);
+        for (size_t i = 0; i < n; i++) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * (double)i / (double)n);
+    }
+    return w;
+}
+
+constexpr size_t kTurnLen = 256;   // samples one call of turnSums takes
+
+// The four sums of f[i] * table[i] over n2 floats (n2 / 2 samples) that channel() needs: the tables follow each other, 2 * kTurnLen floats each
+DECT2_SIMD_BODY void turnSumsBody(const float* f, const float* tab, size_t n2, double* s) {
+    typedef float v8 __attribute__((vector_size(32)));
+    constexpr size_t T = 2 * kTurnLen;
+    v8 a0{}, a1{}, a2{}, a3{};
+    size_t i = 0;
+    for (; i + 8 <= n2; i += 8) {
+        v8 x, t0, t1, t2, t3;
+        memcpy(&x, f + i, sizeof x);
+        memcpy(&t0, tab + i, sizeof x); memcpy(&t1, tab + T + i, sizeof x); memcpy(&t2, tab + 2 * T + i, sizeof x); memcpy(&t3, tab + 3 * T + i, sizeof x);
+        a0 += x * t0; a1 += x * t1; a2 += x * t2; a3 += x * t3;
+    }
+    for (int q = 0; q < 4; q++) s[q] = 0;
+    for (int l = 0; l < 8; l++) { s[0] += a0[l]; s[1] += a1[l]; s[2] += a2[l]; s[3] += a3[l]; }
+    for (; i < n2; i++) for (size_t q = 0; q < 4; q++) s[q] += (double)(f[i] * tab[q * T + i]);
+}
+DECT2_AVX2_DISPATCH(void, turnSums, (const float* f, const float* tab, size_t n2, double* s), (f, tab, n2, s))
+
+// channel() for a decimation of 32 and more. Two boxcars in a row weight the samples of one output as a triangle over two blocks of D: rising
+// over the block before (0 .. D-1), falling over its own (D .. 1). With A = the sum of a block's mixed samples and J = the sum of each times
+// its place 1 .. D, the output is (D+1) A - J of its own block and J - A of the block before.
+std::vector<cd> channelBlocks(const cf32* x, size_t n, double w, size_t D) {
+    std::vector<float> tab(8 * kTurnLen);   // real and imaginary part of the turned sample, and the same times the place in the piece
+    for (size_t k = 0; k < kTurnLen; k++) {
+        const float c = (float)std::cos(w * (double)k), s = (float)std::sin(w * (double)k), q = (float)k;
+        const float row[8] = {c, -s, s, c, q * c, -q * s, q * s, q * c};
+        for (size_t t = 0; t < 4; t++) { tab[t * 2 * kTurnLen + 2 * k] = row[2 * t]; tab[t * 2 * kTurnLen + 2 * k + 1] = row[2 * t + 1]; }
+    }
+    const cd piece = std::polar(1.0, w * (double)kTurnLen);   // from one piece of a block to the next
+    const double g = 1.0 / ((double)D * (double)D), dD = (double)D;
     std::vector<cd> out;
-    for (size_t i = (size_t)d; i < n; i += d) out.push_back(m[i]);
+    out.reserve(n / D + 1);
+    // the first sample ends a block of zeros: it stands at place D
+    cd prev = n ? (dD - 1) * cd(x[0].real(), x[0].imag()) : cd(0, 0);
+    for (size_t b0 = 1; b0 + D <= n; b0 += D) {
+        cd turn = std::polar(1.0, w * (double)b0), A(0, 0), J(0, 0);
+        for (size_t k = 0; k < D; k += kTurnLen) {
+            double s[4];
+            turnSums(reinterpret_cast<const float*>(x + b0 + k), tab.data(), 2 * std::min(kTurnLen, D - k), s);
+            const cd a = turn * cd(s[0], s[1]);
+            A += a;
+            J += turn * cd(s[2], s[3]) + (double)(k + 1) * a;
+            turn *= piece;
+        }
+        out.push_back(((dD + 1) * A - J + prev) * g);
+        prev = J - A;
+    }
+    return out;
+}
+
+// Mix offHz to zero, two cascaded boxcars of length d (a CIC of order 2) and decimate by d. One pass over the capture with only the last d
+// samples kept: every candidate of a scan goes through here several times with up to a second of the radio's full rate.
+std::vector<cd> channel(const cf32* x, size_t n, double rate, double offHz, int d) {
+    const double w = -2 * M_PI * offHz / rate;
+    if (d >= 32) return channelBlocks(x, n, w, (size_t)d);
+    constexpr size_t B = 256;
+    double tc[B], ts[B];   // the mixer's turn inside a block; each block starts from its exact phase
+    for (size_t k = 0; k < B; k++) { tc[k] = std::cos(w * (double)k); ts[k] = std::sin(w * (double)k); }
+    const size_t D = (size_t)std::max(1, d);
+    std::vector<double> r1(2 * D, 0.0), r2(2 * D, 0.0);   // the last D samples into each boxcar
+    double a1r = 0, a1i = 0, a2r = 0, a2i = 0, m[2 * B];
+    const double g = 1.0 / ((double)D * (double)D);
+    std::vector<cd> out;
+    out.reserve(n / D + 1);
+    size_t p = 0, next = D;   // the first output after D samples
+    for (size_t i0 = 0; i0 < n; i0 += B) {
+        const size_t len = std::min(B, n - i0);
+        const double cr = std::cos(w * (double)i0), ci = std::sin(w * (double)i0);
+        const float* f = reinterpret_cast<const float*>(x + i0);
+        for (size_t k = 0; k < len; k++) {
+            const double wr = cr * tc[k] - ci * ts[k], wi = cr * ts[k] + ci * tc[k];
+            m[2 * k] = f[2 * k] * wr - f[2 * k + 1] * wi;
+            m[2 * k + 1] = f[2 * k] * wi + f[2 * k + 1] * wr;
+        }
+        for (size_t k = 0; k < len; k++) {
+            a1r += m[2 * k] - r1[2 * p]; a1i += m[2 * k + 1] - r1[2 * p + 1];
+            r1[2 * p] = m[2 * k]; r1[2 * p + 1] = m[2 * k + 1];
+            a2r += a1r - r2[2 * p]; a2i += a1i - r2[2 * p + 1];
+            r2[2 * p] = a1r; r2[2 * p + 1] = a1i;
+            if (++p == D) p = 0;
+            if (i0 + k == next) { out.push_back(cd(a2r * g, a2i * g)); next += D; }
+        }
+    }
     return out;
 }
 
@@ -142,10 +214,17 @@ void lowpass(std::vector<cd>& z, double cutHz, double rate) {
         sum += h[i];
     }
     std::vector<cd> o(z.size());
-    for (size_t i = 0; i < z.size(); i++) {
+    const size_t head = std::min(z.size(), (size_t)L - 1);
+    for (size_t i = 0; i < head; i++) {   // the first outputs see fewer than L samples
         cd a(0, 0);
-        for (int k = 0; k < L && k <= (int)i; k++) a += z[i - (size_t)k] * h[k];
+        for (int k = 0; k <= (int)i; k++) a += z[i - (size_t)k] * h[k];
         o[i] = a / sum;
+    }
+    for (size_t i = head; i < z.size(); i++) {   // the rest without the check in the inner loop (it kept the compiler from unrolling it)
+        double ar = 0, ai = 0;
+        const cd* zp = z.data() + i;
+        for (int k = 0; k < L; k++) { ar += zp[-k].real() * h[k]; ai += zp[-k].imag() * h[k]; }
+        o[i] = cd(ar, ai) / sum;
     }
     z.swap(o);
 }
@@ -244,21 +323,28 @@ Proof proveSync(const HuntTarget& t, const cf32* iq, size_t n, double rate, doub
     if (minLen < 32 && envCv > 0.42) { char b[96]; snprintf(b, sizeof b, "%s: no carrier (envelope spread %.2f)", t.name.c_str(), envCv); pr.what = b; return pr; }
     double best = 0;
     int bestHits = 0;
+    std::vector<double> s, c1, c2, q;
     for (int k = 0; k < 8; k++) {
-        std::vector<double> s;
+        s.clear();
         for (double pos = sps * k / 8.0; pos < (double)fm.size() - 1; pos += sps) s.push_back(fm[(size_t)pos]);
+        // running sums of the symbols and their squares: a window's mean and spread without a pass over it (5.4: a pass per position and
+        // pattern was a sixth of the scan's time). The pattern is taken about its mean, so its products need no mean of the window.
+        c1.assign(s.size() + 1, 0.0);
+        c2.assign(s.size() + 1, 0.0);
+        for (size_t i = 0; i < s.size(); i++) { c1[i + 1] = c1[i] + s[i]; c2[i + 1] = c2[i] + s[i] * s[i]; }
         std::vector<size_t> hits;   // symbol positions of the best pattern's hits
         for (const auto& p : sp.pats) {
             const size_t L = p.size();
             double pm = 0, pp = 0;
             for (double v : p) pm += v;
             pm /= L;
-            for (double v : p) pp += (v - pm) * (v - pm);
+            q.resize(L);
+            for (size_t j = 0; j < L; j++) { q[j] = p[j] - pm; pp += q[j] * q[j]; }
             for (size_t i = 0; i + L <= s.size(); i++) {
-                double sm = 0, ss = 0, sc = 0;
-                for (size_t j = 0; j < L; j++) sm += s[i + j];
-                sm /= L;
-                for (size_t j = 0; j < L; j++) { const double a = s[i + j] - sm; ss += a * a; sc += a * (p[j] - pm); }
+                const double sm = (c1[i + L] - c1[i]) / L;
+                const double ss = (c2[i + L] - c2[i]) - (double)L * sm * sm;
+                double sc = 0;
+                for (size_t j = 0; j < L; j++) sc += s[i + j] * q[j];
                 if (ss < 1e-9 || pp < 1e-9) continue;
                 const double r = sc / std::sqrt(ss * pp);
                 best = std::max(best, r);
@@ -369,7 +455,8 @@ Proof provePocsag(const HuntTarget& t, const cf32* iq, size_t n, double rate, do
     return pr;
 }
 
-static const double kNoiseShare = 0.8;   // the channel filter rolls the noise off toward the edge: less of it is in the envelope than the 5..9 kHz bins show
+static const double kAmVoiceHz = 5000;    // the envelope is taken from this much on each side of the carrier
+static const double kNoiseShare = 1.1;   // the noise inside it against the 5..9 kHz bins: the channel filter has rolled those off a little
 static const size_t kAmMinSamples = 4096;
 static const double kAmDepthMin = 0.08;    // modulation depth (envelope spread over mean, noise share taken off) that makes a carrier speech
 Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double offHz) {
@@ -381,7 +468,8 @@ Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double
     size_t N = 1;
     while (N * 2 <= z.size() && N < 8192) N *= 2;
     std::vector<cd> a(N);
-    for (size_t i = 0; i < N; i++) a[i] = z[i] * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / (double)N));
+    const std::vector<double>& win = hann(N);
+    for (size_t i = 0; i < N; i++) a[i] = z[i] * win[i];
     fft(a);
     const double binHz = rOut / (double)N;
     std::vector<double> p(N);
@@ -402,6 +490,13 @@ Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double
     double line = 0;
     for (int k = -3; k <= 3; k++) line += p[(pi + N + (size_t)(k + (int)N)) % N];
     const double carrier = tot > 0 ? line / tot : 0;
+    // The envelope of the carrier and its voice sidebands only. Over the whole 48 kHz a strong signal in the next channel beats with a plain
+    // carrier, which then looked like speech (a spur 12.5 kHz from a DMR station was locked as AM).
+    double fc = (double)pi * binHz;
+    if (fc > rOut / 2) fc -= rOut;
+    for (size_t i = 0; i < z.size(); i++) z[i] *= std::polar(1.0, -2 * M_PI * std::fmod(fc / rOut * (double)i, 1.0));
+    lowpass(z, kAmVoiceHz, rOut);
+    z.erase(z.begin(), z.begin() + 32);   // the filter filling up
     double m = 0, s = 0;
     for (size_t i = 0; i < z.size(); i++) m += std::abs(z[i]);
     m /= (double)z.size();
@@ -421,7 +516,7 @@ Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double
         std::nth_element(nb.begin(), nb.begin() + nb.size() / 2, nb.end());
         const double pn = nb[nb.size() / 2] / std::log(2.0);                       // mean noise power per bin
         const double lineEx = line - 7.0 * pn;                                      // carrier power in the seven bins around the peak
-        if (lineEx > 0) noiseDepth = std::sqrt(std::min(1.0, kNoiseShare * pn * (double)N / (2.0 * lineEx)));
+        if (lineEx > 0) noiseDepth = std::sqrt(std::min(1.0, kNoiseShare * (2 * kAmVoiceHz / rOut) * pn * (double)N / (2.0 * lineEx)));
     }
     const double mod = std::sqrt(std::max(0.0, depth * depth - noiseDepth * noiseDepth));
     // The depth of a short window is a noisy estimate (the proof is retried after every chunk, so a short window that is high by chance would
@@ -980,9 +1075,10 @@ std::vector<double> hopPower(const cf32* iq, size_t n) {
     if (n < N) return sp;
     std::vector<double> pw(N, 0.0);
     int avg = 0;
+    const std::vector<double>& win = hann(N);
+    std::vector<cd> a(N);
     for (size_t s = 0; s + N <= n; s += N / 2, avg++) {
-        std::vector<cd> a(N);
-        for (size_t i = 0; i < N; i++) a[i] = cd(iq[s + i].real(), iq[s + i].imag()) * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / (double)N));
+        for (size_t i = 0; i < N; i++) a[i] = cd(iq[s + i].real() * win[i], iq[s + i].imag() * win[i]);
         fft(a);
         for (size_t i = 0; i < N; i++) pw[i] += std::norm(a[i]);
     }

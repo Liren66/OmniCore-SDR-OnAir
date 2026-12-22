@@ -1,4 +1,5 @@
 // File broadcasts on DVB-S2 (filecast.h). Formats from SatDump (GPL-3.0, Copyright Aang23 and contributors); code written for OnAir; see THIRD_PARTY.md.
+#include "dect2/common/incognito.h"
 #include "dect2/wxsat/filecast.h"
 #include "dect2/dvbs/dvbs_ip.h"
 #include "dect2/goes/goes_proto.h"
@@ -395,6 +396,9 @@ void HritMosaic::emit(Pic& p) {
     if (onImage && p.have > 0) onImage(p.channel, p.stamp, p.w, p.segH * p.total, p.px.data(), p.have, p.total);
 }
 
+// most pixels one assembled picture (columns x lines x segments) may have: about 3x a Himawari 0.5 km full disk
+static constexpr uint64_t kMaxPicturePixels = 400ull * 1000 * 1000;
+
 bool HritMosaic::push(const std::string& name, const std::vector<uint8_t>& d) {
     HritSegment s = parseHritName(name);
     if (!s.ok) return false;
@@ -403,7 +407,7 @@ bool HritMosaic::push(const std::string& name, const std::vector<uint8_t>& d) {
     const int total = h.hasSeg ? h.maxSeg : 10;
     const int segNo = h.hasSeg ? h.segSeq : s.seg;
     const size_t bytes = (size_t)h.columns * (size_t)h.lines * (h.bpp == 16 ? 2 : 1);
-    if (total < 1 || total > 64 || segNo < 1 || segNo > total || h.headerLength + bytes > d.size()) { bad++; return true; }
+    if (total < 1 || total > 64 || (uint64_t)h.columns * (uint64_t)h.lines * (uint64_t)total > kMaxPicturePixels || segNo < 1 || segNo > total || h.headerLength + bytes > d.size()) { bad++; return true; }
     auto it = open_.find(s.channel);
     if (it != open_.end() && (it->second.stamp != s.stamp || it->second.w != h.columns || it->second.segH != h.lines || it->second.total != total)) { emit(it->second); open_.erase(it); it = open_.end(); }
     if (it == open_.end()) {
@@ -481,7 +485,7 @@ struct FilecastLayer::Impl {
         const std::filesystem::path base(reinterpret_cast<const char8_t*>((d + "/" + sub).c_str()));
         std::filesystem::create_directories(base, ec);
         const std::filesystem::path f = base / std::filesystem::path(reinterpret_cast<const char8_t*>(clean.c_str()));
-        std::ofstream o(f, std::ios::binary);
+        dect2::SaveStream o(f, std::ios::binary);
         if (!o) { note("could not write " + d + "/" + sub + "/" + clean); return ""; }
         o.write(reinterpret_cast<const char*>(p), (std::streamsize)n);
         return o ? d + "/" + sub + "/" + clean : "";

@@ -947,10 +947,11 @@ bool DtmbReceiver::ready() const { return p_->rateOk; }
 void DtmbReceiver::reset() { p_->resetReq = true; }
 
 // Average spectrum of the input, the edges of the band above the noise: 7.56 Msym/s is 8 MHz, 5.67 is 6. Only while nothing is locked; a capture too narrow to show
-// an 8 MHz channel (under 8.5 Msps) keeps the width that was set.
+// an 8 MHz channel (under 8.5 Msps) votes only for 6 MHz, and only when the band sits clear of the capture's edges (#864: a 6 MHz
+// recording at 6.4 or 8 Msps); a band that reaches the edges there says nothing.
 void DtmbReceiver::Impl::widthTick(const cf32* x, size_t n) {
     constexpr int kN = 4096, kFrames = 16;
-    if (inRate < 8.5e6 || state != 0) return;
+    if (inRate < 6.2e6 || state != 0) return;
     if (widthPow.empty()) { widthPow.assign(kN, 0.0); widthBuf.reserve(kN); }
     (void)0;
     for (size_t i = 0; i < n; i++) {
@@ -967,14 +968,19 @@ void DtmbReceiver::Impl::widthTick(const cf32* x, size_t n) {
         std::rotate(s.begin(), s.begin() + kN / 2, s.end());
         std::vector<double> sorted(s);
         std::sort(sorted.begin(), sorted.end());
-        const double fl = std::max(1e-30, sorted[kN / 10]), top = sorted[kN * 9 / 10];
+        // the floor from the quietest 1 %: a 6 MHz channel at 6.4 Msps fills ~93 % of the capture, so the 10th percentile would be inside it (#864)
+        const double fl = std::max(1e-30, sorted[kN / 100]), top = sorted[kN * 9 / 10];
         std::fill(widthPow.begin(), widthPow.end(), 0.0);
         if (top < fl * 8) { widthVotes = 0; continue; }   // nothing stands 9 dB out of the floor
-        const double thr = std::sqrt(fl * top);
+        // Floor-relative geometric mean can drop ~19+ dB below passband top at high SNR and catch skirt rolloff;
+        // cap no lower than -10 dB below top so steep high-SNR 6 MHz transmissions aren't misclassified as 8 MHz (#864).
+        const double thr = std::max(std::sqrt(fl * top), top * 0.1);
         int lo = -1, hi = -1;
         for (int k = 0; k < kN; k++) if (s[(size_t)k] > thr) { if (lo < 0) lo = k; hi = k; }
         if (lo < 0) continue;
         const double wMhz = (hi - lo + 1) * inRate / kN / 1e6;
+        const int edge = kN / 50;   // 2 % of the capture
+        if (inRate < 8.5e6 && (lo <= edge || hi >= kN - 1 - edge || wMhz > 6.8)) { widthVotes = 0; continue; }   // a narrow capture: only a clear 6 MHz band counts
         const int v = wMhz > 6.8 ? 8 : 6;
         if (v == widthVoted) widthVotes++; else { widthVoted = v; widthVotes = 1; }
         if (widthVotes >= 3) {
@@ -989,12 +995,14 @@ void DtmbReceiver::setAutoWidth(bool on) { p_->autoW = on; if (!on) p_->widthReq
 void DtmbReceiver::feed(const cf32* x, size_t n) {
     DECT2_STAGE("dtmb.front+demod+rx");
     Impl& s = *p_;
-    if (!s.rateOk || !n) return;
-    if (s.resetReq.exchange(false)) s.doReset();
+    if (!n) return;
+    // Auto measures the width even when the input is too slow for the width set now (#864: a 6 MHz file at 6.4 Msps, Auto starting at 8)
     if (s.autoW.load()) {
         s.widthTick(x, n);
         if (s.widthRequest) { const int v = s.widthRequest; s.widthRequest = 0; configure(s.inRate, v); s.widthVotes = 0; }
     }
+    if (!s.rateOk) return;
+    if (s.resetReq.exchange(false)) s.doReset();
     // input level
     {
         Prof::Scope pl(s.prof, 10);

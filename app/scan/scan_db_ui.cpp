@@ -5,6 +5,7 @@
 // the issue filled in) and the "Shared data" view (a country's channels by city, which of them the last scan found). Nothing is sent by the
 // app; downloads happen only after a yes. The files live in github.com/adswill/OnAir-channels; DECT2_CHANNELDB_URL replaces the address
 // (a folder or file:// address works too, for tests). Core part: core/src/channels/channel_db.cpp.
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "../app.h"
 #include "dect2/channels/channel_db.h"
@@ -131,8 +132,8 @@ JobP fetchText(const std::string& rel, bool refresh) {
             if (!ok) {
                 const std::string tmp = cache.empty() ? std::string() : cache + ".part";
                 if (!tmp.empty() && plat::fetchUrl(base + "/" + rel, tmp, "OnAir") && readAll(tmp, j->text)) {
-                    fs::rename(u8(tmp), u8(cache), ec); ok = true;
-                } else { j->err = "could not download it"; if (!tmp.empty()) fs::remove(u8(tmp), ec); }
+                    dect2::saveRename(u8(tmp), u8(cache), ec); ok = true;
+                } else { j->err = "could not download it"; if (!tmp.empty()) dect2::saveRemove(u8(tmp), ec); }
             }
         }
         j->state = ok ? 1 : 2;
@@ -446,7 +447,7 @@ bool shareChannelAt(App& a, double mhz, bool apply) {
     return true;
 }
 
-// Tools > Shared channel list: the Scan tab, on the shared channels (only in the modes that have a scan).
+// Receive > Shared channel list: the Scan tab, on the shared channels (only in the modes that have a scan).
 bool sharedChannelsAvailable(App& a) { return modeFolder(a)[0] != 0; }
 void openSharedChannels(App& a) { if (!sharedChannelsAvailable(a)) return; vw.sub = 1; gForceTab = "Scan"; }
 
@@ -461,8 +462,11 @@ void scanDbHost(App& a, void (*inner)(App&)) {
     if (vw.sub == 1 && modeFolder(a)[0]) sharedView(a);
     else {
         if (modeFolder(a)[0]) {   // the shared list is one click away from the scan, not only a second pill
+            ImGui::PushTextWrapPos(0);   // wraps in a narrow panel (it was cut)
             ImGui::TextDisabled("%s", tr("Not sure what is on air here? See the channels other people have shared."));
-            ImGui::SameLine(); if (ImGui::SmallButton(tr("Shared channels"))) vw.sub = 1;
+            ImGui::PopTextWrapPos();
+            sameLineIf(ImGui::CalcTextSize(tr("Shared channels")).x + 2 * ImGui::GetStyle().FramePadding.x);
+            if (ImGui::SmallButton(tr("Shared channels"))) vw.sub = 1;
         }
         inner(a);
     }

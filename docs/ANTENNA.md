@@ -1,9 +1,9 @@
 # Antenna designer
 
-Tools > Antenna designer models wire antennas, the way 4nec2, xnec2c, MMANA-GAL and EZNEC do. You can start from a template, import a NEC
+Analyse > Antenna designer models wire antennas, the way 4nec2, xnec2c, MMANA-GAL and EZNEC do. You can start from a template, import a NEC
 deck or draw the wires yourself in the 3D view. It then shows the input impedance and SWR across a band, the radiation pattern (in 3D and as azimuth and elevation cuts), the gain in
 dBi and dBd, the front-to-back ratio, the beamwidths, the take-off angle, the efficiency and the current on every wire. The Optimise tab
-trims or optimises the dimensions, the Calculators tab covers the feed side, and the pattern can be exported for Tools > Propagation.
+trims or optimises the dimensions, the Calculators tab covers the feed side, and the pattern can be exported for Analyse > Propagation.
 
 Everything runs locally. Nothing is downloaded.
 
@@ -175,7 +175,7 @@ segment k of n is placed at (k - 0.5) / n along the wire. A source on segment 1 
 that drives a line end becomes a tiny stub wire away from the antenna, as NEC needs one. A velocity factor is written as a longer line,
 because NEC's TL has no velocity factor.
 
-### The pattern file (for Tools > Propagation)
+### The pattern file (for Analyse > Propagation)
 
 "Export the pattern for Propagation" writes `<data folder>/antennas/<name>.csv`. On macOS the data folder is
 `~/Library/Application Support/OnAir`; elsewhere it is OnAir SDR's data directory (`plat::dataDir()`). "Pattern as..." writes the same file

@@ -146,7 +146,8 @@ void AmssDecoder::feed(const std::complex<float>* x, size_t n) {
     if (!ok_) return;
     const size_t L = lpTaps_.size();
     for (size_t i = 0; i < n; i++) {
-        acc_ += x[i];
+        // a NaN or Inf sample would poison the PLL phase for good: count it as silence
+        acc_ += std::isfinite(x[i].real()) && std::isfinite(x[i].imag()) ? x[i] : std::complex<float>(0, 0);
         if (++accN_ < d1_) continue;
         const std::complex<float> z = acc_ / (float)d1_;
         acc_ = {0, 0};
@@ -282,6 +283,64 @@ void AmssDecoder::onGroup(uint64_t b1, uint64_t b2) {
             if (!label.empty()) st_.label = label;
         }
     }
+}
+
+std::vector<uint8_t> cycleBits(const AmssTxConfig& cfg) {
+    std::string label;                                 // whole UTF-8 characters only
+    for (size_t i = 0, chars = 0; i < cfg.label.size() && chars < 16; chars++) {
+        size_t e = i + 1;
+        while (e < cfg.label.size() && ((uint8_t)cfg.label[e] & 0xC0) == 0x80) e++;
+        if (e > 60) break;
+        label.append(cfg.label, i, e - i);
+        i = e;
+    }
+    std::vector<uint8_t> d;
+    if (!label.empty()) {
+        d.push_back((uint8_t)(label.size() << 1));
+        d.push_back((uint8_t)(1 << 4));
+        d.insert(d.end(), label.begin(), label.end());
+    }
+    while (d.size() % 4 != 2) d.push_back(0);          // padding, the CRC ends the last segment
+    const uint16_t crc = (uint16_t)(crc16Sdc(d.data(), d.size()) ^ 0xFFFF);
+    d.push_back((uint8_t)(crc >> 8));
+    d.push_back((uint8_t)(crc & 0xFF));
+    const int nseg = (int)(d.size() / 4);
+    std::vector<uint8_t> bits;
+    auto put = [&](uint64_t block) { for (int i = 46; i >= 0; i--) bits.push_back((uint8_t)((block >> i) & 1)); };
+    for (int s = 0; s < nseg; s++) {
+        put(blockEncode(((uint64_t)(cfg.carrierMode & 7) << 32) | ((uint64_t)(nseg - 1) << 28) | ((uint64_t)(cfg.language & 0xF) << 24) | (cfg.serviceId & 0xFFFFFF), kOffsetBlock1));
+        uint64_t seg = 0;
+        for (int i = 0; i < 4; i++) seg = (seg << 8) | d[(size_t)(4 * s + i)];
+        put(blockEncode(((uint64_t)s << 32) | seg, kOffsetBlock2));
+    }
+    return bits;
+}
+
+AmssModulator::AmssModulator(const AmssTxConfig& cfg, double sampleRate) {
+    const std::vector<uint8_t> bits = cycleBits(cfg);
+    const int n = (int)bits.size() * kBitSamples3, span = 6 * kBitSamples3;   // the pulse is cut 6 bits from its centre
+    std::vector<double> pulse, w((size_t)n, 0.0);
+    for (int j = -span; j <= span + kBitSamples3; j++) {
+        const double t = j / (double)kBitSamples3 * kTb;
+        pulse.push_back(shapingImpulse(t) - shapingImpulse(t - kTb / 2));      // clause 7: an impulse pair per bit
+    }
+    for (int k = 0; k < (int)bits.size(); k++)
+        for (int j = 0; j < (int)pulse.size(); j++) {
+            const int at = ((k * kBitSamples3 + j - span) % n + n) % n;
+            w[(size_t)at] += bits[(size_t)k] ? pulse[(size_t)j] : -pulse[(size_t)j];
+        }
+    double peak = 1e-12;
+    for (double v : w) peak = std::max(peak, std::fabs(v));
+    for (double v : w) wave_.push_back((float)(v / peak * (20.0 * kPi / 180.0)));
+    step_ = sampleRate > 0 ? kBitSamples3 * kBitRate / sampleRate : 0;
+}
+
+double AmssModulator::next() {
+    const size_t k = (size_t)pos_, n = wave_.size();
+    const double f = pos_ - (double)k, v = wave_[k] + f * (wave_[k + 1 < n ? k + 1 : 0] - wave_[k]);
+    pos_ += step_;
+    while (pos_ >= (double)n) pos_ -= (double)n;
+    return v;
 }
 
 } // namespace dect2::amss

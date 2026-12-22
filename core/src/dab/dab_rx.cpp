@@ -1043,19 +1043,29 @@ struct DabReceiver::Impl {
     // ------------------------------------------------------------ MSC
     void applySelection() {
         // (ens is locked by the caller)
-        if (selReq == sel) return;
-        if (selReq < 0) { sel = -1; selDmb = false; audio.select(-1, false, 0); dmb.reset(); mainDec.reset(); return; }
-        auto it = ens.subs.find(selReq);
+        int requested = selReq;
+        if (requested == DabReceiver::kAutoDabPlus) {
+            requested = -1;
+            for (const auto& kv : ens.services) {
+                const DabComponent* a = kv.second.audio();
+                if (!a || a->ca || a->ascty != 63 || !ens.subs.count(a->subId)) continue;
+                if (a->subId == sel) return;   // keep listening as more services appear
+                if (requested < 0) requested = a->subId;
+            }
+        }
+        if (requested == sel) return;
+        if (requested < 0) { sel = -1; selDmb = false; audio.select(-1, false, 0); dmb.reset(); mainDec.reset(); return; }
+        auto it = ens.subs.find(requested);
         if (it == ens.subs.end()) return;   // wait until the ensemble tells us about it
         selSub = it->second;
         bool plus = true, isDmb = false;
         selCa = false;
         for (const auto& kv : ens.services) {
-            for (const auto& c : kv.second.comps) if (c.tmid == 0 && c.subId == selReq) { plus = c.ascty == 63; selCa = c.ca; }
+            for (const auto& c : kv.second.comps) if (c.tmid == 0 && c.subId == requested) { plus = c.ascty == 63; selCa = c.ca; }
             const DabComponent* d = kv.second.dmb();
-            if (d && d->subId == selReq) isDmb = true;
+            if (d && d->subId == requested) isDmb = true;
         }
-        sel = selReq;
+        sel = requested;
         selDmb = isDmb;
         DIAG_DEBUG(109615, "Sub-channel %d is selected as %s at %d kbit/s (start CU %d, %d CUs)%s.", sel,
                    isDmb ? "DMB video" : selPktAddr >= 0 ? "packet data" : plus ? "DAB+ audio" : "DAB audio", selSub.bitrate, selSub.start, selSub.size,
@@ -1202,7 +1212,8 @@ struct DabReceiver::Impl {
         ptyInfo.clear(); annSup.clear(); annSw.clear(); fmSup.clear(); fmSw.clear(); redirSeen = false; fig2Segs.clear(); fig2Done.clear();
         figs.clear(); figStat.clear(); ficFill = 0; ficFibs = 0; ficBadN = 0; ficFrames = 0; ficSeq++;
         for (int& v : lastFill) v = 0;
-        audio.flushSync();
+        if (selReq == DabReceiver::kAutoDabPlus) applySelection();   // drop the old ensemble's audio
+        else audio.flushSync();
         dmb.reset();
     }
 
@@ -1322,7 +1333,7 @@ void DabReceiver::select(int subId) {
     std::lock_guard<std::mutex> lk(p_->mu);
     p_->selPktAddr = -1; p_->selJlPad = false;
     p_->selReq = subId;
-    if (subId < 0) p_->applySelection();
+    if (subId < 0 && subId != kAutoDabPlus) p_->applySelection();
 }
 int DabReceiver::selected() const { return p_->selReq; }
 DabAudio& DabReceiver::audio() { return p_->audio; }

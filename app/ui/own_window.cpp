@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Memory and Frequencies panels as OS windows of their own (issue #664): each can sit on a second screen. Unlike the video pop-out (popout.cpp, a bare draw
+// The Frequencies window and the map as OS windows of their own (issue #664): each can sit on a second screen. Unlike the video pop-out (popout.cpp, a bare draw
 // list) the panel is interactive, so the window gets an ImGui context of its own that shares the main context's font atlas; the GLFW back end
 // routes this window's mouse and keys to that context, and the picture goes to the window's surface like the pop-out's. Where it was and
-// whether it is out are kept in the settings (memWin and freqWin, see ui/window_place.h); a monitor unplugged since brings it back to the first screen.
+// whether it is out are kept in the settings (freqWin and mapWin, see ui/window_place.h); a monitor unplugged since brings it back to the first screen.
 #include "../app.h"
+#include "window_groups.h"
 #include "window_place.h"
 
 namespace {
@@ -16,7 +17,7 @@ struct Slot {
     const char* title;       // OS window title
     const char* id;          // ImGui window name inside it
     int defW, defH;          // size at 1x scale
-    bool App::* open;        // the panel's "is open" flag
+    bool (*open)(const App&);   // the panel is open
     void (*body)(App&);      // the panel's content
     winplace::Place place;
     bool loaded = false;
@@ -26,9 +27,16 @@ struct Slot {
     ImDrawData* dd = nullptr;
 };
 
+void frequenciesBody(App& a) {
+    windowGroupTabs(a, WinGroup::Frequencies);
+    if (a.memoryOpen) memoryPanelBody(a);
+    else if (a.freqOpen) freqdbPanelBody(a);
+    else if (a.satnogsOpen) satnogsPanelBody(a);
+}
+
 Slot gSlots[2] = {
-    {"memWin", "OnAir SDR - Memory", "##memown", 720, 460, &App::memoryOpen, memoryPanelBody},
-    {"freqWin", "OnAir SDR - Frequencies", "##freqown", 820, 480, &App::freqOpen, freqdbPanelBody},
+    {"freqWin", "OnAir SDR - Frequencies", "##freqown", 820, 480, [](const App& a) { return windowGroupOpen(a, WinGroup::Frequencies); }, frequenciesBody},
+    {"mapWin", "OnAir SDR - Map", "##mapown", 820, 600, [](const App& a) { return a.mapOpen; }, mapPanelBody},
 };
 
 void load(Slot& s) {
@@ -110,7 +118,7 @@ bool shown(const Slot& s) { return s.win && glfwGetWindowAttrib(s.win, GLFW_VISI
 void frame(Slot& s, App& a) {
     load(s);
     if (s.win && glfwWindowShouldClose(s.win)) { s.place.out = false; closeWindow(s); save(s); return; }   // its close button: back into the main window
-    const bool want = s.place.out && a.*s.open;
+    const bool want = s.place.out && s.open(a);
     if (!want) { closeWindow(s); return; }
     if (!s.win && !openWindow(s)) { s.place.out = false; save(s); a.engine.log(std::string("could not open the window ") + s.title); return; }
 
@@ -150,12 +158,17 @@ void present(Slot& s) {
 
 }  // namespace
 
-bool memoryInOwnWindow() { return inOwn(gSlots[0]); }
-void memorySetOwnWindow(bool out) { setOut(gSlots[0], out); }
-bool freqdbInOwnWindow() { return inOwn(gSlots[1]); }
-void freqdbSetOwnWindow(bool out) { setOut(gSlots[1], out); }
+bool frequenciesInOwnWindow() { return inOwn(gSlots[0]); }
+void frequenciesSetOwnWindow(bool out) { setOut(gSlots[0], out); }
+
+bool mapInOwnWindow() { return inOwn(gSlots[1]); }
+void mapSetOwnWindow(bool out) { setOut(gSlots[1], out); }
 
 bool ownWindowShown() { return shown(gSlots[0]) || shown(gSlots[1]); }
+
+void ownWindowsReset() {
+    for (Slot& s : gSlots) { load(s); s.place = winplace::reset(s.place); closeWindow(s); save(s); }
+}
 
 void ownWindowFrame(App& a) {
     if (gNoOsWindows) return;

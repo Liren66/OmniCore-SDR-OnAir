@@ -28,15 +28,26 @@ void MobitexRx::addSync(uint16_t sync) {
 
 std::vector<uint16_t> MobitexRx::syncs() const { return syncs_; }
 
-void MobitexRx::pushBit(uint8_t bit) {
-    bit &= 1;
-    buf_.push_back(bit);
-    hist_ = (hist_ << 1) | bit;
+void MobitexRx::pushSoft(float v) {
+    buf_.push_back(v);
+    last_[total_ % 32] = v;
     total_++;
     // the 16 bits before the newest 16 alternate (preamble); the newest 16 are the candidate sync.
     // A window that itself alternates is still preamble, not a sync.
-    if (total_ >= 32 && alternating16(hist_ >> 16) && !alternating16(hist_))
-        cands_.push_back(Cand{total_, (uint16_t)(hist_ & 0xFFFF)});
+    if (total_ >= 32) {
+        float level = 0;
+        for (int k = 0; k < 16; k++) level += last_[(total_ + (uint64_t)k) % 32];   // the older half
+        level /= 16;
+        uint32_t h = 0;
+        for (int k = 0; k < 32; k++) h = (h << 1) | (last_[(total_ + (uint64_t)k) % 32] > level ? 1u : 0u);
+        if (alternating16(h >> 16) && !alternating16(h)) {
+            Cand c;
+            c.start = total_;
+            c.sync = (uint16_t)(h & 0xFFFF);
+            c.level = level;
+            cands_.push_back(c);
+        }
+    }
 
     for (size_t i = 0; i < cands_.size();) {
         if (advance(cands_[i])) cands_.erase(cands_.begin() + (std::ptrdiff_t)i);
@@ -58,7 +69,7 @@ bool MobitexRx::advance(Cand& c) {
         uint8_t v[3] = {0, 0, 0};
         for (int k = 0; k < 3; k++) {
             int cw = 0;
-            for (int j = 0; j < 12; j++) cw = (cw << 1) | bitAt(c.start + (uint64_t)(12 * k + j));
+            for (int j = 0; j < 12; j++) cw = (cw << 1) | bitAt(c.start + (uint64_t)(12 * k + j), c.level);
             if (decode12(cw, v[k]) == 2) return true;
         }
         if (v[2] < 1 || v[2] > kMaxBlocks) return true;
@@ -77,7 +88,7 @@ bool MobitexRx::advance(Cand& c) {
     f.blocks = c.blocks;
     for (int b = 0; b < c.blocks; b++) {
         uint8_t d[18];
-        const bool ok = decodeBlock(first + (uint64_t)b * kBlockBits, d);
+        const bool ok = decodeBlock(first + (uint64_t)b * kBlockBits, c.level, d);
         f.data.insert(f.data.end(), d, d + 18);
         f.crcOk += ok ? 1 : 0;
     }
@@ -88,11 +99,11 @@ bool MobitexRx::advance(Cand& c) {
     return true;
 }
 
-bool MobitexRx::decodeBlock(uint64_t first, uint8_t* out18) const {
+bool MobitexRx::decodeBlock(uint64_t first, float level, uint8_t* out18) const {
     // de-interleave into the 240 coded bits, pack them to 30 bytes
     uint8_t by[30] = {};
     for (int i = 0; i < 240; i++) {
-        const uint8_t bit = bitAt(first + (uint64_t)interleaveIndex(i));
+        const uint8_t bit = bitAt(first + (uint64_t)interleaveIndex(i), level);
         by[i >> 3] = (uint8_t)(by[i >> 3] | (bit << (7 - (i & 7))));
     }
     // 3 bytes = two 12-bit Hamming words = two data bytes

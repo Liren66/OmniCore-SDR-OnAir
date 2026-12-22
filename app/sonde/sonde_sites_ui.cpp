@@ -4,6 +4,7 @@
 // Radiosonde launch sites in the app: kept in <data folder>/stats/sonde-sites.txt, the Sites view, the landing dots on the map.
 // 4.0: every known launch site in view on the map with its name (the built-in IGRA 2 list and the user's <data folder>/sonde-sites-known.txt,
 // dect2/sonde/sonde_sites_known.h); a learned site takes the name of the known one it is at, instead of "Site 1". Core: dect2/sonde/sonde_sites.h.
+#include "dect2/common/incognito.h"
 #include "app.h"
 #include "dect2/common/diag.h"
 #include "adsb/adsb_map.h"
@@ -22,6 +23,7 @@ void sondeSitesTick(App& a, bool live);
 void sondeSitesView(App& a);
 void sondeSitesDraw(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom);
 bool sondeStationMark(App& a, dect2::SondeMapStation& st);   // sonde_chase_ui.cpp
+const std::vector<dect2::SondeSite>& sondeSitesAll();   // 5.5: the learned sites (priors and launch clock for the predictor)
 
 namespace {
 namespace fs = std::filesystem;
@@ -45,12 +47,14 @@ void load() {
 void save() {
     std::error_code ec;
     fs::create_directories(file().parent_path(), ec);
-    std::ofstream o(file(), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(file(), std::ios::binary | std::ios::trunc);
     o << G.st.serialize();
     if (!o) DIAG(879182, "Writing the sonde sites file failed (the folder may be read-only or the disk full), so the latest site changes were not saved.");
     G.st.clearDirty();
 }
 }  // namespace
+
+const std::vector<dect2::SondeSite>& sondeSitesAll() { load(); return G.st.sites(); }
 
 void sondeSitesTick(App& a, bool live) {
     load();

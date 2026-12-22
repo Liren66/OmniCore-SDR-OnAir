@@ -5,6 +5,7 @@
 #include "dect2/packet/packet_gen.h"
 #include "dect2/dsp/gen_util.h"
 #include "dect2/packet/packet_rx.h"
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -193,14 +194,14 @@ Cycle renderCycle(std::vector<PacketGenFrame> frames, double gap1200 = 0.25, dou
 
 const Cycle& cycleFor(int mode) {
     static Cycle cache[3];
-    static bool built[3] = {false, false, false};
+    static std::once_flag once[3];   // the transmitter, the test signal's thread and the window ask at the same time
     const int k = mode == 1 ? 1 : mode == 2 ? 2 : 0;
-    if (built[k]) return cache[k];
-    std::vector<PacketGenFrame> f;
-    if (k != 2) { auto a = frames1200(); f.insert(f.end(), a.begin(), a.end()); }
-    if (k != 1) { auto a = frames9600(); f.insert(f.end(), a.begin(), a.end()); }
-    cache[k] = renderCycle(std::move(f));
-    built[k] = true;
+    std::call_once(once[k], [&] {
+        std::vector<PacketGenFrame> f;
+        if (k != 2) { auto a = frames1200(); f.insert(f.end(), a.begin(), a.end()); }
+        if (k != 1) { auto a = frames9600(); f.insert(f.end(), a.begin(), a.end()); }
+        cache[k] = renderCycle(std::move(f));
+    });
     return cache[k];
 }
 

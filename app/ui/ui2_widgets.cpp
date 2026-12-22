@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 // Copyright (C) 2026 Maciej Malinowski (webglobepl)
 
-// The new interface: small widgets used by every layout (bordered panes, flat buttons and links, the big frequency
-// digits, the run button, section headings, meters, splitters, tiles and the faceplate modules).
-// Split from ui2.cpp; the shared declarations are in ui2_internal.h.
+// The main window's small widgets: bordered panes, the big frequency digits, the run button, section headings, the level bars, the volume
+// and the splitters. The shared declarations are in ui2_internal.h.
+#include "kit/anim.h"
 #include <functional>
 #include "panel_layout.h"
 #include "freq_digits.h"
@@ -35,8 +35,11 @@ constexpr int kPaneHold = 60;   // frames
 
 void beginPane(const char* id, ImVec2 size, bool autoH) {
     ImGui::PushStyleColor(ImGuiCol_Border, kEdge);
+    // 5.5 flat look: a pane is a block of the panel grey, no outline (it is set apart by its fill); one that already has a fill keeps it
+    const ImVec4 fill = ImGui::GetStyleColorVec4(ImGuiCol_ChildBg);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, fill.w > 0.f ? fill : T.rail);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7 * gUi, 4 * gUi));
     const ImGuiID key = ImGui::GetID(id);
     const float held = autoH ? ImGui::GetStateStorage()->GetFloat(key, 0.f) : 0.f;
@@ -67,7 +70,7 @@ void endPane() {
         } else st->SetInt(ageKey, 0);
     }
     ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
 }
 
 // A flat button with a 1 px outline; returns true when clicked.
@@ -155,11 +158,13 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
         }
         if (hov) dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + cw, o.y + ch), IM_COL32(255, 255, 255, 18));
         if (buf[i] != '0') leading = false;
-        const bool dim = leading && i < kD - 3;   // leading zeros are shown dim, like SDR++
+        // leading zeros stay as faint place holders (a click on one still tunes in GHz): "0.000.522.000.000" read as a number
+        const bool dim = leading && i < kD - 3;
+        const ImVec4 faint(T.dim.x, T.dim.y, T.dim.z, 0.32f);
         char c[2] = {buf[i], 0};
-        dl->AddText(ImVec2(x + (cw - cs.x) * 0.5f, o.y), u32(dim ? ImVec4(T.dim.x * 0.8f, T.dim.y * 0.8f, T.dim.z * 0.8f, 1) : T.bright), c);
+        dl->AddText(ImVec2(x + (cw - cs.x) * 0.5f, o.y), u32(dim ? faint : T.bright), c);
         x += cw;
-        if (i < kD - 1 && (kD - 1 - i) % 3 == 0) { dl->AddText(ImVec2(x - cs.x * 0.275f, o.y), u32(T.dim), "."); x += cs.x * 0.45f; }   // the dot centred in the gap
+        if (i < kD - 1 && (kD - 1 - i) % 3 == 0) { dl->AddText(ImVec2(x - cs.x * 0.275f, o.y), u32(dim ? faint : T.dim), "."); x += cs.x * 0.45f; }   // the dot centred in the gap
     }
     if (hovIdx >= 0) { arrowOwner = myId; arrowCol = hovIdx; }
     else if (arrowOwner == myId) arrowCol = -1;
@@ -305,75 +310,78 @@ float freqDigitsFor(App& a, double& mhz, const std::function<void(double)>& tune
     return freqDigitsImpl(a, mhz, 0.001, dect2::kMaxTuneMhz, tune, fontSize);
 }
 
-// a start / stop button drawn as a play triangle or a stop square
-bool runButton(bool running, float size, const char* tip) {
-    const bool clicked = ImGui::InvisibleButton((std::string(tip ? tip : "") + "##run").c_str(), ImVec2(size, size));   // the tip is the name (#667)
+// The start / stop button: a glyph and the word on a bordered key, `size` high.
+bool runButton(bool running, float size, const char* tip, bool rxWord) {
+    const char* word = tr(running ? "Stop" : rxWord ? "Receive" : "Start");
+    const float w = std::floor(std::max(size * 68.f / 30.f, size * 0.9f + ImGui::CalcTextSize(word).x + 10 * gUi));
+    const bool clicked = ImGui::InvisibleButton((std::string(tip ? tip : "") + "##run").c_str(), ImVec2(w, size));   // the tip is the name (#667)
     const bool hov = ImGui::IsItemHovered();
     const ImVec2 p0 = ImGui::GetItemRectMin(), p1 = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hov) dl->AddRectFilled(p0, p1, IM_COL32(255, 255, 255, 16));
-    dl->AddRect(p0, p1, u32(running ? pal::badRed() : T.edge));
-    const float m = size * 0.28f;
-    if (running) dl->AddRectFilled(ImVec2(p0.x + m, p0.y + m), ImVec2(p1.x - m, p1.y - m), u32(pal::badRed()));
-    else dl->AddTriangleFilled(ImVec2(p0.x + m + 2 * gUi, p0.y + m), ImVec2(p0.x + m + 2 * gUi, p1.y - m), ImVec2(p1.x - m + 1 * gUi, (p0.y + p1.y) * 0.5f), u32(pal::okGreen()));
+    dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) dl->AddRect(p0, p1, u32(T.accent));   // flat: an outline only for the keyboard focus
+    const float g = std::floor(5 * gUi), cy = std::floor((p0.y + p1.y) * 0.5f), x = p0.x + std::floor((w - 2 * g - 7 * gUi - ImGui::CalcTextSize(word).x) * 0.5f);
+    if (running) dl->AddRectFilled(ImVec2(x, cy - g), ImVec2(x + 2 * g, cy + g), u32(T.text));
+    else dl->AddTriangleFilled(ImVec2(x, cy - g), ImVec2(x, cy + g), ImVec2(x + 1.8f * g, cy), u32(pal::okGreen()));
+    dl->AddText(ImVec2(x + 2 * g + 7 * gUi, cy - std::floor(ImGui::GetFontSize() * 0.5f)), ImGui::GetColorU32(ImGuiCol_Text), word);
     if (hov) ImGui::SetTooltip(tr("%s (space)"), tip ? tip : tr(running ? "Stop the receiver" : "Start the receiver"));
     return clicked;
 }
 
 // a collapsible sidebar section; returns whether it is open
 bool section(const char* title, bool openByDefault) {
-    if (kit::tokens().devLook && pal::dev()) {   // Dev looks: the kit's flat section
-        const bool o = kit::collapsingSection(trw(title), openByDefault);
-        if (o) { panel::gSectionTopY = ImGui::GetCursorPosY(); panel::gSectionTopFrame = ImGui::GetFrameCount(); }
-        return o;
-    }
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(1, 1, 1, 0.045f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // no bright outline round the header: the tint alone marks it
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-    const bool open = typo::collapsingHeader(trw(title), openByDefault ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
+    const bool open = kit::collapsingSection(trw(title), openByDefault);
     if (open) { panel::gSectionTopY = ImGui::GetCursorPosY(); panel::gSectionTopFrame = ImGui::GetFrameCount(); }
     return open;
 }
 
-// the ADC level meter: segments, the last two mean overload
-void levelMeter(App& a, float x, float y, float w) {
+// The two thin bars of the control row: the signal to noise ratio of the mode's receiver and the level at the converter (its last part red:
+// the input overloads), each with its number.
+void signalMeters(App& a, float x, float y, float w, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const bool running = a.engine.running();
-    const float db = running ? a.spec.stats.rmsDbfs : -120.f;
-    const int n = 26, lit = (int)std::lround(std::min(1.f, std::max(0.f, (db + 60.f) / 60.f)) * n);
-    const float sw = (w - (n - 1) * 2 * gUi) / n, sy = y + 20 * gUi, sh = 12 * gUi;
-    char lv[32]; snprintf(lv, sizeof lv, running ? "%.1f dBFS" : "-", db);
-    const float lw = ImGui::CalcTextSize(lv).x, room = w - lw - 8 * gUi;   // a narrow meter: a shorter caption, or none
-    const char* cap = ImGui::CalcTextSize(tr("ADC level")).x <= room ? tr("ADC level") : ImGui::CalcTextSize("ADC").x <= room ? "ADC" : "";
-    dl->AddText(ImVec2(x, y), u32(T.dim), cap);
-    dl->AddText(ImVec2(x + w - lw, y), u32(T.text), lv);
-    for (int k = 0; k < n; k++) {
-        const bool on = k < lit, hot = k >= n - 2;
-        const ImU32 col = on ? (hot ? u32(pal::badRed()) : k >= n - 5 ? u32(pal::warnAmber()) : u32(ImVec4(0.62f, 0.70f, 0.64f, 1))) : u32(ImVec4(0.25f, 0.26f, 0.27f, 1));
-        dl->AddRectFilled(ImVec2(x + k * (sw + 2 * gUi), sy), ImVec2(x + k * (sw + 2 * gUi) + sw, sy + sh), col);
+    ImFont* mono = typo::fonts().mono ? typo::fonts().mono : a.mono;
+    const float fs = ImGui::GetFontSize(), row = std::floor(h * 0.5f), labW = std::floor(34 * gUi), valW = std::floor(64 * gUi), barH = std::floor(7 * gUi), barW = w - labW - valW;
+    float snr = 0;
+    const bool run = a.engine.running(), haveSnr = run && signalSnr(a, snr);
+    const float adc = a.spec.stats.rmsDbfs;
+    char v[2][24];
+    if (haveSnr) snprintf(v[0], sizeof v[0], "%.1f dB", snr); else snprintf(v[0], sizeof v[0], "-");
+    if (run) snprintf(v[1], sizeof v[1], "%.1f dBFS", adc); else snprintf(v[1], sizeof v[1], "-");
+    const char* const lab[2] = {"SNR", "ADC"};
+    // the bars glide to a new reading (kit/anim.h); the numbers beside them stay exact
+    const float part[2] = {anim::glide(ImGui::GetID("##snrbar"), haveSnr ? std::clamp(snr / 60.f, 0.f, 1.f) : 0.f),
+                           anim::glide(ImGui::GetID("##adcbar"), run ? std::clamp((adc + 80.f) / 80.f, 0.f, 1.f) : 0.f)};
+    for (int i = 0; i < 2; i++) {
+        const float ry = y + i * row, ty = ry + std::floor((row - fs) * 0.5f), by = ry + std::floor((row - barH) * 0.5f);
+        dl->AddText(ImVec2(x, ty), u32(T.dim), lab[i]);
+        dl->AddRectFilled(ImVec2(x + labW, by), ImVec2(x + labW + barW, by + barH), u32(T.plotBg));
+        const bool over = i == 1 && run && adc > -3.f;
+        dl->AddRectFilled(ImVec2(x + labW, by), ImVec2(x + labW + std::floor(barW * part[i]), by + barH), u32(over ? pal::badRed() : i == 0 ? pal::okGreen() : ImVec4(0.49f, 0.49f, 0.49f, 1)));
+        dl->AddText(mono, fs, ImVec2(x + w - mono->CalcTextSizeA(fs, FLT_MAX, 0.f, v[i]).x, ty), u32(T.text), v[i]);
     }
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(x, y), ImVec2(x + w, y + h)))
+        ImGui::SetTooltip("%s", tr("SNR: how far the signal stands above the noise, as this mode's receiver measures it. ADC: the level at the radio's converter; keep it below about -3 dBFS (less gain), above that the input overloads."));
 }
 
-void volumeControl(App& a, float w) {
-    if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, tr(a.muted ? "Unmute" : "Mute"))) {
+void volumeControl(App& a, float w, bool record) {
+    if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, tr(a.muted ? "Unmute" : "Mute"), false, true)) {
         a.muted = !a.muted;
         a.engine.player().setMuted(a.muted); a.engine.dabAudio().setMuted(a.muted);
     }
     ImGui::SameLine(0, 6 * gUi);
-    // the speaker, the slider and three icon buttons (each one frame high, 4 apart) all fit in w: the slider takes what is left
-    ImGui::SetNextItemWidth(std::max(30.f * gUi, w - 4 * ImGui::GetFrameHeight() - 18 * gUi));
+    // the speaker, the slider, the sound button and the record button all fit in w: the slider takes what is left
+    const float buttons = 3 * ImGui::GetFrameHeight() + 14 * gUi + (record ? recordButtonWidth(a) + 4 * gUi : 0.f);
+    ImGui::SetNextItemWidth(std::max(30.f * gUi, w - buttons));
     float vol = a.volume * 100.f;
     if (ImGui::SliderFloat("##vol", &vol, 0, 100, "%.0f %%")) { a.volume = vol / 100.f; a.engine.player().setVolume(a.volume); a.engine.dabAudio().setVolume(a.volume); a.engine.setWideVolume(a.volume); }
     if (ImGui::IsItemHovered() && a.family != 9) ImGui::SetTooltip("%s", tr("Volume of the sound you hear (the speaker button mutes). Only modes that play sound use it."));   // #761: the slider had no tooltip
     if (ImGui::IsItemHovered() && a.family == 9) ImGui::SetTooltip("%s", tr("DMR voice is played when an AMBE+2 codec plug-in is installed (DMR panel, ? button); the volume applies to it."));
     ImGui::SameLine(0, 4 * gUi);
+    // hear the tuned signal itself in any mode (FT8, pagers, data): the monitor; its demodulator and outputs are in the sound pop-up's Listen tab
+    if (iconFlat(Ic::Wave, a.monOn ? tr("Stop hearing the signal") : tr("Hear the signal"), a.monOn, true)) audioMonitorToggle(a);
+    ImGui::SameLine(0, 4 * gUi);
     audioControlButton(a);
-    ImGui::SameLine(0, 4 * gUi);
-    audioCleanupButton(a);
-    ImGui::SameLine(0, 4 * gUi);
-    voiceInversionButton(a);
+    if (record) { ImGui::SameLine(0, 4 * gUi); recordButton(a); }
 }
 
 // ---- draggable splitters between the fixed panels: sizes are kept in unscaled points (0 = automatic), a double click puts the automatic size back
@@ -400,37 +408,7 @@ bool splitter(const char* id, bool vertical, float thick, float len, float& val,
 
 float clampPx(float v, float lo, float hi) { return std::max(lo, std::min(std::max(lo, hi), v)); }
 
-// ---------------------------------------------------------------- variant 2: tiles (no tabs in the way: everything on screen at once, in titled tiles)
-void beginTile(const char* id, const char* title, ImVec2 size) {
-    beginPane(id, size);
-    ImGui::TextDisabled("%s", tr(title));
-    ImGui::Separator();
-}
-
-// ---------------------------------------------------------------- variant 3: faceplate (a hardware-like front: a light chassis with dark display modules and printed labels)
-const ImVec4 kChassis(0.705f, 0.712f, 0.720f, 1), kSilk(0.20f, 0.21f, 0.22f, 1);
-
-void beginModule(const char* id, const char* label, ImVec2 size) {
-    label = tr(label);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddText(ImVec2(p.x + 2 * gUi, p.y), u32(kSilk), label);
-    dl->AddLine(ImVec2(p.x + ImGui::CalcTextSize(label).x + 8 * gUi, p.y + ImGui::GetTextLineHeight() * 0.5f), ImVec2(p.x + (size.x > 0 ? size.x : ImGui::GetContentRegionAvail().x), p.y + ImGui::GetTextLineHeight() * 0.5f), u32(ImVec4(0.45f, 0.46f, 0.47f, 1)));
-    ImGui::Dummy(ImVec2(1, ImGui::GetTextLineHeight() + 1 * gUi));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, kBg);
-    beginPane(id, ImVec2(size.x, size.y > 0 ? size.y - ImGui::GetTextLineHeight() - 3 * gUi : 0));
-}
-
-void endModule() {
-    endPane();
-    const ImVec2 a0 = ImGui::GetItemRectMin(), a1 = ImGui::GetItemRectMax();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(a0.x, a1.y + 1), ImVec2(a1.x + 1, a1.y + 1), IM_COL32(255, 255, 255, 110));   // inset: light edge below and right
-    dl->AddLine(ImVec2(a1.x + 1, a0.y), ImVec2(a1.x + 1, a1.y + 1), IM_COL32(255, 255, 255, 110));
-    ImGui::PopStyleColor();
-}
-
-// ---------------------------------------------------------------- variant 4: scope / cinema (the biggest canvas: controls fold away, stations are bookmark chips)
+// a small toggle: "TX = RX"
 void chip(const char* label, bool sel, bool& clicked) {
     const ImVec2 ts = ImGui::CalcTextSize(label);
     const ImVec2 sz(ts.x + 14 * gUi, ImGui::GetFrameHeight());

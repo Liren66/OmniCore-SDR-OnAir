@@ -12,9 +12,9 @@
 #include "dect2/atv/atv_vbi.h"
 #include "dect2/atv/atv_card.h"
 #include "dect2/atv/atv_nbtv.h"
+#include "dect2/atv/atv_emph.h"
 #include "dect2/atv/atv_sound2.h"
 #include "atv_dsp.h"
-#include "dect2/common/threadpool.h"
 #include "dect2/source/synth_media.h"
 #include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
@@ -66,6 +66,10 @@ struct Programme {
             const double x = ts - fl;
             f = kNotes[note];
             env = f > 0 ? std::min(1.0, std::min(x, 1 - x) * 20) : 0;
+        } else if (mode == 5) {   // the sync beep: kAtvSyncFlashSec of 1 kHz after each whole second, with the test card's white flash
+            const double x = t - std::floor(t);
+            if (x >= kAtvSyncFlashSec) return 0;
+            env = std::min(1.0, std::min(x, kAtvSyncFlashSec - x) / 0.004);   // 4 ms ramps: no click
         } else if (mode != 4) return 0;
         if (f <= 0 || env <= 0) return 0;
         return amp * env * gain(f) * sinTurns(f * t);
@@ -81,6 +85,8 @@ struct AtvGenerator::Impl {
     double kFi = kFi0;               // internal rate: 12 Msps, 24 Msps for system E
     std::unique_ptr<AtvCard> card;
     std::function<void(const float*, size_t)> tap;
+    bool compositeOnly = false;      // renderComposite(): lines go to the tap only
+    size_t compositeDone = 0;
 
     // line timing in exact integers: a line lasts hNum / hDen internal samples
     int64_t hNum = 768, hDen = 1;
@@ -134,22 +140,31 @@ struct AtvGenerator::Impl {
     std::vector<double> sPhD;
     uint64_t audioBlock = ~0ull;
     double audioA0 = 0, audioA1 = 0, audioDt = 0;
-    std::vector<float> livePcm;
-    size_t livePos = 0;
+    int64_t fmSndBlock = -2;                         // FM-ATV: the same for the sound subcarrier
+    double fmSndA0 = 0, fmSndA1 = 0;
+    std::vector<float> livePcm;                      // the live sound, pre-emphasised, from sample liveBase of the stream on
+    size_t liveBase = 0;
+    double livePrev = 0;
+    AtvVideoEmphasis emph;                           // FM-ATV: the video pre-emphasis
     double liveAt(double t) {
         if (!cfg.pullAudio && a2on && cfg.sound != 2 && cfg.sound != 3) return A2Tx::firstCarrierAudio(a2cfg, t);
-        if (!cfg.pullAudio) return prog.at(t);
+        if (!cfg.pullAudio) return prog.at(cfg.sound == 5 ? t + cfg.startSec : t);   // the sync beep keeps time with the card's clock and flash
         constexpr double sr = 48000.0;
         const size_t want = (size_t)std::max(1.0, t * sr) + 8;
         float st[128];
-        while (livePcm.size() < want) {
+        // the inverse of the receiver's one-pole de-emphasis; the loud high notes it raises are limited at the full deviation
+        const double a = prog.preUs > 0 ? std::exp(-1.0 / (sr * prog.preUs * 1e-6)) : 0.0;
+        auto push = [&](double x) { livePcm.push_back((float)std::min(1.0, std::max(-1.0, (x - a * livePrev) / (1 - a)))); livePrev = x; };
+        while (liveBase + livePcm.size() < want) {
             const int n = cfg.pullAudio(st, 64);
-            if (n <= 0) { livePcm.push_back(0.f); break; }
-            for (int i = 0; i < n; i++) livePcm.push_back(0.5f * (st[2 * i] + st[2 * i + 1]));
+            if (n <= 0) { push(0); break; }
+            for (int i = 0; i < n; i++) push(0.5 * (st[2 * i] + st[2 * i + 1]));
         }
-        const size_t i = std::min(livePcm.size() - 1, (size_t)std::max(0.0, t * sr));
-        const float a = livePcm[i];
-        return (double)a * prog.gain(3000.0);
+        const size_t at = (size_t)std::max(0.0, t * sr), last = liveBase + livePcm.size() - 1;
+        const size_t i = std::max(liveBase, std::min(last, at)) - liveBase;
+        const float v = livePcm[i];
+        if (i > 48000) { const size_t drop = i - 64; livePcm.erase(livePcm.begin(), livePcm.begin() + (std::ptrdiff_t)drop); liveBase += drop; }   // a long transmission keeps one second
+        return v;
     }
     std::vector<float> liveY, liveU, liveV;
     std::vector<float> asY, asU, asV;   // the picture of a field fitted into its frame (atv_aspect.h)
@@ -167,7 +182,11 @@ struct AtvGenerator::Impl {
         if (!c.setup && fmt.setup > 0) fmt.setup = 0;
         if (!c.groupDelay) fmt.chromaDelayNs = 0;
         if (fmt.sys == kAtvE || c.fmVideo) kFi = 2 * kFi0;
-        if (c.fmVideo) { cfg.sound = 3; cfg.pullAudio = nullptr; cfg.sound2 = 0; cfg.fmDevMhz = std::min(14.0, std::max(1.0, cfg.fmDevMhz)); }
+        if (c.fmVideo) {
+            cfg.sound2 = 0; cfg.fmDevMhz = std::min(14.0, std::max(1.0, cfg.fmDevMhz));
+            cfg.fmSoundMhz = cfg.fmSoundMhz > 0 ? std::min(10.0, cfg.fmSoundMhz) : 0;
+            emph.configure(kFi, fmt.lines, true);
+        }
         // exact line length in internal samples: 64 us * 12 MHz = 768, 286 / 4.5 MHz * 12 MHz = 2288 / 3; 405 and 819 lines (25 lines a
         // field pair, 50 Hz): kFi / (25 lines) reduced
         const int64_t rateMul = std::llround(kFi / kFi0);   // 2 when the internal rate is doubled
@@ -651,6 +670,7 @@ struct AtvGenerator::Impl {
         if (F.secam && type[0] == 1) secamChroma(line, li, fld, k, nStart, count, u0, dtUs);
         vbiData(line, frame, count, u0, dtUs);
         if (tap) tap(lineV.data(), (size_t)count);
+        if (compositeOnly) { compositeDone += (size_t)count; return; }   // renderComposite(): the caller wants the video only, not the carrier
         // composite -> carrier amplitude
         const float m = (float)((100.0 - F.whitePct) / 100.0), sL = (float)F.syncLevel, comp = (float)cfg.syncCompression;
         const float hum = (float)(cfg.humPct / 100.0), wh = (float)(2 * kPi * cfg.humHz);
@@ -708,8 +728,22 @@ struct AtvGenerator::Impl {
         if (cfg.fmVideo) { fmModulate(n); return; }
         tR.resize(n); tI.resize(n);
         const float* x = &a[(size_t)(firNext - m - aBase)];
-        desamp(x, 1, hR.data(), tR.data(), (int)n, kVsbTaps);        // the correlation of the amplitude with the real and the imaginary taps (Accelerate on the Mac)
-        desamp(x, 1, hI.data(), tI.data(), (int)n, kVsbTaps);
+        // the correlation of the amplitude with the real and the imaginary taps, folded: hR is even and hI odd about the centre tap (designVsb
+        // makes it exact), so each pair of taps costs one multiply. Tap-outer loops over the whole run vectorise along the samples.
+        {
+            const float* hr = hR.data();
+            const float* hi = hI.data();
+            float* oR = tR.data();
+            float* oI = tI.data();
+            const float hc = hr[m];
+            for (size_t j = 0; j < n; j++) { oR[j] = hc * x[j + (size_t)m]; oI[j] = 0.f; }
+            for (int k = 0; k < m; k++) {
+                const float cr = hr[k], ci = hi[k];
+                const float* xa = x + k;
+                const float* xb = x + (kVsbTaps - 1 - k);
+                for (size_t j = 0; j < n; j++) { oR[j] += cr * (xa[j] + xb[j]); oI[j] += ci * (xa[j] - xb[j]); }
+            }
+        }
         const size_t o = xr.size();
         xr.resize(o + n); xi.resize(o + n);
         const double fc = atvVisionOffsetHz(fmt) + cfg.cfoHz;
@@ -758,8 +792,25 @@ struct AtvGenerator::Impl {
         const float lvl = (float)cfg.level;
         const float* x = &a[(size_t)(firNext - aBase)];
         double ph = carPhase;
+        // the sound subcarrier: a tenth of the video's swing, as the 13 and 23 cm transmitter modules send it
+        const bool snd = cfg.fmSoundMhz > 0 && (cfg.sound != 3 || cfg.pullAudio);
+        const double subAmp = 0.1 * (1.0 - sL), subW = 2 * kPi * cfg.fmSoundMhz * 1e6 / kFi, subDev = 2 * kPi * cfg.fmSoundDevKhz * 1e3 / kFi;
+        constexpr int64_t B = 64;   // the sound is taken every 64 samples (375 kHz) and interpolated
         for (size_t j = 0; j < n; j++) {
-            ph += w0 + wd * ((double)x[j] - mid);
+            double v = (double)x[j] - mid;
+            if (cfg.fmEmphasis) v = emph.step(v);
+            if (snd) {
+                const int64_t k = firNext + (int64_t)j, kb = k / B;
+                if (kb != fmSndBlock) {
+                    fmSndA0 = kb == fmSndBlock + 1 ? fmSndA1 : liveAt((double)(kb * B) / kFi);
+                    fmSndA1 = liveAt((double)((kb + 1) * B) / kFi);
+                    fmSndBlock = kb;
+                }
+                sndPh += subW + subDev * (fmSndA0 + (fmSndA1 - fmSndA0) * (double)(k - kb * B) / (double)B);
+                if (sndPh > kPi) sndPh -= 2 * kPi;
+                v += subAmp * std::sin(sndPh);
+            }
+            ph += w0 + wd * v;
             if (ph > kPi) ph -= 2 * kPi; else if (ph < -kPi) ph += 2 * kPi;
             xr[o + j] = lvl * (float)std::cos(ph);
             xi[o + j] = lvl * (float)std::sin(ph);
@@ -852,7 +903,7 @@ struct AtvGenerator::Impl {
             const int64_t need = (int64_t)std::floor(pos + (double)b * step) + kKernTaps;
             while (xvBase + (int64_t)xr.size() < need) produce();
             // the positions are walked in order (pos accumulates exactly as before, whatever the chunking); the dot products of
-            // the interpolation kernel then run in parts on the shared pool: every output sample is independent, the result is the same for any N
+            // the interpolation kernel follow (every output sample is independent)
             if (kAt.size() < b) { kAt.resize(b); kPh.resize(b); }
             for (size_t j = 0; j < b; j++) {
                 const int64_t i0 = (int64_t)std::floor(pos);
@@ -874,10 +925,7 @@ struct AtvGenerator::Impl {
                     out[done + j] = cf32((re[0] + re[1]) + (re[2] + re[3]), (im[0] + im[1]) + (im[2] + im[3]));
                 }
             };
-            if (b >= 1024 && threadingEnabled()) {
-                const size_t parts = std::min<size_t>(4, (size_t)ThreadPool::shared().workers() + 1);
-                ThreadPool::shared().parallelFor(parts, [&](size_t q) { resample(b * q / parts, b * (q + 1) / parts); });
-            } else resample(0, b);
+            resample(0, b);   // on the calling thread: the work per block is too small for the pool's hand-over to pay for itself in CPU
             sound(out + done, b, outCount);
             if (a2tx) a2tx->add(out + done, b, atvSoundOffsetHz(fmt) + cfg.cfoHz);
             if (nictx) nictx->add(out + done, b, atvVisionOffsetHz(fmt) + (fmt.sys == kAtvI ? nicam::kCarrierSpacingIMhz : nicam::kCarrierSpacingMhz) * 1e6 + cfg.cfoHz);
@@ -909,6 +957,13 @@ const AtvFormat& AtvGenerator::format() const { return p_->fmt; }
 const AtvGenConfig& AtvGenerator::config() const { return p_->cfg; }
 void AtvGenerator::generate(cf32* out, size_t n) { if (p_->ok) p_->generate(out, n); else std::fill(out, out + n, cf32(0, 0)); }
 void AtvGenerator::generate(size_t n, std::vector<cf32>& out) { const size_t o = out.size(); out.resize(o + n); generate(out.data() + o, n); }
+void AtvGenerator::renderComposite(size_t n) {
+    if (!p_->ok) return;
+    p_->compositeOnly = true;
+    p_->compositeDone = 0;
+    while (p_->compositeDone < n) p_->renderLine();
+    p_->compositeOnly = false;
+}
 void AtvGenerator::setCompositeTap(std::function<void(const float*, size_t)> tap) { p_->tap = std::move(tap); }
 const AtvCard& AtvGenerator::card() const { return *p_->card; }
 double AtvGenerator::timeSec() const { return p_->cfg.startSec + p_->pos / p_->kFi; }
@@ -957,7 +1012,7 @@ public:
         const int so = s.modeOpt[0];
         c.fmVideo = so == 15;   // FM-ATV: 625-line PAL video, 8 MHz peak-to-peak deviation (AtvGenConfig::fmDevMhz sets another through the extra config)
         if (so != 15 && (so < 0 || so > 12)) return false;
-        c.sys = so == 15 ? kAtvG : kSys[so];
+        c.sys = so == 15 ? (s.modeOpt[1] == 2 || s.modeOpt[6] == 2 ? kAtvM : kAtvG) : kSys[so];   // FM-ATV: 625 lines; 525 with NTSC, or with modeOpt[6] = 2 (monochrome)
         const int co = s.modeOpt[1];
         c.colour = co == 0 ? atvDefaultColour(c.sys) : co == 1 ? kAtvPal : co == 2 ? kAtvNtsc : co == 3 ? kAtvSecam : kAtvMono;
         c.rate = rate;
@@ -968,7 +1023,7 @@ public:
         c.echoDelayUs = s.modeVal[2] > 0 ? s.modeVal[2] : 1.5;
         c.echoPhaseDeg = s.modeVal[3];
         c.pattern = std::min(2, std::max(0, s.modeOpt[2]));
-        c.sound = std::min(4, std::max(0, s.modeOpt[3] & 7));
+        c.sound = std::min(5, std::max(0, s.modeOpt[3] & 7));
         c.sound2 = std::min(5, std::max(0, s.modeOpt[3] >> 3));
         c.humPct = s.modeOpt[4] ? (s.modeVal[0] > 0 ? s.modeVal[0] : 4.0) : 0;
         c.humHz = s.modeOpt[4] == 2 ? 60 : 50;
@@ -988,13 +1043,16 @@ namespace {
 // NBTV / mechanical television on an AM or narrow FM carrier at the centre (system options 13 and 14)
 class NbtvSynth : public ModeSynth {
 public:
-    explicit NbtvSynth(const NbtvRfConfig& c) : c_(c), gen_(c) {}
+    explicit NbtvSynth(const NbtvRfConfig& c, const NbtvSoundConfig& snd = NbtvSoundConfig()) : c_(c), gen_(c) {
+        if (snd.mod != kNbtvSoundOff) { NbtvSoundConfig sc = snd; sc.rate = c.rate; sound_ = std::make_unique<NbtvSoundGen>(sc); }
+    }
     double sampleRate() const override { return c_.rate; }
-    void generate(cf32* out, size_t n) override { gen_.generate(out, n); }
+    void generate(cf32* out, size_t n) override { gen_.generate(out, n); if (sound_) sound_->add(out, n); }
     bool configure(const SynthConfig& s) override {
         NbtvRfConfig c;
         if (!fromSynth(s, c_.rate, c)) return false;
-        return c.fm == c_.fm && c.fmt.lines == c_.fmt.lines && c.fmt.frameHz == c_.fmt.frameHz && c.pattern == c_.pattern && c.cfoHz == c_.cfoHz && c.cnrDb == c_.cnrDb;
+        return c.fm == c_.fm && c.mod == c_.mod && c.fmt.lines == c_.fmt.lines && c.fmt.frameHz == c_.fmt.frameHz && c.fmt.vertical == c_.fmt.vertical &&
+               c.pattern == c_.pattern && c.cfoHz == c_.cfoHz && c.cnrDb == c_.cnrDb;
     }
     static bool fromSynth(const SynthConfig& s, double rate, NbtvRfConfig& c) {
         if (s.modeOpt[0] != 13 && s.modeOpt[0] != 14) return false;
@@ -1002,13 +1060,16 @@ public:
         const int lines = s.modeOpt[1] > 0 ? s.modeOpt[1] : 32;
         const double fps = s.modeVal[0] > 0 ? s.modeVal[0] : 12.5;
         c.fmt = lines == 32 && fps == 12.5 ? nbtvStandard() : nbtvMechanical(lines, fps);
+        if (s.modeOpt[9] == 1) { c.fmt.vertical = false; c.fmt.aspect = 4.0 / 3; }   // any raster: across, as television
         if (!c.fmt.valid()) return false;
-        c.rate = rate; c.cfoHz = s.cfoHz; c.cnrDb = s.snrDb; c.pattern = std::min(2, std::max(0, s.modeOpt[2]));
+        c.mod = c.fm ? kNbtvFm : (s.modeOpt[8] >= kNbtvUsb && s.modeOpt[8] < kNbtvModCount ? s.modeOpt[8] : kNbtvAm);
+        c.rate = rate; c.cfoHz = s.cfoHz; c.cnrDb = s.snrDb; c.pattern = std::min(5, std::max(0, s.modeOpt[2]));
         return true;
     }
 private:
     NbtvRfConfig c_;
     AtvNbtvRfGen gen_;
+    std::unique_ptr<NbtvSoundGen> sound_;   // the sound carrier beside the picture (atv_nbtv_sound.h); null: none
 };
 } // namespace
 
@@ -1019,7 +1080,16 @@ std::unique_ptr<ModeSynth> makeAtvSynth(const SynthConfig& cfg, double sampleRat
 std::unique_ptr<ModeSynth> makeAtvSynth(const SynthConfig& cfg, double sampleRate, const AtvGenConfig& extra) {
     {
         NbtvRfConfig n;
-        if (NbtvSynth::fromSynth(cfg, sampleRate, n)) return std::make_unique<NbtvSynth>(n);
+        if (NbtvSynth::fromSynth(cfg, sampleRate, n)) {
+            n.pullVideo = extra.pullVideo; n.pullAspect = extra.pullAspect; n.text = extra.ident;
+            if (n.pullVideo && extra.nbtvVideoDelaySec > 0) {   // the sound timing control, negative: the picture later, so the sound comes first
+                auto pv = n.pullVideo; const double d = extra.nbtvVideoDelaySec;
+                n.pullVideo = [pv, d](double t, int w, int h, float* y, float* u, float* v) { return pv(std::max(0.0, t - d), w, h, y, u, v); };
+            }
+            if (extra.nbtvOppKhz >= 0) n.oppBandHz = extra.nbtvOppKhz * 1e3;
+            if (extra.nbtvDevKhz > 0) n.devHz = extra.nbtvDevKhz * 1e3;
+            return std::make_unique<NbtvSynth>(n, extra.nbtvSound);
+        }
     }
     AtvGenConfig c;
     if (!AtvSynth::fromSynth(cfg, sampleRate, c)) return nullptr;
@@ -1028,6 +1098,7 @@ std::unique_ptr<ModeSynth> makeAtvSynth(const SynthConfig& cfg, double sampleRat
     if (extra.pullVideo) c.pullVideo = extra.pullVideo;
     if (extra.pullAspect) c.pullAspect = extra.pullAspect;
     c.aspect = extra.aspect;
+    c.fmDevMhz = extra.fmDevMhz; c.fmSoundMhz = extra.fmSoundMhz; c.fmSoundDevKhz = extra.fmSoundDevKhz; c.fmEmphasis = extra.fmEmphasis;
     if (!c.pullVideo && !c.pullAudio) AtvSynth::attachMedia(cfg, c);
     auto s = std::make_unique<AtvSynth>(c);
     if (!s->ok()) return nullptr;

@@ -9,6 +9,7 @@
 // The modes whose single receiver already decodes every channel of the span (ACARS, VDL2, HFDL, airband, TETRA, AIS) need no bank.
 // Known channels of the mode (the built-in frequency database) inside the span are found at a lower threshold (CarrierCfg::priorHz).
 #pragma once
+#include <utility>
 #include "dect2/dsp/carrierfind.h"
 #include "dect2/common/ring.h"
 #include "dect2/codec/speech_codec.h"
@@ -23,6 +24,7 @@ namespace dect2 {
 struct RxTelemetry;
 struct WideStatus;
 struct DmrTelemetry;
+class DrmReceiver;
 
 // A DMR carrier carries a voice call now (either time slot): the whole-span sound goes to a call before a carrier that is only locked, such as
 // a trunking control channel sending CSBKs all the time (WideOps::voice)
@@ -42,7 +44,12 @@ struct WideTuning {
     bool priorsOnly = false;          // only the known channels
     double rasterKhz = 0;             // channel raster of the search (6.25, 12.5, 25 ...); 0: the mode's own (12.5 for DMR, 25 for pagers)
     bool snapFreq = true;             // report each carrier on its raster channel centre, not on the measured centroid
+    std::vector<std::pair<double, double>> skipHz;   // #971: frequencies never decoded (absolute Hz, lo..hi; one frequency: lo == hi)
 };
+// The skip list as the user types it, in MHz: "145.5, 446.0-446.2" (commas, semicolons or new lines between entries). Parse: false (and out
+// unchanged) on an entry that is not a number or a range of two.
+std::string wideSkipText(const std::vector<std::pair<double, double>>& z);
+bool wideSkipParse(const std::string& s, std::vector<std::pair<double, double>>& out);
 
 class WideModes {
 public:
@@ -60,6 +67,7 @@ public:
     void feed(int stdMode, const cf32* x, size_t n);
     // fills t (standard, seq, state, the mode's telemetry, t.wide, t.wideStatus) when something changed since lastSeq
     bool telemetry(int stdMode, RxTelemetry& t, uint64_t& lastSeq);
+    bool withDrmCarrier(int carrierId, const std::function<bool(DrmReceiver&)>& visitReceiver);
     void setSelected(int carrierId);
     void setMuted(bool m);
     // Mute every decoder except the explicitly selected carrier in one mode.

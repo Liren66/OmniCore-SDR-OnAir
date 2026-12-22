@@ -450,7 +450,7 @@ private:
             symbol(s);
             prevS_ = s;
         }
-        const long drop = (long)std::floor(next_ - sps_ * 3) - base_;
+        const int64_t drop = (int64_t)std::floor(next_ - sps_ * 3) - base_;
         if (drop > 0 && (size_t)drop < hist_.size()) { hist_.erase(hist_.begin(), hist_.begin() + drop); base_ += drop; }
     }
     void symbol(float s) {
@@ -480,7 +480,7 @@ private:
     float freq_ = 0, alpha_ = 0, beta_ = 0, agc_ = 0.f, qi_ = 0.5f, qq_ = 0.5f, lockQ_ = 0;
     bool locked_ = false;
     std::vector<float> hist_;
-    long base_ = 0;
+    int64_t base_ = 0;
     double next_ = 0;
     float prevS_ = 0, prevSoft_ = 0;
     int prevLev_ = 0;

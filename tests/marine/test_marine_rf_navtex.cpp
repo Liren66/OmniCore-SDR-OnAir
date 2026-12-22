@@ -33,6 +33,24 @@ int main() {
     { Scenario s = base; s.snr = 15; s.fade = 1; s.secs = 45; want("two-path fading, 15 dB", s, 1, 0.03); }
     // the service chosen by the frequency
     { Scenario s = base; s.setting = 0; s.freqHz = 518e3; want("auto, 518 kHz", s); }
+    // the message shows while it is received, before its NNNN (Discord 2026-12-20: it appeared only minutes later, at the end)
+    {
+        const Outcome full = run(base);
+        CHECK(!full.tel.navtex.empty() && !full.tel.navtexLive, "after the message: %zu messages, live %d", full.tel.navtex.size(), (int)full.tel.navtexLive);
+        const std::string fin = full.tel.navtex.empty() ? "" : full.tel.navtex.back().text;
+        bool seen = false;
+        for (double end = 2.5; end <= base.secs && !seen; end += 0.5) {
+            Scenario s = base; s.secs = end;
+            const Outcome o = run(s);
+            if (o.tel.navtex.empty() && o.tel.navtexLive && o.tel.navtexLiveText.size() >= 5) {
+                seen = true;
+                printf("live at %.1f s: header %s, %zu characters\n", end, o.tel.navtexLiveHeader.c_str(), o.tel.navtexLiveText.size());
+                CHECK(fin.find(o.tel.navtexLiveText.substr(0, 5)) != std::string::npos, "live text '%s' is not the start of the message", o.tel.navtexLiveText.c_str());
+                CHECK(o.tel.navtexLiveHeader == full.tel.navtex.back().header, "live header %s, message %s", o.tel.navtexLiveHeader.c_str(), full.tel.navtex.back().header.c_str());
+            }
+        }
+        CHECK(seen, "the message was never shown while it was received");
+    }
     {
         Scenario s = base; s.setting = 3; Outcome o = run(s);
         printf("fax selected on a NAVTEX signal: %zu messages\n", o.tel.navtex.size());

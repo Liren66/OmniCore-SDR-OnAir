@@ -9,8 +9,7 @@ tab strip show the process CPU load.
 `RX 1` is the `App` main() makes. `RX 2..4` are further `App`s made on demand (app/state/receivers.cpp), each with its own
 `Engine`, radio, mode, frequency, gains, rate, scanner, results. The UI code is unchanged: it still gets `App& a`.
 
-- Tabs: a strip at the bottom of the window, `RX 1 | RX 2 | +`, in both interfaces (the classic interface is one
-  full-window layout, so it gets the same strip instead of an extra OS window). Only the selected receiver is drawn
+- Tabs: a row under the control row, `1: DVB-T2 538.000 | 2: FM 98.300 | +` (at the bottom in the touch interface). Only the selected receiver is drawn
   (so ImGui window names never clash); all receivers tick every frame (`drawUI(a, disp, draw=false)`).
 - Radio claims (core/src/engine/device_claims.cpp): `Engine::start` claims the radio for `receiverId`; a second claim fails
   ("this radio is in use by RX n"). The source list shows such radios as "in use by RX n" and disables them. Network

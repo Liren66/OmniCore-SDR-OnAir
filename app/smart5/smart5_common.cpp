@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Shared helpers of the round-5 smart cards (app/smart5/smart5_ui.h; docs/SMART5-UI-3.9.md).
+#include "dect2/common/incognito.h"
 #include "smart5_ui.h"
 #include "../ui/typography.h"
 #include "dect2/insight/live.h"
@@ -42,8 +43,6 @@ void post(const char* area, const char* kind, int severity, const std::string& k
     dect2::insight::live().post(i);
 }
 
-void clearPosts() { lastPosts().clear(); }
-
 void edge(bool& state, bool on, const char* area, const char* kind, int severity, const std::string& key, const std::string& text) {
     if (on && !state) post(area, kind, severity, key, text);
     state = on;
@@ -58,9 +57,8 @@ void line(int severity, const std::string& text) {
 bool card(const char* id) {
     ImGui::PushID(id);
     if (!insightAnalysisOn()) return false;   // analysis off: no Smart checks block at all
-    const bool open = typo::collapsingHeader(trw("Smart checks"), ImGuiTreeNodeFlags_DefaultOpen);
+    const bool open = typo::collapsingHeader(trw("Smart checks"), ImGuiTreeNodeFlags_None);
     ImGui::PopID();
-    if (open && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Automatic: these run on what the receiver already measures. Findings also go to View > Insights."));
     return open;
 }
 
@@ -80,16 +78,11 @@ std::string readData(const char* file) {
 }
 
 void writeData(const char* file, const std::string& text) {
-    std::ofstream f(plat::dataDir() + "/" + file, std::ios::trunc);
+    dect2::SaveStream f(plat::dataDir() + "/" + file, std::ios::trunc);
     if (f) f << text;
 }
 
 }  // namespace s5ui
-
-void smart5ClearFindings() {
-    s5ui::clearPosts();
-    smart5BroadcastClear();
-}
 
 void smart5Tick(App& a) {
     if (!insightAnalysisOn()) return;

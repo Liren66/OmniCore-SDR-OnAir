@@ -1,4 +1,5 @@
 # Machine-translated, not yet reviewed by a native speaker. One English key per line; delete a line once the translation was checked.
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.
 Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.
 The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.
 T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.
@@ -7,11 +8,6 @@ T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower 
 A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.
 T2-Lite carries at most
 Enjoying OnAir? A star on GitHub helps others find it. Thank you!
-Star on GitHub
-Maybe later
-Don't ask again
-Star reminder
-Now and then a small card asks if you would star OnAir on GitHub. Off: it never shows. Nothing is sent anywhere.
 AIRCRAFT DATALINKS
 NAVAIDS & RADAR
 RADAR
@@ -69,19 +65,14 @@ Scatter, 144.140 MHz
 Saved to the memory table (group Fast scan).
 S4 comes from the receiver's 1 Hz C/N0: only slow, strong scintillation shows. Multipath is judged at the end of each pass.
 Send one weather station's values to Weather Underground and CWOP every few minutes. Off until you switch it on; your station id, key and callsign. Windy and AWEKAS are not supported.
-Short hands-on lessons on the real controls. Each one lights up the part to use and notices when you have done it. Skip any you know already.
 Start the receiver first: the doctor looks at the live signal.
-Starts the receiver by itself at the rise, follows the Doppler and puts the receiver back at the set. Cancel it in View > Passes.
 The sample rate actually handed over by the radio, over the last seconds. A warning appears below 97% of the set rate.
-Their report of you minus your SNR of them: above 0 they hear you better than you hear them
-The top shows the spectrum, and the waterfall scrolls its history below. Click a signal to tune to it.
 Type it by hand if the list does not show your port. host:port is for a rigctld (model 2) on this or another computer.
 Tracks the next pass of these satellites, starts the receiver by itself at the rise, follows the Doppler and stops at the set.
 The shape of the picture on screen. 16:9 stretches an anamorphic 16:9 picture back to its width. Auto follows the wide screen signalling when the video carries it, else 4:3.
 Utility telemetry
 Wide spans (over 150 MHz) get wider bins and a short dwell that suit the radio; narrow bands keep the values under Advanced.
 With a capture of several MHz: reads every Band III ensemble in it at once, no scanning. Click a channel to listen.
-Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received
 does not look like a reference of this program
 dial
 echo found, equaliser on
@@ -102,3 +93,186 @@ RX RSSI: %s
 waiting for the first reading
 RX RSSI: RX1 %s, RX2 %s
 The AD9361's signal strength of both receivers, read twice a second (* = the input in use).\nRelative dB, higher is stronger: not a calibrated input power, the gain and the front end change it.
+Transverter offset
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.
+radio transmits at %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.
+Touch layout in a narrow window
+When the window is made narrow (a phone, or a window beside another), it shows the touch layout, and the desktop layout again when it is wide.
+Keep radio
+Keep the radio when changing mode
+Delete clips shorter than N seconds (0 = keep all)
+Applies to every voice mode. Starred clips are exempt from all the limits.
+Band plan files read again.
+Band plan file not used: 
+Edit file
+my copy
+Opened %s. Save it and OnAir uses the change within two seconds.
+Opens the plan's file in your text editor (a built-in plan is copied to one of your own first). When you save it, OnAir reads it again and the spectrum names, band edges and channels follow. The plan files are kept in the bandplans folder of your settings and are read at every start.
+Follow a GPS receiver
+The station position follows a GPS receiver while it has a fix, for portable, field day, vehicle or boat use: the maps, ADS-B, AIS, FT8, WSPR and every screen that uses the station location follow it (a move of more than 100 m). Choose the GPS below.
+GPS receiver
+Where the GPS position comes from: a serial NMEA GPS (or an NMEA log file) or gpsd. The radiosonde chase uses the same GPS.
+None|Serial NMEA|gpsd
+GPS serial port or NMEA file
+macOS /dev/cu.usbmodem..., Linux /dev/ttyACM0 or /dev/ttyUSB0, Windows \\\\.\\COM3 (9600 baud), or an NMEA log file.
+gpsd host
+The computer gpsd runs on (127.0.0.1 when it is this one).
+gpsd port
+2947 unless gpsd was set up otherwise.
+Reads OnAir SDR memories (JSON or CSV), SDR++ Frequency / Bookmarks Manager, SDR# frequency lists, CHIRP CSV, plain frequency CSV files or 'frequency,name' lines. SDR++ notes and geoinfo are added to memory Notes. You see what is new and what you have already before anything is added.
+Quiet: nobody is talking in the capture now
+Playing %s (off the list)
+Playing %s (%s, listed)
+no name
+Add to the list
+%zu talkgroup / frequency / slot rows since the start
+Save CSV...##dmrtgf
+Clear##dmrtgf
+private
+%llds ago
+Talkgroups by frequency and slot
+Open the traffic window
+Every message full size: time, events, road, from, to, direction and the places on the way
+Traffic messages (TMC)
+No TMC on this station (or FM is not running).
+Places are shown as codes: import your country's location table in the TMC panel.
+Road
+(expires in %d min)
+(not a plain web address: not opened)
+(optional: to receive at your own stations)
+Another server's address (host:port), then Enter.
+Anywhere (the place in Radio settings)
+Data / Interactive
+In your browser, approve this code:
+No carousel in the PMT of this service: every carousel of the multiplex is shown.
+Nobody transmits in SimTX right now.
+Open in browser
+Open the page again
+Opens this address from the broadcast in your web browser. HbbTV pages are made for TV sets: many show little or nothing in a desktop browser.
+Receive at
+Saves the carousel files and opens this page in your web browser. The page comes from the broadcast: it is not checked.
+Show file
+Sign in to SimTX
+Sign in to see the server list, or type an address below.
+Signed in to SimTX
+SimTX is made by the SimTX team. Thank you for letting OnAir join your world.
+SimTX settings
+SimTX: receive what the SimTX game world hears at your station's place, see who transmits there, and send Transmit into the SimTX app on this computer. Nothing goes on the air.
+Text strings
+The PMT of this service announces no application table (AIT) and no DSM-CC carousel.
+This service is not in the stream being received.
+To transmit and run your own stations, get the SimTX app:
+Waiting for the PMT of this service...
+Waiting for the application table (AIT)...
+What this service carries beside picture and sound: HbbTV applications with their addresses, and the files of its data carousel (MHEG-5, pictures, pages).
+carousel file
+no readable text in this file
+service
+the carousel of this service has not been received yet
+Send the microphone or a file as AM, instead of the test signal
+The station's logo, received over RDS2.
+Station logo
+receiving, %d %%
+RDS2 applications
+RDS2 file
+No HDC encoder is installed: the sound goes out on the analog signal only, the digital programmes are silent.
+No HDC encoder is installed: MA3 has no analog sound, so nothing is heard.
+HDC encoder found: the digital programmes carry your sound
+HDC encoder not usable
+No HDC encoder: only the analog signal carries your sound.
+How to add it
+Amateur TV (analog)
+FM-ATV for 23 cm and above, AM-TV for 70 cm, or narrow band TV, with sound
+Sound subcarrier
+Where the sound sits above the picture. Automatic finds it.
+625 lines
+525 lines
+Pre-emphasis
+Most amateur TV transmitters use CCIR 405 pre-emphasis, FPV links do not. Choose the line count when the picture shows hard white and black edges.
+Antenna designer
+Calibrate frequency
+Known frequencies
+Scan hits
+Signals in view
+Data and backup
+Signal generators
+Open in another mode
+Record on decode
+Survey
+Uses
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)
+Close the details
+Satellite mode
+extended carriers
+tone reservation
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.
+Scanning. A channel is listed here once it was seen in two sweeps.
+not in an amateur band: pick one in the band bar below
+Traffic
+RDS
+ACARS and VDL2 aggregators
+FlightDeck (ACARS and VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.
+Standards
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.
+Hear the signal
+Stop hearing the signal
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.
+Record TV
+Separate files
+One file with both
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.
+Copies the number, to paste into SimTX's Bandwidth field.
+In SimTX: Bandwidth %.0f Hz, IQ port %d
+Sends at this mode's rate again instead of the number typed below.
+SimTX Bandwidth for this mode:
+Use it
+SondeHub asks for an upload every 15 s or longer. While a DFM or Meisei sonde is heard the wait is at least 30 s, so SondeHub's checks get enough points.
+Keep a validation log##sondehublog
+Writes every frame sent to SondeHub, exactly as sent (one JSON per line), to sondehub-validation.jsonl in the recordings folder. SondeHub checks such logs of whole flights, per sonde type, before OnAir's uploads appear on the tracker.
+Until SondeHub has checked OnAir's decoders, its uploads go to SondeHub's validation database, not yet to the tracker map (issue #526).
+Remove this sonde
+Removes it and its track from the list and the map. The other sondes stay. If it is still being heard it comes back.
+Right-click to remove this sonde
+(helicopter by its type: no category received)
+Every pass of the chosen satellite, as long as this is ticked. Choose another pass to follow more satellites. To receive one pass, arm it instead.
+Following:
+For armed passes and those taken by themselves. Off: the pass is still tuned, followed and decoded, but no IQ file is written (a satellite OnAir does not decode then leaves nothing).
+Lists only the passes of the satellites ticked in the satellite list (the ones on the map). "Take every listed pass by itself" then takes only these. With none ticked, all are listed.
+Only the ticked satellites
+Save the IQ recording
+Stop following this satellite
+Track this pass
+Track this pass now
+another list has this name
+Adds the frequency now on to the skip list and moves on
+Frequencies and ranges in MHz the scan never stops on, separated by commas. Also used by the Scan bar of the General receiver.
+Skip this frequency
+%.4f - %.4f MHz
+A thin strip in the colours of the band plan's bars over the spectrum: each band of the active plan in its service's colour (or the colour the plan file gives it). Point at it for the band's name.
+AM broadcast
+Aviation
+Band plan bar along the top
+FM broadcast
+From the active band plan. A plan file can set the colour of each band.
+Marine
+Other
+Changes: 
+Forward to
+Nothing to redo.
+Nothing to undo yet: changes of frequency, mode and settings are kept here.
+Puts back what Undo took back. Nothing to redo.
+Redo what was undone
+Takes back the last change of frequency, mode or settings. Nothing to undo yet.
+Undo the last frequency, mode or settings change
+clear cell sending text messages
+Sound of the video file
+The video's own soundtrack. A video without sound sends silence.

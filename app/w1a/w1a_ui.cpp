@@ -5,6 +5,7 @@
 // scrambler (detection, carrier estimate, descrambled audio to a WAV file) and the ELT 121.5 MHz swept-tone detector. Receive only.
 // Simulated signals only so far.
 #include "app.h"
+#include "../ui/typography.h"
 #include "state/recdir.h"
 #include "dect2/w1a/w1a_rx.h"
 #include "dect2/w1a/w1a_tel.h"
@@ -72,7 +73,7 @@ void tab(App& a) {
     if (ImGui::Button(tr("Clear"))) a.engine.w1a(kind).clearResults();
     ImGui::SeparatorText(tr("Events"));
     for (const auto& e : t.events) ImGui::Text("%7.1f s  %s", e.timeSec, e.text.c_str());
-    if (kind == 1 && ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (kind == 1 && typo::collapsingHeader(trw("Advanced"))) {
         static float fc = 0;
         ImGui::SetNextItemWidth(140 * gUi);
         if (ImGui::InputFloat(tr("Carrier (Hz, 0 = automatic)"), &fc, 0, 0, "%.0f")) a.engine.w1a(1).setForced(fc);

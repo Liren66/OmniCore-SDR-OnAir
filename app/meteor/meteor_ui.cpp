@@ -4,7 +4,6 @@
 // Meteor-M LRPT screens: the picture of the pass growing line by line (a colour composite, 123 by day or 125 with the infrared channel
 // at night, chosen from the channels sent, or one channel in grey), Save PNG and New picture; the frequency (137.900 / 137.100) and
 // the modulation; the receiver's state, the channels heard and the symbol constellation.
-#include "ui/kit/mode_panel.h"
 #include "app.h"
 #include "panels/gallery.h"
 #include "gfx/gfx.h"
@@ -180,7 +179,7 @@ void tab(App& a) {
     const MeteorTelemetry& t = a.rx.meteor;
     const bool on = live(a);
     if (on) update(t);
-    if (on && t.image && t.image->rows >= 2 && wxoverlay::wanted(a)) {   // the picture of the pass on the map (View > Map)
+    if (on && t.image && t.image->rows >= 2 && wxoverlay::wanted(a)) {   // the picture of the pass on the map (Decode > Map)
         const MeteorImage& im = *t.image;
         const std::array<int, 3> ch = channelsFor(&im, S.view);
         const int h = im.rows * 8;
@@ -226,7 +225,7 @@ void tab(App& a) {
             ImGui::TextDisabled("%s", tr("Start the receiver during a pass."));
             ImGui::SameLine(0, 4);
             if (ImGui::SmallButton("?##metpass")) ImGui::OpenPopup("metpasshelp");
-            if (ImGui::BeginPopup("metpasshelp")) { ImGui::TextUnformatted(tr("View > Passes can start it at AOS and follow the Doppler.")); ImGui::EndPopup(); }
+            if (ImGui::BeginPopup("metpasshelp")) { ImGui::TextUnformatted(tr("Receive > Passes can start it at AOS and follow the Doppler.")); ImGui::EndPopup(); }
         } else ImGui::TextDisabled("%s", on ? dect2::meteorSummary(t).c_str() : "starting");
         ImGui::PopTextWrapPos();
         return;
@@ -416,12 +415,6 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 } // namespace
 
-// Simple view: the picture with its controls, and the signal and the products / channels beside it
-static void command(App& a) {
-    modepanel::panes({{"##metcpic", nullptr, [&a] { tab(a); }, 2.2f, 300.f},
-                      {"##metcsig", tr("Signal"), [&a] { receiver(a); ImGui::Spacing(); list(a); }, 1.f, 240.f}}, 340.f);
-}
-
 extern const ModeUi kMeteorUi;
 const ModeUi kMeteorUi = {
     .sideTitle = "CHANNELS",
@@ -437,5 +430,4 @@ const ModeUi kMeteorUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

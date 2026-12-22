@@ -12,7 +12,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -312,16 +311,13 @@ fun intersectBearings(lines: List<BearingLine>): Pair<Double, Double>? {
     return fromLocal(x, y, lat0, lon0)
 }
 
-/** Geiger-style click rate in Hz: level between [loDb] (quiet) and [hiDb] (loud), 0.5 Hz up to 25 Hz, quadratic so the top end speeds up. */
+/** How fast the beeps come, in Hz: level between [loDb] (quiet) and [hiDb] (loud), 0.5 Hz up to 25 Hz, quadratic so the top end speeds up. */
 fun geigerRateHz(levelDb: Double, loDb: Double, hiDb: Double): Double {
     val f = if (hiDb - loDb < 1e-6) 0.0 else ((levelDb - loDb) / (hiDb - loDb)).coerceIn(0.0, 1.0)
     return 0.5 + 24.5 * f * f
 }
 
-/** Milliseconds to the next click for a Poisson process of [rateHz] (u uniform in [0,1)). */
-fun nextClickMs(rateHz: Double, u: Double): Long = (-ln(1.0 - u.coerceIn(0.0, 0.999999)) / max(0.1, rateHz) * 1000.0).toLong().coerceAtLeast(15L)
-
-/** 5th and 95th percentile of the levels, the span the heat map colours and the Geiger rate use. */
+/** 5th and 95th percentile of the levels, the span the heat map colours and the beep use. */
 fun levelSpan(levels: List<Double>): Pair<Double, Double> {
     if (levels.isEmpty()) return -30.0 to 10.0
     val s = levels.sorted()

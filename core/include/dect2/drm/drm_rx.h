@@ -48,6 +48,7 @@ public:
     // The other data services (MOT slide show, broadcast website, EPG, TPEG; the others by name): what the data service with this short id has received.
     // False when the multiplex has no application information for it. Safe to call while feed() runs.
     bool dataView(int shortId, DrmDataView& out) const;
+    bool epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const;
     // Slide show pictures that came since the last call (any service), oldest first; the app saves them to the gallery
     bool takeSlide(int& shortId, DrmSlide& out);
 
@@ -57,5 +58,9 @@ private:
 };
 
 ModeTuning drmTuning();
+// The channel width DRM is given at a frequency: DRM+ (mode E, 100 kHz) above 30 MHz, DRM30 (up to 20 kHz) below. The engine places the
+// offset tuning by this width, so a 20 kHz width at VHF put the radio's DC spike inside the DRM+ channel ("only 10 and 20 kHz", 5.4).
+double drmChannelMhz(double freqMhz);
+constexpr double kDrmPlusMinRateHz = 192000;   // the least radio rate DRM+ is asked for on a radio with a fixed set of rates
 
 } // namespace dect2

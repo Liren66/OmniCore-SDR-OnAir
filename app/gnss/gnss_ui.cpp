@@ -198,7 +198,11 @@ void skyPlot(const GnssTelemetry& t, bool on, ImVec2 size) {
         ImGui::SetTooltip("%s (%s)  azimuth %.0f, elevation %.0f deg\n%s%s%s", satNameK(tip->sys, tip->prn, tip->fcn).c_str(), gnssSystemName(tip->sys), tip->azDeg, tip->elDeg,
                           tip->tracked ? "tracked" : "not tracked", tip->used ? ", in the fix" : "", tip->fromEphemeris ? "" : "  (position from the almanac)");
     }
-    if (t.sky.empty()) dl->AddText(ImVec2(p0.x + 8 * gUi, p0.y + 6 * gUi), IM_COL32(150, 154, 158, 255), "no satellite positions yet: they come with the first ephemeris");
+    if (t.sky.empty()) {   // wrapped inside the plot: one long line ran into the info column beside it
+        const char* msg = "no satellite positions yet: they come with the first ephemeris";
+        const float wrap = std::max(60.f * gUi, size.x - 16 * gUi);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p0.x + 8 * gUi, p0.y + 6 * gUi), IM_COL32(150, 154, 158, 255), msg, nullptr, wrap);
+    }
 }
 
 // One bar per tracked satellite: C/N0, coloured by strength, the name underneath, a frame when it is in the fix
@@ -234,8 +238,11 @@ void signalBars(const GnssTelemetry& t, bool on, ImVec2 size) {
         char b[8]; snprintf(b, sizeof b, "%.0f", c.cn0);
         const ImVec2 ts = ImGui::CalcTextSize(b);
         if (bw > ts.x + 2) dl->AddText(ImVec2(bx + (bw - ts.x) * 0.5f, y - ts.y - 1), IM_COL32(200, 204, 208, 255), b);
-        const std::string n = satName(c.sys, c.prn, c.fcn);
-        const ImVec2 tn = ImGui::CalcTextSize(n.c_str());
+        // narrow bars: the system letter goes (the colour says it), then every other name, so the names never run together ("G03G13G18")
+        std::string n = satName(c.sys, c.prn, c.fcn);
+        ImVec2 tn = ImGui::CalcTextSize(n.c_str());
+        if (tn.x > bw - 2 && n.size() > 1) { n.erase(0, 1); tn = ImGui::CalcTextSize(n.c_str()); }
+        if (tn.x > bw - 2 && (tn.x > 2 * bw - 4 || (i & 1))) continue;
         dl->AddText(ImVec2(bx + (bw - tn.x) * 0.5f, p0.y + top + h + 3 * gUi), sysColour(c.sys), n.c_str());
     }
 }
@@ -982,7 +989,7 @@ void pushSysFilter(App& a) {   // on a change only (setSystems replans the searc
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("SYSTEMS"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled("Systems"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(140 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##gsys", kSysChoices[sysFilter()].name)) {
         for (int i = 0; i < kNumSysChoices; i++) if (ImGui::Selectable(kSysChoices[i].name, i == sysFilter())) { sysFilter() = i; plat::prefs().setI("gnssSysFilter", i); pushSysFilter(a); }

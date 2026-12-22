@@ -3,9 +3,11 @@
 
 // TETRA SDS text: the user data of a simple text message (PID 0x02 or 0x09, EN 300 392-2 clause 29.5.2.3) decoded by its text coding scheme
 // (table 29.29, clause 29.5.4.1): 0 the 7-bit alphabet (the GSM default alphabet, packed as TS 100 900 clause 6.1.2.1: septet n starts at
-// bit 7n of the octet stream, least significant bit first, clause 29.5.4.2), 1 ISO/IEC 8859-1, 26 UCS-2 / UTF-16BE (no BOM, clause 29.5.4.1).
-// Output is UTF-8. Other coding schemes are not decoded here: the caller shows the bytes as hex. Pure inline functions, no state.
+// bit 7n of the octet stream, least significant bit first, clause 29.5.4.2), 1 ISO/IEC 8859-1, 2 to 25 the other 8-bit alphabets (ISO/IEC 8859
+// parts 2 to 15 and the PC code pages, tetra_charsets.h), 26 UCS-2 / UTF-16BE (no BOM, clause 29.5.4.1). Output is UTF-8. Other coding schemes
+// (VISCII, reserved, user defined) are not decoded here: the caller shows the bytes as hex. Pure inline functions, no state.
 #pragma once
+#include "tetra_charsets.h"
 #include "tetra_pdu.h"
 #include <cstdint>
 #include <string>
@@ -92,6 +94,11 @@ inline bool decodeSdsText(const Bits& b, size_t pos, size_t nbits, int tcs, std:
     if (tcs == 1) {                                        // ISO/IEC 8859-1: one octet per character, the code point is the value
         const std::vector<uint8_t> d = bitsToOctets(b, pos, nbits / 8 * 8);
         for (uint8_t c : d) appendPrintable(out, c);
+        return true;
+    }
+    if (tcs >= 2 && tcs <= 25) {                           // the other 8-bit alphabets: ASCII below 0x80, the table above
+        const std::vector<uint8_t> d = bitsToOctets(b, pos, nbits / 8 * 8);
+        for (uint8_t c : d) appendPrintable(out, c < 0x80 ? c : kSds8bitHigh[tcs - 2][c - 0x80]);
         return true;
     }
     if (tcs == 26) {                                       // ISO/IEC 10646 UCS-2 / UTF-16BE

@@ -545,10 +545,6 @@ void decodePanel(App& a, float h) {
         if (ps.hasVideo) ImGui::TextDisabled("%s  %dx%d  %.1f fps", ps.videoCodec.c_str(), ps.width, ps.height, ps.fps);
         if (ps.hasAudio) { const std::string dl = dolbytext::line(ps); if (dl.empty()) ImGui::TextDisabled("%s  %d ch", ps.audioCodec.c_str(), ps.audioChannels); else ImGui::TextDisabled("%s", dl.c_str()); }
         ImGui::TextDisabled("%llu pictures shown, %llu errors", (unsigned long long)ps.shown, (unsigned long long)ps.errors);
-        ImGui::SetNextItemWidth(130 * gUi);
-        if (ImGui::SliderFloat("volume", &a.volume, 0, 1, "%.2f")) pl.setVolume(a.volume);
-        ImGui::SameLine();
-        if (ImGui::Checkbox("mute", &a.muted)) pl.setMuted(a.muted);
     }
     ImGui::EndChild();
     ImGui::SameLine();

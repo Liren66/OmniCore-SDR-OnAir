@@ -5,6 +5,7 @@
 #include "dect2/umts/umts_cell.h"
 #include "dect2/umts/umts_bch.h"
 #include "dect2/common/stable_random.h"
+#include <numeric>
 #include <algorithm>
 #include <chrono>
 #include <cmath>

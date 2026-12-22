@@ -20,6 +20,8 @@
 #include <mutex>
 #include <thread>
 #include "../ui/font_size.h"
+#include "dect2/common/version.h"
+#include "dect2/common/thread_name.h"
 
 namespace ps = dect2::pstore;
 namespace dp = dect2::plugin;
@@ -33,7 +35,7 @@ constexpr size_t kMaxUploadBytes = 25u << 20;
 
 struct MarketUi {
     std::unique_ptr<ps::Market> m;
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> busy{false}, finished{false}, cancel{false};
     std::atomic<uint64_t> done{0}, total{0};
     std::mutex mu;                                     // guards everything a task writes

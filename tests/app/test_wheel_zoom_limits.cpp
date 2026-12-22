@@ -145,6 +145,19 @@ int main() {
     const size_t d = du.find("void drawUI(App& a, ImVec2 disp, bool draw) {");
     check(d != std::string::npos && du.find("modeBuilderRegister(a);", d) < d + 300 && du.find("pluginRegister(a);", d) < d + 400, "the plugin and Mode Builder tunings exist before the frame draws");
 
+    // 5.3 lost the Zoom / Max / Min sliders beside the spectrum, and the main window could be scrolled off the screen with the wheel
+    const std::string pl = slurp("app/gfx/plots.cpp");
+    check(pl.find("if (sliderCol > 0) dbRangeSliders(a,") != std::string::npos && pl.find("VSliderFloat(\"##mx\"") != std::string::npos &&
+          pl.find("VSliderFloat(\"##mn\"") != std::string::npos && pl.find("VSliderFloat(\"##specfreqzoom\"") != std::string::npos,
+          "the Zoom, Max and Min sliders stand beside the spectrum");
+    for (const char* f : {"app/ui/ui2.cpp", "app/ui/touch_shell.cpp"}) {
+        const std::string u = slurp(f);
+        const size_t r = u.find(std::string(f).find("touch") != std::string::npos ? "ImGui::Begin(\"##troot\"" : "ImGui::Begin(\"##root\"");
+        const size_t e = u.find('\n', r);
+        check(r != std::string::npos && u.substr(r, e - r).find("ImGuiWindowFlags_NoScrollWithMouse") != std::string::npos, "the main window does not scroll with the wheel");
+        check(r != std::string::npos && u.find("ImGui::SetScrollY(0.f)", r) < r + 600, "the main window is held at the top");
+    }
+
     if (fails) { printf("%d failures\n", fails); return 1; }
     printf("OK\n");
     return 0;

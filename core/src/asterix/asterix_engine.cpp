@@ -338,7 +338,7 @@ bool AsterixReceiver::startUdp(int port, bool lan, const std::string& group, std
     a.sin_port = htons((uint16_t)port);
     const bool multi = !group.empty();
     a.sin_addr.s_addr = htonl(lan || multi ? INADDR_ANY : INADDR_LOOPBACK);
-    if (::bind(s, (const sockaddr*)&a, sizeof a) != 0) { err = "cannot listen on UDP port " + std::to_string(port) + " (in use?)"; sockClose(s); return false; }
+    if (dect2::netgate::bind(s, (const sockaddr*)&a, sizeof a) != 0) { err = "cannot listen on UDP port " + std::to_string(port) + " (in use?)"; sockClose(s); return false; }
     if (multi) {
         ip_mreq mr;
         std::memset(&mr, 0, sizeof mr);
@@ -358,11 +358,7 @@ bool AsterixReceiver::startUdp(int port, bool lan, const std::string& group, std
     p.udpThread = std::thread([ip, s]() {
         std::vector<uint8_t> buf(65536);
         while (!ip->udpStop.load()) {
-            fd_set rd;
-            FD_ZERO(&rd);
-            FD_SET(s, &rd);
-            timeval tv{0, 200000};
-            const int r = ::select((int)s + 1, &rd, nullptr, nullptr, &tv);
+            const int r = sockWait(s, false, 200);
             if (r <= 0) continue;
             const long long n = ::recvfrom(s, (char*)buf.data(), (int)buf.size(), 0, nullptr, nullptr);
             if (n <= 0) continue;
@@ -392,7 +388,7 @@ bool AsterixReceiver::loadFile(const std::string& path, std::string& err) {
     const std::streamoff size = in.tellg();
     in.seekg(0);
     if (size <= 0) { err = "the file is empty"; return false; }
-    if (size > (std::streamoff)512 * 1024 * 1024) { err = "the file is larger than 512 MB"; return false; }
+    if (size > (std::streamoff)128 * 1024 * 1024) { err = "the file is larger than 128 MB"; return false; }
     std::vector<uint8_t> data((size_t)size);
     in.read((char*)data.data(), size);
     if (!in) { err = "cannot read the file"; return false; }

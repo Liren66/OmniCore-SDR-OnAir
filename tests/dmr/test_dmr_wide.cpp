@@ -146,38 +146,49 @@ static void testDmrBank() {
     CHECK(t.dmr.callLog.empty(), "clearResults left %zu calls", t.dmr.callLog.size());
 }
 
-// dmrTalking (the whole-span sound rule's voice hook): true while a voice call is on the air, false in the idle time between calls. A base
-// station: its idle bursts keep the carrier locked between calls, as a control channel's CSBKs do.
+// dmrTalking is the voice hook of the whole-span sound rule: a base station whose idle bursts keep the carrier locked between calls
+// must read as talking only while a voice call is going on
 static void testDmrTalking() {
-    DmrGenConfig g; g.rate = kFs; g.cc = 3; g.seed = 7; g.snrDb = 35; g.traffic = 1;
-    DmrSignal sig(g);
+    DmrTelemetry hand;
+    hand.slot[0].state = 1;
+    CHECK(dmrTalking(hand), "slot 1 voice not read as talking");
+    hand.slot[0].state = 3; hand.slot[1].state = 1;
+    CHECK(dmrTalking(hand), "slot 2 voice not read as talking");
+    hand.slot[1].state = 3;
+    CHECK(!dmrTalking(hand), "both slots idle read as talking");
+
+    DmrGenConfig cfg;
+    cfg.rate = 2.4e6; cfg.cc = 3; cfg.seed = 7; cfg.snrDb = 35; cfg.traffic = 1;
+    DmrSignal gen(cfg);
     DmrReceiver rx;
-    rx.configure(kFs);
-    std::vector<cf32> buf((size_t)(kFs * 0.05));
-    DmrTelemetry t; uint64_t seq = 0;
-    int inCallTrue = 0, inCall = 0, idleFalse = 0, idle = 0;
-    for (int i = 0; i < 600; i++) {   // 30 s in 50 ms steps
-        const double s = i * 0.05;
-        sig.generate(buf.data(), buf.size());
-        rx.feed(buf.data(), buf.size());
+    rx.setSilent(true);
+    rx.configure(2.4e6);
+    const size_t blk = (size_t)(2.4e6 * 0.05);
+    std::vector<cf32> buf(blk);
+    uint64_t seq = 0;
+    int inCall = 0, talkIn = 0, idle = 0, talkIdle = 0;
+    for (int step = 0; step < 600; step++) {
+        gen.generate(buf.data(), blk);
+        rx.feed(buf.data(), blk);
+        DmrTelemetry t;
         if (rx.telemetry(t, seq)) seq = t.seq;
-        if (s < 2.0 || t.state != 2) continue;   // locked first
-        const double now = sig.seconds();
-        bool voice = false, closeBy = false;
-        for (const auto& tr : sig.truth()) {
-            if (tr.kind > 2) continue;
-            const double end = tr.finished ? tr.endSec : 1e9;   // a call still going on
-            if (now > tr.startSec + 0.6 && now < end - 0.2) voice = true;   // well inside a call (the receiver needs a few bursts)
-            if (now > tr.startSec - 0.3 && now < end + 1.5) closeBy = true;     // the start, the call or its hang time
+        else rx.telemetry(t, 0);
+        const double now = gen.seconds();
+        if (now < 2.0 || t.state != 2) continue;
+        bool voice = false, close = false;
+        for (const DmrTruth& e : gen.truth()) {
+            if (e.kind > 2) continue;
+            const double end = e.finished ? e.endSec : 1e9;
+            if (now > e.startSec + 0.6 && now < end - 0.2) voice = true;
+            if (now > e.startSec - 0.3 && now < end + 1.5) close = true;
         }
-        const bool talk = dmrTalking(t);
-        if (voice) { inCall++; inCallTrue += talk; }
-        else if (!closeBy) { idle++; idleFalse += !talk; }
+        if (voice) { inCall++; if (dmrTalking(t)) talkIn++; }
+        else if (!close) { idle++; if (!dmrTalking(t)) talkIdle++; }
     }
-    printf("dmrTalking: true in %d of %d moments inside calls, false in %d of %d idle moments\n", inCallTrue, inCall, idleFalse, idle);
+    printf("dmrTalking: true in %d of %d moments inside calls, false in %d of %d idle moments\n", talkIn, inCall, talkIdle, idle);
     CHECK(inCall >= 20 && idle >= 20, "the signal held too little call (%d) or idle (%d) time to judge", inCall, idle);
-    CHECK(inCallTrue >= inCall * 9 / 10, "talking during calls only %d of %d", inCallTrue, inCall);
-    CHECK(idleFalse >= idle * 9 / 10, "talking between calls %d of %d", idle - idleFalse, idle);
+    CHECK(talkIn * 10 >= inCall * 9, "talking during calls only %d of %d", talkIn, inCall);
+    CHECK(talkIdle * 10 >= idle * 9, "talking between calls %d of %d", talkIdle, idle);
 }
 
 // snapping to the raster: nearest channel centre, with the raster through the tuned channel (origin) and any step
@@ -308,6 +319,31 @@ static void testBankAbsoluteRow() {
     for (auto& r : t.wide) CHECK(std::fabs(centre + r.hz - chan) < 1.0, "bank: row at %.6f MHz, want %.6f", (centre + r.hz) / 1e6, chan / 1e6);
 }
 
+// #990: tuned to one repeater with a stronger one 12.5 kHz away, the panel shows the tuned one (its colour code and its row), not the neighbour
+static void testTunedBeatsNeighbour() {
+    struct C { double hz, rms; int cc; uint32_t seed; };
+    const C cs[2] = {{0, 0.04, 2, 11}, {12500, 0.12, 4, 22}};   // [0] tuned (colour code 2), [1] the neighbour, 10 dB stronger (colour code 4)
+    std::unique_ptr<DmrSignal> sig[2];
+    for (int k = 0; k < 2; k++) {
+        DmrGenConfig g; g.rate = kFs; g.cc = cs[k].cc; g.seed = cs[k].seed; g.cfoHz = cs[k].hz; g.rms = cs[k].rms; g.snrDb = 35; g.traffic = 2;
+        sig[k].reset(new DmrSignal(g));
+    }
+    WideModes wm;
+    wm.configure(10, kFs, 0);
+    std::vector<cf32> sum, tmp;
+    const size_t blk = (size_t)(kFs * 0.1);
+    uint64_t seq = 0; RxTelemetry t;
+    for (double s = 0; s < 8.0; s += 0.1) {
+        sum.assign(blk, cf32(0, 0)); tmp.resize(blk);
+        for (auto& g : sig) { g->generate(tmp.data(), blk); for (size_t i = 0; i < blk; i++) sum[i] += tmp[i]; }
+        wm.feed(10, sum.data(), blk);
+        wm.telemetry(10, t, seq);
+    }
+    CHECK(t.wide.size() == 2, "tuned vs neighbour: %zu rows, want 2", t.wide.size());
+    for (auto& r : t.wide) CHECK(r.selected == (std::fabs(r.hz) < 1.0), "row at %+.0f Hz: selected=%d", r.hz, (int)r.selected);
+    CHECK(t.dmr.cc == cs[0].cc, "the panel shows colour code %d, the tuned repeater has %d (the neighbour %d)", t.dmr.cc, cs[0].cc, cs[1].cc);
+}
+
 int main() {
     testAbsoluteFrequency();
     testBankAbsoluteRow();
@@ -317,6 +353,7 @@ int main() {
     testSnap();
     testFinder();
     testDmrBank();
+    testTunedBeatsNeighbour();
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails ? 1 : 0;
 }

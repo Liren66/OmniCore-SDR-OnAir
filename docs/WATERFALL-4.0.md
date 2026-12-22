@@ -1,7 +1,6 @@
 # Waterfall and spectrum resolution (4.0)
 
-The owner's request: zoomed in, the waterfall looked blurred, like a WebSDR waterfall. SDR++ has a clean one. The spectrum should support
-higher resolutions too.
+Zoomed in, the waterfall of 3.9 looked blurred, and the spectrum had no finer resolution to show.
 
 ## Why it blurred (3.9)
 

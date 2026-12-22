@@ -6,6 +6,7 @@
 #include "app.h"
 #include "ui/ui_common.h"
 #include "dab/played_ui.h"
+#include "dect2/hdr/hdr_maps.h"
 #include "../ui/typography.h"
 #include "state/results_export.h"
 #include <chrono>
@@ -24,8 +25,37 @@ static double fmStepMhz() { return plat::prefs().getI("fmStepKhz", 100) >= 200 ?
 void fmTune(App& a, double mhz) {
     a.freqMhz = fmRound(mhz);
     a.tune.centerHz = a.freqMhz * 1e6;
+    a.engine.setDecodeShiftHz(0);   // the radio goes to the station: the shift of an earlier pan no longer applies
     if (a.engine.running()) { a.engine.retuneReset(a.tune); a.peak.clear(); }
     savePrefs(a);
+}
+
+// The station logo sent over RDS2, kept as a texture until another one comes
+static void fmLogo(const std::vector<dect2::Rds2File>& files) {
+    static dect2::Rds2File shown;
+    static gfx::Image* img = nullptr;
+    static int w = 0, h = 0;
+    for (const auto& f : files) {
+        if (!f.data) continue;
+        if (f.data != shown.data) {
+            shown = f; w = h = 0;
+            std::vector<uint8_t> rgba;
+            int pw = 0, ph = 0;
+            if (gGfx && dect2::hdr::decodePicture(f.data->data(), f.data->size(), pw, ph, rgba) && pw > 0 && ph > 0 && pw <= 2048 && ph <= 2048) {
+                std::vector<uint32_t> px((size_t)pw * ph);
+                memcpy(px.data(), rgba.data(), px.size() * 4);
+                delete img;
+                img = gGfx->createImage(pw, ph, 0xFF000000u);
+                img->update(0, 0, pw, ph, px.data());
+                w = pw; h = ph;
+            }
+        }
+        if (!w || !img) continue;
+        const float box = 96 * gUi, z = std::min(box / (float)w, box / (float)h);
+        ImGui::Image(img->texture(), ImVec2(w * z, h * z));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The station's logo, received over RDS2."));
+        return;
+    }
 }
 
 static std::string fmTrim(const std::string& s) {
@@ -152,7 +182,7 @@ void fmStatus(App& a) {
         const bool ok = live && fm.carrier;
         const float t = ok ? std::min(1.f, std::max(0.f, fm.snrDb / 45.f)) : 0.f;
         const ImU32 col = t < 0.25f ? IM_COL32(176, 66, 58, 255) : t < 0.5f ? IM_COL32(176, 130, 48, 255) : pal::remap(IM_COL32(40, 112, 150, 255));
-        snprintf(b, sizeof b, ok ? "%.0f%%  %s" : "-", t * 100, t > 0.8f ? "excellent" : t > 0.55f ? "good" : t > 0.3f ? "fair" : "poor");
+        snprintf(b, sizeof b, ok ? "%.0f%%  %s" : "-", t * 100, t > 0.8f ? tr("excellent") : t > 0.55f ? tr("good") : t > 0.3f ? tr("fair") : tr("poor"));
         gaugePill(130, t, col, b);
         if (ImGui::IsItemHovered() && live) ImGui::SetTooltip("Audio signal-to-noise ratio %.1f dB (45 dB and up is studio-clean).\nChannel power %.1f dBFS.", fm.snrDb, fm.levelDbfs);
     }
@@ -377,26 +407,26 @@ void fmRadioPanel(App& a) {
     if (std::fabs(rdsBlockFreq - a.freqMhz) > 1e-6 || !run) { rdsBlockMaxH = 0; rdsBlockFreq = a.freqMhz; }
     const float rdsBlockY0 = ImGui::GetCursorPosY();
     if (ImGui::BeginTable("fmtbl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
+        // the names are translated here (the box was English in every language) and their column is as wide as the longest
+        // ("Typ und Kennzeichen" was cut at 110 px)
+        float kw = 110 * gUi;
+        for (const char* k : {N_("Frequency"), N_("Station"), N_("Programme"), N_("Type and flags"), N_("Sound"), N_("Traffic"), N_("RDS")})
+            kw = std::max(kw, ImGui::CalcTextSize(tr(k)).x + ImGui::GetFontSize() + 12 * gUi);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, kw);
         ImGui::TableSetupColumn("");
         auto row = [&](Ic ic, const char* k, const char* fmt, auto... v) {
-            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", k);
+            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr(k));
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();   // wraps in a narrow column
         };
         row(Ic::Antenna, "Frequency", "%.1f MHz", a.freqMhz);
         if (live && fmTrim(fm.psName).empty() && !fm.rds.psPartial.empty()) row(Ic::Radio, "Station", "%s (receiving)", fm.rds.psPartial.c_str());   // the name so far, '_' not yet received
         else row(Ic::Radio, "Station", "%s", live && !fmTrim(fm.psName).empty() ? fmTrim(fm.psName).c_str() : "-");
-        if (live) {   // RadioText+: what is playing, as the station tags it
-            std::string artist, title;
-            for (const auto& t : fm.rds.rtPlus) { if (t.type == 4 || (t.type == 9 && artist.empty())) artist = t.text; if (t.type == 1) title = t.text; }
-            if (!title.empty() || !artist.empty()) row(Ic::Speaker, tr("Now playing"), "%s%s%s", artist.c_str(), !artist.empty() && !title.empty() ? " - " : "", title.c_str());
-            if (!fm.rds.ert.empty()) row(Ic::Wave, tr("Text (eRT)"), "%s", fm.rds.ert.c_str());
-        }
         row(Ic::Layers, "Programme", "%s", live && !fm.ptyText.empty() && fm.ptyText != "None" ? fm.ptyText.c_str() : "-");
-        if (live && fm.rdsSync && fm.ptyCode >= 0) {   // PTY code and the TP / TA / music-speech flags (#436)
-            row(Ic::Layers, tr("Type and flags"), "PTY %d%s%s%s  %s", fm.ptyCode, fm.ptyCode == 31 && !fm.rbds ? " (alarm)" : "", fm.trafficProgram ? "  TP" : "", fm.trafficAlert ? "  TA (announcement on air)" : "", fm.music ? tr("music") : tr("speech"));
+        {   // PTY code and the TP / TA / music-speech flags (#436). Always there: a row that comes and goes with RDS sync moves the controls (#853)
+            char fl[128] = "-";
+            if (live && fm.rdsSync && fm.ptyCode >= 0) snprintf(fl, sizeof fl, "PTY %d%s%s%s  %s", fm.ptyCode, fm.ptyCode == 31 && !fm.rbds ? " (alarm)" : "", fm.trafficProgram ? "  TP" : "", fm.trafficAlert ? "  TA (announcement on air)" : "", fm.music ? tr("music") : tr("speech"));
+            row(Ic::Layers, "Type and flags", "%s", fl);
         }
-        if (live && fm.rbds && !fm.callSign.empty()) row(Ic::Radio, tr("Call letters"), "%s", fm.callSign.c_str());
         {
             char snd[64];
             if (!live) snprintf(snd, sizeof snd, "-");
@@ -413,29 +443,6 @@ void fmRadioPanel(App& a) {
             else snprintf(rds, sizeof rds, "%.0f %% blocks ok", fm.rdsBlockOkPct);
         }
         row(Ic::Wave, "RDS", "%s", rds);
-        if (live) {
-            std::string subTxt;
-            for (auto& c : fm.sub.rds2) if (c.synced) { char b[64]; snprintf(b, sizeof b, "%sRDS2 %.2f kHz (%.0f %%)", subTxt.empty() ? "" : ", ", c.carrierHz / 1e3, c.okPct); subTxt += b; }
-            static int scaSel = -1;
-            for (int i = 0; i < 2; i++) if (fm.sub.sca[i].present) { char b[64]; snprintf(b, sizeof b, "%sSCA %.0f kHz", subTxt.empty() ? "" : ", ", fm.sub.sca[i].carrierHz / 1e3); subTxt += b; }
-            if (!subTxt.empty()) row(Ic::Wave, tr("Subcarriers"), "%s", subTxt.c_str());
-            for (const auto& c : fm.sub.rds2) {   // RDS2 name and radio text, shown like the RDS ones
-                std::string t = fmTrim(c.ps);
-                if (!c.rt.empty()) t += (t.empty() ? "" : "  ") + c.rt;
-                if (c.synced && !t.empty()) row(Ic::Wave, tr("RDS2 text"), "%s", t.c_str());
-            }
-            if (fm.sub.sca[0].present || fm.sub.sca[1].present || scaSel >= 0) {
-                row(Ic::Speaker, tr("Listen to"), "%s", "");
-                ImGui::SameLine();
-                static const char* scaNames[] = {N_("the programme"), "SCA 67 kHz", "SCA 92 kHz"};
-                ImGui::SetNextItemWidth(140 * gUi);
-                if (ImGui::BeginCombo("##fmsca", scaSel < 0 ? tr(scaNames[0]) : scaNames[scaSel + 1])) {
-                    for (int i = -1; i < 2; i++) if (ImGui::Selectable(i < 0 ? tr(scaNames[0]) : scaNames[i + 1], scaSel == i)) { scaSel = i; a.engine.fm().setScaListen(i); }
-                    ImGui::EndCombo();
-                }
-            }
-        }
-        if (live && fm.equaliser) row(Ic::Wave, tr("Multipath"), "%s", tr("echo found, equaliser on"));
         row(Ic::Warning, "Traffic", "%s", !live ? "-" : fm.trafficAlert ? "ANNOUNCEMENT" : fm.trafficProgram ? "station (TP)" : "no");
         ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(Ic::Wave, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr("RDS standard")); ImGui::TableNextColumn();
         ImGui::SetNextItemWidth(-1);
@@ -496,17 +503,50 @@ void fmRadioPanel(App& a) {
         ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(Ic::Sliders, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr("Warm")); ImGui::TableNextColumn();
         if (ImGui::Checkbox("##fmwarm", &a.fmWarm)) savePrefs(a);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Warm: a gentle cut above 6 kHz (3 dB) for a station that sounds sharp or hissy. Bass and treble are off at 0 dB; with all three off the sound is unchanged."));
-        ImGui::TableNextRow(); ImGui::TableNextColumn();
-        if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, tr(a.muted ? "Unmute" : "Mute"))) { a.muted = !a.muted; }
-        ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr("Volume")); ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-1);
-        float vol = a.volume * 100.f;
-        if (ImGui::SliderFloat("##fmvol", &vol, 0, 100, "%.0f %%")) a.volume = vol / 100.f;
+        // rows that exist only while the station sends them go below the controls, so those do not move (#853)
+        if (live) {   // RadioText+: what is playing, as the station tags it
+            std::string artist, title;
+            for (const auto& t : fm.rds.rtPlus) { if (t.type == 4 || (t.type == 9 && artist.empty())) artist = t.text; if (t.type == 1) title = t.text; }
+            if (!title.empty() || !artist.empty()) row(Ic::Speaker, tr("Now playing"), "%s%s%s", artist.c_str(), !artist.empty() && !title.empty() ? " - " : "", title.c_str());
+            if (!fm.rds.ert.empty()) row(Ic::Wave, tr("Text (eRT)"), "%s", fm.rds.ert.c_str());
+        }
+        if (live && fm.rbds && !fm.callSign.empty()) row(Ic::Radio, tr("Call letters"), "%s", fm.callSign.c_str());
+        if (live && fm.rdsSync && fm.piCode) row(Ic::Radio, "PI", "%04X", fm.piCode);   // the station's RDS identifier, always shown (#856)
+        if (live) {
+            std::string subTxt;
+            for (auto& c : fm.sub.rds2) if (c.synced) { char b[64]; snprintf(b, sizeof b, "%sRDS2 %.2f kHz (%.0f %%)", subTxt.empty() ? "" : ", ", c.carrierHz / 1e3, c.okPct); subTxt += b; }
+            static int scaSel = -1;
+            for (int i = 0; i < 2; i++) if (fm.sub.sca[i].present) { char b[64]; snprintf(b, sizeof b, "%sSCA %.0f kHz", subTxt.empty() ? "" : ", ", fm.sub.sca[i].carrierHz / 1e3); subTxt += b; }
+            if (!subTxt.empty()) row(Ic::Wave, tr("Subcarriers"), "%s", subTxt.c_str());
+            for (const auto& c : fm.sub.rds2) {   // RDS2 name and radio text, shown like the RDS ones
+                std::string t = fmTrim(c.ps);
+                if (!c.rt.empty()) t += (t.empty() ? "" : "  ") + c.rt;
+                if (c.synced && !t.empty()) row(Ic::Wave, tr("RDS2 text"), "%s", t.c_str());
+            }
+            for (const auto& f : fm.sub.files) if (!f.data && f.size) row(Ic::Wave, tr("Station logo"), tr("receiving, %d %%"), (int)(100 * f.received / f.size));
+            {   // always offered: a weak SCA the detector does not mark as heard can still be listened to (sugusly)
+                row(Ic::Speaker, tr("Listen to"), "%s", "");
+                ImGui::SameLine();
+                auto scaName = [&](int i) {
+                    if (i < 0) return std::string(tr("the programme"));
+                    char b[64]; snprintf(b, sizeof b, "SCA %d kHz%s", i == 0 ? 67 : 92, fm.sub.sca[i].present ? tr(" (heard)") : "");
+                    return std::string(b);
+                };
+                ImGui::SetNextItemWidth(160 * gUi);
+                if (ImGui::BeginCombo("##fmsca", scaName(scaSel).c_str())) {
+                    for (int i = -1; i < 2; i++) if (ImGui::Selectable(scaName(i).c_str(), scaSel == i)) { scaSel = i; a.engine.fm().setScaListen(i); }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("SCA: hidden audio channels some FM stations send at 67 or 92 kHz above the carrier (background music, reading services). Heard: the subcarrier is there."));
+            }
+        }
+        if (live && fm.equaliser) row(Ic::Wave, tr("Multipath"), "%s", tr("echo found, equaliser on"));
         ImGui::EndTable();
     }
+    if (live) fmLogo(fm.sub.files);
     ImGui::Spacing();
     if (live) d40FmCard(a);   // 4.0: station names, DX opening alarm (app/d40)
-    if (live && fm.rdsSync && (!fm.rds.afMhz.empty() || fm.rds.language >= 0 || !fm.rds.ptyn.empty() || fm.rds.clockUtc || fm.rds.ecc >= 0 || !fm.rds.eon.empty() || !fm.rds.oda.empty())) {
+    if (live && fm.rdsSync && (!fm.rds.afMhz.empty() || fm.rds.language >= 0 || !fm.rds.ptyn.empty() || fm.rds.clockUtc || fm.rds.ecc >= 0 || !fm.rds.eon.empty() || !fm.rds.oda.empty() || !fm.sub.apps.empty())) {
         // the rest of RDS: what the station sends beyond the name and the text
         if (typo::collapsingHeader(trw("RDS details"), 0)) {
             ImGui::PushTextWrapPos(0);
@@ -527,7 +567,7 @@ void fmRadioPanel(App& a) {
                 ImGui::Text("%s: %s MHz", tr("Also on"), af.c_str());
                 fmAfPanel(a);
             }
-            if (fm.rds.ecc >= 0) ImGui::Text("%s: %02X  PI %04X", tr("Country code (ECC)"), fm.rds.ecc, fm.piCode);
+            if (fm.rds.ecc >= 0) ImGui::Text("%s: %02X", tr("Country code (ECC)"), fm.rds.ecc);
             if (fm.rds.pinDay) ImGui::Text("%s: day %d, %02d:%02d", tr("Programme item"), fm.rds.pinDay, fm.rds.pinHour, fm.rds.pinMinute);
             if (fm.rds.language >= 0) ImGui::Text("%s: %s (%02X)", tr("Language"), rdsLanguageName(fm.rds.language), fm.rds.language);
             for (const auto& e : fm.rds.eon) {
@@ -548,6 +588,12 @@ void fmRadioPanel(App& a) {
                 }
                 ImGui::TextDisabled("%s: %s", tr("Data applications"), o.c_str());
             }
+            if (!fm.sub.apps.empty()) {
+                std::string o;
+                for (const auto& p : fm.sub.apps) { char b[48]; snprintf(b, sizeof b, "%s%s %d", o.empty() ? "" : ", ", p.second == dect2::kRds2AidRft ? "RFT" : "", p.first); if (p.second != dect2::kRds2AidRft) snprintf(b, sizeof b, "%s%04X %d", o.empty() ? "" : ", ", p.second, p.first); o += b; }
+                ImGui::TextDisabled("%s: %s", tr("RDS2 applications"), o.c_str());
+            }
+            for (const auto& f : fm.sub.files) ImGui::TextDisabled("%s %d: %zu / %zu", tr("RDS2 file"), f.id, f.received, f.size);
             for (const auto& r : fm.rds.raw) {   // payload no other view decodes, as hex
                 char who[32];
                 if (r.aid >= 0) snprintf(who, sizeof who, "ODA %04X %s", r.aid, r.group.c_str());
@@ -574,66 +620,42 @@ void fmRadioPanel(App& a) {
         else rdsBlockMaxH = h;
     }
     fmSavedPanel(a);   // the saved-stations library, under the RDS decoder
-    if (pal::dev()) {   // compact now-playing, then the scanned stations fill the rest of the panel
-        ImGui::BeginChild("fmnow", ImVec2(0, 74 * gUi), ImGuiChildFlags_Borders);
-        const std::string ps = live ? fmTrim(fm.psName) : "";
-        char big[48];
-        snprintf(big, sizeof big, "%.1f MHz", a.freqMhz);
-        ImGui::PushFont(a.ui, 20.f);
-        ImGui::TextUnformatted(big);
-        ImGui::PopFont();
-        ImGui::SameLine(0, 10 * gUi);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(!run ? "stopped" : !live ? "no station" : ps.empty() ? "reading name..." : ps.c_str());
-        if (live && !fm.radioText.empty()) { ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX()); ImGui::TextDisabled("%s", fm.radioText.c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::EndChild();
-        ImGui::Spacing();
-        sectionHeader(Ic::Radio, "Stations");
-        ImGui::BeginChild("##fmstations", ImVec2(0, 0));
-        size_t found = 0;
-        for (const auto& r : a.fmScan.results) if (r.found) found++;
-        if (!found) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Run the band scan (Scan tab) to list stations."); ImGui::PopTextWrapPos(); }
-        else if (ImGui::BeginTable("fmst", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 52 * gUi); ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
-            for (size_t i = 0; i < a.fmScan.results.size(); i++) {
-                const auto& r = a.fmScan.results[i];
-                if (!r.found) continue;
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::PushID((int)i);
-                char fl[16]; snprintf(fl, sizeof fl, "%.1f", r.mhz);
-                if (ImGui::Selectable(fl, std::fabs(r.mhz - a.freqMhz) < 0.05, ImGuiSelectableFlags_SpanAllColumns) && !a.fmScan.running) fmTune(a, r.mhz);
-                ImGui::PopID();
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(r.name.empty() ? "-" : r.name.c_str());
-                ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f dB", r.snr);
-            }
-            ImGui::EndTable();
+    // compact now-playing, then the scanned stations fill the rest of the panel
+    ImGui::BeginChild("fmnow", ImVec2(0, 74 * gUi), ImGuiChildFlags_Borders);
+    const std::string ps = live ? fmTrim(fm.psName) : "";
+    char big[48];
+    snprintf(big, sizeof big, "%.1f MHz", a.freqMhz);
+    ImGui::PushFont(a.ui, 20.f);
+    ImGui::TextUnformatted(big);
+    ImGui::PopFont();
+    ImGui::SameLine(0, 10 * gUi);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(!run ? "stopped" : !live ? "no station" : ps.empty() ? "reading name..." : ps.c_str());
+    if (live && !fm.radioText.empty()) { ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX()); ImGui::TextDisabled("%s", fm.radioText.c_str()); ImGui::PopTextWrapPos(); }
+    ImGui::EndChild();
+    ImGui::Spacing();
+    sectionHeader(Ic::Radio, "Stations");
+    ImGui::BeginChild("##fmstations", ImVec2(0, 0));
+    size_t found = 0;
+    for (const auto& r : a.fmScan.results) if (r.found) found++;
+    if (!found) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Run the band scan (Scan tab) to list stations."); ImGui::PopTextWrapPos(); }
+    else if (ImGui::BeginTable("fmst", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 52 * gUi); ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
+        for (size_t i = 0; i < a.fmScan.results.size(); i++) {
+            const auto& r = a.fmScan.results[i];
+            if (!r.found) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::PushID((int)i);
+            char fl[16]; snprintf(fl, sizeof fl, "%.1f", r.mhz);
+            if (ImGui::Selectable(fl, std::fabs(r.mhz - a.freqMhz) < 0.05, ImGuiSelectableFlags_SpanAllColumns) && !a.fmScan.running) fmTune(a, r.mhz);
+            ImGui::PopID();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(r.name.empty() ? "-" : r.name.c_str());
+            ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f dB", r.snr);
         }
-        ImGui::EndChild();
-        return;
+        ImGui::EndTable();
     }
-    {
-        const float vh = std::max(60.f, ImGui::GetContentRegionAvail().y - 30.f);
-        ImGui::BeginChild("fmnow", ImVec2(0, vh), ImGuiChildFlags_Borders);
-        const std::string ps = live ? fmTrim(fm.psName) : "";
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float cw = ImGui::GetContentRegionAvail().x;
-        if (!pal::dev()) icons::draw(Ic::Radio, ImVec2(p.x + cw * 0.5f, p.y + 28), 36.f, live ? pal::remap(IM_COL32(120, 200, 255, 255)) : IM_COL32(70, 80, 92, 255));
-        ImGui::Dummy(ImVec2(1 * gUi, (pal::dev() ? 6 : 52) * gUi));
-        char big[48];
-        snprintf(big, sizeof big, "%.1f MHz", a.freqMhz);
-        ImGui::PushFont(a.ui, 26.f);
-        const ImVec2 ts = ImGui::CalcTextSize(big);
-        ImGui::SetCursorPosX(std::max(0.f, (cw - ts.x) * 0.5f));
-        ImGui::TextUnformatted(big);
-        ImGui::PopFont();
-        const std::string name = !run ? "stopped" : !live ? "no station" : ps.empty() ? "reading name..." : ps;
-        const ImVec2 ns = ImGui::CalcTextSize(name.c_str());
-        ImGui::SetCursorPosX(std::max(0.f, (cw - ns.x) * 0.5f));
-        ImGui::TextUnformatted(name.c_str());
-        if (live && !fm.radioText.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(cw - 8); ImGui::TextDisabled("%s", fm.radioText.c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::EndChild();
-    }
+    ImGui::EndChild();
 }
 
 void fmRadioTab(App& a) {
@@ -641,14 +663,14 @@ void fmRadioTab(App& a) {
     const bool live = a.engine.running() && a.rx.standard == 6 && fm.carrier;
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(a.ui, 26.f);
-    ImGui::TextColored(pal::dev() ? pal::accent() : ImVec4(0.55f, 0.80f, 1.f, 1), "%.1f MHz", a.freqMhz);
+    ImGui::TextColored(pal::accent(), "%.1f MHz", a.freqMhz);
     ImGui::PopFont();
     ImGui::SameLine(0, 14 * gUi);
     const std::string ps = live ? fmTrim(fm.psName) : "";
     ImGui::TextUnformatted(ps.c_str());
     if (live && !fm.ptyText.empty() && fm.ptyText != "None") { ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("%s", fm.ptyText.c_str()); }
     if (live && !fm.radioText.empty()) ImGui::TextDisabled("%s", fm.radioText.c_str());
-    if (ImGui::CollapsingHeader(trw("Played (RadioText+ songs)##fmpl"))) { ImGui::BeginChild("##fmplc", ImVec2(0, 240 * gUi)); playedPanel(a, "fmpl"); ImGui::EndChild(); }
+    if (typo::collapsingHeader(trw("Played (RadioText+ songs)##fmpl"))) { ImGui::BeginChild("##fmplc", ImVec2(0, 240 * gUi)); playedPanel(a, "fmpl"); ImGui::EndChild(); }
     ImGui::Spacing();
     {   // tuning dial and steps
         float f = (float)a.freqMhz;
@@ -881,6 +903,7 @@ void fmScanStep(App& a) {
     auto tuneTo = [&](double mhz) {
         a.freqMhz = mhz;
         a.tune.centerHz = mhz * 1e6;
+        a.engine.setDecodeShiftHz(0);
         a.engine.retuneReset(a.tune);
         a.peak.clear();
         s.t0 = now;
@@ -890,7 +913,7 @@ void fmScanStep(App& a) {
     };
     auto finish = [&]() {
         s.running = false;
-        a.freqMhz = s.savedFreq; a.tune.centerHz = a.freqMhz * 1e6; a.engine.retuneReset(a.tune);
+        a.freqMhz = s.savedFreq; a.tune.centerHz = a.freqMhz * 1e6; a.engine.setDecodeShiftHz(0); a.engine.retuneReset(a.tune);
         size_t n = 0; for (const auto& r : s.results) if (r.found) n++;
         a.engine.log("FM scan: " + std::to_string(n) + " stations");
         savePrefs(a);

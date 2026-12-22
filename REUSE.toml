@@ -243,32 +243,6 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (C) David Rowe"
 SPDX-License-Identifier = "LicenseRef-Unknown"
 
-# uat_fec: Oliver Jowett's dump978 files (GPL-2.0-or-later) and Phil Karn's Reed-Solomon library ("LGPL", no version stated).
-[[annotations]]
-path = [
-  "third_party/uat_fec/fec.c",
-  "third_party/uat_fec/fec.h",
-  "third_party/uat_fec/uat.h",
-  "third_party/uat_fec_wrapper.h",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright 2015, Oliver Jowett <oliver@mutability.co.uk>"
-SPDX-License-Identifier = "GPL-2.0-or-later"
-
-[[annotations]]
-path = [
-  "third_party/uat_fec/char.h",
-  "third_party/uat_fec/rs.h",
-  "third_party/uat_fec/rs-common.h",
-  "third_party/uat_fec/init_rs.h",
-  "third_party/uat_fec/init_rs_char.c",
-  "third_party/uat_fec/decode_rs.h",
-  "third_party/uat_fec/decode_rs_char.c",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright 2002-2004 Phil Karn, KA9Q"
-SPDX-License-Identifier = "LicenseRef-Karn-LGPL"
-
 [[annotations]]
 path = "third_party/sddc_fx3/SDDC_FX3.img"
 precedence = "closest"
@@ -332,21 +306,6 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# etisnoop FIG analyser (GPL-3.0-or-later)
-[[annotations]]
-path = [
-  "core/src/dab/dab_fig*",
-  "core/include/dect2/dab/dab_fig.h",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = [
-  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
-  "Copyright (C) 2014 CSP Innovazione nelle ICT s.c.a r.l.",
-  "Copyright (C) 2018 Matthias P. Braendli",
-  "Copyright (C) 2015 Data Path",
-]
-SPDX-License-Identifier = "GPL-3.0-or-later"
-
 # nrsc5 (Theori and contributors; THIRD_PARTY.md says GPL-3.0-or-later, the file headers say GPL-3.0: owner to confirm)
 [[annotations]]
 path = [
@@ -374,36 +333,6 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "GPL-3.0-only"
 
-# railair-terminal by frank-1225 (GPL-3.0-or-later), Chinese railway messages; MIT parts from CRRD (Alex L Manstein)
-[[annotations]]
-path = [
-  "core/include/dect2/railway/railway_proto.h",
-  "core/src/lbj/lbj_proto.cpp",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = [
-  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
-  "frank-1225 (railair-terminal, https://github.com/frank-1225/railair-terminal)",
-  "Copyright (c) 2020 Alex L Manstein (CRRD, MIT)",
-]
-SPDX-License-Identifier = "GPL-3.0-or-later"
-
-# dump978 uat_decode.c by Oliver Jowett (GPL-2.0-or-later) and its Rust port
-[[annotations]]
-path = [
-  "core/src/uat/uat_decode.c",
-  "core/include/dect2/uat/uat_decode_c.h",
-  "rust/onair_uat/src/downlink.rs",
-  "rust/onair_uat/src/uplink.rs",
-  "rust/onair_uat/src/lib.rs",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = [
-  "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
-  "Copyright 2015, Oliver Jowett <oliver@mutability.co.uk>",
-]
-SPDX-License-Identifier = "GPL-2.0-or-later"
-
 # librtlsdr (RTL-SDR Blog fork 1.4.0, osmocom rtl-sdr), translated to Rust
 [[annotations]]
 path = [
@@ -421,7 +350,7 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
-# welle.io EBU Latin table (GPL-2.0-or-later), checked against ODR-PadEnc; glibc iso_6937 table (LGPL-2.1-or-later)
+# glibc iso_6937 table (LGPL-2.1-or-later)
 [[annotations]]
 path = [
   "core/src/common/text_charset.cpp",
@@ -430,7 +359,6 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = [
   "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors",
-  "Albrecht Lohofener and welle.io contributors",
   "GNU C Library authors (iso_6937 table)",
 ]
 SPDX-License-Identifier = "GPL-3.0-or-later AND LGPL-2.1-or-later"
@@ -510,11 +438,6 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Copyright holder of the spoken test phrase: not recorded in the repository"
 SPDX-License-Identifier = "LicenseRef-Unknown"
 
-[[annotations]]
-path = "voice_listen/LISTEN.txt"
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors"
-SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # Gradle wrapper (Apache-2.0, the gradlew script carries its own SPDX tag)
 [[annotations]]
@@ -526,25 +449,7 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) the original Gradle authors"
 SPDX-License-Identifier = "Apache-2.0"
 
-# ssdv (Philip Heron, GPL-3.0-or-later; rs8.c is Phil Karn's Reed-Solomon library, LGPL) and the stb single-file headers (public domain / MIT).
-[[annotations]]
-path = [
-  "third_party/ssdv/ssdv.c",
-  "third_party/ssdv/ssdv.h",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright 2011-2016 Philip Heron <phil@sanslogic.co.uk>"
-SPDX-License-Identifier = "GPL-3.0-or-later"
-
-[[annotations]]
-path = [
-  "third_party/ssdv/rs8.c",
-  "third_party/ssdv/rs8.h",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright 2003-2004 Phil Karn, KA9Q; tweaked by Philip Heron"
-SPDX-License-Identifier = "LicenseRef-Karn-LGPL"
-
+# The stb single-file headers (public domain / MIT).
 [[annotations]]
 path = [
   "third_party/stb/stb_image.h",
@@ -553,14 +458,6 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2017 Sean Barrett"
 SPDX-License-Identifier = "MIT"
-
-[[annotations]]
-path = [
-  "third_party/rtl_433/**",
-]
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright the rtl_433 authors (Benjamin Larsson, Christian W. Zuckschwerdt, Tommy Vestermark and contributors; see the header of each file)"
-SPDX-License-Identifier = "GPL-2.0-or-later"
 
 [[annotations]]
 path = [

@@ -34,19 +34,10 @@ interface UsbRadios {
     fun select(id: String)
 }
 
-/** Recording of IQ or audio. Implemented by the native/service side; null = the record button is shown disabled. */
-interface Recorder {
-    val recording: StateFlow<Boolean>
-    /** Seconds recorded so far, for the button's label. */
-    val seconds: StateFlow<Int>
-    fun toggle()
-}
-
 /**
  * Hooks the other layers fill in at start-up (for example in OnAirApplication or their own initialiser), so the screens can show
  * their features without the UI files changing. Read on the main thread when composing; set before the first activity starts.
  */
 object UiHooks {
     @Volatile var usb: UsbRadios? = null
-    @Volatile var recorder: Recorder? = null
 }

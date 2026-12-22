@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Protocol lab: a workbench for an unknown digital signal. Load a recording (or paste packets), pick the signal inside it, and the
+// Analyse > Signal Lab > Protocol lab: a workbench for an unknown digital signal. Load a recording (or paste packets), pick the signal inside it, and the
 // lab tries demodulators, finds the baud rate, slices bits, tries the line codings, looks for a preamble / sync word and a CRC, and shows
 // which bytes are constant, counters, checksums or data. The result exports as a protocol description. The stages are in
 // core/src/protolab; this file is the window only. Nothing here decrypts anything.
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "dect2/common/u8file.h"
 #include "dect2/protolab/protolab.h"
 #include "dect2/modebuilder/modebuilder.h"
@@ -56,6 +59,7 @@ struct State {
     ~State() { if (worker.joinable()) worker.join(); }
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { if (S.worker.joinable()) S.worker.join(); });   // before the tables it works with are gone
 
 pl::Demod demodOf(int i) {
     static const pl::Demod d[] = {pl::Demod::Auto, pl::Demod::OOK, pl::Demod::FSK2, pl::Demod::FSK4, pl::Demod::PSK2, pl::Demod::PSK4, pl::Demod::FM};
@@ -94,7 +98,7 @@ void startWork(std::function<void()> job) {
     S.run = 1;
     S.err.clear();
     S.worker = dect2::namedThread("onair-protolab", [job] {
-        try { job(); } catch (const std::exception& e) { DIAG(912131, "A Protocol lab job stopped with an error (%s), so its result is missing.", e.what()); std::lock_guard<std::mutex> lk(S.mu); S.err = e.what(); }
+        try { job(); } catch (const dect2::exitstop::Quitting&) { /* the program is closing */ } catch (const std::exception& e) { DIAG(912131, "A Protocol lab job stopped with an error (%s), so its result is missing.", e.what()); std::lock_guard<std::mutex> lk(S.mu); S.err = e.what(); }
         S.run = 2;
     });
 }
@@ -157,7 +161,7 @@ void analysePasted() {
 bool saveText(const char* suggest, const std::string& text) {
     const std::string p = saveFileDialog(suggest);
     if (p.empty()) return false;
-    std::ofstream f(dect2::u8file(p), std::ios::binary);
+    dect2::SaveStream f(dect2::u8file(p), std::ios::binary);
     f << text;
     return (bool)f;
 }
@@ -559,8 +563,7 @@ void resultPanel() {
 }
 
 void windowPanel(App& a) {
-    firstWindowSize(900 * gUi, 700 * gUi);
-    if (!ImGui::Begin(trw("Protocol lab"), &a.protolabOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::protolabOpen)) { ImGui::End(); return; }
     if (S.run == 2) {
         if (S.worker.joinable()) S.worker.join();
         S.run = 0;
@@ -571,6 +574,8 @@ void windowPanel(App& a) {
     ImGui::End();
 }
 }   // namespace
+
+bool protolabBusy() { return S.run == 1; }
 
 void protolabWindow(App& a) {
     if (a.rxId != 1) {   // one lab for the program: RX 1's window

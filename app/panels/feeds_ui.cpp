@@ -3,11 +3,15 @@
 
 #include "station/station_loc.h"
 #include "ease/ease_ui.h"
-// View > Data feeds: send what the decoders find to other programs (tar1090 / readsb / VRS, OpenCPN, APRS-IS, acarshub).
+// Server > Data feeds: send what the decoders find to other programs (tar1090 / readsb / VRS, OpenCPN, APRS-IS, acarshub).
 // Every feed is off until the user turns it on; the network work is in core (feeds.cpp).
 #include "../app.h"
+#include "../ui/window_groups.h"
+#include "../webshare/webshare.h"
+#include "dect2/net/netradio.h"
 #include "dect2/net/felinet.h"
 #include "../ui/typography.h"
+#include "../state/recdir.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cfloat>
@@ -162,9 +166,13 @@ void felinetApply(const dect2::FeedConfig& c) {
     f.ssid = c.felinetSsid; f.stationId = c.felinetId;
     dect2::felinet::configure(f);
 }
+// the validation log of the SondeHub upload: sondehub-validation.jsonl in the recordings folder while "Keep a validation log" is on
+static void applySondeHubLog(const dect2::SondeHubConfig& h) {
+    dect2::sondehub::setLogPath(h.keepLog ? ::recordingsDir() + "/sondehub-validation.jsonl" : std::string());
+}
 void sondeHubRow(dect2::FeedConfig& c, bool& changed) {
     dect2::SondeHubConfig& h = c.sondeHub;
-    if (!dect2::sondehub::allowed()) {   // 4.2: switched off until SondeHub has validated the decoders (issue #526); code kept, developers use ONAIR_SONDEHUB=1
+    if (!dect2::sondehub::allowed()) {   // ONAIR_SONDEHUB=0 (tests)
         h.enabled = false;
         ImGui::BeginDisabled();
         bool no = false;
@@ -172,7 +180,7 @@ void sondeHubRow(dect2::FeedConfig& c, bool& changed) {
         ImGui::EndDisabled();
         chip(kOff, tr("off by default, see note"));
         ImGui::Indent();
-        ImGui::TextDisabled("%s", tr("SondeHub upload is switched off until SondeHub has validated OnAir SDR's decoders (see issue #526)"));
+        ImGui::TextDisabled("%s", tr(dect2::sondehub::kOffNote));
         ImGui::Unindent();
         return;
     }
@@ -216,12 +224,15 @@ void sondeHubRow(dect2::FeedConfig& c, bool& changed) {
         }
         if (ImGui::TreeNode(trw("Advanced##sondehubadv"))) {
             ImGui::SetNextItemWidth(120 * gUi);
-            changed |= ImGui::SliderInt(tr("upload every (s)##sondehub"), &h.uploadS, 10, 60);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("SondeHub's own uploader uses 15 s. While a DFM or Meisei sonde is heard the wait is 1.5 times longer (at most 30 s) so SondeHub's checks get enough points."));
+            changed |= ImGui::SliderInt(tr("upload every (s)##sondehub"), &h.uploadS, 15, 60);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("SondeHub asks for an upload every 15 s or longer. While a DFM or Meisei sonde is heard the wait is at least 30 s, so SondeHub's checks get enough points."));
+            if (ImGui::Checkbox(tr("Keep a validation log##sondehublog"), &h.keepLog)) { changed = true; applySondeHubLog(h); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Writes every frame sent to SondeHub, exactly as sent (one JSON per line), to sondehub-validation.jsonl in the recordings folder. SondeHub checks such logs of whole flights, per sonde type, before OnAir's uploads appear on the tracker."));
             changed |= textField(N_("Contact e-mail (optional, only the SondeHub admins see it)"), h.email, 0, 180);
             changed |= textField(N_("Server##sondehubsrv"), h.server, 0, 220);
             ImGui::TreePop();
         }
+        ImGui::TextDisabled("%s", tr("Until SondeHub has checked OnAir's decoders, its uploads go to SondeHub's validation database, not yet to the tracker map (issue #526)."));
         ImGui::TextDisabled("%s", tr("Privacy: SondeHub publishes your uploader callsign and, with the box ticked, your station position on tracker.sondehub.org; "
                                      "the sonde data become part of its open database (CC BY-SA). Only frames with a GPS fix and the sonde's own time are sent; iMet-1/4 are not."));
     });
@@ -270,7 +281,7 @@ void sondeUploadRows(dect2::FeedConfig& c, bool& changed) {
         }
         ImGui::EndCombo();
     }
-    ImGui::TextDisabled("%s", tr("Privacy: the sites publish your station position and callsign. Set your location in View > Map first. Your passcode stays in your settings only. "
+    ImGui::TextDisabled("%s", tr("Privacy: the sites publish your station position and callsign. Set your location in Decode > Map first. Your passcode stays in your settings only. "
                                  "M10 and M20 sondes are not sent (no agreed APRS name for them)."));
     ImGui::PopID();
 }
@@ -394,6 +405,27 @@ void tabUpload(App& a, dect2::FeedConfig& c, bool& changed) {
     typo::separatorText(tr("ADS-B aggregators"));
     ImGui::TextDisabled("%s", tr("Send to aggregators (each target is off until you tick it, with your own account details)"));
     targetRows(c, false, changed);
+    typo::separatorText(tr("ACARS and VDL2 aggregators"));
+    {   // FlightDeck takes acarsdec and dumpvdl2 JSON over UDP (acars.tryflightdeck.com, ports 5550 and 5555: their "Feed data" page).
+        // One tick points the two Programs feeds there and turns them on; unticking turns them off. The ports are acarshub's, the default.
+        static const char* const kHost = "acars.tryflightdeck.com";
+        ImGui::PushID("flightdeck");
+        bool on = c.on[dect2::kFeedAcars] && c.on[dect2::kFeedVdl2] && c.acarsHost == kHost && c.vdl2Host == kHost;
+        if (ImGui::Checkbox(tr("FlightDeck (ACARS and VDL2)"), &on)) {
+            if (on) { c.acarsHost = c.vdl2Host = kHost; c.acarsPort = 5550; c.vdl2Port = 5555; }
+            c.on[dect2::kFeedAcars] = c.on[dect2::kFeedVdl2] = on;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on."));
+        if (on) {
+            const dect2::FeedStatus s = dect2::Feeds::get().status(dect2::kFeedAcars);
+            chip(levelOf(true, s.active, !s.lastError.empty()), chipText(true, !s.lastError.empty(), s.active, s.state));
+        }
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("%s", tr("FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup."));
+        ImGui::PopTextWrapPos();
+        ImGui::PopID();
+    }
     typo::separatorText(tr("AIS aggregators"));
     targetRows(c, true, changed);
     ImGui::TextDisabled("%s", tr("Privacy: aggregators publish what you send, and they know your station's position from your account there. Beast and NMEA data carry no key of yours; "
@@ -432,6 +464,24 @@ void tabShare(App& a) {
     sch |= portField(N_("Port"), sc.port);
     sch |= ImGui::Checkbox(tr("Let other computers connect (LAN)"), &sc.lan);
     sch |= ImGui::Checkbox(tr("Allow remote control (frequency and gain)"), &sc.allowControl);
+    if (sc.lan && !sc.lanNoToken && !sc.token.empty()) {   // one button: the link has the address, the port and the token
+        if (ImGui::Button(tr("Copy share link"))) {
+            const std::string ip = webshare::lanAddress();
+            ImGui::SetClipboardText(dect2::makeShareLink(ip.empty() ? "this-computer" : ip, sc.port, sc.token).c_str());
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("Paste it into Add network radio on the other OnAir. Other computers need the token."));
+    }
+    if (sc.lan) {
+        ImGui::PushID("advshare");
+        if (ImGui::TreeNode(trw("Advanced"))) {
+            bool needToken = !sc.lanNoToken;
+            if (ImGui::Checkbox(tr("Require a token from other computers"), &needToken)) { sc.lanNoToken = !needToken; sch = true; }
+            ImGui::TextDisabled("%s", needToken ? tr("Only OnAir can send the token: SDR#, SDR++ and GQRX cannot connect.") : tr("Anyone on this network can listen to the radio."));
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
     if (sc.on && !ss.listening && !ss.lastError.empty()) ImGui::TextColored(pal::badRed(), "%s", ss.lastError.c_str());
     else if (sc.on && ss.listening) {
         ImGui::TextColored(pal::okGreen(), tr("listening on %s port %d, %d client(s), %.1f MB sent, %.1f MB dropped"), sc.lan ? "all addresses" : "127.0.0.1", sc.port,
@@ -441,7 +491,7 @@ void tabShare(App& a) {
     ImGui::TextDisabled("%s", tr("A second OnAir SDR (Add network radio, rtl_tcp), SDR# or SDR++ connects to this computer's address and the port. Samples are sent as 8-bit IQ at the rate the radio runs at. "
                                  "Without 'allow remote control' the clients cannot change the frequency or gain."));
     ImGui::Unindent();
-    if (sch) { dect2::ShareServer::get().configure(sc); savePrefs(a); }
+    if (sch) { dect2::ShareServer::get().configure(sc); sc.token = dect2::ShareServer::get().config().token; savePrefs(a); }
     remoteApiSection(a);
     mcpSection(a);
 }
@@ -559,9 +609,10 @@ void loadFeedPrefs(App& a) {
         dect2::SondeHubConfig& h = c.sondeHub;
         h.enabled = d.getB("sondeHubOn", false); h.call = d.getS("sondeHubCall", ""); h.antenna = d.getS("sondeHubAnt", ""); h.email = d.getS("sondeHubMail", "");
         h.sharePos = d.getB("sondeHubPos", true); h.mobile = d.getB("sondeHubMobile", false);
-        h.uploadS = std::max(10, std::min(60, (int)d.getI("sondeHubEvery", 15))); h.server = d.getS("sondeHubServer", h.server);
+        h.uploadS = std::max(15, std::min(60, (int)d.getI("sondeHubEvery", 15))); h.server = d.getS("sondeHubServer", h.server);
+        h.keepLog = d.getB("sondeHubLog", false);
+        applySondeHubLog(h);
         if (h.server.empty()) h.server = dect2::SondeHubConfig().server;
-        if (!dect2::sondehub::allowed()) h.enabled = false;   // a saved "on" does not upload after the 4.2 update (issue #526)
     }
     c.felinetOn = d.getB("felinetOn", false); c.felinetSsid = (int)d.getI("felinetSsid", 0); c.felinetId = d.getS("felinetId", "");
     if (c.felinetId.size() != 32) c.felinetId = dect2::felinet::makeStationId();   // once; saved with the next preferences save
@@ -572,8 +623,8 @@ void loadFeedPrefs(App& a) {
     for (const dect2::SondeUploadTarget& t : c.sondeTargets) any = any || t.enabled;
     if (any) dect2::Feeds::get().configure(c);
     dect2::ShareConfig& sc = a.share;
-    sc.on = d.getB("shareOn", false); sc.port = (int)d.getI("sharePort", sc.port); sc.lan = d.getI("shareLan", 0) != 0; sc.allowControl = d.getI("shareControl", 0) != 0;
-    if (sc.on) dect2::ShareServer::get().configure(sc);
+    sc.on = d.getB("shareOn", false); sc.port = (int)d.getI("sharePort", sc.port); sc.lan = d.getI("shareLan", 0) != 0; sc.allowControl = d.getI("shareControl", 0) != 0; sc.token = d.getS("shareToken", ""); sc.lanNoToken = d.getI("shareNoToken", 1) != 0;
+    if (sc.on) { dect2::ShareServer::get().configure(sc); sc.token = dect2::ShareServer::get().config().token; }
     remoteApiLoadPrefs(a);
     rotatorLoadPrefs();
 }
@@ -629,10 +680,10 @@ void saveFeedPrefs(const App& a) {
     {
         const dect2::SondeHubConfig& h = c.sondeHub;
         d.setB("sondeHubOn", h.enabled); d.setS("sondeHubCall", h.call); d.setS("sondeHubAnt", h.antenna); d.setS("sondeHubMail", h.email);
-        d.setB("sondeHubPos", h.sharePos); d.setB("sondeHubMobile", h.mobile); d.setI("sondeHubEvery", h.uploadS); d.setS("sondeHubServer", h.server);
+        d.setB("sondeHubPos", h.sharePos); d.setB("sondeHubMobile", h.mobile); d.setI("sondeHubEvery", h.uploadS); d.setB("sondeHubLog", h.keepLog); d.setS("sondeHubServer", h.server);
     }
     d.setB("felinetOn", c.felinetOn); d.setI("felinetSsid", c.felinetSsid); d.setS("felinetId", c.felinetId);
-    d.setB("shareOn", a.share.on); d.setI("sharePort", a.share.port); d.setI("shareLan", a.share.lan ? 1 : 0); d.setI("shareControl", a.share.allowControl ? 1 : 0);
+    d.setB("shareOn", a.share.on); d.setI("sharePort", a.share.port); d.setI("shareLan", a.share.lan ? 1 : 0); d.setI("shareControl", a.share.allowControl ? 1 : 0); d.setS("shareToken", a.share.token); d.setI("shareNoToken", a.share.lanNoToken ? 1 : 0);
     remoteApiSavePrefs(a);
     rotatorSavePrefs();
     d.setB("pskrOn", a.pskr.on); d.setS("pskrCall", a.pskr.call); d.setS("pskrLocator", a.pskr.locator); d.setS("pskrAntenna", a.pskr.antenna);
@@ -650,10 +701,7 @@ void feedsWindow(App& a) {
         if (env && !done) { done = true; feedsOpenTab(a, atoi(env)); }
     }
     if (!a.feedsOpen) return;
-    const ImVec2 vp = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(740 * gUi, vp.x * 0.92f), std::min(600 * gUi, vp.y * 0.9f)), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(280 * gUi, 240 * gUi), ImVec2(FLT_MAX, FLT_MAX));
-    if (!ImGui::Begin(trw("Data feeds"), &a.feedsOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::feedsOpen)) { ImGui::End(); return; }
     dect2::FeedConfig& c = a.feeds;
     bool changed = false;
     const bool narrow = ImGui::GetContentRegionAvail().x < 540 * gUi;

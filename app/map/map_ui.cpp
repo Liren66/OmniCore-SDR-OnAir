@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Map: a world map (the ADS-B map's tiles) to find a position by coordinates (decimal or D°M'S") or by Maidenhead locator,
+// Decode > Map: a world map (the ADS-B map's tiles) to find a position by coordinates (decimal or D°M'S") or by Maidenhead locator,
 // and to read a clicked position's coordinates, locator, and distance and bearing from the receiver location.
 #include "../app.h"
 #include "../adsb/adsb_map.h"
+#include "../adsb/map_fit.h"
 #include "wx_overlay.h"
 #include "aprs_icon.h"
 #include "ui/kit/theme_tokens.h"
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,8 +36,12 @@ struct State {
     std::vector<dect2::SatMapPoint> sats;
     std::vector<MapCellTower> towers;
     int selLayer = -1; std::string selId;
+    std::map<std::string, int> trackMode;   // per station (layer:id): 0 the usual faint line, 1 highlighted with its points, 2 hidden (sugusly)
 };
 State S;
+
+std::string trackKey(int layer, const std::string& id) { return std::to_string(layer) + ":" + id; }
+int trackModeOf(int layer, const std::string& id) { const auto it = S.trackMode.find(trackKey(layer, id)); return it == S.trackMode.end() ? 0 : it->second; }
 
 void load() {
     if (S.loaded) return;
@@ -183,13 +189,16 @@ void drawLayers(ImDrawList* dl, const ImVec2& p0, const ImVec2& size) {
     for (const dect2::MapMarker& m : S.markers) {
         if (!on[m.layer]) continue;
         const ImU32 col = layerColour(m.layer);
-        if (m.track.size() > 1) {
+        const int tm = trackModeOf(m.layer, m.id);
+        if (m.track.size() > 1 && tm != 2) {
+            const bool hi = tm == 1;
             ImVec2 prev = adsbmap::project(m.track[0].first, m.track[0].second);
             for (size_t i = 1; i < m.track.size(); i++) {
                 const ImVec2 q = adsbmap::project(m.track[i].first, m.track[i].second);
-                if (std::fabs(m.track[i].second - m.track[i - 1].second) < 180) dl->AddLine(prev, q, layerColour(m.layer, 110), 1.f * gUi);
+                if (std::fabs(m.track[i].second - m.track[i - 1].second) < 180) dl->AddLine(prev, q, hi ? col : layerColour(m.layer, 110), (hi ? 2.5f : 1.f) * gUi);
                 prev = q;
             }
+            if (hi) for (const auto& pt : m.track) dl->AddCircleFilled(adsbmap::project(pt.first, pt.second), 2.5f * gUi, layerColour(m.layer, 255));   // each report
         }
         const ImVec2 q = adsbmap::project(m.lat, m.lon);
         if (q.x < p0.x - 20 || q.x > p0.x + size.x + 20 || q.y < p0.y - 20 || q.y > p0.y + size.y + 20) continue;
@@ -231,12 +240,22 @@ void infoPopup() {
         ImGui::Text("%.5f, %.5f  (%s)", mk->lat, mk->lon, dect2::toMaidenhead(mk->lat, mk->lon, 6).c_str());
         if (mk->hasAlt) ImGui::Text("altitude %.0f m (%.0f ft)", mk->altM, mk->altM / 0.3048);
         if (mk->hasSpeed) ImGui::Text("speed %.0f kn (%.0f km/h)", mk->speedKt, mk->speedKt * 1.852);
-        if (mk->headingDeg >= 0) ImGui::Text("heading %.0fÂ°", mk->headingDeg);
+        if (mk->headingDeg >= 0) ImGui::Text("heading %.0f°", mk->headingDeg);
         double rl, ro, km, brg; receiverLocation(rl, ro); dect2::greatCircle(rl, ro, mk->lat, mk->lon, km, brg);
-        ImGui::Text("%.1f km at %.0fÂ° from the receiver", km, brg);
+        ImGui::Text("%.1f km at %.0f° from the receiver", km, brg);
         if (ImGui::Button(tr("Point antenna rotator"))) rotatorPointBearing(brg, 0);
         ImGui::Text("last heard %s ago", dect2::ageText(mk->ageSec).c_str());
         if (!mk->detail.empty()) ImGui::TextDisabled("%s", mk->detail.c_str());
+        if (mk->track.size() > 1) {   // show, highlight or hide this station's track (sugusly)
+            double len = 0;
+            for (size_t i = 1; i < mk->track.size(); i++) { double d, b2; dect2::greatCircle(mk->track[i - 1].first, mk->track[i - 1].second, mk->track[i].first, mk->track[i].second, d, b2); len += d; }
+            int& tm = S.trackMode[trackKey(mk->layer, mk->id)];
+            const char* modes[] = {tr("Normal"), tr("Highlight"), tr("Hide")};
+            ImGui::SetNextItemWidth(120 * gUi);
+            ImGui::Combo(tr("Track"), &tm, modes, 3);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu points, %.1f km", mk->track.size(), len);
+        }
     } else if (S.selLayer == dect2::LayerSat) {
         for (const auto& sp : S.sats)
             if (std::to_string(sp.norad) + sp.name == S.selId) {
@@ -256,7 +275,7 @@ void layerPanel(const ImVec2& p0, const ImVec2& size) {
     const float w = 190 * gUi;
     const float h = (dect2::LayerCount + 1) * ImGui::GetFrameHeightWithSpacing() + 8 * gUi;
     const ImVec2 a(p0.x + size.x - w - 8 * gUi, p0.y + 8 * gUi);
-    if (a.x < p0.x + 120 * gUi) return;   // no room in a narrow map
+    if (!mapfit::roomForPanel(size.x, w, 8 * gUi, 120 * gUi)) return;   // no room in a narrow map
     ImGui::GetWindowDrawList()->AddRectFilled(a, ImVec2(a.x + w, a.y + h), IM_COL32((adsbmap::panelColour() >> 16) & 255, (adsbmap::panelColour() >> 8) & 255, adsbmap::panelColour() & 255, 205), 4 * gUi);
     ImGui::SetCursorScreenPos(ImVec2(a.x + 6 * gUi, a.y + 4 * gUi));
     ImGui::BeginGroup();
@@ -364,7 +383,7 @@ void mapView(App& a) {
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the marker or your location");
     layerPanel(p0, size);
-    wxoverlay::controls(a, p0.x + 8 * gUi, p0.y + 8 * gUi + ImGui::GetFrameHeightWithSpacing() * 1.4f, std::min(300.f * gUi, size.x - 220 * gUi));
+    wxoverlay::controls(a, p0.x + 8 * gUi, p0.y + 8 * gUi + ImGui::GetFrameHeightWithSpacing() * 1.4f, std::max(0.f, std::min(300.f * gUi, size.x - 220 * gUi)));
     infoPopup();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + size.y - ImGui::GetTextLineHeight() - 6 * gUi));
     adsbmap::legend(size.x, "click a marker for details or the map to place the marker, drag to pan, wheel to zoom");
@@ -374,15 +393,25 @@ void mapView(App& a) {
 
 } // namespace
 
-void mapWindow(App& a) {
-    if (!a.mapOpen) return;
+void mapPanelBody(App& a) {
     load();
-    firstWindowSize(820 * gUi, 600 * gUi);
-    if (!ImGui::Begin("Map", &a.mapOpen)) { ImGui::End(); return; }
     inputs();
     markerInfo(a);
     mapView(a);
     static int savedZoom = -1;
     if (savedZoom != S.map.zoom) { plat::prefs().setI("mapZoom", S.map.zoom); savedZoom = S.map.zoom; }
+}
+
+void mapWindow(App& a) {
+    if (!a.mapOpen || mapInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
+    load();
+    firstWindowSize(820 * gUi, 600 * gUi);
+    if (!ImGui::Begin("Map", &a.mapOpen)) { ImGui::End(); return; }
+    if (!gNoOsWindows) {
+        if (ImGui::SmallButton(tr("Pop out"))) mapSetOwnWindow(true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Pop out into a window of its own"));
+        ImGui::Separator();
+    }
+    mapPanelBody(a);
     ImGui::End();
 }

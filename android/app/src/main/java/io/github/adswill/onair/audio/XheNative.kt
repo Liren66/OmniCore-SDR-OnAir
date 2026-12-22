@@ -14,4 +14,5 @@ object XheNative {
 
     /** Makes [decoder] (an [XheAacDecoder]) the core's external xHE-AAC decoder. True when the core found all of its methods. */
     external fun nativeXheRegister(decoder: Any): Boolean
+    external fun nativeDabRegister(decoder: Any): Boolean
 }

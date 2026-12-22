@@ -3,6 +3,7 @@
 
 // Radiosonde screens: the map with every sonde's track and a balloon marker, the table of sondes heard, the detail of the selected one
 // (all fields, altitude and temperature plots, calibration progress), the carriers the search found in the band, and the test signal options.
+#include "dect2/common/incognito.h"
 #include "dect2/sonde/sonde_profile.h"
 #include <fstream>
 #include <filesystem>
@@ -11,9 +12,9 @@
 #include "dect2/common/diag.h"
 #include "map/my_location.h"
 #include "ui/kit/export.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
+#include "ui/theme.h"
 #include "dect2/export/mode_exports.h"
 #include "dect2/sonde/sonde_land.h"
 #include "dect2/sonde/sonde_course.h"
@@ -36,12 +37,16 @@ void sondeLiveKmlControls(const dect2::SondeInfo* s);   // sonde_live_ui.cpp: th
 void sondeLiveKmlTick(const dect2::SondeInfo* sel);
 bool sondePredictedCourse(const dect2::SondeInfo& s, std::vector<dect2::sondecourse::Point>& out);   // the predicted rest of the flight, for the live KML and the NMEA course
 // sonde_predict_ui.cpp: the landing prediction 4.0
-bool sondeSmoothedVSpeed(const dect2::SondeInfo& s, double& v);   // the climb / fall rate averaged over the landing-average window
-const dect2::SondePrediction* sondePredict40(const dect2::SondeInfo& s, bool selected, const dect2::tawhiri::Result* tw);
+const dect2::SondePrediction* sondePredict40(const dect2::SondeInfo& s, bool selected);
 bool sondePredict40On();
 void sondePredict40Draw(ImDrawList* dl, const dect2::SondePrediction& p);
 void sondePredict40Advanced();
-void sondePredict40Network();
+void sondePredict40Popup();
+void sondePredict40Extras(App& a, ImDrawList* dl, const dect2::SondeInfo& s, bool selected);
+void sondePredict40PreLaunch(ImDrawList* dl);
+void sondePredict40CalibLine();
+void sondePredict40Tick(const std::vector<dect2::SondeInfo>& sondes);
+void sondePredict40FeedFollow();
 
 namespace {
 
@@ -58,14 +63,9 @@ struct State {
     uint64_t lastSeq = 0;
     bool autoStart = false;            // start by itself at the next launch window (off until ticked)
     int64_t autoFired = 0;             // the last window that used its start
-    bool predOnline = false;           // 4.0: the Tawhiri flight prediction of the selected sonde (off until ticked: it asks the SondeHub predictor)
-    std::string predOnceSerial;        // "Predict online now": this sonde's prediction is drawn once, without the tick box
-    bool predAskNow = false;           // the button was pressed: ask now, whatever the minimum gap
-    float predBurstKm = 30.f, predDescent = 5.f;
     std::string selShown;              // the serial selected() returned last (the one with the ensemble)
 };
 State S;
-dect2::SondePredictor& predictor() { static dect2::SondePredictor* p = new dect2::SondePredictor(); return *p; }
 
 // standard 14 is the engine's activeStandard for radiosondes
 bool live(const App& a) { return a.rx.standard == 14; }
@@ -82,70 +82,13 @@ void loadState() {
     S.map.zoom = (int)d.getI("sondeZoom", 8);
     S.autoStart = d.getB("sondeAutoStart", false);
     S.autoFired = (int64_t)d.getD("sondeAutoFired", 0);
-    S.predOnline = d.getB("sondePredOnline", false);
-    S.predBurstKm = (float)d.getD("sondePredBurstKm", 30.0);
-    S.predDescent = (float)d.getD("sondePredDescent", 5.0);
-}
-
-// the online prediction (Tawhiri through SondeHub) of the selected sonde: dotted, with the burst and the landing, marked "prediction"
-void predictionDraw(ImDrawList* dl, const SondeInfo* sel, float mapW, ImVec2 p0, ImVec2 size) {
-    const bool once = sel && !S.predOnceSerial.empty() && sel->serial == S.predOnceSerial;
-    if ((!S.predOnline && !once) || !sel || !sel->hasPos) return;
-    const double now = (double)time(nullptr);
-    dect2::tawhiri::Request rq;
-    std::string why;
-    dect2::SondeInfo avg = *sel;   // the climb / fall rate averaged over the landing-average window, not the instantaneous one
-    { double v; if (sondeSmoothedVSpeed(*sel, v)) avg.vSpeed = v; }
-    if (dect2::tawhiri::requestFor(avg, S.predBurstKm * 1000.0, S.predDescent, now, rq, &why)) {
-        predictor().minGapS = rq.descending && rq.altM < 3000 ? 15 : 60;   // low and falling: the landing point matters, ask every 15 s
-        if (S.predOnline) predictor().request(sel->serial, rq, ImGui::GetTime());
-        else if (S.predAskNow) { predictor().minGapS = 0; predictor().request(sel->serial, rq, ImGui::GetTime()); S.predAskNow = false; }
-    } else S.predAskNow = false;
-    dect2::tawhiri::Result r; double made = 0;
-    std::string note;
-    if (predictor().result(sel->serial, r, made) && r.ok) {
-        const ImU32 col = IM_COL32(255, 200, 80, 230);
-        ImVec2 prev = adsbmap::project(r.path.front().lat, r.path.front().lon);
-        float off = 0;
-        for (size_t i = 1; i < r.path.size(); i++) {   // dots every 7 px along the path
-            const ImVec2 q = adsbmap::project(r.path[i].lat, r.path[i].lon);
-            const float len = std::hypot(q.x - prev.x, q.y - prev.y);
-            float u = off;
-            for (; u < len; u += 7 * gUi) dl->AddCircleFilled(ImVec2(prev.x + (q.x - prev.x) * u / len, prev.y + (q.y - prev.y) * u / len), 1.6f * gUi, col, 6);
-            off = u - len;
-            prev = q;
-        }
-        if (r.hasBurst && !rq.descending) {
-            const ImVec2 b = adsbmap::project(r.burst.lat, r.burst.lon);
-            dl->AddCircle(b, 6 * gUi, col, 16, 1.8f * gUi);
-            char t[64]; snprintf(t, sizeof t, "predicted burst %.1f km", r.burst.altM / 1000.0);
-            adsbmap::mapLabel(dl, ImVec2(b.x + 8 * gUi, b.y - 7 * gUi), col, t);
-        }
-        const ImVec2 e = adsbmap::project(r.landing.lat, r.landing.lon);
-        const float k = 7 * gUi;
-        dl->AddLine(ImVec2(e.x - k, e.y - k), ImVec2(e.x + k, e.y + k), col, 2.4f * gUi);
-        dl->AddLine(ImVec2(e.x - k, e.y + k), ImVec2(e.x + k, e.y - k), col, 2.4f * gUi);
-        struct tm l; const time_t lt = (time_t)r.landing.unixT; l = *localtime(&lt);
-        char t[96]; snprintf(t, sizeof t, "predicted landing %02d:%02d (%.4f, %.4f)", l.tm_hour, l.tm_min, r.landing.lat, r.landing.lon);
-        adsbmap::mapLabel(dl, ImVec2(e.x + 9 * gUi, e.y - 7 * gUi), col, t);
-        char n[160]; snprintf(n, sizeof n, "Prediction (Tawhiri, SondeHub predictor), %.0f s old: a forecast from wind models, not a measurement", ImGui::GetTime() - made);
-        note = n;
-        if (!predictor().note().empty()) note += " | newest answer not used: " + predictor().note();
-    } else if (r.ok == false && !r.error.empty()) note = "Prediction: " + r.error;
-    else note = predictor().busy() ? "Prediction: asking the SondeHub predictor" : "Prediction: " + why;
-    if (!note.empty()) {
-        (void)mapW;
-        dl->AddText(ImVec2(p0.x + 8 * gUi, p0.y + size.y - 2.4f * ImGui::GetTextLineHeight() - 6 * gUi), IM_COL32(255, 200, 80, 230), note.c_str());
-    }
 }
 
 // landing prediction with the descent smoothed over the user's averaging window (Advanced, 0 to 60 s; 0 is the instantaneous velocity)
 float avgWindowS() { return std::min(60.f, std::max(0.f, (float)plat::prefs().getD("sondeAvgS", 10.0))); }
 dect2::SondeLanding landing(const SondeInfo& s) {
     if (sondePredict40On()) {   // 4.0: ascent winds, fitted fall rate, drift filter, terrain, forecast (sonde_predict_ui.cpp)
-        dect2::tawhiri::Result tw; double made = 0;
-        const bool haveTw = S.predOnline && predictor().result(s.serial, tw, made) && tw.ok;
-        const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown, haveTw ? &tw : nullptr);
+        const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown);
         return p ? p->legacy() : dect2::SondeLanding();
     }
     dect2::SondeLandOpts o; o.windowS = avgWindowS();
@@ -207,6 +150,7 @@ bool descending(const SondeInfo& s) { return s.hasVel && s.vSpeed < -1.0 && s.ma
 
 void tick(App& a) {
     sondeSitesTick(a, live(a));
+    if (sondePredict40On() && live(a) && a.engine.running()) sondePredict40Tick(a.rx.sonde.sondes);   // 5.5: scores landed sondes for the calibration
     loadState();
     pushTypeFilter(a);
     if (a.engine.running()) {
@@ -256,8 +200,8 @@ void mapView(App& a, ImVec2 size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), true);
     sondeSitesDraw(a, dl, p0, size, S.map.zoom);   // launch sites in view, their landings, my station or chase car (sonde_sites_ui.cpp)
+    sondePredict40PreLaunch(dl);   // 5.5: flights from the sites whose launch is due within 3 h, faint
     const SondeInfo* sel = on ? selected(t) : nullptr;
-    predictionDraw(dl, sel, size.x, p0, size);
     const SondeInfo* hit = nullptr;
     float hitD = 18.f * gUi;
     if (on) for (const auto& s : t.sondes) {
@@ -282,9 +226,12 @@ void mapView(App& a, ImVec2 size) {
             dl->AddLine(ImVec2(q.x, q.y + gUi), ImVec2(q.x, q.y + 6 * gUi), col, 1.2f * gUi);
         }
         if (isSel) dl->AddCircle(q, 10 * gUi, IM_COL32(255, 255, 255, 230), 28, 1.6f);
+        if (isSel && !(s.hasVel && s.vSpeed < -1.0) && sondePredict40On()) {   // still climbing: the whole flight, the burst and the landing
+            if (const dect2::SondePrediction* pc = sondePredict40(s, true)) if (pc->climbing) sondePredict40Draw(dl, *pc);
+        }
         if (s.hasVel && s.vSpeed < -1.0) {   // predicted landing: a dashed line and a cross
             const dect2::SondeLanding ld = landing(s);
-            const dect2::SondePrediction* p40 = (ld.valid && isSel && sondePredict40On()) ? sondePredict40(s, true, nullptr) : nullptr;
+            const dect2::SondePrediction* p40 = (ld.valid && isSel && sondePredict40On()) ? sondePredict40(s, true) : nullptr;
             if (p40) sondePredict40Draw(dl, *p40);   // the selected sonde: path, ensemble, 50 / 95 % circles, ellipse, time to landing
             if (ld.valid) {
                 const ImVec2 e = adsbmap::project(ld.lat, ld.lon);
@@ -295,6 +242,7 @@ void mapView(App& a, ImVec2 size) {
                 dl->AddLine(ImVec2(e.x - r, e.y + r), ImVec2(e.x + r, e.y - r), IM_COL32(255, 80, 70, 255), 2.f * gUi);
             }
         }
+        if (sondePredict40On()) sondePredict40Extras(a, dl, s, isSel);   // 5.5: lost-signal marker, hearing help
         char b[48]; snprintf(b, sizeof b, "%s  %.1f km", s.serial.c_str(), s.altM / 1000.0);
         adsbmap::mapLabel(dl, ImVec2(q.x + 9 * gUi, q.y - 8 * gUi), IM_COL32(235, 238, 240, s.active ? 255 : 150), b);
         const float d = std::hypot(q.x - click.x, q.y - click.y);
@@ -311,25 +259,12 @@ void mapView(App& a, ImVec2 size) {
     if (ImGui::Button("follow")) { S.mapFollow = true; if (sel && sel->hasPos) { S.map.lat = sel->lat; S.map.lon = sel->lon; } }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("me / prediction##sondeme"))) ImGui::OpenPopup("##sondemepop");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("My station or chase car on the map (GPS), and the online flight prediction"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("My station or chase car on the map (GPS), and the flight prediction"));
     ImGui::PopStyleColor();
     if (ImGui::BeginPopup("##sondemepop")) {
         sondeChaseControls(a);
         ImGui::Separator();
-        if (ImGui::Checkbox(tr("Online flight prediction of the selected sonde (Tawhiri, SondeHub predictor)##sondepred"), &S.predOnline)) plat::prefs().setB("sondePredOnline", S.predOnline);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Sends the sonde's position, altitude, climb or fall rate and time to api.v2.sondehub.org/tawhiri, at most once a minute, and draws the predicted path dotted with the burst and landing. Off: nothing is asked."));
-        if (ImGui::Button(tr("Predict online now (one request)##sondepnow"))) { S.predOnceSerial = S.selShown; S.predAskNow = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Asks the public SondeHub predictor (Tawhiri) once for the selected sonde and draws its landing point and path dotted, next to OnAir SDR's own prediction. Nothing is asked until you press it, and nothing repeats unless the tick box above is on. Needs a network connection; if it fails, the reason is shown on the map."));
-        ImGui::SetNextItemWidth(120 * gUi);
-        if (ImGui::SliderFloat(tr("burst altitude (km)##sondepb"), &S.predBurstKm, 15, 40, "%.1f")) plat::prefs().setD("sondePredBurstKm", S.predBurstKm);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Height the online predictor assumes the balloon bursts at, while the sonde still climbs. Kilometres. Typical 25 to 35 (a 350 g balloon: about 30)."));
-        ImGui::SetNextItemWidth(120 * gUi);
-        if (ImGui::SliderFloat(tr("descent at sea level (m/s)##sondepd"), &S.predDescent, 2, 12, "%.1f")) plat::prefs().setD("sondePredDescent", S.predDescent);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How fast the parachute falls near the ground, assumed by the online predictor before the burst. Metres per second. Typical 5 (RS41 about 5, DFM about 6)."));
-        ImGui::TextDisabled("%s", tr("Used while the sonde climbs; once it falls, the measured fall rate is used."));
-        if (!predictor().lastUrl().empty()) { ImGui::PushTextWrapPos(420 * gUi); ImGui::TextDisabled("%s %s", tr("last request:"), predictor().lastUrl().c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::Separator();
-        sondePredict40Network();
+        sondePredict40Popup();
         ImGui::EndPopup();
     }
     ImGui::SameLine(0, 6 * gUi);
@@ -366,6 +301,7 @@ void sondeTable(App& a, bool compact) {
     if (!compact) { ImGui::TableSetupColumn("Sats"); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("Frames"); }
     ImGui::TableSetupColumn("Heard");
     ImGui::TableHeadersRow();
+    std::string removeSerial;   // removed after the loop: the list must not change while it is drawn
     if (on) {
         const SondeInfo* sel = selected(t);
         for (const auto& s : t.sondes) {
@@ -374,6 +310,14 @@ void sondeTable(App& a, bool compact) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(typeColour(s.kind)));
             if (ImGui::Selectable((s.type + "##" + s.serial).c_str(), &s == sel, ImGuiSelectableFlags_SpanAllColumns)) { S.sel = s.serial; S.mapFollow = true; }
             ImGui::PopStyleColor();
+            // right-click: forget this one sonde and its track (an old flight), the others stay. It comes back if it is still heard
+            if (ImGui::BeginPopupContextItem(("##sdrow" + s.serial).c_str())) {
+                ImGui::TextDisabled("%s %s", s.type.c_str(), s.serial.c_str());
+                if (ImGui::MenuItem(tr("Remove this sonde"))) { removeSerial = s.serial; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Removes it and its track from the list and the map. The other sondes stay. If it is still being heard it comes back."));
+                ImGui::EndPopup();
+            }
+            if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) ImGui::SetTooltip("%s", tr("Right-click to remove this sonde"));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s.serial.c_str());
             ImGui::TableNextColumn(); if (s.hasPos) ImGui::Text("%.0f", s.altM); else ImGui::TextUnformatted("-");
             if (!compact) {
@@ -393,6 +337,7 @@ void sondeTable(App& a, bool compact) {
         }
     }
     ImGui::EndTable();
+    if (!removeSerial.empty()) { a.engine.sonde().removeSonde(removeSerial); if (S.sel == removeSerial) S.sel.clear(); }
 }
 
 // when balloons usually go up: the rule of thumb and the optional start
@@ -442,18 +387,19 @@ void detailCard(const App& a) {
     kv("humidity", txt(s.hasHumidity, "%.0f %%", s.humidity));
     kv("pressure", txt(s.hasPressure, "%.1f hPa", s.pressureHpa));
     kv("battery", txt(sp && s.batteryV >= 0, "%.1f V", s.batteryV));
-    if (sp && s.burstKillS >= 0) snprintf(b, sizeof b, "%d min", s.burstKillS / 60); else snprintf(b, sizeof b, "-");
+    if (sp && s.burstKillS >= 0) snprintf(b, sizeof b, "%d:%02d", s.burstKillS / 60, s.burstKillS % 60); else snprintf(b, sizeof b, "-");
     kv("kill timer", b);
     if (sp && s.hasPos && s.hasVel && s.vSpeed < -1.0) {   // a falling sonde: where it should land and how far that is from you
         const dect2::SondeLanding ld = landing(s);
         if (ld.valid) {
             snprintf(b, sizeof b, "%.4f, %.4f in %d:%02d", ld.lat, ld.lon, (int)ld.secondsLeft / 60, (int)ld.secondsLeft % 60);
             kv("landing (estimate)", b);
-            if (sondePredict40On()) if (const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown, nullptr)) {
+            if (sondePredict40On()) if (const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown)) {
                 if (p->hasSpread) { snprintf(b, sizeof b, "50 %% within %.0f m, 95 %% within %.0f m", p->r50M, p->r95M); kv("landing spread", b); }
                 snprintf(b, sizeof b, "%.0f m%s", p->groundM, p->groundFromTerrain ? " (terrain)" : " (no terrain: fixed)");
                 kv("ground there", b);
                 ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", p->text.c_str()); ImGui::PopTextWrapPos();
+                sondePredict40CalibLine();
             }
             if (receiverLocationSet()) {
                 double mla, mlo, km, br;
@@ -471,7 +417,7 @@ void detailCard(const App& a) {
         auto put = [&](const char* ext, const std::string& body) {
             const std::string p = saveFileDialog((s.serial + ext).c_str());
             if (p.empty()) return;
-            std::ofstream o(std::filesystem::path(reinterpret_cast<const char8_t*>(p.c_str())), std::ios::binary);
+            dect2::SaveStream o(std::filesystem::path(reinterpret_cast<const char8_t*>(p.c_str())), std::ios::binary);
             o << body;
             tnote = o ? std::string("saved ") + p : std::string("could not write ") + p;
             if (!o) DIAG(481207, "The radiosonde file could not be written (%s).", p.c_str());
@@ -541,6 +487,8 @@ void carrierStrip(const App& a, ImVec2 size) {
 
 // ---------------------------------------------------------------- the hooks
 
+void list(App& a);   // below: the list of sondes, also under the card in full screen
+
 void tab(App& a) {
     kit::modeHeader({13, "Radiosondes", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
     kit::modeNav("sondev", S.viewMode, {{tr("Live"), 0}, {tr("Tracks"), 2}, {tr("Table"), 1, true}, {tr("Sounding"), 3, true}, {tr("Sites"), 4, true}});
@@ -555,7 +503,15 @@ void tab(App& a) {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##sonde_r", ImVec2(0, H));
-    detailCard(a);
+    if (adsbmap::fullActive()) {   // full screen: the list of sondes under the card, so another sonde can be picked without leaving it
+        ImGui::BeginChild("##sonde_rcard", ImVec2(0, std::floor(H * 0.55f)));
+        detailCard(a);
+        ImGui::EndChild();
+        ImGui::Separator();
+        list(a);
+    } else {
+        detailCard(a);
+    }
     ImGui::EndChild();
 }
 
@@ -692,7 +648,7 @@ void tuner(App& a, bool& retune) {
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("CHANNELS"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled("Channels"); ImGui::SameLine(0, 5 * gUi);
     static int maxCh = 8;
     ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     if (ImGui::SliderInt("##sdch", &maxCh, 1, 8) && a.engine.running()) a.engine.sonde().setMaxChannels(maxCh);
@@ -767,23 +723,13 @@ bool sondePredictedCourse(const dect2::SondeInfo& s, std::vector<dect2::sondecou
     if (!s.hasPos) return false;
     dect2::SondeLanding ld; std::vector<std::pair<double, double>> path; double groundM = 0;
     if (sondePredict40On()) {
-        dect2::tawhiri::Result tw; double made = 0;
-        const bool haveTw = S.predOnline && predictor().result(s.serial, tw, made) && tw.ok;
-        const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown, haveTw ? &tw : nullptr);
+        const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown);
         if (!p) return false;
         ld = p->legacy(); path = p->path; groundM = p->groundM;
     } else ld = landing(s);
     if (!ld.valid) return false;
     out = dect2::sondecourse::build(s.lat, s.lon, s.altM, groundM, ld.lat, ld.lon, ld.secondsLeft, path);
     return out.size() >= 2;
-}
-
-// Simple view: the map, the sonde table and the readout of the picked sonde side by side
-static void command(App& a) {
-    kit::modeHeader({13, "Radiosondes", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    modepanel::panes({{"##sdcmap", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.3f, 260.f},
-                      {"##sdctab", tr("Table"), [&a] { sondeTable(a, false); }, 1.f, 220.f},
-                      {"##sdcsel", tr("Selected"), [&a] { detailCard(a); }, 0.8f, 200.f}}, 300.f);
 }
 
 extern const ModeUi kSondeUi;
@@ -802,5 +748,4 @@ const ModeUi kSondeUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

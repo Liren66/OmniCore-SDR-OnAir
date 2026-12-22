@@ -59,7 +59,7 @@ carrier at the centre), `test_atv_radio_sweep` (radio rates, tuning errors, mirr
 | MTS / BTSC | not now: stereo and SAP need dbx-TV (licensed); L+R mono already plays |
 | EIAJ FM-FM | not now: the numbers of the specification are not at hand |
 | PALplus, ClearVision, ACTV | not now: helper signal decoders, no signals |
-| Mechanical and early systems 24 to 240 lines | done (NBTV / mechanical setting: any line count 24 to 240 and picture rate) |
+| Mechanical and early systems 24 to 240 lines | done (NBTV / mechanical setting: any line count 24 to 300 and picture rate; receive works from a sample rate as wide as the signal, about 24 kHz for 32 lines, and the transmitter has the same choice) |
 | 300, 343, 375, 441, 455, 567 lines | not now: electronic systems with MHz of video bandwidth, not the audio-band NBTV scheme |
 | SECAM-I, NTSC-I, OSKM (NTSC D/K) | done (system and colour system are chosen independently) |
 | NTSC-A (405), SECAM-E (819), NIIR | not now: 405 and 819 are monochrome in the system table |

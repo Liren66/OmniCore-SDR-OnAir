@@ -16,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "dect2/common/version.h"
 #if defined(__linux__)
 #include <sys/auxv.h>
 #endif
@@ -32,9 +33,6 @@
 #include <windows.h>
 #endif
 
-#ifndef ONAIR_VERSION
-#define ONAIR_VERSION "?"
-#endif
 
 namespace {
 

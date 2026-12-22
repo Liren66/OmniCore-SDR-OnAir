@@ -2,7 +2,7 @@
 
 A chain that cleans the sound you hear. It sits in `AudioOut::write()` (`core/src/audio/audioout.cpp`), so every mode that plays sound gets it. The decoders, the radio clips and the live transcripts always receive the raw sound; only the speaker (and, if you ask, the audio recorder) gets the cleaned one.
 
-Open it with the sliders button next to the volume. **Basic**: On/Off and one strength slider. **Advanced**: every stage. Each kind of mode keeps its own settings (saved in the preferences as `ac.<kind>.<field>`), started from the preset below. Everything is **off** until you switch it on.
+Open it with the sliders button next to the volume, tab **Audio cleanup**. **Basic**: On/Off and one strength slider. **Advanced**: every stage. Each kind of mode keeps its own settings (saved in the preferences as `ac.<kind>.<field>`), started from the preset below. Everything is **off** until you switch it on.
 
 ## Stages (in this order)
 

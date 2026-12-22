@@ -7,6 +7,7 @@
 // is transmitted.
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/general/general_rx.h"
+#include "dect2/general/general_tel.h"
 #include "dect2/tx/tx.h"
 #include "dect2/tx/tx_params.h"
 #include <algorithm>
@@ -122,6 +123,65 @@ int main() {
             const Look l = look(y, carrier, fs, (size_t)(fs * 0.1));
             CHECK(l.spread > 0.05, "C-QUAM is amplitude modulated: envelope %.3f", l.spread);
         }
+    }
+    // wide AM: a 15 kHz sound is sent with both its sidebands and without the images of the 48 kHz sound
+    {
+        const double fs = 2e6, carrier = -txModeTuneOffsetHz(*gm);
+        const size_t n = (size_t)(fs * 0.3), skip = (size_t)(fs * 0.1);
+        TxRequest r; r.modeId = "general"; r.analogVoice = true; r.toneHz = 15000; r.audioSrc = 2;
+        r.opt["audio.hpHz"] = 0; r.opt["audio.lpHz"] = 20000;
+        r.synth.modeOpt[0] = GenAm;
+        const auto y = make("general", r, fs, n);
+        CHECK(!y.empty(), "wide AM generator");
+        if (!y.empty()) {
+            const double car = db(powerAt(y, carrier, fs, skip)), up = db(powerAt(y, carrier + 15000, fs, skip)), down = db(powerAt(y, carrier - 15000, fs, skip));
+            const double image = std::max(db(powerAt(y, carrier + 33000, fs, skip)), db(powerAt(y, carrier + 63000, fs, skip)));
+            printf("wide AM: carrier %.1f, sidebands %.1f / %.1f, images %.1f dB\n", car, up, down, image);
+            CHECK(up > car - 14 && std::fabs(up - down) < 1, "15 kHz sidebands %.1f / %.1f, carrier %.1f dB", up, down, car);
+            CHECK(image < up - 45, "the images are %.1f dB, the sideband %.1f dB", image, up);
+            // and received: Auto quality keeps the whole sound of a channel that is set wide
+            GeneralReceiver rx;
+            rx.configure(fs); rx.setSignalOffset(carrier); rx.setSilent(true); rx.setDemod(GenAm); rx.setWidthHz(44000); rx.setSquelch(false, false, -100); rx.setAmAuto(true);
+            std::vector<float> a;
+            rx.setAudioTap([&](const float* p, size_t k) { a.insert(a.end(), p, p + k); });
+            std::string err;
+            auto g = makeTxGenerator(*gm, r, fs, err);
+            std::vector<cf32> x((size_t)(fs / 10));
+            for (int i = 0; i < 50; i++) { g->generate(x.data(), x.size()); rx.feed(x.data(), x.size()); }
+            std::complex<double> z = 0; double all = 0;
+            const size_t from = a.size() / 2;
+            for (size_t i = from; i < a.size(); i++) { z += (double)a[i] * std::polar(1.0, -2 * M_PI * 15000.0 * (double)i / kGeneralAudioRate); all += (double)a[i] * a[i]; }
+            const double tone = 2 * std::norm(z) / std::max<double>(1, (double)(a.size() - from));
+            printf("wide AM received: the 15 kHz tone holds %.0f %% of the sound\n", 100 * tone / std::max(all, 1e-12));
+            CHECK(all > 1e-3 && tone > 0.8 * all, "15 kHz is heard: %.3g of %.3g", tone, all);
+        }
+    }
+
+    // AMSS on the AM of the General receiver and of the AM stereo entry set to mono: the receiver shows the name and the identifier
+    for (const char* id : {"general", "cquam"}) {
+        const TxModeSpec* m = txModeById(id);
+        if (!m) continue;
+        const double fs = std::max(m->minRateHz, 250000.0), carrier = -txModeTuneOffsetHz(*m);
+        TxRequest r; r.modeId = id; r.toneHz = 1000; r.audioSrc = 2; r.name = "OnAir";
+        if (m->stdMode == 57) r.synth.modeOpt[0] = GenAm; else r.opt["cquam.stereo"] = 1;
+        r.opt["amss.on"] = 1; r.opt["amss.id"] = 0x123456;
+        std::string err;
+        auto g = makeTxGenerator(*m, r, fs, err);
+        CHECK(g != nullptr, "%s with AMSS: %s", id, err.c_str());
+        if (!g) continue;
+        GeneralReceiver rx;
+        rx.configure(fs); rx.setSignalOffset(carrier); rx.setSilent(true); rx.setDemod(GenAm); rx.setWidthHz(9000); rx.setSquelch(false, false, -100); rx.setAmAuto(true);
+        std::vector<cf32> x((size_t)(fs / 10));
+        GeneralTelemetry t, last;
+        uint64_t seq = 0;
+        double at = 0;
+        for (; at < 40 && last.amssLabel != "OnAir"; at += 0.1) {
+            g->generate(x.data(), x.size());
+            rx.feed(x.data(), x.size());
+            if (rx.telemetry(t, seq)) { seq = t.seq; last = t; }
+        }
+        printf("AMSS on %s: '%s' %06X after %.1f s\n", id, last.amssLabel.c_str(), last.amssServiceId, at);
+        CHECK(last.amssLabel == "OnAir" && last.amssServiceId == 0x123456, "%s: AMSS '%s' %06X", id, last.amssLabel.c_str(), last.amssServiceId);
     }
     printf(fails ? "%d failure(s)\n" : "all passed\n", fails);
     return fails ? 1 : 0;

@@ -13,7 +13,6 @@
 #include "dect2/engine/mode_synth.h"
 #include <functional>
 #include <memory>
-#include <random>
 
 namespace dect2 {
 

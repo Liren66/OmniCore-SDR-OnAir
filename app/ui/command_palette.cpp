@@ -31,13 +31,13 @@ int gTabFrame = -1;
 // View-menu panels: each is a bool of App that its menu item toggles
 struct Panel { const char* name; bool App::*on; };
 const Panel kPanels[] = {
-    {"Passes", &App::passesOpen}, {"Scheduler", &App::schedulerOpen}, {"Recordings", &App::recmgrOpen}, {"SatNOGS transmitters", &App::satnogsOpen}, {"Direction finder", &App::dfOpen}, {"Interference hunter", &App::rfiOpen},
-    {"Passive radar", &App::passiveRadarOpen}, {"Images", &App::galleryOpen}, {"Data feeds...", &App::feedsOpen}, {"EchoLink...", &App::echolinkOpen}, {"Wireshark...", &App::wiresharkOpen},
-    {"Messages...", &App::msgdbOpen}, {"Protocol lab...", &App::protolabOpen}, {"TX studio...", &App::txStudioOpen}, {"Mode Builder...", &App::modeBuilderOpen}, {"Signal Lab...", &App::signallabOpen}, {"nRF24 / ESP32 radio...", &App::esp32Open}, {"Conversations...", &App::ssbConvOpen}, {"Watchlists...", &App::watchlistOpen}, {"Triggered recordings...", &App::triggerOpen}, {"Integrations...", &App::integrationsOpen},
-    {"Automations...", &App::automationOpen}, {"Plugins...", &App::pluginsOpen}, {"Memory...", &App::memoryOpen},
-    {"Datasets...", &App::datasetsOpen}, {"Data packs...", &App::packsOpen}, {"Frequencies...", &App::freqOpen}, {"Map", &App::mapOpen}, {"Propagation...", &App::propOpen},
-    {"Voice scout", &App::voiceScoutOpen}, {"Sweep scanner", &App::sweepOpen}, {"My station", &App::stationOpen}, {"Surprise me", &App::surpriseReq}, {"Search everything heard", &App::heardOpen}, {"Insights", &App::insightOpen}, {"Everything in view", &App::wideAllOpen}, {"Multi-radio trunking", &App::trunkPoolOpen}, {"Antenna rotator...", &App::rotatorOpen},
-    {"Antenna designer...", &App::antdOpen},
+    {"Passes", &App::passesOpen}, {"Schedule", &App::schedulerOpen}, {"Recordings", &App::recmgrOpen}, {"Satellites", &App::satnogsOpen}, {"Direction finder", &App::dfOpen}, {"Interference hunter", &App::rfiOpen},
+    {"Passive radar", &App::passiveRadarOpen}, {"Images", &App::galleryOpen}, {"Data feeds", &App::feedsOpen}, {"EchoLink", &App::echolinkOpen}, {"Wireshark", &App::wiresharkOpen},
+    {"Messages", &App::msgdbOpen}, {"Protocol lab", &App::protolabOpen}, {"TX studio", &App::txStudioOpen}, {"Mode Builder", &App::modeBuilderOpen}, {"Signal Lab", &App::signallabOpen}, {"nRF24 / ESP32 radio", &App::esp32Open}, {"Conversations", &App::ssbConvOpen}, {"Watchlists", &App::watchlistOpen}, {"Record on decode", &App::triggerOpen}, {"Scan hits", &App::scanAlertsOpen}, {"Integrations", &App::integrationsOpen},
+    {"Automations", &App::automationOpen}, {"Plugins", &App::pluginsOpen}, {"Memory", &App::memoryOpen},
+    {"Datasets", &App::datasetsOpen}, {"Data packs", &App::packsOpen}, {"Backup and restore", &App::backupOpen}, {"Digital video generator", &App::videoGenOpen}, {"LAN swarm", &App::swarmOpen}, {"Known frequencies", &App::freqOpen}, {"Map", &App::mapOpen}, {"Propagation", &App::propOpen},
+    {"Search everything heard", &App::heardOpen}, {"Everything in view", &App::wideAllOpen}, {"Multi-radio trunking", &App::trunkPoolOpen}, {"Antenna rotator", &App::rotatorOpen},
+    {"Antenna designer", &App::antdOpen},
 };
 
 // every entry for this frame
@@ -53,6 +53,7 @@ std::vector<Cmd> collect(App& a) {
     c.push_back({"Controls (keys and mouse)", "Action", [](App&) { inputmap::windowOpen() = true; }});
     c.push_back({"Modes shown", "Action", [](App& x) { x.modeVisOpen = true; }});
     for (int i = 0; i < kNumModes; i++) c.push_back({modeHiddenNow(a, kModes[i]) ? std::string(kModes[i].name) + " (hidden)" : std::string(kModes[i].name), "Mode", [f = kModes[i].family, s = kModes[i].subId](App& x) { selectMode(x, f, s); }, modeHiddenNow(a, kModes[i])});
+    c.push_back({"Plugin store", "Action", [](App& x) { pluginStoreOpen(x); }});
     c.push_back({"Voice codecs", "Action", [](App& x) { x.voiceCodecsOpen = true; }});
     c.push_back({"Hardware", "Action", [](App& x) { x.hardwareOpen = true; }});   // Help > Hardware
     c.push_back({"Voice monitor", "Action", [](App&) { voiceui::open(); }});

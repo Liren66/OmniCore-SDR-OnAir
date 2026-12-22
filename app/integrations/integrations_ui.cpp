@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Integrations window (View > Integrations): decoded events out as MQTT messages (optionally with Home Assistant discovery), a webhook post and a
+// The Integrations window (Server > Data feeds > Integrations): decoded events out as MQTT messages (optionally with Home Assistant discovery), a webhook post and a
 // JSON-lines file. Everything is off until the user switches a sink on and types the broker / address; no server is ever contacted by default.
 // The password and token are written to integrations/integrations.json (owner-only) and never to a log or the status text. The work is in
 // core/src/integrations; this file is the window, the saved file and the web post.
+#include "dect2/common/incognito.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "dect2/common/diag.h"
 #include "dect2/automation/engine.h"
 #include "dect2/common/u8file.h"
@@ -14,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include "dect2/common/version.h"
 
 namespace {
 namespace ig = dect2::integrations;
@@ -53,7 +56,7 @@ void save() {
     fs::create_directories(fs::path(reinterpret_cast<const char8_t*>(dir().c_str())), ec);
     const std::string path = dir() + "/integrations.json";
     {
-        std::ofstream o(dect2::u8file(path), std::ios::binary | std::ios::trunc);
+        dect2::SaveStream o(dect2::u8file(path), std::ios::binary | std::ios::trunc);
         o << ig::toJson(S.set);
         if (!o) DIAG(604326, "Writing the integrations file %s failed (the folder may be read-only or the disk full), so the latest settings were not saved.", path.c_str());
     }
@@ -227,8 +230,7 @@ void statusTab() {
 }
 
 void windowPanel(App& a) {
-    firstWindowSize(640 * gUi, 560 * gUi);
-    if (!ImGui::Begin(trw("Integrations"), &a.integrationsOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::integrationsOpen)) { ImGui::End(); return; }
     ImGui::TextWrapped("%s", tr("Send what OnAir SDR decodes to other programs: MQTT (Home Assistant, Node-RED ...), a webhook or a file. Everything is off until you tick it and type the address."));
     if (!S.note.empty()) ImGui::TextDisabled("%s", S.note.c_str());
     if (ImGui::BeginTabBar("igtabs")) {

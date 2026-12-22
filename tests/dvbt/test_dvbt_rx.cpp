@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <vector>
+#include "../common/impair.h"
 using namespace dect2;
 using testjobs::jprintf;
 static std::atomic<int> fails{0};
@@ -25,17 +26,16 @@ static std::atomic<int> fails{0};
 
 // fractional-delay sample from a stream using a 32-tap Kaiser-windowed sinc (a clean resampler for the SRO simulation)
 static cf32 sincSample(const std::vector<cf32>& x, double pos) {
-    const int T = 16;
+    static const impair::SincTaps taps;
+    constexpr int T = impair::SincTaps::H;
     const long i0 = (long)std::floor(pos);
-    const double f = pos - i0;
+    double h[impair::SincTaps::T];
+    taps.at(pos - (double)i0, h);
     cf32 acc(0, 0);
     for (int t = -T + 1; t <= T; t++) {
         const long idx = i0 + t;
         if (idx < 0 || idx >= (long)x.size()) continue;
-        const double d = t - f;
-        const double s = std::fabs(d) < 1e-9 ? 1.0 : std::sin(M_PI * d) / (M_PI * d);
-        const double w = 0.5 + 0.5 * std::cos(M_PI * d / T); // Hann window over the kernel
-        acc += x[idx] * (float)(s * w);
+        acc += x[idx] * (float)h[t + T - 1];
     }
     return acc;
 }
@@ -206,6 +206,19 @@ int main() {
             const bool ok = a.good > 50 && a.packets == b.packets && a.digest == b.digest && b.tel.dvbt.packets == a.tel.dvbt.packets;
             jprintf("%-42s packets %zu / %zu, digest %016llx / %016llx  %s\n", c.name, a.packets, b.packets, (unsigned long long)a.digest, (unsigned long long)b.digest, ok ? "OK" : "FAILED");
             CHECK(ok, "%s: the pipelined receiver delivered something else", c.name);
+        });
+    }
+    // #955: the narrow widths of amateur DVB-T, 2K QPSK 1/2 with a small carrier offset
+    static const double kNarrow[] = {1.0, 0.5, 1.0 / 3, 0.25, 0.125};
+    for (double bw : kNarrow) {
+        if (only && !strstr("narrow", only)) continue;
+        jobs.add([bw] {
+            dvbt::Params p; p.mode = dvbt::k2K; p.guard = dvbt::kGi8; p.mod = dvbt::kQpsk; p.crHp = dvbt::kR12; p.crLp = dvbt::kR12;
+            const Result r = run(p, 20, 30, 40 * bw, 0, 0, 0, bw);
+            const bool ok = r.tps && r.good > 50 && r.bad * 20 <= r.good + r.bad;
+            jprintf("narrow %-35.0f kHz  packets %zu good %zu bad %zu  %s\n", bw * 1000, r.packets, r.good, r.bad, ok ? "OK" : "FAILED");
+            CHECK(ok, "narrow DVB-T %.0f kHz", bw * 1000);
+            CHECK(std::fabs(nativeRateHz(bw) - bw * 8e6 / 7) < 1e-6, "narrow DVB-T %.0f kHz: native rate", bw * 1000);
         });
     }
     jobs.run();

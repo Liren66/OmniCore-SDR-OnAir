@@ -6,6 +6,9 @@
 #include "rxbar.h"
 #include "tune_worker.h"
 #include "listen_freq.h"
+#include "state_internal.h"
+#include "../ui/kit/kit.h"
+#include "../ui/typography.h"
 #include "adsb/adsb_acars.h"
 #include "transcribe/transcribe_app.h"
 #include "dect2/engine/device_claims.h"
@@ -71,9 +74,16 @@ App* create(int id) {
     a.engine.player().setHardwareDecode(plat::prefs().getB("hwVideo", true));
     {
         PrefScope ps(id);
+        const bool fresh = !plat::prefs().has("family");
         loadPrefs(a);
+        if (fresh) {   // a receiver never opened before starts as a copy of RX 1's mode and frequency (it opened on DJI drones 522 MHz)
+            a.family = first.family; a.sub = first.sub;
+            setFamilyFlags(a, a.family);
+            a.freqMhz = first.freqMhz;
+            a.tune.centerHz = first.tune.centerHz;
+        }
     }
-    a.newUi = first.newUi; a.lightUi = first.lightUi; a.highContrast = first.highContrast; a.uiTheme = first.uiTheme; a.uiVariant = first.uiVariant; a.touchUi = first.touchUi; a.touchScale = first.touchScale; a.touchSize = first.touchSize;   // one look for the whole window
+    a.lightUi = first.lightUi; a.highContrast = first.highContrast; a.touchUi = first.touchUi; a.touchScale = first.touchScale; a.touchSize = first.touchSize;   // one look for the whole window
     a.volume = first.volume; a.muted = first.rxForcedMute ? first.rxSavedMuted : first.muted;
     a.engine.setResultsDir(plat::dataDir() + "/results_rx" + std::to_string(id));
     a.engine.log("receiver RX " + std::to_string(id));
@@ -85,7 +95,7 @@ App* create(int id) {
         for (int i = 2; i < (int)a.devices.size() && pick == 0; i++)
             if (!name.empty() && a.devices[i].name == name && !deviceHolder(a.devices[i])) pick = i;
         for (int i = 2; i < (int)a.devices.size() && pick == 0; i++)
-            if (a.devices[i].isRadio() && !deviceHolder(a.devices[i])) pick = i;
+            if (a.devices[i].isRadio() && a.devices[i].canReceive && !deviceHolder(a.devices[i])) pick = i;
         a.devIdx = pick;
     }
     gExtra[id - 2] = std::move(up);
@@ -118,7 +128,7 @@ void drawWarning(App& first) {
     (void)first;
 }
 
-float stripHeight(const App& first) { return ImGui::GetFrameHeight() * (first.touchUi ? 1.35f : 1.f) + (first.touchUi ? 10.f : 6.f) * gUi; }   // 4.0: thinner, flat like the status bar
+float stripHeight(const App& a) { return std::floor(a.touchUi ? ImGui::GetFrameHeight() * 1.35f + 10.f * gUi : 25.f * gUi); }
 
 float gScroll = 0;   // horizontal scroll of the chips when many receivers are open
 
@@ -133,42 +143,36 @@ void drawSpeaker(ImDrawList* dl, ImVec2 c, float s, ImU32 col, bool on) {
     } else dl->AddLine(ImVec2(c.x + s * 0.4f, c.y - s * 0.55f), ImVec2(c.x + s * 1.1f, c.y + s * 0.55f), col, 1.5f * gUi);
 }
 
-void strip(App& first, ImVec2 disp, float h) {
+// the tabs, `width` wide and `h` high, at the cursor of the window being drawn
+void strip(App& first, float width, float h) {
     ImGuiIO& io = ImGui::GetIO();
     const std::vector<App*> all = receiversAll();
     if (!io.WantTextInput && io.KeyCtrl && !io.KeyAlt && !io.KeySuper)   // Ctrl+1..9 switch receiver
         for (int k = 1; k <= 9; k++)
             if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_0 + k), false)) { const int ix = rxbar::indexForDigit(k, (int)all.size()); if (ix >= 0) gSel = all[ix]->rxId; }
-    ImGui::SetNextWindowPos(ImVec2(0, disp.y - h));
-    ImGui::SetNextWindowSize(ImVec2(disp.x, h));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6 * gUi, 3 * gUi));
-    ImGui::Begin("##rxstrip", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-    tourMark("receivers", ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + disp.x, ImGui::GetWindowPos().y + h));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const bool compact = disp.x < 720 * gUi;
-    const float chipH = h - 6 * gUi;
-    const float x0 = ImGui::GetWindowPos().x + 6 * gUi, y0 = ImGui::GetWindowPos().y + 3 * gUi;
-    const float btn = chipH, plusW = chipH + 2 * gUi;
-    char cpu[24];
-    snprintf(cpu, sizeof cpu, "CPU %.0f%%", gCpuPct);
-    const float cpuW = 0.f;   // the CPU level is a cell of the status strip now
-    const float viewR = ImGui::GetWindowPos().x + disp.x - cpuW - plusW - 10 * gUi;   // chips are clipped here
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    dl->AddLine(ImVec2(o.x, o.y + h - 1), ImVec2(o.x + width, o.y + h - 1), ImGui::GetColorU32(ImGuiCol_Border));
+    const bool compact = width < 720 * gUi;
+    const float chipH = h - 1, x0 = o.x, y0 = o.y;
+    const float btn = std::floor(std::min(chipH, 22 * gUi)), plusW = chipH + 2 * gUi;
+    const float viewR = o.x + width - plusW;   // the tabs are clipped here
     const float viewW = std::max(40.f, viewR - x0);
     const float maxChip = (compact ? 190.f : 330.f) * gUi, minChip = 96 * gUi;
     const ImVec4 grey = pal::grey();
+    ImFont* mono = typo::fonts().mono ? typo::fonts().mono : first.mono;
+    ImGui::PushFont(mono, 0);
     // layout pass: widths
     struct Chip { App* r; std::string txt; float x, w; };
     static std::vector<Chip> chips;   // reused: no per-frame allocation once warm
     chips.clear();
     float x = 0;
     for (App* r : all) {
-        const char* mn = modeName(*r);
-        std::string t = all.size() == 1 ? "RX " + std::to_string(r->rxId) : rxbar::label(r->rxId, mn, listenMhz(*r));   // one receiver: its mode and frequency are in the status strip
+        std::string t = rxbar::label(r->rxId, modeName(*r), listenMhz(*r));
         const float tw = ImGui::CalcTextSize(t.c_str()).x;
         const float w = rxbar::chipWidth(tw, 12 * gUi + 14 * gUi + btn * (r->rxId > 1 ? 2.f : 1.f), minChip, maxChip);
         chips.push_back({r, std::move(t), x, w});
-        x += w + 4 * gUi;
+        x += w;
     }
     // mouse wheel over the strip scrolls; the selected chip is kept in view
     const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
@@ -177,9 +181,9 @@ void strip(App& first, ImVec2 disp, float h) {
         static int lastSel = 0;
         if (lastSel != gSel) { gScroll = rxbar::scrollToShow(gScroll, c.x, c.x + c.w, viewW); lastSel = gSel; }
     }
-    gScroll = std::clamp(gScroll, 0.f, std::max(0.f, x - 4 * gUi - viewW));
+    gScroll = std::clamp(gScroll, 0.f, std::max(0.f, x - viewW));
     int closeId = 0;
-    dl->PushClipRect(ImVec2(x0, y0 - 2 * gUi), ImVec2(viewR, y0 + chipH + 2 * gUi), true);
+    dl->PushClipRect(ImVec2(x0, y0), ImVec2(viewR, y0 + chipH), true);
     for (const Chip& c : chips) {
         App* r = c.r;
         const bool sel = r->rxId == gSel, run = r->engine.running(), snd = r->rxId == gAudio;
@@ -192,25 +196,21 @@ void strip(App& first, ImVec2 disp, float h) {
         const bool showX = r->rxId > 1 && (hov || sel);
         const ImVec2 xa(b.x - btn, a.y), sa(b.x - btn * (r->rxId > 1 ? 2.f : 1.f), a.y);
         const bool onX = hov && showX && mp.x >= xa.x, onS = hov && !onX && mp.x >= sa.x;
-        // flat tabs, as the status bar above them: no frames; the selected one on the frame colour with an accent line on top, hover a faint fill,
-        // a thin rule between tabs
+        // flat tabs: the selected one on a lighter cell with an accent line on top, a thin rule between them
         if (sel) {
-            dl->AddRectFilled(a, b, ImGui::GetColorU32(ImGuiCol_FrameBg));
-            dl->AddRectFilled(a, ImVec2(b.x, a.y + 2 * gUi), ImGui::GetColorU32(pal::accent()));
+            dl->AddRectFilled(a, b, kit::u32(kit::tokens().bg2));
+            dl->AddRectFilled(a, ImVec2(b.x, a.y + std::max(1.f, std::floor(gUi))), ImGui::GetColorU32(pal::accent()));
         } else if (hov) dl->AddRectFilled(a, b, ImGui::GetColorU32(ImGuiCol_FrameBgHovered, 0.5f));
-        dl->AddLine(ImVec2(b.x + 2 * gUi, a.y + 4 * gUi), ImVec2(b.x + 2 * gUi, b.y - 4 * gUi), ImGui::GetColorU32(ImGuiCol_Separator));
+        dl->AddLine(ImVec2(b.x - 1, a.y), ImVec2(b.x - 1, b.y), ImGui::GetColorU32(ImGuiCol_Border));
         const ImVec4 dot = run ? pal::okGreen() : ImVec4(0.42f, 0.44f, 0.46f, 1);
         dl->AddCircleFilled(ImVec2(a.x + 10 * gUi, a.y + chipH * 0.5f), 3.f * gUi, ImGui::GetColorU32(dot));
         // text: shorten the mode name first so the frequency stays readable
         const float room = c.w - 12 * gUi - 14 * gUi - btn * (r->rxId > 1 ? 2.f : 1.f);
         std::string t = c.txt;
         if (ImGui::CalcTextSize(t.c_str()).x > room) {
-            const std::string fq = rxbar::label(r->rxId, "", listenMhz(*r));
-            t = std::string(c.txt);
             int n = (int)t.size();
             while (n > 4 && ImGui::CalcTextSize(rxbar::ellipsize(t, n).c_str()).x > room) n--;
             t = rxbar::ellipsize(t, n);
-            (void)fq;
         }
         dl->AddText(ImVec2(a.x + 18 * gUi, a.y + (chipH - ImGui::GetTextLineHeight()) * 0.5f), ImGui::GetColorU32(sel ? ImGuiCol_Text : ImGuiCol_TextDisabled), t.c_str());
         // speaker: lit when this receiver is the audible one
@@ -250,7 +250,7 @@ void strip(App& first, ImVec2 disp, float h) {
     dl->PopClipRect();
     {   // the + button, right after the chips (or at the right edge when they overflow)
         const bool room = (int)all.size() < kMaxReceivers;
-        const float px = std::min(x0 + x - gScroll, viewR) + 4 * gUi;
+        const float px = std::min(x0 + x - gScroll, viewR);
         ImGui::SetCursorScreenPos(ImVec2(px, y0));
         ImGui::BeginDisabled(!room);
         ImGui::InvisibleButton("##add", ImVec2(plusW, chipH));
@@ -266,16 +266,29 @@ void strip(App& first, ImVec2 disp, float h) {
         }
         if (hv) ImGui::SetTooltip("%s", room ? tr("Add a receiver: another radio with its own mode") : tr("The most receivers are open"));
     }
-    if (cpuW > 0) {
-        const float cw = ImGui::CalcTextSize(cpu).x;
-        dl->AddText(ImVec2(ImGui::GetWindowPos().x + disp.x - cw - 12 * gUi, y0 + (chipH - ImGui::GetTextLineHeight()) * 0.5f),
-                    ImGui::GetColorU32(gCpuPct > 250 * (float)all.size() / 2 ? pal::warnAmber() : ImVec4(0.6f, 0.6f, 0.6f, 1)), cpu);
-    }
-    ImGui::End();
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(ImVec2(width, h));
     if (closeId) closeReceiver(closeId);
-    (void)first;
 }
+
+struct FirstPrefs : PrefScope { FirstPrefs() : PrefScope(1) {} };   // the tabs belong to the window, not to the receiver that is drawn
 }  // namespace
+
+float receiverTabsHeight(const App& a) { return stripHeight(a); }
+void receiverTabs(float width) { FirstPrefs p; strip(*gFirst, width, stripHeight(*gFirst)); }
+void receiverTabsWindow(ImVec2 pos, float width) {
+    FirstPrefs p;
+    const float h = stripHeight(*gFirst);
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(ImVec2(width, h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+    ImGui::Begin("##rxstrip", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar(2);
+    strip(*gFirst, width, h);
+    ImGui::End();
+}
 
 App* receiverHeard() { return receiverById(gAudio); }
 void receiverHear(int id) { if (receiverById(id)) gAudio = id; }
@@ -341,17 +354,18 @@ void receiversFrame(App& first, ImVec2 disp) {
     sampleCpu();
     if (!receiverById(gSel)) gSel = 1;
     if (!receiverById(gAudio)) gAudio = gSel;
-    const float h = stripHeight(first);
+    const float h = first.touchUi ? stripHeight(first) : 0.f;   // the desktop window draws the tabs itself, under its control row
     const ImVec2 d(disp.x, disp.y - h);
+    const int sel = gSel;   // a click on a tab while drawing counts from the next frame
     for (App* r : receiversAll()) {
         PrefScope ps(r->rxId);
         const bool play = r->rxId == gAudio;
         if (!play && !r->rxForcedMute) { r->rxSavedMuted = r->muted; r->muted = true; r->rxForcedMute = true; }
         else if (play && r->rxForcedMute) { r->muted = r->rxSavedMuted; r->rxForcedMute = false; }
-        drawUI(*r, d, r->rxId == gSel);
+        drawUI(*r, d, r->rxId == sel);
         aeroToolsTick(*r);
     }
-    strip(first, disp, h);
+    if (first.touchUi) receiverTabsWindow(ImVec2(0, disp.y - h), disp.x);
     drawWarning(first);
     acarslog::tick(first);
     tx::tick(first);

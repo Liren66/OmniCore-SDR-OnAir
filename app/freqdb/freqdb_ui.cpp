@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The Frequencies panel: the built-in frequency database (core/include/dect2/channels/freq_db.h, data/frequencies) and the user's own entries.
-// A window (View > Frequencies, Ctrl+Shift+F), an optional tab of the main screen, and the "Known frequencies" drop-down of the Tuner panel.
+// A window (Receive > Frequencies, Ctrl+Shift+F), an optional tab of the main screen, and the "Known frequencies" drop-down of the Tuner panel.
 // Tuning goes through the Memory panel's recall (memory_options.h), so the mode is switched and its tuning applied exactly as a recalled memory does.
+#include "dect2/common/incognito.h"
+#include "../ui/window_groups.h"
 #include "airband/airport_ui.h"
 #include "dect2/common/diag.h"
 #include "../memory/memory_options.h"
@@ -28,7 +30,7 @@ using dect2::FreqQuery;
 struct U {
     char query[64] = "";
     std::string mode, region, category;
-    bool favOnly = false, userOnly = false, loaded = false, tabLoaded = false;
+    bool favOnly = false, userOnly = false, loaded = false;
     std::vector<FreqEntry> all;          // built in, then the user's
     size_t nBuiltin = 0;
     std::vector<FreqEntry> user;
@@ -58,11 +60,11 @@ void saveUser() {
     std::error_code ec;
     const std::string path = userFile(), tmp = path + ".tmp";
     {
-        std::ofstream f(dect2::u8file(tmp), std::ios::binary);
+        dect2::SaveStream f(dect2::u8file(tmp), std::ios::binary);
         f << dect2::freqExportJson(u.user);
         if (!f) { DIAG(419776, "Writing the frequency list %s failed (the folder may be read-only or the disk full), so your entries were not saved.", path.c_str()); say(std::string(tr("Could not save ")) + path, true); return; }
     }
-    std::filesystem::rename(dect2::u8file(tmp), dect2::u8file(path), ec);
+    dect2::saveRename(dect2::u8file(tmp), dect2::u8file(path), ec);
     if (ec) { DIAG(322109, "Replacing the frequency list %s with its new copy failed, so your latest changes were not saved.", path.c_str()); say(std::string(tr("Could not save ")) + path, true); }
 }
 
@@ -157,9 +159,13 @@ std::string bwText(double hz) {
     if (hz >= 1e6) snprintf(b, sizeof b, "%.3g MHz", hz / 1e6); else snprintf(b, sizeof b, "%.4g kHz", hz / 1e3);
     return b;
 }
+// in MHz, at least 3 decimals and no trailing zeros past them: "65.800", "0.0172" (the dotted Hz "65.800.000" had no unit)
 std::string readout(uint64_t hz) {
-    std::string d = std::to_string((unsigned long long)hz), o;
-    for (size_t i = 0; i < d.size(); i++) { if (i && (d.size() - i) % 3 == 0) o += '.'; o += d[i]; }
+    char b[32];
+    snprintf(b, sizeof b, "%.6f", hz / 1e6);
+    std::string o = b;
+    const size_t dot = o.find('.');
+    while (o.size() > dot + 4 && o.back() == '0') o.pop_back();
     return o;
 }
 
@@ -265,7 +271,7 @@ void table(App& a, float h) {
     if (ImGui::BeginTable("##freqtable", 7, tf, ImVec2(0, h))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("*", ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoHide, 24 * gUi);
-        ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthFixed, 112 * gUi);
+        ImGui::TableSetupColumn(tr("Frequency (MHz)"), ImGuiTableColumnFlags_WidthFixed, 112 * gUi);
         ImGui::TableSetupColumn(tr("Mode"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch, 3.f);
         ImGui::TableSetupColumn(tr("Bandwidth"), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 76 * gUi);
@@ -393,12 +399,12 @@ void panelBody(App& a) {
     ImGui::BeginDisabled(u.user.empty());
     if (ImGui::Button(tr("Export CSV..."))) {
         const std::string p = saveFileDialog("onair-frequencies.csv");
-        if (!p.empty()) { std::ofstream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportCsv(u.user); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
+        if (!p.empty()) { dect2::SaveStream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportCsv(u.user); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("Export JSON..."))) {
         const std::string p = saveFileDialog("onair-frequencies.json");
-        if (!p.empty()) { std::ofstream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportJson(u.user); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
+        if (!p.empty()) { dect2::SaveStream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportJson(u.user); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Exports your own entries (not the built-in ones)"));
@@ -407,7 +413,7 @@ void panelBody(App& a) {
         const std::vector<FreqEntry> rows = resultsNow();
         const std::string p = rows.empty() ? std::string() : saveFileDialog("onair-search-results.csv");
         if (rows.empty()) say(tr("Nothing to export: no row matches the search."), true);
-        else if (!p.empty()) { std::ofstream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportCsv(rows); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
+        else if (!p.empty()) { dect2::SaveStream f(dect2::u8file(p), std::ios::binary); f << dect2::freqExportCsv(rows); say(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not save ")) + p, !f); }
     }
     if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Saves the rows now in the table (with the search and the filters applied, built-in and yours) as a CSV file. Import and the Memory panel read it back."));
     ImGui::SameLine(0, 12 * gUi); ImGui::TextDisabled(tr("%zu built in, %zu yours"), u.nBuiltin, u.user.size());
@@ -421,30 +427,13 @@ void freqdbWindow(App& a) {
     ImGuiIO& io = ImGui::GetIO();
     if (inputmap::pressed(inputmap::Action::FreqDbWin)) a.freqOpen = !a.freqOpen;   // Ctrl+Shift+F by default
     (void)io;
-    if (!u.tabLoaded) { u.tabLoaded = true; a.freqTab = a.freqTab || plat::prefs().getB("freqTab", false); }
-    if (!a.freqOpen || freqdbInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
-    firstWindowSize(820 * gUi, 480 * gUi);
-    if (!ImGui::Begin(trw("Frequencies"), &a.freqOpen)) { ImGui::End(); return; }
-    if (!gNoOsWindows) {
-        if (ImGui::SmallButton(tr("Pop out"))) freqdbSetOwnWindow(true);
-        if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Pop out into a window of its own"));
-        ImGui::Separator();
-    }
+    if (!a.freqOpen || frequenciesInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
+    if (!toolTabBegin(a, &App::freqOpen)) { ImGui::End(); return; }
     panelBody(a);
     ImGui::End();
 }
 
 void freqdbPanelBody(App& a) { panelBody(a); }
-
-void freqdbTabItem(App& a) {
-    if (!a.freqTab) return;
-    if (tabItem(N_("Frequencies"), Ic::Doc)) { panelBody(a); ImGui::EndTabItem(); }
-}
-
-void freqdbTabToggle(App& a) {
-    a.freqTab = !a.freqTab;
-    plat::prefs().setB("freqTab", a.freqTab);
-}
 
 // The transmitter's band presets: the known frequencies of one mode (the list row `m`), favourites first. Returns true and sets mhz when one is picked.
 bool freqdbPickMhz(const ModeDef& m, float width, double& mhz) {
@@ -514,7 +503,7 @@ void freqdbLabelSource(std::vector<autolabel::Label>& out) {
     for (const FreqEntry& e : u.all) {
         if (e.name.empty() || e.hz == 0 || e.hz > 12000000000ull) continue;
         autolabel::Label l;
-        l.mhz = (double)e.hz / 1e6; l.text = e.name; l.mode = e.mode; l.src = autolabel::FreqDb; l.bwMhz = e.bwHz > 0 ? e.bwHz / 1e6 : 0;
+        l.mhz = (double)e.hz / 1e6; l.text = e.name.substr(0, e.name.find(" (app default)")); l.mode = e.mode; l.src = autolabel::FreqDb; l.bwMhz = e.bwHz > 0 ? e.bwHz / 1e6 : 0;
         l.detail = e.category + (e.region.empty() ? "" : "  " + e.region);
         l.prio = e.user ? 0.5f : 0.f;
         out.push_back(std::move(l));

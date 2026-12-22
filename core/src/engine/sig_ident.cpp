@@ -79,16 +79,15 @@ Line findLine(const std::vector<float>& P, double fs, double f0, double f1, doub
     // prefix sums over the bins the local means need (circular)
     const int c0 = k0 - W - 1, span = k1 - k0 + 2 * W + 3;
     std::vector<double> cs((size_t)span + 1, 0.0);
-    for (int i = 0; i < span; i++) cs[(size_t)i + 1] = cs[(size_t)i] + P[(size_t)(((c0 + i) % N + N) % N)];
+    for (int i = 0, j = ((c0 % N) + N) % N; i < span; i++) { cs[(size_t)i + 1] = cs[(size_t)i] + P[(size_t)j]; if (++j == N) j = 0; }
     auto sum = [&](int a, int b) { return cs[(size_t)(b - c0 + 1)] - cs[(size_t)(a - c0)]; };   // bins a..b
     double best = 0; int bk = 0;
     for (int k = k0; k <= k1; k++) {
         if (excludeWidth > 0 && std::fabs(k * bin - excludeHz) < excludeWidth) continue;
-        const int kk = (k + N) % N;
-        const double p3 = P[(size_t)kk] + P[(size_t)((kk + 1) % N)] + P[(size_t)((kk + N - 1) % N)];
-        const double around = (sum(k - W, k + W) - sum(k - 2, k + 2)) / (2 * W - 4);
-        const double ratio = p3 / 3 / std::max(1e-30, around);
-        if (ratio > best) { best = ratio; bk = k; }
+        const int kk = k < 0 ? k + N : k;   // k0 > -N/2 and k1 < N/2
+        const double p3 = P[(size_t)kk] + P[(size_t)(kk + 1 == N ? 0 : kk + 1)] + P[(size_t)(kk == 0 ? N - 1 : kk - 1)];
+        const double around = std::max(1e-30, (sum(k - W, k + W) - sum(k - 2, k + 2)) / (2 * W - 4));
+        if (p3 > 3 * best * around) { best = p3 / 3 / around; bk = k; }
     }
     if (best <= 0) return r;
     // parabolic peak on the log spectrum
@@ -101,15 +100,36 @@ Line findLine(const std::vector<float>& P, double fs, double f0, double f1, doub
     return r;
 }
 
-// one-sided [fmin, fmax] line search of a real feature (mean removed), with a look at f/2 and f/3 (the lowest strong one is the rate)
-Line rateLine(const std::vector<float>& feat, double fs, double fmin, double fmax, std::vector<float>* Pout = nullptr) {
-    std::vector<cf32> z(feat.size());
-    double m = 0; size_t c = 0;
-    for (float v : feat) if (v != 0) { m += v; c++; }   // the mean of the samples that are on (0 = off)
-    m /= std::max<size_t>(1, c);
-    for (size_t i = 0; i < feat.size(); i++) z[i] = cf32((float)(feat[i] == 0 ? 0 : feat[i] - m), 0);
-    const auto P = powerSpec(z.data(), z.size());
-    if (Pout) *Pout = P;
+// The power spectra of two real features of the same length (each with its mean removed; 0 = off), from one complex transform: the first is the
+// real part, the second the imaginary one, and the symmetry of a real signal's spectrum tells them apart. Both are brought to the same level
+// first, so that the rounding of the stronger one does not cover the weaker.
+void featureSpecs(const std::vector<float>& a, const std::vector<float>& b, std::vector<float>& Pa, std::vector<float>& Pb) {
+    const size_t N = std::min<size_t>(pow2At(std::max<size_t>(a.size(), 16)), (size_t)1 << 20), n = std::min(a.size(), N);
+    const std::vector<float>* f[2] = {&a, &b};
+    double mean[2], rms[2];
+    for (int j = 0; j < 2; j++) {
+        double m = 0, e = 0; size_t c = 0;
+        for (float v : *f[j]) if (v != 0) { m += v; c++; }   // the mean of the samples that are on
+        m /= std::max<size_t>(1, c);
+        for (size_t i = 0; i < n; i++) if ((*f[j])[i] != 0) { const double d = (*f[j])[i] - m; e += d * d; }
+        mean[j] = m; rms[j] = e > 0 ? std::sqrt(e / (double)n) : 1.0;
+    }
+    std::vector<cf32> z(N, cf32(0, 0));
+    for (size_t i = 0; i < n; i++) z[i] = cf32(a[i] == 0 ? 0.f : (float)((a[i] - mean[0]) / rms[0]), b[i] == 0 ? 0.f : (float)((b[i] - mean[1]) / rms[1]));
+    Fft t((int)N);
+    t.forward(z.data());
+    Pa.resize(N); Pb.resize(N);
+    const float ga = (float)(0.25 * rms[0] * rms[0]), gb = (float)(0.25 * rms[1] * rms[1]);
+    for (size_t k = 0; k <= N / 2; k++) {
+        const size_t o = k == 0 ? 0 : N - k;
+        const cf32 x = z[k], y = std::conj(z[o]);
+        Pa[k] = Pa[o] = ga * std::norm(x + y);
+        Pb[k] = Pb[o] = gb * std::norm(x - y);
+    }
+}
+
+// one-sided [fmin, fmax] line search in the spectrum of a real feature, with a look at f/2 and f/3 (the lowest strong one is the rate)
+Line rateLine(const std::vector<float>& P, double fs, double fmin, double fmax) {
     Line l = findLine(P, fs, fmin, fmax);
     if (!l.ok) return l;
     for (int d = 3; d >= 2; d--) {
@@ -383,16 +403,13 @@ void gate(Work& w, Features& f, double sigBw) {
 void powerLines(Work& w, Features& f) {
     const size_t m = std::min<size_t>(w.y.size(), (size_t)1 << 20);
     std::vector<cf32> z(m);
-    const int pw[4] = {1, 2, 4, 8};
-    for (int j = 0; j < 4; j++) {
-        for (size_t i = 0; i < m; i++) {
-            const cf32 v = w.y[i];
-            const float a = std::abs(v);
-            if (!w.core[i] || a < 1e-12f) { z[i] = 0; continue; }
-            cf32 u = v / a, r = u;
-            for (int q = 1; q < pw[j]; q++) r *= u;
-            z[i] = r;
-        }
+    for (size_t i = 0; i < m; i++) {
+        const cf32 v = w.y[i];
+        const float a2 = std::norm(v);
+        z[i] = !w.core[i] || a2 < 1e-24f ? cf32(0, 0) : v * (1.f / std::sqrt(a2));
+    }
+    for (int j = 0; j < 4; j++) {   // powers 1, 2, 4 and 8: each the square of the one before
+        if (j) for (size_t i = 0; i < m; i++) { const float x = z[i].real(), y = z[i].imag(); z[i] = cf32(x * x - y * y, 2 * x * y); }
         w.P[j] = powerSpec(z.data(), m);
         const Line l = findLine(w.P[j], w.fsd, -w.fsd * 0.48, w.fsd * 0.48);
         f.lineDb[j] = l.ok ? l.db : 0; f.lineHz[j] = l.hz;
@@ -959,16 +976,20 @@ static void denseWindow(const cf32*& x, size_t& n, size_t want) {
 
 static std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double thrDb);
 
-static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o) {
+// The measurement (spectrum, symbol rate, modulation, syncs) does not depend on the frequency, the priors or the verify step: it is made once
+// and ranked once for each of os[0..nos) (they share loHz / hiHz). Each result's ms is its own ranking; sharedMs is the measurement.
+static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, const Options* os, size_t nos, std::chrono::steady_clock::time_point t0, double& sharedMs) {
+    const Options& o0 = os[0];
+    auto elapsedMs = [](std::chrono::steady_clock::time_point a) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); };
     Result R;
     Features& f = R.f;
     const std::vector<Known>& sigs = signatures();
     n = std::min<size_t>(n, (size_t)4 << 20);
-    if (!x || n < 4096 || fs <= 0) { f.why = "too few samples"; return R; }
+    if (!x || n < 4096 || fs <= 0) { f.why = "too few samples"; sharedMs = elapsedMs(t0); return std::vector<Result>(nos, R); }
     f.captureSec = n / fs;
-    const bool region = o.hiHz > o.loHz;
+    const bool region = o0.hiHz > o0.loHz;
     // ---- spectrum (Blackman-Harris, power average) and specx::measure on it
-    const double want = region ? (o.hiHz - o.loHz) / 256 : fs / 4096;
+    const double want = region ? (o0.hiHz - o0.loHz) / 256 : fs / 4096;
     size_t N = pow2At((size_t)std::ceil(fs / std::max(1.0, want)));
     N = std::max<size_t>(512, std::min<size_t>(N, 65536));
     while (N > 256 && N * 8 > n) N >>= 1;
@@ -996,19 +1017,19 @@ static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o)
     specx::SpecView v;
     v.db = db.data(); v.n = (int)N; v.binHz = fs / N; v.f0Hz = -fs / 2; v.enbw = enbw;
     specx::Measure ms;
-    if (region) ms = specx::measure(v, o.loHz, o.hiHz);
+    if (region) ms = specx::measure(v, o0.loHz, o0.hiHz);
     else {
         const auto found = specx::detect(v, 6, 3);
         for (const auto& c : found) if (!ms.valid || c.powerDb > ms.powerDb) ms = c;
     }
-    if (!ms.valid || ms.snrDb < 3) { f.why = "no signal above the noise floor here"; f.mod = ModNoise; R.summary = "nothing but noise"; return R; }
+    if (!ms.valid || ms.snrDb < 3) { f.why = "no signal above the noise floor here"; f.mod = ModNoise; R.summary = "nothing but noise"; sharedMs = elapsedMs(t0); return std::vector<Result>(nos, R); }
     f.centreHz = ms.obwHz > 0 ? ms.obwCentreHz : ms.centreHz;
     f.bw3Hz = ms.bw3Hz; f.bw20Hz = ms.bw20Hz; f.bw26Hz = ms.bw26Hz; f.obwHz = ms.obwHz;
     f.snrDb = ms.snrDb; f.powerDb = ms.powerDb; f.flatTop = ms.flatTop;
     // ---- down to the signal: centre at 0, filtered to its width with some room, about 6 samples per half width
     const double sigW = std::max(std::max(ms.obwHz, ms.bw20AtFloor ? 0.0 : ms.bw20Hz), 4 * v.binHz);
     double half = 0.5 * sigW * 1.15 + 2 * v.binHz;
-    if (region) half = std::min(half, std::max(0.5 * (o.hiHz - o.loHz), 4 * v.binHz));
+    if (region) half = std::min(half, std::max(0.5 * (o0.hiHz - o0.loHz), 4 * v.binHz));
     half = std::min(half, fs / 2);
     Work w;
     const double cut = std::min(half * 1.2, fs / 2);
@@ -1027,7 +1048,7 @@ static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o)
         noiseBw = 2 * cut;
     }
     w.fsd = fs / D;
-    if (w.y.size() < 2048) { f.why = "too short a capture for this signal"; return R; }
+    if (w.y.size() < 2048) { f.why = "too short a capture for this signal"; sharedMs = elapsedMs(t0); return std::vector<Result>(nos, R); }
     w.noise = lin(ms.floorDb) * N / enbw * std::min(1.0, noiseBw / fs);
     gate(w, f, sigW);
     // The measurements that follow cost more than linearly with the number of samples; half a million are plenty (and the duty and the bursts
@@ -1081,7 +1102,8 @@ static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o)
     dm /= std::max<size_t>(1, dn);
     for (size_t i = 0; i < w.d.size(); i++) dsq[i] = w.core[i] ? (float)((w.d[i] - dm) * (w.d[i] - dm)) : 0.f;
     std::vector<float> Pe, Pd;
-    const Line le = rateLine(env, w.fsd, std::max(fmin, 0.25 * sigW), fmax, &Pe), ld = rateLine(dsq, w.fsd, fmin, fmax, &Pd);
+    featureSpecs(env, dsq, Pe, Pd);
+    const Line le = rateLine(Pe, w.fsd, std::max(fmin, 0.25 * sigW), fmax), ld = rateLine(Pd, w.fsd, fmin, fmax);
     // The strongest line is not always the symbol rate (a frame structure, a pattern); the rates of the table are looked at one by one, and one of
     // them with a line of its own wins over a stronger line anywhere else. The higher of two rates with about the same line is taken (a line at half the rate is a harmonic of the data).
     auto tableLines = [&]() {
@@ -1264,7 +1286,6 @@ static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o)
             if (!fskTest(w, f, f.symRate, syms, mid, unit)) syms.clear();
         }
     }
-    f.rfHz = o.rfHz + f.centreHz;
     // ---- spectral shape, constellation, OFDM carrier spacing
     spectralShape(w, f, sigW);
     if (f.envKurt < 1.15 && sigW < 20e3 && f.mod != ModChirp && f.mod != ModCarrier) mfskTones(w, f, sigW);
@@ -1361,219 +1382,231 @@ static Result identifyImpl(const cf32* x, size_t n, double fs, const Options& o)
         }
     }
     sync[SyncSsb] = ssbOk ? 2 : 0; tried[SyncSsb] = true;
-    // ---- rank the table: every rule that can be applied adds what it earns to `sc` and what it could have earned to `mx`; the score is the
-    // share (0 .. 100) of the evidence that holds, so a mode with few measurable traits is not held back by the traits it does not have
-    const double rf = f.rfHz / 1e6;
-    auto atUsual = [&](const Known& k) { return o.rfHz > 0 && k.defMhz > 0 && std::fabs(rf - k.defMhz) <= std::max(0.025, 0.003 * k.defMhz); };
-    for (size_t i = 0; i < sigs.size(); i++) {
-        const Known& k = sigs[i];
-        if (k.sync == SyncRos && !sync[SyncRos]) continue;   // only proposed when its tone grid is found: its width alone fits too much
-        if (k.sync == SyncSsb && !sync[SyncSsb]) continue;   // only proposed when the envelope is speech-like
-        if (k.source == 2) {   // a mode known by its name and usual frequency only: a candidate there, with little weight
-            if (!atUsual(k)) continue;
-            Candidate c;
-            c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = 2; c.sig = (int)i;
-            char t[160];
-            snprintf(t, sizeof t, "%.3f MHz is its usual frequency; nothing is known about its signal (30 of 100)", k.defMhz);
-            c.evidence.push_back(t);
-            c.score = 30;
-            R.cands.push_back(c);
-            continue;
-        }
-        double sc = 0, mx = 0;
-        Candidate c;
-        auto rule = [&](double got, double best, const std::string& text) {
-            sc += got; mx += best;
-            char t[48];
-            snprintf(t, sizeof t, " (%+.0f of %.0f)", got, best);
-            c.evidence.push_back(text + t);
-        };
-        auto F = [](const char* fmt, double a1 = 0, double a2 = 0) { char u[128]; snprintf(u, sizeof u, fmt, a1, a2); return std::string(u); };
-        const std::string mn = modName(f.mod);
-        const bool primary = f.mod == k.mod, accepted = (k.mods >> f.mod) & 1u;
-        if (primary) rule(35, 35, "modulation " + mn + " fits");
-        else if (accepted) rule(25, 35, "modulation " + mn + " is one it can show as");
-        else if (related(f.mod, k.mod)) rule(8, 35, "modulation " + mn + " is related to its own");
-        else rule(-25, 35, "modulation " + mn + " is not what it uses");
-        if (k.rates[0] > 0) {
-            if (k.mod == ModOfdm) {
-                if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
-                    // the useful symbol length the mode uses: the measured one, or a correlation peak at one of the lengths the mode has
-                    double e = 1e9, best = 0, bestTu = 0;
-                    for (double r : k.rates) if (r > 0) { e = std::min(e, std::fabs(f.ofdmTuSec / r - 1)); const double q = oc.at(r); if (q > best) { best = q; bestTu = r; } }
-                    if (e < 0.03) rule(30, 30, F("OFDM useful symbol %.4g us matches", f.ofdmTuSec * 1e6));
-                    else if (best > 12) rule(26, 30, F("OFDM correlation peak at %.4g us, one of its symbol lengths", bestTu * 1e6));
-                    else if (e < 0.08) rule(12, 30, F("OFDM useful symbol %.4g us is close", f.ofdmTuSec * 1e6));
-                    else rule(-12, 30, F("OFDM useful symbol %.4g us does not match", f.ofdmTuSec * 1e6));
-                }
-            } else if (f.symRate > 0) {
-                double e = 1e9;
-                for (double r : k.rates) if (r > 0) e = std::min(e, std::fabs(f.symRate / r - 1));
-                if (e < 0.02) rule(25, 25, F("symbol rate %.0f Bd matches", f.symRate));
-                else if (e < 0.06) rule(12, 25, F("symbol rate %.0f Bd is close", f.symRate));
-                else rule(-15, 25, F("symbol rate %.0f Bd does not match", f.symRate));
-            } else rule(0, 25, F("no symbol rate found, one was expected", 0));
-        }
-        if (k.bw[0] > 0 && f.obwHz > 0) {
-            const bool analog = k.rates[0] <= 0 && (k.mod == ModAm || k.mod == ModFm || k.mod == ModCarrier);   // the audio sets the width: a limit
-            double lr = 1e9;   // |ln(measured / nominal)| of the nearest nominal width
-            for (double b : k.bw) if (b > 0) lr = std::min(lr, std::fabs(std::log(f.obwHz / b)));
-            if (analog) {   // a limit (the audio sets the width), but a carrier far narrower than a wideband mode's channel is not that mode
-                if (f.obwHz > 1.5 * k.bw[0]) rule(-10, 10, F("width %.0f Hz is too wide", f.obwHz));
-                else if (f.obwHz < 0.15 * k.bw[0] && k.mod == ModFm) rule(-10, 10, F("width %.0f Hz is far narrower than this mode", f.obwHz));
-                else rule(10, 10, F("width %.0f Hz fits", f.obwHz));
-            }
-            else if (lr < 0.07) rule(15, 15, F("width %.0f Hz fits", f.obwHz));
-            else if (lr < 0.18) rule(8, 15, F("width %.0f Hz is close", f.obwHz));
-            else if (lr < 0.4) rule(0, 15, F("width %.0f Hz is roughly right", f.obwHz));
-            else if (lr < 1.0) rule(-8, 15, F("width %.0f Hz is off", f.obwHz));
-            else rule(-18, 15, F("width %.0f Hz does not fit", f.obwHz));
-        }
-        if (f.mod == k.mod && (k.mod == ModChirp || (k.mod == ModFm && f.fmPilot))) rule(20, 20, k.mod == ModChirp ? "chirps: nothing else looks like this" : "stereo pilot at 19 kHz");
-        if (k.devOuter > 0 && f.fskLevels) {
-            const double outer = std::max(std::fabs(f.devHz[0]), std::fabs(f.devHz[f.fskLevels - 1]));
-            const double e = std::fabs(outer / k.devOuter - 1);
-            if (e < 0.15) rule(12, 12, F("deviation +-%.0f Hz matches", outer));
-            else if (e < 0.3) rule(5, 12, F("deviation +-%.0f Hz is close", outer));
-            else rule(-8, 12, F("deviation +-%.0f Hz does not match", outer));
-        }
-        if (k.duty == 1) rule(f.duty < 0.7 ? -8 : 6, 6, f.duty < 0.7 ? "bursty, the mode is continuous" : "continuous like the mode");
-        else if (k.duty == 2) rule(f.duty > 0.97 ? -6 : 6, 6, f.duty > 0.97 ? "continuous, the mode is bursty" : "bursty like the mode");
-        if (k.burstMs > 0 && f.bursts >= 3) {
-            const double e = std::fabs(std::log(f.burstMs / k.burstMs));
-            if (e < 0.35) rule(10, 10, F("bursts of %.3g ms match", f.burstMs)); else rule(-6, 10, F("bursts of %.3g ms do not match", f.burstMs));
-        }
-        if (k.periodMs > 0 && f.burstPeriodMs > 0) {
-            const double e = std::fabs(std::log(f.burstPeriodMs / k.periodMs));
-            if (e < 0.1) rule(10, 10, F("burst period %.3g ms matches", f.burstPeriodMs)); else rule(-6, 10, F("burst period %.3g ms does not match", f.burstPeriodMs));
-        }
-        if (k.bands[0] > 0 && o.rfHz > 0) {
-            bool in = false;
-            for (int j = 0; j + 1 < 10 && k.bands[j] > 0; j += 2) if (rf >= k.bands[j] && rf <= k.bands[j + 1]) in = true;
-            if (in) rule(12, 12, F("%.3f MHz is in its band", rf)); else rule(-3, 12, F("%.3f MHz is outside its band", rf));   // a table of bands is never complete: a small penalty
-        }
-        if (k.bands[0] <= 0 && atUsual(k)) rule(12, 12, F("%.3f MHz is the mode's usual frequency", rf));
-        if (k.toneHz > 0 && f.toneSpacingHz > 0) {   // an MFSK tone set
-            const double e = std::fabs(f.toneSpacingHz / k.toneHz - 1);
-            if (e < 0.08) rule(10, 10, F("tones %.4g Hz apart, its tone spacing", f.toneSpacingHz));
-            else rule(-4, 10, F("tones %.4g Hz apart, not its tone spacing", f.toneSpacingHz));
-        }
-        if (f.constOrder > 0) {   // the constellation guess against the mode's own (pi/4-DQPSK: 4 or 8 points, as its two sets alternate)
-            const int want = k.mod == ModBpsk ? 2 : k.mod == ModQpsk ? 4 : k.mod == ModPsk8 ? 8 : k.mod == ModPi4Dqpsk ? 48 : k.mod == ModQam ? 16 : 0;
-            if (want) {
-                const bool ok = f.constOrder == want || (want == 16 && f.constOrder == 64) || (want == 48 && (f.constOrder == 4 || f.constOrder == 8));
-                if (ok) rule(6, 6, F("constellation looks %.0f-point, like its own", f.constOrder));
-                else rule(-4, 6, F("constellation looks %.0f-point, not like its own", f.constOrder));
-            }
-        }
-        if (k.mod == ModOfdm && f.combHz > 0 && f.ofdmSpacingHz > 0) {   // pilots: a comb every whole number of carriers
-            const double q = f.combHz / f.ofdmSpacingHz;
-            if (q > 0.9 && std::fabs(q - std::round(q)) < 0.06) rule(5, 5, F("spectral comb every %.0f carriers (pilots)", std::round(q)));
-        }
-        c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = k.source; c.sig = (int)i;
-        if (k.sync == SyncRos) {
-            c.syncTried = true; c.syncHits = sync[k.sync];
-            rule(c.syncHits >= 2 ? 40 : 15, 40, (c.syncHits >= 2 ? "ROS tone grid: " : "ROS tone grid, few symbols: ") + rosDet.why);
-            c.why = rosDet.name + ", " + k.note;
-        } else if (k.sync == SyncSsb) {
-            c.syncTried = true; c.syncHits = sync[k.sync];
-            rule(40, 40, F("speech-like envelope (power of 5 ms blocks varies %.1f x its mean, kurtosis %.1f)", ssbCv, f.envKurt));
-        } else if (k.sync && tried[k.sync]) {
-            c.syncTried = true; c.syncHits = sync[k.sync];
-            if (c.syncHits >= 2) rule(40, 40, F("frame sync found %.0f times", c.syncHits));
-            else if (c.syncHits == 1) rule(15, 40, F("frame sync found once", 0));
-            else rule(-10, 40, F("frame sync not found", 0));
-        }
-        c.score = std::max(0.0, std::min(100.0, 100.0 * sc / std::max(mx, 70.0)));   // a mode with few measurable traits cannot reach the top: little evidence is little evidence
-        if (c.score >= 20) R.cands.push_back(c);
-    }
-    if (o.usePriors && o.rfHz > 0) applyPriors(R, f);
-    auto byScore = [](const Candidate& a, const Candidate& b) { return a.score > b.score; };
-    std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
-    // ---- verify: the detectors of the best few candidates, each at that mode's own parameters. A frame sync, the burst timing and the
-    // deviation have counted already (they only set the verdict of the check); the symbol clock at the mode's exact rate, the cyclic prefix at
-    // its exact symbol length and the chirp width are finer than the scoring's tolerances and move the score.
-    if (o.verify && !R.cands.empty()) {
-        const int K = std::min<int>(std::max(0, o.verifyTop), (int)R.cands.size());
-        auto lineAt = [&](double r, double tol) {   // the strongest symbol-clock line within r (1 -+ tol): discriminator, envelope
-            double db = 0;
-            if (!Pd.empty()) { const Line a = findLine(Pd, w.fsd, r * (1 - tol), r * (1 + tol)); if (a.ok) db = a.db; }
-            if (!Pe.empty()) { const Line b = findLine(Pe, w.fsd, r * (1 - tol), r * (1 + tol)); if (b.ok) db = std::max(db, b.db); }
-            return db;
-        };
-        for (int i = 0; i < K; i++) {
-            Candidate& c = R.cands[(size_t)i];
-            if (c.sig < 0 || c.source == 2) continue;
-            const Known& k = sigs[(size_t)c.sig];
-            int ok = 0, bad = 0, okScore = 0, badScore = 0;
-            auto note = [&](bool pass, bool scores, const std::string& t) {
-                (pass ? ok : bad)++;
-                if (scores) (pass ? okScore : badScore)++;
-                c.verifyNotes.push_back((pass ? "confirmed: " : "not confirmed: ") + t);
-            };
-            char t[160];
-            if (k.sync && tried[k.sync]) { snprintf(t, sizeof t, "frame sync found %d times", sync[k.sync]); note(sync[k.sync] >= 2, false, t); }
-            if (k.mod == ModOfdm && k.rates[0] > 0 && f.mod == ModOfdm && !oc.mag.empty()) {
-                double best = 0, bt = 0;
-                for (double r : k.rates) if (r > 0) { const double q = oc.at(r); if (q > best) { best = q; bt = r; } }
-                snprintf(t, sizeof t, "cyclic prefix at its symbol length %.4g us (%.1f x the median correlation)", bt * 1e6, best);
-                if (best > 12) note(true, true, t); else if (best < 5) note(false, true, t);
-            }
-            if (k.mod != ModOfdm && k.mod != ModChirp && k.rates[0] > 0 && f.symRate > 0) {
-                double bestDb = 0, bestR = 0;
-                for (double r : k.rates) if (r > fmin && r < fmax) { const double db = lineAt(r, 0.004); if (db > bestDb) { bestDb = db; bestR = r; } }
-                if (bestR > 0) {
-                    snprintf(t, sizeof t, "symbol clock at %s (%.0f dB)", rateText(bestR).c_str(), bestDb);
-                    if (bestDb >= 12 && std::fabs(f.symRate / bestR - 1) < 0.01) note(true, true, t);
-                    else if (bestDb < 6) note(false, true, std::string(t) + ", no clock there");
-                }
-            }
-            if (k.mod == ModChirp) {
-                if (f.mod != ModChirp) note(false, true, "no chirps");
-                else {
-                    bool fit = false;
-                    for (double b : k.bw) if (b > 0 && std::fabs(f.chirpBwHz / b - 1) < 0.1) fit = true;
-                    snprintf(t, sizeof t, "chirps of SF%d, %s wide", f.loraSf, hzText(f.chirpBwHz).c_str());
-                    note(fit, true, std::string(t) + (fit ? "" : ", not its width"));
-                }
-            }
-            if (k.mod == ModFm && f.fmPilot) note(true, false, "19 kHz stereo pilot");
-            if (k.burstMs > 0 && f.bursts >= 3) { snprintf(t, sizeof t, "bursts of %.3g ms (its own %.3g ms)", f.burstMs, k.burstMs); note(std::fabs(std::log(f.burstMs / k.burstMs)) < 0.25, false, t); }
-            if (k.periodMs > 0 && f.burstPeriodMs > 0) { snprintf(t, sizeof t, "frame period %.3g ms (its own %.3g ms)", f.burstPeriodMs, k.periodMs); note(std::fabs(std::log(f.burstPeriodMs / k.periodMs)) < 0.06, false, t); }
-            if (k.devOuter > 0 && f.fskLevels) {
-                const double outer = std::max(std::fabs(f.devHz[0]), std::fabs(f.devHz[f.fskLevels - 1])), e = std::fabs(outer / k.devOuter - 1);
-                snprintf(t, sizeof t, "deviation +-%.0f Hz (its own +-%.0f Hz)", outer, k.devOuter);
-                if (e < 0.1) note(true, false, t); else if (e > 0.4) note(false, false, t);
-            }
-            c.verify = bad ? VerifyFailed : ok ? VerifyConfirmed : c.verifyNotes.empty() ? VerifyNotTried : VerifyInconclusive;
-            const double adj = 4.0 * std::min(okScore, 2) - 8.0 * std::min(badScore, 2);
-            if (adj != 0) {
-                c.score = std::max(0.0, std::min(100.0, c.score + adj));
-                snprintf(t, sizeof t, "verify: %d of its detectors confirmed it, %d did not (%+.0f)", okScore, badScore, adj);
+    sharedMs = elapsedMs(t0);
+    const Result measured = R;
+    std::vector<Result> outs;
+    outs.reserve(nos);
+    for (size_t oi = 0; oi < nos; oi++) {
+        const auto tr = std::chrono::steady_clock::now();
+        const Options& o = os[oi];
+        R = measured;
+        f.rfHz = o.rfHz + f.centreHz;
+        // ---- rank the table: every rule that can be applied adds what it earns to `sc` and what it could have earned to `mx`; the score is the
+        // share (0 .. 100) of the evidence that holds, so a mode with few measurable traits is not held back by the traits it does not have
+        const double rf = f.rfHz / 1e6;
+        auto atUsual = [&](const Known& k) { return o.rfHz > 0 && k.defMhz > 0 && std::fabs(rf - k.defMhz) <= std::max(0.025, 0.003 * k.defMhz); };
+        for (size_t i = 0; i < sigs.size(); i++) {
+            const Known& k = sigs[i];
+            if (k.sync == SyncRos && !sync[SyncRos]) continue;   // only proposed when its tone grid is found: its width alone fits too much
+            if (k.sync == SyncSsb && !sync[SyncSsb]) continue;   // only proposed when the envelope is speech-like
+            if (k.source == 2) {   // a mode known by its name and usual frequency only: a candidate there, with little weight
+                if (!atUsual(k)) continue;
+                Candidate c;
+                c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = 2; c.sig = (int)i;
+                char t[160];
+                snprintf(t, sizeof t, "%.3f MHz is its usual frequency; nothing is known about its signal (30 of 100)", k.defMhz);
                 c.evidence.push_back(t);
+                c.score = 30;
+                R.cands.push_back(c);
+                continue;
             }
+            double sc = 0, mx = 0;
+            Candidate c;
+            auto rule = [&](double got, double best, const std::string& text) {
+                sc += got; mx += best;
+                char t[48];
+                snprintf(t, sizeof t, " (%+.0f of %.0f)", got, best);
+                c.evidence.push_back(text + t);
+            };
+            auto F = [](const char* fmt, double a1 = 0, double a2 = 0) { char u[128]; snprintf(u, sizeof u, fmt, a1, a2); return std::string(u); };
+            const std::string mn = modName(f.mod);
+            const bool primary = f.mod == k.mod, accepted = (k.mods >> f.mod) & 1u;
+            if (primary) rule(35, 35, "modulation " + mn + " fits");
+            else if (accepted) rule(25, 35, "modulation " + mn + " is one it can show as");
+            else if (related(f.mod, k.mod)) rule(8, 35, "modulation " + mn + " is related to its own");
+            else rule(-25, 35, "modulation " + mn + " is not what it uses");
+            if (k.rates[0] > 0) {
+                if (k.mod == ModOfdm) {
+                    if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
+                        // the useful symbol length the mode uses: the measured one, or a correlation peak at one of the lengths the mode has
+                        double e = 1e9, best = 0, bestTu = 0;
+                        for (double r : k.rates) if (r > 0) { e = std::min(e, std::fabs(f.ofdmTuSec / r - 1)); const double q = oc.at(r); if (q > best) { best = q; bestTu = r; } }
+                        if (e < 0.03) rule(30, 30, F("OFDM useful symbol %.4g us matches", f.ofdmTuSec * 1e6));
+                        else if (best > 12) rule(26, 30, F("OFDM correlation peak at %.4g us, one of its symbol lengths", bestTu * 1e6));
+                        else if (e < 0.08) rule(12, 30, F("OFDM useful symbol %.4g us is close", f.ofdmTuSec * 1e6));
+                        else rule(-12, 30, F("OFDM useful symbol %.4g us does not match", f.ofdmTuSec * 1e6));
+                    }
+                } else if (f.symRate > 0) {
+                    double e = 1e9;
+                    for (double r : k.rates) if (r > 0) e = std::min(e, std::fabs(f.symRate / r - 1));
+                    if (e < 0.02) rule(25, 25, F("symbol rate %.0f Bd matches", f.symRate));
+                    else if (e < 0.06) rule(12, 25, F("symbol rate %.0f Bd is close", f.symRate));
+                    else rule(-15, 25, F("symbol rate %.0f Bd does not match", f.symRate));
+                } else rule(0, 25, F("no symbol rate found, one was expected", 0));
+            }
+            if (k.bw[0] > 0 && f.obwHz > 0) {
+                const bool analog = k.rates[0] <= 0 && (k.mod == ModAm || k.mod == ModFm || k.mod == ModCarrier);   // the audio sets the width: a limit
+                double lr = 1e9;   // |ln(measured / nominal)| of the nearest nominal width
+                for (double b : k.bw) if (b > 0) lr = std::min(lr, std::fabs(std::log(f.obwHz / b)));
+                if (analog) {   // a limit (the audio sets the width), but a carrier far narrower than a wideband mode's channel is not that mode
+                    if (f.obwHz > 1.5 * k.bw[0]) rule(-10, 10, F("width %.0f Hz is too wide", f.obwHz));
+                    else if (f.obwHz < 0.15 * k.bw[0] && k.mod == ModFm) rule(-10, 10, F("width %.0f Hz is far narrower than this mode", f.obwHz));
+                    else rule(10, 10, F("width %.0f Hz fits", f.obwHz));
+                }
+                else if (lr < 0.07) rule(15, 15, F("width %.0f Hz fits", f.obwHz));
+                else if (lr < 0.18) rule(8, 15, F("width %.0f Hz is close", f.obwHz));
+                else if (lr < 0.4) rule(0, 15, F("width %.0f Hz is roughly right", f.obwHz));
+                else if (lr < 1.0) rule(-8, 15, F("width %.0f Hz is off", f.obwHz));
+                else rule(-18, 15, F("width %.0f Hz does not fit", f.obwHz));
+            }
+            if (f.mod == k.mod && (k.mod == ModChirp || (k.mod == ModFm && f.fmPilot))) rule(20, 20, k.mod == ModChirp ? "chirps: nothing else looks like this" : "stereo pilot at 19 kHz");
+            if (k.devOuter > 0 && f.fskLevels) {
+                const double outer = std::max(std::fabs(f.devHz[0]), std::fabs(f.devHz[f.fskLevels - 1]));
+                const double e = std::fabs(outer / k.devOuter - 1);
+                if (e < 0.15) rule(12, 12, F("deviation +-%.0f Hz matches", outer));
+                else if (e < 0.3) rule(5, 12, F("deviation +-%.0f Hz is close", outer));
+                else rule(-8, 12, F("deviation +-%.0f Hz does not match", outer));
+            }
+            if (k.duty == 1) rule(f.duty < 0.7 ? -8 : 6, 6, f.duty < 0.7 ? "bursty, the mode is continuous" : "continuous like the mode");
+            else if (k.duty == 2) rule(f.duty > 0.97 ? -6 : 6, 6, f.duty > 0.97 ? "continuous, the mode is bursty" : "bursty like the mode");
+            if (k.burstMs > 0 && f.bursts >= 3) {
+                const double e = std::fabs(std::log(f.burstMs / k.burstMs));
+                if (e < 0.35) rule(10, 10, F("bursts of %.3g ms match", f.burstMs)); else rule(-6, 10, F("bursts of %.3g ms do not match", f.burstMs));
+            }
+            if (k.periodMs > 0 && f.burstPeriodMs > 0) {
+                const double e = std::fabs(std::log(f.burstPeriodMs / k.periodMs));
+                if (e < 0.1) rule(10, 10, F("burst period %.3g ms matches", f.burstPeriodMs)); else rule(-6, 10, F("burst period %.3g ms does not match", f.burstPeriodMs));
+            }
+            if (k.bands[0] > 0 && o.rfHz > 0) {
+                bool in = false;
+                for (int j = 0; j + 1 < 10 && k.bands[j] > 0; j += 2) if (rf >= k.bands[j] && rf <= k.bands[j + 1]) in = true;
+                if (in) rule(12, 12, F("%.3f MHz is in its band", rf)); else rule(-3, 12, F("%.3f MHz is outside its band", rf));   // a table of bands is never complete: a small penalty
+            }
+            if (k.bands[0] <= 0 && atUsual(k)) rule(12, 12, F("%.3f MHz is the mode's usual frequency", rf));
+            if (k.toneHz > 0 && f.toneSpacingHz > 0) {   // an MFSK tone set
+                const double e = std::fabs(f.toneSpacingHz / k.toneHz - 1);
+                if (e < 0.08) rule(10, 10, F("tones %.4g Hz apart, its tone spacing", f.toneSpacingHz));
+                else rule(-4, 10, F("tones %.4g Hz apart, not its tone spacing", f.toneSpacingHz));
+            }
+            if (f.constOrder > 0) {   // the constellation guess against the mode's own (pi/4-DQPSK: 4 or 8 points, as its two sets alternate)
+                const int want = k.mod == ModBpsk ? 2 : k.mod == ModQpsk ? 4 : k.mod == ModPsk8 ? 8 : k.mod == ModPi4Dqpsk ? 48 : k.mod == ModQam ? 16 : 0;
+                if (want) {
+                    const bool ok = f.constOrder == want || (want == 16 && f.constOrder == 64) || (want == 48 && (f.constOrder == 4 || f.constOrder == 8));
+                    if (ok) rule(6, 6, F("constellation looks %.0f-point, like its own", f.constOrder));
+                    else rule(-4, 6, F("constellation looks %.0f-point, not like its own", f.constOrder));
+                }
+            }
+            if (k.mod == ModOfdm && f.combHz > 0 && f.ofdmSpacingHz > 0) {   // pilots: a comb every whole number of carriers
+                const double q = f.combHz / f.ofdmSpacingHz;
+                if (q > 0.9 && std::fabs(q - std::round(q)) < 0.06) rule(5, 5, F("spectral comb every %.0f carriers (pilots)", std::round(q)));
+            }
+            c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = k.source; c.sig = (int)i;
+            if (k.sync == SyncRos) {
+                c.syncTried = true; c.syncHits = sync[k.sync];
+                rule(c.syncHits >= 2 ? 40 : 15, 40, (c.syncHits >= 2 ? "ROS tone grid: " : "ROS tone grid, few symbols: ") + rosDet.why);
+                c.why = rosDet.name + ", " + k.note;
+            } else if (k.sync == SyncSsb) {
+                c.syncTried = true; c.syncHits = sync[k.sync];
+                rule(40, 40, F("speech-like envelope (power of 5 ms blocks varies %.1f x its mean, kurtosis %.1f)", ssbCv, f.envKurt));
+            } else if (k.sync && tried[k.sync]) {
+                c.syncTried = true; c.syncHits = sync[k.sync];
+                if (c.syncHits >= 2) rule(40, 40, F("frame sync found %.0f times", c.syncHits));
+                else if (c.syncHits == 1) rule(15, 40, F("frame sync found once", 0));
+                else rule(-10, 40, F("frame sync not found", 0));
+            }
+            c.score = std::max(0.0, std::min(100.0, 100.0 * sc / std::max(mx, 70.0)));   // a mode with few measurable traits cannot reach the top: little evidence is little evidence
+            if (c.score >= 20) R.cands.push_back(c);
         }
+        if (o.usePriors && o.rfHz > 0) applyPriors(R, f);
+        auto byScore = [](const Candidate& a, const Candidate& b) { return a.score > b.score; };
         std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
+        // ---- verify: the detectors of the best few candidates, each at that mode's own parameters. A frame sync, the burst timing and the
+        // deviation have counted already (they only set the verdict of the check); the symbol clock at the mode's exact rate, the cyclic prefix at
+        // its exact symbol length and the chirp width are finer than the scoring's tolerances and move the score.
+        if (o.verify && !R.cands.empty()) {
+            const int K = std::min<int>(std::max(0, o.verifyTop), (int)R.cands.size());
+            auto lineAt = [&](double r, double tol) {   // the strongest symbol-clock line within r (1 -+ tol): discriminator, envelope
+                double db = 0;
+                if (!Pd.empty()) { const Line a = findLine(Pd, w.fsd, r * (1 - tol), r * (1 + tol)); if (a.ok) db = a.db; }
+                if (!Pe.empty()) { const Line b = findLine(Pe, w.fsd, r * (1 - tol), r * (1 + tol)); if (b.ok) db = std::max(db, b.db); }
+                return db;
+            };
+            for (int i = 0; i < K; i++) {
+                Candidate& c = R.cands[(size_t)i];
+                if (c.sig < 0 || c.source == 2) continue;
+                const Known& k = sigs[(size_t)c.sig];
+                int ok = 0, bad = 0, okScore = 0, badScore = 0;
+                auto note = [&](bool pass, bool scores, const std::string& t) {
+                    (pass ? ok : bad)++;
+                    if (scores) (pass ? okScore : badScore)++;
+                    c.verifyNotes.push_back((pass ? "confirmed: " : "not confirmed: ") + t);
+                };
+                char t[160];
+                if (k.sync && tried[k.sync]) { snprintf(t, sizeof t, "frame sync found %d times", sync[k.sync]); note(sync[k.sync] >= 2, false, t); }
+                if (k.mod == ModOfdm && k.rates[0] > 0 && f.mod == ModOfdm && !oc.mag.empty()) {
+                    double best = 0, bt = 0;
+                    for (double r : k.rates) if (r > 0) { const double q = oc.at(r); if (q > best) { best = q; bt = r; } }
+                    snprintf(t, sizeof t, "cyclic prefix at its symbol length %.4g us (%.1f x the median correlation)", bt * 1e6, best);
+                    if (best > 12) note(true, true, t); else if (best < 5) note(false, true, t);
+                }
+                if (k.mod != ModOfdm && k.mod != ModChirp && k.rates[0] > 0 && f.symRate > 0) {
+                    double bestDb = 0, bestR = 0;
+                    for (double r : k.rates) if (r > fmin && r < fmax) { const double db = lineAt(r, 0.004); if (db > bestDb) { bestDb = db; bestR = r; } }
+                    if (bestR > 0) {
+                        snprintf(t, sizeof t, "symbol clock at %s (%.0f dB)", rateText(bestR).c_str(), bestDb);
+                        if (bestDb >= 12 && std::fabs(f.symRate / bestR - 1) < 0.01) note(true, true, t);
+                        else if (bestDb < 6) note(false, true, std::string(t) + ", no clock there");
+                    }
+                }
+                if (k.mod == ModChirp) {
+                    if (f.mod != ModChirp) note(false, true, "no chirps");
+                    else {
+                        bool fit = false;
+                        for (double b : k.bw) if (b > 0 && std::fabs(f.chirpBwHz / b - 1) < 0.1) fit = true;
+                        snprintf(t, sizeof t, "chirps of SF%d, %s wide", f.loraSf, hzText(f.chirpBwHz).c_str());
+                        note(fit, true, std::string(t) + (fit ? "" : ", not its width"));
+                    }
+                }
+                if (k.mod == ModFm && f.fmPilot) note(true, false, "19 kHz stereo pilot");
+                if (k.burstMs > 0 && f.bursts >= 3) { snprintf(t, sizeof t, "bursts of %.3g ms (its own %.3g ms)", f.burstMs, k.burstMs); note(std::fabs(std::log(f.burstMs / k.burstMs)) < 0.25, false, t); }
+                if (k.periodMs > 0 && f.burstPeriodMs > 0) { snprintf(t, sizeof t, "frame period %.3g ms (its own %.3g ms)", f.burstPeriodMs, k.periodMs); note(std::fabs(std::log(f.burstPeriodMs / k.periodMs)) < 0.06, false, t); }
+                if (k.devOuter > 0 && f.fskLevels) {
+                    const double outer = std::max(std::fabs(f.devHz[0]), std::fabs(f.devHz[f.fskLevels - 1])), e = std::fabs(outer / k.devOuter - 1);
+                    snprintf(t, sizeof t, "deviation +-%.0f Hz (its own +-%.0f Hz)", outer, k.devOuter);
+                    if (e < 0.1) note(true, false, t); else if (e > 0.4) note(false, false, t);
+                }
+                c.verify = bad ? VerifyFailed : ok ? VerifyConfirmed : c.verifyNotes.empty() ? VerifyNotTried : VerifyInconclusive;
+                const double adj = 4.0 * std::min(okScore, 2) - 8.0 * std::min(badScore, 2);
+                if (adj != 0) {
+                    c.score = std::max(0.0, std::min(100.0, c.score + adj));
+                    snprintf(t, sizeof t, "verify: %d of its detectors confirmed it, %d did not (%+.0f)", okScore, badScore, adj);
+                    c.evidence.push_back(t);
+                }
+            }
+            std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
+        }
+        if (R.cands.size() > 6) R.cands.resize(6);
+        calibrate(R);
+        // ---- the summary line
+        std::string s = modName(f.mod);
+        if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
+            char t[96]; snprintf(t, sizeof t, ", Tu %.4g us", f.ofdmTuSec * 1e6); s += t;
+            if (f.ofdmTgSec > 0) { snprintf(t, sizeof t, ", guard 1/%.0f", f.ofdmTuSec / f.ofdmTgSec); s += t; }
+        } else if (f.mod == ModChirp) {
+            char t[64]; snprintf(t, sizeof t, ", SF%d, %s", f.loraSf, hzText(f.chirpBwHz).c_str()); s += t;
+        } else if (f.symRate > 0) s += ", " + rateText(f.symRate);
+        if (f.fskLevels == 4) { char t[64]; snprintf(t, sizeof t, ", +-%.0f / +-%.0f Hz", (f.devHz[2] - f.devHz[1]) / 2, (f.devHz[3] - f.devHz[0]) / 2); s += t; }
+        else if (f.fskLevels == 2) { char t[48]; snprintf(t, sizeof t, ", +-%.0f Hz", (f.devHz[1] - f.devHz[0]) / 2); s += t; }
+        if (f.fmPilot) s += ", stereo pilot";
+        s += ", " + hzText(f.obwHz) + " wide";
+        if (f.duty < 0.97) { char t[64]; snprintf(t, sizeof t, ", bursts (%.0f %% on, %.3g ms)", f.duty * 100, f.burstMs); s += t; }
+        else s += ", continuous";
+        R.summary = s;
+        f.valid = true;
+        R.ms = elapsedMs(tr);
+        outs.push_back(R);
     }
-    if (R.cands.size() > 6) R.cands.resize(6);
-    calibrate(R);
-    // ---- the summary line
-    std::string s = modName(f.mod);
-    if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
-        char t[96]; snprintf(t, sizeof t, ", Tu %.4g us", f.ofdmTuSec * 1e6); s += t;
-        if (f.ofdmTgSec > 0) { snprintf(t, sizeof t, ", guard 1/%.0f", f.ofdmTuSec / f.ofdmTgSec); s += t; }
-    } else if (f.mod == ModChirp) {
-        char t[64]; snprintf(t, sizeof t, ", SF%d, %s", f.loraSf, hzText(f.chirpBwHz).c_str()); s += t;
-    } else if (f.symRate > 0) s += ", " + rateText(f.symRate);
-    if (f.fskLevels == 4) { char t[64]; snprintf(t, sizeof t, ", +-%.0f / +-%.0f Hz", (f.devHz[2] - f.devHz[1]) / 2, (f.devHz[3] - f.devHz[0]) / 2); s += t; }
-    else if (f.fskLevels == 2) { char t[48]; snprintf(t, sizeof t, ", +-%.0f Hz", (f.devHz[1] - f.devHz[0]) / 2); s += t; }
-    if (f.fmPilot) s += ", stereo pilot";
-    s += ", " + hzText(f.obwHz) + " wide";
-    if (f.duty < 0.97) { char t[64]; snprintf(t, sizeof t, ", bursts (%.0f %% on, %.3g ms)", f.duty * 100, f.burstMs); s += t; }
-    else s += ", continuous";
-    R.summary = s;
-    f.valid = true;
-    return R;
+    return outs;
 }
 
 static std::string headlineOf(const Result& R) {
@@ -1621,22 +1654,36 @@ static void addDisplayEmission(Result& R, const cf32* x, size_t n, double fs, co
     if (top && c.confidence >= 0.6) R.verdict = VerdictLikely;
 }
 
-Result identify(const cf32* x, size_t n, double fs, const Options& o) {
+std::vector<Result> identifyEach(const cf32* x, size_t n, double fs, const std::vector<Options>& os) {
+    if (os.empty()) return {};
+    for (const Options& o : os)
+        if (o.loHz != os[0].loHz || o.hiHz != os[0].hiHz) {   // another region is another measurement
+            std::vector<Result> out;
+            for (const Options& p : os) out.push_back(identifyEach(x, n, fs, {p})[0]);
+            return out;
+        }
     const auto t0 = std::chrono::steady_clock::now();
-    Options o2 = o;
-    if (!(o.hiHz > o.loHz)) {   // no region given: the strongest signal, as the detector widens and merges the runs of its spectrum (an FM signal is a comb of lines)
+    std::vector<Options> o2 = os;
+    if (!(os[0].hiHz > os[0].loHz)) {   // no region given: the strongest signal, as the detector widens and merges the runs of its spectrum (an FM signal is a comb of lines)
         const std::vector<Region> regs = detectRegions(x, n, fs, 6);
         const Region* best = nullptr;
         for (const Region& r : regs) if (!best || r.powerDb > best->powerDb) best = &r;
-        if (best) { o2.loHz = best->loHz; o2.hiHz = best->hiHz; }
+        if (best) for (Options& o : o2) { o.loHz = best->loHz; o.hiHz = best->hiHz; }
     }
-    Result R = identifyImpl(x, n, fs, o2);
-    addDisplayEmission(R, x, n, fs, o2);
-    R.headline = headlineOf(R);
-    if (!R.f.valid && !R.cands.empty() && R.cands[0].name == dispem::label()) R.headline = R.cands[0].name + ": " + R.cands[0].why;
-    R.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    return R;
+    double sharedMs = 0;
+    std::vector<Result> out = identifyImpl(x, n, fs, o2.data(), o2.size(), t0, sharedMs);
+    for (size_t i = 0; i < out.size(); i++) {
+        Result& R = out[i];
+        const auto t1 = std::chrono::steady_clock::now();
+        addDisplayEmission(R, x, n, fs, o2[i]);
+        R.headline = headlineOf(R);
+        if (!R.f.valid && !R.cands.empty() && R.cands[0].name == dispem::label()) R.headline = R.cands[0].name + ": " + R.cands[0].why;
+        R.ms += sharedMs + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();   // what identify() alone takes for it
+    }
+    return out;
 }
+
+Result identify(const cf32* x, size_t n, double fs, const Options& o) { return identifyEach(x, n, fs, {o})[0]; }
 
 Memory toMemory(const Candidate& c, const Features& f) {
     Memory m;

@@ -36,14 +36,44 @@
 
 namespace dect2 {
 
+// An OnAir server: the address and the token, a check of both, then the client's threads; the app keeps the server's frequency and mode in
+// step with its own (app_state.cpp remoteSync). The receiver stays the server's: stopping here only disconnects.
+bool Engine::startRemote(const DeviceInfo& dev, const TuneSettings& tune) {
+    std::string host;
+    int port = 0;
+    if (!onairc::splitAddress(dev.nativeArgs, host, port)) {
+        std::lock_guard<std::mutex> lk(noteMu_); startErr_ = "the server's address is not valid";
+        return false;
+    }
+    auto c = std::make_shared<OnAirClient>(host, port, onairToken(dev.nativeArgs));
+    std::string err;
+    if (!c->start(err)) {
+        log("OnAir server " + dev.nativeArgs + ": " + err);
+        DIAG_ERROR(283597, "The OnAir server %s could not be used (%s), so the receiver stays stopped.", dev.nativeArgs.c_str(), err.c_str());
+        std::lock_guard<std::mutex> lk(noteMu_); startErr_ = err;
+        return false;
+    }
+    c->setGain(tune.gainDb);
+    if (tune.rateChosen) c->setSampleRate(tune.sampleRate);
+    c->run(true);
+    { std::lock_guard<std::mutex> lk(remoteMu_); remote_ = std::move(c); }
+    remoteCentreHz_ = 0;
+    rate_ = tune.sampleRate;
+    { std::lock_guard<std::mutex> lk(noteMu_); startErr_.clear(); note_ = "the OnAir server runs the receiver; this computer shows its spectrum and plays its sound"; retuneNote_.clear(); }
+    log("connected to the OnAir server " + dev.nativeArgs);
+    startEpoch_++;
+    remoteOn_ = true;
+    running_ = true;
+    return true;
+}
+
 bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOptions& file) {
     std::lock_guard<std::recursive_mutex> ctl(engineControlMutex());
     stop();
     { std::lock_guard<std::mutex> lk(rxMu_); rxTel_ = RxTelemetry(); }   // the last report of the previous mode must not be shown as this mode's (its seq stays below rxPub_)
+    if (dev.kind == DeviceInfo::Native && dev.board == "onair-server") return startRemote(dev, tune);
     cpuAccounts();   // the receiver's CPU accounts (its number may have changed since the last start)
     noTuneOffset_ = dev.tunesAtDial();   // a sound card or a Hamlib rig's audio has no DC spike to tune off: the signal is where the IF centre puts it (0 Hz)
-    ring_.clear();
-    ring_.resetDropped();
     radioMissing_ = 0; radioMissEvents_ = 0; cpuDropEvents_ = 0; ringDroppedSeen_ = 0; srcLostEvents_ = 0; ringLostSeen_ = 0; lastSrcLostNs_ = 0; cpuCause_ = 0; loopMarks_.clear();
     lastRadioMissNs_ = 0; lastCpuDropNs_ = 0; loadPct_ = 0; cpuPct_ = 0; loadT_ = 0; deliveredPct_ = -1; delivRate_.restart();
     holdDelivery(1000);   // a radio often stutters while its stream starts
@@ -54,7 +84,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         return false;
     }
     if (dev.kind == DeviceInfo::File)
-        src_ = makeFileSource(file.path, file.format, file.sampleRate, file.loop);
+        src_ = makeFileSource(file.path, file.format, file.sampleRate, file.loop, file.offsetBytes, file.endBytes, file.bigEndian);
     else
         src_ = makeSource(dev);
     if (!src_) {
@@ -84,7 +114,12 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     // the spectrum analyser on a HackRF: the radio's own sweep (DECT2_SPECAN_STEPPED=1 steps it like any other radio)
     specanSweep_ = stdMode_.load() == 44 && dev.kind == DeviceInfo::HackRF && !getenv("DECT2_SPECAN_STEPPED");
     { std::lock_guard<std::mutex> lk(noteMu_); startErr_.clear(); }
-    if (!src_->start(hwTune(tune), ring_, err)) {
+    ring_.setCapacity(ringCapacityFor(hwTune(tune).sampleRate));   // by the radio's own rate (offset tuning runs it faster than the mode)
+    ring_.clear();
+    ring_.resetDropped();
+    TuneSettings hw = hwTune(tune);
+    hw.stepSweep = stdMode_.load() == 44 && dev.isRadio() && !specanSweep_;   // the radio sets itself up for many far retunes
+    if (!src_->start(hw, ring_, err)) {
         log("source start failed: " + err + " (" + dev.name + ")");   // the radio the user selected, so a failure names it
         DIAG_ERROR(283584, "The radio %s did not start (%s), so the receiver stays stopped.", dev.name.c_str(), err.c_str());
         { std::lock_guard<std::mutex> lk(noteMu_); startErr_ = err.empty() ? "the radio did not start" : err; }
@@ -141,6 +176,9 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         const double lim = 0.45 * rate_.load();
         decodeShiftHz_ = std::min(lim, std::max(-lim, tune.centerHz - fileCentreHz_.load()));
     } else fileCentreHz_ = 0;
+    drmSearch_ = dev.kind == DeviceInfo::File && std::fabs(decodeShiftHz_.load()) <= 600;   // drmSearchFile(): only while the box is on the centre
+    drmSearchFind_.reset();
+    autoVfoHz_ = 0;
     dcn_.set(rate_.load()); dcn_.reset();
     decodeMix_.set(decodeShiftHz_.load(), rate_.load());   // sticky tuning, mixed just before the receiver (after the offset resampler)
     {
@@ -153,15 +191,19 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     logP1Count_ = 0; logGi_ = -2; logState_ = -1; logFrameSyms_ = 0;
     bwMhz_ = tune.channelBwMhz > 0 ? tune.channelBwMhz : tune.bandwidthMhz; bwActive_ = bwMhz_;   // (a custom capture bandwidth does not change the width of the signal)
     bwDetected_ = 0; bwReset_ = true; bwReq_ = false;
-    // configuring every receiver makes each say its rate line ("Balise: the sample rate is too low", "APRS / Packet: listening...", ...); those
+    // configuring a receiver makes it say its rate line ("Balise: the sample rate is too low", "APRS / Packet: listening...", ...); those
     // are not this mode's, so they stay out of the log (they appeared on every restart after the first, #SARSAT)
     rxLogQuiet_ = true;
+    wantReceivers();
     configureTvReceivers(dev, tune);
     placeNarrowReceivers(dev, tune);
     configureDecoderReceivers(dev, tune);
     configureDataReceivers(dev, tune);
     rxLogQuiet_ = false;
     checkRateAndResetState(dev, tune);
+    rxLogQuiet_ = true;
+    freshenReceivers();
+    rxLogQuiet_ = false;
     announceAndRun(dev, tune);
     return true;
 }
@@ -169,7 +211,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
 // Configures the TV, DAB, FM, DVB-S, DTMB, analog TV and first group of receivers for the current sample rate
 void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
     const double chanBw = tune.channelBwMhz > 0 ? tune.channelBwMhz : tune.bandwidthMhz;   // the signal's channel; a custom capture bandwidth is the radio's, not the channel's
-    rx_.configure(rate_, chanBw);
+    if (wants(rx_)) rx_.configure(rate_, chanBw);
     {   // the resampler on its own thread: live radios on Windows by default (not yet tried elsewhere); DECT2_PIPELINE=0/1 forces it off/on
 #ifdef _WIN32
         bool pipe = src_->realtimeHardware();
@@ -177,49 +219,53 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
         bool pipe = false;
 #endif
         if (const char* e = getenv("DECT2_PIPELINE")) pipe = atoi(e) != 0;
-        rx_.setPipelined(pipe);
+        if (wants(rx_)) rx_.setPipelined(pipe);
     }
-    rxT_.configure(rate_, chanBw);
+    if (wants(rxT_)) rxT_.configure(rate_, chanBw);
     {   // DVB-T: the error correction on its own thread for a live radio, so the analysis thread only demodulates (DECT2_PIPELINE=0/1 forces it)
         bool pipe = src_->realtimeHardware();
         if (const char* e = getenv("DECT2_PIPELINE")) pipe = atoi(e) != 0;
-        rxT_.setPipelined(pipe);
+        if (wants(rxT_)) rxT_.setPipelined(pipe);
     }
-    rxT_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
-    rxA_.configure(rate_);
-    rxA_.setBlocking(!src_->realtimeHardware());
-    rxA_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the ATSC worker thread
-    rxD_.configure(rate_);
-    rxD_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // DMB video, on the receiver thread
-    rxI_.configure(rate_, tune.isdbtBwMhz);
-    rxI_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
-    rxTsb_.configureTsb(rate_, tune.isdbtBwMhz == 7 || tune.isdbtBwMhz == 8 ? tune.isdbtBwMhz : 6, 0);
-    rxTsb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
-    rxFm_.configure(rate_);
-    rxFm_.setStationFinder(lastDev_.kind == DeviceInfo::File || lastDev_.kind == DeviceInfo::Synthetic);   // a live radio stays on the frequency tuned: a weak station is not traded for a strong neighbour
-    if (stdMode_.load() == 7 && !rxFm_.ready()) log("FM needs a sample rate of at least 500 ksps");
-    rxDvbs_.configure(rate_);
-    rxDvbs_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { rxDvbs_.feedTs(pk, n); onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxDvbs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDtmb_.configure(rate_, chanBw);
-    rxDtmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxDtmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCmmb_.configure(rate_, chanBw);
-    rxCmmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxCmmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAtv_.configure(rate_);
-    rxAtv_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDmr_.configure(rate_);
-    rxDmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDrm_.configure(rate_);
-    rxDrm_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAdsb_.configure(rate_);
-    rxAdsb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGnss_.configure(rate_);
-    rxGnss_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGnss_.setClockCompare(dev.isRadio());   // the satellites' UTC against the computer's clock: a radio only (a file or the simulator keeps its own date)
+    if (wants(rxT_)) rxT_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
+    if (wants(rxA_)) rxA_.configure(rate_);
+    if (wants(rxA_)) rxA_.setBlocking(!src_->realtimeHardware());
+    if (wants(rxA_)) rxA_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the ATSC worker thread
+    if (wants(rxD_)) rxD_.configure(rate_);
+    if (wants(rxD_)) rxD_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // DMB video, on the receiver thread
+    if (wants(rxI_)) rxI_.configure(rate_, tune.isdbtBwMhz);
+    if (wants(rxI_)) rxI_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
+    if (wants(rxTsb_)) rxTsb_.configureTsb(rate_, tune.isdbtBwMhz == 7 || tune.isdbtBwMhz == 8 ? tune.isdbtBwMhz : 6, 0);
+    if (wants(rxTsb_)) rxTsb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });
+    if (wants(rxFm_)) rxFm_.configure(rate_);
+    if (wants(rxFm_)) rxFm_.setStationFinder(lastDev_.kind == DeviceInfo::File || lastDev_.kind == DeviceInfo::Synthetic);   // a live radio stays on the frequency tuned: a weak station is not traded for a strong neighbour
+    if (wants(rxFm_) && stdMode_.load() == 7 && !rxFm_.ready()) log("FM needs a sample rate of at least 500 ksps");
+    if (wants(rxDvbs_)) rxDvbs_.configure(rate_);
+    if (wants(rxDvbs_)) rxDvbs_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { rxDvbs_.feedTs(pk, n); onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxDvbs_)) rxDvbs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDtmb_)) rxDtmb_.configure(rate_, chanBw);
+    if (wants(rxDtmb_)) rxDtmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxDtmb_)) rxDtmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCmmb_)) rxCmmb_.configure(rate_, chanBw);
+    if (wants(rxCmmb_)) rxCmmb_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxCmmb_)) rxCmmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAtv_)) rxAtv_.configure(rate_);
+    if (wants(rxAtv_)) rxAtv_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDmr_)) rxDmr_.configure(rate_);
+    if (wants(rxDmr_)) rxDmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDrm_)) rxDrm_.configure(rate_);
+    if (wants(rxDrm_)) rxDrm_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAdsb_)) rxAdsb_.configure(rate_);
+    if (wants(rxAdsb_)) rxAdsb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGnss_)) rxGnss_.configure(rate_);
+    if (wants(rxGnss_)) rxGnss_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGnss_)) rxGnss_.setClockCompare(dev.isRadio());   // the satellites' UTC against the computer's clock: a radio only (a file or the simulator keeps its own date)
+    if (wants(rxA3_)) rxA3_.setPaced(true);
+    if (wants(rxA3_)) rxA3_.configure(rate_);
+    if (wants(rxA3_)) rxA3_.setBlocking(!src_->realtimeHardware());
+    if (wants(rxA3_)) rxA3_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the ATSC 3.0 worker thread
     wide_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    vfo_.configure(rate_);   // multi-VFO: the extra channels follow the capture's rate
+    if (!ensuring_) vfo_.configure(rate_);   // multi-VFO: the extra channels follow the capture's rate
 }
 
 // Gives every narrow-channel receiver the channel offset and centre/dial frequency it needs
@@ -227,667 +273,686 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
     {   // a narrow channel sits tuneOffsetHz away from the radio's centre (a file holds the channel as recorded: no offset)
         const ModeTuning* mto = modeTuning(stdMode_.load());
         const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -mto->tuneOffsetHz : 0.0;
-        for (int wm : WideModes::modes()) wide_.configure(wm, rate_, o);
+        for (int wm : WideModes::modes()) if (std::find(wideReady_.begin(), wideReady_.end(), wm) != wideReady_.end()) wide_.configure(wm, rate_, o);
         // offset tuning: the radio sits offHz_ below, the samples are mixed back to the channel centre (offMix_), so the span centre is the channel's
         { const double wc_ = dev.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune
-        rxSonde_.setSignalOffset(o);
-        rxAis_.setSignalOffset(o);
-        rxAis_.setCenterHz(dev.isRadio() ? radioTune(tune).centerHz : dev.kind == DeviceInfo::File && rate_ >= 5e6 ? fileCentreHz_.load() : 0.0);   // a wide capture holds the long-range channels too
-        rxMarine_.setSignalOffset(o);
-        rxSitor_.setSignalOffset(o);
-        rxAcars_.setSignalOffset(o);
-        if (dev.kind != DeviceInfo::File) rxAcars_.setCenterHz(radioTune(tune).centerHz);   // channel frequencies and the 25 kHz grid come from it
-        rxInmc_.setSignalOffset(o);
-        rxAero_.setSignalOffset(o);
-        rxIridium_.setSignalOffset(o);
-        rxMesh_.setSignalOffset(o);
-        rxPager_.setSignalOffset(o);
-        rxPacket_.setSignalOffset(o);
-        rxHfdig_.setSignalOffset(o);
-        rxHfdig_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial of every FT8 / FT4 / WSPR decode (Band / Dial MHz, PSK Reporter); the multi-band monitor is centred from it
-        rxAirband_.setSignalOffset(o);
-        rxVdl2_.setSignalOffset(o);
-        rxVdl2_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxDme_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channel number of the tuned reply frequency
-        rxAirband_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channels are placed from it
-        rxIsm_.setSignalOffset(o);
-        rxIsm_.setRealtime(dev.kind != DeviceInfo::File);   // a radio: feed() never waits (#542); a file: nothing is dropped
-        rxIsm_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the devices' frequencies
-        rxVor_.setSignalOffset(o);
-        rxVor_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // VOR, localizer, glide slope or marker by the frequency
-        rxNdb_.setSignalOffset(o);
-        rxM17_.setSignalOffset(o);
-        rxHfdl_.setSignalOffset(o);
-        rxHfdl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (tune.centerHz >= 2e6 && tune.centerHz <= 30e6 ? tune.centerHz : 0.0));   // the channels are placed from it; a recording: the frequency entered for it (HFDL is HF), else 8.9 MHz
-        rxCell_.setSignalOffset(o);
-        rxCell_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the cells' EARFCNs
-        rxCw_.setSignalOffset(o);
-        rxDstar_.setSignalOffset(o);
-        rxNxdn_.setSignalOffset(o);
-        rxDpmr_.setSignalOffset(o);
-        rxMac_.setSignalOffset(o);
-        rxMuse_.setSignalOffset(o);
-        rxP25_.setSignalOffset(o);
-        rxGsmr_.setSignalOffset(o);
-        rxGsmr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the carriers' ARFCNs
-        rxTetra_.setSignalOffset(o);
-        rxTetra_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the carriers' frequencies
-        rxPsk_.setSignalOffset(o);
-        rxJs8_.setSignalOffset(o);
-        rxAle_.setSignalOffset(o);
-        rxAle_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial, logged with each call
-        rxOrb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // absolute frequencies and Doppler
-        rxBle_.setSignalOffset(o);
-        rxBtc_.setSignalOffset(o);
-        rxBtc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which 1 MHz channels the capture covers
-        rxBle_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (fileCentreHz_.load() >= 2.38e9 && fileCentreHz_.load() <= 2.5e9 ? fileCentreHz_.load() : 0.0));   // the advertising channel tried first (a recording: its centre in the 2.4 GHz band)
-        rxQo100_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the IF: where the beacons and transponders lie
-        rxTime_.setSignalOffset(o);
-        rxCube_.setSignalOffset(o);
-        rxGs_.setSignalOffset(o);
-        rxGs_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // places the 13 channels
-        rxVdes_.setSignalOffset(o);
-        rxVdes_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // places the ASM channels and the VDE-TER bands
-        rxFlarm_.setSignalOffset(o);
-        rxAdsl_.setSignalOffset(o);
-        rxAvRoad_.setSignalOffset(o);
-        rxX40_.setSignalOffset(o); rxX40_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxAvRoad_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxAdsl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels are in the capture
-        rxDji_.setSignalOffset(o);
-        rxDji_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the bands and frequencies of the signals
-        rxCube_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // names frames after the satellite table
-        rxLr_.setSignalOffset(o);
-        rxLw_.setSignalOffset(o);
-        rxLw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxLs_.setSignalOffset(o);
-        rxPac_.setSignalOffset(o);
-        rxEsg_.setSignalOffset(o);
-        rxRoshf_.setSignalOffset(o);
-        rxSsdv_.setSignalOffset(o);
-        rxEbi_.setSignalOffset(o);
-        rxInmsat_.setSignalOffset(o);
-        rxRc_.setSignalOffset(o);
-        rxXlink_.setSignalOffset(o);
-        for (auto& r : rxCis_) r.setSignalOffset(o);
-        for (auto& r : rxW1a_) r.setSignalOffset(o);
-        rxXlink_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxRc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxNrf_.setSignalOffset(o);
-        rxSens_.setSignalOffset(o);
-        rxBgan_.setSignalOffset(o); rxBgan_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxSfer_.setSignalOffset(o);
-        rxLtpos_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxFbr_.setSignalOffset(o); rxFbr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // Fleet Broadcast: the Doppler shift is searched around this
-        rxAtis_.setSignalOffset(o);
-        rxSelcal_.setSignalOffset(o);
-        rxSelcal_.setDialHz(tune.centerHz);
-        rxFy3a_.setSignalOffset(o);
-        for (auto& w : rxWx_) w.setSignalOffset(o);
-        for (auto& w : rxSd3_) w.setSignalOffset(o);
-        for (auto& h : rxHs_) h.setSignalOffset(o);
-        for (auto& w : rxXb_) w.setSignalOffset(o);
-        rxFy3m_.setSignalOffset(o);
-        for (auto& h : rxHfu_) h.setSignalOffset(o);
-        for (auto& h : rxHfm_) h.setSignalOffset(o);
-        rxRpr_.setSignalOffset(o);
-        rxCats_.setSignalOffset(o);
-        rxMobitex_.setSignalOffset(o);
-        rxSidewalk_.setSignalOffset(o);
-        rxP3i_.setSignalOffset(o);
-        rxThuraya_.setSignalOffset(o);
-        rxThuraya_.setDialFreqHz(tune.centerHz);   // carrier numbers come from the tuned frequency (a recording: the frequency set for it)
-        rxLrfhss_.setSignalOffset(o);
-        rxAuracast_.setSignalOffset(o);
-        rxXf_.setSignalOffset(o);
-        rxXf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxPh2_.setSignalOffset(o);
-        rxPh3_.setSignalOffset(o);
-        rxPh4_.setSignalOffset(o);
-        rxSw_.setSignalOffset(o);
-        rxSw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxInmsat_.setCenterFrequency(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxPskd_.setSignalOffset(o);
-        rxLs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxWs_.setSignalOffset(o);
-        rxEcz_.setSignalOffset(o);
-        rxFpv_.setSignalOffset(o);
-        rxFpv_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels of the plans lie in the capture
-        rxWmb_.setSignalOffset(o);
-        rxWmb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels lie in the capture
-        rxTones_.setSignalOffset(o);
-        rxSar_.setSignalOffset(o);
-        rxMt63_.setSignalOffset(o);
-        rxKaws_.setSignalOffset(o);
-        rxFsq_.setSignalOffset(o);
-        rxIfkp_.setSignalOffset(o);
-        rxCq_.setSignalOffset(o);
-        rxArd_.setSignalOffset(o);
-        rxZw_.setDialHz(tune.centerHz);
-        rxSw_.setDialHz(tune.centerHz);
-        rxZw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxSb_.setSignalOffset(o);
-        rxSatd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxSb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the CSV and the screen
-        rxMs_.setSignalOffset(o);
-        rxGd_.setSignalOffset(o);
-        rxGd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the channel numbers and the CSV
-        rxHrdcp_.setSignalOffset(o);
-        rxHrdcp_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxModeAc_.setSignalOffset(o);
-        rxBt_.setSignalOffset(o);
-        rxMs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the CSV and the screen
-        rxBt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the advertising channel tried first
-        rxWs_.setDialHz(tune.centerHz);   // a file: where its channels are when it does not say
-        rxWs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // where every Wi-SUN channel lies in the band taken in
-        rxZb_.setSignalOffset(o);
-        rxZb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which 802.15.4 channel the radio is on
-        rxTh_.setSignalOffset(o);
-        rxTh_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxNb_.setSignalOffset(o);
-        rxNb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which raster points the radio takes in
-        rxHl_.setSignalOffset(o);
-        rxHl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which HaLow channel the radio is on
-        rxCd_.setSignalOffset(o);
-        rxDw_.setSignalOffset(o);
-        rxDw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which buoy channel the radio is on
-        rxSame_.setSignalOffset(o);
-        rxAnt_.setSignalOffset(o);
-        rxAnt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxDect_.setSignalOffset(o);
-        rxDect_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxTetrapol_.setSignalOffset(o);
-        rxTetrapol_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxKlw_.setSignalOffset(o);
-        rxTdcs_.setSignalOffset(o);
-        rxKlw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxTdcs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxHorus_.setSignalOffset(o);
-        rxHorus_.setCenterHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial (the packets' frequency)
-        rxLbj_.setSignalOffset(o);
-        rxLbj_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxEloran_.setSignalOffset(o);
-        rxEloran_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxNfc_.setSignalOffset(o);
-        rxNfc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxDgps_.setSignalOffset(o);
-        rxFusion_.setSignalOffset(o);
-        rxFusion_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxMilhf_.setSignalOffset(o);
-        rxSbas_.setSignalOffset(o);
-        rxSbas_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxArgos_.setSignalOffset(o);
-        rxArgos_.setDialHz(tune.centerHz);   // a file: the link from where it says it was taken, or the uplink
-        rxSfx_.setSignalOffset(o);
-        rxSfx_.setDialHz(tune.centerHz);
-        rxMilhf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxDgps_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxIsdbs_.setSignalOffset(o);
-        rxDvbsh_.setSignalOffset(o);
-        rxIsdbs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxC2_.setSignalOffset(o);
-        rxC2_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxMpt_.setSignalOffset(o);
-        rxMpt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxLtr_.setSignalOffset(o);
-        rxLtr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxEdacs_.setSignalOffset(o);
-        rxEdacs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxSmartnet_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxSmartnet_.setSignalOffset(o);
-        rxTetraDmo_.setSignalOffset(o);
-        rxOpenSky_.setSignalOffset(o);
-        rxMarineVhf_.setSignalOffset(o);
-        rxMarineVhf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxMarineVhf_.setDialHz(tune.centerHz);   // files: the dial frequency places the channels
-        rxChv_.setSignalOffset(o);
-        rxChv_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
-        rxChv_.setDialHz(tune.centerHz);
-        rxP25p2_.setSignalOffset(o);
-        rxMt_.setSignalOffset(o);
-        rxCd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which part of the HF radar bands the radio is on
-        rxTime_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the station when none is chosen
-        rxWifi_.setSignalOffset(o);
-        rxGeneral_.setSignalOffset(o);
+        if (wants(rxSonde_)) rxSonde_.setSignalOffset(o);
+        if (wants(rxAis_)) rxAis_.setSignalOffset(o);
+        if (wants(rxAis_)) rxAis_.setCenterHz(dev.isRadio() ? radioTune(tune).centerHz : dev.kind == DeviceInfo::File && rate_ >= 5e6 ? fileCentreHz_.load() : 0.0);   // a wide capture holds the long-range channels too
+        if (wants(rxMarine_)) rxMarine_.setSignalOffset(o);
+        if (wants(rxSitor_)) rxSitor_.setSignalOffset(o);
+        if (wants(rxAcars_)) rxAcars_.setSignalOffset(o);
+        if (wants(rxAcars_)) { if (dev.kind != DeviceInfo::File) rxAcars_.setCenterHz(radioTune(tune).centerHz); }   // channel frequencies and the 25 kHz grid come from it
+        if (wants(rxInmc_)) rxInmc_.setSignalOffset(o);
+        if (wants(rxAero_)) rxAero_.setSignalOffset(o);
+        if (wants(rxIridium_)) rxIridium_.setSignalOffset(o);
+        if (wants(rxMesh_)) rxMesh_.setSignalOffset(o);
+        if (wants(rxPager_)) rxPager_.setSignalOffset(o);
+        if (wants(rxPacket_)) rxPacket_.setSignalOffset(o);
+        if (wants(rxHfdig_)) rxHfdig_.setSignalOffset(o);
+        if (wants(rxHfdig_)) rxHfdig_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial of every FT8 / FT4 / WSPR decode (Band / Dial MHz, PSK Reporter); the multi-band monitor is centred from it
+        if (wants(rxAirband_)) rxAirband_.setSignalOffset(o);
+        if (wants(rxVdl2_)) rxVdl2_.setSignalOffset(o);
+        if (wants(rxVdl2_)) rxVdl2_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxDme_)) rxDme_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channel number of the tuned reply frequency
+        if (wants(rxAirband_)) rxAirband_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channels are placed from it
+        if (wants(rxIsm_)) rxIsm_.setSignalOffset(o);
+        if (wants(rxIsm_)) rxIsm_.setRealtime(dev.kind != DeviceInfo::File);   // a radio: feed() never waits (#542); a file: nothing is dropped
+        if (wants(rxIsm_)) rxIsm_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the devices' frequencies
+        if (wants(rxVor_)) rxVor_.setSignalOffset(o);
+        if (wants(rxVor_)) rxVor_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // VOR, localizer, glide slope or marker by the frequency
+        if (wants(rxNdb_)) rxNdb_.setSignalOffset(o);
+        if (wants(rxM17_)) rxM17_.setSignalOffset(o);
+        if (wants(rxHfdl_)) rxHfdl_.setSignalOffset(o);
+        if (wants(rxHfdl_)) rxHfdl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (tune.centerHz >= 2e6 && tune.centerHz <= 30e6 ? tune.centerHz : 0.0));   // the channels are placed from it; a recording: the frequency entered for it (HFDL is HF), else 8.9 MHz
+        if (wants(rxCell_)) rxCell_.setSignalOffset(o);
+        if (wants(rxCell_)) rxCell_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the cells' EARFCNs
+        if (wants(rxCw_)) rxCw_.setSignalOffset(o);
+        if (wants(rxDstar_)) rxDstar_.setSignalOffset(o);
+        if (wants(rxNxdn_)) rxNxdn_.setSignalOffset(o);
+        if (wants(rxDpmr_)) rxDpmr_.setSignalOffset(o);
+        if (wants(rxMac_)) rxMac_.setSignalOffset(o);
+        if (wants(rxMuse_)) rxMuse_.setSignalOffset(o);
+        if (wants(rxP25_)) rxP25_.setSignalOffset(o);
+        if (wants(rxGsmr_)) rxGsmr_.setSignalOffset(o);
+        if (wants(rxGsmr_)) rxGsmr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the carriers' ARFCNs
+        if (wants(rxTetra_)) rxTetra_.setSignalOffset(o);
+        if (wants(rxTetra_)) rxTetra_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the carriers' frequencies
+        if (wants(rxPsk_)) rxPsk_.setSignalOffset(o);
+        if (wants(rxJs8_)) rxJs8_.setSignalOffset(o);
+        if (wants(rxAle_)) rxAle_.setSignalOffset(o);
+        if (wants(rxAle_)) rxAle_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial, logged with each call
+        if (wants(rxOrb_)) rxOrb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // absolute frequencies and Doppler
+        if (wants(rxBle_)) rxBle_.setSignalOffset(o);
+        if (wants(rxBtc_)) rxBtc_.setSignalOffset(o);
+        if (wants(rxBtc_)) rxBtc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which 1 MHz channels the capture covers
+        if (wants(rxBle_)) rxBle_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (fileCentreHz_.load() >= 2.38e9 && fileCentreHz_.load() <= 2.5e9 ? fileCentreHz_.load() : 0.0));   // the advertising channel tried first (a recording: its centre in the 2.4 GHz band)
+        if (wants(rxQo100_)) rxQo100_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the IF: where the beacons and transponders lie
+        if (wants(rxTime_)) rxTime_.setSignalOffset(o);
+        if (wants(rxCube_)) rxCube_.setSignalOffset(o);
+        if (wants(rxGs_)) rxGs_.setSignalOffset(o);
+        if (wants(rxGs_)) rxGs_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // places the 13 channels
+        if (wants(rxVdes_)) rxVdes_.setSignalOffset(o);
+        if (wants(rxVdes_)) rxVdes_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // places the ASM channels and the VDE-TER bands
+        if (wants(rxFlarm_)) rxFlarm_.setSignalOffset(o);
+        if (wants(rxAdsl_)) rxAdsl_.setSignalOffset(o);
+        if (wants(rxAvRoad_)) rxAvRoad_.setSignalOffset(o);
+        if (wants(rxX40_)) { rxX40_.setSignalOffset(o); rxX40_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0); }
+        if (wants(rxAvRoad_)) rxAvRoad_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxAdsl_)) rxAdsl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels are in the capture
+        if (wants(rxDji_)) rxDji_.setSignalOffset(o);
+        if (wants(rxDji_)) rxDji_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the bands and frequencies of the signals
+        if (wants(rxCube_)) rxCube_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // names frames after the satellite table
+        if (wants(rxLr_)) rxLr_.setSignalOffset(o);
+        if (wants(rxLw_)) rxLw_.setSignalOffset(o);
+        if (wants(rxLw_)) rxLw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxLs_)) rxLs_.setSignalOffset(o);
+        if (wants(rxPac_)) rxPac_.setSignalOffset(o);
+        if (wants(rxEsg_)) rxEsg_.setSignalOffset(o);
+        if (wants(rxRoshf_)) rxRoshf_.setSignalOffset(o);
+        if (wants(rxSsdv_)) rxSsdv_.setSignalOffset(o);
+        if (wants(rxEbi_)) rxEbi_.setSignalOffset(o);
+        if (wants(rxInmsat_)) rxInmsat_.setSignalOffset(o);
+        if (wants(rxRc_)) rxRc_.setSignalOffset(o);
+        if (wants(rxXlink_)) rxXlink_.setSignalOffset(o);
+        for (auto& r : rxCis_) if (wants(r)) r.setSignalOffset(o);
+        for (auto& r : rxW1a_) if (wants(r)) r.setSignalOffset(o);
+        if (wants(rxXlink_)) rxXlink_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxRc_)) rxRc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxNrf_)) rxNrf_.setSignalOffset(o);
+        if (wants(rxSens_)) rxSens_.setSignalOffset(o);
+        if (wants(rxBgan_)) { rxBgan_.setSignalOffset(o); rxBgan_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0); }
+        if (wants(rxSfer_)) rxSfer_.setSignalOffset(o);
+        if (wants(rxLtpos_)) rxLtpos_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxFbr_)) { rxFbr_.setSignalOffset(o); rxFbr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0); }   // Fleet Broadcast: the Doppler shift is searched around this
+        if (wants(rxAtis_)) rxAtis_.setSignalOffset(o);
+        if (wants(rxSelcal_)) rxSelcal_.setSignalOffset(o);
+        if (wants(rxSelcal_)) rxSelcal_.setDialHz(tune.centerHz);
+        if (wants(rxFy3a_)) rxFy3a_.setSignalOffset(o);
+        for (auto& w : rxWx_) if (wants(w)) w.setSignalOffset(o);
+        for (auto& w : rxSd3_) if (wants(w)) w.setSignalOffset(o);
+        for (auto& h : rxHs_) if (wants(h)) h.setSignalOffset(o);
+        for (auto& w : rxXb_) if (wants(w)) w.setSignalOffset(o);
+        if (wants(rxFy3m_)) rxFy3m_.setSignalOffset(o);
+        for (auto& h : rxHfu_) if (wants(h)) h.setSignalOffset(o);
+        for (auto& h : rxHfm_) if (wants(h)) h.setSignalOffset(o);
+        if (wants(rxRpr_)) rxRpr_.setSignalOffset(o);
+        if (wants(rxCats_)) rxCats_.setSignalOffset(o);
+        if (wants(rxMobitex_)) rxMobitex_.setSignalOffset(o);
+        if (wants(rxSidewalk_)) rxSidewalk_.setSignalOffset(o);
+        if (wants(rxP3i_)) rxP3i_.setSignalOffset(o);
+        if (wants(rxThuraya_)) rxThuraya_.setSignalOffset(o);
+        if (wants(rxThuraya_)) rxThuraya_.setDialFreqHz(tune.centerHz);   // carrier numbers come from the tuned frequency (a recording: the frequency set for it)
+        if (wants(rxDtr_)) rxDtr_.setSignalOffset(o);
+        if (wants(rxDtr_)) rxDtr_.setDialFreqHz(tune.centerHz);
+        if (wants(rxLrfhss_)) rxLrfhss_.setSignalOffset(o);
+        if (wants(rxAuracast_)) rxAuracast_.setSignalOffset(o);
+        if (wants(rxXf_)) rxXf_.setSignalOffset(o);
+        if (wants(rxXf_)) rxXf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxPh2_)) rxPh2_.setSignalOffset(o);
+        if (wants(rxPh3_)) rxPh3_.setSignalOffset(o);
+        if (wants(rxPh4_)) rxPh4_.setSignalOffset(o);
+        if (wants(rxSw_)) rxSw_.setSignalOffset(o);
+        if (wants(rxSw_)) rxSw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxInmsat_)) rxInmsat_.setCenterFrequency(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxPskd_)) rxPskd_.setSignalOffset(o);
+        if (wants(rxLs_)) rxLs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxWs_)) rxWs_.setSignalOffset(o);
+        if (wants(rxEcz_)) rxEcz_.setSignalOffset(o);
+        if (wants(rxFpv_)) rxFpv_.setSignalOffset(o);
+        if (wants(rxFpv_)) rxFpv_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels of the plans lie in the capture
+        if (wants(rxWmb_)) rxWmb_.setSignalOffset(o);
+        if (wants(rxWmb_)) rxWmb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels lie in the capture
+        if (wants(rxTones_)) rxTones_.setSignalOffset(o);
+        if (wants(rxSar_)) rxSar_.setSignalOffset(o);
+        if (wants(rxMt63_)) rxMt63_.setSignalOffset(o);
+        if (wants(rxKaws_)) rxKaws_.setSignalOffset(o);
+        if (wants(rxFsq_)) rxFsq_.setSignalOffset(o);
+        if (wants(rxIfkp_)) rxIfkp_.setSignalOffset(o);
+        if (wants(rxCq_)) rxCq_.setSignalOffset(o);
+        if (wants(rxArd_)) rxArd_.setSignalOffset(o);
+        if (wants(rxZw_)) rxZw_.setDialHz(tune.centerHz);
+        if (wants(rxSw_)) rxSw_.setDialHz(tune.centerHz);
+        if (wants(rxZw_)) rxZw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxSb_)) rxSb_.setSignalOffset(o);
+        if (wants(rxSatd_)) rxSatd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxSb_)) rxSb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the CSV and the screen
+        if (wants(rxMs_)) rxMs_.setSignalOffset(o);
+        if (wants(rxGd_)) rxGd_.setSignalOffset(o);
+        if (wants(rxGd_)) rxGd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the channel numbers and the CSV
+        if (wants(rxHrdcp_)) rxHrdcp_.setSignalOffset(o);
+        if (wants(rxHrdcp_)) rxHrdcp_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxModeAc_)) rxModeAc_.setSignalOffset(o);
+        if (wants(rxBt_)) rxBt_.setSignalOffset(o);
+        if (wants(rxMs_)) rxMs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // for the CSV and the screen
+        if (wants(rxBt_)) rxBt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the advertising channel tried first
+        if (wants(rxWs_)) rxWs_.setDialHz(tune.centerHz);   // a file: where its channels are when it does not say
+        if (wants(rxWs_)) rxWs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // where every Wi-SUN channel lies in the band taken in
+        if (wants(rxZb_)) rxZb_.setSignalOffset(o);
+        if (wants(rxZb_)) rxZb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which 802.15.4 channel the radio is on
+        if (wants(rxTh_)) rxTh_.setSignalOffset(o);
+        if (wants(rxTh_)) rxTh_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxNb_)) rxNb_.setSignalOffset(o);
+        if (wants(rxNb_)) rxNb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which raster points the radio takes in
+        if (wants(rxHl_)) rxHl_.setSignalOffset(o);
+        if (wants(rxHl_)) rxHl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which HaLow channel the radio is on
+        if (wants(rxCd_)) rxCd_.setSignalOffset(o);
+        if (wants(rxDw_)) rxDw_.setSignalOffset(o);
+        if (wants(rxDw_)) rxDw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which buoy channel the radio is on
+        if (wants(rxSame_)) rxSame_.setSignalOffset(o);
+        if (wants(rxAnt_)) rxAnt_.setSignalOffset(o);
+        if (wants(rxAnt_)) rxAnt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxDect_)) rxDect_.setSignalOffset(o);
+        if (wants(rxDect_)) rxDect_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxTetrapol_)) rxTetrapol_.setSignalOffset(o);
+        if (wants(rxTetrapol_)) rxTetrapol_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxKlw_)) rxKlw_.setSignalOffset(o);
+        if (wants(rxTdcs_)) rxTdcs_.setSignalOffset(o);
+        if (wants(rxKlw_)) rxKlw_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxTdcs_)) rxTdcs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxHorus_)) rxHorus_.setSignalOffset(o);
+        if (wants(rxHorus_)) rxHorus_.setCenterHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the dial (the packets' frequency)
+        if (wants(rxLbj_)) rxLbj_.setSignalOffset(o);
+        if (wants(rxLbj_)) rxLbj_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxEloran_)) rxEloran_.setSignalOffset(o);
+        if (wants(rxEloran_)) rxEloran_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxNfc_)) rxNfc_.setSignalOffset(o);
+        if (wants(rxNfc_)) rxNfc_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxDgps_)) rxDgps_.setSignalOffset(o);
+        if (wants(rxFusion_)) rxFusion_.setSignalOffset(o);
+        if (wants(rxFusion_)) rxFusion_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxMilhf_)) rxMilhf_.setSignalOffset(o);
+        if (wants(rxSbas_)) rxSbas_.setSignalOffset(o);
+        if (wants(rxSbas_)) rxSbas_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxArgos_)) rxArgos_.setSignalOffset(o);
+        if (wants(rxArgos_)) rxArgos_.setDialHz(tune.centerHz);   // a file: the link from where it says it was taken, or the uplink
+        if (wants(rxSfx_)) rxSfx_.setSignalOffset(o);
+        if (wants(rxSfx_)) rxSfx_.setDialHz(tune.centerHz);
+        if (wants(rxMilhf_)) rxMilhf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxDgps_)) rxDgps_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxIsdbs_)) rxIsdbs_.setSignalOffset(o);
+        if (wants(rxDvbsh_)) rxDvbsh_.setSignalOffset(o);
+        if (wants(rxIsdbs_)) rxIsdbs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxC2_)) rxC2_.setSignalOffset(o);
+        if (wants(rxC2_)) rxC2_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxMpt_)) rxMpt_.setSignalOffset(o);
+        if (wants(rxMpt_)) rxMpt_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxLtr_)) rxLtr_.setSignalOffset(o);
+        if (wants(rxLtr_)) rxLtr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxEdacs_)) rxEdacs_.setSignalOffset(o);
+        if (wants(rxEdacs_)) rxEdacs_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxSmartnet_)) rxSmartnet_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxSmartnet_)) rxSmartnet_.setSignalOffset(o);
+        if (wants(rxTetraDmo_)) rxTetraDmo_.setSignalOffset(o);
+        if (wants(rxOpenSky_)) rxOpenSky_.setSignalOffset(o);
+        if (wants(rxMarineVhf_)) rxMarineVhf_.setSignalOffset(o);
+        if (wants(rxMarineVhf_)) rxMarineVhf_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxMarineVhf_)) rxMarineVhf_.setDialHz(tune.centerHz);   // files: the dial frequency places the channels
+        if (wants(rxChv_)) rxChv_.setSignalOffset(o);
+        if (wants(rxChv_)) rxChv_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+        if (wants(rxChv_)) rxChv_.setDialHz(tune.centerHz);
+        if (wants(rxP25p2_)) rxP25p2_.setSignalOffset(o);
+        if (wants(rxMt_)) rxMt_.setSignalOffset(o);
+        if (wants(rxCd_)) rxCd_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which part of the HF radar bands the radio is on
+        if (wants(rxTime_)) rxTime_.setDialHz(dev.kind != DeviceInfo::File ? tune.centerHz : 0.0);   // the station when none is chosen
+        if (wants(rxWifi_)) rxWifi_.setSignalOffset(o);
+        if (wants(rxGeneral_)) rxGeneral_.setSignalOffset(o);
         for (auto& g : extraGeneral_) g.setSignalOffset(o);
-        rxRid_.setSignalOffset(o);
+        if (wants(rxRid_)) rxRid_.setSignalOffset(o);
         // which BLE and Wi-Fi channels lie in the band; a recording: its centre (the frequency entered for it) when that is in the 2.4 GHz band,
         // since the BLE whitening and the channel offsets follow from it (with no centre the receiver assumed a channel on the centre)
         const double fc = fileCentreHz_.load(), fc24 = fc >= 2.38e9 && fc <= 2.5e9 ? fc : 0.0;
-        rxRid_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);
-        rxEspnow_.setSignalOffset(o);
-        rxEspnow_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);   // a recording: the channel from its centre when that is in the band
-        rxMeteor_.setSignalOffset(o);
-        rxNr_.setSignalOffset(o);
+        if (wants(rxRid_)) rxRid_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);
+        if (wants(rxEspnow_)) rxEspnow_.setSignalOffset(o);
+        if (wants(rxEspnow_)) rxEspnow_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : fc24);   // a recording: the channel from its centre when that is in the band
+        if (wants(rxMeteor_)) rxMeteor_.setSignalOffset(o);
+        if (wants(rxNr_)) rxNr_.setSignalOffset(o);
         // the sync raster points searched; a recording: its centre (the frequency entered for it) when it is in the NR bands (with none, only the
         // dial was searched and an SSB on a raster point off the centre was never found)
-        { const double fcn = fileCentreHz_.load(); rxNr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (fcn >= 400e6 && fcn <= 7.2e9 ? fcn : 0.0)); }
-        rxGoes_.setSignalOffset(o);
-        rxEl_.setSignalOffset(o);
-        rxGkL_.setSignalOffset(o);
-        rxGkH_.setSignalOffset(o);
-        rxFy_.setSignalOffset(o);
-        rxVdl4_.setSignalOffset(o);
-        rxHrpt_.setSignalOffset(o);
-        rxWifi_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channel noted with each network
+        if (wants(rxNr_)) { const double fcn = fileCentreHz_.load(); rxNr_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (fcn >= 400e6 && fcn <= 7.2e9 ? fcn : 0.0)); }
+        if (wants(rxGoes_)) rxGoes_.setSignalOffset(o);
+        if (wants(rxEl_)) rxEl_.setSignalOffset(o);
+        if (wants(rxGkL_)) rxGkL_.setSignalOffset(o);
+        if (wants(rxGkH_)) rxGkH_.setSignalOffset(o);
+        if (wants(rxFy_)) rxFy_.setSignalOffset(o);
+        if (wants(rxVdl4_)) rxVdl4_.setSignalOffset(o);
+        if (wants(rxHrpt_)) rxHrpt_.setSignalOffset(o);
+        if (wants(rxWifi_)) rxWifi_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // the channel noted with each network
     }
 }
 
 // Configures the narrow-channel decoders (sondes, ais, acars... tetra, psk, spectrum tools, astro, ...) with their log callbacks
 void Engine::configureDecoderReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
-    rxSonde_.configure(rate_);
-    rxSonde_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAis_.configure(rate_);
-    rxAis_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMarine_.setAudioInput(dev.kind == DeviceInfo::Audio);   // a sound card or WAV gives the demodulated audio itself (VHF DSC tones), a radio gives an FM channel
-    rxMarine_.configure(rate_);
-    rxMarine_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAcars_.configure(rate_);
-    rxAcars_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxInmc_.configure(rate_);
-    rxInmc_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAero_.configure(rate_);
-    rxAero_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIridium_.configure(rate_);
-    rxIridium_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMesh_.configure(rate_);
-    rxMesh_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHdr_.configure(rate_);
-    rxHdr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCdr_.configure(rate_);
-    rxCdr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPager_.configure(rate_);
-    rxPager_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPacket_.configure(rate_);
-    rxPacket_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHfdig_.configure(rate_);
-    rxHfdig_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAirband_.configure(rate_);
-    rxVdl2_.configure(rate_);
-    rxVdl2_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAirband_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIsm_.configure(rate_);
-    rxIsm_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxVor_.configure(rate_);
-    rxVor_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNdb_.configure(rate_);
-    rxNdb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSitor_.configure(rate_);
-    rxSitor_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDme_.configure(rate_);
-    rxDme_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxM17_.configure(rate_);
-    rxHfdl_.configure(rate_);
-    rxHfdl_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxM17_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCell_.configure(rate_);
-    rxCell_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCw_.configure(rate_);
-    rxCw_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDstar_.configure(rate_);
-    rxDstar_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNxdn_.configure(rate_);
-    rxDpmr_.configure(rate_);
-    rxDpmr_.setChannel(tune.centerHz / 1e6);   // the PMR446 channel it sits on (the scan steps from there)
-    rxDpmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMac_.configure(rate_);
-    rxMac_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNxdn_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxP25_.configure(rate_);
-    rxP25_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGsmr_.configure(rate_);
-    rxGsmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTetra_.configure(rate_);
-    rxTetra_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSonde_)) rxSonde_.configure(rate_);
+    if (wants(rxSonde_)) rxSonde_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAis_)) rxAis_.configure(rate_);
+    if (wants(rxAis_)) rxAis_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMarine_)) rxMarine_.setAudioInput(dev.kind == DeviceInfo::Audio);   // a sound card or WAV gives the demodulated audio itself (VHF DSC tones), a radio gives an FM channel
+    if (wants(rxMarine_)) rxMarine_.configure(rate_);
+    if (wants(rxMarine_)) rxMarine_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAcars_)) rxAcars_.configure(rate_);
+    if (wants(rxAcars_)) rxAcars_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxInmc_)) rxInmc_.configure(rate_);
+    if (wants(rxInmc_)) rxInmc_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAero_)) rxAero_.configure(rate_);
+    if (wants(rxAero_)) rxAero_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIridium_)) rxIridium_.configure(rate_);
+    if (wants(rxIridium_)) rxIridium_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMesh_)) rxMesh_.configure(rate_);
+    if (wants(rxMesh_)) rxMesh_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHdr_)) rxHdr_.configure(rate_);
+    if (wants(rxHdr_)) rxHdr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCdr_)) rxCdr_.configure(rate_);
+    if (wants(rxCdr_)) rxCdr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPager_)) rxPager_.configure(rate_);
+    if (wants(rxPager_)) rxPager_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPacket_)) rxPacket_.configure(rate_);
+    if (wants(rxPacket_)) rxPacket_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHfdig_)) rxHfdig_.configure(rate_);
+    if (wants(rxHfdig_)) rxHfdig_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAirband_)) rxAirband_.configure(rate_);
+    if (wants(rxVdl2_)) rxVdl2_.configure(rate_);
+    if (wants(rxVdl2_)) rxVdl2_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAirband_)) rxAirband_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIsm_)) rxIsm_.configure(rate_);
+    if (wants(rxIsm_)) rxIsm_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxVor_)) rxVor_.configure(rate_);
+    if (wants(rxVor_)) rxVor_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNdb_)) rxNdb_.configure(rate_);
+    if (wants(rxNdb_)) rxNdb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSitor_)) rxSitor_.configure(rate_);
+    if (wants(rxSitor_)) rxSitor_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDme_)) rxDme_.configure(rate_);
+    if (wants(rxDme_)) rxDme_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxM17_)) rxM17_.configure(rate_);
+    if (wants(rxHfdl_)) rxHfdl_.configure(rate_);
+    if (wants(rxHfdl_)) rxHfdl_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxM17_)) rxM17_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCell_)) rxCell_.configure(rate_);
+    if (wants(rxCell_)) rxCell_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCw_)) rxCw_.configure(rate_);
+    if (wants(rxCw_)) rxCw_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDstar_)) rxDstar_.configure(rate_);
+    if (wants(rxDstar_)) rxDstar_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNxdn_)) rxNxdn_.configure(rate_);
+    if (wants(rxDpmr_)) rxDpmr_.configure(rate_);
+    if (wants(rxDpmr_)) rxDpmr_.setChannel(tune.centerHz / 1e6);   // the PMR446 channel it sits on (the scan steps from there)
+    if (wants(rxDpmr_)) rxDpmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMac_)) rxMac_.configure(rate_);
+    if (wants(rxMac_)) rxMac_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNxdn_)) rxNxdn_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxP25_)) rxP25_.configure(rate_);
+    if (wants(rxP25_)) rxP25_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGsmr_)) rxGsmr_.configure(rate_);
+    if (wants(rxGsmr_)) rxGsmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTetra_)) rxTetra_.configure(rate_);
+    if (wants(rxTetra_)) rxTetra_.setLogCallback([this](const std::string& s) { rxLog(s); });
     // the other receivers say what they listen for when configured, and the last of these stays on the bottom line: name the active one last
-    if (stdMode_.load() == 34) log("Cell towers: searching for LTE cells");
-    if (stdMode_.load() == 41) log("GSM-R: searching for base stations (BCCH carriers)");
-    if (stdMode_.load() == 48) log("TETRA: searching for base stations (receive only, nothing is decrypted)");
-    rxPsk_.configure(rate_);
-    rxPsk_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxJs8_.configure(rate_);
-    rxSpecx_.configure(rate_);
-    rxSpecx_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSpecan_.configure(rate_);
-    rxSpecan_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSpecan_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
+    if (!ensuring_ && stdMode_.load() == 34) log("Cell towers: searching for LTE cells");
+    if (!ensuring_ && stdMode_.load() == 41) log("GSM-R: searching for base stations (BCCH carriers)");
+    if (!ensuring_ && stdMode_.load() == 48) log("TETRA: searching for base stations (receive only, nothing is decrypted)");
+    if (wants(rxPsk_)) rxPsk_.configure(rate_);
+    if (wants(rxPsk_)) rxPsk_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxJs8_)) rxJs8_.configure(rate_);
+    if (wants(rxSpecx_)) rxSpecx_.configure(rate_);
+    if (wants(rxSpecx_)) rxSpecx_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSpecan_)) rxSpecan_.configure(rate_);
+    if (wants(rxSpecan_)) rxSpecan_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSpecan_)) rxSpecan_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);
     // stepped sweeps retune the radio straight from the receiver (no hold, no reset: the receiver skips the settling samples itself);
     // a file, the test signal and the HackRF's own sweep do not step
-    if (stdMode_.load() == 44 && dev.isRadio() && !specanSweep_)
+    if (wants(rxSpecan_) && stdMode_.load() == 44 && dev.isRadio() && !specanSweep_)
         rxSpecan_.setRetuneCallback([this](double hz) {
             if (!src_) return false;
             TuneSettings t; { std::lock_guard<std::mutex> lk(tuneMu_); t = lastTune_; }
             t.centerHz = hz;
             std::string err;
-            return src_->retune(hwTune(t), err);
+            const int64_t t0 = steadyNs();
+            const bool ok = src_->retune(hwTune(t), err);
+            retuneWaitNs_ += steadyNs() - t0;
+            sweepFlush_ = true;   // what the radio sent until now is from the step before: the analysis thread throws it away
+            return ok;
         });
-    else rxSpecan_.setRetuneCallback(nullptr);
-    rxAstro_.configure(rate_);
-    rxAstro_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    else if (wants(rxSpecan_)) rxSpecan_.setRetuneCallback(nullptr);
+    if (wants(rxSpecan_)) rxSpecan_.setRetuneSettle(src_ ? src_->retuneSettleSeconds() : -1);
+    // the steps stay where the radio tunes (behind a converter the radio's range is not the antenna's: not known)
+    if (wants(rxSpecan_)) {
+        const bool conv = converterFromRadio(tune.radio).active;
+        rxSpecan_.setTuneRange(conv ? 0 : dev.minFreqHz, conv ? 0 : dev.maxFreqHz);
+    }
+    if (wants(rxAstro_)) rxAstro_.configure(rate_);
+    if (wants(rxAstro_)) rxAstro_.setLogCallback([this](const std::string& s) { rxLog(s); });
     // frequency switching retunes the radio straight from the receiver (it skips the settling samples itself); a file or the test signal cannot
-    if (stdMode_.load() == 50 && dev.isRadio())
+    if (wants(rxAstro_) && stdMode_.load() == 50 && dev.isRadio())
         rxAstro_.setRetuneCallback([this](double offsetHz) {
             if (!src_) return false;
             TuneSettings t; { std::lock_guard<std::mutex> lk(tuneMu_); t = lastTune_; }
             t.centerHz += offsetHz;
             std::string err;
-            return src_->retune(hwTune(t), err);
+            const int64_t t0 = steadyNs();
+            const bool ok = src_->retune(hwTune(t), err);
+            retuneWaitNs_ += steadyNs() - t0;
+            return ok;
         });
-    else rxAstro_.setRetuneCallback(nullptr);
+    else if (wants(rxAstro_)) rxAstro_.setRetuneCallback(nullptr);
 }
 
 // Configures the remaining decoders (cube, flarm, DJI, wifi, general, goes...), their log callbacks and clocks
 void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
-    rxDvbc_.configure(rate_);
-    rxDvbc_.setBlocking(dev.kind == DeviceInfo::File);
-    rxDvbc_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxDvbc_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxC2_.configure(rate_);
-    rxC2_.setBlocking(dev.kind == DeviceInfo::File);
-    rxC2_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxC2_.setIpCallback([this](const uint8_t* ip, size_t n) { ipOut_.packet(ip, n); });   // GSE PLPs
-    rxC2_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIsdbs_.configure(rate_);
-    rxDvbsh_.configure(rate_);
-    rxDvbsh_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // DVB-SH: to the TV player
-    rxIsdbs_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
-    rxIsdbs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxOrb_.configure(rate_);
-    rxOrb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxUplink_.configure(rate_);
-    rxUplink_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAle_.configure(rate_);
-    rxAle_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxBle_.configure(rate_);
-    rxBle_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIono_.configure(rate_);
-    rxIono_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIono_.setCenterHz(radioTune(tune).centerHz);   // 0 .. 30 MHz is placed from it (a file: the frequency it was set to)
+    if (wants(rxDvbc_)) rxDvbc_.configure(rate_);
+    if (wants(rxDvbc_)) rxDvbc_.setBlocking(dev.kind == DeviceInfo::File);
+    if (wants(rxDvbc_)) rxDvbc_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxDvbc_)) rxDvbc_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxC2_)) rxC2_.configure(rate_);
+    if (wants(rxC2_)) rxC2_.setBlocking(dev.kind == DeviceInfo::File);
+    if (wants(rxC2_)) rxC2_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxC2_)) rxC2_.setIpCallback([this](const uint8_t* ip, size_t n) { ipOut_.packet(ip, n); });   // GSE PLPs
+    if (wants(rxC2_)) rxC2_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIsdbs_)) rxIsdbs_.configure(rate_);
+    if (wants(rxDvbsh_)) rxDvbsh_.configure(rate_);
+    if (wants(rxDvbsh_)) rxDvbsh_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // DVB-SH: to the TV player
+    if (wants(rxIsdbs_)) rxIsdbs_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the receiver thread
+    if (wants(rxIsdbs_)) rxIsdbs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxOrb_)) rxOrb_.configure(rate_);
+    if (wants(rxOrb_)) rxOrb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxUplink_)) rxUplink_.configure(rate_);
+    if (wants(rxUplink_)) rxUplink_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAle_)) rxAle_.configure(rate_);
+    if (wants(rxAle_)) rxAle_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxBle_)) rxBle_.configure(rate_);
+    if (wants(rxBle_)) rxBle_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIono_)) rxIono_.configure(rate_);
+    if (wants(rxIono_)) rxIono_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIono_)) rxIono_.setCenterHz(radioTune(tune).centerHz);   // 0 .. 30 MHz is placed from it (a file: the frequency it was set to)
     // sweep starts are whole seconds of UTC with a radio (the computer clock at the first sample); a file or the test signal counts from 0
-    rxIono_.setTimeOrigin(dev.isRadio() ? std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() : 0.0);
-    rxQo100_.configure(rate_);
-    rxTime_.configure(rate_);
-    rxCube_.configure(rate_);
-    { const CubesatView* cv = cubesatViewForActive(activeStdFor(stdMode_.load())); rxCube_.setFramingMask(cv ? 1u << cv->framing : 0u); }   // an entry of one framing hears that framing only
-    rxGs_.configure(rate_);
-    rxGs_.setWallClock(dev.kind != DeviceInfo::File);
-    rxGs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxVdes_.configure(rate_);
-    rxVdes_.setWallClock(dev.kind != DeviceInfo::File);
-    rxVdes_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFlarm_.configure(rate_);
-    rxFlarm_.setWallClock(true);   // the packets are keyed to the time of day; a file is decoded as if it were live
-    rxFlarm_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAdsl_.configure(rate_);
-    if (const int v = avroad::variantOfActive(activeStdFor(stdMode_.load())); v >= 0) { rxAvRoad_.setVariant(v); rxAvRoad_.configure(rate_); }
-    if (const int v = x40::variantOfActive(activeStdFor(stdMode_.load())); v >= 0) { rxX40_.setVariant(v); rxX40_.configure(rate_); }
-    rxX40_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAvRoad_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAdsl_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDji_.configure(rate_);
-    rxDji_.setWallClock(dev.kind != DeviceInfo::File);
-    rxDji_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCube_.setWallClock(dev.kind != DeviceInfo::File);
-    rxCube_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxZb_.configure(rate_);
-    rxTh_.configure(rate_);
-    rxTh_.setThreadMode(true);
-    rxNb_.configure(rate_);
-    rxNb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHl_.configure(rate_);
-    rxHl_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCd_.configure(rate_);
-    rxWb_.configure(rate_);
-    rxCd_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDw_.configure(rate_);
-    rxDw_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSame_.configure(rate_);
-    rxSame_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAnt_.configure(rate_);
-    rxAnt_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDect_.configure(rate_);
-    rxDect_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTetrapol_.configure(rate_);
-    rxTetrapol_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKlw_.configure(rate_);
-    rxTdcs_.configure(rate_);
-    rxKlw_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTdcs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHorus_.configure(rate_);
-    rxHorus_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLbj_.configure(rate_);
-    rxLbj_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEloran_.configure(rate_);
-    rxEloran_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNfc_.configure(rate_);
-    rxNfc_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSbas_.configure(rate_);
-    rxSbas_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMilhf_.configure(rate_);
-    rxMilhf_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxArgos_.configure(rate_);
-    rxArgos_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSfx_.configure(rate_);
-    rxSfx_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDgps_.configure(rate_);
-    rxFusion_.configure(rate_);
-    rxFusion_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDgps_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMpt_.configure(rate_);
-    rxMpt_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLtr_.configure(rate_);
-    rxLtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEdacs_.configure(rate_);
-    rxEdacs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSmartnet_.configure(rate_);
-    rxSmartnet_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTetraDmo_.configure(rate_);
-    rxTetraDmo_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxOpenSky_.configure(rate_);
-    rxOpenSky_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMarineVhf_.configure(rate_);
-    rxMarineVhf_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxChv_.configure(rate_);
+    if (wants(rxIono_)) rxIono_.setTimeOrigin(dev.isRadio() ? std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() : 0.0);
+    if (wants(rxQo100_)) rxQo100_.configure(rate_);
+    if (wants(rxTime_)) rxTime_.configure(rate_);
+    if (wants(rxCube_)) rxCube_.configure(rate_);
+    if (wants(rxCube_)) { const CubesatView* cv = cubesatViewForActive(activeStdFor(stdMode_.load())); rxCube_.setFramingMask(cv ? 1u << cv->framing : 0u); }   // an entry of one framing hears that framing only
+    if (wants(rxGs_)) rxGs_.configure(rate_);
+    if (wants(rxGs_)) rxGs_.setWallClock(dev.kind != DeviceInfo::File);
+    if (wants(rxGs_)) rxGs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxVdes_)) rxVdes_.configure(rate_);
+    if (wants(rxVdes_)) rxVdes_.setWallClock(dev.kind != DeviceInfo::File);
+    if (wants(rxVdes_)) rxVdes_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFlarm_)) rxFlarm_.configure(rate_);
+    if (wants(rxFlarm_)) rxFlarm_.setWallClock(true);   // the packets are keyed to the time of day; a file is decoded as if it were live
+    if (wants(rxFlarm_)) rxFlarm_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAdsl_)) rxAdsl_.configure(rate_);
+    if (wants(rxAvRoad_)) { if (const int v = avroad::variantOfActive(activeStdFor(stdMode_.load())); v >= 0) { rxAvRoad_.setVariant(v); rxAvRoad_.configure(rate_); } }
+    if (wants(rxX40_)) { if (const int v = x40::variantOfActive(activeStdFor(stdMode_.load())); v >= 0) { rxX40_.setVariant(v); rxX40_.configure(rate_); } }
+    if (wants(rxX40_)) rxX40_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAvRoad_)) rxAvRoad_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAdsl_)) rxAdsl_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDji_)) rxDji_.configure(rate_);
+    if (wants(rxDji_)) rxDji_.setWallClock(dev.kind != DeviceInfo::File);
+    if (wants(rxDji_)) rxDji_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCube_)) rxCube_.setWallClock(dev.kind != DeviceInfo::File);
+    if (wants(rxCube_)) rxCube_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxZb_)) rxZb_.configure(rate_);
+    if (wants(rxTh_)) rxTh_.configure(rate_);
+    if (wants(rxTh_)) rxTh_.setThreadMode(true);
+    if (wants(rxNb_)) rxNb_.configure(rate_);
+    if (wants(rxNb_)) rxNb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHl_)) rxHl_.configure(rate_);
+    if (wants(rxHl_)) rxHl_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCd_)) rxCd_.configure(rate_);
+    if (wants(rxWb_)) rxWb_.configure(rate_);
+    if (wants(rxCd_)) rxCd_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDw_)) rxDw_.configure(rate_);
+    if (wants(rxDw_)) rxDw_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSame_)) rxSame_.configure(rate_);
+    if (wants(rxSame_)) rxSame_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAnt_)) rxAnt_.configure(rate_);
+    if (wants(rxAnt_)) rxAnt_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDect_)) rxDect_.configure(rate_);
+    if (wants(rxDect_)) rxDect_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTetrapol_)) rxTetrapol_.configure(rate_);
+    if (wants(rxTetrapol_)) rxTetrapol_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKlw_)) rxKlw_.configure(rate_);
+    if (wants(rxTdcs_)) rxTdcs_.configure(rate_);
+    if (wants(rxKlw_)) rxKlw_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTdcs_)) rxTdcs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHorus_)) rxHorus_.configure(rate_);
+    if (wants(rxHorus_)) rxHorus_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLbj_)) rxLbj_.configure(rate_);
+    if (wants(rxLbj_)) rxLbj_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEloran_)) rxEloran_.configure(rate_);
+    if (wants(rxEloran_)) rxEloran_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNfc_)) rxNfc_.configure(rate_);
+    if (wants(rxNfc_)) rxNfc_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSbas_)) rxSbas_.configure(rate_);
+    if (wants(rxSbas_)) rxSbas_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMilhf_)) rxMilhf_.configure(rate_);
+    if (wants(rxMilhf_)) rxMilhf_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxArgos_)) rxArgos_.configure(rate_);
+    if (wants(rxArgos_)) rxArgos_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSfx_)) rxSfx_.configure(rate_);
+    if (wants(rxSfx_)) rxSfx_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDgps_)) rxDgps_.configure(rate_);
+    if (wants(rxFusion_)) rxFusion_.configure(rate_);
+    if (wants(rxFusion_)) rxFusion_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDgps_)) rxDgps_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMpt_)) rxMpt_.configure(rate_);
+    if (wants(rxMpt_)) rxMpt_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLtr_)) rxLtr_.configure(rate_);
+    if (wants(rxLtr_)) rxLtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEdacs_)) rxEdacs_.configure(rate_);
+    if (wants(rxEdacs_)) rxEdacs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSmartnet_)) rxSmartnet_.configure(rate_);
+    if (wants(rxSmartnet_)) rxSmartnet_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTetraDmo_)) rxTetraDmo_.configure(rate_);
+    if (wants(rxTetraDmo_)) rxTetraDmo_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxOpenSky_)) rxOpenSky_.configure(rate_);
+    if (wants(rxOpenSky_)) rxOpenSky_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMarineVhf_)) rxMarineVhf_.configure(rate_);
+    if (wants(rxMarineVhf_)) rxMarineVhf_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxChv_)) rxChv_.configure(rate_);
     // the service of the mode: only the app's screen chose it, so headless runs (command line, web, the QA sweep) ran CB on every one
-    if (const int ca = activeStdFor(stdMode_.load()); ca >= 341 && ca <= 348) rxChv_.setService((chv::Service)(ca - 341));
-    rxChv_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxP25p2_.configure(rate_);
-    rxP25p2_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMt_.configure(rate_);
-    rxMt_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxZb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTh_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLr_.configure(rate_);
-    rxLr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLw_.configure(rate_);
-    rxLw_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLs_.configure(rate_);
-    rxLs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPac_.configure(rate_);
-    rxPac_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEsg_.configure(rate_);
-    rxRoshf_.configure(rate_);
-    rxRoshf_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSsdv_.configure(rate_);
-    rxSsdv_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEbi_.configure(rate_);
-    rxEbi_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxRc_.configure(rate_);
-    rxXlink_.configure(rate_);
-    for (auto& r : rxCis_) { r.configure(rate_); r.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    for (auto& r : rxW1a_) { r.configure(rate_); r.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    rxNrf_.configure(rate_);
-    rxSens_.configure(rate_);
-    rxBgan_.configure(rate_);
-    rxBgan_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSfer_.configure(rate_);
-    rxSfer_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLtpos_.setClockKey(&ring_);
-    rxLtpos_.configure(rate_);
-    rxLtpos_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFbr_.configure(rate_);
-    rxFbr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSw_.configure(rate_);
-    rxSw_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxRc_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxXlink_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNrf_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSens_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSelcal_.setAudioInput(dev.kind == DeviceInfo::Audio);
-    rxSelcal_.configure(rate_);
-    rxSelcal_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxUmts_.configure(rate_);
-    rxUmts_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCdma_.configure(rate_);
-    rxCdma_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTds_.configure(rate_);
-    rxTds_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxVdl3_.configure(rate_);
-    rxVdl3_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCp16_.configure(rate_);
-    rxCp16_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxAtis_.configure(rate_);
-    rxAtis_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    for (auto& w : rxWx_) { w.setBlocking(!src_->realtimeHardware()); w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    for (auto& w : rxSd3_) { w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    for (auto& h : rxHs_) { h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    for (auto& w : rxXb_) { w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    rxFy3a_.configure(rate_);
-    rxFy3a_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFy3m_.configure(rate_);
-    rxFy3m_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    for (auto& h : rxHfu_) { h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    for (auto& h : rxHfm_) { h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    rxRpr_.configure(rate_);
-    rxRpr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCats_.configure(rate_);
-    rxCats_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMobitex_.configure(rate_);
-    rxMobitex_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSidewalk_.configure(rate_);
-    rxSidewalk_.setCentreHz(tune.centerHz);
-    rxSidewalk_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxP3i_.configure(rate_);
-    rxP3i_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxThuraya_.configure(rate_);
-    rxThuraya_.setWallClock(true);
-    rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxDvbNip_.configure(rate_);
-    rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLrfhss_.configure(rate_);
-    rxAuracast_.configure(rate_, tune.centerHz);
-    rxAuracast_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxWhart_.configure(rate_);
-    rxMuse_.configure(rate_);
-    rxMuse_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxLrfhss_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxXf_.configure(rate_);
-    rxXf_.setProtocols(rclink::Crossfire);
-    rxXf_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPh2_.configure(rate_);
-    rxPh2_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPh3_.configure(rate_);
-    rxPh3_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPh4_.configure(rate_);
-    rxPh4_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxInmsat_.configure(rate_);
-    rxInmsat_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEsg_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxPskd_.configure(rate_);
-    rxPskd_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxWs_.configure(rate_);
-    rxWs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFpv_.configure(rate_);
-    rxFpv_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTones_.setAudioInput(dev.kind == DeviceInfo::Audio);   // a sound card gives the audio itself, a radio gives an FM channel
-    rxTones_.configure(rate_);
-    rxTones_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSar_.configure(rate_);
-    rxSar_.setAsyncSearch(true);   // #771: the burst search must not stall the thread that feeds the waterfall and the audio (COSPAS-SARSAT only)
-    rxSar_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMt63_.configure(rate_);
-    rxMt63_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFsq_.configure(rate_);
-    rxFsq_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxIfkp_.configure(rate_);
-    rxIfkp_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKaal_.configure(rate_);
-    rxKaal_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKait_.configure(rate_);
-    rxKait_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKavb_.configure(rate_);
-    rxKavb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKaws_.configure(rate_);
-    rxKaws_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKapp_.configure(rate_);
-    rxKapp_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxKaft_.configure(rate_);
-    rxKaft_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxCq_.configure(rate_);
-    rxCq_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxArd_.configure(rate_);
-    rxArd_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxZw_.configure(rate_);
-    rxBtc_.configure(rate_);
-    rxBtc_.setLogCallback([this](const std::string& m) { rxLog(m); });
-    rxZw_.setLogCallback([this](const std::string& m) { rxLog(m); });
-    rxEcz_.configure(rate_);
-    rxWmb_.configure(rate_);
-    rxWmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxModeAc_.configure(rate_);
-    rxModeAc_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxSb_.configure(rate_);
-    rxNavic_.configure(rate_);
-    if (satmisc::isSatDetectStd(stdMode_.load())) { rxSatd_.setSystem(stdMode_.load()); rxSatd_.configure(rate_); }
-    rxSb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMs_.configure(rate_);
-    rxBt_.configure(rate_);
-    rxMs_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGd_.configure(rate_);
-    rxGd_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHrdcp_.configure(rate_);
-    rxHrdcp_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxBt_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEcz_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEcz_.setClockMode(dev.kind == DeviceInfo::File ? 0 : 1);   // a file has no clock to compare; a radio and the test signal run on the computer's
-    rxHfb_.configure(rate_);
-    rxHfb_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxHfb_.setCenterHz(radioTune(tune).centerHz);
+    if (wants(rxChv_)) { if (const int ca = activeStdFor(stdMode_.load()); ca >= 341 && ca <= 348) rxChv_.setService((chv::Service)(ca - 341)); }
+    if (wants(rxChv_)) rxChv_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxP25p2_)) rxP25p2_.configure(rate_);
+    if (wants(rxP25p2_)) rxP25p2_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMt_)) rxMt_.configure(rate_);
+    if (wants(rxMt_)) rxMt_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxZb_)) rxZb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTh_)) rxTh_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLr_)) rxLr_.configure(rate_);
+    if (wants(rxLr_)) rxLr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLw_)) rxLw_.configure(rate_);
+    if (wants(rxLw_)) rxLw_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLs_)) rxLs_.configure(rate_);
+    if (wants(rxLs_)) rxLs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPac_)) rxPac_.configure(rate_);
+    if (wants(rxPac_)) rxPac_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEsg_)) rxEsg_.configure(rate_);
+    if (wants(rxRoshf_)) rxRoshf_.configure(rate_);
+    if (wants(rxRoshf_)) rxRoshf_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSsdv_)) rxSsdv_.configure(rate_);
+    if (wants(rxSsdv_)) rxSsdv_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEbi_)) rxEbi_.configure(rate_);
+    if (wants(rxEbi_)) rxEbi_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxRc_)) rxRc_.configure(rate_);
+    if (wants(rxXlink_)) rxXlink_.configure(rate_);
+    for (auto& r : rxCis_) { if (!wants(r)) continue; r.configure(rate_); r.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    for (auto& r : rxW1a_) { if (!wants(r)) continue; r.configure(rate_); r.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    if (wants(rxNrf_)) rxNrf_.configure(rate_);
+    if (wants(rxSens_)) rxSens_.configure(rate_);
+    if (wants(rxBgan_)) rxBgan_.configure(rate_);
+    if (wants(rxBgan_)) rxBgan_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSfer_)) rxSfer_.configure(rate_);
+    if (wants(rxSfer_)) rxSfer_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLtpos_)) rxLtpos_.setClockKey(&ring_);
+    if (wants(rxLtpos_)) rxLtpos_.configure(rate_);
+    if (wants(rxLtpos_)) rxLtpos_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFbr_)) rxFbr_.configure(rate_);
+    if (wants(rxFbr_)) rxFbr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSw_)) rxSw_.configure(rate_);
+    if (wants(rxSw_)) rxSw_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxRc_)) rxRc_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxXlink_)) rxXlink_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNrf_)) rxNrf_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSens_)) rxSens_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSelcal_)) rxSelcal_.setAudioInput(dev.kind == DeviceInfo::Audio);
+    if (wants(rxSelcal_)) rxSelcal_.configure(rate_);
+    if (wants(rxSelcal_)) rxSelcal_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxUmts_)) rxUmts_.configure(rate_);
+    if (wants(rxUmts_)) rxUmts_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCdma_)) rxCdma_.configure(rate_);
+    if (wants(rxCdma_)) rxCdma_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTds_)) rxTds_.configure(rate_);
+    if (wants(rxTds_)) rxTds_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxVdl3_)) rxVdl3_.configure(rate_);
+    if (wants(rxVdl3_)) rxVdl3_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCp16_)) rxCp16_.configure(rate_);
+    if (wants(rxCp16_)) rxCp16_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxAtis_)) rxAtis_.configure(rate_);
+    if (wants(rxAtis_)) rxAtis_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    for (auto& w : rxWx_) { if (!wants(w)) continue; w.setBlocking(!src_->realtimeHardware()); w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    for (auto& w : rxSd3_) { if (!wants(w)) continue; w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    for (auto& h : rxHs_) { if (!wants(h)) continue; h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    for (auto& w : rxXb_) { if (!wants(w)) continue; w.configure(rate_); w.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    if (wants(rxFy3a_)) rxFy3a_.configure(rate_);
+    if (wants(rxFy3a_)) rxFy3a_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFy3m_)) rxFy3m_.configure(rate_);
+    if (wants(rxFy3m_)) rxFy3m_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    for (auto& h : rxHfu_) { if (!wants(h)) continue; h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    for (auto& h : rxHfm_) { if (!wants(h)) continue; h.configure(rate_); h.setLogCallback([this](const std::string& s) { rxLog(s); }); }
+    if (wants(rxRpr_)) rxRpr_.configure(rate_);
+    if (wants(rxRpr_)) rxRpr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCats_)) rxCats_.configure(rate_);
+    if (wants(rxCats_)) rxCats_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMobitex_)) rxMobitex_.configure(rate_);
+    if (wants(rxMobitex_)) rxMobitex_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSidewalk_)) rxSidewalk_.configure(rate_);
+    if (wants(rxSidewalk_)) rxSidewalk_.setCentreHz(tune.centerHz);
+    if (wants(rxSidewalk_)) rxSidewalk_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxP3i_)) rxP3i_.configure(rate_);
+    if (wants(rxP3i_)) rxP3i_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxThuraya_)) rxThuraya_.configure(rate_);
+    if (wants(rxThuraya_)) rxThuraya_.setWallClock(true);
+    if (wants(rxThuraya_)) rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDtr_)) rxDtr_.configure(rate_);
+    if (wants(rxDtr_)) rxDtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxDvbNip_)) rxDvbNip_.configure(rate_);
+    if (wants(rxDvbNip_)) rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLrfhss_)) rxLrfhss_.configure(rate_);
+    if (wants(rxAuracast_)) rxAuracast_.configure(rate_, tune.centerHz);
+    if (wants(rxAuracast_)) rxAuracast_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxWhart_)) rxWhart_.configure(rate_);
+    if (wants(rxMuse_)) rxMuse_.configure(rate_);
+    if (wants(rxMuse_)) rxMuse_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxLrfhss_)) rxLrfhss_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxXf_)) rxXf_.configure(rate_);
+    if (wants(rxXf_)) rxXf_.setProtocols(rclink::Crossfire);
+    if (wants(rxXf_)) rxXf_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPh2_)) rxPh2_.configure(rate_);
+    if (wants(rxPh2_)) rxPh2_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPh3_)) rxPh3_.configure(rate_);
+    if (wants(rxPh3_)) rxPh3_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPh4_)) rxPh4_.configure(rate_);
+    if (wants(rxPh4_)) rxPh4_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxInmsat_)) rxInmsat_.configure(rate_);
+    if (wants(rxInmsat_)) rxInmsat_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEsg_)) rxEsg_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxPskd_)) rxPskd_.configure(rate_);
+    if (wants(rxPskd_)) rxPskd_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxWs_)) rxWs_.configure(rate_);
+    if (wants(rxWs_)) rxWs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFpv_)) rxFpv_.configure(rate_);
+    if (wants(rxFpv_)) rxFpv_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTones_)) rxTones_.setAudioInput(dev.kind == DeviceInfo::Audio);   // a sound card gives the audio itself, a radio gives an FM channel
+    if (wants(rxTones_)) rxTones_.configure(rate_);
+    if (wants(rxTones_)) rxTones_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSar_)) rxSar_.configure(rate_);
+    // a benchmark plays a file many times faster than real time (DECT2_NOPACE): there the search keeps the samples waiting, because in the background
+    // it drops the bursts that come faster than it decodes them, more of them the faster the rest runs
+    if (wants(rxSar_)) rxSar_.setAsyncSearch(getenv("DECT2_NOPACE") == nullptr);   // #771: the burst search must not stall the thread that feeds the waterfall and the audio (COSPAS-SARSAT only)
+    if (wants(rxSar_)) rxSar_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMt63_)) rxMt63_.configure(rate_);
+    if (wants(rxMt63_)) rxMt63_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFsq_)) rxFsq_.configure(rate_);
+    if (wants(rxFsq_)) rxFsq_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxIfkp_)) rxIfkp_.configure(rate_);
+    if (wants(rxIfkp_)) rxIfkp_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKaal_)) rxKaal_.configure(rate_);
+    if (wants(rxKaal_)) rxKaal_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKait_)) rxKait_.configure(rate_);
+    if (wants(rxKait_)) rxKait_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKavb_)) rxKavb_.configure(rate_);
+    if (wants(rxKavb_)) rxKavb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKaws_)) rxKaws_.configure(rate_);
+    if (wants(rxKaws_)) rxKaws_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKapp_)) rxKapp_.configure(rate_);
+    if (wants(rxKapp_)) rxKapp_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxKaft_)) rxKaft_.configure(rate_);
+    if (wants(rxKaft_)) rxKaft_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxCq_)) rxCq_.configure(rate_);
+    if (wants(rxCq_)) rxCq_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxArd_)) rxArd_.configure(rate_);
+    if (wants(rxArd_)) rxArd_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxZw_)) rxZw_.configure(rate_);
+    if (wants(rxBtc_)) rxBtc_.configure(rate_);
+    if (wants(rxBtc_)) rxBtc_.setLogCallback([this](const std::string& m) { rxLog(m); });
+    if (wants(rxZw_)) rxZw_.setLogCallback([this](const std::string& m) { rxLog(m); });
+    if (wants(rxEcz_)) rxEcz_.configure(rate_);
+    if (wants(rxWmb_)) rxWmb_.configure(rate_);
+    if (wants(rxWmb_)) rxWmb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxModeAc_)) rxModeAc_.configure(rate_);
+    if (wants(rxModeAc_)) rxModeAc_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxSb_)) rxSb_.configure(rate_);
+    if (wants(rxNavic_)) rxNavic_.configure(rate_);
+    if (wants(rxSatd_)) { if (satmisc::isSatDetectStd(stdMode_.load())) { rxSatd_.setSystem(stdMode_.load()); rxSatd_.configure(rate_); } }
+    if (wants(rxSb_)) rxSb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMs_)) rxMs_.configure(rate_);
+    if (wants(rxBt_)) rxBt_.configure(rate_);
+    if (wants(rxMs_)) rxMs_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGd_)) rxGd_.configure(rate_);
+    if (wants(rxGd_)) rxGd_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHrdcp_)) rxHrdcp_.configure(rate_);
+    if (wants(rxHrdcp_)) rxHrdcp_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxBt_)) rxBt_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEcz_)) rxEcz_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEcz_)) rxEcz_.setClockMode(dev.kind == DeviceInfo::File ? 0 : 1);   // a file has no clock to compare; a radio and the test signal run on the computer's
+    if (wants(rxHfb_)) rxHfb_.configure(rate_);
+    if (wants(rxHfb_)) rxHfb_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHfb_)) rxHfb_.setCenterHz(radioTune(tune).centerHz);
     // NCDXF slots are told from the computer clock at the first sample with a radio; a file or the test signal counts from 0 (no slots)
-    rxHfb_.setTimeOrigin(dev.isRadio() ? std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() : 0.0, dev.isRadio());
-    rxTime_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxTime_.setClockMode(dev.kind == DeviceInfo::File ? 0 : 1);   // a file has no clock to compare; a radio and the test signal run on the computer's
-    rxWifi_.configure(rate_);
-    rxGeneral_.configure(rate_);
-    rxGeneral_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHfb_)) rxHfb_.setTimeOrigin(dev.isRadio() ? std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() : 0.0, dev.isRadio());
+    if (wants(rxTime_)) rxTime_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxTime_)) rxTime_.setClockMode(dev.kind == DeviceInfo::File ? 0 : 1);   // a file has no clock to compare; a radio and the test signal run on the computer's
+    if (wants(rxWifi_)) rxWifi_.configure(rate_);
+    if (wants(rxGeneral_)) rxGeneral_.configure(rate_);
+    if (wants(rxGeneral_)) rxGeneral_.setLogCallback([this](const std::string& s) { rxLog(s); });
     for (auto& g : extraGeneral_) { g.configure(rate_); g.setSilent(true); g.setLogCallback([this](const std::string& s) { rxLog(s); }); }
-    rxRid_.configure(rate_);
-    rxRid_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEspnow_.configure(rate_);
-    rxEspnow_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxNr_.configure(rate_);
-    rxNr_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxWifi_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxMeteor_.configure(rate_);
-    rxMeteor_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGoes_.configure(rate_);
-    rxEl_.configure(rate_);
-    rxGkL_.configure(rate_);
-    rxGkH_.configure(rate_);
-    rxHrpt_.configure(rate_);
-    rxHrpt_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGoes_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxEl_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGkL_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxGkH_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxFy_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    if (const int fl = fygeoLinkOfActive(activeStdFor(stdMode_.load()), rxFy_.lritSatellite()); fl >= 0) { rxFy_.setLink(fl); rxFy_.configure(rate_); }   // FengYun: only when it is the mode (the DVB-S2 receiver inside is heavy)
-    rxUat_.configure(rate_);
-    rxUat_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxVdl4_.configure(rate_);
-    rxVdl4_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxQo100_.setLogCallback([this](const std::string& s) { rxLog(s); });
-    rxJs8_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxRid_)) rxRid_.configure(rate_);
+    if (wants(rxRid_)) rxRid_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEspnow_)) rxEspnow_.configure(rate_);
+    if (wants(rxEspnow_)) rxEspnow_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxNr_)) rxNr_.configure(rate_);
+    if (wants(rxNr_)) rxNr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxWifi_)) rxWifi_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxMeteor_)) rxMeteor_.configure(rate_);
+    if (wants(rxMeteor_)) rxMeteor_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGoes_)) rxGoes_.configure(rate_);
+    if (wants(rxEl_)) rxEl_.configure(rate_);
+    if (wants(rxGkL_)) rxGkL_.configure(rate_);
+    if (wants(rxGkH_)) rxGkH_.configure(rate_);
+    if (wants(rxHrpt_)) rxHrpt_.configure(rate_);
+    if (wants(rxHrpt_)) rxHrpt_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGoes_)) rxGoes_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxEl_)) rxEl_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGkL_)) rxGkL_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxGkH_)) rxGkH_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFy_)) rxFy_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxFy_)) { if (const int fl = fygeoLinkOfActive(activeStdFor(stdMode_.load()), rxFy_.lritSatellite()); fl >= 0) { rxFy_.setLink(fl); rxFy_.configure(rate_); } }   // FengYun: only when it is the mode (the DVB-S2 receiver inside is heavy)
+    if (wants(rxUat_)) rxUat_.configure(rate_);
+    if (wants(rxUat_)) rxUat_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxVdl4_)) rxVdl4_.configure(rate_);
+    if (wants(rxVdl4_)) rxVdl4_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxQo100_)) rxQo100_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxJs8_)) rxJs8_.setLogCallback([this](const std::string& s) { rxLog(s); });
 }
 
 // Warns when the sample rate is too low for the mode, then resets the per-mode counters and the transport-stream state
@@ -899,16 +964,13 @@ void Engine::checkRateAndResetState(const DeviceInfo& dev, const TuneSettings& t
             log(m);
         }
     logIMode_ = logIGi_ = logITmcc_ = -1; logISync_ = false;
-    rxA3_.setPaced(true);
-    rxA3_.configure(rate_);
-    rxA3_.setBlocking(!src_->realtimeHardware());
-    rxA3_.setPacketCallback([this](const uint8_t* pk, size_t n, double secs) { onTsPackets(pk, n, secs); });   // runs on the ATSC 3.0 worker thread
     atsc3Seq_ = 0; logA3State_ = -1; logA3Svc_ = false;
     { std::lock_guard<std::mutex> lk(atsc3Mu_); atsc3Tel_ = Atsc3Telemetry(); }
     dabSeq_ = 0; logDState_ = -1; logDEns_ = false; dmbSub_ = -1;
     for (auto& s : modeSeq_) s = 0;
     atscSeq_ = 0; logAState_ = -1;
     activeStd_ = activeStdFor(stdMode_.load());
+    placedAct_ = activeStd_.load();   // started on this frequency: a gain change must not place (and reset) it again
     autoMark_ = 0; lastLockSec_ = 0; logTMode_ = logTGi_ = logTTps_ = -1; logTFec_ = false;
     {
         std::lock_guard<std::mutex> lk(tsMu_);

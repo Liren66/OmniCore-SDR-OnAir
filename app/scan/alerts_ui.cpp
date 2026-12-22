@@ -5,6 +5,7 @@
 // payload are in core/include/dect2/scan/alerts.h. Actions: system notification, sound (the cue tone), webhook POST (off the UI thread).
 #include "alerts_ui.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../panels/automation_internal.h"
 #include "../platform/platform.h"
 #include "dect2/audio/sound_cues.h"
@@ -145,6 +146,12 @@ void alertsSection(App& a) {
         ImGui::PopID();
     }
     if (gOpen) form();
+}
+
+void scanAlertsWindow(App& a) {
+    if (!a.scanAlertsOpen) return;
+    if (toolTabBegin(a, &App::scanAlertsOpen)) alertsSection(a);
+    ImGui::End();
 }
 
 void alertsOnProvenHit(App& a, double freqHz, const std::string& mode, bool newFrequency) {

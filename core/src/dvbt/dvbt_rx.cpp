@@ -36,6 +36,7 @@ using cd = std::complex<double>;
 struct DvbtReceiver::Impl {
     // ---- input
     double inRate = 0, fn = 0, bwMhz = 8;
+    double recentreHz = 40e3;     // the channel locator moves the mixer when the channel sits further than this from it (configure())
     RationalResampler resampler;
     bool decimate = false, rateOk = true;
     std::vector<cf32> dcOut;      // the input with the radio's DC offset taken out
@@ -1354,6 +1355,9 @@ void DvbtReceiver::configure(double inputRateHz, double bandwidthMhz) {
     I.fn = nativeRateHz(bandwidthMhz);
     I.mixer.set(0, inputRateHz);
     I.locator.configure(inputRateHz, carriersK(dvbt::k8K) * I.fn / 8192.0);
+    // #955: 40 kHz is nothing at 5 - 8 MHz, but a third of a 125 kHz channel: an offset that large cuts the channel's edge off in the resampler.
+    // Below 2 MHz the threshold is 2 % of the native rate, never less than three of the locator's bins (it jitters by about one).
+    I.recentreHz = std::min(40e3, std::max(3.0 * inputRateHz / 1024.0, 0.02 * I.fn));
     I.rateOk = I.resampler.configure(inputRateHz, I.fn, nullptr, carriersK(dvbt::k8K) * I.fn / 8192.0) &&   // the signal fills K carriers: only what folds into them has to be stopped (a kernel half as long at 10 Msps)
                   inputRateHz >= 7.9e6 * (bandwidthMhz / 8.0);
     I.decimate = I.rateOk && !I.resampler.passthrough();
@@ -1410,7 +1414,7 @@ void DvbtReceiver::feed(const cf32* x, size_t n) {
     // is; when that is further from the current guess than the carrier search covers, mix it to the centre and start the acquisition again.
     if (!I.tpsOk) {
         double hz; bool found;
-        if (I.locator.feed(I.dcOut.data(), n, hz, found) && found && std::fabs(hz - I.mixer.hz) > 40e3) {
+        if (I.locator.feed(I.dcOut.data(), n, hz, found) && found && std::fabs(hz - I.mixer.hz) > I.recentreHz) {
             if (getenv("DECT2_DEBUG")) fprintf(stderr, "  [dbg] channel found %.1f kHz from the centre\n", hz / 1e3);
             I.restartAt(hz);
         }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ object TvPanel : ModePanel {
     override val id = "tv.watch"
     /** Before Results: on a TV mode the picture is what people want first. */
     override val order = -1
+    override val place = PanelPlace.LISTEN
     @Composable override fun title() = stringResource(R.string.panel_tv)
     override fun appliesTo(ctx: PanelContext) = ctx.mode.group == 0 && ctx.subId == null
 
@@ -110,7 +112,7 @@ object TvPanel : ModePanel {
             } else picture(Modifier.fillMaxWidth().aspectRatio(ratio))
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(stringResource(R.string.tv_fullscreen), color = p.accent, onClick = { full = true })
+                Chip(stringResource(R.string.tv_fullscreen), onClick = { full = true })
             }
             Text(analogLine(src, info), color = p.muted, fontFamily = Mono, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             if (st.pictures > 0) Text("pictures ${st.pictures}", color = p.muted, fontFamily = Mono, fontSize = 11.sp)
@@ -151,6 +153,9 @@ object TvPanel : ModePanel {
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+                st.subtitleBitmap?.let { bmp ->
+                    Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                }
                 if (pb.shown == 0L) Text(pb.state.ifBlank { " " }, color = Color(0xFFBBBBBB), fontSize = 13.sp, modifier = Modifier.padding(12.dp))
             }
             if (full) {
@@ -160,7 +165,27 @@ object TvPanel : ModePanel {
                 TvFullscreen(landscape = ratio >= 1.2f, onExit = { full = false }) { picture(Modifier.aspectRatio(ratio)) }
             } else picture(Modifier.fillMaxWidth().aspectRatio(ratio))
             Spacer(Modifier.height(6.dp))
-            if (st.selected != null) Chip(stringResource(R.string.tv_fullscreen), color = p.accent, onClick = { full = true })
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val pickTs = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) { openTsDocument(ctx, uri, tv) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (st.selected != null) Chip(stringResource(R.string.tv_fullscreen), onClick = { full = true })
+                Chip(stringResource(R.string.tv_open_ts), onClick = { pickTs.launch(arrayOf("*/*")) })
+                if (st.file != null) Chip(stringResource(R.string.tv_live), onClick = { tv.closeFile() })
+            }
+            if (st.fileLoading) Text(stringResource(R.string.tv_file_loading), color = p.muted, fontSize = 12.sp)
+            if (st.fileError) Text(stringResource(R.string.tv_file_failed), color = p.warn, fontSize = 13.sp)
+            st.file?.let { f ->
+                Text(stringResource(R.string.tv_file_playing, f.name), color = p.muted, fontSize = 12.sp)
+                if (f.t2mi) {
+                    Text(stringResource(R.string.tv_file_t2mi, "0x%X".format(f.t2miPid)), color = p.muted, fontSize = 12.sp)
+                    if (f.plps.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (plp in f.plps) Chip("PLP $plp", selected = plp == f.plp) { tv.selectFilePlp(plp) }
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             val sel = st.selected
             if (sel != null) {
@@ -181,6 +206,19 @@ object TvPanel : ModePanel {
             for (n in (st.notes + pb.notes).distinct()) Text(n, color = p.warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
 
             Spacer(Modifier.height(10.dp))
+            if (st.atsc3.active && st.atsc3.services.isNotEmpty()) {
+                SectionLabel("ATSC 3.0 - " + stringResource(R.string.tv_services))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (s in st.atsc3.services) {
+                        Chip(
+                            s.chipLabel,
+                            color = if (s.playable) p.accent else p.muted,
+                            selected = s.id == st.atsc3.selectedId,
+                        ) { if (s.playable) tv.selectAtsc3Service(s.id) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             when {
                 !st.libraryLoaded -> Label(stringResource(R.string.tv_no_library))
                 st.mux.packets == 0L -> Label(stringResource(R.string.tv_waiting))
@@ -217,12 +255,12 @@ object TvPanel : ModePanel {
                         SectionLabel(stringResource(R.string.tv_subtitles))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             val tracks = sel?.subtitleTracks.orEmpty()
-                            if (tracks.isNotEmpty()) Chip(stringResource(R.string.tv_subtitles_off), color = p.accent, selected = st.subtitleKey == null) { tv.selectSubtitle("", "") }
+                            if (tracks.isNotEmpty()) Chip(stringResource(R.string.tv_subtitles_off), selected = st.subtitleKey == null) { tv.selectSubtitle("", "") }
                             val unknown = stringResource(R.string.tv_subtitle_unknown_language)
                             val hearing = stringResource(R.string.tv_subtitle_hearing_impaired)
                             val notYet = stringResource(R.string.tv_subtitle_not_yet)
-                            for (t in tracks) Chip(subtitleTrackText(t, unknown, hearing, notYet), color = p.accent, selected = st.subtitleKey == t.key) { tv.selectSubtitle(t.key, t.entry.lang) }
-                            for (x in inter) Chip(interactiveLabel(x), color = p.muted)
+                            for (t in tracks) Chip(subtitleTrackText(t, unknown, hearing, notYet), color = if (t.supported) p.accent else p.muted, selected = st.subtitleKey == t.key) { tv.selectSubtitle(t.key, t.entry.lang) }
+                            for (x in inter) Chip(interactiveLabel(x))
                         }
                     }
                 }
@@ -232,3 +270,26 @@ object TvPanel : ModePanel {
         }
     }
 }
+
+/**
+ * Plays a document the user picked as a transport stream: through its file descriptor when the file system lets the core reopen it
+ * (/proc/self/fd), else from a copy in the cache. The descriptor stays open while the file plays.
+ */
+private fun openTsDocument(ctx: android.content.Context, uri: android.net.Uri, tv: TvController) {
+    val name = try { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (_: Exception) { null } ?: (uri.lastPathSegment ?: "TS")
+    val scratch = java.io.File(ctx.cacheDir, "tv-scratch").apply { mkdirs() }.absolutePath
+    val pfd = try { ctx.contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null } ?: run { tv.openFile(name, "", scratch); return }
+    tvFileDescriptor?.close()
+    tvFileDescriptor = pfd
+    tv.openFile(name, "/proc/self/fd/${pfd.fd}", scratch) { ok ->
+        if (!ok) {   // the descriptor cannot be reopened (a provider that streams): play from a copy
+            try {
+                val copy = java.io.File(ctx.cacheDir, "tv-scratch/picked.ts")
+                ctx.contentResolver.openInputStream(uri)?.use { i -> copy.outputStream().use { o -> i.copyTo(o) } }
+                tv.openFile(name, copy.absolutePath, scratch)
+            } catch (_: Exception) { }
+        }
+    }
+}
+
+private var tvFileDescriptor: android.os.ParcelFileDescriptor? = null

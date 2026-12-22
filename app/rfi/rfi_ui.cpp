@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The interference hunter (View > Interference hunter): watches a band for new interference and finds where it comes from.
+// The interference hunter (Analyse > Interference hunter): watches a band for new interference and finds where it comes from.
 // Monitor: repeated sweeps against a learned baseline, alerts for new spurs and a rising noise floor, with a guess of the kind of source.
 // Walk: a loud / quiet meter while you carry the radio around, with a log of readings by time and position (docs/rfi-hunter.md).
-// The sweeps come from the radio through the same sweep engine as the Sweep scanner, or from a built-in simulator (demo). The analysis is in core/src/rfi.
+// The sweeps come from the radio through the same sweep engine as Scan > Survey, or from a built-in simulator (demo). The analysis is in core/src/rfi.
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/thread_name.h"
 #include "../app.h"
 #include "../ui/scale.h"
@@ -34,7 +35,7 @@ struct State {
     int rateIdx = 1, confirm = 2;
     bool demo = false;
     // sweeps
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> cancel{false}, running{false};
     std::mutex mu;
     std::deque<dect2::sweep::Sweep> pending;
@@ -50,7 +51,7 @@ struct State {
     int gpsMode = GpsReceiver;
     double manLat = 0, manLon = 0;
     char nmeaPath[400] = "";
-    std::thread gth;
+    dect2::StaticThread gth;
     std::atomic<bool> gcancel{false}, grun{false};
     std::mutex gmu;
     Fix fix;
@@ -143,6 +144,7 @@ void worker(DeviceInfo dev, TuneSettings t, dect2::sweep::SweepConfig c) {
     S.running = false;
 }
 void stopSweep() { S.cancel = true; if (S.th.joinable()) S.th.join(); S.running = false; }
+const dect2::exitstop::AtExit gStop([] { stopSweep(); stopGps(); });
 
 void resetAnalysis() {
     dect2::rfi::MonitorConfig mc; mc.confirmSweeps = S.confirm; mc.floorRiseDb = S.floorRiseDb; mc.spur.thresholdDb = S.thrDb;

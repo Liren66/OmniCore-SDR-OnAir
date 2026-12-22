@@ -299,14 +299,15 @@ std::vector<float> renderHfdig(const KbdPreset& p, const std::string& text, doub
     while (src.sent < want && raw.size() < (size_t)(kKbdMaxBurstSec * 2 * kbd::kFs)) mod->next(raw, src);
     mod->finish(raw);
     // 8 kHz -> 48 kHz: windowed sinc, 6 phases
-    static std::vector<double> h;
     constexpr int N = 48;
-    if (h.empty()) {
+    static const std::vector<double> h = [] {
+        std::vector<double> t;
         for (int i = -N; i <= N; i++) {
             const double x = kPi * i * 2 * 3600.0 / kKbdRate;
-            h.push_back((i == 0 ? 1.0 : std::sin(x) / x) * (0.5 + 0.5 * std::cos(kPi * i / (N + 1))) * 2 * 3600.0 / kKbdRate * 6);
+            t.push_back((i == 0 ? 1.0 : std::sin(x) / x) * (0.5 + 0.5 * std::cos(kPi * i / (N + 1))) * 2 * 3600.0 / kKbdRate * 6);
         }
-    }
+        return t;
+    }();
     std::vector<float> o(raw.size() * 6, 0.f);
     for (size_t n = 0; n < o.size(); n++) {
         double acc = 0;

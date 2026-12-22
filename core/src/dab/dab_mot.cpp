@@ -129,7 +129,7 @@ void MotDecoder::segment(uint16_t tid, int type, int segNo, bool last, const uin
         auto h0 = o.head.find(0);
         if (h0 != o.head.end() && (h0->second.size() != (size_t)n || std::memcmp(h0->second.data(), d, (size_t)n) != 0)) o = Obj();
     }
-    if (type == 4 && !o.haveDir) { auto de = dirEntries_.find(tid); if (de != dirEntries_.end()) { o.haveDir = true; o.dirRaw = de->second; } }
+    if (type == 4 && !o.haveDir) { auto de = dirEntries_.find(tid); if (de != dirEntries_.end()) { o.haveDir = true; o.dirRaw = de->second.raw; } }
     if (o.done) { stats_.repeats++; return; }
     auto& slot = parts[segNo];
     if (!slot.empty()) stats_.repeats++;
@@ -165,9 +165,22 @@ void MotDecoder::tryComplete(Obj& o, uint16_t tid) {
         DIAG_DEBUG(994622, "MOT object %u has a %zu byte body but its header says %zu bytes, so it is dropped.", (unsigned)tid, b.size(), m.bodySize);
         return;
     }
+    if (o.haveDir) {
+        auto it = dirEntries_.find(tid);
+        if (it != dirEntries_.end() && it->second.raw == h) it->second.received = true;
+    }
     m.body = std::move(b);
     stats_.objects++;
     if (sink_) sink_(m);
+}
+
+size_t MotDecoder::receivedInDirectory() const {
+    size_t count = 0;
+    for (const MotObject& entry : dirList_) {
+        auto it = dirEntries_.find(entry.tid);
+        if (it != dirEntries_.end() && it->second.received) ++count;
+    }
+    return count;
 }
 
 // The directory object (EN 301 234 clause 7.1), walked by dab_proto: the transport id and header of each object it announces.
@@ -180,25 +193,30 @@ void MotDecoder::directoryDone(const std::vector<uint8_t>& dir) {
         return;
     }
 
-    std::map<uint16_t, std::vector<uint8_t>> entries;
+    std::map<uint16_t, DirEntry> entries;
     for (const dabp::DirEntry& e : ents) {
         const uint16_t tid = (uint16_t)e.tid;
         std::vector<uint8_t> raw(dir.begin() + e.off, dir.begin() + e.off + e.size);
         MotObject m;
         if (motParseHeader(raw.data(), raw.size(), m)) { m.tid = tid; m.fromDirectory = true; dirList_.push_back(m); }
-        entries[tid] = raw;
+        auto old = dirEntries_.find(tid);
+        const bool received = old != dirEntries_.end() && old->second.received && old->second.raw == raw;
+        entries[tid] = {std::move(raw), received};
     }
     // a changed header under a known transport id starts that object over; bodies that arrived before the directory complete now
-    dirEntries_ = entries;
+    dirEntries_ = std::move(entries);
     for (auto it = objs_.begin(); it != objs_.end(); ++it) {
-        auto e = entries.find(it->first);
-        if (e == entries.end()) continue;
+        auto e = dirEntries_.find(it->first);
         Obj& o = it->second;
-        if (o.haveDir && o.dirRaw != e->second) o = Obj();
+        if (e == dirEntries_.end()) {
+            if (o.haveDir) o = Obj();   // a removed entry must not suppress a later reuse of its transport id
+            continue;
+        }
+        if (o.haveDir && o.dirRaw != e->second.raw) o = Obj();
         else if (!o.haveDir && o.done) o = Obj();
-        o.haveDir = true; o.dirRaw = e->second;
+        o.haveDir = true; o.dirRaw = e->second.raw;
     }
-    for (auto& e : entries) { auto it = objs_.find(e.first); if (it != objs_.end()) tryComplete(it->second, e.first); }
+    for (auto& e : dirEntries_) { auto it = objs_.find(e.first); if (it != objs_.end()) tryComplete(it->second, e.first); }
 }
 
 } // namespace dect2

@@ -33,6 +33,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../common/impair.h"
 using namespace dect2;
 
 static int fails = 0;
@@ -75,7 +76,12 @@ static std::vector<cf32> multipath(const std::vector<cf32>& x, double rate, cons
         for (size_t n = 0; n < x.size(); n++) {
             std::complex<float> acc(0, 0);
             const long base = (long)n - di + H - 1;
-            for (int k = 0; k < 2 * H; k++) {
+            if (base - 2 * H + 1 >= 0 && base < (long)x.size()) {
+                const cf32* q = &x[(size_t)(base - 2 * H + 1)];
+                float re = 0, im = 0;
+                for (int k = 0; k < 2 * H; k++) { const cf32 v = q[2 * H - 1 - k]; re += h[k] * v.real(); im += h[k] * v.imag(); }
+                acc = cf32(re, im);
+            } else for (int k = 0; k < 2 * H; k++) {
                 const long i = base - k;
                 if (i >= 0 && i < (long)x.size()) acc += h[k] * x[(size_t)i];
             }
@@ -100,32 +106,10 @@ static void addNoise(std::vector<cf32>& x, double rate, double snrDb, double sig
     for (auto& v : x) v += cf32(g(rng), g(rng));
 }
 
-static void shiftHz(std::vector<cf32>& x, double hz, double rate) {
-    const double w = 2 * M_PI * hz / rate;
-    for (size_t n = 0; n < x.size(); n++) { const double a = w * (double)n; x[n] *= cf32((float)std::cos(a), (float)std::sin(a)); }
-}
+static void shiftHz(std::vector<cf32>& x, double hz, double rate) { impair::shift(x, hz, rate); }
 
-// the sample clock of the radio `ppm` fast: windowed sinc, 32 taps
-static std::vector<cf32> clockErr(const std::vector<cf32>& x, double ppm) {
-    const double step = 1.0 / (1.0 + ppm * 1e-6);
-    const int H = 16;
-    std::vector<cf32> y;
-    y.reserve((size_t)((double)x.size() / step) + 1);
-    for (double t = H; t < (double)x.size() - H - 1; t += step) {
-        const long i0 = (long)std::floor(t);
-        const double fr = t - (double)i0;
-        std::complex<double> a = 0;
-        double ws = 0;
-        for (int k = -H + 1; k <= H; k++) {
-            const double u = (double)k - fr;
-            const double s = std::fabs(u) < 1e-12 ? 1.0 : std::sin(M_PI * u) / (M_PI * u);
-            const double w = 0.5 + 0.5 * std::cos(M_PI * u / (H + 0.5));
-            a += std::complex<double>(x[(size_t)(i0 + k)]) * (s * w); ws += s * w;
-        }
-        y.push_back(cf32(a / ws));
-    }
-    return y;
-}
+// the sample clock of the radio `ppm` fast
+static std::vector<cf32> clockErr(const std::vector<cf32>& x, double ppm) { return impair::clock(x, ppm); }
 
 static void quant8(std::vector<cf32>& x, double rmsTarget) {
     const double g = rmsTarget / std::sqrt(power(x));

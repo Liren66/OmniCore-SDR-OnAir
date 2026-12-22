@@ -3,7 +3,7 @@
 
 // ESP-NOW screens: the Devices table (sender address, Espressif or not, packets, packet rate, level, PHY rate, last payload), the Messages log
 // with the selected packet as hex and text, and the channel picker (Wi-Fi channels 1 - 14, or auto: hop over them with a dwell time).
-// Receive only: nothing is transmitted. Encrypted packets are shown as encrypted; only a key the user entered (Tools > Keys, ESP-NOW) opens them.
+// Receive only: nothing is transmitted. Encrypted packets are shown as encrypted; only a key the user entered (Decode > Voice keys, ESP-NOW) opens them.
 #include "app.h"
 #include "state/results_export.h"
 #include "../wifi/wifi_ui_int.h"
@@ -80,7 +80,7 @@ std::string payloadLine(const std::vector<uint8_t>& p, size_t max = 24) {
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("Receive only: OnAir SDR never transmits. Needs a radio with 20 MHz of bandwidth on 2.4 GHz (HackRF, Pluto, LimeSDR, USRP, bladeRF). "
-                                 "Encrypted packets are shown as encrypted; a key you enter under Tools > Keys (protocol ESP-NOW) opens your own."));
+                                 "Encrypted packets are shown as encrypted; a key you enter under Decode > Voice keys (protocol ESP-NOW) opens your own."));
     ImGui::PopTextWrapPos();
 }
 
@@ -295,7 +295,7 @@ void messagesView(App& a) {
         kvRow(a, "frame", "%s to %s, sequence %u, ESP-NOW v%d, %s, FCS %s", m.from.c_str(), m.to.c_str(), (unsigned)m.seq, m.version,
               rateText(m.rateKbps, m.shortPreamble).c_str(), m.fcsOk ? "good" : "bad");
         kvRow(a, "signal", "%.1f dBFS, SNR %.1f dB, offset %+.1f kHz", m.rssi, m.snrDb, m.cfoHz / 1e3);
-        if (m.encrypted && !m.decrypted) kvRow(a, "payload", "encrypted (CCMP): enter the peer's LMK under Tools > Keys, protocol ESP-NOW, to read your own");
+        if (m.encrypted && !m.decrypted) kvRow(a, "payload", "encrypted (CCMP): enter the peer's LMK under Decode > Voice keys, protocol ESP-NOW, to read your own");
         else if (m.payload.empty()) kvRow(a, "payload", "empty");
         else {
             kvRow(a, "payload", "%zu bytes%s", m.payload.size(), m.decrypted ? ", decrypted with your key" : "");

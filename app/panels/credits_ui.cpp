@@ -158,7 +158,7 @@ static void contributorsTab() {
                     if (hit && rowMatches(kContribs[i]) ) { names.insert(kContribs[i].who); rows.push_back(i); }
                 }
                 if (rows.empty()) continue;
-                if (!head) { head = true; ImGui::Spacing(); ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", tr(kGroupNames[g])); }
+                if (!head) { head = true; ImGui::Spacing(); ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", groupLabel(g)); }
                 std::string t; for (const auto& n : names) { if (!t.empty()) t += ", "; t += n; }
                 ImGui::PushID(m.name);
                 ImGui::Bullet(); ImGui::TextUnformatted(m.name); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", t.c_str()); ImGui::PopTextWrapPos();

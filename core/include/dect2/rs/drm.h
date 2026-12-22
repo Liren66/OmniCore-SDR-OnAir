@@ -31,11 +31,12 @@ typedef struct OnairDrmSdcApp {
 typedef struct OnairDrmSdcInfo {
     int32_t entities; uint32_t n_other; OnairDrmSdcMux mux, mux_next; OnairDrmSdcTime time;
     OnairDrmSdcAudio audio[4]; OnairDrmSdcLabel label[4]; OnairDrmSdcLang lang[4]; OnairDrmSdcApp app[4];
+    OnairDrmSdcApp packet_apps[16][4];
 } OnairDrmSdcInfo;
 typedef struct OnairDrmAacInfo { int32_t num_frames, hp_bytes; uint8_t header_ok; uint32_t frame_len[16]; uint8_t crc[16]; } OnairDrmAacInfo;
 typedef struct OnairDrmTextSeg { uint8_t crc_ok, toggle, first, last, command; int32_t cmd, segnum; uint32_t n; } OnairDrmTextSeg;
 
-// ABI version of this module (1).
+// ABI version of this module (2).
 uint32_t onair_drm_version(void);
 // sizeof of the structs above in the order FacInfo, SdcInfo, AacInfo, TextSeg.
 void onair_drm_struct_sizes(size_t out[4]);

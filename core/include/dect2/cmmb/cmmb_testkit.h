@@ -5,6 +5,7 @@
 // The shape follows dect2/dtmb/dtmb_testkit.h: a Scenario describes the signal and the impairments, run()
 // plays it and returns what came out.
 #pragma once
+#include "dect2/dsp/quant8.h"
 #include "dect2/cmmb/cmmb_gen.h"
 #include "dect2/cmmb/cmmb_rx.h"
 #include "dect2/common/stable_random.h"
@@ -35,6 +36,8 @@ struct Scenario {
     int threads = 2;              // decoder threads, 0 = decode inside feed() (no drops, deterministic)
     uint32_t seed = 1;            // the seed of the numbered packets
     uint64_t rngSeed = 12;
+    double clockPpm = 0;          // the error of the sample clock: the receiver is told a rate that is off by this much
+    size_t startAt = 0;           // the receiver hears the signal from this sample on (the signal starts with a slot)
     double rxBwMhz = 8;           // the channel width the receiver is set to
     bool verbose = false;
 };
@@ -77,7 +80,7 @@ inline Result run(const Scenario& o) {
     Result r;
     Signal sig(o.sc, testPacketSource(o.seed));
     CmmbReceiver rx;
-    rx.configure(o.sc.rate, o.rxBwMhz > 0 ? o.rxBwMhz : 8.0);
+    rx.configure(o.sc.rate * (1 + o.clockPpm * 1e-6), o.rxBwMhz > 0 ? o.rxBwMhz : 8.0);
     // The 4.4 system information does not carry the constellation, the rate or the
     // Reed-Solomon code, so the receiver has to be told: here it runs in the configuration
     // of the signal that is played into it.
@@ -125,6 +128,7 @@ inline Result run(const Scenario& o) {
     uint64_t last = 0, produced = 0;
     double cpu = 0, tonePhase = 0;
 
+    if (o.startAt > 0) { buf.resize(o.startAt); sig.generate(buf.data(), o.startAt); }
     while (produced < total) {
         size_t n = o.chunkMode == 0 ? 16384 : (produced < 3000 ? 1 : produced < 6000 ? 7 : odd[oddIdx++ % 10]);
         n = std::min(n, total - (size_t)produced);
@@ -148,8 +152,8 @@ inline Result run(const Scenario& o) {
             re += o.dc.real();
             im += o.dc.imag();
             if (o.quantise) {
-                re = std::round(std::min(127.f, std::max(-128.f, re * 128.f))) / 128.f;
-                im = std::round(std::min(127.f, std::max(-128.f, im * 128.f))) / 128.f;
+                re = quant8(re);
+                im = quant8(im);
             }
             buf[i] = cf32(re, im);
         }

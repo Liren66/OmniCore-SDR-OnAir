@@ -1,6 +1,7 @@
 // DVB-S speed-up check: the receiver with the fast carrier loop and decoder paths must deliver exactly the transport stream that the reference
 // paths (the carrier loop one symbol at a time with libm, as before the speed-up) deliver, for every code rate and for noise levels from clean down
 // to a few tenths of a dB above the point where Viterbi plus Reed-Solomon stop being error free.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_testkit.h"
 #include "../../core/src/dvbs/dvbs_carrier.h"
 #include <cstdio>
@@ -37,7 +38,7 @@ static Out run(int rate, double esn0, bool reference) {
     for (size_t i = 0; i < total; i += x.size()) {
         const size_t n = std::min(x.size(), total - i);
         sig.generate(x.data(), n);
-        for (size_t k = 0; k < n; k++) x[k] = cf32(std::round(std::min(127.f, std::max(-128.f, x[k].real() * 128.f))) / 128.f, std::round(std::min(127.f, std::max(-128.f, x[k].imag() * 128.f))) / 128.f);
+        for (size_t k = 0; k < n; k++) x[k] = cf32(dect2::quant8(x[k].real()), dect2::quant8(x[k].imag()));
         rx.feed(x.data(), n);
     }
     rx.flush();

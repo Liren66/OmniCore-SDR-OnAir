@@ -3,10 +3,12 @@
 
 // General receiver, WFM through the FmReceiver: a stereo FM test signal with RDS (the FM mode's generator), left tone only, must give the pilot
 // lock, a left/right separation above 20 dB and the station name; centred and 150 kHz off the dial; and the mono button leaves one channel's tone
-// in both. With the stereo path off the receiver gives no stereo (the test pins the path).
+// in both. With the stereo path off the receiver gives no stereo (the test pins the path). In blocks shorter than the stereo path's step the
+// speaker gets only the stereo.
 #include "dect2/general/general_rx.h"
 #include "dect2/general/general_tel.h"
 #include "dect2/fm/fm_gen.h"
+#include "dect2/audio/audio_mirror.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -62,6 +64,42 @@ static Res run(double offHz, bool mono, bool path) {
     return res;
 }
 
+// The speaker with the stereo path live, fed in blocks shorter than the stereo path's step (about 0.5 ms of signal), as the radio delivers them
+// at high rates: once the stereo has started, every frame written to the speaker must be stereo, none the mono of the other demodulator. The
+// speaker is seen through the "Also send to" copy, which AudioOut::write() offers even with no sound device open.
+static void speakerShortBlocks() {
+    const double rate = 1e6;
+    FmGenConfig gc;
+    gc.rate = rate; gc.cnrDb = 50; gc.leftHz = 1000; gc.rightAmp = 0; gc.leftAmp = 0.5f;
+    FmGenerator gen(gc);
+    size_t st = 0, spk = 0, spkAll = 0;
+    AudioMirror::setSink([&](const float*, int n, int) { spkAll += (size_t)n; if (st) spk += (size_t)n; });
+    AudioMirrorConfig mc; mc.on = true;
+    AudioMirror::configure(mc);
+    {
+        GeneralReceiver r;
+        r.configure(rate);
+        r.setSignalOffset(0);
+        r.setDemod(GenWfm);
+        r.setWidthHz(180000);
+        r.setSquelch(false, false, -100);
+        r.setDeemphUs(50);
+        r.setWfmStereoPath(true);
+        r.setStereoTap([&](const float*, const float*, size_t n) { st += n; });
+        std::vector<cf32> blk;
+        for (int i = 0; i < 10000; i++) {   // 3 s in blocks of 300 samples (0.3 ms)
+            blk.clear();
+            gen.generate(300, blk);
+            r.feed(blk.data(), blk.size());
+        }
+    }
+    AudioMirror::configure(AudioMirrorConfig());
+    AudioMirror::setSink(nullptr);
+    printf("short blocks: stereo %zu frames, speaker %zu after the stereo started (%zu in all)\n", st, spk, spkAll);
+    CHECK(st > 48000, "short blocks: only %zu stereo frames", st);
+    CHECK(spk == st, "short blocks: the speaker got %zu frames for %zu stereo ones (mono in the stereo stream)", spk, st);
+}
+
 int main() {
     for (double off : {0.0, 150000.0}) {
         const Res a = run(off, false, true);
@@ -76,6 +114,7 @@ int main() {
     CHECK(!m.stereo && !m.any, "mono forced still gave stereo");
     const Res off = run(0, false, false);
     CHECK(!off.any && !off.stereo, "stereo path off still gave stereo");
+    speakerShortBlocks();
     printf(fails ? "FAILED\n" : "OK\n");
     return fails ? 1 : 0;
 }

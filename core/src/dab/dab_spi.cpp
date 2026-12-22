@@ -231,7 +231,9 @@ std::string timeValue(const uint8_t* d, size_t n, bool* ok) {
     return spiFormatTime(spiMjdToUtc(mjd, hour, minute, second), off);
 }
 
-std::string bearerValue(const uint8_t* d, size_t n) {
+std::string bearerValue(const uint8_t* d, size_t n, bool drm) {
+    // TS 102 371 section 5.4.5.1.3: a DRM bearer ID is one 24-bit SId.
+    if (drm) return n == 3 ? "drm:" + hex((unsigned)d[0] << 16 | (unsigned)d[1] << 8 | d[2], 6) : "";
     // flags byte: Rfa, Ens flag, X-PAD flag, SId flag, SCIdS(4); ECC; EId(16); SId(16 or 32)
     if (n < 1) return "";
     const bool sid32 = d[0] & 0x10;
@@ -246,6 +248,7 @@ std::string bearerValue(const uint8_t* d, size_t n) {
 struct BinCtx {
     std::string tokens[256];
     bool haveTokens = false;
+    bool drm = false;
     std::string defLang;
     size_t nodes = 0;
 };
@@ -301,7 +304,7 @@ bool parseElement(BinCtx& c, const uint8_t* d, size_t start, size_t end, int dep
                 case VStr: val = expand(c, v, l); break;
                 case VTime: val = timeValue(v, l, &ok); break;
                 case VDur: if (l >= 2) val = "PT" + std::to_string(((unsigned)v[0] << 8) | v[1]) + "S"; else ok = false; break;
-                case VBearer: val = bearerValue(v, l); ok = !val.empty(); break;
+                case VBearer: val = bearerValue(v, l, c.drm); ok = !val.empty(); break;
                 case VEnsId: if (l >= 3) val = hex(v[0], 2) + "." + hex(((unsigned)v[1] << 8) | v[2], 4); else ok = false; break;
                 case VGenre: {
                     if (l < 1) { ok = false; break; }
@@ -352,7 +355,7 @@ bool parseElement(BinCtx& c, const uint8_t* d, size_t start, size_t end, int dep
 }
 }  // namespace
 
-bool spiParseBinary(const uint8_t* d, size_t n, SpiNode& top) {
+bool spiParseBinary(const uint8_t* d, size_t n, SpiNode& top, bool drm) {
     top = SpiNode();
     if (n < 2 || n > (32u << 20)) { DIAG_DEBUG(104077, "A binary SPI object of %zu bytes is outside the 2 byte to 32 MB range, so it is not parsed.", n); return false; }
     if (d[0] != 0x02 && d[0] != 0x03) {
@@ -360,6 +363,7 @@ bool spiParseBinary(const uint8_t* d, size_t n, SpiNode& top) {
         return false;
     }
     BinCtx c;
+    c.drm = drm;
     size_t next;
     SpiNode t;
     if (!parseElement(c, d, 0, n, 0, true, t, next)) return false;
@@ -504,8 +508,15 @@ std::string spiGenreCode(const std::string& href) {
 
 namespace {
 struct Bearer { bool ok = false; int ecc = -1, eid = -1; uint32_t sid = 0; int scids = 0; };
-Bearer parseBearer(const std::string& s0) {
+Bearer parseBearer(const std::string& s0, bool drm) {
     Bearer b;
+    if (drm) {
+        if (s0.size() != 10 || s0.compare(0, 4, "drm:") != 0 ||
+            !std::all_of(s0.begin() + 4, s0.end(), [](unsigned char c) { return std::isxdigit(c); })) return b;
+        b.sid = (uint32_t)strtoul(s0.c_str() + 4, nullptr, 16);
+        b.ok = true;
+        return b;
+    }
     std::string s = s0;
     if (s.compare(0, 4, "dab:") == 0) s.erase(0, 4);
     else if (s.find(':') != std::string::npos) return b;       // another domain
@@ -578,9 +589,9 @@ void SpiStore::handleSi(const SpiNode& top) {
     s_.ecc = ecc; s_.eid = eid;
     for (const SpiNode* s : svc) {
         std::vector<Bearer> bs;
-        for (const SpiNode& k : s->kids) if (k.name == "bearer" || k.name == "serviceID") { Bearer b = parseBearer(k.get("id")); if (b.ok) bs.push_back(b); }
+        for (const SpiNode& k : s->kids) if (k.name == "bearer" || k.name == "serviceID") { Bearer b = parseBearer(k.get("id"), drm_); if (b.ok) bs.push_back(b); }
         if (bs.empty()) {
-            DIAG_DEBUG_EVERY(493523, 60.0, "An SPI service entry has no DAB bearer OnAir SDR can read, so its names and logos are not stored.");
+            DIAG_DEBUG_EVERY(493523, 60.0, "An SPI service entry has no matching bearer OnAir SDR can read, so its names and logos are not stored.");
             continue;
         }
         SpiService sv;
@@ -621,7 +632,17 @@ void programmeFrom(const SpiNode& p, SpiProgramme& pr, const std::string& defLan
 }
 }  // namespace
 
-void SpiStore::handleEpg(const SpiNode& top) {
+// TS 102 371 section 6.4.9: a PI ScopeID is a bearer without its domain prefix.
+// SI and GI use this same parameter for the channel, not a programme's service.
+int SpiStore::drmScopeId(const MotObject& o) const {
+    if (!drm_ || o.contentType != 7 || o.subtype != 1) return -1;
+    for (const MotParam& p : o.params) {
+        if (p.id == 0x27 && p.data.size() == 3) return (p.data[0] << 16) | (p.data[1] << 8) | p.data[2];
+    }
+    return -1;
+}
+
+void SpiStore::handleEpg(const SpiNode& top, int scopeId) {
     const std::string defLang = top.get("xml:lang");
     for (const SpiNode& sec : top.kids) {
         if (sec.name == "programmeGroups") {
@@ -643,9 +664,14 @@ void SpiStore::handleEpg(const SpiNode& top) {
         }
         if (sec.name != "schedule") continue;
         std::vector<uint32_t> scopeSids;
+        bool hasServiceScope = false;
         for (const SpiNode& sc : sec.kids) {
             if (sc.name != "scope") continue;
-            for (const SpiNode& ss : sc.kids) if (ss.name == "serviceScope") { const Bearer b = parseBearer(ss.get("id")); if (b.ok) scopeSids.push_back(b.sid); }
+            for (const SpiNode& ss : sc.kids) if (ss.name == "serviceScope") {
+                hasServiceScope = true;
+                const Bearer b = parseBearer(ss.get("id"), drm_);
+                if (b.ok) scopeSids.push_back(b.sid);
+            }
         }
         for (const SpiNode& p : sec.kids) {
             if (p.name != "programme" && p.name != "programmeEvent") continue;
@@ -672,8 +698,10 @@ void SpiStore::handleEpg(const SpiNode& top) {
             for (const SpiNode& loc : p.kids) {
                 if (loc.name != "location") continue;
                 std::vector<uint32_t> sids;
-                for (const SpiNode& b : loc.kids) if (b.name == "bearer") { const Bearer bb = parseBearer(b.get("id")); if (bb.ok) sids.push_back(bb.sid); }
+                for (const SpiNode& b : loc.kids) if (b.name == "bearer") { const Bearer bb = parseBearer(b.get("id"), drm_); if (bb.ok) sids.push_back(bb.sid); }
                 if (sids.empty()) sids = scopeSids;
+                // Only inherit an object scope when the PI omits both service references.
+                if (scopeId >= 0 && !hasServiceScope && !loc.child("bearer")) sids.push_back((uint32_t)scopeId);
                 for (const SpiNode& t : loc.kids) {
                     if (t.name != "time") continue;
                     int64_t utc; int off;
@@ -698,9 +726,9 @@ void SpiStore::handleEpg(const SpiNode& top) {
     }
 }
 
-bool SpiStore::addTree(const SpiNode& top, const MotObject*) {
+bool SpiStore::addTree(const SpiNode& top, const MotObject* object) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (top.name == "epg") { handleEpg(top); st_.piObjects++; }
+    if (top.name == "epg") { handleEpg(top, object ? drmScopeId(*object) : -1); st_.piObjects++; }
     else if (top.name == "serviceInformation") { handleSi(top); st_.siObjects++; }
     else { DIAG_DEBUG(905035, "An SPI object with the top element <%s> is neither a guide nor service information, so it is ignored.", top.name.c_str()); return false; }
     s_.events.assign(ev_.begin(), ev_.end());
@@ -737,7 +765,7 @@ bool SpiStore::addObject(const MotObject& o) {
             DIAG_DEBUG(367525, "The MOT object %s (content type %d) is neither SPI XML nor binary SPI, so the guide ignores it.", o.name.c_str(), o.contentType);
             return false;
         }
-        ok = spiParseBinary(d, n, top);
+        ok = spiParseBinary(d, n, top, drm_);
     }
     {
         std::lock_guard<std::mutex> lk(mu_);

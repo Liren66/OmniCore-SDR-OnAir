@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Signal Lab: blind analysis of an unknown digital signal. The input is the signal selected on the spectrum (the Identify
+// Analyse > Signal Lab: blind analysis of an unknown digital signal. The input is the signal selected on the spectrum (the Identify
 // tool or Shift+drag keeps its samples while this window is open), an IQ recording, bits pasted in, or a made-up test signal. The
 // stages (core/src/signallab) run on a worker thread; this file is the window: the stage results, the constellation, the bit viewer
 // (frames in a grid with a per-column heat map, field boundaries, interpretations, a diff of two frames), notes, and the exports
 // (the Mode Builder description of docs/SIGNAL-LAB.md, CSV, hex dump, the saved analysis). Nothing here decrypts anything.
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../ui/ui_common.h"
 #include "dect2/common/u8file.h"
 #include "dect2/loraraw/loraraw_lab.h"
@@ -88,6 +91,7 @@ struct State {
     ~State() { if (worker.joinable()) worker.join(); }
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { if (S.worker.joinable()) S.worker.join(); });   // before the tables it works with are gone
 
 const sl::Mod kMods[] = {sl::Mod::Unknown, sl::Mod::OOK, sl::Mod::ASK, sl::Mod::FSK, sl::Mod::MSK, sl::Mod::GMSK, sl::Mod::PSK, sl::Mod::QAM};
 
@@ -202,7 +206,7 @@ void modify(const char* what, std::function<void(sl::Analysis&)> f) {
 bool saveText(const char* suggest, const std::string& text) {
     const std::string p = saveFileDialog(suggest);
     if (p.empty()) return false;
-    std::ofstream f(dect2::u8file(p), std::ios::binary);
+    dect2::SaveStream f(dect2::u8file(p), std::ios::binary);
     f << text;
     return (bool)f;
 }
@@ -965,8 +969,7 @@ void loraTab(App& a) {
 }
 
 void windowPanel(App& a) {
-    firstWindowSize(820 * gUi, 680 * gUi);
-    if (!ImGui::Begin(trw("Signal Lab"), &a.signallabOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::signallabOpen)) { ImGui::End(); return; }
     ImGui::TextWrapped("%s", tr("Works out an unknown digital signal step by step: channel, modulation, symbol rate, symbols, line code, frames, checksum and fields. Every stage shows what it found and how sure it is."));
     inputPanel(a);
     if (S.run == 1) {
@@ -1004,8 +1007,9 @@ void signallabWindow(App& a) {
         if (App* f = receiverById(1)) { f->signallabOpen = a.signallabOpen; signallabWindow(*f); a.signallabOpen = f->signallabOpen; }
         return;
     }
-    // keep the samples of the spectrum selection only while the lab is open (up to 32 MB)
-    if (a.signallabOpen != S.keepOn) { S.keepOn = a.signallabOpen; a.engine.sigid().keepSamples(S.keepOn); }
+    // keep the samples of the spectrum selection only while one of the lab's tabs is open (up to 32 MB)
+    const bool lab = windowGroupOpen(a, WinGroup::SignalLab);
+    if (lab != S.keepOn) { S.keepOn = lab; a.engine.sigid().keepSamples(S.keepOn); }
     if (a.signallabOpen) windowPanel(a);
     else if (S.run != 1 && S.worker.joinable()) S.worker.join();
 }

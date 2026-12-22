@@ -45,6 +45,8 @@ private:
 // xHE-AAC: the AudioSpecificConfig (audio object type 42) that libavcodec takes as extradata, built from the SDC entity: the sampling rate and audio mode
 // fields and the xHE-AAC static config (clause 5.3.2, a compact UsacConfig). Empty when the config cannot be read.
 std::vector<uint8_t> xheAscFromSdc(const SdcAudio& a);
+// xHE-AAC: the raw SDC data entity type 9 audio parameters + xHE-AAC static config bytes for libfdk-aac's TT_DRM transport.
+std::vector<uint8_t> xheDrmConfigFromSdc(const SdcAudio& a);
 
 // xHE-AAC audio super frame (clause 5.3.1): the frames it completes, each with its CRC checked. The parser keeps the bytes of the frame in progress.
 struct XheFrame { std::vector<uint8_t> au; bool crcOk = false; };
@@ -71,6 +73,7 @@ public:
     void reset();
     void push(const std::vector<uint8_t>& au);              // one access unit (without CRC)
     size_t queuedBytes() const { return q_.size(); }        // push until this is at least len, then pack()
+    void pad(int n);                                        // n zero bytes after the last access unit (they become its trailing fill); a frame of zeros when none is queued
     // len: bytes of the whole audio super frame (header and directory included). false: fewer than len bytes queued, or no directory fits (the frames are
     // too short for at most 15 borders, or the payload is longer than the 12 bit border index reaches); nothing is consumed then.
     bool pack(int len, std::vector<uint8_t>& out, int reservoir = 0);

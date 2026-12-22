@@ -21,6 +21,7 @@ env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
   CCACHE_MAXSIZE: 1G
+  CCACHE_COMPILERCHECK: content
   CCACHE_COMPRESS: "true"
   CCACHE_COMPRESSLEVEL: "6"
 
@@ -59,14 +60,14 @@ jobs:
             ccache-full-${{ strategy.job-index }}-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
             ccache-full-${{ strategy.job-index }}-
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.extra }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=OFF -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${{ matrix.extra }}
       - name: Build
         run: cmake --build build -j 4
       - name: ccache statistics
         if: always()
         run: ccache -s
       - name: Save ccache
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -109,13 +110,13 @@ jobs:
             ccache-full-windows-
       - name: Configure and build (app, tools, tests)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build -j 4
       - name: ccache statistics
         if: always()
         run: ccache -s
       - name: Save ccache
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -166,7 +167,7 @@ jobs:
         if: always()
         run: ccache -s
       - name: Save ccache
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))   # branches only restore (docs/CI-FAST.md "Cache budget")
         uses: actions/cache/save@v6
         with:
           path: .ccache

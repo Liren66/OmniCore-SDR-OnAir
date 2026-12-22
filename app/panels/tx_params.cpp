@@ -41,6 +41,7 @@ char* textBuf(TxUi& s, TxPField f, size_t& cap) {
     case TxPField::Path: cap = sizeof s.path; return s.path;
     case TxPField::File: cap = sizeof s.file; return s.file;
     case TxPField::Name: cap = sizeof s.name; return s.name;
+    case TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case TxPField::Network: cap = sizeof s.network; return s.network;
     default: cap = 0; return nullptr;
     }
@@ -135,7 +136,7 @@ void paramsEnter(TxUi& s, const TxModeSpec& m) {
     paramsFor(s, m);
     defaults(s);
     unpack(s, plat::basePrefs().getS(lastKey(s).c_str(), ""));
-    txParamsFix(s.params, s.pv);   // values saved by an older version may break a rule of the table
+    txParamsFix(s.params, s.pv);   // saved values a standard does not allow together
     s.pvMode = s.modeId;
 }
 
@@ -147,6 +148,7 @@ void paramsApply(const TxUi& s, TxRequest& r) {
     const TxParamCtx c = paramCtx(s, *m);
     const auto& rows = txParams(*m, c);
     txParamsApplyNumbers(rows, s.pv, r);
+    if (m->stdMode == 73 && r.o("lora.payloadFormat", 0) > 0.5) r.text = s.loraHex;
     txParamsSanitize(*m, c, r);
 }
 
@@ -157,12 +159,13 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
     (void)running;
     const float labW = std::max(140.f * gUi, ImGui::GetContentRegionAvail().x * 0.38f);
     const bool isText = d.type == TxPType::Text || d.type == TxPType::File;
+    const bool loraHex = d.field == TxPField::LoraHex;
     double& v = s.pv[d.key];
     size_t cap = 0;
     char* buf = isText ? textBuf(s, d.field, cap) : nullptr;
-    if (isText && !buf) return false;
+    if (isText && !buf && !loraHex) return false;
     ImGui::AlignTextToFramePadding();
-    const bool changed0 = isText ? buf[0] != 0 : std::fabs(v - d.def) > 1e-9;
+    const bool changed0 = loraHex ? !s.loraHex.empty() : isText ? buf[0] != 0 : std::fabs(v - d.def) > 1e-9;
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(changed0 ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     ImGui::TextUnformatted(tr(d.label));
     ImGui::PopStyleColor();
@@ -170,6 +173,7 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
         char def[96] = "";
         if (d.type == TxPType::Choice) snprintf(def, sizeof def, "%s", tr(d.choices[(size_t)std::max(0.0, std::min(d.hi, d.def))]));
         else if (d.type == TxPType::Bool) snprintf(def, sizeof def, "%s", d.def > 0.5 ? tr("on") : tr("off"));
+        else if (loraHex) snprintf(def, sizeof def, "%s", tr("empty"));
         else if (isText) snprintf(def, sizeof def, "%s", tr("empty: the mode's demo content"));
         else snprintf(def, sizeof def, fmtOf(d).c_str(), d.def);
         ImGui::BeginTooltip();
@@ -182,6 +186,19 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
     ImGui::SameLine(labW);
     ImGui::PushID(d.key);
     bool ch = false;
+    if (loraHex) {
+        auto resize = [](ImGuiInputTextCallbackData* data) {
+            auto& text = *static_cast<std::string*>(data->UserData);
+            text.resize((size_t)data->BufTextLen);
+            data->Buf = text.data();
+            return 0;
+        };
+        ch = ImGui::InputTextMultiline("##t", s.loraHex.data(), s.loraHex.capacity() + 1, ImVec2(-1, ImGui::GetTextLineHeight() * 3),
+                                      ImGuiInputTextFlags_CallbackResize, resize, &s.loraHex);
+        if (ch) saveStr("tx.loraHex", s.loraHex.c_str());
+        ImGui::PopID();
+        return ch;
+    }
     if (isText) {
         const bool isFile = d.type == TxPType::File;
         ImGui::SetNextItemWidth(isFile ? std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - 80 * gUi) : -1);
@@ -223,8 +240,7 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
         }
     } else if (d.type == TxPType::Bool) {
         bool b = v > 0.5;
-        // the other value forbidden by the row's rule (a standard's "shall not", e.g. T2-Lite): the tick is fixed, the reason is its tooltip
-        const char* why = txParamBlocked(d, s.params, s.pv, b ? 0 : 1);
+        const char* why = txParamBlocked(d, s.params, s.pv, b ? 0 : 1);   // the other state
         ImGui::BeginDisabled(why != nullptr);
         if (ImGui::Checkbox("##v", &b)) { v = b ? 1 : 0; ch = true; }
         ImGui::EndDisabled();
@@ -233,7 +249,7 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
         const int cur = std::max(0, std::min((int)d.choices.size() - 1, (int)std::lround(v)));
         if (ImGui::BeginCombo("##v", tr(d.choices[(size_t)cur]))) {
             for (int i = 0; i < (int)d.choices.size(); i++) {
-                const char* why = txParamBlocked(d, s.params, s.pv, i);   // greyed out, with the clause that forbids it
+                const char* why = txParamBlocked(d, s.params, s.pv, i);
                 ImGui::BeginDisabled(why != nullptr);
                 if (ImGui::Selectable(tr(d.choices[(size_t)i]), i == cur)) { v = i; ch = true; }
                 ImGui::EndDisabled();
@@ -250,9 +266,9 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
 bool drawRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
     if (!txParamShown(d, s.params, s.pv)) return false;
     if (d.custom) { ImGui::PushID(d.key); customRow(s, mode, d, running); ImGui::PopID(); return false; }
-    const bool ch = paramRow(s, d, running);
-    if (ch) txParamsFix(s.params, s.pv);   // a change may forbid other values (T2-Lite): they move to allowed ones, so the panel never holds a forbidden set
-    return ch;
+    const bool changed = paramRow(s, d, running);
+    if (changed) txParamsFix(s.params, s.pv);
+    return changed;
 }
 } // namespace
 
@@ -346,7 +362,7 @@ void advancedPanel(TxUi& s, const TxModeSpec& mode, bool running) {
             if (ImGui::InputDouble("##txoff", &s.offsetMhz, 0.0, 0.0, "%.6f MHz")) plat::basePrefs().setD("tx.offsetMhz", s.offsetMhz);
             const TxModeSpec* tm = txModeById(s.modeId);
             const double modeOff = tm ? txModeTuneOffsetHz(*tm) / 1e6 : 0;   // the radio is tuned this far above the dial, the signal sits that far below the radio's centre (#351)
-            if (s.offsetMhz != 0 || modeOff != 0) ImGui::TextDisabled(tr("radio is told %.6f MHz"), s.freqMhz + s.offsetMhz + modeOff);
+            if (s.offsetMhz != 0 || modeOff != 0) ImGui::TextDisabled(tr("radio is told %.6f MHz"), s.freqMhz + s.offsetMhz + modeOff - (s.destKind == 0 ? s.transverterMhz : 0));
         }
         if (sec == TxPGroup::Timing) {
             const float labW = std::max(140.f * gUi, ImGui::GetContentRegionAvail().x * 0.42f);
@@ -372,14 +388,16 @@ void advancedPanel(TxUi& s, const TxModeSpec& mode, bool running) {
             }
             if (!s.autoSampleRate) {
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(140 * gUi);
+                ImGui::SetNextItemWidth(-1);
                 ImGui::InputDouble("##txfs", &s.sampleRateMsps, 0, 0, "%.6f Msps");
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Requested transmit IQ sample rate. For a shared RX/TX radio, set the same hardware rate on both sides. Stop transmitting before changing it."));
             }
         }
     }
     ImGui::EndDisabled();
-    if (changed) { txParamsFix(s.params, s.pv); plat::basePrefs().setS(lastKey(s).c_str(), pack(s)); }   // (a preset or Reset too)
+    if (changed) {
+        txParamsFix(s.params, s.pv);   // a preset or Reset
+        plat::basePrefs().setS(lastKey(s).c_str(), pack(s));
+    }
 }
 
 } // namespace txui

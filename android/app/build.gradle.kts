@@ -115,13 +115,12 @@ android {
 }
 
 // ---- Assets from the repository ------------------------------------------------------------------------------------------
-// The first-run lessons (data/lessons/*.json, shared with the desktop's setup guide) and the credits (tools/credits_data.tsv,
+// The credits (tools/credits_data.tsv,
 // tools/contributors.tsv, app/panels/supporters_data.h, LICENSES/OFL-1.1.txt for the bundled fonts) go into the APK's assets as they
-// are, so the phone shows the same lessons and credits as the desktop and nothing is kept twice. Missing files are simply skipped.
+// are, so the phone shows the same credits as the desktop and nothing is kept twice. Missing files are simply skipped.
 val repoRoot = rootProject.file("..")
 val syncOnAirAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/onairAssets"))
-    from(File(repoRoot, "data/lessons")) { include("*.json"); into("lessons") }
     from(File(repoRoot, "tools")) { include("credits_data.tsv", "contributors.tsv"); into("credits") }
     from(File(repoRoot, "app/panels")) { include("supporters_data.h"); into("credits") }
     from(File(repoRoot, "LICENSES")) { include("OFL-1.1.txt"); into("credits") }

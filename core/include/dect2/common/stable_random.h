@@ -72,21 +72,31 @@ inline uint64_t stable_string_hash(const char* s, size_t len) {
 }
 
 namespace stable_random_detail {
-// libc++ generate_canonical<Real, digits>(engine): `k` draws of the engine, scaled to [0, 1)
+// log2 of the engine's range (max - min + 1); a 64-bit engine has 2^64 values
+constexpr int rangeBits(uint64_t span) {
+    int n = 0;
+    if (span == ~uint64_t(0)) return 64;
+    for (uint64_t v = span + 1; v > 1; v >>= 1) n++;
+    return n;
+}
+// 2^-n: the scale is a power of two, so multiplying by its inverse gives the same value as dividing by it
+template <class Real> constexpr Real powerOfHalf(int n) {
+    Real r = 1;
+    for (int i = 0; i < n; i++) r /= 2;
+    return r;
+}
+// libc++ generate_canonical<Real, digits>(engine): `k` draws of the engine, scaled to [0, 1). Everything that depends only on the types is worked
+// out by the compiler: this runs twice and more for every noise value of every test signal.
 template <class Real, class Engine> Real canonical(Engine& g) {
-    const int bits = std::numeric_limits<Real>::digits;
-    // log2 of the engine's range (max - min + 1); a 64-bit engine has 2^64 values
-    const uint64_t span = (uint64_t)(Engine::max() - Engine::min());
-    int logR = 0;
-    if (span == ~uint64_t(0)) logR = 64;
-    else { uint64_t v = span + 1; while (v > 1) { v >>= 1; logR++; } }
-    const int b = bits;
-    const int k = b / logR + (b % logR != 0) + (b == 0);
-    const Real rp = (Real)(std::ldexp(1.0L, logR));
-    Real base = rp;
+    constexpr int b = std::numeric_limits<Real>::digits;
+    constexpr int logR = rangeBits((uint64_t)(Engine::max() - Engine::min()));
+    constexpr int k = b / logR + (b % logR != 0) + (b == 0);
+    constexpr Real rp = 1 / powerOfHalf<Real>(logR);
+    constexpr Real scale = powerOfHalf<Real>(logR * k);
     Real sp = (Real)(g() - Engine::min());
+    Real base = rp;
     for (int i = 1; i < k; i++, base *= rp) sp += (Real)(g() - Engine::min()) * base;
-    Real s = sp / base;
+    Real s = sp * scale;
     if (s >= 1) s = std::nextafter((Real)1, (Real)0);
     return s;
 }

@@ -37,7 +37,8 @@ void note(const std::string& k, const std::string& v) {
 }   // the native rate of an 8 MHz channel: the only rate this "radio" offers
 
 // ONAIR_TEST_DEAD_REOPEN_MS=n: a stream started within n ms of the last one ending never sends a sample, as a radio opened the moment another
-// handle let go of it can do (the channel scan opening the radio right after the receiver closed it)
+// handle let go of it can do (the channel scan opening the radio right after the receiver closed it).
+// ONAIR_TEST_DEAD_NEXT=1: the next stream is silent however long that took, so a busy computer does not skip the case
 std::atomic<long long> gLastEndMs{-1000000000};
 long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -144,7 +145,10 @@ public:
     int activateStream(SoapySDR::Stream* st, const int, const long long, const size_t) override {
         auto* s = reinterpret_cast<TestStream*>(st);
         if (s->tx) { s->active = true; note("TXACTIVE", "1"); return 0; }
-        if (const char* dead = getenv("ONAIR_TEST_DEAD_REOPEN_MS"); dead && nowMs() - gLastEndMs.load() < atol(dead)) {
+        const char* next = getenv("ONAIR_TEST_DEAD_NEXT");
+        const bool silent = next && *next == '1';
+        if (silent) note("DEAD_NEXT", "0");
+        if (const char* dead = getenv("ONAIR_TEST_DEAD_REOPEN_MS"); silent || (dead && nowMs() - gLastEndMs.load() < atol(dead))) {
             note("DEAD_STREAMS", std::to_string(atoi(getenv("ONAIR_TEST_DEAD_STREAMS") ? getenv("ONAIR_TEST_DEAD_STREAMS") : "0") + 1));
             s->active = true;   // "started", and silent
             return 0;

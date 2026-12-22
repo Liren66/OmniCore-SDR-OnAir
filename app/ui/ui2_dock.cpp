@@ -5,6 +5,7 @@
 // its box. Drag a window by its title onto a target to dock it, drag a docked window or tab out to float it again; the bars
 // between boxes resize. The layout is kept per mode in that mode's layout file (state/layout.cpp) next to the floating positions;
 // named layouts are in dataDir()/dock_layouts.txt. Off by default: everything floats as before.
+#include "dect2/common/incognito.h"
 #include "ui2_internal.h"
 #include "dock_tree.h"
 #include "../canvas/canvas.h"
@@ -156,7 +157,7 @@ void loadNamed() {
     std::stringstream ss; ss << f.rdbuf();
     gNamed = dock::parseNamed(ss.str());
 }
-void saveNamed() { std::ofstream f(namedPath(), std::ios::binary | std::ios::trunc); f << dock::writeNamed(gNamed); }
+void saveNamed() { dect2::SaveStream f(namedPath(), std::ios::binary | std::ios::trunc); f << dock::writeNamed(gNamed); }
 
 void applyTree(const dock::Node& t) {
     gTree = t;
@@ -221,7 +222,7 @@ void iniWrite(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
 
 void dockDevTree(const char* text) { dock::Node t; if (dock::parse(text, t)) { gTree = t; gSaved = true; } }
 
-bool dockActive(const App& a) { return a.dockOn && a.newUi && !a.touchUi && !canvas::on(); }   // the Workspace layout places its own windows
+bool dockActive(const App& a) { return a.dockOn && !a.touchUi && !canvas::on(); }   // the Workspace layout places its own windows
 
 void dockRegisterIni() {
     static bool done = false;
@@ -264,10 +265,7 @@ void dockBody(App& a, float bodyH) {
     ImGui::PopStyleVar();
     const float gap = 4 * gUi;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-    if (sourceOptionsOpen(a)) { beginPane("##srcopt", ImVec2(0, 0), true); sourceOptions(a); endPane(); }
-    beginPane("##status", ImVec2(0, 0), true);
-    statusBar(a);
-    endPane();
+    dataPanel(a);
     ImGui::PopStyleVar();
     if (!gSaved && gTree.empty()) gTree = defaultTree();
     collectWindows();
@@ -583,7 +581,7 @@ void dockDevSelfTest() { gST.on = true; }
 void dockFrameEnd(App& a) {
     struct Run { App& a; ~Run() { if (gST.on) selfTestFrame(a); } } run{a};
     ImGuiIO& io = ImGui::GetIO();
-    if (!a.touchUi && a.newUi && inputmap::pressed(inputmap::Action::DockToggle)) { a.dockOn = !a.dockOn; savePrefs(a); }   // Ctrl+Alt+D by default
+    if (!a.touchUi && inputmap::pressed(inputmap::Action::DockToggle)) { a.dockOn = !a.dockOn; savePrefs(a); }   // Ctrl+Alt+D by default
     if (!dockActive(a)) { gPend.on = false; return; }
     ImGuiContext& g = *GImGui;
     if (!gF.space) collectWindows();

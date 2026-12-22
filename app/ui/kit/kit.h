@@ -5,6 +5,7 @@
 // no literal colours or sizes in panels (theme_tokens.h); one component per job so a fix lands everywhere.
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <initializer_list>
 #include <cmath>
 #include "theme_tokens.h"
@@ -12,8 +13,10 @@
 #include "../icons.h"
 #include <string>
 #include <map>
+#include <type_traits>
 struct App;
 
+#include "input_done.h"   // kit::inputIntDone
 namespace kit {
 
 // ---- tabs: a flat strip, the selected tab filled with the accent tint, a thin rule under the strip
@@ -35,6 +38,9 @@ bool combo(const char* label, int* cur, const char* const* items, int n, float w
 // a tool-window header: title, fold arrow, optional right-side actions drawn between beginHeaderRight() and endHeaderRight()
 bool panelHeader(const char* title, bool* open, const char* rightText = nullptr);   // returns true when the arrow / bar was clicked
 void sectionHeader(const char* title);                   // a small heading with a 1 px rule; no gap above the first one
+// counts by type as rows, the most common first: the whole name, a bar of a fixed thickness, the number. For "frames by type" and the like:
+// upright bars stretched to the panel's height and cut their names to one letter on a narrow panel. dimType: a type drawn paler (-1: none)
+void countRows(const char* id, ImVec2 size, const uint64_t* counts, int n, const char* (*label)(int), int dimType = -1, bool live = true);
 bool collapsingSection(const char* title, bool openByDefault = true);
 
 // a row that wraps: items go on one line while they fit, then continue on the next. Nothing is ever clipped.
@@ -76,6 +82,22 @@ private:
     float x0_, right_, gap_, lastRight_ = 0, lineBottom_ = 0;
     bool first_ = true;
 };
+
+// ---- notices (Rare catch, a badge earned, the software drawing hint): one row each in a strip the shell keeps free above the status line,
+// so a notice never covers a plot, a list or a control. Call noticeSlot() just before the notice's Begin() and pass the flags it returns:
+// it places the window in its row (one line, the strip's width). `id` is the window's name, the one given to Begin(). Where no strip is laid out (touch, the workspace canvas) the notice sits at
+// the bottom right as before.
+ImGuiWindowFlags noticeSlot(const char* id);
+float noticeStripHeight();                    // the shell: the room to keep free this frame (the rows the notices of the last frame asked for)
+void noticeStripAt(ImVec2 min, float width);  // the shell: where that room is
+
+// a panel over the right side of a map or radar (#970: the selected aircraft or ship): the map keeps the whole area, the panel starts under
+// the map's top row of buttons. Call it inside the map's window right after drawing the map, with the map's rectangle.
+void overlayPanel(const char* id, ImVec2 mapMin, ImVec2 mapMax, float width, void (*body)(void*), void* user);
+template <class F> void overlayPanel(const char* id, ImVec2 mapMin, ImVec2 mapMax, float width, F&& body) {
+    using B = std::remove_reference_t<F>;
+    overlayPanel(id, mapMin, mapMax, width, [](void* u) { (*static_cast<B*>(u))(); }, (void*)&body);
+}
 
 // ---- status and empty states
 enum class Status { Ok, Warn, Error, Off };

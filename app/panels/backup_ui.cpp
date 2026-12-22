@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
+#include "../ui/window_groups.h"
 #include "backup_ui.h"
 #include "dect2/common/diag.h"
 #include "../i18n/i18n.h"
@@ -19,6 +21,8 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include "dect2/common/version.h"
+#include "ui/kit/kit.h"
 
 namespace fs = std::filesystem;
 namespace bk = dect2::backup;
@@ -227,7 +231,7 @@ void autoTick(App&) {
     plat::prefs().setD("backup.last", (double)now);
     std::vector<std::string> names;
     for (fs::directory_iterator it(dect2::u8file(backupsDir()), ec), e; !ec && it != e; it.increment(ec)) names.push_back(it->path().filename().generic_string());
-    for (const std::string& n : bk::autoBackupsToDelete(names, s.keep)) fs::remove(dect2::u8file(backupsDir() + "/" + n), ec);
+    for (const std::string& n : bk::autoBackupsToDelete(names, s.keep)) dect2::saveRemove(dect2::u8file(backupsDir() + "/" + n), ec);
 }
 
 // ---- restore ----
@@ -367,7 +371,7 @@ std::string doRestore(State& s, bool dryRun) {
     return o;
 }
 
-// Tools > Backup and restore > Export this session: one zip for forum posts and logs (docs/SESSION-BUNDLE.md).
+// Decode > Data and backup > Backup and restore > Export this session: one zip for forum posts and logs (docs/SESSION-BUNDLE.md).
 std::string exportSession(App& a, bool withRec, bool withSet, bool withLoc) {
     sessionbundle::Input in;
     in.version = ONAIR_VERSION;
@@ -416,10 +420,7 @@ void backupWindow(App& a) {
     State& s = S();
     if (!a.backupOpen) return;
     if (s.tick.empty()) for (const bk::ItemDef& d : bk::catalog()) s.tick[d.id] = !d.secret;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(700 * gUi, vp->WorkSize.x * 0.95f), std::min(760 * gUi, vp->WorkSize.y * 0.9f)), ImGuiCond_Appearing);
-    if (!ImGui::Begin(trw("Backup and restore"), &a.backupOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::backupOpen)) { ImGui::End(); return; }
 
     ImGui::SeparatorText(tr("Make a backup"));
     ImGui::PushTextWrapPos(0.0f);
@@ -468,7 +469,7 @@ void backupWindow(App& a) {
     ImGui::SeparatorText(tr("Automatic backup"));
     if (ImGui::Checkbox(tr("Back up once a week (without secrets)"), &s.autoOn)) plat::prefs().setB("backup.auto", s.autoOn);
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::InputInt(tr("Keep the newest"), &s.keep)) { s.keep = std::max(1, std::min(50, s.keep)); plat::prefs().setI("backup.keep", s.keep); }
+    if (kit::inputIntDone(tr("Keep the newest"), &s.keep, 1, 50)) { plat::prefs().setI("backup.keep", s.keep); }
     ImGui::TextDisabled("%s %s", tr("Folder:"), backupsDir().c_str());
 
     ImGui::Spacing();

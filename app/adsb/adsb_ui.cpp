@@ -10,7 +10,6 @@
 #include "ui/streamer.h"
 #include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
-#include "ui/kit/mode_panel.h"
 void vdl2NoteAdsb(const dect2::AdsbTelemetry& t);   // vdl2_ui.cpp: VDL2 links its aircraft to what ADS-B heard
 
 using namespace adsbui;
@@ -36,6 +35,8 @@ std::string countryCode(uint32_t icao) { return icao >> 24 ? "" : dect2::adsbCou
 std::string registrationOf(uint32_t icao) { return icao >> 24 ? "" : S.db.registration(icao); }
 
 std::string operatorOf(uint32_t icao) { const dect2::AdsbRegEntry* e = icao >> 24 ? nullptr : S.db.find(icao); return e ? e->operatorName : ""; }
+
+std::string dbTypeOf(uint32_t icao) { const dect2::AdsbRegEntry* e = icao >> 24 ? nullptr : S.db.find(icao); return e ? e->type : ""; }
 
 std::string typeOf(const AdsbAircraft& ac) {
     const dect2::AdsbRegEntry* e = ac.icao >> 24 ? nullptr : S.db.find(ac.icao);
@@ -194,13 +195,17 @@ void tab(App& a) {
     const float dw = std::min(250.f * gUi, W * 0.26f);
     // the readout beside the map and radar; beside the table only once an aircraft is picked (its ACARS messages are in it)
     const bool picked = S.sel != 0xFFFFFFFFu;
-    // a narrow panel gives the whole width to the map or radar until an aircraft is picked: a readout squeezed to a third of it helps nobody
-    const bool pane = a.layoutUnified ? ((S.viewMode == 0 || S.viewMode == 1 || S.viewMode == 2) && picked)   // Unified: the readout appears with the first pick, until then the map has the width
-                                      : (((S.viewMode == 0 || S.viewMode == 2) && (W >= 640 * gUi || picked)) || (S.viewMode == 1 && picked));
+    // #970: on the map and the radar the readout is a panel over their right side, as in full screen, and only while an aircraft is picked:
+    // the map keeps the whole area. Beside the table it is a pane of its own.
+    const bool pane = S.viewMode == 1 && picked;
+    const bool over = (S.viewMode == 0 || S.viewMode == 2) && picked;
     ImGui::BeginChild("##adsb_l", ImVec2(pane ? W - dw - 8 * gUi : W, H));
-    if (S.viewMode == 0) mapView(a, ImGui::GetContentRegionAvail());
+    if (S.viewMode == 0 || S.viewMode == 2) {
+        const ImVec2 m0 = ImGui::GetCursorScreenPos(), ms = ImGui::GetContentRegionAvail();
+        if (S.viewMode == 0) mapView(a, ms); else radar(a, ms);
+        if (over) kit::overlayPanel("##adsb_det", m0, ImVec2(m0.x + ms.x, m0.y + ms.y), std::max(dw, 260.f * gUi), [&] { detail(a); });
+    }
     else if (S.viewMode == 1) aircraftTable(a, false);
-    else if (S.viewMode == 2) radar(a, ImGui::GetContentRegionAvail());
     else if (S.viewMode == 3) rangeView(S.range, ImGui::GetContentRegionAvail(), au::distOut(S.units, 1.0 / 1.852), au::distUnit(S.units), "adsb", receiverLocationSet());
     else if (S.viewMode == 5) kit::sessionItems(11, 3, "adsb");
     else if (S.viewMode == 6) atmosView(a);
@@ -216,20 +221,6 @@ void tab(App& a) {
         detail(a);
         ImGui::EndChild();
     }
-}
-
-// Simple view: the aircraft table and the map side by side; the readout of a picked aircraft as a third pane
-void command(App& a) {
-    kit::modeHeader({11, "ADS-B", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    filterBar(a);
-    const bool picked = S.sel != 0xFFFFFFFFu;
-    if (picked)
-        modepanel::panes({{"##adsbcmdt", tr("Aircraft"), [&a] { aircraftTable(a, false); }, 1.3f, 240.f},
-                          {"##adsbcmdm", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.2f, 260.f},
-                          {"##adsbcmdd", tr("Selected"), [&a] { detail(a); }, 0.9f, 220.f}}, 300.f);
-    else
-        modepanel::panes({{"##adsbcmdt", tr("Aircraft"), [&a] { aircraftTable(a, false); }, 1.3f, 240.f},
-                          {"##adsbcmdm", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.2f, 260.f}}, 330.f);
 }
 
 void list(App& a) {
@@ -432,7 +423,6 @@ const ModeUi kAdsbUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };
 
 // The receiver's position, shared by every screen that needs one (ADS-B ranges, the pass planner): the ADS-B antenna position

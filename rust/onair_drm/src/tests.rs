@@ -89,6 +89,41 @@ fn sdc_label_and_check() {
 }
 
 #[test]
+fn sdc_preserves_packet_applications_on_one_service() {
+    let mut info = SdcInfo::default();
+    let mut other = [];
+    // Three packet IDs, all inside ShortID 0, StreamID 1.
+    for (packet_id, high, low) in [(2, 0x05, 0xe0), (0, 0x04, 0x4a), (1, 0, 7), (2, 0x05, 0xe0)] {
+        let field = [8, 0x51, 0xc1 | packet_id << 4, 20, high, low];
+        assert_eq!(sdc_parse(&field, &mut info, &mut other), 1);
+        assert_eq!(info.app[0].packet_id, packet_id as i32);
+    }
+    let app = &info.packet_apps[1];
+    assert_eq!(&app[0].app_data[..2], &[4, 0x4a]);
+    assert_eq!(&app[1].app_data[..2], &[0, 7]);
+    assert_eq!(&app[2].app_data[..2], &[5, 0xe0]);
+    assert_eq!(app[3].present, 0);
+
+    // A truncated packet descriptor cannot destroy a working application.
+    assert_eq!(sdc_parse(&[2, 0x51, 0xd1], &mut info, &mut other), 1);
+    assert_eq!(info.packet_apps[1][1].packet_len, 20);
+
+    // A different service points to the same stream, while another uses stream 2.
+    sdc_parse(&[8, 0x55, 0xc1, 20, 4, 0x4a], &mut info, &mut other);
+    sdc_parse(&[8, 0x52, 0xe1, 20, 5, 0xe0], &mut info, &mut other);
+    sdc_parse(&[8, 0x51, 0xd1, 24, 0, 7], &mut info, &mut other);
+    assert_eq!(info.packet_apps[1][1].packet_len, 24);
+    assert_eq!(info.packet_apps[1][0].present, 0);
+    assert_eq!(info.packet_apps[5][0].present, 0);
+    assert_eq!(info.packet_apps[2][2].present, 1);
+    assert_eq!(info.app[1].present, 0);
+
+    // A stream-mode descriptor replaces the packet applications of that stream.
+    assert_eq!(sdc_parse(&[2, 0x51, 0], &mut info, &mut other), 1);
+    assert!(info.packet_apps[1].iter().all(|a| a.present == 0));
+}
+
+#[test]
 fn super_frame_and_tables() {
     assert_eq!(
         (aac::num_frames(false, 12000), aac::num_frames(false, 24000), aac::num_frames(true, 48000), aac::num_frames(true, 12000)),
@@ -98,7 +133,8 @@ fn super_frame_and_tables() {
     assert_eq!(data::date_to_mjd(2026, 10, 17), 61330);
     assert_eq!(data::mjd_to_date(61330), (2026, 10, 17));
     assert_eq!(names::language_name(5), b"English");
-    assert_eq!(names::app_name(0, 0x44A), b"Journaline");
+    assert_eq!(names::app_name(1, 0x44A), b"Journaline");   // TS 101 968 table 2: 1 is the DAB domain
+    assert_eq!(names::app_name(0, 0x44A), b"DRM domain application");
     assert_eq!((names::fac_audio_services(5), names::fac_data_services(15)), (1, 4));
 }
 

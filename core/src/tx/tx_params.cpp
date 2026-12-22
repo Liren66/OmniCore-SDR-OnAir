@@ -7,6 +7,7 @@
 #include "dect2/audio/audio_control.h"
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/hfdig/hfdig_kbd.h"
+#include "dect2/loraraw/loraraw_bw.h"
 #include "dect2/mesh/mesh_rx.h"
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/pager/pager_tel.h"
@@ -15,9 +16,9 @@
 #include "dect2/t2/t2gen.h"
 #include "dect2/t2/t2profile.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -63,6 +64,11 @@ D text(const char* key, const char* label, const char* help, TxPField f) {
 D file(const char* key, const char* label, const char* help) {
     D d = text(key, label, help, TxPField::File);
     d.type = TxPType::File;
+    return d;
+}
+D logoFile(const char* key, const char* label, const char* help) {
+    D d = file(key, label, help);
+    d.field = TxPField::Logo;
     return d;
 }
 D custom(const char* key, const char* label, const char* help, TxPField f = TxPField::None) {
@@ -116,13 +122,94 @@ std::vector<const char*> dcsNames() {
 
 // the audio input: microphone, file, test tone or silence (the panel's audio-source widget; the file name is the request's file)
 void audioSource(std::vector<D>& v) {
-    v.push_back(custom("audio.source", "Audio input", "The microphone, a WAV / MP3 file, the test tone or silence.", TxPField::File));
+    v.push_back(custom("audio.source", "Audio input", "The microphone, a sound file (MP3, WAV, FLAC, OGG, M4A and the other formats FFmpeg reads), the test tone or silence.", TxPField::File));
+}
+
+// ---------------------------------------------------------------- DAB: the ensemble and up to four services, each with its own sound and coding
+const char* keepKey(const std::string& k) {
+    static std::mutex mu;
+    static std::deque<std::string> pool;
+    std::lock_guard<std::mutex> lk(mu);
+    pool.push_back(k);
+    return pool.back().c_str();
+}
+const std::vector<const char*> kDabPty = {"none", "News", "Current affairs", "Information", "Sport", "Education", "Drama", "Culture", "Science", "Varied",
+    "Pop music", "Rock music", "Easy listening", "Light classical", "Serious classical", "Other music", "Weather", "Finance", "Children's", "Social affairs",
+    "Religion", "Phone-in", "Travel", "Leisure", "Jazz", "Country", "National music", "Oldies", "Folk", "Documentary"};
+const std::vector<double> kDabKbps = {8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 128, 144, 160, 176, 192, 224, 256, 288, 320, 384};
+const std::vector<const char*> kDabKbpsNames = {"8", "16", "24", "32", "40", "48", "56", "64", "72", "80", "88", "96", "104", "112", "128", "144", "160",
+    "176", "192", "224", "256", "288", "320", "384"};
+double dabNum(const std::map<std::string, double>& n, const std::string& k, double def) { const auto it = n.find(k); return it == n.end() ? def : it->second; }
+// what MPEG Layer II allows (ISO 11172-3 at 48 kHz, ISO 13818-3 at 24 kHz) and what the B profiles need (a multiple of 32 kbit/s)
+template <int I> const char* dabKbpsBlock(const std::map<std::string, double>& n, int idx) {
+    const std::string p = "dab.s" + std::to_string(I) + ".";
+    const int kb = (int)kDabKbps[(size_t)idx];
+    const bool mp2 = dabNum(n, p + "codec", 0) >= 0.5, half = dabNum(n, p + "rate", 0) >= 1.5, b = dabNum(n, p + "prot", 2) >= 3.5;
+    if (b && kb % 32) return "The B protection profiles take only multiples of 32 kbit/s (EN 300 401, 6.2.1).";
+    if (mp2 && !half) { static const int ok[] = {32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384}; for (int x : ok) if (x == kb) return nullptr; return "MPEG Layer II at 48 kHz has no such bit rate."; }
+    if (mp2 && half) { if (kb > 160 || kb == 72 || kb == 88 || kb == 104) return "MPEG Layer II at 24 kHz has no such bit rate."; }
+    return nullptr;
+}
+template <int I> const char* dabRateBlock(const std::map<std::string, double>& n, int idx) {
+    const bool mp2 = dabNum(n, "dab.s" + std::to_string(I) + ".codec", 0) >= 0.5;
+    if (idx == 1 && mp2) return "32 kHz is a DAB+ rate; DAB (MP2) has 48 and 24 kHz.";
+    if (idx == 2 && !mp2) return "24 kHz is a DAB (MP2) rate; DAB+ has 48 and 32 kHz.";
+    return nullptr;
+}
+template <int I> void dabService(std::vector<D>& v) {
+    const std::string p = "dab.s" + std::to_string(I) + ".";
+    auto K = [&](const char* k) { return keepKey(p + k); };
+    const std::string w = I == 1 ? std::string() : "dab.n>" + std::to_string(I - 1);
+    const char* when = I == 1 ? nullptr : keepKey(w);
+    const char* whenTone = keepKey(p + "sound=1");
+    const char* whenAac = keepKey(p + "codec=0");
+    D sound = TV(pick(K("sound"), keepKey("Service " + std::to_string(I) + ": sound"), "What this service plays: the audio input (microphone or file), two test tones, a melody or silence.", 0,
+                      {"Audio input", "Two tones", "Melody", "Silence"}), 1);
+    D codec = TV(pick(K("codec"), keepKey("Service " + std::to_string(I) + ": coding"), "DAB+ (AAC) is the modern one and sounds better at a lower bit rate; DAB (MPEG Layer II) is what old receivers play.", 0,
+                      {"DAB+ (AAC)", "DAB (MPEG Layer II)"}), 1);
+    D kbps = pick(K("kbps"), keepKey("Service " + std::to_string(I) + ": bit rate"), "The sub-channel's bit rate. Higher sounds better and takes more of the 1.5 MHz multiplex (all services together must fit).", 7, kDabKbpsNames, 0, kDabKbps);
+    kbps.unit = "kbit/s"; kbps.block = dabKbpsBlock<I>; kbps = TV(kbps, 11);
+    D rate = pick(K("rate"), keepKey("Service " + std::to_string(I) + ": sample rate"), "48 kHz is the usual one. 32 kHz (DAB+) and 24 kHz (DAB) leave more of the bit rate to the sound at low rates.", 0, {"48 kHz", "32 kHz (DAB+)", "24 kHz (DAB)"});
+    rate.block = dabRateBlock<I>; rate = TV(rate, 1);
+    D ch = TV(pick(K("mono"), keepKey("Service " + std::to_string(I) + ": channels"), "Stereo or mono. Mono sounds better at low bit rates.", 0, {"Stereo", "Mono"}), 1);
+    D prot = TV(pick(K("prot"), keepKey("Service " + std::to_string(I) + ": protection"), "Error protection (EEP): 1 is the strongest and takes the most capacity, 4 the weakest. 3-A is what most stations use.", 2,
+                     {"EEP 1-A", "EEP 2-A", "EEP 3-A", "EEP 4-A", "EEP 1-B", "EEP 2-B", "EEP 3-B", "EEP 4-B"}), 0);
+    D sid = TV(hexr(K("sid"), keepKey("Service " + std::to_string(I) + ": service ID"), "The 16-bit service identifier (SId); the first digit is the country code.", 0xCE00 + I, 1, 0xFFFF, "%04X"), 0xC123);
+    D pty = TV(pick(K("pty"), keepKey("Service " + std::to_string(I) + ": programme type"), "The programme type receivers show and search by (FIG 0/17).", 0, kDabPty), 10);
+    D slide = TV(flag(K("slide"), keepKey("Service " + std::to_string(I) + ": slide show"), "Send the station picture as a slide show (MOT in the PAD).", false), 1);
+    D left = TV(num(K("leftHz"), keepKey("Service " + std::to_string(I) + ": left tone"), "The pitch of the left channel's tone.", "Hz", 1000, 50, 15000, "%.0f"), 2000);
+    D right = TV(num(K("rightHz"), keepKey("Service " + std::to_string(I) + ": right tone"), "The pitch of the right channel's tone.", "Hz", 3000, 50, 15000, "%.0f"), 400);
+    add(v, {
+        S(W(sound, when)), A(W(codec, when), TxPGroup::Audio), S(W(kbps, when)), A(W(rate, when), TxPGroup::Audio), A(W(ch, when), TxPGroup::Audio),
+        A(W(prot, when), TxPGroup::Framing), A(W(sid, when), TxPGroup::Framing), A(W(pty, when), TxPGroup::Payload),
+        A(W(slide, whenAac), TxPGroup::Payload),
+        A(W(left, whenTone), TxPGroup::Audio), A(W(right, whenTone), TxPGroup::Audio),
+    });
+}
+void dabRows(std::vector<D>& v) {
+    add(v, {
+        TT(text("dab.ensemble", "Ensemble name", "The ensemble label (up to 16 characters) in the FIC.", TxPField::Network), "ONAIR ENS"),
+        S(TV(intr("dab.n", "Services", "How many services the ensemble carries (1 to 4); each has its own sound, coding and bit rate below.", "", 1, 1, 4), 2)),
+        custom("dab.services", "Service names", "The name of every service (up to 16 characters each).", TxPField::Name),
+    });
+    audioSource(v);
+    add(v, {
+        A(FLD(num("audio.tone", "Test tone", "The pitch of the test tone, used when the audio input is the test tone.", "Hz", 1000, 100, 15000, "%.0f"), TxPField::ToneHz), TxPGroup::Audio),
+    });
+    dabService<1>(v); dabService<2>(v); dabService<3>(v); dabService<4>(v);
+    add(v, {
+        A(TV(hexr("dab.eid", "Ensemble ID", "The 16-bit ensemble identifier (EId); the first digit is the country code.", 0xCE15, 1, 0xFFFF, "%04X"), 0xC321), TxPGroup::Framing),
+        A(TV(flag("dab.utf8", "Labels in UTF-8", "Send the labels as UTF-8 (FIG 2), so any language's letters show on newer receivers. Old receivers then show no label.", false), 1), TxPGroup::Framing),
+        A(TV(flag("dab.tii", "Transmitter identification (TII)", "Mark the null symbol with this transmitter's TII code, as networks do.", false), 1), TxPGroup::Framing),
+        W(A(TV(intr("dab.tiiMain", "TII main ID", "The pattern number (0 to 69).", "", 1, 0, 69), 5), TxPGroup::Framing), "dab.tii=1"),
+        W(A(TV(intr("dab.tiiSub", "TII sub ID", "The transmitter within the pattern (1 to 23).", "", 1, 1, 23), 9), TxPGroup::Framing), "dab.tii=1"),
+    });
 }
 
 // the audio chain every analog voice shares (tx_voice.cpp AnalogVoice)
-void voiceAudio(std::vector<D>& v, double hp, double lp) {
+void voiceAudio(std::vector<D>& v, double hp, double lp, double lpMax = 12000) {
     add(v, {
-        A(FLD(num("audio.tone", "Test tone", "The pitch of the test tone, used when the audio input is the test tone.", "Hz", 1000, 100, 5000, "%.0f"), TxPField::ToneHz), TxPGroup::Audio),
+        A(FLD(num("audio.tone", "Test tone", "The pitch of the test tone, used when the audio input is the test tone.", "Hz", 1000, 100, std::max(5000.0, lpMax > 12000 ? lpMax : 0), "%.0f"), TxPField::ToneHz), TxPGroup::Audio),
         A(num("audio.toneLevelPct", "Test tone level", "How loud the test tone is, as a share of full audio.", "%", 50, 0, 100, "%.0f"), TxPGroup::Audio),
         A(num("audio.tone2Hz", "Second test tone", "A second tone added to the first (0 = off): a two-tone linearity test.", "Hz", 0, 0, 5000, "%.0f"), TxPGroup::Audio),
         A(flag("audio.compOn", "Speech compressor", "Evens out loud and quiet speech so the signal stays strong without over-modulating.", false), TxPGroup::Audio),
@@ -131,7 +218,7 @@ void voiceAudio(std::vector<D>& v, double hp, double lp) {
         W(A(num("audio.compMakeupDb", "Make-up gain", "Gain added after the compressor.", "dB", 0, 0, 20, "%.0f"), TxPGroup::Audio), "audio.compOn=1"),
         W(A(num("audio.compReleaseMs", "Release", "How fast the compressor lets go after a loud passage.", "ms", 200, 20, 2000, "%.0f"), TxPGroup::Audio), "audio.compOn=1"),
         A(num("audio.hpHz", "High-pass (low cut)", "Removes rumble and hum below this pitch (0 = off).", "Hz", hp, 0, 1000, "%.0f"), TxPGroup::Filters),
-        A(num("audio.lpHz", "Low-pass (audio bandwidth)", "Cuts the audio above this pitch, which sets how wide the signal is (0 = off).", "Hz", lp, 0, 12000, "%.0f"), TxPGroup::Filters),
+        A(num("audio.lpHz", "Low-pass (audio bandwidth)", "Cuts the audio above this pitch, which sets how wide the signal is (0 = off). AM is twice as wide as this.", "Hz", lp, 0, lpMax, "%.0f"), TxPGroup::Filters),
         META(A(flag("vox.on", "VOX (transmit on voice)", "The signal goes out only while there is sound on the audio input.", false), TxPGroup::Timing),
              "opens and closes with the audio level; a steady test tone keeps it open (tests/tx/test_tx_params.cpp checks it with speech gaps)"),
         W(META(A(num("vox.threshDb", "VOX threshold", "How loud the audio must be to open the VOX.", "dB", -35, -60, 0, "%.0f"), TxPGroup::Timing), "with VOX on and speech gaps only (test_tx_params)"), "vox.on=1"),
@@ -158,8 +245,40 @@ void nfmVoice(std::vector<D>& v) {
     voiceAudio(v, 300, 3000);
 }
 
+constexpr double kAmAudioMax = 20000;   // AM up to 40 kHz wide
+
+void amRows(std::vector<D>& v, const char* when) {
+    add(v, {
+        A(num("am.depthPct", "Modulation depth", "How far the audio swings the signal; more than 100 % over-modulates.", "%", 85, 0, 120, "%.0f"), TxPGroup::Modulation),
+        A(num("am.carrierLevel", "Carrier level", "The carrier as a share of full scale (at 85 % depth the peaks reach about full scale).", "", 0.55, 0.05, 1.0, "%.2f"), TxPGroup::Output),
+    });
+    if (when) for (size_t i = v.size() - 2; i < v.size(); i++) v[i].when = when;
+}
+
+// AMSS on an AM carrier (amss.h); `when`: the modulation that is plain AM
+void amssRows(std::vector<D>& v, const char* when) {
+    add(v, {
+        PROBE(W(A(flag("amss.on", "AMSS data", "Sends the station's name and ID on the AM carrier (the AM signalling system). An ordinary radio does not hear it.", false), TxPGroup::Framing), when), 1.5),
+        PROBE(W(TV(A(hexr("amss.id", "AMSS service ID", "The station's 24-bit identifier.", 0xE1C0DE, 0, 0xFFFFFF, "%06X"), TxPGroup::Framing), 0x123456), "amss.on=1"), 1.5),
+        PROBE(W(text("amss.label", "AMSS station name", "The name receivers show, up to 16 characters.", TxPField::Name), "amss.on=1"), 4),
+    });
+}
+
+// the microphone or a file as AM, for the AM broadcast entry
+void amVoice(std::vector<D>& v) {
+    audioSource(v);
+    v.push_back(HID(pick("am.type", "Type", "AM or DSB.", 0, {"AM", "DSB"})));
+    amRows(v, nullptr);
+    voiceAudio(v, 0, 10000, kAmAudioMax);
+}
+
 // "send analog NFM of the microphone or a file instead": the switch is the panel's own (it changes this table)
 void analogSwitch(std::vector<D>& v, const TxParamCtx& c) {
+    if (c.subId == "am") {
+        v.push_back(custom("analog.voice", "Send a microphone or a file", "Sends the microphone, a sound file or the test tone as AM instead of the built-in test scene."));
+        if (c.analogVoice) amVoice(v);
+        return;
+    }
     v.push_back(custom("analog.voice", "Send analog voice instead", "Sends analog NFM of the microphone or a file instead of the mode's own signal."));
     if (c.analogVoice) nfmVoice(v);
 }
@@ -181,78 +300,80 @@ void hfAudioPos(std::vector<D>& v, double def, const char* label, const char* ls
 
 // ---------------------------------------------------------------- the DVB / ISDB / DVB-S rows
 
-// ---- DVB-T2: T2-Base or T2-Lite (EN 302 755 annex I). The rules are in t2profile.h; the rows forbid what annex I forbids for T2-Lite (the
-// panel greys those choices out, with the clause as the tooltip). T2-Base keeps the old behaviour: a pilot pattern its table does not allow
-// is a warning (txParamWarnings), not a block. The choice orders: t2.fft 1K 2K 4K 8K 16K 32K, t2.gi as TxParams::giIdx, t2.pp PP1..PP8,
-// t2.plpMod and t2.plpCod as PLP_MOD / PLP_COD.
-int t2v(const std::map<std::string, double>& n, const char* k) {
-    const auto it = n.find(k);
-    return it == n.end() ? 0 : (int)std::lround(it->second);
-}
-bool t2Lite(const std::map<std::string, double>& n) { return t2v(n, "t2.profile") == 1; }
-bool t2Miso(const std::map<std::string, double>& n) { return t2v(n, "t2.miso") == 1; }
-int t2FftN(int choice) { return choice >= 0 && choice < 6 ? 1024 << choice : 0; }
-// s1 (TxParams::s1, the P1 S1 field): 0 T2_SISO, 1 T2_MISO, 3 T2_LITE_SISO, 4 T2_LITE_MISO (table 18). Each row keeps the other's half.
-int t2S1(bool lite, bool miso) { return lite ? (miso ? 4 : 3) : (miso ? 1 : 0); }
 
-const char* t2BlockFft(const std::map<std::string, double>& n, int i) {
-    return t2Lite(n) && !t2LiteFft(t2FftN(i)) ? "T2-Lite has no 1K or 32K FFT (EN 302 755 annex I.7.1)." : nullptr;
+// DVB-T2: what the standard forbids with the other values (EN 302 755, annex I for T2-Lite). The values in the map are choice indices.
+using Values = std::map<std::string, double>;
+
+int valueOf(const Values& v, const char* key) {
+    const auto it = v.find(key);
+    return it == v.end() ? 0 : (int)std::lround(it->second);
 }
-const char* t2BlockGi(const std::map<std::string, double>& n, int i) {
-    if (!t2Lite(n) || t2PilotMask(t2FftN(t2v(n, "t2.fft")), i, t2Miso(n), true)) return nullptr;
-    return t2Miso(n) ? "T2-Lite does not allow this guard interval with this FFT size in MISO (EN 302 755 annex I.7.3, table I.6)."
-                     : "T2-Lite does not allow this guard interval with this FFT size (EN 302 755 annex I.7.3, table I.5).";
-}
-const char* t2BlockPp(const std::map<std::string, double>& n, int i) {
-    if (!t2Lite(n)) return nullptr;
-    if (i == 7) return "T2-Lite does not use pilot pattern PP8 (EN 302 755 annex I.7.2).";
-    if ((t2PilotMask(t2FftN(t2v(n, "t2.fft")), t2v(n, "t2.gi"), t2Miso(n), true) >> i) & 1) return nullptr;
-    return t2Miso(n) ? "T2-Lite does not allow this pilot pattern with this FFT size and guard interval in MISO (EN 302 755 annex I.7.3, table I.6)."
-                     : "T2-Lite does not allow this pilot pattern with this FFT size and guard interval (EN 302 755 annex I.7.3, table I.5).";
-}
-const char* t2BlockMod(const std::map<std::string, double>& n, int i) {
-    return t2Lite(n) && !t2ModCodAllowed(i, t2v(n, "t2.plpCod"), true) && t2CodeRateAllowed(t2v(n, "t2.plpCod"), true)
-               ? "T2-Lite does not use 256-QAM with code rate 2/3 or 3/4 (EN 302 755 annex I.5, table I.4)." : nullptr;
-}
-const char* t2BlockCod(const std::map<std::string, double>& n, int i) {
-    const bool lite = t2Lite(n);
-    if (!t2CodeRateAllowed(i, lite))
-        return lite ? "T2-Lite has no code rate 4/5 or 5/6 (EN 302 755 annex I.3, table I.1)." : "1/3 and 2/5 are code rates of T2-Lite only (EN 302 755 annex I.3, table I.1): choose the T2-Lite profile.";
-    if (!t2ModCodAllowed(t2v(n, "t2.plpMod"), i, lite)) return "T2-Lite does not use 256-QAM with code rate 2/3 or 3/4 (EN 302 755 annex I.5, table I.4).";
+bool isLite(const Values& v) { return valueOf(v, "t2.profile") == 1; }
+int fftSize(const Values& v) { return 1024 << std::max(0, std::min(5, valueOf(v, "t2.fft"))); }
+int pilotMask(const Values& v, int gi) { return t2PilotMask(fftSize(v), gi, valueOf(v, "t2.miso") == 1, true); }
+
+const char* const kLite256 = "T2-Lite does not use 256-QAM with code rate 2/3 or 3/4 (EN 302 755 annex I.5, table I.4).";
+
+const char* blockFft(const Values& v, int i) {
+    if (isLite(v) && !t2LiteFft(1024 << i)) return "T2-Lite has no 1K or 32K FFT (EN 302 755 annex I.7.1).";
     return nullptr;
 }
-const char* t2BlockRot(const std::map<std::string, double>& n, int i) {
-    return i == 1 && !t2RotationAllowed(t2v(n, "t2.plpMod"), t2Lite(n)) ? "T2-Lite never rotates 256-QAM (EN 302 755 annex I.5, table I.4)." : nullptr;
+const char* blockGi(const Values& v, int i) {
+    if (!isLite(v) || pilotMask(v, i)) return nullptr;
+    return valueOf(v, "t2.miso") == 1 ? "T2-Lite does not allow this guard interval with this FFT size in MISO (EN 302 755 annex I.7.3, table I.6)."
+                                      : "T2-Lite does not allow this guard interval with this FFT size (EN 302 755 annex I.7.3, table I.5).";
 }
-const char* t2BlockShort(const std::map<std::string, double>& n, int i) {
-    return i == 0 && t2Lite(n) ? "T2-Lite uses only short 16200-bit FEC frames (EN 302 755 annex I.3): always on." : nullptr;
+const char* blockPp(const Values& v, int i) {
+    if (!isLite(v)) return nullptr;
+    if (i == 7) return "T2-Lite does not use pilot pattern PP8 (EN 302 755 annex I.7.2).";
+    if (pilotMask(v, valueOf(v, "t2.gi")) >> i & 1) return nullptr;
+    return valueOf(v, "t2.miso") == 1
+               ? "T2-Lite does not allow this pilot pattern with this FFT size and guard interval in MISO (EN 302 755 annex I.7.3, table I.6)."
+               : "T2-Lite does not allow this pilot pattern with this FFT size and guard interval (EN 302 755 annex I.7.3, table I.5).";
 }
-D BLK(D d, const char* (*f)(const std::map<std::string, double>&, int)) { d.block = f; return d; }
+const char* blockMod(const Values& v, int i) {
+    const int cod = valueOf(v, "t2.plpCod");
+    if (isLite(v) && t2CodeRateAllowed(cod, true) && !t2ModCodAllowed(i, cod, true)) return kLite256;
+    return nullptr;
+}
+const char* blockCod(const Values& v, int i) {
+    const bool lite = isLite(v);
+    if (!t2CodeRateAllowed(i, lite))
+        return lite ? "T2-Lite has no code rate 4/5 or 5/6 (EN 302 755 annex I.3, table I.1)."
+                    : "1/3 and 2/5 are code rates of T2-Lite only (EN 302 755 annex I.3, table I.1): choose the T2-Lite profile.";
+    if (!t2ModCodAllowed(valueOf(v, "t2.plpMod"), i, lite)) return kLite256;
+    return nullptr;
+}
+const char* blockRot(const Values& v, int i) {
+    if (i == 1 && !t2RotationAllowed(valueOf(v, "t2.plpMod"), isLite(v))) return "T2-Lite never rotates 256-QAM (EN 302 755 annex I.5, table I.4).";
+    return nullptr;
+}
+const char* blockShort(const Values& v, int i) {
+    if (i == 0 && isLite(v)) return "T2-Lite uses only short 16200-bit FEC frames (EN 302 755 annex I.3): always on.";
+    return nullptr;
+}
+D BLK(D d, const char* (*f)(const Values&, int)) { d.block = f; return d; }
 
 void dvbt2Rows(std::vector<D>& v) {
     add(v, {
-        PROBE(S(SET(pick("t2.profile", "Profile",
-                         "T2-Base, or T2-Lite for simple mobile and handheld receivers (EN 302 755 annex I): no 1K / 32K FFT, no PP8, short FEC frames only, the extra code rates 1/3 and 2/5, at most 4 Mbit/s for the programme. Choices T2-Lite does not allow are greyed out. A T2-Base signal that keeps to every T2-Lite rule tells T2-Lite receivers so (T2_BASE_LITE).",
-                         0, {"T2-Base", "T2-Lite"}),
-                    [](TxRequest& r, double x) { r.synth.tx.s1 = t2S1(x > 0.5, r.synth.tx.s1 == 1 || r.synth.tx.s1 == 4); })), 0.12),
-        PROBE(A(SET(pick("t2.miso", "Transmitter groups",
-                         "SISO: one transmitter. MISO: the Alamouti code for two transmitter groups of a single-frequency network (EN 302 755 cl. 9.1); this transmitter sends group 1, which a receiver decodes on its own.",
-                         0, {"SISO", "MISO"}),
-                    [](TxRequest& r, double x) { r.synth.tx.s1 = t2S1(r.synth.tx.s1 >= 3, x > 0.5); }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(TV(pick("t2.fft", "FFT size", "More carriers are more robust against echoes, fewer against movement.", 3, {"1K", "2K", "4K", "8K", "16K", "32K"}, 0, {3, 0, 2, 1, 4, 5}), 4), t2BlockFft),
+        PROBE(S(G(SET(pick("t2.profile", "Profile", "T2-Base, or T2-Lite for simple mobile and handheld receivers (EN 302 755 annex I): no 1K / 32K FFT, no PP8, short FEC frames only, the extra code rates 1/3 and 2/5, at most 4 Mbit/s for the programme. Choices T2-Lite does not allow are greyed out. A T2-Base signal that keeps to every T2-Lite rule tells T2-Lite receivers so (T2_BASE_LITE).", 0, {"T2-Base", "T2-Lite"}),
+                      [](TxRequest& r, double x) { const int s1 = r.synth.tx.s1; r.synth.tx.s1 = (x > 0.5 ? 3 : 0) + (s1 == 1 || s1 == 4 ? 1 : 0); }), TxPGroup::Modulation)), 0.12),
+        PROBE(A(SET(pick("t2.miso", "Transmitter groups", "SISO: one transmitter. MISO: the Alamouti code for two transmitter groups of a single-frequency network (EN 302 755 cl. 9.1); this transmitter sends group 1, which a receiver decodes on its own.", 0, {"SISO", "MISO"}),
+                    [](TxRequest& r, double x) { r.synth.tx.s1 = (r.synth.tx.s1 >= 3 ? 3 : 0) + (x > 0.5 ? 1 : 0); }), TxPGroup::Modulation), 0.12),
+        PROBE(A(SET(BLK(pick("t2.fft", "FFT size", "The number of carriers: larger sizes carry more and stand longer echoes, smaller ones cope better with movement.", 3, {"1K", "2K", "4K", "8K", "16K", "32K"}, 0,
+                             {(double)fftModeFromSize(1024)->code, (double)fftModeFromSize(2048)->code, (double)fftModeFromSize(4096)->code, (double)fftModeFromSize(8192)->code, (double)fftModeFromSize(16384)->code, (double)fftModeFromSize(32768)->code}), blockFft),
                     [](TxRequest& r, double x) { r.synth.tx.s2field1 = (int)x; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(pick("t2.gi", "Guard interval", "The pause before each symbol that absorbs echoes. Not every pilot pattern is allowed with every guard (EN 302 755 tables 58 and 59; T2-Lite tables I.5 and I.6).", 4,
-                             {"1/32", "1/16", "1/8", "1/4", "1/128", "19/128", "19/256"}), t2BlockGi),
+        PROBE(A(SET(BLK(pick("t2.gi", "Guard interval", "The pause before each symbol that absorbs echoes. Not every pilot pattern is allowed with every guard (EN 302 755 tables 58 and 59; T2-Lite tables I.5 and I.6).", 4, {"1/32", "1/16", "1/8", "1/4", "1/128", "19/128", "19/256"}), blockGi),
                     [](TxRequest& r, double x) { r.synth.tx.giIdx = (int)x; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(pick("t2.pp", "Pilot pattern", "PP1 to PP8: denser pilots follow faster channels; the allowed ones depend on the FFT size and guard.", 6, {"PP1", "PP2", "PP3", "PP4", "PP5", "PP6", "PP7", "PP8"}), t2BlockPp),
+        PROBE(A(SET(BLK(pick("t2.pp", "Pilot pattern", "How densely the reference carriers are spread: denser patterns follow a changing channel better and carry less.", 6, {"PP1", "PP2", "PP3", "PP4", "PP5", "PP6", "PP7", "PP8"}), blockPp),
                     [](TxRequest& r, double x) { r.synth.tx.pp = (int)x; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(pick("t2.plpMod", "Constellation", "The modulation of the data PLP.", 2, {"QPSK", "16-QAM", "64-QAM", "256-QAM"}), t2BlockMod),
+        PROBE(A(SET(BLK(pick("t2.plpMod", "Constellation", "The modulation of the data PLP: more points carry more and need a stronger signal.", 2, {"QPSK", "16-QAM", "64-QAM", "256-QAM"}), blockMod),
                     [](TxRequest& r, double x) { r.synth.tx.plpMod = (int)x; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(pick("t2.plpCod", "Code rate (FEC)", "The LDPC code rate of the data PLP. 1/3 and 2/5 are T2-Lite only; T2-Lite has no 4/5 and 5/6.", 2, {"1/2", "3/5", "2/3", "3/4", "4/5", "5/6", "1/3", "2/5"}), t2BlockCod),
+        PROBE(A(SET(BLK(pick("t2.plpCod", "Code rate", "The LDPC code rate of the data PLP. 1/3 and 2/5 are T2-Lite only; T2-Lite has no 4/5 and 5/6.", 2, {"1/2", "3/5", "2/3", "3/4", "4/5", "5/6", "1/3", "2/5"}), blockCod),
                     [](TxRequest& r, double x) { r.synth.tx.plpCod = (int)x; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(flag("t2.rot", "Rotated constellation", "Rotates and delays the constellation so a faded carrier can still be recovered.", true), t2BlockRot),
+        PROBE(A(SET(BLK(flag("t2.rot", "Rotated constellation", "Turns the constellation so each point is spread over both axes, which helps against deep fades.", true), blockRot),
                     [](TxRequest& r, double x) { r.synth.tx.plpRot = x > 0.5; }), TxPGroup::Modulation), 0.12),
-        PROBE(A(SET(BLK(flag("t2.short", "Short FEC frames", "16200-bit FEC frames instead of 64800: lower latency, a little less efficient. T2-Lite always uses them.", false), t2BlockShort),
+        PROBE(A(SET(BLK(flag("t2.short", "Short FEC frames", "16200-bit FEC frames instead of 64800: lower latency, a little less efficient. T2-Lite always uses them.", false), blockShort),
                     [](TxRequest& r, double x) { r.synth.tx.plpShort = x > 0.5; }), TxPGroup::Framing), 0.12),
         PROBE(A(SET(flag("t2.ext", "Extended carriers", "More carriers at the band edges (8K, 16K and 32K only).", false),
                     [](TxRequest& r, double x) { r.synth.tx.ext = x > 0.5; }), TxPGroup::Modulation), 0.12),
@@ -260,7 +381,7 @@ void dvbt2Rows(std::vector<D>& v) {
                     [](TxRequest& r, double x) { r.synth.tx.tr = x > 0.5; }), TxPGroup::Modulation), 0.12),
         PROBE(A(SET(TV(intr("t2.frameSyms", "Frame length", "OFDM symbols in a T2 frame including the P2 symbols (0 = about 60 ms). EN 302 755 allows a frame up to 250 ms; a longer one is sent as asked.", "symbols", 0, 0, 250), 40),
                     [](TxRequest& r, double x) { r.synth.tx.dataSymbols = x <= 0 ? 0 : std::max(18, (int)x); }), TxPGroup::Framing), 0.25),
-        PROBE(A(SET(intr("t2.ti", "Time-interleaver blocks", "Time-interleaver blocks per frame (0 = none). More spreads a burst error wider. T2-Lite: each block holds at most 2^18 cells (annex I.8); fewer FEC blocks are sent when they would not fit.", "", 3, 0, 8),
+        PROBE(A(SET(TV(intr("t2.ti", "Time-interleaver blocks", "Time-interleaver blocks per frame (0 = none). More spreads a burst error wider. T2-Lite: each block holds at most 2^18 cells (annex I.8); fewer FEC blocks are sent when they would not fit.", "", 3, 0, 255), 1),
                     [](TxRequest& r, double x) { r.synth.tx.plpTi = (int)x; }), TxPGroup::Framing), 0.12),
         PROBE(A(SET(pick("t2.l1Mod", "L1 signalling modulation", "The modulation of the L1-post signalling.", 1, {"BPSK", "QPSK", "16-QAM", "64-QAM"}),
                     [](TxRequest& r, double x) { r.synth.tx.l1Mod = (int)x; }), TxPGroup::Framing), 0.12),
@@ -363,7 +484,11 @@ void dvbsRows(std::vector<D>& v, double symDef = 5e6) {
 
 // the TV payload: a transport stream file or the test card with the names of the multiplex
 void tvPayload(std::vector<D>& v, const std::string& id) {
-    if (id == "atsc3") return;   // ATSC 3.0 sends its own ROUTE / fMP4 test programme: no file, no names
+    if (id == "atsc3") {   // ATSC 3.0: the file is encoded into its ROUTE / fMP4 programme (HEVC or H.264 and AAC), up to 64 s of it going round
+        v.push_back(META(file("tv.file", "Picture or video file", "Your picture or video with its sound, encoded into the ATSC 3.0 programme (up to 64 s of it go round). Empty: the test card and tones."),
+                         "a file of the test machine; tests/atsc3/test_atsc3_synth_basic.cpp encodes a file"));
+        return;
+    }
     v.push_back(META(file("tv.file", "MPEG-TS / video file", "Your .ts / .m2ts is sent as it is; other video is remuxed when FFmpeg can. A live stream: udp://@:1234 (or a multicast group). Empty: a test card with the names below."),
                      "a file of the test machine; tests/tx/test_tx_mux.cpp sends files"));
     v.push_back(custom("tv.mux", "Multiplex", "Network, provider, first service ID and up to four programmes (name and picture source each).", TxPField::Name));
@@ -379,11 +504,10 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
     switch (k) {
     case TxPayloadKind::TvFile:
         if (id == "dvbt2" || id == "dvbt") {
-            if (id == "dvbt2")   // DVB-T2 also has the 1.7 MHz channel (EN 302 755 table 65: T = 71/131 µs), for T2-Base and T2-Lite; DVB-T has not
-                v.push_back(S(FLD(pick("dvb.bw", "Channel width", "The width of the channel the multiplex is sent in. 1.7 MHz is the narrow DVB-T2 channel (Band III, L-band, amateur TV).", 0,
-                                       {"8 MHz", "7 MHz", "6 MHz", "5 MHz", "1.7 MHz"}, 0, {8, 7, 6, 5, 1.7}), TxPField::BandwidthMhz)));
+            if (id == "dvbt2")
+                v.push_back(S(FLD(pick("dvb.bw", "Channel width", "The width of the channel the multiplex is sent in. 1.7 MHz is the narrow DVB-T2 channel (Band III, L-band, amateur TV); 1 MHz down to 125 kHz are the narrow amateur widths (the timing scales with the width).", 0, {"8 MHz", "7 MHz", "6 MHz", "5 MHz", "1.7 MHz", "1 MHz", "500 kHz", "333 kHz", "250 kHz", "125 kHz"}, 0, {8, 7, 6, 5, 1.7, 1, 0.5, 1.0 / 3, 0.25, 0.125}), TxPField::BandwidthMhz)));
             else
-                v.push_back(S(FLD(pick("dvb.bw", "Channel width", "The width of the channel the multiplex is sent in.", 0, {"8 MHz", "7 MHz", "6 MHz", "5 MHz"}, 0, {8, 7, 6, 5}), TxPField::BandwidthMhz)));
+                v.push_back(S(FLD(pick("dvb.bw", "Channel width", "The width of the channel the multiplex is sent in. 1 MHz down to 125 kHz are the narrow amateur widths (the timing scales with the width).", 0, {"8 MHz", "7 MHz", "6 MHz", "5 MHz", "1 MHz", "500 kHz", "333 kHz", "250 kHz", "125 kHz"}, 0, {8, 7, 6, 5, 1, 0.5, 1.0 / 3, 0.25, 0.125}), TxPField::BandwidthMhz)));
             v.back().probeSec = 0.05;
         }
         tvPayload(v, id);
@@ -395,10 +519,40 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
         if (id == "dtmb")   // 8 MHz: 7.56 Msym/s; 6 MHz (Cuba): 5.67 Msym/s, the same choice the receiver makes (modeOpt[7] = 1)
             v.push_back(A(SET(pick("dtmb.bw", "Channel width", "8 MHz in China, Hong Kong and Macau, 6 MHz in Cuba. The symbol rate follows it (7.56 or 5.67 Msym/s); a receiver must be set to the same width.", 0, {"8 MHz", "6 MHz (Cuba)"}),
                               [](TxRequest& r, double x) { r.synth.modeOpt[7] = x >= 1 ? 1 : 0; }), TxPGroup::Modulation));
-        if (id == "dtmb" || id == "dvbc" || id == "atsc3" || id == "atsc")
+        if (id == "dtmb" || id == "dvbc" || id == "atsc3" || id == "atsc" || id == "dvbsh" || id == "isdbs")
             v.push_back(A(custom("scene.options", "Generator settings", "The generator's own settings (shared with the receiver's test signal); its noise and offset controls do not apply here."), TxPGroup::Modulation));
         break;
     case TxPayloadKind::AnalogTv:
+        if (id == "hamtv") {
+            add(v, {
+                S(G(pick("hamtv.signal", "Kind of signal", "FM-ATV is the usual one on 23 cm and above, with the sound on a subcarrier; run the radio at 20 Msps. AM-TV is sent like broadcast TV, for 70 cm and an ordinary analog TV set. Narrow band TV (24 to 1000 lines, the sound on a carrier of its own if you want) starts at about 20 kHz; on USB, LSB or VSB it takes about half the width of AM.", 0, {"FM-ATV", "AM-TV", "Narrow band TV, AM", "Narrow band TV, FM", "Narrow band TV, USB", "Narrow band TV, LSB", "Narrow band TV, VSB"}), TxPGroup::Payload)),
+                custom("atv.picture", "Picture source", "The test card, a video file or a camera / capture card.", TxPField::File),
+                text("atv.ident", "Callsign on the card", "Your callsign, drawn on the test card or, in narrow band TV, on the picture (empty: ONAIR TEST).", TxPField::Callsign),
+                custom("atv.sound", "Sound", "A tone, a melody, an unmodulated carrier, none, the microphone or a file."),
+                W(S(G(pick("hamtv.lines", "Lines", "625 lines at 50 Hz with PAL colour, or 525 lines at 60 Hz with NTSC colour.", 0, {"625 (PAL)", "525 (NTSC)"}), TxPGroup::Payload)), "hamtv.signal<2"),
+                W(S(G(TV(intr("hamtv.nbLines", "Lines", "Lines in a picture; 32 is the usual narrow band TV. Twice the lines need four times the width. The receiver must be set to the same.", "", 32, 24, 1000), 60), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(S(G(TV(num("hamtv.nbFps", "Pictures a second", "12.5 is usual. Fewer pictures need less width, and movement becomes jerky. The receiver must be set to the same.", "", 12.5, 1, 30, "%.1f"), 5), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(S(G(pick("hamtv.nbScan", "Scan", "Down: the lines run top to bottom, side by side, as mechanical television. Across: left to right at 4:3, as television. The receiver must be set to the same.", 0, {"Down (NBTV)", "Across (TV)"}), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(S(G(pick("hamtv.nbPicture", "Picture", "The test picture sent when no camera or video file is chosen. The test card is the one analog TV sends (with the moving box, the frame strip and the clock); it needs about 100 lines or more to be read.", 0, {"Bars and grey band", "Grey bars", "Grey ramp", "Chessboard", "Ramp across", "Test card (as analog TV)"}), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(G(flag("hamtv.nbText", "Callsign on the picture", "Writes your callsign (or the station name) in white on a black band near the bottom of the picture. Needs about 60 lines or more to be read.", true), TxPGroup::Payload), "hamtv.signal>1"),
+                W(S(G(TV(pick("hamtv.nbSound", "Sound carrier", "The sound on a carrier of its own beside the picture, in wide FM or AM, as a second transmitter would send it (the Sound row above picks what it plays). Listen with a second receiver set to WFM or AM on its frequency.", 0, {"none", "WFM", "AM"}), 1), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(A(TV(num("hamtv.nbSndKhz", "Sound carrier offset", "Where the sound carrier sits from the picture carrier. 0 puts it just above the picture; a negative offset puts it below.", "kHz", 0, -5000, 5000, "%.1f"), 40), TxPGroup::Modulation), "hamtv.nbSound>0"),
+                W(A(TV(num("hamtv.nbSndBwKhz", "Sound bandwidth", "The audio bandwidth of the sound. On AM the carrier takes twice this; on WFM twice this plus twice the deviation.", "kHz", 5, 0.3, 20, "%.1f"), 2), TxPGroup::Modulation), "hamtv.nbSound>0"),
+                W(A(TV(num("hamtv.nbSndDevKhz", "Sound deviation", "WFM: the peak swing of the sound carrier. 75 kHz is broadcast FM; less makes a narrower carrier.", "kHz", 25, 1, 100, "%.1f"), 60), TxPGroup::Modulation), "hamtv.nbSound=1"),
+                W(A(TV(num("hamtv.nbSndDb", "Sound level", "The sound carrier against the picture's peak.", "dB", -10, -40, 0, "%.0f"), -3), TxPGroup::Modulation), "hamtv.nbSound>0"),
+                W(A(TV(num("hamtv.nbSyncMs", "Sound timing", "Moves the sound against the picture until lips and sound meet on the receiver: positive sends the sound later, negative sends the picture later.", "ms", 0, -2000, 2000, "%.0f"), 300), TxPGroup::Modulation), "hamtv.nbSound>0"),
+                W(A(num("hamtv.nbDevKhz", "Video deviation", "Narrow band TV on FM: the peak swing. The receiver must be set to the same.", "kHz", 5, 1, 5000, "%.1f"), TxPGroup::Modulation), "hamtv.signal=3"),
+                W(A(TV(num("hamtv.nbOppKhz", "Other sideband", "How much of the other sideband is sent: -1 by the modulation (none for USB and LSB, a fifth of the picture's width for VSB, all for AM). Less than the picture's width on AM makes an asymmetric signal.", "kHz", -1, -1, 5000, "%.1f"), 0.3), TxPGroup::Modulation), "hamtv.signal=2|4|5|6"),
+                W(A(flag("hamtv.colour", "Colour", "Off sends a black and white picture, which goes a little further.", true), TxPGroup::Modulation), "hamtv.signal<2"),
+                W(A(num("hamtv.devMhz", "Video deviation", "FM-ATV: the swing from the sync tip to white.", "MHz", 7, 1, 14, "%.1f"), TxPGroup::Modulation), "hamtv.signal=0"),
+                W(A(pick("hamtv.soundMhz", "Sound subcarrier", "FM-ATV: where the sound sits above the picture. The receiver must be set to the same.", 0, {"6.5 MHz", "6.0 MHz", "5.5 MHz", "4.5 MHz (NTSC)", "none"}, 0, {6.5, 6.0, 5.5, 4.5, 0}), TxPGroup::Modulation), "hamtv.signal=0"),
+                W(A(flag("hamtv.emph", "Video pre-emphasis", "FM-ATV: the CCIR 405 curve satellite and most 23 cm receivers expect. Turn it off for FPV receivers.", true), TxPGroup::Modulation), "hamtv.signal=0"),
+                W(A(TV(pick("atv.aspect", "Picture format", "How the picture is fitted into the frame. Auto: 16:9 for a wide camera or file, else 4:3.", 0, {"Auto", "4:3", "16:9"}), 2), TxPGroup::Modulation), "hamtv.signal<2"),
+                A(SET(pick("atv.pattern", "Test picture", "What the test card source draws.", 0, {"test card", "colour bars", "grey ramp"}), [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
+            });
+            for (auto& d : v) if (!d.custom) d.probeSec = 0.03;
+            break;
+        }
         add(v, {
             custom("atv.picture", "Picture source", "The test card, a video file or a camera / capture card.", TxPField::File),
             text("atv.ident", "Ident on the card", "The station name drawn on the test card (empty: ONAIR TEST).", TxPField::Name),
@@ -413,16 +567,85 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
         for (auto& d : v) if (!d.custom) d.probeSec = 0.03;
         break;
     case TxPayloadKind::BroadcastAudio:
-        if (id == "dab") add(v, {
-            TT(text("dab.ensemble", "Ensemble name", "The ensemble label (up to 16 characters) in the FIC.", TxPField::Network), "ONAIR ENS"),
-            custom("dab.services", "Service names", "Up to four service labels in the FIC.", TxPField::Name),
+        if (id == "dab") dabRows(v);
+        else if (id == "drm") {   // a full DRM transmitter: live sound (our own AAC-LC encoder), the whole channel coding, the SDC, a slide show
+            add(v, {
+                TT(text("drm.label", "Station label", "The station label in the SDC (up to 16 characters).", TxPField::Name), "ONAIR DRM"),
+                text("drm.text", "Text message", "The text message the receiver shows.", TxPField::Text),
+            });
+            audioSource(v);
+            D width = SET(pick("drm.width", "Bandwidth", "The channel the signal fills: 9 or 10 kHz are the usual short wave channels, 18 or 20 kHz double ones. DRM+ (mode E) is always 100 kHz.", 3,
+                               {"4.5 kHz", "5 kHz", "9 kHz", "10 kHz", "18 kHz", "20 kHz"}), [](TxRequest& r, double x) { r.synth.modeOpt[1] = (int)x + 1; });
+            width.block = [](const std::map<std::string, double>& n, int idx) -> const char* {
+                const auto it = n.find("drm.mode");
+                const int m = it == n.end() ? 1 : (int)it->second;
+                return (m == 2 || m == 3) && idx != 3 && idx != 5 ? "Robustness modes C and D have only 10 and 20 kHz (ES 201 980, table 48)." : nullptr;
+            };
+            add(v, {
+                S(SET(pick("drm.mode", "Robustness mode", "B is the usual one for short wave (sky wave). A: ground wave and local short wave, the most data. C and D: hard paths (long distance, near vertical incidence). E: DRM+ for the VHF bands, 100 kHz wide.", 1,
+                           {"A", "B", "C", "D", "E (DRM+, VHF)"}), [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x + 1; })),
+                A(W(width, "drm.mode<4"), TxPGroup::Modulation),
+                A(SET(pick("drm.qam", "Modulation", "The data carriers (MSC): 64-QAM carries the most, 16-QAM is more robust. DRM+: 16-QAM or 4-QAM.", 0, {"64-QAM (DRM+: 16-QAM)", "16-QAM (DRM+: 4-QAM)"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
+                A(SET(pick("drm.prot", "Protection", "The error correction of the data carriers. Usual: level 1 (64-QAM) or 0 (16-QAM). Level 0 is the most robust, level 3 carries the most; 16-QAM has levels 0 and 1 only.", 0,
+                           {"usual", "level 0 (most robust)", "level 1", "level 2", "level 3 (most data)"}), [](TxRequest& r, double x) { r.synth.modeOpt[3] = (int)x; }), TxPGroup::Modulation),
+                A(SET(pick("drm.interleave", "Time interleaving", "Long (2 s) rides through the fades of short wave; short (400 ms) starts faster at the receiver.", 0, {"long (2 s)", "short (400 ms)"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[4] = (int)x; }), TxPGroup::Modulation),
+                META(S(pick("drm.codec", "Audio coding", "AAC: OnAir's own encoder, nothing to install. xHE-AAC: much better sound at the same bit rate, coded by exhale, which you get once with the button below (it is not part of OnAir). xHE-AAC needs about 19 kbit/s: a 10 kHz channel with 64-QAM, or wider.", 0,
+                       {"AAC (built in)", "xHE-AAC (exhale)"})), "only with the user-installed exhale encoder and sound from the microphone or a file (tests/drm/test_drm_xhe_enc.cpp)"),
+                W(custom("drm.xhe", "xHE-AAC encoder", "Whether exhale was found, and the button to get it."), "drm.codec>0"),
+                META(A(W(pick("drm.xhech", "xHE-AAC channels", "Auto: stereo when the channel has room for it (about 50 kbit/s), else mono.", 0, {"auto", "mono", "stereo"}), "drm.codec>0"), TxPGroup::Audio), "only with the user-installed exhale encoder (tests/drm/test_drm_xhe_enc.cpp)"),
+                A(pick("drm.rate", "Audio sampling rate", "24 kHz sounds better; 12 kHz needs fewer bits (narrow channels, strong protection). DRM+ always uses 24 kHz.", 0, {"24 kHz", "12 kHz"}), TxPGroup::Audio),
+                A(SET(pick("drm.sound", "Test sound", "What is sent when the audio input is the test tone.", 0, {"melody", "1 kHz tone", "silence"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[5] = (int)x; }), TxPGroup::Audio),
+                A(hexr("drm.sid", "Service ID", "The 24 bit service identifier: receivers keep the station under it. Use your own, not a broadcaster's.", 0xE12345, 1, 0xFFFFFF, "%06X"), TxPGroup::Payload),
+                A(pick("drm.lang", "Language", "The language of the programme (SDC).", 5, {"none", "Arabic", "Bengali", "Chinese", "Dutch", "English", "French", "German", "Hindi", "Japanese", "Javanese", "Korean", "Portuguese", "Russian", "Spanish", "other"}), TxPGroup::Payload),
+                A(pick("drm.ptype", "Programme type", "What the station carries (SDC), like the RDS programme type.", 10,
+                       {"none", "news", "current affairs", "information", "sport", "education", "drama", "culture", "science", "varied", "pop music", "rock music", "easy listening", "light classical", "serious classical", "other music"}), TxPGroup::Payload),
+                A(META(FLD(file("drm.slides", "Slide show picture", "A JPEG or PNG of at most 50 kB, sent again and again as a MOT slide show next to the sound (modes A to D). Empty: no slide show."), TxPField::Path),
+                       "a file of the test machine; tests/drm/test_drm_txlive.cpp sends one"), TxPGroup::Payload),
+            });
+        }
+        else if (id == "cquam") {   // AM stereo: C-QUAM of the microphone or a file, or plain AM
+            audioSource(v);
+            add(v, {
+                S(pick("cquam.stereo", "Stereo", "C-QUAM stereo: left and right on one AM carrier with the 25 Hz pilot; a mono radio hears both. Mono: plain AM.", 0,
+                       {"C-QUAM stereo", "mono (plain AM)"})),
+                A(num("cquam.depthPct", "Modulation depth", "How far a full-scale sound swings the carrier. 90 % is usual; over 100 % the positive peaks go higher (C-QUAM allows 125 %), the negative ones are cut.", "%", 90, 10, 125, "%.0f"), TxPGroup::Modulation),
+                A(pick("cquam.bw", "Audio bandwidth", "How high the sound goes. 4.5 kHz fits the 9 kHz channels of Europe, Africa, Asia and Australia; 10 kHz is the NRSC limit of the 10 kHz channels of the Americas. 15 and 20 kHz are high fidelity and 30 to 40 kHz wide on the air.", 1,
+                       {"4.5 kHz", "5 kHz", "7.5 kHz", "10 kHz", "15 kHz", "20 kHz"}), TxPGroup::Modulation),
+                A(W(num("cquam.pilotPct", "Pilot level", "The 25 Hz tone that tells a receiver the station is in stereo, in percent of the carrier. 0: no pilot, receivers stay mono.", "%", 5, 0, 10, "%.1f"), "cquam.stereo=0"), TxPGroup::Modulation),
+                A(pick("cquam.sound", "Test sound", "What is sent when the audio input is the test tone: tones on the left (440 Hz) and right (660 Hz) for a separation check.", 0,
+                       {"left 440 Hz, right 660 Hz", "left only", "right only"}), TxPGroup::Audio),
+            });
+            amssRows(v, "cquam.stereo=1");   // both use the carrier's phase: plain AM only
+        }
+        else if (id == "hdr") add(v, {
+            S(SET(pick("hdr.waveform", "Waveform", "MP1, MP3 and MP11 are the hybrid FM forms (MP3 adds a third programme, MP11 a fourth); MA1 is hybrid AM, MA3 all-digital AM.", 0, {"MP1 (FM)", "MP3 (FM)", "MA1 (AM)", "MA3 (AM)", "MP11 (FM)"}, 0, {0, 2, 1, 3, 4}),
+                  [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x; })),
+            TT(text("hdr.name", "Station name", "The station name the receiver shows (up to 12 characters).", TxPField::Name), "MY STATION"),
+            text("hdr.title", "Song title", "The title in the first programme's song data.", TxPField::Text),
+            text("hdr.artist", "Artist", "The artist in the first programme's song data.", TxPField::Dest),
+            META(text("hdr.slogan", "Slogan", "Sent as the station's slogan and its message (up to 95 characters).", TxPField::Network), "one of many station messages, not in every probe; tests/tx/test_tx.cpp reads it back"),
+            TT(text("hdr.call", "Call sign", "The four letters of the station.", TxPField::Callsign), "KQED"),
+            META(logoFile("hdr.logo", "Logo image", "A PNG or JPEG of at most 64 KB, sent as the first programme's picture. Empty: the built-in logo."), "a file of the test machine; tests/tx/test_tx.cpp sends one"),
         });
-        else if (id == "drm") add(v, {
-            TT(text("drm.label", "Station label", "The station label in the SDC (up to 16 characters).", TxPField::Name), "ONAIR DRM"),
-            text("drm.text", "Text message", "The text message the receiver shows.", TxPField::Text),
-        });
+        if (id == "hdr") {
+            audioSource(v);
+            add(v, {
+                custom("hdr.enc", "HDC encoder", "Whether the encoder for the digital sound was found, and how to add it."),
+                META(A(W(pick("hdr.split", "Sound bit rates", "How the two FM programmes share the main channel.", 0, {"HD1 48, HD2 32 kbit/s", "HD1 64, HD2 16 kbit/s"}), "hdr.waveform=0|1|4"), TxPGroup::Audio),
+                     "only with the user-installed HDC encoder (tests/hdr/test_hdr_hdc_enc.cpp)"),
+                A(W(SET(TV(num("hdr.amHost", "Analog AM level", "MA1: the analog AM against its nominal level; the digital sidebands stay where they are.", "dB", 0, -10, 6, "%.0f"), -6),
+                        [](TxRequest& r, double x) { r.synth.modeVal[0] = x; }), "hdr.waveform=2"), TxPGroup::Modulation),
+                A(W(SET(TV(flag("hdr.amReduced", "Reduced digital bandwidth", "AM: only the primary sidebands, for a narrow channel or a neighbour close by (no secondary, tertiary or PIDS1).", false), 1),
+                        [](TxRequest& r, double x) { r.synth.modeOpt[1] = x > 0.5 ? 1 : 0; }), "hdr.waveform=2|3"), TxPGroup::Modulation),
+                A(W(SET(num("hdr.digital", "Digital level", "The digital sidebands against the analog FM. -20 dB is the original level; US stations may use up to -10 dB.", "dB", -20, -20, -10, "%.0f"),
+                        [](TxRequest& r, double x) { r.synth.modeVal[0] = -(x + 20); }), "hdr.waveform=0|1|4"), TxPGroup::Modulation),
+            });
+        }
         for (auto& d : v) d.probeSec = 3.0;   // the SDC and the text come once a superframe (1.2 s)
-        // HD Radio and CDR send their built-in demo programme: nothing to type
+        // CDR sends its built-in demo programme: nothing to type
         break;
     case TxPayloadKind::Ftx: {
         add(v, {
@@ -615,6 +838,9 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             W(META(A(flag("bfm.ct", "Send the clock time", "Sends the computer's UTC time in the RDS clock group so radios set their clock.", false), TxPGroup::Framing),
                    "the clock group goes out at the start of each minute; tests/fm checks it"), "bfm.rds=1"),
             W(A(flag("bfm.music", "Music (not speech)", "The RDS flag for music instead of speech.", true), TxPGroup::Framing), "bfm.rds=1"),
+            A(flag("bfm.rds2", "RDS2", "Sends three more data subcarriers (66.5, 71.25 and 76 kHz) with the station name, the text and a logo. An ordinary radio ignores them.", false), TxPGroup::Framing),
+            W(A(num("bfm.rds2DevKhz", "RDS2 level", "How far each of the three RDS2 subcarriers deviates the carrier.", "kHz", 2, 0.2, 5, "%.1f"), TxPGroup::Framing), "bfm.rds2=1"),
+            W(A(logoFile("bfm.logo", "Station logo", "A small PNG or JPEG picture. 5 kB takes about 40 seconds to arrive, the limit is 160 kB."), TxPGroup::Framing), "bfm.rds2=1"),
             A(FLD(num("audio.tone", "Left test tone", "The pitch on the left channel, used when the audio input is the test tone.", "Hz", 1000, 100, 15000, "%.0f"), TxPField::ToneHz), TxPGroup::Audio),
             A(num("bfm.rightHz", "Right test tone", "The pitch on the right channel (0 = three times the left).", "Hz", 0, 0, 15000, "%.0f"), TxPGroup::Audio),
             A(num("bfm.leftAmp", "Left level", "The left test tone, as a share of full audio.", "", 0.5, 0, 1, "%.2f"), TxPGroup::Audio),
@@ -630,7 +856,7 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             A(num("am.depthPct", "Modulation depth", "How far the audio swings the signal; more than 100 % over-modulates.", "%", 85, 0, 120, "%.0f"), TxPGroup::Modulation),
             A(num("am.carrierLevel", "Carrier level", "The carrier as a share of full scale (at 85 % depth the peaks reach about full scale).", "", 0.55, 0.05, 1.0, "%.2f"), TxPGroup::Output),
         });
-        voiceAudio(v, 0, 4500);
+        voiceAudio(v, 0, 4500, kAmAudioMax);
         break;
     case TxPayloadKind::Qo100:
         v.push_back(custom("qo100.path", "QO-100 path", "SSB of the microphone, or DATV (DVB-S/S2) of a file."));
@@ -740,19 +966,34 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
         });
         for (auto& d : v) d.probeSec = 2.0;
         break;
-    case TxPayloadKind::LoraRaw:
+    case TxPayloadKind::LoraRaw: {
+        std::vector<const char*> bandwidths;
+        for (const auto& bw : kLoraRawBandwidths) bandwidths.push_back(bw.label);
         add(v, {
-            text("loraraw.text", "Payload", "The bytes of one LoRa frame (as text).", TxPField::Text),
-            A(intr("lora.sf", "Spreading factor", "SF7 to SF12: each step up doubles the time on air and reaches further.", "", 7, 6, 12), TxPGroup::Modulation),
-            A(pick("lora.bwIdx", "Bandwidth", "The LoRa bandwidth.", 1, {"62.5 kHz", "125 kHz", "250 kHz", "500 kHz"}), TxPGroup::Modulation),
+            META(S(G(pick("lora.payloadFormat", "Payload format", "Enter the frame payload as text or hexadecimal bytes.", 0,
+                          {"Text", "HEX"}), TxPGroup::Payload)), "both formats can represent the same payload bytes"),
+            W(text("loraraw.text", "Payload", "The bytes of one LoRa frame as text.", TxPField::Text), "lora.payloadFormat=0"),
+            W(text("loraraw.hex", "HEX Payload", "Up to 255 bytes as pairs of hex digits, for example 00 41 FF. Spaces and colons are optional.",
+                   TxPField::LoraHex), "lora.payloadFormat=1"),
+            A(intr("lora.sf", "Spreading factor", "SF5 to SF12. Each step doubles the symbol duration.", "", 7, 5, 12), TxPGroup::Modulation),
+            A(pick("lora.bwIdx", "Bandwidth", "The LoRa bandwidth.", 1, std::move(bandwidths)), TxPGroup::Modulation),
             A(pick("lora.cr", "Coding rate", "The forward error correction: 4/5 is the least, 4/8 the most.", 0, {"4/5", "4/6", "4/7", "4/8"}, 5), TxPGroup::Modulation),
             A(intr("lora.preamble", "Preamble", "The up-chirps before the sync word.", "", 8, 6, 64), TxPGroup::Framing),
-            A(hexr("lora.sync", "Sync word", "The sync word (0x12 private, 0x34 LoRaWAN, 0x2B Meshtastic).", 0x12, 0, 255, "0x%02X"), TxPGroup::Framing),
+            A(pick("lora.header", "Header", "Implicit uses the payload length and the selected coding rate and CRC. Set the same values in the receiver.",
+                   0, {"Explicit", "Implicit"}), TxPGroup::Framing),
+            META(A(pick("lora.syncMode", "Sync", "Use a sync word or enter the two sync chirp bins directly.", 0, {"Sync word", "FFT bins"}), TxPGroup::Framing),
+                 "the two input forms can specify the same sync bins; the bin rows test direct input"),
+            W(A(hexr("lora.sync", "Sync word", "The sync word (0x12 private, 0x34 LoRaWAN, 0x2B Meshtastic).", 0x12, 0, 255, "0x%02X"), TxPGroup::Framing), "lora.syncMode=0"),
+            TV(W(A(intr("lora.syncBin1", "Sync bin 1", "First sync chirp bin, from 0 to 2^SF - 1.", "", 8, 0, 4095), TxPGroup::Framing), "lora.syncMode=1"), 9),
+            TV(W(A(intr("lora.syncBin2", "Sync bin 2", "Second sync chirp bin, from 0 to 2^SF - 1.", "", 16, 0, 4095), TxPGroup::Framing), "lora.syncMode=1"), 17),
+            A(pick("lora.ldro", "LDRO", "Low data rate optimisation. Auto enables it for symbols at least 16 ms long.", 0,
+                   {"Auto", "On", "Off"}, 0, {-1, 1, 0}), TxPGroup::Framing),
             A(flag("lora.crc", "CRC", "A checksum after the payload.", true), TxPGroup::Framing),
             TV(A(num("lora.gapSec", "Pause between frames", "The frame is sent again after this pause.", "s", 2, 0.1, 600, "%.1f"), TxPGroup::Timing), 0.1),
         });
         for (auto& d : v) d.probeSec = 0.4;
         break;
+    }
     case TxPayloadKind::Dect:
         v.push_back(S(FLD(TV(hexr("dect.rfpi", "RFPI", "The base station's identity (40 bits, here up to 32).", 0, 0, 0xFFFFFFFF, "%08X"), 0x12345678), TxPField::Address)));
         v.back().group = TxPGroup::Payload;
@@ -848,6 +1089,34 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             break;
         }
         if (id == "nfc") break;   // the reader frames are fixed
+        if (id == "fpv") {   // #869: real FM video (PAL or NTSC composite, sound subcarrier), not NFM: its own rows, no analog voice switch
+            add(v, {
+                A(SET(pick("fpv.system", "System", "The video standard: PAL 625 lines or NTSC 525 lines.", 0, {"PAL", "NTSC"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x; }), TxPGroup::Modulation),
+                A(SET(pick("fpv.picture", "Picture", "What the video shows: a test card with a clock, or colour bars.", 0, {"Test card", "Colour bars"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[1] = (int)x; }), TxPGroup::Modulation),
+                A(SET(pick("fpv.sound", "Sound subcarrier", "The sound carrier added to the video, as FPV and 1.2 / 5.8 GHz links carry it (FM, a 1 kHz tone).", 0, {"6.5 MHz", "6.0 MHz", "None"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
+                A(SET(num("fpv.devMhz", "Deviation", "How far the video swings the frequency, sync tip to white is plus and minus this. Analog FPV transmitters use about 8 MHz.", "MHz", 8, 1, 20, "%.1f"),
+                      [](TxRequest& r, double x) { r.synth.modeVal[1] = x; }), TxPGroup::Modulation),
+            });
+            v.push_back(A(custom("video.rate", "Sample rate", "FM video is about 17 MHz wide: the radio must run at 16 Msps or more (a HackRF at 20 Msps)."), TxPGroup::Output));
+            break;
+        }
+        if (id == "mac") {   // #869: D2-MAC / D-MAC packet over FM as a satellite sends it: its own rows, no analog voice switch
+            add(v, {
+                A(SET(pick("mac.variant", "System", "D2-MAC (the duobinary sound and data burst at 10.125 Mbit/s) or D-MAC (20.25 Mbit/s).", 0, {"D2-MAC", "D-MAC"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x; r.synth.modeOpt[1] = 0; }), TxPGroup::Modulation),
+                A(SET(pick("mac.aspect", "Aspect", "The picture shape signalled in line 625.", 0, {"4:3", "16:9"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
+                A(SET(pick("mac.picture", "Picture", "What the vision shows.", 0, {"Test card", "Colour bars", "Grey ramp"}),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[3] = (int)x; }), TxPGroup::Modulation),
+                A(SET(num("mac.toneHz", "Sound tone", "The tone in the 32 kHz sound channel.", "Hz", 1000, 100, 10000, "%.0f"),
+                      [](TxRequest& r, double x) { r.synth.modeVal[0] = x; }), TxPGroup::Modulation),
+            });
+            v.push_back(A(custom("video.rate", "Sample rate", "MAC over FM is about 27 MHz wide: run the radio at 20 Msps or more (8 Msps is the least the generator accepts, and the picture is then cut)."), TxPGroup::Output));
+            break;
+        }
         if (id == "general")   // issue #660: the modulation is a row of its own (it was only in the test scene settings, and an NFM default)
             v.push_back(META(A(SET(pick("general.mod", "Modulation", "How the signal is modulated. The first choice follows the receiver's demodulator (AM broadcast sends AM, the General receiver the one set there); the others fix it.", 0,
                                         {"Same as the receiver", "NFM", "WFM", "AM", "USB", "LSB", "CW", "DSB", "RAW", "CW-L"}),
@@ -855,6 +1124,15 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
                              "sets the generator's modulation (synth.modeOpt[0]); tests/tx/test_tx_660_analog_modes.cpp checks every choice"));
         v.push_back(A(custom("scene.options", "Test scene", "This generator sends its built-in test scene; its settings are shared with the receiver's test signal (noise and offsets do not apply here)."), TxPGroup::Modulation));
         analogSwitch(v, c);
+        if (id == "general") {
+            const char* am = c.subId == "am" ? "general.mod=3|0" : "general.mod=3";
+            if (c.analogVoice && c.subId != "am") {
+                v.push_back(HID(pick("am.type", "Type", "AM or DSB.", 0, {"AM", "DSB"})));
+                amRows(v, am);
+                for (auto& d : v) if (std::string(d.key) == "audio.lpHz") d.hi = kAmAudioMax;
+            }
+            amssRows(v, am);
+        }
         break;
     }
     outputCommon(v);
@@ -921,11 +1199,12 @@ void txParamApply(const TxParamDef& d, double v, const std::string& txt, TxReque
         switch (d.field) {
         case TxPField::Callsign: r.callsign = txt; break;
         case TxPField::Grid: r.grid = txt; break;
-        case TxPField::Text: r.text = txt; break;
+        case TxPField::Text: case TxPField::LoraHex: r.text = txt; break;
         case TxPField::Dest: r.dest = txt; break;
         case TxPField::Path: r.path = txt; break;
         case TxPField::File: r.file = txt; break;
         case TxPField::Name: r.name = txt; break;
+        case TxPField::Logo: r.logo = txt; break;
         case TxPField::Network: r.network = txt; break;
         default: break;
         }
@@ -961,38 +1240,36 @@ void txParamApply(const TxParamDef& d, double v, const std::string& txt, TxReque
 
 const char* txParamBlocked(const TxParamDef& d, const std::vector<TxParamDef>& rows, const std::map<std::string, double>& num, int idx) {
     if (!d.block) return nullptr;
-    std::map<std::string, double> full = num;
-    for (const auto& x : rows) if (!x.custom && x.type != TxPType::Text && x.type != TxPType::File) full.emplace(x.key, x.def);
-    return d.block(full, idx);
+    std::map<std::string, double> all = num;
+    for (const auto& r : rows)
+        if (!r.custom && r.type != TxPType::Text && r.type != TxPType::File) all.emplace(r.key, r.def);   // keeps what `num` has
+    return d.block(all, idx);
 }
 
 bool txParamsFix(const std::vector<TxParamDef>& rows, std::map<std::string, double>& num) {
     bool any = false;
-    for (int pass = 0, changed = 1; pass < 4 && changed; pass++) {   // a rule may also depend on a row below it: again until nothing moves
-    changed = 0;
-    for (const auto& d : rows) {
-        if (!d.block || (d.type != TxPType::Choice && d.type != TxPType::Bool)) continue;
-        const int n = d.type == TxPType::Bool ? 2 : (int)d.choices.size();
-        const auto it = num.find(d.key);
-        const int cur = (int)std::lround(it == num.end() ? d.def : it->second);
-        if (!txParamBlocked(d, rows, num, cur)) continue;
-        int to = (int)std::lround(d.def);
-        if (txParamBlocked(d, rows, num, to)) {
-            to = -1;
-            for (int i = 0; i < n && to < 0; i++) if (!txParamBlocked(d, rows, num, i)) to = i;
+    for (int pass = 0; pass < 4; pass++) {
+        bool changed = false;
+        for (const auto& d : rows) {
+            if (!d.block) continue;
+            const auto it = num.find(d.key);
+            if (!txParamBlocked(d, rows, num, (int)std::lround(it == num.end() ? d.def : it->second))) continue;
+            const int n = d.type == TxPType::Bool ? 2 : (int)d.choices.size();
+            int to = (int)std::lround(d.def);
+            if (txParamBlocked(d, rows, num, to))
+                for (to = 0; to < n && txParamBlocked(d, rows, num, to); to++) {}
+            if (to >= n) continue;   // nothing is allowed: left as it is
+            num[d.key] = to;
+            changed = any = true;
         }
-        if (to < 0) continue;   // nothing allowed: left as it is (a rule that blocks every value is a table error, see test_tx_t2lite)
-        num[d.key] = to;
-        any = true;
-        changed = 1;
-    }
+        if (!changed) break;
     }
     return any;
 }
 
-void txParamsApplyNumbers(const std::vector<TxParamDef>& rows, const std::map<std::string, double>& num0, TxRequest& r) {
-    std::map<std::string, double> num = num0;
-    txParamsFix(rows, num);   // never a combination the standard forbids (the panel shows the same, it fixes its own values the same way)
+void txParamsApplyNumbers(const std::vector<TxParamDef>& rows, const std::map<std::string, double>& values, TxRequest& r) {
+    std::map<std::string, double> num = values;
+    txParamsFix(rows, num);
     for (const auto& d : rows) {
         if (d.type == TxPType::Text || d.type == TxPType::File || d.custom) continue;
         // a row that is not shown (its condition is false, or a hidden row whose own widget sets it) is not applied: two rows may share one
@@ -1014,6 +1291,7 @@ void txParamsSanitize(const TxModeSpec& m, const TxParamCtx& ctx, TxRequest& r) 
     if (!has(TxPField::Path)) r.path.clear();
     if (!has(TxPField::File)) r.file.clear();
     if (!has(TxPField::Name)) r.name.clear();
+    if (!has(TxPField::Logo)) r.logo.clear();
     if (!has(TxPField::Network)) r.network.clear();
     if (!has(TxPField::Address)) r.address = 0;
     if (!has(TxPField::Lat)) r.lat = 0;
@@ -1046,54 +1324,69 @@ const char* txParamGroupName(TxPGroup g) {
     return "";
 }
 
+namespace {
+
+// t2TxPlan builds the frame, which is too much to do on every frame of the window: kept for unchanged settings
+T2TxPlan cachedPlan(TxParams p, double bw) {
+    p.payload = true;
+    char key[160];
+    snprintf(key, sizeof key, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %.4f", p.s1, p.s2field1, (int)p.mixed, p.giIdx, (int)p.ext, p.pp,
+             (int)p.tr, p.dataSymbols, p.l1Mod, p.t2Version, (int)p.plpShort, p.plpMod, p.plpCod, (int)p.plpRot, p.plpTi, p.plpBlocksMax, p.plpId, bw);
+    static std::mutex mu;
+    static std::string last;
+    static T2TxPlan plan;
+    std::lock_guard<std::mutex> lk(mu);
+    if (last != key) {
+        plan = t2TxPlan(p, bw);
+        last = key;
+    }
+    return plan;
+}
+
+void dvbt2Warnings(const TxRequest& r, std::vector<std::string>& w) {
+    const TxParams& p = r.synth.tx;
+    const bool lite = p.s1 == 3 || p.s1 == 4, miso = p.s1 == 1 || p.s1 == 4;
+    const FftMode* f = fftModeFromS2(p.s2field1);
+    if (!f) return;
+    char b[640];
+    const int mask = t2PilotMask(f->n, p.giIdx, miso, lite);
+    if (!mask) {
+        snprintf(b, sizeof b, "this guard interval is not allowed with this FFT size (EN 302 755 %s); receivers may not lock", t2PilotTable(miso, lite));
+        w.push_back(b);
+    } else if (!(mask >> p.pp & 1)) {
+        std::string allowed;
+        for (int i = 0; i < 8; i++)
+            if (mask >> i & 1) allowed += " PP" + std::to_string(i + 1);
+        snprintf(b, sizeof b, "PP%d is not allowed with this FFT size and guard interval (EN 302 755 %s, allowed:%s); receivers may not lock",
+                 p.pp + 1, t2PilotTable(miso, lite), allowed.c_str());
+        w.push_back(b);
+    }
+    if (p.ext && f->n < 8192) w.push_back("extended carriers exist only in 8K, 16K and 32K: the setting is ignored");
+    if (!lite) return;
+    const T2TxPlan plan = cachedPlan(p, r.bandwidthMhz > 0 ? r.bandwidthMhz : 8);
+    if (plan.capped) {
+        snprintf(b, sizeof b,
+                 "T2-Lite carries at most 4 Mbit/s for the programme (EN 302 755 annex I.10, I.8); this channel would carry %.2f Mbit/s. "
+                 "%d of %d FEC blocks a frame are sent, the rest is filler: the transport stream runs at %.2f Mbit/s. "
+                 "Set the video generator's TS mux rate to at most %.2f Mbit/s.",
+                 plan.fitBps / 1e6, plan.blocks, plan.blocksFit, plan.tsBps / 1e6, plan.tsBps / 1e6);
+        w.push_back(b);
+    }
+    if (p.plpMod > 0 && p.plpTi > 1)
+        w.push_back("T2-Lite with 16-QAM or more and several time-interleaver blocks a frame is likely to overflow a T2-Lite receiver's "
+                    "de-interleaver (EN 302 755 annex I.11, note 2): use 0 or 1 time-interleaver blocks");
+}
+
+} // namespace
+
 std::vector<std::string> txParamWarnings(const TxModeSpec& m, const TxRequest& r) {
     std::vector<std::string> w;
     const std::string id = m.id ? m.id : "";
     if (id == "dvbt2") {
-        const TxParams& t = r.synth.tx;
-        const FftMode* fm = fftModeFromS2(t.s2field1);
-        const int fft = fm ? fm->n : 0, gi = t.giIdx, pp = t.pp;
-        const bool miso = t.s1 == 1 || t.s1 == 4, lite = t.s1 == 3 || t.s1 == 4;
-        // EN 302 755 tables 58 (SISO) and 59 (MISO); T2-Lite I.5 / I.6 (the panel already keeps T2-Lite inside them, so this is T2-Base)
-        if (fft > 0 && gi >= 0 && gi < 7 && pp >= 0 && pp < 8) {
-            const int mask = t2PilotMask(fft, gi, miso, lite);
-            const std::string table = std::string("EN 302 755 ") + t2PilotTable(miso, lite);
-            std::string allowed;
-            for (int i = 0; i < 8; i++) if ((mask >> i) & 1) allowed += (allowed.empty() ? "PP" : " PP") + std::to_string(i + 1);
-            if (!mask) w.push_back("this guard interval is not allowed with this FFT size (" + table + "); receivers may not lock");
-            else if (!((mask >> pp) & 1)) w.push_back("PP" + std::to_string(pp + 1) + " is not allowed with this FFT size and guard interval (" + table + ", allowed: " + allowed + "); receivers may not lock");
-        }
-        if (t.ext && fft > 0 && fft < 8192) w.push_back("extended carriers exist only in 8K, 16K and 32K: the setting is ignored");
-        if (lite) {
-            // the plan the transmitter will use (t2TxPlan builds a generator twice: kept for the last parameters, as the panel asks every frame)
-            static std::mutex mu;
-            static std::string lastKey;
-            static T2TxPlan last;
-            const double bw = r.bandwidthMhz > 0 ? r.bandwidthMhz : 8;
-            std::array<char, 160> key{};
-            snprintf(key.data(), key.size(), "%d %d %d %d %d %d %d %d %d %d %d %.3f", t.s1, t.s2field1, t.giIdx, (int)t.ext, t.pp, t.plpMod, t.plpCod, (int)t.plpRot,
-                     (int)t.plpShort, t.plpTi, t.l1Mod, bw);
-            T2TxPlan plan;
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                if (lastKey != key.data()) { last = t2TxPlan(t, bw); lastKey = key.data(); }
-                plan = last;
-            }
-            if (plan.capped) {
-                std::array<char, 400> b{};
-                snprintf(b.data(), b.size(),
-                         "T2-Lite carries at most 4 Mbit/s for the programme (EN 302 755 annex I.10, I.8); this channel would carry %.2f Mbit/s. "
-                         "%d of %d FEC blocks a frame are sent, the rest is filler: the transport stream runs at %.2f Mbit/s. "
-                         "Set the video generator's TS mux rate to at most %.2f Mbit/s.",
-                         plan.fitBps / 1e6, plan.blocks, plan.blocksFit, plan.tsBps / 1e6, plan.tsBps / 1e6);
-                w.push_back(b.data());
-            }
-            if (t.plpMod > 0 && t.plpTi > 1)
-                w.push_back("T2-Lite with 16-QAM or more and several time-interleaver blocks a frame is likely to overflow a T2-Lite receiver's "
-                            "de-interleaver (EN 302 755 annex I.11, note 2): use 0 or 1 time-interleaver blocks");
-        }
+        dvbt2Warnings(r, w);
     }
     if (txPayloadKind(id) == TxPayloadKind::Ftx && r.kind == 2 && r.text.size() > 13) w.push_back("free text longer than 13 characters cannot be sent");
+    if (id == "hamtv" && r.o("hamtv.signal", 0) < 1 && r.tune.sampleRate > 0 && r.tune.sampleRate < 16e6) w.push_back("FM-ATV is about 16 MHz wide: at this sample rate the picture and sound are cut. Use 20 Msps, or a lower deviation.");
     if (id == "fm" && r.name.size() > 8) w.push_back("the station name has 8 characters: the rest is cut");
     if ((id == "packet" || id == "loraaprs") && r.callsign.empty()) w.push_back("no callsign: the demo stations are sent");
     return w;

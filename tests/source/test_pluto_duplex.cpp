@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     env("DECT2_NATIVE_LIBDIR", dir.string()); env("DECT2_NO_NATIVE", "0");
     native::DynLib fake;
     if (!fake.open({lib.string()}) || !fake.get(state, "fake_state") || !fake.get(set, "fake_set")) return 2;
+    set("pluto.compat", 1);   // the compatibility layer reports 1.x while exporting the 0.x ABI
     for (const char* key : {"pluto.contextOpens", "pluto.contextCloses", "pluto.rateWrites", "pluto.rxBufferOpens",
                            "pluto.txBufferOpens", "pluto.xoWrites", "pluto.firWrites"}) set(key, 0);
     // Attribute reads must respect even empty and truncated caller buffers.

@@ -9,7 +9,7 @@
 // ESP-NOW's default rate is 1 Mbit/s DSSS. Every frame it frames is handed here with its rate and level; vendor-specific action frames from
 // Espressif (espnow_proto.h) are kept: a Devices table per sender address (vendor, packet rate, level, last payload) and a Messages log
 // (addresses, sequence number, version, payload as hex and text, FCS). Frames whose FCS failed are counted, and listed only when asked for.
-// Encrypted unicast frames (CCMP with the peer's LMK) are shown as encrypted, and decrypted only with a key the user entered in Tools > Keys
+// Encrypted unicast frames (CCMP with the peer's LMK) are shown as encrypted, and decrypted only with a key the user entered in Decode > Voice keys
 // (protocol ESP-NOW).
 //
 // Channel plan (espnowPlan): the Wi-Fi channel 1 - 14 nearest the radio's centre, within 12 MHz; its offset from the centre is mixed out by the

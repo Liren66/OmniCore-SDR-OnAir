@@ -69,6 +69,8 @@ public:
     uint64_t dropped() const { return dropped_; }
     // A recording or a test: submit() waits for room in the queue instead of dropping the frame (a live radio cannot wait: off by default)
     void setBlocking(bool b) { blocking_ = b; }
+    // Waits until every submitted frame has been decoded (its result is ready for poll()): recordings and tests, never a live radio
+    void waitIdle();
     static PlpResult decodeNow(const PlpJob& job, int threads, bool useGpu = false, const std::atomic<int>* backlog = nullptr);
     // 0 = CPU, 1 = GPU, 2 = auto
     // Auto means: the GPU whenever there is one (decoding on the CPU only keeps up on easy signals, and a frame that is late is a hole in the picture).

@@ -4,6 +4,7 @@
 // Frequency-hopper analyser: hop rate, dwell, channel count and spacing against a generated hopper (random channel order, FSK inside the dwell, guard time, jitter in the hop clock),
 // with a radio offset, a drifting radio, a noise sweep, and the false reports for noise, a steady carrier and a chirp. Simulated signals only.
 #include "x40_gen3.h"
+#include <random>
 #include <cstdlib>
 using namespace x40gen; using namespace dect2;
 static int fails = 0;

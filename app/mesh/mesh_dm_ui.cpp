@@ -4,6 +4,7 @@
 // The Mesh "DMs" view: one row per direct message, one thread per node pair; a click shows the packet details. The map draws a line between
 // the two nodes of a thread when both positions are known (dmLines, called by mapView).
 #include "mesh_internal.h"
+#include "../ui/typography.h"
 #include "mesh_dm_logic.h"
 #include "ui/ui_common.h"
 
@@ -56,7 +57,7 @@ void dmView(const App& a) {
     for (const auto& x : th) {
         const std::string head = x.nameA + " <-> " + x.nameB + "  (" + std::to_string(x.rows.size()) + ")###" + pairKey(x);
         ImGui::PushStyleColor(ImGuiCol_Text, protoColour(x.protocol));
-        const bool open = ImGui::CollapsingHeader(head.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        const bool open = typo::collapsingHeader(head.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
         ImGui::PopStyleColor();
         if (ImGui::IsItemClicked()) selPair = pairKey(x);
         if (!open) continue;

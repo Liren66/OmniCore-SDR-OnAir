@@ -3,7 +3,6 @@
 
 package io.github.adswill.onair
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,18 +21,14 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,15 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -64,71 +57,76 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /*
- * The instrument widgets: flat charcoal faces, 1 dp rules, 3 dp corners (the desktop's FrameRounding), one accent. Every tappable
- * widget is at least 48 dp high (Spacing.touch) and says what it is to TalkBack (role, state). Text sizes are in sp, so they follow
- * the phone's text scale; nothing here has a fixed height that would clip scaled text.
+ * The widgets: flat grey faces, 1 dp lines, rows of "label on the left, control on the right". Every tappable widget is at least 48 dp
+ * high (Spacing.touch) and says what it is to TalkBack (role, state). Text sizes are in sp, so they follow the phone's text scale;
+ * nothing here has a fixed height that would clip scaled text.
  */
 
-private val Shape = RoundedCornerShape(3.dp)
-
 @Composable
-fun Label(text: String, modifier: Modifier = Modifier, color: Color = LocalPalette.current.muted, size: Int = 12) =
-    Text(text, modifier, color = color, fontFamily = LocalTextFamily.current, fontSize = size.sp)
+fun Label(text: String, modifier: Modifier = Modifier, color: Color = LocalPalette.current.muted, size: Int = TypeScale.SMALL) =
+    Text(text, modifier, color = color, fontFamily = Sans, fontSize = size.sp)
 
-/** A small section title (the desktop's separatorText), marked as a heading for TalkBack. */
+/** A small title inside a page, marked as a heading for TalkBack. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
     Text(
-        text, modifier.padding(top = 10.dp, bottom = 3.dp).semantics { heading() }, color = LocalPalette.current.muted,
-        fontFamily = LocalTextFamily.current, fontSize = TypeScale.CAPTION.sp, fontWeight = FontWeight.Medium,
+        text, modifier.padding(top = 10.dp, bottom = 4.dp).semantics { heading() }, color = LocalPalette.current.text,
+        fontFamily = Sans, fontSize = TypeScale.SMALL.sp, fontWeight = FontWeight.SemiBold,
     )
 
-/** A section title with the desktop's coloured bar in front (mode groups, settings groups). */
+/** The bar over a group of rows, as wide as the screen. [trailing] sits at its right end. */
 @Composable
-fun GroupHeader(text: String, color: Color, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(3.dp).height(14.dp).background(color))
-        Text(text, Modifier.padding(start = 8.dp), color = color, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp, fontWeight = FontWeight.Medium)
+fun HeaderBar(text: String, modifier: Modifier = Modifier, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    val p = LocalPalette.current
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 30.dp).background(p.header).ruleBelow(p.border).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text, Modifier.weight(1f).semantics { heading() }, color = p.text, fontFamily = Sans, fontSize = TypeScale.SMALL.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        trailing?.invoke(this)
     }
 }
 
-/** A status lamp (the desktop's round LED in the Panel layout). */
-@Composable
-fun Lamp(color: Color, size: Int = 10) = Box(Modifier.size(size.dp).clip(CircleShape).background(color))
+/** A 1 dp line along the bottom edge. */
+fun Modifier.ruleBelow(color: Color): Modifier = drawBehind {
+    val h = 1.dp.toPx()
+    drawLine(color, Offset(0f, size.height - h / 2), Offset(size.width, size.height - h / 2), h)
+}
 
-/** A flat instrument button: charcoal face, thin rule; [on] fills it with the accent. 48 dp high. */
+/** A button: grey face, thin line; [on] is the chosen or running state. */
 @Composable
 fun PanelButton(text: String, on: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
     Box(
-        modifier.heightIn(min = LocalSpacing.current.touch).clip(Shape).background(if (on) p.accent else p.button)
-            .border(BorderStroke(1.dp, p.border), Shape)
+        modifier.heightIn(min = LocalSpacing.current.touch).clip(ControlShape).background(if (on) p.selected else p.button).border(1.dp, p.edge, ControlShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text, color = if (!enabled) p.muted else if (on) p.plate else p.text, fontFamily = LocalTextFamily.current,
-            fontSize = TypeScale.BODY.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            text, color = if (enabled) p.text else p.zero, fontFamily = Sans, fontSize = TypeScale.BODY.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** A square icon button, 48 dp, with a content description for TalkBack. */
+/** A square icon button with a content description for TalkBack. */
 @Composable
 fun OnAirIconButton(
     icon: ImageVector, description: String, modifier: Modifier = Modifier, tint: Color = LocalPalette.current.text,
     on: Boolean = false, enabled: Boolean = true, framed: Boolean = true, onClick: () -> Unit,
 ) {
     val p = LocalPalette.current
-    val base = modifier.sizeIn(minWidth = LocalSpacing.current.touch, minHeight = LocalSpacing.current.touch).clip(Shape)
+    val base = modifier.sizeIn(minWidth = LocalSpacing.current.touch, minHeight = LocalSpacing.current.touch).clip(ControlShape)
     Box(
-        (if (framed) base.background(if (on) p.selected else p.button).border(1.dp, p.border, Shape) else base)
+        (if (framed) base.background(if (on) p.selected else p.button).border(1.dp, p.edge, ControlShape) else base)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = description, tint = if (enabled) tint else p.muted, modifier = Modifier.size(22.dp)) }
+    ) { Icon(icon, contentDescription = description, tint = if (enabled) tint else p.zero, modifier = Modifier.size(20.dp)) }
 }
 
-/** A small rounded chip (mode chip, BW chip, filters). [color] tints the text and the rule. */
+/** One of a row of small choices (a tab, a sort order, a service). Grey; the chosen one is filled. */
 @Composable
 fun Chip(
     text: String, modifier: Modifier = Modifier, color: Color = LocalPalette.current.text, selected: Boolean = false,
@@ -140,49 +138,68 @@ fun Chip(
     Box(m, contentAlignment = Alignment.Center) {
         Text(
             text,
-            Modifier.clip(Shape).background(if (selected) color.copy(alpha = 0.22f) else p.panel.copy(alpha = 0.9f))
-                .border(1.dp, color.copy(alpha = if (selected) 0.9f else 0.55f), Shape)
+            Modifier.clip(ControlShape).background(if (selected) p.selected else p.button).border(1.dp, p.edge, ControlShape)
                 .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            color = color, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp, maxLines = 1,
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            color = color, fontFamily = Sans, fontSize = TypeScale.SMALL.sp, maxLines = 1,
         )
     }
 }
 
-/** A checkbox row in the instrument look (the desktop's Checkbox). The whole row is the touch target. */
+/** An on/off row: the words (and an optional line of help) on the left, the box on the right; the whole row is the touch target. */
 @Composable
-fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit, help: String? = null, enabled: Boolean = true) {
     val p = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(18.dp).clip(RoundedCornerShape(2.dp)).background(if (checked) p.accent else p.field).border(1.dp, p.border, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.width(10.dp))
-        Text(text, color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY.sp)
-    }
-}
-
-/** An on/off setting with a title and an optional line of help: a Switch on the right, the whole row toggles. */
-@Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, help: String? = null, enabled: Boolean = true) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).ruleBelow(p.rule)
+            .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = if (enabled) p.text else p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
-            if (help != null) Text(help, color = p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.SMALL.sp)
+            Text(text, color = if (enabled) p.text else p.zero, fontFamily = Sans, fontSize = TypeScale.BODY.sp)
+            if (help != null) Text(help, color = p.muted, fontFamily = Sans, fontSize = TypeScale.CAPTION.sp)
         }
-        Switch(
-            checked, onCheckedChange = null, enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = p.plate, checkedTrackColor = p.accent, uncheckedThumbColor = p.muted, uncheckedTrackColor = p.field,
-                uncheckedBorderColor = p.border,
-            ),
-        )
+        Box(
+            Modifier.size(22.dp).clip(ControlShape).background(if (checked && enabled) p.accent else p.field).border(1.dp, if (checked && enabled) p.accent else p.edge, ControlShape),
+            contentAlignment = Alignment.Center,
+        ) { if (checked) Icon(OnAirIcons.Check, contentDescription = null, tint = p.plate, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+/** A row that opens something: the words, and the state or a chevron on the right. */
+@Composable
+fun LinkRow(title: String, value: String = "", onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).ruleBelow(p.rule).clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY.sp)
+        if (value.isNotEmpty()) Text(value, Modifier.padding(end = 6.dp), color = p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp)
+        Icon(OnAirIcons.ChevronRight, contentDescription = null, tint = p.muted, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** A row that only tells something. */
+@Composable
+fun ValueRow(label: String, value: String, color: Color = LocalPalette.current.text) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).ruleBelow(p.rule).semantics(mergeDescendants = true) {}.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY.sp)
+        Text(value, color = color, fontFamily = Mono, fontSize = TypeScale.SMALL.sp)
+    }
+}
+
+/** A decoded fact: a name column, then the value. Dense, as the data panels on the desktop. */
+@Composable
+fun KeyValue(key: String, value: String, modifier: Modifier = Modifier, color: Color = LocalPalette.current.text) {
+    val p = LocalPalette.current
+    Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 2.dp)) {
+        Text(key, Modifier.width(120.dp).padding(end = 8.dp), color = p.muted, fontFamily = Sans, fontSize = TypeScale.SMALL.sp)
+        Text(value, Modifier.weight(1f), color = color, fontFamily = Mono, fontSize = TypeScale.SMALL.sp)
     }
 }
 
@@ -192,107 +209,105 @@ fun TextBox(
     placeholder: String? = null, onDone: (() -> Unit)? = null,
 ) {
     val p = LocalPalette.current
-    Column(modifier) {
-        if (label != null) Label(label)
-        Box(Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).clip(Shape).background(p.field).border(1.dp, p.border, Shape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty() && placeholder != null) Text(placeholder, color = p.muted, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
-            BasicTextField(
-                value, onValue, singleLine = true,
-                textStyle = TextStyle(color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp),
-                cursorBrush = SolidColor(p.accent),
-                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text, imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default),
-                keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-                modifier = Modifier.fillMaxWidth().semantics { if (label != null) contentDescription = label },
-            )
+    Column(modifier.padding(vertical = 4.dp)) {
+        if (label != null) Label(label, Modifier.padding(bottom = 2.dp))
+        Box(Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).clip(ControlShape).background(p.field).border(1.dp, p.edge, ControlShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+            PlainField(value, onValue, label ?: placeholder ?: "", placeholder, numeric, onDone)
         }
     }
 }
 
-/** A closed drop-down in the instrument look: shows the chosen entry, opens a list. */
+/** The text field itself, without a frame. */
+@Composable
+fun PlainField(value: String, onValue: (String) -> Unit, description: String, placeholder: String? = null, numeric: Boolean = false, onDone: (() -> Unit)? = null) {
+    val p = LocalPalette.current
+    if (value.isEmpty() && placeholder != null) Text(placeholder, color = p.muted, fontFamily = Mono, fontSize = TypeScale.BODY.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BasicTextField(
+        value, onValue, singleLine = true,
+        textStyle = TextStyle(color = p.text, fontFamily = Mono, fontSize = TypeScale.BODY.sp),
+        cursorBrush = SolidColor(p.accent),
+        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text, imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default),
+        keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
+        modifier = Modifier.fillMaxWidth().semantics { if (description.isNotEmpty()) contentDescription = description },
+    )
+}
+
+/** A closed drop-down: shows the chosen entry, opens a list. With a [label] it is a row, the list on the right. */
 @Composable
 fun Dropdown(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, label: String? = null) {
     val p = LocalPalette.current
+    if (label == null) { DropdownFace(items, selected, onSelect, modifier, null); return }
+    Row(modifier.fillMaxWidth().heightIn(min = 52.dp).ruleBelow(p.rule).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY.sp)
+        DropdownFace(items, selected, onSelect, Modifier.width(186.dp), label)
+    }
+}
+
+@Composable
+private fun DropdownFace(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier, label: String?) {
+    val p = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     val current = items.getOrElse(selected) { "" }
-    Column(modifier) {
-        if (label != null) Label(label)
-        Box {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).clip(Shape).background(p.field).border(1.dp, p.border, Shape)
-                    .clickable(role = Role.DropdownList) { open = true }
-                    .semantics { if (label != null) contentDescription = label; stateDescription = current }
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(current, color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Icon(OnAirIcons.ChevronDown, contentDescription = null, tint = p.muted, modifier = Modifier.size(18.dp))
-            }
-            DropdownMenu(open, { open = false }) {
-                items.forEachIndexed { i, t ->
-                    DropdownMenuItem(
-                        text = { Text(t, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY.sp, color = if (i == selected) p.accent else p.text) },
-                        onClick = { open = false; onSelect(i) },
-                    )
-                }
+    Box(modifier) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).clip(ControlShape).background(p.field).border(1.dp, p.edge, ControlShape)
+                .clickable(role = Role.DropdownList) { open = true }
+                .semantics { if (label != null) contentDescription = label; stateDescription = current }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current, Modifier.weight(1f), color = p.text, fontFamily = Mono, fontSize = TypeScale.SMALL.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(OnAirIcons.ChevronDown, contentDescription = null, tint = p.muted, modifier = Modifier.size(16.dp))
+        }
+        DropdownMenu(open, { open = false }) {
+            items.forEachIndexed { i, t ->
+                DropdownMenuItem(
+                    text = { Text(t, fontFamily = Mono, fontSize = TypeScale.SMALL.sp, color = p.text) },
+                    modifier = if (i == selected) Modifier.background(p.selected) else Modifier,
+                    onClick = { open = false; onSelect(i) },
+                )
             }
         }
     }
+}
+
+/** A slider: a 4 dp track and a small square grip. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FlatSlider(
+    value: Float, onChange: (Float) -> Unit, description: String, valueText: String, modifier: Modifier = Modifier,
+    range: ClosedFloatingPointRange<Float> = 0f..1f, enabled: Boolean = true, onDone: () -> Unit = {},
+) {
+    val p = LocalPalette.current
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    Slider(
+        value = value, onValueChange = onChange, modifier = modifier.semantics { contentDescription = description; stateDescription = valueText },
+        enabled = enabled, onValueChangeFinished = onDone, valueRange = range,
+        thumb = { Box(Modifier.width(10.dp).height(22.dp).clip(ControlShape).background(if (enabled) p.text else p.zero)) },
+        track = { s ->
+            Box(Modifier.fillMaxWidth().height(4.dp).background(p.edge)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(((s.value - range.start) / span).coerceIn(0f, 1f)).background(if (enabled) p.accent else p.zero))
+            }
+        },
+    )
 }
 
 /** A labelled slider. [onChange] moves a local value while dragging; [onDone] commits it when the finger lifts. */
 @Composable
 fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onChange: (Float) -> Unit, onDone: () -> Unit = {}, enabled: Boolean = true) {
     val p = LocalPalette.current
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch)) {
-        Label(label, Modifier.widthIn(min = 56.dp, max = 120.dp).padding(end = 6.dp))
-        Slider(
-            value, onChange, valueRange = range, onValueChangeFinished = onDone, enabled = enabled,
-            modifier = Modifier.weight(1f).semantics { contentDescription = label; stateDescription = valueText },
-            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.border),
-        )
-        Label(valueText, Modifier.widthIn(min = 56.dp).padding(start = 6.dp), color = p.text)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = LocalSpacing.current.touch).ruleBelow(p.rule)) {
+        Text(label, Modifier.widthIn(min = 84.dp, max = 120.dp).padding(end = 8.dp), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY.sp)
+        FlatSlider(value, onChange, label, valueText, Modifier.weight(1f), range, enabled, onDone)
+        Text(valueText, Modifier.widthIn(min = 62.dp).padding(start = 8.dp), color = p.text, fontFamily = Mono, fontSize = TypeScale.SMALL.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
+/** The rows under a [HeaderBar]. */
 @Composable
-fun Card(title: String, value: String, modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    Column(modifier.clip(Shape).background(p.panel).border(1.dp, p.border, Shape).padding(horizontal = 10.dp, vertical = 6.dp).semantics(mergeDescendants = true) {}) {
-        Label(title, size = 11)
-        Text(value, color = p.text, fontFamily = Mono, fontSize = 14.sp)
-    }
-}
+fun Section(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) { content() }
 
-/** A framed group of controls (the desktop's child window with a 1 dp border). */
-@Composable
-fun Section(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val p = LocalPalette.current
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(p.panel).border(1.dp, p.border, RoundedCornerShape(4.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) { content() }
-}
-
-/**
- * A level meter bar (the desktop's ADC / signal meters): [fraction] 0..1 filled with [color]; [text] is read by TalkBack and shown at
- * the right.
- */
-@Composable
-fun MeterBar(label: String, fraction: Float, text: String, color: Color, modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    Row(
-        modifier.semantics(mergeDescendants = true) {
-            contentDescription = "$label $text"
-            progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
-        },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Label(label, size = TypeScale.CAPTION)
-        Box(Modifier.padding(horizontal = 6.dp).weight(1f).height(6.dp).clip(RoundedCornerShape(1.dp)).background(p.field).border(1.dp, p.border, RoundedCornerShape(1.dp))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(color))
-        }
-        Text(text, color = p.text, fontFamily = Mono, fontSize = TypeScale.CAPTION.sp, maxLines = 1)
-    }
-}
-
-/** A row of [content] that wraps nothing: just horizontal spacing in the desktop's 6 dp. */
+/** A row of [content] 8 dp apart. */
 @Composable
 fun ToolRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)

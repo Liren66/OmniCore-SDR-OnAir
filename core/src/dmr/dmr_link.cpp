@@ -81,11 +81,11 @@ void Link::reset() {
     const double t0 = nowSec();          // the clock starts again: the kept calls and messages move back by the time it had reached
     std::vector<DmrCall> calls = std::move(tel_.callLog);
     std::vector<DmrMessage> msgs = std::move(tel_.messages);
-    std::vector<DmrLocation> locs = std::move(tel_.locations);   // the map history stays, like the calls and messages
+    std::vector<DmrLocation> locs = std::move(tel_.locations);
     const uint64_t nCalls = tel_.calls;
     for (auto& c : calls) { c.startSec -= t0; c.endSec -= t0; c.active = false; }
     for (auto& m : msgs) m.sec -= t0;
-    for (auto& l : locs) l.sec -= t0;   // the map history moves back with the clock too
+    for (auto& l : locs) l.sec -= t0;
     memset(ring_, 0, sizeof ring_);
     n_ = 0;
     memset(rho_, 0, sizeof rho_);
@@ -775,7 +775,12 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
         if (cor >= 0 && crcBlockCheck(info, mask, d)) {
             tel_.crcOk++; o.valid = true;
             // PI header: layout not decoded, the 80 information bits as hex; MBC header and USBD: fields decoded (dmr_mbc.h)
-            if (dt == kDtPiHeader) t.lastBurst = "PI header raw " + dmr::rawHex(d, 10);
+            if (dt == kDtPiHeader && d[1] == 0x10) {   // manufacturer 0x10: algorithm, key id, the 32-bit message indicator (DSD-FME dmr_pi.c)
+                t.pi = true; t.piAlg = d[0]; t.piKey = d[2];
+                t.piMi = (uint32_t)d[3] << 24 | (uint32_t)d[4] << 16 | (uint32_t)d[5] << 8 | d[6];
+                char b[96]; snprintf(b, sizeof b, "PI header: algorithm 0x%02X, key %d, MI %08X", t.piAlg, t.piKey, (unsigned)t.piMi);
+                t.lastBurst = b;
+            } else if (dt == kDtPiHeader) t.lastBurst = "PI header raw " + dmr::rawHex(d, 10);
             else if (dt == kDtMbcHeader) t.lastBurst = dmr::mbcHeaderText(d);
             else t.lastBurst = dmr::usbdText(d);
         }
@@ -962,34 +967,39 @@ void Link::finishMessage(Track& t) {
             if (svc.port == 4005) { msg.format = "ARS: radio on the system"; msg.text = svc.text.empty() ? "registration" : svc.text; }
             else if (svc.port == 4007) { msg.format = svc.ack ? "Text message acknowledgment" : "Text message (TMS)"; msg.text = svc.text; }
         }
-        bool have = parseDmrLrrp(data.data(), data.size(), loc);
-        if (!have) {   // a plain-text NMEA sentence (e.g. $GNRMC) carried in a short-data / UDT message
-            nmea = parseDmrNmea(msg.text.data(), msg.text.size(), loc) ||
-                   parseDmrNmea((const char*)data.data(), data.size(), loc);
-            if (!nmea) nmea = parseDmrLocn(data.data(), data.size(), loc);   // #335: LOCN text position
-            have = nmea;
+        // Position report inside an IPv4/UDP datagram, else a text or LOCN fix.
+        if (parseDmrLrrp(data.data(), data.size(), loc)) {
+            haveLoc = true;
+        } else {
+            const char* raw = reinterpret_cast<const char*>(data.data());
+            const bool viaText = parseDmrNmea(msg.text.c_str(), msg.text.size(), loc);
+            if (viaText || parseDmrNmea(raw, data.size(), loc) || parseDmrLocn(data.data(), data.size(), loc)) {
+                nmea = true;
+                haveLoc = true;
+            }
         }
-        if (have) haveLoc = true;
     }
-    if (!haveLoc && m.prop.size() == 10 && m.crcAllOk) {   // #335: a position behind a compressed header; the document's own length is the check
-        std::vector<uint8_t> v(m.prop.begin() + 2, m.prop.end());
-        v.insert(v.end(), data.begin(), data.end());
-        haveLoc = parseDmrLrrpCompressed(v.data(), v.size(), loc);
+    // Compressed-header form: the proprietary header holds ten bytes, the first two are not part of the report.
+    if (!haveLoc && m.prop.size() == 10 && m.crcAllOk) {
+        std::vector<uint8_t> joined(m.prop.begin() + 2, m.prop.end());
+        joined.insert(joined.end(), data.begin(), data.end());
+        haveLoc = parseDmrLrrpCompressed(joined.data(), joined.size(), loc);
     }
     if (haveLoc) {
-        {
-            loc.sec = now; loc.slot = slotOf(t); loc.src = m.hdr.src; loc.dst = m.hdr.dst;
-            loc.unixSec = (double)std::time(nullptr);
-            if (tel_.locations.size() >= 512) tel_.locations.erase(tel_.locations.begin());
-            tel_.locations.push_back(loc);
-            if (loc.hasFix) {
-                msg.format = nmea ? "NMEA GPS" : "LRRP GPS";
-                snprintf(fb, sizeof fb, "%.5f, %.5f", loc.lat, loc.lon);
-                msg.text = fb;
-            } else {
-                msg.format = "LRRP status";
-                msg.text = loc.resultCode == 16 ? "no fix" : "status";
-            }
+        loc.sec = now;
+        loc.slot = slotOf(t);
+        loc.src = m.hdr.src;
+        loc.dst = m.hdr.dst;
+        loc.unixSec = static_cast<double>(std::time(nullptr));
+        if (tel_.locations.size() >= 512) tel_.locations.erase(tel_.locations.begin());
+        tel_.locations.push_back(loc);
+        if (loc.hasFix) {
+            std::snprintf(fb, sizeof fb, "%.5f, %.5f", loc.lat, loc.lon);
+            msg.format = nmea ? "NMEA GPS" : "LRRP GPS";
+            msg.text = fb;
+        } else {
+            msg.format = "LRRP status";
+            msg.text = loc.resultCode == 16 ? "no fix" : "status";
         }
     }
     addMessage(msg);
@@ -1123,6 +1133,7 @@ void Link::endCall(Track& t, bool terminated) {
         std::to_string(t.call.voiceFrames) + " voice frames" + (terminated ? "" : " (no terminator)"));
     t.inCall = false;
     t.call = DmrCall();
+    t.pi = false; t.piAlg = t.piKey = -1; t.piMi = 0;
 }
 
 void Link::addLog(const DmrCall& c) {

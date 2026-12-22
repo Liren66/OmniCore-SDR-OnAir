@@ -21,14 +21,13 @@ void autocorr(const float* x, const float* win, int n, int p, double* r) {
 
 void lagWindow(double* r, int p) {
     static double w[17];
-    static bool init = false;
-    if (!init) {   // exp(-0.5 (2 pi f0 k / fs)^2), f0 = 60 Hz, fs = 8 kHz
+    [[maybe_unused]] static const bool init = [&] {   // exp(-0.5 (2 pi f0 k / fs)^2), f0 = 60 Hz, fs = 8 kHz
         for (int k = 0; k <= 16; k++) {
             const double a = 2.0 * kPi * 60.0 * k / 8000.0;
             w[k] = kvExp(-0.5 * a * a);
         }
-        init = true;
-    }
+        return true;
+    }();
     r[0] = r[0] * 1.0001 + 1e-3;
     for (int k = 1; k <= p; k++) r[k] *= w[k];
 }
@@ -73,11 +72,10 @@ double chebEval(const double* f, double x) {   // f[0..5]: c5 = f0 .. c0 = f5 / 
 constexpr int kGrid = 200;
 const double* gridCos() {
     static double g[kGrid + 1];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         for (int i = 0; i <= kGrid; i++) g[i] = kvCos(kPi * i / kGrid);
-        init = true;
-    }
+        return true;
+    }();
     return g;
 }
 }  // namespace

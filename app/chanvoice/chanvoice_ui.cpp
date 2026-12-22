@@ -6,7 +6,9 @@
 // the busy-channel list with the CTCSS / DCS tone heard on each channel, a squelch, a multi-channel scan (a narrow radio, HF: the scan retunes the
 // radio), recording of every transmission, the call log, the MDC-1200 unit IDs and the wireless microphone candidates. Receive only (docs/CHANNELS-3.8.md).
 #include "app.h"
+#include "state/listen_freq.h"
 #include "state/results_export.h"
+#include "codec/speech_codec_ui.h"
 #include "ui/ui_common.h"
 #include "dect2/chanvoice/chv_plan.h"
 #include "dect2/chanvoice/chv_rx.h"
@@ -16,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -38,6 +41,7 @@ struct SvcState {
     std::string scanList;             // labels, "" = every channel of the plan
     std::string listen;               // the label that plays ("" = automatic)
     std::string sel;
+    std::string ignored;              // #956: frequencies in MHz, comma separated, that never take the sound by themselves
     char recDir[400] = "";
     int micBand = -1;
 };
@@ -49,6 +53,8 @@ struct State {
     int view = 0;
     int pushedSvc = -1;
     double lastTuneReq = 0;
+    double lastDial = 0;      // the dial last seen, to notice that the user moved it
+    int dialSvc = -1;
     int micListen = 0;
 };
 State S;
@@ -73,6 +79,7 @@ void save(chv::Service sv) {
     d.setB(pk(sv, "deemph").c_str(), x.deemph); d.setB(pk(sv, "scan").c_str(), x.scan); d.setB(pk(sv, "rec").c_str(), x.rec); d.setB(pk(sv, "onlyActive").c_str(), x.onlyActive);
     d.setD(pk(sv, "dwell").c_str(), x.dwell); d.setD(pk(sv, "hang").c_str(), x.hang);
     d.setI(pk(sv, "micband").c_str(), x.micBand); d.setS(pk(sv, "scanList").c_str(), x.scanList); d.setS(pk(sv, "recDir").c_str(), x.recDir); d.setS(pk(sv, "listen").c_str(), x.listen);
+    d.setS(pk(sv, "ignored").c_str(), x.ignored);
     d.flush();
     S.dirty = true;
 }
@@ -87,6 +94,7 @@ void load() {
         x.deemph = d.getB(pk(sv, "deemph").c_str(), true); x.scan = d.getB(pk(sv, "scan").c_str(), false); x.rec = d.getB(pk(sv, "rec").c_str(), false); x.onlyActive = d.getB(pk(sv, "onlyActive").c_str(), false);
         x.dwell = (float)d.getD(pk(sv, "dwell").c_str(), sv == chv::Service::HfVoice ? 1.5 : 0.4); x.hang = (float)d.getD(pk(sv, "hang").c_str(), 2.0);
         x.micBand = (int)d.getI(pk(sv, "micband").c_str(), -1); x.scanList = d.getS(pk(sv, "scanList").c_str(), ""); x.listen = d.getS(pk(sv, "listen").c_str(), "");
+        x.ignored = d.getS(pk(sv, "ignored").c_str(), "");
         const std::string dir = d.getS(pk(sv, "recDir").c_str(), recordingsSub("audio-recordings") + "/" + chv::serviceId(sv));
         snprintf(x.recDir, sizeof x.recDir, "%s", dir.c_str());
     }
@@ -129,6 +137,30 @@ void setScanMember(const App& a, chv::Service sv, const chv::Channel& c, bool on
     save(sv);
 }
 
+// #956: the ignored channels, by frequency (a channel off the plan has no label that lasts)
+std::vector<double> ignoredList(const SvcState& x) {
+    std::vector<double> v;
+    std::stringstream ss(x.ignored);
+    std::string tok;
+    while (std::getline(ss, tok, ',')) { const double m = atof(tok.c_str()); if (m > 0) v.push_back(m); }
+    return v;
+}
+bool isIgnored(const SvcState& x, double mhz) {
+    for (double m : ignoredList(x)) if (std::fabs(m - mhz) < 0.004) return true;   // within 4 kHz: the same channel
+    return false;
+}
+void setIgnored(chv::Service sv, double mhz, bool on) {
+    SvcState& x = st(sv);
+    std::vector<double> v = ignoredList(x);
+    v.erase(std::remove_if(v.begin(), v.end(), [&](double m) { return std::fabs(m - mhz) < 0.004; }), v.end());
+    if (on) v.push_back(mhz);
+    std::string s;
+    char b[32];
+    for (double m : v) { snprintf(b, sizeof b, "%s%.5f", s.empty() ? "" : ",", m); s += b; }
+    x.ignored = s;
+    save(sv);
+}
+
 bool covered(const dect2::ChvTelemetry& t, double mhz) {
     if (t.centerHz <= 0 || t.inputRate <= 0) return true;
     return std::fabs(mhz * 1e6 - t.centerHz) < t.inputRate * 0.42;
@@ -146,8 +178,10 @@ const chv::Channel* selectedChannel(const App& a, chv::Service sv) {
 }
 void pick(App& a, chv::Service sv, const chv::Channel& c) {
     st(sv).sel = c.label; st(sv).listen = c.label;
-    if (live(a) && !covered(a.rx.chanvoice, c.mhz)) tuneDialTo(a, c.mhz);
-    else if (!a.engine.running()) tuneFreq(a, c.mhz);   // stopped: the channel sets the frequency too
+    if (live(a) || !a.engine.running() || a.second.drawing) {   // the frequency display shows what is played
+        tuneListen(a, c.mhz);
+        S.lastDial = c.mhz;
+    }
     save(sv);
 }
 
@@ -211,7 +245,7 @@ void controls(App& a, chv::Service sv) {
         const auto& chs = chv::channels(sv, rg);
         const chv::Channel* c = selectedChannel(a, sv);
         ImGui::SetNextItemWidth(300 * gUi);
-        if (ImGui::BeginCombo("##chvch", c ? c->name.c_str() : tr("Automatic: the strongest open channel"), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::BeginCombo("##chvch", c ? c->name.c_str() : tr("Automatic: the tuned frequency, else the strongest open channel"), ImGuiComboFlags_HeightLarge)) {
             if (ImGui::Selectable(tr("Automatic: the strongest open channel"), !c)) { x.sel.clear(); x.listen.clear(); save(sv); }
             for (const chv::Channel& q : chs) {
                 char b[220]; snprintf(b, sizeof b, "%-9s %s   %.4f MHz", q.label.c_str(), q.name.c_str(), q.mhz);
@@ -311,7 +345,7 @@ void detail(App& a, chv::Service sv) {
         return;
     }
     const chv::Channel* c = selectedChannel(a, sv);
-    if (!c) { ImGui::TextDisabled("%s", tr("Automatic: the strongest open channel plays. Click a channel in the list to listen to it.")); return; }
+    if (!c) { ImGui::TextDisabled("%s", tr("Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::Text("%s  %s", c->label.c_str(), c->name.c_str());
     ImGui::PopFont();
@@ -357,6 +391,13 @@ void activity(App& a, chv::Service sv) {
         if (pri) ImGui::PushStyleColor(ImGuiCol_Text, pal::badRed());
         const std::string lab = c ? c->label : (r ? r->label : std::string("?"));
         if (ImGui::Selectable(lab.c_str(), c && sel == c, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap) && c) pick(a, sv, *c);
+        const double rowMhz = c ? c->mhz : (r ? r->mhz : 0.0);
+        const bool ign = rowMhz > 0 && isIgnored(x, rowMhz);
+        if (rowMhz > 0 && ImGui::BeginPopupContextItem("##chvign")) {   // #956: the right click on a row
+            if (!ign && ImGui::MenuItem(tr("Ignore channel"))) setIgnored(sv, rowMhz, true);
+            if (ign && ImGui::MenuItem(tr("Stop ignoring"))) setIgnored(sv, rowMhz, false);
+            ImGui::EndPopup();
+        }
         if (pri) ImGui::PopStyleColor();
         ImGui::PopFont();
         if (c && ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", c->name.c_str(), tr(c->note.c_str()));
@@ -377,6 +418,11 @@ void activity(App& a, chv::Service sv) {
         ImGui::TableNextColumn();
         if (r && r->open) { ImGui::TextColored(pal::okGreen(), "%s", tr("OPEN")); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%s", chv::demodName((chv::Demod)r->demod)); }
         else if (r && r->active) ImGui::TextDisabled("%s", tr("carrier"));
+        if (ign) {
+            if (r && (r->open || r->active)) ImGui::SameLine(0, 4 * gUi);
+            ImGui::TextDisabled("%s", tr("ignored"));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Ignored: it never takes the sound by itself (automatic and scan pass it by). Click it to listen anyway; the right click stops ignoring it."));
+        }
         if (r && r->inScan && x.scan) { ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%s", tr("scan")); }
         ImGui::TableNextColumn();
         if (r) {
@@ -414,7 +460,7 @@ void callLog(App& a, chv::Service sv) {
         ImGui::PopID();
         ImGui::TableNextColumn(); ImGui::Text("%.4f", c.mhz);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(chv::demodName((chv::Demod)c.demod));
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(toneText(c.tone).c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(c.dmr.empty() ? toneText(c.tone).c_str() : c.dmr.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", c.durationSec);
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", c.peakDb);
         ImGui::TableNextColumn();
@@ -517,6 +563,32 @@ void micList(App& a) {
 
 // ---------------------------------------------------------------- the engine side
 
+// amateur FM: who talks on the channels where DMR was heard
+void dmrList(App& a) {
+    const dect2::ChvTelemetry& t = a.rx.chanvoice;
+    bool any = false;
+    for (const auto& r : t.rows) any = any || r.dmr.heard;
+    if (!live(a) || !any) return;
+    if (!t.dmrCodec) ImGui::TextDisabled("%s", tr("DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md)."));
+    if (!ImGui::BeginTable("##chvdmr", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
+    for (const char* h : {"MHz", "CC", "Slot", "Talkgroup / ID", "Source", "State"}) ImGui::TableSetupColumn(tr(h));
+    ImGui::TableHeadersRow();
+    for (const auto& r : t.rows) {
+        if (!r.dmr.heard) continue;
+        for (const auto& s : r.dmr.slot) {
+            if (!s.heard) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::Text("%.4f", r.mhz);
+            ImGui::TableNextColumn(); if (r.dmr.cc >= 0) ImGui::Text("%d", r.dmr.cc);
+            ImGui::TableNextColumn(); if (s.slot > 0) ImGui::Text("%d", s.slot);
+            ImGui::TableNextColumn(); if (s.dst) ImGui::Text("%s%u", s.kind == 0 ? "TG " : "", s.dst);
+            ImGui::TableNextColumn(); if (s.src) ImGui::Text("%u", s.src);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(s.encrypted ? tr("encrypted (silent)") : s.active && r.dmr.now ? tr("talking") : tr("heard"));
+        }
+    }
+    ImGui::EndTable();
+}
+
 void tick(App& a) {
     load();
     if (!a.engine.running()) { S.wasRunning = false; S.pushedSvc = -1; return; }
@@ -524,10 +596,26 @@ void tick(App& a) {
     dect2::ChanVoiceReceiver& r = a.engine.chanVoice();
     const bool lv = live(a);
     SvcState& x = st(sv);
+    if (lv && sv == chv::Service::Ham) appcodec::voiceCodecTick("ambe2");   // DMR voice: the user's codec plug-in
     // HF: the scan retunes the radio
     if (lv && x.scan && a.rx.chanvoice.singleTuner && a.rx.chanvoice.tuneRequestMhz > 0 && std::fabs(a.rx.chanvoice.tuneRequestMhz - S.lastTuneReq) > 1e-9 && !covered(a.rx.chanvoice, a.rx.chanvoice.tuneRequestMhz)) {
         S.lastTuneReq = a.rx.chanvoice.tuneRequestMhz;
         tuneDialTo(a, S.lastTuneReq);
+        S.lastDial = S.lastTuneReq;
+    }
+    // a click on the spectrum (or the wheel, or a typed frequency) selects the channel there, else automatic
+    if (S.dialSvc != (int)sv) { S.dialSvc = (int)sv; S.lastDial = a.freqMhz; }
+    else if (lv && !a.second.drawing && !x.scan && !ImGui::IsMouseDown(0) && std::fabs(a.freqMhz - S.lastDial) > 1e-6) {
+        S.lastDial = a.freqMhz;
+        const std::string l = chv::labelForDial(sv, region(a, sv), a.freqMhz, x.listen);
+        if (l != x.listen || l != x.sel) {
+            x.sel = x.listen = l;
+            save(sv);
+        }
+        if (const chv::Channel* c = l.empty() ? nullptr : chv::findLabel(sv, region(a, sv), l); c && std::fabs(c->mhz - a.freqMhz) > 1e-6) {
+            tuneListen(a, c->mhz);
+            S.lastDial = c->mhz;
+        }
     }
     if (!S.wasRunning || S.dirty || S.pushedSvc != (int)sv) {
         r.setService(sv);
@@ -540,6 +628,7 @@ void tick(App& a) {
         const chv::Channel* l = x.listen.empty() ? nullptr : chv::findLabel(sv, region(a, sv), x.listen);
         r.listen(l ? (int)(l - &chv::channels(sv, region(a, sv))[0]) : -1);
         r.setRecording(x.rec, x.recDir);
+        r.setIgnored(ignoredList(x));
         S.dirty = false; S.pushedSvc = (int)sv;
     }
     if (!S.wasRunning || a.volume != S.pushedVol || a.muted != S.pushedMute) {
@@ -556,6 +645,7 @@ void tab(App& a) {
     ImGui::Separator();
     detail(a, sv);
     ImGui::Separator();
+    if (sv == chv::Service::Ham) dmrList(a);
     if (sv == chv::Service::Mic) { micList(a); return; }
     if (sv == chv::Service::Mdc) {
         subNav("chvv", S.view, {tr("Carriers"), tr("MDC-1200 IDs"), tr("Call log")});

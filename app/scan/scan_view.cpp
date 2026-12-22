@@ -4,8 +4,8 @@
 #include "scan_view.h"
 #include "../app.h"
 #include "log_tab.h"
-#include "alerts_ui.h"
 #include "fast_scan_ui.h"
+#include "../ui/view_switch.h"
 #include <cstdlib>
 
 bool& scanViewFlag() {
@@ -18,22 +18,20 @@ void channelsTab(App& a);   // channels_tab.cpp
 void radiosTab(App& a);   // radios_tab.cpp
 void listsTab(App& a);   // lists_tab.cpp
 
-namespace {
-void tabSweep(App& a) { fastscanui::controls(a); fastscanui::body(a); }   // the plain sweep: spectrum, waterfall and every signal, never stops
-void tabHunt(App& a) { huntTab(a); }
-void tabChannels(App& a) { channelsTab(a); }
-void tabRadios(App& a) { radiosTab(a); }
-void tabLists(App& a) { listsTab(a); }
-void tabLog(App& a) { logTab(a); }
-void tabLearn(App& a) { alertsSection(a); }
-}  // namespace
+static int gWant = -1;   // the tab to bring to the front
+
+void scanViewOpen(ScanTab t) { gWant = (int)t; setView(View::Scan); }
 
 void scanPanel(App& a) {
     if (!ImGui::BeginTabBar("##scantabs")) return;
-    struct Tab { const char* name; void (*fn)(App&); };
-    const Tab tabs[] = {{tr("Sweep"), tabSweep}, {tr("Hunt"), tabHunt}, {tr("Channels"), tabChannels}, {tr("Radios"), tabRadios},
-                        {tr("Lists"), tabLists}, {tr("Log"), tabLog}, {tr("Learn"), tabLearn}};
+    struct Tab { ScanTab id; const char* name; void (*fn)(App&); };
+    const Tab tabs[] = {
+        {ScanTab::Sweep, tr("Sweep"), [](App& x) { fastscanui::controls(x); fastscanui::body(x); }},   // the plain sweep: spectrum, waterfall and every signal, never stops
+        {ScanTab::Hunt, tr("Hunt"), huntTab}, {ScanTab::Memories, tr("Memories"), memoryScanTab}, {ScanTab::Survey, tr("Survey"), surveyTab},
+        {ScanTab::Channels, tr("Channels"), channelsTab}, {ScanTab::Radios, tr("Radios"), radiosTab}, {ScanTab::Lists, tr("Lists"), listsTab},
+        {ScanTab::Log, tr("Log"), logTab}};
     for (const Tab& t : tabs)
-        if (ImGui::BeginTabItem(t.name)) { t.fn(a); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(t.name, nullptr, gWant == (int)t.id ? ImGuiTabItemFlags_SetSelected : 0)) { t.fn(a); ImGui::EndTabItem(); }
+    gWant = -1;
     ImGui::EndTabBar();
 }

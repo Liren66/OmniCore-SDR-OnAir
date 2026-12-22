@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Radiosonde upload to APRS-IS aggregators (sonde_upload.h): formats, one thread, a socket per enabled target.
+#include "dect2/net/map_guard.h"
 #include "dect2/net/sonde_upload.h"
 #include "dect2/net/sonde_activity.h"
 #include "dect2/common/thread_name.h"
@@ -18,10 +19,8 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include "dect2/common/version.h"
 
-#ifndef ONAIR_VERSION
-#define ONAIR_VERSION "dev"
-#endif
 
 namespace dect2 {
 
@@ -61,7 +60,7 @@ std::string hundredths(double deg, int degWidth) {
 }
 
 std::string loginLine(const std::string& call, const std::string& pass) {
-    return "user " + upperStr(call) + " pass " + (pass.empty() ? std::string("-1") : pass) + " vers OnAir SDR " ONAIR_VERSION "\r\n";
+    return "user " + upperStr(call) + " pass " + (pass.empty() ? std::string("-1") : pass) + " vers OnAir-SDR " ONAIR_VERSION "\r\n";
 }
 std::string latText(double lat) { return hundredths(lat, 2) + (lat < 0 ? "S" : "N"); }
 std::string lonText(double lon) { return hundredths(lon, 3) + (lon < 0 ? "W" : "E"); }

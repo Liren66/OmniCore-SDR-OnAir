@@ -12,7 +12,7 @@ Test: `recdir` (tests/app/test_recdir.cpp).
 Iridium, TETRAPOL, trunk pool, marine VHF, fast scan, DAB, audio control (Record audio), general receiver.
 
 ## Folder changed, no new button (already has one or sits in the Library)
-Recording library, Time machine ("Show recording"), TV recorder / scheduler, voice monitor (own "Open recordings folder"), IQ record in the toolbar/diagnostics, passes, automation, TX studio, P25 trunk follow, remote API.
+Recordings, Time machine ("Show recording"), TV recorder / scheduler, voice monitor (own "Open recordings folder"), IQ record in the toolbar/diagnostics, passes, automation, TX studio, P25 trunk follow, remote API.
 
 ## Skipped
 The ~100 mode folders of docs/EXPORT-AUDIT.md write no recordings; modes that only export tables use "Save results..." (a file dialog). Gallery/WeFax/clips keep their own folder buttons.

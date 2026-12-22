@@ -107,6 +107,9 @@ struct MarineTelemetry {
     std::vector<NavtexMessage> navtex;       // newest last, at most 100
     std::vector<DscCall> dsc;                // newest last, at most 100
     uint64_t navtexCount = 0, dscCount = 0;  // totals since the start
+    // the NAVTEX message being received now, as far as it has come (a message takes minutes: it was shown only after its NNNN)
+    bool navtexLive = false;
+    std::string navtexLiveHeader, navtexLiveSubject, navtexLiveText;
     MarineFaxInfo fax;
 };
 

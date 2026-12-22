@@ -161,7 +161,6 @@ struct AeroSynth::Impl {
         std::mt19937 rng;
     };
     std::vector<Chan> ch;
-    std::vector<cf32> tmp;
     uint64_t outCount = 0;
 
     Impl(const SynthConfig& c, double rate) : R(rate), cfg(c), noise((uint32_t)(c.modeOpt[1] ? c.modeOpt[1] : 1) * 7919u + 13u) {
@@ -310,9 +309,7 @@ struct AeroSynth::Impl {
                 const double w = 2 * kPi * f / R;
                 std::complex<double> o = std::polar(1.0, k.phase);
                 const std::complex<double> rot = std::polar(1.0, w);
-                tmp.assign(m, cf32(0, 0));
-                genBlock(k, tmp.data(), m, o, rot);
-                for (size_t i = 0; i < m; i++) out[done + i] += tmp[i];
+                genBlock(k, out + done, m, o, rot);   // adds to what the channels before put there
                 k.phase = std::fmod(k.phase + w * (double)m, 2 * kPi);
                 done += m;
             }
@@ -324,7 +321,7 @@ struct AeroSynth::Impl {
     void genBlock(Chan& k, cf32* out, size_t n, std::complex<double> o, std::complex<double> rot) {
         const Interp& ip = interp();
         for (size_t j = 0; j < n; j++) {
-            const int64_t i0 = (int64_t)std::floor(k.pos);
+            const int64_t i0 = (int64_t)k.pos;   // k.pos >= 3: the floor (a library call on the x86-64 baseline, every sample of every channel)
             if (i0 + 5 - k.inBase > (int64_t)k.in.size()) {
                 const size_t add = 2048;
                 refill(k, (size_t)(add / (k.fsG / k.rate)) + 64);
@@ -337,7 +334,7 @@ struct AeroSynth::Impl {
             const cf32* x = &k.in[(size_t)(i0 - 3 - k.inBase)];
             float re = 0, im = 0;
             for (int q = 0; q < Interp::kTaps; q++) { re += h[q] * x[q].real(); im += h[q] * x[q].imag(); }
-            out[j] = cf32((float)((re * o.real() - im * o.imag()) * k.amp), (float)((re * o.imag() + im * o.real()) * k.amp));
+            out[j] += cf32((float)((re * o.real() - im * o.imag()) * k.amp), (float)((re * o.imag() + im * o.real()) * k.amp));
             o *= rot;
             k.pos += k.step;
         }

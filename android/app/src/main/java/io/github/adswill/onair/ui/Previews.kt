@@ -3,7 +3,6 @@
 
 package io.github.adswill.onair.ui
 
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +23,10 @@ import io.github.adswill.onair.Colormaps
 import io.github.adswill.onair.LocalPalette
 import io.github.adswill.onair.OnAirIcons
 import io.github.adswill.onair.OnAirTheme
-import io.github.adswill.onair.TypeLook
 import io.github.adswill.onair.data.Phase
 import io.github.adswill.onair.data.ReceiverState
 import io.github.adswill.onair.diag.AppLog
 import io.github.adswill.onair.model.LockState
-import io.github.adswill.onair.model.SourceKind
 import io.github.adswill.onair.model.SpectrumFrame
 import io.github.adswill.onair.settings.Settings
 import io.github.adswill.onair.ui.about.AboutContent
@@ -37,13 +34,10 @@ import io.github.adswill.onair.ui.about.Contribution
 import io.github.adswill.onair.ui.about.Credit
 import io.github.adswill.onair.ui.log.LogContent
 import io.github.adswill.onair.ui.modes.ModePickerContent
-import io.github.adswill.onair.ui.onboarding.Lesson
-import io.github.adswill.onair.ui.onboarding.LessonStep
-import io.github.adswill.onair.ui.onboarding.LessonViewer
 import io.github.adswill.onair.ui.radio.AddNetworkRadioDialog
 import io.github.adswill.onair.ui.radio.SourceRow
 import io.github.adswill.onair.ui.receiver.HeaderContent
-import io.github.adswill.onair.ui.receiver.SoundStripContent
+import io.github.adswill.onair.ui.receiver.ControlBarContent
 import io.github.adswill.onair.ui.receiver.SpectrumWaterfallContent
 import io.github.adswill.onair.ui.settings.SettingsActions
 import io.github.adswill.onair.ui.settings.SettingsContent
@@ -51,7 +45,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /*
- * @Preview of every screen, in the dark (default) and light themes, phone and tablet sizes, and at 200 % text size where the layout
+ * @Preview of every screen, phone and tablet sizes, high contrast, and at 200 % text size where the layout
  * is most at risk. They draw the stateless "Content" composables with sample data (no view model, no native library).
  */
 
@@ -76,8 +70,8 @@ private fun sampleWaterfall(): Waterfall {
 }
 
 @Composable
-private fun PreviewSurface(dark: Boolean = true, content: @Composable () -> Unit) =
-    OnAirTheme(dark = dark, look = TypeLook.CURRENT) { Box(Modifier.background(LocalPalette.current.window)) { content() } }
+private fun PreviewSurface(highContrast: Boolean = false, content: @Composable () -> Unit) =
+    OnAirTheme(highContrast = highContrast) { Box(Modifier.background(LocalPalette.current.window)) { content() } }
 
 @Composable
 private fun ReceiverPreviewBody() {
@@ -87,9 +81,9 @@ private fun ReceiverPreviewBody() {
     val settings = remember { mutableStateOf(Settings()) }
     val wf = remember { sampleWaterfall() }
     Column(Modifier.fillMaxSize()) {
-        HeaderContent(sampleState, "FM broadcast", LockState.LOCKED, 31.4, Meters(-92f, -24f, 0f), 0.0, false, {}, {}, {}, {})
-        SpectrumWaterfallContent(frame, version, state, settings, wf, centreTuning = false, onTune = {}, onToggleCentre = {}, modifier = Modifier.weight(1f).fillMaxWidth())
-        SoundStripContent(0.8f, false, { _, _ -> }, false, true, true, -60f, { _, _ -> }, recordAvailable = false, recording = false, recordSeconds = 0, onRecord = {})
+        HeaderContent(sampleState, "FM broadcast", LockState.LOCKED, 31.4, overload = false, stepHz = 0.0, compact = false, onTune = {}, onStepHz = {}, onModeClick = {})
+        SpectrumWaterfallContent(frame, version, state, settings, wf, centreTuning = false, onTune = {}, modifier = Modifier.weight(1f).fillMaxWidth())
+        ControlBarContent(active = true, running = true, volume = 0.8f, muted = false, recording = false, status = "", onToggle = {}, onVolume = {}, onSettings = {}, onRecord = {})
     }
 }
 
@@ -97,9 +91,9 @@ private fun ReceiverPreviewBody() {
 @Composable
 fun PreviewReceiverPhone() = PreviewSurface { ReceiverPreviewBody() }
 
-@Preview(name = "Receiver, phone, light", widthDp = 393, heightDp = 851, showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(name = "Receiver, phone, high contrast", widthDp = 393, heightDp = 851, showBackground = true)
 @Composable
-fun PreviewReceiverPhoneLight() = PreviewSurface(dark = false) { ReceiverPreviewBody() }
+fun PreviewReceiverPhoneHighContrast() = PreviewSurface(highContrast = true) { ReceiverPreviewBody() }
 
 @Preview(name = "Receiver, 200 % text", widthDp = 393, heightDp = 851, fontScale = 2f, showBackground = true)
 @Composable
@@ -122,7 +116,7 @@ fun PreviewReceiverTablet() = PreviewSurface {
 @Composable
 fun PreviewModePicker() = PreviewSurface {
     ModePickerContent(
-        selected = 0, source = SourceKind.RTL_TCP, favourites = setOf(0, 24), hidden = setOf(3), hideUnused = false, onlyCapable = false,
+        selected = 0, favourites = setOf(0, 24), hidden = setOf(3), hideUnused = false, onlyCapable = false,
         needsWide = { it.group == 1 }, minRateMsps = { 8.0 }, onPick = {}, onFavourite = {}, onHide = { _, _ -> }, onHideUnused = {}, onOnlyCapable = {},
     )
 }
@@ -143,22 +137,13 @@ fun PreviewRadio() = PreviewSurface {
 fun PreviewAddNetworkRadio() = PreviewSurface { AddNetworkRadioDialog(discoveryOn = false, onDiscovery = {}, onDismiss = {}, onAdd = {}) }
 
 private object NoSettings : SettingsActions {
-    override fun setAutoStart(on: Boolean) {}
-    override fun setDark(on: Boolean) {}; override fun setFollowSystemTheme(on: Boolean) {}; override fun setTypeLook(l: TypeLook) {}
-    override fun setColormap(i: Int) {}; override fun setRange(lo: Float, hi: Float) {}; override fun autoRange() {}
-    override fun setPeakHold(on: Boolean) {}; override fun setCentreTuning(on: Boolean) {}; override fun setStepHz(hz: Double) {}; override fun setVerbose(on: Boolean) {}
-    override fun setHideUnused(on: Boolean) {}; override fun setOnlyCapable(on: Boolean) {}; override fun setSound(volume: Float, muted: Boolean) {}
+    override fun setAutoStart(on: Boolean) {}; override fun setMapConsent(v: Int) {}; override fun setReduceMotion(on: Boolean) {}
     override fun setSpeakDecodes(on: Boolean) {}; override fun setHighContrast(on: Boolean) {}
-    override fun setReduceMotion(on: Boolean) {}; override fun setDiscovery(on: Boolean) {}; override fun setMapConsent(v: Int) {}
 }
 
 @Preview(name = "Settings", widthDp = 393, heightDp = 851, showBackground = true)
 @Composable
-fun PreviewSettings() = PreviewSurface { SettingsContent(Settings(), UiPrefs(), NoSettings, {}, {}, {}) }
-
-@Preview(name = "Settings, light", widthDp = 393, heightDp = 851, showBackground = true)
-@Composable
-fun PreviewSettingsLight() = PreviewSurface(dark = false) { SettingsContent(Settings(dark = false), UiPrefs(), NoSettings, {}, {}, {}) }
+fun PreviewSettings() = PreviewSurface { SettingsContent(Settings(), UiPrefs(), NoSettings, {}, {}, {}, {}) }
 
 @Preview(name = "Log", widthDp = 393, heightDp = 700, showBackground = true)
 @Composable
@@ -180,14 +165,5 @@ fun PreviewAbout() = PreviewSurface {
         "0.3.0", listOf(Credit("Dear ImGui", "Omar Cornut", "MIT", "https://github.com/ocornut/imgui")),
         listOf(Contribution("andriux26", "https://github.com/andriux26", "pull request", "SpyServer network radio")), listOf("ikkim"), "",
         onLink = {},
-    )
-}
-
-@Preview(name = "Lesson", widthDp = 393, heightDp = 700, showBackground = true)
-@Composable
-fun PreviewLesson() = PreviewSurface {
-    LessonViewer(
-        Lesson("fm-first", "Your first FM station", "", listOf(LessonStep("Tune", "Tap the spectrum on a bright line, or type 100.5 in the readout.", "FM broadcast", "100.5M"))),
-        onTry = {}, onClose = {},
     )
 }

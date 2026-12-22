@@ -1,4 +1,4 @@
-# Interference hunter (View > Interference hunter)
+# Interference hunter (Analyse > Interference hunter)
 
 Watches a band for new interference, guesses what kind of source it is, and helps you walk to it with a loud / quiet meter. It needs only the radio you already have (a wideband tuner such as an RTL-SDR, Airspy, HackRF or SDRplay; HF below the tuner's range needs an upconverter). The sweeps come from the same sweep engine as the Sweep scanner. **Status: the analysis is tested on synthetic sweeps only. Nothing here has been checked against real interferers; the classes below are rules of thumb, and the window says "likely source" for that reason.**
 

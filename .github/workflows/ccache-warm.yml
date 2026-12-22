@@ -3,10 +3,11 @@
 # Integration branches also upload it as an artifact "ccache-<plat>": a worker's branch cannot restore an integration branch's cache, but
 # quick.yml -f base=integ-NN downloads that artifact, so a worker starts warm on its integration branch's code.
 #
-# 5.0: the warm-up is spread over many runners. One runner compiling everything took up to 150 min. Now each part job restores the last
-# warm cache, compiles 1/N of the objects (tools/ci_objs.py, the same split as ci.yml's compile jobs) and uploads only the cache files it
-# wrote or touched; the merge job puts them into the last warm cache and saves the result. Linux 4 parts, macOS 2, Windows 3: 9 runners,
-# so the checks keep most of the free plan's 20. A part that fails leaves its objects to the next run; the merge saves only when every part succeeded.
+# 5.0: the warm-up is spread over many runners. Each part job restores the last warm cache, compiles 1/N of the objects (tools/ci_objs.py, the
+# same split as ci.yml's compile jobs) and uploads only the cache files it wrote or touched; the platform's merge job puts them into the
+# last warm cache and saves the result. Linux 4 parts, macOS 3, Windows 3: 10 runners, so the checks keep half of the free plan's 20.
+# 5.3: every platform merges on its own, and a part stops by itself before its time is up and uploads what it has. Before, one merge waited for
+# all platforms and for full success: cold macOS parts ran into their 60 minutes every night, so Linux never got a warm cache either.
 # The last job deletes the older copies of each cache family, so the repository stays under GitHub's 10 GB.
 name: ccache warm-up
 
@@ -29,8 +30,9 @@ permissions:
 env:   # as ci.yml and quick.yml
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
-  CCACHE_MAXSIZE: 2G
+  CCACHE_MAXSIZE: 1G   # per part; the merge jobs cap the saved cache per OS (docs/CI-FAST.md "Cache budget")
   CCACHE_COMPILERCHECK: content
+  CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the cache can share (tools/ci_pch_sum.py)
   CCACHE_COMPRESS: "true"
   CCACHE_COMPRESSLEVEL: "6"
   CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
@@ -59,22 +61,20 @@ jobs:
           if [ "$N" -ge 150 ]; then echo "go=1" >> "$GITHUB_OUTPUT"; fi
           echo "this push reaches $N source files: warm-up $([ "$N" -ge 150 ] && echo runs || echo skipped)" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  unix-part:
+  linux-part:
     needs: plan
     if: needs.plan.outputs.go == '1'
     name: warm ${{ matrix.plat }} ${{ matrix.part }}/${{ matrix.of }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        include:   # 9 jobs, not 18: the warm-up is on nobody's critical path and must leave most of the free plan's 20 runners to the checks
+        include:
           - { plat: linux, os: ubuntu-24.04, part: 1, of: 4 }
           - { plat: linux, os: ubuntu-24.04, part: 2, of: 4 }
           - { plat: linux, os: ubuntu-24.04, part: 3, of: 4 }
           - { plat: linux, os: ubuntu-24.04, part: 4, of: 4 }
-          - { plat: macos, os: macos-15, part: 1, of: 2 }
-          - { plat: macos, os: macos-15, part: 2, of: 2 }
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies (Linux)
@@ -94,28 +94,41 @@ jobs:
       - name: Configure (the flags of ci.yml and quick.yml)
         run: |
           LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "-DCMAKE_TEST_LAUNCHER=python3;$PWD/tools/ci_testtime.py" $LD
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "-DCMAKE_TEST_LAUNCHER=python3;$PWD/tools/ci_testtime.py" $LD
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
           python3 tools/ci_select.py --build-dir build --scope full --out sel
       - name: Compile this part
         run: |
           mkdir -p .ccache && touch .ccache-stamp && sleep 1
           ccache -z
-          python3 tools/ci_objs.py --build-dir build --targets sel/targets.txt --extra dect2 --part ${{ matrix.part }}/${{ matrix.of }} --run -j 4
+          python3 tools/ci_objs.py --build-dir build --targets sel/targets.txt --extra dect2 --part ${{ matrix.part }}/${{ matrix.of }} --run -j 4 --minutes 55
           { echo "### ccache (${{ matrix.plat }} part ${{ matrix.part }}/${{ matrix.of }})"; echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           cd .ccache && find . -type f -newer ../.ccache-stamp > ../touched.txt && tar -cf ../part.tar -T ../touched.txt
           echo "$(wc -l < ../touched.txt) cache files written or touched"
       - uses: actions/upload-artifact@v7
         with: { name: "warm-${{ matrix.plat }}-${{ matrix.part }}", path: part.tar, retention-days: 1, compression-level: 0 }
 
-  unix-merge:
-    needs: unix-part
-    name: warm ${{ matrix.plat }} (merge)
-    runs-on: ubuntu-24.04
+  macos-part:
+    needs: plan
+    if: needs.plan.outputs.go == '1'
+    name: warm ${{ matrix.plat }} ${{ matrix.part }}/${{ matrix.of }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        plat: [linux, macos]
+        include:
+          - { plat: macos, os: macos-15, part: 1, of: 3 }
+          - { plat: macos, os: macos-15, part: 2, of: 3 }
+          - { plat: macos, os: macos-15, part: 3, of: 3 }
     steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: tools/release/retry.sh brew install cmake ninja pkg-config ccache hackrf soapysdr libusb ffmpeg glfw
       - name: Restore the last warm cache
         uses: actions/cache/restore@v6
         with:
@@ -124,21 +137,96 @@ jobs:
           restore-keys: |
             ccache-${{ matrix.plat }}-warm-${{ github.ref_name }}-
             ccache-${{ matrix.plat }}-warm-main-
-      - uses: actions/download-artifact@v8
-        with: { pattern: "warm-${{ matrix.plat }}-*", path: parts }
-      - name: Merge the parts
+      - name: Configure (the flags of ci.yml and quick.yml)
         run: |
-          mkdir -p .ccache
-          n=0; for t in parts/*/part.tar; do tar -xf "$t" -C .ccache; n=$((n+1)); done
-          echo "merged $n parts; cache $(du -sh .ccache | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@v6
+          LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "-DCMAKE_TEST_LAUNCHER=python3;$PWD/tools/ci_testtime.py" $LD
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
+          python3 tools/ci_select.py --build-dir build --scope full --out sel
+      - name: Compile this part
+        run: |
+          mkdir -p .ccache && touch .ccache-stamp && sleep 1
+          ccache -z
+          python3 tools/ci_objs.py --build-dir build --targets sel/targets.txt --extra dect2 --part ${{ matrix.part }}/${{ matrix.of }} --run -j 4 --minutes 55
+          { echo "### ccache (${{ matrix.plat }} part ${{ matrix.part }}/${{ matrix.of }})"; echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          cd .ccache && find . -type f -newer ../.ccache-stamp > ../touched.txt && tar -cf ../part.tar -T ../touched.txt
+          echo "$(wc -l < ../touched.txt) cache files written or touched"
+      - uses: actions/upload-artifact@v7
+        with: { name: "warm-${{ matrix.plat }}-${{ matrix.part }}", path: part.tar, retention-days: 1, compression-level: 0 }
+
+  linux-merge:
+    needs: [plan, linux-part]
+    if: ${{ !cancelled() && needs.plan.outputs.go == '1' }}   # also after a failed part: the others' work is saved, the rest compiles next time
+    name: warm linux (merge)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7   # first: it empties the folder. Only the trim script (the merge failed without it, 12-20 to 12-21)
+        with: { sparse-checkout: tools/ci_cache_trim.py, sparse-checkout-cone-mode: false }
+      - name: Restore the last warm cache
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-${{ matrix.plat }}-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-linux-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-linux-warm-${{ github.ref_name }}-
+            ccache-linux-warm-main-
+      - uses: actions/download-artifact@v8
+        with: { pattern: "warm-linux-*", path: parts }
+      - name: Merge the parts
+        id: m
+        run: |
+          mkdir -p .ccache
+          n=0; for t in parts/*/part.tar; do [ -f "$t" ] || continue; tar -xf "$t" -C .ccache; n=$((n+1)); done
+          find .ccache -type f -mtime +3 -delete   # not used by three nights of builds (a build touches what it uses)
+          python3 tools/ci_cache_trim.py .ccache 800M   # the cap: least recently used files go first
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "merged $n parts; cache $(du -sh .ccache | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v6
+        if: steps.m.outputs.n != '0' && github.ref == 'refs/heads/main'   # only main saves (docs/CI-FAST.md "Cache budget"); integ-* hand theirs on as the artifact below
+        with:
+          path: .ccache
+          key: ccache-linux-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: The cache as an artifact for the workers of this integration branch (quick.yml -f base=...)
         if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v7
-        with: { name: "ccache-${{ matrix.plat }}", path: .ccache, retention-days: 7, compression-level: 0, include-hidden-files: true }
+        with: { name: "ccache-linux", path: .ccache, retention-days: 7, compression-level: 0, include-hidden-files: true }
+
+  macos-merge:
+    needs: [plan, macos-part]
+    if: ${{ !cancelled() && needs.plan.outputs.go == '1' }}   # also after a failed part: the others' work is saved, the rest compiles next time
+    name: warm macos (merge)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7   # first: it empties the folder. Only the trim script (the merge failed without it, 12-20 to 12-21)
+        with: { sparse-checkout: tools/ci_cache_trim.py, sparse-checkout-cone-mode: false }
+      - name: Restore the last warm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-macos-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-macos-warm-${{ github.ref_name }}-
+            ccache-macos-warm-main-
+      - uses: actions/download-artifact@v8
+        with: { pattern: "warm-macos-*", path: parts }
+      - name: Merge the parts
+        id: m
+        run: |
+          mkdir -p .ccache
+          n=0; for t in parts/*/part.tar; do [ -f "$t" ] || continue; tar -xf "$t" -C .ccache; n=$((n+1)); done
+          find .ccache -type f -mtime +3 -delete   # not used by three nights of builds (a build touches what it uses)
+          python3 tools/ci_cache_trim.py .ccache 800M   # the cap: least recently used files go first
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "merged $n parts; cache $(du -sh .ccache | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v6
+        if: steps.m.outputs.n != '0' && github.ref == 'refs/heads/main'   # only main saves (docs/CI-FAST.md "Cache budget"); integ-* hand theirs on as the artifact below
+        with:
+          path: .ccache
+          key: ccache-macos-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: The cache as an artifact for the workers of this integration branch (quick.yml -f base=...)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with: { name: "ccache-macos", path: .ccache, retention-days: 7, compression-level: 0, include-hidden-files: true }
 
   windows-part:
     needs: plan
@@ -170,11 +258,12 @@ jobs:
             ccache-windows-warm-main-
       - name: Configure and compile this part
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld
+          python tools/ci_pch_sum.py --build-dir build --targets all
           python tools/ci_select.py --build-dir build --scope full --no-slow --out sel
           mkdir -p .ccache && touch .ccache-stamp && sleep 1
           ccache -z
-          python tools/ci_objs.py --build-dir build --targets sel/targets.txt --extra dect2 --part ${{ matrix.part }}/3 --run -j 4
+          python tools/ci_objs.py --build-dir build --targets sel/targets.txt --extra dect2 --part ${{ matrix.part }}/3 --run -j 4 --minutes 60
           { echo "### ccache (windows part ${{ matrix.part }}/3)"; echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           cd .ccache && find . -type f -newer ../.ccache-stamp > ../touched.txt && tar -cf ../part.tar -T ../touched.txt
           echo "$(wc -l < ../touched.txt) cache files written or touched"
@@ -182,11 +271,14 @@ jobs:
         with: { name: "warm-windows-${{ matrix.part }}", path: part.tar, retention-days: 1, compression-level: 0 }
 
   windows-merge:
-    needs: windows-part
+    needs: [plan, windows-part]
+    if: ${{ !cancelled() && needs.plan.outputs.go == '1' }}
     name: warm windows (merge)
     runs-on: windows-2022   # saved on Windows, so Windows jobs restore it as before (no cross-OS cache archive)
     defaults: { run: { shell: bash } }
     steps:
+      - uses: actions/checkout@v7   # first: it empties the folder. Only the trim script (the merge failed without it, 12-20 to 12-21)
+        with: { sparse-checkout: tools/ci_cache_trim.py, sparse-checkout-cone-mode: false }
       - name: Restore the last warm cache
         uses: actions/cache/restore@v6
         with:
@@ -198,11 +290,16 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: "warm-windows-*", path: parts }
       - name: Merge the parts
+        id: m
         run: |
           mkdir -p .ccache
-          n=0; for t in parts/*/part.tar; do tar -xf "$t" -C .ccache; n=$((n+1)); done
+          n=0; for t in parts/*/part.tar; do [ -f "$t" ] || continue; tar -xf "$t" -C .ccache; n=$((n+1)); done
+          find .ccache -type f -mtime +3 -delete   # not used by three nights of builds (a build touches what it uses)
+          python3 tools/ci_cache_trim.py .ccache 1G   # the cap: least recently used files go first
+          echo "n=$n" >> "$GITHUB_OUTPUT"
           echo "merged $n parts; cache $(du -sh .ccache | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/save@v6
+        if: steps.m.outputs.n != '0' && github.ref == 'refs/heads/main'   # only main saves (docs/CI-FAST.md "Cache budget"); integ-* hand theirs on as the artifact below
         with:
           path: .ccache
           key: ccache-windows-warm-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -213,7 +310,7 @@ jobs:
 
   # the newest entry of each cache family stays; the older copies go (a family: the key without its run id or commit hash)
   prune:
-    needs: [unix-merge, windows-merge]
+    needs: [linux-merge, macos-merge, windows-merge]
     if: always()
     runs-on: ubuntu-24.04
     steps:

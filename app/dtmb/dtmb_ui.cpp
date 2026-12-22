@@ -322,7 +322,7 @@ void decoder(App& a, bool&) {
                               "not available for DTMB on this platform yet (Metal on macOS only); the CPU decodes",
 #endif
                               gpuOk ? GpuLdpc::instance().deviceName() : "none usable for DTMB");
-        ImGui::SameLine(0, 8 * gUi); gpuModeTick(a, "DTMB");
+        sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Use GPU")).x, 8 * gUi); gpuModeTick(a, "DTMB");   // the next line when it does not fit ("Use GPL" was cut)
         if (gpuOk && live(a) && t.gpuWords) { ImGui::TextDisabled("%llu codewords decoded on the GPU", (unsigned long long)t.gpuWords); }
     }
 }

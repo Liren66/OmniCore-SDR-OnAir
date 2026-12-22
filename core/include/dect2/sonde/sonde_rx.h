@@ -37,6 +37,7 @@ public:
     // Setters for the interface; safe while feed() runs
     void setCenterMhz(double mhz);                       // the tuned centre frequency: lets the telemetry carry absolute frequencies
     void clearSondes();                                  // empty the list of sondes heard (channels keep following their carriers)
+    bool removeSonde(const std::string& serial);         // forget one sonde and its track (it returns if it is still heard); false if not listed
     void setToneDetection(bool on);                      // symbols decided by tone energies (default on; off: the discriminator only, as in 3.9); applies to channels opened afterwards
     bool toneDetection() const;
     // 4.1: iMet-54 (soft Hamming(8,4) with a CRC-checked second choice) and MRZ (both halves of each Manchester bit) decide from soft symbols (default on;

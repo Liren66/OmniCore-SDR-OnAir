@@ -11,7 +11,7 @@ What exists, what was missing, and how a recording goes from any mode to another
 | SigMF / WAV / BLUE read | `probeIqFile` (`iq_file.cpp`), `bluefile.cpp` | Rate, centre, format, sample start, description. |
 | File source | `makeFileSource`, device kind `File` | Plays with no SDR; loop, offset, end, big-endian. |
 | Rewind buffer | `TimeMachine` (`time_machine.h`) | RAM ring, saved on trigger as CS8 + SigMF. |
-| Recording library | `app/panels/recording_library_ui.cpp` | Lists SigMF / BLUE / raw files; Open and Re-analyse in a chosen mode. |
+| Recordings | `app/panels/recmgr_ui.cpp`, `app/panels/recording_open.cpp` | Every recording in one list; opens one as the source, also in another mode. |
 | Audio / decoded-output recording | `AudioRecorder` (diag row "Record audio"), DAB audio, TV recorder, message logs | The decoded sound and data of every mode. |
 | Scheduler, automation, passes, remote API | `scheduler_ui`, `automation_sink`, `passes_ui`, `remote_api_app` | Start IQ recordings by rule. |
 

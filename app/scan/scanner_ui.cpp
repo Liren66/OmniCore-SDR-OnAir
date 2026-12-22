@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The scanner (View > Scanner, HIGHLY EXPERIMENTAL): steps through a scan list of {frequency, mode, name} or a band (start, stop, step, mode),
-// tunes and switches mode the way the mode list does (setMode, then startReceiver), listens for the dwell time, stops on activity (channel
-// power over the noise in the mode's bandwidth, or the mode's own telemetry saying it decodes), holds while active plus a hang time, then
-// moves on. Skip, lockout, a priority entry checked every N seconds, and a log of the hits. The state machine is app/scan/scan_list.h.
+// The memory scan (the Memories tab of the Scan view): steps through the memories marked for it, tunes and switches mode the way the mode list does (setMode,
+// then startReceiver), listens for the dwell time, stops on activity (channel power over the noise in the mode's bandwidth, or the mode's own telemetry
+// saying it decodes), holds while active plus a hang time, then moves on. Skip, lockout, a priority entry checked every N seconds, and a log of the hits.
+// The state machine is app/scan/scan_list.h.
+#include "dect2/common/incognito.h"
 #include "../app.h"
 #include "../state/results_export.h"
 #include "dect2/results/results_io.h"
 #include "dect2/common/timecompat.h"
 #include "scan_list.h"
+#include "scan_view.h"
 #include "dect2/engine/retired_modes.h"
 #include "dect2/common/u8file.h"
 #include <cstring>
@@ -37,9 +39,6 @@ struct State {
     bool decoded = false, decodeKnown = false;
     std::string what;
     std::string msg;
-    int addMode = -1;                // mode of a new entry (kModes index; -1: the current mode)
-    bool fromMemory = false;         // the list is the scan-flagged memories (scannerLoadList): never saved over the user's own list, which waits in userList
-    std::vector<Entry> userList;
     uint64_t hitSeq = 0;
 };
 State S;
@@ -57,26 +56,7 @@ int modeIndex(const std::string& key) {
     for (int i = 0; i < kNumModes; i++) if (modeKey(kModes[i]) == k) return i;
     return -1;
 }
-int currentModeIndex(const App& a) {
-    for (int i = 0; i < kNumModes; i++) if (modeSelected(a, kModes[i])) return i;
-    return -1;
-}
 const char* modeName(const std::string& key) { const int i = modeIndex(key); return i >= 0 ? kModes[i].name : key.c_str(); }
-bool modeCombo(const char* id, std::string& key, float w) {
-    const int cur = modeIndex(key);
-    bool ch = false;
-    ImGui::SetNextItemWidth(w);
-    if (ImGui::BeginCombo(id, cur >= 0 ? kModes[cur].name : "(unknown mode)")) {
-        const char* q = modeSearchBox();
-        for (int i = 0; i < kNumModes; i++) {
-            if (!modeMatches(kModes[i], q)) continue;
-            if (ImGui::Selectable(kModes[i].name, i == cur)) { key = modeKey(kModes[i]); ch = true; }
-        }
-        ImGui::EndCombo();
-    }
-    return ch;
-}
-
 // ---------------------------------------------------------------- what the mode's telemetry says
 template <class T> auto dvOf(const T& t, int) -> decltype(bool(t.dataValid)) { return t.dataValid; }
 template <class T> bool dvOf(const T&, long) { return false; }
@@ -115,24 +95,15 @@ void load() {
     if (S.loaded) return;
     S.loaded = true;
     plat::Prefs& p = plat::prefs();
-    S.m.list = scanlist::fromCsv(p.getS("scanList", ""));
     S.m.hangSec = p.getD("scanHang", 3);
     S.m.prioritySec = p.getD("scanPrio", 5);
     S.thrDb = (float)p.getD("scanThr", 8);
-    S.m.useBand = p.getB("scanUseBand", false);
-    S.m.band.startMhz = p.getD("scanBandStart", 118);
-    S.m.band.stopMhz = p.getD("scanBandStop", 137);
-    S.m.band.stepKhz = p.getD("scanBandStep", 25);
-    S.m.band.dwellSec = p.getD("scanBandDwell", 2);
-    S.m.band.mode = p.getS("scanBandMode", "airband");
+    dect2::wideSkipParse(p.getS("scanSkip", ""), S.m.skipHz);   // #971: the skip list (same text as Whole span's)
 }
 void save(App& a) {
     plat::Prefs& p = plat::prefs();
-    p.setS("scanList", scanlist::toCsv(S.fromMemory ? S.userList : S.m.list));
     p.setD("scanHang", S.m.hangSec); p.setD("scanPrio", S.m.prioritySec); p.setD("scanThr", S.thrDb);
-    p.setB("scanUseBand", S.m.useBand);
-    p.setD("scanBandStart", S.m.band.startMhz); p.setD("scanBandStop", S.m.band.stopMhz); p.setD("scanBandStep", S.m.band.stepKhz);
-    p.setD("scanBandDwell", S.m.band.dwellSec); p.setS("scanBandMode", S.m.band.mode);
+    p.setS("scanSkip", dect2::wideSkipText(S.m.skipHz));
     savePrefs(a);
     S.dirty = false;
 }
@@ -205,93 +176,36 @@ void tick(App& a) {
 void startScan(App& a) {
     if (a.scanner.progress().running) { S.msg = "a channel scan is using the radio: stop it first"; return; }
     if (S.m.start(glfwGetTime())) { S.msg.clear(); tuneTo(a, S.m.target()); }
-    else S.msg = tr(S.m.useBand ? "the band has no steps (check start, stop and step)" : "the list has nothing to scan (empty, or every entry locked out)");
+    else S.msg = tr("the list has nothing to scan (empty, or every entry locked out)");
 }
 
 // ---------------------------------------------------------------- window
-void listTable(App& a) {
-    const bool run = S.m.running();
-    int del = -1;
+void listTable() {
     const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
-    if (ImGui::BeginTable("##scanlist", 7, tf, ImVec2(0, 190 * gUi))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(tr("MHz"), 0, 110 * gUi);
-        ImGui::TableSetupColumn(tr("Mode"), 0, 150 * gUi);
-        ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn(tr("Dwell s"), 0, 60 * gUi);
-        ImGui::TableSetupColumn(tr("Priority"), 0, 56 * gUi);
-        ImGui::TableSetupColumn(tr("Lockout"), 0, 56 * gUi);
-        ImGui::TableSetupColumn(tr(""), 0, 24 * gUi);
-        ImGui::TableHeadersRow();
-        for (int i = 0; i < (int)S.m.list.size(); i++) {
-            Entry& e = S.m.list[i];
-            ImGui::PushID(i);
-            ImGui::TableNextRow();
-            if (run && S.m.target().entry == i && !S.m.useBand) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(pal::accent(0.25f)));
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-            if (ImGui::InputDouble("##f", &e.mhz, 0, 0, "%.5f")) S.dirty = true;
-            ImGui::TableNextColumn();
-            if (modeCombo("##m", e.mode, -1)) S.dirty = true;
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-            char nm[64]; snprintf(nm, sizeof nm, "%s", e.name.c_str());
-            if (ImGui::InputText("##n", nm, sizeof nm)) { e.name = nm; S.dirty = true; }
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-            if (ImGui::InputDouble("##d", &e.dwellSec, 0, 0, "%.1f")) { e.dwellSec = std::max(0.5, e.dwellSec); S.dirty = true; }
-            ImGui::TableNextColumn();
-            if (ImGui::Checkbox("##p", &e.priority)) { if (e.priority) for (int k = 0; k < (int)S.m.list.size(); k++) if (k != i) S.m.list[k].priority = false; S.dirty = true; }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Checked every %.0f s, also while another channel holds (one priority entry)"), S.m.prioritySec);
-            ImGui::TableNextColumn();
-            if (ImGui::Checkbox("##l", &e.lockout)) S.dirty = true;
-            ImGui::TableNextColumn();
-            ImGui::BeginDisabled(run);
-            if (ImGui::SmallButton("x")) del = i;
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
+    if (!ImGui::BeginTable("##scanlist", 5, tf, ImVec2(0, 190 * gUi))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn(tr("MHz"), 0, 110 * gUi);
+    ImGui::TableSetupColumn(tr("Mode"), 0, 150 * gUi);
+    ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Priority"), 0, 56 * gUi);
+    ImGui::TableSetupColumn(tr("Lockout"), 0, 56 * gUi);
+    ImGui::TableHeadersRow();
+    const int at = S.m.running() ? S.m.target().entry : -1;
+    for (int i = 0; i < (int)S.m.list.size(); i++) {
+        Entry& e = S.m.list[(size_t)i];
+        ImGui::PushID(i);
+        ImGui::TableNextRow();
+        if (i == at) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(pal::accent(0.25f)));
+        ImGui::TableNextColumn(); ImGui::Text("%.5f", e.mhz);
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(modeName(e.mode));
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(e.name.c_str());
+        ImGui::TableNextColumn();
+        if (ImGui::Checkbox("##p", &e.priority) && e.priority) for (int k = 0; k < (int)S.m.list.size(); k++) if (k != i) S.m.list[(size_t)k].priority = false;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Checked every %.0f s, also while another channel holds (one priority entry)"), S.m.prioritySec);
+        ImGui::TableNextColumn(); ImGui::Checkbox("##l", &e.lockout);
+        ImGui::PopID();
     }
-    if (del >= 0) { S.m.list.erase(S.m.list.begin() + del); S.dirty = true; }
-    if (ImGui::Button(tr("Add current"))) {
-        Entry e; e.mhz = a.freqMhz; const int mi = currentModeIndex(a); e.mode = mi >= 0 ? modeKey(kModes[mi]) : "fm";
-        S.m.list.push_back(e); S.dirty = true;
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Adds the frequency and mode the receiver is on now"));
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Import CSV..."))) {
-        const std::string p = openFileDialog();
-        if (!p.empty()) {
-            std::ifstream f(dect2::u8file(p), std::ios::binary); std::stringstream ss; ss << f.rdbuf();
-            std::vector<Entry> v = scanlist::fromCsv(ss.str());
-            int unknown = 0;
-            for (const Entry& e : v) if (modeIndex(e.mode) < 0) unknown++;
-            S.m.list.insert(S.m.list.end(), v.begin(), v.end()); S.dirty = true;
-            char b[120]; snprintf(b, sizeof b, tr("imported %d entries%s"), (int)v.size(), unknown ? tr(" (some with a mode OnAir SDR does not know)") : "");
-            S.msg = b;
-        }
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Columns: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is a mode id: fm, dab, airband, dmr, pocsag, ft8 ..."));
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Export CSV..."))) {
-        const std::string p = saveFileDialog("scanlist.csv");
-        if (!p.empty()) { std::ofstream f(dect2::u8file(p), std::ios::binary); f << scanlist::toCsv(S.m.list); S.msg = std::string(tr(f ? "exported" : "could not write")) + " " + p; }
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(run || S.m.list.empty());
-    if (ImGui::Button(tr("Clear lockouts"))) { for (Entry& e : S.m.list) e.lockout = false; S.dirty = true; }
-    ImGui::EndDisabled();
-}
-
-void bandFields() {
-    scanlist::Band& b = S.m.band;
-    ImGui::SetNextItemWidth(110 * gUi); if (ImGui::InputDouble(tr("start MHz"), &b.startMhz, 0, 0, "%.4f")) S.dirty = true;
-    ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi); if (ImGui::InputDouble(tr("stop MHz"), &b.stopMhz, 0, 0, "%.4f")) S.dirty = true;
-    ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi); if (ImGui::InputDouble(tr("step kHz"), &b.stepKhz, 0, 0, "%.3f")) { b.stepKhz = std::max(0.1, b.stepKhz); S.dirty = true; }
-    ImGui::SetNextItemWidth(60 * gUi); if (ImGui::InputDouble(tr("dwell s"), &b.dwellSec, 0, 0, "%.1f")) { b.dwellSec = std::max(0.5, b.dwellSec); S.dirty = true; }
-    ImGui::SameLine();
-    if (modeCombo("mode##band", b.mode, 180 * gUi)) S.dirty = true;
-    ImGui::SameLine();
-    ImGui::TextDisabled(tr("%d steps, %d locked out"), S.m.bandSteps(), (int)S.m.bandLockouts.size());
-    if (!S.m.bandLockouts.empty()) { ImGui::SameLine(); if (ImGui::SmallButton(tr("clear"))) S.m.bandLockouts.clear(); }
+    ImGui::EndTable();
 }
 
 void logTable() {
@@ -340,22 +254,21 @@ void logTable() {
     }
 }
 
-void scannerPanel(App& a) {
-    firstWindowSize(760 * gUi, 620 * gUi);
-    if (!ImGui::Begin(trw("Scanner (highly experimental)"), &a.scannerOpen)) { ImGui::End(); return; }
-    ImGui::TextColored(pal::warnAmber(), "%s", tr("HIGHLY EXPERIMENTAL"));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("Steps through the list or a band, stops on activity. A mode change restarts the receiver."));
+void fill(const std::vector<ScanSeed>& list) {
+    S.m.list.clear();
+    for (const ScanSeed& q : list) { Entry e; e.mhz = q.mhz; e.mode = q.mode; e.name = q.name; e.dwellSec = q.dwellSec > 0 ? q.dwellSec : 2; e.priority = q.priority; e.lockout = q.lockout; S.m.list.push_back(e); }
+    S.m.useBand = false;
+}
+
+}  // namespace
+
+void memoryScanTab(App& a) {
     const bool run = S.m.running();
-    if (S.fromMemory) {   // the Memory panel's scan: the list is theirs, and is not kept
-        ImGui::TextColored(pal::accent(1.f), "%s", tr("The list is the memories flagged for scan (Memory panel)."));
-        ImGui::SameLine();
-        ImGui::BeginDisabled(run);
-        if (ImGui::SmallButton(tr("Back to my list"))) { S.m.list = S.userList; S.fromMemory = false; }
-        ImGui::EndDisabled();
-    }
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", tr("Steps through the memories marked 'Include in the memory scan' and stops on activity. A memory with another mode switches the receiver."));
+    ImGui::PopTextWrapPos();
     {   // controls
-        if (ImGui::Button(tr(run ? "Stop scan" : "Start scan"))) { if (run) { S.m.stop(); closeHit(glfwGetTime()); } else startScan(a); }
+        if (ImGui::Button(tr(run ? "Stop scan" : "Start scan"))) { if (run) { S.m.stop(); closeHit(glfwGetTime()); } else { fill(memoryScanSeeds()); startScan(a); } }
         ImGui::SameLine();
         ImGui::BeginDisabled(!run);
         if (ImGui::Button(tr("Skip"))) { closeHit(glfwGetTime()); if (S.m.skip(glfwGetTime())) tuneTo(a, S.m.target()); }
@@ -382,47 +295,55 @@ void scannerPanel(App& a) {
         if (ImGui::SliderFloat("##hang", &hang, 0, 20, tr("hang %.1f s"))) { S.m.hangSec = hang; S.dirty = true; }
         ImGui::SameLine(); ImGui::SetNextItemWidth(140 * gUi);
         if (ImGui::SliderFloat("##prio", &prio, 0, 60, tr(prio > 0 ? "priority every %.0f s" : "priority off"))) { S.m.prioritySec = prio; S.dirty = true; }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(run);
-        if (ImGui::RadioButton(tr("List"), !S.m.useBand)) { S.m.useBand = false; S.dirty = true; }
-        ImGui::SameLine();
-        if (ImGui::RadioButton(tr("Band"), S.m.useBand)) { S.m.useBand = true; S.dirty = true; }
-        ImGui::EndDisabled();
+    }
+    {   // #971: frequencies and ranges no scan stops on (this list, the band scan and the General screen's Scan bar)
+        static char buf[512] = "";
+        static std::string shown;
+        static bool typing = false;   // the list changed elsewhere (the Skip button below) is shown unless the user is typing in the field
+        const std::string cur = dect2::wideSkipText(S.m.skipHz);
+        if (cur != shown && !typing) { shown = cur; snprintf(buf, sizeof buf, "%s", cur.c_str()); }
+        ImGui::SetNextItemWidth(260 * gUi);
+        const bool edited = ImGui::InputTextWithHint(tr("Skip (MHz)##scanskip"), "145.5, 446.0-446.2", buf, sizeof buf);
+        typing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Frequencies and ranges in MHz the scan never stops on, separated by commas. Also used by the Scan bar of the General receiver."));
+        std::vector<std::pair<double, double>> z;
+        if (edited && dect2::wideSkipParse(buf, z)) { S.m.skipHz = z; shown = dect2::wideSkipText(z); S.dirty = true; }
+        else if (edited) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "%s", tr("not a frequency list")); }
+        if (run) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Skip this frequency"))) {
+                const double hz = std::round(S.m.target().mhz * 1e6);
+                S.m.skipHz.emplace_back(hz, hz);
+                S.dirty = true;
+                closeHit(glfwGetTime());
+                if (S.m.skip(glfwGetTime())) tuneTo(a, S.m.target()); else S.msg = tr("nothing left to scan");
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Adds the frequency now on to the skip list and moves on"));
+        }
+        if (!S.m.skipHz.empty()) { ImGui::SameLine(); if (ImGui::SmallButton(tr("Clear##scanskip"))) { S.m.skipHz.clear(); S.dirty = true; } }
     }
     ImGui::Separator();
-    if (S.m.useBand) bandFields(); else listTable(a);
+    if (!run && S.m.list.empty()) fill(memoryScanSeeds());   // what Start would scan
+    listTable();
     ImGui::Separator();
     logTable();
-    ImGui::End();
 }
-
-} // namespace
 
 std::string scanModeKey(const ModeDef& m) { return modeKey(m); }
 int scanModeIndex(const std::string& key) { return modeIndex(key); }
 
-void scannerLoadList(App& a, const std::vector<ScanSeed>& list, bool openClassic) {
+void scannerLoadList(App& a, const std::vector<ScanSeed>& list) {
     load();
     if (S.m.running()) { S.m.stop(); closeHit(glfwGetTime()); }
-    if (!S.fromMemory) S.userList = S.m.list;
-    S.fromMemory = true;
-    S.m.list.clear();
-    for (const ScanSeed& q : list) { Entry e; e.mhz = q.mhz; e.mode = q.mode; e.name = q.name; e.dwellSec = q.dwellSec > 0 ? q.dwellSec : 2; e.priority = q.priority; e.lockout = q.lockout; S.m.list.push_back(e); }
-    S.m.useBand = false;
-    if (openClassic) a.scannerOpen = true;
+    fill(list);
     startScan(a);
+    scanViewOpen(ScanTab::Memories);
 }
 
-void scannerWindow(App& a) {
+void scannerFrame(App& a) {
     load();
     tick(a);
-    if (a.scannerOpen) scannerPanel(a);
     if (S.dirty && !ImGui::IsAnyItemActive()) save(a);
-}
-
-void scannerButton(App& a) {
-    if (ImGui::SmallButton(tr("Sweep scanner..."))) a.sweepOpen = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Sweeps a band and stops on activity"));
 }
 
 // the hit log for the results file (results_ui.cpp): kept until its Clear
@@ -449,6 +370,7 @@ void scannerControl(App& a, int what) {
     else if (what == 1) { if (S.m.skip(now)) tuneTo(a, S.m.target()); }
     else if (what == 2) { if (S.m.lockout(now)) tuneTo(a, S.m.target()); }
 }
+const std::vector<std::pair<double, double>>& scannerSkipList() { load(); return S.m.skipHz; }
 void scannerTuning(float squelchDb, double hangSec, double holdMaxSec, double prioritySec) {
     S.thrDb = squelchDb; S.m.hangSec = hangSec; S.m.holdMaxSec = holdMaxSec; S.m.prioritySec = prioritySec;
 }

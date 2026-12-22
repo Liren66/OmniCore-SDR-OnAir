@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "kit.h"
+#include "anim.h"
+#include <string>
 #include "../ui2_internal.h"
 #include "dial_logic.h"
 #include "warn_queue.h"
@@ -24,8 +26,8 @@ void syncTokens() {
     Tokens& k = tokens();
     k.bg0 = P.bg; k.bg1 = P.rail; k.bg2 = P.button; k.bg3 = mix(P.button, P.bright, 0.10f);
     k.border = P.edge; k.controlBorder = P.ctlEdge; k.text = P.text; k.textDim = P.dim; k.accent = P.accent;
-    k.ok = ImVec4(0.42f, 0.75f, 0.45f, 1); k.warn = ImVec4(0.86f, 0.65f, 0.22f, 1); k.error = ImVec4(0.86f, 0.33f, 0.30f, 1);
-    k.selection = mix(P.bg, P.accent, 0.22f); k.hover = mix(P.button, P.bright, 0.10f);
+    k.ok = pal::okGreen(); k.warn = pal::warnAmber(); k.error = pal::badRed();
+    k.head = P.head; k.selection = P.select; k.hover = mix(P.button, P.bright, 0.10f);
 }
 
 static ImU32 C(const ImVec4& c) { return u32(c); }
@@ -33,8 +35,8 @@ static ImU32 C(const ImVec4& c) { return u32(c); }
 // ---------------------------------------------------------------- tabs
 bool beginTabs(const char* id) {
     const Tokens& k = tokens();
-    ImGui::PushStyleColor(ImGuiCol_Tab, k.bg1); ImGui::PushStyleColor(ImGuiCol_TabSelected, k.selection); ImGui::PushStyleColor(ImGuiCol_TabHovered, k.hover);
-    ImGui::PushStyleColor(ImGuiCol_TabDimmed, k.bg1); ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, k.selection);
+    ImGui::PushStyleColor(ImGuiCol_Tab, k.bg1); ImGui::PushStyleColor(ImGuiCol_TabSelected, k.head); ImGui::PushStyleColor(ImGuiCol_TabHovered, k.hover);
+    ImGui::PushStyleColor(ImGuiCol_TabDimmed, k.bg1); ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, k.head);
     ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, k.accent);
     const bool open = ImGui::BeginTabBar(id, ImGuiTabBarFlags_DrawSelectedOverline);
     ImGui::PopStyleColor(6);
@@ -71,8 +73,7 @@ bool sw(const char* label, bool* on) {
     if (hit) *on = !*on;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float y0 = p.y + (ImGui::GetFrameHeight() - h) * 0.5f;
-    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), C(*on ? mix(k.bg2, k.accent, 0.6f) : k.bg2));
-    dl->AddRect(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), C(k.controlBorder));
+    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), C(*on ? mix(k.bg2, k.accent, 0.6f) : k.bg2));   // flat: the fill alone
     const float kx = *on ? p.x + w - h + 2 : p.x + 2;
     dl->AddRectFilled(ImVec2(kx, y0 + 2), ImVec2(kx + h - 4, y0 + h - 2), C(*on ? k.bg0 : k.textDim));
     ImGui::SameLine(0, px(k.s6));
@@ -121,16 +122,61 @@ bool panelHeader(const char* title, bool* open, const char* rightText) {
     ImGui::PopID();
     if (hit && open) *open = !*open;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(h0, ImVec2(h0.x + w.x, h0.y + hh), C(k.head));
     const float cy = h0.y + hh * 0.5f, ax = h0.x + px(k.s8), r = px(3.5f);
     if (open) {
         if (!*open) dl->AddTriangleFilled(ImVec2(ax - r * 0.6f, cy - r), ImVec2(ax - r * 0.6f, cy + r), ImVec2(ax + r, cy), C(k.textDim));
         else dl->AddTriangleFilled(ImVec2(ax - r, cy - r * 0.6f), ImVec2(ax + r, cy - r * 0.6f), ImVec2(ax, cy + r), C(k.textDim));
     }
     const float ty = h0.y + (hh - ImGui::GetTextLineHeight()) * 0.5f;
-    dl->AddText(ImVec2(h0.x + (open ? px(k.s16 + 2) : px(k.s8)), ty), C(k.text), title);
-    if (rightText) dl->AddText(ImVec2(h0.x + w.x - ImGui::CalcTextSize(rightText).x - px(k.s8), ty), C(k.textDim), rightText);
-    dl->AddLine(ImVec2(h0.x, h0.y + hh - 1), ImVec2(h0.x + w.x, h0.y + hh - 1), C(k.border), 1.f);
-    return hit;
+    float titleEnd = h0.x;
+    {
+        const typo::Scoped f(typo::fonts().semibold);
+        const float tx = h0.x + (open ? px(k.s16 + 2) : px(k.s8));
+        dl->AddText(ImVec2(tx, ty), C(k.text), title);
+        titleEnd = tx + ImGui::CalcTextSize(title, ImGui::FindRenderedTextEnd(title)).x;
+    }
+    if (rightText && *rightText) {   // right-aligned, but never over the title: a long status is cut with "..." (it ran over "Iridium", 5.4 report)
+        const float x0 = titleEnd + px(k.s16), x1 = h0.x + w.x - px(k.s8);
+        std::string t = rightText;
+        if (ImGui::CalcTextSize(t.c_str()).x > x1 - x0) {
+            while (!t.empty() && ImGui::CalcTextSize((t + "...").c_str()).x > x1 - x0) {
+                while (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0x80) t.pop_back();   // one whole UTF-8 letter at a time
+                if (!t.empty()) t.pop_back();
+            }
+            if (!t.empty()) t += "...";
+        }
+        if (!t.empty()) dl->AddText(ImVec2(x1 - ImGui::CalcTextSize(t.c_str()).x, ty), C(k.textDim), t.c_str());
+    }
+    return hit;   // flat (5.5): the bar's fill sets it apart, no rule under it
+}
+void countRows(const char* id, ImVec2 size, const uint64_t* counts, int n, const char* (*label)(int), int dimType, bool live) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(id, size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    std::vector<int> order;
+    for (int k = 0; k < n; k++) if (live && counts[k] > 0) order.push_back(k);
+    std::sort(order.begin(), order.end(), [&](int x, int y) { return counts[x] != counts[y] ? counts[x] > counts[y] : x < y; });
+    const float th = ImGui::GetTextLineHeight(), rowH = std::floor(th + px(4));
+    float lw = 0;
+    for (int k : order) lw = std::max(lw, ImGui::CalcTextSize(label(k)).x);
+    lw = std::min(lw + px(8), size.x * 0.4f);
+    const float cw = ImGui::CalcTextSize("0000000").x, barW = std::max(px(10), size.x - lw - cw - px(8));
+    const int used = (int)order.size(), fit = std::max(1, (int)(size.y / rowH)), rows = used > fit ? fit - 1 : used;   // the last line: how many more
+    const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    if (!used) { dl->AddText(p, dim, tr(live ? "none yet" : "start the receiver")); return; }
+    const uint64_t mx = std::max<uint64_t>(1, counts[order[0]]);
+    for (int r = 0; r < rows; r++) {
+        const int k = order[(size_t)r];
+        const float y = p.y + r * rowH, bh = std::floor(rowH * 0.55f), w = std::max(1.f, barW * (float)counts[k] / (float)mx);
+        dl->PushClipRect(ImVec2(p.x, y), ImVec2(p.x + lw - px(4), y + rowH), true);
+        dl->AddText(ImVec2(p.x, y + (rowH - th) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), label(k));
+        dl->PopClipRect();
+        dl->AddRectFilled(ImVec2(p.x + lw, y + (rowH - bh) * 0.5f), ImVec2(p.x + lw + w, y + (rowH + bh) * 0.5f), ImGui::ColorConvertFloat4ToU32(pal::accent(k == dimType ? 0.35f : 0.8f)), px(2));
+        char c[24]; std::snprintf(c, sizeof c, "%llu", (unsigned long long)counts[k]);
+        dl->AddText(ImVec2(p.x + size.x - ImGui::CalcTextSize(c).x, y + (rowH - th) * 0.5f), dim, c);
+    }
+    if (rows < used) { char m[48]; std::snprintf(m, sizeof m, tr("and %d more"), used - rows); dl->AddText(ImVec2(p.x, p.y + rows * rowH + (rowH - th) * 0.5f), dim, m); }
 }
 void sectionHeader(const char* text) {
     const Tokens& k = tokens();
@@ -142,10 +188,11 @@ void sectionHeader(const char* text) {
 }
 bool collapsingSection(const char* title, bool openByDefault) {
     const Tokens& k = tokens();
-    ImGui::PushStyleColor(ImGuiCol_Header, k.bg1); ImGui::PushStyleColor(ImGuiCol_HeaderHovered, k.hover);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0)); ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);   // no bright outline
-    const bool open = ImGui::CollapsingHeader(title, openByDefault ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-    ImGui::PopStyleVar(); ImGui::PopStyleColor(3);
+    ImGui::PushStyleColor(ImGuiCol_Header, k.head); ImGui::PushStyleColor(ImGuiCol_HeaderHovered, k.hover);   // the same bar as panelHeader
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(k.s6), std::max(0.f, std::floor((px(k.headerH) - ImGui::GetTextLineHeight()) * 0.5f))));
+    const bool open = typo::collapsingHeader(title, openByDefault ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+    ImGui::PopStyleVar(2); ImGui::PopStyleColor(2);
     return open;
 }
 
@@ -261,6 +308,7 @@ void dial(const char* id, float frac, ImVec2 size, const DialSpec& sp) {
 void meter(float frac, float width, float warnAt, float errorAt) {
     const Tokens& k = tokens();
     frac = std::min(1.f, std::max(0.f, frac));
+    if (!dialsOn()) { const ImVec2 q = ImGui::GetCursorPos(); char id[40]; snprintf(id, sizeof id, "##kmg%d_%d", (int)q.x, (int)q.y); frac = anim::glide(ImGui::GetID(id), frac); }   // the bar glides (the dial has its own needle)
     if (dialsOn()) { DialSpec d; d.warnAt = warnAt; d.errorAt = errorAt; { const ImVec2 q = ImGui::GetCursorScreenPos(); char id[40]; snprintf(id, sizeof id, "##km%d_%d", (int)q.x, (int)q.y); dial(id, frac, ImVec2(width, 0), d); } return; }
     const float h = px(k.s8);
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -269,7 +317,20 @@ void meter(float frac, float width, float warnAt, float errorAt) {
     dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), C(k.bg2));
     const ImVec4& col = frac >= errorAt ? k.error : frac >= warnAt ? k.warn : k.ok;
     dl->AddRectFilled(p, ImVec2(p.x + width * frac, p.y + h), C(col));
-    dl->AddRect(p, ImVec2(p.x + width, p.y + h), C(k.controlBorder));
+}
+void overlayPanel(const char* id, ImVec2 mn, ImVec2 mx, float width, void (*body)(void*), void* user) {
+    const float pad = px(8), top = mn.y + ImGui::GetFrameHeight() + px(16);   // under the map's buttons (tiles, grid, Full screen)
+    width = std::min(width, std::max(px(120), (mx.x - mn.x) * 0.6f));
+    const float h = mx.y - top - pad;
+    if (h < px(40)) return;
+    ImGui::SetCursorScreenPos(ImVec2(mx.x - width - pad, top));
+    ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
+    bg.w = 0.92f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
+    ImGui::BeginChild(id, ImVec2(width, h), ImGuiChildFlags_AlwaysUseWindowPadding);
+    body(user);
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 void labelValue(const char* label, const char* fmt, ...) {
     ImGui::TextDisabled("%s", label);

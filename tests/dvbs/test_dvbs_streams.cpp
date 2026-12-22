@@ -1,5 +1,6 @@
 // Input streams of a DVB-S2 carrier: GSE in high-efficiency mode (packets sliced across BBFRAMEs, CRC-8 XOR 1) and a multistream carrier (ISI 0 the transport
 // stream, ISI 1 GSE) through the whole chain, the HEM deframer on its own, and the stream table.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbs/dvbs_ip.h"
 #include "dect2/dvbs/dvbs_rx.h"
@@ -37,7 +38,7 @@ static DvbsTelemetry run(bool hem, bool mis, double secs) {
     const size_t total = (size_t)(secs * c.sampleRate);
     for (size_t done = 0; done < total; done += buf.size()) {
         sig.generate(buf.data(), buf.size());
-        for (auto& v : buf) { auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; }; v = cf32(q(v.real()), q(v.imag())); }
+        for (auto& v : buf) { auto q = [](float x) { return dect2::quant8(x); }; v = cf32(q(v.real()), q(v.imag())); }
         rx.feed(buf.data(), buf.size());
     }
     rx.flush();

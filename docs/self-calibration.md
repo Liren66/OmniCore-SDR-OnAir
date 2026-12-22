@@ -59,7 +59,7 @@ under `selfcal.hist`, per radio), shown as a graph with the warm-up drift.
 `combine()` merges them with the others; the dialog itself does not use the cell and GPS decoders yet (it needs their modes running on the same
 capture).
 
-## Tools > Calibrate frequency (ppmcal.h)
+## Analyse > Calibrate frequency (ppmcal.h)
 
 The dialog has four methods: an FM station's stereo pilot (the tuned station or one from the 87.5-108 MHz list), an ATSC pilot (US channels 2-36,
 309.44 kHz above the lower edge), a time-signal or AM carrier of known frequency (WWV/WWVH, CHU, BPM, DCF77, MSF, WWVB, JJY, BPC, RBU, or a

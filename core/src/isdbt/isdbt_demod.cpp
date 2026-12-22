@@ -706,7 +706,8 @@ struct Demod::Impl {
                     const int k = pos * cps + i;
                     const cf32 h = r.H[(size_t)(k - k0)];
                     const float g2 = std::max(1e-9f, std::norm(h));
-                    val[(size_t)s][(size_t)di] = Y[k] * std::conj(h) / g2;
+                    const cf32 yk = Y[k];   // y conj(h) / |h|^2
+                    val[(size_t)s][(size_t)di] = cf32((yk.real() * h.real() + yk.imag() * h.imag()) / g2, (yk.imag() * h.real() - yk.real() * h.imag()) / g2);
                     nv[(size_t)s][(size_t)di] = (float)(sigma2 / g2);
                     ceK[(size_t)di] = k;
                     di++;

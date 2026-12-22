@@ -4,6 +4,7 @@
 // A complete LoRa frame must be recoverable from the Bank's last partial input block.
 #include "../data/mesh/testutil.h"
 #include "dect2/lorawan/lora_bank.h"
+#include <random>
 #include <algorithm>
 
 using namespace dect2;

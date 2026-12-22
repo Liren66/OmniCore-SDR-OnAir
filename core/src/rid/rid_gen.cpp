@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include "dect2/common/mathconst.h"
 
 namespace dect2 {
@@ -108,9 +109,10 @@ struct RidGenerator::Impl {
     std::unique_ptr<BleGenerator> ble;
     std::unique_ptr<WifiGenerator> wifi;
     std::complex<double> lo{1, 0}, loStep{1, 0};
-    int loCount = 0;
+    std::complex<double> stepPow[5];   // loStep to the powers 0 .. 4
     std::vector<float> taps, taps2;   // taps2: the doubled layout of firDot
-    std::vector<cf32> hist, a, b, x;   // hist: the last taps of the double-rate signal; x: history + block, kept between calls
+    std::vector<cf32> hist, b, x;   // hist: the last taps of the double-rate signal; x: history + block, kept between calls
+    std::vector<uint32_t> nz;
 };
 
 RidGenerator::RidGenerator(const RidGenConfig& c) : p_(std::make_unique<Impl>()) {
@@ -122,15 +124,18 @@ RidGenerator::RidGenerator(const RidGenConfig& c) : p_(std::make_unique<Impl>())
         BleGenConfig g;
         g.rate = r2; g.snrDb = c.snrDb; g.cfoHz = c.cfoHz; g.dialOffsetHz = plan.bleOffsetHz; g.seed = c.seed;
         g.pkts = ridBleSchedule();
+        g.cacheBursts = true;   // a fixed looped schedule: each burst made once, here
         m.ble = std::make_unique<BleGenerator>(g);
     }
     if (c.wifi) {
         WifiGenConfig g;
         g.rate = r2; g.snrDb = c.snrDb; g.cfoHz = c.cfoHz; g.seed = c.seed + 7;
         g.frames = ridWifiSchedule();
+        g.cacheBursts = true;
         m.wifi = std::make_unique<WifiGenerator>(g);
         m.loStep = std::polar(1.0, 2 * kPi * plan.wifiOffsetHz / r2);
     }
+    for (int j = 0; j < 5; j++) m.stepPow[j] = std::polar(1.0, 2 * kPi * plan.wifiOffsetHz / r2 * j);
     // the radio's channel filter: windowed sinc, cut-off at 0.45 of the output rate
     const int L = 63;
     const double fc = 0.45 * c.rate / r2;
@@ -151,30 +156,50 @@ RidGenerator::~RidGenerator() = default;
 void RidGenerator::generate(cf32* out, size_t n) {
     Impl& m = *p_;
     const size_t n2 = 2 * n, L = m.taps.size();
-    m.a.assign(n2, cf32(0, 0));
-    if (m.ble) m.ble->generate(m.a.data(), n2);
+    // the sum goes straight into the filter's buffer, after the history
+    m.x.resize(L - 1 + n2);
+    std::copy(m.hist.begin(), m.hist.end(), m.x.begin());
+    cf32* xa = m.x.data() + (L - 1);
+    if (m.ble) m.ble->generate(xa, n2);
+    else std::fill(xa, xa + n2, cf32(0, 0));
     if (m.wifi) {
         m.b.resize(n2);
         m.wifi->generate(m.b.data(), n2);
-        // the oscillator written out by hand (a std::complex<double> product may go through the NaN-checking library call)
-        double lr = m.lo.real(), li = m.lo.imag();
-        const double sr = m.loStep.real(), si = m.loStep.imag();
-        for (size_t i = 0; i < n2; i++) {
-            const cf32 v = m.b[i];
-            const float fr = (float)lr, fi = (float)li;
-            m.a[i] += cf32(v.real() * fr - v.imag() * fi, v.real() * fi + v.imag() * fr);
-            const double nr = lr * sr - li * si;
-            li = lr * si + li * sr;
-            lr = nr;
-            if (++m.loCount >= 4096) { m.loCount = 0; const double g = 1.0 / std::sqrt(lr * lr + li * li); lr *= g; li *= g; }
+        // the oscillator written out by hand (a std::complex<double> product may go through the NaN-checking library call), as four
+        // phasors a quarter of the samples apart, each turned by the fourth power of the step: four independent chains instead of one
+        // multiply waiting on the last; set up from the running phasor, renormalised, at every block
+        const double g = 1.0 / std::sqrt(std::norm(m.lo));
+        const double lr0 = m.lo.real() * g, li0 = m.lo.imag() * g;
+        double pr[4], pi[4];
+        for (int j = 0; j < 4; j++) { pr[j] = lr0 * m.stepPow[j].real() - li0 * m.stepPow[j].imag(); pi[j] = lr0 * m.stepPow[j].imag() + li0 * m.stepPow[j].real(); }
+        const double s4r = m.stepPow[4].real(), s4i = m.stepPow[4].imag();
+        const cf32* bv = m.b.data();
+        size_t i = 0;
+        for (; i + 4 <= n2; i += 4)
+            for (int j = 0; j < 4; j++) {
+                const cf32 v = bv[i + (size_t)j];
+                const float fr = (float)pr[j], fi = (float)pi[j];
+                xa[i + (size_t)j] += cf32(v.real() * fr - v.imag() * fi, v.real() * fi + v.imag() * fr);
+                const double nr = pr[j] * s4r - pi[j] * s4i;
+                pi[j] = pr[j] * s4i + pi[j] * s4r;
+                pr[j] = nr;
+            }
+        const size_t r = n2 - i;
+        for (size_t j = 0; j < r; j++) {
+            const cf32 v = bv[i + j];
+            const float fr = (float)pr[j], fi = (float)pi[j];
+            xa[i + j] += cf32(v.real() * fr - v.imag() * fi, v.real() * fi + v.imag() * fr);
         }
-        m.lo = std::complex<double>(lr, li);
+        // the phasor of the next sample: the tail used phasors 0 .. r-1, so phasor r is next (r < 4)
+        m.lo = std::complex<double>(pr[r], pi[r]);
     }
-    // filter and keep every second sample (the history and the block in one buffer that is reused, not allocated per call)
-    m.x.resize(L - 1 + n2);
-    std::copy(m.hist.begin(), m.hist.end(), m.x.begin());
-    std::copy(m.a.begin(), m.a.end(), m.x.begin() + (ptrdiff_t)(L - 1));
-    for (size_t k = 0; k < n; k++) out[k] = firDot(m.taps2.data(), m.x.data() + 2 * k, (int)L);
+    // the gaps between the bursts are exact zeros: an output whose whole window is zero is zero (as the dot product would give), so the filter
+    // runs only near the bursts. nz[i]: the first non-zero sample at or after x[i]
+    const size_t nx = m.x.size();
+    m.nz.resize(nx + 1);
+    m.nz[nx] = (uint32_t)nx;
+    for (size_t i = nx; i-- > 0;) m.nz[i] = m.x[i] != cf32(0, 0) ? (uint32_t)i : m.nz[i + 1];
+    for (size_t k = 0; k < n; k++) out[k] = m.nz[2 * k] < 2 * k + L ? firDot(m.taps2.data(), m.x.data() + 2 * k, (int)L) : cf32(0, 0);
     m.hist.assign(m.x.end() - (ptrdiff_t)(L - 1), m.x.end());
 }
 

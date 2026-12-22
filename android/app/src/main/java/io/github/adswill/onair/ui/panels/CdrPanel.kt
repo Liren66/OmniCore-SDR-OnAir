@@ -41,6 +41,7 @@ object CdrPanel : ModePanel {
     override val id = "cdr.sound"
     /** Before Results: the sound and the service list are what a listener wants first. */
     override val order = -1
+    override val place = PanelPlace.LISTEN
     @Composable override fun title() = stringResource(R.string.panel_cdr)
     override fun appliesTo(ctx: PanelContext) = ctx.standard == Std.CDR
 
@@ -80,7 +81,7 @@ object CdrPanel : ModePanel {
             if (services.isEmpty()) Label(stringResource(if (t == null) R.string.results_waiting else R.string.cdr_no_services))
             else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip(stringResource(R.string.cdr_auto), color = p.accent, selected = cdr?.listen == -1) { vm.cdrListen(-1) }
+                    Chip(stringResource(R.string.cdr_auto), selected = cdr?.listen == -1) { vm.cdrListen(-1) }
                 }
                 Spacer(Modifier.height(6.dp))
                 for (s in services) {
@@ -89,7 +90,7 @@ object CdrPanel : ModePanel {
                         Text(s.name + if (playing) "  ♪" else "", color = if (playing) p.accent else p.text, fontFamily = Mono, fontSize = 14.sp)
                         if (s.format.isNotEmpty()) Label(s.format, size = 11)
                         if (s.audio) Chip(
-                            stringResource(if (cdr?.listen == s.id) R.string.cdr_listening else R.string.cdr_listen), color = p.accent,
+                            stringResource(if (cdr?.listen == s.id) R.string.cdr_listening else R.string.cdr_listen),
                             selected = cdr?.listen == s.id,
                         ) { vm.cdrListen(s.id) }
                     }

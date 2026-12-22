@@ -70,7 +70,7 @@ what 4.0 adds, and what is still missing.
   knows), QSL counts, a backup of the log once a day (the last 30 kept, `ham-backups/` in the data folder), and **LoTW through TQSL**:
   OnAir writes the QSOs not yet sent and runs the user's own TQSL (`tqsl -q -d -u -a compliant -x -l <location> <file>`); OnAir never
   holds the certificate. Sent QSOs get `LOTW_QSL_SENT`.
-- **Setup wizard**: country (its built-in band plan sets the IARU region), the grid from the receiver position (View > Map, GPS), a list
+- **Setup wizard**: country (its built-in band plan sets the IARU region), the grid from the receiver position (Decode > Map, GPS), a list
   of antennas, the callsign lookup account.
 
 ### FT8 / FT4 contest exchanges

@@ -2,7 +2,7 @@
 
 The 3.9 store was a signed static registry that only maintainers could add to (`docs/PLUGIN-MARKETPLACE-3.9.md`). 4.0 adds a **community
 marketplace** next to it. Anyone can upload a plugin from the app. Others can find it, like it and download it. The Store tab
-(View > Plugins > Store) shows both sources with a switch at the top:
+(Advanced > Plugins > Store) shows both sources with a switch at the top:
 
 - **Community marketplace** (the default). Anyone with a GitHub account can publish. Plugins go live at once and are marked
   **unreviewed**.

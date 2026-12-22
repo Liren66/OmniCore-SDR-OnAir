@@ -1,7 +1,7 @@
 # Remote control API
 
 A small HTTP/1.1 + WebSocket server so scripts and other programs can control OnAir SDR. Version 1, all paths under `/api/v1/`.
-Settings: View > Data feeds > Remote control API. It is off until you turn it on.
+Settings: Server > Data feeds > Remote control API. It is off until you turn it on.
 
 ## Safety rules
 
@@ -11,7 +11,7 @@ Settings: View > Data feeds > Remote control API. It is off until you turn it on
 - No CORS headers are ever sent; a request with a foreign `Origin` or a non-loopback `Host` on a loopback connection is refused (403).
 - Rate limit 20 requests/s per address (burst 40), then `429` with `Retry-After`. Header block at most 8 KB, body at most 4 KB, path at most 512 bytes,
   16 connections (8 WebSockets), 5 s to send a request. POST needs `Content-Type: application/json` and a flat JSON object.
-- The API can transmit (3.2): `GET /api/v1/tx` (state), `POST /api/v1/tx/start` (body: `mode`, `mhz` or `hz`, `gain_db`, `amp`, `loop`, `seconds`, `test`, `callsign`, `grid`, `dest`, `name`, `text`, `device`, `carrier`) and `POST /api/v1/tx/stop`; rigctl `T 1` starts the transmission set up in the Transmit window, `T 0` stops it, `t` reads it. The explicit command is your decision: the answer carries a `warnings` list (licence, band, gain, amplifier, hardware). You are responsible for the law and for your hardware; overdriving or a long duty cycle can damage the radio. The one-time transmit notice must have been accepted in the app. The map guard applies: nothing is uploaded to the map server while transmitting and for 10 minutes after.
+- The API can transmit (3.2): `GET /api/v1/tx` (state), `POST /api/v1/tx/start` (body: `mode`, `mhz` or `hz`, `gain_db`, `amp`, `loop`, `seconds`, `test`, `callsign`, `grid`, `dest`, `name`, `text`, `device`, `carrier`, `sound`) and `POST /api/v1/tx/stop`; rigctl `T 1` starts the transmission set up in the Transmit window, `T 0` stops it, `t` reads it. The explicit command is your decision: the answer carries a `warnings` list (licence, band, gain, amplifier, hardware). You are responsible for the law and for your hardware; overdriving or a long duty cycle can damage the radio. The one-time transmit notice must have been accepted in the app. The map guard applies: nothing is uploaded to the map server while transmitting and for 10 minutes after.
 - The API has no way to read or write voice keys or credentials, or change security settings. A path naming such a thing
   (key, credential, password, secret, token, security, settings, config, ...) is refused with 403 whatever the program offers.
 - Errors are `{"error":"..."}` with the HTTP status. `501`: this program does not offer that endpoint.
@@ -49,7 +49,7 @@ POST (JSON body, answer `{"ok":true}`):
 | `/gain` | `{"db":30}` (also turns the AGC off) |
 | `/autogain` | `{"on":true}` |
 | `/bandwidth` | `{"hz":12500}` or `{"khz":12.5}` (not the General receiver) |
-| `/squelch` | `{"on":true,"auto":false,"db":-60}` (General receiver) |
+| `/squelch` | `{"on":true,"auto":false,"db":-60}`, optional `"tone":"88.5"` or `"D023N"` (General receiver, NFM) |
 | `/volume` | `{"level":0.5}` |
 | `/mute` | `{"on":true}` |
 | `/recording/start` | `{"kind":"iq"}` or `{"kind":"audio"}` (General receiver) |
@@ -72,7 +72,7 @@ One JSON object per message (WebSocket, `/events`, UDP):
 {"v":1,"type":"pager.message","time":1760000000.5,"mode":"POCSAG","freqHz":153350000,"fields":{"text":"hello","address":1234}}
 ```
 
-`type` is the automation event type (see `docs/automations.md`); `fields` depends on the type. A line over 1399 bytes is sent without `fields` and with
+`type` is the automation event type; `fields` depends on the type. A line over 1399 bytes is sent without `fields` and with
 `"truncated":true`. The ring behind `/events` keeps the last 512 messages.
 
 ## UDP output
@@ -91,7 +91,7 @@ frequency, `m`/`M` mode (General receiver: FM WFM AM USB LSB CW), `t`/`T` (alway
 `docs/examples/remote-api/` has curl scripts and a Python client. Quick check:
 
 ```
-TOKEN=...   # View > Data feeds > Remote control API > Copy token
+TOKEN=...   # Server > Data feeds > Remote control API > Copy token
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/status
 curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"mhz":162.55}' http://127.0.0.1:8765/api/v1/frequency
 echo "f" | nc 127.0.0.1 4532
@@ -99,3 +99,24 @@ echo "f" | nc 127.0.0.1 4532
 
 ## Live RDS (FM transmitter)
 `GET` / `POST /api/v1/x/rds` change the station name, radio text, PI, PTY and flags while the FM transmitter is on the air. See [RDS-LIVE.md](RDS-LIVE.md).
+
+## Station (transmitter)
+The station behind the transmitter: a song list that plays as its sound, now playing, the station's name and text. FM sends the name as PS and the song as radio text, with RadioText+ title and artist tags. Start a transmission with `"sound": "songs"` in `POST /api/v1/tx/start` to play the list (`microphone`, `file`, `tone` and `silence` pick the other sounds). Songs are added by name from the music folder (Transmit window, Song list; by default the `Station` folder in OnAir's data folder); paths are refused.
+
+| Endpoint | Body | Does |
+|---|---|---|
+| `GET /api/v1/tx/station` | | the state: `name`, `text`, `shuffle`, `repeat`, `playing`, `ended`, `current`, `now` (title, artist, album, seconds, elapsed, song, item, next), `songs`, `folder`, `folderSongs`, `event` |
+| `POST /api/v1/tx/station/set` | `name` (max 64), `text` (max 256), `shuffle` (true/false), `repeat` (`list`, `one`, `once`) | changes any of them |
+| `POST /api/v1/tx/nowplaying` | `title`, `artist`, `album`, `seconds`, `elapsed`, `next` (one per line) | now playing from another player; it wins over the song list; an empty `title` clears it |
+| `POST /api/v1/tx/songs/add` | `file` (a name in the music folder) or `all: true`; `at` (the number it gets, 0 or absent: the end) | adds |
+| `POST /api/v1/tx/songs/remove` | `song` (its number, 1 is the first) | removes; the song playing goes on to the next |
+| `POST /api/v1/tx/songs/move` | `song`, `to` (a number, `up` or `down`) | moves |
+| `POST /api/v1/tx/songs/play` | `song` | plays it now |
+| `POST /api/v1/tx/songs/next`, `/previous`, `/clear` | | skips, or empties the list |
+| `GET /api/v1/tx/station/events?since=N&wait=S` | | the events after `N` (omitted: from now), waiting up to `S` seconds (max 30) for one: `{"next": N, "events": [...]}`; types `song`, `skip`, `list`, `ended`, `error`, `nowplaying`, `station` |
+
+```sh
+curl -s localhost:8765/api/v1/tx/songs/add -H 'Content-Type: application/json' -d '{"all": true}'
+curl -s localhost:8765/api/v1/tx/start -H 'Content-Type: application/json' -d '{"mode": "fm", "mhz": 99.5, "sound": "songs"}'
+curl -s 'localhost:8765/api/v1/tx/station/events?since=0&wait=30'
+```

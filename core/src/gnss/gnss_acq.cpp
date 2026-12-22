@@ -31,20 +31,36 @@ double gammaThreshold(int m, double p) {
 // Add the power of one code period alone (no coherent pairs: a data symbol may change between the periods), moved by `shift` samples
 void addPower(float* P, const float* aRe, const float* aIm, int N, int shift) {
     shift = ((shift % N) + N) % N;
-    for (int n = 0; n < N; n++) {
-        int m = n - shift; if (m < 0) m += N;
-        P[n] += aRe[m] * aRe[m] + aIm[m] * aIm[m];
-    }
+    // two straight runs (before and after the wrap) instead of a test per sample: the compiler can do several at a time
+    auto run = [&](int n0, int n1, int d) {
+        const float *ar = aRe + d, *ai = aIm + d;
+        for (int n = n0; n < n1; n++) P[n] += ar[n] * ar[n] + ai[n] * ai[n];
+    };
+    run(0, shift, N - shift);
+    run(shift, N, -shift);
+}
+// the largest of P (the first one, when several are equal) and the sum
+void peakAndSum(const float* P, int N, float& bv, int& bn, double& sum) {
+    float hi[8] = {};
+    double s[8] = {};
+    int n = 0;
+    for (; n + 8 <= N; n += 8) for (int l = 0; l < 8; l++) { const float v = P[n + l]; hi[l] = v > hi[l] ? v : hi[l]; s[l] += v; }
+    for (; n < N; n++) { hi[0] = std::max(hi[0], P[n]); s[0] += P[n]; }
+    bv = *std::max_element(hi, hi + 8); bn = 0;
+    if (bv > 0) while (bn < N - 1 && P[bn] != bv) bn++;
+    sum = 0;
+    for (double v : s) sum += v;
 }
 
 void addShifted(float* P, const float* aRe, const float* aIm, const float* bRe, const float* bIm, int N, int shift) {
     shift = ((shift % N) + N) % N;
     // P[n] += |a[n - shift] + b[n - shift]|^2
-    for (int n = 0; n < N; n++) {
-        int m = n - shift; if (m < 0) m += N;
-        const float x = aRe[m] + bRe[m], y = aIm[m] + bIm[m];
-        P[n] += x * x + y * y;
-    }
+    auto run = [&](int n0, int n1, int d) {
+        const float *ar = aRe + d, *ai = aIm + d, *br = bRe + d, *bi = bIm + d;
+        for (int n = n0; n < n1; n++) { const float x = ar[n] + br[n], y = ai[n] + bi[n]; P[n] += x * x + y * y; }
+    };
+    run(0, shift, N - shift);
+    run(shift, N, -shift);
 }
 }
 
@@ -211,11 +227,13 @@ int GnssAcq::work(const GnssBand& band, int units, const std::function<bool(int)
         for (int k = 0; k < blocks; k++) {
             const Spec& sp = data_[(size_t)d * blocks + k];
             // Y[f] = X[f + q] * conj(C[f])
-            for (int g0 = 0; g0 < N_; g0++) {
-                int g = g0 + sh; if (g >= N_) g -= N_;
-                tmpRe_[g0] = sp.re[g] * cr[g0] + sp.im[g] * ci[g0];
-                tmpIm_[g0] = sp.im[g] * cr[g0] - sp.re[g] * ci[g0];
-            }
+            float *tr = tmpRe_.data(), *ti = tmpIm_.data();
+            auto run = [&](int g0, int g1, int d) {
+                const float *xr = sp.re.data() + d, *xi = sp.im.data() + d;
+                for (int g = g0; g < g1; g++) { tr[g] = xr[g] * cr[g] + xi[g] * ci[g]; ti[g] = xi[g] * cr[g] - xr[g] * ci[g]; }
+            };
+            run(0, N_ - sh, sh);
+            run(N_ - sh, N_, sh - N_);
             fftSplit(tmpRe_.data(), tmpIm_.data(), cfg_.fftLog2, true);
             used++;
             if (!cfg_.coherentPairs) { addPower(P, tmpRe_.data(), tmpIm_.data(), N_, (int)std::lround(k * drift)); continue; }
@@ -224,7 +242,7 @@ int GnssAcq::work(const GnssBand& band, int units, const std::function<bool(int)
         }
         float bv = 0; int bn = 0;
         double sum = 0;
-        for (int n = 0; n < N_; n++) { sum += P[n]; if (P[n] > bv) { bv = P[n]; bn = n; } }
+        peakAndSum(P, N_, bv, bn, sum);
         sumP_ += sum;
         cnt_ += N_;
         if (needRight_) { rightVal_ = P[bestN_]; hasRight_ = true; needRight_ = false; }
@@ -289,7 +307,12 @@ bool GnssAcq::confirm(const GnssBand& band, int prn, double fd, int hitBlocks, G
     }
     float best = 0; int bd = 0, bn = 0;
     double sum = 0;
-    for (int d = 0; d < 3; d++) for (int n = 0; n < N_; n++) { sum += P[d][n]; if (P[d][n] > best) { best = P[d][n]; bd = d; bn = n; } }
+    for (int d = 0; d < 3; d++) {
+        float v; int at; double s;
+        peakAndSum(P[d].data(), N_, v, at, s);
+        sum += s;
+        if (v > best) { best = v; bd = d; bn = at; }
+    }
     const double mean = sum / (3.0 * N_);
     const float ratio = (float)(best / std::max(mean, 1e-30));
     const double thr = gammaThreshold(cfg_.coherentPairs ? K2 / 2 : K2, std::max(1e-3, cfg_.pfa) / (3.0 * N_ / 4.0));

@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 
 /**
  * The walk in progress. It lives in memory only (never written to disk, never sent anywhere: location stays on the device) and outlives
- * the panel, so switching tabs does not lose the walk. All calls are on the main thread.
+ * the screen, so leaving it does not lose the walk. All calls are on the main thread.
  */
 object WalkSession {
     /** Bumped on every change so composables can re-read the lists. */

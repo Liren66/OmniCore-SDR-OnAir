@@ -172,11 +172,10 @@ namespace {
 // codeword table: kEnc[cr][nibble]
 const uint8_t (*encTable())[16] {
     static uint8_t t[9][16];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         for (int cr = 5; cr <= 8; cr++) for (int v = 0; v < 16; v++) t[cr][v] = hammingEncode((uint8_t)v, cr);
-        init = true;
-    }
+        return true;
+    }();
     return t;
 }
 } // namespace
@@ -353,7 +352,9 @@ void TxFrame::render(cf32* out, size_t n, double t0, double rate) const {
     const double sfdEnd = (P + 4.25) * N;
     const double dataStart = sfdEnd + sfdExtraSymbols(p.sf) * N;
     const double total = dataStart + (double)data.size() * N;
-    const int sw1 = syncSymbol(p.syncWord, 0, p.sf), sw2 = syncSymbol(p.syncWord, 1, p.sf);
+    const bool directSync = p.syncBins[0] >= 0 && p.syncBins[0] < N && p.syncBins[1] >= 0 && p.syncBins[1] < N;
+    const int sw1 = directSync ? p.syncBins[0] : syncSymbol(p.syncWord, 0, p.sf);
+    const int sw2 = directSync ? p.syncBins[1] : syncSymbol(p.syncWord, 1, p.sf);
     // the first sample inside the frame
     size_t k0 = 0;
     if (t0 < startSec) {

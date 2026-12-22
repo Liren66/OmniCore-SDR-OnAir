@@ -1,6 +1,6 @@
 # Messages: the decoded-message database
 
-View > Messages opens one searchable store of everything the decoders heard: ADS-B, ACARS, VDL2, HFDL, pagers, AIS, APRS, radiosondes, LoRa, BLE, drone ID and DSC.
+Decode > Messages opens one searchable store of everything the decoders heard: ADS-B, ACARS, VDL2, HFDL, pagers, AIS, APRS, radiosondes, LoRa, BLE, drone ID and DSC.
 It is a SQLite file, `<data folder>/messages/messages.db`, with full-text search (words are ANDed, `word*` is a prefix), filters for mode, identity, time range and
 "with position", and a timeline (newest first, 300 per page).
 

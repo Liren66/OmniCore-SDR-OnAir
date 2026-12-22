@@ -4,6 +4,9 @@
 // The screen reader tree (#667): ImGui items -> nodes (role, name, value, states), node ids, the change hash and the focus (app/ui/a11y_tree.h).
 #include "ui/a11y_tree.h"
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
 using namespace a11y;
 static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { failures++; std::printf("FAIL line %d: ", __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
@@ -112,6 +115,17 @@ int main() {
     CHECK(focusNode(t, 4242) == kRootId, "an unknown item");
     CHECK(focusNode(t, 0) == kRootId, "no focus");
 
+    {   // #809: on macOS the focus forwarder may be added to the window class once per process (a second call aborts), and a window the
+        // system observes (Touch Bar Macs) gets no adapter, so adapterCreate runs again every frame: the patch is guarded and the view checked first
+        std::ifstream in(std::string(DECT2_SOURCE_DIR) + "/app/ui/a11y_tree.cpp");
+        std::stringstream ss; ss << in.rdbuf();
+        const std::string src = ss.str();
+        const size_t call = src.find("accesskit_macos_add_focus_forwarder_to_window_class(");
+        const size_t guard = src.rfind("if (!patched)", call), seen = src.find("a11yCocoaViewObserved(w)");
+        CHECK(call != std::string::npos && guard != std::string::npos && call - guard < 40, "the focus forwarder is added once (if (!patched))");
+        CHECK(seen != std::string::npos && seen < call && src.find("if (observed) return;") < seen, "an observed view is checked before the patch and not again");
+        CHECK(src.find("accesskit_macos_add_focus_forwarder_to_window_class(", call + 1) == std::string::npos, "one call site");
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("a11y_tree: all passed\n");
     return 0;

@@ -44,7 +44,7 @@ running on a computer (see Tests), not against a radio.
 - Credits: the MeshCore row in THIRD_PARTY.md and in the in-app credits now names the node and transmitter. MeshCore is MIT
   (GPL-3 compatible). No firmware code is in OnAir.
 
-### Notes on the owner's request
+### Notes on the presets
 
 - "EU 869.525 MHz": that is MeshCore's old EU/UK preset (SF11, 250 kHz), now listed as "EU/UK (Deprecated)". The current standard is
   "EU/UK (Narrow)" at 869.618 MHz, so Join uses that. The old preset can still be chosen from the preset list in Settings, or set under

@@ -107,6 +107,8 @@ public:
     void setPhase(size_t step) { step_ = step; }   // start inside the puncturing pattern (tests the receiver's phase search)
     // `bits` are info bits (one per byte); returns punctured coded bits (one per byte)
     void encode(const std::vector<uint8_t>& bits, std::vector<uint8_t>& coded);
+    // the same into `coded`, which has room for 2 n + 1 values; returns how many it wrote (a frame can be encoded in pieces)
+    size_t encode(const uint8_t* bits, size_t n, uint8_t* coded);
 private:
     int rate_;
     unsigned reg_ = 0;

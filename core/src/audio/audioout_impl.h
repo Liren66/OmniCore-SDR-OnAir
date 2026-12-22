@@ -4,6 +4,8 @@
 // Shared state of the audio output: the lock-free ring buffer and the playback bookkeeping. A platform backend (CoreAudio, miniaudio)
 // calls render() from its real-time callback.
 #pragma once
+#include "dect2/audio/audio_stall.h"
+#include <mutex>
 #include "dect2/audio/audioout.h"
 #include "dect2/audio/audiolevel.h"
 #include "dect2/audio/audio_cleanup.h"
@@ -21,6 +23,10 @@ struct AudioOut::Impl {
     void* backend = nullptr;          // owned by the backend implementation
     void* backendAux = nullptr;       // CoreAudio: the rate-conversion state of the render callback
     int backendKind = 0;              // 1 our own backend, 2 the miniaudio fallback (Windows, Linux)
+    bool silentDevice = false;        // the backend could only open miniaudio's silent stand-in
+    std::atomic<uint64_t> renders{0}; // render() calls: a stream that stops asking for sound is dead (audio_stall.h)
+    AudioStallWatch stall;            // write() thread
+    std::mutex backendMx;             // the backend's start / stop / reopen
     int channels = 2;                 // per frame in `ring` and in render()'s output (2, 6 or 8)
     std::vector<float> ring;          // interleaved, `channels` per frame
     size_t frames = 0;                // ring capacity in frames (power of two)
@@ -37,6 +43,8 @@ struct AudioOut::Impl {
     std::atomic<bool> muted{false};
     std::atomic<int> underruns{0};
     std::atomic<int> startThreshold{14400};
+    std::atomic<bool> receive{false}; // AudioOut::setReceiveRole
+    std::atomic<int> rate{48000};     // frames per second in `ring`
     std::atomic<bool> playing{false};
     std::atomic<bool> flushReq{false};
     // bitstream passthrough: IEC 61937 words queued by writeIec(), played by the bitstream thread (audioout.cpp) in step with the PCM clock

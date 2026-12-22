@@ -68,7 +68,7 @@ void Deframer::configure(uint64_t sync, int syncBits, int frameBits, int tolAcq,
     reset();
 }
 
-void Deframer::reset() { lock_ = false; inv_ = false; pos_ = 0; misses_ = 0; sr_ = 0; hits = 0; pending_ = false; }
+void Deframer::reset() { lock_ = false; inv_ = false; pos_ = 0; misses_ = 0; sr_ = 0; hits = 0; pending_ = false; proven_ = false; }
 
 void Deframer::start() {
     std::fill(frame_.begin(), frame_.end(), 0);
@@ -91,6 +91,15 @@ void Deframer::pushSlow(int bit) {
     if (lock_) {
         if (++pos_ < syncBits_) return;
         const int m = std::min(e, ei);
+        if (confirm_ && !proven_) {
+            // Noise holds a word within tolAcq_ errors several times a second, and one more within tolTrack_ a frame later often enough to
+            // give a false frame every few minutes. The two counted together make that a matter of days.
+            if (m + acqErr_ <= tolTrack_) proven_ = true;
+            else { lock_ = false; pos_ = 0; pending_ = false; }
+        }
+    }
+    if (lock_) {
+        const int m = std::min(e, ei);
         if (m <= tolTrack_) {
             if (pending_ && onFrame) onFrame(held_.data());
             pending_ = false;
@@ -101,7 +110,7 @@ void Deframer::pushSlow(int bit) {
         start();   // keep flywheeling on the expected frame position
         return;
     }
-    if (e <= tolAcq_ || ei <= tolAcq_) { lock_ = true; inv_ = ei < e; hits++; misses_ = 0; pending_ = false; start(); }
+    if (e <= tolAcq_ || ei <= tolAcq_) { lock_ = true; inv_ = ei < e; proven_ = false; acqErr_ = std::min(e, ei); hits++; misses_ = 0; pending_ = false; start(); }
 }
 
 // ------------------------------------------------------------ TIP / HIRS

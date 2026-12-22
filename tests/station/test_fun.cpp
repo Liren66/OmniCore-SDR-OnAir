@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Surprise me, rare catches, the dossier and plain-English messages.
+// Rare catches, the dossier and plain-English messages.
 #include "dect2/station/fun.h"
 #include <cstdio>
 #include <map>
@@ -12,21 +12,6 @@ static int fails = 0;
 
 static msgdb::Record rec(double t, const char* mode, const char* ident, const char* extra = "") {
     msgdb::Record r; r.time = t; r.mode = mode; r.type = "x.m"; r.ident = ident; r.extra = extra; return r;
-}
-
-static void testSurprise() {
-    CHECK(surprise({}, 1) == -1);
-    CHECK(surprise({{false, false}, {false, true}}, 1) == -1);
-    CHECK(surprise({{false, false}, {true, false}, {false, false}}, 12345) == 1);
-    // the same seed gives the same choice; the weights hold over many seeds
-    std::vector<SurpriseMode> m = {{true, true}, {true, false}, {false, false}};
-    CHECK(surprise(m, 7) == surprise(m, 7));
-    int count[3] = {};
-    for (uint32_t s = 0; s < 40000; s++) { int r = surprise(m, s); CHECK(r >= 0 && r < 2); if (r >= 0) count[r]++; }
-    CHECK(count[2] == 0);
-    const double ratio = (double)count[1] / count[0];
-    printf("  unheard / heard picks: %.2f\n", ratio);
-    CHECK(ratio > 2.5 && ratio < 3.5);
 }
 
 static void testRare() {
@@ -83,7 +68,7 @@ static void testPlain() {
 }
 
 int main() {
-    testSurprise(); testRare(); testDossier(); testPlain();
+    testRare(); testDossier(); testPlain();
     if (fails) { printf("%d failures\n", fails); return 1; }
     printf("fun ok\n");
     return 0;

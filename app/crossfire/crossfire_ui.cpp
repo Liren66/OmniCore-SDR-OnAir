@@ -4,6 +4,7 @@
 // TBS Crossfire screens (receive only, identification and measurements only): the links recognised, with the band, the hop channels heard, the packet rate
 // and the signal level. The Crossfire radio protocol is not published, so no packet is decoded.
 #include "app.h"
+#include "../ui/typography.h"
 #include "i18n/i18n.h"
 #include "../rclink/rc_chart.h"
 #include "dect2/common/time_fmt.h"
@@ -45,7 +46,7 @@ void banner(App& a) {
     char cl[40]; snprintf(cl, sizeof cl, "%s##xfclr", tr("Clear"));
     if (ImGui::Button(cl)) a.engine.crossfire().clearResults();
     flowNext(10 * gUi);
-    if (ImGui::CollapsingHeader(trw("About this mode"))) {
+    if (typo::collapsingHeader(trw("About this mode"))) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%s", tr("Identification and measurements only: the Crossfire radio protocol is not published, so no packet is decoded and nothing is shown of what the link carries. A link is named only when its hop pattern matches the 150 Hz mode. Use a capture of at least 6 Msps so enough hop channels are heard."));
         ImGui::PopTextWrapPos();

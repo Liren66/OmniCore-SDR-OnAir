@@ -8,6 +8,7 @@
 #include "dect2/common/inflate.h"
 #include "dect2/winlink/lzhuf.h"
 #include "dect2/winlink/wl_gzip.h"
+#include <random>
 #include <cstring>
 
 using namespace wltest;

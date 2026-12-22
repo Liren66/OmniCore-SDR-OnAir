@@ -4,12 +4,12 @@
 // HFDL screens: the message log with a filter and a detail pane (ACARS text), a map of the ground stations and the aircraft positions,
 // the aircraft, the ground stations with their status, the channel list with its activity, and the range plot (furthest position report
 // per bearing from the receiver). Band presets in the tuner.
+#include "dect2/common/incognito.h"
 #include "acars/acars_wx_ui.h"
 #include "dect2/common/time_fmt.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/kit.h"
-#include "ui/kit/mode_panel.h"
 #include "../adsb/adsb_map.h"
 #include "app.h"
 #include "map/pos_predict.h"
@@ -225,7 +225,7 @@ void learnerTick(App& a) {
     for (const auto& r : L.rows()) sq += (uint64_t)r.squitters;
     if (sq == savedSquitters) return;
     savedSquitters = sq;
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(path, std::ios::binary | std::ios::trunc);
     f << L.save();
 }
 
@@ -502,7 +502,7 @@ void mapSide(App& a) {
             if (!L.note.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", L.note.c_str()); ImGui::PopTextWrapPos(); }
         }
     }
-    if (c->hasPos) kv("range", "%s%s", rangeText(*c).c_str(), receiverLocationSet() ? "" : " (set my location in View > Map)");
+    if (c->hasPos) kv("range", "%s%s", rangeText(*c).c_str(), receiverLocationSet() ? "" : " (set my location in Decode > Map)");
     if (!c->posKind.empty()) kv("source", "%s, %s ago", c->posKind.c_str(), ago(t.nowSec, c->posTime).c_str());
     kv("station", "%s%s", gsLabel(c->gsId).c_str(), c->loggedOn ? ", logged on" : "");
     kv("messages", "%u, last %s ago on %.0f kHz", c->messages, ago(t.nowSec, c->lastHeardSec).c_str(), c->freqHz / 1e3);
@@ -815,16 +815,6 @@ bool hfdlEstimatedPosition(uint32_t key, double now, double& lat, double& lon, d
 // For the map upload (app/map/map_send.cpp)
 derivedkin::Info hfdlKinematics(const dect2::HfdlAircraft& c, double now) { return kinOf(c, now); }
 
-// ---------------------------------------------------------------- the Simple view (ui/kit/mode_panel.h)
-
-// the live messages and the ground stations side by side (the aircraft are the list on the right), the band and channel controls above them (closed: they are in the Tuner panel too)
-static void command(App& a) {
-    loadState();
-    kit::modeHeader({35, "HFDL", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (kit::collapsingSection(tr("Band and channels"), false)) { bool retune = false; tuner(a, retune); }
-    modepanel::panes({{"##hfdlmsgs", tr("Messages"), [&a] { messageView(a); }, 1.7f, 240.f},
-                      {"##hfdlgs", tr("Ground stations"), [&a] { stationView(a); }, 1.f, 200.f}}, 360.f);
-}
 
 extern const ModeUi kHfdlUi;
 const ModeUi kHfdlUi = {
@@ -840,5 +830,4 @@ const ModeUi kHfdlUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

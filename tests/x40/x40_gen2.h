@@ -4,6 +4,7 @@
 // Test signals for the second block of 4.0 signal modes (families 886 and up). Generators exist only in the tests; none is reachable from the transmit side.
 #pragma once
 #include "x40_gen.h"
+#include <random>
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -263,15 +264,20 @@ struct JamGen {
     }
     void render(size_t i0, size_t n, cf32* out) {
         const double A = std::sqrt(2.0 * std::pow(10.0, j.jamDb / 10));
+        // the narrowband jammer's tones as rotating phasors, set exactly at the start of each block (48 cos and sin a sample were a third of x40_gnssjam)
+        std::vector<std::complex<double>> z, w;
+        if (j.kind == Jam::Narrow)
+            for (size_t k = 0; k < tf.size(); k++) { z.push_back(std::polar(1.0, 2 * kPi * tf[k] * ((double)i0 / fs) + tp[k])); w.push_back(std::polar(1.0, 2 * kPi * tf[k] / fs)); }
         for (size_t i = 0; i < n; i++) {
             const double t = (i0 + i) / fs;
             cf32 v = cg(rn, 1, 1);
             if (t >= j.fromSec && t < j.toSec) {
                 if (j.kind == Jam::Cw) v += (float)A * cf32((float)std::cos(2 * kPi * j.centerHz * t), (float)std::sin(2 * kPi * j.centerHz * t));
-                else if (j.kind == Jam::Narrow) { cf32 a(0, 0); for (size_t k = 0; k < tf.size(); k++) a += cf32((float)std::cos(2 * kPi * tf[k] * t + tp[k]), (float)std::sin(2 * kPi * tf[k] * t + tp[k])); v += (float)(A / std::sqrt((double)tf.size())) * a; }
+                else if (j.kind == Jam::Narrow) { cf32 a(0, 0); for (size_t k = 0; k < z.size(); k++) a += cf32((float)z[k].real(), (float)z[k].imag()); v += (float)(A / std::sqrt((double)tf.size())) * a; }
                 else if (j.kind == Jam::Chirp) { const double fr = std::fmod(t, j.periodSec) / j.periodSec; const double fi = j.centerHz - j.spanHz / 2 + j.spanHz * fr; phase += 2 * kPi * fi / fs; v += (float)A * cf32((float)std::cos(phase), (float)std::sin(phase)); }
                 else if (j.kind == Jam::Wide) v += (float)(std::sqrt(std::pow(10.0, j.jamDb / 10))) * cg(rn, 1, 1);
             }
+            for (size_t k = 0; k < z.size(); k++) z[k] *= w[k];
             out[i] = v;
         }
     }

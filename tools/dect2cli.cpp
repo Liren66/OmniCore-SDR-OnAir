@@ -4,6 +4,7 @@
 // Headless receiver: prints sync / L1 telemetry once per second. Useful for bring-up and logs.
 //   dect2cli --hackrf [--freq MHz] [--lna dB] [--vga dB] [--amp] [--bw MHz] [--secs N]
 //   dect2cli --list-devices   (index, driver, name, serial and antenna of every radio found, then exit)
+//   dect2cli --args "type=my_plugin" ...   (UHD device arguments: a USRP or UHD plugin that UHD finds only with them is listed too)
 //   dect2cli --device <index|serial|name part> [--antenna A|B|...] ...   (a radio other than the first: "--device 171007A210 --antenna A", "--device \"RSP2 antenna A\"", "--device 1"; --hackrf stays as it was)
 //   dect2cli --file path.cs8 --rate Msps [--format cs8|cu8|cf32] [--bw MHz] [--secs N]
 //   dect2cli ... --rate Msps   (a live radio too: the radio runs at that rate instead of the mode's own; capped at the radio's maximum)
@@ -95,6 +96,8 @@ int main(int argc, char** argv) {
         else if (a == "--list-devices") listDevices = true;
         else if (a == "--device") devSel = next();
         else if (a == "--antenna") devAntenna = next();
+        else if (a == "--args") dect2::setUhdExtraArgs(next());   // #946: UHD device arguments ("type=my_plugin"), also --args=...
+        else if (a.rfind("--args=", 0) == 0) dect2::setUhdExtraArgs(a.substr(7));
         else if (a == "--radio") { const std::string kv = next(); const auto eq = kv.find('='); if (eq != std::string::npos) tune.radio[kv.substr(0, eq)] = kv.substr(eq + 1); }   // a setting of the radio, e.g. --radio iqformat=cs8 (PlutoSDR with Tezuka), --radio ppm=-3
         else if (a == "--atv-fm") atvFm = true;
         else if (a == "--isdbt-bw") { const std::string v = next(); const int b = atoi(v.c_str()); isdbtBw = v == "auto" ? 0 : b == 7 || b == 8 ? b : 6; }   // with --standard isdbt: channel width 6, 7, 8 MHz (the Maldives) or auto

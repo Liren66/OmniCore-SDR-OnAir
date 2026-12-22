@@ -70,6 +70,7 @@ public:
     const MotStats& stats() const { return stats_; }
     // The directory last received (directory mode): the objects it announces, in order
     const std::vector<MotObject>& directory() const { return dirList_; }
+    size_t receivedInDirectory() const;   // complete bodies for the current directory headers
 
 private:
     struct Obj {
@@ -90,7 +91,8 @@ private:
     std::deque<uint16_t> order_;
     struct Dir { std::map<int, std::vector<uint8_t>> parts; int last = -1; uint16_t tid = 0; bool have = false; std::vector<uint8_t> raw; };
     Dir dir_;
-    std::map<uint16_t, std::vector<uint8_t>> dirEntries_;   // transport id -> header bytes, from the last directory
+    struct DirEntry { std::vector<uint8_t> raw; bool received = false; };
+    std::map<uint16_t, DirEntry> dirEntries_;   // transport id -> header and completion, even after assembly buffers are evicted
     std::vector<MotObject> dirList_;
     MotStats stats_;
 };

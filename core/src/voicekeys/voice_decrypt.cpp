@@ -3,6 +3,7 @@
 
 // Per-call voice decryption (see voice_decrypt.h). Applies a user key's keystream to the voice-frame bits. No key search or recovery.
 #include "dect2/voicekeys/voice_decrypt.h"
+#include "dect2/voicekeys/hytera.h"
 #include <algorithm>
 #include <cstring>
 
@@ -141,6 +142,27 @@ Lookup lookupForCall(const CallKeyInfo& info, bool encrypted, int frameBits, con
     out.status = out.decryptor->status();
     out.keyName = k.name;
     return out;
+}
+
+void dmrRc4Superframe(const uint8_t key5[5], uint32_t mi, uint8_t out[kDmrRc4SuperframeBytes]) {
+    const uint8_t k[9] = {key5[0], key5[1], key5[2], key5[3], key5[4], (uint8_t)(mi >> 24), (uint8_t)(mi >> 16), (uint8_t)(mi >> 8), (uint8_t)mi};
+    Rc4 rc;
+    rc.setKey(k, sizeof k);
+    rc.discard(256);
+    rc.keystream(out, kDmrRc4SuperframeBytes);
+}
+
+uint32_t dmrRc4NextMi(uint32_t mi) {
+    uint64_t l = mi;
+    for (int i = 0; i < 32; i++) l = ((l << 1) | (((l >> 31) ^ (l >> 3) ^ (l >> 1)) & 1)) & 0xFFFFFFFFull;
+    return (uint32_t)l;
+}
+
+bool dmrRc4ApplyFrame(const uint8_t ks[kDmrRc4SuperframeBytes], int f, uint8_t d49[49]) {
+    if (f < 0 || f >= 18 || hyteraIsSilence(d49) || hyteraIsZeroFrame(d49)) return false;
+    const uint8_t* b = ks + 7 * f;
+    for (int i = 0; i < 49; i++) d49[i] ^= (b[i >> 3] >> (7 - (i & 7))) & 1;
+    return true;
 }
 
 } // namespace voicekeys

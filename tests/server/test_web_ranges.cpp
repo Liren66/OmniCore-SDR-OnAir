@@ -3,7 +3,7 @@
 
 // OnAir Web frequency ranges (server/web/web_ranges.*): parsing with units, merging (overlap, adjacent, nested), the allow / block rules
 // (block inside allow, mode lists, per listener class), the passband containment with its guard margin, the capture-edge rule, snapping,
-// spectrum masking, the presets and the settings round trip. UNRUN when written: the host was on battery (see docs/PATHWAY.md).
+// spectrum masking, the presets and the settings round trip. UNRUN when written: the host was on battery.
 #include "../../server/web/web_ranges.h"
 #include "server_config.h"
 #include <cmath>

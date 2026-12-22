@@ -12,7 +12,7 @@ Round-4 items 6, 14 and 35 (scratchpad r4-per-mode list). Branch feat39-r4.
   - lat and lon, from the locator. Messages like RR73 are not read as a locator.
   - the logbook's marks: new_dxcc, new_dxcc_band, new_grid, new_grid_band, worked and worked_band
 - Events are only built when something wants them: an automation, Integrations or the message database.
-- **Message history**: the message database (View > Messages) now also keeps the `ham`, `sensor`, `broadcast` and `image` families. "Search everything heard" and the dossier find "where did I hear LY2XX". A call is stored at most once a minute.
+- **Message history**: the message database (Decode > Messages) now also keeps the `ham`, `sensor`, `broadcast` and `image` families. "Search everything heard" and the dossier find "where did I hear LY2XX". A call is stored at most once a minute.
 - **JTAlert-style recipes**, off by default:
   - **New DXCC heard**: notify and sound, once per entity every 30 minutes
   - **New on this band**: a CQ from an entity not worked on this band

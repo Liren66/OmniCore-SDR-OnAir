@@ -9,6 +9,7 @@
 // step (0.5 dB), DAB_SENS_TOP the first SNR (14 dB).
 #include "dect2/dab/dab.h"
 #include "dect2/dab/dab_gen.h"
+#include "dect2/dsp/gen_util.h"
 #include "../common/jobs.h"
 #include <algorithm>
 #include <atomic>
@@ -39,7 +40,6 @@ struct Cond {
 struct Channel {
     const Cond& c;
     std::mt19937 rng;
-    std::normal_distribution<float> g{0.f, 1.f};
     std::vector<double> amp;
     std::vector<std::vector<double>> f, ph;
     std::vector<cf32> hist;
@@ -77,8 +77,10 @@ struct Channel {
             }
             cf32 s(0, 0);
             for (size_t k = 0; k < c.taps.size(); k++) s += h[k] * ext[(size_t)maxDelay + i - (size_t)c.taps[k].delay];
-            x[i] = s + cf32(sigma * g(rng), sigma * g(rng));
+            x[i] = s;
         }
+        // the noise in blocks (the same values as one normal draw at a time, several times faster: it was a tenth of this test)
+        dect2::genutil::PortableNormal(sigma).add(x.data(), x.size(), rng);
         if (maxDelay > 0) hist.assign(ext.end() - maxDelay, ext.end());
         t += x.size();
     }

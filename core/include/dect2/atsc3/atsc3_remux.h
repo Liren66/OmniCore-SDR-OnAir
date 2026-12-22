@@ -39,6 +39,9 @@ public:
     int streamCount() const;           // streams in the output, 0 until the header is written
     bool started() const;
     size_t componentCount() const;     // the components of the service now (those of an earlier service are gone)
+    // components of earlier services that still hold their demuxer (FFmpeg's buffers): freed once their thread has ended and the output
+    // runs for a later service, so changing services often does not add up
+    size_t heldRetired() const;
     // Codecs that could not be put into the output (for example AC-4 audio), by name; those components are dropped.
     std::vector<std::string> droppedCodecs() const;
 

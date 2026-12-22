@@ -6,7 +6,9 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/cell/cell_dsp.h"
 #include "dect2/gsmr/gsmr_phy.h"
+#include "dect2/dsp/fir_dot.h"
 #include "dect2/source/source.h"
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -98,7 +100,11 @@ public:
             Bts b;
             b.c = gsmrTestCell(scene_, i);
             b.offHz = gsmrArfcnHz(b.c.arfcn) - kGsmrTestCentreHz;
-            b.rs.reset(new cell::Resampler(std::min(0.5, 0.5 * out_ / gsmr::kNativeRate) * 0.95));
+            const double cut = std::min(0.5, 0.5 * out_ / gsmr::kNativeRate) * 0.95;
+            b.rs.reset(new cell::Resampler(cut));
+            // the polyphase bank when the rate ratio is rational: one dot product per output sample instead of two table rows blended
+            b.polyOk = b.poly.build(cut, gsmr::kNativeRate / out_);
+            if (b.polyOk) { b.ipos = b.poly.H; b.pos = b.poly.H; }
             b.fn = b.c.fn0;
             b.skip = b.c.phase;
             bts_.push_back(std::move(b));
@@ -110,57 +116,88 @@ public:
     double sampleRate() const override { return out_; }
     void generate(cf32* o, size_t n) override {
         for (size_t i = 0; i < n; i++) o[i] = 0;
-        std::vector<cf32> tmp(n);
+        if (tmp_.size() < n) tmp_.resize(n);
+        cf32* tmp = tmp_.data();
         const double step = gsmr::kNativeRate / out_;
         for (auto& b : bts_) {
             const int H = b.rs->halfLen();
             size_t done = 0;
+            if (b.polyOk) {
+                const int L2 = 4 * b.poly.H;   // floats: 2H interleaved samples
+                for (size_t k = 0; k < n; k++) {
+                    if (b.ipos + b.poly.H + 1 >= (long)b.buf.size()) { more(b); k--; continue; }
+                    tmp[k] = firDot(&b.poly.taps[(size_t)b.jph * (size_t)L2], &b.buf[(size_t)(b.ipos - b.poly.H + 1)], 2 * b.poly.H);
+                    b.jph += (int)b.poly.p;
+                    while (b.jph >= b.poly.q) { b.jph -= b.poly.q; b.ipos++; }
+                }
+                b.pos = (double)b.ipos + (double)b.jph / b.poly.q;
+                done = n;
+            }
             while (done < n) {
                 if (b.pos + H + 2 >= (double)b.buf.size()) { more(b); continue; }
                 const size_t fit = (size_t)std::floor(((double)b.buf.size() - H - 2 - b.pos) / step) + 1;
                 const size_t m = std::min(n - done, fit);
-                b.rs->run(b.buf.data(), b.buf.size(), b.pos, step, tmp.data() + done, m);
+                b.rs->run(b.buf.data(), b.buf.size(), b.pos, step, tmp + done, m);
                 b.pos += step * (double)m;
                 done += m;
             }
-            const double w = 2 * M_PI * b.offHz / out_;
-            for (size_t i = 0; i < n; i++) {
-                o[i] += tmp[i] * b.c.amp * cf32((float)std::cos(b.ph), (float)std::sin(b.ph));
-                b.ph = std::fmod(b.ph + w, 2 * M_PI);
-            }
+            mixAdd(tmp, o, n, 2 * M_PI * b.offHz / out_, b.ph, b.c.amp, true);
         }
+        if (cfo_ != 0) mixAdd(o, o, n, 2 * M_PI * cfo_ / out_, cph_, 1.f, false);
         dect2::normal_distribution<float> nd(0.f, 1.f);
-        const double wc = 2 * M_PI * cfo_ / out_;
-        for (size_t i = 0; i < n; i++) {
-            if (cfo_ != 0) { o[i] *= cf32((float)std::cos(cph_), (float)std::sin(cph_)); cph_ = std::fmod(cph_ + wc, 2 * M_PI); }
-            if (noise_ > 0) o[i] += cf32{noise_ * nd(rng_), noise_ * nd(rng_)};
-        }
+        if (noise_ > 0) for (size_t i = 0; i < n; i++) o[i] += cf32{noise_ * nd(rng_), noise_ * nd(rng_)};
     }
 
 private:
+    // o (+)= x * amp * e^(j ph), ph advancing by w a sample: a phasor per sample instead of cos / sin, anchored again every 4096 samples so
+    // that rounding never builds up (written out by hand: a std::complex product may go through the NaN-checking library call)
+    static void mixAdd(const cf32* x, cf32* o, size_t n, double w, double& ph, float amp, bool add) {
+        const double sr = std::cos(w), si = std::sin(w);
+        for (size_t i0 = 0; i0 < n; i0 += 4096) {
+            const size_t m = std::min<size_t>(4096, n - i0);
+            double rr = std::cos(ph), ri = std::sin(ph);
+            for (size_t i = 0; i < m; i++) {
+                const cf32 v = x[i0 + i];
+                const float fr = (float)rr * amp, fi = (float)ri * amp;
+                const cf32 y(v.real() * fr - v.imag() * fi, v.real() * fi + v.imag() * fr);
+                o[i0 + i] = add ? o[i0 + i] + y : y;
+                const double nr = rr * sr - ri * si;
+                ri = rr * si + ri * sr;
+                rr = nr;
+            }
+            ph = std::fmod(ph + w * (double)m, 2 * M_PI);
+        }
+    }
     struct Bts {
         GsmrCellCfg c;
         double offHz = 0, pos = 0, ph = 0;
         int skip = 0;
         uint32_t fn = 0;
         std::unique_ptr<cell::Resampler> rs;
+        cell::PolyResampler poly;
+        bool polyOk = false;
+        long ipos = 0;   // polyphase: the input sample c of the next output, and its phase j (tau = c + j / q)
+        int jph = 0;
         std::vector<cf32> buf;
     };
     static double gsmrArfcnHz(int n) { return (935.0 + 0.2 * (n - 1024)) * 1e6; }
     void more(Bts& b) {
-        const long keep = std::max(0L, (long)std::floor(b.pos) - b.rs->halfLen() - 2);
-        if (keep > 0) { b.buf.erase(b.buf.begin(), b.buf.begin() + keep); b.pos -= (double)keep; }
+        const int H = b.polyOk ? b.poly.H : b.rs->halfLen();
+        const long keep = std::max(0L, (long)std::floor(b.pos) - H - 2);
+        if (keep > 0) { b.buf.erase(b.buf.begin(), b.buf.begin() + keep); b.pos -= (double)keep; b.ipos -= keep; }
         constexpr int kChunk = 51;   // one multiframe at a time
         std::vector<cf32> f = gsmr::btsFrames(b.c, b.fn, kChunk);
         b.fn = (b.fn + kChunk) % (26 * 51 * 2048);
         size_t from = 0;
         if (b.skip > 0) { from = (size_t)b.skip; b.skip = 0; }
+        if (b.polyOk && b.buf.empty()) b.buf.assign((size_t)H, cf32(0.f, 0.f));   // the polyphase start: H zeros of history, like the table version's edge
         b.buf.insert(b.buf.end(), f.begin() + (long)from, f.end());
     }
     double out_, cfo_, cph_ = 0;
     float noise_ = 0;
     int scene_ = 0;
     std::vector<Bts> bts_;
+    std::vector<cf32> tmp_;
     std::mt19937 rng_;
 };
 

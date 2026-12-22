@@ -106,6 +106,11 @@ const Row kRows[] = {
     {"/api/v1/volume", Ep::Volume, true},        {"/api/v1/mute", Ep::Mute, true},          {"/api/v1/recording/start", Ep::RecordStart, true},
     {"/api/v1/recording/stop", Ep::RecordStop, true}, {"/api/v1/rotator/goto", Ep::RotatorGoto, true}, {"/api/v1/rotator/stop", Ep::RotatorStop, true},
     {"/api/v1/tx", Ep::TxStatus, false}, {"/api/v1/tx/start", Ep::TxStart, true}, {"/api/v1/tx/stop", Ep::TxStop, true},
+    // the broadcast station behind the transmitter (tx/tx_station.h)
+    {"/api/v1/tx/station", Ep::TxStation, false}, {"/api/v1/tx/station/set", Ep::TxStation, true}, {"/api/v1/tx/station/events", Ep::TxStation, false},
+    {"/api/v1/tx/nowplaying", Ep::TxStation, true}, {"/api/v1/tx/songs/add", Ep::TxStation, true}, {"/api/v1/tx/songs/remove", Ep::TxStation, true},
+    {"/api/v1/tx/songs/move", Ep::TxStation, true}, {"/api/v1/tx/songs/clear", Ep::TxStation, true}, {"/api/v1/tx/songs/play", Ep::TxStation, true},
+    {"/api/v1/tx/songs/next", Ep::TxStation, true}, {"/api/v1/tx/songs/previous", Ep::TxStation, true},
     {"/api/v1/rotator/park", Ep::RotatorPark, true},
 };
 }

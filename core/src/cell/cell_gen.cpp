@@ -6,6 +6,7 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/cell/cell_asn.h"
 #include "dect2/cell/cell_dsp.h"
+#include "dect2/dsp/fir_dot.h"
 #include "dect2/source/source.h"
 #include <cmath>
 #include <random>
@@ -65,7 +66,12 @@ public:
         gc_ = cellTestCell(c.modeOpt[0]);
         native_ = cell::lteRate(cell::lteNfft(gc_.cell.nRb));
         step_ = native_ / out_;
-        rs_.reset(new cell::Resampler(std::min(0.5, 0.5 * out_ / native_) * 0.95));
+        const double cut = std::min(0.5, 0.5 * out_ / native_) * 0.95;
+        rs_.reset(new cell::Resampler(cut));
+        // the polyphase bank when the rate ratio is rational (it is for the usual rates): one plain dot product per output sample instead of
+        // two table rows blended
+        polyOk_ = poly_.build(cut, step_);
+        if (polyOk_) { ipos_ = poly_.H; pos_ = poly_.H; }
         cfo_ = c.cfoHz;
         const double occ = gc_.cell.nRb * 180e3;
         // the generator's rms is 0.2; noise over the whole output band for snrDb inside the carrier
@@ -78,6 +84,17 @@ public:
         size_t done = 0;
         dect2::normal_distribution<float> nd(0.f, 1.f);
         const int H = rs_->halfLen();
+        if (polyOk_) {
+            const int L2 = 4 * poly_.H;   // floats: 2H interleaved samples
+            for (size_t k = 0; k < n; k++) {
+                if (ipos_ + poly_.H + 1 >= (long)buf_.size()) { more(); k--; continue; }
+                o[k] = firDot(&poly_.taps[(size_t)jph_ * (size_t)L2], &buf_[(size_t)(ipos_ - poly_.H + 1)], 2 * poly_.H);
+                jph_ += (int)poly_.p;
+                while (jph_ >= poly_.q) { jph_ -= poly_.q; ipos_++; }
+            }
+            pos_ = (double)ipos_ + (double)jph_ / poly_.q;
+            done = n;
+        }
         while (done < n) {
             if (pos_ + H + 2 >= (double)buf_.size()) { more(); continue; }
             const size_t fit = (size_t)std::floor(((double)buf_.size() - H - 2 - pos_) / step_) + 1;
@@ -87,22 +104,37 @@ public:
             done += m;
         }
         const double w = 2 * M_PI * cfo_ / out_;
-        for (size_t i = 0; i < n; i++) {
-            o[i] *= cf32((float)std::cos(ph_), (float)std::sin(ph_));
-            ph_ = std::fmod(ph_ + w, 2 * M_PI);
-            if (noise_ > 0) o[i] += cf32{noise_ * nd(rng_), noise_ * nd(rng_)};
+        if (w != 0 || ph_ != 0) {
+            // a phasor per sample instead of cos / sin, anchored again every 4096 samples so that rounding never builds up
+            for (size_t i0 = 0; i0 < n; i0 += 4096) {
+                const size_t m = std::min<size_t>(4096, n - i0);
+                double rr = std::cos(ph_), ri = std::sin(ph_);
+                const double sr = std::cos(w), si = std::sin(w);
+                for (size_t i = 0; i < m; i++) {
+                    const cf32 v = o[i0 + i];
+                    const float fr = (float)rr, fi = (float)ri;
+                    o[i0 + i] = cf32(v.real() * fr - v.imag() * fi, v.real() * fi + v.imag() * fr);
+                    const double nr = rr * sr - ri * si;
+                    ri = rr * si + ri * sr;
+                    rr = nr;
+                }
+                ph_ = std::fmod(ph_ + w * (double)m, 2 * M_PI);
+            }
         }
+        if (noise_ > 0) for (size_t i = 0; i < n; i++) o[i] += cf32{noise_ * nd(rng_), noise_ * nd(rng_)};
     }
 
 private:
     void more() {
         // drop what is no longer needed, then add the next radio frame
-        const long keep = std::max(0L, (long)std::floor(pos_) - rs_->halfLen() - 2);
-        if (keep > 0) { buf_.erase(buf_.begin(), buf_.begin() + keep); pos_ -= (double)keep; }
+        const int H = polyOk_ ? poly_.H : rs_->halfLen();
+        const long keep = std::max(0L, (long)std::floor(pos_) - H - 2);
+        if (keep > 0) { buf_.erase(buf_.begin(), buf_.begin() + keep); pos_ -= (double)keep; ipos_ -= keep; }
         cell::LteGenCfg g = gc_;
         g.sfn0 = sfn_;
         sfn_ = (sfn_ + 1) & 1023;
         const std::vector<cf32> f = cell::lteGenerate(g, 1);
+        if (polyOk_ && buf_.empty()) buf_.assign((size_t)H, cf32(0.f, 0.f));   // the polyphase start: H zeros of history, like the table version's edge
         buf_.insert(buf_.end(), f.begin(), f.end());
     }
     double out_, native_ = 1, step_ = 1, pos_ = 0, cfo_ = 0, ph_ = 0;
@@ -110,6 +142,10 @@ private:
     int sfn_ = 0;
     cell::LteGenCfg gc_;
     std::unique_ptr<cell::Resampler> rs_;
+    cell::PolyResampler poly_;
+    bool polyOk_ = false;
+    long ipos_ = 0;   // polyphase: the input sample c of the next output, and its phase j (tau = c + j / q)
+    int jph_ = 0;
     std::vector<cf32> buf_;
     std::mt19937 rng_;
 };

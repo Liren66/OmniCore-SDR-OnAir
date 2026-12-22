@@ -23,8 +23,9 @@ If the plain wheel moving the dB range as well bothers you, set **Wheel -> Zoom 
 One row per modifier combination (none, Shift, Ctrl, Alt, Ctrl+Shift), one column for the spectrum and one for the waterfall. Each cell is
 one of:
 
-* **Zoom (frequency and level)**: the default plain wheel.
-* **Zoom the frequency only** / **Zoom the level / time only** (the dB axis of the spectrum, the time axis of a paused waterfall).
+* **Zoom the frequency only**: the default plain wheel over the spectrum (since 5.4), so the dB range you set stays.
+* **Zoom (frequency and level)**: the default plain wheel over the waterfall, and Ctrl over the spectrum.
+* **Zoom the level / time only** (the dB axis of the spectrum, the time axis of a paused waterfall): Alt over the spectrum.
 * **Tune by the step**: a notch tunes up or down by the tuning step (below). Several small trackpad movements add up to a step.
 * **Pan along the frequency**: slides the view sideways by a tenth of its width a notch.
 * **Scroll the waterfall back in time**: pauses the waterfall and scrolls through its rows (resume with the Paused button in the waterfall corner, or the pause key if you bound one).
@@ -53,7 +54,7 @@ A key is ignored while you type in a text field. Modifiers must match exactly: C
 
 ## Where it is saved
 
-In the preferences (`ctlKeys`, `ctlWhSpec`, `ctlWhWf`, `ctlStep`, `ctlNotch`), shared by all receivers, and included in Tools > Backup. Only
+In the preferences (`ctlKeys`, `ctlWhSpec`, `ctlWhWf`, `ctlStep`, `ctlNotch`), shared by all receivers, and included in Decode > Data and backup > Backup and restore. Only
 what differs from the defaults is written. The web client (OnAir Web) has its own input handling and is not affected.
 
 ## For developers

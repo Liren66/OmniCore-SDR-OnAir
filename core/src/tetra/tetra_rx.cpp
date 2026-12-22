@@ -900,6 +900,7 @@ struct TetraReceiver::Impl {
     uint64_t total = 0;
     double levelAcc = 0; uint64_t levelN = 0;
     double lastPubSec = -1;
+    tetra::SdsJoin sdsJoin;                  // #973: the parts of long text messages put back together
     int lastCallKind = 0, lastCallId = -1;   // the last D-RELEASE / D-ALERT / D-CALL-PROCEEDING logged (repeats of it are not logged again)
     // worker
     std::thread th;
@@ -1167,36 +1168,47 @@ struct TetraReceiver::Impl {
                 event(cb, sec);
             }
             for (const auto& c : m.cmce) {          // clear SDS and status: the message list, the positions on the map
-                tetra::SdsMsg sm;
-                const bool ok = c.bits.size() >= 5 && (tetra::parseSdsData(c.bits, sm) || tetra::parseStatus(c.bits, sm));
-                if (!ok || !sm.valid) continue;
-                TetraSdsRec r;
-                r.wallTime = (int64_t)time(nullptr); r.freqHz = freq; r.fromIssi = sm.callingIssi; r.toAddr = c.addr; r.kind = sm.kind; r.text = sm.text;
-                r.hasPos = sm.hasPos; r.lat = sm.lat; r.lon = sm.lon;
-                auto same = std::find_if(tel.sds.begin(), tel.sds.end(), [&](const TetraSdsRec& x) { return x.fromIssi == r.fromIssi && x.text == r.text && x.toAddr == r.toAddr; });
-                if (same != tel.sds.end()) { r.count = same->count + 1; tel.sds.erase(same); }
-                tel.sds.insert(tel.sds.begin(), std::move(r));
-                if (tel.sds.size() > 300) tel.sds.pop_back();
-                if (sm.hasPos) {   // the Map view: one entry per report; the same report heard again within 5 s (a repeat) is not a new point
-                    TetraPos pp;
-                    pp.wallTime = (int64_t)time(nullptr); pp.freqHz = freq; pp.toAddr = c.addr;
-                    pp.issi = sm.callingIssi >= 0 ? sm.callingIssi : sm.terminalIssi;
-                    pp.lat = sm.lat; pp.lon = sm.lon; pp.hasAlt = sm.hasAlt; pp.altM = sm.altM; pp.uncM = sm.horizUncM; pp.speedKmh = sm.speedKmh;
-                    pp.headingDeg = sm.headingDeg; pp.timeElapsed = sm.hasTimePos ? -1 : sm.timeElapsed; pp.pduType = sm.lipPdu; pp.reason = sm.reason; pp.source = sm.source;
-                    bool dup = false;
-                    for (size_t k = tel.positions.size(); k-- > 0 && !dup;) {
-                        const TetraPos& q = tel.positions[k];
-                        if (pp.wallTime - q.wallTime > 5) break;
-                        dup = q.issi == pp.issi && q.lat == pp.lat && q.lon == pp.lon && q.reason == pp.reason;
-                    }
-                    if (!dup) {
-                        tel.positions.push_back(std::move(pp));
-                        if (tel.positions.size() > kTetraPosMax) tel.positions.erase(tel.positions.begin(), tel.positions.begin() + (long)(tel.positions.size() - kTetraPosMax));
-                    }
+                tetra::SdsMsg part;
+                const bool ok = c.bits.size() >= 5 && (tetra::parseSdsData(c.bits, part) || tetra::parseStatus(c.bits, part));
+                if (!ok || !part.valid) continue;
+                // one part of a long message (#973): listed as it comes ("part 2 of 3"), and the whole message once the last part is in
+                std::vector<tetra::SdsMsg> msgs;
+                tetra::SdsMsg whole;
+                const bool joined = part.partKind && sdsJoin.add(part, c.addr, sec, whole);   // (the part's own text, before the label below)
+                if (part.partKind == 0 || part.partCount > 1) {
+                    msgs.push_back(part);
+                    if (part.partKind) msgs.back().text = "[" + part.source + "] " + part.text;
                 }
-                char b2[220];
-                snprintf(b2, sizeof b2, "SDS %s from %d to %d: %s", sm.kind.c_str(), sm.callingIssi, c.addr, sm.text.c_str());
-                event(b2, sec);
+                if (joined) msgs.push_back(std::move(whole));
+                for (const tetra::SdsMsg& sm : msgs) {
+                    TetraSdsRec r;
+                    r.wallTime = (int64_t)time(nullptr); r.freqHz = freq; r.fromIssi = sm.callingIssi; r.toAddr = c.addr; r.kind = sm.kind; r.text = sm.text;
+                    r.hasPos = sm.hasPos; r.lat = sm.lat; r.lon = sm.lon;
+                    auto same = std::find_if(tel.sds.begin(), tel.sds.end(), [&](const TetraSdsRec& x) { return x.fromIssi == r.fromIssi && x.text == r.text && x.toAddr == r.toAddr; });
+                    if (same != tel.sds.end()) { r.count = same->count + 1; tel.sds.erase(same); }
+                    tel.sds.insert(tel.sds.begin(), std::move(r));
+                    if (tel.sds.size() > 300) tel.sds.pop_back();
+                    if (sm.hasPos) {   // the Map view: one entry per report; the same report heard again within 5 s (a repeat) is not a new point
+                        TetraPos pp;
+                        pp.wallTime = (int64_t)time(nullptr); pp.freqHz = freq; pp.toAddr = c.addr;
+                        pp.issi = sm.callingIssi >= 0 ? sm.callingIssi : sm.terminalIssi;
+                        pp.lat = sm.lat; pp.lon = sm.lon; pp.hasAlt = sm.hasAlt; pp.altM = sm.altM; pp.uncM = sm.horizUncM; pp.speedKmh = sm.speedKmh;
+                        pp.headingDeg = sm.headingDeg; pp.timeElapsed = sm.hasTimePos ? -1 : sm.timeElapsed; pp.pduType = sm.lipPdu; pp.reason = sm.reason; pp.source = sm.source;
+                        bool dup = false;
+                        for (size_t k = tel.positions.size(); k-- > 0 && !dup;) {
+                            const TetraPos& q = tel.positions[k];
+                            if (pp.wallTime - q.wallTime > 5) break;
+                            dup = q.issi == pp.issi && q.lat == pp.lat && q.lon == pp.lon && q.reason == pp.reason;
+                        }
+                        if (!dup) {
+                            tel.positions.push_back(std::move(pp));
+                            if (tel.positions.size() > kTetraPosMax) tel.positions.erase(tel.positions.begin(), tel.positions.begin() + (long)(tel.positions.size() - kTetraPosMax));
+                        }
+                    }
+                    char b2[220];
+                    snprintf(b2, sizeof b2, "SDS %s from %d to %d: %s", sm.kind.c_str(), sm.callingIssi, c.addr, sm.text.c_str());
+                    event(b2, sec);
+                }
             }
             t->encryptedPdus += (uint64_t)m.encrypted;
             for (int k = 0; k < 8; k++) t->clearPdus += (uint64_t)m.byPd[k];
@@ -1224,8 +1236,10 @@ struct TetraReceiver::Impl {
                 for (const auto& o : tel.cells)
                     if (&o != t && o.mcc == t->mcc && o.mnc == t->mnc && o.colourCode == t->colourCode && std::fabs(o.freqHz - t->mainHz) < dm) nearer = true;
                 const bool wasMain = t->isMain;
-                t->isMain = center <= 0 || dm < 8e3 || (dm < 60e3 && !nearer);
-                if (t->isMain) t->nominalHz = t->mainHz;
+                // a whole number of 25 kHz channels away is another carrier of the cell, not a clock error: it keeps its own frequency (#836)
+                const bool otherChannel = std::fabs(dm - 25e3 * std::round(dm / 25e3)) < 5e3;
+                t->isMain = center <= 0 || dm < 8e3 || (dm < 60e3 && !otherChannel && !nearer);
+                t->nominalHz = t->isMain ? t->mainHz : freq;
                 t->cfoHz = center > 0 ? freq - t->nominalHz : d.cfoHz;
                 if (t->isMain && !wasMain && center > 0 && dm >= 3e3) {
                     snprintf(b, sizeof b, "%s: heard %.1f kHz from the frequency the cell announces: the radio's frequency is about %.0f ppm off",

@@ -14,11 +14,14 @@
 #include "../app.h"
 #include "../ui/view_switch.h"
 #include "../ui/view_switch_ui.h"
+#include "dect2/net/netgate.h"
+#include "dect2/tx/tx_station.h"
 #include "dect2/common/diag.h"
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/tv/videogen.h"
 #include "dect2/general/general_rx.h"
 #include <algorithm>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +30,7 @@
 using namespace dect2;
 
 #include "tx_state.h"
+#include "../simtx/simtx_ui.h"
 #include "dect2/source/rig_control.h"
 #include <ctime>
 #include "dect2/hfdig/hfdig_sstv.h"
@@ -40,6 +44,21 @@ using namespace dect2;
 namespace {
 // The texts the core gives (the no-generator note, the radios' gain notes) come through tr() above; listed here so the translation files can be checked against the sources
 [[maybe_unused]] const char* const kCoreTexts[] = {
+    N_("Waveform"),
+    N_("MP1 and MP3 are the hybrid FM forms (MP3 adds a third programme); MA1 is hybrid AM, MA3 all-digital AM."),
+    N_("MP1 (FM)"),
+    N_("MP3 (FM)"),
+    N_("MA1 (AM)"),
+    N_("MA3 (AM)"),
+    N_("The station name the receiver shows (up to 12 characters)."),
+    N_("Song title"),
+    N_("The title in the first programme's song data."),
+    N_("The artist in the first programme's song data."),
+    N_("Logo image"),
+    N_("A PNG or JPEG of at most 64 KB, sent as the first programme's picture. Empty: the built-in logo."),
+    N_("The logo must be a PNG or JPEG file of at most 64 KB: the built-in logo is sent."),
+    N_("No HDC encoder is installed: the sound goes out on the analog signal only, the digital programmes are silent."),
+    N_("No HDC encoder is installed: MA3 has no analog sound, so nothing is heard."),
     N_("this mode has no transmit generator"),
     N_("TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch"),
     N_("the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)"),
@@ -127,13 +146,23 @@ void release(TxUi& s) {
     if (s.claimed) { txReleaseRadio(); s.claimed = false; }
 }
 
+void stationFolderLoad() {
+    std::string dir = plat::basePrefs().getS("tx.station.folder", "");
+    if (dir.empty()) dir = plat::dataDir() + "/Station";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+    dect2::TxStation::global().setFolder(dir);
+}
+
 void loadPayloadPrefs(TxUi& s) {
     if (s.prefsLoaded) return;
     s.prefsLoaded = true;
+    stationFolderLoad();
     plat::Prefs& p = plat::basePrefs();
     snprintf(s.callsign, sizeof s.callsign, "%s", p.getS("tx.callsign", "").c_str());
     snprintf(s.grid, sizeof s.grid, "%s", p.getS("tx.grid", "").c_str());
     snprintf(s.text, sizeof s.text, "%s", p.getS("tx.text", "").c_str());
+    s.loraHex = p.getS("tx.loraHex", "");
     snprintf(s.meshLong, sizeof s.meshLong, "%s", p.getS("tx.meshLong", "OnAir").c_str());
     snprintf(s.meshShort, sizeof s.meshShort, "%s", p.getS("tx.meshShort", "ONAR").c_str());
     snprintf(s.meshNode, sizeof s.meshNode, "%s", p.getS("tx.meshNode", "").c_str());
@@ -144,12 +173,17 @@ void loadPayloadPrefs(TxUi& s) {
     s.meshCallInMsg = p.getB("tx.meshCallInMsg", false);
     s.meshNodeInfo = p.getB("tx.meshNodeInfo", true);
     s.offsetMhz = p.getD("tx.offsetMhz", 0);
+    s.transverterMhz = p.getD("tx.transverterMhz", 0);
     s.dryRun = p.getB("tx.dryRun", false);
-    s.destKind = std::max(0, std::min(3, (int)p.getI("tx.destKind", 0)));
+    s.destKind = (int)p.getI("tx.destKind", 0);
+    if (s.destKind < 0 || s.destKind > 3) s.destKind = 0;   // an older setting (a removed destination) falls back to the radio
     s.netUdp = p.getB("tx.netUdp", true);
     snprintf(s.netHost, sizeof s.netHost, "%s", p.getS("tx.netHost", "127.0.0.1").c_str());
     s.netPort = std::max(1, std::min(65535, (int)p.getI("tx.netPort", kTxNetPort)));
     s.netRateHz = std::max(0.0, p.getD("tx.netRateHz", 0));
+    s.simtxRateHz = std::max(0.0, p.getD("tx.simtxRateHz", 0));
+    s.netSimtx = p.getB("tx.netSimtx", false);
+    s.simtxPort = std::max(1, std::min(65535, (int)p.getI("tx.simtxPort", 7355)));
     s.soundDevice = p.getS("tx.soundDevice", "");
     s.soundRateHz = std::max(8000, std::min(384000, (int)p.getI("tx.soundRateHz", 48000)));
     s.soundMono = p.getB("tx.soundMono", false);
@@ -205,10 +239,14 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     r.onceSeconds = s.onceSeconds;
     r.tune.centerHz = s.freqMhz * 1e6;
     r.tune.offsetHz = s.offsetMhz * 1e6;
+    if (s.destKind == 0) txApplyTransverter(r.tune, s.transverterMhz * 1e6);   // only a radio has a transverter behind it
     r.tune.sampleRate = s.autoSampleRate ? 0 : s.sampleRateMsps * 1e6;
     if (s.destKind == 1 && s.ifRateHz > 0) r.tune.sampleRate = s.ifRateHz;   // an IQ file: the rate the user chose
     if (s.destKind == 2 && s.netRateHz > 0) r.tune.sampleRate = s.netRateHz;   // the network: automatic (the signal's own rate) unless chosen
     if (s.destKind == 3) r.tune.sampleRate = s.soundRateHz;                    // a sound card: the card's rate
+    if (s.destKind == 2 && s.netSimtx) r.tune.sampleRate = txListenerRate(s.simtxRateHz, txMinRateHz(mode, TxRequest{}, true));   // SimTX has to be told the number; the panel shows the same one
+    r.basebandSink = s.destKind != 0;                  // the preview uses these; a session takes them from its sink
+    r.anyRate = s.destKind == 2 && s.netSimtx;
     r.tune.gainDb = s.gainDb;
     r.tune.ampOn = s.ampOn;
     r.tune.channel = s.txCh < 0 ? 0 : s.txCh;
@@ -262,11 +300,13 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     if (std::string(mode.id) == "kapp") r.file = s.kappFile;   // their own file fields: the audio or video file of another mode is never sent as data
     if (std::string(mode.id) == "kaft") r.file = s.kaftFile;
     r.name = s.name;
+    r.logo = s.logo;
     r.provider = s.provider;
     r.network = s.network;
     r.serviceId = s.serviceId > 0 ? s.serviceId : 1;
     for (int i = 0; i < std::max(1, std::min(4, s.nsvc)); i++) if (s.svc[i][0]) r.services.push_back(s.svc[i]);
     if (r.services.empty() && s.name[0]) r.services.push_back(s.name);
+    if (std::string(mode.id) == "dab") { r.services.clear(); for (int i = 0; i < 4; i++) r.services.push_back(s.svc[i]); }   // by position: service i's name, empty for the default
     r.kind = s.kind;
     r.baudIdx = s.baudIdx;
     r.shiftIdx = s.shiftIdx;
@@ -314,6 +354,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     return r;
 }
 
+
 // Everything needed to press Start is there: a mode, and (unless this is a test) a radio that no receiver holds
 bool canStart(App&, TxUi& s, const DeviceInfo* radio, int conflict, const TxModeSpec* mode) {
     (void)s;
@@ -339,7 +380,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         IqFileTxConfig fc;
         fc.format = (IqFileFormat)std::max(0, std::min(kIqFileFormats - 1, s.ifFormat));
         fc.centerHz = req.tune.centerHz;
-        const bool fileAudio = txModeNeedsAudio(*mode, req) && !carrier && req.audioSrc == 1;
+        const bool fileAudio = txModeNeedsAudio(*mode, req) && !carrier && req.audioSrc == 1 && !dect2::txIsSongListSpec(req.file);   // the song list plays on: paced
         fc.paced = !fileAudio && s.loop && !txModeFinite(*mode);   // a WAV file (or a one-pass transmission) is written as fast as it is made; the rest at its own speed
         fc.description = mode->id ? mode->id : "";
         fc.path = iqFilePath(s.ifPath, iqFileBaseName(mode->id ? mode->id : "tx", req.tune.centerHz, req.tune.sampleRate), fc.format);
@@ -351,7 +392,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         s.sinkCounters = std::make_shared<TxSinkCounters>();
         if (toNet) {
             TxNetConfig nc;
-            nc.udp = s.netUdp; nc.host = s.netHost; nc.port = s.netPort; nc.modeId = mode->id ? mode->id : ""; nc.counters = s.sinkCounters;
+            nc.udp = s.netUdp; nc.host = s.netHost; nc.port = s.netSimtx ? s.simtxPort : s.netPort; nc.toListener = s.netSimtx; nc.modeId = mode->id ? mode->id : ""; nc.counters = s.sinkCounters;
             sink = makeNetTxSink(nc);
         } else {
             TxAudioConfig ac;
@@ -372,15 +413,15 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
     txIqStreamSetConfig(txIqStreamFromPrefs());
     txExternalPtt(a, s, true);   // the amplifier / sequencer first, then the radio's RF
     if (s.session.start(std::move(sink), req, lim, err)) {
-        s.sessionOut = toNet ? (s.netUdp ? tr("Sending to RX (UDP)") : tr("Sending to RX (TCP)")) : toSound ? tr("Playing on the sound card") : "";
-        s.radioName = toNet ? std::string("network ") + (s.netUdp ? "UDP " : "TCP ") + s.netHost + ":" + std::to_string(s.netPort) : toSound ? std::string("sound card ") + (s.soundDevice.empty() ? "(default)" : s.soundDevice) : toFile ? std::string("IQ file ") + s.ifPathUsed : s.dryRun ? std::string(tr("test (no RF)")) : radio->name;
+        s.sessionOut = toNet ? (s.netSimtx ? tr("Sending to SimTX") : s.netUdp ? tr("Sending to RX (UDP)") : tr("Sending to RX (TCP)")) : toSound ? tr("Playing on the sound card") : "";
+        s.radioName = toNet ? std::string("network ") + (s.netSimtx ? "SimTX " : s.netUdp ? "UDP " : "TCP ") + s.netHost + ":" + std::to_string(s.netSimtx ? s.simtxPort : s.netPort) : toSound ? std::string("sound card ") + (s.soundDevice.empty() ? "(default)" : s.soundDevice) : toFile ? std::string("IQ file ") + s.ifPathUsed : s.dryRun ? std::string(tr("test (no RF)")) : radio->name;
         s.modeName = mode->name; s.freqSent = req.tune.centerHz;
         s.fileNote = s.session.stats().fileNote;
         s.carrierOnly = carrier;
         s.sessionDry = s.dryRun || noRf;
         s.sessionFile = toFile;
         s.startedAt = ImGui::GetTime();
-        s.appliedMhz = s.freqMhz; s.appliedGain = s.gainDb;
+        s.appliedMhz = s.freqMhz; s.appliedTransverterMhz = s.transverterMhz; s.appliedGain = s.gainDb;
         s.doneShown = false;
         s.wasRunning = true;
         {   // the TX log entry, finished by txSessionEnded
@@ -532,13 +573,12 @@ void txTick(App& a) {
     dl->AddText(ImVec2(x + pad, 4 * gUi + pad), IM_COL32(255, 255, 255, 255), b);
 }
 
-// The RX / TX / Ham / Scan switch at the top left. Switching the view starts and stops nothing.
-void txViewSwitch(App&) {
-    TxUi& s = ui();
-    const bool tx = s.session.running();
-    const float w = drawViewSwitch(tx);
-    if (tx && currentView() != View::Tx) { ImGui::SameLine(); ImGui::TextColored(kRed, "%s", tr("TRANSMITTING")); }
-    ImGui::Dummy(ImVec2(w, 1.f));   // grow ##root so SetCursorPos of the slider does not extend past the window
+// The Receive / Transmit / Ham / Scan switch at the right end of the menu row, with the Real / SimTX switch before it. Switching the
+// view starts and stops nothing. Returns the width drawn.
+float txViewSwitch(App& a, float rowH) {
+    const float x0 = ImGui::GetCursorScreenPos().x;
+    simtxSwitch(a, rowH);
+    return ImGui::GetCursorScreenPos().x - x0 + drawViewSwitch(ui().session.running(), 0.f, rowH);
 }
 
 void txSelectMode(App& a, int family, const char* subId) {
@@ -548,6 +588,14 @@ void txSelectMode(App& a, int family, const char* subId) {
     const TxModeSpec* m = txModeForList(family, subId, s.dvbVariant);
     if (m) chooseMode(a, s, *m);
     else { s.modeId.clear(); s.modeName.clear(); }
+}
+
+void txui::txSelectById(App& a, const char* modeId) {
+    const TxModeSpec* t = txModeById(modeId ? modeId : "");
+    if (!t) return;
+    const bool ham = !strcmp(t->id, "hamtv");   // amateur TV has no row of its own in the receiver's list: the row of Analog TV
+    const TxModeSpec* row = ham ? txModeById("atv") : t;
+    for (const auto& m : allModes()) if (txModeForList(m.family, m.subId, ui().dvbVariant) == row) { txSelectMode(a, m.family, ham ? "hamtv" : m.subId); break; }
 }
 
 bool txModeHighlighted(const ModeDef& m) {
@@ -569,6 +617,6 @@ void txDevOpen(App& a, const char* modeId, bool dryRun) {
     if (!modeId || !*modeId) return;
     const TxModeSpec* t = txModeById(modeId);
     if (!t) return;
-    for (const auto& m : allModes()) if (txModeForList(m.family, m.subId, s.dvbVariant) == t) { txSelectMode(a, m.family, m.subId); break; }
+    txui::txSelectById(a, t->id);
     if (dryRun) { s.dryRun = true; s.devAutoStart = true; }
 }

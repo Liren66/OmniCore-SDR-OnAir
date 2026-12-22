@@ -17,6 +17,8 @@
 //               own colour code, location area and base-station tuning error (up to +-4 kHz), at levels up to 12 dB apart; every second one encrypted
 //               3 TEDS (3.9): the cell of scene 0 announcing pi/8-D8PSK and 25 / 50 kHz QAM in its extended services broadcast, with timeslot 3
 //               sending pi/8-D8PSK signalling bursts, and a 50 kHz 16-QAM carrier at 392.5625 MHz (QamGen; its slot structure is not the spec's)
+//               4 text messages (5.5, #973): the clear cell of scene 1 alone, sending clear SDS text on its control channel in turn: an SDS-TL text in
+//               ISO 8859-2, one in ISO 8859-5, a two-part concatenated text (user data header) and a three-part concatenated SDS in the 7-bit alphabet
 // The carriers sit at their frequencies relative to a radio centred on 392.5 MHz (the mode's default).
 #pragma once
 #include "dect2/engine/mode_synth.h"
@@ -41,6 +43,7 @@ struct TetraCellCfg {
     int tedsQamMask = 0;           // bit 0 25 kHz, 1 50 kHz, 2 100 kHz, 3 150 kHz
     int d8pskTs = 0;               // a timeslot sending pi/8-D8PSK signalling (SCH-P8/HD: SYSINFO and null PDUs), 0 none
     uint32_t startSlot = 0;        // the slot counter (multiframe, frame, timeslot) at the start of the signal
+    std::vector<tetra::Bits> sds;  // clear CMCE PDUs (D-SDS-DATA) sent in turn on timeslot 1 of frames 3, 7, 11 and 15; each must fit one SCH/F (218 bits)
 };
 
 constexpr double kTetraTestCentreHz = 392.5e6;
@@ -54,6 +57,9 @@ struct TetraWideCell { TetraCellCfg cfg; double offHz = 0, errHz = 0; };
 TetraWideCell tetraWideCell(int index, int count, double rateHz);
 
 namespace tetra {
+// Scene 4's messages (D-SDS-DATA PDUs, in the order sent) and what each decodes to as UTF-8, the joined text for the parts of a long one
+std::vector<Bits> tetraTestSds();
+extern const char* const kTetraTestSdsText[4];
 // The 510 bits of one downlink slot of this cell; abs counts slots from multiframe 1, frame 1, timeslot 1
 Bits cellSlot(const TetraCellCfg& c, uint32_t abs);
 // The same slot as phase steps in multiples of pi/8 (Modulator::pushSteps): what a cell with a pi/8-D8PSK timeslot sends

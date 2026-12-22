@@ -7,12 +7,35 @@
 #include "dect2/engine/engine.h"
 #include <chrono>
 #include <cstdio>
+#include <string>
 #include <thread>
+#include <vector>
 using namespace dect2;
 #include "../common/test_util.h"
 #include "../common/test_long.h"
 
+// the receiver alone: frames found in 8 s of signal (one every 2 s), with the carrier off and a weak signal
+static void direct(double cfo, double snr) {
+    const double rate = 2000000;
+    SynthConfig c;
+    c.cfoHz = cfo; c.snrDb = snr;
+    auto syn = makeMobitexSynth(c, rate);
+    MobitexReceiver rx;
+    rx.configure(rate);
+    rx.setSignalOffset(-mobitexTuning().tuneOffsetHz);
+    std::vector<cf32> b(20000);
+    for (size_t n = 0; n < (size_t)(8.2 * rate); n += b.size()) { syn->generate(b.data(), b.size()); rx.feed(b.data(), b.size()); }
+    MobitexTelemetry t;
+    rx.telemetry(t, 0);
+    // one row a frame: the searchers of the eight symbol phases must not list it several times
+    std::string at;
+    for (const MobitexFrameRow& f : t.frames) { char s[48]; snprintf(s, sizeof s, " %.3f s (%d of %d)", f.timeSec, f.crcOk, f.blocks); at += s; }
+    CHECK(t.frames.size() >= 4 && t.frames.size() <= 5, "carrier %.0f Hz, %.0f dB: %zu frames listed:%s", cfo, snr, t.frames.size(), at.c_str());
+    CHECK(t.blocksOk == 2 * t.frames.size(), "carrier %.0f Hz, %.0f dB: %llu blocks good", cfo, snr, (unsigned long long)t.blocksOk);
+}
+
 int main() {
+    for (double cfo : {0.0, 2000.0, -2000.0}) { direct(cfo, 60); direct(cfo, 15); }
     const ModeTuning mt = mobitexTuning();
     CHECK(mt.stdMode == 912 && modeTuning(912) && modeTuningById("mobitex") && modeTuningById("mobitex")->stdMode == 912, "tuning table");
     Engine e;

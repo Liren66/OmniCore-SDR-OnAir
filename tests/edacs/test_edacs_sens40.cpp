@@ -3,6 +3,7 @@
 // bandwidth. Checks the fraction of units decoded at SNRs where the 3.9 receiver gets about a third or less, with a carrier error, and that
 // noise alone gives nothing. Simulated signals only.
 #include "../../tools/sens/sens_modes_d.h"
+#include <random>
 #include <cstdio>
 using namespace sens;
 

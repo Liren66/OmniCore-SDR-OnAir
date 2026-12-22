@@ -7,7 +7,7 @@
 static int fails = 0;
 static void check(bool ok, const char* w) { if (!ok) { printf("FAIL: %s\n", w); fails++; } }
 int main() {
-    check(rxbar::label(1, "ADS-B", 1090.0) == "1 \xC2\xB7 ADS-B \xC2\xB7 1090.000 MHz", "label");
+    check(rxbar::label(1, "ADS-B", 1090.0) == "1: ADS-B 1090.000", "label");
     check(rxbar::ellipsize("abcdef", 6) == "abcdef", "fits");
     check(rxbar::ellipsize("abcdef", 4) == "abc\xE2\x80\xA6", "cut");
     check(rxbar::ellipsize("abcdef", 1) == "\xE2\x80\xA6", "one char");

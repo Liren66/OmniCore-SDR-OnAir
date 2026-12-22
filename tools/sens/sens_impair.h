@@ -10,6 +10,7 @@
 // sample is therefore sigma^2 = Pa * (fs / B) / 10^(SNR/10).
 #pragma once
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -57,21 +58,49 @@ inline double activePower(const Sig& x) {
     return k ? sum / (double)k : ref;
 }
 
-inline void addNoise(Sig& x, double sigma2, std::mt19937& rng) {
+inline void addNoise(cf32* x, size_t n, double sigma2, std::mt19937& rng) {   // a pair of draws per sample: the same values however x is split
     dect2::genutil::PortableNormal g((float)std::sqrt(sigma2 / 2));
-    for (auto& v : x) v += cf32(g(rng), g(rng));
+    g.add(x, n, rng);
 }
+inline void addNoise(Sig& x, double sigma2, std::mt19937& rng) { addNoise(x.data(), x.size(), sigma2, rng); }
 
-// carrier offset (a tuning error or an off-centre channel)
-inline void shift(Sig& x, double hz, double rate, double phase0) {
+// carrier offset (a tuning error or an off-centre channel). shiftAt: samples at..at+n of a signal shifted as a whole (at a multiple of 4096), the
+// same values as shift() gives them.
+inline void shiftAt(cf32* x, size_t n, size_t at, double hz, double rate, double phase0) {
     if (hz == 0 && phase0 == 0) return;
+    if (hz == 0) {   // the step is exactly (1, 0), so c and s stay as they start: the same products without the serial recurrence
+        const std::complex<double> r0 = std::polar(1.0, std::remainder(phase0, 2 * M_PI));
+        const double c = r0.real(), s = r0.imag();
+        for (size_t i = 0; i < n; i++) {
+            const double re = x[i].real(), im = x[i].imag();
+            x[i] = cf32((float)(re * c - im * s), (float)(re * s + im * c));
+        }
+        return;
+    }
     const double w = 2 * M_PI * hz / rate;
-    for (size_t o = 0; o < x.size(); o += 4096) {
-        std::complex<double> r = std::polar(1.0, std::remainder(phase0 + w * (double)o, 2 * M_PI)), st = std::polar(1.0, w);
-        const size_t e = std::min(x.size(), o + 4096);
-        for (size_t i = o; i < e; i++) { x[i] = cf32(std::complex<double>(x[i]) * r); r *= st; }
+    for (size_t o = 0; o < n; o += 4096) {
+        const std::complex<double> r0 = std::polar(1.0, std::remainder(phase0 + w * (double)(at + o), 2 * M_PI)), st = std::polar(1.0, w);
+        const size_t e = std::min(n, o + 4096);
+        // the products written out: std::complex checks each one for infinities
+        double c = r0.real(), s = r0.imag();
+        const double sc = st.real(), ss = st.imag();
+        for (size_t i = o; i < e; i++) {
+            const double re = x[i].real(), im = x[i].imag();
+            x[i] = cf32((float)(re * c - im * s), (float)(re * s + im * c));
+            const double cn = c * sc - s * ss;
+            s = c * ss + s * sc; c = cn;
+        }
     }
 }
+inline void shift(Sig& x, double hz, double rate, double phase0) { shiftAt(x.data(), x.size(), 0, hz, rate, phase0); }
+
+// 24 complex samples against 24 taps, each tap twice in a row
+DECT2_SIMD_BODY cf32 dot24Body(const float* p, const float* k) {
+    float a[8] = {};
+    for (int j = 0; j < 48; j += 8) for (int l = 0; l < 8; l++) a[l] += k[j + l] * p[j + l];
+    return cf32(a[0] + a[2] + a[4] + a[6], a[1] + a[3] + a[5] + a[7]);
+}
+DECT2_AVX2_DISPATCH(inline cf32, dot24, (const float* p, const float* k), (p, k))
 
 // sample clock error: the receiver gets (1 + ppm/1e6) times as many samples per second of signal. Windowed sinc interpolation, 24 taps (Kaiser,
 // beta 9) at 1024 fractional positions: flat to 0.4 of the sample rate and 60 dB down above 0.55, because wide modes (ATSC 5.4 MHz at 8 Msps,
@@ -83,7 +112,7 @@ inline Sig clockError(const Sig& x, double ppm) {
     static const std::vector<float> tab = [] {
         auto i0 = [](double v) { double s = 1, t = 1; for (int k = 1; k < 40; k++) { t *= (v / (2.0 * k)) * (v / (2.0 * k)); s += t; } return s; };
         const double beta = 9.0, den = i0(beta);
-        std::vector<float> t((size_t)NPH * 2 * H);
+        std::vector<float> t((size_t)NPH * 4 * H);
         for (int p = 0; p < NPH; p++) {
             const double f = (double)p / NPH;
             double sum = 0; std::vector<double> w(2 * H);
@@ -94,7 +123,7 @@ inline Sig clockError(const Sig& x, double ppm) {
                 const double sinc = std::fabs(u) < 1e-12 ? 1.0 : std::sin(M_PI * u) / (M_PI * u);
                 w[(size_t)(k + H - 1)] = sinc * win; sum += w[(size_t)(k + H - 1)];
             }
-            for (int k = 0; k < 2 * H; k++) t[(size_t)p * 2 * H + k] = (float)(w[(size_t)k] / sum);
+            for (int k = 0; k < 2 * H; k++) t[(size_t)p * 4 * H + 2 * k] = t[(size_t)p * 4 * H + 2 * k + 1] = (float)(w[(size_t)k] / sum);
         }
         return t;
     }();
@@ -104,11 +133,7 @@ inline Sig clockError(const Sig& x, double ppm) {
     for (double t = H; t < (double)x.size() - H - 2; t += step) {
         const size_t i = (size_t)t;
         const int ph = std::min(NPH - 1, (int)((t - (double)i) * NPH + 0.5));
-        const float* k = &tab[(size_t)ph * 2 * H];
-        const cf32* p = &x[i - (H - 1)];
-        float re = 0, im = 0;
-        for (int j = 0; j < 2 * H; j++) { re += k[j] * p[j].real(); im += k[j] * p[j].imag(); }
-        y.push_back(cf32(re, im));
+        y.push_back(dot24(reinterpret_cast<const float*>(&x[i - (H - 1)]), &tab[(size_t)ph * 4 * H]));
     }
     return y;
 }

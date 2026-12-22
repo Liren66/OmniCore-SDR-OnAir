@@ -21,6 +21,8 @@ struct SondeSite {
     int64_t lastUtc = 0;
     std::vector<int64_t> launchTimes;  // unix times of the launches heard (last 80): feeds the launch clock (sonde_launch_clock.h)
     std::vector<std::pair<float, float>> landings;   // lat, lon of the last positions after a burst
+    // 5.5 (last 80 each, one per sonde that burst): burst height (m), sea-level fall rate K (m/s, density-corrected), climb rate 1..10 km (m/s)
+    std::vector<float> burstsM, fallK, climbMs;
 };
 
 class SondeSites {
@@ -40,7 +42,7 @@ public:
     static constexpr double kSiteKm = 5;        // launches this close are one site
     static constexpr double kLaunchMaxM = 2500; // a first fix higher than this is not a launch seen from the ground
 private:
-    struct Seen { int site = -1; bool launch = false, landed = false; };
+    struct Seen { int site = -1; bool launch = false, landed = false, burstSeen = false, fallSeen = false; };
     std::map<std::string, Seen> seen_;          // by serial, this session
     std::vector<SondeSite> sites_;
     bool dirty_ = false;

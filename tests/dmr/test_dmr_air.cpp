@@ -8,6 +8,7 @@
 // modulator integrates the phase exactly. If the receiver and the generator had the same wrong idea of the modulation, this is where it shows.
 // A CACH is added to the base station signal with the bit positions and the Hamming (7,4) words of the OP25 project (dmr_const.h), also written
 // out again here.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dmr/dmr_rx.h"
 #include "dect2/common/stable_random.h"
 #include <cmath>
@@ -131,7 +132,7 @@ static DmrTelemetry receive(const std::vector<cf32>& x, double rate, size_t chun
     for (size_t i = 0; i < x.size(); i += chunk) {
         const size_t n = std::min(chunk, x.size() - i);
         for (size_t k = 0; k < n; k++) {
-            auto r8 = [](float v) { return std::round(std::min(127.f, std::max(-128.f, v * 128.f))) / 128.f; };
+            auto r8 = [](float v) { return dect2::quant8(v); };
             q[k] = cf32(r8(x[i + k].real()), r8(x[i + k].imag()));
         }
         rx.feed(q.data(), n);

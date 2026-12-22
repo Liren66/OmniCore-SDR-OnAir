@@ -2,8 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Sferics (lightning) screens: strikes, flashes and strikes per minute, a 60 minute activity histogram, the list of the last strikes with
-// their time, strength and width, and the noise floor. One receiver sees when and how strong, not where: no map. Simple view: the meters,
-// the histogram and the list side by side; Advanced: the same with the details. The threshold, the mains filter and the merge time are
+// their time, strength and width, and the noise floor. One receiver sees when and how strong, not where: no map. The threshold, the mains filter and the merge time are
 // the decoder options in the side panel; "Clear counts" zeroes the counters.
 #include "state/results_export.h"
 #include "app.h"
@@ -15,7 +14,6 @@
 #include "platform/platform.h"
 #include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
-#include "ui/kit/mode_panel.h"
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -128,14 +126,6 @@ void tab(App& a) {
     recent(a);
 }
 
-void command(App& a) {
-    load();
-    kit::modeHeader({243, "Sferics", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (!live(a)) { intro(); notRunning(a); return; }
-    modepanel::panes({{"##sferact", tr("Activity"), [&a] { meters(a); ImGui::Spacing(); histogram(a); }, 1.f, 260.f},
-                      {"##sferstr", tr("Last strikes"), [&a] { recent(a); }, 1.f, 220.f}}, 340.f);
-}
-
 void receiver(App& a) {
     if (!live(a)) { notRunning(a); return; }
     const dect2::SfericsTelemetry& t = a.rx.sferics;
@@ -224,5 +214,4 @@ const ModeUi kSfericsUi = {
     .decoder = decoder,
     .synth = synth,
     .tick = tick,
-    .command = command,
 };

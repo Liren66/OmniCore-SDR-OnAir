@@ -1,6 +1,6 @@
 # Auto gain 3.7: what "works" means and what changed
 
-Owner order: "properly fix auto gain, it should work perfectly, which it doesn't". No symptom was given, so the real failures were measured first.
+The failures of the old controller were measured first, then fixed.
 
 ## How it is measured
 

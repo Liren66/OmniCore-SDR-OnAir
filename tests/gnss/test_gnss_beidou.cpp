@@ -104,8 +104,26 @@ static void runCase(const Case& k, CaseOut& out) {
     o.hook = gnssfault::hook(k.f, o.rate);
     GpsEphemeris eph[64];
     bool hasEph[64] = {};
+    // Every check below reads the state at the end of the run. Once all of it holds (the fix, every satellite above 10 degrees with its
+    // ephemeris and in the fix, the system time) and has held for 5 s more of measurements, the rest of the 75-95 s only repeats it.
+    int highAll = 0;
+    for (size_t i : bds) highAll += sim.sats()[i].elDeg >= 10.0;
+    double doneSince = -1;
+    bool endNow = false;
+    o.until = [&](const GnssTelemetry& t) {
+        int ephHigh = 0;
+        for (size_t i : bds) {
+            if (sim.sats()[i].elDeg < 10.0) continue;
+            for (auto& n : t.nav) if (n.sys == GnssBeidou && n.prn == sim.sats()[i].prn && n.hasEphemeris) { ephHigh++; break; }
+        }
+        bool ok = t.fix.valid && ephHigh >= highAll && t.fix.nSatsPerSystem[GnssBeidou] >= highAll;
+        if (k.combined) ok = ok && t.fix.nSatsPerSystem[GnssGps] >= 4 && (k.offset ? t.fix.bdtGpsApplied : t.fix.systemInFix[GnssBeidou]);
+        if (!ok) { doneSince = -1; return false; }
+        if (doneSince < 0) doneSince = t.signalSecs;
+        return endNow = t.signalSecs - doneSince >= 5.0;
+    };
     o.after = [&](GnssReceiver& rx, size_t done) {
-        if (done + o.chunk < (size_t)(k.secs * o.rate)) return;
+        if (!endNow && done + o.chunk < (size_t)(k.secs * o.rate)) return;
         for (int p = 1; p <= kBdsMaxPrn; p++) hasEph[p] = rx.getEphemerisOf(GnssBeidou, p, eph[p]);
     };
     Run r = run(sim, o);

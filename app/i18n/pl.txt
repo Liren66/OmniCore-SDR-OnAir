@@ -10,14 +10,12 @@ Baud	Baud
 Browse…	Przeglądaj…
 Carrier tune	Strojenie nośnej
 Clear all	Wyczyść wszystko
-Clears all previous data: the decoded lists of every mode (aircraft, ships, messages, pictures and so on), on every open receiver. The saved copy on disk is emptied too.	Czyści wszystkie dotychczasowe dane: listy zdekodowane w każdym trybie (samoloty, statki, wiadomości, obrazy itd.) w każdym otwartym odbiorniku. Zapisana kopia na dysku również zostaje opróżniona.
 Comment	Komentarz
 CQ	CQ
 DATV (DVB-S/S2 file)	DATV (plik DVB-S/S2)
 Default input	Wejście domyślne
 Destination	Cel
 Device ID	ID urządzenia
-Dial frequency the decoder should assume (the sound card is not tuned)	Częstotliwość dial, którą dekoder ma przyjąć (karta dźwiękowa nie jest strojona)
 DVB standard	Standard DVB
 File	Plik
 Free text	Dowolny tekst
@@ -56,7 +54,7 @@ The microphone starts only when you press START TRANSMITTING.	Mikrofon włącza 
 This frequency is outside what this radio is specified for	Ta częstotliwość leży poza zakresem, dla którego to radio jest przewidziane
 this mode has no transmit generator	ten tryb nie ma generatora nadawania
 This vocoder cannot encode: OnAir SDR loads mbelib for decode only (AMBE/IMBE). Destination ID / talkgroup / colour code still go on the air; voice bits are the test pattern. A 1 kHz tone, silence or a WAV/MP3 can be sent as analog NFM instead.	Ten vocoder nie potrafi kodować: OnAir SDR ładuje mbelib tylko do dekodowania (AMBE/IMBE). ID celu / grupa rozmówna / kod koloru nadal są nadawane; bity głosu to wzorzec testowy. Zamiast tego można wysłać ton 1 kHz, ciszę lub WAV/MP3 jako analogowe NFM.
-To	To
+To	Do
 USB audio	Audio USB
 View	Widok
 Help	Pomoc
@@ -69,7 +67,6 @@ Start the receiver	Uruchom odbiornik
 Stop the receiver	Zatrzymaj odbiornik
 %s (space)	%s (spacja)
 Start the receiver first	Najpierw uruchom odbiornik
-Click to switch mode and restart receiver automatically	Kliknij, aby zmienić tryb; odbiornik uruchomi się ponownie automatycznie
 Start	Start
 Stop	Stop
 Receiving	Odbiór
@@ -129,76 +126,29 @@ now	teraz
 Listen	Słuchaj
 Mute	Wycisz
 Unmute	Włącz dźwięk
-Volume (shared with the other modes)	Głośność (wspólna dla wszystkich trybów)
 #  the new interface: menus and layout
 Light (dark on white)	Jasny (ciemny tekst na białym)
-Sidebar	Panel boczny
-Scope	Oscyloskop
-Tiles	Kafelki
-Faceplate	Panel czołowy
-Scope: Cinema	Oscyloskop: Kino
-Scope: Meters	Oscyloskop: Mierniki
-Scope: Dock	Oscyloskop: Dok
-Panel	Panel
-Terminal palette	Paleta terminala
-Instrument palette	Paleta przyrządów
-Mono palette	Paleta mono
 Show in Discord	Pokaż w Discordzie
 Show the frequency	Pokaż częstotliwość
 Shows on your Discord profile that you are using OnAir SDR, the mode and the frequency. Needs the Discord desktop app running.	Pokazuje w Twoim profilu Discord, że używasz OnAir SDR, wraz z trybem i częstotliwością. Wymaga uruchomionej aplikacji Discord na komputerze.
 Discord application ID not set in this build	W tej wersji nie ustawiono identyfikatora aplikacji Discord
 Passes	Przeloty
-Data feeds...	Strumienie danych...
 Data feeds	Strumienie danych
-Scanner (highly experimental)	Skaner (bardzo eksperymentalny)
-HIGHLY EXPERIMENTAL	BARDZO EKSPERYMENTALNE
-Classic interface	Interfejs klasyczny
-New interface	Nowy interfejs
-Try the new interface. You can switch back at any time.	Wypróbuj nowy interfejs. W każdej chwili możesz wrócić do poprzedniego.
-Guided tour	Wycieczka z przewodnikiem
-Tour	Wycieczka
-by: Kristijonas Adomaitis, made with help from the community	autor: Kristijonas Adomaitis, przy pomocy społeczności
 Thank you to everyone who reported bugs, sent recordings and opened pull requests.	Dziękujemy wszystkim, którzy zgłaszali błędy, przesyłali nagrania i wysyłali pull requesty.
 Source	Źródło
-source	źródło
 Tuner	Tuner
-Tuner (FM)	Tuner (FM)
-Tuner (DAB)	Tuner (DAB)
-tuner	tuner
 Gain	Wzmocnienie
-gain	wzmocnienie
 GAIN	WZMOCNIENIE
 Display	Wyświetlanie
 Decoder	Dekoder
-decoder	dekoder
 Log	Dziennik
 mode	tryb
-MODE	TRYB
 Peak hold	Zatrzymanie szczytów
-peak hold	zatrzymanie szczytów
 Spectrum	Widmo
 Waterfall	Wodospad
-search modes (FT8, LoRa, APRS...)	szukaj trybów (FT8, LoRa, APRS...)
 search (FT8, LoRa, APRS...)	szukaj (FT8, LoRa, APRS...)
-no mode matches "%s"	żaden tryb nie pasuje do „%s”
-Controls  ▴	Sterowanie  ▴
-Controls  ▾	Sterowanie  ▾
-INSTRUMENTS	PRZYRZĄDY
 Analysis	Analiza
-ANALYSIS	ANALIZA
 Receiver	Odbiornik
-CONTROLS	STEROWANIE
-LOG	DZIENNIK
-DISPLAY	WYŚWIETLANIE
-SPECTRUM	WIDMO
-SPECTRUM / WATERFALL	WIDMO / WODOSPAD
-SOURCE / GAIN	ŹRÓDŁO / WZMOCNIENIE
-MODE / TUNER	TRYB / TUNER
-STATUS	STAN
-CONSTELLATIONS	KONSTELACJE
-ADC level	Poziom ADC
-no stations yet: run the scan	brak stacji: uruchom skanowanie
-no saved channels yet: run the scan	brak zapisanych kanałów: uruchom skanowanie
 Hz	Hz
 Frequency in MHz (%.3f to %.3f)	Częstotliwość w MHz (od %.3f do %.3f)
 OnAir SDR crashed	OnAir SDR uległ awarii
@@ -313,10 +263,6 @@ EGC, L-band	EGC, pasmo L
 #  source, tuner, gain, sample rate
 SRC	ŹRÓD.
 FREQ	CZĘST.
-RATE	PRĘDK.
-STD	NORMA
-COMPUTE	OBLICZ
-Centre frequency	Częstotliwość środkowa
 DAB channel	Kanał DAB
 FM station	Stacja FM
 Channel bandwidth	Szerokość kanału
@@ -329,7 +275,6 @@ Cannot connect: %s	Nie można się połączyć: %s
 Added radios (listed with the others)	Dodane radia (widoczne na liście z pozostałymi)
 This build has no SoapySDR, which SoapyRemote needs.	Ta wersja nie zawiera SoapySDR, którego wymaga SoapyRemote.
 Antenna port%s%s	Gniazdo antenowe%s%s
-Sample rate of the radio for this mode	Częstotliwość próbkowania radia dla tego trybu
 Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate.	Częstotliwość próbkowania radia dla tego trybu, zapamiętana dla tego radia. Auto to własna częstotliwość trybu.
 Sample rate (Msps)	Częstotliwość próbkowania (Msps)
 The test signal is made at the mode's own rate (%s).	Sygnał testowy jest generowany z własną częstotliwością trybu (%s).
@@ -367,7 +312,6 @@ echo	echo
 file	plik
 rate	prędkość
 loop	pętla
-ext	zewn.
 #  status bar and quality
 Level	Poziom
 Quality	Jakość
@@ -423,7 +367,6 @@ The receiver's filters are made for the signal (or for the group of channels it 
 Channel width: the band the receiver works with (the light band).\nClick to choose automatic or a manual width.	Szerokość kanału: pasmo, z którym pracuje odbiornik (jasny pas).\nKliknij, aby wybrać szerokość automatyczną lub ręczną.
 Channel width: the band the receiver works with (the light band), set by the standard.	Szerokość kanału: pasmo, z którym pracuje odbiornik (jasny pas), narzucone przez standard.
 power (dBFS/bin)	moc (dBFS/bin)
-seconds ago	sekund temu
 Identify this signal	Zidentyfikuj ten sygnał
 #  radio settings
 Radio settings	Ustawienia radia
@@ -483,7 +426,6 @@ Server	Serwer
 Station ID	Identyfikator stacji
 %s, %llu sent, %llu dropped	%s, wysłano %llu, odrzucono %llu
 #  scanner
-Steps through the list or a band, stops on activity. A mode change restarts the receiver.	Przechodzi przez listę lub pasmo i zatrzymuje się na aktywności. Zmiana trybu restartuje odbiornik.
 Start scan	Rozpocznij skanowanie
 Stop scan	Zatrzymaj skanowanie
 List	Lista
@@ -494,20 +436,10 @@ Dwell s	Postój s
 dwell s	postój s
 Priority	Priorytet
 Lockout	Blokada
-Add current	Dodaj bieżący
-Adds the frequency and mode the receiver is on now	Dodaje częstotliwość i tryb, na których odbiornik jest teraz
-Clear lockouts	Wyczyść blokady
-Import CSV...	Importuj CSV...
 Export CSV...	Eksportuj CSV...
-Columns: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is a mode id: fm, dab, airband, dmr, pocsag, ft8 ...	Kolumny: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode to identyfikator trybu: fm, dab, airband, dmr, pocsag, ft8 ...
-imported %d entries%s	zaimportowano wpisów: %d%s
- (some with a mode OnAir SDR does not know)	 (niektóre z trybem nieznanym OnAir SDR)
 exported	wyeksportowano
 could not write	nie udało się zapisać
-start MHz	MHz początkowa
-stop MHz	MHz końcowa
 step kHz	krok kHz
-%d steps, %d locked out	kroków: %d, zablokowanych: %d
 Time	Czas
 For	Przez
 Decoded	Zdekodowano
@@ -527,7 +459,6 @@ hang	podtrzymanie
   (priority)	  (priorytet)
 signal only	tylko sygnał
 nothing left to scan	nic już do skanowania
-the band has no steps (check start, stop and step)	pasmo nie ma kroków (sprawdź start, stop i krok)
 the list has nothing to scan (empty, or every entry locked out)	lista nie ma nic do skanowania (pusta lub każdy wpis zablokowany)
 #  identify
 Identify signal	Zidentyfikuj sygnał
@@ -578,7 +509,6 @@ restart to update	uruchom ponownie, aby zaktualizować
 DAB ensemble, transmission mode I	Multipleks DAB, tryb transmisji I
 ATSC 8-VSB receiver: matched filter, pilot loop, symbol clock, field sync, per-field equaliser, trellis, Reed-Solomon	Odbiornik ATSC 8-VSB: filtr dopasowany, pętla pilota, zegar symboli, synchronizacja pól, korektor dla każdego pola, dekoder kratowy, Reed-Solomon
 #  the classic interface's tabs, the diagnostics buttons
-Overview	Przegląd
 Stream	Strumień
 Scan	Skanowanie
 Antenna	Antena
@@ -588,14 +518,10 @@ Ensemble	Multipleks
 Map	Mapa
 Analyzer	Analizator
 Record IQ	Nagraj IQ
-Recordings of a file are not needed	Nagrania pliku nie są potrzebne
-Start the radio first	Najpierw uruchom radio
 Saves the radio's raw samples to a file, for a bug report	Zapisuje surowe próbki radia do pliku, do zgłoszenia błędu
 Copy diagnostics	Kopiuj diagnostykę
 Copied	Skopiowano
 Copies the version, system, radios, messages and radio log lines, for a bug report	Kopiuje wersję, system, radia, komunikaty i wiersze dziennika radia, do zgłoszenia błędu
-spectrum dB	widmo dB
-waterfall dB	wodospad dB
 # added for 0.2.6: setup wizard, radio troubleshooting, converter, spectrum and waterfall options
   (mirrored: I/Q swapped)	  (odbicie lustrzane: I/Q zamienione)
 %s, %d client%s, %llu sent, %llu dropped	%s, klienci: %d%s, wysłano %llu, odrzucono %llu
@@ -676,7 +602,6 @@ IoT, sub-GHz	IoT, sub-GHz
 It is streaming to another program: stop it there first.	Strumieniuje do innego programu: najpierw zatrzymaj go tam.
 Japan	Japonia
 Journaline	Journaline
-Just explore	Po prostu poznaję
 LO (MHz)	LO (MHz)
 LO correction (ppm)	Korekcja LO (ppm)
 Let other computers connect (LAN)	Pozwól innym komputerom się łączyć (LAN)
@@ -721,7 +646,6 @@ Open the device list	Otwórz listę urządzeń
 Or choose another radio from the list.	Albo wybierz inne radio z listy.
 Or install OnAir SDR's blacklist file (the .deb package does it).	Albo zainstaluj plik blacklist OnAir SDR (robi to pakiet .deb).
 Or set the UHD_IMAGES_DIR variable to the folder with the images.	Albo ustaw zmienną UHD_IMAGES_DIR na folder z obrazami.
-Own accent colour	Własny kolor akcentu
 PSK Reporter	PSK Reporter
 Pagers, tones and FFSK	Pagery, tony i FFSK
 Pause	Pauza
@@ -750,12 +674,9 @@ Run in a terminal: sudo systemctl restart sdrplay	Wykonaj w terminalu: sudo syst
 Run once in a terminal: uhd_images_downloader	Wykonaj jednorazowo w terminalu: uhd_images_downloader
 Run: sudo modprobe -r msi2500 msi001	Wykonaj: sudo modprobe -r msi2500 msi001
 Running several radios at the same time needs a lot of processing power. Performance may limit what is possible: with too many or too fast receivers samples are dropped and decoding gets worse.	Praca kilku radiów naraz wymaga dużej mocy obliczeniowej. Wydajność może ograniczać możliwości: przy zbyt wielu lub zbyt szybkich odbiornikach próbki są gubione, a dekodowanie się pogarsza.
-SDR	SDR
 SNR dB	SNR dB
 Satellites	Satelity
 Satellites, 1.6 GHz	Satelity, 1.6 GHz
-Save bug report	Zapisz zgłoszenie błędu
-Saves one zip file with the diagnostics, the log and the last crash report: attach it to a GitHub issue	Zapisuje jeden plik zip z diagnostyką, dziennikiem i ostatnim raportem awarii: dołącz go do zgłoszenia na GitHubie
 Search	Szukaj
 Seen	Widziano
 Send spots to PSK Reporter (pskreporter.info)	Wysyłaj spoty do PSK Reporter (pskreporter.info)
@@ -771,7 +692,6 @@ Speed (rows a second)	Prędkość (wierszy na sekundę)
 Spots are public. A valid amateur radio callsign is required; the dial frequency is the tuned frequency.	Spoty są publiczne. Wymagany jest prawidłowy krótkofalarski znak wywoławczy; częstotliwość dial to częstotliwość dostrojenia.
 Stop adding rows: the picture stays, and drag or the wheel on the waterfall scroll and zoom back through it	Przestań dodawać wiersze: obraz zostaje, a przeciąganie lub kółko na wodospadzie przewija go i powiększa wstecz
 Text size	Rozmiar tekstu
-Text size %d%%	Rozmiar tekstu %d%%
 The FreeDV / M17 voice codec (codec2) was not found	Nie znaleziono kodeka mowy FreeDV / M17 (codec2)
 The HackRF firmware does not match	Firmware HackRF nie pasuje
 The HackRF is not found	Nie znaleziono HackRF
@@ -806,14 +726,11 @@ This frequency is not reachable through the converter.	Ta częstotliwość nie j
 This is a Linux problem. On this system, unplug the radio, plug it in again and press the refresh button.	To problem Linuksa. W tym systemie wyjmij radio, włóż je ponownie i naciśnij przycisk odświeżania.
 This user may not open the radio	Ten użytkownik nie może otworzyć radia
 Time constant of the averaged line: longer is calmer	Stała czasowa uśrednionej linii: dłuższa oznacza spokojniejszą
-Tools	Narzędzia
 Trace	Przebieg
 Try another USB port and a short cable.	Spróbuj innego portu USB i krótkiego kabla.
 Try another USB port, directly on the computer (not a hub), and a short cable.	Spróbuj innego portu USB bezpośrednio w komputerze (nie w hubie) i krótkiego kabla.
 Try another USB port, directly on the computer (not a hub).	Spróbuj innego portu USB bezpośrednio w komputerze (nie w hubie).
 Try another USB port, directly on the computer.	Spróbuj innego portu USB bezpośrednio w komputerze.
-Tuner (DAB)###Tuner	Tuner (DAB)###Tuner
-Tuner (FM)###Tuner	Tuner (FM)###Tuner
 Unit	Jednostka
 United Kingdom and Ireland	Wielka Brytania i Irlandia
 Unplug and replug the radio, then press the refresh button.	Wyjmij i włóż radio ponownie, a potem naciśnij przycisk odświeżania.
@@ -850,8 +767,6 @@ point %s	punkt %s
 searching for Hermes Lite 2 radios…	wyszukiwanie radiów Hermes Lite 2…
 up-converter	upconverter
 waiting	oczekiwanie
-waterfall dB##wfdb	wodospad dB##wfdb
-spectrum dB##specdb	widmo dB##specdb
 Clear##log	Wyczyść##log
 # added for 0.2.6: remaining acronyms, frequency labels and long texts
 ADS-B	ADS-B
@@ -869,10 +784,8 @@ GI	GI
 LNB	LNB
 LoRa, 433.175 MHz	LoRa, 433.175 MHz
 LoRa, 433.775 MHz	LoRa, 433.775 MHz
-ONAIR	ONAIR
 SNR	SNR
 SRO	SRO
-TR	TR
 WSJT, 1.8366 MHz	WSJT, 1.8366 MHz
 WSJT, 14.074 MHz	WSJT, 14.074 MHz
 WSJT, 14.076 MHz	WSJT, 14.076 MHz
@@ -936,8 +849,6 @@ Undo gain	Cofnij wzmocnienie
 listening on %s port %d, %d HTTP and %d WebSocket client(s), %d requests, %d refused	nasłuch na %s port %d, klienci HTTP: %d, klienci WebSocket: %d, żądań: %d, odrzuconych: %d
 
 #  transmit (RX / TX switch, Transmit panel)
-Transmit...	Nadawaj...
-Send this mode's own signal through a radio that can transmit. Off until you start it; needs a licence or permission.	Wysyła własny sygnał tego trybu przez radio, które potrafi nadawać. Wyłączone, dopóki go nie uruchomisz; wymaga licencji lub zezwolenia.
 TRANSMITTING	NADAWANIE
 Channel width	Szerokość kanału
 Frequency (MHz)	Częstotliwość (MHz)
@@ -951,8 +862,6 @@ I understand	Rozumiem
 TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch	TX VGA od 0 do 47 dB; wzmacniacz +14 dB ma własny przełącznik
 the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)	tłumienie TX układu AD9361 pokazane jako wzmocnienie: od -89,75 dB (najmniejsza moc) do 0 dB (największa)
 the driver's own TX gain scale (known after the radio has been opened once)	własna skala wzmocnienia TX sterownika (znana po jednorazowym otwarciu radia)
-RX	RX
-TX	TX
 Transmit radio	Radio do nadawania
 Choose a radio to transmit with.	Wybierz radio do nadawania.
 %s (in use by RX %d)	%s (używane przez RX %d)
@@ -1147,8 +1056,6 @@ Mirror the spectrum: for a receiver whose output is the other sideband.	Odbija w
 The sound card's sample rate, 8 to 192 kHz. A wider rate shows more of an IF. It applies when the receiver is started.	Częstotliwość próbkowania karty dźwiękowej, 8 do 192 kHz. Wyższa pokazuje więcej PCz. Działa po starcie odbiornika.
 For WebSDR, a virtual audio cable (VAC), or a radio's speaker or line into the computer. Not a replacement for an SDR when you need megahertz of bandwidth.	Dla WebSDR, wirtualnego kabla audio (VAC) albo głośnika/linii radia do komputera. To nie zastępuje SDR, gdy potrzeba megaherców pasma.
 # the touch interface (app/ui/touch*.cpp)
-Touch	Dotyk
-Switch to the touch interface (big buttons, on-screen keypad). You can switch back at any time.	Przełącz na interfejs dotykowy (duże przyciski, ekranowa klawiatura numeryczna). Możesz wrócić w każdej chwili.
 Touch interface	Interfejs dotykowy
 For tablets and touch screens: big buttons, an on-screen keypad for the frequency, a full-screen mode picker.	Dla tabletów i ekranów dotykowych: duże przyciski, ekranowa klawiatura numeryczna do częstotliwości, pełnoekranowy wybór trybu.
 now %s MHz	teraz %s MHz
@@ -1172,7 +1079,6 @@ Drop the lock and search for the CDR signal again without stopping the radio.\nU
 (nothing stored or used yet)	(nic jeszcze nie zapisano ani nie użyto)
 0 keeps the mode's own rate (Auto)	0 zachowuje własną częstotliwość trybu (Auto)
 Add another	Dodaj kolejny
-Back to my list	Wróć do mojej listy
 Bandwidth	Szerokość pasma
 Bandwidth (kHz)	Szerokość pasma (kHz)
 Click a heading of the table to sort by it too	Kliknij nagłówek tabeli, aby też według niego sortować
@@ -1210,13 +1116,10 @@ Sample rate (kHz)	Częstotliwość próbkowania (kHz)
 Save	Zapisz
 Scan memories	Skanuj pamięci
 Search name, tag, mode, frequency (162.4)	Szukaj nazwy, tagu, trybu, częstotliwości (162.4)
-Show Memory as a tab	Pokaż Pamięć jako zakładkę
 Stars only	Tylko gwiazdy
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.	Przechodzi przez pamięci oznaczone „Uwzględnij w skanowaniu pamięci” za pomocą Skanera: stroi każdą, przełącza tryb, słucha przez czas postoju i zatrzymuje się, dopóki odbiornik zgłasza sygnał lub synchronizację. Pamięci bez trybu są pomijane.
 Store current	Zapisz bieżącą
 Store current...	Zapisz bieżącą...
 Tags	Tagi
-The list is the memories flagged for scan (Memory panel).	Lista to pamięci oznaczone do skanowania (panel Pamięć).
 The memory bank is full.	Bank pamięci jest pełny.
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).	Ustawienia trybu, jedno key=value w wierszu (demodulator, de-emfaza, szerokości ...).
 The receiver Store current and Recall work on	Na czym działają Zapisz bieżącą i Przywołaj odbiornika
@@ -1250,10 +1153,6 @@ A mirror is a third-party web address you chose. It sees that you check for upda
 The list of versions came through the mirror and GitHub could not be reached to confirm the checksum: only the mirror vouches for this package. Nothing is installed without your confirmation.	Lista wersji przyszła przez serwer lustrzany, a GitHub był niedostępny, by potwierdzić sumę kontrolną: za ten pakiet ręczy tylko serwer lustrzany. Nic nie zostanie zainstalowane bez Twojego potwierdzenia.
 I understand, download it anyway	Rozumiem, pobierz mimo to
 The list came through the mirror; the checksum was confirmed by GitHub.	Lista przyszła przez serwer lustrzany; sumę kontrolną potwierdził GitHub.
-Noise remover (neural)##gennr	Usuwanie szumu (neuronowe)##gennr
-Mix of cleaned and original audio: right removes more noise, left keeps more of the original. Adds about 20 ms of delay.	Mieszanka dźwięku oczyszczonego i oryginalnego: w prawo usuwa więcej szumu, w lewo zostaje więcej oryginału. Dodaje około 20 ms opóźnienia.
-Speech only; do not use on music or data modes.	Tylko mowa; nie używaj przy muzyce ani trybach danych.
-Noise remover (neural)##airnr	Usuwanie szumu (neuronowe)##airnr
 Photo / info	Zdjęcie / informacje
 No identifier to look up	Brak identyfikatora do wyszukania
 Opens %s in your browser (nothing is loaded until you click)	Otwiera %s w przeglądarce (nic nie jest ładowane, dopóki nie klikniesz)
@@ -1371,7 +1270,6 @@ rtl_power compatible CSV: opens in Heatmap.py, rtl_power_fftw tools and spreadsh
 Load as baseline...	Wczytaj jako punkt odniesienia...
 Keep this scan as baseline	Użyj tego skanu jako punktu odniesienia
 Save signal log...	Zapisz dziennik sygnałów...
-Sweep scanner	Skaner przemiatający
 from MHz	od MHz
 to MHz	do MHz
 bin %.0f kHz	bin %.0f kHz
@@ -1400,7 +1298,6 @@ Best SNR dB	Najlepszy SNR dB
 Sweep	Przemiataj
 every %.0f s	co %.0f s
 back to back	bez przerwy
-Fast wideband sweep with a noise-floor measurement, signal log and waterfall	Szybkie przemiatanie szerokopasmowe z pomiarem szumu, dziennikiem sygnałów i wodospadem
 Record audio	Nagraj dźwięk
 Split	Dziel
 Show recording	Pokaż nagranie
@@ -1435,7 +1332,6 @@ Only the entries you added or imported	Tylko wpisy dodane lub zaimportowane prze
 Open the Frequencies panel...	Otwórz panel częstotliwości...
 Reads a CSV or JSON file written by Export (or by the Memory panel), or a plain list of 'frequency,name' lines (MHz). Entries on a frequency and mode that exist already are skipped.	Wczytuje plik CSV lub JSON zapisany przez Eksport (lub panel Memory) albo prostą listę wierszy 'częstotliwość,nazwa' (MHz). Wpisy z istniejącą już częstotliwością i trybem są pomijane.
 Search name, notes, mode, frequency (162.4)	Szukaj: nazwa, notatki, tryb, częstotliwość (162.4)
-Show Frequencies as a tab	Pokaż Częstotliwości jako kartę
 Source...	Źródło...
 Switches to the entry's mode, applies the mode's tuning and tunes to the frequency. A double-click on a row does the same. A running receiver restarts when the mode changes.	Przełącza na tryb wpisu, stosuje jego strojenie i dostraja do częstotliwości. Podwójne kliknięcie wiersza robi to samo. Działający odbiornik uruchamia się ponownie po zmianie trybu.
 Tuned: %s  %s MHz	Dostrojono: %s  %s MHz
@@ -1457,25 +1353,10 @@ Europe, most of Asia, Africa, Australia: the common DECT band	Europa, większoś
 Your radio cannot tune %.3f - %.3f MHz (the %s band); its range is %.6g - %.6g MHz. Use a radio that reaches it (HackRF, PlutoSDR, LimeSDR, BladeRF) or a converter set under the radio's settings.	Twoje radio nie może strojić %.3f - %.3f MHz (pasmo %s); jego zakres to %.6g - %.6g MHz. Użyj radia, które to obejmuje (HackRF, PlutoSDR, LimeSDR, BladeRF) albo konwertera ustawionego w ustawieniach radia.
 The nRSP-ST is reached through SDRconnect: run SDRconnect (or its headless build) on a computer with the WebSocket server on (port 5454) and its nRSP-ST selected, and type that computer's address. No password is needed or stored.	Do nRSP-ST łączy się przez SDRconnect: uruchom SDRconnect (lub jego wersję headless) na komputerze z włączonym serwerem WebSocket (port 5454) i wybranym nRSP-ST, a następnie wpisz adres tego komputera. Hasło nie jest potrzebne ani zapisywane.
 #  the guided tour
-Tuning and gain	Strojenie i wzmocnienie
 Modes	Tryby
 Spectrum and waterfall	Widmo i wodospad
-Mode panel	Panel trybu
-Memory and frequencies	Pamięć i częstotliwości
 Receivers	Odbiorniki
 Audio	Dźwięk
-Server and support	Serwer i wsparcie
-Take the guided tour	Uruchom przewodnik
-Choose the radio or recording that supplies samples. Record IQ saves the raw signal for later playback.	Wybierz radio lub nagranie, które dostarcza próbki. Record IQ zapisuje surowy sygnał do późniejszego odtworzenia.
-Set the frequency, band and sample rate here. Gain and AGC set the input level; Second mode decodes another mode from the same capture.	Tu ustawisz częstotliwość, pasmo i częstotliwość próbkowania. Wzmocnienie i AGC wyznaczają poziom wejściowy; Drugi tryb dekoduje inny tryb z tego samego zapisu.
-%d modes, grouped by family. Use the search box to find one by name.	%d trybów, pogrupowanych według rodzin. W polu wyszukiwania znajdziesz tryb po nazwie.
-Click to tune and scroll to zoom. Peak hold keeps the strongest level seen on each frequency.	Kliknij, aby nastroić, przewiń, aby powiększyć. Peak hold zachowuje najsilniejszy poziom widziany na każdej częstotliwości.
-Each mode has its own tabs for decoded output, settings and tools. They change with the selected mode.	Każdy tryb ma własne karty z wynikami dekodowania, ustawieniami i narzędziami. Zmieniają się wraz z wybranym trybem.
-Memory stores frequencies with their mode and settings. Frequencies and band plans list what is on air, per mode.	Pamięć przechowuje częstotliwości wraz z trybem i ustawieniami. Częstotliwości i plany pasm pokazują, co jest na antenie, dla każdego trybu.
-Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound.	Każdy odbiornik łączy radio z trybem. Ten pasek przełącza między nimi i wybiera, który odtwarza dźwięk.
-Listen plays the demodulated signal. Volume and mute are here; Record audio saves it to a file.	Listen odtwarza zdemodulowany sygnał. Głośność i wyciszenie są tutaj; Record audio zapisuje dźwięk do pliku.
-Server sends decoded positions to the public map. Support helps fund development.	Serwer wysyła zdekodowane pozycje na publiczną mapę. Wsparcie pomaga finansować rozwój.
-Documentation, troubleshooting, credits and licences are here. Guided tour starts this tour again.	Tu znajdziesz dokumentację, rozwiązywanie problemów, podziękowania i licencje. Przewodnik uruchamia tę wycieczkę ponownie.
 Auto: USB below 30 MHz, narrow FM above	Auto: USB poniżej 30 MHz, wąskie FM powyżej
 Volume of the monitor	Głośność podsłuchu
 Fine tuning from the tuned frequency, in Hz (an SSB signal is heard 1 to 2 kHz above or below its carrier)	Dostrojenie względem częstotliwości w Hz (sygnał SSB słychać 1–2 kHz nad lub pod nośną)
@@ -1560,7 +1441,6 @@ Back to built-in	Wróć do wbudowanej
 Using the built-in table again.	Znów używana jest wbudowana tabela.
 Hold	Zatrzymaj
 Stay on the channel the scan stopped on, also after it has gone quiet.	Zostaje na kanale, na którym zatrzymało się skanowanie, także gdy ucichnie.
-Noise remover (neural)	Usuwanie szumów (neuronowe)
 %d of %zu channels are outside what the radio takes in now. Tune to a capture:	%d z %zu kanałów jest poza tym, co radio teraz obejmuje. Dostrój do przechwycenia:
 None of the %zu channels is inside what the radio takes in now. Tune to a capture:	Żaden z %zu kanałów nie mieści się w tym, co radio teraz obejmuje. Dostrój do przechwycenia:
 On air: %s	Na antenie: %s
@@ -1638,7 +1518,6 @@ Position fix	Wyznaczanie pozycji
 Sharing	Udostępnianie
 Share my bearing on the map server	Udostępnij mój namiar serwerowi mapy
 Needs Server > Send data to map server. Only the bearing, its uncertainty, the frequency and your station position go up; the map shows where bearings from several stations cross.	Wymaga Serwer > Wysyłaj dane na serwer mapy. Wysyłany jest tylko namiar, jego niepewność, częstotliwość i pozycja Twojej stacji; mapa pokazuje, gdzie przecinają się namiary z kilku stacji.
-Bearing and position of a transmitter from an antenna array such as the KrakenSDR	Namiar i pozycja nadajnika z szyku anten, takiego jak KrakenSDR
 Decoded only	Tylko zdekodowane
 Hides tone-only pages and pages whose text could not be decoded.	Ukrywa wywołania samym tonem oraz wiadomości, których tekstu nie udało się zdekodować.
 %zu tone-only or undecoded pages hidden (Decoded only)	Ukryto %zu wywołań samym tonem lub niezdekodowanych wiadomości (Tylko zdekodowane)
@@ -1717,7 +1596,7 @@ Could not download the list. Check the internet connection.	Nie udało się pobr
 # live transcripts (docs/TRANSCRIBE.md)
 Voice (radio calls)	Głos (rozmowy radiowe)
 No radio call with this aircraft's callsign heard yet	Nie słyszano jeszcze rozmowy z znakiem wywoławczym tego statku powietrznego
-Live transcription is off (View > Transcripts). Airband calls would be listed here by callsign.	Transkrypcja na żywo jest wyłączona (Widok > Transkrypcje). Rozmowy z pasma lotniczego byłyby tu wypisane według znaku wywoławczego.
+Live transcription is off (Decode > Transcripts). Airband calls would be listed here by callsign.	Transkrypcja na żywo jest wyłączona (Widok > Transkrypcje). Rozmowy z pasma lotniczego byłyby tu wypisane według znaku wywoławczego.
 Live captions: off.	Napisy na żywo: wyłączone.
 Set up transcripts	Skonfiguruj transkrypcje
 Turns what is said on the airband channels into text as it is heard. It needs a speech model that you download or put in the models folder.	Zamienia na tekst to, co mówi się na kanałach pasma lotniczego, w miarę jak jest słyszane. Potrzebny jest model mowy, który pobierzesz lub włożysz do folderu modeli.
@@ -1758,7 +1637,6 @@ Click to copy this line	Kliknij, aby skopiować ten wiersz
 Aircraft on the screen	Statek powietrzny na ekranie
 Also share transcripts of aircraft radio calls (text becomes public on the map)	Udostępniaj też transkrypcje rozmów radiowych statków powietrznych (tekst staje się publiczny na mapie)
 The text of airband radio calls that a speech engine on this computer made from what you receive (Transcripts window), linked to the aircraft by the callsign spoken in it, shown on that aircraft's card on the public map for 48 hours. It can contain mistakes. Phone numbers are removed first. Only airband is shared, never marine, amateur or other channels. Off until you choose it, and you can turn it off at any time.	Tekst rozmów radiowych z pasma lotniczego, który silnik mowy na tym komputerze utworzył z tego, co odbierasz (okno Transkrypcje), powiązany ze statkiem powietrznym przez wypowiedziany znak wywoławczy i pokazywany publicznie na jego karcie na mapie przez 48 godzin. Może zawierać błędy. Numery telefonów są wcześniej usuwane. Udostępniane jest tylko pasmo lotnicze, nigdy łączność morska, krótkofalarska ani inne kanały. Wyłączone, dopóki tego nie wybierzesz, i możesz wyłączyć w każdej chwili.
-Transcripts ...	Transkrypcje ...
 What is said on the airband and other voice channels, as text: live captions, search, export. Off until you turn it on.	To, co mówi się w paśmie lotniczym i na innych kanałach głosowych, jako tekst: napisy na żywo, wyszukiwanie, eksport. Wyłączone, dopóki nie włączysz.
 # Automations window
 %d firings. Dropped events: %llu	%d uruchomień. Odrzucone zdarzenia: %llu
@@ -1775,7 +1653,6 @@ Arguments, one per line	Argumenty, po jednym w wierszu
 Arguments:	Argumenty:
 At most per hour (0: no limit)	Najwyżej na godzinę (0: bez limitu)
 Automations	Automatyzacje
-Automations...	Automatyzacje...
 Bot token	Token bota
 Cannot write the file.	Nie można zapisać pliku.
 Chat id	ID czatu
@@ -1834,7 +1711,6 @@ Recall a memory	Przywołaj pamięć
 Receives these events	Otrzymuje te zdarzenia
 Recipes	Przepisy
 Recipes...	Przepisy...
-Rules and scripts: when something is decoded, notify, record, tune or call a webhook	Reguły i skrypty: gdy coś zostanie zdekodowane, powiadom, nagraj, dostrój lub wywołaj webhook
 Rules: when something is decoded (an aircraft squawks 7700, a pager message says fire, a vessel enters an area ...), do something (notify, record, tune, log, call a webhook). Scripts do the same in Lua.	Reguły: gdy coś zostanie zdekodowane (samolot nadaje 7700, wiadomość pagera mówi o pożarze, statek wpływa w obszar ...), zrób coś (powiadom, nagraj, dostrój, zapisz, wywołaj webhook). Skrypty robią to samo w Lua.
 Run a program (advanced)	Uruchom program (zaawansowane)
 Run a program?	Uruchomić program?
@@ -1896,8 +1772,6 @@ DRA+ audio needs a decoder add-on that is not included (the codec's patent and l
 The DRA+ decoder add-on cannot be used: %s. How to install:	Nie można użyć dodatku z dekoderem DRA+: %s. Jak zainstalować:
 How to install	Jak zainstalować
 The services, signal information and data work without it.	Usługi, informacje o sygnale i dane działają bez niego.
-Interface and windows	Interfejs i okna
-View switches the layout (Sidebar, Scope, Tiles, Faceplate, Panel), the classic interface, text size and palette; Touch interface is under Tools. Windows such as Frequencies, Sweep scanner, Direction finder and Automations open from here.	Widok przełącza układ (Sidebar, Scope, Tiles, Faceplate, Panel), interfejs klasyczny, rozmiar tekstu i paletę; interfejs dotykowy jest w sekcji Narzędzia. Okna takie jak Częstotliwości, Skaner przemiatający, Namierzanie i Automatyzacje otwierają się stąd.
 # programme guide (SPI)
 Guide	Przewodnik
 until	do
@@ -1941,8 +1815,6 @@ Every frame Reed-Solomon passes, as 1024 byte CADUs into <data folder>/goes/fram
 Open CADU	Otwórz CADU
 Decode a .cadu file (1024 byte frames, from this program or SatDump) through Reed-Solomon, the packets and the files; GOES HRIT must be running	Dekoduje plik .cadu (ramki po 1024 bajty, z tego programu lub SatDump) przez Reed-Solomon, pakiety i pliki; GOES HRIT musi działać
 Messages	Wiadomości
-Messages...	Wiadomości...
-Every decoded message in one searchable database, with filters and export	Każda zdekodowana wiadomość w jednej przeszukiwalnej bazie, z filtrami i eksportem
 The message database could not be opened:	Nie udało się otworzyć bazy wiadomości:
 Search text (words, prefix*)	Szukany tekst (słowa, przedrostek*)
 Identity	Identyfikator
@@ -2054,10 +1926,9 @@ Forget the history	Wyczyść historię
 What this receiver has heard, by band: beacons (NCDXF/IARU, Long Dashes, single letters, carriers) and the FT8 / FT4 / FT2 / WSPR stations decoded in the HF digital screen. A band is open when at least 3 stations were heard in the last 30 minutes. Own receiver only: nothing is downloaded, so no solar flux or K index.	Co ten odbiornik usłyszał, według pasm: radiolatarnie (NCDXF/IARU, Long Dashes, pojedyncze litery, nośne) oraz stacje FT8 / FT4 / FT2 / WSPR zdekodowane na ekranie HF cyfrowym. Pasmo jest otwarte, gdy w ciągu ostatnich 30 minut usłyszano co najmniej 3 stacje. Tylko własny odbiornik: nic nie jest pobierane, więc nie ma strumienia słonecznego ani indeksu K.
 Nothing heard in the last 30 minutes: start the HF beacons or the HF digital screen and leave it running.	Nic nie usłyszano w ciągu ostatnich 30 minut: uruchom radiolatarnie HF lub ekran HF cyfrowy i zostaw go włączony.
 Last 24 hours (UTC), 15 minute cells, darker: fewer stations	Ostatnie 24 godziny (UTC), komórki po 15 minut, ciemniej: mniej stacji
-# plugins (plugin/plugin_app.cpp, the PLUGINS group, View > Plugins)
+# plugins (plugin/plugin_app.cpp, the PLUGINS group, Advanced > Plugins)
 %s asks for these permissions:	%s prosi o te uprawnienia:
 A crash or a hang of the plugin then only ends its helper process. Takes effect the next time the plugin starts.	Awaria lub zawieszenie wtyczki kończy wtedy tylko jej proces pomocniczy. Działa od następnego uruchomienia wtyczki.
-Add decoders and actions without rebuilding OnAir SDR: install, enable and set up plugins	Dodaj dekodery i akcje bez przebudowy OnAir SDR: instaluj, włączaj i konfiguruj wtyczki
 Add-ons	Rozszerzenia
 Allow	Zezwól
 Asks for	Wymaga
@@ -2083,7 +1954,6 @@ Plugin modes run on receiver 1.	Tryby wtyczek działają na odbiorniku 1.
 Plugin running	Wtyczka działa
 Plugins	Wtyczki
 Plugins are not available on this receiver.	Wtyczki nie są dostępne w tym odbiorniku.
-Plugins...	Wtyczki...
 Programs: start other programs	Programy: uruchamianie innych programów
 Recording: save audio or IQ	Nagrywanie: zapis dźwięku lub IQ
 Refresh	Odśwież
@@ -2132,7 +2002,7 @@ Save CSV	Zapisz CSV
 Save FITS	Zapisz FITS
 Save SigMF text	Zapisz tekst SigMF
 Save session	Zapisz sesję
-Site is the receiver location (View > Map). Time is the computer clock, UTC.	Miejsce to położenie odbiornika (Widok > Mapa). Czas to zegar komputera, UTC.
+Site is the receiver location (Decode > Map). Time is the computer clock, UTC.	Miejsce to położenie odbiornika (Widok > Mapa). Czas to zegar komputera, UTC.
 Sun	Słońce
 The rotation curve needs spectra at several longitudes between 0 and 90 (or 270 and 360).	Krzywa rotacji wymaga widm przy kilku długościach między 0 a 90 (lub 270 a 360).
 Towards the target: Earth rotation %+.2f, orbit %+.2f, Sun %+.2f; total %+.2f km/s (add to the topocentric velocity)	W stronę celu: obrót Ziemi %+.2f, orbita %+.2f, Słońce %+.2f; razem %+.2f km/s (dodaj do prędkości topocentrycznej)
@@ -2252,8 +2122,6 @@ Bytes	Bajty
 Fields	Pola
 Compare	Porównaj
 Protocol lab	Laboratorium protokołów
-Protocol lab...	Laboratorium protokołów...
-Work out an unknown digital signal: modulation, baud rate, sync word, CRC and fields, with an export	Ustal budowę nieznanego sygnału cyfrowego: modulację, szybkość, słowo synchronizacji, CRC i pola, z eksportem
 Orbit from Doppler	Orbita z Dopplera
 Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset.	W czasie przelotu śledzi nośną śledzonego satelity i dopasowuje jego orbitę do krzywej Dopplera. Potrzebuje stabilnego wzorca częstotliwości (odbiornik z GPS lub dobrze skalibrowany); błąd zegara odbiornika jest dopasowywany jako stałe przesunięcie.
 Measure the carrier during tracked passes	Mierz nośną podczas śledzonych przelotów
@@ -2344,7 +2212,6 @@ skipped: SDR reserved	pominięto: SDR zarezerwowany
 skipped: too short	pominięto: za krótki
 skipped: higher priority	pominięto: wyższy priorytet
 # passive radar
-Aircraft from the echoes of a broadcast transmitter, with two coherent channels	Samoloty z odbić od nadajnika radiowo-telewizyjnego, z dwoma kanałami koherentnymi
 Baseline %.1f km, transmitter bearing %.0f degrees	Linia bazowa %.1f km, azymut nadajnika %.0f stopni
 Cancellation taps	Współczynniki tłumienia
 Cannot open the recording.	Nie można otworzyć nagrania.
@@ -2392,8 +2259,6 @@ In the General receiver mode; for other events use an automation rule with the a
 Save now	Zapisz teraz
 Save the rewind	Zapisz przewinięcie wstecz
 Seconds to keep after the event	Sekundy do zachowania po zdarzeniu
-FM broadcast	Radio FM
-Airband	Pasmo lotnicze
 Pick a radio first (the test signal and files cannot be measured)	Najpierw wybierz radio (sygnału testowego i plików nie da się zmierzyć)
 A carrier whose frequency you trust (an ATSC pilot, a cell tower's beacon, a time signal). The report gives the radio's clock error in ppm from it. Leave at 0 to skip.	Nośna, której częstotliwości ufasz (pilot ATSC, sygnał z wieży komórkowej, sygnał czasu). Raport podaje z niej błąd zegara radia w ppm. Zostaw 0, aby pominąć.
 none found	nie znaleziono
@@ -2470,7 +2335,6 @@ Strongest spur MHz	Najsilniejszy prążek MHz
 Interference hunter	Łowca zakłóceń
 Monitor	Monitor
 Walk	Spacer
-Watch a band for new interference, tell what kind it is, and walk to find it with a loud / quiet meter	Obserwuj pasmo pod kątem nowych zakłóceń, rozpoznaj ich rodzaj i znajdź źródło spacerując ze wskaźnikiem głośno / cicho
 The watchlist file could not be read:	Nie udało się odczytać pliku list obserwowanych:
 APRS call signs	Znaki wywoławcze APRS
 Words in messages	Słowa w wiadomościach
@@ -2506,8 +2370,6 @@ held back: rate limit	wstrzymano: limit osiągnięty
 Watchlists	Listy obserwowanych
 Watch for these	Obserwuj te
 Lists	Listy
-Watchlists...	Listy obserwowanych...
-Alerts when listed aircraft, ships, call signs, frequencies or words are heard: notification, sound, ntfy, Telegram or webhook	Alerty, gdy odebrane zostaną wymienione samoloty, statki, znaki wywoławcze, częstotliwości lub słowa: powiadomienie, dźwięk, ntfy, Telegram lub webhook
 # FPV video
 Scan done. Strongest: %s	Skanowanie zakończone. Najsilniejszy: %s
 Scan done. No transmitter found.	Skanowanie zakończone. Nie znaleziono nadajnika.
@@ -2568,9 +2430,8 @@ colour bars	pasy kolorów
 no transmitter (noise only)	brak nadajnika (tylko szum)
 The test signal is a transmitter on the channel the radio is tuned to: FM video with a 1 kHz tone on the sound subcarrier.	Sygnał testowy to nadajnik na kanale, na który nastrojone jest radio: wideo FM z tonem 1 kHz na podnośnej dźwięku.
 5.8 / 1.2 GHz video	Wideo 5,8 / 1,2 GHz
-TX sample rate	Częstotliwość próbkowania TX
-Requested transmit IQ sample rate. For a shared RX/TX radio, set the same hardware rate on both sides. Stop transmitting before changing it.	Żądana częstotliwość próbkowania IQ nadawania. Przy radiu współdzielonym przez RX i TX ustaw tę samą częstotliwość sprzętową po obu stronach. Przed zmianą zatrzymaj nadawanie.
-Manual TX sample rate must be greater than zero.	Ręcznie ustawiona częstotliwość próbkowania TX musi być większa od zera.
+TX sample rate	Próbkowanie TX
+Manual TX sample rate must be greater than zero.	Ręczna częstotliwość próbkowania TX musi być większa od zera.
 Data (off)	Dane (wył.)
 Generic	Ogólny
 AM / airband	AM / lotnicze
@@ -2578,7 +2439,6 @@ NFM / VHF / UHF	NFM / VHF / UHF
 WFM broadcast	WFM radiofonia
 SSB / HF	SSB / HF
 CW	CW
-Audio cleanup: noise reduction, notch, leveller ...	Czyszczenie dźwięku: redukcja szumu, filtr notch, wyrównywanie ...
 Audio cleanup	Czyszczenie dźwięku
 Basic	Podstawowy
 Settings for	Ustawienia dla
@@ -2720,8 +2580,6 @@ Keep this projected pass to stitch with others in the Mosaic view	Zachowaj ten z
 Stitch several projected passes into one map	Połącz kilka zrzutowanych przelotów w jedną mapę
 The mosaic is empty. Open a pass with a map, switch Map projection on and press Add to mosaic. Several passes are stitched into one map.	Mozaika jest pusta. Otwórz przelot z mapą, włącz projekcję mapy i naciśnij Dodaj do mozaiki. Kilka przelotów łączy się w jedną mapę.
 Data packs	Pakiety danych
-Data packs...	Pakiety danych...
-Download map tiles, satellite elements and airports once, to work without internet	Pobierz raz kafelki map, elementy satelitów i lotniska, aby pracować bez internetu
 Map tiles	Kafelki map
 Transmitters	Nadajniki
 Downloaded: 	Pobrano: 
@@ -2894,7 +2752,6 @@ active	aktywny
 , daytime: best for radio	, dzienny: najlepszy dla radia
 not active	nieaktywny
 start the receiver to see the echoes	uruchom odbiornik, aby zobaczyć echa
-echoes: +-500 Hz around the beacon line, the last 30 seconds (brighter = stronger over the background)	echa: +-500 Hz wokół linii nadajnika, ostatnie 30 sekund (jaśniej = silniej niż tło)
 beacon	nadajnik
 ping	ping
 long-term spectrum around the beacon (dB over the noise)	widmo długoterminowe wokół nadajnika (dB nad szumem)
@@ -2911,7 +2768,6 @@ Ping	Ping
 with interference bursts	z impulsami zakłóceń
 The test signal is a beacon 420 Hz off the centre with simulated meteor echoes: short underdense ones and a few long overdense ones.	Sygnał testowy to nadajnik 420 Hz od środka z symulowanymi echami meteorów: krótkimi podgęstymi i kilkoma długimi nadgęstymi.
 Beacon echoes, 143.050 MHz	Echa nadajnika, 143,050 MHz
-Voice inversion: undo a simple voice scrambler	Inwersja głosu: cofnięcie prostego zniekształcenia mowy
 Voice inversion	Inwersja głosu
 Frequency inversion only mirrors the sound of a voice; it is not encryption. In many countries it may be illegal to listen to private communications. You are responsible for what you listen to and for following the law where you are. Encrypted traffic is never touched.	Inwersja częstotliwości tylko odbija dźwięk głosu; to nie jest szyfrowanie. W wielu krajach podsłuchiwanie prywatnych rozmów może być nielegalne. Odpowiadasz za to, czego słuchasz, i za przestrzeganie prawa w miejscu, w którym jesteś. Ruch szyfrowany nigdy nie jest dotykany.
 I understand and accept	Rozumiem i akceptuję
@@ -3012,7 +2868,7 @@ behind real time (%.1f x): the oldest speech is skipped	za czasem rzeczywistym (
 speed %.2f x real time	szybkość %.2f x czasu rzeczywistego
 music skipped %llu	pominięta muzyka: %llu
 auto captions	napisy automatyczne
-Captions made on your computer from the speech you hear, with the offline speech model (View > Transcripts > Settings). Nothing is sent anywhere.	Napisy tworzone na Twoim komputerze z słyszanej mowy za pomocą modelu mowy działającego offline (Widok > Transkrypcje > Ustawienia). Nic nie jest wysyłane.
+Captions made on your computer from the speech you hear, with the offline speech model (Decode > Transcripts > Settings). Nothing is sent anywhere.	Napisy tworzone na Twoim komputerze z słyszanej mowy za pomocą modelu mowy działającego offline (Widok > Transkrypcje > Ustawienia). Nic nie jest wysyłane.
 Station's own subtitles	Własne napisy stacji
 Generated from speech	Wygenerowane z mowy
 Both	Oba
@@ -3216,37 +3072,36 @@ deselect	odznacz
 click a station on the map to select it	kliknij stację na mapie, aby ją wybrać
 %zu stations by their locators, %zu contact lines	%zu stacji według lokatorów, %zu linii łączności
 %d stations at the centre of their grid squares, %zu contact lines	%d stacji w środku swoich kwadratów, %zu linii łączności
-Labels on the map	Labels on the map
-The callsign, altitude and speed boxes beside the aircraft. Off: cleaner in crowded areas; the selected aircraft still shows its box.	The callsign, altitude and speed boxes beside the aircraft. Off: cleaner in crowded areas; the selected aircraft still shows its box.
+Labels on the map	Etykiety na mapie
+The callsign, altitude and speed boxes beside the aircraft. Off: cleaner in crowded areas; the selected aircraft still shows its box.	Ramki ze znakiem wywoławczym, wysokością i prędkością obok samolotów. Wył.: czytelniej w zatłoczonych obszarach; wybrany samolot nadal pokazuje swoją ramkę.
 1/min	1/min
 1/30 s	1/30 s
-Slow rows for long watches: one row a minute keeps about 8.5 hours in the picture	Slow rows for long watches: one row a minute keeps about 8.5 hours in the picture
-The picture holds the last %.1f hours.	The picture holds the last %.1f hours.
-The picture holds the last %.0f minutes.	The picture holds the last %.0f minutes.
-Average the rows	Average the rows
-Clock time on the time scale	Clock time on the time scale
-The waterfall's time scale shows the time of day of each row instead of seconds ago	The waterfall's time scale shows the time of day of each row instead of seconds ago
-time of day	time of day
-Watched only	Watched only
-Show only the capcodes of the watch list (set it in the Capcodes view)	Show only the capcodes of the watch list (set it in the Capcodes view)
-Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.	Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.
-Watch list	Watch list
-Capcodes (RICs) to watch, separated by spaces or commas; a range like 2000-2099. Watched rows are marked; Messages > Watched only shows just them.	Capcodes (RICs) to watch, separated by spaces or commas; a range like 2000-2099. Watched rows are marked; Messages > Watched only shows just them.
-Off	Off
-Decimate in OnAir SDR	Decimate in OnAir SDR
-Setting up the server…	Setting up the server…
-How to run rtl_tcp, SpyServer, SoapySDRServer, SDR++ server, KiwiSDR or TCI on the radio's computer, and what to do when it does not connect (opens the guide in the browser)	How to run rtl_tcp, SpyServer, SoapySDRServer, SDR++ server, KiwiSDR or TCI on the radio's computer, and what to do when it does not connect (opens the guide in the browser)
-Use docking	Use docking
-Dock left	Dock left
-Dock right	Dock right
-Dock top	Dock top
-Dock bottom	Dock bottom
-Dock as a tab of the spectrum	Dock as a tab of the spectrum
-Undock	Undock
-Next tab	Next tab
-Previous tab	Previous tab
-The radio runs this many times faster than the mode asks, and OnAir SDR filters the samples down to the mode's rate itself.\nFor radios that are poor at low sample rates (images, a weak anti-alias filter). Costs CPU and USB bandwidth;\nthe radio's highest rate still applies. Off: the radio runs at the mode's rate.	The radio runs this many times faster than the mode asks, and OnAir SDR filters the samples down to the mode's rate itself.\nFor radios that are poor at low sample rates (images, a weak anti-alias filter). Costs CPU and USB bandwidth;\nthe radio's highest rate still applies. Off: the radio runs at the mode's rate.
-At a set speed each row is the highest level of the frames in between, so a short burst is never missed.\nAverage: the mean level instead, which calms the noise and shows steady weak signals better.	At a set speed each row is the highest level of the frames in between, so a short burst is never missed.\nAverage: the mean level instead, which calms the noise and shows steady weak signals better.
+Slow rows for long watches: one row a minute keeps about 8.5 hours in the picture	Wolne wiersze do długiej obserwacji: jeden wiersz na minutę mieści w obrazie około 8,5 godziny
+The picture holds the last %.1f hours.	Obraz obejmuje ostatnie %.1f godz.
+The picture holds the last %.0f minutes.	Obraz obejmuje ostatnie %.0f min.
+Average the rows	Uśredniaj wiersze
+Clock time on the time scale	Godzina na skali czasu
+The waterfall's time scale shows the time of day of each row instead of seconds ago	Skala czasu wodospadu pokazuje godzinę każdego wiersza zamiast liczby sekund wstecz
+Watched only	Tylko obserwowane
+Show only the capcodes of the watch list (set it in the Capcodes view)	Pokaż tylko capcode'y z listy obserwowanych (ustaw ją w widoku Capcode'y)
+Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.	Nieznana częstotliwość? Włącz Cały zakres (w prawym górnym rogu widma): dekodowana jest każda nośna pagera w paśmie przechwytywanym przez radio, a kolumna MHz pokazuje, gdzie usłyszano każdy capcode.
+Watch list	Lista obserwowanych
+Capcodes (RICs) to watch, separated by spaces or commas; a range like 2000-2099. Watched rows are marked; Messages > Watched only shows just them.	Capcode'y (RIC) do obserwowania, oddzielone spacjami lub przecinkami; zakres np. 2000-2099. Obserwowane wiersze są oznaczone; Wiadomości > Tylko obserwowane pokazuje wyłącznie je.
+Off	Wył.
+Decimate in OnAir SDR	Decymacja w OnAir SDR
+Setting up the server…	Konfiguracja serwera…
+How to run rtl_tcp, SpyServer, SoapySDRServer, SDR++ server, KiwiSDR or TCI on the radio's computer, and what to do when it does not connect (opens the guide in the browser)	Jak uruchomić rtl_tcp, SpyServer, SoapySDRServer, serwer SDR++, KiwiSDR lub TCI na komputerze z radiem i co zrobić, gdy nie można się połączyć (otwiera poradnik w przeglądarce)
+Use docking	Używaj dokowania
+Dock left	Zadokuj z lewej
+Dock right	Zadokuj z prawej
+Dock top	Zadokuj u góry
+Dock bottom	Zadokuj u dołu
+Dock as a tab of the spectrum	Zadokuj jako zakładkę widma
+Undock	Oddokuj
+Next tab	Następna zakładka
+Previous tab	Poprzednia zakładka
+The radio runs this many times faster than the mode asks, and OnAir SDR filters the samples down to the mode's rate itself.\nFor radios that are poor at low sample rates (images, a weak anti-alias filter). Costs CPU and USB bandwidth;\nthe radio's highest rate still applies. Off: the radio runs at the mode's rate.	Radio pracuje tyle razy szybciej, niż wymaga tryb, a OnAir SDR sam filtruje próbki do szybkości trybu.\nDla radiów, które słabo radzą sobie z niskimi częstotliwościami próbkowania (obrazy lustrzane, słaby filtr antyaliasingowy). Kosztuje CPU i przepustowość USB;\nnadal obowiązuje najwyższa szybkość radia. Wył.: radio pracuje z szybkością trybu.
+At a set speed each row is the highest level of the frames in between, so a short burst is never missed.\nAverage: the mean level instead, which calms the noise and shows steady weak signals better.	Przy ustawionej prędkości każdy wiersz to najwyższy poziom z ramek pomiędzy, więc krótki impuls nigdy nie zostanie pominięty.\nŚrednia: zamiast tego poziom średni, który wygładza szum i lepiej pokazuje stałe słabe sygnały.
 Export results CSV...	Eksportuj wyniki do CSV...
 Nothing to export: no row matches the search.	Brak danych do eksportu: żaden wiersz nie pasuje do wyszukiwania.
 Saves the rows now in the table (with the search and the filters applied, built-in and yours) as a CSV file. Import and the Memory panel read it back.	Zapisuje wiersze z tabeli (z zastosowanym wyszukiwaniem i filtrami, wbudowane i własne) jako plik CSV. Import i panel Pamięć odczytują go z powrotem.
@@ -3268,7 +3123,6 @@ TCI: a radio of the ExpertSDR family (SunSDR and others) on the network. Receive
 SDR++ server: a radio shared by another computer running SDR++.	Serwer SDR++: radio udostępniane przez inny komputer z SDR++.
 A sound card or a web radio used as the input.	Karta dźwiękowa lub radio internetowe jako wejście.
 Run setup again...	Uruchom konfigurację ponownie...
-Easy mode	Tryb łatwy
 European Union (generic)	Unia Europejska (ogólnie)
 Lithuania	Litwa
 United Kingdom	Wielka Brytania
@@ -3293,16 +3147,12 @@ Digital voice (DMR, P25, NXDN, dPMR, D-STAR, Yaesu, TETRA) is silent until you i
 Only digital voice modes need a codec. You can skip this screen and come back from Help > Voice codecs.	Kodeka potrzebują tylko cyfrowe tryby głosowe. Możesz pominąć ten ekran i wrócić z Pomoc > Kodeki głosu.
 OnAir SDR does not include or download these codecs (they are patented). You build or install them on your own computer; whether you may use them is your own responsibility. FreeDV, M17, DAB, DRM and TV need nothing.	OnAir SDR nie zawiera ani nie pobiera tych kodeków (są opatentowane). Budujesz lub instalujesz je na własnym komputerze; czy możesz z nich korzystać, to Twoja odpowiedzialność. FreeDV, M17, DAB, DRM i TV niczego nie wymagają.
 Antenna: %s	Antena: %s
-Easy mode (recommended)	Tryb łatwy (zalecany)
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).	Każdy tryb otwiera się w widoku Prostym: widmo i jeden ekran z przyciskiem Start i głównymi elementami sterowania. Szczegółowe karty są o jedno kliknięcie dalej (Prosty | Zaawansowany nad nimi).
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.	Wszystko to możesz zmienić w dowolnej chwili: Pomoc > Konfiguracja i lekcje > Uruchom konfigurację ponownie, Tryb > Pokazywane tryby, Widok > Język, Ustawienia > Wygląd > Wygląd czcionki.
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.	Konfiguracja ma sześć krótkich ekranów i każdy można pominąć. Nic nie jest wymuszane.\n\nRadio: OnAir SDR szuka radiów przez USB i w sieci i wybiera jedno. „?” przy radiu otwiera jego stronę pomocy. Bez radia sygnał testowy pozwala wypróbować OnAir SDR.\n\nLokalizacja: jedno kliknięcie ustawienia regionu (Litwa, UE, ...) albo miasto, lokator lub współrzędne ustawiają kraj, plan pasm, kanały TV, pasmo FM i krok, domyślne częstotliwości i jednostki.\n\nAntena: podpowiedzi, co usłyszysz z posiadaną anteną.\n\nZainteresowania: decydują, które tryby są oznaczone gwiazdką i wymienione pierwsze, gdzie startuje OnAir SDR i kilka ustawień startowych. Wszystko pozostaje dostępne.\n\nKodeki: cyfrowy głos wymaga wtyczki kodeka, którą instalujesz sam; Szukaj ponownie sprawdza folder.\n\nTryb łatwy na ostatnim ekranie otwiera każdy tryb w widoku Prostym. Konfigurację uruchomisz ponownie w dowolnej chwili z Pomoc > Konfiguracja i lekcje > Uruchom konfigurację ponownie albo z Ustawień.
+The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nRun the setup again any time from Help > Run setup again, or from Settings.	Konfiguracja ma sześć krótkich ekranów i każdy można pominąć. Nic nie jest wymuszane.\n\nRadio: OnAir SDR szuka radiów przez USB i w sieci i wybiera jedno. „?” przy radiu otwiera jego stronę pomocy. Bez radia sygnał testowy pozwala wypróbować OnAir SDR.\n\nLokalizacja: jedno kliknięcie ustawienia regionu (Litwa, UE, ...) albo miasto, lokator lub współrzędne ustawiają kraj, plan pasm, kanały TV, pasmo FM i krok, domyślne częstotliwości i jednostki.\n\nAntena: podpowiedzi, co usłyszysz z posiadaną anteną.\n\nZainteresowania: decydują, które tryby są oznaczone gwiazdką i wymienione pierwsze, gdzie startuje OnAir SDR i kilka ustawień startowych. Wszystko pozostaje dostępne.\n\nKodeki: cyfrowy głos wymaga wtyczki kodeka, którą instalujesz sam; Szukaj ponownie sprawdza folder.\n\nKonfigurację uruchomisz ponownie w dowolnej chwili z Pomoc > Uruchom konfigurację ponownie albo z Ustawień.
 Interests	Zainteresowania
 Codecs	Kodeki
 Done	Gotowe
 Region preset	Ustawienie regionu
 First-run setup	Pierwsza konfiguracja
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. Off: the detailed tabs.	Każdy tryb otwiera się w widoku Prostym: widmo i jeden ekran z przyciskiem Start i głównymi elementami sterowania. Wyłączone: szczegółowe karty.
 One click sets the band plan, TV channels, FM band and step, default frequencies and units for a region (Lithuania, EU, ...).	Jedno kliknięcie ustawia plan pasm, kanały TV, pasmo FM i krok, domyślne częstotliwości i jednostki regionu (Litwa, UE, ...).
 Open the setup again: radio, region, antenna, interests, voice codecs.	Otwórz konfigurację ponownie: radio, region, antena, zainteresowania, kodeki głosu.
 Why	Dlaczego
@@ -3312,19 +3162,15 @@ frame syncs found, but their identity (NID, LICH, slot type) is unreadable: the 
 frame syncs found, but the payload fails its FEC / CRC: weak signal, fading or a sample clock error	znaleziono synchronizacje ramek, ale dane nie przechodzą FEC / CRC: słaby sygnał, zaniki lub błąd zegara próbkowania
 decoding, but over a third of the blocks are lost: a stronger signal or a better antenna would help	dekoduje, ale ponad jedna trzecia bloków jest tracona: pomógłby silniejszy sygnał lub lepsza antena
 decoding well	dekoduje dobrze
-Base stations	Stacje bazowe
 Calls	Połączenia
-Channel options	Opcje kanału
 Chat	Czat
 Devices	Urządzenia
 Ground stations	Stacje naziemne
 Neighbours	Sąsiednie
 Nodes	Węzły
 On air	Na antenie
-Selected	Wybrane
 Site	Stanowisko
 Table	Tabela
-Vessels	Statki
 some stations are hidden	niektóre stacje są ukryte
 File...	Plik...
 Auto-save to file	Zapisuj automatycznie do pliku
@@ -3491,13 +3337,7 @@ just now	przed chwilą
 min ago	min temu
 Show on map	Pokaż na mapie
 # custom bandwidth chip and reset (3.6)
-custom	własna
-default	domyślna
-How much spectrum the radio captures. Default is the mode's own width; click to set any width you like.	Ile widma przechwytuje radio. Domyślna jest szerokość własna trybu; kliknij, aby ustawić dowolną szerokość.
-Back to this mode's own bandwidth and sample rate. Your custom values stay saved for the next time you tick Custom.	Powrót do własnej szerokości pasma i częstotliwości próbkowania tego trybu. Twoje własne wartości pozostają zapisane na następny raz, gdy zaznaczysz Własne.
 16-bit	16-bit
-Share##rec	Share##rec
-Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.	Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.
 Tones (Hz)	Tony (Hz)
 Frequency (kHz)	Częstotliwość (kHz)
 no calls yet	brak wywołań
@@ -3590,32 +3430,21 @@ Default	Domyślnie
 Custom	Własny
 Join the Discord to get access to built codecs	Dołącz do Discorda, aby uzyskać dostęp do gotowych kodeków
 Opens the OnAir SDR Discord in your browser. OnAir SDR itself never downloads or includes a codec.	Otwiera Discord OnAir SDR w przeglądarce. Sam OnAir SDR nigdy nie pobiera ani nie zawiera kodeka.
-Unknown language	Unknown language
-Teletext subtitles	Teletext subtitles
-DVB subtitles	DVB subtitles
-hearing impaired	hearing impaired
-Teletext subtitles (page 888)	Teletext subtitles (page 888)
-subtitles##subson	subtitles##subson
-Subtitles over the picture (S in the pop-out window)	Subtitles over the picture (S in the pop-out window)
-Subtitle language, or Off (L in the pop-out window)	Subtitle language, or Off (L in the pop-out window)
+Unknown language	Nieznany język
+Teletext subtitles	Napisy teletekstu
+DVB subtitles	Napisy DVB
+hearing impaired	dla niesłyszących
+Teletext subtitles (page 888)	Napisy teletekstu (strona 888)
+subtitles##subson	napisy##subson
+Subtitles over the picture (S in the pop-out window)	Napisy na obrazie (S w wyodrębnionym oknie)
+Subtitle language, or Off (L in the pop-out window)	Język napisów lub Wył. (L w wyodrębnionym oknie)
 #  DVB-T2-Lite in the video generator (machine translation, listed in unreviewed/pl.txt)
 Profile	Profil
 FFT size	Rozmiar FFT
 Constellation	Konstelacja
 QPSK	QPSK
-Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.	Dla każdego systemu ustaw potrzebne parametry albo zostaw je na Any. Lista obok pokazuje tryby, które przy tym C/N przenoszą przepływność w danym paśmie, najlepsze najpierw: najmniejsze pasmo, potem największy zapas C/N. Tryby satelitarne mają dowolną szybkość symbolową: ich pasmo to tyle, ile potrzebuje przepływność, a pojemność to tyle, ile przeniosłoby całe pasmo. Progi to idealne wartości AWGN z norm (bez zapasu implementacyjnego, szumu fazowego i wielodrogowości): zachowaj kilka dB zapasu. Przepływność DVB-T2 to idealna pojemność komórek (bez odjęcia symboli P1/P2 i sygnalizacji), więc rzeczywista jest o kilka procent niższa. DVB-T2 ma profil: T2-Lite (EN 302 755 załącznik I, dla prostych odbiorników przenośnych) przenosi najwyżej 4 Mbit/s na program i dodaje sprawności kodu 1/3 i 2/5, które nie mają w normach wartości C/N, więc nigdy nie są proponowane.
-T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.	T2-Lite nie dopuszcza tych parametrów (EN 302 755 załącznik I): bez FFT 1K i 32K, bez PP8, tylko ramki FEC 16 200 bitów, bez sprawności kodu 4/5 i 5/6, bez 256-QAM z 2/3 lub 3/4.
-The modes that would carry it have no C/N figure in the standards (T2-Lite code rates 1/3 and 2/5: TS 102 831 tables 44 and 45 start at 1/2), so they are not proposed.	Tryby, które by ją przeniosły, nie mają w normach wartości C/N (sprawności kodu T2-Lite 1/3 i 2/5: tabele 44 i 45 TS 102 831 zaczynają się od 1/2), więc nie są proponowane.
-T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower the bitrate, or choose T2-Base.	T2-Lite przenosi najwyżej 4 Mbit/s na program (EN 302 755 załącznik I.10): zmniejsz przepływność albo wybierz T2-Base.
-A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.	Sprawność kodu tylko dla T2-Lite (EN 302 755 załącznik I, tabela I.1): ustaw profil na T2-Lite lub Any.
 T2-Lite carries at most	T2-Lite przenosi najwyżej
-The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	Całkowita przepływność strumienia transportowego: wideo, audio, tablice i pakiety puste, które dopełniają go do stałej przepływności. Utrzymuj ją na poziomie przepływności netto łącza DVB lub poniżej, np. DVB-T 8 MHz, 64-QAM, sprawność kodu 2/3, przedział ochronny 1/4 przenosi około 19,9 Mbit/s; QPSK 1/2 około 5 Mbit/s. Dla DVB-T2-Lite utrzymuj ją na 4 Mbit/s lub poniżej – to najwięcej, ile może przenieść program T2-Lite (nadajnik poda wtedy dokładną przepływność). Auto używa szacunku po prawej plus mały zapas.
-Enjoying OnAir SDR? A star on GitHub helps others find it. Thank you!	Podoba Ci się OnAir SDR? Gwiazdka na GitHubie pomaga innym go znaleźć. Dziękujemy!
-Star on GitHub	Gwiazdka na GitHubie
-Maybe later	Może później
-Don't ask again	Nie pytaj więcej
-Star reminder	Przypomnienie o gwiazdce
-Now and then a small card asks if you would star OnAir SDR on GitHub. Off: it never shows. Nothing is sent anywhere.	Od czasu do czasu mała karta pyta, czy dasz OnAir SDR gwiazdkę na GitHubie. Wyłączone: nigdy się nie pokazuje. Nic nie jest wysyłane.
+The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	Całkowita przepływność strumienia transportowego: obraz, dźwięk, tablice i pakiety puste dopełniające go do stałej przepływności. Nie powinna przekraczać przepływności netto łącza DVB, np. DVB-T 8 MHz, 64-QAM, sprawność 2/3, przedział ochronny 1/4 przenosi około 19.9 Mbit/s; QPSK 1/2 około 5 Mbit/s. Dla DVB-T2-Lite nie przekraczaj 4 Mbit/s, tyle najwyżej może przenosić program T2-Lite (nadajnik poda wtedy dokładną wartość). Auto używa szacunku po prawej z niewielkim zapasem.
 Export this session	Eksportuj tę sesję
 Export this session...	Eksportuj tę sesję…
 One zip with the decoded log (CSV, KML, GPX), a list of your recordings, settings, the radio and a text summary. Good for forum posts and bug reports. Credentials and folders are never included.	Jeden zip z zdekodowanym dziennikiem (CSV, KML, GPX), listą nagrań, ustawieniami, radiem i podsumowaniem tekstowym. Przydatny na forach i w zgłoszeniach błędów. Dane logowania i foldery nigdy nie są dołączane.
@@ -3659,10 +3488,8 @@ Set the gain by hand. Touching a gain turns Auto off.	Ustaw wzmocnienie ręcznie
 The radio's overall gain	Łączne wzmocnienie odbiornika
 The RF amplifier's gain (the radio sets it in 8 dB steps)	Wzmocnienie wzmacniacza RF (odbiornik ustawia je co 8 dB)
 The baseband gain after the mixer (2 dB steps)	Wzmocnienie pasma podstawowego za mieszaczem (kroki co 2 dB)
-Corrections	Korekty
 DC spike	Szpilka DC
 What to do about the radio's own spike in the middle of the spectrum	Co zrobić z własną szpilką odbiornika w środku widma
-Antenna power	Zasilanie anteny
 GNSS antennas	Anteny GNSS
 Look for ANAN / OpenHPSDR radios on this computer's networks again	Szukaj ponownie odbiorników ANAN / OpenHPSDR w sieciach tego komputera
 searching for ANAN / OpenHPSDR radios…	szukam odbiorników ANAN / OpenHPSDR…
@@ -3714,12 +3541,10 @@ Hamlib rigs	Zestawy Hamlib
 This build has no Hamlib. Rebuild with -DDECT2_HAVE_HAMLIB=ON after installing Hamlib.	Ta wersja nie ma Hamlib. Zbuduj ponownie z -DDECT2_HAVE_HAMLIB=ON po zainstalowaniu Hamlib.
 About CAT radios	O odbiornikach CAT
 A radio controlled over CAT (an Icom IC-R8600, an IC-7300, a rigctld on the network): OnAir SDR and the rig follow each other's frequency and mode. IQ or audio comes from a sound card. OnAir SDR never transmits through this.	Odbiornik sterowany przez CAT (Icom IC-R8600, IC-7300, rigctld w sieci): OnAir SDR i zestaw wzajemnie śledzą częstotliwość i tryb. IQ lub audio pochodzi z karty dźwiękowej. OnAir SDR nigdy nie nadaje tą drogą.
-Hamlib + audio	Hamlib + audio
+Hamlib + audio	Hamlib + dźwięk
 Hamlib follows the rig's frequency and mode both ways; IQ or audio is captured at the sound card's rate.	Hamlib śledzi częstotliwość i tryb zestawu w obu kierunkach; IQ lub audio jest przechwytywane z szybkością karty dźwiękowej.
 radio runs at %s	odbiornik pracuje na %s
 The radio is running at %s; %s was asked for. The driver rounded the rate, or OnAir SDR runs the radio faster on purpose (offset tuning away from the DC spike, Decimate in OnAir SDR) and brings it back to the asked rate itself.	Odbiornik pracuje na %s; zażądano %s. Sterownik zaokrąglił szybkość albo OnAir SDR celowo puszcza odbiornik szybciej (przesunięcie strojenia od szpilki DC, Decimate w OnAir SDR) i sam sprowadza go do żądanej szybkości.
-The radio's sample rate for this mode, remembered for this radio. The standard rate is the mode's own; tick Custom to choose any rate: the ones the radio lists, or a typed one that goes to the driver as it is. A rate the radio does not list, or below what the decoder needs, only gets a warning.	Szybkość próbkowania odbiornika dla tego trybu, zapamiętana dla tego odbiornika. Standardowa to szybkość trybu; zaznacz Własna, aby wybrać dowolną: te, które podaje odbiornik, albo wpisaną, która trafia do sterownika bez zmian. Szybkość, której odbiornik nie podaje lub która jest niższa niż potrzebuje dekoder, daje tylko ostrzeżenie.
-Custom##srcustom	Własna##srcustom
 content	zawartość
 built-in	wbudowany
 Built-in	Wbudowany
@@ -3739,28 +3564,7 @@ Ignore DC spike	Ignoruj szpilkę DC
 A notch at the recording's centre in front of the demodulator: the SDR's own DC spike / LO leakage does not reach the signal. The spectrum still shows the spike.	Notch na środku nagrania przed demodulatorem: szpilka DC lub przeciek LO odbiornika SDR nie dociera do sygnału. Widmo nadal pokazuje szpilkę.
 Hamlib CAT	Hamlib CAT
 Frequency and mode go to the rig over the serial port. Set a sound card id when adding the rig for IQ or a speaker tap; leave it empty for CAT-only (silence IQ).	Częstotliwość i tryb idą do zestawu przez port szeregowy. Ustaw identyfikator karty dźwiękowej przy dodawaniu zestawu dla IQ lub podsłuchu głośnikiem; zostaw puste dla samego CAT (cisza zamiast IQ).
-Unified	Zunifikowany
-Unified: the spectrum and waterfall stay on screen above the decoded views (F6 folds them)	Zunifikowany: widmo i wodospad zostają na ekranie nad widokami dekodowania (F6 je składa)
-Look	Wygląd
-Dev A	Dev A
-Dev B	Dev B
-Studio	Studio
-Mono Pro	Mono Pro
-Daylight	Daylight
-Talk to EchoLink stations, links, repeaters and conferences over the Internet	Rozmawiaj przez internet ze stacjami EchoLink, łączami, przemiennikami i konferencjami
-Packets of a mode in Wireshark: capture interface, pcapng files and GSMTAP	Pakiety trybu w Wiresharku: interfejs przechwytywania, pliki pcapng i GSMTAP
-An ESP32 board (with an nRF24L01+ module) on USB: receive nRF24 packets, Bluetooth LE and WiFi networks; transmit behind the Arm switch	Płytka ESP32 (z modułem nRF24L01+) przez USB: odbiór pakietów nRF24, Bluetooth LE i sieci WiFi; nadawanie za przełącznikiem Arm
-Blind analysis of an unknown digital signal from the spectrum or a recording, stage by stage with confidences, a bit viewer and a Mode Builder export	Ślepa analiza nieznanego sygnału cyfrowego z widma lub nagrania, etap po etapie z pewnościami, podglądem bitów i eksportem Mode Builder
-Build a decoder without code: describe the modulation, sync word, frame, FEC, CRC and fields, test it on a recording, add it to the mode list	Zbuduj dekoder bez kodu: opisz modulację, słowo synchronizacji, ramkę, FEC, CRC i pola, przetestuj na nagraniu, dodaj do listy trybów
-Make a transmit signal as a file: spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted	Stwórz sygnał nadawczy jako plik: widmo, wodospad, pomiary i sprawdzenie dekodera. Bez radia, nic nie jest nadawane
-Encode a camera, a still picture or a video file with an overlay into an MPEG transport stream: a .ts file or a UDP / RTP stream (port 5000)	Koduj kamerę, obraz lub plik wideo z nakładką do strumienia MPEG-TS: plik .ts lub strumień UDP / RTP (port 5000)
-Send decoded events (aircraft, ships, APRS, pagers, sondes ...) to an MQTT broker, Home Assistant, a webhook or a JSON-lines file. Off until you set it up	Wysyłaj zdekodowane zdarzenia (samoloty, statki, APRS, pagery, sondy ...) do brokera MQTT, Home Assistant, webhooka lub pliku JSON-lines. Wyłączone, dopóki nie skonfigurujesz
-Finds SSB voice on the span and organises it into conversations you can just listen to: auto-listen, record, timeline	Znajduje głos SSB w paśmie i porządkuje go w rozmowy, których można po prostu słuchać: auto-słuchanie, nagrywanie, oś czasu
-Reference data (frequency lists, airports, band plans): source, licence, your own files over the bundled ones, opt-in updates	Dane referencyjne (listy częstotliwości, lotniska, plany pasm): źródło, licencja, własne pliki zamiast dołączonych, aktualizacje na żądanie
 Design and model wire antennas: templates, impedance and SWR across a band, radiation pattern, optimiser, calculators	Projektuj i modeluj anteny drutowe: szablony, impedancja i SWR w paśmie, charakterystyka promieniowania, optymalizator, kalkulatory
-One box for a call sign, ICAO address, MMSI or frequency, across the history of every mode	Jedno pole na znak wywoławczy, adres ICAO, MMSI lub częstotliwość, z historią wszystkich trybów
-What your decodes show: who hears you, antenna pattern, APRS health, talkgroup busy hours, trunk load, automatic pages, overdue broadcasts	Co pokazują Twoje dekodowania: kto Cię słyszy, charakterystyka anteny, stan APRS, godziny zajętości talkgroup, obciążenie trunku, automatyczne wywołania, zaległe nadawania
-Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received	Twoje odbiorniki i anteny, wpisane raz: tryby wybierają właściwe, a lista trybów pokazuje, co da się odebrać
 Verbose	Szczegółowy
 Adds USB transfer counts, bytes per second, stall restarts and frame times to the log.	Dodaje liczniki transferów USB, bajty na sekundę, wykrycia zatrzymań i czasy ramek do dziennika.
 Save log...	Zapisz dziennik...
@@ -3769,27 +3573,11 @@ load	wczytaj
 The receiver is running; the word follows the mode's lock	Odbiornik działa; słowo podąża za blokadą trybu
 A channel scan has the radio	Skan kanałów ma odbiornik
 The receiver is stopped: press Start (Space)	Odbiornik zatrzymany: naciśnij Start (Spacja)
-The listening frequency, to the hertz	Częstotliwość odsłuchu, co do herca
 The time, as set in Settings > Time display	Czas, ustawiony w Ustawienia > Wyświetlanie czasu
-Timed jobs and satellite passes: tune the radio, record audio, IQ or the log, then put everything back	Zadania czasowe i przeloty satelitów: strojenie radia, nagrywanie audio, IQ lub dziennika, a potem przywrócenie wszystkiego
-Every recording in one list: search, play, trim, convert, tag, delete with undo, and a size budget per folder	Wszystkie nagrania na jednej liście: szukaj, odtwarzaj, przycinaj, konwertuj, oznaczaj, usuwaj z cofnięciem i limitem rozmiaru na folder
 Blind analysis of an unknown digital signal: select it on the spectrum (Identify or Shift+drag) or load a recording	Ślepa analiza nieznanego sygnału cyfrowego: zaznacz go na widmie (Identyfikuj lub Shift+przeciągnięcie) albo wczytaj nagranie
-Make a transmit signal as a file, with spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted.	Stwórz sygnał nadawczy jako plik, z widmem, wodospadem, pomiarami i sprawdzeniem dekodera. Bez radia, nic nie jest nadawane.
-Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.	Przeglądaj, instaluj i aktualizuj wtyczki z podpisanego rejestru. Nic nie jest pobierane, dopóki nie poprosisz.
 Where a transmitter can be received: predicted SNR on the map from power, frequency, time and the SNR you need. No terrain.	Gdzie można odebrać nadajnik: przewidywany SNR na mapie z mocy, częstotliwości, czasu i wymaganego SNR. Bez ukształtowania terenu.
 Your own decryption keys for digital voice (P25, NXDN). Nothing is decrypted without a key you add.	Twoje własne klucze deszyfrujące do cyfrowego głosu (P25, NXDN). Nic nie jest odszyfrowywane bez klucza, który dodasz.
 Measure this radio's frequency error (ppm) against an FM station, an ATSC pilot, a time-signal carrier, or by typing what you see	Zmierz błąd częstotliwości (ppm) tego odbiornika względem stacji FM, pilota ATSC, nośnej sygnału czasu lub wpisując to, co widzisz
-Screen arrangement	Układ ekranu
-Try the new layout: the spectrum and waterfall stay on screen above the decoded views	Wypróbuj nowy układ: widmo i wodospad zostają na ekranie nad widokami dekodowania
-Fit panels to their content	Dopasuj panele do zawartości
-The list on the right and the lower row take only the room they need: an empty row is hidden, a small plot moves beside the list, a list of a line or two becomes a strip over the spectrum. Off: the fixed sizes.	Lista z prawej i dolny rząd zajmują tylko potrzebne miejsce: pusty rząd jest ukryty, mały wykres przesuwa się obok listy, a lista z jedną lub dwiema linijkami staje się paskiem nad widmem. Wyłączone: stałe rozmiary.
-Theme	Motyw
-Colour scheme	Schemat kolorów
-Dev A (graphite)	Dev A (grafit)
-Dev B (terminal green)	Dev B (zielony terminal)
-Studio (slate, rounded)	Studio (łupek, zaokrąglone)
-Mono Pro (OLED, amber)	Mono Pro (OLED, bursztyn)
-Daylight (light, blue)	Daylight (jasny, niebieski)
 Controls (keys and mouse) ...	Sterowanie (klawisze i mysz) ...
 What the mouse wheel, keys and extra mouse buttons do on the spectrum and waterfall: zoom, tune, pan, step size, shortcuts	Co robią kółko myszy, klawisze i dodatkowe przyciski myszy na widmie i wodospadzie: zoom, strojenie, przesuwanie, krok, skróty
 Power and system	Zasilanie i system
@@ -3802,25 +3590,15 @@ Save power when hidden: off	Oszczędzaj energię, gdy ukryte: wyłączone
 Save power when hidden: on battery	Oszczędzaj energię, gdy ukryte: na baterii
 Save power when hidden: always	Oszczędzaj energię, gdy ukryte: zawsze
 While the window is minimised or hidden: the spectrum and telemetry update a few times a second and scans wait. Decoding and audio go on.	Gdy okno jest zminimalizowane lub ukryte: widmo i telemetria aktualizują się kilka razy na sekundę, a skany czekają. Dekodowanie i dźwięk działają dalej.
-Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode	Powrót do domyślnego interfejsu: nowy interfejs z klasycznymi panelami, układ Sidebar, bez dokowania i bez trybu dotykowego
 Forgets the saved window positions of every mode and the sizes of the panels	Zapomina zapisane pozycje okien wszystkich trybów i rozmiary paneli
 Fill the display, hiding the taskbar (F11 or Alt+Enter). The same shortcut leaves it.	Wypełnij ekran, ukrywając pasek zadań (F11 lub Alt+Enter). Ten sam skrót wychodzi z trybu.
 Exit program	Zakończ program
 Browse all modes...	Przeglądaj wszystkie tryby...
 Modes shown...	Pokazywane tryby...
-Setup and lessons	Konfiguracja i lekcje
 Run setup again	Uruchom konfigurację ponownie
-Continue the lessons	Kontynuuj lekcje
-Moved: use Signal check (was Checkup)	Przeniesiono: użyj Sprawdzenia sygnału (wcześniej Kontrola)
-Moved: use the (?) tips (was Concepts glossary)	Przeniesiono: użyj podpowiedzi (?) (wcześniej słowniczek pojęć)
-Guided tours	Wycieczki z przewodnikiem
 This computer, the minimum requirements and which video and audio formats work here	Ten komputer, minimalne wymagania i które formaty wideo i audio tu działają
 Voice codecs	Kodeki głosu
 Voice monitor	Monitor głosu
-Choose a mode...	Wybierz tryb...
-Record the radio signal (IQ)	Nagraj sygnał radiowy (IQ)
-How far the listening frequency is from the radio's centre frequency	Jak daleko częstotliwość odsłuchu jest od częstotliwości środkowej odbiornika
-The bandwidth of the mode's channel filter (Reset this mode puts the default back)	Szerokość pasma filtra kanału trybu (Resetuj tryb przywraca domyślną)
 Ham voice	Głos krótkofalowy
 Click: tune	Kliknij: strój
 Amateur voice by the IARU band plan of your region: lower sideband below 10 MHz, upper sideband above (60 m upper), FM for the 10 m, 6 m, 2 m and 70 cm segments. A click tunes the segment's calling or middle frequency and sets the demodulator and filter. The segments are the IARU plans; your country's plan can be narrower. 30 m has no voice; 11 m is CB, not amateur. The region follows your locator (Ham setup, receiver position or setup location); choose it by hand under Advanced. See docs/ham-voice.md.	Głos krótkofalowy wg planu pasm IARU dla Twojego regionu: dolna wstęga poniżej 10 MHz, górna powyżej (60 m górna), FM dla segmentów 10 m, 6 m, 2 m i 70 cm. Kliknięcie stroi wywoławczą lub środkową częstotliwość segmentu i ustawia demodulator oraz filtr. Segmenty to plany IARU; plan Twojego kraju może być węższy. 30 m nie ma głosu; 11 m to CB, nie amatorskie. Region wynika z lokatora (Konfiguracja Ham, pozycja odbiornika lub lokalizacja); wybierz go ręcznie w Zaawansowane. Zobacz docs/ham-voice.md.
@@ -3839,14 +3617,12 @@ Detector: auto	Detektor: auto
 Synchronous	Synchroniczny
 Sync upper only	Tylko górna wstęga synchr.
 Sync lower only	Tylko dolna wstęga synchr.
-Use the 4.0 layout	Użyj układu 4.0
 Auto from the band plan##gautom	Auto wg planu pasm##gautom
 Auto from the band plan	Auto wg planu pasm
 shortcuts	skróty
 Broadcast bands (AM)	Pasma nadawcze (AM)
 The demodulator and the filter: click to change them (also in the sidebar, and a right click on the VFO band)	Demodulator i filtr: kliknij, aby je zmienić (także w pasku bocznym; prawy przycisk na pasku VFO)
 Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)	Pasmo: naciśnięcie stroi ostatnią częstotliwość z tym demodulatorem (PageUp / PageDown)
-Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio.	Nagraj: kliknij dla audio, Shift+kliknij dla sygnału radia (IQ). R też nagrywa audio.
 step	krok
 Tune to the stored A frequency (empty until stored). Shift-click stores the VFO frequency in A.	Strój na zapisaną częstotliwość A (pusta, dopóki nie zapiszesz). Shift+kliknięcie zapisuje częstotliwość VFO w A.
 Tune to the stored B frequency (empty until stored). Shift-click stores the VFO frequency in B.	Strój na zapisaną częstotliwość B (pusta, dopóki nie zapiszesz). Shift+kliknięcie zapisuje częstotliwość VFO w B.
@@ -3935,28 +3711,13 @@ Never|While receiving or recording|Always	Nigdy|Podczas odbioru lub nagrywania|Z
 Rich Presence: tell Discord which mode you listen to. Off until you turn it on.	Rich Presence: pokaż w Discordzie, którego trybu słuchasz. Wyłączone, dopóki tego nie włączysz.
 Show the frequency in Discord	Pokaż częstotliwość w Discordzie
 Include the tuned frequency in the Discord status.	Dołącz nastrojoną częstotliwość do statusu Discord.
-Colour palette	Paleta kolorów
-Terminal, Instrument, Mono, Dev A (graphite) or Dev B (terminal green).	Terminal, Instrument, Mono, Dev A (grafit) lub Dev B (zielony terminal).
-Simple layout	Prosty układ
-Fewer menus: Listen, Decode, Record, Settings and Help, larger buttons, everything else under More. Off by default; nothing else changes.	Mniej menu: Listen, Decode, Record, Settings i Help, większe przyciski, wszystko inne pod More. Domyślnie wyłączone; nic innego się nie zmienia.
 Speak the interface (screen reader)	Czytaj interfejs (czytnik ekranu)
 Reduce motion	Ogranicz ruch
-Indicators that pulse (the transmit lamp, the direction finder, the guided tour) stay steady instead.	Wskaźniki pulsujące (lampka nadawania, namiernik, wycieczka z przewodnikiem) pozostają nieruchome.
 Light or high contrast	Jasny lub wysoki kontrast
 Dark (default), light, or black/white/yellow high contrast.	Ciemny (domyślnie), jasny lub wysoki kontrast czarno-biało-żółty.
-Replace the accent colour of the interface.	Zmień kolor akcentu interfejsu.
-Layout of the interface	Układ interfejsu
-Sidebar (default), Scope, Tiles, Faceplate and the Scope variants, Panel.	Sidebar (domyślnie), Scope, Tiles, Faceplate i warianty Scope, Panel.
 Level, gain and S-meter bars: Bars (default) or Analogue dials, small moving-coil meters with a needle, a peak marker and coloured zones.	Paski poziomu, wzmocnienia i S-metru: Paski (domyślnie) lub analogowe wskazówki, małe mierniki z igłą, znacznikiem szczytu i kolorowymi strefami.
 Bars|Analogue dials	Paski|Analogowe wskazówki
-Unified layout	Układ zunifikowany
-Spectrum and waterfall stay above the decoded views instead of separate tabs.	Widmo i wodospad zostają nad widokami dekodowania zamiast w osobnych kartach.
-RX / TX / Ham / Scan buttons size	Rozmiar przycisków RX / TX / Ham / Scan
-Size of the big RX, TX, Ham and Scan buttons at the top. 1 is the default; smaller leaves more room.	Rozmiar dużych przycisków RX, TX, Ham i Scan u góry. 1 to domyślne; mniejszy zostawia więcej miejsca.
 Scale of all text and controls (also Ctrl+ and Ctrl-).	Skala całego tekstu i kontrolek (także Ctrl+ i Ctrl-).
-Font look	Wygląd czcionki
-Clean (default), Current or Compact.	Czysty (domyślnie), Bieżący lub Kompaktowy.
-Back to the new interface, Sidebar layout, no touch mode, no docking. Also Ctrl+Shift+M and View > Restore the default view.	Powrót do nowego interfejsu, układu Sidebar, bez trybu dotykowego, bez dokowania. Także Ctrl+Shift+M i Widok > Przywróć domyślny widok.
 Big buttons, an on-screen keypad and a full-screen mode picker for tablets.	Duże przyciski, klawiatura ekranowa i pełnoekranowy wybór trybu dla tabletów.
 Touch control size	Rozmiar elementów dotykowych
 Height and padding of the touch interface's buttons, top bar and dock. Smaller leaves more room for the panels on small screens.	Wysokość i odstępy przycisków interfejsu dotykowego, górnego paska i doku. Mniejszy zostawia więcej miejsca na panele na małych ekranach.
@@ -3970,8 +3731,6 @@ ADS-B, Mode A/C and HFDL: aviation units (knots, feet, nautical miles) or metric
 Aviation (kt, ft, nm)|Metric	Lotnicze (kt, ft, nm)|Metryczne
 Metric speed	Prędkość metryczna
 km/h or m/s, when the aircraft units are metric.	km/h lub m/s, gdy jednostki samolotów są metryczne.
-Previews of the looks	Podglądy wyglądu
-Hover a colour palette, layout, font look, text size or waterfall colour map (in Settings and the View menu) to see a small picture of the interface with it. Nothing changes until you pick one.	Najedź na schemat kolorów, układ, wygląd czcionki, rozmiar tekstu lub mapę kolorów wodospadu (w Ustawieniach i menu Widok), aby zobaczyć mały podgląd interfejsu. Nic się nie zmieni, dopóki nie wybierzesz.
 Mouse wheel action	Działanie kółka myszy
 Without modifiers, choose whether the wheel tunes by the step on the VFO band and zooms elsewhere, always tunes, or always zooms. Ctrl and Shift retain their usual zoom actions.	Bez klawiszy modyfikujących wybierz, czy kółko stroi o krok na pasku VFO, a poza nim przybliża, zawsze stroi albo zawsze przybliża. Ctrl i Shift zachowują zwykłe działania przybliżania.
 tune on VFO band else zoom|tune only|zoom only	strój na pasku VFO, inaczej zoom|tylko strój|tylko zoom
@@ -4219,7 +3978,7 @@ The UDP output host, the update mirror and the map tile server are not shown in 
 Hide file paths	Ukryj ścieżki plików
 The data folder path is not shown in Settings.	Ścieżka folderu danych nie jest pokazywana w Ustawieniach.
 What leaves this computer	Co opuszcza ten komputer
-The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (View > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	Sprawdzenie aktualizacji (gdy włączone) wysyła jedno żądanie HTTPS do api.github.com lub do Twojego lustra, z nagłówkiem User-Agent: OnAir/<version>. GitHub widzi więc Twój adres IP i wersję aplikacji, nic więcej. Sklep wtyczek (Widok > Wtyczki > Sklep) kontaktuje się ze swoim rejestrem tylko po naciśnięciu Odśwież, otwarciu strony wtyczki lub jej instalacji: żądania HTTPS na adres rejestru z nagłówkiem User-Agent: OnAir-Store/<version>; ten serwer widzi Twój adres IP i wersję aplikacji, nic więcej. Wysyłanie stacji na serwer map i status Discord są dobrowolne i wyłączone, dopóki ich nie włączysz. Lista naziemnych stacji HFDL na żywo (poniżej) jest wyłączona, dopóki jej nie włączysz.
+The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (Advanced > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	Sprawdzenie aktualizacji (gdy włączone) wysyła jedno żądanie HTTPS do api.github.com lub do Twojego lustra, z nagłówkiem User-Agent: OnAir/<version>. GitHub widzi więc Twój adres IP i wersję aplikacji, nic więcej. Sklep wtyczek (Widok > Wtyczki > Sklep) kontaktuje się ze swoim rejestrem tylko po naciśnięciu Odśwież, otwarciu strony wtyczki lub jej instalacji: żądania HTTPS na adres rejestru z nagłówkiem User-Agent: OnAir-Store/<version>; ten serwer widzi Twój adres IP i wersję aplikacji, nic więcej. Wysyłanie stacji na serwer map i status Discord są dobrowolne i wyłączone, dopóki ich nie włączysz. Lista naziemnych stacji HFDL na żywo (poniżej) jest wyłączona, dopóki jej nie włączysz.
 Casting to a TV or speaker	Przesyłanie na TV lub głośnik
 OnAir SDR looks for TVs, speakers and Chromecasts on your network only when you press Find devices in the Cast list: one search packet (SSDP or mDNS) goes to your local network, never to the Internet. Casting sends the playing service from this computer to that device on your own network, using an address with a secret key; nothing is uploaded.	OnAir SDR szuka telewizorów, głośników i Chromecastów w Twojej sieci tylko po naciśnięciu Znajdź urządzenia na liście przesyłania: jeden pakiet wyszukiwania (SSDP lub mDNS) idzie do sieci lokalnej, nigdy do Internetu. Przesyłanie wysyła odtwarzaną usługę z tego komputera do urządzenia w Twojej sieci, używając adresu z tajnym kluczem; nic nie jest wysyłane do chmury.
 Fetch online map tiles	Pobieraj kafelki map online
@@ -4375,7 +4134,7 @@ needs the ICAO address	wymaga adresu ICAO
 Flight	Lot
 Altitude	Wysokość
 From me	Ode mnie
-set my location (View > Map)	ustaw moje położenie (Widok > Mapa)
+set my location (Decode > Map)	ustaw moje położenie (Widok > Mapa)
 nearest	najbliższe
 ICAO or IATA code, Enter. Empty: the nearest large or medium airport to the receiver.	Kod ICAO lub IATA, Enter. Puste: najbliższe duże lub średnie lotnisko od odbiornika.
 Landed: came down near the field and reported the ground, or was lost low on the approach. Took off: from the ground (or first heard low) climbing out. Within 8 km, below 2000 ft above the field.	Wylądował: zszedł w pobliżu lotniska i zgłosił ziemię lub zniknął nisko w podejściu. Wystartował: z ziemi (lub pierwszy raz słyszany nisko) w fazie wznoszenia. W promieniu 8 km, poniżej 2000 ft nad lotniskiem.
@@ -4624,7 +4383,6 @@ all four (159.400)	wszystkie cztery (159.400)
 One capture of %.1f Msps or more holds AIS 1, AIS 2 and the long-range channels 75 and 76 (message 27)	Przechwycenie o %.1f Msps lub więcej obejmuje AIS 1, AIS 2 oraz kanały dalekiego zasięgu 75 i 76 (wiadomość 27)
 Hop: AIS 1 + 2 for 1 min, 75 + 76 for 3 min 20 s	Przeskok: AIS 1 + 2 przez 1 min, 75 + 76 przez 3 min 20 s
 For a radio that cannot hold all four channels: message 27 comes every 3 minutes, so a dwell a little longer than that hears every class A ship in range once	Dla radia, które nie obejmuje wszystkich czterech kanałów: wiadomość 27 przychodzi co 3 minuty, więc postój nieco dłuższy od tego słyszy każdy statek klasy A w zasięgu raz
-Satellite mode (Doppler +-4.5 kHz, collisions)	Tryb satelitarny (Doppler ±4,5 kHz, kolizje)
 For IQ received by a satellite in low earth orbit: wider channel filters, Doppler tracking, and decoding of bursts that land on top of each other (more CPU)	Dla IQ odbieranego od satelity na niskiej orbicie: szersze filtry kanałów, śledzenie Dopplera i dekodowanie serii, które nakładają się na siebie (więcej CPU)
 Vessels ever heard: %zu   today: %u, of them new: %u   farthest today: %.0f km	Statki słyszane łącznie: %zu   dziś: %u, z tego nowe: %u   najdalszy dziś: %.0f km
 Farthest ever: class A %.0f km (%s), class B %.0f km (%s), others %.0f km (%s)	Najdalszy w historii: klasa A %.0f km (%s), klasa B %.0f km (%s), inne %.0f km (%s)
@@ -4708,7 +4466,7 @@ no A2 platform decoded yet	jeszcze nie zdekodowano platformy A2
 Last data	Ostatnie dane
 Burst frequencies of	Częstotliwości serii
 a PTT on the ground drifts slowly; one on a moving vehicle or aircraft shows its Doppler	PTT na ziemi dryfuje powoli; ten na pojeździe lub statku powietrznym w ruchu pokazuje swój Doppler
-The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.	Odbiornik jest na łączu w górę. Nastrój 465.9875 MHz (albo wybierz Łącze w dół powyżej) podczas przelotu MetOp; planer przelotów (Narzędzia > Przeloty satelitów) wymienia MetOp-B / -C z łączem Argos w dół.
+The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.	Odbiornik jest na łączu w górę. Nastrój 465.9875 MHz (albo wybierz Łącze w dół powyżej) podczas przelotu MetOp; planer przelotów (Narzędzia > Przeloty satelitów) wymienia MetOp-B / -C z łączem Argos w dół.
 followed	śledzony
 line over noise	linia nad szumem
 Bits	Bity
@@ -4891,7 +4649,6 @@ narrow	wąski
 Frame structure only: this bearer type's tables are not published, or it is below the code's limit	Tylko struktura ramki: tabele tego typu kanału nie są publikowane albo leży poniżej limitu kodu
 What the network broadcasts	Co nadaje sieć
 Primary bearers announced	Ogłoszone kanały główne
-System information	Informacje systemowe
 BGAN bearers	Kanały BGAN
 GMR-2 class carriers	Nośne klasy GMR-2
 FEC blocks good / bad	Bloki FEC dobre / złe
@@ -5014,7 +4771,10 @@ One WAV file per transmission, for every channel of the span: time, channel and 
 MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode.	MDC-1200 to seria danych 1200 bit/s radiostacji Motorola, która wysyła identyfikator jednostki przy naciśnięciu lub zwolnieniu przycisku. Śledzona jest każda nośna FM w zakresie; identyfikator pojawia się na liście poniżej. FleetSync (Kenwood) ma osobny tryb.
 FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published.	FleetSync to seria danych 1200 bit/s radiostacji Kenwood, która na początku transmisji wysyła numer floty i jednostki (FleetSync i FleetSync II). Śledzona jest każda nośna FM w zakresie; każda seria pojawia się na liście poniżej. Dekodowane są tylko numer floty i jednostki; typ wiadomości, tekst statusu i bity pozycji są pokazane jako surowe słowa, bo ich układ nie jest publikowany.
 Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM.	Wyszukuje nadajniki mikrofonów bezprzewodowych: szerokie nośne FM (około 40 do 200 kHz) w pasmach UHF twojego regionu oraz wąskie nośne FM (kanały 25 kHz) w pasmach VHF 169 - 171, 173.8 - 175.0 i 174 - 216 MHz. Wybierz pasmo, aby nastroić na nie radio. Kliknij kandydata, aby go posłuchać. Wiele systemów kompresuje dźwięk (kompandowanie), co brzmi ostro i pulsująco bez pasującego ekspandera; systemy cyfrowe widać jako szerokie nośne, które nie są FM.
-Automatic: the strongest open channel plays. Click a channel in the list to listen to it.	Automatycznie: gra najsilniejszy otwarty kanał. Kliknij kanał na liście, aby go posłuchać.
+Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.	Automatycznie: odtwarzana jest nastrojona częstotliwość, gdy jest otwarta, w przeciwnym razie najsilniejszy otwarty kanał. Kliknij kanał na liście, aby go słuchać.
+Automatic: the tuned frequency, else the strongest open channel	Automatycznie: nastrojona częstotliwość, inaczej najsilniejszy otwarty kanał
+DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md).	Głos DMR wymaga kodeka AMBE+2 instalowanego przez użytkownika (docs/CODECS.md).
+encrypted (silent)	szyfrowane (wyciszone)
 Listen on	Słuchaj na
 On the air at minutes	Na antenie w minutach
 past the hour (5 minute slots, UTC)	po pełnej godzinie (przedziały 5-minutowe, UTC)
@@ -5391,8 +5151,6 @@ TACAN radial	Radial TACAN
 Voice codec loaded	Kodek mowy załadowany
 AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	Wtyczka AMBE+2. Zaszyfrowane rozmowy są pokazywane jako ENC i nie są dekodowane.
 AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 przez zainstalowaną bibliotekę mbelib. Zaszyfrowane rozmowy nie są dekodowane.
-Voice codec missing	Brak kodeka mowy
-DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged.	DMR używa AMBE+2. Zainstaluj wtyczkę z pomocy. Rozmowy są nadal wykrywane i zapisywane w dzienniku.
 Trunked system	System trunkingowy
 Adjacent site	Sąsiednia stacja bazowa
 rest channel	kanał spoczynkowy
@@ -5449,8 +5207,8 @@ Frequencies, kHz	Częstotliwości, kHz
 Channel filter	Filtr kanału
 Keeps only the DRM channel width and drops the AM stations beside it. 10 kHz: most DRM30 broadcasts. The box in the spectrum follows this choice (off: the occupancy found in the signal). The receiver still detects the occupancy itself. Changing it restarts the search.	Zostawia tylko szerokość kanału DRM i odrzuca stacje AM obok niego. 10 kHz: większość nadań DRM30. Ramka w widmie podąża za tym wyborem (wyłączone: zajętość wykryta w sygnale). Odbiornik i tak sam wykrywa zajętość. Zmiana uruchamia szukanie od nowa.
 DOCSIS	DOCSIS
-upstream	upstream
-downstream	downstream
+upstream	w górę (upstream)
+downstream	w dół (downstream)
 ITU-T J.83 annex B: North American cable, 64-QAM or 256-QAM with its own error correction.	ITU-T J.83 załącznik B: kablówka w Ameryce Północnej, 64-QAM lub 256-QAM z własną korekcją błędów.
 Looking for the announcement channel. It can take a few seconds once the carrier is locked.	Szukam kanału zapowiedzi. Po zablokowaniu nośnej może to potrwać kilka sekund.
 Announcement channel from	Kanał zapowiedzi z
@@ -5527,11 +5285,11 @@ Repeaters near me	Przemienniki w pobliżu
 Lists the repeaters closest to your position from a list you import. Clicking one tunes to it.	Wymienia przemienniki najbliższe twojemu położeniu z listy, którą importujesz. Kliknięcie nastraja na przemiennik.
 Import list...	Importuj listę...
 Download from Open Repeater	Pobierz z Open Repeater
-Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below.	Pobiera przemienniki w promieniu 300 km od twojego położenia z openrepeater.org (dane CC0) przy użyciu twojego własnego klucza API (bezpłatne konto, 30 zapytań dziennie) i zachowuje kopię na tym komputerze. Wymaga twojego położenia (Widok > Mapa) i klucza poniżej.
+Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below.	Pobiera przemienniki w promieniu 300 km od twojego położenia z openrepeater.org (dane CC0) przy użyciu twojego własnego klucza API (bezpłatne konto, 30 zapytań dziennie) i zachowuje kopię na tym komputerze. Wymaga twojego położenia (Widok > Mapa) i klucza poniżej.
 Open Repeater API key	Klucz API Open Repeater
 Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled.	Dane przemienników: Open Repeater (openrepeater.org), CC0. Twój klucz i lista zostają na tym komputerze; nic nie jest dołączane.
 OnAir SDR ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer.	OnAir SDR nie zawiera listy przemienników. Pobierz ją z Open Repeater przy użyciu własnego bezpłatnego klucza API albo wyeksportuj CSV z używanego katalogu przemienników (kolumny z częstotliwością wyjściową i położeniem) i zaimportuj tutaj. Zostaje na tym komputerze.
-Set your position (View > Map) to see the ones near you.	Ustaw swoje położenie (Widok > Mapa), aby zobaczyć te w pobliżu.
+Set your position (Decode > Map) to see the ones near you.	Ustaw swoje położenie (Widok > Mapa), aby zobaczyć te w pobliżu.
 None within 300 km in this list.	Brak w promieniu 300 km na tej liście.
 Call	Znak
 Transponders this network announces	Transpondery zapowiadane przez tę sieć
@@ -5839,7 +5597,6 @@ GPS	GPS
 GPS bytes after the fields	Bajty GPS po polach
 Hex	Hex
 New picture	Nowy obraz
-Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scanner window.	Przechodzi po pamięciach oznaczonych „Uwzględnij w skanowaniu pamięci” w tym demodulatorze i zatrzymuje się, gdy squelch jest otwarty. Pamięć wymagająca innego trybu przekazuje skanowanie do okna Skanera.
 Scan this band	Skanuj to pasmo
 Steps through the band the VFO is in, from the band plan, at its channel spacing.	Przechodzi po paśmie, w którym jest VFO, według planu pasm, z jego odstępem kanałów.
 The VFO is not inside a band of the active band plan.	VFO nie leży w paśmie aktywnego planu pasm.
@@ -5850,22 +5607,15 @@ Marks this memory as the priority channel (one at a time): it is looked at every
 Resume delay: how long after the squelch closes the scan stays before moving on.	Opóźnienie wznowienia: jak długo po zamknięciu squelcha skanowanie zostaje, zanim przejdzie dalej.
 Squelch is off: the scan will not stop.	Squelch jest wyłączony: skanowanie się nie zatrzyma.
 FFT size: bins in the spectrum. More is finer but costs more CPU; Auto follows the sample rate.	Rozmiar FFT: liczba binów widma. Więcej to dokładniej, ale więcej obciąża procesor; Auto dopasowuje się do szybkości próbkowania.
-averaging off	uśrednianie wyłączone
-averaging %.2f s	uśrednianie %.2f s
 Time constant of the averaged spectrum line: longer is calmer	Stała czasowa uśrednionej linii widma: dłuższa oznacza spokojniej
-waterfall: max speed	wodospad: maks. szybkość
-waterfall: %g rows/s	wodospad: %g wierszy/s
 max (a row a frame)	maks. (wiersz na klatkę)
 %g rows/s (CW, fast)	%g wierszy/s (CW, szybko)
 %g rows/s	%g wierszy/s
 Waterfall speed. Slower rows hold a longer time in the picture; the Waterfall corner button has every rate, the detail and the export.	Szybkość wodospadu. Wolniejsze wiersze dłużej zostają na obrazie; przycisk w rogu Wodospadu ma wszystkie szybkości, szczegóły i eksport.
-4.0 General layout	Układ 4.0
-Off: the General receiver goes back to the layout of 3.9 (the Listen tab). The same switch is in its Listen tab.	Wyłączone: odbiornik Ogólny wraca do układu 3.9 (karta Słuchaj). Ten sam przełącznik jest na jego karcie Słuchaj.
-Output device and levels: the speaker settings button above	Wyjście audio i poziomy: przycisk ustawień głośników powyżej
 Bookmarks	Zakładki
 Signals	Sygnały
 MORE  receiver details, history, memories, second mode	WIĘCEJ  szczegóły odbiornika, historia, pamięci, drugi tryb
-Bandwidth lines use the free space beside each name and fade at neighbouring labels. Hover a name for its full bandwidth.	Linie szerokości wykorzystują wolne miejsce obok każdej nazwy i zanikają przy sąsiednich etykietach. Najedź na nazwę, aby zobaczyć pełną szerokość.
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.	Najedź na nazwę, aby zacieniować jej pasmo. Nazwa dostrojonego kanału jest na pasku u góry jego pasma.
 Bandwidth: %s	Szerokość: %s
 Identify: on###idbtn	Identyfikuj: wł.###idbtn
 Identify###idbtn	Identyfikuj###idbtn
@@ -5892,14 +5642,8 @@ Each receiver uses CPU. The default is 3 on a computer with 8 cores or more, 2 o
 Notch (follows the tuning). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Notch (podąża za strojeniem). Widmo pokazuje sygnał po notchu, więc nośna pod nim wygląda tu na słabszą.
 Notch (stays at this RF frequency). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Notch (zostaje na tej częstotliwości RF). Widmo pokazuje sygnał po notchu, więc nośna pod nim wygląda tu na słabszą.
 Zoom	Powiększ
-Frequency zoom (top = narrowest view, down to about 1 kHz)	Powiększenie częstotliwości (góra = najwęższy widok, w dół do około 1 kHz)
-Max	Maks.
-Top of the dB range (higher = more vertical stretch)	Górna granica zakresu dB (wyższa = większe rozciągnięcie w pionie)
-Min	Min.
-Bottom of the dB range (raises or lowers the trace on screen)	Dolna granica zakresu dB (podnosi lub obniża linię na ekranie)
 Keep the spectrum and waterfall ranges on the noise floor of the view (click again to stop following; moving Min or Max stops it too)	Ustaw zakresy widma i wodospadu na poziomie szumu widoku (kliknij ponownie, aby przestać podążać; przesunięcie Min lub Maks. też to zatrzymuje)
 The waterfall's colours. Navy heat (the default) and Blue green keep the noise floor dark with its texture; the auto range puts the floor where each palette reads best.	Kolory wodospadu. Granatowy (domyślny) i Niebiesko-zielony trzymają poziom szumu ciemno z jego fakturą; auto zakres ustawia poziom tam, gdzie każda paleta wygląda najlepiej.
-Reads the same with the common colour blindnesses	Czytelne przy najczęstszych daltonizmach
 Start from	Zacznij od
 Add a stop	Dodaj punkt
 Reset spectrum	Resetuj widmo
@@ -6075,16 +5819,81 @@ Meteosat and Himawari platforms: 402.0 to 402.435 MHz, centre 402.22 MHz.	Platfo
 Sequence	Sekwencja
 1200 bit/s, offset QPSK, convolutional and Reed-Solomon code	1200 bit/s, offset QPSK, kod splotowy i Reeda-Solomona
 message	wiadomość
-Application key	Application key
-Brings in the frequencies of a US county (with your own RadioReference account) or a UK list from a CSV file. You see them in a list first and pick what to keep.	Brings in the frequencies of a US county (with your own RadioReference account) or a UK list from a CSV file. You see them in a list first and pick what to keep.
-Could not read 	Could not read 
-Fetching...	Fetching...
-Get the county's frequencies	Get the county's frequencies
-Load CSV...	Load CSV...
-Needs your own RadioReference premium account and your own application key from RadioReference. OnAir SDR does not include a key. They stay in OnAir SDR's settings on this computer and are sent only to RadioReference.	Needs your own RadioReference premium account and your own application key from RadioReference. OnAir SDR does not include a key. They stay in OnAir SDR's settings on this computer and are sent only to RadioReference.
-No frequencies found in that file.	No frequencies found in that file.
-Nothing found for that ZIP code.	Nothing found for that ZIP code.
+Application key	Klucz aplikacji
+Brings in the frequencies of a US county (with your own RadioReference account) or a UK list from a CSV file. You see them in a list first and pick what to keep.	Importuje częstotliwości hrabstwa w USA (z własnym kontem RadioReference) lub listę brytyjską z pliku CSV. Najpierw widzisz je na liście i wybierasz, co zachować.
+Could not read 	Nie udało się odczytać 
+Fetching...	Pobieranie...
+Get the county's frequencies	Pobierz częstotliwości hrabstwa
+Load CSV...	Wczytaj CSV...
+Needs your own RadioReference premium account and your own application key from RadioReference. OnAir SDR does not include a key. They stay in OnAir SDR's settings on this computer and are sent only to RadioReference.	Wymaga własnego konta premium RadioReference i własnego klucza aplikacji od RadioReference. OnAir SDR nie zawiera klucza. Dane te pozostają w ustawieniach OnAir SDR na tym komputerze i są wysyłane wyłącznie do RadioReference.
+No frequencies found in that file.	W tym pliku nie znaleziono częstotliwości.
+Nothing found for that ZIP code.	Nic nie znaleziono dla tego kodu ZIP.
 RadioReference...	RadioReference...
-Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.	Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.
-User name	User name
-ZIP code	ZIP code
+Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.	Zapisz listę z radioreferenceuk.co.uk jako plik CSV, a następnie wczytaj ją tutaj.
+User name	Nazwa użytkownika
+ZIP code	Kod ZIP
+Transverter offset	Przesunięcie transwertera
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.	Radio nadaje na wyświetlanej częstotliwości pomniejszonej o to przesunięcie, dla transwertera lub konwertera w górę za radiem. 0: bez zmian.
+radio transmits at %.6f MHz	radio nadaje na %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.	Radio musiałoby nadawać na %.6f MHz, co jest niemożliwe. Sprawdź częstotliwość i przesunięcie transwertera.
+Known frequencies	Znane częstotliwości
+Scan hits	Trafienia skanowania
+Signals in view	Widoczne sygnały
+Data and backup	Dane i kopia zapasowa
+Signal generators	Generatory sygnałów
+Open in another mode	Otwórz w innym trybie
+Record on decode	Nagrywaj po zdekodowaniu
+Survey	Przegląd
+Schedule	Harmonogram
+Uses	Używa
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)	Ustawienia dźwięku (Alt+Góra / Alt+Dół: głośność, Alt+M: wycisz)
+Averaging	Uśrednianie
+Choose a mode (M)	Wybierz tryb (M)
+Hide the spectrum and waterfall (F6)	Ukryj widmo i wodospad (F6)
+Show the spectrum and waterfall (F6)	Pokaż widmo i wodospad (F6)
+Search: ft8, 1090, pager	Szukaj: ft8, 1090, pager
+Spectrum dB	Widmo dB
+Waterfall dB	Wodospad dB
+Tools	Narzędzia
+The memory this program uses now	Pamięć używana teraz przez ten program
+Back to the default interface: no workspace, no docking, no touch mode	Powrót do domyślnego interfejsu: bez obszaru roboczego, bez dokowania, bez trybu dotykowego
+Capture width	Szerokość odbioru
+Clear all decoded data...	Wyczyść wszystkie zdekodowane dane...
+Empties the decoded lists of every mode, on every open receiver. Asks first.	Czyści listy zdekodowanych danych wszystkich trybów we wszystkich otwartych odbiornikach. Najpierw pyta.
+Frequency zoom (right = narrowest view, down to about 1 kHz). The wheel over the spectrum zooms too.	Powiększenie częstotliwości (w prawo = najwęższy widok, do około 1 kHz). Kółko nad widmem też powiększa.
+How much spectrum the radio captures around the frequency. Auto is the mode's own width.	Ile widma odbiera radio wokół częstotliwości. Auto to własna szerokość trybu.
+Bottom and top of the level scale (drag)	Dół i góra skali poziomu (przeciągnij)
+It also reads the PDF of the German Frequenzplan, downloaded from the Bundesnetzagentur.	Wczytuje też plik PDF niemieckiego Frequenzplan, pobrany z Bundesnetzagentur.
+Close the details	Zamknij szczegóły
+Satellite mode	Tryb satelitarny
+extended carriers	rozszerzone nośne
+tone reservation	rezerwacja tonów
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).	Tryb rozszerzonych nośnych DVB-T2: kilka nośnych więcej na brzegach kanału (8K, 16K i 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.	Rezerwacja tonów DVB-T2: zarezerwowane nośne obniżające szczyty sygnału (PAPR). Odbiornik je pomija.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.	Włączone: sygnał testowy to DVB-T pierwszej generacji. Wyłączone: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.	Dotąd %d linii. Obraz rośnie w dół podczas przelotu satelity; cały przelot to kilka tysięcy linii.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.	Twoja pozycja nie jest jeszcze ustawiona (0, 0). Potrzebują jej mapy, przeloty i odległości: wpisz poniżej swój lokator lub współrzędne.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.	Brak jeszcze kanałów. Naciśnij Rozpocznij szybkie skanowanie (zakres po lewej) lub Cały zakres; każdy kanał widziany w dwóch przebiegach pojawi się tutaj.
+Scanning. A channel is listed here once it was seen in two sweeps.	Skanowanie. Kanał pojawi się tutaj, gdy zostanie zauważony w dwóch przebiegach.
+not in an amateur band: pick one in the band bar below	poza pasmem amatorskim: wybierz jedno na pasku pasm poniżej
+Reset this mode	Resetuj ten tryb
+No stations yet: run the band scan.	Brak jeszcze stacji: uruchom skanowanie pasma.
+excellent	doskonały
+fair	przeciętny
+poor	słaby
+Traffic	Ruch drogowy
+RDS	RDS
+ACARS and VDL2 aggregators	Agregatory ACARS i VDL2
+FlightDeck (ACARS and VDL2)	FlightDeck (ACARS i VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.	Wysyła dekodowane wiadomości ACARS i VDL2 do FlightDeck (acars.tryflightdeck.com). Używa wyjść ACARS i VDL2 z karty Programy, więc dopóki to jest włączone, nie trafiają one do lokalnego programu.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.	FlightDeck przyjmuje ADS-B tylko przez swój feeder ADSB.im, a dźwięk kontroli ruchu lotniczego tylko z własnej konfiguracji odbiornika.
+Standards	Standardy
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.	Wybierz, które standardy pięciotonowe są dekodowane. Wyłącz te, których nie używa się w Twojej okolicy: mowa na lokalnym przemienniku FM może zostać odczytana jako wywołania EIA.
+Hear the signal	Słuchaj sygnału
+Stop hearing the signal	Przestań słuchać sygnału
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)	Czyści wszystkie wcześniejsze dane: zdekodowane listy każdego trybu na każdym otwartym odbiorniku (najpierw pyta)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.	Opróżnia zdekodowane listy tego trybu. „Wyczyść wszystko” po prawej stronie paska menu opróżnia wszystkie tryby.
+Record TV	Nagraj TV
+Separate files	Osobne pliki
+One file with both	Jeden plik z obiema
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Zapisuje odbierany obraz i dźwięk. Obraz to MPEG-2 w pliku .mkv; dźwięk to WAV lub FLAC, jak wybrano obok Nagraj dźwięk.

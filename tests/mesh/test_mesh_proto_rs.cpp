@@ -6,6 +6,7 @@
 // default key and with a user key, mutated and truncated packets, headers of every length. ONAIR_DIFF_ITERS (default 100000, 200000 verified) per family. Part 2 is
 // rs_part2_mesh.cpp. Every result goes into a digest (tests/common/golden.h; doubles rounded to 1e-6) compared with the one recorded from the C++ mesh layer the
 // Rust code replaced.
+#include <random>
 #include "mesh_rs_cmp.h"
 #include "../common/ordered.h"
 #include "dect2/mesh/mesh_pb.h"

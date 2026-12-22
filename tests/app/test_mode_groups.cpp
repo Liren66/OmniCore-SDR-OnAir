@@ -6,6 +6,7 @@
 //   old_group_names_migrate       a saved list of 4.5 group names (hidden, unfolded) becomes the new names
 //   group_counts_listed           MODES.md lists every group with the number of modes the table puts in it
 #include "ui/mode_groups.h"
+#include "../../app/ui/group_label.h"
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -57,6 +58,16 @@ static Table load() {
 
 static void coverEveryModeOnce() {
     const Table t = load();
+    {   // the headings are shown in normal case; abbreviations stay, German keeps its capitals
+        using grouplabel::sentence;
+        CHECK(sentence("BROADCAST RADIO", "en") == "Broadcast radio" && sentence("TV", "en") == "TV", "English: %s", sentence("BROADCAST RADIO", "en").c_str());
+        CHECK(sentence("HF TELEGRAPH & FSK", "en") == "HF telegraph & FSK" && sentence("MESH & LORA", "en") == "Mesh & LoRa", "abbreviations: %s", sentence("MESH & LORA", "en").c_str());
+        CHECK(sentence("Kris custom modes", "en") == "Kris custom modes", "a name in normal case stays");
+        CHECK(sentence("FUNKGERÄTE & ÜBERWACHUNG", "de") == "Funkgeräte & Überwachung", "German: %s", sentence("FUNKGERÄTE & ÜBERWACHUNG", "de").c_str());
+        CHECK(sentence("ŽEMAS GREITIS", "lt") == "Žemas greitis" && sentence("POSZUKIWANIE ZAKŁÓCEŃ", "pl") == "Poszukiwanie zakłóceń", "Lithuanian, Polish: %s", sentence("POSZUKIWANIE ZAKŁÓCEŃ", "pl").c_str());
+        CHECK(sentence("ДАННЫЕ КВ", "ru") == "Данные КВ" && sentence("DENİZCİLİK", "tr") == "Denizcilik", "Russian, Turkish: %s", sentence("DENİZCİLİK", "tr").c_str());
+        CHECK(sentence("HF データ", "ja") == "HF データ", "Japanese stays");
+    }
     CHECK(t.groups.size() == (size_t)modegroups::kCount, "kGroupNames has %zu names, the enum %d", t.groups.size(), modegroups::kCount);
     CHECK(t.cols == modegroups::kCount, "kGroupCols has %d colours, the enum %d", t.cols, modegroups::kCount);
     CHECK(t.rows.size() > 350, "only %zu rows read from the table", t.rows.size());

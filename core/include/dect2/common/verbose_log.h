@@ -21,15 +21,15 @@ inline std::atomic<bool>& verboseLoggingFlag() { static std::atomic<bool> on{fal
 inline bool verboseLogging() { return verboseLoggingFlag().load(std::memory_order_relaxed); }
 inline void setVerboseLogging(bool on) { verboseLoggingFlag().store(on); }
 
-inline std::mutex& diagSinkMutex() { static std::mutex m; return m; }
+// held while a line is written: once setDiagSink() returns, no thread is in the old sink any more (recursive: a sink may log itself)
+inline std::recursive_mutex& diagSinkMutex() { static std::recursive_mutex m; return m; }
 inline std::function<void(const std::string&)>& diagSink() { static std::function<void(const std::string&)> f; return f; }
 // the app's log: every diagLog / verboseLog line goes through it (pass an empty function to go back to stderr)
-inline void setDiagSink(std::function<void(const std::string&)> f) { std::lock_guard<std::mutex> lk(diagSinkMutex()); diagSink() = std::move(f); }
+inline void setDiagSink(std::function<void(const std::string&)> f) { std::lock_guard<std::recursive_mutex> lk(diagSinkMutex()); diagSink() = std::move(f); }
 
 inline void diagEmit(const std::string& line) {
-    std::function<void(const std::string&)> f;
-    { std::lock_guard<std::mutex> lk(diagSinkMutex()); f = diagSink(); }
-    if (f) { f(line); return; }
+    std::lock_guard<std::recursive_mutex> lk(diagSinkMutex());
+    if (const auto f = diagSink()) { f(line); return; }
     fprintf(stderr, "%s\n", line.c_str());
     fflush(stderr);
 }

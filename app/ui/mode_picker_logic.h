@@ -75,6 +75,12 @@ struct Item {
     int groupIdx = 0;
     uint32_t tags = 0;
     bool active = false, hidden = false, fav = false, fits = true;
+    // the last search score and the text it was for: the picker asks for it many times a frame (tab, group and chip counts, the list, its
+    // sort), and scoring all modes each time was most of a search frame (an Intel runner: 15 ms a frame). Whoever changes name, text, head
+    // or desc of a scored item sets scoredOk = false
+    mutable std::string scoredFor;
+    mutable int scored = 0;
+    mutable bool scoredOk = false;
 };
 inline std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 // letters and digits only, lower case: "ADS-B" -> "adsb" (the search text carries this too, so "adsb" finds "ADS-B")
@@ -155,7 +161,11 @@ struct Query {
 // rank of an item for the search text: -1 no match, higher is better
 inline int itemScore(const Item& it, const std::string& text) {
     if (text.empty()) return 0;
-    return it.head.empty() ? score(it.name, std::string(), it.text, text) : score(it.name, it.head, it.desc, text);
+    if (it.scoredOk && it.scoredFor == text) return it.scored;
+    it.scored = it.head.empty() ? score(it.name, std::string(), it.text, text) : score(it.name, it.head, it.desc, text);
+    it.scoredFor = text;
+    it.scoredOk = true;
+    return it.scored;
 }
 // Does the item pass everything but the tab? (the tab counts use this too)
 inline bool passes(const Item& it, const Query& q, bool ignoreTags = false) {

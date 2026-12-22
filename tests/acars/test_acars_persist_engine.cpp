@@ -96,6 +96,8 @@ int main() {
         // into the results folder (the second save writes nothing: nothing changed)
         CHECK(e.saveResults(d) >= 1, "nothing saved");
         CHECK(std::filesystem::exists(dir / "acars.bin"), "no acars.bin in %s", d.c_str());
+        for (const auto& f : std::filesystem::directory_iterator(dir))   // a receiver that keeps nothing writes no file (an empty one is "from another version")
+            CHECK(std::filesystem::file_size(f.path(), ec) > 0, "%s is empty", f.path().filename().string().c_str());
         CHECK(e.saveResults(d) == 0, "an unchanged list was written again");
         {   // what the file holds (a message may have come after the last report)
             std::ifstream f(dir / "acars.bin", std::ios::binary);
@@ -112,6 +114,10 @@ int main() {
         Engine e;
         e.setStandard(18);
         CHECK(e.loadResults(d) >= 1, "nothing loaded");
+        {   // the files this build wrote all load: nothing is "from another version"
+            size_t total = 0;
+            for (const std::string& l : e.logSnapshot(total)) CHECK(l.find("was discarded") == std::string::npos, "on load: %s", l.c_str());
+        }
         RxTelemetry rx;
         CHECK(reportOf(e, 17, 0.5, rx), "no report of the loaded lists while stopped");
         CHECK(rx.acars.messages.size() == kept, "%zu messages loaded, %zu saved", rx.acars.messages.size(), kept);

@@ -11,9 +11,9 @@
 //
 // The body is always inlined, into an AVX2 wrapper (compiled with target("avx2,fma")) and into the baseline path. Other targets compile the
 // plain function. ARM uses NEON intrinsics where they exist (guarded by __ARM_NEON) and the compiler's own vectoriser elsewhere.
+#include <cstring>
 #if defined(__GNUC__) && defined(__x86_64__) && !defined(DECT2_NO_SIMD)
 #include <cstdlib>
-#include <cstring>
 #define DECT2_X86_DISPATCH 1
 #define DECT2_AVX2_TARGET __attribute__((target("avx2,fma")))
 #define DECT2_SIMD_BODY static inline __attribute__((always_inline))
@@ -43,6 +43,18 @@ inline bool cpuHasAvx2() {
 #define DECT2_SIMD_MEMBER_BODY inline
 #define DECT2_AVX2_DISPATCH(ret, name, params, args) \
     ret name params { return name##Body args; }
+#endif
+
+// Eight floats as one value that the compiler keeps in a register (two on SSE2 and NEON). A sum held in an array of eight is written back to
+// memory and read again in every round of its loop by GCC. Load and store need no alignment.
+#if defined(__GNUC__)
+namespace dect2 {
+typedef float Vec8f __attribute__((vector_size(32)));
+#define DECT2_VEC_LOAD(v, p) std::memcpy(&(v), (p), sizeof(::dect2::Vec8f))
+#define DECT2_VEC_STORE(p, v) std::memcpy((p), &(v), sizeof(::dect2::Vec8f))
+} // namespace dect2
+#else
+#error "a GCC or clang compatible compiler is needed"
 #endif
 
 // Exact floor and round-half-away-from-zero to an integer without a libm call. The x86-64 baseline (SSE2) has no rounding instruction, so

@@ -327,7 +327,19 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
     const Chain& c = chains[(size_t)bi];
     // A chain of two headers at a negative Es/N0 is what noise gives as well (a false 64APSK header, then "frame synchronisation lost", again and again),
     // and a VL-SNR signal at -5 dB looks like it: its 990 known symbols are far more reliable than two 90 symbol headers, so they are asked first
-    if (c.pos.size() <= 2 && c.first.snrDb < 0.f) { S2HuntResult v; if (vlHunt(z, n, v, true)) return v; }
+    if (c.first.snrDb < 0.f) {
+        // frames that need far more than there is (256APSK at -5 dB) are not there: no lock on them, or the receiver follows noise for a second at a
+        // time and the real signal is never looked for. 5 dB of room for the error of a measurement over 90 symbols
+        bool possible = false;
+        for (int code : c.code) {
+            int mc, md = 0, rt = 0; bool sh, pl;
+            if (s2PlsKind(code) != 0) continue;
+            s2PlsSplit(code, mc, sh, pl);
+            if (s2ModcodSplit(mc, md, rt) && s2QefEsN0(md, rt, sh) < c.first.snrDb + 5.f) possible = true;
+        }
+        if (c.pos.size() <= 2 || !possible) { S2HuntResult v; if (vlHunt(z, n, v, true)) return v; }
+        if (!possible) return best;
+    }
     // the start: the first header that is a data frame (not a dummy), with another header exactly one frame later
     size_t si = 0;
     for (size_t i = 0; i < c.pos.size(); i++) if (s2PlsKind(c.code[i]) == 0) { si = i; break; }

@@ -26,6 +26,26 @@ static bool samples(IqRing& ring) {
     return false;
 }
 
+// the frequency and the rms amplitude of what the source delivers (a tone), at the rate it runs at; what an earlier setting left is skipped
+static double toneHz(IqRing& ring, double rate, double& amp) {
+    std::vector<cf32> buf(1 << 14), got;
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    while (ring.read(buf.data(), buf.size())) {}
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+    while (std::chrono::steady_clock::now() < end && got.size() < 8192) {
+        const size_t n = ring.read(buf.data(), std::min(buf.size(), (size_t)8192 - got.size()));
+        got.insert(got.end(), buf.begin(), buf.begin() + (long)n);
+        if (!n) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    amp = 0;
+    if (got.size() < 1024) return -1e300;
+    std::complex<double> a = 0;
+    double p = 0;
+    for (size_t i = 0; i + 1 < got.size(); i++) { a += std::complex<double>(got[i + 1]) * std::conj(std::complex<double>(got[i])); p += std::norm(std::complex<double>(got[i])); }
+    amp = std::sqrt(p / (double)(got.size() - 1));
+    return std::arg(a) * rate / (2 * 3.14159265358979323846);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     namespace fs = std::filesystem;
@@ -135,17 +155,62 @@ int main(int argc, char** argv) {
         source->stop();
         t.radio = {{"lowif", "450"}}; t.sampleRate = 2e6;
         CHECK(source->start(t, ring, err));
-        CHECK(state("sdrplay.if") == 450 && state("sdrplay.fs") == 2e6 && state("sdrplay.agc") == 0 && state("sdrplay.bw") <= 600);
+        CHECK(state("sdrplay.if") == 450 && state("sdrplay.fs") == 2e6 && state("sdrplay.agc") == 0 && state("sdrplay.bw") == 600 && source->sampleRate() == 1e6);
         source->stop();
         t.radio = {{"lowif", "1620"}}; t.sampleRate = 6e6;
         CHECK(source->start(t, ring, err));
-        CHECK(state("sdrplay.if") == 1620 && state("sdrplay.fs") == 6e6 && state("sdrplay.bw") == 1536 && source->sampleRate() == 6e6);
+        CHECK(state("sdrplay.if") == 1620 && state("sdrplay.fs") == 6e6 && state("sdrplay.bw") == 1536 && source->sampleRate() == 2e6);
         source->stop();
         t.radio = {{"lowif", "2048"}}; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
         CHECK(source->start(t, ring, err));
-        CHECK(state("sdrplay.if") == 2048 && state("sdrplay.fs") == 8e6 && state("sdrplay.decim") == 4 && state("sdrplay.bw") >= 5000 && source->sampleRate() == 2e6);
+        CHECK(state("sdrplay.if") == 2048 && state("sdrplay.fs") == 8e6 && state("sdrplay.decim") == 0 && state("sdrplay.bw") >= 5000 && source->sampleRate() == 2e6);
         source->stop();
         t.radio.clear(); t.bandwidthMhz = 0.2;
+    }
+    // The RSPdx's HDR mode (issue #790): the tuner on the nearest HDR frequency with the low IF 1620 kHz plan, the stream shifted back to the
+    // frequency asked for and decimated by the driver. The fake's constant samples sit at the tuner frequency: they arrive as a tone at (tuner - asked).
+    {
+        set("sdrplay.model", 4);
+        std::vector<DeviceInfo> dx;
+        native::listSdrplay(dx);
+        CHECK(dx.size() == 3);
+        if (dx.size() == 3) {
+            auto hdr = native::makeSdrplay(dx[0]);
+            TuneSettings h;
+            h.centerHz = 89.5e3; h.sampleRate = 256e3; h.bandwidthMhz = 0.01; h.gainDb = 90; h.radio = {{"hdr", "1"}};   // DCF77, 12 kHz below
+            double amp = 0;
+            const double level = std::abs(cf32(0.5f, -0.25f));
+            CHECK(hdr->start(h, ring, err));
+            CHECK(state("sdrplay.fs") == 6e6 && state("sdrplay.if") == 1620 && state("sdrplay.bw") == 1536 && state("sdrplay.decim") == 0);
+            CHECK(state("sdrplay.rf") == 135e3 && state("sdrplay.hdr") == 1 && hdr->sampleRate() == 500e3);
+            CHECK(std::fabs(toneHz(ring, 500e3, amp) - 45.5e3) < 100 && std::fabs(amp - level) < 0.02);
+            const double inits = state("sdrplay.inits");
+            h.centerHz = 100e3;   // the same tuner frequency: only the shift moves
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.rf") == 135e3 && state("sdrplay.inits") == inits && std::fabs(toneHz(ring, 500e3, amp) - 35e3) < 100);
+            h.centerHz = 1188e3;   // the next zone: the tuner moves, without a restart
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.rf") == 1125e3 && state("sdrplay.inits") == inits && std::fabs(toneHz(ring, 500e3, amp) + 63e3) < 100 && std::fabs(amp - level) < 0.02);
+            h.gainDb = 0;   // the HDR mode's LNA table has 22 states (the normal one below 12 MHz has 19)
+            CHECK(hdr->retune(h, err) && state("sdrplay.lna") == 21);
+            h.radio["lnastate"] = "21";
+            h.centerHz = 3e6;   // above 2 MHz: HDR off and the tuner on the frequency asked for; the plan stays, no restart
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.hdr") == 0 && state("sdrplay.rf") == 3e6 && state("sdrplay.lna") == 18 && state("sdrplay.inits") == inits);
+            CHECK(std::fabs(toneHz(ring, 500e3, amp)) < 100);
+            hdr->stop();
+            h.radio = {{"hdr", "1"}}; h.centerHz = 10e6; h.sampleRate = 2e6; h.gainDb = 90;   // opened above 2 MHz: zero IF
+            CHECK(hdr->start(h, ring, err));
+            CHECK(state("sdrplay.if") == 0 && state("sdrplay.hdr") == 0 && hdr->sampleRate() == 2e6);
+            const double before = state("sdrplay.inits");
+            h.centerHz = 1e6;   // below 2 MHz: a restart onto the HDR plan (875 and 1125 kHz are as near: the lower one)
+            err.clear();
+            CHECK(hdr->retune(h, err));
+            CHECK(state("sdrplay.inits") == before + 1 && state("sdrplay.fs") == 6e6 && state("sdrplay.rf") == 875e3 && state("sdrplay.hdr") == 1);
+            CHECK(hdr->sampleRate() == 1e6 && err.find("only offers") != std::string::npos);   // 1 MS/s at most in HDR mode
+            hdr->stop();
+        }
+        set("sdrplay.model", 3);
     }
     // A failed asynchronous Init must reach start(), and release the selection.
     set("sdrplay.initFail", 1);

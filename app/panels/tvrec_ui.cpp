@@ -4,6 +4,8 @@
 // The TV recorder in the interface: the programme guide grid (Guide tab), scheduled recordings and the recordings list (Recordings tab), and the
 // timeshift / playback bar of the Player tab. The work is in core/src/tv (epg, recorder, timeshift, playback); this file keeps the state, feeds it from
 // the engine's packet tap and draws it.
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
 #include "../app.h"
@@ -22,6 +24,7 @@
 #include <ctime>
 #include <filesystem>
 #include <thread>
+#include "ui/kit/kit.h"
 
 using namespace dect2;
 
@@ -58,7 +61,7 @@ struct TvRec {
     std::string playName;
     std::vector<SubCue> playCues;          // the sidecar subtitles of the recording being played
     std::atomic<bool> loading{false};
-    std::thread loader;
+    dect2::StaticThread loader;
     // known multiplexes: (onid, tsid) -> frequency in kHz
     std::map<std::pair<int, int>, int> muxOf;
     // timing
@@ -258,9 +261,9 @@ void tap(const uint8_t* p, size_t n, const TsSnapshot* snap, double secs) {
             if (s.mode == PmNone || sid >= 0) { s.shift.clear(); s.shiftFilter.setStrict(true); s.shiftFilter.select(sid); s.shiftSid = sid; }
         }
         if (sid >= 0) {
-            uint8_t out[188];
+            uint8_t out[376];
             std::vector<uint8_t> buf;
-            for (size_t i = 0; i < n; i++) if (s.shiftFilter.process(p + i * 188, snap, out)) buf.insert(buf.end(), out, out + 188);
+            for (size_t i = 0; i < n; i++) { const int k = s.shiftFilter.processAll(p + i * 188, snap, out); buf.insert(buf.end(), out, out + 188 * k); }
             if (!buf.empty()) s.shift.push(buf.data(), buf.size() / 188);
         }
     }
@@ -539,11 +542,12 @@ void detailsPane(App& a) {
     // the recorder takes a program of the transport stream; an ATSC 3.0 service is in it only while it is the one selected
     const bool noRec = atsc3Key(s.selKey);
     ImGui::BeginDisabled(ended || noRec);
-    if (one && !one->reminder) {
-        if (ImGui::Button(tr("Cancel recording"))) { s.rec.stopJob(one->id, true); s.rec.schedule().remove(one->id); s.schedDirty = true; }
-    } else if (ImGui::Button(tr("Record"))) scheduleEvent(a, s.selKey, e, false, false);
-    if (noRec && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Recording from the ATSC 3.0 guide is not supported yet: record the channel from the player while it plays."));
-    ImGui::SameLine();
+    if (!noRec) {   // the recorder cannot take an ATSC 3.0 service from the guide: no Record button there (record from the player while it plays)
+        if (one && !one->reminder) {
+            if (ImGui::Button(tr("Cancel recording"))) { s.rec.stopJob(one->id, true); s.rec.schedule().remove(one->id); s.schedDirty = true; }
+        } else if (ImGui::Button(tr("Record"))) scheduleEvent(a, s.selKey, e, false, false);
+        ImGui::SameLine();
+    }
     if (ser) { if (ImGui::Button(tr("Stop series"))) { s.rec.schedule().remove(ser->id); s.schedDirty = true; } }
     else {
         ImGui::BeginDisabled(e.seriesCrid.empty());
@@ -567,7 +571,7 @@ void detailsPane(App& a) {
         for (auto& c : s.rec.conflicts()) if (c.id == one->id) { ImGui::TextColored(pal::warnAmber(), "%s", tr("Not enough tuners: this overlaps a recording on another multiplex and will not be recorded.")); break; }
         if (one->state == RecJob::Failed || one->state == RecJob::Missed) ImGui::TextColored(pal::warnAmber(), "%s", one->error.c_str());
     }
-    if (ImGui::CollapsingHeader(trw("Schedule"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Schedule"), ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::BeginChild("evsched", ImVec2(0, 160), false);
         const int64_t nowS = nowUtc();
         for (const EpgItem& x : s.epg.events(s.selKey)) {
@@ -833,7 +837,7 @@ void tvRecordingsTab(App& a) {
     tvPlaybackBar(a);
 
     // ---- scheduled
-    if (ImGui::CollapsingHeader(trw("Scheduled"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Scheduled"), ImGuiTreeNodeFlags_DefaultOpen)) {
         const auto jobs = s.rec.schedule().list();
         const auto conf = s.rec.conflicts();
         const auto act = s.rec.active();
@@ -904,7 +908,7 @@ void tvRecordingsTab(App& a) {
     }
 
     // ---- recorded
-    if (ImGui::CollapsingHeader(trw("Recorded"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Recorded"), ImGuiTreeNodeFlags_DefaultOpen)) {
         if (t - s.lastRecs > 5) { s.recs = listRecordings(s.cfg.dir); s.lastRecs = t; }
         if (ImGui::Button(tr("Open TS file...##tvopents"))) {
             const std::string f = plat::openFileDialog();
@@ -941,7 +945,7 @@ void tvRecordingsTab(App& a) {
                     const std::string dst = saveFileDialog((std::filesystem::path(e.tsPath).filename().string()).c_str());
                     if (!dst.empty()) {
                         std::error_code ec;
-                        std::filesystem::copy_file(u8file(e.tsPath), u8file(dst), std::filesystem::copy_options::overwrite_existing, ec);
+                        dect2::saveCopyFile(u8file(e.tsPath), u8file(dst), std::filesystem::copy_options::overwrite_existing, ec);
                         s.msg = ec ? "export failed: " + ec.message() : "exported to " + dst; s.msgT = t;
                     }
                 }
@@ -969,7 +973,7 @@ void tvRecordingsTab(App& a) {
     }
 
     // ---- settings
-    if (ImGui::CollapsingHeader(trw("Recorder settings"))) {
+    if (typo::collapsingHeader(trw("Recorder settings"))) {
         bool ch = false;
         ImGui::SetNextItemWidth(std::min(360 * gUi, ImGui::GetContentRegionAvail().x * 0.8f));
         if (ImGui::InputText(tr("Folder"), s.dirBuf, sizeof s.dirBuf)) { s.cfg.dir = s.dirBuf; ch = true; }
@@ -980,7 +984,7 @@ void tvRecordingsTab(App& a) {
         ImGui::SetNextItemWidth(80 * gUi); ch |= ImGui::InputInt(tr("End later (s)"), &s.padPost, 0, 0);
         ImGui::SetNextItemWidth(80 * gUi); ch |= ImGui::InputInt(tr("Tuners"), &s.cfg.tuners, 0, 0);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How many different multiplexes can be received at once. Services of the same multiplex always record together."));
-        ImGui::SetNextItemWidth(80 * gUi); ch |= ImGui::InputInt(tr("Keep free (GB)"), &s.minFreeGb, 0, 0);
+        ImGui::SetNextItemWidth(80 * gUi); ch |= kit::inputIntDone(tr("Keep free (GB)"), &s.minFreeGb, 0, 2000000000, 0, 0);
         double loss = s.cfg.lossStopSec; ImGui::SetNextItemWidth(80 * gUi);
         if (ImGui::InputDouble(tr("Stop after signal loss (s, 0 = never)"), &loss, 0, 0, "%.0f")) { s.cfg.lossStopSec = std::max(0.0, loss); ch = true; }
         ch |= ImGui::Checkbox(tr("Save teletext subtitles next to recordings (.srt, .vtt)"), &s.cfg.saveSubtitles);

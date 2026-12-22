@@ -7,6 +7,7 @@
 // de-interleaved into the four code words C0..C3 of mbelib by the same table (nxdn::ambeFrame). The decoder is a user-installed mbelib
 // loaded at run time (docs/CODECS.md): NxdnAmbe is the AMBE+2 3600x2450 decoder.
 #pragma once
+#include <functional>
 #include "dmr_fec.h"
 #include "dect2/nxdn/nxdn_ambe.h"
 #include <cstdint>
@@ -30,6 +31,9 @@ public:
     void fecCounts(int* frames, int* repaired, int* concealed) const { a_.fecCounts(frames, repaired, concealed); }
     // mean bit reliability (0..255) of the last burst decoded with decodeBurstSoft; -1 after decodeBurst (no soft values). Does not change the audio.
     int burstConfidence() const { return conf_; }
+    // Optional: called for each of the burst's 3 frames (0..2) with its 49 data bits, after the correction and before the codec (the
+    // receiver decrypts here with the user's key). Empty: nothing changed.
+    std::function<void(int frame, uint8_t d49[49])> data49;
 private:
     NxdnAmbe a_;
     int conf_ = -1;

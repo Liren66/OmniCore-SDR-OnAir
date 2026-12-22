@@ -30,7 +30,7 @@ noise estimate and SNR). Decodes appear about 4-5 s before the slot-end decode (
 and are replaced by the full decode of the same message. Checkbox "Early decode" (default on); off for whole-span sub-decoders. Costs one extra plain decode per slot.
 
 ## 4. Beacon frequency calibration - dropped as proposed
-The receiver ppm calibration already exists (selfcal: ToneMeter, FM/ATSC/cell/GNSS references, per-radio Store, Tools > Calibrate frequency). FT8/WSPR audio frequencies carry no absolute
+The receiver ppm calibration already exists (selfcal: ToneMeter, FM/ATSC/cell/GNSS references, per-radio Store, Analyse > Calibrate frequency). FT8/WSPR audio frequencies carry no absolute
 reference (stations choose their own), so a statistical correction from decodes is not possible, and a beacon table would need verified data I do not have. The only new thing would be
 a time-station/IBP reference feeding selfcal; left for a separate item.
 

@@ -10,14 +10,12 @@ Baud	Бод
 Browse…	Обзор…
 Carrier tune	Подстройка несущей
 Clear all	Очистить всё
-Clears all previous data: the decoded lists of every mode (aircraft, ships, messages, pictures and so on), on every open receiver. The saved copy on disk is emptied too.	Удаляет все прежние данные: списки декодированного во всех режимах (самолёты, суда, сообщения, изображения и так далее) на каждом открытом приёмнике. Сохранённая копия на диске тоже очищается.
 Comment	Комментарий
 CQ	CQ
 DATV (DVB-S/S2 file)	DATV (файл DVB-S/S2)
 Default input	Вход по умолчанию
 Destination	Получатель
 Device ID	ID устройства
-Dial frequency the decoder should assume (the sound card is not tuned)	Частота циферблата, которую должен принять декодер (звуковая карта не настраивается)
 DVB standard	Стандарт DVB
 File	Файл
 Free text	Свободный текст
@@ -67,7 +65,6 @@ Start the receiver	Запустить приёмник
 Stop the receiver	Остановить приёмник
 %s (space)	%s (пробел)
 Start the receiver first	Сначала запустите приёмник
-Click to switch mode and restart receiver automatically	Нажмите, чтобы сменить режим; приёмник перезапустится автоматически
 Start	Старт
 Stop	Стоп
 Receiving	Приём
@@ -127,75 +124,28 @@ now	сейчас
 Listen	Слушать
 Mute	Без звука
 Unmute	Включить звук
-Volume (shared with the other modes)	Громкость (общая для всех режимов)
 Light (dark on white)	Светлая (тёмным по белому)
-Sidebar	Боковая панель
-Scope	Осциллограф
-Tiles	Плитки
-Faceplate	Лицевая панель
-Scope: Cinema	Осциллограф: Кино
-Scope: Meters	Осциллограф: Индикаторы
-Scope: Dock	Осциллограф: Док
-Panel	Панель
-Terminal palette	Палитра «Терминал»
-Instrument palette	Палитра «Прибор»
-Mono palette	Палитра «Моно»
 Show in Discord	Показывать в Discord
 Show the frequency	Показывать частоту
 Shows on your Discord profile that you are using OnAir SDR, the mode and the frequency. Needs the Discord desktop app running.	Показывает в вашем профиле Discord, что вы пользуетесь OnAir SDR, режим и частоту. Требуется запущенное приложение Discord для компьютера.
 Discord application ID not set in this build	ID приложения Discord не задан в этой сборке
 Passes	Пролёты
-Data feeds...	Потоки данных...
 Data feeds	Потоки данных
-Scanner (highly experimental)	Сканер (крайне экспериментальный)
-HIGHLY EXPERIMENTAL	КРАЙНЕ ЭКСПЕРИМЕНТАЛЬНО
-Classic interface	Классический интерфейс
-New interface	Новый интерфейс
-Try the new interface. You can switch back at any time.	Попробуйте новый интерфейс. Вернуться назад можно в любой момент.
-Guided tour	Обзор программы
-Tour	Обзор
-by: Kristijonas Adomaitis, made with help from the community	автор: Kristijonas Adomaitis, при участии сообщества
 Thank you to everyone who reported bugs, sent recordings and opened pull requests.	Спасибо всем, кто сообщал об ошибках, присылал записи и отправлял pull request'ы.
 Source	Источник
-source	источник
 Tuner	Тюнер
-Tuner (FM)	Тюнер (FM)
-Tuner (DAB)	Тюнер (DAB)
-tuner	тюнер
 Gain	Усиление
-gain	усиление
 GAIN	УСИЛЕНИЕ
 Display	Отображение
 Decoder	Декодер
-decoder	декодер
 Log	Журнал
 mode	режим
-MODE	РЕЖИМ
 Peak hold	Удержание пиков
-peak hold	удержание пиков
 Spectrum	Спектр
 Waterfall	Водопад
-search modes (FT8, LoRa, APRS...)	поиск режимов (FT8, LoRa, APRS...)
 search (FT8, LoRa, APRS...)	поиск (FT8, LoRa, APRS...)
-no mode matches "%s"	нет режимов по запросу "%s"
-Controls  ▴	Управление  ▴
-Controls  ▾	Управление  ▾
-INSTRUMENTS	ПРИБОРЫ
 Analysis	Анализ
-ANALYSIS	АНАЛИЗ
 Receiver	Приёмник
-CONTROLS	УПРАВЛЕНИЕ
-LOG	ЖУРНАЛ
-DISPLAY	ОТОБРАЖЕНИЕ
-SPECTRUM	СПЕКТР
-SPECTRUM / WATERFALL	СПЕКТР / ВОДОПАД
-SOURCE / GAIN	ИСТОЧНИК / УСИЛЕНИЕ
-MODE / TUNER	РЕЖИМ / ТЮНЕР
-STATUS	СОСТОЯНИЕ
-CONSTELLATIONS	ЗВЁЗДНЫЕ ДИАГРАММЫ
-ADC level	Уровень АЦП
-no stations yet: run the scan	станций пока нет: запустите сканирование
-no saved channels yet: run the scan	сохранённых каналов пока нет: запустите сканирование
 Hz	Гц
 Frequency in MHz (%.3f to %.3f)	Частота в MHz (от %.3f до %.3f)
 OnAir SDR crashed	OnAir SDR завершился аварийно
@@ -307,10 +257,6 @@ Aero, L-band	Aero, L-диапазон
 EGC, L-band	EGC, L-диапазон
 SRC	SRC
 FREQ	ЧАСТ
-RATE	СКОР
-STD	СТД
-COMPUTE	ВЫЧИСЛ
-Centre frequency	Центральная частота
 DAB channel	Канал DAB
 FM station	Станция FM
 Channel bandwidth	Полоса канала
@@ -323,7 +269,6 @@ Cannot connect: %s	Не удаётся подключиться: %s
 Added radios (listed with the others)	Добавленные радио (в списке вместе с остальными)
 This build has no SoapySDR, which SoapyRemote needs.	В этой сборке нет SoapySDR, который нужен для SoapyRemote.
 Antenna port%s%s	Антенный порт%s%s
-Sample rate of the radio for this mode	Частота дискретизации радио для этого режима
 Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate.	Частота дискретизации радио для этого режима, запоминается для этого радио. Авто - собственная частота режима.
 Sample rate (Msps)	Частота дискретизации (Msps)
 The test signal is made at the mode's own rate (%s).	Тестовый сигнал создаётся на собственной частоте режима (%s).
@@ -361,7 +306,6 @@ echo	эхо
 file	файл
 rate	скор
 loop	цикл
-ext	внеш
 Level	Уровень
 Quality	Качество
 signal quality: %s	качество сигнала: %s
@@ -414,7 +358,6 @@ The receiver's filters are made for the signal (or for the group of channels it 
 Channel width: the band the receiver works with (the light band).\nClick to choose automatic or a manual width.	Ширина канала: полоса, с которой работает приёмник (светлая полоса).\nЩёлкните, чтобы выбрать автоматическую или ручную ширину.
 Channel width: the band the receiver works with (the light band), set by the standard.	Ширина канала: полоса, с которой работает приёмник (светлая полоса), задана стандартом.
 power (dBFS/bin)	мощность (dBFS/бин)
-seconds ago	секунд назад
 Identify this signal	Определить этот сигнал
 Radio settings	Настройки радио
 Radio settings*	Настройки радио*
@@ -470,7 +413,6 @@ Passcode	Пароль (passcode)
 Server	Сервер
 Station ID	ID станции
 %s, %llu sent, %llu dropped	%s, отправлено %llu, отброшено %llu
-Steps through the list or a band, stops on activity. A mode change restarts the receiver.	Перебирает список или диапазон и останавливается при активности. Смена режима перезапускает приёмник.
 Start scan	Начать сканирование
 Stop scan	Остановить сканирование
 List	Список
@@ -481,20 +423,10 @@ Dwell s	Пауза, с
 dwell s	пауза, с
 Priority	Приоритет
 Lockout	Блокировка
-Add current	Добавить текущую
-Adds the frequency and mode the receiver is on now	Добавляет частоту и режим, на которых сейчас находится приёмник
-Clear lockouts	Снять блокировки
-Import CSV...	Импорт CSV...
 Export CSV...	Экспорт CSV...
-Columns: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is a mode id: fm, dab, airband, dmr, pocsag, ft8 ...	Столбцы: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode - идентификатор режима: fm, dab, airband, dmr, pocsag, ft8 ...
-imported %d entries%s	импортировано записей: %d%s
- (some with a mode OnAir SDR does not know)	 (некоторые с режимом, который OnAir SDR не знает)
 exported	экспортировано
 could not write	не удалось записать
-start MHz	начало MHz
-stop MHz	конец MHz
 step kHz	шаг kHz
-%d steps, %d locked out	шагов: %d, заблокировано: %d
 Time	Время
 For	На
 Decoded	Декодировано
@@ -514,7 +446,6 @@ hang	удержание
   (priority)	  (приоритет)
 signal only	только сигнал
 nothing left to scan	сканировать больше нечего
-the band has no steps (check start, stop and step)	в диапазоне нет шагов (проверьте начало, конец и шаг)
 the list has nothing to scan (empty, or every entry locked out)	в списке нечего сканировать (пуст или все записи заблокированы)
 Identify signal	Определить сигнал
 Start the receiver to identify a signal.	Запустите приёмник, чтобы определить сигнал.
@@ -562,7 +493,6 @@ restart to update	перезапустите для обновления
 6 MHz (Cuba)	6 MHz (Куба)
 DAB ensemble, transmission mode I	Ансамбль DAB, режим передачи I
 ATSC 8-VSB receiver: matched filter, pilot loop, symbol clock, field sync, per-field equaliser, trellis, Reed-Solomon	Приёмник ATSC 8-VSB: согласованный фильтр, петля пилота, тактовая символов, синхронизация поля, эквалайзер по полям, trellis, Рид-Соломон
-Overview	Обзор
 Stream	Трансляция
 Scan	Сканирование
 Antenna	Антенна
@@ -572,14 +502,10 @@ Ensemble	Ансамбль
 Map	Карта
 Analyzer	Анализатор
 Record IQ	Запись IQ
-Recordings of a file are not needed	Записи файла не нужны
-Start the radio first	Сначала запустите радио
 Saves the radio's raw samples to a file, for a bug report	Сохраняет необработанные отсчёты радио в файл для отчёта об ошибке
 Copy diagnostics	Копировать диагностику
 Copied	Скопировано
 Copies the version, system, radios, messages and radio log lines, for a bug report	Копирует версию, систему, радио, сообщения и строки журнала радио для отчёта об ошибке
-spectrum dB	спектр dB
-waterfall dB	водопад dB
   (mirrored: I/Q swapped)	  (зеркально: I/Q поменяны местами)
 %s, %d client%s, %llu sent, %llu dropped	%s, клиентов: %d%s, отправлено %llu, отброшено %llu
 A Linux driver for TV sticks took the radio before the SDRplay software could.	Драйвер Linux для ТВ-донглов занял радио раньше, чем программа SDRplay.
@@ -659,7 +585,6 @@ IoT, sub-GHz	IoT, суб-GHz
 It is streaming to another program: stop it there first.	Идёт передача в другую программу: сначала остановите её там.
 Japan	Япония
 Journaline	Journaline
-Just explore	Просто посмотреть
 LO (MHz)	LO (MHz)
 LO correction (ppm)	Поправка LO (ppm)
 Let other computers connect (LAN)	Разрешить подключение других компьютеров (LAN)
@@ -704,7 +629,6 @@ Open the device list	Открыть список устройств
 Or choose another radio from the list.	Или выберите другое радио из списка.
 Or install OnAir SDR's blacklist file (the .deb package does it).	Или установите файл чёрного списка OnAir SDR (пакет .deb делает это).
 Or set the UHD_IMAGES_DIR variable to the folder with the images.	Или задайте переменную UHD_IMAGES_DIR с папкой образов.
-Own accent colour	Свой цвет акцента
 PSK Reporter	PSK Reporter
 Pagers, tones and FFSK	Пейджеры, тоны и FFSK
 Pause	Пауза
@@ -733,12 +657,9 @@ Run in a terminal: sudo systemctl restart sdrplay	Выполните в терм
 Run once in a terminal: uhd_images_downloader	Один раз выполните в терминале: uhd_images_downloader
 Run: sudo modprobe -r msi2500 msi001	Выполните: sudo modprobe -r msi2500 msi001
 Running several radios at the same time needs a lot of processing power. Performance may limit what is possible: with too many or too fast receivers samples are dropped and decoding gets worse.	Одновременная работа нескольких радио требует большой вычислительной мощности. Возможности могут быть ограничены производительностью: при слишком большом числе или скорости приёмников отсчёты теряются, и декодирование ухудшается.
-SDR	SDR
 SNR dB	SNR dB
 Satellites	Спутники
 Satellites, 1.6 GHz	Спутники, 1.6 GHz
-Save bug report	Сохранить отчёт об ошибке
-Saves one zip file with the diagnostics, the log and the last crash report: attach it to a GitHub issue	Сохраняет один zip-файл с диагностикой, журналом и последним отчётом о сбое: приложите его к issue на GitHub
 Search	Поиск
 Seen	Замечено
 Send spots to PSK Reporter (pskreporter.info)	Отправлять споты в PSK Reporter (pskreporter.info)
@@ -754,7 +675,6 @@ Speed (rows a second)	Скорость (строк в секунду)
 Spots are public. A valid amateur radio callsign is required; the dial frequency is the tuned frequency.	Споты общедоступны. Нужен действующий позывной радиолюбителя; частота настройки - это частота, на которую настроен приёмник.
 Stop adding rows: the picture stays, and drag or the wheel on the waterfall scroll and zoom back through it	Прекращает добавлять строки: картинка остаётся, а перетаскивание или колесо на водопаде прокручивают и масштабируют её назад
 Text size	Размер текста
-Text size %d%%	Размер текста %d%%
 The FreeDV / M17 voice codec (codec2) was not found	Голосовой кодек FreeDV / M17 (codec2) не найден
 The HackRF firmware does not match	Прошивка HackRF не подходит
 The HackRF is not found	HackRF не найден
@@ -789,14 +709,11 @@ This frequency is not reachable through the converter.	Эта частота н�
 This is a Linux problem. On this system, unplug the radio, plug it in again and press the refresh button.	Это проблема Linux. В этой системе отключите радио, подключите снова и нажмите кнопку обновления.
 This user may not open the radio	Этому пользователю нельзя открывать радио
 Time constant of the averaged line: longer is calmer	Постоянная времени усреднённой линии: больше - спокойнее
-Tools	Инструменты
 Trace	Трасса
 Try another USB port and a short cable.	Попробуйте другой USB-порт и короткий кабель.
 Try another USB port, directly on the computer (not a hub), and a short cable.	Попробуйте другой USB-порт прямо на компьютере (не хаб) и короткий кабель.
 Try another USB port, directly on the computer (not a hub).	Попробуйте другой USB-порт прямо на компьютере (не хаб).
 Try another USB port, directly on the computer.	Попробуйте другой USB-порт прямо на компьютере.
-Tuner (DAB)###Tuner	Тюнер (DAB)###Tuner
-Tuner (FM)###Tuner	Тюнер (FM)###Tuner
 Unit	Единица
 United Kingdom and Ireland	Великобритания и Ирландия
 Unplug and replug the radio, then press the refresh button.	Отключите и снова подключите радио, затем нажмите кнопку обновления.
@@ -833,8 +750,6 @@ point %s	точка %s
 searching for Hermes Lite 2 radios…	поиск радио Hermes Lite 2…
 up-converter	повышающий конвертер
 waiting	ожидание
-waterfall dB##wfdb	водопад dB##wfdb
-spectrum dB##specdb	спектр dB##specdb
 Clear##log	Очистить##log
 ADS-B	ADS-B
 AFSK, 144.8 MHz	AFSK, 144.8 MHz
@@ -851,10 +766,8 @@ GI	GI
 LNB	LNB
 LoRa, 433.175 MHz	LoRa, 433.175 MHz
 LoRa, 433.775 MHz	LoRa, 433.775 MHz
-ONAIR	ONAIR
 SNR	SNR
 SRO	SRO
-TR	TR
 WSJT, 1.8366 MHz	WSJT, 1.8366 MHz
 WSJT, 14.074 MHz	WSJT, 14.074 MHz
 WSJT, 14.076 MHz	WSJT, 14.076 MHz
@@ -919,8 +832,6 @@ This frequency is outside what this radio is specified for	Эта частота
 Undo gain	Отменить усиление
 
 #  transmit (RX / TX switch, Transmit panel)
-Transmit...	Передача...
-Send this mode's own signal through a radio that can transmit. Off until you start it; needs a licence or permission.	Отправляет собственный сигнал этого режима через радио, способное передавать. Выключено, пока вы не запустите; нужна лицензия или разрешение.
 TRANSMITTING	ИДЁТ ПЕРЕДАЧА
 Channel width	Ширина канала
 Frequency (MHz)	Частота (МГц)
@@ -934,8 +845,6 @@ I understand	Я понимаю
 TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch	TX VGA от 0 до 47 дБ; у усилителя +14 дБ свой переключатель
 the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)	ослабление передачи AD9361, показанное как усиление: от -89,75 дБ (наименьшая мощность) до 0 дБ (наибольшая)
 the driver's own TX gain scale (known after the radio has been opened once)	собственная шкала усиления передачи драйвера (известна после однократного открытия радио)
-RX	RX
-TX	TX
 Transmit radio	Радио для передачи
 Choose a radio to transmit with.	Выберите радио для передачи.
 %s (in use by RX %d)	%s (занято: RX %d)
@@ -1130,8 +1039,6 @@ Mirror the spectrum: for a receiver whose output is the other sideband.	Зерк
 The sound card's sample rate, 8 to 192 kHz. A wider rate shows more of an IF. It applies when the receiver is started.	Частота дискретизации звуковой карты, 8–192 кГц. Более высокая показывает больше ПЧ. Применяется при запуске приёмника.
 For WebSDR, a virtual audio cable (VAC), or a radio's speaker or line into the computer. Not a replacement for an SDR when you need megahertz of bandwidth.	Для WebSDR, виртуального аудиокабеля (VAC) или динамика/линейного выхода рации в компьютер. Это не замена SDR, когда нужны мегагерцы полосы.
 # the touch interface (app/ui/touch*.cpp)
-Touch	Сенсор
-Switch to the touch interface (big buttons, on-screen keypad). You can switch back at any time.	Переключиться на сенсорный интерфейс (крупные кнопки, экранная цифровая клавиатура). Вернуться можно в любой момент.
 Touch interface	Сенсорный интерфейс
 For tablets and touch screens: big buttons, an on-screen keypad for the frequency, a full-screen mode picker.	Для планшетов и сенсорных экранов: крупные кнопки, экранная цифровая клавиатура для частоты, полноэкранный выбор режима.
 now %s MHz	сейчас %s МГц
@@ -1155,7 +1062,6 @@ Drop the lock and search for the CDR signal again without stopping the radio.\nU
 (nothing stored or used yet)	(пока ничего не сохранено и не использовано)
 0 keeps the mode's own rate (Auto)	0 оставляет собственную частоту режима (Авто)
 Add another	Добавить ещё
-Back to my list	Назад к моему списку
 Bandwidth	Полоса
 Bandwidth (kHz)	Полоса (kHz)
 Click a heading of the table to sort by it too	Щёлкните заголовок таблицы, чтобы отсортировать по нему
@@ -1193,13 +1099,10 @@ Sample rate (kHz)	Частота дискретизации (kHz)
 Save	Сохранить
 Scan memories	Сканировать память
 Search name, tag, mode, frequency (162.4)	Поиск по имени, тегу, режиму, частоте (162.4)
-Show Memory as a tab	Показать «Память» как вкладку
 Stars only	Только звёзды
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.	Перебирает ячейки памяти, отмеченные «Включить в сканирование памяти», с помощью Сканера: настраивается на каждую, переключает режим, слушает в течение времени задержки и останавливается, пока приёмник сообщает о сигнале или захвате. Ячейки без режима пропускаются.
 Store current	Сохранить текущее
 Store current...	Сохранить текущее...
 Tags	Теги
-The list is the memories flagged for scan (Memory panel).	Список - это ячейки памяти, помеченные для сканирования (панель «Память»).
 The memory bank is full.	Банк памяти заполнен.
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).	Настройки режима, по одному key=value в строке (демодулятор, деэмфазис, ширины ...).
 The receiver Store current and Recall work on	С чем работают «Сохранить текущее» и «Вызвать» приёмника
@@ -1233,10 +1136,6 @@ A mirror is a third-party web address you chose. It sees that you check for upda
 The list of versions came through the mirror and GitHub could not be reached to confirm the checksum: only the mirror vouches for this package. Nothing is installed without your confirmation.	Список версий пришёл через зеркало, а GitHub был недоступен для подтверждения контрольной суммы: за этот пакет ручается только зеркало. Без вашего подтверждения ничего не устанавливается.
 I understand, download it anyway	Понимаю, всё равно скачать
 The list came through the mirror; the checksum was confirmed by GitHub.	Список пришёл через зеркало; контрольная сумма подтверждена GitHub.
-Noise remover (neural)##gennr	Шумоподавление (нейросеть)##gennr
-Mix of cleaned and original audio: right removes more noise, left keeps more of the original. Adds about 20 ms of delay.	Смесь очищенного и исходного звука: вправо — больше шума убирается, влево — больше исходного. Добавляет около 20 мс задержки.
-Speech only; do not use on music or data modes.	Только для речи; не используйте для музыки и режимов данных.
-Noise remover (neural)##airnr	Шумоподавление (нейросеть)##airnr
 Photo / info	Фото / информация
 No identifier to look up	Нет идентификатора для поиска
 Opens %s in your browser (nothing is loaded until you click)	Открывает %s в браузере (ничего не загружается, пока вы не нажмёте)
@@ -1354,7 +1253,6 @@ rtl_power compatible CSV: opens in Heatmap.py, rtl_power_fftw tools and spreadsh
 Load as baseline...	Загрузить как базу...
 Keep this scan as baseline	Взять этот скан за базу
 Save signal log...	Сохранить журнал сигналов...
-Sweep scanner	Сканер-свип
 from MHz	от МГц
 to MHz	до МГц
 bin %.0f kHz	бин %.0f кГц
@@ -1383,7 +1281,6 @@ Best SNR dB	Лучший ОСШ дБ
 Sweep	Проход
 every %.0f s	каждые %.0f с
 back to back	подряд
-Fast wideband sweep with a noise-floor measurement, signal log and waterfall	Быстрый широкополосный проход с измерением шума, журналом сигналов и водопадом
 Record audio	Записать звук
 Split	Разделять
 Show recording	Показать запись
@@ -1418,7 +1315,6 @@ Only the entries you added or imported	Только записи, которые
 Open the Frequencies panel...	Открыть панель частот...
 Reads a CSV or JSON file written by Export (or by the Memory panel), or a plain list of 'frequency,name' lines (MHz). Entries on a frequency and mode that exist already are skipped.	Читает файл CSV или JSON, записанный через Экспорт (или панелью Memory), либо простой список строк «частота,название» (МГц). Записи с уже существующими частотой и режимом пропускаются.
 Search name, notes, mode, frequency (162.4)	Поиск: название, заметки, режим, частота (162.4)
-Show Frequencies as a tab	Показывать Частоты как вкладку
 Source...	Источник...
 Switches to the entry's mode, applies the mode's tuning and tunes to the frequency. A double-click on a row does the same. A running receiver restarts when the mode changes.	Переключается на режим записи, применяет его настройку и настраивается на частоту. Двойной щелчок по строке делает то же самое. Работающий приёмник перезапускается при смене режима.
 Tuned: %s  %s MHz	Настроено: %s  %s МГц
@@ -1440,25 +1336,10 @@ Europe, most of Asia, Africa, Australia: the common DECT band	Европа, бо
 Your radio cannot tune %.3f - %.3f MHz (the %s band); its range is %.6g - %.6g MHz. Use a radio that reaches it (HackRF, PlutoSDR, LimeSDR, BladeRF) or a converter set under the radio's settings.	Ваше радио не может настроиться на %.3f - %.3f MHz (диапазон %s); его диапазон: %.6g - %.6g MHz. Используйте радио, которое его охватывает (HackRF, PlutoSDR, LimeSDR, BladeRF), или конвертер, заданный в настройках радио.
 The nRSP-ST is reached through SDRconnect: run SDRconnect (or its headless build) on a computer with the WebSocket server on (port 5454) and its nRSP-ST selected, and type that computer's address. No password is needed or stored.	К nRSP-ST подключаются через SDRconnect: запустите SDRconnect (или его headless-версию) на компьютере с включённым WebSocket-сервером (порт 5454) и выбранным nRSP-ST и введите адрес этого компьютера. Пароль не нужен и не сохраняется.
 #  the guided tour
-Tuning and gain	Настройка и усиление
 Modes	Режимы
 Spectrum and waterfall	Спектр и водопад
-Mode panel	Панель режима
-Memory and frequencies	Память и частоты
 Receivers	Приёмники
 Audio	Звук
-Server and support	Сервер и поддержка
-Take the guided tour	Запустить обзор
-Choose the radio or recording that supplies samples. Record IQ saves the raw signal for later playback.	Выберите радио или запись, которая поставляет отсчёты. Record IQ сохраняет исходный сигнал для последующего воспроизведения.
-Set the frequency, band and sample rate here. Gain and AGC set the input level; Second mode decodes another mode from the same capture.	Здесь задаются частота, диапазон и частота дискретизации. Усиление и АРУ определяют входной уровень; Второй режим декодирует другой режим из той же записи.
-%d modes, grouped by family. Use the search box to find one by name.	Режимов: %d, сгруппированных по семействам. Найти нужный по названию можно в поле поиска.
-Click to tune and scroll to zoom. Peak hold keeps the strongest level seen on each frequency.	Щёлкните для настройки, прокрутите для масштаба. Peak hold удерживает наибольший уровень, замеченный на каждой частоте.
-Each mode has its own tabs for decoded output, settings and tools. They change with the selected mode.	У каждого режима свои вкладки для декодированных данных, настроек и инструментов. Они меняются вместе с выбранным режимом.
-Memory stores frequencies with their mode and settings. Frequencies and band plans list what is on air, per mode.	Память хранит частоты вместе с режимом и настройками. Частоты и диапазонные планы показывают, что есть в эфире, по режимам.
-Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound.	Каждый приёмник сочетает радио и режим. Эта панель переключает их и выбирает, какой воспроизводит звук.
-Listen plays the demodulated signal. Volume and mute are here; Record audio saves it to a file.	Listen воспроизводит демодулированный сигнал. Громкость и отключение звука здесь; Record audio сохраняет звук в файл.
-Server sends decoded positions to the public map. Support helps fund development.	Сервер отправляет декодированные позиции на общедоступную карту. Поддержка помогает финансировать разработку.
-Documentation, troubleshooting, credits and licences are here. Guided tour starts this tour again.	Здесь находятся документация, устранение неполадок, благодарности и лицензии. Обзор запускает этот обзор снова.
 Auto: USB below 30 MHz, narrow FM above	Авто: USB ниже 30 МГц, узкая FM выше
 Volume of the monitor	Громкость прослушивания
 Fine tuning from the tuned frequency, in Hz (an SSB signal is heard 1 to 2 kHz above or below its carrier)	Точная подстройка относительно частоты, в Гц (SSB-сигнал слышен на 1–2 кГц выше или ниже несущей)
@@ -1543,7 +1424,6 @@ Back to built-in	Вернуться к встроенной
 Using the built-in table again.	Снова используется встроенная таблица.
 Hold	Удерж.
 Stay on the channel the scan stopped on, also after it has gone quiet.	Остаётся на канале, где остановилось сканирование, даже после того как он затих.
-Noise remover (neural)	Шумоподавитель (нейросеть)
 %d of %zu channels are outside what the radio takes in now. Tune to a capture:	%d из %zu каналов вне того, что радио охватывает сейчас. Настройтесь на захват:
 None of the %zu channels is inside what the radio takes in now. Tune to a capture:	Ни один из %zu каналов не попадает в то, что радио охватывает сейчас. Настройтесь на захват:
 On air: %s	В эфире: %s
@@ -1621,7 +1501,6 @@ Position fix	Определение положения
 Sharing	Отправка данных
 Share my bearing on the map server	Делиться моим пеленгом с сервером карты
 Needs Server > Send data to map server. Only the bearing, its uncertainty, the frequency and your station position go up; the map shows where bearings from several stations cross.	Требуется Сервер > Отправлять данные на сервер карты. Передаются только пеленг, его неопределённость, частота и положение вашей станции; на карте видно, где пересекаются пеленги нескольких станций.
-Bearing and position of a transmitter from an antenna array such as the KrakenSDR	Пеленг и положение передатчика по антенной решётке, например KrakenSDR
 Decoded only	Только расшифрованные
 Hides tone-only pages and pages whose text could not be decoded.	Скрывает вызовы только тоном и сообщения, текст которых не удалось расшифровать.
 %zu tone-only or undecoded pages hidden (Decoded only)	Скрыто вызовов только тоном или нерасшифрованных сообщений: %zu (Только расшифрованные)
@@ -1700,7 +1579,7 @@ Could not download the list. Check the internet connection.	Не удалось 
 # live transcripts (docs/TRANSCRIBE.md)
 Voice (radio calls)	Голос (радиообмен)
 No radio call with this aircraft's callsign heard yet	Радиообмена с позывным этого воздушного судна пока не слышно
-Live transcription is off (View > Transcripts). Airband calls would be listed here by callsign.	Живая расшифровка выключена (Вид > Расшифровки). Вызовы авиадиапазона были бы перечислены здесь по позывному.
+Live transcription is off (Decode > Transcripts). Airband calls would be listed here by callsign.	Живая расшифровка выключена (Вид > Расшифровки). Вызовы авиадиапазона были бы перечислены здесь по позывному.
 Live captions: off.	Живые субтитры: выключены.
 Set up transcripts	Настроить расшифровки
 Turns what is said on the airband channels into text as it is heard. It needs a speech model that you download or put in the models folder.	Превращает сказанное на каналах авиадиапазона в текст по мере приёма. Нужна речевая модель, которую вы скачиваете или кладёте в папку моделей.
@@ -1741,7 +1620,6 @@ Click to copy this line	Нажмите, чтобы скопировать эту
 Aircraft on the screen	Воздушное судно на экране
 Also share transcripts of aircraft radio calls (text becomes public on the map)	Также делиться расшифровками радиообмена воздушных судов (текст станет общедоступным на карте)
 The text of airband radio calls that a speech engine on this computer made from what you receive (Transcripts window), linked to the aircraft by the callsign spoken in it, shown on that aircraft's card on the public map for 48 hours. It can contain mistakes. Phone numbers are removed first. Only airband is shared, never marine, amateur or other channels. Off until you choose it, and you can turn it off at any time.	Текст радиообмена авиадиапазона, который речевой движок на этом компьютере получил из принятого вами сигнала (окно Расшифровки), привязанный к воздушному судну по произнесённому позывному и показываемый публично на карточке этого судна на карте 48 часов. Возможны ошибки. Номера телефонов предварительно удаляются. Передаётся только авиадиапазон, никогда морской, любительский и другие каналы. Выключено, пока вы не выберете, и это можно отключить в любой момент.
-Transcripts ...	Расшифровки ...
 What is said on the airband and other voice channels, as text: live captions, search, export. Off until you turn it on.	Что говорят в авиадиапазоне и на других голосовых каналах, в виде текста: живые субтитры, поиск, экспорт. Выключено, пока вы не включите.
 # Automations window
 %d firings. Dropped events: %llu	Срабатываний: %d. Отброшено событий: %llu
@@ -1758,7 +1636,6 @@ Arguments, one per line	Аргументы, по одному в строке
 Arguments:	Аргументы:
 At most per hour (0: no limit)	Не более раз в час (0: без ограничения)
 Automations	Автоматизация
-Automations...	Автоматизация...
 Bot token	Токен бота
 Cannot write the file.	Не удалось записать файл.
 Chat id	ID чата
@@ -1817,7 +1694,6 @@ Recall a memory	Вызвать память
 Receives these events	Получает эти события
 Recipes	Рецепты
 Recipes...	Рецепты...
-Rules and scripts: when something is decoded, notify, record, tune or call a webhook	Правила и скрипты: когда что-то декодировано — уведомить, записать, настроиться или вызвать вебхук
 Rules: when something is decoded (an aircraft squawks 7700, a pager message says fire, a vessel enters an area ...), do something (notify, record, tune, log, call a webhook). Scripts do the same in Lua.	Правила: когда что-то декодировано (самолёт передаёт 7700, сообщение пейджера говорит о пожаре, судно входит в зону ...), сделать что-то (уведомить, записать, настроиться, внести в журнал, вызвать вебхук). Скрипты делают то же на Lua.
 Run a program (advanced)	Запустить программу (для опытных)
 Run a program?	Запустить программу?
@@ -1879,8 +1755,6 @@ DRA+ audio needs a decoder add-on that is not included (the codec's patent and l
 The DRA+ decoder add-on cannot be used: %s. How to install:	Модуль-декодер DRA+ нельзя использовать: %s. Как установить:
 How to install	Как установить
 The services, signal information and data work without it.	Службы, информация о сигнале и данные работают и без него.
-Interface and windows	Интерфейс и окна
-View switches the layout (Sidebar, Scope, Tiles, Faceplate, Panel), the classic interface, text size and palette; Touch interface is under Tools. Windows such as Frequencies, Sweep scanner, Direction finder and Automations open from here.	Меню «Вид» переключает компоновку (Sidebar, Scope, Tiles, Faceplate, Panel), классический интерфейс, размер текста и палитру; сенсорный интерфейс находится в разделе «Инструменты». Окна «Частоты», «Сканер-обзор», «Пеленгатор» и «Автоматизации» открываются отсюда.
 # programme guide (SPI)
 Guide	Телегид
 until	до
@@ -1924,8 +1798,6 @@ Every frame Reed-Solomon passes, as 1024 byte CADUs into <data folder>/goes/fram
 Open CADU	Открыть CADU
 Decode a .cadu file (1024 byte frames, from this program or SatDump) through Reed-Solomon, the packets and the files; GOES HRIT must be running	Декодирует файл .cadu (кадры по 1024 байта, из этой программы или SatDump) через Reed-Solomon, пакеты и файлы; GOES HRIT должен работать
 Messages	Сообщения
-Messages...	Сообщения...
-Every decoded message in one searchable database, with filters and export	Все декодированные сообщения в одной базе с поиском, фильтрами и экспортом
 The message database could not be opened:	Не удалось открыть базу сообщений:
 Search text (words, prefix*)	Текст для поиска (слова, префикс*)
 Identity	Идентификатор
@@ -2037,10 +1909,9 @@ Forget the history	Очистить историю
 What this receiver has heard, by band: beacons (NCDXF/IARU, Long Dashes, single letters, carriers) and the FT8 / FT4 / FT2 / WSPR stations decoded in the HF digital screen. A band is open when at least 3 stations were heard in the last 30 minutes. Own receiver only: nothing is downloaded, so no solar flux or K index.	Что этот приёмник слышал по диапазонам: маяки (NCDXF/IARU, Long Dashes, одиночные буквы, несущие) и станции FT8 / FT4 / FT2 / WSPR, декодированные на экране HF-цифры. Диапазон открыт, если за последние 30 минут услышаны не менее 3 станций. Только свой приёмник: ничего не скачивается, поэтому нет солнечного потока и K-индекса.
 Nothing heard in the last 30 minutes: start the HF beacons or the HF digital screen and leave it running.	За последние 30 минут ничего не слышно: запустите HF-маяки или экран HF-цифры и оставьте работать.
 Last 24 hours (UTC), 15 minute cells, darker: fewer stations	Последние 24 часа (UTC), ячейки по 15 минут, темнее: меньше станций
-# plugins (plugin/plugin_app.cpp, the PLUGINS group, View > Plugins)
+# plugins (plugin/plugin_app.cpp, the PLUGINS group, Advanced > Plugins)
 %s asks for these permissions:	%s запрашивает разрешения:
 A crash or a hang of the plugin then only ends its helper process. Takes effect the next time the plugin starts.	Сбой или зависание плагина завершает только его вспомогательный процесс. Действует при следующем запуске плагина.
-Add decoders and actions without rebuilding OnAir SDR: install, enable and set up plugins	Добавляйте декодеры и действия без пересборки OnAir SDR: установка, включение и настройка плагинов
 Add-ons	Дополнения
 Allow	Разрешить
 Asks for	Запрашивает
@@ -2066,7 +1937,6 @@ Plugin modes run on receiver 1.	Режимы плагинов работают �
 Plugin running	Плагин работает
 Plugins	Плагины
 Plugins are not available on this receiver.	На этом приёмнике плагины недоступны.
-Plugins...	Плагины...
 Programs: start other programs	Программы: запуск других программ
 Recording: save audio or IQ	Запись: сохранение звука или IQ
 Refresh	Обновить
@@ -2115,7 +1985,7 @@ Save CSV	Сохранить CSV
 Save FITS	Сохранить FITS
 Save SigMF text	Сохранить текст SigMF
 Save session	Сохранить сеанс
-Site is the receiver location (View > Map). Time is the computer clock, UTC.	Место — положение приёмника (Вид > Карта). Время — часы компьютера, UTC.
+Site is the receiver location (Decode > Map). Time is the computer clock, UTC.	Место — положение приёмника (Вид > Карта). Время — часы компьютера, UTC.
 Sun	Солнце
 The rotation curve needs spectra at several longitudes between 0 and 90 (or 270 and 360).	Для кривой вращения нужны спектры на нескольких долготах между 0 и 90 (или 270 и 360).
 Towards the target: Earth rotation %+.2f, orbit %+.2f, Sun %+.2f; total %+.2f km/s (add to the topocentric velocity)	К цели: вращение Земли %+.2f, орбита %+.2f, Солнце %+.2f; всего %+.2f км/с (добавить к топоцентрической скорости)
@@ -2235,8 +2105,6 @@ Bytes	Байты
 Fields	Поля
 Compare	Сравнить
 Protocol lab	Лаборатория протоколов
-Protocol lab...	Лаборатория протоколов...
-Work out an unknown digital signal: modulation, baud rate, sync word, CRC and fields, with an export	Выяснить устройство неизвестного цифрового сигнала: модуляцию, скорость, слово синхронизации, CRC и поля, с экспортом
 Orbit from Doppler	Орбита по доплеру
 Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset.	Следит за несущей отслеживаемого спутника во время пролёта и подгоняет его орбиту под доплеровскую кривую. Нужен стабильный опорный генератор (приёмник с GPS-синхронизацией или хорошо откалиброванный); ошибка часов приёмника подбирается как постоянное смещение.
 Measure the carrier during tracked passes	Измерять несущую при отслеживаемых пролётах
@@ -2327,7 +2195,6 @@ skipped: SDR reserved	пропущен: SDR зарезервирован
 skipped: too short	пропущен: слишком короткий
 skipped: higher priority	пропущен: приоритет выше
 # passive radar
-Aircraft from the echoes of a broadcast transmitter, with two coherent channels	Самолёты по отражённым сигналам вещательного передатчика, два когерентных канала
 Baseline %.1f km, transmitter bearing %.0f degrees	База %.1f км, азимут передатчика %.0f градусов
 Cancellation taps	Отводы подавления
 Cannot open the recording.	Не удаётся открыть запись.
@@ -2375,8 +2242,6 @@ In the General receiver mode; for other events use an automation rule with the a
 Save now	Сохранить сейчас
 Save the rewind	Сохранить перемотку
 Seconds to keep after the event	Секунд хранить после события
-FM broadcast	FM-радио
-Airband	Авиадиапазон
 Pick a radio first (the test signal and files cannot be measured)	Сначала выберите радио (тестовый сигнал и файлы измерить нельзя)
 A carrier whose frequency you trust (an ATSC pilot, a cell tower's beacon, a time signal). The report gives the radio's clock error in ppm from it. Leave at 0 to skip.	Несущая, чьей частоте вы доверяете (пилот ATSC, маяк вышки сотовой связи, сигнал точного времени). По ней отчёт даёт ошибку часов радио в ppm. Оставьте 0, чтобы пропустить.
 none found	не найдено
@@ -2453,7 +2318,6 @@ Strongest spur MHz	Самая сильная линия МГц
 Interference hunter	Охотник за помехами
 Monitor	Мониторинг
 Walk	Обход
-Watch a band for new interference, tell what kind it is, and walk to find it with a loud / quiet meter	Следите за диапазоном на предмет новых помех, определяйте их тип и находите источник пешком по шкале «громко / тихо»
 The watchlist file could not be read:	Не удалось прочитать файл списков наблюдения:
 APRS call signs	Позывные APRS
 Words in messages	Слова в сообщениях
@@ -2489,8 +2353,6 @@ held back: rate limit	задержано: достигнут лимит
 Watchlists	Списки наблюдения
 Watch for these	Следить за этими
 Lists	Списки
-Watchlists...	Списки наблюдения...
-Alerts when listed aircraft, ships, call signs, frequencies or words are heard: notification, sound, ntfy, Telegram or webhook	Оповещения, когда принимаются перечисленные самолёты, суда, позывные, частоты или слова: уведомление, звук, ntfy, Telegram или вебхук
 # FPV video
 Scan done. Strongest: %s	Сканирование завершено. Самый сильный: %s
 Scan done. No transmitter found.	Сканирование завершено. Передатчик не найден.
@@ -2551,9 +2413,8 @@ colour bars	цветные полосы
 no transmitter (noise only)	нет передатчика (только шум)
 The test signal is a transmitter on the channel the radio is tuned to: FM video with a 1 kHz tone on the sound subcarrier.	Тестовый сигнал — передатчик на канале, на который настроено радио: FM-видео с тоном 1 кГц на поднесущей звука.
 5.8 / 1.2 GHz video	Видео 5,8 / 1,2 ГГц
-TX sample rate	Частота дискретизации TX
-Requested transmit IQ sample rate. For a shared RX/TX radio, set the same hardware rate on both sides. Stop transmitting before changing it.	Запрошенная частота дискретизации IQ для передачи. Если радио используется совместно для RX и TX, задайте одинаковую аппаратную частоту с обеих сторон. Перед изменением остановите передачу.
-Manual TX sample rate must be greater than zero.	Частота дискретизации TX, заданная вручную, должна быть больше нуля.
+TX sample rate	Частота дискр. TX
+Manual TX sample rate must be greater than zero.	Ручная частота дискретизации TX должна быть больше нуля.
 Data (off)	Данные (выкл.)
 Generic	Общий
 AM / airband	AM / авиасвязь
@@ -2561,7 +2422,6 @@ NFM / VHF / UHF	NFM / УКВ / ДМВ
 WFM broadcast	WFM вещание
 SSB / HF	SSB / КВ
 CW	CW
-Audio cleanup: noise reduction, notch, leveller ...	Очистка звука: шумоподавление, режекторный фильтр, выравнивание ...
 Audio cleanup	Очистка звука
 Basic	Простой
 Settings for	Настройки для
@@ -2703,8 +2563,6 @@ Keep this projected pass to stitch with others in the Mosaic view	Сохрани
 Stitch several projected passes into one map	Склеить несколько спроецированных пролётов в одну карту
 The mosaic is empty. Open a pass with a map, switch Map projection on and press Add to mosaic. Several passes are stitched into one map.	Мозаика пуста. Откройте пролёт с картой, включите проекцию карты и нажмите Добавить в мозаику. Несколько пролётов склеиваются в одну карту.
 Data packs	Пакеты данных
-Data packs...	Пакеты данных...
-Download map tiles, satellite elements and airports once, to work without internet	Скачайте один раз тайлы карты, элементы спутников и аэропорты, чтобы работать без интернета
 Map tiles	Тайлы карты
 Transmitters	Передатчики
 Downloaded: 	Скачано: 
@@ -2877,7 +2735,6 @@ active	активен
 , daytime: best for radio	, дневной: лучший для радио
 not active	неактивен
 start the receiver to see the echoes	запустите приёмник, чтобы увидеть эхо
-echoes: +-500 Hz around the beacon line, the last 30 seconds (brighter = stronger over the background)	эхо: +-500 Гц вокруг линии маяка, последние 30 секунд (ярче = сильнее фона)
 beacon	маяк
 ping	пинг
 long-term spectrum around the beacon (dB over the noise)	долгосрочный спектр вокруг маяка (дБ над шумом)
@@ -2894,7 +2751,6 @@ Ping	Пинг
 with interference bursts	с импульсными помехами
 The test signal is a beacon 420 Hz off the centre with simulated meteor echoes: short underdense ones and a few long overdense ones.	Тестовый сигнал - маяк на 420 Гц от центра с имитацией метеорного эха: короткие недоплотные и несколько долгих сверхплотных.
 Beacon echoes, 143.050 MHz	Эхо маяка, 143,050 МГц
-Voice inversion: undo a simple voice scrambler	Инверсия голоса: отмена простого скремблера речи
 Voice inversion	Инверсия голоса
 Frequency inversion only mirrors the sound of a voice; it is not encryption. In many countries it may be illegal to listen to private communications. You are responsible for what you listen to and for following the law where you are. Encrypted traffic is never touched.	Инверсия частот лишь зеркально отражает звук голоса; это не шифрование. Во многих странах прослушивание частных переговоров может быть незаконным. Вы сами отвечаете за то, что слушаете, и за соблюдение закона в вашей стране. Зашифрованный трафик никогда не затрагивается.
 I understand and accept	Я понимаю и принимаю
@@ -2995,7 +2851,7 @@ behind real time (%.1f x): the oldest speech is skipped	отстаёт от ре
 speed %.2f x real time	скорость %.2f x реального времени
 music skipped %llu	пропущено музыки: %llu
 auto captions	автосубтитры
-Captions made on your computer from the speech you hear, with the offline speech model (View > Transcripts > Settings). Nothing is sent anywhere.	Субтитры создаются на вашем компьютере из слышимой речи офлайн-моделью речи (Вид > Расшифровки > Настройки). Ничего не отправляется.
+Captions made on your computer from the speech you hear, with the offline speech model (Decode > Transcripts > Settings). Nothing is sent anywhere.	Субтитры создаются на вашем компьютере из слышимой речи офлайн-моделью речи (Вид > Расшифровки > Настройки). Ничего не отправляется.
 Station's own subtitles	Собственные субтитры станции
 Generated from speech	Созданные из речи
 Both	Оба
@@ -3209,7 +3065,6 @@ The picture holds the last %.0f minutes.	The picture holds the last %.0f minutes
 Average the rows	Average the rows
 Clock time on the time scale	Clock time on the time scale
 The waterfall's time scale shows the time of day of each row instead of seconds ago	The waterfall's time scale shows the time of day of each row instead of seconds ago
-time of day	time of day
 Watched only	Watched only
 Show only the capcodes of the watch list (set it in the Capcodes view)	Show only the capcodes of the watch list (set it in the Capcodes view)
 Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.	Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.
@@ -3251,7 +3106,6 @@ TCI: a radio of the ExpertSDR family (SunSDR and others) on the network. Receive
 SDR++ server: a radio shared by another computer running SDR++.	Сервер SDR++: радио, которое предоставляет другой компьютер с SDR++.
 A sound card or a web radio used as the input.	Звуковая карта или веб-радио в качестве входа.
 Run setup again...	Запустить настройку заново...
-Easy mode	Простой режим
 European Union (generic)	Европейский союз (общий)
 Lithuania	Литва
 United Kingdom	Великобритания
@@ -3276,16 +3130,12 @@ Digital voice (DMR, P25, NXDN, dPMR, D-STAR, Yaesu, TETRA) is silent until you i
 Only digital voice modes need a codec. You can skip this screen and come back from Help > Voice codecs.	Кодек нужен только цифровым голосовым режимам. Этот экран можно пропустить и вернуться через Справка > Голосовые кодеки.
 OnAir SDR does not include or download these codecs (they are patented). You build or install them on your own computer; whether you may use them is your own responsibility. FreeDV, M17, DAB, DRM and TV need nothing.	OnAir SDR не включает и не скачивает эти кодеки (они запатентованы). Вы собираете или устанавливаете их на своём компьютере; можно ли их использовать, решаете вы сами. FreeDV, M17, DAB, DRM и ТВ ничего не требуют.
 Antenna: %s	Антенна: %s
-Easy mode (recommended)	Простой режим (рекомендуется)
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).	Каждый режим открывается в простом виде: спектр и один экран с кнопкой Старт и основными элементами управления. Подробные вкладки доступны одним щелчком (Простой | Расширенный над ними).
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.	Всё это можно изменить в любое время: Справка > Настройка и уроки > Запустить настройку заново, Режим > Показываемые режимы, Вид > Язык, Настройки > Внешний вид > Вид шрифта.
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.	В настройке шесть коротких экранов, любой можно пропустить. Ничего не навязывается.\n\nРадио: OnAir SDR ищет радио по USB и в сети и выбирает одно. Значок «?» рядом с радио открывает его страницу справки. Без радио тестовый сигнал позволяет попробовать OnAir SDR.\n\nМесто: один щелчок по пресету региона (Литва, ЕС, ...) или город, локатор или координаты задают страну, план диапазонов, каналы ТВ, диапазон и шаг FM, частоты по умолчанию и единицы.\n\nАнтенна: подсказки, что можно услышать с вашей антенной.\n\nИнтересы: определяют, какие режимы отмечены и идут первыми, где стартует OnAir SDR и несколько стартовых пресетов. Всё остаётся доступным.\n\nКодеки: цифровому голосу нужен плагин кодека, который вы устанавливаете сами; Искать снова проверяет папку.\n\nПростой режим на последнем экране открывает каждый режим в простом виде. Запустить настройку заново можно в любое время: Справка > Настройка и уроки > Запустить настройку заново или из Настроек.
+The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nRun the setup again any time from Help > Run setup again, or from Settings.	В настройке шесть коротких экранов, любой можно пропустить. Ничего не навязывается.\n\nРадио: OnAir SDR ищет радио по USB и в сети и выбирает одно. Значок «?» рядом с радио открывает его страницу справки. Без радио тестовый сигнал позволяет попробовать OnAir SDR.\n\nМесто: один щелчок по пресету региона (Литва, ЕС, ...) или город, локатор или координаты задают страну, план диапазонов, каналы ТВ, диапазон и шаг FM, частоты по умолчанию и единицы.\n\nАнтенна: подсказки, что можно услышать с вашей антенной.\n\nИнтересы: определяют, какие режимы отмечены и идут первыми, где стартует OnAir SDR и несколько стартовых пресетов. Всё остаётся доступным.\n\nКодеки: цифровому голосу нужен плагин кодека, который вы устанавливаете сами; Искать снова проверяет папку.\n\nЗапустить настройку заново можно в любое время: Справка > Запустить настройку заново или из Настроек.
 Interests	Интересы
 Codecs	Кодеки
 Done	Готово
 Region preset	Пресет региона
 First-run setup	Первая настройка
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. Off: the detailed tabs.	Каждый режим открывается в простом виде: спектр и один экран с кнопкой Старт и основными элементами управления. Выключено: подробные вкладки.
 One click sets the band plan, TV channels, FM band and step, default frequencies and units for a region (Lithuania, EU, ...).	Один щелчок задаёт план диапазонов, каналы ТВ, диапазон и шаг FM, частоты по умолчанию и единицы региона (Литва, ЕС, ...).
 Open the setup again: radio, region, antenna, interests, voice codecs.	Открыть настройку заново: радио, регион, антенна, интересы, голосовые кодеки.
 Why	Почему
@@ -3295,20 +3145,16 @@ frame syncs found, but their identity (NID, LICH, slot type) is unreadable: the 
 frame syncs found, but the payload fails its FEC / CRC: weak signal, fading or a sample clock error	кадровая синхронизация найдена, но данные не проходят FEC / CRC: слабый сигнал, замирания или ошибка частоты дискретизации
 decoding, but over a third of the blocks are lost: a stronger signal or a better antenna would help	декодирует, но потеряно более трети блоков: поможет более сильный сигнал или лучшая антенна
 decoding well	декодирует хорошо
-Base stations	Базовые станции
 Calls	Вызовы
-Channel options	Параметры канала
 Chat	Чат
 Devices	Устройства
 Ground stations	Наземные станции
 Neighbours	Соседние
 Nodes	Узлы
 On air	В эфире
-Selected	Выбрано
 Site	Площадка
 Table	Таблица
 Trunking	Транкинг
-Vessels	Суда
 some stations are hidden	некоторые станции скрыты
 File...	Файл...
 Auto-save to file	Автосохранение в файл
@@ -3475,13 +3321,7 @@ just now	только что
 min ago	мин назад
 Show on map	Показать на карте
 # custom bandwidth chip and reset (3.6)
-custom	своя
-default	по умолчанию
-How much spectrum the radio captures. Default is the mode's own width; click to set any width you like.	Какую часть спектра захватывает приёмник. По умолчанию это собственная ширина режима; нажмите, чтобы задать любую ширину.
-Back to this mode's own bandwidth and sample rate. Your custom values stay saved for the next time you tick Custom.	Возврат к собственной полосе и частоте дискретизации этого режима. Ваши значения сохраняются до следующего включения «Своя».
 16-bit	16-bit
-Share##rec	Share##rec
-Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.	Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.
 Tones (Hz)	Тоны (Гц)
 Frequency (kHz)	Частота (кГц)
 no calls yet	вызовов пока нет
@@ -3587,19 +3427,8 @@ Profile	Профиль
 FFT size	Размер FFT
 Constellation	Созвездие
 QPSK	QPSK
-Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.	Для каждой системы задайте нужные параметры или оставьте их на Any. Список рядом показывает режимы, которые передают битрейт в пределах полосы при этом C/N, лучшие первыми: сначала наименьшая полоса, затем наибольший запас по C/N. У спутниковых режимов символьная скорость свободная: их полоса — та, что нужна битрейту, а ёмкость — то, что передала бы вся полоса. Пороги — идеальные значения AWGN из стандартов (без запаса на реализацию, фазового шума и многолучёвости): оставьте несколько dB в запасе. Битрейт DVB-T2 — идеальная ёмкость ячеек (символы P1/P2 и сигнализация не вычтены), поэтому реальный на несколько процентов ниже. У DVB-T2 есть профиль: T2-Lite (EN 302 755, приложение I, для простых мобильных приёмников) передаёт не более 4 Mbit/s на программу и добавляет скорости кода 1/3 и 2/5, для которых в стандартах нет значения C/N, поэтому они никогда не предлагаются.
-T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.	T2-Lite не допускает эти параметры (EN 302 755, приложение I): нет FFT 1K и 32K, нет PP8, только кадры FEC по 16 200 бит, нет скоростей кода 4/5 и 5/6, нет 256-QAM с 2/3 или 3/4.
-The modes that would carry it have no C/N figure in the standards (T2-Lite code rates 1/3 and 2/5: TS 102 831 tables 44 and 45 start at 1/2), so they are not proposed.	Для режимов, которые бы его передали, в стандартах нет значения C/N (скорости кода T2-Lite 1/3 и 2/5: таблицы 44 и 45 TS 102 831 начинаются с 1/2), поэтому они не предлагаются.
-T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower the bitrate, or choose T2-Base.	T2-Lite передаёт не более 4 Mbit/s на программу (EN 302 755, приложение I.10): уменьшите битрейт или выберите T2-Base.
-A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.	Скорость кода только для T2-Lite (EN 302 755, приложение I, таблица I.1): установите профиль T2-Lite или Any.
 T2-Lite carries at most	T2-Lite передаёт не более
-The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	Общая скорость транспортного потока: видео, аудио, таблицы и нулевые пакеты, дополняющие его до постоянной скорости. Держите её не выше полезного битрейта канала DVB: например, DVB-T 8 MHz, 64-QAM, скорость кода 2/3, защитный интервал 1/4 передаёт около 19,9 Mbit/s; QPSK 1/2 — около 5 Mbit/s. Для DVB-T2-Lite держите её не выше 4 Mbit/s — это максимум, который может передавать программа T2-Lite (передатчик тогда сообщит точную скорость). Auto берёт оценку справа плюс небольшой запас.
-Enjoying OnAir SDR? A star on GitHub helps others find it. Thank you!	Нравится OnAir SDR? Звезда на GitHub поможет другим его найти. Спасибо!
-Star on GitHub	Звезда на GitHub
-Maybe later	Может, позже
-Don't ask again	Больше не спрашивать
-Star reminder	Напоминание о звезде
-Now and then a small card asks if you would star OnAir SDR on GitHub. Off: it never shows. Nothing is sent anywhere.	Время от времени небольшая карточка спрашивает, не поставите ли вы OnAir SDR звезду на GitHub. Выкл.: никогда не показывается. Ничего не отправляется.
+The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	Общая скорость транспортного потока: видео, звук, таблицы и нулевые пакеты, дополняющие его до постоянной скорости. Она не должна превышать полезный битрейт линии DVB, например DVB-T 8 МГц, 64-QAM, кодовая скорость 2/3, защитный интервал 1/4 передаёт около 19.9 Мбит/с; QPSK 1/2 — около 5 Мбит/с. Для DVB-T2-Lite — не более 4 Мбит/с, это предел программы T2-Lite (передатчик затем сообщит точную скорость). Auto использует оценку справа с небольшим запасом.
 Export this session	Экспорт этого сеанса
 Export this session...	Экспорт сеанса…
 One zip with the decoded log (CSV, KML, GPX), a list of your recordings, settings, the radio and a text summary. Good for forum posts and bug reports. Credentials and folders are never included.	Один zip с журналом декодирования (CSV, KML, GPX), списком записей, настройками, радио и текстовой сводкой. Удобно для форумов и отчётов об ошибках. Учётные данные и папки не включаются никогда.
@@ -3643,10 +3472,8 @@ Set the gain by hand. Touching a gain turns Auto off.	Усиление зада�
 The radio's overall gain	Общее усиление радио
 The RF amplifier's gain (the radio sets it in 8 dB steps)	Усиление ВЧ-усилителя (радио меняет его шагами по 8 дБ)
 The baseband gain after the mixer (2 dB steps)	Усиление базовой полосы после смесителя (шаги по 2 дБ)
-Corrections	Поправки
 DC spike	Пик постоянной составляющей
 What to do about the radio's own spike in the middle of the spectrum	Что делать с собственным пиком радио в середине спектра
-Antenna power	Питание антенны
 GNSS antennas	Антенны GNSS
 Look for ANAN / OpenHPSDR radios on this computer's networks again	Снова искать радио ANAN / OpenHPSDR в сетях этого компьютера
 searching for ANAN / OpenHPSDR radios…	ищем радио ANAN / OpenHPSDR…
@@ -3702,8 +3529,6 @@ Hamlib + audio	Hamlib + звук
 Hamlib follows the rig's frequency and mode both ways; IQ or audio is captured at the sound card's rate.	Hamlib следует за частотой и режимом трансивера в обе стороны; IQ или звук записываются с частотой звуковой карты.
 radio runs at %s	радио работает на %s
 The radio is running at %s; %s was asked for. The driver rounded the rate, or OnAir SDR runs the radio faster on purpose (offset tuning away from the DC spike, Decimate in OnAir SDR) and brings it back to the asked rate itself.	Радио работает на %s; запрошено %s. Драйвер округлил частоту дискретизации, либо OnAir SDR сознательно работает быстрее (смещённая настройка от пика DC, децимация в OnAir SDR) и сам возвращает запрошенную скорость.
-The radio's sample rate for this mode, remembered for this radio. The standard rate is the mode's own; tick Custom to choose any rate: the ones the radio lists, or a typed one that goes to the driver as it is. A rate the radio does not list, or below what the decoder needs, only gets a warning.	Частота дискретизации радио для этого режима, запоминается для этого радио. Стандартная частота — своя у режима; отметьте «Свой», чтобы выбрать любую: из списка радио или введённую вручную, которая передаётся драйверу как есть. Частота, которой нет в списке радио, или ниже нужной декодеру, только даёт предупреждение.
-Custom##srcustom	Свой##srcustom
 content	содержимое
 built-in	встроенный
 Built-in	Встроенный
@@ -3723,28 +3548,7 @@ Ignore DC spike	Игнорировать пик DC
 A notch at the recording's centre in front of the demodulator: the SDR's own DC spike / LO leakage does not reach the signal. The spectrum still shows the spike.	Режекция в центре записи перед демодулятором: собственный пик DC и утечка гетеродина SDR не попадают в сигнал. Спектр пик всё равно показывает.
 Hamlib CAT	Hamlib CAT
 Frequency and mode go to the rig over the serial port. Set a sound card id when adding the rig for IQ or a speaker tap; leave it empty for CAT-only (silence IQ).	Частота и режим передаются трансиверу через последовательный порт. Укажите ID звуковой карты при добавлении трансивера для IQ или вывода на динамик; оставьте пустым для только CAT (IQ без сигнала).
-Unified	Единый
-Unified: the spectrum and waterfall stay on screen above the decoded views (F6 folds them)	Единый: спектр и водопад остаются над окнами декодеров (F6 сворачивает их)
-Look	Вид
-Dev A	Dev A
-Dev B	Dev B
-Studio	Studio
-Mono Pro	Mono Pro
-Daylight	Daylight
-Talk to EchoLink stations, links, repeaters and conferences over the Internet	Связь через Интернет со станциями, линками, ретрансляторами и конференциями EchoLink
-Packets of a mode in Wireshark: capture interface, pcapng files and GSMTAP	Пакеты режимов в Wireshark: интерфейс захвата, файлы pcapng и GSMTAP
-An ESP32 board (with an nRF24L01+ module) on USB: receive nRF24 packets, Bluetooth LE and WiFi networks; transmit behind the Arm switch	Плата ESP32 (с модулем nRF24L01+) по USB: приём пакетов nRF24, Bluetooth LE и сетей WiFi; передача за переключателем Arm
-Blind analysis of an unknown digital signal from the spectrum or a recording, stage by stage with confidences, a bit viewer and a Mode Builder export	Слепой анализ неизвестного цифрового сигнала со спектра или записи по этапам с оценками уверенности, просмотрщиком битов и экспортом в Mode Builder
-Build a decoder without code: describe the modulation, sync word, frame, FEC, CRC and fields, test it on a recording, add it to the mode list	Собрать декодер без кода: опишите модуляцию, синхрослово, кадр, FEC, CRC и поля, проверьте на записи, добавьте в список режимов
-Make a transmit signal as a file: spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted	Создать сигнал передачи как файл: спектр, водопад, измерения и проверка декодера. Без радио, ничего не передаётся
-Encode a camera, a still picture or a video file with an overlay into an MPEG transport stream: a .ts file or a UDP / RTP stream (port 5000)	Кодировать камеру, неподвижное изображение или видеофайл с наложением в транспортный поток MPEG: файл .ts или поток UDP / RTP (порт 5000)
-Send decoded events (aircraft, ships, APRS, pagers, sondes ...) to an MQTT broker, Home Assistant, a webhook or a JSON-lines file. Off until you set it up	Отправлять декодированные события (самолёты, суда, APRS, пейджеры, зонды ...) брокеру MQTT, Home Assistant, webhook или файлу JSON-lines. Выключено, пока не настроено
-Finds SSB voice on the span and organises it into conversations you can just listen to: auto-listen, record, timeline	Находит голос SSB в полосе и группирует его в разговоры, которые можно просто слушать: автопрослушивание, запись, хронология
-Reference data (frequency lists, airports, band plans): source, licence, your own files over the bundled ones, opt-in updates	Справочные данные (списки частот, аэропорты, планы диапазонов): источник, лицензия, свои файлы вместо встроенных, обновления по желанию
 Design and model wire antennas: templates, impedance and SWR across a band, radiation pattern, optimiser, calculators	Проектирование и моделирование проволочных антенн: шаблоны, импеданс и КСВ по диапазону, диаграмма направленности, оптимизатор, калькуляторы
-One box for a call sign, ICAO address, MMSI or frequency, across the history of every mode	Одно окно для позывного, адреса ICAO, MMSI или частоты по истории всех режимов
-What your decodes show: who hears you, antenna pattern, APRS health, talkgroup busy hours, trunk load, automatic pages, overdue broadcasts	Что показывают ваши декодеры: кто вас слышит, диаграмма антенны, состояние APRS, часы занятости групп, нагрузка транка, автоматические вызовы, просроченные передачи
-Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received	Ваши радио и антенны, введённые один раз: режимы выбирают подходящие, список режимов показывает, что можно принять
 Verbose	Подробно
 Adds USB transfer counts, bytes per second, stall restarts and frame times to the log.	Добавляет в журнал счётчики передач USB, байты в секунду, перезапуски при простое и время кадров.
 Save log...	Сохранить журнал...
@@ -3753,27 +3557,11 @@ load	нагрузка
 The receiver is running; the word follows the mode's lock	Приёмник работает; слово появляется по захвату режима
 A channel scan has the radio	Сканирование каналов занимает радио
 The receiver is stopped: press Start (Space)	Приёмник остановлен: нажмите «Старт» (Пробел)
-The listening frequency, to the hertz	Частота прослушивания с точностью до герца
 The time, as set in Settings > Time display	Время, как задано в Настройки > Отображение времени
-Timed jobs and satellite passes: tune the radio, record audio, IQ or the log, then put everything back	Задания по времени и пролёты спутников: настроить радио, записать звук, IQ или журнал, затем всё вернуть
-Every recording in one list: search, play, trim, convert, tag, delete with undo, and a size budget per folder	Все записи в одном списке: поиск, воспроизведение, обрезка, конвертация, метки, удаление с отменой и лимит размера для каждой папки
 Blind analysis of an unknown digital signal: select it on the spectrum (Identify or Shift+drag) or load a recording	Слепой анализ неизвестного цифрового сигнала: выделите его на спектре (Identify или Shift+перетаскивание) или загрузите запись
-Make a transmit signal as a file, with spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted.	Создать сигнал передачи как файл, со спектром, водопадом, измерениями и проверкой декодера. Без радио, ничего не передаётся.
-Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.	Просмотр, установка и обновление плагинов из подписанного реестра. Ничего не загружается, пока вы не попросите.
 Where a transmitter can be received: predicted SNR on the map from power, frequency, time and the SNR you need. No terrain.	Где можно принять передатчик: прогноз SNR на карте по мощности, частоте, времени и нужному SNR. Без учёта рельефа.
 Your own decryption keys for digital voice (P25, NXDN). Nothing is decrypted without a key you add.	Ваши ключи расшифровки цифрового голоса (P25, NXDN). Без добавленного вами ключа ничего не расшифровывается.
 Measure this radio's frequency error (ppm) against an FM station, an ATSC pilot, a time-signal carrier, or by typing what you see	Измерить погрешность частоты радио (ppm) по станции FM, пилот-сигналу ATSC, несущей службы времени или введя значение вручную
-Screen arrangement	Расположение экрана
-Try the new layout: the spectrum and waterfall stay on screen above the decoded views	Новый макет: спектр и водопад остаются над окнами декодеров
-Fit panels to their content	Подгонять панели под содержимое
-The list on the right and the lower row take only the room they need: an empty row is hidden, a small plot moves beside the list, a list of a line or two becomes a strip over the spectrum. Off: the fixed sizes.	Список справа и нижний ряд занимают только нужное место: пустой ряд скрывается, маленький график переносится рядом со списком, список из одной-двух строк становится полосой над спектром. Выключено: фиксированные размеры.
-Theme	Тема
-Colour scheme	Цветовая схема
-Dev A (graphite)	Dev A (графит)
-Dev B (terminal green)	Dev B (зелёный терминал)
-Studio (slate, rounded)	Studio (сланец, скруглённая)
-Mono Pro (OLED, amber)	Mono Pro (OLED, янтарная)
-Daylight (light, blue)	Daylight (светлая, синяя)
 Controls (keys and mouse) ...	Управление (клавиши и мышь) ...
 What the mouse wheel, keys and extra mouse buttons do on the spectrum and waterfall: zoom, tune, pan, step size, shortcuts	Что делают колесо мыши, клавиши и дополнительные кнопки мыши на спектре и водопаде: масштаб, настройка, сдвиг, шаг, горячие клавиши
 Power and system	Питание и система
@@ -3786,25 +3574,15 @@ Save power when hidden: off	Экономия при скрытии: выкл.
 Save power when hidden: on battery	Экономия при скрытии: от батареи
 Save power when hidden: always	Экономия при скрытии: всегда
 While the window is minimised or hidden: the spectrum and telemetry update a few times a second and scans wait. Decoding and audio go on.	Когда окно свёрнуто или скрыто: спектр и телеметрия обновляются несколько раз в секунду, сканирования ждут. Декодирование и звук продолжаются.
-Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode	Вернуться к стандартному интерфейсу: новый интерфейс с классическими панелями, расположение «Боковая панель», без стыковки и сенсорного режима
 Forgets the saved window positions of every mode and the sizes of the panels	Забыть сохранённые положения окон всех режимов и размеры панелей
 Fill the display, hiding the taskbar (F11 or Alt+Enter). The same shortcut leaves it.	Заполнить экран, скрыв панель задач (F11 или Alt+Enter). Та же комбинация выходит из режима.
 Exit program	Выход из программы
 Browse all modes...	Все режимы...
 Modes shown...	Показываемые режимы...
-Setup and lessons	Настройка и уроки
 Run setup again	Запустить настройку снова
-Continue the lessons	Продолжить уроки
-Moved: use Signal check (was Checkup)	Перемещено: используйте «Проверку сигнала» (раньше «Проверка»)
-Moved: use the (?) tips (was Concepts glossary)	Перемещено: используйте подсказки (?) (раньше глоссарий понятий)
-Guided tours	Экскурсии с подсказками
 This computer, the minimum requirements and which video and audio formats work here	Этот компьютер, минимальные требования и какие видео- и аудиоформаты здесь работают
 Voice codecs	Голосовые кодеки
 Voice monitor	Монитор голоса
-Choose a mode...	Выберите режим...
-Record the radio signal (IQ)	Записать сигнал радио (IQ)
-How far the listening frequency is from the radio's centre frequency	На сколько частота прослушивания отстоит от центральной частоты радио
-The bandwidth of the mode's channel filter (Reset this mode puts the default back)	Полоса канального фильтра режима (сброс этого режима возвращает значение по умолчанию)
 Ham voice	Любительская голосовая связь
 Click: tune	Щелчок: настройка
 Amateur voice by the IARU band plan of your region: lower sideband below 10 MHz, upper sideband above (60 m upper), FM for the 10 m, 6 m, 2 m and 70 cm segments. A click tunes the segment's calling or middle frequency and sets the demodulator and filter. The segments are the IARU plans; your country's plan can be narrower. 30 m has no voice; 11 m is CB, not amateur. The region follows your locator (Ham setup, receiver position or setup location); choose it by hand under Advanced. See docs/ham-voice.md.	Любительская связь по плану диапазонов IARU вашего региона: нижняя боковая ниже 10 МГц, верхняя выше (верхняя на 60 м), FM на участках 10 м, 6 м, 2 м и 70 см. Щелчок настраивает вызывную или среднюю частоту участка и задаёт демодулятор и фильтр. Участки — планы IARU; план вашей страны может быть уже. На 30 м голоса нет; 11 м — это CB, а не любительский диапазон. Регион определяется по локатору (Любительская настройка, положение приёмника или место установки); выберите вручную в разделе «Дополнительно». См. docs/ham-voice.md.
@@ -3823,14 +3601,12 @@ Detector: auto	Детектор: авто
 Synchronous	Синхронный
 Sync upper only	Только верхняя боковая
 Sync lower only	Только нижняя боковая
-Use the 4.0 layout	Использовать макет 4.0
 Auto from the band plan##gautom	Авто по плану диапазона##gautom
 Auto from the band plan	Авто по плану диапазона
 shortcuts	горячие клавиши
 Broadcast bands (AM)	Вещательные диапазоны (AM)
 The demodulator and the filter: click to change them (also in the sidebar, and a right click on the VFO band)	Демодулятор и фильтр: щелчок меняет их (также в боковой панели; правый щелчок по полосе VFO)
 Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)	Диапазон: нажатие настраивает на последнюю частоту здесь с её демодулятором (PageUp / PageDown)
-Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio.	Запись: щелчок — звук, Shift+щелчок — сигнал радио (IQ). R тоже записывает звук.
 step	шаг
 Tune to the stored A frequency (empty until stored). Shift-click stores the VFO frequency in A.	Настроить на сохранённую частоту A (пусто, пока не сохранена). Shift+щелчок сохраняет частоту VFO в A.
 Tune to the stored B frequency (empty until stored). Shift-click stores the VFO frequency in B.	Настроить на сохранённую частоту B (пусто, пока не сохранена). Shift+щелчок сохраняет частоту VFO в B.
@@ -3919,28 +3695,13 @@ Never|While receiving or recording|Always	Никогда|Во время при�
 Rich Presence: tell Discord which mode you listen to. Off until you turn it on.	Rich Presence: сообщать Discord, какой режим вы слушаете. Выключено, пока не включите.
 Show the frequency in Discord	Показывать частоту в Discord
 Include the tuned frequency in the Discord status.	Указывать настроенную частоту в статусе Discord.
-Colour palette	Цветовая палитра
-Terminal, Instrument, Mono, Dev A (graphite) or Dev B (terminal green).	Terminal, Instrument, Mono, Dev A (графит) или Dev B (зелёный терминал).
-Simple layout	Простой макет
-Fewer menus: Listen, Decode, Record, Settings and Help, larger buttons, everything else under More. Off by default; nothing else changes.	Меньше меню: Прослушивание, Декодирование, Запись, Настройки и Справка, крупнее кнопки, остальное в «Ещё». По умолчанию выключено; ничего другого не меняется.
 Speak the interface (screen reader)	Озвучивать интерфейс (экранный диктор)
 Reduce motion	Уменьшить движение
-Indicators that pulse (the transmit lamp, the direction finder, the guided tour) stay steady instead.	Пульсирующие индикаторы (лампа передачи, пеленгатор, экскурсия по программе) остаются неподвижными.
 Light or high contrast	Светлая или высококонтрастная тема
 Dark (default), light, or black/white/yellow high contrast.	Тёмная (по умолчанию), светлая или высококонтрастная чёрно-бело-жёлтая.
-Replace the accent colour of the interface.	Заменить акцентный цвет интерфейса.
-Layout of the interface	Расположение интерфейса
-Sidebar (default), Scope, Tiles, Faceplate and the Scope variants, Panel.	Sidebar (по умолчанию), Scope, Tiles, Faceplate и варианты Scope, Panel.
 Level, gain and S-meter bars: Bars (default) or Analogue dials, small moving-coil meters with a needle, a peak marker and coloured zones.	Полосы уровня, усиления и S-метра: Полосы (по умолчанию) или Аналоговые шкалы — небольшие стрелочные приборы с иглой, маркером пика и цветными зонами.
 Bars|Analogue dials	Полосы|Аналоговые шкалы
-Unified layout	Единый макет
-Spectrum and waterfall stay above the decoded views instead of separate tabs.	Спектр и водопад остаются над декодированными видами, а не на отдельных вкладках.
-RX / TX / Ham / Scan buttons size	Размер кнопок RX / TX / Ham / Scan
-Size of the big RX, TX, Ham and Scan buttons at the top. 1 is the default; smaller leaves more room.	Размер больших кнопок RX, TX, Ham и Scan вверху. 1 — по умолчанию; меньше — больше места.
 Scale of all text and controls (also Ctrl+ and Ctrl-).	Масштаб всего текста и элементов управления (также Ctrl+ и Ctrl-).
-Font look	Вид шрифта
-Clean (default), Current or Compact.	Clean (по умолчанию), Current или Compact.
-Back to the new interface, Sidebar layout, no touch mode, no docking. Also Ctrl+Shift+M and View > Restore the default view.	Вернуть новый интерфейс, макет Sidebar, без сенсорного режима и без стыковки. Также Ctrl+Shift+M и Вид > Восстановить вид по умолчанию.
 Big buttons, an on-screen keypad and a full-screen mode picker for tablets.	Крупные кнопки, экранная клавиатура и выбор полноэкранного режима для планшетов.
 Touch control size	Размер элементов управления касанием
 Height and padding of the touch interface's buttons, top bar and dock. Smaller leaves more room for the panels on small screens.	Высота и отступы кнопок сенсорного интерфейса, верхней панели и дока. Меньше — больше места для панелей на маленьких экранах.
@@ -3954,8 +3715,6 @@ ADS-B, Mode A/C and HFDL: aviation units (knots, feet, nautical miles) or metric
 Aviation (kt, ft, nm)|Metric	Авиационные (кт, фт, мор. мили)|Метрические
 Metric speed	Метрическая скорость
 km/h or m/s, when the aircraft units are metric.	км/ч или м/с, когда единицы для самолётов метрические.
-Previews of the looks	Предпросмотр вида
-Hover a colour palette, layout, font look, text size or waterfall colour map (in Settings and the View menu) to see a small picture of the interface with it. Nothing changes until you pick one.	Наведите курсор на цветовую палитру, макет, вид шрифта, размер текста или цветовую карту водопада (в Настройках и меню Вид), чтобы увидеть небольшой пример интерфейса. Ничего не меняется, пока не выберете.
 Mouse wheel action	Действие колёсика мыши
 Without modifiers, choose whether the wheel tunes by the step on the VFO band and zooms elsewhere, always tunes, or always zooms. Ctrl and Shift retain their usual zoom actions.	Без модификаторов выберите, настраивает ли колёсико частоту шагом на полосе VFO, а в остальных случаях масштабирует, всегда настраивает или всегда масштабирует. Ctrl и Shift сохраняют обычные действия масштабирования.
 tune on VFO band else zoom|tune only|zoom only	настройка на полосе VFO, иначе масштаб|только настройка|только масштаб
@@ -4203,7 +3962,7 @@ The UDP output host, the update mirror and the map tile server are not shown in 
 Hide file paths	Скрыть пути к файлам
 The data folder path is not shown in Settings.	Путь к папке данных не показывается в Настройках.
 What leaves this computer	Что уходит с этого компьютера
-The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (View > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	Проверка обновлений (если включена) отправляет один HTTPS-запрос на api.github.com или на ваше зеркало с заголовком User-Agent: OnAir/<версия>. Поэтому GitHub видит ваш IP-адрес и версию приложения, и больше ничего. Магазин плагинов (Вид > Плагины > Магазин) обращается к своему реестру только при нажатии «Обновить», открытии страницы плагина или установке: HTTPS-запросы на адрес реестра с заголовком User-Agent: OnAir-Store/<версия>; сервер видит ваш IP-адрес и версию приложения, и больше ничего. Отправка вашей станции на сервер карты и статус Discord — по желанию и выключены, пока вы их не включите. Живой список наземных станций HFDL (ниже) выключен, пока вы его не включите.
+The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (Advanced > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	Проверка обновлений (если включена) отправляет один HTTPS-запрос на api.github.com или на ваше зеркало с заголовком User-Agent: OnAir/<версия>. Поэтому GitHub видит ваш IP-адрес и версию приложения, и больше ничего. Магазин плагинов (Вид > Плагины > Магазин) обращается к своему реестру только при нажатии «Обновить», открытии страницы плагина или установке: HTTPS-запросы на адрес реестра с заголовком User-Agent: OnAir-Store/<версия>; сервер видит ваш IP-адрес и версию приложения, и больше ничего. Отправка вашей станции на сервер карты и статус Discord — по желанию и выключены, пока вы их не включите. Живой список наземных станций HFDL (ниже) выключен, пока вы его не включите.
 Casting to a TV or speaker	Трансляция на ТВ или колонку
 OnAir SDR looks for TVs, speakers and Chromecasts on your network only when you press Find devices in the Cast list: one search packet (SSDP or mDNS) goes to your local network, never to the Internet. Casting sends the playing service from this computer to that device on your own network, using an address with a secret key; nothing is uploaded.	OnAir SDR ищет ТВ, колонки и Chromecast в вашей сети только когда вы нажимаете «Найти устройства» в списке трансляции: один поисковый пакет (SSDP или mDNS) уходит в локальную сеть, никогда в интернет. Трансляция отправляет воспроизводимую службу с этого компьютера на устройство в вашей сети по адресу с секретным ключом; ничего не загружается в облако.
 Fetch online map tiles	Загружать онлайн-тайлы карт
@@ -4359,7 +4118,7 @@ needs the ICAO address	нужен адрес ICAO
 Flight	Рейс
 Altitude	Высота
 From me	От меня
-set my location (View > Map)	задать моё местоположение (Вид > Карта)
+set my location (Decode > Map)	задать моё местоположение (Вид > Карта)
 nearest	ближайший
 ICAO or IATA code, Enter. Empty: the nearest large or medium airport to the receiver.	Код ICAO или IATA, Enter. Пусто: ближайший крупный или средний аэропорт к приёмнику.
 Landed: came down near the field and reported the ground, or was lost low on the approach. Took off: from the ground (or first heard low) climbing out. Within 8 km, below 2000 ft above the field.	Посадка: сел рядом с полем и передал данные о земле или пропал на малой высоте при заходе. Взлёт: с земли (или впервые услышан на малой высоте) при наборе. В радиусе 8 км, ниже 2000 фт над полем.
@@ -4599,7 +4358,6 @@ Channels in the capture: %s%s%s%s	Каналы в захвате: %s%s%s%s
 AIS 1 + 2 (162.000)	AIS 1 + 2 (162.000)
 all four (159.400)	все четыре (159.400)
 Hop: AIS 1 + 2 for 1 min, 75 + 76 for 3 min 20 s	Перебор: AIS 1 + 2 по 1 мин, 75 + 76 по 3 мин 20 с
-Satellite mode (Doppler +-4.5 kHz, collisions)	Режим спутника (Доплер ±4.5 кГц, коллизии)
 Vessels ever heard: %zu   today: %u, of them new: %u   farthest today: %.0f km	Судов услышано всего: %zu, сегодня: %u, из них новых: %u, самый дальний сегодня: %.0f км
 Farthest ever: class A %.0f km (%s), class B %.0f km (%s), others %.0f km (%s)	Самый дальний за всё время: класс A %.0f км (%s), класс B %.0f км (%s), прочие %.0f км (%s)
 Set the receiver position for distances (Tuner, Locate).	Задайте позицию приёмника для расстояний (Тюнер, Определить).
@@ -4692,7 +4450,7 @@ no A2 platform decoded yet	платформа A2 пока не декодиро�
 Last data	Последние данные
 Burst frequencies of	Частоты пакетов
 a PTT on the ground drifts slowly; one on a moving vehicle or aircraft shows its Doppler	PTT на земле медленно дрейфует; на движущемся транспорте или самолёте виден его Доплер
-The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.	Приёмник на линии вверх (uplink). Настройтесь на 465.9875 MHz (или выберите Downlink выше) во время пролёта MetOp; планировщик пролётов (Инструменты > Пролёты спутников) показывает MetOp-B / -C с нисходящей линией Argos.
+The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.	Приёмник на линии вверх (uplink). Настройтесь на 465.9875 MHz (или выберите Downlink выше) во время пролёта MetOp; планировщик пролётов (Инструменты > Пролёты спутников) показывает MetOp-B / -C с нисходящей линией Argos.
 followed	следует
 line over noise	линия над шумом
 Bits	Биты
@@ -4875,7 +4633,6 @@ narrow	узкий
 Frame structure only: this bearer type's tables are not published, or it is below the code's limit	Только структура кадра: таблицы этого типа носителя не опубликованы или он ниже предела кода
 What the network broadcasts	Что передаёт сеть
 Primary bearers announced	Объявленные основные носители
-System information	Системная информация
 BGAN bearers	Носители BGAN
 GMR-2 class carriers	Несущие класса GMR-2
 FEC blocks good / bad	Блоки FEC верные / неверные
@@ -4998,7 +4755,10 @@ One WAV file per transmission, for every channel of the span: time, channel and 
 MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode.	MDC-1200 — это пакет данных 1200 бит/с у радио Motorola, который отправляет ID абонента при нажатии или отпускании кнопки. Отслеживается любая несущая FM в полосе; ID появляется в списке ниже. FleetSync (Kenwood) имеет свой режим.
 FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published.	FleetSync — пакет данных 1200 бит/с у радио Kenwood, который в начале передачи отправляет номер парка и абонента (FleetSync и FleetSync II). Отслеживается любая несущая FM в полосе; каждый пакет появляется в списке ниже. Декодируются только номер парка и абонента: тип сообщения, текст статуса и биты позиции пакета показаны как сырые слова, так как их разметка не опубликована.
 Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM.	Находит передатчики беспроводных микрофонов: широкие несущие FM (около 40–200 kHz) в диапазонах UHF вашего региона и узкие FM (каналы 25 kHz) в диапазонах VHF 169–171, 173.8–175.0 и 174–216 MHz. Выберите диапазон, чтобы настроить на него радио. Нажмите на кандидата, чтобы послушать. Многие системы сжимают звук (компандирование): без парного экспандера он звучит резко и «дышит»; цифровые системы видны как широкие несущие, которые не FM.
-Automatic: the strongest open channel plays. Click a channel in the list to listen to it.	Автоматически: играет самый сильный открытый канал. Нажмите канал в списке, чтобы его послушать.
+Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.	Автоматически: играет настроенная частота, когда она открыта, иначе самый сильный открытый канал. Щёлкните канал в списке, чтобы слушать его.
+Automatic: the tuned frequency, else the strongest open channel	Автоматически: настроенная частота, иначе самый сильный открытый канал
+DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md).	Для голоса DMR нужен кодек AMBE+2, который вы устанавливаете сами (docs/CODECS.md).
+encrypted (silent)	зашифровано (без звука)
 Listen on	Слушать на
 On the air at minutes	В эфире в минутах
 past the hour (5 minute slots, UTC)	после часа (слоты по 5 минут, UTC)
@@ -5375,8 +5135,6 @@ TACAN radial	Радиал TACAN
 Voice codec loaded	Голосовой кодек загружен
 AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	Плагин AMBE+2. Зашифрованные вызовы показываются как ENC и не декодируются.
 AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 через установленный вами mbelib. Зашифрованные вызовы не декодируются.
-Voice codec missing	Голосовой кодек отсутствует
-DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged.	DMR использует AMBE+2. Установите плагин из справки. Вызовы всё равно находятся и записываются в журнал.
 Trunked system	Транковая система
 Adjacent site	Соседний узел
 rest channel	канал покоя
@@ -5511,11 +5269,11 @@ Repeaters near me	Ретрансляторы рядом со мной
 Lists the repeaters closest to your position from a list you import. Clicking one tunes to it.	Перечисляет ретрансляторы, ближайшие к вашей позиции, из импортированного вами списка. Нажатие на один настраивает на него.
 Import list...	Импорт списка...
 Download from Open Repeater	Скачать из Open Repeater
-Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below.	Скачивает ретрансляторы в радиусе 300 km от вашей позиции с openrepeater.org (данные CC0) с вашим собственным ключом API (бесплатный аккаунт, 30 запросов в день) и хранит копию на этом компьютере. Нужны ваша позиция (Вид > Карта) и ключ ниже.
+Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below.	Скачивает ретрансляторы в радиусе 300 km от вашей позиции с openrepeater.org (данные CC0) с вашим собственным ключом API (бесплатный аккаунт, 30 запросов в день) и хранит копию на этом компьютере. Нужны ваша позиция (Вид > Карта) и ключ ниже.
 Open Repeater API key	Ключ API Open Repeater
 Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled.	Данные ретрансляторов: Open Repeater (openrepeater.org), CC0. Ваш ключ и список остаются на этом компьютере; ничего не встроено.
 OnAir SDR ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer.	OnAir SDR не поставляет список ретрансляторов. Скачайте его из Open Repeater со своим бесплатным ключом API или экспортируйте CSV из каталога ретрансляторов, которым пользуетесь (столбцы выходной частоты и позиции), и импортируйте его здесь. Он остаётся на этом компьютере.
-Set your position (View > Map) to see the ones near you.	Задайте свою позицию (Вид > Карта), чтобы увидеть ближайшие.
+Set your position (Decode > Map) to see the ones near you.	Задайте свою позицию (Вид > Карта), чтобы увидеть ближайшие.
 None within 300 km in this list.	В этом списке в радиусе 300 km ничего нет.
 Call	Позывной
 Transponders this network announces	Транспондеры, которые объявляет эта сеть
@@ -5823,7 +5581,6 @@ GPS	GPS
 GPS bytes after the fields	Байты GPS после полей
 Hex	Hex
 New picture	Новое изображение
-Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scanner window.	Перебирает memory, отмеченные «Включить в поиск по памятям» в этом демодуляторе, и останавливается, пока шумоподавитель открыт. Память, которой нужен другой режим, передаёт поиск окну сканера.
 Scan this band	Сканировать этот диапазон
 Steps through the band the VFO is in, from the band plan, at its channel spacing.	Перебирает диапазон, в котором находится VFO, по плану диапазонов, с шагом каналов.
 The VFO is not inside a band of the active band plan.	VFO не находится внутри диапазона активного плана диапазонов.
@@ -5834,22 +5591,15 @@ Marks this memory as the priority channel (one at a time): it is looked at every
 Resume delay: how long after the squelch closes the scan stays before moving on.	Задержка возобновления: сколько времени после закрытия шумоподавителя поиск остаётся на месте, прежде чем двигаться дальше.
 Squelch is off: the scan will not stop.	Шумоподавитель выключен: поиск не остановится.
 FFT size: bins in the spectrum. More is finer but costs more CPU; Auto follows the sample rate.	Размер FFT: число бинов в спектре. Больше — точнее, но больше нагрузка на процессор; «Авто» следует частоте дискретизации.
-averaging off	усреднение выключено
-averaging %.2f s	усреднение %.2f с
 Time constant of the averaged spectrum line: longer is calmer	Постоянная времени линии усреднённого спектра: чем больше, тем спокойнее
-waterfall: max speed	водопад: максимальная скорость
-waterfall: %g rows/s	водопад: %g строк/с
 max (a row a frame)	максимум (строка на кадр)
 %g rows/s (CW, fast)	%g строк/с (CW, быстро)
 %g rows/s	%g строк/с
 Waterfall speed. Slower rows hold a longer time in the picture; the Waterfall corner button has every rate, the detail and the export.	Скорость водопада. Медленные строки дольше остаются на картинке; кнопка в углу водопада содержит все скорости, детализацию и экспорт.
-4.0 General layout	Вид «Общий» 4.0
-Off: the General receiver goes back to the layout of 3.9 (the Listen tab). The same switch is in its Listen tab.	Выключено: приёмник «Общий» возвращается к виду 3.9 (вкладка «Слушать»). Тот же переключатель есть на его вкладке «Слушать».
-Output device and levels: the speaker settings button above	Устройство вывода и уровни: кнопка настроек динамика выше
 Bookmarks	Закладки
 Signals	Сигналы
 MORE  receiver details, history, memories, second mode	ЕЩЁ  подробности приёмника, история, memory, второй режим
-Bandwidth lines use the free space beside each name and fade at neighbouring labels. Hover a name for its full bandwidth.	Линии полосы используют свободное место рядом с каждым именем и гаснут у соседних подписей. Наведите на имя, чтобы увидеть полную полосу.
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.	Наведите курсор на название, чтобы затенить его полосу. Название настроенного канала показано на панели вверху его полосы.
 Bandwidth: %s	Полоса: %s
 Identify: on###idbtn	Определить: вкл.###idbtn
 Identify###idbtn	Определить###idbtn
@@ -5876,14 +5626,8 @@ Each receiver uses CPU. The default is 3 on a computer with 8 cores or more, 2 o
 Notch (follows the tuning). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Режекторный фильтр (следует за настройкой). Спектр показывает сигнал после фильтра, поэтому несущая под ним здесь выглядит слабее.
 Notch (stays at this RF frequency). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Режекторный фильтр (остаётся на этой ВЧ-частоте). Спектр показывает сигнал после фильтра, поэтому несущая под ним здесь выглядит слабее.
 Zoom	Масштаб
-Frequency zoom (top = narrowest view, down to about 1 kHz)	Масштаб по частоте (вверху — самый узкий вид, до примерно 1 кГц)
-Max	Макс.
-Top of the dB range (higher = more vertical stretch)	Верхняя граница диапазона дБ (выше — больше растяжение по вертикали)
-Min	Мин.
-Bottom of the dB range (raises or lowers the trace on screen)	Нижняя граница диапазона дБ (поднимает или опускает линию на экране)
 Keep the spectrum and waterfall ranges on the noise floor of the view (click again to stop following; moving Min or Max stops it too)	Держать диапазоны спектра и водопада на уровне шума вида (нажмите ещё раз, чтобы перестать следовать; сдвиг «Мин» или «Макс» тоже остановит)
 The waterfall's colours. Navy heat (the default) and Blue green keep the noise floor dark with its texture; the auto range puts the floor where each palette reads best.	Цвета водопада. «Navy heat» (по умолчанию) и «Blue green» держат уровень шума тёмным с его текстурой; автодиапазон ставит уровень там, где каждая палитра читается лучше всего.
-Reads the same with the common colour blindnesses	Читается одинаково при распространённых нарушениях цветовосприятия
 Start from	Начать с
 Add a stop	Добавить точку
 Reset spectrum	Сбросить спектр
@@ -6493,7 +6237,6 @@ Remove after	Убирать через
 Take an aircraft off the map and the list this long after its last transmission. Never keeps every aircraft.	Самолёт убирается с карты и из списка через столько после последней передачи. «Никогда» оставляет все самолёты.
 Only aircraft with a position	Только самолёты с позицией
 Nearby	Рядом
-Band and channels	Диапазон и каналы
 Automatic (needs a start-of-message pattern)	Автоматически (нужен шаблон начала сообщения)
 2400 bit/s coded, short	2400 бит/с, кодированный, короткий
 1200 bit/s coded, short	1200 бит/с, кодированный, короткий
@@ -6642,7 +6385,7 @@ Pick a channel in the list on the right, or add a playlist or a stream address a
 Press the ? button for what is supported and where to find free public channels.	Нажмите кнопку ?, чтобы узнать, что поддерживается и где найти бесплатные публичные каналы.
 No channels yet. Add a playlist on the left.	Каналов пока нет. Добавьте плейлист слева.
 Set the receiver position (Settings) to see the satellites above you.	Задайте позицию приёмника (Настройки), чтобы видеть спутники над вами.
-No Iridium elements in the TLE files: download them in View > Passes (the Iridium group), or paste them there.	В файлах TLE нет элементов Iridium: загрузите их в Вид > Пролёты (группа Iridium) или вставьте их туда.
+No Iridium elements in the TLE files: download them in Receive > Passes (the Iridium group), or paste them there.	В файлах TLE нет элементов Iridium: загрузите их в Вид > Пролёты (группа Iridium) или вставьте их туда.
 Iridium satellites above the horizon (grey: not heard, green: identified)	Спутники Iridium над горизонтом (серый: не слышны, зелёный: опознаны)
 Receiver frequency error from the satellites:	Ошибка частоты приёмника по спутникам:
 The common offset between the measured and the predicted Doppler of the identified satellites: a free frequency calibration at 1.6 GHz.	Общее смещение между измеренным и предсказанным доплером опознанных спутников: бесплатная калибровка частоты на 1,6 ГГц.
@@ -6763,7 +6506,6 @@ Retrying connecting with server	Повторное подключение к с�
 Map sharing paused while transmitting	Общий доступ к карте приостановлен во время передачи
 Send data to map server	Отправлять данные на сервер карты
 The map is at map.on-air.dev	Карта находится на map.on-air.dev
-Send decoded positions to the public map	Отправлять декодированные позиции на публичную карту
 connecting	подключение
 retrying	повтор
 Point antenna rotator	Навести поворотное устройство антенны
@@ -6803,7 +6545,7 @@ Timeline	Хронология
 about to start	вот-вот начнётся
 in %d min	через %d мин
 in %d h %d min	через %d ч %d мин
-Each station sends for ten minutes every four hours. Set your position (View > Map) to see the nearest ones and when they send.	Каждая станция передаёт десять минут каждые четыре часа. Задайте свою позицию (Вид > Карта), чтобы увидеть ближайшие и время их передач.
+Each station sends for ten minutes every four hours. Set your position (Decode > Map) to see the nearest ones and when they send.	Каждая станция передаёт десять минут каждые четыре часа. Задайте свою позицию (Вид > Карта), чтобы увидеть ближайшие и время их передач.
 No station on this frequency in the list.	В списке нет станции на этой частоте.
 Next from your nearest stations: %s (%c), %s.	Далее от ближайших станций: %s (%c), %s.
 Stations and times come from a community list and may be out of date. Range is usually about 400 nautical miles.	Станции и время взяты из списка сообщества и могут быть устаревшими. Дальность обычно около 400 морских миль.
@@ -6866,7 +6608,6 @@ Skip the ones I have	Пропустить уже имеющиеся
 Replace mine with the file's	Заменить мои данными из файла
 Fill in what mine is missing	Дополнить то, чего не хватает в моих
 Could not read 	Не удалось прочитать 
-Reads OnAir SDR memories (JSON or CSV), SDR++ Frequency Manager, SDR# frequency lists, CHIRP CSV, plain frequency CSV files or 'frequency,name' lines. You see what is new and what you have already before anything is added.	Читает память OnAir SDR (JSON или CSV), SDR++ Frequency Manager, списки частот SDR#, CHIRP CSV, простые CSV с частотами или строки 'frequency,name'. Перед добавлением вы видите, что новое, а что уже есть.
 Export as...	Экспорт как...
 Writes the memories of the lists that are switched on. CHIRP and SDR# files keep repeater offsets, tones and the demodulator; OnAir SDR files keep everything.	Записывает память включённых списков. Файлы CHIRP и SDR# сохраняют сдвиги ретрансляторов, тоны и демодулятор; файлы OnAir SDR сохраняют всё.
 lines had no frequency and are left out	строк без частоты пропущено
@@ -6979,7 +6720,7 @@ Analysis bandwidth around the centre. A narrower one lowers the noise, a wider o
 Satellites seen in the GRAVES radar's reflection: lines that last longer than a meteor and sweep in Doppler, named from the bistatic Doppler curve of every satellite with known elements (Dijon to your location).	Спутники, видимые в отражении радара GRAVES: линии, которые держатся дольше метеора и смещаются по доплеру; названы по бистатической кривой доплера каждого спутника с известными элементами (Дижон — до вашего места).
 echoes	эхо
 named	названо
-No orbital elements yet: open View > Passes once to download them.	Орбитальных элементов пока нет: один раз откройте Вид > Пролёты, чтобы загрузить их.
+No orbital elements yet: open Receive > Passes once to download them.	Орбитальных элементов пока нет: один раз откройте Вид > Пролёты, чтобы загрузить их.
 or a neighbour	или соседний
 NavIC L5, 1176.45 MHz. Needs an L5 antenna, and the satellites are receivable around India only. Checked on simulated signals only.	NavIC L5, 1176,45 МГц. Нужна антенна L5; спутники принимаются только в районе Индии. Проверено только на смоделированных сигналах.
 Subframes	Субкадры
@@ -7096,7 +6837,7 @@ Version	Версия
 Status / updated	Состояние / обновлено
 Actions	Действия
 Credit	Авторство
-View > Data packs	Вид > Пакеты данных
+Decode > Data and backup > Data packs	Вид > Пакеты данных
 Folder...	Папка...
 Really reset	Действительно сбросить
 Back to the bundled data: 	Возврат к встроенным данным: 
@@ -7115,7 +6856,7 @@ offline mode is on	включён автономный режим
 Install	Установить
 Ignored (address outside your sources):	Пропущено (адрес вне ваших источников):
 Manifest format (JSON): {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}	Формат манифеста (JSON): {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}
-The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in View > Data packs.	Справочные данные, которые использует OnAir SDR. Ваш файл поверх набора данных важнее встроенного (для списков — по ключу), а «Сбросить к встроенным» его убирает. Плитки карты, орбитальные элементы и списки станций, которые вы загружаете, находятся в Вид > Пакеты данных.
+The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in Decode > Data and backup > Data packs.	Справочные данные, которые использует OnAir SDR. Ваш файл поверх набора данных важнее встроенного (для списков — по ключу), а «Сбросить к встроенным» его убирает. Плитки карты, орбитальные элементы и списки станций, которые вы загружаете, находятся в Вид > Пакеты данных.
 Credits and licences of every dataset: Help > Credits (THIRD_PARTY.md). Data you import stays on your computer.	Авторство и лицензии каждого набора данных: Справка > Авторство (THIRD_PARTY.md). Импортированные вами данные остаются на вашем компьютере.
 Datasets	Наборы данных
 Huffman table loaded	Таблица Хаффмана загружена
@@ -7162,7 +6903,6 @@ POCSAG is the ITU-R M.584 / CCIR Radiopaging Code No. 1 (RPC1): the same signal,
 Selective call tones (CCIR / ZVEI / EEA / EIA / DZVEI...)	Тоны избирательного вызова (CCIR / ZVEI / EEA / EIA / DZVEI...)
 Also decode five-tone sequential calls (CCIR, ZVEI1/2, EEA, EIA, DZVEI) on the same channel audio, alongside POCSAG and FLEX. They appear in the table with the standard in the Protocol column and the digits as the message.	Также декодировать пятитоновые последовательные вызовы (CCIR, ZVEI1/2, EEA, EIA, DZVEI) в том же звуке канала, наряду с POCSAG и FLEX. Они появляются в таблице: стандарт — в столбце «Протокол», цифры — как сообщение.
 Hide automatic pages	Скрывать автоматические страницы
-Hides the capcodes that send the same text at a steady pace (test and keep-alive pages), as found in View > Insights > Pagers.	Скрывает капкоды, которые шлют один и тот же текст с постоянным темпом (тестовые и keep-alive страницы), как найдено в Вид > Аналитика > Пейджеры.
 Combine repeats	Объединять повторы
 Networks send a page more than once. When a copy has code words the error correction cannot repair, the same words from an earlier copy of the same page are used, so the message comes out complete. Pages made this way are marked.	Сети передают страницу более одного раза. Если в копии есть кодовые слова, которые коррекция ошибок не может восстановить, берутся те же слова из более ранней копии той же страницы, и сообщение выходит целым. Такие страницы помечаются.
 Repair text	Восстанавливать текст
@@ -7239,9 +6979,6 @@ Remove CTCSS/DCS tone	Убрать тон CTCSS/DCS
 Cuts the sub-audible tone (CTCSS 67 to 254 Hz, DCS) that two-way radios send under the voice, with a steep 300 Hz high-pass like the radios use. Leave it off for music.	Срезает инфранизкий тон (CTCSS 67–254 Гц, DCS), который рации передают под голосом, крутым фильтром верхних частот 300 Гц, как это делают сами рации. Для музыки оставьте выключенным.
 %.0f Hz  (click: put the notch here)	%.0f Гц  (щелчок: поставить режектор здесь)
 Stop recording	Остановить запись
-Record audio (WAV)	Записывать звук (WAV)
-only while the squelch is open	только пока открыт шумоподавитель
-Nothing is written to the recording while the squelch holds the sound off.	Пока шумоподавитель держит звук закрытым, в запись ничего не попадает.
 Swap L/R	Поменять L/R местами
 Left only	Только левый
 Right only	Только правый
@@ -7252,7 +6989,6 @@ DCS code	Код DCS
 Flat	Плоский
 Voice	Голос
 Music	Музыка
-Audio: squelch, filters, EQ, notch, AGC, output ...  (Alt+Up / Alt+Down: volume, Alt+M: mute)	Звук: шумоподавитель, фильтры, эквалайзер, режектор, АРУ, выход ...  (Alt+вверх / Alt+вниз: громкость, Alt+M: без звука)
 settings are kept for this mode	настройки сохраняются для этого режима
 Audio control on	Управление звуком включено
 Switches the whole chain below. Off: the sound is exactly as the mode makes it.	Включает всю цепочку ниже. Выключено: звук точно такой, какой выдаёт режим.
@@ -7271,8 +7007,6 @@ Low-pass	Фильтр нижних частот
 Audio bandwidth: AM 100-5000, NFM 300-3000, SSB 300-2700 Hz (already set for each kind of mode)	Полоса звука: AM 100–5000, NFM 300–3000, SSB 300–2700 Гц (уже задана для каждого вида режима)
 Equalizer	Эквалайзер
 Notch	Режектор
-Finds a steady whistle and cuts it, following it as it drifts (an adaptive line enhancer).	Находит устойчивый свист и срезает его, следуя за ним при дрейфе (адаптивный усилитель линии).
-cutting about %.0f Hz	срезается около %.0f Гц
 De-emphasis	Деэмфазис
 Leave off unless the mode does not de-emphasise by itself (FM broadcast: 50 us Europe, 75 us Americas).	Оставьте выключенным, если режим сам не делает деэмфазис (FM-вещание: 50 мкс Европа, 75 мкс Америка).
 gain now %+.1f dB (no boost of the noise between transmissions)	усиление сейчас %+.1f дБ (без подъёма шума между передачами)
@@ -7280,7 +7014,6 @@ clarifier %+.0f Hz	кларификатор %+.0f Гц
 Shifts the whole sound up or down, for a single-sideband station that is a little off tune.	Сдвигает весь звук вверх или вниз, для станции с однополосной модуляцией, которая немного не настроена.
 CW tone %.0f Hz	тон CW %.0f Гц
 The pitch of the CW tone you hear. The receiver makes 700 Hz; this moves it.	Высота слышимого тона CW. Приёмник создаёт 700 Гц; это её меняет.
-Noise reduction (spectral gating) is in Audio cleanup, the button next to this one.	Шумоподавление (спектральный гейтинг) находится в «Очистке звука», кнопка рядом с этой.
 not found: using the default	не найдено: используется значение по умолчанию
 Remembered for this mode; used the next time the mode's sound starts. A device that is gone falls back to the default.	Запоминается для этого режима; используется при следующем запуске звука режима. Устройство, которого нет, заменяется устройством по умолчанию.
 latency %.0f ms	задержка %.0f мс
@@ -7288,7 +7021,6 @@ Sound queued before playback starts. Lower: less delay, but more risk of dropout
 Output rate: the mode's own (48 kHz); the system converts it.	Частота вывода: своя у режима (48 кГц); система её преобразует.
 solo	соло
 Solo: only this receiver's sound plays, the others are muted.	Соло: играет только звук этого приёмника, остальные выключены.
-mute	без звука
 Reset audio to defaults	Сбросить звук к умолчаниям
 CLIP	ПЕРЕГРУЗ
 ADC headroom %.1f dB (target %.0f dB): the robust peak is that far below full scale	запас АЦП %.1f дБ (цель %.0f дБ): надёжный пик на столько ниже полной шкалы
@@ -7456,8 +7188,6 @@ Play the tuned channel through the speakers in any mode, to recognise a signal: 
 Outputs...	Выходы...
 Where "Hear this channel" plays: the output device, a second output (for example a virtual audio cable for fldigi or WSJT-X) and a local network stream	Куда выводится «Слушать этот канал»: устройство вывода, второй выход (например, виртуальный аудиокабель для fldigi или WSJT-X) и поток в локальной сети
 rec	запись
-Recording the radio's raw samples: click to stop	Запись отсчётов приёмника: щёлкните, чтобы остановить
-Record the radio's raw samples (IQ) to a file, in the format chosen under Record IQ in the side panel	Записывать отсчёты приёмника (IQ) в файл в формате, выбранном в «Запись IQ» на боковой панели
 Chart	Карта
 Photo	Фото
 Colour SSTV	Цветной SSTV
@@ -7509,3 +7239,68 @@ RadioReference...	RadioReference...
 Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.	Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.
 User name	User name
 ZIP code	ZIP code
+Transverter offset	Смещение трансвертера
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.	Радио передаёт на показанной частоте минус это смещение, для трансвертера или повышающего конвертера после радио. 0: без изменений.
+radio transmits at %.6f MHz	радио передаёт на %.6f МГц
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.	Радио пришлось бы передавать на %.6f МГц, что невозможно. Проверьте частоту и смещение трансвертера.
+Known frequencies	Известные частоты
+Scan hits	Найденное при сканировании
+Signals in view	Видимые сигналы
+Data and backup	Данные и резервная копия
+Signal generators	Генераторы сигналов
+Open in another mode	Открыть в другом режиме
+Record on decode	Запись при декодировании
+Survey	Обзор
+Schedule	Расписание
+Uses	Использует
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)	Настройки звука (Alt+Вверх / Alt+Вниз: громкость, Alt+M: без звука)
+Averaging	Усреднение
+Choose a mode (M)	Выбрать режим (M)
+Hide the spectrum and waterfall (F6)	Скрыть спектр и водопад (F6)
+Show the spectrum and waterfall (F6)	Показать спектр и водопад (F6)
+Search: ft8, 1090, pager	Поиск: ft8, 1090, pager
+Spectrum dB	Спектр, дБ
+Waterfall dB	Водопад, дБ
+Tools	Инструменты
+The memory this program uses now	Память, которую программа использует сейчас
+Back to the default interface: no workspace, no docking, no touch mode	Вернуть стандартный интерфейс: без рабочей области, без стыковки, без сенсорного режима
+Capture width	Ширина захвата
+Clear all decoded data...	Очистить все декодированные данные...
+Empties the decoded lists of every mode, on every open receiver. Asks first.	Очищает списки декодированных данных всех режимов во всех открытых приёмниках. Сначала спрашивает.
+Frequency zoom (right = narrowest view, down to about 1 kHz). The wheel over the spectrum zooms too.	Масштаб по частоте (вправо = самый узкий вид, примерно до 1 кГц). Колесо мыши над спектром тоже меняет масштаб.
+How much spectrum the radio captures around the frequency. Auto is the mode's own width.	Какую часть спектра радио захватывает вокруг частоты. Авто: собственная ширина режима.
+Bottom and top of the level scale (drag)	Нижняя и верхняя границы шкалы уровня (перетащите)
+It also reads the PDF of the German Frequenzplan, downloaded from the Bundesnetzagentur.	Также читает PDF немецкого Frequenzplan, загруженный с сайта Bundesnetzagentur.
+Close the details	Закрыть подробности
+Satellite mode	Спутниковый режим
+extended carriers	расширенные несущие
+tone reservation	резервирование тонов
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).	Режим расширенных несущих DVB-T2: несколько дополнительных несущих по краям канала (8K, 16K и 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.	Резервирование тонов DVB-T2: зарезервированные несущие, снижающие пики сигнала (PAPR). Приёмник их пропускает.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.	Вкл.: тестовый сигнал — DVB-T первого поколения. Выкл.: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.	Пока %d строк. Изображение растёт вниз, пока спутник пролетает; целый пролёт — несколько тысяч строк.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.	Ваше местоположение ещё не задано (0, 0). Оно нужно картам, пролётам и расстояниям: введите ниже локатор или координаты.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.	Каналов пока нет. Нажмите «Запустить быстрый скан» (диапазон слева) или «Весь диапазон»; каждый канал, замеченный в двух проходах, появится здесь.
+Scanning. A channel is listed here once it was seen in two sweeps.	Идёт сканирование. Канал появится здесь, когда его заметят в двух проходах.
+not in an amateur band: pick one in the band bar below	не в любительском диапазоне: выберите его на полосе диапазонов ниже
+Reset this mode	Сбросить этот режим
+No stations yet: run the band scan.	Станций пока нет: запустите сканирование диапазона.
+excellent	отлично
+fair	средне
+poor	плохо
+Traffic	Дорожная информация
+RDS	RDS
+ACARS and VDL2 aggregators	Агрегаторы ACARS и VDL2
+FlightDeck (ACARS and VDL2)	FlightDeck (ACARS и VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.	Отправляет декодированные сообщения ACARS и VDL2 в FlightDeck (acars.tryflightdeck.com). Использует выходы ACARS и VDL2 вкладки «Программы», поэтому, пока это включено, они не идут в локальную программу.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.	FlightDeck принимает ADS-B только через свой фидер ADSB.im, а звук управления воздушным движением — только со своей приёмной установки.
+Standards	Стандарты
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.	Выберите, какие пятитональные стандарты декодировать. Отключите те, что у вас не используются: речь на местном FM-ретрансляторе может читаться как вызовы EIA.
+Hear the signal	Слушать сигнал
+Stop hearing the signal	Перестать слушать сигнал
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)	Очищает все прежние данные: декодированные списки всех режимов на каждом открытом приёмнике (сначала спрашивает)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.	Очищает декодированные списки этого режима. «Очистить всё» справа в строке меню очищает все режимы.
+Record TV	Записать ТВ
+Separate files	Отдельные файлы
+One file with both	Один файл с обоими
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Сохраняет принимаемые изображение и звук. Изображение: MPEG-2 в файле .mkv; звук: WAV или FLAC, как выбрано рядом с «Записать звук».

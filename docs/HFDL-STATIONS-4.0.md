@@ -28,7 +28,7 @@ with:
 - when the list was last updated,
 - the source: squitter (heard here), live (hfdl.observer), or both when they agree.
 
-The position comes from a locator or coordinates typed in the view (pref `hfdlMyPos`), or else from the station location (View > Map). The
+The position comes from a locator or coordinates typed in the view (pref `hfdlMyPos`), or else from the station location (Decode > Map). The
 Tuner panel also shows the nearest active frequency with tune buttons.
 
 Merge rule (`hfdlNearby`, `core/include/dect2/hfdl/hfdl_live.h`): a squitter replaces a station's whole active list, so the two lists are

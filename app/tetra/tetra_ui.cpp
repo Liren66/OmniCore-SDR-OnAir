@@ -4,13 +4,13 @@
 // TETRA screens: the base station table (frequency, network code, location area, colour code, encryption, last heard), the details of
 // the selected carrier, its neighbour cells, the carriers seen in the spectrum, a scan over a span, and the log. Only what base stations
 // broadcast in the clear to every terminal is shown: nothing is decrypted, no voice, no short data, no subscriber identities.
+#include "../memory/memory_options.h"
 #include "../d40/d40_ui.h"
 #include "tetra_map.h"
 #include "../ui/typography.h"
 #include "app.h"
 #include "ui/voice_why_ui.h"
 #include "dect2/voice/voice_why_modes.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/kit.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
@@ -218,7 +218,10 @@ void voiceStrip(App& a) {
     ImGui::SameLine();
     if (!gVoice.hasCodec()) {
         // The notice gate runs first; a codec is loaded only after the user accepted it. Nothing is decoded without a codec.
+        // Not installed: the mode's codec banner above (How to install, Discord) and the ? help say it once; no second copy here
         std::unique_ptr<dect2::codec::SpeechCodec> c;
+        const dect2::codec::CodecLookup r = appcodec::speechCodecPoll("tetra", c);
+        if (r.status == dect2::codec::CodecStatus::NotInstalled) return;
         if (appcodec::speechCodecGate("tetra", c) && c) gVoice.setCodec(std::move(c));
         return;
     }
@@ -379,7 +382,10 @@ void scanBar(App& a) {
     ImGui::TextDisabled("Span");
     flowNext(16 * gUi);
     static const char* spans[] = {"390 - 395 MHz (emergency services)", "410 - 430 MHz", "450 - 470 MHz", "Custom", "380 - 400 MHz (whole range)"};
-    ImGui::SetNextItemWidth(220 * gUi);
+    // as wide as its longest choice (plus the arrow) while the line has room: "...(emergency services)" was cut at 220 px
+    float spanW = 0;
+    for (const char* sp : spans) spanW = std::max(spanW, ImGui::CalcTextSize(sp).x);
+    ImGui::SetNextItemWidth(std::min(std::max(80 * gUi, ImGui::GetContentRegionAvail().x), spanW + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x));
     ImGui::Combo("##tspan", &S.span, spans, 5);
     if (S.span == 3) {
         flowNext(10 * gUi);
@@ -417,12 +423,12 @@ void scanBar(App& a) {
 void cellTable(App& a) {
     const dect2::TetraTelemetry& t = a.rx.tetra;
     const bool wide = ImGui::GetContentRegionAvail().x > 860 * gUi;
-    const int nc = wide ? 9 : 6;
+    const int nc = wide ? 10 : 7;
     const ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV;
     if (!ImGui::BeginTable("##tcells", nc, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wide) for (const char* h : {"MHz", "Network", "LA", "Colour", "Air encryption", "Carrier", "Level", "SNR", "Last heard"}) ImGui::TableSetupColumn(h);
-    else for (const char* h : {"MHz", "Network", "LA", "Colour", "Air encryption", "Heard"}) ImGui::TableSetupColumn(h);
+    if (wide) for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Carrier", "Level", "SNR", "Last heard"}) ImGui::TableSetupColumn(h);   // Name: #837
+    else for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Heard"}) ImGui::TableSetupColumn(h);
     ImGui::TableHeadersRow();
     for (size_t i = 0; i < t.cells.size(); i++) {
         const auto& c = t.cells[i];
@@ -431,6 +437,7 @@ void cellTable(App& a) {
         char l[64]; snprintf(l, sizeof l, "%.4f##t%zu", c.nominalHz / 1e6, i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, colour code %d, offset %+.0f Hz, heard %s ago", netText(c).c_str(), c.colourCode, c.cfoHz, ago(c.lastWall).c_str());
+        ImGui::TableNextColumn(); { const std::string n = memoryNameAt(c.nominalHz); if (n.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(n.c_str()); }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(netText(c).c_str());
         ImGui::TableNextColumn(); if (c.la >= 0) ImGui::Text("%d", c.la); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); ImGui::Text("%d", c.colourCode);
@@ -761,18 +768,19 @@ void summary(const App& a, std::string& l1, std::string& l2) {
     if (live(a)) l2 = dect2::tetraSummary(a.rx.tetra);
 }
 
-// The test signal: one cell, two cells, or (3.4) a wide capture with many carriers at different levels and tuning errors; the capture's width comes from
+// The test signal: one cell, two cells, a clear cell sending text messages (5.5), or (3.4) a wide capture with many carriers at different levels and tuning errors; the capture's width comes from
 // Advanced > Custom bandwidth / sample rate (a 10 MHz bandwidth carries a dozen carriers across 7 MHz)
 void synthOptions(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
     ImGui::TextDisabled("%s", "TETRA test signal");
     flowNext(10 * gUi);
-    static const char* scenes[] = {N_("one cell (wide capture from 4 Msps)"), N_("two cells"), N_("wide capture"), N_("TEDS cell and QAM carrier")};
-    int sc0 = std::max(0, std::min(3, sc.modeOpt[0]));
+    static const char* scenes[] = {N_("one cell (wide capture from 4 Msps)"), N_("two cells"), N_("wide capture"), N_("TEDS cell and QAM carrier"),
+                                   N_("clear cell sending text messages")};
+    int sc0 = std::max(0, std::min(4, sc.modeOpt[0]));
     if (sc0 == 0 && a.tune.sampleRate >= 4e6) sc0 = 2;
     ImGui::SetNextItemWidth(120 * gUi);
     if (ImGui::BeginCombo("##tetrascene", tr(scenes[sc0]))) {
-        for (int i = 0; i < 4; i++) if (ImGui::Selectable(tr(scenes[i]), i == sc0)) { sc.modeOpt[0] = i; changed = true; }
+        for (int i = 0; i < 5; i++) if (ImGui::Selectable(tr(scenes[i]), i == sc0)) { sc.modeOpt[0] = i; changed = true; }
         ImGui::EndCombo();
     }
     if (sc0 == 2) {
@@ -789,24 +797,6 @@ void synthOptions(App& a, bool& changed) {
 
 } // namespace
 
-// Simple view: the scan bar and the voice strip, the base stations with the readout of the picked one, the neighbours and the log side by side
-static void command(App& a) {
-    scanBar(a);
-    voiceStrip(a);
-    slotPanel(a);
-    kit::modeHeader({46, "TETRA", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to find the TETRA base stations around you"); return; }
-    voiceWhyRow(a, dect2::tetraWhy(a.rx.tetra));
-    modepanel::panes({{"##tecells", tr("Base stations"), [&a] {
-                           const float h = ImGui::GetContentRegionAvail().y;
-                           if (ImGui::BeginChild("##tcct", ImVec2(0, h * 0.55f))) cellTable(a);
-                           ImGui::EndChild();
-                           detail(a);
-                       }, 1.5f, 300.f},
-                      {"##tecar", tr("Neighbours"), [&a] { neighbourView(a); }, 1.f, 220.f},
-                      {"##telog", tr("Log"), [&a] { logView(a); }, 1.f, 220.f}}, 320.f);
-}
-
 extern const ModeUi kTetraUi;
 const ModeUi kTetraUi = {
     .sideTitle = "CELLS",
@@ -819,8 +809,17 @@ const ModeUi kTetraUi = {
     .summary = summary,
     .synth = synthOptions,
     .tick = tick,
-    .command = command,
 };
+
+// #800: the program's end. gVoice (the user's codec plug-in) and gVoiceOut (a sound-card thread) are globals: left to the static destructors
+// the plug-in was unloaded after the rest of the program was gone, a crash on exit whenever TETRA had been used. Called once the receiver
+// has stopped, while everything is still alive.
+void tetraShutdown() {
+    gVoice.setPcmOut(nullptr);
+    gVoice.setCaptureEnd(nullptr);
+    gVoice.setCodec(nullptr);   // the plug-in's state is freed and its library closed here
+    gVoiceOut.stop();
+}
 
 // TETRA Direct Mode uses the same clear-speech path as TETRA: wire it, load the codec after the notice gate, and hand the sink over.
 dect2::tetra::SpeechFrameSink* tetraSharedVoiceSink(App& a) {

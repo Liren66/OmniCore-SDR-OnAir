@@ -31,6 +31,7 @@
 //
 // No frequency and no power limit is applied here: see TxTune in source.h.
 #pragma once
+#include "dect2/atv/atv_nbtv.h"
 #include "dect2/mesh/mesh_tx.h"
 #include "dect2/engine/mode_synth.h"
 #include "dect2/source/source.h"
@@ -164,6 +165,7 @@ struct TxRequest {
     std::string dest;              // APRS destination, D-STAR UR, M17 dst, FT8 report target
     std::string path;              // APRS digipeater path, e.g. WIDE1-1,WIDE2-1
     std::string file;              // .ts / .mp2 for TV, .wav for FM/AM
+    std::string logo;              // FM broadcast: the station logo sent over RDS2 (a small PNG or JPEG file)
     std::string name;              // AIS vessel name, FM RDS PS, analog TV ident, first DVB/DAB service
     std::string provider;          // DVB SDT provider / DAB ensemble
     std::string network;           // DVB network name
@@ -181,6 +183,7 @@ struct TxRequest {
     double lat = 0, lon = 0;       // AIS / APRS position
     bool reverse = false;          // RTTY: mark is the upper tone
     bool basebandSink = false;     // set by the session from the sink (TxSink::basebandOnly): the minimum rate is the mode's own bandwidth, not an SDR radio's
+    bool anyRate = false;          // set by the session from the sink (TxSink::anyRate): any sample rate is taken; what does not fit in it is filtered off
     bool carrierTune = false;      // unmodulated carrier at DC (IF centre); payload generator is bypassed. Not persisted.
     int audioSrc = 2;              // 0 microphone, 1 file (WAV/MP3), 2 1 kHz tone, 3 silence. Mic is opened only when transmitting.
     std::string audioDevice;       // empty = default input
@@ -209,6 +212,7 @@ struct TxRequest {
         const auto it = opt.find(key);
         return it == opt.end() ? def : it->second;
     }
+    double o(const std::string& key, double def) const { return o(key.c_str(), def); }   // a key built at run time ("dab.s2.kbps")
     static thread_local std::vector<std::string>* txKeyTrace;   // set by txTraceKeys (tx_params.h); nullptr otherwise
 };
 
@@ -253,6 +257,14 @@ double txRequestRate(const TxModeSpec& mode, const TxRequest& r, const TxRateLim
 // The lowest sample rate the mode works at: for a radio its generator minimum; for a baseband sink (sound card, IQ file, network) only what its
 // own bandwidth needs (SSTV about 3 kHz, C-QUAM 20 kHz), never more than the radio minimum
 double txMinRateHz(const TxModeSpec& mode, const TxRequest& r, bool baseband);
+// Narrow band TV (the "hamtv" mode's signals 2 and 3): the lines and pictures a second chosen, and the width of the signal on the air in Hz
+// (both sidebands of the picture); 0 when another signal is chosen.
+NbtvFormat txNarrowTvFormat(const TxRequest& r);
+double txNarrowTvWidthHz(const TxRequest& r);
+// Narrow band TV with its sound carrier (hamtv.nbSound): where the carrier sits from the picture carrier and how wide it is; 0 when it is off.
+// txNarrowTvWidthHz covers the picture and the sound together.
+double txNarrowTvSoundOffsetHz(const TxRequest& r);
+double txNarrowTvSoundWidthHz(const TxRequest& r);
 
 // The transmitter's radio. It is independent of the receivers: a radio a receiver (Engine) has open is refused here, in plain words, unless it is
 // genuinely full duplex (DeviceInfo::txFullDuplex: then nothing is claimed and both may use it); and a radio the transmitter holds is refused to the
@@ -320,6 +332,7 @@ private:
     std::condition_variable cvIn_, cvOut_;
     std::deque<std::vector<cf32>> q_;
     size_t maxQ_ = 8;
+    size_t block_ = 0;             // samples in a queued block: smaller at low rates, so that the queue stays a few seconds long
     std::thread gen_t_, send_t_;
     std::vector<std::string> log_;
     std::string error_;

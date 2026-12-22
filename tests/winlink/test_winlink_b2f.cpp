@@ -7,6 +7,7 @@
 // and packet length). Simulated only: no real gateway, no CMS, no radio.
 #include "winlink_harness.h"
 #include "dect2/winlink/lzhuf.h"
+#include <random>
 #include <cstdio>
 #include <cmath>
 #include <cstring>

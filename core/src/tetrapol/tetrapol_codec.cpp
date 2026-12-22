@@ -52,12 +52,11 @@ int precodeLag(int j) {
 // PAS 0001-2 6.1.5.1 / 6.2.5.1: s(k) = 1 for k = 0..6, s(k) = s(k-1) + s(k-7); S(SCR, k) = s(k + SCR), S(0, k) = 0
 const uint8_t* scrambleTable() {
     static uint8_t s[127];
-    static bool done = false;
-    if (!done) {
+    [[maybe_unused]] static const bool done = [&] {
         for (int k = 0; k < 7; k++) s[k] = 1;
         for (int k = 7; k < 127; k++) s[k] = (uint8_t)(s[k - 1] ^ s[k - 7]);
-        done = true;
-    }
+        return true;
+    }();
     return s;
 }
 

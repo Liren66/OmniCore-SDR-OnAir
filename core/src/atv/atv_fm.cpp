@@ -72,6 +72,7 @@ void AtvFmDemod::configure(double fs) {
     taps_ = atvdsp::lowpass(std::min(4.6e6, 0.46 * fv_), std::min(5.4e6, 0.54 * fv_), fs, 45, 255);
     nTaps_ = (int)((taps_.size() + 7) & ~(size_t)7);
     taps_.resize((size_t)nTaps_, 0.f);
+    if (emphLines_) emph_.configure(fs, emphLines_, false);
     reset();
 }
 
@@ -81,6 +82,7 @@ constexpr int kHilbertHalf = 15;   // the Hilbert filter has 31 taps and a delay
 
 void AtvFmDemod::reset() {
     prev_ = cf32(1, 0);
+    emph_.reset(); raw_.clear();
     phase_ = 0;
     buf_.assign((size_t)nTaps_, 0.f);
     out_.clear();
@@ -109,6 +111,9 @@ size_t AtvFmDemod::process(const cf32* x, size_t n) {
         p = x[k];
     }
     prev_ = p;
+    raw_.clear();
+    if (keepRaw_) { raw_.resize(n); for (size_t k = 0; k < n; k++) raw_[k] = cf32(d[k], 0.f); }
+    if (emphLines_) for (size_t k = 0; k < n; k++) d[k] = (float)emph_.step(d[k]);
     const size_t s = filterBlock(buf_.data(), buf_.size(), taps_.data(), nTaps_, phase_, decim_, out_);
     // forget what the next window no longer reaches back to
     const size_t drop = std::min(s, buf_.size());

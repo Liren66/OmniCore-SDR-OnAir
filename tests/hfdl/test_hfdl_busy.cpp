@@ -19,6 +19,14 @@ using namespace dect2;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
+// Poisson(mean) for mean >= 0: std::poisson_distribution needs mean > 0 (_GLIBCXX_ASSERTIONS aborts on 0). For 0 it gives 0 after one uniform draw,
+// as libstdc++ and libc++ both did, so the random stream is unchanged.
+static int poissonOrZero(double mean, std::mt19937& rng) {
+    if (mean > 0) return std::poisson_distribution<int>(mean)(rng);
+    (void)std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+    return 0;
+}
+
 struct Sky {                                   // what each band carries at a time
     std::function<double(double, int)> perMin = [](double, int) { return 0.0; };
     std::function<int(double, int)> aircraft = [](double, int) { return 0; };
@@ -43,8 +51,7 @@ struct Sim {
     explicit Sim(unsigned seed, int start = 2) : rng(seed), radioBand(start) { log.push_back({0, start}); }
     void listen(double t) {
         if (radioBand < 0) return;
-        std::poisson_distribution<int> p(std::max(0.0, sky.perMin(t, radioBand)) / 60.0);
-        const int k = p(rng);
+        const int k = poissonOrZero(std::max(0.0, sky.perMin(t, radioBand)) / 60.0, rng);
         const int na = sky.aircraft(t, radioBand);
         for (int i = 0; i < k; i++) {
             good++;

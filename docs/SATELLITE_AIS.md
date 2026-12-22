@@ -65,7 +65,7 @@ The mode costs CPU: every burst can take up to about 30 decode attempts.
 
 ## The Satellite view (AIS tab > Satellite)
 
-- **Passes:** pick the receiving satellite from the TLE store of the Passes window (View > Passes; download or paste the elements), filtered by name or NORAD number. The view lists its passes over the area of interest (the receiver position) for the next 24 hours. "Arm the passes" starts AIS in satellite mode at AOS and stops it at LOS if it started it. Every armed pass opens a pass in the statistics.
+- **Passes:** pick the receiving satellite from the TLE store of the Passes window (Receive > Passes; download or paste the elements), filtered by name or NORAD number. The view lists its passes over the area of interest (the receiver position) for the next 24 hours. "Arm the passes" starts AIS in satellite mode at AOS and stops it at LOS if it started it. Every armed pass opens a pass in the statistics.
 - **Map (the "eavesdropper" diagram):** every ship heard. Orange with a ring means a "new-type" ship, one that sent message 27; blue means the others. Size grows with the number of passes a ship was heard in. Click a pass in Statistics to see only its ships, with the satellite's ground track in yellow.
 - **Statistics:**
   - totals: receptions, ships, passes;

@@ -3,6 +3,7 @@
 
 // DRM screens: the Radio tab (the band presets, short wave and the VHF bands of DRM+, now playing, text message, time, signal summary), the services
 // list, status lamps, the analysis plots (FAC / SDC / MSC cells, channel, SNR), the Receiver tab with all telemetry and the options of the test signal.
+#include "dect2/common/incognito.h"
 #include "app.h"
 #include "dect2/ease/ease.h"
 #include <memory>
@@ -11,9 +12,13 @@
 #include "panels/journaline_view.h"
 #include "codec/speech_codec_ui.h"
 #include "dect2/drm/drm_usac_lib.h"
+#include "dect2/dab/dab_pad.h"
 #include "platform/platform.h"
 #include <algorithm>
 #include "dect2/drm/drm_schedule.h"
+#include "dect2/drm/drm_stream_rec.h"
+#include "state/recdir.h"
+#include <ctime>
 #include "ui/kit/kit.h"
 #include "dect2/common/thread_name.h"
 #include <atomic>
@@ -26,6 +31,7 @@
 #include <ctime>
 #include <deque>
 #include "drm_filter_logic.h"
+#include "dect2/common/version.h"
 
 bool freqStepArrow(const char* id, ImGuiDir dir);
 
@@ -44,7 +50,10 @@ struct State {
     int dataSel = -1;                 // short id of the data service shown instead of the audio one, -1 none
     gfx::Image* img = nullptr;        // the slide show picture of that service
     uint64_t imgSeq = 0;
-    int imgShort = -1;
+    int imgShort = -1, imgCarrier = 0;
+    gfx::Image* epgLogo = nullptr;
+    uint64_t epgLogoHash = 0;
+    int epgLogoW = 0, epgLogoH = 0;
     enhui::LiveTex enh;               // the Enhance control on the slide
     int objSel = -1;                  // the object of a website / EPG service whose text is shown
     std::string objSelName;
@@ -119,6 +128,12 @@ int blockLamp(double okAt, double badAt, double window, double now) {
 
 // ---------------------------------------------------------------- tick
 
+// Use the carrier from the displayed service list, including automatic selection.
+int drmCarrier(const App& a) {
+    for (const auto& c : a.rx.wide) if (c.selected) return c.id;
+    return 0;
+}
+
 void tick(App& a) {
     const bool run = a.engine.running();
     if (run && a.rx.standard == kStd) {
@@ -135,10 +150,11 @@ void tick(App& a) {
     }
     if (run && (!S.wasRunning || S.sel != S.pushedSel)) { a.engine.drm().selectService(S.sel); S.pushedSel = S.sel; }
     S.wasRunning = run;
-    if (run && a.rx.standard == kStd) {   // slide show pictures go to the gallery (View > Images), every one that completes
+    if (run && a.rx.standard == kStd) {   // slide show pictures go to the gallery (Decode > Recordings > Images), every one that completes
         int sid = 0;
         dect2::DrmSlide sl;
-        while (a.engine.drm().takeSlide(sid, sl)) {
+        const int carrier = drmCarrier(a);
+        while (a.engine.withDrmReceiver(carrier, [&](dect2::DrmReceiver& rx) { return rx.takeSlide(sid, sl); })) {
             if (sl.w <= 0 || sl.h <= 0 || sl.rgba.size() < (size_t)sl.w * (size_t)sl.h * 4) continue;
             gallery::Meta gm;
             gm.detail = sl.caption.empty() ? sl.name : sl.caption;
@@ -170,9 +186,9 @@ void kvRow(const App& a, const char* k, const std::string& v, float x = 110.f) {
 
 std::string bytesText(uint64_t n) { char b[32]; if (n >= 10240) snprintf(b, sizeof b, "%.1f kB", n / 1024.0); else snprintf(b, sizeof b, "%llu B", (unsigned long long)n); return b; }
 
-void slideImage(const dect2::DrmDataView& v) {
+void slideImage(const dect2::DrmDataView& v, int carrier) {
     if (v.slide.seq == 0) return;
-    if (S.imgSeq != v.slide.seq || S.imgShort != v.shortId) {
+    if (S.imgSeq != v.slide.seq || S.imgShort != v.shortId || S.imgCarrier != carrier) {
         delete S.img; S.img = nullptr;
         if (gGfx && v.slide.w > 0 && v.slide.h > 0 && v.slide.rgba.size() >= (size_t)v.slide.w * (size_t)v.slide.h * 4) {
             S.img = gGfx->createImage(v.slide.w, v.slide.h, 0xFF000000u);
@@ -180,17 +196,42 @@ void slideImage(const dect2::DrmDataView& v) {
             S.enh.e.setSource("DRM slide show");
             S.enh.feed(reinterpret_cast<const uint32_t*>(v.slide.rgba.data()), v.slide.w, v.slide.h, true);
         }
-        S.imgSeq = v.slide.seq; S.imgShort = v.shortId;
+        S.imgSeq = v.slide.seq; S.imgShort = v.shortId; S.imgCarrier = carrier;
     }
+}
+
+// The services of the multiplex as buttons: the list of them is in a pane of its own that is folded or far away in some layouts, and a signal
+// with two programmes then looked as if it had one. Nothing is drawn for a single service.
+void serviceButtons(const DrmTelemetry& t) {
+    if (t.services.size() < 2) return;
+    const DrmService* cur = playing(t);
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    bool first = true;
+    for (const auto& s : t.services) {
+        const std::string name = serviceName(s);
+        const float bw = ImGui::CalcTextSize(name.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+        if (!first && ImGui::GetItemRectMax().x + 4 * gUi + bw <= right) ImGui::SameLine(0, 4 * gUi);
+        first = false;
+        const bool on = s.audio ? (cur && cur->shortId == s.shortId && S.dataSel < 0) : S.dataSel == s.shortId;
+        ImGui::PushID(s.shortId);
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::SmallButton((name + "##svcb").c_str())) { if (s.audio) { S.sel = s.shortId; S.dataSel = -1; } else S.dataSel = s.shortId; }
+        if (on) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", serviceFacts(s).c_str());
+        ImGui::PopID();
+    }
+    ImGui::Spacing();
 }
 
 void dataPanel(App& a, float w, float h, const DrmService& s) {
     using namespace dect2;
     DrmDataView v;
-    const bool have = a.engine.drm().dataView(s.shortId, v);
+    const int carrier = drmCarrier(a);
+    const bool have = a.engine.withDrmReceiver(carrier, [&](DrmReceiver& rx) { return rx.dataView(s.shortId, v); });
     ImGui::BeginChild("##drm_data", ImVec2(w, h), ImGuiChildFlags_Borders);
+    serviceButtons(a.rx.drm);
     ImGui::PushFont(a.ui, 26.f);
-    ImGui::TextColored(pal::dev() ? pal::accent() : ImVec4(0.55f, 0.80f, 1.f, 1), "%s", serviceName(s).c_str());
+    ImGui::TextColored(pal::accent(), "%s", serviceName(s).c_str());
     ImGui::PopFont();
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s: %s", s.appName.empty() ? "data service" : s.appName.c_str(), s.appMode.empty() ? "waiting for the application information" : s.appMode.c_str());
@@ -208,7 +249,7 @@ void dataPanel(App& a, float w, float h, const DrmService& s) {
     } else if (!v.decoded) {
         ImGui::TextColored(kWarn, "%s: this application is not decoded. The packets are counted below.", v.appName.c_str());
     } else if (v.userApp == 0x002) {
-        slideImage(v);
+        slideImage(v, carrier);
         if (v.slide.seq == 0) ImGui::TextDisabled("no picture received yet (the carousel sends one object after the other)");
         else if (S.img) {
             const float sc = std::max(0.1f, std::min(std::min((ImGui::GetContentRegionAvail().x - 4 * gUi) / (float)v.slide.w, std::max(80.f * gUi, h * 0.45f) / (float)v.slide.h), 8.f));
@@ -228,7 +269,7 @@ void dataPanel(App& a, float w, float h, const DrmService& s) {
             if (!v.slide.trigger.empty()) kvRow(a, "trigger time", v.slide.trigger);
             if (!v.slide.clickUrl.empty()) kvRow(a, "link", v.slide.clickUrl + "  (shown only, never opened)");
             if (!v.slide.altUrl.empty()) kvRow(a, "alternative", v.slide.altUrl);
-            snprintf(b, sizeof b, "%llu picture%s received; every picture is saved to View > Images", (unsigned long long)v.slide.seq, v.slide.seq == 1 ? "" : "s");
+            snprintf(b, sizeof b, "%llu picture%s received; every picture is saved to Decode > Recordings > Images", (unsigned long long)v.slide.seq, v.slide.seq == 1 ? "" : "s");
             ImGui::TextDisabled("%s", b);
         }
     } else if (v.userApp == 0x004) {
@@ -236,7 +277,7 @@ void dataPanel(App& a, float w, float h, const DrmService& s) {
         kvRow(a, "TPEG", b);
         ImGui::TextDisabled("Traffic and travel messages are identified and counted; the TPEG content (TS 102 818) is not decoded.");
     } else {   // 0x003 broadcast website, 0x007 EPG: the object list
-        ImGui::TextDisabled(v.userApp == 0x003 ? "Web pages are shown as text: nothing is rendered or run, links are not followed." : "EPG files in the clear (XML) are shown as text; binary coded ones are only listed.");
+        ImGui::TextDisabled(v.userApp == 0x003 ? "Web pages are shown as text: nothing is rendered or run, links are not followed." : "Programme information is shown in the Radio tab. XML files can also be read here.");
         if (v.objects.empty()) ImGui::TextDisabled("no object received yet");
         else if (ImGui::BeginTable("##drm_obj", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, std::max(70.f * gUi, h * 0.28f)))) {
             ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 3.f);
@@ -279,6 +320,116 @@ void dataPanel(App& a, float w, float h, const DrmService& s) {
     ImGui::EndChild();
 }
 
+// #893: recording the service being heard. The decoded sound is the record button beside the volume. Here, as broadcast: the xHE-AAC
+// stream itself in an .m4a file, not encoded again (the AAC of DRM is a variant that other programs cannot play, so only xHE-AAC).
+static void drmRecording(App& a, const DrmService& s) {
+    sectionHeader(Ic::Record, "Recording");
+    kit::recordingsButton("drm", "drm-recordings");
+    auto name = [&](const char* ext) {
+        std::string n = s.label.empty() ? std::string("drm") : s.label;
+        for (char& c : n) if (!(std::isalnum((unsigned char)c) || c == '-' || c == '_' || (unsigned char)c >= 0x80)) c = '_';
+        const std::time_t now = std::time(nullptr);
+        char ts[32];
+        std::strftime(ts, sizeof ts, "%Y%m%d_%H%M%S", std::localtime(&now));
+        std::error_code ec;
+        const std::string dir = recordingsSub("drm-recordings");
+        std::filesystem::create_directories(dir, ec);
+        return dir + "/" + n + "_" + ts + ext;
+    };
+    static std::string err;
+    dect2::drm::XheRecorder& xr = dect2::drm::XheRecorder::instance();
+    const bool xhe = s.codecText.find("xHE") != std::string::npos;
+    const dect2::drm::StreamRecStats xs = xr.stats();
+    if (!xs.active) {
+        ImGui::BeginDisabled(!xhe);
+        if (ImGui::Button("Record as broadcast (xHE-AAC .m4a)")) { if (!xr.start(name(".m4a"), err)) a.engine.log("DRM recording: " + err); else err.clear(); }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", xhe ? "Saves the xHE-AAC stream as received, not encoded again, in an .m4a file (players need an xHE-AAC decoder, e.g. VLC with FFmpeg 7 or newer)."
+                                        : "Only xHE-AAC services: the AAC of DRM is a variant other programs cannot play. The record button beside the volume saves the sound.");
+    } else {
+        if (ImGui::Button("Stop##drmxhe")) xr.stop();
+        ImGui::SameLine();
+        ImGui::Text("%02d:%02d   %.2f MB%s", (int)xs.seconds / 60, (int)xs.seconds % 60, (double)xs.bytes / 1e6, xs.writing ? "" : "   waiting for the stream");
+    }
+    if (!xs.active && !xs.error.empty()) kit::warnLine(3, ("The stream recording ended: " + xs.error).c_str(), true);
+    if (!err.empty()) kit::warnLine(3, err.c_str(), true);
+    ImGui::Spacing();
+}
+
+std::string guideTime(int64_t timestamp) {
+    const std::time_t time = static_cast<std::time_t>(timestamp);
+    std::tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &time) != 0) return "";
+#else
+    if (!localtime_r(&time, &local)) return "";
+#endif
+    char text[32];
+    return std::strftime(text, sizeof text, "%m-%d %H:%M", &local) ? text : "";
+}
+
+void programmeGuide(App& a, const DrmService& service) {
+    dect2::DrmEpgView guide;
+    const bool have = a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) {
+        return rx.epgView(service.shortId, service.id & 0xFFFFFF, guide);
+    });
+    if (!have) return;
+    sectionHeader(Ic::Clock, "Programme guide");
+    if (guide.expectedObjects > 0) ImGui::TextDisabled("MOT objects %d/%d", guide.receivedObjects, guide.expectedObjects);
+    if (!guide.serviceName.empty()) ImGui::TextUnformatted(guide.serviceName.c_str());
+    if (S.epgLogoHash != guide.logoHash) {
+        delete S.epgLogo;
+        S.epgLogo = nullptr;
+        S.epgLogoHash = guide.logoHash;
+        std::vector<uint8_t> rgba;
+        if (gGfx && !guide.logo.empty() &&
+            dect2::decodeSlideImage(guide.logo.data(), guide.logo.size(), guide.logoSubtype,
+                                    S.epgLogoW, S.epgLogoH, rgba)) {
+            S.epgLogo = gGfx->createImage(S.epgLogoW, S.epgLogoH, 0xFF000000u);
+            if (S.epgLogo) S.epgLogo->update(0, 0, S.epgLogoW, S.epgLogoH,
+                                             reinterpret_cast<const uint32_t*>(rgba.data()));
+        }
+    }
+    if (S.epgLogo) {
+        const float scale = std::min(ImGui::GetContentRegionAvail().x / S.epgLogoW, 72.f * gUi / S.epgLogoH);
+        if (scale > 0) ImGui::Image(S.epgLogo->texture(), ImVec2(S.epgLogoW * scale, S.epgLogoH * scale));
+    }
+    if (guide.programmes.empty()) {
+        ImGui::TextDisabled("Waiting for the programme schedule");
+        return;
+    }
+    const int64_t now = std::time(nullptr);
+    const dect2::DrmEpgProgramme* playing = nullptr;
+    const dect2::DrmEpgProgramme* next = nullptr;
+    for (const auto& programme : guide.programmes) {
+        if (programme.start > now) { next = &programme; break; }
+        playing = &programme;
+    }
+    if (playing && ((playing->duration > 0 && now - playing->start >= playing->duration) ||
+                    (playing->duration == 0 && !next))) playing = nullptr;
+    if (playing) kvRow(a, "Now", playing->title);
+    if (next) kvRow(a, "Next", guideTime(next->start) + "  " + next->title);
+    if (ImGui::TreeNode("Schedule (local time)")) {
+        if (ImGui::BeginTable("##drm_epg", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 180.f * gUi))) {
+            ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("12-31 23:59").x + 6 * gUi);
+            ImGui::TableSetupColumn("Programme", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            for (const auto& programme : guide.programmes) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(guideTime(programme.start).c_str());
+                ImGui::TableNextColumn();
+                if (&programme == playing) ImGui::TextColored(pal::accent(), "%s", programme.title.c_str());
+                else ImGui::TextUnformatted(programme.title.c_str());
+                if (!programme.description.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", programme.description.c_str());
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TreePop();
+    }
+}
+
 void nowPlaying(App& a, float w, float h) {
     const DrmTelemetry& t = a.rx.drm;
     const bool on = live(a);
@@ -295,8 +446,9 @@ void nowPlaying(App& a, float w, float h) {
         ImGui::EndChild();
         return;
     }
+    serviceButtons(t);
     ImGui::PushFont(a.ui, 26.f);
-    ImGui::TextColored(pal::dev() ? pal::accent() : ImVec4(0.55f, 0.80f, 1.f, 1), "%s", serviceName(*s).c_str());
+    ImGui::TextColored(pal::accent(), "%s", serviceName(*s).c_str());
     ImGui::PopFont();
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", s->audio ? "audio service" : s->appName.empty() ? "data service" : (s->appName + ", " + s->appMode).c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
@@ -319,6 +471,8 @@ void nowPlaying(App& a, float w, float h) {
     if (s->conditionalAccess) ImGui::TextColored(kWarn, "Conditional access is flagged: the stream may be scrambled.");
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
+    drmRecording(a, *s);
+    programmeGuide(a, *s);
     sectionHeader(Ic::Radio, "Text message");
     ImGui::PushTextWrapPos(0);
     if (!s->textMessage) ImGui::TextDisabled("this service sends none");
@@ -361,11 +515,13 @@ void presets(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Bands"); flowNext(6 * gUi);
     static const struct { const char* name; double mhz; const char* tip; } kP[] = {
+        {"MW", 0.999, "DRM30, medium wave (531 - 1602 kHz; 530 - 1700 kHz in the Americas), on the 9 kHz raster: many DRM stations in India and China"},
         {"SW 49 m", 6.05, "DRM30, short wave 49 m band (5.9 - 6.2 MHz)"},
         {"SW 41 m", 7.325, "DRM30, short wave 41 m band (7.2 - 7.45 MHz)"},
         {"SW 31 m", 9.5, "DRM30, short wave 31 m band (9.4 - 9.9 MHz)"},
         {"SW 25 m", 11.65, "DRM30, short wave 25 m band (11.6 - 12.1 MHz)"},
         {"SW 19 m", 15.1, "DRM30, short wave 19 m band (15.1 - 15.8 MHz)"},
+        {"SW 16 m", 17.6, "DRM30, short wave 16 m band (17.48 - 17.9 MHz)"},
         {"VHF I", 47.1, "DRM+, VHF band I (47 - 68 MHz)"},
         {"VHF II", 87.6, "DRM+, VHF band II (87.5 - 108 MHz), next to the FM stations"},
         {"VHF III", 174.1, "DRM+, VHF band III (174 - 240 MHz), between the DAB blocks"},
@@ -502,7 +658,7 @@ void startFetch() {
         std::string html;
         if (ok) { std::ifstream f(std::filesystem::u8path(tmp), std::ios::binary); std::stringstream ss; ss << f.rdbuf(); html = ss.str(); }
         std::error_code ec;
-        std::filesystem::remove(std::filesystem::u8path(tmp), ec);
+        dect2::saveRemove(std::filesystem::u8path(tmp), ec);
         std::lock_guard<std::mutex> lk(job->mu);
         if (!ok || html.empty()) { job->msg = "the download did not work (offline, or the site did not answer)"; job->state = 3; return; }
         job->html = std::move(html);
@@ -522,7 +678,7 @@ void pollFetch() {
         std::string err;
         if (ds::parsePage(T.job->html, ns, err)) {
             T.s = std::move(ns);
-            std::ofstream f(std::filesystem::u8path(cachePath()), std::ios::binary | std::ios::trunc);
+            dect2::SaveStream f(std::filesystem::u8path(cachePath()), std::ios::binary | std::ios::trunc);
             f << T.job->html;
             T.fileDate = fileDateOf(cachePath());
             T.msg = tr("Schedule updated.");
@@ -619,7 +775,19 @@ void panel(App& a) {
 }  // namespace sched
 std::string schedOnAirNameAt(double khz) { return sched::onAirNameAt(khz); }
 
+static void alarmBanner(const App& a) {
+    const DrmTelemetry& t = a.rx.drm;
+    if (!live(a) || (!t.alarm && t.announcements.empty())) return;
+    std::string w;
+    for (const auto& n : t.announcements) w += (w.empty() ? "" : ", ") + n;
+    ImGui::PushTextWrapPos(0);
+    if (t.alarm) ImGui::TextColored(kBad, "ALARM: this broadcast signals an emergency announcement%s%s", w.empty() ? "" : " (", w.empty() ? "" : (w + ")").c_str());
+    else ImGui::TextColored(kWarn, "Announcement: %s", w.c_str());
+    ImGui::PopTextWrapPos();
+}
+
 void tab(App& a) {
+    alarmBanner(a);
     presets(a);
     findDrm(a);
     sched::panel(a);
@@ -882,7 +1050,7 @@ void receiver(App& a) {
     auto kf = [&](const char* k, const char* fmt, auto... v) { snprintf(b, sizeof b, fmt, v...); kvRow(a, k, b, 150); };
     sectionHeader(Ic::Chip, "Receiver");
     {
-        static const char* cf[] = {"off (all 48 kHz)", "10 kHz channel", "20 kHz channel"};
+        static const char* cf[] = {"automatic", "10 kHz channel", "20 kHz channel"};
         ImGui::TextDisabled("%s", tr("Channel filter")); ImGui::SameLine(150 * gUi);
         int v = S.chanFilter;
         ImGui::SetNextItemWidth(160 * gUi);
@@ -895,11 +1063,27 @@ void receiver(App& a) {
     kv("state", t.holding ? "holding through a fade (frequency, timing and clock frozen)" : stateText(t.state));
     kv("status", t.status.empty() ? "-" : t.status);
     if (!t.sdcExtra.altFreq.empty()) { char b[64]; snprintf(b, sizeof b, "%zu lists, first %d kHz", t.sdcExtra.altFreq.size(), t.sdcExtra.altFreq[0].freqKhz.empty() ? 0 : t.sdcExtra.altFreq[0].freqKhz[0]); kv("alternative frequencies", b); }
-    if (!t.sdcExtra.schedules.empty()) { char b[64]; snprintf(b, sizeof b, "%zu slots (start %02d:%02d UTC)", t.sdcExtra.schedules.size(), t.sdcExtra.schedules[0].startMin / 60, t.sdcExtra.schedules[0].startMin % 60); kv("schedule", b); }
-    if (!t.sdcExtra.regions.empty()) { char b[64]; snprintf(b, sizeof b, "%zu areas (first %d, %d deg)", t.sdcExtra.regions.size(), t.sdcExtra.regions[0].latDeg, t.sdcExtra.regions[0].lonDeg); kv("regions", b); }
-    if (!t.sdcExtra.announcements.empty()) kv("announcements", std::to_string(t.sdcExtra.announcements.size()) + " signalled");
-    if (!t.sdcExtra.packetFec.empty()) kv("packet FEC", "signalled (R " + std::to_string(t.sdcExtra.packetFec[0].r) + ", C " + std::to_string(t.sdcExtra.packetFec[0].c) + ")");
-    if (!t.sdcExtra.ca.empty()) kv("conditional access", std::to_string(t.sdcExtra.ca.size()) + " entries");
+    for (const auto& r : t.regionTexts) kv("region", r);
+    {
+        static const char* dn[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+        for (const auto& x : t.sdcExtra.schedules) {
+            std::string days;
+            for (int d = 0; d < 7; d++) if (x.dayCode & (0x40 >> d)) days += (days.empty() ? "" : ", ") + std::string(dn[d]);
+            char sb[160]; snprintf(sb, sizeof sb, "id %d: %s, from %02d:%02d UTC for %d min", x.id, days.empty() ? "no day" : days.c_str(), x.startMin / 60, x.startMin % 60, x.durationMin);
+            kv("schedule", sb);
+        }
+    }
+    for (const auto& x : t.sdcExtra.announcements) {
+        std::string sup, sw;
+        for (const auto& n : dect2::drm::announcementNames(x.support)) sup += (sup.empty() ? "" : ", ") + n;
+        for (const auto& n : dect2::drm::announcementNames(x.switching)) sw += (sw.empty() ? "" : ", ") + n;
+        kv("announcements", "supported: " + (sup.empty() ? std::string("none") : sup) + "; on now: " + (sw.empty() ? std::string("none") : sw));
+    }
+    for (const auto& x : t.sdcExtra.packetFec) kv("packet FEC", "stream " + std::to_string(x.streamId) + ", R " + std::to_string(x.r) + ", C " + std::to_string(x.c) + ", packet length " + std::to_string(x.packetLen));
+    for (const auto& x : t.sdcExtra.ca) { std::string h; for (size_t i = 0; i < x.info.size() && i < 16; i++) { char hb[8]; snprintf(hb, sizeof hb, "%02X ", x.info[i]); h += hb; } kv("conditional access", std::string("service ") + std::to_string(x.shortId + 1) + (x.audio ? ", audio" : "") + (x.data ? ", data" : "") + (h.empty() ? "" : ": " + h)); }
+    for (const auto& u : t.unknownEntities) kv("other SDC data", u);
+    if (t.numServicesCode >= 0) kf("services signalled", "%d audio, %d data (code %d)", t.numAudioServices, t.numDataServices, t.numServicesCode);
+    kv("FAC", std::string(t.facEnhancement ? "enhancement" : "base") + " layer, toggle " + (t.facToggle ? "1" : "0"));
     kf("level", "%.1f dBFS in the %s channel", t.levelDbfs, t.mode == 4 ? "192 kHz" : "48 kHz");
     kf("quality", "%.0f %%", t.quality * 100.0);
     sectionHeader(Ic::Wave, "Signal");
@@ -951,7 +1135,9 @@ void receiver(App& a) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%06X  %s%s%s", s.id & 0xFFFFFF, serviceFacts(s).c_str(), s.codecText.empty() ? "" : ", ", s.codecText.c_str());
         ImGui::PopTextWrapPos();
-        if (s.conditionalAccess) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(kWarn, "CA"); }
+        if (s.conditionalAccess) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(kWarn, s.audioCa && s.dataCa ? "CA audio+data" : s.audioCa ? "CA audio" : "CA data"); }
+        if (s.alarm) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(kBad, "ALARM"); }
+        if (!s.text.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("    %s", s.text.c_str()); ImGui::PopTextWrapPos(); }
     }
     if (a.engine.drm().hasJournaline()) {
         static JlViewState jv;
@@ -962,7 +1148,7 @@ void receiver(App& a) {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("AAC with SBR or parametric stereo: only the AAC core plays (no SBR for 960-sample frames in the audio library), so the sound is band-limited and mono for PS services.");
     ImGui::TextDisabled("xHE-AAC: some streams need the optional libfdk-aac (install it yourself, OnAir SDR loads it at run time and never ships it); the state above says whether it is used. See docs/CODECS.md, section AAC, xHE-AAC.");
-    ImGui::TextDisabled("Data services: the MOT slide show, MOT broadcast website, EPG, TPEG and Journaline applications are decoded (the website as text, EPG and TPEG listed and counted only). Not decoded: stream mode data, single packet mode, compressed MOT directories, scrambled MOT bodies, other applications (named only), alternative frequency applications and hierarchical mappings. DRM+ with unequal error protection is untested.");
+    ImGui::TextDisabled("Data services: the MOT slide show, MOT broadcast website, EPG, TPEG and Journaline applications are decoded (the website as text, EPG in the programme guide, TPEG identified and counted). Not decoded: stream mode data, single packet mode, compressed MOT directories, scrambled MOT bodies, other applications (named only), alternative frequency applications and hierarchical mappings. DRM+ with unequal error protection is untested.");
     ImGui::TextDisabled("DRM+ (mode E, 100 kHz) needs a radio rate of at least 100 ksps. Below 30 MHz a HackRF needs an upconverter or a long antenna.");
     ImGui::PopTextWrapPos();
     ImGui::EndChild();

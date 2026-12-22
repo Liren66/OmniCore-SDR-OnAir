@@ -116,7 +116,7 @@ uint64_t editDialogs() {
             }
             ImGui::EndCombo();
         }
-        label(tr("Sample rate (kHz)")); ImGui::InputDouble("##mrate", &e.rateKhz, 0, 0, "%.3f");
+        label(tr("Sample rate (kHz)")); ImGui::InputDouble("##mrate", &e.rateKhz, 0, 0, e.rateKhz == 0 ? "Auto" : "%.3f");   // 0 is the mode's own rate: say so, not 0.000
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("0 keeps the mode's own rate (Auto)"));
         label(tr("Bandwidth (kHz)")); ImGui::InputDouble("##mbw", &e.bwKhz, 0, 0, "%.3f");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Informative: the channel width at the time. The mode's own width options are in the options below."));
@@ -128,8 +128,12 @@ uint64_t editDialogs() {
             ImGui::SameLine(); ImGui::Checkbox("Amp##mamp", &e.m.amp);
             ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputDouble("dB##mgain", &e.m.gainDb, 0, 0, "%.1f");
         }
-        label(tr("Options")); ImGui::InputTextMultiline("##mopts", e.opts, sizeof e.opts, ImVec2(w, 62 * gUi));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...)."));
+        // the mode's raw settings (fmChanKhz=0 ...) are for the few who edit them: folded until opened
+        if (ImGui::TreeNode(trw("Options##meditopts"))) {
+            ImGui::InputTextMultiline("##mopts", e.opts, sizeof e.opts, ImVec2(w, 62 * gUi));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...)."));
+            ImGui::TreePop();
+        }
         label(tr("Group")); ImGui::InputText("##mgroup", e.group, sizeof e.group);
         {
             const std::vector<std::string> g = memoryBank().groups();

@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+#
+# The Linux release packages (.deb, portable .tar.gz, AppImage; x86_64 and arm64) and their debug symbols, as artifacts of the calling run:
+# linux-<arch> and symbols_v<version>_linux-<arch>. Compile once (5.4, docs/CI-FAST.md): ci.yml's release check (scope=full long=true)
+# calls this on the commit, and release.yml calls it with from_run = that run, so the release packages the programs CI already built
+# instead of compiling all of them again. Both callers run this same file, so the compiler, flags and version are the same by construction.
+name: Release Linux build
+on:
+  workflow_call:
+    inputs:
+      ver:
+        description: "the version baked in (ONAIR_VERSION); empty = the one of CMakeLists.txt"
+        type: string
+        default: ""
+      src:
+        description: "git ref to build; empty = the ref of the calling run"
+        type: string
+        default: ""
+      from_run:
+        description: "a run of this repository whose linux-<arch> and symbols_v<ver>_linux-<arch> artifacts (built by this workflow on the same commit) are taken instead of compiling"
+        type: string
+        default: ""
+
+jobs:
+  ver:
+    name: Linux version
+    runs-on: ubuntu-24.04
+    outputs:
+      ver: ${{ steps.v.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.src }}" }
+      - id: v
+        env: { VER_IN: "${{ inputs.ver }}" }
+        run: |
+          base=$(grep -m1 'project(' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+          echo "ver=${VER_IN:-$base}" >> "$GITHUB_OUTPUT"; echo "version ${VER_IN:-$base}"
+
+  linux-parts:
+    name: Linux ${{ matrix.arch }} compile ${{ matrix.part }}/5
+    needs: ver
+    if: inputs.from_run == ''
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}   # the package's runner (the oldest supported Ubuntu)
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { arch: [x86_64, arm64], part: [1, 2, 3, 4, 5] } }
+    env:
+      ONAIR_RELEASE: "ON"   # a part that cannot be built (AccessKit) fails the release build instead of being left out (CMakeLists.txt)
+      ONAIR_DEBUG_SYMBOLS: "ON"   # -g1 and the target debug_symbols_zip (CMakeLists.txt): the symbols for the debug dumps
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 1G   # one full build (docs/CI-FAST.md "Cache budget")
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPILERCHECK: content   # not the file date: it differs from runner to runner, and the package then compiled everything again
+      CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the parts and the package share (tools/ci_pch_sum.py)
+      CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.src }}" }
+      - uses: ./.github/actions/release-setup
+        with: { plat: linux, arch: "${{ matrix.arch }}" }
+      - name: Restore the release warm cache (the nightly run's, from main)
+        uses: actions/cache/restore@v6
+        with: { path: .ccache, key: "ccache-release-linux-${{ matrix.arch }}-${{ github.run_id }}", restore-keys: "ccache-release-linux-${{ matrix.arch }}-" }
+      - name: Compile part ${{ matrix.part }}/5
+        env: { ONAIR_PREBUILD_PART: "${{ matrix.part }}/5", ONAIR_PART_CACHE: "${{ github.workspace }}/.ccache-part" }
+        run: tools/package/build_linux_release.sh "${{ needs.ver.outputs.ver }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: "relpart-linux-${{ matrix.arch }}-${{ matrix.part }}", path: .ccache-part, retention-days: 1, compression-level: 0, if-no-files-found: warn, include-hidden-files: true }
+
+  linux:
+    name: Linux ${{ matrix.arch }} packages
+    needs: [ver, linux-parts]
+    if: ${{ !cancelled() && needs.ver.result == 'success' && needs.linux-parts.result != 'failure' }}
+    runs-on: ${{ matrix.os }}
+    env:
+      ONAIR_RELEASE: "ON"   # a part that cannot be built (AccessKit) fails the release build instead of being left out (CMakeLists.txt)
+      ONAIR_DEBUG_SYMBOLS: "ON"   # -g1 and the target debug_symbols_zip (CMakeLists.txt): the symbols for the debug dumps
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 1G   # one full build (docs/CI-FAST.md "Cache budget")
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPILERCHECK: content   # not the file date: it differs from runner to runner, and the package then compiled everything again
+      CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the parts and the package share (tools/ci_pch_sum.py)
+      CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+    strategy:
+      fail-fast: false   # the other architecture keeps building
+      matrix:
+        include:
+          # built on the oldest Ubuntu that is still supported: a program built on an old system runs on newer ones
+          - { arch: x86_64, os: ubuntu-22.04 }
+          - { arch: arm64, os: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.src }}" }   # empty = the ref of the run; the nightly warm-up builds the newest integ-<number>
+      - name: "Take the programs CI already built and tested (compile once: run ${{ inputs.from_run }})"
+        if: inputs.from_run != ''
+        uses: actions/download-artifact@v8
+        with: { name: "linux-${{ matrix.arch }}", path: build, run-id: "${{ inputs.from_run }}", github-token: "${{ github.token }}" }
+      - name: "Take the debug symbols of the same build (run ${{ inputs.from_run }})"
+        if: inputs.from_run != ''
+        uses: actions/download-artifact@v8
+        with: { name: "symbols_v${{ needs.ver.outputs.ver }}_linux-${{ matrix.arch }}", path: build, run-id: "${{ inputs.from_run }}", github-token: "${{ github.token }}" }
+      - name: Compile once
+        if: inputs.from_run != ''
+        run: |
+          echo "::notice::Linux ${{ matrix.arch }}: packages of CI run ${{ inputs.from_run }} taken, nothing compiled (compile once, docs/CI-FAST.md)"
+          ls -l build
+          tools/release/retry.sh tools/release/apt_update.sh   # the smoke test below installs xvfb (release-setup, skipped here, did this)
+      - uses: ./.github/actions/release-setup
+        if: inputs.from_run == ''
+        with: { plat: linux, arch: "${{ matrix.arch }}" }
+      - name: Restore the release warm cache (the nightly run's, from main)
+        if: inputs.from_run == ''
+        uses: actions/cache/restore@v6
+        with: { path: .ccache, key: "ccache-release-linux-${{ matrix.arch }}-${{ github.run_id }}", restore-keys: "ccache-release-linux-${{ matrix.arch }}-" }
+      - name: Download the compile parts
+        if: inputs.from_run == ''
+        uses: actions/download-artifact@v8
+        with: { pattern: "relpart-linux-${{ matrix.arch }}-*", path: relparts }
+      - name: Read the compile parts (read-only ccache stores; the build below is then hits and links)
+        if: inputs.from_run == ''
+        run: |
+          R=""; for d in relparts/*/; do [ -d "$d" ] && R="$R file://$PWD/${d%/}|read-only=true"; done
+          { echo "CCACHE_REMOTE_STORAGE=${R# }"; echo "CCACHE_SECONDARY_STORAGE=${R# }"; } >> "$GITHUB_ENV"; echo "parts:${R:- none}"
+      - name: Build
+        if: inputs.from_run == ''
+        run: tools/package/build_linux_release.sh "${{ needs.ver.outputs.ver }}"
+      - name: Drop what this build did not use (the saved caches share the repository's 10 GB)
+        if: success() && github.event_name == 'schedule' && inputs.from_run == ''
+        run: ccache --evict-older-than 12h || true; ccache -s
+      - name: Save the release warm cache (nightly only, saved under main so every branch and tag can restore it)
+        if: success() && github.event_name == 'schedule' && inputs.from_run == ''
+        uses: actions/cache/save@v6
+        with: { path: .ccache, key: "ccache-release-linux-${{ matrix.arch }}-${{ github.run_id }}" }
+      - name: "Debug symbols (before Package: the target strips the debug sections from the programs in build/)"
+        if: inputs.from_run == ''
+        run: |
+          cmake --build build --target debug_symbols_zip
+          mv "build/symbols_v${{ needs.ver.outputs.ver }}.zip" "build/symbols_v${{ needs.ver.outputs.ver }}_linux-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols_v${{ needs.ver.outputs.ver }}_linux-${{ matrix.arch }}
+          path: build/symbols_v*_linux-*.zip
+          retention-days: ${{ github.event_name == 'schedule' && 1 || 90 }}
+          if-no-files-found: error
+      - name: Package
+        if: inputs.from_run == ''
+        run: |
+          cd build && cpack -G DEB
+          SRC="$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tools/package/make_portable_linux.sh" "$PWD" "$PWD"
+      - name: "AppImage (one file; OnAir updates it in place without root)"
+        if: inputs.from_run == ''
+        run: |
+          set -eu
+          case "$(uname -m)" in x86_64) AT=x86_64 ;; aarch64) AT=aarch64 ;; *) echo "no appimagetool for $(uname -m)"; exit 1 ;; esac
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-$AT.AppImage"
+          chmod +x /tmp/appimagetool
+          printf '#!/bin/sh\nexec /tmp/appimagetool --appimage-extract-and-run "$@"\n' > /tmp/appimagetool-run; chmod +x /tmp/appimagetool-run
+          cd build && APPIMAGETOOL=/tmp/appimagetool-run "$GITHUB_WORKSPACE/tools/package/make_appimage.sh" "$PWD"/onair-*-portable.tar.gz "$PWD"
+      - name: Smoke test (the portable package starts, draws one frame and exits) and size report
+        run: |
+          set -eu
+          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 xvfb libgl1-mesa-dri
+          T=$(ls build/onair-*-portable.tar.gz); mkdir -p smoke && tar xzf "$T" -C smoke
+          D=$(ls -d smoke/onair-*-portable)
+          export HOME="$PWD/smoke/home"; mkdir -p "$HOME"
+          timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" "$D/bin/onair" --hidden --mute --no-first-run --shot "$PWD/smoke/shot.png"
+          test "$(stat -c %s smoke/shot.png)" -gt 10000
+          dpkg-deb -I build/onair_*.deb | head -12
+          { echo "### Linux ${{ matrix.arch }} sizes"; echo '```'; ls -l build/onair_*.deb build/onair-*-portable.tar.gz build/OnAir-*.AppImage; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: "linux-${{ matrix.arch }}"
+          path: "build/onair_*.deb\nbuild/onair-*-portable.tar.gz\nbuild/OnAir-*.AppImage"
+          retention-days: ${{ github.event_name == 'schedule' && 1 || 0 }}

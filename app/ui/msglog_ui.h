@@ -78,7 +78,7 @@ inline void bar(const char* id, const char* title, const std::vector<dect2::msgl
         }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Save the messages in the list to a text file (.txt or .log): time, mode, frequency, address and text. The time follows View > Time display."));
-    sameLineIf(ImGui::CalcTextSize(tr("Auto-save to file")).x + 36 * gUi, -1.f);   // wraps in a narrow pane (the Simple views)
+    sameLineIf(ImGui::CalcTextSize(tr("Auto-save to file")).x + 36 * gUi, -1.f);   // wraps in a narrow pane
     if (ImGui::Checkbox(tr("Auto-save to file"), &s.autosave)) {
         plat::prefs().setB((std::string("msglogAuto_") + id).c_str(), s.autosave);
         if (s.autosave) { s.seen.clear(); for (const auto& r : rows) s.seen.insert(rowKey(r)); s.note.clear(); }   // only messages from now on

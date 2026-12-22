@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The first-run setup and the lessons, pure part (no ImGui, no App): the goals, the antennas, the regions, a one-line note per radio,
-// the lesson table (data: add a row to add a lesson), the step checks, the saved progress, and the checkup rules (the setup summary uses them).
-// Drawn by wizard.cpp (the setup) and learn.cpp (lessons); tested by tests/app/test_learn.cpp.
+// The first-run setup, pure part (no ImGui, no App): the antennas, the regions, a one-line note per radio and the antenna tips.
+// Drawn by wizard.cpp; tested by tests/app/test_learn.cpp.
 // Texts are N_() and go through tr() when shown. House style: plain words, no exclamation marks.
 #pragma once
 #include <algorithm>
@@ -20,27 +19,8 @@
 
 namespace learn {
 
-// ---- goals: "What do you want to do?" ----
+// ---- what an antenna is wanted for (setup_logic.h maps the ticked interests to these) ----
 enum Goal { GoalListen, GoalAirband, GoalTv, GoalTrack, GoalHam, GoalSat, GoalScan, GoalExplore, GoalCount };
-
-struct GoalDef {
-    const char* label;   // N_()
-    const char* blurb;   // N_(): one line, what it means
-    const char* modeId;  // the starting mode ("fm" and "tv" are resolved per region by the app)
-};
-inline const GoalDef* goals() {
-    static const GoalDef k[GoalCount] = {
-        {N_("Listen to FM radio"), N_("Music and news from local FM stations. The easiest place to start."), "fm"},
-        {N_("Listen to aircraft (airband)"), N_("Pilots and control towers talking, between 118 and 137 MHz."), "airband"},
-        {N_("Watch TV"), N_("Free digital TV from the nearest transmitter. Needs a stronger signal than radio."), "tv"},
-        {N_("Track aircraft and ships"), N_("Planes (ADS-B) and ships (AIS) on a map, from the positions they send."), "adsb"},
-        {N_("Decode ham radio modes"), N_("FT8 and other amateur radio data modes on the short-wave bands."), "ft8"},
-        {N_("Satellites and weather images"), N_("Weather satellite pictures and satellite passes over your place."), "meteor"},
-        {N_("Scan everything"), N_("Sweep wide bands and find what is on the air near you."), "specan"},
-        {N_("Just explore"), N_("Look around the spectrum and try modes as you go."), "specan"},
-    };
-    return k;
-}
 
 // ---- antennas ----
 enum Antenna { AntWhip, AntDipole, AntDiscone, AntLoop, AntLong, AntNone, AntCount };
@@ -98,13 +78,10 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"rtl_tcp", N_("rtl_tcp: an RTL-SDR shared by another computer over the network.")},
         {"rtltcp", N_("rtl_tcp: an RTL-SDR shared by another computer over the network.")},
         {"iqstream", N_("IQ stream: the samples another program sends over the network. Receive only; the sender tunes its receiver.")},
-        {"rsa", N_("Tektronix RSA306: a USB real-time spectrum analyser, 9 kHz to 6.2 GHz, with up to 40 MHz of live bandwidth.")},
-        {"signalhound", N_("Signal Hound BB60, SP145 or SM200: a USB real-time spectrum analyser, with 27 to 40 MHz of live bandwidth.")},
         {"airspyhf", N_("Airspy HF+: a very sensitive receiver for long, medium and short wave and FM, up to 260 MHz.")},
         {"g39ddc", N_("WiNRADiO G39DDCe: a wideband receiver with a digital down-converter. Windows only; needs the G39DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
         {"g69ddc", N_("WiNRADiO G69DDCe: a wideband receiver (USB or network) with a digital down-converter. Windows only; needs the G69DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
         {"g305", N_("WiNRADiO G305e: a receiver used through its IF output (about 48 kHz wide). Windows only; needs the WRG305API library from the WiNRADiO application, see the ? in Radio settings.")},
-        {"g33ddc", N_("WiNRADiO G33DDC: a wideband USB receiver with a digital down-converter. Windows only; needs the G33DDCAPI library from the WiNRADiO application, see the ? in Radio settings.")},
         {"fobos", N_("Fobos SDR: a wideband receiver, 100 kHz to 6 GHz. Needs the radio's own library, see the ? in Radio settings.")},
         {"perseus", N_("Perseus: an HF receiver, 10 kHz to 40 MHz. Needs the libperseus-sdr library, see the ? in Radio settings.")},
         {"rfnm", N_("RFNM: a wideband radio board with one or two daughter boards, on USB or the network.")},
@@ -129,177 +106,18 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"hpsdr2", N_("ANAN or OpenHPSDR Protocol 2 radio (ANAN-7000DLE, 8000DLE, G2) on the network. Receive only.")},
         {"kiwi", N_("KiwiSDR: a short-wave receiver somewhere on the internet, shared by its owner.")},
         {"spyserver", N_("SpyServer: a radio shared by another computer over the network.")},
+        {"simtx", N_("SimTX: the radio signals a SimTX game server simulates at your station's place in its world, over the internet. Receive only.")},
         {"openwebrx", N_("OpenWebRX: a receiver shared on a web page by its owner, used through its address.")},
         {"spectran", N_("Aaronia Spectran V6: a real-time spectrum analyser radio, up to 6 GHz or more with the wide models, with a very wide view. Receive only.")},
         {"rsa", N_("Tektronix RSA306: a real-time spectrum analyser on USB 3, 9 kHz to 6.2 GHz. Needs Tektronix's RSA API library. Receive only.")},
         {"signalhound", N_("Signal Hound BB60, SP145 or SM200: a real-time spectrum analyser on USB 3 (a VSG60A: a signal generator, to transmit). Needs Signal Hound's API library.")},
         {"g33ddc", N_("WiNRADiO G33DDC: a direct-sampling receiver on USB 3 for long, medium and short wave up to 50 MHz, through the maker's library (Windows only). Receive only.")},
+        {"elad", N_("ELAD FDM-DUO: a short-wave transceiver whose USB I/Q port gives 192 kHz of spectrum. Receive only here; not yet tried on a real unit.")},
         {"hamlib", N_("A transceiver controlled over CAT, with its sound card for audio.")},
     };
     for (const R& r : k) if (b.find(r.key) != std::string::npos) return r.text;
     return N_("A software-defined radio. OnAir SDR talks to it through its driver.");
 }
-
-// ---- lessons ----
-// What a lesson waits for. The app fills an Observed each frame; the check compares it with the Observed when the lesson started.
-enum class Check {
-    Manual,         // the person presses "Got it"
-    FreqChanged,    // the frequency moved (clicked the spectrum, scrolled the digits)
-    TuneTo,         // the frequency is within tolKhz of target (target 0: the region's FM frequency)
-    TuneInBand,     // the frequency is between lo and hi
-    ModeChanged,    // another mode than at the start
-    ModeIs,         // the mode with this id (modeId)
-    GainAuto,       // automatic gain on, or the automatic gain ran
-    GainChanged,    // the gain moved, or automatic gain on
-    VolumeChanged,  // the volume or mute changed
-    Running,        // the receiver is running
-    Recording,      // an audio (or IQ) recording runs
-    SquelchChanged, // the general receiver's squelch setting changed
-    BandwidthChanged,   // the general receiver's filter width changed
-    WindowOpen,     // a window opened (Observed::windows bit `window`)
-};
-enum Window { WinMap = 1, WinPasses = 2, WinSweep = 4 };
-// A button in the lesson that does the step for the person (they still see where it is).
-enum class Help { None, StartRadio, SetMode, TuneTarget, AutoGain, OpenMap, OpenPasses, OpenSweep };
-
-struct Lesson {
-    const char* id;        // stable: the saved progress
-    const char* title;     // N_()
-    const char* text;      // N_(): what to do; one or two short paragraphs
-    const char* anchor;    // the part of the window to light up (tourMark ids), "" for none
-    Check check;
-    double target, tolKhz, lo, hi;   // TuneTo: target (0: the region's FM) and tolerance; TuneInBand: lo..hi in MHz
-    const char* modeId;    // ModeIs, and Help::SetMode
-    int window;            // WindowOpen
-    Help help;
-    const char* helpLabel; // N_(): the button text
-    const char* done;      // N_(): said when the check passes; may hold one %.3f (the frequency in MHz)
-    int goalMask;          // 0: a basic lesson for everybody; else the goals (1 << Goal) it belongs to
-};
-inline const Lesson* lessons(int* n) {
-    constexpr int kAll = 0;
-    static const Lesson k[] = {
-        // the basics, in order
-        {"start", N_("Start the receiver"), N_("The round button at the top left starts and stops the receiver. Nothing is received while it is stopped."),
-         "freq", Check::Running, 0, 0, 0, 0, nullptr, 0, Help::StartRadio, N_("Start it for me"), N_("Well done. The receiver is running."), kAll},
-        {"waterfall", N_("Read the waterfall"), N_("The top graph is the spectrum: left is lower frequency, right is higher, up is a stronger signal. Below it the waterfall shows the same over time, newest at the top.\nA signal is a bright bump or stripe that stands out from the grainy noise floor. A steady stripe is a broadcast; short dashes are bursts of data or speech."),
-         "spectrum", Check::Manual, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Good. You know how to spot a signal."), kAll},
-        {"click", N_("Tune by clicking"), N_("Click a bright stripe in the spectrum or the waterfall to tune to it. Scroll on the spectrum to zoom in and out."),
-         "spectrum", Check::FreqChanged, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Well done. You tuned to %.3f MHz by clicking."), kAll},
-        {"type", N_("Type a frequency"), N_("Click the big frequency digits and type a number, then press Enter. Scrolling over a digit steps it up or down: the digit you point at sets the step size.\nTry your local FM frequency shown below."),
-         "freq", Check::TuneTo, 0, 1, 0, 0, nullptr, 0, Help::TuneTarget, N_("Tune it for me"), N_("Well done. You tuned to %.3f MHz."), kAll},
-        {"gain", N_("Set the gain"), N_("Gain is how much the radio amplifies before it measures the signal. Too little and weak signals vanish in the noise; too much and strong ones distort everything.\nThe easy way: turn on automatic gain, which finds a good level for this mode."),
-         "gain", Check::GainAuto, 0, 0, 0, 0, nullptr, 0, Help::AutoGain, N_("Set the gain for me"), N_("Good. Automatic gain is on."), kAll},
-        {"mode", N_("Change the mode"), N_("The mode decides what OnAir SDR decodes: FM sound, TV pictures, aircraft positions and more. Pick another one in the Mode list, or type a name in its search box."),
-         "modes", Check::ModeChanged, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Well done. You changed the mode."), kAll},
-        {"bandwidth", N_("Bandwidth"), N_("The General receiver listens to any frequency. Its filter width (bandwidth) decides how much around the frequency you hear: narrow cuts noise and neighbours, wide lets a broad signal through.\nPick another width in the mode panel."),
-         "panel", Check::BandwidthChanged, 0, 0, 0, 0, "general", 0, Help::SetMode, N_("Open the General receiver"), N_("Good. You changed the bandwidth."), kAll},
-        {"squelch", N_("Squelch"), N_("Squelch keeps the sound muted until a signal is there, so you do not listen to hiss between transmissions. Switch it on or move its level in the mode panel."),
-         "panel", Check::SquelchChanged, 0, 0, 0, 0, "general", 0, Help::SetMode, N_("Open the General receiver"), N_("Good. You set the squelch."), kAll},
-        {"volume", N_("Volume"), N_("The volume and mute are at the top right. Move the slider or press the speaker."),
-         "audio", Check::VolumeChanged, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Good. You changed the volume."), kAll},
-        {"record", N_("Recording"), N_("Record audio saves the sound you hear to a file. Record IQ (in the Source section) saves the raw radio signal, so you can decode it again later. Start an audio recording."),
-         "record", Check::Recording, 0, 0, 0, 0, nullptr, 0, Help::None, nullptr, N_("Well done. A recording is running; press Stop when you have enough."), kAll},
-        // per goal
-        {"g_fm", N_("FM radio"), N_("FM stations are between 87.5 and 108 MHz in most places. In FM mode, tune to a strong stripe; the station name and song appear when the station sends RDS."),
-         "freq", Check::TuneInBand, 0, 0, 87.5, 108.0, "fm", 0, Help::SetMode, N_("Switch to FM for me"), N_("Well done. You are on FM at %.3f MHz."), 1 << GoalListen},
-        {"g_air", N_("Airband"), N_("Aircraft talk in AM between 118 and 137 MHz. The airport tower and the approach frequency are the busiest. Transmissions are short, so leave the squelch on and wait."),
-         "freq", Check::TuneInBand, 0, 0, 118.0, 137.0, "airband", 0, Help::SetMode, N_("Switch to Airband for me"), N_("Well done. You are on the airband at %.3f MHz."), 1 << GoalAirband},
-        {"g_adsb", N_("Aircraft on the map"), N_("ADS-B mode decodes the positions planes send on 1090 MHz. Start it, then open View > Map to see them. A short whip sees planes about 50 to 100 km away; an antenna up high sees much further."),
-         "modes", Check::ModeIs, 0, 0, 0, 0, "adsb", 0, Help::SetMode, N_("Switch to ADS-B for me"), N_("Good. ADS-B is selected. Open the map to see the planes."), 1 << GoalTrack},
-        {"g_map", N_("Open the map"), N_("The map shows what the decoders found: planes, ships and other positions, around your own place."),
-         "view", Check::WindowOpen, 0, 0, 0, 0, nullptr, WinMap, Help::OpenMap, N_("Open the map for me"), N_("Good. The map is open."), 1 << GoalTrack},
-        {"g_ais", N_("Ships (AIS)"), N_("Ships send their position on 161.975 and 162.025 MHz. Near the sea or a big river you will see them on the map within minutes."),
-         "modes", Check::ModeIs, 0, 0, 0, 0, "ais", 0, Help::SetMode, N_("Switch to AIS for me"), N_("Good. AIS is selected."), 1 << GoalTrack},
-        {"g_tv", N_("Find TV channels"), N_("Digital TV is in the UHF band, about 470 to 700 MHz. In the TV mode, the scan in its panel steps through the channels and lists the programmes it finds. Point the antenna towards the transmitter."),
-         "panel", Check::ModeIs, 0, 0, 0, 0, "tv", 0, Help::SetMode, N_("Switch to TV for me"), N_("Good. Now run the channel scan in the panel."), 1 << GoalTv},
-        {"g_ft8", N_("FT8 basics"), N_("FT8 is a ham radio mode for weak signals: short messages with call signs, signal reports and locators, every 15 seconds. On 20 metres it is at 14.074 MHz. It needs a short-wave antenna, and an upconverter for radios that start at 24 MHz."),
-         "freq", Check::TuneTo, 14.074, 1, 0, 0, "ft8", 0, Help::SetMode, N_("Switch to FT8 for me"), N_("Well done. You are on the FT8 frequency, %.3f MHz."), 1 << GoalHam},
-        {"g_pass", N_("Satellite passes"), N_("A satellite is only heard while it passes overhead, a few minutes at a time. The Passes window lists when the next ones come, from your location."),
-         "view", Check::WindowOpen, 0, 0, 0, 0, nullptr, WinPasses, Help::OpenPasses, N_("Open Passes for me"), N_("Good. The next passes are listed."), 1 << GoalSat},
-        {"g_sweep", N_("Sweep scanner"), N_("The sweep scanner steps the radio across a wide band and draws everything it finds in one picture. Strong peaks are worth a closer look."),
-         "view", Check::WindowOpen, 0, 0, 0, 0, nullptr, WinSweep, Help::OpenSweep, N_("Open the sweep scanner for me"), N_("Good. The sweep scanner is open."), (1 << GoalScan) | (1 << GoalExplore)},
-    };
-    if (n) *n = (int)(sizeof k / sizeof *k);
-    return k;
-}
-inline int lessonCount() { int n = 0; lessons(&n); return n; }
-inline int lessonIndex(const std::string& id) { int n = 0; const Lesson* L = lessons(&n); for (int i = 0; i < n; i++) if (id == L[i].id) return i; return -1; }
-// the lessons for these goals (a bit per Goal): the basics first, then the goal lessons
-inline std::vector<int> lessonPlan(unsigned goalBits) {
-    std::vector<int> v;
-    int n = 0;
-    const Lesson* L = lessons(&n);
-    for (int i = 0; i < n; i++) if (!L[i].goalMask) v.push_back(i);
-    for (int i = 0; i < n; i++) if (L[i].goalMask && (L[i].goalMask & (int)goalBits)) v.push_back(i);
-    return v;
-}
-
-struct Observed {
-    double freqMhz = 0;
-    std::string modeId;    // the selected mode's id
-    bool agcOn = false, autogainRan = false;
-    double gainDb = 0;     // any number that changes when the gain does
-    float volume = 1.f;
-    bool muted = false;
-    bool running = false, recording = false;
-    double squelch = 0;    // any number that changes with the squelch setting
-    double bandwidthHz = 0;
-    int windows = 0;       // Window bits open
-};
-
-inline bool freqNear(double mhz, double targetMhz, double tolKhz) { return std::fabs(mhz - targetMhz) * 1000.0 <= tolKhz + 1e-9; }
-inline double lessonTarget(const Lesson& l, double regionFmMhz) { return l.target > 0 ? l.target : regionFmMhz; }
-
-// Whether the lesson's step is done: `now` against `start` (the state when the lesson opened).
-inline bool verify(const Lesson& l, const Observed& start, const Observed& now, double regionFmMhz) {
-    switch (l.check) {
-    case Check::Manual: return false;
-    case Check::FreqChanged: return std::fabs(now.freqMhz - start.freqMhz) > 1e-6;
-    case Check::TuneTo: return freqNear(now.freqMhz, lessonTarget(l, regionFmMhz), l.tolKhz) && (!l.modeId || now.modeId == l.modeId);
-    case Check::TuneInBand: return now.freqMhz >= l.lo - 1e-9 && now.freqMhz <= l.hi + 1e-9 && (!l.modeId || now.modeId == l.modeId);
-    case Check::ModeChanged: return now.modeId != start.modeId;
-    case Check::ModeIs: return l.modeId && now.modeId == l.modeId;
-    case Check::GainAuto: return now.agcOn || now.autogainRan;
-    case Check::GainChanged: return now.agcOn || now.autogainRan || std::fabs(now.gainDb - start.gainDb) > 1e-6;
-    case Check::VolumeChanged: return std::fabs(now.volume - start.volume) > 1e-4f || now.muted != start.muted;
-    case Check::Running: return now.running;
-    case Check::Recording: return now.recording;
-    case Check::SquelchChanged: return std::fabs(now.squelch - start.squelch) > 1e-6;
-    case Check::BandwidthChanged: return std::fabs(now.bandwidthHz - start.bandwidthHz) > 1e-3;
-    case Check::WindowOpen: return (now.windows & l.window) != 0;
-    }
-    return false;
-}
-
-// ---- progress, per lesson: saved as "id=1;id=2" (1 done, 2 skipped) in one preference ----
-enum State { Todo = 0, Done = 1, Skipped = 2 };
-using Progress = std::map<std::string, int>;
-inline std::string encode(const Progress& p) {
-    std::string s;
-    for (const auto& kv : p) if (kv.second == Done || kv.second == Skipped) { if (!s.empty()) s += ';'; s += kv.first + '=' + char('0' + kv.second); }
-    return s;
-}
-inline Progress decode(const std::string& s) {
-    Progress p;
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t j = s.find(';', i);
-        if (j == std::string::npos) j = s.size();
-        const std::string item = s.substr(i, j - i);
-        const size_t eq = item.find('=');
-        if (eq != std::string::npos && eq > 0 && eq + 2 == item.size() && (item[eq + 1] == '1' || item[eq + 1] == '2')) p[item.substr(0, eq)] = item[eq + 1] - '0';
-        i = j + 1;
-    }
-    return p;
-}
-inline int stateOf(const Progress& p, const char* id) { auto it = p.find(id); return it == p.end() ? Todo : it->second; }
-// where to resume a plan: the first lesson neither done nor skipped; -1 when all are
-inline int resumeAt(const std::vector<int>& plan, const Progress& p) {
-    for (int k = 0; k < (int)plan.size(); k++) if (stateOf(p, lessons(nullptr)[plan[k]].id) == Todo) return k;
-    return -1;
-}
-inline int doneCount(const std::vector<int>& plan, const Progress& p) { int c = 0; for (int i : plan) c += stateOf(p, lessons(nullptr)[i].id) == Done; return c; }
 
 // the setup's saved step: resumes where it was closed, but never past the last step
 inline int setupResumeStep(long saved, int steps) { return (int)std::max(0L, std::min((long)steps - 1, saved)); }
@@ -315,7 +133,6 @@ struct SetupSummaryIn {
     unsigned goals = 0;
     bool location = false;
     bool agcOn = false;
-    int lessonsDone = 0, lessonsTotal = 0;
     double fmMhz = 100;
 };
 struct CheckItem { Level level; const char* text; };   // text is N_()
@@ -357,18 +174,12 @@ inline std::vector<CheckItem> checkup(const SetupSummaryIn& c) {
     }
     if (!c.agcOn) v.push_back({Tip, N_("Automatic gain is off. If signals look weak or the spectrum is full of copies, turn it on (the AGC switch in Gain).")});
     if (!c.location && (has(GoalTrack) || has(GoalSat))) v.push_back({Tip, N_("Add your location in Setup: the map centres on it and satellite passes need it. It stays on this computer.")});
-    if (c.lessonsTotal > 0) {
-        if (c.lessonsDone >= c.lessonsTotal) v.push_back({Ok, N_("All your lessons are done.")});
-        else v.push_back({Tip, N_("Some lessons are still open: Help > Setup and lessons > Lessons continues where you stopped.")});
-    }
     return v;
 }
 
 // preference keys
 inline const char* prefSetupStep() { return "setupStep"; }
-inline const char* prefGoal() { return "setupGoal"; }
 inline const char* prefAntenna() { return "setupAntenna"; }
-inline const char* prefProgress() { return "lessonProgress"; }
 
 }  // namespace learn
 

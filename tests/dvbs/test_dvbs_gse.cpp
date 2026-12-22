@@ -1,6 +1,7 @@
 // IP over DVB-S2 through the whole chain: the generator sends UDP/IP packets in GSE on BBFRAMEs (every GSE variant, fragmented PDUs, ACM labels), the receiver
 // decodes the signal and reports the IP traffic (hosts, ports, protocols, volume, the terminals of the outbound) and writes a PCAP file that holds the packets
 // that were sent. A transport stream is not involved.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbs/dvbs_ip.h"
 #include "dect2/dvbs/dvbs_rx.h"
@@ -46,7 +47,7 @@ int main() {
         const size_t total = (size_t)(4.0 * c.sampleRate);
         for (size_t done = 0; done < total; done += buf.size()) {
             sig.generate(buf.data(), buf.size());
-            for (auto& v : buf) { auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; }; v = cf32(q(v.real()), q(v.imag())); }
+            for (auto& v : buf) { auto q = [](float x) { return dect2::quant8(x); }; v = cf32(q(v.real()), q(v.imag())); }
             rx.feed(buf.data(), buf.size());
         }
         rx.flush();

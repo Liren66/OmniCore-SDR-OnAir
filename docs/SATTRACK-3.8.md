@@ -1,6 +1,6 @@
 # Satellite tracker rework (3.8)
 
-Owner order: "we really need to improve the tracker, it could use a rework". Branch `feat38-sattrack`, from v3.7.0. Window: View > Passes.
+Window: Receive > Passes.
 Code: `app/panels/passes_ui.cpp` (screen), `core/src/geo/sat_plan.cpp` (`core/include/dect2/geo/sat_plan.h`: filters, orbit age, the pass runner), `tests/geo/test_sat_plan.cpp`.
 
 ## Problems found in 3.7
@@ -19,7 +19,7 @@ Walked through the question "what can I hear from my location next, and how do I
 | 8 | The radio was retuned every second during a pass whether or not the frequency had moved, each retune a hardware glitch. | Line 501: `now - S.lastTune >= 1.0` with no threshold. |
 | 9 | After a scheduled pass the app stayed on the satellite's mode and frequency, instead of putting back what the user had. | `endPass` lines 373-390 restores only the nominal frequency. |
 | 10 | No offline fallback in the planner, although the app ships a TLE snapshot. No TLEs meant "No TLEs yet". The age was one line inside a collapsed section and warned only after 14 days. | `loadTles` lines 240-250; `tleSection` line 658. |
-| 11 | No filter for what your radio or antenna can receive: 1.7 GHz HRPT rows were shown to a 137 MHz antenna user. No map or footprint in the window. | `drawWindow` filters lines 912-922. Map only under View > Map. |
+| 11 | No filter for what your radio or antenna can receive: 1.7 GHz HRPT rows were shown to a 137 MHz antenna user. No map or footprint in the window. | `drawWindow` filters lines 912-922. Map only under Decode > Map. |
 | 12 | "What would I get" was not shown: only a mode name such as `Globalstar` or `L-band`, and Meteor-M N2-3 had the wrong frequency. | Table lines 959-960. `kKnown` line 71 had N2-3 at 137.100; [SatDump's list](https://satdump.org/Satellite-List) has 137.9. |
 | 13 | The prediction ran on the UI thread (every 10 minutes, for the whole list). | `compute` line 331 in the frame loop. |
 | 14 | The screen had TLE data, Orbit from Doppler and the scheduler above the table, pushing the list down. | Walkthrough screenshot; lines 910-923. |

@@ -7,6 +7,8 @@
 #pragma once
 #include <cmath>
 #include "dect2/common/stable_random.h"
+#include "dect2/dsp/simd.h"
+#include <algorithm>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +32,51 @@ inline double gfskPulse(double tau, double bt) {
     return 0.5 * (std::erf((tau + 0.5) * k) - std::erf((tau - 0.5) * k));
 }
 
+// `n` candidate pairs of the polar method at once: r holds 2 n values of the engine, out gets the accepted pairs (room for n pairs), the number of
+// them is returned. The same steps as PortableNormal::operator() below, with the logarithm as a polynomial (Cephes logf, within 2 units of the last
+// place) so that the compiler does eight at a time.
+DECT2_SIMD_BODY int normalPairsBody(const uint32_t* r, int n, float sigma, float* out) {
+    constexpr int kMax = 256;
+    float u[kMax], v[kMax], s[kMax], f[kMax];
+    for (int i = 0; i < n; i++) {   // the two halves convert exactly, so their sum is rounded once, as (float)r is
+        const float a = (float)(int32_t)(r[2 * i] >> 16) * 65536.f + (float)(int32_t)(r[2 * i] & 0xffffu);
+        const float b = (float)(int32_t)(r[2 * i + 1] >> 16) * 65536.f + (float)(int32_t)(r[2 * i + 1] & 0xffffu);
+        u[i] = 2.f * (a * (1.f / 4294967296.f)) - 1.f;
+        v[i] = 2.f * (b * (1.f / 4294967296.f)) - 1.f;
+    }
+    for (int i = 0; i < n; i++) { const float vv = v[i] * v[i]; s[i] = (float)((double)u[i] * (double)u[i] + (double)vv); }
+    int32_t bits[kMax];
+    std::memcpy(bits, s, (size_t)n * sizeof(float));
+    float m[kMax];
+    for (int i = 0; i < n; i++) f[i] = (float)((bits[i] >> 23) - 126);
+    for (int i = 0; i < n; i++) bits[i] = (bits[i] & 0x7fffff) | 0x3f000000;
+    std::memcpy(m, bits, (size_t)n * sizeof(float));
+    for (int i = 0; i < n; i++) {
+        const bool low = m[i] < 0.707106781186547524f;
+        const float e = low ? f[i] - 1.f : f[i], x = low ? m[i] + m[i] - 1.f : m[i] - 1.f, z = x * x;
+        float y = 7.0376836292e-2f;
+        y = y * x - 1.1514610310e-1f; y = y * x + 1.1676998740e-1f; y = y * x - 1.2420140846e-1f; y = y * x + 1.4249322787e-1f;
+        y = y * x - 1.6668057665e-1f; y = y * x + 2.0000714765e-1f; y = y * x - 2.4999993993e-1f; y = y * x + 3.3333331174e-1f;
+        y = y * x * z - 2.12194440e-4f * e - 0.5f * z;
+        f[i] = -2.f * (x + y + 0.693359375f * e) / s[i];
+    }
+    int i = 0;
+#if (defined(__ARM_NEON) || defined(__aarch64__)) && !defined(DECT2_NO_SIMD)
+    for (; i + 4 <= n; i += 4) vst1q_f32(f + i, vsqrtq_f32(vmaxq_f32(vld1q_f32(f + i), vdupq_n_f32(0.f))));
+#elif defined(__SSE2__) && !defined(DECT2_NO_SIMD)
+    for (; i + 4 <= n; i += 4) _mm_storeu_ps(f + i, _mm_sqrt_ps(_mm_max_ps(_mm_loadu_ps(f + i), _mm_setzero_ps())));
+#endif
+    for (; i < n; i++) f[i] = std::sqrt(std::max(f[i], 0.f));
+    int k = 0;
+    for (i = 0; i < n; i++) {   // a refused pair is written over by the next one
+        out[2 * k] = u[i] * f[i] * sigma;
+        out[2 * k + 1] = v[i] * f[i] * sigma;
+        k += (int)(s[i] <= 1.f) & (int)(s[i] != 0.f);
+    }
+    return k;
+}
+DECT2_AVX2_DISPATCH(inline int, normalPairs, (const uint32_t* r, int n, float sigma, float* out), (r, n, sigma, out))
+
 // Gaussian values that are the same with every standard library: dect2::normal_distribution is not (libc++ and libstdc++
 // give different sequences), so tests tuned on macOS met other noise on Linux. This is libc++'s algorithm (Marsaglia's
 // polar method) written out, with the fused multiply-add clang uses on arm64, so it gives macOS's values bit for bit.
@@ -42,11 +89,29 @@ public:
         do {
             u = 2.f * ((float)rng() / 4294967296.f) + -1.f;
             v = 2.f * ((float)rng() / 4294967296.f) + -1.f;
-            s = std::fma(u, u, v * v);
+            // fma(u, u, v * v) without the library call it is on a processor built for the x86-64 baseline: u and v are multiples of 2^-24, so
+            // the sum is a multiple of 2^-48 below 4 and exact in a double, and the one rounding is the cast's, as in the fused operation
+            const float vv = v * v;
+            s = (float)((double)u * (double)u + (double)vv);
         } while (s > 1.f || s == 0.f);
         const float f = std::sqrt(-2.f * std::log(s) / s);
         spare_ = v * f; have_ = true;
         return u * f * sigma_;
+    }
+    // v[i] += noise for n values, the first of each pair on the real part: the draws of the same number of calls in that order, several times faster.
+    // Never draws more than that, so the engine goes on from where the calls would have left it.
+    void add(std::complex<float>* v, size_t n, std::mt19937& rng) {
+        if (have_) { for (size_t i = 0; i < n; i++) { const float re = (*this)(rng); v[i] += std::complex<float>(re, (*this)(rng)); } return; }
+        uint32_t r[512];
+        float g[512];
+        while (n > 0) {
+            const int want = (int)std::min<size_t>(n, 256);   // a refused pair is asked for again in the next round
+            for (int i = 0; i < 2 * want; i++) r[i] = (uint32_t)rng();
+            const int got = normalPairs(r, want, sigma_, g);
+            float* d = reinterpret_cast<float*>(v);
+            for (int i = 0; i < 2 * got; i++) d[i] += g[i];
+            v += got; n -= (size_t)got;
+        }
     }
 private:
     float sigma_, spare_ = 0.f;
@@ -78,6 +143,8 @@ inline const std::vector<std::complex<float>>& noiseTable() {
         std::vector<std::complex<float>> v((size_t)1 << 19);
         std::mt19937 rng(20240611);
         PortableNormal nd;
+        // one value at a time, with the library's logarithm: made once, so the block form (a polynomial within 2 units of the last place) would
+        // save nothing here and only change the noise of every test that reads this table
         for (auto& x : v) { const float re = nd(rng); x = std::complex<float>(re, nd(rng)); }
         return v;
     }();

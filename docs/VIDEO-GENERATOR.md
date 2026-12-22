@@ -1,6 +1,6 @@
 # Digital video generator
 
-Tools > Digital video generator turns a camera, a still picture or a video file into an MPEG transport stream, with an overlay of your
+Advanced > Signal generators > Digital video generator turns a camera, a still picture or a video file into an MPEG transport stream, with an overlay of your
 own on the picture: a logo, the encoding parameters, free text and a band of rolling text. The stream is written to a `.ts` file or
 sent over the network as UDP or RTP. Every encoder setting can be chosen, and the window estimates the bitrate the settings need, so the
 stream can be fitted to a DVB link before anything is encoded.
@@ -19,7 +19,7 @@ Every setting in the window has a (?) with a short version of what is written he
 
 ## Quick start
 
-1. Open Tools > Digital video generator.
+1. Open Advanced > Signal generators > Digital video generator.
 2. On **Sources and encoding**, choose the input (Camera, Still picture, Video file, Test generator or RTMP server), the resolution and the frame rate.
    That is all the tab shows at first. Tick **Advanced** for the output (MPEG-TS file, UDP or RTP stream), the sound and every encoding
    setting; settings you do not see keep their values (the first time: a UDP stream to this PC, `udp://127.0.0.1:5000`, to watch in VLC).
@@ -121,7 +121,7 @@ Output **Transmitter** hands the stream to the transmitter (Transmit panel) inst
 MPEG-TS file). To send several at once in one DVB-T/T2, DVB-S/S2/S2X, DTMB, DVB-C, ATSC or ISDB-T channel, for example the same
 picture in H.264 and in H.265 to compare them on a receiver:
 
-1. Open as many generators as you need (Tools > Digital video generator, one window each), give each its own number, Output
+1. Open as many generators as you need (Advanced > Signal generators > Digital video generator, one window each), give each its own number, Output
    **Transmitter**, and its codec and bitrates. Start them.
 2. In the Transmit panel, under **Multiplex**, set **Services** to the number of generators. For each service choose Programme source
    **Video generator** and its generator number (`*` = it is sending now). Leave the MPEG-TS file empty.

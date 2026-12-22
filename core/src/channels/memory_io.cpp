@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // MemoryBank files: JSON (the saved file and an export), CSV (spreadsheets, other programs), the import of simple "frequency,name" lists and of
-// an SDR++ Frequency Manager export, and the atomic save. The format is documented in memory_bank.h and in app/memory/README.md.
+// an SDR++ Frequency / Bookmarks Manager export, and the atomic save. The format is documented in memory_bank.h and in app/memory/README.md.
+#include "dect2/common/incognito.h"
 #include "dect2/channels/memory_bank.h"
 #include "dect2/common/u8file.h"
 #include "memory_json.h"
@@ -86,8 +87,8 @@ bool entryFrom(const Value& e, Memory& m, std::string& why) {
     return true;
 }
 
-// SDR++ Frequency Manager: {"lists":{"<list>":{"bookmarks":{"<name>":{"frequency":Hz,"bandwidth":Hz,"mode":n}}}}}. The mode number is that of
-// SDR++'s own demodulators, which OnAir's modes do not map to one-to-one, so only the frequency, bandwidth, name and list are taken over.
+// SDR++ Frequency / Bookmarks Manager: {"lists":{"<list>":{"bookmarks":{"<name>":{"frequency":Hz,"bandwidth":Hz,"mode":n,"notes":text,"geoinfo":text}}}}}. The mode number is that of
+// SDR++'s own demodulators, which OnAir's modes do not map to one-to-one; frequency, bandwidth, name, list and notes are taken over.
 size_t fromSdrpp(const Value& root, std::vector<Memory>& out, MemoryLoadReport& rep) {
     const Value* lists = root.get("lists");
     if (!lists || lists->kind != Value::Obj) return 0;
@@ -99,6 +100,13 @@ size_t fromSdrpp(const Value& root, std::vector<Memory>& out, MemoryLoadReport& 
             const double f = asNum(b.second.get("frequency"), -1);
             if (!(f >= 1 && f < 1e13)) { rep.skipped++; rep.log.push_back("skipped SDR++ bookmark \"" + b.first + "\": no frequency"); continue; }
             Memory m; m.name = b.first; m.freqHz = (uint64_t)(f + 0.5); m.group = l.first; m.bandwidthHz = std::max(0.0, asNum(b.second.get("bandwidth")));
+            const Value* notes = b.second.get("notes");
+            if (notes && notes->kind == Value::Str) m.notes = notes->str;
+            const Value* geo = b.second.get("geoinfo");
+            if (geo && geo->kind == Value::Str && !geo->str.empty()) {
+                if (!m.notes.empty()) m.notes += "\n";
+                m.notes += "Geoinfo: " + geo->str;
+            }
             out.push_back(std::move(m)); n++;
         }
     }
@@ -239,14 +247,14 @@ bool writeAtomic(const std::string& path, const std::string& data, std::string* 
     std::error_code ec;
     if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        dect2::SaveStream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) { DIAG(369684, "The temporary memory channel file %s.tmp could not be created, so the channels were not saved.", path.c_str()); if (err) *err = "cannot write " + path + ".tmp"; return false; }
         f.write(data.data(), (std::streamsize)data.size());
         f.flush();
-        if (!f) { DIAG(571401, "Writing the memory channel file %s.tmp failed (the disk may be full), so the channels were not saved.", path.c_str()); if (err) *err = "write failed: " + path + ".tmp"; std::filesystem::remove(tmp, ec); return false; }
+        if (!f) { DIAG(571401, "Writing the memory channel file %s.tmp failed (the disk may be full), so the channels were not saved.", path.c_str()); if (err) *err = "write failed: " + path + ".tmp"; dect2::saveRemove(tmp, ec); return false; }
     }
-    std::filesystem::rename(tmp, p, ec);   // replaces an existing file
-    if (ec) { DIAG(999339, "The memory channel file %s could not be replaced (%s), so the channels were not saved.", path.c_str(), ec.message().c_str()); if (err) *err = "cannot replace " + path + ": " + ec.message(); std::filesystem::remove(tmp, ec); return false; }
+    dect2::saveRename(tmp, p, ec);   // replaces an existing file
+    if (ec) { DIAG(999339, "The memory channel file %s could not be replaced (%s), so the channels were not saved.", path.c_str(), ec.message().c_str()); if (err) *err = "cannot replace " + path + ": " + ec.message(); dect2::saveRemove(tmp, ec); return false; }
     return true;
 }
 } // namespace
@@ -355,7 +363,7 @@ MemoryLoadReport MemoryBank::load(const std::string& path) {
     if (text.find_first_not_of(" \t\r\n") == std::string::npos) return rep;
     rep = fromJson(text);
     if (!rep.ok) {   // keep what could not be read: the next save would otherwise replace it with an empty file
-        std::filesystem::copy_file(u8file(path), u8file(path + ".corrupt"), std::filesystem::copy_options::overwrite_existing, ec);
+        dect2::saveCopyFile(u8file(path), u8file(path + ".corrupt"), std::filesystem::copy_options::overwrite_existing, ec);
         rep.log.push_back("the unreadable file was kept as " + path + ".corrupt");
     }
     return rep;

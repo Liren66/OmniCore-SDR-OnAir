@@ -56,6 +56,8 @@ const Def kDefs[] = {
      "onair_dra.dll|libonair_dra.dll", "libonair_dra*.dylib", "libonair_dra.so*", "built by you (docs/CODECS.md)"},
     {"ffmpeg", "FFmpeg libavcodec and libavutil (AC-4 sound, AVS+ and DRA TV)", G1, "ATSC 3.0 AC-4 sound and DTMB AVS+/DRA picture or sound; everything else uses the FFmpeg inside OnAir SDR",
      "avcodec-*.dll", "libavcodec*.dylib", "libavcodec.so*", "https://ffmpeg.org (source) and the builds it links to"},
+    {"ac4dec", "libac4dec (ATSC 3.0 Dolby AC-4 sound)", G1, "ATSC 3.0 Dolby AC-4 sound without replacing FFmpeg",
+     "ac4dec.dll", "libac4dec*.dylib", "libac4dec.so*", "built by you (docs/CODECS.md)"},
     {"codecplugins", "Voice codec plug-ins (onair-codec-<id>)", G3, "TETRA, TETRAPOL, Yaesu Fusion, AMBE and IMBE voice through your own plug-in",
      "onair-codec-*.dll", "onair-codec-*.dylib", "onair-codec-*.so", "built by you (docs/CODECS.md, tools/codec-builder)"},
     {"rtlsdr", "librtlsdr (RTL-SDR)", G2, "RTL-SDR dongles; some OnAir SDR packages include it, add one if the radio is not found",

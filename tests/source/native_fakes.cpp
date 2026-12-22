@@ -215,6 +215,11 @@ EXPORT int LMS_RecvStream(lms_stream_t*, void* s, size_t n, lms_meta_t*, unsigne
 }
 
 // ------------------------------------------------------------------ libiio (PlutoSDR)
+EXPORT void iio_library_get_version(unsigned* major, unsigned* minor, char tag[8]) {
+    if (major) *major = fake_state("pluto.compat") == 1 ? 1 : 0;
+    if (minor) *minor = fake_state("pluto.compat") == 1 ? 0 : 26;
+    if (tag) *tag = '\0';  // The fake reports a version without a git tag.
+}
 struct iio_chan { std::string name; bool out; };
 EXPORT void* iio_create_scan_context(const char*, unsigned) { return new int(1); }
 EXPORT void iio_scan_context_destroy(void* c) { delete (int*)c; }
@@ -335,11 +340,21 @@ EXPORT int uhd_usrp_get_rx_stream(void*, uhd_stream_args_t* a, void*) { rec("usr
 EXPORT int uhd_rx_streamer_make(void** h) { *h = new int(1); return 0; }
 EXPORT int uhd_rx_streamer_free(void** h) { delete (int*)*h; *h = nullptr; return 0; }
 EXPORT int uhd_rx_streamer_max_num_samps(void*, size_t* n) { *n = 4096; return 0; }
-EXPORT int uhd_rx_streamer_issue_stream_cmd(void*, const uhd_stream_cmd_t* c) { rec("usrp.cmd", c->stream_mode); return 0; }
+// usrp.stall = 1: the next read reports an overflow and the stream stays silent (2) until it is started again, as a B210 under UHD 4.0 did
+static int gUsrpCode = 0;
+EXPORT int uhd_rx_streamer_issue_stream_cmd(void*, const uhd_stream_cmd_t* c) {
+    rec("usrp.cmd", c->stream_mode);
+    if (c->stream_mode == 97 && fake_state("usrp.stall") == 2) { rec("usrp.stall", 0); rec("usrp.restarts", std::max(0.0, fake_state("usrp.restarts")) + 1); }
+    return 0;
+}
 EXPORT int uhd_rx_metadata_make(void** h) { *h = new int(0); return 0; }
 EXPORT int uhd_rx_metadata_free(void** h) { delete (int*)*h; *h = nullptr; return 0; }
-EXPORT int uhd_rx_metadata_error_code(void*, int* c) { *c = 0; return 0; }
-EXPORT int uhd_rx_streamer_recv(void*, void** bufs, size_t n, void**, double, bool, size_t* got) {
+EXPORT int uhd_rx_metadata_error_code(void*, int* c) { *c = gUsrpCode; return 0; }
+EXPORT int uhd_rx_streamer_recv(void*, void** bufs, size_t n, void**, double timeout, bool, size_t* got) {
+    const double stall = fake_state("usrp.stall");
+    if (stall == 1) { rec("usrp.stall", 2); gUsrpCode = 0x8; *got = 0; return 0; }   // ERROR_CODE_OVERFLOW
+    if (stall == 2) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(timeout, 0.5))); gUsrpCode = 0x1; *got = 0; return 0; }   // ERROR_CODE_TIMEOUT
+    gUsrpCode = 0;
     float* p = (float*)bufs[0];
     for (size_t i = 0; i < n; i++) { p[2 * i] = kI; p[2 * i + 1] = kQ; }
     *got = n; pace(); return 0;
@@ -632,6 +647,7 @@ EXPORT int airspyhf_stop(ahf_dev* d) {
 
 // ---- radios: the optional functions the drivers use for error texts, tuning ranges, direct sampling and the bladeRF 1's FPGA
 EXPORT int rtlsdr_get_tuner_type(rtl_dev*) { return fake_state("rtl.tuner") > 0 ? (int)fake_state("rtl.tuner") : fake_state("rtl.v4") == 1 ? 6 : 5; }   // R828D on the V4, else R820T (rtl.tuner: another)
+EXPORT int rtlsdr_set_tuner_gain_ext(rtl_dev*, int l, int m, int v) { rec("rtl.extLna", l); rec("rtl.extMixer", m); rec("rtl.extVga", v); count("rtl.extCalls"); return 0; }   // #233
 EXPORT int rtlsdr_set_direct_sampling(rtl_dev*, int on) { rec("rtl.ds", on); rec("rtl.dsCalls", std::max(0.0, fake_state("rtl.dsCalls")) + 1); return 0; }
 EXPORT const char* bladerf_strerror(int e) { return e == -7 ? "No device(s) available" : e == -2 ? "Value out of range" : "Unexpected error"; }
 EXPORT const char* bladerf_get_board_name(bl_dev*) { return fake_state("blade.v1") == 1 ? "bladerf1" : "bladerf2"; }
@@ -694,7 +710,8 @@ EXPORT int uhd_usrp_get_mboard_sensor(void*, const char* name, size_t, uhd_senso
 EXPORT int uhd_sensor_value_to_bool(uhd_sensor* h, bool* out) { *out = h->v; return 0; }
 EXPORT int uhd_get_last_error(char* out, size_t len) { snprintf(out, len, "%s", "fake UHD error"); return 0; }
 EXPORT int uhd_usrp_last_error(void*, char* out, size_t len) { snprintf(out, len, "%s", "fake USRP error"); return 0; }
-EXPORT int uhd_usrp_get_rx_freq_range(void*, size_t, uhd_range* r) { r->lo = 70e6; r->hi = 6e9; return 0; }
+EXPORT int uhd_usrp_get_rx_freq_range(void*, size_t, uhd_range* r) { r->lo = 42e6; r->hi = 6008e6; return 0; }      // a B210: the LO's range widened by the DSP shift
+EXPORT int uhd_usrp_get_fe_rx_freq_range(void*, size_t, uhd_range* r) { r->lo = 50e6; r->hi = 6e9; return 0; }      // ... and the LO's own
 // the inputs of a B200 / B210 as UHD lists them (b200_impl: TX/RX, RX2 on each channel); usrp.antenna: 1 = RX2, 2 = TX/RX
 EXPORT int uhd_usrp_get_rx_num_channels(void*, size_t* n) { *n = fake_state("usrp.b210") == 1 ? 2 : 1; return 0; }
 EXPORT int uhd_usrp_get_rx_antennas(void*, size_t, strvec** h) { (*h)->v = {"TX/RX", "RX2"}; return 0; }

@@ -501,7 +501,7 @@ static void refusalChecks() {
         fake.devs[0].model = 2;
         auto src = makeNativeSource(findRx888());
         std::string err;
-        CHECK(!src->start(s, ring, err) && err.find("OnAir drives those two only") != std::string::npos, "model 2: %s", err.c_str());
+        CHECK(!src->start(s, ring, err) && err.find("OnAir SDR drives those two only") != std::string::npos, "model 2: %s", err.c_str());
     }
     {   // unplugged between the list and the start
         fake.reset();
@@ -817,7 +817,7 @@ static void wideRateChecks() {
         CHECK(fake.adc == 128000000 && src->sampleRate() == 128e6, "128 Msps: ADC %u rate %g", fake.adc.load(), src->sampleRate());
         CHECK(err.find("no decimation") != std::string::npos && err.find("64 MHz") != std::string::npos, "no note on the mirror image at D = 1: '%s'", err.c_str());
         const Rx888TransferPlan tp = rx888TransferPlan(128e6);
-        sleepMs(200);
+        for (int i = 0; i < 1000 && fake.lastQueued == 0; i++) sleepMs(10);   // until the streaming thread has asked for its first transfers
         CHECK(fake.lastBytes == tp.bytes && fake.lastQueued == tp.queued, "USB at 128 MHz: %zu B x %d (want %zu x %d)", fake.lastBytes.load(), fake.lastQueued.load(), tp.bytes, tp.queued);
         const std::vector<cf32> y = settled(ring, 128e6, 60000);
         CHECK(y.size() >= 60000, "128 Msps: %zu samples", y.size());
@@ -851,7 +851,7 @@ static void wideRateChecks() {
         s.centerHz = 7.0e6; s.sampleRate = 135e6;
         err.clear();
         CHECK(src->start(s, ring, err) && fake.adc == 135000000 && err.find("overclocking") != std::string::npos, "135 Msps: ADC %u '%s'", fake.adc.load(), err.c_str());
-        sleepMs(200);   // (the stream thread hands its transfers to USB after start returns)
+        for (int i = 0; i < 1000 && fake.lastQueued == 0; i++) sleepMs(10);   // (the stream thread hands its transfers to USB after start returns)
         CHECK(fake.lastQueued == rx888TransferPlan(135e6).queued, "135 MHz: %d transfers", fake.lastQueued.load());
         src->stop();
     }

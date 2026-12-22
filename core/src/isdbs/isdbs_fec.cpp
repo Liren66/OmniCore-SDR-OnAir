@@ -111,7 +111,11 @@ void headerBits(const uint8_t* tmcc512, int f, uint8_t* out) {
 
 // ============================================================================ encoder
 void FrameEncoder::encode(const Layout& L, const uint8_t* header, const std::vector<std::vector<uint8_t>>& groupBytes, cf32* frame, const float* burstIn) {
-    std::vector<cf32> data((size_t)kDataSyms + kHeaderSyms);
+    // the outputs of every (input, state) worked out once: convOut counts bits, a library call per bit without the popcnt instruction
+    static const auto kOut = [] { std::array<uint8_t, 128> t{}; for (unsigned w = 0; w < 128; w++) t[w] = (uint8_t)convOut(w & 63, (int)(w >> 6)); return t; }();
+    auto convOut = [&](unsigned st, int in) { return (unsigned)kOut[((unsigned)in << 6) | (st & 63)]; };
+    std::vector<cf32>& data = data_;   // kept: a frame's worth would otherwise be allocated (and its pages faulted in) every frame
+    data.assign((size_t)kDataSyms + kHeaderSyms, cf32(0, 0));
     size_t ns = 0;
     auto bpskBit = [&](int c) { data[ns++] = cf32(c ? -1.f : 1.f, 0.f); };
     for (int i = 0; i < kHeaderBits; i++) {
@@ -119,35 +123,56 @@ void FrameEncoder::encode(const Layout& L, const uint8_t* header, const std::vec
         state_ = convNext(state_, header[i]);
         bpskBit((int)(o >> 1)); bpskBit((int)(o & 1));   // P1 (X) then P0 (Y)
     }
+    // the groups a byte at a time, the code state kept in a local (the bit order and the symbols as BO.1408 Figs. 12 and 14)
+    static const auto kPsk = [] { std::array<cf32, 8> t{}; for (int l = 0; l < 8; l++) t[(size_t)l] = psk8Point(l); return t; }();
+    unsigned st = state_;
     for (size_t g = 0; g < L.groups.size(); g++) {
         const Layout::Group& G = L.groups[g];
         const std::vector<uint8_t>& by = groupBytes[g];
-        const size_t nbits = by.size() * 8;
-        auto bit = [&](size_t i) { return (by[i >> 3] >> (7 - (i & 7))) & 1; };
+        const size_t nbytes = by.size();
         ns = (size_t)kHeaderSyms + (size_t)G.sym0;
         const size_t symEnd = ns + (size_t)G.count * kSlotSyms;
         if (G.mod == kTc8psk23) {
-            for (size_t i = 0; i + 1 < nbits && ns < symEnd; i += 2) {
-                const int b1 = bit(i), b0 = bit(i + 1);
-                const unsigned o = convOut(state_, b0);
-                state_ = convNext(state_, b0);
-                data[ns++] = psk8Point((b1 << 2) | (int)((o & 1) << 1) | (int)(o >> 1));   // label (W, Y, X)
+            // a symbol per bit pair: the first bit uncoded (W), the second through the code (Y, X)
+            const size_t nsym = ns < symEnd ? std::min(nbytes * 4, symEnd - ns) : 0;
+            cf32* d = data.data() + ns;
+            for (size_t q = 0; q < nsym; q++) {
+                const unsigned v = by[q >> 2];
+                const int sh = 6 - 2 * (int)(q & 3);
+                const unsigned b1 = (v >> (sh + 1)) & 1, b0 = (v >> sh) & 1;
+                const unsigned o = kOut[(b0 << 6) | st];
+                st = ((st >> 1) | (b0 << 5)) & 63;
+                d[q] = kPsk[(b1 << 2) | ((o & 1) << 1) | (o >> 1)];   // label (W, Y, X)
             }
+            ns += nsym;
         } else {
             const Punct& P = punct(G.mod);
-            std::vector<uint8_t> ser;
-            ser.reserve(nbits * 2);
-            for (size_t i = 0; i < nbits; i++) {
-                const unsigned o = convOut(state_, bit(i));
-                state_ = convNext(state_, bit(i));
-                const int ph = (int)(i % (size_t)P.k);
-                if (P.x[ph] == '1') ser.push_back((uint8_t)(o >> 1));
-                if (P.y[ph] == '1') ser.push_back((uint8_t)(o & 1));
+            bool sx[8], sy[8];
+            for (int k = 0; k < P.k; k++) { sx[k] = P.x[k] == '1'; sy[k] = P.y[k] == '1'; }
+            const bool bpsk = G.mod == kBpsk12;
+            int ph = 0;
+            bool held = false;     // QPSK: the I bit waiting for its Q bit
+            unsigned hb = 0;
+            auto emit = [&](unsigned c) {
+                if (bpsk) { data[ns++] = cf32(c ? -1.f : 1.f, 0.f); return; }
+                if (!held) { hb = c; held = true; return; }
+                data[ns++] = cf32(hb ? -kInvSqrt2 : kInvSqrt2, c ? -kInvSqrt2 : kInvSqrt2);
+                held = false;
+            };
+            for (size_t i = 0; i < nbytes; i++) {
+                const unsigned v = by[i];
+                for (int k = 7; k >= 0; k--) {
+                    const unsigned b = (v >> k) & 1;
+                    const unsigned o = kOut[(b << 6) | st];
+                    st = ((st >> 1) | (b << 5)) & 63;
+                    if (sx[ph]) emit(o >> 1);
+                    if (sy[ph]) emit(o & 1);
+                    if (++ph == P.k) ph = 0;
+                }
             }
-            if (G.mod == kBpsk12) for (uint8_t c : ser) bpskBit(c);
-            else for (size_t i = 0; i + 1 < ser.size(); i += 2) data[ns++] = cf32(ser[i] ? -kInvSqrt2 : kInvSqrt2, ser[i + 1] ? -kInvSqrt2 : kInvSqrt2);
         }
     }
+    state_ = st;
     // the frame: header, then 203 data symbols and 4 burst symbols at a time
     const float* burst = burstIn ? burstIn : burstSequence().data();
     for (int i = 0; i < kHeaderSyms; i++) frame[i] = data[(size_t)i];

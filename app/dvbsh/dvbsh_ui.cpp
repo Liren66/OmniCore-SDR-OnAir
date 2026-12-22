@@ -5,6 +5,7 @@
 // time interleaver, the tuner (channel width: automatic on top, a fixed width under Advanced; HP / LP stream) and the test signal options.
 // The TV tab, services and the player are the shared ones (the decoded transport stream goes there like DVB-T's).
 #include "app.h"
+#include "../ui/typography.h"
 #include "dect2/dvbsh/dvbsh_engine.h"
 #include <cmath>
 #include <deque>
@@ -165,7 +166,7 @@ void tuner(App& a, bool& retune) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Automatic tries 5, 8, 7, 6 and 1.7 MHz until OFDM symbols are found."));
     sameLineIf(90 * gUi, 5 * gUi);
     static const char* const waves[] = {N_("OFDM and TDM"), N_("OFDM (SH-A)"), N_("TDM (SH-B)")};
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         combo("##dvbshbw", 120, S.width, widths);
         flowNext(8 * gUi);
         combo("##dvbshwave", 130, S.waveform, waves);

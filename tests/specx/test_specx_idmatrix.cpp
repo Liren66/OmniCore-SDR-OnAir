@@ -9,6 +9,7 @@
 //   test_specx_idmatrix            the full run: SNR 10 / 20 / 30 dB, 2 trials each, with and without the frequency known (a few minutes)
 //   test_specx_idmatrix --quick    SNR 20 dB, 1 trial, no frequency: for tuning
 //   test_specx_idmatrix --mode id  only the cases whose label contains id; --v prints every case
+#include "../common/impair.h"
 #include "dect2/bandplan/bandplan.h"
 #include "../common/cpu_report.h"
 #include "../common/ci_slack.h"
@@ -124,30 +125,57 @@ struct Rng { std::mt19937 g; explicit Rng(uint32_t s) : g(s) {} double u(double 
 // channels). It is moved by a random frequency, noise is added so that the SNR is that signal's average power over its width, and the click
 // lands near its middle.
 struct Prepared { std::vector<cf32> x; double offHz = 0, bw = 0, clickOff = 0; };
-Prepared prepare(const std::vector<cf32>& clean, double fs, double snrDb, Rng& r) {
-    Prepared p;
-    double power = 0;
-    for (const cf32& v : clean) power += std::norm(v);
-    power /= clean.size();
+struct Strongest { double power = 0, c0 = 0, w0 = 0, frac = 1; };   // of a clean render: measured once for all its trials
+Strongest strongest(const std::vector<cf32>& clean, double fs) {
+    Strongest q;
+    for (const cf32& v : clean) q.power += std::norm(v);
+    q.power /= clean.size();
     const std::vector<Region> regs = findRegions(clean.data(), clean.size(), fs, 24, 10);
-    double c0 = 0, w0 = fs * 0.1, frac = 1;
+    q.w0 = fs * 0.1;
     if (!regs.empty()) {
-        c0 = regs[0].centreHz; w0 = std::max(regs[0].bwHz, fs / 4096 * 4);
+        q.c0 = regs[0].centreHz; q.w0 = std::max(regs[0].bwHz, fs / 4096 * 4);
         double tot = 0;
         for (const Region& g : regs) tot += std::pow(10.0, g.powerDb / 10);
-        frac = std::pow(10.0, regs[0].powerDb / 10) / tot;
+        q.frac = std::pow(10.0, regs[0].powerDb / 10) / tot;
     }
+    return q;
+}
+Prepared prepare(const std::vector<cf32>& clean, const Strongest& q, double fs, double snrDb, Rng& r) {
+    Prepared p;
+    const double power = q.power, c0 = q.c0, w0 = q.w0, frac = q.frac;
     p.bw = w0;
     const double lim = 0.45 * fs - 0.5 * w0;
     const double lo = -lim - c0, hi = lim - c0;
     p.offHz = hi > lo + 1e3 ? r.u(lo, hi) : 0;
     p.x = clean;
-    double ph = 0; const double d = 2 * M_PI * p.offHz / fs;
+    impair::shift(p.x, p.offHz, fs);
     const double sigma = std::sqrt(power * frac / std::pow(10.0, snrDb / 10) * (fs / w0) / 2);
-    for (auto& v : p.x) {
-        v *= cf32((float)std::cos(ph), (float)std::sin(ph));
-        ph = std::fmod(ph + d, 2 * M_PI);
-        v += cf32((float)(sigma * r.n()), (float)(sigma * r.n()));
+    // r.n() for every value, in blocks: the polar method's draws and logarithms one at a time (the engine is serial), its division and square
+    // root (correctly rounded, so the same in a vector) in a loop of their own. The same values from the same draws, a good part faster (this
+    // noise was a third of the test's time).
+    {
+        constexpr size_t kB = 4096;
+        static thread_local double us[kB], ss[kB], ls[kB], nb[kB];
+        const double stddev = 1, mean = 0;   // r.n()'s distribution
+        size_t left = 2 * p.x.size(), have = 0, at = 0;   // values still to draw: never more, so r goes on where r.n() would have left it
+        auto next = [&]() {
+            if (at == have) {
+                have = std::min(kB, left); left -= have; at = 0;
+                dect2::uniform_real_distribution<double> uni(-1, 1);
+                for (size_t j = 0; j < have; j++) {
+                    double u, v, s2;
+                    do {
+                        u = uni(r.g);
+                        v = uni(r.g);
+                        s2 = u * u + v * v;
+                    } while (s2 > 1 || s2 == 0);
+                    us[j] = u; ss[j] = s2; ls[j] = std::log(s2);
+                }
+                for (size_t j = 0; j < have; j++) nb[j] = us[j] * std::sqrt(-2 * ls[j] / ss[j]) * stddev + mean;
+            }
+            return nb[at++];
+        };
+        for (auto& v : p.x) v += cf32((float)(sigma * next()), (float)(sigma * next()));
     }
     p.clickOff = c0 + p.offHz + r.u(-0.2, 0.2) * std::min(w0, 25e3);   // a click lands near, not exactly on, the middle
     return p;
@@ -224,7 +252,7 @@ int writeSignatures(const char* path) {
         const size_t n = (size_t)std::min(c.rate * captureSeconds(c.rate), 3.0e6);
         if (!render(c, n, clean, why)) continue;
         Rng r(0x5167u + (uint32_t)rows);
-        const Prepared p = prepare(clean, c.rate, 30, r);
+        const Prepared p = prepare(clean, strongest(clean, c.rate), c.rate, 30, r);
         const Region rg = regionAt(p.x.data(), p.x.size(), c.rate, p.clickOff);
         Options o; o.loHz = rg.loHz; o.hiHz = rg.hiHz; o.usePriors = false; o.verify = false;
         const Result res = identify(p.x.data(), p.x.size(), c.rate, o);
@@ -292,24 +320,32 @@ int main(int argc, char** argv) {
             printf("   S %-10s n %zu rate %.0f rms %.4f peak %.3f nonzero %.1f %%\n", c.label.c_str(), clean.size(), c.rate, std::sqrt(pw / clean.size()), std::sqrt(pk), 100.0 * nz / clean.size());
         }
         const std::string fam = famOf(c);
+        const Strongest loud = strongest(clean, c.rate);
         for (size_t si = 0; si < snrs.size(); si++)
             for (int tr = 0; tr < trials; tr++) {
                 // the seed comes from the label through libc++'s string hash on every platform (std::hash differs between libc++ and libstdc++)
                 Rng r(0x9E3779B9u * (uint32_t)(stable_string_hash(c.label.data(), c.label.size()) + si * 17 + tr * 101));
-                const Prepared p = prepare(clean, c.rate, snrs[si], r);
+                const Prepared p = prepare(clean, loud, c.rate, snrs[si], r);
+                const Region rg = regionAt(p.x.data(), p.x.size(), c.rate, p.clickOff);
+                // blind, the true frequency and a wrong one ask about the same samples and region: measured once (identifyEach), each
+                // result as identify() gives it, its ms what identify() alone takes for it
+                std::vector<Options> os;
+                for (int fk = 0; fk < (int)freqKnown.size(); fk++) {
+                    const int fmode = freqKnown[fk];
+                    Options o;
+                    o.rfHz = fmode == 1 ? c.mhz * 1e6 - p.offHz : fmode == 2 ? 27.5e6 - p.offHz : 0;
+                    o.usePriors = fmode != 0;
+                    o.loHz = rg.loHz; o.hiHz = rg.hiHz;
+                    os.push_back(o);
+                }
+                const std::vector<Result> each = identifyEach(p.x.data(), p.x.size(), c.rate, os);
                 for (int fk = 0; fk < (int)freqKnown.size(); fk++) {
                     const int fmode = freqKnown[fk];
                     const bool known = fmode != 0;
                     const int slot = quick ? 0 : fmode;
-                    Options o;
-                    o.rfHz = fmode == 1 ? c.mhz * 1e6 - p.offHz : fmode == 2 ? 27.5e6 - p.offHz : 0;
-                    o.usePriors = known;
-                    const Region rg = regionAt(p.x.data(), p.x.size(), c.rate, p.clickOff);
-                    o.loHz = rg.loHz; o.hiHz = rg.hiHz;
                     if (verbose && getenv("REGIONS")) for (const Region& q : findRegions(p.x.data(), p.x.size(), c.rate, 8, 6)) printf("   region [%+.0f %+.0f] snr %.1f bw %.0f click %.0f\n", q.loHz, q.hiHz, q.snrDb, q.bwHz, p.clickOff);
-                    const auto t0 = std::chrono::steady_clock::now();
-                    const Result res = identify(p.x.data(), p.x.size(), c.rate, o);
-                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    const Result& res = each[(size_t)fk];
+                    const double ms = res.ms;
                     maxMs = std::max(maxMs, ms); sumMs += ms; nMs++;
                     slow[c.label] = std::max(slow[c.label], ms);
                     int rank = -1;

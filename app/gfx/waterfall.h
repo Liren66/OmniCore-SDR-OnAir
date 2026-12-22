@@ -87,8 +87,7 @@ struct Waterfall {
     bool timeKnown() const { return nStamps >= 128 || slow() || fast(); }
     void setRate(float r) { rowsPerSec = r; nStamps = 0; nextRowT = 0; accEmpty = true; rowDt = slow() || fast() ? 1.0 / r : 1.0 / 30; }
 
-    static int& themeMode() { static int m = 0; return m; }   // the interface theme's waterfall choice (pal::wfMode(), set by the app each frame)
-    int effMap() const { return map >= 0 && map < NumMaps ? map : themeMode() == 5 ? Paper : themeMode() == 4 ? Amber : themeMode() == 3 ? Magma : themeMode() == 2 ? Turbo : themeMode() == 1 ? Grey : Classic; }
+    int effMap() const { return map >= 0 && map < NumMaps ? map : NavyHeat; }
     static int& curMap() { static int m = 0; return m; }   // the map in use, for the other waterfalls (modes with their own picture) that colour with jet()
     static uint32_t jet(float v) { return cmap::saturate(color(curMap(), v), sat); }
     bool paletteStale() const {

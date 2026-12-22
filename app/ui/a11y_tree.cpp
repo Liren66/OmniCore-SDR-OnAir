@@ -35,6 +35,7 @@ static_assert((int)a11y::kVkSlider == (int)ImGuiA11yValue_Slider && (int)a11y::k
 
 #if defined(__APPLE__)
 void* a11yCocoaWindow(GLFWwindow* w);   // a11y_tree_cocoa.mm
+bool a11yCocoaViewObserved(GLFWwindow* w);   // a11y_tree_cocoa.mm: the view is key-value observed (Touch Bar Macs, #809)
 #endif
 
 namespace {
@@ -290,11 +291,24 @@ void pushUpdate() {
 void adapterCreate(GLFWwindow* w) {
     gWindow = w;
 #if defined(__APPLE__)
-    accesskit_macos_add_focus_forwarder_to_window_class("GLFWWindow");
+    // #809: AccessKit aborts the process on an observed view (Touch Bar Macs), and its focus forwarder may be added to the class only once
+    // per process (a second call panics): without an adapter this runs every frame, so the view is checked first and the patch made once
+    static bool observed = false, patched = false;
+    if (observed) return;
+    if (a11yCocoaViewObserved(w)) {
+        observed = true;
+        fprintf(stderr, "screen reader tree: off on this Mac (the window is observed by the system, e.g. for the Touch Bar)\n");
+        return;
+    }
+    if (!patched) { patched = true; accesskit_macos_add_focus_forwarder_to_window_class("GLFWWindow"); }
     if (void* nsw = a11yCocoaWindow(w)) gAdapter = accesskit_macos_subclassing_adapter_for_window(nsw, onActivate, nullptr, onAction, nullptr);
 #elif defined(_WIN32)
-    if (HWND h = glfwGetWin32Window(w); h && !IsWindowVisible(h))
+    if (HWND h = glfwGetWin32Window(w)) {
+        const bool wasVisible = IsWindowVisible(h) != 0;
+        if (wasVisible) ShowWindow(h, SW_HIDE);
         gAdapter = accesskit_windows_subclassing_adapter_new(h, onActivate, nullptr, onAction, nullptr);
+        if (wasVisible) ShowWindow(h, SW_SHOW);
+    }
 #else
     gAdapter = accesskit_unix_adapter_new(onActivate, nullptr, onAction, nullptr, onDeactivate, nullptr);
 #endif
@@ -343,16 +357,24 @@ namespace a11y {
 
 bool treeActive() { return gAdapter && gActive; }
 
-void treeInit(GLFWwindow* window) {
-    const bool on = plat::prefs().getB("screenReaderTree", true);
-    if (!on || !window || gAdapter) return;
-    adapterCreate(window);
+void treeEarly(GLFWwindow* window) {
+#if defined(_WIN32)
+    if (window && !gAdapter && plat::prefs().getB("screenReaderTree", true) && !glfwGetWindowAttrib(window, GLFW_VISIBLE)) adapterCreate(window);
+#else
+    (void)window;
+#endif
 }
 
 void treeFrame(GLFWwindow* window) {
     const bool on = plat::prefs().getB("screenReaderTree", true);
+#if defined(_WIN32)
+    // Windows: the subclassing adapter can only be made before the window is first shown (treeEarly); made later, AccessKit aborts.
+    // So it is kept while switched off, and switched on later without one it waits for the next start.
+    if (!on || !window || !gAdapter) { hooksOn(false); clearFrame(); return; }
+#else
     if (!on || !window) { hooksOn(false); clearFrame(); adapterFree(); return; }
     if (!gAdapter) adapterCreate(window);
+#endif
     if (!gAdapter || !gActive) { hooksOn(false); clearFrame(); return; }
     gCtx = ImGui::GetCurrentContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -397,7 +419,7 @@ void treeShutdown() { hooksOn(false); clearFrame(); adapterFree(); }
 
 namespace a11y {
 bool treeActive() { return false; }
-void treeInit(GLFWwindow*) {}
+void treeEarly(GLFWwindow*) {}
 void treeFrame(GLFWwindow*) {}
 void treeShutdown() {}
 }  // namespace a11y

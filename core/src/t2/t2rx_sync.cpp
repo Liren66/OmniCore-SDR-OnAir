@@ -350,8 +350,7 @@ T2Receiver::Impl::P1Decode T2Receiver::Impl::decodeP1Range(int64_t d, double cfo
             // undo the transmit randomiser is part of the table sign; see rnd below
         }
         static int rnd[384];
-        static bool init = false;
-        if (!init) {
+        [[maybe_unused]] static const bool init = [&] {
             int sr = 0x4e46;
             for (int i = 0; i < 384; i++) {
                 int b = (sr ^ (sr >> 1)) & 1;
@@ -359,8 +358,8 @@ T2Receiver::Impl::P1Decode T2Receiver::Impl::decodeP1Range(int64_t d, double cfo
                 sr >>= 1;
                 if (b) sr |= 0x4000;
             }
-            init = true;
-        }
+            return true;
+        }();
         for (int i = 0; i < 384; i++) y[i] *= (float)rnd[i];
         z[0] = 0;
         double tot = 0;

@@ -2,6 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The 4.0 station layer of the Ham view: see ham_station_ui.h.
+#include "dect2/net/netgate.h"
+#include "../ui/typography.h"
+#include "../ui/theme.h"
+#include "dect2/common/incognito.h"
 #include "ham_station_ui.h"
 #include "ham_ops_ui.h"
 #include "../ui/view_switch.h"
@@ -29,7 +33,7 @@ std::string readAll(const std::string& p, bool& ok) {
     return ss.str();
 }
 bool writeAll(const std::string& p, const std::string& s) {
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(p, std::ios::binary | std::ios::trunc);
     f << s;
     return (bool)f;
 }
@@ -166,6 +170,10 @@ void hamStationHeader(App& a, double txAudioHz, const std::string& modeClass, do
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The dial frequency (MHz). The band bar below goes to the frequency you last used on that band in this mode."));
     ImGui::SameLine();
     ImGui::TextDisabled("MHz  %s", ham::rxBandNameFor(hz).c_str());
+    if (ham::rxBandNameFor(hz).empty()) {   // the frequency the receiver had (100 MHz FM) is no amateur band: say where to go
+        ImGui::SameLine();
+        ImGui::TextColored(pal::warnAmber(), "%s", tr("not in an amateur band: pick one in the band bar below"));
+    }
     // the meter: the receive level; S units when the user calibrated it (dBm = dBFS + offset)
     ImGui::SameLine(0, 16 * gUi);
     static float offset = (float)plat::basePrefs().getD("ham.smeterOffset", 0);
@@ -302,7 +310,7 @@ void hamClusterTab(App& a, const std::function<void(const std::string& call, con
     // the sources: each off until switched on
     ham::SpotFeedConfig& f = s.feedCfg;
     const bool anyOn = f.cluster || f.rbn || f.rbnDigital || f.pota || f.sota || f.pskr;
-    if (ImGui::CollapsingHeader(trw("Spot sources (off by default)"), anyOn ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader(trw("Spot sources (off by default)"), anyOn ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::TextWrapped("%s", tr("Privacy: a DX cluster and the Reverse Beacon Network are telnet servers that ask for your callsign; OnAir SDR sends only that. POTA and SOTA spots are read from their public pages; nothing about you is sent. PSK Reporter is asked which stations heard your callsign (the callsign is in the request). Nothing runs while it is off."));
         bool ch = false;
         ch |= ImGui::Checkbox(tr("DX cluster"), &f.cluster);
@@ -672,7 +680,7 @@ void hamLogToolsUi() {
         hamToast(s.tqslMsg);
         s.tqslState = 0;
     }
-    if (!ImGui::CollapsingHeader(trw("Logbook tools: Cabrillo, QSL confirmations, backups, LoTW"))) return;
+    if (!typo::collapsingHeader(trw("Logbook tools: Cabrillo, QSL confirmations, backups, LoTW"))) return;
     if (ImGui::Button(tr("Import Cabrillo"))) {
         const std::string p = plat::openFileDialog();
         bool ok = false;
@@ -737,7 +745,8 @@ void hamLogToolsUi() {
     ImGui::BeginDisabled(todo.empty() || s.tqslState != 0);
     if (ImGui::Button((std::string(tr("Sign and upload with TQSL")) + " (" + std::to_string(todo.size()) + ")").c_str())) {
         const std::string file = plat::dataDir() + "/onair_lotw_upload.adi";
-        if (!writeAll(file, o.log.exportAdif(todo))) hamToast("Cannot write " + file);
+        if (!dect2::netgate::programAllowed()) hamToast(tr(dect2::netgate::kNoProgram));   // TQSL uploads by itself
+        else if (!writeAll(file, o.log.exportAdif(todo))) hamToast("Cannot write " + file);
         else {
             std::string cmd = ham::tqslCommand(s.tqslPath, s.tqslLocation, file);
 #ifdef _WIN32

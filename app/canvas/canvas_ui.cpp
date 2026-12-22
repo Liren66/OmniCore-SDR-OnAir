@@ -7,6 +7,8 @@
 // of the Source panel ...); the tool windows that draw themselves (map, passes, rotator, scanner, frequencies, memory) are placed on the
 // canvas as they are. A block is drawn with the receiver of the Source block it is linked to (several radios: one Source block per
 // receiver, the RX 1 / + receivers of receivers.h). The model, its file form and the templates are canvas_model.h.
+#include "dect2/common/incognito.h"
+#include "../ui/window_groups.h"
 #include "canvas.h"
 #include "canvas_model.h"
 #include "../state/receivers.h"
@@ -33,9 +35,8 @@
 
 namespace ui2 {   // ui2_widgets.cpp / ui2_shell.cpp (ui2_internal.h is for the ui2 files only)
 float freqDigits(App& a, float fontSize);
-void volumeControl(App& a, float w);
+void volumeControl(App& a, float w, bool record);
 void logConsole(App& a, float h);
-void modeCombo(App& a, float w);
 }
 
 namespace canvas {
@@ -87,7 +88,7 @@ std::string filePath() { return plat::dataDir() + "/workspaces-blocks.txt"; }
 void markDirty() { if (!S.dirty) S.dirtyAt = ImGui::GetTime(); S.dirty = true; }
 
 void saveNow() {
-    std::ofstream f(filePath(), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(filePath(), std::ios::binary | std::ios::trunc);
     if (f) f << writeMany(S.all);
     S.dirty = false;
     GlobalPrefs gp;
@@ -256,15 +257,22 @@ void syncModes(Workspace& w) {
 
 // ---- hosted tool windows
 
-bool* hostedFlag(App& a, Kind k) {
+bool hostedOpen(const App& a, Kind k) {
     switch (k) {
-    case Kind::Map: return &a.mapOpen;
-    case Kind::Tracker: return &a.passesOpen;
-    case Kind::Rotator: return &a.rotatorOpen;
-    case Kind::Scanner: return &a.scannerOpen;
-    case Kind::Frequencies: return &a.freqOpen;
-    case Kind::Bookmarks: return &a.memoryOpen;
-    default: return nullptr;
+    case Kind::Map: return a.mapOpen;
+    case Kind::Tracker: return a.passesOpen;
+    case Kind::Rotator: return a.rotatorOpen;
+    case Kind::Frequencies: return windowGroupOpen(a, WinGroup::Frequencies);
+    default: return false;
+    }
+}
+void hostedShow(App& a, Kind k, bool open) {
+    switch (k) {
+    case Kind::Map: a.mapOpen = open; break;
+    case Kind::Tracker: a.passesOpen = open; break;
+    case Kind::Rotator: a.rotatorOpen = open; break;
+    case Kind::Frequencies: windowGroupShow(a, WinGroup::Frequencies, open); break;
+    default: break;
     }
 }
 const char* hostedName(Kind k) {   // the tool window's ImGui name (its "###id": the same in every language)
@@ -272,9 +280,7 @@ const char* hostedName(Kind k) {   // the tool window's ImGui name (its "###id":
     case Kind::Map: return "Map";
     case Kind::Tracker: return "###Passes";
     case Kind::Rotator: return "###Antenna rotator";
-    case Kind::Scanner: return "###Scanner (highly experimental)";
     case Kind::Frequencies: return "###Frequencies";
-    case Kind::Bookmarks: return "###Memory";
     default: return "";
     }
 }
@@ -425,8 +431,7 @@ void audioBody(Workspace& w, Block& b, App& r) {
     bool heard = receiverHeard() == &r;
     if (ImGui::Checkbox(tr("Hear this source"), &heard)) receiverHear(r.rxId);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Only one receiver plays its sound at a time"));
-    ui2::volumeControl(r, ImGui::GetContentRegionAvail().x);
-    listenGroupUi(r);
+    ui2::volumeControl(r, ImGui::GetContentRegionAvail().x, false);   // the Recorder block records
     std::vector<Block*> demods;
     for (Block& o : w.blocks) if (o.kind == Kind::Demod && o.source == b.source) demods.push_back(&o);
     if (demods.empty()) return;
@@ -497,7 +502,7 @@ void sourceBody(Workspace& w, Block& b) {
     const bool heard = receiverHeard() == r;
     ImGui::TextColored(run ? pal::okGreen() : ImVec4(0.6f, 0.6f, 0.6f, 1), "RX %d  %s%s", r->rxId, run ? tr("receiving") : tr("stopped"), heard ? "  (heard)" : "");
     ui2::freqDigits(*r, 22.f);
-    toolbarParts(*r, TbSource | TbTuner | TbGain, true);
+    toolbarParts(*r, TbSource | TbRate | TbTuner | TbGain | TbAdvanced, true);
     if (sourceOptionsOpen(*r)) sourceOptions(*r);
     if (ImGui::TreeNode(trw("Status"))) { statusBar(*r); ImGui::TreePop(); }
     // the settings that go with the workspace: refreshed while the receiver is stopped or now and then
@@ -511,7 +516,7 @@ void sourceBody(Workspace& w, Block& b) {
 }
 
 void decoderBody(Workspace& w, Block& b, App& r) {
-    ui2::modeCombo(r, std::min(260 * gUi, ImGui::GetContentRegionAvail().x * 0.5f));
+    modePickerButton(r);
     ImGui::SameLine();
     if (ImGui::Button(b.paused ? tr("Resume") : tr("Pause"))) { b.paused = !b.paused; markDirty(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Paused: the source's decoder stops (it runs the General receiver at the same frequency), the other blocks keep working"));
@@ -635,10 +640,8 @@ void groupWindow(App& drawn, Workspace& w, int group) {
 
 // a tool window that draws itself: its flag is set on the receiver drawn now, and it is placed from the model
 void hostedBlock(App& drawn, Workspace& w, Block& b) {
-    bool* flag = hostedFlag(drawn, b.kind);
-    if (!flag) return;
-    if (S.hostedApp == &drawn && S.hostedSet.count(b.id) && !*flag) { S.removeQ.push_back(b.id); return; }   // closed by its own close button
-    *flag = true;
+    if (S.hostedApp == &drawn && S.hostedSet.count(b.id) && !hostedOpen(drawn, b.kind)) { S.removeQ.push_back(b.id); return; }   // closed by its own close button
+    hostedShow(drawn, b.kind, true);
     S.hostedSet.insert(b.id);
     const char* name = hostedName(b.kind);
     ImGuiWindow* win = windowNamed(name);
@@ -658,7 +661,7 @@ void hostedBlock(App& drawn, Workspace& w, Block& b) {
 void removeBlock(App& drawn, Workspace& w, int id) {
     Block* b = w.find(id);
     if (!b) return;
-    if (info(b->kind).hosted) { if (bool* f = hostedFlag(drawn, b->kind)) *f = false; S.hostedSet.erase(id); S.hostedSeen.erase(id); }
+    if (info(b->kind).hosted) { hostedShow(drawn, b->kind, false); S.hostedSet.erase(id); S.hostedSeen.erase(id); }
     if (b->kind == Kind::Demod) if (App* r = rxOf(w, b->source)) {   // its channel goes with it
         const int v = b->getI("vfo");
         r->vfoRows.erase(std::remove_if(r->vfoRows.begin(), r->vfoRows.end(), [v](const VfoRow& x) { return x.id == v; }), r->vfoRows.end());
@@ -696,7 +699,7 @@ void addMenuItems(Workspace& w, ImVec2 at) {
 }
 
 void closeHosted() {
-    if (S.hostedApp) for (const Block& b : cur().blocks) if (bool* f = hostedFlag(*S.hostedApp, b.kind)) *f = false;
+    if (S.hostedApp) for (const Block& b : cur().blocks) hostedShow(*S.hostedApp, b.kind, false);
 }
 
 void switchTo(int i) {
@@ -756,7 +759,7 @@ void toolbarRow(Workspace& w) {
     if (ImGui::Button(tr("Export..."))) {
         const std::string p = plat::saveFileDialog((w.name + ".onairws").c_str());
         if (!p.empty()) {
-            std::ofstream f(p, std::ios::binary | std::ios::trunc);
+            dect2::SaveStream f(p, std::ios::binary | std::ios::trunc);
             f << serialise(w);
             note(f ? std::string(tr("Exported to ")) + p : std::string(tr("Could not write ")) + p);
         }
@@ -905,7 +908,7 @@ void setOn(bool v) {
     if (v && S.loaded) freshState();
 }
 
-bool active(const App& a) { return on() && a.newUi && !a.touchUi; }
+bool active(const App& a) { return on() && !a.touchUi; }
 
 void devStart(const std::string& arg) { S.devArg = arg; S.prefsRead = true; S.on = true; }   // for this run only: not saved
 

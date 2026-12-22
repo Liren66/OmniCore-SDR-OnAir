@@ -30,11 +30,11 @@ static void testAutomatic() {
         for (double jit : {0.0, 0.01, 0.04}) {
             PagerPatterns p;
             std::vector<Insight> out;
-            std::normal_distribution<double> j(0, jit * every);
+            std::normal_distribution<double> j(0, 1);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
             for (int i = 0; i < 8; i++) {
                 char txt[64];
                 snprintf(txt, sizeof txt, "TEST PAGE %02d:%02d SITE 4", (i * (int)every / 3600) % 24, (i * (int)every / 60) % 60);
-                p.add(kT0 + i * every + j(r), "POCSAG 1000", "152.0", txt, out);
+                p.add(kT0 + i * every + j(r) * (jit * every), "POCSAG 1000", "152.0", txt, out);
             }
             cases++;
             const auto inf = p.info("POCSAG 1000");

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The picture gallery window (View > Images): the pictures every image receiver finished, kept across restarts in <data folder>/images/
+// The picture gallery window (Decode > Recordings > Images): the pictures every image receiver finished, kept across restarts in <data folder>/images/
 // (index.tsv, one PNG per picture, a small thumbnail, the separate channels of a multi-channel picture, the ground track of a pass), capped by
 // size. A viewer with zoom and pan, contrast stretch, gamma, histogram equalise, invert, false-colour presets, and for passes with a ground
 // track an equirectangular map projection (graticule, coastlines, borders; saved as PNG with a world file, or as GeoTIFF), tone curves,
 // colour palettes, a histogram, crop to the visible part, and a mosaic that stitches several projected passes into one map.
+#include "dect2/common/incognito.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "dect2/common/diag.h"
 #include "gallery.h"
 #include "enhance_ui.h"
@@ -31,6 +33,7 @@
 #include "../state/picsave.h"
 #include <fstream>
 #include <sstream>
+#include "../ext/extension.h"
 
 namespace fs = std::filesystem;
 using namespace dect2::img;
@@ -117,7 +120,7 @@ fs::path P(const std::string& s) { return fs::path(reinterpret_cast<const char8_
 std::string clean(std::string s) { for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return s; }
 
 void saveIndex() {
-    std::ofstream f(P(S.dir + "/index.tsv"), std::ios::trunc);
+    dect2::SaveStream f(P(S.dir + "/index.tsv"), std::ios::trunc);
     for (const Item& it : S.items)
         f << it.id << '\t' << clean(it.key) << '\t' << clean(it.source) << '\t' << clean(it.sat) << '\t' << clean(it.detail) << '\t' << (long long)it.time << '\t'
           << it.w << '\t' << it.h << '\t' << it.planeMask << '\t' << it.lpt << '\t' << it.swathKm << '\t' << it.bytes << '\n';
@@ -149,11 +152,11 @@ void load() {
 
 void rmFiles(const Item& it) {
     std::error_code ec;
-    fs::remove(P(S.dir + "/" + it.id + ".png"), ec);
-    fs::remove(P(S.dir + "/" + it.id + "_t.png"), ec);
-    fs::remove(P(S.dir + "/" + it.id + "_e.png"), ec);
-    fs::remove(P(S.dir + "/" + it.id + ".trk"), ec);
-    for (int c = 0; c < 6; c++) fs::remove(P(S.dir + "/" + it.id + "_c" + std::to_string(c) + ".png"), ec);
+    dect2::saveRemove(P(S.dir + "/" + it.id + ".png"), ec);
+    dect2::saveRemove(P(S.dir + "/" + it.id + "_t.png"), ec);
+    dect2::saveRemove(P(S.dir + "/" + it.id + "_e.png"), ec);
+    dect2::saveRemove(P(S.dir + "/" + it.id + ".trk"), ec);
+    for (int c = 0; c < 6; c++) dect2::saveRemove(P(S.dir + "/" + it.id + "_c" + std::to_string(c) + ".png"), ec);
 }
 
 void dropItemAt(size_t i) {
@@ -249,6 +252,7 @@ void emitDone() {
     for (auto it = gPending.begin(); it != gPending.end();) {
         if (now - it->second.lastWall < kDoneSec) { ++it; continue; }
         const Pending& p = it->second;
+        ext::pictureSaved(p.path, p.source);
         if (dect2::automation::wants(dect2::automation::FImage)) {
             dect2::automation::Event ev("image.done");
             ev.at(now, p.source, 0);
@@ -290,7 +294,7 @@ void publish(const std::string& key, const std::string& source, double unixTime,
             it.planeMask |= 1 << c; it.bytes += fileSize(base + "_c" + std::to_string(c) + ".png");
         }
     if (meta.track.size() >= 2) {
-        std::ofstream f(P(base + ".trk"));
+        dect2::SaveStream f(P(base + ".trk"));
         f << meta.linesPerTrack << ' ' << meta.swathKm << '\n';
         for (const auto& p : meta.track) f << p.lat << ' ' << p.lon << '\n';
         it.lpt = meta.linesPerTrack; it.swathKm = meta.swathKm;
@@ -345,7 +349,7 @@ void publishFile(const std::string& key, const std::string& source, double t, co
     }
     const std::string tmp = plat::cacheDir() + "/gallery_in.img";
     {
-        std::ofstream f(P(tmp), std::ios::binary | std::ios::trunc);
+        dect2::SaveStream f(P(tmp), std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
     }
     std::vector<uint32_t> px;
@@ -494,7 +498,7 @@ void saveMapPng(View& v, const std::string& name) {
     const std::string path = saveFileDialog(name.c_str());
     if (path.empty()) return;
     bool ok = gfx::writePng(path.c_str(), m.rgba.data(), m.w, m.h);
-    if (ok) { std::ofstream f(P(stemOf(path) + ".pgw"), std::ios::trunc); f << worldFile(m); }
+    if (ok) { dect2::SaveStream f(P(stemOf(path) + ".pgw"), std::ios::trunc); f << worldFile(m); }
     v.msg = ok ? "saved " + path + " and its .pgw world file" : "could not write " + path;
 }
 
@@ -505,7 +509,7 @@ void saveGeoTiffFile(View& v, const std::string& name) {
     if (t.empty()) { v.msg = "could not make the GeoTIFF"; return; }
     const std::string path = saveFileDialog(name.c_str());
     if (path.empty()) return;
-    std::ofstream f(P(path), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(P(path), std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(t.data()), (std::streamsize)t.size());
     v.msg = f ? "saved " + path + " (map without the overlays, transparent where the pass did not reach)" : "could not write " + path;
 }
@@ -530,7 +534,7 @@ void saveOriginal(const Item& it) {
     const std::string path = saveFileDialog((fileStamp(it.time) + "-" + fsafe(it.source) + ".png").c_str());
     if (path.empty()) return;
     std::error_code ec;
-    fs::copy_file(P(S.dir + "/" + it.id + ".png"), P(path), fs::copy_options::overwrite_existing, ec);
+    dect2::saveCopyFile(P(S.dir + "/" + it.id + ".png"), P(path), fs::copy_options::overwrite_existing, ec);
     S.msg = ec ? "could not write " + path : "saved " + path;
 }
 
@@ -725,7 +729,7 @@ void viewer(Item& it) {
             if (overlayControls(v)) v.ovDirty = true;
         }
     } else if (it.lpt == 0 && it.source.find("Meteor") != std::string::npos) {
-        ImGui::TextDisabled("(no map: needs a TLE, download them in View > Passes)");
+        ImGui::TextDisabled("(no map: needs a TLE, download them in Receive > Passes)");
     }
     cropControls(v, v.mapOn && v.mapTex ? v.map.w : v.dw, v.mapOn && v.mapTex ? v.map.h : v.dh);
     ImGui::SameLine();
@@ -800,14 +804,13 @@ void runDev() {
 void windowPanel(App& a) {
     load();
     runDev();
-    firstWindowSize(960 * gUi, 620 * gUi);
     ImGui::SetNextWindowPos(ImVec2(260 * gUi, 60 * gUi), ImGuiCond_FirstUseEver);
     const auto dropIds = [&](const std::vector<std::string>& ids) {
         for (const std::string& id : ids) for (size_t i = 0; i < S.items.size(); i++) if (S.items[i].id == id) { dropItemAt(i); break; }
         if (!ids.empty()) saveIndex();
     };
     dropIds(gPend.expire(ImGui::GetTime(), kUndoSec));
-    if (!ImGui::Begin(trw("Images"), &a.galleryOpen)) { ImGui::End(); dropIds(gPend.flush()); return; }
+    if (!toolTabBegin(a, &App::galleryOpen)) { ImGui::End(); dropIds(gPend.flush()); return; }
     if (S.sel.empty()) for (Item& it : S.items) if (!gPend.hidden(it.id)) { selectItem(it); break; }
     uint64_t tot = 0; size_t shown = 0;
     for (const Item& it : S.items) if (!gPend.hidden(it.id)) { tot += it.bytes; shown++; }

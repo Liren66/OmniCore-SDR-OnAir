@@ -3,6 +3,7 @@
 
 #include "x40_gen_gsc.h"
 #include "dect2/common/bits.h"
+#include <random>
 #include <cstdio>
 #include <cstring>
 using namespace x40gen; using namespace dect2; using namespace dect2::gsc;

@@ -8,6 +8,7 @@
 #include "dect2/dab/dab_gen.h"
 #include "dect2/dab/dab_pad.h"
 #include "dect2/dab/dab_announce.h"
+#include "dect2/ssdv/ssdv_proto.h"
 extern "C" {
 #include <libavformat/avformat.h>
 }
@@ -36,6 +37,29 @@ static dabgen::TxConfig config() {
     return tc;
 }
 
+// A DRM carousel used 200 x 300 JPEGs. The shared decoder must drop any padding between RGBA rows.
+static void testJpegRows() {
+    for (int width : {200, 201}) {
+        const int height = 300;
+        const auto jpeg = ssdv::testJpeg(width, height);
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+        const bool ok = decodeSlideImage(jpeg.data(), jpeg.size(), 1, w, h, rgba);
+        CHECK(ok && w == width && h == height, "JPEG %d x %d decoded as %d x %d", width, height, w, h);
+        const size_t row = (size_t)width * 4;
+        CHECK(rgba.size() == row * height, "unexpected RGBA size %zu", rgba.size());
+        if (rgba.size() != row * height) continue;
+        // Left of the shapes the green channel is a vertical gradient. Allow for lossy compression.
+        for (int y = 0; y < height; ++y) {
+            const auto* pixel = rgba.data() + y * row + 8 * 4;
+            if (pixel[3] != 255 || std::abs(pixel[1] - 255 * y / (height - 1)) > 32) {
+                CHECK(false, "JPEG width %d: wrong pixel on row %d", width, y);
+                break;
+            }
+        }
+    }
+}
+
 static void testDirect() {
     dabgen::Transmitter tx(config());
     const auto& aus = tx.accessUnits(2);
@@ -44,8 +68,8 @@ static void testDirect() {
     for (const auto& au : aus) pd.accessUnit(au.data(), (int)au.size());
     CHECK(pd.seq() == 1, "one picture expected, seq %llu", (unsigned long long)pd.seq());
     CHECK(sameImage(pd.slide()), "pixels differ");
-    CHECK(pd.slide().name == "OnAir test slide", "name '%s'", pd.slide().name.c_str());
-    CHECK(pd.label() == "OnAir Melody - test tune", "label '%s'", pd.label().c_str());
+    CHECK(pd.slide().name == "OnAir SDR test slide", "name '%s'", pd.slide().name.c_str());
+    CHECK(pd.label() == "OnAir SDR Melody - test tune", "label '%s'", pd.label().c_str());
     const uint64_t s1 = pd.seq();
     for (const auto& au : aus) pd.accessUnit(au.data(), (int)au.size());   // the carousel: the same object again is not a new picture
     CHECK(pd.seq() == s1, "repeat counted as new");
@@ -450,7 +474,7 @@ static void testAudio() {
     CHECK(got && s.seq > 0 && sameImage(s), "DabAudio: slide %d", (int)got);
     const uint64_t seq1 = s.seq;
     CHECK(!au.slide(s, seq1), "no new picture expected");
-    CHECK(au.dynamicLabel() == "OnAir Melody - test tune", "DabAudio label '%s'", au.dynamicLabel().c_str());
+    CHECK(au.dynamicLabel() == "OnAir SDR Melody - test tune", "DabAudio label '%s'", au.dynamicLabel().c_str());
     const DabAudioStats st = au.stats();
     CHECK(st.auBad == 0 && st.superframesBad == 0 && st.pcmFrames > 0, "audio with PAD: %llu bad, %llu pcm frames", (unsigned long long)st.auBad, (unsigned long long)st.pcmFrames);
     au.select(3, true, 64);
@@ -520,6 +544,7 @@ static void testSpiLogos() {
 }
 
 int main() {
+    testJpegRows();
     testDirect();
     testForms();
     testSpiLogos();

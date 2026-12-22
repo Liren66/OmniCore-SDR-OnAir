@@ -51,7 +51,7 @@ Noise only, NAVTEX: 3 runs of about 10 minutes each, before and after: 0 charact
   60 Hz/min, noise only, and the whole receiver at 250 kHz with the input scaled by 4. The old code decoded nothing in that last case. With
   ONAIR_TEST_LONG=1 it runs the full sweep, 8 to 2 dB for both message lengths.
 * `psk_sens39` (tests/psk/test_psk_sens39.cpp, about 3 s). It checks 9 dB plain, and 9 dB with 20 Hz drifting 30 Hz/min. ONAIR_TEST_LONG=1 runs the sweep, 10 to 6 dB.
-* Benches: `tests/marine/navtex_bench.h`, `tests/psk/psk_bench.h`, and the driver `tools/sens/sens39b_bench.cpp`, which is not built by CMake.
+* Benches: `tests/marine/navtex_bench.h`, `tests/psk/psk_bench.h`, and a driver program that was never built (removed in 5.4).
   The driver takes the mode, the SNR range, trials, offset and drift. The env variable LINES sets the message length and RATE runs the whole
   receiver at that input rate.
 * Run locally against the unchanged prebuilt core: marine_sens39, psk_sens39, psk_rx, psk_wide, marine_ccir476, marine_rf_navtex,

@@ -7,16 +7,18 @@
 // counted. Journaline (0x44A) has its own decoder (dab_journaline.h). Nothing that is received is ever run or opened: web pages are shown as text.
 #pragma once
 #include "dect2/dab/dab_mot.h"
+#include "dect2/dab/dab_spi.h"
 #include "dect2/dab/dab_journaline.h"
 #include "drm_msg.h"
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace dect2 {
 
-// The name of an application: domain 0 (DAB specified) with its 11 bit user application type, TS 101 756 table 16
+// The name of an application: domain 1 (DAB specified) with its 11 bit user application type, TS 101 756 table 16
 const char* drmAppName(int domain, int userApp);
 
 struct DrmSlide {
@@ -59,6 +61,21 @@ struct DrmDataView {
     std::vector<MotObject> directory;    // objects announced by the last MOT directory (without bodies)
 };
 
+struct DrmEpgProgramme {
+    int64_t start = 0;
+    int duration = 0;
+    std::string title, description;
+};
+
+struct DrmEpgView {
+    std::string serviceName;
+    std::vector<DrmEpgProgramme> programmes;
+    int expectedObjects = 0, receivedObjects = 0;
+    std::vector<uint8_t> logo;
+    int logoSubtype = 0;
+    uint64_t logoHash = 0;
+};
+
 // One data service of the multiplex. Not thread safe: the receiver guards it with a mutex.
 class DrmDataService {
 public:
@@ -72,6 +89,7 @@ public:
     // One data unit (an MSC data group) of the application: used by feed() and by tests
     void unit(const uint8_t* g, size_t n);
     void fill(DrmDataView& v) const;
+    bool fillEpg(uint32_t sid, DrmEpgView& out) const;
     // The pictures that came since the last call, oldest first (at most 16 are kept): the view only holds the latest one, and several can arrive within one poll
     bool takeSlide(DrmSlide& out);
     int userApp() const { return view_.userApp; }
@@ -81,7 +99,7 @@ private:
     DrmDataView view_;
     DrmPacketDemux demux_;
     MotDecoder mot_;
-    int key_ = -1;
+    std::unique_ptr<DabSpiDecoder> spi_;
     uint64_t nextOrder_ = 1;
     uint64_t slideHash_ = 0;
     std::deque<DrmSlide> fresh_;

@@ -94,7 +94,9 @@ void dock(App& a, ImVec2 disp, float dockH) {
         const int r = dockRow(it, n, h, rep, 0, running);
         if (r >= 0) hit = ids[r];
     } else {
-        add(minus, 0, true); add(freq, 1); add(plus, 2, true); add(stepI, 3);
+        // a phone: "Step: 100 kHz" did not fit its share of the row ("Step: 100 kH"); the value alone then
+        const float share = ImGui::GetContentRegionAvail().x * stepI.weight / (minus.weight + freq.weight + plus.weight + stepI.weight) - 2 * ImGui::GetStyle().FramePadding.x;
+        add(minus, 0, true); add(freq, 1); add(plus, 2, true); add(ImGui::CalcTextSize(stepBtn).x > share ? Item{step, stepI.weight} : stepI, 3);
         const int r1 = dockRow(it, n, h, rep, -1, running);
         if (r1 >= 0) hit = ids[r1];
         n = 0; rep = 0;
@@ -135,6 +137,11 @@ void volumeSheet(App& a) {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderInt("##tvol", &pct, 0, 200, "%d%%")) a.volume = pct / 100.f;
     ImGui::Checkbox(tr("Mute"), &a.muted);
+    ImGui::SameLine(0, 16 * gUi);
+    bool hear = a.monOn;
+    if (ImGui::Checkbox(tr("Hear the signal"), &hear)) audioMonitorToggle(a);   // the tuned signal itself, in any mode
+    ImGui::SameLine(0, 16 * gUi);
+    audioControlButton(a);   // the sound settings
     endSheet();
 }
 
@@ -142,20 +149,20 @@ void tunerSheet(App& a) {
     if (gOpenTuner) { ImGui::OpenPopup("tsheet_full_tuner"); gOpenTuner = false; }
     if (!beginSheet("tuner", tr("Tuner"), true)) return;
     ImGui::BeginChild("##ttuner", ImVec2(0, 0), 0);
-    toolbarParts(a, TbSource | TbTuner | TbDecoder, true);
+    toolbarParts(a, TbSource | TbRate | TbTuner | TbDecoder, true);
     if (sourceOptionsOpen(a)) sourceOptions(a);
-    if (a.devices[a.devIdx].isRadio()) radioSettingsUi(a, true);
+    toolbarParts(a, TbAdvanced, true);
     ImGui::EndChild();
     endSheet();
 }
 
 void moreSheet(App& a) {
     if (gOpenMore) { ImGui::OpenPopup("tsheet_full_more"); gOpenMore = false; }
-    if (!beginSheet("more", gMorePage == 0 ? tr("More") : gMorePage == 1 ? tr("Status") : gMorePage == 2 ? tr("List") : tr("Analysis"), true)) return;
+    if (!beginSheet("more", gMorePage == 0 ? tr("More") : gMorePage == 1 ? tr("Status") : gMorePage == 2 ? tr("List") : gMorePage == 3 ? tr("Analysis") : tr("Record"), true)) return;
     if (gMorePage == 0) {
         const float w = ImGui::GetContentRegionAvail().x;
-        const char* names[3] = {tr("Status"), tr("List"), tr("Analysis")};
-        for (int i = 0; i < 3; i++) if (bigButton(names[i], ImVec2(w, target() * 1.3f))) gMorePage = i + 1;
+        const char* names[4] = {tr("Status"), tr("List"), tr("Analysis"), tr("Record")};
+        for (int i = 0; i < 4; i++) if (bigButton(names[i], ImVec2(w, target() * 1.3f))) gMorePage = i + 1;
         if (gL.secondaryInMore) {   // narrow (#139): the secondary controls of the dock
             if (bigButton(tr("Gain"), ImVec2(w, target() * 1.3f))) { closeSheet(); gOpenGain = true; }
             if (bigButton(tr("Volume"), ImVec2(w, target() * 1.3f))) { closeSheet(); gOpenVol = true; }
@@ -174,7 +181,8 @@ void moreSheet(App& a) {
         ImGui::BeginChild("##tmore", ImVec2(0, 0), 0);
         if (gMorePage == 1) statusBar(a);
         else if (gMorePage == 2) rightPanel(a);
-        else constellationsTab(a);
+        else if (gMorePage == 3) constellationsTab(a);
+        else recordGroupUi(a);
         ImGui::EndChild();
     }
     endSheet();
@@ -184,14 +192,15 @@ void moreSheet(App& a) {
 
 void shell(App& a, ImVec2 disp) {
     frame();
-    if (!gDevDone && !gDevOpen.empty() && ImGui::GetFrameCount() > 60) {   // --touchsheet gain | vol | tuner | more | more1 | more2 | more3
+    if (!gDevDone && !gDevOpen.empty() && ImGui::GetFrameCount() > 60) {   // --touchsheet gain | vol | tuner | more | more1 | more2 | more3 | more4
         gDevDone = true;
         gOpenGain = gDevOpen == "gain"; gOpenVol = gDevOpen == "vol"; gOpenTuner = gDevOpen == "tuner";
         if (gDevOpen.rfind("more", 0) == 0) { gOpenMore = true; gMorePage = gDevOpen.size() > 4 ? gDevOpen[4] - '0' : 0; }
     }
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(disp);
-    ImGui::Begin("##troot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    ImGui::Begin("##troot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (ImGui::GetScrollY() != 0.f) ImGui::SetScrollY(0.f);   // the screen never scrolls, only the lists in it
     const ImGuiStyle& sty = ImGui::GetStyle();
     gL = shellLayout(disp.x, disp.y, dpi(), sizeFactor(), 7 * sty.ItemSpacing.x + 2 * sty.WindowPadding.x);
     topBar(a, disp);

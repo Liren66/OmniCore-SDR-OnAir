@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Tags and notes for recordings: kept in one small text file in the recordings folder (".onair-tags.tsv"), keyed by the recording's file
-// name, so a library moved with its folder keeps them. Pure (std only); the library window (app/panels/recording_library_ui.cpp) uses it.
+// name, so a library moved with its folder keeps them. Pure (std only). Written by 5.2 and earlier; the Recordings window (app/panels/recmgr_ui.cpp) takes
+// them over into its own index.
 // docs/RECORDING-TAGS.md.
 #pragma once
 #include <map>

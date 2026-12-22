@@ -40,5 +40,7 @@ bool memoryRecallApp(App& a, const dect2::Memory& m, bool withMode, std::string&
 // the bank every panel shares, loaded on first use from <data folder>/memories.json; memoryChanged() saves it
 dect2::MemoryBank& memoryBank();
 void memoryChanged();
+// #837: the name of the saved memory nearest to hz within tolHz ("" when none): for the Name column of the live lists
+std::string memoryNameAt(double hz, double tolHz = 3000);
 const std::string& memoryFilePath();
 void memoryTestSetPath(const std::string& path);                // tests and --shot runs: another file, bank reloaded

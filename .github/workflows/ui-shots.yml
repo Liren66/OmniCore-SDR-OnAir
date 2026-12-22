@@ -12,22 +12,28 @@ on:
   workflow_dispatch:
     inputs:
       set:
-        description: "full (every shot) or quick (the mode groups, three tabs, Settings, Light)"
+        description: "full (every shot) or quick (the mode groups, three tabs, Settings, Light); power: no shots, only the processor time and memory against the last release"
         type: choice
-        options: [full, quick]
+        options: [full, quick, power]
         default: full
+      bin_run:
+        description: "power only: take the program from this earlier run (its id) instead of building it"
+        default: ""
 concurrency:
-  group: ui-shots-${{ github.ref }}
+  group: ui-shots-${{ github.ref }}-${{ inputs.set == 'power' }}
   cancel-in-progress: true
 jobs:
   build:
     name: Build the app
+    if: ${{ !inputs.bin_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content   # as the warm-up: part of the hash
+      CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the cache can share (Linux; tools/ci_pch_sum.py)
+      CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/linux-deps
@@ -42,8 +48,9 @@ jobs:
             ccache-linux-warm-main-
       - name: Build the app only
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=OFF -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build -j 4 --target dect2
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=OFF -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          python3 tools/ci_pch_sum.py --build-dir build --targets all
+          cmake --build build -j 4 --target dect2 -- -k 0   # every compile error in one round
           mkdir -p dist && cp build/dect2 dist/ && find build -maxdepth 2 -name '*.so*' -exec cp {} dist/ \; ; ls -la dist
       - uses: actions/upload-artifact@v7
         with: { name: dect2-bin, path: dist, retention-days: 3 }
@@ -51,6 +58,7 @@ jobs:
   shots:
     name: Shots ${{ matrix.size }} at ${{ matrix.scale }}
     needs: build
+    if: ${{ inputs.set != 'power' && !inputs.bin_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -81,10 +89,36 @@ jobs:
         if: always()
         with: { name: "ui-sheets-${{ matrix.size }}-${{ matrix.scale }}", path: "out/*.png\nout/missing.txt", if-no-files-found: ignore, retention-days: 14 }
 
+  power:
+    name: Power (this build and the last release)
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.bin_run) }}
+    permissions: { contents: read, actions: read }   # actions: the program of an earlier run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+        with: { extra: "xvfb libgl1-mesa-dri fonts-dejavu-core", set-name: uishots }
+      - uses: actions/download-artifact@v7
+        with: { name: dect2-bin, path: dist, run-id: "${{ inputs.bin_run || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Processor time, memory and frame rate, idle and receiving
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          chmod +x dist/dect2
+          export LD_LIBRARY_PATH="$PWD/dist${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          mkdir old && gh release download -R "$GITHUB_REPOSITORY" -p '*linux-x86_64-portable.tar.gz' -D old && tar -xzf old/*.tar.gz -C old
+          OLD=$(find old -path '*bin/onair' | head -1); echo "last release: $OLD"
+          xvfb-run -a -s "-screen 0 1664x1064x24" tools/ui_power.sh "last release=$PWD/$OLD" "this build=$PWD/dist/dect2" | tee power.md
+          cat power.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: ui-power, path: power.md, if-no-files-found: ignore, retention-days: 14 }
+
   sheets:
     name: Gather the sheets
     needs: shots
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.set != 'power' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v7

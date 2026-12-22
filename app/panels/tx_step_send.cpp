@@ -32,9 +32,13 @@ void meter(const char* label, float lin, bool hot) {
         kit::dial(label, frac, ImVec2(-1, 0), d);
         return;
     }
+    // the value beside the bar, not on it: the bar's fill drew over it
+    const float tw = ImGui::CalcTextSize("-99.9 dBFS").x + 8 * gUi;
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
-    ImGui::ProgressBar(frac, ImVec2(-1, ImGui::GetFrameHeight() * 0.8f), txt);
+    ImGui::ProgressBar(frac, ImVec2(std::max(40.f * gUi, ImGui::GetContentRegionAvail().x - tw), ImGui::GetFrameHeight() * 0.8f), "");
     ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::TextUnformatted(txt);
 }
 
 // an IQ scatter of up to 600 samples in a square box
@@ -57,7 +61,12 @@ void scatter(const std::vector<cf32>& iq, float size) {
 
 // spectrum line and waterfall of `iq` centred on fc MHz; the waterfall keeps its rows only while a signal is shown
 void spectrumPlots(TxUi& s, const std::vector<cf32>& iq, double rate, double fc, float height) {
-    if (!s.wfInit && gGfx) { s.wf.init(gGfx); s.wfInit = true; }
+    if (!s.wfInit && gGfx) {
+        s.wf.init(gGfx); s.wfInit = true;
+        // a fixed range like the spectrum above: a clean generated signal has no noise floor (digital zero, about -300 dB), so the receiver's
+        // floor-following range painted everything red
+        s.wf.autoTrack = false; s.wf.minDb = -100; s.wf.maxDb = 0;
+    }
     constexpr int kFft = 2048;
     std::vector<float> db;
     if (iq.size() >= 64) txSpectrumDb(iq.data() + (iq.size() > (size_t)kFft ? iq.size() - kFft : 0), std::min(iq.size(), (size_t)kFft), kFft, db);
@@ -91,7 +100,7 @@ void spectrumPlots(TxUi& s, const std::vector<cf32>& iq, double rate, double fc,
     }
     const float hf = std::max(60.f * gUi, height - hs - 4 * gUi);
     if (s.wfInit && s.wf.img && plt::BeginPlot("##txwf", ImVec2(-1, hf), plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_OpenTop)) {
-        plt::SetupAxes("MHz", nullptr);
+        plt::SetupAxes("MHz", nullptr, 0, plt::AxisFlags_NoTickLabels);   // the rows are time, not dB: no 0 to -500 scale
         plt::SetupAxisLimits(plt::X1, fc - bw / 2, fc + bw / 2, plt::Cond_Always);
         plt::SetupAxisLimits(plt::Y1, -(double)Waterfall::H, 0, plt::Cond_Always);
         if (!db.empty() && s.wf.filled > 0) {

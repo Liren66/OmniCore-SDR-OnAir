@@ -29,6 +29,8 @@
 #include "dect2/ale/ale_rx.h"
 #include "dect2/hdr/hdr_find.h"
 #include "dect2/hdr/hdr_rx.h"
+#include <cmath>
+#include <cstdlib>
 #include <type_traits>
 #include "dect2/ale/ale_tel.h"
 #include "dect2/drm/drm_find.h"
@@ -105,6 +107,7 @@ struct BankBase {
     virtual void stopRecording(int id) = 0;
     virtual void setLoadOverride(double v) = 0;
     virtual void releaseOutside(const std::vector<double>& hz) = 0;
+    virtual void setSkipAbs(std::vector<std::pair<double, double>> z) = 0;
     double rate = 0, origin = 0;
 };
 
@@ -132,6 +135,7 @@ template <class Rx, class Tel> struct Bank : BankBase {
     void stopRecording(int id) override { b.stopRecording(id); }
     void setLoadOverride(double v) override { b.setLoadOverride(v); }
     void releaseOutside(const std::vector<double>& hz) override { b.releaseOutside(hz); }
+    void setSkipAbs(std::vector<std::pair<double, double>> z) override { b.setSkipAbs(std::move(z)); }
 };
 
 } // namespace
@@ -261,6 +265,7 @@ struct WideModes::Impl {
         bk.setThresholds(tuning.onDb, tuning.offDb, tuning.minSnrDb, tuning.dwellSec >= 0 ? tuning.dwellSec : c.debounceSec, tuning.holdSec >= 0 ? tuning.holdSec : c.holdSec);
         bk.setMaxCarriers(tuning.maxCarriers);
         bk.setCpuBudget(tuning.cpuBudget);
+        bk.setSkipAbs(tuning.skipHz);
     }
     Impl() {
         auto d = baseOps<DmrReceiver, DmrTelemetry>(1.2e6);
@@ -329,7 +334,7 @@ struct WideModes::Impl {
         drm = put(11, dr, &RxTelemetry::drm);
 
         // HD Radio: one receiver per hybrid FM station whose sideband pair the finder saw, the 400 kHz of the station at the FM receiver's rate
-        auto hd = baseOps<HdrReceiver, HdrTelemetry>(kHdrFmMinRate);
+        auto hd = baseOps<HdrReceiver, HdrTelemetry>(kHdrFmWideRate);
         hd.occupiedHz = 440000; hd.preRollSec = 0; hd.pinToPrior = true;
         hd.rowState = [](const HdrTelemetry& t) { return t.state >= 2 ? 2 : t.state; };   // 3 (locked, program data recent) is still locked on the table's scale
         hd.clearLists = [](HdrTelemetry&) {};
@@ -533,6 +538,7 @@ CarrierCfg WideModes::cfgFor(int m) {
     CarrierCfg c;
     c.stepHz = m == 46 ? 6250.0 : m == 24 || m == 25 || m == 131 ? 25000.0 : 12500.0;
     c.maxCarriers = 8;
+    c.preferTuned = m == 10;    // DMR: tuned to one repeater, a stronger one 12.5 kHz away must not take the panel (#990)
     c.rejectTones = m != 130;   // a spur or the LO's leak is not a carrier; an LTR repeater's carrier is (its data is sub-audible)
     if (m == 24 || m == 25) { c.debounceSec = 0.12; c.holdSec = 30; }   // pages and packets come in short bursts
     if (m == 11) { c.stepHz = 5000; c.maxCarriers = 6; c.rejectTones = false; c.mergeSplit = false; c.trackDrift = false; c.onDb = 3; c.offDb = 1; c.holdSec = 30; c.debounceSec = 0.1; }   // only proven DRM signals are searched (priors): a fade must not end a receiver
@@ -622,6 +628,50 @@ void WideModes::setTuning(const WideTuning& t) {
     p_->priors();
 }
 const WideTuning& WideModes::tuning() const { return p_->tuning; }
+
+std::string wideSkipText(const std::vector<std::pair<double, double>>& z) {
+    std::string s;
+    for (const auto& r : z) {
+        char b[64];
+        if (std::fabs(r.second - r.first) < 0.5) snprintf(b, sizeof b, "%.4f", r.first / 1e6);
+        else snprintf(b, sizeof b, "%.4f-%.4f", r.first / 1e6, r.second / 1e6);
+        if (!s.empty()) s += ", ";
+        s += b;
+    }
+    return s;
+}
+
+bool wideSkipParse(const std::string& s, std::vector<std::pair<double, double>>& out) {
+    std::vector<std::pair<double, double>> v;
+    std::string cur;
+    auto flush = [&]() -> bool {
+        size_t a = cur.find_first_not_of(" \t"), e = cur.find_last_not_of(" \t");
+        if (a == std::string::npos) { cur.clear(); return true; }
+        const std::string t = cur.substr(a, e - a + 1);
+        cur.clear();
+        const size_t dash = t.find('-', 1);
+        char* end = nullptr;
+        const double lo = std::strtod(t.c_str(), &end);
+        if (end == t.c_str() || lo <= 0) return false;
+        double hi = lo;
+        if (dash != std::string::npos) {
+            const char* q = t.c_str() + dash + 1;
+            hi = std::strtod(q, &end);
+            if (end == q || hi <= 0) return false;
+        }
+        while (*end == ' ') end++;
+        if (*end && !(std::string(end) == "MHz" || std::string(end) == "mhz")) return false;
+        v.emplace_back(std::min(lo, hi) * 1e6, std::max(lo, hi) * 1e6);
+        return true;
+    };
+    for (char c : s) {
+        if (c == ',' || c == ';' || c == '\n') { if (!flush()) return false; }
+        else cur += c;
+    }
+    if (!flush()) return false;
+    out = std::move(v);
+    return true;
+}
 void WideModes::setExtraPriors(const std::vector<double>& absHz) { p_->extraPriors = absHz; p_->priors(); }
 void WideModes::setFollowOnlyFor(int stdMode, bool on, const std::vector<double>& absHz) {
     if (on) p_->followMode[stdMode] = absHz; else p_->followMode.erase(stdMode);
@@ -652,6 +702,10 @@ void WideModes::setPacketOptions(int fixBits, int emphasis) {
 }
 
 void WideModes::setLogCallback(std::function<void(const std::string&)> cb) { p_->log = std::move(cb); }
+
+bool WideModes::withDrmCarrier(int carrierId, const std::function<bool(DrmReceiver&)>& visitReceiver) {
+    return p_->drm->withCarrier(carrierId, visitReceiver);
+}
 
 bool WideModes::telemetry(int m, RxTelemetry& t, uint64_t& lastSeq) {
     BankBase* b = p_->bank(m);

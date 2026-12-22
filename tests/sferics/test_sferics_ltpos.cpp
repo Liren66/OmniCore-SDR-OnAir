@@ -5,6 +5,7 @@
 // common-view timer against known truths, the TDOA solver over timing errors and station geometries (position error, ellipse coverage),
 // outliers, clock groups, ambiguity folding, ionosphere hops, false matches, the packet format (authentication, replays), and the whole chain:
 // IQ at five stations with different timing sources -> StationCore -> packets -> ServerCore -> strikes. ONAIR_TEST_LONG=1 runs longer sweeps.
+#include "dect2/dsp/quant8.h"
 #include "dect2/sferics/ltpos.h"
 #include "dect2/sferics/ltpos_core.h"
 #include "dect2/sferics/ltpos_gen.h"
@@ -550,7 +551,7 @@ static void testEightBit() {
     std::vector<std::complex<float>> x(8192);
     const int64_t t0 = 1762800000LL * 1000000000LL;
     uint64_t pos = 0;
-    auto q = [](float v) { return std::round(std::min(127.f, std::max(-128.f, v * 128.f))) / 128.f; };
+    auto q = [](float v) { return dect2::quant8(v); };
     while (pos < (uint64_t)(8 * rate)) {
         syn->generate(x.data(), x.size());
         for (auto& v : x) v = std::complex<float>(q(v.real()), q(v.imag()));

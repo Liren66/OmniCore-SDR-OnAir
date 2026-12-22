@@ -27,7 +27,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(modes.find("isdbsTuning()") != std::string::npos && modes.find("case 156: return makeIsdbsSynth(") != std::string::npos && modes.find("case 155: return isdbsSummary(") != std::string::npos, "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(eng.find("a == 155) rxIsdbs_.feed(x, n)") != std::string::npos && eng.find("case 155: rxIsdbs_.reset()") != std::string::npos, "engine feed / reset");
+    CHECK(eng.find("a == 155) rxIsdbs_.feed(x, n)") != std::string::npos && eng.find("case 155: f(rxIsdbs_)") != std::string::npos, "engine feed / reset");
     const std::string start = readFile("core/src/engine/engine_start.cpp");
     CHECK(start.find("rxIsdbs_.setPacketCallback(") != std::string::npos, "the transport stream is not handed to the player");
     const std::string rx = readFile("core/src/isdbs/isdbs_rx.cpp");

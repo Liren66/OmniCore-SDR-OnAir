@@ -17,11 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ASAN_TESTS: "msgdb integrations feeds aprs_gate feed_targets remote_api server_host common_crc common_bits common_str common_endian common_window common_ring_rs common_ring_wait session_modes"
+  ASAN_TESTS: "msgdb integrations feeds aprs_gate feed_targets remote_api server_host common_crc common_bits common_str common_endian common_window common_ring_rs common_ring_wait session_modes hdr_am"
   TSAN_TESTS: "common_threads common_threads_single spectrum_threads integrations feeds remote_api wide_session session_soak_short"
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
   CCACHE_MAXSIZE: 1G
+  CCACHE_COMPILERCHECK: content
   CCACHE_COMPRESS: "true"
 
 jobs:
@@ -45,7 +46,7 @@ jobs:
           key: ccache-sanitize-${{ matrix.key }}-${{ github.run_id }}
           restore-keys: ccache-sanitize-${{ matrix.key }}-
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDECT2_BUILD_APP=ON ${{ matrix.flag }} -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON ${{ matrix.flag }} -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build and run the tests
         env:
           LIST: ${{ matrix.env == 'ASAN_TESTS' && (inputs.tests || env.ASAN_TESTS) || env.TSAN_TESTS }}
@@ -63,7 +64,7 @@ jobs:
           R=$(echo $LIST | tr ' ' '\n' | sed 's/.*/^&$/' | paste -sd'|' -)
           ctest --test-dir build -j 2 -R "$R" --output-on-failure --timeout 1200
       - uses: actions/cache/save@v6
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         with:
           path: .ccache
           key: ccache-sanitize-${{ matrix.key }}-${{ github.run_id }}

@@ -82,6 +82,17 @@ int main() {
         CHECK(bad == 0, "samples in order (%zu wrong)", bad);
         CHECK(longWaits == 0, "no lost wake-up (%zu waits ran into the timeout)", longWaits);
     }
+    {   // another size between two runs: empty, then it holds that much, in order
+        dect2::IqRingCpp r(1u << 8);
+        std::vector<cf32> x(1000), y(1000);
+        for (size_t i = 0; i < x.size(); i++) x[i] = cf32((float)i, 0.f);
+        r.write(x.data(), 200);
+        r.setCapacity(1u << 10);
+        CHECK(r.capacity() == 1024 && r.available() == 0, "grown and empty");
+        CHECK(r.write(x.data(), 1000) == 1000 && r.read(y.data(), 1000) == 1000 && y == x, "1000 samples through the larger ring");
+        r.setCapacity(1u << 8);
+        CHECK(r.capacity() == 256 && r.write(x.data(), 1000) == 256, "and small again");
+    }
     std::printf(failures ? "ring wait: %d failure(s)\n" : "ring wait: ok\n", failures);
     return failures ? 1 : 0;
 }

@@ -140,7 +140,7 @@ public:
             const double need = pos_ + step_ * (double)blk + 3.0;
             ensureBase((long)need + 1);
             for (size_t k = 0; k < blk; k++) {
-                const long i0 = (long)std::floor(pos_);
+                const long i0 = (long)pos_;   // pos_ >= 0: the floor, without a library call per sample
                 const float mu = (float)(pos_ - (double)i0);
                 const cf32 y0 = baseAt(i0 - 1), y1 = baseAt(i0), y2 = baseAt(i0 + 1), y3 = baseAt(i0 + 2);
                 // cubic Lagrange

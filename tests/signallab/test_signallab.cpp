@@ -6,13 +6,17 @@
 // harness on N random signals and prints how often each stage recovers the truth; "gate" is the ctest signallab_eval (a fixed
 // set with minimum success rates).
 #include "dect2/signallab/signallab.h"
+#include "dect2/common/exit_stop.h"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
+#include <thread>
 
 using namespace dect2::signallab;
 
@@ -20,6 +24,25 @@ static int fails = 0, checks = 0;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s  ", __FILE__, __LINE__, #c); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static Bits randBits(std::mt19937& r, size_t n) { Bits b(n); for (auto& v : b) v = (uint8_t)(r() & 1); return b; }
+
+// the program is closed while an evaluation of 1000 signals (many minutes) runs: it ends at once
+static void testQuit() {
+    std::atomic<bool> ended{false}, byQuit{false};
+    std::thread t([&] {
+        try { evaluate(1000, 1); } catch (const dect2::exitstop::Quitting&) { byQuit = true; }
+        ended = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const bool early = ended;
+    dect2::exitstop::quitting() = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    t.join();
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    dect2::exitstop::quitting() = false;
+    CHECK(!early && byQuit, "the evaluation ended by itself");
+    CHECK(s < 20, "the evaluation took %.1f s to stop", s);
+    printf("closing during an evaluation: stopped after %.2f s\n", s);
+}
 
 static void testDsp() {
     std::vector<std::complex<double>> a(64);
@@ -426,6 +449,7 @@ int main(int argc, char** argv) {
     testFields();
     testExport();
     testPipeline();
+    testQuit();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

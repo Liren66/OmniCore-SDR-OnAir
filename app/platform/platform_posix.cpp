@@ -3,12 +3,16 @@
 
 // Linux and Windows services. Linux: dialogs through zenity/kdialog, settings in ~/.config/onair/settings.conf.
 // Windows: the standard Open/Save dialogs, settings in %APPDATA%\\OnAir\\settings.conf.
+#include "dect2/common/exit_stop.h"
+#include "dect2/engine/updater.h"
+#include "dect2/common/incognito.h"
 #include "platform.h"
+#include "dect2/net/netgate.h"
 #include "dect2/common/diag.h"
 #include "prefs_text.h"
 #include "datadir_ptr.h"
 #include "cjk_order.h"
-#include "dect2/common/png.h"
+#include "dect2/hdr/hdr_maps.h"
 #include "../web/store_web.h"
 #if defined(__EMSCRIPTEN__)
 #include "../../core/src/engine/http_web.h"
@@ -58,7 +62,7 @@ bool fetchUrlWeb(const std::string& url, const std::string& file) {
     q.failOnHttpError = true;
     const dect2::WebHttpReply w = dect2::webHttp(q);
     if (w.rc != 0) return false;
-    std::ofstream o(file, std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(file, std::ios::binary | std::ios::trunc);
     return (bool)o.write(w.body.data(), (std::streamsize)w.body.size());
 }
 
@@ -94,6 +98,7 @@ HttpResult httpCallWeb(const std::string& method, const std::string& url, const 
 #endif
 
 bool fetchUrl(const std::string& url, const std::string& file, const std::string& userAgent) {
+    if (!dect2::netgate::urlAllowed(url)) return false;   // incognito
 #if defined(__EMSCRIPTEN__)
     return fetchUrlWeb(url, file);
 #endif
@@ -107,21 +112,22 @@ bool fetchUrl(const std::string& url, const std::string& file, const std::string
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
-    if (WaitForSingleObject(pi.hProcess, 15000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+    DWORD waited = WAIT_TIMEOUT;   // up to 15 s, less when the program is closed
+    for (int i = 0; i < 150 && waited == WAIT_TIMEOUT && !dect2::exitstop::quitting(); i++) waited = WaitForSingleObject(pi.hProcess, 100);
+    if (waited != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
     DWORD rc = 1;
     GetExitCodeProcess(pi.hProcess, &rc);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return rc == 0;
+    return waited == WAIT_OBJECT_0 && rc == 0;
 #else
-    auto q = [](const std::string& s) { std::string o = "'"; for (char c : s) { if (c == '\'') o += "'\\''"; else o += c; } return o + "'"; };
-    const std::string cmd = "curl -fsSL --max-time 12 -A " + q(userAgent) + " -o " + q(file) + " " + q(url) + " 2>/dev/null";
-    return system(cmd.c_str()) == 0;
+    return dect2::curlRun({"-fsSL", "--max-time", "12", "-A", userAgent, "-o", file, url}, nullptr, dect2::exitstop::quitting()) == 0;
 #endif
 }
 
 // reply: when not null, the response body goes there (up to 64 KB)
 static bool postImpl(const std::string& url, const std::string& json, const std::string& userAgent, std::string* reply) {
+    if (!dect2::netgate::urlAllowed(url)) return false;   // incognito
     static std::atomic<unsigned> counter{0};   // the map upload and the automations' webhooks may post at the same time
     const std::string file = cacheDir() + "/post_" + std::to_string(counter++ % 1000) + ".json";
     const std::string outFile = file + ".out";
@@ -137,7 +143,7 @@ static bool postImpl(const std::string& url, const std::string& json, const std:
     };
 #ifdef _WIN32
     {
-        FILE* f = _wfopen(wide(file).c_str(), L"wb");
+        FILE* f = dect2::saveWfopen(wide(file).c_str(), L"wb");
         if (!f) return false;
         fwrite(json.data(), 1, json.size(), f);
         fclose(f);
@@ -157,13 +163,13 @@ static bool postImpl(const std::string& url, const std::string& json, const std:
     GetExitCodeProcess(pi.hProcess, &rc);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    DeleteFileW(wide(file).c_str());
+    dect2::saveDeleteW(wide(file).c_str());
     readReply();
-    if (reply) DeleteFileW(wide(outFile).c_str());
+    if (reply) dect2::saveDeleteW(wide(outFile).c_str());
     return rc == 0;
 #else
     {
-        FILE* f = fopen(file.c_str(), "wb");
+        FILE* f = dect2::saveFopen(file.c_str(), "wb");
         if (!f) return false;
         fwrite(json.data(), 1, json.size(), f);
         fclose(f);
@@ -172,23 +178,24 @@ static bool postImpl(const std::string& url, const std::string& json, const std:
     const std::string cmd = "curl -fsSL --max-time 12 -A " + q(userAgent) +
                             " -H 'Content-Type: application/json' --data-binary @" + q(file) + " -o " + (reply ? q(outFile) : std::string("/dev/null")) + " " + q(url) + " 2>/dev/null";
     const int rc = system(cmd.c_str());
-    std::remove(file.c_str());
+    dect2::saveRemoveC(file.c_str());
     readReply();
-    if (reply) std::remove(outFile.c_str());
+    if (reply) dect2::saveRemoveC(outFile.c_str());
     return rc == 0;
 #endif
 }
 
 bool postRequest(const std::string& url, const std::string& body, const std::string& contentType, const std::vector<std::string>& headers, const std::string& userAgent) {
+    if (!dect2::netgate::urlAllowed(url)) return false;   // incognito
     static std::atomic<unsigned> counter{0};
     const unsigned n = counter++ % 1000;
     const std::string bodyFile = cacheDir() + "/postr_" + std::to_string(n) + ".dat", hdrFile = cacheDir() + "/postr_" + std::to_string(n) + ".hdr";
     auto put = [](const std::string& path, const std::string& data, bool priv) {
 #ifdef _WIN32
-        FILE* f = _wfopen(wide(path).c_str(), L"wb");
+        FILE* f = dect2::saveWfopen(wide(path).c_str(), L"wb");
         (void)priv;
 #else
-        FILE* f = fopen(path.c_str(), "wb");
+        FILE* f = dect2::saveFopen(path.c_str(), "wb");
         if (f && priv) fchmod(fileno(f), 0600);
 #endif
         if (!f) return false;
@@ -219,21 +226,22 @@ bool postRequest(const std::string& url, const std::string& body, const std::str
         CloseHandle(pi.hProcess);
         ok = rc == 0;
     }
-    DeleteFileW(wide(bodyFile).c_str());
-    DeleteFileW(wide(hdrFile).c_str());
+    dect2::saveDeleteW(wide(bodyFile).c_str());
+    dect2::saveDeleteW(wide(hdrFile).c_str());
     return ok;
 #else
     auto q = [](const std::string& s) { std::string o = "'"; for (char c : s) { if (c == '\'') o += "'\\''"; else o += c; } return o + "'"; };
     const std::string cmd = "curl -fsSL --max-time 12 -A " + q(userAgent) + " -H @" + q(hdrFile) + " --data-binary @" + q(bodyFile) + " -o /dev/null " + q(url) + " 2>/dev/null";
     const int rc = system(cmd.c_str());
-    std::remove(bodyFile.c_str());
-    std::remove(hdrFile.c_str());
+    dect2::saveRemoveC(bodyFile.c_str());
+    dect2::saveRemoveC(hdrFile.c_str());
     return rc == 0;
 #endif
 }
 
 // curl exit codes: 6 host not found, 7 cannot connect, 28 timed out, 35/51/58/60 TLS
 HttpResult httpRequest(const std::string& method, const std::string& url, const std::string& body, const std::string& userAgent, int timeoutSec) {
+    if (!dect2::netgate::urlAllowed(url)) return {0, 2, "", "incognito: nothing is sent"};   // incognito
     static std::atomic<unsigned> counter{0};
     HttpResult r;
     const std::string base = cacheDir() + "/http_" + std::to_string(counter++ % 1000);
@@ -242,7 +250,7 @@ HttpResult httpRequest(const std::string& method, const std::string& url, const 
     const std::string to = std::to_string(std::max(1, timeoutSec));
 #ifdef _WIN32
     if (post) {
-        FILE* f = _wfopen(wide(inFile).c_str(), L"wb");
+        FILE* f = dect2::saveWfopen(wide(inFile).c_str(), L"wb");
         if (!f) { r.net = 4; r.detail = "cannot write a temporary file"; return r; }
         fwrite(body.data(), 1, body.size(), f);
         fclose(f);
@@ -268,13 +276,13 @@ HttpResult httpRequest(const std::string& method, const std::string& url, const 
         std::string o;
         FILE* f = _wfopen(wide(path).c_str(), L"rb");
         if (f) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0 && o.size() < cap) o.append(b, n); fclose(f); }
-        DeleteFileW(wide(path).c_str());
+        dect2::saveDeleteW(wide(path).c_str());
         return o;
     };
-    if (post) DeleteFileW(wide(inFile).c_str());
+    if (post) dect2::saveDeleteW(wide(inFile).c_str());
 #else
     if (post) {
-        FILE* f = fopen(inFile.c_str(), "wb");
+        FILE* f = dect2::saveFopen(inFile.c_str(), "wb");
         if (!f) { r.net = 4; r.detail = "cannot write a temporary file"; return r; }
         fwrite(body.data(), 1, body.size(), f);
         fclose(f);
@@ -289,10 +297,10 @@ HttpResult httpRequest(const std::string& method, const std::string& url, const 
         std::string o;
         FILE* f = fopen(path.c_str(), "rb");
         if (f) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0 && o.size() < cap) o.append(b, n); fclose(f); }
-        std::remove(path.c_str());
+        dect2::saveRemoveC(path.c_str());
         return o;
     };
-    if (post) std::remove(inFile.c_str());
+    if (post) dect2::saveRemoveC(inFile.c_str());
 #endif
     const std::string hdr = slurp(hdrFile, 16384);
     if (!head) r.body = slurp(outFile, 65536);
@@ -317,6 +325,7 @@ HttpResult httpRequest(const std::string& method, const std::string& url, const 
 }
 HttpResult httpCall(const std::string& method, const std::string& url, const std::string& body, const std::string& contentType,
                     const std::vector<std::string>& headers, const std::string& userAgent, int timeoutSec, size_t maxReply) {
+    if (!dect2::netgate::urlAllowed(url)) return {0, 2, "", "incognito: nothing is sent"};   // incognito
 #if defined(__EMSCRIPTEN__)
     return httpCallWeb(method, url, body, contentType, headers, timeoutSec, maxReply);
 #endif
@@ -334,10 +343,10 @@ HttpResult httpCall(const std::string& method, const std::string& url, const std
     }
     auto put = [](const std::string& path, const std::string& data, bool priv) {
 #ifdef _WIN32
-        FILE* f = _wfopen(wide(path).c_str(), L"wb");
+        FILE* f = dect2::saveWfopen(wide(path).c_str(), L"wb");
         (void)priv;
 #else
-        FILE* f = fopen(path.c_str(), "wb");
+        FILE* f = dect2::saveFopen(path.c_str(), "wb");
         if (f && priv) fchmod(fileno(f), 0600);
 #endif
         if (!f) return false;
@@ -369,11 +378,11 @@ HttpResult httpCall(const std::string& method, const std::string& url, const std
         std::string o;
         FILE* f = _wfopen(wide(path).c_str(), L"rb");
         if (f) { char b[16384]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0 && o.size() <= cap) o.append(b, n); fclose(f); }
-        DeleteFileW(wide(path).c_str());
+        dect2::saveDeleteW(wide(path).c_str());
         return o;
     };
-    if (send) DeleteFileW(wide(inFile).c_str());
-    DeleteFileW(wide(hdrIn).c_str());
+    if (send) dect2::saveDeleteW(wide(inFile).c_str());
+    dect2::saveDeleteW(wide(hdrIn).c_str());
 #else
     auto q = [](const std::string& s) { std::string o = "'"; for (char c : s) { if (c == '\'') o += "'\\''"; else o += c; } return o + "'"; };
     const std::string cmd = "curl -sS -L --max-redirs 4 --proto =https --max-time " + to + " -A " + q(userAgent) + " -X " + method + " -H @" + q(hdrIn) +
@@ -384,11 +393,11 @@ HttpResult httpCall(const std::string& method, const std::string& url, const std
         std::string o;
         FILE* f = fopen(path.c_str(), "rb");
         if (f) { char b[16384]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0 && o.size() <= cap) o.append(b, n); fclose(f); }
-        std::remove(path.c_str());
+        dect2::saveRemoveC(path.c_str());
         return o;
     };
-    if (send) std::remove(inFile.c_str());
-    std::remove(hdrIn.c_str());
+    if (send) dect2::saveRemoveC(inFile.c_str());
+    dect2::saveRemoveC(hdrIn.c_str());
 #endif
     const std::string h = slurp(hdrOut, 65536);
     r.body = slurp(outFile, maxReply);
@@ -412,13 +421,13 @@ HttpResult httpCall(const std::string& method, const std::string& url, const std
 bool postJson(const std::string& url, const std::string& json, const std::string& userAgent) { return postImpl(url, json, userAgent, nullptr); }
 bool postJsonReply(const std::string& url, const std::string& json, const std::string& userAgent, std::string& reply) { return postImpl(url, json, userAgent, &reply); }
 
-// the map tiles are PNG: OnAir's own decoder (these systems have none it could call without an extra library)
+// PNG (map tiles) and the JPEG / GIF pictures received over the air: the core's decoders (these systems have none to call without an extra library)
 bool decodeImage(const std::string& path, int& w, int& h, std::vector<uint32_t>& rgba) {
     std::ifstream f(std::filesystem::path(reinterpret_cast<const char8_t*>(path.c_str())), std::ios::binary);
     if (!f) { DIAG_DEBUG(173178, "The picture file %s could not be opened, so it was not decoded.", path.c_str()); return false; }
     const std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     std::vector<uint8_t> px;
-    if (!dect2::decodePng(data.data(), data.size(), w, h, px) || w > 4096 || h > 4096) { DIAG_DEBUG(704587, "The picture file %s is not a PNG OnAir SDR can decode or is larger than 4096 pixels, so it was not shown.", path.c_str()); return false; }
+    if (!dect2::hdr::decodePicture(data.data(), data.size(), w, h, px) || w > 4096 || h > 4096) { DIAG_DEBUG(704587, "The picture file %s is not a PNG, JPEG or GIF OnAir SDR can decode or is larger than 4096 pixels, so it was not shown.", path.c_str()); return false; }
     rgba.resize((size_t)w * h);
     memcpy(rgba.data(), px.data(), px.size());   // bytes R, G, B, A in memory, as on macOS
     return true;
@@ -427,6 +436,8 @@ bool decodeImage(const std::string& path, int& w, int& h, std::vector<uint32_t>&
 // Windows: %LOCALAPPDATA%\OnAir\cache; Linux: $XDG_CACHE_HOME/onair or ~/.cache/onair. Paths are UTF-8.
 std::string cacheDir() {
     std::string d;
+    if (const char* o = getenv("DECT2_DATA_DIR"); o && *o) d = std::string(o) + "/cache";   // one folder for everything (portable, #799)
+    else {
 #ifdef _WIN32
     if (const wchar_t* la = _wgetenv(L"LOCALAPPDATA")) d = utf8(la) + "\\OnAir\\cache";
     else { wchar_t t[MAX_PATH + 1]; const DWORD n = GetTempPathW(MAX_PATH, t); d = utf8(std::wstring(t, n)) + "OnAir"; }
@@ -435,6 +446,7 @@ std::string cacheDir() {
     const char* h = getenv("HOME");
     d = x && *x ? std::string(x) + "/onair" : std::string(h ? h : "/tmp") + "/.cache/onair";
 #endif
+    }
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(reinterpret_cast<const char8_t*>(d.c_str())), ec);
     return d;
@@ -490,6 +502,7 @@ std::wstring wide(const std::string& s) {
 }
 
 std::string configDir() {   // UTF-8, like every path here: getenv() would give the ANSI code page and lose a user name such as "Jūratė"
+    if (const wchar_t* o = _wgetenv(L"DECT2_DATA_DIR"); o && *o) return utf8(o);   // one folder for everything (portable, #799)
     const wchar_t* a = _wgetenv(L"APPDATA");
     return (a && *a ? utf8(a) : std::string(".")) + "/OnAir";
 }
@@ -499,10 +512,10 @@ void makeDirs(const std::string& path) {
         if (i == path.size() || path[i] == '/' || path[i] == '\\') _wmkdir(wide(path.substr(0, i)).c_str());
 }
 
-bool replaceFile(const std::string& from, const std::string& to) { return MoveFileExW(wide(from).c_str(), wide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0; }
+bool replaceFile(const std::string& from, const std::string& to) { return dect2::incognito::mayWrite(from) && dect2::incognito::mayWrite(to) && MoveFileExW(wide(from).c_str(), wide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0; }
 
 std::string fileDialog(bool save, const char* name) {
-    DialogScope blocked;
+    DialogScope dialog;
     wchar_t buf[MAX_PATH * 4] = {0};
     if (save && name) wcsncpy(buf, wide(name).c_str(), MAX_PATH - 1);
     OPENFILENAMEW o{};
@@ -544,6 +557,7 @@ std::string configDir() {
 #ifdef __EMSCRIPTEN__
     return webstore::kConfigDir;   // the browser store (app/web/store_web.h)
 #endif
+    if (const char* o = getenv("DECT2_DATA_DIR"); o && *o) return o;   // one folder for everything (#799)
     const char* x = getenv("XDG_CONFIG_HOME");
     if (x && *x) return std::string(x) + "/onair";
     const char* h = getenv("HOME");
@@ -555,7 +569,7 @@ void makeDirs(const std::string& path) {
         if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
 }
 
-bool replaceFile(const std::string& from, const std::string& to) { return rename(from.c_str(), to.c_str()) == 0; }
+bool replaceFile(const std::string& from, const std::string& to) { return dect2::incognito::mayWrite(from) && dect2::incognito::mayWrite(to) && rename(from.c_str(), to.c_str()) == 0; }
 #endif
 
 std::filesystem::path fsPath(const std::string& p) { return std::filesystem::path(reinterpret_cast<const char8_t*>(p.c_str())); }   // a UTF-8 path
@@ -569,13 +583,20 @@ struct FilePrefs : Prefs {
     bool dirty = false;
     FilePrefs() {
         path = configDir() + "/settings.conf";
-        std::ifstream f(fsPath(path));
+        std::string text;
+        if (!prefstext::readText(fsPath(path), text) || !prefstext::complete(text)) {
+            std::string bak;   // the file is missing or was cut short: the copy kept at the last good save
+            if (prefstext::readText(fsPath(path + ".bak"), bak) && prefstext::complete(bak)) { text = bak; fprintf(stderr, "settings: %s is unusable, read %s.bak instead\n", path.c_str(), path.c_str()); }
+        }
+        std::istringstream f(text);
         std::string line;
         int format = 0;
         while (std::getline(f, line)) {
+            line = prefstext::stripCR(line);
             const size_t eq = line.find('=');
             if (eq == std::string::npos) continue;
             const std::string key = line.substr(0, eq), val = line.substr(eq + 1);
+            if (key == prefstext::kEndKey) continue;
             if (key == prefstext::kFormatKey) {
                 format = atoi(val.c_str());
             } else if (key == "channel") {
@@ -609,24 +630,23 @@ struct FilePrefs : Prefs {
         if (!dirty) return;
         makeDirs(configDir());
         const std::string tmp = path + ".tmp";
-        {
-            std::ofstream f(fsPath(tmp));
-            if (!f) { fprintf(stderr, "settings: cannot write %s (the changes are kept in memory and tried again)\n", tmp.c_str()); return; }
-            f << prefstext::kFormatKey << "=" << prefstext::kFormat << "\n";
-            for (auto& e : kv) f << e.first << "=" << prefstext::escape(e.second) << "\n";
-            for (auto& c : channels) f << "channel=" << c.freqMhz << "|" << c.bwMhz << "|" << clean(c.name) << "|" << clean(c.mode) << "|" << c.snrDb << "|" << c.nServices << "|" << (c.favourite ? 1 : 0) << "\n";
+        std::string body = std::string(prefstext::kFormatKey) + "=" + std::to_string(prefstext::kFormat) + "\n";
+        for (auto& e : kv) body += e.first + "=" + prefstext::escape(e.second) + "\n";
+        for (auto& c : channels) { std::ostringstream o; o << "channel=" << c.freqMhz << "|" << c.bwMhz << "|" << clean(c.name) << "|" << clean(c.mode) << "|" << c.snrDb << "|" << c.nServices << "|" << (c.favourite ? 1 : 0) << "\n"; body += o.str(); }
+        body += std::string(prefstext::kEndKey) + "=1\n";
+        if (!prefstext::writeChecked(fsPath(tmp), body)) {   // a full disk or a refused write: the old file stays as it is
+            std::error_code ec; dect2::saveRemove(fsPath(tmp), ec);
+            fprintf(stderr, "settings: cannot write %s (the old file is kept; the changes stay in memory and are tried again)\n", tmp.c_str());
+            return;
+        }
+        {   // the last good file is kept as settings.conf.bak, read back when the main file is cut short
+            std::string old;
+            if (prefstext::readText(fsPath(path), old) && prefstext::complete(old)) { std::error_code ec; dect2::saveCopyFile(fsPath(path), fsPath(path + ".bak"), std::filesystem::copy_options::overwrite_existing, ec); }
         }
         if (replaceFile(tmp, path)) { dirty = false; webStoreFlush(); return; }
         // the replace was refused (a virus scanner, a sync client or a locked-folder policy holds the file): write the file in place, so a
-        // setting is not silently lost at exit
-        std::ofstream f(fsPath(path), std::ios::trunc);
-        if (f) {
-            f << prefstext::kFormatKey << "=" << prefstext::kFormat << "\n";
-            for (auto& e : kv) f << e.first << "=" << prefstext::escape(e.second) << "\n";
-            for (auto& c : channels) f << "channel=" << c.freqMhz << "|" << c.bwMhz << "|" << clean(c.name) << "|" << clean(c.mode) << "|" << c.snrDb << "|" << c.nServices << "|" << (c.favourite ? 1 : 0) << "\n";
-            f.flush();
-            if (f) { dirty = false; webStoreFlush(); return; }
-        }
+        // setting is not silently lost at exit (the .bak above still holds the last good file)
+        if (prefstext::writeChecked(fsPath(path), body)) { dirty = false; webStoreFlush(); return; }
         fprintf(stderr, "settings: cannot replace or write %s (the changes are kept in memory and tried again)\n", path.c_str());
     }
     std::vector<dect2::backup::PrefItem> dumpAll() override {
@@ -648,6 +668,7 @@ struct FilePrefs : Prefs {
 Prefs& basePrefs() { static FilePrefs p; return p; }
 
 void showFatalError(const char* title, const char* text) {
+    DialogScope dialog;
 #ifdef _WIN32
     MessageBoxA(nullptr, text, title, MB_OK | MB_ICONERROR);
 #else
@@ -656,7 +677,7 @@ void showFatalError(const char* title, const char* text) {
     // the message is also kept in ~/.config/onair/startup-error.txt and shown in a dialog when there is a desktop and no terminal.
     const std::string dir = configDir();
     makeDirs(dir);
-    if (FILE* f = fopen((dir + "/startup-error.txt").c_str(), "w")) { fprintf(f, "%s: %s\n", title, text); fclose(f); }
+    if (FILE* f = dect2::saveFopen((dir + "/startup-error.txt").c_str(), "w")) { fprintf(f, "%s: %s\n", title, text); fclose(f); }
     const bool desktop = (getenv("DISPLAY") && *getenv("DISPLAY")) || (getenv("WAYLAND_DISPLAY") && *getenv("WAYLAND_DISPLAY"));
     if (!desktop || isatty(STDERR_FILENO) || getenv("ONAIR_NO_DIALOG")) return;
     const std::string t = shellQuote(title), m = shellQuote(text);
@@ -670,11 +691,13 @@ void showFatalError(const char* title, const char* text) {
 }
 
 #ifdef _WIN32
-std::string openFileDialog() { return fileDialog(false, nullptr); }
-std::string saveFileDialog(const char* name) { return fileDialog(true, name); }
-// The shell's folder browser (#442: Tools > Images > Choose... did nothing on Windows, this returned nothing). The new-style dialog needs COM on
+std::string openFileDialog() { return std::getenv("DECT2_NO_EXTERNAL") ? std::string() : fileDialog(false, nullptr); }   // set by the click-through test
+std::string saveFileDialog(const char* name) { return std::getenv("DECT2_NO_EXTERNAL") || !dect2::incognito::maySave() ? std::string() : fileDialog(true, name); }
+// The shell's folder browser (#442: Decode > Recordings > Images > Choose... did nothing on Windows, this returned nothing). The new-style dialog needs COM on
 // this thread; a thread that has it already (S_FALSE, or another apartment) is left as it is.
 std::string openFolderDialog() {
+    if (std::getenv("DECT2_NO_EXTERNAL")) return {};   // the click-through test (docs/UI-DRIVE.md): a dialog would wait for a person
+    DialogScope dialog;
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     BROWSEINFOW bi{};
     bi.hwndOwner = GetActiveWindow();
@@ -691,7 +714,8 @@ std::string openFolderDialog() {
 }
 #else
 std::string openFolderDialog() {
-    DialogScope blocked;
+    if (std::getenv("DECT2_NO_EXTERNAL")) return {};   // the click-through test (docs/UI-DRIVE.md): a dialog would wait for a person
+    DialogScope dialog;
     if (haveProgram("zenity")) return capture("zenity --file-selection --directory --title='Choose a folder' 2>/dev/null");
     if (haveProgram("kdialog")) return capture("kdialog --getexistingdirectory \"$HOME\" 2>/dev/null");
     fprintf(stderr, "no folder dialog available (install zenity or kdialog); type the path in the text field instead\n");
@@ -699,7 +723,8 @@ std::string openFolderDialog() {
 }
 
 std::string openFileDialog() {
-    DialogScope blocked;
+    if (std::getenv("DECT2_NO_EXTERNAL")) return {};   // the click-through test (docs/UI-DRIVE.md): a dialog would wait for a person
+    DialogScope dialog;
     if (haveProgram("zenity")) return capture("zenity --file-selection --title='Open' 2>/dev/null");
     if (haveProgram("kdialog")) return capture("kdialog --getopenfilename \"$HOME\" 2>/dev/null");
     fprintf(stderr, "no file dialog available (install zenity or kdialog); type the path in the text field instead\n");
@@ -707,7 +732,9 @@ std::string openFileDialog() {
 }
 
 std::string saveFileDialog(const char* name) {
-    DialogScope blocked;
+    if (std::getenv("DECT2_NO_EXTERNAL")) return {};   // the click-through test (docs/UI-DRIVE.md): a dialog would wait for a person
+    DialogScope dialog;
+    if (!dect2::incognito::maySave()) return {};
     if (haveProgram("zenity")) return capture("zenity --file-selection --save --confirm-overwrite --filename=" + shellQuote(name) + " 2>/dev/null");
     if (haveProgram("kdialog")) return capture("kdialog --getsavefilename " + shellQuote(name) + " 2>/dev/null");
     fprintf(stderr, "no file dialog available (install zenity or kdialog); type the path in the text field instead\n");
@@ -808,13 +835,21 @@ std::string uiLanguage() {
 }
 
 bool debuggerAttached() {
-#ifdef _WIN32
-    return IsDebuggerPresent() != FALSE;
+#if defined(_WIN32)
+    return IsDebuggerPresent() != 0;
+#elif defined(__linux__)
+    std::FILE* f = std::fopen("/proc/self/status", "r");
+    if (!f) return false;
+    char line[256];
+    long tracer = 0;
+    while (std::fgets(line, sizeof line, f))
+        if (std::strncmp(line, "TracerPid:", 10) == 0) {
+            tracer = std::strtol(line + 10, nullptr, 10);
+            break;
+        }
+    std::fclose(f);
+    return tracer != 0;
 #else
-    std::ifstream f("/proc/self/status");   // Linux: TracerPid is the process id of the debugger, 0 without one
-    std::string line;
-    while (std::getline(f, line))
-        if (line.rfind("TracerPid:", 0) == 0) return std::atoi(line.c_str() + 10) != 0;
     return false;
 #endif
 }

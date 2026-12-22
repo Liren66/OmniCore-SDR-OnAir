@@ -49,7 +49,7 @@ int main() {
     for (const char* s : strings) need("app/kait/kait_ui.cpp", ui, s);
     const std::string eng = readSource("core/src/engine/engine.cpp");
     need("core/src/engine/engine.cpp", eng, "else if (a == 132) rxKait_.feed(x, n);");
-    need("core/src/engine/engine.cpp", eng, "case 132: rxKait_.reset(); break;");
+    need("core/src/engine/engine.cpp", eng, "case 132: f(rxKait_); break;");
     need("core/src/engine/engine_place.cpp", readSource("core/src/engine/engine_place.cpp"), "case 132: rxKait_.configure(r); break;");
     need("core/src/engine/engine_start.cpp", readSource("core/src/engine/engine_start.cpp"), "rxKait_.configure(rate_);");
     need("core/src/engine/engine_telemetry.cpp", readSource("core/src/engine/engine_telemetry.cpp"), "case 132: return pollStd(rxKait_, 132, t, seqs[132], &RxTelemetry::kait);");

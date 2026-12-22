@@ -27,7 +27,7 @@ Round-4 items 3, 5 and 7 (scratchpad r4-per-mode list). Branch feat39-r4.
 - The entity table is OnAir's own (not copied from rtl_433_mqtt_hass.py).
 
 ## Threshold alerts (item 7)
-- **Alert...** in the right-click menu of a sensor: choose one of its values, above or below, and a number. This adds an enabled automation that sends a notification and a sound, at most every 30 minutes while the value holds. Only that sensor (by key) triggers it. It shows in View > Automations, where you can edit it or switch it off.
+- **Alert...** in the right-click menu of a sensor: choose one of its values, above or below, and a number. This adds an enabled automation that sends a notification and a sound, at most every 30 minutes while the value holds. Only that sensor (by key) triggers it. It shows in Decode > Alerts > Automations, where you can edit it or switch it off.
 - Built-in recipes, off by default like every built-in rule, for named sensors only (so a neighbour's sensor does not trigger them):
   - **Freezer too warm**: a sensor with "freezer" in its name reads above -12 °C.
   - **Frost**: below 0 °C.

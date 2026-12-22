@@ -5,6 +5,7 @@
 // estimates the rate and recovers symbols, and stages 4-5 try the line codes, descramblers and (PSK) phase rotations, keeping the
 // combination whose frames carry a checksum, or failing that the most consistent sync word. Stage 6 describes the fields.
 #include "dect2/signallab/signallab.h"
+#include "dect2/common/exit_stop.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -112,6 +113,7 @@ Down downstream(const std::vector<Bits>& raw) {
     for (LineCode c : {LineCode::NRZ, LineCode::NRZI}) if (!have(c, -1)) tryList.push_back(plain(c));
     int additiveTried = 0, variantsTried = 0;
     for (const LineCodeGuess& g : tryList) {
+        exitstop::point();
         Down d;
         d.line = g;
         for (const Bits& r : raw) d.bits.push_back(applyLineGuess(r, g));
@@ -123,6 +125,7 @@ Down downstream(const std::vector<Bits>& raw) {
         if ((d.checks.empty() || !natural(d.checks[0])) && variantsTried < 3 && d.frame.syncCandidates.size() > 1) {
             variantsTried++;
             for (size_t v = 1; v < d.frame.syncCandidates.size() && v < 28; v++) {
+                exitstop::point();
                 FrameInfo f = framesFor(d.bits, d.frame.syncCandidates[v]);
                 if (f.frames.size() < 2) continue;
                 auto ck = findChecksums(f.frames, f.sync.pattern);
@@ -141,6 +144,7 @@ Down downstream(const std::vector<Bits>& raw) {
             additiveTried++;
             for (size_t si = 0; si < scramblers().size(); si++) {
                 if (!scramblers()[si].additive) continue;
+                exitstop::point();
                 FrameInfo f = d.frame;
                 for (Bits& b : f.frames) b = descramble(b, scramblers()[si]);
                 auto ck = findChecksums(f.frames, f.sync.pattern);
@@ -348,6 +352,7 @@ Analysis analyse(const std::vector<cf>& x, double fs, const Options& o) {
     }
     Attempt best;
     for (const auto& c : cands) {
+        exitstop::point();
         Attempt t = attempt(xc, fs2, ch, a.mod, c.first, c.second, o);
         if (t.score > best.score) best = std::move(t);
     }

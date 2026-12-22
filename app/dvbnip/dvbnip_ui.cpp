@@ -3,6 +3,8 @@
 
 // DVB-NIP screens (receive only): the satellite lock lamps, the announcement documents (network and service information, service lists),
 // the files that arrive with a Save button, and the multicast sessions. The carrier controls are the DVB-S ones: symbol rate, Auto.
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "i18n/i18n.h"
@@ -68,7 +70,7 @@ void infoView(App& a) {
     ImGui::TextDisabled("%s: %s", tr("Announcement channel from"), t.announceSource.c_str());
     if (t.streamChanges) ImGui::TextDisabled("%s: %llu", tr("Times the stream changed"), (unsigned long long)t.streamChanges);
     ImGui::Spacing();
-    if (t.haveNif && ImGui::CollapsingHeader(trw("Network information"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (t.haveNif && typo::collapsingHeader(trw("Network information"), ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& n : t.nif.networks) {
             ImGui::Text("%s%s", n.name.empty() ? tr("(unnamed network)") : n.name.c_str(), n.actual ? "  (this one)" : "");
             if (n.hasPosition) { ImGui::SameLine(); ImGui::TextDisabled("%.1f deg", n.orbitalPosition); }
@@ -78,13 +80,13 @@ void infoView(App& a) {
             }
         }
     }
-    if (t.haveSif && ImGui::CollapsingHeader(trw("Service information"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (t.haveSif && typo::collapsingHeader(trw("Service information"), ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& s : t.sif.streams)
             for (const auto& u : s.uris) ImGui::BulletText("%s", u.c_str());
     }
     for (const auto& l : t.serviceLists) {
         char h[200]; snprintf(h, sizeof h, "%s: %s##sl%p", tr("Services"), l.name.c_str(), (const void*)&l);
-        if (!ImGui::CollapsingHeader(h, ImGuiTreeNodeFlags_DefaultOpen)) continue;
+        if (!typo::collapsingHeader(h, ImGuiTreeNodeFlags_DefaultOpen)) continue;
         for (const auto& s : l.services) {
             ImGui::BulletText("%s", s.name.empty() ? s.uniqueId.c_str() : s.name.c_str());
             if (!s.provider.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", s.provider.c_str()); }
@@ -125,7 +127,7 @@ void filesView(App& a) {
                 if (a.engine.dvbnip().fileData(f.location, data)) {
                     const std::string path = plat::saveFileDialog(name.c_str());
                     if (!path.empty()) {
-                        std::ofstream o(path, std::ios::binary);
+                        dect2::SaveStream o(path, std::ios::binary);
                         o.write((const char*)data.data(), (std::streamsize)data.size());
                         S.note = o ? std::string(tr("Saved")) + ": " + path : std::string(tr("Could not write")) + ": " + path;
                     }

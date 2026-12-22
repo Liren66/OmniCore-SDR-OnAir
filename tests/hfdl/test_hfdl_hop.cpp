@@ -15,6 +15,14 @@ using namespace dect2;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
+// Poisson(mean) for mean >= 0: std::poisson_distribution needs mean > 0 (_GLIBCXX_ASSERTIONS aborts on 0). For 0 it gives 0 after one uniform draw,
+// as libstdc++ and libc++ both did, so the random stream is unchanged.
+static int poissonOrZero(double mean, std::mt19937& rng) {
+    if (mean > 0) return std::poisson_distribution<int>(mean)(rng);
+    (void)std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+    return 0;
+}
+
 struct Sim {
     HfdlBandHopper h;
     std::mt19937 rng;
@@ -31,8 +39,7 @@ struct Sim {
         for (double t = t0; t < t1; t += 1.0) {
             if (target >= 0 && t >= tuneAt) { radioBand = target; target = -1; visited.insert(radioBand); log.push_back({t, radioBand}); }
             if (target < 0 && radioBand >= 0) {   // the radio listens: Poisson PDUs on the current band
-                std::poisson_distribution<int> p(std::max(0.0, perMin(t, radioBand)) / 60.0);
-                good += (uint64_t)p(rng);
+                good += (uint64_t)poissonOrZero(std::max(0.0, perMin(t, radioBand)) / 60.0, rng);
             }
             HfdlBandHopper::Obs o; o.nowSec = t; o.band = target >= 0 ? -1 : radioBand; o.goodPdus = good;
             if (announce && radioBand >= 0) o.announcedKhz = announce(t, radioBand);

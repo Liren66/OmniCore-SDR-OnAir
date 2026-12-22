@@ -4,6 +4,9 @@
 // RF camera: the spatial spectrum of the direction finder laid over a picture as a heat map (rfcam.h does the maths). The picture is a built-in
 // demo skyline, a picture or panorama file (reloaded when it changes, so a grabber that rewrites a still gives a live view) or a camera's
 // snapshot URL (JPEG, fetched with curl about once a second). Nothing here talks to a camera or radio: azimuth only, see docs/rf-camera.md.
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "dect2/common/thread_name.h"
 #include "rfcam_ui.h"
 #include "../app.h"
@@ -50,7 +53,7 @@ struct State {
     gfx::Image* tex = nullptr;
     int texW = 0, texH = 0;
     std::atomic<int> fetch{0};                      // 0 idle, 1 running, 2 done ok, 3 failed
-    std::thread th;
+    dect2::StaticThread th;
     // result
     CamResult res;
     bool haveRes = false;
@@ -59,6 +62,7 @@ struct State {
     std::vector<Marker> shown;
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { if (S.th.joinable()) S.th.join(); });
 
 void load() {
     if (S.loaded) return;
@@ -184,7 +188,7 @@ static void saveSnapshot() {
     }
     const bool ok = gfx::writePng((base + ".png").c_str(), rgba.data(), S.picW, S.picH);
     if (ok) {
-        std::ofstream f(base + ".txt");
+        dect2::SaveStream f(base + ".txt");
         f << "azimuth_deg,frequency_hz,strength\n";
         for (const CamPeak& p : S.res.peaks) { char b[96]; snprintf(b, sizeof b, "%.1f,%.0f,%.2f\n", p.bearingDeg, p.freqHz, p.strength); f << b; }
         { char b[640]; snprintf(b, sizeof b, tr("Snapshot saved: %s"), (base + ".png").c_str()); S.msg = b; }
@@ -194,7 +198,7 @@ static void saveSnapshot() {
 void rfCamSection(App&) {
     load();
     bool ch = false;
-    if (!ImGui::CollapsingHeader(trw("RF camera"))) return;
+    if (!typo::collapsingHeader(trw("RF camera"))) return;
     ch |= ImGui::Checkbox(tr("Enable RF camera"), &S.on);
     ImGui::SameLine(); ImGui::TextDisabled("%s", tr("azimuth only; the picture is just a backdrop"));
     if (!S.on) { if (ch) save(); return; }

@@ -33,7 +33,9 @@ static Result run(const DrmTxConfig& cfg, int superFrames, double noiseDb = 200)
     std::vector<cf32> sig;
     for (int i = 0; i < superFrames; i++) tx.superFrame(sig);
     const ModeParams& mp = modeParams(cfg.mode);
-    const int N = mp.tu12 * 4, G = mp.tg12 * 4, ts = N + G;
+    const bool modeE = cfg.mode == kModeE;
+    const int spt = tx.sampleRate() / 12000;
+    const int N = mp.tu12 * spt, G = mp.tg12 * spt, ts = N + G;
     auto L = layout(cfg.mode, cfg.occupancy);
     if (noiseDb < 100) {   // white noise at the given SNR per sample (signal power 1)
         std::mt19937 rng(5);
@@ -52,6 +54,7 @@ static Result run(const DrmTxConfig& cfg, int superFrames, double noiseDb = 200)
     be.onLogical = [&](const LogicalFrame& f) {
         res.frames++;
         if (f.lenA + f.lenB != len) { res.parseBad++; return; }
+        if (modeE) return;   // mode E splits each AAC super frame across two logical frames
         AacSuperFrame sf;
         const int lenA = f.lenA;
         if (!aacSuperFrameParse(f.data, len - textBytes, lenA, nAudio, sf)) { res.parseBad++; return; }
@@ -84,6 +87,13 @@ static Result run(const DrmTxConfig& cfg, int superFrames, double noiseDb = 200)
             }
         }
         be.frame(g);
+        if (modeE) {   // the fields sent, apart from the receiver's frame counter (#951)
+            static constexpr int identity[] = {0, 1, 1, 2};
+            static constexpr int toggle[] = {0, 1, 0, 1};
+            const int pos = fr % 4;
+            CHECK(be.facOk == (uint64_t)fr + 1 && be.fac().identity == identity[pos] && be.fac().toggle == toggle[pos], "mode E FAC fields in frame %d", fr);
+            CHECK(be.framePosition() == (pos + 1) % 4 && be.facRejected == 0, "mode E frame position after frame %d", fr);
+        }
     }
     res.facOk = be.facValid();
     res.occ = be.occupancy();
@@ -114,9 +124,15 @@ int main() {
         printf("%-28s FAC %d occ %d  SDC %llu/%llu '%s'  frames %d exact %d bad %d gaps %d  text '%s'\n", c.name, r.facOk, r.occ, (unsigned long long)r.sdcOk, (unsigned long long)r.sdcBad,
                r.label.c_str(), r.frames, r.exact, r.parseBad, r.gaps, r.text.c_str());
         CHECK(r.facOk && r.occ == c.occ, "%s: FAC not read", c.name);
-        CHECK(r.label == "OnAir DRM", "%s: label '%s'", c.name, r.label.c_str());
+        CHECK(r.label == "OnAir SDR DRM", "%s: label '%s'", c.name, r.label.c_str());
         CHECK(r.frames >= (c.lng ? 3 : 8) && r.exact == r.frames && r.parseBad == 0 && r.gaps == 0, "%s: %d frames, %d exact, %d bad, %d gaps", c.name, r.frames, r.exact, r.parseBad, r.gaps);
         CHECK(r.text == t.text || r.frames < 12, "%s: text message '%s'", c.name, r.text.c_str());
+    }
+    {   // mode E assembles the multiplex with its two intermediate FAC blocks (#951)
+        DrmTxConfig t;
+        t.mode = kModeE; t.occupancy = 0; t.mscQam = 16;
+        const Result r = run(t, 6);
+        CHECK(r.sdcOk == 6 && r.sdcBad == 0 && r.frames >= 12 && r.parseBad == 0, "mode E multiplex: %llu SDC blocks, %d logical frames", (unsigned long long)r.sdcOk, r.frames);
     }
     // a little noise: still exact
     {

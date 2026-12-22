@@ -23,6 +23,8 @@ inline double nativeRateHz(double bwMhz) {
     if (bwMhz == 6) return 48e6 / 7;
     if (bwMhz == 5) return 40e6 / 7;
     if (bwMhz == 10) return 80e6 / 7;
+    // #955: the narrow widths of amateur DVB-T (1 MHz, 500 / 333 / 250 / 125 kHz): the elementary period scales with the width, as for 5 - 8 MHz
+    if (bwMhz > 0 && bwMhz < 1.6) return bwMhz * 8e6 / 7;
     return 131e6 / 71; // 1.7 MHz
 }
 

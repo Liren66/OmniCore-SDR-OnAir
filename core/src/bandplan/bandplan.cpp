@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Band plans: model, validation, JSON / CSV reading and writing, the built-in plans and the user's registry. See bandplan.h and docs/band-plans.md.
+#include "dect2/common/incognito.h"
 #include "dect2/bandplan/bandplan.h"
 #include "../channels/memory_json.h"
 #include "dect2/common/u8file.h"
@@ -23,8 +24,9 @@ namespace dect2::bandplan {
 namespace {
 std::string s8(const std::u8string& u) { return std::string(u.begin(), u.end()); }
 constexpr double kTolHz = 5.0;
-constexpr int kMaxBands = 500, kMaxChannels = 200000, kMaxExplicit = 5000;
+constexpr int kMaxBands = 5000, kMaxChannels = 200000, kMaxExplicit = 5000;
 constexpr size_t kMaxFile = 4u << 20;
+constexpr size_t kMaxPdf = 64u << 20;   // the German Frequenzplan is about 7 MB
 
 const char* const kServices[] = {"tv", "fm", "dab", "am", "air", "pmr", "marine", "ham", "ism", "other"};
 
@@ -58,7 +60,7 @@ bool readAll(const std::string& path, std::string& s, std::string& err) {
     std::error_code ec;
     const auto sz = std::filesystem::file_size(u8file(path), ec);
     if (ec) { err = "cannot open " + path; return false; }
-    if (sz > kMaxFile) { err = "the file is larger than 4 MB"; return false; }
+    if (sz > kMaxPdf) { err = "the file is larger than 64 MB"; return false; }
     std::ifstream f(u8file(path), std::ios::binary);
     if (!f) { err = "cannot open " + path; return false; }
     std::stringstream ss;
@@ -71,14 +73,14 @@ bool writeAtomic(const std::string& path, const std::string& data, std::string& 
     std::error_code ec;
     if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        dect2::SaveStream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) { err = "cannot write " + path; return false; }
         f.write(data.data(), (std::streamsize)data.size());
         f.flush();
-        if (!f) { err = "writing " + path + " failed"; std::filesystem::remove(tmp, ec); return false; }
+        if (!f) { err = "writing " + path + " failed"; dect2::saveRemove(tmp, ec); return false; }
     }
-    std::filesystem::rename(tmp, p, ec);   // replaces an existing file; a crash never leaves half a plan
-    if (ec) { err = "cannot replace " + path + ": " + ec.message(); std::filesystem::remove(tmp, ec); return false; }
+    dect2::saveRename(tmp, p, ec);   // replaces an existing file; a crash never leaves half a plan
+    if (ec) { err = "cannot replace " + path + ": " + ec.message(); dect2::saveRemove(tmp, ec); return false; }
     return true;
 }
 
@@ -116,7 +118,8 @@ bool bandFromJson(const Value& o, Band& b, std::string& err, const std::string& 
     if (!strField(o, "name", b.name, err, ctx) || !strField(o, "service", b.service, err, ctx) || !numField(o, "start_hz", b.startHz, err, ctx) ||
         !numField(o, "end_hz", b.endHz, err, ctx) || !numField(o, "step_hz", b.stepHz, err, ctx) || !numField(o, "bandwidth_hz", b.bandwidthHz, err, ctx) ||
         !numField(o, "first_channel", first, err, ctx) || !numField(o, "first_centre_hz", b.firstCentreHz, err, ctx) || !strList(o, "modes", b.modes, err, ctx) ||
-        !strField(o, "note", b.note, err, ctx) || !strField(o, "source", b.source, err, ctx))
+        !strField(o, "note", b.note, err, ctx) || !strField(o, "source", b.source, err, ctx) || !strField(o, "color", b.colour, err, ctx) ||
+        !strField(o, "colour", b.colour, err, ctx))
         return false;
     if (std::fabs(first) > 1e9 || first != std::floor(first)) { err = ctx + ": \"first_channel\" must be a whole number"; return false; }
     b.firstChannel = (int)first;
@@ -179,7 +182,7 @@ bool csvRows(const std::string& t, std::vector<CsvRow>& rows, std::vector<std::p
         if (inQ) { err = "line " + std::to_string(r.line) + ": a quoted cell is not closed"; return false; }
         r.cells.push_back(cell);
         rows.push_back(std::move(r));
-        if ((int)rows.size() > kMaxBands + 1) { err = "more than 500 bands"; return false; }
+        if ((int)rows.size() > kMaxBands + 1) { err = "more than 5000 bands"; return false; }
     }
     return true;
 }
@@ -310,7 +313,7 @@ bool validate(Plan& p, std::string& err) {
     if (p.name.empty()) { err = "the plan has no name"; return false; }
     if (p.name.size() > 120) { err = "the plan name is longer than 120 characters"; return false; }
     if (p.bands.empty()) { err = "the plan has no bands"; return false; }
-    if ((int)p.bands.size() > kMaxBands) { err = "the plan has more than 500 bands"; return false; }
+    if ((int)p.bands.size() > kMaxBands) { err = "the plan has more than 5000 bands"; return false; }
     if (p.ituRegion < 0 || p.ituRegion > 3) { err = "itu_region must be 1, 2 or 3 (or left out)"; return false; }
     for (std::string& c : p.countries) {
         c = trim(c);
@@ -326,6 +329,12 @@ bool validate(Plan& p, std::string& err) {
         if (b.name.size() > 120) { err = ctx + ": the name is longer than 120 characters"; return false; }
         b.service = lower(trim(b.service));
         if (b.service.empty()) b.service = "other";
+        b.colour = trim(b.colour);
+        if (!b.colour.empty()) {   // #969: kept as "#rrggbb"
+            unsigned rgb = 0;
+            if (!parseColour(b.colour, rgb)) { err = ctx + ": color \"" + b.colour + "\" must read #rrggbb (for example #3a7bd5)"; return false; }
+            char cb[16]; std::snprintf(cb, sizeof cb, "#%06x", rgb & 0xffffffu); b.colour = cb;
+        }
         if (std::find_if(std::begin(kServices), std::end(kServices), [&](const char* s) { return b.service == s; }) == std::end(kServices)) {
             err = ctx + ": unknown service \"" + b.service + "\" (use " + [] { std::string s; for (const char* x : kServices) { if (!s.empty()) s += ", "; s += x; } return s; }() + ")";
             return false;
@@ -376,7 +385,7 @@ bool parseJson(const std::string& text, Plan& out, std::string& err) {
     if (!planHeaderFromJson(root, out, err)) return false;
     const Value* bands = root.get("bands");
     if (!bands || bands->kind != Value::Arr) { err = "the plan has no \"bands\" list"; return false; }
-    if ((int)bands->arr.size() > kMaxBands) { err = "the plan has more than 500 bands"; return false; }
+    if ((int)bands->arr.size() > kMaxBands) { err = "the plan has more than 5000 bands"; return false; }
     int i = 0;
     for (const Value& bv : bands->arr) {
         Band b;
@@ -411,7 +420,8 @@ bool parseCsv(const std::string& text, Plan& out, std::string& err) {
         {"step_hz", {"step", 1}}, {"step_khz", {"step", 1e3}}, {"step_mhz", {"step", 1e6}}, {"step", {"step", 1}}, {"raster_hz", {"step", 1}}, {"raster_khz", {"step", 1e3}},
         {"bandwidth_hz", {"bw", 1}}, {"bandwidth_khz", {"bw", 1e3}}, {"bandwidth_mhz", {"bw", 1e6}}, {"bw_hz", {"bw", 1}}, {"bw_khz", {"bw", 1e3}}, {"bw_mhz", {"bw", 1e6}},
         {"first_channel", {"first", 1}}, {"first_centre_hz", {"centre", 1}}, {"first_centre_khz", {"centre", 1e3}}, {"first_centre_mhz", {"centre", 1e6}},
-        {"first_center_hz", {"centre", 1}}, {"first_center_mhz", {"centre", 1e6}}, {"modes", {"modes", 1}}, {"note", {"note", 1}}, {"source", {"bsource", 1}}, {"channels", {"channels", 1}}};
+        {"first_center_hz", {"centre", 1}}, {"first_center_mhz", {"centre", 1e6}}, {"modes", {"modes", 1}}, {"note", {"note", 1}}, {"source", {"bsource", 1}}, {"channels", {"channels", 1}},
+        {"color", {"colour", 1}}, {"colour", {"colour", 1}}};
     std::map<std::string, std::pair<size_t, double>> col;
     const CsvRow& hdr = rows[0];
     for (size_t i = 0; i < hdr.cells.size(); i++) {
@@ -445,6 +455,7 @@ bool parseCsv(const std::string& text, Plan& out, std::string& err) {
         b.modes = split(cell("modes"), ';');
         b.note = cell("note");
         b.source = cell("bsource");
+        b.colour = cell("colour");
         for (const std::string& c : split(cell("channels"), ';')) {   // label=centre_hz;label=centre_hz
             const size_t eq = c.find('=');
             NamedChannel n;
@@ -483,6 +494,7 @@ std::string toJson(const Plan& p) {
         }
         if (!b.note.empty()) o += ", \"note\": " + mj::quote(b.note);
         if (!b.source.empty()) o += ", \"source\": " + mj::quote(b.source);
+        if (!b.colour.empty()) o += ", \"color\": " + mj::quote(b.colour);
         o += i + 1 < p.bands.size() ? "},\n" : "}\n";
     }
     return o + "  ]\n}\n";
@@ -494,14 +506,28 @@ std::string toCsv(const Plan& p) {
     if (!p.note.empty()) o += "# note: " + p.note + "\n";
     if (!p.verified) o += "# verified: no\n";
     for (char& c : o) if (c == '\r') c = ' ';
-    o += "band,service,start_hz,end_hz,step_hz,bandwidth_hz,first_channel,first_centre_hz,modes,channels,note,source\n";
+    o += "band,service,start_hz,end_hz,step_hz,bandwidth_hz,first_channel,first_centre_hz,modes,channels,note,source,color\n";
     for (const Band& b : p.bands) {
         std::string ch;
         for (size_t k = 0; k < b.channels.size(); k++) ch += (k ? ";" : "") + b.channels[k].label + "=" + num(b.channels[k].centreHz);
         o += csvCell(b.name) + "," + b.service + "," + num(b.startHz) + "," + num(b.endHz) + "," + (b.stepHz > 0 ? num(b.stepHz) : "") + "," + (b.bandwidthHz > 0 ? num(b.bandwidthHz) : "") + "," +
-             (b.firstChannel >= 0 ? std::to_string(b.firstChannel) : "") + "," + (b.firstCentreHz > 0 ? num(b.firstCentreHz) : "") + "," + csvCell(join(b.modes, ";")) + "," + csvCell(ch) + "," + csvCell(b.note) + "," + csvCell(b.source) + "\n";
+             (b.firstChannel >= 0 ? std::to_string(b.firstChannel) : "") + "," + (b.firstCentreHz > 0 ? num(b.firstCentreHz) : "") + "," + csvCell(join(b.modes, ";")) + "," + csvCell(ch) + "," + csvCell(b.note) + "," + csvCell(b.source) + "," + b.colour + "\n";
     }
     return o;
+}
+
+bool parseColour(const std::string& s, unsigned& rgb) {
+    std::string t = trim(s);
+    if (!t.empty() && t[0] == '#') t.erase(0, 1);
+    if (t.size() != 6) return false;
+    unsigned v = 0;
+    for (char c : t) {
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return false;
+        v = v * 16 + (unsigned)d;
+    }
+    rgb = v;
+    return true;
 }
 
 std::string slug(const std::string& name) {
@@ -580,6 +606,14 @@ bool Registry::importText(const std::string& text, std::string& id, std::string&
     Plan p;
     size_t i = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
     while (i < text.size() && std::isspace((unsigned char)text[i])) i++;
+    const size_t pdf = text.find("%PDF-");
+    if (pdf != std::string::npos && pdf < 1024) {
+        if (!parseFrequenzplanPdf(text, p, err)) return false;
+        if (!store(p, err, replaced)) return false;
+        id = p.id;
+        return true;
+    }
+    if (text.size() > kMaxFile) { err = "the file is larger than 4 MB"; return false; }
     const bool ok = i < text.size() && text[i] == '{' ? parseJson(text, p, err) : parseCsv(text, p, err);
     if (!ok) return false;
     if (!store(p, err, replaced)) return false;
@@ -598,7 +632,7 @@ bool Registry::remove(const std::string& id, std::string& err) {
     if (it == plans_.end()) { err = "no such band plan"; return false; }
     if (it->builtin) { err = "the built-in plans cannot be deleted"; return false; }
     std::error_code ec;
-    std::filesystem::remove(u8file(dir_ + "/" + id + ".json"), ec);
+    dect2::saveRemove(u8file(dir_ + "/" + id + ".json"), ec);
     if (ec) { err = "cannot delete the file: " + ec.message(); return false; }
     plans_.erase(it);
     return true;

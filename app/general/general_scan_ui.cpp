@@ -3,7 +3,7 @@
 
 // The Scan bar of the General screen (logic: general_scan.h). Scan memories / Scan this band / Stop / Lock out / Priority, in the demodulator that is
 // on: each step is generalSetListenHz (the channel marker, or a live retune of the radio when it leaves the captured band), so no mode switch and no
-// restart. A memory that needs another mode hands the whole scan to the Scanner window (scannerLoadList), which switches modes.
+// restart. A memory that needs another mode hands the whole scan to the Scan view (scannerLoadList), which switches modes.
 #include "../app.h"
 #include "../memory/memory_options.h"
 #include "../ui/ui_common.h"
@@ -65,6 +65,15 @@ void tuneTo(App& a, double mhz) { generalSetListenHz(a, mhz * 1e6); gDialSetMhz 
 
 }  // namespace
 
+// a quiet channel is heard for at least 2 s with the Tone squelch, or the scan would leave before the tone is read
+// and the skip list of the Scan view (#971) holds here too
+static genscan::Settings scanSettings() {
+    genscan::Settings s = gSet;
+    if (generalToneSquelch()) s.dwellSec = std::max(s.dwellSec, 2.0);
+    s.skipHz = scannerSkipList();
+    return s;
+}
+
 void generalScanBar(App& a) {
     const double now = glfwGetTime();
     bool sqOn = true, open = false, isLive = false; double stepHz = 25e3;
@@ -87,19 +96,19 @@ void generalScanBar(App& a) {
     snprintf(l, sizeof l, "%s (%d)###gscanmem", tr("Scan memories"), (int)all.size());
     if (ImGui::SmallButton(l)) {
         gNote.clear();
-        if (genscan::needsOtherMode(all, key)) {   // a memory in another mode: the Scanner window switches modes
+        if (genscan::needsOtherMode(all, key)) {   // a memory in another mode: the Scan view's memory scan switches modes
             std::vector<ScanSeed> list;
             for (const genscan::Mem& m : all) list.push_back({m.mhz, m.mode, m.name, m.dwellSec, m.priority, m.lockout});
             scannerLoadList(a, list);
-            gNote = "Some memories use another mode, so the Scanner window took over.";
+            gNote = "Some memories use another mode, so the scan runs in the Scan view.";
         } else {
             gKey = key;
-            if (!gScan.startMemories(genscan::sameMode(all, key), gSet, now)) gNote = "Nothing to scan: every memory is locked out.";
+            if (!gScan.startMemories(genscan::sameMode(all, key), scanSettings(), now)) gNote = "Nothing to scan: every memory is locked out or skipped.";
             else tuneTo(a, gScan.target().mhz);
         }
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scanner window."));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scan view."));
     ImGui::SameLine(0, 4 * gUi);
     double lo = 0, hi = 0, bstep = 0; std::string bname;
     const bool haveBand = bandPlanBoundsAt(a, generalListenHz(a), lo, hi, bstep, bname);
@@ -107,7 +116,7 @@ void generalScanBar(App& a) {
     if (ImGui::SmallButton(tr("Scan this band")) || (keyStart && haveBand)) {
         gNote.clear(); gKey = key;
         const genscan::BandRange b = genscan::bandRange(lo, hi, (bstep > 0 ? bstep : stepHz) / 1e3);
-        if (!gScan.startBand(b, key, gSet, now)) gNote = "This band cannot be scanned.";
+        if (!gScan.startBand(b, key, scanSettings(), now)) gNote = "This band cannot be scanned.";
         else tuneTo(a, gScan.target().mhz);
     }
     ImGui::EndDisabled();

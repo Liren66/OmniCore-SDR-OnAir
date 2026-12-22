@@ -1,0 +1,119 @@
+# Builds the macOS dependency bundle once per architecture: the Homebrew libraries and tools of .github/actions/release-setup/macos-deps.txt
+# and the LGPL shared FFmpeg (tools/package/build_ffmpeg.sh). release-setup then unpacks them in seconds instead of ~3.5 min of brew install
+# and ~3.4 min of FFmpeg per macOS job. It runs by itself when a push changes macos-deps.txt, build_ffmpeg.sh or macos_deps.py (the bundle id
+# changes), and by hand: Actions > macOS dependency bundle > Run workflow. Nothing is built when the bundle for the current id is already there.
+# Then commit the printed sha256 lines as .github/actions/release-setup/macos-deps.sha256.
+# The files go on the draft pre-release "macos-deps-<id>": a draft is never on the public release list, sends no "published" event
+# (nix.yml) and is never offered by the app's updater.
+name: macOS dependency bundle
+
+on:
+  push:
+    paths: ['.github/actions/release-setup/macos-deps.txt', '.github/actions/release-setup/macos_deps.py', 'tools/package/build_ffmpeg.sh']
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and upload again even when the bundle for the current id is already there"
+        type: boolean
+        default: false
+
+concurrency:
+  group: macos-deps
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Is the bundle there
+    runs-on: ubuntu-24.04
+    outputs:
+      need: ${{ steps.c.outputs.need }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: c
+        run: |
+          ID=$(python3 .github/actions/release-setup/macos_deps.py id)
+          N=$(gh release view "macos-deps-$ID" -R "$GITHUB_REPOSITORY" --json assets -q '.assets|length' 2>/dev/null || echo 0)
+          echo "bundle $ID: $N files"
+          if [ "$N" -ge 6 ] && [ "${{ inputs.force }}" != true ]; then echo "need=false" >> "$GITHUB_OUTPUT"; else echo "need=true" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    name: macOS ${{ matrix.arch }} dependencies
+    needs: check
+    if: needs.check.outputs.need == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }   # natively: the libraries are relocated to /usr/local, Homebrew's Intel prefix
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pin Homebrew to the last formulae with Intel bottles (x86_64)
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -eu
+          T="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          rm -rf "$T"; mkdir -p "$T"; git -C "$T" init -q
+          git -C "$T" remote add origin https://github.com/Homebrew/homebrew-core
+          tools/release/retry.sh git -C "$T" fetch -q --depth 1 origin "$(python3 .github/actions/release-setup/macos_deps.py get x86_64-homebrew-core)"
+          git -C "$T" checkout -q FETCH_HEAD
+          { echo "HOMEBREW_NO_INSTALL_FROM_API=1"; echo "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1"; echo "HOMEBREW_NO_INSTALL_UPGRADE=1"; } >> "$GITHUB_ENV"
+      - name: Install the formulae
+        run: |
+          set -eu
+          D=.github/actions/release-setup/macos_deps.py
+          tools/release/retry.sh brew install $(python3 $D get tools) $(python3 $D get libs)
+          brew list --versions
+      - name: Build FFmpeg (LGPL, shared, only what OnAir uses)
+        run: rm -rf "$HOME/ffmpeg" && tools/package/build_ffmpeg.sh "$HOME/ffmpeg"   # $HOME is /Users/runner on every macOS runner: the install names stay right
+      - name: Pack
+        run: |
+          set -eu
+          D=.github/actions/release-setup/macos_deps.py; P=$(brew --prefix); mkdir -p out
+          for f in "$HOME"/ffmpeg/lib/libavcodec.dylib "$P"/opt/libusb/lib/libusb-1.0.dylib; do echo "$f: $(lipo -archs "$f")"; done
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            python3 $D pack "$P" out/onair-macos-libs-arm64.tar.gz $(python3 $D get tools) $(python3 $D get libs)
+            python3 $D pack "$P" out/onair-macos-tools-arm64.tar.gz $(python3 $D get tools)   # for x86_64 compiled on Apple Silicon
+          else
+            python3 $D pack "$P" out/onair-macos-libs-x86_64.tar.gz $(python3 $D get libs)   # the tools come from the arm64 bundle
+          fi
+          tar -czf "out/onair-macos-ffmpeg-${{ matrix.arch }}.tar.gz" -C "$HOME" ffmpeg
+          rm -f out/*.list; ls -l out
+      - uses: actions/upload-artifact@v7
+        with: { name: "macos-deps-${{ matrix.arch }}", path: out, retention-days: 3 }
+
+  publish:
+    name: Publish on the draft pre-release
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "macos-deps-*", path: out, merge-multiple: true }
+      - name: Upload and print the checksums
+        run: |
+          set -eu
+          ID=$(python3 .github/actions/release-setup/macos_deps.py id); TAG="macos-deps-$ID"
+          cd out
+          { echo "# macOS dependency bundle $ID (.github/workflows/macos-deps.yml, run $GITHUB_RUN_ID): release-setup checks every download against these"
+            echo "id $ID"; sha256sum onair-macos-*.tar.gz; } > macos-deps.sha256
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+              --title "macOS build dependencies $ID (for CI, not an OnAir release)" \
+              --notes "Homebrew libraries, build tools and FFmpeg for the macOS release jobs (.github/workflows/macos-deps.yml). Not an OnAir release."
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber onair-macos-*.tar.gz macos-deps.sha256
+          ls -l; echo "Commit this as .github/actions/release-setup/macos-deps.sha256:"; cat macos-deps.sha256
+          { echo '```'; cat macos-deps.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

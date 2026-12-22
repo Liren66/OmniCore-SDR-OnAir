@@ -37,8 +37,9 @@ const Prn& prn(bool selfTest) { static const Prn n(false), t(true); return selfT
 // the preamble waveform at 4 samples per chip: I chips, Q chips half a chip (2 samples) later
 const std::vector<cd>& preamble(bool selfTest) {
     static std::vector<cd> w[2];
+    static std::once_flag once[2];
     std::vector<cd>& v = w[selfTest ? 1 : 0];
-    if (v.empty()) {
+    std::call_once(once[selfTest ? 1 : 0], [&] {
         const Prn& p = prn(selfTest);
         v.assign(kPreSamples, cd(0, 0));
         for (int n = 0; n < kPreSamples; n++) {
@@ -46,7 +47,7 @@ const std::vector<cd>& preamble(bool selfTest) {
             const double q = n >= 2 ? p.q[(size_t)((n - 2) / kSps)] : 0.0;
             v[(size_t)n] = cd(i, q);
         }
-    }
+    });
     return v;
 }
 

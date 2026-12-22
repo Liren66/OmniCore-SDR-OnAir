@@ -93,10 +93,7 @@ void stepSignal(App& a, TxUi& s, bool running, float listH) {
             if (i > 0 && left > w) ImGui::SameLine();
             if (ImGui::SmallButton(lab)) {
                 // the list row of the mode picks the engine family and sub-protocol; search the table for it
-                for (const auto& m : allModes()) {
-                    const TxModeSpec* t = txModeForList(m.family, m.subId, s.dvbVariant);
-                    if (t == rm) { txSelectMode(a, m.family, m.subId); break; }
-                }
+                txSelectById(a, rm->id);
                 s.freqMhz = s.recent[i].mhz;
                 s.gainDb = s.recent[i].gain;
                 s.gainSet = true;
@@ -129,10 +126,23 @@ void stepSignal(App& a, TxUi& s, bool running, float listH) {
                     const ImVec2 hp = ImGui::GetCursorScreenPos();
                     ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + 3 * gUi, hp.y + ImGui::GetTextLineHeight()), kGroupCols[g]);
                     ImGui::SetCursorScreenPos(ImVec2(hp.x + 8 * gUi, hp.y));
-                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", tr(kGroupNames[g]));
+                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", groupLabel(g));
                 }
                 if (signalRow(m, *t, cur == t, kGroupCols[g])) txSelectMode(a, m.family, m.subId);
                 shown++;
+            }
+            // amateur TV: a signal of its own here, received with the Analog TV mode (no row of its own in the receiver's list)
+            for (const auto& m : allModes()) {
+                const TxModeSpec* t = txModeById("hamtv");
+                if (!t || m.group != g || txModeForList(m.family, m.subId, s.dvbVariant) != txModeById("atv")) continue;
+                ModeDef ham = m;
+                ham.name = N_("Amateur TV (analog)"); ham.subId = "hamtv";
+                ham.blurb = N_("FM-ATV for 23 cm and above, AM-TV for 70 cm, or narrow band TV, with sound");
+                ham.tip = ham.blurb; ham.sub = "FM-ATV, AM-TV, NBTV, ham television"; ham.keys = nullptr;
+                if (!matches(ham, *t, s.search)) break;
+                if (signalRow(ham, *t, cur == t, kGroupCols[g])) txSelectMode(a, ham.family, ham.subId);
+                shown++;
+                break;
             }
         }
         if (!shown) ImGui::TextDisabled("%s", tr("Nothing matches this search."));

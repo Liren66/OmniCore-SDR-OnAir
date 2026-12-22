@@ -5,6 +5,7 @@
 #include "dect2/gnss/gnss_sim.h"
 #include "dect2/sbas/sbas_msg.h"
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/gnss/gnss_bds.h"
 #include "dect2/gnss/gnss_codes.h"
 #include "dect2/gnss/gnss_glo.h"
@@ -183,6 +184,8 @@ struct GnssSim::Impl {
         double pEnd = 0, cEnd = 0;                // values at the end of the segment
         int64_t lastIdx = INT64_MIN;
         float cur = 0, prev = 0;
+        int64_t perFrom = 0, perTo = 0;           // the code period (elements) that perData, the data's sign, belongs to
+        float perData = 1;
     };
     std::vector<Chan> ch;
     int64_t segLeft = 0;
@@ -453,7 +456,23 @@ struct GnssSim::Impl {
     }
 
     // the value (+-1) of code element `idx` (chips, Galileo half chips, counted from the start of the week) with the data on it
+    // Within one period of the code the data does not change: it is looked up once a period, and an element is then one table value (it was up to
+    // eight divisions for every chip, half the time of the GNSS tests)
+    static int64_t periodOf(const Chan& c) { return c.sys == GnssGlonass ? 511 : c.sys == GnssBeidou ? 2046 : c.sys == GnssGalileo ? 2 * (int64_t)kGalE1Len : 1023; }
+    static float codeSign(const Chan& c, int64_t i) {
+        if (c.sys == GnssGalileo) return ((i & 1) != (c.code[(size_t)(i / 2)] ? 1 : 0)) ? -1.f : 1.f;
+        return c.code[(size_t)i] ? -1.f : 1.f;
+    }
     float element(Chan& c, int64_t idx) {
+        if (idx < c.perFrom || idx >= c.perTo) {
+            const int64_t n = periodOf(c);
+            c.perFrom = idx - idx % n;
+            c.perTo = c.perFrom + n;
+            c.perData = elementAt(c, c.perFrom) * codeSign(c, 0);
+        }
+        return c.perData * codeSign(c, idx - c.perFrom);
+    }
+    float elementAt(Chan& c, int64_t idx) {
         if (c.sys == GnssGlonass) {
             // 0.511 Mcps, counted in milliseconds from the start of the GPS week; the GLONASS day began kGloShift seconds earlier
             const int64_t msW = idx / 511;
@@ -1259,6 +1278,23 @@ double GnssSim::svTransmitTime(size_t i, double tRx) const {
 }
 void GnssSim::subframeBits(size_t i, uint32_t s, uint8_t* bits) const { p_->buildSubframe(i, (int64_t)s, bits); }
 
+namespace {
+// out[j] += code[j] * carrier(j), n <= 256: the carrier starts at (cr, ci), turns by (lr, li)[0 .. 7] over the first eight samples and by
+// (r8, i8) every eight
+DECT2_SIMD_BODY void addCarrierBody(const float* code, size_t n, float cr, float ci, const float* lr, const float* li, float r8, float i8, float* out) {
+    float zr[264], zi[264];
+    for (int l = 0; l < 8; l++) { zr[l] = cr * lr[l] - ci * li[l]; zi[l] = cr * li[l] + ci * lr[l]; }
+    for (size_t j = 8; j < n; j += 8)
+        for (size_t l = 0; l < 8; l++) {
+            zr[j + l] = zr[j + l - 8] * r8 - zi[j + l - 8] * i8;
+            zi[j + l] = zr[j + l - 8] * i8 + zi[j + l - 8] * r8;
+        }
+    for (size_t j = 0; j < n; j++) { out[2 * j] += code[j] * zr[j]; out[2 * j + 1] += code[j] * zi[j]; }
+}
+DECT2_AVX2_DISPATCH(void, addCarrier, (const float* code, size_t n, float cr, float ci, const float* lr, const float* li, float r8, float i8, float* out),
+                    (code, n, cr, ci, lr, li, r8, i8, out))
+} // namespace
+
 void GnssSim::generate(cf32* out, size_t count) {
     Impl& p = *p_;
     const int64_t segLen = std::max<int64_t>(16, (int64_t)std::llround(p.lsegS * p.fs));
@@ -1285,36 +1321,43 @@ void GnssSim::generate(cf32* out, size_t count) {
         for (size_t k = 0; k < m; k++) o[k] = cf32(0.f, 0.f);
         for (auto& c : p.ch) {
             const double dpf = c.dp;
-            float* of = reinterpret_cast<float*>(o);
-            double pe = c.p + 0.5 * c.dp;                 // end of the interval of the first sample
-            double cy = c.cyc;
-            // carrier by recurrence, renormalised every 256 samples
+            const double perSample = dpf > 0 ? 1.0 / dpf : 0;   // samples in a chip
+            const double pe0 = c.p + 0.5 * c.dp;          // end of the interval of the first sample
+            // In blocks of 256: the carrier from its exact phase at the block's start, eight samples at a time, and the code one chip at a
+            // time (the value only changes in the sample that straddles a chip edge). One sample after the other, this loop was most of the
+            // time of the GNSS tests.
+            constexpr size_t B = 256;
             const double w = 2 * kPiS * c.dcyc;
-            const cf32 rot((float)std::cos(w), (float)std::sin(w));
-            const double ph0 = 2 * kPiS * (cy - std::floor(cy));
-            cf32 z((float)std::cos(ph0), (float)std::sin(ph0));
-            // floor(pe), carried along instead of computed per sample (a libm call on the baseline x86-64 build; with the rest of this loop
-            // 40 % of test_gnss_glonass's CPU, perf run 46007136672): pe only grows, so fl steps up when pe passes fl + 1 (the same value)
-            double fl = std::floor(pe);
-            for (size_t k = 0; k < m; k++) {
-                while (pe >= fl + 1.0) fl += 1.0;
-                while (pe < fl) fl -= 1.0;   // a negative code rate (never in practice): still floor(pe)
-                const int64_t idx = c.base + (int64_t)fl;
-                const double frac = pe - fl;
-                if (idx != c.lastIdx) {
-                    // the element before this one, for the sample interval that straddles the boundary
-                    c.prev = idx == c.lastIdx + 1 ? c.cur : p.element(c, idx - 1);
-                    c.cur = p.element(c, idx);
-                    c.lastIdx = idx;
+            float lr[8], li[8];                           // the carrier's turn over 0 .. 7 samples
+            for (int l = 0; l < 8; l++) { lr[l] = (float)std::cos(w * l); li[l] = (float)std::sin(w * l); }
+            const float r8 = (float)std::cos(w * 8), i8 = (float)std::sin(w * 8);
+            for (size_t k0 = 0; k0 < m; k0 += B) {
+                const size_t len = std::min(B, m - k0);
+                float code[B];
+                size_t k = 0;
+                while (k < len) {
+                    const double pe = pe0 + (double)(k0 + k) * dpf;
+                    const int64_t ife = ifloor(pe), idx = c.base + ife;
+                    const double fl = (double)ife, frac = pe - fl;
+                    if (idx != c.lastIdx) {
+                        // the element before this one, for the sample interval that straddles the boundary
+                        c.prev = idx == c.lastIdx + 1 ? c.cur : p.element(c, idx - 1);
+                        c.cur = p.element(c, idx);
+                        c.lastIdx = idx;
+                    }
+                    // the sample integrates the chip stream over its own interval
+                    if (frac < dpf) { code[k++] = c.amp * (float)((c.cur * frac + c.prev * (dpf - frac)) * perSample); continue; }
+                    // whole samples inside the chip: up to the last one that ends before the next edge
+                    size_t run = dpf > 0 ? (size_t)((1.0 - frac) * perSample) + 1 : 1;
+                    while (run > 1 && pe0 + (double)(k0 + k + run - 1) * dpf >= fl + 1.0) run--;
+                    run = std::min(run, len - k);
+                    const float a = c.amp * c.cur;
+                    for (size_t j = 0; j < run; j++) code[k + j] = a;
+                    k += run;
                 }
-                // the sample integrates the chip stream over its own interval
-                const float v = frac < dpf ? (float)((c.cur * frac + c.prev * (dpf - frac)) / dpf) : c.cur;
-                const float a = c.amp * v;
-                of[2 * k] += a * z.real();
-                of[2 * k + 1] += a * z.imag();
-                z *= rot;
-                pe += dpf;
-                if ((k & 255) == 255) z /= std::abs(z);
+                const double cy = c.cyc + (double)k0 * c.dcyc, ph0 = 2 * kPiS * (cy - std::floor(cy));
+                const float cr = (float)std::cos(ph0), ci = (float)std::sin(ph0);
+                addCarrier(code, len, cr, ci, lr, li, r8, i8, reinterpret_cast<float*>(o + k0));
             }
             c.p += (double)m * c.dp;
             c.cyc += (double)m * c.dcyc;

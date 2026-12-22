@@ -3,6 +3,7 @@
 
 // DTMB receiver on the test signal: lock, bit-exact packets, header modes and profiles, carrier and clock offsets, echoes, input rates, odd chunk
 // sizes, 8-bit samples with DC offset and IQ imbalance, dropouts, reset.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dtmb/dtmb_gen.h"
 #include "dect2/dtmb/dtmb_rx.h"
 #include <chrono>
@@ -86,7 +87,7 @@ static Res run(const Opt& o) {
             float re = v.real(), im = v.imag();
             if (o.iqGainDb != 0 || o.iqPhaseDeg != 0) { const float a = re * gI, b = im * gQ; re = a; im = b * cp + a * sp; }
             re += o.dc.real(); im += o.dc.imag();
-            if (o.quantise) { re = std::round(std::min(127.f, std::max(-128.f, re * 128.f))) / 128.f; im = std::round(std::min(127.f, std::max(-128.f, im * 128.f))) / 128.f; }
+            if (o.quantise) { re = dect2::quant8(re); im = dect2::quant8(im); }
             v = cf32(re, im);
         }
         now = (double)produced / o.sc.rate;

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Memory panel: the frequencies the user keeps with their mode and settings. A window (View > Memory, Ctrl+M), an optional tab of the main
+// The Memory panel: the frequencies the user keeps with their mode and settings. A window (Receive > Memory, Ctrl+M), an optional tab of the main
 // screen, and the "M" menu of the quick list. The model and the files are in core (dect2/channels/memory_bank.h), what is captured from and
 // applied to a receiver in memory_options.cpp, the edit dialog in memory_edit.cpp.
 #include <string>
 #include "memory_ui.h"
+#include "../ui/window_groups.h"
 #include "../state/results_export.h"
 #include "../ui/ui_common.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <set>
@@ -32,7 +34,6 @@ struct U {
     // delete with undo
     Memory undo; size_t undoPos = 0; bool haveUndo = false; double undoT = 0;
     std::string msg; double msgT = 0; bool msgBad = false;
-    bool tabLoaded = false;
 } u;
 
 void say(const std::string& s, bool bad = false) { u.msg = s; u.msgBad = bad; u.msgT = ImGui::GetTime(); }
@@ -66,6 +67,19 @@ void storeCurrent(App& a) {
     memui::openEdit(m, true);
 }
 
+// "Save changes" (dl9ndw): the receiver as it is now into a memory that exists, so one memory follows the settings instead of a new one per
+// change. The name, group, tags, notes, colour, star, scan and dwell stay as the user set them.
+void saveCurrentInto(App& a, uint64_t id) {
+    MemoryBank& b = memoryBank();
+    const Memory* old = b.find(id);
+    if (!old) return;
+    Memory m = memoryCapture(*targetApp(a));
+    m.name = old->name; m.group = old->group; m.tags = old->tags; m.notes = old->notes; m.colour = old->colour;
+    m.favourite = old->favourite; m.scan = old->scan; m.dwellSec = old->dwellSec; m.lastUsed = old->lastUsed;
+    const std::string title = memui::memoryTitle(*old);
+    if (b.update(id, m)) { memoryChanged(); say(std::string(tr("Saved the current settings into ")) + title + "."); }
+}
+
 }  // namespace
 
 // The star at the top bar: one press stores, the next removes; the name is the station's or the band's, no dialog.
@@ -77,6 +91,27 @@ void memoryStoreQuick(App& a) {
     if (r.changed) memoryChanged();
     if (r.added) say(tr("Bookmark stored."));
     else if (r.changed) say(tr("Bookmark removed."));
+}
+
+std::string memoryNameAt(double hz, double tolHz) {
+    // a sorted copy of (frequency, name), rebuilt when the bank's size changes or every 2 s (a rename), so a table of hundreds of rows
+    // looks each one up by a binary search, not a walk through thousands of memories
+    static std::vector<std::pair<double, std::string>> idx;
+    static size_t builtSize = (size_t)-1;
+    static double builtAt = -1e9;
+    const MemoryBank& b = memoryBank();
+    const double now = ImGui::GetTime();
+    if (b.all().size() != builtSize || now - builtAt > 2.0) {
+        idx.clear();
+        for (const auto& m : b.all()) if (m.freqHz && !m.name.empty()) idx.emplace_back((double)m.freqHz, m.name);
+        std::sort(idx.begin(), idx.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        builtSize = b.all().size(); builtAt = now;
+    }
+    auto it = std::lower_bound(idx.begin(), idx.end(), hz - tolHz, [](const auto& e, double v) { return e.first < v; });
+    const std::string* best = nullptr;
+    double bd = tolHz + 1;
+    for (; it != idx.end() && it->first <= hz + tolHz; ++it) if (std::fabs(it->first - hz) < bd) { bd = std::fabs(it->first - hz); best = &it->second; }
+    return best ? *best : std::string();
 }
 
 bool memoryQuickStarred(const App& a) {
@@ -154,6 +189,7 @@ void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& 
         if (ImGui::MenuItem(tr("Recall frequency only"))) recall(a, m.id, false);
         if (ImGui::MenuItem(tr("Listen to this too"))) vfoAddAt(a, m.freqHz / 1e6);
         if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(m, false);
+        if (ImGui::MenuItem(tr("Save current settings here"))) saveCurrentInto(a, m.id);
         if (ImGui::MenuItem(tr("Include in the memory scan"), nullptr, m.scan)) { Memory c = m; c.scan = !m.scan; b.update(m.id, c); memoryChanged(); }
         if (ImGui::MenuItem(tr("Delete"))) u.pendingDel = m.id;
         ImGui::EndPopup();
@@ -213,7 +249,17 @@ void table(App& a, MemoryBank& b, float h) {
             snprintf(gl, sizeof gl, "%s  (%d)###g%s", g.empty() ? tr("No group") : g.c_str(), n, g.c_str());
             ImGui::SetNextItemOpen(!fold, ImGuiCond_Always);
             const bool open = ImGui::TreeNodeEx(gl, ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen);
-            if (open == fold) { if (open) u.folded.erase(g); else u.folded.insert(g); }
+            if (open == fold) {
+                if (ImGui::GetIO().KeyShift) {   // #957: Shift and a click folds or opens every group at once
+                    if (open) u.folded.clear(); else u.folded.insert(order.begin(), order.end());
+                } else if (open) u.folded.erase(g); else u.folded.insert(g);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", tr("Click to fold or open this group. Shift and a click, or the right click: every group."));
+            if (ImGui::BeginPopupContextItem("##grpfold")) {   // #957: the right click on a group
+                if (ImGui::MenuItem(tr("Fold all groups"))) u.folded.insert(order.begin(), order.end());
+                if (ImGui::MenuItem(tr("Open all groups"))) u.folded.clear();
+                ImGui::EndPopup();
+            }
             if (open) for (size_t i : v) if (b.all()[i].group == g) row(a, b, i, false, dragFrom, dragTo);
         }
         ImGui::EndTable();
@@ -238,19 +284,20 @@ void importExport(MemoryBank& b) {
 
 // the memory scan: the Scanner steps through the flagged memories (frequency, mode and dwell) and stops on activity; it is the one that knows
 // each mode's lock / SNR telemetry, so nothing is repeated here
+std::vector<ScanSeed> seedsOf(const MemoryBank& b) {
+    std::vector<ScanSeed> list;
+    for (const Memory& m : b.all()) if (m.scan && !m.mode.empty() && memoryModeIndex(m.mode) >= 0) list.push_back({(double)m.freqHz / 1e6, m.mode, m.name, m.dwellSec});
+    return list;
+}
+
 void scanButton(App& a, MemoryBank& b) {
-    int n = 0;
-    for (const Memory& m : b.all()) n += m.scan && !m.mode.empty() && memoryModeIndex(m.mode) >= 0;
-    ImGui::BeginDisabled(n == 0);
+    const std::vector<ScanSeed> list = seedsOf(b);
+    ImGui::BeginDisabled(list.empty());
     char l[80];
-    snprintf(l, sizeof l, "%s (%d)###memscan", tr("Scan memories"), n);
-    if (ImGui::Button(l)) {
-        std::vector<ScanSeed> list;
-        for (const Memory& m : b.all()) if (m.scan && !m.mode.empty() && memoryModeIndex(m.mode) >= 0) list.push_back({(double)m.freqHz / 1e6, m.mode, m.name, m.dwellSec});
-        scannerLoadList(*targetApp(a), list);
-    }
+    snprintf(l, sizeof l, "%s (%d)###memscan", tr("Scan memories"), (int)list.size());
+    if (ImGui::Button(l)) scannerLoadList(*targetApp(a), list);
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out."));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Steps through the memories marked 'Include in the memory scan': tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out."));
 }
 
 void panelBody(App& a, bool inWindow) {
@@ -270,6 +317,9 @@ void panelBody(App& a, bool inWindow) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Tunes to the frequency and keeps the mode as it is"));
     ImGui::SameLine();
     if (ImGui::Button(tr("Edit..."))) memui::openEdit(*sel, false);
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Save changes"))) saveCurrentInto(a, u.sel);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Puts this receiver's frequency, mode, gains, options and view (span and dB ranges) into the selected memory. Its name, group, notes and tags stay."));
     ImGui::SameLine();
     if (ImGui::Button(tr("Delete"))) { u.undo = *sel; u.haveUndo = b.remove(u.sel, &u.undo, &u.undoPos); u.undoT = ImGui::GetTime(); memoryChanged(); }
     ImGui::EndDisabled();
@@ -293,7 +343,14 @@ void panelBody(App& a, bool inWindow) {
         }
     }
     // search and order
-    ImGui::SetNextItemWidth(std::max(120.f * gUi, ImGui::GetContentRegionAvail().x - 340 * gUi));
+    // #957: one button folds every group or opens them all again (the label says what a click does: all folded -> Expand all)
+    std::set<std::string> groups;
+    if (u.grouped) for (const auto& m : b.all()) if (memui::memoryListEnabled(m.group)) groups.insert(m.group);
+    const bool foldButton = groups.size() > 1;
+    const bool allFolded = foldButton && std::all_of(groups.begin(), groups.end(), [](const std::string& g) { return u.folded.count(g) > 0; });
+    const char* foldLabel = allFolded ? tr("Expand all") : tr("Collapse all");
+    const float foldW = foldButton ? ImGui::CalcTextSize(foldLabel).x + 2 * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x : 0.f;
+    ImGui::SetNextItemWidth(std::max(120.f * gUi, ImGui::GetContentRegionAvail().x - 340 * gUi - foldW));
     ImGui::InputTextWithHint("##memq", tr("Search name, tag, mode, frequency (162.4)"), u.query, sizeof u.query);
     ImGui::SameLine(); ImGui::SetNextItemWidth(130 * gUi);
     if (ImGui::BeginCombo("##memsort", tr(kSortNames[u.sort]))) {
@@ -303,6 +360,11 @@ void panelBody(App& a, bool inWindow) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Click a heading of the table to sort by it too"));
     ImGui::SameLine(); if (ImGui::Checkbox(tr("Groups"), &u.grouped)) savePrefsUi();
     ImGui::SameLine(); ImGui::Checkbox(tr("Stars only"), &u.starsOnly);
+    if (foldButton) {
+        ImGui::SameLine();
+        if (ImGui::Button(foldLabel)) { if (allFolded) u.folded.clear(); else u.folded.insert(groups.begin(), groups.end()); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", allFolded ? tr("Open every group") : tr("Fold every group to its heading, to find one quickly in a long list"));
+    }
     // the table
     const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + 6 * gUi;
     if (b.empty()) {
@@ -344,6 +406,8 @@ void quickItems(App& a) {
 namespace { int gDevShow = 0; }   // --memdev: 1 opens the Store current dialog, 2 draws the quick list as a window (a headless run cannot open a menu)
 void memoryDev(int what) { gDevShow = what; }
 
+std::vector<ScanSeed> memoryScanSeeds() { return seedsOf(memoryBank()); }
+
 void memoryWindow(App& a) {
     if (gDevShow == 1) { gDevShow = 0; a.memoryOpen = true; storeCurrent(a); }
     if (gDevShow == 2) {
@@ -354,15 +418,8 @@ void memoryWindow(App& a) {
     ImGuiIO& io = ImGui::GetIO();
     if (inputmap::pressed(inputmap::Action::MemoryWin)) a.memoryOpen = !a.memoryOpen;   // Ctrl+M by default
     (void)io;
-    if (!u.tabLoaded) { u.tabLoaded = true; a.memoryTab = a.memoryTab || plat::prefs().getB("memTab", false); }
-    if (!a.memoryOpen || memoryInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
-    firstWindowSize(720 * gUi, 460 * gUi);
-    if (!ImGui::Begin(trw("Memory"), &a.memoryOpen)) { ImGui::End(); return; }
-    if (!gNoOsWindows) {
-        if (ImGui::SmallButton(tr("Pop out"))) memorySetOwnWindow(true);
-        if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Pop out into a window of its own"));
-        ImGui::Separator();
-    }
+    if (!a.memoryOpen || frequenciesInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
+    if (!toolTabBegin(a, &App::memoryOpen)) { ImGui::End(); return; }
     panelBody(a, true);
     ImGui::End();
 }
@@ -370,16 +427,13 @@ void memoryWindow(App& a) {
 void memoryPanelBody(App& a) { panelBody(a, true); }
 
 void memoryTabItem(App& a) {
-    if (!a.memoryTab) return;
     if (tabItem(N_("Memory"), Ic::Star)) { panelBody(a, false); ImGui::EndTabItem(); }
 }
 
-void memoryMenu(App& a, bool altE) {
-    if (altE) menuAccelOpen(5, "###memmenu");   // Alt+E (menugroups::TopMenu::Memory); off inside the Receive menu, where Alt+E opens Receive
+void memoryMenu(App& a) {
     if (ImGui::BeginMenu((std::string(tr("Memory")) + "###memmenu").c_str())) {
         if (ImGui::MenuItem(tr("Memory panel..."), inputmap::shortcut(inputmap::Action::MemoryWin).c_str(), a.memoryOpen)) a.memoryOpen = !a.memoryOpen;
         if (ImGui::MenuItem(tr("Store current..."))) { a.memoryOpen = true; storeCurrent(a); }
-        if (ImGui::MenuItem(tr("Show Memory as a tab"), nullptr, a.memoryTab)) { a.memoryTab = !a.memoryTab; plat::prefs().setB("memTab", a.memoryTab); }
         ImGui::Separator();
         quickItems(a);
         ImGui::EndMenu();

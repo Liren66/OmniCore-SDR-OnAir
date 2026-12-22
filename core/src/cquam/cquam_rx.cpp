@@ -111,7 +111,7 @@ struct CquamReceiver::Impl {
     }
 
     void designFir() {
-        firWidth = std::clamp(width.load(), 3000.0, 10000.0);
+        firWidth = std::clamp(width.load(), 3000.0, 15000.0);
         const int T = 191;
         const auto lp = hfdig::lowpass(T, firWidth / kFs, 7.0);
         taps.assign((size_t)T, 0.f);
@@ -264,9 +264,14 @@ struct CquamReceiver::Impl {
             noiseDb = 10 * std::log10(pnCh);
         }
 
-        // demodulation: the carrier is 1, the real part 1 + L + R, the imaginary part L - R
+        // demodulation (C-QUAM): the envelope over the carrier is 1 + L + R; the phase phi gives L - R = (1 + L + R) tan(phi). The carrier
+        // amplitude is the mean envelope (the audio averages to 0). tan(phi) is held to +-4 (76 degrees) where the envelope nears 0.
         double m, q;
-        if (locked && carA > 1e-9) { m = y.real() / carA - 1; q = y.imag() / carA; }
+        if (locked && envA > 1e-9) {
+            const double e = std::abs(y) / envA;
+            m = e - 1;
+            q = e * y.imag() / std::max(y.real(), 0.25 * std::abs(y) + 1e-12);
+        }
         else if (envA > 1e-9) { m = std::abs(y) / envA - 1; q = 0; }
         else { m = q = 0; }
         m = std::clamp(m, -2.0, 2.0); q = std::clamp(q, -2.0, 2.0);
@@ -345,7 +350,7 @@ void CquamReceiver::reset() { p_->resetReq = true; }
 void CquamReceiver::setLogCallback(std::function<void(const std::string&)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->logCb = std::move(cb); }
 void CquamReceiver::setChannelOffsetHz(double hz) { p_->chanOff = hz; }
 void CquamReceiver::setStereoMode(int m) { p_->stereoMode = std::max(0, std::min(2, m)); }
-void CquamReceiver::setWidthHz(double hz) { p_->width = std::clamp(hz, 3000.0, 10000.0); p_->cfgDirty = true; }
+void CquamReceiver::setWidthHz(double hz) { p_->width = std::clamp(hz, 3000.0, 15000.0); p_->cfgDirty = true; }
 void CquamReceiver::setSquelch(bool on) { p_->sqOn = on; }
 void CquamReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void CquamReceiver::setMuted(bool m) { p_->muted = m; }
@@ -365,7 +370,7 @@ void CquamReceiver::feed(const cf32* x, size_t n) {
         double r;
         { std::lock_guard<std::mutex> lk(m.mu); r = m.rate; }
         if (!m.built || r != m.curRate) { m.curRate = r; m.build(); }
-        else if (std::fabs(std::clamp(m.width.load(), 3000.0, 10000.0) - m.firWidth) > 0.5) m.designFir();
+        else if (std::fabs(std::clamp(m.width.load(), 3000.0, 15000.0) - m.firWidth) > 0.5) m.designFir();
     }
     if (m.resetReq.exchange(false) && m.built) m.clearState();
     if (!m.built || n == 0) return;
@@ -394,9 +399,9 @@ void CquamReceiver::feed(const cf32* x, size_t n) {
         tap(m.tapL.data(), m.tapR.data(), frames);
     }
     if (m.silent.load()) return;
-    if (!m.out) { m.out = std::make_unique<AudioOut>(); m.out->start((int)kFs); m.out->setStartThreshold((int)kFs / 10); }
+    if (!m.out) { m.out = std::make_unique<AudioOut>(); m.out->start((int)kFs); m.out->setReceiveRole(true); m.out->setStartThreshold((int)kFs / 10); }
     m.out->setVolume(m.volume.load()); m.out->setMuted(m.muted.load());
-    if (m.out->bufferedFrames() > (int)kFs / 2) m.out->flush();   // the radio's clock runs ahead of the sound card: catch up
+    if (m.out->bufferedFrames() > m.out->catchUpFrames((int)kFs / 2)) m.out->flush();   // the radio's clock runs ahead of the sound card: catch up
     if (!m.out->playing()) m.out->setStartThreshold((int)kFs / 10);
     m.out->write(m.pcm.data(), (int)frames);
 }

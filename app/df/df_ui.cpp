@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The direction finder (View > Direction finder): bearing of a transmitter from a coherent multi-channel receiver (a KrakenSDR style array),
+// The direction finder (Analyse > Direction finder): bearing of a transmitter from a coherent multi-channel receiver (a KrakenSDR style array),
 // a live polar plot of the bearing spectrum, history, a calibration wizard, array settings, a local map with the bearing lines and a position
 // fix from several bearings. Sources: a built-in simulator (demo, no hardware needed), an interleaved cf32 / SigMF recording, or bearings
 // read from a KrakenSDR DoA server JSON file. Nothing here talks to a radio: see docs/direction-finding.md for what is verified.
@@ -204,6 +204,7 @@ bool step(double hz, size_t n, CMat* covOut = nullptr) {
     if (S.useCal && (int)S.cal.size() == S.elements) r = applyCalibration(r, S.cal);
     Options o;
     o.method = (Method)S.method; o.sources = S.sources; o.forwardBackward = S.fb; o.gridStepDeg = 1.0; o.compassOffsetDeg = S.compass;
+    o.snapshots = x.empty() ? 100 : (int)std::min<size_t>(x[0].size(), 1u << 30);
     S.lastR = r;
     S.res = estimate(r, arrayFor(hz), dect2::df::kC / hz, o);
     return true;
@@ -259,7 +260,9 @@ void update(App& a) {
     if (S.src == SrcSim) {
         // the simulator keeps running; only its scene is rebuilt when a setting changed (spin changes the bearing 5 times a second)
         if (key != S.builtKey || S.simSpin) { S.builtKey = key; rebuildSource(hz); }
-    } else if (!S.source || key != S.builtKey) { S.builtKey = key; rebuildSource(hz); }
+        // a board that did not open is not tried again by itself: every try over the network blocks the window for seconds.
+        // Choosing the source again or changing a setting tries again.
+    } else if ((!S.source && S.src != SrcPluto) || key != S.builtKey) { S.builtKey = key; rebuildSource(hz); }
     if (step(hz, rfCamEnabled() ? 4096 : 2048)) {
         S.avg.add(S.res.bearingDeg, std::max(0.05, S.res.confidence));
         S.hist.push_back({now, S.res.bearingDeg, S.res.confidence});
@@ -459,11 +462,16 @@ void drawWindow(App& a) {
     }
     if (S.src == SrcPluto) {
         ImGui::SetNextItemWidth(200 * gUi);
-        if (ImGui::InputText(tr("address##dfpl"), S.plutoUri, sizeof S.plutoUri)) { S.builtKey = -1; S.source.reset(); }
+        // the board is opened when a box is left, not on every letter typed into it
+        ImGui::InputText(tr("address##dfpl"), S.plutoUri, sizeof S.plutoUri);
+        bool done = ImGui::IsItemDeactivatedAfterEdit();
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi);
-        if (ImGui::InputFloat(tr("gain dB##dfpl"), &S.plutoGainDb, 0, 0, "%.0f")) { S.plutoGainDb = std::clamp(S.plutoGainDb, 0.f, 73.f); S.builtKey = -1; S.source.reset(); }
+        if (ImGui::InputFloat(tr("gain dB##dfpl"), &S.plutoGainDb, 0, 0, "%.0f")) S.plutoGainDb = std::clamp(S.plutoGainDb, 0.f, 73.f);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi);
-        if (ImGui::InputFloat(tr("Msps##dfpl"), &S.plutoRateMsps, 0, 0, "%.2f")) { S.plutoRateMsps = std::clamp(S.plutoRateMsps, 2.1f, 30.f); S.builtKey = -1; S.source.reset(); }
+        if (ImGui::InputFloat(tr("Msps##dfpl"), &S.plutoRateMsps, 0, 0, "%.2f")) S.plutoRateMsps = std::clamp(S.plutoRateMsps, 2.1f, 30.f);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        if (done) { S.builtKey = -1; S.source.reset(); }
     }
     if (S.src == SrcFile || S.src == SrcJson) {
         ImGui::SetNextItemWidth(380 * gUi);

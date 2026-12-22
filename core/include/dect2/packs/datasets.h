@@ -1,4 +1,4 @@
-// Reference datasets (Tools > Data packs): the list of every dataset OnAir uses, what the user has layered over it, and the opt-in update check.
+// Reference datasets (Decode > Data and backup > Data packs): the list of every dataset OnAir uses, what the user has layered over it, and the opt-in update check.
 // Everything here is a pure function or a plain file operation; nothing fetches by itself. The window is app/packs/datasets_ui.cpp.
 //
 // Manifest (JSON, one file per feed; its sha256 is shown before use):
@@ -66,14 +66,14 @@ template <class T, class KeyFn> std::vector<T> layerByKey(std::vector<T> base, c
 }
 
 // ---------------------------------------------------------------- the datasets
-enum class Status { Bundled, UserInstalled, Outdated, Download };   // Download: a pack the user fetches in View > Data packs
+enum class Status { Bundled, UserInstalled, Outdated, Download };   // Download: a pack the user fetches in Decode > Data and backup > Data packs
 struct Descriptor {
     std::string id, name, source, licence, attribution, version, note;
     Format format = Format::PlainText;
     Schema schema;
     bool bundled = false;          // compiled into the program
     bool replaceable = true;       // the user can layer a file over it
-    bool downloadable = false;     // handled by the download window (View > Data packs); listed here for source and licence
+    bool downloadable = false;     // handled by the download window (Decode > Data and backup > Data packs); listed here for source and licence
     std::function<std::string()> bundledText;   // empty for code tables and downloads
 };
 std::vector<Descriptor> inventory();   // the datasets OnAir knows, stable order

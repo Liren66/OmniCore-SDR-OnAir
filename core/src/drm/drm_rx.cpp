@@ -24,6 +24,7 @@
 #include "drm_front.h"
 #include "dect2/channels/channel_find.h"
 #include "drm_internal.h"
+#include "dect2/drm/drm_proto.h"
 #include "dect2/common/diag.h"
 #include <algorithm>
 #include <atomic>
@@ -56,6 +57,8 @@ int ceilDiv(int a, int b) { return -floorDiv(-a, b); }
 double besselI0(double x) { return dect2::window::besselI0(x, 50, 0.0); }
 }
 
+double drmChannelMhz(double freqMhz) { return freqMhz >= 30.0 ? 0.1 : 0.02; }
+
 ModeTuning drmTuning() {
     ModeTuning t;
     t.stdMode = 12; t.id = "drm"; t.name = "DRM";
@@ -78,17 +81,23 @@ struct DrmReceiver::Impl {
     DrmPacketDemux jlDemux;
     std::atomic<int> chanPassHz{0};          // requested channel filter (0 = off); applied on the receiver thread in feed()
     int chanPassApplied = 0;
+    int autoPass = 0;                         // automatic channel filter (Hz, one-sided) set after the first good FAC; 0 = none yet
     std::atomic<int> jlStream{-1};
     int jlKey = -1;
     void journaline(const LogicalFrame& f, const SdcInfo& sd) {
-        int found = -1;
-        for (int i = 0; i < 4; i++) {
-            const SdcApp& a = sd.app[i];
-            if (a.present && a.packet && a.dataUnit && a.packetLen > 0 && a.dabUserApp() == 0x44a) { found = i; break; }
+        const SdcApp* found = nullptr;
+        for (const auto& stream : sd.packetApps) {
+            for (const SdcApp& app : stream) {
+                if (app.present && app.dataUnit && app.packetLen > 0 && app.dabUserApp() == 0x44a) {
+                    found = &app;
+                    break;
+                }
+            }
+            if (found) break;
         }
-        if (found < 0) { jlStream = -1; return; }
-        const SdcApp& a = sd.app[found];
-        const int key = (a.streamId << 20) | (a.packetId << 16) | a.packetLen;
+        if (!found) { jlStream = -1; return; }
+        const SdcApp& a = *found;
+        const int key = (a.shortId << 24) | (a.streamId << 20) | (a.packetId << 16) | a.packetLen;
         if (key != jlKey) {
             jlKey = key;
             jl.reset();
@@ -100,17 +109,35 @@ struct DrmReceiver::Impl {
         jlStream = a.streamId;
         if (a.streamId == f.stream) jlDemux.feed(f.data, (size_t)(f.lenA + f.lenB), [this](const uint8_t* g, size_t n) { jl.feedDataGroup(g, n); });
     }
-    // the other data services, by short id (ES 201 980 clause 6.4.3.6: one application information entity per data service)
+    // An SDC short ID can announce multiple packet applications on a carousel.
     mutable std::mutex dataMu;
     std::map<int, DrmDataService> dsvc;
+    int dataPrimary[4] = {-1, -1, -1, -1};
+    static int dataKey(const SdcApp& a) {
+        return a.packet ? (a.shortId * 4 + a.streamId) * 4 + a.packetId : 64 + a.shortId;
+    }
+    static int keyService(int key) { return key < 64 ? key / 16 : key - 64; }   // the service (short id) of a dataKey
     void dataServices(const LogicalFrame& f, const SdcInfo& sd) {
         std::lock_guard<std::mutex> lk(dataMu);
-        for (int i = 0; i < 4; i++) {
+        bool active[68]{};
+        const auto feed = [&](const SdcApp& a) {
+            const int key = dataKey(a);
+            active[key] = true;
+            DrmDataService& service = dsvc[key];
+            service.configure(a);
+            if (a.packet && a.streamId == f.stream) service.feed(f.data, (size_t)(f.lenA + f.lenB));
+        };
+        for (const auto& stream : sd.packetApps)
+            for (const SdcApp& app : stream)
+                if (app.present) feed(app);
+        for (int i = 0; i < 4; ++i) {
             const SdcApp& a = sd.app[i];
-            if (!a.present) { dsvc.erase(i); continue; }
-            DrmDataService& s = dsvc[i];
-            s.configure(a);
-            if (a.streamId == f.stream && a.packet) s.feed(f.data, (size_t)(f.lenA + f.lenB));
+            dataPrimary[i] = a.present ? dataKey(a) : -1;
+            if (a.present && !a.packet) feed(a);
+        }
+        for (auto it = dsvc.begin(); it != dsvc.end();) {
+            if (!active[it->first]) it = dsvc.erase(it);
+            else ++it;
         }
     }
     std::function<void(const float*, const float*, size_t)> tap;
@@ -148,6 +175,8 @@ struct DrmReceiver::Impl {
     uint64_t blockedUntil = 0;       // after a false alarm: no new lock on the same (mode, shift) before this input sample (inCount)
     int blockedMode = -1, blockedShift = 0, trackShift = 0;
     bool mirror = false;                      // the input is conjugated (a mirrored spectrum)
+    int mirrorFails = 0;                      // locks in a row whose FAC never decoded (restartSearch)
+    static constexpr int kMirrorAfter = 3;
     ChannelCentre cc;                         // moves a channel far from the middle of the sample band there
     std::vector<cf32> cin;
     double lastRho[5] = {};
@@ -240,7 +269,9 @@ struct DrmReceiver::Impl {
     uint64_t audioOk = 0, audioBad = 0;
     uint64_t lastMscOk = 0;
     uint64_t sinceMsc = 0;
-    TextDecoder textDec;
+    TextDecoder textDecs[4];          // one per short id: every audio service with a text message keeps its own
+    std::string textMsgs[4];
+    int textSel = 0;
     std::string textMsg;
     drm::AudioDecoder adec;
     size_t adecKey = 0;                 // identifies the audio description the decoder was set up for (0: none)
@@ -317,15 +348,16 @@ struct DrmReceiver::Impl {
         other.front.reset(); other.buf.clear(); other.base = 0; other.total = 0; lastSearchE = 0;
         pendE.clear(); pendHave = false;
         phase = kSearch;
-        mirror = false;
+        mirror = false; mirrorFails = 0;
         blockedMode = -1; blockedUntil = 0;
         be.reset();
         be.log = [this](const std::string& s) { log(s); };
         be.onLogical = [this](const LogicalFrame& f) { onLogical(f); };
         mode = -1;
         audioOk = audioBad = 0;
-        textDec.reset(); textMsg.clear();
+        for (auto& d : textDecs) d.reset(); for (auto& m : textMsgs) m.clear(); textMsg.clear();
         { std::lock_guard<std::mutex> lk(dataMu); dsvc.clear(); }
+        jl.reset(); jlDemux = DrmPacketDemux(); jlKey = -1; jlStream = -1;
         adec.reset(); adecKey = 0; adecShort = -1; adecOkSeen = adecBadSeen = 0; audioInfoText.clear(); audioStateNow = 0;
         playout.reset(); concHist.clear();
         if (audioOut) audioOut->flush();
@@ -384,22 +416,103 @@ struct DrmReceiver::Impl {
         nsym = minCnt;
     }
 
-    // mayMirror: no frequency references found -> the next search looks at the mirrored spectrum (not while the tracker runs)
+    // The best lock a window z[0, W) offers: every mode whose guard correlation reaches 0.18 is scored by its frequency reference tones (a second mode
+    // with a correlation as high as the first one's, as with A and B, is no longer dropped), the best score wins. res.score is the best score found even
+    // when it is too low for a lock (res.ok false); seen: a mode reached the correlation threshold. rec: keep the correlations for the status text.
+    // Acquisition pre-filter: strong narrow carriers (an AM neighbour's carrier and its sideband lines) corrupt the guard interval correlation, because
+    // their energy enters the denominator and they correlate with themselves. The window's averaged spectrum (Hann, 10 Hz bins) is searched for lines
+    // that stand 15 dB over the local median (OFDM is flat, its pilots stand out by 3 dB at most) and each is subtracted blockwise (5 ms blocks, complex
+    // amplitude from the mixed-down mean). Returns false and leaves out empty when no line was found. DECT2_DRM_NOACQNOTCH=1 disables it.
+    bool notchLines(const cf32* z, size_t W, std::vector<cf32>& out) {
+        static const bool off = getenv("DECT2_DRM_NOACQNOTCH") != nullptr;
+        constexpr int N = 4800, kMed = 30;
+        const int segs = (int)(W / N);
+        if (off || segs < 4) return false;
+        DrmFft f(N);
+        std::vector<float> win((size_t)N);
+        for (int i = 0; i < N; i++) win[(size_t)i] = 0.5f - 0.5f * std::cos(2 * (float)kPi * (float)i / (float)N);
+        std::vector<double> P((size_t)N, 0.0);
+        std::vector<cf32> x((size_t)N);
+        for (int sg = 0; sg < segs; sg++) {
+            for (int i = 0; i < N; i++) x[(size_t)i] = z[(size_t)sg * N + (size_t)i] * win[(size_t)i];
+            f.forward(x.data());
+            for (int k = 0; k < N; k++) P[(size_t)k] += (double)std::norm(x[(size_t)k]);
+        }
+        std::vector<std::pair<double, int>> lines;
+        std::vector<double> nb;
+        for (int k = 0; k < N; k++) {
+            const double pk = P[(size_t)k];
+            if (pk <= P[(size_t)((k + N - 1) % N)] || pk < P[(size_t)((k + 1) % N)]) continue;
+            nb.clear();
+            for (int d = -kMed; d <= kMed; d++) nb.push_back(P[(size_t)(((k + d) % N + N) % N)]);
+            std::nth_element(nb.begin(), nb.begin() + kMed, nb.end());
+            if (pk > 31.6 * nb[(size_t)kMed] && pk > 0) lines.emplace_back(pk, k);
+        }
+        if (lines.empty()) return false;
+        std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if (lines.size() > 12) lines.resize(12);
+        out.assign(z, z + W);
+        constexpr size_t L = 240;
+        for (const auto& ln : lines) {
+            const int k = ln.second;
+            const double a = std::log(P[(size_t)((k + N - 1) % N)] + 1e-30), b = std::log(ln.first), c = std::log(P[(size_t)((k + 1) % N)] + 1e-30);
+            const double den = a - 2 * b + c;
+            const double dk = den < 0 ? std::clamp(0.5 * (a - c) / den, -0.5, 0.5) : 0.0;
+            double fb = (double)k + dk;
+            if (fb > N / 2) fb -= N;
+            const double w = 2 * kPi * fb / (double)N;      // rad per sample
+            for (size_t n0 = 0; n0 + L <= W; n0 += L) {
+                std::complex<double> m(0, 0);
+                for (size_t i = 0; i < L; i++) m += std::complex<double>(out[n0 + i]) * std::polar(1.0, -w * (double)(n0 + i));
+                m /= (double)L;
+                for (size_t i = 0; i < L; i++) out[n0 + i] -= cf32(m * std::polar(1.0, w * (double)(n0 + i)));
+            }
+        }
+        return true;
+    }
+
+    Acq acquireWindow(const cf32* z0, size_t W, uint64_t absStart, bool rec, bool& seen) {
+        std::vector<cf32> zNotched;
+        const cf32* z = notchLines(z0, W, zNotched) ? zNotched.data() : z0;
+        Acq best;
+        best.score = -1e9;
+        seen = false;
+        for (int m = 0; m < 4; m++) {
+            double rho; size_t tau; cf32 p; int nsym;
+            guardCorr(z, W, m, rho, tau, p, nsym);
+            if (rec) lastRho[m] = rho;
+            if (rho < 0.18) continue;
+            seen = true;
+            const Acq a = scoreMode(z, W, absStart, m, rho, tau, p, nsym);
+            if (a.ok != best.ok ? a.ok : a.score > best.score) best = a;
+        }
+        return best;
+    }
+
+    // mayMirror: no frequency references found -> the spectrum is mirrored for the next search if the mirrored one shows them (not while the tracker runs)
     Acq acquire(bool mayMirror = true) {
         Acq res;
         const size_t W = 72000;
         if (total - base < W) return res;
         const uint64_t absStart = total - W;
         const cf32* z = buf.data() + (absStart - base);
-        double rhoB = 0; int mB = -1; size_t tauB = 0; cf32 pk(0, 0); int nsB = 0;
-        for (int m = 0; m < 4; m++) {
-            double rho; size_t tau; cf32 p; int nsym;
-            guardCorr(z, W, m, rho, tau, p, nsym);
-            lastRho[m] = rho;
-            if (rho > rhoB) { rhoB = rho; mB = m; tauB = tau; pk = p; nsB = nsym; }
+        bool seen = false;
+        const Acq a = acquireWindow(z, W, absStart, true, seen);
+        if (a.ok) return a;
+        if (mayMirror && seen) {
+            std::vector<cf32> zc(z, z + W);
+            for (auto& v : zc) v = std::conj(v);
+            bool seen2 = false;
+            const Acq m = acquireWindow(zc.data(), W, absStart, false, seen2);
+            if (m.ok) toggleMirror();
         }
-        if (mB < 0 || rhoB < 0.18) return res;
-        // a second mode with nearly the same correlation is not trusted (the lengths of A and B symbols are the same)
+        return res;
+    }
+
+    // The frequency reference tones of one mode in the window: its lock (ok) when the three tones and the band show, else the best score (not ok).
+    Acq scoreMode(const cf32* z, size_t W, uint64_t absStart, int mB, double rhoB, size_t tauB, cf32 pk, int nsB) {
+        Acq res;
+        res.score = -1e9;
         const ModeParams& mp = modeParams(mB);
         const int Tu = mp.tu12 * 4, Tg = mp.tg12 * 4, Tsym = Tu + Tg;
         const double fFrac = -std::arg(pk) / (2 * kPi * (double)Tu / kFs);
@@ -479,7 +592,8 @@ struct DrmReceiver::Impl {
         // (a carrier d bins from the centre advances by 2 pi d Tsym / Tu from symbol to symbol on top of that)
         const double dPh = 2 * kPi * std::fmod((double)bestShift * (double)Tsym / (double)Tu, 1.0);
         const double fErr = std::arg(bestC * std::polar(1.0, -dPh)) / (2 * kPi * (double)Tsym / kFs);
-        if (bestScore < 0.5) { if (mayMirror) toggleMirror(); return res; }
+        res.score = bestScore;
+        if (bestScore < 0.5) return res;
         res.ok = true;
         res.mode = mB; res.rho = rhoB; res.score = bestScore;
         res.symStart = absStart + tauB;
@@ -695,6 +809,27 @@ struct DrmReceiver::Impl {
     }
     int sOf(int64_t idx) const { return posMod((int)((idx - h0) % ns), ns); }
 
+    // Impulse blanker: sparse strong pulses (ignition, switching supplies) spread over every carrier. Samples whose magnitude exceeds the median by more
+    // than 10 median absolute deviations (about 5.7 sigma of the Rayleigh amplitude of an OFDM signal, so a clean symbol is untouched) are clipped to
+    // that level, keeping their phase. DECT2_DRM_NOBLANK=1 disables it.
+    std::vector<float> blankMag, blankDev;
+    void blankImpulses(std::vector<cf32>& w) {
+        static const bool off = getenv("DECT2_DRM_NOBLANK") != nullptr;
+        if (off || w.size() < 64) return;
+        const size_t n = w.size();
+        blankMag.resize(n); blankDev.resize(n);
+        for (size_t i = 0; i < n; i++) blankMag[i] = std::abs(w[i]);
+        std::vector<float>& tmpM = blankDev;
+        tmpM = blankMag;
+        std::nth_element(tmpM.begin(), tmpM.begin() + (ptrdiff_t)(n / 2), tmpM.end());
+        const float med = tmpM[n / 2];
+        for (size_t i = 0; i < n; i++) tmpM[i] = std::fabs(blankMag[i] - med);
+        std::nth_element(tmpM.begin(), tmpM.begin() + (ptrdiff_t)(n / 2), tmpM.end());
+        const float thr = med + 10.f * tmpM[n / 2];
+        if (!(thr > 0)) return;
+        for (size_t i = 0; i < n; i++) if (blankMag[i] > thr) w[i] *= thr / blankMag[i];
+    }
+
     // ---------------------------------------------------------------- one symbol
     // returns false when the samples of the next symbol have not all arrived
     bool trackStep() {
@@ -720,6 +855,7 @@ struct DrmReceiver::Impl {
             const cf32 st = std::polar(1.0f, (float)(-2 * kPi * fHz / fs));
             for (int i = 0; i < N; i++) { work[(size_t)i] = x[i] * r; r *= st; }
         }
+        blankImpulses(work);
         fftN.forward(work.data());
         SymRec& R = rec(si);
         R.idx = si; R.haveHr = false;
@@ -818,22 +954,29 @@ struct DrmReceiver::Impl {
     // combines disagree. The common phase of symbol t is measured from its own gain references against those of t - gy (the same carriers, already
     // turned back) and from the frequency reference tones against t - 1; the raw estimates are turned back by it (Hc) before the interpolation, and
     // the interpolated channel of the symbol is turned forward again. It holds through a fade.
-    // OFF by default (opt-in DECT2_DRM_CPE=1): it gains 2 to 6 dB under oscillator phase noise (docs/SENSITIVITY-4.1-TV.md) but test_drm_smooth
-    // fails with it: mode E in AWGN, ITU channels 5 and 6, 2 Hz Rayleigh (run 43398851923; the same run with it off passes).
-    const bool cpeOff = getenv("DECT2_DRM_CPE") == nullptr || getenv("DECT2_DRM_NOCPE") != nullptr;
+    // ON by default since 5.2. A flat fade also turns every carrier by the same angle, and in a frequency-selective fast fading channel the pilots of
+    // two symbols disagree carrier by carrier; with the angle taken from them test_drm_smooth failed (mode E in AWGN, ITU channels 5 and 6, 2 Hz
+    // Rayleigh, run 43398851923). So the angle is used only while the pilots agree on it: the coherence |sum b a*| / sum |b||a| over the carriers must
+    // reach kCpeMinCoherence (a common rotation gives about 1, mode E is left out, noise or a channel that changes carrier by carrier gives little). Otherwise the last angle
+    // is held, which leaves the estimates as they are up to a constant turn. DECT2_DRM_NOCPE=1 switches it off.
+    const bool cpeOff = getenv("DECT2_DRM_NOCPE") != nullptr;
+    static constexpr float kCpeMinCoherence = 0.7f;
     uint64_t cpeSyms = 0;
+    static constexpr float kCpeMaxJitter = 0.2f;   // rad, running mean of the angle disagreement between gain references and frequency tones
+    float cpeJit = -1.f;
     void commonPhase(int64_t t) {
         SymRec& R = rec(t);
         R.Hc = R.Hr;
         R.cpe = 0;
-        if (cpeOff) return;
+        if (cpeOff || mode == kModeE) return;   // mode E (DRM+) in AWGN at 12 dB lost audio with it (test_drm_smooth); its symbols are short and the phase noise small
         const SymRec* P = (t >= 1 && rec(t - 1).idx == t - 1 && rec(t - 1).haveHr) ? &rec(t - 1) : nullptr;
         const SymRec* A = (t >= gy && rec(t - gy).idx == t - gy && rec(t - gy).haveHr) ? &rec(t - gy) : nullptr;
-        cf32 acc(0, 0);
+        cf32 acc(0, 0), accA(0, 0), accF(0, 0);
+        double den = 0, denA = 0, denF = 0;
         if (A && A->Hc.size() == R.Hr.size())
             for (size_t j = 0; j < R.Hr.size(); j++) {
                 const cf32 a = A->Hc[j], b = R.Hr[j];
-                if (a != cf32(0, 0) && b != cf32(0, 0)) acc += b * std::conj(a);
+                if (a != cf32(0, 0) && b != cf32(0, 0)) { accA += b * std::conj(a); denA += (double)std::abs(a) * (double)std::abs(b); }
             }
         if (P && mode != kModeE) {
             const RefTable& ft = kFreqRefs[mode];
@@ -844,11 +987,23 @@ struct DrmReceiver::Impl {
                 cf32 ra, rb;
                 if (k < kLoW || k > kHiW || !pilotRef(mode, -1, sa, k, ra) || !pilotRef(mode, -1, sb, k, rb)) continue;
                 const cf32 ya = P->Y[(size_t)(k - kLoW)] / ra * back1, yb = R.Y[(size_t)(k - kLoW)] / rb;
-                acc += yb * std::conj(ya);
+                accF += yb * std::conj(ya);
+                denF += (double)std::abs(ya) * (double)std::abs(yb);
             }
         }
+        // an oscillator turns the gain references and the frequency reference tones by the same angle; a fading channel does not
+        acc = accA + accF; den = denA + denF;
+        const bool agree = !(denA > 0 && denF > 0) || (std::abs(accA) >= kCpeMinCoherence * denA && std::abs(accF) >= kCpeMinCoherence * denF
+                                                       && std::abs(std::arg(accA * std::conj(accF))) < 0.5f);
+        // jitter of the angle between the two measurements: an oscillator's phase noise keeps it small symbol after symbol, a fading channel makes it wander
+        if (denA > 0 && denF > 0) {
+            const float dj = std::abs(std::arg(accA * std::conj(accF)));
+            cpeJit = cpeJit < 0 ? dj : 0.85f * cpeJit + 0.15f * dj;
+        }
+        const bool steady = cpeJit < kCpeMaxJitter;
         float th = P ? P->cpe : 0.f;
-        if (!hold && std::abs(acc) > 0) th = std::arg(acc);
+        const bool reliable = agree && steady && den > 0 && (double)std::abs(acc) >= (double)kCpeMinCoherence * den;
+        if (!hold && reliable) th = std::arg(acc);
         R.cpe = th;
         if (th != 0) {
             const cf32 rot = std::polar(1.0f, -th);
@@ -1068,8 +1223,24 @@ struct DrmReceiver::Impl {
         }
         // Delay of the channel from the phase slope over the lattice. The estimates are referred to the nominal grid, so the slope is taken relative to the
         // window (the part the window has been moved by is added back): it stays small however far a clock offset has carried the signal from the grid.
+        // The slope is taken from the raw (not common-phase corrected) estimates, linearly interpolated in time: the common phase of a symbol must not
+        // reach the clock tracker (test_drm_smooth, channel 6: a clock offset of 104 ppm was reported with the correction on).
         cf32 sl(0, 0);
-        for (int j = 0; j + 1 < nJ; j++) sl += G1[(size_t)(j + 1)] * std::conj(G1[(size_t)j]);
+        {
+            std::vector<cf32> Gr((size_t)nJ, cf32(0, 0));
+            for (int j = jLo; j <= jHi; j++) {
+                const int qj = posMod(j + qOff, gy);
+                const int d = posMod(s % gy - qj, gy);
+                const SymRec* a = recIf(t - d);
+                const SymRec* b = recIf(t - d + gy);
+                cf32 v = G1[(size_t)(j - jLo)];
+                if (a && b) { const float f = (float)d / gy; v = a->Hr[(size_t)j] * (1 - f) + b->Hr[(size_t)j] * f; }
+                else if (a) v = a->Hr[(size_t)j];
+                else if (b) v = b->Hr[(size_t)j];
+                Gr[(size_t)(j - jLo)] = v;
+            }
+            for (int j = 0; j + 1 < nJ; j++) sl += Gr[(size_t)(j + 1)] * std::conj(Gr[(size_t)j]);
+        }
         double tauNow = tauRef;
         if (std::abs(sl) > 0) {
             sl *= std::polar(1.0f, (float)(2 * kPi * (double)gx * (double)Dacc / (double)N));
@@ -1158,7 +1329,10 @@ struct DrmReceiver::Impl {
         const bool faded = holdSyms - holdSymsAtFrame > (uint64_t)(ns / 2);
         holdSymsAtFrame = holdSyms;
         fadedRun = faded ? fadedRun + 1 : fadedRun;
-        if (be.facOk != okBefore) { facOkSince++; facBadRun = 0; fadedRun = 0; lastOkSamples = total; }
+        if (be.facOk != okBefore) {
+            facOkSince++; facBadRun = 0; fadedRun = 0; lastOkSamples = total;
+            autoFilter();
+        }
         else if (be.facBad != badBefore || be.facRejected != rejBefore) facBadRun++;
         auto L = be.layout();
         if ((L ? L->occ : -1) != gridOcc) setupLattice();
@@ -1186,11 +1360,42 @@ struct DrmReceiver::Impl {
         for (auto& v : other.buf) v = std::conj(v);
     }
 
+    // Automatic channel filter: with the manual filter off, the first good FAC tells the occupancy; the filter then passes the carrier offset plus half the
+    // occupancy plus 2 kHz and is switched in mid-stream without a time jump. DECT2_DRM_NOAUTOFILT=1 disables it.
+    void autoFilter() {
+        if (autoPass != 0 || chanPassApplied != 0 || eLane || mode == kModeE || !be.facValid()) return;
+        static const bool off = getenv("DECT2_DRM_NOAUTOFILT") != nullptr;
+        if (off) return;
+        const int pass = (int)std::lround(std::fabs(fHz) + occupancyKhz(be.mode(), be.fac().occupancy) / 2 * 1000.0 + 2000.0);
+        if (pass > 17000) return;
+        autoPass = pass;
+        front.setChannelPass((double)pass, true);
+    }
+
     void restartSearch(const char* why) {
         char b[200];
         snprintf(b, sizeof b, "DRM: signal lost (%s)", why);
         log(b);
-        if (facOkSince == 0) { blockedMode = mode; blockedShift = trackShift; blockedUntil = inCount + (uint64_t)(inRate * 6); toggleMirror(); }
+        if (facOkSince == 0) {
+            // A lock whose FAC never decoded: the spectrum is mirrored only when the mirrored window shows the frequency reference tones clearly better
+            // (a search at the threshold SNR fails for other reasons too, and flipping every time made it cycle), or after kMirrorAfter failures in a row.
+            bool flip = ++mirrorFails >= kMirrorAfter;
+            const size_t W = 72000;
+            if (!flip && !eLane && mode != kModeE && total - base >= W) {
+                const uint64_t absStart = total - W;
+                const cf32* z = buf.data() + (absStart - base);
+                bool s1 = false, s2 = false;
+                const Acq a = acquireWindow(z, W, absStart, false, s1);
+                std::vector<cf32> zc(z, z + W);
+                for (auto& v : zc) v = std::conj(v);
+                const Acq m = acquireWindow(zc.data(), W, absStart, false, s2);
+                flip = s2 && m.score > std::max(a.score, 0.0) + 0.15;
+            }
+            blockedMode = mode; blockedShift = trackShift; blockedUntil = inCount + (uint64_t)(inRate * 6);
+            if (flip) { toggleMirror(); mirrorFails = 0; }
+        } else mirrorFails = 0;
+        if (autoPass != 0) { autoPass = 0; front.setChannelPass((double)chanPassApplied); }
+        cpeJit = -1.f;
         phase = kSearch;
         frameSync = false;
         be.frameLost();
@@ -1223,11 +1428,14 @@ struct DrmReceiver::Impl {
         if (streamCb) streamCb(f.stream, f.data, f.lenA + f.lenB, f.lenA, tel);
         journaline(f, sd);
         dataServices(f, sd);
+        { const int tl = f.lenA + f.lenB;
+          for (int i = 0; i < 4; i++) { const SdcAudio& x = sd.audio[i]; if (x.present && x.text && x.streamId == f.stream && tl > 4 && textDecs[i].feed(f.data + tl - 4)) textMsgs[i] = textDecs[i].text(); } }
         const SdcAudio* au = chooseAudio(sd);
         if (!au || au->streamId != f.stream) return;
+        textSel = au->shortId & 3; textMsg = textMsgs[textSel];
         const int len = f.lenA + f.lenB;
         int audioLen = len;
-        if (au->text && len > 4) { audioLen = len - 4; if (textDec.feed(f.data + len - 4)) textMsg = textDec.text(); }
+        if (au->text && len > 4) audioLen = len - 4;   // the text is read above, for every service
         const bool E = be.mode() == kModeE;
         // the decoder follows the audio description of the SDC
         const size_t key = audioKey(*au) ^ (E ? (size_t)0x5bd1e995u : (size_t)0);
@@ -1500,8 +1708,8 @@ struct DrmReceiver::Impl {
             s.shortId = i;
             if (fs) {
                 s.id = fs->id; s.audio = !fs->data; s.language = fs->language; s.languageName = languageName(fs->language);
-                s.programmeType = fs->descriptor; s.programmeName = fs->data ? "" : (fs->descriptor < 30 ? programmeTypeName(fs->descriptor) : "");
-                s.conditionalAccess = fs->audioCa || fs->dataCa;
+                s.programmeType = fs->descriptor; s.programmeName = fs->data ? "" : (fs->descriptor < 30 ? programmeTypeName(fs->descriptor) : fs->descriptor == 30 ? "alarm announcement" : "");
+                s.conditionalAccess = fs->audioCa || fs->dataCa; s.audioCa = fs->audioCa; s.dataCa = fs->dataCa; s.alarm = !fs->data && fs->descriptor == 30;
             }
             if (sd.app[i].present && !sd.audio[i].present) {
                 const SdcApp& a = sd.app[i];
@@ -1513,12 +1721,13 @@ struct DrmReceiver::Impl {
                 else snprintf(mb, sizeof mb, "stream mode data, not decoded");
                 s.appMode = mb;
                 const int app = a.dabUserApp();
-                s.appDecoded = a.packet && a.dataUnit && a.packetLen > 0 && a.domain == 0 && (app == 0x002 || app == 0x003 || app == 0x004 || app == 0x007 || app == 0x44A);
+                s.appDecoded = a.packet && a.dataUnit && a.packetLen > 0 && a.domain == drm::kAppDomainDab && (app == 0x002 || app == 0x003 || app == 0x004 || app == 0x007 || app == 0x44A);
                 if (a.streamId < sd.mux.nStreams)
                     s.bitrateBps = (int)((sd.mux.stream[a.streamId].lenA + sd.mux.stream[a.streamId].lenB) * 8 / (modeParams(be.mode() >= 0 ? be.mode() : 1).frameMs() / 1000.0));
             }
+            s.text = textMsgs[i];
             if (sd.label[i].present) s.label = sd.label[i].text;
-            if (sd.lang[i].present) { s.country = sd.lang[i].country; if (!sd.lang[i].language.empty() && sd.lang[i].language[0] != '-') s.languageName = sd.lang[i].language; }
+            if (sd.lang[i].present) { s.country = sd.lang[i].country; const std::string n = drmp::sdcLanguageName(sd.lang[i].language, s.languageName); if (!n.empty()) s.languageName = n; }   // the name, not the ISO code ("chi" showed as is)
             if (sd.audio[i].present) {
                 const SdcAudio& a = sd.audio[i];
                 s.audio = true;
@@ -1543,7 +1752,9 @@ struct DrmReceiver::Impl {
         t.facOk = be.facOk; t.facBad = be.facBad; t.sdcOk = be.sdcOk; t.sdcBad = be.sdcBad; t.mscFramesOk = be.mscOk; t.mscFramesBad = be.mscBad;
         t.blocksOk = audioOk; t.blocksBad = audioBad;
         t.textMessage = textMsg;
-        t.textSegmentsOk = textDec.segmentsOk(); t.textSegmentsBad = textDec.segmentsBad();
+        t.textSegmentsOk = textDecs[textSel].segmentsOk(); t.textSegmentsBad = textDecs[textSel].segmentsBad();
+        if (be.facValid()) drmApplySignalling(t, be.fac(), sd);
+        for (auto& af : t.altFreqs) if (af.regionId > 0) for (size_t k = 0; k < sd.extra.regions.size(); k++) if (sd.extra.regions[k].id == af.regionId && k < t.regionTexts.size()) af.regionText = t.regionTexts[k];
         // state
         const uint64_t recent = (uint64_t)(fs * 2.0);
         const bool facRecent = tracking && be.facValid() && total - lastOkSamples < recent * 2;
@@ -1623,14 +1834,32 @@ void DrmReceiver::selectService(int shortId) { p_->selected = shortId; }
 JournalineDecoder& DrmReceiver::journaline() { return p_->jl; }
 bool DrmReceiver::dataView(int shortId, DrmDataView& out) const {
     std::lock_guard<std::mutex> lk(p_->dataMu);
-    auto it = p_->dsvc.find(shortId);
+    if (shortId < 0 || shortId >= 4) return false;
+    auto it = p_->dsvc.find(p_->dataPrimary[shortId]);
     if (it == p_->dsvc.end()) return false;
     it->second.fill(out);
     return true;
 }
+bool DrmReceiver::epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const {
+    std::lock_guard<std::mutex> lk(p_->dataMu);
+    bool announced = false;
+    for (const auto& entry : p_->dsvc) {
+        DrmEpgView current;
+        if (!entry.second.fillEpg(serviceId, current)) continue;
+        if (!current.serviceName.empty() || !current.programmes.empty()) {
+            out = std::move(current);
+            return true;
+        }
+        if (Impl::keyService(entry.first) == shortId) {
+            out = std::move(current);
+            announced = true;
+        }
+    }
+    return announced;
+}
 bool DrmReceiver::takeSlide(int& shortId, DrmSlide& out) {
     std::lock_guard<std::mutex> lk(p_->dataMu);
-    for (auto& kv : p_->dsvc) if (kv.second.takeSlide(out)) { shortId = kv.first; return true; }
+    for (auto& kv : p_->dsvc) if (kv.second.takeSlide(out)) { shortId = Impl::keyService(kv.first); return true; }
     return false;
 }
 bool DrmReceiver::hasJournaline() const { return p_->jlStream.load() >= 0; }

@@ -85,6 +85,9 @@ private:
     int64_t decSt_[kNumWidths] = {0, 0, 0};
     std::vector<float> tap_[kNumWidths];
     int tapH_[kNumWidths] = {0, 0, 0};
+    // the same taps by phase, in the order of the input samples: an output whose position is r modulo up uses the tapQ_ values from r * tapQ_
+    std::vector<float> bank_[kNumWidths];
+    int tapQ_[kNumWidths] = {0, 0, 0};
 };
 
 // convenience: all frames of one recording

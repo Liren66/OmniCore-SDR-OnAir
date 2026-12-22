@@ -4,11 +4,11 @@
 // Choosing a receiver mode: selectMode(), the highlight and search tests on a kModes row, the search box of the
 // mode drop-downs and the segmented mode selector of the top bar. The table itself is in mode_table.cpp.
 // Search matches the name, the sub line, the blurb and the extra search words of a kModes row.
+#include "view_switch.h"
 #include "mode_picker_logic.h"
 #include "../app.h"
 #include "../state/presets_app.h"
 #include "../state/tune_worker.h"
-#include "kit/mode_panel.h"
 #include "mode_switch.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/source/antenna_ports.h"
@@ -20,8 +20,8 @@
 #include <memory>
 #include <thread>
 #include "toolbar_internal.h"
+#include "ui_drive.h"
 
-float gSwitchWidth = 420;   // width of the mode selector as drawn (the guided tour points at it)
 
 bool modeSwitchKeepsRadio(App& a, int oldFam, int oldDev) {
     if (!a.engine.running() || a.devIdx < 0 || a.devIdx >= (int)a.devices.size()) return false;
@@ -66,16 +66,14 @@ void selectMode(App& a, int fam, const char* subId) {
     // #651: keep the frequency the radio is on (Shift-click, or "Keep frequency" in the Mode Browser): the decoder is chosen for the signal being heard
     const bool keepFreq = ImGui::GetIO().KeyShift || plat::prefs().getB("modeKeepFreq", false);   // Settings > General: Keep the frequency when changing mode (same pref)
     const double keepMhz = a.freqMhz;
-    const bool wasSimple = modepanel::simple(a), hadSimple = modepanel::available(a);   // the view the user is in stays
     const int oldFam = a.family, oldDev = a.devIdx;
     const bool maybeLive = wasRunning && (isGeneralFamily(oldFam) || isGeneralFamily(fam));   // General <-> decoder: the radio may keep running
     if (wasRunning && !maybeLive) { tunework::discard(a.engine); a.engine.stop(); }
     setMode(a, fam, sub);
-    if (hadSimple && modepanel::available(a)) modepanel::setSimple(a, wasSimple);   // simple stays simple, advanced stays advanced, unless the new mode has no simple view
     presetsapp::applyModeDefault(a);   // the mode's default preset, when the user set one
     firstBandPick(a);                 // E9: a shortwave mode's first opening goes to a band that is open now
-    if (keepFreq && fam >= 6 && keepMhz > 0) a.freqMhz = keepMhz;   // before My station picks a radio: it judges the frequency kept
-    stationAutoPick(a);                // My station: a better free radio when this one cannot do the mode
+    if (keepFreq && fam >= 6 && keepMhz > 0) a.freqMhz = keepMhz;   // before a radio is picked: it judges the frequency kept
+    radioAutoPick(a);   // another free radio when this one cannot do the mode (#868: not when the radio is kept)
     const bool live = maybeLive && modeSwitchKeepsRadio(a, oldFam, oldDev);
     if (maybeLive && !live) { tunework::discard(a.engine); a.engine.stop(); }
     savePrefs(a);
@@ -104,91 +102,9 @@ bool modeMatches(const ModeDef& m, const char* q) {
 }
 // a search box at the top of a mode drop-down; returns the query
 const char* modeSearchBox() {
-    static char q[32] = "";
+    static char q[64] = "";
     if (ImGui::IsWindowAppearing()) { q[0] = 0; ImGui::SetKeyboardFocusHere(); }
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##modeq", tr("search (FT8, LoRa, APRS...)"), q, sizeof q);
     return q;
-}
-
-// Mode selector: the modes in their groups (kGroupNames) as one segmented control each; a drop-down when the window is too narrow for them all
-void standardSwitch(App& a, float reserve) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float h = ImGui::GetFrameHeight() - 2 * gUi;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ModeDef* cur = &kModes[0];
-    for (const auto& m : allModes()) if (modeSelected(a, m)) cur = &m;
-
-    std::vector<float> segW((size_t)kNumModes), segX((size_t)kNumModes);   // one per mode, however many there are
-    float capX[kNumGroups] = {}, grpL[kNumGroups] = {}, grpR[kNumGroups] = {}, capW[kNumGroups];
-    for (int g = 0; g < kNumGroups; g++) capW[g] = ImGui::CalcTextSize(tr(kGroupNames[g])).x;
-    float x = p.x;
-    for (int g = 0; g < kNumGroups; g++) {
-        if (!modeGroupListed(a, g)) { grpL[g] = grpR[g] = capX[g] = x; capW[g] = 0; continue; }   // Modes shown: a hidden group takes no room
-        capX[g] = x; x += capW[g] + 8 * gUi;
-        grpL[g] = x;
-        for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i])) { segW[i] = ImGui::CalcTextSize(kModes[i].name).x + 22 * gUi; segX[i] = x; x += segW[i]; }
-        grpR[g] = x;
-        x += 18 * gUi;
-    }
-    const float total = x - 18 * gUi - p.x;
-    const float room = ImGui::GetContentRegionAvail().x - std::max(150 * gUi, reserve);   // keep the right-hand buttons clear (reserve: their width, #139 #424)
-    if (total > room || getenv("DECT2_NARROW")) {   // too narrow: one drop-down with the same groups
-        gSwitchWidth = 170 * gUi;
-        ImGui::SetNextItemWidth(gSwitchWidth);
-        if (ImGui::BeginCombo("##mode", cur->name)) {
-            const char* q = modeSearchBox();
-            for (int g = 0; g < kNumGroups; g++) {
-                if (!modeGroupListed(a, g, q)) continue;
-                ImGui::Separator();
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", tr(kGroupNames[g]));
-                for (const auto& m : allModes()) if (m.group == g && modeListed(a, m, q)) {
-                    ImGui::PushID(&m);
-                    if (ImGui::Selectable(modeHiddenNow(a, m) ? (std::string(m.name) + " (" + tr("hidden") + ")").c_str() : m.name, modeSelected(a, m))) selectMode(a, m.family, m.subId);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", tr(m.tip), modeCreditsLine(m.name).c_str());
-                    ImGui::PopID();
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine(0, 14 * gUi);
-        // the blurb only where it leaves the right-hand buttons their room; text under a button would hide it
-        if (reserve <= 0 || ImGui::CalcTextSize(tr(cur->blurb)).x <= ImGui::GetContentRegionAvail().x - reserve) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("%s", tr(cur->blurb));
-        } else ImGui::Dummy(ImVec2(0, 0));
-        return;
-    }
-    gSwitchWidth = total;
-    ImGui::AlignTextToFramePadding();
-    for (int g = 0; g < kNumGroups; g++) {
-        if (!modeGroupListed(a, g)) continue;
-        const ImVec2 ts = ImGui::CalcTextSize(tr(kGroupNames[g]));
-        dl->AddText(ImVec2(capX[g], p.y + (h - ts.y) * 0.5f), (kGroupCols[g] & 0x00FFFFFF) | 0xB0000000, tr(kGroupNames[g]));
-        dl->AddRectFilled(ImVec2(grpL[g], p.y), ImVec2(grpR[g], p.y + h), IM_COL32(18, 22, 28, 255), 3.f);
-        dl->AddRect(ImVec2(grpL[g], p.y), ImVec2(grpR[g], p.y + h), IM_COL32(52, 60, 72, 255), 3.f);
-    }
-    int selPos = 0;
-    for (int i = 0; i < kNumModes; i++) if (modeSelected(a, kModes[i])) selPos = i;
-    static float knobX = -1, knobW = 0;
-    if (knobX < 0) { knobX = segX[selPos]; knobW = segW[selPos]; }
-    knobX += (segX[selPos] - knobX) * 0.35f; knobW += (segW[selPos] - knobW) * 0.35f;
-    dl->AddRectFilled(ImVec2(knobX + 2 * gUi, p.y + 2 * gUi), ImVec2(knobX + knobW - 2 * gUi, p.y + h - 2 * gUi), kModes[selPos].col, 3.f * gUi);
-    for (int i = 0; i < kNumModes; i++) {
-        if (!modeListed(a, kModes[i])) continue;
-        ImGui::SetCursorScreenPos(ImVec2(segX[i], p.y));
-        ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##seg", ImVec2(segW[i], h))) selectMode(a, kModes[i].family, kModes[i].subId);
-        const bool hov = ImGui::IsItemHovered();
-        if (hov) ImGui::SetTooltip("%s%s", tr(kModes[i].tip), modeCreditsLine(kModes[i].name).c_str());
-        ImGui::PopID();
-        const ImVec2 ts = ImGui::CalcTextSize(kModes[i].name);
-        dl->AddText(ImVec2(segX[i] + (segW[i] - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), modeSelected(a, kModes[i]) ? IM_COL32(255, 255, 255, 255) : hov ? IM_COL32(220, 228, 236, 255) : IM_COL32(140, 152, 166, 255), kModes[i].name);
-    }
-    ImGui::SetCursorScreenPos(ImVec2(p.x + total + 14 * gUi, p.y));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", tr(cur->blurb));
-    // the cursor to the line below: a Dummy after the move, as a bare SetCursorScreenPos at the end of a pane does not extend it and ImGui asserts (a Debug build, #104)
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-    ImGui::Dummy(ImVec2(0, 0));
 }

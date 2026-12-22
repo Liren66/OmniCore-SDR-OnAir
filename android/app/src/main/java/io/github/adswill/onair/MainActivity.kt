@@ -17,7 +17,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
@@ -50,7 +49,6 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) usbAttached(intent)
         if (savedInstanceState == null) AppGraph.updates.checkOnStart()   // in-app update check (Settings > Updates turns it off)
         setContent {
-            val settings by vm.settings.collectAsStateWithLifecycle()
             val ui by vm.ui.collectAsStateWithLifecycle()
             val state by vm.state.collectAsStateWithLifecycle()
             val link by pendingLink.collectAsStateWithLifecycle()
@@ -61,13 +59,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.openFile(uri) }
-            val dark = if (ui.followSystemTheme) isSystemInDarkTheme() else settings.dark
-            LaunchedEffect(dark) {
-                // light bar icons on the dark theme, dark ones on the light theme
-                val bar = if (dark) SystemBarStyle.dark(AColor.TRANSPARENT) else SystemBarStyle.light(AColor.TRANSPARENT, AColor.TRANSPARENT)
-                enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
-            }
-            OnAirTheme(dark = dark, look = ui.typeLook, reducedMotion = ui.reduceMotion || systemAnimationsOff(), highContrast = ui.highContrast) {
+            OnAirTheme(reducedMotion = ui.reduceMotion || systemAnimationsOff(), highContrast = ui.highContrast) {
                 OnAirApp(vm, pickFile = { picker.launch(arrayOf("*/*")) }, pendingLink = link, onLinkHandled = { pendingLink.value = null })
             }
         }

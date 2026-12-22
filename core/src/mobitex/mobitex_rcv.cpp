@@ -6,6 +6,7 @@
 #include "dect2/mobitex/mobitex_fec.h"
 #include "dect2/mobitex/mobitex_rx.h"
 #include "dect2/mobitex/mobitex_tel.h"
+#include "dect2/dmr/dmr_dsp.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -52,6 +53,10 @@ struct MobitexReceiver::Impl {
     std::complex<double> rot{1, 0}, rotStep{1, 0};
     double step = 0, left = 0;
     std::complex<float> acc{0, 0};
+    // the channel: +-7 kHz (the signal is +-4.7 kHz wide and may sit 2 kHz off), closed at 11 kHz where a 12.5 kHz neighbour begins
+    std::vector<float> taps;
+    std::vector<std::complex<float>> line;   // the newest taps.size() samples, written twice so that they always lie in one piece
+    size_t linePos = 0;
     // discriminator: the phase step of each sample, summed over one symbol
     std::complex<float> prev{1, 0};
     std::array<float, kSps> ring{};
@@ -76,6 +81,8 @@ struct MobitexReceiver::Impl {
         running = curRate >= mobitexTuning().minSampleRate - 1;
         if (running) { step = curRate / kFs; left = step; setOffset(off); }
         acc = {0, 0};
+        if (taps.empty()) taps = dmr::lowpassTaps(7000.0, 11000.0, kFs, 50);
+        line.assign(2 * taps.size(), {0, 0}); linePos = 0;
         prev = {1, 0};
         ring.fill(0);
         ringPos = 0; sum = 0;
@@ -95,6 +102,12 @@ struct MobitexReceiver::Impl {
         rotStep = std::polar(1.0, w);
     }
     void process(std::complex<float> v) {
+        const size_t nt = taps.size();
+        line[linePos] = line[linePos + nt] = v;
+        linePos = (linePos + 1) % nt;
+        float re = 0, im = 0;
+        for (size_t k = 0; k < nt; k++) { re += line[linePos + k].real() * taps[k]; im += line[linePos + k].imag() * taps[k]; }
+        v = {re, im};
         secPow += (double)std::norm(v); secN++;
         if (secN >= (int)kFs) {
             levelHist.push_back((float)(10 * std::log10(secPow / secN + 1e-12)));
@@ -106,7 +119,7 @@ struct MobitexReceiver::Impl {
         sum += std::arg(d) - ring[(size_t)ringPos];
         ring[(size_t)ringPos] = std::arg(d);
         ringPos = (ringPos + 1) % kSps;
-        if (hunters.size() == (size_t)kSps) hunters[(size_t)(nOut % kSps)]->pushBit(sum > 0 ? 1 : 0);
+        if (hunters.size() == (size_t)kSps) hunters[(size_t)(nOut % kSps)]->pushSoft(sum);
         nOut++;
     }
     void onFrame(const mobitex::MobitexFrame& f) {
@@ -116,6 +129,13 @@ struct MobitexReceiver::Impl {
         r.sync = f.sync; r.base = f.base; r.blocks = f.blocks; r.crcOk = f.crcOk;
         r.hex = hexOf(f.data); r.ascii = asciiOf(f.data);
         std::lock_guard<std::mutex> lk(mu);
+        // the hunters of neighbouring symbol phases read the same frame within a symbol or two: one row, the best reading
+        if (!frames.empty() && now - frames.front().timeSec < 4.0 / kBaud && frames.front().base == r.base && frames.front().blocks == r.blocks) {
+            if (frames.front().crcOk >= r.crcOk) return;
+            okTotal -= (uint64_t)frames.front().crcOk;
+            badTotal -= (uint64_t)(frames.front().blocks - frames.front().crcOk);
+            frames.erase(frames.begin());
+        }
         frames.insert(frames.begin(), r);
         if (frames.size() > kMobitexFramesMax) frames.pop_back();
         okTotal += (uint64_t)f.crcOk;
@@ -255,14 +275,16 @@ public:
                 sig_.emplace_back((float)(0.22 * std::cos(ph)), (float)(0.22 * std::sin(ph)));
             }
         cycle_ = (size_t)(kFs * 2.0);
-        while (sig_.size() < cycle_) sig_.emplace_back((float)(0.22 * std::cos(ph)), (float)(0.22 * std::sin(ph)));   // carrier between frames
+        // the carrier between frames. Its phase comes round to 0 by the end (under a hertz): a jump where the cycle repeats would hit the next preamble
+        const double back = sig_.size() < cycle_ ? std::remainder(ph, 2.0 * M_PI) / (double)(cycle_ - sig_.size()) : 0;
+        while (sig_.size() < cycle_) { ph -= back; sig_.emplace_back((float)(0.22 * std::cos(ph)), (float)(0.22 * std::sin(ph))); }
         if (sig_.size() > cycle_) cycle_ = sig_.size();
         const double snr = std::pow(10.0, s.snrDb / 10.0);
         const double pSig = 0.22 * 0.22;
         noiseSigma_ = std::sqrt(pSig / snr * (rate_ / kBaud) / 2.0);
         if (s.snrDb >= 99) noiseSigma_ = 0;
         step_ = kFs / rate_;
-        rotStep_ = std::polar(1.0, -2.0 * M_PI * 20000.0 / rate_);   // the radio sits 20 kHz above the dial
+        rotStep_ = std::polar(1.0, 2.0 * M_PI * (s.cfoHz - 20000.0) / rate_);   // the radio sits 20 kHz above the dial
     }
     double sampleRate() const override { return rate_; }
     void generate(cf32* out, size_t n) override {

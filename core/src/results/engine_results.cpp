@@ -4,6 +4,7 @@
 // Decoded results that outlive mode switches, retunes, restarts and the program itself (engine.h: clearResults ... refreshIdle).
 // Every receiver keeps its lists through reset() and configure(); here they are cleared on the user's Clear, and saved to and loaded
 // from one file per receiver (results_io.h format: a file of another build fails its signature check and is discarded).
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/engine/engine.h"
 #include "dect2/results/results_io.h"
@@ -35,14 +36,14 @@ bool writeFile(const std::filesystem::path& p, const std::string& data) {
     std::filesystem::path tmp = p;
     tmp += ".tmp";
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        dect2::SaveStream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) { DIAG(716622, "The results file %s.tmp could not be created, so the results were not saved.", p.string().c_str()); return false; }
         f.write(data.data(), (std::streamsize)data.size());
         if (!f) { DIAG(926519, "Writing the results file %s.tmp failed (the disk may be full), so the results were not saved.", p.string().c_str()); return false; }
     }
     std::error_code ec;
-    std::filesystem::rename(tmp, p, ec);
-    if (ec) { std::filesystem::remove(tmp, ec); return false; }
+    dect2::saveRename(tmp, p, ec);
+    if (ec) { dect2::saveRemove(tmp, ec); return false; }
     return true;
 }
 
@@ -92,6 +93,7 @@ std::vector<Engine::ResultSlot> Engine::resultSlots() {
         DECT2_RESULT_SLOT("rid", 57, rxRid_),
         DECT2_RESULT_SLOT("p3i", 910, rxP3i_),
         DECT2_RESULT_SLOT("thuraya", 912, rxThuraya_),
+        DECT2_RESULT_SLOT("dtr", 913, rxDtr_),
         DECT2_RESULT_SLOT("espnow", 899, rxEspnow_),
         DECT2_RESULT_SLOT("nr", 58, rxNr_),
         DECT2_RESULT_SLOT("time", 59, rxTime_),
@@ -175,9 +177,11 @@ int Engine::loadResults(const std::string& dir) {
         const std::filesystem::path p = u8path(dir) / (std::string(s.name) + ".bin");
         std::string blob;
         if (!readFile(p, blob)) continue;
+        std::error_code ec0;
+        if (blob.empty()) { dect2::saveRemove(p, ec0); continue; }   // an empty file of an older build: nothing to load, nothing to say
         if (s.load(blob)) { n++; resHash_[s.name] = results::detail::fnv1a(blob); continue; }
         std::error_code ec;
-        std::filesystem::remove(p, ec);
+        dect2::saveRemove(p, ec);
         log(std::string("results: the saved ") + s.name + " list is from another version and was discarded");
     }
     refreshIdle();
@@ -195,6 +199,15 @@ int Engine::saveResults(const std::string& dir) {
         const uint64_t h = results::detail::fnv1a(blob);
         auto it = resHash_.find(s.name);
         if (it != resHash_.end() && it->second == h) continue;
+        if (blob.empty()) {   // a receiver that keeps nothing (or an empty list): no file. An empty one failed to load at the next start and
+                              // logged "the saved dtr list is from another version" on a fresh profile
+            std::error_code ec0;
+            const std::filesystem::path p = u8path(dir) / (std::string(s.name) + ".bin");
+            if (std::filesystem::exists(p, ec0)) dect2::saveRemove(p, ec0);
+            resHash_[s.name] = h;
+            n++;
+            continue;
+        }
         if (!writeFile(u8path(dir) / (std::string(s.name) + ".bin"), blob)) continue;
         resHash_[s.name] = h;
         n++;

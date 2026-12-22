@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // the TV side: player, service list, programme guide, teletext
+#include "dect2/common/incognito.h"
 #include "../app.h"
 #include "../transcribe/transcribe_app.h"
 #include "dect2/audio/ac4_dec.h"
@@ -55,14 +56,14 @@ const LogoTex* tvLogo(const std::string& service) {
 void tvLogoSet(const std::string& service, const std::string& src) {
     std::error_code ec;
     std::filesystem::create_directories(dect2::u8file(plat::dataDir() + "/tv-logos"), ec);
-    std::filesystem::copy_file(dect2::u8file(src), dect2::u8file(tvLogoPath(service)), std::filesystem::copy_options::overwrite_existing, ec);
+    dect2::saveCopyFile(dect2::u8file(src), dect2::u8file(tvLogoPath(service)), std::filesystem::copy_options::overwrite_existing, ec);
     auto it = gTvLogos.find(service);
     if (it != gTvLogos.end()) { delete it->second.img; gTvLogos.erase(it); }
 }
 
 void tvLogoClear(const std::string& service) {
     std::error_code ec;
-    std::filesystem::remove(dect2::u8file(tvLogoPath(service)), ec);
+    dect2::saveRemove(dect2::u8file(tvLogoPath(service)), ec);
     auto it = gTvLogos.find(service);
     if (it != gTvLogos.end()) { delete it->second.img; gTvLogos.erase(it); }
 }
@@ -452,11 +453,6 @@ void playerTab(App& a) {
     flowNext();
     tvPlaybackRow(a);   // transport: Pause, the live bar, Jump to live, the buffer size
     flowBreak();
-    ImGui::SetNextItemWidth(std::min(160.f * gUi, std::max(60.f * gUi, ImGui::GetContentRegionAvail().x * 0.5f)));
-    if (ImGui::SliderFloat(tr("Volume##tvvol"), &a.volume, 0, 1, "%.2f")) pl.setVolume(a.volume);
-    flowNext();
-    if (ImGui::Checkbox(tr("Mute##tvmute"), &a.muted)) pl.setMuted(a.muted);
-    flowNext();
     ImGui::Checkbox(tr("Pop out##tvpop"), &a.popOut);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show the video in a window of its own (double-click it for full screen, Esc to leave)"));
     flowNext();
@@ -588,9 +584,6 @@ void rightPanel(App& a) {
         if (!a.engine.running() && a.rx.standard > 0) ImGui::TextDisabled(tr("stopped - showing saved results"));
         mu->list(a); return;
     }
-    // a mode with no list of its own that makes no transport stream (CIS HF, the cell modes, KAAL ...): nothing here, rather than the TV
-    // modes' clock and an empty service list (the sidebar layout then gives the spectrum the width: docs/LAYOUT-4.0.md)
-    if (const ModeUi* mu = modeUi(a.family)) if (!mu->list && !mu->stream && a.fitPanels && a.newUi && a.uiVariant == 0 && !a.layoutUnified && !a.touchUi && !a.dockOn) return;
     const bool run = a.engine.running();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // ---- clock: broadcast time (TDT) when the stream has one, otherwise this computer's clock
@@ -599,20 +592,9 @@ void rightPanel(App& a) {
         time_t t = (time_t)now; struct tm m; dect2::gmTime(t, &m);
         char hm[16], ss[8], date[40];
         strftime(hm, sizeof hm, "%H:%M", &m); strftime(ss, sizeof ss, ":%S", &m); strftime(date, sizeof date, "%a %d %b %Y", &m);
-        if (pal::dev()) {   // one plain line: 14:41:34 UTC
-            ImGui::Text("%s%s", hm, ss);
-            ImGui::SameLine(0, 6 * gUi);
-            ImGui::TextDisabled(tr("UTC"));
-        } else {
-        ImGui::PushFont(a.ui, 40.f);
-        ImGui::TextUnformatted(hm);
-        ImGui::PopFont();
-        ImGui::SameLine(0, 4 * gUi);
-        ImGui::BeginGroup();
+        ImGui::Text("%s%s", hm, ss);
+        ImGui::SameLine(0, 6 * gUi);
         ImGui::TextDisabled(tr("UTC"));
-        ImGui::TextDisabled("%s", ss);
-        ImGui::EndGroup();
-        }
         ImGui::TextDisabled("%s", date);
         {   // the parts that do not fit go on the next line (a narrow list)
             const std::string loc = "local " + fmtLocal(now, "%H:%M"), src = a.ts.utcNow ? "(broadcast time)" : "(computer clock)";
@@ -663,9 +645,12 @@ void rightPanel(App& a) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##card", ImVec2(w, cardH));
         const bool hov = ImGui::IsItemHovered();
-        if (!sv.name.empty() && ImGui::BeginPopupContextItem("##tvlogo")) {
-            if (ImGui::MenuItem(tr("Set logo (PNG)..."))) { const std::string f = plat::openFileDialog(); if (!f.empty()) tvLogoSet(sv.name, f); }
-            if (ImGui::MenuItem(tr("Remove logo"), nullptr, false, tvLogo(sv.name) != nullptr)) tvLogoClear(sv.name);
+        if (ImGui::BeginPopupContextItem("##tvlogo")) {
+            if (ImGui::MenuItem(tr("Data / Interactive"))) tvDataInspectorOpen(sv.id);
+            if (!sv.name.empty()) {
+                if (ImGui::MenuItem(tr("Set logo (PNG)..."))) { const std::string f = plat::openFileDialog(); if (!f.empty()) tvLogoSet(sv.name, f); }
+                if (ImGui::MenuItem(tr("Remove logo"), nullptr, false, tvLogo(sv.name) != nullptr)) tvLogoClear(sv.name);
+            }
             ImGui::EndPopup();
         }
         if (clicked) {
@@ -673,9 +658,10 @@ void rightPanel(App& a) {
             else {
                 if (multi && rw.slot != playSlot) a.engine.selectTvChannel(rw.slot);   // another channel of the span plays from now on, the others keep decoding
                 a.engine.player().select(sv.id); a.engine.player().setVolume(a.volume);
+                if (sv.type == 0x0C || (!hasVideo && ac.empty() && !sv.interactive.empty())) tvDataInspectorOpen(sv.id);   // a data service has nothing to play: show what it carries
             }
         }
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + cardH - 4), sel ? IM_COL32(30, 36, 40, 255) : hov ? IM_COL32(26, 27, 29, 255) : IM_COL32(16, 17, 19, 255), pal::rnd(4.f));
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + cardH - 4), sel ? IM_COL32(30, 36, 40, 255) : hov ? IM_COL32(26, 27, 29, 255) : IM_COL32(16, 17, 19, 255));
         dl->AddRect(p, ImVec2(p.x + w, p.y + cardH - 4), sel ? pal::remap(IM_COL32(115, 184, 209, 255)) : IM_COL32(48, 50, 52, 255), 4.f, 0, sel ? 1.6f : 1.f);
         // name and bit rate
         const std::string name = sv.name.empty() ? "service " + std::to_string(sv.id) : sv.name;
@@ -687,7 +673,7 @@ void rightPanel(App& a) {
             const float iw = (float)logo->w * sc, ih = (float)logo->h * sc;
             dl->AddImage(logo->img->texture(), ImVec2(p.x + 8 * gUi, p.y + 4 * gUi + (bh - ih) / 2), ImVec2(p.x + 8 * gUi + iw, p.y + 4 * gUi + (bh - ih) / 2 + ih));
             nameX = 8 * gUi + bw + 6 * gUi;
-        } else if (!pal::dev()) icons::draw(isRadio ? Ic::Radio : Ic::Tv, ImVec2(p.x + 20 * gUi, p.y + 15 * gUi), 17.f * gUi, sel ? pal::remap(IM_COL32(120, 200, 255, 255)) : IM_COL32(120, 136, 156, 255), dl);
+        }
         char kbs[32]; fmtKbps(kbs, sizeof kbs, kb);
         const ImVec2 ks = ImGui::CalcTextSize(kbs);
         dl->AddText(a.ui, 16.f * gUi, ImVec2(p.x + nameX, p.y + 6 * gUi), IM_COL32(245, 247, 250, 255), ellipsize(name, w - nameX - ks.x - 18 * gUi, 16.f * gUi).c_str());
@@ -707,6 +693,7 @@ void rightPanel(App& a) {
         const int avsProf = sel && cardPs.videoStreamType == vType ? cardPs.avsProfile : -1;
         const bool avsUndecodable = vType == 0x42 ? avsNeverDecodable(vType, avsProf) && !(sel && cardPs.hasVideo) : (vType == 0xD2 || vType == 0xD4) && !(sel && cardPs.hasVideo);
         if (avsUndecodable) x += tagAt(dl, ImVec2(x, ty), tr("no picture"), IM_COL32(112, 52, 50, 255)) + 4;
+        if (!sv.interactive.empty()) x += tagAt(dl, ImVec2(x, ty), "interactive", IM_COL32(96, 44, 44, 255)) + 4;   // an AIT (HbbTV) or a carousel (MHEG-5) in its PMT
         if (caSt == CaState::Scrambled) x += tagAt(dl, ImVec2(x, ty), "scrambled", IM_COL32(112, 52, 50, 255)) + 4;
         else if (caSt == CaState::CaFlagClear) x += tagAt(dl, ImVec2(x, ty), "CA flag", IM_COL32(38, 46, 58, 255), IM_COL32(150, 158, 168, 255)) + 4;
         if (multi) { char cb[40]; snprintf(cb, sizeof cb, "channel %.3f MHz", radioCenterMhz(a) + rw.offHz / 1e6); x += tagAt(dl, ImVec2(x, ty), cb, IM_COL32(58, 74, 44, 255)) + 4; }
@@ -754,12 +741,17 @@ void rightPanel(App& a) {
         ImGui::PopID();
     }
     ImGui::EndChild();
+    tvDataInspector(a);
 
     // ---- what the player is doing, as label / value rows
     {
         const Player& pl = a.engine.player();
         const PlayerStats ps = pl.stats();
         sectionHeader(Ic::Play, "Player");
+        if (pl.selected() >= 0) {
+            if (ImGui::SmallButton(tr("Data / Interactive"))) tvDataInspectorOpen(pl.selected());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("What this service carries beside picture and sound: HbbTV applications with their addresses, and the files of its data carousel (MHEG-5, pictures, pages)."));
+        }
         if (pl.selected() < 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("click a service to play it")); ImGui::PopTextWrapPos(); }
         else if (ImGui::BeginTable("pkv", 2, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 88 * gUi);
@@ -786,10 +778,6 @@ void rightPanel(App& a) {
             { bool on = a.engine.player().hardwareDecode(); if (ImGui::Checkbox(tr("hardware video decoding"), &on)) { a.engine.player().setHardwareDecode(on); plat::prefs().setB("hwVideo", on); plat::prefs().flush(); }
               if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Use the graphics chip to decode the video. It saves processor time for the receiver.\nSwitch it off if the picture shows green or garbled patches (a graphics driver problem).")); }
 #endif
-            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(a.muted ? Ic::Mute : Ic::Speaker, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled(tr("Volume")); ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-1);
-            float vol = a.volume * 100.f;
-            if (ImGui::SliderFloat("##vol", &vol, 0, 100, "%.0f %%")) { a.volume = vol / 100.f; a.engine.player().setVolume(a.volume); }
             ImGui::EndTable();
         }
         // a picture or sound OnAir's FFmpeg cannot decode (AVS+, AVS2, AVS3, DRA): why, and the codec note (docs/CODECS.md)
@@ -849,10 +837,10 @@ void rightPanel(App& a) {
         iconLabel(Ic::Link, "Outputs", iconAccent());
         ImGui::SameLine(0, 10 * gUi);
         iconInline(Ic::File, os.fileOpen ? IM_COL32(120, 190, 235, 255) : IM_COL32(86, 94, 104, 255), 0.9f); ImGui::SameLine(0, 3 * gUi);
-        ImGui::TextColored(os.fileOpen ? (pal::dev() ? pal::accent() : ImVec4(0.55f, 0.76f, 0.92f, 1)) : ImVec4(0.45f, 0.48f, 0.52f, 1), tr("file"));
+        ImGui::TextColored(os.fileOpen ? pal::accent() : ImVec4(0.45f, 0.48f, 0.52f, 1), tr("file"));
         ImGui::SameLine(0, 10 * gUi);
         iconInline(Ic::Globe, os.udpOpen ? IM_COL32(120, 190, 235, 255) : IM_COL32(86, 94, 104, 255), 0.9f); ImGui::SameLine(0, 3 * gUi);
-        ImGui::TextColored(os.udpOpen ? (pal::dev() ? pal::accent() : ImVec4(0.55f, 0.76f, 0.92f, 1)) : ImVec4(0.45f, 0.48f, 0.52f, 1), tr("udp"));
+        ImGui::TextColored(os.udpOpen ? pal::accent() : ImVec4(0.45f, 0.48f, 0.52f, 1), tr("udp"));
         if (os.fileOpen) { ImGui::SameLine(); ImGui::TextDisabled("%.1f MB", os.fileBytes / 1e6); }
         if (os.udpOpen) { ImGui::SameLine(); ImGui::TextDisabled("%s:%d%s", a.udpHost, a.out.port, a.out.rtp ? " RTP" : ""); }
     }
@@ -860,7 +848,7 @@ void rightPanel(App& a) {
 
 void tvTab(App& a) {
     subNav("tv", a.subTv, {"Player", "Guide", "Recordings", "Teletext"});
-    if (a.subTv == 0) playerTab(a);
+    if (a.subTv == 0) { tabsWantRoom(); playerTab(a); }
     else if (a.subTv == 1) guideTab(a);
     else if (a.subTv == 2) tvRecordingsTab(a);
     else teletextTab(a);

@@ -35,7 +35,11 @@ int main() {
     uint64_t seq = 0;
     int reports = 0, wrong = 0;
     const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 26.0) {
+    // The slots follow the computer's clock: the turbo station sends every 12 s and the fast one every 20 s, so how many whole transmissions 26 s
+    // hold depends on the second the test starts in (two or three, sometimes one). After 26 s it goes on until both were read, 60 s at most.
+    auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    auto got = [&](const char* call) { int n = 0; for (const auto& d : rx.js8.decodes) n += d.from == call; return n; };
+    while (secs() < 26.0 || (secs() < 60.0 && !(got("YL2XYZ") && got("ES1ABC")))) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; reports++; if (rx.standard != 38) wrong++; }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
@@ -49,6 +53,7 @@ int main() {
     CHECK(reports > 20 && wrong == 0, "%d reports, %d wrong", reports, wrong);
     CHECK(rx.rateOk, "rate");
     CHECK(fastTurbo >= 2, "%d fast / turbo decodes", fastTurbo);
+    CHECK(got("YL2XYZ") && got("ES1ABC"), "%d of the fast and %d of the turbo station in %.0f s", got("YL2XYZ"), got("ES1ABC"), secs());
     CHECK(!j.spectrum.empty(), "spectrum");
     CHECK(e.droppedSamples() == 0, "dropped %llu", (unsigned long long)e.droppedSamples());
     e.stop();

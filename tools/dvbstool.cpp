@@ -18,6 +18,7 @@
 //   DECT2_COMPUTE=cpu|gpu|auto selects where the error correction runs; DECT2_DVBS_REF=1 the DVB-S chain as it was before the speed-up.
 //   dvbstool ranges
 //       The symbol rates the receiver accepts at each input sample rate.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbs/dvbs_rx.h"
 #include "../core/src/dvbs/dvbs_s1.h"
@@ -143,7 +144,7 @@ int cmdBench(int argc, char** argv) {
     const size_t total = (size_t)(g.secs * g.c.sampleRate);
     std::vector<cf32> x(total);
     for (size_t i = 0; i < total; i += 65536) sig.generate(x.data() + i, std::min<size_t>(65536, total - i));
-    for (auto& v : x) { v = cf32(std::round(std::min(127.f, std::max(-128.f, v.real() * 128.f))) / 128.f, std::round(std::min(127.f, std::max(-128.f, v.imag() * 128.f))) / 128.f); }
+    for (auto& v : x) { v = cf32(dect2::quant8(v.real()), dect2::quant8(v.imag())); }
     DvbsReceiver rx;
     if (gCompute >= 0) rx.setComputeMode(gCompute);
     rx.configure(g.c.sampleRate);

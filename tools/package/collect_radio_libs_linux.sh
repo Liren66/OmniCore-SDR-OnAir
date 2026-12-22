@@ -6,6 +6,9 @@
 # a Linux system does not have anyway, into one folder. The packages ship that folder with the program, so nothing has to be installed next to it.
 # RTL-SDR is built here from the RTL-SDR Blog fork (1.4.0, the version the Windows build ships) and not taken from the distribution: the
 # librtlsdr0 of Ubuntu 22.04 is the osmocom 0.6.0, which cannot drive the RTL-SDR Blog V4.
+# GLFW 3.4 (X11 and Wayland) is built here too and shipped in the same folder: the libglfw3 of Ubuntu 22.04 is 3.3.6 with X11 only, so the
+# packages could not open a window on a Wayland desktop without XWayland (niri, Sway, a GNOME or KDE session with XWayland off). The
+# programs link the system's libglfw.so.3 (same SONAME and ABI); the folder comes first on their RUNPATH, so this one is loaded.
 # Run inside the build container (tools/dev/Dockerfile.package installs the libraries).   collect_radio_libs_linux.sh <output folder>
 set -e
 OUT=$1
@@ -50,7 +53,26 @@ build_rtlsdr_blog() {
   collect "$OUT/$base"
   rm -rf "$W"
 }
+build_glfw() {
+  local T=glfw-3.4.tar.gz W; W=$(mktemp -d)
+  local tarball=
+  for f in "$REPO/tools/package/cache/$T"; do [ -f "$f" ] && tarball=$f && break; done
+  if [ -z "$tarball" ]; then
+    tarball=$W/$T
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
+  fi
+  echo "c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01  $tarball" | sha256sum -c --quiet
+  mkdir "$W/src" && tar xf "$tarball" -C "$W/src" --strip-components=1
+  # libwayland, libxkbcommon, libdecor and the X11 libraries are loaded by GLFW at run time (dlopen): the library links none of them
+  cmake -S "$W/src" -B "$W/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGLFW_BUILD_X11=ON -DGLFW_BUILD_WAYLAND=ON \
+    -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF >"$W/cmake.log" 2>&1 || { tail -20 "$W/cmake.log"; return 1; }
+  cmake --build "$W/build" -j"$(nproc)" >>"$W/cmake.log" 2>&1 || { tail -20 "$W/cmake.log"; return 1; }
+  # one plain file under the SONAME: make_portable_linux.sh copies this folder over a libglfw.so.3 it may have taken from the system
+  cp -L "$W/build/src/libglfw.so.3" "$OUT/libglfw.so.3"
+  rm -rf "$W"
+}
 build_rtlsdr_blog
+build_glfw
 for stem in airspy bladeRF hamlib iio LimeSuite uhd; do
   for f in /usr/lib/*-linux-gnu/lib$stem.so.* /usr/lib/lib$stem.so.*; do
     [ -e "$f" ] || continue

@@ -14,8 +14,8 @@
 namespace canvas {
 
 enum class Kind {
-    Source, Spectrum, Demod, Audio, Decoder, Map, Tracker, Rotator, Transmitter, Recorder, Log, History, Frequencies, Bookmarks,
-    Scanner, Clock, Notes, Count
+    Source, Spectrum, Demod, Audio, Decoder, Map, Tracker, Rotator, Transmitter, Recorder, Log, History, Frequencies,
+    Clock, Notes, Count
 };
 
 struct KindInfo {

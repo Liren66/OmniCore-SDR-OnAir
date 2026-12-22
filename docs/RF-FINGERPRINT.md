@@ -19,7 +19,7 @@ Recognise an individual NFM, WFM or AM transmitter by its RF fingerprint, also w
 - Spurs and the I/Q image from a wideband spectrum (needs a transmission longer than 0.6 s). The image also includes your receiver's imbalance, so it only matches captures taken with the same radio at a similar offset from the centre.
 
 ## Limits (honest)
-- Your radio's clock error adds to every offset. Calibrate the radio (Tools > Calibrate frequency) or set the clock error under Advanced; with an uncalibrated radio widen the offset allowance and rely on the transient, pilot and spurs.
+- Your radio's clock error adds to every offset. Calibrate the radio (Analyse > Calibrate frequency) or set the clock error under Advanced; with an uncalibrated radio widen the offset allowance and rely on the transient, pilot and spurs.
 - Tested on synthetic IQ only (transmitters differing in offset, transient, I/Q imbalance, spurs, pilot, hum; noise; off-centre carriers; other sample rates). Not yet validated on real repeaters. Temperature changes the transient and drift, so one fingerprint is not proof of identity.
 - RDS-to-pilot phase and turn-off transients are not measured yet.
 - The window uses the engine's IQ tap, shared with the Reception Doctor: do not run both at once.

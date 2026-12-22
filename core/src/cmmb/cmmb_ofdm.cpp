@@ -177,6 +177,8 @@ struct SyncState {
     std::vector<cf32> wave;      // the 2048 sample sync waveform
     std::vector<cf32> ref;       // its first 256 samples
     std::vector<double> rho;      // the coherence of the delay-and-multiply over the buffer
+    double waveNorm2 = 0.0;
+    size_t skip = 0;             // samples to drop when the search met a beacon whose slot began before the buffer, else 0
     Fft fft;
 
     SyncState() {
@@ -189,7 +191,10 @@ struct SyncState {
         std::vector<cf32> body((size_t)kFftSize);
         fft.inverse(z.data(), body.data());
         wave.assign(body.begin(), body.begin() + kSyncLen);
-        for (auto& v : wave) v *= 2.f;
+        for (auto& v : wave) {
+            v *= 2.f;
+            waveNorm2 += (double)std::norm(v);
+        }
         ref.assign(wave.begin(), wave.begin() + kSyncShort);
     }
 };
@@ -230,6 +235,7 @@ void delayMultiply(const cf32* x, size_t count, std::vector<double>& rho) {
 bool searchBeacon(SyncState& st, const cf32* x, size_t count, int& slotStart, double& cfoHz) {
     slotStart = -1;
     cfoHz = 0;
+    st.skip = 0;
     if (count < (size_t)(kSyncLen + kFftSize)) return false;
 
     // ---- 1. where the sync is: the normalised delay-and-multiply.
@@ -253,8 +259,10 @@ bool searchBeacon(SyncState& st, const cf32* x, size_t count, int& slotStart, do
         break;
     }
     if (u < 0) return false;
+    // a beacon whose slot began before the buffer: the caller drops the samples up to the end of its second copy and looks for the next one
+    const size_t pastBeacon = (size_t)u + (size_t)kSyncLen;
     long tau = u - (long)kSyncDelay;    // the start of the sync body
-    if (tau < 0) return false;
+    if (tau < 0) { st.skip = pastBeacon; return false; }
     if (tau + kSyncLen > (long)count) return false;
     // The position is not sharpened here: the correlation of the buffer with the sync waveform has a comb
     // with a tooth every fs/2048, and between the teeth its peak is an order of magnitude lower - as low
@@ -365,8 +373,45 @@ bool searchBeacon(SyncState& st, const cf32* x, size_t count, int& slotStart, do
     const Geometry& g = geometry();
     const int syncWindowAt = g.firstSymbol - g.syncWindow + g.ofdmGi;
     slotStart = (int)(syncTau - (syncWindowAt + g.syncGi));
-    if (slotStart < 0) return false;
+    if (slotStart < 0) { st.skip = pastBeacon; return false; }
     cfoHz = fineF;
+    return true;
+}
+
+// Fast-path beacon refinement once locked: skips delay-and-multiply, coarse CFO grid and comb scan
+// by searching a small timing window around the predicted slot start with the tracked CFO.
+bool trackBeacon(const SyncState& st, const cf32* x, size_t count, double cfoHz, int expectedSlotStart, int& slotStart) {
+    slotStart = -1;
+    const Geometry& g = geometry();
+    if (expectedSlotStart < 0 || (size_t)expectedSlotStart + (size_t)g.slotSamples > count) return false;
+    const int syncOffset = g.firstSymbol - g.syncWindow + g.ofdmGi + g.syncGi;
+    const long expectedTau = (long)expectedSlotStart + (long)syncOffset;
+    const long lo = std::max(0L, expectedTau - kPosSearchSpan);
+    const long hi = std::min((long)count - (long)kSyncLen, expectedTau + kPosSearchSpan);
+    if (lo > hi || st.waveNorm2 <= 0.0) return false;
+
+    const double dw = -2.0 * kPi * cfoHz / kChannelRate;
+    const cf32 step((float)std::cos(dw), (float)std::sin(dw));
+    double bestVal = -1.0;
+    long bestTau = expectedTau;
+    for (long t = lo; t <= hi; t++) {
+        cf32 rot(1, 0), acc(0, 0);
+        for (int i = 0; i < kSyncLen; i++) {
+            acc += mul(mul(x[(size_t)(t + i)], std::conj(st.wave[(size_t)i])), rot);
+            rot = mul(rot, step);
+            if ((i & 255) == 255) rot /= std::abs(rot);
+        }
+        const double v = std::abs(acc);
+        if (v > bestVal) { bestVal = v; bestTau = t; }
+    }
+    double eSig = 0.0;
+    for (int i = 0; i < kSyncLen; i++) eSig += (double)std::norm(x[(size_t)(bestTau + i)]);
+    const double rho = eSig > 0.0 ? bestVal / std::sqrt(eSig * st.waveNorm2) : 0.0;
+    if (rho < 0.35) return false;
+
+    const long candStart = bestTau - (long)syncOffset;
+    if (candStart < 0 || (size_t)candStart + (size_t)g.slotSamples > count) return false;
+    slotStart = (int)candStart;
     return true;
 }
 
@@ -403,13 +448,35 @@ struct FrontEndState {
     int scramblerOption = 0;     // the option of 5.6 that the front end divides out
     long lastSync = -1;          // the index of the last sync in the stream
     double clockPpm = 0;         // the measured drift of the radio's clock (not fed back)
+    bool tracked = false;
+    double trackedCfoHz = 0.0;
+    size_t bufHead = 0;
+
+    size_t avail() const { return buf.size() - bufHead; }
+    const cf32* ptr() const { return buf.data() + bufHead; }
+    void consume(size_t drop, size_t slotLen) {
+        if (drop == 0 || drop > avail()) return;
+        bufHead += drop;
+        base += (long)drop;
+        if (bufHead == buf.size()) {
+            buf.clear();
+            bufHead = 0;
+        } else if (bufHead >= 2 * slotLen) {
+            buf.erase(buf.begin(), buf.begin() + (long)bufHead);
+            bufHead = 0;
+        }
+    }
+
     void reset() {
         rs.reset();
         buf.clear();
+        bufHead = 0;
         base = 0;
         lastSync = -1;
         clockPpm = 0;
         cfoHz = 0;
+        tracked = false;
+        trackedCfoHz = 0.0;
     }
 };
 
@@ -445,7 +512,7 @@ void demodSymbol(FrontEndState& st, int bodyAt, int symbol, double cfoHz, int sc
     cf32 rot((float)std::cos(ph0), (float)std::sin(ph0));
     const cf32 step((float)std::cos(dw), (float)std::sin(dw));
     for (int i = 0; i < kFftSize; i++) {
-        st.work[(size_t)i] = mul(st.buf[(size_t)(bodyAt + i)], rot);
+        st.work[(size_t)i] = mul(st.ptr()[bodyAt + i], rot);
         rot = mul(rot, step);
         if ((i & 1023) == 1023) rot /= std::abs(rot);
     }
@@ -470,9 +537,10 @@ void deRotateSlot(FrontEndState& st, int slotStart, size_t len, double cfoHz) {
     cf32 rot((float)std::cos(ph0), (float)std::sin(ph0));
     // the buffer holds the slot but not always the 4096 samples after it: read only what is there
     // (the rest of st.rot stays zero), or the loop reads past the end of the heap block
-    const size_t stop = std::min(need, st.buf.size());
+    const size_t stop = std::min(need, st.avail());
+    const cf32* bufPtr = st.ptr();
     for (size_t j = (size_t)slotStart; j < stop; j++) {
-        st.rot[j] = mul(st.buf[j], rot);
+        st.rot[j] = mul(bufPtr[j], rot);
         rot = mul(rot, step);
         if ((j & 1023) == 1023) rot /= std::abs(rot);
     }
@@ -552,119 +620,169 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
     const Geometry& g = geometry();
     const size_t slotLen = (size_t)g.slotSamples;
     if (!st.sync) st.sync = std::make_shared<SyncState>();
-    int slotStart = -1;
-    double cfoHz = 0;
-    if (!searchBeacon(*st.sync, st.buf.data(), st.buf.size(), slotStart, cfoHz)) {
-        // no beacon: keep only what is still worth searching
-        if (st.buf.size() > 2 * slotLen) {
-            const size_t drop = st.buf.size() - slotLen;
-            st.buf.erase(st.buf.begin(), st.buf.begin() + (long)drop);
-            st.base += (long)drop;
-        }
-        return;
-    }
-    if (slotStart < 0 || (size_t)slotStart + slotLen > st.buf.size()) return;   // the slot is not complete yet
-    st.cfoHz = cfoHz;
 
-    // The clock of the radio is not exact: the slot moves in the stream from one slot to the next. The
-    // drift is measured (the telemetry can show it) but not fed back: the beacon is in every slot, so the
-    // search finds the slot afresh each time and the drift inside a slot stays far below a sample.
+    const int V = g.validCarriers;
+    const int N = g.symbols;
+    const std::vector<char>& continuous = continuousPilotMap();
+    int slotStart = -1;
+    double cfoFinal = 0.0;
+    double pilotScore = 0.0;
+    std::vector<double> turn((size_t)N, 0.0);
+    double advanceDeg = 0.0;
+    auto searchSlot = [&]() -> bool {
+        double cfoHz = 0;
+        bool found = searchBeacon(*st.sync, st.ptr(), st.avail(), slotStart, cfoHz);
+        // The first slot of the buffer is cut: go on behind its beacon. Dropping whole slot lengths instead would stop at the same place of
+        // the next slot, and the next, and never lock.
+        while (!found && st.sync->skip > 0 && st.sync->skip < st.avail()) {
+            st.consume(st.sync->skip, slotLen);
+            found = searchBeacon(*st.sync, st.ptr(), st.avail(), slotStart, cfoHz);
+        }
+        if (!found) {
+            // no beacon: keep only what is still worth searching
+            if (st.avail() > 2 * slotLen) {
+                st.consume(st.avail() - slotLen, slotLen);
+            }
+            return false;
+        }
+        if (slotStart < 0 || (size_t)slotStart + slotLen > st.avail()) return false;   // the slot is not complete yet
+        cfoFinal = cfoHz;
+        return true;
+    };
+
+    auto refineSlot = [&](bool toothSearch) {
+        symbols.assign((size_t)N * (size_t)V, cf32(0, 0));
+        pilotBits.assign(16, 0);
+
+        if (toothSearch) {
+            // ---- the tooth of the comb of the sync.
+            const double cfoBase = cfoFinal;
+            const double tooth = kChannelRate / (double)kSyncLen;
+            const int bodyAt0 = slotStart + g.firstSymbol + g.ofdmGi + g.ofdmCp;
+            const int bodyAt2 = bodyAt0 + 2 * g.ofdmStep;
+            double best = -1;
+            for (int k = -kToothSpan; k <= kToothSpan; k++) {
+                const double f = cfoBase + (double)k * tooth;
+                if (bodyAt2 + kFftSize > (int)st.avail()) break;
+                demodSymbol(st, bodyAt0, 0, f, st.scramblerOption, &symbols[0]);
+                demodSymbol(st, bodyAt2, 2, f, st.scramblerOption, &symbols[(size_t)2 * (size_t)V]);
+                const Advance a = turnAdvance(&symbols[(size_t)2 * (size_t)V], &symbols[0], 0);
+                if (a.score > best) { best = a.score; cfoFinal = f; }
+            }
+        }
+
+        // ---- the turn of every symbol, and the carrier offset they give.
+        std::fill(turn.begin(), turn.end(), 0.0);
+        pilotScore = 0.0;
+        advanceDeg = 0.0;
+        for (int pass = 0; pass < 3; pass++) {
+            // the slot is demodulated with the offset of this pass
+            deRotateSlot(st, slotStart, slotLen, cfoFinal);
+            for (int s = 0; s < N; s++) {
+                const int bodyAt = slotStart + g.firstSymbol + g.ofdmGi + g.ofdmCp + g.ofdmStep * s;
+                if (bodyAt + kFftSize > (int)st.rot.size()) break;
+                descrambleSymbol(st, st.rot.data() + bodyAt, s, st.scramblerOption, &symbols[(size_t)s * (size_t)V]);
+            }
+            // the advance of the phase from one symbol to the one of the same parity before it, over every
+            // pair of symbols of the slot
+            cf32 acc(0, 0);
+            double mag = 0;
+            for (int s = 2; s < N; s++) {
+                const cf32* cur = &symbols[(size_t)s * (size_t)V];
+                const cf32* prev = &symbols[(size_t)(s - 2) * (size_t)V];
+                for (int i = 0; i < V; i++) {
+                    if (!isScatteredPilot(s, i)) continue;
+                    const cf32 a = cur[i], b = prev[i];
+                    const float n2 = std::norm(b);
+                    if (n2 < 1e-12f) continue;
+                    const cf32 r = mul(a, std::conj(b)) * (1.0f / n2);   // the ratio of the two pilots
+                    acc += r;
+                    mag += (double)std::abs(r);
+                }
+            }
+            if (mag <= 0) break;
+            const double meanAdv = std::arg(acc);
+            pilotScore = std::abs(acc) / mag;
+            advanceDeg = meanAdv * 0.5 * 180.0 / kPi;
+            for (int s = 0; s < N; s++) turn[(size_t)s] = 0.5 * (double)s * meanAdv;
+            const double corr = meanAdv * kChannelRate / (2.0 * kPi * 2.0 * (double)g.ofdmStep);
+            if (pass == 2 || pilotScore <= 0.3 || std::fabs(corr) > 1000.0) break;
+            if (std::fabs(corr) < 0.5) break;   // the offset is as good as it gets
+            cfoFinal += corr;
+        }
+    };
+
+    // ---- the drift of the clock inside the slot.
+    // 50 ppm move the symbols by 12 samples from the first to the last one of a slot, which turns the carriers at the edges of the band by
+    // several whole turns: the average of the pilots over the slot then cancels there. The delay of a symbol is a phase that grows with the
+    // frequency, so the advance of the pilots over two symbols differs between the upper and the lower half of the band by the drift times
+    // the distance of their middles. It is taken off every carrier, from the middle of the slot.
+    auto removeClockDrift = [&] {
+        const auto freq = [V](int i) { return i < V / 2 ? i + 1 : i - V; };   // the order of 5.7: the upper half of the band comes first
+        cf32 half[2] = {cf32(0, 0), cf32(0, 0)};
+        for (int s = 2; s < N; s++) {
+            const cf32* cur = &symbols[(size_t)s * (size_t)V];
+            const cf32* prev = &symbols[(size_t)(s - 2) * (size_t)V];
+            for (int i = 0; i < V; i++)
+                if (isScatteredPilot(s, i)) half[freq(i) > 0 ? 0 : 1] += mul(cur[i], std::conj(prev[i]));
+        }
+        const double diff = std::arg(mul(half[0], std::conj(half[1])));
+        const double perCarrier = 0.5 * diff / (0.5 * (double)V);   // per symbol and carrier; the halves are V / 2 carriers apart
+        for (int s = 0; s < N; s++) {
+            cf32* car = &symbols[(size_t)s * (size_t)V];
+            const double w = -perCarrier * ((double)s - 0.5 * (double)(N - 1));
+            const cf32 step((float)std::cos(w), (float)std::sin(w));
+            for (int h = 0; h < 2; h++) {
+                const int a = h ? V / 2 : 0, b = h ? V : V / 2;
+                cf32 rot((float)std::cos(w * freq(a)), (float)std::sin(w * freq(a)));
+                for (int i = a; i < b; i++) {
+                    car[i] = mul(car[i], rot);
+                    rot = mul(rot, step);
+                }
+            }
+        }
+    };
+
+    enum class TrackResult { Done, Wait, Fallback };
+    auto tryTracked = [&]() -> TrackResult {
+        if (!st.tracked || st.lastSync < 0) return TrackResult::Fallback;
+        const long expected = st.lastSync + (long)slotLen - st.base;
+        if (expected >= 0 && st.avail() < (size_t)expected + slotLen) return TrackResult::Wait;   // wait for the full slot before dropping tracking
+        if (expected >= 0 && trackBeacon(*st.sync, st.ptr(), st.avail(), st.trackedCfoHz, (int)expected, slotStart)) {
+            cfoFinal = st.trackedCfoHz;
+            refineSlot(false);
+            if (pilotScore >= 0.35) return TrackResult::Done;
+        }
+        st.tracked = false;
+        return TrackResult::Fallback;
+    };
+
+    switch (tryTracked()) {
+    case TrackResult::Wait:
+        return;
+    case TrackResult::Fallback:
+        slotStart = -1;
+        if (!searchSlot()) return;
+        refineSlot(true);
+        break;
+    case TrackResult::Done:
+        break;
+    }
+
+    removeClockDrift();
+
     const long syncAbs = st.base + slotStart;
     if (st.lastSync >= 0) {
         const long drift = syncAbs - st.lastSync - (long)slotLen;
         if (std::labs(drift) < 2000) st.clockPpm = (double)drift * 1e6 / (double)slotLen;
     }
     st.lastSync = syncAbs;
-
-    // ---- the carriers of the slot
-    const int V = g.validCarriers;
-    const int N = g.symbols;
-    const std::vector<char>& continuous = continuousPilotMap();
-    symbols.assign((size_t)N * (size_t)V, cf32(0, 0));
-    pilotBits.assign(16, 0);
-
-    // ---- the tooth of the comb of the sync.
-    // The sync is 2048 periodic, so its correlation has a tooth every fs/2048 and the search can land
-    // on the wrong one. The demodulation needs the right tooth: a residual offset of a whole tooth
-    // smears the spectrum over two bins, and the scattered pilots - lone carriers - lose their energy.
-    //
-    // The tooth is resolved on two symbols of the same parity: the ratio of their pilots drops the
-    // channel, the ramp and the scrambler, so on the right tooth every ratio is the same and their sum
-    // is coherent, while on a wrong one the pilots hold the data carriers and their ratios are noise.
-    // The energy of the pilots does not tell the teeth apart: the pilots and the data carriers carry
-    // the same magnitude.
-    double cfoFinal = st.cfoHz;
-    double pilotScore = 0.0;
-    {
-        const double tooth = kChannelRate / (double)kSyncLen;
-        const int bodyAt0 = slotStart + g.firstSymbol + g.ofdmGi + g.ofdmCp;
-        const int bodyAt2 = bodyAt0 + 2 * g.ofdmStep;
-        double best = -1;
-        for (int k = -kToothSpan; k <= kToothSpan; k++) {
-            const double f = st.cfoHz + (double)k * tooth;
-            if (bodyAt2 + kFftSize > (int)st.buf.size()) break;
-            demodSymbol(st, bodyAt0, 0, f, st.scramblerOption, &symbols[0]);
-            demodSymbol(st, bodyAt2, 2, f, st.scramblerOption, &symbols[(size_t)2 * (size_t)V]);
-            const Advance a = turnAdvance(&symbols[(size_t)2 * (size_t)V], &symbols[0], 0);
-            if (a.score > best) { best = a.score; cfoFinal = f; }
-        }
-    }
-
-    // ---- the turn of every symbol, and the carrier offset they give.
-    //
-    // The scattered pilots carry 1+0j, so their descrambled value is the channel times the phase of the
-    // symbol. The ratio of the pilot of a carrier in two symbols of the same parity drops the channel,
-    // the ramp of the timing and the scrambler, so it gives the advance of the carrier offset over the
-    // two symbols. The sync cannot do that: it is 2048 periodic, so its correlation has a comb of
-    // fs/2048 and leaves the offset a multiple of it wrong.
-    //
-    // The advance is the same for every symbol of the slot - the carrier offset does not change over
-    // 25 ms - so it is measured over all the pilots of the slot at once, and the turn of a symbol is
-    // that advance times its distance from the first one.
-    //
-    // The offset itself is taken out of the time domain (see deRotateSlot), so what is left here is
-    // only the residual: the turn of a symbol is a few hundredths of a degree, and it is applied to
-    // the data carriers as well as to the pilots.
-    std::vector<double> turn((size_t)N, 0.0);
-    double advanceDeg = 0.0;
-    for (int pass = 0; pass < 3; pass++) {
-        // the slot is demodulated with the offset of this pass
-        deRotateSlot(st, slotStart, slotLen, cfoFinal);
-        for (int s = 0; s < N; s++) {
-            const int bodyAt = slotStart + g.firstSymbol + g.ofdmGi + g.ofdmCp + g.ofdmStep * s;
-            if (bodyAt + kFftSize > (int)st.rot.size()) break;
-            descrambleSymbol(st, st.rot.data() + bodyAt, s, st.scramblerOption, &symbols[(size_t)s * (size_t)V]);
-        }
-        // the advance of the phase from one symbol to the one of the same parity before it, over every
-        // pair of symbols of the slot
-        cf32 acc(0, 0);
-        double mag = 0;
-        for (int s = 2; s < N; s++) {
-            const cf32* cur = &symbols[(size_t)s * (size_t)V];
-            const cf32* prev = &symbols[(size_t)(s - 2) * (size_t)V];
-            for (int i = 0; i < V; i++) {
-                if (!isScatteredPilot(s, i)) continue;
-                const cf32 a = cur[i], b = prev[i];
-                const float n2 = std::norm(b);
-                if (n2 < 1e-12f) continue;
-                const cf32 r = mul(a, std::conj(b)) * (1.0f / n2);   // the ratio of the two pilots
-                acc += r;
-                mag += (double)std::abs(r);
-            }
-        }
-        if (mag <= 0) break;
-        const double meanAdv = std::arg(acc);
-        pilotScore = std::abs(acc) / mag;
-        advanceDeg = meanAdv * 0.5 * 180.0 / kPi;
-        // the turn of a symbol is the phase of the carrier offset at its position, and the advance over
-        // two symbols is the same on every carrier, so the turn grows by half of it from one symbol to
-        // the next
-        for (int s = 0; s < N; s++) turn[(size_t)s] = 0.5 * (double)s * meanAdv;
-        // the advance over two symbols is the offset over the two steps between them
-        const double corr = meanAdv * kChannelRate / (2.0 * kPi * 2.0 * (double)g.ofdmStep);
-        if (pass == 2 || pilotScore <= 0.3 || std::fabs(corr) > 1000.0) break;
-        if (std::fabs(corr) < 0.5) break;   // the offset is as good as it gets
-        cfoFinal += corr;
+    st.cfoHz = cfoFinal;
+    if (pilotScore >= 0.45) {
+        st.tracked = true;
+        st.trackedCfoHz = cfoFinal;
+    } else if (pilotScore < 0.35) {
+        st.tracked = false;
     }
 
     // ---- the channel of the slot: the scattered pilots with the turn of the symbol taken off,
@@ -898,7 +1016,9 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
         // indication information, the coherence of the pilots, the advance of the phase over a symbol
         // and the error of the equalized carriers: the distance of every one of them to the nearest
         // point of the QPSK constellation (the spacing of the points is 1.414).
-        if (std::getenv("CMMB_TRACE")) {
+        static const bool trace1 = std::getenv("CMMB_TRACE") != nullptr;
+        static const bool trace2 = std::getenv("CMMB_TRACE2") != nullptr;
+        if (trace1) {
             double err = 0;
             int nerr = 0;
             for (int s = 0; s < N; s += 4) {
@@ -917,7 +1037,7 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
                          nerr ? err / (double)nerr : 0.0);
             // TEMPORARY: the error of every symbol on its own, so a symbol that demodulates wrong
             // stands out from the ones that do not
-            if (std::getenv("CMMB_TRACE2")) {
+            if (trace2) {
                 std::fprintf(stderr, "[cmmb]   per symbol err:");
                 for (int s = 0; s < N; s++) {
                     const cf32* car = &symbols[(size_t)s * (size_t)V];
@@ -945,10 +1065,7 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
     // gave a negative slot start, the search failed on it, and the slots of the stretch were thrown away.
     const size_t end = (size_t)slotStart + slotLen;
     const size_t drop = end > (size_t)kSlotMargin ? end - (size_t)kSlotMargin : 0;
-    if (drop > 0 && drop <= st.buf.size()) {
-        st.buf.erase(st.buf.begin(), st.buf.begin() + (long)drop);
-        st.base += (long)drop;
-    }
+    st.consume(drop, slotLen);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -959,6 +1076,11 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
 // left it with the demapper (see CarrierNoise), so the soft bits of a carrier in a deep fade are as
 // unsure as that carrier deserves. Without it the demapper would use one noise variance over the whole
 // band and the soft bits of the faded carriers would be far too sure of themselves.
+bool hasCarrierNoise(size_t count) {
+    const CarrierNoise& cn = carrierNoise();
+    return count > 0 && cn.count == count && !cn.scale.empty();
+}
+
 void demodulate(Modulation m, const cf32* symbols, size_t count, float noiseVariance, float* llr) {
     const QamPoint* c = constellation(m);
     const int n = constellationSize(m);

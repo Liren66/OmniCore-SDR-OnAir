@@ -14,6 +14,7 @@ import io.github.adswill.onair.model.ResultTable
 
 /** The engine standards that have a dedicated panel (the numbers of results_json.cpp's dispatch). */
 object Std {
+    const val DAB = 3
     const val FM = 6
     const val ADSB = 12
     const val AIS = 15
@@ -32,6 +33,8 @@ object Std {
     const val SAME = 77
     /** CDR (China Digital Radio): its own Sound panel (CdrPanel); the Results panel keeps the cards and tables. */
     const val CDR = 23
+    /** HD Radio: the Sound panel (HdrPanel) with the programs HD1, HD2 ..., song data, pictures and the HDC codec state. */
+    const val HDR = 22
     /** DRM: the Data panel (DrmPanel) with the slide show and Journaline (#645). */
     const val DRM = 11
 
@@ -45,6 +48,18 @@ object Std {
 fun ResultTable.col(name: String): Int = cols.indexOf(name)
 fun ResultTable.cell(row: List<String>, name: String): String = row.getOrNull(col(name)) ?: ""
 fun List<ResultTable>.named(name: String): ResultTable? = firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+/** The name of a table's hidden column (#999): its text is shown under a row when the row is tapped, not as a column of its own. */
+const val DETAILS_COL = "Details"
+
+/** The index of [t]'s details column, -1 when it has none. */
+fun detailsIndex(t: ResultTable): Int = t.cols.indexOf(DETAILS_COL)
+
+/** The indices of the columns drawn as columns: all but the details. */
+fun shownCols(t: ResultTable): List<Int> = t.cols.indices.filter { t.cols[it] != DETAILS_COL }
+
+/** What keeps a row open while its values update: its first three shown cells (frequency, channel, identity). */
+fun rowKey(t: ResultTable, r: List<String>): String = shownCols(t).take(3).joinToString("|") { r.getOrElse(it) { "" } }
 
 /** Case-insensitive "all words appear somewhere in the row" search; a blank query keeps everything. */
 fun filterRows(rows: List<List<String>>, query: String): List<List<String>> {

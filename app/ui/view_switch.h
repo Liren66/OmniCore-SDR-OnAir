@@ -10,5 +10,5 @@ bool& txViewFlag();    // app/panels/tx_ui.cpp
 bool& hamViewFlag();   // app/ham/ham_ui.cpp
 bool& scanViewFlag();  // app/scan/scan_view.cpp
 
-View currentView();         // also repairs flags set by another route (a menu item): TX wins, then Ham, then Scan
+View currentView();         // also repairs flags set by another route (a menu item): TX wins, then Ham, Scan
 void setView(View v);       // shows v and clears the other flags

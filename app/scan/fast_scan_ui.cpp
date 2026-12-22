@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The "Fast scan" scope of the merged Scanner view. See fast_scan_ui.h and docs/fast-scan.md.
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/fastscan/fwsweep.h"
 #include "dect2/fastscan/profile.h"
@@ -9,6 +10,7 @@
 #include "dect2/sweep/sweep.h"
 #include "../app.h"
 #include "../gfx/gfx.h"
+#include "../gfx/heat_map.h"
 #include "../memory/memory_ui.h"
 #include "../ui/ui_common.h"
 #include "fast_scan_ui.h"
@@ -42,7 +44,7 @@ struct St {
     // traces
     bool showCur = true, showAvg = true, showMax = true, showFloor = true;
     // run
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> cancel{false}, running{false}, ready{false};
     std::unique_ptr<FastScanner> sc;
     RecorderBank rec;
@@ -343,6 +345,7 @@ void stop() {
     if (S.th.joinable()) S.th.join();
     S.running = false;
 }
+static const dect2::exitstop::AtExit gStop(stop);
 
 void controls(App& a) {
     load();
@@ -538,14 +541,15 @@ void body(App& a) {
             for (const auto& r : S.hist) flat.insert(flat.end(), r.begin(), r.end());
             float lo = 1e9f;
             for (size_t i = 0; i < S.view.bins(); i += 7) lo = std::min(lo, S.view.floor[i]);
-            plt::PushColormap(0);
+            const plt::HeatColours colours;
             plt::PlotHeatmap("wf", flat.data(), (int)S.hist.size(), kHistCols, lo - 3, lo + 35, nullptr, plt::Point(x0, 0), plt::Point(x1, 1));
-            plt::PopColormap();
             plt::EndPlot();
         }
     } else ImGui::TextDisabled("%s", tr("The pseudo-spectrum fills in as the scan goes through the bands."));
     // hits
-    { size_t n = 0; for (const Hit& h : S.hits) n += shown(h.id); ImGui::Text(tr("Channels (%zu)"), n); }
+    size_t nShown = 0;
+    for (const Hit& h : S.hits) nShown += shown(h.id);
+    ImGui::Text(tr("Channels (%zu)"), nShown);
     ImGui::SameLine(); ImGui::TextDisabled("%s", tr("locked: "));
     ImGui::SameLine(); ImGui::TextDisabled("%s", S.lockedText.empty() ? "-" : S.lockedText.c_str());
     if (!S.lockedText.empty()) { ImGui::SameLine(); if (ImGui::SmallButton(tr("Clear lockout list"))) { S.lockedText.clear(); saveState(); pushFilters(); } }
@@ -601,6 +605,15 @@ void body(App& a) {
             ImGui::PopID();
         }
         ImGui::EndTable();
+        if (nShown == 0) {   // an empty list says what fills it (it was a blank full-screen table)
+            const ImVec2 t0 = ImGui::GetItemRectMin(), t1 = ImGui::GetItemRectMax();
+            const char* msg = tr(S.running.load() ? "Scanning. A channel is listed here once it was seen in two sweeps."
+                                                  : "No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.");
+            const float ww = std::min(t1.x - t0.x - 24 * gUi, 520 * gUi);
+            const ImVec2 ts = ImGui::CalcTextSize(msg, nullptr, false, ww);
+            ImGui::GetWindowDrawList()->AddText(nullptr, 0.f, ImVec2(std::floor((t0.x + t1.x - ts.x) * 0.5f), std::floor(t0.y + std::min(90.f * gUi, (t1.y - t0.y) * 0.4f))),
+                                                ImGui::GetColorU32(ImGuiCol_TextDisabled), msg, nullptr, ww);
+        }
     }
     for (const Hit& h : S.hits) {
         if (h.id == tune) tuneTo(a, h.freqHz);

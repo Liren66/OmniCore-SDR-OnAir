@@ -11,10 +11,8 @@
 #include <ctime>
 #include <cstring>
 #include "dect2/common/str.h"
+#include "dect2/common/version.h"
 
-#ifndef ONAIR_VERSION
-#define ONAIR_VERSION "dev"
-#endif
 
 namespace dect2::feedfmt {
 
@@ -156,7 +154,7 @@ std::string aprsIsLine(const std::string& from, const std::string& to, const std
 }
 
 std::string aprsIsLogin(const std::string& call, const std::string& pass) {
-    return "user " + upper(call) + " pass " + pass + " vers OnAir SDR " ONAIR_VERSION "\r\n";
+    return "user " + upper(call) + " pass " + pass + " vers OnAir-SDR " ONAIR_VERSION "\r\n";
 }
 
 // ---------------------------------------------------------------- ACARS / VDL2

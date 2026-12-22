@@ -64,7 +64,8 @@ int main() {
     {   // unknown limits (a SoapySDR radio not opened yet): the whole ladder, any positive rate
         DeviceInfo d; d.kind = DeviceInfo::Soapy;
         const RateLimits L = rateLimitsOf(d);
-        CHECK(rateEntries(L, 0).size() == 17 && has(rateEntries(L, 0), 0.25e6));
+        CHECK(rateEntries(L, 0).size() == 21 && has(rateEntries(L, 0), 0.25e6));
+        CHECK(has(rateEntries(L, 0), 12e6) && has(rateEntries(L, 0), 13e6) && has(rateEntries(L, 0), 14e6) && has(rateEntries(L, 0), 15e6));   // #961
         CHECK(checkManualRate(L, 0, 33.3e6).ok);
     }
     {   // a file / the test signal: no limits from a radio

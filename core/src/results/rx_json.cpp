@@ -5,6 +5,7 @@
 #include "dect2/results/sessions_json.h"
 #include "dect2/source/gain_opt.h"
 #include "dect2/net/remote_api.h"
+#include <cmath>
 #include <cstdio>
 
 namespace dect2 {
@@ -32,8 +33,12 @@ std::string rxTelemetryJson(const RxTelemetry& rx, const QualityReport* q) {
     o.num("state", rx.state);   // 0 searching, 1 converging, 2 locked
     double snr = 0;
     const char* what = nullptr;
-    const bool has = rxSnrDb(rx, snr, &what);
-    o.b("locked", has || rx.state == 2);
+    bool has = rxSnrDb(rx, snr, &what);
+    // DVB-T2 is in state 2 as soon as the symbol timing is known, with nothing decoded or measured yet: it is locked once the signalling
+    // (L1) decodes, and until the first data cells the SNR is that of the symbols that carry it
+    const bool t2 = rx.standard == 0;
+    if (!has && t2 && rx.state == 2 && rx.l1postOk && std::isfinite(rx.p2SnrDb)) { has = true; snr = rx.p2SnrDb; what = "SNR"; }
+    o.b("locked", has || (rx.state == 2 && !t2));
     o.raw("snrDb", has ? jsonNum(snr) : "null");
     o.raw("snrKind", has ? '"' + std::string(what) + '"' : "null");
     o.num("cfoHz", rx.cfoHz);

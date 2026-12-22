@@ -21,18 +21,23 @@ runs:
       with:
         path: ~/debs
         key: debs-${{ runner.os }}-${{ runner.arch }}-${{ inputs.set-name }}-${{ hashFiles('.github/actions/linux-deps/action.yml') }}-${{ steps.month.outputs.m }}
+        restore-keys: debs-${{ runner.os }}-${{ runner.arch }}-${{ inputs.set-name }}-${{ hashFiles('.github/actions/linux-deps/action.yml') }}-
     - shell: bash
       env: { EXTRA: "${{ inputs.extra }}" }
       run: |
         sudo mkdir -p ~/debs/partial
-        tools/release/retry.sh sudo apt-get update
+        tools/release/retry.sh tools/release/apt_update.sh
+        # the compiler and the C library headers by name: two machine images of one run then have the same ones, and the shards can use what
+        # the compile jobs made (release-setup/action.yml)
+        V=$(gcc -dumpversion)
         tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 -o Dir::Cache::Archives="$HOME/debs" \
+          gcc-$V g++-$V cpp-$V libgcc-$V-dev libstdc++-$V-dev libc6-dev linux-libc-dev \
           build-essential cmake pkg-config ccache lld ninja-build libhackrf-dev libsoapysdr-dev libusb-1.0-0-dev \
           libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libglfw3-dev $EXTRA
         sudo rm -rf ~/debs/partial ~/debs/lock
         sudo chmod -R a+rX ~/debs
         du -sh ~/debs
-    - if: steps.debs.outputs.cache-hit != 'true'
+    - if: steps.debs.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'   # one entry per package set and month, from main only (docs/CI-FAST.md "Cache budget")
       uses: actions/cache/save@v6
       with:
         path: ~/debs

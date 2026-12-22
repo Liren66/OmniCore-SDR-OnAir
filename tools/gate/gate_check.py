@@ -9,10 +9,11 @@ Each check is a Python reading of a C++ test that needs the whole receiver libra
   web_policy   every mode id of the registry is classified in server/web/web_policy.cpp (tests/server/test_web_safety.cpp, section 4)
   android      an FFmpeg, libusb or HackRF call new in the core has a stand-in in android/native/src/stubs_ext.c (the Android link); calls in code
                the link drops are listed in tools/gate/android_unreached.txt
+  exit_threads a panel that keeps a thread says how it ends when the program closes (dect2/common/exit_stop.h)
 
 The C++ tests stay the reference: they run on the CI shards and in the same way against every commit. The gate only fails earlier.
 
-  tools/gate/gate_check.py [--root DIR] [modes web_policy android]
+  tools/gate/gate_check.py [--root DIR] [modes web_policy android exit_threads]
 """
 import argparse, os, re, sys
 
@@ -292,7 +293,48 @@ def check_android(root):
     return errs, f"{len(used)} library functions used by the core, {len(have)} stand-ins, {len(known)} listed as unreached"
 
 
-CHECKS = {"modes": check_modes, "web_policy": check_web_policy, "android": check_android}
+# ---- threads at exit -------------------------------------------------------------------------------------------------------------
+# how a file says that its threads end: the orderly stop (exit_stop.h), its own ...Shutdown(), or a destructor object next to the state
+ENDS = re.compile(r"exitstop::AtExit|\w*[sS]hutdown\w*\s*\([^)]*\)\s*\{|~\w+\(\)\s*\{[^}\n]*join\(")
+
+
+def check_exit_threads(root):
+    """a panel's state that holds a std::thread and lives to the end of the program: a thread still joinable there ends it with std::terminate"""
+    texts = {}
+    for d, _, files in os.walk(os.path.join(root, "app")):
+        for fn in files:
+            if fn.endswith((".cpp", ".h", ".mm")):
+                rel = os.path.relpath(os.path.join(d, fn), root)
+                texts[rel] = COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), read(root, rel))
+    errs, seen = [], 0
+    for rel, t in sorted(texts.items()):
+        for m in re.finditer(r"\bstruct\s+(\w*)\s*\{", t):
+            depth, i, flat = 1, m.end(), []
+            while i < len(t) and depth:
+                c = t[i]
+                depth += (c == "{") - (c == "}")
+                if depth == 1:
+                    flat.append(c)
+                i += 1
+            flat, name = "".join(flat), m.group(1) or "an unnamed struct"
+            if not re.search(r"\bstd::thread\s+\w+", flat) or "~" + name in flat:
+                continue
+            # a static object of that type, in this file or, for a header's type, in the files beside it
+            near = [r for r in texts if r == rel or (rel.endswith(".h") and os.path.dirname(r) == os.path.dirname(rel))]
+            obj = re.compile(r"^(?:static\s+)?" + name + r"\s+\w+(?:\[\d+\])?;|\bstatic\s+" + name + r"\s+\w+(?:\[\d+\])?;", re.M)
+            own = [r for r in near if obj.search(texts[r])]
+            if not own and m.start() == t.rfind("\n", 0, m.start()) + 1 and re.match(r"\s*\w+(?:\[\d+\])?;", t[i:]):   # struct X { ... } S;
+                own = [rel]
+            if not own:
+                continue
+            seen += 1
+            if not any(ENDS.search(texts[r]) for r in own):
+                errs.append(f"{rel}:{t.count(chr(10), 0, m.start()) + 1}: {name} holds a thread that nothing ends when the program closes: "
+                            f"add a dect2::exitstop::AtExit (dect2/common/exit_stop.h) in {own[0]}")
+    return errs, f"{seen} panels that hold a thread"
+
+
+CHECKS = {"modes": check_modes, "web_policy": check_web_policy, "android": check_android, "exit_threads": check_exit_threads}
 
 
 def main():

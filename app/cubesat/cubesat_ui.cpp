@@ -259,7 +259,7 @@ void receiver(App& a) {
     kvRow(a, "frames", "%llu good, %llu failed their checks, %llu put right by Reed-Solomon", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.rsFixed);
     kvRow(a, "by framing", "AFSK %llu, G3RUH %llu, AX100 Mode 5 %llu, Mode 6 %llu, CCSDS %llu", (unsigned long long)t.perFraming[0], (unsigned long long)t.perFraming[1],
           (unsigned long long)t.perFraming[2], (unsigned long long)t.perFraming[3], (unsigned long long)t.perFraming[4]);
-    kvRow(a, "KISS", "%llu frames sent%s", (unsigned long long)t.kissSent, dect2::Feeds::get().wantKiss() ? "" : " (the KISS feed is off: View > Data feeds)");
+    kvRow(a, "KISS", "%llu frames sent%s", (unsigned long long)t.kissSent, dect2::Feeds::get().wantKiss() ? "" : " (the KISS feed is off: Server > Data feeds)");
     kvRow(a, "signal", "%s, SNR %.1f dB, offset %+.2f kHz", t.carrier ? "carrier" : "no carrier", t.snrDb, t.cfoHz / 1e3);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
@@ -269,7 +269,7 @@ void receiver(App& a) {
 void decoder(App& a, bool&) {
     loadState();
     if (ImGui::Checkbox("Frames to KISS", &S.forwardKiss)) { saveState(); tick(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every decoded frame goes to the KISS TCP server of the data feeds (View > Data feeds), for SatNOGS-style tools:\n"
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every decoded frame goes to the KISS TCP server of the data feeds (Server > Data feeds), for SatNOGS-style tools:\n"
                                                   "AX.25 frames without their FCS, AX100 frames as the CSP packet, CCSDS frames as the data field.");
     flowNext();
     ImGui::TextDisabled("CCSDS block");

@@ -2,7 +2,7 @@
 
 > **DMR, P25, NXDN, dPMR and D-STAR voice is silent until you install mbelib.** The calls, IDs and data are shown without it. Its vocoders are patented, so OnAir SDR does not include it: put `libmbe` / `mbelib` in the codecs folder (the **?** button next to the sound has an **Open codecs folder** button), then press **Look again**.
 >
-> **Built codecs on Discord.** Every codec install screen and notice in OnAir (the **?** help, **Help > Voice codecs**, the setup wizard and the voice and sound panels) has a **Join the Discord to get access to built codecs** button. It opens <https://discord.gg/ptxkzCuzR> in your browser and nothing else: OnAir itself never downloads, bundles or installs a codec, so the install-it-yourself steps below stay the way to do it, and you still copy the file into the codecs folder yourself. The Dropbox link with the ready-built files for every codec above (Windows, macOS, Linux) is posted in the [OnAir Discord](https://discord.gg/ptxkzCuzR): join it, download the files for your system, put them in the codecs folder and press **Look again**.
+> **Built codecs on Discord.** Every codec install screen and notice in OnAir (the **?** help, **Help > Voice codecs**, the setup wizard and the voice and sound panels) has a **Join the Discord to get access to built codecs** button. It opens <https://on-air.dev/discord> in your browser and nothing else: OnAir itself never downloads, bundles or installs a codec, so the install-it-yourself steps below stay the way to do it, and you still copy the file into the codecs folder yourself. The Dropbox link with the ready-built files for every codec above (Windows, macOS, Linux) is posted in the [OnAir Discord](https://on-air.dev/discord): join it, download the files for your system, put them in the codecs folder and press **Look again**.
 
 > **CDR (China Digital Radio) sound is silent until you install the DRA+ add-on.** The services, signal information and data work without it. See [DRA+ (CDR sound)](#dra-cdr-sound).
 
@@ -260,6 +260,77 @@ Then open **HD Radio** and press **Look again** in the **?** popup next to the s
 - Only the main stream of each program is played (the digital "core"); the hybrid enhancement streams are ignored, as in nrsc5.
 - OnAir has been tested against a stand-in library, not against a real patched FAAD2 and a real station; if the real library behaves differently
   (a different file name, or a version the check refuses), please open an issue with the message the **?** popup shows.
+
+### HDC on Android
+
+The Android app has a **Sound** tab on the HD Radio mode: the station with its logo, any emergency alert, the programs HD1, HD2 ... with the
+song title, artist, album and album art, and a **Listen** button on each program to choose the one that plays. Without HDC it says that the
+sound is silent and why. The phone cannot build the codec itself: build the patched FAAD2 on a computer with the **Android NDK** (Android
+Studio's SDK Manager > SDK Tools > NDK, or the zip from developer.android.com/ndk), for arm64:
+```
+git clone https://github.com/theori-io/nrsc5
+git clone --branch 2.11.2 https://github.com/knik0/faad2   # 2.11.2: the nrsc5 patch does not apply to newer FAAD2
+cd faad2
+patch -p1 < ../nrsc5/support/faad2-hdc-support.patch
+cmake -S . -B build-android -DBUILD_SHARED_LIBS=ON -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+      -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+cmake --build build-android
+```
+(`$ANDROID_NDK` is the NDK folder, as for [DRA+ on Android](#dra-on-android). The page-size flag lets the library load on phones with
+16 KB memory pages too.) Then:
+
+1. Copy `build-android/libfaad_hdc.so` to the phone (USB cable, cloud drive, e-mail to yourself: anywhere the file picker can reach).
+2. In OnAir open **Settings > Codecs** (the HD Radio **Sound** tab has an **Open Codecs** button) and tap **Import .so or .zip**; choose the file
+   and confirm.
+3. The line on the **Sound** tab turns green (*HDC codec loaded*) and HD1 plays; tap **Listen** on another program to change it. No restart is
+   needed.
+
+The same checks as on the desktop apply: a plain FAAD2 without the HDC patch, a version outside 2.7 to 2.11 or a library built for another
+processor is refused with the reason on the **Sound** tab.
+
+## HD Radio sound, transmit (HDC encoder): build it yourself
+
+The HD Radio transmitter sends your microphone or sound file on the analog signal without any codec. To put it on the **digital** programmes as
+well, OnAir needs an HDC encoder. It does not include one, for the same patent reasons as above. The open-source **gr-nrsc5** project uses a
+branch of fdk-aac that has one (<https://github.com/argilo/fdk-aac/tree/hdc-encoder>). Build that branch as a shared library and put it in the codecs
+folder under the name **`libfdk-aac-hdc`**, so it is not mistaken for the ordinary fdk-aac:
+
+**macOS.**
+
+```
+brew install git autoconf automake libtool
+git clone --branch hdc-encoder https://github.com/argilo/fdk-aac
+cd fdk-aac && ./autogen.sh && ./configure --enable-shared && make
+mkdir -p "$HOME/Library/Application Support/OnAir/codecs"
+cp .libs/libfdk-aac.dylib "$HOME/Library/Application Support/OnAir/codecs/libfdk-aac-hdc.dylib"
+```
+
+**Linux.**
+
+```
+sudo apt install git build-essential autoconf automake libtool
+git clone --branch hdc-encoder https://github.com/argilo/fdk-aac
+cd fdk-aac && ./autogen.sh && ./configure --enable-shared && make
+mkdir -p ~/.local/share/onair/codecs
+cp .libs/libfdk-aac.so ~/.local/share/onair/codecs/libfdk-aac-hdc.so
+```
+
+**Windows (MSYS2 / MinGW).** In the "MSYS2 MINGW64" shell:
+
+```
+pacman -S --needed git autoconf automake libtool make mingw-w64-x86_64-gcc
+git clone --branch hdc-encoder https://github.com/argilo/fdk-aac
+cd fdk-aac && ./autogen.sh && ./configure --enable-shared && make
+```
+
+Copy the `libfdk-aac-*.dll` from the `.libs` folder into `%LOCALAPPDATA%\OnAir\codecs\` as `libfdk-aac-hdc.dll`.
+
+Then press **Look again** on the HD Radio transmit page. `DECT2_HDC_ENC_PATH` can hold the full path of another file.
+
+- FM: HD1 at 48 and HD2 at 32 kbit/s, or 64 and 16 (Advanced); HD3 and HD4 (MP3, MP11) at 20 kbit/s. AM: HD1 at 16 kbit/s, HD2 at 14 (MA1) or 18 (MA3).
+  All programmes carry the same sound.
+- The digital sound arrives several seconds after the analog sound: OnAir does not delay the analog signal to match it.
+- OnAir has been tested against a stand-in library, not the real encoder or an HD Radio receiver.
 
 ## DRA+ (CDR sound)
 
@@ -542,6 +613,26 @@ not loaded* with the reason: on Windows "a DLL it needs is missing" (an MSYS2/Mi
 Check the licence and your local patent situation before installing it. Status: the frames and the stream configuration follow ETSI ES 201 980;
 the decoding with a real libfdk-aac against a real DRM xHE-AAC recording has not been verified yet.
 
+### Transmitting xHE-AAC on DRM (exhale)
+
+DRM transmit codes AAC with OnAir's own encoder: nothing to install. For xHE-AAC (much better sound at the same bit rate) choose
+**Audio coding: xHE-AAC (exhale)** in the DRM transmit settings. It uses **exhale**, the open xHE-AAC encoder of ecodis (BSD-style
+licence, no patent grant: xHE-AAC is patented, so OnAir never ships it). The panel says whether it was found and has **Get exhale**
+(the download page), **Open codecs folder** and **Look again**.
+
+* The **program** (`exhale`, `exhale.exe` on Windows) codes a sound file (MP3, WAV, FLAC, OGG, M4A ... up to 10 minutes) once when the
+  transmission starts. Put it in the codecs folder, on the PATH, or name it in `DECT2_EXHALE`.
+* The **library** (`exhaleLib`: `libexhaleLib.so`, `libexhaleLib.dylib`, `exhaleLib.dll`; any file with "exhale" in its name in the codecs
+  folder) also codes the microphone live. Build it from the exhale sources with `cmake -S . -B b -DBUILD_SHARED_LIBS=ON && cmake --build b`,
+  or name it in `DECT2_EXHALE_LIB`.
+* A file that is already xHE-AAC (`.m4a` / `.mp4` from exhale or another encoder) is sent as it is.
+
+OnAir picks the exhale preset (a to g, 48 kHz with eSBR) and mono or stereo from the room the channel leaves: about 19 kbit/s for mono
+(a 10 kHz channel with 64-QAM), about 50 for stereo. exhale's frames start with an AudioPreRoll element that DRM's configuration cannot
+carry; OnAir cuts it out of every frame (a receiver starts at the next independent frame, every 0.5 s). exhale's rate varies with the
+sound: a frame that comes out short is padded with zero bytes, a passage that runs over the channel for more than a super frame drops sound
+up to the next independent frame. Without exhale, or when the channel is too narrow, the panel says so and AAC is sent.
+
 ### xHE-AAC for DRM on Android (the phone's own decoder)
 On Android OnAir ships no codec for xHE-AAC either. Android 9 (API 28) and later have an xHE-AAC (USAC) decoder in MediaCodec; OnAir hands
 the DRM access units to it (the AudioSpecificConfig, audio object type 42, is built from the SDC as on the desktop) and plays the PCM that
@@ -579,8 +670,7 @@ options, decode into a float buffer, flush, delay, version, close); no structure
 What it decodes, by its own documentation and measurements: stereo and 5.1, including 5.1 sent as a two-channel core plus the A-CPL
 surround upmix and the A-SPX high band; every frame rate (29.97 and 25 fps streams come out at the right speed); 7.1 and immersive
 streams (5.1.4, 7.1.4, objects) mixed down by the stream's own coefficients to the 5.1 or stereo OnAir asks for; loudness normalisation to
--24 dB with the stream's dynamic range control. A comparison with the FFmpeg patch below, on 39 streams, is in its
-`docs/COMPARISON.md`: on 5.1 streams that use A-CPL the patch leaves the surround channels silent.
+-24 dB with the stream's dynamic range control. A comparison with the FFmpeg patch below, on 39 streams, found that on 5.1 streams that use A-CPL the patch leaves the surround channels silent.
 It decodes with a delay of 8 frames (about 0.27 s at 29.97 fps); OnAir times every frame back to the access unit it came from, so lip
 sync is kept.
 Checked in OnAir (`test_ac4` with a stand-in library for the loader and the time line; by hand with the real library): a US broadcaster's
@@ -661,7 +751,7 @@ DMR plays one time slot at a time: the **Listen to** box in the DMR panel choose
 **Voice monitor.** Every digital voice mode (DMR, P25, NXDN, dPMR, D-STAR, Yaesu System Fusion, TETRA, M17) has the same strip at the top of its
 tab: locked / searching, codec ready / missing (with an **Install codec...** button that opens the helper above), encrypted, hold and recording,
 and a now-talking card with the talkgroup, the source, the colour code / NAC / RAN, the slot and an error meter, with **Hold** and **Mute**.
-**Help > Voice monitor** (or the strip's button) opens the calls, a searchable call history, the allow / mute / priority lists, names for
+**Tools > Voice monitor** (or the strip's button) opens the calls, a searchable call history, the allow / mute / priority lists, names for
 talkgroups, hold, the hang time, the mode's own volume, a squelch on the bit error rate, the output device and per-call recording (a WAV and a
 JSON file of the details per call, in the app data folder's `voice-recordings`). One call is played at a time per mode, so a call sent on two
 slots or carriers is heard once. Encrypted calls are listed and never decoded or recorded. TETRA can also be told to decode only the 25 kHz

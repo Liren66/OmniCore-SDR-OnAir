@@ -28,6 +28,7 @@ struct State {
     bool pushed = false, wasRunning = false;
     int maxCh = 6;
     bool wide = true;
+    bool listen = false;               // play the dial channel as upper sideband on the sound card (a Multi-VFO row this window owns)
     char ids[16384] = {}, fields[16384] = {};
     std::string tableErr;
 };
@@ -42,6 +43,7 @@ void loadState() {
     S.map.zoom = (int)d.getI("horusZoom", 8);
     S.maxCh = (int)d.getI("horusChannels", 6);
     S.wide = d.getB("horusWide", true);
+    S.listen = d.getB("horusListen", false);
     const std::string ids = d.getS("horusIds", dect2::horus::defaultIdList()), f = d.getS("horusFields", dect2::horus::defaultCustomFields());
     snprintf(S.ids, sizeof S.ids, "%s", ids.c_str());
     snprintf(S.fields, sizeof S.fields, "%s", f.c_str());
@@ -75,8 +77,28 @@ std::string heardText(double s) {
     return b;
 }
 
+// Listen: upper sideband with its carrier 1.5 kHz below the dial, so the four tones (810 Hz wide, centred on the dial) sound at about
+// 1.1 - 1.9 kHz, the way balloon chasers tune Horus by ear. A Multi-VFO row, so it plays beside the decoder and follows the dial.
+constexpr int kListenRowId = 9101;
+constexpr double kListenCarrierBelowHz = 1500, kListenWidthKhz = 3.0;
+
+void dropListenRow(App& a) {
+    a.vfoRows.erase(std::remove_if(a.vfoRows.begin(), a.vfoRows.end(), [](const VfoRow& r) { return r.id == kListenRowId; }), a.vfoRows.end());
+}
+
+void syncListenRow(App& a) {
+    if (!S.listen || !a.engine.running()) { dropListenRow(a); return; }
+    const double mhz = std::round((a.freqMhz * 1e6 - kListenCarrierBelowHz) / 10.0) / 1e5;
+    for (VfoRow& x : a.vfoRows)
+        if (x.id == kListenRowId) { x.freqMhz = mhz; x.mode = (int)dect2::VfoMode::Usb; x.on = true; return; }
+    VfoRow r; r.id = kListenRowId; r.freqMhz = mhz; r.mode = (int)dect2::VfoMode::Usb;
+    r.bwKhz = kListenWidthKhz; r.sqDb = -150; r.vol = 1; r.on = true;
+    a.vfoRows.push_back(r);
+}
+
 void tick(App& a) {
     loadState();
+    syncListenRow(a);
     const bool run = a.engine.running();
     if (run && (!S.pushed || !S.wasRunning)) { pushSettings(a); S.pushed = true; }
     S.wasRunning = run;
@@ -451,6 +473,9 @@ void decoder(App& a, bool&) {
     if (ImGui::Checkbox(tr("span search"), &S.wide)) { plat::prefs().setB("horusWide", S.wide); if (a.engine.running()) a.engine.horus().setWideSearch(S.wide); }
     sameLineIf(ImGui::CalcTextSize(tr("clear list")).x + 2 * ImGui::GetStyle().FramePadding.x, 8 * gUi);
     if (ImGui::SmallButton(tr("clear list"))) { a.engine.horus().clearResults(); S.sel.clear(); }
+    sameLineIf(ImGui::CalcTextSize(tr("Listen (USB)")).x + 30 * gUi, 8 * gUi);
+    if (ImGui::Checkbox(tr("Listen (USB)"), &S.listen)) { plat::prefs().setB("horusListen", S.listen); syncListenRow(a); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Play the dial channel on the sound card as upper sideband, the tones at about 1.1 - 1.9 kHz,\nto tune a balloon by ear. Decoding is the same either way."));
 }
 
 void synth(App& a, bool& changed) {
@@ -481,6 +506,11 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 }
 
 } // namespace
+
+// called every frame: the listening row belongs to this mode only, so it goes when another mode is chosen
+void horusListenLeave(App& a) {
+    if (a.family != dect2::horus::kFamily) dropListenRow(a);
+}
 
 extern const ModeUi kHorusUi;
 const ModeUi kHorusUi = {

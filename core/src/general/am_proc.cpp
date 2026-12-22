@@ -17,7 +17,8 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kAnaN = 4096;          // spectrum analysis of the derotated signal: 11.7 Hz bins at 48 kHz, one frame every 85 ms
 constexpr int kHil = 255;            // Hilbert filter for the sideband split (flat above about 250 Hz)
 constexpr int kLpTaps = 191;         // audio low-pass bank
-constexpr int kBwMin = 2500, kBwMax = 10000, kBwStep = 500, kBwN = (kBwMax - kBwMin) / kBwStep + 1;
+constexpr int kBwMin = 2500, kBwMax = 10000, kBwStep = 500;   // what Auto chooses from
+constexpr int kBwFixMax = 22000, kBwN = (kBwFixMax - kBwMin) / kBwStep + 1;   // a bandwidth that is set may be wider
 constexpr int kNrN = 1024, kNrHop = 512;   // 50% overlap with sqrt-Hann windows (75% did not help once the gains are smoothed, and cost tone SINAD)
 constexpr int kNrSub = 12 * 512 / kNrHop;  // frames per minimum-statistics sub-window (the same 128 ms)
 constexpr int kMaxNotch = 6;
@@ -553,7 +554,7 @@ struct AmProcessor::Impl {
             aud.push_back((float)y);
         }
         // audio: low-pass (the bandwidth), notches, hum
-        const int bwFix = cfg.bandwidthHz > 0 ? std::clamp(cfg.bandwidthHz, kBwMin, kBwMax) : 0;
+        const int bwFix = cfg.bandwidthHz > 0 ? std::clamp(cfg.bandwidthHz, kBwMin, kBwFixMax) : 0;
         if (bwFix) bwWant = bwFix;
         else if (!cfg.autoQuality) bwWant = 4500;
         for (auto& v : aud) {

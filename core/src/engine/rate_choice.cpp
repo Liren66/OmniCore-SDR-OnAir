@@ -52,7 +52,8 @@ double deliveredRate(const RateLimits& L, double hz) {
 }
 
 std::vector<RateEntry> rateEntries(const RateLimits& L, double modeMinHz) {
-    static const double kLadder[] = {0.25e6, 0.5e6, 1e6, 1.024e6, 2e6, 2.048e6, 2.4e6, 2.56e6, 3.2e6, 4e6, 5e6, 6e6, 8e6, 10e6, 12.5e6, 16e6, 20e6};
+    // 12 - 15 Msps in 1 MHz steps (#961): a PlutoSDR with Tezuka firmware streams those over USB, where 16 is already too much
+    static const double kLadder[] = {0.25e6, 0.5e6, 1e6, 1.024e6, 2e6, 2.048e6, 2.4e6, 2.56e6, 3.2e6, 4e6, 5e6, 6e6, 8e6, 10e6, 12e6, 12.5e6, 13e6, 14e6, 15e6, 16e6, 20e6};
     std::vector<double> ask;
     if (allSingle(L)) for (const auto& r : L.ranges) ask.push_back(r.first);
     else ask.assign(std::begin(kLadder), std::end(kLadder));

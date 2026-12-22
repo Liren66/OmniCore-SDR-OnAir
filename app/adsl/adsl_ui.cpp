@@ -4,6 +4,7 @@
 // ADS-L screens: one aircraft table and one map for ADS-L and for the FLARM aircraft heard in the same capture (the engine feeds both receivers in this mode, docs/ADSL-3.8.md).
 // One click: the mode tunes 868.875 MHz at 2 Msps and needs no settings. The receiver position only adds distance and bearing and lives under Advanced.
 #include "app.h"
+#include "../ui/typography.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/adsl/adsl_proto.h"
 #include "dect2/adsl/adsl_rx.h"
@@ -305,7 +306,7 @@ void receiver(App& a) {
 void decoder(App& a, bool&) {
     loadState();
     if (resultsClearButton("adsl")) { a.engine.adsl().clearResults(); a.engine.flarm().clearResults(); S.sel = ~0ull; }
-    if (ImGui::CollapsingHeader(trw("Advanced"))) positionControls(a);
+    if (typo::collapsingHeader(trw("Advanced"))) positionControls(a);
 }
 
 void synth(App& a, bool& changed) {

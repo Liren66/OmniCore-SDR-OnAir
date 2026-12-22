@@ -7,6 +7,7 @@
 #include "transcribe/transcribe_app.h"
 #include "../panels/photo_links_ui.h"
 #include "adsb_internal.h"
+#include "rotorcraft.h"
 #include "dect2/watchlist/plane_alert.h"
 #include "adsb_acars.h"
 #include "dect2/aero/aero_adsc.h"
@@ -183,13 +184,13 @@ void aircraftTable(App& a, bool compact) {
                    ac.nacp >= 0 ? std::to_string(ac.nacp) : "", ac.adsbVersion >= 0 ? std::to_string(ac.adsbVersion) : "", ac.tisb ? "1" : "", ac.ground ? "1" : "",
                    std::to_string(ac.messages), resexp::num(ac.ageSec, 0), ac.hasPos ? resexp::num(ac.posAgeSec, 0) : "", resexp::num(ac.levelDbfs, 0)});
         resexp::saveButton(x, "adsb", note, "svadsb");
-        sameLineIf(200 * gUi, -1.f);   // wraps in a narrow pane (the Simple view)
+        sameLineIf(200 * gUi, -1.f);   // wraps in a narrow pane
         unitsControls();
         sameLineIf(70 * gUi, -1.f); displayControls();
         if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
     }
     if (!ImGui::BeginTable(compact ? "##acs" : "##acf", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupScrollFreeze(1, 1);   // the ICAO address stays at the left while the columns scroll
     ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn("Callsign", ImGuiTableColumnFlags_WidthFixed, 72 * gUi);
     if (!noReg) ImGui::TableSetupColumn("Reg", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
     if (!compact) { ImGui::TableSetupColumn("Ctry", ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn("Operator", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }
@@ -346,6 +347,7 @@ void detail(App& a) {
             const std::string n = (set >= 0 && set <= 3 && ca >= 0 && ca <= 7) ? dect2::adsb::categoryName(4 - set, ca) : "";
             ty += (ty.empty() ? "" : ", ") + ac->category + (n.empty() ? "" : "  " + n);
         }
+        if (e && rotor::rotorcraftByType(ac->category, e->type)) ty += std::string("  ") + tr("(helicopter by its type: no category received)");   // #958: why the map draws a helicopter
         kv("type", ty.empty() ? "-" : ty);   // database type, and the ADS-B emitter category (the signal does not send a type designator such as B738)
         kv("operator", e && !e->operatorName.empty() ? e->operatorName : "-");
     }
@@ -385,6 +387,14 @@ void detail(App& a) {
     kv(tr("track rate"), ac->hasTrackRate ? num(true, "%+.2f deg/s", ac->trackRateDps) : "-");
     kv(tr("QNH"), ac->hasBaroSet ? num(true, "%.1f hPa", ac->baroSetMb) : "-");
     kv(tr("humidity"), ac->hasHumidity ? num(true, "%.0f %%", ac->humidityPct) : "-");
+    {   // Comm-B 4,4 / 4,5 hazards (0 nil .. 3 severe), GNSS minus baro height, 1,0 and 1,7 capability: shown only when the aircraft sent them
+        static const char* kLvl[4] = {"nil", "light", "moderate", "severe"};
+        auto lvl = [&](const char* k, int v) { if (v >= 0 && v <= 3) kv(tr(k), kLvl[v]); };
+        lvl("turbulence", ac->turbulence); lvl("wind shear", ac->windShear); lvl("microburst", ac->microburst); lvl("icing", ac->icing); lvl("wake vortex", ac->wakeVortex);
+        if (ac->hasGnssDiff) { snprintf(b, sizeof b, "%+d ft", ac->gnssDiffFt); kv(tr("GNSS minus baro"), b); }
+        if (ac->subnetVersion >= 0) { snprintf(b, sizeof b, "%d", ac->subnetVersion); kv(tr("datalink version"), b); }
+        if (ac->gicbMask) { snprintf(b, sizeof b, "%06X", (unsigned)ac->gicbMask); kv(tr("GICB registers"), b); }
+    }
     if (ac->tsModes >= 0) {   // target state (TC 29): the modes the autopilot holds
         std::string ap;
         auto on = [&](int bit, const char* n) { if (ac->tsModes & bit) ap += std::string(ap.empty() ? "" : ", ") + tr(n); };

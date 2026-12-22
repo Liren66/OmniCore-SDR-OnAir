@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/simd.h"
 
 namespace dect2 {
 
@@ -87,8 +88,10 @@ void GnssBand::excise() {
             } else { exRe_ = exA_; exIm_ = exB_; }
         }
         // overlap-add: output the first half (this frame's first half plus the previous frame's second half)
+        const size_t at = buf_.size();
+        buf_.resize(at + (size_t)kExHop);
         for (int i = 0; i < kExHop; i++) {
-            buf_.push_back(cf32(exTail_[i].real() + exRe_[i] * exWin_[i], exTail_[i].imag() + exIm_[i] * exWin_[i]));
+            buf_[at + (size_t)i] = cf32(exTail_[i].real() + exRe_[i] * exWin_[i], exTail_[i].imag() + exIm_[i] * exWin_[i]);
             exTail_[i] = cf32(exRe_[kExHop + i] * exWin_[kExHop + i], exIm_[kExHop + i] * exWin_[kExHop + i]);
         }
         frames++;
@@ -98,6 +101,30 @@ void GnssBand::excise() {
         if (drop > 4 * kExN) { raw_.erase(raw_.begin(), raw_.begin() + (long)drop); rawBase_ += drop; }
     }
 }
+
+namespace {
+// o[k] = (x[k] * w[k]) * c
+DECT2_SIMD_BODY void mixBlockBody(const float* x, const float* w, float cr, float ci, size_t n, float* o) {
+    for (size_t k = 0; k < n; k++) {
+        const float a = x[2 * k] * w[2 * k] - x[2 * k + 1] * w[2 * k + 1];
+        const float b = x[2 * k] * w[2 * k + 1] + x[2 * k + 1] * w[2 * k];
+        o[2 * k] = a * cr - b * ci;
+        o[2 * k + 1] = a * ci + b * cr;
+    }
+}
+DECT2_AVX2_DISPATCH(void, mixBlock, (const float* x, const float* w, float cr, float ci, size_t n, float* o), (x, w, cr, ci, n, o))
+
+// taps are stored twice (for the real and imaginary parts), so the sum over interleaved samples is one plain dot product in eight lanes
+DECT2_SIMD_BODY void dotIqBody(const float* h, const float* s, int n, float* out) {
+    Vec8f sum = {}, a, b;
+    for (int k = 0; k < n; k += 8) { DECT2_VEC_LOAD(a, h + k); DECT2_VEC_LOAD(b, s + k); sum += a * b; }
+    float acc[8];
+    DECT2_VEC_STORE(acc, sum);
+    out[0] = acc[0] + acc[2] + acc[4] + acc[6];
+    out[1] = acc[1] + acc[3] + acc[5] + acc[7];
+}
+DECT2_AVX2_DISPATCH(void, dotIq, (const float* h, const float* s, int n, float* out), (h, s, n, out))
+} // namespace
 
 void GnssBand::process(const cf32* x, size_t n) {
     if (!valid() && n != 0) DIAG_DEBUG_EVERY(561916, 10.0, "A GNSS band front end received %zu samples before it was set up with a sample rate, so they are dropped.", n);
@@ -115,16 +142,7 @@ void GnssBand::process(const cf32* x, size_t n) {
             const size_t len = std::min<size_t>(kMixBlock, n - i);
             const double ph = mixPhase_ * 2 * M_PI;
             const float cr = (float)std::cos(ph), ci = (float)std::sin(ph);
-            const float* xr = reinterpret_cast<const float*>(x + i);
-            const float* wr = reinterpret_cast<const float*>(mix_.data());
-            float* o = reinterpret_cast<float*>(m + i);
-            for (size_t k = 0; k < len; k++) {
-                // (x * w[k]) * c
-                const float a = xr[2 * k] * wr[2 * k] - xr[2 * k + 1] * wr[2 * k + 1];
-                const float b = xr[2 * k] * wr[2 * k + 1] + xr[2 * k + 1] * wr[2 * k];
-                o[2 * k] = a * cr - b * ci;
-                o[2 * k + 1] = a * ci + b * cr;
-            }
+            mixBlock(reinterpret_cast<const float*>(x + i), reinterpret_cast<const float*>(mix_.data()), cr, ci, len, reinterpret_cast<float*>(m + i));
             mixPhase_ += (w * (double)len) / (2 * M_PI);
             mixPhase_ -= std::floor(mixPhase_);
             i += len;
@@ -135,18 +153,16 @@ void GnssBand::process(const cf32* x, size_t n) {
     const int64_t inEnd = inBase_ + (int64_t)hist_.size();
     while (true) {
         const double pos = (double)nextOut_ * ratio_;
-        const int64_t fl = (int64_t)std::floor(pos);
-        int q = (int)std::lround((pos - (double)fl) * kPhases);
+        const int64_t fl = ifloor(pos);
+        int q = (int)iround((pos - (double)fl) * kPhases);
         int64_t i0 = fl - (taps_ / 2 - 1);
         if (q == kPhases) { q = 0; i0 += 1; }
         if (i0 + taps_ > inEnd) break;
         const float* h = &h_[(size_t)q * taps_ * 2];
         const float* s = reinterpret_cast<const float*>(hist_.data() + (i0 - inBase_));
-        // taps are stored twice (for the real and imaginary parts), so the sum over interleaved samples is one plain dot product in eight lanes
-        float acc[8] = {};
-        for (int k = 0; k < taps_ * 2; k += 8)
-            for (int l = 0; l < 8; l++) acc[l] += h[k + l] * s[k + l];
-        raw_.push_back(cf32(acc[0] + acc[2] + acc[4] + acc[6], acc[1] + acc[3] + acc[5] + acc[7]));
+        float y[2];
+        dotIq(h, s, taps_ * 2, y);
+        raw_.push_back(cf32(y[0], y[1]));
         nextOut_++;
     }
     excise();

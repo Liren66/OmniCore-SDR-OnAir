@@ -36,6 +36,9 @@ struct BleGenConfig {
     bool loop = true;
     int channel = 0;             // 0: each packet's own; 37 / 38 / 39: every packet whitened for that one
     uint32_t seed = 1;
+    // each packet's burst made once, in the constructor, and sent again turned to the running carrier phase (for a fixed looped schedule,
+    // such as Remote ID's: the burst is the same every round but for that phase)
+    bool cacheBursts = false;
     std::vector<BleGenPacket> pkts;
 };
 

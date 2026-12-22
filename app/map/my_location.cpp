@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../ui/view_switch.h"
 #include "map/my_location.h"
 #include "adsb/adsb_map.h"
 #include "app.h"
@@ -82,7 +83,10 @@ void overlay(ImDrawList* dl, ImVec2 origin, ImVec2 size, bool hovered) {
     if (!receiverLocationSet()) {
         const char* msg = tr("My location not set - click to set it");
         const ImVec2 ts = ImGui::CalcTextSize(msg);
-        const ImVec2 a(origin.x + 8 * gUi, origin.y + stripH), b(a.x + ts.x + 8 * gUi, a.y + ts.y + 4 * gUi);
+        float top = origin.y + stripH;
+        const float cb = adsbmap::controlsBottom();   // the buttons wrapped to more lines (a narrow map, Iridium's side panel): below the last one
+        if (cb > origin.y && cb < origin.y + size.y * 0.5f) top = std::max(top, cb + 6 * gUi);
+        const ImVec2 a(origin.x + 8 * gUi, top), b(a.x + ts.x + 8 * gUi, a.y + ts.y + 4 * gUi);
         const unsigned pc = adsbmap::panelColour();
         dl->AddRectFilled(a, b, IM_COL32((pc >> 16) & 255, (pc >> 8) & 255, pc & 255, 200), 3.f);
         dl->AddText(ImVec2(a.x + 4 * gUi, a.y + 2 * gUi), text, msg);

@@ -120,5 +120,12 @@ int main() {
             CHECK(!std::equal(f.data.begin() + 18, f.data.begin() + 36, s.begin() + 18), "frame %zu block 1 data differs", i);
         }
     }
+    // the same frames with the carrier off by as much as the deviation: every symbol sits above (or below) zero
+    for (float off : {0.95f, -0.95f, 3.f}) {
+        size_t n = 0, good = 0;
+        MobitexRx r2([&](const MobitexFrame& fr) { if (n < sentData.size() && fr.crcOk == (n == 3 ? kBlocks - 1 : kBlocks)) good++; n++; });
+        for (uint8_t b : stream) r2.pushSoft((b ? 1.f : -1.f) + off);
+        CHECK(n == (size_t)kFrames && good == (size_t)kFrames, "offset %.2f: %zu frames, %zu as sent", off, n, good);
+    }
     return testSummary("mobitex_rx");
 }

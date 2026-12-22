@@ -1,6 +1,7 @@
 // Helpers for the DVB-S/S2 tests and tools: a transport stream whose every packet can be checked (a counter and pseudo random bytes), and a runner that
 // sends the generator's signal through the receiver in chunks and counts what comes out. Header only.
 #pragma once
+#include "dect2/dsp/quant8.h"
 #include "dvbs_gen.h"
 #include "dvbs_rx.h"
 #include <algorithm>
@@ -92,8 +93,7 @@ inline RunResult runCase(const RunConfig& rc) {
         for (size_t i = 0; i < m; i++) {
             cf32 v = buf[i] * (float)rc.scale;
             if (rc.quantise) {
-                auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
-                v = cf32(q(v.real()), q(v.imag()));
+                v = cf32(quant8(v.real()), quant8(v.imag()));
             }
             const double t = (double)(done + i) / c.sampleRate;
             if (rc.dropoutAt >= 0 && t >= rc.dropoutAt && t < rc.dropoutAt + rc.dropoutSecs) v = cf32();

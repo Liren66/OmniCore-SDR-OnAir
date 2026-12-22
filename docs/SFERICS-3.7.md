@@ -12,7 +12,7 @@ Lightning discharges radiate short broadband pulses (sferics, atmospherics) that
 - **mains interference**: impulses that repeat at a multiple of the 100 / 120 Hz mains half period (lamp dimmers, chargers, power lines) are recognised after 24 of 32 impulses fit and left out of the count; the receiver waits 0.5 s before it counts, so a train is recognised before its first impulses are counted;
 - impulses longer than 5 ms are not lightning (carriers, switching) and are only counted as such.
 
-Simple view: the meters, the histogram and the list of strikes side by side. Advanced: the same with the Receiver tab (noise floor, rejected impulses). The threshold, the mains filter and the merge time are decoder options in the side panel; Auto setup and Reset this mode work as in every mode.
+The Receiver tab has the noise floor and the rejected impulses. The threshold, the mains filter and the merge time are decoder options in the side panel.
 
 ## What it does not do
 

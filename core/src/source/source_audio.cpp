@@ -34,15 +34,15 @@ constexpr int kHilDelay = (kHilN - 1) / 2;
 
 const float* hilbertTaps() {
     static float h[kHilN];
-    static bool once = false;
-    if (once) return h;
-    for (int i = 0; i < kHilN; i++) {
-        const int t = i - kHilDelay;
-        if (t % 2 == 0) { h[i] = 0.f; continue; }   // even lags (and the centre) are zero
-        const double w = 0.54 + 0.46 * std::cos(kPi * t / (kHilDelay + 1));   // Hamming
-        h[i] = (float)(2.0 / (kPi * t) * w);
-    }
-    once = true;
+    [[maybe_unused]] static const bool once = [] {
+        for (int i = 0; i < kHilN; i++) {
+            const int t = i - kHilDelay;
+            if (t % 2 == 0) { h[i] = 0.f; continue; }   // even lags (and the centre) are zero
+            const double w = 0.54 + 0.46 * std::cos(kPi * t / (kHilDelay + 1));   // Hamming
+            h[i] = (float)(2.0 / (kPi * t) * w);
+        }
+        return true;
+    }();
     return h;
 }
 

@@ -2,6 +2,7 @@
 // the search settled on 3.44 Msym/s for a 2 Msym/s carrier). The rate is left to the receiver; it must end within the timing loop's pull-in range of the
 // true rate and the packets must come out clean. The short set is the failing case and a few neighbours; ONAIR_TEST_LONG=1 runs the sweep over rates,
 // offsets, clock errors, roll-offs and noise.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_testkit.h"
 #include "../common/impair.h"
 #include "../common/jobs.h"
@@ -30,7 +31,7 @@ static void runOne(const Case& k) {
     sig.generate(x.data(), x.size());
     if (k.off != 0) impair::shift(x, k.off, k.fs);
     if (k.ppm != 0) x = impair::clock(x, k.ppm);
-    for (auto& v : x) { auto q = [](float a) { return std::round(std::min(127.f, std::max(-128.f, a * 128.f))) / 128.f; }; v = cf32(q(v.real()), q(v.imag())); }
+    for (auto& v : x) { auto q = [](float a) { return dect2::quant8(a); }; v = cf32(q(v.real()), q(v.imag())); }
     DvbsReceiver rx;
     rx.setBlocking(true);
     rx.configure(k.fs);

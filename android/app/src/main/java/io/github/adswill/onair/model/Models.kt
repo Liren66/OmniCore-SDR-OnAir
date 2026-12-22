@@ -34,12 +34,12 @@ enum class SourceKind(val code: Int) {
 
 /** Sample formats of a raw IQ file; [code] as the JNI bridge numbers them. */
 enum class FileFormat(val code: Int, val extensions: List<String>) {
-    CS8(0, listOf(".cs8", ".s8")), CU8(1, listOf(".cu8", ".u8", ".iq")), CF32(2, listOf(".cf32", ".fc32", ".cfile")),
-    CI16(3, listOf(".ci16", ".cs16", ".s16")), CU16(4, listOf(".cu16"));
+    CS8(0, listOf(".cs8", ".s8", ".sc8", ".ci8")), CU8(1, listOf(".cu8", ".u8", ".iq")), CF32(2, listOf(".cf32", ".fc32", ".cfile", "_fc.raw", "_cf32.iq", "_cf32.raw", "_cf32.bin")),
+    CI16(3, listOf(".ci16", ".cs16", ".s16", ".sc16", ".c16", "_cs16.iq", "_ci16.iq", "_sc16.iq", "_cs16.raw", "_cs16.bin")), CU16(4, listOf(".cu16"));
 
     companion object {
         fun of(code: Int): FileFormat = entries.firstOrNull { it.code == code } ?: CU8
-        fun guess(fileName: String): FileFormat? = fileName.lowercase().let { n -> entries.firstOrNull { f -> f.extensions.any { n.endsWith(it) } } }
+        fun guess(fileName: String): FileFormat? = fileName.lowercase().let { n -> entries.flatMap { f -> f.extensions.map { it to f } }.filter { n.endsWith(it.first) }.maxByOrNull { it.first.length }?.second }
         /** The sample rate a recording's name states ("..._10Msps_...", "2.4Msps", "250ksps"), in Hz; null when it states none. */
         fun rateFromName(fileName: String): Double? =
             Regex("""(\d+(?:[.,]\d+)?)\s*([mk])sps""", RegexOption.IGNORE_CASE).find(fileName)?.let { m ->
@@ -88,19 +88,34 @@ data class RadioSetting(
 )
 
 /** What the selected source can do (nativeDeviceInfo). */
-data class DeviceCaps(val gainMin: Double, val gainMax: Double, val maxRate: Double, val biasTee: Boolean, val settings: List<RadioSetting>) {
+data class DeviceCaps(
+    val gainMin: Double, val gainMax: Double, val maxRate: Double, val biasTee: Boolean, val settings: List<RadioSetting>,
+    // null uses the generic presets. An empty list means the driver has no rates to offer.
+    val sampleRates: List<Double>? = null, val gainIndex: Int? = null, val canControl: Boolean = false,
+) {
+    /** Display the rate the driver picks for a saved request, including old fixed presets. */
+    fun rateIndex(request: Double): Int {
+        if (request <= 0 || sampleRates.isNullOrEmpty()) return 0
+        val tolerance = if (gainIndex == null) 0.999 else 0.9999
+        val i = sampleRates.indexOfFirst { it >= request * tolerance }
+        return if (i < 0) sampleRates.size else i + 1
+    }
+
     companion object {
         val none = DeviceCaps(0.0, 0.0, 0.0, false, emptyList())
         fun parse(j: String): DeviceCaps = try {
             val o = JSONObject(j)
             val st = o.optJSONArray("settings") ?: JSONArray()
+            val rates = o.optJSONArray("sampleRates")
             DeviceCaps(o.optDouble("gainMin"), o.optDouble("gainMax"), o.optDouble("maxRate"), o.optBoolean("biasTee"),
                 (0 until st.length()).map { i ->
                     val s = st.getJSONObject(i)
                     fun list(k: String) = s.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
                     RadioSetting(s.optString("key"), s.optString("label"), s.optString("help"), s.optString("type"), s.optString("def"),
                         s.optDouble("min"), s.optDouble("max"), s.optDouble("step"), s.optString("unit"), list("values"), list("names"))
-                })
+                },
+                rates?.let { a -> (0 until a.length()).map { a.getDouble(it) }.distinct().sorted() },
+                o.optInt("gainIndex", -1).takeIf { it >= 0 }, o.optBoolean("canControl"))
         } catch (_: Exception) { none }
     }
 }
@@ -144,6 +159,8 @@ data class Telemetry(
     val cdr: CdrInfo? = null,
     /** A plain warning when a live radio loses part of the signal (#435), else "". */
     val linkNote: String = "",
+    /** HD Radio only: the station, the programs with their song data and pictures, the HDC codec state. */
+    val hdr: HdrInfo? = null,
 ) {
     val lock: LockState get() = when { locked -> LockState.LOCKED; state == 1 -> LockState.CONVERGING; else -> LockState.SEARCHING }
 
@@ -169,6 +186,7 @@ data class Telemetry(
                 raw.optBoolean("running"), raw.optBoolean("available"), raw.optInt("standard", -1), raw.optInt("state"), raw.optBoolean("locked"),
                 if (!raw.has("snrDb") || raw.isNull("snrDb")) null else raw.optDouble("snrDb"),
                 raw.optString("summary"), cards, tables, fm, gen, raw.optJSONObject("cdr")?.let { CdrInfo.parse(it) }, raw.optString("linkNote"),
+                raw.optJSONObject("hdr")?.let { HdrInfo.parse(it) },
             )
         }
     }
@@ -191,6 +209,40 @@ data class CdrInfo(
             }
             return CdrInfo(o.optBoolean("draFound"), o.optString("draProblem"), o.optString("draPath"), o.optBoolean("anyAudio"), o.optInt("listen", -1),
                 o.optInt("playing"), o.optLong("pcmFrames"), svc)
+        }
+    }
+}
+
+/** An HD Radio picture (a complete LOT file): fetched again with nativeHdrImage when [version] changes. */
+data class HdrPicture(val port: Int, val lot: Int, val version: Long) {
+    companion object {
+        fun parse(o: JSONObject?): HdrPicture? = o?.let { HdrPicture(it.optInt("port"), it.optInt("lot"), it.optLong("version")) }
+    }
+}
+
+/** One HD Radio program: [n] 0 = HD1. */
+data class HdrProgramInfo(
+    val n: Int, val name: String, val type: String, val title: String, val artist: String, val album: String, val kbps: Double,
+    val onAir: Boolean, val restricted: Boolean, val art: HdrPicture?,
+)
+
+/** HD Radio (telemetry "hdr"): the station, the alert, the HDC codec (found, or why not), the program that plays and the programs. */
+data class HdrInfo(
+    val callSign: String, val station: String, val longName: String, val slogan: String, val message: String, val alert: String, val mode: String,
+    val band: Int, val hdcFound: Boolean, val hdcPath: String, val hdcProblem: String, val hdcPlaying: Boolean, val program: Int,
+    val logo: HdrPicture?, val programs: List<HdrProgramInfo>,
+) {
+    companion object {
+        fun parse(o: JSONObject): HdrInfo {
+            val a = o.optJSONArray("programs")
+            val progs = if (a == null) emptyList() else (0 until a.length()).map { i ->
+                val x = a.getJSONObject(i)
+                HdrProgramInfo(x.optInt("n"), x.optString("name"), x.optString("type"), x.optString("title"), x.optString("artist"), x.optString("album"),
+                    x.optDouble("kbps", 0.0), x.optBoolean("onAir"), x.optBoolean("restricted"), HdrPicture.parse(x.optJSONObject("art")))
+            }
+            return HdrInfo(o.optString("callSign"), o.optString("station"), o.optString("longName"), o.optString("slogan"), o.optString("message"),
+                o.optString("alert"), o.optString("mode"), o.optInt("band"), o.optBoolean("hdcFound"), o.optString("hdcPath"), o.optString("hdcProblem"),
+                o.optBoolean("hdcPlaying"), o.optInt("program"), HdrPicture.parse(o.optJSONObject("logo")), progs)
         }
     }
 }

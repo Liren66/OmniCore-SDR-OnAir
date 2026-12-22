@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/net/map_guard.h"
 #include "dect2/net/felinet.h"
 #include "netcompat.h"
 #include "dect2/cats/cats.h"

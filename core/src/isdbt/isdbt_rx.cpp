@@ -448,7 +448,7 @@ struct IsdbtReceiver::Impl {
     void huntStore() {
         std::vector<cf32> w((size_t)(K + 2 * R));
         // window bin j holds carrier k with the shift s: j = k + s + R, the FFT bin is k + s - kc
-        for (int j = 0; j < K + 2 * R; j++) w[(size_t)j] = fbuf[(size_t)((((j - R - kc) % N) + N) % N)];
+        for (int j = 0, b = (((-R - kc) % N) + N) % N; j < K + 2 * R; j++) { w[(size_t)j] = fbuf[(size_t)b]; if (++b == N) b = 0; }
         if (spec.empty()) specBase = absSym;
         spec.push_back(std::move(w));
         sinceHunt++;
@@ -470,6 +470,7 @@ struct IsdbtReceiver::Impl {
         const int cps = carriersPerSegment(mode);
         (void)cps;
         std::vector<float> b((size_t)H);
+        std::vector<double> num((size_t)H), den((size_t)H);
         for (int s = -R; s <= R; s++) {
             // a shift of s carriers turns every carrier by 2 pi s G / N between symbols: take it out of the products
             const double th = 2.0 * M_PI * (double)s * (double)G / (double)N;
@@ -480,15 +481,22 @@ struct IsdbtReceiver::Impl {
                     const auto ks = tmccCarriers(mode, pos, diff);
                     // soft bit values: a flip of the carrier's sign between consecutive symbols is a 1
                     b[0] = 0;
-                    for (int n = 1; n < H; n++) {
-                        double num = 0, den = 0;
-                        for (int k : ks) {
-                            const cf32 a = spec[(size_t)n][(size_t)(k + s + R)], c = spec[(size_t)(n - 1)][(size_t)(k + s + R)];
-                            num += (a * std::conj(c) * unturn).real();
-                            den += std::abs(a) * std::abs(c);
+                    std::fill(num.begin(), num.end(), 0.0); std::fill(den.begin(), den.end(), 0.0);
+                    const float ur = unturn.real(), ui = unturn.imag();
+                    for (int k : ks) {   // carrier by carrier: each value is the new one once and the old one once, its magnitude is worked out once
+                        const size_t j = (size_t)(k + s + R);
+                        cf32 c = spec[0][j];
+                        float mc = std::sqrt(std::norm(c));
+                        for (int n = 1; n < H; n++) {
+                            const cf32 a = spec[(size_t)n][j];
+                            const float ma = std::sqrt(std::norm(a));
+                            const float pr = a.real() * c.real() + a.imag() * c.imag(), pi = a.imag() * c.real() - a.real() * c.imag();
+                            num[(size_t)n] += pr * ur - pi * ui;
+                            den[(size_t)n] += ma * mc;
+                            c = a; mc = ma;
                         }
-                        b[(size_t)n] = den > 0 ? (float)(-num / den) : 0.f;
                     }
+                    for (int n = 1; n < H; n++) b[(size_t)n] = den[(size_t)n] > 0 ? (float)(-num[(size_t)n] / den[(size_t)n]) : 0.f;
                     if (tryDecode(b, H, s, pos, diff)) return true;
                 }
             }

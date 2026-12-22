@@ -3,6 +3,7 @@
 
 // ARDOP frame layer (see ardop_proto.h).
 #include "dect2/ardop/ardop_proto.h"
+#include <mutex>
 #include <algorithm>
 #include <cstring>
 
@@ -136,7 +137,8 @@ void rsAppend(std::vector<uint8_t>& block, int n) {
     const int d = (int)block.size(), kk = 255 - n;
     if (d > kk || n < 1) return;
     static std::vector<uint8_t> cache[129];
-    if (n <= 128 && cache[n].empty()) cache[n] = genPoly(n);
+    static std::once_flag once[129];
+    if (n <= 128) std::call_once(once[n], [&] { cache[n] = genPoly(n); });
     const std::vector<uint8_t> g = n <= 128 ? cache[n] : genPoly(n);
     std::vector<uint8_t> u((size_t)kk, 0), rem((size_t)n, 0);
     for (int i = 0; i < d; i++) u[(size_t)(kk - d + i)] = block[(size_t)i];

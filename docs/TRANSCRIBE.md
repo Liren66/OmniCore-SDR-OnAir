@@ -3,7 +3,7 @@
 > **Off until you turn it on, and no speech model is included.** OnAir SDR downloads one only when you click, or reads a file you put in the models folder.
 
 OnAir can turn what is said on a voice channel into text while you listen, keep it, and tie it to the aircraft on the map. The speech engine
-(whisper.cpp, MIT) runs **on your computer**: the audio never leaves it. Open it from **View > Transcripts**. The airband screen shows the last
+(whisper.cpp, MIT) runs **on your computer**: the audio never leaves it. Open it from **Decode > Transcripts**. The airband screen shows the last
 calls as **live captions**; **ADS-B** shows the calls that name the selected aircraft in a **Voice (radio calls)** section.
 
 ## Privacy: read this first
@@ -19,7 +19,7 @@ calls as **live captions**; **ADS-B** shows the calls that name the selected air
 
 ## Set up
 
-1. **View > Transcripts**, then **Settings and speech model**.
+1. **Decode > Transcripts**, then **Settings and speech model**.
 2. Tick **Transcribe speech**.
 3. Get a model, one of two ways:
    - **Download speech model:** `tiny.en` (75 MB), `base.en` (142 MB) or `small.en` (466 MB). A confirmation names the file and the address. OnAir asks
@@ -73,7 +73,7 @@ ISDB-T, DTMB, analogue, MAC), amateur voice (SSB/FM, QO-100), and the digital vo
 voice codec. Marine VHF and airband keep their own transcripts (above). **Encrypted traffic is never decoded.** It uses the same offline speech
 engine and model; nothing is sent anywhere, and nothing is written to the transcripts file.
 
-- **Off until you turn it on:** *View > Transcripts > Settings > Auto subtitles (captions) > Make captions*, then tick the modes. In the TV panel
+- **Off until you turn it on:** *Decode > Transcripts > Settings > Auto subtitles (captions) > Make captions*, then tick the modes. In the TV panel
   and next to the audio controls there is also an **auto captions** tick for the mode you are in.
 - **Where they show:** over the picture for TV modes; in a small caption window (movable, closes = that mode off) for the radio modes. The window
   has **Save SRT / Save VTT**.

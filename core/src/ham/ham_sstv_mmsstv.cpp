@@ -13,6 +13,7 @@
 //   title:  [ver>=1: int type, [v2 colVert], 4 colours, [v3 and type 4: string sound], (type 3: bitmap)]
 //   picture:[ver>=1: int type, [v2 shape], [v4 adjust], [v5 transPoint], (type != 0: bitmap), (shape 5: polygon)]
 //   bitmap: int w, int h, (w and h != 0: a BMP file)    string: int length, bytes
+#include "dect2/common/incognito.h"
 #include "dect2/ham/ham_sstv_mmsstv.h"
 #include <algorithm>
 #include <cctype>
@@ -136,7 +137,7 @@ MmsstvImport importMmsstvTemplate(const uint8_t* data, size_t size, int w, int h
         const int x1 = std::min(it.x1, it.x2), x2 = std::max(it.x1, it.x2), y1 = std::min(it.y1, it.y2), y2 = std::max(it.y1, it.y2);
         if (cmd == CM_LINE) { note("line skipped (no line layer in the editor)"); continue; }
         if (cmd == CM_BOX || cmd == CM_BOXS) {
-            Layer l; l.kind = Layer::Image; l.x = X(x1); l.y = Y(y1); l.w = std::max(1, X(x2 - x1)); l.h = std::max(1, Y(y2 - y1));
+            Layer l; l.kind = Layer::Image; l.x = X(x1); l.y = Y(y1); l.w = std::max(1, X(x2 - x1)); l.h = std::max(1, Y(y2 - y1)); l.adj.fit = PicAdj::Stretch;
             l.borderW = std::max(1, std::min(100, X(it.lineWidth))); l.borderColor = rgb(it.lineColor);
             out.layout.layers.push_back(l);
             note("box imported as a border-only picture layer (fill and line style not kept)");
@@ -216,7 +217,7 @@ MmsstvImport importMmsstvTemplate(const uint8_t* data, size_t size, int w, int h
             }
             if (r.bad) { note("picture item cut off"); break; }
             if (type == 0 || bmp.empty()) { note("placeholder for the live picture skipped"); continue; }
-            Layer l; l.kind = Layer::Image; l.x = X(x1); l.y = Y(y1); l.w = std::max(1, X(x2 - x1)); l.h = std::max(1, Y(y2 - y1));
+            Layer l; l.kind = Layer::Image; l.x = X(x1); l.y = Y(y1); l.w = std::max(1, X(x2 - x1)); l.h = std::max(1, Y(y2 - y1)); l.adj.fit = PicAdj::Stretch;
             if (it.lineStyle != -1 && it.lineWidth > 0) { l.borderW = std::min(100, X(it.lineWidth)); l.borderColor = rgb(it.lineColor); }
             if (shape != 0) note("picture shape " + std::to_string(shape) + " drawn as a plain rectangle");
             out.pictures.push_back({(int)out.layout.layers.size(), std::move(bmp)});
@@ -242,7 +243,7 @@ int writeMmsstvPictures(MmsstvImport& imp, const std::string& dir, const std::st
     for (const MmsstvPicture& p : imp.pictures) {
         if (p.layerIndex < 0 || (size_t)p.layerIndex >= imp.layout.layers.size()) continue;
         const std::string path = dir + "/" + prefix + std::to_string(p.layerIndex) + ".bmp";
-        std::ofstream f(path, std::ios::binary);
+        dect2::SaveStream f(path, std::ios::binary);
         if (!f) continue;
         f.write((const char*)p.bmp.data(), (std::streamsize)p.bmp.size());
         if (!f) continue;

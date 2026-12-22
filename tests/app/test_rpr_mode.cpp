@@ -35,7 +35,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "rprTuning()") && has(modes, "case 901: return makeRprSynth") && has(modes, "case 900: return rprSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 900) { rxRpr_.feed(x, n); return; }") && has(eng, "case 900: rxRpr_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 900) { rxRpr_.feed(x, n); return; }") && has(eng, "case 900: f(rxRpr_); break;"), "engine feed and reset");
     const std::string doc = readFile("docs/rpr.md");
     CHECK(has(doc, "physical layer") && has(doc, "not public") && has(doc, "needs a recording"), "the help page says physical layer only and names the limit");
     const std::string ui = readFile("app/rpr/rpr_ui.cpp");

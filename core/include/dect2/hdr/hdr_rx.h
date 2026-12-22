@@ -48,7 +48,8 @@ private:
 };
 
 ModeTuning hdrTuning();                      // FM (the default); AM below 30 MHz takes the rates of hdrSampleRate()
-constexpr double kHdrFmMinRate = 1500000;   // the FM receiver needs the 400 kHz of both digital sidebands and room for the filters
+constexpr double kHdrFmMinRate = 400000;    // the FM receiver needs both digital sidebands: they end 198.4 kHz either side of the station
+constexpr double kHdrFmWideRate = 1500000;  // the rate of one station's channel when the whole span is decoded (wide_modes.cpp)
 constexpr double kHdrAmMinRate = 200000;    // the AM receiver needs +-15 kHz; the resampler takes any rate from here
 double hdrSampleRate(double mhz);           // the rate to ask the radio for: AM (below 30 MHz) 1 Msps, FM the tuning table's 2 Msps
 double hdrMinSampleRate(double mhz);        // the least rate that works there (AM kHdrAmMinRate, FM kHdrFmMinRate)

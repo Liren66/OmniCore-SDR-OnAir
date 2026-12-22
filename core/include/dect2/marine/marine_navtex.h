@@ -47,13 +47,21 @@ public:
     uint64_t validChars() const { return validChars_; }     // code words with four marks seen while locked
     uint64_t badChars() const { return badChars_; }
     void flush();                                            // finish a message in progress as incomplete
+    // the message being received, as far as it has come (for showing it live): its header once it has four characters, and the body so far
+    bool inMessage() const { return mstate_ == 2 || (mstate_ == 1 && !hdr_.empty()); }
+    const std::string& liveHeader() const { return hdr_; }
+    const std::string& liveBody() const { return body_; }
 private:
     struct Slot { uint8_t code = 0; bool valid = false; uint8_t bit[7] = {}; float conf[7] = {}; uint64_t endBit = 0; };
     void onChar(const Slot& s);
     void process(bool force);
     void emitChar(int ch, bool err);
     void finish(bool complete);
-    bool combine(const Slot& a, const Slot& b, uint8_t& code) const;
+    // sure: the two copies agree, or the code word is clearly better than the next one
+    // idle: the pair is the idle signal sent between messages (its two halves are different code words)
+    bool combine(const Slot& a, const Slot& b, uint8_t& code, bool& sure, bool& idle) const;
+    void noteToken(bool idle, size_t bodyBefore);
+    bool endsLikeNnnn() const;
 
     bool invert_;
     MsgCb cb_;
@@ -80,6 +88,10 @@ private:
     int mstate_ = 0;                   // 0 outside, 1 header, 2 body
     std::string tail_;                 // last four characters, raw
     std::string hdr_, body_;
+    static constexpr int kIdleWin = 10;
+    uint32_t idleMask_ = 0;            // the last kIdleWin characters of the body: bit set = the idle signal
+    size_t bodyAt_[kIdleWin] = {};     // the body's length before each of them, the newest first
+    size_t idleFrom_ = std::string::npos;   // where the body was when the idle signal began: what follows is noise
 };
 
 } // namespace marine

@@ -3,6 +3,7 @@
 
 // TETRA test signal (tetra_gen.h).
 #include "dect2/tetra/tetra_gen.h"
+#include "dect2/tetra/tetra_sds.h"
 #include "dect2/tetra/tetra_teds.h"
 #include "dect2/common/stable_random.h"
 #include "dect2/cell/cell_dsp.h"
@@ -13,7 +14,7 @@
 
 namespace dect2 {
 
-int tetraTestCells(int scene) { return scene == 1 ? 2 : 1; }   // scene 3: one cell (and the QAM carrier, made apart)
+int tetraTestCells(int scene) { return scene == 1 ? 2 : 1; }   // scene 3: one cell (and the QAM carrier, made apart); scene 4: one cell
 
 namespace {
 
@@ -30,6 +31,11 @@ TetraCellCfg tetraTestCell(int scene, int index) {
     tetra::Sysinfo& s = c.si;
     s.band = 3; s.duplex = 0; s.reverse = false; s.numScch = 0; s.msTxPwrMax = 4; s.rxLevAccessMin = 3; s.accessParam = 7; s.dlTimeout = 6;
     s.cckFlag = false; s.optFlag = 3; s.subscriberClass = 0xFFFF;
+    if (scene == 4) {   // text messages: the clear cell of scene 1 with the SDS of tetraTestSds()
+        c = tetraTestCell(1, 1);
+        c.sds = tetra::tetraTestSds();
+        return c;
+    }
     if (scene == 3) {   // TEDS: the scene 0 cell, announcing pi/8-D8PSK and 25 / 50 kHz QAM, timeslot 3 in pi/8-D8PSK
         c = tetraTestCell(0, 0);
         c.tedsServices = true; c.tedsD8psk = true; c.tedsQamMask = 3; c.d8pskTs = 3;
@@ -100,6 +106,25 @@ TetraWideCell tetraWideCell(int index, int count, double rateHz) {
 
 namespace tetra {
 
+const char* const kTetraTestSdsText[4] = {
+    "\xC5\x81\xC3\xB3\x64\xC5\xBA, most 3",                       // Lodz with its Polish letters, ISO 8859-2
+    "\xD0\x9F\xD0\xBE\xD0\xB6\xD0\xB0\xD1\x80 5",             // Russian "fire 5", ISO 8859-5
+    "ROAD SHUT AT KM 12",
+    "Fire alarm at depot 3, all units respond",
+};
+
+std::vector<Bits> tetraTestSds() {
+    std::vector<Bits> v;
+    v.push_back(buildSdsTlText(2004001, 1, 2, {0xA3, 0xF3, 0x64, 0xBC, 0x2C, 0x20, 0x6D, 0x6F, 0x73, 0x74, 0x20, 0x33}));
+    v.push_back(buildSdsTlText(2004002, 2, 5, {0xBF, 0xDE, 0xD6, 0xD0, 0xE0, 0x20, 0x35}));
+    for (Bits& b : buildSdsUdhText(2004003, 3, 77, 1, {{'R', 'O', 'A', 'D', ' ', 'S', 'H', 'U', 'T', ' '}, {'A', 'T', ' ', 'K', 'M', ' ', '1', '2'}})) v.push_back(std::move(b));
+    Bits ud;                                                     // the text SDU of PID 0x82 without its SDS-TL header: no timestamp, 7-bit alphabet
+    for (int i = 0; i < 8; i++) ud.push_back(0);
+    for (uint8_t o : packSds7bit(kTetraTestSdsText[3])) for (int i = 7; i >= 0; i--) ud.push_back((uint8_t)((o >> i) & 1));
+    for (Bits& b : buildSdsConcat(2004004, true, 9, 300, 0x82, ud, 12)) v.push_back(std::move(b));
+    return v;
+}
+
 namespace {
 // The cell's SYSINFO in multiframe mn: a TEDS cell's optional field is the extended services broadcast, section 1 in odd multiframes,
 // section 2 in even ones
@@ -146,6 +171,12 @@ Bits cellSlot(const TetraCellCfg& c, uint32_t abs) {
     }
     Bits t1;
     if (tn == 1 && fn == 1) t1 = macBroadcastResource(mleNwrkBroadcast(c.nwrk), 268, 0);
+    else if (tn == 1 && (fn % 4) == 3 && !c.sds.empty()) {   // a clear SDS: MLE protocol discriminator 2 (CMCE), then the D-SDS-DATA
+        Bits mle = {0, 1, 0};
+        const Bits& pdu = c.sds[((size_t)(mn - 1) * 4 + (size_t)fn / 4) % c.sds.size()];
+        mle.insert(mle.end(), pdu.begin(), pdu.end());
+        t1 = macBroadcastResource(mle, 268, 0);
+    }
     else if (tn == 1 && (fn == 5 || fn == 11) && c.encryptedSignalling) { Bits fake(120, 0); t1 = macBroadcastResource(fake, 268, 1, abs); }
     else t1 = macNullPdu(268);
     split(encodeChannel(t1, kSchF, scr), a, b);

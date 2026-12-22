@@ -18,7 +18,7 @@ static std::vector<float> burst(int code, double center, double noise, unsigned 
     uint8_t s[15];
     rsidEncode(code, s);
     std::mt19937 g(seed);
-    std::normal_distribution<float> nd(0, (float)noise);
+    std::normal_distribution<float> nd(0, 1);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
     std::vector<float> out;
     double ph = 0, t = 0;
     const double start = 0.3, dur = 15 * symSec, end = start + dur + 0.4;
@@ -29,7 +29,7 @@ static std::vector<float> burst(int code, double center, double noise, unsigned 
             ph += 2 * M_PI * (base + s[k] * sp) / fs;
             v = 0.4f * (float)std::sin(ph);
         }
-        out.push_back(v + (noise > 0 ? nd(g) : 0.f));
+        out.push_back(v + (noise > 0 ? nd(g) * (float)noise : 0.f));
         t += 1 / fs;
     }
     return out;

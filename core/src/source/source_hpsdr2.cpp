@@ -6,10 +6,12 @@
 // the transmit side (DUC packets) is never sent and PTT is only read. Untested on real hardware (see docs/OPENHPSDR-P2.md).
 //
 // All packets are UDP and start with a 32-bit big endian sequence number. The radio listens on its base port (1024: discovery and the General
-// packet) and base+1 (DDC specific), base+3 (high priority from the PC); this client tells it in the General packet which ports on this computer
-// it sends to (they are ephemeral, so a second program or a test radio on the same computer does not clash):
+// packet) and base+1 (DDC specific), base+3 (high priority from the PC). It sends everything back to the address and port the PC's packets came
+// from, from its own fixed ports: base+1 the high priority status, base+11 (1035) the DDC0 samples. So this client sends and receives on ONE
+// socket and tells the packets apart by the radio port they come from (#939: with separate receive sockets nothing ever arrived):
 //   discovery  PC->radio, 60 bytes, byte 4 = 2.  Reply: byte 4 = 2 idle / 3 busy, MAC at 5..10, board at 11, protocol version 12, firmware 13, ADCs 20.
-//   general    PC->radio, 60 bytes: the ports to use, byte 37 = 8 (frequencies are phase words).
+//   general    PC->radio, 60 bytes: the port fields left 0 (the radio's defaults), byte 37 = 8 (frequencies are phase words), byte 38 = 1 (the
+//              hardware timer).
 //   DDC spec.  PC->radio, 1444 bytes: ADC count, DDC enable bits (byte 7), per DDC (6 bytes from 17): ADC, rate in kHz (16 bit), 0, bits per sample (24).
 //   high prio. PC->radio, 1444 bytes: byte 4 bit 0 = run; the DDC phase words from byte 9 (4 bytes each, f * 2^32 / 122.88 MHz); ADC0 step attenuator byte 1443.
 //              Sent every 100 ms: the radio stops its stream when they stop.
@@ -89,18 +91,12 @@ std::string hpsdr2Detail(const Hpsdr2Info& i) {
     return d;
 }
 
-std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq, int basePort, int statusPort, int ddcPort) {
-    std::vector<unsigned char> b(60, 0);
+std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq) {
+    std::vector<unsigned char> b(60, 0);   // the port fields (5..22) stay 0: the radio's own default ports
     put32(b.data(), seq);
     b[4] = 0;
-    put16(&b[5], (unsigned)(basePort + 1));   // DDC specific
-    put16(&b[7], (unsigned)(basePort + 2));   // DUC specific
-    put16(&b[9], (unsigned)(basePort + 3));   // high priority from the PC
-    put16(&b[11], (unsigned)statusPort);      // high priority status to the PC
-    put16(&b[13], (unsigned)(basePort + 4));  // DDC audio
-    put16(&b[15], (unsigned)(basePort + 5));  // DUC I/Q
-    put16(&b[17], (unsigned)ddcPort);         // DDC0 I/Q to the PC
-    b[37] = 0x08;                             // frequencies are phase words
+    b[37] = 0x08;   // frequencies are phase words
+    b[38] = 0x01;   // the hardware timer on
     return b;
 }
 
@@ -161,7 +157,7 @@ sock_t openUdp(int& port, bool bindEphemeral) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(s, (const sockaddr*)&a, sizeof a) != 0) { sockClose(s); return kBadSock; }
+    if (dect2::netgate::bind(s, (const sockaddr*)&a, sizeof a) != 0) { sockClose(s); return kBadSock; }
     sockaddr_in got{};
     socklen_t gl = sizeof got;
     if (getsockname(s, (sockaddr*)&got, &gl) == 0) port = ntohs(got.sin_port);
@@ -194,7 +190,7 @@ bool resolveHost(const std::string& host, int port, sockaddr_in& out) {
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return false;
+    if (dect2::netgate::resolve(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return false;
     memcpy(&out, res->ai_addr, sizeof out);
     freeaddrinfo(res);
     return true;
@@ -297,18 +293,15 @@ protected:
             openFailure_ = OpenFailure::Retry;
             return false;
         }
-        int sp = 0, dp = 0;
-        stSock_ = openUdp(sp, true);
-        ddcSock_ = openUdp(dp, true);
-        if (stSock_ == kBadSock || ddcSock_ == kBadSock) {
+        int unused = 0;
+        sock_ = openUdp(unused, true);   // sends the control packets and receives what the radio sends back to it
+        if (sock_ == kBadSock) {
             DIAG_ERROR(481938, "OnAir SDR could not open the UDP ports it needs to receive from the OpenHPSDR radio, so it is not opened.");
             err = "cannot open a UDP port to receive from the radio";
             closeSockets();
             openFailure_ = OpenFailure::Final;
             return false;
         }
-        statusPort_ = sp;
-        ddcPort_ = dp;
         configure(s, err, false);
         std::string warn;
         err = rate_ < s.sampleRate * 0.97 ? "this radio streams up to 1.536 Msps, less than the channel asks for" : "";
@@ -334,12 +327,11 @@ protected:
         gen.sin_port = htons((uint16_t)port_);
         dd.sin_port = htons((uint16_t)(port_ + 1));
         hp.sin_port = htons((uint16_t)(port_ + 3));
-        int unused = 0;
-        const sock_t tx = openUdp(unused, true);
+        const sock_t tx = sock_;
         if (tx == kBadSock) return;
         uint32_t gseq = 0, dseq = 0, hseq = 0;
         auto sendAll = [&](bool run) {
-            const auto g = hpsdr2GeneralPacket(gseq++, port_, statusPort_, ddcPort_);
+            const auto g = hpsdr2GeneralPacket(gseq++);
             sockSendTo(tx, g.data(), g.size(), gen);
             const auto d = hpsdr2DdcSpecificPacket(dseq++, info_.adcs, 1u, (int)std::lround(rate_ / 1000.0));
             sockSendTo(tx, d.data(), d.size(), dd);
@@ -363,11 +355,15 @@ protected:
                 DIAG_ERROR(481945, "The OpenHPSDR radio at %s:%d sent no samples for 3 seconds (network cable, firewall blocking UDP, or another program took the radio), so the receiver is opened again.", host_.c_str(), port_);
                 break;
             }
-            const int r = waitReadable(ddcSock_, stSock_, 50);
-            if (r & 1) {
-                const long long n = recv(ddcSock_, (char*)b, sizeof b, 0);
+            if (!waitReadable(tx, tx, 50)) continue;
+            sockaddr_in from{};
+            socklen_t fl = sizeof from;
+            const long long n = recvfrom(tx, (char*)b, sizeof b, 0, (sockaddr*)&from, &fl);
+            if (n <= 0 || from.sin_addr.s_addr != radio_.sin_addr.s_addr) continue;
+            const int fromPort = ntohs(from.sin_port);
+            if (fromPort == port_ + kDdc0Offset) {
                 uint32_t seq = 0;
-                if (n > 0 && hpsdr2ParseIq(b, (size_t)n, seq, iq)) {
+                if (hpsdr2ParseIq(b, (size_t)n, seq, iq)) {
                     lastData = std::chrono::steady_clock::now();
                     if (haveSeq && seq != expect) {
                         const uint32_t gap = seq - expect;
@@ -382,12 +378,10 @@ protected:
                     expect = seq + 1;
                     push(iq.data(), iq.size());
                 }
-            }
-            if (r & 2) {
-                const long long n = recv(stSock_, (char*)b, sizeof b, 0);
+            } else if (fromPort == port_ + 1) {   // high priority status
                 bool ptt = false;
                 int ov = 0;
-                if (n > 0 && hpsdr2ParseStatus(b, (size_t)n, ptt, ov)) {
+                if (hpsdr2ParseStatus(b, (size_t)n, ptt, ov)) {
                     overload_ = ov;
                     if (ov) DIAG_EVERY(481959, 5, "The OpenHPSDR radio reports an ADC overload (ADC bits %d): lower the gain or add attenuation.", ov);
                 }
@@ -395,7 +389,6 @@ protected:
         }
         const auto h = hpsdr2HighPriorityPacket(hseq++, false, hz_.load(), att_.load());
         sockSendTo(tx, h.data(), h.size(), hp);
-        sockClose(tx);
     }
 
 public:
@@ -403,16 +396,15 @@ public:
 
 private:
     void closeSockets() {
-        if (stSock_ != kBadSock) sockClose(stSock_);
-        if (ddcSock_ != kBadSock) sockClose(ddcSock_);
-        stSock_ = ddcSock_ = kBadSock;
+        if (sock_ != kBadSock) sockClose(sock_);
+        sock_ = kBadSock;
     }
+    static constexpr int kDdc0Offset = 11;   // DDC0 samples come from base + 11 (1035)
     std::string host_;
     int port_;
     sockaddr_in radio_{};
     Hpsdr2Info info_;
-    sock_t stSock_ = kBadSock, ddcSock_ = kBadSock;
-    int statusPort_ = 0, ddcPort_ = 0;
+    sock_t sock_ = kBadSock;
     std::atomic<double> hz_{0};
     std::atomic<int> att_{0};
     std::atomic<int> overload_{0};

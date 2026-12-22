@@ -24,13 +24,63 @@ const Sym kTable[] = {
     {"---...", ":"}, {"-.-.-.", ";"}, {"-....-", "-"}, {"..--.-", "_"}, {".-..-.", "\""}, {"...-..-", "$"}, {".--.-.", "@"},
     {".-.-.", "<AR>"}, {"...-.-", "<SK>"}, {"-...-", "<BT>"}, {"-.--.", "<KN>"}, {".-...", "<AS>"}, {"........", "<HH>"},
     {"...---...", "<SOS>"}, {"-.-.-", "<KA>"}, {"...-.", "<VE>"},
+    // the ITU-R M.1677-1 extension letters in use for European languages (a and a-grave share the code of a-acute and a-ring; o-stroke that of o-umlaut)
+    {".-.-", "\xC3\xA4"}, {".--.-", "\xC3\xA1"}, {"..-..", "\xC3\xA9"}, {"--.--", "\xC3\xB1"}, {"---.", "\xC3\xB6"}, {"..--", "\xC3\xBC"},
+    {"----", "ch"},
+    // Checked against Wikipedia "Morse code" (A-umlaut .-.-, A-ring/A-grave .--.-, E-acute ..-.., N-tilde --.--, O-umlaut ---., U-umlaut ..--, CH ----) and
+    // "Prosigns for Morse code" (BK -...-.-, CL -.-..-..). The inverted exclamation mark is not in ITU-R M.1677-1; its code is an unofficial one, not verified from a public source.
+    // punctuation and prosigns in common use that the list above lacks
+    {"--...-", "\xC2\xA1"}, {"-...-.-", "<BK>"}, {"-.-..-..", "<CL>"},
 };
-} // namespace
 
-const char* decodeSymbol(const std::string& code) {
-    for (const Sym& s : kTable) if (code == s.code) return s.text;
+// Greek, Cyrillic and Wabun tables checked against Wikipedia "Morse code for non-Latin alphabets" and "Wabun code" (numbers only). The Russian standard has no hard sign;
+// it is sent with the soft-sign code, so the --.-- used here for it is an extra, not a standard value.
+// the national sets: a letter code that differs from the Latin one. Figures, punctuation and prosigns stay those of the Latin table.
+const Sym kCyrillic[] = {
+    {".-", "\xD0\xB0"}, {"-...", "\xD0\xB1"}, {".--", "\xD0\xB2"}, {"--.", "\xD0\xB3"}, {"-..", "\xD0\xB4"}, {".", "\xD0\xB5"},
+    {"...-", "\xD0\xB6"}, {"--..", "\xD0\xB7"}, {"..", "\xD0\xB8"}, {".---", "\xD0\xB9"}, {"-.-", "\xD0\xBA"}, {".-..", "\xD0\xBB"},
+    {"--", "\xD0\xBC"}, {"-.", "\xD0\xBD"}, {"---", "\xD0\xBE"}, {".--.", "\xD0\xBF"}, {".-.", "\xD1\x80"}, {"...", "\xD1\x81"},
+    {"-", "\xD1\x82"}, {"..-", "\xD1\x83"}, {"..-.", "\xD1\x84"}, {"....", "\xD1\x85"}, {"-.-.", "\xD1\x86"}, {"---.", "\xD1\x87"},
+    {"----", "\xD1\x88"}, {"--.-", "\xD1\x89"}, {"--.--", "\xD1\x8A"}, {"-..-", "\xD1\x8C"}, {"-.--", "\xD1\x8B"}, {"..-..", "\xD1\x8D"},
+    {"..--", "\xD1\x8E"}, {".-.-", "\xD1\x8F"},
+};
+const Sym kGreek[] = {
+    {".-", "\xCE\xB1"}, {"-...", "\xCE\xB2"}, {"--.", "\xCE\xB3"}, {"-..", "\xCE\xB4"}, {".", "\xCE\xB5"}, {"--..", "\xCE\xB6"},
+    {"....", "\xCE\xB7"}, {"-.-.", "\xCE\xB8"}, {"..", "\xCE\xB9"}, {"-.-", "\xCE\xBA"}, {".-..", "\xCE\xBB"}, {"--", "\xCE\xBC"},
+    {"-.", "\xCE\xBD"}, {"-..-", "\xCE\xBE"}, {"---", "\xCE\xBF"}, {".--.", "\xCF\x80"}, {".-.", "\xCF\x81"}, {"...", "\xCF\x83"},
+    {"-", "\xCF\x84"}, {"-.--", "\xCF\x85"}, {"..-.", "\xCF\x86"}, {"----", "\xCF\x87"}, {"--.-", "\xCF\x88"}, {".--", "\xCF\x89"},
+};
+// Wabun (Japanese kana); ".." is the dakuten and "..--." the handakuten
+const Sym kWabun[] = {
+    {".-", "\xE3\x82\xA4"}, {".-.-", "\xE3\x83\xAD"}, {"-...", "\xE3\x83\x8F"}, {"-.-.", "\xE3\x83\x8B"}, {"-..", "\xE3\x83\x9B"},
+    {".", "\xE3\x83\x98"}, {"..-..", "\xE3\x83\x88"}, {"..-.", "\xE3\x83\x81"}, {"--.", "\xE3\x83\xAA"}, {"....", "\xE3\x83\x8C"},
+    {"-.--.", "\xE3\x83\xAB"}, {".---", "\xE3\x83\xB2"}, {"-.-", "\xE3\x83\xAF"}, {".-..", "\xE3\x82\xAB"}, {"--", "\xE3\x83\xA8"},
+    {"-.", "\xE3\x82\xBF"}, {"---", "\xE3\x83\xAC"}, {"---.", "\xE3\x82\xBD"}, {".--.", "\xE3\x83\x84"}, {"--.-", "\xE3\x83\x8D"},
+    {".-.", "\xE3\x83\x8A"}, {"...", "\xE3\x83\xA9"}, {"-", "\xE3\x83\xA0"}, {"..-", "\xE3\x82\xA6"}, {".-..-", "\xE3\x83\xB0"},
+    {"..--", "\xE3\x83\x8E"}, {".-...", "\xE3\x82\xAA"}, {"...-", "\xE3\x82\xAF"}, {".--", "\xE3\x83\xA4"}, {"-..-", "\xE3\x83\x9E"},
+    {"-.--", "\xE3\x82\xB1"}, {"--..", "\xE3\x83\x95"}, {"----", "\xE3\x82\xB3"}, {"-.---", "\xE3\x82\xA8"}, {".-.--", "\xE3\x83\x86"},
+    {"--.--", "\xE3\x82\xA2"}, {"-.-.-", "\xE3\x82\xB5"}, {"-.-..", "\xE3\x82\xAD"}, {"-..--", "\xE3\x83\xA6"}, {"-...-", "\xE3\x83\xA1"},
+    {"..-.-", "\xE3\x83\x9F"}, {"--.-.", "\xE3\x82\xB7"}, {".--..", "\xE3\x83\xB1"}, {"--..-", "\xE3\x83\x92"}, {"-..-.", "\xE3\x83\xA2"},
+    {".---.", "\xE3\x82\xBB"}, {"---.-", "\xE3\x82\xB9"}, {".-.-.", "\xE3\x83\xB3"}, {"..", "\xE3\x82\x9B"}, {"..--.", "\xE3\x82\x9C"},
+    {".--.-", "\xE3\x83\xBC"},
+};
+
+template <size_t N> const char* findIn(const Sym (&t)[N], const std::string& code) {
+    for (const Sym& s : t) if (code == s.code) return s.text;
     return nullptr;
 }
+} // namespace
+
+const char* decodeSymbol(const std::string& code, Charset cs) {
+    const char* t = nullptr;
+    if (cs == Charset::Cyrillic) t = findIn(kCyrillic, code);
+    else if (cs == Charset::Greek) t = findIn(kGreek, code);
+    else if (cs == Charset::Wabun) t = findIn(kWabun, code);
+    if (t) return t;
+    return findIn(kTable, code);
+}
+
+const char* decodeSymbol(const std::string& code) { return decodeSymbol(code, Charset::Latin); }
 
 std::string encodeSymbol(const std::string& tok) {
     std::string t = tok;
@@ -93,7 +143,7 @@ void Timing::push(bool on, double ms) {
     if (!locked()) {
         if (backlog_.size() > 400) backlog_.erase(backlog_.begin(), backlog_.begin() + 100);
         backlog_.push_back({on, ms});
-        if (on && ms >= 10) { marks_.push_back(ms); if (marks_.size() > 40) marks_.erase(marks_.begin()); }
+        if (on && ms >= minMarkMs()) { marks_.push_back(ms); if (marks_.size() > 40) marks_.erase(marks_.begin()); }
         estimate();
         if (locked()) replay();
         return;
@@ -157,12 +207,12 @@ void Timing::endChar() {
     for (const Ev& v : e) {
         if (!v.on) continue;
         code += v.ms < thr ? '.' : '-';
-        marks_.push_back(v.ms);
+        if (minDotMs <= 24 || v.ms >= minMarkMs()) marks_.push_back(v.ms);
     }
     while (marks_.size() > 30) marks_.erase(marks_.begin());
     if (code.empty()) return;
     estimate();
-    const char* t = code.size() <= 9 ? decodeSymbol(code) : nullptr;
+    const char* t = code.size() <= 9 ? decodeSymbol(code, charset) : nullptr;
     if (t) out_ += t; else { out_ += '*'; unknown_++; }
     chars_++;
     spaced_ = false;
@@ -182,7 +232,7 @@ void Timing::estimate() {
         if (n1) c1 = s1 / n1;
         if (n2) c2 = s2 / n2;
     }
-    auto clampDot = [](double d) { return std::max(24.0, std::min(240.0, d)); };   // 50 to 5 WPM
+    auto clampDot = [this](double d) { return std::max(minDotMs, std::min(240.0, d)); };   // down to 5 WPM
     const double was = dot_;
     auto changed = [&]() { if (was > 0 && std::fabs(dot_ - was) > 0.3 * was) { gaps_.clear(); charGap_ = 0; } };
     if (n1 && n2 && c2 / c1 >= 2.0) {
@@ -216,7 +266,7 @@ void Timing::estimate() {
 void Timing::resync() {
     if (replaying_) return;
     std::vector<double> mk;
-    for (const Ev& v : cur_) if (v.on && v.ms >= 10) mk.push_back(v.ms);
+    for (const Ev& v : cur_) if (v.on && v.ms >= minMarkMs()) mk.push_back(v.ms);
     const double was = dot_;
     const double wasDash = dash_;
     const std::vector<double> keep = marks_;

@@ -31,6 +31,7 @@ struct Settings {
     double prioritySec = 5;            // the priority channel is looked at this often (0: never)
     bool priorityOn = true;
     double stepKhz = 25;               // band scan step
+    std::vector<std::pair<double, double>> skipHz;   // #971: never stopped on (the Scan view's skip list: scannerSkipList)
 };
 
 inline constexpr size_t kMaxBandSteps = 5000;
@@ -79,6 +80,7 @@ public:
         m.hangSec = std::max(0.0, s.resumeSec);
         m.prioritySec = s.priorityOn ? std::max(0.0, s.prioritySec) : 0;
         m.settleSec = 0.3;
+        m.skipHz = s.skipHz;
     }
     // Memories of this mode. false: nothing to scan (every one locked out, or none). The caller tunes to target().
     bool startMemories(const std::vector<Mem>& mems, const Settings& s, double now) {

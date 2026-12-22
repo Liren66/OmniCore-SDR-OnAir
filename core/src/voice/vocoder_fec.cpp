@@ -87,7 +87,7 @@ FrameInfo AmbeProtector::process(const char fr[4][24], const uint8_t rel[4][24],
     for (int j = 0; j < 23; j++) { rx1 |= (uint32_t)(fr[1][j] & 1) << j; r1[j] = rel[1][j]; }
 
     const Book& bk = book();
-    const uint32_t d0 = (rx0 >> 13) & 0xFFF;
+    const uint32_t d0 = (rx0 >> 12) & 0xFFF;   // the data of the extended word (w24 = Golay (23,12) << 1 | parity): bits 23..12
     const uint32_t m0 = c1Mask(d0);
     const uint32_t x1 = rx1 ^ m0;
     bool bad = false;
@@ -161,6 +161,27 @@ FrameInfo FrameConcealer::step(const char* in, char* out, size_t n, bool bad, in
 
 void permuteReliability(const int perm[96], const uint8_t rel72[72], uint8_t rel[4][24]) {
     for (int i = 0; i < 96; i++) rel[i / 24][i % 24] = perm[i] >= 0 && perm[i] < 72 ? rel72[perm[i]] : 128;
+}
+
+void ambeData49(const char fr[4][24], uint8_t d[49]) {
+    int k = 0;
+    uint32_t d0 = 0;
+    for (int j = 23; j >= 12; j--) { d[k++] = (uint8_t)(fr[0][j] & 1); d0 = (d0 << 1) | (uint32_t)(fr[0][j] & 1); }
+    const uint32_t m = c1Mask(d0);
+    for (int j = 22; j >= 11; j--) d[k++] = (uint8_t)((fr[1][j] ^ (int)((m >> j) & 1)) & 1);
+    for (int j = 10; j >= 0; j--) d[k++] = (uint8_t)(fr[2][j] & 1);
+    for (int j = 13; j >= 0; j--) d[k++] = (uint8_t)(fr[3][j] & 1);
+}
+
+void ambeFrameFrom49(const uint8_t d[49], char fr[4][24]) {
+    uint32_t d0 = 0, d1 = 0;
+    for (int i = 0; i < 12; i++) { d0 = (d0 << 1) | (d[i] & 1u); d1 = (d1 << 1) | (d[12 + i] & 1u); }
+    const uint32_t w0 = golay24Encode(d0), w1 = golay23Encode(d1) ^ c1Mask(d0);
+    for (int j = 0; j < 24; j++) fr[0][j] = (char)((w0 >> j) & 1);
+    for (int j = 0; j < 23; j++) fr[1][j] = (char)((w1 >> j) & 1);
+    fr[1][23] = 0;
+    for (int i = 0; i < 11; i++) fr[2][10 - i] = (char)(d[24 + i] & 1);
+    for (int i = 0; i < 14; i++) fr[3][13 - i] = (char)(d[35 + i] & 1);
 }
 
 } // namespace dect2::voicefec

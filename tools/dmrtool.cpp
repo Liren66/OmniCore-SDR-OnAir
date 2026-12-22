@@ -11,6 +11,7 @@
 // Nothing is transmitted and no sound is played. `rx` prints the events as they happen (colour code, calls, messages) and a summary at the end.
 // `--voice` writes the vocoder bits of every voice burst, 29 bytes each: slot (1 or 2), position in the superframe (0 = A ... 5 = F), then the 216 bits
 // VS(215)..VS(0) in 27 bytes. The AMBE+2 vocoder is not part of this receiver: this is what a codec would be fed with.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dmr/dmr_eval.h"
 #include "dect2/dmr/dmr_gen.h"
 #include "dect2/dmr/dmr_proto.h"
@@ -148,7 +149,7 @@ static int cmdCheck(int argc, char** argv) {
         sig.generate(buf.data(), n);
         if (o.quant)
             for (size_t i = 0; i < n; i++) {
-                auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; };
+                auto q = [](float x) { return dect2::quant8(x); };
                 buf[i] = cf32(q(buf[i].real()), q(buf[i].imag()));
             }
         const auto a = std::chrono::steady_clock::now();

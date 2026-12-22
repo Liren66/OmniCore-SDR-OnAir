@@ -254,6 +254,11 @@ bool PlpDecoder::submit(PlpJob&& job) {
     return true;
 }
 
+void PlpDecoder::waitIdle() {
+    std::unique_lock<std::mutex> lk(mu_);
+    idle_.wait(lk, [&] { return (jobs_.empty() && !busy_) || stop_; });
+}
+
 bool PlpDecoder::poll(PlpResult& out) {
     std::lock_guard<std::mutex> lk(mu_);
     if (results_.empty()) return false;

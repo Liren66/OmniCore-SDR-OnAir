@@ -324,7 +324,14 @@ void streamsSection(App& a, const DvbsTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.frames);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(d.modcods.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.1f kbit/s", d.bps / 1e3);
-            ImGui::TableNextColumn(); if (d.decoded) ImGui::TextColored(pal::accent(), "decoded as TS");
+            ImGui::TableNextColumn();
+            if (d.decoded) {
+                ImGui::TextColored(pal::accent(), "decoded as TS");
+            } else if (!d.single && (d.content == "transport stream" || d.content.rfind("transport packets", 0) == 0)) {
+                ImGui::PushID(d.isi);
+                if (ImGui::SmallButton("Decode")) { a.engine.dvbs().setIsi(d.isi); a.engine.player().select(-1); }
+                ImGui::PopID();
+            }
         }
         ImGui::PopFont();
         ImGui::EndTable();
@@ -767,7 +774,7 @@ void tuner(App& a, bool& retune) {
 #else
                               "Direct3D 11 compute (Windows)",
 #endif
-                              gpuOk ? GpuLdpc::instance().deviceName() : "none usable");        ImGui::SameLine(0, 8 * gUi); gpuModeTick(a, "DVB-S/S2");
+                              gpuOk ? GpuLdpc::instance().deviceName() : "none usable");        sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Use GPU")).x, 8 * gUi); gpuModeTick(a, "DVB-S/S2");   // the next line when it does not fit ("Use GPL" was cut)
     }
     if (ch) saveState(a);
 }

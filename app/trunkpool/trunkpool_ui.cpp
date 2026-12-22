@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Multi-radio trunking: one radio on the control channel, the others retuned to the voice channels as grants arrive (core/src/trunkpool, docs/TRUNKING.md).
+// Receive > Multi-radio trunking: one radio on the control channel, the others retuned to the voice channels as grants arrive (core/src/trunkpool, docs/TRUNKING.md).
 // This file is the window, the App's receivers as the pool's radios (AppRx), and the feed from the P25 control channel. Receive only. Voice sound and
 // per-call audio need the user-installed vocoder add-on; without it the calls are still logged and a JSON file is kept for each. Encrypted calls are
 // never followed. The tick runs every frame from the window function, shut or not.
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "../app.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
 #include "state/receivers.h"
 #include "state/tune_worker.h"
-#include "ui/kit/mode_panel.h"
 #include "dect2/p25/trunk.h"
 #include "dect2/p25/p25_tel.h"
 #include "dect2/p25p2/p25p2_tel.h"
@@ -140,7 +141,7 @@ std::string readAll(const std::string& p) {
     std::stringstream ss; ss << f.rdbuf();
     return ss.str();
 }
-void writeAll(const std::string& p, const std::string& t) { std::ofstream f(std::filesystem::u8path(p), std::ios::binary); f << t; }
+void writeAll(const std::string& p, const std::string& t) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << t; }
 
 tp::TrunkPool& pool() {
     if (!S.pool) {
@@ -458,10 +459,8 @@ void trunkPoolWindow(App& a) {
             ImGui::TextDisabled("%s", p.messages.back().c_str());
         }
     }
-    if (!modepanel::easyModeOn()) {
-        ImGui::Separator();
-        if (ImGui::CollapsingHeader(trw("Advanced##tp_adv"))) drawAdvanced(a);
-    }
+    ImGui::Separator();
+    if (typo::collapsingHeader(trw("Advanced##tp_adv"))) drawAdvanced(a);
     ImGui::End();
 }
 
@@ -586,7 +585,7 @@ void apply(App& a) {
 
 void section(App& a) {
     load();
-    if (!ImGui::CollapsingHeader(trw("One radio: control channel and calls together##t1"), ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!typo::collapsingHeader(trw("One radio: control channel and calls together##t1"), ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (!a.engine.running() || !modeKey(a.rx.standard)) {
         ImGui::TextDisabled("%s", tr("Start a P25, Motorola Type II, EDACS or MPT 1327 receiver on the control channel: the calls inside the capture are followed at the same time, with no second radio."));
         return;
@@ -626,7 +625,7 @@ void section(App& a) {
     }
     if (ImGui::Checkbox(tr("Record each call##t1_rec"), &G.record)) { save(); G.pushed.clear(); }
     if (G.record) { ImGui::SameLine(); kit::folderButton("t1rec", recordDir(modeKey(a.rx.standard))); }
-    if (!modepanel::easyModeOn() && a.rx.standard != kP25) {   // P25 has its own "simultaneous calls" beside its follower
+    if (a.rx.standard != kP25) {   // P25 has its own "simultaneous calls" beside its follower
         ImGui::SetNextItemWidth(120 * gUi);
         if (ImGui::SliderInt(tr("Voice slots (calls at once)##t1_slots"), &G.slots, 1, 8)) {
             save(); G.pushed.clear();

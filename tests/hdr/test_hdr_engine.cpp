@@ -84,6 +84,9 @@ int main() {
     run(1, -1000, 20);
     CHECK(hdrSampleRate(1.03) == 1e6 && hdrMinSampleRate(1.03) < 1e6 && hdrMinSampleRate(98.5) == hdrTuning().minSampleRate, "AM rates");
     run(3, -60, 20, hdrSampleRate(1.03));
+    run(0, 100, 20, 768e3);                                  // FM on narrow radios: one station is 400 kHz wide
+    run(0, 100, 20, 480e3);
+    run(0, 50, 20, 400e3);
     printf("hdr engine: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

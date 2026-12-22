@@ -21,3 +21,34 @@
 219666 retired: the automation library links without the diagnostics runtime, so this diagnostic was withdrawn before release
 481220 retired: committed with an invalid number on this branch, replaced before release
 474387 moved: PR 702 (ATSC 3.0 service change remux) reverted from integ-47 until its atsc3_remux test is fixed; returns with it in core/src/atsc3/atsc3_remux.cpp
+582240 retired: committed with an invalid number on this branch (ends in 0), replaced by 582243 before release
+602727 retired: DRM AAC stereo is now decoded (5.2), so the "stereo not supported" message is gone
+447755 retired: DVB-T2 inter-frame time interleaving is decoded in 5.2, so the "not implemented" message is gone
+915773 retired: the MMTP reader reports through its counters
+586203 retired: the MMTP reader reports through its counters
+195666 retired: the MMTP reader reports through its counters
+824801 retired: the MMTP reader reports through its counters
+902417 retired: the MMTP reader reports through its counters
+468293 retired: the MMTP reader reports through its counters
+561706 retired: the MMTP reader reports through its counters
+447247 retired: the MMTP reader reports through its counters
+815691 retired: the MMTP reader reports through its counters
+124932 retired: the MMTP reader reports through its counters
+340807 retired: the MMTP reader reports through its counters
+192662 retired: the MMTP reader reports through its counters
+383065 retired: the MMTP reader reports through its counters
+627515 retired: the MMTP reader reports through its counters
+314154 retired: the MMTP reader reports through its counters
+241141 retired: the MMTP reader reports through its counters
+939752 retired: the openHPSDR and HydraSDR drivers were written again
+366535 retired: the openHPSDR and HydraSDR drivers were written again
+490393 retired: the openHPSDR and HydraSDR drivers were written again
+595802 retired: the openHPSDR and HydraSDR drivers were written again
+593545 retired: the openHPSDR and HydraSDR drivers were written again
+566875 retired: the openHPSDR and HydraSDR drivers were written again
+854922 retired: the openHPSDR and HydraSDR drivers were written again
+239153 retired: the openHPSDR and HydraSDR drivers were written again
+138478 retired: the openHPSDR and HydraSDR drivers were written again
+390204 retired: the openHPSDR and HydraSDR drivers were written again
+512730 retired: the SimTX connect error took 512739 (512730 was not a valid code)
+320896 retired  core/src/source/source_plutosdr.cpp: libiio 1.x is used through its compatibility library now

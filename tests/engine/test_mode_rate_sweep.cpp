@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <string>
 #include <thread>
 #include <vector>
 #ifndef _WIN32
@@ -29,6 +31,7 @@ static int sweepMode(const ModeTuning& mt) {
     for (double rate : kRates) {
         printf("%s @ %.2f Msps\n", mt.id, rate / 1e6);
         fflush(stdout);
+        const auto begun = std::chrono::steady_clock::now();
         alarm(40);   // a hang at this rate: SIGALRM kills the child and the parent names the rate
         Engine e;
         DeviceInfo dev;
@@ -51,6 +54,7 @@ static int sweepMode(const ModeTuning& mt) {
             e.stop();
         }
         alarm(0);
+        printf("  %.2f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count());   // which generator or receiver is slow to start or stop
     }
     return 0;
 }
@@ -63,12 +67,38 @@ int main(int argc, char** argv) {
         return 2;
     }
     int bad = 0;
-    for (const ModeTuning* m : modes) {
-        fflush(stdout);
-        const pid_t pid = fork();
-        if (pid == 0) _exit(sweepMode(*m));
+    // three modes side by side (an engine plays its signal at the radio's speed, so a child mostly waits); each child writes into a file of its
+    // own, printed when it ends
+    struct Child { const ModeTuning* m; FILE* out; };
+    std::map<pid_t, Child> live;
+    for (size_t next = 0; next < modes.size() || !live.empty();) {
+        if (next < modes.size() && live.size() < 3) {
+            fflush(stdout);
+            FILE* out = tmpfile();
+            const pid_t pid = fork();
+            if (pid == 0) {
+                if (out) dup2(fileno(out), 1);
+                const int rc = sweepMode(*modes[next]);
+                fflush(stdout);
+                _exit(rc);
+            }
+            if (pid < 0) { printf("FAIL: mode %s: no child process\n", modes[next]->id); bad++; if (out) fclose(out); }
+            else live[pid] = {modes[next], out};
+            next++;
+            continue;
+        }
         int st = 0;
-        waitpid(pid, &st, 0);
+        const pid_t pid = wait(&st);
+        const auto it = live.find(pid);
+        if (it == live.end()) { if (pid < 0) break; continue; }
+        const ModeTuning* m = it->second.m;
+        if (FILE* out = it->second.out) {
+            rewind(out);
+            char buf[4096];
+            for (size_t n; (n = fread(buf, 1, sizeof buf, out)) > 0;) fwrite(buf, 1, n, stdout);
+            fclose(out);
+        }
+        live.erase(it);
         if (WIFSIGNALED(st)) { printf("FAIL: mode %s died with signal %d (SIGALRM = hang), see the last rate above\n", m->id, WTERMSIG(st)); bad++; }
         else if (WEXITSTATUS(st) != 0) { printf("FAIL: mode %s exit %d\n", m->id, WEXITSTATUS(st)); bad++; }
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Surprise me, rare catches, dossier and plain-English messages: see fun.h.
+// Rare catches, dossier and plain-English messages: see fun.h.
 #include "dect2/station/fun.h"
 #include "dect2/adsb/adsb_reg.h"
 #include "dect2/marine/marine_mmsi.h"
@@ -65,23 +65,6 @@ int squawkOf(const msgdb::Record& r) {
 }
 
 }  // namespace
-
-int surprise(const std::vector<SurpriseMode>& modes, uint32_t seed) {
-    uint64_t total = 0;
-    for (const SurpriseMode& m : modes) if (m.ready) total += m.heard ? 1 : 3;
-    if (!total) return -1;
-    // a few rounds of an LCG, so that neighbouring seeds (the clock) give unrelated picks
-    uint32_t x = seed;
-    for (int i = 0; i < 4; i++) x = x * 1664525u + 1013904223u;
-    uint64_t pick = (uint64_t)(x >> 8) % total;
-    for (size_t i = 0; i < modes.size(); i++) {
-        if (!modes[i].ready) continue;
-        const uint64_t w = modes[i].heard ? 1 : 3;
-        if (pick < w) return (int)i;
-        pick -= w;
-    }
-    return -1;
-}
 
 void RareWatcher::setKnownModes(const std::vector<std::string>& modes) {
     for (const std::string& m : modes) known_.insert(lower(m));

@@ -141,8 +141,8 @@ int main() {
         CHECK(starterPresets(0, lt).empty(), "nothing ticked: no presets");
         for (const Starter& s : starterPresets((1u << IntCount) - 1, lt)) CHECK(s.mhz > 0 && !s.name.empty(), "preset %s is complete", s.name.c_str());
     }
-    CHECK(goalBitsFor(1u << IntFm) == (1u << learn::GoalListen), "FM -> listen lessons");
-    CHECK((goalBitsFor(1u << IntShips) & (1u << learn::GoalTrack)) != 0, "ships -> tracking lessons");
+    CHECK(goalBitsFor(1u << IntFm) == (1u << learn::GoalListen), "FM -> listen");
+    CHECK((goalBitsFor(1u << IntShips) & (1u << learn::GoalTrack)) != 0, "ships -> tracking");
     CHECK(goalBitsFor(0) == 0, "no interests, no goals");
 
     // who gets the wizard

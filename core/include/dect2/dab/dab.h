@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace dect2 {
+namespace drm { class UsacExternalDecoder; }
 namespace dab {
 
 // ---- mode I geometry (samples at 2.048 Msps)
@@ -84,6 +85,7 @@ public:
     DabFicAnalysis ficAnalysis() const;       // every FIG heard in the fast information channel, raw and counted (decode with dabFigDecode)
     // Decode and play this sub-channel (-1 = none). A DMB video sub-channel goes to the DMB decoder, whose transport stream comes out of
     // the packet callback (24 ms of stream per call); the others go to DabAudio.
+    static constexpr int kAutoDabPlus = -2;   // first clear DAB+ service with a known sub-channel
     void select(int subId);
     int selected() const;
     DabAudio& audio();
@@ -140,6 +142,8 @@ public:
     // Which AAC decoder DAB+ uses: 0 faad2 for the streams with SBR when it is installed (FFmpeg cannot apply SBR to 960-sample frames), 1 FFmpeg, 2 faad2
     // for every stream when it is installed. Applies to the next service selected.
     static void setAacBackend(int mode);
+    // A dedicated platform AAC decoder (Android). Install before starting the receiver.
+    void setExternalAac(std::shared_ptr<drm::UsacExternalDecoder> decoder);
     void setVolume(float v);
     void setMuted(bool m);
     // Tests: receives every access unit with a good CRC (raw AAC frame) and its superframe header

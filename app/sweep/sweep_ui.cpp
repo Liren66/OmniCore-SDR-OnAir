@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The sweep scanner (View > Sweep scanner): a fast wideband sweep of a frequency range with a noise-floor measurement, a trace with the floor
+// The band survey (the Survey tab of the Scan view): a fast wideband sweep of a frequency range with a noise-floor measurement, a trace with the floor
 // and the detection threshold, a waterfall of the sweeps, and a log of the signals found. Click a signal to tune it. The sweep itself is in
 // core/src/sweep (docs/scanner.md); this file is the window and the worker thread.
+#include "dect2/common/exit_stop.h"
 #include "../d40/d40_ui.h"
+#include "../ui/typography.h"
 #include "dect2/common/thread_name.h"
 #include "../app.h"
 #include "dect2/sweep/sweep.h"
 #include "dect2/sweep/survey.h"
 #include "../gfx/gfx.h"
+#include "../gfx/heat_map.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -21,13 +24,14 @@ namespace {
 using namespace dect2::sweep;
 
 struct State {
+    int shown = -1000;   // the frame the tab was last drawn in
     // settings
     float fromMHz = 87.5f, toMHz = 108.f, binKHz = 25.f, dwellMs = 10.f, settleMs = 3.f, floorPct = 50.f, thrDb = 8.f, everySec = 0.f, gainDb = 30.f;
     bool autoSettle = true;
     int rateIdx = 1;    // 0 radio's best, 1 10 Msps, 2 5 Msps, 3 2.4 Msps (limited radios)
     int modeIdx = -1;
     // run state
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> cancel{false}, running{false};
     std::mutex mu;
     Sweep last, base;
@@ -86,6 +90,7 @@ void stopSweep() {
     if (S.th.joinable()) S.th.join();
     S.running = false;
 }
+const dect2::exitstop::AtExit gStop(stopSweep);
 
 void startSweep(App& a) {
     stopSweep();
@@ -148,7 +153,7 @@ void csvButtons(App& a) {
 // The band survey: the sweeps of one range kept over time (core/src/sweep/survey.cpp)
 void surveyPanel(App& a) {
     (void)a;
-    if (!ImGui::CollapsingHeader(trw("Band survey"))) return;
+    if (!typo::collapsingHeader(trw("Band survey"))) return;
     std::string err;
     std::lock_guard<std::mutex> l(S.mu);
     S.survey.setThreshold(S.thrDb);
@@ -202,7 +207,7 @@ void surveyPanel(App& a) {
             const double x0 = S.survey.startHz() / 1e6, x1 = S.survey.freqOf(B - 1) / 1e6;
             plt::SetupAxisLimits(plt::X1, x0, x1, plt::Cond_Always);
             plt::SetupAxisLimits(plt::Y1, 0, 1, plt::Cond_Always);
-            plt::PushColormap(0);
+            const plt::HeatColours colours;
             plt::PlotHeatmap("occ", g.data(), rws, cols, 0.f, 35.f, nullptr, plt::Point(x0, 0), plt::Point(x1, 1));
             plt::EndPlot();
         }
@@ -250,9 +255,10 @@ void surveyPanel(App& a) {
     }
 }
 
-void windowPanel(App& a) {
-    firstWindowSize(900 * gUi, 760 * gUi);
-    if (!ImGui::Begin(trw("Sweep scanner"), &a.sweepOpen)) { ImGui::End(); return; }
+} // namespace
+
+void surveyTab(App& a) {
+    S.shown = ImGui::GetFrameCount();
     const bool run = S.running.load();
     if (S.th.joinable() && !run) S.th.join();
     ImGui::BeginDisabled(run);
@@ -336,7 +342,7 @@ void windowPanel(App& a) {
             plt::SetupAxes("MHz", "");
             plt::SetupAxisLimits(plt::X1, sw.startHz / 1e6, sw.freqOf(sw.bins() - 1) / 1e6, plt::Cond_Always);
             plt::SetupAxisLimits(plt::Y1, 0, 1, plt::Cond_Always);
-            plt::PushColormap(0);
+            const plt::HeatColours colours;
             plt::PlotHeatmap("wf", hist.data(), rows, kHistCols, sw.floorOverallDb - 5, std::max(sw.floorOverallDb + 35.f, sw.floorOverallDb + 20.f), nullptr,
                              plt::Point(sw.startHz / 1e6, 0), plt::Point(sw.freqOf(sw.bins() - 1) / 1e6, 1));
             plt::EndPlot();
@@ -382,11 +388,8 @@ void windowPanel(App& a) {
         }
         ImGui::EndTable();
     }
-    ImGui::End();
 }
-} // namespace
 
-void sweepWindow(App& a) {
-    if (a.sweepOpen) windowPanel(a);
-    else if (S.running.load()) stopSweep();   // closing the window gives the radio back
+void sweepFrame(App&) {
+    if (S.running.load() && ImGui::GetFrameCount() > S.shown + 1) stopSweep();   // leaving the tab gives the radio back
 }

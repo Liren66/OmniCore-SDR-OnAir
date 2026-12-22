@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// View > Wireshark: one switch per mode. The work is in core (core/src/wirecap, docs/WIRESHARK-3.8.md); every switch is off until the user turns it on.
+// Server > Data feeds > Wireshark: one switch per mode. The work is in core (core/src/wirecap, docs/WIRESHARK-3.8.md); every switch is off until the user turns it on.
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../ui/typography.h"
 #include "dect2/wirecap/wire.h"
 #include <cstdio>
@@ -90,8 +91,7 @@ void wiresharkWindow(App& a) {
         return;
     }
     if (!a.wiresharkOpen) return;
-    ImGui::SetNextWindowSize(ImVec2(620 * gUi, 0), ImGuiCond_Appearing);
-    if (!ImGui::Begin(trw("Wireshark"), &a.wiresharkOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::wiresharkOpen)) { ImGui::End(); return; }
     auto& hub = wire::Hub::get();
     bool changed = false;
     ImGui::TextWrapped("%s", tr("Turn a mode on to get its packets in Wireshark: as a capture interface (\"OnAir SDR: ...\" in Wireshark's list) and as a pcapng file. Packets are passed on as received: what is encrypted on the air stays encrypted. Everything stays on this computer."));
@@ -131,7 +131,7 @@ void wiresharkWindow(App& a) {
         }
         ImGui::EndTable();
     }
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         char b[512];
         bool cfg = false;
         cfg |= ImGui::Checkbox(tr("Write pcapng files"), &gCfg.files);

@@ -22,7 +22,10 @@
 #include "dect2/source/iq_record.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/hdr/hdr_rx.h"
+#include "dect2/drm/drm_rx.h"
 #include "dect2/sonde/sonde_rx.h"
+#include "dect2/atv/atv_nbtv.h"
+#include "dect2/results/web_import.h"
 
 // the name of the built-in test signal in the source list: it follows the mode
 static std::string synthLabel(const App& a) {
@@ -250,7 +253,7 @@ void refreshDevices(App& a) {
     a.hackrfErr = err;
     a.hackrfErrHidden = false;
     a.usbHints = std::vector<std::string>();
-    if (std::none_of(a.devices.begin(), a.devices.end(), [](const DeviceInfo& d) { return d.isRadio(); }))
+    if (std::none_of(a.devices.begin(), a.devices.end(), [](const DeviceInfo& d) { return d.isRadio() && d.canReceive; }))
         a.usbHints = usbRadioHints();   // sound cards do not mean a USB radio was found
     for (auto& h : sdrplayApiHints()) a.usbHints.push_back(h);
     for (auto& h : limeLibraryHints()) a.usbHints.push_back(h);
@@ -321,11 +324,13 @@ void syncRadioSettings(App& a) {
         const size_t eq = item.find('=');
         if (eq != std::string::npos && eq > 0) a.tune.radio[radioUnescape(item.substr(0, eq))] = radioUnescape(item.substr(eq + 1));
     }
+    a.tune.radio.erase("gainsplit");   // Auto gain's split choice is never kept between runs (#870; older versions saved it)
 }
 void saveRadioSettings(const App& a) {
     if (a.radioKey.empty()) return;
     std::string v;
-    for (const auto& kv : a.tune.radio) v += (v.empty() ? "" : ";") + radioEscape(kv.first) + "=" + radioEscape(kv.second);
+    for (const auto& kv : a.tune.radio)
+        if (kv.first != "gainsplit") v += (v.empty() ? "" : ";") + radioEscape(kv.first) + "=" + radioEscape(kv.second);   // Auto gain's split is not saved (#870)
     plat::prefs().setS(a.radioKey.c_str(), v);
     plat::prefs().flush();
 }
@@ -376,6 +381,8 @@ void saveBiasTee(const App& a) {
 }
 double modeMinSampleRate(const App& a) {
     if (engineStd(a) == 23) return hdrMinSampleRate(a.freqMhz);   // HD Radio: AM needs far less than FM
+    if (engineStd(a) == 12 && a.freqMhz >= 30.0) return kDrmPlusMinRateHz;   // DRM+: the 100 kHz channel must fit
+    if (a.family == 8 && a.atvNbtv) return dect2::nbtvWidthHz(atvRasterFormat(a), atvRasterOpts(a));
     const double chan = a.tune.channelBwMhz > 0 ? a.tune.channelBwMhz : a.tune.bandwidthMhz;   // the signal's channel (a custom capture bandwidth is not it)
     return minSampleRateFor(engineStd(a), chan > 0 ? chan : kBw[a.bwIdx].mhz);
 }
@@ -383,8 +390,10 @@ double modeMinSampleRate(const App& a) {
 void applyBandwidth(App& a) {
     syncRadioSettings(a);   // the selected radio's own settings go with every start
     if (const std::string bc = biasContext(a); bc != a.biasCtx) { a.biasCtx = bc; loadBiasTee(a); }   // antenna power saved for this mode and radio
-    // HackRF Pro: the tuned centre is only exact at <= 10 Msps and at 20 Msps, so use 10 Msps (8 for narrow channels)
-    a.tune.sampleRate = kBw[a.bwIdx].mhz >= 7 ? 10e6 : 8e6;
+    // HackRF Pro: the tuned centre is only exact at <= 10 Msps and at 20 Msps, so use 10 Msps (8 for narrow channels). #955: the amateur widths
+    // (1 MHz down to 125 kHz) take 2 Msps, which every radio offers: at 8 Msps a 125 kHz channel was under 2 % of the capture, too narrow for
+    // the receiver to find it beside the centre, and the resampler did six times the work
+    a.tune.sampleRate = kBw[a.bwIdx].mhz >= 7 ? 10e6 : kBw[a.bwIdx].mhz >= 1.5 ? 8e6 : 2e6;
     {   // a radio that cannot reach that rate runs as fast as it can (the source picks the nearest rate it offers)
         const DeviceInfo& dv = a.devices[a.devIdx];
         // the DVB-T/T2 channel is natively 64/7 Msps per 8 MHz: a PlutoSDR can run exactly that, which saves the receiver its resampler (a sixth
@@ -448,11 +457,14 @@ void applyBandwidth(App& a) {
             a.tune.sampleRate = halowWantedRateHz(); a.tune.bandwidthMhz = halowWantedWidthMhz(); a.tune.basebandFilterHz = 0;
         } else if (mt->stdMode == 16 && a.freqMhz > 156.9 && a.freqMhz < 161.9) {   // AIS between the pairs: one capture for AIS 1 + 2 and 75 + 76 (message 27)
             a.tune.bandwidthMhz = 5.4; a.tune.sampleRate = 8e6; a.tune.basebandFilterHz = 7e6;
+        } else if (mt->stdMode == 12) {   // DRM: DRM+ (100 kHz) in the VHF bands, DRM30 below 30 MHz; the offset tuning keeps the DC spike outside it
+            a.tune.bandwidthMhz = drmChannelMhz(a.freqMhz);
         } else if (mt->stdMode == 15 && dect2::sondeIsLbandMhz(a.freqMhz)) {   // LMS6-1680: wide FSK (~170 kHz)
             a.tune.bandwidthMhz = 0.4; a.tune.sampleRate = 2e6; a.tune.basebandFilterHz = 0.4e6;
         }
         const DeviceInfo& dv = a.devices[a.devIdx];
-        if (dv.isGeneric()) a.tune.sampleRate = linkRateFor(dv, a.tune, a.tune.sampleRate, mt->stdMode == 23 ? hdrMinSampleRate(a.freqMhz) : mt->minSampleRate);
+        const double minRate = mt->stdMode == 23 ? hdrMinSampleRate(a.freqMhz) : mt->stdMode == 12 && a.freqMhz >= 30.0 ? kDrmPlusMinRateHz : mt->minSampleRate;
+        if (dv.isGeneric()) a.tune.sampleRate = linkRateFor(dv, a.tune, a.tune.sampleRate, minRate);
         if (const SubMode* sm = curSub(a)) { applySubModeSynth(a.tune.synth, *sm); applySubMode(a.engine, sm); }   // one protocol: only its decoder, only its test signal
     } else if (a.dabMode) {   // a DAB ensemble is 1.536 MHz wide: 2.048 Msps is the natural rate (RTL-SDR dongles do it too)
         a.tune.bandwidthMhz = 1.7; a.tune.sampleRate = 2.048e6; a.tune.basebandFilterHz = 1.75e6;
@@ -589,10 +601,38 @@ static void zoomIngest(App& a, double now, float dt) {
     a.zd.fitRange(a.wf.autoTrack, a.wf.minDb, a.wf.maxDb, a.wf.autoBelow, a.wf.autoSpan, lo, hi, now);
 }
 
+// An OnAir server as the radio (Engine::remoteActive): the app is the one that decides. Its mode and frequency go over the moment they change,
+// and again when the server's own status differs for a few seconds (a mode change there sets that mode's default frequency; another
+// listener may have tuned it).
+static void remoteSync(App& a) {
+    const std::shared_ptr<OnAirClient> rc = a.engine.remote();
+    static uint64_t epoch = 0;
+    static double sentHz = -1, tF = -10, tM = -10;
+    static int sentStd = -1;
+    static std::string sentSub;
+    if (!rc) return;
+    if (a.engine.startEpoch() != epoch) { epoch = a.engine.startEpoch(); sentHz = -1; sentStd = -1; sentSub.clear(); }   // a new connection
+    const double now = glfwGetTime();
+    const onairc::Status st = rc->status();
+    const int std_ = engineStd(a);
+    const SubMode* sm = curSub(a);
+    const std::string sub = sm ? sm->id : "";
+    if (std_ != sentStd || sub != sentSub || (st.valid && (st.family != std_ || st.sub != sub) && now - tM > 3)) {
+        rc->setMode(std_, sub);
+        sentStd = std_; sentSub = sub; tM = now;
+        sentHz = -1;   // the frequency goes again after the mode
+    }
+    const double want = a.freqMhz * 1e6;
+    if ((std::fabs(want - sentHz) > 0.5 && now - tF > 0.1) || (st.valid && std::fabs(st.freqHz - want) > 1 && now - tF > 3)) {
+        rc->setFrequency(want);
+        sentHz = want; tF = now;
+    }
+}
+
 void ingestSpectrum(App& a) {
+    remoteSync(a);
     syncSpectrumEngine(a);
     ghostTick(a);
-    Waterfall::themeMode() = pal::wfMode();
     static const bool legacy = getenv("DECT2_SPEC_LEGACY") != nullptr;   // the pre-3.0 pipeline, for CPU comparisons (core spectrum.cpp too)
     if (legacy) { a.wf.detail = 0; a.wf.rowTau = 0; }
     if (a.specDemo && !a.engine.running()) {   // --specdemo: the synthetic test spectrum (spec_look.h), 30 frames a second, no radio needed
@@ -707,7 +747,16 @@ void ingestRx(App& a) {
         if (a.engine.multiChannelActive()) a.mtvSvc = a.engine.multiServices(); else a.mtvSvc.clear();
     }
     RxTelemetry t;
-    if (!a.engine.latestRx(t, a.rxSeq)) return;
+    if (const auto rc = a.engine.remote()) {   // an OnAir server: its results, read back into this app's own report, so the mode's screens work
+        static uint64_t panelSeq = 0, epoch = 0;
+        if (a.engine.startEpoch() != epoch) { epoch = a.engine.startEpoch(); panelSeq = 0; }
+        std::string js;
+        uint64_t sq = 0;
+        if (!rc->latestPanel(js, panelSeq, sq)) return;
+        panelSeq = sq;
+        if (!webimport::panelImport(js, t)) return;
+        t.seq = a.rxSeq + 1;   // the server counts its own; here it only has to grow
+    } else if (!a.engine.latestRx(t, a.rxSeq)) return;
     a.rxSeq = t.seq;
     if (t.p1Count > 0) a.rxSeen = true;
     if (t.dataFrames < a.rx.dataFrames) { a.mpd.reset(); a.quality.reset(); a.cst.mod = -1; } // receiver was restarted or retuned
@@ -792,7 +841,8 @@ double fileCentreMhz(const App& a) {
 // file cannot retune anything); only the demodulator's offset moves, clamped so the passband stays inside the recorded span.
 void fileSetVfo(App& a, double absMhz) {
     if (!fileVfoActive(a)) { a.freqMhz = absMhz; return; }
-    const double bw = std::max(0.0, channelWidth(a).mhz) * 1e6;
+    const ChanWidth cw = channelWidth(a);
+    const double bw = std::max(0.0, cw.mhz + 2 * std::fabs(cw.centreMhz)) * 1e6;   // a sideband box is off the dial: keep its far edge inside the recording too
     const filevfo::Plan p = filevfo::plan(absMhz, fileCentreMhz(a), a.engine.sampleRate(), bw);
     a.freqMhz = p.vfoMhz;
     a.tune.centerHz = p.vfoMhz * 1e6;
@@ -824,10 +874,11 @@ void fileStartPrep(App& a) {
 }
 
 double radioCenterMhz(const App& a) {
+    if (a.engine.remoteActive() && a.engine.remoteCentreHz() > 0) return a.engine.remoteCentreHz() / 1e6;   // an OnAir server: its capture
     if (fileVfoActive(a)) return a.engine.fileCentreHz() / 1e6;   // a recording: the axis never moves
     const ModeTuning* mt = a.family >= 6 ? modeTuning(a.family + 2) : nullptr;
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
-                      (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].isAudio() || a.devices[a.devIdx].kind == DeviceInfo::Hamlib);
+                      (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].tunesAtDial());   // as engine_start.cpp: no offset there
     const double shift = a.engine.running() ? a.engine.decodeShiftHz() / 1e6 : 0.0;   // sticky tuning: the tuned frequency sits this far from the radio centre
     return a.freqMhz - shift + (mt && !file ? mt->tuneOffsetHz / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
 }

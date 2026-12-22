@@ -16,17 +16,29 @@ extern "C" {
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <tuple>
 #include "dect2/common/endian.h"
+#include "dect2/source/synth_media.h"
 
 namespace dect2 {
 namespace atsc3synth {
 
 namespace {
 
-constexpr int kW = 640, kH = 360, kFps = 25, kSlots = 8;          // the loop: 8 slots of one second
+constexpr int kW = 640, kH = 360, kFps = 25, kSlots = 8;          // the test card's loop: 8 slots of one second
 constexpr int kGop = kFps;                                          // a keyframe at the start of every slot
 constexpr int kVFrames = kSlots * kFps;                             // 200 pictures
-constexpr int kARate = 48000, kAFrame = 1024, kAFrames = kSlots * kARate / kAFrame;   // 375 AAC frames in 8 s: an exact number
+constexpr int kARate = 48000, kAFrame = 1024;
+constexpr int kMaxSlots = 64;                                       // a file: up to 64 s of it go round (a multiple of 8 s holds whole AAC frames)
+
+// What the loop carries: the test card and tones, or the transmitter's own file (its picture or video and its sound)
+struct Prog {
+    int slots = kSlots;
+    std::shared_ptr<SynthMediaVideo> video;     // null: the test card
+    std::vector<float> sound;                   // 48 kHz interleaved stereo of the whole loop; empty: the tones
+    int vFrames() const { return slots * kFps; }
+    int aFrames() const { return slots * kARate / kAFrame; }   // exact: slots is a multiple of 8
+};
 
 // ---------------------------------------------------------------- the test card
 // Colour bars on top, a sweeping ramp, a checkerboard that moves with a bouncing ball, and the number of the picture as eight blocks (binary), so that
@@ -174,7 +186,7 @@ bool muxFragments(const AVCodecParameters* par, AVRational tb, const std::vector
 // ---------------------------------------------------------------- video
 struct VideoTry { const char* encoder; int codecPref; };   // codecPref: 1 HEVC, 2 H.264, 3 MPEG-2
 
-bool encodeVideo(const VideoTry& vt, int kbps, Track& out, std::string& codecName) {
+bool encodeVideo(const Prog& pg, const VideoTry& vt, int kbps, Track& out, std::string& codecName) {
     const AVCodec* c = avcodec_find_encoder_by_name(vt.encoder);
     if (!c) {
         DIAG_DEBUG_EVERY(930821, 10.0, "The video encoder %s is not part of this FFmpeg build, so the ATSC 3.0 test picture tries the next encoder.", vt.encoder);
@@ -215,9 +227,9 @@ bool encodeVideo(const VideoTry& vt, int kbps, Track& out, std::string& codecNam
         auto drain = [&]() {
             while (avcodec_receive_packet(cx, p) >= 0) { pk.push_back(av_packet_clone(p)); av_packet_unref(p); }
         };
-        for (int n = 0; n < kVFrames; n++) {
+        for (int n = 0; n < pg.vFrames(); n++) {
             av_frame_make_writable(f);
-            drawCard(f, n);
+            if (!pg.video || !pg.video->yuv420((double)n / kFps, kW, kH, f->data[0], f->linesize[0], f->data[1], f->linesize[1], f->data[2], f->linesize[2])) drawCard(f, n % kVFrames);
             f->pts = n;
             if (n % kGop == 0) f->pict_type = AV_PICTURE_TYPE_I; else f->pict_type = AV_PICTURE_TYPE_NONE;
             if (avcodec_send_frame(cx, f) < 0) {
@@ -233,7 +245,7 @@ bool encodeVideo(const VideoTry& vt, int kbps, Track& out, std::string& codecNam
     }
     // what the fragments need: every picture once, a keyframe at the start of every second, no reordering
     if (ok) {
-        ok = (int)pk.size() == kVFrames;
+        ok = (int)pk.size() == pg.vFrames();
         for (int i = 0; ok && i < (int)pk.size(); i++) {
             if (pk[i]->pts != i) ok = false;   // no reordering: the pictures come out in the order they went in
             if (i % kGop == 0 && !(pk[i]->flags & AV_PKT_FLAG_KEY)) ok = false;
@@ -243,7 +255,7 @@ bool encodeVideo(const VideoTry& vt, int kbps, Track& out, std::string& codecNam
         // timestamps from 0, one picture each
         for (int i = 0; i < (int)pk.size(); i++) { pk[i]->pts = pk[i]->dts = i; pk[i]->duration = 1; }
         const bool hevc = cx->codec_id == AV_CODEC_ID_HEVC;
-        std::vector<int> perSlot(kSlots, kGop);
+        std::vector<int> perSlot((size_t)pg.slots, kGop);
         AVCodecParameters* par = avcodec_parameters_alloc();
         avcodec_parameters_from_context(par, cx);
         ok = muxFragments(par, AVRational{1, kFps}, pk, perSlot, hevc, out);
@@ -258,7 +270,9 @@ bool encodeVideo(const VideoTry& vt, int kbps, Track& out, std::string& codecNam
 // ---------------------------------------------------------------- audio
 // 1 kHz on the left and 3 kHz on the right. The tones have a whole number of cycles in the loop, and the packets are taken from the middle of a
 // longer run (two loops) so that the first one does not start from silence: the loop is seamless.
-bool encodeAudio(int bitrate, Track& out) {
+bool encodeAudio(const Prog& pg, int bitrate, Track& out) {
+    const int kAFrames = pg.aFrames();
+    const long long loopLen = (long long)pg.slots * kARate;
     const AVCodec* c = avcodec_find_encoder_by_name("aac");
     if (!c) c = avcodec_find_encoder(AV_CODEC_ID_AAC);
     if (!c) {
@@ -297,8 +311,9 @@ bool encodeAudio(int bitrate, Track& out) {
             av_frame_make_writable(f);
             for (int i = 0; i < frame; i++) {
                 const long long k = (long long)n * frame + i;
-                const double l = 0.25 * std::sin(2 * M_PI * 1000.0 * (double)(k % kARate) / kARate);
-                const double r = 0.25 * std::sin(2 * M_PI * 3000.0 * (double)(k % kARate) / kARate);
+                const long long j = k % loopLen;
+                const double l = pg.sound.empty() ? 0.25 * std::sin(2 * M_PI * 1000.0 * (double)(k % kARate) / kARate) : pg.sound[(size_t)(2 * j)];
+                const double r = pg.sound.empty() ? 0.25 * std::sin(2 * M_PI * 3000.0 * (double)(k % kARate) / kARate) : pg.sound[(size_t)(2 * j + 1)];
                 switch (cx->sample_fmt) {
                 case AV_SAMPLE_FMT_FLTP: ((float*)f->data[0])[i] = (float)l; ((float*)f->data[1])[i] = (float)r; break;
                 case AV_SAMPLE_FMT_FLT: ((float*)f->data[0])[2 * i] = (float)l; ((float*)f->data[0])[2 * i + 1] = (float)r; break;
@@ -323,10 +338,10 @@ bool encodeAudio(int bitrate, Track& out) {
         // the second loop; the encoder delay of one frame is ignored (the tones do not change)
         std::vector<AVPacket*> mid(pk.begin() + kAFrames, pk.begin() + 2 * kAFrames);
         for (int i = 0; i < kAFrames; i++) { mid[i]->pts = mid[i]->dts = (int64_t)i * frame; mid[i]->duration = frame; mid[i]->flags |= AV_PKT_FLAG_KEY; }
-        std::vector<int> perSlot(kSlots);
+        std::vector<int> perSlot((size_t)pg.slots);
         int prev = 0;
-        for (int s = 0; s < kSlots; s++) {   // the AAC frames that start before the end of second s + 1
-            const int upto = (int)std::lround((double)(s + 1) * kAFrames / kSlots);
+        for (int s = 0; s < pg.slots; s++) {   // the AAC frames that start before the end of second s + 1
+            const int upto = (int)std::lround((double)(s + 1) * kAFrames / pg.slots);
             perSlot[s] = upto - prev; prev = upto;
         }
         AVCodecParameters* par = avcodec_parameters_alloc();
@@ -341,37 +356,54 @@ bool encodeAudio(int bitrate, Track& out) {
 
 } // namespace
 
-std::shared_ptr<const Content> getContent(int codecPref, int videoKbps) {
+std::shared_ptr<const Content> getContent(int codecPref, int videoKbps) { return getContent(codecPref, videoKbps, nullptr); }
+
+std::shared_ptr<const Content> getContent(int codecPref, int videoKbps, const SynthMedia* media) {
     static std::mutex mu;
-    static std::map<std::pair<int, int>, std::shared_ptr<const Content>> cache;
+    static std::map<std::tuple<int, int, std::string>, std::shared_ptr<const Content>> cache;
     std::lock_guard<std::mutex> lk(mu);
-    const auto key = std::make_pair(codecPref, videoKbps);
+    const bool own = media && media->active();
+    const auto key = std::make_tuple(codecPref, videoKbps, own ? media->key() : std::string());
     auto it = cache.find(key);
     if (it != cache.end()) return it->second;
 
     // the encoders to try, best first: HEVC like the broadcasts, then H.264, then MPEG-2 video (which every FFmpeg build of the project has)
     static const VideoTry all[] = {{"libx265", 1}, {"hevc_videotoolbox", 1}, {"hevc_nvenc", 1}, {"libx264", 2}, {"h264_videotoolbox", 2}, {"h264_nvenc", 2}, {"mpeg2video", 3}};
     struct QuietLog { int old; QuietLog() : old(av_log_get_level()) { av_log_set_level(AV_LOG_ERROR); } ~QuietLog() { av_log_set_level(old); } } quiet;   // the encoders chat at the end
+    // the transmitter's own file: its picture or video, its sound, up to kMaxSlots seconds going round
+    Prog pg;
+    if (own) {
+        auto vid = std::make_shared<SynthMediaVideo>();
+        std::string err;
+        double secs = 0;
+        if (!media->path.empty() && vid->open(media->path, err)) { pg.video = vid; secs = vid->isStill() ? 0 : vid->duration(); }
+        SynthMediaAudio au;
+        if (au.load(*media, kMaxSlots, err)) secs = std::max(secs, au.seconds());
+        pg.slots = std::clamp((int)std::ceil(std::max(secs, 1.0) / 8.0) * 8, kSlots, kMaxSlots);
+        if (au.ok()) { pg.sound.assign((size_t)pg.slots * kARate * 2, 0.f); au.read(pg.sound.data(), pg.slots * kARate); }
+        if (!pg.video && pg.sound.empty())
+            DIAG_DEBUG_EVERY(372915, 10.0, "The file %s has no picture and no sound FFmpeg can read, so ATSC 3.0 sends the test card.", media->path.c_str());
+    }
     Track v, a;
     std::string enc, codec;
     bool ok = false;
     for (const auto& vt : all) {
         if (codecPref > 0 && vt.codecPref != codecPref) continue;
         const int kbps = vt.codecPref == 3 ? videoKbps * 2 : videoKbps;   // MPEG-2 needs about twice the rate for the same picture
-        if (encodeVideo(vt, kbps, v, codec)) { enc = vt.encoder; ok = true; break; }
+        if (encodeVideo(pg, vt, kbps, v, codec)) { enc = vt.encoder; ok = true; break; }
     }
-    if (ok) ok = encodeAudio(96000, a);
+    if (ok) ok = encodeAudio(pg, 96000, a);
     std::shared_ptr<const Content> res;
     if (ok) {
         auto c = std::make_shared<Content>();
         c->vinit = std::move(v.init); c->vseg = std::move(v.seg); c->vTimescale = v.timescale;
         c->ainit = std::move(a.init); c->aseg = std::move(a.seg); c->aTimescale = a.timescale;
-        c->slots = kSlots;
-        c->vLoopTicks = (int64_t)kSlots * v.timescale;
-        c->aLoopTicks = (int64_t)kSlots * a.timescale;
+        c->slots = pg.slots;
+        c->vLoopTicks = (int64_t)pg.slots * v.timescale;
+        c->aLoopTicks = (int64_t)pg.slots * a.timescale;
         c->videoEncoder = enc; c->videoCodec = codec;
-        c->videoBitrate = (double)v.bytes * 8.0 / kSlots;
-        c->audioBitrate = (double)a.bytes * 8.0 / kSlots;
+        c->videoBitrate = (double)v.bytes * 8.0 / pg.slots;
+        c->audioBitrate = (double)a.bytes * 8.0 / pg.slots;
         res = c;
     }
     cache[key] = res;

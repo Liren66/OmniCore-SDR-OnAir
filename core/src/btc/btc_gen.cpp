@@ -113,14 +113,14 @@ struct BtcGenerator::Impl {
                 const double ts = d.phase + (double)j * d.period;
                 if (ts >= t0 + (double)cnt / c.rate) break;
                 if (ts + dur <= t0) continue;
-                const long s0 = (long)std::llround(ts * c.rate);
+                const int64_t s0 = (int64_t)std::llround(ts * c.rate);
                 for (size_t i = 0; i < cnt; i++) {
-                    const long k = (long)(n + i) - s0;
+                    const int64_t k = (int64_t)(n + i) - s0;
                     if (k < 0 || (size_t)k >= d.wave.size()) continue;
                     const double a = 2 * kPi * d.offsetHz * (double)(n + i) / c.rate;
                     out[i] += (float)d.amp * d.wave[(size_t)k] * cf32((float)std::cos(a), (float)std::sin(a));
                 }
-                if (s0 >= (long)n && s0 < (long)(n + cnt)) count[di] = (int)j + 1;
+                if (s0 >= (int64_t)n && s0 < (int64_t)(n + cnt)) count[di] = (int)j + 1;
             }
         }
         if (c.wifiAt >= 0) {   // a 20 MHz wide noise burst every second

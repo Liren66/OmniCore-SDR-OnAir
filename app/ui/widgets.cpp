@@ -114,7 +114,7 @@ bool tabItem(const char* name, Ic icon) {
     ImGuiTabItemFlags fl = 0;
     if (!gForceTab.empty() && gForceTab == name) { fl = ImGuiTabItemFlags_SetSelected; gForceTab.clear(); }
     // the label is padded with spaces to leave room for the icon, which is drawn over that gap
-    const float gap = pal::dev() ? 0.f : iconSize() + 5.f;
+    const float gap = 0.f;
     const int nSp = (int)std::ceil(gap / ImGui::CalcTextSize(" ").x);
     const std::string label = std::string(nSp, ' ') + tr(name) + "###" + name;
     // a narrow pane (gTightTabs, set by mainTabs() for its tab bar): less padding, so that every tab keeps its whole name in view
@@ -125,8 +125,6 @@ bool tabItem(const char* name, Ic icon) {
     paletteNoteTab(name);                          // the command palette lists the tabs of this frame
     if (gTightTabs) ImGui::PopStyleVar();
     const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
-    if (!pal::dev()) icons::draw(icon, ImVec2(r0.x + ImGui::GetStyle().FramePadding.x + iconSize() * 0.5f + 1.f, (r0.y + r1.y) * 0.5f), iconSize() * 0.92f,
-                open ? IM_COL32(255, 255, 255, 255) : IM_COL32(140, 154, 170, 255));
     return open;
 }
 
@@ -210,7 +208,7 @@ bool pillButton(const char* label, bool selected, float padX) {
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 bg = selected ? pal::remap(IM_COL32(52, 92, 108, 255)) : hov ? IM_COL32(46, 56, 68, 255) : IM_COL32(30, 35, 42, 255);
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), bg, pal::rnd(3.f * gUi));
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), bg);
     dl->AddText(ImVec2(p.x + padX, p.y + (sz.y - ts.y) * 0.5f), selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(176, 184, 194, 255), label);
     ImGui::PopID();
     return clicked;
@@ -226,7 +224,14 @@ int subNav(const char* id, int& cur, std::initializer_list<const char*> names) {
     }
     ImGui::PushID(id);
     int i = 0;
-    for (const char* n : names) { if (i) sameLineIf(ImGui::CalcTextSize(n).x + 22 * gUi, 6 * gUi); if (pillButton(n, cur == i)) cur = i; i++; }   // wraps in a narrow tab
+    for (const char* e : names) {   // translated here: the pills showed English in every language ("Player", "Guide" ...)
+        const char* n = tr(e);
+        ImGui::PushID(i);   // the English name keeps the id
+        if (i) sameLineIf(ImGui::CalcTextSize(n).x + 22 * gUi, 6 * gUi);
+        if (pillButton(n, cur == i)) cur = i;
+        ImGui::PopID();
+        i++;
+    }   // wraps in a narrow tab
     ImGui::PopID();
     ImGui::Spacing();
     return cur;
@@ -315,6 +320,22 @@ std::string ellipsize(std::string s, float w, float size) {
     return s.empty() ? s : s + "...";
 }
 
+void pathText(const std::string& path) {
+    // a file or folder path in the width left on the line: cut at the start ("...") so the file name stays, the whole path on hover
+    const float w = std::max(40.f, ImGui::GetContentRegionAvail().x);
+    std::string s = path;
+    if (ImGui::CalcTextSize(s.c_str()).x > w) {
+        size_t i = 0;
+        while (i < s.size() && ImGui::CalcTextSize(("..." + s.substr(i)).c_str()).x > w) {
+            i++;
+            while (i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80) i++;   // not in the middle of a UTF-8 character
+        }
+        s = "..." + s.substr(i);
+    }
+    ImGui::TextDisabled("%s", s.c_str());
+    if (s != path && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.c_str());
+}
+
 std::string fitCaption(const std::string& s, float w) {
     if (ImGui::CalcTextSize(s.c_str()).x <= w) return s;
     const size_t k = s.find(" (");
@@ -342,7 +363,7 @@ void kvColumn(float col) {
 float tagAt(ImDrawList* dl, ImVec2 pos, const char* text, ImU32 bg, ImU32 fg) {
     const ImVec2 ts = ImGui::CalcTextSize(text);
     const float w = ts.x + 10, h = ts.y + 2;
-    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), bg, pal::rnd(3.f));
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), bg);
     dl->AddText(ImVec2(pos.x + 5, pos.y + 1), fg, text);
     return w;
 }
@@ -353,10 +374,9 @@ void gaugePill(float width, float frac, ImU32 fill, const char* text) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     p.y += 1;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), pal::dev() ? IM_COL32(8, 8, 8, 255) : IM_COL32(14, 16, 20, 255), pal::rnd(3.f));
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg));
     frac = std::min(1.f, std::max(0.f, frac));
-    if (frac > 0.02f) dl->AddRectFilled(p, ImVec2(p.x + std::max(pal::dev() ? 1.f : h, width * frac), p.y + h), pal::remap(fill), pal::rnd(3.f));
-    dl->AddRect(p, ImVec2(p.x + width, p.y + h), pal::dev() ? IM_COL32(44, 44, 42, 255) : IM_COL32(52, 58, 66, 255), pal::rnd(3.f));
+    if (frac > 0.02f) dl->AddRectFilled(p, ImVec2(p.x + std::max(1.f, width * frac), p.y + h), pal::remap(fill));
     const ImVec2 ts = ImGui::CalcTextSize(text);
     dl->AddText(ImVec2(p.x + (width - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), IM_COL32(240, 244, 248, 255), text);
     ImGui::Dummy(ImVec2(width, h));
@@ -370,20 +390,9 @@ void lamp(const char* label, int state /*0 grey 1 green 2 amber 3 red*/, int ico
     const ImU32 cu = ImGui::ColorConvertFloat4ToU32(c);
     (void)icon;
     const float sq = 7.f, cy = p.y + ImGui::GetTextLineHeight() * 0.5f;
-    if (pal::panel()) {   // a round LED in a dark bezel, with a small highlight when lit
-        const ImVec2 c(p.x + 6.f * gUi, cy);
-        dl->AddCircleFilled(c, 6.f * gUi, IM_COL32(8, 8, 8, 255));
-        dl->AddCircle(c, 6.f * gUi, IM_COL32(70, 70, 68, 255), 0, 1.f);
-        if (state) {
-            dl->AddCircleFilled(c, 4.4f * gUi, cu);
-            dl->AddCircleFilled(ImVec2(c.x - 1.4f * gUi, c.y - 1.6f * gUi), 1.5f * gUi, IM_COL32(255, 255, 255, 120));
-        } else dl->AddCircleFilled(c, 4.4f * gUi, IM_COL32(30, 31, 31, 255));
-        ImGui::Dummy(ImVec2(14.f * gUi, ImGui::GetTextLineHeight()));
-    } else {
     if (state) dl->AddRectFilled(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), cu);
     else dl->AddRect(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), cu);
     ImGui::Dummy(ImVec2(sq + 5, ImGui::GetTextLineHeight()));
-    }
     ImGui::SameLine(0, 0);
     ImGui::TextDisabled("%s", tr(label));
     static const struct { const char* k; const char* tip; } kTips[] = {
@@ -470,12 +479,11 @@ void qualityBar(App& a, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetFrameHeight();
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), pal::dev() ? IM_COL32(8, 8, 8, 255) : IM_COL32(120, 28, 28, 255), pal::rnd(3.f)); // red = nothing yet
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg)); // red = nothing yet
     const float t = pct / 100.f;
     const ImVec4 lo(0.95f, 0.55f, 0.15f, 1), hi(0.25f, 0.85f, 0.35f, 1);
-    const ImVec4 col = pal::dev() ? ImVec4(0.65f, 0.48f, 0.18f, 1) : ImVec4(lo.x + (hi.x - lo.x) * t, lo.y + (hi.y - lo.y) * t, lo.z + (hi.z - lo.z) * t, 1);   // the dev palette has no red-to-green blend
-    if (pct > 0) dl->AddRectFilled(p, ImVec2(p.x + width * t, p.y + h), ImGui::ColorConvertFloat4ToU32(col), pal::rnd(3.f));
-    dl->AddRect(p, ImVec2(p.x + width, p.y + h), pal::dev() ? IM_COL32(44, 44, 42, 255) : IM_COL32(70, 76, 84, 255), pal::rnd(3.f));
+    const ImVec4 col = pal::accent(0.7f);
+    if (pct > 0) dl->AddRectFilled(p, ImVec2(p.x + width * t, p.y + h), ImGui::ColorConvertFloat4ToU32(col));
     char txt[96];
     if (!run || !q.valid) snprintf(txt, sizeof txt, tr("signal quality: %s"), run ? tr("no lock") : "-");
     else snprintf(txt, sizeof txt, tr("signal quality %.0f%%  %s"), q.percent, q.label.c_str());
@@ -533,9 +541,9 @@ void lossTooltip(const SampleLoss& l) {
             ImGui::Text(tr("Arriving from the radio: %.1f%% of the set rate"), l.deliveredPct);
         else ImGui::TextUnformatted(tr("Arriving from the radio: not measured yet"));
         ImGui::TextDisabled("%s", l.rateLow
-            ? (l.network ? tr("Below 97% of the rate the radio was set to: the network link or the radio's server is handing over less than asked. This is not the receiver's CPU load. Try a wired connection or a lower sample rate.")
-                         : tr("Below 97% of the rate the radio was set to: the radio or its driver is handing over less than asked. This is not the receiver's CPU load. Try a USB port on the computer (no hub), a shorter cable, or a lower sample rate."))
-            : tr("The sample rate actually handed over by the radio, over the last seconds. A warning appears below 97% of the set rate."));
+            ? (l.network ? tr("Below 97 percent of the rate the radio was set to: the network link or the radio's server is handing over less than asked. This is not the receiver's CPU load. Try a wired connection or a lower sample rate.")
+                         : tr("Below 97 percent of the rate the radio was set to: the radio or its driver is handing over less than asked. This is not the receiver's CPU load. Try a USB port on the computer (no hub), a shorter cable, or a lower sample rate."))
+            : tr("The sample rate actually handed over by the radio, over the last seconds. A warning appears below 97 percent of the set rate."));
         ImGui::Spacing();
         ImGui::Text(tr("Callback gaps: %.2f s in %llu gaps, last %s"), l.radioSec, (unsigned long long)l.radioEvents, ago(l.sinceRadioSec).c_str());
         ImGui::TextDisabled("%s", tr("Gaps between the library's callbacks: the radio or its driver delivered less than the set rate, so those samples never entered OnAir SDR."));
@@ -598,21 +606,5 @@ bool listenControls(App& a, bool& on, const char* prefKey, const char* id, const
     const bool changed = ImGui::Checkbox(lbl, &on);
     if (changed) plat::prefs().setB(prefKey, on);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-    if (!on) return changed;
-    flowNext(6 * gUi);
-    ImGui::PushID(id);
-    if (iconFlat(a.muted ? Ic::Mute : Ic::Speaker, tr(a.muted ? "Unmute" : "Mute"))) a.muted = !a.muted;
-    ImGui::SameLine(0, 4 * gUi);
-    ImGui::SetNextItemWidth(90 * gUi);
-    float vol = a.volume * 100.f;
-    if (ImGui::SliderFloat("##vol", &vol, 0, 100, "%.0f %%")) a.volume = vol / 100.f;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Volume (shared with the other modes)"));
-    ImGui::SameLine(0, 4 * gUi);
-    audioControlButton(a);
-    ImGui::SameLine(0, 4 * gUi);
-    audioCleanupButton(a);
-    ImGui::SameLine(0, 4 * gUi);
-    voiceInversionButton(a);
-    ImGui::PopID();
     return changed;
 }

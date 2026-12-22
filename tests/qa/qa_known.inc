@@ -106,6 +106,8 @@
     {"pmr446/snr", "threshold: 12 dB CNR is at the FM threshold: the squelch stays closed"},
     {"hamfm/snr", "threshold: 12 dB CNR is at the FM threshold: the squelch stays closed"},
     {"mdc1200/snr", "threshold: 12 dB CNR is at the FM threshold: the squelch stays closed"},
+    {"fleetsync/snr", "threshold: 12 dB CNR is at the FM threshold: the squelch stays closed"},
+    {"muse/snr", "threshold: 12 dB CNR is at the FM threshold of the satellite picture"},
     {"milstd110/pos", "unrealistic: HF: +-2 kHz is more than a 50 ppm crystal gives below 30 MHz and outside an SSB-audio decoder's window"},
     {"milstd110/neg", "unrealistic: HF: +-2 kHz is more than a 50 ppm crystal gives below 30 MHz and outside an SSB-audio decoder's window"},
     {"stanag4285/pos", "unrealistic: HF: +-2 kHz is more than a 50 ppm crystal gives below 30 MHz and outside an SSB-audio decoder's window"},

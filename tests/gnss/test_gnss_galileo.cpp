@@ -39,8 +39,26 @@ static void runCase(const Case& k, CaseOut& out) {
     o.hook = gnssfault::hook(k.f, o.rate);
     GpsEphemeris eph[37];
     bool hasEph[37] = {};
+    // Every check below reads the state at the end of the run. Once all of it holds (the fix with Galileo, every satellite above 10 degrees
+    // with its ephemeris and in the fix, GST-GPS) and has held for 5 s more of measurements, the rest of the 85-95 s only repeats it.
+    int galHighAll = 0;
+    for (size_t i : gal) galHighAll += sim.sats()[i].elDeg >= 10.0;
+    double doneSince = -1;
+    bool endNow = false;
+    o.until = [&](const GnssTelemetry& t) {
+        int ephHigh = 0;
+        for (size_t i : gal) {
+            if (sim.sats()[i].elDeg < 10.0) continue;
+            for (auto& n : t.nav) if (n.sys == GnssGalileo && n.prn == sim.sats()[i].prn && n.hasEphemeris) { ephHigh++; break; }
+        }
+        const bool ok = t.fix.valid && ephHigh >= galHighAll && t.fix.nSatsPerSystem[GnssGalileo] >= galHighAll && t.fix.systemInFix[GnssGalileo] &&
+                        t.fix.type.find("Galileo") != std::string::npos && (!k.ggto || t.fix.ggtoApplied);
+        if (!ok) { doneSince = -1; return false; }
+        if (doneSince < 0) doneSince = t.signalSecs;
+        return endNow = t.signalSecs - doneSince >= 5.0;
+    };
     o.after = [&](GnssReceiver& rx, size_t done) {
-        if (done + o.chunk < (size_t)(k.secs * o.rate)) return;      // the last chunk: read the ephemerides out
+        if (!endNow && done + o.chunk < (size_t)(k.secs * o.rate)) return;      // the last chunk: read the ephemerides out
         for (int p = 1; p <= 36; p++) hasEph[p] = rx.getEphemerisOf(GnssGalileo, p, eph[p]);
     };
     Run r = run(sim, o);

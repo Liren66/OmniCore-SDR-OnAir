@@ -6,6 +6,7 @@
 #include "kaal_v4_test_common.h"
 #include "dect2/kaal/kaal_fec.h"
 #include "dect2/kaal/kaal_tx.h"
+#include <random>
 #include <cstdio>
 #include <cstring>
 

@@ -46,7 +46,6 @@ std::vector<std::string> groupModes(int g) {
 
 void modeVisibilityLoad(App& a) {
     modevis::Rules r;
-    a.modeGroupsOpen = modegroups::migrateList(a.modeGroupsOpen);   // 4.5 group names -> the 4.6 groups that took over their modes (mode_groups.h)
     if (modevis::readFile(filePath(), r)) {   // the file is written at every change, so it is the newer of the two
         if (modevis::mergeFavs(r, a.modeFavs)) modevis::writeFile(filePath(), r);
         a.modeHidden = modevis::joinList(r.hiddenModes); a.modeHiddenGroups = modevis::joinList(r.hiddenGroups);
@@ -95,7 +94,7 @@ void modeVisibilityWindow(App& a) {
     modevis::Rules r = rulesOf(a);
     bool changed = false;
     ImGui::TextWrapped("%s", tr("Tick the modes you use. The others leave the mode menu, picker, command palette and keys 1-9. A search still finds them (tagged hidden), and --mode works as before. The active mode always stays."));
-    static char q[40] = "";
+    static char q[64] = "";
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##modevisq", tr("search modes and groups"), q, sizeof q);
     std::vector<std::string> groups;
@@ -129,7 +128,7 @@ void modeVisibilityWindow(App& a) {
         if (ImGui::Checkbox("##grp", &on)) { modevis::setGroupShown(r, gn, mods, on); changed = true; }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kGroupCols[g]));
-        const bool open = ImGui::TreeNodeEx(trw(kGroupNames[g]), (q[0] ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_SpanAvailWidth);
+        const bool open = ImGui::TreeNodeEx((std::string(groupLabel(g)) + "###" + kGroupNames[g]).c_str(), (q[0] ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_SpanAvailWidth);
         ImGui::PopStyleColor();
         if (st == modevis::GroupState::Mixed) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("(some hidden)")); }
         if (open) {

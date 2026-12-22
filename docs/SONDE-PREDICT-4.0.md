@@ -1,5 +1,7 @@
 # Radiosonde landing prediction 4.0
 
+> 5.5 adds more weather models, near-ground winds, shared winds, landing areas, hearing help and self-calibration: see [SONDE-PREDICT-5.5.md](SONDE-PREDICT-5.5.md).
+
 Core: `core/include/dect2/sonde/sonde_predict.h`, `core/src/sonde/sonde_predict.cpp`, `core/src/sonde/sonde_predict_net.cpp`.
 App: `app/sonde/sonde_predict_ui.cpp` (wired into `app/sonde/sonde_ui.cpp`). Tests: `tests/sonde/test_sonde_predict*.cpp`.
 
@@ -21,8 +23,6 @@ and a ground at sea level. 4.0 replaces it in the app. It is on by default and c
      points: the sonde, the midpoint and the first-guess landing, rounded to the 0.25 degree GFS grid. It asks for one hour back and
      six hours ahead. Each answer is cached in memory and as a file in `<data>/sonde-wind/`, keyed by the points and the 3-hour slot.
      There is at most one request every 2 minutes, in a background thread.
-   - **The SondeHub prediction (Tawhiri)**, when the existing "Online flight prediction" is on. Each step of its descent path
-     becomes a wind (displacement over time, at the step's mean height).
    - **None.**
    - NOAA GFS GRIB2 straight from NOMADS was not done. A GRIB2 decoder with complex packing is a large piece of code, and Open-Meteo
      serves the same GFS 0.25 degree data as JSON for only the points that are needed.
@@ -60,14 +60,21 @@ and a ground at sea level. 4.0 replaces it in the app. It is on by default and c
 
 ## Network and privacy
 
-Nothing is sent unless **"Download terrain and wind forecasts for the landing prediction"** (map, "me / prediction") is on. It is off
-by default. Offline mode (Settings) overrides it. When the switch is on:
+Nothing is sent unless **"Download terrain and wind forecasts for the landing prediction"** (map, "me / prediction") is on. It is on
+by default since 5.4 (off before). Offline mode (Settings) overrides it. When the switch is on:
 
 - **Open-Meteo** receives up to three points rounded to 0.25 degrees and an hour.
 - **The terrain server** receives the names of the 1 degree tiles.
 
-Terrain tiles and forecast files already on disk are used either way. The Tawhiri source uses only what the existing online
-prediction (its own switch) has already fetched.
+Terrain tiles and forecast files already on disk are used either way.
+
+## While the sonde climbs (5.4)
+
+The predictor is OnAir SDR's only one since 5.4 (the SondeHub predictor was dropped when SondeHub limited it to approved apps). For the
+selected sonde that still climbs it flies the whole flight: up at the measured climb rate to the assumed burst height, then down under
+the parachute at the assumed sea-level rate. The map shows the path, the burst as an amber ring labelled with its time and height, and
+the landing with its circles. The burst height (30 km) and the fall rate (5 m/s) are set in "me / prediction"; once the sonde falls,
+the measured fall rate is used. "Predict now" there works it out again at once and asks for a fresh wind forecast.
 
 ## Accuracy
 

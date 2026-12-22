@@ -11,6 +11,7 @@
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/shortwave/shortwave_rx.h"
 #include "dect2/shortwave/shortwave_route.h"
+#include "../../app/shortwave/sw_band_memory.h"
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("FAIL line %d: ", __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
@@ -34,8 +35,8 @@ int main() {
     { const std::string e = readFile("core/include/dect2/engine/engine.h"); const size_t q = e.find("kPollSeqSlots = "); CHECK(q != std::string::npos && atoi(e.c_str() + q + 16) >= 189, "kPollSeqSlots"); }
     CHECK(has(readFile("core/src/engine/engine_telemetry.cpp"), "case 213: return pollStd(rxSw_, 213, t, seqs[188]"), "telemetry case");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "a == 213) rxSw_.feed(x, n)") && has(eng, "case 213: rxSw_.reset();"), "engine feed and reset");
-    CHECK(has(readFile("core/src/engine/engine_place.cpp"), "case 213: rxSw_.configure(r);") && has(readFile("core/src/engine/engine_place.cpp"), "case 213: rxSw_.setSignalOffset(o);"), "engine place");
+    CHECK(has(eng, "a == 213) rxSw_.feed(x, n)") && has(eng, "case 213: f(rxSw_);"), "engine feed and reset");
+    CHECK(has(readFile("core/src/engine/engine_place.cpp"), "case 213: rxSw_.configure(r);") && has(readFile("core/src/engine/engine_place.cpp"), "case 213: off(rxSw_);"), "engine place");
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "shortwaveTuning()") && has(modes, "case 214: return makeShortwaveSynth") && has(modes, "case 213: return shortwaveSummary"), "modes.cpp wiring");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Shortwave | 212 | 214 | 213 | 188 |"), "docs/MODE-NUMBERS.md row");
@@ -51,6 +52,16 @@ int main() {
     CHECK(has(rx, "case Dec::Rtty") && has(rx, "case Dec::Cw") && has(rx, "case Dec::Psk") && has(rx, "case Dec::Js8") && has(rx, "case Dec::Ale") && has(rx, "case Dec::Ardop") &&
           has(rx, "case Dec::Pactor") && has(rx, "case Dec::Mt63") && has(rx, "case Dec::Fsq") && has(rx, "case Dec::Ifkp") && has(rx, "case Dec::Navtex") && has(rx, "case Dec::TimeSig") && has(rx, "case Dec::HfId"),
           "makeSlot covers the decoders");
+    {   // the band buttons: 80 m, then 20 m, then 80 m again must be on 80 m (the new frequency used to be kept under the band just left)
+        swbands::Memory m;
+        const swbands::Span b80{"ham.80 m", 3500, 3800, 3650}, b20{"ham.20 m", 14000, 14350, 14200}, h15{"ham.15 m", 21000, 21450, 21225}, bc15{"15 m", 18900, 19020, 18960};
+        CHECK(m.open(b80) == 3650, "first time: the usual frequency");
+        CHECK(m.keep(b80, 3700) && m.open(b80) == 3700, "the last frequency comes back");
+        CHECK(!m.keep(b80, 14200) && m.open(b80) == 3700, "a frequency of another band is not kept: %g", m.open(b80));
+        CHECK(m.keep(b20, 14210) && m.open(b20) == 14210 && m.open(b80) == 3700, "two bands");
+        CHECK(!m.keep(b20, 14210.1), "a tiny move is not written again");
+        CHECK(m.keep(bc15, 18950) && m.open(h15) == 21225, "the broadcast 15 m band is not the amateur one");
+    }
     std::printf(fails ? "shortwave mode: %d FAILED\n" : "shortwave mode: all passed\n", fails);
     return fails ? 1 : 0;
 }

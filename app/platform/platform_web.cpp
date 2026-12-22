@@ -5,6 +5,7 @@
 // platform.h. Everything else the desktop files give the app is here too, in the browser's terms: settings and the data folder live in the
 // browser store (/onair, IndexedDB: app/web/store_web.h) and survive a reload, there is no network stack of its own (no curl), no system
 // fonts and no location service.
+#include "dect2/common/incognito.h"
 #ifdef __EMSCRIPTEN__
 #include "platform.h"
 #include "dect2/common/png.h"
@@ -24,6 +25,7 @@
 
 // The app's drop path (main.cpp: GLFW's drop callback). Declared in app/app.h.
 bool vgQueueDrop(int n, const char** paths);
+bool sstvEditorQueueDrop(int n, const char** paths);
 void wbQueueDrop(const char* path);
 
 // The browser's file chooser. The chosen file is copied into MEMFS at /input/<name>, whatever its size: with pthreads the legacy JS filesystem
@@ -54,7 +56,7 @@ EM_JS(void, onair_web_choose_file, (), {
 // A file the browser has picked and mounted: the same path a dropped file takes.
 extern "C" EMSCRIPTEN_KEEPALIVE void onair_web_file_ready(const char* path) {
     const char* one[1] = {path};
-    if (!vgQueueDrop(1, one)) wbQueueDrop(path);
+    if (!sstvEditorQueueDrop(1, one) && !vgQueueDrop(1, one)) wbQueueDrop(path);
 }
 
 // A MEMFS file saved as a download. The Blob takes a copy, so the MEMFS file is removed afterwards.
@@ -153,7 +155,7 @@ struct FilePrefs : Prefs {
     void setChannels(const std::vector<Channel>& c) override { channels = c; dirty = true; }
     // The whole file as the desktop writes it.
     bool writeTo(const std::string& file) {
-        std::ofstream f(file, std::ios::trunc);
+        dect2::SaveStream f(file, std::ios::trunc);
         if (!f) return false;
         f << prefstext::kFormatKey << "=" << prefstext::kFormat << "\n";
         for (auto& e : kv) f << e.first << "=" << prefstext::escape(e.second) << "\n";

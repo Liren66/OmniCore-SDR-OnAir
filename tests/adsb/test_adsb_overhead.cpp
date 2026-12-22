@@ -13,8 +13,8 @@ namespace {
 // an aircraft on a straight line at `crossKm` from the receiver, at t seconds from the closest moment, 220 kt
 AdsbAircraft at(uint32_t icao, double crossKm, double t, std::mt19937& rng, double jitterKm, int alt = 3000) {
     const double along = 220 * 1.852 / 3600 * t;
-    std::normal_distribution<double> nd(0, jitterKm);
-    const double km = std::max(0.0, std::hypot(crossKm, along) + (jitterKm > 0 ? nd(rng) : 0));
+    std::normal_distribution<double> nd(0, 1);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
+    const double km = std::max(0.0, std::hypot(crossKm, along) + (jitterKm > 0 ? nd(rng) * jitterKm : 0));
     AdsbAircraft a;
     a.icao = icao; a.callsign = "TEST" + std::to_string(icao & 0xff); a.hasRange = true; a.distNm = (float)(km / 1.852); a.hasAlt = true; a.altFt = alt; a.ageSec = 0.5f;
     return a;

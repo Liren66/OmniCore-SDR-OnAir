@@ -84,7 +84,7 @@ fun LogContent(
     Column(modifier.fillMaxSize().background(p.window).padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (l in AppLog.Level.entries) Chip(l.name.lowercase(), color = levelColor(l), selected = l == minLevel) { minLevel = l }
-            Chip(stringResource(R.string.log_follow), color = p.accent, selected = follow) { follow = !follow }
+            Chip(stringResource(R.string.log_follow), selected = follow) { follow = !follow }
             if (onVerbose != null) Chip(stringResource(R.string.log_verbose), color = p.warn, selected = verbose) { onVerbose(!verbose) }
             OnAirIconButton(OnAirIcons.Share, stringResource(R.string.log_share), framed = false, onClick = onShare)
             OnAirIconButton(OnAirIcons.Close, stringResource(R.string.log_clear), framed = false, onClick = onClear)
@@ -96,7 +96,7 @@ fun LogContent(
         )
         if (crashShown) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip(stringResource(R.string.log_share), color = p.bad) { onShare(); onCrashSeen(); crashShown = false }
-            Chip(stringResource(R.string.dismiss), color = p.muted) { onCrashSeen(); crashShown = false }
+            Chip(stringResource(R.string.dismiss)) { onCrashSeen(); crashShown = false }
         }
         if (error.isNotEmpty()) Text(stringResource(R.string.log_error, error), Modifier.padding(top = 6.dp), color = p.bad, fontFamily = Mono, fontSize = TypeScale.SMALL.sp)
         if (shown.isEmpty() && error.isEmpty()) Label(stringResource(R.string.log_empty), Modifier.padding(top = 8.dp))

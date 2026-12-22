@@ -14,7 +14,7 @@ shard's build is cache hits and links.
                      the libraries its target links, so each part built the whole core library first (2870 compiles per part instead of 878,
                      run 46003088536). An object that fails here (a header made by a later build step) is left to the shard.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, re, subprocess, sys, time
 
 FIXED_COST = 200000   # bytes of source a C++ file's headers and start-up are worth
 FIXED_COST_C = 10000
@@ -28,6 +28,7 @@ def main():
     ap.add_argument("--part", default="1/1")
     ap.add_argument("--run", action="store_true", help="compile this part's objects (ninja's own commands) instead of printing them")
     ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--minutes", type=float, default=0, help="start no new object after this long (0: no limit); the next run goes on from the cache")
     a = ap.parse_args()
     tg = [t.strip() for t in open(a.targets) if t.strip()] + a.extra.split()
     if not tg:
@@ -82,12 +83,19 @@ def main():
         with ThreadPoolExecutor(max_workers=a.j) as ex:
             ok = list(ex.map(pre, sorted(set(pch))))
         sys.stderr.write("ci_objs: %d precompiled headers built first (%d failed)\n" % (len(ok), len(ok) - sum(ok)))
+    end = time.monotonic() + a.minutes * 60 if a.minutes > 0 else None
+    late = []
     def one(o):
+        if end and time.monotonic() > end:
+            late.append(o)
+            return False
         os.makedirs(os.path.dirname(os.path.join(bd, o)), exist_ok=True)
         return subprocess.run(cmdline[o], shell=True, cwd=bd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     with ThreadPoolExecutor(max_workers=a.j) as ex:
         res = list(ex.map(one, jobs))
     sys.stderr.write("ci_objs: compiled %d of %d (%d left to the shards: failed here, e.g. a generated header)\n" % (sum(res), len(jobs), len(res) - sum(res)))
+    if late:
+        sys.stderr.write("ci_objs: %d of them not started: the %g minutes were over\n" % (len(late), a.minutes))
 
 if __name__ == "__main__":
     main()

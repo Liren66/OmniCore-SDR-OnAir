@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The new interface: its three palettes (terminal, instrument, mono), the accent colour, the Dark / Light / High
-// contrast choice and applying the theme to ImGui's style. The shared declarations are in ui2_internal.h.
-// Split from ui2.cpp; the shared declarations are in ui2_internal.h.
+// The look of the interface: palette_data.h applied to ImGui's style and the plots, and the Dark / Light / High contrast choice.
+// The shared declarations are in ui2_internal.h.
 #include "dect2/common/time_source.h"
 #include "ui2_internal.h"
 #include "palette_data.h"
-#include "ui_preview.h"
 #include "a11y_options.h"
 
 using namespace ui2;
@@ -16,127 +14,32 @@ namespace ui2 {
 
 UiTheme T;
 
-void loadTheme(int n) {
-    T = UiTheme();
-    {   // the ten base colours: app/ui/palette_data.h (the hover preview of ui_preview.cpp reads the same table)
-        const uipal::Palette P = uipal::palette(n);
-        auto v = [](const uipal::C& c) { return ImVec4(c.r, c.g, c.b, 1); };
-        T.bg = v(P.bg); T.rail = v(P.rail); T.edge = v(P.edge); T.text = v(P.text); T.dim = v(P.dim); T.bright = v(P.bright);
-        T.accent = v(P.accent); T.frame = v(P.frame); T.button = v(P.button); T.plotBg = v(P.plotBg);
-        T.ctlEdge = v(uipal::controlEdge(n));
-    }
-    if (n == 1) {
-        const ImVec4 s[8] = {ImVec4(0.90f, 0.91f, 0.92f, 1), ImVec4(0.55f, 0.80f, 0.62f, 1), ImVec4(0.88f, 0.68f, 0.42f, 1), ImVec4(0.62f, 0.72f, 0.92f, 1), ImVec4(0.80f, 0.58f, 0.78f, 1), ImVec4(0.55f, 0.56f, 0.58f, 1), ImVec4(0.88f, 0.84f, 0.56f, 1), ImVec4(0.35f, 0.36f, 0.38f, 1)};
-        for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        const ImU32 t[5] = {IM_COL32(120, 128, 138, 255), IM_COL32(58, 62, 68, 255), IM_COL32(84, 90, 98, 255), IM_COL32(170, 176, 184, 255), IM_COL32(225, 228, 232, 255)};
-        for (int k = 0; k < 5; k++) T.tone[k] = t[k];
-        T.flair = false;
-    } else if (n == 2) {
-        const ImVec4 s[8] = {ImVec4(0.93f, 0.93f, 0.93f, 1), ImVec4(0.62f, 0.62f, 0.62f, 1), ImVec4(0.42f, 0.42f, 0.42f, 1), ImVec4(0.80f, 0.80f, 0.80f, 1), ImVec4(0.55f, 0.55f, 0.55f, 1), ImVec4(0.35f, 0.35f, 0.35f, 1), ImVec4(0.72f, 0.72f, 0.72f, 1), ImVec4(0.28f, 0.28f, 0.28f, 1)};
-        for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        const ImU32 t[5] = {IM_COL32(150, 150, 150, 255), IM_COL32(70, 70, 70, 255), IM_COL32(100, 100, 100, 255), IM_COL32(170, 170, 170, 255), IM_COL32(235, 235, 235, 255)};
-        for (int k = 0; k < 5; k++) T.tone[k] = t[k];
-        T.flair = false;
-    } else if (n == 3 || n == 4) {
-        // Dev A (graphite, after a dark code editor) and Dev B (terminal): flat greys, ONE accent for what is selected, colour elsewhere only for meaning
-        auto c8 = [](int r, int g, int b) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, 1); };
-        const ImVec4 s[8] = {T.accent, c8(210, 160, 70), c8(200, 90, 80), c8(150, 150, 150), c8(120, 170, 210), c8(180, 130, 190), c8(110, 180, 150), c8(230, 230, 230)};
-        for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        auto u = [](const ImVec4& v, float m) { return IM_COL32((int)(v.x * 255 * m), (int)(v.y * 255 * m), (int)(v.z * 255 * m), 255); };
-        T.tone[0] = u(T.accent, 0.85f); T.tone[1] = u(T.accent, 0.30f); T.tone[2] = u(T.accent, 0.50f); T.tone[3] = u(T.accent, 0.75f); T.tone[4] = u(T.accent, 1.0f);
-        T.flair = false;
-    } else if (n >= 5 && n <= 7) {
-        // 3.5 designs. 5 Studio: soft slate-blue, rounded cards, one vivid violet accent. 6 Mono Pro: OLED black, hairlines, square corners,
-        // amber like a lab instrument. 7 Daylight: written in LIGHT colours (L() turns them into the dark source colours the Light pass
-        // of main.cpp turns back, so hard-coded greys elsewhere stay legible); the glyph colours are lifted to a legible contrast there.
-        auto c8 = [](int r, int g, int b) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, 1); };
-        auto L = [&](int r, int g, int b) { const int m = std::max(r, std::max(g, b)), lo = std::min(r, std::min(g, b)); return c8(r + 255 - m - lo, g + 255 - m - lo, b + 255 - m - lo); };
-        if (n == 5) {
-            const ImVec4 s[8] = {T.accent, c8(255, 168, 96), c8(255, 110, 130), c8(150, 160, 190), c8(100, 200, 240), c8(200, 140, 230), c8(110, 215, 170), c8(240, 240, 250)};
-            for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        } else if (n == 6) {
-            const ImVec4 s[8] = {T.accent, c8(220, 216, 204), c8(255, 110, 60), c8(150, 146, 134), c8(130, 200, 150), c8(210, 170, 110), c8(255, 214, 120), c8(90, 86, 76)};
-            for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        } else {
-            const ImVec4 s[8] = {T.accent, L(214, 98, 10), L(196, 40, 60), L(88, 99, 120), L(0, 130, 150), L(130, 60, 190), L(20, 130, 80), L(24, 31, 46)};
-            for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        }
-        auto u = [](const ImVec4& v, float m) { return IM_COL32((int)(v.x * 255 * m), (int)(v.y * 255 * m), (int)(v.z * 255 * m), 255); };
-        T.tone[0] = u(T.accent, 0.85f); T.tone[1] = u(T.accent, 0.30f); T.tone[2] = u(T.accent, 0.50f); T.tone[3] = u(T.accent, 0.75f); T.tone[4] = u(T.accent, 1.0f);
-        T.flair = false;
-    } else {
-        const ImVec4 s[8] = {ImVec4(0.86f, 0.65f, 0.30f, 1), ImVec4(0.82f, 0.81f, 0.77f, 1), ImVec4(0.56f, 0.55f, 0.51f, 1), ImVec4(0.74f, 0.50f, 0.30f, 1), ImVec4(0.62f, 0.68f, 0.52f, 1), ImVec4(0.45f, 0.44f, 0.41f, 1), ImVec4(0.86f, 0.74f, 0.50f, 1), ImVec4(0.35f, 0.35f, 0.33f, 1)};
-        for (int k = 0; k < 8; k++) T.series[k] = s[k];
-        const ImU32 t[5] = {IM_COL32(166, 122, 46, 255), IM_COL32(86, 68, 36, 255), IM_COL32(110, 84, 36, 255), IM_COL32(168, 146, 104, 255), IM_COL32(232, 190, 112, 255)};
-        for (int k = 0; k < 5; k++) T.tone[k] = t[k];
-        T.flair = true;
-    }
-    for (int k = 0; k < 5; k++) pal::tones()[k] = T.tone[k];
+void loadTheme() {
+    const uipal::Palette& P = uipal::palette();
+    auto v = [](const uipal::C& c) { return ImVec4(c.r, c.g, c.b, 1); };
+    T.bg = v(P.bg); T.rail = v(P.rail); T.head = v(P.head); T.edge = v(P.edge); T.ctlEdge = v(P.ctlEdge); T.text = v(P.text); T.dim = v(P.dim); T.bright = v(P.bright);
+    T.accent = v(P.accent); T.select = v(P.select); T.frame = v(P.frame); T.button = v(P.button); T.plotBg = v(P.plotBg);
+    auto c8 = [](int r, int g, int b) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, 1); };
+    const ImVec4 s[8] = {T.accent, c8(210, 160, 70), c8(200, 90, 80), c8(150, 150, 150), c8(120, 170, 210), c8(180, 130, 190), c8(110, 180, 150), c8(230, 230, 230)};
+    for (int k = 0; k < 8; k++) T.series[k] = s[k];
+    const float part[5] = {0.85f, 0.30f, 0.50f, 0.75f, 1.f};   // the fills of older code (pal::remap), as shares of the accent
+    for (int k = 0; k < 5; k++) pal::tones()[k] = IM_COL32((int)(T.accent.x * 255 * part[k]), (int)(T.accent.y * 255 * part[k]), (int)(T.accent.z * 255 * part[k]), 255);
     kit::syncTokens();
-    kit::tokens().devLook = n >= 3;
-    kit::tokens().radius = n == 5 ? 7.f : n == 7 ? 5.f : 0.f;
 }
 
 }  // namespace ui2
 
-// Classic or new colours and shapes. The classic style is captured once and restored when switching back.
-static bool gAccentDirty = false;
-
 static void applyUiThemeBase(App& a);
-
-// the colour the user picked for highlights (Appearance > Accent colour); off = each palette's own
-static struct { bool loaded = false, on = false; float c[3] = {0.45f, 0.72f, 0.82f}; } gUserAccent;
-
-static void loadUserAccent() {
-    if (gUserAccent.loaded) return;
-    gUserAccent.loaded = true;
-    plat::Prefs& p = plat::prefs();
-    gUserAccent.on = p.getB("userAccentOn", false);
-    for (int i = 0; i < 3; i++) { char k[24]; snprintf(k, sizeof k, "userAccent%d", i); gUserAccent.c[i] = (float)p.getD(k, gUserAccent.c[i]); }
-}
-
-static void saveUserAccent() {
-    plat::Prefs& p = plat::prefs();
-    p.setB("userAccentOn", gUserAccent.on);
-    for (int i = 0; i < 3; i++) { char k[24]; snprintf(k, sizeof k, "userAccent%d", i); p.setD(k, gUserAccent.c[i]); }
-}
 
 namespace ui2 {
 
-// the user's own accent colour for the hover preview (ui_preview.cpp)
-bool userAccent(float rgb[3]) {
-    loadUserAccent();
-    for (int i = 0; i < 3; i++) rgb[i] = gUserAccent.c[i];
-    return gUserAccent.on;
-}
-
-void accentMenu() {
-    loadUserAccent();
-    if (ImGui::Checkbox(tr("Own accent colour"), &gUserAccent.on)) { gAccentDirty = true; saveUserAccent(); }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!gUserAccent.on);
-    if (ImGui::ColorEdit3("##useraccent", gUserAccent.c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) saveUserAccent();
-    ImGui::EndDisabled();
-}
-
-// View > Font look: Clean (the default), Current, Compact. Saved now; the fonts are built at start-up, so it applies after a restart.
-void typographyChoice(bool menu, const App* a) {
-    static const char* names[3] = {N_("Current"), N_("Clean"), N_("Compact")};
-    const int cur = (int)plat::prefs().getI("uiTypography", 1);
-    ImGui::TextDisabled("%s", tr("Font look (applies after a restart)"));
-    for (int i = 0; i < 3; i++) {
-        const bool hit = menu ? ImGui::MenuItem(tr(names[i]), nullptr, cur == i) : ImGui::RadioButton(tr(names[i]), cur == i);
-        if (hit && i != cur) plat::prefs().setI("uiTypography", i);
-        if (a) uiprev::item(*a, uiprev::Opt::Typography, i, tr("Applies after a restart"));
-    }
-}
 
 // Data folder (issue #383): where OnAir keeps maps, recordings and settings files. Chosen here, used from the next start; nothing is moved.
 void dataFolderChoice() {
     static char buf[512];
     static bool init = false;
     if (!init) { init = true; snprintf(buf, sizeof buf, "%s", plat::dataDir().c_str()); }
-    ImGui::TextDisabled("%s", tr("Data folder (applies after a restart; existing files are not moved)"));
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Data folder (applies after a restart; existing files are not moved)")); ImGui::PopTextWrapPos();   // wraps: it was cut in the value column
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##datafolder", buf, sizeof buf);
     if (ImGui::SmallButton(tr("Browse..."))) { const std::string d = plat::openFolderDialog(); if (!d.empty()) snprintf(buf, sizeof buf, "%s", d.c_str()); }
@@ -178,15 +81,22 @@ void timeDisplayChoice(bool menu) {
     pickSrc(N_("From the signal time"), true);
 }
 
-// View > Theme: Dark (the palettes), Light (every colour's lightness turned over, main.cpp), High contrast (below)
+// Dark, Light (every colour's lightness turned over, main.cpp), High contrast (below)
 void themeChoice(App& a, bool menu) {
     static const char* names[3] = {N_("Dark"), N_("Light (dark on white)"), N_("High contrast (black, white, yellow)")};
     const int cur = a.highContrast ? 2 : a.lightUi ? 1 : 0;
     for (int i = 0; i < 3; i++) {
         const bool hit = menu ? ImGui::MenuItem(tr(names[i]), nullptr, cur == i) : ImGui::RadioButton(tr(names[i]), cur == i);
         if (hit && i != cur) { a.lightUi = i == 1; a.highContrast = i == 2; savePrefs(a); }
-        uiprev::item(a, uiprev::Opt::Mode, i);
     }
+    if (a.highContrast) return;
+    ImGui::TextDisabled("%s", tr("Background"));
+    ImGui::SetNextItemWidth(160 * gUi);
+    int t = a.uiBgTone;
+    if (ImGui::SliderInt("##bgtone", &t, uipal::kToneMin, uipal::kToneMax, t == uipal::kGraphite ? tr("Graphite") : t <= 14 ? tr("Near black") : "%d")) a.uiBgTone = t;
+    if (ImGui::IsItemDeactivatedAfterEdit()) savePrefs(a);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How light the grey of the windows and panels is. Text stays readable at every setting."));
+    if (a.uiBgTone != uipal::kGraphite) { ImGui::SameLine(); if (ImGui::SmallButton(tr("Graphite"))) { a.uiBgTone = uipal::kGraphite; savePrefs(a); } }
 }
 
 }  // namespace ui2
@@ -221,143 +131,64 @@ static void applyHighContrast() {
     p.PlotBg = black; p.Border = white; p.Grid = ImVec4(0.8f, 0.8f, 0.8f, 0.40f); p.Text = white;
 }
 
-static void applyUiThemeAccent(App& a);
 void applyUiTheme(App& a) {
     applyUiThemeBase(a);
-    applyUiThemeAccent(a);
-    pal::tabColours(ImGui::GetStyle().Colors);   // the selected tab is blue in every palette, with no bar above it
-    if (a.newUi && a.uiTheme >= 5 && !a.highContrast) {   // the 3.5 designs have their own tab strips
-        ImVec4* c = ImGui::GetStyle().Colors;
-        auto mixc = [](const ImVec4& x, const ImVec4& y, float t) { return ImVec4(x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t, x.z + (y.z - x.z) * t, 1); };
-        auto fade = [](const ImVec4& v, float al) { return ImVec4(v.x, v.y, v.z, al); };
-        if (a.uiTheme == 5) {   // pills: the selected tab is a violet fill
-            c[ImGuiCol_Tab] = fade(T.button, 0.5f); c[ImGuiCol_TabDimmed] = c[ImGuiCol_Tab]; c[ImGuiCol_TabHovered] = mixc(T.button, T.accent, 0.4f);
-            c[ImGuiCol_TabSelected] = mixc(T.bg, T.accent, 0.78f); c[ImGuiCol_TabDimmedSelected] = mixc(T.bg, T.accent, 0.62f);
-        } else if (a.uiTheme == 6) {   // bare text with an amber bar above the selected one
-            c[ImGuiCol_Tab] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TabDimmed] = c[ImGuiCol_Tab]; c[ImGuiCol_TabHovered] = fade(T.accent, 0.14f);
-            c[ImGuiCol_TabSelected] = fade(T.accent, 0.10f); c[ImGuiCol_TabDimmedSelected] = fade(T.accent, 0.08f);
-            c[ImGuiCol_TabSelectedOverline] = T.accent; c[ImGuiCol_TabDimmedSelectedOverline] = T.edge;
-        } else {   // Daylight: a white tab with a blue bar above it, the others tinted
-            c[ImGuiCol_Tab] = T.button; c[ImGuiCol_TabDimmed] = T.button; c[ImGuiCol_TabHovered] = mixc(T.button, T.accent, 0.25f);
-            c[ImGuiCol_TabSelected] = T.rail; c[ImGuiCol_TabDimmedSelected] = T.rail; c[ImGuiCol_TabSelectedOverline] = T.accent; c[ImGuiCol_TabDimmedSelectedOverline] = T.edge;
-        }
-    }
+    if (a.highContrast) applyHighContrast();
     touch::applyMetrics(ImGui::GetStyle());   // last, and only ever raises sizes, so it is safe to repeat every frame
-}
-static void applyUiThemeAccent(App& a) {
-    loadUserAccent();
-    if (a.highContrast) { applyHighContrast(); return; }   // its yellow, not the user's accent
-    if (!gUserAccent.on) return;
-    const ImVec4 ac(gUserAccent.c[0], gUserAccent.c[1], gUserAccent.c[2], 1.f);
-    pal::accentRef() = ac;
-    ImVec4* c = ImGui::GetStyle().Colors;
-    c[ImGuiCol_CheckMark] = ac; c[ImGuiCol_SliderGrabActive] = ac; c[ImGuiCol_TabSelectedOverline] = ac;
-    c[ImGuiCol_ButtonActive] = ImVec4(ac.x * 0.7f, ac.y * 0.7f, ac.z * 0.7f, 1.f);
-    c[ImGuiCol_HeaderActive] = c[ImGuiCol_ButtonActive];
 }
 
 static void applyUiThemeBase(App& a) {
-    pal::panel() = a.newUi && a.uiVariant == 7;   // round LEDs only in the Panel layout
-    static ImGuiStyle classic;
-    static plt::Style classicPlot;
-    static ImVec4 classicAccent;
+    static ImGuiStyle base;
+    static plt::Style basePlot;
     static bool have = false;
     static int key = -1;
     static float scale = 0;
     static int epoch = -1;
-    if (!have) { classic = ImGui::GetStyle(); classicPlot = plt::GetStyle(); classicAccent = pal::accentRef(); have = true; scale = gUi; }
-    // the window went to a monitor with another display scale: main.cpp has just reset the style to the classic one at that scale
-    // (taken again as the classic style), and the chosen theme is applied again with its sizes at the new scale
-    if (gUi != scale || epoch != gStyleEpoch) { classic = ImGui::GetStyle(); classicPlot.Scale = gUi; scale = gUi; epoch = gStyleEpoch; key = -1; }
-    if (gAccentDirty) { key = -1; gAccentDirty = false; }
-    const int want = (a.newUi ? 1 + a.uiTheme : 0) + (a.highContrast ? 8 : 0);   // High contrast: its own key so leaving it restores the palette
+    if (!have) { base = ImGui::GetStyle(); basePlot = plt::GetStyle(); have = true; scale = gUi; }
+    // the window went to a monitor with another display scale: main.cpp has just reset the style at that scale, and the look is applied
+    // again with its sizes at the new one
+    if (gUi != scale || epoch != gStyleEpoch) { base = ImGui::GetStyle(); basePlot.Scale = gUi; scale = gUi; epoch = gStyleEpoch; key = -1; }
+    const int want = (a.highContrast ? 1 : 0) + 2 * a.uiBgTone;   // High contrast draws over this: leaving it puts the colours back
+    if (want != key) uipal::setTone(a.uiBgTone);
     if (want == key) return;
     key = want;
-    ImGui::GetStyle() = classic;
-    plt::GetStyle() = classicPlot;
-    pal::accentRef() = classicAccent;
-    pal::dev() = a.newUi;
-    if (a.newUi) loadTheme(a.uiTheme);
-    pal::wfMode() = !a.newUi ? 0 : a.uiTheme == 2 ? 1 : a.uiTheme == 5 ? 3 : a.uiTheme == 6 ? 4 : a.uiTheme == 7 ? 5 : 2;
-    pal::roundK() = a.newUi && a.uiTheme == 5 ? 0.6f : a.newUi && a.uiTheme == 7 ? 0.5f : 0.f;
-    pal::headingRef() = ImVec4(0, 0, 0, 0);
-    const bool devLook = a.newUi && a.uiTheme >= 3;
-    if (a.newUi && a.uiTheme >= 5 && a.wf.map == Waterfall::NavyHeat) a.wf.map = -1;   // the 3.5 designs bring their own colour map (-1: follow the theme) unless one was picked
-    else if ((!a.newUi || a.uiTheme < 5) && a.wf.map == -1) a.wf.map = Waterfall::NavyHeat;
+    ImGui::GetStyle() = base;
+    plt::GetStyle() = basePlot;
+    loadTheme();
+    pal::accentRef() = T.accent;
+    if (a.wf.map == -1) a.wf.map = Waterfall::NavyHeat;
     a.wf.palette();
-    // the colour map needs a tighter range to show the noise floor as dark; the classic range comes back when switching back
-    if (a.newUi && a.wf.minDb == -100 && a.wf.maxDb == -32) { a.wf.minDb = -88; a.wf.maxDb = -36; }
-    else if (!a.newUi && a.wf.minDb == -88 && a.wf.maxDb == -36) { a.wf.minDb = -100; a.wf.maxDb = -32; }
-    if (!a.newUi) return;
-    pal::accentRef() = kAccent;
+    // the colour map needs a tighter range than the engine's default to show the noise floor as dark
+    if (a.wf.minDb == -100 && a.wf.maxDb == -32) { a.wf.minDb = -88; a.wf.maxDb = -36; }
 
+    // square corners, flat fills, tight rows; blue marks the selection only. 5.5 "style C": no outlines on frames, buttons, panels, pop-ups
+    // or tab strips; what is a control, a panel or a pop-up shows by its fill (palette_data.h keeps those fills apart in every brightness).
+    // High contrast draws its 2 px outlines over this (applyHighContrast).
+    auto fade = [](const ImVec4& v, float al) { return ImVec4(v.x, v.y, v.z, al); };
+    auto mixc = [](const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1); };
     ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 0; s.FrameRounding = 1; s.ChildRounding = 0; s.PopupRounding = 0; s.TabRounding = 0; s.GrabRounding = 0; s.ScrollbarRounding = 0;
-    s.FramePadding = ImVec2(5 * gUi, 1.5f * gUi); s.ItemSpacing = ImVec2(6 * gUi, 2.5f * gUi); s.CellPadding = ImVec2(4 * gUi, 1 * gUi);
-    s.FrameBorderSize = 1; s.ChildBorderSize = 1; s.PopupBorderSize = 1; s.TabBarBorderSize = 1; s.TabBarOverlineSize = 2 * gUi;
+    s.WindowRounding = s.FrameRounding = s.ChildRounding = s.PopupRounding = s.TabRounding = s.GrabRounding = s.ScrollbarRounding = 0;
+    s.FramePadding = ImVec2(6 * gUi, 2 * gUi); s.ItemSpacing = ImVec2(6 * gUi, 3 * gUi); s.CellPadding = ImVec2(4 * gUi, 1 * gUi);
+    s.FrameBorderSize = 0; s.ChildBorderSize = 0; s.PopupBorderSize = 0; s.WindowBorderSize = 0; s.TabBarBorderSize = 0; s.TabBarOverlineSize = 2 * gUi;
+    s.ScrollbarSize = 11 * gUi; s.GrabMinSize = 3 * gUi;
+    const ImVec4 hov = mixc(T.button, T.bright, 0.10f);
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = kBg; c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_PopupBg] = ImVec4(0.062f, 0.062f, 0.060f, 1);
-    c[ImGuiCol_Border] = T.ctlEdge; c[ImGuiCol_Separator] = kEdge;
-    c[ImGuiCol_FrameBg] = T.frame; c[ImGuiCol_FrameBgHovered] = ImVec4(T.frame.x + 0.05f, T.frame.y + 0.05f, T.frame.z + 0.05f, 1); c[ImGuiCol_FrameBgActive] = ImVec4(T.frame.x + 0.08f, T.frame.y + 0.08f, T.frame.z + 0.08f, 1);
-    c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = ImVec4(T.button.x + 0.06f, T.button.y + 0.06f, T.button.z + 0.06f, 1); c[ImGuiCol_ButtonActive] = ImVec4(T.accent.x * 0.45f, T.accent.y * 0.45f, T.accent.z * 0.45f, 1);
-    c[ImGuiCol_Header] = ImVec4(1, 0.95f, 0.85f, 0.06f); c[ImGuiCol_HeaderHovered] = ImVec4(1, 0.95f, 0.85f, 0.10f); c[ImGuiCol_HeaderActive] = ImVec4(0.86f, 0.65f, 0.30f, 0.30f);
-    c[ImGuiCol_Tab] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TabHovered] = ImVec4(1, 0.95f, 0.85f, 0.06f); c[ImGuiCol_TabSelected] = ImVec4(1, 0.95f, 0.85f, 0.05f);
-    c[ImGuiCol_TabDimmed] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TabDimmedSelected] = ImVec4(1, 0.95f, 0.85f, 0.04f); c[ImGuiCol_TabSelectedOverline] = kAccent;
-    c[ImGuiCol_SliderGrab] = ImVec4(T.frame.x + (T.dim.x - T.frame.x) * 0.7f, T.frame.y + (T.dim.y - T.frame.y) * 0.7f, T.frame.z + (T.dim.z - T.frame.z) * 0.7f, 1);   // darker than the value text drawn over it
-    c[ImGuiCol_SliderGrabActive] = kAccent; c[ImGuiCol_CheckMark] = kAccent;
-    c[ImGuiCol_NavCursor] = T.bright;   // keyboard focus ring: the brightest text colour, 2 px, visible on every palette (the Light pass turns it dark)
-    c[ImGuiCol_Text] = kText; c[ImGuiCol_TextDisabled] = kDim; c[ImGuiCol_MenuBarBg] = kRail;
-    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 0.95f, 0.85f, 0.02f); c[ImGuiCol_TableHeaderBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TableBorderLight] = kEdge; c[ImGuiCol_TableBorderStrong] = kEdge;
-    c[ImGuiCol_TextSelectedBg] = ImVec4(0.86f, 0.65f, 0.30f, 0.30f);
-    if (devLook) {   // Dev A / Dev B: tool-window look, flat fills, 1 px lines, tight rows, the accent marks the selection only
-        auto fade = [](const ImVec4& v, float al) { return ImVec4(v.x, v.y, v.z, al); };
-        auto mixc = [](const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1); };
-        s.FrameRounding = 0; s.GrabRounding = 0; s.ScrollbarSize = 11 * gUi; s.GrabMinSize = 3 * gUi;
-        s.FramePadding = ImVec2(5 * gUi, 2 * gUi); s.ItemSpacing = ImVec2(6 * gUi, 3 * gUi); s.TabBarOverlineSize = 2 * gUi; s.TabBarBorderSize = 1;
-        c[ImGuiCol_PopupBg] = T.rail; c[ImGuiCol_MenuBarBg] = T.rail; c[ImGuiCol_WindowBg] = T.bg;
-        c[ImGuiCol_TitleBg] = T.rail; c[ImGuiCol_TitleBgActive] = T.rail; c[ImGuiCol_TitleBgCollapsed] = T.rail;
-        const ImVec4 hov = mixc(T.button, T.bright, 0.10f), sel = mixc(T.bg, T.accent, 0.22f);
-        c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = hov; c[ImGuiCol_ButtonActive] = mixc(T.button, T.accent, 0.5f);
-        c[ImGuiCol_FrameBgHovered] = mixc(T.frame, T.bright, 0.08f); c[ImGuiCol_FrameBgActive] = mixc(T.frame, T.accent, 0.25f);
-        c[ImGuiCol_Header] = fade(T.accent, 0.20f); c[ImGuiCol_HeaderHovered] = fade(T.bright, 0.08f); c[ImGuiCol_HeaderActive] = fade(T.accent, 0.35f);
-        c[ImGuiCol_Tab] = T.rail; c[ImGuiCol_TabHovered] = hov; c[ImGuiCol_TabSelected] = sel;   // editor tabs: flat, the selected one filled
-        c[ImGuiCol_TabDimmed] = T.rail; c[ImGuiCol_TabDimmedSelected] = sel; c[ImGuiCol_TabSelectedOverline] = T.accent; c[ImGuiCol_TabDimmedSelectedOverline] = T.edge;
-        c[ImGuiCol_SliderGrab] = mixc(T.frame, T.dim, 0.7f);   // the value text is drawn over the grab: a grab near the text colour hid it ("6|aircraft", "0.00|kHz") c[ImGuiCol_SliderGrabActive] = T.accent; c[ImGuiCol_CheckMark] = T.accent;
-        c[ImGuiCol_ScrollbarBg] = T.bg; c[ImGuiCol_ScrollbarGrab] = T.button; c[ImGuiCol_ScrollbarGrabHovered] = hov; c[ImGuiCol_ScrollbarGrabActive] = T.accent;
-        c[ImGuiCol_SeparatorHovered] = T.accent; c[ImGuiCol_SeparatorActive] = T.accent;
-        c[ImGuiCol_TextSelectedBg] = fade(T.accent, 0.35f); c[ImGuiCol_TableRowBgAlt] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TableHeaderBg] = T.rail;
-        c[ImGuiCol_TableBorderLight] = fade(T.edge, 0.6f); c[ImGuiCol_TableBorderStrong] = T.edge;
-        pal::accentRef() = T.accent;
-    }
-    if (a.uiTheme >= 5) {   // the 3.5 designs: shape, spacing and heading colour on top of the flat tool-window base
-        auto fade = [](const ImVec4& v, float al) { return ImVec4(v.x, v.y, v.z, al); };
-        auto mixc = [](const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1); };
-        if (a.uiTheme == 5) {   // Studio
-            s.WindowRounding = 3 * gUi; s.ChildRounding = 3 * gUi; s.FrameRounding = 3 * gUi; s.PopupRounding = 3 * gUi; s.TabRounding = 3 * gUi; s.GrabRounding = 2 * gUi; s.ScrollbarRounding = 3 * gUi;
-            s.FramePadding = ImVec2(8 * gUi, 3.5f * gUi); s.ItemSpacing = ImVec2(8 * gUi, 5 * gUi); s.CellPadding = ImVec2(6 * gUi, 3 * gUi); s.WindowPadding = ImVec2(10 * gUi, 8 * gUi);
-            s.ScrollbarSize = 12 * gUi; s.GrabMinSize = 4 * gUi; s.FrameBorderSize = 0; s.ChildBorderSize = 1; s.TabBarOverlineSize = 0;
-            c[ImGuiCol_ChildBg] = T.rail; c[ImGuiCol_Border] = T.ctlEdge;
-            c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = mixc(T.button, T.bright, 0.10f); c[ImGuiCol_ButtonActive] = T.accent;
-            c[ImGuiCol_FrameBg] = T.frame; c[ImGuiCol_FrameBgHovered] = mixc(T.frame, T.accent, 0.15f);
-            pal::headingRef() = T.bright;
-        } else if (a.uiTheme == 6) {   // Mono Pro
-            s.WindowRounding = s.ChildRounding = s.FrameRounding = s.PopupRounding = s.TabRounding = s.GrabRounding = s.ScrollbarRounding = 0;
-            s.FramePadding = ImVec2(4 * gUi, 1 * gUi); s.ItemSpacing = ImVec2(5 * gUi, 2 * gUi); s.CellPadding = ImVec2(3 * gUi, 0.5f * gUi); s.WindowPadding = ImVec2(5 * gUi, 4 * gUi);
-            s.ScrollbarSize = 8 * gUi; s.GrabMinSize = 3 * gUi; s.FrameBorderSize = 1; s.ChildBorderSize = 1; s.TabBarOverlineSize = 2 * gUi;
-            c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = mixc(T.button, T.accent, 0.22f); c[ImGuiCol_ButtonActive] = mixc(T.button, T.accent, 0.55f);
-            c[ImGuiCol_Header] = fade(T.accent, 0.16f); c[ImGuiCol_HeaderHovered] = fade(T.accent, 0.10f); c[ImGuiCol_HeaderActive] = fade(T.accent, 0.30f);
-            pal::headingRef() = T.accent;
-        } else {   // Daylight (source colours; turned into the light look by the Light pass)
-            s.WindowRounding = 5 * gUi; s.ChildRounding = 6 * gUi; s.FrameRounding = 5 * gUi; s.PopupRounding = 6 * gUi; s.TabRounding = 5 * gUi; s.GrabRounding = 5 * gUi; s.ScrollbarRounding = 6 * gUi;
-            s.FramePadding = ImVec2(8 * gUi, 4 * gUi); s.ItemSpacing = ImVec2(8 * gUi, 5 * gUi); s.CellPadding = ImVec2(5 * gUi, 2.5f * gUi); s.WindowPadding = ImVec2(9 * gUi, 7 * gUi);
-            s.ScrollbarSize = 12 * gUi; s.FrameBorderSize = 1; s.ChildBorderSize = 1; s.TabBarOverlineSize = 2 * gUi;
-            c[ImGuiCol_ChildBg] = fade(T.rail, 0.7f);
-            c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = mixc(T.button, T.accent, 0.25f); c[ImGuiCol_ButtonActive] = mixc(T.button, T.accent, 0.5f);
-            c[ImGuiCol_Header] = fade(T.accent, 0.18f); c[ImGuiCol_HeaderHovered] = fade(T.accent, 0.12f); c[ImGuiCol_HeaderActive] = fade(T.accent, 0.32f);
-            pal::headingRef() = T.accent;
-        }
-    }
+    c[ImGuiCol_WindowBg] = T.bg; c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_PopupBg] = T.head; c[ImGuiCol_MenuBarBg] = T.rail;   // a pop-up: lighter than what it opens over
+    c[ImGuiCol_TitleBg] = T.head; c[ImGuiCol_TitleBgActive] = T.head; c[ImGuiCol_TitleBgCollapsed] = T.head;
+    c[ImGuiCol_Border] = T.ctlEdge; c[ImGuiCol_Separator] = T.edge; c[ImGuiCol_SeparatorHovered] = T.accent; c[ImGuiCol_SeparatorActive] = T.accent;
+    c[ImGuiCol_Text] = T.text; c[ImGuiCol_TextDisabled] = T.dim; c[ImGuiCol_TextSelectedBg] = fade(T.accent, 0.35f);
+    c[ImGuiCol_FrameBg] = T.frame; c[ImGuiCol_FrameBgHovered] = mixc(T.frame, T.bright, 0.08f); c[ImGuiCol_FrameBgActive] = mixc(T.frame, T.accent, 0.25f);
+    c[ImGuiCol_Button] = T.button; c[ImGuiCol_ButtonHovered] = hov; c[ImGuiCol_ButtonActive] = T.select;
+    c[ImGuiCol_Header] = T.select; c[ImGuiCol_HeaderHovered] = fade(T.bright, 0.08f); c[ImGuiCol_HeaderActive] = T.select;
+    c[ImGuiCol_Tab] = T.rail; c[ImGuiCol_TabHovered] = hov; c[ImGuiCol_TabSelected] = T.head; c[ImGuiCol_TabSelectedOverline] = T.accent;   // the selected tab: lighter, a blue line above it
+    c[ImGuiCol_TabDimmed] = T.rail; c[ImGuiCol_TabDimmedSelected] = T.head; c[ImGuiCol_TabDimmedSelectedOverline] = T.accent;
+    c[ImGuiCol_SliderGrab] = mixc(T.frame, T.dim, 0.7f);   // darker than the value text drawn over it ("0.00 kHz" read as "0.00|kHz" with a bright one)
+    c[ImGuiCol_SliderGrabActive] = T.accent; c[ImGuiCol_CheckMark] = T.accent;
+    c[ImGuiCol_NavCursor] = T.accent;   // the keyboard focus ring
+    c[ImGuiCol_ScrollbarBg] = T.bg; c[ImGuiCol_ScrollbarGrab] = ImVec4(T.dim.x, T.dim.y, T.dim.z, 0.55f);   // visible on the panels (the button colour was not: cut rows looked like the end)
+    c[ImGuiCol_ScrollbarGrabHovered] = hov; c[ImGuiCol_ScrollbarGrabActive] = T.accent;
+    c[ImGuiCol_TableRowBgAlt] = ImVec4(0, 0, 0, 0); c[ImGuiCol_TableHeaderBg] = T.head; c[ImGuiCol_TableBorderLight] = fade(T.edge, 0.6f); c[ImGuiCol_TableBorderStrong] = T.edge;   // table headings and section bars (typo::collapsingHeader): set apart by their fill
     plt::Style& p = plt::GetStyle();
     for (int i = 0; i < 8; i++) p.AutoColors[i] = T.series[i];
-    p.PlotBg = T.plotBg; p.Border = kEdge; p.Grid = ImVec4(0.72f, 0.72f, 0.70f, 0.10f); p.Text = ImVec4(T.dim.x + 0.1f, T.dim.y + 0.1f, T.dim.z + 0.1f, 1);
+    p.PlotBg = T.plotBg; p.Border = T.edge; p.Grid = ImVec4(0.72f, 0.72f, 0.72f, 0.10f); p.Text = T.dim;
 }

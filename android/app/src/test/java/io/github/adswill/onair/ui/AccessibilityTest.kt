@@ -3,8 +3,8 @@
 
 package io.github.adswill.onair.ui
 
-import io.github.adswill.onair.HighContrastDark
-import io.github.adswill.onair.HighContrastLight
+import io.github.adswill.onair.HighContrastPalette
+import io.github.adswill.onair.OnAirPalette
 import io.github.adswill.onair.Palette
 import io.github.adswill.onair.contrastRatio
 import java.io.File
@@ -39,8 +39,14 @@ class AccessibilityTest {
         assertTrue(contrastRatio(p.border, p.window) >= 7.0)
         for (c in listOf(p.ok, p.warn, p.bad)) assertTrue(contrastRatio(c, p.window) >= 4.5)
     }
-    @Test fun highContrastDarkMeetsAaa() = check(HighContrastDark)
-    @Test fun highContrastLightMeetsAaa() = check(HighContrastLight)
+    @Test fun highContrastMeetsAaa() = check(HighContrastPalette)
+    /** The normal scheme: WCAG AA for every colour used as text on the three backgrounds text sits on. */
+    @Test fun normalSchemeMeetsAa() {
+        val p = OnAirPalette
+        for (bg in listOf(p.window, p.panel, p.header)) for (c in listOf(p.text, p.muted)) assertTrue(contrastRatio(c, bg) >= 4.5)
+        assertTrue(contrastRatio(p.text, p.selected) >= 4.5)
+        for (c in listOf(p.ok, p.warn, p.bad)) assertTrue(contrastRatio(c, p.window) >= 4.5)
+    }
 
     @Test fun contrastRatioKnownValues() {
         assertEquals(21.0, contrastRatio(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.White), 0.01)

@@ -109,7 +109,7 @@ Result measure(GnssSim& sim, const Options& o, bool wantRange) {
     for (auto& s : sim.sats()) res.transmitted += s.transmitted ? 1 : 0;
     if (wantRange && r.firstFix >= 0) {
         double s2 = 0; int n = 0;
-        for (size_t i = 0; i < 32; i++) {
+        for (size_t i = 0; i < std::min<size_t>(32, sim.sats().size()); i++) {   // the sky may hold fewer than 32 GPS satellites
             if (!sim.sats()[i].transmitted) continue;
             const RangeStats rs = rangeError(sim, r, (int)i + 1, r.firstFix + 4.0);
             if (rs.n < 5) continue;
@@ -186,6 +186,14 @@ void runCase(size_t k, CaseOut& out) {
             double cn0 = lvl;
             for (auto& s : sim.sats()) if (s.transmitted) cn0 = s.cn0;
             Options o; o.rate = a.rate; o.secs = 22 * scale; o.centerMhz = a.center / 1e6; o.chunk = 50000;
+            // a level is passed once the satellite has held its lock for 4 s of signal: the rest of the 22 s (up to 4 levels of 10 Msps a case)
+            // only kept it locked, so the run ends there; a level that does not lock still runs the whole time
+            double lockedSince = -1;
+            o.until = [&](const GnssTelemetry& t) {
+                if (lockedCount(t) < 1) { lockedSince = -1; return false; }
+                if (lockedSince < 0) lockedSince = t.signalSecs;
+                return t.signalSecs - lockedSince >= 4.0;
+            };
             Run r = run(sim, o);
             {
                 int nFound = 0; std::string last;

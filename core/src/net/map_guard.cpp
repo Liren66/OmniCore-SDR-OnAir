@@ -70,6 +70,7 @@ void noteSent(const std::string& id, double now) {
 void noteSentAll(const std::vector<std::string>& ids, double now) { for (const auto& i : ids) noteSent(i, now); }
 
 bool transmitting() { std::lock_guard<std::mutex> l(gMu); return gActive > 0; }
+
 bool holding(double now) { std::lock_guard<std::mutex> l(gMu); return gActive > 0 || now - gLastEnd < kHoldAfterSec; }
 double holdLeftSec(double now) {
     std::lock_guard<std::mutex> l(gMu);

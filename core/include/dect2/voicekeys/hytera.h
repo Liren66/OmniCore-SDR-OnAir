@@ -5,7 +5,7 @@
 // (github.com/lwvmobile/dsd-fme, src/dsd_mbe.c and src/crypt-rc4.c, ISC licence "Copyright (C) 2010 DSD Author" plus the DSD-FME authors),
 // which found it by analysing Hytera radios. ISC is GPL-compatible; the credit is in THIRD_PARTY.md and in the in-app credits.
 // It has been checked here only against the DSD-FME algorithm (known-answer vectors in tests/voicekeys), NOT against a live Hytera
-// recording: the DMR receiver does not yet hand this code the de-FEC'd 49 bit frames (see docs/KEYS.md).
+// recording. The DMR receiver hands the de-FEC'd 49 bit frames to ARC4 (dmr_rx.cpp); Hytera's own PI header is not decoded yet (docs/KEYS.md).
 // No key is ever searched for or recovered.
 #pragma once
 #include <cstddef>

@@ -2,8 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DAB / DAB+ audio: superframe assembly (Reed-Solomon, firecode, access units) and decoding with FFmpeg.
+#include "dect2/common/file_done.h"
+#include "dect2/common/u8file.h"
 #include "dect2/codec/codec_paths.h"
 #include "dect2/dab/dab.h"
+#include "dect2/drm/drm_usac_ext.h"
+#include "dect2/dsp/exact_resampler.h"
 #include "dect2/common/endian.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/dab/dab_pad.h"
@@ -143,12 +147,17 @@ struct DabAudio::Impl {
     void* faad = nullptr;                 // a faad2 decoder, when that one decodes
     SwrContext* swrF = nullptr;           // its float output to 48 kHz stereo
     int swrFRate = 0, swrFCh = 0;
+    std::shared_ptr<drm::UsacExternalDecoder> external;
+    bool externalOpen = false;
+    ExactResampler rs;
+    std::vector<cf32> rin, rout;
     uint8_t openHeader = 0xFF;
     std::vector<float> pcm;
 
     ~Impl() { closeDecoder(); if (pkt) av_packet_free(&pkt); if (frame) av_frame_free(&frame); }
 
     void closeDecoder() {
+        if (externalOpen) { external->close(); externalOpen = false; }
         if (ctx) avcodec_free_context(&ctx);
         if (swr) swr_free(&swr);
         if (swrF) swr_free(&swrF);
@@ -179,6 +188,17 @@ struct DabAudio::Impl {
     bool openAac(uint8_t hdr) {
         closeDecoder();
         const int dac = (hdr >> 6) & 1, sbr = (hdr >> 5) & 1, stereo = (hdr >> 4) & 1, ps = (hdr >> 3) & 1;
+        if (external) {
+            const DabAacParams p = dabAacParams(hdr);
+            std::string why;
+            st.decoder = external->name();
+            st.codec = sbr && ps ? "HE-AAC v2" : sbr ? "HE-AAC" : "AAC-LC";
+            st.sampleRate = st.channels = 0;
+            st.decoding = false;
+            externalOpen = external->open(makeAsc(dac, sbr, stereo, ps), p.outRate, p.outChannels, why);
+            if (!externalOpen) st.decoder = why.empty() ? "AAC decoder rejected the stream" : why;
+            return externalOpen;
+        }
         const int backend = gAacBackend.load();
         if (backend != 1 && (sbr || backend == 2) && Faad::get().ok) {   // faad2: SBR and PS work with DAB+'s frames
             Faad& F = Faad::get();
@@ -267,8 +287,11 @@ struct DabAudio::Impl {
             avformat_free_context(rec.oc);
             rec.oc = nullptr;
         }
+        const bool audio = rec.active && !rec.path.empty(), log = rec.log != nullptr;
         if (rec.f) { std::fclose(rec.f); rec.f = nullptr; }
         if (rec.log) { std::fclose(rec.log); rec.log = nullptr; }
+        if (audio) dect2::filedone::done(rec.path, "audio");
+        if (log) dect2::filedone::done(rec.path.substr(0, rec.path.rfind('.')) + ".txt", "log");
         rec.active = false;
         rec.muxOpen = false;
     }
@@ -444,8 +467,34 @@ struct DabAudio::Impl {
         return std::max(0, got);
     }
 
-    // decodes one access unit or MP2 frame; returns the 48 kHz frames put out (0: it did not decode)
+    // The phone has no libswresample either. Use the actual output format (SBR and PS may change it).
+    int decodeExternal(const uint8_t* data, int n) {
+        std::vector<int16_t> samples;
+        int rate = 0, ch = 0;
+        using Result = drm::UsacExternalDecoder::Result;
+        const auto result = external->decode(std::vector<uint8_t>(data, data + n), samples, rate, ch);
+        if (result == Result::kNoOutput) return -1;
+        if (result != Result::kPcm || (ch != 1 && ch != 2) || samples.empty() || samples.size() % ch ||
+            (rate != 16000 && rate != 24000 && rate != 32000 && rate != 48000)) return 0;
+        if (st.sampleRate != rate || st.channels != ch) {
+            if (!rs.configure(rate, 48000)) return 0;
+            rs.reset();
+            st.sampleRate = rate; st.channels = ch;
+        }
+        rin.resize(samples.size() / ch);
+        for (size_t i = 0; i < rin.size(); i++)
+            rin[i] = cf32(samples[i * ch], samples[i * ch + ch - 1]) / 32768.f;
+        rout.clear();
+        rs.process(rin.data(), rin.size(), rout);
+        pcm.resize(2 * rout.size());
+        for (size_t i = 0; i < rout.size(); i++) { pcm[2 * i] = rout[i].real(); pcm[2 * i + 1] = rout[i].imag(); }
+        if (!rout.empty()) audioGood(pcm.data(), (int)rout.size());
+        return (int)rout.size();
+    }
+
+    // 48 kHz frames put out (0: decode error, -1: accepted but still priming)
     int decodePacket(const uint8_t* data, int n) {
+        if (externalOpen) return decodeExternal(data, n);
         if (faad) {
             FaadFrameInfo fi;
             std::memset(&fi, 0, sizeof fi);
@@ -537,7 +586,12 @@ struct DabAudio::Impl {
         st.aac = dabAacParams(hdr);
         lastNau = nAu;
         auFrames = 5760 / nAu;
-        if (openHeader != (hdr & 0x7F)) { if (!openAac(hdr & 0x7F)) return true; openHeader = hdr & 0x7F; }
+        if (openHeader != (hdr & 0x7F)) {
+            const bool opened = openAac(hdr & 0x7F);
+            if (opened || external) openHeader = hdr & 0x7F;   // do not reopen a rejected phone configuration every 120 ms
+            if (!opened) return true;
+        }
+        if (external && !externalOpen) return true;
         for (int k = 0; k < nAu; k++) {
             const uint8_t* au = &payload[(size_t)starts[(size_t)k]];
             const int len = starts[(size_t)k + 1] - starts[(size_t)k];
@@ -550,7 +604,7 @@ struct DabAudio::Impl {
                 if (!play.quiet()) goodRun++;
                 const int got = decodePacket(au, len - 2);
                 hold = false;
-                if (got <= 0) { st.concealedFrames++; audioLost(auFrames); }
+                if (got == 0) { st.concealedFrames++; audioLost(auFrames); }
             } else { st.auBad++; st.concealedFrames++; audioLost(auFrames); }
         }
         return true;
@@ -585,6 +639,7 @@ void DabAudio::select(int sub, bool dabPlus, int bitrate) {
 void DabAudio::flushSync() {
     std::lock_guard<std::mutex> lk(p_->mu);
     p_->frames.clear(); p_->synced = false; p_->since = 0;
+    if (p_->externalOpen) { p_->external->flush(); p_->rs.reset(); }
 }
 
 void DabAudio::push(const uint8_t* frame, int n, bool erased) {
@@ -680,6 +735,12 @@ int DabAudio::recent(std::vector<float>& stereo, int frames) const {
     return n;
 }
 
+void DabAudio::setExternalAac(std::shared_ptr<drm::UsacExternalDecoder> decoder) {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    p_->closeDecoder();
+    p_->external = std::move(decoder);
+}
+
 void DabAudio::setAacBackend(int mode) { gAacBackend = mode; }
 
 void DabAudio::setVolume(float v) { p_->volume = v; if (p_->outStarted) p_->out.setVolume(v); }
@@ -725,12 +786,12 @@ bool DabAudio::startRecording(const std::string& base, DabRecFormat fmt, bool dl
     const char* ext = fmt == DabRecFormat::Wav ? ".wav" : I.dabPlus ? ".m4a" : ".mp2";
     I.rec.path = base + ext;
     if (fmt == DabRecFormat::Wav || !I.dabPlus) {
-        I.rec.f = std::fopen(I.rec.path.c_str(), "wb");
+        I.rec.f = u8fopen(I.rec.path, "wb");
         if (!I.rec.f) return fail(DIAG_TEXT(814769, "The recording file %s could not be created (%s), so nothing is recorded.", I.rec.path.c_str(), std::strerror(errno)));
         if (fmt == DabRecFormat::Wav) I.wavHeader(0);
     }
     if (dlLog) {
-        I.rec.log = std::fopen((base + ".txt").c_str(), "wb");
+        I.rec.log = u8fopen(base + ".txt", "wb");
         if (!I.rec.log) DIAG_DEBUG(763692, "The dynamic label log %s.txt could not be created (%s), so the recording goes on without it.", base.c_str(), std::strerror(errno));
     }
 

@@ -24,10 +24,10 @@ import androidx.compose.ui.unit.sp
 import io.github.adswill.onair.AppGraph
 import io.github.adswill.onair.Dropdown
 import io.github.adswill.onair.LocalPalette
-import io.github.adswill.onair.LocalTextFamily
+import io.github.adswill.onair.Sans
 import io.github.adswill.onair.PanelButton
 import io.github.adswill.onair.R
-import io.github.adswill.onair.SwitchRow
+import io.github.adswill.onair.CheckRow
 import io.github.adswill.onair.TextBox
 import io.github.adswill.onair.TypeScale
 import io.github.adswill.onair.settings.Settings
@@ -51,9 +51,9 @@ fun WatchSettings(s: Settings) {
     var text by remember { mutableStateOf("") }
     val hours = (0..23).map { "%02d:00".format(it) }
     Column {
-        SwitchRow(stringResource(R.string.watch_send), s.watchOn, { on -> save { x -> x.copy(watchOn = on) } }, help = stringResource(R.string.watch_send_help))
+        CheckRow(stringResource(R.string.watch_send), s.watchOn, { on -> save { x -> x.copy(watchOn = on) } }, help = stringResource(R.string.watch_send_help))
         if (s.watchOn) {
-            for ((k, label) in kinds) SwitchRow(stringResource(label), s.watchKinds and k.bit != 0, { on -> save { x -> x.copy(watchKinds = if (on) x.watchKinds or k.bit else x.watchKinds and k.bit.inv()) } })
+            for ((k, label) in kinds) CheckRow(stringResource(label), s.watchKinds and k.bit != 0, { on -> save { x -> x.copy(watchKinds = if (on) x.watchKinds or k.bit else x.watchKinds and k.bit.inv()) } })
             Dropdown(kinds.map { stringResource(it.second) }, kindIdx, { kindIdx = it }, label = stringResource(R.string.watch_add_kind))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextBox(text, { text = it }, Modifier.weight(1f), label = stringResource(R.string.watch_add_text))
@@ -64,10 +64,10 @@ fun WatchSettings(s: Settings) {
                 }
             }
             for (t in terms) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(kinds.first { it.first == t.kind }.second) + ": " + t.text, Modifier.weight(1f), color = p.text, fontFamily = LocalTextFamily.current, fontSize = TypeScale.BODY_LARGE.sp)
+                Text(stringResource(kinds.first { it.first == t.kind }.second) + ": " + t.text, Modifier.weight(1f), color = p.text, fontFamily = Sans, fontSize = TypeScale.BODY_LARGE.sp)
                 PanelButton(stringResource(R.string.watch_remove)) { save { x -> x.copy(watchTerms = WatchTerm.encode(WatchTerm.parse(x.watchTerms).filter { it.key != t.key })) } }
             }
-            SwitchRow(stringResource(R.string.watch_quiet), s.watchQuietOn, { on -> save { x -> x.copy(watchQuietOn = on) } }, help = stringResource(R.string.watch_quiet_help))
+            CheckRow(stringResource(R.string.watch_quiet), s.watchQuietOn, { on -> save { x -> x.copy(watchQuietOn = on) } }, help = stringResource(R.string.watch_quiet_help))
             if (s.watchQuietOn) {
                 Dropdown(hours, (s.watchQuietStart / 60).coerceIn(0, 23), { h -> save { x -> x.copy(watchQuietStart = h * 60) } }, label = stringResource(R.string.watch_quiet_from))
                 Dropdown(hours, (s.watchQuietEnd / 60).coerceIn(0, 23), { h -> save { x -> x.copy(watchQuietEnd = h * 60) } }, label = stringResource(R.string.watch_quiet_to))

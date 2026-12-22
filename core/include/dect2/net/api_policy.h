@@ -21,6 +21,8 @@ constexpr int kApiVersion = 1;
 constexpr size_t kMaxHeaderBytes = 8192, kMaxBodyBytes = 4096, kMaxPathBytes = 512, kMinTokenLen = 16, kMaxUdpLine = 1400, kMaxRigctlLine = 256;
 
 // ---- token
+// A number from a client (JSON double or text) clamped into [lo, hi]; NaN, infinities and huge values never reach an int cast.
+inline int clampInt(double v, int lo, int hi) { return v != v ? lo : v <= lo ? lo : v >= hi ? hi : (int)v; }
 bool tokenUsable(const std::string& t);                       // >= 16 printable characters without spaces
 bool tokenEqual(const std::string& a, const std::string& b);  // the time does not depend on where they differ (nor on the lengths up to 256)
 // The token a request carries: "Authorization: Bearer <t>" first, else ?token=<t> in the query string. Empty: none.
@@ -51,7 +53,7 @@ Size checkSizes(size_t headerBytes, const std::string& contentLengthHeader, size
 enum class Ep {
     None, Page, Index, Status, Devices, Modes, Telemetry, Spectrum, Rotator, Ws, Events, Memories, Sessions, Scheduler, Audio, Recording, Metrics,
     Start, Stop, Mode, Frequency, SampleRate, Gain, AutoGain, Bandwidth, Squelch, Volume, Mute, RecordStart, RecordStop,
-    RotatorGoto, RotatorStop, RotatorPark, TxStatus, TxStart, TxStop, Extra
+    RotatorGoto, RotatorStop, RotatorPark, TxStatus, TxStart, TxStop, TxStation, Extra
 };
 struct Route {
     Ep ep = Ep::None;

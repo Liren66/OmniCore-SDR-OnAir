@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/net/map_guard.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/net/pskreporter.h"
 #include "tcp_client.h"
@@ -16,6 +17,8 @@
 #include <random>
 #include <thread>
 #include "dect2/common/timecompat.h"
+#include "dect2/common/version.h"
+
 
 namespace dect2 {
 namespace pskr {
@@ -47,6 +50,8 @@ std::vector<uint8_t> senderRecord(const Spot& s) {
     return r;
 }
 } // namespace
+
+std::string softwareName() { return "OnAir SDR " ONAIR_VERSION; }   // decoderSoftware: the name and version (#890)
 
 size_t encodePacket(std::vector<uint8_t>& o, const Receiver& rx, const std::vector<Spot>& spots, size_t first, int64_t now, uint32_t seq, uint32_t streamId, bool withTemplates) {
     o.clear();
@@ -180,7 +185,7 @@ struct PskReporter::Impl {
         netInit();
         addrinfo hints{}; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
         addrinfo* res = nullptr;
-        if (getaddrinfo(cfg.host.c_str(), std::to_string(cfg.port).c_str(), &hints, &res) != 0 || !res) { st.lastError = "cannot find " + cfg.host; if (res) freeaddrinfo(res); return false; }
+        if (dect2::netgate::resolve(cfg.host.c_str(), std::to_string(cfg.port).c_str(), &hints, &res) != 0 || !res) { st.lastError = "cannot find " + cfg.host; if (res) freeaddrinfo(res); return false; }
         memcpy(&to, res->ai_addr, sizeof to); freeaddrinfo(res);
         sock = socket(AF_INET, SOCK_DGRAM, 0);
         if (sock == kBadSock) { st.lastError = "cannot open a socket"; return false; }
@@ -190,7 +195,7 @@ struct PskReporter::Impl {
     void flush(int64_t now) {   // called with mu held
         const std::vector<pskr::Spot> sp = bat.take(now);
         if (!credsOk() || (!testSend && !openSock())) { st.active = false; return; }
-        const pskr::Receiver rx{cfg.call, cfg.locator, "OnAir", cfg.antenna};
+        const pskr::Receiver rx{cfg.call, cfg.locator, pskr::softwareName(), cfg.antenna};
         size_t at = 0;
         while (at < sp.size()) {
             const bool tpl = packetsWithTemplates < 3 || now - lastTemplates >= 600;   // the first few packets, then every 10 minutes
@@ -259,7 +264,7 @@ void PskReporter::stop() {
 }
 void PskReporter::setSenderForTest(std::function<bool(const uint8_t*, size_t)> f) { std::lock_guard<std::mutex> lk(impl_->mu); impl_->testSend = std::move(f); }
 void PskReporter::flushNowForTest(int64_t now) { std::lock_guard<std::mutex> lk(impl_->mu); impl_->flush(now); }
-void PskReporter::spot(const char* mode, double audioHz, float snrDb, const std::string& call, const std::string& grid, double dialHz) {
+void PskReporter::spot(const char* mode, double audioHz, float snrDb, const std::string& call, const std::string& grid, double dialHz, int64_t startUnix) {
     if (!want()) return;
     const double dial = dialHz > 0 ? dialHz : dial_.load(std::memory_order_relaxed);
     if (dial < 1e5) return;
@@ -270,10 +275,11 @@ void PskReporter::spot(const char* mode, double audioHz, float snrDb, const std:
     pskr::Spot s;
     s.call = c; s.mode = mode; s.freqHz = (uint32_t)std::max(0.0, dial + audioHz + 0.5); s.snr = (int)std::lround(snrDb);
     if (pskr::validLocator(grid)) s.locator = grid;
-    s.time = Impl::nowSec();
+    const int64_t now = Impl::nowSec();
+    s.time = (startUnix > 0 && startUnix <= now && now - startUnix < 3600) ? startUnix : now;   // a slot start from a sane clock, else now
     Impl& p = *impl_;
     std::lock_guard<std::mutex> lk(p.mu);
-    if (!p.bat.add(s, s.time)) p.st.duplicates++;
+    if (!p.bat.add(s, now)) p.st.duplicates++;
 }
 
 } // namespace dect2

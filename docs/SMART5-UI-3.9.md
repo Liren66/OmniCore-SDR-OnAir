@@ -35,7 +35,7 @@ Branch `feat39-smartui`. It is based on `integ-39`, with `feat39-smart5b` and `f
 | 18 | Product cadence | the same panels | completed products (time stamps taken out of the name: one kind per pattern), lock and frames state | `product_overdue` |
 | 19 | L-band carrier log | Inmarsat all-carriers and BGAN receiver panels | per carrier: SNR, frames per 10 s | `carrier_outage` |
 | 20 | CubeSat beacon learner | CubeSat receiver panel | decoded frames (NORAD id, wall time); elevation from the CubeSat pass planner | `beacon_missed` |
-| 21 | Radio clock from GNSS | GNSS receiver panel. Details has **Use as the radio's frequency correction**: it adds the measured error to the radio's ppm, as Tools > Calibrate frequency does. | the fix's clock drift | `radio_clock` (once settled) |
+| 21 | Radio clock from GNSS | GNSS receiver panel. Details has **Use as the radio's frequency correction**: it adds the measured error to the radio's ppm, as Analyse > Calibrate frequency does. | the fix's clock drift | `radio_clock` (once settled) |
 | 22 | Scintillation S4 | GNSS receiver panel | the receiver's C/N0 once a second (see the limits) | `scintillation` (moderate or strong) |
 | 23 | Multipath | GNSS receiver panel | C/N0 against elevation every 10 s, judged when a pass ends (5 min untracked) | `multipath` |
 | 24 | Sun drift scan | radio astronomy receiver panel. **Sun drift scan** starts it and **Finish** ends it. Dish az/el are under Details. | total power of every finished integration | `drift_scan` |

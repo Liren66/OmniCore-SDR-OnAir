@@ -7,7 +7,6 @@
 #include "dect2/dstar/dstar_slow.h"
 #include "app.h"
 #include "ease/ease_ui.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
 #include "voice/voice_monitor_ui.h"
@@ -300,17 +299,6 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 } // namespace
 
-// Simple view: the voice strip, then what is on air, the call list and the map side by side
-static void command(App& a) {
-    load();
-    voiceBar(a);
-    kit::modeHeader({33, "D-STAR", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (live(a)) voiceWhyRow(a, dect2::dstarWhy(a.rx.dstar));
-    modepanel::panes({{"##dscnow", tr("On air"), [&a] { nowView(a); }, 0.9f, 220.f},
-                      {"##dsccalls", tr("Calls"), [&a] { callsView(a); }, 1.4f, 240.f},
-                      {"##dscmap", tr("Map"), [&a] { mapView(a); }, 1.2f, 260.f}}, 300.f);
-}
-
 extern const ModeUi kDstarUi;
 const ModeUi kDstarUi = {
     .sideTitle = "STATIONS",
@@ -322,5 +310,4 @@ const ModeUi kDstarUi = {
     .status = status,
     .summary = summary,
     .tick = tick,
-    .command = command,
 };

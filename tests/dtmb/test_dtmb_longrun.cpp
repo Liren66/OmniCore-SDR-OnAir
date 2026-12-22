@@ -5,6 +5,7 @@
 // impulse noise, dropouts of zeros and of missing samples, level steps, a carrier wave. Checks that no feed() call takes long (a stuck loop), that
 // the receiver locks again after every fault, that the memory does not grow (the maximum resident size of the second half against the first)
 // and that the receiver can be torn down while a fault is in progress. Argument: seconds of signal (default 12, 40 with ONAIR_TEST_LONG=1; 600 for a soak).
+#include "dect2/dsp/quant8.h"
 #include "dect2/dtmb/dtmb_gen.h"
 #include "dect2/dtmb/dtmb_rx.h"
 #include "dect2/common/stable_random.h"
@@ -80,7 +81,7 @@ int main(int argc, char** argv) {
             if (zeroLeft) { v = cf32(0, 0); zeroLeft--; }
             if (dropLeft == 0 && ur(rng) < 50.0 / sc.rate) dropLeft = 100 + (size_t)(ur(rng) * 3000);
             if (dropLeft) { dropLeft--; continue; }
-            v = cf32(std::round(std::min(127.f, std::max(-128.f, v.real() * 128.f))) / 128.f, std::round(std::min(127.f, std::max(-128.f, v.imag() * 128.f))) / 128.f);
+            v = cf32(dect2::quant8(v.real()), dect2::quant8(v.imag()));
             buf[w++] = v;
         }
         const double t0 = now();

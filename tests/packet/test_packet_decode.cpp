@@ -8,7 +8,9 @@
 #include "dect2/packet/packet_rx.h"
 #include "dect2/packet/packet_ax25.h"
 #include <cmath>
+#include <atomic>
 #include <cstdio>
+#include <thread>
 #include <vector>
 using namespace dect2;
 #include "../common/test_util.h"
@@ -58,6 +60,21 @@ static void run(const char* name, int mode, double snrDb, double cfoHz, double r
 }
 
 int main() {
+    {   // the test signal is made once, on first use: several receivers, the transmitter and the window may ask at the same moment (first in the program)
+        std::atomic<bool> go{false}; std::atomic<int> bad{0};
+        std::vector<std::thread> th;
+        for (int i = 0; i < 8; i++) th.emplace_back([&, i] {
+            while (!go) std::this_thread::yield();
+            SynthConfig cfg; cfg.snrDb = 99; cfg.modeOpt[0] = i % 3;
+            auto syn = makePacketSynth(cfg, 2000000);
+            std::vector<cf32> buf(65536);
+            syn->generate(buf.data(), buf.size());
+            if (packetGenCycle(i % 3).empty() || packetGenCycleSec(i % 3) < 1) bad++;
+        });
+        go = true;
+        for (auto& t : th) t.join();
+        CHECK(bad == 0, "%d of 8 threads got no signal", bad.load());
+    }
     {   // "Listen": 8000 audio samples a second when on, none when off, the same frames either way
         size_t heard[2] = {0, 0}; PacketTelemetry t[2];
         for (int on = 0; on < 2; on++) {

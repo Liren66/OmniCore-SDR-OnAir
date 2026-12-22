@@ -16,14 +16,9 @@ static Rgb rgb(ImVec4 v) { return {v.x, v.y, v.z}; }
 
 int main() {
     struct Role { const char* name; ImVec4 c; };
-    pal::dev() = false;
-    const ImVec4 headClassic = pal::heading();
-    pal::dev() = true;
-    const ImVec4 headNew = pal::heading();
-    pal::dev() = false;
     const std::vector<Role> roles = {
         {"okGreen", pal::okGreen()}, {"warnAmber", pal::warnAmber()}, {"badRed", pal::badRed()}, {"accent", pal::accent()},
-        {"heading (classic)", headClassic}, {"heading (new)", headNew}, {"grey", pal::grey()},
+        {"heading", pal::heading()}, {"grey", pal::grey()},
         {"classic Text", ImVec4(0.82f, 0.84f, 0.85f, 1)}, {"classic TextDisabled", ImVec4(0.45f, 0.47f, 0.49f, 1)}, {"plot text", ImVec4(0.62f, 0.64f, 0.66f, 1)},
         {"instrument text", ImVec4(0.86f, 0.87f, 0.88f, 1)}, {"instrument dim", ImVec4(0.60f, 0.61f, 0.62f, 1)},
         {"mono text", ImVec4(0.84f, 0.84f, 0.84f, 1)}, {"mono dim", ImVec4(0.50f, 0.50f, 0.50f, 1)},

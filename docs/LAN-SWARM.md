@@ -9,7 +9,7 @@ Several OnAir SDR programs (desktop, Raspberry Pi server, phone) on one local ne
 | Announce packets, node table, merged results, track board, range splitting, hit merging, pairing, tokens, rate limit, memory merge | `core/src/net/swarm.cpp`, test `swarm` | unit tests |
 | Control channel (encrypted + authenticated), commands, pooled results / tracks, coordinated scan, memory sync, pairing over TCP | `core/src/net/swarm_ctl.cpp`, test `swarm_ctl` | unit tests, fake nodes and real loopback sockets |
 | UDP multicast discovery (POSIX and Windows interface enumeration) | `core/src/net/swarm_net.cpp` | compiles on POSIX; Windows branch never compiled; discovery never run on a real network |
-| Swarm window: preview, join, nodes, pairing, control buttons, scan, pooled table | `app/panels/swarm_ui.cpp` (View > LAN swarm) | see NEEDS BUILD/TEST |
+| Swarm window: preview, join, nodes, pairing, control buttons, scan, pooled table | `app/panels/swarm_ui.cpp` (Server > LAN swarm) | see NEEDS BUILD/TEST |
 
 ## What is sent
 

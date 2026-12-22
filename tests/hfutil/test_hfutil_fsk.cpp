@@ -3,6 +3,7 @@
 
 // HF utility FSK / MFSK modes: each decoder reads its generator's text back with frequency offset, noise and sample clock error (simulated only).
 #include "dect2/hfutil/hfu_fsk.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -121,6 +122,23 @@ static void testNoise() {
     }
 }
 
+// no signal at all for a minute: the samples looked at are let go, however long it lasts
+static void testHeld() {
+    std::mt19937 g(5);
+    std::normal_distribution<float> d(0, 0.1f);
+    std::vector<cf32> b(2400);
+    for (FskKind k : {FskKind::ArqE, FskKind::GTor, FskKind::Piccolo6}) {
+        FskRx rx(k);
+        size_t most = 0;
+        for (int i = 0; i < 600; i++) {
+            for (auto& s : b) s = cf32(d(g), d(g));
+            rx.push(b.data(), b.size());
+            most = std::max(most, rx.heldSamples());
+        }
+        CHECK(most <= 202000, "kind %d holds %zu samples after a minute of noise", (int)k, most);
+    }
+}
+
 int main() {
     testArq();
     testBauer();
@@ -128,6 +146,7 @@ int main() {
     testEfr();
     testMfsk();
     testNoise();
+    testHeld();
     if (fails) std::printf("%d FAILED\n", fails); else std::printf("OK\n");
     return fails ? 1 : 0;
 }

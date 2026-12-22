@@ -14,6 +14,7 @@
 #include "dect2/pager/pager_rx.h"
 #include "dect2/t2/t2rx.h"
 #include "multitv_testkit.h"
+#include <random>
 #include <chrono>
 #include <cmath>
 #include <cstdio>

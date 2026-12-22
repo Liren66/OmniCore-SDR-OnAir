@@ -45,6 +45,9 @@ struct HrptGenerator::Impl {
     int line = 0, seq = 0;
     std::deque<uint8_t> bits;        // channel bits (QPSK: two a symbol; BPSK: one a chip)
     hrpt::CcsdsEncoder enc;
+    hrpt::Puncture34 punct;          // MetOp
+    uint8_t group[4] = {};           // its code bits, four to two symbols
+    int ngroup = 0;
     std::vector<float> I, Q;
     int64_t symN = 0, outN = 0;
     std::vector<float> tab;
@@ -103,8 +106,19 @@ struct HrptGenerator::Impl {
             uint8_t cadu[meteor::kCaduBytes];
             meteor::encodeCadu(v, cadu);
             for (int i = 0; i < meteor::kCaduBytes * 8; i++) {
+                const int bit = cadu[i >> 3] >> (7 - (i & 7)) & 1;
+                if (c.variant == 1) {
+                    uint8_t o[2];
+                    const int n = punct.push(bit, o);
+                    for (int k = 0; k < n; k++) group[ngroup++] = o[k];
+                    if (ngroup == 4) {   // the second symbol of the two goes out with its rails swapped
+                        bits.push_back(group[0]); bits.push_back(group[1]); bits.push_back(group[3]); bits.push_back(group[2]);
+                        ngroup = 0;
+                    }
+                    continue;
+                }
                 uint8_t a, b;
-                enc.push(cadu[i >> 3] >> (7 - (i & 7)) & 1, a, b);
+                enc.push(bit, a, b);
                 bits.push_back(a); bits.push_back(b);
             }
             return;
@@ -152,6 +166,23 @@ struct HrptGenerator::Impl {
             const int64_t k0 = (int64_t)std::floor(t);
             while (symN <= k0 + kSpan + 1) nextSymbol();
             float re = 0, im = 0;
+            if (k0 >= 2 * kSpan + 64 && k0 - kSpan >= symN - 64) {
+                // past the start t - k = (t - k0) - j exactly (both sides are well above the tap span), so the table index of every tap is
+                // the first one's plus a whole number of table steps and the fraction is the same: one floor and conversion per sample, not
+                // one per tap. The same values as h() below, bit for bit
+                const double u0 = (t - (double)k0) * kTabRes;
+                const int i0 = (int)u0;
+                const float f = (float)(u0 - (double)i0), g = 1 - f;
+                const int last = (int)tab.size() - 1;
+                const float* tp = tab.data();
+                for (int j = -kSpan; j <= kSpan + 1; j++) {
+                    const int i = i0 + (kSpan - j) * kTabRes;   // u = (t - k + kSpan) * kTabRes with k = k0 + j
+                    const float hh = (i < 0 || (i == 0 && f == 0) || i >= last) ? 0.f : tp[i] * g + tp[i + 1] * f;
+                    const size_t s = (size_t)((k0 + j) & 63);
+                    re += I[s] * hh;
+                    im += Q[s] * hh;
+                }
+            } else
             for (int64_t k = k0 - kSpan; k <= k0 + kSpan + 1; k++) {
                 if (k < 0 || k < symN - 64) continue;
                 const float hh = h(t - (double)k);

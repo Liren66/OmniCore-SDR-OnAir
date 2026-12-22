@@ -562,6 +562,97 @@ static void testServices() {
     }
 }
 
+// live sound (TxService::live): the programme of pull48k, coded as it comes, decodes back to that programme in every coding the panel offers
+static void testLive() {
+    struct Case { bool plus; int rate, ch, kbps; };
+    std::vector<Case> cases = {{true, 48000, 2, 64}, {true, 32000, 1, 48}};
+    if (avcodec_find_encoder_by_name("mp2")) { cases.push_back({false, 48000, 2, 128}); cases.push_back({false, 24000, 1, 64}); }
+    for (const Case& c : cases) {
+        dabgen::TxConfig cfg;
+        double t = 0;
+        cfg.pull48k = [&t](float* st, int n) {
+            for (int i = 0; i < n; i++, t += 1.0 / 48000) { st[2 * i] = (float)(0.4 * std::sin(2 * M_PI * 700 * t)); st[2 * i + 1] = (float)(0.4 * std::sin(2 * M_PI * 1100 * t)); }
+        };
+        dabgen::TxService sv;
+        sv.live = true; sv.dabPlus = c.plus; sv.sampleRate = c.rate; sv.channels = c.ch; sv.bitrate = c.kbps; sv.label = "Live";
+        cfg.services = {sv};
+        dabgen::Transmitter tx(cfg);
+        CHECK(tx.config().services.size() == 1, "live %s %d Hz: the service was dropped", c.plus ? "DAB+" : "DAB", c.rate);
+        if (tx.config().services.size() != 1) continue;
+        const int nf = 400;                                  // 9.6 s
+        std::vector<std::vector<uint8_t>> lf((size_t)nf);
+        for (int f = 0; f < nf; f++) tx.logicalFrame(0, f, lf[(size_t)f]);
+        std::vector<std::vector<uint8_t>> units;
+        if (c.plus) {
+            const int N = c.kbps / 8, nAu = c.rate == 48000 ? 6 : 4;
+            int fs = 0;
+            std::vector<int> len;
+            dabgen::superframeLayout(c.kbps, nAu, &fs, &len);
+            int found = -1;
+            for (int o = 0; o < 5 && found < 0; o++) {      // where the superframes start
+                std::vector<uint8_t> sf;
+                for (int q = 0; q < 5; q++) sf.insert(sf.end(), lf[(size_t)(o + q)].begin(), lf[(size_t)(o + q)].end());
+                bool header = false;   // zero padding passes the Fire code too: a header has its start table (never all zero)
+                for (int k = 2; k < 11; k++) header |= sf[(size_t)k] != 0;
+                if (header && dab::fireCode(&sf[2], 9) == (uint16_t)((sf[0] << 8) | sf[1])) found = o;
+            }
+            CHECK(found >= 0, "live DAB+ %d Hz: no superframe passes the Fire code", c.rate);
+            CHECK(found == 0, "live DAB+ %d Hz: the superframes start at logical frame %d, not on a multiple of 5 (CIF count mod 5 = 0)", c.rate, found);
+            if (found < 0) continue;
+            for (int o = found; o + 5 <= nf; o += 5) {
+                std::vector<uint8_t> sf;
+                for (int q = 0; q < 5; q++) sf.insert(sf.end(), lf[(size_t)(o + q)].begin(), lf[(size_t)(o + q)].end());
+                std::vector<uint8_t> pay((size_t)110 * N);
+                for (int i = 0; i < N; i++) {
+                    uint8_t cw[120];
+                    for (int j = 0; j < 120; j++) cw[j] = sf[(size_t)j * N + i];
+                    for (int j = 0; j < 110; j++) pay[(size_t)j * N + i] = cw[j];
+                }
+                int pos = fs;
+                static int shown = 0;
+                for (int k = 0; k < nAu; k++) {
+                    const int l = len[(size_t)k];
+                    if (k > 0) {   // the start table in the header (12 bits each from byte 3) says where this unit begins
+                        const int bit = 12 * (k - 1), byte = 3 + bit / 8;
+                        const int st = bit % 8 == 0 ? (pay[(size_t)byte] << 4) | (pay[(size_t)byte + 1] >> 4) : ((pay[(size_t)byte] & 15) << 8) | pay[(size_t)byte + 1];
+                        CHECK(st == pos, "live DAB+ %d Hz: superframe at frame %d: access unit %d starts at %d by the header, %d by the layout", c.rate, o, k, st, pos);
+                    }
+                    const uint16_t crc = (uint16_t)((pay[(size_t)(pos + l - 2)] << 8) | pay[(size_t)(pos + l - 1)]);
+                    const uint16_t got = dabgen::crc16(&pay[(size_t)pos], l - 2);
+                    if (got != crc && shown++ < 3)
+                        printf("  live DAB+ %d Hz: frame %d unit %d (at %d, %d bytes): CRC %04X stored %04X, bytes %02X %02X %02X %02X ... %02X %02X\n", c.rate, o, k, pos, l,
+                               got, crc, pay[(size_t)pos], pay[(size_t)pos + 1], pay[(size_t)pos + 2], pay[(size_t)pos + 3], pay[(size_t)(pos + l - 4)], pay[(size_t)(pos + l - 3)]);
+                    CHECK(got == crc, "live DAB+ %d Hz: access unit CRC", c.rate);
+                    units.emplace_back(pay.begin() + pos, pay.begin() + pos + l - 2);
+                    pos += l;
+                }
+            }
+        } else {
+            const int per = c.rate == 24000 ? 2 : 1;
+            for (int f = 0; f + per <= nf; f += per) {
+                std::vector<uint8_t> fr;
+                for (int h = 0; h < per; h++) fr.insert(fr.end(), lf[(size_t)(f + h)].begin(), lf[(size_t)(f + h)].end());
+                if (fr[0] == 0xFF) units.push_back(fr);        // a frame of the encoder (its first ones are empty, the encoder delay)
+            }
+        }
+        Pcm out;
+        CHECK(c.plus ? decodeAac(units, c.rate, c.ch, out) : decodeMp2(units, out), "live %s %d Hz: decoder", c.plus ? "DAB+" : "DAB", c.rate);
+        const size_t from = (size_t)c.rate * 2, n = (size_t)c.rate;   // one second, two seconds in
+        CHECK(out.ch[0].size() > from + n, "live %s %d Hz: %zu samples decoded", c.plus ? "DAB+" : "DAB", c.rate, out.ch[0].size());
+        if (out.ch[0].size() <= from + n) continue;
+        double hz = 0, amp = 0;
+        measureTone(out.ch[0], from, n, c.rate, 600, 800, hz, amp);
+        const double wantL = c.ch == 2 ? 0.4 : 0.25;                       // mono: the down-mix of both channels (0.5 to 0.71 of each)
+        printf("live %s %d Hz %s %d kbit/s: left %.1f Hz amplitude %.3f (sent 700 Hz %.2f)\n", c.plus ? "DAB+" : "DAB", c.rate, c.ch == 2 ? "stereo" : "mono", c.kbps, hz, amp, wantL);
+        CHECK(std::fabs(hz - 700) < 1.0 && std::fabs(20 * std::log10(std::max(amp, 1e-9) / wantL)) < (c.ch == 2 ? 1.5 : 3.5), "live: left tone %.2f Hz amplitude %.3f", hz, amp);
+        if (c.ch == 2 && out.ch[1].size() > from + n) {
+            measureTone(out.ch[1], from, n, c.rate, 1000, 1200, hz, amp);
+            printf("  right %.1f Hz amplitude %.3f (sent 1100 Hz 0.40)\n", hz, amp);
+            CHECK(std::fabs(hz - 1100) < 1.0 && std::fabs(20 * std::log10(std::max(amp, 1e-9) / 0.4)) < 1.5, "live: right tone %.2f Hz amplitude %.3f", hz, amp);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the synthetic source
 static uint64_t hashSamples(const cf32* x, size_t n, uint64_t h) {
     for (size_t i = 0; i < n; i++) {
@@ -725,6 +816,7 @@ int main() {
     testAac();
     testSuperframe();
     testServices();
+    testLive();
     testSynth();
     if (fails) { printf("%d FAILED\n", fails); return 1; }
     printf("test_dab_gen: all passed\n");

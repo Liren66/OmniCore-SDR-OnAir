@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// "Voice inversion" (core/include/dect2/audio/voice_inversion.h): a small button next to the audio cleanup button opens a pop-up with the
+// "Voice inversion" (core/include/dect2/audio/voice_inversion.h): a tab of the sound pop-up (audio_control_ui.cpp) with the
 // descrambler for analog voice (airband, NFM, WFM, SSB, generic receivers): simple inversion with a carrier, split-band inversion, and a
 // search for the carrier / split frequency. Off by default; the settings are kept per mode ("vi.<mode>.<field>") in the preferences.
-// A notice has to be accepted once before first use ("vi.accepted"). Digital voice and data modes never get the button.
+// A notice has to be accepted once before first use ("vi.accepted"). Digital voice and data modes never get the tab.
 #include "../app.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
+#include "dect2/common/exit_stop.h"
 #include "dect2/audio/voice_inversion.h"
 #include "ui/icons.h"
 #include <algorithm>
@@ -43,6 +44,7 @@ struct State {
     char msg[160] = "";
 };
 State S;
+const dect2::exitstop::AtExit gStop([] { S.sr.cancel = true; if (S.sr.th.joinable()) S.sr.th.join(); });   // before the tables it works with are gone
 
 std::string key(int fam, const char* f) { return "vi." + std::to_string(fam) + "." + f; }
 
@@ -68,8 +70,6 @@ void apply() {
     s.on = s.on && S.analog && accepted();   // never without the notice accepted, never on a data or digital voice mode
     VoiceInversionConfig::global().set(s);
 }
-
-bool gDevOpen = false;
 
 bool numField(const char* id, float& v, float lo, float hi, float w = 90) {
     ImGui::SetNextItemWidth(w * gUi);
@@ -103,8 +103,6 @@ void pollSearch() {
 
 }  // namespace
 
-void voiceInversionDevOpen() { gDevOpen = true; }
-
 // 1..5: the audio profiles of the cleanup UI that are analog voice (generic, AM / airband, NFM, WFM, SSB)
 void voiceInversionTick(App& a) {
     const int prof = audioCleanupProfileOf(a);
@@ -116,26 +114,21 @@ void voiceInversionTick(App& a) {
     }
 }
 
-bool voiceInversionButton(App& a) {
-    voiceInversionTick(a);
-    if (!S.analog) return false;
+bool voiceInversionOffered(App& a) { voiceInversionTick(a); return S.analog; }
+bool voiceInversionOn() { return S.analog && S.s.on && accepted(); }
+
+bool voiceInversionBody(App& a) {
+    if (!voiceInversionOffered(a)) return false;
     ImGui::PushID("voiceinv");
-    if (iconFlat(Ic::Wave, tr("Voice inversion: undo a simple voice scrambler"), S.s.on && accepted())) ImGui::OpenPopup("##vipop");
-    if (gDevOpen && ImGui::GetFrameCount() > 40) { gDevOpen = false; ImGui::OpenPopup("##vipop"); }
-    const ImVec2 bmax = ImGui::GetItemRectMax();
     bool changed = false;
-    ImGui::SetNextWindowPos(ImVec2(bmax.x, bmax.y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1.f, 0.f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(380 * gUi, 0), ImVec2(480 * gUi, 700 * gUi));
-    if (ImGui::BeginPopup("##vipop")) {
+    {
         VoiceInversionSettings& s = S.s;
-        ImGui::TextUnformatted(tr("Voice inversion"));
-        ImGui::Separator();
         if (!accepted()) {
             ImGui::PushTextWrapPos(360 * gUi);
             ImGui::TextWrapped("%s", tr("Frequency inversion only mirrors the sound of a voice; it is not encryption. In many countries it may be illegal to listen to private communications. You are responsible for what you listen to and for following the law where you are. Encrypted traffic is never touched."));
             ImGui::PopTextWrapPos();
             if (ImGui::Button(tr("I understand and accept"))) { plat::prefs().setB("vi.accepted", true); apply(); changed = true; }
-            ImGui::EndPopup(); ImGui::PopID();
+            ImGui::PopID();
             return changed;
         }
         bool c = false;
@@ -203,7 +196,6 @@ bool voiceInversionButton(App& a) {
         ImGui::TextDisabled("%s", tr("Not encryption: it only mirrors the sound. Encrypted traffic is never touched."));
         ImGui::PopTextWrapPos();
         if (c) { save(a.family); apply(); changed = true; }
-        ImGui::EndPopup();
     }
     ImGui::PopID();
     return changed;

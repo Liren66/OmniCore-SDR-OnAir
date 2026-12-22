@@ -6,6 +6,7 @@
 #include "dect2/common/mathconst.h"
 #include "dect2/common/stable_random.h"
 #include "dect2/cw/cw_morse.h"
+#include <random>
 #include <algorithm>
 #include <cctype>
 #include <cmath>

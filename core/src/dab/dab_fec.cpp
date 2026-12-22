@@ -109,11 +109,10 @@ const uint8_t* piVector(int i) {
         "11111110111111101111111011101110", "11111110111111101111111011111110", "11111111111111101111111011111110",
         "11111111111111101111111111111110", "11111111111111111111111111111110", "11111111111111111111111111111111"};
     static uint8_t table[25][32];
-    static bool init = false;
-    if (!init) {
+    [[maybe_unused]] static const bool init = [&] {
         for (int k = 1; k <= 24; k++) for (int j = 0; j < 32; j++) table[k][j] = (uint8_t)(kStr[k][j] - '0');
-        init = true;
-    }
+        return true;
+    }();
     return table[i];
 }
 const uint8_t kPiX[24] = {1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0};

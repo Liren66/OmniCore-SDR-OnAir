@@ -4,6 +4,7 @@
 // FM broadcast transmitter for tests: stereo multiplex with pilot, RDS (station name, radio text) and noise, as complex baseband.
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/fm/rds2_rft.h"
 #include "dect2/fm/rds_live.h"
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,10 @@ struct FmGenConfig {
     double pilotPct = 9;          // pilot injection, % of 75 kHz
     bool rds = true;
     double rdsDevKhz = 2;         // RDS injection
+    // RDS2: three more data subcarriers at 66.5, 71.25 and 76 kHz. They carry the name and the text (tunnelled), and the station logo when there is one.
+    bool rds2 = false;
+    double rds2DevKhz = 2;        // injection of each of the three
+    std::vector<uint8_t> logo;    // a picture file, at most kRds2MaxFile bytes
     std::string ps = "TESTFM  ";  // 8 characters
     std::string rt = "OnAir SDR FM test signal";
     int pi = 0x4A21;
@@ -54,6 +59,8 @@ private:
     bool curInit_ = false;
     int rtSeg_ = 0;                // next radio text segment
     int rtAb_ = 0;
+    RdsTag rtTags_[2];             // the RadioText+ tags of rtCur_ (they change with it)
+    int rtTagToggle_ = 0;
     std::string rtCur_;
     int ctGroups_ = 0;
     FmGenConfig c_;
@@ -75,6 +82,11 @@ private:
     float liveL_[2] = {0, 0}, liveR_[2] = {0, 0};
     float preL_ = 0, preR_ = 0;
     void pullLive();
+    struct Rds2Out { std::vector<uint8_t> bits; size_t base = 0; uint8_t lastDiff = 0; double osc[2] = {1, 0}; int groupNo = 0; };
+    Rds2Out rds2_[3];
+    Rds2FileSender logo_;
+    int tunnelNo_ = 0, tunnelSeg_ = 0;
+    void nextRds2Group(int stream);
 };
 
 } // namespace dect2

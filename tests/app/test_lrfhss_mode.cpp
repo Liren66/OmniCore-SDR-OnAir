@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "lrfhssTuning()") && has(modes, "case 905: return makeLrfhssSynth") && has(modes, "case 904: return lrfhssSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 904) { rxLrfhss_.feed(x, n); return; }") && has(eng, "case 904: rxLrfhss_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 904) { rxLrfhss_.feed(x, n); return; }") && has(eng, "case 904: f(rxLrfhss_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| LR-FHSS | 903 | 905 | 904 | 903 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "LR-FHSS"), "MODES.md entry");
     std::printf(fails ? "lrfhss mode: %d FAILED\n" : "lrfhss mode: all passed\n", fails);

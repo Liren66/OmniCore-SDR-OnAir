@@ -40,8 +40,9 @@ void noise3k(std::vector<cf32>& x, double snrDb, size_t from, size_t to, unsigne
     p /= (double)std::max<size_t>(1, to - from);
     const double n0 = p / std::pow(10.0, snrDb / 10) * (24000.0 / 3000.0);
     std::mt19937 rng(seed);
-    std::normal_distribution<float> g(0.f, (float)std::sqrt(n0 / 2));
-    for (auto& v : x) v += cf32(g(rng), g(rng));
+    std::normal_distribution<float> g(0.f, 1.f);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
+    const float s = (float)std::sqrt(n0 / 2);
+    for (auto& v : x) v += cf32(g(rng) * s, g(rng) * s);
 }
 
 void drift(std::vector<cf32>& x, double hzPerSec) {

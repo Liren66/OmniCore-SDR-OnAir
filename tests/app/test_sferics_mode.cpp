@@ -34,7 +34,7 @@ int main() {
     CHECK(has(modes, "sfericsTuning()") && has(modes, "case 245: return makeSfericsSynth") && has(modes, "case 244: return sfericsSummary"), "modes.cpp wiring");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Sferics (lightning) | 243 | 245 | 244 | 203 |"), "docs/MODE-NUMBERS.md row");
     const std::string ui = readFile("app/sferics/sferics_ui.cpp");
-    CHECK(has(ui, "THRESHOLD") && has(ui, "Ignore mains interference") && has(ui, ".command = command"), "UI: options and the Simple view");
+    CHECK(has(ui, "THRESHOLD") && has(ui, "Ignore mains interference"), "UI: the options");
     const std::string doc = readFile("docs/SFERICS-3.7.md");
     CHECK(has(doc, "not where") && has(doc, "synthetic") && has(doc, "Blitzortung"), "the doc says what it does not do");
     std::printf(fails ? "sferics mode: %d FAILED\n" : "sferics mode: all passed\n", fails);

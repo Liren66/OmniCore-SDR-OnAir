@@ -37,6 +37,7 @@ const std::vector<SettingDef>& settingDefs() {
         {"web_name", "Server", "Name", "Shown in the page title and to visitors.", "text", "OnAir Web", false},
         {"web_location", "Server", "Location", "Shown to visitors, e.g. a town or a grid square. Leave it empty to show nothing.", "text", "", false},
         {"web_antenna", "Server", "Antenna", "Shown to visitors, e.g. 'discone on the roof'.", "text", "", false},
+        {"band_plan", "Server", "Band plan (for the AI assistant)", "A built-in plan id or country code, e.g. pl, de, gb, us. The assistant's band plan answers follow it. Empty: from the system language.", "text", "", false},
         {"web_lan", "Server", "Reachable from other computers", "Off: only this computer can open the page (127.0.0.1). On: every computer on the network can.", "bool", "0", true},
         {"web_port", "Server", "Port", "The web port. 8073 is the default; the relay and port forwarding use it.", "int", "8073", true},
         {"web_relay", "Server", "Relay (public address, no port forwarding)", "The server connects out to the relay and gets a public https address; nothing on your router changes.", "bool", "0", true},
@@ -76,7 +77,7 @@ WebApp::WebApp(onair_server::ServerHost& host, onair_server::ConfigFile& cfg, Ap
 
 void WebApp::err(AppReply& out, int status, const std::string& msg) { json(out, status, "{\"error\":" + jsonStr(msg) + "}"); }
 
-Who WebApp::who(const AppRequest& r) { return sessions_.identify(r.header("cookie"), r.peer, r.loopback, r.viaProxy, onair_web::wallSeconds()); }
+Who WebApp::who(const AppRequest& r) { return sessions_.identify(r.header("cookie"), r.peer, r.loopback, r.viaProxy, onair_web::wallSeconds(), r.limited, r.passOk); }
 
 void WebApp::tick(double now) { sessions_.prune(now); }
 
@@ -85,6 +86,18 @@ bool WebApp::viewerMayWatch(std::string& why) {
     const std::string id = host_.modeId();
     if (opt_.publicModeAllowed(id)) return true;
     why = "this mode is private on this server";
+    return false;
+}
+
+// Anything not named here is refused for Role::Remote, new endpoints included.
+bool WebApp::remoteMayGet(const std::string& p) {
+    static const char* const allowed[] = {"modes", "schema", "options", "devices", "status", "panel", "telemetry"};
+    for (const char* a : allowed) if (p == a) return true;
+    return false;
+}
+bool WebApp::remoteMayPost(const std::string& p) {
+    static const char* const allowed[] = {"start", "stop", "mode", "frequency", "gain", "samplerate", "bandwidth", "demod"};
+    for (const char* a : allowed) if (p == a) return true;
     return false;
 }
 
@@ -282,8 +295,8 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
             err(out, 401, why);
             return true;
         }
-        w = sessions_.identify("onair_session=" + tok, r.peer, r.loopback, r.viaProxy, now);
-        json(out, 200, "{\"ok\":true,\"role\":\"owner\",\"csrf\":" + jsonStr(w.csrf) + "}");
+        w = sessions_.identify("onair_session=" + tok, r.peer, r.loopback, r.viaProxy, now, r.limited);
+        json(out, 200, "{\"ok\":true,\"role\":\"" + std::string(roleName(w.role)) + "\",\"csrf\":" + jsonStr(w.csrf) + "}");
         out.headers = Sessions::setCookie(tok, r.tls, sessions_.config().sessionHours);
         return true;
     }
@@ -300,6 +313,7 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
     }
     if (w.role == Role::None) { json(out, 401, "{\"error\":\"login\",\"needs\":" + jsonStr(w.why) + "}"); return true; }
     if (post && !sessions_.csrfOk(w, r.header("x-onair-csrf"))) { err(out, 403, "missing or wrong X-OnAir-CSRF header (GET /app/v1/session gives it)"); return true; }
+    if (w.role == Role::Remote && !(post ? remoteMayPost(p) : remoteMayGet(p))) { err(out, 403, "not available on this port"); return true; }
     // ---- a first password (an owner on this computer or the LAN), or a change
     if (p == "setup" && post) {
         if (w.role != Role::Owner || !w.implicit) { err(out, 403, "only an owner on this computer or the local network can set the first password"); return true; }
@@ -431,6 +445,8 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
                 }
             }
         }
+        double dev = -1;
+        if (w.role == Role::Remote && p == "start" && body.count("device") && !(numArg(body, "device", dev) && dev == -1)) { err(out, 403, "the radio is chosen by the owner: start without a device"); return true; }
         std::string j;
         int st = 200;
         control(p, body, j, st, w.role == Role::Viewer);
@@ -571,7 +587,19 @@ void WebApp::webSocket(onair_web::AppWs& ws) {
                 if (!sessions_.mayControl(w)) { ws.sendText(errMsg("forbidden", "watching only")); continue; }
                 std::string out;
                 int st = 200;
-                if (type == "tune") { std::map<std::string, JsonVal> b; if (numArg(j, "hz", v)) { b["hz"].kind = JsonVal::Num; b["hz"].num = v; } control("frequency", b, out, st, viewer); }
+                if (type == "tune") {
+                    // the demodulator bar sends {"type":"tune","mode":"am"} without a frequency (#883): the mode goes to the demodulator,
+                    // the frequency (when there is one) to the tuner
+                    std::string m;
+                    const bool hasMode = strArg(j, "mode", m), hasHz = numArg(j, "hz", v);
+                    if (hasMode) {
+                        // the server's demodulators: usb, lsb, nfm, am and auto (the mode's own, wide FM in FM broadcast); CW is heard on USB
+                        const std::string d = m == "cw" ? "usb" : m == "wfm" ? "auto" : m;
+                        std::map<std::string, JsonVal> b; b["demod"].kind = JsonVal::Str; b["demod"].str = d;
+                        control("demod", b, out, st, viewer);
+                    }
+                    if (hasHz || !hasMode) { std::map<std::string, JsonVal> b; if (hasHz) { b["hz"].kind = JsonVal::Num; b["hz"].num = v; } if (st == 200) control("frequency", b, out, st, viewer); }
+                }
                 else if (type == "gain") { std::map<std::string, JsonVal> b; if (numArg(j, "db", v)) { b["db"].kind = JsonVal::Num; b["db"].num = v; } control("gain", b, out, st, viewer); }
                 else {
                     std::string id;

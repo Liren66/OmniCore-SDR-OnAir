@@ -1,5 +1,6 @@
 // DVB-S and DVB-S2 compute choice: the transport stream that comes out with the error correction forced onto the GPU must be the one the CPU gives
 // (and Auto must too). Skipped when the machine has no usable GPU backend.
+#include "dect2/dsp/quant8.h"
 #include "dect2/dvbs/dvbs_testkit.h"
 #include "dect2/dsp/gpu_ldpc.h"
 #include <cstdio>
@@ -36,7 +37,7 @@ static Out run(int standard, int mod, int rate, double esn0, int computeMode) {
     for (size_t i = 0; i < total; i += x.size()) {
         const size_t n = std::min(x.size(), total - i);
         sig.generate(x.data(), n);
-        for (size_t k = 0; k < n; k++) x[k] = cf32(std::round(std::min(127.f, std::max(-128.f, x[k].real() * 128.f))) / 128.f, std::round(std::min(127.f, std::max(-128.f, x[k].imag() * 128.f))) / 128.f);
+        for (size_t k = 0; k < n; k++) x[k] = cf32(dect2::quant8(x[k].real()), dect2::quant8(x[k].imag()));
         rx.feed(x.data(), n);
     }
     rx.flush();

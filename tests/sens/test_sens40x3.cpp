@@ -11,6 +11,7 @@
 //   X3_TRIALS (8), X3_SNR "hi:lo:step" (per mode default), X3_SECS (trial length, default the mode's), X3_FD (Doppler, Hz)
 // Simulated signals only: no recording is involved.
 #include "sens_modes_d.h"
+#include <random>
 #include <algorithm>
 #include <atomic>
 #include <chrono>

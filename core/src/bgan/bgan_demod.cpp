@@ -121,6 +121,7 @@ struct BearerDemod::Impl {
     bool nextValid = false;
     int syncRun = 0;                            // frames in a row with unique word and coherent pilots
     FftPlan plan;                               // the pilot comb search's FFT
+    bool ready = false;                         // configure() succeeded: a failed one (rate too low, no bearer at this symbol rate) leaves the demodulator idle
 
     void clearNext() { nextValid = false; for (int i = 0; i < 16; i++) { nextRate[i] = -1; nextMod[i] = 0; } }
 
@@ -130,6 +131,7 @@ struct BearerDemod::Impl {
         alpha = 0;
         cand.clear();
         for (int i = 0; i < bearerCount(); i++) if (bearer(i).symRate == symRate) { cand.push_back(i); alpha = bearer(i).rolloff; }
+        if (cand.empty()) return false;
         const int span = 10;
         const int H = int(std::ceil(span * sps / 2));
         const int L = 2 * H + 1;
@@ -555,6 +557,7 @@ struct BearerDemod::Impl {
     }
 
     void feed(const cf32* x, size_t n) {
+        if (!ready) return;   // the search needs a bearer list and a matched filter for this rate
         const size_t L = mf.size();
         for (size_t i = 0; i < n; i++) {
             // direct form, after the carrier offset found by the search
@@ -586,7 +589,8 @@ BearerDemod::~BearerDemod() = default;
 bool BearerDemod::configure(double fs, int symRate) {
     const bool same = fs == p_->fs && symRate == p_->symRate;
     p_->fs = fs; p_->symRate = symRate;
-    if (!p_->build()) return false;
+    p_->ready = p_->build();
+    if (!p_->ready) { p_->hardReset(); return false; }   // the manager may keep feeding a carrier whose channel is too narrow: nothing is demodulated
     const DemodStatus keep = p_->st;
     p_->hardReset();
     if (same) { p_->st = keep; p_->st.state = 0; }   // a restart after a new channeliser keeps counts and tables, acquisition starts over

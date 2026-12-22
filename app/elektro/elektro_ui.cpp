@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Elektro-L N3 / N4 / N5 HRIT / LRIT screens: the same xRIT product list as GOES, with satellite and link presets.
-#include "ui/kit/mode_panel.h"
+#include "dect2/common/incognito.h"
 #include "app.h"
 #include "panels/gallery.h"
 #include "gfx/gfx.h"
@@ -86,7 +86,7 @@ std::shared_ptr<Product> selected(const GoesTelemetry& t) {
 }
 
 bool writeFile(const std::string& path, const uint8_t* d, size_t n) {
-    std::ofstream o(std::filesystem::path(reinterpret_cast<const uint8_t*>(path.c_str()) ? reinterpret_cast<const char8_t*>(path.c_str()) : u8""), std::ios::binary);
+    dect2::SaveStream o(std::filesystem::path(reinterpret_cast<const uint8_t*>(path.c_str()) ? reinterpret_cast<const char8_t*>(path.c_str()) : u8""), std::ios::binary);
     if (!o) return false;
     o.write((const char*)d, (std::streamsize)n);
     return (bool)o;
@@ -224,6 +224,9 @@ void ggakTab(App& a) {
     ImGui::PopTextWrapPos();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     ImGui::TextUnformatted(dect2::elektroSummary(a.rx.elektro).c_str());
+    static bool logging = false;
+    if (ImGui::Checkbox(tr("Log every frame to a file"), &logging)) a.engine.elektro().ggak().setLogFile(logging ? plat::dataDir() + "/elektro_ggak.csv" : std::string());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("elektro_ggak.csv in the data folder: the time and the bytes of every frame, to work out the format from."));
     if (t.magOk) ImGui::Text("B  %.0f  %.0f  %.0f nT   |B| %.0f nT  (first int16 triple after the header; unverified mapping)", t.bx, t.by, t.bz, t.bmag);
     if (!ImGui::BeginTable("##ggakf", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
     ImGui::TableSetupColumn("Marker");
@@ -453,12 +456,6 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 } // namespace
 
-// Simple view: the picture with its controls, and the signal and the products / channels beside it
-static void command(App& a) {
-    modepanel::panes({{"##elkcpic", nullptr, [&a] { tab(a); }, 2.2f, 300.f},
-                      {"##elkcsig", tr("Signal"), [&a] { receiver(a); ImGui::Spacing(); list(a); }, 1.f, 240.f}}, 340.f);
-}
-
 extern const ModeUi kElektroUi;
 const ModeUi kElektroUi = {
     .sideTitle = "PRODUCTS",
@@ -473,5 +470,4 @@ const ModeUi kElektroUi = {
     .tuner = tuner,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

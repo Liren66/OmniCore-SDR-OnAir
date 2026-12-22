@@ -771,6 +771,15 @@ void SondeReceiver::clearSondes() {
     p_->tel.sondes.clear();
     p_->tel.seq++;
 }
+bool SondeReceiver::removeSonde(const std::string& serial) {
+    std::lock_guard<std::mutex> pl(p_->procMu);
+    const size_t before = p_->sondes.size();
+    p_->sondes.erase(std::remove_if(p_->sondes.begin(), p_->sondes.end(), [&](const SondeRec& r) { return r.info.serial == serial; }), p_->sondes.end());
+    std::lock_guard<std::mutex> lk(p_->mu);
+    p_->tel.sondes.erase(std::remove_if(p_->tel.sondes.begin(), p_->tel.sondes.end(), [&](const SondeInfo& s) { return s.serial == serial; }), p_->tel.sondes.end());
+    p_->tel.seq++;
+    return p_->sondes.size() != before;
+}
 void SondeReceiver::clearResults() { clearSondes(); }
 std::string SondeReceiver::saveResults() const {
     std::lock_guard<std::mutex> pl(p_->procMu);

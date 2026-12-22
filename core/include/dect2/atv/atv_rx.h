@@ -19,6 +19,7 @@
 #include <string>
 
 namespace dect2 {
+struct NbtvRadioOpts; struct NbtvManual;   // atv_nbtv.h
 
 class AtvReceiver {
 public:
@@ -65,9 +66,18 @@ public:
     // 2 NBTV / mechanical television on an AM carrier, 3 the same on narrow FM: the carrier at the centre of the input (within +-50 kHz), its
     // audio is the video (atv_nbtv.h); the line count and rate come from setNbtv.
     void setModulation(int mode);
-    // NBTV and mechanical television: lines (24 .. 240; 32 at 12.5 pictures a second is the NBTVA standard), pictures a second, the FM
+    // FM video: the video pre-emphasis the transmitter uses (atv_emph.h): 0 none (FPV), 1 the 625-line curve, 2 the 525-line curve
+    void setFmEmphasis(int mode);
+    // FM video: the sound subcarrier in kHz (5500, 6000, 6500 ...), -1 found by itself, 0 no sound (default)
+    void setFmSound(int khz);
+    // NBTV and mechanical television: lines (24 .. 1000; 32 at 12.5 pictures a second is the NBTVA standard), pictures a second, the FM
     // deviation (kHz) and the scan direction (vertical: lines run top to bottom)
     void setNbtv(int lines, double frameHz, double devKhz = 5, bool vertical = true);
+    // Any raster (modulation 2 and 3): the shape of the lines and the black level (setNbtv sets the line count and rate; these the rest),
+    // the radio's modulation and filters (modulation 3 is always FM; 2 takes AM, USB, LSB or VSB from here), and the decoder's manual settings.
+    void setRaster(double syncPct, double blackPct, double aspect);   // the sync pulse as a share of the line (%), black (% of sync to white), width / height
+    void setNbtvRadio(const NbtvRadioOpts& o);
+    void setNbtvManual(const NbtvManual& m);
 
 private:
     struct Impl;

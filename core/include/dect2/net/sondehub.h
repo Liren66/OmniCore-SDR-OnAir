@@ -15,10 +15,11 @@
 //    reports them), the sonde's own date and time (never the computer clock: DO NOT USE LOCAL SYSTEM TIME, says the format page) within one
 //    hour of now (no replays of old recordings), and a serial number. iMet-1/4 are not sent: auto_rx makes up their serial from the power-on
 //    time and an iMet-1 / iMet-4 distinction OnAir does not have, so the same sonde would show up twice.
-// 4.2: switched off in the app until SondeHub has validated OnAir's decoders (issue #526). The code stays; only developers can switch it on
-// with the environment variable ONAIR_SONDEHUB=1, and ONAIR_SONDEHUB_LOG=<file> then writes every telemetry object exactly as it is submitted,
-// one JSON per line, for SondeHub's validation (wiki "Sonde Telemetry Validation"). The datetime is the sonde's own time as sent (GPS time for
-// an RS41), never converted to UTC by us.
+// 4.2 switched it off until SondeHub had validated OnAir's decoders (issue #526); 5.5 switches it on again, as SondeHub asked (#526, 2026-12-20):
+// uploads of software they have not validated yet go to a separate database where they compare them with other software, and reach the
+// tracker once enough flights per sonde type have been checked. The validation log (setLogPath, or ONAIR_SONDEHUB_LOG=<file>) writes every
+// telemetry object exactly as it is submitted, one JSON per line (wiki "Sonde Telemetry Validation"). The datetime is the sonde's own time as
+// sent (GPS time for an RS41, ref_datetime "GPS"), never converted to UTC by us. ONAIR_SONDEHUB=0 switches it off (tests).
 // Off until the user ticks it; nothing is connected or sent otherwise. software_name is "OnAir", software_version the OnAir version.
 #pragma once
 #include "dect2/net/sonde_upload.h"
@@ -40,7 +41,8 @@ struct SondeHubConfig {
     std::string email;                // uploader_contact_email: seen only by the SondeHub admins (optional)
     bool sharePos = true;             // send the station position (uploader_position); off: null, the station is not drawn on the tracker
     bool mobile = false;              // chase car: the live GPS position every 30 s as "mobile": true
-    int uploadS = 15;                 // batch interval, 10 - 60 s
+    int uploadS = 15;                 // batch interval, 15 - 60 s (SondeHub: bundles every 15 s or longer)
+    bool keepLog = false;             // the app writes the validation log (sondehub::setLogPath) while this is on
     std::string server = "https://api.v2.sondehub.org";   // Advanced (tests point it at a mock server on localhost)
 };
 
@@ -50,9 +52,10 @@ namespace sondehub {
 constexpr const char* kSoftwareName = "OnAir";
 const char* softwareVersion();        // ONAIR_VERSION
 std::string userAgent();
-bool allowed();                       // ONAIR_SONDEHUB=1 (developers): without it nothing is ever uploaded, whatever the settings say
+bool allowed();                       // true, unless ONAIR_SONDEHUB=0
 extern const char* const kOffNote;    // the one-line text shown instead of the settings
-std::string logPath();                // ONAIR_SONDEHUB_LOG, only while allowed()              // "OnAir/<version>"
+std::string logPath();                // ONAIR_SONDEHUB_LOG, else what setLogPath set ("" = no log); only while allowed()
+void setLogPath(const std::string& path);   // the app's "Keep a validation log" (one JSON object per line)              // "OnAir/<version>"
 
 struct Ident {
     std::string manufacturer, type, subtype, serial;
@@ -88,7 +91,7 @@ Reply analyseReply(const std::string& body);
 class Batch {
 public:
     bool add(const std::string& serial, long long frame, const std::string& json, bool slow, double t);   // false: duplicate or full
-    double intervalS(int uploadS) const;   // the interval now (1.5 times, at most 30 s, while a DFM or Meisei sonde is queued)
+    double intervalS(int uploadS) const;   // the interval now (at least 30 s while a DFM or Meisei sonde is queued: SondeHub's z-check)
     bool due(double t, int uploadS) const;
     std::vector<std::string> take(double t);
     size_t size() const { return q_.size(); }

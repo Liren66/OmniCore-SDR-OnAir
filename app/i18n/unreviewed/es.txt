@@ -19,7 +19,6 @@ Audio file
 Audio input
 Author
 Auto (RBDS on odd tenths)
-Back to my list
 Bandwidth
 Bandwidth (kHz)
 Baud
@@ -76,6 +75,7 @@ Free text
 Frequency only
 Group
 Groups
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.
 ICAO address
 Image (PNG / PPM)
 Image (PPM)
@@ -156,14 +156,12 @@ Send analog NFM of the microphone or a file instead of the test scene
 Serial / ID
 Several Latin American countries
 Shift
-Show Memory as a tab
 Sideband
 Silence
 Stars only
 Start the UDP stream first, then run the command. Whether the player shows the picture depends on its own build (docs/AVSPLUS.md).
 Station name (PS)
 Steps through the carriers of the band, 1.5 s each, and stays on one while bursts are heard.
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.
 Stop scan##dsc
 Store current
 Store current...
@@ -179,7 +177,6 @@ The computer clock when each time packet began, minus the stamp in the packet an
 The file bytes go out as a HamDRM object with this callsign. Empty file: the test picture.
 The file is a recording of a receiver's audio (SSB / CW) tuned a little off 225 kHz, so the carrier is a tone (a WAV with the audio on the left channel and silence on the right; a mono WAV: eczastool rx reads it directly). Not for IQ files or radios.
 The last two seconds of the carrier's phase, one point per 8 ms, newest brightest. The service keys the phase between two states 36 degrees apart (50 bit/s); a clean signal shows two tight clusters.
-The list is the memories flagged for scan (Memory panel).
 The memory bank is full.
 The microphone starts only when you press START TRANSMITTING.
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).
@@ -267,8 +264,7 @@ OnAir does not include or download these codecs (they are patented). You build o
 Antenna: %s
 Easy mode (recommended)
 Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.
+The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Run setup again, or from Settings.
 Interests
 Codecs
 Done
@@ -557,11 +553,6 @@ A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to 
 T2-Lite carries at most
 The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.
 Enjoying OnAir? A star on GitHub helps others find it. Thank you!
-Star on GitHub
-Maybe later
-Don't ask again
-Star reminder
-Now and then a small card asks if you would star OnAir on GitHub. Off: it never shows. Nothing is sent anywhere.
 AIRCRAFT DATALINKS
 NAVAIDS & RADAR
 RADAR
@@ -604,7 +595,7 @@ Departure ATIS
 no weather report in the messages yet
 From me
 needs the ICAO address
-set my location (View > Map)
+set my location (Decode > Map)
 Airport not found.
 ICAO or IATA code, Enter. Empty: the nearest large or medium airport to the receiver.
 Landed: came down near the field and reported the ground, or was lost low on the approach. Took off: from the ground (or first heard low) climbing out. Within 8 km, below 2000 ft above the field.
@@ -795,7 +786,6 @@ For IQ received by a satellite in low earth orbit: wider channel filters, Dopple
 For a radio that cannot hold all four channels: message 27 comes every 3 minutes, so a dwell a little longer than that hears every class A ship in range once
 Hop: AIS 1 + 2 for 1 min, 75 + 76 for 3 min 20 s
 One capture of %.1f Msps or more holds AIS 1, AIS 2 and the long-range channels 75 and 76 (message 27)
-Satellite mode (Doppler +-4.5 kHz, collisions)
 all four (159.400)
 %zu vessels
 Farthest ever: class A %.0f km (%s), class B %.0f km (%s), others %.0f km (%s)
@@ -1065,7 +1055,7 @@ no A2 platform decoded yet
 Last data
 Burst frequencies of
 a PTT on the ground drifts slowly; one on a moving vehicle or aircraft shows its Doppler
-The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.
+The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.
 followed
 line over noise
 Bits
@@ -1371,7 +1361,7 @@ One WAV file per transmission, for every channel of the span: time, channel and 
 MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode.
 FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published.
 Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM.
-Automatic: the strongest open channel plays. Click a channel in the list to listen to it.
+Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.	Automático: suena la frecuencia sintonizada cuando está abierta; si no, el canal abierto más fuerte. Haga clic en un canal de la lista para escucharlo.
 Listen on
 On the air at minutes
 past the hour (5 minute slots, UTC)
@@ -1747,8 +1737,6 @@ TACAN radial
 Voice codec loaded
 AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.
 AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.
-Voice codec missing
-DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged.
 Trunked system
 Adjacent site
 rest channel
@@ -1883,11 +1871,11 @@ Repeaters near me
 Lists the repeaters closest to your position from a list you import. Clicking one tunes to it.
 Import list...
 Download from Open Repeater
-Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below.
+Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below.
 Open Repeater API key
 Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled.
 OnAir ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer.
-Set your position (View > Map) to see the ones near you.
+Set your position (Decode > Map) to see the ones near you.
 None within 300 km in this list.
 Call
 Transponders this network announces
@@ -2164,3 +2152,51 @@ No log file set: choose one and every new message is written to it.
 Logging to %s.csv and .txt
 Now playing
 Text (eRT)
+Transverter offset
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.
+radio transmits at %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.
+Known frequencies
+Scan hits
+Signals in view
+Data and backup
+Signal generators
+Open in another mode
+Record on decode
+Survey
+Schedule
+Uses
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)
+Close the details
+Satellite mode
+extended carriers
+tone reservation
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.
+Scanning. A channel is listed here once it was seen in two sweeps.
+not in an amateur band: pick one in the band bar below
+Reset this mode
+No stations yet: run the band scan.
+excellent
+fair
+poor
+Traffic
+RDS
+ACARS and VDL2 aggregators
+FlightDeck (ACARS and VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.
+Standards
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.
+Hear the signal
+Stop hearing the signal
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.
+Record TV
+Separate files
+One file with both
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.

@@ -38,13 +38,21 @@ static void run(const char* name, double rate, double ebn0, double cfo, int nTon
     uint64_t t = 0;
     for (double done = 0; done < secs * rate; done += (double)buf.size()) {
         syn.generate(buf.data(), buf.size());
-        for (size_t k = 0; k < buf.size(); k++, t++) {
-            const double tm = (double)t / rate;
+        // each tone's phase (with its slow wander) exact every 256 samples and a rotating phasor in between: the wander bends the phase by
+        // under 1e-8 rad over 256 samples, and a sine and two cosines a tone a sample were a sixth of this test
+        constexpr size_t kSeg = 256;
+        auto phase = [&](int i, double tm) { return 2 * M_PI * (f[(size_t)i] * tm + 0.4 * std::sin(0.7 * tm + i)); };   // slow phase wander
+        for (size_t k0 = 0; k0 < buf.size(); k0 += kSeg) {
+            const size_t m = std::min(kSeg, buf.size() - k0);
+            const double ta = (double)(t + k0) / rate, tb = (double)(t + k0 + m) / rate;
             for (int i = 0; i < nTones; i++) {
-                const double p = 2 * M_PI * (f[(size_t)i] * tm + 0.4 * std::sin(0.7 * tm + i));      // slow phase wander
-                buf[k] += cf32((float)(amp[(size_t)i] * std::cos(p)), (float)(amp[(size_t)i] * std::sin(p)));
+                const double pa = phase(i, ta);
+                std::complex<double> z = std::polar(amp[(size_t)i], pa);
+                const std::complex<double> w = std::polar(1.0, (phase(i, tb) - pa) / (double)m);
+                for (size_t k = k0; k < k0 + m; k++) { buf[k] += cf32((float)z.real(), (float)z.imag()); z *= w; }
             }
         }
+        t += buf.size();
         rx.feed(buf.data(), buf.size());
     }
     AeroTelemetry tel;

@@ -29,7 +29,8 @@ uint32_t rdsBlock(uint16_t info, uint32_t offset) {
 constexpr uint32_t kOffA = 0x0FC, kOffB = 0x198, kOffC = 0x168, kOffD = 0x1B4, kOffC2 = 0x350;
 }
 
-FmGenerator::FmGenerator(const FmGenConfig& c) : c_(c), rng_(c.seed) {
+FmGenerator::FmGenerator(const FmGenConfig& c) : c_(c), rng_(c.seed), logo_(c.logo) {
+    c_.logo.clear();
     auto g = [&](double f) { const double w = 2 * kPi * f * c_.preemphUs * 1e-6; return std::sqrt(1 + w * w); };
     lGain_ = g(c_.leftHz); rGain_ = g(c_.rightHz);
     if (c_.ps.size() < 8) c_.ps.resize(8, ' ');
@@ -62,14 +63,19 @@ void FmGenerator::nextGroup() {
         cur_.tp = c_.tp; cur_.ta = c_.ta; cur_.music = c_.music;
         if (c_.live) { cur_ = c_.live->get(); }
         rtCur_ = cur_.rt; rtAb_ = cur_.abFlag;
+        rtTags_[0] = cur_.rtPlus[0]; rtTags_[1] = cur_.rtPlus[1]; rtTagToggle_ = cur_.rtPlusToggle;
     }
     // a cycle is five groups (four of the name, one of text): the live state is read at its start. The text changes at the start of its own cycle.
     if (c_.live && k % 5 == 0) {
         const std::string keepRt = rtCur_; const int keepAb = rtAb_; const int keepSeg = rtSeg_;
         cur_ = c_.live->get();
         rtCur_ = keepRt; rtAb_ = keepAb; rtSeg_ = keepSeg;
-        if (rtSeg_ == 0) { rtCur_ = cur_.rt; rtAb_ = cur_.abFlag; }
+        if (rtSeg_ == 0) {   // the text and its RadioText+ tags change together, at the start of the text
+            rtCur_ = cur_.rt; rtAb_ = cur_.abFlag;
+            rtTags_[0] = cur_.rtPlus[0]; rtTags_[1] = cur_.rtPlus[1]; rtTagToggle_ = cur_.rtPlusToggle;
+        }
     }
+    const bool rtPlus = rtTags_[0].type > 0 || rtTags_[1].type > 0;
     const bool rtGroup = k % 5 == 4;
     uint16_t b[4];
     b[0] = (uint16_t)cur_.pi;
@@ -79,6 +85,19 @@ void FmGenerator::nextGroup() {
     } else if (!c_.extraGroups.empty() && k % 6 == 5) {   // a group of the test's own
         const auto& g = c_.extraGroups[extraNo_++ % c_.extraGroups.size()];
         b[1] = g[0]; b[2] = g[1]; b[3] = g[2];
+    } else if (rtPlus && k % 10 == 7) {   // RadioText+: every tenth group in place of a name group, the 3A announcement every fifth time
+        const int g = (k / 10) % 5;
+        if (g == 0) {   // 3A: the application RT+ (AID 4BD7) is carried in group 11A
+            b[1] = (uint16_t)(0x3000 | common | 22);
+            b[2] = 0;
+            b[3] = 0x4BD7;
+        } else {        // 11A: the item toggle, running, and two tags (type, start, length)
+            const RdsTag& t1 = rtTags_[0];
+            const RdsTag& t2 = rtTags_[1];
+            b[1] = (uint16_t)(0xB000 | common | (rtTagToggle_ & 1) << 4 | 1 << 3 | ((t1.type >> 3) & 7));
+            b[2] = (uint16_t)((t1.type & 7) << 13 | (t1.start & 63) << 7 | (t1.len & 63) << 1 | ((t2.type >> 5) & 1));
+            b[3] = (uint16_t)((t2.type & 31) << 11 | (t2.start & 63) << 5 | (t2.len & 31));
+        }
     } else if (!rtGroup) {   // group 0A: station name, two characters per group
         const int seg = k % 5;
         b[1] = (uint16_t)(0x0000 | common | (cur_.ta ? 16 : 0) | (cur_.music ? 8 : 0) | 4 | seg);
@@ -107,6 +126,39 @@ void FmGenerator::nextGroup() {
     }
 }
 
+// One group of an RDS2 subcarrier: a piece of the logo, or a group of the name or the text with 0 in block A (tunnelled)
+void FmGenerator::nextRds2Group(int stream) {
+    Rds2Out& o = rds2_[stream];
+    const int k = o.groupNo++;
+    uint16_t b[4] = {0, 0, 0, 0};
+    if (!logo_.empty() && (stream != 0 || k % 3 != 2)) {
+        logo_.next(b);
+    } else {
+        const int n = tunnelNo_++;
+        const uint16_t common = (uint16_t)((cur_.tp ? 1 : 0) << 10 | (cur_.pty & 31) << 5);
+        if (n % 5 != 4) {
+            const int seg = n % 5;
+            b[1] = (uint16_t)(common | (cur_.ta ? 16 : 0) | (cur_.music ? 8 : 0) | 4 | seg);
+            b[2] = 0xCDCD;
+            b[3] = (uint16_t)((uint8_t)cur_.ps[seg * 2] << 8 | (uint8_t)cur_.ps[seg * 2 + 1]);
+        } else {
+            std::string rt = rtCur_;
+            if (rt.size() < 64) rt += '\r';
+            rt.resize(((rt.size() + 3) / 4) * 4, ' ');
+            if (tunnelSeg_ >= (int)rt.size() / 4) tunnelSeg_ = 0;
+            const size_t s = (size_t)tunnelSeg_++;
+            b[1] = (uint16_t)(0x2000 | common | (rtAb_ ? 16 : 0) | (int)s);
+            b[2] = (uint16_t)((uint8_t)rt[s * 4] << 8 | (uint8_t)rt[s * 4 + 1]);
+            b[3] = (uint16_t)((uint8_t)rt[s * 4 + 2] << 8 | (uint8_t)rt[s * 4 + 3]);
+        }
+    }
+    const uint32_t off[4] = {kOffA, kOffB, kOffC, kOffD};
+    for (int i = 0; i < 4; i++) {
+        const uint32_t blk = rdsBlock(b[i], off[i]);
+        for (int j = 25; j >= 0; j--) { o.lastDiff ^= (uint8_t)((blk >> j) & 1); o.bits.push_back(o.lastDiff); }
+    }
+}
+
 namespace {
 inline void rotate(double* o, double cr, double ci) { const double r = o[0] * cr - o[1] * ci; o[1] = o[0] * ci + o[1] * cr; o[0] = r; }
 inline void renorm(double* o) { const double m = 1.0 / std::sqrt(o[0] * o[0] + o[1] * o[1]); o[0] *= m; o[1] *= m; }
@@ -129,6 +181,10 @@ void FmGenerator::generate(cf32* dst, size_t n, float gain) {
     const double pc = std::cos(2 * kPi * 19000.0 * dt), ps = std::sin(2 * kPi * 19000.0 * dt);
     const double bc = std::cos(2 * kPi * kRdsBaud * dt), bs = std::sin(2 * kPi * kRdsBaud * dt);
     const double lA = c_.leftAmp * lGain_, rA = c_.rightAmp * rGain_;
+    const double r2Amp = c_.rds2 ? c_.rds2DevKhz / 75.0 : 0, progGain = 1 - 3 * r2Amp;   // the programme makes room for the three subcarriers
+    static const double kRds2Hz[3] = {66500, 71250, 76000};
+    double r2c[3], r2s[3];
+    for (int k = 0; k < 3; k++) { r2c[k] = std::cos(2 * kPi * kRds2Hz[k] * dt); r2s[k] = std::sin(2 * kPi * kRds2Hz[k] * dt); }
     const double dphMul = 2 * kPi * c_.deviationHz * dt, dphCfo = 2 * kPi * c_.cfoHz * dt;
     const bool live = (bool)c_.pull48k;
     const double liveAdv = 48000.0 / fs;
@@ -141,6 +197,7 @@ void FmGenerator::generate(cf32* dst, size_t n, float gain) {
     for (size_t i0 = 0; i0 < n; i0 += kBlk) {
         const size_t nb = std::min(kBlk, n - i0);
         renorm(lo_); renorm(ro_); renorm(po_); renorm(bo_);
+        for (auto& o : rds2_) renorm(o.osc);
         // the multiplex and the carrier phase, a sample at a time (recurrences)
         for (size_t i = 0; i < nb; i++) {
             double l, r;
@@ -167,8 +224,8 @@ void FmGenerator::generate(cf32* dst, size_t n, float gain) {
             double mpx;
             if (c_.stereo) {
                 const double s2 = 2 * s1 * c1;
-                mpx = 0.45 * (l + r) + 0.45 * (l - r) * s2 + pilot * s1;
-            } else mpx = 0.9 * 0.5 * (l + r);
+                mpx = progGain * (0.45 * (l + r) + 0.45 * (l - r) * s2) + pilot * s1;
+            } else mpx = progGain * 0.9 * 0.5 * (l + r);
             if (c_.rds) {
                 const double pos = t_ * kRdsBaud;
                 const size_t bi = (size_t)pos;
@@ -177,6 +234,16 @@ void FmGenerator::generate(cf32* dst, size_t n, float gain) {
                 const double sym = bits_[bi - bitBase_] ? 1.0 : -1.0;
                 const double c3 = c1 * (c1 * c1 - 3 * s1 * s1);       // cos of three times the pilot phase
                 mpx += rdsAmp * sym * bo_[1] * c3;
+            }
+            if (c_.rds2) {
+                const size_t bi = (size_t)(t_ * kRdsBaud);
+                for (int k = 0; k < 3; k++) {
+                    Rds2Out& o = rds2_[k];
+                    while (o.base + o.bits.size() <= bi) nextRds2Group(k);
+                    if (bi - o.base > 4096) { o.bits.erase(o.bits.begin(), o.bits.begin() + 4000); o.base += 4000; }
+                    mpx += r2Amp * (o.bits[bi - o.base] ? bo_[1] : -bo_[1]) * o.osc[0];
+                    rotate(o.osc, r2c[k], r2s[k]);
+                }
             }
             ph_ += dphCfo + dphMul * mpx;
             if (ph_ > kPi || ph_ < -kPi) ph_ -= 2 * kPi * std::nearbyint(ph_ * (0.5 / kPi));

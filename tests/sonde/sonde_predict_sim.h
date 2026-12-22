@@ -24,6 +24,7 @@ struct Scenario {
     bool noChute = false;
     bool hills = true;
     double lastAglMin = 150, lastAglMax = 1200;   // the last frame heard this high above the ground
+    double killAfterS = 0;       // > 0: the cut-down timer fires this long after launch, unless the balloon has burst before
 };
 
 struct Flight {
@@ -122,6 +123,43 @@ struct Flight {
         }
         return F;
     }
+    // 5.5: one weather model: the same as forecast(), plus a bias that is the same at every level (m/s east / north)
+    dect2::sondepred::ForecastWinds modelForecast(double sigmaMs, double biasE, double biasN, unsigned seed) const {
+        dect2::sondepred::ForecastWinds F = forecast(sigmaMs, seed);
+        for (auto& c : F.cols) for (auto& L : c.levels) for (auto& l : L) { l.ve += biasE; l.vn += biasN; }
+        return F;
+    }
+    // 5.5: winds 10 m .. 1.5 km above the ground at the three columns (heights above sea level), the truth without fine structure plus an
+    // error of sigmaMs correlated between neighbouring levels (per level step, not per height); each level carries sigmaMs as its error
+    dect2::sondepred::ForecastWinds nearGroundForecast(double sigmaMs, unsigned seed) const {
+        std::mt19937 g(seed); std::normal_distribution<double> nd(0, 1);
+        static const double hAgl[] = {10, 80, 120, 180, 300, 500, 800, 1200, 1500};
+        constexpr size_t nh = sizeof hAgl / sizeof hAgl[0];
+        dect2::sondepred::ForecastWinds F; F.source = "sim near-ground";
+        const double rh = std::exp(-0.5);
+        for (int c = 0; c < 3; c++) {
+            dect2::sondepred::ForecastWinds::Column col;
+            const double fe = c == 0 ? 0 : (c == 1 ? 25000 : -25000), fn = c == 2 ? 25000 : 0;
+            col.lat = lat0 + fn / kR / kD; col.lon = lon0 + fe / (kR * std::cos(lat0 * kD)) / kD;
+            const double gh = ground.at(col.lat, col.lon);
+            double xe = nd(g), xn = nd(g);
+            std::vector<double> ee, nn;
+            for (size_t i = 0; i < nh; i++) { ee.push_back(xe); nn.push_back(xn); xe = rh * xe + std::sqrt(1 - rh * rh) * nd(g); xn = rh * xn + std::sqrt(1 - rh * rh) * nd(g); }
+            for (int k = -2; k <= 8; k++) {
+                const double t = wind.tRef + 3600.0 * k;
+                col.times.push_back(t);
+                std::vector<dect2::sondepred::ForecastWinds::Level> L;
+                for (size_t i = 0; i < nh; i++) {
+                    double ve, vn; wind.at(gh + hAgl[i], t, fe, fn, ve, vn, false);
+                    dect2::sondepred::ForecastWinds::Level lv; lv.zM = gh + hAgl[i]; lv.ve = ve + sigmaMs * ee[i]; lv.vn = vn + sigmaMs * nn[i]; lv.sig = sigmaMs;
+                    L.push_back(lv);
+                }
+                col.levels.push_back(L);
+            }
+            F.cols.push_back(col);
+        }
+        return F;
+    }
 };
 
 // One flight. The truth integrates at 0.2 s; the sonde sends one frame a second.
@@ -177,7 +215,7 @@ inline Flight makeFlight(unsigned seed, const Scenario& sc) {
         ge = aG * ge + bG * gsc * N(g); gn = aG * gn + bG * gsc * N(g);
         const double ve = we + ge, vn = wn + gn;
         double vz;
-        if (!desc) { vz = ascent * (1 + 0.05 * std::sin(t / 300.0)); if (h >= burst) { desc = true; tBurst = t; } }
+        if (!desc) { vz = ascent * (1 + 0.05 * std::sin(t / 300.0)); if (h >= burst || (sc.killAfterS > 0 && t - tEnd0 >= sc.killAfterS)) { desc = true; tBurst = t; } }
         if (desc) {
             const double vt = Kt(h) * std::sqrt(F.rho(0) / F.rho(h));
             const double since = t - tBurst;
@@ -208,6 +246,59 @@ inline Flight makeFlight(unsigned seed, const Scenario& sc) {
         }
     }
     llOf(e, n, F.landLat, F.landLon); F.landT = t; F.landGround = G.at(F.landLat, F.landLon);
+    return F;
+}
+
+// 5.5: another flight in the same atmosphere (wind, ground, air), launched laterS seconds after the nominal launch of `f` (negative: earlier)
+// and offsetKm from it, in a random direction. Its burst height and parachute follow the family of `f` (its own burst and fall rate, a few
+// per cent apart; random when `f` never showed them, e.g. an ascent that was missed). No dropouts or glitches, the GPS noise is small:
+// a sonde heard all the way (what a wind bank or a launch site's history is made of). One step a second.
+inline Flight makeFlightLater(const Flight& f, double laterS, double offsetKm, unsigned seed, double burstM = 0, double kSea = 0) {
+    std::mt19937 g(seed * 104729u + 7u);
+    std::uniform_real_distribution<double> U(0, 1);
+    std::normal_distribution<double> N(0, 1);
+    auto u = [&](double a, double b) { return a + (b - a) * U(g); };
+    Flight F;
+    F.wind = f.wind; F.ground = f.ground; F.tOff = f.tOff; F.lapse = f.lapse; F.tropo = f.tropo; F.rhoTab = f.rhoTab;
+    F.lat0 = f.lat0; F.lon0 = f.lon0;
+    double burstSeen = 0, kSum = 0; int kN = 0;
+    for (const Frame& fr : f.frames) {
+        if (!fr.desc) burstSeen = std::max(burstSeen, fr.alt);
+        else if (fr.trueAgl > 1500 && fr.trueAgl < 6000) { kSum += -fr.vz * std::sqrt(f.rho(fr.alt) / f.rho(0)); kN++; }
+    }
+    double burst = burstSeen > 0 ? burstSeen + 1000 * N(g) : u(22000, 32000);
+    burst = std::min(36000.0, std::max(18000.0, burst));
+    double K0 = (kN >= 5 ? kSum / kN : u(4.0, 7.0)) * (1 + 0.05 * N(g));
+    if (burstM > 0) burst = burstM;
+    if (kSea > 0) K0 = kSea;
+    const double ascent = u(4.5, 6.0), gpsH = u(1.5, 3), gpsV = u(2, 4);
+    const double brg = u(0, 360);
+    double e = offsetKm * 1000 * std::sin(brg * kD), n = offsetKm * 1000 * std::cos(brg * kD);
+    auto llOf = [&](double ee, double nn, double& la, double& lo) { la = F.lat0 + nn / kR / kD; lo = F.lon0 + ee / (kR * std::cos(F.lat0 * kD)) / kD; };
+    double la, lo; llOf(e, n, la, lo);
+    double h = F.ground.at(la, lo) + 2, t = std::floor(f.wind.tRef - 3600 + laterS), tBurst = 0;
+    bool desc = false;
+    const double dt = 1.0;
+    for (int step = 0; step < 60000; step++) {
+        llOf(e, n, la, lo);
+        const double gh = F.ground.at(la, lo);
+        if (desc && h <= gh) break;
+        double we, wn; F.wind.at(h, t, e, n, we, wn);
+        double vz = 0;
+        if (!desc) { vz = ascent * (1 + 0.05 * std::sin(t / 300.0)); if (h >= burst) { desc = true; tBurst = t; } }
+        if (desc) {
+            const double vt = K0 * std::sqrt(F.rho(0) / F.rho(h)), since = t - tBurst;
+            vz = -(since < 20 ? vt * since / 20 : vt);
+        }
+        Frame fr; llOf(e + gpsH * N(g), n + gpsH * N(g), fr.lat, fr.lon);
+        fr.t = t; fr.alt = h + gpsV * N(g); fr.tempC = F.tempK(h) - 273.15 + 0.3 * N(g);
+        const double fve = we + 0.15 * N(g), fvn = wn + 0.15 * N(g);
+        fr.vz = vz + 0.3 * N(g); fr.hs = std::hypot(fve, fvn); fr.hd = std::atan2(fve, fvn) / kD; if (fr.hd < 0) fr.hd += 360;
+        fr.trueAgl = h - gh; fr.desc = desc;
+        F.frames.push_back(fr);
+        e += we * dt; n += wn * dt; h += vz * dt; t += dt;
+    }
+    llOf(e, n, F.landLat, F.landLon); F.landT = t; F.landGround = F.ground.at(F.landLat, F.landLon);
     return F;
 }
 

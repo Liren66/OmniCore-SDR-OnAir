@@ -7,6 +7,7 @@
 #include "dect2/pager/pager_rx.h"
 #include "dect2/tones/tones_gen.h"
 #include "dect2/tones/seq_decoder.h"
+#include "dect2/tones/tones_proto.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -135,6 +136,20 @@ int main() {
         r.feed(callSignal("ccir", "1465", 100, 0.3, 25, 0, 41));
         r.silence(0.5);
         CHECK(r.calls().empty(), "a call was decoded with the option off");
+    }
+    // standards the user turned off are not reported (Discord 2026-12-20: a repeater's speech read as EIA); the others still are
+    {
+        uint32_t noEia = 0xFFFFFFFFu;
+        for (int i = 0; i < dect2::tones::kSeqSetN; i++) if (!strcmp(dect2::tones::kSeqSets[i].id, "eia")) noEia &= ~(1u << i);
+        Rig r(true);
+        r.rx.setSelcallStandards(noEia);
+        r.feed(callSignal("eia", "65432", 33, 0.3, 25, 0, 42));
+        r.silence(0.5);
+        CHECK(r.calls().empty(), "an EIA call was reported with EIA turned off: %zu", r.calls().size());
+        r.feed(callSignal("ccir", "1465", 100, 0.3, 25, 0, 43));
+        r.silence(0.5);
+        const auto c = r.calls();
+        CHECK(c.size() == 1 && c[0].selStd == "CCIR", "CCIR with EIA off: %zu calls", c.size());
     }
     // the stand-alone decoder on audio: a gap inside the call is a different call; speech-length tones are no call
     {

@@ -1,6 +1,6 @@
 # Data packs (work without internet)
 
-View > Data packs lists data you can download once and then use offline: map tiles (a region or the area around your station), satellite elements (CelesTrak),
+Decode > Data and backup > Data packs lists data you can download once and then use offline: map tiles (a region or the area around your station), satellite elements (CelesTrak),
 airports and their frequencies (OurAirports), DAB transmitter lists (OnAir-channels). Each row shows size, source, licence (hover for the credit that has to
 stay visible) and the date of the last download.
 

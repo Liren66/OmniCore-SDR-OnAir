@@ -28,8 +28,8 @@ std::vector<uint64_t> sampleMessages() {
 
 std::vector<float> addNoise(std::vector<float> a, double sigma, unsigned seed) {
     std::mt19937 g(seed);
-    std::normal_distribution<float> nd(0.f, (float)sigma);
-    for (float& v : a) v += nd(g);
+    std::normal_distribution<float> nd(0.f, 1.f);   // N(0,1) scaled: std::normal_distribution needs a spread > 0 (_GLIBCXX_ASSERTIONS aborts on 0); same values and random stream
+    for (float& v : a) v += nd(g) * (float)sigma;
     return a;
 }
 
@@ -233,8 +233,8 @@ int main() {
             // audio 1.0 = 3 kHz deviation, so the 0.5 tone amplitude is 1.5 kHz
             std::vector<std::complex<float>> iq = fmModulate(all, fs, 3000.0, -50000.0 + cfo);
             std::mt19937 g(5);
-            std::normal_distribution<float> nd(0.f, (float)sigma);
-            for (auto& v : iq) v += std::complex<float>(nd(g), nd(g));
+            std::normal_distribution<float> nd(0.f, 1.f);   // N(0,1) scaled: sigma 0 is the clean case, a spread of 0 aborts
+            for (auto& v : iq) v += std::complex<float>(nd(g) * (float)sigma, nd(g) * (float)sigma);
             MptReceiver rx;
             rx.configure(fs);
             rx.setSignalOffset(-50000.0);

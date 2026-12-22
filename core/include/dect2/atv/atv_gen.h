@@ -13,10 +13,12 @@
 //   echoDb     0 = no ghost, otherwise a ghost this many dB below the signal; delay modeVal[2] us (default 1.5), carrier phase modeVal[3] degrees
 //   modeOpt[0] system: 0 B/G (8 MHz channel), 1 B (7 MHz), 2 I, 3 D/K, 4 M, 5 N, 6 A (405 lines), 7 C, 8 E (819 lines: 20 Msps), 9 H, 10 K', 11 L,
 //              12 L'; 13 NBTV / mechanical television on AM, 14 the same on narrow FM (atv_nbtv.h): then modeOpt[1] is the line count (0 = 32),
-//              modeVal[0] the pictures a second (0 = 12.5), modeOpt[2] the picture; the carrier is at the centre plus cfoHz
+//              modeVal[0] the pictures a second (0 = 12.5), modeOpt[2] the picture (0 .. 4, nbtvTestPicture); the carrier is at the centre plus
+//              cfoHz. With 13: modeOpt[8] the modulation (0 AM, 2 USB, 3 LSB, 4 VSB: NbtvMod), modeOpt[9] 1 = lines across at 4:3 (any raster)
 //   modeOpt[1] colour: 0 the usual one for the system (PAL, NTSC for M), 1 PAL, 2 NTSC, 3 SECAM, 4 none (monochrome)
 //   modeOpt[2] picture: 0 test card, 1 colour bars, 2 grey ramp
-//   modeOpt[3] sound: 0 1 kHz tone with short interruptions, 1 melody, 2 unmodulated carrier, 3 no sound carrier, 4 continuous 1 kHz tone;
+//   modeOpt[3] sound: 0 1 kHz tone with short interruptions, 1 melody, 2 unmodulated carrier, 3 no sound carrier, 4 continuous 1 kHz tone,
+//              5 sync beep (kAtvSyncFlashSec of 1 kHz after each whole second, with the test card's flash);
 //              plus 8 times the second sound system: 1 A2 stereo, 2 A2 dual, 3 A2 mono, 4 NICAM stereo, 5 NICAM dual mono (atv_sound2.h)
 //   modeOpt[4] hum: 0 off, 1 50 Hz, 2 60 Hz (level modeVal[0] percent of the carrier, default 4)
 //   modeOpt[5] 1 = no group-delay pre-correction of the colour (BT.470 Table 3 item 14: 170 ns)
@@ -25,6 +27,7 @@
 //              frequency on the back porch of every line, and the 9 lines of field identification signals), 1 the back porch only, 2 the field lines only
 //   modeVal[1] sync compression in percent: the sync pulses lose this share of their height
 #pragma once
+#include "dect2/atv/atv_nbtv_sound.h"
 #include "dect2/engine/mode_synth.h"
 #include "atv_std.h"
 #include <cstdint>
@@ -52,9 +55,16 @@ struct AtvGenConfig {
     int pattern = 0;              // 0 card, 1 bars, 2 ramp
     // FM-ATV (amateur television on 23 cm and the microwave bands): the composite video frequency-modulates the carrier at the centre instead of
     // amplitude-modulating it (no vestigial sideband, constant envelope). fmDevMhz is the peak-to-peak deviation from sync tip to peak white;
-    // 8 MHz fits a 16 MHz channel. No sound subcarrier is made. Needs an output rate of 20 Msps or more.
+    // 8 MHz fits a 16 MHz channel. Needs an output rate of 20 Msps or more.
     bool fmVideo = false;
     double fmDevMhz = 8;
+    double fmSoundMhz = 0;        // FM-ATV: the FM sound subcarrier in the video (5.5, 6.0, 6.5 MHz ...); 0: none. `sound` and pullAudio are its programme
+    double fmSoundDevKhz = 50;    // its peak deviation
+    bool fmEmphasis = false;
+    double nbtvDevKhz = 0;        // NBTV on FM: peak deviation, kHz (0: 5)
+    NbtvSoundConfig nbtvSound;     // NBTV / any raster: the sound on a carrier of its own (atv_nbtv_sound.h); mod 0: none. rate is set by the synth
+    double nbtvVideoDelaySec = 0; // NBTV / any raster: the live picture is sent this much later (the sound timing control, negative side)
+    double nbtvOppKhz = -1;       // NBTV / any raster (system options 13, 14): the other sideband kept up to this, kHz (< 0 by modulation); `ident` is the text on the picture      // FM-ATV: video pre-emphasis (atv_emph.h)
     std::string ident;            // text on the test card; empty: ONAIR TEST
     // 48 kHz interleaved stereo for the sound carrier (mic / file). Empty: the built-in tone / melody of `sound`.
     std::function<int(float* stereo, int frames)> pullAudio;
@@ -93,6 +103,9 @@ public:
     // The composite video before modulation, at kInternalRate, as it is made (tests); the tap sees every sample once
     static constexpr double kInternalRate = 12e6;
     void setCompositeTap(std::function<void(const float*, size_t)> tap);
+    // Whole lines of composite video, at least n samples, to the tap only: no carrier, filter or resampling (the FPV transmitter makes its
+    // own FM carrier). Not to be mixed with generate() on the same generator.
+    void renderComposite(size_t n);
     const AtvCard& card() const;
     // the instant (seconds) of the next output sample, and the frame that was being sent then
     double timeSec() const;

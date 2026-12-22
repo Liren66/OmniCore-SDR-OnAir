@@ -11,6 +11,7 @@
 #include <cstring>
 #include <random>
 #include "dtmb_simd.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/common/mathconst.h"
 
 namespace dect2 {
@@ -21,6 +22,10 @@ constexpr int kHalf = 24;                 // pulse span on each side, symbols
 constexpr int kPhases = 2048;
 constexpr size_t kPool = 1u << 19;
 constexpr size_t kHist = 1u << 16;
+
+// one output sample: the pulse over the symbols around it (AVX2 where the processor has it)
+DECT2_SIMD_BODY void pulseSumBody(const float* re, const float* im, const float* w, int n, float& ar, float& ai) { dotRI(re, im, w, n, ar, ai); }
+DECT2_AVX2_DISPATCH(void, pulseSum, (const float* re, const float* im, const float* w, int n, float& ar, float& ai), (re, im, w, n, ar, ai))
 
 uint32_t xorshift(uint32_t& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 }
@@ -95,16 +100,16 @@ void Signal::ensure(int64_t upTo) {
 
 void Signal::generate(cf32* out, size_t n) {
     for (size_t i = 0; i < n; i++) {
-        const int64_t i0 = (int64_t)std::floor(tau_);
+        const int64_t i0 = ifloor(tau_);
         ensure(i0 + kHalf + 1);
         const int64_t first = i0 - kHalf + 1;
         // before the first symbol the pulse sums over zeros: pad the front
         float ar = 0.f, ai = 0.f;
-        const int p = (int)std::lround((tau_ - (double)i0) * phases_);
+        const int p = (int)iround((tau_ - (double)i0) * phases_);
         const float* w = &table_[(size_t)(p >= phases_ ? phases_ - 1 : p) * (size_t)taps_];
         const int64_t off = first - base_;
         if (off >= 0) {
-            dotRI(&re_[(size_t)off], &im_[(size_t)off], w, taps_, ar, ai);
+            pulseSum(&re_[(size_t)off], &im_[(size_t)off], w, taps_, ar, ai);
         } else {
             for (int k = 0; k < taps_; k++) {
                 const int64_t j = off + k;

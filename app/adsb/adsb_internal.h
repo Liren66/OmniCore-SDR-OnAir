@@ -75,6 +75,7 @@ void reloadDb();
 std::string countryCode(uint32_t icao);
 std::string registrationOf(uint32_t icao);
 std::string operatorOf(uint32_t icao);
+std::string dbTypeOf(uint32_t icao);   // the type from the aircraft database ("" when not known)
 std::string typeOf(const AdsbAircraft& ac);
 std::string sourceName(const dect2::AdsbTelemetry& t, int id);
 std::string icaoText(uint32_t i);

@@ -34,7 +34,7 @@
     const s = await api("session");
     S.session = s; S.csrf = s.csrf || "";
     S.info = await api("info");
-    S.perms = { role: s.role, owner: s.role === "owner", control: s.role === "owner" || (s.role === "viewer" && S.info.publicTune) };
+    S.perms = { role: s.role, owner: s.role === "owner", control: s.role === "owner" || s.role === "remote" || (s.role === "viewer" && S.info.publicTune) };
     $("srvname").textContent = S.info.name || "OnAir";
     document.title = (S.info.name || "OnAir") + " - OnAir SDR";
     $("loginbtn").textContent = s.loggedIn ? "Log out" : s.role === "owner" ? "Owner (LAN)" : "Log in";
@@ -44,6 +44,7 @@
     $("recCard").hidden = !S.perms.owner;
     const ro = !S.perms.control;
     for (const id of ["modebtn", "startbtn", "gain", "autogain", "demod", "rate", "bw", "dev", "autostart"]) $(id).disabled = ro;
+    for (const id of ["dev", "autostart"]) $(id).disabled = !S.perms.owner;   // the radio and its autostart are the owner's
     if (s.role === "none") showLogin(s.needs);
     else if (s.role === "owner" && !S.info.hasPassword && s.implicit && !sessionStorage.getItem("onair.setupLater")) showSetup();
     return s;
@@ -130,6 +131,7 @@
       }
     }
     if (isFinite(s.squelch_db) && !S.focus("sq")) $("sq").value = s.squelch_db;
+    if (typeof s.tone === "string" && !S.focus("tone")) $("tone").value = s.tone;
     if (s.agc && !S.focus("agc")) $("agc").checked = s.agc !== "off";
   }
   function barSend(action, value) {
@@ -258,7 +260,8 @@
     const box = $("freqbox"); const old = $("freq");
     S.editingFreq = true;
     box.replaceChild(inp, old); inp.focus(); inp.select();
-    const done = (ok) => { S.editingFreq = false; box.replaceChild(old, inp); if (ok) { const hz = L.parseFreq(inp.value); if (isFinite(hz)) tune(hz, false); else toast("Type a frequency like 100.5, 145800k or 7074000", true); } };
+    let finished = false;   // Enter removes the field and some browsers then fire blur: finish once (#883)
+    const done = (ok) => { if (finished) return; finished = true; S.editingFreq = false; if (inp.parentNode === box) box.replaceChild(old, inp); if (ok) { const hz = L.parseFreq(inp.value); if (isFinite(hz)) tune(hz, false); else toast("Type a frequency like 100.5, 145800k or 7074000", true); } };
     inp.onkeydown = (ev) => { if (ev.key === "Enter") done(true); else if (ev.key === "Escape") done(false); };
     inp.onblur = () => done(false);
   };
@@ -317,7 +320,7 @@
   $("startbtn").onclick = async () => {
     try {
       if (S.status && (S.status.running || S.status.wanted)) await api("stop", {});
-      else await api("start", { device: $("dev").value === "" ? -1 : Number($("dev").value) });
+      else await api("start", { device: !S.perms.owner || $("dev").value === "" ? -1 : Number($("dev").value) });
     } catch (e) { toast(e.message, true); }
   };
   $("gain").onchange = () => api("gain", { db: Number($("gain").value) }).catch(e => toast(e.message, true));
@@ -326,6 +329,8 @@
   for (const b of document.querySelectorAll("#demodbar [data-mode]")) b.onclick = () => barSend("mode", b.dataset.mode);
   $("bwsel").onchange = () => barSend("bandwidth", +$("bwsel").value * 1000);
   $("sq").oninput = () => barSend("squelch", +$("sq").value);
+  for (const n of L.TONES) $("tone").appendChild(new Option(n, n));
+  $("tone").onchange = () => barSend("tone", $("tone").value);
   $("agc").onchange = () => barSend("agc", $("agc").checked);
   $("autostart").onchange = () => api("autostart", { on: $("autostart").checked }).catch(e => toast(e.message, true));
   $("rate").onchange = () => api("samplerate", { hz: Number($("rate").value) * 1e6 }).catch(e => toast(e.message, true));

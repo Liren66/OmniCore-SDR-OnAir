@@ -19,7 +19,7 @@ struct DemoTsService {
     std::string camera;         // video device id (listVideoInputs); empty = default camera when liveCamera is set
     bool liveCamera = false;    // this programme is a live camera even when `camera` is empty (OS default)
     MuxEncode enc;              // picture size, codec and bit rates of this programme (#458); defaults = the old fixed 640x360 MPEG-2 at 1.2 Mbit/s
-    int generator = 0;          // 1..8: the live stream of Tools > Digital video generator N (Output: Transmitter); the transmitter remuxes these (#492)
+    int generator = 0;          // 1..8: the live stream of Advanced > Signal generators > Digital video generator N (Output: Transmitter); the transmitter remuxes these (#492)
 };
 
 // Names that go in PAT / SDT / the mpegts muxer. Empty services: one programme called "OnAir".

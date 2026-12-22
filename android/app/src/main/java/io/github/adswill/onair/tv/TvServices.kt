@@ -12,7 +12,8 @@ import io.github.adswill.onair.update.UpdateLogic
  */
 
 /** One language entry of a subtitling (0x59) or teletext (0x56) descriptor; [langName] and [typeName] come from the core (isoLanguageName, subtitleTypeName). */
-class TvSubEntry(val lang: String, val langName: String, val typeName: String, val hearing: Boolean, val teletext: Boolean, val page: Int)
+class TvSubEntry(val lang: String, val langName: String, val typeName: String, val hearing: Boolean, val teletext: Boolean, val page: Int,
+                 val ancPage: Int = 0)
 
 class TvStream(val pid: Int, val streamType: Int, val codec: String, val kind: String, val lang: String, val kbps: Double, val scrambled: Boolean,
                val subs: List<TvSubEntry> = emptyList()) {
@@ -42,6 +43,20 @@ class TvService(
 /** stream_type of DSM-CC carousels (0x0B, 0x0D) and of the AIT (0x05 private sections is too common to claim; the carousels carry the MHEG-5 applications). */
 private val INTERACTIVE_TYPES = setOf(0x0B, 0x0D)
 
+/** What nativeTvFileOpen says about the file: a T2-MI feed (modulator input, issue 498) lists its PLPs and plays [plp]. */
+data class TvFileInfo(val name: String, val t2mi: Boolean, val t2miPid: Int, val plp: Int, val plps: List<Int>, val durationSec: Double) {
+    companion object {
+        /** null when [json] is empty (the file could not be opened) or not the expected object. */
+        fun parse(name: String, json: String): TvFileInfo? {
+            if (json.isBlank()) return null
+            val m = UpdateLogic.parseJson(json) as? Map<*, *> ?: return null
+            val plps = (m["plps"] as? List<*>)?.mapNotNull { (it as? Double)?.toInt() } ?: emptyList()
+            return TvFileInfo(name, m["t2mi"] as? Boolean ?: false, (m["pid"] as? Double)?.toInt() ?: -1, (m["plp"] as? Double)?.toInt() ?: -1,
+                plps, (m["duration"] as? Double) ?: 0.0)
+        }
+    }
+}
+
 class TvMux(val packets: Long, val network: String, val tsid: Int, val services: List<TvService>, val onid: Int = 0) {
     companion object {
         val empty = TvMux(0, "", 0, emptyList())
@@ -58,7 +73,7 @@ class TvMux(val packets: Long, val network: String, val tsid: Int, val services:
                     val x = st as? Map<*, *> ?: return@mapNotNull null
                     val subs = (x["subs"] as? List<*>)?.mapNotNull { e ->
                         val y = e as? Map<*, *> ?: return@mapNotNull null
-                        TvSubEntry(y.s("lang"), y.s("name"), y.s("kind"), y.b("hi"), y.b("ttx"), y.i("page"))
+                        TvSubEntry(y.s("lang"), y.s("name"), y.s("kind"), y.b("hi"), y.b("ttx"), y.i("page"), y.i("anc"))
                     } ?: emptyList()
                     TvStream(x.i("pid"), x.i("type"), x.s("codec"), x.s("kind"), x.s("lang"), (x["kbps"] as? Double) ?: 0.0, x.b("scrambled"), subs)
                 } ?: emptyList()
@@ -66,6 +81,91 @@ class TvMux(val packets: Long, val network: String, val tsid: Int, val services:
                     m.i("lcn"), m.b("havePmt"), m.s("now"), m.s("next"), streams)
             } ?: emptyList()
             return TvMux(((root["packets"] as? Double) ?: 0.0).toLong(), root.s("network"), root.i("tsid"), list, root.i("onid"))
+        }
+    }
+}
+
+/** One entry from the ATSC 3.0 Low-Level Signaling Service List Table (SLT, A/331). */
+class Atsc3Service(
+    val id: Int,
+    val major: Int,
+    val minor: Int,
+    val name: String,
+    val category: Int,
+    val protocol: Int,
+    val hidden: Boolean,
+) {
+    /** Only ROUTE (1) and MMTP (2) services deliver media streams the receiver can demux. */
+    val playable: Boolean get() = protocol == 1 || protocol == 2
+    val channelLabel: String get() = if (major > 0 || minor > 0) "$major.$minor" else ""
+    val protocolLabel: String
+        get() = when (protocol) {
+            1 -> "ROUTE"
+            2 -> "MMTP"
+            else -> "-"
+        }
+    val categoryLabel: String
+        get() = when (category) {
+            1 -> "TV"
+            2 -> "Radio"
+            3 -> "App"
+            4 -> "Guide"
+            5 -> "Alerts"
+            6 -> "DRM"
+            else -> "?"
+        }
+    val title: String
+        get() {
+            val ch = channelLabel
+            val base = name.ifBlank { "Service $id" }
+            return if (ch.isNotBlank()) "$ch $base" else base
+        }
+    val chipLabel: String
+        get() {
+            val tag = if (playable) protocolLabel else categoryLabel
+            val hid = if (hidden) " (hidden)" else ""
+            return "$title$hid [$tag]"
+        }
+}
+
+/** Snapshot of ATSC 3.0 receiver signaling from [TvNative.nativeAtsc3Services]. */
+class Atsc3Mux(
+    val active: Boolean,
+    val locked: Boolean,
+    val selectedId: Int,
+    val ready: Boolean,
+    val services: List<Atsc3Service>,
+) {
+    val selected: Atsc3Service? get() = services.firstOrNull { it.id == selectedId }
+
+    companion object {
+        val empty = Atsc3Mux(false, false, -1, false, emptyList())
+
+        /** Reads the JSON of nativeAtsc3Services; [empty] when it cannot. */
+        fun parse(json: String): Atsc3Mux {
+            val root = UpdateLogic.parseJson(json) as? Map<*, *> ?: return empty
+            fun Map<*, *>.i(k: String, def: Int = 0) = (this[k] as? Double)?.toInt() ?: def
+            fun Map<*, *>.s(k: String) = this[k] as? String ?: ""
+            fun Map<*, *>.b(k: String) = this[k] as? Boolean ?: false
+            val list = (root["services"] as? List<*>)?.mapNotNull { sv ->
+                val m = sv as? Map<*, *> ?: return@mapNotNull null
+                Atsc3Service(
+                    id = m.i("id"),
+                    major = m.i("major"),
+                    minor = m.i("minor"),
+                    name = m.s("name"),
+                    category = m.i("category"),
+                    protocol = m.i("protocol"),
+                    hidden = m.b("hidden"),
+                )
+            } ?: emptyList()
+            return Atsc3Mux(
+                active = root.b("active"),
+                locked = root.b("locked"),
+                selectedId = root.i("selected", -1),
+                ready = root.b("ready"),
+                services = list,
+            )
         }
     }
 }
@@ -111,6 +211,7 @@ fun audioFormatOf(s: TvStream, firstPayload: ByteArray? = null): AudioFormat? = 
     s.streamType == 0x14 || s.codec.uppercase().startsWith("DRA") -> AudioFormat.DRA
     s.streamType == 0x81 || s.codec == "AC-3" -> AudioFormat.AC3
     s.streamType == 0x87 || s.codec == "E-AC-3" -> AudioFormat.EAC3
+    s.codec.equals("AC-4", ignoreCase = true) -> AudioFormat.AC4
     s.codec == "AAC" || s.codec == "HE-AAC" -> detectAac(firstPayload) ?: AudioFormat.AAC_ADTS
     else -> null
 }
@@ -134,6 +235,7 @@ fun audioMimeOf(f: AudioFormat): String = when (f) {
     AudioFormat.AAC_ADTS, AudioFormat.AAC_LATM -> "audio/mp4a-latm"
     AudioFormat.AC3 -> "audio/ac3"
     AudioFormat.EAC3 -> "audio/eac3"
+    AudioFormat.AC4 -> "audio/ac4"
     AudioFormat.DRA -> "audio/dra"
     AudioFormat.MPEG_AUDIO -> MpegAudioFramer.MIME_MPEG_L2
 }
@@ -148,7 +250,13 @@ fun videoPlayability(s: TvStream, cat: DecoderCatalog): Playability {
 }
 
 /** The add-on's name for a Dolby format ("ac3" / "eac3"), or null for any other. */
-fun addonAudioName(f: AudioFormat): String? = when (f) { AudioFormat.AC3 -> "ac3"; AudioFormat.EAC3 -> "eac3"; AudioFormat.DRA -> "dra"; else -> null }
+fun addonAudioName(f: AudioFormat): String? = when (f) {
+    AudioFormat.AC3 -> "ac3"
+    AudioFormat.EAC3 -> "eac3"
+    AudioFormat.AC4 -> "ac4"
+    AudioFormat.DRA -> "dra"
+    else -> null
+}
 
 fun audioPlayability(s: TvStream, cat: DecoderCatalog, firstPayload: ByteArray? = null): Playability {
     if (s.scrambled) return Playability.Scrambled
@@ -278,11 +386,11 @@ fun audioLabel(s: TvStream, cat: DecoderCatalog): String {
     }
 }
 
-/** One selectable subtitle track: a language entry of a stream. The phone has no subtitle renderer yet, so [supported] is false for all. */
+/** One selectable subtitle track: a language entry of a stream. DVB bitmap subtitles are rendered; teletext subtitles are not yet supported. */
 class SubtitleTrack(val pid: Int, val entry: TvSubEntry) {
     /** Stable across polls: the PID, language, page and kind. */
     val key: String get() = "$pid:${entry.lang.lowercase()}:${entry.page}:${if (entry.teletext) "t" else "d"}:${if (entry.hearing) "h" else "n"}"
-    val supported: Boolean get() = false
+    val supported: Boolean get() = !entry.teletext
 }
 
 /** The tracks of [s]: each language entry of a subtitle (DVB) or teletext stream; teletext pages that are not subtitles are left out. A stream without entries is one track. */

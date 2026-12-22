@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The pure parts of the per-mode Simple / Advanced view (app/ui/kit/mode_panel_logic.h).
+// The pane widths of the layout helper (app/ui/kit/mode_panel_logic.h).
 #include "../../app/ui/kit/mode_panel_logic.h"
 #include <cmath>
 #include <cstdarg>
@@ -12,16 +12,6 @@ static int failures = 0;
 using namespace modepanel;
 
 int main() {
-    CHECK(prefKey(35, 0) == "uiLevel.35", "family key %s", prefKey(35, 0).c_str());
-    CHECK(prefKey(25, 3) == "uiLevel.25.3", "sub key %s", prefKey(25, 3).c_str());
-    CHECK(prefKey(9, 0) != prefKey(9, 1) && prefKey(9, 1) != prefKey(1, 9), "keys are distinct");
-    CHECK(parseLevel("simple", Level::Advanced) == Level::Simple, "simple");
-    CHECK(parseLevel("advanced", Level::Simple) == Level::Advanced, "advanced");
-    CHECK(parseLevel("", Level::Advanced) == Level::Advanced && parseLevel("junk", Level::Simple) == Level::Simple, "unknown gives the default");
-    CHECK(parseLevel(levelText(Level::Simple), Level::Advanced) == Level::Simple && parseLevel(levelText(Level::Advanced), Level::Simple) == Level::Advanced, "round trip");
-    CHECK(profileDefault(true) == Level::Advanced, "an existing profile keeps the tabs");
-    CHECK(profileDefault(false) == Level::Simple, "a new profile starts Simple");
-
     // layout of the panes
     PaneLayout l = layoutPanes(1000, 10, {1, 1}, 330);
     CHECK(l.perRow == 2 && std::fabs(l.widths[0] + l.widths[1] + 10 - 1000) < 0.01f, "two panes side by side: %d %.1f %.1f", l.perRow, l.widths[0], l.widths[1]);

@@ -12,7 +12,7 @@
 enum class Ic {
     Logo, Antenna, Play, Stop, Refresh, Chip, Gauge, Wave, Clock, Signal, Tv, Radio, Speaker, Mute, Scan, Compass, Grid, Layers, Chart,
     Lock, Warning, Check, Cross, File, Folder, Usb, Record, Sliders, Fullscreen, Popout, Info, Search, Star, Target, Echo, Bolt, Globe, Pulse,
-    Book, Doc, Cpu, Down, Right, Gear, Subtitles, Link, Camera, Save, Discord
+    Book, Doc, Cpu, Down, Right, Left, Gear, Subtitles, Link, Camera, Save, Discord
 };
 
 namespace icons {
@@ -160,6 +160,7 @@ inline void draw(Ic id, ImVec2 centre, float size, ImU32 col, ImDrawList* dl = n
     case Ic::Book: p.rect(-0.7f, -0.85f, 0.7f, 0.85f, 0.1f); p.line(-0.35f, -0.85f, -0.35f, 0.85f); p.line(-0.05f, -0.4f, 0.4f, -0.4f); break;
     case Ic::Down: { const float pts[] = {-0.6f, -0.3f, 0, 0.3f, 0.6f, -0.3f}; p.poly(pts, 3); break; }
     case Ic::Right: { const float pts[] = {-0.3f, -0.6f, 0.3f, 0, -0.3f, 0.6f}; p.poly(pts, 3); break; }
+    case Ic::Left: { const float pts[] = {0.3f, -0.6f, -0.3f, 0, 0.3f, 0.6f}; p.poly(pts, 3); break; }
     case Ic::Gear:
         p.circle(0, 0, 0.5f); p.circle(0, 0, 0.16f);
         for (int i = 0; i < 8; i++) { const float a = i * kPi / 4; p.line(0.62f * std::cos(a), 0.62f * std::sin(a), 0.9f * std::cos(a), 0.9f * std::sin(a)); }
@@ -181,14 +182,10 @@ inline void draw(Ic id, ImVec2 centre, float size, ImU32 col, ImDrawList* dl = n
 
 inline float iconSize() { return ImGui::GetFontSize() * 0.95f; }
 
-// Icon inline with the text line, advances the cursor (use SameLine afterwards as usual)
+// The place of an icon before a word
 inline void iconInline(Ic id, ImU32 col, float scale = 1.f) {
-    if (pal::dev()) { ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight())); return; }   // the dev palette has no decorative icons
-    const float s = iconSize() * scale;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float lh = ImGui::GetTextLineHeight();
-    icons::draw(id, ImVec2(p.x + s * 0.5f, p.y + lh * 0.5f), s, col);
-    ImGui::Dummy(ImVec2(s, lh));
+    (void)id; (void)col; (void)scale;
+    ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight()));   // the interface has no decorative icons: words only
 }
 
 inline ImU32 iconDim() { return IM_COL32(120, 132, 148, 255); }
@@ -201,53 +198,46 @@ inline void iconLabel(Ic id, const char* text, ImU32 col = 0) {
     ImGui::TextDisabled("%s", text);
 }
 
-// Rounded button with an icon and a label; returns true when clicked
+// A button with a label; returns true when clicked. id, bg and fg: the icon and colours of callers from before the one look, not drawn
 inline bool iconButton(Ic id, const char* label, ImU32 bg, ImU32 bgHover, ImU32 fg = IM_COL32(245, 248, 250, 255), float padX = 10) {
     ImGui::PushID(label);
-    const float s = pal::dev() ? 0.f : iconSize();
     const ImVec2 ts = label[0] ? ImGui::CalcTextSize(label) : ImVec2(0, 0);
-    const ImVec2 sz(padX * 2 + s + (label[0] && s > 0 ? 6 : 0) + ts.x * (label[0] ? 1.f : 0.f), ImGui::GetFrameHeight());
+    const ImVec2 sz(padX * 2 + ts.x, ImGui::GetFrameHeight());
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool clicked = ImGui::InvisibleButton((std::string(label) + "##ib").c_str(), sz);   // "Start##ib": the name is for the screen reader (#667)
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (pal::dev()) {   // flat: an outline and the label, no fill, no icon
-        const bool hov = ImGui::IsItemHovered();
-        if (hov) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(255, 245, 220, 14));
-        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), hov ? IM_COL32(214, 200, 170, 255) : IM_COL32(60, 60, 56, 255));
-        if (label[0]) dl->AddText(ImVec2(p.x + padX, p.y + (sz.y - ts.y) * 0.5f), IM_COL32(222, 218, 205, 255), label);
-    } else {
-        dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), pal::remap(ImGui::IsItemHovered() ? bgHover : bg), 0.f);
-        icons::draw(id, ImVec2(p.x + padX + s * 0.5f, p.y + sz.y * 0.5f), s * 0.9f, fg);
-        if (label[0]) dl->AddText(ImVec2(p.x + padX + s + 6, p.y + (sz.y - ts.y) * 0.5f), fg, label);
-    }
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(ImGuiCol_Border));
+    if (label[0]) dl->AddText(ImVec2(p.x + padX, p.y + (sz.y - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), label);
+    (void)id; (void)bg; (void)bgHover; (void)fg;
     ImGui::PopID();
     return clicked;
 }
 
-// Square icon-only button, flat until hovered
-inline bool iconFlat(Ic id, const char* tip, bool active = false) {
+// Square icon-only button, flat until hovered; framed: with the button's fill and border (the control row)
+inline bool iconFlat(Ic id, const char* tip, bool active = false, bool framed = false) {
     ImGui::PushID(tip);
     const float h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool clicked = ImGui::InvisibleButton((std::string(tip ? tip : "") + "##if").c_str(), ImVec2(h, h));   // the tip is the name (#667)
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hov || active) dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), active ? pal::remap(IM_COL32(24, 106, 166, 255)) : IM_COL32(46, 56, 68, 255), pal::rnd(5.f));
-    icons::draw(id, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.62f, hov || active ? IM_COL32(255, 255, 255, 255) : IM_COL32(170, 182, 196, 255));
+    if (hov || active || framed) dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(active ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    if (framed) dl->AddRect(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(ImGuiCol_Border));
+    icons::draw(id, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.62f, ImGui::GetColorU32(hov || active || framed ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     if (hov && tip && tip[0]) ImGui::SetTooltip("%s", tip);
     ImGui::PopID();
     return clicked;
 }
 
-// Section title: icon, text and a hairline running to the right edge
+// Section title: text and a hairline running to the right edge
 inline void sectionHeader(Ic id, const char* text) {
-    iconInline(id, iconAccent());
-    ImGui::SameLine(0, 5 * gUi);
-    ImGui::TextColored(pal::dev() ? ImVec4(0.66f, 0.64f, 0.60f, 1) : ImVec4(0.70f, 0.76f, 0.84f, 1), "%s", text);
+    (void)id;
+    ImGui::TextDisabled("%s", text);
     ImGui::SameLine(0, 8 * gUi);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = std::max(1.f, ImGui::GetContentRegionAvail().x), lh = ImGui::GetTextLineHeight();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + lh * 0.5f), ImVec2(p.x + w, p.y + lh * 0.5f), pal::dev() ? IM_COL32(44, 44, 42, 255) : IM_COL32(44, 52, 63, 255));
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + lh * 0.5f), ImVec2(p.x + w, p.y + lh * 0.5f), ImGui::GetColorU32(ImGuiCol_Separator));
     ImGui::Dummy(ImVec2(w, lh));
 }
 

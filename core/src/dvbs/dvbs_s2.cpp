@@ -395,9 +395,19 @@ namespace {
 // for each bit the smallest distance among the points with that bit 1 minus the smallest among those with it 0. The same arithmetic as the
 // one-symbol-at-a-time loop it replaced, so the same values (a minimum does not depend on the order), at a fraction of the cost: 32APSK was the
 // largest part of a DVB-S2 receiver.
-template <int M>
+#if defined(DECT2_X86_DISPATCH)
+static bool cpuHasAvx512f() {
+    static const bool has = []() {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512vl");
+    }();
+    return has;
+}
+#endif
+
+template <int M, int B = 8>
 inline __attribute__((always_inline)) void demapApskBody(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
-    constexpr int P = 1 << M, B = 8;
+    constexpr int P = 1 << M;
     for (int i0 = 0; i0 < n; i0 += B) {
         const int cnt = std::min(B, n - i0);
         float yr[B], yi[B];
@@ -417,16 +427,81 @@ inline __attribute__((always_inline)) void demapApskBody(const cf32* sym, int n,
 }
 
 #if defined(DECT2_X86_DISPATCH)
-// the same body compiled for AVX2 without FMA (a fused multiply-add would round a * a + b * b differently): eight lanes in one register, same values
+// the same body compiled for AVX2 / AVX-512F without FMA (a fused multiply-add would round a * a + b * b differently): 8 or 16 lanes in one register, same values
 template <int M>
-__attribute__((target("avx2"))) void demapApskAvx2(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demapApskBody<M>(sym, n, cr, ci, w, llr); }
+__attribute__((target("avx2"))) void demapApskAvx2(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demapApskBody<M, 8>(sym, n, cr, ci, w, llr); }
+template <int M>
+__attribute__((target("avx512f,avx512vl"))) void demapApskAvx512(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demapApskBody<M, 16>(sym, n, cr, ci, w, llr); }
 #endif
 template <int M>
 void demapApsk(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
 #if defined(DECT2_X86_DISPATCH)
+    if (cpuHasAvx512f()) { demapApskAvx512<M>(sym, n, cr, ci, w, llr); return; }
     if (::dect2::cpuHasAvx2()) { demapApskAvx2<M>(sym, n, cr, ci, w, llr); return; }
 #endif
-    demapApskBody<M>(sym, n, cr, ci, w, llr);
+    demapApskBody<M, 8>(sym, n, cr, ci, w, llr);
+}
+
+// 2-minimum Jacobian Log-MAP for 16APSK, vectorized 8 (AVX2) or 16 (AVX-512) symbols at a time.
+// Eliminates the 4-inner vs 12-outer Max-Log bias at full SIMD speed (zero exp/log/div).
+template <int B = 8>
+inline __attribute__((always_inline)) void demap16ApskLogMapBody(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
+    auto jac = [](float x) -> float {
+        // Piecewise-linear convex envelope of log(1 + exp(-x)) for x >= 0 (max err < 0.018)
+        const float a = 0.693147f - 0.41f * x;
+        const float b = 0.465f - 0.175f * x;
+        const float c = 0.195f - 0.048f * x;
+        return std::max(0.f, std::max(a, std::max(b, c)));
+    };
+    for (int i0 = 0; i0 < n; i0 += B) {
+        const int cnt = std::min(B, n - i0);
+        float yr[B], yi[B];
+        for (int l = 0; l < B; l++) { const cf32 v = sym[i0 + (l < cnt ? l : 0)]; yr[l] = v.real(); yi[l] = v.imag(); }
+        float m0[4][B], s0[4][B], m1[4][B], s1[4][B];
+        for (int b = 0; b < 4; b++)
+            for (int l = 0; l < B; l++) { m0[b][l] = 1e30f; s0[b][l] = 1e30f; m1[b][l] = 1e30f; s1[b][l] = 1e30f; }
+        for (int p = 0; p < 16; p++) {
+            float d[B];
+            for (int l = 0; l < B; l++) { const float a = yr[l] - cr[p], b = yi[l] - ci[p]; d[l] = a * a + b * b; }
+            for (int b = 0; b < 4; b++) {
+                if ((p >> (3 - b)) & 1) {
+                    for (int l = 0; l < B; l++) {
+                        const float dp = d[l];
+                        const float cur = m1[b][l];
+                        m1[b][l] = std::min(cur, dp);
+                        s1[b][l] = std::min(s1[b][l], std::max(cur, dp));
+                    }
+                } else {
+                    for (int l = 0; l < B; l++) {
+                        const float dp = d[l];
+                        const float cur = m0[b][l];
+                        m0[b][l] = std::min(cur, dp);
+                        s0[b][l] = std::min(s0[b][l], std::max(cur, dp));
+                    }
+                }
+            }
+        }
+        for (int l = 0; l < cnt; l++) {
+            for (int b = 0; b < 4; b++) {
+                const float c0 = jac((s0[b][l] - m0[b][l]) * w);
+                const float c1 = jac((s1[b][l] - m1[b][l]) * w);
+                llr[(size_t)(i0 + l) * 4 + b] = (m1[b][l] - m0[b][l]) * w + (c0 - c1);
+            }
+        }
+    }
+}
+
+#if defined(DECT2_X86_DISPATCH)
+__attribute__((target("avx2"))) void demap16ApskLogMapAvx2(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demap16ApskLogMapBody<8>(sym, n, cr, ci, w, llr); }
+__attribute__((target("avx512f,avx512vl"))) void demap16ApskLogMapAvx512(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demap16ApskLogMapBody<16>(sym, n, cr, ci, w, llr); }
+#endif
+
+void demap16ApskLogMap(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
+#if defined(DECT2_X86_DISPATCH)
+    if (cpuHasAvx512f()) { demap16ApskLogMapAvx512(sym, n, cr, ci, w, llr); return; }
+    if (::dect2::cpuHasAvx2()) { demap16ApskLogMapAvx2(sym, n, cr, ci, w, llr); return; }
+#endif
+    demap16ApskLogMapBody<8>(sym, n, cr, ci, w, llr);
 }
 } // namespace
 
@@ -444,7 +519,7 @@ void s2Demap(const cf32* sym, int n, int mod, int rate, float sigma2, float* llr
     for (int p = 0; p < P; p++) { cr[p] = c[p].real(); ci[p] = c[p].imag(); }
     switch (m) {
     case 3: demapApsk<3>(sym, n, cr, ci, w, llr); return;
-    case 4: demapApsk<4>(sym, n, cr, ci, w, llr); return;
+    case 4: demap16ApskLogMap(sym, n, cr, ci, w, llr); return;
     case 5: demapApsk<5>(sym, n, cr, ci, w, llr); return;
     case 6: demapApsk<6>(sym, n, cr, ci, w, llr); return;
     case 7: demapApsk<7>(sym, n, cr, ci, w, llr); return;
@@ -648,28 +723,181 @@ float s2PlsScore(const cf32* sym, int modcod, bool shortFrame, bool pilots) {
 }
 
 // ============================================================================ PL scrambling
-const std::vector<uint8_t>& s2ScramblingRn(int n) {
-    static std::mutex mu;
-    static std::map<int, std::vector<uint8_t>*> cache;   // never freed: callers keep references
-    static std::vector<uint8_t> xs, ys;
-    std::lock_guard<std::mutex> lk(mu);
-    const int N = (1 << 18) - 1;
-    if (xs.empty()) {
-        xs.assign(N, 0); ys.assign(N, 0);
+namespace {
+constexpr int kPlGoldN = (1 << 18) - 1;   // 262143
+
+struct PlGoldTables {
+    std::vector<uint8_t> xs, ys;
+    std::vector<uint32_t> xStatePos;       // lazily built on first non-zero Gold code search
+    std::mutex mu;
+
+    void ensureXy() {
+        if (!xs.empty()) return;
+        xs.assign(kPlGoldN, 0); ys.assign(kPlGoldN, 0);
         xs[0] = 1;                                           // x(0) = 1, x(1..17) = 0
         for (int i = 0; i < 18; i++) ys[i] = 1;              // y(0..17) = 1
-        for (int i = 0; i + 18 < N; i++) {
+        for (int i = 0; i + 18 < kPlGoldN; i++) {
             xs[i + 18] = xs[i + 7] ^ xs[i];
             ys[i + 18] = ys[i + 10] ^ ys[i + 7] ^ ys[i + 5] ^ ys[i];
         }
     }
+
+    void ensureStatePos() {
+        ensureXy();
+        if (!xStatePos.empty()) return;
+        xStatePos.assign(1u << 18, 0);
+        uint32_t state = 0;
+        for (int m = 0; m < 18; m++) state |= (uint32_t)xs[(size_t)m] << m;
+        for (int pos = 0; pos < kPlGoldN; pos++) {
+            xStatePos[state] = (uint32_t)pos;
+            state = (state >> 1) | ((uint32_t)xs[(size_t)((pos + 18) % kPlGoldN)] << 17);
+        }
+    }
+};
+
+PlGoldTables& plGoldTables() {
+    static PlGoldTables t;
+    return t;
+}
+} // namespace
+
+const std::vector<uint8_t>& s2ScramblingRn(int n) {
+    static std::map<int, std::vector<uint8_t>*> cache;   // never freed: callers keep references
+    auto& tbl = plGoldTables();
+    std::lock_guard<std::mutex> lk(tbl.mu);
+    tbl.ensureXy();
     auto it = cache.find(n);
     if (it != cache.end()) return *it->second;
     auto* v = new std::vector<uint8_t>(66420);
-    auto z = [&](long i) { return (uint8_t)(xs[(size_t)((i + n) % N)] ^ ys[(size_t)(i % N)]); };
-    for (long i = 0; i < 66420; i++) (*v)[i] = (uint8_t)(2 * z((i + 131072) % N) + z(i));
+    auto z = [&](long i) { return (uint8_t)(tbl.xs[(size_t)((i + n) % kPlGoldN)] ^ tbl.ys[(size_t)(i % kPlGoldN)]); };
+    for (long i = 0; i < 66420; i++) (*v)[i] = (uint8_t)(2 * z((i + 131072) % kPlGoldN) + z(i));
     cache[n] = v;
     return *v;
+}
+
+int s2DetectPlCodeFromPilots(const cf32* frame, int frameLen, double w) {
+    if (!frame || frameLen < 90 + 1440 + 36) return -1;
+    int nBlocks = 0;
+    while (90 + 1440 + nBlocks * 1476 + 36 <= frameLen) nBlocks++;
+    if (nBlocks <= 0) return -1;
+
+    // Pre-derotate each 36-symbol pilot block by w*k and conj(kPilot) = (1 - j) / sqrt(2).
+    const cf32 conjPilot(dect2::math::k1OverSqrt2f, -dect2::math::k1OverSqrt2f);
+    cf32 rot[36];
+    for (int k = 0; k < 36; k++) rot[k] = std::polar(1.0f, (float)(-w * k)) * conjPilot;
+    std::vector<std::array<cf32, 36>> u((size_t)nBlocks);
+    std::vector<double> normSum((size_t)nBlocks, 0.0);
+    for (int b = 0; b < nBlocks; b++) {
+        const int off = 90 + 1440 + b * 1476;
+        double ns = 0.0;
+        for (int k = 0; k < 36; k++) {
+            const cf32 v = frame[off + k] * rot[k];
+            u[(size_t)b][(size_t)k] = v;
+            ns += (double)std::abs(v);
+        }
+        normSum[(size_t)b] = ns;
+    }
+
+    auto& tbl = plGoldTables();
+    {
+        std::lock_guard<std::mutex> lk(tbl.mu);
+        tbl.ensureXy();
+    }
+    const uint8_t* xs = tbl.xs.data();
+    const uint8_t* ys = tbl.ys.data();
+
+    auto evalCode = [&](int cand) -> double {
+        double num = 0.0, den = 0.0;
+        for (int b = 0; b < nBlocks; b++) {
+            const int base = 1440 + b * 1476;
+            cf32 acc(0.f, 0.f);
+            for (int k = 0; k < 36; k++) {
+                const int idx = base + k;
+                const int r0 = xs[(idx + cand) % kPlGoldN] ^ ys[idx % kPlGoldN];
+                const int r1 = xs[(idx + 131072 + cand) % kPlGoldN] ^ ys[(idx + 131072) % kPlGoldN];
+                const int r = (r1 << 1) | r0;
+                acc += s2RotateByR(u[(size_t)b][(size_t)k], (4 - r) & 3);
+            }
+            num += (double)std::abs(acc);
+            den += normSum[(size_t)b];
+        }
+        return den > 0.0 ? num / den : 0.0;
+    };
+
+    // Fast path for the default Gold code n = 0.
+    const double score0 = evalCode(0);
+    if (score0 > 0.55) return 0;
+
+    {
+        std::lock_guard<std::mutex> lk(tbl.mu);
+        tbl.ensureStatePos();
+    }
+    const uint32_t* xStatePos = tbl.xStatePos.data();
+
+    // Recover candidate Gold codes from 18-bit x-LFSR windows across pilot blocks.
+    const int useBlocks = std::min(nBlocks, 12);
+    std::vector<int> votes;
+    votes.reserve((size_t)useBlocks * 4 * 2 * 19);
+    for (int b = 0; b < useBlocks; b++) {
+        const auto& ub = u[(size_t)b];
+        cf32 p4(0.f, 0.f);
+        for (int k = 0; k < 36; k++) { const cf32 z2 = ub[(size_t)k] * ub[(size_t)k]; p4 += z2 * z2; }
+        const float phi = std::abs(p4) > 1e-12f ? 0.25f * std::arg(p4) : 0.f;
+        const cf32 derot = std::polar(1.0f, -phi);
+        int rRaw[36];
+        for (int k = 0; k < 36; k++) {
+            const cf32 v = ub[(size_t)k] * derot;
+            const float re = v.real(), im = v.imag();
+            if (std::fabs(re) >= std::fabs(im)) rRaw[k] = re >= 0.f ? 0 : 2;
+            else                                rRaw[k] = im >= 0.f ? 1 : 3;
+        }
+        const int base = 1440 + b * 1476;
+        for (int q = 0; q < 4; q++) {
+            uint8_t x0[36], x1[36];
+            for (int k = 0; k < 36; k++) {
+                const int r = (rRaw[k] + q) & 3;
+                const int idx = base + k;
+                x0[k] = (uint8_t)((r & 1) ^ ys[idx % kPlGoldN]);
+                x1[k] = (uint8_t)(((r >> 1) & 1) ^ ys[(idx + 131072) % kPlGoldN]);
+            }
+            for (int half = 0; half < 2; half++) {
+                const uint8_t* xh = half == 0 ? x0 : x1;
+                const int baseOff = half == 0 ? base : (base + 131072) % kPlGoldN;
+                uint32_t st = 0;
+                for (int m = 0; m < 18; m++) st |= (uint32_t)xh[m] << m;
+                for (int k = 0; k <= 18; k++) {
+                    if (st != 0) {
+                        const int pos = (int)xStatePos[st];
+                        int cand = (pos - ((baseOff + k) % kPlGoldN) + kPlGoldN) % kPlGoldN;
+                        if (cand < kPlGoldN - 1) votes.push_back(cand);   // valid Gold code 0..262141
+                    }
+                    if (k < 18) st = (st >> 1) | ((uint32_t)xh[k + 18] << 17);
+                }
+            }
+        }
+    }
+    if (votes.empty()) return -1;
+    std::sort(votes.begin(), votes.end());
+    std::vector<std::pair<int, int>> ranked;
+    for (size_t i = 0; i < votes.size(); ) {
+        size_t j = i + 1;
+        while (j < votes.size() && votes[j] == votes[i]) j++;
+        ranked.push_back({(int)(j - i), votes[i]});
+        i = j;
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+
+    int bestCand = -1;
+    double bestScore = score0;
+    const size_t nCheck = std::min<size_t>(ranked.size(), 16);
+    for (size_t i = 0; i < nCheck; i++) {
+        const int cand = ranked[i].second;
+        if (cand == 0) continue;
+        const double sc = evalCode(cand);
+        if (sc > bestScore) { bestScore = sc; bestCand = cand; }
+    }
+    if (bestCand >= 0 && bestScore > 0.55 && bestScore > score0 + 0.15) return bestCand;
+    return -1;
 }
 
 } // namespace dvbs

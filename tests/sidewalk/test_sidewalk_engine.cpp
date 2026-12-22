@@ -33,6 +33,7 @@ int main() {
     { SidewalkTelemetry t = run(2000000.0, 0, 99, 902.2e6 + 60 * 200e3, 4.5); bool ok = !t.packets.empty(); for (auto& p : t.packets) ok &= p.channel >= 56 && p.channel <= 64 && std::fabs(p.chanMhz * 1e6 - (902.2e6 + p.channel * 200e3)) < 1; CHECK(ok, "grid channels with a known centre"); }
     { SidewalkTelemetry t = run(2000000.0, 3000, 15, 0, 6.5); CHECK(t.blocksOk >= 6, "15 dB SNR: %llu packets", (unsigned long long)t.blocksOk); }
     { SidewalkTelemetry t = run(1000000.0, 0, 99, 0, 4.5); CHECK(t.blocksOk >= 6, "1 Msps: %llu packets", (unsigned long long)t.blocksOk); }
+    for (double r : {2740000.0, 2048000.0}) { SidewalkTelemetry t = run(r, 3000, 25, 0, 4.5); CHECK(t.blocksOk >= 6, "%.0f Hz, not a multiple of the channel spacing: %llu packets", r, (unsigned long long)t.blocksOk); }
     { SidewalkReceiver rx; rx.configure(150000.0); CHECK(!rx.ready(), "too low a rate is refused"); }
     return testSummary("sidewalk_engine");
 }

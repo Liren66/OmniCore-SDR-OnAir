@@ -95,7 +95,7 @@ int main() {
 
     const std::string engine = readSource("core/src/engine/engine.cpp");
     need("core/src/engine/engine.cpp", engine, "else if (a == 123) rxKaal_.feed(x, n);");
-    need("core/src/engine/engine.cpp", engine, "case 123: rxKaal_.reset(); break;");
+    need("core/src/engine/engine.cpp", engine, "case 123: f(rxKaal_); break;");
 
     const std::string place = readSource("core/src/engine/engine_place.cpp");
     need("core/src/engine/engine_place.cpp", place, "case 123: rxKaal_.configure(r); break;");

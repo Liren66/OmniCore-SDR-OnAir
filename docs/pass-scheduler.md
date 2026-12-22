@@ -1,6 +1,6 @@
 # Pass scheduler
 
-The Passes window (View > Passes) can take satellite passes by itself: it starts the receiver, tunes it, follows the Doppler shift and records each pass without you. It is for weather satellites and other passes you list in the window.
+The Passes window (Receive > Passes) can take satellite passes by itself: it starts the receiver, tunes it, follows the Doppler shift and records each pass without you. It is for weather satellites and other passes you list in the window.
 
 ## Turning it on
 

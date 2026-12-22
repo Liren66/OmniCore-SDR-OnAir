@@ -211,6 +211,7 @@ static void testPlotClick() {
     CHECK(!plotClickTunes(true, false, false, 0, 0), "no release, no tune");
     CHECK(!plotClickTunes(true, true, true, 0, 0), "after a drag it does not tune");
     CHECK(!plotClickTunes(true, true, false, 12, 0), "a moved press does not tune");
+    CHECK(!plotClickTunes(true, true, false, 0, 0, true), "a click on a suggested-mode badge (its X) must not tune (#989)");
     CHECK(!plotClickTunes(true, true, false, 0, -9), "a moved press does not tune (vertical)");
 }
 

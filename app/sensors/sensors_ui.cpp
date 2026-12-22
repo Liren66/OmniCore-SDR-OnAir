@@ -3,6 +3,7 @@
 
 // Sub-GHz sensors screens: the live list of sensors with a history graph, the message log, the unknown signal analyser with a flex decoder editor,
 // and the decoder list. Receive only. The decoders are rtl_433's (docs/SENSORS-3.7.md says which ones are supported and how far they were tested).
+#include "dect2/common/incognito.h"
 #include "app.h"
 #include "ease/ease_ui.h"
 #include "dect2/sensors/sensors_re.h"
@@ -30,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "dect2/common/version.h"
 
 void sensorsMineTick(const dect2::SensorsTelemetry& t);   // sensors_mine_ui.cpp (3.9): my meters and tyres
 void sensorsMineView(const dect2::SensorsTelemetry& t);
@@ -187,7 +189,7 @@ std::string ago(int64_t now, int64_t t) {
 }
 
 void writeFile(const std::string& path, const std::string& text, std::string& note) {
-    std::ofstream f(path, std::ios::binary);
+    dect2::SaveStream f(path, std::ios::binary);
     if (!f) { note = std::string(tr("Could not write")) + ": " + path; return; }
     f << text;
     note = std::string(tr("Saved")) + ": " + path;
@@ -282,10 +284,10 @@ void sensorsView(App& a) {
                 ImGui::RadioButton(tr("above"), &S.alertAbove, 1); ImGui::SameLine(); ImGui::RadioButton(tr("below"), &S.alertAbove, 0); ImGui::SameLine();
                 ImGui::SetNextItemWidth(90 * gUi);
                 ImGui::InputDouble("##sensalv", &S.alertValue, 0, 0, "%.2f");
-                ImGui::TextDisabled("%s", tr("A notification and a sound, at most every 30 minutes while it holds. Edit or switch it off in View > Automations."));
+                ImGui::TextDisabled("%s", tr("A notification and a sound, at most every 30 minutes while it holds. Edit or switch it off in Decode > Alerts > Automations."));
                 if (ImGui::Button(tr("Add the alert##sensal"))) {
                     std::string err;
-                    if (automationAddRule(dect2::sensorAlertRule(ad->key, label, S.alertField, S.alertAbove != 0, S.alertValue), err)) { S.note = tr("Alert added (View > Automations)."); ImGui::CloseCurrentPopup(); }
+                    if (automationAddRule(dect2::sensorAlertRule(ad->key, label, S.alertField, S.alertAbove != 0, S.alertValue), err)) { S.note = tr("Alert added (Decode > Alerts > Automations)."); ImGui::CloseCurrentPopup(); }
                     else S.alertNote = err;
                 }
                 if (!S.alertNote.empty()) ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.4f, 1), "%s", S.alertNote.c_str());
@@ -518,7 +520,10 @@ void unknownView(App& a) {
         }
         if (pk.size() >= 3 && ImGui::TreeNode(trw("Work out this sensor"))) {
             ImGui::TextDisabled("%zu %s", pk.size(), tr("packets of this length"));
-            const auto c = dect2::sensors::reFindChecksum(pk);
+            // the search goes through every polynomial: once for the packets there are, not once a picture
+            static std::vector<std::vector<uint8_t>> searched;
+            static dect2::sensors::ReChecksum c;
+            if (searched != pk) { c = dect2::sensors::reFindChecksum(pk); searched = pk; }
             if (c.found) ImGui::Text("%s: %s, %d %s", tr("Checksum"), c.name.c_str(), c.width, tr("bits")); else ImGui::TextDisabled("%s", tr("No checksum found"));
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##sensread", tr("what the sensor showed, one number per packet, newest first, comma separated"), readings, sizeof readings);
@@ -566,7 +571,7 @@ void decodersView(App& a) {
             if (n.find(flt) == std::string::npos) continue;
         }
         bool on = S.diff.count(p.num) ? !p.defaultEnabled : p.defaultEnabled;
-        const char* mod = p.modulation >= 16 ? "FSK" : "OOK";
+        const char* mod = p.fsk ? "FSK" : "OOK";
         if (ImGui::Checkbox((p.name + "  [" + std::to_string(p.num) + ", " + mod + "]##p" + std::to_string(p.num)).c_str(), &on)) {
             if (on == p.defaultEnabled) S.diff.erase(p.num); else S.diff.insert(p.num);
             saveDiff();
@@ -634,7 +639,7 @@ void pwsTick(App& a) {
             const bool ok = plat::fetchUrl(wuUrl, tmp, std::string("OnAir/") + ONAIR_VERSION);
             std::ifstream f(tmp); std::string reply; std::getline(f, reply);
             out += ok && reply.find("success") != std::string::npos ? "Weather Underground: sent" : "Weather Underground: not accepted (" + reply.substr(0, 60) + ")";
-            std::remove(tmp.c_str());
+            dect2::saveRemoveC(tmp.c_str());
         }
         if (!cw.empty()) { std::string err; const bool ok = dect2::pwsCwopSend(call, pass, cw, err); out += (out.empty() ? "" : "; ") + std::string(ok ? "CWOP: sent" : "CWOP: " + err); }
         { std::lock_guard<std::mutex> lk(st->mu); st->text = out; }
@@ -682,7 +687,7 @@ std::filesystem::path archFile() { return std::filesystem::path(reinterpret_cast
 void archSave() {
     std::error_code ec;
     std::filesystem::create_directories(archFile().parent_path(), ec);
-    std::ofstream o(archFile(), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(archFile(), std::ios::binary | std::ios::trunc);
     o << AR.ar.serialize();
     AR.ar.clearDirty();
 }

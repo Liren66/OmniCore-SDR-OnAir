@@ -19,7 +19,8 @@ void GnssReceiver::Impl::startFromHit(const GnssAcqHit& found) {
     // the hit is old: look again in the newest samples
     GnssAcqHit h;
     units += (uint64_t)(6 * std::max(8, found.blocks));
-    if (!(found.prn > 32 && !l1Standalone ? auxAcq : gpsAcq).confirm(gpsBand, found.prn, found.dopplerHz, found.blocks, &h)) {
+    const bool aux = found.prn > 32 && !l1Standalone;
+    if (!(aux ? auxAcq : gpsAcq).confirm(gpsBand, found.prn, found.dopplerHz, found.blocks, &h)) {
         DIAG_DEBUG_EVERY(595975, 10.0, "A GPS acquisition hit on PRN %d at %+.0f Hz was not confirmed by a second look, so it is dropped as a false alarm.", found.prn, found.dopplerHz);
         return;
     }
@@ -31,6 +32,7 @@ void GnssReceiver::Impl::startFromHit(const GnssAcqHit& found) {
     if (ph < 0) ph += kGpsCaLen;
     const int sys = l1caSystem(h.prn);
     t->start(sys == GnssSbas ? sbasSpec : sys == GnssQzss ? qzssSpec : gpsSpec, gpsChips[h.prn], h.prn, h.dopplerHz, idx, ph);
+    if (aux && codeRateFrac != 0) t->setCodeRateHint(codeRateFrac * kGpsCaChipRate);   // a weak one's code loop need not find the clock error itself
     char b[120];
     snprintf(b, sizeof b, "%s found: Doppler %+.0f Hz, peak %.1f times the noise", satName(sys, h.prn).c_str(), h.dopplerHz, h.ratio);
     logf(b);
@@ -210,8 +212,15 @@ void GnssReceiver::Impl::runAuxAcq(double seconds, double signalNow) {
         auxRoundHits = 0;
     }
     if (signalNow < auxIdleUntil) return;
-    // 8 ms: QZSS and SBAS are as strong as GPS; the weak ones come in the rounds after the first
-    auxAcq.setPlan(gpsAcq.windowCenterHz(), gpsAcq.windowHalfHz(), auxEmptyRounds == 0 && r % 2 == 1 ? kShortMs : kShortMs / 2);
+    // 8 ms: QZSS and SBAS are as strong as GPS; the weak ones come in the rounds after the first, the weakest (a geostationary SBAS satellite low in
+    // the sky, 32 dB-Hz) in every third round once one of them is tracked, with the long integration the BeiDou search uses
+    const int ms = nAux > 0 && r % 3 == 2 ? kLongMs / 2 : auxEmptyRounds == 0 && r % 2 == 1 ? kShortMs : kShortMs / 2;
+    // the sample clock error the GPS channels measure: 20 ppm moves the code by 0.65 chip in 32 ms, which costs most of what the long search gains
+    if (updateCodeRate()) auxAcq.setCodeRateError(codeRateFrac);
+    // with a fix the radio's frequency error is known, and these satellites hardly move against the ground (geostationary and geosynchronous orbits,
+    // up to 1 kHz; a fast aircraft adds 1.5 kHz): a narrow window, so a round takes less than half as long
+    if (fix.valid && cfoValid) auxAcq.setPlan(cfoEst, kGeoDopplerHz, ms);
+    else auxAcq.setPlan(gpsAcq.windowCenterHz(), gpsAcq.windowHalfHz(), ms);
     auxCredit = std::min(auxCredit + seconds * 1000.0 * (double)acqRate.load() / 2.0, 300.0);
     if (auxCredit < 8) return;
     std::vector<GnssAcqHit> hits;

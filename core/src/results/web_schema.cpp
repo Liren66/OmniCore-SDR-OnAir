@@ -94,8 +94,7 @@ std::string base64(const uint8_t* p, size_t n) {
 
 static uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc = 0) {
     static uint32_t tb[256];
-    static bool init = false;
-    if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; tb[i] = c; } init = true; }
+    [[maybe_unused]] static const bool init = [&] { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; tb[i] = c; } return true; }();
     crc = ~crc;
     for (size_t i = 0; i < n; i++) crc = tb[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
     return ~crc;
@@ -189,6 +188,14 @@ bool panelJson(const RxTelemetry& rx, std::string& out, size_t maxBytes) {
     if (out.size() + f.size() + 2 > maxBytes) f = "{\"truncated\":true}";
     out += f;
     out += '}';
+    return has;
+}
+
+bool panelJsonFull(const RxTelemetry& rx, std::string& out, size_t maxBytes) {
+    const bool has = panelJson(rx, out, maxBytes);
+    std::string t;
+    putTopFields(rx, t);
+    if (out.size() + t.size() + 8 <= maxBytes && !out.empty() && out.back() == '}') { out.pop_back(); out += ",\"top\":"; out += t; out += '}'; }
     return has;
 }
 

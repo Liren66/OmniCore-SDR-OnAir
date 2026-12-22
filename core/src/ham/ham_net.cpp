@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The spot feeds of the Ham screen (4.0): see ham_net.h.
+#include "dect2/common/incognito.h"
+#include "dect2/net/netgate.h"
 #include "dect2/ham/ham_net.h"
 #include "../net/tcp_client.h"
 #if defined(__EMSCRIPTEN__)
@@ -80,6 +82,7 @@ HttpGet curlGet() {
         if (!r.status) { DIAG(787853, "The browser's ham network request got no HTTP answer from the server, so the lookup failed."); r.err = "connection failed"; }
         return r;
 #endif
+        if (!dect2::netgate::urlAllowed(url)) { r.err = "incognito: nothing is sent"; return r; }
         const char* t = getenv("TMPDIR"); if (!t) t = getenv("TEMP"); if (!t) t = "/tmp";
         const std::string stem = std::string(t) + "/onair_spots_" + std::to_string((long long)time(nullptr)) + "_" + std::to_string(rand());
         const std::string outF = stem + ".out", codeF = stem + ".code";
@@ -101,7 +104,7 @@ HttpGet curlGet() {
         std::ostringstream ss; ss << of.rdbuf(); r.body = ss.str();
         cf.close(); of.close();
         if (!r.status) { DIAG(368161, "The ham network request got no HTTP answer from the server, so the lookup failed."); r.err = "connection failed"; }
-        std::remove(outF.c_str()); std::remove(codeF.c_str());
+        dect2::saveRemoveC(outF.c_str()); dect2::saveRemoveC(codeF.c_str());
         return r;
     };
 }
@@ -197,11 +200,7 @@ void SpotFeeds::telnetLoop(int which) {
         int spots = 0;
         bool alive = true;
         while (alive && !quit_ && gen_ == gen) {
-            fd_set rd;
-            FD_ZERO(&rd);
-            FD_SET(s, &rd);
-            timeval tv{0, 250000};
-            const int n = select((int)s + 1, &rd, nullptr, nullptr, &tv);
+            const int n = sockWait(s, false, 250);
             if (n < 0) { alive = false; break; }
             if (n > 0) {
                 char buf[4096];

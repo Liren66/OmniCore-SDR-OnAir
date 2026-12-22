@@ -1,7 +1,6 @@
 # Inmarsat revamp (3.3): all carriers at once, one mode
 
-Status: design, written before the code. Branch `feat33-inmarsat` (from `integ-32`, not part of 3.2).
-Owner request (2026-10-26): "fully revamp inmarsat, a mode that can decode all at once for higher bandwidth supporting SDRs, and then decode voice as well with all the channels at once for AERO, like InmarScope but 10x better".
+Status: design, written before the code.
 
 Everything marked **needs a user test with a real capture** has only been checked on synthetic signals.
 
@@ -20,7 +19,6 @@ Two separate modes, each with a private band search, each decoding what it finds
 I have only read public pages (READMEs, screenshots, forum posts). No code was copied, and none will be unless its licence allows it, in which case it is credited in `THIRD_PARTY.md`. Points below that I could not confirm are marked "(unverified)".
 
 - **JAERO** (Jonti Olds, GPL-3): decodes Aero P channel (600, 1200, 10500 bit/s) and ACARS from one narrow audio/IQ channel at a time; one instance per carrier; the existing OnAir Aero code already cites its parser layout. Voice support: C channel through an AMBE decoder the user supplies (unverified detail of the framing). Strength: accuracy. Weakness: one channel per process, a manual setup per carrier.
-- **InmarScope** (Windows, closed, unverified details): shows a wide spectrum, lists the carriers it finds, and decodes several Aero channels and voice at once. This is the model the owner wants us to beat.
 - **Beat plan:** automatic carrier classification, a carrier table that never needs a manual setting, parallel decode of everything the radio covers, per-channel voice mixer and recording, a shared aircraft map, positions from ADS-C and text reports, cross-platform, and a CPU budget that degrades gracefully.
 
 ## 3. RF facts the design depends on

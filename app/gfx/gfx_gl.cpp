@@ -139,6 +139,7 @@ struct GlImage : Image {
     ~GlImage() override { if (tex) glDeleteTextures(1, &tex); }
     ImTextureID texture() const override { return (ImTextureID)(intptr_t)tex; }
     void update(int x, int y, int w, int h, const uint32_t* rgba) override {
+        pictureChanged();
         StateGuard g;
         glBindTexture(TEXTURE_2D, tex);
         if (pw == lw && ph == lh) { glTexSubImage2D(TEXTURE_2D, 0, x, y, w, h, RGBA, UNSIGNED_BYTE, rgba); return; }
@@ -238,6 +239,7 @@ struct GlVideo : Video {
     ~GlVideo() override { glDeleteTextures(1, &out); glDeleteTextures(1, &yTex); glDeleteTextures(1, &uvTex); glDeleteFramebuffers(1, &fbo); }
     ImTextureID texture() const override { return (ImTextureID)(intptr_t)out; }
     void uploadRGBA(const uint8_t* rgba) override {
+        pictureChanged();
         StateGuard g;
         glBindTexture(TEXTURE_2D, out);
         glPixelStorei(UNPACK_ALIGNMENT, 1);
@@ -245,6 +247,7 @@ struct GlVideo : Video {
         glPixelStorei(UNPACK_ALIGNMENT, 4);
     }
     bool uploadNV12(const uint8_t* y, const uint8_t* uv, bool bt709, bool fullRange, bool deint) override {
+        pictureChanged();
         StateGuard g;
         if (!gConv.ready()) return false;
         glPixelStorei(UNPACK_ALIGNMENT, 1);
@@ -276,7 +279,7 @@ struct GlSurface : Surface {
         glfwMakeContextCurrent(prev);
     }
     void present(ImDrawData* dd, int fbW, int fbH) override {
-        if (fbW <= 0 || fbH <= 0 || power::sessionAway()) return;   // (a Remote Desktop disconnect mid-frame, #783)
+        if (fbW <= 0 || fbH <= 0 || ::power::sessionAway()) return;   // (a Remote Desktop disconnect mid-frame, #783)
         GLFWwindow* prev = glfwGetCurrentContext();
         if (prev) glFlush();   // the picture converted in the main context must reach the GPU before another context samples it
         glfwMakeContextCurrent(win);
@@ -300,7 +303,7 @@ struct GlBackend : Backend {
     float clear[4] = {0, 0, 0, 1};
     void newFrame(int w, int h, const float c[4]) override { fbW = w; fbH = h; std::memcpy(clear, c, sizeof clear); ImGui_ImplOpenGL3_NewFrame(); }
     void endFrame(ImDrawData* dd, const char* shotPath) override {
-        if (!shotPath && power::sessionAway()) return;   // the display went away while the frame was built: no GL call (#783)
+        if (!shotPath && ::power::sessionAway()) return;   // the display went away while the frame was built: no GL call (#783)
         glBindFramebuffer(FRAMEBUFFER, 0);
         glViewport(0, 0, fbW, fbH);
         glClearColor(clear[0], clear[1], clear[2], clear[3]);
@@ -317,6 +320,7 @@ struct GlBackend : Backend {
         glfwSwapBuffers(win);
         rcaps::frameDone(glfwGetTime() - rcaps::frameStart());   // DECT2_FRAMETIME=1: build, render and swap of this frame
     }
+    void skipFrame() override { if (!::power::sessionAway()) glFlush(); }   // texture rows uploaded meanwhile do not pile up in the driver
     GLFWwindow* shareWindow() const override { return win; }
     Surface* createSurface(GLFWwindow* w) override { return new GlSurface(w); }
     void shutdown() override { ImGui_ImplOpenGL3_Shutdown(); }
@@ -376,9 +380,9 @@ Backend* create(GLFWwindow* window) {
     // Native Wayland: eglSwapBuffers with an interval of 1 waits for the compositor's frame callback, which a hidden, minimised or
     // covered window does not get, so Mesa holds the frame loop (and the whole interface) until the window is shown again. The loop paces
     // itself (paceFrame, rcaps::frameGate) and a Wayland compositor never tears, so interval 0 there. X11 keeps vsync.
-    glfwSwapInterval(gWayland ? 0 : 1);
+    glfwSwapInterval(gWayland || rcaps::noVsync() ? 0 : 1);
 #else
-    glfwSwapInterval(1);
+    glfwSwapInterval(rcaps::noVsync() ? 0 : 1);
 #endif
     if (!loadGl()) return nullptr;
     rcaps::detect((const char*)glGetString(RENDERER));

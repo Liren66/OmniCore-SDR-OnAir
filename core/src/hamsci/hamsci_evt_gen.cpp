@@ -6,6 +6,7 @@
 // integrate-and-dump front end (decimation to about 200 Hz / 24 kHz / 2 kHz), where white noise of variance 1 per input sample has variance 1 / decimation.
 #include "dect2/hamsci/hamsci_evt.h"
 #include "hamsci_int.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 
@@ -176,31 +177,51 @@ std::vector<cf> evtGenBursts(double rate, const EvtGenOpt& o, const std::vector<
     const double add = std::pow(10.0, lvl / 10.0) - 1.0;
     const double spacing = 5000.0;
     const int K = (int)(rate * 0.9 / spacing);
-    struct Tone { double f, ph, w; };
+    struct Tone { double f, ph; };
     std::vector<Tone> tones;
-    for (int k = 0; k < K; k++) tones.push_back({(-0.45 * rate) + spacing * k, 2 * kPi * r.uni(), 0.0});
+    for (int k = 0; k < K; k++) tones.push_back({(-0.45 * rate) + spacing * k, 2 * kPi * r.uni()});
     const double v = add * burstBw / rate;                // added variance per sample over the covered width
     const int cover = std::max(1, (int)(burstBw / spacing));
     const double a = std::sqrt(v / cover) * sg;
-    std::vector<cf> rot(tones.size()), inc(tones.size());
-    for (size_t k = 0; k < tones.size(); k++) { rot[k] = cf((float)std::cos(tones[k].ph), (float)std::sin(tones[k].ph)); inc[k] = cf((float)std::cos(2 * kPi * tones[k].f / rate), (float)std::sin(2 * kPi * tones[k].f / rate)); }
+    // the tones that are on, in groups of eight; a tone's phase is worked out again from its start at every change, so the others cost nothing
+    std::vector<float> re, im, cr, ci;
     const size_t upd = std::max<size_t>(1, (size_t)(0.01 * rate));
     int active = -1;
     for (size_t i = 0; i < n; i++) {
         const double t = (double)i / rate;
         if (i % upd == 0) {
-            for (auto& tn : tones) tn.w = 0;
             active = -1;
             for (size_t b = 0; b < burstAt.size(); b++) if (t >= burstAt[b] && t < burstAt[b] + burstSec) active = (int)b;
+            re.clear(); im.clear(); cr.clear(); ci.clear();
             if (active >= 0) {
                 const double c = o.offsetHz + driftHzPerSec * (t - burstAt[(size_t)active]);
-                for (auto& tn : tones) if (std::fabs(tn.f - c) <= burstBw / 2.0) tn.w = a;
+                for (const auto& tn : tones) {
+                    if (std::fabs(tn.f - c) > burstBw / 2.0) continue;
+                    const double w = 2 * kPi * tn.f / rate, p = std::remainder(tn.ph + w * (double)i, 2 * kPi);
+                    re.push_back((float)std::cos(p)); im.push_back((float)std::sin(p));
+                    cr.push_back((float)std::cos(w)); ci.push_back((float)std::sin(w));
+                }
+                while (re.size() % 8) for (auto* v : {&re, &im, &cr, &ci}) v->push_back(0.f);
             }
         }
         cf v2((float)(sg * r.gauss() / std::sqrt(2.0)), (float)(sg * r.gauss() / std::sqrt(2.0)));
-        if (active >= 0) for (size_t k = 0; k < tones.size(); k++) if (tones[k].w > 0) v2 += rot[k] * (float)tones[k].w;
-        if ((i & 255) == 0) for (size_t k = 0; k < rot.size(); k++) rot[k] /= std::abs(rot[k]);
-        for (size_t k = 0; k < rot.size(); k++) rot[k] *= inc[k];
+        if (!re.empty()) {
+            Vec8f sr{}, si{};
+            for (size_t k = 0; k < re.size(); k += 8) {
+                Vec8f x, y, c, d;
+                DECT2_VEC_LOAD(x, &re[k]); DECT2_VEC_LOAD(y, &im[k]); DECT2_VEC_LOAD(c, &cr[k]); DECT2_VEC_LOAD(d, &ci[k]);
+                sr += x; si += y;
+                const Vec8f xn = x * c - y * d, yn = x * d + y * c;
+                DECT2_VEC_STORE(&re[k], xn); DECT2_VEC_STORE(&im[k], yn);
+            }
+            float s = 0, q = 0;
+            for (int k = 0; k < 8; k++) { s += sr[k]; q += si[k]; }
+            v2 += cf(s, q) * (float)a;
+            if ((i & 255) == 0) for (size_t k = 0; k < re.size(); k++) {   // back to length 1
+                const float g = re[k] * re[k] + im[k] * im[k];
+                if (g > 0) { re[k] /= std::sqrt(g); im[k] /= std::sqrt(g); }
+            }
+        }
         if (o.driftHz != 0.0) v2 *= (float)std::pow(10.0, o.driftHz * t / o.seconds / 20.0);
         out[i] = v2;
     }

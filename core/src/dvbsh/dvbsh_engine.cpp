@@ -212,7 +212,9 @@ std::string dvbshSummary(const DvbshTelemetry& t) {
 namespace {
 class DvbshSynth : public ModeSynth {
 public:
-    DvbshSynth(const SynthConfig& c, double rate) : rate_(rate), noise_(7) {
+    using TsAtRate = std::function<std::function<void(uint8_t*)>(double)>;
+    DvbshSynth(const SynthConfig& c, double rate, const TsAtRate& tsAtRate = nullptr) : rate_(rate), noise_(7) {
+        auto ts = [&](double bps) { return tsAtRate ? tsAtRate(bps) : demoTsSource(bps); };
         static const double widths[5] = {5, 8, 7, 6, 1.7};
         dvbsh::Params p;
         p.bwMhz = widths[c.modeOpt[0] >= 0 && c.modeOpt[0] < 5 ? c.modeOpt[0] : 0];
@@ -228,11 +230,11 @@ public:
             tc.sampleRate = rate; tc.snrDb = c.snrDb; tc.cfoHz = c.cfoHz; tc.clockPpm = c.sroPpm; tc.level = 0.22;
             const double cu = tc.p.frameCuOrTable(), sec = cu / dvbsh::tdmCuPerSlot(tc.p.mod) * dvbsh::kSlotSymbols / tc.p.symbolRate();
             const double net = dvbsh::tdmCodewords((int)cu, tc.p.pat) * 8.0 * 188 * 8 / sec;
-            tdm_ = std::make_unique<dvbsh::TdmSignal>(tc, demoTsSource(net * 0.95));
+            tdm_ = std::make_unique<dvbsh::TdmSignal>(tc, ts(net * 0.95));
             return;
         }
         const double fs = dvbsh::sampleRate(p.bwMhz);
-        gen_ = std::make_unique<dvbsh::Generator>(p, demoTsSource(dvbsh::netBitrate(p, fs) * 0.95));
+        gen_ = std::make_unique<dvbsh::Generator>(p, ts(dvbsh::netBitrate(p, fs) * 0.95));
         rs_.configure(fs, rate * (1.0 + c.sroPpm * 1e-6));
         sigma_ = (float)(0.22 * std::sqrt(std::pow(10.0, -c.snrDb / 10.0) / 2.0));
         dph_ = kTwoPi * c.cfoHz / rate;
@@ -268,6 +270,10 @@ private:
 std::unique_ptr<ModeSynth> makeDvbshSynth(const SynthConfig& cfg, double sampleRate) {
     if (sampleRate < dvbsh::sampleRate(1.7) * 0.98) return nullptr;
     return std::make_unique<DvbshSynth>(cfg, sampleRate);
+}
+std::unique_ptr<ModeSynth> makeDvbshSynth(const SynthConfig& cfg, double sampleRate, const std::function<std::function<void(uint8_t*)>(double)>& tsAtRate) {
+    if (sampleRate < dvbsh::sampleRate(1.7) * 0.98) return nullptr;
+    return std::make_unique<DvbshSynth>(cfg, sampleRate, tsAtRate);
 }
 
 } // namespace dect2

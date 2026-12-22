@@ -79,6 +79,12 @@ int main() {
     int idOf1 = -1;
     for (const auto& r : rows) if (r.id != idOf0) idOf1 = r.id;
 
+    auto displayed = [&](int idx) {
+        return bank.withCarrier(selectedIdx(), [&](const FakeRx& rx) { return rx.idx == idx; });
+    };
+    CHECK(displayed(0), "automatic selection reads the locked receiver");
+    CHECK(!bank.withCarrier(-1, [](const FakeRx&) { return true; }), "a missing carrier has no results");
+
     // 2. equal state: the one that plays keeps playing (hysteresis)
     gState[0] = 2; gState[1] = 2;
     snap(); snap();
@@ -89,6 +95,8 @@ int main() {
     snap();
     CHECK(playing() == 1, "a better locked carrier should take over, got %d", playing());
 
+    CHECK(displayed(1), "the displayed results follow the better carrier");
+
     // 4. a chosen carrier plays whatever the states are
     bank.setSelected(idOf0);
     snap();
@@ -96,6 +104,8 @@ int main() {
     gState[0] = 0; gState[1] = 2;
     snap();
     CHECK(playing() == 0, "the chosen carrier keeps playing though the other is better, got %d", playing());
+
+    CHECK(displayed(0), "manual selection reads the chosen receiver");
 
     // 5. clearing the choice goes back to the best locked one
     bank.setSelected(0);

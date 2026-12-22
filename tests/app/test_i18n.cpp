@@ -152,6 +152,8 @@ int main(int argc, char** argv) {
         }
         std::printf("%s: %zu entries, %d stale, %d with other conversions; warning: %d texts without a translation%s\n",
                     langs[li].code, cat.size(), stale, badFmt, missing, sample.c_str());
+        // Simplified Chinese is complete: only the two NUL-joined combo lists (read as one text by this scan, translated item by item) may stay open
+        if (!std::strcmp(langs[li].code, "zh")) CHECK(missing <= 2, "zh.txt lacks %d texts of the sources (issue #375: the catalog must stay complete)", missing);
     }
 
     // the lookup
@@ -172,6 +174,12 @@ int main(int argc, char** argv) {
     CHECK(l.size() > 5 && l.compare(l.size() - 5, 5, "##ft8") == 0 && l.rfind("Listen", 0) != 0, "Label##id in Lithuanian: %s", l.c_str());
     CHECK(tr("Peak hold") == tr("Peak hold"), "the same pointer every call");
     CHECK(!std::strcmp(tr("no such text, never translated"), "no such text, never translated"), "an unknown text stays English");
+    // #854 / #863: 5.1 gave null back for a mode row without a subtitle, and std::string(nullptr) aborted the mode search
+    for (const char* code : {"en", "lt"}) {
+        i18n::set(code);
+        const char* t = tr(nullptr);
+        CHECK(t && !*t, "tr(nullptr) is an empty text in %s", code);
+    }
     i18n::set("en");
 
     std::printf(failures ? "%d failure(s)\n" : "all passed\n", failures);

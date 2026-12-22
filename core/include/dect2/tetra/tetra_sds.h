@@ -8,6 +8,7 @@
 #pragma once
 #include "tetra_pdu.h"
 #include <string>
+#include <vector>
 
 namespace dect2::tetra {
 
@@ -41,6 +42,13 @@ struct SdsMsg {
     int msgRef = -1, resultCode = -1, statusValue = -1;   // long report type 5 elements, -1 not present
     int ackRequested = 0;
     std::string source;             // one line: which PDU, shape and reason for sending, for the map card
+    // #973: one part of a long message. partKind 1: a concatenated text message (PID 0x8A, user data header, clause 29.5.10), whose text is the
+    // segment; 2: a concatenated SDS (PID 0x0C or 0x8C, clause 29.5.14), whose user data bits are in partBits (the PID of the whole message in
+    // innerPid, given in part 1 only). SdsJoin puts the parts back together.
+    int partKind = 0;
+    int partRef = -1, partCount = 0, partSeq = 0;
+    int innerPid = -1;
+    Bits partBits;
 };
 
 // bits: the CMCE PDU from its first bit (PDU type); false when it is not a D-SDS-DATA or it is cut short
@@ -84,5 +92,31 @@ struct LipLongSpec {
 Bits buildLipLong(const LipLongSpec& s);
 Bits buildSdsData(int callingIssi, const Bits& userData4, int pid);          // short data type 3 with SDS-TL protocol identifier
 Bits buildSdsText(int callingIssi, const std::string& text);                 // PID 0x02 (table 29.21), ISO 8859-1
+// #973 generators: an SDS-TL text message (PID 0x82, SDS-TRANSFER with message reference msgRef, no timestamp) in text coding scheme tcs with the
+// coded text `text` (octets as sent); a long text in concatenated parts with an 8-bit reference (PID 0x8A, one PDU per segment); a concatenated
+// SDS (PID 0x8C when tl, else 0x0C) carrying userData of the protocol innerPid, cut into parts of at most partOctets octets
+Bits buildSdsTlText(int callingIssi, int msgRef, int tcs, const std::vector<uint8_t>& text);
+std::vector<Bits> buildSdsUdhText(int callingIssi, int msgRef, int ref, int tcs, const std::vector<std::vector<uint8_t>>& segments);
+std::vector<Bits> buildSdsConcat(int callingIssi, bool tl, int msgRef, int ref, int innerPid, const Bits& userData, size_t partOctets);
+std::vector<uint8_t> packSds7bit(const std::string& ascii);                 // letters, digits, space and , . - only (the same codes in the GSM alphabet)
+
+// #973: puts the parts of long messages back together (concatenated text and concatenated SDS from the same sender to the same address and with
+// the same reference). add() takes a parsed part (partKind != 0) heard at nowSec; when it is the last missing part it returns true with `whole`,
+// the full message as parseSdsData would give it for one PDU (kind, text, position). Parts wait at most kLifeSec; a part heard again is ignored.
+class SdsJoin {
+public:
+    static constexpr double kLifeSec = 300;
+    bool add(const SdsMsg& part, int toAddr, double nowSec, SdsMsg& whole);
+    size_t pending() const { return open_.size(); }
+private:
+    struct Open {
+        int kind = 0, issi = -1, to = -1, ref = -1, count = 0, innerPid = -1;
+        double t0 = 0;
+        std::vector<char> have;
+        std::vector<std::string> texts;
+        std::vector<Bits> bits;
+    };
+    std::vector<Open> open_;
+};
 
 } // namespace dect2::tetra

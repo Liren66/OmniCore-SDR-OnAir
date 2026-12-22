@@ -5,6 +5,7 @@
 // of the session, the packets heard, and under Advanced a fixed speed. The receiver writes every picture to <Save pictures to>/SSDV as a JPEG when it is
 // complete (or after 20 s without a new packet); "Save PNG" writes a PNG copy through the shared picture folder. See docs/ssdv.md.
 #include "../panels/picsave_ui.h"
+#include "../ui/typography.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "i18n/i18n.h"
@@ -169,7 +170,7 @@ void tuner(App&, bool&) {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("From a sound recording: choose File as the source, press Open and pick the WAV (any sample rate, mono or stereo, 8 - 32 bit). It must hold the audio of an FM receiver with the FSK waveform (9600 baud or other speeds), not AFSK tones."));
     ImGui::PopTextWrapPos();
-    if (ImGui::CollapsingHeader(trw("Advanced##ssdv"))) {
+    if (typo::collapsingHeader(trw("Advanced##ssdv"))) {
         ImGui::TextDisabled("%s", tr("Speed"));
         ImGui::SameLine();
         char cur[32];

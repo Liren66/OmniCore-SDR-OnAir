@@ -5,10 +5,11 @@
 // counters and burst rates, the ring alert list, the pager messages with a text panel, the Iridium time, and a burst scatter
 // (time against frequency) of the last 2 s.
 #include "app.h"
+#include "../ui/typography.h"
 #include "ui/ui_common.h"
 #include "iridium_sky.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
+#include "ui/kit/kit.h"
 #include "ui/kit/session_list.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/iridium/iridium_tel.h"
@@ -22,6 +23,7 @@
 #include "../voice/voice_clips_ui.h"
 #include "../state/recdir.h"
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <cmath>
 #include <cstring>
@@ -401,10 +403,14 @@ void scatter(App& a, ImVec2 size, bool legend = true) {
         const float y = (float)(q1.y - k * (q1.y - q0.y));
         dl->AddLine(ImVec2(q0.x, y), ImVec2(q1.x, y), IM_COL32(120, 100, 50, 255));
     }
+    float freeX = q1.x;   // right to left; a label that would touch the one to its right is left out (a narrow plot drew "-2 s" over "-1 s")
     for (int s = 0; s <= 2; s++) {
         const float x = q1.x - s / 2.f * (q1.x - q0.x);
         char b[16]; snprintf(b, sizeof b, s ? "-%d s" : "now", s);
-        dl->AddText(ImVec2(std::min(x, q1.x - ImGui::CalcTextSize(b).x), q1.y + 3 * gUi), IM_COL32(150, 154, 158, 255), b);
+        const float w = ImGui::CalcTextSize(b).x, lx = std::max(q0.x, std::min(x - (s ? w * 0.5f : w), freeX - w));
+        if (s && lx + w > freeX - 6 * gUi) continue;
+        dl->AddText(ImVec2(lx, q1.y + 3 * gUi), IM_COL32(150, 154, 158, 255), b);
+        freeX = lx;
     }
     static const ImU32 kc[3] = {IM_COL32(110, 114, 120, 200), IM_COL32(240, 180, 70, 230), IM_COL32(100, 210, 120, 255)};
     if (live(a)) {
@@ -578,26 +584,7 @@ void panels(App& a) {
     ImGui::SameLine(0, gap);
     ImGui::BeginGroup();
     captionFit(colW, "Frames by type");
-    {
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##irtypes", ImVec2(colW, plotH));
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const int nb = dect2::kIridiumTypeSlots;
-        uint64_t mx = 1;
-        if (on) for (int i = 0; i < nb; i++) mx = std::max(mx, t.typeCount[i]);
-        const float bw = colW / nb, base = p.y + plotH - 14 * gUi;
-        for (int i = 0; i < nb; i++) {
-            const int k = (i + 1) % nb;   // "other" last
-            const uint64_t n = on ? t.typeCount[k] : 0;
-            const float h = (plotH - 18 * gUi) * (float)n / (float)mx;
-            dl->AddRectFilled(ImVec2(p.x + i * bw + 2, base - h), ImVec2(p.x + (i + 1) * bw - 2, base), ImGui::ColorConvertFloat4ToU32(pal::accent(k == 12 ? 0.35f : 0.8f)));
-            const char* lb = dect2::iridiumTypeLabel(k);
-            char sh[4] = {lb[0], lb[1], lb[2], 0};   // three letters under a bar, fewer when the bars are narrow
-            while (sh[0] && ImGui::CalcTextSize(sh).x > bw - 2) sh[strlen(sh) - 1] = 0;
-            const ImVec2 ts = ImGui::CalcTextSize(sh);
-            if (sh[0]) dl->AddText(ImVec2(p.x + i * bw + (bw - ts.x) * 0.5f, base + 1 * gUi), IM_COL32(150, 154, 158, 255), sh);
-        }
-    }
+    kit::countRows("##irtypes", ImVec2(colW, plotH), t.typeCount, dect2::kIridiumTypeSlots, dect2::iridiumTypeLabel, 0, on);   // "other" paler
     ImGui::EndGroup();
     ImGui::SameLine(0, gap);
     ImGui::BeginGroup();
@@ -671,7 +658,7 @@ void idleTables(App& a) {
     char b[96];
     snprintf(b, sizeof b, "%llu frames, %zu tables", (unsigned long long)t.idleFrames, t.idleTables.size()); kvLine(a, "network table", b, 130);
     snprintf(b, sizeof b, "%llu bursts, unknown format", (unsigned long long)t.pagerData); kvLine(a, "pager-channel data", b, 130);
-    if (t.idleTables.empty() || !ImGui::CollapsingHeader("Network table in empty data frames")) return;
+    if (t.idleTables.empty() || !typo::collapsingHeader("Network table in empty data frames")) return;
     if (ImGui::BeginTable("##iri_idle", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 9))) {
         ImGui::TableSetupColumn("last"); ImGui::TableSetupColumn("for"); ImGui::TableSetupColumn("frames"); ImGui::TableSetupColumn("channels");
         ImGui::TableSetupColumn("slots (A/B/C)", ImGuiTableColumnFlags_WidthStretch);
@@ -765,7 +752,7 @@ void toolkitSave(App& a) {
     dect2::IridiumReceiver& r = a.engine.iridium();
     const bool on = r.bitsFileOpen();
     ImGui::Spacing();
-    ImGui::TextDisabled("SAVE FOR IRIDIUM-TOOLKIT");
+    ImGui::TextDisabled("Save for iridium-toolkit");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Writes every demodulated burst as gr-iridium iridium-extractor RAW lines.\nRun: iridium-parser.py output.bits > output.parsed\nVoice calls are also listed in the Calls view (sound needs your own codec plug-in).");
     ImGui::TextDisabled("format"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
@@ -802,10 +789,10 @@ void toolkitSave(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%llu lines", (unsigned long long)r.bitsLines());
     // the full path is always shown: the file goes to the recordings folder unless a full path was typed
-    ImGui::TextDisabled("%s", (on ? r.bitsPath() : bitsPathFor()).c_str());
+    pathText(on ? r.bitsPath() : bitsPathFor());
     if (!S.bitsErr.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", S.bitsErr.c_str());
 
-    ImGui::TextDisabled("LIVE COPY (IP)");
+    ImGui::TextDisabled("Live copy (IP)");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sends every RAW line as it is demodulated to host:port.\nUDP: one datagram a line. TCP: connects to a listener (e.g. nc -l 4242), reconnects when it drops.");
     const bool netLive = r.bitsStreamOpen();
     ImGui::BeginDisabled(netLive);
@@ -837,7 +824,7 @@ void unknownBursts(App& a) {
     dect2::IridiumReceiver& r = a.engine.iridium();
     const bool on = r.unknownLogOpen();
     ImGui::Spacing();
-    ImGui::TextDisabled("UNKNOWN BURSTS");
+    ImGui::TextDisabled("Unknown bursts");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bursts OnAir SDR finds but cannot read: one text line each (time, frequency, length, level),\nwith the samples of the burst in a .cs8 file next to it if IQ clips is on.\nFor research on bursts OnAir SDR cannot decode yet.");
     ImGui::BeginDisabled(on);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
@@ -880,13 +867,13 @@ void unknownBursts(App& a) {
         ImGui::Text("%.1f MB", (double)r.unknownClipBytes() / (1024.0 * 1024.0));
     }
     if (r.unknownClipsFull()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), "clips full"); }
-    ImGui::TextDisabled("%s", (on ? r.unknownPath() : pathFor()).c_str());
+    pathText(on ? r.unknownPath() : pathFor());
     if (!S.unkErr.empty()) ImGui::TextColored(pal::badRed(), "%s", S.unkErr.c_str());
 }
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("THRESHOLD"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled("Threshold"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(90 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     if (ImGui::SliderFloat("##irthr", &S.thrDb, 8.f, 24.f, "%.0f dB")) plat::prefs().setD("iridiumThr", S.thrDb);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Burst level over the noise floor needed to demodulate a burst. Lower finds weaker bursts but costs more CPU on noise.");
@@ -910,7 +897,7 @@ void synth(App& a, bool& changed) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave out the voice-like traffic bursts.");
     flowNext(); ImGui::TextDisabled("C/N0"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float cn0 = sc.modeVal[0] > 0 ? (float)sc.modeVal[0] : 0.f;
-    if (ImGui::SliderFloat("##ircn0", &cn0, 0.f, 80.f, cn0 > 0 ? "%.0f dB-Hz" : "from SNR")) { sc.modeVal[0] = cn0; changed = true; }
+    if (ImGui::SliderFloat("##ircn0", &cn0, 0.f, 80.f, cn0 > 0 ? "%.0f dB-Hz" : "auto (SNR)")) { sc.modeVal[0] = cn0; changed = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Carrier to noise density of a satellite at the zenith; 0 uses the SNR setting (C/N0 = Es/N0 + 44 dB).");
 }
 
@@ -925,16 +912,6 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 }
 
 } // namespace
-
-// Simple view: the map, the messages, the calls and the time / satellite readouts side by side
-static void command(App& a) {
-    loadState();
-    kit::modeHeader({19, "Iridium", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    modepanel::panes({{"##iricmap", tr("Map"), [&a] { mapView(a, ImGui::GetContentRegionAvail()); }, 1.f, 260.f},
-                      {"##iricmsg", tr("Messages"), [&a] { const ImVec2 v = ImGui::GetContentRegionAvail(); messages(a, v.x, v.y); }, 2.2f, 300.f},
-                      {"##iriccall", tr("Calls"), [&a] { callsView(a); }, 1.f, 220.f},
-                      {"##iricsat", tr("Satellites"), [&a] { timeBox(a); ImGui::Spacing(); satDetail(a); ImGui::Spacing(); counters(a); }, 0.9f, 220.f}}, 280.f);
-}
 
 extern const ModeUi kIridiumUi;
 const ModeUi kIridiumUi = {
@@ -951,5 +928,4 @@ const ModeUi kIridiumUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

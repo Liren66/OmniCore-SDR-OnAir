@@ -8,6 +8,7 @@
 #include "dect2/net/net_proto.h"
 #include "dect2/net/kiwisdr.h"
 #include "dect2/net/openwebrx.h"
+#include "dect2/net/onair_client.h"
 #include <algorithm>
 #include <cstring>
 #include <chrono>
@@ -235,6 +236,22 @@ std::string soapyRemoteFailureHelp(const std::string& args) {
 
 std::string netRadioHostPort(const NetRadio& r) { return hostPort(cleanHost(r.host), netRadioPort(r)); }
 
+// An OnAir server: the engine runs onair_client.h in place of a radio (Engine::start, board "onair-server"); the server's own radio decides
+// the ranges, so they are wide here, and the gain goes over as asked.
+static DeviceInfo onairServerDevice(const std::string& host, int port) {
+    DeviceInfo d;
+    d.kind = DeviceInfo::Native;
+    d.board = "onair-server";
+    d.nativeArgs = hostPort(host, port);
+    d.serial = d.nativeArgs;
+    d.name = "OnAir server " + d.nativeArgs + " (network, no IQ)";
+    d.minRateHz = 1e3; d.maxRateHz = 120e6;
+    d.minFreqHz = 0; d.maxFreqHz = 7.25e9;
+    d.gainMinDb = 0; d.gainMaxDb = 116;
+    d.gainNote = "sent to the server, which applies it to its own radio";
+    return d;
+}
+
 std::string netRadioDeviceName(const NetRadio& r) {
     switch (r.type) {
     case NetRadio::Pluto: return native::plutoDevice(plutoUri(r)).name;
@@ -247,6 +264,7 @@ std::string netRadioDeviceName(const NetRadio& r) {
     case NetRadio::NrspSt: return native::nrspStDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::KiwiSdr: return native::kiwiSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::OpenWebRx: return native::openWebRxDevice(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::OnAirServer: return onairServerDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::IqStream: return native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), false, r.remote).name;
     case NetRadio::IqStreamUdp: return native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), true, r.remote).name;
     case NetRadio::SoapyArgs: return "SoapySDR " + r.remote;
@@ -288,13 +306,40 @@ std::vector<DeviceInfo> onAirTxDevices() {
     return out;
 }
 
+bool isOnAirTxDevice(const DeviceInfo& d) {
+    for (const DeviceInfo& t : onAirTxDevices()) if (t.kind == d.kind && t.board == d.board && t.nativeArgs == d.nativeArgs) return true;
+    return false;
+}
+
+bool parseShareLink(const std::string& text, NetRadio& r) {
+    static const std::string pre = "rtltcp://";
+    const std::string t = trimWs(text);
+    if (t.compare(0, pre.size(), pre) != 0) return false;
+    const size_t hash = t.find('#');
+    const std::string hp = t.substr(pre.size(), hash == std::string::npos ? std::string::npos : hash - pre.size());
+    const size_t colon = hp.rfind(':');
+    if (hp.empty() || colon == std::string::npos || colon == 0 || colon + 1 >= hp.size()) return false;
+    const std::string ps = hp.substr(colon + 1);
+    if (ps.size() > 5 || ps.find_first_not_of("0123456789") != std::string::npos) return false;
+    const int port = atoi(ps.c_str());
+    if (port < 1 || port > 65535) return false;
+    r.type = NetRadio::RtlTcp;
+    r.host = hp.substr(0, colon);
+    r.port = port;
+    r.remote = hash == std::string::npos ? std::string() : t.substr(hash + 1);
+    return true;
+}
+std::string makeShareLink(const std::string& host, int port, const std::string& token) {
+    return "rtltcp://" + host + ":" + std::to_string(port) + (token.empty() ? "" : "#" + token);
+}
+
 std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
     std::vector<DeviceInfo> out;
     for (const auto& r : v) {
         if (cleanHost(r.host).empty()) continue;
         switch (r.type) {
         case NetRadio::Pluto: out.push_back(native::plutoDevice(plutoUri(r))); break;
-        case NetRadio::RtlTcp: out.push_back(native::rtlTcpDevice(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::RtlTcp: out.push_back(native::rtlTcpDevice(cleanHost(r.host), netRadioPort(r), r.remote)); break;
         case NetRadio::IqStream: out.push_back(native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), false, r.remote)); break;
         case NetRadio::IqStreamUdp: out.push_back(native::iqStreamDevice(cleanHost(r.host), netRadioPort(r), true, r.remote)); break;
         case NetRadio::SpyServer: out.push_back(native::spyServerDevice(cleanHost(r.host), netRadioPort(r))); break;
@@ -304,6 +349,12 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         case NetRadio::SdrppServer: out.push_back(native::sdrppDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::NrspSt: out.push_back(native::nrspStDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::Tci: out.push_back(native::tciDevice(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::OnAirServer: {
+            const auto d = onairServerDevice(cleanHost(r.host), netRadioPort(r));
+            onairSetToken(d.nativeArgs, r.remote);   // for the engine; not in the device entry
+            out.push_back(d);
+            break;
+        }
         case NetRadio::OpenWebRx: {
             const auto d = native::openWebRxDevice(cleanHost(r.host), netRadioPort(r));
             openWebRxSetPath(d.nativeArgs, r.remote);   // for the source; not in the device entry
@@ -385,6 +436,7 @@ bool probeNetRadio(const NetRadio& r, int timeoutMs, std::string& err) {
     if (r.type == NetRadio::Hpsdr2) return native::hpsdr2Probe(host, netRadioPort(r), timeoutMs, err);   // UDP: a Protocol 2 discovery to it
     if (r.type == NetRadio::KiwiSdr) { kiwiSetPassword(hostPort(host, netRadioPort(r)), r.remote); return native::kiwiProbe(host, netRadioPort(r), timeoutMs, err); }   // upgrade, auth, sample_rate; then the slot is given back
     if (r.type == NetRadio::OpenWebRx) { openWebRxSetPath(hostPort(host, netRadioPort(r)), r.remote); return native::openWebRxProbe(host, netRadioPort(r), timeoutMs, err); }
+    if (r.type == NetRadio::OnAirServer) return onairServerProbe(host, netRadioPort(r), r.remote, timeoutMs, err);   // its status, with the token
     if (r.type == NetRadio::Tci) return native::tciProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then the server's "ready;"
     if (r.type == NetRadio::NrspSt) return native::nrspStProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then api_version
     if (r.type == NetRadio::SdrppServer) return native::sdrppProbe(host, netRadioPort(r), timeoutMs, err);   // GET_UI, then its menu
@@ -394,6 +446,7 @@ bool probeNetRadio(const NetRadio& r, int timeoutMs, std::string& err) {
     if (s == kBadSock) return false;
     bool ok = true;
     if (r.type == NetRadio::RtlTcp) {   // an rtl_tcp server greets every client with "RTL0" (or its own magic) and its tuner
+        if (!r.remote.empty() && !native::rtlTcpSendToken(s, r.remote)) { err = "the connection to " + hostPort(host, netRadioPort(r)) + " dropped"; sockClose(s); return false; }   // the token of a shared OnAir radio
         sockRecvTimeout(s, timeoutMs);
         unsigned char hdr[12];
         if (!sockRecvAll(s, hdr, sizeof hdr)) {

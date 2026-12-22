@@ -290,7 +290,9 @@ def main():
             return False
         sel = {n for n in tests if n in test_tgt and has_long(n)}
     else: sel = {n for n in SMOKE if n in tests}
-    if a.subset and scope in ("wide", "area"):
+    # 5.4 (owner 2026-12-20): the nightly and release run (full) too. Linux runs every test; macOS and Windows run every platform and cheap
+    # test and a quarter of the decoder tests, a different quarter each run (88 % of their full-run time was decoder tests Linux had run)
+    if a.subset and scope in ("wide", "area", "full"):
         R, i = (int(x) for x in a.subset.split("/"))
         before = len(sel)
         sel = {n for n in sel if times.get(n, DEFAULT_COST) <= CHEAP_S or PLATFORM_RX.search(n) or "timing" in tests[n]

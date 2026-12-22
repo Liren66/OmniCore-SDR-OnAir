@@ -36,7 +36,7 @@ void load() {
     S.loaded = true;
     S.mode = std::max(0, std::min(2, (int)plat::prefs().getI("cquamMode", 0)));
     const int w = (int)plat::prefs().getI("cquamWidth", 5000);
-    S.widthHz = (w == 4500 || w == 5000 || w == 7500 || w == 10000) ? w : 5000;
+    S.widthHz = (w == 4500 || w == 5000 || w == 7500 || w == 10000 || w == 15000) ? w : 5000;
     S.squelch = plat::prefs().getB("cquamSquelch", true);
 }
 
@@ -69,7 +69,7 @@ void controls(App& a) {
     ImGui::SetNextItemWidth(100 * gUi);
     char cur[24]; snprintf(cur, sizeof cur, "%.1f kHz", S.widthHz / 1000.0);
     if (ImGui::BeginCombo("##cqwidth", cur)) {
-        for (int v : {4500, 5000, 7500, 10000}) {
+        for (int v : {4500, 5000, 7500, 10000, 15000}) {
             char l[24]; snprintf(l, sizeof l, "%.1f kHz", v / 1000.0);
             if (ImGui::Selectable(l, v == S.widthHz)) { S.widthHz = v; plat::prefs().setI("cquamWidth", v); }
         }

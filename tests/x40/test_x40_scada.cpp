@@ -13,6 +13,7 @@
 #include "x40_gen.h"
 #include "x40_gen_scada.h"
 #include "dect2/x40/scada_proto.h"
+#include <random>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

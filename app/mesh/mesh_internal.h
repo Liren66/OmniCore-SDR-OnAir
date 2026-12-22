@@ -18,6 +18,7 @@
 #include <map>
 #include <set>
 #include <thread>
+#include "dect2/common/thread_name.h"
 
 
 namespace meshui {
@@ -49,7 +50,7 @@ struct State {
     std::vector<dect2::MeshCorePresetEntry> mcList;
     bool mcFromFile = false, mcListed = false;
     std::atomic<int> mcFetch{0};                 // 0 idle, 1 working, 2 done, 3 failed
-    std::thread mcThread;
+    dect2::StaticThread mcThread;
     char keyName[40] = "", keySecret[96] = "";
     int keyProto = 0;
     std::string keyMsg;

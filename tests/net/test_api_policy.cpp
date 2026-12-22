@@ -10,6 +10,7 @@
 #include "dect2/net/remote_api.h"
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -25,6 +26,10 @@ using namespace dect2::apipol;
 static bool has(const std::string& h, const char* n) { return h.find(n) != std::string::npos; }
 
 // ---------------------------------------------------------------- pure functions
+static void testClamp() {
+    CHECK(clampInt(1e300, 16, 2048) == 2048 && clampInt(-1e300, 16, 2048) == 16 && clampInt(std::nan(""), 16, 2048) == 16, "huge and NaN numbers clamp");
+    CHECK(clampInt(64.9, 16, 2048) == 64 && clampInt(5, 16, 2048) == 16 && clampInt(1.0 / 0.0, 1, 30) == 30, "ordinary numbers pass");
+}
 static void testToken() {
     CHECK(!tokenUsable("") && !tokenUsable("short") && !tokenUsable("0123456789abcde"), "short tokens are not usable");
     CHECK(tokenUsable("0123456789abcdef"), "16 characters are usable");
@@ -277,7 +282,7 @@ struct Host : RemoteApiHost {
     std::string audioJson() override { return "{\"volume\":" + std::to_string(vol) + ",\"muted\":" + (muted ? "true" : "false") + "}"; }
     bool setVolume(double v, std::string&) override { vol = v; last = "volume"; return true; }
     bool setMute(bool on, std::string&) override { muted = on; last = "mute"; return true; }
-    bool setSquelch(bool on, bool au, double db, std::string&) override { last = std::string("squelch ") + (on ? "1" : "0") + (au ? "a" : "m") + std::to_string((int)db); return true; }
+    bool setSquelch(bool on, bool au, double db, const std::string& tone, std::string&) override { last = std::string("squelch ") + (on ? "1" : "0") + (au ? "a" : "m") + std::to_string((int)db) + tone; return true; }
     bool recordStart(const std::string& k, std::string& err) override { if (k == "audio") { err = "no audio source"; return false; } last = "rec " + k; return true; }
     bool eventsSince(uint64_t& c, size_t n, std::vector<std::string>& out, bool& gap) override { ring.since(c, n, out, &gap); return true; }
 };
@@ -477,6 +482,7 @@ static void testGuard(const char* argv0) {
 
 int main(int argc, char** argv) {
     (void)argc;
+    testClamp();
     testToken();
     testRate();
     testRigctlPtt();

@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "catsTuning()") && has(modes, "case 902: return makeCatsSynth") && has(modes, "case 901: return catsSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 901) { rxCats_.feed(x, n); return; }") && has(eng, "case 901: rxCats_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 901) { rxCats_.feed(x, n); return; }") && has(eng, "case 901: f(rxCats_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| CATS | 900 | 902 | 901 | 900 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "CATS"), "MODES.md entry");
     std::printf(fails ? "cats mode: %d FAILED\n" : "cats mode: all passed\n", fails);

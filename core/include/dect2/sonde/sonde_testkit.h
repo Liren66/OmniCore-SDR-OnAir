@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
-#include <random>
+#include <algorithm>
 #include <string>
 #include <vector>
 

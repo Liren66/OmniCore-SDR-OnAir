@@ -46,8 +46,10 @@ static bool run(const Params& p, const std::vector<cf32>& base, double snr, cons
     rx.setPacketCallback([&](const uint8_t* pk, size_t n, double) {
         for (size_t i = 0; i < n; i++) { int layer; unsigned c; if (!(pk[i * 188 + 1] & 0x80) && checkCountingPacket(pk + i * 188, &layer, &c)) good++; }
     });
-    for (size_t i = 0; i < x.size(); i += 37000) rx.feed(x.data() + i, std::min<size_t>(37000, x.size() - i));
-    return good >= (long)(0.9 * packetsPerFrame(p.mode, p.layer[0]) * (nFrames - 6));
+    const long need = (long)(0.9 * packetsPerFrame(p.mode, p.layer[0]) * (nFrames - 6));
+    // good only grows: once it has what the run needs, the rest of the signal cannot change the answer (a third of most runs)
+    for (size_t i = 0; i < x.size() && good < need; i += 37000) rx.feed(x.data() + i, std::min<size_t>(37000, x.size() - i));
+    return good >= need;
 }
 
 static double threshold(const Params& p, const std::vector<cf32>& base, const Chan& ch, int nFrames) {
@@ -64,6 +66,7 @@ int main() {
     Generator gen(p, countingSource(5), 1);
     std::vector<cf32> base, f;
     for (int i = 0; i < nFrames; i++) { gen.nextFrame(f); base.insert(base.end(), f.begin(), f.end()); }
+    impair::noiseKeep = base.size();   // about 240 runs with the same noise at another level
     const Chan chans[] = {
         {"AWGN", 0, 0, 0, 0},
         {"static echo -2 dB @ 100 samples (deep notches)", 2, 100, 0, 0},

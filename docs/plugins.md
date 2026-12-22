@@ -45,7 +45,7 @@ combo, text) that OnAir draws and saves.
 
 1. Copy `sdk/template/` (a working IQ plugin), rename `my-plugin` in the folder, `manifest.json`, `CMakeLists.txt` and the id in `plugin.cpp`.
 2. `cmake -S . -B build -DONAIR_SDK_DIR=/path/to/OnAir/sdk && cmake --build build`
-3. Copy `build/plugins/my-plugin/` into OnAir's plugins folder (**View > Plugins > Open folder**), press **Refresh**, enable it, open it from the
+3. Copy `build/plugins/my-plugin/` into OnAir's plugins folder (**Advanced > Plugins > Open folder**), press **Refresh**, enable it, open it from the
    mode list.
 
 The examples in `sdk/examples/` are built with the repository (`build/plugins/<id>/`) and shipped next to the program as bundled examples:
@@ -133,7 +133,7 @@ Be clear about what this protects and what it does not.
   manager switches off a failed plugin and logs why.
 - **Crashes.** A crash (segmentation fault) of an in-process plugin takes the program down. While plugin code runs OnAir keeps a marker file in
   the plugins folder; if the marker is found at the next start, OnAir starts in **safe mode**: no plugin is loaded, and the plugin that was running is
-  left disabled. **View > Plugins > Try plugins again** (or the Safe mode box) leaves safe mode. Plugins running in a helper process leave no marker,
+  left disabled. **Advanced > Plugins > Try plugins again** (or the Safe mode box) leaves safe mode. Plugins running in a helper process leave no marker,
   since they cannot take the program down.
 - **Permissions.** A plugin declares what it wants; the first time it is turned on, OnAir shows the list and you allow or refuse each. OnAir
   hands out what the permissions control (`data_dir` and `audio_out` return an error without them). It does **not** sandbox the operating system for an
@@ -158,7 +158,7 @@ helper. IQ is copied through the pipe (about 8 bytes per sample), so very high s
 
 ## In the program
 
-- **View > Plugins** (and the **Plugins** row in the PLUGINS group of the mode list) is the manager: the installed and bundled plugins with
+- **Advanced > Plugins** (and the **Plugins** row in the PLUGINS group of the mode list) is the manager: the installed and bundled plugins with
   version, author, licence, kind and permissions; enable/disable; the first-use permission prompt; settings; each plugin's log; **Store** (browse, install, update, remove from a signed registry); **Install from
   file...** (a `.onairplugin`); **Open folder**; **Remove**; **Safe mode**; **Community plugins**.
 - Plugin modes appear in the mode list under **PLUGINS** with a stable number (family 1000 and up, stored in `plugins/state.json`: assigned in order of

@@ -96,7 +96,7 @@ stdenv.mkDerivation {
 
   cmakeFlags = [
     (lib.cmakeBool "DECT2_BUILD_APP" (!server))
-    (lib.cmakeBool "DECT2_BUILD_TESTS" (!server)) # the GUI package builds only the targets dect2, dect2cli and dect2scan (the tests are not compiled); dect2cli is defined in the tests block
+    (lib.cmakeBool "DECT2_BUILD_TESTS" (!server)) # the GUI package builds only the targets dect2, dect2cli and dect2scan (the tests are not compiled)
     (lib.cmakeBool "DECT2_CCACHE" false)
     (lib.cmakeBool "DECT2_WITH_SOAPY" true)
     (lib.cmakeBool "DECT2_HAVE_HAMLIB" true)

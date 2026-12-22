@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Store tab of View > Plugins: see store_ui.h. The network work (refresh, the plugin's page, the download and install) runs on one background
+// The Store tab of Advanced > Plugins: see store_ui.h. The network work (refresh, the plugin's page, the download and install) runs on one background
 // thread at a time; this file only draws and starts tasks. The core is core/src/pstore.
 #include "store_ui.h"
+#include "../ui/typography.h"
 #include "market_ui.h"
 #include "../app.h"
 #include "dect2/engine/updater.h"
@@ -16,6 +17,8 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include "dect2/common/version.h"
+#include "dect2/common/thread_name.h"
 
 namespace ps = dect2::pstore;
 namespace dp = dect2::plugin;
@@ -24,7 +27,7 @@ namespace {
 struct StoreUi {
     std::unique_ptr<ps::Store> store;
     std::string builtUrl, builtKey;
-    std::thread th;
+    dect2::StaticThread th;
     std::atomic<bool> busy{false}, finished{false};
     std::atomic<uint64_t> done{0}, total{0};
     std::mutex mu;
@@ -287,7 +290,7 @@ bool registryPanel(App& a, dp::Manager& mgr, const std::function<void(const std:
     }
 
     // the registry address and key: another registry, or a local folder for testing
-    if (ImGui::CollapsingHeader(trw("Advanced: registry address and key"))) {
+    if (typo::collapsingHeader(trw("Advanced: registry address and key"))) {
         ImGui::TextWrapped("%s", tr("The registry is a folder of files on an https:// address (or a local folder). Its list is signed; OnAir SDR only accepts a list signed with the key below (64 hex digits). Do not use a registry whose key you did not get from its owner."));
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##sru", S.urlBuf, sizeof S.urlBuf);

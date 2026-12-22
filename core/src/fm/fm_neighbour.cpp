@@ -3,6 +3,7 @@
 
 #include "dect2/fm/fm_neighbour.h"
 #include "dect2/common/mathconst.h"
+#include "dect2/dsp/fir_dot.h"
 #include <algorithm>
 #include <cmath>
 
@@ -39,6 +40,7 @@ void FmNeighbourCancel::configureIf(double rate) {
     rate_ = rate;
     taps_ = lowpass(kPass, kStop, rate);
     nt_ = (int)taps_.size();
+    taps2_ = firDoubleTaps(taps_.data(), nt_);
     delay_ = nt_ / 2;
     hist_.assign((size_t)(2 * nt_ + 2), cf32(0, 0));
     firIn_.assign((size_t)(2 * nt_), cf32(0, 0));
@@ -104,23 +106,24 @@ void FmNeighbourCancel::detect(const cf32* x, size_t n) {
 void FmNeighbourCancel::process(const cf32* x, size_t n, cf32* out) {
     detect(x, n);
     if (offset_ == 0) { std::copy(x, x + n, out); return; }
+    // the ring positions of pos_, carried along instead of a division per sample (5.4: process() was a quarter of fm_neighbour's time)
+    const size_t hsz = hist_.size(), nt = (size_t)nt_;
+    size_t hp = pos_ % hsz, fp = pos_ % nt;
     for (size_t i = 0; i < n; i++) {
         const cf32 in = std::isfinite(x[i].real() + x[i].imag()) ? x[i] : cf32(0, 0);
-        const size_t hsz = hist_.size();
-        hist_[pos_ % hsz] = in;
+        hist_[hp] = in;
         // the neighbour at DC, then its filter
         const cf32 mixed = in * rot_;
-        firIn_[pos_ % (size_t)nt_] = mixed; firIn_[(pos_ % (size_t)nt_) + (size_t)nt_] = mixed;
-        const cf32* h = &firIn_[(pos_ % (size_t)nt_) + 1];
-        float re = 0, im = 0;
-        for (int k = 0; k < nt_; k++) { re += taps_[(size_t)k] * h[k].real(); im += taps_[(size_t)k] * h[k].imag(); }
-        const cf32 y(re, im);
-        // its own limiter: the neighbour's waveform with constant amplitude
-        const float a = std::abs(y);
+        firIn_[fp] = mixed; firIn_[fp + nt] = mixed;
+        const cf32 y = firDot(taps2_.data(), &firIn_[fp + 1], nt_);   // sixteen running sums the compiler vectorises (one sum could not be)
+        // its own limiter: the neighbour's waveform with constant amplitude (|y| without hypotf's overflow care: y is a filtered sample)
+        const float a = std::sqrt(y.real() * y.real() + y.imag() * y.imag());
         const cf32 lim = a > 1e-12f ? y / a : cf32(1, 0);
         // the amplitude and phase of what is really there: a slow complex gain against the regenerated wave
-        const size_t dpos = (pos_ + hsz - (size_t)delay_) % hsz;
+        const size_t dpos = hp >= (size_t)delay_ ? hp - (size_t)delay_ : hp + hsz - (size_t)delay_;
         const cf32 dIn = hist_[dpos];
+        if (++hp == hsz) hp = 0;
+        if (++fp == nt) fp = 0;
         const cf32 backRot = std::conj(rot_ * delayRot_);   // the oscillator as it was delay_ samples ago, back up to the neighbour's frequency
         const cf32 s = lim * backRot;
         const cf32 e = dIn - g_ * s;

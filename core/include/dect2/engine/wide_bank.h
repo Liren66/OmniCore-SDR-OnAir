@@ -23,6 +23,7 @@
 //
 // Template over the receiver and its telemetry so every mode uses the same machinery; the mode supplies a few hooks (WideOps).
 #pragma once
+#include "dect2/common/incognito.h"
 #include "wide_freq.h"
 #include "dect2/dsp/carrierfind.h"
 #include "dect2/common/threadpool.h"
@@ -37,6 +38,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -110,7 +112,7 @@ struct WideIqWav {
     double rate = 0;
     bool open(const std::string& path, double r) {
         close();
-        f = std::fopen(path.c_str(), "wb");
+        f = dect2::saveFopen(path.c_str(), "wb");
         if (!f) return false;
         rate = r; frames = 0;
         header();
@@ -155,6 +157,12 @@ public:
     void setCenterHz(double hz) { pendCenter_.store(hz); }
     // runs f on every live receiver (a setting that changes while carriers are tracked)
     void forEach(const std::function<void(Rx&)>& f) { std::lock_guard<std::mutex> g(m_); for (auto& s : live_) f(*s->rx); }
+    // Read the carrier identified by a telemetry snapshot while its receiver is still live.
+    bool withCarrier(int id, const std::function<bool(Rx&)>& visitReceiver) {
+        std::lock_guard<std::mutex> g(m_);
+        Slot* s = find(id);
+        return s && visitReceiver(*s->rx);
+    }
     void clearResults() {
         std::lock_guard<std::mutex> g(m_);
         retired_.clear();
@@ -198,6 +206,9 @@ public:
         }
         for (int id : ids) { finder_.forget(id); retire(id); }
     }
+    // #971: frequencies never decoded (absolute Hz, lo..hi; a single frequency is lo == hi): the finder skips them, a carrier tracked there now
+    // is let go at once
+    void setSkipAbs(std::vector<std::pair<double, double>> z) { std::lock_guard<std::mutex> g(m_); skipAbs_ = std::move(z); applySkip(); }
     // test hook: the load as if measured (< 0: measure)
     void setLoadOverride(double v) { std::lock_guard<std::mutex> g(m_); loadOverride_ = v; }
 
@@ -237,7 +248,7 @@ public:
                 for (int id : finder_.takeRemoved()) retire(id);
                 for (auto& s : live_) { s->car.hz -= d; s->ch.setShift(s->car.hz); s->recCh.setShift(s->car.hz); }
             } else { retireAll(); finder_.reset(); sel_ = 0; }
-            hist_.clear(); center_ = pc; centerSet_ = true; applyPriors(); seq_++;
+            hist_.clear(); center_ = pc; centerSet_ = true; applyPriors(); applySkip(); seq_++;
         }
         finder_.setKeep(effSel());
         finder_.feed(x, n);
@@ -285,6 +296,11 @@ public:
             rows.push_back(r);
             if (s->car.id == sel_) best = s.get();
         }
+        bool tunedBest = false;
+        if (!best && cfg_.preferTuned) {   // none chosen: the carrier on the tuned frequency (the centre cell) beats a stronger neighbour (#990)
+            for (auto& s : live_) if (std::fabs(hzOf(*s)) < cfg_.stepHz * 0.5 && (!best || s->car.levelDb > best->car.levelDb)) best = s.get();
+            tunedBest = best != nullptr;
+        }
         if (!best) {   // none chosen: the best locked one, else the strongest
             for (auto& s : live_) {
                 auto rank = [](const Slot& q) { return q.tel.state * 1000.0 + q.car.levelDb; };
@@ -299,6 +315,7 @@ public:
             auto talking = [&](const Slot& q) { return ops_.voice && ops_.voice(q.tel); };
             Slot* call = cur && talking(*cur) ? cur : nullptr;
             if (!call) for (auto& s : live_) if (talking(*s) && (!call || s->car.levelDb > call->car.levelDb)) call = s.get();
+            if (tunedBest) call = best;   // the tuned carrier keeps the sound
             const int want = call ? call->car.id : (cur && best && cur->tel.state >= best->tel.state) ? autoPlay_ : (best ? best->car.id : 0);
             if (want != autoPlay_) { autoPlay_ = want; applyAudio(); }
         } else if (autoPlay_ != 0) autoPlay_ = 0;
@@ -449,6 +466,17 @@ private:
     std::vector<double> priorsAbs_, knownExtra_, knownAll_;
     void rebuildKnown() { knownAll_ = priorsAbs_; knownAll_.insert(knownAll_.end(), knownExtra_.begin(), knownExtra_.end()); }
     bool priorOnly_ = false;
+    std::vector<std::pair<double, double>> skipAbs_;
+    void applySkip() {
+        std::vector<std::pair<double, double>> rel;
+        rel.reserve(skipAbs_.size());
+        for (const auto& z : skipAbs_) rel.emplace_back(std::min(z.first, z.second) - center_, std::max(z.first, z.second) - center_);
+        finder_.setExclusions(rel);
+        std::vector<int> ids;
+        for (auto& s : live_)
+            for (const auto& z : rel) if (s->car.hz >= z.first - 0.5 * cfg_.stepHz && s->car.hz <= z.second + 0.5 * cfg_.stepHz) { ids.push_back(s->car.id); break; }
+        for (int id : ids) { finder_.forget(id); retire(id); }
+    }
     // CPU budget
     double budget_ = 0, loadEma_ = 0, loadOverride_ = -1, clock_ = 0, capChangeAt_ = 0;
     bool tooSlow_ = false;

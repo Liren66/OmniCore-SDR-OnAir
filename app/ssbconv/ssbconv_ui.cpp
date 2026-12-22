@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Conversations window (View > Conversations): SSB voice found on the captured span and organised into conversations to listen to. The finding and the
+// The Conversations window (Decode > Signals in view > Conversations): SSB voice found on the captured span and organised into conversations to listen to. The finding and the
 // grouping are in core/src/ssbconv (docs/SSB-CONVERSATIONS.md); this file is the window, the sample tap, the worker thread, Listen / auto-listen through the
 // Multi-VFO channel (the radio is not retuned while the signal is inside the span), the clip files and the events for the automations / integrations.
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "dect2/automation/engine.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/u8file.h"
@@ -37,7 +40,7 @@ struct St {
     sc::Scanner scanner;
     sc::AutoListen autoListen;
     std::unique_ptr<sc::ClipRecorder> rec;
-    std::thread worker;
+    std::thread worker, demoTh;
     std::mutex qmu;
     std::condition_variable qcv;
     std::deque<Block> q;
@@ -151,8 +154,15 @@ void ensureStarted() {
     }
     S.rec.reset(new sc::ClipRecorder(S.clipDir));
     S.worker = std::thread(workerLoop);
-    S.worker.detach();
 }
+
+// both threads end before the state they use goes away
+const dect2::exitstop::AtExit gStop([] {
+    { std::lock_guard<std::mutex> lk(S.qmu); S.stop = true; }
+    S.qcv.notify_all();
+    if (S.worker.joinable()) S.worker.join();
+    if (S.demoTh.joinable()) S.demoTh.join();
+});
 
 // the tap runs on the radio's thread: copy and hand over, drop when the worker falls more than a few seconds behind
 void tapFn(const std::complex<float>* x, size_t n, double rate) {
@@ -192,7 +202,8 @@ void startDemo() {
         S.book.clear(); S.scanner.reset(); S.demo = true; S.demoBusy = true; S.demoNow = 0;
         sc::BookOptions bo = S.book.options(); bo.conversationGapSec = 10; S.book.setOptions(bo);
     }
-    std::thread([] {
+    if (S.demoTh.joinable()) S.demoTh.join();
+    S.demoTh = std::thread([] {
         dect2::setThreadName("ssbconv-demo");
         const sc::synth::Demo d = sc::synth::demo();
         std::vector<sc::cf> iq = sc::synth::make(d.rateHz, d.seconds, d.stations, d.noisePower, 3);
@@ -207,7 +218,7 @@ void startDemo() {
         std::lock_guard<std::mutex> lk(S.mu);
         S.book.tick(t0 + d.seconds);
         S.demoNow = t0 + d.seconds; S.demoBusy = false;
-    }).detach();
+    });
 }
 
 void stopDemo() {
@@ -267,7 +278,7 @@ std::string clockOf(double t) { const std::string f = sc::ConversationBook::fmtT
 
 bool writeFile(const std::string& path, const std::string& text) {
     std::error_code ec; fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream o(dect2::u8file(path), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(dect2::u8file(path), std::ios::binary | std::ios::trunc);
     if (!o) return false;
     o << text;
     return (bool)o;
@@ -445,8 +456,7 @@ void settingsTab(App& a) {
 }
 
 void conversationsWindow(App& a) {
-    firstWindowSize(1260 * gUi, 560 * gUi);
-    if (!ImGui::Begin(trw("Conversations"), &a.ssbConvOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::ssbConvOpen)) { ImGui::End(); return; }
     const double now = nowT();
     // header: scan switch, status, auto-listen
     ImGui::Checkbox(tr("Find SSB conversations"), &S.scanOn);

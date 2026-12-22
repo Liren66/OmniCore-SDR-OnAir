@@ -16,13 +16,13 @@ Status: built and tested with the synthetic test signal and with fake MCP client
 | Cannot | read or write files, run programs, change settings, read keys or credentials, install codecs, decrypt anything (there is no tool for it; encrypted voice is never decoded, and voice keys are only ever the ones **you** imported yourself), expose your file system (a recording is reported by file name, never by path) |
 | Transmit | **No transmit tool exists** unless you tick **Allow the AI to transmit** (app) or start the server with `--mcp-tx`. It is off by default, and in the app it is forgotten at every restart. With it on, OnAir blocks no band or mode (the usual rule: warnings only, the decision is yours) |
 | Limits | at most 120 tool calls a minute, one tool call at a time, results cut at 48 KB, request bodies at most 4 KB, 10 requests a second per address on the HTTP transport |
-| Transparency | every call is written to an **activity log** (in the app: View > Data feeds > AI assistant (MCP) > What the AI did; in the server: stderr / the console). You can stop the assistant at any time by switching the feature off |
+| Transparency | every call is written to an **activity log** (in the app: Server > Data feeds > AI assistant (MCP) > What the AI did; in the server: stderr / the console). You can stop the assistant at any time by switching the feature off |
 
 ## Turning it on
 
 ### In the app
 
-View > Data feeds > **AI assistant (MCP)**:
+Server > Data feeds > **AI assistant (MCP)**:
 
 1. Tick **Let an AI assistant control this receiver (MCP)**. It listens on `127.0.0.1:8766` (this computer only) at `/mcp`.
 2. Open **How to connect your AI**, pick your client, press **Copy**, paste where the text below says.
@@ -89,22 +89,22 @@ All frequencies are in MHz. Every tool has a typed JSON schema (`tools/list`).
 | Tool | What it does |
 |---|---|
 | `list_radios` | the radios and sources (index, name, kind, ranges); the built-in test signal is one of them |
-| `get_status` | running, radio, mode, frequency, sample rate, gain, errors |
+| `get_status` | running, radio, mode, frequency, sample rate, gain, errors, the receiver's load (`loadPct`, wall time) and its CPU part (`cpuPct`); for a HackRF whether its +14 dB amplifier is allowed (`ampAllowed`, only the user can allow it) and on now (`ampOn`; the server keeps an allowed amplifier on at every gain, so its range is 14 to 116 dB) |
 | `set_radio` | radio by index (restarts), sample rate, gain, auto gain, bandwidth, frequency |
 | `tune` | tune to a frequency (starts the receiver if stopped) |
 | `start_receiver`, `stop_receiver` | start (optionally on a radio index) and stop |
 | `list_modes` | the several hundred decoder modes: number, id, name, usual band, known frequencies; `query` narrows |
 | `set_mode` | choose the decoder by id, name or number (restarts the receiver); optional frequency |
-| `scan_band` | signals in a range: centre, bandwidth, SNR, power, best guess and alternatives with confidence. Ranges wider than the capture are covered in hops (at most 40). The radio's own DC spike at the centre of each hop is not listed: `dc_spike_left_out_mhz` names the hop centres where a narrow line was left out (blind within `dc_spike_guard_khz`); a range that fits in half the capture is tuned beside it, so it has no blind spot |
+| `scan_band` | signals in a range: centre, bandwidth, SNR, power, best guess and alternatives with confidence. Ranges wider than the capture are covered in hops (at most 40). The radio's own DC spike at the centre of each hop is not listed: `dc_spike_left_out_mhz` names the hop centres where a narrow line (no wider than `dc_spike_guard_khz`) was left out (blind within `dc_spike_guard_khz`); a range that fits in half the capture is tuned beside it, so it has no blind spot |
 | `identify_signal` | what the signal at a frequency is: modulation, bandwidth, symbol rate, ranked candidate modes with evidence |
 | `auto_decode` | find and decode in one call: scan around a frequency or range, identify, pick the mode (a `mode` hint such as `drm` is preferred; tried blind when nothing is identified), switch the decoder, tune onto the signal, wait for the lock (30 s by default); returns what locked, the decoder state, and hints when it did not |
-| `get_decoder_state` | the decoder's live state (lock, SNR, quality, the mode's own data); large tables are named, not sent |
+| `get_decoder_state` | the decoder's live state (lock, SNR, quality, the mode's own data); large tables are named, not sent; `channel`: how far the mode's own channel stands over the noise floor of the capture window, also before a lock |
 | `get_messages` | decoded messages since a cursor: pager text, ADS-B aircraft, AIS vessels, ACARS, APRS ... (the app keeps a message stream; the headless server does not yet, it answers with the decoder state) |
 | `get_spectrum` | centre, span, noise floor, strongest peaks with width, optionally the bins; the DC spike on the centre is not a peak (`dc_spike_over_floor_db`) |
-| `get_receiver_health` | SNR, lock, level, clipping, load and plain-language hints on why nothing decodes |
-| `start_recording`, `stop_recording`, `get_recording_status` | IQ recording (app and server) or audio (app); it stops by itself after `max_seconds` (default 60, at most 3600) so a forgotten recording cannot fill the disk; file name only, never the folder |
+| `get_receiver_health` | SNR, lock, level, clipping, load, the level in the mode's own channel and plain-language hints on why nothing decodes (also when the channel is empty but other signals are in the window) |
+| `start_recording`, `stop_recording`, `get_recording_status` | IQ recording (app and server) or audio (app); it stops by itself after `max_seconds` (default 60, at most 3600) so a forgotten recording cannot fill the disk; IQ over 4 GiB continues in numbered files (`name_part2` ...); the status gives the seconds of signal and bytes actually in the file, and `stopped_by_itself` with the reason when it ended on its own; file name only, never the folder |
 | `search_frequencies` | the frequency database by words, mode, region |
-| `get_band_plan` | what the built-in band plans say about a frequency |
+| `get_band_plan` | what the user's band plan says about a frequency (the plan chosen in the app, `band_plan` in the server settings, or the one for the system language; `plan` picks another). Other countries' plans come apart in `other_plans`, since allocations differ by ITU region |
 | `get_codec_status` | which user-installed voice codecs exist: installed, loaded and, when installed but not loaded, why (`status`: `notice_required`, `load_failed`, ...; no path); OnAir ships none, see [CODECS.md](CODECS.md) |
 | `tx_status`, `tx_start`, `tx_stop` | **only with the transmit switch on** |
 
@@ -120,6 +120,7 @@ An AI should say "ambiguous" or "unknown" when the identifier says so, not guess
 ## Notes and limits
 
 * One receiver at a time; the assistant shares the app's radio with you. Scanning retunes the radio and starts a capture of the signal identifier; if you use Identify in the window at the same moment the two can step on each other.
+* A HackRF's +14 dB amplifier is never switched on by the assistant: the user allows it (`amp` in the server's settings, the amp switch in the app), since a strong transmitter nearby can damage it. `get_receiver_health` says when the gain is at the top without it.
 * The radio's own DC spike (HackRF, RTL-SDR: a narrow line on the exact tuned centre) is not reported as a signal by `scan_band`, `get_spectrum` or `get_receiver_health`; the health check says so when a decoder reports a lock while that spike is the only strong line.
 * On the test signal the radio produces the signal of the **currently selected mode**, whatever the frequency, so a test of "find DRM" needs the test radio in a mode that generates the signal (the end-to-end test uses DRM).
 * The headless server keeps no message stream yet (`get_messages` falls back to the decoder state); it records IQ only (audio needs the app).

@@ -388,6 +388,7 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 299: return pollStd(rxSd3_[8], 299, t, seqs[298], &RxTelemetry::sd3);
     case 300: return pollStd(rxSd3_[9], 300, t, seqs[299], &RxTelemetry::sd3);
     case 511: return pollStd(rxSd3_[10], 511, t, seqs[510], &RxTelemetry::sd3);
+    case 914: return pollStd(rxSd3_[11], 914, t, seqs[913], &RxTelemetry::sd3);
     case 461: return pollStd(rxHs_[0], 461, t, seqs[461], &RxTelemetry::hamsci);   // QRSS (slot 461)
     case 462: return pollStd(rxHs_[1], 462, t, seqs[462], &RxTelemetry::hamsci);   // DFCW (slot 462)
     case 463: return pollStd(rxHs_[2], 463, t, seqs[463], &RxTelemetry::hamsci);   // FSK441 (slot 463)
@@ -446,6 +447,7 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 906: return pollStd(rxSidewalk_, 906, t, seqs[905], &RxTelemetry::sidewalk);   // Amazon Sidewalk (slot 905)
     case 910: return pollStd(rxP3i_, 910, t, seqs[909], &RxTelemetry::p3i);   // PilotAware P3i (slot 909)
     case 912: return pollStd(rxThuraya_, 912, t, seqs[911], &RxTelemetry::thuraya);   // Thuraya GMR-1 (slot 911)
+    case 913: return pollStd(rxDtr_, 913, t, seqs[912], &RxTelemetry::dtr);   // Motorola DTR (slot 912)
     case 908: return pollStd(rxWhart_, 908, t, seqs[907], &RxTelemetry::whart);   // WirelessHART (slot 907)
     case 909: return pollStd(rxMuse_, 909, t, seqs[908], &RxTelemetry::muse);   // MUSE (slot 908)
     case 903: return pollStd(rxAuracast_, 903, t, seqs[902], &RxTelemetry::auracast);   // Auracast (slot 902)

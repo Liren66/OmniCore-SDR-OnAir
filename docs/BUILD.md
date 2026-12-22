@@ -14,8 +14,9 @@ sudo apt install build-essential cmake cargo python3 pkg-config libhackrf-dev li
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON
 cmake --build build -j "$(getconf _NPROCESSORS_ONLN)"   # one job per core (a bare -j starts hundreds and can run out of memory)
-ctest --test-dir build          # run the test suite
 ```
+
+The tests are not built unless you ask for them: they are about 2,400 more programs. To work on the code, configure with `-DDECT2_BUILD_TESTS=ON`, build the test you need (`cmake --build build --target test_sync`) and run it (`ctest --test-dir build -R '^sync$'`).
 
 The app is `build/dect2`. Without a radio, open an IQ recording through the *IQ recording file* source, or run the command-line receiver on it:
 

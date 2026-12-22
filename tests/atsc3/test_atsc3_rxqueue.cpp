@@ -8,7 +8,9 @@
 #include "atsc3_sim.h"
 #include "dect2/atsc3/atsc3_rx.h"
 #include "dect2/atsc3/atsc3_synth.h"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <thread>
 
@@ -90,7 +92,9 @@ int main() {
     CHECK(t.droppedSec < 0.5 * fed, "most of the signal is kept");
     CHECK(t.framesFailed == 0, "no frame cut by a gap is decoded");
     CHECK(t.bbBad == 0, "every baseband packet is good");
-    CHECK(t.frames >= (long)(kept / frameSec) - 6, "the frames after each gap are found");
+    // every overflow (0.75 s dropped) cuts one frame: 6 of them in the stalls alone, 8 on the Windows runners
+    const long gaps = std::max(6L, std::lround(t.droppedSec / 0.75));
+    CHECK(t.frames >= (long)(kept / frameSec) - gaps, "the frames after each gap are found");
     CHECK(ts1end - ts1 > 100000 && ts2end - ts2 > 100000, "the transport stream carries on after each stall");
     CHECK(opened && video >= (long)((kept - 6.0) * 25), "video frames");
     printf("atsc3 rx queue: %s\n", fails ? "FAILED" : "ok");

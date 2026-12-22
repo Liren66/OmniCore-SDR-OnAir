@@ -7,10 +7,10 @@ The user guides and notes that live in the repository. The same text is on the [
 
 - Install and first run: [../README.md](../README.md) (assets: `OnAir-4.1.0-macos-arm64.dmg`, `-macos-x86_64.dmg`, `-windows-x64-setup.exe`, `-windows-x64.zip`, `onair_4.1.0_amd64.deb` / `_arm64.deb`, Linux portable `.tar.gz` and AppImage, the Android APK, `SHA256SUMS`).
 - Radios: [../DEVICES.md](../DEVICES.md), [NETWORK_RADIOS.md](NETWORK_RADIOS.md), [RASPBERRY_PI.md](RASPBERRY_PI.md). Every mode: [../MODES.md](../MODES.md).
-- Settings and keys: [SETTINGS.md](SETTINGS.md), [CONTROLS.md](CONTROLS.md), [SIMPLE-ADVANCED.md](SIMPLE-ADVANCED.md).
+- Settings and keys: [SETTINGS.md](SETTINGS.md), [CONTROLS.md](CONTROLS.md).
 - Voice codecs and optional libraries (you install them): [CODECS.md](CODECS.md), [OPTIONAL-LIBRARIES.md](OPTIONAL-LIBRARIES.md), [USERLIBS-3.8.md](USERLIBS-3.8.md).
 - Share, serve and automate: [HOST-A-RECEIVER.md](HOST-A-RECEIVER.md), [headless-server.md](headless-server.md), [REMOTE-API.md](REMOTE-API.md), [MCP.md](MCP.md), [INTEGRATIONS.md](INTEGRATIONS.md), [plugins.md](plugins.md).
-- What changed in each release: [CHANGELOG-4.1.md](CHANGELOG-4.1.md) (release notes: [RELEASE-NOTES-4.1.0.md](RELEASE-NOTES-4.1.0.md)), [CHANGELOG-4.0.md](CHANGELOG-4.0.md), [CHANGELOG-3.9.md](CHANGELOG-3.9.md), [CHANGELOG-3.8.md](CHANGELOG-3.8.md) and the older `CHANGELOG-*.md` files. Dated files such as `*-3.7.md`, `*-3.8.md`, `*-3.9.md`, `*-4.0.md`, `*-4.1.md`, `ISSUES-*` and `PATHWAY.md` describe the version in their name.
+- What changed in each release: [CHANGELOG-4.1.md](CHANGELOG-4.1.md), [CHANGELOG-4.0.md](CHANGELOG-4.0.md), [CHANGELOG-3.9.md](CHANGELOG-3.9.md), [CHANGELOG-3.8.md](CHANGELOG-3.8.md) and the older `CHANGELOG-*.md` files. Dated files such as `*-3.7.md`, `*-3.8.md`, `*-3.9.md`, `*-4.0.md`, `*-4.1.md` describe the version in their name.
 
 The table below is the list of topic pages.
 
@@ -31,7 +31,7 @@ The table below is the list of topic pages.
 | [doppler-orbit.md](doppler-orbit.md) | Orbit refinement from measured Doppler | The Passes window has an **Orbit from Doppler** section. |
 | [eczas.md](eczas.md) | e-Czas (Poland, 225 kHz long wave) | e-Czas ("e-CzasPL") is the official time service of the Polish Central Office of Measures (GUM). |
 | [fpv.md](fpv.md) | FPV video (analog) | The mode **FPV video (analog)** (TV group) receives the analog video links of drones and FPV goggles: |
-| [frequency-db.md](frequency-db.md) | Frequency database | A built-in, searchable list of well-known frequencies for every mode (View > Frequencies, `Ctrl+Shift+F`, or the **Known frequencies** drop-down of the Tuner panel). |
+| [frequency-db.md](frequency-db.md) | Frequency database | A built-in, searchable list of well-known frequencies for every mode (Receive > Frequencies, `Ctrl+Shift+F`, or the **Known frequencies** drop-down of the Tuner panel). |
 | [gnss-map.md](gnss-map.md) | GNSS satellites on the map | Where the satellites are comes from the navigation message the receiver decodes (parity/CRC checked, complete and consistent sets only), computed at the |
 | [gps-jamming-map.md](gps-jamming-map.md) | GPS interference map | ADS-B aircraft broadcast how good their own GNSS position is. |
 | [headless-server.md](headless-server.md) | Headless server (onair-server) | `onair-server` is OnAir without a window. |
@@ -41,30 +41,28 @@ The table below is the list of topic pages.
 | [lbj.md](lbj.md) | LBJ (Chinese railway train approach warning) | Receive only. |
 | [LICENSE-NOTICES-BINARIES.md](LICENSE-NOTICES-BINARIES.md) | Licences of the libraries inside the OnAir packages | OnAir is GPL-3.0-or-later (file LICENSE; source: |
 | [live-rooms.md](live-rooms.md) | Live rooms | Server > Go live streams a receiver's waterfall (and, if chosen, decoded ACARS text) to an audience on the web, with chat. |
-| [messages.md](messages.md) | Messages: the decoded-message database | View > Messages opens one searchable store of everything the decoders heard: |
+| [messages.md](messages.md) | Messages: the decoded-message database | Decode > Messages opens one searchable store of everything the decoders heard: |
 | [mscatter.md](mscatter.md) | Meteor scatter | The mode **Meteor scatter** (Weather & science group) counts meteors by radio. |
 | [mt63.md](mt63.md) | MT63 | MT63 is the keyboard-to-keyboard mode of Pawel Jalocha (SP9VRC) that is built to survive fading, interference and a badly tuned dial: |
 | [multi-sdr.md](multi-sdr.md) | Several radios at once (multi-SDR) | Warning shown when a receiver is added: |
 | [noise-remover.md](noise-remover.md) | Neural noise remover (Listen) | Removes steady background noise from speech with RNNoise (Xiph.Org, BSD-3-Clause; vendored in |
 | [nrsp-st.md](nrsp-st.md) | SDRplay nRSP-ST (network) | Source: |
 | [optimising-a-mode.md](optimising-a-mode.md) | Optimising a mode | The rule: |
-| [PACKS.md](PACKS.md) | Data packs (work without internet) | View > Data packs lists data you can download once and then use offline: |
-| [pass-scheduler.md](pass-scheduler.md) | Pass scheduler | The Passes window (View > Passes) can take satellite passes by itself: |
-| [passive-radar.md](passive-radar.md) | Passive radar (View > Passive radar) | Detects aircraft from the echoes of a transmitter that already exists (an FM or DVB-T station), with no transmitter of your own. |
-| [PATHWAY.md](PATHWAY.md) | PATHWAY.md | New mode fpv (family 101, active 102, std 103): |
+| [PACKS.md](PACKS.md) | Data packs (work without internet) | Decode > Data and backup > Data packs lists data you can download once and then use offline: |
+| [pass-scheduler.md](pass-scheduler.md) | Pass scheduler | The Passes window (Receive > Passes) can take satellite passes by itself: |
+| [passive-radar.md](passive-radar.md) | Passive radar (Analyse > Passive radar) | Detects aircraft from the echoes of a transmitter that already exists (an FM or DVB-T station), with no transmitter of your own. |
 | [plugins.md](plugins.md) | Plugins | Plugins let other people add decoders ("modes") and actions to OnAir without rebuilding it. |
 | [position-estimation.md](position-estimation.md) | Aircraft position estimation | One estimator serves ADS-B, UAT, ACARS, VDL2 and HFDL (`core/include/dect2/track/`, `core/src/track/`, test `tests/track/test_track.cpp`). |
-| [protocol-lab.md](protocol-lab.md) | Protocol lab | View > Protocol lab... |
-| [MODE-BUILDER.md](MODE-BUILDER.md) | Mode Builder: decoders from a JSON definition (format shared with the Signal Lab) | Tools > Mode Builder... |
+| [protocol-lab.md](protocol-lab.md) | Protocol lab | Analyse > Signal Lab > Protocol lab... |
+| [MODE-BUILDER.md](MODE-BUILDER.md) | Mode Builder: decoders from a JSON definition (format shared with the Signal Lab) | Analyse > Mode Builder... |
 | [rf-camera.md](rf-camera.md) | RF camera | The RF camera lays the direction finder's bearing spectrum over a picture as a heat map, so you see roughly where in a scene a signal comes from. |
-| [rfi-hunter.md](rfi-hunter.md) | Interference hunter (View > Interference hunter) | Watches a band for new interference, guesses what kind of source it is, and helps you walk to it with a loud / quiet meter. |
+| [rfi-hunter.md](rfi-hunter.md) | Interference hunter (Analyse > Interference hunter) | Watches a band for new interference, guesses what kind of source it is, and helps you walk to it with a loud / quiet meter. |
 | [sbas.md](sbas.md) | SBAS (L1 augmentation messages) | Receive only. The mode SBAS receives the geostationary augmentation satellites on 1575.42 MHz and shows what they send; nothing is applied. |
 | [same.md](same.md) | NOAA Weather Radio SAME (EAS alerts, US and Canada) | Receive only. |
 | [sarsat.md](sarsat.md) | COSPAS-SARSAT 406 MHz distress beacons | Receive only. |
-| [scanner.md](scanner.md) | Sweep scanner | A fast wideband sweep with a noise-floor measurement: |
+| [scanner.md](scanner.md) | Scan > Survey | A fast wideband sweep with a noise-floor measurement: |
 | [self-calibration.md](self-calibration.md) | Receiver frequency self-calibration | A cheap radio's oscillator is off by tens of ppm: |
 | [SOUND-CARD.md](SOUND-CARD.md) | Sound card input (audio device) | Pick "Sound card: |
-| [STATION_HEALTH.md](STATION_HEALTH.md) | Station health | View > Station health. |
 | [threading.md](threading.md) | Threading in OnAir (0.2.7) | Survey of how threads are used, the shared framework (`core/include/dect2/common/threadpool.h`, `queue.h`, `stage_pipeline.h`), where it is applied and where it is delibe |
 | [time-machine.md](time-machine.md) | Rewind (time machine) | The "Rewind" button in the diagnostics row keeps the last seconds of the radio's raw samples in memory, so the signal from just *before* |
 | [tones.md](tones.md) | Tone decoders (CTCSS, DCS, DTMF, selcall, SELCAL) | The mode **Tone decoders (CTCSS, DCS, DTMF, selcall)** (digital voice and two-way radio group) listens to the audio of a narrow-FM channel, or to a sound card, and |
@@ -74,7 +72,7 @@ The table below is the list of topic pages.
 | [TV-CHANNELS.md](TV-CHANNELS.md) | TV channels | The Channel selector of every TV mode: the channel plan of a country for DVB-T/T2, ATSC, ISDB-T, DTMB, DVB-C and analog, with sources. |
 | [tv-recorder.md](tv-recorder.md) | TV recorder: programme guide, recordings, timeshift, subtitles | Works on the DVB transport stream that OnAir already decodes (DVB-T/T2, DVB-C, DVB-S/S2, ISDB-T, DTMB and the others that deliver an MPEG-TS). |
 | [UPDATE-MIRROR.md](UPDATE-MIRROR.md) | Updating when GitHub is blocked or slow | OnAir normally asks `api.github.com` for the newest release and downloads the package from `github.com`. |
-| [watchlists.md](watchlists.md) | Watchlists and alerts | View > Watchlists. |
+| [watchlists.md](watchlists.md) | Watchlists and alerts | Decode > Alerts > Watchlists. |
 | [wmbus.md](wmbus.md) | Wireless M-Bus (EN 13757-4) | The mode **Wireless M-Bus (meters)** (IoT & sensors group) lists the utility meters (water, heat, gas, electricity, heat cost allocators) that send their |
 | [zwave.md](zwave.md) | Z-Wave (ITU-T G.9959) | A receive-only monitor for Z-Wave home automation networks on the sub-GHz bands. |
 | [esubghz.md](esubghz.md) | Flipper Zero Sub-GHz chat | Chat with Flipper Zero devices (Enhanced Sub-GHz Chat app), plain or AES-256-GCM encrypted, receive and send. |
@@ -88,6 +86,7 @@ The table below is the list of topic pages.
 | [crossfire.md](crossfire.md) | TBS Crossfire | 868 / 915 MHz RC link identified from its 150 Hz hop pattern: band, packet rate, hop channels, level (identification only; simulated signals). |
 | [sidewalk.md](sidewalk.md) | Amazon Sidewalk | Sub-GHz 50 kbit/s FSK: beacons and message headers on every 200 kHz channel at once, payloads encrypted (simulated signals). |
 | [thuraya.md](thuraya.md) | Thuraya | GMR-1 satellite phone downlink, 1525 - 1559 MHz: every carrier of a spot beam, system information, paging, assignments, cell broadcast, clear call setup (simulated signals). |
+| [dtr.md](dtr.md) | Motorola DTR | 900 MHz FHSS hop follower: which of the 10 hopsets are active, dwell, hop rate, channel order (simulated signals). |
 | [p3i.md](p3i.md) | PilotAware P3i | 869.525 MHz 2-FSK traffic awareness: ICAO address, position, altitude, speed and track on a table and map (simulated signals). |
 | [dvbnip.md](dvbnip.md) | DVB-NIP | Native IP over DVB-S2 (ETSI TS 103 876): announcement channel, service lists, files you can save (ROUTE, IPv6 and DASH playback not covered; simulated signals). |
 | [whart.md](whart.md) | WirelessHART | Industrial 2.4 GHz mesh: networks, devices, packet types and advertisements from the headers (payloads encrypted; simulated signals). |
@@ -102,7 +101,7 @@ The table below is the list of topic pages.
 | [ANTENNA.md](ANTENNA.md) | Antenna designer |
 | [AUDIO.md](AUDIO.md) | Audio control |
 | [AUTOGAIN.md](AUTOGAIN.md) | Auto gain |
-| [BACKUP.md](BACKUP.md) | Backup and restore (Tools > Backup and restore) |
+| [BACKUP.md](BACKUP.md) | Backup and restore (Decode > Data and backup > Backup and restore) |
 | [DAB-AUDIT.md](DAB-AUDIT.md) | DAB / DAB+ receiver audit: audio continuity (0.3.0) |
 | [DRM-AUDIT.md](DRM-AUDIT.md) | DRM receiver audit: smooth audio (0.3.0) |
 | [DSC.md](DSC.md) | Marine DSC (ITU-R M.493) |
@@ -136,7 +135,6 @@ The table below is the list of topic pages.
 | [PERFORMANCE-POWER.md](PERFORMANCE-POWER.md) | Idle and background power use |
 | [PERFORMANCE.md](PERFORMANCE.md) | Performance and power (0.3.0 work, branch perf-ui-030) |
 | [PRESETS.md](PRESETS.md) | Per-mode presets |
-| [RELEASE_PIPELINE_PLAN.md](RELEASE_PIPELINE_PLAN.md) | Release pipeline plan (goal: "release <version>" to public in 2 hours or less) |
 | [REMOTE-API.md](REMOTE-API.md) | Remote control API |
 | [ROS.md](ROS.md) | ROS: what is publicly known, and what OnAir does with it |
 | [RTLSDR-V4L.md](RTLSDR-V4L.md) | RTL-SDR Blog V4 Lite (V4L) |
@@ -162,7 +160,7 @@ The table below is the list of topic pages.
 | [atis.md](atis.md) | ATIS, the transmitter identification of the European inland waterways (Rhine, Danube) |
 | [fy3.md](fy3.md) | FY-3 AHRPT and FY-3 MPT: the Fengyun-3 polar weather satellites (VIRR, MERSI pictures), what is decoded and how sensitive it is |
 | [modeac.md](modeac.md) | Mode A/C |
-| [propagation.md](propagation.md) | Propagation (Tools > Propagation) |
+| [propagation.md](propagation.md) | Propagation (Analyse > Propagation) |
 | [qo100-auto.md](qo100-auto.md) | QO-100 narrowband: presets, auto decoder, conversation manager |
 | [railway.md](railway.md) | LBJ, KLW and TDCS railway reception |
 | [satbeacon.md](satbeacon.md) | TV sat beacon decoder |
@@ -174,7 +172,6 @@ The table below is the list of topic pages.
 | [MULTI-VFO.md](MULTI-VFO.md) | Multi-VFO | Several channels on one capture. |
 | [RECORD-REPLAY.md](RECORD-REPLAY.md) | Record and replay | Recording IQ and audio and playing them back. |
 | [SETTINGS.md](SETTINGS.md) | Settings | Where each setting lives. |
-| [SIMPLE-ADVANCED.md](SIMPLE-ADVANCED.md) | Simple / Advanced view | Per-mode simple and advanced controls. |
 | [STREAM-OUT.md](STREAM-OUT.md) | Stream out | Sending the stream over the network (MPEG-TS). |
 | [WIDE-SESSION.md](WIDE-SESSION.md) | Wide decode | Several signals decoded from one wide capture. |
 | [HOST-A-RECEIVER.md](HOST-A-RECEIVER.md) | Host a receiver | Put your radio on the internet and list it on web.on-air.dev. |
@@ -186,7 +183,6 @@ The table below is the list of topic pages.
 | File | Topic |
 |---|---|
 | [ANDROID-PLAYER-4.1.md](ANDROID-PLAYER-4.1.md) | Android player: analogue TV, full screen, touch size |
-| [BUGS2-4.1.md](BUGS2-4.1.md) | Bug fixes 4.1: #496, #495, #491, #488, #470 |
 | [CPU-4.1.md](CPU-4.1.md) | CPU per second of signal, every mode |
 | [GSC-4.1.md](GSC-4.1.md) | Golay paging (GSC) |
 | [MODEBUILDER-PLOTS-4.1.md](MODEBUILDER-PLOTS-4.1.md) | Mode Builder Signal tab plots |
@@ -207,20 +203,17 @@ The table below is the list of topic pages.
 |---|---|
 | [GENERAL-4.0.md](GENERAL-4.0.md) | The General receiver screen |
 | [WORKSPACE-4.0.md](WORKSPACE-4.0.md) | Workspace layout: blocks on a blank canvas |
-| [LAYOUT-4.0.md](LAYOUT-4.0.md) | Panels sized to their content |
 | [HAM-4.0.md](HAM-4.0.md) | Ham station screen: spots, callbook, activation and log tools |
 | [TX-4.0.md](TX-4.0.md) | Transmit parameters and screens |
 | [PROPAGATION-4.0.md](PROPAGATION-4.0.md) | Propagation calculator on ITU-R models |
 | [TRACKER-4.0.md](TRACKER-4.0.md) | Satellite tracker with a world map |
-| [MODELIST-4.0.md](MODELIST-4.0.md) | Mode list tint |
 | [WATERFALL-4.0.md](WATERFALL-4.0.md) | Waterfall and spectrum resolution (zoom FFT) |
 | [SETTINGS-4.0.md](SETTINGS-4.0.md) | Settings 4.0, key editor, profiles |
-| [UI-PREVIEW-4.0.md](UI-PREVIEW-4.0.md) | Hover previews of the looks |
-| [MENUS-4.0.md](MENUS-4.0.md) | Menus 4.0 |
-| [STATUSBAR-4.0.md](STATUSBAR-4.0.md) | Status bar and top bar |
+| [MENUS-5.3.md](MENUS-5.3.md) | Menus and windows | Which tool is in which menu, and the windows with tabs. |
 | [PLUGIN-MARKETPLACE-4.0.md](PLUGIN-MARKETPLACE-4.0.md) | Community plugin marketplace (plugins.on-air.dev) |
 | [MAP-BADGES-4.0.md](MAP-BADGES-4.0.md) | Live map sign-in and badges |
 | [SONDE-PREDICT-4.0.md](SONDE-PREDICT-4.0.md) | Radiosonde landing predictor and its accuracy |
+| [SONDE-PREDICT-5.5.md](SONDE-PREDICT-5.5.md) | Radiosonde predictor 5.5: models, shared winds, landing areas, privacy, accuracy |
 | [SONDEHUB-4.0.md](SONDEHUB-4.0.md) | SondeHub upload, launch sites, radiosonde map |
 | [HFDL-STATIONS-4.0.md](HFDL-STATIONS-4.0.md) | HFDL nearby ground stations and band choice |
 | [PERF-4.0.md](PERF-4.0.md) | Sample-loss warnings, nRSP-ST, receiver thread |
@@ -275,7 +268,5 @@ The table below is the list of topic pages.
 | [ATSC-PERF-3.9.md](ATSC-PERF-3.9.md) | ATSC CPU (ATSC-X86-3.9.md for x86) |
 | [QA-SWEEP-3.9.md](QA-SWEEP-3.9.md) | All-modes QA sweep and CPU per mode |
 | [FUZZ-3.9.md](FUZZ-3.9.md) | Fuzzing every decoder |
-| [WORKSBUT-A-3.9.md](WORKSBUT-A-3.9.md) | Issue follow-ups A (WORKSBUT-B-3.9.md: B) |
-| [FIXES-3.9.md](FIXES-3.9.md) | Fixes in 3.9 (FIXES2-3.9.md, SARSAT-CPU-3.9.md) |
 
 The release text is [CHANGELOG-3.0.md](CHANGELOG-3.0.md) (generated by `tools/release/gen_changelog.py`); the new strings for the translation pass are in [I18N-NEW-STRINGS-3.0.md](I18N-NEW-STRINGS-3.0.md).

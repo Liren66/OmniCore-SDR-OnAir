@@ -61,6 +61,8 @@ class ReceiverEngine(
     @Volatile var uiVisible = true
     @Volatile var peakHold = true
     @Volatile var agc = false
+    /** The converter shift of the running radio (#992, settings/Converter.kt): the spectrum is labelled with the frequency on the air. */
+    @Volatile var shiftHz = 0.0
     /** Ask for a full telemetry snapshot next time (after a mode change). */
     @Volatile var forceTelemetry = true
 
@@ -138,7 +140,7 @@ class ReceiverEngine(
                 try { core.stop() } catch (_: Throwable) {}
                 onEngineStopped("Receiver error: ${t.message ?: t.javaClass.simpleName}")
             }
-            nextTick = SystemClock.uptimeMillis() + when { polling && uiVisible -> FRAME_MS; polling -> HIDDEN_MS; else -> IDLE_MS }
+            nextTick = SystemClock.uptimeMillis() + when { polling && uiVisible -> lineWait(); polling -> HIDDEN_MS; else -> IDLE_MS }
         }
         AppLog.i("engine", "receiver thread ends")
         scope.cancel()
@@ -155,6 +157,13 @@ class ReceiverEngine(
     private var seq = 0L
     private var logTotal = 0L
 
+    private var lineMs = 0L
+
+    private fun lineWait(): Long {
+        val since = SystemClock.uptimeMillis() - lineMs
+        return if (since < LINE_DUE_MS) LINE_DUE_MS - since else if (since < 100) LINE_LOOK_MS else LINE_LATE_MS   // late: no signal yet, or a stopped radio
+    }
+
     private fun pollRunning() {
         if (!core.running()) {
             polling = false
@@ -164,6 +173,7 @@ class ReceiverEngine(
             return
         }
         if (uiVisible && core.spectrum(buf, meta)) {
+            lineMs = SystemClock.uptimeMillis()
             val n = SpectrumFrame.BINS
             val next = FloatArray(n)
             val hold = peakHold
@@ -175,7 +185,7 @@ class ReceiverEngine(
             val top = sortBuf[n - 1 - n / 100]
             wfFloor += (med - 4f - wfFloor) * 0.05f
             wfCeil += (maxOf(med + 30f, top + 3f) - wfCeil) * 0.05f
-            _frames.value = SpectrumFrame(++seq, buf.copyOf(), next, meta[0], meta[1], meta[2], meta[3], wfFloor, wfCeil)
+            _frames.value = SpectrumFrame(++seq, buf.copyOf(), next, meta[0] - shiftHz, meta[1], meta[2], meta[3], wfFloor, wfCeil)
         }
         if (agc) _gainNow.value = core.gainNow()
     }
@@ -205,7 +215,11 @@ class ReceiverEngine(
 
     companion object {
         const val THREAD_NAME = "onair-receiver"
-        const val FRAME_MS = 35L
+        // The engine makes a spectrum line every 33 ms. Looked for every 35 ms, lines came unevenly and some were lost; now the thread sleeps until
+        // shortly before the next one is due and then looks often: about two wake-ups a line.
+        const val LINE_DUE_MS = 29L
+        const val LINE_LOOK_MS = 4L
+        const val LINE_LATE_MS = 16L
         const val HIDDEN_MS = 100L
         const val IDLE_MS = 350L
         const val TELEMETRY_MS = 350L

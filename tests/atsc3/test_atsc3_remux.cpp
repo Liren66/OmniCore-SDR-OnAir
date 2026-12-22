@@ -519,6 +519,11 @@ int main(int argc, char** argv) {
             return false;
         }), "another service: the new tables were written");
         const int after = r.streamCount();
+        // the old service's two demuxers are let go once their threads end (they ran until now, so they were all kept until stop())
+        size_t held = r.heldRetired();
+        for (int k = 0; k < 100 && held; k++) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); held = r.heldRetired(); }
+        if (held) printf("  another service: %zu demuxers of the old service are still held 5 s after the new one plays\n", held);
+        CHECK(held == 0, "another service: the old service's demuxers are let go once the new one plays");
         r.stop();
         rd.join();
         // the second part on its own: new tables with the sound alone, and its time after the first part's

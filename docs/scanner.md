@@ -1,6 +1,6 @@
-# Sweep scanner
+# Survey (Scan > Survey)
 
-A fast wideband sweep with a noise-floor measurement: View > Sweep scanner in the app, `dect2sweep` on the command line.
+A fast wideband sweep with a noise-floor measurement: Scan > Survey in the app, `dect2sweep` on the command line.
 
 ## What "Mykola" is (found vs assumed)
 
@@ -45,7 +45,7 @@ tests/sweep/test_sweep.cpp, which prints the figure with an instant fake radio.
 
 ## Band survey
 
-The Sweep scanner window has a Band survey section that keeps every sweep of the range as one row of a time x frequency grid (level above the sweep's
+The Survey tab has a Band survey section that keeps every sweep of the range as one row of a time x frequency grid (level above the sweep's
 noise floor, half-dB steps; core/src/sweep/survey.cpp). Set "every" to a few minutes and the survey runs for hours or days in the background at low CPU.
 
 - Heatmap: time down, frequency across; the picture can be exported as a PNG, the per-bin occupancy (share of sweeps above the threshold), mean and

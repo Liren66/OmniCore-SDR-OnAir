@@ -2,7 +2,7 @@
 
 Round-4 item 4 (scratchpad r4-per-mode list). Branch feat39-r4.
 
-- A search box and a **Filter** button sit above the Live table, the Map and the Radar (and in the Simple view). The table, the side list, the map icons, trails, paths ahead, winds and ACAS lines, and the CSV/JSON export show only the aircraft that match. "n of m shown" and **Show all** appear while a filter is on. The filter is saved (`adsbFilter`).
+- A search box and a **Filter** button sit above the Live table, the Map and the Radar. The table, the side list, the map icons, trails, paths ahead, winds and ACAS lines, and the CSV/JSON export show only the aircraft that match. "n of m shown" and **Show all** appear while a filter is on. The filter is saved (`adsbFilter`).
 - **Search**: words separated by spaces. Each word must be found, in any case, in the address (hex), callsign, registration, type or operator. The last three come from the registration database.
 - **Filter** pop-up:
   - an altitude band (from / to, ft). An aircraft without an altitude fails a band. One on the ground counts as 0 ft.

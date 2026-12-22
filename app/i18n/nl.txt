@@ -10,14 +10,12 @@ Baud	Baud
 Browse…	Bladeren…
 Carrier tune	Draaggolfafstemming
 Clear all	Alles wissen
-Clears all previous data: the decoded lists of every mode (aircraft, ships, messages, pictures and so on), on every open receiver. The saved copy on disk is emptied too.	Wist alle eerdere gegevens: de gedecodeerde lijsten van elke modus (vliegtuigen, schepen, berichten, beelden enzovoort), op elke geopende ontvanger. Ook de opgeslagen kopie op schijf wordt leeggemaakt.
 Comment	Opmerking
 CQ	CQ
 DATV (DVB-S/S2 file)	DATV (DVB-S/S2-bestand)
 Default input	Standaardingang
 Destination	Bestemming
 Device ID	Apparaat-ID
-Dial frequency the decoder should assume (the sound card is not tuned)	Kiesfrequentie die de decoder moet aannemen (de geluidskaart wordt niet afgestemd)
 DVB standard	DVB-standaard
 File	Bestand
 Free text	Vrije tekst
@@ -69,7 +67,6 @@ Start the receiver	De ontvanger starten
 Stop the receiver	De ontvanger stoppen
 %s (space)	%s (spatie)
 Start the receiver first	Start eerst de ontvanger
-Click to switch mode and restart receiver automatically	Klik om van modus te wisselen; de ontvanger start automatisch opnieuw
 Start	Start
 Stop	Stop
 Receiving	Ontvangst
@@ -129,76 +126,29 @@ now	nu
 Listen	Luisteren
 Mute	Dempen
 Unmute	Geluid aan
-Volume (shared with the other modes)	Volume (gedeeld met de andere modi)
 #  the new interface: menus and layout
 Light (dark on white)	Licht (donker op wit)
-Sidebar	Zijbalk
-Scope	Scope
-Tiles	Tegels
-Faceplate	Frontpaneel
-Scope: Cinema	Scope: Bioscoop
-Scope: Meters	Scope: Meters
-Scope: Dock	Scope: Dock
-Panel	Paneel
-Terminal palette	Terminalpalet
-Instrument palette	Instrumentenpalet
-Mono palette	Monopalet
 Show in Discord	Tonen in Discord
 Show the frequency	De frequentie tonen
 Shows on your Discord profile that you are using OnAir SDR, the mode and the frequency. Needs the Discord desktop app running.	Toont op je Discord-profiel dat je OnAir SDR gebruikt, met de modus en de frequentie. De Discord-desktopapp moet draaien.
 Discord application ID not set in this build	In deze versie is geen Discord-applicatie-ID ingesteld
 Passes	Overvluchten
-Data feeds...	Datafeeds...
 Data feeds	Datafeeds
-Scanner (highly experimental)	Scanner (zeer experimenteel)
-HIGHLY EXPERIMENTAL	ZEER EXPERIMENTEEL
-Classic interface	Klassieke interface
-New interface	Nieuwe interface
-Try the new interface. You can switch back at any time.	Probeer de nieuwe interface. Je kunt op elk moment terugschakelen.
-Guided tour	Rondleiding
-Tour	Rondleiding
-by: Kristijonas Adomaitis, made with help from the community	door: Kristijonas Adomaitis, gemaakt met hulp van de community
 Thank you to everyone who reported bugs, sent recordings and opened pull requests.	Dank aan iedereen die bugs meldde, opnames instuurde en pull requests opende.
 Source	Bron
-source	bron
 Tuner	Tuner
-Tuner (FM)	Tuner (FM)
-Tuner (DAB)	Tuner (DAB)
-tuner	tuner
 Gain	Versterking
-gain	versterking
 GAIN	VERSTERKING
 Display	Weergave
 Decoder	Decoder
-decoder	decoder
 Log	Logboek
 mode	modus
-MODE	MODUS
 Peak hold	Piekhouder
-peak hold	piekhouder
 Spectrum	Spectrum
 Waterfall	Waterval
-search modes (FT8, LoRa, APRS...)	modi zoeken (FT8, LoRa, APRS...)
 search (FT8, LoRa, APRS...)	zoeken (FT8, LoRa, APRS...)
-no mode matches "%s"	geen modus past bij "%s"
-Controls  ▴	Bediening  ▴
-Controls  ▾	Bediening  ▾
-INSTRUMENTS	INSTRUMENTEN
 Analysis	Analyse
-ANALYSIS	ANALYSE
 Receiver	Ontvanger
-CONTROLS	BEDIENING
-LOG	LOGBOEK
-DISPLAY	WEERGAVE
-SPECTRUM	SPECTRUM
-SPECTRUM / WATERFALL	SPECTRUM / WATERVAL
-SOURCE / GAIN	BRON / VERSTERKING
-MODE / TUNER	MODUS / TUNER
-STATUS	STATUS
-CONSTELLATIONS	CONSTELLATIES
-ADC level	ADC-niveau
-no stations yet: run the scan	nog geen zenders: start de scan
-no saved channels yet: run the scan	nog geen opgeslagen kanalen: start de scan
 Hz	Hz
 Frequency in MHz (%.3f to %.3f)	Frequentie in MHz (%.3f tot %.3f)
 OnAir SDR crashed	OnAir SDR is gecrasht
@@ -313,10 +263,6 @@ EGC, L-band	EGC, L-band
 #  source, tuner, gain, sample rate
 SRC	BRON
 FREQ	FREQ
-RATE	RATE
-STD	NORM
-COMPUTE	REKENEN
-Centre frequency	Middenfrequentie
 DAB channel	DAB-kanaal
 FM station	FM-zender
 Channel bandwidth	Kanaalbandbreedte
@@ -329,7 +275,6 @@ Cannot connect: %s	Verbinden mislukt: %s
 Added radios (listed with the others)	Toegevoegde radio's (vermeld bij de andere)
 This build has no SoapySDR, which SoapyRemote needs.	Deze versie bevat geen SoapySDR, dat SoapyRemote nodig heeft.
 Antenna port%s%s	Antenne-aansluiting%s%s
-Sample rate of the radio for this mode	Samplefrequentie van de radio voor deze modus
 Sample rate of the radio for this mode, remembered for this radio. Auto is the mode's own rate.	Samplefrequentie van de radio voor deze modus, onthouden voor deze radio. Auto is de eigen frequentie van de modus.
 Sample rate (Msps)	Samplefrequentie (Msps)
 The test signal is made at the mode's own rate (%s).	Het testsignaal wordt gemaakt met de eigen frequentie van de modus (%s).
@@ -367,7 +312,6 @@ echo	echo
 file	bestand
 rate	rate
 loop	lus
-ext	ext.
 #  status bar and quality
 Level	Niveau
 Quality	Kwaliteit
@@ -423,7 +367,6 @@ The receiver's filters are made for the signal (or for the group of channels it 
 Channel width: the band the receiver works with (the light band).\nClick to choose automatic or a manual width.	Kanaalbreedte: de band waarmee de ontvanger werkt (de lichte band).\nKlik om automatische of handmatige breedte te kiezen.
 Channel width: the band the receiver works with (the light band), set by the standard.	Kanaalbreedte: de band waarmee de ontvanger werkt (de lichte band), bepaald door de norm.
 power (dBFS/bin)	vermogen (dBFS/bin)
-seconds ago	seconden geleden
 Identify this signal	Dit signaal identificeren
 #  radio settings
 Radio settings	Radio-instellingen
@@ -483,7 +426,6 @@ Server	Server
 Station ID	Station-ID
 %s, %llu sent, %llu dropped	%s, %llu verzonden, %llu verworpen
 #  scanner
-Steps through the list or a band, stops on activity. A mode change restarts the receiver.	Loopt de lijst of een band door en stopt bij activiteit. Een moduswissel herstart de ontvanger.
 Start scan	Scan starten
 Stop scan	Scan stoppen
 List	Lijst
@@ -494,20 +436,10 @@ Dwell s	Verblijf s
 dwell s	verblijf s
 Priority	Prioriteit
 Lockout	Blokkering
-Add current	Huidige toevoegen
-Adds the frequency and mode the receiver is on now	Voegt de frequentie en modus toe waarop de ontvanger nu staat
-Clear lockouts	Blokkeringen wissen
-Import CSV...	CSV importeren...
 Export CSV...	CSV exporteren...
-Columns: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is a mode id: fm, dab, airband, dmr, pocsag, ft8 ...	Kolommen: frequency_mhz, mode, name, dwell_s, lockout, priority.\nmode is een modus-id: fm, dab, airband, dmr, pocsag, ft8 ...
-imported %d entries%s	%d items geïmporteerd%s
- (some with a mode OnAir SDR does not know)	 (sommige met een modus die OnAir SDR niet kent)
 exported	geëxporteerd
 could not write	schrijven mislukt
-start MHz	start MHz
-stop MHz	stop MHz
 step kHz	stap kHz
-%d steps, %d locked out	%d stappen, %d geblokkeerd
 Time	Tijd
 For	Duur
 Decoded	Gedecodeerd
@@ -527,7 +459,6 @@ hang	nahouden
   (priority)	  (prioriteit)
 signal only	alleen signaal
 nothing left to scan	niets meer te scannen
-the band has no steps (check start, stop and step)	de band heeft geen stappen (controleer start, stop en stap)
 the list has nothing to scan (empty, or every entry locked out)	de lijst heeft niets te scannen (leeg, of elk item geblokkeerd)
 #  identify
 Identify signal	Signaal identificeren
@@ -578,7 +509,6 @@ restart to update	herstart om bij te werken
 DAB ensemble, transmission mode I	DAB-ensemble, transmissiemodus I
 ATSC 8-VSB receiver: matched filter, pilot loop, symbol clock, field sync, per-field equaliser, trellis, Reed-Solomon	ATSC 8-VSB-ontvanger: matched filter, pilootlus, symboolklok, veldsync, equalizer per veld, trellis, Reed-Solomon
 #  the classic interface's tabs, the diagnostics buttons
-Overview	Overzicht
 Stream	Stream
 Scan	Scan
 Antenna	Antenne
@@ -588,14 +518,10 @@ Ensemble	Ensemble
 Map	Kaart
 Analyzer	Analyzer
 Record IQ	IQ opnemen
-Recordings of a file are not needed	Opnames van een bestand zijn niet nodig
-Start the radio first	Start eerst de radio
 Saves the radio's raw samples to a file, for a bug report	Bewaart de ruwe samples van de radio in een bestand, voor een bugmelding
 Copy diagnostics	Diagnose kopiëren
 Copied	Gekopieerd
 Copies the version, system, radios, messages and radio log lines, for a bug report	Kopieert de versie, het systeem, de radio's, berichten en radiologregels, voor een bugmelding
-spectrum dB	spectrum dB
-waterfall dB	waterval dB
 # added for 0.2.6: setup wizard, radio troubleshooting, converter, spectrum and waterfall options
   (mirrored: I/Q swapped)	  (gespiegeld: I/Q verwisseld)
 %s, %d client%s, %llu sent, %llu dropped	%s, %d client%s, %llu verzonden, %llu verworpen
@@ -676,7 +602,6 @@ IoT, sub-GHz	IoT, sub-GHz
 It is streaming to another program: stop it there first.	Het streamt naar een ander programma: stop het eerst daar.
 Japan	Japan
 Journaline	Journaline
-Just explore	Gewoon verkennen
 LO (MHz)	LO (MHz)
 LO correction (ppm)	LO-correctie (ppm)
 Let other computers connect (LAN)	Andere computers laten verbinden (LAN)
@@ -721,7 +646,6 @@ Open the device list	De apparatenlijst openen
 Or choose another radio from the list.	Of kies een andere radio uit de lijst.
 Or install OnAir SDR's blacklist file (the .deb package does it).	Of installeer het blacklistbestand van OnAir SDR (het .deb-pakket doet dat).
 Or set the UHD_IMAGES_DIR variable to the folder with the images.	Of stel de variabele UHD_IMAGES_DIR in op de map met de images.
-Own accent colour	Eigen accentkleur
 PSK Reporter	PSK Reporter
 Pagers, tones and FFSK	Pagers, tonen en FFSK
 Pause	Pauze
@@ -750,12 +674,9 @@ Run in a terminal: sudo systemctl restart sdrplay	Voer uit in een terminal: sudo
 Run once in a terminal: uhd_images_downloader	Voer eenmalig uit in een terminal: uhd_images_downloader
 Run: sudo modprobe -r msi2500 msi001	Voer uit: sudo modprobe -r msi2500 msi001
 Running several radios at the same time needs a lot of processing power. Performance may limit what is possible: with too many or too fast receivers samples are dropped and decoding gets worse.	Meerdere radio's tegelijk gebruiken vraagt veel rekenkracht. De prestaties kunnen beperken wat mogelijk is: bij te veel of te snelle ontvangers gaan samples verloren en wordt het decoderen slechter.
-SDR	SDR
 SNR dB	SNR dB
 Satellites	Satellieten
 Satellites, 1.6 GHz	Satellieten, 1.6 GHz
-Save bug report	Bugmelding opslaan
-Saves one zip file with the diagnostics, the log and the last crash report: attach it to a GitHub issue	Slaat één zipbestand op met de diagnose, het logboek en het laatste crashrapport: voeg het toe aan een GitHub-issue
 Search	Zoeken
 Seen	Gezien
 Send spots to PSK Reporter (pskreporter.info)	Spots naar PSK Reporter sturen (pskreporter.info)
@@ -771,7 +692,6 @@ Speed (rows a second)	Snelheid (rijen per seconde)
 Spots are public. A valid amateur radio callsign is required; the dial frequency is the tuned frequency.	Spots zijn openbaar. Een geldige zendamateur-roepletters is vereist; de dialfrequentie is de afgestemde frequentie.
 Stop adding rows: the picture stays, and drag or the wheel on the waterfall scroll and zoom back through it	Stop met rijen toevoegen: het beeld blijft staan en slepen of het wiel op de waterval scrolt en zoomt erin terug
 Text size	Tekstgrootte
-Text size %d%%	Tekstgrootte %d%%
 The FreeDV / M17 voice codec (codec2) was not found	De FreeDV-/M17-spraakcodec (codec2) is niet gevonden
 The HackRF firmware does not match	De HackRF-firmware komt niet overeen
 The HackRF is not found	De HackRF is niet gevonden
@@ -806,14 +726,11 @@ This frequency is not reachable through the converter.	Deze frequentie is niet b
 This is a Linux problem. On this system, unplug the radio, plug it in again and press the refresh button.	Dit is een Linux-probleem. Haal op dit systeem de radio los, steek hem er weer in en druk op de vernieuwknop.
 This user may not open the radio	Deze gebruiker mag de radio niet openen
 Time constant of the averaged line: longer is calmer	Tijdconstante van de gemiddelde lijn: langer is rustiger
-Tools	Hulpmiddelen
 Trace	Trace
 Try another USB port and a short cable.	Probeer een andere USB-poort en een korte kabel.
 Try another USB port, directly on the computer (not a hub), and a short cable.	Probeer een andere USB-poort, rechtstreeks op de computer (geen hub), en een korte kabel.
 Try another USB port, directly on the computer (not a hub).	Probeer een andere USB-poort, rechtstreeks op de computer (geen hub).
 Try another USB port, directly on the computer.	Probeer een andere USB-poort, rechtstreeks op de computer.
-Tuner (DAB)###Tuner	Tuner (DAB)###Tuner
-Tuner (FM)###Tuner	Tuner (FM)###Tuner
 Unit	Eenheid
 United Kingdom and Ireland	Verenigd Koninkrijk en Ierland
 Unplug and replug the radio, then press the refresh button.	Haal de radio los en steek hem er weer in en druk dan op de vernieuwknop.
@@ -850,8 +767,6 @@ point %s	punt %s
 searching for Hermes Lite 2 radios…	zoeken naar Hermes Lite 2-radio's…
 up-converter	upconverter
 waiting	wachten
-waterfall dB##wfdb	waterval dB##wfdb
-spectrum dB##specdb	spectrum dB##specdb
 Clear##log	Wissen##log
 # added for 0.2.6: remaining acronyms, frequency labels and long texts
 ADS-B	ADS-B
@@ -869,10 +784,8 @@ GI	GI
 LNB	LNB
 LoRa, 433.175 MHz	LoRa, 433.175 MHz
 LoRa, 433.775 MHz	LoRa, 433.775 MHz
-ONAIR	ONAIR
 SNR	SNR
 SRO	SRO
-TR	TR
 WSJT, 1.8366 MHz	WSJT, 1.8366 MHz
 WSJT, 14.074 MHz	WSJT, 14.074 MHz
 WSJT, 14.076 MHz	WSJT, 14.076 MHz
@@ -936,8 +849,6 @@ Undo gain	Versterking ongedaan maken
 listening on %s port %d, %d HTTP and %d WebSocket client(s), %d requests, %d refused	luistert op %s poort %d, %d HTTP- en %d WebSocket-client(s), %d verzoeken, %d geweigerd
 
 #  transmit (RX / TX switch, Transmit panel)
-Transmit...	Zenden...
-Send this mode's own signal through a radio that can transmit. Off until you start it; needs a licence or permission.	Stuurt het eigen signaal van deze modus via een radio die kan zenden. Uit totdat u het start; vereist een licentie of toestemming.
 TRANSMITTING	ZENDT
 Channel width	Kanaalbreedte
 Frequency (MHz)	Frequentie (MHz)
@@ -951,8 +862,6 @@ I understand	Ik begrijp het
 TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch	TX VGA 0 tot 47 dB; de +14 dB-versterker heeft een eigen schakelaar
 the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)	de TX-verzwakking van de AD9361 getoond als versterking: -89,75 dB (minste vermogen) tot 0 dB (meeste)
 the driver's own TX gain scale (known after the radio has been opened once)	de eigen TX-versterkingsschaal van de driver (bekend nadat de radio één keer is geopend)
-RX	RX
-TX	TX
 Transmit radio	Zendradio
 Choose a radio to transmit with.	Kies een radio om mee te zenden.
 %s (in use by RX %d)	%s (in gebruik door RX %d)
@@ -1147,8 +1056,6 @@ Mirror the spectrum: for a receiver whose output is the other sideband.	Spiegelt
 The sound card's sample rate, 8 to 192 kHz. A wider rate shows more of an IF. It applies when the receiver is started.	De samplefrequentie van de geluidskaart, 8 tot 192 kHz. Een hogere frequentie toont meer van een MF. Geldt bij het starten van de ontvanger.
 For WebSDR, a virtual audio cable (VAC), or a radio's speaker or line into the computer. Not a replacement for an SDR when you need megahertz of bandwidth.	Voor WebSDR, een virtuele audiokabel (VAC) of de luidspreker/lijn van een radio naar de computer. Geen vervanging voor een SDR als u megahertz bandbreedte nodig hebt.
 # the touch interface (app/ui/touch*.cpp)
-Touch	Touch
-Switch to the touch interface (big buttons, on-screen keypad). You can switch back at any time.	Overschakelen naar de aanraakinterface (grote knoppen, schermtoetsenbord). Je kunt altijd terugschakelen.
 Touch interface	Aanraakinterface
 For tablets and touch screens: big buttons, an on-screen keypad for the frequency, a full-screen mode picker.	Voor tablets en aanraakschermen: grote knoppen, een schermtoetsenbord voor de frequentie, een modekeuze op volledig scherm.
 now %s MHz	nu %s MHz
@@ -1172,7 +1079,6 @@ Drop the lock and search for the CDR signal again without stopping the radio.\nU
 (nothing stored or used yet)	(nog niets opgeslagen of gebruikt)
 0 keeps the mode's own rate (Auto)	0 behoudt de eigen snelheid van de modus (Auto)
 Add another	Nog een toevoegen
-Back to my list	Terug naar mijn lijst
 Bandwidth	Bandbreedte
 Bandwidth (kHz)	Bandbreedte (kHz)
 Click a heading of the table to sort by it too	Klik op een kop van de tabel om er ook op te sorteren
@@ -1210,13 +1116,10 @@ Sample rate (kHz)	Samplesnelheid (kHz)
 Save	Opslaan
 Scan memories	Geheugens scannen
 Search name, tag, mode, frequency (162.4)	Zoek op naam, tag, modus, frequentie (162.4)
-Show Memory as a tab	Geheugen als tabblad tonen
 Stars only	Alleen sterren
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.	Doorloopt met de Scanner de geheugens die zijn gemarkeerd met 'Opnemen in de geheugenscan': hij stemt op elk af, schakelt de modus om, luistert gedurende de verblijftijd en stopt zolang de ontvanger een signaal of een lock meldt. Geheugens zonder modus worden overgeslagen.
 Store current	Huidige opslaan
 Store current...	Huidige opslaan...
 Tags	Tags
-The list is the memories flagged for scan (Memory panel).	De lijst bestaat uit de geheugens die voor scannen zijn gemarkeerd (Geheugenpaneel).
 The memory bank is full.	De geheugenbank is vol.
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).	De instellingen van de modus, één key=value per regel (demodulator, de-emphasis, breedtes ...).
 The receiver Store current and Recall work on	Opslaan en Oproepen van de ontvanger werken op
@@ -1250,10 +1153,6 @@ A mirror is a third-party web address you chose. It sees that you check for upda
 The list of versions came through the mirror and GitHub could not be reached to confirm the checksum: only the mirror vouches for this package. Nothing is installed without your confirmation.	De lijst met versies kwam via de mirror en GitHub was niet bereikbaar om de checksum te bevestigen: alleen de mirror staat in voor dit pakket. Zonder uw bevestiging wordt niets geïnstalleerd.
 I understand, download it anyway	Ik begrijp het, toch downloaden
 The list came through the mirror; the checksum was confirmed by GitHub.	De lijst kwam via de mirror; de checksum is door GitHub bevestigd.
-Noise remover (neural)##gennr	Ruisonderdrukking (neuraal)##gennr
-Mix of cleaned and original audio: right removes more noise, left keeps more of the original. Adds about 20 ms of delay.	Mix van gereinigd en origineel geluid: naar rechts meer ruis weg, naar links meer van het origineel. Voegt ongeveer 20 ms vertraging toe.
-Speech only; do not use on music or data modes.	Alleen spraak; niet gebruiken bij muziek of datamodi.
-Noise remover (neural)##airnr	Ruisonderdrukking (neuraal)##airnr
 Photo / info	Foto / info
 No identifier to look up	Geen identificatie om op te zoeken
 Opens %s in your browser (nothing is loaded until you click)	Opent %s in uw browser (er wordt niets geladen totdat u klikt)
@@ -1371,7 +1270,6 @@ rtl_power compatible CSV: opens in Heatmap.py, rtl_power_fftw tools and spreadsh
 Load as baseline...	Laden als basislijn...
 Keep this scan as baseline	Deze scan als basislijn houden
 Save signal log...	Signaallogboek opslaan...
-Sweep scanner	Sweep-scanner
 from MHz	van MHz
 to MHz	tot MHz
 bin %.0f kHz	bin %.0f kHz
@@ -1400,7 +1298,6 @@ Best SNR dB	Beste SNR dB
 Sweep	Sweep
 every %.0f s	elke %.0f s
 back to back	achter elkaar
-Fast wideband sweep with a noise-floor measurement, signal log and waterfall	Snelle breedband-sweep met ruisvloermeting, signaallogboek en waterval
 Record audio	Audio opnemen
 Split	Splitsen
 Show recording	Opname tonen
@@ -1435,7 +1332,6 @@ Only the entries you added or imported	Alleen de items die je hebt toegevoegd of
 Open the Frequencies panel...	Het Frequenties-paneel openen...
 Reads a CSV or JSON file written by Export (or by the Memory panel), or a plain list of 'frequency,name' lines (MHz). Entries on a frequency and mode that exist already are skipped.	Leest een CSV- of JSON-bestand dat door Exporteren (of het Memory-paneel) is geschreven, of een eenvoudige lijst met regels 'frequentie,naam' (MHz). Items met een frequentie en modus die al bestaan worden overgeslagen.
 Search name, notes, mode, frequency (162.4)	Zoek naam, notities, modus, frequentie (162.4)
-Show Frequencies as a tab	Frequenties als tabblad tonen
 Source...	Bron...
 Switches to the entry's mode, applies the mode's tuning and tunes to the frequency. A double-click on a row does the same. A running receiver restarts when the mode changes.	Schakelt naar de modus van het item, past de afstemming toe en stemt af op de frequentie. Een dubbelklik op een regel doet hetzelfde. Een draaiende ontvanger herstart bij een andere modus.
 Tuned: %s  %s MHz	Afgestemd: %s  %s MHz
@@ -1457,25 +1353,10 @@ Europe, most of Asia, Africa, Australia: the common DECT band	Europa, het groots
 Your radio cannot tune %.3f - %.3f MHz (the %s band); its range is %.6g - %.6g MHz. Use a radio that reaches it (HackRF, PlutoSDR, LimeSDR, BladeRF) or a converter set under the radio's settings.	Uw radio kan %.3f - %.3f MHz (de %s-band) niet afstemmen; het bereik is %.6g - %.6g MHz. Gebruik een radio die dit bereikt (HackRF, PlutoSDR, LimeSDR, BladeRF) of een converter, in te stellen onder de instellingen van de radio.
 The nRSP-ST is reached through SDRconnect: run SDRconnect (or its headless build) on a computer with the WebSocket server on (port 5454) and its nRSP-ST selected, and type that computer's address. No password is needed or stored.	De nRSP-ST wordt bereikt via SDRconnect: start SDRconnect (of de headless versie) op een computer met de WebSocket-server aan (poort 5454) en de nRSP-ST geselecteerd, en typ het adres van die computer. Er is geen wachtwoord nodig en er wordt er geen opgeslagen.
 #  the guided tour
-Tuning and gain	Afstemmen en versterking
 Modes	Modi
 Spectrum and waterfall	Spectrum en waterval
-Mode panel	Modipaneel
-Memory and frequencies	Geheugen en frequenties
 Receivers	Ontvangers
 Audio	Audio
-Server and support	Server en steun
-Take the guided tour	Rondleiding starten
-Choose the radio or recording that supplies samples. Record IQ saves the raw signal for later playback.	Kies de radio of opname die de samples levert. Record IQ slaat het ruwe signaal op voor latere weergave.
-Set the frequency, band and sample rate here. Gain and AGC set the input level; Second mode decodes another mode from the same capture.	Stel hier frequentie, band en samplefrequentie in. Gain en AGC bepalen het ingangsniveau; Tweede modus decodeert een andere modus uit dezelfde opname.
-%d modes, grouped by family. Use the search box to find one by name.	%d modi, gegroepeerd per familie. Zoek met het zoekvak een modus op naam.
-Click to tune and scroll to zoom. Peak hold keeps the strongest level seen on each frequency.	Klik om af te stemmen en scrol om te zoomen. Peak hold bewaart het sterkste niveau dat op elke frequentie is gezien.
-Each mode has its own tabs for decoded output, settings and tools. They change with the selected mode.	Elke modus heeft eigen tabbladen voor gedecodeerde uitvoer, instellingen en hulpmiddelen. Ze veranderen met de gekozen modus.
-Memory stores frequencies with their mode and settings. Frequencies and band plans list what is on air, per mode.	Geheugen bewaart frequenties met hun modus en instellingen. Frequenties en bandplannen tonen wat er per modus in de lucht is.
-Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound.	Elke ontvanger koppelt een radio aan een modus. Deze balk schakelt ertussen en bepaalt welke het geluid afspeelt.
-Listen plays the demodulated signal. Volume and mute are here; Record audio saves it to a file.	Listen speelt het gedemoduleerde signaal af. Volume en dempen staan hier; Record audio slaat het op in een bestand.
-Server sends decoded positions to the public map. Support helps fund development.	Server stuurt gedecodeerde posities naar de openbare kaart. Steun helpt de ontwikkeling te financieren.
-Documentation, troubleshooting, credits and licences are here. Guided tour starts this tour again.	Hier staan documentatie, probleemoplossing, dankwoord en licenties. Rondleiding start deze rondleiding opnieuw.
 Auto: USB below 30 MHz, narrow FM above	Auto: USB onder 30 MHz, smalle FM erboven
 Volume of the monitor	Volume van het meeluisteren
 Fine tuning from the tuned frequency, in Hz (an SSB signal is heard 1 to 2 kHz above or below its carrier)	Fijnafstemming ten opzichte van de afgestemde frequentie, in Hz (een SSB-signaal hoor je 1 tot 2 kHz boven of onder de draaggolf)
@@ -1560,7 +1441,6 @@ Back to built-in	Terug naar ingebouwd
 Using the built-in table again.	De ingebouwde tabel wordt weer gebruikt.
 Hold	Vasthouden
 Stay on the channel the scan stopped on, also after it has gone quiet.	Blijft op het kanaal waar de scan stopte, ook als het weer stil is.
-Noise remover (neural)	Ruisonderdrukker (neuraal)
 %d of %zu channels are outside what the radio takes in now. Tune to a capture:	%d van %zu kanalen vallen buiten wat de radio nu opneemt. Stem op een opname af:
 None of the %zu channels is inside what the radio takes in now. Tune to a capture:	Geen van de %zu kanalen valt binnen wat de radio nu opneemt. Stem op een opname af:
 On air: %s	In de lucht: %s
@@ -1638,7 +1518,6 @@ Position fix	Positiebepaling
 Sharing	Delen
 Share my bearing on the map server	Mijn peiling delen met de kaartserver
 Needs Server > Send data to map server. Only the bearing, its uncertainty, the frequency and your station position go up; the map shows where bearings from several stations cross.	Vereist Server > Gegevens naar de kaartserver sturen. Alleen de peiling, de onzekerheid, de frequentie en de positie van je station gaan omhoog; de kaart toont waar peilingen van meerdere stations elkaar kruisen.
-Bearing and position of a transmitter from an antenna array such as the KrakenSDR	Peiling en positie van een zender met een antennearray zoals de KrakenSDR
 Decoded only	Alleen gedecodeerd
 Hides tone-only pages and pages whose text could not be decoded.	Verbergt alleen-toon-oproepen en berichten waarvan de tekst niet gedecodeerd kon worden.
 %zu tone-only or undecoded pages hidden (Decoded only)	%zu alleen-toon- of niet-gedecodeerde berichten verborgen (Alleen gedecodeerd)
@@ -1717,7 +1596,7 @@ Could not download the list. Check the internet connection.	De lijst kon niet wo
 # live transcripts (docs/TRANSCRIBE.md)
 Voice (radio calls)	Spraak (radio-oproepen)
 No radio call with this aircraft's callsign heard yet	Nog geen oproep met de roepletters van dit vliegtuig gehoord
-Live transcription is off (View > Transcripts). Airband calls would be listed here by callsign.	Live transcriptie staat uit (Beeld > Transcripties). Oproepen op de luchtvaartband zouden hier per roepletters staan.
+Live transcription is off (Decode > Transcripts). Airband calls would be listed here by callsign.	Live transcriptie staat uit (Beeld > Transcripties). Oproepen op de luchtvaartband zouden hier per roepletters staan.
 Live captions: off.	Live ondertiteling: uit.
 Set up transcripts	Transcripties instellen
 Turns what is said on the airband channels into text as it is heard. It needs a speech model that you download or put in the models folder.	Zet wat op de luchtvaartkanalen wordt gezegd om in tekst terwijl het wordt gehoord. Daarvoor is een spraakmodel nodig dat je downloadt of in de modellenmap zet.
@@ -1758,7 +1637,6 @@ Click to copy this line	Klik om deze regel te kopiëren
 Aircraft on the screen	Vliegtuig op het scherm
 Also share transcripts of aircraft radio calls (text becomes public on the map)	Ook transcripties van radio-oproepen van vliegtuigen delen (tekst wordt openbaar op de kaart)
 The text of airband radio calls that a speech engine on this computer made from what you receive (Transcripts window), linked to the aircraft by the callsign spoken in it, shown on that aircraft's card on the public map for 48 hours. It can contain mistakes. Phone numbers are removed first. Only airband is shared, never marine, amateur or other channels. Off until you choose it, and you can turn it off at any time.	De tekst van oproepen op de luchtvaartband die een spraakengine op deze computer van je ontvangst heeft gemaakt (venster Transcripties), gekoppeld aan het vliegtuig via de uitgesproken roepletters en 48 uur openbaar getoond op de kaart van dat vliegtuig. Kan fouten bevatten. Telefoonnummers worden eerst verwijderd. Alleen de luchtvaartband wordt gedeeld, nooit marifoon, amateur of andere kanalen. Uit tot je het kiest, en je kunt het altijd uitzetten.
-Transcripts ...	Transcripties ...
 What is said on the airband and other voice channels, as text: live captions, search, export. Off until you turn it on.	Wat op de luchtvaartband en andere spraakkanalen wordt gezegd, als tekst: live ondertiteling, zoeken, exporteren. Uit tot je het aanzet.
 # Automations window
 %d firings. Dropped events: %llu	%d keer uitgevoerd. Weggegooide gebeurtenissen: %llu
@@ -1775,7 +1653,6 @@ Arguments, one per line	Argumenten, één per regel
 Arguments:	Argumenten:
 At most per hour (0: no limit)	Maximaal per uur (0: geen limiet)
 Automations	Automatiseringen
-Automations...	Automatiseringen...
 Bot token	Bot-token
 Cannot write the file.	Het bestand kan niet worden geschreven.
 Chat id	Chat-id
@@ -1834,7 +1711,6 @@ Recall a memory	Geheugen oproepen
 Receives these events	Ontvangt deze gebeurtenissen
 Recipes	Recepten
 Recipes...	Recepten...
-Rules and scripts: when something is decoded, notify, record, tune or call a webhook	Regels en scripts: als iets wordt gedecodeerd, melden, opnemen, afstemmen of een webhook aanroepen
 Rules: when something is decoded (an aircraft squawks 7700, a pager message says fire, a vessel enters an area ...), do something (notify, record, tune, log, call a webhook). Scripts do the same in Lua.	Regels: wanneer iets wordt gedecodeerd (een vliegtuig zendt 7700, een pagerbericht zegt brand, een schip betreedt een gebied ...), doe iets (melden, opnemen, afstemmen, loggen, een webhook aanroepen). Scripts doen hetzelfde in Lua.
 Run a program (advanced)	Een programma uitvoeren (geavanceerd)
 Run a program?	Een programma uitvoeren?
@@ -1896,8 +1772,6 @@ DRA+ audio needs a decoder add-on that is not included (the codec's patent and l
 The DRA+ decoder add-on cannot be used: %s. How to install:	De DRA+-decoder-add-on kan niet worden gebruikt: %s. Zo installeer je hem:
 How to install	Zo installeer je het
 The services, signal information and data work without it.	De diensten, signaalinformatie en data werken ook zonder.
-Interface and windows	Interface en vensters
-View switches the layout (Sidebar, Scope, Tiles, Faceplate, Panel), the classic interface, text size and palette; Touch interface is under Tools. Windows such as Frequencies, Sweep scanner, Direction finder and Automations open from here.	Beeld wisselt de indeling (Sidebar, Scope, Tiles, Faceplate, Panel), de klassieke interface, tekstgrootte en palet; de touchinterface staat onder Tools. Vensters zoals Frequenties, Sweepscanner, Peilontvanger en Automatiseringen openen vanaf hier.
 # programme guide (SPI)
 Guide	Gids
 until	tot
@@ -1941,8 +1815,6 @@ Every frame Reed-Solomon passes, as 1024 byte CADUs into <data folder>/goes/fram
 Open CADU	CADU openen
 Decode a .cadu file (1024 byte frames, from this program or SatDump) through Reed-Solomon, the packets and the files; GOES HRIT must be running	Decodeert een .cadu-bestand (frames van 1024 bytes, van dit programma of SatDump) via Reed-Solomon, de pakketten en de bestanden; GOES HRIT moet draaien
 Messages	Berichten
-Messages...	Berichten...
-Every decoded message in one searchable database, with filters and export	Elk gedecodeerd bericht in één doorzoekbare database, met filters en export
 The message database could not be opened:	De berichtendatabase kon niet worden geopend:
 Search text (words, prefix*)	Zoektekst (woorden, voorvoegsel*)
 Identity	Identiteit
@@ -2054,10 +1926,9 @@ Forget the history	Geschiedenis wissen
 What this receiver has heard, by band: beacons (NCDXF/IARU, Long Dashes, single letters, carriers) and the FT8 / FT4 / FT2 / WSPR stations decoded in the HF digital screen. A band is open when at least 3 stations were heard in the last 30 minutes. Own receiver only: nothing is downloaded, so no solar flux or K index.	Wat deze ontvanger heeft gehoord, per band: bakens (NCDXF/IARU, Long Dashes, losse letters, dragers) en de FT8- / FT4- / FT2- / WSPR-stations die in het HF-digitaalscherm zijn gedecodeerd. Een band is open als in de laatste 30 minuten minstens 3 stations zijn gehoord. Alleen de eigen ontvanger: er wordt niets gedownload, dus geen zonneflux of K-index.
 Nothing heard in the last 30 minutes: start the HF beacons or the HF digital screen and leave it running.	Niets gehoord in de laatste 30 minuten: start de HF-bakens of het HF-digitaalscherm en laat het draaien.
 Last 24 hours (UTC), 15 minute cells, darker: fewer stations	Laatste 24 uur (UTC), cellen van 15 minuten, donkerder: minder stations
-# plugins (plugin/plugin_app.cpp, the PLUGINS group, View > Plugins)
+# plugins (plugin/plugin_app.cpp, the PLUGINS group, Advanced > Plugins)
 %s asks for these permissions:	%s vraagt deze rechten:
 A crash or a hang of the plugin then only ends its helper process. Takes effect the next time the plugin starts.	Een crash of vastloper van de plug-in beëindigt dan alleen het hulpproces. Geldt vanaf de volgende start van de plug-in.
-Add decoders and actions without rebuilding OnAir SDR: install, enable and set up plugins	Voeg decoders en acties toe zonder OnAir SDR opnieuw te bouwen: plug-ins installeren, inschakelen en instellen
 Add-ons	Uitbreidingen
 Allow	Toestaan
 Asks for	Vraagt om
@@ -2083,7 +1954,6 @@ Plugin modes run on receiver 1.	Plug-inmodi draaien op ontvanger 1.
 Plugin running	Plug-in actief
 Plugins	Plug-ins
 Plugins are not available on this receiver.	Plug-ins zijn op deze ontvanger niet beschikbaar.
-Plugins...	Plug-ins...
 Programs: start other programs	Programma's: andere programma's starten
 Recording: save audio or IQ	Opname: audio of IQ opslaan
 Refresh	Vernieuwen
@@ -2132,7 +2002,7 @@ Save CSV	CSV opslaan
 Save FITS	FITS opslaan
 Save SigMF text	SigMF-tekst opslaan
 Save session	Sessie opslaan
-Site is the receiver location (View > Map). Time is the computer clock, UTC.	Locatie is de ontvangerlocatie (Beeld > Kaart). Tijd is de computerklok, UTC.
+Site is the receiver location (Decode > Map). Time is the computer clock, UTC.	Locatie is de ontvangerlocatie (Beeld > Kaart). Tijd is de computerklok, UTC.
 Sun	Zon
 The rotation curve needs spectra at several longitudes between 0 and 90 (or 270 and 360).	De rotatiecurve heeft spectra nodig op meerdere lengtes tussen 0 en 90 (of 270 en 360).
 Towards the target: Earth rotation %+.2f, orbit %+.2f, Sun %+.2f; total %+.2f km/s (add to the topocentric velocity)	Naar het doel: aardrotatie %+.2f, baan %+.2f, zon %+.2f; totaal %+.2f km/s (optellen bij de topocentrische snelheid)
@@ -2252,8 +2122,6 @@ Bytes	Bytes
 Fields	Velden
 Compare	Vergelijken
 Protocol lab	Protocollab
-Protocol lab...	Protocollab...
-Work out an unknown digital signal: modulation, baud rate, sync word, CRC and fields, with an export	De opbouw van een onbekend digitaal signaal uitzoeken: modulatie, baud, synchronisatiewoord, CRC en velden, met export
 Orbit from Doppler	Baan uit Doppler
 Follows the carrier of the tracked satellite during a pass and fits its orbit to the Doppler curve. Needs a steady frequency reference (a GPS-disciplined or well calibrated receiver); an error of the receiver's clock is fitted as a constant offset.	Volgt de draaggolf van de gevolgde satelliet tijdens een overvlucht en past zijn baan aan op de Doppler-curve. Vraagt een stabiele frequentiereferentie (een GPS-gestuurde of goed gekalibreerde ontvanger); een fout van de klok van de ontvanger wordt als vaste offset meegefit.
 Measure the carrier during tracked passes	Draaggolf meten tijdens gevolgde overvluchten
@@ -2344,7 +2212,6 @@ skipped: SDR reserved	overgeslagen: SDR gereserveerd
 skipped: too short	overgeslagen: te kort
 skipped: higher priority	overgeslagen: hogere prioriteit
 # passive radar
-Aircraft from the echoes of a broadcast transmitter, with two coherent channels	Vliegtuigen uit de echo's van een omroepzender, met twee coherente kanalen
 Baseline %.1f km, transmitter bearing %.0f degrees	Basislijn %.1f km, richting van de zender %.0f graden
 Cancellation taps	Onderdrukkingstaps
 Cannot open the recording.	De opname kan niet worden geopend.
@@ -2392,8 +2259,6 @@ In the General receiver mode; for other events use an automation rule with the a
 Save now	Nu opslaan
 Save the rewind	Terugspoelen opslaan
 Seconds to keep after the event	Seconden bewaren na de gebeurtenis
-FM broadcast	FM-radio
-Airband	Luchtvaartband
 Pick a radio first (the test signal and files cannot be measured)	Kies eerst een radio (het testsignaal en bestanden kunnen niet gemeten worden)
 A carrier whose frequency you trust (an ATSC pilot, a cell tower's beacon, a time signal). The report gives the radio's clock error in ppm from it. Leave at 0 to skip.	Een draaggolf waarvan je de frequentie vertrouwt (een ATSC-pilot, de baken van een zendmast, een tijdsignaal). Het rapport geeft daaruit de klokfout van de radio in ppm. Laat op 0 om over te slaan.
 none found	geen gevonden
@@ -2470,7 +2335,6 @@ Strongest spur MHz	Sterkste spur MHz
 Interference hunter	Stoorzenderjager
 Monitor	Bewaking
 Walk	Wandeling
-Watch a band for new interference, tell what kind it is, and walk to find it with a loud / quiet meter	Bewaak een band op nieuwe storingen, bepaal het soort en spoor ze lopend op met een luid / stil meter
 The watchlist file could not be read:	Het bestand met kijklijsten kon niet worden gelezen:
 APRS call signs	APRS-roepletters
 Words in messages	Woorden in berichten
@@ -2506,8 +2370,6 @@ held back: rate limit	tegengehouden: limiet bereikt
 Watchlists	Kijklijsten
 Watch for these	Hierop letten
 Lists	Lijsten
-Watchlists...	Kijklijsten...
-Alerts when listed aircraft, ships, call signs, frequencies or words are heard: notification, sound, ntfy, Telegram or webhook	Meldingen als aangewezen vliegtuigen, schepen, roepnamen, frequenties of woorden worden gehoord: melding, geluid, ntfy, Telegram of webhook
 # FPV video
 Scan done. Strongest: %s	Scan klaar. Sterkste: %s
 Scan done. No transmitter found.	Scan klaar. Geen zender gevonden.
@@ -2569,7 +2431,6 @@ no transmitter (noise only)	geen zender (alleen ruis)
 The test signal is a transmitter on the channel the radio is tuned to: FM video with a 1 kHz tone on the sound subcarrier.	Het testsignaal is een zender op het kanaal waarop de radio is afgestemd: FM-video met een 1 kHz-toon op de geluidsdraaggolf.
 5.8 / 1.2 GHz video	5,8 / 1,2 GHz video
 TX sample rate	TX-samplefrequentie
-Requested transmit IQ sample rate. For a shared RX/TX radio, set the same hardware rate on both sides. Stop transmitting before changing it.	Gevraagde IQ-samplefrequentie voor zenden. Stel bij een gedeelde RX/TX-radio aan beide kanten dezelfde hardwarefrequentie in. Stop het zenden voordat u dit wijzigt.
 Manual TX sample rate must be greater than zero.	De handmatige TX-samplefrequentie moet groter zijn dan nul.
 Data (off)	Data (uit)
 Generic	Algemeen
@@ -2578,7 +2439,6 @@ NFM / VHF / UHF	NFM / VHF / UHF
 WFM broadcast	WFM-omroep
 SSB / HF	SSB / HF
 CW	CW
-Audio cleanup: noise reduction, notch, leveller ...	Audio opschonen: ruisonderdrukking, notchfilter, nivelleerder ...
 Audio cleanup	Audio opschonen
 Basic	Eenvoudig
 Settings for	Instellingen voor
@@ -2720,8 +2580,6 @@ Keep this projected pass to stitch with others in the Mosaic view	Bewaar deze ge
 Stitch several projected passes into one map	Meerdere geprojecteerde overpasses samenvoegen tot één kaart
 The mosaic is empty. Open a pass with a map, switch Map projection on and press Add to mosaic. Several passes are stitched into one map.	Het mozaïek is leeg. Open een overpass met kaart, zet kaartprojectie aan en druk op Aan mozaïek toevoegen. Meerdere overpasses worden samengevoegd tot één kaart.
 Data packs	Datapakketten
-Data packs...	Datapakketten...
-Download map tiles, satellite elements and airports once, to work without internet	Download kaarttegels, satellietelementen en luchthavens eenmalig om zonder internet te werken
 Map tiles	Kaarttegels
 Transmitters	Zenders
 Downloaded: 	Gedownload: 
@@ -2894,7 +2752,6 @@ active	actief
 , daytime: best for radio	, overdag: het best voor radio
 not active	niet actief
 start the receiver to see the echoes	start de ontvanger om de echo's te zien
-echoes: +-500 Hz around the beacon line, the last 30 seconds (brighter = stronger over the background)	echo's: +-500 Hz rond de bakenlijn, de laatste 30 seconden (helderder = sterker dan de achtergrond)
 beacon	baken
 ping	ping
 long-term spectrum around the beacon (dB over the noise)	langetermijnspectrum rond het baken (dB boven de ruis)
@@ -2911,7 +2768,6 @@ Ping	Ping
 with interference bursts	met stoorpulsen
 The test signal is a beacon 420 Hz off the centre with simulated meteor echoes: short underdense ones and a few long overdense ones.	Het testsignaal is een baken 420 Hz naast het midden met gesimuleerde meteorenechoën: korte onderdichte en enkele lange overdichte.
 Beacon echoes, 143.050 MHz	Bakenechoën, 143,050 MHz
-Voice inversion: undo a simple voice scrambler	Stem-inversie: een eenvoudige stemvervormer ongedaan maken
 Voice inversion	Stem-inversie
 Frequency inversion only mirrors the sound of a voice; it is not encryption. In many countries it may be illegal to listen to private communications. You are responsible for what you listen to and for following the law where you are. Encrypted traffic is never touched.	Frequentie-inversie spiegelt alleen het geluid van een stem; het is geen versleuteling. In veel landen kan het illegaal zijn om privécommunicatie af te luisteren. Jij bent verantwoordelijk voor wat je beluistert en voor het naleven van de wet waar je bent. Versleuteld verkeer wordt nooit aangeraakt.
 I understand and accept	Ik begrijp het en ga akkoord
@@ -3012,7 +2868,7 @@ behind real time (%.1f x): the oldest speech is skipped	achter op de realtime (%
 speed %.2f x real time	snelheid %.2f x realtime
 music skipped %llu	muziek overgeslagen: %llu
 auto captions	automatische ondertitels
-Captions made on your computer from the speech you hear, with the offline speech model (View > Transcripts > Settings). Nothing is sent anywhere.	Ondertitels die op uw computer worden gemaakt van de spraak die u hoort, met het offline spraakmodel (Beeld > Transcripties > Instellingen). Er wordt niets verzonden.
+Captions made on your computer from the speech you hear, with the offline speech model (Decode > Transcripts > Settings). Nothing is sent anywhere.	Ondertitels die op uw computer worden gemaakt van de spraak die u hoort, met het offline spraakmodel (Beeld > Transcripties > Instellingen). Er wordt niets verzonden.
 Station's own subtitles	Eigen ondertitels van de zender
 Generated from speech	Gemaakt uit spraak
 Both	Beide
@@ -3226,7 +3082,6 @@ The picture holds the last %.0f minutes.	The picture holds the last %.0f minutes
 Average the rows	Average the rows
 Clock time on the time scale	Clock time on the time scale
 The waterfall's time scale shows the time of day of each row instead of seconds ago	The waterfall's time scale shows the time of day of each row instead of seconds ago
-time of day	time of day
 Watched only	Watched only
 Show only the capcodes of the watch list (set it in the Capcodes view)	Show only the capcodes of the watch list (set it in the Capcodes view)
 Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.	Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard.
@@ -3268,7 +3123,6 @@ TCI: a radio of the ExpertSDR family (SunSDR and others) on the network. Receive
 SDR++ server: a radio shared by another computer running SDR++.	SDR++-server: een radio die een andere computer met SDR++ deelt.
 A sound card or a web radio used as the input.	Een geluidskaart of webradio als ingang.
 Run setup again...	Installatie opnieuw uitvoeren...
-Easy mode	Eenvoudige modus
 European Union (generic)	Europese Unie (algemeen)
 Lithuania	Litouwen
 United Kingdom	Verenigd Koninkrijk
@@ -3293,16 +3147,11 @@ Digital voice (DMR, P25, NXDN, dPMR, D-STAR, Yaesu, TETRA) is silent until you i
 Only digital voice modes need a codec. You can skip this screen and come back from Help > Voice codecs.	Alleen digitale spraakmodi hebben een codec nodig. U kunt dit scherm overslaan en terugkomen via Help > Spraakcodecs.
 OnAir SDR does not include or download these codecs (they are patented). You build or install them on your own computer; whether you may use them is your own responsibility. FreeDV, M17, DAB, DRM and TV need nothing.	OnAir SDR bevat deze codecs niet en downloadt ze niet (ze zijn gepatenteerd). U bouwt of installeert ze op uw eigen computer; of u ze mag gebruiken is uw eigen verantwoordelijkheid. FreeDV, M17, DAB, DRM en tv hebben niets nodig.
 Antenna: %s	Antenne: %s
-Easy mode (recommended)	Eenvoudige modus (aanbevolen)
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).	Elke modus opent in de eenvoudige weergave: het spectrum en één scherm met een Start-knop en de belangrijkste bediening. De gedetailleerde tabs zijn één klik weg (Eenvoudig | Geavanceerd erboven).
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.	Dit alles is op elk moment te wijzigen: Help > Installatie en lessen > Installatie opnieuw uitvoeren, Modus > Getoonde modi, Beeld > Taal, Instellingen > Uiterlijk > Lettertype.
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir SDR looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir SDR.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir SDR starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.	De installatie heeft zes korte schermen en elk kan worden overgeslagen. Niets is verplicht.\n\nRadio: OnAir SDR zoekt radio's via USB en het netwerk en kiest er een. Het „?” naast een radio opent de helppagina. Zonder radio laat het testsignaal u OnAir SDR uitproberen.\n\nLocatie: een klik op een regiovoorinstelling (Litouwen, EU, ...) of een stad, locator of coördinaten stellen het land, het bandplan, de tv-kanalen, de FM-band en stap, de standaardfrequenties en de eenheden in.\n\nAntenne: tips over wat u met uw antenne kunt horen.\n\nInteresses: bepalen welke modi een ster krijgen en bovenaan staan, waar OnAir SDR start en enkele startvoorinstellingen. Alles blijft beschikbaar.\n\nCodecs: digitale spraak heeft een codec-plug-in nodig die u zelf installeert; Opnieuw zoeken controleert de map.\n\nDe eenvoudige modus op het laatste scherm opent elke modus in de eenvoudige weergave. Voer de installatie op elk moment opnieuw uit via Help > Installatie en lessen > Installatie opnieuw uitvoeren, of via Instellingen.
 Interests	Interesses
 Codecs	Codecs
 Done	Klaar
 Region preset	Regiovoorinstelling
 First-run setup	Eerste installatie
-Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. Off: the detailed tabs.	Elke modus opent in de eenvoudige weergave: het spectrum en één scherm met een Start-knop en de belangrijkste bediening. Uit: de gedetailleerde tabs.
 One click sets the band plan, TV channels, FM band and step, default frequencies and units for a region (Lithuania, EU, ...).	Eén klik stelt het bandplan, de tv-kanalen, de FM-band en stap, de standaardfrequenties en de eenheden van een regio in (Litouwen, EU, ...).
 Open the setup again: radio, region, antenna, interests, voice codecs.	De installatie opnieuw openen: radio, regio, antenne, interesses, spraakcodecs.
 Why	Waarom
@@ -3312,18 +3161,14 @@ frame syncs found, but their identity (NID, LICH, slot type) is unreadable: the 
 frame syncs found, but the payload fails its FEC / CRC: weak signal, fading or a sample clock error	framesyncs gevonden, maar de data falen op FEC / CRC: zwak signaal, fading of een fout in de samplekloks
 decoding, but over a third of the blocks are lost: a stronger signal or a better antenna would help	decodeert, maar meer dan een derde van de blokken gaat verloren: een sterker signaal of een betere antenne zou helpen
 decoding well	decodeert goed
-Base stations	Basisstations
 Calls	Gesprekken
-Channel options	Kanaalopties
 Devices	Apparaten
 Ground stations	Grondstations
 Neighbours	Buren
 Nodes	Knooppunten
 On air	In de lucht
-Selected	Geselecteerd
 Site	Locatie
 Table	Tabel
-Vessels	Schepen
 some stations are hidden	sommige stations zijn verborgen
 File...	Bestand...
 Auto-save to file	Automatisch opslaan in bestand
@@ -3490,13 +3335,7 @@ just now	zojuist
 min ago	min geleden
 Show on map	Tonen op kaart
 # custom bandwidth chip and reset (3.6)
-custom	aangepast
-default	standaard
-How much spectrum the radio captures. Default is the mode's own width; click to set any width you like.	Hoeveel spectrum de radio vastlegt. Standaard is de eigen breedte van de modus; klik om elke gewenste breedte in te stellen.
-Back to this mode's own bandwidth and sample rate. Your custom values stay saved for the next time you tick Custom.	Terug naar de eigen bandbreedte en samplefrequentie van deze modus. Uw aangepaste waarden blijven bewaard voor de volgende keer dat u Aangepast aanvinkt.
 16-bit	16-bit
-Share##rec	Share##rec
-Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.	Opens the folder with this recording and copies its path. Send the file (for SigMF the .sigmf-meta and the .sigmf-data together): it replays with its own frequency, rate and mode.
 Tones (Hz)	Tonen (Hz)
 Frequency (kHz)	Frequentie (kHz)
 no calls yet	nog geen oproepen
@@ -3602,19 +3441,8 @@ Profile	Profiel
 FFT size	FFT-grootte
 Constellation	Constellatie
 QPSK	QPSK
-Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.	Stel per systeem de parameters in die je wilt of laat ze op Any. De lijst ernaast toont de modi die de bitrate binnen de bandbreedte bij deze C/N dragen, de beste eerst: de kleinste bandbreedte, dan de meeste C/N-marge. Satellietmodi hebben een vrije symboolsnelheid: hun bandbreedte is wat de bitrate nodig heeft, hun capaciteit wat de hele bandbreedte zou dragen. De drempels zijn de ideale AWGN-waarden van de standaarden (geen implementatiemarge, faseruis of multipad): houd een paar dB achter de hand. De DVB-T2-bitrate is de ideale celcapaciteit (P1/P2-symbolen en signalering niet afgetrokken), dus de echte is een paar procent lager. DVB-T2 heeft een profiel: T2-Lite (EN 302 755 bijlage I, voor eenvoudige mobiele ontvangers) draagt hoogstens 4 Mbit/s per programma en voegt de coderates 1/3 en 2/5 toe, die geen C/N-waarde in de standaarden hebben en daarom nooit worden voorgesteld.
-T2-Lite does not allow these parameters (EN 302 755 annex I): no 1K or 32K FFT, no PP8, 16 200-bit FEC frames only, no code rate 4/5 or 5/6, no 256-QAM with 2/3 or 3/4.	T2-Lite staat deze parameters niet toe (EN 302 755 bijlage I): geen 1K- of 32K-FFT, geen PP8, alleen FEC-frames van 16 200 bit, geen coderate 4/5 of 5/6, geen 256-QAM met 2/3 of 3/4.
-The modes that would carry it have no C/N figure in the standards (T2-Lite code rates 1/3 and 2/5: TS 102 831 tables 44 and 45 start at 1/2), so they are not proposed.	De modi die het zouden dragen hebben geen C/N-waarde in de standaarden (T2-Lite-coderates 1/3 en 2/5: TS 102 831 tabellen 44 en 45 beginnen bij 1/2), dus worden ze niet voorgesteld.
-T2-Lite carries at most 4 Mbit/s for a programme (EN 302 755 annex I.10): lower the bitrate, or choose T2-Base.	T2-Lite draagt hoogstens 4 Mbit/s per programma (EN 302 755 bijlage I.10): verlaag de bitrate of kies T2-Base.
-A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to T2-Lite or Any.	Een coderate van alleen T2-Lite (EN 302 755 bijlage I, tabel I.1): zet het profiel op T2-Lite of Any.
 T2-Lite carries at most	T2-Lite draagt hoogstens
 The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.	De totale snelheid van de transportstream: video, audio, tabellen en nulpakketten die hem tot een constante snelheid opvullen. Houd hem op of onder de netto bitrate van de DVB-verbinding, bv. DVB-T 8 MHz, 64-QAM, coderate 2/3, guard-interval 1/4 draagt ongeveer 19,9 Mbit/s; QPSK 1/2 ongeveer 5 Mbit/s. Houd hem voor DVB-T2-Lite op of onder 4 Mbit/s, het meeste dat een T2-Lite-programma mag dragen (de zender meldt dan de exacte snelheid). Auto gebruikt de schatting rechts plus een kleine marge.
-Enjoying OnAir SDR? A star on GitHub helps others find it. Thank you!	Bevalt OnAir SDR? Een ster op GitHub helpt anderen het te vinden. Bedankt!
-Star on GitHub	Ster op GitHub
-Maybe later	Misschien later
-Don't ask again	Niet meer vragen
-Star reminder	Sterherinnering
-Now and then a small card asks if you would star OnAir SDR on GitHub. Off: it never shows. Nothing is sent anywhere.	Af en toe vraagt een kleine kaart of je OnAir SDR een ster op GitHub wilt geven. Uit: nooit getoond. Er wordt niets verzonden.
 Export this session	Deze sessie exporteren
 Export this session...	Deze sessie exporteren…
 One zip with the decoded log (CSV, KML, GPX), a list of your recordings, settings, the radio and a text summary. Good for forum posts and bug reports. Credentials and folders are never included.	Eén zip met het gedecodeerde logboek (CSV, KML, GPX), een lijst van je opnamen, instellingen, de radio en een tekstsamenvatting. Handig voor forumberichten en bugrapporten. Inloggegevens en mappen zitten er nooit in.
@@ -3658,10 +3486,8 @@ Set the gain by hand. Touching a gain turns Auto off.	Stel de versterking handma
 The radio's overall gain	De totale versterking van de radio
 The RF amplifier's gain (the radio sets it in 8 dB steps)	De versterking van de RF-versterker (de radio stelt die in stappen van 8 dB in)
 The baseband gain after the mixer (2 dB steps)	De basisbandversterking na de mixer (stappen van 2 dB)
-Corrections	Correcties
 DC spike	DC-piek
 What to do about the radio's own spike in the middle of the spectrum	Wat te doen met de eigen piek van de radio in het midden van het spectrum
-Antenna power	Antennevoeding
 GNSS antennas	GNSS-antennes
 Look for ANAN / OpenHPSDR radios on this computer's networks again	Zoek opnieuw naar ANAN- / OpenHPSDR-radio's op de netwerken van deze computer
 searching for ANAN / OpenHPSDR radios…	zoeken naar ANAN- / OpenHPSDR-radio's…
@@ -3717,8 +3543,6 @@ Hamlib + audio	Hamlib + audio
 Hamlib follows the rig's frequency and mode both ways; IQ or audio is captured at the sound card's rate.	Hamlib volgt de frequentie en modus van de zender in beide richtingen; IQ of audio wordt opgenomen met de snelheid van de geluidskaart.
 radio runs at %s	radio draait op %s
 The radio is running at %s; %s was asked for. The driver rounded the rate, or OnAir SDR runs the radio faster on purpose (offset tuning away from the DC spike, Decimate in OnAir SDR) and brings it back to the asked rate itself.	De radio draait op %s; gevraagd was %s. Het stuurprogramma heeft de snelheid afgerond, of OnAir SDR laat de radio bewust sneller draaien (afstemmen met verschuiving weg van de DC-piek, Decimeren in OnAir SDR) en brengt hem zelf terug naar de gevraagde snelheid.
-The radio's sample rate for this mode, remembered for this radio. The standard rate is the mode's own; tick Custom to choose any rate: the ones the radio lists, or a typed one that goes to the driver as it is. A rate the radio does not list, or below what the decoder needs, only gets a warning.	De samplefrequentie van de radio voor deze modus, onthouden voor deze radio. De standaardfrequentie is die van de modus zelf; vink Aangepast aan om elke frequentie te kiezen: de frequenties die de radio opgeeft, of een getypte die ongewijzigd naar het stuurprogramma gaat. Een frequentie die de radio niet opgeeft, of lager dan de decoder nodig heeft, geeft alleen een waarschuwing.
-Custom##srcustom	Aangepast##srcustom
 content	inhoud
 built-in	ingebouwd
 Built-in	Ingebouwd
@@ -3738,28 +3562,7 @@ Ignore DC spike	DC-piek negeren
 A notch at the recording's centre in front of the demodulator: the SDR's own DC spike / LO leakage does not reach the signal. The spectrum still shows the spike.	Een notch op het midden van de opname voor de demodulator: de eigen DC-piek / LO-lekkage van de SDR bereikt het signaal niet. Het spectrum toont de piek nog wel.
 Hamlib CAT	Hamlib CAT
 Frequency and mode go to the rig over the serial port. Set a sound card id when adding the rig for IQ or a speaker tap; leave it empty for CAT-only (silence IQ).	Frequentie en modus gaan naar de zender via de seriële poort. Stel bij het toevoegen van de zender een geluidskaart-id in voor IQ of een luidsprekeraftakking; laat dit leeg voor alleen CAT (stilte als IQ).
-Unified	Uniform
-Unified: the spectrum and waterfall stay on screen above the decoded views (F6 folds them)	Uniform: het spectrum en de waterval blijven boven de gedecodeerde weergaven in beeld (F6 klapt ze in)
-Look	Uiterlijk
-Dev A	Dev A
-Dev B	Dev B
-Studio	Studio
-Mono Pro	Mono Pro
-Daylight	Daglicht
-Talk to EchoLink stations, links, repeaters and conferences over the Internet	Praat via internet met EchoLink-stations, -verbindingen, repeaters en conferenties
-Packets of a mode in Wireshark: capture interface, pcapng files and GSMTAP	Pakketten van een modus in Wireshark: opnameinterface, pcapng-bestanden en GSMTAP
-An ESP32 board (with an nRF24L01+ module) on USB: receive nRF24 packets, Bluetooth LE and WiFi networks; transmit behind the Arm switch	Een ESP32-bord (met een nRF24L01+-module) via USB: ontvang nRF24-pakketten, Bluetooth LE- en WiFi-netwerken; zend achter de Arm-schakelaar
-Blind analysis of an unknown digital signal from the spectrum or a recording, stage by stage with confidences, a bit viewer and a Mode Builder export	Blinde analyse van een onbekend digitaal signaal uit het spectrum of een opname, stap voor stap met betrouwbaarheden, een bitviewer en een Mode Builder-export
-Build a decoder without code: describe the modulation, sync word, frame, FEC, CRC and fields, test it on a recording, add it to the mode list	Bouw een decoder zonder code: beschrijf de modulatie, syncwoord, frame, FEC, CRC en velden, test hem op een opname en voeg hem toe aan de moduslijst
-Make a transmit signal as a file: spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted	Maak een zendsignaal als bestand: spectrum, waterval, metingen en een decodercontrole. Geen radio, er wordt niets verzonden
-Encode a camera, a still picture or a video file with an overlay into an MPEG transport stream: a .ts file or a UDP / RTP stream (port 5000)	Codeer een camera, een stilstaand beeld of een videobestand met overlay naar een MPEG-transportstroom: een .ts-bestand of een UDP/RTP-stream (poort 5000)
-Send decoded events (aircraft, ships, APRS, pagers, sondes ...) to an MQTT broker, Home Assistant, a webhook or a JSON-lines file. Off until you set it up	Stuur gedecodeerde gebeurtenissen (vliegtuigen, schepen, APRS, pagers, sondes ...) naar een MQTT-broker, Home Assistant, een webhook of een JSON-lines-bestand. Uit tot je het instelt
-Finds SSB voice on the span and organises it into conversations you can just listen to: auto-listen, record, timeline	Vindt SSB-spraak in de band en ordent die in gesprekken waar je naar kunt luisteren: automatisch luisteren, opnemen, tijdlijn
-Reference data (frequency lists, airports, band plans): source, licence, your own files over the bundled ones, opt-in updates	Referentiegegevens (frequentielijsten, luchthavens, bandplannen): bron, licentie, je eigen bestanden boven de meegeleverde, updates alleen als je ze aanzet
 Design and model wire antennas: templates, impedance and SWR across a band, radiation pattern, optimiser, calculators	Ontwerp en modelleer draadantennes: sjablonen, impedantie en SWR over een band, stralingspatroon, optimalisatie, rekenmodules
-One box for a call sign, ICAO address, MMSI or frequency, across the history of every mode	Eén vak voor een roepnaam, ICAO-adres, MMSI of frequentie, over de geschiedenis van elke modus
-What your decodes show: who hears you, antenna pattern, APRS health, talkgroup busy hours, trunk load, automatic pages, overdue broadcasts	Wat je decodes laten zien: wie jou hoort, antennepatroon, APRS-status, drukke uren per talkgroup, trunkbelasting, automatische oproepen, achterstallige uitzendingen
-Your radios and antennas, entered once: modes pick the right ones and the mode list shows what can be received	Je radio's en antennes, één keer ingevoerd: modi kiezen de juiste en de modulijst toont wat ontvangen kan worden
 Verbose	Uitgebreid
 Adds USB transfer counts, bytes per second, stall restarts and frame times to the log.	Voegt USB-overdrachttellingen, bytes per seconde, herstarts bij vastlopen en beeldtijden toe aan het logboek.
 Save log...	Logboek opslaan...
@@ -3768,27 +3571,11 @@ load	laden
 The receiver is running; the word follows the mode's lock	De ontvanger draait; het woord volgt de vergrendeling van de modus
 A channel scan has the radio	Een kanaalscan gebruikt de radio
 The receiver is stopped: press Start (Space)	De ontvanger staat stil: druk op Start (Spatie)
-The listening frequency, to the hertz	De luisterfrequentie, tot op de hertz
 The time, as set in Settings > Time display	De tijd, zoals ingesteld bij Instellingen > Tijdweergave
-Timed jobs and satellite passes: tune the radio, record audio, IQ or the log, then put everything back	Geplande taken en satellietpassages: stem de radio af, neem audio, IQ of het logboek op en zet daarna alles terug
-Every recording in one list: search, play, trim, convert, tag, delete with undo, and a size budget per folder	Elke opname in één lijst: zoeken, afspelen, bijsnijden, converteren, labelen, verwijderen met ongedaan maken, en een groottebudget per map
 Blind analysis of an unknown digital signal: select it on the spectrum (Identify or Shift+drag) or load a recording	Blinde analyse van een onbekend digitaal signaal: selecteer het in het spectrum (Herkennen of Shift+slepen) of laad een opname
-Make a transmit signal as a file, with spectrum, waterfall, measurements and a decoder check. No radio, nothing is transmitted.	Maak een zendsignaal als bestand, met spectrum, waterval, metingen en een decodercontrole. Geen radio, er wordt niets verzonden.
-Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.	Blader door plug-ins uit het ondertekende register, installeer en werk ze bij. Er wordt niets opgehaald tot je erom vraagt.
 Where a transmitter can be received: predicted SNR on the map from power, frequency, time and the SNR you need. No terrain.	Waar een zender ontvangen kan worden: voorspelde SNR op de kaart op basis van vermogen, frequentie, tijd en de SNR die je nodig hebt. Geen terrein.
 Your own decryption keys for digital voice (P25, NXDN). Nothing is decrypted without a key you add.	Je eigen ontsleutelsleutels voor digitale spraak (P25, NXDN). Niets wordt ontsleuteld zonder een sleutel die je toevoegt.
 Measure this radio's frequency error (ppm) against an FM station, an ATSC pilot, a time-signal carrier, or by typing what you see	Meet de frequentiefout (ppm) van deze radio ten opzichte van een FM-zender, een ATSC-pilot, een tijdsignaaldrager, of door in te typen wat je ziet
-Screen arrangement	Schermindeling
-Try the new layout: the spectrum and waterfall stay on screen above the decoded views	Probeer de nieuwe indeling: het spectrum en de waterval blijven boven de gedecodeerde weergaven in beeld
-Fit panels to their content	Panelen passen bij hun inhoud
-The list on the right and the lower row take only the room they need: an empty row is hidden, a small plot moves beside the list, a list of a line or two becomes a strip over the spectrum. Off: the fixed sizes.	De lijst rechts en de onderste rij nemen alleen de ruimte die ze nodig hebben: een lege rij is verborgen, een klein plot schuift naast de lijst, een lijst van een of twee regels wordt een strook over het spectrum. Uit: de vaste formaten.
-Theme	Thema
-Colour scheme	Kleurenschema
-Dev A (graphite)	Dev A (grafiet)
-Dev B (terminal green)	Dev B (terminalgroen)
-Studio (slate, rounded)	Studio (leisteen, afgerond)
-Mono Pro (OLED, amber)	Mono Pro (OLED, amber)
-Daylight (light, blue)	Daglicht (licht, blauw)
 Controls (keys and mouse) ...	Bediening (toetsen en muis) ...
 What the mouse wheel, keys and extra mouse buttons do on the spectrum and waterfall: zoom, tune, pan, step size, shortcuts	Wat het muiswiel, de toetsen en extra muisknoppen doen op het spectrum en de waterval: zoomen, afstemmen, verschuiven, stapgrootte, sneltoetsen
 Power and system	Stroom en systeem
@@ -3801,25 +3588,15 @@ Save power when hidden: off	Stroom sparen als verborgen: uit
 Save power when hidden: on battery	Stroom sparen als verborgen: op batterij
 Save power when hidden: always	Stroom sparen als verborgen: altijd
 While the window is minimised or hidden: the spectrum and telemetry update a few times a second and scans wait. Decoding and audio go on.	Terwijl het venster geminimaliseerd of verborgen is: het spectrum en de telemetrie worden een paar keer per seconde bijgewerkt en scans wachten. Decoderen en audio gaan door.
-Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode	Terug naar de standaardinterface: de nieuwe interface met klassieke panelen, de zijbalkindeling, geen andocken, geen aanraakmodus
 Forgets the saved window positions of every mode and the sizes of the panels	Vergeet de opgeslagen vensterposities van elke modus en de formaten van de panelen
 Fill the display, hiding the taskbar (F11 or Alt+Enter). The same shortcut leaves it.	Vul het scherm en verberg de taakbalk (F11 of Alt+Enter). Dezelfde sneltoets verlaat het.
 Exit program	Programma afsluiten
 Browse all modes...	Alle modi bekijken...
 Modes shown...	Getoonde modi...
-Setup and lessons	Instellen en lessen
 Run setup again	Installatie opnieuw uitvoeren
-Continue the lessons	De lessen voortzetten
-Moved: use Signal check (was Checkup)	Verplaatst: gebruik Signaalcontrole (was Controle)
-Moved: use the (?) tips (was Concepts glossary)	Verplaatst: gebruik de (?)-tips (was Begrippenlijst)
-Guided tours	Rondleidingen
 This computer, the minimum requirements and which video and audio formats work here	Deze computer, de minimumeisen en welke video- en audioformaten hier werken
 Voice codecs	Spraakcodecs
 Voice monitor	Spraakmonitor
-Choose a mode...	Kies een modus...
-Record the radio signal (IQ)	Het radiosignaal opnemen (IQ)
-How far the listening frequency is from the radio's centre frequency	Hoe ver de luisterfrequentie van de middenfrequentie van de radio ligt
-The bandwidth of the mode's channel filter (Reset this mode puts the default back)	De bandbreedte van het kanaalfilter van de modus (Deze modus resetten zet de standaard terug)
 Ham voice	Amateurspraak
 Click: tune	Klik: afstemmen
 Amateur voice by the IARU band plan of your region: lower sideband below 10 MHz, upper sideband above (60 m upper), FM for the 10 m, 6 m, 2 m and 70 cm segments. A click tunes the segment's calling or middle frequency and sets the demodulator and filter. The segments are the IARU plans; your country's plan can be narrower. 30 m has no voice; 11 m is CB, not amateur. The region follows your locator (Ham setup, receiver position or setup location); choose it by hand under Advanced. See docs/ham-voice.md.	Amateurspraak volgens het IARU-bandplan van je regio: lower sideband onder 10 MHz, upper sideband erboven (60 m upper), FM voor de segmenten 10 m, 6 m, 2 m en 70 cm. Een klik stemt af op de roep- of middenfrequentie van het segment en zet de demodulator en het filter. De segmenten zijn de IARU-plannen; het plan van je land kan smaller zijn. 30 m heeft geen spraak; 11 m is CB, niet amateur. De regio volgt je locator (Ham-instelling, ontvangerpositie of instellingslocatie); kies hem zelf onder Geavanceerd. Zie docs/ham-voice.md.
@@ -3838,14 +3615,12 @@ Detector: auto	Detector: automatisch
 Synchronous	Synchroon
 Sync upper only	Alleen synchroon boven
 Sync lower only	Alleen synchroon onder
-Use the 4.0 layout	Gebruik de indeling van 4.0
 Auto from the band plan##gautom	Automatisch uit het bandplan##gautom
 Auto from the band plan	Automatisch uit het bandplan
 shortcuts	sneltoetsen
 Broadcast bands (AM)	Omroepbanden (AM)
 The demodulator and the filter: click to change them (also in the sidebar, and a right click on the VFO band)	De demodulator en het filter: klik om ze te wijzigen (ook in de zijbalk, en met rechtsklik op de VFO-band)
 Band: a press tunes the last frequency you had there, with its demodulator (PageUp / PageDown)	Band: een druk stemt af op de laatste frequentie die je daar had, met zijn demodulator (PageUp / PageDown)
-Record: click for the audio, Shift+click for the radio signal (IQ). R also records the audio.	Opnemen: klik voor de audio, Shift+klik voor het radiosignaal (IQ). R neemt ook de audio op.
 step	stap
 Tune to the stored A frequency (empty until stored). Shift-click stores the VFO frequency in A.	Stem af op de opgeslagen A-frequentie (leeg tot er een is opgeslagen). Shift-klik slaat de VFO-frequentie op in A.
 Tune to the stored B frequency (empty until stored). Shift-click stores the VFO frequency in B.	Stem af op de opgeslagen B-frequentie (leeg tot er een is opgeslagen). Shift-klik slaat de VFO-frequentie op in B.
@@ -3934,28 +3709,13 @@ Never|While receiving or recording|Always	Nooit|Terwijl ontvangen of opnemen|Alt
 Rich Presence: tell Discord which mode you listen to. Off until you turn it on.	Rich Presence: laat Discord zien welke modus je luistert. Uit tot je het aanzet.
 Show the frequency in Discord	Frequentie tonen in Discord
 Include the tuned frequency in the Discord status.	Neem de afgestelde frequentie op in de Discord-status.
-Colour palette	Kleurenpalet
-Terminal, Instrument, Mono, Dev A (graphite) or Dev B (terminal green).	Terminal, Instrument, Mono, Dev A (grafiet) of Dev B (terminalgroen).
-Simple layout	Eenvoudige lay-out
-Fewer menus: Listen, Decode, Record, Settings and Help, larger buttons, everything else under More. Off by default; nothing else changes.	Minder menu's: Luisteren, Decoderen, Opnemen, Instellingen en Help, grotere knoppen, al het andere onder Meer. Standaard uit; verder verandert er niets.
 Speak the interface (screen reader)	Interface voorlezen (schermlezer)
 Reduce motion	Beweging verminderen
-Indicators that pulse (the transmit lamp, the direction finder, the guided tour) stay steady instead.	Knipperende indicatoren (het zendlampje, de richtingzoeker, de rondleiding) blijven in plaats daarvan stil.
 Light or high contrast	Licht of hoog contrast
 Dark (default), light, or black/white/yellow high contrast.	Donker (standaard), licht, of zwart/wit/geel hoog contrast.
-Replace the accent colour of the interface.	Vervang de accentkleur van de interface.
-Layout of the interface	Indeling van de interface
-Sidebar (default), Scope, Tiles, Faceplate and the Scope variants, Panel.	Zijbalk (standaard), Scope, Tegels, Frontpaneel en de Scope-varianten, Paneel.
 Level, gain and S-meter bars: Bars (default) or Analogue dials, small moving-coil meters with a needle, a peak marker and coloured zones.	Niveau-, versterkings- en S-meterbalken: Balken (standaard) of Analoge wijzers, kleine draaispoelmeters met een naald, een piekmarkering en gekleurde zones.
 Bars|Analogue dials	Balken|Analoge wijzers
-Unified layout	Gecombineerde indeling
-Spectrum and waterfall stay above the decoded views instead of separate tabs.	Spectrum en waterval blijven boven de gedecodeerde weergaven staan in plaats van op aparte tabbladen.
-RX / TX / Ham / Scan buttons size	Grootte van de RX-, TX-, Ham- en Scan-knoppen
-Size of the big RX, TX, Ham and Scan buttons at the top. 1 is the default; smaller leaves more room.	Grootte van de grote RX-, TX-, Ham- en Scan-knoppen bovenaan. 1 is de standaard; kleiner geeft meer ruimte.
 Scale of all text and controls (also Ctrl+ and Ctrl-).	Schaal van alle tekst en bedieningselementen (ook Ctrl+ en Ctrl-).
-Font look	Lettertypelook
-Clean (default), Current or Compact.	Schoon (standaard), Huidig of Compact.
-Back to the new interface, Sidebar layout, no touch mode, no docking. Also Ctrl+Shift+M and View > Restore the default view.	Terug naar de nieuwe interface, zijbalklay-out, geen touchmodus, geen docking. Ook Ctrl+Shift+M en Weergave > Standaardweergave herstellen.
 Big buttons, an on-screen keypad and a full-screen mode picker for tablets.	Grote knoppen, een schermtoetsenbord en een schermvullende modiskiezer voor tablets.
 Touch control size	Grootte van bedieningselementen (touch)
 Height and padding of the touch interface's buttons, top bar and dock. Smaller leaves more room for the panels on small screens.	Hoogte en opvulling van de knoppen, de bovenbalk en het dock van de touch-interface. Kleiner geeft meer ruimte voor de panelen op kleine schermen.
@@ -3969,8 +3729,6 @@ ADS-B, Mode A/C and HFDL: aviation units (knots, feet, nautical miles) or metric
 Aviation (kt, ft, nm)|Metric	Luchtvaart (kt, ft, nm)|Metrisch
 Metric speed	Metrische snelheid
 km/h or m/s, when the aircraft units are metric.	km/u of m/s, wanneer de vliegtuigeenheden metrisch zijn.
-Previews of the looks	Voorbeelden van de looks
-Hover a colour palette, layout, font look, text size or waterfall colour map (in Settings and the View menu) to see a small picture of the interface with it. Nothing changes until you pick one.	Ga met de muis over een kleurenpalet, lay-out, lettertypelook, tekstgrootte of watervalkleurenkaart (in Instellingen en het menu Weergave) om een klein beeld van de interface ermee te zien. Er verandert niets totdat je kiest.
 Mouse wheel action	Actie van het muiswiel
 Without modifiers, choose whether the wheel tunes by the step on the VFO band and zooms elsewhere, always tunes, or always zooms. Ctrl and Shift retain their usual zoom actions.	Zonder modifiers kies je of het wiel per stap afstemt op de VFO-band en elders zoomt, altijd afstemt, of altijd zoomt. Ctrl en Shift behouden hun gebruikelijke zoomacties.
 tune on VFO band else zoom|tune only|zoom only	afstemmen op VFO-band anders zoomen|alleen afstemmen|alleen zoomen
@@ -4218,7 +3976,7 @@ The UDP output host, the update mirror and the map tile server are not shown in 
 Hide file paths	Bestandspaden verbergen
 The data folder path is not shown in Settings.	Het pad van de datamap wordt niet getoond in Instellingen.
 What leaves this computer	Wat deze computer verlaat
-The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (View > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	De updatecontrole (indien aan) stuurt één HTTPS-verzoek naar api.github.com, of naar je spiegel, met de header User-Agent: OnAir/<version>. GitHub ziet daardoor je IP-adres en de appversie, verder niets. De plug-inwinkel (Weergave > Plug-ins > Winkel) neemt alleen contact op met het register wanneer je op Vernieuwen drukt, de pagina van een plug-in opent of er een installeert: HTTPS-verzoeken naar het registeradres met de header User-Agent: OnAir-Store/<version>; die server ziet je IP-adres en de appversie, verder niets. Het sturen van je station naar de kaartserver en de Discord-status zijn opt-in en uit tot je ze aanzet. De live HFDL-lijst van grondstations (hieronder) staat uit tot je hem aanzet.
+The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (Advanced > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on. The HFDL live ground-station list (below) is off until you turn it on.	De updatecontrole (indien aan) stuurt één HTTPS-verzoek naar api.github.com, of naar je spiegel, met de header User-Agent: OnAir/<version>. GitHub ziet daardoor je IP-adres en de appversie, verder niets. De plug-inwinkel (Weergave > Plug-ins > Winkel) neemt alleen contact op met het register wanneer je op Vernieuwen drukt, de pagina van een plug-in opent of er een installeert: HTTPS-verzoeken naar het registeradres met de header User-Agent: OnAir-Store/<version>; die server ziet je IP-adres en de appversie, verder niets. Het sturen van je station naar de kaartserver en de Discord-status zijn opt-in en uit tot je ze aanzet. De live HFDL-lijst van grondstations (hieronder) staat uit tot je hem aanzet.
 Casting to a TV or speaker	Casten naar tv of speaker
 OnAir SDR looks for TVs, speakers and Chromecasts on your network only when you press Find devices in the Cast list: one search packet (SSDP or mDNS) goes to your local network, never to the Internet. Casting sends the playing service from this computer to that device on your own network, using an address with a secret key; nothing is uploaded.	OnAir SDR zoekt tv's, speakers en Chromecasts op je netwerk alleen wanneer je op Apparaten zoeken drukt in de castlijst: één zoekpakket (SSDP of mDNS) gaat naar je lokale netwerk, nooit naar internet. Casten stuurt de afspelende dienst van deze computer naar dat apparaat op je eigen netwerk, met een adres met een geheime sleutel; er wordt niets geüpload.
 Fetch online map tiles	Online kaarttegels ophalen
@@ -4374,7 +4132,7 @@ needs the ICAO address	vereist het ICAO-adres
 Flight	Vlucht
 Altitude	Hoogte
 From me	Van mij
-set my location (View > Map)	stel mijn locatie in (Beeld > Kaart)
+set my location (Decode > Map)	stel mijn locatie in (Beeld > Kaart)
 nearest	dichtstbijzijnde
 ICAO or IATA code, Enter. Empty: the nearest large or medium airport to the receiver.	ICAO- of IATA-code, Enter. Leeg: de dichtstbijzijnde grote of middelgrote luchthaven bij de ontvanger.
 Landed: came down near the field and reported the ground, or was lost low on the approach. Took off: from the ground (or first heard low) climbing out. Within 8 km, below 2000 ft above the field.	Geland: neergekomen bij het veld en op de grond gemeld, of laag op de nadering verloren. Opgestegen: vanaf de grond (of voor het eerst laag gehoord) klimmend. Binnen 8 km, onder 2000 ft boven het veld.
@@ -4623,7 +4381,6 @@ all four (159.400)	alle vier (159.400)
 One capture of %.1f Msps or more holds AIS 1, AIS 2 and the long-range channels 75 and 76 (message 27)	Eén opname van %.1f Msps of meer bevat AIS 1, AIS 2 en de langeafstandskanalen 75 en 76 (bericht 27)
 Hop: AIS 1 + 2 for 1 min, 75 + 76 for 3 min 20 s	Springen: AIS 1 + 2 gedurende 1 min, 75 + 76 gedurende 3 min 20 s
 For a radio that cannot hold all four channels: message 27 comes every 3 minutes, so a dwell a little longer than that hears every class A ship in range once	Voor een radio die niet alle vier kanalen aankan: bericht 27 komt elke 3 minuten, dus een verblijf iets langer dan dat hoort elk klasse A-schip binnen bereik één keer
-Satellite mode (Doppler +-4.5 kHz, collisions)	Satellietmodus (Doppler +-4,5 kHz, botsingen)
 For IQ received by a satellite in low earth orbit: wider channel filters, Doppler tracking, and decoding of bursts that land on top of each other (more CPU)	Voor IQ ontvangen van een satelliet in een lage baan: bredere kanaalfilters, Dopplervolging, en decoderen van bursts die op elkaar vallen (meer CPU)
 Vessels ever heard: %zu   today: %u, of them new: %u   farthest today: %.0f km	Ooit gehoorde schepen: %zu vandaag: %u, waarvan nieuw: %u verst vandaag: %.0f km
 Farthest ever: class A %.0f km (%s), class B %.0f km (%s), others %.0f km (%s)	Ooit verst: klasse A %.0f km (%s), klasse B %.0f km (%s), overige %.0f km (%s)
@@ -4707,7 +4464,7 @@ no A2 platform decoded yet	nog geen A2-platform gedecodeerd
 Last data	Laatste gegevens
 Burst frequencies of	Burst-frequenties van
 a PTT on the ground drifts slowly; one on a moving vehicle or aircraft shows its Doppler	een PTT op de grond drijft langzaam; een op een bewegend voertuig of vliegtuig toont zijn Doppler
-The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink.	De ontvanger staat op de uplink. Stem af op 465,9875 MHz (of kies hierboven Downlink) tijdens een MetOp-passage; de passageplanner (Gereedschap > Satellietpassages) toont MetOp-B / -C met de Argos-downlink.
+The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink.	De ontvanger staat op de uplink. Stem af op 465,9875 MHz (of kies hierboven Downlink) tijdens een MetOp-passage; de passageplanner (Gereedschap > Satellietpassages) toont MetOp-B / -C met de Argos-downlink.
 followed	gevolgd
 line over noise	lijn over ruis
 Bits	Bits
@@ -4890,7 +4647,6 @@ narrow	smal
 Frame structure only: this bearer type's tables are not published, or it is below the code's limit	Alleen framestructuur: de tabellen van dit bearer-type zijn niet gepubliceerd, of het ligt onder de limiet van de code
 What the network broadcasts	Wat het netwerk uitzendt
 Primary bearers announced	Aangekondigde primaire bearers
-System information	Systeeminformatie
 BGAN bearers	BGAN-bearers
 GMR-2 class carriers	GMR-2-klasse dragers
 FEC blocks good / bad	FEC-blokken goed / slecht
@@ -5013,7 +4769,10 @@ One WAV file per transmission, for every channel of the span: time, channel and 
 MDC-1200 is the 1200 bit/s data burst of Motorola radios that sends the unit ID when the key is pressed or released. Any FM carrier in the span is followed; the ID appears in the list below. FleetSync (Kenwood) has its own mode.	MDC-1200 is de 1200 bit/s-databurst van Motorola-radio's die het unit-ID stuurt bij het indrukken of loslaten van de zendtoets. Elke FM-drager in het bereik wordt gevolgd; het ID verschijnt in de lijst hieronder. FleetSync (Kenwood) heeft zijn eigen modus.
 FleetSync is the 1200 bit/s data burst of Kenwood radios that sends the fleet and unit number at the start of a transmission (FleetSync and FleetSync II). Any FM carrier in the span is followed; each burst appears in the list below. Only the fleet and unit number are decoded: the message type, status text and position bits of the burst are shown as raw words because their layout is not published.	FleetSync is de 1200 bit/s-databurst van Kenwood-radio's die het vloot- en unitnummer aan het begin van een uitzending stuurt (FleetSync en FleetSync II). Elke FM-drager in het bereik wordt gevolgd; elke burst verschijnt in de lijst hieronder. Alleen het vloot- en unitnummer worden gedecodeerd: het berichttype, de statustekst en de positiebits van de burst worden als ruwe woorden getoond, omdat hun indeling niet gepubliceerd is.
 Finds wireless microphone transmitters: wide FM carriers (about 40 to 200 kHz) in the UHF bands of your region, and narrow FM ones (25 kHz channels) in the VHF bands 169 - 171, 173.8 - 175.0 and 174 - 216 MHz. Pick a band to tune the radio to it. Click a candidate to listen. Many systems compress the audio (companding), which sounds harsh and breathing without the matching expander; digital systems show as wide carriers that are not FM.	Vindt draadloze microfoonzenders: brede FM-dragers (ongeveer 40 tot 200 kHz) in de UHF-banden van je regio, en smalle FM-dragers (25 kHz-kanalen) in de VHF-banden 169 - 171, 173,8 - 175,0 en 174 - 216 MHz. Kies een band om de ontvanger erop af te stemmen. Klik op een kandidaat om te luisteren. Veel systemen comprimeren de audio (companding), wat scherp en ademend klinkt zonder de bijbehorende expander; digitale systemen verschijnen als brede dragers die geen FM zijn.
-Automatic: the strongest open channel plays. Click a channel in the list to listen to it.	Automatisch: het sterkste open kanaal speelt. Klik op een kanaal in de lijst om het te beluisteren.
+Automatic: the tuned frequency plays when it is open, else the strongest open channel. Click a channel in the list to listen to it.	Automatisch: de afgestemde frequentie klinkt wanneer die open is, anders het sterkste open kanaal. Klik op een kanaal in de lijst om ernaar te luisteren.
+Automatic: the tuned frequency, else the strongest open channel	Automatisch: de afgestemde frequentie, anders het sterkste open kanaal
+DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md).	DMR-spraak heeft de AMBE+2-codec nodig die u zelf installeert (docs/CODECS.md).
+encrypted (silent)	versleuteld (stil)
 Listen on	Beluisteren op
 On the air at minutes	In de lucht op minuten
 past the hour (5 minute slots, UTC)	na het hele uur (sloten van 5 minuten, UTC)
@@ -5389,8 +5148,6 @@ TACAN radial	TACAN-radiaal
 Voice codec loaded	Spraakcodec geladen
 AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2-plug-in. Versleutelde gesprekken worden als ENC getoond en niet gedecodeerd.
 AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 via de mbelib die je hebt geïnstalleerd. Versleutelde gesprekken worden niet gedecodeerd.
-Voice codec missing	Spraakcodec ontbreekt
-DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged.	DMR gebruikt AMBE+2. Installeer de plug-in via de help. Gesprekken worden nog steeds gevonden en gelogd.
 Trunked system	Trunked-systeem
 Adjacent site	Naburige site
 rest channel	rustkanaal
@@ -5525,11 +5282,11 @@ Repeaters near me	Repeaters bij mij in de buurt
 Lists the repeaters closest to your position from a list you import. Clicking one tunes to it.	Toont de repeaters die het dichtst bij je positie liggen uit een lijst die je importeert. Klikken op één stemt erop af.
 Import list...	Lijst importeren...
 Download from Open Repeater	Downloaden van Open Repeater
-Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below.	Downloadt de repeaters binnen 300 km van je positie van openrepeater.org (CC0-gegevens) met je eigen API-sleutel (gratis account, 30 verzoeken per dag), en bewaart een kopie op deze computer. Heeft je positie (Beeld > Kaart) en de sleutel hieronder nodig.
+Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below.	Downloadt de repeaters binnen 300 km van je positie van openrepeater.org (CC0-gegevens) met je eigen API-sleutel (gratis account, 30 verzoeken per dag), en bewaart een kopie op deze computer. Heeft je positie (Beeld > Kaart) en de sleutel hieronder nodig.
 Open Repeater API key	Open Repeater API-sleutel
 Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled.	Repeaterdata: Open Repeater (openrepeater.org), CC0. Je sleutel en de lijst blijven op deze computer; er wordt niets meegeleverd.
 OnAir SDR ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer.	OnAir SDR levert geen repeaterlijst mee. Download er een van Open Repeater met je eigen gratis API-sleutel, of exporteer een CSV uit een repeaterdirectory die je gebruikt (kolommen voor de uitgangsfrequentie en de positie) en importeer die hier. Hij blijft op deze computer.
-Set your position (View > Map) to see the ones near you.	Stel je positie in (Beeld > Kaart) om de repeaters bij jou in de buurt te zien.
+Set your position (Decode > Map) to see the ones near you.	Stel je positie in (Beeld > Kaart) om de repeaters bij jou in de buurt te zien.
 None within 300 km in this list.	Geen binnen 300 km in deze lijst.
 Call	Roepnaam
 Transponders this network announces	Transponders die dit netwerk aankondigt
@@ -5838,7 +5595,6 @@ GPS	GPS
 GPS bytes after the fields	GPS-bytes na de velden
 Hex	Hex
 New picture	Nieuw beeld
-Steps through the memories marked 'Include in the memory scan' in this demodulator and stops while the squelch is open. A memory that needs another mode hands the scan to the Scanner window.	Loopt door de geheugens die in deze demodulator als 'Opnemen in geheugenscan' zijn gemarkeerd en stopt zolang de squelch open is. Een geheugen dat een andere modus nodig heeft, geeft de scan door aan het venster Scanner.
 Scan this band	Deze band scannen
 Steps through the band the VFO is in, from the band plan, at its channel spacing.	Loopt door de band waarin de VFO staat, volgens het bandplan, met de kanaalafstand.
 The VFO is not inside a band of the active band plan.	De VFO valt niet binnen een band van het actieve bandplan.
@@ -5849,22 +5605,15 @@ Marks this memory as the priority channel (one at a time): it is looked at every
 Resume delay: how long after the squelch closes the scan stays before moving on.	Hervatvertraging: hoe lang de scan na het sluiten van de squelch blijft staan voordat hij verdergaat.
 Squelch is off: the scan will not stop.	Squelch staat uit: de scan stopt niet.
 FFT size: bins in the spectrum. More is finer but costs more CPU; Auto follows the sample rate.	FFT-grootte: bins in het spectrum. Meer is fijner maar kost meer CPU; Auto volgt de samplefrequentie.
-averaging off	middeling uit
-averaging %.2f s	middeling %.2f s
 Time constant of the averaged spectrum line: longer is calmer	Tijdconstante van de gemiddelde spectrumlijn: langer is rustiger
-waterfall: max speed	waterval: maximale snelheid
-waterfall: %g rows/s	waterval: %g rijen/s
 max (a row a frame)	max (een rij per beeld)
 %g rows/s (CW, fast)	%g rijen/s (CW, snel)
 %g rows/s	%g rijen/s
 Waterfall speed. Slower rows hold a longer time in the picture; the Waterfall corner button has every rate, the detail and the export.	Snelheid van de waterval. Langzamere rijen blijven langer in beeld; de knop Waterval in de hoek bevat elke snelheid, het detail en de export.
-4.0 General layout	4.0 Algemene indeling
-Off: the General receiver goes back to the layout of 3.9 (the Listen tab). The same switch is in its Listen tab.	Uit: de algemene ontvanger keert terug naar de indeling van 3.9 (het tabblad Luisteren). Dezelfde schakelaar staat op zijn tabblad Luisteren.
-Output device and levels: the speaker settings button above	Uitvoerapparaat en niveaus: de knop met luidsprekerinstellingen hierboven
 Bookmarks	Bladwijzers
 Signals	Signalen
 MORE  receiver details, history, memories, second mode	MEER  ontvangerdetails, geschiedenis, geheugens, tweede modus
-Bandwidth lines use the free space beside each name and fade at neighbouring labels. Hover a name for its full bandwidth.	Bandbreedtelijnen gebruiken de vrije ruimte naast elke naam en vervagen bij naburige labels. Beweeg over een naam voor de volledige bandbreedte.
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.	Beweeg over een naam om zijn band te arceren. De naam van het afgestemde kanaal staat in de balk bovenaan zijn band.
 Bandwidth: %s	Bandbreedte: %s
 Identify: on###idbtn	Identificeren: aan###idbtn
 Identify###idbtn	Identificeren###idbtn
@@ -5891,14 +5640,8 @@ Each receiver uses CPU. The default is 3 on a computer with 8 cores or more, 2 o
 Notch (follows the tuning). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Notch (volgt de afstemming). Het spectrum toont het signaal na de notch, dus een drager eronder leest hier laag.
 Notch (stays at this RF frequency). The spectrum shows the signal after the notch, so a carrier under it reads low here.	Notch (blijft op deze RF-frequentie). Het spectrum toont het signaal na de notch, dus een drager eronder leest hier laag.
 Zoom	Zoom
-Frequency zoom (top = narrowest view, down to about 1 kHz)	Frequentiezoom (boven = smalste beeld, tot ongeveer 1 kHz)
-Max	Max
-Top of the dB range (higher = more vertical stretch)	Bovenkant van het dB-bereik (hoger = meer verticale rek)
-Min	Min
-Bottom of the dB range (raises or lowers the trace on screen)	Onderkant van het dB-bereik (verhoogt of verlaagt het spoor op het scherm)
 Keep the spectrum and waterfall ranges on the noise floor of the view (click again to stop following; moving Min or Max stops it too)	Houd de bereiken van spectrum en waterval op de ruisvloer van het beeld (klik opnieuw om te stoppen met volgen; Min of Max verplaatsen stopt het ook)
 The waterfall's colours. Navy heat (the default) and Blue green keep the noise floor dark with its texture; the auto range puts the floor where each palette reads best.	De kleuren van de waterval. Marineheet (de standaard) en Blauwgroen houden de ruisvloer donker met zijn textuur; het automatische bereik zet de vloer waar elk palet het best leest.
-Reads the same with the common colour blindnesses	Leest hetzelfde bij de gangbare kleurenblindheid
 Start from	Beginnen bij
 Add a stop	Een stop toevoegen
 Reset spectrum	Spectrum resetten
@@ -6510,7 +6253,6 @@ Remove after	Verwijder na
 Take an aircraft off the map and the list this long after its last transmission. Never keeps every aircraft.	Haal een vliegtuig zo lang na zijn laatste uitzending van de kaart en de lijst. Nooit houdt elk vliegtuig vast.
 Only aircraft with a position	Alleen vliegtuigen met een positie
 Nearby	In de buurt
-Band and channels	Band en kanalen
 Automatic (needs a start-of-message pattern)	Automatisch (heeft een startpatroon voor berichten nodig)
 2400 bit/s coded, short	2400 bit/s gecodeerd, kort
 1200 bit/s coded, short	1200 bit/s gecodeerd, kort
@@ -6658,7 +6400,7 @@ Pick a channel in the list on the right, or add a playlist or a stream address a
 Press the ? button for what is supported and where to find free public channels.	Druk op de ?-knop voor wat wordt ondersteund en waar u gratis openbare kanalen vindt.
 No channels yet. Add a playlist on the left.	Nog geen kanalen. Voeg links een afspeellijst toe.
 Set the receiver position (Settings) to see the satellites above you.	Stel de positie van de ontvanger in (Instellingen) om de satellieten boven u te zien.
-No Iridium elements in the TLE files: download them in View > Passes (the Iridium group), or paste them there.	Geen Iridium-elementen in de TLE-bestanden: download ze via Weergave > Passages (de Iridium-groep), of plak ze daar.
+No Iridium elements in the TLE files: download them in Receive > Passes (the Iridium group), or paste them there.	Geen Iridium-elementen in de TLE-bestanden: download ze via Weergave > Passages (de Iridium-groep), of plak ze daar.
 Iridium satellites above the horizon (grey: not heard, green: identified)	Iridium-satellieten boven de horizon (grijs: niet gehoord, groen: herkend)
 Receiver frequency error from the satellites:	Frequentiefout van de ontvanger uit de satellieten:
 The common offset between the measured and the predicted Doppler of the identified satellites: a free frequency calibration at 1.6 GHz.	De gemeenschappelijke afwijking tussen de gemeten en voorspelde Doppler van de herkende satellieten: een vrije frequentiekalibratie op 1,6 GHz.
@@ -6779,7 +6521,6 @@ Retrying connecting with server	Opnieuw verbinden met de server
 Map sharing paused while transmitting	Kaartdeling gepauzeerd tijdens zenden
 Send data to map server	Gegevens naar de kaartserver sturen
 The map is at map.on-air.dev	De kaart staat op map.on-air.dev
-Send decoded positions to the public map	Gedecodeerde posities naar de openbare kaart sturen
 connecting	verbinden
 retrying	opnieuw proberen
 Point antenna rotator	Antennerotator richten
@@ -6819,7 +6560,7 @@ Timeline	Tijdlijn
 about to start	begint zo
 in %d min	over %d min
 in %d h %d min	over %d u %d min
-Each station sends for ten minutes every four hours. Set your position (View > Map) to see the nearest ones and when they send.	Elk station zendt om de vier uur tien minuten. Stel uw positie in (Weergave > Kaart) om de dichtstbijzijnde te zien en wanneer ze zenden.
+Each station sends for ten minutes every four hours. Set your position (Decode > Map) to see the nearest ones and when they send.	Elk station zendt om de vier uur tien minuten. Stel uw positie in (Weergave > Kaart) om de dichtstbijzijnde te zien en wanneer ze zenden.
 No station on this frequency in the list.	Geen station op deze frequentie in de lijst.
 Next from your nearest stations: %s (%c), %s.	Volgende van uw dichtstbijzijnde stations: %s (%c), %s.
 Stations and times come from a community list and may be out of date. Range is usually about 400 nautical miles.	Stations en tijden komen uit een gemeenschapslijst en kunnen verouderd zijn. Het bereik is meestal ongeveer 400 zeemijl.
@@ -6882,7 +6623,6 @@ Skip the ones I have	Die ik al heb overslaan
 Replace mine with the file's	De mijne vervangen door die uit het bestand
 Fill in what mine is missing	Aanvullen wat bij mij ontbreekt
 Could not read 	Kon niet lezen 
-Reads OnAir SDR memories (JSON or CSV), SDR++ Frequency Manager, SDR# frequency lists, CHIRP CSV, plain frequency CSV files or 'frequency,name' lines. You see what is new and what you have already before anything is added.	Leest OnAir-geheugens (JSON of CSV), SDR++ Frequency Manager, SDR#-frequentielijsten, CHIRP-CSV, gewone frequentie-CSV-bestanden of regels 'frequentie,naam'. U ziet wat nieuw is en wat u al heeft voordat er iets wordt toegevoegd.
 Export as...	Exporteren als...
 Writes the memories of the lists that are switched on. CHIRP and SDR# files keep repeater offsets, tones and the demodulator; OnAir SDR files keep everything.	Schrijft de geheugens van de lijsten die aan staan. CHIRP- en SDR#-bestanden bewaren repeaterverschuivingen, tonen en de demodulator; OnAir-bestanden bewaren alles.
 lines had no frequency and are left out	regels hadden geen frequentie en worden weggelaten
@@ -6993,7 +6733,7 @@ Analysis bandwidth around the centre. A narrower one lowers the noise, a wider o
 Satellites seen in the GRAVES radar's reflection: lines that last longer than a meteor and sweep in Doppler, named from the bistatic Doppler curve of every satellite with known elements (Dijon to your location).	Satellieten gezien in de reflectie van de GRAVES-radar: lijnen die langer duren dan een meteoor en in Doppler bewegen, genoemd naar de bistatische Doppler-curve van elke satelliet met bekende elementen (Dijon tot uw locatie).
 echoes	echo's
 named	benoemd
-No orbital elements yet: open View > Passes once to download them.	Nog geen baanelementen: open één keer Weergave > Passages om ze te downloaden.
+No orbital elements yet: open Receive > Passes once to download them.	Nog geen baanelementen: open één keer Weergave > Passages om ze te downloaden.
 or a neighbour	of een buur
 NavIC L5, 1176.45 MHz. Needs an L5 antenna, and the satellites are receivable around India only. Checked on simulated signals only.	NavIC L5, 1176,45 MHz. Vereist een L5-antenne, en de satellieten zijn alleen rond India te ontvangen. Alleen gecontroleerd op gesimuleerde signalen.
 Subframes	Subframes
@@ -7110,7 +6850,7 @@ Version	Versie
 Status / updated	Status / bijgewerkt
 Actions	Acties
 Credit	Naamsvermelding
-View > Data packs	Weergave > Datapakketten
+Decode > Data and backup > Data packs	Weergave > Datapakketten
 Folder...	Map...
 Really reset	Echt resetten
 Back to the bundled data: 	Terug naar de meegeleverde gegevens: 
@@ -7129,7 +6869,7 @@ offline mode is on	offlinemodus staat aan
 Install	Installeren
 Ignored (address outside your sources):	Genegeerd (adres buiten uw bronnen):
 Manifest format (JSON): {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}	Manifestformaat (JSON): {"format":"onair-datasets-1","entries":[{"id","version","url","sha256","licence","size"}]}
-The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in View > Data packs.	De referentiegegevens die OnAir SDR gebruikt. Uw eigen bestand bovenop een dataset gaat voor op het meegeleverde (per sleutel bij lijsten), en Resetten naar meegeleverd verwijdert het weer. Kaarttegels, satellietelementen en stationslijsten die u downloadt staan in Weergave > Datapakketten.
+The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in Decode > Data and backup > Data packs.	De referentiegegevens die OnAir SDR gebruikt. Uw eigen bestand bovenop een dataset gaat voor op het meegeleverde (per sleutel bij lijsten), en Resetten naar meegeleverd verwijdert het weer. Kaarttegels, satellietelementen en stationslijsten die u downloadt staan in Weergave > Datapakketten.
 Credits and licences of every dataset: Help > Credits (THIRD_PARTY.md). Data you import stays on your computer.	Naamsvermeldingen en licenties van elke dataset: Help > Credits (THIRD_PARTY.md). Gegevens die u importeert, blijven op uw computer.
 Datasets	Datasets
 Huffman table loaded	Huffman-tabel geladen
@@ -7176,7 +6916,6 @@ POCSAG is the ITU-R M.584 / CCIR Radiopaging Code No. 1 (RPC1): the same signal,
 Selective call tones (CCIR / ZVEI / EEA / EIA / DZVEI...)	Selectieve oproeptonen (CCIR / ZVEI / EEA / EIA / DZVEI...)
 Also decode five-tone sequential calls (CCIR, ZVEI1/2, EEA, EIA, DZVEI) on the same channel audio, alongside POCSAG and FLEX. They appear in the table with the standard in the Protocol column and the digits as the message.	Decodeer ook vijftoon-opeenvolgende oproepen (CCIR, ZVEI1/2, EEA, EIA, DZVEI) op dezelfde kanaalaudio, naast POCSAG en FLEX. Ze verschijnen in de tabel met de standaard in de kolom Protocol en de cijfers als bericht.
 Hide automatic pages	Automatische pagina's verbergen
-Hides the capcodes that send the same text at a steady pace (test and keep-alive pages), as found in View > Insights > Pagers.	Verbergt de capcodes die in een vast tempo dezelfde tekst sturen (test- en keep-alive-pagina's), zoals gevonden in Weergave > Inzichten > Pagers.
 Combine repeats	Herhalingen combineren
 Networks send a page more than once. When a copy has code words the error correction cannot repair, the same words from an earlier copy of the same page are used, so the message comes out complete. Pages made this way are marked.	Netwerken sturen een pagina vaker dan één keer. Wanneer een kopie codewoorden heeft die de foutcorrectie niet kan herstellen, worden dezelfde woorden uit een eerdere kopie van dezelfde pagina gebruikt, zodat het bericht compleet wordt. Pagina's die zo zijn gemaakt, worden gemarkeerd.
 Repair text	Tekst herstellen
@@ -7255,9 +6994,6 @@ Remove CTCSS/DCS tone	CTCSS/DCS-toon verwijderen
 Cuts the sub-audible tone (CTCSS 67 to 254 Hz, DCS) that two-way radios send under the voice, with a steep 300 Hz high-pass like the radios use. Leave it off for music.	Snijdt de subhoorbare toon (CTCSS 67 tot 254 Hz, DCS) weg die portofoons onder de spraak sturen, met een steil hoogdoorlaatfilter van 300 Hz zoals de radio's gebruiken. Laat hem uit voor muziek.
 %.0f Hz  (click: put the notch here)	%.0f Hz  (klik: zet de notch hier)
 Stop recording	Opnemen stoppen
-Record audio (WAV)	Audio opnemen (WAV)
-only while the squelch is open	alleen terwijl de squelch open is
-Nothing is written to the recording while the squelch holds the sound off.	Er wordt niets in de opname geschreven terwijl de squelch het geluid uithoudt.
 Swap L/R	L/R omwisselen
 Left only	Alleen links
 Right only	Alleen rechts
@@ -7268,7 +7004,6 @@ DCS code	DCS-code
 Flat	Vlak
 Voice	Spraak
 Music	Muziek
-Audio: squelch, filters, EQ, notch, AGC, output ...  (Alt+Up / Alt+Down: volume, Alt+M: mute)	Audio: squelch, filters, EQ, notch, AGC, uitgang ...  (Alt+Omhoog / Alt+Omlaag: volume, Alt+M: dempen)
 settings are kept for this mode	instellingen worden bewaard voor deze modus
 Audio control on	Audiobesturing aan
 Switches the whole chain below. Off: the sound is exactly as the mode makes it.	Schakelt de hele keten hieronder. Uit: het geluid is precies zoals de modus het maakt.
@@ -7287,8 +7022,6 @@ Low-pass	Laagdoorlaat
 Audio bandwidth: AM 100-5000, NFM 300-3000, SSB 300-2700 Hz (already set for each kind of mode)	Audiobandbreedte: AM 100-5000, NFM 300-3000, SSB 300-2700 Hz (al ingesteld voor elk soort modus)
 Equalizer	Equalizer
 Notch	Notch
-Finds a steady whistle and cuts it, following it as it drifts (an adaptive line enhancer).	Zoekt een vaste fluittoon en snijdt die weg, en volgt hem terwijl hij afdrijft (een adaptieve lijnversterker).
-cutting about %.0f Hz	snijdt ongeveer %.0f Hz weg
 De-emphasis	De-emphasis
 Leave off unless the mode does not de-emphasise by itself (FM broadcast: 50 us Europe, 75 us Americas).	Laat uit tenzij de modus zelf niet de-emphasis toepast (FM-omroep: 50 us Europa, 75 us Amerika).
 gain now %+.1f dB (no boost of the noise between transmissions)	versterking nu %+.1f dB (geen versterking van de ruis tussen zendingen)
@@ -7296,7 +7029,6 @@ clarifier %+.0f Hz	clarifier %+.0f Hz
 Shifts the whole sound up or down, for a single-sideband station that is a little off tune.	Verschuift het hele geluid omhoog of omlaag, voor een single-sideband-station dat iets naast de juiste afstemming zit.
 CW tone %.0f Hz	CW-toon %.0f Hz
 The pitch of the CW tone you hear. The receiver makes 700 Hz; this moves it.	De toonhoogte van de CW-toon die u hoort. De ontvanger maakt 700 Hz; dit verschuift hem.
-Noise reduction (spectral gating) is in Audio cleanup, the button next to this one.	Ruisreductie (spectrale poort) staat bij Audio-opschoning, de knop naast deze.
 not found: using the default	niet gevonden: de standaard wordt gebruikt
 Remembered for this mode; used the next time the mode's sound starts. A device that is gone falls back to the default.	Onthouden voor deze modus; wordt gebruikt de volgende keer dat het geluid van de modus start. Een apparaat dat weg is, valt terug op de standaard.
 latency %.0f ms	latentie %.0f ms
@@ -7304,7 +7036,6 @@ Sound queued before playback starts. Lower: less delay, but more risk of dropout
 Output rate: the mode's own (48 kHz); the system converts it.	Uitvoersnelheid: die van de modus zelf (48 kHz); het systeem zet hem om.
 solo	solo
 Solo: only this receiver's sound plays, the others are muted.	Solo: alleen het geluid van deze ontvanger speelt, de rest is gedempt.
-mute	dempen
 Reset audio to defaults	Audio resetten naar standaard
 CLIP	CLIP
 ADC headroom %.1f dB (target %.0f dB): the robust peak is that far below full scale	ADC-marge %.1f dB (doel %.0f dB): de robuuste piek ligt zo ver onder vol bereik
@@ -7386,3 +7117,68 @@ RadioReference...	RadioReference...
 Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.	Save the list from radioreferenceuk.co.uk as a CSV file, then load it here.
 User name	User name
 ZIP code	ZIP code
+Transverter offset	Transverteroffset
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.	De radio zendt op de getoonde frequentie min deze offset, voor een transverter of up-converter achter de radio. 0: geen wijziging.
+radio transmits at %.6f MHz	radio zendt op %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.	De radio zou op %.6f MHz moeten zenden, en dat kan niet. Controleer de frequentie en de transverteroffset.
+Known frequencies	Bekende frequenties
+Scan hits	Scantreffers
+Signals in view	Signalen in beeld
+Data and backup	Gegevens en back-up
+Signal generators	Signaalgeneratoren
+Open in another mode	Openen in een andere modus
+Record on decode	Opnemen bij decodering
+Survey	Overzicht
+Schedule	Planning
+Uses	Gebruikt
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)	Geluidsinstellingen (Alt+Omhoog / Alt+Omlaag: volume, Alt+M: dempen)
+Averaging	Middeling
+Choose a mode (M)	Kies een modus (M)
+Hide the spectrum and waterfall (F6)	Spectrum en waterval verbergen (F6)
+Show the spectrum and waterfall (F6)	Spectrum en waterval tonen (F6)
+Search: ft8, 1090, pager	Zoeken: ft8, 1090, pager
+Spectrum dB	Spectrum dB
+Waterfall dB	Waterval dB
+Tools	Hulpmiddelen
+The memory this program uses now	Het geheugen dat dit programma nu gebruikt
+Back to the default interface: no workspace, no docking, no touch mode	Terug naar de standaardinterface: geen werkruimte, geen docking, geen aanraakmodus
+Capture width	Opnamebreedte
+Clear all decoded data...	Alle gedecodeerde gegevens wissen...
+Empties the decoded lists of every mode, on every open receiver. Asks first.	Leegt de gedecodeerde lijsten van elke modus op elke open ontvanger. Vraagt eerst om bevestiging.
+Frequency zoom (right = narrowest view, down to about 1 kHz). The wheel over the spectrum zooms too.	Frequentiezoom (rechts = smalste weergave, tot ongeveer 1 kHz). Het muiswiel boven het spectrum zoomt ook.
+How much spectrum the radio captures around the frequency. Auto is the mode's own width.	Hoeveel spectrum de radio rond de frequentie opneemt. Auto is de eigen breedte van de modus.
+Bottom and top of the level scale (drag)	Onder- en bovenkant van de niveauschaal (slepen)
+It also reads the PDF of the German Frequenzplan, downloaded from the Bundesnetzagentur.	Leest ook de pdf van het Duitse Frequenzplan, gedownload van de Bundesnetzagentur.
+Close the details	Details sluiten
+Satellite mode	Satellietmodus
+extended carriers	uitgebreide draaggolven
+tone reservation	toonreservering
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).	DVB-T2-modus met uitgebreide draaggolven: een paar draaggolven meer aan de randen van het kanaal (8K, 16K en 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.	DVB-T2-toonreservering: gereserveerde draaggolven die de pieken van het signaal verlagen (PAPR). De ontvanger slaat ze over.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.	Aan: het testsignaal is DVB-T van de eerste generatie. Uit: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.	Tot nu toe %d lijnen. Het beeld groeit naar beneden terwijl de satelliet overkomt; een hele overgang is een paar duizend lijnen.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.	Uw positie is nog niet ingesteld (0, 0). Kaarten, overgangen en afstanden hebben die nodig: typ hieronder uw locator of coördinaten.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.	Nog geen kanalen. Druk op Snelle scan starten (het bereik links) of Hele bereik; elk kanaal dat in twee sweeps is gezien, staat hier.
+Scanning. A channel is listed here once it was seen in two sweeps.	Bezig met scannen. Een kanaal verschijnt hier zodra het in twee sweeps is gezien.
+not in an amateur band: pick one in the band bar below	niet in een amateurband: kies er een in de bandbalk hieronder
+Reset this mode	Deze modus herstellen
+No stations yet: run the band scan.	Nog geen zenders: voer de bandscan uit.
+excellent	uitstekend
+fair	redelijk
+poor	slecht
+Traffic	Verkeer
+RDS	RDS
+ACARS and VDL2 aggregators	ACARS- en VDL2-aggregators
+FlightDeck (ACARS and VDL2)	FlightDeck (ACARS en VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.	Stuurt de ACARS- en VDL2-berichten die u decodeert naar FlightDeck (acars.tryflightdeck.com). Dit gebruikt de ACARS- en VDL2-feeds van het tabblad Programma's, dus die gaan niet naar een lokaal programma zolang dit aan staat.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.	FlightDeck neemt ADS-B alleen aan via zijn ADSB.im-feeder, en luchtverkeersleidingsaudio via zijn eigen ontvangeropstelling.
+Standards	Standaarden
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.	Kies welke vijftoonstandaarden worden gedecodeerd. Zet de standaarden uit die bij u niet worden gebruikt: spraak op een lokale FM-repeater kan als EIA-oproepen worden gelezen.
+Hear the signal	Het signaal beluisteren
+Stop hearing the signal	Stoppen met het signaal beluisteren
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)	Wist alle eerdere gegevens: de gedecodeerde lijsten van elke modus, op elke open ontvanger (vraagt eerst)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.	Leegt de gedecodeerde lijsten van deze modus. 'Alles wissen', rechts in de menubalk, leegt elke modus.
+Record TV	TV opnemen
+Separate files	Aparte bestanden
+One file with both	Eén bestand met beide
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Slaat het ontvangen beeld en geluid op. Het beeld is MPEG-2 in een .mkv-bestand; het geluid is WAV of FLAC zoals gekozen naast Audio opnemen.

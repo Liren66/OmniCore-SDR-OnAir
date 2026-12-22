@@ -34,7 +34,9 @@ def rpaths(path):
 SEARCH = []
 if os.environ.get("ONAIR_RTLSDR_FRAMEWORK"):
     SEARCH.append(os.environ["ONAIR_RTLSDR_FRAMEWORK"])
-SEARCH += ["/opt/homebrew/lib", "/usr/local/lib", "/opt/homebrew/opt"]
+# ONAIR_BREW_PREFIX (make_dmg.sh, x86_64 compiled on Apple Silicon): only that Homebrew, never the other architecture's libraries
+BREW = [os.environ["ONAIR_BREW_PREFIX"]] if os.environ.get("ONAIR_BREW_PREFIX") else ["/opt/homebrew", "/usr/local"]
+SEARCH += [b + "/lib" for b in BREW] + [b + "/opt" for b in BREW if b == "/opt/homebrew" or len(BREW) == 1]
 def resolve(dep, owner):
     d = os.path.dirname(owner)
     if dep.startswith("@loader_path/"):
@@ -77,7 +79,7 @@ OPTIONAL = {"iio": "ADI's libiio package (github.com/analogdevicesinc/libiio/rel
 allow_missing = os.environ.get("ONAIR_ALLOW_MISSING_RADIO_LIBS") == "1"
 links = []
 missing = []
-HOMEBREW_LIB = [p for p in ("/opt/homebrew/lib", "/usr/local/lib") if os.path.isdir(p)]
+HOMEBREW_LIB = [p for p in (b + "/lib" for b in BREW) if os.path.isdir(p)]
 for stem in list(REQUIRED) + list(OPTIONAL):
     found = False
     for d in HOMEBREW_LIB:

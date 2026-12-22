@@ -1,7 +1,6 @@
 # Transmit in 4.0: parameters, the flow, the tests
 
-Branch `feat40-tx`. Owner's request: the transmit UI, the way you select and transmit, and the per-mode options were poor, and some options did
-nothing. This document has the audit of 3.9, the parameter table that replaced the hand-written panels, the new transmit flow and the tests.
+This document has the audit of 3.9, the parameter table that replaced the hand-written panels, the new transmit flow and the tests.
 
 Everything below was checked on generated signals in memory (the TX generators into the RX decoders, or the generated IQ compared). Nothing was
 transmitted on the air.
@@ -70,8 +69,9 @@ values remembered per mode and the hand-over to the generator need no per-mode c
 | ATSC, DTMB, DVB-C | S TS file, multiplex; A the generator's own settings (test-scene widget) |
 | ATSC 3.0, HD Radio, CDR, TETRA, NFC | nothing to type (note); output rows |
 | Analog TV | S picture source, ident (ONAIR TEST), sound carrier; A system (B/G), colour (usual), test picture (card) |
+| Amateur TV (analog) | S kind of signal (FM-ATV), picture source, callsign on the card, sound, lines (625 PAL); A colour (on), video deviation (7 MHz), sound subcarrier (6.5 MHz), video pre-emphasis (on), picture format, test picture |
 | DAB | S ensemble name, service names |
-| DRM | S station label, text message |
+| DRM | S station label, text message, audio input (microphone, WAV / MP3 file, test sound, silence), robustness mode A-E; A bandwidth 4.5-20 kHz (C and D: 10 or 20 kHz), 64 / 16-QAM, protection level, long / short interleaving, audio rate 24 / 12 kHz, test sound, service ID, language, programme type, slide show picture (5.2) |
 | FT8, FT4, FT2, JT65, JT9, Q65, FST4, MSK144 | S callsign, grid, message (CQ / report / free text), to (report), text (free text, 13 characters); A audio frequency (1500 Hz), sideband (USB) |
 | WSPR | S callsign, grid, power (37 dBm); A audio frequency, sideband |
 | RTTY | S text; A speed (45.45 Bd), shift (170 Hz), mark tone (2125 Hz), reverse (off), sideband (USB) |
@@ -165,3 +165,22 @@ arm / transmit / stop, and draw the flow, What to send, Advanced and the preview
 - The existing `tx` round trips (sessions, fake Pluto and Soapy radios) still pass.
 
 Simulated only. A row "changes the signal" means the generated IQ differs; whether a receiver decodes the change is the loop-back tests' job.
+
+## AM stereo transmitter (C-QUAM, 5.2)
+
+The AM stereo (C-QUAM) mode sends the microphone or a sound file in stereo, or test tones (left 440 Hz, right 660 Hz, or one side only),
+on one AM carrier. The envelope is exactly 1 + L + R, so an ordinary AM radio hears the mono sum without distortion; L - R rides in the
+carrier's phase, with the 25 Hz pilot that switches a C-QUAM receiver to stereo. Settings: stereo or plain AM, modulation depth (90 % by
+default, up to 125 % on positive peaks), audio bandwidth (4.5 kHz for 9 kHz channels, up to 10 kHz for the NRSC 10 kHz plan) and the
+pilot level (0 sends no pilot). OnAir's own C-QUAM receiver decodes it (tests/cquam/test_cquam_tx.cpp).
+
+## DRM transmitter (5.2)
+
+DRM sends live sound: the audio input of the panel (microphone or a WAV / MP3 file) is mixed to mono, filtered and coded by OnAir's own AAC-LC
+encoder (`core/src/drm/drm_aacenc.cpp`, 12 or 24 kHz, the 960 transform of DRM), so no codec has to be installed. The test tone setting
+sends the built-in melody, a 1 kHz tone or silence. The whole channel coding of ES 201 980 is in the rows: robustness mode A to D and E
+(DRM+, 100 kHz, VHF), the bandwidth, 64 or 16-QAM (DRM+ 16 or 4-QAM), the protection level and the time interleaving. The SDC carries
+the label, the service ID, the language, the programme type and the time (UTC). A JPEG or PNG of up to 50 kB goes out again and again as a
+MOT slide show beside the sound (modes A to D, 3.6 kbit/s). A combination with no room for the sound sends the usual signal (mode B, 10 kHz,
+64-QAM) and the panel says why. xHE-AAC is not made here: OnAir ships no xHE-AAC encoder. Test: `tests/drm/test_drm_txlive.cpp` (a tone through
+the encoder, transmitter and receiver comes out as the same tone; the slide show is announced).

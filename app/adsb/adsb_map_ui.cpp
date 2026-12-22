@@ -8,6 +8,7 @@
 #include "map/pos_predict.h"
 #include "adsb_acars.h"
 #include "trail_draw.h"
+#include "rotorcraft.h"
 #include "ui/kit/kit.h"
 #include "gfx/render_caps.h"
 
@@ -111,6 +112,9 @@ ImU32 altColour(const AdsbAircraft& ac, float alpha = 1.f) {
     return IM_COL32(c.r, c.g, c.b, (int)(255 * alpha));
 }
 
+// the outline of an aircraft icon: white when selected, else a faint dark edge
+ImU32 iconEdge(bool outline) { return outline ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150); }
+
 // an airliner seen from above, nose to the heading
 void drawPlane(ImDrawList* dl, ImVec2 c, float headingDeg, float r, ImU32 fill, bool outline) {
     static const float pts[][2] = {{0, -1}, {0.09f, -0.75f}, {0.10f, -0.15f}, {1.0f, 0.30f}, {1.0f, 0.46f}, {0.10f, 0.22f}, {0.09f, 0.68f}, {0.40f, 0.90f}, {0.40f, 1.0f}, {0, 0.92f},
@@ -120,7 +124,27 @@ void drawPlane(ImDrawList* dl, ImVec2 c, float headingDeg, float r, ImU32 fill, 
     ImVec2 q[18];
     for (int i = 0; i < n; i++) q[i] = ImVec2(c.x + (pts[i][0] * ch - pts[i][1] * sh) * r, c.y + (pts[i][0] * sh + pts[i][1] * ch) * r);
     dl->AddConcavePolyFilled(q, n, fill);
-    dl->AddPolyline(q, n, outline ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 150), ImDrawFlags_Closed, outline ? 1.6f : 1.f);
+    dl->AddPolyline(q, n, iconEdge(outline), ImDrawFlags_Closed, outline ? 1.6f : 1.f);
+}
+
+// #958: a helicopter seen from above (emitter category A7, rotorcraft): the cabin, the tail boom to the back and the rotor disc's two blades
+void drawHeli(ImDrawList* dl, ImVec2 c, float headingDeg, float r, ImU32 fill, bool outline) {
+    const float h = headingDeg * (float)M_PI / 180.f, ch = std::cos(h), sh = std::sin(h);
+    auto at = [&](float x, float y) { return ImVec2(c.x + (x * ch - y * sh) * r, c.y + (x * sh + y * ch) * r); };
+    const ImU32 edge = iconEdge(outline);
+    const float ew = outline ? 1.6f : 1.f;
+    const ImVec2 boom[] = {at(-0.09f, 0.25f), at(0.09f, 0.25f), at(0.06f, 1.0f), at(-0.06f, 1.0f)};
+    dl->AddConvexPolyFilled(boom, 4, fill);
+    dl->AddPolyline(boom, 4, edge, ImDrawFlags_Closed, ew);
+    dl->AddLine(at(-0.28f, 0.95f), at(0.28f, 0.95f), fill, 2.2f * r / 12.f);   // tail rotor
+    const ImVec2 cab = at(0, -0.05f);
+    dl->AddCircleFilled(cab, 0.38f * r, fill);
+    dl->AddCircle(cab, 0.38f * r, edge, 0, ew);
+    const float bw = std::max(1.5f, 2.0f * r / 12.f);   // the two blades, at 45 degrees to the heading
+    dl->AddLine(at(-0.75f, -0.80f), at(0.75f, 0.70f), edge, bw + 1.2f);
+    dl->AddLine(at(0.75f, -0.80f), at(-0.75f, 0.70f), edge, bw + 1.2f);
+    dl->AddLine(at(-0.75f, -0.80f), at(0.75f, 0.70f), fill, bw);
+    dl->AddLine(at(0.75f, -0.80f), at(-0.75f, 0.70f), fill, bw);
 }
 
 // The antenna position is not where the receiver is (still the placeholder, or typed wrong): every aircraft with a position is further
@@ -252,7 +276,8 @@ static void drawAircraft(ImDrawList* dl, const AdsbTelemetry& t, ImVec2 p0, ImVe
                 const float h = hd * (float)M_PI / 180.f, s = std::sin(h), c = std::cos(h);
                 auto rot = [&](float x, float y) { return ImVec2(q.x + (x * c - y * s) * r, q.y + (x * s + y * c) * r); };
                 dl->AddTriangleFilled(rot(0, -1), rot(0.7f, 0.8f), rot(-0.7f, 0.8f), fill);
-            } else drawPlane(dl, q, hd, r, fill, sel);
+            } else if (rotor::isRotorcraft(ac.category, ac.category.empty() && !(ac.icao >> 24) ? dbTypeOf(ac.icao) : std::string())) drawHeli(dl, q, hd, r, fill, sel);   // rotorcraft (#958): category A7, or with none the database type
+            else drawPlane(dl, q, hd, r, fill, sel);
         }
         if (est && !lite) { pospred::drawPredictionMarks(dl, pe, q, fill, gPred.ellipses); pospred::hoverTooltip(pe, q); }
         if (ac.trust >= 0 && ac.trust < 80) dl->AddCircle(q, 16.f * gUi, ac.trust < 50 ? IM_COL32(235, 70, 70, 230) : IM_COL32(240, 180, 60, 200), 0, 1.5f * gUi);   // doubtful: ring, the reasons are in the readout
@@ -433,8 +458,8 @@ void mapView(App& a, ImVec2 size) {
 bool adsbFullMap(App& a, ImVec2 disp) {
     if (!S.full) return false;
     if (modeUi(a.family) != &kAdsbUi && modeUi(a.family) != &kModeAcUi) { S.full = false; return false; }   // Mode A/C draws this map too (#235: its full screen button did nothing)
-    // the map or radar whose button was pressed, not the ADS-B screen's own view: the Simple view's map pane and Mode A/C show the map while that
-    // view is on the Live table (its default), and taking it made their button do nothing (#442 for Mode A/C, #521 for the Simple view)
+    // the map or radar whose button was pressed, not the ADS-B screen's own view: the map pane and Mode A/C show the map while that
+    // view is on the Live table (its default), and taking it made their button do nothing (#442 for Mode A/C, #521)
     const int view = S.fullView == 2 ? 2 : 0;
     if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { S.full = false; return false; }
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -448,9 +473,9 @@ bool adsbFullMap(App& a, ImVec2 disp) {
     ImGui::Dummy(ImVec2(0, 0));   // the view leaves the cursor at the bottom edge: an item there so ImGui does not take it as growing the window
     ImGui::End();
     if (S.sel != 0xFFFFFFFFu) {   // the selected aircraft's readout (same as the side pane), as a panel on the right (#235)
-        const float w = std::min(disp.x * 0.45f, 330.f * gUi);
-        ImGui::SetNextWindowPos(ImVec2(disp.x - w - 8 * gUi, 8 * gUi));
-        ImGui::SetNextWindowSize(ImVec2(w, disp.y - 16 * gUi));
+        const float w = std::min(disp.x * 0.45f, 330.f * gUi), top = ImGui::GetFrameHeight() + 16 * gUi;   // under the map's buttons (Exit full screen), as kit::overlayPanel
+        ImGui::SetNextWindowPos(ImVec2(disp.x - w - 8 * gUi, top));
+        ImGui::SetNextWindowSize(ImVec2(w, disp.y - top - 8 * gUi));
         ImGui::SetNextWindowBgAlpha(0.88f);
         ImGui::Begin("##adsbfulldet", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
         detail(a);

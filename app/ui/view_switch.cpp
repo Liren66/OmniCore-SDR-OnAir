@@ -7,7 +7,7 @@ View currentView() {
     bool& tx = txViewFlag();
     bool& ham = hamViewFlag();
     bool& scan = scanViewFlag();
-    if (tx) { ham = false; scan = false; return View::Tx; }
+    if (tx) { ham = scan = false; return View::Tx; }
     if (ham) { scan = false; return View::Ham; }
     return scan ? View::Scan : View::Rx;
 }

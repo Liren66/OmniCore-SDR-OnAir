@@ -5,6 +5,7 @@
 // test signal through white noise (and a carrier / clock error) into a fresh receiver, seeded trials: the fraction of the clean run's units decoded must
 // reach `need` (the 3.9 receiver is below it), and noise alone must give nothing. Simulated signals only.
 #include "sens_modes_d.h"
+#include <random>
 #include <cstdio>
 #include <cstring>
 #include <string>

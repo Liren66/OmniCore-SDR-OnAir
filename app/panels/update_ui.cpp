@@ -9,6 +9,8 @@
 #include "../state/receivers.h"
 #include "supporters_data.h"
 #include <ctime>
+#include "../ext/extension.h"
+#include "dect2/common/version.h"
 
 namespace {
 Updater& U(App& a) {
@@ -101,11 +103,11 @@ void updateButton(App& a) {
     ImVec4 col(0.62f, 0.68f, 0.75f, 1);
     switch (st.phase) {
     case Updater::Phase::Checking: snprintf(label, sizeof label, "%s", tr("checking…")); break;
-    case Updater::Phase::Available: snprintf(label, sizeof label, tr("update %s"), st.release.version.c_str()); col = ImVec4(0.95f, 0.75f, 0.2f, 1); if (skipped(a, st.release)) { snprintf(label, sizeof label, "v%s", ONAIR_VERSION); col = ImVec4(0.62f, 0.68f, 0.75f, 1); } break;
+    case Updater::Phase::Available: snprintf(label, sizeof label, tr("update %s"), st.release.version.c_str()); col = pal::accent(); if (skipped(a, st.release)) { snprintf(label, sizeof label, "v%s", ONAIR_VERSION); col = ImVec4(0.62f, 0.68f, 0.75f, 1); } break;
     case Updater::Phase::Downloading: snprintf(label, sizeof label, tr("downloading %.0f%%"), st.total ? 100.0 * (double)st.done / (double)st.total : 0.0); col = ImVec4(0.4f, 0.75f, 0.95f, 1); break;
     case Updater::Phase::Preparing: snprintf(label, sizeof label, "%s", tr("preparing…")); col = ImVec4(0.4f, 0.75f, 0.95f, 1); break;
     case Updater::Phase::Ready: snprintf(label, sizeof label, "%s", tr("restart to update")); col = ImVec4(0.35f, 0.9f, 0.45f, 1); break;
-    case Updater::Phase::Failed: snprintf(label, sizeof label, "v%s", ONAIR_VERSION); col = ImVec4(0.95f, 0.5f, 0.35f, 1); break;
+    case Updater::Phase::Failed: snprintf(label, sizeof label, "v%s", ONAIR_VERSION); break;   // the reason is in its window
     default: snprintf(label, sizeof label, "v%s", ONAIR_VERSION); break;
     }
     ImGui::PushStyleColor(ImGuiCol_Text, col);
@@ -205,6 +207,7 @@ void updateButton(App& a) {
         ImGui::BeginDisabled(busy);
         if (ImGui::Button(tr("Check now"))) { a.updSkip.clear(); u.check(a.updPre); }
         ImGui::EndDisabled();
+        ext::updateNotice();
         ImGui::Separator();
         bool ch = false;
         ch |= ImGui::Checkbox(tr("Check for updates automatically"), &a.updCheck);
@@ -237,30 +240,25 @@ void updateButton(App& a) {
     }
 }
 
-// "Clear all" next to the version: empties the decoded lists of every mode, on every open receiver, after a question
-void clearAllButtonAt(App& a, bool sameLine);
-void clearAllButton(App& a) { clearAllButtonAt(a, true); }
-void clearAllButtonAt(App& a, bool sameLine) {
-    if (sameLine) ImGui::SameLine(0, 6 * gUi);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.6f, 0.45f, 1));
-    if (ImGui::SmallButton(tr("Clear all##clearall"))) ImGui::OpenPopup("##clearallask");
-    ImGui::PopStyleColor();
-    const ImVec2 bmax = ImGui::GetItemRectMax();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Clears all previous data: the decoded lists of every mode (aircraft, ships, messages, pictures and so on), on every open receiver. The saved copy on disk is emptied too."));
-    ImGui::SetNextWindowPos(ImVec2(bmax.x, bmax.y + 4), ImGuiCond_Appearing, ImVec2(1, 0));
-    if (ImGui::BeginPopup("##clearallask")) {
-        ImGui::PushTextWrapPos(340 * gUi);
-        ImGui::TextUnformatted(tr("Are you sure? This clears all previous data and cannot be undone."));
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button(tr("Yes, clear all"))) {
-            a.engine.clearAllResults();
-            marineFaxClearUi();
-            for (App* r : receiversAll()) if (r != &a) r->engine.clearAllResults();
-            a.engine.log("results: all previous data cleared");
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+// File > Clear all decoded data: empties the decoded lists of every mode, on every open receiver, after a question
+static bool gClearAsk = false;
+void clearAllAsk() { gClearAsk = true; }
+void clearAllDialog(App& a) {
+    if (gClearAsk) { gClearAsk = false; ImGui::OpenPopup("###clearallask"); }
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(d.x * 0.5f, d.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal((std::string(tr("Clear all")) + "###clearallask").c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::PushTextWrapPos(340 * gUi);
+    ImGui::TextUnformatted(tr("Are you sure? This clears all previous data and cannot be undone."));
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(tr("Yes, clear all"))) {
+        a.engine.clearAllResults();
+        marineFaxClearUi();
+        for (App* r : receiversAll()) if (r != &a) r->engine.clearAllResults();
+        a.engine.log("results: all previous data cleared");
+        ImGui::CloseCurrentPopup();
     }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }

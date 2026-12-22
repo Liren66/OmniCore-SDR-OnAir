@@ -31,7 +31,8 @@ public:
     sock_t sock() const { return s_; }
 
     // The upgrade request and its answer: 101 with the matching Sec-WebSocket-Accept. err says why not, in plain words.
-    bool handshake(const std::string& host, int port, const std::string& path, std::string& err) {
+    // extraHeaders: whole lines, each ending in \r\n (an OnAir server's "Authorization: Bearer ..."); empty: none
+    bool handshake(const std::string& host, int port, const std::string& path, std::string& err, const std::string& extraHeaders = std::string()) {
         unsigned char r[16];
         std::random_device rd;
         for (auto& b : r) b = (unsigned char)rd();
@@ -44,7 +45,7 @@ public:
         key += a[r[15] >> 2]; key += a[(r[15] & 3) << 4]; key += "==";
         const std::string hp = (host.find(':') != std::string::npos ? "[" + host + "]" : host) + ":" + std::to_string(port);
         const std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + hp + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
-                                "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+                                "\r\nSec-WebSocket-Version: 13\r\n" + extraHeaders + "\r\n";
         if (!sockSendAll(s_, req.data(), req.size())) { err = "the connection dropped during the WebSocket handshake"; return false; }
         std::string head;
         char c;

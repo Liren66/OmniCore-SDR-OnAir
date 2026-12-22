@@ -7,6 +7,7 @@
 #include "dect2/avroad/avroad_rx.h"
 #include "dect2/avroad/avroad_tel.h"
 #include "dect2/wifi/wifi_ofdm.h"
+#include <random>
 #include <cstdio>
 
 using namespace dect2;

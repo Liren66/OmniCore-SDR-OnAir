@@ -5,6 +5,7 @@
 // phase steps stop. The receiver's own test signal through tools/sens, noise in 5 kHz. The 3.9 receiver decodes nothing below 10 dB; this checks the
 // fraction of units decoded at 2 dB and 0 dB (also with a carrier error) and that noise alone gives nothing. Simulated signals only.
 #include "../../tools/sens/sens_modes_d.h"
+#include <random>
 #include <cstdio>
 using namespace sens;
 

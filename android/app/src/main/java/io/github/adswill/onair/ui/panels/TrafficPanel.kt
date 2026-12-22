@@ -52,7 +52,7 @@ object AircraftPanel : ModePanel {
         Column(modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             PanelSearch(query, { query = it })
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                sorts.forEachIndexed { i, _ -> Chip(names[i], color = p.accent, selected = sortIx == i) { sortIx = i } }
+                sorts.forEachIndexed { i, _ -> Chip(names[i], selected = sortIx == i) { sortIx = i } }
             }
             Label(stringResource(R.string.panel_count, rows.size, all.size), Modifier.padding(vertical = 3.dp), size = 11)
             // no return out of the Column's content (#435: early returns from inline composable lambdas broke the slot table)
@@ -63,7 +63,7 @@ object AircraftPanel : ModePanel {
                     itemsIndexed(rows, key = { i, a -> "${a.icao}#$i" }) { _, a ->
                         Column(Modifier.fillMaxWidth().background(p.panel).padding(horizontal = 10.dp, vertical = 6.dp)) {
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(a.title, color = if (a.emergency) p.bad else p.accent, fontFamily = Mono, fontSize = 14.sp)
+                                Text(a.title, color = if (a.emergency) p.bad else p.text, fontFamily = Mono, fontSize = 14.sp)
                                 Text(a.altText + " " + a.vrateArrow, color = p.text, fontFamily = Mono, fontSize = 13.sp)
                             }
                             val line = listOfNotNull(
@@ -106,7 +106,7 @@ object VesselPanel : ModePanel {
                     itemsIndexed(rows, key = { i, v -> "${v.mmsi}#$i" }) { _, v ->
                         Column(Modifier.fillMaxWidth().background(p.panel).padding(horizontal = 10.dp, vertical = 6.dp)) {
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(v.title, color = p.accent, fontFamily = Mono, fontSize = 14.sp)
+                                Text(v.title, color = p.text, fontFamily = Mono, fontSize = 14.sp)
                                 Text(v.sogKn?.let { "%.1f kn".format(it) } ?: "", color = p.text, fontFamily = Mono, fontSize = 13.sp)
                             }
                             Label(listOf(v.mmsi, v.type, v.heard, if (v.hasPosition) "%.3f, %.3f".format(v.lat, v.lon) else "").filter { it.isNotBlank() }.joinToString("   "), size = 11)

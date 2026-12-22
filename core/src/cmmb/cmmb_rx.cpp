@@ -161,6 +161,7 @@ struct ReceiverState {
     bool rateOk = false;
 
     std::mutex mu;
+    std::mutex telMu;
     std::function<void(const uint8_t*, size_t, double)> pktCb;
     std::function<void(const std::string&)> logCb;
 
@@ -170,6 +171,8 @@ struct ReceiverState {
     size_t symPos = 0;
     // the samples waiting to be handed over to the front end
     std::vector<cf32> inBuf;
+    size_t inHead = 0;
+    std::vector<cf32> cellScratch;
 
     // the telemetry
     Telemetry tel;
@@ -192,6 +195,8 @@ void ReceiverState::rebuildChain() {
 }
 
 void ReceiverState::report(const Chain::Stats& st) {
+    std::lock_guard<std::mutex> lk(telMu);
+    if (!cellScratch.empty()) tel.cells.swap(cellScratch);
     tel.seq = ++seq;
     tel.state = locked ? (st.packets > 0 ? 2 : 1) : 0;
     tel.cfoHz = cfoHz;
@@ -235,6 +240,8 @@ void CmmbReceiver::configure(double inputRateHz, double bwMhz) {
     s.slots = 0;
     s.symbols.clear();
     s.symPos = 0;
+    s.inBuf.clear();
+    s.inHead = 0;
     if (s.rateOk) {
         char b[160];
         snprintf(b, sizeof b, "CMMB: %.0f Msps, %d decoder threads, %s", inputRateHz / 1e6, s.chainThreads,
@@ -282,6 +289,8 @@ void CmmbReceiver::reset() {
     s.slots = 0;
     s.symbols.clear();
     s.symPos = 0;
+    s.inBuf.clear();
+    s.inHead = 0;
 }
 
 void CmmbReceiver::feed(const cf32* x, size_t n) {
@@ -304,14 +313,25 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
         const size_t slotCarriers = (size_t)g.symbols * (size_t)g.validCarriers;
         // The beacon search of the front end looks for the sync in the samples it holds and wants
         // the window of a whole slot, so the samples are kept here and handed over a slot at a time.
+        if (s.inHead == s.inBuf.size()) {
+            s.inBuf.clear();
+            s.inHead = 0;
+        }
         s.inBuf.insert(s.inBuf.end(), x, x + n);
         const size_t slotLen = (size_t)g.slotSamples;
-        while (s.inBuf.size() >= slotLen) {
+        while (s.inBuf.size() - s.inHead >= slotLen) {
             s.symbols.clear();
             s.symPos = 0;
             s.pilotBits.clear();
-            s.front.process(s.inBuf.data(), slotLen, s.symbols, s.pilotBits);
-            s.inBuf.erase(s.inBuf.begin(), s.inBuf.begin() + (long)slotLen);
+            s.front.process(s.inBuf.data() + s.inHead, slotLen, s.symbols, s.pilotBits);
+            s.inHead += slotLen;
+            if (s.inHead == s.inBuf.size()) {
+                s.inBuf.clear();
+                s.inHead = 0;
+            } else if (s.inHead >= 2 * slotLen) {
+                s.inBuf.erase(s.inBuf.begin(), s.inBuf.begin() + (long)s.inHead);
+                s.inHead = 0;
+            }
             while (s.symbols.size() - s.symPos >= slotCarriers) {
                 const cf32* carriers = &s.symbols[s.symPos];
                 // the telemetry of the slot: the indication information and the signal quality
@@ -322,7 +342,7 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 // channel spread across the band — the chain refuses it for soft bits for that reason.
                 s.merDb = slotMer(carriers, s.cfg.mod);
                 s.snrDb = s.merDb;
-                fillCells(carriers, s.tel.cells);
+                fillCells(carriers, s.cellScratch);
                 s.slots++;
                 chain->pushSlot(carriers, slotCarriers);
                 s.symPos += slotCarriers;
@@ -350,7 +370,7 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
 
 bool CmmbReceiver::telemetry(Telemetry& out, uint64_t lastSeq) {
     ReceiverState& s = *state_;
-    std::lock_guard<std::mutex> lk(s.mu);
+    std::lock_guard<std::mutex> lk(s.telMu);
     if (s.seq <= lastSeq) return false;
     out = s.tel;
     return true;

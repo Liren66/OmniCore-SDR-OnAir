@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Recordings: one window over every folder the program records into (recordings, audio, tv, clips, goes, dab, sstv, screenshots): IQ, audio,
+// Decode > Recordings: one window over every folder the program records into (recordings, audio, tv, clips, goes, dab, sstv, screenshots): IQ, audio,
 // transport streams, pictures, decoded logs and SigMF. Columns, search, preview (audio plays, pictures show, IQ replays through the engine as the
 // file source), rename, trim to exact samples, export / convert, delete to a trash with undo, tags and notes, the per-folder size budget and the
 // automatic cleanup. The logic (scan, search, cleanup rule, trim, trash) is core/src/sched/recmgr.cpp and is tested without a window; tags and
 // notes live in recindex.json in each folder, deleted files in <folder>/.trash.
 #include "../app.h"
+#include "../ui/typography.h"
+#include "../ui/window_groups.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
+#include "../state/rec_tags.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/common/u8file.h"
 #include "dect2/engine/updater.h"
@@ -23,8 +26,9 @@
 #include <filesystem>
 #include <memory>
 #include "dect2/common/diag.h"
+#include "ui/kit/kit.h"
 
-bool recordingOpenPath(App& a, const std::string& path, uint64_t firstSample, uint64_t endSample);   // recording_library_ui.cpp
+bool recordingOpenPath(App& a, const std::string& path, uint64_t firstSample, uint64_t endSample);   // recording_open.cpp
 
 namespace {
 namespace rm = dect2::recmgr;
@@ -157,9 +161,28 @@ Root* rootOf(const std::string& path) {
     return best;
 }
 
+void saveIdx(Root& r) { std::string err; if (!r.idx.save(r.path + "/recindex.json", err)) S.msg = err; }
+
+// Tags and notes written by the recording library of 5.2 and earlier (.onair-tags.tsv): taken over once, where this index has none yet
+void importOldTags(Root& r) {
+    const std::string flag = "recmgr.oldtags." + r.name;
+    if (plat::prefs().getB(flag.c_str(), false)) return;
+    rectags::Store old;
+    if (rectags::load(r.path, old)) {
+        for (const auto& [file, t] : old) {
+            rm::Meta& m = r.idx.meta[file];
+            if (m.tags.empty()) m.tags = t.tags;
+            if (m.notes.empty()) m.notes = t.note;
+        }
+        saveIdx(r);
+    }
+    plat::prefs().setB(flag.c_str(), true);
+}
+
 void rescan() {
     S.all.clear();
     for (Root& r : S.roots) {
+        importOldTags(r);
         auto v = rm::scan(r.path, r.idx);
         r.bytes = 0; r.count = (int)v.size();
         for (auto& e : v) { r.bytes += e.bytes; e.folder = r.name + (e.folder.empty() ? "" : "/" + e.folder); }
@@ -182,8 +205,6 @@ void refilter() {
     for (size_t i = 0; i < S.rows.size(); i++) if (S.rows[i].path == S.selPath) S.sel = (int)i;
     S.dirty = false;
 }
-
-void saveIdx(Root& r) { std::string err; if (!r.idx.save(r.path + "/recindex.json", err)) S.msg = err; }
 
 std::string sizeText(uint64_t b) {
     char t[32];
@@ -357,6 +378,16 @@ void drawDetail(App& a, rm::Entry e) {
     if (e.kind == rm::Kind::SigMF || e.kind == rm::Kind::Iq) {
         if (ImGui::Button("Open as IQ source")) { S.msg = recordingOpenPath(a, e.path, 0, 0) ? "set as the IQ file source: press Start" : "could not open it (stop the receiver first)"; }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replays the recording through the receiver as a file source");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(190 * gUi);
+        if (ImGui::BeginCombo("##openin", tr("Open in another mode"))) {   // the same samples through a decoder of your choice
+            for (int m = 0; m < kNumModes; m++) {
+                if (modeHiddenNow(a, kModes[m]) || !ImGui::Selectable(kModes[m].name)) continue;
+                if (recordingOpenPath(a, e.path, 0, 0)) { selectMode(a, kModes[m].family, kModes[m].subId); S.msg = std::string("set as the IQ file source in ") + kModes[m].name + ": press Start"; }
+                else S.msg = "could not open it (stop the receiver first)";
+            }
+            ImGui::EndCombo();
+        }
     }
     ImGui::SameLine();
     if (ImGui::Button("Open folder")) dect2::openUrl(e.path.substr(0, e.path.find_last_of("/\\")));
@@ -364,7 +395,7 @@ void drawDetail(App& a, rm::Entry e) {
     // trim
     const bool iqKind = e.kind == rm::Kind::SigMF || (e.kind == rm::Kind::Iq && e.samples > 0);
     const bool wavKind = e.kind == rm::Kind::Audio && e.path.size() > 4 && (e.path.substr(e.path.size() - 4) == ".wav" || e.path.substr(e.path.size() - 4) == ".WAV");
-    if ((iqKind || wavKind) && ImGui::CollapsingHeader("Trim")) {
+    if ((iqKind || wavKind) && typo::collapsingHeader("Trim")) {
         ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText("from (s)", S.trimStart, sizeof S.trimStart);
         ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText("to (s)", S.trimEnd, sizeof S.trimEnd);
         double rate = e.sampleRate;
@@ -396,7 +427,7 @@ void drawDetail(App& a, rm::Entry e) {
     }
 
     // export / convert
-    if (e.kind == rm::Kind::Iq && ImGui::CollapsingHeader("Export")) {
+    if (e.kind == rm::Kind::Iq && typo::collapsingHeader("Export")) {
         const std::string x = e.path.find_last_of('.') == std::string::npos ? "" : e.path.substr(e.path.find_last_of('.'));
         const std::string dt = x == ".cs8" ? "ci8" : x == ".cu8" ? "cu8" : x == ".cf32" || x == ".fc32" ? "cf32_le" : x == ".ci16" ? "ci16_le" : "";
         if (!dt.empty()) {
@@ -468,7 +499,7 @@ void drawStorage(App& a) {
             if (ImGui::InputDouble("##gb", &r.budgetGb, 0, 0, "%.1f")) { r.budgetGb = std::max(0.0, r.budgetGb); plat::prefs().setD(("recmgr.gb." + r.name).c_str(), r.budgetGb); }
             ImGui::TableSetColumnIndex(4);
             ImGui::SetNextItemWidth(90 * gUi);
-            if (ImGui::InputInt("##days", &r.maxDays, 0, 0)) { r.maxDays = std::max(0, r.maxDays); plat::prefs().setI(("recmgr.days." + r.name).c_str(), r.maxDays); }
+            if (kit::inputIntDone("##days", &r.maxDays, 0, 2000000000, 0, 0)) { plat::prefs().setI(("recmgr.days." + r.name).c_str(), r.maxDays); }
             ImGui::TableSetColumnIndex(5);
             if (ImGui::SmallButton("Open")) dect2::openUrl(r.path);
             ImGui::PopID();
@@ -518,12 +549,10 @@ void recmgrTick(App& a) {
 
 void recmgrWindow(App& a) {
     recmgrTick(a);
-    if (!a.recmgrOpen) { if (S.player.f) S.player.stop(); return; }
     static bool wasOpen = false;
+    if (!a.recmgrOpen) { wasOpen = false; if (S.player.f) S.player.stop(); return; }
     if (!wasOpen) { wasOpen = true; rescan(); }
-    firstWindowSize(1100 * gUi, 680 * gUi);
-    if (!ImGui::Begin("Recordings###recmgr", &a.recmgrOpen)) { ImGui::End(); return; }
-    if (!a.recmgrOpen) wasOpen = false;
+    if (!toolTabBegin(a, &App::recmgrOpen)) { ImGui::End(); return; }
     ImGui::SetNextItemWidth(260 * gUi);
     if (ImGui::InputTextWithHint("##q", "Search: words, tag:x kind:iq mode:fm fav >100MB <5min", S.query, sizeof S.query)) S.dirty = true;
     ImGui::SameLine();

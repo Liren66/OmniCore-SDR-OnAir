@@ -56,6 +56,7 @@ public:
     // rate: sample rate of the complex baseband passed to feed(); it must be a multiple of 12 kHz (the general receiver
     // runs at 48 kHz times a power of two). Other rates leave the decoder idle.
     void reset(double rate);
+    bool rateSupported() const { return ok_; }   // false after reset() with a rate that is not a multiple of 12 kHz: feed() then decodes nothing
     void feed(const std::complex<float>* x, size_t n);
     AmssStatus status() const { return st_; }
 
@@ -98,6 +99,27 @@ private:
     uint32_t segMask_ = 0;
     uint8_t seg_[16][4] = {};
     AmssStatus st_;
+};
+
+// ---- sending
+struct AmssTxConfig {
+    uint32_t serviceId = 0;              // 24 bits
+    std::string label;                   // UTF-8, at most 16 characters and 60 bytes (longer ones are cut)
+    int language = 0;                    // SDC language code (0 none)
+    int carrierMode = 0;                 // 0 normal, 1 AMC 1, 2 AMC 2, 3 DAM 1, 4 DAM 2
+};
+// The data bits of one whole cycle: every segment of the data entity group with the label, each with its block 1. The cycle repeats without a gap.
+std::vector<uint8_t> cycleBits(const AmssTxConfig& cfg);
+
+// The phase of the AM carrier while AMSS is sent: multiply the AM signal by exp(j next()). The peak is 20 degrees.
+class AmssModulator {
+public:
+    AmssModulator(const AmssTxConfig& cfg, double sampleRate);
+    double next();                       // radians, one value per sample
+
+private:
+    std::vector<float> wave_;            // one cycle at 3 kHz
+    double pos_ = 0, step_ = 0;
 };
 
 } // namespace dect2::amss

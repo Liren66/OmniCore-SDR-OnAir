@@ -4,6 +4,7 @@
 // Protocol lab: the whole analysis. Several demodulators, both polarities and every line coding are tried; the result that explains the
 // packets best (a CRC that holds, a sync word shared by the packets, a clean baud rate) comes first.
 #include "dect2/protolab/protolab.h"
+#include "dect2/common/exit_stop.h"
 #include <algorithm>
 #include <cmath>
 
@@ -249,14 +250,17 @@ Report analyse(const std::vector<cf>& iq, double fs, const AnalyseOptions& o) {
     else demods = {o.demod};
     std::vector<Stage> all;
     for (Demod d : demods) {
+        exitstop::point();
         if (o.demod == Demod::Auto && (d == Demod::PSK2 || d == Demod::PSK4)) {   // phase modulation only when nothing simpler explained the packets
             bool good = false;
             for (Stage& s : all) good |= s.structural >= 40;
             if (good) break;
         }
         std::vector<Soft> soft;
-        for (size_t i = 0; i < r.bursts.size() && i < maxBursts; i++)
+        for (size_t i = 0; i < r.bursts.size() && i < maxBursts; i++) {
+            exitstop::point();
             soft.push_back(demodulate(iq.data() + r.bursts[i].start, r.bursts[i].end - r.bursts[i].start, d, fs));
+        }
         std::vector<const Soft*> ptr;
         for (const Soft& s : soft) ptr.push_back(&s);
         BaudEstimate be = estimateBaud(ptr, fs, d == Demod::FSK4 ? 4 : 2);

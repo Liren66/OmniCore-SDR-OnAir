@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// "Everything in view" window (View > Everything in view; the one button of the Simple views): ONE wide capture, every signal in it found, identified and
+// "Everything in view" window (Decode > Signals in view): ONE wide capture, every signal in it found, identified and
 // decoded at once (core/include/dect2/engine/wide_session.h). The list shows each signal with what it is, the decoder's state and its CPU share; a signal
 // can be switched off, pinned (never paused), listened to, given a mode by hand, removed, and signals can be added from the spectrum (the Identify
 // tool's dragged region, or the tuned signal). The CPU limit pauses the lowest ranked signals when the computer cannot keep up and says so here.
 #include "../app.h"
+#include "../ui/typography.h"
+#include "../ui/window_groups.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/engine/wide_placed.h"
 #include "dect2/engine/wide_session.h"
@@ -115,7 +117,7 @@ void fitPlacedInCapture(App& a, PlacedState& p) {
 
 void placedPanel(App& a) {
     PlacedState& p = placedOf(a);
-    if (!ImGui::CollapsingHeader(trw("Several modes at once"), p.list.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!typo::collapsingHeader(trw("Several modes at once"), p.list.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::TextWrapped("%s", tr("Place signals at fixed frequencies, each with its own mode: they are decoded together from this capture, and stop by themselves when you tune away."));
     const char* names[kPickN + 1];
     names[0] = tr("Identify automatically");
@@ -178,9 +180,8 @@ void cpuLine(const WsStatus& st, bool on) {
 
 }  // namespace
 
-bool wideAllWorthIt(const App& a) { return a.engine.wideAll() || a.engine.sampleRate() >= 1.0e6; }
 
-// The one button: starts and stops decoding everything in the capture. Used by the Simple views and the window.
+// The one button: starts and stops decoding everything in the capture. Used by the window.
 // Middle-click on the spectrum or the waterfall (a press that did not move; a middle drag stays a pan): a popup at the cursor adds a decoder at that frequency,
 // or removes the placed one that is there. Drawn by wideAllWindow every frame, so it works with the list window closed.
 struct MidClick {
@@ -243,8 +244,7 @@ void wideAllWindow(App& a) {
     placedTick(a);
     midClickPopup(a);
     if (!a.wideAllOpen) return;
-    firstWindowSize(900 * gUi, 520 * gUi);
-    if (!ImGui::Begin(trw("Everything in view"), &a.wideAllOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::wideAllOpen)) { ImGui::End(); return; }
     WideSession& ws = a.engine.wideAllSession();
     const bool on = a.engine.wideAll();
     ImGui::TextWrapped("%s", tr("One capture, every signal in it. OnAir SDR finds the signals, says what each one is and starts the right decoder for it. Switch one off, pin the ones that must never be paused, or give an unknown signal its mode by hand."));
@@ -343,8 +343,7 @@ void wideAllWindow(App& a) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Pinned: never paused by the CPU limit"));
             ImGui::TableNextColumn();
             if (ImGui::SmallButton(tr("Listen##l"))) {
-                const double mhz = (e.absHz > 0 ? e.absHz : radioCenterMhz(a) * 1e6 + e.offsetHz) / 1e6;
-                if (!voiceScoutSelectFrequency(a, mhz)) { ws.setListen(e.id); a.wideAllListen = e.id; }
+                ws.setListen(e.id); a.wideAllListen = e.id;
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Follow this signal's sound; it is never paused by the CPU limit"));
             ImGui::SameLine(0, 3 * gUi);

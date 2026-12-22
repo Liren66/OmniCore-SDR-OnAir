@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -35,6 +36,8 @@ data class Settings(
     val rtlPort: Int = 1234,
     val spyHost: String = "",
     val spyPort: Int = 5555,
+    val spyGainIndex: Int = 30,
+    val spyRateHz: Double = 0.0,
     val fileFormat: FileFormat = FileFormat.CU8,
     val fileRateHz: Double = 2.4e6,
     /** DTMB channel width: 0 automatic, 6 or 8 MHz. */
@@ -49,9 +52,8 @@ data class Settings(
     val colormap: Int = 4,
     val minDb: Float = -88f,
     val maxDb: Float = -25f,
-    val volume: Float = 0.8f,
+    val volume: Float = 1f,
     val muted: Boolean = false,
-    val dark: Boolean = true,
     val peakHold: Boolean = true,
     val genDemod: Demod = Demod.NFM,
     val genSquelch: Boolean = true,
@@ -91,7 +93,12 @@ data class Settings(
     /** Quiet hours as minutes of the day. */
     val watchQuietStart: Int = 22 * 60,
     val watchQuietEnd: Int = 7 * 60,
+    /** Up- and down-converter shifts per radio (#992): Converter.key -> Hz added to the shown frequency to get the radio's. */
+    val converters: Map<String, Double> = emptyMap(),
 ) {
+    // A network gain index and decimated IQ rate must not carry over to a USB receiver.
+    val requestedGain: Double get() = if (source == SourceKind.SPYSERVER) spyGainIndex.toDouble() else gainDb
+    val requestedRate: Double get() = if (source == SourceKind.SPYSERVER) spyRateHz else rateHz
     fun freqFor(modeIndex: Int, def: Double): Double = freqMhz[modeIndex]?.takeIf { it > 0 } ?: def
     fun radioFor(kind: Int): RadioOptions = radio[SourceKind.of(kind)] ?: RadioOptions("")
     fun radioFor(kind: SourceKind): RadioOptions = radio[kind] ?: RadioOptions("")
@@ -113,6 +120,8 @@ class SettingsStore(ctx: Context) {
         val rtlPort = intPreferencesKey("rtlPort")
         val spyHost = stringPreferencesKey("spyHost")
         val spyPort = intPreferencesKey("spyPort")
+        val spyGainIndex = intPreferencesKey("spyGainIndex")
+        val spyRate = doublePreferencesKey("spyRate")
         val fileFormat = intPreferencesKey("fileFormat")
         val fileRate = floatPreferencesKey("fileRate")
         val dtmbBw = intPreferencesKey("dtmbBwMhz")
@@ -126,7 +135,6 @@ class SettingsStore(ctx: Context) {
         val maxDb = floatPreferencesKey("maxDb")
         val volume = floatPreferencesKey("volume")
         val muted = booleanPreferencesKey("muted")
-        val dark = booleanPreferencesKey("dark")
         val peakHold = booleanPreferencesKey("peakHold")
         val genDemod = intPreferencesKey("genDemod")
         val genSquelch = booleanPreferencesKey("genSquelch")
@@ -152,6 +160,7 @@ class SettingsStore(ctx: Context) {
         val watchQuietOn = booleanPreferencesKey("watchQuietOn")
         val watchQuietStart = intPreferencesKey("watchQuietStart")
         val watchQuietEnd = intPreferencesKey("watchQuietEnd")
+        val converters = stringPreferencesKey("converters")
         fun freq(mode: Int) = stringPreferencesKey("f.$mode")
         fun radio(kind: SourceKind) = stringPreferencesKey("radio.${kind.code}")
     }
@@ -175,6 +184,8 @@ class SettingsStore(ctx: Context) {
             rtlPort = p[K.rtlPort] ?: d.rtlPort,
             spyHost = p[K.spyHost] ?: d.spyHost,
             spyPort = p[K.spyPort] ?: d.spyPort,
+            spyGainIndex = p[K.spyGainIndex] ?: d.spyGainIndex,
+            spyRateHz = p[K.spyRate] ?: d.spyRateHz,
             fileFormat = FileFormat.of(p[K.fileFormat] ?: d.fileFormat.code),
             fileRateHz = p[K.fileRate]?.toDouble() ?: d.fileRateHz,
             dtmbBwMhz = p[K.dtmbBw] ?: d.dtmbBwMhz,
@@ -188,7 +199,6 @@ class SettingsStore(ctx: Context) {
             maxDb = p[K.maxDb] ?: d.maxDb,
             volume = p[K.volume] ?: d.volume,
             muted = p[K.muted] ?: d.muted,
-            dark = p[K.dark] ?: d.dark,
             peakHold = p[K.peakHold] ?: d.peakHold,
             genDemod = Demod.entries.getOrElse(p[K.genDemod] ?: 0) { Demod.NFM },
             genSquelch = p[K.genSquelch] ?: d.genSquelch,
@@ -199,6 +209,7 @@ class SettingsStore(ctx: Context) {
             freqMhz = freqs,
             radio = radios,
             usbDevice = p[K.usbDevice] ?: d.usbDevice,
+            converters = Converter.parse(p[K.converters] ?: ""),
             netRadios = p[K.netRadios] ?: d.netRadios,
             netSelected = p[K.netSelected] ?: d.netSelected,
             netDiscovery = p[K.netDiscovery] ?: d.netDiscovery,
@@ -233,6 +244,8 @@ class SettingsStore(ctx: Context) {
         put(K.rtlPort, s.rtlPort, old.rtlPort)
         put(K.spyHost, s.spyHost, old.spyHost)
         put(K.spyPort, s.spyPort, old.spyPort)
+        put(K.spyGainIndex, s.spyGainIndex, old.spyGainIndex)
+        put(K.spyRate, s.spyRateHz, old.spyRateHz)
         put(K.fileFormat, s.fileFormat.code, old.fileFormat.code)
         put(K.fileRate, s.fileRateHz.toFloat(), old.fileRateHz.toFloat())
         put(K.dtmbBw, s.dtmbBwMhz, old.dtmbBwMhz)
@@ -246,7 +259,6 @@ class SettingsStore(ctx: Context) {
         put(K.maxDb, s.maxDb, old.maxDb)
         put(K.volume, s.volume, old.volume)
         put(K.muted, s.muted, old.muted)
-        put(K.dark, s.dark, old.dark)
         put(K.peakHold, s.peakHold, old.peakHold)
         put(K.genDemod, s.genDemod.ordinal, old.genDemod.ordinal)
         put(K.genSquelch, s.genSquelch, old.genSquelch)
@@ -255,6 +267,7 @@ class SettingsStore(ctx: Context) {
         put(K.sheet, s.sheetFraction, old.sheetFraction)
         put(K.mapConsent, s.mapConsent, old.mapConsent)
         put(K.usbDevice, s.usbDevice, old.usbDevice)
+        if (s.converters != old.converters) p[K.converters] = Converter.encode(s.converters)
         put(K.netRadios, s.netRadios, old.netRadios)
         put(K.netSelected, s.netSelected, old.netSelected)
         put(K.netDiscovery, s.netDiscovery, old.netDiscovery)

@@ -7,7 +7,11 @@
 #include "../platform/platform.h"
 #include "../ui/ui_common.h"
 #include "dect2/bandplan/bandplan.h"
+#include "dect2/common/u8file.h"
+#include "dect2/engine/updater.h"
+#include <filesystem>
 #include "../general/general_panels.h"
+#include "band_bars.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +23,23 @@ bp::Registry& reg() {
     static bp::Registry r = [] { bp::Registry x; x.setUserDir(plat::dataDir() + "/bandplans"); for (const std::string& l : x.log()) std::fprintf(stderr, "band plans: %s\n", l.c_str()); return x; }();
     return r;
 }
+std::string userDir() { return plat::dataDir() + "/bandplans"; }
+// a fingerprint of the user plan files (names, sizes, times): a change means a file was edited, added or removed outside OnAir (#895)
+std::string userDirStamp() {
+    std::string s;
+    std::error_code ec;
+    std::vector<std::string> rows;
+    for (const auto& e : std::filesystem::directory_iterator(u8file(userDir()), ec)) {
+        if (!e.is_regular_file(ec) || e.path().extension() != ".json") continue;
+        const auto t = std::filesystem::last_write_time(e.path(), ec).time_since_epoch().count();
+        rows.push_back(e.path().filename().string() + ":" + std::to_string(e.file_size(ec)) + ":" + std::to_string((long long)t));
+    }
+    std::sort(rows.begin(), rows.end());
+    for (const std::string& r : rows) s += r + ";";
+    return s;
+}
+std::string gPlanStamp = "?";   // the files as last read ("?": not looked at yet)
+void noteOwnWrite() { gPlanStamp = userDirStamp(); }   // the picker wrote a file itself: nothing to read again
 // "" = automatic (from the language and the system's region), "none" = no plan: the built-in ranges
 const bp::Plan* activePlan(const App& a) {
     if (a.bandPlan == "none") return nullptr;
@@ -27,6 +48,13 @@ const bp::Plan* activePlan(const App& a) {
     return id.empty() ? nullptr : reg().find(id);
 }
 }  // namespace
+
+// The active plan's id for the AI assistant (RemoteApiHost::bandPlanId): "none" when the user chose none, "" when nothing fits automatically.
+std::string bandPlanActiveId(const App& a) {
+    if (a.bandPlan == "none") return a.bandPlan;
+    const bp::Plan* p = activePlan(a);
+    return p ? p->id : std::string();
+}
 
 // Bounds of the band currently under the tuning cursor. Prefer the smallest
 // matching allocation when plans contain overlapping ranges.
@@ -156,6 +184,49 @@ void bandPlanLabelSource(const App& a, std::vector<autolabel::Label>& out) {
     }
 }
 
+// Once a frame (draw_ui.cpp): a plan file edited in a text editor is read again within two seconds, so the change shows at once (#895).
+// A file with a mistake is left out and the message says where (the plan picker shows it, the log too).
+namespace {
+// #969: the bars of the active plan (band_bars.h), made again when the plan or its files change; empty key: no plan
+std::vector<bandbars::Src> gBarSrc;
+std::string gBarKey = "?";
+bool gBarPlan = false;
+void barsRefresh(const App& a) {
+    const bp::Plan* p = activePlan(a);
+    const std::string key = p ? p->id + "|" + std::to_string(p->bands.size()) + "|" + gPlanStamp : std::string();
+    if (key == gBarKey) return;
+    gBarKey = key; gBarPlan = p != nullptr;
+    gBarSrc.clear();
+    if (!p) return;
+    for (const bp::Band& b : p->bands) {
+        bandbars::Src x;
+        x.loHz = b.startHz; x.hiHz = b.endHz; x.name = b.name; x.service = b.service; x.note = b.note;
+        x.ownColour = !b.colour.empty() && bp::parseColour(b.colour, x.rgb);
+        gBarSrc.push_back(std::move(x));
+    }
+}
+}  // namespace
+
+const std::vector<bandbars::Src>* bandPlanBarSources() { return gBarPlan ? &gBarSrc : nullptr; }
+
+void bandPlanTick(App& a) {
+    {   // the bars follow a plan picked or edited at once (a cheap check: four times a second)
+        static double nextBars = 0;
+        if (ImGui::GetTime() >= nextBars) { nextBars = ImGui::GetTime() + 0.25; barsRefresh(a); }
+    }
+    static double next = 0;
+    const double now = ImGui::GetTime();
+    if (now < next) return;
+    next = now + 2;
+    const std::string st = userDirStamp();
+    if (gPlanStamp == "?") { gPlanStamp = st; return; }   // the first look: reg() read the folder when it was made
+    if (st == gPlanStamp) return;
+    gPlanStamp = st;
+    reg().setUserDir(userDir());
+    if (reg().log().empty()) { say(tr("Band plan files read again.")); a.engine.log("band plans: the files were changed, read again"); }
+    else for (const std::string& l : reg().log()) { say(std::string(tr("Band plan file not used: ")) + l, true); a.engine.log("band plans: " + l); }
+}
+
 bool bandPlanPicker(App& a) {
     bool changed = false;
     const bp::Plan* cur = activePlan(a);
@@ -193,12 +264,12 @@ bool bandPlanPicker(App& a) {
                 char b[200];
                 const char* fmt = replaced ? tr("Replaced band plan \"%s\" (%zu bands).") : tr("Imported band plan \"%s\" (%zu bands).");
                 std::snprintf(b, sizeof b, fmt, p ? p->name.c_str() : id.c_str(), p ? p->bands.size() : (size_t)0);
-                a.bandPlan = id; savePrefs(a); changed = true;
+                a.bandPlan = id; savePrefs(a); changed = true; noteOwnWrite();
                 say(b);
             } else say(std::string(tr("Import failed: ")) + lastSlash(path) + ": " + err, true);
         }
     }
-    if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, tr("Reads a band plan from a CSV or JSON file (format in docs/band-plans.md), checks it and keeps it in your settings folder. Nothing is changed when the file has a mistake; the message says where."));
+    if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, (std::string(tr("Reads a band plan from a CSV or JSON file (format in docs/band-plans.md), checks it and keeps it in your settings folder. Nothing is changed when the file has a mistake; the message says where.")) + " " + tr("It also reads the PDF of the German Frequenzplan, downloaded from the Bundesnetzagentur.")).c_str());
     flowNext();
     ImGui::BeginDisabled(!cur);
     if (ImGui::Button(tr("Export..."))) {
@@ -213,6 +284,27 @@ bool bandPlanPicker(App& a) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Saves the plan as a JSON file, or as CSV when the name ends in .csv. A built-in plan makes a good starting point for your own."));
     flowNext();
+    ImGui::BeginDisabled(!cur);
+    if (ImGui::Button(tr("Edit file"))) {   // #895: a plan the user changes in a text editor; OnAir reads it again when it is saved
+        std::string id = cur->id, err;
+        if (cur->builtin) {   // an editable copy of the built-in plan, chosen at once
+            bp::Plan copy = *cur;
+            copy.builtin = false;
+            copy.name = cur->name + " (" + tr("my copy") + ")";
+            if (!reg().importText(bp::toJson(copy), id, err)) { say(err, true); id.clear(); }
+            else { a.bandPlan = id; savePrefs(a); changed = true; noteOwnWrite(); }
+        }
+        if (!id.empty()) {
+            const std::string path = userDir() + "/" + id + ".json";
+            char b[600];
+            std::snprintf(b, sizeof b, tr("Opened %s. Save it and OnAir uses the change within two seconds."), path.c_str());
+            say(b);
+            dect2::openUrl(path);
+        }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Opens the plan's file in your text editor (a built-in plan is copied to one of your own first). When you save it, OnAir reads it again and the spectrum names, band edges and channels follow. The plan files are kept in the bandplans folder of your settings and are read at every start."));
+    flowNext();
     static std::string confirm;   // the first click asks, the second deletes
     static double confirmT = 0;
     const bool mineSel = cur && !cur->builtin;
@@ -222,7 +314,7 @@ bool bandPlanPicker(App& a) {
         if (asking) {
             std::string err;
             const std::string name = cur->name;
-            if (reg().remove(cur->id, err)) { a.bandPlan.clear(); savePrefs(a); changed = true; { char b[200]; std::snprintf(b, sizeof b, tr("Deleted band plan %s."), name.c_str()); say(b); }; }
+            if (reg().remove(cur->id, err)) { noteOwnWrite(); a.bandPlan.clear(); savePrefs(a); changed = true; { char b[200]; std::snprintf(b, sizeof b, tr("Deleted band plan %s."), name.c_str()); say(b); }; }
             else say(err, true);
             confirm.clear();
         } else { confirm = cur->id; confirmT = ImGui::GetTime(); }

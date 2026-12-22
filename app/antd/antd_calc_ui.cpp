@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > Antenna designer > Calculators: wavelength and wire lengths, cable loss, SWR / return loss, matching networks (L network, stub,
+// Analyse > Antenna designer > Calculators: wavelength and wire lengths, cable loss, SWR / return loss, matching networks (L network, stub,
 // quarter-wave, gamma, balun / choke), line transforms, series / parallel, EIRP / ERP, antenna factor, band presets. The formulas are in
 // core (dect2/antd/antd_tools.h, docs/ANTENNA.md); this file only lays them out. And the polar plot used by the pattern cuts.
 #include "antd_ui.h"
+#include "../ui/typography.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -112,7 +113,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
     C.f = std::max(C.f, 1e-3);
     const double fHz = C.f * 1e6;
     char b[160];
-    if (ImGui::CollapsingHeader("Wavelength and wire lengths", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (typo::collapsingHeader("Wavelength and wire lengths", ImGuiTreeNodeFlags_DefaultOpen)) {
         num("velocity factor##wl", &C.vf, "%.3f");
         C.vf = std::min(1.0, std::max(0.05, C.vf));
         const double lam = ad::wavelength(fHz), lamv = ad::wavelength(fHz, C.vf);
@@ -125,7 +126,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
                     u.len(w.fiveEighths), u.lenUnit());
         ImGui::Text("Quarter-wave line (velocity factor %.2f): %.3f %s;  half-wave %.3f %s", C.vf, u.len(lamv / 4), u.lenUnit(), u.len(lamv / 2), u.lenUnit());
     }
-    if (ImGui::CollapsingHeader("Cable loss")) {
+    if (typo::collapsingHeader("Cable loss")) {
         const auto& cs = ad::cables();
         C.cable = std::min(std::max(C.cable, 0), (int)cs.size() - 1);
         ImGui::SetNextItemWidth(220 * gUi);
@@ -146,7 +147,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         ImGui::Text("SWR at the radio %.2f;  power at the antenna %.1f W of %.1f W", ll.swrIn, C.cableP * std::pow(10.0, -ll.totalDb / 10), C.cableP);
         ImGui::TextDisabled("Typical datasheet values, approximate; old or wet cable is worse.");
     }
-    if (ImGui::CollapsingHeader("SWR, return loss, mismatch")) {
+    if (typo::collapsingHeader("SWR, return loss, mismatch")) {
         bool ch = false;
         ad::Mismatch m{};
         if (num("SWR##sw", &C.swr, "%.3f")) { C.swr = std::max(1.0, C.swr); ch = true; m = ad::fromSwr(C.swr); C.rl = m.returnLossDb; }
@@ -158,7 +159,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         m = ad::fromSwr(C.swr);
         ImGui::Text("|Gamma| %.4f;  return loss %.2f dB;  mismatch loss %.3f dB;  reflected power %.2f %%", m.gamma, m.returnLossDb, m.mismatchLossDb, m.reflectedPct);
     }
-    if (ImGui::CollapsingHeader("Matching: L network")) {
+    if (typo::collapsingHeader("Matching: L network")) {
         num("load R##lr", &C.lr, "%.2f"); ImGui::SameLine(); num("load X##lx", &C.lx, "%.2f"); ImGui::SameLine(); num("to (ohm)##lz", &C.lz0, "%.1f");
         const auto sol = ad::lNetwork(ad::cd(C.lr, C.lx), C.lz0, fHz);
         if (sol.empty()) ImGui::TextDisabled("needs a load resistance above 0");
@@ -168,7 +169,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
                         s.series.c_str(), s.xSeries, s.shunt.c_str(), s.xShunt);
         }
     }
-    if (ImGui::CollapsingHeader("Matching: stub, quarter-wave, gamma, balun")) {
+    if (typo::collapsingHeader("Matching: stub, quarter-wave, gamma, balun")) {
         ImGui::TextUnformatted("Single shunt stub (load above, line Z0 below):");
         num("line Z0##st", &C.tZ0, "%.1f"); ImGui::SameLine(); num("velocity factor##stv", &C.vf, "%.3f");
         ImGui::SameLine(); ImGui::RadioButton("shorted", &C.stubOpen, 0); ImGui::SameLine(); ImGui::RadioButton("open", &C.stubOpen, 1);
@@ -191,7 +192,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         ImGui::Text("Transformer %.0f:%.0f = %.2f:1 impedance, turns ratio %.2f:1;  a %.0f-ohm choke needs %.2f uH at this frequency",
                     C.balHi, C.balLo, C.balLo > 0 ? C.balHi / C.balLo : 0.0, ck.turnsRatio, C.chokeOhm, ck.inductanceH * 1e6);
     }
-    if (ImGui::CollapsingHeader("Impedance through a line, series / parallel")) {
+    if (typo::collapsingHeader("Impedance through a line, series / parallel")) {
         num("load R##tr", &C.tR, "%.2f"); ImGui::SameLine(); num("load X##tx", &C.tX, "%.2f");
         num("Z0##tz", &C.tZ0, "%.1f"); ImGui::SameLine();
         double len = u.len(C.tLen);
@@ -206,7 +207,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         double rp, xp; ad::seriesToParallel(ad::cd(C.sR, C.sX), rp, xp);
         ImGui::Text("Parallel equivalent: %.2f ohm in parallel with %+.2fj ohm (%s)", rp, xp, ad::reactancePart(xp, fHz).c_str());
     }
-    if (ImGui::CollapsingHeader("EIRP / ERP, antenna factor")) {
+    if (typo::collapsingHeader("EIRP / ERP, antenna factor")) {
         num("transmitter (W)##tw", &C.txW, "%.2f"); ImGui::SameLine(); num("feeder loss (dB)##fl", &C.lossDb, "%.2f"); ImGui::SameLine(); num("gain (dBi)##gd", &C.gDbi, "%.2f");
         const ad::Eirp e = ad::eirp(C.txW, C.lossDb, C.gDbi);
         ImGui::Text("EIRP %.2f W (%.2f dBm, %.2f dBW);  ERP %.2f W (%.2f dBm)", e.eirpW, e.eirpDbm, e.eirpDbm - 30, e.erpW, e.erpDbm);
@@ -217,7 +218,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         ImGui::Text("A dish or horn of that aperture: %.2f dBi (100 %% efficient; about 55 %% is typical: %.2f dBi)", ad::gainFromAperture(C.ap, fHz),
                     ad::gainFromAperture(C.ap * 0.55, fHz));
     }
-    if (ImGui::CollapsingHeader("Band presets")) {
+    if (typo::collapsingHeader("Band presets")) {
         if (ImGui::BeginTable("##bands", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             for (const auto& bp : ad::bandPresets()) {
                 ImGui::TableNextRow();

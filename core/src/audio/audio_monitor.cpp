@@ -153,7 +153,7 @@ struct AudioMonitor::Impl {
         sockaddr_in a{};
         a.sin_family = AF_INET; a.sin_port = htons((uint16_t)c.port);
         a.sin_addr.s_addr = htonl(c.bindAll ? INADDR_ANY : INADDR_LOOPBACK);
-        if (bind(ls, (sockaddr*)&a, sizeof a) != 0 || listen(ls, 4) != 0) {
+        if (dect2::netgate::bind(ls, (sockaddr*)&a, sizeof a) != 0 || listen(ls, 4) != 0) {
             outError = "network stream: port " + std::to_string(c.port) + " is in use or not allowed";
             sockClose(ls); ls = kBadSock;
             return;
@@ -208,6 +208,7 @@ struct AudioMonitor::Impl {
         o.reset();
         auto n = std::make_unique<AudioOut>();
         n->setMonitorRole(true);
+        n->setReceiveRole(true);
         n->setDevice(dev);
         if (!n->start(kOutRate)) { DIAG(118492, "The audio monitor output %s could not be opened, so the monitor stays silent.", dev.empty() ? "default" : dev.c_str()); err = "audio output \"" + (dev.empty() ? std::string("default") : dev) + "\" could not be opened"; return; }
         n->setStartThreshold(kOutRate * c.latencyMs / 1000);
@@ -239,7 +240,7 @@ struct AudioMonitor::Impl {
             if (!o) return;
             o->setVolume(vol); o->setMuted(mute);
             o->setStartThreshold(kOutRate * c.latencyMs / 1000);
-            if (o->bufferedFrames() > maxLag) o->flush();   // the radio's clock runs ahead of the sound card: catch up
+            if (o->bufferedFrames() > o->catchUpFrames(maxLag)) o->flush();   // the radio's clock runs ahead of the sound card: catch up
             o->write(s, frames);
         };
         play(o1, dev1, c.device, c.volume * master.load(), muted.load());

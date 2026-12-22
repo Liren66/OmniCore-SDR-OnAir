@@ -3,6 +3,7 @@
 
 // HFDL nearby ground stations (hfdl_stations.h): the opt-in background fetch of the hfdl.observer list with its cache, the position, the Nearby
 // view (nearest first: distance, bearing, the active frequencies as tune buttons, when each list was updated, live or squitter) and the tune.
+#include "dect2/common/incognito.h"
 #include "hfdl_stations.h"
 #include "app.h"
 #include "ui/theme.h"
@@ -23,10 +24,8 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include "dect2/common/version.h"
 
-#ifndef ONAIR_VERSION
-#define ONAIR_VERSION "dev"
-#endif
 
 namespace hfdlst {
 
@@ -83,7 +82,7 @@ void saveCacheIfDirty() {
         F.cacheDirty = false;
         text.swap(F.cacheText); t = F.fetchedSec;
     }
-    std::ofstream f(cachePath(), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream f(cachePath(), std::ios::binary | std::ios::trunc);
     f << (long long)t << "\n" << text;
 }
 
@@ -260,7 +259,7 @@ void panel(App& a) {
         double la, lo;
         if (!gPosBuf[0] || parsePos(gPosBuf, la, lo)) plat::prefs().setS("hfdlMyPos", gPosBuf);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where to measure the distances from: a locator (KL55) or coordinates (25.2, 55.3).\nEmpty: the station location (View > Map).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where to measure the distances from: a locator (KL55) or coordinates (25.2, 55.3).\nEmpty: the station location (Decode > Map).");
     if (gPosBuf[0]) { double la, lo; if (!parsePos(gPosBuf, la, lo)) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "not a position"); } }
 
     const auto n = nearby(a);

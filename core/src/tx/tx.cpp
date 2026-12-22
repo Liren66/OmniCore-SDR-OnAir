@@ -2,9 +2,14 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Transmit: the list of modes OnAir can send (see tx.h for the reasoning), their generators, and the TxSession that feeds a radio.
+#include "dect2/atv/atv_nbtv_sound.h"
+#include "dect2/amss/amss.h"
+#include "dect2/general/general_rx.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/tx/tx.h"
 #include "dect2/tx/tx_shape.h"
+#include "dect2/tx/tx_netsink.h"
+#include "dect2/source/offset_tune.h"
 #include "dect2/tx/tx_control.h"
 #include "dect2/common/timecompat.h"
 #include "dect2/atsc/atsc_gen.h"
@@ -16,6 +21,9 @@
 #include "dect2/dvbc/dvbc_rx.h"
 #include "dect2/dvbc2/dvbc2_gen.h"
 #include "dect2/dvbs/dvbs_gen.h"
+#include "dect2/dvbsh/dvbsh_engine.h"
+#include "dect2/source/synth_media.h"
+#include "dect2/isdbs/isdbs_rx.h"
 #include "dect2/dvbt/dvbt.h"
 #include "dect2/dvbt/dvbt_gen.h"
 #include "dect2/dsp/exact_resampler.h"
@@ -95,9 +103,10 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("dvbs", "DVB-S / S2 / S2X", 8, "makeDvbsSynth (dvbs_tx.h chain), demo programme", "standard, modulation, code rate, roll-off, symbol rate ...", kTrip),
         mk("dtmb", "DTMB", 9, "makeDtmbSynth (dtmb_tx.h chain), demo programme", "header, modulation, code rate, interleaver, channel width", kTrip),
         mk("adsb", "ADS-B / Mode S", 13, "makeAdsbSynth, Mode S frames of simulated aircraft", "number of aircraft, message mix, message rate", kTrip),
-        mk("atsc3", "ATSC 3.0", 5, "makeAtsc3Synth, in-memory test programme", kOpt, kUnv, 0, 8e6, false, 6.5e6),
+        mk("atsc3", "ATSC 3.0", 5, "makeAtsc3Synth, your picture or video file with its sound, or the test programme", kOpt, kUnv, 0, 8e6, false, 6.5e6),
         mk("fm", "FM broadcast", 7, "FmGenerator, stereo multiplex with RDS", "tone Hz, WAV, station name, radio text", kTrip, 0, 2e6, false, 500e3),
         mk("atv", "Analog TV", 10, "makeAtvSynth, test card and sound carrier", kOpt, kUnv),
+        mk("hamtv", "Amateur TV (analog)", 10, "makeAtvSynth: FM-ATV with a sound subcarrier, AM-TV, or NBTV", kOpt, "tests/atv/test_atv_ham.cpp", 0, 20e6),
         mk("dmr", "DMR", 11, "makeDmrSynth", kOpt, kTrip),
         mk("drm", "DRM", 12, "makeDrmSynth", kOpt, kUnv),
         mk("sonde", "Radiosonde", 15, "makeSondeSynth", kOpt, kUnv),
@@ -113,7 +122,8 @@ std::vector<TxModeSpec> makeTxTable() {
            0, 1e6, false, 250e3),
         mk("loraaprs", "LoRa APRS", 22, "LoRa APRS frames: '<' 0xFF 0x01 + a TNC2 packet (tx_payload.cpp); no callsign: the 70 cm test scene's stations",
            "preset EU / PL / UK / 915 MHz or own SF, bandwidth, coding rate, preamble, sync word, CRC (txLoraAprsRadio)", "tests/tx/test_tx_loraaprs.cpp"),
-        mk("hdr", "HD Radio", 23, "makeHdrSynth", kOpt, kUnv),
+        mk("hdr", "HD Radio", 23, "makeHdrSynth, station and song data, sound on the analog host and through a user-installed HDC encoder", "waveform MP1 / MP3 / MP11 / MA1 / MA3, station name, slogan, song title, artist, logo, audio",
+           "tests/tx/test_tx.cpp (texts and logo through the receiver; sound is not encoded)"),
         mk("cdr", "CDR", 24, "makeCdrSynth", kOpt, kUnv),
         mk("pager", "Pagers (POCSAG / FLEX)", 25, "makePagerSynth, FM on a 25 kHz channel", "mix / POCSAG / FLEX, speed, polarity (pager_gen.h)", kTrip),
         mk("packet", "APRS / Packet", 26, "makePacketSynth", kOpt, kTrip),
@@ -147,7 +157,7 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("mt63", "MT63", 97, "makeMt63Synth", kOpt, kUnv),
         mk("fsq", "FSQ", 115, "makeFsqSynth", kOpt, kUnv),
         mk("ifkp", "IFKP", 118, "makeIfkpSynth", kOpt, kUnv),
-        mk("cquam", "AM stereo (C-QUAM)", 109, "makeCquamSynth", kOpt, kUnv),
+        mk("cquam", "AM stereo (C-QUAM)", 109, "makeCquamTxSynth, microphone or file in stereo, or left / right test tones", kOpt, kUnv),
         mk("ardop", "ARDOP", 142, "makeArdopSynth", kOpt, kUnv),
         mk("zwave", "Z-Wave", 100, "makeZwaveSynth", kOpt, kUnv),
         mk("mscatter", "Meteor scatter", 106, "makeMscatterSynth", kOpt, kUnv),
@@ -212,8 +222,8 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("ndb", "NDB beacons", 31, "makeNdbSynth", kOpt, kUnv),
         mk("elektro", "Elektro-L", 82, "makeElektroSynth", kOpt, kUnv),
         mk("lbj", "LBJ", 83, "makeLbjSynth", kOpt, kUnv),
-        mk("dvbsh", "DVB-SH", 748, "makeDvbshSynth", kOpt, kUnv),
-        mk("isdbs", "ISDB-S", 156, "makeIsdbsSynth", kOpt, kUnv),
+        mk("dvbsh", "DVB-SH", 748, "makeDvbshSynth, a transport stream file or the programmes of the multiplex", kOpt, kUnv),
+        mk("isdbs", "ISDB-S", 156, "makeIsdbsSynth, a transport stream file or the programmes of the multiplex in the main stream", kOpt, kUnv),
         mk("sigfox", "Sigfox", 155, "makeSigfoxSynth", kOpt, kUnv),
         mk("espnow", "ESP-NOW", 900, "makeEspnowSynth", kOpt, kUnv),
         mk("nrf24", "nRF24", 212, "makeNrf24Synth", kOpt, kUnv),
@@ -253,7 +263,7 @@ const TxModeSpec* txModeById(const std::string& id) {
     return nullptr;
 }
 
-std::unique_ptr<ModeSynth> makeTxPayloadSynth(const TxModeSpec& mode, const TxRequest& r, const SynthConfig& clean, double rateHz);
+std::unique_ptr<ModeSynth> makeTxPayloadSynth(const TxModeSpec& mode, const TxRequest& r, const SynthConfig& clean, double rateHz, std::string& err);
 
 const TxModeSpec* txModeFor(int stdMode, int dvbVariant) {
     if (stdMode == 1) return txModeById("dvbt2");
@@ -296,10 +306,10 @@ const TxModeSpec* txModeForList(int family, const char* subId, int dvbVariant) {
 }
 
 TxPayloadKind txPayloadKind(const std::string& id) {
-    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc" || id == "dvbc2")
+    if (id == "dvbt2" || id == "dvbt" || id == "atsc" || id == "atsc3" || id == "isdbt" || id == "dvbs" || id == "dtmb" || id == "dvbc" || id == "dvbc2" || id == "dvbsh" || id == "isdbs")
         return TxPayloadKind::TvFile;
-    if (id == "atv") return TxPayloadKind::AnalogTv;
-    if (id == "dab" || id == "drm" || id == "hdr" || id == "cdr") return TxPayloadKind::BroadcastAudio;
+    if (id == "atv" || id == "hamtv") return TxPayloadKind::AnalogTv;
+    if (id == "dab" || id == "drm" || id == "hdr" || id == "cdr" || id == "cquam") return TxPayloadKind::BroadcastAudio;
     if (id == "ft8" || id == "ft4" || id == "wspr" || id == "ft2" || id == "jt65" || id == "jt9" || id == "q65" || id == "fst4" || id == "msk144")
         return TxPayloadKind::Ftx;
     if (id == "rtty") return TxPayloadKind::Rtty;
@@ -386,7 +396,10 @@ bool txModeNeedsAudio(const TxModeSpec& m, const TxRequest& r) {
     if (r.analogVoice) return true;
     if (id == "qo100" && r.variant == 1) return false;
     if (id == "fm" || id == "airband" || id == "qo100") return true;
-    if (id == "atv") return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "atv" || (id == "hamtv" && r.o("hamtv.signal", 0) < 2)) return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "drm") return r.audioSrc == 0 || r.audioSrc == 1;   // live sound, coded by the DRM AAC encoder
+    if (id == "hdr") return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "cquam") return r.audioSrc == 0 || r.audioSrc == 1;   // AM stereo of the microphone or a file
     if ((id == "m17" || id == "freedv") && txCanEncodeVoice(m)) return true;
     return false;
 }
@@ -412,20 +425,20 @@ public:
     FrameGen(double rate, std::function<void(std::vector<cf32>&)> next, float gain) : rate_(rate), next_(std::move(next)), gain_(gain) {}
     double sampleRate() const override { return rate_; }
     void generate(cf32* out, size_t n) override {
-        while (pending_.size() - pos_ < n) {
-            frame_.clear();
-            next_(frame_);
-            pending_.insert(pending_.end(), frame_.begin(), frame_.end());
+        // straight from the last frame: no growing buffer to copy (a megabyte-sized copy and fresh pages made a block several times slower)
+        for (size_t done = 0; done < n;) {
+            if (pos_ == frame_.size()) { frame_.clear(); next_(frame_); pos_ = 0; continue; }
+            const size_t take = std::min(n - done, frame_.size() - pos_);
+            for (size_t i = 0; i < take; i++) out[done + i] = frame_[pos_ + i] * gain_;
+            done += take;
+            pos_ += take;
         }
-        for (size_t i = 0; i < n; i++) out[i] = pending_[pos_ + i] * gain_;
-        pos_ += n;
-        if (pos_ > (1u << 20)) { pending_.erase(pending_.begin(), pending_.begin() + (long)pos_); pos_ = 0; }
     }
 private:
     double rate_;
     std::function<void(std::vector<cf32>&)> next_;
     float gain_;
-    std::vector<cf32> pending_, frame_;
+    std::vector<cf32> frame_;
     size_t pos_ = 0;
 };
 
@@ -484,6 +497,18 @@ private:
     ExactResampler rs_;
     std::vector<cf32> pending_, in_buf_;
     size_t pos_ = 0;
+};
+
+// moves a generator's signal: what sits at shiftHz comes out at 0 Hz
+class ShiftGen : public TxGenerator {
+public:
+    ShiftGen(std::unique_ptr<TxGenerator> in, double shiftHz) : in_(std::move(in)) { mix_.set(shiftHz, in_->sampleRate()); }
+    double sampleRate() const override { return in_->sampleRate(); }
+    bool finished() const override { return in_->finished(); }
+    void generate(cf32* out, size_t n) override { in_->generate(out, n); mix_.mix(out, n); }
+private:
+    std::unique_ptr<TxGenerator> in_;
+    OffsetMixer mix_;
 };
 
 // Switches between the payload and an unmodulated carrier (amplitude 1.0). The change is a 512-sample raised-cosine cross-fade, not a step, so that
@@ -849,7 +874,53 @@ static std::function<void(uint8_t*)> generatorMux(const TxRequest& r, double br)
     return src;
 }
 
+// A rate below the one the mode's generator works at (SimTX set to 2700, say): the signal is made at that rate, moved to the middle, filtered and
+// resampled down, then moved back where the sink expects it. What does not fit is filtered off instead of folding back.
+static std::unique_ptr<TxGenerator> makeSlowTxGenerator(const TxModeSpec& m, const TxRequest& r, double ownHz, double rateHz, std::string& err) {
+    TxRequest q = r;
+    q.anyRate = false;
+    q.basebandSink = true;
+    std::unique_ptr<TxGenerator> g = makeTxGenerator(m, q, ownHz, err);
+    const_cast<TxRequest&>(r).fileNote = q.fileNote;
+    if (!g) return nullptr;
+    const double off = txModeTuneOffsetHz(m);
+    if (off != 0) g = std::make_unique<ShiftGen>(std::move(g), -off);
+    auto resample = [&](double to) {
+        auto rg = std::make_unique<ResampledGen>(std::move(g), to);
+        const bool ok = rg->configure();
+        g = std::move(rg);
+        return ok;
+    };
+    bool ok = true;
+    if (ownHz > 192000 && rateHz < 48000) ok = resample(48000);   // two steps: one very large ratio would need a very long filter
+    ok = ok && resample(rateHz);
+    if (!ok) { char b[160]; snprintf(b, sizeof b, "%s cannot be resampled from %.3f to %.6f Msps", m.name, ownHz / 1e6, rateHz / 1e6); err = b; return nullptr; }
+    if (off != 0) g = std::make_unique<ShiftGen>(std::move(g), off);
+    return g;
+}
+
+namespace {
+// an AM signal with AMSS on its carrier (amss.h)
+class AmssSynth : public ModeSynth {
+public:
+    AmssSynth(std::unique_ptr<ModeSynth> am, const amss::AmssTxConfig& c, double rate) : am_(std::move(am)), mod_(c, rate) {}
+    double sampleRate() const override { return am_->sampleRate(); }
+    void generate(cf32* out, size_t n) override {
+        am_->generate(out, n);
+        for (size_t i = 0; i < n; i++) { const float p = (float)mod_.next(); out[i] *= cf32(std::cos(p), std::sin(p)); }
+    }
+private:
+    std::unique_ptr<ModeSynth> am_;
+    amss::AmssModulator mod_;
+};
+} // namespace
+
 std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxRequest& r, double rateHz, std::string& err) {
+    if (r.anyRate && rateHz > 0) {
+        double own = txListenerRate(0, txMinRateHz(m, r, true));   // at least 48 kHz, and at least what the mode needs
+        own = std::max(own, 4 * txNarrowTvWidthHz(r));   // narrow band TV: the picture's sharp edges are made well above the width kept, then filtered
+        if (rateHz < own - 0.5) return makeSlowTxGenerator(m, r, own, rateHz, err);
+    }
     if (m.stdMode == 125) return makeKavbTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // KAVB: its own video-container transmitter at the radio's rate
     if (m.stdMode == 126) return makeKappTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // KAPP: its own burst transmitter at the radio's rate
     if (m.stdMode == 127) return makeKaftTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // KAFT: its own file transmitter at the radio's rate
@@ -867,7 +938,7 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
     std::function<void(uint8_t*)> fileTs;
     TsFilePace filePace;
     std::string fileNote;
-    const bool wantTs = m.stdMode == 0 || m.stdMode == 3 || m.stdMode == 6 || m.stdMode == 8 || m.stdMode == 9 || m.stdMode == 42 || m.stdMode == 743;
+    const bool wantTs = m.stdMode == 0 || m.stdMode == 3 || m.stdMode == 6 || m.stdMode == 8 || m.stdMode == 9 || m.stdMode == 42 || m.stdMode == 743 || m.stdMode == 748 || m.stdMode == 156;
     if (wantTs && !r.file.empty()) {
         if (!txOpenMpegTs(r.file, fileTs, fileNote, &filePace)) {
             if (fileNote.empty()) fileNote = "could not use this file as a transport stream; the demo programme is sent";
@@ -966,6 +1037,13 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         if (!ms) { char b[200]; snprintf(b, sizeof b, "the %s generator cannot make a signal at %.3f Msps with these options", m.name, rr / 1e6); err = b; return nullptr; }
         g = std::make_unique<SynthGen>(std::move(ms), rr);
         native = rr;
+    } else if (m.stdMode == 748 || m.stdMode == 156) {   // DVB-SH, ISDB-S: the file or the programmes of the multiplex, as the other TV modes
+        const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
+        auto atRate = [&](double br) { return namedTs(fileTs, br); };
+        auto ms = m.stdMode == 748 ? makeDvbshSynth(s, rr, atRate) : makeIsdbsSynth(s, rr, atRate);
+        if (!ms) { char b[200]; snprintf(b, sizeof b, "the %s generator cannot make a signal at %.3f Msps with these options", m.name, rr / 1e6); err = b; return nullptr; }
+        g = std::make_unique<SynthGen>(std::move(ms), rr);
+        native = rr;
     } else if (m.stdMode == 55 && r.variant == 1) {
         const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
         std::function<void(uint8_t*)> ts;
@@ -987,7 +1065,7 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
         auto src = isdbt::singleLayerSource(1, namedTs(fileTs, isdbt::layerBitrate(p, 1) * 0.9));
         auto gen = std::make_shared<isdbt::Generator>(p, src, 1);
         const double nativeIsdb = isdbt::sampleRateFor(p.bwMhz);
-        g = std::make_unique<FrameGen>(nativeIsdb, [gen](std::vector<cf32>& f) { gen->nextFrame(f); }, 0.22f);
+        g = std::make_unique<FrameGen>(nativeIsdb, [gen](std::vector<cf32>& f) { gen->nextSymbol(f); }, 0.22f);   // a symbol at a time: no call codes a whole frame
         native = nativeIsdb;
         if (rr > 0 && std::fabs(rr - native) > 0.5) {
             auto rg = std::make_unique<ResampledGen>(std::move(g), rr);
@@ -998,7 +1076,9 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
     } else {
         const double rr = rateHz > 0 ? rateHz : m.nominalRateHz;
         if (const double need = txMinRateHz(m, r, r.basebandSink); need > 0 && rr < need) { char b[160]; snprintf(b, sizeof b, "%s needs at least %.3g Msps; the radio runs %.3g Msps", m.name, need / 1e6, rr / 1e6); err = b; return nullptr; }
-        auto ms = makeTxPayloadSynth(m, r, s, rr);
+        std::string payloadError;
+        auto ms = makeTxPayloadSynth(m, r, s, rr, payloadError);
+        if (!payloadError.empty()) { err = std::move(payloadError); return nullptr; }
         if (!ms && m.stdMode == 27 && txPayloadKind(m.id) == TxPayloadKind::Ftx && !txFtxMessage(r).empty()) {
             err = std::string("the message \"") + txFtxMessage(r) + "\" cannot be sent as " + m.name +
                   ": a standard callsign is a prefix, one digit and at most three letters (N0ABC, LY2XYZ), a grid has four characters (KO24), free text is at most 13 characters";
@@ -1011,8 +1091,23 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
                 ms = makeHfdigSynthFromAudio(std::move(audio), hs, rr, false, 0.5f);
             if (!ms) ms = makeModeSynth(m.stdMode, hs, rr);
         }
+        if (!ms && m.stdMode == 5 && !r.file.empty()) {   // ATSC 3.0: the transmitter's own picture or video and sound in the programme
+            SynthMedia media;
+            media.kind = 2; media.path = r.file;
+            SynthMediaScope scope(media);
+            ms = makeModeSynth(m.stdMode, s, rr);
+            const_cast<TxRequest&>(r).fileNote = "your file, up to 64 s of it going round, encoded into the programme";
+        }
         if (!ms) ms = makeModeSynth(m.stdMode, s, rr);
         if (!ms) { char b[200]; snprintf(b, sizeof b, "the %s generator cannot make a signal at %.3f Msps with these options", m.name, rr / 1e6); err = b; return nullptr; }
+        // AMSS needs a plain AM carrier: the General receiver's AM, and AM stereo set to mono
+        const bool plainAm = (m.stdMode == 57 && r.synth.modeOpt[0] == GenAm) || (m.stdMode == 109 && r.o("cquam.stereo", 0) > 0.5);
+        if (plainAm && r.o("amss.on", 0) > 0.5) {
+            amss::AmssTxConfig a;
+            a.serviceId = (uint32_t)r.o("amss.id", 0xE1C0DE);
+            a.label = r.name;
+            ms = std::make_unique<AmssSynth>(std::move(ms), a, rr);
+        }
         g = std::make_unique<SynthGen>(std::move(ms), rr);
         if (const double ramp = txBurstRampSec(m.id); ramp > 0) g = std::make_unique<TxBurstShaper>(std::move(g), ramp);   // hard-keyed bursts get ramps (tx_shape.h)
         native = rr;
@@ -1025,10 +1120,65 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
     return g;
 }
 
+NbtvFormat txNarrowTvFormat(const TxRequest& r) {
+    const int lines = std::max(24, std::min(kNbtvMaxLines, (int)std::lround(r.o("hamtv.nbLines", 32))));
+    const double fps = std::max(1.0, std::min(30.0, r.o("hamtv.nbFps", 12.5)));
+    const bool across = r.o("hamtv.nbScan", 0) > 0.5;
+    NbtvFormat f = lines == 32 && fps == 12.5 && !across ? nbtvStandard() : nbtvMechanical(lines, fps);
+    if (across) { f.vertical = false; f.aspect = 4.0 / 3; }
+    return f;
+}
+
+// narrow band TV: hamtv.signal 2 AM, 3 FM, 4 USB, 5 LSB, 6 VSB
+static int txNarrowTvMod(double sig) {
+    const int s = (int)std::lround(sig);
+    return s == 3 ? kNbtvFm : s == 4 ? kNbtvUsb : s == 5 ? kNbtvLsb : s == 6 ? kNbtvVsb : kNbtvAm;
+}
+
+// the picture alone
+static double txNarrowTvPictureHz(const TxRequest& r) {
+    const double sig = r.modeId == "hamtv" ? r.o("hamtv.signal", 0) : 0;
+    if (sig < 1.5) return 0;
+    NbtvRadioOpts o; o.mod = txNarrowTvMod(sig); o.devHz = 1e3 * r.o("hamtv.nbDevKhz", 5);
+    const double opp = r.o("hamtv.nbOppKhz", -1);
+    if (opp >= 0) o.oppBandHz = 1e3 * opp;
+    return nbtvWidthHz(txNarrowTvFormat(r), o);
+}
+
+double txNarrowTvSoundWidthHz(const TxRequest& r) {
+    if (txNarrowTvPictureHz(r) <= 0) return 0;
+    const int snd = (int)std::lround(r.o("hamtv.nbSound", 0));
+    if (snd < 1) return 0;
+    NbtvSoundConfig c;
+    c.mod = snd == 2 ? kNbtvSoundAm : kNbtvSoundWfm;
+    c.audioBwHz = 1e3 * r.o("hamtv.nbSndBwKhz", 5);
+    if (c.mod == kNbtvSoundWfm) c.devHz = 1e3 * r.o("hamtv.nbSndDevKhz", 25);
+    return nbtvSoundWidthHz(c);
+}
+
+double txNarrowTvSoundOffsetHz(const TxRequest& r) {
+    const double sw = txNarrowTvSoundWidthHz(r);
+    if (sw <= 0) return 0;
+    const double k = r.o("hamtv.nbSndKhz", 0);
+    if (std::fabs(k) >= 0.05) return 1e3 * k;
+    // automatic: just above the picture's upper edge, with a guard of a tenth of the picture (at least 2 kHz)
+    const double w = txNarrowTvPictureHz(r);
+    const int mod = txNarrowTvMod(r.o("hamtv.signal", 0));
+    const double upper = mod == kNbtvUsb || mod == kNbtvVsb ? w : mod == kNbtvLsb ? 0.1 * w : 0.5 * w;
+    return upper + std::max(2e3, 0.1 * w) + 0.5 * sw;
+}
+
+double txNarrowTvWidthHz(const TxRequest& r) {
+    const double w = txNarrowTvPictureHz(r), sw = txNarrowTvSoundWidthHz(r);
+    if (sw <= 0) return w;
+    return std::max(w, 2 * (std::fabs(txNarrowTvSoundOffsetHz(r)) + 0.5 * sw));   // centred on the picture carrier: both sides to the farther edge
+}
+
 double txRequestRate(const TxModeSpec& m, const TxRequest& r, const TxRateLimits& lim) {
     if (r.tune.sampleRate != 0) return r.tune.sampleRate;
     double rate = m.stdMode == 0 ? nativeRateHz(r.bandwidthMhz > 0 ? r.bandwidthMhz : 8) : m.nominalRateHz;
     if (m.stdMode == 6) rate = std::max(rate, (r.synth.isdbtBwMhz >= 7 ? r.synth.isdbtBwMhz : 6) * 1e6 * 1.34);
+    if (m.id && !strcmp(m.id, "hamtv")) { const double s = r.o("hamtv.signal", 0); rate = s >= 2 ? std::max(2e6, std::ceil(2.5e-6 * txNarrowTvWidthHz(r)) * 1e6) : s >= 1 ? 10e6 : 20e6; }
     if (lim.minHz > 0 && rate < lim.minHz) rate = lim.minHz;
     if (lim.maxHz > 0 && rate > lim.maxHz) rate = lim.maxHz;
     return rate;
@@ -1189,6 +1339,7 @@ std::string mhzText(double hz) { char b[48]; snprintf(b, sizeof b, "%.6f MHz", h
 }
 double txMinRateHz(const TxModeSpec& m, const TxRequest& r, bool baseband) {
     double minimum = m.minRateHz;
+    if (m.id && !strcmp(m.id, "hamtv")) { const double s = r.o("hamtv.signal", 0), nb = 1.1 * txNarrowTvWidthHz(r); return s >= 2 ? (baseband ? nb : std::max(200e3, nb)) : s >= 1 ? 8e6 : 10e6; }   // narrow band TV, AM, FM
     // Generators that refuse a rate below their own (checked at 48 kHz, tests/source/test_tx_rate.cpp): the narrow rule does not apply to them
     const bool ownMinimum = m.stdMode == 11 || m.stdMode == 17 || m.stdMode == 26 || m.stdMode == 63 || m.stdMode == 81;   // DMR 1 Msps, marine, APRS / packet / Winlink packet, CubeSat, TETRAPOL
     if (baseband && !ownMinimum && m.stdMode != 0 && m.stdMode != 6) {   // the radio's minimum is an SDR rule: the signal needs only its own bandwidth
@@ -1209,7 +1360,8 @@ std::string manualRateProblem(const TxModeSpec& m, const TxRequest& r, const TxR
         return b;
     }
     const double minimum = txMinRateHz(m, r, r.basebandSink);
-    if (!r.carrierTune && rate < minimum) {
+    if (r.anyRate && rate < 100) return "TX sample rate must be at least 100 samples per second";
+    if (!r.carrierTune && !r.anyRate && rate < minimum) {
         snprintf(b, sizeof b, "%s needs at least %.6g Msps; requested TX rate is %.6g Msps", m.name, minimum / 1e6, rate / 1e6);
         return b;
     }
@@ -1278,6 +1430,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         rtPending_ = false; rtDone_ = false;
     }
     req_.basebandSink = sink_->basebandOnly();
+    req_.anyRate = sink_->anyRate();
     const std::string rateProblem = manualRateProblem(*mode, req_, lim);
     if (!rateProblem.empty()) { err = rateProblem; note("could not start: " + err); sink_.reset(); return false; }
     TxTune t = r.tune;
@@ -1310,8 +1463,12 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         if (k == AudioIn::File && arg.empty()) aerr = "no audio file was chosen";
         if (!aerr.empty() || !audio_->start(k, 48000, arg, req_.toneHz > 0 ? req_.toneHz : 1000, aerr)) {
             if (k == AudioIn::Mic) { err = aerr; note("could not start: " + err); closeSink(); sink_.reset(); audio_.reset(); return false; }
-            if (k == AudioIn::File) note("audio file not used: " + aerr + "; a 1 kHz tone is sent instead");
-            audio_->start(AudioIn::Tone, 48000, {}, req_.toneHz > 0 ? req_.toneHz : 1000, aerr);
+            // the sound of the analog TV picture's own video file: a video without a soundtrack sends silence, not a test tone
+            const bool videoSound = k == AudioIn::File && mode->stdMode == 10 && req_.videoSrc == 1;
+            if (videoSound) note("the video file has no sound the transmitter can read: silence on the sound carrier");
+            else if (k == AudioIn::File) note("audio file not used: " + aerr + "; a 1 kHz tone is sent instead");
+            if (videoSound) audio_->start(AudioIn::Silence, 48000, {}, 0, aerr);
+            else audio_->start(AudioIn::Tone, 48000, {}, req_.toneHz > 0 ? req_.toneHz : 1000, aerr);
         }
         if (int gid = 0; audio_->kind() == AudioIn::File && vgen::parseGeneratorSpec(arg, gid))
             note("sound: video generator " + std::to_string(gid) + " (live; silence while it is not sending to the transmitter)");
@@ -1354,7 +1511,8 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         return false;
     }
     gen_ = std::make_unique<CarrierGate>(std::move(gen_), &carrierTune_, rate_);
-    maxQ_ = std::max<size_t>(8, (size_t)(rate_ * 0.25 / kBlock));
+    block_ = rate_ < 48000 ? std::max<size_t>(256, (size_t)(rate_ * 0.5)) : kBlock;   // at most about 0.7 s a block, whatever the rate
+    maxQ_ = std::max<size_t>(8, (size_t)(rate_ * 0.25 / (double)block_));
     running_ = true;
     started_ = true;
     if (!dry_ && sink_->name() != "IQ file") {   // a real transmission: the map guard holds the uploads and remembers what was sent (net/map_guard.h)
@@ -1366,6 +1524,10 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
     snprintf(b, sizeof b, "%s %s on %s, %.3f Msps, gain %.1f dB%s, %s", dry_ ? "TEST (no RF)" : "TRANSMITTING", mode->name, mhzText(r.tune.centerHz).c_str(), rate_ / 1e6, r.tune.gainDb, r.tune.ampOn ? " + amplifier" : "",
              r.loop ? "until stopped" : (std::to_string(r.onceSeconds).substr(0, std::to_string(r.onceSeconds).find('.') + 2) + " s, one pass").c_str());
     note(b);
+    if (req_.anyRate && rate_ < txMinRateHz(*mode, req_, true)) {
+        snprintf(b, sizeof b, "%s needs about %.0f samples per second and %.0f are sent: only what lies within %.0f Hz either side of the middle gets through, so it may not decode", mode->name, txMinRateHz(*mode, req_, true), rate_, rate_ / 2);
+        note(b);
+    }
     if (req_.carrierTune) note("CARRIER TUNE (unmodulated, for adjusting the transmission — not a message)");
     gen_t_ = dect2::namedThread("onair-txgen", [this] { generatorLoop(); });
     send_t_ = dect2::namedThread("onair-txsend", [this] { senderLoop(); });
@@ -1399,7 +1561,7 @@ void TxSession::generatorLoop() {
     uint64_t made = 0;
     try {
         while (!stop_ && !senderDone_ && made < limit) {
-            const size_t n = (size_t)std::min<uint64_t>(kBlock, limit - made);
+            const size_t n = (size_t)std::min<uint64_t>(block_, limit - made);
             std::vector<cf32> blk;
             {
                 std::lock_guard<std::mutex> lk(mu_);
@@ -1447,9 +1609,9 @@ void TxSession::generatorLoop() {
 void TxSession::senderLoop() {
     const bool rt = sink_->realtime();
     // the radio is written in pieces of about 40 ms so that Stop and a retune are heard quickly, whatever the rate
-    const size_t piece = std::max<size_t>(1024, std::min<size_t>(kBlock, (size_t)(rate_ * 0.04)));
+    const size_t piece = std::max<size_t>(std::min<size_t>(1024, (size_t)(rate_ * 0.1) + 1), std::min<size_t>(block_, (size_t)(rate_ * 0.04)));
     {   // fill the queue before the first sample goes out, so that the start is not an underrun: about 150 ms of signal (at least 4 blocks, at most half the queue)
-        const size_t need = std::min<size_t>(maxQ_ / 2 + 1, std::max<size_t>(4, (size_t)std::ceil(rate_ * 0.15 / kBlock)));
+        const size_t need = std::min<size_t>(maxQ_ / 2 + 1, std::max<size_t>(4, (size_t)std::ceil(rate_ * 0.15 / (double)block_)));
         std::unique_lock<std::mutex> lk(mu_);
         cvOut_.wait_for(lk, std::chrono::seconds(5), [&] { return stop_ || genDone_ || q_.size() >= need; });
     }
@@ -1488,7 +1650,7 @@ void TxSession::senderLoop() {
         }
         if (stop_) break;
         if (blk.empty() && !underrun) break;   // the generator is done and the queue is empty: one pass finished
-        if (underrun) { blk.assign(kBlock / 8, cf32(0.f, 0.f)); under_++; }
+        if (underrun) { blk.assign(block_ / 8, cf32(0.f, 0.f)); under_++; }
         for (size_t off = 0; off < blk.size() && !stop_; off += piece) {
             const size_t m = std::min(piece, blk.size() - off);
             std::string e;

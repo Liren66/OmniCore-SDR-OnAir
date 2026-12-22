@@ -33,7 +33,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "auracastTuning()") && has(modes, "case 904: return makeAuracastSynth") && has(modes, "case 903: return auracastSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 903) { rxAuracast_.feed(x, n); return; }") && has(eng, "case 903: rxAuracast_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 903) { rxAuracast_.feed(x, n); return; }") && has(eng, "case 903: f(rxAuracast_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| Auracast | 902 | 904 | 903 | 902 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "Auracast"), "MODES.md entry");
     std::printf(fails ? "auracast mode: %d FAILED\n" : "auracast mode: all passed\n", fails);

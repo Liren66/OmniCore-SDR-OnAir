@@ -15,7 +15,7 @@ using namespace agsim;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
 
-namespace dect2 { namespace native { void sdrplayGainSplitForTest(unsigned char, double, double, bool, int&, int&, int&); } }
+namespace dect2 { namespace native { void sdrplayGainSplitForTest(unsigned char, double, double, bool, int&, int&, int&, bool hdr = false); } }
 
 struct Scene { const char* name; double sig; std::vector<Tone> blk; double startFrac; };
 
@@ -101,6 +101,35 @@ static void sdrplaySplit() {
                 if (r0 > 20 && r0 < 59 && r1 > 20 && r1 < 59) CHECK(gl0 + r0 == gl1 + r1, "hw %d f %.0f g %.0f: the total reduction differs (%d vs %d)", hw, f, g, gl0 + r0, gl1 + r1);
             }
     printf("autogain_models: %d SDRplay model/band/gain splits\n", n);
+    // the RSPdx below 2 MHz: no LNA reduction of 24 dB or more while the IF stage can still take the reduction, and past it the IF near its
+    // largest reduction (the radio's own line at 0 Hz RF fills the ADC from LNAstate 6 with the IF gain high); the total stays the same
+    for (unsigned char hw : {sp::kRspDx, sp::kRspDxR2})
+        for (double f : {77.5e3, 225e3, 1188e3})
+            for (bool lin : {false, true})
+                for (int g = 0; g <= 123; g++) {
+                    int l, r, gl;
+                    dect2::native::sdrplayGainSplitForTest(hw, f, g, lin, l, r, gl);
+                    const int reduce = 123 - g + 20;
+                    CHECK(gl < 24 || (g <= 68 && r >= 51), "hw %d f %.0f g %d %s: LNA %d dB with the IF at gRdB %d", hw, f, g, lin ? "lin" : "sens", gl, r);
+                    if (reduce <= 60 + 59) CHECK(gl + r == reduce, "hw %d f %.0f g %d %s: total reduction %d, wanted %d", hw, f, g, lin ? "lin" : "sens", gl + r, reduce);
+                }
+    {
+        int l, r, gl;
+        dect2::native::sdrplayGainSplitForTest(sp::kRspDx, 77.5e3, 99, true, l, r, gl);
+        CHECK(l == 5 && r == 29, "RSPdx 77.5 kHz g99 linearity: LNAstate %d gRdB %d, wanted 5 / 29", l, r);
+        dect2::native::sdrplayGainSplitForTest(sp::kRspDx, 77.5e3, 77, false, l, r, gl);
+        CHECK(l == 5 && r == 51, "RSPdx 77.5 kHz g77: LNAstate %d gRdB %d, wanted 5 / 51", l, r);
+        dect2::native::sdrplayGainSplitForTest(sp::kRspDx, 77.5e3, 68, false, l, r, gl);
+        CHECK(l == 6 && r == 51, "RSPdx 77.5 kHz g68: LNAstate %d gRdB %d, wanted 6 / 51", l, r);
+        dect2::native::sdrplayGainSplitForTest(sp::kRspDx, 2.5e6, 77, false, l, r, gl);
+        CHECK(l == 6 && r == 42, "RSPdx 2.5 MHz g77: LNAstate %d gRdB %d, wanted 6 / 42 (unchanged above 2 MHz)", l, r);
+        dect2::native::sdrplayGainSplitForTest(sp::kRspDx, 1188e3, 77, true, l, r, gl, true);
+        CHECK(l == 16 && gl == 45 && r == 21, "RSPdx HDR mode g77 linearity: LNAstate %d (%d dB) gRdB %d, wanted 16 (45 dB) / 21 (HDR keeps its own split)", l, gl, r);
+        int l2, r2, gl2;   // other models: the same split below 2 MHz as in the rest of their band
+        dect2::native::sdrplayGainSplitForTest(sp::kRsp1A, 225e3, 36, true, l, r, gl);
+        dect2::native::sdrplayGainSplitForTest(sp::kRsp1A, 7e6, 36, true, l2, r2, gl2);
+        CHECK(l == l2 && r == r2, "RSP1A 225 kHz g36 linearity: %d / %d, at 7 MHz %d / %d", l, r, l2, r2);
+    }
     // the plan carries the policy to the driver setting, and a policy change at the same gain is a different plan
     const RadioProfile rp = *radioProfileById("sdrplay");
     const StagePlan a = planStages(rp, 60, Policy::Sensitivity, 0xffffffffu, {}, false), b = planStages(rp, 60, Policy::Linearity, 0xffffffffu, {}, false);
@@ -114,6 +143,18 @@ static void sdrplaySplit() {
     dect2::TuneSettings t2;
     applyPlan(hk, planStages(hk, 30, Policy::Linearity, 0xffffffffu, {}, false), t2);
     CHECK(t2.radio.find("gainsplit") == t2.radio.end(), "other radios get no gainsplit setting");
+    // #870: a split the user chose in the radio settings is left alone by Auto gain
+    dect2::TuneSettings t3;
+    t3.radio["gainsplitmode"] = "sensitivity";
+    applyPlan(rp, b, t3);
+    CHECK(t3.radio.find("gainsplit") == t3.radio.end(), "a chosen split was overridden by Auto gain (%s)", t3.radio["gainsplit"].c_str());
+    t3.radio["gainsplitmode"] = "auto";
+    applyPlan(rp, b, t3);
+    CHECK(t3.radio["gainsplit"] == "linearity", "Auto split: Auto gain's choice applies");
+    // #870: long and medium wave keep the LNA sensitive (AM at 225 kHz), the rest of HF stays linear
+    CHECK(modeTargetFor(11, 9e3, 2e6, 225e3).policy == Policy::Sensitivity, "AM at 225 kHz: sensitivity");
+    CHECK(modeTargetFor(11, 9e3, 2e6, 999e3).policy == Policy::Sensitivity, "AM at 999 kHz: sensitivity");
+    CHECK(modeTargetFor(11, 9e3, 2e6, 9.6e6).policy == Policy::Linearity, "AM at 9.6 MHz: linearity");
 }
 
 // the class numbers of every mode are kept except for the listed ones

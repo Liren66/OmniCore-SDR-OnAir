@@ -35,13 +35,18 @@ public:
     int frameSamples() const { return (N_ + G_) * kSymbolsPerFrame; }
     // One OFDM frame (204 symbols with guard interval), unit mean power
     void nextFrame(std::vector<cf32>& out);
+    // The same one OFDM symbol at a time (symbolSamples() each): the channel coding of the next frame is spread over the symbols of this
+    // one, so that no call costs much more than another (a transmitter underruns on the slowest call, not the average one)
+    void nextSymbol(std::vector<cf32>& out);
     // Frequency-domain carriers of every symbol of the last frame (204 x totalCarriers), for tests
     const std::vector<cf32>& lastCarriers() const { return carriers_; }
     long frameCount() const { return frames_; }
 
 private:
     struct LayerTx;
-    void produceFrame(std::vector<cf32>* out);
+    void beginFrame();
+    void produceSymbol(cf32* out);               // null: the state moves on, no samples (the warm-up)
+    void codeAhead(size_t budget);               // channel coding of the next frame, about `budget` units of work
     Params p_;
     int N_, G_, K_;
     SegmentInfo seg_[kSegments];
@@ -53,6 +58,10 @@ private:
     std::vector<uint8_t> chain_;                // differential state of the TMCC and AC carriers
     ::dect2::Fft* fft_ = nullptr;
     long frames_ = 0;
+    int sym_ = 0;                                // the next symbol of the frame
+    size_t budget_ = 0;                          // coding work per symbol
+    uint8_t tmccDiff_[kSymbolsPerFrame], tmccSync_[kSymbolsPerFrame];
+    std::vector<cf32> X_;
     struct Plan;                                 // everything about the carrier layout that does not change from symbol to symbol
     std::unique_ptr<Plan> plan_;
 };

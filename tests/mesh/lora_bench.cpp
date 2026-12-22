@@ -6,6 +6,7 @@
 //   lora_bench cpu [seconds]
 #include "../data/mesh/testutil.h"
 #include "dect2/lorawan/lora_bank.h"
+#include <random>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>

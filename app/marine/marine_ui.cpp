@@ -3,6 +3,7 @@
 
 // Marine screens: the NAVTEX messages grouped by station with the text panel, the DSC calls (distress in red, the position on a small
 // map), the weather fax picture (zoom, pan, slant, save as PNG) and a tuning aid (the audio spectrum with the tones each service expects).
+#include "dect2/common/incognito.h"
 #include "dect2/common/time_fmt.h"
 #include "app.h"
 #include "../ui/typography.h"
@@ -203,7 +204,7 @@ int navKhz(const App& a) { const int k = (int)std::lround(a.freqMhz * 1000.0); r
 void navStationList(const App& a) {
     if (!receiverLocationSet()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", tr("Each station sends for ten minutes every four hours. Set your position (View > Map) to see the nearest ones and when they send."));
+        ImGui::TextDisabled("%s", tr("Each station sends for ten minutes every four hours. Set your position (Decode > Map) to see the nearest ones and when they send."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -324,7 +325,7 @@ void saveNamesSoon() {
     const std::string path = plat::dataDir() + "/ship_names.tsv";
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(plat::dataDir()), ec);
-    std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
+    dect2::SaveStream out(std::filesystem::u8path(path), std::ios::binary);
     out << dect2::marine::ShipDb::global().exportTsv();
 }
 
@@ -541,7 +542,7 @@ void dscView(App& a) {
     ImGui::SameLine();
     if (ImGui::Button(tr("Export CSV")) && !t.dsc.empty()) {
         const std::string p = saveFileDialog("dsc_calls.csv");
-        if (!p.empty()) { std::ofstream f(std::filesystem::u8path(p), std::ios::binary); f << dscCsv(t.dsc); { char mb[600]; snprintf(mb, sizeof mb, f ? tr("saved %s") : tr("could not write %s"), p.c_str()); S.dscMsg = mb; } }
+        if (!p.empty()) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << dscCsv(t.dsc); { char mb[600]; snprintf(mb, sizeof mb, f ? tr("saved %s") : tr("could not write %s"), p.c_str()); S.dscMsg = mb; } }
     }
     ImGui::SameLine();
     importUi();
@@ -1014,16 +1015,20 @@ void panels(App& a) {
         ImGui::GetWindowDrawList()->AddImage(S.img->texture(), p, ImVec2(p.x + w, p.y + h), ImVec2(0, 0), ImVec2(1, (float)S.imgH / (float)S.texH));
         ImGui::Dummy(ImVec2(rw, plotH));
     } else {
-        captionFit(rw, "Last decoded");
+        const bool receiving = live(a) && t.navtexLive;   // a NAVTEX message takes minutes: show it while it comes in
+        if (receiving) captionFit(rw, "Receiving now"); else captionFit(rw, "Last decoded");
         ImGui::BeginChild("##mar_last", ImVec2(rw, plotH), ImGuiChildFlags_Borders);
         const NavtexMessage* m = t.navtex.empty() ? nullptr : &t.navtex.back();
         const DscCall* c = t.dsc.empty() ? nullptr : &t.dsc.back();
         if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("start the receiver"); ImGui::PopTextWrapPos(); }
-        else if (c && (!m || c->rxSec >= m->rxSec)) {
+        else if (!receiving && c && (!m || c->rxSec >= m->rxSec)) {
             if (c->distress) ImGui::TextColored(pal::badRed(), "%s", c->text.c_str()); else ImGui::TextWrapped("%s", c->text.c_str());
-        } else if (m) {
-            ImGui::TextColored(pal::heading(), "%s  %s", m->header.c_str(), m->subjectName.c_str());
-            ImGui::PushFont(a.mono, 0); ImGui::TextWrapped("%s", m->text.c_str()); ImGui::PopFont();
+        } else if (receiving || m) {   // the message coming in now (with a cursor), or the last one
+            const std::string& hd = receiving ? t.navtexLiveHeader : m->header;
+            const std::string& sub = receiving ? t.navtexLiveSubject : m->subjectName;
+            ImGui::TextColored(pal::heading(), "%s  %s", hd.c_str(), sub.c_str());
+            ImGui::PushFont(a.mono, 0); ImGui::TextWrapped("%s%s", receiving ? t.navtexLiveText.c_str() : m->text.c_str(), receiving ? "_" : ""); ImGui::PopFont();
+            if (receiving && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2 * ImGui::GetTextLineHeight()) ImGui::SetScrollHereY(1.0f);   // follow the newest line unless scrolled up
         } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("nothing decoded yet"); ImGui::PopTextWrapPos(); }
         ImGui::EndChild();
     }
@@ -1155,7 +1160,7 @@ void collectFixes(const dect2::MarineTelemetry& t) {
 }
 
 bool writeText(const std::string& path, const std::string& text) {
-    std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
+    dect2::SaveStream f(std::filesystem::u8path(path), std::ios::binary);
     f << text;
     return (bool)f;
 }

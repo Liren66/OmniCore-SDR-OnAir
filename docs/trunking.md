@@ -1,16 +1,16 @@
 # Multi-radio trunking (3.6)
 
-Receive only. One radio sits on the control channel of a trunked system; as grants arrive the pool tunes the other open receivers to the voice channels, tracks each call, and keeps a log and a file per call. View > Multi-radio trunking. Core: `core/src/trunkpool/`, panel: `app/trunkpool/`, tests: `tests/trunkpool/`.
+Receive only. One radio sits on the control channel of a trunked system; as grants arrive the pool tunes the other open receivers to the voice channels, tracks each call, and keeps a log and a file per call. Receive > Multi-radio trunking. Core: `core/src/trunkpool/`, panel: `app/trunkpool/`, tests: `tests/trunkpool/`.
 
 ## Use
 
 1. Open a P25 receiver on the control channel (RX 1), open more receivers (RX 2, RX 3 ... with + at the bottom) on other radios.
-2. View > Multi-radio trunking, press **Auto-assign devices**. The P25 control radio stays on the control channel, every other running receiver becomes a voice radio.
+2. Receive > Multi-radio trunking, press **Auto-assign devices**. The P25 control radio stays on the control channel, every other running receiver becomes a voice radio.
 3. The device table shows each radio's role (control, voice, idle, lost), the talkgroup and frequency it is on, and how many calls it took. The call log lists every call, followed or not, with the reason.
 
 **One radio.** A grant inside the radio's capture is followed as a slice of it (the P25 follower decodes it, no retune). A grant outside the capture is not followed; the status line says "Control channel only: outside the capture ... add a second radio or widen the capture", once per channel in the message line.
 
-Advanced (not shown in Easy mode): hang time, retune wait, priority pre-emption, record switch, follow unlisted talkgroups, talkgroup / radio-ID rules (allow, deny, priority), channel plan import, call log export. Turning the pool on hands the P25 follower's own voice radio and single-radio retune over to the pool (they are restored when it is turned off).
+Advanced: hang time, retune wait, priority pre-emption, record switch, follow unlisted talkgroups, talkgroup / radio-ID rules (allow, deny, priority), channel plan import, call log export. Turning the pool on hands the P25 follower's own voice radio and single-radio retune over to the pool (they are restored when it is turned off).
 
 ## Pool logic (TrunkPool)
 

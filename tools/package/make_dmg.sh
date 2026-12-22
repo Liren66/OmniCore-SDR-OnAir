@@ -7,7 +7,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VERSION=${1:-$(grep -m1 'project(' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')}
-ARCH=$(uname -m)
+ARCH=${ONAIR_TARGET_ARCH:-$(uname -m)}
+XCMAKE=""
+if [ "$ARCH" != "$(uname -m)" ]; then
+  # release.yml: x86_64 compiled on Apple Silicon. The libraries come from Homebrew's Intel prefix only (/usr/local, run under Rosetta);
+  # the arm64 one (/opt/homebrew) stays out of every lookup, so nothing of the wrong architecture is linked or bundled (bundle_macos.py).
+  # No Intel brew is needed: release-setup may unpack the prebuilt Intel prefix without one (macos-deps.yml)
+  export PKG_CONFIG_LIBDIR=/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig ONAIR_BREW_PREFIX=/usr/local
+  XCMAKE="-DCMAKE_OSX_ARCHITECTURES=$ARCH -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew -DCMAKE_PREFIX_PATH=/usr/local"
+fi
+BREW_OPT="${ONAIR_BREW_PREFIX:-/opt/homebrew /usr/local}"; BREW_OPT=$(for p in $BREW_OPT; do printf '%s/opt ' "$p"; done)   # where the formulae's licences are
 BUILD=build-release
 # Homebrew dependencies from the macOS 15 release runners set the supported floor.
 MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0}
@@ -15,11 +24,21 @@ export MACOSX_DEPLOYMENT_TARGET
 # FFmpeg: the LGPL shared build of tools/package/build_ffmpeg.sh (the same as on Linux), never Homebrew's, which is configured with --enable-gpl.
 # OnAir links its dylibs dynamically; bundle_macos.py copies them into OnAir.app/Contents/Frameworks. The workflow caches $FFMPEG_PREFIX; built here when it is missing.
 FFMPEG_PREFIX=${FFMPEG_PREFIX:-$PWD/$BUILD/ffmpeg}
-[ -f "$FFMPEG_PREFIX/lib/libavcodec.dylib" ] || tools/package/build_ffmpeg.sh "$FFMPEG_PREFIX"
+[ -f "$FFMPEG_PREFIX/lib/libavcodec.dylib" ] || ${ONAIR_BREW_PREFIX:+arch -$ARCH /bin/bash} tools/package/build_ffmpeg.sh "$FFMPEG_PREFIX"
 GEN=""; command -v ninja >/dev/null 2>&1 && GEN="-G Ninja"   # Ninja: faster, and release.yml's compile parts need it (tools/ci_objs.py)
-cmake $GEN -S . -B $BUILD -DDECT2_FFMPEG_PREFIX="$FFMPEG_PREFIX" -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_TESTS=OFF -DDECT2_BUILD_APP=ON -DDECT2_HAVE_HAMLIB=ON -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" -DONAIR_VERSION="$VERSION" -DDECT2_WITH_TLS=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"   # TLS: HTTPS for onair-server and the web.on-air.dev heartbeat; libssl/libcrypto are bundled by bundle_macos.py
+# Precompiled headers where the cache can share what was compiled with them (release.yml sets CCACHE_PCH_EXTSUM; tools/ci_pch_sum.py)
+PCH=OFF; [ -z "${CCACHE_PCH_EXTSUM:-}" ] || PCH=ON
+cmake $GEN -S . -B $BUILD -DDECT2_PCH=$PCH -DDECT2_FFMPEG_PREFIX="$FFMPEG_PREFIX" -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_TESTS=OFF -DDECT2_BUILD_APP=ON -DDECT2_HAVE_HAMLIB=ON -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" -DONAIR_VERSION="$VERSION" -DDECT2_WITH_TLS=ON -DOPENSSL_ROOT_DIR="${ONAIR_BREW_PREFIX:-$(brew --prefix)}/opt/openssl@3" $XCMAKE   # TLS: HTTPS for onair-server and the web.on-air.dev heartbeat; libssl/libcrypto are bundled by bundle_macos.py
+[ $PCH = OFF ] || python3 tools/ci_pch_sum.py --build-dir $BUILD --targets all
 [ -z "${ONAIR_PREBUILD_PART:-}" ] || exec tools/package/prebuild_part.sh $BUILD dect2 onair-server onair-extcap   # release.yml: one compile part only
 cmake --build $BUILD -j"$(sysctl -n hw.ncpu)" --target dect2 onair-server onair-extcap
+df -h .; du -sh $BUILD   # disk after the build (a full runner shows here)
+# release.yml (ONAIR_SYMBOLS_BG): the debug symbols are made while the app is bundled, signed and packed, not after it (4.5 min on Intel).
+# On macOS debug_symbols_zip only reads the programs in $BUILD (dsymutil, no strip); the app gets copies. Its step waits for symbols.rc.
+if [ -n "${ONAIR_SYMBOLS_BG:-}" ]; then
+  rm -f $BUILD/symbols.rc
+  ( cmake --build $BUILD --target debug_symbols_zip > $BUILD/symbols.log 2>&1; echo $? > $BUILD/symbols.rc ) &
+fi
 APP=$BUILD/OmniCore-SDR-OnAir.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -61,7 +80,7 @@ cp third_party/codec2/README-OnAir.md "$APP/Contents/Resources/licenses/codec2/N
 # Hamlib (CAT rig control, LGPL-2.0+): bundled by bundle_macos.py; licence from Homebrew or the system
 mkdir -p "$APP/Contents/Resources/licenses/hamlib"
 cp packaging/licenses/hamlib/README-OnAir.md "$APP/Contents/Resources/licenses/hamlib/NOTICE.md"
-for prefix in /opt/homebrew/opt/hamlib /usr/local/opt/hamlib; do
+for prefix in $(for r in $BREW_OPT; do echo "$r/hamlib"; done); do
   [ -f "$prefix/COPYING" ] && cp "$prefix/COPYING" "$APP/Contents/Resources/licenses/hamlib/COPYING" && break
 done
 if [ -f third_party/sddc_fx3/SDDC_FX3.img ]; then
@@ -77,6 +96,12 @@ install_name_tool -id "@executable_path/../Frameworks/libomnicore.dylib" "$APP/C
 cp "$BUILD/omnicore-host-source/LICENSE" "$APP/Contents/Resources/licenses/OmniCore-Host-LICENSE.txt"
 cp LICENSE THIRD_PARTY.md "$APP/Contents/Resources/licenses/"
 python3 tools/package/bundle_macos.py "$APP" || { echo "Failed to bundle radio libraries"; exit 1; }
+# every program and library in the app is built for $ARCH (x86_64 is compiled on Apple Silicon in release.yml)
+echo "architecture of OnAir: $(lipo -archs "$APP/Contents/MacOS/OnAir")"; file "$APP/Contents/MacOS/OnAir"
+for f in "$APP"/Contents/MacOS/OnAir "$APP"/Contents/MacOS/onair-* "$APP"/Contents/Frameworks/*.dylib "$APP"/Contents/Frameworks/SoapySDR/modules/*; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  lipo "$f" -verify_arch "$ARCH" || { echo "error: $f is $(lipo -archs "$f" 2>&1), not $ARCH"; exit 1; }
+done
 python3 tools/package/check_macos_target.py "$APP"
 # FFmpeg licence notice and source offer (LGPL-2.1+): how the libraries in Contents/Frameworks were built, and the script that rebuilds them
 mkdir -p "$APP/Contents/Resources/licenses/ffmpeg"
@@ -100,7 +125,7 @@ tools/package/add_license_files.sh "$APP/Contents/Resources"
 HBLIC="$APP/Contents/Resources/licenses/homebrew"
 for f in "$APP"/Contents/Frameworks/*.dylib; do
   b=$(basename "$f")
-  for root in /opt/homebrew/opt /usr/local/opt; do
+  for root in $BREW_OPT; do
     for d in "$root"/*/; do
       if [ -e "${d}lib/$b" ]; then
         n=$(basename "$d"); mkdir -p "$HBLIC/$n"
@@ -110,7 +135,7 @@ for f in "$APP"/Contents/Frameworks/*.dylib; do
   done
 done
 # the SoapyRemote module (BSL-1.0, bundled by bundle_macos.py) is not a *.dylib in Frameworks/: its formula's licence is copied explicitly
-for root in /opt/homebrew/opt /usr/local/opt; do
+for root in $BREW_OPT; do
   if [ -d "$root/soapyremote" ]; then mkdir -p "$HBLIC/soapyremote"; for t in "$root"/soapyremote/COPYING* "$root"/soapyremote/LICENSE*; do if [ -f "$t" ]; then cp "$t" "$HBLIC/soapyremote/"; fi; done; fi
 done
 # Signing: ad hoc by default (no developer certificate): macOS then shows a one-time "unidentified developer" prompt on first launch.
@@ -119,32 +144,43 @@ done
 # when the ONAIR_NOTARY_* variables are also set. With none of them set, nothing changes.
 SIGN_ID="${ONAIR_MACOS_SIGN_IDENTITY:--}"
 SIGN_OPTS=""
+# a Developer ID is set: a signing step that fails stops the build (an unsigned or half-signed app must never be shipped as signed);
+# ad hoc (no identity): a failed step is only a warning, the app is checked by the start check either way
+sign_fail() { if [ "$SIGN_ID" != "-" ]; then echo "error: $*"; exit 1; else echo "warning: $*"; fi; }
 if [ "$SIGN_ID" != "-" ]; then SIGN_OPTS="--options runtime --timestamp --entitlements packaging/macos/entitlements.plist"; fi
 python3 tools/package/scrub_paths.py "$APP"   # no build-machine paths in the shipped files (before signing)
 # data files next to the program (the RX888 firmware in MacOS/codecs) must carry a signature too, or signing the app stops with "code object is not signed at all"
 for f in "$APP"/Contents/Frameworks/*.dylib "$APP"/Contents/Frameworks/SoapySDR/modules/* "$APP"/Contents/MacOS/codecs/*; do
   if [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
-  codesign --force $SIGN_OPTS -s "$SIGN_ID" "$f" || echo "warning: could not sign $f"
+  codesign --force $SIGN_OPTS -s "$SIGN_ID" "$f" || sign_fail "could not sign $f"
 done
 # the second program (onair-server) and any other helper in MacOS/ must be signed before the app, or the app signature stops with "code object is not signed at all"
 for f in "$APP"/Contents/MacOS/*; do
   if [ -L "$f" ] || [ ! -f "$f" ] || [ "$(basename "$f")" = "OnAir" ]; then continue; fi
-  codesign --force $SIGN_OPTS -s "$SIGN_ID" "$f" || echo "warning: could not sign $f"
+  codesign --force $SIGN_OPTS -s "$SIGN_ID" "$f" || sign_fail "could not sign $f"
 done
 # no --deep: every library and module inside is signed above, and a folder name with an extension (SoapySDR "modules0.8") is read as a malformed bundle, hence "modules"
 codesign --force $SIGN_OPTS -s "$SIGN_ID" "$APP" || { echo "Signing the app failed"; codesign -dvvv "$APP" 2>&1 | head -20; exit 1; }
+codesign --verify --deep --strict "$APP" || { echo "error: codesign --verify --deep --strict failed on the finished app"; exit 1; }
+tools/package/check_binaries.sh macos "$APP" || { echo "error: binary check of the app failed"; exit 1; }
 STAGE=$BUILD/dmg
 rm -rf $STAGE && mkdir -p $STAGE
-cp -R "$APP" $STAGE/
+cp -cR "$APP" $STAGE/   # -c: APFS clone, the staging copy takes no space
 ln -s /Applications $STAGE/Applications
 DMG="$BUILD/OmniCore-SDR-OnAir-$VERSION-macos-$ARCH.dmg"
 rm -f "$DMG"
-hdiutil create -volname "OmniCore-SDR-OnAir $VERSION" -srcfolder $STAGE -ov -format UDZO "$DMG" >/dev/null
+# -size: hdiutil's own estimate of the temporary image can be too small ("No space left on device" with free disk left); the .dmg is compressed, so the spare room is not shipped
+SIZE_MB=$(($(du -sm $STAGE | cut -f1) * 5 / 4 + 200))
+df -h .; du -sh $STAGE; echo "temporary image: ${SIZE_MB} MB"
+hdiutil create -volname "OmniCore-SDR-OnAir $VERSION" -srcfolder $STAGE -size "${SIZE_MB}m" -ov -format UDZO "$DMG" >/dev/null || { df -h; exit 1; }
 if [ "$SIGN_ID" != "-" ]; then
   codesign --force --timestamp -s "$SIGN_ID" "$DMG" || { echo "Signing the disk image failed"; exit 1; }
-  if [ -n "${ONAIR_NOTARY_KEY_FILE:-}" ] && [ -n "${ONAIR_NOTARY_KEY_ID:-}" ] && [ -n "${ONAIR_NOTARY_ISSUER:-}" ]; then
+  if [ -n "${ONAIR_NOTARY_DEFER:-}" ]; then
+    echo "signed; notarisation and stapling are left to the next job (release.yml macos-notarise)"   # the click-throughs start on the signed image meanwhile
+  elif [ -n "${ONAIR_NOTARY_KEY_FILE:-}" ] && [ -n "${ONAIR_NOTARY_KEY_ID:-}" ] && [ -n "${ONAIR_NOTARY_ISSUER:-}" ]; then
     xcrun notarytool submit "$DMG" --key "$ONAIR_NOTARY_KEY_FILE" --key-id "$ONAIR_NOTARY_KEY_ID" --issuer "$ONAIR_NOTARY_ISSUER" --wait || { echo "Notarisation failed"; exit 1; }
-    xcrun stapler staple "$DMG" || echo "warning: could not staple the ticket (Gatekeeper checks online instead)"
+    xcrun stapler staple "$DMG" || { echo "error: could not staple the notarisation ticket"; exit 1; }
+    xcrun stapler validate "$DMG" || { echo "error: the stapled ticket does not validate"; exit 1; }
   else
     echo "signed, not notarised (no ONAIR_NOTARY_* variables)"
   fi

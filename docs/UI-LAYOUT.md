@@ -1,15 +1,24 @@
-# Unified layout (Settings > Display > Layout)
+# The main window
 
-1. The spectrum and waterfall are always on screen while decoding, in one region at the top of the central area (about 38 %), never a tab.
-2. The mode's decoded views fill the region below it, so signal and decode are visible together.
-3. A splitter (1 px line, 5 px hit area) resizes it; double click resets; the header bar or F6 folds it to a one-line strip.
-4. The position, size and folded state are remembered per mode (prefs `uniSplit`).
-5. A window 1500 px or wider puts the spectrum on the left and the decoded views on the right; the `[top]`/`[left]` toggle in the header overrides it.
-6. The tabs of the decoded region stay (Receiver, History, mode tabs); "Overview" (it was only the spectrum) is not made.
-7. The left controls panel folds to an icon rail (`<<` button; expand, start/stop, tune icons).
-8. Modes keep drawing their own content; the shell lays out the central region once for all of them (`app/ui/main_tabs_unified.inc`).
-9. Looks (Settings > Display > Look, or View > Look): Classic, Dev A (graphite, the default since 3.2) and Dev B (terminal green) are theme presets in `ui2_theme.cpp`: flat fills, 1 px lines, one accent for selection, colour only for meaning.
-10. The status line at the bottom is unchanged. Dev flags: `--layout unified`, `--theme 3|4`.
+There is one interface. From top to bottom:
+
+1. **Menu row** (26 px): File, View, Tools, Settings, Help. At the right end: Receive | Transmit | Ham | Scan.
+2. **Control row** (46 px): Start / Stop, the frequency to the hertz, the bookmark star, the mode button, the SNR and ADC level bars; at the right end mute, volume, sound settings and Record. Each of these controls is only here.
+3. **Receiver tabs** (25 px): one tab per receiver with its mode and frequency, and + for another radio.
+4. **The body**, in three columns. Both dividers can be dragged; a double click puts them back.
+   - Left (272 px): folding sections. Source (device, sample rate, gain, correction), the mode's own settings under the mode's name, Display (FFT size, averaging, levels, waterfall) and Advanced (the radio's own settings).
+   - Middle: a line with the span, the bin width, the strongest signal and the value under the mouse, then the spectrum and the waterfall. F6 folds them.
+   - Right: the mode's data, its tabs (Receiver, History, Log and the mode's own) and its list (stations, aircraft, messages).
+   A window too narrow for the right column stacks the data and the tabs under the spectrum.
+5. **Status line** (22 px): state, signal, sample rate, load, dropped samples, CPU, memory, the last log line, the clock.
+
+The mode button opens the mode list under it: a search field, the groups on the left, the modes in two columns (M opens it from anywhere).
+
+The General receiver has its own body ([GENERAL-4.0.md](GENERAL-4.0.md)). View > Workspace and View > Docking arrange the same panels freely, and View > Touch interface is the layout for tablets and phones.
+
+Colours: neutral greys, 1 px rules, square corners, blue only for what is selected, amber and red only for a warning or an error. They are data in `app/ui/palette_data.h` (`tests/app/test_palette.cpp` checks the contrast); Light and High contrast are in View > Brightness.
+
+Code: `app/ui/ui2.cpp` (the body), `ui2_shell.cpp` (the rows and the side panel), `ui2_widgets.cpp`, `ui2_theme.cpp`, `mode_picker.cpp`, `app/state/receivers.cpp` (the tabs).
 
 ## Timestamps (#218)
 

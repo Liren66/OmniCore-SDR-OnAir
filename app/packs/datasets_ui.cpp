@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Datasets window (Tools > Datasets): every reference dataset OnAir uses, with source, licence, version, size, status and the actions
+// The Datasets window (Decode > Data and backup > Datasets): every reference dataset OnAir uses, with source, licence, version, size, status and the actions
 // import (file or folder, validated with a preview first), export, reset to bundled, and an opt-in update check.
 // Nothing is fetched by itself: "Check for updates" and "Install" are clicks, only from sources the user listed (shown right above the button),
 // never in offline mode, and every download is checked against the sha256 and size of the signed-off manifest entry. Logic: core/src/packs/datasets.cpp.
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "../app.h"
+#include "../ui/window_groups.h"
 #include "../ui/ui_common.h"
 #include "dect2/common/u8file.h"
 #include "dect2/packs/datasets.h"
@@ -162,7 +165,7 @@ void installWorker(UpdateOffer o, std::vector<std::string> sources) {
         if (rc != 0) { DIAG(159662, "Downloading the dataset %s failed (code %d), so nothing was installed.", o.entry.url.c_str(), rc); err = rc == -1 ? "cancelled" : "download failed"; break; }
         std::string body;
         if (!readFile(tmp, body, 64u << 20)) { DIAG(573759, "The downloaded dataset file %s could not be read back, so nothing was installed.", tmp.c_str()); err = "unreadable download"; break; }
-        std::remove(tmp.c_str());
+        dect2::saveRemoveC(tmp.c_str());
         if (!verifyDownload(o.entry, body, err)) { DIAG(142327, "The downloaded dataset %s failed its checksum check (%s), so nothing was installed.", o.entry.id.c_str(), err.c_str()); err = "checksum: " + err + " (nothing was installed)"; break; }
         Validation v;
         if (!importText(*d, body, o.entry.url, o.entry.version, v, err)) break;
@@ -285,7 +288,7 @@ void table(float h) {
         if (mine) ImGui::TextDisabled("%s", dateText(um.when).c_str());
         ImGui::TableNextColumn();
         if (d.downloadable) {
-            ImGui::TextDisabled("%s", tr("View > Data packs"));
+            ImGui::TextDisabled("%s", tr("Decode > Data and backup > Data packs"));
         } else {
             ImGui::BeginDisabled(!d.replaceable);
             if (ImGui::SmallButton(tr("Import file..."))) { const std::string p = plat::openFileDialog(); if (!p.empty()) beginImport(d, p, false); }
@@ -315,7 +318,7 @@ void table(float h) {
 }
 
 void updatesPanel() {
-    if (!ImGui::CollapsingHeader(trw("Updates (off by default)"))) return;
+    if (!typo::collapsingHeader(trw("Updates (off by default)"))) return;
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("OnAir SDR never fetches datasets by itself. With this switched on, the buttons below fetch a small manifest (manifest.json) from the sources you list, and only from them. Each file is checked against the sha256 and size in the manifest before it is installed. The data you imported yourself is never replaced without your click."));
     ImGui::PopTextWrapPos();
@@ -392,7 +395,7 @@ void body() {
     load();
     reap();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s", tr("The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in View > Data packs."));
+    ImGui::TextDisabled("%s", tr("The reference data OnAir SDR uses. Your own file layered over a dataset wins over the bundled one (by key for lists), and Reset to bundled removes it again. Map tiles, satellite elements and station lists that you download are in Decode > Data and backup > Data packs."));
     ImGui::PopTextWrapPos();
     ImGui::SetNextItemWidth(180 * gUi);
     char fb[64];
@@ -409,8 +412,9 @@ void body() {
 
 void datasetsWindow(App& a) {
     if (!a.datasetsOpen) return;
-    firstWindowSize(1100 * gUi, 620 * gUi);
-    if (!ImGui::Begin(trw("Datasets"), &a.datasetsOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::datasetsOpen)) { ImGui::End(); return; }
+    bandPlanPicker(a);   // #895: the band plan of the whole receiver (spectrum names, band edges, TV channels), not only in the TV scan tab
+    ImGui::Separator();
     body();
     ImGui::End();
 }

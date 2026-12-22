@@ -175,6 +175,41 @@ static void testDirectory() {
     CHECK(got.size() == 2 && got[1].name == "index.html" && got[1].body == ba && std::string(motContentTypeName(got[1].contentType, got[1].subtype)) == "text/HTML", "second object");
 }
 
+// A separate DRM data service sends one unnamed PI. Only its MOT ScopeID identifies the audio service.
+static void testPiScope() {
+    drm::SdcApp app;
+    app.shortId = 2; app.domain = drm::kAppDomainDab; app.appData = {0, 7};
+    app.present = app.packet = app.dataUnit = true;
+    DrmDataService data;
+    data.configure(app);
+    const Bytes pi = {0x02, 29, 0x21, 27, 0x1c, 25, 0x81, 3, 0, 0, 1,
+                      0x11, 4, 1, 2, 'P', 'M', 0x19, 12, 0x2c, 10,
+                      0x80, 4, 0x33, 0xbf, 0xc4, 0x40, 0x81, 2, 0x0e, 0x10};
+    Bytes dir = {0, 0, 0, 27, 0, 1, 0, 0, 0, 0, 64, 0, 0, 0, 1,
+                 0, 0, 1, 0xf0, 6, 0x0e, 1, 0xe7, 3, 0xd0, 0xd0, 1};
+    auto send = [&](const Bytes& g) { data.unit(g.data(), g.size()); };
+    DrmEpgView v;
+    send(group(6, 10, 0, true, dir));
+    CHECK(data.fillEpg(0xd0d001, v) && v.expectedObjects == 1 && v.receivedObjects == 0, "waiting for the unnamed PI");
+    send(group(4, 1, 0, true, pi));
+    CHECK(data.fillEpg(0xd0d001, v) && v.receivedObjects == 1 && v.programmes.size() == 1 && v.programmes[0].title == "PM", "PI by MOT ScopeID");
+    CHECK(data.fillEpg(0xd0d003, v) && v.programmes.empty(), "the data service does not own the schedule");
+    send(group(6, 11, 0, true, dir));
+    CHECK(data.fillEpg(0xd0d001, v) && v.receivedObjects == 1, "unchanged entry stays complete");
+    dir.back() = 2;
+    send(group(6, 12, 0, true, dir));
+    CHECK(data.fillEpg(0xd0d002, v) && v.receivedObjects == 0, "a new header under the same TId needs a new body");
+    send(group(4, 1, 0, true, pi));
+    CHECK(data.fillEpg(0xd0d002, v) && v.receivedObjects == 1 && v.programmes.size() == 1, "replacement PI");
+    dir[14] = 2;   // retire TId 1, then bring it back
+    send(group(6, 13, 0, true, dir));
+    dir[14] = 1;
+    send(group(6, 14, 0, true, dir));
+    CHECK(data.fillEpg(0xd0d002, v) && v.receivedObjects == 0, "retired entry starts over");
+    send(group(4, 1, 0, true, pi));
+    CHECK(data.fillEpg(0xd0d002, v) && v.receivedObjects == 1, "reintroduced body accepted");
+}
+
 // the DRM packet layer
 static Bytes packet(int len, bool first, bool last, int id, int ci, const Bytes& data, bool padded = false) {
     Bytes p((size_t)len + 3, 0);
@@ -240,11 +275,18 @@ static void testPackets() {
 }
 
 static void testNames() {
-    CHECK(std::string(drmAppName(0, 2)) == "MOT slide show" && std::string(drmAppName(0, 3)) == "MOT broadcast website", "app names");
-    CHECK(std::string(drmAppName(0, 4)) == "TPEG" && std::string(drmAppName(0, 7)) == "EPG" && std::string(drmAppName(0, 0x44A)) == "Journaline", "app names 2");
+    CHECK(std::string(drmAppName(1, 2)) == "MOT slide show" && std::string(drmAppName(1, 3)) == "MOT broadcast website", "app names");
+    CHECK(std::string(drmAppName(1, 4)) == "TPEG" && std::string(drmAppName(1, 7)) == "EPG" && std::string(drmAppName(1, 0x44A)) == "Journaline", "app names 2");
+    {   // #873: TS 101 968 table 2, application domain 0 is DRM and 1 is DAB; a real station's Journaline is DAB domain user application 0x44A
+        drm::SdcApp j; j.present = true; j.packet = true; j.dataUnit = true; j.packetLen = 45; j.domain = 1; j.appData = {0x04, 0x4A};
+        CHECK(j.dabUserApp() == 0x44A, "DAB domain (1) Journaline: user application %d", j.dabUserApp());
+        j.domain = 0;
+        CHECK(j.dabUserApp() == -1, "a DRM domain (0) application is not read as a DAB user application type");
+        CHECK(std::string(drmAppName(0, 0x44A)) == "DRM domain application", "domain 0 name: %s", drmAppName(0, 0x44A));
+    }
     // the application information entity: round trip through the SDC writer and parser
     drm::SdcApp a;
-    a.present = true; a.shortId = 2; a.streamId = 1; a.packet = true; a.dataUnit = true; a.packetId = 3; a.packetLen = 45; a.domain = 0;
+    a.present = true; a.shortId = 2; a.streamId = 1; a.packet = true; a.dataUnit = true; a.packetId = 3; a.packetLen = 45; a.domain = drm::kAppDomainDab;
     a.appData = {0x00, 0x02};
     std::vector<uint8_t> field;
     drm::sdcPutEntity(field, 5, 0, drm::sdcEntityApp(a));
@@ -254,7 +296,7 @@ static void testNames() {
     CHECK(r.present && r.packet && r.dataUnit && r.packetId == 3 && r.packetLen == 45 && r.streamId == 1 && r.dabUserApp() == 2, "app info round trip");
     // stream mode data service: said as such, not decoded
     drm::SdcApp s;
-    s.present = true; s.shortId = 1; s.streamId = 0; s.packet = false; s.domain = 0; s.appData = {0x00, 0x03};
+    s.present = true; s.shortId = 1; s.streamId = 0; s.packet = false; s.domain = drm::kAppDomainDab; s.appData = {0x00, 0x03};
     DrmDataService svc;
     svc.configure(s);
     DrmDataView v;
@@ -270,6 +312,7 @@ int main() {
     testHeader();
     testReassembly();
     testDirectory();
+    testPiScope();
     testPackets();
     testNames();
     if (fails) { printf("%d failures\n", fails); return 1; }

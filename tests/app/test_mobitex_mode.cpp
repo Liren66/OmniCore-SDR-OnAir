@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "mobitexTuning()") && has(modes, "case 912: return makeMobitexSynth") && has(modes, "case 911: return mobitexSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 911) { rxMobitex_.feed(x, n); return; }") && has(eng, "case 911: rxMobitex_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 911) { rxMobitex_.feed(x, n); return; }") && has(eng, "case 911: f(rxMobitex_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| MOBITEX | 910 | 912 | 911 | 910 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "- **MOBITEX** -"), "MODES.md entry");
     CHECK(has(readFile("tools/ui_layout_check.sh"), "mobitex\t--mode mobitex"), "ui layout check");

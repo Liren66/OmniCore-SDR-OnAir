@@ -45,10 +45,11 @@ static void run(const Case& c, int want, int expectLayer) {
         float sg = (float)std::sqrt(pw / std::pow(10.0, c.snr / 10) / 2);
         for (auto& v : f) { v = v * cf32((float)cos(ph), (float)sin(ph)) + cf32{nd(rng), nd(rng)} * sg; ph = std::fmod(ph + 2 * M_PI * c.cfo / fn, 2 * M_PI); }
         for (size_t o = 0; o < f.size(); o += 1 << 16) rx.feed(f.data() + o, std::min<size_t>(1 << 16, f.size() - o));
-        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        rx.waitDecoded();   // each frame's error correction finished before the next is fed (no sleeps: docs/CI-FAST.md, 5.4)
     }
-    RxTelemetry t; uint64_t q = 0; size_t seen = 0;
-    for (int i = 0, still = 0; i < 800 && still < 150; i++) { rx.telemetry(t, q); std::this_thread::sleep_for(std::chrono::milliseconds(10)); size_t n; { std::lock_guard<std::mutex> k(mu); n = res.size(); } still = n == seen ? still + 1 : 0; seen = n; }
+    RxTelemetry t; uint64_t q = 0;
+    rx.waitDecoded();
+    rx.telemetry(t, q);   // hands every finished frame to the callback
     auto& sent = expectLayer == 1 ? sentB : sentL;
     int frames = 0, blocks = 0, same = 0, bad = 0;
     for (auto& r : res) { auto it = sent.find(r.t2Frame); if (it == sent.end() || !r.blocks) continue; frames++;

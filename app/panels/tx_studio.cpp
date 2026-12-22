@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Tools > TX studio: a bench for making and checking a transmit signal WITHOUT a radio. Pick a mode, edit its parameters and payload, see the signal
+// Advanced > Signal generators > TX studio: a bench for making and checking a transmit signal WITHOUT a radio. Pick a mode, edit its parameters and payload, see the signal
 // (spectrum, waterfall, constellation, time view), read the measurements (occupied bandwidth, PAPR, ACPR / mask), run the app's own decoder on it with
 // an optional noise / offset / fading impairment, and save it as an IQ file with a metadata file (or sweep a parameter into many files).
 // The signal comes from the same generators and output stage as the Transmit panel (makeTxGenerator), but nothing here opens a radio or transmits,
 // and none of the Arm / licence / band-plan code is touched. The engine is core/src/tx/tx_studio.cpp, the measurements core/src/tx/tx_measure.cpp.
 #include "../ui/view_switch.h"
+#include "../ui/window_groups.h"
 #include "tx_state.h"
 #include "../ui/typography.h"
 #include "../ui/icons.h"
@@ -302,7 +303,7 @@ void settingsColumn(Studio& s) {
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::InputDouble(tr("Centre frequency (MHz, file info only)"), &s.centerMhz, 0, 0, "%.6f");
     if (dect2::txModeFinite(m)) ImGui::TextDisabled("%s", tr("This signal ends by itself (a message or file): it may be shorter than the length."));
-    if (ImGui::CollapsingHeader(trw("Advanced parameters"))) advancedPanel(s.ui, m, false);
+    if (typo::collapsingHeader(trw("Advanced parameters"))) advancedPanel(s.ui, m, false);
 }
 
 // IQ scatter of the samples in the time window
@@ -350,7 +351,7 @@ void plots(Studio& s, float height) {
     char id[48];
     snprintf(id, sizeof id, "##tsspec%llu", (unsigned long long)sh.gen);
     if (plt::BeginPlot(id, ImVec2(-1, hs), plt::Flags_NoTitle)) {
-        plt::SetupAxes("kHz", "dB re band");
+        plt::SetupAxes("kHz", "dB");   // relative to the band's mean density (the tooltip below); "dB re band" was cut at the axis
         const double half = sh.sig ? sh.sig->rateHz / 2e3 : 1;
         plt::SetupAxisLimits(plt::X1, -half, half, plt::Cond_Once);
         plt::SetupAxisLimits(plt::Y1, -90, 15, plt::Cond_Once);
@@ -367,11 +368,16 @@ void plots(Studio& s, float height) {
     const float hw = std::max(70 * gUi, height * 0.22f);
     waterfall(sh, ImVec2(ImGui::GetContentRegionAvail().x, hw));
     // time view + constellation
+    // the sliders show what they mean: where in the signal (in %) and how many samples, not 0.000 and a power of ten
+    char posFmt[32], spanFmt[32];
+    snprintf(posFmt, sizeof posFmt, "%.1f %%%%", (double)s.tStart * 100);
+    snprintf(spanFmt, sizeof spanFmt, "%zu", (size_t)std::pow(10.0, (double)s.tSpanLog));
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::SliderFloat(tr("Start"), &s.tStart, 0.f, 1.f, "%.3f");
+    ImGui::SliderFloat(tr("Position"), &s.tStart, 0.f, 1.f, posFmt);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::SliderFloat(tr("Span (10^x samples)"), &s.tSpanLog, 1.5f, 5.5f, "%.1f");
+    ImGui::SliderFloat(tr("Length"), &s.tSpanLog, 1.5f, 5.5f, spanFmt);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Span (10^x samples)"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::SliderFloat(tr("Samples/symbol"), &s.symSpan, 0.f, 64.f, s.symSpan < 1 ? "all" : "%.1f");
@@ -532,7 +538,7 @@ bool openInDecoder(App& a, Studio& s, const std::string& dataPath, const std::st
     }
     a.devIdx = fileIdx;
     for (const auto& m : allModes())
-        if (txModeForList(m.family, m.subId, 1) == s.mode) { selectMode(a, m.family, m.subId); break; }
+        if (txModeForList(m.family, m.subId, 1) == (s.mode == dect2::txModeById("hamtv") ? dect2::txModeById("atv") : s.mode)) { selectMode(a, m.family, m.subId); break; }
     a.engine.log("TX studio: " + dataPath);
     s.saveMsg = tr("Opened as the IQ file source and the mode is selected. Press Start in the receiver.");
     return true;
@@ -639,8 +645,7 @@ void txStudioWindow(App& a) {
         if (const TxModeSpec* rm = rxMode(a)) chooseStudioMode(s, *rm);
         else if (!dect2::txModes().empty()) chooseStudioMode(s, dect2::txModes().front());
     }
-    firstWindowSize(1180 * gUi, 780 * gUi);
-    if (!ImGui::Begin(trw("TX studio"), &a.txStudioOpen)) { ImGui::End(); return; }
+    if (!toolTabBegin(a, &App::txStudioOpen)) { ImGui::End(); return; }
 
     // a finished job
     if (s.jobRunning && s.job.valid() && s.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

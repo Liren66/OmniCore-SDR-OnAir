@@ -4,6 +4,7 @@
 // Sea distress incidents: one card per incident with the position (DSC and AIS), distance and bearing from the receiver, the AIS-SART / MOB / EPIRB
 // devices joined to it, the vessels that can help, the NAVTEX warnings that mention the scene, and a timeline. Nothing here is sent anywhere.
 #include "app.h"
+#include "../ui/typography.h"
 #include "incident_ui.h"
 #include "../ui/theme.h"
 #include "dect2/marine/marine_incident.h"
@@ -54,7 +55,7 @@ void incidentBoardUi(App& a, bool compact) {
         char head[220];
         snprintf(head, sizeof head, "%s %s%s%s", i.closed ? tr("Closed incident") : tr("INCIDENT"), i.kind.c_str(), i.name.empty() ? "" : "  ", i.name.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, col);
-        const bool open = ImGui::CollapsingHeader((std::string(head) + "  " + i.mmsi + "###inc").c_str(), i.closed ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
+        const bool open = typo::collapsingHeader((std::string(head) + "  " + i.mmsi + "###inc").c_str(), i.closed ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
         ImGui::PopStyleColor();
         if (open) {
             if (i.hasPos) {

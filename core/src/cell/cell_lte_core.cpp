@@ -59,12 +59,16 @@ void lteTxdDecode(const cf32* r, const std::vector<const cf32*>& h, size_t n, in
 }
 
 void lteOfdmMod(const LteGrid& g, int nRb, bool ext, int nfft, std::vector<cf32>& out) {
-    Fft f(nfft);
-    std::vector<cf32> b((size_t)nfft);
+    // the plan is kept per thread (as lteOfdmDemod's): the generator calls this for every subframe and port
+    thread_local Fft* fp = nullptr;
+    thread_local int fn = 0;
+    if (fn != nfft) { delete fp; fp = new Fft(nfft); fn = nfft; }
+    thread_local std::vector<cf32> b;
+    b.resize((size_t)nfft);
     for (int l = 0; l < g.nSym; l++) {
         std::fill(b.begin(), b.end(), cf32(0, 0));
         for (int k = 0; k < g.nSc; k++) b[(size_t)lteBin(k, nRb, nfft)] = g.at(l, k);
-        f.inverse(b.data());
+        fp->inverse(b.data());
         const int cp = lteCpLen(l, ext, nfft);
         out.insert(out.end(), b.end() - cp, b.end());
         out.insert(out.end(), b.begin(), b.end());

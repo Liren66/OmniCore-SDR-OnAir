@@ -5,6 +5,8 @@
 // favourites, the programme guide (XMLTV), and the player with its usual controls. OnAir only plays: it ships no channels (docs/IPTV.md).
 // The bytes are fetched by dect2::iptv::Stream (HTTP(S), HLS, UDP / RTP) and go to the Player as transport stream packets, the same way a
 // recording does (tvrec_ui.cpp).
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "../panels/tv_dolby_text.h"
 #include "app.h"
 #include "dect2/common/png.h"
@@ -50,7 +52,7 @@ struct State {
     int quality = -1;                               // -1 automatic
     iptv::Guide guide;
     std::mutex mu;                                  // guards the fields the loader thread sets
-    std::thread loader;
+    dect2::StaticThread loader;
     std::atomic<bool> busy{false};
     std::string msg;                                // result of the last load, shown under the address
     // results from the loader thread
@@ -73,7 +75,7 @@ struct State {
     std::mutex lmu;
     std::deque<std::pair<std::string, std::string>> logoQ;   // url, cache path
     std::vector<std::pair<std::string, std::vector<uint8_t>>> logoDone;
-    std::thread logoTh;
+    dect2::StaticThread logoTh;
     std::atomic<bool> logoRun{false};
     std::atomic<int> logoActive{0};
 };
@@ -96,7 +98,7 @@ std::string readAll(const std::string& p) {
     std::stringstream ss; ss << f.rdbuf();
     return ss.str();
 }
-void writeAll(const std::string& p, const std::string& d) { std::ofstream f(u8file(p), std::ios::binary); f << d; }
+void writeAll(const std::string& p, const std::string& d) { dect2::SaveStream f(u8file(p), std::ios::binary); f << d; }
 int64_t nowUtc() { return (int64_t)std::time(nullptr); }
 
 void saveState() {
@@ -509,7 +511,7 @@ void tab(App& a) {
             if (ImGui::Button("Refresh##iptvrf")) { const std::string s = S.lists[S.cur].src; loadPlaylistAsync(s, !iptv::parseUrl(s).ok); }
             ImGui::SameLine();
             if (ImGui::Button("Remove##iptvrm")) {
-                std::error_code ec; std::filesystem::remove(u8file(dir() + "/pl_" + hashHex(S.lists[S.cur].src) + ".m3u"), ec);
+                std::error_code ec; dect2::saveRemove(u8file(dir() + "/pl_" + hashHex(S.lists[S.cur].src) + ".m3u"), ec);
                 S.lists.erase(S.lists.begin() + S.cur); S.cur = -1; S.channels.clear(); S.dirty = true; saveState();
             }
         }
@@ -523,7 +525,7 @@ void tab(App& a) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Matched to the channels by their tvg-id. The playlist often names its own guide; it is filled in for you."));
     // advanced
-    if (ImGui::CollapsingHeader("Advanced##iptvadv")) {
+    if (typo::collapsingHeader("Advanced##iptvadv")) {
         ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("User-Agent##iptvua", "OnAir SDR (some providers want a player name, e.g. VLC/3.0)", S.uaBuf, sizeof S.uaBuf);
         ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("Referer##iptvref", "optional", S.refBuf, sizeof S.refBuf);
         ImGui::InputTextMultiline("Headers##iptvhdr", S.hdrBuf, sizeof S.hdrBuf, ImVec2(320 * gUi, 56 * gUi));

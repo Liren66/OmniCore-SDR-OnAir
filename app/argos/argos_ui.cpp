@@ -205,7 +205,7 @@ void downlinkView(App& a) {
     const dect2::ArgosTelemetry& t = a.rx.argos;
     if (t.link != 1) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", tr("The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Tools > Satellite passes) lists MetOp-B / -C with the Argos downlink."));
+        ImGui::TextDisabled("%s", tr("The receiver is on the uplink. Tune to 465.9875 MHz (or pick Downlink above) during a MetOp pass; the pass planner (Receive > Passes) lists MetOp-B / -C with the Argos downlink."));
         ImGui::PopTextWrapPos();
         return;
     }

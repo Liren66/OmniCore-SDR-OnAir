@@ -40,6 +40,7 @@ constexpr size_t kBlock = 16384;
 // The search: a static receiver sees the satellites within +-5 kHz of the radio's own frequency error; that error is up to 2 kHz with a TCXO,
 // 31 kHz on a HackRF (20 ppm) and 160 kHz on a dongle without one (100 ppm). The windows widen in that order while nothing is found.
 constexpr double kSatDopplerHz = 5500.0;
+constexpr double kGeoDopplerHz = 3000.0;   // QZSS and SBAS (runAuxAcq)
 constexpr double kMidHz = 45000.0, kWideHz = 170000.0;
 constexpr int kShortMs = 16, kLongMs = 64, kMidMs = 128, kXLongMs = 256;
 

@@ -31,8 +31,9 @@ const Row kRows[] = {
     {"cdr", -4, -4, false},
     {"drm16", 9, 9, false},
     {"meteor", 5, 8, true},
-    {"hrpt", 2, 2, true},          // 3.9: 4 -> 2 dB
-    {"fy3ahrpt", 2, 6, true},
+    // since 5.2 both are sent and read at code rate 3/4, as the satellites do; that needs about 3 dB more than the rate 1/2 of the 3.9 figures (2 / 2 and 2 / 6)
+    {"hrpt", 5, 5, true},
+    {"fy3ahrpt", 5, 6, true},
     {"goes", -1, -1, true},
     {"gk2alrit", -1, -1, true},
     {"gk2ahrit", 2, 2, true},
@@ -131,10 +132,14 @@ int main() {
         for (const char* sn : {"awgn", "cfo20ppm", "sro50ppm"}) {
             const Scenario* sc = findScenario(scs, sn);
             if (!sc) continue;
-            const ScenResult r = sweep(m, P, *sc, need, cfg, nth, m.snrHi, -8);
             const double lim = (std::string(sn) == "cfo20ppm" ? row.cfo20 : row.awgn) + 1;
+            // the check is "no worse than the limit": the search starts 8 dB above it and stops at it (the same coarse and fine steps and
+            // 90 % rule as the full search, which ran from the top of the mode's range to -8 dB to print the exact threshold: 3 x 40 trials a
+            // mode, docs/CI-FAST.md, 5.4). ONAIR_SENS_FULL=1 runs the full search, for the doc's figures.
+            const bool full = getenv("ONAIR_SENS_FULL") != nullptr;
+            const ScenResult r = sweep(m, P, *sc, need, cfg, nth, full ? m.snrHi : std::min(m.snrHi, lim + 8), full ? -8 : lim);
             const bool ok = r.hasThreshold && r.threshold <= lim + 1e-9;
-            printf("   %-9s threshold %s dB (limit %.0f), lock %.2f s %s\n", sn, r.hasThreshold ? jnum(r.threshold).c_str() : "-", lim, r.lockMed, ok ? "ok" : "FAIL");
+            printf("   %-9s threshold %s%s dB (limit %.0f), lock %.2f s %s\n", sn, full || !ok ? "" : "<= ", r.hasThreshold ? jnum(r.threshold).c_str() : "-", lim, r.lockMed, ok ? "ok" : "FAIL");
             if (!ok) fails++;
             printf("     ");
             for (const auto& p : r.pts) printf(" %g:%d/%d", p.snr, p.ok, p.n);

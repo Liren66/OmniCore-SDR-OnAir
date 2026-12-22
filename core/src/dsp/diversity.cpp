@@ -56,15 +56,16 @@ struct DiversityCombiner::Impl {
         C.assign(N, cf32()); Cinst.assign(N, cf32()); CinstPrev.assign(N, cf32());
         af.assign(N, cf32()); bf.assign(N, cf32()); xc.assign(N, cf32());
         ola.assign(N, cf32()); outQ.clear();
-        if (!Q.empty()) { std::fill(Q.begin(), Q.end(), 0.f); searchFrames = 0; }
-        cSeeded = false; coarseOk = false; cohS = 0; warm = 0; NA = NB = 1; hop = 0; hold = 0; searchHold = 0; lockUp = lockDown = 0; locked = false; sel = 0; qa = qb = 0;
+        if (!Q.empty()) clearSearch();
+        cSeeded = false; coarseOk = false; waitLock = 0; cohS = 0; warm = 0; NA = NB = 1; hop = 0; hold = 0; searchHold = 0; lockUp = lockDown = 0; locked = false; sel = 0; qa = qb = 0;
         st = DiversityStatus();
     }
 
     inline cf32 aAt(int64_t i) const { return i < base || i - base >= (int64_t)A.size() ? cf32() : A[(size_t)(i - base)]; }
     inline cf32 bAt(int64_t i) const { return i < base || i - base >= (int64_t)Bd.size() ? cf32() : Bd[(size_t)(i - base)]; }
 
-    bool reseedB = false, reseedC = false, cSeeded = false, coarseOk = false;
+    bool cSeeded = false, coarseOk = false;
+    int waitLock = 0;                           // frames since the offset was found, until the branches lock
     float cohS = 0, phiPrev = 0;
     cf32 zNow{0, 0};
     int r1n = 0;
@@ -73,8 +74,16 @@ struct DiversityCombiner::Impl {
     static constexpr int kFitFrames = 16;
     bool phiValid = false;
     int warm = 0;
-    bool lagLocked = false;
-    void resetCross() { reseedC = true; hold = 8; }
+    // reads B d samples further ahead. The averaged shape of the cross spectrum turns with it: what was measured stays valid
+    void moveLag(int d) {
+        lag += d;
+        for (int k = 0; k < N; k++) {
+            const double a = 2.0 * 3.14159265358979 * (double)(((int64_t)k * d) % N) / N;
+            const cf32 t((float)std::cos(a), (float)std::sin(a));
+            C[k] *= t; CinstPrev[k] *= t;
+        }
+        hold = 8;
+    }
 
     static float medianOf(const std::vector<float>& v, std::vector<float>& tmp) {
         tmp = v;
@@ -88,6 +97,10 @@ struct DiversityCombiner::Impl {
     int nLag = 0, lagStep = 0, searchFrames = 0;
     std::vector<cf32> lagPh;          // [j * N + k] = exp(+j 2 pi k tau_j / N)
     std::vector<float> Q;             // [(s + maxShift) * nLag + j]: coherence summed over the frames searched
+    // the same cells' complex sums of the last 8 frames, and their products with those 1, 2, 4 and 8 frames back: the phase advance per frame is
+    // the offset to a small part of a bin (a peak between bins of Q gives it to about a tenth of one, too coarse for the phase loop on weak signals)
+    static constexpr int kBack = 8;
+    std::vector<cf32> zHist, adv[4];
     void prepareSearch() {
         lagStep = std::max(2, N / 64);
         nLag = 2 * (maxLag / lagStep) + 1;
@@ -100,6 +113,25 @@ struct DiversityCombiner::Impl {
             }
         }
         Q.assign((size_t)(2 * maxShift + 1) * nLag, 0.f); searchFrames = 0;
+        zHist.assign(Q.size() * kBack, cf32());
+        for (auto& v : adv) v.assign(Q.size(), cf32());
+    }
+    void clearSearch() {
+        std::fill(Q.begin(), Q.end(), 0.f); searchFrames = 0;
+        for (auto& v : adv) std::fill(v.begin(), v.end(), cf32());
+    }
+    // the offset of cell (s, j) in bins: from the advance over one frame, then over 2, 4 and 8 frames, each narrowing the one before
+    double fineShift(int s, int j) const {
+        const size_t at = (size_t)(s + maxShift) * nLag + j;
+        const double turn = 2.0 * 3.14159265358979 * H / N;   // advance of one bin in one frame
+        double f = s;
+        for (int i = 0; i < 4; i++) {
+            const int back = 1 << i;
+            const cf32 d = adv[i][at];
+            if (!(std::norm(d) > 0)) continue;
+            f += std::remainder((double)std::arg(d) - f * turn * back, 2.0 * 3.14159265358979) / (turn * back);
+        }
+        return std::max(s - 1.0, std::min(s + 1.0, f));
     }
     void coherentSearch(const std::vector<float>& mask, bool& pass) {
         (void)mask;
@@ -126,12 +158,20 @@ struct DiversityCombiner::Impl {
                 X[i] = bf[kb] * std::conj(af[k]) * wk;
                 den += wk * std::abs(bf[kb]) * std::abs(af[k]);
             }
-            if (den <= 0) continue;
+            if (den <= 0) {
+                for (int j = 0; j < nLag; j++) zHist[((size_t)(s + maxShift) * nLag + j) * kBack + (searchFrames & (kBack - 1))] = cf32();
+                continue;
+            }
             for (int j = 0; j < nLag; j++) {
                 cf32 z{0, 0};
                 const cf32* ph = &lagPh[(size_t)j * N];
                 for (size_t i = 0; i < bins.size(); i++) z += X[i] * ph[bins[i]];
-                Q[(size_t)(s + maxShift) * nLag + j] += std::abs(z) / den;
+                const size_t at = (size_t)(s + maxShift) * nLag + j;
+                z /= den;
+                Q[at] += std::abs(z);
+                cf32* h = &zHist[at * kBack];
+                for (int i = 0; i < 4; i++) if (searchFrames >= (1 << i)) adv[i][at] += z * std::conj(h[(searchFrames - (1 << i)) & (kBack - 1)]);
+                h[searchFrames & (kBack - 1)] = z;
             }
         }
         searchFrames++;
@@ -148,21 +188,21 @@ struct DiversityCombiner::Impl {
         for (size_t i = 0; i < Q.size(); i++) if (Q[i] > bv) { bv = Q[i]; bi = i; }
         bv /= searchFrames;
         const int bs = (int)(bi / nLag) - maxShift, bj = (int)(bi % nLag);
-        double shift = bs;
-        if (bs > -maxShift && bs < maxShift) {
-            float best_j = 0, y0 = 0, y2 = 0;
-            best_j = Q[(size_t)(bs + maxShift) * nLag + bj];
-            y0 = Q[(size_t)(bs - 1 + maxShift) * nLag + bj]; y2 = Q[(size_t)(bs + 1 + maxShift) * nLag + bj];
-            const float dn = y0 - 2 * best_j + y2;
-            if (dn < 0) shift += std::max(-0.5f, std::min(0.5f, 0.5f * (y0 - y2) / dn));
-        }
         if (bv > med + 5.f * sig && bv > 1.25f * med) {
-            if (std::fabs(shift) > 0.3) { setOmega(omega + 2.0 * kPi * shift / N); reseedB = true; }
-            lag = std::max(-lagLimit, std::min(lagLimit, lag + (bj - nLag / 2) * lagStep));
-            coarseOk = true; resetCross(); pass = true; lagLocked = true;
-            std::fill(Q.begin(), Q.end(), 0.f); searchFrames = 0;
+            const double shift = fineShift(bs, bj);
+            setOmega(omega + 2.0 * kPi * shift / N);
+            moveLag(std::max(-lagLimit, std::min(lagLimit, lag + (bj - nLag / 2) * lagStep)) - lag);
+            // what is known stays: B's averaged spectrum moves by the offset, and the shape starts as a flat phase (the delay is right to
+            // half a step). Starting both again from one noisy frame cost many frames, in which the delay and the frequency ran off.
+            const int is = (int)std::lround(shift);
+            std::rotate(PB.begin(), PB.begin() + ((is % N) + N) % N, PB.end());
+            for (int k = 0; k < N; k++) C[k] = cf32(std::sqrt(std::max(PA[k] - NA, 0.f) * std::max(PB[k] - NB, 0.f)), 0.f);
+            cohS = 0; lockUp = lockDown = 0; waitLock = 0;
+            hold = 2;   // the last frame's cross spectrum is at the old frequency
+            coarseOk = true; pass = true;
+            clearSearch();
         } else if (searchFrames >= 200) {
-            std::fill(Q.begin(), Q.end(), 0.f); searchFrames = 0;   // nothing stood out: start the averaging again
+            clearSearch();   // nothing stood out: start the averaging again
         }
     }
 
@@ -186,16 +226,14 @@ struct DiversityCombiner::Impl {
         fft->forward(af.data()); fft->forward(bf.data());
         const float al = coarseOk ? cfg.smooth : std::max(cfg.smooth, 0.985f);   // longer averages while the frequency offset is searched for
         const bool first = hop == 0;
-        const bool rsB = reseedB, rsC = reseedC;
-        if (rsB) warm = 0; else warm++;
-        reseedB = reseedC = false;
+        warm++;
         bool pass = false;   // a correction was just made: this frame passes branch A
         for (int k = 0; k < N; k++) {
             const float pa = std::norm(af[k]), pb = std::norm(bf[k]);
             Cinst[k] = bf[k] * std::conj(af[k]);
             if (first) { PA[k] = pa; PB[k] = pb; continue; }
             PA[k] += (pa - PA[k]) * (1.f - al);
-            if (rsB) PB[k] = pb; else PB[k] += (pb - PB[k]) * (1.f - al);
+            PB[k] += (pb - PB[k]) * (1.f - al);
         }
         hop++;
         if (hold > 0) hold--;
@@ -225,7 +263,7 @@ struct DiversityCombiner::Impl {
                             // so noise (which any fitted phase would flatter) scores 0 and a shared signal scores about its coherence
         float rFit = 0;   // how well the smoothed shape follows a straight phase line over frequency (1 = exactly)
         bool haveModel = false;
-        if (first || rsB || rsC || !cSeeded) {
+        if (first || !cSeeded) {
             for (int k = 0; k < N; k++) C[k] = Cinst[k];
             cSeeded = true;
         } else {
@@ -270,7 +308,7 @@ struct DiversityCombiner::Impl {
         (void)cohNum; (void)cohDen;
         // second-order phase loop on the frame's common phase: averages the noise of the single-frame estimate (about 0.5 rad on weak signals)
         // while following a residual frequency offset without lag; its output is the phase used to combine
-        if (haveModel && locked && !pass && !rsB && !rsC) {
+        if (haveModel && locked && !pass) {
             if (!pllOn) { pllPhi = phi; pllNu = 0; pllOn = true; }
             else {
                 const float pred = pllPhi + pllNu;
@@ -281,13 +319,14 @@ struct DiversityCombiner::Impl {
         } else pllOn = false;
         const float phiUse = pllOn ? pllPhi : phi;
         const bool enough = mSum >= 3.f;
-        if (rsB || rsC) cohS = 0;
-        else if (enough) cohS += (cvInst - cohS) * 0.1f;
+        if (enough) cohS += (cvInst - cohS) * 0.1f;
         const float coh = cohS;
         // lock: the branches are coherent over the signal bins
         if (enough && coh > 0.10f) { lockUp++; lockDown = 0; } else if (!enough || coh < 0.04f) { lockDown++; lockUp = 0; }
         if (!locked && coarseOk && lockUp >= 6) locked = true;
         if (locked && lockDown >= 40) { locked = false; coarseOk = false; }
+        if (locked || !coarseOk) waitLock = 0;
+        else if (++waitLock >= 120) { coarseOk = false; waitLock = 0; warm = 0; }   // the offset was a wrong one: search again
 
         // fine frequency tracking: the phase advance from frame to frame. Locked: the frame's common phase against the shape (all the signal
         // bins, weighted by the shape), slowly; before that: the phase of the product of two successive cross spectra, a little faster.
@@ -307,11 +346,12 @@ struct DiversityCombiner::Impl {
                     rho += mask[k] * (Cinst[k] * std::conj(CinstPrev[k]));
                     den += mask[k] * std::abs(Cinst[k]) * std::abs(CinstPrev[k]);
                 }
-                if (den > 0 && std::abs(rho) / den > 0.15f) setOmega(omega + 0.12 * std::arg(rho) / H);
+                // noise alone gives about 1 / sqrt(bins), with any phase: only a phase that stands out of that turns the oscillator
+                if (den > 0 && std::abs(rho) / den > std::max(0.15f, 3.f / std::sqrt(mSum))) setOmega(omega + 0.12 * std::arg(rho) / H);
             }
         }
-        phiPrev = phi; phiValid = !(first || rsB || rsC);
-        if (!locked || hold > 0 || rsB || rsC) r1n = 0;
+        phiPrev = phi; phiValid = !first;
+        if (!locked || hold > 0) r1n = 0;
         std::copy(Cinst.begin(), Cinst.end(), CinstPrev.begin());
 
         // acquisition: the frequency offset (whole bins) and the delay together. For every shift s of B against A the cross spectrum over the
@@ -342,8 +382,7 @@ struct DiversityCombiner::Impl {
             }
             const double lobe = N / std::max(mSum, 3.f);
             if (best > 3.0f * mean && std::fabs(tau) > std::max(std::max(8.0, 0.8 * lobe), N / 64.0) && std::abs(lag + (int)std::lround(tau)) <= lagLimit) {
-                lag += (int)std::lround(tau);
-                resetCross(); pass = true;
+                moveLag((int)std::lround(tau));
             }
         }
 

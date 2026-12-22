@@ -7,6 +7,7 @@
 #include "dect2/cubesat/cubesat_more.h"
 #include "dect2/dsp/gen_util.h"
 #include "dect2/packet/packet_ax25.h"
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -198,6 +199,8 @@ struct Cycle {
 
 const Cycle& cycleFor(int mode) {
     static Cycle cache[1 + kNumFramings];
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);   // a finished cycle never changes again
     static bool built[1 + kNumFramings] = {};
     const int k = mode >= 1 && mode <= kNumFramings ? mode : 0;
     if (built[k]) return cache[k];

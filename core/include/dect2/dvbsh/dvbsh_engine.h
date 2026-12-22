@@ -72,5 +72,7 @@ std::string dvbshSummary(const DvbshTelemetry& t);
 // modeOpt[3] Punct_Pat_ID + 1 (0: 4, rate 1/3), modeOpt[4] guard + 1 (1 - 4 = 1/32 .. 1/4; 0: 1/8), modeOpt[5] 0 OFDM, 1 TDM QPSK, 2 TDM 8PSK,
 // 3 TDM 16APSK (TDM: the symbol rate of table 5.13 for the width and guard, roll-off 0.25).
 std::unique_ptr<ModeSynth> makeDvbshSynth(const SynthConfig& cfg, double sampleRate);
+// The same carrying the transmitter's own transport stream: tsAtRate(net bit rate) gives the packet source (null: the test stream)
+std::unique_ptr<ModeSynth> makeDvbshSynth(const SynthConfig& cfg, double sampleRate, const std::function<std::function<void(uint8_t*)>(double)>& tsAtRate);
 
 } // namespace dect2

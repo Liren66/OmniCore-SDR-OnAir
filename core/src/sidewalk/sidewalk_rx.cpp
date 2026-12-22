@@ -5,6 +5,7 @@
 #include "dect2/sidewalk/sidewalk_rx.h"
 #include "dect2/sidewalk/sidewalk.h"
 #include "dect2/sidewalk/sidewalk_tel.h"
+#include "dect2/dsp/exact_resampler.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,8 @@ namespace dect2 {
 namespace {
 using cfs = std::complex<float>;
 constexpr double kChRate = 200000.0;
+// the rate the receiver works at: the highest multiple of the channel spacing the radio's rate holds
+double gridRate(double r) { return std::floor(r / kChRate + 1e-6) * kChRate; }
 double nowUtc() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 }
 
@@ -27,7 +30,9 @@ struct SidewalkReceiver::Impl {
     double rate = 0, centre = 0;
     SidewalkTelemetry pub;
     std::atomic<bool> resetReq{true}, clearReq{false};
-    double curRate = 0, curCentre = 0;
+    double inRate = 0, curRate = 0, curCentre = 0;   // the radio's rate, and the one worked at (gridRate)
+    ExactResampler rs;
+    std::vector<cf32> clean, work;
     bool running = false;
     std::vector<cfs> buf;
     int64_t bufStart = 0, nIn = 0;     // absolute index of buf[0]
@@ -41,9 +46,10 @@ struct SidewalkReceiver::Impl {
     double secPow = 0; int64_t secN = 0;
 
     void resetState() {
-        { std::lock_guard<std::mutex> lk(mu); curRate = rate; curCentre = centre; }
+        { std::lock_guard<std::mutex> lk(mu); inRate = rate; curRate = gridRate(rate); curCentre = centre; }
         const double r = curRate;
-        running = r >= 2 * kChRate - 1 && std::fabs(r / kChRate - std::round(r / kChRate)) < 1e-6;
+        running = r >= 2 * kChRate - 1 && (std::fabs(inRate - r) < 1e-3 || rs.configure(inRate, r));
+        if (running) rs.reset();
         offs.clear(); ids.clear();
         if (running) {
             const double half = r * 0.45;
@@ -53,7 +59,7 @@ struct SidewalkReceiver::Impl {
         per.assign(offs.size(), 0); buf.clear(); bufStart = 0; nIn = 0; nextProc = 0.35 * r; seen.clear(); secPow = 0; secN = 0;
         t0 = nowUtc(); changed = true;
         std::function<void(const std::string&)> cb; { std::lock_guard<std::mutex> lk(mu); cb = log; }
-        if (cb && r > 0) cb(running ? "Sidewalk: 50 kbit/s GFSK frames on the 200 kHz channels in the capture" : "Sidewalk: the sample rate must be a multiple of 200 kHz, 400 kHz or more");
+        if (cb && inRate > 0) cb(running ? "Sidewalk: 50 kbit/s GFSK frames on the 200 kHz channels in the capture" : "Sidewalk: the sample rate is too low (400 kHz or more)");
     }
     void addEvent(const std::string& s, double sec) { SidewalkEvent e; e.utc = (int64_t)(t0 + sec); e.timeSec = sec; e.text = s; events.insert(events.begin(), e); if (events.size() > kSidewalkEventsMax) events.pop_back(); }
     void process() {
@@ -89,7 +95,7 @@ struct SidewalkReceiver::Impl {
         std::lock_guard<std::mutex> lk(mu);
         if (!changed && pub.seq > 0) return;
         SidewalkTelemetry& p = pub;
-        p.seq++; p.timeSec = curRate > 0 ? (double)nIn / curRate : 0; p.inputRate = curRate;
+        p.seq++; p.timeSec = curRate > 0 ? (double)nIn / curRate : 0; p.inputRate = inRate;
         p.levelDb = levelHist.empty() ? -200.f : levelHist.back(); p.levelHist = levelHist;
         p.packets = packets; p.events = events; p.blocksOk = okTotal; p.state = okTotal ? 1 : 0; p.dataValid = okTotal > 0;
         p.channelsListened = (int)offs.size(); p.perChannel = per; p.channelIds = ids;
@@ -110,6 +116,13 @@ void SidewalkReceiver::feed(const cf32* x, size_t n) {
     if (m.resetReq.exchange(false)) m.resetState();
     if (m.clearReq.exchange(false)) { m.packets.clear(); m.events.clear(); m.okTotal = 0; std::fill(m.per.begin(), m.per.end(), 0); m.seen.clear(); m.changed = true; }
     if (m.curRate <= 0) return;
+    if (m.running && std::fabs(m.inRate - m.curRate) >= 1e-3) {
+        m.clean.assign(x, x + n);   // one bad sample would spread over the filter's whole length
+        for (cf32& v : m.clean) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
+        m.work.clear();
+        m.rs.process(m.clean.data(), n, m.work);
+        x = m.work.data(); n = m.work.size();
+    }
     if (m.running) {
         for (size_t i = 0; i < n; i++) {
             cfs v(x[i].real(), x[i].imag());
@@ -153,8 +166,9 @@ ModeTuning sidewalkTuning() {
 namespace {
 class SidewalkSynth : public ModeSynth {
 public:
-    SidewalkSynth(const SynthConfig& s, double rate) : rate_(std::round(rate / kChRate) * kChRate), rng_(11) {
-        cycle_ = (size_t)rate_;   // 1 s
+    SidewalkSynth(const SynthConfig& s, double rate) : rate_(rate), rng_(11) {
+        const double mod = std::ceil(rate / kChRate - 1e-6) * kChRate;   // the modulator needs whole samples per symbol
+        cycle_ = (size_t)mod;   // 1 s
         sig_.assign(cycle_, cfs(0, 0));
         const int nb = 69; const uint32_t seed = 0x1234ABCD;
         for (int k = 0; k < 2; k++) {   // beacon on its hop channel, then a data frame on another
@@ -162,9 +176,19 @@ public:
                                                     : sidewalk::buildMessage(sidewalk::kData, 0x0112233445ull, 0, 7, std::vector<uint8_t>(40, 0x5A));
             sidewalk::PhyFrame f; f.psdu = psdu;
             const int gch = (k == 0 ? sidewalk::beaconChannel(seed, 100, nb) : sidewalk::beaconChannel(seed, 101, nb)) % 9 - 4;   // inside +-4 channels of the centre
-            const auto iq = sidewalk::modulate(sidewalk::encodePhy(f), rate_, gch * kChRate + s.cfoHz);
-            const size_t at = (size_t)(rate_ * (0.15 + 0.45 * k));
+            const auto iq = sidewalk::modulate(sidewalk::encodePhy(f), mod, gch * kChRate + s.cfoHz);
+            const size_t at = (size_t)(mod * (0.15 + 0.45 * k));
             for (size_t i = 0; i < iq.size() && at + i < cycle_; i++) sig_[at + i] += iq[i] * 0.3f;
+        }
+        if (mod != rate_) {
+            ExactResampler rs;
+            if (rs.configure(mod, rate_)) {
+                const std::vector<cf32> in(sig_.begin(), sig_.end());
+                std::vector<cf32> o;
+                rs.process(in.data(), in.size(), o); rs.process(in.data(), in.size(), o); rs.process(in.data(), in.size(), o);
+                cycle_ = (size_t)std::llround(rate_);
+                sig_.assign(o.begin() + (std::ptrdiff_t)(o.size() / 3), o.begin() + (std::ptrdiff_t)(o.size() / 3 + cycle_));   // a whole second from the middle: it loops without a step
+            }
         }
         const double snr = std::pow(10.0, s.snrDb / 10.0), ps = 0.3 * 0.3;
         noise_ = s.snrDb >= 99 ? 0 : std::sqrt(ps / snr * (rate_ / kChRate) / 2.0);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Live transcripts in the app. See transcribe_app.h and docs/TRANSCRIBE.md.
+#include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
 #include "transcribe_app.h"
@@ -91,7 +92,7 @@ std::map<int, bool> gTapOn;                   // airband tap installed, per rece
 bool gSinkOn = false;
 
 // speech engine loading, in the background
-std::thread gLoadTh;
+dect2::StaticThread gLoadTh;
 std::atomic<int> gLoadState{0};               // 0 none, 1 loading, 2 ready, 3 failed
 std::string gLoadErr, gLoadedFile, gLoadingFile;
 std::string gLoadedMoonLib, gLoadedOnnxLib, gLoadingMoonLib, gLoadingOnnxLib;
@@ -396,7 +397,7 @@ std::string statusLine(int* level) {
 bool indicator(std::string& text) {
     if (!C.enabled && !C.cap) return false;
     // Transcription is on by default but does nothing until a speech model is installed: that is not news worth a line in every
-    // user's status bar. The installer stays in View > Transcripts and in the airband panel; the line shows once a model is there.
+    // user's status bar. The installer stays in Decode > Transcripts and in the airband panel; the line shows once a model is there.
     if (!(dect2::whisperAvailable() || dect2::moonshineAvailable()) || (!modelPresent(C.model) && !backendReady())) return false;
     int lv = 0;
     text = statusLine(&lv);
@@ -610,7 +611,7 @@ void voiceSection(const App& a, uint32_t icao, const std::string& callsign, cons
     }
     if (v.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", C.enabled ? tr("No radio call with this aircraft's callsign heard yet") : tr("Live transcription is off (View > Transcripts). Airband calls would be listed here by callsign."));
+        ImGui::TextDisabled("%s", C.enabled ? tr("No radio call with this aircraft's callsign heard yet") : tr("Live transcription is off (Decode > Transcripts). Airband calls would be listed here by callsign."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -1341,7 +1342,7 @@ std::string capLine(const dect2::CaptionCue& c) {
 bool writeText(const std::string& path, const std::string& body) {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(dect2::u8file(path)).parent_path(), ec);
-    std::ofstream f(dect2::u8file(path), std::ios::binary);
+    dect2::SaveStream f(dect2::u8file(path), std::ios::binary);
     if (!f) { DIAG_DEBUG(933095, "The text file %s could not be opened for writing, so it was not saved.", path.c_str()); return false; }
     f << body;
     return (bool)f;
@@ -1484,7 +1485,7 @@ void captionsControls(App& a) {
         if (on) { C.capModes.insert(std_); C.cap = true; } else C.capModes.erase(std_);
         save(); applyConfig();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Captions made on your computer from the speech you hear, with the offline speech model (View > Transcripts > Settings). Nothing is sent anywhere."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Captions made on your computer from the speech you hear, with the offline speech model (Decode > Transcripts > Settings). Nothing is sent anywhere."));
     if (isTvStandard(std_) && on) {
         flowNext();
         ImGui::SetNextItemWidth(230 * gUi);

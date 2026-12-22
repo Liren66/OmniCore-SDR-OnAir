@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DMR screens: the two time slots and the call log, the symbol plots, the receiver counters and the options of the test signal.
+#include "dect2/dmr/dmr_fleet.h"
 #include "call_filter.h"
 #include "ui/kit/export.h"
 #include "app.h"
@@ -10,7 +11,6 @@
 #include "dect2/voice/voice_why_modes.h"
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/ui_common.h"
 #include "dmr_map.h"
 #include <ctime>
@@ -23,6 +23,9 @@
 #include "../voice/watch_ui.h"
 #include "dect2/codec/codec_registry.h"
 #include "dect2/dmr/dmr_proto.h"
+#include "dect2/dmr/dmr_tgfreq.h"
+#include "dect2/common/incognito.h"
+#include <filesystem>
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -35,6 +38,8 @@ struct State {
     int view = 0;                    // 0 calls, 1 map, 2 table
     uint64_t lastSeq = 0;
     std::deque<float> snr, ber;      // a point per report (about four a second)
+    dect2::DmrTgFreqLog tgFreq;      // #892: talkgroup / frequency / slot, kept until Clear
+    std::string tgFreqNote;
 };
 State S;
 
@@ -57,6 +62,7 @@ void tick(App& a) {
     if (live(a) && a.rx.seq != S.lastSeq) {
         S.lastSeq = a.rx.seq;
         const DmrTelemetry& t = a.rx.dmr;
+        S.tgFreq.add(t.callLog, wideActive(a) ? radioCenterMhz(a) * 1e6 : a.freqMhz * 1e6, (int64_t)time(nullptr));
         if (t.dataValid) {
             S.snr.push_back(t.snrDb); if (S.snr.size() > 240) S.snr.pop_front();
             S.ber.push_back(t.ber * 100.f); if (S.ber.size() > 240) S.ber.pop_front();
@@ -77,9 +83,18 @@ const char* kindName(int k) {
     return k >= 0 && k < 5 ? n[k] : "?";
 }
 
+// #949: radio IDs and talkgroups also as Tier III fleet numbers ("328-20-223 (1048600)"), for networks whose radios are programmed that way
+bool& fleetIds() { static bool on = plat::prefs().getB("dmr.fleetIds", false); return on; }
+std::string withFleet(uint32_t id, bool group) {
+    char b[48];
+    const std::string f = fleetIds() ? dect2::dmrFleetText(id, group) : std::string();
+    if (f.empty()) snprintf(b, sizeof b, "%u", id); else snprintf(b, sizeof b, "%s (%u)", f.c_str(), id);
+    return b;
+}
+
 std::string idText(uint32_t id, bool known) {
     if (!known || id == 0) return "-";
-    char b[16]; snprintf(b, sizeof b, "%u", id);
+    char b[48]; snprintf(b, sizeof b, "%s", withFleet(id, false).c_str());
     return radioidui::withName(dect2::RadioIdKind::Dmr, b, id);   // "1234567  W1ABC Joe Smith" when a radio ID list is loaded
 }
 
@@ -87,7 +102,7 @@ std::string idText(uint32_t id, bool known) {
 std::string targetText(const DmrCall& c) {
     if (!c.idsKnown || c.dst == 0) return "-";
     if (c.kind == 2 || c.dst == 0xFFFFFF) return "all";
-    char b[24]; snprintf(b, sizeof b, c.kind == 0 ? "TG %u" : "%u", c.dst);
+    char b[64]; snprintf(b, sizeof b, c.kind == 0 ? "TG %s" : "%s", withFleet(c.dst, c.kind == 0).c_str());
     return c.kind == 0 ? tgdirui::withName(dect2::TgKind::Dmr, b, c.dst) : std::string(b);   // the talkgroup directory's name beside the number
 }
 
@@ -197,11 +212,12 @@ void callTable(App& a, float h) {
     }
     {
         static std::string note;
-        resexp::Table x; x.cols = {"start_s", "slot", "type", "source", "target", "duration_s", "voice_frames", "fec_errors", "alias", "flags"};
+        resexp::Table x; x.cols = {"start_s", "frequency_mhz", "slot", "type", "source", "target", "duration_s", "voice_frames", "fec_errors", "alias", "flags"};
         if (on) for (const DmrCall* pc : sortedCalls(t)) {
             const DmrCall& c = *pc;
             if (!dmrfilter::shown(filter, c.kind)) continue;
-            x.add({resexp::num(c.startSec, 1), c.slot ? std::to_string(c.slot) : "", kindName(c.kind), idText(c.src, c.idsKnown), targetText(c),
+            const double fMhz = c.carrierId > 0 ? radioCenterMhz(a) + c.carrierHz / 1e6 : a.freqMhz;   // #892
+            x.add({resexp::num(c.startSec, 1), resexp::num(fMhz, 5), c.slot ? std::to_string(c.slot) : "", kindName(c.kind), idText(c.src, c.idsKnown), targetText(c),
                    c.kind <= 2 || c.endSec > c.startSec ? resexp::num(duration(c), 1) : "", c.kind <= 2 ? std::to_string(c.voiceFrames) : "", std::to_string(c.fecErrors),
                    !c.alias.empty() ? c.alias : c.note, flagsText(c)});
         }
@@ -209,9 +225,10 @@ void callTable(App& a, float h) {
         kit::exportBar(x, "dmr_calls", note, "dmrxc");
         h = std::max(40.f * gUi, h - ImGui::GetFrameHeightWithSpacing());
     }
-    if (!ImGui::BeginTable("##dmrcalls", 10 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
+    // scrolls sideways when the panel is narrower than the columns, instead of squeezing them to dots
+    if (!ImGui::BeginTable("##dmrcalls", 10 + (wideActive(a) ? 2 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi);
+    if (wideActive(a)) { ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
     ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
     ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
     ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 96 * gUi);
@@ -220,7 +237,7 @@ void callTable(App& a, float h) {
     ImGui::TableSetupColumn("Dur s", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
     ImGui::TableSetupColumn("Voice fr", ImGuiTableColumnFlags_WidthFixed, 58 * gUi);
     ImGui::TableSetupColumn("FEC err", ImGuiTableColumnFlags_WidthFixed, 52 * gUi);
-    ImGui::TableSetupColumn("Alias / note", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn("Alias / note", ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
     ImGui::TableSetupColumn("Flags", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
@@ -230,7 +247,7 @@ void callTable(App& a, float h) {
             ImGui::TableNextRow();
             if (c.active) ImGui::PushStyleColor(ImGuiCol_Text, pal::okGreen());
             else if (c.emergency) ImGui::PushStyleColor(ImGuiCol_Text, pal::badRed());
-            if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, c.carrierId, c.carrierHz); }
+            if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, c.carrierId, c.carrierHz); ImGui::TableNextColumn(); wideNameCell(a, c.carrierId, c.carrierHz); }
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(c.startSec).c_str());
             ImGui::TableNextColumn(); if (c.slot) ImGui::Text("%d", c.slot); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(kindName(c.kind));
@@ -255,31 +272,31 @@ void messageTable(App& a, float h) {
         resexp::Table x; x.cols = {"time_s", "slot", "from", "to", "format", "crc_ok", "text"};
         if (on) for (size_t i = t.messages.size(); i-- > 0;) {
             const DmrMessage& m = t.messages[i];
-            x.add({resexp::num(m.sec, 1), m.slot ? std::to_string(m.slot) : "", idText(m.src, true), (m.group ? "TG " : "") + std::to_string(m.dst), m.format, m.crcOk ? "1" : "0", m.text});
+            x.add({resexp::num(m.sec, 1), m.slot ? std::to_string(m.slot) : "", idText(m.src, true), (m.group ? "TG " : "") + withFleet(m.dst, m.group), m.format, m.crcOk ? "1" : "0", m.text});
         }
         kit::exportBar(x, "dmr_msgs", note, "dmrxm");
         h = std::max(40.f * gUi, h - ImGui::GetFrameHeightWithSpacing());
     }
-    if (!ImGui::BeginTable("##dmrmsg", 7 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
+    if (!ImGui::BeginTable("##dmrmsg", 7 + (wideActive(a) ? 2 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi);
+    if (wideActive(a)) { ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
     ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
     ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
     ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
     ImGui::TableSetupColumn("To", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
     ImGui::TableSetupColumn("Format", ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
     ImGui::TableSetupColumn("CRC", ImGuiTableColumnFlags_WidthFixed, 36 * gUi);
-    ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
         for (size_t i = t.messages.size(); i-- > 0;) {
             const DmrMessage& m = t.messages[i];
             ImGui::TableNextRow();
-            if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, m.carrierId, m.carrierHz); }
+            if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, m.carrierId, m.carrierHz); ImGui::TableNextColumn(); wideNameCell(a, m.carrierId, m.carrierHz); }
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(m.sec).c_str());
             ImGui::TableNextColumn(); if (m.slot) ImGui::Text("%d", m.slot); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(idText(m.src, true).c_str());
-            ImGui::TableNextColumn(); { char b[24]; snprintf(b, sizeof b, m.group ? "TG %u" : "%u", m.dst); ImGui::TextUnformatted(b); }
+            ImGui::TableNextColumn(); { char b[64]; snprintf(b, sizeof b, m.group ? "TG %s" : "%s", withFleet(m.dst, m.group).c_str()); ImGui::TextUnformatted(b); }
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.format.c_str());
             ImGui::TableNextColumn(); if (m.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(pal::badRed(), "bad");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.text.c_str());
@@ -328,13 +345,51 @@ void tgActivity(const DmrTelemetry& t) {
     }
 }
 
+// #892: every talkgroup heard, on which frequency and slot, kept beyond the 100-call log until Clear; CSV for analysis elsewhere
+void tgFreqTable(App& a) {
+    const auto rows = S.tgFreq.rows();
+    ImGui::TextDisabled(tr("%zu talkgroup / frequency / slot rows since the start"), rows.size());
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Save CSV...##dmrtgf"))) {
+        const std::string p = saveFileDialog("dmr-talkgroups.csv");
+        if (!p.empty()) {
+            dect2::SaveStream o(std::filesystem::path(reinterpret_cast<const char8_t*>(p.c_str())), std::ios::binary);
+            o << S.tgFreq.csv();
+            S.tgFreqNote = o ? tr("saved") : tr("could not write the file");
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Clear##dmrtgf"))) { S.tgFreq.clear(); S.tgFreqNote.clear(); }
+    if (!S.tgFreqNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.tgFreqNote.c_str()); }
+    if (rows.empty()) return;
+    const float h = std::min(220.f * gUi, ImGui::GetTextLineHeightWithSpacing() * (float)(rows.size() + 2));
+    if (!ImGui::BeginTable("##dmrtgf", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("Calls"));
+    ImGui::TableSetupColumn(tr("Airtime s")); ImGui::TableSetupColumn(tr("Radios")); ImGui::TableSetupColumn(tr("Last heard"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    const int64_t now = (int64_t)time(nullptr);
+    for (const auto* r : rows) {
+        ImGui::TableNextRow(); ImGui::TableNextColumn();
+        if (r->privateCall) ImGui::Text("%u (%s)", r->tg, tr("private")); else ImGui::Text("%u", r->tg);
+        ImGui::TableNextColumn(); if (r->freqHz > 0) ImGui::Text("%.5f", r->freqHz / 1e6); else ImGui::TextDisabled("-");
+        ImGui::TableNextColumn(); if (r->slot) ImGui::Text("%d", r->slot); else ImGui::TextDisabled("-");
+        ImGui::TableNextColumn(); ImGui::Text("%d", r->calls);
+        ImGui::TableNextColumn(); ImGui::Text("%.0f", r->airtimeSec);
+        ImGui::TableNextColumn(); ImGui::Text("%zu", r->radios.size());
+        ImGui::TableNextColumn(); ImGui::Text(tr("%llds ago"), (long long)std::max<int64_t>(0, now - r->lastWall));
+    }
+    ImGui::EndTable();
+}
+
 void callsView(App& a) {
     const DmrTelemetry& t = a.rx.dmr;
     const bool on = live(a);
     const float W = ImGui::GetContentRegionAvail().x;
     const float gap = 8 * gUi;
-    const float cardH = ImGui::GetTextLineHeightWithSpacing() * 4.f + ImGui::GetFrameHeight() + 14 * gUi;
     const float cw = (W - gap) * 0.5f;
+    // room for the rows a narrow card wraps to (the counters go to a second line), so nothing ends cut at the bottom
+    const float cardH = ImGui::GetTextLineHeightWithSpacing() * (cw < 300 * gUi ? 6.f : 5.f) + ImGui::GetFrameHeight() + 14 * gUi;
     {   // the voice monitor's strip, the same in every voice mode
         voiceui::Link l;
         l.live = on; l.locked = on && t.state == 2; l.codecName = "AMBE+2"; l.codecId = "ambe2";
@@ -354,7 +409,7 @@ void callsView(App& a) {
         const bool plug = dect2::codec::pluginLoaded("ambe2", &vp);
         const bool mbe = plug || dect2::dmrAmbeAvailable(&vp);
         if (mbe) helpHint(tr("Voice codec loaded"), plug ? tr("AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.") : tr("AMBE+2 through the mbelib you installed. Encrypted calls are not decoded."));
-        else helpHint(tr("Voice codec missing"), tr("DMR uses AMBE+2. Install the plug-in from the help. Calls are still found and logged."));
+        // missing: the codec banner at the top of the panel and the AMBE+2 chip already say it
         if (mbe) ImGui::TextDisabled("%s", vp.c_str());
         voiceKeysLink(a);   // encrypted DMR is detected and skipped (docs/KEYS.md); the Keys window explains what is supported
         ImGui::AlignTextToFramePadding();
@@ -394,6 +449,7 @@ void callsView(App& a) {
     const float lh = ImGui::GetTextLineHeightWithSpacing();
     const float msgH = std::max(70.f * gUi, std::min(rest * 0.34f, 150.f * gUi));
     if (on && ImGui::TreeNode(trw("Talkgroup activity"))) { tgActivity(t); ImGui::TreePop(); }
+    if (ImGui::TreeNode(trw("Talkgroups by frequency and slot"))) { tgFreqTable(a); ImGui::TreePop(); }
     ImGui::TextDisabled("Call log (%zu)", on ? t.callLog.size() : (size_t)0);
     callTable(a, std::max(60.f * gUi, rest - msgH - 2 * lh - 8 * gUi));
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Text messages (%zu)", on ? t.messages.size() : (size_t)0); ImGui::PopTextWrapPos(); }
@@ -422,6 +478,8 @@ void tab(App& a) {
     if (S.view == 3) { kit::sessionItems(9, 1, "dmr"); return; }
     if (S.view == 1) { dmrMap(a); return; }
     if (S.view == 2) { dmrTable(a); return; }
+    if (ImGui::Checkbox(tr("Fleet numbers"), &fleetIds())) { plat::prefs().setB("dmr.fleetIds", fleetIds()); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show radio IDs and talkgroups also as Tier III fleet numbers (prefix-fleet-number, as some\nprogramming software shows them: 328-20-223). The exported tables carry them too."));
     callsView(a);
 }
 
@@ -556,7 +614,7 @@ void spectrumPlotDmr(const DmrTelemetry& t, bool on, ImVec2 sz) {
         plt::SetupAxisLimits(plt::Y1, -70, 3, plt::Cond_Always);
         if (const ModeTuning* mt = modeTuning(11)) {   // the 12.5 kHz channel, as on the main spectrum
             const double h = mt->bandwidthMhz * 1e3 / 2, edges[2] = {-h, h};
-            plt::Spec band; band.FillColor = pal::accent(pal::dev() ? 0.14f : 0.16f);
+            plt::Spec band; band.FillColor = pal::accent(0.14f);
             plt::PlotVBand("band", -h, h, band);
             plt::Spec es; es.LineColor = pal::accent(0.40f); es.LineWeight = 1.f;
             plt::PlotInfLines("bandedges", edges, 2, es);
@@ -752,31 +810,6 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 } // namespace
 
-// ---------------------------------------------------------------- the Simple view (ui/kit/mode_panel.h)
-
-// the signal beside the calls: the channel spectrum and the few numbers a listener looks at
-static void signalPane(App& a) {
-    const DmrTelemetry& t = a.rx.dmr;
-    const bool on = live(a);
-    spectrumPlotDmr(t, on, ImVec2(ImGui::GetContentRegionAvail().x, std::max(120.f * gUi, ImGui::GetContentRegionAvail().y * 0.5f)));
-    if (!on) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
-    static const char* st[5] = {"-", "voice", "data", "idle", "control"};
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); ImGui::SameLine(110 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
-    kv("link", "%s", t.state == 0 ? "searching" : t.link.empty() ? "locked" : t.link.c_str());
-    kv("colour code", "%d", t.cc);
-    for (int i = 0; i < 2; i++) kv(i ? "slot 2" : "slot 1", "%s", t.slot[i].active ? st[t.slot[i].state % 5] : "-");
-    kv("deviation", "%.0f Hz", t.devHz);
-    kv("bit errors", "%.2f %%", t.ber * 100.0);
-    kv("calls", "%llu", (unsigned long long)t.calls);
-}
-
-static void command(App& a) {
-    kit::modeHeader({9, "DMR", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    if (live(a)) voiceWhyRow(a, dect2::dmrWhy(a.rx.dmr));
-    modepanel::panes({{"##dmrcalls", nullptr, [&a] { callsView(a); }, 1.8f, 420.f},
-           {"##dmrsignal", tr("Signal"), [&a] { signalPane(a); }, 1.f, 260.f}}, 360.f);
-}
-
 extern const ModeUi kDmrUi;
 const ModeUi kDmrUi = {
     .sideTitle = "CALLS",
@@ -792,5 +825,4 @@ const ModeUi kDmrUi = {
     .synth = synth,
     .tick = tick,
     .meters = meters,
-    .command = command,
 };

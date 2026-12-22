@@ -1,0 +1,9 @@
+# What the prebuilt macOS dependency bundle holds (.github/workflows/macos-deps.yml builds it, release-setup unpacks it).
+# Any change here, in tools/package/build_ffmpeg.sh or in macos_deps.py gives a new bundle id: run macos-deps.yml, then commit
+# the sha256 lines it prints into macos-deps.sha256. Until then release-setup installs with Homebrew (slow, warns).
+# radio libraries and Hamlib go into the app (tools/package/bundle_macos.py); the same set as the old per-job brew install
+libs: hackrf soapysdr soapyremote libusb glfw librtlsdr airspy airspyhf libbladerf limesuite uhd hamlib openssl@3
+# build tools, always native arm64 (an x86_64 ccache would start the compiler under Rosetta)
+tools: cmake ninja pkg-config nasm ccache
+# x86_64: the last homebrew-core with Intel bottles (2026-08-24; the image of 2026-12-07 compiled LLVM, Qt and CMake from source)
+x86_64-homebrew-core: 83df2e67e3469233319a572feec4ec728c925574

@@ -71,6 +71,39 @@ size_t SaStitcher::covered() const {
     return c;
 }
 
+std::vector<double> saStepOrder(const std::vector<double>& lin, double reach) {
+    std::vector<double> out;
+    out.reserve(lin.size());
+    for (size_t i = 0; i < lin.size();) {
+        size_t a = i;                                                  // the window's first tune: the highest step within reach of its lowest
+        while (a + 1 < lin.size() && lin[a + 1] - lin[i] <= reach) a++;
+        size_t e = a;                                                  // the window's last step: the highest within reach of the first tune
+        while (e + 1 < lin.size() && lin[e + 1] - lin[a] <= reach) e++;
+        out.push_back(lin[a]);
+        for (size_t k = i; k <= e; k++) if (k != a) out.push_back(lin[k]);
+        i = e + 1;
+    }
+    return out;
+}
+
+std::vector<double> saStepPlan(double lo, double hi, double step, double tlo, double thi, double* coverLo, double* coverHi) {
+    if (tlo > 0 && thi > 0 && thi < tlo) tlo = thi = 0;   // not a range
+    const auto inRange = [&](double c) { if (tlo > 0) c = std::max(c, tlo); if (thi > 0) c = std::min(c, thi); return c; };
+    double a = lo, b = hi;
+    if (tlo > 0) a = std::max(a, tlo - step / 2);
+    if (thi > 0) b = std::min(b, thi + step / 2);
+    std::vector<double> out;
+    if (!(step > 0) || a >= b) {
+        out.push_back(inRange((lo + hi) / 2));
+        a = b = lo;
+    } else {
+        for (double c = a + step / 2; c - step / 2 < b; c += step) out.push_back(inRange(c));
+    }
+    if (coverLo) *coverLo = a;
+    if (coverHi) *coverHi = b;
+    return out;
+}
+
 int saRemoveSpurs(std::vector<float>& db, const SaGrid& g, const std::vector<double>& los, double widthHz, double thr) {
     int changed = 0;
     const long w = std::max(1L, (long)std::ceil(widthHz / g.binHz));

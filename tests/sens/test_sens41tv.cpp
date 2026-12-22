@@ -12,6 +12,7 @@
 //   S41_FD (Doppler, Hz), S41_PN (phase-noise linewidth, Hz), S41_NOAB=1 (only the new path)
 // Simulated signals only: no recording is involved.
 #include "sens_modes_d.h"
+#include <random>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>

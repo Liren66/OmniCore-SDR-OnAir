@@ -4,6 +4,8 @@
 // #454: the multi-programme mux of the TV transmitters, through the real chain: TxRequest -> makeTxGenerator -> IQ at the radio's rate -> receiver -> transport stream.
 // PAT / SDT carry every programme, and the stream's own clock (PCR) runs at the speed of the signal: the padding must fit the channel's real net bit rate.
 #include "dect2/dtmb/dtmb_rx.h"
+#include "dect2/dvbsh/dvbsh_engine.h"
+#include "dect2/isdbs/isdbs_rx.h"
 #include "dect2/t2/t2gen.h"
 #include "dect2/tv/demo_ts.h"
 #include "dect2/tx/tx.h"
@@ -132,6 +134,33 @@ static void differentResolutions() {
     CHECK(s.ccBad == 0, "%llu continuity counter jumps", (unsigned long long)s.ccBad);
 }
 
+// DVB-SH and ISDB-S carry the transmitter's own programmes (5.4; ISDB-S had sent null packets in its main stream): the names come back from the receiver
+template <class Rx> static TsStats runNamed(const char* id, double fs, double seconds) {
+    const TxModeSpec* m = txModeById(id);
+    TsStats st;
+    CHECK(m, "%s: no transmit row", id);
+    if (!m) return st;
+    TxRequest r; r.modeId = id; r.serviceId = 200;
+    DemoTsService a; a.name = "Station One"; DemoTsService b; b.name = "Station Two"; b.picture = 1;
+    r.mux = {a, b};
+    std::string err;
+    auto g = makeTxGenerator(*m, r, fs, err);
+    CHECK(g, "%s generator: %s", id, err.c_str());
+    if (!g) return st;
+    Rx rx;
+    rx.configure(fs);
+    rx.setPacketCallback([&](const uint8_t* p, size_t n, double) { for (size_t i = 0; i < n; i++) { st.packets++; parseSections(p + i * 188, st); } });
+    std::vector<cf32> buf(1 << 16);
+    for (double t = 0; t < seconds; t += buf.size() / fs) { g->generate(buf.data(), buf.size()); rx.feed(buf.data(), buf.size()); }
+    printf("%s: %llu packets, programmes", id, (unsigned long long)st.packets);
+    for (int p : st.programmes) printf(" %d", p);
+    for (auto& n : st.names) printf(" [%s]", n.c_str());
+    printf("\n");
+    CHECK(st.programmes.count(200) && st.programmes.count(201), "%s: both programmes in the PAT", id);
+    CHECK(st.names.count("Station One") && st.names.count("Station Two"), "%s: both names in the SDT", id);
+    return st;
+}
+
 int main() {
     encodeBudget();
     atscCodecs();
@@ -156,5 +185,7 @@ int main() {
         CHECK(s.pcrSec > 0.85 * (dur - 1.2) && s.pcrSec < 1.02 * dur, "PCR span %.2f s in %.1f s of signal: wrong speed", s.pcrSec, dur);
     }
     t2Rate(2, 2); t2Rate(0, 0); t2Rate(1, 3);
+    runNamed<DvbshEngineReceiver>("dvbsh", 8e6, 3.0);
+    runNamed<IsdbsReceiver>("isdbs", 40e6, 1.5);
     return testSummary("tx_mux");
 }

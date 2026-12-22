@@ -86,7 +86,6 @@ a scope and up to two keys. The code asks `inputmap::pressed(Action)` instead of
 | Key | Setting | Kind | Default | 4.0 |
 |---|---|---|---|---|
 | `uiLang` | Language | Custom |  |  |
-| `easyMode` | Easy mode | Custom |  |  |
 | `regionPreset` | Region preset | Custom |  |  |
 | `setupRun` | First-run setup | Link |  |  |
 | `modeVisLink` | Modes shown | Link |  |  |
@@ -103,13 +102,8 @@ a scope and up to two keys. The code asks `inputmap::pressed(Action)` instead of
 
 | Key | Setting | Kind | Default | 4.0 |
 |---|---|---|---|---|
-| `uiTheme` | Colour palette | Choice | Dev A (graphite) |  |
 | `themeMode` | Light or high contrast | Custom |  |  |
-| `accent` | Own accent colour | Custom |  |  |
-| `uiVariant` | Layout of the interface | Choice | Sidebar |  |
-| `layoutUnified` | Unified layout | Bool | off |  |
 | `uiTextScale` | Text size | Float | 1 |  |
-| `uiTypography` | Font look | Custom |  |  |
 | `restoreView` | Restore the default view | Custom |  |  |
 | `touchUi` | Touch interface | Bool | off |  |
 | `touchScale` | Touch text size | Float | 1.35 |  |

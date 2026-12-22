@@ -2,7 +2,7 @@
 
 <h1 align="center">OnAir SDR</h1>
 
-<p align="center"><b>Receive TV, radio, aircraft, ships, satellites, two-way radio, pagers, time signals and more: <!-- modecount -->410<!-- /modecount --> modes with one software-defined radio.</b><br>
+<p align="center"><b>Receive TV, radio, aircraft, ships, satellites, two-way radio, pagers, time signals and more: <!-- modecount -->412<!-- /modecount --> modes with one software-defined radio.</b><br>
 Free and open source, for macOS, Windows, Linux and Android.</p>
 
 <p align="center">
@@ -12,23 +12,24 @@ Free and open source, for macOS, Windows, Linux and Android.</p>
   <a href="https://github.com/adswill/OnAir-SDR/issues?q=is%3Aissue+is%3Aclosed"><img src="https://img.shields.io/github/issues-closed/adswill/OnAir-SDR?color=success&label=issues%20closed" alt="Issues closed"></a>
   <a href="https://github.com/adswill/OnAir-SDR/pulls?q=is%3Apr+is%3Aclosed"><img src="https://img.shields.io/github/issues-pr-closed/adswill/OnAir-SDR?color=success&label=pull%20requests%20closed" alt="Pull requests closed"></a>
   <a href="https://github.com/adswill/OnAir-SDR/actions/workflows/ci.yml"><img src="https://github.com/adswill/OnAir-SDR/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://app.codacy.com/gh/adswill/OnAir-SDR/dashboard?branch=0.2.7"><img src="https://img.shields.io/badge/code%20quality-A-brightgreen?logo=codacy" alt="Code quality: Codacy grade A"></a> <!-- swap for the dynamic badge: Codacy > Repository settings > General > Badges (Markdown) -->
+  <a href="https://app.codacy.com/gh/adswill/OnAir-SDR/dashboard?branch=main"><img src="https://img.shields.io/badge/code%20quality-A-brightgreen?logo=codacy" alt="Code quality: Codacy grade A"></a> <!-- swap for the dynamic badge: Codacy > Repository settings > General > Badges (Markdown) -->
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-lightgrey" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-orange" alt="License: GPL-3.0"></a>
   <a href="https://on-air.dev"><img src="https://img.shields.io/badge/website-on--air.dev-1b232b" alt="Website"></a>
-  <a href="https://discord.gg/ptxkzCuzR"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://on-air.dev/discord"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
   <a href="https://on-air.dev"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://on-air.dev/docs/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/adswill/OnAir-SDR/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/adswill/OnAir-SDR/releases/download/v0.2.7/OnAir_promo_v0.2.7.mp4"><b>Overview video</b></a> &nbsp;·&nbsp;
-  <a href="https://discord.gg/ptxkzCuzR"><b>Discord</b></a> &nbsp;·&nbsp;
+  <a href="https://on-air.dev/discord"><b>Discord</b></a> &nbsp;·&nbsp;
   <a href="https://files.on-air.dev"><b>Signal samples</b></a> &nbsp;·&nbsp;
   <a href="https://map.on-air.dev"><b>Live map</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/adswill/OnAir-channels"><b>Channel list</b></a>
 </p>
+
+<p align="center"><a href="https://ko-fi.com/adswill"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support OnAir on Ko-fi" height="36"></a></p>
 
 <p align="center"><a href="docs/img/main.jpg"><img src="docs/img/main.jpg" width="640" alt="Spectrum, waterfall and DVB-T constellations"></a><br><sub>Spectrum, waterfall and DVB-T constellations, from the built-in test signal. More screenshots: <a href="docs/FEATURES.md">Features</a>.</sub></p>
 
@@ -36,7 +37,7 @@ Free and open source, for macOS, Windows, Linux and Android.</p>
 
 OnAir turns a low-cost software-defined radio (a HackRF, an RTL-SDR, an Airspy and many others) into a receiver for most of what is on the air. Plug in an antenna, pick a mode, and watch the spectrum, the sync, the error correction and the decoded data.
 
-- <!-- modecount -->410<!-- /modecount --> modes in 35 groups, from TV and DAB to aircraft, ships, satellites, two-way radio, pagers and sensors.
+- <!-- modecount -->412<!-- /modecount --> modes in 36 groups, from TV and DAB to aircraft, ships, satellites, two-way radio, pagers and sensors.
 - Works with HackRF, RTL-SDR, Airspy, SDRplay, BladeRF, LimeSDR, USRP, Pluto and more, plus network radios, sound cards and Hamlib rigs.
 - Runs on macOS, Windows, Linux and Android. Free and open source (GPL-3.0-or-later).
 - A receiver first. It can also send test signals through a transmit-capable radio into a dummy load (off by default, behind a licence notice; see [Transmit](docs/TRANSMIT.md)).
@@ -71,7 +72,7 @@ No radio? Open an IQ recording through the *IQ recording file* source (cs8, cu8,
 
 | Kind | Radios |
 |---|---|
-| **USB radios** | HackRF One / Pro (the reference radio), RTL-SDR, Airspy R2 / Mini / HF+, HydraSDR, SDRplay RSP, BladeRF, LimeSDR, USRP, PlutoSDR, Fobos, RX888, RFNM, DXpatrol, Icom IC-R8600 and more |
+| **USB radios** | HackRF One / Pro (the reference radio), RTL-SDR, Airspy R2 / Mini / HF+, HydraSDR, SDRplay RSP, BladeRF, LimeSDR, USRP, PlutoSDR, Fobos, RX888, RFNM, DXpatrol (as an RTL-SDR), Icom IC-R8600 and more |
 | **Network radios** | rtl_tcp, SpyServer, SDR++ server, SoapyRemote, KiwiSDR, TCI, IQ stream (TCP / UDP), Hermes Lite 2, Red Pitaya |
 | **Other** | Sound cards and Hamlib rigs |
 
@@ -80,7 +81,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 ## Modes
 
 <!-- MODES:START -->
-410 modes in 36 groups. Open a group to see every mode in it.
+412 modes in 36 groups. Open a group to see every mode in it.
 
 <details><summary><b>TV</b> (20 modes)</summary>
 
@@ -274,7 +275,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 
 </details>
 
-<details><summary><b>Weather Sats - High Rate</b> (37 modes)</summary>
+<details><summary><b>Weather Sats - High Rate</b> (38 modes)</summary>
 
 - **HRPT / AHRPT** - HRPT / AHRPT: MetOp AVHRR pictures at 1.7 GHz (needs a dish and a fast radio)
 - **NOAA HRPT** - NOAA HRPT: AVHRR pictures at 1.7 GHz (retired 2025, recordings)
@@ -285,7 +286,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 - **HimawariCast** - HimawariCast: Himawari full-disc pictures by C-band DVB-S2 (needs a dish)
 - **GeoNetCast** - GeoNetCast: weather product files by C-band DVB-S2 (needs a dish and 52 Msps)
 - **GOES GRB** - GOES GRB: ABI / SUVI / GLM rebroadcast (needs a dish, 12 Msps)
-- **GOES GVAR** - GOES GVAR: imager broadcast (retired, recordings)
+- **GOES GVAR** - GOES GVAR: imager broadcast of EWS-G2 (needs a dish)
 - **GOES CDA** - GOES CDA: telemetry frames at 1693 MHz (needs a dish)
 - **GOES MDL** - GOES MDL: multi-use data link frames (needs a dish)
 - **GK-2A UHRIT** - GK-2A UHRIT: xRIT files at X-band (dish, 28 Msps)
@@ -313,6 +314,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 - **DMSP RTD** - DMSP RTD: satellite direct downlink, needs a dish; recordings
 - **FY-3 AHRPT** - FY-3 AHRPT: Fengyun-3 VIRR / MERSI pictures at 1.7 GHz (needs a dish and a fast radio)
 - **FY-3 MPT** - FY-3 MPT: Fengyun-3 MERSI pictures in X-band (needs a dish, a down-converter and a very fast radio)
+- **GOES SD** - GOES SD: raw imager data of EWS-G2 on 1676 MHz (needs a dish)
 
 </details>
 
@@ -412,8 +414,8 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 - **OOK / ASK pulse analyser** - OOK analyser: modulation, bits, timings, repeats
 - **ISM sensors** - ISM sensors: weather stations, TPMS, remotes and meters around you (the rtl_433 idea)
 - **Sub-GHz sensors** - Sub-GHz sensors: the rtl_433 decoders with a live sensor list, history
-- **ANT+ sensors** - ANT+ sensors on 2457 MHz (and other ANT networks on their own channel): heart rate straps and watches
-- **DECT cordless phones** - DECT cordless phones and base stations on the ten carriers 1881.792 - 1897.344 MHz
+- **ANT+ sensors** - ANT+ sensors: heart rate, bike speed, cadence, power and footpod data on 2457 MHz
+- **DECT cordless phones** - DECT: cordless phone base stations and carriers on 1880 - 1900 MHz (no voice)
 - **Wireless M-Bus (meters)** - Wireless M-Bus: the utility meters around you, their IDs and readings (encrypted data stays encrypted)
 - **NFC / RFID 13.56 MHz** - NFC / RFID 13.56 MHz: ISO 14443 A/B and ISO 15693 frames, tag UIDs and NDEF (receive only, nothing cloned)
 - **Z-Wave** - Z-Wave: smart home networks, nodes and commands from the headers (receive only
@@ -431,7 +433,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 - **WirelessHART** - WirelessHART: networks, devices and packet types from the link and network headers (payloads encrypted)
 - **Thread** - Thread: networks and devices from beacons and 802.15.4 headers, 6LoWPAN where sent in the clear
 - **Wi-Fi HaLow (802.11ah)** - Wi-Fi HaLow / 802.11ah: the long-range sub-GHz networks around you from their beacons (receive only
-- **Amazon Sidewalk** - Amazon Sidewalk (Echo, Ring and Tile devices bridge it), sub-GHz 50 kbit/s FSK on 902.2 - 927.8 MHz
+- **Amazon Sidewalk** - Amazon Sidewalk: sub-GHz FSK beacons and frame headers, payloads encrypted
 - **Wi-SUN FAN** - Wi-SUN FAN: smart meter and street light mesh networks, nodes and links (receive only, no decryption)
 - **LoRa (raw)** - LoRa (raw): point-to-point LoRa frames as hex and text, SF / bandwidth set or searched (receive only
 - **Sigfox** - Sigfox: uplink device IDs, counters and payloads at 868 / 902 MHz (receive only, no keys)
@@ -443,16 +445,17 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 
 </details>
 
-<details><summary><b>Radio Control & Drones</b> (10 modes)</summary>
+<details><summary><b>Radio Control & Drones</b> (11 modes)</summary>
 
 - **RC model PPM (72 MHz)** - RC model PPM: channel count and stick values
+- **Motorola DTR (900 MHz FHSS)** - DTR 900 MHz hopsets, dwell and hop map
 - **ExpressLRS** - ExpressLRS: open-source RC link
 - **MAVLink (SiK radio)** - MAVLink over SiK telemetry radios (ArduPilot, PX4)
 - **FrSky RC (D8 / D16)** - FrSky ACCST D8 / D16: 2.4 GHz RC link monitor, receive only
 - **FlySky RC (AFHDS / 2A)** - FlySky AFHDS / AFHDS 2A: 2.4 GHz RC link monitor, receive only
 - **Futaba RC (S-FHSS)** - Futaba S-FHSS: 2.4 GHz RC link monitor, receive only
 - **Spektrum RC (DSM2 / DSMX)** - Spektrum DSM2 / DSMX: 2.4 GHz RC link monitor, receive only
-- **TBS Crossfire** - TBS Crossfire 868 / 915 MHz long-range RC link
+- **TBS Crossfire** - TBS Crossfire: long-range RC link recognised and measured (protocol not public)
 - **wfb-ng / OpenHD** - wfb-ng / OpenHD: open digital video links for drones (Wi-Fi radios in monitor mode)
 - **nRF24L01 (needs a user test)** - nRF24L01: Enhanced ShockBurst frames of mice, sensors and remotes on one 2.4 GHz channel (needs a 2.4 GHz SDR)
 
@@ -682,7 +685,7 @@ Every receiver is built from published specifications. The same list as one page
 - Spectrum and waterfall, constellations, quality score and echo detector.
 - One-click automatic setup, auto gain and a channel scanner; manual controls under Advanced.
 - Maps for aircraft, ships, APRS and mesh nodes; radiosonde, satellite and pass tools.
-- Signal workbench, protocol lab and recording library for taking signals apart.
+- Signal workbench, Signal Lab and protocol lab for taking signals apart.
 - Remote-control API, headless server and OnAir Web for use from a browser.
 - Plugins, translations, light, dark and touch interfaces.
 
@@ -701,11 +704,11 @@ The full list: [docs/FEATURES.md](docs/FEATURES.md) and [docs/TOOLS-AND-NOTES.md
 - The wiki, a page per mode: [on-air.dev/docs](https://on-air.dev/docs/)
 
 > [!NOTE]
-> Voice codecs (AMBE, HDC and others) are patented and are not shipped. Built codecs: join the [OnAir Discord](https://discord.gg/ptxkzCuzR), where the Dropbox link with the ready-built codec files is posted. Whether you install or use them is your own responsibility; see [docs/CODECS.md](docs/CODECS.md).
+> Voice codecs (AMBE, HDC and others) are patented and are not shipped. Built codecs: join the [OnAir Discord](https://on-air.dev/discord), where the Dropbox link with the ready-built codec files is posted. Whether you install or use them is your own responsibility; see [docs/CODECS.md](docs/CODECS.md).
 
 ## Community and support
 
-- **[Discord](https://discord.gg/ptxkzCuzR)**: support, feature requests, and sharing what you receive.
+- **[Discord](https://on-air.dev/discord)**: support, feature requests, and sharing what you receive.
 - **[GitHub Issues](https://github.com/adswill/OnAir-SDR/issues)**: bug reports; see [Reporting a bug](docs/TROUBLESHOOTING.md#reporting-a-bug). Pull requests are welcome.
 - **[Signal sample library](https://files.on-air.dev)**: IQ and audio recordings of real signals.
 - **Buy me a coffee:** OnAir is free and always will be. If it is useful to you, a tip on **[Ko-fi](https://ko-fi.com/adswill)** helps keep new modes coming. Bug reports and recordings help just as much.

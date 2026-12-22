@@ -63,7 +63,7 @@ int main() {
     need("core/src/engine/modes.cpp", readSource("core/src/engine/modes.cpp"), "kaalTuning(), kavbTuning(), kappTuning(), kaftTuning(),");
     need("core/src/engine/modes.cpp", readSource("core/src/engine/modes.cpp"), "case 124: return kavbSummary(t.kavb);");
     need("core/src/engine/engine_telemetry.cpp", readSource("core/src/engine/engine_telemetry.cpp"), "case 124: return pollStd(rxKavb_, 124, t, seqs[133], &RxTelemetry::kavb);");
-    need("core/src/engine/engine.cpp", readSource("core/src/engine/engine.cpp"), "case 124: rxKavb_.reset(); break;");
+    need("core/src/engine/engine.cpp", readSource("core/src/engine/engine.cpp"), "case 124: f(rxKavb_); break;");
     need("core/src/engine/engine.cpp", readSource("core/src/engine/engine.cpp"), "else if (a == 124) rxKavb_.feed(x, n);");
     need("core/src/engine/engine_place.cpp", readSource("core/src/engine/engine_place.cpp"), "case 124: rxKavb_.configure(r); break;");
     need("core/src/engine/engine_start.cpp", readSource("core/src/engine/engine_start.cpp"), "rxKavb_.configure(rate_);");

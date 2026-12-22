@@ -13,7 +13,10 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
 }
+#include <deque>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -108,10 +111,10 @@ const std::vector<cf32>& phaseReferenceSymbol() {
 std::vector<TxService> defaultServices() {
     std::vector<TxService> v;
     TxService a;
-    a.sid = 0xCE01; a.label = "OnAir SDR Tones 1"; a.subId = 1; a.bitrate = 48; a.sampleRate = 48000; a.leftHz = 1000; a.rightHz = 3000;
+    a.sid = 0xCE01; a.label = "OnAir SDR Tone 1"; a.subId = 1; a.bitrate = 48; a.sampleRate = 48000; a.leftHz = 1000; a.rightHz = 3000;
     v.push_back(a);
     TxService b;
-    b.sid = 0xCE02; b.label = "OnAir SDR Tones 2"; b.subId = 2; b.bitrate = 32; b.sampleRate = 32000; b.leftHz = 2000; b.rightHz = 500;
+    b.sid = 0xCE02; b.label = "OnAir SDR Tone 2"; b.subId = 2; b.bitrate = 32; b.sampleRate = 32000; b.leftHz = 2000; b.rightHz = 500;
     v.push_back(b);
     TxService c;
     c.sid = 0xCE03; c.label = "OnAir SDR Melody"; c.subId = 3; c.bitrate = 64; c.sampleRate = 48000; c.melody = true;
@@ -123,6 +126,187 @@ std::vector<TxService> defaultServices() {
     }
     return v;
 }
+
+// ---------------------------------------------------------------- live sound: the programme of TxConfig::pull48k, coded as it comes
+namespace {
+
+// The 48 kHz stereo programme every live service reads, by sample number from the start. The last 10 s are kept.
+struct LiveAudio {
+    std::function<void(float*, int)> pull;
+    std::deque<float> buf;            // interleaved stereo from sample `start`
+    int64_t start = 0;
+    void read(int64_t pos, int n, float* out) {
+        const int64_t end = start + (int64_t)buf.size() / 2;
+        if (pos + n > end) {
+            const int need = (int)(pos + n - end);
+            std::vector<float> f((size_t)need * 2, 0.f);
+            if (pull) pull(f.data(), need);
+            for (float& x : f) if (!std::isfinite(x)) x = 0.f;
+            buf.insert(buf.end(), f.begin(), f.end());
+        }
+        for (int i = 0; i < n; i++) {
+            const int64_t k = pos + i - start;
+            out[2 * i] = k >= 0 ? buf[(size_t)(2 * k)] : 0.f;
+            out[2 * i + 1] = k >= 0 ? buf[(size_t)(2 * k + 1)] : 0.f;
+        }
+        const int64_t keep = 48000 * 10, have = (int64_t)buf.size() / 2;
+        if (have > keep) { buf.erase(buf.begin(), buf.begin() + (long)(2 * (have - keep))); start += have - keep; }
+    }
+};
+
+// One live service: its logical frames in order, made from the programme as they are asked for (a frame already let go reads as zeros)
+class LiveService {
+public:
+    LiveService(const TxService& sv, std::shared_ptr<LiveAudio> audio) : sv_(sv), audio_(std::move(audio)) {
+        nch_ = sv.channels == 1 ? 1 : 2;
+        if (sv.sampleRate != 48000 || nch_ != 2) {
+            AVChannelLayout in{}, out{};
+            av_channel_layout_default(&in, 2);
+            av_channel_layout_default(&out, nch_);
+            if (swr_alloc_set_opts2(&swr_, &out, AV_SAMPLE_FMT_FLT, sv.sampleRate, &in, AV_SAMPLE_FMT_FLT, 48000, 0, nullptr) < 0 || swr_init(swr_) < 0) {
+                DIAG_DEBUG(316745, "The sound of a DAB service could not be converted to %d Hz, so that service carries silence.", sv.sampleRate);
+                swr_free(&swr_);
+                bad_ = true;
+            }
+        }
+        if (sv.dabPlus) {
+            nAu_ = accessUnitsPerSuperframe(sv.sampleRate);
+            superframeLayout(sv.bitrate, nAu_, &firstStart_, &auLen_);
+            aac_ = std::make_unique<AacLcEncoder>(sv.sampleRate, nch_);
+            if (sv.slide) dse_ = slideDse(600);
+        } else openMp2();
+    }
+    ~LiveService() {
+        if (pk_) av_packet_free(&pk_);
+        if (fr_) av_frame_free(&fr_);
+        if (ctx_) avcodec_free_context(&ctx_);
+        if (swr_) swr_free(&swr_);
+    }
+    LiveService(const LiveService&) = delete;
+    LiveService& operator=(const LiveService&) = delete;
+
+    void logicalFrame(int64_t f, std::vector<uint8_t>& out) {
+        if (!started_) {   // a margin for the time interleaver, which asks for frames up to 15 back
+            next_ = f - 16;
+            if (sv_.dabPlus) next_ -= ((next_ % 5) + 5) % 5;   // superframes start where the CIF count is a multiple of 5, as for the stored services
+            started_ = true;
+        }
+        while (next_ <= f) produce();
+        auto it = frames_.find(f);
+        if (it != frames_.end()) out = it->second;
+        else out.assign((size_t)sv_.bitrate * 3, 0);
+        while (frames_.size() > 96) frames_.erase(frames_.begin());
+    }
+
+private:
+    // `n` samples per channel at the service's rate, interleaved with nch_ channels
+    void pcm(int n, std::vector<float>& out) {
+        out.assign((size_t)n * (size_t)nch_, 0.f);
+        if (bad_ || sv_.amplitude <= 0) return;   // amplitude 0: a silent service
+        if (!swr_) { audio_->read(pos48_, n, out.data()); pos48_ += n; return; }
+        while ((int)conv_.size() < n * nch_) {
+            const int chunk = 960;
+            std::vector<float> in((size_t)chunk * 2), o((size_t)(chunk + 256) * (size_t)nch_);
+            audio_->read(pos48_, chunk, in.data());
+            pos48_ += chunk;
+            const uint8_t* ip = (const uint8_t*)in.data();
+            uint8_t* op = (uint8_t*)o.data();
+            const int got = swr_convert(swr_, &op, chunk + 256, &ip, chunk);
+            if (got < 0) { bad_ = true; return; }
+            conv_.insert(conv_.end(), o.begin(), o.begin() + (long)got * nch_);
+        }
+        std::copy(conv_.begin(), conv_.begin() + (long)n * nch_, out.begin());
+        conv_.erase(conv_.begin(), conv_.begin() + (long)n * nch_);
+    }
+
+    void produce() {
+        const size_t fb = (size_t)sv_.bitrate * 3;
+        if (sv_.dabPlus) {
+            // one superframe: 5 logical frames (120 ms) of nAu_ access units of 960 samples
+            std::vector<std::vector<uint8_t>> aus;
+            std::vector<float> p;
+            std::vector<uint8_t> raw;
+            for (int j = 0; j < nAu_; j++) {
+                pcm(960, p);
+                const int budget = auLen_[(size_t)j] - 2;
+                const std::vector<uint8_t>* pad = dse_.empty() ? nullptr : &dse_[(size_t)(au_ % (int64_t)dse_.size())];
+                const int padN = pad ? (int)pad->size() : 0;
+                aac_->encode(p.data(), budget - padN, raw);
+                if (padN) raw.insert(raw.begin(), pad->begin(), pad->end());
+                raw.resize((size_t)budget, 0);
+                const uint16_t crc = crc16(raw.data(), budget);
+                raw.push_back((uint8_t)(crc >> 8)); raw.push_back((uint8_t)crc);
+                aus.push_back(raw);
+                au_++;
+            }
+            const std::vector<uint8_t> bytes = buildSuperframe(aus, sv_.bitrate, sv_.sampleRate == 48000, nch_ == 2);
+            for (int q = 0; q < 5; q++) frames_[next_++] = std::vector<uint8_t>(bytes.begin() + (long)((size_t)q * fb), bytes.begin() + (long)((size_t)(q + 1) * fb));
+            return;
+        }
+        // DAB: one MP2 frame of 1152 samples; at 48 kHz it is one logical frame, at 24 kHz two
+        const int per = sv_.sampleRate == 24000 ? 2 : 1;
+        std::vector<uint8_t> pkt;
+        if (ctx_) {
+            std::vector<float> p;
+            pcm(fl_, p);
+            av_frame_make_writable(fr_);
+            int16_t* d = (int16_t*)fr_->data[0];
+            for (int i = 0; i < fl_ * nch_; i++) d[i] = (int16_t)std::lround(std::max(-1.f, std::min(1.f, p[(size_t)i])) * 32767.f);
+            fr_->pts = pts_; pts_ += fl_;
+            if (avcodec_send_frame(ctx_, fr_) >= 0)
+                while (avcodec_receive_packet(ctx_, pk_) == 0) { mp2q_.emplace_back(pk_->data, pk_->data + pk_->size); av_packet_unref(pk_); }
+            if (!mp2q_.empty()) { pkt = std::move(mp2q_.front()); mp2q_.pop_front(); }
+        }
+        if (pkt.size() != fb * (size_t)per) pkt.assign(fb * (size_t)per, 0);   // the encoder's first frames (its delay) or no encoder: an empty frame
+        else { pkt[pkt.size() - 2] = 0; pkt[pkt.size() - 1] = 0; }             // F-PAD: no X-PAD
+        for (int h = 0; h < per; h++) frames_[next_++] = std::vector<uint8_t>(pkt.begin() + (long)((size_t)h * fb), pkt.begin() + (long)((size_t)(h + 1) * fb));
+    }
+
+    void openMp2() {
+        const AVCodec* codec = avcodec_find_encoder_by_name("mp2");
+        if (!codec) { DIAG_DEBUG(645293, "The libavcodec build has no MP2 encoder, so the live DAB service of %u kbit/s sends empty frames.", (unsigned)sv_.bitrate); return; }
+        ctx_ = avcodec_alloc_context3(codec);
+        ctx_->sample_fmt = AV_SAMPLE_FMT_S16;
+        ctx_->sample_rate = sv_.sampleRate;
+        ctx_->bit_rate = (int64_t)sv_.bitrate * 1000;
+        av_channel_layout_default(&ctx_->ch_layout, nch_);
+        if (avcodec_open2(ctx_, codec, nullptr) < 0) {
+            DIAG_DEBUG(718355, "The MP2 encoder did not open at %d kHz and %d kbit/s for live sound, so that DAB service sends empty frames.", sv_.sampleRate / 1000, sv_.bitrate);
+            avcodec_free_context(&ctx_);
+            return;
+        }
+        fl_ = ctx_->frame_size;
+        fr_ = av_frame_alloc();
+        fr_->nb_samples = fl_; fr_->format = AV_SAMPLE_FMT_S16; fr_->sample_rate = sv_.sampleRate;
+        av_channel_layout_default(&fr_->ch_layout, nch_);
+        av_frame_get_buffer(fr_, 0);
+        pk_ = av_packet_alloc();
+    }
+
+    TxService sv_;
+    std::shared_ptr<LiveAudio> audio_;
+    int nch_ = 2;
+    SwrContext* swr_ = nullptr;
+    bool bad_ = false;
+    int64_t pos48_ = 0;
+    std::vector<float> conv_;
+    int nAu_ = 0, firstStart_ = 0;                 // DAB+
+    std::vector<int> auLen_;
+    std::unique_ptr<AacLcEncoder> aac_;
+    std::vector<std::vector<uint8_t>> dse_;
+    int64_t au_ = 0;
+    AVCodecContext* ctx_ = nullptr;                // DAB
+    AVFrame* fr_ = nullptr;
+    AVPacket* pk_ = nullptr;
+    int fl_ = 1152;
+    int64_t pts_ = 0;
+    std::deque<std::vector<uint8_t>> mp2q_;
+    bool started_ = false;                         // the frames made
+    int64_t next_ = 0;
+    std::map<int64_t, std::vector<uint8_t>> frames_;
+};
+
+} // namespace
 
 // ---------------------------------------------------------------- the transmitter
 struct Transmitter::Impl {
@@ -136,9 +320,11 @@ struct Transmitter::Impl {
         std::vector<uint8_t> coded;                   // loopLen * bitsPerFrame bits, one per byte
         // DMB: the transport stream's time stamps run on from loop to loop, so the coded frames are made when needed (a pure function of the frame)
         std::shared_ptr<dmb::Source> dmb;
+        std::shared_ptr<LiveService> live;            // live sound: the frames are made as they are asked for, like DMB's
         std::shared_ptr<std::map<int64_t, std::vector<uint8_t>>> dmbCoded;
     };
     std::vector<Sub> subs;
+    std::shared_ptr<LiveAudio> liveAudio;
     uint64_t frame = 0;
     int64_t utc0 = 0;
     Fft fft{kTu};
@@ -165,11 +351,11 @@ struct Transmitter::Impl {
     }
 
     void codeFrames(Sub& s) {
-        s.loopLen = s.dmb ? kLoopSeconds * 1000 / 24 : (int)s.frames.size();
+        s.loopLen = s.dmb || s.live ? kLoopSeconds * 1000 / 24 : (int)s.frames.size();
         s.frameBytes = s.svc.bitrate * 3;
         const int size = subSize(s.svc);
         s.bitsPerFrame = size * 64;
-        if (s.dmb) { s.dmbCoded = std::make_shared<std::map<int64_t, std::vector<uint8_t>>>(); return; }
+        if (s.dmb || s.live) { s.dmbCoded = std::make_shared<std::map<int64_t, std::vector<uint8_t>>>(); return; }
         s.coded.assign((size_t)s.loopLen * (size_t)s.bitsPerFrame, 0);
         for (int f = 0; f < s.loopLen; f++) codeFrame(s, s.frames[(size_t)f].data(), &s.coded[(size_t)f * (size_t)s.bitsPerFrame]);
     }
@@ -177,16 +363,17 @@ struct Transmitter::Impl {
     // the logical frame f of a service (bytes) and its coded bits
     static void frameBytesOf(const Sub& s, int64_t f, std::vector<uint8_t>& out) {
         if (s.dmb) s.dmb->logicalFrame(f, out);
+        else if (s.live) s.live->logicalFrame(f, out);
         else out = s.frames[(size_t)floorMod(f, s.loopLen)];
     }
     static const uint8_t* codedOf(const Sub& s, int64_t f) {
-        if (!s.dmb) return &s.coded[(size_t)floorMod(f, s.loopLen) * (size_t)s.bitsPerFrame];
+        if (!s.dmb && !s.live) return &s.coded[(size_t)floorMod(f, s.loopLen) * (size_t)s.bitsPerFrame];
         auto& m = *s.dmbCoded;
         auto it = m.find(f);
         if (it != m.end()) return it->second.data();
         if (m.size() >= 48) m.erase(m.begin()->first < f ? m.begin() : std::prev(m.end()));
         std::vector<uint8_t> bytes;
-        s.dmb->logicalFrame(f, bytes);
+        frameBytesOf(s, f, bytes);
         std::vector<uint8_t>& c = m[f];
         c.resize((size_t)s.bitsPerFrame);
         codeFrame(s, bytes.data(), c.data());
@@ -312,6 +499,11 @@ struct Transmitter::Impl {
             const int size = subSize(sv);
             if (!size || start + size > kCifCu) continue;
             if (sv.dmb) { s.dmb = std::make_shared<dmb::Source>(sv.bitrate); if (!s.dmb->ok()) continue; }
+            else if (sv.live) {
+                if (sv.dabPlus ? sv.sampleRate != 48000 && sv.sampleRate != 32000 : sv.sampleRate != 48000 && sv.sampleRate != 24000) continue;
+                if (!liveAudio) { liveAudio = std::make_shared<LiveAudio>(); liveAudio->pull = cfg.pull48k; }
+                s.live = std::make_shared<LiveService>(sv, liveAudio);
+            }
             else if (sv.dabPlus) { if (sv.sampleRate != 48000 && sv.sampleRate != 32000) continue; buildAac(s); }
             else if (!buildMp2(s)) continue;
             codeFrames(s);
@@ -448,9 +640,18 @@ struct Transmitter::Impl {
         return all;
     }
 
+    bool anyPty() const {
+        if (cfg.pty >= 0) return true;
+        for (const auto& sb : subs) if (!sb.dmb && sb.svc.pty >= 0) return true;
+        return false;
+    }
     std::vector<uint8_t> fig017() const {                  // programme type of the audio services, English
         std::vector<uint8_t> b{0x11};
-        for (const auto& sb : subs) if (!sb.dmb) { put16(b, sb.svc.sid); b.push_back((uint8_t)((cfg.ptyDynamic ? 0x80 : 0) | 0x20)); b.push_back(9); b.push_back((uint8_t)cfg.pty); }
+        for (const auto& sb : subs) {
+            const int pty = sb.svc.pty >= 0 ? sb.svc.pty : cfg.pty;
+            if (sb.dmb || pty < 0) continue;
+            put16(b, sb.svc.sid); b.push_back((uint8_t)((cfg.ptyDynamic ? 0x80 : 0) | 0x20)); b.push_back(9); b.push_back((uint8_t)(pty & 0x1F));
+        }
         return fig(0, b);
     }
     std::vector<uint8_t> fig018() const {                  // announcement support of the audio services
@@ -477,7 +678,7 @@ struct Transmitter::Impl {
         for (const auto& f : fig01()) place(1, f);
         for (const auto& f : fig02()) place(1, f);
         for (const auto& f : fig013()) place(1, f);
-        if (cfg.pty >= 0 && subs.size() <= 8) place(1, fig017());
+        if (anyPty() && subs.size() <= 8) place(1, fig017());
         if (cfg.annCluster > 0 && subs.size() <= 6) { place(1, fig018()); if (cfg.annActive) place(0, fig019()); }
         for (size_t k = 0; k < cfg.extraFigs.size(); k++) {   // in turn, from where this frame's turn starts, as many as fit
             const auto& x = cfg.extraFigs[(size_t)((m + k) % cfg.extraFigs.size())];

@@ -9,6 +9,9 @@ import io.github.adswill.onair.ui.panels.MessageParser
 import io.github.adswill.onair.ui.panels.RdsView
 import io.github.adswill.onair.ui.panels.Std
 import io.github.adswill.onair.ui.panels.TrafficParser
+import io.github.adswill.onair.ui.panels.detailsIndex
+import io.github.adswill.onair.ui.panels.rowKey
+import io.github.adswill.onair.ui.panels.shownCols
 import io.github.adswill.onair.ui.panels.filterRows
 import io.github.adswill.onair.ui.panels.named
 import io.github.adswill.onair.ui.panels.sortRows
@@ -130,5 +133,19 @@ class PanelDataTest {
         assertTrue(Std.ACARS in Std.messageLists); assertTrue(Std.ADSB in Std.mapped)
         assertTrue(Std.ADSB in Std.dedicated); assertFalse(Std.HFDIG !in Std.dedicated)
         assertEquals(listOf("a"), listOf(ResultTable("A", emptyList(), emptyList())).named("a")?.let { listOf("a") })
+    }
+
+    // #999: a hidden Details column is shown under a tapped row, not as a column
+    @Test fun detailsColumn() {
+        val cells = ResultTable("Cells", listOf("Freq", "ARFCN", "BSIC", "Level dB", "Details"), listOf(
+            listOf("921.400 MHz", "976", "3-5", "-41.5", "SI 1 ...\nSI 2 ..."),
+            listOf("923.000 MHz", "985", "0-7", "-60.0", ""),
+        ))
+        assertEquals(4, detailsIndex(cells))
+        assertEquals(listOf(0, 1, 2, 3), shownCols(cells))
+        assertEquals("921.400 MHz|976|3-5", rowKey(cells, cells.rows[0]))
+        assertEquals(rowKey(cells, cells.rows[0]), rowKey(cells, listOf("921.400 MHz", "976", "3-5", "-38.0", "SI 1 ...")))   // the level changes, the row stays open
+        assertEquals(-1, detailsIndex(adsb))
+        assertEquals(adsbCols.indices.toList(), shownCols(adsb))
     }
 }

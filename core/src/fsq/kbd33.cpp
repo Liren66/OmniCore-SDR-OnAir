@@ -13,6 +13,7 @@
 #include "dect2/fsq/kbd33.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/common/mathconst.h"
+#include <mutex>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -65,6 +66,8 @@ struct Codes {
 
 const Codes& codes(bool ifkp) {
     static Codes tab[2];
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);   // a finished table never changes again
     static bool built[2] = {false, false};
     Codes& c = tab[ifkp ? 1 : 0];
     if (built[ifkp ? 1 : 0]) return c;

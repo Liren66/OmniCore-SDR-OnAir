@@ -1,4 +1,4 @@
-# SSB conversations (View > Conversations)
+# SSB conversations (Decode > Signals in view > Conversations)
 
 Finds single-sideband voice (USB and LSB) on the captured span by itself and organises it into conversations you can just listen to. Code: `core/src/ssbconv` (finder, voice analysis, conversation book, synthetic signals), `app/ssbconv` (the window), tests `tests/ssbconv`.
 

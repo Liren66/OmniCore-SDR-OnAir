@@ -8,6 +8,7 @@
 //   SSTV             the test audio -> the SSTV decoder: the picture
 // And the built-in content is unchanged when nothing is chosen (the same samples as a config that never heard of the setting).
 // NOT covered: the app's file dialog, DAB / DRM (they keep the built-in content), a real radio.
+#include "dect2/dsp/quant8.h"
 #include "dect2/atv/atv_rx.h"
 #include "dect2/dvbt/dvbt_gen.h"
 #include "dect2/dvbt/dvbt_rx.h"
@@ -229,7 +230,7 @@ static void testAtv(const std::string& ppm, const std::string& wav, int kind = 1
     uint64_t fseq = 0;
     for (size_t done = 0; done < (size_t)(3.0 * rate); done += buf.size()) {
         ms->generate(buf.data(), buf.size());
-        for (auto& s : buf) { auto q = [](float v) { return std::round(std::min(127.f, std::max(-128.f, v * 128.f))) / 128.f; }; s = cf32(q(s.real()), q(s.imag())); }
+        for (auto& s : buf) { auto q = [](float v) { return dect2::quant8(v); }; s = cf32(q(s.real()), q(s.imag())); }
         rx.feed(buf.data(), buf.size());
         while (auto f = rx.frame(fseq)) last = f;
     }

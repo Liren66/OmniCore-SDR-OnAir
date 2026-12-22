@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The scanner (View > Scanner, HIGHLY EXPERIMENTAL): the state machine that steps through a scan list (or a band) and stops on activity.
+// The scanner (Scan > Memories, HIGHLY EXPERIMENTAL): the state machine that steps through a scan list (or a band) and stops on activity.
 // No ImGui, no engine: the window (scanner_ui.cpp) feeds it the time and whether the channel is active, and does the tuning it asks for.
 // tests/engine/test_scanner.cpp drives it with a fake activity source.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace scanlist {
+
+// #971: the frequencies and ranges a scan never stops on (absolute Hz, lo..hi; one frequency: lo == hi). A single frequency covers the channel
+// it is on: within tolHz of it (the band scan passes half its step, the memory scan 500 Hz).
+inline bool inSkipList(const std::vector<std::pair<double, double>>& skipHz, double mhz, double tolHz) {
+    const double hz = mhz * 1e6;
+    for (const auto& r : skipHz) if (hz >= r.first - tolHz && hz <= r.second + tolHz) return true;
+    return false;
+}
 
 struct Entry {
     double mhz = 100;
@@ -41,6 +50,8 @@ public:
     bool running() const { return st_ != Idle; }
     bool hitStarted() { const bool h = hit_; hit_ = false; return h; }   // true once each time it stops on activity
     std::vector<double> bandLockouts;   // band steps locked out
+    std::vector<std::pair<double, double>> skipHz;   // #971: never scanned (the Scan view's skip list, saved with its settings)
+    bool skipped(double mhz) const { return inSkipList(skipHz, mhz, useBand ? band.stepKhz * 500.0 * 0.999 : 500.0); }
 
     // Start: returns false when there is nothing to scan. The caller tunes to target().
     bool start(double now) {
@@ -98,12 +109,12 @@ private:
     int count() const { return useBand ? bandSteps() : (int)list.size(); }
     double bandMhz(int i) const { return band.startMhz + i * band.stepKhz / 1000.0; }
     bool usable(int i) const {
-        if (useBand) { for (double l : bandLockouts) if (std::abs(l - bandMhz(i)) < 1e-6) return false; return true; }
-        return !list[i].lockout && !list[i].priority;   // the priority entry is visited on its own schedule
+        if (useBand) { if (skipped(bandMhz(i))) return false; for (double l : bandLockouts) if (std::abs(l - bandMhz(i)) < 1e-6) return false; return true; }
+        return !list[i].lockout && !list[i].priority && !skipped(list[i].mhz);   // the priority entry is visited on its own schedule
     }
     int prioIndex() const {
         if (useBand) return -1;
-        for (int i = 0; i < (int)list.size(); i++) if (list[i].priority && !list[i].lockout) return i;
+        for (int i = 0; i < (int)list.size(); i++) if (list[i].priority && !list[i].lockout && !skipped(list[i].mhz)) return i;
         return -1;
     }
     int nextPos() const {

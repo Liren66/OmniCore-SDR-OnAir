@@ -14,6 +14,10 @@
 
 namespace dect2 {
 
+// One RadioText+ tag as it is sent: its content type (1 title, 4 artist), the first character in the radio text, and the length less one.
+// Type 0: no tag. The second tag of a group has a 5-bit length, so it covers at most 32 characters.
+struct RdsTag { int type = 0, start = 0, len = 0; };
+
 struct RdsState {
     std::string ps = "        ";   // exactly 8 characters
     std::string rt;                // up to 64 characters
@@ -23,6 +27,8 @@ struct RdsState {
     bool ct = false;               // send the clock-time group (4A) with the computer's UTC time
     int ctOffsetHalfHours = 0;     // the local time offset sent with it, in half hours (-24..24)
     int abFlag = 0;                // the radio text A/B flag: flips whenever the text changes, so receivers clear the old text
+    RdsTag rtPlus[2];              // RadioText+ (groups 3A and 11A): the song's title and artist in the text; sent while one of them has a type
+    int rtPlusToggle = 0;          // the RT+ item toggle: flips with every new item, so receivers clear the old tags
 };
 
 class RdsLive {
@@ -37,6 +43,8 @@ public:
     // One change. key (case blind): PS, RT / TEXT, PI (hex), PTY, TP, TA, MS / MUSIC (M, S, 1, 0), CT (0/1), CTOFF (half hours) .
     // true: done; false: err says why (the state is not changed).
     bool apply(const std::string& key, const std::string& value, std::string& err);
+    // A song: the radio text and its RadioText+ tags (a song list or now playing, tx_station.h). A plain RT change clears the tags.
+    void setSongText(const std::string& rt, const RdsTag& a, const RdsTag& b);
     // One text line "KEY=value" (or "KEY value"); "?" or "GET" answers the state. Returns the reply (no newline): "OK ..." or "ERR ...".
     std::string command(const std::string& line);
     std::string json() const;                 // the state as one JSON object

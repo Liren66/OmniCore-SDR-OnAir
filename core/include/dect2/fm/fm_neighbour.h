@@ -26,6 +26,7 @@ private:
     void detect(const cf32* x, size_t n);
     double rate_ = 0;
     std::vector<float> taps_;
+    std::vector<float> taps2_;                  // taps_ written twice (firDot)
     std::vector<cf32> hist_;                    // the raw input, for the matched delay
     std::vector<cf32> firIn_;
     size_t pos_ = 0;

@@ -103,8 +103,7 @@ bool inflateRaw(const uint8_t* data, size_t size, std::vector<uint8_t>& out, siz
             b.pos += len;
         } else if (type == 1) {
             static Huff lit, dist;
-            static bool init = false;
-            if (!init) {
+            [[maybe_unused]] static const bool init = [&] {
                 uint8_t l[288];
                 for (int i = 0; i < 144; i++) l[i] = 8;
                 for (int i = 144; i < 256; i++) l[i] = 9;
@@ -114,8 +113,8 @@ bool inflateRaw(const uint8_t* data, size_t size, std::vector<uint8_t>& out, siz
                 uint8_t d[30];
                 for (int i = 0; i < 30; i++) d[i] = 5;
                 build(dist, d, 30);
-                init = true;
-            }
+                return true;
+            }();
             if (!codes(b, out, maxOut, lit, dist)) return false;
         } else if (type == 2) {
             int nlen = (int)b.get(5) + 257, ndist = (int)b.get(5) + 1, ncode = (int)b.get(4) + 4;

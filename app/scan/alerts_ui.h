@@ -8,5 +8,6 @@
 
 struct App;
 
-void alertsSection(App& a);                                                                       // Learn tab: the rule list and editor
+void alertsSection(App& a);      // the rule list and editor
+void scanAlertsWindow(App& a);   // Alerts > Scan hits (a.scanAlertsOpen), every frame
 void alertsOnProvenHit(App& a, double freqHz, const std::string& mode, bool newFrequency);      // Hunt: a proven hit was parked on

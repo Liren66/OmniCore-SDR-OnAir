@@ -38,10 +38,11 @@ static void run(const Case& c) {
         const float sg = (float)std::sqrt(pw / std::pow(10.0, c.snr / 10) / 2);
         for (auto& v : y) v += cf32{nd(rng), nd(rng)} * sg;
         for (size_t o = 0; o < y.size(); o += 1 << 16) rx.feed(y.data() + o, std::min<size_t>(1 << 16, y.size() - o));
-        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        rx.waitDecoded();   // each frame's error correction finished before the next is fed (no sleeps: docs/CI-FAST.md, 5.4)
     }
-    RxTelemetry t; uint64_t q = 0; size_t seen = 0;
-    for (int i = 0, still = 0; i < 800 && still < 150; i++) { rx.telemetry(t, q); std::this_thread::sleep_for(std::chrono::milliseconds(10)); size_t n; { std::lock_guard<std::mutex> k(mu); n = res.size(); } still = n == seen ? still + 1 : 0; seen = n; }
+    RxTelemetry t; uint64_t q = 0;
+    rx.waitDecoded();
+    rx.telemetry(t, q);   // hands every finished frame to the callback
     int fr = 0, same = 0, bad = 0;
     for (auto& r : res) { auto it = sent.find(r.t2Frame); if (it == sent.end() || !r.blocks) continue; fr++; for (size_t k = 0; k < r.frames.size() && k < it->second.size(); k++) { if (r.frames[k].bits.empty()) continue; (r.frames[k].bits == it->second[k] ? same : bad)++; } }
     printf("%-30s L1-pre %d, %d frames, %d blocks identical, %d wrong\n", c.name, t.l1preOk, fr, same, bad);

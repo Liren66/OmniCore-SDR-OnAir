@@ -1,8 +1,8 @@
 # One-button Scan and Identify (3.6)
 
-For a beginner who does not know the modes: two buttons at the top of every Simple view (`scanIdentifyBar`, app/specx/scan_identify_bar.cpp, drawn by `modepanel::commandView`).
+For a signal you do not know: right-click the spectrum or the waterfall.
 
-- **Scan** finds every signal in what the radio sees (`sigid::findRegions`), identifies each one and lists them in the "Signals in the view" card: frequency, width, best guess, a confidence bar, whether the mode's own detector confirmed it, and Open / Add / Details. One click on Open tunes and starts the right mode with the measured width.
+- **Identify all signals** finds every signal in what the radio sees (`sigid::findRegions`), identifies each one and lists them in the "Signals in the view" card: frequency, width, best guess, a confidence bar, whether the mode's own detector confirmed it, and Open / Add / Details. One click on Open tunes and starts the right mode with the measured width.
 - **Identify** ("I don't know what this is") measures the strongest signal around the tuned frequency, or the region dragged on the spectrum, and shows ranked guesses with confidence and the "Why?" evidence.
 
 No detector is new. Both run `sigid::identify` (bandwidth, symbol rate, modulation class, frame syncs, mode fingerprints, verification by the mode's own detectors; docs/IDENTIFIER.md). The TV and voice families also have their own one-click rows (docs/AUTODETECT.md). Hand-set choices stay in Advanced.

@@ -6,6 +6,8 @@
 #include "../../core/src/atsc3/atsc3_synth_content.h"
 #include "atsc3_sim.h"
 #include "dect2/atsc3/atsc3_synth.h"
+#include "dect2/source/synth_media.h"
+#include <filesystem>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -213,6 +215,30 @@ int main() {
         CHECK(low != nullptr, "a rate below the native one");
         if (low) { std::vector<cf32> v(100000); low->generate(v.data(), v.size()); double e = 0; for (auto& x : v) e += std::norm(x); CHECK(e > 0 && std::isfinite(e), "it makes samples"); }
         CHECK(makeAtsc3Synth(SynthConfig(), 40e6) == nullptr, "a rate more than four times the native one is refused");
+    }
+    // ---- the transmitter's own file (5.4): a 12 s sound file goes into a 16 s loop (a multiple of 8 s), its sound replaces the tones
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / "onair_atsc3_own.wav").string();
+        FILE* f = std::fopen(path.c_str(), "wb");
+        CHECK(f != nullptr, "the test sound file is written");
+        if (f) {
+            const uint32_t rate = 48000, n = 12 * rate, bytes = n * 4;
+            auto u32 = [&](uint32_t x) { std::fwrite(&x, 4, 1, f); };
+            auto u16 = [&](uint16_t x) { std::fwrite(&x, 2, 1, f); };
+            std::fwrite("RIFF", 1, 4, f); u32(36 + bytes); std::fwrite("WAVEfmt ", 1, 8, f); u32(16); u16(1); u16(2); u32(rate); u32(rate * 4); u16(4); u16(16);
+            std::fwrite("data", 1, 4, f); u32(bytes);
+            for (uint32_t i = 0; i < n; i++) { const int16_t v = (int16_t)(8000 * std::sin(2 * M_PI * 440.0 * i / rate)); std::fwrite(&v, 2, 1, f); std::fwrite(&v, 2, 1, f); }
+            std::fclose(f);
+            SynthMedia m; m.kind = 2; m.path = path;
+            auto own = atsc3synth::getContent(0, 700, &m);
+            CHECK(own != nullptr, "the programme with the file is encoded");
+            if (own) {
+                printf("  own file: %d slots, video %.0f kbit/s, audio %.0f kbit/s\n", own->slots, own->videoBitrate / 1e3, own->audioBitrate / 1e3);
+                CHECK(own->slots == 16 && own->vseg.size() == 16 && own->aseg.size() == 16, "a 12 s file makes a 16 s loop of 16 fragments (the slots are printed above)");
+                CHECK(own != content && own->aseg != content->aseg, "the file's sound is not the tones");
+            }
+            std::filesystem::remove(path);
+        }
     }
     printf(fails ? "atsc3 synth basic: FAILED\n" : "atsc3 synth basic: ok\n");
     return fails ? 1 : 0;

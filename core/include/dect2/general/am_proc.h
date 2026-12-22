@@ -28,7 +28,7 @@ namespace dect2 {
 struct AmProcConfig {
     bool autoQuality = true;     // pick detector, sideband, bandwidth, blanker, noise reduction, notches and EQ from what is measured
     int detector = -1;           // -1 auto, 0 envelope, 1 synchronous both sidebands, 2 upper only, 3 lower only
-    int bandwidthHz = 0;         // audio bandwidth (the channel is twice this): 0 auto, else 2500 .. 10000
+    int bandwidthHz = 0;         // audio bandwidth (the channel is twice this): 0 auto, else 2500 .. 22000
     int nr = -1;                 // noise reduction: -1 auto, 0 off, 1 .. 100 strength
     int nbDb = -1;               // noise blanker: -1 auto, 0 off, else the threshold in dB above the mean (6 .. 30)
     int notch = -1;              // whistle and hum notches: -1 auto, 0 off

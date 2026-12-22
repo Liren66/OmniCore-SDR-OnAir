@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../incognito_ui.h"
 #include "record_rules_ui.h"
 #include "app.h"
 #include "dect2/session/record_rules.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include "kit.h"
 
 namespace kit {
 namespace {
@@ -71,7 +73,10 @@ bool recordThisButton(const Session& s) {
     else return false;
     const bool had = rr.has(r.mode, r.field, r.match);
     if (had && rr.enabled()) { ImGui::TextDisabled("%s", tr("Already recording this")); return false; }
-    if (!ImGui::Button(had ? tr("Turn recording on") : tr("Record this"))) return false;
+    noSaveBegin();
+    const bool hit = ImGui::Button(had ? tr("Turn recording on") : tr("Record this"));
+    noSaveEnd();
+    if (!hit) return false;
     if (s.verdict == (uint8_t)Verdict::Encrypted) return false;
     r.name = r.match;
     rr.add(r);
@@ -139,7 +144,7 @@ void recordRulesDialog(uint16_t mode) {
     ImGui::SameLine(); ImGui::Checkbox(tr("IQ clip"), &e.iq);
     ImGui::SameLine(); ImGui::Checkbox(tr("Emergencies only"), &e.emerg);
     ImGui::SetNextItemWidth(90 * u); ImGui::InputInt(tr("Longest call (min, 0 = no limit)"), &e.maxMin);
-    ImGui::SetNextItemWidth(90 * u); ImGui::InputInt(tr("Disk cap (MB, 0 = none)"), &e.capMB);
+    ImGui::SetNextItemWidth(90 * u); kit::inputIntDone(tr("Disk cap (MB, 0 = none)"), &e.capMB);
     if (e.iq) {
         ImGui::SetNextItemWidth(90 * u); ImGui::InputInt(tr("IQ clip length (s)"), &e.iqSec);
         ImGui::TextDisabled("%s", tr("An IQ clip is the whole radio band from the start of the call: size = sample rate x 8 bytes x seconds (10 Msps x 10 s = 800 MB). It also contains neighbouring channels."));

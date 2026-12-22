@@ -16,7 +16,7 @@ Classical, clean-room algorithms only; everything runs locally on the CPU.
 
 | View | Source key (prefs, kind) |
 |---|---|
-| Gallery viewer (View > Images): every picture the satellite, fax, SSTV, HamDRM, DRM, GOES/Elektro, Meteor receivers publish | the picture's source |
+| Gallery viewer (Decode > Recordings > Images): every picture the satellite, fax, SSTV, HamDRM, DRM, GOES/Elektro, Meteor receivers publish | the picture's source |
 | SSTV (HF digital): live picture while it builds, and the finished thumbnails | `SSTV` (Sstv) |
 | Weather fax (Marine): live while it builds | `Weather fax` (Fax) |
 | DRM slide show | `DRM slide show` (Slide) |

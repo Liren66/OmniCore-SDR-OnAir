@@ -98,14 +98,10 @@ PilotMap::PilotMap(const PilotConfig& c) : cfg_(c) {
 void PilotMap::symbolTypes(int l, int numSyms, std::vector<uint8_t>& t) const {
     if (l < nP2_) { t = p2Types_; return; }
     if (isFc(l, numSyms)) { t = fcTypes_; return; }
-    t.assign(cps_, kCellData);
-    for (int i = 0; i < cps_; i++) if (contMask_[i]) t[i] = kCellContinual;
+    t.resize(cps_);
+    for (int i = 0; i < cps_; i++) t[i] = (uint8_t)(contMask_[i] ? kCellContinual : kCellData);
     const int dxy = dx_ * dy_;
-    for (int i = 0; i < cps_; i++) {
-        int r = (i - kExt_) % dxy;
-        if (r < 0) r += dxy;
-        if (r == dx_ * (l % dy_)) t[i] = kCellScattered;
-    }
+    for (int i = ((kExt_ + dx_ * (l % dy_)) % dxy + dxy) % dxy; i < cps_; i += dxy) t[i] = kCellScattered;   // the carriers with (i - kExt_) mod dxy = dx (l mod dy)
     t[0] = kCellScattered;
     t[cps_ - 1] = kCellScattered;
     if (cfg_.tr) {

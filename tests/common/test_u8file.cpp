@@ -54,6 +54,20 @@ int main() {
     } catch (...) { threw = true; }
     CHECK(!threw, "invalid UTF-8 path threw");
 
+    // #1006: a TEMP folder under a Chinese user name. Windows hands it over as text in the ANSI code page (GBK here), and the C++ library
+    // threw "Illegal byte sequence" (abort at start) when the save helpers turned that text into a path, or a path back into text.
+    threw = false;
+    try {
+        const std::string gbk = "C:\\Users\\\xD6\xD0\xCE\xC4\\AppData\\Local\\Temp\\onair_x.txt";   // "中文" in GBK
+        CHECK(incognito::mayWrite(gbk), "a GBK path is refused outside incognito");
+        CHECK(incognito::mayWrite(gbk.c_str()), "a GBK path (char*) is refused outside incognito");
+        (void)saveRemoveC(gbk.c_str());   // no such file: -1, but no throw
+        const fs::path wide = u8file("C:/Users/\xE4\xB8\xAD\xE6\x96\x87/AppData/Local/Temp") / "onair-voice";   // 中文 as a real path
+        CHECK(u8str(wide).find("\xE4\xB8\xAD\xE6\x96\x87") != std::string::npos, "u8str lost the user name");
+        CHECK(u8file(u8str(wide)) == wide, "u8str and u8file do not round-trip");
+    } catch (...) { threw = true; }
+    CHECK(!threw, "a non-English TEMP path threw (#1006)");
+
     fs::remove_all(u8file(dir), ec);
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("u8file: ok\n");

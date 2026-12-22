@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The remote-control API inside the app (core/src/net/remote_api.cpp is the server): the host that carries the commands out on the main thread, the
-// published telemetry, the preferences and the settings panel (in View > Data feeds). Off by default; RX 1 only.
+// published telemetry, the preferences and the settings panel (in Server > Data feeds). Off by default; RX 1 only.
 #include "../app.h"
 #include "../panels/tx_state.h"
+#include "dect2/tx/tx_station.h"
 #include "dect2/ham/ham.h"
 #include "dect2/net/map_guard.h"
 #include "../ui/typography.h"
@@ -29,6 +30,7 @@
 #include <deque>
 #include <functional>
 #include "dect2/common/diag.h"
+#include "dect2/common/version.h"
 
 using namespace dect2;
 
@@ -168,10 +170,10 @@ struct Host : RemoteApiHost {
     }
     bool setVolume(double v, std::string& err) override { return run([v](App& a, std::string&) { a.volume = (float)std::max(0.0, std::min(1.0, v)); return true; }, err); }
     bool setMute(bool on, std::string& err) override { return run([on](App& a, std::string&) { a.muted = on; return true; }, err); }
-    bool setSquelch(bool on, bool au, double db, std::string& err) override {
+    bool setSquelch(bool on, bool au, double db, const std::string& tone, std::string& err) override {
         return run([=](App& a, std::string& e) {
             if (a.family != 55) { e = "the squelch setting is for the General receiver; select that mode first"; return false; }
-            generalApiSquelch(on, au, db);
+            generalApiSquelch(on, au, db, tone);
             return true;
         }, err);
     }
@@ -244,6 +246,7 @@ struct Host : RemoteApiHost {
             auto num = [&](const char* k, double& out) { auto it = body.find(k); if (it == body.end() || it->second.kind != JsonVal::Num) return false; out = it->second.num; return true; };
             auto flag = [&](const char* k, bool& out) { auto it = body.find(k); if (it == body.end() || it->second.kind != JsonVal::Bool) return false; out = it->second.b; return true; };
             if (s.session.running()) { e = "already transmitting: stop it first"; return false; }
+            txui::loadPayloadPrefs(s);   // the saved destination and station texts, also when the Transmit window was never opened
             txui::ensureTxMode(a, s);
             std::string id;
             if (str("mode", id)) {
@@ -264,6 +267,14 @@ struct Host : RemoteApiHost {
             auto setc = [&](const char* k, char* dst, size_t n) { if (str(k, t)) snprintf(dst, n, "%s", t.c_str()); };
             setc("callsign", s.callsign, sizeof s.callsign); setc("grid", s.grid, sizeof s.grid); setc("dest", s.dest, sizeof s.dest);
             setc("name", s.name, sizeof s.name); setc("text", s.text, sizeof s.text);
+            if (str("sound", t)) {   // the sound source: songs (the station's song list), microphone, file (the window's file), tone, silence
+                if (t == "songs") { s.audioSrc = 1; snprintf(s.file, sizeof s.file, "%s", dect2::kTxSongListSpec); }
+                else if (t == "microphone") s.audioSrc = 0;
+                else if (t == "file") { s.audioSrc = 1; if (dect2::txIsSongListSpec(s.file)) { e = "no sound file is chosen in the Transmit window"; return false; } }
+                else if (t == "tone") s.audioSrc = 2;
+                else if (t == "silence") s.audioSrc = 3;
+                else { e = "sound must be songs, microphone, file, tone or silence"; return false; }
+            }
             if (num("device", v) && v >= 0 && (size_t)v < a.devices.size()) s.radioKey = deviceClaimKey(a.devices[(size_t)v]);
             int conflict = 0;
             const DeviceInfo* radio = txui::bindRadio(a, s, conflict);
@@ -337,6 +348,9 @@ struct Host : RemoteApiHost {
             }
             return o + "]";
         });
+    }
+    std::string bandPlanId() override {
+        return query([](App& a) { return bandPlanActiveId(a); });
     }
     std::string modesJson() override {
         std::string o = "[";   // constant: no need to go through the main thread
@@ -483,6 +497,7 @@ struct RigAdapter : apipol::RigctlRadio {
 bool gDevMcp = false;   // --mcp (dev, screenshots): the Data feeds window open on the AI assistant section with it switched on (not saved)
 
 struct State {
+    State() { txui::stationFolderLoad(); }   // the station's music folder: the API adds songs from it before the Transmit window is opened
     Host host;
     RemoteApiServer srv{host};   // after the host: stopped first
     RemoteApiConfig cfg;
@@ -684,7 +699,7 @@ void remoteApiSection(App& a) {
     }
     if (s.catCfg.on && !s.catSrv.error().empty()) ImGui::TextColored(pal::badRed(), "%s", s.catSrv.error().c_str());
     else if (s.catCfg.on && s.catSrv.open()) ImGui::TextColored(pal::okGreen(), "%s", tr("CAT port open"));
-    ch2 |= ImGui::Checkbox(tr("Send decoded messages as UDP JSON lines (network only, no file; use View > Integrations > Save messages for files)"), &s.udpCfg.on);
+    ch2 |= ImGui::Checkbox(tr("Send decoded messages as UDP JSON lines (network only, no file; use Server > Data feeds > Integrations > Save messages for files)"), &s.udpCfg.on);
     char hb[32];
     snprintf(hb, sizeof hb, "%s", s.udpCfg.host.c_str());
     ImGui::SetNextItemWidth(130 * gUi);

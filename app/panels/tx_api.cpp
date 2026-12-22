@@ -32,6 +32,7 @@ char* buf(TxUi& s, dect2::TxPField f, size_t& cap) {
     case dect2::TxPField::Path: cap = sizeof s.path; return s.path;
     case dect2::TxPField::File: cap = sizeof s.file; return s.file;
     case dect2::TxPField::Name: cap = sizeof s.name; return s.name;
+    case dect2::TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case dect2::TxPField::Network: cap = sizeof s.network; return s.network;
     default: cap = 0; return nullptr;
     }
@@ -51,10 +52,12 @@ bool selectMode(App& a, const std::string& id) {
 std::string modeId() { return ui().modeId; }
 
 void setText(dect2::TxPField f, const std::string& v) {
+    if (f == dect2::TxPField::LoraHex) { ui().loraHex = v; return; }
     size_t cap = 0;
     if (char* b = buf(ui(), f, cap)) snprintf(b, cap, "%s", v.c_str());
 }
 std::string text(dect2::TxPField f) {
+    if (f == dect2::TxPField::LoraHex) return ui().loraHex;
     size_t cap = 0;
     const char* b = buf(ui(), f, cap);
     return b ? std::string(b) : std::string();

@@ -21,7 +21,7 @@ struct FpvGenerator::Impl {
     std::unique_ptr<AtvGenerator> g;
     std::vector<float> comp;           // composite samples at kInternalRate, filled by the generator's tap
     ExactResampler rs;
-    std::vector<cf32> pend;            // composite at the output rate, waiting to be modulated
+    std::vector<cf32> in, pend;        // in: the composite as complex samples for the resampler (reused); pend: at the output rate, waiting to be modulated
     size_t pendPos = 0;
     double ph = 0, subPh = 0, hpY = 0, hpX = 0;
     std::complex<double> tone{1.0, 0.0};
@@ -50,15 +50,14 @@ struct FpvGenerator::Impl {
         while (pend.size() - pendPos < want) {
             if (pendPos > 0 && pendPos == pend.size()) { pend.clear(); pendPos = 0; }
             const size_t m = std::max<size_t>(4096, (size_t)((double)want * AtvGenerator::kInternalRate / c.rate) + 64);
-            std::vector<cf32> sink(m);
             comp.clear();
-            g->generate(sink.data(), m);
+            g->renderComposite(m);   // the video lines only: the broadcast carrier the generator would also make (VSB filter, resampler) is not used
             if (c.acTauMs > 0) {
                 const double a = std::exp(-1.0 / (c.acTauMs * 1e-3 * AtvGenerator::kInternalRate));
                 if (!hpInit) { hpX = comp.empty() ? 0.0 : comp[0]; hpInit = true; }
                 for (float& v : comp) { const double x = v; hpY = a * (hpY + x - hpX); hpX = x; v = (float)hpY; }
             }
-            std::vector<cf32> in(comp.size());
+            in.resize(comp.size());
             for (size_t i = 0; i < comp.size(); i++) in[i] = cf32(comp[i], 0.f);
             rs.process(in.data(), in.size(), pend);
         }
@@ -116,6 +115,7 @@ public:
         c.pattern = s.modeOpt[1] == 1 ? 1 : 0;
         c.sound = s.modeOpt[2] == 2 ? 0 : s.modeOpt[2] == 1 ? 2 : 1;
         c.off = s.modeOpt[3] == 1;
+        if (s.modeVal[1] > 0) c.devHz = std::min(20.0, std::max(1.0, s.modeVal[1])) * 1e6;   // #869: the FM deviation (MHz, sync tip to white is +-dev), 8 when not set
         gen_ = std::make_unique<FpvGenerator>(c);
     }
     double sampleRate() const override { return rate_; }

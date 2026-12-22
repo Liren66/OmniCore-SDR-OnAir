@@ -64,7 +64,6 @@ The frame, packet and file-format layers listed below are written in Rust (the w
 | VDL2, HFDL (`onair_vdl2`, `onair_hfdl`) | `vdl2/vdl2_proto.h`, `hfdl/hfdl_proto.h`, `*_rs.cpp` | burst / PDU builders for the test signal, ACARS readers, demodulators |
 | Mesh (`onair_mesh`) | `mesh/mesh_proto.h`, `mesh_pb.h`, `mesh_proto_rs.cpp`, `mesh_proto_lora_rs.cpp`, `mesh_pb_rs.cpp` | crypto, builders, settings tables, LoRa PHY |
 | Wi-SUN (`onair_wisun`) | `wisun/wisun_proto.h`, `wisun_proto_rs.cpp` | channel plans, MPDU builder, receiver |
-| UAT (`onair_uat`) | `uat/uat_decode_c.h`, `uat_decode_rs.cpp` | dump978 display functions (`uat_decode.c`), FEC, receiver |
 | MPEG-TS (`onair_ts`) | `tv/ts_proto.h`, `ts_proto_rs.cpp` | demux state, EPG store (`ts.cpp`) |
 | DVB service information (`onair_dvbsi`) | `common/text_charset.h`, `tv/dvb_text.h`, `teletext.h`, `dvbsub.h`, `*_rs.cpp` | decoder classes, iconv wrapper |
 | DAB, DRM data (`onair_dab`, `onair_drm`) | `dab/dab_proto.h`, `drm/drm_proto.h`, `*_rs.cpp` | the decoder classes with their state |
@@ -89,4 +88,4 @@ Two implementations stay on purpose, both opt-in with the C++ one as the default
 
 ## Notes for outside builds
 
-The Android bridge (`onair-android/native`, outside this repo) includes headers as `dect2/<name>.h`. Since 0.2.7 the headers live in folders: `dect2/remote_api.h` is `dect2/net/remote_api.h`, `dect2/modes.h` is `dect2/engine/modes.h`, `dect2/rx_json.h` is `dect2/results/rx_json.h`, `dect2/adsb_tel.h` is `dect2/adsb/adsb_tel.h`, and so on (mode headers go to their mode folder). `tools/dev/path_moves_0.2.7.txt` lists every old and new path. The bridge only needs `core/include` and the `dect2core` target, so its CMake does not change.
+The Android bridge (`onair-android/native`, outside this repo) includes headers as `dect2/<name>.h`. Since 0.2.7 the headers live in folders: `dect2/remote_api.h` is `dect2/net/remote_api.h`, `dect2/modes.h` is `dect2/engine/modes.h`, `dect2/rx_json.h` is `dect2/results/rx_json.h`, `dect2/adsb_tel.h` is `dect2/adsb/adsb_tel.h`, and so on (mode headers go to their mode folder). The bridge only needs `core/include` and the `dect2core` target, so its CMake does not change.

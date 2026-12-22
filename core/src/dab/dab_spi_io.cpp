@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DAB SPI: the data group -> store decoder with the acquisition progress, the XMLTV exporter and the per-ensemble cache. See dab_spi.h.
+#include "dect2/common/incognito.h"
 #include "dect2/dab/dab_spi.h"
 #include "dect2/common/diag.h"
 #include <algorithm>
@@ -15,7 +16,7 @@
 namespace dect2 {
 
 // ---------------------------------------------------------------- decoder
-DabSpiDecoder::DabSpiDecoder() : mot_(64, 4u << 20) {
+DabSpiDecoder::DabSpiDecoder(bool drm) : mot_(64, 4u << 20), store_(drm) {
     mot_.setSink([this](const MotObject& o) { note(o); });
 }
 
@@ -58,6 +59,9 @@ void DabSpiDecoder::note(const MotObject& o) {
     if (tap_) tap_(o);
     uint64_t h = 1469598103934665603ull;
     for (uint8_t b : o.body) { h ^= b; h *= 1099511628211ull; }
+    // The same file can carry a different service association in its header.
+    const int scope = store_.drmScopeId(o);
+    if (scope >= 0) { h ^= (uint64_t)scope + 1; h *= 1099511628211ull; }
     {
         std::lock_guard<std::mutex> lk(mu_);
         auto it = hashes_.find(o.name);
@@ -315,12 +319,12 @@ bool spiSave(const SpiStore& st, const std::string& dir, uint16_t eid) {
     const std::string path = cachePath(dir, eid), tmp = path + ".tmp";
     const std::string txt = st.serialize();
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        dect2::SaveStream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) { DIAG_DEBUG(304514, "The programme guide cache %s could not be created, so the guide of this ensemble is not kept for next time.", tmp.c_str()); return false; }
         f.write(txt.data(), (std::streamsize)txt.size());
         if (!f) { DIAG_DEBUG(338999, "Writing %zu bytes to the programme guide cache %s failed, so the old cache stays.", txt.size(), tmp.c_str()); return false; }
     }
-    fs::rename(tmp, path, ec);
+    dect2::saveRename(tmp, path, ec);
     if (ec) DIAG_DEBUG(550079, "The programme guide cache %s could not replace %s (%s), so the old cache stays.", tmp.c_str(), path.c_str(), ec.message().c_str());
     return !ec;
 }
@@ -362,7 +366,7 @@ void spiCleanCache(const std::string& dir, int64_t, int maxAgeDays, size_t maxFi
     for (size_t i = 0; i < files.size(); i++) {
         const auto age = std::chrono::duration_cast<std::chrono::hours>(now - files[i].first).count();
         if (i >= maxFiles || age > (long long)maxAgeDays * 24) {
-            fs::remove(files[i].second, ec);
+            dect2::saveRemove(files[i].second, ec);
             if (ec) DIAG_DEBUG_EVERY(777298, 60.0, "The old programme guide cache file %s could not be removed (%s), so it stays on disk.", files[i].second.string().c_str(), ec.message().c_str());
         }
 

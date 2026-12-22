@@ -12,7 +12,9 @@
 #include "zigbee_bpsk.h"
 #include "dect2/thread/thread_proto.h"
 #include "dect2/map/mesh_topology_feed.h"
+#include "dect2/dsp/fast_phase.h"
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -237,13 +239,13 @@ struct ZigbeeReceiver::Impl {
         hp = hp + 1 == L ? 0 : hp + 1;
         const int64_t i = nIn;
         double t = outK * step;
-        int64_t f = (int64_t)std::floor(t);
+        int64_t f = ifloor(t);
         if (i != f && i != f + 1) return;
         float o[2];
         genutil::dot2(taps.data(), hr.data() + hp, hi.data() + hp, L, o);
         const std::complex<float> y(o[0], o[1]);
         for (;;) {
-            t = outK * step; f = (int64_t)std::floor(t);
+            t = outK * step; f = ifloor(t);
             const float fr = (float)(t - (double)f);
             if (i == f) {
                 yF = y;
@@ -263,11 +265,11 @@ struct ZigbeeReceiver::Impl {
         const int ph = (int)(g & (kSps - 1));
         const std::complex<float> z = y * std::conj(yring[ph]);   // y four samples ago: one chip
         yring[ph] = y;
-        const float v = std::atan2(z.imag(), z.real());
+        const float v = fastAtan2(z.imag(), z.real());
         // 4.0: the chip value is the imaginary part of the phase step over its running mean amplitude (peak pi/2 at the nominal step, 0 where the step is a
         // click, small where the signal faded): a click of the discriminator at low SNR no longer swamps a symbol correlation, a weak chip counts less
         // (docs/SENSITIVITY-4.0-A3.md)
-        zAvg += (std::abs(z) - zAvg) * (1.f / 256);
+        zAvg += (std::sqrt(z.real() * z.real() + z.imag() * z.imag()) - zAvg) * (1.f / 256);   // not std::abs: hypotf's care for overflow cost a tenth of the receiver
         vb.push_back(std::clamp(1.5707963f * z.imag() / std::max(zAvg, 1e-9f), -2.5f, 2.5f));
         pb.push_back(std::norm(y));
         meanSum += v - meanBuf[meanPos]; meanBuf[meanPos] = v; meanPos = (meanPos + 1) % kMean;

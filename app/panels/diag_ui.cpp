@@ -3,9 +3,12 @@
 
 // Radio problems where the user looks: the listing error, a failed start, a frequency the radio cannot tune and the USB hints, all under the
 // radio picker, plus a "Copy diagnostics" button that puts what a bug report needs on the clipboard.
+#include "dect2/audio/clip_min.h"
+#include "dect2/common/incognito.h"
 #include "dect2/common/u8file.h"
 #include "dect2/source/gain.h"
 #include "dect2/audio/audio_rec.h"
+#include "dect2/atv/atv_rec.h"
 #include "dect2/audio/audio_monitor.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/audio/hf_demod.h"
@@ -22,7 +25,6 @@
 #include "bugreport_logic.h"
 #include "dect2/voicekeys/key_guard.h"
 #include "../ui/panel_layout.h"
-#include "../ui/next_step_logic.h"
 #include "../ui/ease_logic.h"
 #include <fstream>
 #include <iterator>
@@ -30,6 +32,7 @@
 #include <filesystem>
 #include <cctype>
 #include <thread>
+#include "dect2/common/version.h"
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
@@ -165,16 +168,6 @@ void toRecordCol(float x0) {
 // part 0: the whole row; 1: the button and the format; 2: the SigMF switch (the Record group puts it with Rewind and Library)
 void recordUi(App& a, int part = 0) {
     const RecordingStats rs = a.engine.recordingStats();
-    if (rs.active) a.recWasActive = true;
-    else if (a.recWasActive) {   // it ended: stopped here, with the radio, at the size limit or on a disk error
-        a.recWasActive = false;
-        a.recDonePath = rs.path;
-        char b[64];
-        snprintf(b, sizeof b, "recorded %.1f s (%s) to ", rs.seconds, sizeText(rs.bytes).c_str());
-        a.engine.log(std::string(b) + rs.path);
-        if (!rs.error.empty()) a.engine.log("recording stopped: " + rs.error);
-        if (rs.droppedSamples) a.engine.log("the disk was too slow: some samples are missing from the recording");
-    }
     const bool isFile = a.devices[a.devIdx].kind == DeviceInfo::File;
     const float rowX0 = ImGui::GetCursorPosX();
     if (part != 2) {
@@ -186,21 +179,20 @@ void recordUi(App& a, int part = 0) {
         if (ImGui::SmallButton(b)) a.engine.stopRecording();
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stops the recording");
+        if (rs.segment > 1) {   // one file is capped at 4 GiB: the recording carries on in the next numbered file
+            flowNext(4 * gUi);
+            ImGui::TextDisabled("continued in file %d", rs.segment);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("A file holds at most 4 GiB, so the recording carries on in a new numbered file. Now writing %s", rs.currentPath.c_str());
+        }
         if (rs.droppedSamples) {
             flowNext(4 * gUi);
-            ImGui::TextColored(pal::warnAmber(), "Â· dropped");
+            ImGui::TextColored(pal::warnAmber(), "· dropped");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The disk was too slow: some samples are missing from the recording. Record to a faster drive or use the 8-bit format.");
         }
     } else {
         const bool can = a.engine.running() && !isFile;
-        ImGui::BeginDisabled(!can);
-        if (panel::dotButton(tr("Record IQ"), can)) {
-            const FileFormat f = (FileFormat)recFileFormatOf(a.recFormat);
-            const std::string path = recordingsDir() + "/" + (a.recFormat == 2 ? blueRecordingName(a.engine.recordingName(f)) : a.engine.recordingName(f));
-            std::string err;
-            if (a.engine.startRecording(path, f, err)) a.recDonePath.clear();
-            else a.engine.log("recording failed: " + err);
-        }
+        ImGui::BeginDisabled(!can || !dect2::incognito::maySave());
+        if (panel::dotButton(tr("Record IQ"), can)) toggleIqRecording(a);
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", tr(isFile ? "Recordings of a file are not needed" : !can ? "Start the radio first" : "Saves the radio's raw samples to a file, for a bug report"));
@@ -238,19 +230,6 @@ void recordUi(App& a, int part = 0) {
 void audioRecordUi(App& a, int part = 0) {
     dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
     const dect2::AudioRecStats rs = rec.stats();
-    if (rs.active) {
-        a.audioRecWasActive = true;
-        if (!a.audioRecKeep && (!a.engine.running() || a.engine.standardMode() != a.audioRecMode || std::fabs(a.freqMhz - a.audioRecFreq) > 1e-6)) rec.stop();
-    } else if (a.audioRecWasActive) {
-        a.audioRecWasActive = false;
-        a.audioRecDonePath = rs.path;
-        tx::captionsRecordStop(rs.path);   // name.srt / name.vtt next to the recording when auto subtitles ran
-        char b[96];
-        snprintf(b, sizeof b, "audio recorded: %.1f s in %d file(s), %s, to ", rs.seconds, rs.files, sizeText(rs.bytes).c_str());
-        if (rs.files > 0) a.engine.log(std::string(b) + rs.path);
-        if (!rs.error.empty()) a.engine.log("audio recording stopped: " + rs.error);
-        if (rs.dropped) a.engine.log("the disk was too slow: some audio is missing from the recording");
-    }
     const float rowX0 = ImGui::GetCursorPosX();
     if (part != 2) {
     if (rs.active) {
@@ -262,24 +241,12 @@ void audioRecordUi(App& a, int part = 0) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", rs.path.c_str());
     } else {
         const bool can = a.engine.running();
-        ImGui::BeginDisabled(!can);
-        if (panel::dotButton(tr("Record audio"), can)) {
-            dect2::AudioRecOptions o;
-            o.format = (dect2::AudioRecFormat)a.audioRecFmt; o.gated = a.audioRecGate; o.split = a.audioRecGate && a.audioRecSplit;
-            const int m = a.engine.standardMode();
-            const double hz = a.freqMhz * 1e6;
-            char tag[96]; snprintf(tag, sizeof tag, "OnAir SDR %s %.3f MHz", dect2::recordingModeId(m).c_str(), a.freqMhz);
-            o.tag = tag;
-            const std::string path = recordingsDir() + "/" + dect2::AudioRecorder::fileName(dect2::recordingModeId(m), hz, o.format);
-            std::string err;
-            if (rec.start(path, o, err)) { tx::captionsRecordStart(); a.audioRecDonePath.clear(); a.audioRecMode = m; a.audioRecFreq = a.freqMhz; }
-            else a.engine.log("audio recording failed: " + err);
-        }
+        ImGui::BeginDisabled(!can || !dect2::incognito::maySave());
+        if (panel::dotButton(tr("Record audio"), can)) toggleAudioRecording(a);
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", tr(!can ? "Start the radio first" : "Saves the sound you hear, in any mode, to a file (before the volume slider, so the level does not depend on it)"));
     }
-    tourMark("record", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());   // the recording lesson
     toRecordCol(rowX0);
     ImGui::BeginDisabled(rs.active);
     static const char* const fm[] = {"WAV", "FLAC", "MP3"};
@@ -310,6 +277,15 @@ void audioRecordUi(App& a, int part = 0) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("One file per transmission: a new file starts after 3 s of silence"));
     }
     flowNext(6 * gUi);
+    {
+        float sec = (float)dect2::clipmin::seconds();
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("000.0 s").x + 2 * ImGui::GetStyle().FramePadding.x);
+        if (ImGui::DragFloat("##clipmin", &sec, 0.1f, 0.f, 600.f, sec > 0 ? "%.1f s" : tr("off"), ImGuiSliderFlags_AlwaysClamp)) dect2::clipmin::setSeconds(sec);
+        if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("clipMinSec", dect2::clipmin::seconds());
+        ImGui::SameLine(); ImGui::TextUnformatted(tr("Delete short clips"));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Audio clips OnAir SDR makes by itself, one per transmission, are deleted when the transmission was shorter than this. A recording you start and stop yourself as one file is kept. 0: keep everything."));
+    }
+    flowNext(6 * gUi);
     if (ImGui::Checkbox(tr("Keep recording"), &a.audioRecKeep)) plat::prefs().setB("audioRecKeep", a.audioRecKeep);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Audio recording carries on when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works."));
     }   // part != 1
@@ -324,22 +300,17 @@ void audioRecordUi(App& a, int part = 0) {
 
 // "Monitor audio": hear the tuned channel of any mode (also the ones without sound of their own), USB / LSB / NFM / AM; the outputs (two devices, a
 // local TCP stream for other programs) are in the "Audio..." pop-up. It stays silent while the mode plays its own sound.
+static void saveMonitorPrefs(const App& a) {
+    auto& d = plat::prefs();
+    d.setB("monOn", a.monOn); d.setI("monDemod", a.monDemod); d.setD("monVol", a.monVol); d.setD("monVol2", a.monVol2); d.setI("monLatency", a.monLatency);
+    d.setB("monYield", a.monYield); d.setS("monDev", a.monDev); d.setS("monDev2", a.monDev2); d.setB("monOut2", a.monOut2); d.setB("monNet", a.monNet);
+    d.setI("monPort", a.monPort); d.setB("monBindAll", a.monBindAll); d.setB("monWav", a.monWav);
+}
+
+
 void audioMonitorUi(App& a) {
     dect2::AudioMonitor& mon = a.engine.monitor();
-    dect2::MonitorConfig c;
-    c.on = a.monOn; c.demod = dect2::hfDemodResolve(a.monDemod, a.freqMhz); c.volume = a.monVol; c.device = a.monDev; c.out2 = a.monOut2; c.device2 = a.monDev2;
-    c.volume2 = a.monVol2; c.latencyMs = a.monLatency; c.yield = a.monYield; c.net = a.monNet; c.port = a.monPort; c.bindAll = a.monBindAll; c.wav = a.monWav;
-    static std::string last;
-    char key[512];
-    snprintf(key, sizeof key, "%d|%d|%.3f|%s|%d|%s|%.3f|%d|%d|%d|%d|%d|%d", c.on, c.demod, c.volume, c.device.c_str(), c.out2, c.device2.c_str(), c.volume2, c.latencyMs, c.yield, c.net, c.port, c.bindAll, c.wav);
-    if (key != last) { last = key; mon.configure(c); }
-    a.engine.setMonitorOffsetHz(a.monOffset);
-    auto save = [&] {
-        auto& d = plat::prefs();
-        d.setB("monOn", a.monOn); d.setI("monDemod", a.monDemod); d.setD("monVol", a.monVol); d.setD("monVol2", a.monVol2); d.setI("monLatency", a.monLatency);
-        d.setB("monYield", a.monYield); d.setS("monDev", a.monDev); d.setS("monDev2", a.monDev2); d.setB("monOut2", a.monOut2); d.setB("monNet", a.monNet);
-        d.setI("monPort", a.monPort); d.setB("monBindAll", a.monBindAll); d.setB("monWav", a.monWav);
-    };
+    auto save = [&] { saveMonitorPrefs(a); };
     if (ImGui::Checkbox(tr("Hear this channel"), &a.monOn)) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Play the tuned channel through the speakers in any mode, to recognise a signal: the radio's samples are demodulated as USB, LSB, narrow FM or AM. Stays silent while the mode plays its own sound."));
     const dect2::MonitorStats ms = mon.stats();
@@ -406,6 +377,10 @@ void audioMonitorUi(App& a) {
 }
 
 } // namespace
+
+// the "Hear the signal" button beside the volume (5.4): the same switch as "Hear this channel" below, in sight in every mode again (5.3 had
+// moved it into the sound pop-up's Listen tab, where it was not found)
+void audioMonitorToggle(App& a) { a.monOn = !a.monOn; saveMonitorPrefs(a); }
 
 void systemInfoText(std::string& os, std::string& cpu, std::string& gpu) {
     os = osName();
@@ -474,15 +449,9 @@ bool writeZip(const std::string& path, const std::vector<std::pair<std::string, 
     out += dir;
     put32(out, 0x06054b50); put16(out, 0); put16(out, 0); put16(out, nEntries); put16(out, nEntries);
     put32(out, (uint32_t)dir.size()); put32(out, dirOff); put16(out, 0);
-    std::ofstream o(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size())), std::ios::binary);
+    dect2::SaveStream o(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size())), std::ios::binary);
     o.write(out.data(), (std::streamsize)out.size());
     return (bool)o;
-}
-std::string slurp(const std::filesystem::path& p, size_t maxBytes = 4u << 20) {
-    std::ifstream in(p, std::ios::binary);
-    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (s.size() > maxBytes) s = "(the first part is left out)\n" + s.substr(s.size() - maxBytes);
-    return s;
 }
 }
 
@@ -597,106 +566,185 @@ void fixitUi(App& a, const fixit::Entry* e, const char* idKey) {
     ImGui::PopID();
 }
 
-// 4.0, the app top bar: IQ recording as one flat control. Stopped: a red dot and "rec" (greyed while the receiver is stopped or the source is a
-// file); recording: a square, the time and the size, a click stops it. The same start and stop as Record IQ in the side panel, with its format.
-void recordCompact(App& a) {
-    const RecordingStats rs = a.engine.recordingStats();
-    const bool isFile = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].kind == DeviceInfo::File;
-    const bool can = rs.active || (a.engine.running() && !isFile && a.devIdx >= 0);
-    char b[96];
-    if (rs.active) { const int t = (int)rs.seconds; snprintf(b, sizeof b, "%d:%02d  %s", t / 60, t % 60, sizeText(rs.bytes).c_str()); }
-    else snprintf(b, sizeof b, "%s", tr("rec"));
-    const float h = ImGui::GetFrameHeight(), mark = 12 * gUi;
-    const ImVec2 ts = ImGui::CalcTextSize(b);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::BeginDisabled(!can);
-    const bool hit = ImGui::InvisibleButton("##rectopbtn", ImVec2(mark + ts.x + 8 * gUi, h));
-    const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::EndDisabled();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hov && can) dl->AddRectFilled(p, ImVec2(p.x + mark + ts.x + 8 * gUi, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBgHovered, 0.6f));
-    const ImVec2 c(p.x + 4 * gUi + 4 * gUi, p.y + h * 0.5f);
-    const ImU32 red = ImGui::GetColorU32(can ? pal::badRed() : pal::grey());
-    if (rs.active) dl->AddRectFilled(ImVec2(c.x - 3.5f * gUi, c.y - 3.5f * gUi), ImVec2(c.x + 3.5f * gUi, c.y + 3.5f * gUi), red);
-    else dl->AddCircleFilled(c, 4 * gUi, red);
-    dl->AddText(ImVec2(p.x + mark + 4 * gUi, p.y + (h - ts.y) * 0.5f), ImGui::GetColorU32(rs.active ? pal::badRed() : can ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)), b);
-    if (hit && can) {
-        if (rs.active) a.engine.stopRecording();
-        else {
-            const FileFormat f = (FileFormat)recFileFormatOf(a.recFormat);
-            const std::string path = recordingsDir() + "/" + (a.recFormat == 2 ? blueRecordingName(a.engine.recordingName(f)) : a.engine.recordingName(f));
-            std::string err;
-            if (a.engine.startRecording(path, f, err)) a.recDonePath.clear();
-            else a.engine.log("recording failed: " + err);
+// every frame, whatever is on screen: the end of a recording is noted, an audio recording ends at a retune, the monitor follows its settings
+void recordTick(App& a) {
+    {
+        const RecordingStats rs = a.engine.recordingStats();
+        if (rs.active) a.recWasActive = true;
+        else if (a.recWasActive) {   // it ended: stopped here, with the radio, at the size limit or on a disk error
+            a.recWasActive = false;
+            a.recDonePath = rs.path;
+            char b[64];
+            snprintf(b, sizeof b, "recorded %.1f s (%s) to ", rs.seconds, sizeText(rs.bytes).c_str());
+            a.engine.log(std::string(b) + rs.path);
+            if (rs.segment > 1) a.engine.log("the recording continued in " + std::to_string(rs.segment) + " files (the last is " + rs.currentPath + ")");
+            if (!rs.error.empty()) a.engine.log("recording stopped: " + rs.error);
+            if (rs.droppedSamples) a.engine.log("the disk was too slow: some samples are missing from the recording");
         }
     }
-    if (hov) ImGui::SetTooltip("%s", rs.active ? tr("Recording the radio's raw samples: click to stop") : isFile ? tr("Recordings of a file are not needed") : !can ? tr("Start the radio first") : tr("Record the radio's raw samples (IQ) to a file, in the format chosen under Record IQ in the side panel"));
+    if (a.audioRecWasActive) {   // a recording this receiver started; the ones of the scheduler, the scanner and the automation end by their own rules
+        dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
+        const dect2::AudioRecStats rs = rec.stats();
+        if (rs.active) {
+            const bool moved = !isGeneralFamily(a.family) && std::fabs(a.freqMhz - a.audioRecFreq) > 1e-6;   // the General receiver records what you tune through
+            if (!a.audioRecKeep && (!a.engine.running() || a.engine.standardMode() != a.audioRecMode || moved)) rec.stop();
+        } else {
+            a.audioRecWasActive = false;
+            a.audioRecDonePath = rs.path;
+            tx::captionsRecordStop(rs.path);   // name.srt / name.vtt next to the recording when auto subtitles ran
+            char b[96];
+            snprintf(b, sizeof b, "audio recorded: %.1f s in %d file(s), %s, to ", rs.seconds, rs.files, sizeText(rs.bytes).c_str());
+            if (rs.files > 0) a.engine.log(std::string(b) + rs.path);
+            if (!rs.error.empty()) a.engine.log("audio recording stopped: " + rs.error);
+            if (rs.dropped) a.engine.log("the disk was too slow: some audio is missing from the recording");
+        }
+    }
+    if (a.atvRecWasActive) {   // the TV recording ends at a retune or a mode change, like an audio recording does
+        dect2::AtvRecorder& rec = dect2::AtvRecorder::instance();
+        const dect2::AtvRecStats rs = rec.stats();
+        if (rs.active) {
+            if (!a.engine.running() || a.engine.standardMode() != a.atvRecMode || std::fabs(a.freqMhz - a.atvRecFreq) > 1e-6) rec.stop();
+        } else {
+            a.atvRecWasActive = false;
+            if (!rs.paths.empty()) a.atvRecDonePath = rs.paths.front();
+            char b[128];
+            snprintf(b, sizeof b, "TV recorded: %.1f s, %llu pictures, %s, to ", rs.seconds, (unsigned long long)rs.frames, sizeText(rs.bytes).c_str());
+            std::string files;
+            for (const std::string& f : rs.paths) files += (files.empty() ? "" : ", ") + f;
+            if (!rs.paths.empty()) a.engine.log(std::string(b) + files);
+            if (!rs.error.empty()) a.engine.log("TV recording stopped: " + rs.error);
+            if (rs.dropped) a.engine.log("the encoder was too slow: some pictures are missing from the recording");
+        }
+    }
+    dect2::AudioMonitor& mon = a.engine.monitor();
+    dect2::MonitorConfig c;
+    c.on = a.monOn; c.demod = dect2::monitorDemodResolve(a.monDemod, a.freqMhz, a.family); c.volume = a.monVol; c.device = a.monDev; c.out2 = a.monOut2; c.device2 = a.monDev2;
+    c.volume2 = a.monVol2; c.latencyMs = a.monLatency; c.yield = a.monYield; c.net = a.monNet; c.port = a.monPort; c.bindAll = a.monBindAll; c.wav = a.monWav;
+    char key[512];
+    snprintf(key, sizeof key, "%d|%d|%.3f|%s|%d|%s|%.3f|%d|%d|%d|%d|%d|%d", c.on, c.demod, c.volume, c.device.c_str(), c.out2, c.device2.c_str(), c.volume2, c.latencyMs, c.yield, c.net, c.port, c.bindAll, c.wav);
+    if (key != a.monKey) { a.monKey = key; mon.configure(c); }
+    a.engine.setMonitorOffsetHz(a.monOffset);
 }
 
-// "What do I do next": one plain line about how the reception is going and, when a click helps, the one fix (app/ui/next_step_logic.h).
-// maxW > 0 (4.0, the one action row above the tabs): a coloured dot, the line on one row cut to fit with the whole of it in the tooltip, then
-// the fix button on the same row. maxW 0: the line wraps and the button goes under it, as before. Returns false when there is nothing to say.
-bool nextStepLine(App& a, float maxW) {
-    static double startedAt = -1;
-    const double now = ImGui::GetTime();
-    const bool run = a.engine.running();
-    if (run && startedAt < 0) startedAt = now;
-    if (!run) startedAt = -1;
-    nextstep::In in;
-    in.running = run;
-    in.hasRadio = !a.devices.empty();
-    in.radioHasGain = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].isRadio();
-    in.autoGain = a.agcOn;
-    in.levelCompensated = adcLevelCompensated();
-    in.runSec = run ? now - startedAt : 0;
-    const SampleLoss sl = a.engine.sampleLoss();
-    in.network = sl.network;
-    in.radioLoss = sl.live && (sl.rateLow || (sl.sinceSourceLostSec >= 0 && sl.sinceSourceLostSec < 5));   // a network radio's link was down
-    const bool overflow = sl.live && sl.sinceCpuSec >= 0 && sl.sinceCpuSec < 5;   // which kind (overflow_cause.h): one at a start or retune is the start's own
-    in.cpuLoss = overflow && sl.cpuCause == OverflowCause::Cpu;
-    in.heldUp = overflow && (sl.cpuCause == OverflowCause::Waiting || sl.cpuCause == OverflowCause::Stalled);
-    in.rmsDbfs = a.spec.stats.rmsDbfs;
-    in.clipFraction = a.spec.stats.clipFraction;
-    // the lock state is known for the modes whose telemetry the app reads here; the others get only the measured hints
-    if (run && a.fmMode && a.rx.standard == 6) { in.lockKnown = true; in.locked = a.rx.fm.state == 2; in.snrDb = a.rx.fm.carrier ? a.rx.fm.snrDb : NAN; }
-    else if (run && a.dabMode && a.rx.standard == 3) { in.lockKnown = true; in.locked = a.rx.dab.state == 2; in.snrDb = a.rx.dab.snrDb; }
-    else if (run && !a.fmMode && !a.dabMode && a.rx.standard >= 0 && a.rx.standard <= 1) { in.lockKnown = true; in.locked = a.rx.state == 2; in.snrDb = a.rx.dataValid ? a.rx.dataSnrDb : NAN; }
-    const nextstep::Out o = nextstep::advise(in);
-    if (!o.text[0]) return false;
-    std::string text = tr(o.text);
-    // always one line, in the same place in every mode: grey while nothing needs doing, green when it works, amber when a step helps
-    // the dot carries the state (amber only for a real problem, not for "stopped"); the line itself stays in the normal text colours
-    const bool warn = o.needsAttention() && o.state != nextstep::State::Stopped;
-    const ImVec4 dotCol = warn ? pal::warnAmber() : o.state == nextstep::State::Good ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-    const ImVec4 col = warn ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-    if (maxW > 0) {
-        const float dot = 10 * gUi;
-        const float fixW = o.fix != nextstep::Fix::None ? ImGui::CalcTextSize(tr(o.fixLabel)).x + 2 * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x : 0.f;
-        const std::string shown = ellipsize(text, std::max(40 * gUi, maxW - dot - fixW));
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float h = ImGui::GetFrameHeight();
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 3.5f * gUi, p.y + h * 0.5f), 3.5f * gUi, ImGui::GetColorU32(dotCol));
-        ImGui::SetCursorScreenPos(ImVec2(p.x + dot, p.y));
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col, "%s", shown.c_str());
-        if (shown != text && ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30); ImGui::TextUnformatted(text.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, col);
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(text.c_str());
-        ImGui::PopTextWrapPos();
+void toggleAudioRecording(App& a) {
+    dect2::AudioRecorder& rec = dect2::AudioRecorder::instance();
+    if (rec.active()) { rec.stop(); return; }
+    if (!a.engine.running()) { a.engine.log("Record audio: start the radio first"); return; }
+    if (!dect2::incognito::maySave()) return;
+    dect2::AudioRecOptions o;
+    o.format = (dect2::AudioRecFormat)a.audioRecFmt; o.gated = a.audioRecGate; o.split = a.audioRecGate && a.audioRecSplit;
+    const int m = a.engine.standardMode();
+    const double hz = isGeneralFamily(a.family) ? generalListenHz(a) : a.freqMhz * 1e6;
+    char tag[96]; snprintf(tag, sizeof tag, "OnAir SDR %s %.3f MHz", dect2::recordingModeId(m).c_str(), hz / 1e6);
+    o.tag = tag;
+    const std::string path = recordingsDir() + "/" + dect2::AudioRecorder::fileName(dect2::recordingModeId(m), hz, o.format);
+    std::string err;
+    if (rec.start(path, o, err)) { tx::captionsRecordStart(); a.audioRecDonePath.clear(); a.audioRecWasActive = true; a.audioRecMode = m; a.audioRecFreq = a.freqMhz; }
+    else a.engine.log("audio recording failed: " + err);
+}
+
+static void toggleAtvRecording(App& a) {
+    dect2::AtvRecorder& rec = dect2::AtvRecorder::instance();
+    if (rec.active()) { rec.stop(); return; }
+    if (!a.engine.running()) { a.engine.log("Record TV: start the radio first"); return; }
+    if (!dect2::incognito::maySave() || (!a.atvRecPic && !a.atvRecSnd)) return;
+    dect2::AtvRecOptions o;
+    o.picture = a.atvRecPic; o.sound = a.atvRecSnd; o.oneFile = a.atvRecOne;
+    o.flac = a.audioRecFmt != 0;   // the record format of the sound: WAV, or FLAC (MP3 is not used for TV)
+    const int m = a.engine.standardMode();
+    const std::string base = recordingsDir() + "/" + dect2::AtvRecorder::baseName(dect2::recordingModeId(m), a.freqMhz * 1e6);
+    std::string err;
+    if (rec.start(base, o, err)) { a.atvRecDonePath.clear(); a.atvRecWasActive = true; a.atvRecMode = m; a.atvRecFreq = a.freqMhz; }
+    else a.engine.log("TV recording failed: " + err);
+}
+
+// "Record TV": the decoded picture and the sound of Analog TV, as one .mkv or as a picture .mkv and a sound file (the format beside "Record audio")
+static void atvRecordUi(App& a) {
+    dect2::AtvRecorder& rec = dect2::AtvRecorder::instance();
+    const dect2::AtvRecStats rs = rec.stats();
+    if (rs.active) {
+        char b[96];
+        snprintf(b, sizeof b, "%s  %.1f s  %s###atvrecstop", tr("Stop"), rs.seconds, sizeText(rs.bytes).c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, pal::badRed());
+        if (ImGui::SmallButton(b)) rec.stop();
         ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered() && !rs.paths.empty()) ImGui::SetTooltip("%s", rs.paths.front().c_str());
+    } else {
+        const bool can = a.engine.running() && (a.atvRecPic || a.atvRecSnd);
+        ImGui::BeginDisabled(!can || !dect2::incognito::maySave());
+        if (panel::dotButton(tr("Record TV"), can)) toggleAtvRecording(a);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", tr(!a.engine.running() ? "Start the radio first" : "Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio."));
     }
-    if (o.fix != nextstep::Fix::None) {
-        ImGui::PushID("nextstep");
-        if (maxW > 0) ImGui::SameLine();
-        if (ImGui::SmallButton(tr(o.fixLabel))) {
-            if (o.fix == nextstep::Fix::AutoGain) autogainRun(a, 1);
-            else if (o.fix == nextstep::Fix::Start) startReceiver(a);
-        }
-        ImGui::PopID();
+    flowNext(6 * gUi);
+    ImGui::BeginDisabled(rs.active);
+    if (ImGui::Checkbox(tr("Picture"), &a.atvRecPic)) plat::prefs().setB("atvRecPic", a.atvRecPic);
+    flowNext(6 * gUi);
+    if (ImGui::Checkbox(tr("Sound"), &a.atvRecSnd)) plat::prefs().setB("atvRecSnd", a.atvRecSnd);
+    flowNext(6 * gUi);
+    ImGui::BeginDisabled(!(a.atvRecPic && a.atvRecSnd));
+    if (ImGui::RadioButton(tr("Separate files"), !a.atvRecOne)) { a.atvRecOne = false; plat::prefs().setB("atvRecOne", false); }
+    flowNext(6 * gUi);
+    if (ImGui::RadioButton(tr("One file with both"), a.atvRecOne)) { a.atvRecOne = true; plat::prefs().setB("atvRecOne", true); }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (!a.atvRecDonePath.empty() && !rs.active) {
+        flowNext(6 * gUi);
+        if (ImGui::SmallButton(tr("Show recording##atv"))) dect2::openUrl(a.atvRecDonePath.substr(0, a.atvRecDonePath.find_last_of("/\\")));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.atvRecDonePath.c_str());
     }
-    return true;
+    flowEnd();
+}
+
+namespace {
+// what the record button shows: "1:23" of the recording that runs (the radio's samples before the sound), empty when none does
+std::string recordTimeText(const App& a) {
+    const RecordingStats iq = a.engine.recordingStats();
+    const bool tv = !iq.active && dect2::AtvRecorder::instance().active();
+    const bool audio = !iq.active && !tv && dect2::AudioRecorder::instance().active();
+    if (!iq.active && !audio && !tv) return "";
+    const int t = (int)(iq.active ? iq.seconds : tv ? dect2::AtvRecorder::instance().stats().seconds : dect2::AudioRecorder::instance().stats().seconds);
+    char b[32];
+    if (t >= 3600) snprintf(b, sizeof b, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60); else snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
+    return b;
+}
+}  // namespace
+
+float recordButtonWidth(const App& a) {
+    const std::string t = recordTimeText(a);
+    return std::floor(ImGui::GetFontSize() + 24 * gUi + ImGui::CalcTextSize(t.empty() ? tr("Record") : t.c_str()).x);
+}
+
+// The one record button, beside the volume in every mode. Idle: a red dot and the word, a click opens what to record (the sound, the radio's samples, the
+// format); recording: a square with the time, a click stops it, a right click opens the same choices.
+void recordButton(App& a) {
+    const std::string t = recordTimeText(a);
+    const bool on = !t.empty();
+    const float h = ImGui::GetFrameHeight(), w = recordButtonWidth(a);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::PushID("recordctl");
+    const bool hit = ImGui::InvisibleButton("##recbtn", ImVec2(w, h));
+    const bool hov = ImGui::IsItemHovered(), menu = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), on ? ImGui::GetColorU32(pal::onAirFill()) : ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_Border));
+    const float r = std::floor(ImGui::GetFontSize() * 0.36f);
+    const ImVec2 c(std::floor(p.x + 9 * gUi + r), std::floor(p.y + h * 0.5f));
+    const ImU32 red = ImGui::GetColorU32(pal::badRed());
+    if (on) dl->AddRectFilled(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), red);
+    else dl->AddCircleFilled(c, r, red);
+    dl->AddText(ImVec2(c.x + r + 6 * gUi, p.y + std::floor((h - ImGui::GetFontSize()) * 0.5f)), ImGui::GetColorU32(ImGuiCol_Text), on ? t.c_str() : tr("Record"));
+    if (hit && on) {
+        if (a.engine.recordingStats().active) a.engine.stopRecording();
+        if (dect2::AudioRecorder::instance().active()) dect2::AudioRecorder::instance().stop();
+        if (dect2::AtvRecorder::instance().active()) dect2::AtvRecorder::instance().stop();
+    } else if (hit || menu) ImGui::OpenPopup("##recpop");
+    if (hov) ImGui::SetTooltip("%s", on ? tr("Stop recording") : tr("Record"));
+    ImGui::SetNextWindowPos(ImVec2(p.x + w, p.y + h + 2 * gUi), ImGuiCond_Appearing, ImVec2(1.f, 0.f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(380 * gUi, 0), ImVec2(520 * gUi, 700 * gUi));
+    if (ImGui::BeginPopup("##recpop")) { recordGroupUi(a); ImGui::EndPopup(); }
+    ImGui::PopID();
 }
 
 void radioMessagesUi(App& a, bool vertical) {
@@ -727,51 +775,22 @@ void radioMessagesUi(App& a, bool vertical) {
         ImGui::PopID();
     }
     if (a.devices.size() <= 2) {   // nothing listed: say so and say what helps
+        ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", tr("No radio found"));
         ImGui::SameLine();
         fixitUi(a, fixit::byId("no_radio"), "fixnone");
     }
-    const bool copied = ImGui::GetTime() - a.diagCopiedAt < 2.0;
-    if (ImGui::SmallButton(tr(copied ? "Copied" : "Copy diagnostics"))) {
-        ImGui::SetClipboardText(diagnosticsText(a).c_str());
-        a.diagCopiedAt = ImGui::GetTime();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Copies the version, system, radios, messages and radio log lines, for a bug report"));
-    sameLineIf(ImGui::CalcTextSize(tr("Save bug report")).x + 2 * ImGui::GetStyle().FramePadding.x + 4 * gUi);   // a narrow panel: on the next row
-    if (ImGui::SmallButton(tr("Save bug report"))) {
-        const std::string path = plat::saveFileDialog("onair-bug-report.zip");
-        if (!path.empty()) {
-            const std::filesystem::path d = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(dect2::crash::logDir().data()), dect2::crash::logDir().size()));
-            std::vector<std::pair<std::string, std::string>> f;
-            f.push_back({"diagnostics.txt", diagnosticsText(a)});
-            for (const char* n : {"onair.log", "onair-prev.log", "crash.txt"}) {
-                std::error_code ec;
-                if (!std::filesystem::exists(d / n, ec)) continue;
-                std::string body = slurp(d / n);
-                // an old crash report from another version keeps its own name, so it is not read as this version's crash
-                const std::string name = std::strcmp(n, "crash.txt") == 0 ? bugreport::crashFileName(body, ONAIR_VERSION) : std::string(n);
-                f.push_back({name, std::move(body)});
-            }
-            a.diagCopiedAt = writeZip(path, f) ? ImGui::GetTime() : -10.0;
-        }
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Saves one zip file with the diagnostics, the log and the last crash report: attach it to a GitHub issue"));
-    // the three groups of the Source panel: Radio (above, with its status), Record, Listen; one left edge, a second column for the formats
-    panel::subHeading(tr("Record"));
-    recordGroupUi(a);
-    panel::subHeading(tr("Listen"));
-    listenGroupUi(a);
 }
 
-// the Record group of the Source panel, also the Workspace layout's Recorder block (app/canvas)
+// what the record button opens, also the Workspace layout's Recorder block (app/canvas) and a page of the touch More sheet
 void recordGroupUi(App& a) {
     recordUi(a, 1);              // [dot] Record IQ     [8-bit]
     flowEnd();
-    recordUi(a, 2);              // SigMF  Rewind  Library
+    recordUi(a, 2);              // SigMF  Rewind  Recordings
     flowNext(6 * gUi);
     timeMachineUi(a);
     flowNext(6 * gUi);
-    recordingLibraryUi(a);
+    if (ImGui::SmallButton(tr("Recordings..."))) a.recmgrOpen = true;
     flowEnd();
     audioRecordUi(a, 1);         // [dot] Record audio  [WAV]
     flowNext(6 * gUi);
@@ -779,9 +798,10 @@ void recordGroupUi(App& a) {
     flowEnd();
     audioRecordUi(a, 2);         // Skip silence  Split  Keep recording: they belong to the audio recording
     flowEnd();
+    if (a.family == 8) { flowNext(6 * gUi); atvRecordUi(a); }   // Analog TV: Record TV  Picture  Sound  Separate files / One file
 }
 
-// the Listen group (the monitor: Hear this channel, its demodulator and volume, the output devices), also the Audio output block
+// the Listen tab of the sound pop-up (the monitor: Hear this channel, its demodulator and volume, the output devices)
 void listenGroupUi(App& a) {
     audioMonitorUi(a);           // Hear this channel  [demod]  volume  Outputs...
 }

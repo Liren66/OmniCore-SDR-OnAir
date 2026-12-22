@@ -1,6 +1,6 @@
 # Protocol lab
 
-View > Protocol lab... is a workbench for an unknown digital signal: a sensor, a remote, a pager, a telemetry link that none of the
+Analyse > Signal Lab > Protocol lab... is a workbench for an unknown digital signal: a sensor, a remote, a pager, a telemetry link that none of the
 modes decodes. You give it a recording (or packets you already have) and it works out how the signal is built, one stage at a time,
 and shows every stage so you can check it or override it. It never decrypts anything: an encrypted payload simply shows up as
 high-entropy bytes.

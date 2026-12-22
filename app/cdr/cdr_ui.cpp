@@ -153,7 +153,7 @@ void details(App& a, float w, float h) {
         return;
     }
     ImGui::PushFont(a.ui, 26.f);
-    ImGui::PushStyleColor(ImGuiCol_Text, pal::dev() ? pal::accent() : ImVec4(0.55f, 0.80f, 1.f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, pal::accent());
     { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(serviceName(*s).c_str()); ImGui::PopTextWrapPos(); }
     ImGui::PopStyleColor();
     ImGui::PopFont();

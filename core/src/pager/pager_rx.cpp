@@ -17,6 +17,7 @@
 #include "dect2/pager/pager_proto.h"
 #include "dect2/pager/pager_intel.h"
 #include "dect2/tones/seq_decoder.h"
+#include "dect2/tones/tones_proto.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -44,11 +45,27 @@ constexpr size_t kRing = 8192, kMask = kRing - 1;
 constexpr size_t kMaxMessages = 2000;
 constexpr double kMinAmp = 0.2;                // rad/sample: the smallest mean deviation a sync may have (the full one is about 0.6)
 constexpr double kTimingGain = 0.02;
+constexpr double kAfcOn = 1500, kAfcOff = 700;   // Hz: the coarse AFC takes over above kAfcOn and lets go below kAfcOff
+// The sync search samples the pattern at several symbol periods around the nominal one: a transmitter whose baud rate is off by 1.5 % drifts half a
+// symbol over the 32 symbols of the pattern, so no single period matches it. The best variant gives the period the timing loop starts from.
+constexpr int kVar = 5, kNomVar = 2;
+constexpr double kVarGain = 1.05;             // the nominal period keeps the lock unless another one matches this much better (1.5 % of baud error: about 9 %)
+constexpr double kScale[kVar] = {0.98, 0.99, 1.0, 1.01, 1.02};
+// A sync word whose tones match this well is clean enough to believe its period estimate as it is; below it only a clearly better match counts.
+// 512, 1200, 2400 baud, FLEX: as low as it goes without losing pages of transmitters at the nominal rate (a short symbol matches less well).
+constexpr double kCleanTs[4] = {0.97, 0.95, 0.95, 0.98};
+constexpr double kSlowTail = 0.4;             // symbols the search goes on for the longer periods: their match peaks after the nominal window has closed
+constexpr double kPeriodGain = 1e-4;          // per symbol: the timing loop's correction of an estimated period (the estimate is good to about 0.2 %)
+constexpr double kPeriodMax = 0.01;
 constexpr int kSyncMism = 5;                 // POCSAG sync candidates: up to this many wrong bits of 32 (2 without tone detection), then the tone check decides
 constexpr double kToneSyncMin = 0.52, kToneSyncSlope = 0.025;   // tone correlation a candidate with more than 2 wrong bits needs: min + slope * wrong bits
 constexpr double kToneMaxOffset = 0.4;       // rad/sample (3 kHz at 48 kHz): beyond it the channel filter's edge is in the upper tone
 
 constexpr int kFirstBatchValid = 10;           // of the 16 words of the first batch after a searched sync, at least this many valid
+// or, for a weak signal read by its tones: this many valid plus softly repaired words, with tones this clear on average (noise: 0.5). At the same
+// rate of false batches it keeps 93 % of those at Eb/N0 5.7 dB, where 10 valid words keep 58 %.
+constexpr int kProvenSum = 17;
+constexpr double kProvenTone = 0.60;
 constexpr float kDoubtText = 1.5f;             // message words (FLEX vectors too): any of the least reliable bits (a wrong one only damages a text)
 constexpr float kDoubt = 0.6f;                // soft repair: only bits nearer the decision threshold than 0.6 of the outer amplitude may be overruled
 
@@ -120,12 +137,23 @@ uint32_t chaseWord(uint32_t w, const float* rel, float doubt, int maxErr = 4) {
     return bestW;
 }
 
+// a code word the plain or the soft repair accepts without overruling a bit of a reliability from kDoubt up
+bool softValid(uint32_t w, const float* rel) {
+    const pager::Fixed f = pager::correctWord(chaseWord(w, rel, kDoubt));
+    if (!f.ok) return false;
+    const uint32_t e = w ^ pager::encodeWord(f.data);
+    for (int k = 0; k < 32; k++) if ((e & (1u << (31 - k))) && rel[k] >= kDoubt) return false;
+    return true;
+}
+
 struct Hit {
     bool ok = false;
     double score = 0;          // soft correlation with the pattern, rad/sample per symbol
     double mean = 0;           // the carrier offset: mean over the pattern, rad/sample
     int pol = 1;               // +1 as defined (1 = lower frequency), -1 inverted
     uint16_t code = 0;         // FLEX: the sync code
+    int var = 0;               // the symbol period variant the pattern matched (kScale)
+    double scale = 1;          // the symbol period over the nominal one
     int64_t at = 0;            // sample index of the end of the pattern
     double ts = 0;             // tone-energy correlation with the pattern, -1 .. 1 (0: not computed)
 };
@@ -173,11 +201,16 @@ struct PagerReceiver::Impl {
     double afcHz = 0, afcEst = 0, afcPhase = 0, afcLast = 0;
     cf32 afcPrev = cf32(0, 0);
     double afcPow = 0, afcPow2 = 0, afcDisc = 0; int afcN = 0;
+    // the smoothed frequency's extremes in this block and the one before: half way between them is the centre whatever the data (kAfcSmooth samples)
+    static constexpr int kAfcSmooth = 24;
+    double afcRun[kAfcSmooth] = {}, afcSum = 0, afcHi = -1e9, afcLo = 1e9, afcHiLast = -1e9, afcLoLast = 1e9;
+    int afcAt = 0;
     std::deque<double> afcBlocks;
     std::vector<cf32> afcBuf;
 
     // five-tone selective calls on the discriminator audio (setSelcall)
     std::atomic<bool> selOn{false};
+    std::atomic<uint32_t> selStdMask{0xFFFFFFFFu};   // setSelcallStandards
     SeqToneDecoder selDec;
     dmr::Fir<float> sel8;
     std::vector<float> selIn, selOut;
@@ -200,16 +233,22 @@ struct PagerReceiver::Impl {
 
     // searchers
     struct Pat { double sps; int w; int off[32]; };
-    Pat pat[3];                            // POCSAG
-    Pat flexPat;                           // FLEX sync 1 (1600 baud)
+    // the figure of merit that places a sync hit in time (the tone correlation of a POCSAG hit when tone chips are on, else the soft score)
+    double hitKey(const Hit& c, int h) const { return toneChips && h != 3 ? c.ts : c.score; }
+    Pat pat[3][kVar];                      // POCSAG, per symbol period variant
+    Pat flexPat[kVar];                     // FLEX sync 1 (1600 baud)
+    double lockScale = 1;                  // the symbol period variant of this lock
     // peak search
-    int peakH = -1; Hit best; int hold = 0;
+    int peakH = -1; int hold = 0, tail = 0;
+    Hit best[kVar];                        // per symbol period variant: its hit and the largest soft score it reached
+    double top[kVar] = {};
     // lock
     bool locked = false;
     int lockH = -1;                        // 0 to 2 POCSAG, 3 FLEX
     int pol = 1;
     double m = 0, amp = 1;                 // symbol centre (carrier offset) and outer amplitude, rad/sample
     double tNext = 0, sps = 0; int w = 0, delta = 1;
+    double periodFix = 0;                  // correction of sps by the timing loop, as a fraction (0 for a transmitter at the nominal period)
     bool rebased = false;
     int speed = 0;
     // POCSAG
@@ -225,7 +264,11 @@ struct PagerReceiver::Impl {
     float wordRel[32] = {};                // the reliability of each bit of curWord, relative to the outer amplitude
     bool firstBatch = false;               // the batch after a searched sync: held until enough of its words are valid
     uint32_t held[16] = {};
-    int heldValid = 0;
+    // of the batch being read: words valid by the hard decisions alone (the soft repair makes noise look valid too), words softValid() accepts, and
+    // the sum of the bits' reliabilities
+    int heldValid = 0, heldSoft = 0;
+    double heldRel = 0;
+    bool provenBatch() const { return heldValid >= kFirstBatchValid || (toneOk && heldRel >= kProvenTone * 512 && heldValid + heldSoft >= kProvenSum); }
     std::vector<float> fr[4];              // FLEX: the same for every bit of the phases in fb
     // FLEX
     int stage = 0, cnt = 0; uint32_t acc = 0;
@@ -249,13 +292,19 @@ struct PagerReceiver::Impl {
         // searchers
         for (int i = 0; i < 3; i++) {
             const double baud = i == 0 ? 512 : (i == 1 ? 1200 : 2400);
-            pat[i].sps = kWork / baud;
-            pat[i].w = (int)std::lround(pat[i].sps);
-            for (int k = 0; k < 32; k++) pat[i].off[k] = (int)std::lround((31 - k) * pat[i].sps);
+            for (int v = 0; v < kVar; v++) {
+                Pat& P = pat[i][v];
+                P.sps = kWork / baud * kScale[v];
+                P.w = (int)std::lround(P.sps);
+                for (int k = 0; k < 32; k++) P.off[k] = (int)std::lround((31 - k) * P.sps);
+            }
         }
-        flexPat.sps = kWork / 1600.0;
-        flexPat.w = 30;
-        for (int k = 0; k < 32; k++) flexPat.off[k] = (31 - k) * 30;
+        for (int v = 0; v < kVar; v++) {
+            Pat& P = flexPat[v];
+            P.sps = 30.0 * kScale[v];
+            P.w = (int)std::lround(P.sps);
+            for (int k = 0; k < 32; k++) P.off[k] = (int)std::lround((31 - k) * P.sps);
+        }
     }
 
     void resetState() {
@@ -272,6 +321,7 @@ struct PagerReceiver::Impl {
         stages.clear();
         offPhase = 0;
         afcHz = afcEst = afcPhase = afcLast = 0; afcPrev = cf32(0, 0); afcPow = afcPow2 = afcDisc = 0; afcN = 0; afcBlocks.clear();
+        std::fill(std::begin(afcRun), std::end(afcRun), 0.0); afcSum = 0; afcAt = 0; afcHi = afcHiLast = -1e9; afcLo = afcLoLast = 1e9;
         if (r >= pagerTuning().minSampleRate - 1 || (r >= kMinWideRate - 1 && wideIn)) {
             const int d = pickDecimation(r);
             double rr = r;
@@ -297,7 +347,7 @@ struct PagerReceiver::Impl {
         toneChips = toneChipsOn.load();
         std::fill(ring.begin(), ring.end(), 0.0);
         blkPow = 0; blkN = 0; noiseFloor = 0; snrEma = 0; sigHold = 0; haveFloor = false;
-        peakH = -1; locked = false; lockH = -1; hold = 0;
+        peakH = -1; locked = false; lockH = -1; hold = tail = 0;
         parser.reset();
         parser.combine = combineOn.load();
         {
@@ -508,9 +558,9 @@ struct PagerReceiver::Impl {
     }
 
     // POCSAG sync word at baud index h
-    Hit evalPocsag(int h) const {
+    Hit evalPocsag(int h, int vr) const {
         Hit r;
-        const Pat& P = pat[h];
+        const Pat& P = pat[h][vr];
         if (cur < P.off[0] + P.w + 1) return r;
         double x[32], mean = 0;
         const double inv = 1.0 / P.w;
@@ -538,15 +588,15 @@ struct PagerReceiver::Impl {
             const int mmEff = std::min(mism, 32 - mism);
             if (mmEff > 2 && r.ts < kToneSyncMin + kToneSyncSlope * (double)mmEff) return r;
         }
-        r.ok = true; r.score = score; r.mean = mean; r.pol = pl; r.at = cur;
+        r.ok = true; r.score = score; r.mean = mean; r.pol = pl; r.at = cur; r.var = vr;
         return r;
     }
 
     // FLEX: the marker in the middle of sync 1, then the sync code before it
-    Hit evalFlex() const {
+    Hit evalFlex(int vr) const {
         Hit r;
-        const Pat& P = flexPat;
-        if (cur < P.off[0] + P.w + 16 * 30 + 1) return r;
+        const Pat& P = flexPat[vr];
+        if (cur < P.off[0] + P.w + 16 * (int64_t)std::lround(P.sps) + 1) return r;
         double x[32], mean = 0;
         const double inv = 1.0 / P.w;
         for (int k = 0; k < 32; k++) {
@@ -568,21 +618,64 @@ struct PagerReceiver::Impl {
         // the 16 symbols before the marker are the sync code
         uint32_t code = 0;
         for (int j = 0; j < 16; j++) {
-            const int64_t idx = cur - (int64_t)(32 + 15 - j) * 30;
-            const double xv = v(idx, 30);
+            const int64_t idx = cur - (int64_t)std::lround((32 + 15 - j) * P.sps);
+            const double xv = v(idx, P.w);
             code = (code << 1) | ((pl > 0 ? xv < mean : xv > mean) ? 1u : 0u);
         }
         if (!pager::flexModeForCode((uint16_t)code, 3)) return r;
-        r.ok = true; r.score = score; r.mean = mean; r.pol = pl; r.code = (uint16_t)code; r.at = cur;
+        r.ts = toneSync(P, pager::kFlexMarker, pl, cur, mean, score);
+        r.ok = true; r.score = score; r.mean = mean; r.pol = pl; r.code = (uint16_t)code; r.at = cur; r.var = vr;
         return r;
     }
 
+    int holdFor(int h) const { return (int)std::ceil((h == 3 ? 30.0 : pat[h][kNomVar].sps) * 0.6); }
+    void keep(const Hit& c, int h) {
+        if (!c.ok) return;
+        Hit& b = best[c.var];
+        if (!b.ok || hitKey(c, h) > hitKey(b, h)) b = c;
+        top[c.var] = std::max(top[c.var], c.score);
+    }
+    // The symbol period between the variants: the score falls in proportion to the period error, so the two neighbours of the best variant
+    // give the period between them.
+    double between(int b) const {
+        const int c = std::max(1, std::min(kVar - 2, b));   // at the end of the range: from the variant inside it
+        if (!best[c - 1].ok || !best[c].ok || !best[c + 1].ok) return kScale[b];
+        const double fall = top[c] - std::min(top[c - 1], top[c + 1]);
+        return fall > 0 ? kScale[c] + 0.01 * std::max(-1.0, std::min(1.0, 0.5 * (top[c + 1] - top[c - 1]) / fall)) : kScale[b];
+    }
+    // The symbol period of this transmitter. A clean sync word: the best match. In noise: the nominal one unless another matches clearly better.
+    // The score is an amplitude that every click of a weak signal moves, so there the tones must match the other period better as well.
+    Hit pickVariant(int h) const {
+        int b = kNomVar;
+        bool clean = false;
+        for (const Hit& c : best) clean = clean || (c.ok && c.ts >= kCleanTs[h]);
+        double least = best[kNomVar].ok ? top[kNomVar] * (clean ? 1.0 : kVarGain) : 0.0;
+        for (int k = 0; k < kVar; k++)
+            if (k != kNomVar && best[k].ok && top[k] > least && (clean || !best[kNomVar].ok || best[k].ts >= best[kNomVar].ts)) { least = top[k]; b = k; }
+        Hit r = best[b];
+        r.scale = clean || b != kNomVar ? between(b) : 1.0;
+        return r;
+    }
+
+    void lockOnBest() { const int h = peakH; peakH = -1; startLock(h, pickVariant(h)); }
+
     void step() {
         if (locked) { advance(); return; }
+        if (peakH >= 0 && hold <= 0) {
+            for (int vr = kNomVar + 1; vr < kVar; vr++) keep(evalPocsag(peakH, vr), peakH);
+            if (--tail <= 0) lockOnBest();
+            return;
+        }
         if (peakH >= 0) {
-            const Hit h = peakH == 3 ? evalFlex() : evalPocsag(peakH);
-            if (h.ok && (toneChips && peakH != 3 ? h.ts > best.ts : h.score > best.score)) best = h;
-            if (--hold <= 0) { const int hh = peakH; peakH = -1; startLock(hh, best); }
+            for (int vr = 0; vr < kVar; vr++) {
+                const Hit c = peakH == 3 ? evalFlex(vr) : evalPocsag(peakH, vr);
+                if (c.ok && vr == kNomVar && !best[kNomVar].ok) hold = holdFor(peakH);   // the nominal period gets its whole search window
+                keep(c, peakH);
+            }
+            if (--hold <= 0) {
+                tail = peakH == 3 ? 0 : (int)std::ceil(pat[peakH][kNomVar].sps * kSlowTail);   // FLEX starts its search at any of the periods
+                if (tail <= 0) lockOnBest();
+            }
             return;
         }
         if (cur < 4000) return;
@@ -591,10 +684,19 @@ struct PagerReceiver::Impl {
         for (int h = 0; h < 4; h++) {
             if (!(pm & (h == 3 ? 2 : 1))) continue;   // that protocol is off: do not look for its sync
             if (h < 3 && !(bm & (1 << h))) continue;
-            const Hit r = h == 3 ? evalFlex() : evalPocsag(h);
-            if (!r.ok) continue;
-            peakH = h; best = r;
-            hold = (int)std::ceil((h == 3 ? 30.0 : pat[h].sps) * 0.6);
+            // a POCSAG word is found at the nominal period even with 2 % of baud error; the FLEX sync code, 47 symbols back, is not
+            bool any = false;
+            for (int vr = 0; vr < kVar; vr++) {
+                if (h < 3 && vr != kNomVar) continue;
+                const Hit c = h == 3 ? evalFlex(vr) : evalPocsag(h, vr);
+                if (!c.ok) continue;
+                if (!any) for (int k = 0; k < kVar; k++) { best[k] = Hit(); top[k] = 0; }
+                any = true;
+                keep(c, h);
+            }
+            if (!any) continue;
+            peakH = h;
+            hold = holdFor(h);
             return;
         }
     }
@@ -612,13 +714,20 @@ struct PagerReceiver::Impl {
             afcPrev = y;
             afcPow += (double)std::norm(y);
             afcPow2 += (double)std::norm(y) * (double)std::norm(y);
-            if (z != cf32(0, 0)) afcDisc += std::atan2(z.imag(), z.real());
+            const double step1 = z != cf32(0, 0) ? std::atan2(z.imag(), z.real()) : 0.0;
+            afcDisc += step1;
+            afcSum += step1 - afcRun[afcAt];
+            afcRun[afcAt] = step1;
+            if (++afcAt == kAfcSmooth) afcAt = 0;
+            afcHi = std::max(afcHi, afcSum); afcLo = std::min(afcLo, afcSum);
             if (++afcN < 960) continue;
             const double p = afcPow / afcN, f = afcDisc / afcN * kMidRate / (2 * kPi);
             // a carrier: well above the noise floor, or (before a floor is known: a recording that starts in a transmission) an almost
             // constant envelope, which FM has and noise has not (power spread 1 for noise, near 0 for a strong carrier)
             const double spread = p > 0 ? afcPow2 / afcN / (p * p) - 1 : 1;
             afcPow = afcPow2 = afcDisc = 0; afcN = 0;
+            const double mid = 0.5 * (std::max(afcHi, afcHiLast) + std::min(afcLo, afcLoLast)) / kAfcSmooth * kMidRate / (2 * kPi);
+            afcHiLast = afcHi; afcLoLast = afcLo; afcHi = -1e9; afcLo = 1e9;
             afcBlocks.push_back(p);
             if (afcBlocks.size() > 300) afcBlocks.pop_front();
             bool carrier = spread < 0.15;
@@ -628,11 +737,14 @@ struct PagerReceiver::Impl {
                 carrier = carrier || p > 6 * v[v.size() / 10];
             }
             if (locked || !carrier) { afcLast = 0; continue; }
-            // fast while far off (two blocks in a row agree), slowly once close; an error below 2 kHz is left to the searchers
-            const bool farBy = std::fabs(f) > 2000 && std::fabs(afcLast) > 2000 && f * afcLast > 0;
+            // fast while far off (two blocks in a row agree), slowly once close; an error below 1 kHz is left to the searchers. FLEX's four-level
+            // frames need the carrier inside the channel filter's flat part: at +-3 kHz the filter edge already distorts the outer tone (kAfcOn)
+            // The mean follows the data as well: a block is five symbols at 512 baud, and the sync word's run of ones alone reads as kilohertz.
+            // So the centre between the two tones must be off too, or the correction jumps in the middle of the sync word.
+            const bool farBy = std::fabs(f) > 1500 && std::fabs(afcLast) > 1500 && f * afcLast > 0 && std::fabs(mid) > 1500 && mid * f > 0;
             afcEst = std::max(-30000.0, std::min(30000.0, afcEst + (farBy ? 0.7 : 0.05) * (afcHz + f - afcEst)));
             afcLast = f;
-            if (std::fabs(afcEst) > 3000) afcHz = afcEst; else if (std::fabs(afcEst) < 1500) afcHz = 0;
+            if (std::fabs(afcEst) > kAfcOn) afcHz = afcEst; else if (std::fabs(afcEst) < kAfcOff) afcHz = 0;
             w = -2 * kPi * afcHz / kMidRate;
         }
         return afcBuf.data();
@@ -642,7 +754,7 @@ struct PagerReceiver::Impl {
     // word are known: a grid search over the centre and the deviation for the pair that puts the most energy on the expected tones (and the least on the
     // other ones) over the whole word.
     void refineTones(int h, const Hit& hit) {
-        const Pat& P = h < 3 ? pat[h] : flexPat;
+        const Pat& P = h < 3 ? pat[h][hit.var] : flexPat[hit.var];
         const uint32_t word = h < 3 ? pager::kPocsagSync : pager::kFlexMarker;
         const int win = P.w;
         if (win < 4 || hit.at < P.off[0] + win + 2) return;
@@ -687,18 +799,21 @@ struct PagerReceiver::Impl {
         tel.cfoHz = m * kWork / (2 * kPi) + afcHz;
         parser.reset();
         wi = bi = 0; curWord = 0; inSync = false;
-        firstBatch = true; heldValid = 0;
+        firstBatch = true; heldValid = heldSoft = 0; heldRel = 0;
         stage = 0; cnt = 0; acc = 0;
         lockStart = cur;
         if (h < 3) {
             speed = h == 0 ? kPocsag512 : (h == 1 ? kPocsag1200 : kPocsag2400);
-            sps = pat[h].sps; w = pat[h].w;
+            lockScale = hit.scale;
+            sps = kWork / (h == 0 ? 512.0 : h == 1 ? 1200.0 : 2400.0) * lockScale; w = (int)std::lround(sps);
         } else {
             fmode = pager::flexModeForCode(hit.code, 3);
             speed = fmode->speed;
-            sps = 30; w = 30;
+            lockScale = hit.scale;
+            sps = 30 * lockScale; w = (int)std::lround(sps);
         }
         delta = std::max(1, (int)std::lround(sps / 4));
+        periodFix = 0;
         tNext = (double)hit.at + sps;
     }
 
@@ -724,11 +839,12 @@ struct PagerReceiver::Impl {
             xDisc = xd;
             const double e = (std::fabs(v(idx + delta, w) - m) - std::fabs(v(idx - delta, w) - m)) / std::max(amp, 0.05);
             const double adj = std::max(-1.0, std::min(1.0, kTimingGain * e * sps * 0.5));
+            if (lockScale != 1) periodFix = std::max(-kPeriodMax, std::min(kPeriodMax, periodFix + kPeriodGain * std::max(-1.0, std::min(1.0, e))));
             const double tCur = tNext;
             rebased = false;
             symbol(x, tCur);
             if (!locked) return;
-            if (!rebased) tNext = tCur + sps + adj;
+            if (!rebased) tNext = tCur + sps * (1 + periodFix) + adj;
         }
     }
 
@@ -753,9 +869,15 @@ struct PagerReceiver::Impl {
             const bool good = parser.ok + parser.fixed > 0;
             if (good) { addCounts(speed, parser.ok, parser.fixed, parser.failed); heard(speed); }
             parser.ok = parser.fixed = parser.failed = 0;
-            if (popcount32(curWord ^ pager::kPocsagSync) <= 4 && good) { inSync = false; wi = 0; }
+            // a sync word in its place after a batch that proved itself may have more wrong bits than one that stands alone
+            if (popcount32(curWord ^ pager::kPocsagSync) <= (provenBatch() ? 7 : 4) && good) { inSync = false; wi = 0; heldValid = heldSoft = 0; heldRel = 0; }
             else { parser.flush(tmp); emit(tmp, speed, false); locked = false; lockH = -1; lastLockEnd = cur; }
         } else {
+            if (pager::correctWord(curWord).ok) heldValid++;
+            if (toneOk) {
+                if (softValid(curWord, wordRel)) heldSoft++;
+                for (float r : wordRel) heldRel += r;
+            }
             uint32_t wd = chaseWord(curWord, wordRel, kDoubtText);
             // a soft repair may complete a message or an idle word, never start a page: a wrong address is a page that was never sent
             if (wd != curWord && pager::pocsagClassify(wd).kind == pager::PocsagWord::Address) wd = curWord;
@@ -763,11 +885,10 @@ struct PagerReceiver::Impl {
                 // The batch after a sync the search found is held back until it proves itself: a sync in noise is rare but the BCH repair
                 // accepts a quarter of random words, which made pages out of nothing. A real batch has most of its words valid.
                 held[wi] = wd;
-                if (pager::correctWord(curWord).ok) heldValid++;   // the hard decisions alone: the soft repair makes noise look valid too
                 if (++wi < 16) return;
                 inSync = true;
                 firstBatch = false;
-                if (heldValid < kFirstBatchValid) { parser.reset(); parser.ok = parser.fixed = parser.failed = 0; locked = false; lockH = -1; return; }
+                if (!provenBatch()) { parser.reset(); parser.ok = parser.fixed = parser.failed = 0; locked = false; lockH = -1; return; }
                 for (int k = 0; k < 16; k++) { parser.word(held[k], k, tmp); if (!tmp.empty()) emit(tmp, speed, false); }
                 return;
             }
@@ -802,7 +923,7 @@ struct PagerReceiver::Impl {
             }
             frameCycle = cycle; frameNo = frame;
             // sync 2 follows at the data rate
-            sps = kWork / fmode->baud; w = (int)std::lround(sps);
+            sps = kWork / fmode->baud * lockScale; w = (int)std::lround(sps);
             delta = std::max(1, (int)std::lround(sps / 4));
             tNext = tCur + sps; rebased = true;
             stage = 3; cnt = 0; sx = sa = 0; sn = 0;
@@ -879,7 +1000,19 @@ struct PagerReceiver::Impl {
             }
             for (int i = 0; i < pager::kFlexPhaseWords; i++) {
                 const bool addr = i == 0 || (i >= aoff && i < voff);
-                const uint32_t fixedW = chaseWord(words[i], rels[i], addr ? kDoubt : kDoubtText);
+                uint32_t fixedW = chaseWord(words[i], rels[i], addr ? kDoubt : kDoubtText);
+                if (addr && i != 0 && fixedW == words[i]) {
+                    // The plain repair of an address word is held to the same rule as the soft one: a confident bit is never overruled. At 0 dB a
+                    // word with four wrong bits is "repaired" to another valid word, which is a page that was never sent; the word is given up.
+                    const pager::Fixed f = pager::correctWord(fixedW);
+                    if (f.ok && f.bits > 0) {
+                        const uint32_t e = fixedW ^ pager::encodeWord(f.data);
+                        bool sure = false;
+                        for (int k = 0; k < 32; k++) if ((e & (1u << (31 - k))) && rels[i][k] >= kDoubt) sure = true;
+                        if (sure)
+                            for (uint32_t pat = 0x2B; pat < (1u << 31); pat <<= 1) if (!pager::correctWord(fixedW ^ pat).ok) { fixedW ^= pat; break; }
+                    }
+                }
                 if (fixedW != words[i])
                     for (int j = 0; j < 32; j++) fb[p][(size_t)((i / 8) * 256 + j * 8 + i % 8)] = (uint8_t)((fixedW >> (31 - j)) & 1u);
             }
@@ -915,6 +1048,9 @@ struct PagerReceiver::Impl {
         if (!selOut.empty()) selDec.feed(selOut.data(), selOut.size());
     }
     void emitSelcall(const SeqCall& c) {
+        const uint32_t m = selStdMask.load(std::memory_order_relaxed);
+        for (int i = 0; i < tones::kSeqSetN && i < 32; i++)
+            if (c.standard == tones::kSeqSets[i].name && !(m & (1u << i))) return;   // a standard the user turned off
         PagerMessage pm;
         pm.selcall = true;
         pm.selStd = c.standard;
@@ -1098,6 +1234,8 @@ void PagerReceiver::setCombineCopies(bool on) { p_->combineOn = on; }
 bool PagerReceiver::combineCopies() const { return p_->combineOn; }
 void PagerReceiver::setSelcall(bool on) { p_->selOn = on; }
 bool PagerReceiver::selcall() const { return p_->selOn; }
+void PagerReceiver::setSelcallStandards(uint32_t mask) { p_->selStdMask = mask; }
+uint32_t PagerReceiver::selcallStandards() const { return p_->selStdMask; }
 void PagerReceiver::setPocsagBauds(int mask) { p_->pocsagBaudMask = mask & 7; }
 void PagerReceiver::setPocsagSecondPath(bool on) { p_->pocsagSecond = on; }
 bool PagerReceiver::pocsagSecondPath() const { return p_->pocsagSecond.load(); }

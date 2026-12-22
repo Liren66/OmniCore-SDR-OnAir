@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The passive radar window (View > Passive radar): aircraft from the echoes of a broadcast transmitter, with a reference and a surveillance
+// The passive radar window (Analyse > Passive radar): aircraft from the echoes of a broadcast transmitter, with a reference and a surveillance
 // channel. Sources: a built-in simulator with synthetic targets (demo), a two-channel cf32 recording, or two single-channel recordings.
 // Shows the range-Doppler map, a Doppler-time waterfall, the tracks and a local map with the bistatic range ellipses around the illuminator
 // and the receiver. Nothing here talks to a radio: see docs/passive-radar.md for what is and is not verified.
 #include "../app.h"
+#include "../ui/typography.h"
 #include "../ui/scale.h"
 #include "dect2/common/diag.h"
 #include "dect2/radar/passive.h"
@@ -61,6 +62,11 @@ std::string illString() {
     for (const Illuminator& i : S.ill) { snprintf(b, sizeof b, "%s|%.6f|%.6f|%.4f;", i.name.c_str(), i.lat, i.lon, i.mhz); s += b; }
     return s;
 }
+// typed, saved or loaded: a latitude past a pole is held there and a longitude is wrapped, so the map never gets an absurd position
+void tidyTx() {
+    S.txLat = std::isfinite(S.txLat) ? std::clamp(S.txLat, -90.0, 90.0) : 0.0;
+    S.txLon = std::isfinite(S.txLon) ? std::remainder(S.txLon, 360.0) : 0.0;
+}
 void load() {
     if (S.loaded) return;
     S.loaded = true;
@@ -69,6 +75,7 @@ void load() {
     S.mhz = (float)p.getD("prMhz", 98.0); S.taps = std::clamp((int)p.getI("prTaps", 12), 4, 32);
     S.lockTuned = p.getB("prLock", false); S.nlms = p.getB("prNlms", false);
     S.txLat = p.getD("prTxLat", 0); S.txLon = p.getD("prTxLon", 0); S.txSet = p.getB("prTxSet", false);
+    tidyTx();
     const std::string c = p.getS("prIll", "");
     size_t pos = 0;
     while (pos < c.size()) {
@@ -206,7 +213,7 @@ void localMap(float w, float h) {
     ext = std::min(ext, 300e3);
     const float s = (float)(std::min(w, h) / 2 / ext);
     const ImVec2 c(p0.x + w / 2, p0.y + h / 2);
-    auto xy = [&](LatLon p) { double dl2 = p.lon - rx.lon; while (dl2 > 180) dl2 -= 360; while (dl2 < -180) dl2 += 360; return ImVec2(c.x + (float)(dl2 * mE) * s, c.y - (float)((p.lat - rx.lat) * mN) * s); };
+    auto xy = [&](LatLon p) { const double dl2 = std::remainder(p.lon - rx.lon, 360.0); return ImVec2(c.x + (float)(dl2 * mE) * s, c.y - (float)((p.lat - rx.lat) * mN) * s); };
     for (int i = 1; i <= 2; i++) dl->AddCircle(c, (float)(ext * i / 2 * s), IM_COL32(50, 54, 58, 255), 48);
     dl->AddText(ImVec2(p0.x + 4, p0.y + 2), IM_COL32(220, 222, 224, 255), "N");
     int idx = 0;
@@ -241,7 +248,7 @@ void illuminatorSection() {
     }
     ImGui::SetNextItemWidth(120 * gUi); ch |= ImGui::InputDouble(tr("Latitude"), &S.txLat, 0, 0, "%.5f");
     ImGui::SetNextItemWidth(120 * gUi); ch |= ImGui::InputDouble(tr("Longitude"), &S.txLon, 0, 0, "%.5f");
-    if (ch) S.txSet = std::fabs(S.txLat) > 1e-6 || std::fabs(S.txLon) > 1e-6;
+    if (ch) { tidyTx(); S.txSet = std::fabs(S.txLat) > 1e-6 || std::fabs(S.txLon) > 1e-6; }
     ImGui::SetNextItemWidth(140 * gUi); ImGui::InputText(tr("Name"), S.name, sizeof S.name);
     ImGui::SameLine();
     if (ImGui::Button(tr("Save")) && S.name[0] && S.txSet) {
@@ -327,8 +334,8 @@ void windowPanel(App& a) {
         ImGui::EndTable();
     }
     localMap(ImGui::GetContentRegionAvail().x - 4 * gUi, 220 * gUi);
-    if (ImGui::CollapsingHeader(trw("Illuminator"), ImGuiTreeNodeFlags_DefaultOpen)) illuminatorSection();
-    if (ImGui::CollapsingHeader(trw("Processing"))) {
+    if (typo::collapsingHeader(trw("Illuminator"), ImGuiTreeNodeFlags_DefaultOpen)) illuminatorSection();
+    if (typo::collapsingHeader(trw("Processing"))) {
         bool pc = false;
         ImGui::SetNextItemWidth(80 * gUi); pc |= ImGui::InputInt(tr("Cancellation taps"), &S.taps); S.taps = std::clamp(S.taps, 4, 32);
         pc |= ImGui::Checkbox(tr("NLMS instead of ECA"), &S.nlms);
@@ -336,7 +343,7 @@ void windowPanel(App& a) {
         if (pc) { rebuild = true; save(); build(a); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Targets closer than the tap count in range samples are hidden by the cancellation."));
     }
-    if (S.src == SrcSim && ImGui::CollapsingHeader(trw("Simulator"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (S.src == SrcSim && typo::collapsingHeader(trw("Simulator"), ImGuiTreeNodeFlags_DefaultOpen)) {
         bool sc = false;
         ImGui::SetNextItemWidth(160 * gUi); sc |= ImGui::SliderFloat(tr("Target range (km)"), &S.simRangeKm, 25, 65, "%.0f");
         ImGui::SetNextItemWidth(160 * gUi); sc |= ImGui::SliderFloat(tr("Range rate (m/s)"), &S.simRate, -300, 300, "%.0f");

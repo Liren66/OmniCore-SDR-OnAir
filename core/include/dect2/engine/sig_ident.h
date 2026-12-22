@@ -121,6 +121,10 @@ struct Options {
 };
 
 Result identify(const cf32* x, size_t n, double rateHz, const Options& o = Options());
+// identify() of the same samples for each of several Options with the same region (loHz / hiHz), e.g. without and with the frequency: the
+// measurement is made once and only the ranking once per Options. Each result equals identify()'s for its Options; its ms is the shared
+// measurement plus its own ranking, what identify() alone takes. Options with different regions are each measured on their own.
+std::vector<Result> identifyEach(const cf32* x, size_t n, double rateHz, const std::vector<Options>& os);
 
 // How long to capture at a sample rate: 0.6 s, longer when the rate is low (sparse bursts need more time and it costs little), at most 2 s and
 // 3 M samples. The app's capture and the test use the same rule.
@@ -164,7 +168,7 @@ public:
     struct Found { Region region; Result res; };
     bool resultAll(std::vector<Found>& out, uint64_t& seq) const;
     double regionCentre() const;   // the centreOffHz of the last start()
-    // Signal Lab (Tools > Signal Lab): with keepSamples(true) the samples of the last single-signal capture are kept after it was
+    // Signal Lab (Analyse > Signal Lab): with keepSamples(true) the samples of the last single-signal capture are kept after it was
     // identified (at most 4 M samples, 32 MB), so the lab can analyse the very signal the user selected. Off by default.
     void keepSamples(bool on);
     struct Kept { std::vector<cf32> x; double rateHz = 0, centreOffHz = 0, widthHz = 0, rfHz = 0; uint64_t seq = 0; };

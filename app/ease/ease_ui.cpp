@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/exit_stop.h"
+#include "dect2/common/incognito.h"
 #include "ease_ui.h"
 #include "dect2/ease/ease.h"
 #include "dect2/engine/mode_tuning.h"
@@ -24,6 +26,7 @@
 #include <map>
 #include <memory>
 #include "dect2/common/diag.h"
+#include "dect2/common/thread_name.h"
 
 namespace easeui {
 
@@ -105,12 +108,13 @@ std::string readAll(const std::string& path) {
 }
 bool writeAll(const std::string& path, const std::string& data) {
     std::error_code ec; fs::create_directories(fs::u8path(path).parent_path(), ec);
-    std::ofstream o(fs::u8path(path), std::ios::binary | std::ios::trunc);
+    dect2::SaveStream o(fs::u8path(path), std::ios::binary | std::ios::trunc);
     o << data; return (bool)o;
 }
 // Open Repeater download on request: the user's own API key, 30 requests a day per key, so one request per click (up to 3 pages) and a cache
-struct OrJob { std::atomic<bool> busy{false}; std::mutex mu; std::string result, err; bool done = false; std::thread th; };
+struct OrJob { std::atomic<bool> busy{false}; std::mutex mu; std::string result, err; bool done = false; dect2::StaticThread th; };
 OrJob gOr;
+const dect2::exitstop::AtExit gStop([] { if (gOr.th.joinable()) gOr.th.join(); });
 char gKey[96] = {};
 bool gKeyLoaded = false;
 std::string cachedStamp() {
@@ -128,12 +132,11 @@ void orStart(double lat, double lon, std::string key) {
     gOr.th = std::thread([lat, lon, key] {
         std::string all = "[", err;
         const int limit = 100; int total = 0;
-        std::atomic<bool> never{false};
         for (int page = 1; page <= 3; page++) {
             std::string body;
             const int rc = dect2::curlRun({"-sS", "-L", "--max-time", "30", "--max-filesize", "4000000", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https",
                                            "-H", "X-API-Key: " + key, "-H", "Accept: application/json", "-w", "\n%{http_code}",
-                                           dect2::ease::openRepeaterSearchUrl(lat, lon, 300, page, limit)}, &body, never);
+                                           dect2::ease::openRepeaterSearchUrl(lat, lon, 300, page, limit)}, &body, dect2::exitstop::quitting());
             const size_t nl = body.rfind('\n');
             const std::string code = nl == std::string::npos ? "" : body.substr(nl + 1);
             if (nl != std::string::npos) body.resize(nl);
@@ -209,7 +212,7 @@ void repeaterPicker(App& a, const char* mode) {
         if (!p.empty() && repRead(p)) {
             std::error_code ec;
             fs::create_directories(fs::u8path(plat::dataDir() + "/repeaters"), ec);
-            fs::copy_file(fs::u8path(p), fs::u8path(repPath()), fs::copy_options::overwrite_existing, ec);
+            dect2::saveCopyFile(fs::u8path(p), fs::u8path(repPath()), fs::copy_options::overwrite_existing, ec);
         }
     }
     ImGui::SameLine();
@@ -219,7 +222,7 @@ void repeaterPicker(App& a, const char* mode) {
         ImGui::BeginDisabled(busy || !have || !gKey[0]);
         if (ImGui::SmallButton(busy ? tr("Downloading...") : tr("Download from Open Repeater"))) { orStart(la, lo, gKey); }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (View > Map) and the key below."));
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Downloads the repeaters within 300 km of your position from openrepeater.org (CC0 data) with your own API key (free account, 30 requests a day), and keeps a copy on this computer. Needs your position (Decode > Map) and the key below."));
         ImGui::SetNextItemWidth(260 * gUi);
         if (ImGui::InputTextWithHint("##orkey", tr("Open Repeater API key"), gKey, sizeof gKey, ImGuiInputTextFlags_Password)) writeAll(orKeyPath(), gKey);
         ImGui::TextDisabled("%s", tr("Repeater data: Open Repeater (openrepeater.org), CC0. Your key and the list stay on this computer; nothing is bundled."));
@@ -230,7 +233,7 @@ void repeaterPicker(App& a, const char* mode) {
         ImGui::TextDisabled("%s", tr("OnAir SDR ships no repeater list. Download one from Open Repeater with your own free API key, or export a CSV from a repeater directory you use (columns for the output frequency and the position) and import it here. It stays on this computer."));
         ImGui::PopTextWrapPos();
     } else if (!receiverLocationSet()) {
-        ImGui::TextDisabled("%s", tr("Set your position (View > Map) to see the ones near you."));
+        ImGui::TextDisabled("%s", tr("Set your position (Decode > Map) to see the ones near you."));
     } else {
         double la, lo; receiverLocation(la, lo);
         const auto nearRep = dect2::ease::nearestRepeaters(gRep.rows, mode, la, lo);
@@ -371,8 +374,12 @@ void codecNotice(App& a) {
         ImGui::TextColored(pal::warnAmber(), "%s", tr("The voice codec for this mode is not installed. Calls and data still decode, the sound stays off."));
         ImGui::PopTextWrapPos();
         const CodecHelp c = n == "NXDN" ? CodecHelp::NxdnAmbe : n.rfind("dPMR", 0) == 0 ? CodecHelp::DpmrAmbe : n == "D-STAR" ? CodecHelp::DstarAmbe : n.rfind("P25", 0) == 0 ? CodecHelp::P25Imbe : CodecHelp::DmrAmbe;
-        if (n != "TETRA") { codecHelpButton(c, tr("How to install")); ImGui::SameLine(); }
-        appcodec::discordCodecButton(true); ImGui::SameLine();
+        // each button goes to the next line when it does not fit (the last one, Hide, was cut in a narrow panel)
+        const auto bw = [](const char* l) { return ImGui::CalcTextSize(l, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x; };
+        if (n != "TETRA") codecHelpButton(c, tr("How to install"));
+        if (n != "TETRA") sameLineIf(bw(appcodec::discordCodecLabel()));
+        appcodec::discordCodecButton(true);
+        sameLineIf(bw(tr("Hide##codecnote")));
         if (ImGui::SmallButton(tr("Hide##codecnote"))) plat::prefs().setB(key.c_str(), true);
         return;
     }

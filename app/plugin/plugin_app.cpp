@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Plugins in the program: the plugin manager (View > Plugins, and the "Plugins" mode), the generic screen every plugin mode gets (status lamps, tables,
+// Plugins in the program: the plugin manager (Advanced > Plugins, and the "Plugins" mode), the generic screen every plugin mode gets (status lamps, tables,
 // plots, images, map points, log and the settings the plugin declared), and the glue to the host (core/src/plugin): discovery at start, a numbered row in
 // the mode list for every plugin mode, the IQ from the engine to the running plugin, and the automation events. docs/plugins.md explains the model.
+#include <cstdlib>
+#include "dect2/common/incognito.h"
 #include "app.h"
 #include "dect2/common/diag.h"
 #include "dect2/audio/audioout.h"
@@ -20,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include "dect2/common/version.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -158,6 +161,7 @@ const char* permLabel(uint32_t bit) {
 }
 
 void openPath(const std::string& p) {
+    if (std::getenv("DECT2_NO_EXTERNAL")) return;   // the click-through test (docs/UI-DRIVE.md)
     std::string err;
 #if defined(_WIN32)
     plat::spawnProgram("explorer.exe", {p}, err);
@@ -337,7 +341,7 @@ void drawImages(const dp::Snapshot& s) {
         if (im.format == 0) { w = (int)im.w; h = (int)im.h; px.resize((size_t)w * h); memcpy(px.data(), im.bytes.data(), px.size() * 4); }
         else {
             const std::string f = plat::cacheDir() + "/plugin-image.png";
-            FILE* fp = fopen(f.c_str(), "wb");
+            FILE* fp = dect2::saveFopen(f.c_str(), "wb");
             if (fp) { fwrite(im.bytes.data(), 1, im.bytes.size(), fp); fclose(fp); }
             if (!plat::decodeImage(f, w, h, px) || w <= 0 || h <= 0 || w > 4096 || h > 4096) continue;
         }
@@ -499,7 +503,7 @@ void managerPanel(App& a) {
 }
 
 // the manager with its two tabs: what is installed, and the Store (docs/PLUGIN-MARKETPLACE-3.9.md)
-static bool gWantStoreTab = false;   // Tools > Plugin store: open the window on the Store tab (once)
+static bool gWantStoreTab = false;   // Advanced > Plugins: open the window on the Store tab (once)
 
 void managerTabs(App& a) {
     if (!P.inited) { managerPanel(a); return; }

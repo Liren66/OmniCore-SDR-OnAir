@@ -9,7 +9,10 @@
 #include "dect2/codec/codec_registry.h"
 #include "dect2/codec/speech_codec.h"
 #include "dect2/net/remote_api.h"
+#include "dect2/sched/sched.h"
 #include <chrono>
+#include <ctime>
+#include <map>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -359,11 +362,102 @@ static void testCodecs(const char* fakeDir) {
     fs::remove_all(dir, ec);
 }
 
+// Scheduled jobs on the server (server_jobs.h): saved over the API, run with no client, recorded, put back, kept across a restart
+static void testJobs() {
+    namespace fs = std::filesystem;
+    namespace sd = dect2::sched;
+    const fs::path dir = fs::temp_directory_path() / ("onair_srv_jobs_" + std::to_string((long long)std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const std::string cfgPath = (dir / "server.conf").string();
+    auto body = [](const std::string& k, const std::string& v) { std::map<std::string, JsonVal> m; JsonVal x; x.kind = JsonVal::Str; x.str = v; m[k] = x; return m; };
+    sd::Job j;
+    j.id = "j1"; j.name = "Test job";
+    j.when.kind = sd::Schedule::Once; j.when.at = (int64_t)std::time(nullptr) + 3600;
+    j.durationSec = 60;
+    j.action.freqHz = 101e6; j.action.mode = "fm";
+    j.action.recordAudio = true; j.action.recordLog = true;
+    {
+        ConfigFile cfg;
+        cfg.set("device", "test");
+        cfg.set("mode", "fm");
+        cfg.set("rec_dir", (dir / "rec").string());
+        ServerHost host(cfg);
+        host.init();
+        std::string out;
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/save", body("job", sd::toJson({j}, sd::Settings())), out) == 503, "jobs wait for the first tick: %s", out.c_str());
+        host.supervise(cfgPath);
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/save", body("job", sd::toJson({j}, sd::Settings())), out) == 200, "a job is saved: %s", out.c_str());
+        sd::Job p = j; p.id = "p"; p.when.kind = sd::Schedule::Pass; p.when.satellite = "ISS";
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/save", body("job", sd::toJson({p}, sd::Settings())), out) == 400 && out.find("pass") != std::string::npos, "pass jobs are refused: %s", out.c_str());
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/save", body("job", "{"), out) == 400, "broken JSON is refused");
+        CHECK(host.handleExtra("GET", "/api/v1/x/jobs/save", {}, out) == 405, "POST only");
+        std::string js = host.schedulerJson();
+        std::vector<sd::Job> back;
+        sd::Settings st;
+        std::string err;
+        CHECK(sd::fromJson(js, back, st, err) && back.size() == 1 && back[0].name == "Test job" && back[0].action.freqHz == 101e6, "the list reads back: %s %s", err.c_str(), js.c_str());
+        CHECK(js.find("\"upcoming\":[{\"id\":\"j1\"") != std::string::npos, "the run is planned: %s", js.c_str());
+        CHECK(fs::exists(dir / "jobs.json"), "the jobs are stored beside the settings file");
+        double f0 = 0, g0 = 0;
+        bool run0 = true;
+        host.radioState(f0, g0, run0);
+        CHECK(!run0, "the receiver is off before the job");
+        // run it now: it tunes, starts the receiver, records sound and the decoded results
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/run", body("id", "j1"), out) == 200, "run now: %s", out.c_str());
+        double f = 0, g = 0;
+        bool running = false;
+        host.radioState(f, g, running);
+        CHECK(running && f == 101e6, "the job tuned and started the radio: %.0f %d", f, (int)running);
+        CHECK(host.schedulerJson().find("\"active\":\"j1\"") != std::string::npos, "the job is shown running");
+        for (int i = 0; i < 15; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); host.supervise(cfgPath); }
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/stop", {}, out) == 200, "stop");
+        host.radioState(f, g, running);
+        CHECK(!running && f == f0, "the radio is put back: off, %.0f", f);
+        js = host.schedulerJson();
+        std::vector<sd::RunRecord> h;
+        CHECK(sd::historyFromJson(js, h, err) && h.size() == 1 && h[0].result == sd::Result::Stopped, "the run is in the history: %s", js.c_str());
+        std::string wav, results;
+        if (!h.empty()) for (const sd::FileResult& fr : h[0].files) { if (fr.kind == "audio") wav = fr.path; if (fr.kind == "results") results = fr.path; }
+        CHECK(!wav.empty() && fs::file_size(fs::path(wav), ec) >= 44 && fs::path(wav).parent_path() == dir / "rec", "a WAV in the recordings folder: %s", wav.c_str());
+        {
+            std::ifstream w(wav, std::ios::binary);
+            char hd[4] = {};
+            w.read(hd, 4);
+            CHECK(memcmp(hd, "RIFF", 4) == 0, "the WAV has its header");
+        }
+        CHECK(!results.empty() && fs::exists(results), "the decoded results file: %s", results.c_str());
+        const int rc = host.handleExtra("POST", "/api/v1/x/jobs/result", body("file", results), out);
+        CHECK(rc == 200 ? out.find("\"panel\":{") != std::string::npos : (rc == 404 && out.find("nothing was decoded") != std::string::npos), "the run's results: %d %.200s", rc, out.c_str());
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/result", body("file", cfgPath), out) == 404, "no other file is read");
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/enable", body("id", "nope"), out) == 404, "an unknown job");
+        host.shutdown();
+    }
+    {   // a restart reads the jobs and the history back
+        ConfigFile cfg;
+        cfg.set("device", "test");
+        cfg.set("rec_dir", (dir / "rec").string());
+        ServerHost host(cfg);
+        host.init();
+        host.supervise(cfgPath);
+        const std::string js = host.schedulerJson();
+        std::vector<sd::RunRecord> hist;
+        std::string herr;
+        CHECK(js.find("\"Test job\"") != std::string::npos && sd::historyFromJson(js, hist, herr) && hist.size() == 1, "jobs and history survive a restart: %s %.300s", herr.c_str(), js.c_str());
+        std::string out;
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/delete", body("id", "j1"), out) == 200, "delete");
+        CHECK(host.handleExtra("POST", "/api/v1/x/jobs/delete", body("id", "j1"), out) == 404, "deleted once");
+        host.shutdown();
+    }
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char** argv) {
     testConfig();
     testHackrfAmp();
     testHost();
     testAutostartAndSupervision();
+    testJobs();
     testTetraPlayout();
     testCodecs(argc > 1 ? argv[1] : nullptr);   // last: it changes the codec folders of this process
     return testSummary("server_host");

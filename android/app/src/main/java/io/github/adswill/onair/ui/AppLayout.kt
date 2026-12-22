@@ -13,9 +13,9 @@ enum class WidthClass { COMPACT, MEDIUM, EXPANDED }
 
 /**
  * How the shell lays the app out:
- *  - phone portrait (COMPACT): bottom bar; spectrum on top, panels below with a draggable split;
- *  - phone landscape (short height): navigation rail, spectrum left, panels right, the header shrinks;
- *  - tablet, unfolded foldable, desktop window (MEDIUM / EXPANDED): rail, two panes (spectrum left, panels right).
+ *  - phone portrait (COMPACT): tabs along the bottom; spectrum on top, its facts below with a draggable split;
+ *  - phone landscape (short height): tabs down the side, spectrum left, panels right, the header shrinks;
+ *  - tablet, unfolded foldable, desktop window (MEDIUM / EXPANDED): the same, two panes (spectrum left, panels right).
  * A folded foldable is a phone; unfolding it re-measures and switches layout without losing state (all state is hoisted).
  */
 @Immutable

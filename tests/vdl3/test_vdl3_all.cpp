@@ -5,6 +5,7 @@
 // S2 with every phase change turned by 180 degrees, as the Annex notes), the burst bits of every burst kind, and the receiver on the test
 // signal: sample rates, carrier offsets, drift, sample rate offset, the channel off the centre, noise, an adjacent channel station, and noise
 // alone (no false bursts). Simulated signals only: no VDL Mode 3 recording exists (the system was trialled, never deployed).
+#include "dect2/dsp/quant8.h"
 #include "dect2/vdl3/vdl3_gen.h"
 #include "dect2/vdl3/vdl3_proto.h"
 #include "dect2/vdl3/vdl3_rx.h"
@@ -142,7 +143,7 @@ static RunRes runRx(double rate, double cfo, double snr, double drift, double sr
     for (size_t done = 0; done < total;) {
         const size_t n = std::min(buf.size(), total - done);
         syn->generate(buf.data(), n);
-        if (g_quant8) for (size_t i = 0; i < n; i++) { auto q = [](float x) { return std::round(std::min(127.f, std::max(-128.f, x * 128.f))) / 128.f; }; buf[i] = cf32(q(buf[i].real()), q(buf[i].imag())); }
+        if (g_quant8) for (size_t i = 0; i < n; i++) { auto q = [](float x) { return dect2::quant8(x); }; buf[i] = cf32(q(buf[i].real()), q(buf[i].imag())); }
         const auto t0 = std::chrono::steady_clock::now();
         rx.feed(buf.data(), n);
         res.cpu += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

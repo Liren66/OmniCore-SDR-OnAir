@@ -1,6 +1,6 @@
 # Wireshark output (OnAir SDR 3.8)
 
-View > Wireshark has one switch per mode. All switches are off by default. With a switch on, the mode's decoded packets go to:
+Server > Data feeds > Wireshark has one switch per mode. All switches are off by default. With a switch on, the mode's decoded packets go to:
 
 - a pcapng file in `<data folder>/wireshark/` (`<mode>-<date>-<time>.pcapng`, one file per switch-on, 1 GiB limit per file);
 - a live capture in Wireshark, through the extcap program `onair-extcap` ("OnAir: <mode>" in the interface list);

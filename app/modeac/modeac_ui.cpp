@@ -233,7 +233,7 @@ void tuner(App& a, bool& retune) {
 
 void decoder(App& a, bool&) {
     static const char* names[] = {"1 reply", "2 replies", "3 replies"};
-    ImGui::TextDisabled("SHOW AFTER"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled("Show after"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
     const int cur = std::max(1, std::min(3, M.confirm)) - 1;
     if (ImGui::BeginCombo("##macconf", names[cur])) {

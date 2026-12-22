@@ -77,12 +77,12 @@ bool passes(const dect2::ZbDevice& d) {
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: OnAir SDR never transmits, joins or answers a network. Encrypted payloads are read only with a network key you import yourself (Tools > Voice keys: protocol Zigbee, or Thread for Thread); "
+    ImGui::TextDisabled("Receive only: OnAir SDR never transmits, joins or answers a network. Encrypted payloads are read only with a network key you import yourself (Decode > Voice keys: protocol Zigbee, or Thread for Thread); "
                         "without one only frames sent in the clear are shown in full: beacons, MAC commands, headers and the few unencrypted messages. Needs a fast radio "
                         "(4 Msps or more, 2.4 GHz: not an RTL-SDR).");
     if (S.curThread)
         ImGui::TextDisabled("Thread: nearly all frames are AES-CCM encrypted at the link layer. For them the 802.15.4 header, the frame counter and the key index are shown "
-                            "and the content (6LoWPAN, IPv6, MLE, CoAP) is marked encrypted until you import your own Thread network key (Tools > Voice keys). Beacons (network name, extended PAN ID), Joiner scans (MLE Discovery) and other "
+                            "and the content (6LoWPAN, IPv6, MLE, CoAP) is marked encrypted until you import your own Thread network key (Decode > Voice keys). Beacons (network name, extended PAN ID), Joiner scans (MLE Discovery) and other "
                             "clear frames are decoded.");
     ImGui::PopTextWrapPos();
 }

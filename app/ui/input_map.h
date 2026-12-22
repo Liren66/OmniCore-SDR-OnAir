@@ -39,10 +39,16 @@ enum class Action : uint8_t {
     WfPause, Mute,
     // 4.0: the shortcuts that were written into the code, now one registry (Settings > Keyboard and mouse)
     OpenSettings, CommandPalette, ModePicker, MemoryWin, FreqDbWin, ClipsWin, ControlsWin,
-    LayoutToggle, RestoreView, DockToggle, Fullscreen, VideoOnly, IdentifyTool, UnifiedColumn,
+    RestoreView, DockToggle, Fullscreen, VideoOnly, IdentifyTool, UnifiedColumn,
     TextBigger, TextSmaller, TextReset, RecordIq,
     TvPause, TvRecord,
     HamGuide, HamWizard, HamLog, HamClearDx, HamMap, HamCq, HamAnswer, HamSpots, HamAddLog, HamFindLog,
+    // 5.2 (#806): a tuning knob or two keys that tune wherever the mouse is, with a step of their own
+    KnobUp, KnobDown, KnobStepNext, KnobStepPrev,
+    // 5.4: volume (#928), the listening filter (#930), the transmit button (#929)
+    VolUp, VolDown, FilterWider, FilterNarrower, TxPtt,
+    // 5.5 (#1000): undo / redo of the frequency, mode and settings
+    Undo, Redo,
     Count
 };
 constexpr int kActions = (int)Action::Count;
@@ -130,7 +136,6 @@ inline const Def* defs() {
         {Action::FreqDbWin, "freqdb", N_("Frequencies database"), N_("Windows"), key(ImGuiKey_F, M_Ctrl | M_Shift), S::Global, Binding(), F_Cmd},
         {Action::ClipsWin, "clips", N_("Radio clips"), N_("Windows"), key(ImGuiKey_C)},
         {Action::ControlsWin, "controls", N_("Keyboard and mouse settings"), N_("Windows"), Binding()},
-        {Action::LayoutToggle, "layout", N_("Classic or Unified layout"), N_("View"), key(ImGuiKey_L, M_Ctrl | M_Shift), S::Global, Binding(), F_Cmd},
         {Action::RestoreView, "restoreview", N_("Restore the default view"), N_("View"), key(ImGuiKey_M, M_Ctrl | M_Shift), S::Global, Binding(), F_Cmd},
         {Action::DockToggle, "dock", N_("Docking on or off"), N_("View"), key(ImGuiKey_D, M_Ctrl | M_Alt)},
         {Action::Fullscreen, "fullscreen", N_("Full screen"), N_("View"), key(ImGuiKey_F11), S::Global, key(ImGuiKey_Enter, M_Alt)},
@@ -153,6 +158,20 @@ inline const Def* defs() {
         {Action::HamSpots, "hamspots", N_("Spots tab"), N_("FT8 / FT4 / WSPR"), key(ImGuiKey_F8), S::Ham},
         {Action::HamAddLog, "hamaddlog", N_("Add a contact to the log"), N_("FT8 / FT4 / WSPR"), key(ImGuiKey_L, M_Ctrl), S::Ham},
         {Action::HamFindLog, "hamfindlog", N_("Search the log"), N_("FT8 / FT4 / WSPR"), key(ImGuiKey_F, M_Ctrl), S::Ham},
+        // 5.2 (#806): no default keys. Global, so they tune wherever the mouse is (a macro pad or a stream controller knob sends keys).
+        {Action::KnobUp, "knobup", N_("Knob: tune up by the knob step"), N_("Tuning"), Binding(), S::Global, Binding(), F_Repeat},
+        {Action::KnobDown, "knobdown", N_("Knob: tune down by the knob step"), N_("Tuning"), Binding(), S::Global, Binding(), F_Repeat},
+        {Action::KnobStepNext, "knobstepnext", N_("Knob: larger step"), N_("Tuning"), Binding()},
+        {Action::KnobStepPrev, "knobstepprev", N_("Knob: smaller step"), N_("Tuning"), Binding()},
+        // 5.4: volume and filter keys work anywhere; the transmit key only while the transmit panel is shown, and has no default key
+        {Action::VolUp, "volup", N_("Volume up"), N_("Receiver"), key(ImGuiKey_Equal), S::Global, key(ImGuiKey_KeypadAdd), F_Repeat},
+        {Action::VolDown, "voldown", N_("Volume down"), N_("Receiver"), key(ImGuiKey_Minus), S::Global, key(ImGuiKey_KeypadSubtract), F_Repeat},
+        {Action::FilterWider, "filterwide", N_("Listening filter wider (General receiver)"), N_("Receiver"), key(ImGuiKey_RightBracket), S::Global, Binding(), F_Repeat},
+        {Action::FilterNarrower, "filternarrow", N_("Listening filter narrower (General receiver)"), N_("Receiver"), key(ImGuiKey_LeftBracket), S::Global, Binding(), F_Repeat},
+        {Action::TxPtt, "txptt", N_("Transmit: the main button (hold for push to talk)"), N_("Transmit"), Binding()},
+        // 5.5 (#1000): Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y); Cmd on macOS. Not while typing: a text field keeps its own undo.
+        {Action::Undo, "undo", N_("Undo the last frequency, mode or settings change"), N_("Receiver"), key(ImGuiKey_Z, M_Ctrl), S::Global, Binding(), F_Cmd},
+        {Action::Redo, "redo", N_("Redo what was undone"), N_("Receiver"), key(ImGuiKey_Z, M_Ctrl | M_Shift), S::Global, key(ImGuiKey_Y, M_Ctrl), F_Cmd},
     };
     static_assert(sizeof d / sizeof *d == (size_t)Action::Count, "one Def per Action, in the enum's order");
     return d;
@@ -208,14 +227,13 @@ inline const char* wheelName(Wheel w) {
         default: return "";
     }
 }
-// What the wheel did before this window existed: both axes; Ctrl the frequency only; Alt both. With Shift held the plots took no wheel at all
-// (Shift+drag selects a signal, and the plot treated the whole mouse as taken), so Shift and Ctrl+Shift were "nothing".
-inline Wheel wheelDefault(Area, int combo) {
-    switch (combo) {
-        case C_Ctrl: return Wheel::ZoomFreq;
-        case C_Shift: case C_CtrlShift: return Wheel::Nothing;
-        default: return Wheel::ZoomBoth;
-    }
+// The defaults. 5.4 (#917): over the spectrum the plain wheel zooms the frequency only, so the dB range the user set stays; Ctrl zooms both
+// axes and Alt the level only. The waterfall keeps what it always did: both axes (frequency, and the time when paused), Ctrl the frequency
+// only. With Shift held the plots take no wheel (Shift+drag selects a signal), so Shift and Ctrl+Shift are "nothing".
+inline Wheel wheelDefault(Area area, int combo) {
+    if (combo == C_Shift || combo == C_CtrlShift) return Wheel::Nothing;
+    if (area == Area::Spectrum) return combo == C_Ctrl ? Wheel::ZoomBoth : combo == C_Alt ? Wheel::ZoomLevel : Wheel::ZoomFreq;
+    return combo == C_Ctrl ? Wheel::ZoomFreq : Wheel::ZoomBoth;
 }
 // Which axes a zoom action moves (the plot code asks): bit 0 frequency, bit 1 level / time
 // Steps per wheel step for a tuning action (Tune10: ten)
@@ -237,12 +255,13 @@ struct Settings {
     Binding alt[kActions];                           // the second key of each action (4.0)
     uint8_t wheel[(int)Area::Count][kCombos] = {};   // Wheel per area and modifier combination
     int stepHz = 0;                                  // 0: the mode's own step
+    int knobStepHz = 0;                              // the step of the knob keys; 0: the same as stepHz
     int wheelNotch = 1;                              // notches of the wheel per step when it tunes (1..5)
     Settings() { reset(); }
     void reset() {
         for (int i = 0; i < kActions; i++) { bind[i] = defs()[i].def; alt[i] = defs()[i].alt; }
         for (int a = 0; a < (int)Area::Count; a++) for (int c = 0; c < kCombos; c++) wheel[a][c] = (uint8_t)wheelDefault((Area)a, c);
-        stepHz = 0; wheelNotch = 1;
+        stepHz = 0; knobStepHz = 0; wheelNotch = 1;
     }
     void resetAction(int i) { bind[i] = defs()[i].def; alt[i] = defs()[i].alt; }
     Binding& slot(int i, int which) { return which ? alt[i] : bind[i]; }
@@ -259,7 +278,7 @@ struct Settings {
     }
     bool isDefault() const {
         const Settings d;
-        return keysAreDefault() && wheelIsDefault() && stepHz == d.stepHz && wheelNotch == d.wheelNotch;
+        return keysAreDefault() && wheelIsDefault() && stepHz == d.stepHz && knobStepHz == d.knobStepHz && wheelNotch == d.wheelNotch;
     }
 };
 
@@ -508,6 +527,7 @@ inline std::string exportText(const Settings& s) {
     o += "wheel.spectrum = " + saveWheel(s, Area::Spectrum) + "\n";
     o += "wheel.waterfall = " + saveWheel(s, Area::Waterfall) + "\n";
     o += "step = " + std::to_string(s.stepHz) + "\n";
+    o += "knobstep = " + std::to_string(s.knobStepHz) + "\n";
     o += "notch = " + std::to_string(s.wheelNotch) + "\n";
     return o;
 }
@@ -533,11 +553,12 @@ inline int importText(Settings& s, const std::string& text, std::vector<std::str
             if (saveWheel(r, a) == val) n++; else if (bad) { bad->push_back(line); (void)before; }
             continue;
         }
-        if (name == "step" || name == "notch") {
+        if (name == "step" || name == "knobstep" || name == "notch") {
             char* end = nullptr;
             const long v = strtol(val.c_str(), &end, 10);
             if (end == val.c_str()) { if (bad) bad->push_back(line); continue; }
             if (name == "step") r.stepHz = v >= 0 && v <= 100000000 ? (int)v : 0;
+            else if (name == "knobstep") r.knobStepHz = v >= 0 && v <= 100000000 ? (int)v : 0;
             else r.wheelNotch = (int)std::max(1L, std::min(5L, v));
             n++;
             continue;
@@ -589,6 +610,8 @@ inline double stepHzFor(const Settings& s, double ownHz) {
     const double v = s.stepHz > 0 ? s.stepHz : ownHz;
     return v >= 1 ? v : 1000.0;
 }
+// The step the knob keys use (Hz setting): its own, or the tuning step's when it has none (0 = the mode's own)
+inline int knobStepSetting(const Settings& s) { return s.knobStepHz > 0 ? s.knobStepHz : s.stepHz; }
 // The next or previous entry of stepList() from the current value (0 = the mode's own: next goes to the smallest, previous to the largest)
 inline int stepShift(int cur, int dir) {
     const std::vector<int>& l = stepList();
@@ -615,7 +638,9 @@ void editor();                                // the editor itself (the Controls
 // text field, not while a key is being recorded. repeat: a held key repeats (also when the action has F_Repeat). Plot actions are asked by
 // the plots while hovered; a global action stays quiet while a shown panel (scopeActive) has the same key.
 bool pressed(Action a, bool repeat = false);
+bool held(Action a);                          // one of the action's keys (or mouse buttons) is down now; not while typing or recording a key
 void scopeActive(Scope s);                    // a panel scope's screen is shown this frame (its keys win over global ones)
+bool scopeShown(Scope s);                     // that screen was shown this frame or the last one
 std::string shortcut(Action a);               // the user's keys for a menu or tooltip ("Ctrl+,"; Cmd on a Mac); "" when unbound
 std::string tip(const char* translated, Action a);   // a translated help text with the action's default keys replaced by the user's
 std::string exportPath();                     // the default export file in the data folder

@@ -628,12 +628,34 @@ void AtvVideo::Impl::trackLevelsOnMiss(double tL) {
     thr = 0.5 * (Tr + Br);
 }
 
+// AM video with negative modulation (the sync tip is the most carrier): the detected levels scale with the signal. A level step of a few dB (fading,
+// the radio's gain loop) moved the sync tip below the slicer's threshold, or blanking above it, so no pulse was found, the levels stayed, and the
+// line sync was lost at every step until it was searched for again. Where the missed pulse was due, the tip and blanking are measured: when both
+// changed by the same factor, the signal level changed (picture content does not do that), and the levels are scaled by it at once.
+void AtvVideo::Impl::rescaleOnMiss(double tL) {
+    if (pol < 0 || !(Br > 0) || !(Tr > Br)) return;
+    double tA, tB, bpA, bpB, fpA, fpB;
+    porches(tA, tB, bpA, bpB, fpA, fpB);
+    const double tip = meanRaw(tL + tA * spu, tL + tB * spu);
+    const double bl = blankingAt(tL, bpA, bpB, fpA, fpB);
+    if (!(tip > bl) || !(bl > 0)) return;
+    const double gT = tip / Tr, gB = bl / Br;
+    if (gT < 0.08 || gT > 12 || std::fabs(gT / gB - 1) > 0.15) return;          // not a level step: the picture, or noise
+    const double gD = (tip - bl) / (Tr - Br);
+    if (std::fabs(gD / gT - 1) > 0.25) return;                                   // the sync depth must have scaled the same way
+    if (std::fabs(gT - 1) < 0.08) return;                                        // no step: the pulse was missed for another reason
+    const double g = std::sqrt(gT * gB);
+    Tr *= g; Br *= g; Bline *= g;
+    hyst = std::max(0.1 * (Tr - Br), 1e-9);
+    thr = 0.5 * (Tr + Br);
+}
+
 void AtvVideo::Impl::processLine(const LineRec& r) {
     const double tL = r.tL;
     curNo = r.no;
     lineCount++;
     const AtvFormat& F = fmt;
-    if (!r.hadPulse && fmVideo && levelsValid && loopRunning) trackLevelsOnMiss(tL);
+    if (!r.hadPulse && levelsValid && loopRunning) { if (fmVideo) trackLevelsOnMiss(tL); else rescaleOnMiss(tL); }
     // ---- levels from this line's sync pulse and porches
     double tip = 0, bl = 0;
     if (r.hadPulse) {

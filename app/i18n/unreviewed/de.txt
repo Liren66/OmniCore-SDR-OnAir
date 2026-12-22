@@ -19,7 +19,6 @@ Audio file
 Audio input
 Author
 Auto (RBDS on odd tenths)
-Back to my list
 Bandwidth
 Bandwidth (kHz)
 Beacon
@@ -78,6 +77,7 @@ Frequency only
 Group
 Groups
 Guide
+Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.
 ICAO address
 Image (PNG / PPM)
 Image (PPM)
@@ -157,14 +157,12 @@ Send analog NFM of the audio instead of the digital test pattern
 Send analog NFM of the microphone or a file instead of the test scene
 Serial / ID
 Several Latin American countries
-Show Memory as a tab
 Sideband
 Silence
 Stars only
 Start the UDP stream first, then run the command. Whether the player shows the picture depends on its own build (docs/AVSPLUS.md).
 Station name (PS)
 Steps through the carriers of the band, 1.5 s each, and stays on one while bursts are heard.
-Steps through the memories marked 'Include in the memory scan' with the Scanner: it tunes each one, switches the mode, listens for its dwell time and stops while the receiver reports a signal or a lock. Memories without a mode are left out.
 Stop scan##dsc
 Store current
 Store current...
@@ -176,7 +174,6 @@ The computer clock when each time packet began, minus the stamp in the packet an
 The file bytes go out as a HamDRM object with this callsign. Empty file: the test picture.
 The file is a recording of a receiver's audio (SSB / CW) tuned a little off 225 kHz, so the carrier is a tone (a WAV with the audio on the left channel and silence on the right; a mono WAV: eczastool rx reads it directly). Not for IQ files or radios.
 The last two seconds of the carrier's phase, one point per 8 ms, newest brightest. The service keys the phase between two states 36 degrees apart (50 bit/s); a clean signal shows two tight clusters.
-The list is the memories flagged for scan (Memory panel).
 The memory bank is full.
 The microphone starts only when you press START TRANSMITTING.
 The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...).
@@ -264,8 +261,7 @@ OnAir does not include or download these codecs (they are patented). You build o
 Antenna: %s
 Easy mode (recommended)
 Every mode opens its Simple view: the spectrum and one screen with a Start button and the key controls. The detailed tabs are one click away (Simple | Advanced above them).
-Change any of this at any time: Help > Setup and lessons > Run setup again, Mode > Modes shown, View > Language, Settings > Appearance > Font look.
-The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Setup and lessons > Run setup again, or from Settings.
+The setup has six short screens and every one can be skipped. Nothing is forced.\n\nRadio: OnAir looks for radios on USB and on the network and picks one. "?" beside a radio opens its help page. Without a radio, the test signal lets you try OnAir.\n\nLocation: one click on a region preset (Lithuania, the EU, ...) or a city, a locator or coordinates give your country, the band plan, the TV channels, the FM band and step, the default frequencies and the units.\n\nAntenna: hints for what you can hear with the antenna you have.\n\nInterests: decide which modes are starred and listed first, where OnAir starts and a few starter presets. Everything stays available.\n\nCodecs: digital voice needs a codec plug-in that you install yourself; Look again checks the folder.\n\nEasy mode on the last screen opens every mode in its Simple view. Run the setup again any time from Help > Run setup again, or from Settings.
 Interests
 Codecs
 Done
@@ -709,7 +705,7 @@ stereo downmix
 Dolby Atmos: OnAir plays the channel bed; the objects need Dolby's renderer. A receiver or soundbar renders them: Settings > Audio > Pass Dolby audio through.
 Automatic (the device's speakers)
 What leaves this computer
-The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (View > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on.
+The update check (when on) sends one HTTPS request to api.github.com, or to your mirror, with the header User-Agent: OnAir/<version>. GitHub therefore sees your IP address and the app version, nothing else. The plug-in Store (Advanced > Plugins > Store) contacts its registry only when you press Refresh, open a plug-in's page or install one: HTTPS requests to the registry address with the header User-Agent: OnAir-Store/<version>; that server sees your IP address and the app version, nothing else. Sending your station to the map server and the Discord status are opt-in and off until you turn them on.
 Add your own decoders as plug-ins (a native library plus a manifest). Plug-ins are listed in the mode list under PLUGINS. They run native code with this program's rights: install only ones you trust. The Store tab installs signed plug-ins from a registry when you ask (nothing is fetched by itself).
 Aviation, ILS markers
 Utility, FSK modems
@@ -923,17 +919,10 @@ pilots
 Channels that nobody is using (from the last scan), spaced so the pilots do not clash: not within 20 MHz of a transmitter, at least 37 MHz apart. Channels never measured are not offered: scan first.
 Scan first.
 No free channel found.
-Transmit and generate
-Plugin store...
-Browse, install and update plugins from the signed plugin registry. Nothing is fetched until you ask.
-Screen arrangement
 Panels
-Theme
-Colour scheme
 Brightness
 Power and system
 Reset view
-Back to the default interface: the new interface with classic panels, the Sidebar arrangement, no docking, no touch mode
 Forgets the saved window positions of every mode and the sizes of the panels
 Digital voice, DCR 6.25 kHz
 Nothing in that file could be read: the keys are unchanged.
@@ -998,7 +987,6 @@ Memory panel
 Frequencies database
 Radio clips
 Keyboard and mouse settings
-Classic or Unified layout
 Docking on or off
 Video only (picture over the whole screen)
 Identify tool (click a signal to identify it)
@@ -1222,9 +1210,6 @@ Pink
 Light blue
 Fast
 Slow
-Previews of the looks
-Hover a colour palette, layout, font look, text size or waterfall colour map (in Settings and the View menu) to see a small picture of the interface with it. Nothing changes until you pick one.
-Applies after a restart
 HF MFSK, 10 / 20 Bd
 HF MFSK, 7.8 Bd
 HF MFSK, 40 Bd
@@ -1285,11 +1270,6 @@ A code rate of T2-Lite only (EN 302 755 annex I, table I.1): set the profile to 
 T2-Lite carries at most
 The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.
 Enjoying OnAir? A star on GitHub helps others find it. Thank you!
-Star on GitHub
-Maybe later
-Don't ask again
-Star reminder
-Now and then a small card asks if you would star OnAir on GitHub. Off: it never shows. Nothing is sent anywhere.
 AIRCRAFT DATALINKS
 NAVAIDS & RADAR
 RADAR
@@ -1324,10 +1304,8 @@ Spectrum detail: normal
 Spectrum detail: fine
 Spectrum detail: finest
 How finely the narrowband spectrum and waterfall are resolved: fine has half the bin width of normal, finest a quarter, so CW and digital carriers stand out and close stations separate. Costs a little more CPU, and the lock restarts when you change it.
-bw
 Fix
 Cyan
-Look
 Oman
 Peru
 Seam
@@ -1339,9 +1317,6 @@ pace
 role
 west
 Chile
-Clean
-Dev A
-Dev B
 Egypt
 India
 Italy
@@ -1350,12 +1325,10 @@ Later
 Needs
 Qatar
 Spain
-armed
 nodes
 north
 south
 Africa
-Basics
 France
 Got it
 Greece
@@ -1368,10 +1341,8 @@ Mexico
 Norway
 Russia
 Serbia
-Studio
 Sweden
 Turkey
-basics
 button
 Austria
 Back to
@@ -1379,7 +1350,6 @@ Bahrain
 Belarus
 Belgium
 Croatia
-Current
 Czechia
 Denmark
 Docking
@@ -1390,16 +1360,13 @@ General
 Hungary
 Iceland
 Ireland
-Lessons
 Morocco
-Nearest
 Nigeria
 Open in
 Privacy
 RC link
 Romania
 Ukraine
-Unified
 Use GPU
 Verbose
 Vietnam
@@ -1413,9 +1380,7 @@ started
 Built-in
 Bulgaria
 Colombia
-Continue
 Controls
-Daylight
 Dropouts
 Fix more
 Malaysia
@@ -1423,14 +1388,12 @@ Pakistan
 Playing 
 Portugal
 Save log
-Scanning
 Slovakia
 Slovenia
 Streamer
 Thailand
 Too slow
 Turn off
-Watch TV
 aligning
 built-in
 checkbox
@@ -1438,7 +1401,6 @@ expanded
 mean SNR
 of slots
 (network)
-(skipped)
 0 is off.
 About TCI
 Argentina
@@ -1450,7 +1412,6 @@ Delivered
 Drift ppm
 FM stereo
 File info
-Font look
 Ham radio
 Indonesia
 Keys held
@@ -1467,10 +1428,8 @@ Bangladesh
 Centre MHz
 Edit group
 Everything
-FT8 basics
 Luxembourg
 Map badges
-More tools
 Save group
 Skip bytes
 Sound card
@@ -1489,10 +1448,7 @@ Auto-detect
 Cable, OFDM
 Corrections
 Data folder
-Datasets...
 Direct Mode
-EchoLink...
-First steps
 HF ARQ, FSK
 HF FEC, FSK
 Load layout
@@ -1511,7 +1467,6 @@ Show hidden
 South Korea
 Switzerland
 Type a name
-Window tour
 frame build
 modes shown
 none ticked
@@ -1524,10 +1479,6 @@ CUSTOM MODES
 Exit program
 GPU per mode
 Group radios
-Guided tours
-LAN swarm...
-More lessons
-Open the map
 Picture file
 RDS meanings
 Radar pulses
@@ -1535,18 +1486,13 @@ Radio centre
 Saudi Arabia
 Save the log
 Saved groups
-Scheduler...
 Server setup
-Set the gain
 South Africa
 Station name
-TX studio...
 Time display
 UHF, wide FM
 Voice codecs
-Your station
 measuring...
-%d of %d done
 (some hidden)
 About KiwiSDR
 About nRSP-ST
@@ -1566,25 +1512,18 @@ NFM, 12.5 kHz
 Recordings...
 Reduce motion
 Satellite, IP
-Scan and hunt
-Signal Lab...
-Simple layout
 Streamer mode
 Undo##gnsspos
 Voice monitor
 Weather radar
 choose a port
-for your goal
 identify only
 A loop antenna
 Advanced: hide
 Busiest relays
-Colour palette
 ESP32, 2.4 GHz
 FM de-emphasis
 FM: force mono
-Find and watch
-For your goals
 HF 12-tone PSK
 Hamlib + audio
 Keep frequency
@@ -1593,9 +1532,7 @@ Mirror address
 Modes shown...
 Only my region
 Open Badges...
-Open a scanner
 Place: skipped
-Propagation...
 Rig connected:
 Save layout as
 Show subtitles
@@ -1603,8 +1540,6 @@ Skip this step
 Spectrum click
 Station checks
 Total span MHz
-Tune it for me
-Unified layout
 Yes, reset all
 built-in sound
 diversity pair
@@ -1617,8 +1552,6 @@ About OpenWebRX
 Add Hamlib rig…
 Cells, CDMA2000
 Cells, TD-SCDMA
-Change my goals
-Change the mode
 Custom decoders
 Drone telemetry
 External folder
@@ -1627,20 +1560,13 @@ HF packet, OFDM
 Hide file paths
 Hide this radio
 Ignore DC spike
-Integrations...
-Lesson %d of %d
 MIDI controller
-Mode Builder...
 None (CAT only)
 Nothing matches
 Pagers, 169 MHz
 Port or address
-Receiving well.
 Run setup again
-Scan everything
 Signal detected
-Start it for me
-Start listening
 Station locator
 UDP output host
 UDP output port
@@ -1653,23 +1579,15 @@ About CAT radios
 About the search
 Chat, 433.92 MHz
 China, mobile TV
-Choose a mode...
-Conversations...
-Dev A (graphite)
 EME, 144.120 MHz
 FFmpeg libraries
 FM and DAB radio
-Find TV channels
 From other modes
-Get me listening
 Hide my location
 Japan, satellite
 NFM, 2 m / 70 cm
 Pulsars, 408 MHz
-Record the sound
 Station latitude
-Tune by clicking
-Type a frequency
 Weather pictures
 needs two radios
 none found (yet)
@@ -1679,18 +1597,14 @@ About this stream
 Aircraft, 978 MHz
 Average slow rows
 Bundled (default)
-Feeds and network
 HF ARQ, 1800 baud
 HF broadcast, FSK
 LF telegrams, FSK
 Network radio: ok
 Over the spectrum
 Paragliders, LoRa
-Record and replay
 Recordings folder
 Satellite, L-band
-Setup and lessons
-Start the lessons
 Station longitude
 TDMA link, 25 kHz
 UDP output as RTP
@@ -1699,10 +1613,8 @@ matching settings
 %.1f%% of set rate
 Aircraft tone call
 All settings reset
-Antenna rotator...
 Device string help
 End of train, FFSK
-Forget my progress
 HF ARQ, 14.080 MHz
 HF FSK, 36 / 50 Bd
 HF data modem, PSK
@@ -1712,13 +1624,9 @@ Ident, 190-535 kHz
 IoT, 868 / 902 MHz
 LE Audio broadcast
 LPWAN, header only
-Listen to FM radio
 MUSE, 16:9 picture
 Mouse wheel action
-Open Passes for me
 Over the waterfall
-Read the waterfall
-Record the samples
 Road toll, 5.8 GHz
 Satellite carriers
 Slow CW, 137.5 kHz
@@ -1728,8 +1636,6 @@ Use the receiver's
 Waterfall contrast
 (star a mode below)
 AM / SSB + decoders
-Aircraft on the map
-Antenna designer...
 Browse all modes...
 FM squelch (dB SNR)
 HF ARQ / FEC, D-PSK
@@ -1741,9 +1647,7 @@ Loudness boost (dB)
 Low power mode: off
 Network (rigctld) …
 Network and updates
-No tour, just start
 Open Modes shown...
-Open the map for me
 Performance overlay
 Rate per radio Msps
 Recording and files
@@ -1751,22 +1655,17 @@ Reset docked layout
 Reset every setting
 Search all settings
 Sensors, 433.92 MHz
-Set the gain for me
 Shared channel list
 Shifts every level.
 Slow CW, 10.140 MHz
 SmartNet, SmartZone
-Switch to FM for me
-Switch to TV for me
 Teletext start page
 The mode's own step
 What the setup does
-Window tour instead
 a 1030 MHz vertical
 a loop or long wire
 for example Vilnius
 About remote drivers
-Continue the lessons
 Cosmic noise, 30 MHz
 From the signal time
 HF data modem, 8-PSK
@@ -1777,8 +1676,6 @@ Network radio: check
 OnAir will start in:
 Range ring distances
 Scatter, 144.140 MHz
-Switch to AIS for me
-Switch to FT8 for me
 Train dispatch, FFSK
 United Arab Emirates
 Voice codec disabled
@@ -1786,7 +1683,6 @@ Voice, channels 1-88
 Waterfall brightness
 27 MHz, AM / FM / SSB
 BPSK / QPSK, any rate
-Backup and restore...
 HF ARQ, multi-carrier
 L5 navigation message
 Local (this computer)
@@ -1801,16 +1697,10 @@ a long wire or a loop
 2.4 GHz, channel 0-125
 About public receivers
 Add a network radio...
-Calibrate frequency...
 Centre frequency (MHz)
 Contactless, 13.56 MHz
 Country not recognised
-Daylight (light, blue)
-Decode ham radio modes
-Dev B (terminal green)
 Diversity pair running
-Good. AIS is selected.
-Good. The map is open.
 Hide network addresses
 IoT mesh, headers only
 Light or high contrast
@@ -1818,12 +1708,8 @@ Low power mode: always
 MIDI channel (0 = any)
 Reset every setting...
 Save power when hidden
-Switch back to Classic
-Switch to ADS-B for me
-Waterfall and spectrum
 Wheel notches per step
 You can still pick it.
-nRF24 / ESP32 radio...
 2 m / 70 cm, FM + CTCSS
 6 m scatter, 50.230 MHz
 Click centres the radio
@@ -1831,21 +1717,17 @@ Degrees, east positive.
 From the computer clock
 Hidden in Streamer mode
 Identification only, HF
-Layout of the interface
 Light aircraft, 868 MHz
 Lightning, below 30 MHz
 Mesh radio, header only
-Moved: use Signal check
 Packet radio, sync only
 Pick at least 2 radios.
 S-band CCSDS satellites
 Spectrum line thickness
-Studio (slate, rounded)
 Use GPU where available
 Vehicle safety, 5.9 GHz
 balloon packet, 9600 bd
 search modes and groups
-Airband (aircraft voice)
 Airport data link, 5 GHz
 Compatible with my radio
 Glider trackers, 868 MHz
@@ -1855,9 +1737,7 @@ Restore the default view
 Show dBm instead of dBFS
 Show my location on maps
 Single points of failure
-Switch to Airband for me
 The radio's overall gain
-Track aircraft and ships
 Waterfall contrast curve
 Weather images, 1679 MHz
 Weather images, 1691 MHz
@@ -1872,10 +1752,8 @@ Export or import settings
 Inland waterways, 1200 Bd
 Keyboard chat, 14.075 MHz
 LoRa mesh, structure only
-Looking for the signal...
 Maximal-ratio (adds both)
 Microwave beacons, 10 GHz
-Open the General receiver
 Satellites, 436 / 868 MHz
 South and Central America
 USB, fixed HF frequencies
@@ -1886,14 +1764,11 @@ a 137 MHz V-dipole or QFH
 a long wire or large loop
  is open now: tuned there.
 446 MHz, NFM + CTCSS / DCS
-All your lessons are done.
 Any TV standard, automatic
 Casting to a TV or speaker
-Digital video generator...
 Download updates by itself
 Favourite: click to remove
 GOES GRB pictures, 1.7 GHz
-Good. You set the squelch.
 Receiver on its own thread
 Train telemetry, 457.9 MHz
 Video link, structure only
@@ -1938,7 +1813,6 @@ Video link, structure only
 %d message(s) held part way:
 %d min left
 %d receive-only radios hidden
-%d receivers moved to a better radio.
 %d sent, %d failed
 %d snapshots
 %d sound files, played in name order
@@ -1952,9 +1826,7 @@ Video link, structure only
 %llu samples of the stream lost
 %llu saved, last: %s
 %s (set by the driver)
-%s every %s
 %s may be a busted copy: %s
-%s: %d channels seen, the first hour is not over yet
 %s: only you switch it
 %u in the table
 %u stations
@@ -1993,7 +1865,6 @@ Video link, structure only
 (simplified)
 (too slow)
 (unnamed network)
-(updating the orbits from celestrak.org)
 + Channel
 + Range
 + add generator##vgadd
@@ -2033,7 +1904,6 @@ Video link, structure only
 365 days
 3D view
 4. Preview
-4.0 General layout
 433.92 MHz is the app's default; the Flippers must all use the same frequency
 48 kHz is the broadcast standard; use 32 or 44.1 kHz only if your receiver needs it.
 5 minutes
@@ -2074,12 +1944,10 @@ A new carrier must stay on this long before it is decoded
 A new over starts after a pause of (s)
 A password is set. It is stored only as a salted hash, never as text.
 A quiet carrier keeps its decoder this long
-A radio on the network is not found by looking: add it under Setup wizard or the source list.
 A receiver set to the wrong width finds nothing: leave it on Automatic unless the channel plan says otherwise.
 A recording is the usual way to use this link
 A regular 100 / 120 Hz impulse train (mains interference) is being ignored.
 A repeat needs an end: turn off Repeat until stopped, or set the timeout timer.
-A satellite is only heard while it passes overhead, a few minutes at a time. The Passes window lists when the next ones come, from your location.
 A second sensor fills what the first does not send (for example a rain gauge next to a thermometer).
 A short telescopic or magnet whip. Fine for FM and strong local signals.
 A short-wave loop is weak above 30 MHz: for VHF and UHF use a whip, a dipole or a discone.
@@ -2095,7 +1963,6 @@ ADVANCED
 AIS age
 ALE channel
 ALE channels##alechans
-APRS network health
 APRS packets
 ARM
 ARMED
@@ -2130,7 +1997,6 @@ Access barring: emergency calls %s
 Account
 Actions
 Active
-Active (has an amplifier)
 Active only
 Active scan
 Active: 
@@ -2148,7 +2014,6 @@ Add a rule
 Add a stop
 Add all (keep both)
 Add all##seenall
-Add antenna
 Add as##wideall_addkind
 Add block
 Add built-in list...
@@ -2198,7 +2063,6 @@ Advanced##ghostadv
 Advanced##gwfmadv
 Advanced##hvadv
 Advanced##kbd
-Advanced##libadv
 Advanced##lt
 Advanced##mcadv
 Advanced##rtty
@@ -2245,3 +2109,57 @@ Open Settings
 Bigger / smaller text
 Next window
 Accessibility
+Transverter offset
+The radio transmits at the frequency shown minus this offset, for a transverter or up-converter after the radio. 0: no change.
+radio transmits at %.6f MHz
+The radio would have to transmit at %.6f MHz, which it cannot do. Check the frequency and the transverter offset.
+Antenna designer
+Calibrate frequency
+Signal Lab
+LAN swarm
+Antenna rotator
+Mode Builder
+Known frequencies
+Scan hits
+Signals in view
+Data and backup
+Signal generators
+Open in another mode
+Record on decode
+Survey
+Schedule
+Uses
+Sound settings (Alt+Up / Alt+Down: volume, Alt+M: mute)
+Close the details
+Satellite mode
+extended carriers
+tone reservation
+DVB-T2 extended carrier mode: a few more carriers at the edges of the channel (8K, 16K and 32K).
+DVB-T2 tone reservation: reserved carriers that lower the peaks of the signal (PAPR). The receiver skips them.
+On: the test signal is first-generation DVB-T. Off: DVB-T2.
+%d lines so far. The picture grows downward while the satellite passes; a whole pass is a few thousand lines.
+Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below.
+No channels yet. Press Start fast scan (the range on the left) or Whole span; each channel seen in two sweeps is listed here.
+Scanning. A channel is listed here once it was seen in two sweeps.
+not in an amateur band: pick one in the band bar below
+Reset this mode
+No stations yet: run the band scan.
+excellent
+fair
+poor
+Traffic
+RDS
+ACARS and VDL2 aggregators
+FlightDeck (ACARS and VDL2)
+Sends the ACARS and VDL2 messages you decode to FlightDeck (acars.tryflightdeck.com). It uses the ACARS and VDL2 feeds of the Programs tab, so they stop going to a local program while this is on.
+FlightDeck takes ADS-B only through its ADSB.im feeder, and air traffic control audio from its own receiver setup.
+Standards
+Choose which five-tone standards are decoded. Turn off the ones not used where you are: speech on a local FM repeater can be read as EIA calls.
+Hear the signal
+Stop hearing the signal
+Clears all previous data: the decoded lists of every mode, on every open receiver (asks first)
+Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode.
+Record TV
+Separate files
+One file with both
+Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.

@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "whartTuning()") && has(modes, "case 909: return makeWhartSynth") && has(modes, "case 908: return whartSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 908) { rxWhart_.feed(x, n); return; }") && has(eng, "case 908: rxWhart_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 908) { rxWhart_.feed(x, n); return; }") && has(eng, "case 908: f(rxWhart_); break;"), "engine feed and reset");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| WirelessHART | 907 | 909 | 908 | 907 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "WirelessHART"), "MODES.md entry");
     std::printf(fails ? "whart mode: %d FAILED\n" : "whart mode: all passed\n", fails);

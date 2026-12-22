@@ -82,7 +82,7 @@ void metersView(App& a) {
         {   // the leak check (docs/SMART5-field-3.9.md) follows only the meters the user marks as their own
             bool mine = wmbusIsMine(key(d));
             if (ImGui::Checkbox(tr("My water meter: check for leaks"), &mine)) wmbusSetMine(key(d), mine);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Night flow and continuous flow from this meter's volume register; the findings appear in View > Insights. Only meters you mark are followed."));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Night flow and continuous flow from this meter's volume register; a rule in Decode > Alerts > Automations can act on the findings. Only meters you mark are followed."));
         }
         if (d.encrypted) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", tr("The payload of this meter is encrypted (AES). It is listed but never decoded.")); ImGui::PopTextWrapPos(); }
         for (const auto& r : d.records) {

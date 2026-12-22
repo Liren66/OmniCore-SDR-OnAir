@@ -3,6 +3,7 @@
 
 // SDRplay IF filter choice: a narrow channel tuned off the radio's centre must lie inside the filter (issue #199).
 #include "../../core/src/source/sdrplay_api_min.h"
+#include <cmath>
 #include <cstdio>
 #include <string>
 using namespace dect2::sdrplay;
@@ -15,14 +16,27 @@ int main() {
     CHECK(ifBandwidth(12.5e3, 0, 2e6, 50e3) == BW_0_200);      // 50 kHz offset narrow channel: unchanged
     CHECK(ifBandwidth(150e3, 0, 250e3, 200e3) == BW_0_200);    // never wider than the sample rate
     CHECK(ifBandwidth(150e3, 1.75e6, 2e6, 200e3) == BW_1_536); // an explicit filter request is kept
+    {   // a rate the user chose, no filter asked for (basebandFilterFor gives 0 for a raised rate): the widest filter for that rate
+        CHECK(ifBandwidth(250e3, 0, 10e6, 0, false) == BW_0_300);  // not chosen: the narrowest that holds the FM channel, as before
+        CHECK(ifBandwidth(250e3, 0, 10e6, 0, true) == BW_8_000);   // FM at a chosen 10 Msps
+        CHECK(ifBandwidth(250e3, 0, 8e6, 0, true) == BW_8_000);
+        CHECK(ifBandwidth(250e3, 0, 6e6, 0, true) == BW_6_000);
+        CHECK(ifBandwidth(250e3, 0, 4e6, 0, true) == BW_1_536);    // never wider than the rate
+        CHECK(ifBandwidth(250e3, 0, 2e6, 0, true) == BW_1_536);
+        CHECK(ifBandwidth(12.5e3, 0, 250e3, 50e3, true) == BW_0_200);
+        CHECK(ifBandwidth(250e3, 2.5e6, 10e6, 0, true) == BW_5_000); // an explicit filter request is still kept
+    }
     {   // low-IF plans: the API centres the stream itself, so the plan holds the ADC rate, decimation and filter class
         const LowIfPlan a = lowIfPlan(450, 2e6, BW_0_200);
-        CHECK(a.ifType == IF_0_450 && a.fsHz == 2e6 && a.decimation == 1 && a.bw == BW_0_200 && a.outRate == 2e6);
-        CHECK(lowIfPlan(450, 2e6, BW_5_000).bw == BW_0_600);
+        CHECK(a.ifType == IF_0_450 && a.fsHz == 2e6 && a.decimation == 1 && a.bw == BW_0_200 && a.outRate == 0.5e6);   // base rates: issue #860
+        const LowIfPlan w = lowIfPlan(450, 2e6, BW_5_000);
+        CHECK(w.bw == BW_0_600 && w.decimation == 1 && w.outRate == 1e6);
+        CHECK(lowIfPlan(450, 250e3, BW_0_600).decimation == 4 && lowIfPlan(450, 250e3, BW_0_300).outRate == 250e3);
         const LowIfPlan b = lowIfPlan(1620, 6e6, BW_0_200);
-        CHECK(b.ifType == IF_1_620 && b.fsHz == 6e6 && b.bw == BW_1_536 && b.decimation == 1);
+        CHECK(b.ifType == IF_1_620 && b.fsHz == 6e6 && b.bw == BW_1_536 && b.decimation == 1 && b.outRate == 2e6);
+        CHECK(lowIfPlan(1620, 1e6, BW_0_200).outRate == 1e6);
         const LowIfPlan c = lowIfPlan(2048, 1e6, BW_0_200);
-        CHECK(c.ifType == IF_2_048 && c.fsHz == 8e6 && c.decimation == 8 && c.outRate == 1e6 && c.bw == BW_5_000);
+        CHECK(c.ifType == IF_2_048 && c.fsHz == 8e6 && c.decimation == 2 && c.outRate == 1e6 && c.bw == BW_5_000);
         CHECK(lowIfPlan(2048, 10e3, BW_0_200).decimation == 32);       // never more than 32
         CHECK(lowIfPlan(0, 2e6, BW_0_200).ifType == IF_Zero);           // zero IF: not planned here
     }
@@ -33,6 +47,24 @@ int main() {
         CHECK(hdrBandwidth(1.6e6, 0, 8e6) == RspDx_HDRMODE_BW_1_700);
         CHECK(hdrBandwidth(1.6e6, 0, 1e6) == RspDx_HDRMODE_BW_0_500);   // not wider than the rate
         CHECK(hdrBandwidth(10e3, 450e3, 2e6) == RspDx_HDRMODE_BW_0_500);   // the app's filter counts
+    }
+    {   // the RSPdx's HDR mode tunes the nearest listed frequency (issue #790), and the window stays within +-900 kHz of it
+        const size_t n = sizeof kHdrLoHz / sizeof kHdrLoHz[0];
+        for (size_t i = 0; i < n; i++) {
+            CHECK(hdrLoHz(kHdrLoHz[i]) == kHdrLoHz[i]);
+            if (i + 1 < n) {
+                const double mid = (kHdrLoHz[i] + kHdrLoHz[i + 1]) / 2;
+                CHECK(hdrLoHz(mid) == kHdrLoHz[i] && hdrLoHz(mid + 1) == kHdrLoHz[i + 1]);   // a tie goes to the lower
+            }
+        }
+        CHECK(hdrLoHz(1e3) == 135e3 && hdrLoHz(77.5e3) == 135e3 && hdrLoHz(1188e3) == 1125e3 && hdrLoHz(2e6) == 1900e3);
+        int outside = 0;
+        for (double rate : {1e6, 500e3, 250e3})
+            for (double f = 1e3; f <= 2e6; f += 500)
+                if (std::fabs(f - hdrLoHz(f)) + rate / 2 > 900e3) outside++;
+        CHECK(outside == 0);
+        CHECK(hdrOutRate(256e3) == 500e3 && hdrOutRate(250e3) == 250e3 && hdrOutRate(1e6) == 1e6 && hdrOutRate(2e6) == 1e6);
+        CHECK(hdrOutRate(62.5e3) == 62.5e3 && hdrOutRate(10e3) == 62.5e3);
     }
     {   // an API older than 3.15 does not list the RSPdx-R2 (issue #790): the hint says to update it, and still says "lists none"
         const std::string old = noRadioHint(3.11f), cur = noRadioHint(3.15f);

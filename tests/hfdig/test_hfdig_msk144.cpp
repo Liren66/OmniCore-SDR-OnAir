@@ -46,6 +46,18 @@ int main() {
         CHECK(!msk144Frame("", b) || true, "empty");
     }
     const std::string msg = "K1ABC W9XYZ EN37";
+    {   // digital silence (a noise-free sweep run with gaps): no line is found, and the detector must not index before the spectrum
+        std::vector<float> z((size_t)(19 * 8000), 0.f);
+        Imp f;
+        const auto d = decode(z, M, f);
+        CHECK(d.empty(), "silence: %d decodes", (int)d.size());
+    }
+    {   // lines near the top of the squared spectrum: the upper line's peak refinement must stay inside it
+        for (double fc : {2300.0, 2400.0, 2450.0, 2480.0, 2500.0, 2520.0, 2600.0, 2700.0, 2790.0}) {
+            Imp f;
+            (void)decode(burst(msg, fc, 5.0, 0.0, 15.0, 15.0, 3), M, f);
+        }
+    }
     {   // a continuous transmission over the 15 s period: levels from +2 to -9 dB (in 2500 Hz)
         for (double snr : {2.0, -3.0, -6.0, -8.0, -10.0}) {
             int ok = 0, n = 4;

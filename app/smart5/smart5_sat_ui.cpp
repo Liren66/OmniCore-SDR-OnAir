@@ -287,17 +287,3 @@ void smart5CubeCard(App& a) {
     }
 }
 
-void smart5InsightSat(App& a) {
-    (void)a;
-    ImGui::SeparatorText(tr("Weather satellites"));
-    const double now = s5ui::wall();
-    const Hz::Plan* best = nullptr;
-    for (const auto& p : HZ.plan) if (p.aos > now && (!best || p.minutes > best->minutes)) best = &p;
-    if (best) ImGui::Text(tr("Best pass: %s at %s UTC, about %.0f decoded minutes"), best->sat.c_str(), s5ui::utc(best->aos).c_str(), best->minutes);
-    else ImGui::TextDisabled("-");
-    ImGui::SeparatorText(tr("Geostationary"));
-    for (const auto& o : G.outages) if (o.end > now) { ImGui::Text("%s %s", tr("Next sun outage:"), s5::sunOutageText(o).c_str()); break; }
-    for (const auto& s : G.cad.states()) if (s.missing != s5::MissCause::None) ImGui::BulletText("%s", G.cad.text(s.name).c_str());
-    ImGui::SeparatorText(tr("L-band and CubeSats"));
-    ImGui::Text(tr("%zu carriers logged, %zu CubeSats with learned beacons"), L.log.carriers().size(), B.names.size());
-}

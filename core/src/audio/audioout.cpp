@@ -3,6 +3,7 @@
 
 #include "audioout_impl.h"
 #include "dect2/common/diag.h"
+#include "dect2/audio/bursty_input.h"
 #include "dect2/audio/audio_rec.h"
 #include "dect2/audio/clip_ring.h"
 #include "dect2/audio/audio_mirror.h"
@@ -137,18 +138,28 @@ int AudioOut::writeIec(const int16_t* words, int frames) {
     return n;
 }
 
+namespace {
+std::atomic<float> gMasterVolume{-1.f};
+std::atomic<bool> gMasterMuted{false};
+}
+void AudioOut::setMasterSound(float volume, bool muted) { gMasterVolume = volume; gMasterMuted = muted; }
+
 void AudioOut::Impl::render(float* out, uint32_t nFrames) {
+    renders.fetch_add(1, std::memory_order_relaxed);
     if (flushReq.exchange(false)) { r.store(w.load()); playing = false; leveler.reset(); }
     const uint64_t wr = w.load(std::memory_order_acquire), rd = r.load(std::memory_order_relaxed);
     const uint64_t avail = wr - rd;
     const int C = channels;
     if (!playing) {
-        if ((int)avail >= startThreshold.load()) { playing = true; startThreshold = 38400; } // resume after an underrun once 0.8 s are buffered
+        const bool bursty = receive.load(std::memory_order_relaxed) && BurstyInput::active();
+        const int need = bursty ? std::max(startThreshold.load(), rate.load(std::memory_order_relaxed) / 1000 * BurstyInput::kStartMs) : startThreshold.load();
+        if ((int)avail >= need) { playing = true; if (!bursty) startThreshold = 38400; } // resume after an underrun once 0.8 s are buffered
     }
     uint32_t n = 0;
     if (playing) {
         n = (uint32_t)std::min<uint64_t>(avail, nFrames);
-        const float vol = muted.load() || kForceMute ? 0.f : volumeTaper(volume.load());
+        const float vol = kForceMute ? 0.f : volumeTaper(effectiveVolume(volume.load(), muted.load(),
+            gMasterVolume.load(std::memory_order_relaxed), gMasterMuted.load(std::memory_order_relaxed)));
         const size_t mask = frames - 1;
         for (uint32_t i = 0; i < n; i++) {
             const size_t k = (size_t)((rd + i) & mask) * (size_t)C;
@@ -195,11 +206,16 @@ bool AudioOut::start(int rate, int channels) {
         }
     }
 #endif
+    p_->rate = rate;
     p_->cleanup.prepare(rate);
     p_->control.prepare(rate);
     { const int lat = AudioControlConfig::global().get().latencyMs; if (lat != 300) p_->startThreshold = std::max(480, rate / 1000 * lat); }   // the user's choice; modes that set their own threshold after start() keep it
     p_->vinv.prepare(rate);
-    if (!audioBackendStart(p_.get(), rate)) return false;
+    {
+        std::lock_guard<std::mutex> lk(p_->backendMx);
+        p_->stall.reset();
+        if (!audioBackendStart(p_.get(), rate)) return false;
+    }
     running_ = true;
     return true;
 }
@@ -207,14 +223,29 @@ bool AudioOut::start(int rate, int channels) {
 void AudioOut::stop() {
     if (!running_) return;
     if (bitstream_) bitstreamStop(p_.get());
-    else audioBackendStop(p_.get());
+    else { std::lock_guard<std::mutex> lk(p_->backendMx); audioBackendStop(p_.get()); running_ = false; }
     running_ = false;
     bitstream_ = false;
 }
 
 int AudioOut::deviceChannels(const std::string& name) { return audioDeviceChannels(name); }
 
+// Android only: a stream the system stopped (or never gave us) is opened again from the writer's thread.
+void AudioOut::reopenIfDead() {
+#ifdef __ANDROID__
+    if (!running_ || bitstream_) return;
+    if (!p_->stall.check(p_->renders.load(std::memory_order_relaxed), p_->silentDevice, nowMs())) return;
+    std::lock_guard<std::mutex> lk(p_->backendMx);
+    if (!running_) return;
+    DIAG(417263, "The sound output %s. Opening it again.", p_->silentDevice ? "is not open yet" : "stopped (Android changed or closed the audio stream)");
+    audioBackendStop(p_.get());
+    flush();
+    if (!audioBackendStart(p_.get(), rate_)) { DIAG(582914, "No sound: the audio output could not be opened again."); running_ = false; }
+#endif
+}
+
 int AudioOut::write(const float* s, int frames) {
+    reopenIfDead();
     const uint64_t w = p_->w.load(std::memory_order_relaxed), r = p_->r.load(std::memory_order_acquire);
     const int space = (int)(p_->frames - (w - r));
     const int n = std::min(frames, space);
@@ -295,5 +326,8 @@ void AudioOut::setMuted(bool m) { p_->muted = m; }
 int AudioOut::underruns() const { return p_->underruns.load(); }
 bool AudioOut::playing() const { return p_->playing.load(); }
 void AudioOut::setStartThreshold(int f) { p_->startThreshold = f; }
+void AudioOut::setReceiveRole(bool r) { p_->receive = r; }
+bool AudioOut::bursty() const { return p_->receive.load(std::memory_order_relaxed) && BurstyInput::active(); }
+int AudioOut::catchUpFrames(int normal) const { return bursty() ? std::max(normal, rate_ / 1000 * BurstyInput::kCatchUpMs) : normal; }
 
 } // namespace dect2

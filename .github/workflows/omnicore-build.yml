@@ -24,7 +24,7 @@ jobs:
       run:
         shell: ${{ matrix.platform == 'windows-x64' && 'msys2 {0}' || 'bash' }}
     env:
-      ONAIR_UPSTREAM_COMMIT: 751283019b2ab804daacdc9c9b4c2beae42cc704
+      ONAIR_UPSTREAM_COMMIT: 6caecc4059333c7eb3ee02781506b07b1ef867be
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Liren66/OmniCore-SDR-Host
-          ref: b7d1aca9f455fe002ee3e8710ba93f3077b2ff87
+          ref: 03eb2f8bc10eb3dd9e141dcd7f1ce1bd4b3f8d82
           path: build-release/omnicore-host-source
           persist-credentials: false
       - if: runner.os == 'Windows'

@@ -15,6 +15,8 @@ struct AtvSynthRx {
     bool wide = false;      // system E: 14 MHz channel, 20 Msps
     int lines = 32;         // NBTV lines and pictures a second (the receiver's setNbtv)
     float fps = 12.5f;
+    int rasterMod = 0;      // NBTV on AM: 0 AM, 2 USB, 3 LSB, 4 VSB (NbtvMod)
+    bool across = false;    // the lines run across at 4:3 (any raster)
     int modulation() const { return nbtv ? 1 + nbtv : fm ? 1 : 0; }   // AtvReceiver::setModulation
     // the radio must be reopened when this differs (another rate or bandwidth)
     int rateClass() const { return nbtv ? 0 : fm ? 1 : wide ? 2 : 0; }
@@ -29,6 +31,8 @@ inline AtvSynthRx atvRxForSynth(const SynthConfig& s) {
     if (r.nbtv) {
         r.lines = s.modeOpt[1] > 0 ? s.modeOpt[1] : 32;
         r.fps = s.modeVal[0] > 0 ? (float)s.modeVal[0] : 12.5f;
+        r.rasterMod = so == 13 && s.modeOpt[8] >= 2 && s.modeOpt[8] <= 4 ? s.modeOpt[8] : 0;
+        r.across = s.modeOpt[9] == 1;
     }
     return r;
 }

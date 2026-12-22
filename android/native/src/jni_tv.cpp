@@ -14,15 +14,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "dect2/engine/engine.h"
+#include "dect2/audio/ac4_dec.h"
 #include "dect2/tv/avsplus_dec.h"
 #include "dect2/tv/tv_dra.h"
 #include "dect2/tv/dvb_text.h"
+#include "dect2/tv/dvbsub.h"
+#include "dect2/tv/playback.h"
+#include "dect2/tv/ts.h"
 #include "jni_radio.h"
 
 using namespace dect2;
@@ -97,7 +102,46 @@ jstring mkAscii(JNIEnv* e, const std::string& s) {
     return e->NewString(reinterpret_cast<const jchar*>(u.data()), (jsize)u.size());
 }
 
+// A transport stream file played in place of the live multiplex (issue 498): the file's packets (a T2-MI feed is cut down to one PLP by
+// TsFileSource) go through a demultiplexer of their own for the service list and into the same packet ring the player reads.
+struct TvFile {
+    std::mutex mu;                       // guards everything below except the feeder's own state
+    std::unique_ptr<TsFileSource> src;
+    PlaybackFeeder feeder;
+    TsDemux demux;
+    TsSnapshot snap;
+    std::chrono::steady_clock::time_point snapAt{};
+    bool on = false;
+};
+TvFile gFile;
+
+void fileSink(const uint8_t* p, size_t n) {
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (!gFile.on) return;
+        for (size_t i = 0; i < n; i++) gFile.demux.feed(p + i * kPkt);
+        bool have = false;
+        for (const TsService& sv : gFile.snap.services) if (sv.havePmt) have = true;
+        const auto now = std::chrono::steady_clock::now();
+        if (!have || now - gFile.snapAt > std::chrono::seconds(1)) { gFile.snap = gFile.demux.snapshot(); gFile.snapAt = now; }
+    }
+    gRing.push(p, n, 0);
+}
+
+void fileStop() {
+    gFile.feeder.stop();
+    std::lock_guard<std::mutex> lk(gFile.mu);
+    gFile.on = false;
+    gFile.src.reset();
+    gFile.demux.reset();
+    gFile.snap = TsSnapshot();
+}
+
+bool fileOn() { std::lock_guard<std::mutex> lk(gFile.mu); return gFile.on; }
+
 void installTap(bool on) {
+    if (fileOn()) return;   // the file feeds the ring itself; the live tap stays off
+
     Engine* eng = onair::bridgeEngine();
     if (!eng) return;
     if (on) eng->setPacketTap([](const uint8_t* pk, size_t n, const TsSnapshot*, double secs) { gRing.push(pk, n, secs); });
@@ -176,9 +220,16 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 // The services of the transport stream (PAT, PMT, SDT of the core's demultiplexer) as JSON:
 // {"packets":N,"services":[{"id","name","provider","type","pmt","pcr","ca","scrambled","caState","lcn","now","next","streams":[...]}]}
 TFN(jstring, nativeTvServices)(JNIEnv* e, jobject) {
-    Engine* eng = onair::bridgeEngine();
-    if (!eng) return mkAscii(e, "{\"packets\":0,\"services\":[]}");
-    const TsSnapshot s = eng->tsSnapshot();
+    TsSnapshot s;
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (gFile.on) s = gFile.snap;
+    }
+    if (!fileOn()) {
+        Engine* eng = onair::bridgeEngine();
+        if (!eng) return mkAscii(e, "{\"packets\":0,\"services\":[]}");
+        s = eng->tsSnapshot();
+    }
     std::string o = "{\"packets\":" + std::to_string(s.totalPackets) + ",\"network\":" + q(s.networkName) + ",\"tsid\":" + std::to_string(s.tsid) +
                     ",\"onid\":" + std::to_string(s.onid) + ",\"services\":[";
     bool first = true;
@@ -197,13 +248,43 @@ TFN(jstring, nativeTvServices)(JNIEnv* e, jobject) {
                 bool hi = false;
                 const std::string kind = subtitleTypeName(se, &hi);
                 o += std::string(k ? "," : "") + "{\"lang\":" + q(se.lang) + ",\"name\":" + q(isoLanguageName(se.lang)) + ",\"kind\":" + q(kind) +
-                     ",\"hi\":" + (hi ? "true" : "false") + ",\"ttx\":" + (se.teletext ? "true" : "false") + ",\"page\":" + std::to_string(se.page) + "}";
+                     ",\"hi\":" + (hi ? "true" : "false") + ",\"ttx\":" + (se.teletext ? "true" : "false") + ",\"page\":" + std::to_string(se.page) +
+                     ",\"anc\":" + std::to_string(se.ancPage) + "}";
             }
             o += "]}";
         }
         o += "]}";
     }
     return mkAscii(e, o + "]}");
+}
+
+// ATSC 3.0 low-level signaling service list (SLT, A/331) and active service selection (#741):
+// {"active":bool,"locked":bool,"selected":id,"ready":bool,"services":[{"id","major","minor","name","category","protocol","hidden"}]}
+TFN(jstring, nativeAtsc3Services)(JNIEnv* e, jobject) {
+    Engine* eng = onair::bridgeEngine();
+    if (!eng || eng->activeStandard() != 4)
+        return mkAscii(e, "{\"active\":false,\"locked\":false,\"selected\":-1,\"ready\":false,\"services\":[]}");
+    Atsc3Telemetry a3;
+    eng->atsc3Telemetry(a3);
+    std::string o = "{\"active\":true,\"locked\":" + std::string(a3.locked ? "true" : "false") +
+                    ",\"selected\":" + std::to_string(a3.selected) +
+                    ",\"ready\":" + std::string(a3.serviceReady ? "true" : "false") + ",\"services\":[";
+    for (size_t i = 0; i < a3.services.size(); i++) {
+        const atsc3::SltService& s = a3.services[i];
+        if (i) o += ',';
+        o += "{\"id\":" + std::to_string(s.serviceId) +
+             ",\"major\":" + std::to_string(s.majorChannel) +
+             ",\"minor\":" + std::to_string(s.minorChannel) +
+             ",\"name\":" + q(s.shortName) +
+             ",\"category\":" + std::to_string(s.category) +
+             ",\"protocol\":" + std::to_string(s.slsProtocol) +
+             ",\"hidden\":" + std::string(s.hidden ? "true" : "false") + "}";
+    }
+    return mkAscii(e, o + "]}");
+}
+
+TFN(void, nativeAtsc3Select)(JNIEnv*, jobject, jint serviceId) {
+    if (Engine* eng = onair::bridgeEngine()) eng->atsc3Select((int)serviceId);
 }
 
 // Keep the packets of these PIDs (comma separated, e.g. "256,257,4096") from now on; "" = keep nothing and take the tap off.
@@ -235,6 +316,7 @@ TFN(jboolean, nativeTvSelect)(JNIEnv* e, jobject, jstring pids) {
 // Copies whole packets (188 bytes each) into buf; waits up to timeoutMs for the first one. Returns the bytes copied (0 = none yet,
 // -1 = no service selected).
 TFN(jint, nativeTvRead)(JNIEnv* e, jobject, jbyteArray out, jint timeoutMs) {
+    if (!out) return 0;
     const jsize cap = e->GetArrayLength(out);
     const size_t want = (size_t)std::max<jsize>(0, cap) / kPkt;
     if (want == 0) return 0;
@@ -290,6 +372,52 @@ TFN(jint, nativeAnalogFrame)(JNIEnv* e, jobject, jint which, jdoubleArray meta, 
     return (jint)bytes;
 }
 
+// Select a DVB subtitling stream on the core decoder (pid -1 disables decoding).
+TFN(void, nativeTvSubSelect)(JNIEnv*, jobject, jint pid, jint compPage, jint ancPage) {
+    if (Engine* eng = onair::bridgeEngine()) eng->dvbSubtitles().setStream((int)pid, (int)compPage, (int)ancPage);
+}
+
+// Composited DVB subtitle overlay at the player's current video PTS (seconds); meta (at least 3) holds {seq, dispW, dispH}.
+// Returns 0 when nothing should be shown (meta reset), 1 when the currently displayed seq is unchanged, -(bytes needed) when out is too small,
+// or bytes copied (premultiplied RGBA matching Android ARGB_8888) when a new display set was rendered.
+TFN(jint, nativeTvSubFrame)(JNIEnv* e, jobject, jdouble clockSec, jdoubleArray meta, jbyteArray out) {
+    Engine* eng = onair::bridgeEngine();
+    if (!eng || !meta || !out || e->GetArrayLength(meta) < 3) return 0;
+    if (clockSec < 0.0) {
+        jdouble clr[3] = {0, 0, 0};
+        e->SetDoubleArrayRegion(meta, 0, 3, clr);
+        return 0;
+    }
+    jdouble m[3] = {0, 0, 0};
+    e->GetDoubleArrayRegion(meta, 0, 1, m);
+    const uint64_t lastSeq = m[0] > 0 ? (uint64_t)m[0] : 0;
+    std::shared_ptr<const DvbSubDisplay> d = eng->dvbSubtitles().displayAt((double)clockSec);
+    if (!d || d->regions.empty() || d->dispW <= 0 || d->dispH <= 0) {
+        jdouble clr[3] = {0, 0, 0};
+        e->SetDoubleArrayRegion(meta, 0, 3, clr);
+        return 0;
+    }
+    m[0] = (double)d->seq; m[1] = (double)d->dispW; m[2] = (double)d->dispH;
+    e->SetDoubleArrayRegion(meta, 0, 3, m);
+    if (d->seq != 0 && d->seq == lastSeq) return 1;
+    const uint64_t totalBytes = (uint64_t)d->dispW * (uint64_t)d->dispH * 4ULL;
+    if (totalBytes > (16ULL << 20)) return 0;
+    const size_t bytes = (size_t)totalBytes;
+    if ((size_t)e->GetArrayLength(out) < bytes) return -(jint)bytes;
+    std::vector<uint8_t> rgba;
+    dvbSubComposite(*d, rgba);
+    if (rgba.size() < bytes) return 0;
+    // Android Bitmap.Config.ARGB_8888 expects premultiplied alpha.
+    for (size_t i = 0; i < bytes; i += 4) {
+        const unsigned a = rgba[i + 3];
+        rgba[i]     = (uint8_t)((rgba[i] * a + 127) / 255);
+        rgba[i + 1] = (uint8_t)((rgba[i + 1] * a + 127) / 255);
+        rgba[i + 2] = (uint8_t)((rgba[i + 2] * a + 127) / 255);
+    }
+    e->SetByteArrayRegion(out, 0, (jsize)bytes, reinterpret_cast<const jbyte*>(rgba.data()));
+    return (jint)bytes;
+}
+
 
 // ---- the user-installed add-on (docs/CODECS.md): AVS+ video and AC-3 / E-AC-3 sound from a stock FFmpeg library the user put in the add-on folder.
 // Nothing is bundled. The player thread is the only caller of the open / send / read calls, so the decoders need no lock.
@@ -300,6 +428,10 @@ std::unique_ptr<AddonAudioDecoder> gAud(new AddonAudioDecoder);
 std::unique_ptr<TvDraDecoder> gDra;
 std::vector<DraPcm> gDraOut;
 size_t gDraNext = 0;
+struct Ac4Pcm { std::vector<float> stereo; int rate = 48000; int64_t ptsUs = INT64_MIN; };
+std::unique_ptr<Ac4Decoder> gAc4;
+std::deque<Ac4Pcm> gAc4Out;
+std::deque<int64_t> gAc4PtsQ;
 
 inline uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
@@ -334,11 +466,12 @@ std::string jstr(JNIEnv* e, jstring s) {
 }
 } // namespace
 
-// Is the add-on's decoder there: "avsplus" (AVS+ video), "ac3" or "eac3" (Dolby sound).
+// Is the add-on's decoder there: "avsplus" (AVS+ video), "ac3", "eac3", "dra", or "ac4" (Dolby AC-4 sound).
 TFN(jboolean, nativeAddonStatus)(JNIEnv* e, jobject, jstring name) {
     const std::string n = jstr(e, name);
     avsPlusPoll();
     if (n == "dra") return cdr::draAvailable() ? JNI_TRUE : JNI_FALSE;
+    if (n == "ac4") return ac4Library(!ac4Available()).hasDecoder ? JNI_TRUE : JNI_FALSE;
     return (n == "avsplus" ? avsPlusAvailable() : addonDecoderAvailable(n)) ? JNI_TRUE : JNI_FALSE;
 }
 TFN(jboolean, nativeAvsOpen)(JNIEnv*, jobject) { return gAvs->open() ? JNI_TRUE : JNI_FALSE; }
@@ -370,15 +503,27 @@ TFN(jint, nativeAvsFrame)(JNIEnv* e, jobject, jlongArray meta, jbyteArray out) {
 TFN(jboolean, nativeAudOpen)(JNIEnv* e, jobject, jstring name) {
     const std::string n = jstr(e, name);
     gDra.reset(); gDraOut.clear(); gDraNext = 0;
+    gAc4.reset(); gAc4Out.clear(); gAc4PtsQ.clear();
     if (n == "dra") {
         std::unique_ptr<TvDraDecoder> d(new TvDraDecoder);
         if (!d->usable()) return JNI_FALSE;
         gDra = std::move(d);
         return JNI_TRUE;
     }
+    if (n == "ac4") {
+        std::unique_ptr<Ac4Decoder> d(new Ac4Decoder);
+        d->setOutputChannels(2);
+        if (!d->open()) return JNI_FALSE;
+        gAc4 = std::move(d);
+        return JNI_TRUE;
+    }
     return gAud->open(n) ? JNI_TRUE : JNI_FALSE;
 }
-TFN(void, nativeAudClose)(JNIEnv*, jobject) { gAud.reset(new AddonAudioDecoder); gDra.reset(); gDraOut.clear(); gDraNext = 0; }
+TFN(void, nativeAudClose)(JNIEnv*, jobject) {
+    gAud.reset(new AddonAudioDecoder);
+    gDra.reset(); gDraOut.clear(); gDraNext = 0;
+    gAc4.reset(); gAc4Out.clear(); gAc4PtsQ.clear();
+}
 TFN(jboolean, nativeAudFeed)(JNIEnv* e, jobject, jbyteArray data, jint size, jlong ptsUs) {
     if (gDra) {
         if (!data || size <= 0) return JNI_FALSE;
@@ -387,6 +532,37 @@ TFN(jboolean, nativeAudFeed)(JNIEnv* e, jobject, jbyteArray data, jint size, jlo
         e->GetByteArrayRegion(data, 0, dn, reinterpret_cast<jbyte*>(dt.data()));
         if (gDraNext >= gDraOut.size()) { gDraOut.clear(); gDraNext = 0; }
         return gDra->feed(dt.data(), dt.size(), (double)ptsUs / 1e6, gDraOut) > 0 ? JNI_TRUE : JNI_FALSE;
+    }
+    if (gAc4) {
+        if (!data || size <= 0) return JNI_FALSE;
+        const jsize dn = std::min(size, e->GetArrayLength(data));
+        std::vector<uint8_t> dt((size_t)dn);
+        e->GetByteArrayRegion(data, 0, dn, reinterpret_cast<jbyte*>(dt.data()));
+        gAc4PtsQ.push_back((int64_t)ptsUs);
+        if (gAc4PtsQ.size() > 64) gAc4PtsQ.pop_front();
+        std::vector<float> pcm;
+        int ch = 0, sr = 0;
+        const int frames = gAc4->decode(dt.data(), dt.size(), pcm, ch, sr);
+        if (frames < 0) return JNI_FALSE;
+        if (frames == 0 || pcm.empty() || ch <= 0 || sr <= 0) return JNI_TRUE;
+        const int delay = std::max(0, gAc4->delayFrames());
+        while (gAc4PtsQ.size() > (size_t)delay + 1) gAc4PtsQ.pop_front();
+        int64_t outPts = !gAc4PtsQ.empty() ? gAc4PtsQ.front() : (int64_t)ptsUs;
+        if (!gAc4PtsQ.empty()) gAc4PtsQ.pop_front();
+        if (outPts != INT64_MIN && gAc4->latencySamples() > 0)
+            outPts -= (int64_t)gAc4->latencySamples() * 1000000LL / sr;
+        const int safeFrames = std::min(frames, (int)(pcm.size() / (size_t)ch));
+        if (safeFrames <= 0) return JNI_TRUE;
+        std::vector<float> stereo((size_t)safeFrames * 2);
+        for (int i = 0; i < safeFrames; i++) {
+            const float l = pcm[(size_t)i * (size_t)ch];
+            const float r = ch >= 2 ? pcm[(size_t)i * (size_t)ch + 1] : l;
+            stereo[(size_t)i * 2] = l;
+            stereo[(size_t)i * 2 + 1] = r;
+        }
+        if (gAc4Out.size() >= 64) gAc4Out.pop_front();
+        gAc4Out.push_back(Ac4Pcm{std::move(stereo), sr, outPts});
+        return JNI_TRUE;
     }
     if (!data || size <= 0 || !gAud->isOpen()) return JNI_FALSE;
     const jsize n = std::min(size, e->GetArrayLength(data));
@@ -409,6 +585,19 @@ TFN(jint, nativeAudRead)(JNIEnv* e, jobject, jshortArray out, jlongArray meta) {
         gDraNext++;
         return (jint)cnt;
     }
+    if (gAc4) {
+        if (!out || !meta || e->GetArrayLength(meta) < 2 || gAc4Out.empty()) return 0;
+        const Ac4Pcm& c = gAc4Out.front();
+        const size_t cnt = c.stereo.size();
+        if ((size_t)e->GetArrayLength(out) < cnt) return -(jint)cnt;
+        std::vector<jshort> sh(cnt);
+        for (size_t k = 0; k < cnt; k++) { const float v = std::max(-1.0f, std::min(1.0f, c.stereo[k])); sh[k] = (jshort)(v * 32767.0f); }
+        jlong m[2] = {c.rate, c.ptsUs};
+        e->SetLongArrayRegion(meta, 0, 2, m);
+        e->SetShortArrayRegion(out, 0, (jsize)cnt, sh.data());
+        gAc4Out.pop_front();
+        return (jint)cnt;
+    }
     if (!out || !meta || e->GetArrayLength(meta) < 2 || !gAud->isOpen()) return 0;
     AddonPcm pcm;
     if (!gAud->receive(pcm) || pcm.samples.empty()) return 0;
@@ -417,4 +606,61 @@ TFN(jint, nativeAudRead)(JNIEnv* e, jobject, jshortArray out, jlongArray meta) {
     if ((size_t)e->GetArrayLength(out) < pcm.samples.size()) return -(jint)pcm.samples.size();
     e->SetShortArrayRegion(out, 0, (jsize)pcm.samples.size(), reinterpret_cast<const jshort*>(pcm.samples.data()));
     return (jint)pcm.samples.size();
+}
+
+// Play a transport stream file (.ts, 188 or T2-MI) through the same ring and service list as the live multiplex: the path of the file (a
+// /proc/self/fd/N path of the picked document is fine), and a folder for the rebuilt stream of a T2-MI file. Returns
+// {"t2mi":bool,"pid":N,"plp":N,"plps":[..],"duration":secs} or "" when the file could not be opened. Slow on a big file (one pass): call it off the UI thread.
+TFN(jstring, nativeTvFileOpen)(JNIEnv* e, jobject, jstring path, jstring scratch) {
+    fileStop();
+    installTap(false);
+    std::string p, sc;
+    if (path) { const char* c = e->GetStringUTFChars(path, nullptr); if (c) { p = c; e->ReleaseStringUTFChars(path, c); } }
+    if (scratch) { const char* c = e->GetStringUTFChars(scratch, nullptr); if (c) { sc = c; e->ReleaseStringUTFChars(scratch, c); } }
+    auto src = std::make_unique<TsFileSource>();
+    if (!sc.empty()) src->setScratchDir(sc);
+    if (p.empty() || !src->open(p)) return mkAscii(e, "");
+    std::string o = std::string("{\"t2mi\":") + (src->t2mi() ? "true" : "false") + ",\"pid\":" + std::to_string(src->t2miPid()) +
+                    ",\"plp\":" + std::to_string(src->t2miPlp()) + ",\"plps\":[";
+    bool first = true;
+    for (int v : src->t2miPlps()) { if (!first) o += ','; first = false; o += std::to_string(v); }
+    o += "],\"duration\":" + num(src->duration()) + "}";
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        gFile.src = std::move(src);
+        gFile.on = true;
+        gFile.snapAt = {};
+    }
+    {
+        std::lock_guard<std::mutex> lk(gRing.mu);
+        gRing.clear(); gRing.seen = gRing.kept = gRing.dropped = 0;
+    }
+    gFile.feeder.start(gFile.src.get(), 0, fileSink);
+    return mkAscii(e, o);
+}
+
+// Stop the file and go back to the live multiplex.
+TFN(void, nativeTvFileClose)(JNIEnv*, jobject) {
+    fileStop();
+    std::lock_guard<std::mutex> lk(gRing.mu);
+    gRing.clear();
+}
+
+// A T2-MI file: play another PLP (the stream is rebuilt, one pass over the file). True when it worked.
+TFN(jboolean, nativeTvFilePlp)(JNIEnv*, jobject, jint plp) {
+    TsFileSource* src;
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (!gFile.on || !gFile.src) return JNI_FALSE;
+        src = gFile.src.get();
+    }
+    gFile.feeder.stop();
+    const bool ok = src->selectT2miPlp(plp);
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        gFile.demux.reset(); gFile.snap = TsSnapshot(); gFile.snapAt = {};
+    }
+    { std::lock_guard<std::mutex> lk(gRing.mu); gRing.clear(); }
+    gFile.feeder.start(src, 0, fileSink);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }

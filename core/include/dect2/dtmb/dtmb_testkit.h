@@ -4,6 +4,7 @@
 // DTMB test kit: runs the test signal through a channel of impairments into the receiver and counts the numbered test packets that come out.
 // Used by the tests and by dtmbtool. Header only; not part of the receiver.
 #pragma once
+#include "dect2/dsp/quant8.h"
 #include "dtmb_gen.h"
 #include "dect2/common/stable_random.h"
 #include "dtmb_rx.h"
@@ -37,6 +38,7 @@ struct Scenario {
     uint32_t seed = 1;           // seed of the numbered packets
     uint64_t rngSeed = 12;
     double rxBwMhz = 0;          // the channel width the receiver is set to; 0 = the signal's (sc.symbolRate)
+    bool autoWidth = false;      // Auto: the receiver measures the width (setAutoWidth), starting at rxBwMhz
 };
 
 struct Result {
@@ -71,6 +73,7 @@ inline Result run(const Scenario& o, bool verbose = false) {
     Signal sig(o.sc, testPacketSource(o.seed));
     DtmbReceiver rx;
     rx.configure(o.sc.rate, o.rxBwMhz > 0 ? o.rxBwMhz : (o.sc.symbolRate < 7e6 ? 6.0 : 8.0));
+    rx.setAutoWidth(o.autoWidth);
     rx.setDecoderThreads(o.threads);
     uint32_t expect = 0xFFFFFFFFu;
     double now = 0;
@@ -128,7 +131,7 @@ inline Result run(const Scenario& o, bool verbose = false) {
             float re = v.real(), im = v.imag();
             if (o.iqGainDb != 0 || o.iqPhaseDeg != 0) { const float a = re * gI, b = im * gQ; re = a; im = b * cp + a * sp; }
             re += o.dc.real(); im += o.dc.imag();
-            if (o.quantise) { re = std::round(std::min(127.f, std::max(-128.f, re * 128.f))) / 128.f; im = std::round(std::min(127.f, std::max(-128.f, im * 128.f))) / 128.f; }
+            if (o.quantise) { re = quant8(re); im = quant8(im); }
             buf[i] = cf32(re, im);
         }
         const bool inGap = o.gapAt >= 0 && now >= o.gapAt && now < o.gapAt + o.gapSec;

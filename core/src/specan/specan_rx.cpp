@@ -9,7 +9,9 @@
 #include "dect2/specan/specan_res.h"
 #include "dect2/dsp/fftutil.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <mutex>
 
@@ -19,11 +21,13 @@ struct SpecanReceiver::Impl {
     std::mutex mu;                       // settings and telemetry
     double rate = 0, centre = 100e6;
     double lo = 1e6, hi = 6000e6, binHz = 1e5;
+    double tuneLo = 0, tuneHi = 0;       // what the radio tunes to (0 = not known)
     int avgN = 8;
     bool spurs = true;
     bool dirty = true, peakReset = false;
     std::function<void(const std::string&)> logCb;
     std::function<bool(double)> retuneCb;
+    double settleSec = -1;               // the radio's own settling after a retune (negative: not known)
 
     // the sweep (feed thread)
     SaStitcher st;
@@ -38,10 +42,13 @@ struct SpecanReceiver::Impl {
     std::vector<double> plan;            // stepped: the radio's centres
     size_t step = 0;
     size_t settle = 0, frames = 0;
+    bool awaitFresh = false;             // retuned: the input is from the step before until inputFresh()
+    std::atomic<bool> fresh{false};
     double stepLo = 0;
     std::chrono::steady_clock::time_point sweepT0 = std::chrono::steady_clock::now();
     float sweepMs = 0;
     uint64_t seq = 0, sweeps = 0, gaps = 0;
+    size_t reach = 0;                    // grid bins the steps can cover (the rest is beyond what the radio tunes to)
     SpecanTelemetry tel;
     bool haveTel = false;
 
@@ -68,10 +75,24 @@ struct SpecanReceiver::Impl {
         plan.clear();
         if (!native) {
             if (retuneCb) {
-                const double span = rate * 0.75;
-                for (double c = lo + span / 2; c - span / 2 < hi; c += span) plan.push_back(c);
-                if (plan.empty()) plan.push_back((lo + hi) / 2);
+                double a = lo, b = hi;
+                plan = saStepPlan(lo, hi, rate * 0.75, tuneLo, tuneHi, &a, &b);
+                plan = saStepOrder(plan);   // fewer recalibrations of an AD9361 (the stitched result does not depend on the order)
+                if (a > lo || b < hi) {
+                    char m[200];
+                    snprintf(m, sizeof m, "spectrum analyser: the radio tunes %.6g to %.6g MHz, so the sweep covers %.6g to %.6g MHz; the rest stays empty", tuneLo / 1e6, tuneHi / 1e6, a / 1e6, b / 1e6);
+                    log(m);
+                }
             } else plan.push_back(centre);
+        }
+        reach = st.grid().bins;
+        if (!native && retuneCb) {   // the bins a step will cover (SaStitcher::add with usable = rate * 0.375)
+            std::vector<char> on(st.grid().bins, 0);
+            const SaGrid& g = st.grid();
+            for (double c : plan)
+                for (long k = std::max(0L, g.index(c - rate * 0.375)); k < (long)g.bins && k <= g.index(c + rate * 0.375); k++)
+                    if (std::fabs(g.centre((size_t)k) - c) <= rate * 0.375) on[(size_t)k] = 1;
+            reach = (size_t)std::count(on.begin(), on.end(), (char)1);
         }
         step = 0;
         startStep();
@@ -87,7 +108,7 @@ struct SpecanReceiver::Impl {
         buf.clear();
         if (native || plan.empty()) return;
         stepLo = plan[step];
-        if (retuneCb && plan.size() > 1) { retuneCb(stepLo); settle = (size_t)(rate * 0.004) + 32768; }   // the PLL and the samples on their way
+        if (retuneCb && plan.size() > 1) { fresh = false; retuneCb(stepLo); awaitFresh = true; settle = settleSec >= 0 ? (size_t)(rate * settleSec) : (size_t)(rate * 0.004) + 32768; }   // the PLL and the samples on their way
         else settle = 0;
     }
 
@@ -118,7 +139,7 @@ struct SpecanReceiver::Impl {
         sweepMs = (float)std::chrono::duration<double, std::milli>(now - sweepT0).count();
         sweepT0 = now;
         sweeps++;
-        if (cov < g.bins) gaps++;
+        if (cov < std::min(reach, g.bins)) gaps++;   // bins beyond what the radio tunes to are not a gap
         size_t pk = 0;
         for (size_t i = 0; i < db.size(); i++) if (db[i] > db[pk]) pk = i;
         std::lock_guard<std::mutex> lk(mu);
@@ -154,8 +175,10 @@ struct SpecanReceiver::Impl {
     }
 
     void feedStepped(const cf32* x, size_t n) {
+        if (awaitFresh && fresh.exchange(false)) awaitFresh = false;
         size_t i = 0;
         while (i < n) {
+            if (awaitFresh) return;   // the rest of this block, and the blocks until inputFresh(), are from the step before
             if (settle) { const size_t d = std::min(settle, n - i); settle -= d; i += d; continue; }
             const size_t want = (size_t)nfft - buf.size();
             const size_t m = std::min(want, n - i);
@@ -181,11 +204,17 @@ void SpecanReceiver::setCenterHz(double hz) { std::lock_guard<std::mutex> lk(p_-
 bool SpecanReceiver::ready() const { return p_->rate >= 1e6; }
 void SpecanReceiver::reset() { std::lock_guard<std::mutex> lk(p_->mu); p_->dirty = true; }
 void SpecanReceiver::setLogCallback(std::function<void(const std::string&)> cb) { p_->logCb = std::move(cb); }
+void SpecanReceiver::inputFresh() { p_->fresh = true; }
 void SpecanReceiver::setRetuneCallback(std::function<bool(double)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->retuneCb = std::move(cb); p_->dirty = true; }
+void SpecanReceiver::setRetuneSettle(double seconds) { std::lock_guard<std::mutex> lk(p_->mu); p_->settleSec = seconds; }
 void SpecanReceiver::setRange(double lo, double hi) {
     if (hi < lo) std::swap(lo, hi);
     std::lock_guard<std::mutex> lk(p_->mu);
     if (lo != p_->lo || hi != p_->hi) { p_->lo = lo; p_->hi = std::max(hi, lo + 1e5); p_->dirty = true; }
+}
+void SpecanReceiver::setTuneRange(double lo, double hi) {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    if (lo != p_->tuneLo || hi != p_->tuneHi) { p_->tuneLo = lo; p_->tuneHi = hi; p_->dirty = true; }
 }
 void SpecanReceiver::range(double& lo, double& hi) const { std::lock_guard<std::mutex> lk(p_->mu); lo = p_->lo; hi = p_->hi; }
 void SpecanReceiver::setBinHz(double hz) { std::lock_guard<std::mutex> lk(p_->mu); if (hz != p_->binHz) { p_->binHz = std::max(100.0, hz); p_->dirty = true; } }

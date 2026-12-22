@@ -32,7 +32,7 @@ int segOf(double pos, int n) { return std::max(1, std::min(n, (int)std::floor(po
 std::string writeNec(const Model& m, double f0, double f1, int nf) {
     std::string o;
     o += "CM " + (m.name.empty() ? std::string("OnAir SDR antenna") : m.name) + "\n";
-    o += "CM written by OnAir SDR (Tools > Antenna designer)\n";
+    o += "CM written by OnAir SDR (Analyse > Antenna designer)\n";
     for (const auto& t : m.lines) if (t.vf != 1 || t.lossDbPerM != 0) { o += "CM transmission line velocity factor written as a longer line; loss not in NEC TL\n"; break; }
     o += "CE\n";
     const double fmax = std::max(f0, f1);

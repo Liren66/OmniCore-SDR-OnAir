@@ -116,7 +116,7 @@ struct RigctlServer::Impl {
         a.sin_family = AF_INET;
         a.sin_addr.s_addr = htonl(c.allowLan ? INADDR_ANY : INADDR_LOOPBACK);
         a.sin_port = htons((uint16_t)c.port);
-        if (c.port < 0 || c.port > 65535 || bind(ls, (sockaddr*)&a, sizeof a) != 0 || listen(ls, 4) != 0) {
+        if (c.port < 0 || c.port > 65535 || dect2::netgate::bind(ls, (sockaddr*)&a, sizeof a) != 0 || listen(ls, 4) != 0) {
             std::lock_guard<std::mutex> lk(mu);
             err = "cannot listen on TCP port " + std::to_string(c.port) + " (in use by another program?)";
             sockClose(ls);
@@ -130,9 +130,7 @@ struct RigctlServer::Impl {
         }
         sockSetNonBlocking(ls, true);
         while (!quit) {
-            fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd);
-            timeval tv{0, 50000};
-            if (select((int)ls + 1, &rd, nullptr, nullptr, &tv) > 0) {
+            if (sockWait(ls, false, 50) > 0) {
                 sockaddr_in pa{}; socklen_t pl = sizeof pa;
                 const sock_t k = accept(ls, (sockaddr*)&pa, &pl);
                 if (k != kBadSock) {

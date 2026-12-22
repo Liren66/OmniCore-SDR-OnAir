@@ -10,6 +10,7 @@
 #include "../common/test_util.h"
 #include "../common/test_long.h"
 #include <cstring>
+#include <future>
 using namespace dect2;
 
 namespace {
@@ -19,14 +20,29 @@ const M kModes[] = {{ftx::kFt8, "FT8", -12, -30}, {ftx::kFt4, "FT4", -8, -26}, {
                     {ftx::kJt65, "JT65", -20, -34}, {ftx::kJt9, "JT9", -22, -36}, {ftx::kQ65, "Q65", -22, -38}, {ftx::kFst4, "FST4", -22, -38},
                     {ftx::kJt4, "JT4", -16, -32}};
 
+// f(0) .. f(n-1) side by side, the results in order: the slots are independent (own audio, own seed, own decoder), so the numbers are those
+// of the one-by-one loop and the wall time is about one slot's instead of n (the long sweep took over 25 minutes one slot after another)
+template <class F> auto inParallel(int n, F f) {
+    std::vector<std::future<decltype(f(0))>> fu;
+    for (int t = 0; t < n; t++) fu.push_back(std::async(std::launch::async, f, t));
+    std::vector<decltype(f(0))> r;
+    for (auto& x : fu) r.push_back(x.get());
+    return r;
+}
+
 // share of (stations x slots) decoded at snr; three stations a slot, spread over the passband
 double share(const M& m, double snr, const wsjttest::Imp& imp, int slots, int* wrong) {
     const auto ts = ftxTestStations(m.mode);
+    std::vector<std::vector<wsjttest::St>> sts((size_t)slots);
+    for (int t = 0; t < slots; t++)
+        for (size_t i = 0; i < ts.size() && i < 3; i++) sts[(size_t)t].push_back({ts[i].msg, ts[i].hz + 37.0 * t, snr, ts[i].dt * 0.5});
+    const auto ds = inParallel(slots, [&](int t) {
+        return wsjttest::decode(wsjttest::audio(m.mode, sts[(size_t)t], 1, imp, 9000 + (uint64_t)t * 17 + (uint64_t)(-snr * 10)), m.mode, imp);
+    });
     int ok = 0, all = 0;
     for (int t = 0; t < slots; t++) {
-        std::vector<wsjttest::St> st;
-        for (size_t i = 0; i < ts.size() && i < 3; i++) st.push_back({ts[i].msg, ts[i].hz + 37.0 * t, snr, ts[i].dt * 0.5});
-        const auto d = wsjttest::decode(wsjttest::audio(m.mode, st, 1, imp, 9000 + (uint64_t)t * 17 + (uint64_t)(-snr * 10)), m.mode, imp);
+        const auto& st = sts[(size_t)t];
+        const auto& d = ds[(size_t)t];
         for (const auto& s : st) { all++; ok += wsjttest::find(d, s.msg) != nullptr; }
         for (const auto& x : d) {
             bool sent = false;
@@ -77,10 +93,10 @@ int main() {
             if (wrong) printf("   note: %d decodes of a text that was not sent next to the stations (listed above; the sweep reports them, the guard run fails on them)\n", wrong);
         }
         int fd = 0;
-        for (int t = 0; t < (full ? 6 : 2); t++) {
-            wsjttest::Imp imp;
-            for (const auto& x : wsjttest::decode(wsjttest::audio(m.mode, {}, 1, imp, 555 + 7919 * (uint64_t)t), m.mode, imp)) { fd++; printf("  noise: \"%s\"\n", x.msg.c_str()); }
-        }
+        const wsjttest::Imp quiet;
+        const auto nd = inParallel(full ? 6 : 2, [&](int t) { return wsjttest::decode(wsjttest::audio(m.mode, {}, 1, quiet, 555 + 7919 * (uint64_t)t), m.mode, quiet); });
+        for (const auto& d : nd)
+            for (const auto& x : d) { fd++; printf("  noise: \"%s\"\n", x.msg.c_str()); }
         printf("== %s noise only: %d false decodes\n", m.name, fd);
         CHECK(fd == 0, "%s: %d false decodes on noise", m.name, fd);
     }

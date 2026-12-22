@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Signal Lab (Tools > Signal Lab): blind analysis of an UNKNOWN digital signal, from samples to a frame description.
+// Signal Lab (Analyse > Signal Lab): blind analysis of an UNKNOWN digital signal, from samples to a frame description.
 // Stages, each a pure function with its own unit test (tests/signallab):
 //   1 channel  : isolate the signal, measure its bandwidth, carrier offset, bursts and duty cycle
 //   2 classify : modulation family (OOK/ASK, FSK 2/4/8, MSK/GMSK, PSK 2/4/8, QAM, OFDM, spread-spectrum hint) with a confidence

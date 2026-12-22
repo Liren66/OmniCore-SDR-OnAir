@@ -1,4 +1,4 @@
-# Backup and restore (Tools > Backup and restore)
+# Backup and restore (Decode > Data and backup > Backup and restore)
 
 One `.onairbackup` file (a plain zip, entries stored) with: settings and bookmarks, memories and frequency lists, presets (`presets.json`, `*.onairpreset`), scheduler/automations, ham logbook (ADIF), layouts, DAB/TV/FM/scanner results, custom station lists, and the names of installed codecs (never the codec files).
 

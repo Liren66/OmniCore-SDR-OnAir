@@ -32,7 +32,7 @@ int main() {
     const std::string modes = readFile("core/src/engine/modes.cpp");
     CHECK(has(modes, "p3iTuning()") && has(modes, "case 911: return makeP3iSynth") && has(modes, "case 910: return p3iSummary"), "modes.cpp wiring");
     const std::string eng = readFile("core/src/engine/engine.cpp");
-    CHECK(has(eng, "if (a == 910) { rxP3i_.feed(x, n); return; }") && has(eng, "case 910: rxP3i_.reset(); break;"), "engine feed and reset");
+    CHECK(has(eng, "if (a == 910) { rxP3i_.feed(x, n); return; }") && has(eng, "case 910: f(rxP3i_); break;"), "engine feed and reset");
     CHECK(has(readFile("core/src/results/engine_results.cpp"), "DECT2_RESULT_SLOT(\"p3i\", 910, rxP3i_)"), "results slot");
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| PilotAware P3i | 909 | 911 | 910 | 909 |"), "numbers table");
     CHECK(has(readFile("MODES.md"), "PilotAware P3i"), "MODES.md entry");

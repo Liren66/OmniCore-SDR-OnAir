@@ -13,7 +13,7 @@ struct Input {
     bool running = false;          // the receiver is running
     bool liveRetune = false;       // the radio can change its centre while streaming (not a file, sound card or Hamlib rig)
     bool generalInvolved = false;  // the old or the new mode is General: only these switches go the live way
-    bool sameRadio = true;         // My station kept the same radio for the new mode
+    bool sameRadio = true;         // the mode change kept the same radio for the new mode
     double curRateHz = 0;          // the rate the radio runs at now
     double newRateHz = 0;          // the rate the radio delivers for the new mode (its own rate, or the user's choice)
     double newMinRateHz = 0;       // ModeTuning::minSampleRate / minSampleRateFor of the new mode

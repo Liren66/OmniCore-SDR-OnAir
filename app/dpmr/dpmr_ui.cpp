@@ -8,7 +8,6 @@
 #include "dect2/dpmr/dpmr_slow.h"
 #include "app.h"
 #include "state/results_export.h"
-#include "ui/kit/mode_panel.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
 #include "voice/voice_monitor_ui.h"
@@ -300,15 +299,6 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 } // namespace
 
-// Simple view: the voice strip, then what is on air, the call list and the messages side by side
-static void command(App& a) {
-    voiceBar(a);
-    kit::modeHeader({45, "dPMR", live(a) ? 1 : a.engine.running() ? 2 : 0, -1000.f, a.freqMhz * 1e6});
-    modepanel::panes({{"##dpcnow", tr("On air"), [&a] { nowView(a); }, 0.9f, 220.f},
-                      {"##dpccalls", tr("Calls"), [&a] { callsView(a); }, 1.5f, 240.f},
-                      {"##dpcmsg", tr("Messages"), [&a] { messageView(a); }, 1.f, 200.f}}, 300.f);
-}
-
 extern const ModeUi kDpmrUi;
 const ModeUi kDpmrUi = {
     .sideTitle = "RADIOS",
@@ -321,5 +311,4 @@ const ModeUi kDpmrUi = {
     .summary = summary,
     .tuner = tuner,
     .tick = tick,
-    .command = command,
 };

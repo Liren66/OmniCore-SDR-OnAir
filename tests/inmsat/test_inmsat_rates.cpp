@@ -9,6 +9,7 @@
 #include "dect2/aero/aero_rx.h"
 #include "dect2/inmc/inmc_testutil.h"
 #include <cmath>
+#include <complex>
 #include <cstdio>
 using namespace dect2;
 using namespace dect2::inmsat;
@@ -16,16 +17,23 @@ using namespace dect2::inmsat;
 #include "../common/test_long.h"
 
 namespace {
-struct Impair {
-    double dc, imageDb, offsetHz, fs, ph = 0;
+// the carrier offset turns a unit phasor (double, renormalised once per call) instead of a sine and a cosine per sample: the same rotation
+// to rounding, at a fraction of the cost (inmsat_rates rotates over four billion samples in the long run)
+struct Rotator {
+    std::complex<double> w{1.0, 0.0}, step{1.0, 0.0};
+    Rotator(double hz, double fs) : step(std::polar(1.0, 2 * M_PI * hz / fs)) {}
     void apply(cf32* x, size_t n) {
-        const double w = 2 * M_PI * offsetHz / fs;
+        for (size_t i = 0; i < n; i++) { x[i] *= cf32((float)w.real(), (float)w.imag()); w *= step; }
+        w /= std::abs(w);
+    }
+};
+struct Impair {
+    double dc, imageDb, offsetHz, fs;
+    Rotator rot{offsetHz, fs};
+    void apply(cf32* x, size_t n) {
+        rot.apply(x, n);
         const float k = (float)std::pow(10.0, imageDb / 20.0);
-        for (size_t i = 0; i < n; i++) {
-            x[i] *= cf32((float)std::cos(ph), (float)std::sin(ph));
-            ph += w; if (ph > 2 * M_PI) ph -= 2 * M_PI;
-            x[i] += cf32((float)dc, (float)dc) + k * std::conj(x[i]);
-        }
+        for (size_t i = 0; i < n; i++) x[i] += cf32((float)dc, (float)dc) + k * std::conj(x[i]);
     }
 };
 
@@ -74,12 +82,12 @@ int runInmc(double rate, double secs) {
     mgr.configure(mc);
     const size_t chunk = 65536;
     std::vector<cf32> buf(chunk);
-    double ph = 0; const double w = 2 * M_PI * 1.0e6 / rate;
+    Rotator up(1.0e6, rate);
     Snapshot snap;
     uint64_t last = 0;
     for (size_t done = 0; done < (size_t)(secs * rate); done += chunk) {
         gen->generate(buf.data(), chunk);
-        for (size_t i = 0; i < chunk; i++) { buf[i] *= cf32((float)std::cos(ph), (float)std::sin(ph)); ph += w; if (ph > 2 * M_PI) ph -= 2 * M_PI; }
+        up.apply(buf.data(), chunk);
         imp.apply(buf.data(), chunk);
         mgr.feed(buf.data(), chunk);
         if (mgr.snapshot(snap, last)) last = snap.seq;

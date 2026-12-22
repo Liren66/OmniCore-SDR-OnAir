@@ -6,6 +6,7 @@
 // edge (which also takes out the audio subcarriers above it) and a decimation to about 10 Msps, the rate the picture decoder works at.
 // The decoder levels itself from the sync pulses, so only the polarity matters here: its input has the sync tip at the maximum.
 #pragma once
+#include "dect2/atv/atv_emph.h"
 #include "dect2/common/ring.h"
 #include <vector>
 
@@ -18,6 +19,11 @@ public:
     // true (the usual): the sync tip is the lowest frequency, white the highest. false: the other way round.
     void setSyncLow(bool low) { syncLow_ = low; }
     bool syncLow() const { return syncLow_; }
+    // the transmitter's video pre-emphasis is undone (atv_emph.h): 0 none was sent, 625 or 525 the line count its curve is for
+    void setEmphasis(int lines) { if (lines == emphLines_) return; emphLines_ = lines; if (fs_ > 0 && lines) emph_.configure(fs_, lines, false); }
+    // keep the discriminator's output at the input rate (before the low-pass and the de-emphasis), for the sound subcarrier: raw(), one value an input sample
+    void setKeepRaw(bool on) { keepRaw_ = on; }
+    const std::vector<cf32>& raw() const { return raw_; }
     double videoRate() const { return fv_; }
     int decimation() const { return decim_; }
     // up to any number of input samples (DC removed); returns how many video samples are in v()
@@ -34,6 +40,10 @@ private:
     int decim_ = 1;
     bool syncLow_ = true;
     cf32 prev_ = cf32(1, 0);
+    int emphLines_ = 0;
+    AtvVideoEmphasis emph_;
+    bool keepRaw_ = false;
+    std::vector<cf32> raw_;
     size_t phase_ = 0;                       // input samples to skip before the next output
     std::vector<float> taps_;                // symmetric low-pass, padded with zeros to a multiple of 8
     int nTaps_ = 0;                          // the length of taps_ (a multiple of 8)

@@ -23,6 +23,12 @@ struct SaGrid {
 };
 SaGrid saMakeGrid(double loHz, double hiHz, double binHz, size_t maxBins = 4000000);   // binHz is widened only when the range needs more than maxBins (6 GHz at 2.8 kHz = 2.1 M)
 
+// The stepped sweep's radio centres over loHz..hiHz, stepHz apart (a step covers stepHz around its centre), kept inside the range the radio
+// tunes to (tuneLoHz..tuneHiHz, 0 = not known). A driver clips a centre it cannot reach (UHD on a B210 below 50 MHz), and that step would
+// show another band under these frequencies: the bins no reachable step covers stay empty instead. The part the steps cover goes to
+// coverLo..coverHi (equal when nothing of the span is reachable; one centre is still returned, at the nearest end of the range).
+std::vector<double> saStepPlan(double loHz, double hiHz, double stepHz, double tuneLoHz, double tuneHiHz, double* coverLo = nullptr, double* coverHi = nullptr);
+
 // Puts the power spectra of the tuning steps together into one sweep.
 class SaStitcher {
 public:
@@ -44,6 +50,11 @@ private:
 
 // The radio's own artefacts at each step centre (the DC spike / LO leak): a bin within widthHz of a step centre that stands more than
 // thresholdDb over the median of its neighbours just outside that width is set to that median. Returns the bins changed.
+// The order a stepped sweep visits its centres (given sorted, returned as a permutation of them): in windows, each tuned first at the
+// step reachHz above the window's lowest, then at every other step within reachHz of that one. An AD9361 (USRP B2xx) calibrates again
+// for 100-200 ms whenever it tunes more than 100 MHz from where it last calibrated; in this order that happens once a window (about
+// 2 x reachHz) instead of once every 100 MHz, which halves the calibrations of a wide sweep. Other radios do not mind the order
+std::vector<double> saStepOrder(const std::vector<double>& sorted, double reachHz = 95e6);
 int saRemoveSpurs(std::vector<float>& db, const SaGrid& g, const std::vector<double>& stepLos, double widthHz, double thresholdDb = 3);
 
 // Live, peak-hold and averaged traces (dB in, dB out; the average is taken in power). avgN 1 = no averaging.

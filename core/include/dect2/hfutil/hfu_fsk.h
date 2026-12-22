@@ -36,6 +36,7 @@ public:
     void setTextSink(std::function<void(const std::string&)> cb);        // decoded text as it arrives
     void setEventSink(std::function<void(const std::string&)> cb);       // one line per message, frame or state change
     FskStatus status() const;
+    size_t heldSamples() const;   // 8 kHz samples waiting in memory (at most 25 s of them)
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

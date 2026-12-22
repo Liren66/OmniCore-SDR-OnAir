@@ -14,7 +14,7 @@ using namespace dect2;
 
 #include "../common/test_util.h"
 
-static NdbTelemetry run(double toneHz, double secs, const char* ident = "NDB", double wpm = 7, double gapSec = 0, double letterGap = 3, double offHz = 0) {
+static NdbTelemetry run(double toneHz, double secs, const char* ident = "NDB", double wpm = 7, double gapSec = 0, double letterGap = 3, double offHz = 0, double snrDb = 28) {
     const ModeTuning mt = ndbTuning();
     NdbGenConfig c;
     c.rate = mt.sampleRate;
@@ -24,7 +24,7 @@ static NdbTelemetry run(double toneHz, double secs, const char* ident = "NDB", d
     c.gapSec = gapSec;
     c.letterGapDots = letterGap;
     c.toneHz = toneHz + offHz;
-    c.snrDb = 28;
+    c.snrDb = snrDb;
     c.seed = 3;
     NdbGenerator g(c);
     NdbReceiver r;
@@ -70,6 +70,12 @@ int main() {
         const NdbTelemetry t = run(1020, 48, k2.id, 10.7, k2.gap, k2.lg);
         CHECK(t.ident == k2.id, "slow-cycle ident %s read %s text %s tone %d wpm %.1f snr %.1f depth %.2f lvl %.1f", k2.id, t.ident.c_str(), t.text.c_str(), t.toneHz, t.wpm, t.snrDb, t.depth, t.levelDb);
         CHECK(t.toneHz == 1020, "slow-cycle ident %s path %d", k2.id, t.toneHz);
+    }
+    // the same beacons 20 dB weaker: the noise clicks in the silence were taken for the dots, and G came out as TTE
+    for (const Case& k2 : cases) {
+        if (k2.lg > 3) continue;
+        const NdbTelemetry t = run(1020, 75, k2.id, 10.7, k2.gap, k2.lg, 0, 8);
+        CHECK(t.ident == k2.id, "weak slow-cycle ident %s read %s text %s wpm %.1f snr %.1f", k2.id, t.ident.c_str(), t.text.c_str(), t.wpm, t.snrDb);
     }
 
     printf(fails ? "ndb: %d FAILED\n" : "ndb: all passed\n", fails);

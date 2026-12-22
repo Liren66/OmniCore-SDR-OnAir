@@ -7,6 +7,7 @@
 // the FT8 view (hfdig_ftx_ui.cpp), which asks hfdigMultiBandActive() / hfdigMbShown() for its extra columns and the band filter.
 // Receive only.
 #include "app.h"
+#include "../ui/typography.h"
 #include "dect2/hfdig/hfdig_multiband.h"
 #include "dect2/hfdig/hfdig_rx.h"
 #include "dect2/hfdig/hfdig_tel.h"
@@ -58,7 +59,7 @@ int hfdigMbBandOf(const dect2::FtxDecode& d) { return dect2::mbBandOf(d.dialHz);
 void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
     using namespace dect2;
     load();
-    if (!ImGui::CollapsingHeader(M.on ? "Monitor bands (on)###mbhdr" : "Monitor bands###mbhdr", M.on ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+    if (!typo::collapsingHeader(M.on ? "Monitor bands (on)###mbhdr" : "Monitor bands###mbhdr", M.on ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
         // keep what was chosen working while the panel is folded
     } else {
         bool changed = false;

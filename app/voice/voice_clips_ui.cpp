@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/incognito.h"
+#include "../ui/typography.h"
 #include "voice_clips_ui.h"
 #include "../app.h"
 #include "../platform/platform.h"
@@ -15,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include "ui/kit/kit.h"
 
 namespace voiceclips {
 namespace vc = dect2::voice;
@@ -44,6 +47,7 @@ void loadPrefs() {
     S.policy.keepLast = int(d.getI("voiceClipKeep", 20));
     S.policy.maxAgeDays = int(d.getI("voiceClipDays", 0));
     S.policy.maxMB = int(d.getI("voiceClipMB", 0));
+    S.policy.minSec = int(d.getI("voiceClipMinSec", 0));
     S.policy = vc::ClipPolicy::clamped(S.policy);
 }
 
@@ -52,6 +56,7 @@ void savePrefs(vc::ClipHistory& h) {
     d.setI("voiceClipKeep", S.policy.keepLast);
     d.setI("voiceClipDays", S.policy.maxAgeDays);
     d.setI("voiceClipMB", S.policy.maxMB);
+    d.setI("voiceClipMinSec", S.policy.minSec);
     d.setS(("voiceClipPins_" + h.mode()).c_str(), h.savePins());
 }
 
@@ -139,16 +144,18 @@ void panel(App& a, const char* mode, const char* id, const std::string& folder, 
     if (ImGui::SmallButton(tr("Open folder")) && !folder.empty()) { std::error_code ec; fs::create_directories(folder, ec); dect2::openUrl(folder); }
     ImGui::SameLine();
     ImGui::TextDisabled("%zu %s, %.1f MB", list.size(), tr("clips"), double(h.totalBytes()) / 1048576.0);
-    if (ImGui::CollapsingHeader(trw("Advanced"))) {
+    if (typo::collapsingHeader(trw("Advanced"))) {
         bool ch = false;
-        int k = S.policy.keepLast, days = S.policy.maxAgeDays, mb = S.policy.maxMB;
+        int k = S.policy.keepLast, days = S.policy.maxAgeDays, mb = S.policy.maxMB, mins = S.policy.minSec;
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt(tr("Keep the last N clips (0 = keep all)"), &k)) { S.policy.keepLast = k; ch = true; }
+        if (kit::inputIntDone(tr("Keep the last N clips (0 = keep all)"), &k)) { S.policy.keepLast = k; ch = true; }
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt(tr("Delete clips older than N days (0 = never)"), &days)) { S.policy.maxAgeDays = days; ch = true; }
+        if (kit::inputIntDone(tr("Delete clips older than N days (0 = never)"), &days)) { S.policy.maxAgeDays = days; ch = true; }
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt(tr("Total size cap in MB (0 = none)"), &mb)) { S.policy.maxMB = mb; ch = true; }
-        ImGui::TextDisabled("%s", tr("Applies to every voice mode. Starred clips are exempt from all three limits."));
+        if (kit::inputIntDone(tr("Total size cap in MB (0 = none)"), &mb)) { S.policy.maxMB = mb; ch = true; }
+        ImGui::SetNextItemWidth(110 * gUi);
+        if (kit::inputIntDone(tr("Delete clips shorter than N seconds (0 = keep all)"), &mins)) { S.policy.minSec = mins; ch = true; }
+        ImGui::TextDisabled("%s", tr("Applies to every voice mode. Starred clips are exempt from all the limits."));
         if (ch) { S.policy = vc::ClipPolicy::clamped(S.policy); h.setPolicy(S.policy); savePrefs(h); }
     }
     if (!S.note.empty()) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.2f, 1), "%s", S.note.c_str());
@@ -176,7 +183,7 @@ void panel(App& a, const char* mode, const char* id, const std::string& folder, 
             if (ImGui::SmallButton(tr("Save as..."))) {
                 const std::string name = fs::path(c.path).filename().string();
                 const std::string to = plat::saveFileDialog(name.c_str());
-                if (!to.empty()) { std::error_code ec; fs::copy_file(c.path, to, fs::copy_options::overwrite_existing, ec); S.note = ec ? std::string(tr("Could not save: ")) + ec.message() : ""; }
+                if (!to.empty()) { std::error_code ec; dect2::saveCopyFile(c.path, to, fs::copy_options::overwrite_existing, ec); S.note = ec ? std::string(tr("Could not save: ")) + ec.message() : ""; }
             }
             ImGui::SameLine();
             if (ImGui::SmallButton(tr("Show"))) dect2::openUrl(fs::path(c.path).parent_path().string());

@@ -2,11 +2,13 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // KAIT picture helpers (see kait_image.h).
+#include "dect2/common/incognito.h"
 #include "dect2/kait/kait_image.h"
 #include "dect2/common/png.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include "dect2/common/u8file.h"
 
 namespace dect2::kait {
 
@@ -87,7 +89,7 @@ Image fitPicture(const Image& in, int maxW, int maxH) {
 
 bool writePpm(const std::string& path, const Image& img) {
     if (img.w < 1 || img.h < 1 || img.rgb.size() < (size_t)img.w * img.h * 3) return false;
-    FILE* f = fopen(path.c_str(), "wb");
+    FILE* f = dect2::u8fopen(path, "wb");   // a UTF-8 path, as the file dialogs and the temporary folder give it
     if (!f) return false;
     fprintf(f, "P6\n%d %d\n255\n", img.w, img.h);
     const bool ok = fwrite(img.rgb.data(), 1, (size_t)img.w * img.h * 3, f) == (size_t)img.w * img.h * 3;

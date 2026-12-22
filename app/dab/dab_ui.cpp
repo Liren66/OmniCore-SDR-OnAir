@@ -3,6 +3,7 @@
 
 // DAB / DAB+ digital radio panels.
 #include "app.h"
+#include "../ui/typography.h"
 #include "ui/ui_common.h"
 #include "d40/d40_ui.h"
 #include "dab/played_ui.h"
@@ -140,7 +141,7 @@ void dabStatus(App& a) {
     {
         const float t = live && d.state == 2 ? std::min(1.f, std::max(0.f, (float)((d.snrDb - 4.0) / 18.0))) : 0.f;
         const ImU32 col = t < 0.25f ? IM_COL32(176, 66, 58, 255) : t < 0.5f ? IM_COL32(176, 130, 48, 255) : pal::remap(IM_COL32(40, 112, 150, 255));
-        snprintf(b, sizeof b, live && d.state == 2 ? "%.0f%%  %s" : "-", t * 100, t > 0.8f ? "excellent" : t > 0.55f ? "good" : t > 0.3f ? "fair" : "poor");
+        snprintf(b, sizeof b, live && d.state == 2 ? "%.0f%%  %s" : "-", t * 100, t > 0.8f ? tr("excellent") : t > 0.55f ? tr("good") : t > 0.3f ? tr("fair") : tr("poor"));
         gaugePill(130, t, col, b);
         if (ImGui::IsItemHovered() && live) ImGui::SetTooltip("DAB needs roughly 10 dB SNR for error-free audio.\nSNR %.1f dB, FIC blocks ok %d of 12 in the last frame.", d.snrDb, d.ficRecentOk);
     }
@@ -678,10 +679,6 @@ void dabStations(App& a) {
         row(Ic::Clock, "Buffer", "%.0f ms     A/V %+.0f ms", ps.audioBufferMs, ps.avOffsetMs);
         row(Ic::Layers, "Blocks", "%llu Reed-Solomon ok / %llu lost", (unsigned long long)dmb.rsOk, (unsigned long long)dmb.rsFailed);
         row(Ic::Warning, "Errors", "%llu bytes fixed, %llu pictures late", (unsigned long long)dmb.rsCorrected, (unsigned long long)ps.late);
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(a.muted ? Ic::Mute : Ic::Speaker, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("Volume"); ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-1);
-        float vol = a.volume * 100.f;
-        if (ImGui::SliderFloat("##dvol", &vol, 0, 100, "%.0f %%")) { a.volume = vol / 100.f; a.engine.player().setVolume(a.volume); }
         ImGui::EndTable();
     }
     else if (!video && ImGui::BeginTable("dkv", 2, ImGuiTableFlags_SizingFixedFit)) {
@@ -719,10 +716,6 @@ void dabStations(App& a) {
         row(Ic::Clock, "Buffer", "%d ms", au.bufferedMs);
         row(Ic::Layers, "Frames", "%llu superframes ok / %llu bad", (unsigned long long)au.superframesOk, (unsigned long long)au.superframesBad);
         row(Ic::Warning, "Errors", "%llu bytes fixed, %llu audio frames bad", (unsigned long long)au.rsCorrected, (unsigned long long)au.auBad);
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(a.muted ? Ic::Mute : Ic::Speaker, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("Volume"); ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-1);
-        float vol = a.volume * 100.f;
-        if (ImGui::SliderFloat("##dvol", &vol, 0, 100, "%.0f %%")) { a.volume = vol / 100.f; a.engine.dabAudio().setVolume(a.volume); }
         ImGui::EndTable();
     }
     ImGui::Spacing();
@@ -767,8 +760,7 @@ void dabStations(App& a) {
         }
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float cw = ImGui::GetContentRegionAvail().x;
-        if (!pal::dev()) icons::draw(Ic::Radio, ImVec2(p.x + cw * 0.5f, p.y + 28), 36.f, cur >= 0 ? pal::remap(IM_COL32(120, 200, 255, 255)) : IM_COL32(70, 80, 92, 255));
-        ImGui::Dummy(ImVec2(1 * gUi, (pal::dev() ? 6 : 52) * gUi));
+        ImGui::Dummy(ImVec2(1 * gUi, 6 * gUi));
         const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
         ImGui::SetCursorPosX(std::max(0.f, (cw - ts.x) * 0.5f));
         ImGui::TextUnformatted(name.c_str());
@@ -782,11 +774,11 @@ void dabStations(App& a) {
 void dabRadioTab(App& a) {
     const DabEnsemble ens = a.engine.dabEnsemble();
     const int cur = a.engine.dabSelected();
-    if (ImGui::CollapsingHeader(trw("Played (DL Plus songs)##dabpl"))) { ImGui::BeginChild("##dabplc", ImVec2(0, 240 * gUi)); playedPanel(a, "dabpl"); ImGui::EndChild(); }
+    if (typo::collapsingHeader(trw("Played (DL Plus songs)##dabpl"))) { ImGui::BeginChild("##dabplc", ImVec2(0, 240 * gUi)); playedPanel(a, "dabpl"); ImGui::EndChild(); }
     if (ens.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "waiting for the ensemble information (a second or two)..." : "start the receiver on a DAB channel (5A to 13F)"); ImGui::PopTextWrapPos(); } return; }
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(a.ui, 20.f);
-    ImGui::TextColored(pal::dev() ? pal::accent() : ImVec4(0.55f, 0.80f, 1.f, 1), "%s", ens.label.empty() ? "DAB ensemble" : ens.label.c_str());
+    ImGui::TextColored(pal::accent(), "%s", ens.label.empty() ? "DAB ensemble" : ens.label.c_str());
     ImGui::PopFont();
     {   // what does not fit goes on the next line (a narrow tab)
         char info[64]; snprintf(info, sizeof info, "%zu stations   ensemble id %04X", ens.services.size(), ens.eid);
@@ -826,8 +818,8 @@ void dabRadioTab(App& a) {
         ImGui::TableSetupColumn("Station");
         ImGui::TableSetupColumn("Type");
         ImGui::TableSetupColumn("Stream");
-        ImGui::TableSetupColumn("Id");
-        ImGui::TableSetupColumn("Now");
+        ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("0000").x + 8 * gUi);   // the 4 hex digits never wrap ("CE0/1")
+        ImGui::TableSetupColumn("Now", 0, 1.6f);   // the widest share: the programme text
         ImGui::TableHeadersRow();
         for (const auto& kv : ens.services) {
             const DabService& sv = kv.second;
@@ -850,7 +842,8 @@ void dabRadioTab(App& a) {
             ImGui::TableNextColumn(); {
                 const std::string dp = dlPlusShort(sv);
                 const std::string gd = dabSpiNowText(a, sv.sid);
-                ImGui::TextDisabled("%s", dp.empty() ? sv.dls.c_str() : dp.c_str());
+                const char* now = dp.empty() ? sv.dls.c_str() : dp.c_str();
+                ImGui::TextDisabled("%s", *now ? now : gd.empty() ? "-" : "");   // "-" rather than an empty cell before the first text arrives
                 if (!gd.empty()) ImGui::TextDisabled("%s", gd.c_str());   // from the programme guide (SPI)
             }
             ImGui::PopTextWrapPos();

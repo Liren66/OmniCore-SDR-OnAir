@@ -6,6 +6,7 @@
 // Nothing here is a recorded frame: no recording of a real signal was available.
 #include "dect2/dsp/gen_util.h"
 #include "dect2/inmc/inmc_code.h"
+#include <random>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

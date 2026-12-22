@@ -60,5 +60,7 @@ private:
 // The soft demapper of 5.4: the constellation symbols into the log likelihood ratios of the bits.
 // `llr` gets bitsPerSymbol(mod) values per symbol; a positive value means a zero bit.
 void demodulate(Modulation m, const cf32* symbols, size_t count, float noiseVariance, float* llr);
+// True when the per-carrier channel noise scales from the front end match `count` payload carriers.
+bool hasCarrierNoise(size_t count);
 
 } // namespace dect2::cmmb

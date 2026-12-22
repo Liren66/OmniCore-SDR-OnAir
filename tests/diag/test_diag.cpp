@@ -6,10 +6,12 @@
 // costs a few nanoseconds, and the rate limit. The lint rules themselves are checked on tests/diag/fixtures by tools/lint/diag_check.py
 // --self-test (the quick gate).
 #include "dect2/common/diag.h"
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace dect2;
@@ -109,6 +111,24 @@ int main() {
     printf("diag: a debug diagnostic while off costs %.2f ns per call\n", ns);
     CHECK(lines.size() == 6, "nothing logged while off");
     CHECK(ns < 20.0, "a debug diagnostic while off costs %.2f ns, wanted under 20", ns);
+
+    // ---- after setDiagSink() no thread is in the old sink any more: at exit the sink's engine goes away while a driver thread may be logging
+    {
+        std::atomic<bool> quit{false}, alive{true}, entered{false}, late{false};
+        setDiagSink([&](const std::string&) {
+            entered = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));   // still writing the line
+            if (!alive) late = true;
+        });
+        std::thread th([&] { while (!quit) { diagEmit("a driver line"); std::this_thread::yield(); } });
+        while (!entered) std::this_thread::yield();
+        setDiagSink([](const std::string&) {});
+        alive = false;                                                    // what the old sink used is gone
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        quit = true;
+        th.join();
+        CHECK(!late, "a thread was still in the old sink after setDiagSink()");
+    }
 
     setDiagSink(nullptr);
     diag::setTestSink(nullptr);

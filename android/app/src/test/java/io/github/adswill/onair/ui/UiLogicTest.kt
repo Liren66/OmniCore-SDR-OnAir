@@ -13,6 +13,7 @@ import io.github.adswill.onair.ui.nav.BackStack
 import io.github.adswill.onair.ui.nav.DeepLink
 import io.github.adswill.onair.ui.nav.Dest
 import io.github.adswill.onair.ui.receiver.autoStepHz
+import io.github.adswill.onair.ui.receiver.snapToStep
 import io.github.adswill.onair.ui.receiver.viewWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -60,12 +61,15 @@ class BackStackTest {
     @Test fun topLevelReplacesAndBackGoesHome() {
         var s = listOf(Dest.RECEIVER)
         s = BackStack.navigate(s, Dest.MODES)
-        s = BackStack.navigate(s, Dest.SETTINGS)
-        assertEquals(listOf(Dest.RECEIVER, Dest.SETTINGS), s)
+        s = BackStack.navigate(s, Dest.RADIO)
+        assertEquals(listOf(Dest.RECEIVER, Dest.RADIO), s)
+        s = BackStack.navigate(s, Dest.SETTINGS)                     // a page of the Radio tab, not a tab
+        assertEquals(listOf(Dest.RECEIVER, Dest.RADIO, Dest.SETTINGS), s)
         s = BackStack.navigate(s, Dest.LOG)
         s = BackStack.navigate(s, Dest.LOG)
-        assertEquals(listOf(Dest.RECEIVER, Dest.SETTINGS, Dest.LOG), s)
-        assertEquals(Dest.SETTINGS, BackStack.selectedTop(s))
+        assertEquals(listOf(Dest.RECEIVER, Dest.RADIO, Dest.SETTINGS, Dest.LOG), s)
+        assertEquals(Dest.RADIO, BackStack.selectedTop(s))
+        s = BackStack.back(s)!!
         s = BackStack.back(s)!!
         s = BackStack.back(s)!!
         assertEquals(listOf(Dest.RECEIVER), s)
@@ -129,6 +133,15 @@ class PrefsAndCreditsTest {
         assertTrue(NetworkRadio.decodeAll("0|x|h|1;;2|n|h|99999").isEmpty())   // test signal is not a network radio; bad port
     }
 
+    // #993: a tap on the spectrum lands on the step of the - and + buttons; step 0 leaves it free
+    @Test fun tapSnapsToStep() {
+        assertEquals(100.0125e6, snapToStep(100.01311e6, 12.5e3), 1e-3)
+        assertEquals(100.025e6, snapToStep(100.0189e6, 12.5e3), 1e-3)
+        assertEquals(7.074e6, snapToStep(7.07412e6, 1e3), 1e-6)
+        assertEquals(98.7654321e6, snapToStep(98.7654321e6, 0.0), 0.0)
+        assertEquals(Double.NaN, snapToStep(Double.NaN, 1e3), 0.0)
+    }
+
     @Test fun sdrppServerRadioRoundTrip() {
         val r = NetworkRadio(SourceKind.NETWORK, "Attic", "10.0.0.5", 5259, "sdrpp")
         assertEquals(r, NetworkRadio.decode(r.encode()))
@@ -144,5 +157,13 @@ class PrefsAndCreditsTest {
         assertEquals("", people[0].link); assertEquals("A thing", people[0].what)
         val sup = Credits.parseSupporters("// x\ninline constexpr const char* kSupporters[] = {\n    \"ikkim\",\n    // \"not me\"\n    \"Jacco de Jong / NL\",\n};\n")
         assertEquals(listOf("ikkim", "Jacco de Jong / NL"), sup)
+    }
+}
+
+class LayoutTest {
+    @Test fun splitStaysUsable() {
+        assertEquals(0.3f, io.github.adswill.onair.ui.receiver.clampSplit(0.05f), 0f)
+        assertEquals(0.8f, io.github.adswill.onair.ui.receiver.clampSplit(0.99f), 0f)
+        assertEquals(0.58f, io.github.adswill.onair.ui.receiver.clampSplit(0.58f), 0f)
     }
 }
