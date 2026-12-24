@@ -52,3 +52,4 @@
 390204 retired: the openHPSDR and HydraSDR drivers were written again
 512730 retired: the SimTX connect error took 512739 (512730 was not a valid code)
 320896 retired  core/src/source/source_plutosdr.cpp: libiio 1.x is used through its compatibility library now
+624817 moved to core/src/sonde/sonde_predict_net.cpp: it was there first; the B1C branch had taken the same number (now 475215)

@@ -109,7 +109,7 @@ std::string unesc(const std::string& s) {
 
 std::string targetText(const CallInfo& c) {
     if (!c.dstText.empty()) return c.dstText;
-    if (c.dst == 0) return "-";
+    if (c.dst == 0) return c.streamText.empty() ? "-" : c.streamText;
     if (c.group && c.dst == 0xFFFFFF) return "all";
     return (c.group ? "TG " : "") + num(c.dst);
 }
@@ -167,7 +167,8 @@ bool IdList::matchText(const std::string& s0) const {
 bool IdList::matchTarget(const CallInfo& c) const {
     if (matchId(c.dst)) return true;
     if (!c.dstText.empty() && matchText(c.dstText)) return true;
-    for (const auto& t : texts_) if (t == "*" && (c.dst || !c.dstText.empty())) return true;
+    if (!c.streamText.empty() && matchText(c.streamText)) return true;
+    for (const auto& t : texts_) if (t == "*" && (c.dst || !c.dstText.empty() || !c.streamText.empty())) return true;
     return false;
 }
 
@@ -265,6 +266,7 @@ std::string Monitor::labelLocked(const CallInfo& c) const {
     auto n = labelNum_.find(c.dst);
     if (c.dst && n != labelNum_.end()) return n->second;
     if (!c.dstText.empty()) { auto t = labelText_.find(upper(trim(c.dstText))); if (t != labelText_.end()) return t->second; }
+    if (!c.streamText.empty()) { auto t = labelText_.find(upper(trim(c.streamText))); if (t != labelText_.end()) return t->second; }
     n = labelNum_.find(c.src);
     if (c.src && n != labelNum_.end()) return n->second;
     if (!c.srcText.empty()) { auto t = labelText_.find(upper(trim(c.srcText))); if (t != labelText_.end()) return t->second; }
@@ -288,6 +290,7 @@ std::string Monitor::sourceLabel(const CallInfo& c) const { std::lock_guard<std:
 std::string Monitor::targetToken(const CallInfo& c) {
     if (!c.dstText.empty()) return trim(c.dstText);
     if (c.dst) return num(c.dst);
+    if (!c.streamText.empty()) return trim(c.streamText);
     if (!c.srcText.empty()) return trim(c.srcText);
     return c.src ? num(c.src) : std::string();
 }
@@ -319,12 +322,12 @@ void Monitor::finishLocked(Live& l) {
         std::string js = "{\n";
         auto kv = [&](const char* k, const std::string& v, bool str = true) { js += std::string("  \"") + k + "\": " + (str ? "\"" + jsonEsc(v) + "\"" : v) + ",\n"; };
         kv("mode", mode_);
-        kv("target", targetText(c)); kv("source", sourceText(c));
-        kv("target_id", num(c.dst), false); kv("source_id", num(c.src), false);
+        kv("target", targetText(c)); kv("source", c.srcPrivate ? "-" : sourceText(c));
+        kv("target_id", num(c.dst), false); kv("source_id", num(c.srcPrivate ? 0 : c.src), false);
         kv("group", c.group ? "true" : "false", false);
         kv("slot", std::to_string(c.slot), false);
         { char b[32]; snprintf(b, sizeof b, "%.0f", c.carrierHz); kv("carrier_hz", b, false); }
-        kv("access", c.access); kv("alias", c.alias); kv("label", l.e.label); kv("srcLabel", l.e.srcLabel);
+        kv("access", c.access); kv("alias", c.srcPrivate ? "" : c.alias); kv("label", l.e.label); kv("srcLabel", c.srcPrivate ? "" : l.e.srcLabel);
         kv("emergency", c.emergency ? "true" : "false", false);
         kv("start_utc", isoUtc(l.e.wallStart)); kv("end_utc", isoUtc(l.e.wallEnd));
         { char b[32]; snprintf(b, sizeof b, "%.2f", l.rec->rate ? l.rec->bytes / 2.0 / l.rec->rate : 0.0); kv("audio_seconds", b, false); }
@@ -379,10 +382,13 @@ void Monitor::sessionEndLocked(Live& l) {
 
 void Monitor::housekeepLocked(double t) {
     for (auto it = live_.begin(); it != live_.end();) {
-        if (t - it->second.e.lastSec > set_.hangSec) { finishLocked(it->second); it = live_.erase(it); }
+        if (t - it->second.e.lastSec > hangLocked(it->second)) { finishLocked(it->second); it = live_.erase(it); }
         else ++it;
     }
-    if (!cur_.empty() && (t - curLast_ > set_.hangSec || !live_.count(cur_))) { cur_.clear(); curPrio_ = false; }
+    if (!cur_.empty()) {
+        const auto c = live_.find(cur_);
+        if (c == live_.end() || t - curLast_ > hangLocked(c->second)) { cur_.clear(); curPrio_ = false; }
+    }
     if (!hold_.empty() && set_.holdSec > 0 && t - holdLast_ > set_.holdSec) { set_.hold.clear(); applyLocked(); gen_++; }
 }
 
@@ -422,6 +428,7 @@ Verdict Monitor::offer(const CallInfo& c0) {
             }
         }
     }
+    if (c.silent) return it != live_.end() ? it->second.e.verdict : Verdict::Busy;   // a pause belongs to the call around it, if there is one
     if (it != live_.end()) {
         // another talker on the same talkgroup: a new call (the sound goes on)
         const CallInfo& o = it->second.e.info;
@@ -446,11 +453,13 @@ Verdict Monitor::offer(const CallInfo& c0) {
         if (m.dstText.empty()) m.dstText = e.info.dstText;
         if (m.alias.empty()) m.alias = e.info.alias;
         if (m.access.empty()) m.access = e.info.access;
+        if (m.streamText.empty()) m.streamText = e.info.streamText;
         m.emergency = m.emergency || e.info.emergency;
         m.encrypted = m.encrypted || e.info.encrypted;
         e.info = m;
     }
     e.lastSec = t;
+    e.airSec += std::max(0.0, c.frameSec);
     e.frames++;
     if (c.errorRate >= 0) e.errorRate = e.errorRate < 0 ? c.errorRate : e.errorRate * 0.8f + c.errorRate * 0.2f;
     e.label = labelLocked(e.info);
@@ -469,7 +478,8 @@ Verdict Monitor::offer(const CallInfo& c0) {
     else if (!hold_.empty() && !hold_.matchTarget(ci)) v = Verdict::NotHeld;
     else if (set_.squelchPct > 0 && c.errorRate >= 0 && c.errorRate * 100.f > set_.squelchPct) v = Verdict::Squelched;
     else {
-        const bool curAlive = !cur_.empty() && t - curLast_ <= set_.hangSec && live_.count(cur_);
+        const auto cur = cur_.empty() ? live_.end() : live_.find(cur_);
+        const bool curAlive = cur != live_.end() && t - curLast_ <= hangLocked(cur->second);
         if (!curAlive || cur_ == key) v = Verdict::Play;
         else if (e.priority && !curPrio_) v = Verdict::Play;   // a priority call takes the sound
         else v = curPrio_ ? Verdict::LowerPriority : Verdict::Busy;
@@ -494,7 +504,7 @@ void Monitor::openRecLocked(Live& l, int channels, int rate) {
     const fs::path dir = base / day;
     std::error_code ec;
     fs::create_directories(dir, ec);
-    std::string stem = std::string(hms) + "_" + safe(mode_) + "_" + safe(targetText(l.e.info)) + "_from_" + safe(sourceText(l.e.info));
+    std::string stem = std::string(hms) + "_" + safe(mode_) + "_" + safe(targetText(l.e.info)) + "_from_" + safe(l.e.info.srcPrivate ? std::string("-") : sourceText(l.e.info));
     fs::path p = dir / (stem + ".wav");
     for (int k = 2; fs::exists(p, ec) && k < 1000; k++) p = dir / (stem + "_" + std::to_string(k) + ".wav");
     r.f = dect2::saveFopen(p.string().c_str(), "wb");
@@ -561,7 +571,7 @@ std::vector<CallEntry> Monitor::calls() const {
     std::lock_guard<std::mutex> lk(mu_);
     const double t = now();
     std::vector<CallEntry> v;
-    for (const auto& kv : live_) if (t - kv.second.e.lastSec <= set_.hangSec) v.push_back(kv.second.e);
+    for (const auto& kv : live_) if (t - kv.second.e.lastSec <= hangLocked(kv.second)) v.push_back(kv.second.e);
     std::stable_sort(v.begin(), v.end(), [&](const CallEntry& a, const CallEntry& b) {
         const bool pa = a.key == cur_, pb = b.key == cur_;
         if (pa != pb) return pa;
@@ -573,7 +583,7 @@ std::vector<CallEntry> Monitor::calls() const {
 bool Monitor::nowTalking(CallEntry& out) const {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = live_.find(cur_);
-    if (cur_.empty() || it == live_.end() || now() - curLast_ > set_.hangSec) return false;
+    if (cur_.empty() || it == live_.end() || now() - curLast_ > hangLocked(it->second)) return false;
     out = it->second.e;
     return true;
 }

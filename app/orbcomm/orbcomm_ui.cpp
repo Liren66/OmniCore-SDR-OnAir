@@ -38,8 +38,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 45; }   // the engine reports its standard code minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.map.zoom = (int)d.getI("orbcommZoom", 2);
     S.maxCh = std::clamp((int)d.getI("orbcommMaxCh", 2), 1, 2);
@@ -60,8 +60,8 @@ std::string ageText(double s) {
 }
 
 void kvLine(App& a, const char* k, const char* v, float col = 110) {
-    ImGui::TextDisabled("%s", k); kvColumn(col * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(col * gUi);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 const OrbcommSat* findSat(const OrbcommTelemetry& t, int id) {
@@ -136,10 +136,10 @@ void satTable(App& a, bool compact) {
     const int cols = compact ? 4 : 8;
     if (!ImGui::BeginTable("##orbsats", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
     ImGui::TableSetupColumn("ID");
-    ImGui::TableSetupColumn("heard");
-    ImGui::TableSetupColumn("Doppler");
+    ImGui::TableSetupColumn(tr("heard"));
+    ImGui::TableSetupColumn(tr("Doppler"));
     ImGui::TableSetupColumn(compact ? "pos" : "position");
-    if (!compact) { ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn("packets"); ImGui::TableSetupColumn("bad"); }
+    if (!compact) { ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("bad")); }
     ImGui::TableHeadersRow();
     std::vector<const OrbcommSat*> v;
     for (const auto& s : t.sats) v.push_back(&s);
@@ -171,7 +171,7 @@ void satTable(App& a, bool compact) {
                    s->hasPos ? resexp::num(s->lon, 4) : "", s->hasPos ? resexp::num(s->altKm, 1) : "", resexp::num(s->freqHz, 0), resexp::num(s->snrDb, 1),
                    std::to_string((unsigned long long)s->packets), std::to_string((unsigned long long)s->bad)});
         resexp::saveButton(x, "orbcomm_sats", note, "svorbs");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
 }
 
@@ -205,7 +205,7 @@ void packetLog(App& a, float H) {
         ImGui::Checkbox(b, &S.show[k]);
         flowNext(8 * gUi);
     }
-    ImGui::Checkbox("follow", &S.follow);
+    ImGui::Checkbox(tr("follow"), &S.follow);
     flowEnd();
     ImGui::BeginChild("##orblog", ImVec2(0, std::max(80.f, H - ImGui::GetCursorPosY())), ImGuiChildFlags_Borders);
     ImGui::PushFont(a.mono, 0);
@@ -295,7 +295,7 @@ void list(App& a) {
     loadState();
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see satellites"); ImGui::PopTextWrapPos(); return; }
     if (resultsClearButton("orbcomm")) a.engine.orbcomm().clearResults();
-    ImGui::TextDisabled("%zu satellites", a.rx.orbcomm.sats.size());
+    ImGui::TextDisabled(tr("%zu satellites"), a.rx.orbcomm.sats.size());
     satTable(a, true);
 }
 
@@ -335,7 +335,7 @@ void receiver(App& a) {
     for (int i = 0; i < dect2::kOrbcommChannels; i++) {
         const OrbcommChannel& c = t.ch[i];
         ImGui::Spacing();
-        ImGui::TextDisabled("DOWNLINK %d", i + 1);
+        ImGui::TextDisabled(tr("DOWNLINK %d"), i + 1);
         kvLine(a, "state", kSt[std::clamp(c.state, 0, 3)], 130);
         if (!c.active) continue;
         snprintf(b, sizeof b, "%.4f MHz (offset %+.1f kHz)", c.freqHz / 1e6, c.offsetHz / 1e3); kvLine(a, "carrier", b, 130);
@@ -356,8 +356,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -382,8 +382,8 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     (void)retune;
-    ImGui::TextDisabled("Channel");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Orbcomm subscriber downlinks, 137.2 - 137.8 MHz. Every downlink in the passband is found; the presets put a channel near the centre.");
+    ImGui::TextDisabled(tr("Channel"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Orbcomm subscriber downlinks, 137.2 - 137.8 MHz. Every downlink in the passband is found; the presets put a channel near the centre."));
     sameLineIf(90 * gUi, 5 * gUi);
     int n = 0;
     const dect2::OrbcommPreset* p = dect2::orbcommPresets(n);
@@ -398,29 +398,29 @@ void tuner(App& a, bool& retune) {
 void decoder(App& a, bool&) {
     (void)a;
     loadState();
-    ImGui::TextDisabled("Downlinks"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Downlinks")); ImGui::SameLine(0, 5 * gUi);
     static const char* const kN[] = {"1", "2"};
     int k = S.maxCh - 1;
     ImGui::SetNextItemWidth(std::min(60 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##orbmax", &k, kN, 2)) { S.maxCh = k + 1; plat::prefs().setI("orbcommMaxCh", S.maxCh); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many downlinks in the passband are decoded at once.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How many downlinks in the passband are decoded at once."));
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("downlinks");
+    ImGui::TextDisabled(tr("downlinks"));
     flowNext(); ImGui::SetNextItemWidth(60 * gUi);
     static const char* const kN[] = {"2", "1"};
     int n = sc.modeOpt[0] == 1 ? 1 : 0;
     if (ImGui::Combo("##orbsn", &n, kN, 2)) { sc.modeOpt[0] = n == 1 ? 1 : 0; changed = true; }
     flowNext();
     bool ramp = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("Doppler ramp", &ramp)) { sc.modeOpt[1] = ramp ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sweep the Doppler between -4 and +4 kHz (30 s each way) instead of a fixed offset.");
-    flowNext(); ImGui::TextDisabled("bad checksums"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
+    if (ImGui::Checkbox(tr("Doppler ramp"), &ramp)) { sc.modeOpt[1] = ramp ? 1 : 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Sweep the Doppler between -4 and +4 kHz (30 s each way) instead of a fixed offset."));
+    flowNext(); ImGui::TextDisabled(tr("bad checksums")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     int bad = sc.modeOpt[2];
     if (ImGui::SliderInt("##orbbad", &bad, 0, 50, "%d %%")) { sc.modeOpt[2] = bad; changed = true; }
-    flowNext(); ImGui::TextDisabled("clock"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(); ImGui::TextDisabled(tr("clock")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float ppm = (float)sc.modeVal[1];
     if (ImGui::SliderFloat("##orbppm", &ppm, -300.f, 300.f, "%.0f ppm")) { sc.modeVal[1] = ppm; changed = true; }
 }

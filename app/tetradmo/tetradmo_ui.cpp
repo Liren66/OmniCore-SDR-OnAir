@@ -43,7 +43,7 @@ void tab(App& a) {
                    std::to_string(c.mni >> 14) + "/" + std::to_string(c.mni & 0x3FFF), resexp::num(c.durSec, 1),
                    std::string(dect2::tetraDmoCommName(c.commType)) + (c.encrypted ? ", encrypted" : "") + (c.voice ? ", voice" : "")});
         resexp::saveButton(x, "tetra_dmo_calls", saveNote, "svtdmocall");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (ImGui::BeginTable("dmocalls", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 200 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -73,7 +73,7 @@ void list(App& a) {
         for (const dect2::TetraDmoRow& r : t.rows)
             x.add({resexp::num(r.timeSec, 1), r.burst, std::to_string(r.frame), std::to_string(r.slot), r.text});
         resexp::saveButton(x, "tetra_dmo_messages", saveNote, "svtdmomsg");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (ImGui::BeginTable("dmomsg", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Time (s)")); ImGui::TableSetupColumn(tr("Burst")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);

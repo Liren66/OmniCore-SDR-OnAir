@@ -158,7 +158,7 @@ void memLine(bool disabledNote) {
     char b[96];
     const double mb = (wfHistory().bytes() + dect2::AudioClipRing::instance().bytes() + tableLog().bytes()) / 1e6;
     snprintf(b, sizeof b, tr("Uses about %.1f MB now"), mb);
-    if (disabledNote) ImGui::TextDisabled("%s", b); else ImGui::TextUnformatted(b);
+    if (disabledNote) ImGui::TextDisabled("%s", tr(b)); else ImGui::TextUnformatted(tr(b));
 }
 
 void draw(App& a) {
@@ -201,7 +201,7 @@ void draw(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("What the receiver saw, oldest on the left. Brighter is a stronger signal. Drag to choose the part to save."));
     char b[160];
     snprintf(b, sizeof b, "%s  to  %s  (%.0f s)", utcText(D.sel.t0, true).c_str(), utcText(D.sel.t1, true).c_str(), D.sel.len());
-    ImGui::TextUnformatted(b);
+    ImGui::TextUnformatted(tr(b));
     ImGui::Separator();
     ImGui::TextUnformatted(tr("Include:"));
     ImGui::SameLine(); ImGui::Checkbox(tr("Spectrogram picture"), &D.incImage);

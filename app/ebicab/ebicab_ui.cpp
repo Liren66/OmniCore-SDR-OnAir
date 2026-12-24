@@ -133,11 +133,11 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::EbicabTelemetry& t = a.rx.ebicab;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::ebicabSummary(t).c_str());
-    kv(tr("telegrams"), "%llu (%llu long, %llu short, %llu inverted)", (unsigned long long)t.blocksOk, (unsigned long long)t.longTelegrams, (unsigned long long)t.shortTelegrams, (unsigned long long)t.invertedTelegrams);
+    kv(tr("telegrams"), N_("%llu (%llu long, %llu short, %llu inverted)"), (unsigned long long)t.blocksOk, (unsigned long long)t.longTelegrams, (unsigned long long)t.shortTelegrams, (unsigned long long)t.invertedTelegrams);
     kv(tr("bursts"), "%llu (%llu %s)", (unsigned long long)t.bursts, (unsigned long long)t.blocksBad, tr("without a telegram"));
-    if (t.bitRate > 0) kv(tr("data rate"), "%.1f kbit/s (564.5 nominal)", t.bitRate / 1e3);
+    if (t.bitRate > 0) kv(tr("data rate"), N_("%.1f kbit/s (564.5 nominal)"), t.bitRate / 1e3);
     kv(tr("carrier offset"), "%+.0f kHz", t.cfoHz / 1e3);
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv(tr("signal time"), "%.1f s", t.timeSec);

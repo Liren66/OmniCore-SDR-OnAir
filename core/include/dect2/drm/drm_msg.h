@@ -172,7 +172,7 @@ private:
 class TextEncoder {
 public:
     void set(const std::string& message);
-    void next(uint8_t* four);
+    bool next(uint8_t* four);        // true: these were the last 4 bytes of the message, the next call starts it over
 private:
     std::vector<uint8_t> stream_;   // markers and pieces of one repetition of the message
     size_t pos_ = 0;

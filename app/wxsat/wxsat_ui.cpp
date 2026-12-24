@@ -51,16 +51,16 @@ constexpr bool isFiles(int P) { return P == kWxHimawariCast || P == kWxGeoNetCas
 constexpr bool isGeo(int P) { return P == kWxMsgRaw || isFiles(P); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void loadState(int P) {
     State& s = gS[P];
-    if (s.loaded) return;
-    s.loaded = true;
+    modeset::Load once(s.loaded);
+    if (!once) return;
     s.view = std::max(0, (int)plat::prefs().getI((std::string("wxView") + wxProfile(P).id).c_str(), 0));
     s.autoSave = plat::prefs().getB((std::string("wxAutoSave") + wxProfile(P).id).c_str(), true);
 }
@@ -247,13 +247,13 @@ void tab(App& a) {
         s.view = v;
         flowNext(8 * gUi);
     }
-    if (ImGui::Button("Save PNG")) s.msg = saveImage(P, im, s.view);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The picture as shown, full size, in <data folder>/wxsat/%s/", wxProfile(P).id);
+    if (ImGui::Button(tr("Save PNG"))) s.msg = saveImage(P, im, s.view);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The picture as shown, full size, in <data folder>/wxsat/%s/"), wxProfile(P).id);
     flowNext(5 * gUi);
     if (runningButton(a, tr("New picture"))) { a.engine.wxsat(P).clearImage(); s.msg.clear(); s.autoSaved = false; s.lastLines = 0; }
     flowNext(5 * gUi);
     if (!isGeo(P) && ImGui::Button(tr("Follow the next pass"))) s.passMsg = passesArmFamily(a, wxProfile(P).family);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Opens nothing else: tracks the next pass of this satellite, starts the receiver by itself at the rise, follows the Doppler and stops at the set.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Opens nothing else: tracks the next pass of this satellite, starts the receiver by itself at the rise, follows the Doppler and stops at the set."));
     flowNext(8 * gUi);
     ImGui::Checkbox(tr("Follow"), &s.follow);
     flowNext(8 * gUi);
@@ -272,7 +272,7 @@ void tab(App& a) {
         ImGui::PushTextWrapPos(0);
         const GgakTelemetry& g = t.ggak;
         ImGui::TextDisabled("%s", on ? wxsatSummary(t).c_str() : tr("Start the receiver while Arktika-M N1 or N2 is high in the sky (a dish or a good patch at 1703 MHz)."));
-        if (on && g.magOk) ImGui::Text("Magnetometer: Bx %.1f  By %.1f  Bz %.1f nT, |B| %.1f nT", g.bx, g.by, g.bz, g.bmag);
+        if (on && g.magOk) ImGui::Text(tr("Magnetometer: Bx %.1f  By %.1f  Bz %.1f nT, |B| %.1f nT"), g.bx, g.by, g.bz, g.bmag);
         ImGui::PopTextWrapPos();
         return;
     }
@@ -312,10 +312,10 @@ void list(App& a) {
     kvRow(a, "frames", "%llu good, %llu failed", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     if (t.lines) kvRow(a, "lines", "%llu", (unsigned long long)t.lines);
     if (t.packets) kvRow(a, "packets", "%llu", (unsigned long long)t.packets);
-    if (t.tipFrames) kvRow(a, "TIP frames", "%llu", (unsigned long long)t.tipFrames);
+    if (t.tipFrames) kvRow(a, N_("TIP frames"), "%llu", (unsigned long long)t.tipFrames);
     if (t.rsCorrected) kvRow(a, "RS corrected", "%llu bytes", (unsigned long long)t.rsCorrected);
     for (int v = 0; v < 64; v++) if (t.vcidFrames[v]) kvRow(a, "virtual channel", "%d: %llu", v, (unsigned long long)t.vcidFrames[v]);
-    if (P == kWxArktikaGgak) for (const auto& l : t.ggak.log) { ImGui::TextDisabled("%s", l.c_str()); break; }
+    if (P == kWxArktikaGgak) for (const auto& l : t.ggak.log) { ImGui::TextDisabled("%s", tr(l.c_str())); break; }
 }
 
 template<int P>
@@ -325,7 +325,7 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", wxsatSummary(t).c_str());
     kvRow(a, "carrier", "offset %+.2f kHz, lock %.2f, symbol SNR %.1f dB", t.cfoHz / 1e3, t.carrierLock, t.snrDb);
     if (!t.satName.empty()) kvRow(a, "satellite", "%s", t.satName.c_str());
-    else if (t.scid >= 0) kvRow(a, "spacecraft id", "%d", t.scid);
+    else if (t.scid >= 0) kvRow(a, N_("spacecraft id"), "%d", t.scid);
     kvRow(a, "symbol rate", "%.1f ksym/s", t.symbolRate / 1e3);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
@@ -335,9 +335,9 @@ void receiver(App& a) {
         const FilecastTelemetry& f = t.files;
         kvRow(a, "PID", "%d", f.pid);
         kvRow(a, "IP / Fazzt", "%llu datagrams, %llu packets (%llu bad)", (unsigned long long)f.datagrams, (unsigned long long)f.frames, (unsigned long long)f.badFrames);
-        kvRow(a, "open files", "%llu", (unsigned long long)f.open);
+        kvRow(a, N_("open files"), "%llu", (unsigned long long)f.open);
         if (f.filesDropped) kvRow(a, "dropped", "%llu files (the disk or the machine could not keep up)", (unsigned long long)f.filesDropped);
-        if (!f.lastError.empty()) kvRow(a, "last problem", "%s", f.lastError.c_str());
+        if (!f.lastError.empty()) kvRow(a, N_("last problem"), "%s", f.lastError.c_str());
         ImGui::Spacing();
         if (ImGui::TreeNode(trw("Advanced"))) {
             State& s = gS[P];
@@ -377,7 +377,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : wxsatSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -397,7 +397,7 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 template<int P>
 void tuner(App& a, bool& retune) {
-    ImGui::TextDisabled("Frequency"); sameLineIf(90 * gUi, 5 * gUi);
+    ImGui::TextDisabled(tr("Frequency")); sameLineIf(90 * gUi, 5 * gUi);
     struct F { const char* name; double mhz; };
     static const F noaaApt[] = {{"NOAA-15 137.620", 137.620}, {"NOAA-18 137.9125", 137.9125}, {"NOAA-19 137.100", 137.100}};
     static const F noaaHrpt[] = {{"NOAA-18 1707.0", 1707.0}, {"NOAA-19 1698.0", 1698.0}, {"NOAA-15 1702.5", 1702.5}, {"POES S-band 2247.5", 2247.5}};
@@ -414,7 +414,7 @@ void tuner(App& a, bool& retune) {
             for (int i = 0; i < n; i++) if (ImGui::Selectable(f[i].name, std::fabs(a.freqMhz - f[i].mhz) < 0.0005)) { tuneFreq(a, f[i].mhz); retune = true; }
             ImGui::EndCombo();
         }
-    } else ImGui::TextDisabled("%s", cur);
+    } else ImGui::TextDisabled("%s", tr(cur));
     flowEnd();
 }
 

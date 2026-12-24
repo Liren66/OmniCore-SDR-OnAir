@@ -43,8 +43,8 @@ void saveState() {
     p.flush();
 }
 void loadState(App& a) {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     S.cfg.plan = (int)p.getI("lwPlan", 0); S.cfg.subBand = (int)p.getI("lwSub", 0); S.cfg.downlinks = p.getB("lwDown", true); S.cfg.defaultsOnly = p.getB("lwDef", false);
     S.cfg.privateSync = p.getB("lwPriv", false); S.cfg.maxChannels = (int)p.getI("lwMax", 24); S.cfg.include250_500 = p.getB("lwWide", true);
@@ -115,18 +115,18 @@ void exportFrames(const dect2::LorawanTelemetry& t, const std::vector<size_t>& r
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void privacyNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the headers every LoRaWAN gateway in range receives in the clear (message type, DevAddr, frame counter, port, MIC, MAC commands; "
+    ImGui::TextDisabled(tr("Receive only: the headers every LoRaWAN gateway in range receives in the clear (message type, DevAddr, frame counter, port, MIC, MAC commands; "
                         "DevEUI and JoinEUI of join requests). The payloads are encrypted with the devices' own session keys: import your own device keys (Decode > Voice keys, protocol LoRaWAN) to read your own traffic, otherwise they stay bytes. OnAir SDR never "
                         "transmits. These are other people's devices. Needs a radio with 2 Msps or more; a 4 Msps capture covers all eight EU868 channels "
-                        "and the FSK channel (DR7, 868.8 MHz).");
+                        "and the FSK channel (DR7, 868.8 MHz)."));
     ImGui::PopTextWrapPos();
 }
 
@@ -136,19 +136,19 @@ void framesView(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", t.note.c_str());
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##lwf", "DevAddr, EUI, type, MAC", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##lwf", tr("DevAddr, EUI, type, MAC"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
     static const char* types[] = {"all frames", "uplinks", "downlinks", "joins", "with MAC commands"};
     ImGui::SetNextItemWidth(std::min(140 * gUi, ImGui::GetContentRegionAvail().x));
     ImGui::Combo("##lwt", &S.type, types, 5);
     flowNext(10 * gUi);
-    ImGui::Checkbox("hex", &S.hex);
+    ImGui::Checkbox(tr("hex"), &S.hex);
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) a.engine.lorawan().clearResults();
+    if (ImGui::Button(tr("Clear"))) a.engine.lorawan().clearResults();
     flowNext(10 * gUi);
-    const bool doExport = ImGui::Button("Export");
+    const bool doExport = ImGui::Button(tr("Export"));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Save the frames in the table (with the filter applied) as a CSV file");
     if (!S.msg.empty()) { flowNext(10 * gUi); ImGui::TextDisabled("%s", S.msg.c_str()); }
     flowBreak();
@@ -182,7 +182,7 @@ void framesView(App& a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(r.wallTime).c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.3f%s", r.freqHz / 1e6, r.inverted ? " v" : "");
-            if (r.inverted && ImGui::IsItemHovered()) ImGui::SetTooltip("Inverted IQ: sent by a gateway (downlink)");
+            if (r.inverted && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Inverted IQ: sent by a gateway (downlink)"));
             ImGui::TableNextColumn();
             if (r.fsk) {
                 ImGui::TextColored(pal::accent(), "%s", "FSK DR7");
@@ -206,10 +206,10 @@ void framesView(App& a) {
             ImGui::TextUnformatted(S.hex || !r.lorawan ? r.hex.c_str() : (r.mac.empty() ? (r.flags.empty() ? r.summary.c_str() : r.flags.c_str()) : r.mac.c_str()));
             ImGui::PopFont();
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s\n%s\n%d bytes%s\nfrequency offset %+.1f kHz", r.summary.c_str(), r.hex.c_str(), r.len, r.lorawan ? ", payload encrypted (never decrypted)" : "", r.cfoHz / 1e3);
+                ImGui::SetTooltip(tr("%s\n%s\n%d bytes%s\nfrequency offset %+.1f kHz"), r.summary.c_str(), r.hex.c_str(), r.len, r.lorawan ? ", payload encrypted (never decrypted)" : "", r.cfoHz / 1e3);
         }
     ImGui::EndTable();
-    if (t.log.empty()) ImGui::TextDisabled("no frames yet");
+    if (t.log.empty()) ImGui::TextDisabled(tr("no frames yet"));
 }
 
 void devicesView(App& a) {
@@ -257,7 +257,7 @@ void channelsView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%.0f kHz", c.bwHz / 1e3);
         ImGui::TableNextColumn(); if (c.fsk) ImGui::TextColored(pal::accent(), "%s", "FSK DR7"); else ImGui::Text("%d - %d", c.sfMin, c.sfMax);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(c.downlinkOnly ? "gateway downlink" : "uplink / both");
-        ImGui::TableNextColumn(); if (c.inBand) ImGui::TextColored(pal::okGreen(), "yes"); else ImGui::TextDisabled("no");
+        ImGui::TableNextColumn(); if (c.inBand) ImGui::TextColored(pal::okGreen(), tr("yes")); else ImGui::TextDisabled(tr("no"));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)c.preambles);
         ImGui::TableNextColumn(); ImGui::Text("%llu / %llu", (unsigned long long)c.frames, (unsigned long long)c.crcBad);
     }
@@ -269,18 +269,18 @@ void settings(App& a, bool& retune) {
     loadState(a);
     bool ch = false;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Plan"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Plan")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##lwplan", dect2::lorawan::planName(S.cfg.plan))) {
         for (int p = 0; p < dect2::lorawan::kPlans; p++)
             if (ImGui::Selectable(dect2::lorawan::planName(p), p == S.cfg.plan)) { S.cfg.plan = p; ch = true; tuneFreq(a, dect2::lorawanPlanCentreMhz(p)); retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nChoosing a plan also sets the frequency to the middle of its channels.", dect2::lorawan::planNote(S.cfg.plan));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nChoosing a plan also sets the frequency to the middle of its channels."), dect2::lorawan::planNote(S.cfg.plan));
     if (S.cfg.plan == dect2::lorawan::US915 || S.cfg.plan == dect2::lorawan::AU915) {
         flowNext(10 * gUi);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Sub-band"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Sub-band")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
         char l[16]; snprintf(l, sizeof l, S.cfg.subBand ? "%d" : "all", S.cfg.subBand);
         if (ImGui::BeginCombo("##lwsb", l)) {
@@ -289,13 +289,13 @@ void settings(App& a, bool& retune) {
         }
     }
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("Gateway downlinks", &S.cfg.downlinks);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also decode the gateways' frames (inverted IQ: join accepts, acknowledgements, MAC commands). Doubles the demodulators.");
+    ch |= ImGui::Checkbox(tr("Gateway downlinks"), &S.cfg.downlinks);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also decode the gateways' frames (inverted IQ: join accepts, acknowledgements, MAC commands). Doubles the demodulators."));
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("Join channels only", &S.cfg.defaultsOnly);
+    ch |= ImGui::Checkbox(tr("Join channels only"), &S.cfg.defaultsOnly);
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("Sync 0x12 too", &S.cfg.privateSync);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Private networks that use the sync word 0x12 instead of the public LoRaWAN 0x34 (more CPU).");
+    ch |= ImGui::Checkbox(tr("Sync 0x12 too"), &S.cfg.privateSync);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Private networks that use the sync word 0x12 instead of the public LoRaWAN 0x34 (more CPU)."));
     flowNext(10 * gUi);
     ch |= ImGui::Checkbox("250 / 500 kHz", &S.cfg.include250_500);
     flowNext(10 * gUi);
@@ -305,18 +305,18 @@ void settings(App& a, bool& retune) {
                                 "Synthetic tests only so far.");
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Max channels"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Max channels")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));
     ch |= ImGui::InputInt("##lwmax", &S.cfg.maxChannels, 0, 0);
     S.cfg.maxChannels = std::max(1, std::min(72, S.cfg.maxChannels));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every channel runs one demodulator per spreading factor: this keeps the CPU load down (the channels nearest the middle first).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every channel runs one demodulator per spreading factor: this keeps the CPU load down (the channels nearest the middle first)."));
     flowBreak();
     if (ch) apply(a);
 }
 
 void tuner(App& a, bool& retune) {
     loadState(a);
-    ImGui::TextDisabled("Plan");
+    ImGui::TextDisabled(tr("Plan"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(130 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##lwpre", dect2::lorawan::planName(S.cfg.plan))) {
@@ -339,7 +339,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::LorawanTelemetry& t = a.rx.lorawan;
     if (!ImGui::BeginTable("##lwl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("FCnt");
+    ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("FCnt");
     for (size_t i = 0; i < t.devices.size() && i < 80; i++) {
         const auto& d = t.devices[i];
         ImGui::TableNextRow();
@@ -362,7 +362,7 @@ void receiver(App& a) {
     static const char* const mt[] = {"join req", "join acc", "unconf up", "unconf down", "conf up", "conf down", "rejoin", "proprietary"};
     std::string by;
     for (int i = 0; i < 8; i++) if (t.perType[i]) { char b[48]; snprintf(b, sizeof b, "%s%s %llu", by.empty() ? "" : ", ", mt[i], (unsigned long long)t.perType[i]); by += b; }
-    kvRow(a, "by type", "%s", by.empty() ? "-" : by.c_str());
+    kvRow(a, N_("by type"), "%s", by.empty() ? "-" : by.c_str());
     kvRow(a, "centre", t.centreKnown ? "%.4f MHz" : "unknown (the plan's own is assumed)", t.centerHz / 1e6);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     ImGui::Spacing();
@@ -378,7 +378,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.lorawan.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::lorawanSummary(a.rx.lorawan).c_str()); ImGui::PopFont();
 }
 
@@ -388,7 +388,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 }
 
 void synth(App& a, bool& changed) {
-    ImGui::TextDisabled("Test signal plan");
+    ImGui::TextDisabled(tr("Test signal plan"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(130 * gUi, ImGui::GetContentRegionAvail().x));
     int& o = a.tune.synth.modeOpt[0];

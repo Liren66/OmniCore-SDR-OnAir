@@ -33,13 +33,13 @@ void d40AmCard(App& a) {
     const double centreKhz = a.freqMhz * 1e3;
     const auto co = d4::carrierOffset(win, binHz, centreKhz);
     if (co.ok) {
-        ImGui::Text("Carrier %.3f kHz: %+.0f Hz from the %d kHz raster (%.0f kHz)", co.carrierKhz, co.offsetHz, co.rasterKhz, co.nearestKhz);
+        ImGui::Text(tr("Carrier %.3f kHz: %+.0f Hz from the %d kHz raster (%.0f kHz)"), co.carrierKhz, co.offsetHz, co.rasterKhz, co.nearestKhz);
         ImGui::SameLine(); ImGui::TextDisabled("(?)");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A steady offset of 50 to 200 Hz marks an off-raster or pirate transmitter; it is also what the synchronous detector has to pull in."));
     } else ImGui::TextDisabled("%s", tr("No carrier line found in the channel."));
     const auto sb = d4::bestSideband(win, binHz);
     const char* k = sb.kind == d4::SidebandChoice::Lsb ? "lower sideband" : (sb.kind == d4::SidebandChoice::Usb ? "upper sideband" : "both sidebands");
-    ImGui::Text("Cleaner side for synchronous detection: %s (%.1f dB better)", k, sb.advantageDb);
+    ImGui::Text(tr("Cleaner side for synchronous detection: %s (%.1f dB better)"), k, sb.advantageDb);
     const auto kind = sw.feed(win, binHz);
     if (kind != d4::AmDrmSwitch::Unknown) ImGui::TextDisabled("%s: %s", tr("Looks like"), kind == d4::AmDrmSwitch::Drm ? "DRM (flat top, no carrier line)" : "AM (carrier line)");
     // station ID

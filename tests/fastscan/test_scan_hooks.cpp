@@ -3,6 +3,7 @@
 
 // The fast-scan hooks on sweep::SweepSource: the defaults change nothing, and FastScanner::run calls scanBegin once, retuneFast per hop and
 // scanEnd once, also when the source fails mid-scan.
+#include "dect2/source/converter.h"
 #include "dect2/fastscan/plan.h"
 #include "dect2/fastscan/scanner.h"
 #include "dect2/source/source.h"
@@ -97,7 +98,8 @@ class FakeIq : public IqSource {
 public:
     bool start(const TuneSettings&, IqRing&, std::string&) override { return true; }
     void stop() override {}
-    bool retune(const TuneSettings&, std::string&) override { retunes++; return true; }
+    bool retune(const TuneSettings& s, std::string&) override { retunes++; lastHop = s.centerHz; return true; }
+    bool realtimeHardware() const override { return true; }
     double sampleRate() const override { return 2.4e6; }
     bool scanBegin(const TuneSettings&, double lo, double hi, double step) override { begins++; lowHz = lo; highHz = hi; stepHz = step; return true; }
     bool retuneFast(const TuneSettings& s, std::string&) override { fast++; lastHop = s.centerHz; return true; }
@@ -125,9 +127,28 @@ static void testIqForwarding() {
     CHECK(f->ends == 1);
 }
 
+// A converter set for the radio (#1032): the scan asks for the frequency at the antenna, the radio is told what comes out of the converter
+static void testConverter() {
+    DeviceInfo dev;
+    TuneSettings base;
+    base.centerHz = 7e6;
+    base.radio[convKeyPreset()] = "hamitup";
+    sweep::IqSweepSource src(dev, base);
+    auto fake = std::make_unique<FakeIq>();
+    FakeIq* f = fake.get();
+    src.useSourceForTest(std::move(fake));
+    std::string err;
+    CHECK(src.retuneFast(7.1e6, err) && f->lastHop == 132.1e6);
+    CHECK(src.retune(7.2e6, err) && f->lastHop == 132.2e6);
+    sweep::ScanHints h;
+    h.lowHz = 7e6; h.highHz = 7.2e6; h.stepHz = 1e5;
+    CHECK(src.scanBegin(h) && f->lowHz == 132e6 && f->highHz == 132.2e6);
+}
+
 int main() {
     testDefaults();
     testIqForwarding();
+    testConverter();
     testScanCalls();
     testScanFailure();
     if (gFail) { printf("%d failure(s)\n", gFail); return 1; }

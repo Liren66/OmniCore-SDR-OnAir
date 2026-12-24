@@ -16,6 +16,7 @@ struct Tokens {
     ImVec4 border, controlBorder, text, textDim;   // border = rules and separators; controlBorder = outlines of controls
     ImVec4 accent, ok, warn, error; // accent = selection and the active thing only; ok / warn / error carry status
     ImVec4 head, selection, hover;   // head = the title bar of a panel
+    ImVec4 well;                     // the ground of plots and level bars: darker than a panel
     // geometry, unscaled points (kit::px() scales them)
     float s2 = 2, s4 = 4, s6 = 6, s8 = 8, s12 = 12, s16 = 16;   // the spacing scale
     float rowH = 24;       // table and list rows (WCAG 2.2 target size: 24 px at scale 1)

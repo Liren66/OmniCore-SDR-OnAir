@@ -172,7 +172,7 @@ void view(App& a) {
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(140 * gUi);
     ImGui::InputTextWithHint("##tnfilter", tr("Search"), gEd.filter, sizeof gEd.filter);
-    if (!gMsg.empty()) ImGui::TextDisabled("%s", gMsg.c_str());
+    if (!gMsg.empty()) ImGui::TextDisabled("%s", tr(gMsg.c_str()));
     const auto rows = snap.entries(k, gEd.filter);
     if (rows.empty() || !ImGui::BeginTable("##tntab", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);

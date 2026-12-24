@@ -8,6 +8,7 @@
 #include "../app.h"
 #include "../platform/platform.h"
 #include "../ui/ui_common.h"
+#include "dect2/atv/atv_rx.h"
 #include "dect2/channels/tvplan.h"
 #include <algorithm>
 #include <cmath>
@@ -68,6 +69,11 @@ void setShowLegacy(bool on) { gLegacy = on ? 1 : 0; plat::prefs().setB("tvShowLe
 // tune the channel: the centre frequency and the plan's width
 void pick(App& a, const tp::Channel& c, unsigned m) {
     a.freqMhz = c.centreHz / 1e6;
+    if (a.family == 8) {   // analog TV on a slow radio: beside the vision carrier, not in the middle of the channel
+        const DeviceInfo& d = a.devices[a.devIdx];
+        const double rate = !d.isRadio() ? 0 : a.engine.running() ? a.engine.sampleRate() : d.isGeneric() ? std::min(d.maxRateHz, 10e6) : 0;
+        a.freqMhz = atvCentreHz(c.lowHz(), c.bwHz, rate) / 1e6;
+    }
     const double bw = c.bwHz / 1e6;
     if (m & tp::DvbAny) {
         if (!a.atscMode && !a.isdbtMode && !a.atsc3Mode)
@@ -149,7 +155,7 @@ bool tvChannelCombo(App& a) {
         char t[400];
         if (cur) std::snprintf(t, sizeof t, tr("Channel %s of %s: %.3f MHz, %g MHz wide.%s"), cur->label.c_str(), plan->name.c_str(), cur->centreHz / 1e6, cur->bwHz / 1e6, cur->legacy ? tr(" Reallocated or analog-only today.") : "");
         else std::snprintf(t, sizeof t, tr("Channels of %s. The frequency in the box is not on one of them. Change the region in the list."), plan->name.c_str());
-        ImGui::SetTooltip("%s", t);
+        ImGui::SetTooltip("%s", tr(t));
     }
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::ArrowButton("##next", ImGuiDir_Right)) stepBy(+1);

@@ -105,7 +105,7 @@ void meteorPassPanel(App& a) {
     for (auto it = M.hist.rbegin(); it != M.hist.rend(); ++it) {
         const auto& p = *it;
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); { const time_t t = (time_t)p.startUtc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%d.%m %H:%M", &l); ImGui::TextUnformatted(b); }
+        ImGui::TableNextColumn(); { const time_t t = (time_t)p.startUtc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%d.%m %H:%M", &l); ImGui::TextUnformatted(tr(b)); }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(p.satellite.empty() ? "-" : p.satellite.c_str());
         ImGui::TableNextColumn(); if (p.maxElDeg >= 0) ImGui::Text("%.0f", p.maxElDeg); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); ImGui::Text("%.1f / %.1f", p.snrMeanDb, p.snrMaxDb);
@@ -114,7 +114,7 @@ void meteorPassPanel(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%d", p.gapLines);
         ImGui::TableNextColumn();
         const dect2::PassCompare c = dect2::passCompare(M.hist, p);
-        if (c.similar) ImGui::TextDisabled("%s (%d passes: %.0f lines, %.0f %%)", c.verdict.c_str(), c.similar, c.meanLines, c.meanSync); else ImGui::TextDisabled("-");
+        if (c.similar) ImGui::TextDisabled(tr("%s (%d passes: %.0f lines, %.0f %%)"), c.verdict.c_str(), c.similar, c.meanLines, c.meanSync); else ImGui::TextDisabled("-");
     }
     ImGui::EndTable();
 }

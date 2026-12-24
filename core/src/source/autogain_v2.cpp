@@ -29,7 +29,7 @@ void AutoGainController::climbReset(double now) {
     bracketedOnce_ = false;
     wasLocked_ = false; lockLostAt_ = -1; status_.clear(); limit_.clear(); lastDecision_.clear(); retuneWhy_.clear(); slope_ = 1;
     lastSigAt_ = -1e9; lastRecoverAt_ = -1e9; recWait_ = 1.5;
-    dwellFrom_ = now; jRecent_ = 0; jRecentN_ = 0; clDir_ = 1; statusAt_ = -1e9; rejUp_ = 0; idleCycles_ = 0; goodGain_ = -1e9;
+    dwellFrom_ = now; jRecent_ = 0; jRecentN_ = 0; clDir_ = 1; statusAt_ = -1e9; rejUp_ = 0; idleCycles_ = 0; goodGain_ = -1e9; blindUp_ = true;
 }
 
 bool AutoGainController::objective(double& j) const {
@@ -84,6 +84,13 @@ double AutoGainController::clipLimitNow() const {
     if (!set_.v2 || !fl_.valid || fl_.spanDbfs < -150 || specBins_ <= 0) return tgt_.clipLimit;
     const double allowed = std::pow(10.0, (fl_.floorDbfs - fl_.spanDbfs) / 10.0) * specBins_ / 30.0;
     return std::clamp(allowed, tgt_.clipLimit * 0.02, tgt_.clipLimit);
+}
+
+// No signal seen yet, and much room above the headroom floor: a higher gain may still lower the radio's own noise (an SDRplay's LNA states), and a weak
+// station only shows once it has. The loop then looks upwards on the noise floor alone instead of waiting for a signal it cannot see at this gain (#723).
+bool AutoGainController::blindRoom(const AgInput& in) const {
+    return !hasSignal() && fl_.valid && !(tgt_.kind == ModeKind::Pulsed && q_.pulseValid) && in.now - lastSigAt_ >= 600.0 / std::max(0.25, set_.loopSpeed) &&
+           effHeadroom(in) > minHead_() + 6.0 && cur_.totalDb < std::min(maxGain(), ceilingDb(in.now)) - 0.5;
 }
 
 bool AutoGainController::floorFine() const { return fl_.valid && fl_.adcMarginDb >= tgt_.marginGoalDb - 2.0; }
@@ -294,7 +301,7 @@ bool AutoGainController::tickClimb(const AgInput& in, AgCommand& out) {
         phase_ = comf ? Phase::Frozen : Phase::Tracking;
         // nothing to judge a gain by and the floor is where it should be: rest (no signal is not a reason to move). A signal that returns wakes the loop, at most every 10 minutes
         const bool blind = !hasSignal();
-        if (blind) { if (floorFine()) { blindRest_ = true; phase_ = Phase::Tracking; lastDecision_ = "no signal in the channel: the gain waits for one"; return false; } }
+        if (blind) { if (floorFine() && !(blindRoom(in) && blindUp_)) { blindRest_ = true; phase_ = Phase::Tracking; lastDecision_ = "no signal in the channel: the gain waits for one"; return false; } }
         else if (blindRest_) {
             blindRest_ = false;
             if (now - lastWakeAt_ < 600.0 / sp) { settledAt_ = now; return false; }
@@ -311,7 +318,7 @@ bool AutoGainController::tickClimb(const AgInput& in, AgCommand& out) {
         settled_ = false; cand_ = 0;
     }
     // nothing to judge a gain by and the floor is fine: settle here without trying anything
-    if (!hasSignal() && floorFine()) { settleHere(in); idleCycles_++; blindRest_ = true; lastDecision_ = "no signal in the channel: the gain waits for one"; return false; }
+    if (!hasSignal() && floorFine() && !(blindRoom(in) && blindUp_)) { settleHere(in); idleCycles_++; blindRest_ = true; lastDecision_ = "no signal in the channel: the gain waits for one"; return false; }
     return startTrial(in, out);
 }
 
@@ -332,16 +339,18 @@ bool AutoGainController::startTrial(const AgInput& in, AgCommand& out) {
     }
     int splitCount = 0;
     for (const auto& s : radio_.stages) if (s.settable && !s.userOnly) splitCount++;
+    const bool blindLook = blindUp_ && floorFine() && blindRoom(in);
     while (cand_ < 3) {
         const int kind = seq[cand_];
+        if (blindLook && kind != 1) { cand_++; continue; }
         double to = cur_.totalDb;
         Policy tp = pol;
         std::string what;
         if (kind == 1) {   // up: the largest step that keeps the headroom floor, not over the ceiling
             const double room = eff - minHead;
-            if (cur_.totalDb >= ceiling - 0.01 || (wasted && !q_.locked && !hasSignal()) || room < 0.7) { limit_ = room < 0.7 ? "headroom" : wasted ? "noise floor already far over the ADC's" : cur_.totalDb >= maxGain() - 0.01 ? "top of the gain range" : "ceiling after an overload"; cand_++; continue; }
+            if (cur_.totalDb >= ceiling - 0.01 || (wasted && !blindLook && !q_.locked && !hasSignal()) || room < 0.7) { limit_ = room < 0.7 ? "headroom" : wasted ? "noise floor already far over the ADC's" : cur_.totalDb >= maxGain() - 0.01 ? "top of the gain range" : "ceiling after an overload"; cand_++; continue; }
             const double sc = radio_.calibrated() ? 1.0 : (radio_.driverSplits && radio_.singleControl() ? unitScale_ : 1.0);
-            double want = std::min({clStep_, tgt_.maxStepDb, 0.7 * room / std::max(0.5, sc)});
+            double want = std::min({blindLook ? 6.0 : clStep_, blindLook ? 6.0 : tgt_.maxStepDb, 0.7 * room / std::max(0.5, sc)});
             if (radio_.stepsUncertain && !unitLearned_ && !radio_.calibrated()) want = std::min(want, 1.0);   // the real dB of one index step is not known yet: the smallest step first   // 30 % of the room stays for what the table does not know
             to = nextStep(cur_.totalDb, want, pol);
             double snapTo = planStages(radio_, to, pol, set_.stageMask, cur_.db, cur_.ampOn).totalDb;
@@ -461,7 +470,7 @@ bool AutoGainController::evaluateTrial(const AgInput& in, AgCommand& out) {
     met_.slopeDbPerDb = slope_;
     const bool clip = in.adc.clipFraction > clipLimitNow();
     const bool tight = eff < minHead_() || (tgt_.kind == ModeKind::Pulsed && q_.pulseValid && pj_.tooLoud());
-    bool accept = false, sensWhy = false;
+    bool accept = false, sensWhy = false, blindWhy = false;
     std::string why;
     if (candKind_ == 1) {
         const bool bad = imd || comp || clip || tight;
@@ -480,6 +489,10 @@ bool AutoGainController::evaluateTrial(const AgInput& in, AgCommand& out) {
         // moves with a step (a radio with a coarse gain table, or a network radio, gets there from the bottom: SpyServer, an RTL-SDR at index 0). More gain can only help
         // until the antenna's noise shows (the margin rises), whatever the objective says
         if (!accept && !bad && !signalJustLeft && mBase_.n >= 3 && mBase_.mean < 1.5 && mTri_.n >= 3 && dJ > -thr) { accept = true; sensWhy = true; }
+        // nothing in the channel to judge by: the step is kept when the floor rose less than the gain (the radio's own noise fell, so a weak signal gains by it)
+        const bool blindLook = blindUp_ && !hasSignal() && !signalJustLeft && !floorLow && mBase_.n >= 3 && mTri_.n >= 3;
+        if (!accept && !bad && blindLook && dg >= 1.0 && mGain < dg - 0.5) { accept = true; blindWhy = true; }
+        if (!accept && blindLook) blindUp_ = false;   // it buys nothing here: wait for a signal from now on
         if (accept) rejUp_ = 0;
         if (bad) {
             // the gain above is refused for 2 min, 3 min after a product, longer each time it fails again (up to 8 min)
@@ -490,7 +503,7 @@ bool AutoGainController::evaluateTrial(const AgInput& in, AgCommand& out) {
             if (imd || comp) { imdSeen_ = imdSeen_ || imd; compSeen_ = compSeen_ || comp; imdAt_ = now; linearUntil_ = std::max(linearUntil_, now + 60); }
             limit_ = imd ? "intermodulation" : comp ? "compression" : clip ? "overload" : "headroom";
             why = f2("+%.1f dB undone: ", dg) + (imd || comp ? slopeWhy : clip ? std::string("the ADC clipped") : f2("headroom %.1f dB under the %.0f dB minimum", eff, minHead_()));
-        } else why = accept ? (sensWhy ? f2("+%.1f dB kept: the noise floor was only %.1f dB over the ADC's", dg, mBase_.mean) : f2("+%.1f dB kept: objective +%.1f dB", dg, dJ)) : f2("+%.1f dB undone: objective only %+.1f dB (needs %.1f)", dg, dJ, thr);
+        } else why = accept ? (blindWhy ? f2("+%.1f dB kept: the radio's own noise fell %.1f dB", dg, dg - mGain) : sensWhy ? f2("+%.1f dB kept: the noise floor was only %.1f dB over the ADC's", dg, mBase_.mean) : f2("+%.1f dB kept: objective +%.1f dB", dg, dJ)) : f2("+%.1f dB undone: objective only %+.1f dB (needs %.1f)", dg, dJ, thr);
     } else if (candKind_ == 2) {
         const bool nearLimit = basePlan_.totalDb > 0 && (tight || eff < minHead_() + 1.0);
         // the objective can be blind to a front end that compresses or makes products at the higher gain (a floor margin only grows with gain): the slope test decides then

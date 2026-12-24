@@ -198,12 +198,12 @@ void makePlan(const App& a) {
 
 void scanBar(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Bands");
+    ImGui::TextDisabled(tr("Bands"));
     for (int i = 0; i < kNb; i++) {
         flowNext(6 * gUi);
         char l[16]; snprintf(l, sizeof l, "B%d##cb%d", kScanBands[i], i);
         ImGui::Checkbox(l, &S.bands[i]);
-        if (ImGui::IsItemHovered()) if (const dect2::LteBand* b = dect2::lteBandInfo(kScanBands[i])) ImGui::SetTooltip("Band %d: %.0f - %.0f MHz (%s)", b->band, b->dlLowMhz, b->dlHighMhz, b->region);
+        if (ImGui::IsItemHovered()) if (const dect2::LteBand* b = dect2::lteBandInfo(kScanBands[i])) ImGui::SetTooltip(tr("Band %d: %.0f - %.0f MHz (%s)"), b->band, b->dlLowMhz, b->dlHighMhz, b->region);
     }
     flowNext(10 * gUi);
     {   // every other band of the table (36.101 5.5-1), in a popup; the 5 GHz bands (46, 47, 49) are beyond the radios
@@ -219,14 +219,14 @@ void scanBar(App& a) {
                 char bl[48]; snprintf(bl, sizeof bl, "B%d %s%s##ob%d", b.band, b.tdd ? "TDD " : "", b.region, b.band);
                 if (col++ % 3) ImGui::SameLine(190 * gUi * (float)((col - 1) % 3));
                 if (ImGui::Checkbox(bl, &on)) { if (on) S.extraBands.insert(b.band); else S.extraBands.erase(b.band); }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Band %d: %.1f - %.1f MHz downlink", b.band, b.dlLowMhz, b.dlHighMhz);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Band %d: %.1f - %.1f MHz downlink"), b.band, b.dlLowMhz, b.dlHighMhz);
             }
             ImGui::EndPopup();
         }
     }
     flowNext(10 * gUi);
-    ImGui::Checkbox("Custom##cbc", &S.custom);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also scan a range of your own, start and end in MHz, on the 100 kHz LTE raster");
+    ImGui::Checkbox(tr("Custom##cbc"), &S.custom);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also scan a range of your own, start and end in MHz, on the 100 kHz LTE raster"));
     if (S.custom) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("##cblo", &S.customLo, 0, 0, "%.1f");
         ImGui::SameLine(); ImGui::TextUnformatted("-"); ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("MHz##cbhi", &S.customHi, 0, 0, "%.1f");
@@ -234,15 +234,15 @@ void scanBar(App& a) {
         {   // the same range as EARFCNs (the channel number follows from the frequency alone, no broadcast message is needed)
             const int e0 = dect2::lteNearestEarfcn(S.customLo * 1e6), e1 = dect2::lteNearestEarfcn(S.customHi * 1e6);
             ImGui::SameLine();
-            if (e0 >= 0 && e1 >= 0) ImGui::TextDisabled("EARFCN %d - %d", e0, e1); else ImGui::TextDisabled("EARFCN: outside the LTE bands");
+            if (e0 >= 0 && e1 >= 0) ImGui::TextDisabled("EARFCN %d - %d", e0, e1); else ImGui::TextDisabled(tr("EARFCN: outside the LTE bands"));
         }
     }
     flowNext(10 * gUi);
     if (!S.scanning) {
         if (runningButton(a, tr("Scan"), true)) { makePlan(a); S.step = 0; S.stepAt = 0; S.scanning = !S.plan.empty(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step the radio over the chosen bands; every LTE carrier in each step is searched. Receive only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step the radio over the chosen bands; every LTE carrier in each step is searched. Receive only."));
     } else {
-        if (ImGui::SmallButton("Stop scan")) S.scanning = false;
+        if (ImGui::SmallButton(tr("Stop scan"))) S.scanning = false;
         ImGui::SameLine();
         {
             const double cf = S.step < S.plan.size() ? S.plan[S.step] * 1e6 : 0;
@@ -252,31 +252,31 @@ void scanBar(App& a) {
         }
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear")) a.engine.cell().clearCells();
+    if (ImGui::SmallButton(tr("Clear"))) a.engine.cell().clearCells();
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Hide bands"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputTextWithHint("##cbhide", "e.g. 14 28", S.hide, sizeof S.hide);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Band numbers whose cells are left out of the list and the export (a cell is shown in the first band that holds its frequency\nuntil its SIB1 is read; an unwanted band can be hidden here).");
+    ImGui::TextDisabled(tr("Hide bands")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputTextWithHint("##cbhide", "e.g. 14 28", S.hide, sizeof S.hide);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Band numbers whose cells are left out of the list and the export (a cell is shown in the first band that holds its frequency\nuntil its SIB1 is read; an unwanted band can be hidden here)."));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Search"); ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi); ImGui::InputTextWithHint("##cbfind", "operator, 310-410, eNB", S.find, sizeof S.find);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lists only cells whose operator, any of their PLMNs (a cell can broadcast several, such as 310-410 and 313-100), eNB, TAC, cell id or PCI contains this text.");
+    ImGui::TextDisabled(tr("Search")); ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi); ImGui::InputTextWithHint("##cbfind", tr("operator, 310-410, eNB"), S.find, sizeof S.find);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Lists only cells whose operator, any of their PLMNs (a cell can broadcast several, such as 310-410 and 313-100), eNB, TAC, cell id or PCI contains this text."));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Min RSRP"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::SliderFloat("##cbmin", &S.minRsrp, -120, -20, S.minRsrp <= -120 ? "off" : "%.0f dBFS");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leaves out cells weaker than this (the radio's own scale, not calibrated dBm). At the left end the limit is off.");
+    ImGui::TextDisabled(tr("Min RSRP")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::SliderFloat("##cbmin", &S.minRsrp, -120, -20, S.minRsrp <= -120 ? "off" : "%.0f dBFS");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Leaves out cells weaker than this (the radio's own scale, not calibrated dBm). At the left end the limit is off."));
     flowNext(10 * gUi);
-    ImGui::Checkbox("Band known##cbconf", &S.confirmedOnly);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lists only cells whose band SIB1 confirmed. Until then the band is the first one that holds the frequency, which is why overlapping bands can look wrong.");
+    ImGui::Checkbox(tr("Band known##cbconf"), &S.confirmedOnly);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Lists only cells whose band SIB1 confirmed. Until then the band is the first one that holds the frequency, which is why overlapping bands can look wrong."));
     flowNext(10 * gUi);
-    ImGui::Checkbox("Identified##cbid", &S.identifiedOnly);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lists only cells whose SIB1 was read (operator, eNB, TAC known).");
+    ImGui::Checkbox(tr("Identified##cbid"), &S.identifiedOnly);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Lists only cells whose SIB1 was read (operator, eNB, TAC known)."));
     flowNext(10 * gUi);
-    ImGui::Checkbox("Not barred##cbbar", &S.hideBarred);
+    ImGui::Checkbox(tr("Not barred##cbbar"), &S.hideBarred);
     flowNext(10 * gUi);
-    ImGui::Checkbox("Also look for 5G Broadcast (FeMBMS)##cbmbms", &S.mbms);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also search each block for 5G Broadcast carriers (LTE-based FeMBMS, 3GPP TS 36.331 MIB-MBMS): cell ID, bandwidth and SFN. They are listed in the table as 5G Broadcast. Off by default; ordinary LTE results are not changed.");
+    ImGui::Checkbox(tr("Also look for 5G Broadcast (FeMBMS)##cbmbms"), &S.mbms);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also search each block for 5G Broadcast carriers (LTE-based FeMBMS, 3GPP TS 36.331 MIB-MBMS): cell ID, bandwidth and SFN. They are listed in the table as 5G Broadcast. Off by default; ordinary LTE results are not changed."));
     a.engine.cell().setMbms(S.mbms);
     flowNext(10 * gUi);
-    ImGui::Checkbox("One per cell##cbdup", &S.collapse);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A cell heard on two frequencies (same PLMN and cell id) is listed once, at its stronger frequency.");
+    ImGui::Checkbox(tr("One per cell##cbdup"), &S.collapse);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A cell heard on two frequencies (same PLMN and cell id) is listed once, at its stronger frequency."));
     flowNext(10 * gUi);
     {
         static std::string note;
@@ -289,7 +289,7 @@ void scanBar(App& a) {
                    c.hasMib ? resexp::num(dect2::cellBwMhz(c), 1) : "", resexp::num(c.rsrpDb, 1), resexp::num(c.rsrqDb, 1)});
         }
         resexp::saveButton(t, "lte", note, "svcell");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowEnd();
 }
@@ -311,24 +311,24 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[96]; snprintf(l, sizeof l, "%s##c%zu", wide ? opText(c).c_str() : (c.hasSib1 && !c.plmns.empty() ? c.plmns[0].c_str() : "-"), i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.1f MHz, TAC %u, %.1f MHz wide, RSRQ %.1f dB, seen %s ago", opText(c).c_str(), c.freqHz / 1e6, c.tac, dect2::cellBwMhz(c), c.rsrqDb, ago(c.lastWall).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %.1f MHz, TAC %u, %.1f MHz wide, RSRQ %.1f dB, seen %s ago"), opText(c).c_str(), c.freqHz / 1e6, c.tac, dect2::cellBwMhz(c), c.rsrqDb, ago(c.lastWall).c_str());
         ImGui::TableNextColumn(); if (c.band) ImGui::TextUnformatted(bandText(c).c_str()); else ImGui::TextDisabled("?");
         if (c.freqHz > 0 && ImGui::IsItemHovered()) {   // a frequency can lie in several bands; the EARFCN follows from the band
             std::string o;
             for (int b : dect2::lteBandsOfHz(c.freqHz)) o += (o.empty() ? "" : ", ") + std::string("B") + std::to_string(b) + " EARFCN " + std::to_string(dect2::lteNearestEarfcn(c.freqHz, b));
-            if (!o.empty()) ImGui::SetTooltip("%.1f MHz lies in: %s", c.freqHz / 1e6, o.c_str());
+            if (!o.empty()) ImGui::SetTooltip(tr("%.1f MHz lies in: %s"), c.freqHz / 1e6, o.c_str());
         }
         ImGui::TableNextColumn(); if (c.earfcn >= 0) ImGui::Text("%d", c.earfcn); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.1f", c.freqHz / 1e6); }
         ImGui::TableNextColumn(); ImGui::Text("%d", c.pci);
         ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u/%d", c.enb, c.sector); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u", c.tac); else ImGui::TextDisabled("-"); }
-        if (wide) { ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%.1f MHz", dect2::cellBwMhz(c)); else ImGui::TextDisabled("sync only"); }
+        if (wide) { ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%.1f MHz", dect2::cellBwMhz(c)); else ImGui::TextDisabled(tr("sync only")); }
         ImGui::TableNextColumn(); ImGui::Text("%.0f", c.rsrpDb);
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.1f", c.rsrqDb); }
         if (wide) { ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(c.lastWall).c_str()); }
         ImGui::TableNextColumn();
-        { const Loc lc = towerOf(c); if (lc.src == kLocNone) ImGui::TextDisabled("unknown"); else ImGui::TextUnformatted(locText(lc.src)); }
+        { const Loc lc = towerOf(c); if (lc.src == kLocNone) ImGui::TextDisabled(tr("unknown")); else ImGui::TextUnformatted(locText(lc.src)); }
     }
     ImGui::EndTable();
 }
@@ -337,16 +337,16 @@ void detail(App& a) {
     ImGui::PushTextWrapPos(0);
     struct Pop { ~Pop() { ImGui::PopTextWrapPos(); } } pop_;
     const dect2::CellTelemetry& t = a.rx.cell;
-    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a cell"); return; }
+    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled(tr("select a cell")); return; }
     const auto& c = t.cells[(size_t)S.sel];
     if (dect2::cellMbms(c)) {
-        ImGui::Text("5G Broadcast carrier: cell ID %d, %.1f MHz wide (%d RB), SFN %d, SNR %.1f dB, %.3f MHz", c.pci, dect2::cellBwMhz(c), c.nRb, c.sfn, c.sinrDb, c.freqHz / 1e6);
-        ImGui::Text("RSRP %.1f dBFS, offset %+.0f Hz; MIB-MBMS only, no system information is read", c.rsrpDb, c.cfoHz);
+        ImGui::Text(tr("5G Broadcast carrier: cell ID %d, %.1f MHz wide (%d RB), SFN %d, SNR %.1f dB, %.3f MHz"), c.pci, dect2::cellBwMhz(c), c.nRb, c.sfn, c.sinrDb, c.freqHz / 1e6);
+        ImGui::Text(tr("RSRP %.1f dBFS, offset %+.0f Hz; MIB-MBMS only, no system information is read"), c.rsrpDb, c.cfoHz);
         return;
     }
-    ImGui::Text("PCI %d, %s, %d RB, %d port%s, %s CP, PHICH %s Ng %d, SFN %d", c.pci, c.tdd ? "TDD" : "FDD", c.nRb, c.ports, c.ports == 1 ? "" : "s", c.extCp ? "extended" : "normal",
+    ImGui::Text(tr("PCI %d, %s, %d RB, %d port%s, %s CP, PHICH %s Ng %d, SFN %d"), c.pci, c.tdd ? "TDD" : "FDD", c.nRb, c.ports, c.ports == 1 ? "" : "s", c.extCp ? "extended" : "normal",
                 c.phichDur ? "extended" : "normal", c.phichRes, c.sfn);
-    ImGui::Text("RSRP %.1f dBFS, RSRQ %.1f dB, SINR %.1f dB, offset %+.0f Hz", c.rsrpDb, c.rsrqDb, c.sinrDb, c.cfoHz);
+    ImGui::Text(tr("RSRP %.1f dBFS, RSRQ %.1f dB, SINR %.1f dB, offset %+.0f Hz"), c.rsrpDb, c.rsrqDb, c.sinrDb, c.cfoHz);
     if (c.hasMib && dect2::cell::lteMibSib1Br(c.mibTail) > 0) {   // LTE-M (eMTC): the MIB schedules SIB1-BR for BL / CE devices
         const int v = dect2::cell::lteMibSib1Br(c.mibTail);
         ImGui::Text(tr("LTE-M: SIB1-BR sent (schedulingInfoSIB1-BR %d: %d repetitions, %d bit transport block)%s"), v, dect2::cell::lteSib1BrReps(v), dect2::cell::lteSib1BrTbs(v),
@@ -359,7 +359,7 @@ void detail(App& a) {
             const char* nm = sscanf(c.plmns[k].c_str(), "%d-%d%c", &mc, &mn, &tail) == 2 ? dect2::lteOperatorName(mc, mn) : "";
             pl += c.plmns[k] + (nm && *nm ? std::string(" ") + nm : std::string()) + (k + 1 < c.plmns.size() ? ", " : " ");
         }
-        ImGui::Text("SIB1: %s(%s) TAC %u, cell id %u (eNB %u, sector %d)%s", pl.c_str(), dect2::lteCountry(c.mcc), c.tac, c.cellId, c.enb, c.sector, c.barred ? ", barred" : "");
+        ImGui::Text(tr("SIB1: %s(%s) TAC %u, cell id %u (eNB %u, sector %d)%s"), pl.c_str(), dect2::lteCountry(c.mcc), c.tac, c.cellId, c.enb, c.sector, c.barred ? ", barred" : "");
         const std::string pmax = c.pMaxDbm > -99 ? std::to_string(c.pMaxDbm) + " dBm" : std::string("-");
         ImGui::TextDisabled(tr("Max power %s, CSG %s, IMS emergency %s"), pmax.c_str(), c.csgIndication ? tr("yes") : tr("no"), c.imsEmergency ? tr("yes") : tr("no"));
         if (c.tdd && c.sfAssign >= 0) ImGui::TextDisabled(tr("TDD: uplink-downlink config %d, special subframe config %d"), c.sfAssign, c.specialSf);
@@ -369,7 +369,7 @@ void detail(App& a) {
         for (const auto& s : c.sched) for (int b : s.sibs) { if (b == 10 || b == 11) etws = true; if (b == 12) cmas = true; }
         if (etws || cmas) ImGui::TextDisabled("%s%s%s", etws ? "scheduled: SIB10/11 (ETWS earthquake and tsunami warning)" : "", etws && cmas ? "; " : "", cmas ? "SIB12 (CMAS / public warning)" : "");
     }
-    if (c.hasSib2) ImGui::Text("SIB2: reference signal %d dBm, p-b %d, UL %s", c.refSignalPowerDbm, c.pb, c.ulEarfcn >= 0 ? std::to_string(c.ulEarfcn).c_str() : "default spacing");
+    if (c.hasSib2) ImGui::Text(tr("SIB2: reference signal %d dBm, p-b %d, UL %s"), c.refSignalPowerDbm, c.pb, c.ulEarfcn >= 0 ? std::to_string(c.ulEarfcn).c_str() : "default spacing");
     if (c.hasSib2 && c.acBarring) {   // access barring (SIB2): raw indices of the barring factor and time, see lteBarringText
         ImGui::TextDisabled(tr("Access barring: emergency calls %s"), c.acEmergencyBarred ? tr("barred") : tr("open"));
         if (c.acSigFactor >= 0) ImGui::TextDisabled(tr("Access barring, signalling: %s"), dect2::cell::lteBarringText(c.acSigFactor, c.acSigTime).c_str());
@@ -377,7 +377,7 @@ void detail(App& a) {
     }
     if (c.hasSib6) {   // SIB6: UTRA FDD carriers for cell reselection, raw values as sent
         ImGui::TextDisabled(tr("UTRA FDD carriers: %d, T-Reselection %d s"), (int)c.utraFdd.size(), c.tReselUtraSec);
-        for (const std::string& l : c.utraFdd) ImGui::TextDisabled("%s", l.c_str());
+        for (const std::string& l : c.utraFdd) ImGui::TextDisabled("%s", tr(l.c_str()));
         if (c.tddCarriers > 0) ImGui::TextDisabled(tr("UTRA TDD carriers: %d"), c.tddCarriers);
     }
     if (c.hasSib7) {   // SIB7: GERAN reselection, the ARFCN list of each carrier group (ARFCN values per TS 45.005)
@@ -406,27 +406,27 @@ void detail(App& a) {
         }
         if (c.eabPerRsrp >= 0) ImGui::TextDisabled(tr("SIB14 EAB signal threshold index %d"), c.eabPerRsrp);
     }
-    if (!c.hnbName.empty()) ImGui::Text("SIB9: home eNB name %s", c.hnbName.c_str());
+    if (!c.hnbName.empty()) ImGui::Text(tr("SIB9: home eNB name %s"), c.hnbName.c_str());
     if (c.hasTime) {
         char tb[40] = "";
         time_t tu = (time_t)c.utcSec;
         if (const struct tm* g = gmtime(&tu)) strftime(tb, sizeof tb, "%Y-%m-%d %H:%M:%S", g);
-        ImGui::Text("SIB16: network time %s UTC%s%s", tb, c.localOffsetQh > -64 ? ", local offset " : "", c.localOffsetQh > -64 ? (std::to_string(c.localOffsetQh * 15) + " min").c_str() : "");
+        ImGui::Text(tr("SIB16: network time %s UTC%s%s"), tb, c.localOffsetQh > -64 ? ", local offset " : "", c.localOffsetQh > -64 ? (std::to_string(c.localOffsetQh * 15) + " min").c_str() : "");
     }
-    if (c.hasSib3) ImGui::Text("SIB3: priority %d, hysteresis %d dB", c.prio, c.qHystDb);
+    if (c.hasSib3) ImGui::Text(tr("SIB3: priority %d, hysteresis %d dB"), c.prio, c.qHystDb);
 }
 
 void sitesView(App& a) {
     const dect2::CellTelemetry& t = a.rx.cell;
     std::map<std::string, std::vector<const dect2::CellTower*>> sites;
     for (const auto& c : t.cells) if (c.hasSib1) { char k[64]; snprintf(k, sizeof k, "%s eNB %u", c.plmns.empty() ? "?" : c.plmns[0].c_str(), c.enb); sites[k].push_back(&c); }
-    if (sites.empty()) { ImGui::TextDisabled("no cell identified yet (SIB1)"); return; }
+    if (sites.empty()) { ImGui::TextDisabled(tr("no cell identified yet (SIB1)")); return; }
     if (!ImGui::BeginChild("##sites")) { ImGui::EndChild(); return; }
     for (const auto& s : sites) {
         const auto* f = s.second[0];
         char h[128]; snprintf(h, sizeof h, "%s %s, TAC %u: %zu cell%s", s.first.c_str(), f->op.c_str(), f->tac, s.second.size(), s.second.size() == 1 ? "" : "s");
         if (ImGui::TreeNodeEx(h, ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (const auto* c : s.second) ImGui::BulletText("sector %d, PCI %d, B%d EARFCN %d, %.0f dBFS", c->sector, c->pci, c->band, c->earfcn, c->rsrpDb);
+            for (const auto* c : s.second) ImGui::BulletText(tr("sector %d, PCI %d, B%d EARFCN %d, %.0f dBFS"), c->sector, c->pci, c->band, c->earfcn, c->rsrpDb);
             ImGui::TreePop();
         }
     }
@@ -442,7 +442,7 @@ void neighView(App& a) {
         any = true;
         char h[96]; snprintf(h, sizeof h, "PCI %d %s##n%d", c.pci, opText(c).c_str(), c.pci);
         if (!ImGui::TreeNode(h)) continue;
-        if (c.hasSib4) { std::string s; for (const auto& n : c.intra) { s += std::to_string(n.pci) + " "; } ImGui::Text("same frequency: %s", s.c_str()); }
+        if (c.hasSib4) { std::string s; for (const auto& n : c.intra) { s += std::to_string(n.pci) + " "; } ImGui::Text(tr("same frequency: %s"), s.c_str()); }
         if (!c.black.empty()) {   // SIB4 black list: PCI ranges the phones are told to skip
             std::string s;
             for (const auto& r : c.black) s += (r.count > 1 ? std::to_string(r.start) + "-" + std::to_string(r.start + r.count - 1) : std::to_string(r.start)) + " ";
@@ -450,11 +450,11 @@ void neighView(App& a) {
         }
         for (const auto& q : c.inter) {
             std::string s; for (const auto& n : q.cells) s += std::to_string(n.pci) + " ";
-            ImGui::Text("EARFCN %d (B%d, %.1f MHz), priority %d %s", q.earfcn, dect2::lteBandOfEarfcn(q.earfcn), dect2::lteEarfcnToHz(q.earfcn) / 1e6, q.priority, s.c_str());
+            ImGui::Text(tr("EARFCN %d (B%d, %.1f MHz), priority %d %s"), q.earfcn, dect2::lteBandOfEarfcn(q.earfcn), dect2::lteEarfcnToHz(q.earfcn) / 1e6, q.priority, s.c_str());
         }
         ImGui::TreePop();
     }
-    if (!any) ImGui::TextDisabled("no neighbour list read yet (SIB4 / SIB5)");
+    if (!any) ImGui::TextDisabled(tr("no neighbour list read yet (SIB4 / SIB5)"));
     ImGui::EndChild();
 }
 
@@ -462,30 +462,30 @@ void opView(App& a) {
     const dect2::CellTelemetry& t = a.rx.cell;
     std::map<std::string, const dect2::CellTower*> best;
     for (const auto& c : t.cells) if (c.hasSib1 && !c.plmns.empty()) { auto& b = best[c.plmns[0]]; if (!b || c.rsrpDb > b->rsrpDb) b = &c; }
-    if (best.empty()) { ImGui::TextDisabled("no operator identified yet"); return; }
+    if (best.empty()) { ImGui::TextDisabled(tr("no operator identified yet")); return; }
     for (const auto& b : best)
-        ImGui::BulletText("%s %s: PCI %d, B%d EARFCN %d, eNB %u / %d, RSRP %.0f dBFS, RSRQ %.1f dB", b.first.c_str(), b.second->op.c_str(), b.second->pci, b.second->band, b.second->earfcn,
+        ImGui::BulletText(tr("%s %s: PCI %d, B%d EARFCN %d, eNB %u / %d, RSRP %.0f dBFS, RSRQ %.1f dB"), b.first.c_str(), b.second->op.c_str(), b.second->pci, b.second->band, b.second->earfcn,
                           b.second->enb, b.second->sector, b.second->rsrpDb, b.second->rsrqDb);
 }
 
 void keyHelpButton() {
     if (ImGui::SmallButton("?##ocidhelp")) ImGui::OpenPopup("ocidhelp");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How to get an OpenCelliD API key");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How to get an OpenCelliD API key"));
     if (ImGui::BeginPopup("ocidhelp")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
-        ImGui::TextUnformatted("OpenCelliD API key");
+        ImGui::TextUnformatted(tr("OpenCelliD API key"));
         ImGui::Separator();
-        ImGui::TextUnformatted("Cell towers broadcast who they are (operator, area code, cell id) but not where they stand. OpenCelliD is an open, "
-                               "crowd-sourced database of tower positions; OnAir SDR asks it where each decoded cell is. It needs a free personal API key.");
+        ImGui::TextUnformatted(tr("Cell towers broadcast who they are (operator, area code, cell id) but not where they stand. OpenCelliD is an open, "
+                               "crowd-sourced database of tower positions; OnAir SDR asks it where each decoded cell is. It needs a free personal API key."));
         ImGui::Spacing();
-        ImGui::TextUnformatted("1. Sign up (free) at https://opencellid.org and confirm the e-mail.\n2. Log in and open your account page (My Account / API "
-                               "access): your API token (pk.\xE2\x80\xA6) is shown there.\n3. Paste it into the key field here. It is saved with the other settings.");
+        ImGui::TextUnformatted(tr("1. Sign up (free) at https://opencellid.org and confirm the e-mail.\n2. Log in and open your account page (My Account / API "
+                               "access): your API token (pk.\xE2\x80\xA6) is shown there.\n3. Paste it into the key field here. It is saved with the other settings."));
         ImGui::Spacing();
-        ImGui::TextUnformatted("Lookups need internet, at most one a second; only the cell identity (MCC, MNC, TAC, cell id) and the key are sent. Answers are "
+        ImGui::TextUnformatted(tr("Lookups need internet, at most one a second; only the cell identity (MCC, MNC, TAC, cell id) and the key are sent. Answers are "
                                "cached on disk, so a cell is asked for once and the map works offline afterwards; a cell not in the database is asked again "
-                               "after a day. The free key has a daily limit. A CSV downloaded from OpenCelliD still works as an alternative (Load tower file).");
+                               "after a day. The free key has a daily limit. A CSV downloaded from OpenCelliD still works as an alternative (Load tower file)."));
         ImGui::Spacing();
-        ImGui::TextDisabled("Tower data \xC2\xA9 OpenCelliD, CC BY-SA 4.0");
+        ImGui::TextDisabled(tr("Tower data \xC2\xA9 OpenCelliD, CC BY-SA 4.0"));
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
@@ -494,7 +494,7 @@ void keyHelpButton() {
 void keyBar() {
     dect2::OcidLookup& L = ocid();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("OpenCelliD API key"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("OpenCelliD API key")); ImGui::SameLine();
     const float fs = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(std::min(22 * fs, std::max(8 * fs, ImGui::GetContentRegionAvail().x - 7 * fs)));
     if (ImGui::InputText("##ocidkey", S.key, sizeof S.key, S.showKey ? 0 : ImGuiInputTextFlags_Password)) {
@@ -504,22 +504,22 @@ void keyBar() {
         plat::prefs().setS("ocidKey", k);
         L.setKey(k);
     }
-    ImGui::SameLine(); ImGui::Checkbox("show##ocidshow", &S.showKey);
+    ImGui::SameLine(); ImGui::Checkbox(tr("show##ocidshow"), &S.showKey);
     ImGui::SameLine(); keyHelpButton();
 }
 
 void mapView(App& a) {
     keyBar();
     dect2::OcidLookup& L = ocid();
-    if (ImGui::SmallButton("Load tower file")) { const std::string p = openFileDialog(); if (!p.empty()) loadTowers(p); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Instead of (or as well as) the key: a CSV of public tower positions you downloaded yourself, OpenCelliD format (opencellid.org, CC BY-SA 4.0):\nradio,mcc,net,area,cell,unit,lon,lat,...  Cells are matched by MCC, MNC and the 28-bit cell id.");
+    if (ImGui::SmallButton(tr("Load tower file"))) { const std::string p = openFileDialog(); if (!p.empty()) loadTowers(p); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Instead of (or as well as) the key: a CSV of public tower positions you downloaded yourself, OpenCelliD format (opencellid.org, CC BY-SA 4.0):\nradio,mcc,net,area,cell,unit,lon,lat,...  Cells are matched by MCC, MNC and the 28-bit cell id."));
     ImGui::SameLine(); ImGui::TextDisabled("%s", S.towerNote.empty() ? "no file" : S.towerNote.c_str());
     ImGui::SameLine();
     const std::string st = L.status();
     const size_t pend = L.pending();
     ImGui::PushTextWrapPos(0);
-    if (!S.key[0]) ImGui::TextDisabled("| no key: positions only from a file");
-    else if (pend) ImGui::TextDisabled("| looking up %zu cell%s%s%s", pend, pend == 1 ? "" : "s", st.empty() ? "" : ": ", st.c_str());
+    if (!S.key[0]) ImGui::TextDisabled(tr("| no key: positions only from a file"));
+    else if (pend) ImGui::TextDisabled(tr("| looking up %zu cell%s%s%s"), pend, pend == 1 ? "" : "s", st.empty() ? "" : ": ", st.c_str());
     else ImGui::TextDisabled("| %s", st.empty() ? "lookups idle" : st.c_str());
     ImGui::PopTextWrapPos();
     const ImVec2 sz = ImGui::GetContentRegionAvail();
@@ -566,7 +566,7 @@ void mapView(App& a) {
 
 void logView(App& a) {
     for (const auto& e : a.rx.cell.events) ImGui::TextUnformatted(e.text.c_str());
-    if (a.rx.cell.events.empty()) ImGui::TextDisabled("nothing yet");
+    if (a.rx.cell.events.empty()) ImGui::TextDisabled(tr("nothing yet"));
 }
 
 // ETWS / CMAS / EU-Alert messages the cells around are broadcasting (SIB10, SIB11, SIB12): shown as a phone would show the text
@@ -579,7 +579,7 @@ void warnView(App& a) {
         time_t tt = (time_t)w.wallTime;
         if (const struct tm* lt = localtime(&tt)) strftime(when, sizeof when, "%H:%M:%S", lt);
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "%s  %s (id %u)", when, w.category.empty() ? tr("unlisted identifier") : w.category.c_str(), w.messageId);
-        ImGui::TextDisabled("SIB%d, PCI %d, %s, serial 0x%04X, %d cell%s%s%s", w.sib, w.pci, w.plmn.empty() ? "?" : w.plmn.c_str(), w.serial, w.cells, w.cells == 1 ? "" : "s", w.lang.empty() ? "" : ", ", w.lang.c_str());
+        ImGui::TextDisabled(tr("SIB%d, PCI %d, %s, serial 0x%04X, %d cell%s%s%s"), w.sib, w.pci, w.plmn.empty() ? "?" : w.plmn.c_str(), w.serial, w.cells, w.cells == 1 ? "" : "s", w.lang.empty() ? "" : ", ", w.lang.c_str());
         ImGui::TextUnformatted(w.text.empty() ? "-" : w.text.c_str());
         ImGui::Separator();
     }
@@ -610,7 +610,7 @@ void tick(App& a) {
 void tab(App& a) {
     scanBar(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the public information every LTE cell broadcasts to all phones (operator, band, cell identity). Nothing addressed to a phone is decoded.");
+    ImGui::TextDisabled(tr("Receive only: the public information every LTE cell broadcasts to all phones (operator, band, cell identity). Nothing addressed to a phone is decoded."));
     ImGui::PopTextWrapPos();
     subNav("cellv", S.view, {"Cells", "Sites", "Neighbours", "Operators", "Map", "Log", "Warnings"});
     if (S.view == 4) { mapView(a); return; }
@@ -630,21 +630,21 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     for (const auto& c : a.rx.cell.cells) ImGui::Text("%-14s PCI %3d %.0f", opText(c).c_str(), c.pci, c.rsrpDb);
-    if (a.rx.cell.cells.empty()) ImGui::TextDisabled("none yet");
+    if (a.rx.cell.cells.empty()) ImGui::TextDisabled(tr("none yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::CellTelemetry& t = a.rx.cell;
     ImGui::Text("%s", dect2::cellSummary(t).c_str());
-    ImGui::Text("%llu blocks searched, %llu SI messages, %llu failed", (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    for (const auto& c : t.carriers) ImGui::BulletText("carrier %.2f MHz, %.1f MHz wide, %.0f dB", c.freqHz / 1e6, c.widthHz / 1e6, c.levelDb);
+    ImGui::Text(tr("%llu blocks searched, %llu SI messages, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
+    for (const auto& c : t.carriers) ImGui::BulletText(tr("carrier %.2f MHz, %.1f MHz wide, %.0f dB"), c.freqHz / 1e6, c.widthHz / 1e6, c.levelDb);
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::cellSummary(a.rx.cell).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 

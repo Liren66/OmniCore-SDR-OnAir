@@ -70,7 +70,7 @@ private:
 };
 
 // One hunt run like the app's: a single Hunter sweeps until it locks (or maxSec), with the learned state when 'learn' is set.
-static bool huntRun(SimSource& src, bool learn, double maxSec, HuntLock& lk, double* lockSec) {
+static bool huntRun(SimSource& src, bool learn, double maxSec, HuntLock& lk, double* lockSec, double lockedHz = 0) {
     HuntConfig cfg;
     cfg.range = {118e6, 126e6};
     cfg.target = "am";
@@ -78,6 +78,7 @@ static bool huntRun(SimSource& src, bool learn, double maxSec, HuntLock& lk, dou
     cfg.maxSec = maxSec;
     scan::ScanLearn L;
     if (learn) { cfg.learn = &L; cfg.epochS = 1.7e9; }
+    for (int k = 0; lockedHz > 0 && k < 40; k++) L.locks.reportOpen((int64_t)std::lround(lockedHz), false, 1.7e9);
     Hunter h(cfg, radioProfile("rtlsdr"));
     std::string err;
     const bool got = h.run(src, nullptr, lk, err);
@@ -86,6 +87,8 @@ static bool huntRun(SimSource& src, bool learn, double maxSec, HuntLock& lk, dou
 }
 
 int main() {
+    CHECK(huntAirChannelHz(121.1667e6) == 121166667 && huntAirChannelHz(133.4498e6) == 133450000 && huntAirChannelHz(118.0083e6) == 118008333);
+    CHECK(huntAirChannelHz(133.455e6) == 133450000 && huntAirChannelHz(133.4425e6) == 133450000);   // offset carriers of one 25 kHz channel
     const double R = 2.56e6;
     const double fVol = 121.725e6, fBirdie = 123.9e6, fPtt = 124.8e6;
     for (int learn = 0; learn < 2; learn++) {
@@ -102,6 +105,21 @@ int main() {
                 CHECK(got);
                 CHECK(got && std::fabs(lk.freqHz - fVol) < 7000);
             }
+        }
+        // (a2) where a real one sits: "121.170" is the 8.33 kHz channel at 121.16667 MHz, 8.3 kHz beside the 25 kHz raster; and one channel
+        // shared by two transmitters 5 kHz to each side of it. An older run may have left automatic lockouts there: they must not hide it.
+        for (int two = 0; two < 2; two++) {
+            const double ch = two ? 121.725e6 : 121.1666667e6;
+            std::vector<AmSig> sigs;
+            for (double d : two ? std::vector<double>{-5000, 5000} : std::vector<double>{0}) {
+                AmSig v; v.freqHz = ch + d; v.amp = 0.5; v.depth = 0.6; v.seed = 5; v.tStart = -1.95; v.tEnd = 28;
+                sigs.push_back(v);
+            }
+            SimSource src(sigs, R, 80 + two);
+            HuntLock lk; double at = 0;
+            const bool got = huntRun(src, learn, 30, lk, &at, ch);
+            printf("learn %d %s: %s %.4f MHz after %.2f s  %s\n", learn, two ? "two transmitters" : "8.33 kHz channel", got ? "locked" : "no lock", lk.freqHz / 1e6, at, lk.proof.c_str());
+            CHECK(got && std::fabs(lk.freqHz - ch) < 200);
         }
         // (b) alone: nothing may lock in 60 s
         for (double amp : {0.35, 1.2}) {

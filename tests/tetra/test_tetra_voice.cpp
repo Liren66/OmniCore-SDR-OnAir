@@ -230,14 +230,15 @@ int main() {
             const uint32_t a0 = 33u * 72u + 4u;   // multiframe 34, frame 2, timeslot 1: frame 1 (the only MAC-RESOURCE of the cell) is left out
             for (uint32_t a = 0; a < 17u * 4u; a++) mod.push(cellSlot(c, a0 + a), x);
             CallTracker calls; calls.setMainCarrier(c.si.mainCarrier);
-            if (setupHeard) { CallEvent e; e.kind = 1; e.callId = 7; e.enc = 0; e.slots = 1 << (4 - ts); e.carrier = c.si.mainCarrier; calls.onEvent(e, now - 5); }
+            if (setupHeard) { CallEvent e; e.kind = 1; e.callId = 7; e.enc = 0; e.slots = 1 << (4 - ts); e.carrier = c.si.mainCarrier; e.gssi = 4001; e.issi = 2345678; calls.onEvent(e, now - 5); }
             const CarrierDecode d = decodeCarrier(x.data(), x.size(), -1, -1, -1, &sink, &calls, now, -1);
             resources = 0; for (const auto& m : d.macs) resources += m.resources;
             return d;
         };
         {   Sink k; int res = 0; const CarrierDecode d = capture(false, true, k, res);
             CHECK(d.synced && d.trafficSlots > 0 && res == 0, "the capture has traffic (%d) and no MAC-RESOURCE (%d)", d.trafficSlots, res);
-            CHECK(k.calls > 0 && k.calls == d.voicePassed && d.voiceTn == ts, "no MAC-RESOURCE in the capture, call known clear: voice (%d of %d, slot %d, %s)", k.calls, d.trafficSlots, d.voiceTn, d.voiceStatus); }
+            CHECK(k.calls > 0 && k.calls == d.voicePassed && d.voiceTn == ts, "no MAC-RESOURCE in the capture, call known clear: voice (%d of %d, slot %d, %s)", k.calls, d.trafficSlots, d.voiceTn, d.voiceStatus);
+            CHECK(d.slotTg[ts - 1] == 4001 && d.slotIssi[ts - 1] == 2345678, "the played slot has the call's talkgroup and terminal for the voice monitor (%u, %u)", d.slotTg[ts - 1], d.slotIssi[ts - 1]); }
         {   Sink k; int res = 0; const CarrierDecode d = capture(true, true, k, res);
             CHECK(res > 0 && k.calls == 0 && d.voicePassed == 0 && d.voiceNotDecoded > 0, "an encrypted PDU in the capture: nothing reaches the sink (%s)", d.voiceStatus); }
         {   Sink k; int res = 0; const CarrierDecode d = capture(false, false, k, res);

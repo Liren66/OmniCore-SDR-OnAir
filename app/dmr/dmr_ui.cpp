@@ -13,6 +13,7 @@
 #include "ui/kit/mode_frame.h"
 #include "ui/ui_common.h"
 #include "dmr_map.h"
+#include <cstring>
 #include <ctime>
 #include "dect2/trunkpool/tg_activity.h"
 #include "dect2/dmr/dmr_ambe.h"
@@ -130,7 +131,7 @@ std::vector<const DmrCall*> sortedCalls(const DmrTelemetry& t) {
     return v;
 }
 
-void mono(const App& a, const std::string& s) { ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(s.c_str()); ImGui::PopFont(); }
+void mono(const App& a, const std::string& s) { ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(s.c_str())); ImGui::PopFont(); }
 
 // ---------------------------------------------------------------- the Calls tab
 
@@ -144,6 +145,22 @@ ImU32 stateColour(int st) {
     }
 }
 
+#ifndef N_
+#define N_(s) s   // marks a text for the translation catalogs (as ui/learn_logic.h)
+#endif
+// DmrSlot::keyNote in the user's language (the texts dmr_rx.cpp sets, listed here for the translation catalogs)
+static const char* keyNoteText(const char* note) {
+    static const char* const kNotes[] = {
+        N_("Encrypted: your DMR keys have another key ID"),
+        N_("Encrypted: no RC4 key of yours fits this call"),
+        N_("Encrypted: waiting for the key ID, several of your keys fit"),
+        N_("Encrypted: OnAir cannot decrypt this method"),
+        N_("Encrypted: waiting for the start value of the call"),
+    };
+    for (const char* n : kNotes) if (!std::strcmp(n, note)) return tr(n);
+    return note;
+}
+
 void slotCard(const App& a, int idx, float w, float h) {
     const DmrTelemetry& t = a.rx.dmr;
     const bool on = live(a);
@@ -154,7 +171,7 @@ void slotCard(const App& a, int idx, float w, float h) {
     const bool act = on && s.active;
     const int st = act ? s.state % 5 : 0;
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("Slot %d", idx + 1);
+    ImGui::Text(tr("Slot %d"), idx + 1);
     ImGui::SameLine(0, 10 * gUi);
     {
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -162,6 +179,7 @@ void slotCard(const App& a, int idx, float w, float h) {
         ImGui::Dummy(ImVec2(tw, ImGui::GetTextLineHeight() + 4));
     }
     if (act && !s.lastBurst.empty()) { sameLineIf(ImGui::CalcTextSize(s.lastBurst.c_str()).x, 10 * gUi); ImGui::TextDisabled("%s", s.lastBurst.c_str()); }
+    if (act && *s.keyNote) ImGui::TextColored(pal::warnAmber(), "%s", keyNoteText(s.keyNote));   // an encrypted call: why it is not decrypted
     if (act && s.inCall) {
         // the identities and the length come from the call being logged for this slot
         const DmrCall* cur = nullptr;
@@ -178,7 +196,7 @@ void slotCard(const App& a, int idx, float w, float h) {
         char b[96];
         if (c.kind <= 2) snprintf(b, sizeof b, "%.1f s   %d voice frames   %d FEC errors", duration(c), c.voiceFrames, c.fecErrors);
         else snprintf(b, sizeof b, "%.1f s   %d FEC errors", std::max(0.0, c.endSec - c.startSec), c.fecErrors);
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", b); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(b)); ImGui::PopTextWrapPos();
         std::string extra = flagsText(c);
         if (extra == "-") extra.clear();
         if (!c.alias.empty()) extra += (extra.empty() ? "" : "   ") + std::string("alias ") + c.alias;
@@ -188,10 +206,10 @@ void slotCard(const App& a, int idx, float w, float h) {
     }
     if (act && s.bursts) {
         const ImVec4 col = s.rmsErr < 0.15f ? pal::okGreen() : s.rmsErr < 0.22f ? pal::warnAmber() : pal::badRed();
-        ImGui::TextDisabled("symbol error"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("symbol error")); ImGui::SameLine(0, 5 * gUi);
         ImGui::TextColored(col, "%.2f", s.rmsErr);
         flowNext(12 * gUi); ImGui::TextDisabled("BER"); ImGui::SameLine(0, 5 * gUi); ImGui::Text("%.2f %%", s.ber * 100.f);
-        flowNext(12 * gUi); ImGui::TextDisabled("bursts"); ImGui::SameLine(0, 5 * gUi); ImGui::Text("%llu", (unsigned long long)s.bursts);
+        flowNext(12 * gUi); ImGui::TextDisabled(tr("bursts")); ImGui::SameLine(0, 5 * gUi); ImGui::Text("%llu", (unsigned long long)s.bursts);
         flowEnd();
     }
     ImGui::EndChild();
@@ -202,7 +220,7 @@ void callTable(App& a, float h) {
     const bool on = live(a);
     static int filter = 0;   // #389: which kinds of call the table lists (not saved)
     {
-        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Show"); ImGui::SameLine();
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Show")); ImGui::SameLine();
         ImGui::SetNextItemWidth(150 * gUi);
         if (ImGui::BeginCombo("##dmrcallfilter", dmrfilter::name(filter))) {
             for (int i = 0; i < 5; i++) if (ImGui::Selectable(dmrfilter::name(i), i == filter)) filter = i;
@@ -228,17 +246,17 @@ void callTable(App& a, float h) {
     // scrolls sideways when the panel is narrower than the columns, instead of squeezing them to dots
     if (!ImGui::BeginTable("##dmrcalls", 10 + (wideActive(a) ? 2 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) { ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
-    ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
-    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 96 * gUi);
-    ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-    ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-    ImGui::TableSetupColumn("Dur s", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
-    ImGui::TableSetupColumn("Voice fr", ImGuiTableColumnFlags_WidthFixed, 58 * gUi);
-    ImGui::TableSetupColumn("FEC err", ImGuiTableColumnFlags_WidthFixed, 52 * gUi);
-    ImGui::TableSetupColumn("Alias / note", ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
-    ImGui::TableSetupColumn("Flags", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
+    if (wideActive(a)) { ImGui::TableSetupColumn(tr("Carrier"), ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
+    ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
+    ImGui::TableSetupColumn(tr("Slot"), ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
+    ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 96 * gUi);
+    ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
+    ImGui::TableSetupColumn(tr("Target"), ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
+    ImGui::TableSetupColumn(tr("Dur s"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
+    ImGui::TableSetupColumn(tr("Voice fr"), ImGuiTableColumnFlags_WidthFixed, 58 * gUi);
+    ImGui::TableSetupColumn(tr("FEC err"), ImGuiTableColumnFlags_WidthFixed, 52 * gUi);
+    ImGui::TableSetupColumn(tr("Alias / note"), ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
+    ImGui::TableSetupColumn(tr("Flags"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
         for (const DmrCall* pc : sortedCalls(t)) {
@@ -279,14 +297,14 @@ void messageTable(App& a, float h) {
     }
     if (!ImGui::BeginTable("##dmrmsg", 7 + (wideActive(a) ? 2 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) { ImGui::TableSetupColumn("Carrier", ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
-    ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
-    ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-    ImGui::TableSetupColumn("To", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-    ImGui::TableSetupColumn("Format", ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
+    if (wideActive(a)) { ImGui::TableSetupColumn(tr("Carrier"), ImGuiTableColumnFlags_WidthFixed, 66 * gUi); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }   // #837
+    ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
+    ImGui::TableSetupColumn(tr("Slot"), ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
+    ImGui::TableSetupColumn(tr("From"), ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
+    ImGui::TableSetupColumn(tr("To"), ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
+    ImGui::TableSetupColumn(tr("Format"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
     ImGui::TableSetupColumn("CRC", ImGuiTableColumnFlags_WidthFixed, 36 * gUi);
-    ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
+    ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
         for (size_t i = t.messages.size(); i-- > 0;) {
@@ -296,9 +314,9 @@ void messageTable(App& a, float h) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(m.sec).c_str());
             ImGui::TableNextColumn(); if (m.slot) ImGui::Text("%d", m.slot); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(idText(m.src, true).c_str());
-            ImGui::TableNextColumn(); { char b[64]; snprintf(b, sizeof b, m.group ? "TG %s" : "%s", withFleet(m.dst, m.group).c_str()); ImGui::TextUnformatted(b); }
+            ImGui::TableNextColumn(); { char b[64]; snprintf(b, sizeof b, m.group ? "TG %s" : "%s", withFleet(m.dst, m.group).c_str()); ImGui::TextUnformatted(tr(b)); }
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.format.c_str());
-            ImGui::TableNextColumn(); if (m.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(pal::badRed(), "bad");
+            ImGui::TableNextColumn(); if (m.crcOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextColored(pal::badRed(), tr("bad"));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.text.c_str());
         }
     }
@@ -323,7 +341,7 @@ void tgActivity(const DmrTelemetry& t) {
     const auto rows = act.ranking(nowS, 600);
     if (rows.empty()) { ImGui::TextDisabled("%s", tr("No group calls yet")); return; }
     const uint32_t busiest = fol.pick(act, nowS);
-    ImGui::Text("%s: TG %u", tr("Busiest now"), busiest);
+    ImGui::Text(tr("%s: TG %u"), tr("Busiest now"), busiest);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The talkgroup with the most airtime in the last 2 minutes. It only changes when another one is clearly busier for a while."));
     if (ImGui::BeginTable("##dmrtg", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Airtime s")); ImGui::TableSetupColumn(tr("Radios")); ImGui::TableSetupColumn(tr("Last 50 min"), ImGuiTableColumnFlags_WidthStretch);
@@ -408,12 +426,12 @@ void callsView(App& a) {
         std::string vp;
         const bool plug = dect2::codec::pluginLoaded("ambe2", &vp);
         const bool mbe = plug || dect2::dmrAmbeAvailable(&vp);
-        if (mbe) helpHint(tr("Voice codec loaded"), plug ? tr("AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.") : tr("AMBE+2 through the mbelib you installed. Encrypted calls are not decoded."));
+        if (mbe) helpHint(tr("Voice codec loaded"), plug ? tr("AMBE+2 plug-in. Encrypted calls are shown as ENC and decoded only with your own key.") : tr("AMBE+2 through the mbelib you installed. Encrypted calls are decoded only with your own key."));
         // missing: the codec banner at the top of the panel and the AMBE+2 chip already say it
-        if (mbe) ImGui::TextDisabled("%s", vp.c_str());
+        if (mbe) ImGui::TextDisabled("%s", tr(vp.c_str()));
         voiceKeysLink(a);   // encrypted DMR is detected and skipped (docs/KEYS.md); the Keys window explains what is supported
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Listen to");
+        ImGui::TextUnformatted(tr("Listen to"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(130 * gUi);
         const char* ls[3] = {"first heard", "slot 1", "slot 2"};
@@ -421,14 +439,14 @@ void callsView(App& a) {
             for (int i = 0; i < 3; i++) if (ImGui::Selectable(ls[i], S.listenSlot == i)) S.listenSlot = i;
             ImGui::EndCombo();
         }
-        if (t.audioSlot && on) { ImGui::SameLine(); ImGui::TextDisabled("playing slot %d", t.audioSlot); }
-        if (ImGui::TreeNode("Install helper")) { appcodec::codecInstallHelper("ambe2"); ImGui::TreePop(); }
+        if (t.audioSlot && on) { ImGui::SameLine(); ImGui::TextDisabled(tr("playing slot %d"), t.audioSlot); }
+        if (ImGui::TreeNode(trw("Install helper"))) { appcodec::codecInstallHelper("ambe2"); ImGui::TreePop(); }
     }
     if (on && !t.cachInfo.empty() && t.cachInfo != "null") ImGui::TextDisabled("CACH: %s", t.cachInfo.c_str());
     if (on && t.trunk.type && ImGui::TreeNode(trw("Trunked system"))) {   // type detected from the control blocks: no setting
         ImGui::TextUnformatted(dect2::dmrTrunkSummary(t.trunk).c_str());
         for (const auto& a : t.trunk.adjacent) ImGui::TextDisabled("%s %d: %s %d", tr("Adjacent site"), a.site, tr("rest channel"), a.rest);
-        for (const auto& a : t.trunk.active) ImGui::Text("LSN %2d: %s %d", a.lsn, tr("group"), a.tg);
+        for (const auto& a : t.trunk.active) ImGui::Text(tr("LSN %2d: %s %d"), a.lsn, tr("group"), a.tg);
         for (const auto& g : t.trunk.grants) if (t.trunk.active.empty()) ImGui::Text("%d > %d  %s %d", g.src, g.tg, tr("channel"), g.channel);
         ImGui::TreePop();
     }
@@ -438,7 +456,7 @@ void callsView(App& a) {
         for (int i = 0; i < 24; i++) {
             const auto& l = t.xpt.lsn[i];
             if (l.status < 0) continue;
-            ImGui::Text("LSN %2d: %s %d", i + 1, l.status == 3 ? "group" : l.status == 2 ? "private" : l.status == 0 ? "idle" : "?", l.tg);
+            ImGui::Text(tr("LSN %2d: %s %d"), i + 1, l.status == 3 ? "group" : l.status == 2 ? "private" : l.status == 0 ? "idle" : "?", l.tg);
         }
         for (const auto& c : t.xpt.calls) ImGui::Text("%u > %u  LCN %d", c.source, c.target, c.lcn);
         for (const auto& a : t.xpt.adjacent) ImGui::TextDisabled("%s %d: %s %d", tr("Adjacent site"), a.site, tr("free LCN"), a.freeLcn);
@@ -450,9 +468,9 @@ void callsView(App& a) {
     const float msgH = std::max(70.f * gUi, std::min(rest * 0.34f, 150.f * gUi));
     if (on && ImGui::TreeNode(trw("Talkgroup activity"))) { tgActivity(t); ImGui::TreePop(); }
     if (ImGui::TreeNode(trw("Talkgroups by frequency and slot"))) { tgFreqTable(a); ImGui::TreePop(); }
-    ImGui::TextDisabled("Call log (%zu)", on ? t.callLog.size() : (size_t)0);
+    ImGui::TextDisabled(tr("Call log (%zu)"), on ? t.callLog.size() : (size_t)0);
     callTable(a, std::max(60.f * gUi, rest - msgH - 2 * lh - 8 * gUi));
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Text messages (%zu)", on ? t.messages.size() : (size_t)0); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Text messages (%zu)"), on ? t.messages.size() : (size_t)0); ImGui::PopTextWrapPos(); }
     messageTable(a, std::max(40.f * gUi, ImGui::GetContentRegionAvail().y));
 }
 
@@ -465,7 +483,7 @@ void watchPosition(App& a, const dect2::voice::WatchEntry& e) {
         if (l.hasFix && (ids.matchId(l.src) || ids.matchId(l.dst)) && (!best || l.unixSec >= best->unixSec)) best = &l;
     if (!best) { ImGui::TextDisabled("%s", tr("No GPS position heard yet (needs LRRP data)")); return; }
     const double age = std::max(0.0, (double)std::time(nullptr) - best->unixSec);
-    ImGui::Text("%s %.5f, %.5f  (radio %u, %s)", tr("Last position"), best->lat, best->lon, best->src, age < 90 ? tr("just now") : (std::to_string((int)(age / 60)) + " " + tr("min ago")).c_str());
+    ImGui::Text(tr("%s %.5f, %.5f  (radio %u, %s)"), tr("Last position"), best->lat, best->lon, best->src, age < 90 ? tr("just now") : (std::to_string((int)(age / 60)) + " " + tr("min ago")).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("Show on map##wlmap"))) { dmrMapFocus(best->src, best->lat, best->lon); S.view = 1; }
 }
@@ -489,12 +507,12 @@ void list(App& a) {
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see calls"); ImGui::PopTextWrapPos(); } return; }
     if (resultsClearButton("dmr")) a.engine.clearResults(11);   // also the whole-span receivers
     const DmrTelemetry& t = a.rx.dmr;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%llu calls and messages", (unsigned long long)t.calls); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%llu calls and messages"), (unsigned long long)t.calls); ImGui::PopTextWrapPos(); }
     if (!ImGui::BeginTable("##dmrlist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("S", ImGuiTableColumnFlags_WidthFixed, 18 * gUi);
-    ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthStretch, 1.f);
-    ImGui::TableSetupColumn("To", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn(tr("From"), ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn(tr("To"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn("s", ImGuiTableColumnFlags_WidthFixed, 38 * gUi);
     ImGui::TableHeadersRow();
     for (const DmrCall* pc : sortedCalls(t)) {
@@ -656,8 +674,8 @@ void receiver(App& a) {
     };
     auto none = [] {};
     auto kv = [&](const char* k, const char* fmt, auto... v) {
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k);
-        ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont();
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k));
+        ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont();
     };
     auto head = [&](const char* s) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextColored(pal::heading(), "%s", s); ImGui::TableNextColumn(); };
     static const char* st[5] = {"-", "voice", "data", "idle", "control"};
@@ -667,17 +685,17 @@ void receiver(App& a) {
         kv("state", "%s", t.state == 2 ? "locked, decoding" : t.state == 1 ? "partly locked" : "searching");
         kv("link", "%s", t.link.empty() ? "-" : t.link.c_str());
         if (t.cc >= 0) kv("colour code", "%d", t.cc); else kv("colour code", "-");
-        kv("slots followed", "%d", t.slotsLocked);
+        kv(N_("slots followed"), "%d", t.slotsLocked);
         kv("slot 1", "%s", t.slot[0].active ? st[t.slot[0].state % 5] : "-");
         kv("slot 2", "%s", t.slot[1].active ? st[t.slot[1].state % 5] : "-");
         kv("level", "%.1f dBFS", t.levelDbfs);
         if (t.noiseDbfs > -119) kv("noise floor", "%.1f dBFS", t.noiseDbfs); else kv("noise floor", "-");
         if (t.cnrDb > 0) kv("C/N 12.5 kHz", "%.1f dB", t.cnrDb); else kv("C/N 12.5 kHz", "-");
-        kv("symbol SNR", "%.1f dB", t.snrDb);
+        kv(N_("symbol SNR"), "%.1f dB", t.snrDb);
         kv("carrier offset", "%+.0f Hz", t.cfoHz);
-        kv("deviation", "%.0f Hz of 1944", t.devHz);
+        kv("deviation", N_("%.0f Hz of 1944"), t.devHz);
         kv("symbol clock", "%+.1f ppm", t.symbolPpm);
-        kv("bit error rate", "%.3f %%", t.ber * 100.f);
+        kv(N_("bit error rate"), "%.3f %%", t.ber * 100.f);
         if (!t.cachInfo.empty() && t.cachInfo != "null") { head("CACH"); ImGui::TextDisabled("%s", t.cachInfo.c_str()); }
     }, none);
     if (!stack) ImGui::SameLine(0, gap);
@@ -686,37 +704,37 @@ void receiver(App& a) {
         for (int i = 0; i < 9; i++) if (t.syncCount[i] || i < 4) kv(dmr::syncName(i), "%llu", u(t.syncCount[i]));
         head("Bursts");
         kv("voice", "%llu", u(t.voiceBursts));
-        kv("  with embedded LC", "%llu", u(t.embeddedBursts));
-        kv("reverse channel", "%llu", u(t.rcBursts));
+        kv(N_("  with embedded LC"), "%llu", u(t.embeddedBursts));
+        kv(N_("reverse channel"), "%llu", u(t.rcBursts));
         kv("idle", "%llu", u(t.idleOk));
         kv("unknown", "%llu", u(t.unknownBursts));
         for (int i = 0; i < 12; i++) if (t.burstCount[i]) kv(dmr::dataTypeName(i), "%llu", u(t.burstCount[i]));
         head("Symbol decisions");
-        kv("level -3", "%llu", u(t.levelCount[0])); kv("level -1", "%llu", u(t.levelCount[1]));
-        kv("level +1", "%llu", u(t.levelCount[2])); kv("level +3", "%llu", u(t.levelCount[3]));
+        kv(N_("level -3"), "%llu", u(t.levelCount[0])); kv(N_("level -1"), "%llu", u(t.levelCount[1]));
+        kv(N_("level +1"), "%llu", u(t.levelCount[2])); kv(N_("level +3"), "%llu", u(t.levelCount[3]));
     }, none);
     if (!stack) ImGui::SameLine(0, gap);
     block("##dmr_c", [&] {
         head("FEC");
         const uint64_t tot = t.blocksOk + t.blocksBad;
-        kv("blocks ok / bad", "%llu / %llu", u(t.blocksOk), u(t.blocksBad));
-        kv("block error rate", "%.2f %%", tot ? 100.0 * (double)t.blocksBad / (double)tot : 0.0);
-        kv("BPTC clean", "%llu", u(t.bptcOk));
-        kv("BPTC repaired", "%llu", u(t.bptcFixed));
-        kv("BPTC lost", "%llu", u(t.bptcFail));
-        kv("slot type repaired", "%llu", u(t.golayFixed));
-        kv("slot type lost", "%llu", u(t.golayFail));
-        kv("RS(12,9) clean", "%llu", u(t.rsOk));
-        kv("RS(12,9) repaired", "%llu", u(t.rsFixed));
-        kv("RS(12,9) lost", "%llu", u(t.rsFail));
-        kv("CRC ok / bad", "%llu / %llu", u(t.crcOk), u(t.crcBad));
-        kv("trellis ok / lost", "%llu / %llu", u(t.trellisOk), u(t.trellisFail));
-        kv("EMB ok / lost", "%llu / %llu", u(t.embOk), u(t.embFail));
-        kv("emb. LC ok / lost", "%llu / %llu", u(t.embLcOk), u(t.embLcFail));
-        kv("calls, messages", "%llu", u(t.calls));
+        kv(N_("blocks ok / bad"), "%llu / %llu", u(t.blocksOk), u(t.blocksBad));
+        kv(N_("block error rate"), "%.2f %%", tot ? 100.0 * (double)t.blocksBad / (double)tot : 0.0);
+        kv(N_("BPTC clean"), "%llu", u(t.bptcOk));
+        kv(N_("BPTC repaired"), "%llu", u(t.bptcFixed));
+        kv(N_("BPTC lost"), "%llu", u(t.bptcFail));
+        kv(N_("slot type repaired"), "%llu", u(t.golayFixed));
+        kv(N_("slot type lost"), "%llu", u(t.golayFail));
+        kv(N_("RS(12,9) clean"), "%llu", u(t.rsOk));
+        kv(N_("RS(12,9) repaired"), "%llu", u(t.rsFixed));
+        kv(N_("RS(12,9) lost"), "%llu", u(t.rsFail));
+        kv(N_("CRC ok / bad"), "%llu / %llu", u(t.crcOk), u(t.crcBad));
+        kv(N_("trellis ok / lost"), "%llu / %llu", u(t.trellisOk), u(t.trellisFail));
+        kv(N_("EMB ok / lost"), "%llu / %llu", u(t.embOk), u(t.embFail));
+        kv(N_("emb. LC ok / lost"), "%llu / %llu", u(t.embLcOk), u(t.embLcFail));
+        kv(N_("calls, messages"), "%llu", u(t.calls));
     }, [&] {
         ImGui::Spacing();
-        ImGui::TextColored(pal::heading(), "Channel spectrum");
+        ImGui::TextColored(pal::heading(), tr("Channel spectrum"));
         spectrumPlotDmr(t, true, ImVec2(std::max(100.f, ImGui::GetContentRegionAvail().x), std::min(170.f * gUi, std::max(90.f * gUi, ImGui::GetContentRegionAvail().y))));
     });
 }
@@ -737,8 +755,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -765,15 +783,15 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("colour code");
+    ImGui::TextDisabled(tr("colour code"));
     ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(60 * gUi);
     int cc = sc.modeOpt[0] == 0 ? 1 : sc.modeOpt[0] < 0 ? 0 : sc.modeOpt[0];
     if (ImGui::SliderInt("##dcc", &cc, 0, 15)) { sc.modeOpt[0] = cc == 1 ? 0 : cc == 0 ? -1 : cc; changed = true; }
-    flowNext(10 * gUi); ImGui::TextDisabled("talkgroups");
+    flowNext(10 * gUi); ImGui::TextDisabled(tr("talkgroups"));
     ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(60 * gUi);
     int tg = sc.modeOpt[1] == 0 ? 3 : sc.modeOpt[1];
     if (ImGui::SliderInt("##dtg", &tg, 1, 8)) { sc.modeOpt[1] = tg == 3 ? 0 : tg; changed = true; }
-    flowNext(10 * gUi); ImGui::TextDisabled("link");
+    flowNext(10 * gUi); ImGui::TextDisabled(tr("link"));
     ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(130 * gUi);
     static const char* links[3] = {"base station", "direct mode", "mobile"};
     const int lk = std::max(0, std::min(2, (int)sc.modeOpt[2]));
@@ -781,8 +799,8 @@ void synth(App& a, bool& changed) {
         for (int i = 0; i < 3; i++) if (ImGui::Selectable(links[i], lk == i)) { sc.modeOpt[2] = i; changed = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Base station: both time slots, continuous.\nDirect mode: one handset, bursts of single calls.\nMobile: a handset talking to a repeater (the uplink).");
-    flowNext(10 * gUi); ImGui::TextDisabled("traffic");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Base station: both time slots, continuous.\nDirect mode: one handset, bursts of single calls.\nMobile: a handset talking to a repeater (the uplink)."));
+    flowNext(10 * gUi); ImGui::TextDisabled(tr("traffic"));
     ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(80 * gUi);
     static const char* traffic[3] = {"normal", "quiet", "busy"};
     const int tr = std::max(0, std::min(2, (int)sc.modeOpt[3]));

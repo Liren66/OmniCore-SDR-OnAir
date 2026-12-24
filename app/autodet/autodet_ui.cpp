@@ -225,7 +225,7 @@ void autodetStatus(App& a) {
         if (ImGui::IsItemHovered() && !s.tv.evidence.empty()) {
             std::string t;
             for (const std::string& e : s.tv.evidence) t += e + "\n";
-            ImGui::SetTooltip("%s", t.c_str());
+            ImGui::SetTooltip("%s", tr(t.c_str()));
         }
     }
 }

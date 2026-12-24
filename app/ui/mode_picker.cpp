@@ -676,7 +676,7 @@ void modePicker(App& a) {
         const char* msg = q.tab == TabFav ? tr("No favourites yet. Click the star on a mode (or press F on the highlighted one).")
                         : q.tab == TabRecent ? tr("Modes you pick appear here.")
                         : tr("No mode matches. Clear the search or the filters.");
-        ImGui::Spacing(); ImGui::TextDisabled("%s", msg);
+        ImGui::Spacing(); ImGui::TextDisabled("%s", tr(msg));
         // the chips narrow the list (every lit chip must match): two of them can leave nothing, so offer a way out
         if (S.tags && (S.tags & (S.tags - 1)) && ImGui::SmallButton(tr("Clear"))) S.tags = 0;
     }

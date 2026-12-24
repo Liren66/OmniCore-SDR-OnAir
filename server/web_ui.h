@@ -44,6 +44,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td{padding:3px 6px;bord
 <label>Demodulator<select id="dm"><option>auto</option><option>nfm</option><option>am</option><option>usb</option><option>lsb</option></select></label>
 <label>Data use<select id="bw"><option value="auto">Automatic</option><option value="low">Low (slow link)</option><option value="high">High (fast link)</option></select></label>
 <span id="aud" role="status" style="color:var(--mut);font-size:13px"></span></div></div>
+<div class="card"><details id="rset"><summary>Radio settings</summary><div class="row" id="rs" style="margin-top:8px"></div></details></div>
 <div class="card"><table id="tel" aria-label="Telemetry of the receiver and the decoder"></table></div>
 </main>
 <script>
@@ -58,7 +59,21 @@ var modes=[],ws=null,spec=null,aud=null,listening=false,st={},lastModeIdx=-1;
 var prof={low:{bins:256,fps:2,rate:8000},high:{bins:1024,fps:10,rate:24000},auto:{bins:512,fps:5,rate:16000}};
 function fillModes(){var s=$("mode");s.innerHTML="";modes.forEach(function(m,i){var o=document.createElement("option");o.value=i;o.textContent=m.name+(m.sub?"":"");s.appendChild(o)})}
 function fillDevs(d){var s=$("dev");s.innerHTML="";d.forEach(function(x){var o=document.createElement("option");o.value=x.index;o.textContent=x.name;if(x.selected)o.selected=true;s.appendChild(o)})}
-function showStatus(s){st=s;$("dot").className="dot"+(s.running?" ok":"");$("stt").textContent=s.running?"receiving - "+s.device:(s.wanted?"waiting for the radio":"stopped");
+// the radio's own settings (GET /api/v1/radio): asked for when the block is open and the server says they changed
+var rseq=-1;
+function loadRadio(){if(!$("rset").open||st.radioSeq===undefined||rseq===st.radioSeq||$("rs").contains(document.activeElement)&&rseq>=0)return;var q=st.radioSeq;api("/radio").then(function(r){rseq=q;showRadio(r)}).catch(err)}
+function setRadio(k,v){err();var b={};b[k]=v;api("/radio",b).catch(err).then(function(){rseq=-1;if(document.activeElement)document.activeElement.blur();poll()})}
+function showRadio(r){var h=$("rs");h.innerHTML="";
+ function add(label,help,el,get){var l=document.createElement("label");l.textContent=label;if(help)l.title=help;l.appendChild(el);h.appendChild(l);el.onchange=function(){get()}}
+ function sel(vals,names,v){var s=document.createElement("select");vals.forEach(function(x,i){var o=document.createElement("option");o.value=x;o.textContent=names[i]||x;s.appendChild(o)});s.value=v;return s}
+ if(r.hasBiasTee){var b=sel(["0","1"],["Off","On"],r.biasTee?"1":"0");add("Bias tee (antenna power)","Sends DC power up the antenna cable. Leave it off when nothing needs it.",b,function(){setRadio("bias_tee",b.value)})}
+ r.settings.forEach(function(x){if(x.secret)return;var e;
+  if(x.type==="bool")e=sel(["0","1"],["Off","On"],x.value==="1"?"1":"0");else if(x.type==="choice")e=sel(x.values,x.names,x.value);
+  else{e=document.createElement("input");e.value=x.value;if(x.type==="number"){e.type="number";e.step="any";e.style.width="100px";if(x.max>x.min){e.min=x.min;e.max=x.max}}}
+  add(x.label+(x.unit?" ("+x.unit+")":""),x.help,e,function(){setRadio(x.key,e.value)})});
+ if(!h.firstChild)h.textContent=r.device?"This radio has no settings of its own.":"No radio."}
+$("rset").ontoggle=function(){rseq=-1;loadRadio()};
+function showStatus(s){st=s;loadRadio();$("dot").className="dot"+(s.running?" ok":"");$("stt").textContent=s.running?"receiving - "+s.device:(s.wanted?"waiting for the radio":"stopped");
  $("go").textContent=s.running||s.wanted?"Stop":"Start";if(document.activeElement!==$("freq"))$("freq").value=(s.frequencyHz/1e6).toFixed(6).replace(/0+$/,"").replace(/\.$/,"");
  if(document.activeElement!==$("gain"))$("gain").value=s.gainDb;
  var mi=-1;for(var i=0;i<modes.length;i++)if(modes[i].family===s.family&&(modes[i].sub||null)===(s.sub||null))mi=i;

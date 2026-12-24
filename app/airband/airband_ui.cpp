@@ -110,8 +110,8 @@ void save() {
 bool synthetic(const App& a) { return a.devIdx >= 0 && (size_t)a.devIdx < a.devices.size() && a.devices[(size_t)a.devIdx].kind == DeviceInfo::Synthetic; }
 
 void load(const App& a) {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     if (d.has("airChans")) S.chans = dect2::airbandDecode(d.getS("airChans", ""));
     else {   // the test signal's channels only for the test signal: a real radio starts with an empty list (search an airport, or see what is on the air)
@@ -187,21 +187,21 @@ void controls(App& a) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("When the radio cannot take the whole band (or your whole channel list) at once: it moves between captures by itself, stays where something is said, and comes back to busy ones more often. Channels marked P are visited at least every fourth move. A list that fits in one capture never hops."));
     }
     flowNext(12 * gUi);
-    if (ImGui::Checkbox("Scan", &S.scan)) save();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play one channel at a time: stop on the first that opens (the priority channel first), go on 2 s after it closed.\nOff: every open channel is mixed; an open priority channel pushes the others 12 dB down.");
+    if (ImGui::Checkbox(tr("Scan"), &S.scan)) save();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Play one channel at a time: stop on the first that opens (the priority channel first), go on 2 s after it closed.\nOff: every open channel is mixed; an open priority channel pushes the others 12 dB down."));
     if (S.scan) {
         flowNext(6 * gUi);
         if (ImGui::Checkbox(tr("Hold##airhold"), &S.hold)) save();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Stay on the channel the scan stopped on, also after it has gone quiet."));
     }
     flowNext(12 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Squelch"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Squelch")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(140 * gUi);
     ImGui::SliderFloat("##airsq", &S.squelch, -5.f, 30.f, "%.0f dB");
     if (ImGui::IsItemDeactivatedAfterEdit()) save();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Carrier to noise a channel needs to open. Lower opens on weaker stations; the noise floor is tracked per channel.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Carrier to noise a channel needs to open. Lower opens on weaker stations; the noise floor is tracked per channel."));
     flowNext(12 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Hang"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Hang")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::SliderFloat("##airhang", &S.hang, 0.f, 3.f, "%.1f s");
     if (ImGui::IsItemDeactivatedAfterEdit()) save();
@@ -209,9 +209,9 @@ void controls(App& a) {
     if (live(a)) {
         const auto& t = a.rx.airband;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Radio off by"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Radio off by")); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::Text("%+.2f kHz%s", t.cfoHz / 1e3, t.tuneKnown ? "" : " ?"); ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's tuning error, measured from the carriers of the listed channels and taken out of every channel.\n'?' until a carrier has been seen.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's tuning error, measured from the carriers of the listed channels and taken out of every channel.\n'?' until a carrier has been seen."));
     }
     flowEnd();
 }
@@ -311,12 +311,12 @@ void channelListsButton() {
 void addRow(App& a) {
     ImGui::SetNextItemWidth(90 * gUi);
     const bool enter = ImGui::InputTextWithHint("##airadd", "118.005", S.addName, sizeof S.addName, ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel name as dialled (118.025 is a 25 kHz channel; 118.030 / .035 / .040 are the 8.33 kHz channels of that block),\nor a frequency in MHz on the 8.33 kHz raster (118.0083).\nMilitary UHF air band: 225.000 - 399.975 MHz on the 25 kHz raster (243.000).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel name as dialled (118.025 is a 25 kHz channel; 118.030 / .035 / .040 are the 8.33 kHz channels of that block),\nor a frequency in MHz on the 8.33 kHz raster (118.0083).\nMilitary UHF air band: 225.000 - 399.975 MHz on the 25 kHz raster (243.000)."));
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(110 * gUi);
-    ImGui::InputTextWithHint("##airlab", "Tower", S.addLabel, sizeof S.addLabel);
+    ImGui::InputTextWithHint("##airlab", tr("Tower"), S.addLabel, sizeof S.addLabel);
     flowNext(6 * gUi);
-    if (ImGui::Button("Add") || enter) {
+    if (ImGui::Button(tr("Add")) || enter) {
         double f; bool n833;
         if (!dect2::airbandParse(S.addName, f, n833)) S.addErr = tr("not a channel: 118.000 - 136.990 on the 25 or 8.33 kHz raster, or 225.000 - 399.975 (military UHF) on the 25 kHz raster");
         else {
@@ -334,8 +334,8 @@ void addRow(App& a) {
         }
     }
     flowNext(12 * gUi);
-    if (ImGui::Button("Test channels")) { applyChannels(dect2::airbandChannelsFor(dect2::airbandTestLayout(), a.freqMhz * 1e6), true); S.editing = -1; save(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The channels of the built-in test signal around the frequency tuned now.");
+    if (ImGui::Button(tr("Test channels"))) { applyChannels(dect2::airbandChannelsFor(dect2::airbandTestLayout(), a.freqMhz * 1e6), true); S.editing = -1; save(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The channels of the built-in test signal around the frequency tuned now."));
     flowNext(6 * gUi);
     if (ImGui::Button(tr("Military UHF##airmil"))) {
         applyChannels(dect2::airbandMilUhfChannels(), false);
@@ -481,9 +481,9 @@ void channelView(App& a) {
     const int nc = 12;
     if (!ImGui::BeginTable("##airch", nc, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()))) return;
     ImGui::TableSetupScrollFreeze(1, 1);
-    ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Name"); ImGui::TableSetupColumn("Airport"); ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-    ImGui::TableSetupColumn("Sq"); ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn("Heard");
-    ImGui::TableSetupColumn("Listen"); ImGui::TableSetupColumn("M"); ImGui::TableSetupColumn("S"); ImGui::TableSetupColumn("P");
+    ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Airport")); ImGui::TableSetupColumn(tr("Level"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
+    ImGui::TableSetupColumn(tr("Sq")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Heard"));
+    ImGui::TableSetupColumn(tr("Listen")); ImGui::TableSetupColumn("M"); ImGui::TableSetupColumn("S"); ImGui::TableSetupColumn("P");
     ImGui::TableHeadersRow();
     int remove = -1, hidden = 0;
     for (size_t i = 0; i < S.chans.size(); i++) {
@@ -497,7 +497,7 @@ void channelView(App& a) {
         ImGui::PushFont(a.mono, 0);
         ImGui::Text("%s", dect2::airbandName(c.freqHz, c.is833).c_str());
         ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.4f MHz, %s spacing", c.freqHz / 1e6, c.is833 ? "8.33 kHz" : "25 kHz");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%.4f MHz, %s spacing"), c.freqHz / 1e6, c.is833 ? "8.33 kHz" : "25 kHz");
         ImGui::SameLine(); ImGui::TextDisabled("%s", c.is833 ? "8.33" : "25");
         ImGui::TableNextColumn();
         switch (airui::nameCell(c.label, (int)i, S.editing, S.editFocus, S.editLabel, sizeof S.editLabel, 110 * gUi)) {
@@ -509,7 +509,7 @@ void channelView(App& a) {
         {   // #844: a channel loaded from an airport starts with its ICAO code ("LIMC Tower"): the IATA code and the airport's name
             const std::string ap = airportOfLabel(c.label);
             if (ap.empty()) ImGui::TextDisabled("-");
-            else { ImGui::TextUnformatted(ap.c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ap.c_str()); }
+            else { ImGui::TextUnformatted(tr(ap.c_str())); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(ap.c_str())); }
         }
         ImGui::TableNextColumn();
         {
@@ -520,7 +520,7 @@ void channelView(App& a) {
             ImGui::PushStyleColor(ImGuiCol_PlotHistogram, s && s->open ? pal::accent() : pal::grey(0.45f));
             ImGui::ProgressBar(frac, ImVec2(110 * gUi, 0), ov);
             ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered() && s) ImGui::SetTooltip("carrier to noise %.1f dB (squelch %.0f dB), channel power %.1f dBFS", s->snrDb, c.squelchDb > -50 ? c.squelchDb : S.squelch, s->levelDb);
+            if (ImGui::IsItemHovered() && s) ImGui::SetTooltip(tr("carrier to noise %.1f dB (squelch %.0f dB), channel power %.1f dBFS"), s->snrDb, c.squelchDb > -50 ? c.squelchDb : S.squelch, s->levelDb);
         }
         ImGui::TableNextColumn();
         {
@@ -536,11 +536,11 @@ void channelView(App& a) {
         if (!s) ImGui::TextDisabled("-");
         else if (!s->inBand) {   // outside the span the radio takes in around the dial (#52): one click moves the dial there
             if (ImGui::SmallButton(tr("tune here"))) tuneDialTo(a, c.freqHz);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Out of band: the radio takes in %.1f MHz around the dial (the sample rate), and this channel is outside it.\n"
-                                                         "Click to move the dial to it, or raise the sample rate (Tuner) to take in more of 118 - 137 MHz at once.", a.engine.sampleRate() / 1e6);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Out of band: the radio takes in %.1f MHz around the dial (the sample rate), and this channel is outside it.\n"
+                                                         "Click to move the dial to it, or raise the sample rate (Tuner) to take in more of 118 - 137 MHz at once."), a.engine.sampleRate() / 1e6);
         }
         else if (s->open) ImGui::TextColored(s->heterodyne ? pal::warnAmber() : pal::okGreen(), "%s%s", s->heterodyne ? "OPEN 2 stn" : "OPEN", s->playing ? " >" : "");
-        else ImGui::TextDisabled("closed");
+        else ImGui::TextDisabled(tr("closed"));
         ImGui::TableNextColumn();
         if (s && s->open) ImGui::Text("%+.0f Hz", s->carrierHz); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
@@ -571,12 +571,12 @@ void channelView(App& a) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Replay: the last 30 s of transmissions on this channel (the gaps left out), saved as a clip in Recordings."));
         }
         ImGui::TableNextColumn(); if (ImGui::Checkbox("##m", &c.muted)) save();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute: listened to and logged, not played.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Mute: listened to and logged, not played."));
         ImGui::TableNextColumn(); if (ImGui::Checkbox("##s", &c.solo)) save();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: while any channel is solo, only the solo channels play.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Solo: while any channel is solo, only the solo channels play."));
         ImGui::TableNextColumn();
         if (ImGui::Checkbox("##p", &c.priority)) save();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Priority: takes over the scan when it opens, and pushes the other channels down in the mix.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Priority: takes over the scan when it opens, and pushes the other channels down in the mix."));
         ImGui::PopID();
     }
     ImGui::EndTable();
@@ -614,8 +614,8 @@ void seenView(App& a) {
     kit::warnFlush();
     if (!ImGui::BeginTable("##airseen", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Airport"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Heard");
-    ImGui::TableSetupColumn("Last"); ImGui::TableSetupColumn("");
+    ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Airport")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Heard"));
+    ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn("");
     ImGui::TableHeadersRow();
     for (size_t i = 0; i < v.size(); i++) {
         const dect2::AirbandSeen& x = *v[i];
@@ -651,7 +651,7 @@ void activityView(App& a) {
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the activity"); ImGui::PopTextWrapPos(); return; }
     if (resultsClearButton("airband")) a.engine.airband().clearResults();
     const auto& log = a.rx.airband.activity;
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : log) {
             char b[200];
@@ -660,11 +660,11 @@ void activityView(App& a) {
         }
         ImGui::SetClipboardText(txt.c_str());
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy the log to the clipboard, one transmission per line.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Copy the log to the clipboard, one transmission per line."));
     if (!ImGui::BeginTable("##airlog", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Name");
-    ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name"));
+    ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn(tr("Level"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& e : log) {
         ImGui::TableNextRow();
@@ -676,12 +676,12 @@ void activityView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%.1f dBFS", e.levelDb);
     }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (log.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void spectrumView(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Every channel of the list: green while open, the light band its filter (8.33 kHz: +-3.4 kHz, 25 kHz: +-5 kHz). Click the spectrum to hear that channel now.");
+    ImGui::TextDisabled(tr("Every channel of the list: green while open, the light band its filter (8.33 kHz: +-3.4 kHz, 25 kHz: +-5 kHz). Click the spectrum to hear that channel now."));
     ImGui::PopTextWrapPos();
     if (!plt::BeginPlot("##airspec", ImVec2(-1, ImGui::GetContentRegionAvail().y), plt::Flags_NoLegend | plt::Flags_NoTitle)) return;
     plt::SetupAxes("frequency (MHz)", "dBFS/bin");
@@ -783,7 +783,7 @@ void tab(App& a) {
 void list(App& a) {
     load(a);
     if (!ImGui::BeginTable("##airl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthStretch);
     for (size_t i = 0; i < S.chans.size(); i++) {
         const auto& c = S.chans[i];
         const dect2::AirbandChannelState* s = stateOf(a, i);
@@ -791,14 +791,14 @@ void list(App& a) {
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(dect2::airbandName(c.freqHz, c.is833).c_str()); ImGui::PopFont();
         ImGui::TableNextColumn();
         const std::string lb = c.label.empty() ? std::string("") : c.label + "  ";
-        if (s && s->open) ImGui::TextColored(pal::okGreen(), "%sOPEN", lb.c_str());
+        if (s && s->open) ImGui::TextColored(pal::okGreen(), tr("%sOPEN"), lb.c_str());
         else if (s && !s->inBand) {
-            ImGui::TextDisabled("%s", lb.c_str()); ImGui::SameLine(0, 0);
+            ImGui::TextDisabled("%s", tr(lb.c_str())); ImGui::SameLine(0, 0);
             ImGui::PushID((int)i);
-            if (ImGui::SmallButton("tune here")) tuneDialTo(a, c.freqHz);
+            if (ImGui::SmallButton(tr("tune here"))) tuneDialTo(a, c.freqHz);
             ImGui::PopID();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Out of band: outside the span the radio takes in around the dial. Click to move the dial to it.");
-        } else ImGui::TextDisabled("%s", lb.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Out of band: outside the span the radio takes in around the dial. Click to move the dial to it."));
+        } else ImGui::TextDisabled("%s", tr(lb.c_str()));
     }
     ImGui::EndTable();
 }
@@ -806,17 +806,17 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::AirbandTelemetry& t = a.rx.airband;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int inBand = 0, open = 0;
     for (const auto& c : t.channels) { inBand += c.inBand; open += c.open; }
     kv("state", "%s", dect2::airbandSummary(t).c_str());
-    kv("channels", "%zu listed, %d in the band, %d open", t.channels.size(), inBand, open);
-    kv("tuning error", "%+.0f Hz%s", t.cfoHz, t.tuneKnown ? " (measured)" : " (not measured yet)");
-    kv("squelch", "%.0f dB carrier to noise, hang %.1f s", t.squelchDb, t.hangSec);
+    kv("channels", N_("%zu listed, %d in the band, %d open"), t.channels.size(), inBand, open);
+    kv(N_("tuning error"), "%+.0f Hz%s", t.cfoHz, t.tuneKnown ? " (measured)" : " (not measured yet)");
+    kv(N_("squelch"), N_("%.0f dB carrier to noise, hang %.1f s"), t.squelchDb, t.hangSec);
     kv("audio", "%s", t.scan ? (t.scanChan >= 0 ? "scan: stopped on a channel" : "scan: scanning") : "mix of the open channels");
-    kv("transmissions", "%llu", (unsigned long long)t.blocksOk);
+    kv(N_("transmissions"), "%llu", (unsigned long long)t.blocksOk);
     kv("radio centre", "%.4f MHz", t.centerHz / 1e6);
-    kv("input", "%.3f Msps, %.1f dBFS; channels at %.0f Hz", t.inputRate / 1e6, t.levelDb, t.channelRate);
+    kv("input", N_("%.3f Msps, %.1f dBFS; channels at %.0f Hz"), t.inputRate / 1e6, t.levelDb, t.channelRate);
     kv("signal time", "%.1f s", t.timeSec);
 }
 

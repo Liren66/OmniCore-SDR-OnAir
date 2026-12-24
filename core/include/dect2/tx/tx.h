@@ -207,6 +207,8 @@ struct TxRequest {
     // The advanced parameters of the panel (app/panels/tx_params.cpp has the one table): numbers by key, e.g. "am.depth". A generator reads the keys it knows with
     // o(key, default); a key it does not know is ignored. Keys: out.* (every mode), audio.* / am.* / ssb.* / fm.* / vox.* (analog voice), bfm.* (FM broadcast).
     std::map<std::string, double> opt;
+    std::map<std::string, std::string> texts;   // the texts and file paths of rows with TxPField::KeyedText, by the row's key ("drm.guide"); an empty one is not kept
+    std::string txt(const char* key) const { const auto it = texts.find(key); return it == texts.end() ? std::string() : it->second; }
     double o(const char* key, double def) const {
         if (txKeyTrace) txKeyTrace->push_back(key);   // tests/tx/test_tx_param_model.cpp: every key a generator reads must be a row of tx_params.h
         const auto it = opt.find(key);

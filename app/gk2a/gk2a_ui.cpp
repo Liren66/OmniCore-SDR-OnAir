@@ -57,8 +57,8 @@ double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock
 
 void loadState(int link) {
     State& s = S[link];
-    if (s.loaded) return;
-    s.loaded = true;
+    modeset::Load once(s.loaded);
+    if (!once) return;
     s.autoSave = plat::prefs().getB(key(link, "AutoSave"), true);
     s.saveRaw = plat::prefs().getB(key(link, "SaveRaw"), true);
     s.stretch = plat::prefs().getB(key(link, "Stretch"), true);
@@ -66,10 +66,10 @@ void loadState(int link) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool isImage(const Product& p) { return p.w > 0 || p.hdr.hasImage; }
@@ -199,13 +199,13 @@ void showProduct(App& a, int link, const Product& p) {
     if (isImage(p)) snprintf(info, sizeof info, "%s, %d x %d, %d bits, JPEG 2000, %d of %d segments%s%s%s", p.channelIdx >= 0 ? goes::gk2aChannelName(p.channelIdx) : goes::kindName(p.kind), p.w, h, p.hdr.bpp, segs, segsT,
                            locked ? (", " + std::to_string(locked) + " encrypted (key " + std::to_string(keyNo) + ")").c_str() : "", complete ? "" : ", receiving", errors ? ", with errors" : "");
     else snprintf(info, sizeof info, "%s, %llu bytes, VC %d%s%s", goes::kindName(p.kind), (unsigned long long)bytes, p.vcid, complete ? "" : ", receiving", errors ? ", with errors" : "");
-    ImGui::TextDisabled("%s", info);
+    ImGui::TextDisabled("%s", tr(info));
     if (!note.empty()) ImGui::TextColored(needKey ? pal::warnAmber() : pal::badRed(), "%s", note.c_str());
     ImGui::PopTextWrapPos();
     if (isImage(p)) {
         if (rows == 0) { ImGui::TextDisabled("%s", needKey ? "waiting for the decryption key (Import keys)" : "waiting for the picture"); return; }
         upload(link, p);
-        if (!s.tex || s.texId != p.id) { ImGui::TextDisabled("waiting for the picture"); return; }
+        if (!s.tex || s.texId != p.id) { ImGui::TextDisabled(tr("waiting for the picture")); return; }
         ImGui::BeginChild("##gkpic", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
         const ImVec2 av = ImGui::GetContentRegionAvail();
         const float z = std::max(0.05f, std::min(av.x / s.texW, std::max(av.y, 100.f) / s.texH));
@@ -220,7 +220,7 @@ void showProduct(App& a, int link, const Product& p) {
     if (txt.empty()) { ImGui::TextDisabled("%s", needKey ? "encrypted: import the KMA key file" : complete ? "no text in this product" : "receiving"); return; }
     for (char& c : txt) if (c == '\r') c = ' '; else if ((unsigned char)c < 32 && c != '\n' && c != '\t') c = '.';
     ImGui::BeginChild("##gktxt", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(txt.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(txt.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::EndChild();
 }
 
@@ -248,25 +248,25 @@ void tab(App& a) {
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##gkf", &s.filter, kFilters, 3)) { plat::prefs().setI(key(link, "Filter"), s.filter); plat::prefs().flush(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Newest", &s.follow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the newest picture as it arrives (choosing a product in the list turns this off)");
+    ImGui::Checkbox(tr("Newest"), &s.follow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the newest picture as it arrives (choosing a product in the list turns this off)"));
     flowNext(8 * gUi);
-    if (ImGui::Checkbox("Stretch", &s.stretch)) { plat::prefs().setB(key(link, "Stretch"), s.stretch); plat::prefs().flush(); s.texVersion = 0; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Spread the brightness of the picture over the full range (the channel counts use only part of it)");
+    if (ImGui::Checkbox(tr("Stretch"), &s.stretch)) { plat::prefs().setB(key(link, "Stretch"), s.stretch); plat::prefs().flush(); s.texVersion = 0; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Spread the brightness of the picture over the full range (the channel counts use only part of it)"));
     flowNext(8 * gUi);
     auto sel = on ? selected(s, t) : nullptr;
-    if (ImGui::Button("Save") && sel) { std::string where; s.msg = saveProduct(link, *sel, where) ? "saved " + where : "nothing to save yet"; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The product shown, into <data folder>/gk2a/: pictures as PNG, text as .txt");
+    if (ImGui::Button(tr("Save")) && sel) { std::string where; s.msg = saveProduct(link, *sel, where) ? "saved " + where : "nothing to save yet"; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The product shown, into <data folder>/gk2a/: pictures as PNG, text as .txt"));
     flowNext(5 * gUi);
-    if (ImGui::Checkbox("Save automatically", &s.autoSave)) { plat::prefs().setB(key(link, "AutoSave"), s.autoSave); plat::prefs().flush(); }
+    if (ImGui::Checkbox(tr("Save automatically"), &s.autoSave)) { plat::prefs().setB(key(link, "AutoSave"), s.autoSave); plat::prefs().flush(); }
     flowNext(5 * gUi);
-    if (ImGui::Checkbox("Save .lrit files", &s.saveRaw)) { plat::prefs().setB(key(link, "SaveRaw"), s.saveRaw); plat::prefs().flush(); s.cbSet = false; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every file as it was sent (headers and the still-encrypted or plain data), into <data folder>/gk2a/lrit/, so other xRIT tools can use them");
+    if (ImGui::Checkbox(tr("Save .lrit files"), &s.saveRaw)) { plat::prefs().setB(key(link, "SaveRaw"), s.saveRaw); plat::prefs().flush(); s.cbSet = false; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every file as it was sent (headers and the still-encrypted or plain data), into <data folder>/gk2a/lrit/, so other xRIT tools can use them"));
     flowNext(5 * gUi);
     if (ImGui::Button(link ? "Import keys" : "Import keys")) importKeyFile(a, link);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("KMA encrypts the pictures with DES. Choose your decryption key file (EncryptionKeyMessage.bin, as KMA issues it for your station and after the station-specific layer is removed, or lines of index:hexkey). The keys stay on this computer; none are built in.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("KMA encrypts the pictures with DES. Choose your decryption key file (EncryptionKeyMessage.bin, as KMA issues it for your station and after the station-specific layer is removed, or lines of index:hexkey). The keys stay on this computer; none are built in."));
     flowNext(5 * gUi);
-    if (ImGui::Button("Clear")) { rxOf(a, link).clearProducts(); s.msg.clear(); s.selId = 0; s.follow = true; }
+    if (ImGui::Button(tr("Clear"))) { rxOf(a, link).clearProducts(); s.msg.clear(); s.selId = 0; s.follow = true; }
     flowEnd();
     if (!s.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", s.msg.c_str()); ImGui::PopTextWrapPos(); }
     if (on && !t.hint.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", t.hint.c_str()); ImGui::PopTextWrapPos(); }
@@ -289,11 +289,11 @@ void list(App& a) {
     loadState(link);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const Gk2aTelemetry& t = telOf(a);
-    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no products yet"); ImGui::PopTextWrapPos(); return; }
+    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no products yet")); ImGui::PopTextWrapPos(); return; }
     if (!ImGui::BeginTable("##gkl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
-    ImGui::TableSetupColumn("Product", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kind");
-    ImGui::TableSetupColumn("Done");
+    ImGui::TableSetupColumn(tr("Product"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Kind"));
+    ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableHeadersRow();
     const auto cur = selected(s, t);
@@ -305,12 +305,12 @@ void list(App& a) {
         ImGui::TableNextColumn();
         ImGui::PushID((int)p->id);
         if (ImGui::Selectable(p->name.c_str(), cur && cur->id == p->id, ImGuiSelectableFlags_SpanAllColumns)) { s.selId = p->id; s.follow = false; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nvirtual channel %d, APID %d", p->name.c_str(), p->vcid, p->apid);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nvirtual channel %d, APID %d"), p->name.c_str(), p->vcid, p->apid);
         ImGui::PopID();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", p->channelIdx >= 0 ? goes::gk2aChannelName(p->channelIdx) : goes::kindName(p->kind));
         ImGui::TableNextColumn();
         if (isImage(*p)) {
-            if (locked) ImGui::TextDisabled("%d/%d key?", segs + locked, segsT);
+            if (locked) ImGui::TextDisabled(tr("%d/%d key?"), segs + locked, segsT);
             else ImGui::TextDisabled("%d/%d%s", segs, segsT, errors ? " !" : "");
         } else ImGui::TextDisabled("%s", complete ? (errors ? "errors" : (bytes >= 10240 ? (std::to_string(bytes / 1024) + " kB").c_str() : (std::to_string(bytes) + " B").c_str())) : "...");
     }
@@ -336,7 +336,7 @@ void receiver(App& a) {
     kvRow(a, "files", "%llu, %llu with errors, %zu products kept", (unsigned long long)t.files, (unsigned long long)t.fileErrors, t.products.size());
     kvRow(a, "keys", "%d loaded%s", t.keysLoaded, t.segmentsLocked ? (", " + std::to_string(t.segmentsLocked) + " picture segments waiting for a key").c_str() : "");
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    if (!t.hint.empty()) kvRow(a, "hint", "%s", t.hint.c_str());
+    if (!t.hint.empty()) kvRow(a, N_("hint"), "%s", t.hint.c_str());
     smart5GeoCard(a);   // round-5 smart checks (app/smart5, docs/SMART5-UI-3.9.md)
 }
 
@@ -362,7 +362,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::gk2aSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -416,12 +416,12 @@ void tick(App& a) {
 void tuner(App& a, bool& retune) {
     const int link = lk(a);
     loadState(link);
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     char b[32];
     snprintf(b, sizeof b, "%.2f MHz", dect2::gk2aMhz(link));
     if (ImGui::Button(b)) { tuneFreq(a, dect2::gk2aMhz(link)); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("GK-2A at 128.2°E. Point a dish with an LNA at it; receive only, nothing is transmitted. The receiver finds the carrier offset, the symbol clock and the polarity by itself.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("GK-2A at 128.2°E. Point a dish with an LNA at it; receive only, nothing is transmitted. The receiver finds the carrier offset, the symbol clock and the polarity by itself."));
     flowNext(12 * gUi);
     ImGui::TextDisabled("%s", link ? "QPSK 3 Msym/s, needs 6.4 Msps or more" : "BPSK 128 ksym/s, any rate from 0.3 Msps");
     flowEnd();

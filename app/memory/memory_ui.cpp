@@ -64,7 +64,7 @@ void storeCurrent(App& a) {
     App* t = targetApp(a);
     Memory m = memoryCapture(*t);
     m.name = memorySuggestName(*t);
-    memui::openEdit(m, true);
+    memui::openEdit(*t, m, true);
 }
 
 // "Save changes" (dl9ndw): the receiver as it is now into a memory that exists, so one memory follows the settings instead of a new one per
@@ -188,7 +188,7 @@ void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& 
         if (ImGui::MenuItem(tr("Recall"))) recall(a, m.id, true);
         if (ImGui::MenuItem(tr("Recall frequency only"))) recall(a, m.id, false);
         if (ImGui::MenuItem(tr("Listen to this too"))) vfoAddAt(a, m.freqHz / 1e6);
-        if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(m, false);
+        if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(a, m, false);
         if (ImGui::MenuItem(tr("Save current settings here"))) saveCurrentInto(a, m.id);
         if (ImGui::MenuItem(tr("Include in the memory scan"), nullptr, m.scan)) { Memory c = m; c.scan = !m.scan; b.update(m.id, c); memoryChanged(); }
         if (ImGui::MenuItem(tr("Delete"))) u.pendingDel = m.id;
@@ -316,7 +316,7 @@ void panelBody(App& a, bool inWindow) {
     if (ImGui::Button(tr("Frequency only"))) recall(a, u.sel, false);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Tunes to the frequency and keeps the mode as it is"));
     ImGui::SameLine();
-    if (ImGui::Button(tr("Edit..."))) memui::openEdit(*sel, false);
+    if (ImGui::Button(tr("Edit..."))) memui::openEdit(a, *sel, false);
     ImGui::SameLine();
     if (ImGui::Button(tr("Save changes"))) saveCurrentInto(a, u.sel);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Puts this receiver's frequency, mode, gains, options and view (span and dB ranges) into the selected memory. Its name, group, notes and tags stay."));
@@ -412,7 +412,7 @@ void memoryWindow(App& a) {
     if (gDevShow == 1) { gDevShow = 0; a.memoryOpen = true; storeCurrent(a); }
     if (gDevShow == 2) {
         ImGui::SetNextWindowPos(ImVec2(500 * gUi, 90 * gUi), ImGuiCond_Once);
-        if (ImGui::Begin("Quick list (dev)")) quickItems(a);
+        if (ImGui::Begin(trw("Quick list (dev)"))) quickItems(a);
         ImGui::End();
     }
     ImGuiIO& io = ImGui::GetIO();

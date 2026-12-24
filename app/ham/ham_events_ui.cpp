@@ -123,7 +123,7 @@ void hamBandOpenPanel() {
     for (const auto& b : bands) {
         const auto& row = m.at(b);
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(b.c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(b.c_str()));
         for (int h = 0; h < 24; h++) {
             ImGui::TableNextColumn();
             const auto& c = row[(size_t)h];
@@ -131,7 +131,7 @@ void hamBandOpenPanel() {
             const float f = std::min(1.f, (float)c.days / (float)gBo.days);
             ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(0.2f, 0.75f * f + 0.15f, 0.3f, 0.35f + 0.5f * f)));
             ImGui::Text("%d", c.days);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s %02d UTC: %d of %d days, %u spots, farthest %.0f km", b.c_str(), h, c.days, gBo.days, c.spots, c.maxKm);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s %02d UTC: %d of %d days, %u spots, farthest %.0f km"), b.c_str(), h, c.days, gBo.days, c.spots, c.maxKm);
         }
     }
     ImGui::EndTable();

@@ -37,8 +37,8 @@ State S;
 bool live(const App& a) { return dect2::horus::matchesMode(a.family, a.rx.standard); }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.map.zoom = (int)d.getI("horusZoom", 8);
     S.maxCh = (int)d.getI("horusChannels", 6);
@@ -181,7 +181,7 @@ void payloadTable(App& a, bool compact) {
         for (const HorusPayload& p : t.payloads)
             for (const HorusTrackPoint& q : p.track) x.add({p.callsign, resexp::num(q.unixT, 0), resexp::num(q.lat, 6), resexp::num(q.lon, 6), resexp::num(q.altM, 0)}, q.unixT);
         resexp::saveButton(x, "horus_tracks", xnote, "horx");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
     if (!ImGui::BeginTable(compact ? "##hr_s" : "##hr_f", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -230,7 +230,7 @@ void detailCard(const App& a) {
     const HorusTelemetry& t = a.rx.horus;
     const bool on = live(a);
     const HorusPayload* sp = on ? selected(t) : nullptr;
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushStyleColor(ImGuiCol_Text, pal::heading());
     if (sp) ImGui::Text("%s  (%s)", sp->callsign.c_str(), kindName(sp->last.kind));
     else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(on ? (t.state == 0 ? tr("waiting for samples") : tr("no payload decoded yet")) : tr("stopped")); ImGui::PopTextWrapPos(); }
@@ -343,10 +343,10 @@ void list(App& a) {
 void receiver(App& a) {
     const HorusTelemetry& t = a.rx.horus;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    kv(tr("input"), "%.0f kS/s, dial %.4f MHz", t.inputRate / 1e3, t.centerHz / 1e6);
-    kv(tr("packets"), "%llu decoded, %llu syncs, %llu failed the CRC", (unsigned long long)t.blocksOk, (unsigned long long)t.syncs, (unsigned long long)t.blocksBad);
-    kv(tr("span search"), "%s, %d channels at most", t.wide ? tr("on") : tr("off"), t.maxChannels);
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    kv(tr("input"), N_("%.0f kS/s, dial %.4f MHz"), t.inputRate / 1e3, t.centerHz / 1e6);
+    kv(tr("packets"), N_("%llu decoded, %llu syncs, %llu failed the CRC"), (unsigned long long)t.blocksOk, (unsigned long long)t.syncs, (unsigned long long)t.blocksBad);
+    kv(tr("span search"), N_("%s, %d channels at most"), t.wide ? tr("on") : tr("off"), t.maxChannels);
     ImGui::Spacing();
     if (ImGui::BeginTable("##hr_ch", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -431,8 +431,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];

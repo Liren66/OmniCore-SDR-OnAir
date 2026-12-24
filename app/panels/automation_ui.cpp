@@ -343,7 +343,7 @@ void ruleEditor(Item& it, App& root) {
         }
     }
     const std::string eff = au::conditionExpr(r);
-    if (!eff.empty()) { ImGui::PushTextWrapPos(); ImGui::TextDisabled("%s", eff.c_str()); ImGui::PopTextWrapPos(); }
+    if (!eff.empty()) { ImGui::PushTextWrapPos(); ImGui::TextDisabled("%s", tr(eff.c_str())); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", tr("Limits"));
     {
@@ -559,7 +559,7 @@ void logTab() {
     ImGui::SameLine();
     ImGui::TextDisabled(tr("%d firings. Dropped events: %llu"), (int)f.size(), (unsigned long long)au::global().dropped());
     const std::string hs = automationapp::webhookStatus();
-    if (!hs.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", hs.c_str()); }
+    if (!hs.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(hs.c_str())); }
     if (ImGui::BeginChild("##logbox", ImVec2(0, 0), true)) {
         for (size_t i = f.size(); i-- > 0;) {
             const au::Firing& x = f[i];
@@ -567,7 +567,7 @@ void logTab() {
             const ImVec4 col = !x.ok ? pal::badRed() : x.test ? pal::warnAmber() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
             ImGui::TextColored(col, "%s  %s%s  %s", clockText(x.time).c_str(), x.test ? "[test] " : "", x.rule.c_str(), x.summary.c_str());
             ImGui::Indent(12 * gUi);
-            for (const std::string& a : x.actions) { ImGui::PushTextWrapPos(); ImGui::TextDisabled("%s", a.c_str()); ImGui::PopTextWrapPos(); }
+            for (const std::string& a : x.actions) { ImGui::PushTextWrapPos(); ImGui::TextDisabled("%s", tr(a.c_str())); ImGui::PopTextWrapPos(); }
             if (!x.error.empty()) ImGui::TextColored(pal::badRed(), "%s", x.error.c_str());
             ImGui::Unindent(12 * gUi);
             ImGui::PopID();

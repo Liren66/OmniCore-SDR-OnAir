@@ -36,8 +36,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 910; }   // the engine reports its standard code minus one (engine standard 911)
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     if (d.has("adsbLat") && d.has("adsbLon")) { S.lat = d.getD("adsbLat", S.lat); S.lon = d.getD("adsbLon", S.lon); S.haveRef = true; }
     S.map.zoom = (int)d.getI("p3iZoom", 10);
@@ -51,8 +51,8 @@ void loadState() {
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
     ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string idText(uint32_t i) { char b[12]; snprintf(b, sizeof b, "%06X", i & 0xFFFFFF); return b; }
@@ -102,7 +102,7 @@ void tableView(const dect2::P3iTelemetry& t) {
         ImGui::TableNextColumn(); ImGui::Text("%.0f kt", ac.speedKt);
         ImGui::TableNextColumn(); ImGui::Text("%.0f %s", ac.trackDeg, dir16(ac.trackDeg));
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", ac.levelDb);
-        ImGui::TableNextColumn(); ImGui::Text("%.0f s ago", ac.ageSec);
+        ImGui::TableNextColumn(); ImGui::Text(tr("%.0f s ago"), ac.ageSec);
         ImGui::TableNextColumn(); if (ac.hasRange) ImGui::Text("%.1f km %s", ac.distKm, dir16(ac.bearingDeg)); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); ImGui::Text("%u", ac.packets);
     }

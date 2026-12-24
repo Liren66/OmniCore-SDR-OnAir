@@ -58,7 +58,7 @@ std::string fmtTime(double s) {
     return b;
 }
 
-void noSource(const char* what) { ImGui::TextDisabled("Open a recording on the Signal tab first (%s).", what); }
+void noSource(const char* what) { ImGui::TextDisabled(tr("Open a recording on the Signal tab first (%s)."), what); }
 
 void selection(uint64_t& t0, uint64_t& t1, double& f0, double& f1) {
     State& s = S();
@@ -321,7 +321,7 @@ static void drawOverview(float w, float h, float axisL) {
         const double span = s.v1 - s.v0;
         s.v0 = std::max(0.0, std::min(len - span, t - span / 2)); s.v1 = s.v0 + span;
     }
-    if (hov) ImGui::SetTooltip("The whole recording. Click or drag: move the view. The orange part is the time selection.");
+    if (hov) ImGui::SetTooltip(tr("The whole recording. Click or drag: move the view. The orange part is the time selection."));
 }
 
 static void drawWaveform(float w, float h, float axisL) {
@@ -516,46 +516,46 @@ static void loadBar(App& a) {
     State& s = S();
     const float avail = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("File");
+    ImGui::TextDisabled(tr("File"));
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(std::max(120.f * gUi, avail - 330 * gUi));
     bool enter = ImGui::InputText("##wbpath", s.pathBuf, sizeof s.pathBuf, ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The recording: .wav .mp3 .flac .ogg .m4a (audio), or IQ: .cs8 .cu8 .cf32 .ci16 .sigmf. You can also drop a file on the window.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The recording: .wav .mp3 .flac .ogg .m4a (audio), or IQ: .cs8 .cu8 .cf32 .ci16 .sigmf. You can also drop a file on the window."));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("Open...")) { const std::string p = openFileDialog(); if (!p.empty()) loadFile(p); }
+    if (ImGui::Button(tr("Open..."))) { const std::string p = openFileDialog(); if (!p.empty()) loadFile(p); }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Load") || enter) { if (s.pathBuf[0]) loadFile(s.pathBuf); }
+    if (ImGui::Button(tr("Load")) || enter) { if (s.pathBuf[0]) loadFile(s.pathBuf); }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Demo signal")) {
+    if (ImGui::Button(tr("Demo signal"))) {
         s.path = "demo signal"; s.err.clear();
         openSource(makeDemo());
         s.sT0 = 0;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A made-up recording to try the tools on: a 9600 Bd FSK burst, a 12500 Bd QPSK burst, an on-off keyed signal and a carrier, in noise.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A made-up recording to try the tools on: a 9600 Bd FSK burst, a 12500 Bd QPSK burst, an on-off keyed signal and a carrier, in noise."));
     // the format of a raw file
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Format");
+    ImGui::TextDisabled(tr("Format"));
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(110 * gUi);
     static const char* fm[] = {"automatic", "cs8 (int8 IQ)", "cu8 (uint8 IQ)", "cf32 (float IQ)", "ci16 (int16 IQ)", "cu16 (uint16 IQ)", "audio"};
     ImGui::Combo("##wbfmt", &s.fmtSel, fm, 7);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raw IQ files carry no header: pick the sample format. Automatic uses the file name (.cs8 .cu8 .cf32 .ci16 .cu16), SigMF its own description.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Raw IQ files carry no header: pick the sample format. Automatic uses the file name (.cs8 .cu8 .cf32 .ci16 .cu16), SigMF its own description."));
     ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextDisabled("Sample rate");
+    ImGui::TextDisabled(tr("Sample rate"));
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(96 * gUi);
     ImGui::InputText("##wbrate", s.rateBuf, sizeof s.rateBuf, ImGuiInputTextFlags_CharsScientific);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Samples per second, for raw files that do not say it (a name such as capture_2Msps.cs8, a SigMF file or a WAV do).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Samples per second, for raw files that do not say it (a name such as capture_2Msps.cs8, a SigMF file or a WAV do)."));
     ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextDisabled("Centre Hz");
+    ImGui::TextDisabled(tr("Centre Hz"));
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(96 * gUi);
     ImGui::InputText("##wbcf", s.cfBuf, sizeof s.cfBuf, ImGuiInputTextFlags_CharsScientific);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio frequency of the recording's centre, for absolute frequencies in the read-outs (0: show offsets).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio frequency of the recording's centre, for absolute frequencies in the read-outs (0: show offsets)."));
     ImGui::SameLine(0, 10 * gUi);
     const bool before = s.stereoIq;
-    ImGui::Checkbox("stereo is I/Q", &s.stereoIq);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("An audio file with two channels: left = I, right = Q (a baseband IQ recording saved as a WAV). Off: stereo is mixed to a real signal.");
+    ImGui::Checkbox(tr("stereo is I/Q"), &s.stereoIq);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("An audio file with two channels: left = I, right = Q (a baseband IQ recording saved as a WAV). Off: stereo is mixed to a real signal."));
     if (before != s.stereoIq && s.src && s.src->channels() == 2 && s.src->isAudio()) {
         s.src->setStereoIq(s.stereoIq);
         // the signal changes from real to complex or back: the views start over
@@ -579,41 +579,41 @@ static void controlsRow() {
         for (int i = 0; i < kNFft; i++) { char b[16]; snprintf(b, sizeof b, "%d", kFft[i]); if (ImGui::Selectable(b, i == s.fftIdx)) { s.fftIdx = i; changed = true; } }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("FFT size: bigger = finer frequency, blurrier in time. Bin width = sample rate / FFT size: %s", s.src ? fmtFreq(s.src->rate() / kFft[s.fftIdx]).c_str() : "");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("FFT size: bigger = finer frequency, blurrier in time. Bin width = sample rate / FFT size: %s"), s.src ? fmtFreq(s.src->rate() / kFft[s.fftIdx]).c_str() : "");
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("Window"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Window")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
     if (ImGui::BeginCombo("##wbwin", windowName(s.win))) {
         for (int i = 0; i < WinCount; i++) if (ImGui::Selectable(windowName(i), i == s.win)) { s.win = i; changed = true; }
         ImGui::EndCombo();
     }
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("Overlap"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Overlap")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(80 * gUi);
     if (ImGui::SliderInt("##wbovl", &s.overlapPct, 0, 90, "%d %%")) changed = true;
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("Colours"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Colours")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(84 * gUi);
     static const char* cm[] = {"Turbo", "Viridis", "Fire", "Grey"};
     if (ImGui::Combo("##wbcm", &s.cmap, cm, 4)) changed = true;
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Checkbox("auto", &s.autoRange)) { changed = true; if (s.autoRange && s.img.w > 0) { s.dbMin = std::floor(s.img.p5 - 2); s.dbMax = std::ceil(s.img.p995 + 6); } }
+    if (ImGui::Checkbox(tr("auto"), &s.autoRange)) { changed = true; if (s.autoRange && s.img.w > 0) { s.dbMin = std::floor(s.img.p5 - 2); s.dbMax = std::ceil(s.img.p995 + 6); } }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pick the colour range from the levels in view (5 % and 99.5 % points).");
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(60 * gUi);
     if (ImGui::DragFloat("##wbmin", &s.dbMin, 0.5f, -200, s.dbMax - 3, "%.0f dB")) { s.autoRange = false; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Level at the dark end of the colours (dBFS)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Level at the dark end of the colours (dBFS)"));
     ImGui::SameLine(0, 3 * gUi);
     ImGui::SetNextItemWidth(60 * gUi);
     if (ImGui::DragFloat("##wbmax", &s.dbMax, 0.5f, s.dbMin + 3, 20, "%.0f dB")) { s.autoRange = false; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Level at the bright end of the colours (dBFS)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Level at the bright end of the colours (dBFS)"));
     if (changed) savePrefs();
     // zoom
     ImGui::SameLine(0, 12 * gUi);
-    if (ImGui::Button("Full")) fullView();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the whole recording and the whole band");
+    if (ImGui::Button(tr("Full"))) fullView();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the whole recording and the whole band"));
     ImGui::SameLine(0, 3 * gUi);
-    if (ImGui::Button("To selection") && s.selT) {
+    if (ImGui::Button(tr("To selection")) && s.selT) {
         s.v0 = std::min(s.sT0, s.sT1); s.v1 = std::max(s.sT0, s.sT1) + 1;
         if (s.selF) { const double m = (s.sF1 - s.sF0) * 0.15; s.vf0 = std::min(s.sF0, s.sF1) - m; s.vf1 = std::max(s.sF0, s.sF1) + m; }
         const double fmin = s.src->real() ? 0 : -s.src->rate() / 2, fmax = s.src->rate() / 2;
@@ -622,11 +622,11 @@ static void controlsRow() {
     }
     ImGui::SameLine(0, 3 * gUi);
     if (ImGui::Button("-")) zoomTime(1.6, (s.v0 + s.v1) / 2);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom out in time (mouse wheel over a plot; Ctrl + wheel zooms the frequency)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Zoom out in time (mouse wheel over a plot; Ctrl + wheel zooms the frequency)"));
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("+")) zoomTime(0.625, (s.v0 + s.v1) / 2);
     ImGui::SameLine(0, 3 * gUi);
-    if (ImGui::Button("Clear selection")) { s.selT = s.selF = false; s.curOn = false; }
+    if (ImGui::Button(tr("Clear selection"))) { s.selT = s.selF = false; s.curOn = false; }
 }
 
 static bool numField(const char* id, double& v, double scale, const char* fmt, float w = 90) {
@@ -640,17 +640,17 @@ static void selectionRow() {
     State& s = S();
     const double rate = rateHz();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Selection  time");
+    ImGui::TextDisabled(tr("Selection  time"));
     ImGui::SameLine(0, 5 * gUi);
     double t0 = s.sT0 / rate, t1 = s.sT1 / rate;
     if (!s.selT) { t0 = 0; t1 = 0; }
     bool ch = false;
     if (numField("##wbs0", t0, 1, "%.5f", 84)) ch = true;
-    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled("to"); ImGui::SameLine(0, 3 * gUi);
+    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled(tr("to")); ImGui::SameLine(0, 3 * gUi);
     if (numField("##wbs1", t1, 1, "%.5f s", 90)) ch = true;
     if (ch && t1 > t0) { s.selT = true; s.sT0 = std::max(0.0, t0 * rate); s.sT1 = std::min((double)s.src->length(), t1 * rate); }
     ImGui::SameLine(0, 12 * gUi);
-    ImGui::TextDisabled("band");
+    ImGui::TextDisabled(tr("band"));
     ImGui::SameLine(0, 5 * gUi);
     double c = s.src->centerHz();
     double f0 = s.selF ? s.sF0 + c : 0, f1 = s.selF ? s.sF1 + c : 0;
@@ -658,10 +658,10 @@ static void selectionRow() {
     const double unit = (c != 0 || std::fabs(s.vf1) >= 1e6) ? 1e6 : 1e3;
     const char* fmtA = unit == 1e6 ? "%.5f" : "%.3f";
     if (numField("##wbf0", f0, unit, fmtA, 90)) fc = true;
-    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled("to"); ImGui::SameLine(0, 3 * gUi);
+    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled(tr("to")); ImGui::SameLine(0, 3 * gUi);
     if (numField("##wbf1", f1, unit, unit == 1e6 ? "%.5f MHz" : "%.3f kHz", 100)) fc = true;
     if (fc && f1 > f0) { s.selF = true; s.sF0 = f0 - c; s.sF1 = f1 - c; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The band to measure and demodulate, as absolute frequencies (offsets from the centre when no centre is set). Drag in the spectrogram to set it.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The band to measure and demodulate, as absolute frequencies (offsets from the centre when no centre is set). Drag in the spectrogram to set it."));
 }
 
 static void readout() {
@@ -686,7 +686,7 @@ static void readout() {
         (void)0;
     }
     if (n == 0) snprintf(b, sizeof b, "click: cursor     drag: select time and band     Shift + drag: time only     wheel: zoom time     Ctrl + wheel: zoom frequency     right-drag: pan     double click: clear");
-    ImGui::TextDisabled("%s", b);
+    ImGui::TextDisabled("%s", tr(b));
 }
 
 static void signalTab(App& a) {
@@ -695,9 +695,9 @@ static void signalTab(App& a) {
     if (!s.src) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Signal workbench: take a recording apart without a radio. Open an audio file (WAV, MP3, FLAC, OGG, M4A: a real signal, or a stereo file as I/Q) or an IQ file "
+        ImGui::TextDisabled(tr("Signal workbench: take a recording apart without a radio. Open an audio file (WAV, MP3, FLAC, OGG, M4A: a real signal, or a stereo file as I/Q) or an IQ file "
                             "(.cs8 .cu8 .cf32 .ci16 .sigmf), or press Demo signal. Then look at the spectrogram, select a time range and a band, measure it (peaks, bandwidth, "
-                            "SNR, symbol rate, bursts), demodulate it (AM, FM, SSB, CW, ASK, FSK, AFSK, PSK, MSK) and read the bits.");
+                            "SNR, symbol rate, bursts), demodulate it (AM, FM, SSB, CW, ASK, FSK, AFSK, PSK, MSK) and read the bits."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -741,30 +741,30 @@ static void tab(App& a) {
 static void receiver(App& a) {
     State& s = S();
     auto kv = [&](const char* k, const char* fmt, ...) {
-        ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
         char b[400];
-        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-    if (!s.src) { ImGui::TextDisabled("no recording open"); return; }
+    if (!s.src) { ImGui::TextDisabled(tr("no recording open")); return; }
     kv("file", "%s", s.src->name().c_str());
     kv("signal", "%s", s.src->description().c_str());
-    kv("sample rate", "%.3f kHz, %.3f s, %llu samples", s.src->rate() / 1e3, s.src->seconds(), (unsigned long long)s.src->length());
+    kv(N_("sample rate"), N_("%.3f kHz, %.3f s, %llu samples"), s.src->rate() / 1e3, s.src->seconds(), (unsigned long long)s.src->length());
     if (s.ov && s.ov->done()) {
         const cf32 m = s.ov->mean();
-        kv("level", "rms %.1f dBFS, peak %.3f", s.ov->rmsDb(), s.ov->peak());
-        kv("DC offset", "I %+.5f  Q %+.5f", m.real(), m.imag());
-    } else if (s.ov) kv("level", "reading the file: %.0f %%", s.ov->progress() * 100);
-    if (s.img.w > 0) kv("spectrogram", "%d x %d, %.2f s to draw, bin %.2f Hz", s.img.w, s.img.h, s.img.secs, s.img.binHz);
+        kv("level", N_("rms %.1f dBFS, peak %.3f"), s.ov->rmsDb(), s.ov->peak());
+        kv(N_("DC offset"), "I %+.5f  Q %+.5f", m.real(), m.imag());
+    } else if (s.ov) kv("level", N_("reading the file: %.0f %%"), s.ov->progress() * 100);
+    if (s.img.w > 0) kv(N_("spectrogram"), N_("%d x %d, %.2f s to draw, bin %.2f Hz"), s.img.w, s.img.h, s.img.secs, s.img.binHz);
 }
 
 static void list(App& a) {
     State& s = S();
     (void)a;
-    if (!s.src) { ImGui::TextDisabled("no recording open"); return; }
-    if (!s.haveMeas || s.meas.peaks.empty()) { ImGui::TextDisabled("measure a selection to list its peaks"); return; }
+    if (!s.src) { ImGui::TextDisabled(tr("no recording open")); return; }
+    if (!s.haveMeas || s.meas.peaks.empty()) { ImGui::TextDisabled(tr("measure a selection to list its peaks")); return; }
     if (!ImGui::BeginTable("##wbpk", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Frequency", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Width");
+    ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Width"));
     int i = 0;
     for (const Peak& p : s.meas.peaks) {
         ImGui::TableNextRow();

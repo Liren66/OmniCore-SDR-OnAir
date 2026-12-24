@@ -49,8 +49,8 @@ bool readStations(const std::string& path) {
 }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.listen = plat::prefs().getB("ndbListen", false);
     S.tone = (int)plat::prefs().getI("ndbTone", 0);
     if (S.tone < 0 || S.tone > 3) S.tone = 0;
@@ -115,8 +115,8 @@ void stations(App& a) {
     for (bool b : hit) if (b) heard++;
     char b[120];
     snprintf(b, sizeof b, "%s: %zu / %zu", tr("Heard"), heard, S.stations.size());
-    ImGui::TextDisabled("%s", b);
-    if (S.stationsSkipped) { snprintf(b, sizeof b, "%s: %zu", tr("Lines skipped"), S.stationsSkipped); ImGui::TextDisabled("%s", b); }
+    ImGui::TextDisabled("%s", tr(b));
+    if (S.stationsSkipped) { snprintf(b, sizeof b, "%s: %zu", tr("Lines skipped"), S.stationsSkipped); ImGui::TextDisabled("%s", tr(b)); }
     stationMap(hit);
 }
 
@@ -167,12 +167,12 @@ void tab(App& a) {
     listenControls(a, S.listen, "ndbListen", "ndb", "Play the keyed ident tone (a 400 Hz tone follows the carrier when the beacon sends no modulating tone)");
     flowNext(16 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("tone");
+    ImGui::TextDisabled(tr("tone"));
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(150 * gUi);
     static const char* const tones[] = {"Auto", "400 Hz", "1020 Hz", "Keyed carrier"};
     if (ImGui::Combo("##ndbtone", &S.tone, tones, 4)) plat::prefs().setI("ndbTone", S.tone);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto follows whichever of the 400 Hz tone, the 1020 Hz tone or the keyed carrier is actually being keyed");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto follows whichever of the 400 Hz tone, the 1020 Hz tone or the keyed carrier is actually being keyed"));
     flowEnd();
 
     const dect2::NdbTelemetry& t = a.rx.ndb;
@@ -181,7 +181,7 @@ void tab(App& a) {
     const std::string id = on && !t.ident.empty() ? t.ident : std::string(on ? "..." : "-");
     ImGui::PushFont(a.mono, 0);
     ImGui::SetWindowFontScale(2.4f);
-    ImGui::TextUnformatted(id.c_str());
+    ImGui::TextUnformatted(tr(id.c_str()));
     ImGui::SetWindowFontScale(1.f);
     ImGui::PopFont();
 
@@ -191,9 +191,9 @@ void tab(App& a) {
         ImGui::TextDisabled("%s", dect2::ndbSummary(t).c_str());
         ImGui::Spacing();
         auto row = [](const char* k, const char* v) {
-            ImGui::TextDisabled("%s", k);
+            ImGui::TextDisabled("%s", tr(k));
             kvColumn(130 * gUi);
-            ImGui::TextUnformatted(v);
+            ImGui::TextUnformatted(tr(v));
         };
         char b[160];
         snprintf(b, sizeof b, "%s", dect2::ndbToneName(t).c_str());
@@ -215,9 +215,9 @@ void tab(App& a) {
     }
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Tuned to the middle of the long-wave beacon band (190-535 kHz). The ident is Morse at about 7 WPM: a 400 Hz or 1020 Hz tone, or the carrier itself keyed. "
+    ImGui::TextDisabled(tr("Tuned to the middle of the long-wave beacon band (190-535 kHz). The ident is Morse at about 7 WPM: a 400 Hz or 1020 Hz tone, or the carrier itself keyed. "
                         "A mark longer than about a second is the long dash between idents. The speed follows the same Morse timing as CW (5 to 50 WPM). "
-                        "HF propagation beacons are the HF beacons mode, not this one.");
+                        "HF propagation beacons are the HF beacons mode, not this one."));
     ImGui::PopTextWrapPos();
     if (on) censusTable(a);
     stations(a);
@@ -227,7 +227,7 @@ void list(App& a) {
     if (resultsClearButton("ndb")) a.engine.ndb().clearResults();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NdbTelemetry& t = a.rx.ndb;
-    if (t.history.empty()) { ImGui::TextDisabled("no ident yet"); return; }
+    if (t.history.empty()) { ImGui::TextDisabled(tr("no ident yet")); return; }
     if (!ImGui::BeginTable("##ndbh", 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     for (int i = (int)t.history.size() - 1; i >= 0; --i) {
         ImGui::TableNextRow();
@@ -240,9 +240,9 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NdbTelemetry& t = a.rx.ndb;
-    ImGui::TextDisabled("state"); kvColumn(130 * gUi); ImGui::TextUnformatted(dect2::ndbSummary(t).c_str());
-    ImGui::TextDisabled("idents"); kvColumn(130 * gUi); ImGui::Text("%llu", (unsigned long long)t.blocksOk);
-    ImGui::TextDisabled("unknown"); kvColumn(130 * gUi); ImGui::Text("%llu", (unsigned long long)t.blocksBad);
+    ImGui::TextDisabled(tr("state")); kvColumn(130 * gUi); ImGui::TextUnformatted(dect2::ndbSummary(t).c_str());
+    ImGui::TextDisabled(tr("idents")); kvColumn(130 * gUi); ImGui::Text("%llu", (unsigned long long)t.blocksOk);
+    ImGui::TextDisabled(tr("unknown")); kvColumn(130 * gUi); ImGui::Text("%llu", (unsigned long long)t.blocksBad);
 }
 
 void status(App& a) {
@@ -252,7 +252,7 @@ void status(App& a) {
     lamp("Key", !on ? 0 : a.rx.ndb.key ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::ndbSummary(a.rx.ndb).c_str());
     ImGui::PopFont();

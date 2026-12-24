@@ -1,5 +1,5 @@
 # The tools and sources the Android native build (android/tools/build_native.sh) needs besides the host's compiler headers: Rust with the Android
-# target, the NDK and CMake, and the pinned libusb / libairspy / libairspyhf sources. Used by the link check of android.yml.
+# target, the NDK and CMake, and the pinned libusb / libairspy / libairspyhf sources. Used by both native jobs of android.yml.
 name: Android native build dependencies
 description: Rust target, NDK, CMake and the radio library sources for android/tools/build_native.sh
 inputs:

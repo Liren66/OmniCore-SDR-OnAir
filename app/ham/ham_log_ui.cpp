@@ -372,7 +372,7 @@ void hamLogTab(App& a) {
     ImGui::SameLine();
     ImGui::BeginDisabled(!o.log.canRedo());
     if (ImGui::Button(tr("Redo"))) { o.log.redo(); saveLog(); gGen++; }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s (Ctrl+Y)", o.log.redoLabel().c_str());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("%s (Ctrl+Y)"), o.log.redoLabel().c_str());
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(tr("Import ADIF"))) {
@@ -411,7 +411,7 @@ void hamLogTab(App& a) {
         L.rows = o.log.search(L.search);
         L.lastQuery = L.search; L.lastSize = o.log.size(); L.lastGen = gGen;
     }
-    ImGui::TextDisabled("%zu / %zu QSOs", L.rows.size(), o.log.size());
+    ImGui::TextDisabled(tr("%zu / %zu QSOs"), L.rows.size(), o.log.size());
 
     const bool typing = io.WantTextInput;
     if (!typing && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
@@ -465,7 +465,7 @@ void hamLogTab(App& a) {
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(q.name.c_str());
                 ImGui::TableNextColumn();
                 if (q.confirmed()) ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1), "%s", q.lotwRcvd ? "LoTW" : "QSL");
-                else if (q.qslSent) ImGui::TextDisabled("sent");
+                else if (q.qslSent) ImGui::TextDisabled(tr("sent"));
                 ImGui::TableNextColumn(); if (!q.stx.empty() || !q.srx.empty()) ImGui::Text("%s / %s", q.stx.c_str(), q.srx.c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(q.comment.c_str());
                 ImGui::PopID();
@@ -540,9 +540,9 @@ void hamAwardsTab(App& a) {
     if (ImGui::BeginTable("##award", 5 + nb, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(1, 2);
         ImGui::TableSetupColumn(aw == ham::Award::Dxcc ? "Entity" : aw == ham::Award::Was ? "State" : aw == ham::Award::Grid ? "Grid" : "Zone");
-        ImGui::TableSetupColumn("Any");
+        ImGui::TableSetupColumn(tr("Any"));
         for (const auto& b : t.bands) ImGui::TableSetupColumn(b.c_str());
-        ImGui::TableSetupColumn("CW"); ImGui::TableSetupColumn("PHONE"); ImGui::TableSetupColumn("DIGI");
+        ImGui::TableSetupColumn("CW"); ImGui::TableSetupColumn(tr("PHONE")); ImGui::TableSetupColumn("DIGI");
         ImGui::TableHeadersRow();
         // the totals per band
         ImGui::TableNextRow();

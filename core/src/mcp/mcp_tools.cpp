@@ -138,7 +138,7 @@ SpecInfo spectrum(ToolCtx& c, int bins) {
     return s;
 }
 
-// The radio's DC spike in a spectrum: the strongest bin within dcGuardHz of the centre, if everything within 6 dB of it around there is
+// The radio's DC spike in a spectrum: the strongest bin within dcGuardHz of the centre, if everything within 12 dB of it around there is
 // narrow (no wider than dcGuardHz, or two bins when the bins are coarser than that). A station tuned onto the centre is wider (10 kHz DRM
 // or AM is three bins of a 2 MHz / 512 spectrum) and stays a signal. top: the strongest bin that is not the spike; dc: the spike (-1e9 when
 // there is none).
@@ -152,11 +152,12 @@ SpecTop specTop(const SpecInfo& s) {
     size_t im = n;
     for (size_t i = 0; i < n; i++) if (std::fabs(off(i)) <= g && (im == n || s.db[i] > s.db[im])) im = i;
     if (im < n) {
-        // the outermost bins within 6 dB, not the first dip: the spectrum of a wide signal has ripple
+        // the outermost bins within 12 dB, not the first dip: the spectrum of a wide signal has ripple (at 6 dB a DRM station on the centre
+        // was now and then two bins wide and taken for the spike), a spike falls off at once
         size_t l = im, r = im;
         const size_t reach = (size_t)std::ceil(2 * g / bin);
         for (size_t i = im > reach ? im - reach : 0; i <= std::min(n - 1, im + reach); i++)
-            if (s.db[i] > s.db[im] - 6) { l = std::min(l, i); r = std::max(r, i); }
+            if (s.db[i] > s.db[im] - 12) { l = std::min(l, i); r = std::max(r, i); }
         if ((double)(r - l + 1) * bin <= std::max(dcGuardHz(s.rateHz), 2 * bin)) { t.dc = s.db[im]; t.dcLo = l; t.dcHi = r; }
     }
     for (size_t i = 0; i < n; i++) if (i < t.dcLo || i > t.dcHi) t.top = std::max(t.top, s.db[i]);

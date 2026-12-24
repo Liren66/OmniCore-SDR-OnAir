@@ -182,8 +182,6 @@ struct GnssSim::Impl {
         double p = 0, dp = 0;                     // chips (relative to kBase) at the end of the next sample interval, per sample
         double cyc = 0, dcyc = 0;                 // carrier cycles at the centre of the next sample, per sample
         double pEnd = 0, cEnd = 0;                // values at the end of the segment
-        int64_t lastIdx = INT64_MIN;
-        float cur = 0, prev = 0;
         int64_t perFrom = 0, perTo = 0;           // the code period (elements) that perData, the data's sign, belongs to
         float perData = 1;
     };
@@ -1291,6 +1289,15 @@ DECT2_SIMD_BODY void addCarrierBody(const float* code, size_t n, float cr, float
         }
     for (size_t j = 0; j < n; j++) { out[2 * j] += code[j] * zr[j]; out[2 * j + 1] += code[j] * zi[j]; }
 }
+DECT2_SIMD_BODY void codeSamplesBody(const float* el, double r0, double dp, double perSample, float amp, int n, float* code) {
+    for (int j = 0; j < n; j++) {
+        const double r = r0 + (double)j * dp;
+        const int i = (int)r;
+        const double f = (r - (double)i) * perSample;
+        code[j] = amp * (el[i] + (el[i + 1] - el[i]) * (float)(f < 1.0 ? f : 1.0));
+    }
+}
+DECT2_AVX2_DISPATCH(void, codeSamples, (const float* el, double r0, double dp, double perSample, float amp, int n, float* code), (el, r0, dp, perSample, amp, n, code))
 DECT2_AVX2_DISPATCH(void, addCarrier, (const float* code, size_t n, float cr, float ci, const float* lr, const float* li, float r8, float i8, float* out),
                     (code, n, cr, ci, lr, li, r8, i8, out))
 } // namespace
@@ -1299,6 +1306,7 @@ void GnssSim::generate(cf32* out, size_t count) {
     Impl& p = *p_;
     const int64_t segLen = std::max<int64_t>(16, (int64_t)std::llround(p.lsegS * p.fs));
     size_t done = 0;
+    std::vector<float> el;   // the code elements of a block
     // the jammer
     const double jw = 2 * kPiS * 400e3 / p.fs;
     while (done < count) {
@@ -1323,9 +1331,8 @@ void GnssSim::generate(cf32* out, size_t count) {
             const double dpf = c.dp;
             const double perSample = dpf > 0 ? 1.0 / dpf : 0;   // samples in a chip
             const double pe0 = c.p + 0.5 * c.dp;          // end of the interval of the first sample
-            // In blocks of 256: the carrier from its exact phase at the block's start, eight samples at a time, and the code one chip at a
-            // time (the value only changes in the sample that straddles a chip edge). One sample after the other, this loop was most of the
-            // time of the GNSS tests.
+            // In blocks of 256: the carrier from its exact phase at the block's start, eight samples at a time, and the code from a table of the
+            // block's chips, without a branch at every chip edge (they were a third of the time of the GNSS tests).
             constexpr size_t B = 256;
             const double w = 2 * kPiS * c.dcyc;
             float lr[8], li[8];                           // the carrier's turn over 0 .. 7 samples
@@ -1334,27 +1341,15 @@ void GnssSim::generate(cf32* out, size_t count) {
             for (size_t k0 = 0; k0 < m; k0 += B) {
                 const size_t len = std::min(B, m - k0);
                 float code[B];
-                size_t k = 0;
-                while (k < len) {
-                    const double pe = pe0 + (double)(k0 + k) * dpf;
-                    const int64_t ife = ifloor(pe), idx = c.base + ife;
-                    const double fl = (double)ife, frac = pe - fl;
-                    if (idx != c.lastIdx) {
-                        // the element before this one, for the sample interval that straddles the boundary
-                        c.prev = idx == c.lastIdx + 1 ? c.cur : p.element(c, idx - 1);
-                        c.cur = p.element(c, idx);
-                        c.lastIdx = idx;
-                    }
-                    // the sample integrates the chip stream over its own interval
-                    if (frac < dpf) { code[k++] = c.amp * (float)((c.cur * frac + c.prev * (dpf - frac)) * perSample); continue; }
-                    // whole samples inside the chip: up to the last one that ends before the next edge
-                    size_t run = dpf > 0 ? (size_t)((1.0 - frac) * perSample) + 1 : 1;
-                    while (run > 1 && pe0 + (double)(k0 + k + run - 1) * dpf >= fl + 1.0) run--;
-                    run = std::min(run, len - k);
-                    const float a = c.amp * c.cur;
-                    for (size_t j = 0; j < run; j++) code[k + j] = a;
-                    k += run;
-                }
+                // the elements the block runs through (el[0]: the one before its first), then each sample from the one it ends in: it integrates
+                // the chip stream over its own interval, so the sample that straddles an edge gets a share of both
+                const double pe = pe0 + (double)k0 * dpf;
+                const int64_t ife = ifloor(pe), idx = c.base + ife;
+                const double r0 = pe - (double)ife;
+                const size_t ne = (size_t)std::max(0.0, r0 + (double)(len - 1) * dpf) + 3;   // 3: the one before, the first, and one for the rounding
+                if (el.size() < ne) el.resize(ne);
+                for (size_t q = 0; q < ne; q++) el[q] = p.element(c, idx - 1 + (int64_t)q);
+                codeSamples(el.data(), r0, dpf, perSample, c.amp, (int)len, code);
                 const double cy = c.cyc + (double)k0 * c.dcyc, ph0 = 2 * kPiS * (cy - std::floor(cy));
                 const float cr = (float)std::cos(ph0), ci = (float)std::sin(ph0);
                 addCarrier(code, len, cr, ci, lr, li, r8, i8, reinterpret_cast<float*>(o + k0));

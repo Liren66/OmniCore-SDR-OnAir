@@ -50,7 +50,7 @@ void tab(App& a) {
     }
     for (const auto& m : t.bursts) {
         if (m.serial != S.sel) continue;
-        ImGui::Text("%s  %s, %d symbols, Golay %s (%d bits corrected), EVM %.0f %%", m.kindName.c_str(), m.sync.c_str(), m.symbols,
+        ImGui::Text(tr("%s  %s, %d symbols, Golay %s (%d bits corrected), EVM %.0f %%"), m.kindName.c_str(), m.sync.c_str(), m.symbols,
                     m.golayOk ? tr("good") : tr("failed"), m.golayFixed, m.evmPct);
         ImGui::Text("%s %s", tr("Information bits:"), m.info.c_str());
         if (!m.dataHex.empty()) {

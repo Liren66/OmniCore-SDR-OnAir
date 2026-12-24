@@ -164,7 +164,7 @@ void sideLogBody(App& a) {
     ImGui::BeginChild("##logc", ImVec2(0, std::max(40.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)), ImGuiChildFlags_Borders);
     size_t n = 0;
     const std::vector<std::string> lines = all;
-    for (const std::string& l : lines) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", l.c_str()); ImGui::PopTextWrapPos(); }
+    for (const std::string& l : lines) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(l.c_str())); ImGui::PopTextWrapPos(); }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2) ImGui::SetScrollHereY(1.f);
     ImGui::EndChild();
 }
@@ -364,10 +364,10 @@ void statusLine(App& a) {
             put(tx + 13.f * gUi, mono, u32(pal::okGreen()), it.value);
             if (hov) {
                 ImGui::BeginTooltip();
-                ImGui::Text("piiod-fast (%s)  %s:%d", piiodFast.udp ? "UDP" : "TCP", piiodFast.host.c_str(), piiodFast.port);
-                ImGui::Text("%.1f Mbit/s   lost: %llu B   xruns: %llu", piiodFast.mbitPerSec, (unsigned long long)piiodFast.lostBytes, (unsigned long long)piiodFast.xruns);
+                ImGui::Text(tr("piiod-fast (%s)  %s:%d"), piiodFast.udp ? "UDP" : "TCP", piiodFast.host.c_str(), piiodFast.port);
+                ImGui::Text(tr("%.1f Mbit/s   lost: %llu B   xruns: %llu"), piiodFast.mbitPerSec, (unsigned long long)piiodFast.lostBytes, (unsigned long long)piiodFast.xruns);
                 if (piiodFast.lateDatagrams || piiodFast.dmaTimeouts)
-                    ImGui::Text("late datagrams: %llu   DMA timeouts: %llu", (unsigned long long)piiodFast.lateDatagrams, (unsigned long long)piiodFast.dmaTimeouts);
+                    ImGui::Text(tr("late datagrams: %llu   DMA timeouts: %llu"), (unsigned long long)piiodFast.lateDatagrams, (unsigned long long)piiodFast.dmaTimeouts);
                 ImGui::EndTooltip();
             }
         } else if (it.k == KSignal) {
@@ -379,11 +379,11 @@ void statusLine(App& a) {
                 cpuSparkDraw(dl, ImVec2(tx + 5 * gUi, o.y + rowH * 0.3f), ImVec2(sparkW, rowH * 0.4f), u32(cpuLv ? cpuCol : T.dim), u32(T.edge), cores);
                 if (hov) {
                     ImGui::BeginTooltip();
-                    ImGui::Text("Process CPU: %.0f%% (100%% = one core). The line is the last 30 s; the thin rule is 85%% of the cores.", cpuPct);
-                    if (run && sl.live) ImGui::Text("DSP load: %.0f%% of real time on the sample thread (processing time, not lost samples)", sl.loadPct);
+                    ImGui::Text(tr("Process CPU: %.0f%% (100%% = one core). The line is the last 30 s; the thin rule is 85%% of the cores."), cpuPct);
+                    if (run && sl.live) ImGui::Text(tr("DSP load: %.0f%% of real time on the sample thread (processing time, not lost samples)"), sl.loadPct);
                     if (run && sl.live && sl.deliveredPct >= 0)
                         ImGui::Text(sl.rateLow ? "Samples arriving: %.1f%% of the set rate (below 97%%: the radio or its driver)" : "Samples arriving: %.1f%% of the set rate", sl.deliveredPct);
-                    ImGui::TextDisabled("Drawing is slowed when nothing moves and paused while hidden.");
+                    ImGui::TextDisabled(tr("Drawing is slowed when nothing moves and paused while hidden."));
                     ImGui::EndTooltip();
                 }
             } else if (it.k == KLoad || it.k == KDrop) lossTooltip(sl);
@@ -422,7 +422,7 @@ void statusLine(App& a) {
 static void toolMenuItem(App& a, const menugroups::ToolItem& it) {
     using T = menugroups::Tool;
     const char* lab = tr(it.label);
-    auto tip = [](const char* t) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t); };   // t is already tr()-ed at the call
+    auto tip = [](const char* t) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(t)); };   // t is already tr()-ed at the call
     auto group = [&](WinGroup g, const char* key = nullptr) { const bool on = windowGroupOpen(a, g); if (ImGui::MenuItem(lab, key, on)) windowGroupShow(a, g, !on); };
     switch (it.id) {
         case T::Frequencies: group(WinGroup::Frequencies, inputmap::shortcut(inputmap::Action::FreqDbWin).c_str());
@@ -837,7 +837,7 @@ void logConsole(App& a, float h) {
     ImGui::BeginChild("##logc", ImVec2(0, h), ImGuiChildFlags_Borders);
     size_t n = 0;
     const std::vector<std::string> lines = a.engine.logSnapshot(n);
-    for (const std::string& l : lines) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", l.c_str()); ImGui::PopTextWrapPos(); }
+    for (const std::string& l : lines) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(l.c_str())); ImGui::PopTextWrapPos(); }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2) ImGui::SetScrollHereY(1.f);
     ImGui::EndChild();
 }

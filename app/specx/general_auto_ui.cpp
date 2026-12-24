@@ -110,8 +110,8 @@ void generalAutoFrame(App& a) {
     }
     const double tuned = (S.g.state() == ga::State::Decoding ? a.freqMhz : listenMhz(a)) * 1e6;
     {   // Auto-decode calls decode() inside tick(): remember the General receiver before the radio moves
-        const dect2::Memory before = memoryCapture(a);
         const bool wasGeneral = S.g.state() == ga::State::General;
+        const dect2::Memory before = wasGeneral ? memoryCapture(a) : dect2::Memory();
         const ga::Step st = S.g.tick(now, tuned);
         if (st.act == ga::Action::Decode) {
             std::string n;
@@ -160,8 +160,8 @@ bool inRect(ImVec2 p, ImVec2 a, ImVec2 b) { return p.x >= a.x && p.x <= b.x && p
 void tooltipFor(const ga::Label& l) {
     ImGui::BeginTooltip();
     ImGui::Text("%s", l.d.name.c_str());
-    ImGui::TextDisabled("%s  -  %s wide  -  SNR %.0f dB", dect2::specx::freqText(l.d.rfHz).c_str(), bwText(l.d.bwHz).c_str(), l.d.snrDb);
-    ImGui::TextDisabled("%.0f %% sure%s", l.confidence * 100, l.d.verify == si::VerifyConfirmed ? tr(", confirmed by the mode's own detector") : l.d.verify == si::VerifyFailed ? tr(", the mode's own detector did not confirm it") : "");
+    ImGui::TextDisabled(tr("%s  -  %s wide  -  SNR %.0f dB"), dect2::specx::freqText(l.d.rfHz).c_str(), bwText(l.d.bwHz).c_str(), l.d.snrDb);
+    ImGui::TextDisabled(tr("%.0f %% sure%s"), l.confidence * 100, l.d.verify == si::VerifyConfirmed ? tr(", confirmed by the mode's own detector") : l.d.verify == si::VerifyFailed ? tr(", the mode's own detector did not confirm it") : "");
     ImGui::PushTextWrapPos(320 * gUi);
     ImGui::TextDisabled("%s", tr("Decode tunes and sets up the mode. You stay in General: tune away from the signal and it goes back to the plain spectrum."));
     ImGui::PopTextWrapPos();

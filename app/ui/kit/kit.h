@@ -117,6 +117,26 @@ void meter(float frac, float width, float warnAt = 0.8f, float errorAt = 0.95f);
 // Meters: Bars (the default) or Analogue dials (Settings > Appearance > Meters, pref "meterStyle"; settingsFrame copies it here). Every level / gain / S-meter bar
 // asks dialsOn() first and, when it is true, draws dial() in the room the bar had, so one setting switches them all.
 bool& dialsOn();
+// The level bar (kit/level.cpp, rules in level_logic.h): a dark track of fine segments. It rises at once and falls slower, one bright segment
+// holds the highest value for a second, and the warning and error zones show faintly before they are reached. Every level, SNR and S-meter
+// bar draws this one; the number stands beside it, exact.
+struct LevelSpec {
+    float warnAt = 1, errorAt = 1;          // zone edges as fractions of the scale; 1: no such zone
+    float lowAt = 0;                        // below it the lit part stays grey: too weak to be of use
+    float noiseAt = 0;                      // the noise's place on the scale: grey up to it, colour above, so the coloured part is the signal
+    float peak = -1;                        // the measured peak on the same scale; < 0: the highest value of the bar itself
+    bool hold = true;                       // show the held peak; false for what is no level (progress, a score)
+    float mark = -1;                        // a set level (squelch, target), a line across the bar; < 0 none
+    ImVec4 colour = ImVec4(0, 0, 0, 0);     // the lit part below the zones; alpha 0: the ok colour
+    ImVec4 markColour = ImVec4(0, 0, 0, 0); // alpha 0: the warning colour
+    int ticks = 0;                          // steps of the scale drawn under the bar (3 px below it); 0 none
+    float rowH = 0;                         // levelItem: the row the bar is centred in
+    bool dim = false;                       // not live: empty
+    bool clip = false;                      // clipping now: the last segment stays red for two seconds
+};
+void levelBar(ImDrawList* dl, ImGuiID id, ImVec2 p, ImVec2 size, float frac, const LevelSpec& spec = {});   // drawn at a place, takes no room
+void levelItem(const char* id, float frac, ImVec2 size, const LevelSpec& spec = {});                       // as an item. size.x <= 0: the width left less that much; size.y <= 0: 9 px
+void levelText(const char* id, float frac, ImVec2 size, const char* text, const LevelSpec& spec = {});     // a value with its bar under it, in one box
 struct DialSpec {
     float warnAt = 0.8f, errorAt = 0.95f;   // zone edges as fractions of the scale: ok colour up to warnAt, warn up to errorAt, error above
     bool big = false;                       // the large version (S-meter): tick labels, bigger needle

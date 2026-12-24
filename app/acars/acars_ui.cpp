@@ -52,8 +52,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 17; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     snprintf(S.chans, sizeof S.chans, "%s", d.getS("acarsChans", "").c_str());
     S.thrDb = (float)d.getD("acarsThr", 8.0);
@@ -155,17 +155,17 @@ const dect2::AcarsMessage* findMsg(const dect2::AcarsTelemetry& t, uint64_t seri
 }
 
 void filterRow() {
-    ImGui::TextDisabled("Label"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Label")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(46 * gUi);
     ImGui::InputText("##acl", S.fLabel, sizeof S.fLabel);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show only blocks whose label starts with this, for example H1 or 5Z.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show only blocks whose label starts with this, for example H1 or 5Z."));
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Registration / flight"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Registration / flight")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(100 * gUi);
     ImGui::InputText("##acr", S.fReg, sizeof S.fReg);
     flowNext(12 * gUi);
-    ImGui::Checkbox("downlink only", &S.downOnly);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave out the uplinks (ground to aircraft).");
+    ImGui::Checkbox(tr("downlink only"), &S.downOnly);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Leave out the uplinks (ground to aircraft)."));
     flowEnd();   // the filters wrap in a narrow tab
 }
 
@@ -199,24 +199,24 @@ void wrappedTip(const std::string& text) {
     if (text.empty() || !ImGui::IsItemHovered()) return;
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 36.f);
-    ImGui::TextUnformatted(text.c_str());
+    ImGui::TextUnformatted(tr(text.c_str()));
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
 }
 
 void detailPane(const App& a, const dect2::AcarsMessage* m) {
-    if (!m) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Click a message to read all of it."); ImGui::PopTextWrapPos(); } return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(110 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    if (!m) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Click a message to read all of it.")); ImGui::PopTextWrapPos(); } return; }
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(110 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("time", "%s%s  %.4f MHz  %.0f dB", clock(m->wallTime).c_str(), dect2::timefmt::sfx(), m->freqHz / 1e6, m->levelDb);
     kv("aircraft", "%s%s%s", m->reg.empty() ? "-" : m->reg.c_str(), m->flightId.empty() ? "" : "  flight ", m->flightId.c_str());
-    kv("direction", "%s, mode %c, block id %c, %s", m->downlink ? "downlink" : "uplink", m->mode ? m->mode : '-', m->blockId ? m->blockId : '-', m->incomplete ? "joined, last block missing" : m->blocks > 1 ? "joined from several blocks" : m->finalBlock ? "last block" : "more blocks follow");
-    if (m->blocks > 1) kv("blocks", "%d joined into this message%s", m->blocks, m->incomplete ? " (the end did not arrive)" : "");
+    kv(N_("direction"), N_("%s, mode %c, block id %c, %s"), m->downlink ? "downlink" : "uplink", m->mode ? m->mode : '-', m->blockId ? m->blockId : '-', m->incomplete ? "joined, last block missing" : m->blocks > 1 ? "joined from several blocks" : m->finalBlock ? "last block" : "more blocks follow");
+    if (m->blocks > 1) kv("blocks", N_("%d joined into this message%s"), m->blocks, m->incomplete ? " (the end did not arrive)" : "");
     kv("label", "%s  %s", m->label.c_str(), m->labelText.empty() ? "(not in the table)" : m->labelText.c_str());
     if (!m->msgNum.empty() || m->msgSeq) kv("message", "%s%c", m->msgNum.c_str(), m->msgSeq ? m->msgSeq : ' ');
-    if (!m->sublabel.empty() || !m->mfi.empty()) kv("prefix", "%s %s", m->sublabel.c_str(), m->mfi.c_str());
-    if (m->ack) kv("ack", "%s", m->ack == '!' ? "NAK" : m->ack == '^' ? "ACK" : std::string(1, m->ack).c_str());
-    if (m->parityFixed) kv("repaired", "%d bit%s flipped", m->parityFixed, m->parityFixed == 1 ? "" : "s");
-    if (!m->decoded.empty()) { ImGui::TextDisabled("reading"); kvColumn(110 * gUi); ImGui::TextWrapped("%s", m->decoded.c_str()); }
+    if (!m->sublabel.empty() || !m->mfi.empty()) kv(N_("prefix"), "%s %s", m->sublabel.c_str(), m->mfi.c_str());
+    if (m->ack) kv(N_("ack"), "%s", m->ack == '!' ? "NAK" : m->ack == '^' ? "ACK" : std::string(1, m->ack).c_str());
+    if (m->parityFixed) kv(N_("repaired"), N_("%d bit%s flipped"), m->parityFixed, m->parityFixed == 1 ? "" : "s");
+    if (!m->decoded.empty()) { ImGui::TextDisabled(tr("reading")); kvColumn(110 * gUi); ImGui::TextWrapped("%s", m->decoded.c_str()); }
     if (m->hasPos) kv("position", "%.4f %.4f", m->lat, m->lon);
     if (!m->adsc.empty()) {
         ImGui::Spacing();
@@ -226,8 +226,8 @@ void detailPane(const App& a, const dect2::AcarsMessage* m) {
         ImGui::PopFont();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Text");
-    if (m->text.empty()) { ImGui::TextDisabled("(no text)"); return; }
+    ImGui::TextDisabled(tr("Text"));
+    if (m->text.empty()) { ImGui::TextDisabled(tr("(no text)")); return; }
     // a read-only, wrapped text box: as tall as the text (up to a cap, then it scrolls); the grip under it sets the height, remembered
     if (S.textSerial != m->serial || S.textBuf.size() != m->text.size() + 1) {
         S.textSerial = m->serial;
@@ -256,14 +256,14 @@ void messageView(App& a) {
             x.add({clock(m.wallTime), resexp::num(m.freqHz, 0), "ACARS", m.downlink ? "down" : "up", m.reg, m.downlink ? m.flightId : "", m.label, m.labelText, m.text});
         }
         resexp::saveButton(x, "acars", note, "svacars");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     const float H = ImGui::GetContentRegionAvail().y;
     const float listH = S.listH > 0 ? std::max(80.f * gUi, std::min(S.listH * gUi, H - 100.f * gUi)) : std::max(120.f * gUi, H * 0.58f);
     if (ImGui::BeginTable("##acmsg", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Reg"); ImGui::TableSetupColumn("Flight");
-        ImGui::TableSetupColumn("Label"); ImGui::TableSetupColumn("Meaning"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight"));
+        ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Meaning")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         int shown = 0;
         if (on) {
@@ -442,9 +442,9 @@ void mapSide(App& a) {
     const dect2::AcarsAircraft* c = nullptr;
     if (on) for (const auto& x : t.aircraft) if (isSel(x)) c = &x;
     if (!c) {
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Blue: ADS-C report. Amber: text report.\nGrey: older than 30 minutes."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Blue: ADS-C report. Amber: text report.\nGrey: older than 30 minutes.")); ImGui::PopTextWrapPos(); }
         ImGui::Spacing();
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Click an aircraft on the map, or here:"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Click an aircraft on the map, or here:")); ImGui::PopTextWrapPos(); }
         if (!on) return;
         int n = 0;
         for (const auto& x : t.aircraft) {
@@ -455,15 +455,15 @@ void mapSide(App& a) {
             if (ImGui::Selectable(row.c_str(), false)) S.selReg = x.reg;
             if (ImGui::BeginPopupContextItem()) { std::string rg = x.reg; while (!rg.empty() && rg[0] == '.') rg.erase(0, 1); photolinks::aircraftMenuItems(0, rg, ""); ImGui::EndPopup(); }
         }
-        if (!n) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("(no aircraft has sent a position yet)"); ImGui::PopTextWrapPos(); }
+        if (!n) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("(no aircraft has sent a position yet)")); ImGui::PopTextWrapPos(); }
         return;
     }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(84 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(84 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushStyleColor(ImGuiCol_Text, pal::heading());
     ImGui::TextUnformatted(nameOf(*c).c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    if (ImGui::SmallButton("clear")) S.selReg.clear();
+    if (ImGui::SmallButton(tr("clear"))) S.selReg.clear();
     if (c->icao) kv("ICAO", "%06X", c->icao);
     if (c->hasPos) {
         kv("position", "%.4f %.4f", c->lat, c->lon);
@@ -471,20 +471,20 @@ void mapSide(App& a) {
         {
             derivedkin::Lines L;
             if (derivedkin::lines(kinOf(*c, t.nowSec), L)) {
-                kv("speed", "%s", L.gs.c_str()); kv("track", "%s", L.track.c_str()); kv("v. rate", "%s", L.vs.c_str());
+                kv("speed", "%s", L.gs.c_str()); kv(N_("track"), "%s", L.track.c_str()); kv(N_("v. rate"), "%s", L.vs.c_str());
                 if (!L.note.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", L.note.c_str()); ImGui::PopTextWrapPos(); }
             }
         }
         kv("source", "%s", c->posKind.c_str());
-        if (c->reportSecPastHour >= 0) { const int s = (int)c->reportSecPastHour; kv("report", "at xx:%02d:%02d (minutes past the hour)", s / 60, s % 60); }
-        else if (c->reportSecOfDay >= 0) { const int s = c->reportSecOfDay; kv("report", "at %02d:%02d:%02d UTC", s / 3600, s / 60 % 60, s % 60); }
-        kv("received", "%s%s, %s ago", clock(c->posWall).c_str(), dect2::timefmt::sfx(), ago(t.nowSec, c->posTime).c_str());
-        kv("reports", "%u, track of %zu points", c->positions, c->track.size());
+        if (c->reportSecPastHour >= 0) { const int s = (int)c->reportSecPastHour; kv(N_("report"), N_("at xx:%02d:%02d (minutes past the hour)"), s / 60, s % 60); }
+        else if (c->reportSecOfDay >= 0) { const int s = c->reportSecOfDay; kv("report", N_("at %02d:%02d:%02d UTC"), s / 3600, s / 60 % 60, s % 60); }
+        kv("received", N_("%s%s, %s ago"), clock(c->posWall).c_str(), dect2::timefmt::sfx(), ago(t.nowSec, c->posTime).c_str());
+        kv("reports", N_("%u, track of %zu points"), c->positions, c->track.size());
     } else {
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no position from this aircraft yet"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no position from this aircraft yet")); ImGui::PopTextWrapPos(); }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Latest messages");
+    ImGui::TextDisabled(tr("Latest messages"));
     ImGui::BeginChild("##acmapmsg", ImVec2(0, 0), ImGuiChildFlags_Borders);
     int shown = 0;
     for (const auto& m : t.messages) {      // newest first
@@ -501,15 +501,15 @@ void mapSide(App& a) {
         ImGui::PopFont();
         ImGui::Spacing();
     }
-    if (!shown) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("none in the last %zu messages", t.messages.size()); ImGui::PopTextWrapPos(); }
+    if (!shown) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("none in the last %zu messages"), t.messages.size()); ImGui::PopTextWrapPos(); }
     ImGui::EndChild();
 }
 
 void mapView(App& a) {
     ImGui::PushTextWrapPos(0.f);
-    ImGui::TextDisabled("%s", kMapNote);
+    ImGui::TextDisabled("%s", tr(kMapNote));
     ImGui::PopTextWrapPos();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kMapTip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(kMapTip));
     const ImVec2 av = ImGui::GetContentRegionAvail();
     const float sideW = std::max(250.f * gUi, std::min(380.f * gUi, av.x * 0.3f));
     const ImVec2 size(std::max(200.f, av.x - sideW - 8 * gUi), std::max(160.f, av.y));
@@ -536,14 +536,14 @@ void aircraftView(const App& a) {
                    k.d.ok ? resexp::num(k.d.dtSec, 0) : ""});
         }
         resexp::saveButton(x, "acars_aircraft", note, "svacair");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (!ImGui::BeginTable("##acair", 12, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Registration"); ImGui::TableSetupColumn("Flight"); ImGui::TableSetupColumn("Blocks"); ImGui::TableSetupColumn("Last label");
-    ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Level dB"); ImGui::TableSetupColumn("Last heard");
-    ImGui::TableSetupColumn("Position"); ImGui::TableSetupColumn("Alt ft");
-    ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Track"); ImGui::TableSetupColumn("V/S");
+    ImGui::TableSetupColumn(tr("Registration")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Blocks")); ImGui::TableSetupColumn(tr("Last label"));
+    ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("Last heard"));
+    ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Alt ft"));
+    ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn("V/S");
     ImGui::TableHeadersRow();
     if (on) {
         for (const auto& c : t.aircraft) {
@@ -555,7 +555,7 @@ void aircraftView(const App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%.4f", c.freqHz / 1e6);
             ImGui::TableNextColumn(); if (c.levelDb > -119) { ImGui::PushStyleColor(ImGuiCol_Text, levelColour(c.levelDb)); ImGui::Text("%.0f", c.levelDb); ImGui::PopStyleColor(); } else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(t.nowSec, c.lastHeardSec).c_str());
-            ImGui::TableNextColumn(); if (c.hasPos) { ImGui::PushTextWrapPos(0); ImGui::Text("%.3f %.3f (%s ago)", c.lat, c.lon, ago(t.nowSec, c.posTime).c_str()); ImGui::PopTextWrapPos(); } else ImGui::TextUnformatted("-");
+            ImGui::TableNextColumn(); if (c.hasPos) { ImGui::PushTextWrapPos(0); ImGui::Text(tr("%.3f %.3f (%s ago)"), c.lat, c.lon, ago(t.nowSec, c.posTime).c_str()); ImGui::PopTextWrapPos(); } else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); if (c.hasPos && c.hasAlt) ImGui::Text("%d", c.altFt); else ImGui::TextUnformatted("-");
             const derivedkin::Info k = c.hasPos ? kinOf(c, t.nowSec) : derivedkin::Info();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(derivedkin::gsText(k.v).c_str()); if (ImGui::IsItemHovered() && !derivedkin::explain(k).empty()) ImGui::SetTooltip("%s", derivedkin::explain(k).c_str());
@@ -620,10 +620,10 @@ void list(App& a) {
     if (!live(a)) { kit::emptyState(a.engine.running() ? tr("Starting...") : tr("Start the receiver to see aircraft.")); return; }
     if (resultsClearButton("acars")) a.engine.acars().clearResults();
     const dect2::AcarsTelemetry& t = a.rx.acars;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %zu messages", t.aircraft.size(), t.messages.size()); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%zu aircraft, %zu messages"), t.aircraft.size(), t.messages.size()); ImGui::PopTextWrapPos(); }
     if (!ImGui::BeginTable("##acl_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Reg"); ImGui::TableSetupColumn("Flight"); ImGui::TableSetupColumn("Blocks");
+    ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Blocks"));
     ImGui::TableHeadersRow();
     for (const auto& c : t.aircraft) {
         ImGui::TableNextRow();
@@ -637,16 +637,16 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::AcarsTelemetry& t = a.rx.acars;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int act = 0;
     for (const auto& c : t.channels) act += c.active ? 1 : 0;
-    kv("tuned to", "%.4f MHz, %zu channels seen, %d active", t.centerHz / 1e6, t.channels.size(), act);
-    kv("frames", "%llu started, %llu good, %llu failed the check", (unsigned long long)t.framesStarted, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("repaired", "%llu blocks needed bit repair", (unsigned long long)t.parityFixed);
-    kv("positions", "%llu blocks with a position", (unsigned long long)t.positionsTotal);
-    kv("strongest", "%.0f dB SNR, %+.0f Hz off", t.snrDb, t.cfoHz);
+    kv(N_("tuned to"), N_("%.4f MHz, %zu channels seen, %d active"), t.centerHz / 1e6, t.channels.size(), act);
+    kv("frames", N_("%llu started, %llu good, %llu failed the check"), (unsigned long long)t.framesStarted, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv("repaired", N_("%llu blocks needed bit repair"), (unsigned long long)t.parityFixed);
+    kv("positions", N_("%llu blocks with a position"), (unsigned long long)t.positionsTotal);
+    kv(N_("strongest"), N_("%.0f dB SNR, %+.0f Hz off"), t.snrDb, t.cfoHz);
     kv("signal time", "%.1f s", t.nowSec);
-    kv("watching", "%s", S.chans[0] ? S.chans : "every carrier on the 25 kHz grid");
+    kv(N_("watching"), "%s", S.chans[0] ? S.chans : "every carrier on the 25 kHz grid");
 }
 
 void status(App& a) {
@@ -663,8 +663,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -683,24 +683,24 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 void tuner(App& a, bool& retune) {
     loadState();
     (void)a; (void)retune;
-    ImGui::TextDisabled("Channels MHz");
+    ImGui::TextDisabled(tr("Channels MHz"));
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
-    if (ImGui::InputTextWithHint("##acch", "all on the 25 kHz grid", S.chans, sizeof S.chans)) plat::prefs().setS("acarsChans", S.chans);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Watch only these channels, separated by spaces: for example 131.525 131.725 131.825.\nEmpty: every carrier in the captured band on the 25 kHz grid is found and decoded.\nEurope uses 131.525, 131.725 and 131.825, North America 131.550 and 130.025.");
+    if (ImGui::InputTextWithHint("##acch", tr("all on the 25 kHz grid"), S.chans, sizeof S.chans)) plat::prefs().setS("acarsChans", S.chans);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Watch only these channels, separated by spaces: for example 131.525 131.725 131.825.\nEmpty: every carrier in the captured band on the 25 kHz grid is found and decoded.\nEurope uses 131.525, 131.725 and 131.825, North America 131.550 and 130.025."));
 }
 
 void decoder(App& a, bool&) {
     loadState();
     (void)a;
-    ImGui::TextDisabled("Threshold"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Threshold")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(90 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     if (ImGui::SliderFloat("##acthr", &S.thrDb, 3.f, 20.f, "%.0f dB")) plat::prefs().setD("acarsThr", S.thrDb);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Carrier over noise needed to start decoding a channel. Lower finds weaker aircraft but also decodes noise.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Carrier over noise needed to start decoding a channel. Lower finds weaker aircraft but also decodes noise."));
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("simulated aircraft"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("simulated aircraft")); ImGui::PopTextWrapPos(); }
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int n = sc.modeOpt[0] > 0 ? sc.modeOpt[0] : 6;
     if (ImGui::SliderInt("##acn", &n, 1, 24, "%d aircraft")) { sc.modeOpt[0] = n; changed = true; }
@@ -711,13 +711,13 @@ void synth(App& a, bool& changed) {
     flowNext(); ImGui::TextDisabled("AM"); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
     int am = sc.modeOpt[2] > 0 ? sc.modeOpt[2] : 60;
     if (ImGui::SliderInt("##acam", &am, 10, 95, "%d %%")) { sc.modeOpt[2] = am; changed = true; }
-    flowNext(); ImGui::TextDisabled("rate"); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
+    flowNext(); ImGui::TextDisabled(tr("rate")); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
     float rate = sc.modeVal[0] > 0 ? (float)sc.modeVal[0] : 1.f;
     if (ImGui::SliderFloat("##acrate", &rate, 0.5f, 4.f, "x%.1f")) { sc.modeVal[0] = rate; changed = true; }
-    flowNext(); ImGui::TextDisabled("weak ch."); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
+    flowNext(); ImGui::TextDisabled(tr("weak ch.")); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
     float att = (float)sc.modeVal[1];
     if (ImGui::SliderFloat("##acatt", &att, 0.f, 40.f, "-%.0f dB")) { sc.modeVal[1] = att; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Extra attenuation of the last channel of the set: a weak channel next to strong ones.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Extra attenuation of the last channel of the set: a weak channel next to strong ones."));
     flowNext(); ImGui::TextDisabled("CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3);
     if (ImGui::SliderFloat("##accfo", &cfo, -3, 3, "%.2f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }

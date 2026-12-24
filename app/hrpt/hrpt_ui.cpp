@@ -45,8 +45,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.view = std::clamp((int)plat::prefs().getI("hrptView", 0), 0, kNumViews - 1);
     S.var = std::clamp((int)plat::prefs().getI("hrptVar", 0), 0, 3);
 }
@@ -54,10 +54,10 @@ void loadState() {
 bool live(const App& a) { return a.engine.running() && a.rx.standard == 65; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void composeLine(const HrptLine* l, int view, uint32_t* px) {
@@ -125,14 +125,14 @@ void tab(App& a) {
     if (on) update(t);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##hrview", &S.view, kViews, kNumViews)) { plat::prefs().setI("hrptView", S.view); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Colour: near infrared (2) as red, visible (1) as green and the inverted thermal channel 4 as blue.\nA channel alone is shown in grey.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Colour: near infrared (2) as red, visible (1) as green and the inverted thermal channel 4 as blue.\nA channel alone is shown in grey."));
     flowNext(8 * gUi);
-    if (ImGui::Button("Save PNG")) savePng(t);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The picture as shown, at full size, in <data folder>/hrpt/");
+    if (ImGui::Button(tr("Save PNG"))) savePng(t);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The picture as shown, at full size, in <data folder>/hrpt/"));
     flowNext(5 * gUi);
     if (runningButton(a, tr("New picture"))) { a.engine.hrpt().clearImage(); S.msg.clear(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Follow", &S.follow);
+    ImGui::Checkbox(tr("Follow"), &S.follow);
     flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     const HrptImage* im = on ? t.image.get() : nullptr;
@@ -159,7 +159,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const HrptTelemetry& t = a.rx.hrpt;
     if (!ImGui::BeginTable("##hrl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
-    ImGui::TableSetupColumn("Packets", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Count");
+    ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Count"));
     static const char* const kNames[4] = {"AVHRR, channel 3A (APID 103)", "AVHRR, channel 3B (APID 104)", "NOAA minor frames", "other packets"};
     for (int c = 0; c < 4; c++) {
         const uint64_t n = t.apidPackets[c];
@@ -169,7 +169,7 @@ void list(App& a) {
     }
     for (int v = 0; v < 64; v++) {
         if (!t.vcidFrames[v]) continue;
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("virtual channel %d (frames)", v);
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(tr("virtual channel %d (frames)"), v);
         ImGui::TableNextColumn(); ImGui::TextDisabled("%llu", (unsigned long long)t.vcidFrames[v]);
     }
     ImGui::EndTable();
@@ -182,7 +182,7 @@ void receiver(App& a) {
     kvRow(a, "variant", "%s at %.0f ksym/s (setting: %s)", dect2::hrptVarName(t.variant), t.symbolRate / 1e3, dect2::hrptVarName(t.varSetting));
     kvRow(a, "carrier", "offset %+.2f kHz, lock %.2f, symbol SNR %.1f dB", t.cfoHz / 1e3, t.carrierLock, t.snrDb);
     kvRow(a, "symbol clock", "%+.0f ppm", t.clockPpm);
-    if (t.rotation >= 0) kvRow(a, "ambiguity", "%d", t.rotation);
+    if (t.rotation >= 0) kvRow(a, N_("ambiguity"), "%d", t.rotation);
     kvRow(a, "frames", "%llu good, %llu failed, %llu bytes corrected, %llu sync words%s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad,
           (unsigned long long)t.rsCorrected, (unsigned long long)t.asmHits, t.frameLock ? ", in sync" : "");
     if (t.scid >= 0) kvRow(a, "VCDU", "spacecraft %d, virtual channel %d, counter %u", t.scid, t.vcid, t.vcduCounter);
@@ -219,7 +219,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::hrptSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -236,7 +236,7 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     int n = 0;
     const dect2::HrptPreset* p = dect2::hrptPresets(n);
@@ -250,28 +250,28 @@ void tuner(App& a, bool& retune) {
             }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Active now: MetOp-B and MetOp-C (AHRPT 1701.3 MHz) and the FY-3 satellites (check each one's frequency).\n"
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Active now: MetOp-B and MetOp-C (AHRPT 1701.3 MHz) and the FY-3 satellites (check each one's frequency).\n"
                                                   "NOAA-15, -18 and -19 are retired: their HRPT is gone from the air, the NOAA entries are for old recordings.\n"
-                                                  "Expect Doppler of up to +-40 kHz; the receiver follows it.");
+                                                  "Expect Doppler of up to +-40 kHz; the receiver follows it."));
     flowNext(8 * gUi);
-    ImGui::TextDisabled("Variant");
+    ImGui::TextDisabled(tr("Variant"));
     sameLineIf(150 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##hrv", &S.var, kVars, 4)) { plat::prefs().setI("hrptVar", S.var); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic tries MetOp, then FY-3, and the retired NOAA HRPT only now and then, until frames decode.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Automatic tries MetOp, then FY-3, and the retired NOAA HRPT only now and then, until frames decode."));
     flowEnd();
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("variant");
+    ImGui::TextDisabled(tr("variant"));
     flowNext(); ImGui::SetNextItemWidth(190 * gUi);
     static const char* const kM[] = {"MetOp AHRPT", "FY-3 AHRPT", "NOAA HRPT"};
     int m = sc.modeOpt[0] == 2 ? 1 : sc.modeOpt[0] == 3 ? 2 : 0;
     if (ImGui::Combo("##hrsm", &m, kM, 3)) { sc.modeOpt[0] = m == 1 ? 2 : m == 2 ? 3 : 1; changed = true; }
     flowNext();
     bool b = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("Channel 3B (APID 104)", &b)) { sc.modeOpt[1] = b ? 1 : 0; changed = true; }
+    if (ImGui::Checkbox(tr("Channel 3B (APID 104)"), &b)) { sc.modeOpt[1] = b ? 1 : 0; changed = true; }
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

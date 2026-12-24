@@ -134,6 +134,33 @@ static void testScenes() {
     printf("autogain_v2: %d scenes, mean final SNR improvement %.2f dB over the old loop\n", n, sumGain / n);
 }
 
+// A weak FM station in a band full of strong ones, an SDRplay started at a low gain (#723): single transforms of stations that move with their sound
+// passed for intermodulation and ended the quick search after two gains, and the climb then waited for a signal it could not see at that gain.
+static void testWeakBesideFmBand() {
+    for (double start : {39.0, 70.0}) for (uint32_t seed : {1u, 2u, 3u, 4u, 5u}) {
+        Scene sc = {"weak FM station", "sdrplay", 6, 98e6, 200e3, 8e6, 0, -104, {{-3.1e6, -75}, {-2.2e6, -72}, {-1.4e6, -78}, {1.0e6, -74}, {1.9e6, -76}, {2.7e6, -73}, {3.3e6, -77}}, 3, 14, -1, start};
+        const RadioProfile rp = prof(sc.radio);
+        const ModeTarget tg = modeTargetFor(sc.std_, sc.bw, sc.rate, sc.freqHz);
+        SimRadio sim(rp, start);
+        setup(sim, sc);
+        sim.frameSec = 0.1; sim.blockWidthHz = 150e3; sim.seed = 1000 + seed;
+        AutoGainController c;
+        AgSettings st; st.mode = AgMode::Auto; st.v2 = true;
+        c.configure(rp, tg, st);
+        double now = 0;
+        c.start(now, sim.live.totalDb, false, &sim.live);
+        run(c, sim, now, 90);
+        SimRadio fin(rp, c.current().totalDb, false);
+        setup(fin, sc);
+        fin.jitterDb = 0; fin.live = c.current(); fin.adc();
+        double bg = 0;
+        const double best = bestOf(sc, &bg), got = fin.snrDb();
+        printf("weak FM station, start %.0f dB: gain %.1f, SNR %.1f dB (best %.1f at %.1f)\n", start, c.current().totalDb, got, best, bg);
+        CHECK(got > best - 1.5, "start %.0f seed %u: SNR %.1f dB, %.1f dB is there at %.0f dB of gain; %s", start, seed, got, best, bg, c.status().c_str());
+        if (!(got > best - 1.5)) for (const auto& ev : c.log()) printf("    %6.1f s: %.1f -> %.1f dB: %s\n", ev.t, ev.fromDb, ev.toDb, ev.why.c_str());
+    }
+}
+
 // -grid: a map of old / new / best over radios, signal levels and neighbour levels (used to choose and tune the scenes)
 static void grid() {
     printf("%-10s %5s %6s | %7s %7s %7s %7s | %5s %5s %5s | clip  probe%%\n", "radio", "sig", "blk", "old", "new", "(avg)", "best", "old", "new", "best");
@@ -428,6 +455,7 @@ int main(int argc, char** argv) {
     testMeter();
     testCalibration();
     testScenes();
+    testWeakBesideFmBand();
     testCalibratedUnit();
     testBehaviour();
     testNoHunting();

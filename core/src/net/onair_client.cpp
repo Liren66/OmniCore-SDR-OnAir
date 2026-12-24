@@ -8,6 +8,7 @@
 #include "ws_client.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/common/thread_name.h"
+#include "dect2/net/api_policy.h"
 #include "dect2/net/net_proto.h"
 #include <algorithm>
 #include <chrono>
@@ -36,6 +37,23 @@ bool parseSpectrum(const unsigned char* p, size_t n, SpecFrame& out) {
     return bins > 0;
 }
 
+bool parseLevel(const std::string& json, float& rmsDbfs, float& peak, float& clipFraction) {
+    auto num = [&](const char* key, float& v) {
+        const size_t p = json.find(key);
+        if (p == std::string::npos) return false;
+        const char* s = json.c_str() + p + std::strlen(key);
+        char* e = nullptr;
+        const double x = std::strtod(s, &e);
+        if (e == s || !std::isfinite(x)) return false;   // null: the server has no level yet
+        v = (float)x;
+        return true;
+    };
+    float r = 0, pk = 0, cl = 0;
+    if (!num("\"rmsDbfs\":", r) || !num("\"peak\":", pk) || !num("\"clipFraction\":", cl)) return false;
+    rmsDbfs = r; peak = pk; clipFraction = cl;
+    return true;
+}
+
 bool parseStatus(const std::string& json, Status& out) {
     std::map<std::string, JsonVal> j;
     if (!parseFlatJson(json, j)) return false;
@@ -45,7 +63,7 @@ bool parseStatus(const std::string& json, Status& out) {
     auto r = j.find("running");
     s.running = r != j.end() && r->second.kind == JsonVal::Bool && r->second.b;
     double fam = -1;
-    num("frequencyHz", s.freqHz); num("sampleRateHz", s.rateHz); num("gainDb", s.gainDb); num("family", fam);
+    num("frequencyHz", s.freqHz); num("sampleRateHz", s.rateHz); num("gainDb", s.gainDb); num("family", fam); num("radioSeq", s.radioSeq);
     s.family = (int)fam;
     str("sub", s.sub); str("mode", s.mode); str("device", s.device); str("error", s.error);
     s.valid = j.count("family") > 0;
@@ -237,7 +255,9 @@ void OnAirClient::setMode(int family, const std::string& sub) {
     queue("/api/v1/mode", b + "}");
 }
 void OnAirClient::setGain(double db) { char b[64]; std::snprintf(b, sizeof b, "{\"db\":%.1f}", db); queue("/api/v1/gain", b); }
-void OnAirClient::setSampleRate(double hz) { char b[64]; std::snprintf(b, sizeof b, "{\"hz\":%.0f}", hz); queue("/api/v1/samplerate", b); }
+void OnAirClient::setSampleRate(double hz) {
+    if (sentRate_.exchange(hz) == hz) return;   // the server stops and starts its radio for every one it gets
+    char b[64]; std::snprintf(b, sizeof b, "{\"hz\":%.0f}", hz); queue("/api/v1/samplerate", b); }
 void OnAirClient::watchJobs(bool on) { if (on && !jobsWatch_.exchange(true)) cmdCv_.notify_all(); else if (!on) jobsWatch_ = false; }
 bool OnAirClient::jobs(std::string& json, uint64_t lastSeq, uint64_t& seq) const {
     std::lock_guard<std::mutex> lk(jobsMu_);
@@ -260,6 +280,24 @@ bool OnAirClient::takeJobResult(std::string& json) {
     return true;
 }
 void OnAirClient::run(bool on) { queue(on ? "/api/v1/start" : "/api/v1/stop", "{}"); }
+void OnAirClient::setDevice(int index) { queue("/api/v1/start", "{\"device\":" + std::to_string(index) + "}"); }
+bool OnAirClient::radio(RadioInfo& out, uint64_t lastSeq, uint64_t& seq) const {
+    std::lock_guard<std::mutex> lk(radioMu_);
+    if (!radioFresh_ || radioCount_ <= lastSeq) return false;
+    out = radio_;
+    seq = radioCount_;
+    return true;
+}
+void OnAirClient::setRadio(const std::string& key, const std::string& value) {
+    {
+        std::lock_guard<std::mutex> lk(cmdMu_);
+        radioTodo_[key] = value;
+        pending_[5] = {"/api/v1/radio", std::string()};   // the body is written when it is sent
+        std::lock_guard<std::mutex> lr(radioMu_);
+        radioFresh_ = false;
+    }
+    cmdCv_.notify_all();
+}
 void OnAirClient::setAudio(bool on, float volume) {
     audioOn_ = on;
     volume_ = std::max(0.f, std::min(1.f, volume));
@@ -341,15 +379,24 @@ void OnAirClient::wsLoop() {
 void OnAirClient::cmdLoop() {
     auto nextStatus = std::chrono::steady_clock::now();
     auto nextJobs = nextStatus;
+    double haveRadio = -1;   // the radioSeq whose settings are here
     while (!quit_) {
         std::map<int, std::pair<std::string, std::string>> todo;
+        std::map<std::string, std::string> radioTodo;
         {
             std::unique_lock<std::mutex> lk(cmdMu_);
             cmdCv_.wait_until(lk, nextStatus, [&] { return quit_.load() || !pending_.empty(); });
             todo.swap(pending_);
+            radioTodo.swap(radioTodo_);
         }
         if (quit_) break;
         bool jobsTouched = false;
+        if (auto it = todo.find(5); it != todo.end()) {
+            std::string b;
+            for (const auto& kv : radioTodo) b += (b.empty() ? "{" : ",") + apipol::jsonString(kv.first) + ":" + apipol::jsonString(kv.second);
+            it->second.second = b + "}";
+            haveRadio = -1;   // asked for again below: what the server made of it
+        }
         for (const auto& kv : todo) {
             int code = 0;
             std::string body, err;
@@ -364,6 +411,7 @@ void OnAirClient::cmdLoop() {
             }
             if (!ok) setError(err);
             else if (code != 200) setError(statusText(code, body));
+            if ((!ok || code != 200) && kv.first == 2) sentRate_ = -1;   // the server does not have this rate: the next call sends it again
         }
         if (jobsWatch_ && (jobsTouched || std::chrono::steady_clock::now() >= nextJobs)) {
             int code = 0;
@@ -379,8 +427,24 @@ void OnAirClient::cmdLoop() {
             std::string body, err;
             onairc::Status st;
             if (http(host_, port_, token_, "GET", "/api/v1/status", "", kCmdMs, code, body, err) && code == 200 && onairc::parseStatus(body, st)) {
-                std::lock_guard<std::mutex> lk(stMu_);
-                status_ = st;
+                { std::lock_guard<std::mutex> lk(stMu_); status_ = st; }
+                RadioInfo ri;
+                if (st.radioSeq >= 0 && st.radioSeq != haveRadio && http(host_, port_, token_, "GET", "/api/v1/radio", "", kCmdMs, code, body, err) && code == 200 && parseRadioInfo(body, ri)) {
+                    std::lock_guard<std::mutex> lk(cmdMu_);
+                    if (radioTodo_.empty()) {   // else it is older than what the user has set since
+                        std::lock_guard<std::mutex> lr(radioMu_);
+                        radio_ = std::move(ri);
+                        radioCount_++;
+                        radioFresh_ = true;
+                        haveRadio = st.radioSeq;
+                    }
+                }
+            }
+            // the level at the server's ADC: the spectrum frames of the stream carry none, the JSON spectrum does (its fewest bins are asked for)
+            float rms = 0, peak = 0, clip = 0;
+            if (http(host_, port_, token_, "GET", "/api/v1/spectrum?bins=16", "", kCmdMs, code, body, err) && code == 200 && onairc::parseLevel(body, rms, peak, clip)) {
+                std::lock_guard<std::mutex> lk(specMu_);
+                spec_.stats.rmsDbfs = rms; spec_.stats.peak = peak; spec_.stats.clipFraction = clip;
             }
             nextStatus = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         }

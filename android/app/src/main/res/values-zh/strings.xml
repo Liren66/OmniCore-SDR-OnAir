@@ -30,6 +30,8 @@
     <string name="open_driver">打开驱动</string>
     <string name="driver_missing">未安装驱动应用。</string>
     <string name="sdrpp_hint">以服务器方式运行的 SDR++（sdrpp --server，默认端口 5259）。一次只接受一个客户端：请先关闭其他客户端。</string>
+    <string name="hl2_hint">本网络中的 Hermes Lite 2（HPSDR 协议 1，UDP 端口 1024）。请填写电台自身的 IP 地址，并关闭正在使用它的其他程序。</string>
+    <string name="tci_hint">电脑上的 TCI 服务器（ExpertSDR3 等，默认端口 50001）。仅接收。</string>
     <string name="choose_file">选择 IQ 文件</string>
     <string name="no_file">未选择文件</string>
     <string name="file_format">格式</string>
@@ -185,7 +187,7 @@
     <string name="tuning_centre_setting">居中调谐</string>
     <string name="tuning_centre_help">开：视图跟随频率，拖动即调谐。关（常规）：视图不动，标记在其中移动。</string>
     <string name="tap_steps_setting">点按按步进调谐</string>
-    <string name="tap_steps_help">开：点按频谱时调谐到 − 和 + 按钮步进的最近整数倍。拖动仍可自由调谐。</string>
+    <string name="tap_steps_help">开：点按频谱以及 − 和 + 按钮都会调谐到步进的整数倍（步进 5 kHz 时：1000、1005、1010）。拖动仍可自由调谐。</string>
     <string name="reduce_motion">减少动画</string>
     <string name="reduce_motion_help">不使用动画。系统的“移除动画”效果相同。</string>
     <string name="map_tiles">在线地图图块</string>
@@ -249,6 +251,7 @@
     <string name="drm_no_slide">尚未收到图片。电台发送幻灯片后会显示在这里。</string>
     <string name="drm_no_journaline">尚未收到 Journaline 页面，可能需要一两分钟。</string>
     <string name="drm_back">返回</string>
+    <string name="drm_signalled">电台已宣告   ● %1$s</string>
     <string name="drm_services">服务</string>
     <string name="speak_decodes">朗读新的解码</string>
     <string name="speak_decodes_help">TalkBack 会朗读每条新消息或解码，每隔几秒最多一次。</string>
@@ -373,4 +376,10 @@
     <string name="spy_rate">IQ 流采样率</string>
     <string name="spy_rate_next">IQ 流采样率（下次启动）</string>
     <string name="spy_rate_actual">当前 IQ 流采样率</string>
+    <string name="drm_bws">广播网站</string>
+    <string name="drm_bws_open">打开离线网站</string>
+    <string name="drm_bws_waiting">等待接收网页</string>
+    <string name="drm_bws_home">首页</string>
+    <string name="drm_bws_close">关闭</string>
+    <string name="drm_bws_files">已接收 %1$d 个文件</string>
 </resources>

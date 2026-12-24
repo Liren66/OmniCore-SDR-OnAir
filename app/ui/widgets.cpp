@@ -6,8 +6,10 @@
 #include "../app.h"
 #include "typography.h"
 #include "touch.h"
+#include "kit/kit.h"
 #include "command_palette.h"
 #include "imgui_internal.h"
+#include "kit/anim.h"
 #include "window_fit.h"
 #include "input_map.h"
 
@@ -207,7 +209,9 @@ bool pillButton(const char* label, bool selected, float padX) {
     const bool clicked = ImGui::InvisibleButton("##pill", sz);
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 bg = selected ? pal::remap(IM_COL32(52, 92, 108, 255)) : hov ? IM_COL32(46, 56, 68, 255) : IM_COL32(30, 35, 42, 255);
+    const ImGuiID id = ImGui::GetItemID();
+    const ImU32 rest = ImGui::ColorConvertFloat4ToU32(anim::colour(id, ImGui::ColorConvertU32ToFloat4(selected ? pal::remap(IM_COL32(52, 92, 108, 255)) : IM_COL32(30, 35, 42, 255))));
+    const ImU32 bg = anim::controlCol(id, rest, hov && !selected ? IM_COL32(46, 56, 68, 255) : rest, hov);
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), bg);
     dl->AddText(ImVec2(p.x + padX, p.y + (sz.y - ts.y) * 0.5f), selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(176, 184, 194, 255), label);
     ImGui::PopID();
@@ -332,8 +336,8 @@ void pathText(const std::string& path) {
         }
         s = "..." + s.substr(i);
     }
-    ImGui::TextDisabled("%s", s.c_str());
-    if (s != path && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.c_str());
+    ImGui::TextDisabled("%s", tr(s.c_str()));
+    if (s != path && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(path.c_str()));
 }
 
 std::string fitCaption(const std::string& s, float w) {
@@ -345,10 +349,10 @@ std::string fitCaption(const std::string& s, float w) {
 
 void captionFit(float w, const char* fmt, ...) {
     char b[256];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
     const std::string c = fitCaption(b, w);
-    ImGui::TextDisabled("%s", c.c_str());
-    if (c != b && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", b);
+    ImGui::TextDisabled("%s", tr(c.c_str()));
+    if (c != b && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(b));
 }
 
 void kvColumn(float col) {
@@ -368,18 +372,14 @@ float tagAt(ImDrawList* dl, ImVec2 pos, const char* text, ImU32 bg, ImU32 fg) {
     return w;
 }
 
-void gaugePill(float width, float frac, ImU32 fill, const char* text) {
-    width = std::max(width, ImGui::CalcTextSize(text).x + 10 * gUi);   // never narrower than its text (a large display scale)
-    const float h = ImGui::GetFrameHeight() - 2;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    p.y += 1;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg));
-    frac = std::min(1.f, std::max(0.f, frac));
-    if (frac > 0.02f) dl->AddRectFilled(p, ImVec2(p.x + std::max(1.f, width * frac), p.y + h), pal::remap(fill));
-    const ImVec2 ts = ImGui::CalcTextSize(text);
-    dl->AddText(ImVec2(p.x + (width - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), IM_COL32(240, 244, 248, 255), text);
-    ImGui::Dummy(ImVec2(width, h));
+void gaugePill(float width, float frac, ImU32 fill, const char* text, bool level) {
+    kit::LevelSpec sp;
+    sp.hold = level;
+    sp.colour = ImGui::ColorConvertU32ToFloat4(pal::remap(fill));
+    const ImVec2 q = ImGui::GetCursorPos();   // the bar keeps its movement by its place in the window
+    char id[40];
+    snprintf(id, sizeof id, "##gp%d_%d", (int)q.x, (int)q.y);
+    kit::levelText(id, frac, ImVec2(width, ImGui::GetFrameHeight() - 2), text, sp);
 }
 
 void lamp(const char* label, int state /*0 grey 1 green 2 amber 3 red*/, int icon) {
@@ -390,8 +390,11 @@ void lamp(const char* label, int state /*0 grey 1 green 2 amber 3 red*/, int ico
     const ImU32 cu = ImGui::ColorConvertFloat4ToU32(c);
     (void)icon;
     const float sq = 7.f, cy = p.y + ImGui::GetTextLineHeight() * 0.5f;
-    if (state) dl->AddRectFilled(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), cu);
-    else dl->AddRect(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), cu);
+    const ImVec2 at(p.x - ImGui::GetWindowPos().x + ImGui::GetScrollX(), p.y - ImGui::GetWindowPos().y + ImGui::GetScrollY());   // two lamps of one name are two lamps
+    const ImGuiID id = ImHashData(&at, sizeof at, ImGui::GetID(label));
+    const ImU32 fill = ImGui::ColorConvertFloat4ToU32(anim::colour(id, state ? c : ImVec4(c.x, c.y, c.z, 0.f), 0.25f));   // a lamp comes on and goes out softly
+    if (fill & IM_COL32_A_MASK) dl->AddRectFilled(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), fill);
+    if (!state) dl->AddRect(ImVec2(p.x + 1, cy - sq * 0.5f), ImVec2(p.x + 1 + sq, cy + sq * 0.5f), cu);
     ImGui::Dummy(ImVec2(sq + 5, ImGui::GetTextLineHeight()));
     ImGui::SameLine(0, 0);
     ImGui::TextDisabled("%s", tr(label));
@@ -562,7 +565,7 @@ void lossTooltip(const SampleLoss& l) {
         case OverflowCause::Starting: why = tr("The last one: while the receiver was starting or retuning (it builds its tables on the first blocks). Once is normal."); break;
         default: break;
         }
-        ImGui::TextDisabled("%s", why);
+        ImGui::TextDisabled("%s", tr(why));
         ImGui::Spacing();
         ImGui::Text(tr("Receiver load: %.0f%% of real time"), l.loadPct);
         ImGui::TextDisabled("%s", tr("Processing time of a block versus its duration, on the sample thread. Near 100% the receiver is just keeping up. High load and lost samples are separate: load can be high with every sample kept, and samples can be lost while load is low."));
@@ -605,6 +608,6 @@ bool listenControls(App& a, bool& on, const char* prefKey, const char* id, const
     snprintf(lbl, sizeof lbl, "%s##%s", tr("Listen"), id);
     const bool changed = ImGui::Checkbox(lbl, &on);
     if (changed) plat::prefs().setB(prefKey, on);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     return changed;
 }

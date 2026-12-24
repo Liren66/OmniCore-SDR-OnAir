@@ -169,6 +169,8 @@ const std::vector<Proto>& protos() {
         {{"Somfy RTS remote (433.42 MHz)", "somfy_rts.c", "Remote", false}, OokPcm, {604, 604, 10000, 3000, 0, 0}, decSomfyRts},
         // 4.9 (ism_dec_secplus.cpp)
         {{"Security+ 2.0 garage door remotes (310 / 315 / 390 MHz)", "secplus_v2.c", "Remote", false}, OokPcm, {230, 230, 10000, 7400, 0, 40}, decSecplusV2},
+        // 5.6 (ism_dec_emax.cpp)
+        {{"Emax W6 weather stations (Altronics, Optex, Infactory, Otio, TechniSat, LaCrosse WS6262)", "emax.c", "Weather", true}, FskPcm, {88, 88, 9000, 0, 0, 0}, decEmax},
     };
     return p;
 }

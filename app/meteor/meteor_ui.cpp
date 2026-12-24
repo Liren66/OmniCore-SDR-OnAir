@@ -59,8 +59,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.view = std::clamp((int)plat::prefs().getI("meteorView", 0), 0, kNumViews - 1);
     S.mod = std::clamp((int)plat::prefs().getI("meteorMod", 0), 0, 3);
     S.enh = std::clamp((int)plat::prefs().getI("meteorEnh", 0), 0, 3);
@@ -71,10 +71,10 @@ void loadState() {
 bool live(const App& a) { return a.rx.standard == 60; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool hasCh(const MeteorImage& im, int c) { return im.packets[(size_t)c] > 0; }
@@ -197,23 +197,23 @@ void tab(App& a) {
     }
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##metview", &S.view, kViews, kNumViews)) { plat::prefs().setI("meteorView", S.view); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Colour: channels 1, 2 and 3 as red, green and blue by day, 1, 2 and 5 (infrared) at night;\n"
-                                                  "automatic picks from the channels the satellite sends. A channel alone is shown in grey.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Colour: channels 1, 2 and 3 as red, green and blue by day, 1, 2 and 5 (infrared) at night;\n"
+                                                  "automatic picks from the channels the satellite sends. A channel alone is shown in grey."));
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(130 * gUi);
     if (comboTr("##metenh", &S.enh, {N_("As received"), N_("Contrast stretch"), N_("Thermal colours"), N_("Stretch + brighten")})) { plat::prefs().setI("meteorEnh", S.enh); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enhancement of the picture (saved PNGs too). Contrast stretch: each channel's own 2-98 %% range to the full range.\nThermal colours colour a single (infrared) channel by temperature; pick a Channel view for it.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Enhancement of the picture (saved PNGs too). Contrast stretch: each channel's own 2-98 %% range to the full range.\nThermal colours colour a single (infrared) channel by temperature; pick a Channel view for it."));
     flowNext(8 * gUi);
-    if (ImGui::Button("Save PNG")) savePng(t);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The picture as shown, at full size, in <data folder>/meteor/");
+    if (ImGui::Button(tr("Save PNG"))) savePng(t);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The picture as shown, at full size, in <data folder>/meteor/"));
     flowNext(5 * gUi);
     if (runningButton(a, tr("New picture"))) { a.engine.meteor().clearImage(); S.msg.clear(); }
     flowNext(8 * gUi);
-    if (ImGui::Checkbox("Auto-save", &S.autoSave)) { plat::prefs().setB("meteorAutoSave", S.autoSave); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the picture as a PNG when no new lines have come for 90 seconds (the pass is over)");
+    if (ImGui::Checkbox(tr("Auto-save"), &S.autoSave)) { plat::prefs().setB("meteorAutoSave", S.autoSave); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Save the picture as a PNG when no new lines have come for 90 seconds (the pass is over)"));
     flowNext(8 * gUi);
-    ImGui::Checkbox("Follow", &S.follow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the newest lines in view while the picture grows");
+    ImGui::Checkbox(tr("Follow"), &S.follow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Keep the newest lines in view while the picture grows"));
     flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     meteorPassPanel(a);   // pass reports (meteor_pass_ui.cpp)
@@ -244,15 +244,15 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const MeteorTelemetry& t = a.rx.meteor;
     if (!ImGui::BeginTable("##metl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
-    ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Packets");
+    ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Packets"));
     for (int c = 0; c < 6; c++) {
         const uint64_t n = t.apidPackets[c];
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        if (n) ImGui::Text("Channel %d (APID %d)", c + 1, 64 + c); else ImGui::TextDisabled("Channel %d (APID %d)", c + 1, 64 + c);
+        if (n) ImGui::Text(tr("Channel %d (APID %d)"), c + 1, 64 + c); else ImGui::TextDisabled(tr("Channel %d (APID %d)"), c + 1, 64 + c);
         ImGui::TableNextColumn(); ImGui::TextDisabled("%llu", (unsigned long long)n);
     }
-    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("Telemetry (APID 70)"); ImGui::TableNextColumn(); ImGui::TextDisabled("%llu", (unsigned long long)t.apidPackets[6]);
+    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(tr("Telemetry (APID 70)")); ImGui::TableNextColumn(); ImGui::TextDisabled("%llu", (unsigned long long)t.apidPackets[6]);
     ImGui::EndTable();
 }
 
@@ -263,7 +263,7 @@ void receiver(App& a) {
     kvRow(a, "modulation", "%s at %.0f ksym/s (setting: %s)", dect2::meteorModName(t.modulation), t.symbolRate / 1e3, dect2::meteorModName(t.modSetting));
     kvRow(a, "carrier", "offset %+.2f kHz, lock %.2f, symbol SNR %.1f dB", t.cfoHz / 1e3, t.carrierLock, t.snrDb);
     kvRow(a, "symbol clock", "%+.0f ppm", t.clockPpm);
-    if (t.rotation >= 0) kvRow(a, "phase ambiguity", "%d%s", t.rotation & 7, t.rotation >= 8 ? ", half a symbol late" : "");
+    if (t.rotation >= 0) kvRow(a, N_("phase ambiguity"), "%d%s", t.rotation & 7, t.rotation >= 8 ? ", half a symbol late" : "");
     kvRow(a, "frames", "%llu good, %llu failed RS, %llu bytes corrected, %llu sync words%s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad,
           (unsigned long long)t.rsCorrected, (unsigned long long)t.asmHits, t.frameLock ? ", in sync" : "");
     if (t.scid >= 0) kvRow(a, "VCDU", "spacecraft %d, virtual channel %d, counter %u", t.scid, t.vcid, t.vcduCounter);
@@ -301,7 +301,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::meteorSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -374,7 +374,7 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     int n = 0;
     const dect2::MeteorPreset* p = dect2::meteorPresets(n);
@@ -384,27 +384,27 @@ void tuner(App& a, bool& retune) {
         for (int i = 0; i < n; i++) if (ImGui::Selectable(p[i].label, std::fabs(a.freqMhz - p[i].mhz) < 0.0005)) { tuneFreq(a, p[i].mhz); retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Meteor-M N2-3 and N2-4 send LRPT on 137.900 or 137.100 MHz (which one changes; check a current list).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Meteor-M N2-3 and N2-4 send LRPT on 137.900 or 137.100 MHz (which one changes; check a current list)."));
     flowNext(8 * gUi);
-    ImGui::TextDisabled("Modulation");
+    ImGui::TextDisabled(tr("Modulation"));
     sameLineIf(150 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##metm", &S.mod, kMods, 4)) { plat::prefs().setI("meteorMod", S.mod); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic tries OQPSK 72k (N2-3, N2-4), then QPSK 72k, then the interleaved 80k mode, until frames decode.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Automatic tries OQPSK 72k (N2-3, N2-4), then QPSK 72k, then the interleaved 80k mode, until frames decode."));
     flowEnd();
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("modulation");
+    ImGui::TextDisabled(tr("modulation"));
     flowNext(); ImGui::SetNextItemWidth(170 * gUi);
     static const char* const kM[] = {"OQPSK 72k", "QPSK 72k", "OQPSK 80k interleaved"};
     int m = sc.modeOpt[0] == 2 ? 1 : sc.modeOpt[0] == 3 ? 2 : 0;
     if (ImGui::Combo("##metsm", &m, kM, 3)) { sc.modeOpt[0] = m == 1 ? 2 : m == 2 ? 3 : 1; changed = true; }
     flowNext();
     bool night = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("Night channels", &night)) { sc.modeOpt[1] = night ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channels 1, 2 and 5 instead of 1, 2 and 3");
+    if (ImGui::Checkbox(tr("Night channels"), &night)) { sc.modeOpt[1] = night ? 1 : 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channels 1, 2 and 5 instead of 1, 2 and 3"));
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

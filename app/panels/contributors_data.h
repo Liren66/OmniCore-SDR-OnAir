@@ -31,6 +31,7 @@ inline constexpr ContribEntry kContribs[] = {
     {"Curium-3391", "https://github.com/Curium-3391", "fix", "Stable layout of the FM live status readout", "FM", "#366"},
     {"datosg", "https://github.com/datosg", "pull request", "Tektronix RSA306, Signal Hound and IQ stream receivers; Spectran V6 ECO fixes", "area:Radios", "#538, #557, #728, #766"},
     {"Debegege", "https://github.com/Debegege", "bug report", "DVB-T with a Pluto on Windows 11, 0.2.3 crash, spectrum height question", "DVB", "#18, #59, #91"},
+    {"Delta154", "https://github.com/DeltaILS154", "translation", "Russian translation reviewed and extended", "area:Languages", "#1029"},
     {"DG9BFC", "https://github.com/DG9BFC", "idea", "Pop-out player and DVB-S range requests", "DVB-S/S2", "#20, #30, #93"},
     {"DG9BFC", "https://github.com/DG9BFC", "testing", "Pluto over network and USB tests, network radio and buffer requests", "area:Network radios", "#18, #28, #96, #97"},
     {"dhihacker", "https://github.com/dhihacker", "bug report", "Maldives ISDB-T and DVB-T/T2 8 MHz Pluto reports", "ISDB-T; DVB", "#50, #54, #96"},

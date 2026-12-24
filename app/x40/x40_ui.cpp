@@ -5,6 +5,7 @@
 #include "app.h"
 #include "../panels/automation_internal.h"
 #include "dect2/common/diag.h"
+#include "ui/kit/kit.h"
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
 #include "dect2/x40/x40_rx.h"
@@ -130,7 +131,7 @@ void ssbLimitTable(const App& a, bool on) {
         else {
             char m[48];
             snprintf(m, sizeof m, rd[i].floorOnly ? tr("under -%.0f dB") : tr("-%.1f dB"), rd[i].depthDb);
-            ImGui::TextUnformatted(m);
+            ImGui::TextUnformatted(tr(m));
         }
         ImGui::TableSetColumnIndex(3);
         if (!on || !r.checked) ImGui::TextDisabled("%s", "-");
@@ -262,7 +263,7 @@ template <int V> void tab(App& a) {
 template <int V> void receiver(App& a) {
     if (!live<V>(a)) { ImGui::TextDisabled("%s", tr(a.engine.running() ? "starting" : "stopped")); return; }
     const X40Telemetry& t = a.rx.x40;
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     char b[160];
     kv(N_("state"), t.headline);
     snprintf(b, sizeof b, "%llu good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad); kv(N_("frames"), b);
@@ -287,8 +288,12 @@ void stlControls() {
     const float pk = c.peakDbfs.load(), rms = c.rmsDbfs.load();
     ImGui::TextDisabled("%s", tr("Sound level"));
     char b[48];
-    snprintf(b, sizeof b, "%.0f dBFS", pk); ImGui::ProgressBar(std::min(1.f, std::max(0.f, (pk + 60.f) / 60.f)), ImVec2(-1, 0), b);
-    snprintf(b, sizeof b, "%.0f dBFS", rms); ImGui::ProgressBar(std::min(1.f, std::max(0.f, (rms + 60.f) / 60.f)), ImVec2(-1, 0), b);
+    kit::LevelSpec sp;   // -60 .. 0 dBFS: the bar is the loudness, the bright mark the peak
+    sp.warnAt = 54.f / 60.f; sp.errorAt = 59.f / 60.f; sp.peak = std::min(1.f, std::max(0.f, (pk + 60.f) / 60.f)); sp.ticks = 6;
+    snprintf(b, sizeof b, tr("%.0f dBFS, peak %.0f dBFS"), rms, pk);
+    ImGui::SameLine(); ImGui::TextUnformatted(b);
+    kit::levelItem("##stllevel", (rms + 60.f) / 60.f, ImVec2(0, 0), sp);
+    ImGui::Dummy(ImVec2(0, kit::px(2)));
     float vol = c.volume.load(); bool mute = c.muted.load();
     ImGui::SetNextItemWidth(140 * gUi);
     if (ImGui::SliderFloat("##stlvol", &vol, 0.f, 1.f, "%.2f")) c.volume = vol;
@@ -400,7 +405,7 @@ void freqAccUse(App& a) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Writes the measured error, corrected for the setting in use, into this radio's frequency correction. Enabled once the reading has settled."));
     ImGui::EndDisabled();
-    if (ok) { char b[64]; snprintf(b, sizeof b, tr("Sets %+.2f ppm"), np); ImGui::SameLine(); ImGui::TextDisabled("%s", b); }
+    if (ok) { char b[64]; snprintf(b, sizeof b, tr("Sets %+.2f ppm"), np); ImGui::SameLine(); ImGui::TextDisabled("%s", tr(b)); }
 }
 
 // Noise source for the noise figure meter: its ENR (one value in dB, or MHz:dB pairs for a frequency table), saved by name; the meter then lists NF for it at the tuned frequency

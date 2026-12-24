@@ -71,19 +71,24 @@ int main() {
         {"MRZ", 256, 24.0, 10.0, 8000, 0, 0.6},
         {"MRZ", 256, 24.0, 10.0, 0, 50, 0.6},
     };
+    // one case at a time (36 s at 8 Msps is 2.3 GB), made again only when the sonde type changes; its noise-only runs come with it (they use the
+    // signal's power only, and the noise of 12 s as before)
+    Case S; int sMask = -1;
+    auto noiseOnly = [&] {
+        if (sMask < 0) return;
+        S.trialN = (size_t)(12.0 * S.m.rate); S.maxOff = (size_t)(6.0 * S.m.rate);
+        double falses = 0;
+        for (int i = 0; i < 3; i++) falses += trial(S, 10, 0, 0, 1, 1000 + (uint64_t)i);
+        CHECK(falses == 0, "mask %d noise-only %.0f", sMask, falses);
+    };
     for (const SRow& r : rows) {
-        const Case S = makeCase("sonde", r.secs, r.mask);
+        if (r.mask != sMask) { noiseOnly(); S = Case(); S = makeCase("sonde", r.secs, r.mask); sMask = r.mask; }
         CHECK(S.ref >= 3, "%s clean reference %.1f", r.name, S.ref);
         const double f = frac(S, r.snr, r.cfo, r.sro, 4);
         printf("%s %.0f dB, carrier %.0f Hz, clock %.0f ppm: %.0f %% (need %.0f %%) of %.1f\n", r.name, r.snr, r.cfo, r.sro, 100 * f, 100 * r.need, S.ref);
         CHECK(f >= r.need, "%s %.0f dB %.0f Hz %.0f ppm: %.2f", r.name, r.snr, r.cfo, r.sro, f);
     }
-    for (const int mask : {128, 256}) {
-        const Case S = makeCase("sonde", 12.0, mask);
-        double falses = 0;
-        for (int i = 0; i < 3; i++) falses += trial(S, 10, 0, 0, 1, 1000 + (uint64_t)i);
-        CHECK(falses == 0, "mask %d noise-only %.0f", mask, falses);
-    }
+    noiseOnly();
     printf(fails ? "FAILED\n" : "OK\n");
     return fails ? 1 : 0;
 }

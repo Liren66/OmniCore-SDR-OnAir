@@ -152,6 +152,60 @@ void GnssReceiver::Impl::replanBds(double center, unsigned mask) {
     }
 }
 
+// BeiDou B1C on 1575.42 MHz, a band of its own
+void GnssReceiver::Impl::replanB1c(double center, unsigned mask) {
+    // BOC(1,1) like Galileo E1: the lobes reach 2 MHz from the carrier, so 3.5 Msps or more. The band runs at 3.2768 Msps: a 10 ms code period is
+    // 32768 samples for the search's FFT. A tune that also holds B1I (1568 MHz, All systems) takes BeiDou from B1I alone: one channel per satellite.
+    const double off = kGpsL1Hz - center;
+    const bool want = (mask & gnssSystemBit(GnssBeidou)) && !bdsActive && rate >= 3.5e6 && std::fabs(off) + 1.0e6 <= 0.5 * rate;
+    if (want) {
+        if (!b1cActive || std::fabs(b1cBand.offsetHz() - off) > 1.0 || lastRate != rate) {
+            dropBand(kB1cBand);
+            b1cBand.init(rate, off, kB1cFsOut, (size_t)1 << 21);
+            GnssAcqConfig ac;
+            ac.sys = GnssBeidou; ac.fftLog2 = 15; ac.fsOut = kB1cFsOut; ac.blocks = kB1cBlocks; ac.rfHz = kGpsL1Hz;
+            ac.pfa = 1e-3;
+            ac.coherentPairs = false;          // the secondary code turns the pilot over from one period to the next
+            ac.offsets = 2;                    // 50 Hz steps: the 10 ms integration is 100 Hz wide
+            const int q = (int)std::ceil(dopHalf.load() / 100.0);
+            ac.qMin = -q; ac.qMax = q - 1;
+            for (int p = 1; p <= kB1cMaxPrn; p++) if (b1cSends(p)) ac.prns.push_back(p);
+            ac.replica = [](int prn, cf32* out, int n) {
+                uint8_t c[kB1cLen];
+                if (!b1cPilotChips(prn, c)) return false;
+                for (int i = 0; i < n; i++) {
+                    const int h = (int)(((int64_t)i * 2 + 1) * kB1cHalfChips / (2 * (int64_t)n));
+                    out[i] = cf32((c[h / 2] ^ (h & 1)) ? -1.f : 1.f, 0.f);
+                }
+                return true;
+            };
+            b1cAcq.init(ac);
+            for (int p = 1; p <= kB1cMaxPrn; p++) {
+                b1cPilot[p].clear(); b1cData[p].clear();
+                if (!b1cSends(p)) continue;
+                uint8_t c[kB1cLen], d[kB1cLen];
+                b1cPilotChips(p, c);
+                b1cDataChips(p, d);
+                b1cPilot[p].assign((size_t)kB1cHalfChips, 0);
+                b1cData[p].assign((size_t)kB1cHalfChips, 0);
+                for (int h = 0; h < kB1cHalfChips; h++) {
+                    b1cPilot[p][(size_t)h] = (uint8_t)(c[h / 2] ^ (h & 1));
+                    b1cData[p][(size_t)h] = (uint8_t)(d[h / 2] ^ (h & 1));
+                }
+            }
+            b1cSpec.sys = GnssBeidou; b1cSpec.chipRate = 2 * kB1cChipRate; b1cSpec.codeLen = kB1cHalfChips; b1cSpec.rfHz = kGpsL1Hz; b1cSpec.fsOut = kB1cFsOut;
+            b1cSpec.halfSpacingChips = 0.5;    // a quarter chip either side: inside the narrow main peak of BOC(1,1)
+            b1cSpec.msg = GnssMsgB1c; b1cSpec.epochS = 10e-3;
+            b1cCredit = 0; b1cPlan = SearchPlan();
+            b1cRoundSeen = 0; b1cRoundHits = 0; b1cEmptyRounds = 0; b1cIdleUntil = 0; b1cLong = false; b1cFeed = true; b1cHeld.clear();
+        }
+        b1cActive = true;
+    } else {
+        if (b1cActive) dropBand(kB1cBand);
+        b1cActive = false;
+    }
+}
+
 // GLONASS L1OF: the frequency channels whose lobe lies in the band
 void GnssReceiver::Impl::replanGlo(double center, unsigned mask) {
     // GLONASS L1OF: the frequency channels whose code main lobe (+-0.511 MHz) lies in the band; a radio too slow for all fourteen gets the middle ones
@@ -220,6 +274,7 @@ void GnssReceiver::Impl::replan() {
     replanGps(center, mask);
     replanGal(center, mask);
     replanBds(center, mask);
+    replanB1c(center, mask);
     replanGlo(center, mask);
     lastRate = rate;
     tel.activeMask = activeMask();
@@ -250,6 +305,8 @@ void GnssReceiver::Impl::resetState() {
     for (auto& n : bnav) n = BdsNav();
     for (auto& s : bsol) s = SolInfo();
     bdtGpsValid = false; bdsCredit = 0; bdsPlan = SearchPlan(); bdsRoundSeen = 0; bdsRoundHits = 0; bdsEmptyRounds = 0; bdsIdleUntil = 0;
+    b1cBand.reset(); b1cAcq.reset();
+    b1cCredit = 0; b1cPlan = SearchPlan(); b1cRoundSeen = 0; b1cRoundHits = 0; b1cEmptyRounds = 0; b1cIdleUntil = 0; b1cLong = false; b1cFeed = true; b1cHeld.clear();
     gloWide.reset(); gloWideFed = 0;
     for (int i = 0; i < kGloSlots; i++) { gloBand[i].reset(); gloAcq[i].reset(); gloSat[i] = SatNav(); gloNav[i] = GloNav(); gloEph[i] = GloEphemeris(); glsol[i] = SolInfo(); }
     gloTimeValid = false; gloTauGps = gloTauC = 0; gloN4 = 0; gloCredit = 0; gloPlan = SearchPlan(); gloNext = 0;
@@ -385,6 +442,11 @@ void GnssReceiver::Impl::trimBands() {
         int64_t keepFrom = bdsBand.end();
         for (auto& t : trackers) if (t->band == 1) keepFrom = std::min(keepFrom, t->position());
         bdsBand.trimTo(keepFrom - 8192);
+    }
+    if (b1cActive) {
+        int64_t keepFrom = b1cBand.end();
+        for (auto& t : trackers) if (t->band == kB1cBand) keepFrom = std::min(keepFrom, t->position());
+        b1cBand.trimTo(keepFrom - 8192);
     }
     for (int i = 0; i < kGloSlots && gloActive; i++) {
         if (!gloSlotOn[i]) continue;

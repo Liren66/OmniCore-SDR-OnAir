@@ -1248,6 +1248,7 @@ Messages an aircraft sent by ACARS (free text, crew, operations, company and mai
 Messages that aircraft send by ACARS (free text and crew, operations, company and maintenance messages) can be shown on the aircraft's card as well, with phone numbers and e-mail addresses removed. This is a separate choice that you can change in the Server menu.	I messaggi che gli aeromobili inviano via ACARS (testo libero e messaggi di equipaggio, operazioni, compagnia e manutenzione) possono comparire anche nella scheda dell'aeromobile, senza numeri di telefono né indirizzi e-mail. È una scelta separata, modificabile nel menu Server.
 #  sweep scanner
 %.0f MHz/s, %d hops, %d averages, %.0f ms per sweep	%.0f MHz/s, %d salti, %d medie, %.0f ms per scansione
+%.0f MHz/s, the radio sweeps by itself, %d averages, %.2f ms per sweep	%.0f MHz/s, la radio scansiona da sola, %d medie, %.2f ms per scansione
 pick a radio first (the test signal and files cannot sweep)	scegli prima una radio (il segnale di prova e i file non si possono scandire)
 Save scan...	Salva scansione...
 rtl_power compatible CSV: opens in Heatmap.py, rtl_power_fftw tools and spreadsheets	CSV compatibile con rtl_power: si apre in Heatmap.py, negli strumenti rtl_power_fftw e nei fogli di calcolo
@@ -5117,8 +5118,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	Nessuna coppia di impulsi per ora. Sintonizza la frequenza di risposta di un faro DME vicino a un aeroporto o su un'aerovia; un faro di solito richiede la vista diretta, e la tabella dei canali nell'elenco delle frequenze note aiuta.
 TACAN radial	Radiale TACAN
 Voice codec loaded	Codec vocale caricato
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	Plug-in AMBE+2. Le chiamate cifrate sono mostrate come ENC e non decodificate.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 tramite la mbelib che hai installato. Le chiamate cifrate non vengono decodificate.
 Trunked system	Sistema a trunk
 Adjacent site	Sito adiacente
 rest channel	canale di riposo
@@ -6429,7 +6428,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	Chiave (esadecimale)
 Reveal##keyform	Mostra##keyform
 Use this key for calls with (optional)	Usa questa chiave per le chiamate con (facoltativo)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	Lascia vuoto per accettare qualsiasi chiamata. Una chiamata che riporta un ID chiave usa solo le chiavi con quell'ID.
 Key id##k	ID chiave##k
 Algorithm id (e.g. 0x84)##k	ID algoritmo (ad es. 0x84)##k
 Talkgroup##k	Talkgroup##k
@@ -8078,3 +8076,4 @@ Record TV	Registra TV
 Separate files	File separati
 One file with both	Un file con entrambi
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Salva l'immagine e l'audio ricevuti. L'immagine è MPEG-2 in un file .mkv; l'audio è WAV o FLAC come scelto accanto a Registra audio.
+The OnAir server plays the signal itself. This switch is for a radio on this computer.	Il server OnAir riproduce da sé il segnale. Questo interruttore vale per una radio collegata a questo computer.

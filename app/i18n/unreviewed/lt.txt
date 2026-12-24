@@ -2578,7 +2578,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)
 Reveal##keyform
 Use this key for calls with (optional)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.
 Key id##k
 Algorithm id (e.g. 0x84)##k
 Talkgroup##k

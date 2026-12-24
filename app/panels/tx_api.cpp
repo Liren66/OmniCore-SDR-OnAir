@@ -62,6 +62,17 @@ std::string text(dect2::TxPField f) {
     const char* b = buf(ui(), f, cap);
     return b ? std::string(b) : std::string();
 }
+bool setText(const std::string& key, const std::string& v) {
+    TxUi& s = ui();
+    const PDef* d = dect2::txParamFind(s.params, key);
+    if (!d || d->field != dect2::TxPField::KeyedText) return false;
+    s.texts[key] = v;
+    return true;
+}
+std::string text(const std::string& key) {
+    const auto it = ui().texts.find(key);
+    return it == ui().texts.end() ? std::string() : it->second;
+}
 bool setParam(const std::string& key, double v) {
     TxUi& s = ui();
     const PDef* d = dect2::txParamFind(s.params, key);

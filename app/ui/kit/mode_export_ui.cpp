@@ -26,12 +26,12 @@ int exportSave(const char* base, const char* ext, const std::string& text, std::
 
 int exportButton(const char* label, const char* tip, const char* base, const char* ext, const std::function<std::string()>& build, std::string& note) {
     const bool hit = ImGui::SmallButton(label);
-    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     return hit ? exportSave(base, ext, build(), note) : 0;
 }
 
 void exportNote(const std::string& note) {
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
 }
 
 }  // namespace kit

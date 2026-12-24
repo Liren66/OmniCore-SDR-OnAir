@@ -423,7 +423,7 @@ void qsoSection(const ClientStatus& st) {
         }
         typo::separatorText(tr("Chat"));
         ImGui::BeginChild("##chat", ImVec2(0, 90 * gUi), ImGuiChildFlags_Borders);
-        for (const std::string& c : e.chat) ImGui::TextWrapped("%s", c.c_str());
+        for (const std::string& c : e.chat) ImGui::TextWrapped("%s", tr(c.c_str()));
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
         ImGui::EndChild();
         ImGui::SetNextItemWidth(-1);
@@ -495,7 +495,7 @@ void advancedSection() {
     if (!e.log.empty()) {
         typo::separatorText(tr("Log"));
         ImGui::BeginChild("##ellog", ImVec2(0, 90 * gUi), ImGuiChildFlags_Borders);
-        for (const std::string& l : e.log) ImGui::TextUnformatted(l.c_str());
+        for (const std::string& l : e.log) ImGui::TextUnformatted(tr(l.c_str()));
         ImGui::EndChild();
     }
     ImGui::PopID();

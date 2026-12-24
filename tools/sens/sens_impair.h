@@ -64,6 +64,15 @@ inline void addNoise(cf32* x, size_t n, double sigma2, std::mt19937& rng) {   //
 }
 inline void addNoise(Sig& x, double sigma2, std::mt19937& rng) { addNoise(x.data(), x.size(), sigma2, rng); }
 
+DECT2_SIMD_BODY void turnBlockBody(float* v, int n, double c0, double s0, const double* tc, const double* ts) {
+    for (int k = 0; k < n; k++) {
+        const double c = c0 * tc[k] - s0 * ts[k], s = c0 * ts[k] + s0 * tc[k], re = v[2 * k], im = v[2 * k + 1];
+        v[2 * k] = (float)(re * c - im * s);
+        v[2 * k + 1] = (float)(re * s + im * c);
+    }
+}
+DECT2_AVX2_DISPATCH(inline void, turnBlock, (float* v, int n, double c0, double s0, const double* tc, const double* ts), (v, n, c0, s0, tc, ts))
+
 // carrier offset (a tuning error or an off-centre channel). shiftAt: samples at..at+n of a signal shifted as a whole (at a multiple of 4096), the
 // same values as shift() gives them.
 inline void shiftAt(cf32* x, size_t n, size_t at, double hz, double rate, double phase0) {
@@ -78,18 +87,14 @@ inline void shiftAt(cf32* x, size_t n, size_t at, double hz, double rate, double
         return;
     }
     const double w = 2 * M_PI * hz / rate;
-    for (size_t o = 0; o < n; o += 4096) {
-        const std::complex<double> r0 = std::polar(1.0, std::remainder(phase0 + w * (double)(at + o), 2 * M_PI)), st = std::polar(1.0, w);
-        const size_t e = std::min(n, o + 4096);
-        // the products written out: std::complex checks each one for infinities
-        double c = r0.real(), s = r0.imag();
-        const double sc = st.real(), ss = st.imag();
-        for (size_t i = o; i < e; i++) {
-            const double re = x[i].real(), im = x[i].imag();
-            x[i] = cf32((float)(re * c - im * s), (float)(re * s + im * c));
-            const double cn = c * sc - s * ss;
-            s = c * ss + s * sc; c = cn;
-        }
+    // the turn of a sample = that of its block's first sample times a table, all in double (the recurrence it replaces was serial: most of the
+    // time of making a trial's signal; the same values to about 1e-13)
+    constexpr size_t B = 256;
+    double tc[B], ts[B];
+    for (size_t k = 0; k < B; k++) { tc[k] = std::cos(w * (double)k); ts[k] = std::sin(w * (double)k); }
+    for (size_t o = 0; o < n; o += B) {
+        const std::complex<double> r0 = std::polar(1.0, std::remainder(phase0 + w * (double)(at + o), 2 * M_PI));
+        turnBlock(reinterpret_cast<float*>(x + o), (int)std::min(B, n - o), r0.real(), r0.imag(), tc, ts);
     }
 }
 inline void shift(Sig& x, double hz, double rate, double phase0) { shiftAt(x.data(), x.size(), 0, hz, rate, phase0); }

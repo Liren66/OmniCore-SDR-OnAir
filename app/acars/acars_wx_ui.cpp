@@ -42,7 +42,7 @@ void atisBlock(const App& app, const char* what, const dect2::DatisReport& r, co
     ImGui::TextUnformatted(r.text.c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", source.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(source.c_str()));
 }
 }
 
@@ -72,7 +72,7 @@ void acarsWxView(const App& app) {
     ImGui::BeginChild("##acwxcards", ImVec2(0, ImGui::GetContentRegionAvail().y), false);
     for (const auto& [icao, c] : cards) {
         ImGui::PushID(icao.c_str());
-        ImGui::TextUnformatted(icao.c_str());
+        ImGui::TextUnformatted(tr(icao.c_str()));
         if (c.arr) atisBlock(app, tr("Arrival ATIS"), c.arr->rep, c.arr->source);
         if (c.dep) atisBlock(app, tr("Departure ATIS"), c.dep->rep, c.dep->source);
         if (c.comb) atisBlock(app, tr("ATIS"), c.comb->rep, c.comb->source);
@@ -82,13 +82,13 @@ void acarsWxView(const App& app) {
             ImGui::Text("METAR %s", metarLine(c.metar->rep).c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopFont();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s, heard %d times", c.metar->rep.raw.c_str(), c.metar->source.c_str(), c.metar->count);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\n%s, heard %d times"), c.metar->rep.raw.c_str(), c.metar->source.c_str(), c.metar->count);
         }
         if (c.taf) {
             ImGui::PushFont(app.mono, 0);
             ImGui::PushTextWrapPos(0);
             ImGui::Text("TAF %s", c.taf->rep.raw.c_str());
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, heard %d times", c.taf->source.c_str(), c.taf->count);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, heard %d times"), c.taf->source.c_str(), c.taf->count);
             ImGui::PopTextWrapPos();
             ImGui::PopFont();
         }

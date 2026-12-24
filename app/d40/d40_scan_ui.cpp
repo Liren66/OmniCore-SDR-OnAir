@@ -120,7 +120,7 @@ void d40ScanCard(const std::vector<dect2::sweep::PersistentSignal>& persist) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(c[0].what.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c[0].why.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.0f %%", c[0].confidence * 100);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(hrs.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(hrs.c_str()));
         }
         ImGui::EndTable();
     }

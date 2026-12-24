@@ -395,7 +395,7 @@ void resultsPanel(App& a, const std::string& pid, const std::string& mid) {
         ImGui::TextDisabled("%s", tr("Log"));
         ImGui::BeginChild("##plog", ImVec2(-1, 130 * gUi), true);
         ImGui::PushFont(a.mono, 0);
-        for (const auto& l : s.log) ImGui::TextUnformatted(l.c_str());
+        for (const auto& l : s.log) ImGui::TextUnformatted(tr(l.c_str()));
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
         ImGui::PopFont();
         ImGui::EndChild();
@@ -495,7 +495,7 @@ void managerPanel(App& a) {
         ImGui::TextDisabled("%s", tr("Plugin log"));
         ImGui::BeginChild("##pglog", ImVec2(-1, 0), true);
         ImGui::PushFont(a.mono, 0);
-        for (const auto& l : P.mgr->log(e.m.id, 200)) ImGui::TextUnformatted(l.c_str());
+        for (const auto& l : P.mgr->log(e.m.id, 200)) ImGui::TextUnformatted(tr(l.c_str()));
         ImGui::PopFont();
         ImGui::EndChild();
     } else ImGui::TextDisabled("%s", tr("Select a plugin."));

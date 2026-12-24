@@ -36,10 +36,10 @@ const WxImage* activeImage(const Sd3Telemetry& t, int sel) { return sel == 1 && 
 bool live(const App& a, int P) { return a.engine.running() && a.rx.standard == kSd3Families[P] + 1; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string abiName(const Sd3Telemetry& t) { for (const auto& p : t.products) if (p.key == t.selectedProduct) return p.name; return "?"; }
@@ -48,8 +48,8 @@ std::string saveFolder(int P) { return plat::dataDir() + "/sd3/" + sd3Profile(P)
 
 void loadState(App& a, int P) {
     State& s = gS[P];
-    if (s.loaded) return;
-    s.loaded = true;
+    modeset::Load once(s.loaded);
+    if (!once) return;
     const std::string id = sd3Profile(P).id;
     s.link = std::clamp((int)plat::prefs().getI(("sd3Link" + id).c_str(), 0), 0, sd3LinkCount(P) - 1);
     s.autoLink = plat::prefs().getB(("sd3AutoLink" + id).c_str(), true);
@@ -253,15 +253,15 @@ void list(App& a) {
     if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const Sd3Telemetry& t = a.rx.sd3;
     kvRow(a, "frames", "%llu good, %llu failed", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    if (t.rsCorrected) kvRow(a, "RS corrected", "%llu bytes", (unsigned long long)t.rsCorrected);
+    if (t.rsCorrected) kvRow(a, N_("RS corrected"), "%llu bytes", (unsigned long long)t.rsCorrected);
     if (t.packets) kvRow(a, "packets", "%llu, %llu CRC failed", (unsigned long long)t.packets, (unsigned long long)t.crcBad);
     if (t.files) kvRow(a, "files", "%llu", (unsigned long long)t.files);
-    if (!t.lastFile.empty()) kvRow(a, "last file", "%s", t.lastFile.c_str());
+    if (!t.lastFile.empty()) kvRow(a, N_("last file"), "%s", t.lastFile.c_str());
     if (t.lines) kvRow(a, "lines", "%llu", (unsigned long long)t.lines);
     if (!t.lastText.empty()) kvRow(a, "last", "%s", t.lastText.c_str());
     if (!t.hint.empty()) kvRow(a, "note", "%s", t.hint.c_str());
-    if (t.scid >= 0) kvRow(a, "spacecraft", "%d", t.scid);
-    for (int v = 0; v < 64; v++) if (t.vcidFrames[v]) kvRow(a, "virtual channel", "%d: %llu", v, (unsigned long long)t.vcidFrames[v]);
+    if (t.scid >= 0) kvRow(a, N_("spacecraft"), "%d", t.scid);
+    for (int v = 0; v < 64; v++) if (t.vcidFrames[v]) kvRow(a, N_("virtual channel"), "%d: %llu", v, (unsigned long long)t.vcidFrames[v]);
     if (!t.apids.empty()) {
         ImGui::Spacing();
         ImGui::TextDisabled("APID");

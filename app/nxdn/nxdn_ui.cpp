@@ -53,10 +53,10 @@ std::string unitOf(int id) { return radioidui::withName(dect2::RadioIdKind::Nxdn
 const char* kindOf(const dect2::NxdnCall& c) { return c.kind == 1 ? "status" : c.kind == 2 ? "data" : "voice"; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void voiceLine() {
@@ -74,15 +74,15 @@ void nowView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to hear NXDN"); return; }
     const dect2::NxdnTelemetry& t = a.rx.nxdn;
     const dect2::NxdnCall& n = t.now;
-    if (n.wallTime == 0) { ImGui::TextDisabled("no call heard yet"); return; }
+    if (n.wallTime == 0) { ImGui::TextDisabled(tr("no call heard yet")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(n.active ? pal::okGreen() : pal::grey(0.6f), "%s  %s  ->  %s", n.active ? "ON AIR" : "last", unitOf(n.src).c_str(), dstOf(n).c_str());
     ImGui::PopFont();
     kvRow(a, "call", "%s, NXDN%d, RAN %d%s", dect2::nxdn::callTypeName(n.callType), n.baud == 4800 ? 96 : 48, n.ran, n.lateEntry ? ", joined late" : "");
     if (n.cipher) {
-        ImGui::TextDisabled("note"); kvColumn(130 * gUi);
-        if (n.decrypt.empty()) ImGui::TextColored(pal::warnAmber(), "encrypted (cipher %d, key %d): no sound", n.cipher, n.keyId);
-        else { ImGui::Text("cipher %d, key %d:", n.cipher, n.keyId); ImGui::SameLine(); voiceKeysStatus(a, n.decrypt); }   // the key status and the way to the Keys window
+        ImGui::TextDisabled(tr("note")); kvColumn(130 * gUi);
+        if (n.decrypt.empty()) ImGui::TextColored(pal::warnAmber(), tr("encrypted (cipher %d, key %d): no sound"), n.cipher, n.keyId);
+        else { ImGui::Text(tr("cipher %d, key %d:"), n.cipher, n.keyId); ImGui::SameLine(); voiceKeysStatus(a, n.decrypt); }   // the key status and the way to the Keys window
     }
     kvRow(a, "duration", "%.1f s, %u voice frames", n.durSec, n.voiceFrames);
     kvRow(a, "started", "%s%s", clock(n.wallTime).c_str(), dect2::timefmt::sfx());
@@ -94,7 +94,7 @@ void callsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the calls"); return; }
     const auto& log = a.rx.nxdn.log;
     if (typo::collapsingHeader(trw("Talkgroup activity"), 0)) d40NxdnActivity(a.rx.nxdn);   // 4.0 (app/d40)
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : log) {
             char b[400];
@@ -106,8 +106,8 @@ void callsView(App& a) {
     }
     if (!ImGui::BeginTable("##nxdnlog", 8 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To");
-    ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("RAN"); ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Length");
+    if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
+    ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("RAN"); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
     ImGui::TableHeadersRow();
     auto row = [&](const dect2::NxdnCall& e, bool on) {
         ImGui::TableNextRow();
@@ -120,35 +120,35 @@ void callsView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::nxdn::callTypeName(e.callType));
         ImGui::TableNextColumn(); ImGui::Text("%d", e.ran);
         ImGui::TableNextColumn();
-        if (e.cipher) { ImGui::TextColored(pal::warnAmber(), "encrypted"); ImGui::SameLine(); }
-        if (e.emergency) { ImGui::TextColored(pal::warnAmber(), "emergency"); ImGui::SameLine(); }
+        if (e.cipher) { ImGui::TextColored(pal::warnAmber(), tr("encrypted")); ImGui::SameLine(); }
+        if (e.emergency) { ImGui::TextColored(pal::warnAmber(), tr("emergency")); ImGui::SameLine(); }
         if (e.binary) { ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(e.hex.c_str()); ImGui::PopFont(); }
         else ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("NXDN%d, %s%s, %.1f %% bit errors", e.baud == 4800 ? 96 : 48, e.endSeen ? "ended with TX_REL" : "signal lost", e.lateEntry ? ", joined late" : "", e.berPct);
+            ImGui::SetTooltip(tr("NXDN%d, %s%s, %.1f %% bit errors"), e.baud == 4800 ? 96 : 48, e.endSeen ? "ended with TX_REL" : "signal lost", e.lateEntry ? ", joined late" : "", e.berPct);
     };
     if (a.rx.nxdn.now.active) row(a.rx.nxdn.now, true);
     for (const auto& e : log) row(e, false);
     ImGui::EndTable();
-    if (log.empty() && !a.rx.nxdn.now.active) ImGui::TextDisabled("nothing heard yet");
+    if (log.empty() && !a.rx.nxdn.now.active) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void messageView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages"); return; }
     const auto& ev = a.rx.nxdn.events;
     ImGui::PushFont(a.mono, 0);
-    for (const auto& s : ev) ImGui::TextUnformatted(s.c_str());
+    for (const auto& s : ev) ImGui::TextUnformatted(tr(s.c_str()));
     ImGui::PopFont();
-    if (ev.empty()) ImGui::TextDisabled("no messages yet");
+    if (ev.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 void siteView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NxdnSite& s = a.rx.nxdn.siteInfo;
-    if (!s.valid) { ImGui::TextDisabled("no site information (a trunked control channel sends it; conventional repeaters do not)"); return; }
-    kvRow(a, "location ID", "0x%06X", s.location);
-    kvRow(a, "system / site", "%d / %d", s.system, s.site);
+    if (!s.valid) { ImGui::TextDisabled(tr("no site information (a trunked control channel sends it; conventional repeaters do not)")); return; }
+    kvRow(a, N_("location ID"), "0x%06X", s.location);
+    kvRow(a, N_("system / site"), "%d / %d", s.system, s.site);
     kvRow(a, "RAN", "%d", s.ran);
     kvRow(a, "service", "0x%04X", s.service);
     kvRow(a, "channel", "0x%04X", s.channel);
@@ -195,12 +195,12 @@ void list(App& a) {
     if (resultsClearButton("nxdn")) a.engine.clearResults(40);   // also the whole-span receivers
     const auto& log = a.rx.nxdn.log;
     if (!ImGui::BeginTable("##nxdnl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Unit"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     const auto& n = a.rx.nxdn.now;
     if (n.active) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(pal::okGreen(), "%s", unitOf(n.src).c_str()); ImGui::PopFont();
-        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), "on air -> %s", dstOf(n).c_str());
+        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), tr("on air -> %s"), dstOf(n).c_str());
     }
     std::vector<int> seen;
     for (const auto& e : log) {
@@ -244,7 +244,7 @@ void status(App& a) {
     lamp("On air", !on ? 0 : a.rx.nxdn.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::nxdnSummary(a.rx.nxdn).c_str()); ImGui::PopFont();
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::TextDisabled("RAN"); ImGui::SameLine(0, 5 * gUi);   // the RAN the channel is locked to (voice/access_learn.h): "any" until one is learned

@@ -305,7 +305,7 @@ void addDialog() {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (!ImGui::BeginPopupModal(trw("Add frequency"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const float w = 300 * gUi;
-    auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", t); ImGui::SameLine(130 * gUi); ImGui::SetNextItemWidth(w); };
+    auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr(t)); ImGui::SameLine(130 * gUi); ImGui::SetNextItemWidth(w); };
     label(tr("Name")); ImGui::InputText("##fname", u.aName, sizeof u.aName);
     label(tr("Frequency (MHz)")); ImGui::InputDouble("##ffreq", &u.aMhz, 0, 0, "%.6f");
     label(tr("Mode"));

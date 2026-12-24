@@ -101,8 +101,8 @@ void saveAliases() {
 std::string aliasOf(const dect2::PagerMessage& m) { const dect2::PagerAlias* a = S.aliases.find(m.address, m.flex); return a ? a->name : std::string(); }
 
 void loadRead() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     const long m = d.getI("pocsagRead", dect2::kPocsagReadAuto);
     S.readMode = m >= 0 && m < dect2::kPocsagReadModes ? (int)m : dect2::kPocsagReadAuto;
@@ -257,7 +257,7 @@ void messageView(App& a) {
             ImGui::TextUnformatted((h.addr + "  " + h.text.substr(0, 120)).c_str());
         }
     }
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(150 * gUi);
     ImGui::InputText("##pgf", S.filter, sizeof S.filter);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show only pages whose address, name or text contains this."));
@@ -322,16 +322,16 @@ void messageView(App& a) {
     flowNext(12 * gUi);
     if (S.pocsag) {
         ImGui::Checkbox("512 bd", &S.baud512);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decode POCSAG at 512 baud.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decode POCSAG at 512 baud."));
         flowNext(10 * gUi);
         ImGui::Checkbox("1200 bd", &S.baud1200);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decode POCSAG at 1200 baud.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decode POCSAG at 1200 baud."));
         flowNext(10 * gUi);
         ImGui::Checkbox("2400 bd", &S.baud2400);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decode POCSAG at 2400 baud. Turn off when only a slower speed is on air to avoid false decodes.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decode POCSAG at 2400 baud. Turn off when only a slower speed is on air to avoid false decodes."));
         if (ImGui::IsItemDeactivatedAfterEdit()) { saveBaud(a); S.pushedBaud = -1; }
         flowNext(12 * gUi);
-        ImGui::TextDisabled("Message type"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Message type")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(150 * gUi);
         if (ImGui::BeginCombo("##pgread", dect2::pocsagReadModeName(S.readMode))) {
             static const char* const tips[] = {
@@ -345,26 +345,26 @@ void messageView(App& a) {
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How POCSAG messages are read: as text (alphanumeric) or digits. Right-click an address to fix it for that address.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How POCSAG messages are read: as text (alphanumeric) or digits. Right-click an address to fix it for that address."));
         flowNext(12 * gUi);
-        ImGui::TextDisabled("Characters"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Characters")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(130 * gUi);
         if (ImGui::BeginCombo("##pgchars", dect2::pagerCharsetName(S.charset))) {
             for (int i = 0; i < dect2::kPagerCharsets; i++)
                 if (ImGui::Selectable(dect2::pagerCharsetName(i), S.charset == i)) { S.charset = i; saveRead(a); }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("German networks send ä ö ü ß and Ä Ö Ü in the place of [ ] { | } ~ \\ (DIN 66003). Choose German to show them as letters.\nHebrew (Israel): the old 7-bit Hebrew code, letters on ` a to z; shown right to left.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("German networks send ä ö ü ß and Ä Ö Ü in the place of [ ] { | } ~ \\ (DIN 66003). Choose German to show them as letters.\nHebrew (Israel): the old 7-bit Hebrew code, letters on ` a to z; shown right to left."));
         if (S.hebHint && S.charset != dect2::kPagerCharHebrew) {
             ImGui::SameLine(0, 5 * gUi);
-            if (ImGui::SmallButton("Hebrew?")) { S.charset = dect2::kPagerCharHebrew; saveRead(a); }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("These pages look like Hebrew (old 7-bit code). Click to show them as Hebrew.");
+            if (ImGui::SmallButton(tr("Hebrew?"))) { S.charset = dect2::kPagerCharHebrew; saveRead(a); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("These pages look like Hebrew (old 7-bit code). Click to show them as Hebrew."));
         }
         flowNext(12 * gUi);
     }
     const bool wide = wideActive(a);   // whole span: a Frequency column (the carrier each page came from)
-    const bool copy = ImGui::Button("Copy");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy the pages that match the filter to the clipboard, one per line.");
+    const bool copy = ImGui::Button(tr("Copy"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Copy the pages that match the filter to the clipboard, one per line."));
     flowEnd();
     if (copy) {
         std::string txt;
@@ -395,11 +395,11 @@ void messageView(App& a) {
     }
     if (ImGui::BeginTable("##pgmsg", 6 + (wide ? 1 : 0) + (S.aliases.empty() ? 0 : 1), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        if (wide) ImGui::TableSetupColumn("Frequency MHz");
-        ImGui::TableSetupColumn(dect2::timefmt::zone() == dect2::timefmt::Zone::Local ? "Time (local)" : "Time UTC"); ImGui::TableSetupColumn("Protocol"); ImGui::TableSetupColumn("Address");
+        if (wide) ImGui::TableSetupColumn(tr("Frequency MHz"));
+        ImGui::TableSetupColumn(dect2::timefmt::zone() == dect2::timefmt::Zone::Local ? "Time (local)" : "Time UTC"); ImGui::TableSetupColumn(tr("Protocol")); ImGui::TableSetupColumn(tr("Address"));
         if (!S.aliases.empty()) ImGui::TableSetupColumn(tr("Name"));
         ImGui::TableSetupColumn("Fn");
-        ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         size_t shown = 0, matching = 0, hiddenTones = 0;
         S.ignoredHidden = 0;
@@ -421,7 +421,7 @@ void messageView(App& a) {
                 ImGui::PushID((int)(m.serial * 31u + (unsigned)(int)std::lround(m.carrierHz / 100.0)));   // serials restart per carrier
                 if (m.selcall) ImGui::TextDisabled("-"); else ImGui::Text("%u", (unsigned)m.address);
                 if (!m.selcall && ImGui::BeginPopupContextItem("##pgadr", ImGuiPopupFlags_MouseButtonRight)) {
-                    ImGui::TextDisabled("Address %u", (unsigned)m.address);
+                    ImGui::TextDisabled(tr("Address %u"), (unsigned)m.address);
                     {   // a name for this capcode (#5): Enter keeps it, empty removes it
                         if (ImGui::IsWindowAppearing()) { snprintf(S.nameEdit, sizeof S.nameEdit, "%s", aliasOf(m).c_str()); }
                         ImGui::SetNextItemWidth(180 * gUi);
@@ -436,9 +436,9 @@ void messageView(App& a) {
                     if (!m.flex) {
                         const auto it = S.byAddress.find(m.address);
                         const int cur = it == S.byAddress.end() ? -1 : it->second;
-                        if (ImGui::MenuItem("Always alphanumeric", nullptr, cur == dect2::kPocsagReadAlpha)) { S.byAddress[m.address] = dect2::kPocsagReadAlpha; saveRead(a); }
-                        if (ImGui::MenuItem("Always numeric", nullptr, cur == dect2::kPocsagReadNumeric)) { S.byAddress[m.address] = dect2::kPocsagReadNumeric; saveRead(a); }
-                        if (ImGui::MenuItem("Auto (the Message type setting)", nullptr, cur < 0)) { S.byAddress.erase(m.address); saveRead(a); }
+                        if (ImGui::MenuItem(tr("Always alphanumeric"), nullptr, cur == dect2::kPocsagReadAlpha)) { S.byAddress[m.address] = dect2::kPocsagReadAlpha; saveRead(a); }
+                        if (ImGui::MenuItem(tr("Always numeric"), nullptr, cur == dect2::kPocsagReadNumeric)) { S.byAddress[m.address] = dect2::kPocsagReadNumeric; saveRead(a); }
+                        if (ImGui::MenuItem(tr("Auto (the Message type setting)"), nullptr, cur < 0)) { S.byAddress.erase(m.address); saveRead(a); }
                         ImGui::Separator();
                     }
                     if (ImGui::MenuItem(tr("Ignore this address"))) {
@@ -463,10 +463,10 @@ void messageView(App& a) {
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(typeText(m).c_str());
                 ImGui::TableNextColumn();
                 ImGui::PushFont(a.mono, 0);
-                if (m.type == dect2::kPagerTone) ImGui::TextDisabled("(tone only)");
+                if (m.type == dect2::kPagerTone) ImGui::TextDisabled(tr("(tone only)"));
                 else if (!m.repairedText.empty()) {
                     ImGui::PushStyleColor(ImGuiCol_Text, pal::accent());
-                    ImGui::TextWrapped("%s  [repaired]", m.repairedText.c_str());
+                    ImGui::TextWrapped(tr("%s  [repaired]"), m.repairedText.c_str());
                     ImGui::PopStyleColor();
                     if (ImGui::IsItemHovered()) {
                         std::string marked;
@@ -488,7 +488,7 @@ void messageView(App& a) {
                     std::string info;
                     for (const dect2::PagerField& f : m.fields) info += f.key + ": " + f.value + "   ";
                     if (m.hasPos) { char b[96]; snprintf(b, sizeof b, "%.5f, %.5f (%s%s)", m.lat, m.lon, m.place.c_str(), m.posApprox ? ", approximate" : ""); info += b; }
-                    if (!info.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", info.c_str()); ImGui::PopTextWrapPos(); }
+                    if (!info.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(info.c_str())); ImGui::PopTextWrapPos(); }
                 }
                 if (m.combined && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Repaired from %d copies of this page: code words lost in this copy were taken from an earlier one."), m.copies);
                 ImGui::PopFont();
@@ -496,7 +496,7 @@ void messageView(App& a) {
                     static const char* const why[] = {"by the function code", "auto: the text reading %s", "forced by the Message type setting", "set for this address"};
                     char reason[96];
                     snprintf(reason, sizeof reason, why[m.readHow], m.looksAlpha ? "looks like text" : "does not look like text");
-                    ImGui::SetTooltip("Shown as %s, %s\n\nAlphanumeric: %s\nNumeric: %s", dect2::pagerTypeName(m.type), reason, oneLine(m.alphaText).c_str(), m.numText.c_str());
+                    ImGui::SetTooltip(tr("Shown as %s, %s\n\nAlphanumeric: %s\nNumeric: %s"), dect2::pagerTypeName(m.type), reason, oneLine(m.alphaText).c_str(), m.numText.c_str());
                 }
             }
             S.hebHint = hebSeen;
@@ -521,18 +521,18 @@ void messageView(App& a) {
 void statsView(App& a) {
     const dect2::PagerTelemetry& t = a.rx.pager;
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the counters"); ImGui::PopTextWrapPos(); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    kv("last sync", "%s", t.lastSpeed >= 0 ? dect2::pagerSpeedName(t.lastSpeed) : "none yet");
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    kv(N_("last sync"), "%s", t.lastSpeed >= 0 ? dect2::pagerSpeedName(t.lastSpeed) : "none yet");
     for (size_t i = 0; i < t.incidents.size() && i < 8; i++) {
         const dect2::PagerIncident& n = t.incidents[i];
-        kv(i == 0 ? tr("incidents") : "", "%d pages, %zu addresses: %.40s%s", n.count, n.capcodes.size(), n.title.c_str(), n.hasPos ? "  (position)" : "");
+        kv(i == 0 ? tr("incidents") : "", N_("%d pages, %zu addresses: %.40s%s"), n.count, n.capcodes.size(), n.title.c_str(), n.hasPos ? "  (position)" : "");
     }
-    kv("channel", "%.0f dB over the noise, carrier %+.0f Hz off", t.snrDb, t.cfoHz);
+    kv("channel", N_("%.0f dB over the noise, carrier %+.0f Hz off"), t.snrDb, t.cfoHz);
     kv("pages", "%llu", (unsigned long long)t.messagesTotal);
     ImGui::Spacing();
     if (ImGui::BeginTable("##pgst", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
-        ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Good"); ImGui::TableSetupColumn("Repaired"); ImGui::TableSetupColumn("Lost");
-        ImGui::TableSetupColumn("Pages"); ImGui::TableSetupColumn(t.lastSpeed >= 0 && t.lastSpeed >= dect2::kFlex1600_2 ? "Frames" : "Batches");
+        ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Repaired")); ImGui::TableSetupColumn(tr("Lost"));
+        ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(t.lastSpeed >= 0 && t.lastSpeed >= dect2::kFlex1600_2 ? "Frames" : "Batches");
         ImGui::TableHeadersRow();
         for (int s = 0; s < dect2::kPagerSpeeds; s++) {
             const dect2::PagerSpeedStat& st = t.speeds[s];
@@ -550,8 +550,8 @@ void statsView(App& a) {
     }
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Good: code words that passed the BCH check as received. Repaired: passed after the check corrected one or two bits. Lost: could not be repaired. "
-                        "The last column counts POCSAG batches and FLEX frames that had at least one good code word.");
+    ImGui::TextDisabled(tr("Good: code words that passed the BCH check as received. Repaired: passed after the check corrected one or two bits. Lost: could not be repaired. "
+                        "The last column counts POCSAG batches and FLEX frames that had at least one good code word."));
     ImGui::PopTextWrapPos();
 }
 
@@ -563,7 +563,7 @@ void capcodeView(App& a) {
     const std::vector<dect2::PagerHeard> rows = dect2::pagerHeardTable(messagesOf(t));
     const bool wide = wideActive(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%zu addresses heard in the last %zu pages. Click an address to filter the Messages view by it.", rows.size(), messagesOf(t).size());
+    ImGui::TextDisabled(tr("%zu addresses heard in the last %zu pages. Click an address to filter the Messages view by it."), rows.size(), messagesOf(t).size());
     if (!wide && modeSupportsWide(a.family))
         ImGui::TextDisabled("%s", tr("Unknown frequency? Turn on Whole span (top right of the spectrum): every pager carrier in the band the radio captures is decoded, and the MHz column shows where each capcode was heard."));
     ImGui::PopTextWrapPos();
@@ -637,9 +637,9 @@ void capcodeView(App& a) {
     };
     if (!ImGui::BeginTable("##pgcap", 7 + (wide ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Watch"); ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn("Pages"); ImGui::TableSetupColumn("Last"); ImGui::TableSetupColumn("Speed");
+    ImGui::TableSetupColumn(tr("Watch")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Speed"));
     if (wide) ImGui::TableSetupColumn("MHz");
-    ImGui::TableSetupColumn("Last text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Last text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (size_t i = 0; i < rows.size() && i < 500; i++) {
         const dect2::PagerHeard& r = rows[i];
@@ -763,12 +763,12 @@ void list(App& a) {
     if (resultsClearButton("pager")) a.engine.clearResults(25);   // also the whole-span receivers
     const dect2::PagerTelemetry& t = a.rx.pager;
     const std::vector<dect2::PagerMessage>& all = messagesOf(t);
-    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%llu pages", (unsigned long long)t.messagesTotal); ImGui::PopTextWrapPos();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%llu pages"), (unsigned long long)t.messagesTotal); ImGui::PopTextWrapPos();
     const bool wide = wideActive(a);
     if (!ImGui::BeginTable("##pgl_s", 2 + (wide ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) ImGui::TableSetupColumn("MHz");
-    ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     size_t n = 0;
     for (const auto& raw : all) {
@@ -877,10 +877,10 @@ void receiver(App& a) {
     wideCarriersTable(a, 0);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::PagerTelemetry& t = a.rx.pager;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.sync ? "reading a transmission" : t.signal ? "carrier, no sync" : "searching");
     kv("last sync", "%s", t.lastSpeed >= 0 ? dect2::pagerSpeedName(t.lastSpeed) : "none yet");
-    kv("code words", "%llu good, %llu lost", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv(N_("code words"), N_("%llu good, %llu lost"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("channel", "%.0f dB SNR, %+.0f Hz off", t.snrDb, t.cfoHz);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv("signal time", "%.1f s", t.timeSec);
@@ -899,8 +899,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];

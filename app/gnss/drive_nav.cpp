@@ -195,7 +195,7 @@ void driveNavView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("follow")) { S.follow = true; if (S.dr.state != DeadReckoner::NoFix) { S.map.lat = S.dr.pos.lat; S.map.lon = S.dr.pos.lon; } }
+    if (ImGui::Button(tr("follow"))) { S.follow = true; if (S.dr.state != DeadReckoner::NoFix) { S.map.lat = S.dr.pos.lat; S.map.lon = S.dr.pos.lon; } }
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -210,10 +210,10 @@ void driveNavView(App& a, ImVec2 size) {
     ImGui::BeginChild("##nav_side", ImVec2(0, size.y));
     ImGui::PushTextWrapPos(0);
     // the state first: no fix is said plainly
-    if (!live) ImGui::TextColored(pal::warnAmber(), "start the receiver for a position");
-    else if (S.dr.state == DeadReckoner::NoFix) ImGui::TextColored(pal::badRed(), "NO FIX%s", t.nTracked > 0 ? " (tracking, not enough satellites yet)" : " (searching)");
-    else if (S.dr.state == DeadReckoner::Coasting) ImGui::TextColored(pal::warnAmber(), "no new fix: carried on from the last one");
-    else ImGui::TextColored(pal::okGreen(), "%s, %d satellites, error %.0f m", t.fix.type.c_str(), t.fix.nSats, t.fix.hErrM);
+    if (!live) ImGui::TextColored(pal::warnAmber(), tr("start the receiver for a position"));
+    else if (S.dr.state == DeadReckoner::NoFix) ImGui::TextColored(pal::badRed(), tr("NO FIX%s"), t.nTracked > 0 ? " (tracking, not enough satellites yet)" : " (searching)");
+    else if (S.dr.state == DeadReckoner::Coasting) ImGui::TextColored(pal::warnAmber(), tr("no new fix: carried on from the last one"));
+    else ImGui::TextColored(pal::okGreen(), tr("%s, %d satellites, error %.0f m"), t.fix.type.c_str(), t.fix.nSats, t.fix.hErrM);
     ImGui::PushFont(a.mono, 0);
     if (S.dr.state != DeadReckoner::NoFix) {
         ImGui::Text("%.0f km/h   %s%s", S.dr.speedMps * 3.6, S.dr.courseKnown ? "" : "course ?", "");
@@ -222,25 +222,25 @@ void driveNavView(App& a, ImVec2 size) {
     ImGui::PopFont();
     ImGui::Separator();
     if (S.route.pts.size() < 2) {
-        ImGui::TextDisabled("No route. Plan waypoints on the map or open a GPX file.");
+        ImGui::TextDisabled(tr("No route. Plan waypoints on the map or open a GPX file."));
     } else if (S.prog.valid) {
-        if (S.prog.arrived) ImGui::TextColored(pal::okGreen(), "ARRIVED");
-        else if (S.prog.offRoute) ImGui::TextColored(pal::badRed(), "OFF ROUTE: %s from the line", navDistText(S.prog.crossM).c_str());
+        if (S.prog.arrived) ImGui::TextColored(pal::okGreen(), tr("ARRIVED"));
+        else if (S.prog.offRoute) ImGui::TextColored(pal::badRed(), tr("OFF ROUTE: %s from the line"), navDistText(S.prog.crossM).c_str());
         ImGui::PushFont(a.mono, 0);
-        ImGui::Text("next %d of %zu", S.prog.next + 1, S.route.pts.size());
-        ImGui::Text("%s  at %03.0f %s", navDistText(S.prog.toNextM).c_str(), S.prog.bearingToNext, navCompass(S.prog.bearingToNext));
+        ImGui::Text(tr("next %d of %zu"), S.prog.next + 1, S.route.pts.size());
+        ImGui::Text(tr("%s  at %03.0f %s"), navDistText(S.prog.toNextM).c_str(), S.prog.bearingToNext, navCompass(S.prog.bearingToNext));
         if (S.dr.courseKnown && std::fabs(S.prog.turnDeg) > 10) ImGui::Text("%s %.0f deg", S.prog.turnDeg > 0 ? "turn right" : "turn left", std::fabs(S.prog.turnDeg));
-        else if (S.dr.courseKnown) ImGui::TextUnformatted("straight on");
-        ImGui::Text("left  %s", navDistText(S.prog.leftM).c_str());
+        else if (S.dr.courseKnown) ImGui::TextUnformatted(tr("straight on"));
+        ImGui::Text(tr("left  %s"), navDistText(S.prog.leftM).c_str());
         ImGui::Text("ETA   %s", navEtaText(S.prog.etaS).c_str());
         ImGui::PopFont();
     } else ImGui::TextDisabled("%s", S.dr.state == DeadReckoner::NoFix ? "waiting for a fix" : "...");
     ImGui::Separator();
-    if (ImGui::Checkbox("plan: click to add waypoints", &S.planning)) S.note.clear();
-    if (ImGui::SmallButton("undo waypoint") && !S.route.pts.empty()) { S.route.pts.pop_back(); S.hintSeg = -1; }
+    if (ImGui::Checkbox(tr("plan: click to add waypoints"), &S.planning)) S.note.clear();
+    if (ImGui::SmallButton(tr("undo waypoint")) && !S.route.pts.empty()) { S.route.pts.pop_back(); S.hintSeg = -1; }
     ImGui::SameLine();
-    if (ImGui::SmallButton("clear route")) setRoute(Route());
-    if (ImGui::SmallButton("open GPX")) {
+    if (ImGui::SmallButton(tr("clear route"))) setRoute(Route());
+    if (ImGui::SmallButton(tr("open GPX"))) {
         const std::string path = openFileDialog();
         if (!path.empty()) {
             std::string xml; Route r;
@@ -252,30 +252,30 @@ void driveNavView(App& a, ImVec2 size) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("save route") && S.route.pts.size() >= 2) {
+    if (ImGui::SmallButton(tr("save route")) && S.route.pts.size() >= 2) {
         const std::string path = saveFileDialog("route.gpx");
         if (!path.empty()) { Route r = S.route; if (r.name.empty()) r.name = "OnAir SDR route"; S.note = writeFile(path, gpxRoute(r)) ? "saved " + path : "could not write " + path; }
     }
     ImGui::Separator();
-    ImGui::Checkbox("trip log", &S.logOn);
+    ImGui::Checkbox(tr("trip log"), &S.logOn);
     ImGui::SameLine();
-    ImGui::TextDisabled("%zu points, %s", S.trip.pts.size(), navDistText(S.trip.distM).c_str());
-    if (ImGui::SmallButton("save trip (GPX)") && !S.trip.pts.empty()) {
+    ImGui::TextDisabled(tr("%zu points, %s"), S.trip.pts.size(), navDistText(S.trip.distM).c_str());
+    if (ImGui::SmallButton(tr("save trip (GPX)")) && !S.trip.pts.empty()) {
         char nm[64]; const std::time_t now = std::time(nullptr);
         std::strftime(nm, sizeof nm, "trip_%Y%m%d_%H%M%S.gpx", std::localtime(&now));
         const std::string path = saveFileDialog(nm);
         if (!path.empty()) S.note = writeFile(path, gpxTrack(S.trip, "OnAir SDR trip")) ? "saved " + path : "could not write " + path;
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("new trip")) S.trip.clear();
+    if (ImGui::SmallButton(tr("new trip"))) S.trip.clear();
     ImGui::Separator();
-    if (ImGui::Checkbox("night colours", &S.night)) plat::prefs().setB("navNight", S.night);
-    if (ImGui::Checkbox("chime for turns", &S.chime)) plat::prefs().setB("navChime", S.chime);
+    if (ImGui::Checkbox(tr("night colours"), &S.night)) plat::prefs().setB("navNight", S.night);
+    if (ImGui::Checkbox(tr("chime for turns"), &S.chime)) plat::prefs().setB("navChime", S.chime);
     ImGui::SameLine();
-    ImGui::TextDisabled("(a tone, not speech)");
+    ImGui::TextDisabled(tr("(a tone, not speech)"));
     if (!S.note.empty()) ImGui::TextDisabled("%s", S.note.c_str());
     ImGui::Spacing();
-    ImGui::TextDisabled("The accuracy is that of the decoded fix. Not for use as a safety aid.");
+    ImGui::TextDisabled(tr("The accuracy is that of the decoded fix. Not for use as a safety aid."));
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }

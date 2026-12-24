@@ -53,8 +53,8 @@ const char* speedUnit() { return S.metric ? "km/h" : "mph"; }
 bool live(const App& a) { return a.rx.standard == 10; }
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     receiverLocation(S.map.lat, S.map.lon);
     S.map.zoom = 8;
     S.sideCollapsed = plat::prefs().getB("dmrMapPanel", false);
@@ -103,17 +103,17 @@ std::vector<dect2::MapMarker> dmrMarkers(const DmrTelemetry& t, double now, doub
 
 void filters() {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Src");
+    ImGui::TextDisabled(tr("Src"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::InputTextWithHint("##dmrsrc", "all", S.srcBuf, sizeof S.srcBuf);
+    ImGui::InputTextWithHint("##dmrsrc", tr("all"), S.srcBuf, sizeof S.srcBuf);
     ImGui::SameLine(0, 10 * gUi);
     ImGui::TextDisabled("TG");
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::InputTextWithHint("##dmrtg", "all", S.tgBuf, sizeof S.tgBuf);
+    ImGui::InputTextWithHint("##dmrtg", tr("all"), S.tgBuf, sizeof S.tgBuf);
     ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextDisabled("last");
+    ImGui::TextDisabled(tr("last"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
     static const char* ages[] = {"all", "1 min", "5 min", "15 min", "30 min", "1 h"};
@@ -233,9 +233,9 @@ void statusPill(const char* s, ImU32 rgb) {
 void cardRow(const char* k, const char* v) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextDisabled("%s", k);
+    ImGui::TextDisabled("%s", tr(k));
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(v);
+    ImGui::TextUnformatted(tr(v));
 }
 
 static void focusImpl(uint32_t src, double lat, double lon) {
@@ -324,7 +324,7 @@ void dmrMap(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1);
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("me")) { double rl, ro; receiverLocation(rl, ro); S.map.lat = rl; S.map.lon = ro; }
+    if (ImGui::Button(tr("me"))) { double rl, ro; receiverLocation(rl, ro); S.map.lat = rl; S.map.lon = ro; }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(S.metric ? "km/h" : "mph", ImVec2(46 * gUi, 0))) S.metric = !S.metric;
     ImGui::PopStyleColor();
@@ -368,8 +368,8 @@ void dmrMap(App& a) {
                 const ImVec2 hp = ImGui::GetCursorScreenPos();
                 ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(hp.x + 5.0f * gUi, hp.y + 8.0f * gUi), 4.5f * gUi, col);
                 ImGui::SetCursorScreenPos(ImVec2(hp.x + 13.0f * gUi, hp.y + 2.0f * gUi));
-                if (loc->src) ImGui::TextColored(ImVec4(1, 1, 1, 1), "Src %u", loc->src);
-                else ImGui::TextColored(ImVec4(1, 1, 1, 1), "? unknown");
+                if (loc->src) ImGui::TextColored(ImVec4(1, 1, 1, 1), tr("Src %u"), loc->src);
+                else ImGui::TextColored(ImVec4(1, 1, 1, 1), tr("? unknown"));
                 ImGui::SameLine(0, 8 * gUi);
                 const double kmh = loc->hasSpeed ? loc->speedMs * 3.6 : 0.0;
                 const bool stale = now - loc->unixSec > kStaleSec;
@@ -397,14 +397,14 @@ void dmrMap(App& a) {
                     S.follow = !S.follow;
                     if (S.follow) { S.followSrc = 0; S.followFix = -1; S.followAt = 0; }   // centre on the very next frame
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the map centred on this radio's new fixes (a manual pan pauses it).");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Keep the map centred on this radio's new fixes (a manual pan pauses it)."));
                 ImGui::SameLine(0, 8 * gUi);
-                if (ImGui::SmallButton("copy coords")) { snprintf(b, sizeof b, "%.6f, %.6f", loc->lat, loc->lon); ImGui::SetClipboardText(b); }
+                if (ImGui::SmallButton(tr("copy coords"))) { snprintf(b, sizeof b, "%.6f, %.6f", loc->lat, loc->lon); ImGui::SetClipboardText(b); }
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::Spacing();
-                ImGui::TextDisabled("TG %u, slot %d", loc->dst, loc->slot);
-                if (const std::string f = dmrFixFreqText(*loc, radioCenterMhz(a)); !f.empty()) ImGui::TextDisabled("Frequency %s", f.c_str());
+                ImGui::TextDisabled(tr("TG %u, slot %d"), loc->dst, loc->slot);
+                if (const std::string f = dmrFixFreqText(*loc, radioCenterMhz(a)); !f.empty()) ImGui::TextDisabled(tr("Frequency %s"), f.c_str());
                 cardSize = ImGui::GetWindowSize();
                 ImGui::End();
             }
@@ -416,10 +416,10 @@ void dmrMap(App& a) {
         // a narrow strip: the "<<", the count as a badge, and a click anywhere to expand (no room for a label)
         const float w = panelW - 2 * ImGui::GetStyle().WindowPadding.x;
         if (ImGui::Button("<<", ImVec2(w, 0))) S.sideCollapsed = false;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Expand the radios panel");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Expand the radios panel"));
         const ImVec2 at = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton("##dmrsidex", ImVec2(w, std::max(1.f, ImGui::GetContentRegionAvail().y)))) S.sideCollapsed = false;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("radios %zu: click to expand", mk.size());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("radios %zu: click to expand"), mk.size());
         char cnt[16]; snprintf(cnt, sizeof cnt, "%zu", mk.size());
         ImDrawList* d = ImGui::GetWindowDrawList();
         const ImVec2 ts = ImGui::CalcTextSize(cnt);
@@ -429,19 +429,19 @@ void dmrMap(App& a) {
         d->AddText(ImVec2(b0.x + (bw - ts.x) * 0.5f, b0.y + 2 * gUi), IM_COL32(240, 244, 250, 255), cnt);
     } else {
         if (ImGui::SmallButton(">>")) S.sideCollapsed = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Collapse to a strip");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Collapse to a strip"));
         ImGui::SameLine();
-        ImGui::TextDisabled("radios %zu", mk.size());
+        ImGui::TextDisabled(tr("radios %zu"), mk.size());
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Sort");
+        ImGui::TextDisabled(tr("Sort"));
         ImGui::SameLine(0, 4 * gUi);
         ImGui::SetNextItemWidth(std::max(70.f * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##dmrsort", S.sortMode == 0 ? "Src" : "Newest")) {
-            if (ImGui::Selectable("Src", S.sortMode == 0)) S.sortMode = 0;
-            if (ImGui::Selectable("Newest", S.sortMode == 1)) S.sortMode = 1;
+            if (ImGui::Selectable(tr("Src"), S.sortMode == 0)) S.sortMode = 0;
+            if (ImGui::Selectable(tr("Newest"), S.sortMode == 1)) S.sortMode = 1;
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Src: by radio number (an unknown source last). Newest: the freshest radio first.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Src: by radio number (an unknown source last). Newest: the freshest radio first."));
         ImGui::Separator();
         // the list order: by Src (an unknown source last) by default, or the freshest first
         std::vector<const dect2::MapMarker*> rows;
@@ -471,7 +471,7 @@ void dmrMap(App& a) {
             ImGui::TextDisabled("%.5f, %.5f", m.lat, m.lon);
             mylocmap::infoLine(m.lat, m.lon);
             if (!m.detail.empty()) ImGui::TextDisabled("%s", m.detail.c_str());
-            ImGui::TextDisabled("last heard %s ago", dect2::ageText(m.ageSec).c_str());
+            ImGui::TextDisabled(tr("last heard %s ago"), dect2::ageText(m.ageSec).c_str());
             ImGui::Separator();
         }
     }
@@ -486,7 +486,7 @@ void dmrTable(App& a) {
     const double now = (double)std::time(nullptr);
     filters();
     ImGui::SameLine(0, 10 * gUi);
-    if (ImGui::SmallButton("Export CSV")) {
+    if (ImGui::SmallButton(tr("Export CSV"))) {
         char nm[64];
         const std::time_t tnow = std::time(nullptr);
         std::strftime(nm, sizeof nm, "dmr_lrrp_%Y%m%d_%H%M%S.csv", std::localtime(&tnow));
@@ -511,16 +511,16 @@ void dmrTable(App& a) {
     if (!S.msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.msg.c_str()); }
     if (!ImGui::BeginTable("##dmrloc", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
-    ImGui::TableSetupColumn("Src", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+    ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
+    ImGui::TableSetupColumn(tr("Src"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
     ImGui::TableSetupColumn("TG", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
-    ImGui::TableSetupColumn("Lat", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-    ImGui::TableSetupColumn("Lon", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
+    ImGui::TableSetupColumn(tr("Slot"), ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
+    ImGui::TableSetupColumn(tr("Lat"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
+    ImGui::TableSetupColumn(tr("Lon"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
     ImGui::TableSetupColumn(speedUnit(), ImGuiTableColumnFlags_WidthFixed, 54 * gUi);
-    ImGui::TableSetupColumn("Heading", ImGuiTableColumnFlags_WidthFixed, 78 * gUi);
-    ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+    ImGui::TableSetupColumn(tr("Heading"), ImGuiTableColumnFlags_WidthFixed, 78 * gUi);
+    ImGui::TableSetupColumn(tr("Age"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+    ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
     ImGui::TableHeadersRow();
     for (size_t i = t.locations.size(); i-- > 0;) {
         const DmrLocation& loc = t.locations[i];

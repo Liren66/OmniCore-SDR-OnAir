@@ -150,13 +150,11 @@ struct Checker {
     uint32_t seed = 1;
     std::vector<uint8_t> ts;
     bool keep = false;
+    void rawMfs(const uint8_t* p, size_t n) {
+        total += 1;
+        if (keep) ts.insert(ts.end(), p, p + n);
+    }
     void packets(const uint8_t* p, size_t n) {
-        // MFS mode from the chain: count is the byte length of one multiplex frame.
-        if (n >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 1) {
-            total += 1;
-            if (keep) ts.insert(ts.end(), p, p + n);
-            return;
-        }
         total += n;
         if (keep) ts.insert(ts.end(), p, p + n * 188);
         if (!on) return;
@@ -242,6 +240,8 @@ int cmdRx(Args& g) {
     if (threads >= 0) rx.setDecoderThreads(threads);
     rx.setLossless(true);   // a file or a generated signal: wait for the decoders
     rx.setPacketCallback([&](const uint8_t* p, size_t n, double) { chk.packets(p, n); });
+    if (const char* e = std::getenv("CMMB_RAW_MFS"); e && std::atoi(e) != 0)
+        rx.setRawMfsCallback([&](const uint8_t* p, size_t n, double) { chk.rawMfs(p, n); });
     rx.setLogCallback([](const std::string& s) { printf("  [log] %s\n", s.c_str()); });
     const size_t bps = format == "cf32" ? 8 : format == "cs16" ? 4 : 2, block = 1 << 18;
     std::vector<unsigned char> raw(block * bps);

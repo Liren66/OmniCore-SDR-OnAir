@@ -51,7 +51,7 @@ void edge(bool& state, bool on, const char* area, const char* kind, int severity
 void line(int severity, const std::string& text) {
     if (severity >= 2) ImGui::TextColored(pal::badRed(), "%s", text.c_str());
     else if (severity == 1) ImGui::TextColored(pal::warnAmber(), "%s", text.c_str());
-    else ImGui::TextUnformatted(text.c_str());
+    else ImGui::TextUnformatted(tr(text.c_str()));
 }
 
 bool card(const char* id) {

@@ -16,7 +16,7 @@ void exportBar(const resexp::Table& t, const char* kind, std::string& note, cons
         note = std::string(tr("copied")) + " " + std::to_string(t.rows.size()) + " " + tr("rows");
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hasPositions(t) ? tr("Copy the table as CSV to the clipboard (positions included)") : tr("Copy the table as CSV to the clipboard"));
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     ImGui::PopID();
 }
 

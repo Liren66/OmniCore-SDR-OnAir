@@ -97,6 +97,7 @@ namespace {
 struct Row { const char* path; Ep ep; bool post; };
 const Row kRows[] = {
     {"/api/v1/status", Ep::Status, false},       {"/api/v1/devices", Ep::Devices, false},   {"/api/v1/modes", Ep::Modes, false},
+    {"/api/v1/radio", Ep::Radio, false},         {"/api/v1/radio", Ep::Radio, true},          // the one path with both verbs (#1021)
     {"/api/v1/telemetry", Ep::Telemetry, false}, {"/api/v1/spectrum", Ep::Spectrum, false}, {"/api/v1/rotator", Ep::Rotator, false},
     {"/api/v1/ws", Ep::Ws, false},               {"/api/v1/events", Ep::Events, false},     {"/api/v1/memories", Ep::Memories, false}, {"/api/v1/sessions", Ep::Sessions, false},
     {"/api/v1/scheduler", Ep::Scheduler, false}, {"/api/v1/audio", Ep::Audio, false},       {"/api/v1/recording", Ep::Recording, false}, {"/api/v1/metrics", Ep::Metrics, false},
@@ -166,8 +167,13 @@ Route parseRoute(const std::string& method, const std::string& path) {
     if (path == "/api/v1" || path == "/api/v1/") { r.ep = Ep::Index; verbOk(false); return r; }
     if (path.compare(0, 10, "/api/v1/x/") == 0 && path.size() > 10) { r.ep = Ep::Extra; r.allow = "GET, POST"; r.status = (method == "GET" || method == "POST") ? 200 : 405; r.post = method == "POST"; if (r.status == 405) r.msg = "use GET or POST"; return r; }
     for (const Row& row : kRows) {
-        if (path == row.path) { r.ep = row.ep; verbOk(row.post); return r; }
+        if (path != row.path) continue;
+        const bool again = r.ep == row.ep;   // the path's second verb
+        r.ep = row.ep;
+        if (verbOk(row.post)) return r;
+        if (again) { r.allow = "GET, POST"; r.msg = "use GET or POST"; }
     }
+    if (r.ep != Ep::None) return r;
     r.msg = "no such endpoint";
     return r;
 }

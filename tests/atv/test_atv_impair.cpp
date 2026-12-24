@@ -150,7 +150,7 @@ int main() {
         }
         else CHECK(r.tel.state == 2 && r.tel.colour && w < 0.06, "%.1f Msps: state %d colour %d bars %.3f", rate / 1e6, r.tel.state, (int)r.tel.colour, w);
     });
-    for (double rate : {2e6, 4e6, 6e6}) jobs.add([&, rate] {
+    for (double rate : {0.5e6, 1e6, 1.8e6}) jobs.add([&, rate] {
         AtvReceiver rx;
         rx.configure(rate);
         CHECK(!rx.ready(), "%.1f Msps is too low and the receiver must say so", rate / 1e6);

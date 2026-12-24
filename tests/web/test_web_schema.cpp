@@ -218,6 +218,10 @@ int main() {
         vnum(s, NAN); CHECK(s == "null", "NaN -> null: %s", s.c_str());
         s.clear(); vnum(s, 3.0); CHECK(s == "3", "integer: %s", s.c_str());
         s.clear(); vnum(s, -0.5); CHECK(s == "-0.5", "fraction: %s", s.c_str());
+        s.clear(); vnum(s, 1797891523.25); CHECK(s == "1797891523.25", "a time with a fraction keeps its seconds: %s", s.c_str());
+        s.clear(); vnum(s, 3573000.5); CHECK(s == "3573000.5", "a frequency with a fraction: %s", s.c_str());
+        s.clear(); vnum(s, 0.1234567); CHECK(s == "0.123457", "small values keep six digits: %s", s.c_str());
+        s.clear(); vnum(s, 46.948271); CHECK(s == "46.9483", "below 1000 as before: %s", s.c_str());
         s.clear(); vnum(s, 1e20); CHECK(validJson(s) && s.find("e") != std::string::npos, "big number: %s", s.c_str());
         s.clear(); vstr(s, std::string("a\"b\\c\n\x01") + "\xC3\xA9" + "\xFF" + "\xE2\x82\xAC", 100);
         CHECK(validJson(s), "escaped string is valid: %s", s.c_str());

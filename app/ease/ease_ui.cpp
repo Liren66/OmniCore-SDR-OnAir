@@ -239,7 +239,7 @@ void repeaterPicker(App& a, const char* mode) {
         const auto nearRep = dect2::ease::nearestRepeaters(gRep.rows, mode, la, lo);
         if (nearRep.empty()) ImGui::TextDisabled("%s", tr("None within 300 km in this list."));
         else if (ImGui::BeginTable("##rept", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(420 * gUi, 260 * gUi))) {
-            ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Place")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("km"); ImGui::TableSetupColumn("CC");
+            ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Place")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("km")); ImGui::TableSetupColumn("CC");
             ImGui::TableHeadersRow();
             int id = 0;
             for (const auto& n : nearRep) {

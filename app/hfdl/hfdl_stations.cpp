@@ -211,13 +211,13 @@ void tunerLine(App& a) {
     for (const auto& s : n) {
         if (s.freqs.empty()) continue;
         ImGui::AlignTextToFramePadding();
-        if (s.km >= 0) ImGui::TextDisabled("Nearest active: %s, %.0f km", s.name.c_str(), s.km);
-        else ImGui::TextDisabled("Active: %s", s.name.c_str());
+        if (s.km >= 0) ImGui::TextDisabled(tr("Nearest active: %s, %.0f km"), s.name.c_str(), s.km);
+        else ImGui::TextDisabled(tr("Active: %s"), s.name.c_str());
         for (const auto& f : s.freqs) {
             ImGui::SameLine();
             char b[32]; snprintf(b, sizeof b, "%d##hfnt%d", f.khz, f.khz);
             if (ImGui::SmallButton(b)) tuneKhz(a, f.khz);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tune to %d kHz (%s)", f.khz, srcText(f.sources));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tune to %d kHz (%s)"), f.khz, srcText(f.sources));
         }
         return;
     }
@@ -231,36 +231,36 @@ void panel(App& a) {
     bool on = plat::prefs().getB("hfdlLiveOn", false);
     const bool offline = plat::prefs().getB("offlineMode", false);
     ImGui::BeginDisabled(offline);
-    if (ImGui::Checkbox("Live list from hfdl.observer##hfdllive", &on)) { plat::prefs().setB("hfdlLiveOn", on); plat::prefs().flush(); }
+    if (ImGui::Checkbox(tr("Live list from hfdl.observer##hfdllive"), &on)) { plat::prefs().setB("hfdlLiveOn", on); plat::prefs().flush(); }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Off (default): only the squitters this receiver hears. On: OnAir SDR asks hfdl.observer for its list of active ground-station\n"
+        ImGui::SetTooltip(tr("Off (default): only the squitters this receiver hears. On: OnAir SDR asks hfdl.observer for its list of active ground-station\n"
                           "frequencies (one HTTPS request at most every few minutes, only while this view is open or a band choice is automatic).\n"
-                          "The site sees your IP address and the app version, nothing else. Also in Settings > Privacy. Off in Offline mode.");
+                          "The site sees your IP address and the app version, nothing else. Also in Settings > Privacy. Off in Offline mode."));
     ImGui::SameLine(0, 14 * gUi);
     {
         Feed& F = feed();
         double fetched; std::string err; const bool busy = F.busy.load();
         { std::lock_guard<std::mutex> lk(F.mu); fetched = F.fetchedSec; err = F.err; }
-        if (offline) ImGui::TextDisabled("Offline mode is on: squitters only%s", fetched > 0 ? " (and the saved list)" : "");
-        else if (!on) ImGui::TextDisabled("Squitters only");
-        else if (busy) ImGui::TextDisabled("asking hfdl.observer ...");
-        else if (!err.empty()) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "list: %s (last good %s)", err.c_str(), agoText(now, fetched).c_str());
-        else if (fetched > 0) ImGui::TextDisabled("list fetched %s", agoText(now, fetched).c_str());
+        if (offline) ImGui::TextDisabled(tr("Offline mode is on: squitters only%s"), fetched > 0 ? " (and the saved list)" : "");
+        else if (!on) ImGui::TextDisabled(tr("Squitters only"));
+        else if (busy) ImGui::TextDisabled(tr("asking hfdl.observer ..."));
+        else if (!err.empty()) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("list: %s (last good %s)"), err.c_str(), agoText(now, fetched).c_str());
+        else if (fetched > 0) ImGui::TextDisabled(tr("list fetched %s"), agoText(now, fetched).c_str());
     }
     // the position
     double lat = 0, lon = 0; std::string from;
     const bool have = position(lat, lon, &from);
     ImGui::AlignTextToFramePadding();
-    if (have) ImGui::TextDisabled("From %.2f, %.2f (%s)", lat, lon, from.c_str()); else ImGui::TextDisabled("No position:");
+    if (have) ImGui::TextDisabled(tr("From %.2f, %.2f (%s)"), lat, lon, from.c_str()); else ImGui::TextDisabled(tr("No position:"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(170 * gUi);
-    if (ImGui::InputTextWithHint("##hfdlpos", "locator or lat, lon", gPosBuf, sizeof gPosBuf)) {
+    if (ImGui::InputTextWithHint("##hfdlpos", tr("locator or lat, lon"), gPosBuf, sizeof gPosBuf)) {
         double la, lo;
         if (!gPosBuf[0] || parsePos(gPosBuf, la, lo)) plat::prefs().setS("hfdlMyPos", gPosBuf);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where to measure the distances from: a locator (KL55) or coordinates (25.2, 55.3).\nEmpty: the station location (Decode > Map).");
-    if (gPosBuf[0]) { double la, lo; if (!parsePos(gPosBuf, la, lo)) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "not a position"); } }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Where to measure the distances from: a locator (KL55) or coordinates (25.2, 55.3).\nEmpty: the station location (Decode > Map)."));
+    if (gPosBuf[0]) { double la, lo; if (!parsePos(gPosBuf, la, lo)) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("not a position")); } }
 
     const auto n = nearby(a);
     if (n.empty()) {
@@ -274,8 +274,8 @@ void panel(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y - 2.4f * ImGui::GetTextLineHeightWithSpacing())))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Ground station"); ImGui::TableSetupColumn("Distance"); ImGui::TableSetupColumn("Bearing");
-    ImGui::TableSetupColumn("Active now (kHz, click to tune)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Updated"); ImGui::TableSetupColumn("Source");
+    ImGui::TableSetupColumn(tr("Ground station")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Bearing"));
+    ImGui::TableSetupColumn(tr("Active now (kHz, click to tune)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Updated")); ImGui::TableSetupColumn(tr("Source"));
     ImGui::TableHeadersRow();
     for (const auto& s : n) {
         ImGui::TableNextRow();
@@ -292,7 +292,7 @@ void panel(App& a) {
             char b[40]; snprintf(b, sizeof b, "%d##hfn%d_%d", f.khz, s.id, f.khz);
             if (ImGui::SmallButton(b)) tuneKhz(a, f.khz);
             if (inSpan) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: tune to %d kHz%s\nListed by: %s", s.name.c_str(), f.khz, inSpan ? " (already in the span being decoded)" : "", srcText(f.sources));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s: tune to %d kHz%s\nListed by: %s"), s.name.c_str(), f.khz, inSpan ? " (already in the span being decoded)" : "", srcText(f.sources));
         }
         if (s.freqs.empty()) ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); ImGui::TextUnformatted(agoText(now, s.updatedSec).c_str());
@@ -300,8 +300,8 @@ void panel(App& a) {
     }
     ImGui::EndTable();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Live list: hfdl.observer (community HFDL receivers, from squitters and aircraft performance reports; see airframes.io). "
-                        "Frequencies change through the day; a station listed may still be out of reach. Lists older than an hour are not shown.");
+    ImGui::TextDisabled(tr("Live list: hfdl.observer (community HFDL receivers, from squitters and aircraft performance reports; see airframes.io). "
+                        "Frequencies change through the day; a station listed may still be out of reach. Lists older than an hour are not shown."));
     ImGui::PopTextWrapPos();
 }
 

@@ -490,7 +490,7 @@ void rotatorWindow(App& a) {
                 dect2::geoLookAngles(o, kGeoSlots[g.slot].lonEast, sky);
                 char skyLine[80];
                 snprintf(skyLine, sizeof skyLine, "True direction from your location: az %.1f°, el %.1f°", sky.azDeg, sky.elDeg);
-                ImGui::TextDisabled("%s", skyLine);
+                ImGui::TextDisabled("%s", tr(skyLine));
                 ImGui::BeginDisabled(!canAz);
                 if (ImGui::Button(tr("Calibrate azimuth from peaked satellite"))) {
                     S.azOff = (float)dect2::rotatorAzOffsetForTrueBearing(sky.azDeg, st.azDeg);
@@ -610,8 +610,8 @@ void rotatorWindow(App& a) {
         ImGui::PushFont(a.mono, 0);
         if (st.azValid || st.elValid) {
             if (S.showMechanical)
-                ImGui::Text("%s  mech az %.1f° el %.1f°", st.moving ? "moving" : "idle", st.azValid ? st.azDeg : 0.0, st.elValid ? st.elDeg : 0.0);
-            ImGui::Text("%s  az %.1f°  el %.1f°%s", st.moving ? "moving" : "idle",
+                ImGui::Text(tr("%s  mech az %.1f° el %.1f°"), st.moving ? "moving" : "idle", st.azValid ? st.azDeg : 0.0, st.elValid ? st.elDeg : 0.0);
+            ImGui::Text(tr("%s  az %.1f°  el %.1f°%s"), st.moving ? "moving" : "idle",
                         st.azValid ? st.azCorrectedDeg : 0.0, st.elValid ? st.elCorrectedDeg : 0.0, st.hasTarget ? "  (target)" : "");
         } else ImGui::TextDisabled("%s", tr("position unknown (not connected or no reply yet)"));
         ImGui::PopFont();

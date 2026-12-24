@@ -15,6 +15,7 @@ import io.github.adswill.onair.OnAirNative
 import io.github.adswill.onair.diag.AppLog
 import io.github.adswill.onair.diag.CrashLog
 import io.github.adswill.onair.engine.CodecStatus
+import io.github.adswill.onair.engine.DrmServices
 import io.github.adswill.onair.engine.ReceiverEngine
 import io.github.adswill.onair.model.DeviceCaps
 import io.github.adswill.onair.model.Demod
@@ -598,10 +599,12 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
 
     /** DRM (#645): the newest slide show picture when newer than [lastSeq]; null when none or the engine is not ready. */
     suspend fun drmSlide(lastSeq: Long): io.github.adswill.onair.engine.DrmSlide? = if (engine.ready) engine.call("drmSlide") { it.drmSlide(lastSeq) } else null
+    suspend fun drmWebsite(previous: io.github.adswill.onair.engine.DrmWebsite?) =
+        if (engine.ready) engine.call("drmWebsite") { it.drmWebsite(previous) } else null
     suspend fun drmEpg(lastLogoHash: Long): io.github.adswill.onair.engine.DrmEpg? =
         if (engine.ready) engine.call("drmEpg") { it.drmEpg(lastLogoHash) } else null
     /** DRM (#645): one Journaline page; -1 is the root. */
-    suspend fun drmServices(): List<io.github.adswill.onair.engine.DrmSvc> = if (engine.ready) engine.call("drmServices") { it.drmServices() } else emptyList()
+    suspend fun drmServices(): DrmServices = if (engine.ready) engine.call("drmServices") { it.drmServices() } else DrmServices()
     suspend fun drmAlert(): String = if (engine.ready) engine.call("drmAlert") { it.drmAlert() } else ""
     suspend fun drmText(): String = if (engine.ready) engine.call("drmText") { it.drmText() } else ""
     suspend fun drmSelect(id: Int) { if (engine.ready) engine.call("drmSelect") { it.drmSelect(id) } }

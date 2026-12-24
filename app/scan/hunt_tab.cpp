@@ -145,7 +145,7 @@ void setupBar(App& a, const huntrun::HuntView& v, const huntvm::CatchCard& cc) {
     ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + kit::px(5), p.y + ImGui::GetFrameHeight() * 0.5f), kit::px(4), col(dot));
     ImGui::Dummy(ImVec2(kit::px(14), ImGui::GetFrameHeight()));
     ImGui::SameLine(0, 0);
-    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(st);
+    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr(st));
     ImGui::SameLine(0, kit::px(k.s8));
     ImGui::TextDisabled("(?)");
     kit::tooltip(tr("The radio hops over the ranges. A signal that proves its mode is caught: the radio parks on it and decodes, then the hunt goes on."));

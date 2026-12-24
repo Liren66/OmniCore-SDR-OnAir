@@ -51,8 +51,8 @@ std::vector<int> parseGroups(const char* text) {
 }
 
 void loadPrefs() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.band = (int)std::clamp(d.getI("snBand", 0), 0L, 7L);
     S.baseMhz = d.getD("snBaseMhz", 0); S.spacingKhz = d.getD("snSpacingKhz", 12.5); S.baseOffset = (int)d.getI("snBaseOffset", 380);

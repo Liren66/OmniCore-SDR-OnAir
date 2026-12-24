@@ -450,7 +450,7 @@ void customRow(App& a, const Info& i) {
         if (!init) { init = true; snprintf(buf, sizeof buf, "%s", chosenRecordingsDir().c_str()); }
         ImGui::PushID("recdirBlock");
         const std::string cur = recordingsDir();
-        ImGui::TextWrapped("%s", cur.c_str());
+        ImGui::TextWrapped("%s", tr(cur.c_str()));
         const unsigned long long fb = recdir::freeBytes(cur);
         if (fb != UINT64_MAX) ImGui::TextDisabled("%s %.1f GB", tr("Free disk space:"), (double)fb / 1e9);
         ImGui::SetNextItemWidth(-1);
@@ -494,7 +494,7 @@ void customRow(App& a, const Info& i) {
     }
     else if (k == "dataFolder") {
         const std::string d = plat::dataDir();
-        ImGui::TextWrapped("%s", d.c_str());
+        ImGui::TextWrapped("%s", tr(d.c_str()));
         if (ImGui::Button(tr("Open folder"))) dect2::openUrl(d);
         ImGui::SameLine();
         if (ImGui::Button(tr("Copy path"))) ImGui::SetClipboardText(d.c_str());
@@ -524,7 +524,7 @@ void customRow(App& a, const Info& i) {
             if (!f) U.status = std::string(tr("No file at ")) + path;
             else { char b[96]; snprintf(b, sizeof b, tr("Imported %d settings"), importAll(a, ss.str())); U.status = b; }
         }
-        ImGui::TextDisabled("%s", path.c_str());
+        ImGui::TextDisabled("%s", tr(path.c_str()));
     } else if (k == "resetAll") {
         static bool sure = false;
         if (!sure) { if (ImGui::Button(tr("Reset every setting..."))) sure = true; }
@@ -605,7 +605,7 @@ void highlighted(const char* text, const std::vector<std::pair<size_t, size_t>>&
             const ImVec2 p = ImGui::GetCursorScreenPos(), sz = ImGui::CalcTextSize(part.c_str());
             dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(ImVec4(acc.x, acc.y, acc.z, 0.28f)), 2.f);
             ImGui::TextColored(acc, "%s", part.c_str());
-        } else ImGui::TextUnformatted(part.c_str());
+        } else ImGui::TextUnformatted(tr(part.c_str()));
     };
     for (const auto& h : hl) { piece(at, std::min(h.first, t.size()), false); piece(std::min(h.first, t.size()), std::min(h.second, t.size()), true); at = std::min(h.second, t.size()); }
     piece(at, t.size(), false);
@@ -645,12 +645,12 @@ void rows(App& a, const std::vector<size_t>& idx, bool showCat) {
         if (ch) { ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1), "*"); ImGui::SameLine(0, 4 * gUi); }
         const char* label = tr(i.label);
         const std::vector<std::pair<size_t, size_t>> hl = showCat ? highlightSpans(label, U.query) : std::vector<std::pair<size_t, size_t>>();
-        if (hl.empty()) ImGui::TextWrapped("%s", label);
+        if (hl.empty()) ImGui::TextWrapped("%s", tr(label));
         else highlighted(label, hl);
         if (i.tip[0] && i.kind != Kind::Custom) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(i.tip)); }
         else if (i.tip[0] && showCat && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(i.tip));
         if (showCat) ImGui::TextDisabled("%s%s", tr(i.cat), i.advanced ? " / Advanced" : "");
-        if (i.restart) { const std::string r = std::string("(") + tr("restart needed") + ")"; sameLineIf(ImGui::CalcTextSize(r.c_str()).x); ImGui::TextDisabled("%s", r.c_str()); }
+        if (i.restart) { const std::string r = std::string("(") + tr("restart needed") + ")"; sameLineIf(ImGui::CalcTextSize(r.c_str()).x); ImGui::TextDisabled("%s", tr(r.c_str())); }
         ImGui::TableSetColumnIndex(1);
         control(a, i);
         ImGui::TableSetColumnIndex(2);

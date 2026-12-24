@@ -65,8 +65,8 @@ const char* keyRs(int p) { return p ? "fy3mRs" : "fy3aRs"; }
 
 void loadState(int p) {
     State& s = S[p];
-    if (s.loaded) return;
-    s.loaded = true;
+    modeset::Load once(s.loaded);
+    if (!once) return;
     int n; dect2::fy3Presets(p, n);
     s.preset = std::clamp((int)plat::prefs().getI(keyPre(p), 0), 0, n);
     s.view = std::max(0, (int)plat::prefs().getI(keyView(p), 0));
@@ -77,10 +77,10 @@ bool live(const App& a, int p) { return a.engine.running() && a.rx.standard == (
 const Fy3Telemetry& tel(const App& a, int p) { return p ? a.rx.fy3m : a.rx.fy3a; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 // --- colour composites and channels ---------------------------------------------------------------------------------------------------------
@@ -310,15 +310,15 @@ template <int P> void tab(App& a) {
         s.view = std::clamp(s.view, 0, (int)v.names.size() - 1);
         ImGui::SetNextItemWidth(std::min(250 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::Combo("##fy3view", &s.view, joined.c_str())) { plat::prefs().setI(keyView(P), s.view); plat::prefs().flush(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A colour composite, or one channel in grey (thermal channels are shown with cold clouds white).\nMERSI's 250 m channels are averaged to the 1 km grid of the picture.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A colour composite, or one channel in grey (thermal channels are shown with cold clouds white).\nMERSI's 250 m channels are averaged to the 1 km grid of the picture."));
         flowNext(8 * gUi);
     }
-    if (ImGui::Button("Save PNG")) savePng(t, s, P);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The picture as shown, at full size, in <data folder>/fy3/");
+    if (ImGui::Button(tr("Save PNG"))) savePng(t, s, P);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The picture as shown, at full size, in <data folder>/fy3/"));
     flowNext(5 * gUi);
     if (runningButton(a, tr("New picture"))) { (P ? a.engine.fy3Mpt() : a.engine.fy3Ahrpt()).clearImage(); s.msg.clear(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Follow", &s.follow);
+    ImGui::Checkbox(tr("Follow"), &s.follow);
     flowEnd();
     if (!s.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", s.msg.c_str()); ImGui::PopTextWrapPos(); }
     if (!im || im->rows == 0 || !s.tex) {
@@ -334,7 +334,7 @@ template <int P> void tab(App& a) {
             ImGui::TextDisabled("%s", dect2::fy3Summary(t).c_str());
             if (!t.hint.empty()) ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "%s", t.hint.c_str());
             ImGui::TextDisabled("%s", passText(s, P).c_str());
-        } else ImGui::TextDisabled("starting");
+        } else ImGui::TextDisabled(tr("starting"));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -352,7 +352,7 @@ template <int P> void list(App& a) {
     if (!live(a, P)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const Fy3Telemetry& t = tel(a, P);
     if (!ImGui::BeginTable(P ? "##fy3ml" : "##fy3al", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
-    ImGui::TableSetupColumn("Instrument", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Rows / packets");
+    ImGui::TableSetupColumn(tr("Instrument"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Rows / packets"));
     ImGui::TableHeadersRow();
     for (const auto& st : t.inst) {
         ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -362,7 +362,7 @@ template <int P> void list(App& a) {
     }
     for (int v = 0; v < 64; v++) {
         if (!t.vcidFrames[v]) continue;
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("virtual channel %d%s", v, v == 63 ? " (fill)" : "");
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(tr("virtual channel %d%s"), v, v == 63 ? " (fill)" : "");
         ImGui::TableNextColumn(); ImGui::TextDisabled("%llu", (unsigned long long)t.vcidFrames[v]);
         ImGui::TableNextColumn();
     }
@@ -374,19 +374,19 @@ template <int P> void receiver(App& a) {
     const Fy3Telemetry& t = tel(a, P);
     static const char* const kSat[8] = {"FY-3A", "FY-3B", "FY-3C", "FY-3D", "FY-3E", "FY-3F", "FY-3G", "FY-3H"};
     kvRow(a, "state", "%s", dect2::fy3Summary(t).c_str());
-    if (!t.hint.empty()) kvRow(a, "why not yet", "%s", t.hint.c_str());
+    if (!t.hint.empty()) kvRow(a, N_("why not yet"), "%s", t.hint.c_str());
     kvRow(a, "symbol rate", "%.4f Msym/s%s", t.symbolRate / 1e6, t.rateMeasured > 0 ? " (measured from the signal)" : t.satSetting ? " (the preset's)" : " (the first that fits)");
     kvRow(a, "carrier", "offset %+.2f kHz, lock %.2f", t.cfoHz / 1e3, t.carrierLock);
     const float margin = t.snrDb - kNeedDb[P];
     kvRow(a, "Es/N0", "%.1f dB (the decoder needs %.1f dB: %s%.1f dB %s)", t.snrDb, kNeedDb[P], margin >= 0 ? "+" : "", margin, margin >= 3 ? "to spare" : margin >= 0 ? "margin, a fade may cost frames" : "short, the dish or the LNA is too small");
     kvRow(a, "symbol clock", "%+.0f ppm", t.clockPpm);
-    kvRow(a, "convolutional codes", "%s (metrics %.2f / %.2f%s)", t.railLock ? "locked" : "searching", t.railMetric[0], t.railMetric[1], t.diffMode >= 0 ? ", arrangement of the rails found" : "");
+    kvRow(a, N_("convolutional codes"), "%s (metrics %.2f / %.2f%s)", t.railLock ? "locked" : "searching", t.railMetric[0], t.railMetric[1], t.diffMode >= 0 ? ", arrangement of the rails found" : "");
     kvRow(a, "frames", "%llu good, %llu failed, %llu bytes corrected, %llu sync words%s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.rsCorrected,
           (unsigned long long)t.asmHits, t.frameLock ? ", in sync" : "");
     if (t.scid >= 0) kvRow(a, "VCDU", "%s (spacecraft %d), virtual channel %d, counter %u", t.sat >= 0 && t.sat < 8 ? kSat[t.sat] : "unknown satellite", t.scid, t.vcid, t.vcduCounter);
     if (t.lines) {
         const uint32_t s = t.onboardMs / 1000;
-        kvRow(a, "on board", "%02u:%02u:%02u (satellite time), %llu picture rows", s / 3600 % 24, s / 60 % 60, s % 60, (unsigned long long)t.lines);
+        kvRow(a, N_("on board"), "%02u:%02u:%02u (satellite time), %llu picture rows", s / 3600 % 24, s / 60 % 60, s % 60, (unsigned long long)t.lines);
     }
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
@@ -416,7 +416,7 @@ template <int P> void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::fy3Summary(t).c_str()); ImGui::PopFont();
 }
 
@@ -437,14 +437,14 @@ template <int P> void tick(App& a) {
 template <int P> void tuner(App& a, bool& retune) {
     loadState(P);
     State& s = S[P];
-    ImGui::TextDisabled("Satellite");
+    ImGui::TextDisabled(tr("Satellite"));
     sameLineIf(90 * gUi, 5 * gUi);
     int n = 0;
     const dect2::Fy3Preset* pr = dect2::fy3Presets(P, n);
     ImGui::SetNextItemWidth(std::min(330 * gUi, ImGui::GetContentRegionAvail().x));
     const char* cur = s.preset > 0 ? pr[s.preset - 1].label : "Automatic (the symbol rate is measured)";
     if (ImGui::BeginCombo(P ? "##fy3mp" : "##fy3ap", cur)) {
-        if (ImGui::Selectable("Automatic (the symbol rate is measured)", s.preset == 0)) { s.preset = 0; plat::prefs().setI(keyPre(P), 0); plat::prefs().flush(); }
+        if (ImGui::Selectable(tr("Automatic (the symbol rate is measured)"), s.preset == 0)) { s.preset = 0; plat::prefs().setI(keyPre(P), 0); plat::prefs().flush(); }
         for (int i = 0; i < n; i++)
             if (ImGui::Selectable(pr[i].label, s.preset == i + 1)) {
                 s.preset = i + 1;
@@ -457,17 +457,17 @@ template <int P> void tuner(App& a, bool& retune) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(P ? "FY-3A / B / C medium rate picture transmission: X-band, 18.7 Msym/s, MERSI pictures.\nIt needs an X-band down-converter, and a radio that samples 28 Msps or more for the whole signal."
                                                    : "L-band AHRPT: FY-3C 1701.4 MHz at 2.6 Msym/s, FY-3A / B 1704.5 MHz at 2.8 Msym/s (VIRR pictures).\nFY-3D to FY-3H send AHRPT in X-band (7.8 GHz, 30 - 38.4 Msym/s; FY-3G 6): the same decoder, a down-converter and a very fast radio.\nAutomatic measures the symbol rate; expect Doppler of up to +-40 kHz, the receiver follows it.");
     flowNext(8 * gUi);
-    ImGui::TextDisabled("Symbol rate");
+    ImGui::TextDisabled(tr("Symbol rate"));
     sameLineIf(150 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     float rs = (float)s.rsMsym;
     if (ImGui::InputFloat(P ? "##fy3mrs" : "##fy3ars", &rs, 0, 0, "%.4f Msym/s")) { s.rsMsym = std::clamp((double)rs, 0.0, 500.0); plat::prefs().setD(keyRs(P), s.rsMsym); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("0: the preset's rate, or measured from the signal when the satellite is Automatic. Any other value is used as it is (no limits).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("0: the preset's rate, or measured from the signal when the satellite is Automatic. Any other value is used as it is (no limits)."));
     flowEnd();
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", passText(s, P).c_str());
     const bool xband = P || (s.preset >= 3);
-    ImGui::TextDisabled("%s; the decoder needs an Es/N0 of about %.1f dB%s.", xband ? "Dish: 1.2 m or larger with an X-band feed and a low-noise down-converter"
+    ImGui::TextDisabled(tr("%s; the decoder needs an Es/N0 of about %.1f dB%s."), xband ? "Dish: 1.2 m or larger with an X-band feed and a low-noise down-converter"
                                                                                 : "Dish: 1 m or more, tracking the satellite, with an LNA (NF under 1 dB) at the feed and a short cable",
                         kNeedDb[P], xband ? "" : " (a 1 m dish with a good LNA gives 6 - 9 dB at 30 degrees elevation)");
     ImGui::PopTextWrapPos();
@@ -476,15 +476,15 @@ template <int P> void tuner(App& a, bool& retune) {
 template <int P> void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
     static const char* const kM[] = {"FY-3A", "FY-3B", "FY-3C", "FY-3D (MERSI-II)", "FY-3E (MERSI-LL)", "FY-3F (MERSI-3)", "FY-3G (MERSI-RM)", "FY-3H (MERSI-3)"};
-    ImGui::TextDisabled("satellite");
+    ImGui::TextDisabled(tr("satellite"));
     flowNext(); ImGui::SetNextItemWidth(190 * gUi);
     int m = std::clamp(sc.modeOpt[0] > 0 ? sc.modeOpt[0] : 2, 0, 7);
     if (ImGui::Combo(P ? "##fy3msm" : "##fy3asm", &m, kM, 8)) { sc.modeOpt[0] = m; changed = true; }
     flowNext();
     bool conj = (sc.modeOpt[1] & 1) != 0, swp = (sc.modeOpt[1] & 2) != 0;
-    if (ImGui::Checkbox("Q negated", &conj)) { sc.modeOpt[1] = (sc.modeOpt[1] & ~1) | (conj ? 1 : 0); changed = true; }
+    if (ImGui::Checkbox(tr("Q negated"), &conj)) { sc.modeOpt[1] = (sc.modeOpt[1] & ~1) | (conj ? 1 : 0); changed = true; }
     flowNext();
-    if (ImGui::Checkbox("I / Q exchanged", &swp)) { sc.modeOpt[1] = (sc.modeOpt[1] & ~2) | (swp ? 2 : 0); changed = true; }
+    if (ImGui::Checkbox(tr("I / Q exchanged"), &swp)) { sc.modeOpt[1] = (sc.modeOpt[1] & ~2) | (swp ? 2 : 0); changed = true; }
 }
 
 template <int P> void meters(const App& a, std::vector<ModeMeter>& out) {

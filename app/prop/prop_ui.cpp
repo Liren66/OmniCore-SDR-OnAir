@@ -36,13 +36,13 @@ std::shared_ptr<const Result> snapshot() {
 void helpMark(const char* text) {
     ImGui::SameLine(0, 4 * gUi);
     ImGui::TextDisabled("(?)");
-    if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(380 * gUi); ImGui::TextUnformatted(text); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+    if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(380 * gUi); ImGui::TextUnformatted(tr(text)); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
 }
 
 static void labelText(const char* label, const char* help) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", label);
-    if (help && ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(380 * gUi); ImGui::TextUnformatted(help); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+    ImGui::TextDisabled("%s", tr(label));
+    if (help && ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(380 * gUi); ImGui::TextUnformatted(tr(help)); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
     if (st().labelCol > 0) ImGui::SameLine(st().labelCol); else ImGui::SameLine();
 }
 
@@ -52,8 +52,8 @@ bool numField(const char* label, double* v, const char* unit, const char* help, 
     ImGui::PushID(label);
     const bool ch = ImGui::InputDouble("##v", v, 0, 0, fmt);
     ImGui::PopID();
-    if (help) ImGui::SetItemTooltip("%s", help);
-    if (unit && *unit) { ImGui::SameLine(); ImGui::TextDisabled("%s", unit); }
+    if (help) ImGui::SetItemTooltip("%s", tr(help));
+    if (unit && *unit) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(unit)); }
     return ch;
 }
 
@@ -63,7 +63,7 @@ void enumCombo(const char* label, int* v, const char* items, const char* help, f
     ImGui::PushID(label);
     ImGui::Combo("##c", v, items);
     ImGui::PopID();
-    if (help) ImGui::SetItemTooltip("%s", help);
+    if (help) ImGui::SetItemTooltip("%s", tr(help));
 }
 
 bool receiverPoint(double& lat, double& lon, std::string& label) {
@@ -439,11 +439,11 @@ void placeRow() {
     State& S = st();
     pr::Scenario& s = cur();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Transmitter");
+    ImGui::TextDisabled(tr("Transmitter"));
     ImGui::SameLine();
     ImGui::Text("%.4f, %.4f  %s", s.txLat, s.txLon, dect2::toMaidenhead(s.txLat, s.txLon, 6).c_str());
     ImGui::SameLine(0, 10 * gUi);
-    if (ImGui::SmallButton("Use my location")) {
+    if (ImGui::SmallButton(tr("Use my location"))) {
         if (!receiverLocationSet()) S.msg = "your location is not set yet (the ADS-B window sets it)";
         else { receiverLocation(s.txLat, s.txLon); S.map.lat = s.txLat; S.map.lon = s.txLon; S.msg.clear(); }
     }
@@ -454,7 +454,7 @@ void placeRow() {
     ImGui::SetItemTooltip("%s", "The next click on the map moves the transmitter there. Other clicks choose where you listen.");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(170 * gUi);
-    if (ImGui::InputTextWithHint("##propcoord", "or type a position, Enter", S.coordBuf, sizeof S.coordBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+    if (ImGui::InputTextWithHint("##propcoord", tr("or type a position, Enter"), S.coordBuf, sizeof S.coordBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
         double la, lo;
         if (dect2::parseCoordinates(S.coordBuf, la, lo)) { s.txLat = la; s.txLon = lo; S.map.lat = la; S.map.lon = lo; S.msg.clear(); }
         else S.msg = "not a position (try 54.687, 25.280 or a locator like KO24pq)";
@@ -467,7 +467,7 @@ void simpleInputs() {
     pr::Scenario& s = S.sc[0];
     placeRow();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("What it is");
+    ImGui::TextDisabled(tr("What it is"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(190 * gUi);
     const auto& ps = pr::presets();
@@ -489,23 +489,23 @@ void simpleInputs() {
     // 4.0: decode with an OnAir mode (its measured threshold), one click
     const pr::ModeSnr* cm = s.decodeMode.empty() ? nullptr : pr::findModeThreshold(s.decodeMode);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Decode with");
+    ImGui::TextDisabled(tr("Decode with"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(190 * gUi);
     if (ImGui::BeginCombo("##propdmode", cm ? cm->name : "(the preset's SNR)")) {
-        if (ImGui::Selectable("(the preset's SNR)", !cm)) s.decodeMode.clear();
+        if (ImGui::Selectable(tr("(the preset's SNR)"), !cm)) s.decodeMode.clear();
         for (const pr::ModeSnr& m : pr::modeThresholds())
             if (ImGui::Selectable(m.name, cm == &m)) s.decodeMode = m.id;
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("%s", "Answer 'will this OnAir SDR mode decode here?': the SNR the mode needs on a real radio, as OnAir SDR measured it, and its bandwidth.");
-    if (cm) { ImGui::SameLine(); ImGui::TextDisabled("needs %.0f dB in %.4g kHz", pr::modeRequiredSnrDb(*cm, s.decodeCondition), cm->bwHz / 1e3); }
+    if (cm) { ImGui::SameLine(); ImGui::TextDisabled(tr("needs %.0f dB in %.4g kHz"), pr::modeRequiredSnrDb(*cm, s.decodeCondition), cm->bwHz / 1e3); }
     issuesUi(s);
 }
 
 void simpleResult(const std::shared_ptr<const Result>& r) {
-    if (pr::hasErrors(pr::validate(st().sc[0]))) { ImGui::TextColored(pal::badRed(), "Fix the input marked above to see the coverage."); return; }
-    if (!r) { ImGui::TextDisabled("computing..."); return; }
+    if (pr::hasErrors(pr::validate(st().sc[0]))) { ImGui::TextColored(pal::badRed(), tr("Fix the input marked above to see the coverage.")); return; }
+    if (!r) { ImGui::TextDisabled(tr("computing...")); return; }
     const pr::Params& p = r->p[0];
     double la, lo; std::string lab;
     const bool have = receiverPoint(la, lo, lab);
@@ -517,7 +517,7 @@ void simpleResult(const std::shared_ptr<const Result>& r) {
     ImGui::PopStyleColor();
     if (p.terrain && r->bestKm[0] > r->range[0].maxKm * 1.2) {
         ImGui::SameLine();
-        ImGui::TextDisabled("(hills shape it: up to %s in the best direction)", pr::kmText(r->bestKm[0]).c_str());
+        ImGui::TextDisabled(tr("(hills shape it: up to %s in the best direction)"), pr::kmText(r->bestKm[0]).c_str());
     }
     if (have) {
         const ImVec4 c = v.rating == 2 ? pal::okGreen() : v.rating == 1 ? pal::warnAmber() : pal::badRed();
@@ -530,8 +530,8 @@ void simpleResult(const std::shared_ptr<const Result>& r) {
         ImGui::PopStyleColor(3);
         ImGui::SameLine();
         ImGui::TextWrapped("%s", v.atRx.c_str());
-        for (const std::string& t : v.reasons) { ImGui::Bullet(); ImGui::TextWrapped("%s", t.c_str()); }
-    } else ImGui::TextDisabled("Click the map where you want to listen for a good / fair / poor rating there (or set your location in the ADS-B window).");
+        for (const std::string& t : v.reasons) { ImGui::Bullet(); ImGui::TextWrapped("%s", tr(t.c_str())); }
+    } else ImGui::TextDisabled(tr("Click the map where you want to listen for a good / fair / poor rating there (or set your location in the ADS-B window)."));
     ImGui::TextDisabled("%s", pr::modelName(p));
     helpMark((pr::modelLimits(p) + " Advanced mode shows every term, and takes an elevation file for hills.").c_str());
 }
@@ -585,14 +585,14 @@ void mapView(App&, float reserveBelow) {
     ImGui::SetItemTooltip("%s", "Centre the map on the transmitter");
     if (S.havePoint) {
         ImGui::SameLine(0, 6 * gUi);
-        if (ImGui::Button("Clear point##propcp")) S.havePoint = false;
+        if (ImGui::Button(tr("Clear point##propcp"))) S.havePoint = false;
         ImGui::SetItemTooltip("%s", "Forget the clicked point (your location is used again when it is set)");
     }
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the transmitter or your location");
-    if (S.busy) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), "computing..."); }
-    if (S.placingTx) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), "click where the transmitter is"); }
+    if (S.busy) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), tr("computing...")); }
+    if (S.placingTx) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), tr("click where the transmitter is")); }
     if (r) legend(p0.x + size.x - 214 * gUi, p0.y + size.y - 24 * gUi - 2 * ImGui::GetTextLineHeight(), r->p[r->compare ? std::clamp(S.show, 0, 1) : 0].requiredSnrDb, simple);
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + size.y));
     ImGui::Dummy(ImVec2(0, 0));
@@ -613,7 +613,7 @@ void propagationWindow(App& a) {
     }
     load(a);
     firstWindowSize(980 * gUi, 780 * gUi);
-    if (!ImGui::Begin("Propagation", &a.propOpen)) { ImGui::End(); return; }
+    if (!ImGui::Begin(trw("Propagation"), &a.propOpen)) { ImGui::End(); return; }
     for (auto& s : S.sc) if (s.useNow) nowUtc(s);
     // the mode toggle
     for (int m = 0; m < 2; m++) {
@@ -627,7 +627,7 @@ void propagationWindow(App& a) {
     ImGui::TextDisabled("%s", S.advanced ? "every input, the link budget, sweeps, compare, terrain" : "where it can be heard, in plain words");
     if (S.advanced) {
         ImGui::SameLine(0, 14 * gUi);
-        if (ImGui::Checkbox("Compare two scenarios", &S.compare) && S.compare && keyOf(S.sc[1]) == keyOf(S.sc[0])) S.editing = 1;
+        if (ImGui::Checkbox(tr("Compare two scenarios"), &S.compare) && S.compare && keyOf(S.sc[1]) == keyOf(S.sc[0])) S.editing = 1;
         ImGui::SetItemTooltip("%s", "Scenario B starts as a copy of A: change one thing and see the difference in the table, the sweeps and the rings (dashed).");
     }
     if (!S.advanced) {

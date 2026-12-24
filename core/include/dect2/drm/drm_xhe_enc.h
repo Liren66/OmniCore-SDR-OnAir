@@ -46,6 +46,8 @@ double xhePresetKbps(int preset, int channels);
 std::unique_ptr<DrmAudioSource> makeDrmXheLiveSource(DrmTxConfig& tc, std::function<int(float* stereo, int frames)> pull48k, int preset, int channels, std::string& err);
 // A sound file (anything FFmpeg reads: MP3, WAV, FLAC, OGG, M4A ...) coded once, before the transmission, with the library or else the program,
 // then sent in real time and again from the start at its end. At most `maxSeconds` of the file. Sets tc as above.
+// A sound file (WAV, MP3, ...; at most maxSeconds of it) as 48 kHz samples, `channels` (1 or 2) interleaved. false + err when it has no readable sound.
+bool drmDecodeSoundFile(const std::string& path, int channels, double maxSeconds, std::vector<float>& out, std::string& err);
 std::unique_ptr<DrmAudioSource> makeDrmXheFileEncoded(DrmTxConfig& tc, const std::string& audioFile, int preset, int channels, std::string& err, double maxSeconds = 1800);
 // The same for access units that are already coded (an .m4a of exhale or any xHE-AAC encoder): tc from its config, sent in real time, looped.
 std::unique_ptr<DrmAudioSource> makeDrmXheM4aSource(DrmTxConfig& tc, const std::string& m4aFile, std::string& err);

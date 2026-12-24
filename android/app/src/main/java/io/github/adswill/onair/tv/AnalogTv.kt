@@ -27,8 +27,8 @@ fun analogSourceOf(family: Int): AnalogSource? = when (family) {
     else -> null
 }
 
-/** One picture's facts, from nativeAnalogFrame's meta array {seq, width, height, colour, untuned, field rate}. */
-data class AnalogFrameInfo(val seq: Long, val width: Int, val height: Int, val colour: Boolean, val untuned: Boolean, val fieldRate: Double) {
+/** One picture's facts, from nativeAnalogFrame's meta array {seq, width, height, colour, untuned, field rate, 16:9}. [wide]: the signal says the picture fills a 16:9 screen. */
+data class AnalogFrameInfo(val seq: Long, val width: Int, val height: Int, val colour: Boolean, val untuned: Boolean, val fieldRate: Double, val wide: Boolean = false) {
     val bytes: Int get() = width * height * 4
     val lines: Int get() = when { height >= 560 -> 625; height >= 460 -> 525; else -> 0 }
 
@@ -38,16 +38,18 @@ data class AnalogFrameInfo(val seq: Long, val width: Int, val height: Int, val c
             if (meta.size < 6 || meta.any { !it.isFinite() }) return null
             val w = meta[1].toInt(); val h = meta[2].toInt()
             if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return null
-            return AnalogFrameInfo(meta[0].toLong(), w, h, meta[3] != 0.0, meta[4] != 0.0, meta[5])
+            return AnalogFrameInfo(meta[0].toLong(), w, h, meta[3] != 0.0, meta[4] != 0.0, meta[5], meta.size > 6 && meta[6] != 0.0)
         }
     }
 }
 
 /**
- * The shape to draw a picture in. The receivers make square pixels: 768 x 576 and 640 x 480 are 4:3, MAC's 1024 x 576 is 16:9. Clamped to
+ * The shape to draw a picture in. The receivers make square pixels: 768 x 576 and 640 x 480 are 4:3, MAC's 1024 x 576 is 16:9; [wide]
+ * says a picture of 4:3 size is an anamorphic or a PALplus one. Clamped to
  * 1 .. 2.4 so a wrong size never makes a sliver.
  */
-fun analogAspect(width: Int, height: Int): Float = if (width <= 0 || height <= 0) 4f / 3f else (width.toFloat() / height).coerceIn(1f, 2.4f)
+fun analogAspect(width: Int, height: Int, wide: Boolean = false): Float =
+    if (width <= 0 || height <= 0) 4f / 3f else { val r = (width.toFloat() / height).coerceIn(1f, 2.4f); if (wide) maxOf(r, 16f / 9f) else r }
 
 /** The line under the picture: "PAL 625 lines, colour, 50 fields/s" style, from what the picture says. */
 fun analogLine(src: AnalogSource, i: AnalogFrameInfo?): String {

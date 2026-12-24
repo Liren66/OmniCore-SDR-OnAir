@@ -68,7 +68,7 @@ void list(App& a) {
     for (const auto& f : fr) {
         ImGui::PushFont(a.mono, 0); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str()); ImGui::PopFont();
         ImGui::SameLine(); ImGui::PushTextWrapPos(0);
-        ImGui::Text("%s %04X: base %d, %d / %d blocks ok", tr("frame"), (unsigned)f.sync, f.base, f.crcOk, f.blocks);
+        ImGui::Text(tr("%s %04X: base %d, %d / %d blocks ok"), tr("frame"), (unsigned)f.sync, f.base, f.crcOk, f.blocks);
         ImGui::PopTextWrapPos();
     }
     if (fr.empty()) ImGui::TextDisabled("%s", tr("no frame yet"));
@@ -77,7 +77,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::MobitexTelemetry& t = a.rx.mobitexTel;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::mobitexSummary(t).c_str());
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv(tr("Learned sync"), "%s", learnedText(t).c_str());

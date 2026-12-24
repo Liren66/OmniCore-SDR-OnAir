@@ -256,7 +256,12 @@ std::vector<Seg> inputs(const std::vector<cf32>& valid, size_t L, std::mt19937& 
 
 std::atomic<int64_t> gBeat{0};   // the child's main loop is alive (steady-clock ms); a poll that blocks behind a hung receiver stops it
 int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
-#define STAGE(name) do { gBeat = nowMs(); printf("    stage: %s\n", name); fflush(stdout); } while (0)
+// where a mode's time goes: each stage with the time since the last one, and the engine's starts and stops on their own
+int64_t gStage = nowMs(), gStartMs = 0, gStopMs = 0;
+#define STAGE(name) do { gBeat = nowMs(); printf("    stage: %s (+%lld ms; start %lld ms, stop %lld ms so far)\n", name, (long long)(gBeat - gStage), (long long)gStartMs, (long long)gStopMs); \
+    gStage = gBeat; fflush(stdout); } while (0)
+bool startTimed(Engine& e, const DeviceInfo& dev, const TuneSettings& t, const FileOptions& fo) { const int64_t a = nowMs(); const bool ok = e.start(dev, t, fo); gStartMs += nowMs() - a; return ok; }
+void stopTimed(Engine& e) { const int64_t a = nowMs(); e.stop(); gStopMs += nowMs() - a; }
 
 // a thread that never touches the engine: when the main loop has not moved for 60 s it prints HANG with the stacks (macOS sample) and exits
 void startWatchdog(const std::string& id) {
@@ -285,6 +290,12 @@ size_t heapInUse() {
 #endif
 }
 
+double analysedSecs(const Engine& e) {   // seconds of signal the receiver has taken since the start (steps of 0.01)
+    double rxs = 0, sig = 0;
+    sscanf(e.loadProfile().c_str(), "analysis thread: receiver %lf s for %lf s of signal", &rxs, &sig);
+    return sig;
+}
+
 // runs the engine until it has taken every sample of gFeed, polling the reports (the GUI's poll path) meanwhile; false on a stall
 bool playThrough(Engine& e, const Entry& en, double rate, size_t total, const char* what) {
     RxTelemetry rx;
@@ -298,10 +309,10 @@ bool playThrough(Engine& e, const Entry& en, double rate, size_t total, const ch
         gBeat = nowMs();
         if (e.latestRx(rx, seq)) { seq = rx.seq; (void)modeSummary(rx); }
         const uint64_t sent = gFeed.sent.load();
-        double rxs = 0, sig = 0;
-        sscanf(e.loadProfile().c_str(), "analysis thread: receiver %lf s for %lf s of signal", &rxs, &sig);
+        const double sig = analysedSecs(e);
         if (sent != lastSent || sig != lastSig) { lastSent = sent; lastSig = sig; lastMove = Clock::now(); }
-        if (sent >= total && Clock::now() - lastMove > std::chrono::milliseconds(300)) return true;
+        // every sample taken and analysed: a moment for the reports. Not all analysed (a mode that takes whole blocks leaves a rest): 300 ms without a move
+        if (sent >= total && Clock::now() - lastMove > std::chrono::milliseconds(sig >= secs - 0.006 ? 60 : 300)) return true;
         if (Clock::now() - lastMove > std::chrono::seconds(30)) {
             printf("    HANG in %s: %s: no progress for 30 s (%llu of %zu samples taken, %.2f of %.2f s analysed)\n", en.id.c_str(), what,
                    (unsigned long long)sent, total, sig, secs);
@@ -338,52 +349,71 @@ int child(const Entry& en, const std::vector<Entry>& partners, uint32_t seed, bo
         for (auto& s : segs) all.insert(all.end(), s.x.begin(), s.x.end());
         { std::lock_guard<std::mutex> lk(gFeed.mu); gFeed.data = all; }
         gFeed.sent = 0;
-        if (!e.start(dev, t, fo)) { printf("    start failed: %s\n", e.startError().c_str()); return 3; }
+        if (!startTimed(e, dev, t, fo)) { printf("    start failed: %s\n", e.startError().c_str()); return 3; }
         if (!playThrough(e, en, rate, all.size(), "all inputs")) return 4;
-        e.stop();
+        stopTimed(e);
     }
     for (auto& s : segs) {
         STAGE(s.name);
         { std::lock_guard<std::mutex> lk(gFeed.mu); gFeed.data = s.x; }
         gFeed.sent = 0;
-        if (!e.start(dev, t, fo)) { printf("    start failed (%s)\n", s.name); return 3; }
+        if (!startTimed(e, dev, t, fo)) { printf("    start failed (%s)\n", s.name); return 3; }
         if (!playThrough(e, en, rate, s.x.size(), s.name)) return 4;
-        e.stop();
+        stopTimed(e);
     }
     // 2. lifecycle on the endless test signal: retunes, a rate change while running, switches to other modes and back, start / stop loops
     std::vector<cf32> loopSig = valid.empty() ? segs[0].x : valid;
     { std::lock_guard<std::mutex> lk(gFeed.mu); gFeed.data = loopSig; }
     gFeed.endless = true;
+    // the receiver gets as much signal as a radio gives it in `ms`, or runs for that long when it is slower (DECT2_NOPACE: the signal comes as fast as it
+    // is taken, so the fast modes went through seconds of the same signal in each of these waits: most of the test's time)
     auto runFor = [&](int ms) {
         RxTelemetry rx; uint64_t seq = 0;
-        const auto t1 = Clock::now() + std::chrono::milliseconds(ms);
-        while (Clock::now() < t1) { gBeat = nowMs(); if (e.latestRx(rx, seq)) { seq = rx.seq; (void)modeSummary(rx); } std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+        const auto t0 = Clock::now(), t1 = t0 + std::chrono::milliseconds(ms);
+        double from = analysedSecs(e);
+        while (Clock::now() < t1) {
+            const double sig = analysedSecs(e);
+            if (sig < from) from = sig;   // started again
+            if (sig - from >= ms * 1e-3 + 0.01 && Clock::now() - t0 > std::chrono::milliseconds(10)) break;
+            gBeat = nowMs(); if (e.latestRx(rx, seq)) { seq = rx.seq; (void)modeSummary(rx); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     };
     STAGE("retune");
-    if (!e.start(dev, t, fo)) return 3;
+    if (!startTimed(e, dev, t, fo)) return 3;
     runFor(150);
     for (double d : {1e3, -25e3, 0.0}) { TuneSettings r = t; r.centerHz += d; e.retune(r); runFor(60); }
     { TuneSettings r = t; r.centerHz += 7e3; e.retuneReset(r); runFor(60); }
     STAGE("sample-rate change");
     for (double f : {2.0, 0.5, 1.0}) { TuneSettings r = t; r.sampleRate = rate * f; e.retune(r); runFor(120); }
     STAGE("mode switches");
+    uint64_t awaySamples = 0, backSamples = 0;   // what the receivers took in the two waits of a switch
+    double awayMin = 1e30, backMin = 1e30;
     for (const Entry& p : partners) {
         printf("    switch %s -> %s -> %s\n", en.id.c_str(), p.id.c_str(), en.id.c_str());
         fflush(stdout);
         e.setStandard(p.stdMode);
         if (p.sub) applySubMode(e, p.sub);
+        const uint64_t s0 = gFeed.sent;
         runFor(80);
+        const uint64_t s1 = gFeed.sent;
         e.setStandard(en.stdMode);
         if (en.sub) applySubMode(e, en.sub);
         runFor(40);
+        const uint64_t s2 = gFeed.sent;
+        awaySamples += s1 - s0; backSamples += s2 - s1;
+        awayMin = std::min(awayMin, (double)(s1 - s0)); backMin = std::min(backMin, (double)(s2 - s1));
     }
-    e.stop();
+    if (!partners.empty())
+        printf("    stage: %zu switches took on average %.0f ms of signal away (least %.0f) and %.0f ms back (least %.0f)\n", partners.size(),
+               1e3 * awaySamples / rate / partners.size(), 1e3 * awayMin / rate, 1e3 * backSamples / rate / partners.size(), 1e3 * backMin / rate);
+    stopTimed(e);
     STAGE("start/stop loops");
     size_t heap[6] = {};
     for (int c = 0; c < 6; c++) {
-        if (!e.start(dev, t, fo)) return 3;
+        if (!startTimed(e, dev, t, fo)) return 3;
         runFor(c % 2 ? 30 : 120);
-        e.stop();
+        stopTimed(e);
         heap[c] = heapInUse();
     }
     gFeed.endless = false;
@@ -395,7 +425,7 @@ int child(const Entry& en, const std::vector<Entry>& partners, uint32_t seed, bo
            heap[4] / 1e6, heap[5] / 1e6, perCycle / 1e3);
     if (perCycle > 2e6 && heap[2] < heap[3] && heap[3] < heap[4] && heap[4] < heap[5]) { printf("    LEAK: %.1f MB per start/stop cycle\n", perCycle / 1e6); rc = 6; }
 #endif
-    printf("    done\n");
+    STAGE("done");
     return rc;
 }
 
@@ -494,7 +524,13 @@ int main(int argc, char** argv) {
             const Entry& en = all[(size_t)live[j].idx];
             const bool ok = st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
             done++;
-            if (ok) printf("[%3d/%zu] %-14s ok (%.1f s)\n", done, run.size(), en.id.c_str(), el);
+            if (ok) {
+                printf("[%3d/%zu] %-14s ok (%.1f s)\n", done, run.size(), en.id.c_str(), el);
+                if (only) {   // a run of picked modes shows where their time went
+                    std::ifstream f(live[j].log);
+                    for (std::string l; std::getline(f, l);) if (l.find("stage:") != std::string::npos) printf("  %s\n", l.c_str());
+                }
+            }
             else {
                 char why[64];
                 if (st == -1) snprintf(why, sizeof why, "TIMEOUT after %.0f s", el);

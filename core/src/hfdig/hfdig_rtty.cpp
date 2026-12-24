@@ -63,9 +63,100 @@ void fft(std::vector<std::complex<float>>& a) {
     }
 }
 
+// The two tones of a pair, already mixed to zero, integrated over one bit: which of them is there
+struct RttyTones {
+    int len = 176;
+    std::vector<double> bMI, bMQ, bSI, bSQ;
+    double sMI = 0, sMQ = 0, sSI = 0, sSQ = 0;
+    int bIdx = 0;
+    double maxM = 0, maxS = 0;
+
+    void setBit(double bitSamples) { len = std::max(2, (int)std::lround(bitSamples)); clear(); }
+    void clear() {
+        bMI.assign((size_t)len, 0.0); bMQ = bMI; bSI = bMI; bSQ = bMI;
+        sMI = sMQ = sSI = sSQ = 0; bIdx = 0;
+        maxM = maxS = 0;
+    }
+    // > 0: the first tone (mark). With the tones given the other way round the result is the same number with the other sign.
+    double step(double mi, double mq, double si, double sq) {
+        const size_t i = (size_t)bIdx;
+        sMI += mi - bMI[i]; bMI[i] = mi; sMQ += mq - bMQ[i]; bMQ[i] = mq;
+        sSI += si - bSI[i]; bSI[i] = si; sSQ += sq - bSQ[i]; bSQ[i] = sq;
+        if (++bIdx >= len) bIdx = 0;
+        const double em = std::sqrt(sMI * sMI + sMQ * sMQ) / len, es = std::sqrt(sSI * sSI + sSQ * sSQ) / len;
+        // ATC: each tone against its own slowly decaying peak (the other tone's peak, scaled, as the floor: an idle line is mark alone)
+        const double dec = 1.0 - 1.0 / (0.6 * kFs);
+        maxM = std::max(em, maxM * dec + em * (1 - dec));
+        maxS = std::max(es, maxS * dec + es * (1 - dec));
+        const double refM = std::max({maxM, 0.3 * maxS, 1e-9}), refS = std::max({maxS, 0.3 * maxM, 1e-9});
+        // with the tones about as strong as each other the plain difference (scaled by their mean peak) is the better decision at weak
+        // signals; the per-tone ATC takes over when one tone has faded (selective fading: the peaks more than 2:1 apart)
+        const bool atc = kRttyAtc == 1 || (kRttyAtc == 2 && std::max(refM, refS) > kAtcRatio * std::min(refM, refS));
+        return atc ? em / refM - es / refS : 2 * (em - es) / (refM + refS);
+    }
+};
+
+// Start edge, five bits, stop bit: the characters of one speed and polarity
+struct RttyFramer {
+    HfdigRttyTelemetry tel;
+    double bitSamples = 176.0;
+    bool uns = false;
+    uint64_t pos = 0, lastCharAt = 0;
+    bool mark = true;
+    int fsm = 0;                              // 0 waiting for a start edge, 1 sampling bits
+    double cnt = 0;
+    int bit = 0, code = 0;
+    double soft = 0;
+    bool figs = false;
+    float eye = 0.5f;
+
+    void clearFraming() { mark = true; fsm = 0; code = 0; bit = 0; }
+    void slice(double x) {
+        const bool m = x > kRttyHyst ? true : (x < -kRttyHyst ? false : mark);
+        if (fsm == 0) {
+            if (mark && !m) { fsm = 1; bit = 0; code = 0; soft = 0; cnt = 0.5 * bitSamples; }
+        } else {
+            cnt -= 1.0;
+            if (cnt <= 0) sampleBit(x);
+        }
+        mark = m;
+    }
+    void emit(int c) {
+        if (c == kFigsCode) { figs = true; return; }
+        if (c == kLtrsCode) { figs = false; return; }
+        const char ch = figs ? kFigures[c] : kLetters[c];
+        if (c == 4 && uns) figs = false;
+        if (ch == 0 || ch == '\r') return;
+        tel.text.push_back(ch);
+        tel.chars++;
+        if (tel.text.size() > kRttyTextMax + 256) tel.text.erase(0, tel.text.size() - kRttyTextMax);
+    }
+
+    void sampleBit(double x) {
+        const bool m = x > 0;
+        soft += std::min(1.0, std::fabs(x));
+        if (bit == 0) {                                   // start: must be space
+            if (m) { fsm = 0; return; }
+        } else if (bit <= 5) {
+            if (m) code |= 1 << (bit - 1);
+        } else {                                          // stop: must be mark
+            fsm = 0;
+            const double q = soft / 7.0;
+            if (q < 0.3) return;                          // no signal behind these decisions (carrier gone, noise): not a framing error
+            if (!m) { tel.framingErrors++; return; }
+            eye = 0.9f * eye + 0.1f * (float)std::min(1.0, q);
+            lastCharAt = pos;
+            emit(code);
+            return;
+        }
+        bit++;
+        cnt += bitSamples;
+    }
+};
+
 } // namespace
 
-struct HfdigRtty::Impl {
+struct HfdigRtty::Impl : RttyFramer {
     // settings, from any thread
     std::atomic<int> baudIdx{0}, shiftIdx{0};
     std::atomic<bool> reverse{false}, unshift{false}, clearReq{false};
@@ -89,10 +180,8 @@ struct HfdigRtty::Impl {
     uint32_t cfgSeen = 0;
 
     // receiver thread
-    HfdigRttyTelemetry tel;
     double baud = 45.45, shift = 170;
-    bool rev = false, uns = false;
-    uint64_t pos = 0, lastCharAt = 0;
+    bool rev = false;
     // spectrum
     std::vector<float> win, ring;
     int ringPos = 0, sinceFrame = 0;
@@ -108,22 +197,9 @@ struct HfdigRtty::Impl {
     int candFrames = 0;
     double ratio = 0;                         // pair score of the locked tones against the floor
     // demodulator
-    int len = 176;
-    double bitSamples = 176.0;
-    std::vector<double> bMI, bMQ, bSI, bSQ;
-    double sMI = 0, sMQ = 0, sSI = 0, sSQ = 0;
-    int bIdx = 0;
+    RttyTones tones;
     std::complex<double> phM{1, 0}, phS{1, 0}, stM{1, 0}, stS{1, 0};
     int renorm = 0;
-    double maxM = 0, maxS = 0;
-    bool mark = true;
-    // character framing
-    int fsm = 0;                              // 0 waiting for a start edge, 1 sampling bits
-    double cnt = 0;
-    int bit = 0, code = 0;
-    double soft = 0;
-    bool figs = false;
-    float eye = 0.5f;
 
     Impl() {
         win.resize(kFft);
@@ -154,8 +230,7 @@ struct HfdigRtty::Impl {
         shift = kRttyShiftTable[std::clamp(shiftIdx.load(), 0, kRttyShifts - 1)];
         rev = reverse.load(); uns = unshift.load();
         bitSamples = kFs / baud;
-        len = std::max(2, (int)std::lround(bitSamples));
-        bMI.assign((size_t)len, 0.0); bMQ = bMI; bSI = bMI; bSQ = bMI;
+        tones.setBit(bitSamples);
         unlock();
     }
 
@@ -164,12 +239,7 @@ struct HfdigRtty::Impl {
         clearDemod();
     }
 
-    void clearDemod() {
-        std::fill(bMI.begin(), bMI.end(), 0.0); std::fill(bMQ.begin(), bMQ.end(), 0.0);
-        std::fill(bSI.begin(), bSI.end(), 0.0); std::fill(bSQ.begin(), bSQ.end(), 0.0);
-        sMI = sMQ = sSI = sSQ = 0; bIdx = 0;
-        maxM = maxS = 0; mark = true; fsm = 0; code = 0; bit = 0;
-    }
+    void clearDemod() { tones.clear(); clearFraming(); }
 
     void setTones() {   // the NCOs follow the tones of the pair
         const double mk = rev ? hiHz : loHz, sp = rev ? loHz : hiHz;
@@ -271,66 +341,11 @@ struct HfdigRtty::Impl {
         }
     }
 
-    // ------------------------------------------------------------------ characters
-    void emit(int c) {
-        if (c == kFigsCode) { figs = true; return; }
-        if (c == kLtrsCode) { figs = false; return; }
-        const char ch = figs ? kFigures[c] : kLetters[c];
-        if (c == 4 && uns) figs = false;
-        if (ch == 0 || ch == '\r') return;
-        tel.text.push_back(ch);
-        tel.chars++;
-        if (tel.text.size() > kRttyTextMax + 256) tel.text.erase(0, tel.text.size() - kRttyTextMax);
-    }
-
-    void sampleBit(double x) {
-        const bool m = x > 0;
-        soft += std::min(1.0, std::fabs(x));
-        if (bit == 0) {                                   // start: must be space
-            if (m) { fsm = 0; return; }
-        } else if (bit <= 5) {
-            if (m) code |= 1 << (bit - 1);
-        } else {                                          // stop: must be mark
-            fsm = 0;
-            const double q = soft / 7.0;
-            if (q < 0.3) return;                          // no signal behind these decisions (carrier gone, noise): not a framing error
-            if (!m) { tel.framingErrors++; return; }
-            eye = 0.9f * eye + 0.1f * (float)std::min(1.0, q);
-            lastCharAt = pos;
-            emit(code);
-            return;
-        }
-        bit++;
-        cnt += bitSamples;
-    }
-
     void demod(float v) {
         // mix to zero at both tones, integrate over one bit
         phM *= stM; phS *= stS;
         if (++renorm >= 512) { renorm = 0; phM /= std::abs(phM); phS /= std::abs(phS); }
-        const double mi = v * phM.real(), mq = v * phM.imag(), si = v * phS.real(), sq = v * phS.imag();
-        const size_t i = (size_t)bIdx;
-        sMI += mi - bMI[i]; bMI[i] = mi; sMQ += mq - bMQ[i]; bMQ[i] = mq;
-        sSI += si - bSI[i]; bSI[i] = si; sSQ += sq - bSQ[i]; bSQ[i] = sq;
-        if (++bIdx >= len) bIdx = 0;
-        const double em = std::sqrt(sMI * sMI + sMQ * sMQ) / len, es = std::sqrt(sSI * sSI + sSQ * sSQ) / len;
-        // ATC: each tone against its own slowly decaying peak (the other tone's peak, scaled, as the floor: an idle line is mark alone)
-        const double dec = 1.0 - 1.0 / (0.6 * kFs);
-        maxM = std::max(em, maxM * dec + em * (1 - dec));
-        maxS = std::max(es, maxS * dec + es * (1 - dec));
-        const double refM = std::max({maxM, 0.3 * maxS, 1e-9}), refS = std::max({maxS, 0.3 * maxM, 1e-9});
-        // with the tones about as strong as each other the plain difference (scaled by their mean peak) is the better decision at weak
-        // signals; the per-tone ATC takes over when one tone has faded (selective fading: the peaks more than 2:1 apart)
-        const bool atc = kRttyAtc == 1 || (kRttyAtc == 2 && std::max(refM, refS) > kAtcRatio * std::min(refM, refS));
-        const double x = atc ? em / refM - es / refS : 2 * (em - es) / (refM + refS);
-        const bool m = x > kRttyHyst ? true : (x < -kRttyHyst ? false : mark);
-        if (fsm == 0) {
-            if (mark && !m) { fsm = 1; bit = 0; code = 0; soft = 0; cnt = 0.5 * bitSamples; }
-        } else {
-            cnt -= 1.0;
-            if (cnt <= 0) sampleBit(x);
-        }
-        mark = m;
+        slice(tones.step(v * phM.real(), v * phM.imag(), v * phS.real(), v * phS.imag()));
     }
 
     void run(const float* x, size_t n) {
@@ -467,6 +482,66 @@ bool HfdigRtty::reverse() const { return p_->reverse.load(); }
 bool HfdigRtty::unshiftOnSpace() const { return p_->unshift.load(); }
 
 std::unique_ptr<HfdigRtty> makeRttyDecoder() { return std::make_unique<HfdigRtty>(); }
+
+// ---------------------------------------------------------------------- one pair of tones at every speed and polarity
+struct RttyPairDecoder::Impl {
+    struct Speed { double baud = 0; bool on = true; RttyTones tones; RttyFramer way[2]; bool wayOn[2] = {true, true}; };   // way[1]: the mark is the upper tone
+    double shift = 0;
+    std::complex<double> phL{1, 0}, phH{1, 0}, stL{1, 0}, stH{1, 0};
+    int renorm = 0;
+    std::vector<Speed> speeds;
+    std::vector<double> mix;
+};
+
+RttyPairDecoder::RttyPairDecoder(double lowToneHz, int shiftIdx, const std::vector<int>& baudIdx) : p_(std::make_unique<Impl>()) {
+    Impl& m = *p_;
+    m.shift = kRttyShiftTable[std::clamp(shiftIdx, 0, kRttyShifts - 1)];
+    m.stL = std::polar(1.0, -2 * kPi * lowToneHz / kFs);
+    m.stH = std::polar(1.0, -2 * kPi * (lowToneHz + m.shift) / kFs);
+    for (int b : baudIdx) {
+        Impl::Speed s;
+        s.baud = kRttyBaudTable[std::clamp(b, 0, kRttyBauds - 1)];
+        s.tones.setBit(kFs / s.baud);
+        for (RttyFramer& f : s.way) f.bitSamples = kFs / s.baud;
+        m.speeds.push_back(std::move(s));
+    }
+}
+RttyPairDecoder::~RttyPairDecoder() = default;
+
+void RttyPairDecoder::feedAudio(const float* x, size_t n) {
+    Impl& m = *p_;
+    m.mix.resize(4 * n);
+    for (size_t i = 0; i < n; i++) {
+        m.phL *= m.stL; m.phH *= m.stH;
+        if (++m.renorm >= 512) { m.renorm = 0; m.phL /= std::abs(m.phL); m.phH /= std::abs(m.phH); }
+        double* o = &m.mix[4 * i];
+        o[0] = x[i] * m.phL.real(); o[1] = x[i] * m.phL.imag(); o[2] = x[i] * m.phH.real(); o[3] = x[i] * m.phH.imag();
+    }
+    for (Impl::Speed& s : m.speeds) {
+        if (!s.on) continue;
+        for (size_t i = 0; i < n; i++) {
+            const double* o = &m.mix[4 * i];
+            const double d = s.tones.step(o[0], o[1], o[2], o[3]);
+            if (s.wayOn[0]) { s.way[0].pos++; s.way[0].slice(d); }
+            if (s.wayOn[1]) { s.way[1].pos++; s.way[1].slice(-d); }
+        }
+    }
+}
+
+int RttyPairDecoder::count() const { return 2 * (int)p_->speeds.size(); }
+bool RttyPairDecoder::on(int i) const { const Impl::Speed& s = p_->speeds[(size_t)i / 2]; return s.on && s.wayOn[i & 1]; }
+void RttyPairDecoder::keepOnly(int i) {
+    for (int k = 0; k < count(); k++) if (k != i) p_->speeds[(size_t)k / 2].wayOn[k & 1] = false;
+    for (int k = 0; k < (int)p_->speeds.size(); k++) if (k != i / 2) p_->speeds[(size_t)k].on = false;
+}
+uint64_t RttyPairDecoder::chars(int i) const { return p_->speeds[(size_t)i / 2].way[i & 1].tel.chars; }
+uint64_t RttyPairDecoder::framingErrors(int i) const { return p_->speeds[(size_t)i / 2].way[i & 1].tel.framingErrors; }
+const std::string& RttyPairDecoder::text(int i) const { return p_->speeds[(size_t)i / 2].way[i & 1].tel.text; }
+double RttyPairDecoder::baud(int i) const { return p_->speeds[(size_t)i / 2].baud; }
+float RttyPairDecoder::quality(int i) const { return 0.4f * (0.3f + 0.7f * p_->speeds[(size_t)i / 2].way[i & 1].eye); }   // 0.4: the pair is given, so no level of its own
+void RttyPairDecoder::clearText() {
+    for (Impl::Speed& s : p_->speeds) for (RttyFramer& f : s.way) { f.tel.text.clear(); f.tel.chars = f.tel.framingErrors = 0; }
+}
 
 // ---------------------------------------------------------------------- test audio
 

@@ -10,6 +10,7 @@
 #include "dect2/common/thread_name.h"
 #include "../app.h"
 #include "dect2/sweep/sweep.h"
+#include "dect2/source/spectran_sweep.h"
 #include "dect2/sweep/survey.h"
 #include "../gfx/gfx.h"
 #include "../gfx/heat_map.h"
@@ -59,13 +60,8 @@ constexpr int kHistRows = 120, kHistCols = 600;
 
 void worker(DeviceInfo dev, TuneSettings t, SweepConfig c, bool autoSettle) {
     std::string err;
-    IqSweepSource src(dev, t);
-    if (!src.open(err)) { std::lock_guard<std::mutex> l(S.mu); S.msg = err; S.running = false; return; }
-    if (autoSettle) {
-        const double st = calibrateSettle(src, c.startHz, c.stopHz, err);
-        if (st > 0) { c.settleSec = st; std::lock_guard<std::mutex> l(S.mu); S.settleMeasured = st; }
-    }
-    runSchedule(src, c, [&](const Sweep& s) {
+    const bool ownSweep = dect2::native::spectranSweeps(dev);   // a SPECTRAN V6 ECO sweeps by itself and hands over finished spectra
+    const auto onSweep = [&](const Sweep& s) {
         std::lock_guard<std::mutex> l(S.mu);
         S.last = s; S.log.update(s); S.seq++;
         d40ScanFeed(s);   // 4.0: activity map and new-signal alert (app/d40)
@@ -75,11 +71,23 @@ void worker(DeviceInfo dev, TuneSettings t, SweepConfig c, bool autoSettle) {
         S.history.push_front(std::move(row));
         if ((int)S.history.size() > kHistRows) S.history.pop_back();
         char b[200];
-        snprintf(b, sizeof b, tr("%.0f MHz/s, %d hops, %d averages, %.0f ms per sweep"), (c.stopHz - c.startHz) / 1e6 / std::max(1e-6, s.elapsedSec), s.hops, s.averages, s.elapsedSec * 1e3);
+        if (ownSweep) snprintf(b, sizeof b, tr("%.0f MHz/s, the radio sweeps by itself, %d averages, %.2f ms per sweep"), (c.stopHz - c.startHz) / 1e6 / std::max(1e-6, s.elapsedSec), s.averages, s.elapsedSec * 1e3);
+        else snprintf(b, sizeof b, tr("%.0f MHz/s, %d hops, %d averages, %.0f ms per sweep"), (c.stopHz - c.startHz) / 1e6 / std::max(1e-6, s.elapsedSec), s.hops, s.averages, s.elapsedSec * 1e3);
         S.info = b;
         return !S.cancel.load();
-    }, err, &S.cancel);
-    src.close();
+    };
+    if (ownSweep) {
+        dect2::native::runSpectranSweep(dev, t, c, onSweep, err, &S.cancel);
+    } else {
+        IqSweepSource src(dev, t);
+        if (!src.open(err)) { std::lock_guard<std::mutex> l(S.mu); S.msg = err; S.running = false; return; }
+        if (autoSettle) {
+            const double st = calibrateSettle(src, c.startHz, c.stopHz, err);
+            if (st > 0) { c.settleSec = st; std::lock_guard<std::mutex> l(S.mu); S.settleMeasured = st; }
+        }
+        runSchedule(src, c, onSweep, err, &S.cancel);
+        src.close();
+    }
     std::lock_guard<std::mutex> l(S.mu);
     if (!err.empty() && err != "cancelled") S.msg = err;
     S.running = false;

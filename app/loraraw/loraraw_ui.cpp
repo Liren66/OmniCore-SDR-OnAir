@@ -61,8 +61,8 @@ void saveState() {
 }
 
 void loadState(App& a) {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     S.cfg.autoSf = p.getB("lrAutoSf", true); S.cfg.sf = (int)p.getI("lrSf", 7); S.cfg.autoBw = p.getB("lrAutoBw", true); S.cfg.autoNarrow = p.getB("lrAutoNarrow", false); S.cfg.bwKhz = (int)p.getI("lrBw", 125);
     S.cfg.autoSfMin = (int)std::clamp(p.getI("lrAutoSfMin", 7), 5L, 12L);
@@ -87,20 +87,20 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: OnAir SDR never transmits. Plain LoRa between two radios (not LoRaWAN, not a mesh): the payload is shown as the bytes it is, "
+    ImGui::TextDisabled(tr("Receive only: OnAir SDR never transmits. Plain LoRa between two radios (not LoRaWAN, not a mesh): the payload is shown as the bytes it is, "
                         "nothing is decrypted or interpreted. Listening to LoRa traffic that is not meant for you may be restricted where you live: check the rules "
                         "before you use what you receive. Set the spreading factor and bandwidth of the link, or leave them on Auto to search them all (more CPU). "
-                        "Needs a radio with 1 Msps or more (an RTL-SDR is enough at 125 / 250 kHz).");
+                        "Needs a radio with 1 Msps or more (an RTL-SDR is enough at 125 / 250 kHz)."));
     ImGui::PopTextWrapPos();
 }
 
@@ -127,11 +127,11 @@ void framesView(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", settingText(t.cfg).c_str());
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##lrf", "text or hex", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##lrf", tr("text or hex"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
-    ImGui::Checkbox("hide CRC errors", &S.hideBad);
+    ImGui::Checkbox(tr("hide CRC errors"), &S.hideBad);
     flowNext(10 * gUi);
     const auto& log = t.log;
     std::vector<size_t> rows;
@@ -141,7 +141,7 @@ void framesView(App& a) {
         if (!f.empty() && lower(log[i].ascii).find(f) == std::string::npos && lower(log[i].hex).find(f) == std::string::npos) continue;
         rows.push_back(i);
     }
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (size_t i : rows) {
             const auto& r = log[i];
@@ -152,10 +152,10 @@ void framesView(App& a) {
         }
         ImGui::SetClipboardText(txt.c_str());
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy the listed frames (tab separated)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Copy the listed frames (tab separated)"));
     flowNext(8 * gUi);
-    if (ImGui::Button("Clear")) { a.engine.loraraw().clearResults(); S.sel = -1; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every frame heard so far");
+    if (ImGui::Button(tr("Clear"))) { a.engine.loraraw().clearResults(); S.sel = -1; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every frame heard so far"));
     flowBreak();
     static std::string saveNote;
     resexp::Table x;
@@ -168,16 +168,16 @@ void framesView(App& a) {
               (double)r.wallTime);
     }
     resexp::saveButton(x, "loraraw_frames", saveNote, "svlrraw");
-    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     const bool showSync = t.cfg.sync == dect2::kLrAutoSync || std::any_of(log.begin(), log.end(), [](const dect2::LrFrame& r) { return r.syncBin1 >= 0; });
     if (!ImGui::BeginTable("##lrlog", showSync ? 12 : 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("BW"); ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn("Len");
-    ImGui::TableSetupColumn("CRC"); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Offset kHz");
-    if (showSync) ImGui::TableSetupColumn("Sync bins", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableSetupColumn("Payload hex"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("BW")); ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn(tr("Len"));
+    ImGui::TableSetupColumn("CRC"); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Offset kHz"));
+    if (showSync) ImGui::TableSetupColumn(tr("Sync bins"), ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn(tr("Payload hex")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -195,7 +195,7 @@ void framesView(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("4/%d", r.cr);
             ImGui::TableNextColumn(); ImGui::Text("%d", r.len);
             ImGui::TableNextColumn();
-            if (!r.hasCrc) ImGui::TextDisabled("No CRC"); else if (r.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "bad");
+            if (!r.hasCrc) ImGui::TextDisabled(tr("No CRC")); else if (r.crcOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), tr("bad"));
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.snrDb);
             ImGui::TableNextColumn(); ImGui::Text("%.0f", r.levelDb);
             ImGui::TableNextColumn(); ImGui::Text("%+.2f", r.cfoHz / 1e3);
@@ -209,8 +209,8 @@ void framesView(App& a) {
             ImGui::PopID();
         }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("no frames yet");
-    else if (rows.empty()) ImGui::TextDisabled("no frame passes the filter");
+    if (log.empty()) ImGui::TextDisabled(tr("no frames yet"));
+    else if (rows.empty()) ImGui::TextDisabled(tr("no frame passes the filter"));
 }
 
 void decodersView(App& a) {
@@ -220,8 +220,8 @@ void decodersView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("Bandwidth"); ImGui::TableSetupColumn("Sync"); ImGui::TableSetupColumn("In band"); ImGui::TableSetupColumn("Preambles");
-    ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("CRC errors"); ImGui::TableSetupColumn("Header / sync failed", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("Bandwidth")); ImGui::TableSetupColumn(tr("Sync")); ImGui::TableSetupColumn(tr("In band")); ImGui::TableSetupColumn(tr("Preambles"));
+    ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("CRC errors")); ImGui::TableSetupColumn(tr("Header / sync failed"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& d : t.decoders) {
         ImGui::TableNextRow();
@@ -229,9 +229,9 @@ void decodersView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%.1f kHz", d.bwHz / 1e3);
         ImGui::TableNextColumn();
         if (d.sync == dect2::kLrDirectSync) ImGui::Text("%d, %d", t.cfg.syncBin1, t.cfg.syncBin2);
-        else if (d.sync == dect2::kLrAutoSync) ImGui::TextUnformatted("Auto detect");
+        else if (d.sync == dect2::kLrAutoSync) ImGui::TextUnformatted(tr("Auto detect"));
         else ImGui::Text("0x%02X", d.sync);
-        ImGui::TableNextColumn(); if (d.inBand) ImGui::TextColored(pal::okGreen(), "yes"); else ImGui::TextDisabled("no");
+        ImGui::TableNextColumn(); if (d.inBand) ImGui::TextColored(pal::okGreen(), tr("yes")); else ImGui::TextDisabled(tr("no"));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.preambles);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.frames);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.crcBad);
@@ -249,8 +249,8 @@ void settings(App& a, bool& retune) {
     bool ch = false;
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("SF"); ImGui::SameLine(0, 5 * gUi);
-    ch |= ImGui::Checkbox("Auto##lrsf", &S.cfg.autoSf);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Search the Auto SF range set in LoRa Settings. Off: use one spreading factor.");
+    ch |= ImGui::Checkbox(tr("Auto##lrsf"), &S.cfg.autoSf);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Search the Auto SF range set in LoRa Settings. Off: use one spreading factor."));
     if (!S.cfg.autoSf) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
@@ -259,17 +259,17 @@ void settings(App& a, bool& retune) {
             for (int s = 5; s <= 12; s++) { snprintf(l, sizeof l, "SF%d", s); if (ImGui::Selectable(l, s == S.cfg.sf)) { S.cfg.sf = s; ch = true; } }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("SF5 and SF6 use the SX126x frame format.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("SF5 and SF6 use the SX126x frame format."));
     }
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("BW"); ImGui::SameLine(0, 5 * gUi);
-    ch |= ImGui::Checkbox("Auto##lrbw", &S.cfg.autoBw);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Search 62.5, 125, 250 and 500 kHz at once. Off: only the bandwidth chosen here (7.8 kHz to 500 kHz, and the 2.4 GHz 203 / 406 / 812 / 1625 kHz set).");
+    ImGui::TextDisabled(tr("BW")); ImGui::SameLine(0, 5 * gUi);
+    ch |= ImGui::Checkbox(tr("Auto##lrbw"), &S.cfg.autoBw);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Search 62.5, 125, 250 and 500 kHz at once. Off: only the bandwidth chosen here (7.8 kHz to 500 kHz, and the 2.4 GHz 203 / 406 / 812 / 1625 kHz set)."));
     if (S.cfg.autoBw) {
         ImGui::SameLine(0, 5 * gUi);
-        ch |= ImGui::Checkbox("+ narrow##lrbwn", &S.cfg.autoNarrow);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also search 7.8, 10.4, 15.6, 20.8, 31.25 and 41.7 kHz (more CPU).");
+        ch |= ImGui::Checkbox(tr("+ narrow##lrbwn"), &S.cfg.autoNarrow);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also search 7.8, 10.4, 15.6, 20.8, 31.25 and 41.7 kHz (more CPU)."));
     }
     if (!S.cfg.autoBw) {
         ImGui::SameLine(0, 5 * gUi);
@@ -283,15 +283,15 @@ void settings(App& a, bool& retune) {
     }
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Header"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Header")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(95 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##lrhdr", S.cfg.implicit ? "implicit" : "explicit")) {
-        if (ImGui::Selectable("explicit", !S.cfg.implicit)) { S.cfg.implicit = false; ch = true; }
-        if (ImGui::Selectable("implicit", S.cfg.implicit)) { S.cfg.implicit = true; ch = true; }
+        if (ImGui::Selectable(tr("explicit"), !S.cfg.implicit)) { S.cfg.implicit = false; ch = true; }
+        if (ImGui::Selectable(tr("implicit"), S.cfg.implicit)) { S.cfg.implicit = true; ch = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Explicit: the frame says its length, coding rate and whether it has a CRC (the usual mode).\n"
-                                                  "Implicit: it says nothing, so the coding rate, CRC and length are agreed beforehand and must be set here.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Explicit: the frame says its length, coding rate and whether it has a CRC (the usual mode).\n"
+                                                  "Implicit: it says nothing, so the coding rate, CRC and length are agreed beforehand and must be set here."));
     if (S.cfg.implicit) {
         flowNext(10 * gUi);
         ImGui::AlignTextToFramePadding();
@@ -305,14 +305,14 @@ void settings(App& a, bool& retune) {
         ch |= ImGui::Checkbox("CRC", &S.cfg.crc);
         flowNext(10 * gUi);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Bytes"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Bytes")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));
         ch |= ImGui::InputInt("##lrlen", &S.cfg.length, 0, 0);
         S.cfg.length = std::max(1, std::min(255, S.cfg.length));
     }
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Sync"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Sync")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     const char* const syncModes[] = {"Auto detect", "Sync word", "FFT bins"};
     const int syncValues[] = {dect2::kLrAutoSync, S.syncWord, dect2::kLrDirectSync};
@@ -324,7 +324,7 @@ void settings(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto detect measures the two sync bins and shows them in the frame list.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto detect measures the two sync bins and shows them in the frame list."));
     if (S.cfg.sync >= -1) {
         flowNext(10 * gUi);
         char hex[3]; snprintf(hex, sizeof hex, "%02X", S.syncWord & 0xFF);
@@ -338,13 +338,13 @@ void settings(App& a, bool& retune) {
                 ch = true;
             }
             ImGui::SetNextItemWidth(std::min(65 * gUi, ImGui::GetContentRegionAvail().x));
-            if (ImGui::InputText("Hex##lrsyncx", S.syncHex, sizeof S.syncHex, ImGuiInputTextFlags_CharsHexadecimal |
+            if (ImGui::InputText(tr("Hex##lrsyncx"), S.syncHex, sizeof S.syncHex, ImGuiInputTextFlags_CharsHexadecimal |
                                  ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_EnterReturnsTrue) && S.syncHex[0]) {
                 S.cfg.sync = S.syncWord = (int)strtoul(S.syncHex, nullptr, 16);
                 ImGui::CloseCurrentPopup();
                 ch = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enter a hexadecimal sync word, then press Enter to apply.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Enter a hexadecimal sync word, then press Enter to apply."));
             ImGui::EndCombo();
         }
     }
@@ -353,15 +353,15 @@ void settings(App& a, bool& retune) {
         const int maxBin = (1 << (S.cfg.autoSf ? S.cfg.autoSfMax : S.cfg.sf)) - 1;
         int bins[2] = {S.cfg.syncBin1, S.cfg.syncBin2};
         ImGui::SetNextItemWidth(std::min(132 * gUi, ImGui::GetContentRegionAvail().x));
-        if (ImGui::InputInt2("Bin 1 / Bin 2", bins, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (ImGui::InputInt2(tr("Bin 1 / Bin 2"), bins, ImGuiInputTextFlags_EnterReturnsTrue)) {
             S.cfg.syncBin1 = std::clamp(bins[0], 0, maxBin);
             S.cfg.syncBin2 = std::clamp(bins[1], 0, maxBin);
             ch = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zero-based bins relative to the preamble peak. Press Enter to apply. Range 0-%d.", maxBin);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Zero-based bins relative to the preamble peak. Press Enter to apply. Range 0-%d."), maxBin);
         if (std::max(S.cfg.syncBin1, S.cfg.syncBin2) > maxBin) {
             flowNext(10 * gUi);
-            ImGui::TextDisabled("Sync bins are outside the selected SF range (0-%d)", maxBin);
+            ImGui::TextDisabled(tr("Sync bins are outside the selected SF range (0-%d)"), maxBin);
         }
     }
     flowNext(10 * gUi);
@@ -369,13 +369,13 @@ void settings(App& a, bool& retune) {
     ImGui::TextDisabled("LDRO"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##lrldro", S.cfg.ldro < 0 ? "auto" : S.cfg.ldro ? "on" : "off")) {
-        if (ImGui::Selectable("auto", S.cfg.ldro < 0)) { S.cfg.ldro = -1; ch = true; }
-        if (ImGui::Selectable("on", S.cfg.ldro == 1)) { S.cfg.ldro = 1; ch = true; }
-        if (ImGui::Selectable("off", S.cfg.ldro == 0)) { S.cfg.ldro = 0; ch = true; }
+        if (ImGui::Selectable(tr("auto"), S.cfg.ldro < 0)) { S.cfg.ldro = -1; ch = true; }
+        if (ImGui::Selectable(tr("on"), S.cfg.ldro == 1)) { S.cfg.ldro = 1; ch = true; }
+        if (ImGui::Selectable(tr("off"), S.cfg.ldro == 0)) { S.cfg.ldro = 0; ch = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Low data rate optimisation: radios switch it on when a symbol lasts 16 ms or more (SF11 and SF12 at 125 kHz, SF12 at 250 kHz).\n"
-                                                  "Auto does the same; set it by hand when the link's radios were set otherwise.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Low data rate optimisation: radios switch it on when a symbol lasts 16 ms or more (SF11 and SF12 at 125 kHz, SF12 at 250 kHz).\n"
+                                                  "Auto does the same; set it by hand when the link's radios were set otherwise."));
     flowBreak();
     if (ch) apply(a);
 }
@@ -396,7 +396,7 @@ bool sfRangeEnd(const char* id, int& sf, int low, int high) {
 
 void tuner(App& a, bool& retune) {
     loadState(a);
-    ImGui::TextDisabled("Preset");
+    ImGui::TextDisabled(tr("Preset"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     const char* cur = "frequency";
@@ -405,8 +405,8 @@ void tuner(App& a, bool& retune) {
         for (const auto& p : kPresets) if (ImGui::Selectable(p.name, std::fabs(p.mhz - a.freqMhz) < 0.0005)) { tuneFreq(a, p.mhz); retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Common LoRa frequencies: the EU868 LoRaWAN channels and 869.525 MHz, US915, and the 433 MHz ISM band.\n"
-                                                  "Any other frequency (137 MHz - 2.5 GHz) can be typed into the frequency box.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Common LoRa frequencies: the EU868 LoRaWAN channels and 869.525 MHz, US915, and the 433 MHz ISM band.\n"
+                                                  "Any other frequency (137 MHz - 2.5 GHz) can be typed into the frequency box."));
 }
 
 void tab(App& a) {
@@ -416,18 +416,18 @@ void tab(App& a) {
     else if (S.view == 1) { bool rt = false; receiveNote(); ImGui::Spacing(); ImGui::PushID("lrtab"); settings(a, rt);
         if (S.cfg.autoSf) {
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Auto SF range"); ImGui::SameLine(0, 5 * gUi);
+            ImGui::TextDisabled(tr("Auto SF range")); ImGui::SameLine(0, 5 * gUi);
             bool changed = sfRangeEnd("##lrSfMin", S.cfg.autoSfMin, 5, S.cfg.autoSfMax);
             ImGui::SameLine(0, 5 * gUi);
-            ImGui::TextUnformatted("to"); ImGui::SameLine(0, 5 * gUi);
+            ImGui::TextUnformatted(tr("to")); ImGui::SameLine(0, 5 * gUi);
             changed |= sfRangeEnd("##lrSfMax", S.cfg.autoSfMax, S.cfg.autoSfMin, 12);
             if (changed) apply(a);
         }
         ImGui::PopID(); ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Auto searches the chosen spreading factors (SF7 - SF12 unless changed) at every bandwidth (62.5, 125, 250, 500 kHz; 7.8 - 41.7 kHz with \"+ narrow\") that fits the captured band, one demodulator each. "
+        ImGui::TextDisabled(tr("Auto searches the chosen spreading factors (SF7 - SF12 unless changed) at every bandwidth (62.5, 125, 250, 500 kHz; 7.8 - 41.7 kHz with \"+ narrow\") that fits the captured band, one demodulator each. "
                             "Fixing one narrows the search and saves CPU. An explicit header carries the coding rate, length and CRC flag; an implicit header carries nothing, "
-                            "so set them to what the link uses. Transmitters start at slightly different frequencies: the carrier offset of every frame is shown.");
+                            "so set them to what the link uses. Transmitters start at slightly different frequencies: the carrier offset of every frame is shown."));
         ImGui::PopTextWrapPos(); }
     else decodersView(a);
 }
@@ -436,7 +436,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::LoraRawTelemetry& t = a.rx.loraraw;
     if (!ImGui::BeginTable("##lrl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("SNR");
+    ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("SNR");
     for (size_t i = 0; i < t.log.size() && i < 60; i++) {
         const auto& r = t.log[i];
         ImGui::TableNextRow();
@@ -462,15 +462,15 @@ void receiver(App& a) {
     kvRow(a, "last frame", "SNR %.1f dB, offset %+.2f kHz", t.snrDb, t.cfoHz / 1e3);
     std::string sf;
     for (int i = 5; i <= 12; i++) if (t.perSf[i]) { char b[32]; snprintf(b, sizeof b, "%sSF%d: %llu", sf.empty() ? "" : ", ", i, (unsigned long long)t.perSf[i]); sf += b; }
-    kvRow(a, "by SF", "%s", sf.empty() ? "-" : sf.c_str());
+    kvRow(a, N_("by SF"), "%s", sf.empty() ? "-" : sf.c_str());
     {
         std::string bs;
         for (size_t i = 0; i < dect2::kLrBwCount; i++) if (t.perBw[i]) { char b[48]; snprintf(b, sizeof b, "%s%.4g kHz %llu", bs.empty() ? "" : ", ", dect2::loraRawBwHz(dect2::kLrBwCodes[i]) / 1e3, (unsigned long long)t.perBw[i]); bs += b; }
-        kvRow(a, "by bandwidth", "%s", bs.empty() ? "none yet" : bs.c_str());
+        kvRow(a, N_("by bandwidth"), "%s", bs.empty() ? "none yet" : bs.c_str());
     }
     size_t n = 0;
     for (const auto& d : t.decoders) if (d.inBand) n++;
-    kvRow(a, "demodulators", "%zu running (%zu listed)", n, t.decoders.size());
+    kvRow(a, N_("demodulators"), "%zu running (%zu listed)", n, t.decoders.size());
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
@@ -486,7 +486,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.loraraw.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::loraRawSummary(a.rx.loraraw).c_str()); ImGui::PopFont();
 }
 
@@ -496,13 +496,13 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 }
 
 void synth(App& a, bool& changed) {
-    ImGui::TextDisabled("Test signal");
+    ImGui::TextDisabled(tr("Test signal"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(220 * gUi, ImGui::GetContentRegionAvail().x));
     int& o = a.tune.synth.modeOpt[0];
     if (ImGui::BeginCombo("##lrsyn", o == 1 ? "implicit header (SF8, 250 kHz, 4/6, 12 bytes, CRC)" : "nine frames, SF7 - SF12, explicit header")) {
-        if (ImGui::Selectable("nine frames, SF7 - SF12, explicit header", o == 0)) { o = 0; changed = true; }
-        if (ImGui::Selectable("implicit header (SF8, 250 kHz, 4/6, 12 bytes, CRC)", o == 1)) { o = 1; changed = true; }
+        if (ImGui::Selectable(tr("nine frames, SF7 - SF12, explicit header"), o == 0)) { o = 0; changed = true; }
+        if (ImGui::Selectable(tr("implicit header (SF8, 250 kHz, 4/6, 12 bytes, CRC)"), o == 1)) { o = 1; changed = true; }
         ImGui::EndCombo();
     }
 }

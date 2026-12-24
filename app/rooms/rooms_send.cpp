@@ -281,7 +281,7 @@ void roomsMenu(App& a, bool menu) {
         std::string url, pin;
         { std::lock_guard<std::mutex> lk(gMu); url = gUrl; pin = gPin; }
         if (!url.empty()) {
-            ImGui::TextDisabled("%s", url.c_str());
+            ImGui::TextDisabled("%s", tr(url.c_str()));
             if (ImGui::SmallButton(tr("Copy room link"))) ImGui::SetClipboardText(url.c_str());
             ImGui::TextDisabled("%s %s", tr("Host PIN (to moderate on the room page):"), pin.c_str());
         }
@@ -291,7 +291,7 @@ void roomsMenu(App& a, bool menu) {
         std::string d;
         { std::lock_guard<std::mutex> lk(gMu); d = gErrDetail; }
         ImGui::TextDisabled("%s", gErr.load() == kLost ? tr("Lost the connection to the rooms server") : failText(gErr.load()));
-        if (ImGui::IsItemHovered() && !d.empty()) ImGui::SetTooltip("%s", d.c_str());
+        if (ImGui::IsItemHovered() && !d.empty()) ImGui::SetTooltip("%s", tr(d.c_str()));
     }
     bool missing = false;
     std::string detail;
@@ -317,7 +317,7 @@ void roomsMenu(App& a, bool menu) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::BeginTooltip();
             ImGui::TextUnformatted(failText(why));
-            if (!detail.empty()) ImGui::TextDisabled("%s", detail.c_str());
+            if (!detail.empty()) ImGui::TextDisabled("%s", tr(detail.c_str()));
             ImGui::EndTooltip();
         }
         const bool again = menu ? ImGui::MenuItem(tr("Check the live rooms server again")) : ImGui::SmallButton(tr("Check the live rooms server again"));
@@ -331,7 +331,7 @@ void roomsMenu(App& a, bool menu) {
     }
     if (why != 0 && !detail.empty() && ph != kFailed) {   // the last check failed in a way that is not kept (offline, timeout)
         ImGui::TextDisabled("%s", failText(why));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", detail.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(detail.c_str()));
     }
     const bool hit = menu ? ImGui::MenuItem(tr("Go live (Live rooms)...")) : ImGui::Button(tr("Go live (Live rooms)..."));
     if (hit) {

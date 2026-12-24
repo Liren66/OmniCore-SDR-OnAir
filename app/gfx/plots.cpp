@@ -12,6 +12,7 @@
 #include "drag_tune.h"
 #include "../ui/touch.h"
 #include "../memory/memory_options.h"
+#include "../memory/mode_bookmark.h"
 #include "file_vfo.h"
 #include "spec_axis.h"
 #include "spec_paint.h"
@@ -446,7 +447,7 @@ void channelWidthPopup(App& a) {
         if (a.dtmbAuto && a.engine.running() && a.rx.dtmb.autoWidthMhz > 0) ImGui::TextDisabled(tr("Found: %.0f MHz"), a.rx.dtmb.autoWidthMhz);
         else ImGui::TextDisabled("%s", tr("A receiver set to the wrong width finds nothing: leave it on Automatic unless the channel plan says otherwise."));
     } else if (isGeneralFamily(a.family)) {
-        ImGui::TextUnformatted("Demodulator");
+        ImGui::TextUnformatted(tr("Demodulator"));
         generalDemodPicker();
         ImGui::TextDisabled("%s", "The width follows the filter preset in the receiver controls under the spectrum.");
     } else if (a.family == 6) {
@@ -578,7 +579,7 @@ void channelWidthButton(App& a, ImVec2 plotMin, ImVec2 plotSize, const char* yLa
 // "Whole span" switch left of the BW button, for the modes that declare support (modeSupportsWide): decode every signal in the span
 void wideSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     gWideBtnW = 0;
-    if (!modeSupportsWide(a.family)) return;
+    if (!modeSupportsWide(a.family) || a.engine.remote()) return;   // (the switch is not sent to an OnAir server: not offered there)
     const char* lb = a.wideDecode ? tr("Whole span: on###widebtn") : tr("Whole span###widebtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
     const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;
@@ -678,7 +679,7 @@ void multiSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
             char tb[200];
             if (ws.raster) snprintf(tb, sizeof tb, tr("capture at least %g MHz for two %g MHz channels"), ws.needMhz, ws.widthMhz);
             else snprintf(tb, sizeof tb, "%s", tr("capture at least 3 MHz: DVB-S/S2 transponders are found in the spectrum"));
-            ImGui::SetTooltip("%s", tb);
+            ImGui::SetTooltip("%s", tr(tb));
         } else {
             const std::string note = a.engine.multiChannelNote();
             ImGui::SetTooltip("%s%s%s", ws.raster ? tr("decode every channel in the span: a receiver for each occupied channel, one plays, the others keep decoding\n(right click: how many at once, where the channels sit)")
@@ -1082,7 +1083,7 @@ static float cornerPopup(App& a, const char* label, const char* popId, ImVec2 pl
     ImGui::PushStyleColor(ImGuiCol_Button, bg);
     if (ImGui::SmallButton(label)) ImGui::OpenPopup(popId);
     ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1, 0));
     if (ImGui::BeginPopup(popId)) { body(a); ImGui::EndPopup(); }
     restoreCursor(keep);
@@ -1308,7 +1309,7 @@ static bool levelSlider(const char* id, float* v, float lo, float hi, const char
     ImGui::SetNextItemWidth(150 * gUi);
     bool ch = ImGui::SliderFloat(id, v, lo, hi, fmt, flags | ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tip);
+        ImGui::SetTooltip("%s", tr(tip));
         if (ImGui::IsMouseDoubleClicked(0)) { *v = def; ch = true; }
     }
     return ch;
@@ -2045,6 +2046,7 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
     bool drawn = false, openCtx = false;
     double visLo = 0, visHi = 0;
     static double ctxMhz = 0;
+    static uint64_t ctxMark = 0;
     const bool look = lookOn(a);
     const slook::LookSet& L = curLook(a);
     plt::SetNextPlotLook(plotLook(a, true));
@@ -2253,9 +2255,9 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
                            plotMin.x, plotMin.x + plotSize.x, plotMin.y, plotMin.y + plotSize.y);
         if (plt::IsPlotHovered() && !generalVfoMenuTaken() && dragtune::menuOpens(specDragTunes(a) ? dragtune::Tune : dragtune::Pan, ImGui::IsMouseClicked(ImGuiMouseButton_Right),
                                                         ImGui::IsMouseReleased(ImGuiMouseButton_Right), std::sqrt(ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right]))) {
-            ctxMhz = plt::GetPlotMousePos().x; openCtx = true;   // Tune: a right drag pans, so the menu opens on a release that did not move
+            ctxMhz = plt::GetPlotMousePos().x; openCtx = true; ctxMark = autoLabelBookmark();   // Tune: a right drag pans, so the menu opens on a release that did not move
         }
-        if (gDTMenu == 0) { ctxMhz = gDT.pressMhz; openCtx = true; gDTMenu = -1; }   // a touch long press let go without a drag
+        if (gDTMenu == 0) { ctxMhz = gDT.pressMhz; openCtx = true; ctxMark = autoLabelBookmark(); gDTMenu = -1; }   // a touch long press let go without a drag
         plt::EndPlot();
     }
     if (drawn) {
@@ -2275,6 +2277,10 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
     // right-click: what is this signal?
     if (openCtx) ImGui::OpenPopup("##specctx");
     if (ImGui::BeginPopup("##specctx")) {
+        if (ctxMark && memoryBank().find(ctxMark)) { bookmarkMenu(a, ctxMark); ImGui::Separator(); }   // the right click was on a bookmark's name
+        if (ImGui::MenuItem(tr("Add a bookmark here..."))) bookmarkAddAt(a, ctxMhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A name on the spectrum that opens this mode, or another one, with its settings: one click on it later."));
+        ImGui::Separator();
         if (ImGui::MenuItem(trw("Identify this signal"), nullptr, false, a.engine.running())) identifyAt(a, ctxMhz);
         if (!a.engine.running() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Start the receiver first"));
         if (ImGui::MenuItem(trw("Identify all signals"), nullptr, false, a.engine.running())) identifyAll(a);

@@ -243,7 +243,7 @@ void uploadSection(HamUi& h) {
             const ham::UpState& s = its[i].s[k];
             line += std::string("  ") + ham::upServiceName((ham::UpService)k) + ": " + (s.st == 'u' ? "uploaded" : s.st == 'f' ? "failed: " + s.reason : s.st == 'n' ? "not sent" : s.reason.empty() ? "waiting" : "retrying: " + s.reason);
         }
-        ImGui::TextUnformatted(line.c_str());
+        ImGui::TextUnformatted(tr(line.c_str()));
     }
 }
 
@@ -262,16 +262,10 @@ std::string hhmmss(double utc) {
 
 // a level bar: 0 .. 1, green / yellow / red
 void meter(const char* label, float v, bool on, const char* text) {
-    ImGui::TextUnformatted(label); ImGui::SameLine();
+    ImGui::TextUnformatted(tr(label)); ImGui::SameLine();
     if (kit::dialsOn()) { kit::DialSpec d; d.dim = !on; d.warnAt = 0.75f; d.errorAt = 0.9f; d.text = text; kit::dial(label, v, ImVec2(110 * gUi, 0), d); return; }
-    const ImVec2 p = ImGui::GetCursorScreenPos(), sz(110 * gUi, ImGui::GetTextLineHeight());
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(40, 40, 40, 255), 2);
-    v = std::max(0.f, std::min(1.f, v));
-    const ImU32 c = !on ? IM_COL32(90, 90, 90, 255) : v > 0.9f ? IM_COL32(230, 70, 60, 255) : v > 0.75f ? IM_COL32(230, 200, 60, 255) : IM_COL32(80, 200, 100, 255);
-    if (v > 0) dl->AddRectFilled(p, ImVec2(p.x + sz.x * v, p.y + sz.y), c, 2);
-    dl->AddText(ImVec2(p.x + 4 * gUi, p.y), IM_COL32(255, 255, 255, 230), text);
-    ImGui::Dummy(sz);
+    kit::LevelSpec sp; sp.dim = !on; sp.warnAt = 0.75f; sp.errorAt = 0.9f;
+    kit::levelText(label, v, ImVec2(110 * gUi, 0), text, sp);
 }
 
 // the slot timeline: the last 8 slots and the next 4 (blue heard, red sent, orange not sent, outline: own TX slots while a QSO runs)
@@ -453,7 +447,7 @@ void hamPanel(App& a) {
     // ---- the band bar: one click per band, the frequency remembered per band and mode (4.0, ham_station_ui.cpp) ----
     if (hamBandBar(a, modeIdOf(h), isKbd ? -1 : h.mode)) { if (h.eng.active()) h.eng.halt(); h.lastFed = 0; }
     if (!isKbd && o.region > 0 && !band.empty() && !ham::regionAllows(o.region, a.freqMhz * 1e6 + c.txHz, ham::hamModeBwHz(h.mode, h.sub))) {
-        ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "outside the Region %d band plan", o.region);
+        ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), tr("outside the Region %d band plan"), o.region);
     } else if (!isKbd && band.empty()) {
         ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "%s", tr("not an amateur band: you are responsible for being allowed to transmit here"));
     }
@@ -481,14 +475,14 @@ void hamPanel(App& a) {
         const std::string curS = h.rigSel >= 0 && h.rigSel < (int)rigs.size() ? hamlibRigDeviceName(rigs[h.rigSel]) : "none (VOX / audio only)";
         ImGui::SetNextItemWidth(220 * gUi);
         if (ImGui::BeginCombo(tr("PTT rig"), curS.c_str())) {
-            if (ImGui::Selectable("none (VOX / audio only)", h.rigSel < 0)) { h.rigSel = -1; plat::basePrefs().setI("ham.rig", -1); }
+            if (ImGui::Selectable(tr("none (VOX / audio only)"), h.rigSel < 0)) { h.rigSel = -1; plat::basePrefs().setI("ham.rig", -1); }
             for (int i = 0; i < (int)rigs.size(); i++) if (ImGui::Selectable(hamlibRigDeviceName(rigs[i]).c_str(), h.rigSel == i)) { h.rigSel = i; plat::basePrefs().setI("ham.rig", i); h.io.link.close(); }
             ImGui::EndCombo();
         }
         ImGui::SameLine(); ImGui::SetNextItemWidth(220 * gUi);
         const std::string dn = h.io.device.empty() ? "system default" : h.io.device;
         if (ImGui::BeginCombo(tr("Audio out"), dn.c_str())) {
-            if (ImGui::Selectable("system default", h.io.device.empty())) { h.io.device.clear(); plat::basePrefs().setS("ham.audioOut", ""); }
+            if (ImGui::Selectable(tr("system default"), h.io.device.empty())) { h.io.device.clear(); plat::basePrefs().setS("ham.audioOut", ""); }
             for (const auto& d : AudioOut::devices()) if (!d.empty() && ImGui::Selectable(d.c_str(), d == h.io.device)) { h.io.device = d; plat::basePrefs().setS("ham.audioOut", d); }
             ImGui::EndCombo();
         }
@@ -774,7 +768,7 @@ void hamPanel(App& a) {
         if (ImGui::BeginTable("##hamd", 7, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("DT"); ImGui::TableSetupColumn("Hz");
-            ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Country"); ImGui::TableSetupColumn("Info");
+            ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("Info"));
             ImGui::TableHeadersRow();
             double lastSlot = -1;
             for (size_t ri = 0; ri < rows.size(); ri++) {
@@ -818,16 +812,16 @@ void hamPanel(App& a) {
                     const std::string tag = hamCountryTag(d.call);
                     if (!tag.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("(%s)", tag.c_str()); }
                 }
-                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", country.c_str());
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(country.c_str()));
                 ImGui::TableNextColumn();
-                if (dupe) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "DUPE");
-                else if (m.newDxcc) ImGui::TextColored(ImVec4(1, 0.5f, 1, 1), "NEW DXCC");
-                else if (m.newDxccBand) ImGui::TextColored(ImVec4(1, 0.65f, 0.9f, 1), "new band");
+                if (dupe) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), tr("DUPE"));
+                else if (m.newDxcc) ImGui::TextColored(ImVec4(1, 0.5f, 1, 1), tr("NEW DXCC"));
+                else if (m.newDxccBand) ImGui::TextColored(ImVec4(1, 0.65f, 0.9f, 1), tr("new band"));
                 else if (nr.level == 3 || nr.level == 4) ImGui::TextColored(ImVec4(1, 0.78f, 0.4f, 1), "%s", nr.label.c_str());
-                else if (m.newGrid) ImGui::TextColored(ImVec4(0.5f, 0.8f, 1, 1), "new grid");
+                else if (m.newGrid) ImGui::TextColored(ImVec4(0.5f, 0.8f, 1, 1), tr("new grid"));
                 else if (m.workedCallBand) ImGui::TextDisabled("B4");
-                else if (m.workedCall) ImGui::TextDisabled("b4 other band");
-                else if (nr.has(ham::NeedPrefix)) ImGui::TextDisabled("new prefix");
+                else if (m.workedCall) ImGui::TextDisabled(tr("b4 other band"));
+                else if (nr.has(ham::NeedPrefix)) ImGui::TextDisabled(tr("new prefix"));
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -841,12 +835,12 @@ void hamPanel(App& a) {
         const std::string dxg = !h.eng.dxCall().empty() ? h.dxGrid : h.selGrid;
         if (!dx.empty()) {
             ImGui::PushFont(nullptr, fontBase() * 1.3f);
-            ImGui::TextUnformatted(dx.c_str());
+            ImGui::TextUnformatted(tr(dx.c_str()));
             ImGui::PopFont();
             ImGui::SameLine();
             ImGui::TextDisabled("%s %s", dxg.c_str(), hamCountry(dx).c_str());
             ham::PathInfo pi;
-            if (ham::pathBetween(h.grid, dxg, pi)) ImGui::TextDisabled("%.0f km, %.0f deg (long path %.0f deg)", pi.km, pi.bearing, pi.longBearing);
+            if (ham::pathBetween(h.grid, dxg, pi)) ImGui::TextDisabled(tr("%.0f km, %.0f deg (long path %.0f deg)"), pi.km, pi.bearing, pi.longBearing);
             const int dupeIdx = o.log.findDupe(dx, band, modeName);
             if (dupeIdx >= 0) ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "%s %s", tr("Worked before:"), o.log.qsos()[(size_t)dupeIdx].band.c_str());
             hamCallbookPanel(dx);   // name, QTH, grid from the cache, the log or the online callbook (4.0)
@@ -925,7 +919,7 @@ void hamPanel(App& a) {
             ImGui::BeginDisabled(!can || ft.empty());
             if (ImGui::Button(tr("Send next"))) { h.override = ft; h.eng.userAction(now); }
             ImGui::EndDisabled();
-            if (!ft.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", ft.c_str());
+            if (!ft.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(ft.c_str()));
             if (!h.override.empty()) { if (ImGui::SmallButton(tr("Cancel the chosen message"))) h.override.clear(); }
             for (size_t i = 0; i < o.macros.size(); i++) {
                 ImGui::PushID((int)i + 100);

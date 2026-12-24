@@ -28,6 +28,7 @@
 #include "dect2/marine/marine_gen.h"
 #include "dect2/t2/t2.h"
 #include "dect2/t2/t2gen.h"
+#include "../common/test_env.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -107,7 +108,12 @@ struct Base {
     float scale = 1;          // value = int / scale
     double rms = 0;
     size_t size() const { return v.size(); }
-    cf32 at(size_t i) const { return cf32(v[i].real() / scale, v[i].imag() / scale); }
+    void get(size_t o, size_t n, cf32* x) const {   // values o .. o+n
+        const int16_t* s = reinterpret_cast<const int16_t*>(v.data() + o);
+        float* d = reinterpret_cast<float*>(x);
+        const float k = 1 / scale;
+        for (size_t i = 0; i < 2 * n; i++) d[i] = (float)s[i] * k;
+    }
 };
 static std::shared_ptr<const Base> toBase(const Sig& s) {
     auto b = std::make_shared<Base>();
@@ -145,6 +151,51 @@ constexpr size_t kBlock = 65536;              // the engine reads the ring in bl
 using Sink = std::function<void(const cf32*, size_t)>;
 using Play = std::function<void(const Sink&)>;
 
+// A tone made 1024 samples at a time: the table of the first 1024, turned to where each piece starts (the loops vectorise; the phase is exact at
+// the start of each piece)
+class Turn {
+public:
+    static constexpr size_t kPiece = 1024;
+    explicit Turn(double radPerSample) : w_(radPerSample), t_(kPiece) { for (size_t i = 0; i < kPiece; i++) t_[i] = cf32(std::polar(1.0, w_ * (double)i)); }
+    // f(i, c, s) for the samples o .. o+n of the tone (i counts from 0)
+    template <class F> void each(size_t o, size_t n, F f) const {
+        for (size_t i = 0; i < n;) {
+            const size_t in = (o + i) % kPiece, m = std::min(n - i, kPiece - in);
+            const cf32 a(std::polar(1.0, std::remainder(w_ * (double)(o + i - in), 2 * M_PI)));
+            const float ar = a.real(), ai = a.imag();
+            const cf32* t = t_.data() + in;
+            for (size_t k = 0; k < m; k++) f(i + k, ar * t[k].real() - ai * t[k].imag(), ar * t[k].imag() + ai * t[k].real());
+            i += m;
+        }
+    }
+private:
+    double w_;
+    std::vector<cf32> t_;
+};
+
+// sums over the tail for a least-squares complex gain c (z = c x + e): a change of gain or phase is not an impairment
+struct Fit {
+    std::complex<double> zx = 0, z = 0, x = 0; double zz = 0, xx = 0;
+    void add(const cf32* zp, const cf32* xp, size_t n) {
+        constexpr size_t L = 4;
+        double a[8][L] = {};
+        auto one = [&](size_t i, size_t l) {
+            const double zr = zp[i].real(), zi = zp[i].imag(), xr = xp[i].real(), xi = xp[i].imag();
+            a[0][l] += zr * xr + zi * xi; a[1][l] += zi * xr - zr * xi;
+            a[2][l] += zr; a[3][l] += zi; a[4][l] += xr; a[5][l] += xi;
+            a[6][l] += zr * zr + zi * zi;
+            a[7][l] += xr * xr + xi * xi;
+        };
+        size_t i = 0;
+        for (; i + L <= n; i += L) for (size_t l = 0; l < L; l++) one(i + l, l);
+        for (; i < n; i++) one(i, 0);
+        for (size_t l = 0; l < L; l++) {
+            zx += std::complex<double>(a[0][l], a[1][l]); z += std::complex<double>(a[2][l], a[3][l]); x += std::complex<double>(a[4][l], a[5][l]);
+            zz += a[6][l]; xx += a[7][l];
+        }
+    }
+};
+
 // res: the residual is measured over the last quarter, as the output against the clean signal through the same DC removal (what the
 // DC removal does to the signal itself is not counted: that part shows in the receiver's measure)
 static void playThrough(const Base& base, double rate, const Setup& s, bool keepDc, bool keepIq, const Sink& sink, Residual* res, double dcDb = kDcDb) {
@@ -154,7 +205,7 @@ static void playThrough(const Base& base, double rate, const Setup& s, bool keep
     const float dcA = (float)(base.rms * std::pow(10.0, dcDb / 20));
     const cf32 dc(0.8f * dcA, -0.6f * dcA);
     const float g = (float)std::pow(10.0, kImbDb / 20), cph = (float)std::cos(kImbDeg * M_PI / 180), sph = (float)std::sin(kImbDeg * M_PI / 180);
-    const double dph = 2 * M_PI * s.f0 / rate;
+    const Turn shiftBy(2 * M_PI * s.f0 / rate);
     const size_t tail = base.size() * 3 / 4;
     std::vector<cf32> x(kBlock), y(kBlock), yin(kBlock);
     SpurNotch sn;
@@ -173,25 +224,17 @@ static void playThrough(const Base& base, double rate, const Setup& s, bool keep
         sn.setChannel(s.chOff, s.chBw, 100.0371e6, s.tuneOff != 0 ? s.tuneOff : 0.0);
     }
     const float spurA = (float)(base.rms * std::pow(10.0, s.spurDb / 20));
-    std::complex<double> spurPh = 1.0;
-    const std::complex<double> spurSt = s.spurHz != 0 ? std::polar(1.0, 2 * M_PI * s.spurHz / rate) : std::complex<double>(1.0);
-    // over the tail: sums for a least-squares complex gain c (z = c x + e): a change of gain or phase is not an impairment
-    struct Fit { std::complex<double> zx = 0, z = 0, x = 0; double zz = 0, xx = 0; };
+    const Turn spur(2 * M_PI * s.spurHz / rate);
     Fit fIn, fOut;
     size_t nt = 0;
     for (size_t o = 0; o < base.size(); o += kBlock) {
         const size_t n = std::min(kBlock, base.size() - o);
-        if (s.f0 != 0) {
-            std::complex<double> r = std::polar(1.0, std::remainder(dph * (double)o, 2 * M_PI)), st = std::polar(1.0, dph);
-            for (size_t i = 0; i < n; i++) {
-                x[i] = cf32(std::complex<double>(base.at(o + i)) * r); r *= st;
-                if ((i & 1023) == 1023) r = std::polar(1.0, std::remainder(dph * (double)(o + i + 1), 2 * M_PI));
-            }
-        } else for (size_t i = 0; i < n; i++) x[i] = base.at(o + i);
+        base.get(o, n, x.data());
+        if (s.f0 != 0) shiftBy.each(o, n, [&](size_t i, float c, float si) { const float re = x[i].real(), im = x[i].imag(); x[i] = cf32(re * c - im * si, re * si + im * c); });
         if (s.impaired && s.imbalance) for (size_t i = 0; i < n; i++) y[i] = cf32(x[i].real() + dc.real(), g * (x[i].imag() * cph + x[i].real() * sph) + dc.imag());
         else if (s.impaired) for (size_t i = 0; i < n; i++) y[i] = x[i] + dc;
         else std::copy(x.begin(), x.begin() + (long)n, y.begin());
-        if (s.spurHz != 0) for (size_t i = 0; i < n; i++) { y[i] += spurA * cf32((float)spurPh.real(), (float)spurPh.imag()); spurPh *= spurSt; if ((i & 1023) == 1023) spurPh /= std::abs(spurPh); }
+        if (s.spurHz != 0) spur.each(o, n, [&](size_t i, float c, float si) { y[i] += cf32(spurA * c, spurA * si); });
         if (res) std::copy(y.begin(), y.begin() + (long)n, yin.begin());
         cor.process(y.data(), n, keepDc, keepIq);
         if (s.notch) {
@@ -201,15 +244,9 @@ static void playThrough(const Base& base, double rate, const Setup& s, bool keep
         if (res) {
             ref.process(x.data(), n, keepDc, keepIq);   // the clean signal through the DC removal alone
             if (o + n > tail) {
-                for (size_t i = o >= tail ? 0 : tail - o; i < n; i++) {
-                    const std::complex<double> xi(x[i]), zi(yin[i]), zo(y[i]);
-                    for (int k = 0; k < 2; k++) {
-                        Fit& f = k ? fOut : fIn;
-                        const std::complex<double> z = k ? zo : zi;
-                        f.zx += z * std::conj(xi); f.z += z; f.x += xi; f.zz += std::norm(z); f.xx += std::norm(xi);
-                    }
-                    nt++;
-                }
+                const size_t i0 = o >= tail ? 0 : tail - o;
+                fIn.add(yin.data() + i0, x.data() + i0, n - i0); fOut.add(y.data() + i0, x.data() + i0, n - i0);
+                nt += n - i0;
             }
         }
         sink(y.data(), n);
@@ -959,6 +996,9 @@ int main(int argc, char** argv) {
         if (!spec.empty()) printf("spectrum part: %s only\n", spec[0]->name.c_str());
     }
     std::vector<SpecResult> sr(spec.size());
+    // at the radio's speed: ctest plays every file as fast as the receiver takes it (DECT2_NOPACE), and a light mode went through this part's 1.3 s of
+    // signal in a few hundredths of a second: the spectrum shown last was still one from before the correction was turned on (run 51005726542)
+    realPace();
     {
         std::atomic<size_t> next{0};
         std::vector<std::thread> th;

@@ -20,6 +20,7 @@ struct AtvFrame {
     double fieldRate = 50;       // fields per second of the signal
     bool colour = false;         // the picture has colour (burst locked), otherwise it is grey
     bool untuned = false;        // the snow of an empty channel (AtvReceiver::setShowSnow), not a picture of a signal
+    bool wide = false;           // the signal says the picture fills a 16:9 screen (line 23: anamorphic, or PALplus); the size stays 768 x 576
     int field = 0;               // the field that was completed last (0 = first = upper lines)
     std::vector<uint8_t> rgba;   // width * height * 4
 };
@@ -49,7 +50,7 @@ struct AtvTelemetry {
     double soundHz = 0;          // sound carrier from the channel centre (0 = none found)
     double soundSpacingMhz = 0;
     float carrierDbfs = -120;    // peak (sync tip) vision carrier power, dB re full scale
-    float bfoLock = -1;          // NBTV / any raster in USB, LSB or VSB: how steady the carrier the detector follows is (0 .. 1); -1 not in use
+    float bfoLock = -1;          // NBTV / any raster in AM, USB, LSB or VSB: how steady the carrier the detector follows is (0 .. 1); -1 not in use
     float carrierToNoiseDb = 0;  // carrier to noise in the video band, from the spectrum
     // line and field sync
     double lineHz = 0;           // measured line rate, in Hz of the sample clock
@@ -78,6 +79,7 @@ struct AtvTelemetry {
     std::vector<float> specDb;
     uint64_t ttxPackets = 0; std::shared_ptr<TeletextDecoder> ttx;   // teletext from the blanking lines
     std::string wssText, captions;   // wide screen signalling, line 21 captions
+    std::string station, vps, timecode, flags, xds;   // the other data in the blanking lines (atv_vbi.h AtvVbiStatus)
     bool ghostFound = false; float ghostDelayUs = 0, ghostDb = 0;   // the strongest ghost measured on the sync pulses
     float specLoMhz = -1.5f, specHiMhz = 7.0f;
 };

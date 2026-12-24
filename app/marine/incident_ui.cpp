@@ -80,7 +80,7 @@ void incidentBoardUi(App& a, bool compact) {
                         ImGui::TableNextColumn(); ImGui::Text("%03.0f", n.bearingDeg);
                         ImGui::TableNextColumn(); if (n.sogKn >= 0 && n.sogKn < 102) ImGui::Text("%.0f kn", n.sogKn); else ImGui::TextDisabled("-");
                         ImGui::TableNextColumn();
-                        if (n.tcpaMin > 0 && n.sogKn > 0.5) ImGui::Text("%.1f nm in %.0f min", n.dcpaNm, n.tcpaMin); else ImGui::TextDisabled("-");
+                        if (n.tcpaMin > 0 && n.sogKn > 0.5) ImGui::Text(tr("%.1f nm in %.0f min"), n.dcpaNm, n.tcpaMin); else ImGui::TextDisabled("-");
                     }
                     ImGui::EndTable();
                 }

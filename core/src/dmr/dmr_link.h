@@ -41,7 +41,7 @@ public:
     bool slotEncrypted(int slot) const { for (const auto& t : tr_) if (t.inCall && slotOf(t) == slot && t.call.privacy) return true; return false; }
     // the call on this slot as the voice monitor lists it (voice_monitor.h): IDs, kind, flags, colour code, bit error rate (-1 not known)
     struct VoiceCtx { bool inCall = false; uint32_t src = 0, dst = 0; int kind = 0; bool emergency = false, privacy = false; int cc = -1; float ber = -1.f; std::string alias;
-                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0; };
+                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0; };   // pi: piMi is the message indicator of the superframe now on the air
     VoiceCtx slotContext(int slot) const {
         VoiceCtx v;
         for (const auto& t : tr_) {
@@ -113,6 +113,14 @@ private:
         DmrCall call;
         // the PI header of this call (manufacturer 0x10 layout): algorithm, key id and the 32-bit message indicator; pi false until one decoded
         bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0;
+        // piMi moves on with every voice superframe. The voice bursts carry the next one too (dmr_mi.h): it starts a call whose PI header was missed
+        // and puts one that lost superframes back in step. Burst F names the algorithm and the key number (believed when two in a row agree).
+        uint64_t miAt = 0; int miPos = -1;          // the last voice burst: its sample and position
+        uint8_t miNib[6][3] = {}; unsigned miHave = 0;
+        bool miNextOk = false; uint32_t miNext = 0; // the indicator the voice carried for the next superframe
+        bool miSeen = false; uint32_t miLast = 0;   // the one before, to see that they follow each other
+        int encPend = -1;
+        void forgetPi() { pi = false; piAlg = piKey = -1; piMi = 0; miPos = -1; miHave = 0; miNextOk = miSeen = false; encPend = -1; }
         std::string lastBurst;
         int state = 0;                              // as DmrSlot::state
         uint64_t bursts = 0;
@@ -159,6 +167,8 @@ private:
     uint64_t eqBursts_ = 0;
     voice::HeardIds heard_;   // radio and group IDs heard on this channel: repairs a voice header whose Reed-Solomon check failed
     void voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits& emb32, bool hadSync, const float* z);
+    void miStep(Track& t, int pos);
+    void miCollect(Track& t, int pos, const Bits& vs, const Bits& emb32);
     void handleCach(Track& t, const float* zc, double t0);
 
     // ---- calls and messages

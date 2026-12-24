@@ -76,8 +76,8 @@ int& typeFilter() { static int v = std::clamp((int)plat::prefs().getI("sondeType
 void pushTypeFilter(App& a) { const int k = typeFilter(); a.engine.sonde().setKindMask(k ? 1u << k : 0u); }   // every frame (an atomic store): each receiver gets it
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.map.zoom = (int)d.getI("sondeZoom", 8);
     S.autoStart = d.getB("sondeAutoStart", false);
@@ -256,7 +256,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("follow")) { S.mapFollow = true; if (sel && sel->hasPos) { S.map.lat = sel->lat; S.map.lon = sel->lon; } }
+    if (ImGui::Button(tr("follow"))) { S.mapFollow = true; if (sel && sel->hasPos) { S.map.lat = sel->lat; S.map.lon = sel->lon; } }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("me / prediction##sondeme"))) ImGui::OpenPopup("##sondemepop");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("My station or chase car on the map (GPS), and the flight prediction"));
@@ -295,11 +295,11 @@ void sondeTable(App& a, bool compact) {
     }
     if (!ImGui::BeginTable(compact ? "##sd_s" : "##sd_f", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Serial"); ImGui::TableSetupColumn("Alt m");
+    ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Serial")); ImGui::TableSetupColumn(tr("Alt m"));
     if (!compact) { ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("V m/s"); }
-    ImGui::TableSetupColumn("Temp");
-    if (!compact) { ImGui::TableSetupColumn("Sats"); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("Frames"); }
-    ImGui::TableSetupColumn("Heard");
+    ImGui::TableSetupColumn(tr("Temp"));
+    if (!compact) { ImGui::TableSetupColumn(tr("Sats")); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn(tr("Frames")); }
+    ImGui::TableSetupColumn(tr("Heard"));
     ImGui::TableHeadersRow();
     std::string removeSerial;   // removed after the loop: the list must not change while it is drawn
     if (on) {
@@ -360,7 +360,7 @@ void detailCard(const App& a) {
     const SondeTelemetry& t = a.rx.sonde;
     const bool on = live(a);
     const SondeInfo* sp = on ? selected(t) : nullptr;
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); kvColumn(92 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(92 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushStyleColor(ImGuiCol_Text, pal::heading());
     if (sp) ImGui::Text("%s  %s", sp->subtype.empty() ? sp->type.c_str() : sp->subtype.c_str(), sp->serial.c_str());
     else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(on ? (t.state == 0 ? "searching" : "no sonde decoded yet") : "stopped"); ImGui::PopTextWrapPos(); }
@@ -377,27 +377,27 @@ void detailCard(const App& a) {
     if (sp && s.hasPos) snprintf(b, sizeof b, "%.5f", s.lon); else snprintf(b, sizeof b, "-");
     kv("longitude", b);
     kv("altitude", txt(s.hasPos, "%.0f m", s.altM));
-    kv("max altitude", txt(s.hasPos, "%.0f m", s.maxAltM));
+    kv(N_("max altitude"), txt(s.hasPos, "%.0f m", s.maxAltM));
     if (sp && s.hasVel) snprintf(b, sizeof b, "%+.1f m/s", s.vSpeed); else snprintf(b, sizeof b, "-");
     kv("vertical", b);
     if (sp && s.hasVel) snprintf(b, sizeof b, "%.1f m/s, %.0f deg", s.hSpeed, s.headingDeg); else snprintf(b, sizeof b, "-");
-    kv("horizontal", b);
+    kv(N_("horizontal"), b);
     kv("satellites", sp && s.sats >= 0 ? std::to_string(s.sats) : "-");
     kv("temperature", txt(s.hasTemp, "%.1f C", s.tempC));
     kv("humidity", txt(s.hasHumidity, "%.0f %%", s.humidity));
     kv("pressure", txt(s.hasPressure, "%.1f hPa", s.pressureHpa));
     kv("battery", txt(sp && s.batteryV >= 0, "%.1f V", s.batteryV));
     if (sp && s.burstKillS >= 0) snprintf(b, sizeof b, "%d:%02d", s.burstKillS / 60, s.burstKillS % 60); else snprintf(b, sizeof b, "-");
-    kv("kill timer", b);
+    kv(N_("kill timer"), b);
     if (sp && s.hasPos && s.hasVel && s.vSpeed < -1.0) {   // a falling sonde: where it should land and how far that is from you
         const dect2::SondeLanding ld = landing(s);
         if (ld.valid) {
             snprintf(b, sizeof b, "%.4f, %.4f in %d:%02d", ld.lat, ld.lon, (int)ld.secondsLeft / 60, (int)ld.secondsLeft % 60);
-            kv("landing (estimate)", b);
+            kv(N_("landing (estimate)"), b);
             if (sondePredict40On()) if (const dect2::SondePrediction* p = sondePredict40(s, s.serial == S.selShown)) {
-                if (p->hasSpread) { snprintf(b, sizeof b, "50 %% within %.0f m, 95 %% within %.0f m", p->r50M, p->r95M); kv("landing spread", b); }
+                if (p->hasSpread) { snprintf(b, sizeof b, "50 %% within %.0f m, 95 %% within %.0f m", p->r50M, p->r95M); kv(N_("landing spread"), b); }
                 snprintf(b, sizeof b, "%.0f m%s", p->groundM, p->groundFromTerrain ? " (terrain)" : " (no terrain: fixed)");
-                kv("ground there", b);
+                kv(N_("ground there"), b);
                 ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", p->text.c_str()); ImGui::PopTextWrapPos();
                 sondePredict40CalibLine();
             }
@@ -406,9 +406,9 @@ void detailCard(const App& a) {
                 receiverLocation(mla, mlo);
                 dect2::greatCircle(mla, mlo, ld.lat, ld.lon, km, br);
                 snprintf(b, sizeof b, "%.1f km at %.0f deg from you", km, br);
-                kv("landing from you", b);
+                kv(N_("landing from you"), b);
             }
-            if (ImGui::SmallButton("copy landing position")) { snprintf(b, sizeof b, "%.5f, %.5f", ld.lat, ld.lon); ImGui::SetClipboardText(b); }
+            if (ImGui::SmallButton(tr("copy landing position"))) { snprintf(b, sizeof b, "%.5f, %.5f", ld.lat, ld.lon); ImGui::SetClipboardText(b); }
         }
     }
     if (sp && (s.trackIncluded || s.hasPos)) {   // the flight as a track: ascent and descent lines, launch, burst, landing (dect2/sonde/sonde_flight.h)
@@ -422,15 +422,15 @@ void detailCard(const App& a) {
             tnote = o ? std::string("saved ") + p : std::string("could not write ") + p;
             if (!o) DIAG(481207, "The radiosonde file could not be written (%s).", p.c_str());
         };
-        if (ImGui::SmallButton("Save CSV...")) put(".csv", dect2::xport::toCsv(dect2::xport::sondeTrackTable(s)));
+        if (ImGui::SmallButton(tr("Save CSV..."))) put(".csv", dect2::xport::toCsv(dect2::xport::sondeTrackTable(s)));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The track points of this flight as a table: time, latitude, longitude and altitude"));
         ImGui::SameLine();
-        if (ImGui::SmallButton("track KML...")) put(".kml", dect2::xport::toKml(fl.points, fl.tracks, s.serial));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The flight for Google Earth or OsmAnd: the ascent and the descent as lines with altitude, the launch, the burst and the landing (or the predicted landing).");
+        if (ImGui::SmallButton(tr("track KML..."))) put(".kml", dect2::xport::toKml(fl.points, fl.tracks, s.serial));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The flight for Google Earth or OsmAnd: the ascent and the descent as lines with altitude, the launch, the burst and the landing (or the predicted landing)."));
         ImGui::SameLine();
         if (ImGui::SmallButton("GPX...")) put(".gpx", dect2::xport::toGpx(fl.points, fl.tracks, s.serial));
         sondeLiveKmlControls(&s);
-        if (!tnote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tnote.c_str()); }
+        if (!tnote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(tnote.c_str())); }
     }
     if (sp && s.hasTime) { time_t tt = (time_t)s.unixTime; struct tm g;
 #ifdef _WIN32
@@ -444,14 +444,14 @@ void detailCard(const App& a) {
     kv("frame", b);
     kv("signal", sp ? txt(true, "%.0f dB in 10 kHz", s.snrDb) : "-");
     if (sp && s.calTotal > 0) {
-        ImGui::TextDisabled("calibration");
+        ImGui::TextDisabled(tr("calibration"));
         ImGui::SameLine(92 * gUi);
         char cb[24]; snprintf(cb, sizeof cb, "%d/%d", s.calDone, s.calTotal);
         ImGui::ProgressBar((float)s.calDone / (float)s.calTotal, ImVec2(-1, 0), cb);
     }
     if (sp && !s.note.empty()) ImGui::TextDisabled("%s", s.note.c_str());
     if (sp && s.hasPos) {
-        if (ImGui::SmallButton("copy position")) { snprintf(b, sizeof b, "%.6f, %.6f", s.lat, s.lon); ImGui::SetClipboardText(b); }
+        if (ImGui::SmallButton(tr("copy position"))) { snprintf(b, sizeof b, "%.6f, %.6f", s.lat, s.lon); ImGui::SetClipboardText(b); }
     }
 }
 
@@ -520,24 +520,24 @@ void list(App& a) {
     const SondeTelemetry& t = a.rx.sonde;
     int act = 0;
     for (const auto& s : t.sondes) act += s.active ? 1 : 0;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu heard, %d active", t.sondes.size(), act); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%zu heard, %d active"), t.sondes.size(), act); ImGui::PopTextWrapPos(); }
     sondeTable(a, true);
 }
 
 void receiver(App& a) {
     const SondeTelemetry& t = a.rx.sonde;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    kv("band", "%.3f MHz wide, centre %.3f MHz", t.bandHz / 1e6, t.centerHz / 1e6);
-    kv("channels", "%d of %d in use", t.channelsUsed, t.channelsMax);
-    kv("carrier searches", "%llu, %zu carriers now", (unsigned long long)t.searches, t.carriers.size());
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    kv("band", N_("%.3f MHz wide, centre %.3f MHz"), t.bandHz / 1e6, t.centerHz / 1e6);
+    kv("channels", N_("%d of %d in use"), t.channelsUsed, t.channelsMax);
+    kv(N_("carrier searches"), N_("%llu, %zu carriers now"), (unsigned long long)t.searches, t.carriers.size());
     kv("frames", "%llu good, %llu failed the check", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("signal time", "%.1f s", t.streamTimeS);
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Carriers found in the band"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Carriers found in the band")); ImGui::PopTextWrapPos(); }
     if (ImGui::BeginTable("##sdcar_t", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Level dB"); ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Sonde");
+        ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Sonde"));
         ImGui::TableHeadersRow();
         for (const auto& c : t.carriers) {
             ImGui::TableNextRow();
@@ -614,8 +614,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -633,45 +633,45 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Band");
+    ImGui::TextDisabled(tr("Band"));
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     const bool std403 = std::fabs(a.freqMhz - 403.0) < 0.001;
     const bool std1680 = std::fabs(a.freqMhz - 1680.0) < 0.001;
     const char* bandLabel = std403 ? "400 to 406 MHz  (403.0)" : std1680 ? "1680 MHz (LMS6)" : "custom frequency";
     if (ImGui::BeginCombo("##sdband", bandLabel)) {
-        if (ImGui::Selectable("400 to 406 MHz  (403.0)", std403)) { a.freqMhz = 403.0; retune = true; }
+        if (ImGui::Selectable(tr("400 to 406 MHz  (403.0)"), std403)) { a.freqMhz = 403.0; retune = true; }
         if (ImGui::Selectable("1680 MHz (LMS6)", std1680)) { a.freqMhz = 1680.0; retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every sonde inside the captured width is found and decoded at the same time (up to 8).\nAt 8 Msps the whole 400 to 406 MHz band is not covered: centre it on the sondes you expect, or lower the rate\nand pick a centre near a launch site's frequency.\nLMS6 at 1680 MHz needs about 1 Msps or more and a wide analogue filter (~400 kHz); centre on 1680.0 MHz.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every sonde inside the captured width is found and decoded at the same time (up to 8).\nAt 8 Msps the whole 400 to 406 MHz band is not covered: centre it on the sondes you expect, or lower the rate\nand pick a centre near a launch site's frequency.\nLMS6 at 1680 MHz needs about 1 Msps or more and a wide analogue filter (~400 kHz); centre on 1680.0 MHz."));
 }
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("Channels"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Channels")); ImGui::SameLine(0, 5 * gUi);
     static int maxCh = 8;
     ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     if (ImGui::SliderInt("##sdch", &maxCh, 1, 8) && a.engine.running()) a.engine.sonde().setMaxChannels(maxCh);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many sondes are followed at once. Each one costs a little CPU.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How many sondes are followed at once. Each one costs a little CPU."));
     sameLineIf(ImGui::CalcTextSize("clear list").x + 2 * ImGui::GetStyle().FramePadding.x, 8 * gUi);
-    if (ImGui::SmallButton("clear list")) { a.engine.sonde().clearSondes(); S.sel.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget the sondes heard so far (the receiver keeps following the carriers).");
-    ImGui::TextDisabled("TYPE"); ImGui::SameLine(0, 5 * gUi);
+    if (ImGui::SmallButton(tr("clear list"))) { a.engine.sonde().clearSondes(); S.sel.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget the sondes heard so far (the receiver keeps following the carriers)."));
+    ImGui::TextDisabled(tr("TYPE")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##sdtype", &typeFilter(), kTypeNames, IM_ARRAYSIZE(kTypeNames))) { plat::prefs().setI("sondeTypeFilter", typeFilter()); pushTypeFilter(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("List the sondes of one type only. Every sonde is still decoded, and uploads still see all of them.");
-    if (ImGui::TreeNodeEx("Advanced##sdadv", ImGuiTreeNodeFlags_NoTreePushOnOpen)) {
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("List the sondes of one type only. Every sonde is still decoded, and uploads still see all of them."));
+    if (ImGui::TreeNodeEx(trw("Advanced##sdadv"), ImGuiTreeNodeFlags_NoTreePushOnOpen)) {
         float w = avgWindowS();
-        ImGui::TextDisabled("landing average"); ImGui::SameLine(); ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
+        ImGui::TextDisabled(tr("landing average")); ImGui::SameLine(); ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::SliderFloat("##sdavg", &w, 0.f, 60.f, "%.0f s")) plat::prefs().setD("sondeAvgS", w);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A sonde under its parachute swings and spirals, which makes the landing prediction jump.\nThe drift and the climb / fall rate are averaged over this many seconds (default 10), also for the 4.0 prediction and for the online prediction request, and the wind of the layers still below is taken from the way up.\n0 uses the instantaneous velocity (the last few fixes in 4.0).");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A sonde under its parachute swings and spirals, which makes the landing prediction jump.\nThe drift and the climb / fall rate are averaged over this many seconds (default 10), also for the 4.0 prediction and for the online prediction request, and the wind of the layers still below is taken from the way up.\n0 uses the instantaneous velocity (the last few fixes in 4.0)."));
         sondePredict40Advanced();
     }
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated sondes");
+    ImGui::TextDisabled(tr("simulated sondes"));
     // type mask: 0 means RS41, DFM and M10
     static const char* names[11] = {"RS41", "DFM", "M10", "M20", "RS92", "LMS6", "iMet", "iMet-54", "MRZ", "iMS-100", "GTH"};
     int mask = (int)sc.modeOpt[0];
@@ -689,18 +689,18 @@ void synth(App& a, bool& changed) {
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int n = sc.modeOpt[1] > 0 ? (int)sc.modeOpt[1] : 3;
     if (ImGui::SliderInt("##sdn", &n, 1, 7, "%d sondes")) { sc.modeOpt[1] = n == 3 && sc.modeOpt[0] == 0 ? 0 : n; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Taken in order RS41, DFM, M10 among the chosen types, then more of them at other frequencies. Three is the default flight from Dubai.");
-    flowNext(); ImGui::TextDisabled("drift east"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Taken in order RS41, DFM, M10 among the chosen types, then more of them at other frequencies. Three is the default flight from Dubai."));
+    flowNext(); ImGui::TextDisabled(tr("drift east")); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float east = sc.modeVal[0] != 0 ? (float)sc.modeVal[0] : 10.f;
     if (ImGui::SliderFloat("##sdeast", &east, 0.1f, 40.f, "%.0f m/s")) { sc.modeVal[0] = east; changed = true; }
     flowNext(); ImGui::TextDisabled("SNR"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float snr = (float)sc.snrDb;
     if (ImGui::SliderFloat("##sdsnr", &snr, 8.f, 40.f, "%.0f dB")) { sc.snrDb = snr; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Signal to noise ratio of each sonde in 10 kHz. Below about 9 dB frames start to fail.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Signal to noise ratio of each sonde in 10 kHz. Below about 9 dB frames start to fail."));
     flowNext(); ImGui::TextDisabled("CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3);
     if (ImGui::SliderFloat("##sdcfo", &cfo, -10, 10, "%.1f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's frequency error at 403 MHz (a sonde's own oscillator adds a few kHz).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's frequency error at 403 MHz (a sonde's own oscillator adds a few kHz)."));
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

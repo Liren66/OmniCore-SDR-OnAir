@@ -14,8 +14,8 @@ namespace adsbmap {
 namespace {
 void row(const char* k, const std::string& v) {
     ImGui::TableNextRow();
-    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k);
-    ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k));
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(v.c_str()));
 }
 }
 

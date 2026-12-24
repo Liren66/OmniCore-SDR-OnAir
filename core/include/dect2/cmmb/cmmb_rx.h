@@ -25,6 +25,7 @@ public:
     bool telemetry(Telemetry& out, uint64_t lastSeq);
     void setLogCallback(std::function<void(const std::string&)> cb);
     void setPacketCallback(std::function<void(const uint8_t* packets, size_t nPackets, double secs)> cb);
+    void setRawMfsCallback(std::function<void(const uint8_t* frame, size_t bytes, double secs)> cb);
     void flush();
     void setDecoderThreads(int n);
     // An offline source (file, test, tool): when the decoders fall behind, wait for them instead of dropping slots. Not for live input.

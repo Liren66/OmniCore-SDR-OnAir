@@ -163,6 +163,7 @@ struct ReceiverState {
     std::mutex mu;
     std::mutex telMu;
     std::function<void(const uint8_t*, size_t, double)> pktCb;
+    std::function<void(const uint8_t*, size_t, double)> rawMfsCb;
     std::function<void(const std::string&)> logCb;
 
     // the front end output
@@ -180,6 +181,8 @@ struct ReceiverState {
     int slotNumber = -1;
     bool locked = false;
     double cfoHz = 0, snrDb = 0, merDb = 0;
+    TxConfig activeCfg;
+    double activeNetMbps = -1.0;
     uint64_t slots = 0;
 
     void rebuildChain();
@@ -191,6 +194,7 @@ void ReceiverState::rebuildChain() {
     const int n = std::max(0, std::min(16, decThreads.load()));
     chain = std::make_shared<Chain>(cfg, n);
     chain->setBlocking(lossless.load());
+    if (rawMfsCb) chain->setRawMfsCallback(rawMfsCb);
     chainThreads = n;
 }
 
@@ -207,15 +211,15 @@ void ReceiverState::report(const Chain::Stats& st) {
     tel.blocksDropped = st.codewordsDropped;
     tel.locked = locked;
     tel.slotNumber = slotNumber;
-    tel.modulation = (int)cfg.mod;
-    tel.rate = (int)cfg.rate;
-    tel.rsCode = (int)cfg.rs;
+    tel.modulation = (int)activeCfg.mod;
+    tel.rate = (int)activeCfg.rate;
+    tel.rsCode = (int)activeCfg.rs;
     tel.merDb = merDb;
     tel.ldpcIterations = st.iterations;
     tel.packets = st.packets;
     tel.rsErrors = st.rsBlocksBad;
-    tel.netMbps = netMbps(cfg);
-    tel.scramblerOption = cfg.scramblerOption;
+    tel.netMbps = activeNetMbps >= 0.0 ? activeNetMbps : netMbps(activeCfg);
+    tel.scramblerOption = activeCfg.scramblerOption;
 }
 
 // The receiver.
@@ -237,6 +241,8 @@ void CmmbReceiver::configure(double inputRateHz, double bwMhz) {
     s.cfoHz = 0;
     s.snrDb = 0;
     s.merDb = 0;
+    s.activeCfg = s.cfg;
+    s.activeNetMbps = -1.0;
     s.slots = 0;
     s.symbols.clear();
     s.symPos = 0;
@@ -270,6 +276,8 @@ void CmmbReceiver::setConfig(const TxConfig& cfg) {
     s.slotNumber = -1;
     s.snrDb = 0;
     s.merDb = 0;
+    s.activeCfg = s.cfg;
+    s.activeNetMbps = -1.0;
 }
 
 const TxConfig& CmmbReceiver::config() const {
@@ -286,6 +294,8 @@ void CmmbReceiver::reset() {
     s.cfoHz = 0;
     s.snrDb = 0;
     s.merDb = 0;
+    s.activeCfg = s.cfg;
+    s.activeNetMbps = -1.0;
     s.slots = 0;
     s.symbols.clear();
     s.symPos = 0;
@@ -336,12 +346,22 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 const cf32* carriers = &s.symbols[s.symPos];
                 // the telemetry of the slot: the indication information and the signal quality
                 TxInfo info;
-                if (slotTxInfo(carriers, info)) s.slotNumber = info.slotNumber;
+                const bool haveInfo = slotTxInfo(carriers, info);
+                if (haveInfo) s.slotNumber = info.slotNumber;
                 s.cfoHz = slotCarrierOffset(carriers);
                 // C/N and MER from equalised data (same decision error). Pilot slotNoiseVariance is
                 // channel spread across the band — the chain refuses it for soft bits for that reason.
-                s.merDb = slotMer(carriers, s.cfg.mod);
-                s.snrDb = s.merDb;
+                TxConfig slotCfg = s.cfg;
+                double muxMbps = -1.0;
+                const bool haveSlotCfg = (haveInfo && info.slotNumber >= 0)
+                                             ? chain->slotConfig(info.slotNumber, slotCfg, &muxMbps)
+                                             : true;
+                if (haveSlotCfg) {
+                    s.merDb = slotMer(carriers, slotCfg.mod);
+                    s.snrDb = s.merDb;
+                    if (muxMbps < 0.0 || info.slotNumber != 0) s.activeCfg = slotCfg;
+                    s.activeNetMbps = muxMbps;
+                }
                 fillCells(carriers, s.cellScratch);
                 s.slots++;
                 chain->pushSlot(carriers, slotCarriers);
@@ -384,6 +404,12 @@ void CmmbReceiver::setLogCallback(std::function<void(const std::string&)> cb) {
 void CmmbReceiver::setPacketCallback(std::function<void(const uint8_t*, size_t, double)> cb) {
     std::lock_guard<std::mutex> lk(state_->mu);
     state_->pktCb = std::move(cb);
+}
+
+void CmmbReceiver::setRawMfsCallback(std::function<void(const uint8_t*, size_t, double)> cb) {
+    std::lock_guard<std::mutex> lk(state_->mu);
+    state_->rawMfsCb = std::move(cb);
+    if (state_->chain) state_->chain->setRawMfsCallback(state_->rawMfsCb);
 }
 
 void CmmbReceiver::flush() {

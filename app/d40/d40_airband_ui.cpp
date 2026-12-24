@@ -30,7 +30,7 @@ void d40AirbandCard() {
         for (const auto& s : dect2::volmetStations(l.text)) volmet.insert(s);
     }
     const auto ch = tracker.atisChannels();
-    if (ch.empty()) { ImGui::TextDisabled("%s", tr("No ATIS channel found yet.")); ImGui::TextDisabled("%s", status.c_str()); }
+    if (ch.empty()) { ImGui::TextDisabled("%s", tr("No ATIS channel found yet.")); ImGui::TextDisabled("%s", tr(status.c_str())); }
     for (const auto& c : ch) {
         if (c.letter) ImGui::Text("%.3f MHz: %s %c, %.0f %s", c.freqHz / 1e6, tr("information"), c.letter, ((double)now - c.sinceS) / 60.0, tr("minutes ago"));
         else ImGui::Text("%.3f MHz: %s", c.freqHz / 1e6, tr("letter not read yet"));

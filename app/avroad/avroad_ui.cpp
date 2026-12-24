@@ -55,7 +55,7 @@ void vehicleMap(const AvRoadTelemetry& t) {
             if (hit->stationType >= 0) n += snprintf(b + n, sizeof b - n, "\n%s", dect2::avroad::stationTypeName(hit->stationType));
             if (hit->speedMs >= 0) n += snprintf(b + n, sizeof b - n, "\n%s %.1f m/s", tr("speed"), hit->speedMs);
             if (hit->headingDeg >= 0) n += snprintf(b + n, sizeof b - n, "\n%s %.0f deg", tr("heading"), hit->headingDeg);
-            ImGui::SetTooltip("%s", b);
+            ImGui::SetTooltip("%s", tr(b));
         }
     }
     dl->PopClipRect();
@@ -102,7 +102,7 @@ template <int V> void tab(App& a) {
 template <int V> void receiver(App& a) {
     if (!live<V>(a)) { ImGui::TextDisabled("%s", tr(a.engine.running() ? "starting" : "stopped")); return; }
     const AvRoadTelemetry& t = a.rx.avroad;
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     char b[160];
     kv(N_("state"), t.headline);
     snprintf(b, sizeof b, "%llu good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad); kv(N_("frames"), b);

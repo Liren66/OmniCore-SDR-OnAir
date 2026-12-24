@@ -84,6 +84,33 @@ void GnssReceiver::Impl::handleBds(GnssTracker& t, const GnssSubframeEvent& ev, 
     }
 }
 
+// BeiDou B1C: a B-CNAV1 frame carries the whole ephemeris and clock in subframe 2; subframe 3 page type 1 adds the health
+void GnssReceiver::Impl::handleB1c(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow) {
+    SatNav& s = bsat[t.prn];
+    s.towLast = (int)ev.towStart;
+    s.lastSfId = 2; s.lastSfTime = signalNow;
+    B1cSf2 s2;
+    b1cParseSf2(ev.b1c2, s2);
+    GpsEphemeris e;
+    b1cEphemeris(s2, t.prn, e);
+    e.health = s.hasEph ? s.eph.health : 0;
+    if (ev.b1cSf3Ok) {
+        B1cSf3 s3;
+        b1cParseSf3(ev.b1c3, s3);
+        if (s3.pageType == 1 && s3.health >= 0) e.health = s3.health;
+    }
+    if (!e.complete()) {
+        DIAG_DEBUG_EVERY(582904, 10.0, "A B-CNAV1 frame of BeiDou B1C PRN %d has an IODE that is not the low 8 bits of its IODC, so its ephemeris is not used.", t.prn);
+        return;
+    }
+    if (!s.hasEph || s.eph.iodc != e.iodc || s.eph.toe != e.toe || s.eph.health != e.health) {
+        s.eph = e; s.hasEph = true; s.week = s2.wn; s.ephSignalTime = signalNow;
+        char b[140];
+        snprintf(b, sizeof b, "%s B1C ephemeris IODC %d, BDT week %d, health %s", satName(GnssBeidou, t.prn).c_str(), e.iodc, s2.wn, e.health ? "bad" : "ok");
+        logf(b);
+    }
+}
+
 // Galileo I/NAV words: the ephemeris from words 1-4 of one IODnav and word 5 (BGD, health, week); the GST-GPS offset from word 10
 void GnssReceiver::Impl::handleInav(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow) {
     GalNav& g = gnav[t.prn];
@@ -137,6 +164,7 @@ void GnssReceiver::Impl::handleInav(GnssTracker& t, const GnssSubframeEvent& ev,
 void GnssReceiver::Impl::handleSubframe(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow) {
     if (ev.kind == GnssMsgInav) { handleInav(t, ev, signalNow); return; }
     if (ev.kind == GnssMsgBdsD1 || ev.kind == GnssMsgBdsD2) { handleBds(t, ev, signalNow); return; }
+    if (ev.kind == GnssMsgB1c) { handleB1c(t, ev, signalNow); return; }
     if (ev.kind == GnssMsgGlo) { handleGlo(t, ev, signalNow); return; }
     SatNav& s = sat[t.prn];
     if (ev.kind == GnssMsgSbas) {

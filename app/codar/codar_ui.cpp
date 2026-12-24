@@ -35,8 +35,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.scan = plat::prefs().getB("cdScan", false);
     S.dwellSec = std::max(5, std::min(300, (int)plat::prefs().getI("cdDwell", 20)));
 }
@@ -49,19 +49,19 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: these are broadcast radar signals (CODAR SeaSonde, WERA and similar coastal HF radars that measure ocean surface currents); nothing is "
+    ImGui::TextDisabled(tr("Receive only: these are broadcast radar signals (CODAR SeaSonde, WERA and similar coastal HF radars that measure ocean surface currents); nothing is "
                         "decrypted or transmitted. A sweep is a line that climbs or falls across the spectrum about once or twice a second. Radars on one frequency take turns, "
                         "so the sweep numbers are only a hint of what a radar is (shown as possible). The call sign some radars send in Morse is read from the keyed sweep "
                         "width and is unverified: it follows the published description, not a recording. The band and time a radar was heard tell about propagation only; "
-                        "no position is claimed.");
+                        "no position is claimed."));
     ImGui::PopTextWrapPos();
 }
 
@@ -74,16 +74,16 @@ void radarsView(App& a) {
     receiveNote();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to look for ocean radar sweeps"); return; }
     const dect2::CodarTelemetry& t = a.rx.codar;
-    if (ImGui::Button("Clear") && live(a)) { a.engine.codar().clearResults(); S.timeline.clear(); S.timelineFed.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every radar and event heard so far");
+    if (ImGui::Button(tr("Clear")) && live(a)) { a.engine.codar().clearResults(); S.timeline.clear(); S.timelineFed.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every radar and event heard so far"));
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("%llu sweeps counted, %llu tracks rejected (not linear, too wide or too slow)", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::TextDisabled(tr("%llu sweeps counted, %llu tracks rejected (not linear, too wide or too slow)"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     const float tableH = std::max(120.f * gUi, ImGui::GetContentRegionAvail().y * 0.6f);
     if (ImGui::BeginTable("##cdst", 12, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, tableH))) {
         ImGui::TableSetupScrollFreeze(1, 1);
-        ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn("Centre"); ImGui::TableSetupColumn("Band"); ImGui::TableSetupColumn("Width"); ImGui::TableSetupColumn("Rate");
-        ImGui::TableSetupColumn("Dir"); ImGui::TableSetupColumn("Repeat"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("Sweeps");
-        ImGui::TableSetupColumn("First heard"); ImGui::TableSetupColumn("Last heard"); ImGui::TableSetupColumn("ID (unverified)", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Centre")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Rate"));
+        ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Repeat")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Sweeps"));
+        ImGui::TableSetupColumn(tr("First heard")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("ID (unverified)"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& s : t.stations) {
             ImGui::TableNextRow();
@@ -94,7 +94,7 @@ void radarsView(App& a) {
             if (ImGui::Selectable("##row", S.selId == s.id, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.selId = S.selId == s.id ? 0 : s.id;
             ImGui::SameLine(0, 0);
             ImGui::TextColored(c, "%d", s.id);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nclick to show its details", s.hint.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nclick to show its details"), s.hint.c_str());
             ImGui::TableNextColumn(); if (s.centreMhz > 0) ImGui::Text("%.4f MHz", s.centreMhz); else ImGui::Text("%+.1f kHz", s.offsetKhz);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s.band.empty() ? "-" : s.band.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.1f kHz", s.bwKhz);
@@ -110,19 +110,19 @@ void radarsView(App& a) {
             else {
                 ImGui::PushFont(a.mono, 0); ImGui::TextColored(pal::okGreen(), "%s", s.callsign.c_str()); ImGui::PopFont();
                 ImGui::SameLine(0, 5 * gUi);
-                ImGui::TextDisabled("unverified, %.0f wpm, seen %d times, %s", s.idWpm, s.idSeen, clock(s.idWall).c_str());
+                ImGui::TextDisabled(tr("unverified, %.0f wpm, seen %d times, %s"), s.idWpm, s.idSeen, clock(s.idWall).c_str());
             }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
-    if (t.stations.empty()) ImGui::TextDisabled("no radar sweep heard yet%s", t.bandNow.empty() ? "" : (std::string(" (the radio is in the ") + t.bandNow + " band)").c_str());
+    if (t.stations.empty()) ImGui::TextDisabled(tr("no radar sweep heard yet%s"), t.bandNow.empty() ? "" : (std::string(" (the radio is in the ") + t.bandNow + " band)").c_str());
     const dect2::CdStation* s = find(t, S.selId);
     if (s) {
         ImGui::Separator();
-        ImGui::TextWrapped("Radar %d: %s", s->id, s->hint.c_str());
+        ImGui::TextWrapped(tr("Radar %d: %s"), s->id, s->hint.c_str());
         if (s->snrHist.size() >= 2) {
-            ImGui::TextDisabled("SNR history (one point per second heard), best %.1f dB", s->snrMax);
+            ImGui::TextDisabled(tr("SNR history (one point per second heard), best %.1f dB"), s->snrMax);
             ImGui::PlotLines("##cdsnr", s->snrHist.data(), (int)s->snrHist.size(), 0, nullptr, 0, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, 60 * gUi));
         }
     }
@@ -137,7 +137,7 @@ ImU32 ramp(uint8_t v) {
 void waterfallView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the sweeps"); return; }
     const dect2::CodarTelemetry& t = a.rx.codar;
-    ImGui::TextDisabled("Spectrum over about %.0f s (%.0f kHz wide, noise floor at the bottom of the scale): each sweep is a slanted line; white ticks mark the sweeps the detector counted",
+    ImGui::TextDisabled(tr("Spectrum over about %.0f s (%.0f kHz wide, noise floor at the bottom of the scale): each sweep is a slanted line; white ticks mark the sweeps the detector counted"),
                         dect2::kCdWfRows * t.wfRowSec, t.spanKhz);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -169,19 +169,19 @@ void waterfallView(App& a) {
     if (ImGui::IsItemHovered()) {
         const ImVec2 mp = ImGui::GetMousePos();
         const double khz = ((mp.x - p0.x) / W - 0.5) * t.spanKhz;
-        ImGui::SetTooltip("%+.1f kHz from the radio's centre%s", khz, t.centerMhz > 0 ? (std::string(", ") + std::to_string(t.centerMhz + khz / 1e3).substr(0, 8) + " MHz").c_str() : "");
+        ImGui::SetTooltip(tr("%+.1f kHz from the radio's centre%s"), khz, t.centerMhz > 0 ? (std::string(", ") + std::to_string(t.centerMhz + khz / 1e3).substr(0, 8) + " MHz").c_str() : "");
     }
-    ImGui::TextDisabled("%+.0f kHz", -t.spanKhz / 2); ImGui::SameLine(W / 2 - 20 * gUi); ImGui::TextDisabled("centre"); ImGui::SameLine(W - 60 * gUi); ImGui::TextDisabled("%+.0f kHz", t.spanKhz / 2);
+    ImGui::TextDisabled("%+.0f kHz", -t.spanKhz / 2); ImGui::SameLine(W / 2 - 20 * gUi); ImGui::TextDisabled(tr("centre")); ImGui::SameLine(W - 60 * gUi); ImGui::TextDisabled("%+.0f kHz", t.spanKhz / 2);
 }
 
 void heardView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to build the history"); return; }
     const dect2::CodarTelemetry& t = a.rx.codar;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Where a radar was heard and when, the way a propagation log reads (a radar first heard, or heard again after a minute's pause). Nothing here says where "
-                        "the radar is.");
+    ImGui::TextDisabled(tr("Where a radar was heard and when, the way a propagation log reads (a radar first heard, or heard again after a minute's pause). Nothing here says where "
+                        "the radar is."));
     ImGui::PopTextWrapPos();
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : t.events) { char b[200]; snprintf(b, sizeof b, "%s%s\tradar %d\t%.4f MHz\t%s\t%.1f dB\n", clock(e.wall).c_str(), dect2::timefmt::sfx(), e.station, e.centreMhz, e.band.c_str(), e.snrDb); txt += b; }
         ImGui::SetClipboardText(txt.c_str());
@@ -203,7 +203,7 @@ void heardView(App& a) {
     }
     if (!ImGui::BeginTable("##cdev", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Radar"); ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Band"); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Radar")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& e : t.events) {
         ImGui::TableNextRow();
@@ -214,7 +214,7 @@ void heardView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%.1f dB", e.snrDb);
     }
     ImGui::EndTable();
-    if (t.events.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (t.events.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void hopTo(App& a, double mhz) {
@@ -244,7 +244,7 @@ void tuner(App& a, bool& retune) {
     int nb = 0;
     const dect2::codar::Band* bands = dect2::codar::bands(nb);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band");
+    ImGui::TextDisabled(tr("Band"));
     ImGui::SameLine(0, 5 * gUi);
     std::string cur = dect2::codar::bandOf(a.freqMhz);
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
@@ -255,12 +255,12 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The ITU oceanographic radar bands. The radio takes in one part of the band at a time (1.8 MHz at 2 Msps, so a whole band at once from about\n"
-                                                  "12 Msps for 12 - 14 MHz); a wide radio sees all radars of a band together, a narrow one needs the scan.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The ITU oceanographic radar bands. The radio takes in one part of the band at a time (1.8 MHz at 2 Msps, so a whole band at once from about\n"
+                                                  "12 Msps for 12 - 14 MHz); a wide radio sees all radars of a band together, a narrow one needs the scan."));
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("scan radar bands", &S.scan)) { plat::prefs().setB("cdScan", S.scan); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step through the radar bands in parts the sample rate takes in, listening to each for the dwell time (a radar heard on one part is not\n"
-                                                  "heard on the others meanwhile). Off: single position.");
+    if (ImGui::Checkbox(tr("scan radar bands"), &S.scan)) { plat::prefs().setB("cdScan", S.scan); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step through the radar bands in parts the sample rate takes in, listening to each for the dwell time (a radar heard on one part is not\n"
+                                                  "heard on the others meanwhile). Off: single position."));
     if (S.scan) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));
@@ -277,7 +277,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::CodarTelemetry& t = a.rx.codar;
     if (!ImGui::BeginTable("##cdl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Radar", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Width"); ImGui::TableSetupColumn("SNR");
+    ImGui::TableSetupColumn(tr("Radar"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn("SNR");
     for (const auto& s : t.stations) {
         ImGui::TableNextRow();
         ImGui::PushID(s.id);
@@ -300,8 +300,8 @@ void receiver(App& a) {
     const dect2::CodarTelemetry& t = a.rx.codar;
     kvRow(a, "state", "%s", dect2::codarSummary(t).c_str());
     if (t.centerMhz > 0) kvRow(a, "tuned", "%.3f MHz%s%s", t.centerMhz, t.bandNow.empty() ? ", outside the radar bands" : ", ", t.bandNow.c_str());
-    kvRow(a, "sweeps", "%llu counted, %llu tracks rejected, %llu broadband bursts skipped", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.wideBursts);
-    kvRow(a, "span", "%.0f kHz, input %.3f Msps, %.1f dBFS", t.spanKhz, t.inputRate / 1e6, t.levelDb);
+    kvRow(a, N_("sweeps"), "%llu counted, %llu tracks rejected, %llu broadband bursts skipped", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.wideBursts);
+    kvRow(a, N_("span"), "%.0f kHz, input %.3f Msps, %.1f dBFS", t.spanKhz, t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
     receiveNote();
@@ -316,7 +316,7 @@ void status(App& a) {
     lamp("Sweeps", !on ? 0 : a.rx.codar.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::codarSummary(a.rx.codar).c_str()); ImGui::PopFont();
 }
 

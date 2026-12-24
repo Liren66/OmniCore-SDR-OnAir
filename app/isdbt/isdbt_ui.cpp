@@ -48,7 +48,7 @@ void isdbtStatus(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = ImVec4(0.93f, 0.95f, 0.97f, 1)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -73,52 +73,52 @@ void isdbtStatus(App& a) {
     }
     if (run) { snprintf(b, sizeof b, "%.3f Msps", a.engine.sampleRate() / 1e6); ro("fs", b); }
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     {
         const ImU32 col = adc == AdcStatus::Overload ? IM_COL32(176, 66, 58, 255) : adc == AdcStatus::Good ? pal::remap(IM_COL32(40, 112, 150, 255)) : IM_COL32(176, 130, 48, 255);
         snprintf(b, sizeof b, run ? "%.1f dBFS" : "-", st.rmsDbfs);
         gaugePill(130, run ? (st.rmsDbfs + 60.f) / 60.f : 0.f, col, b);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f", adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f"), adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
         else flowBreak();
     } else flowBreak();
 }
 
 void isdbtReceiverTab(App& a) {
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("ISDB-T receiver: mode and guard interval from the cyclic prefix, carrier and clock tracking, TMCC, equalisation, de-interleaving, Viterbi, Reed-Solomon"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("ISDB-T receiver: mode and guard interval from the cyclic prefix, carrier and clock tracking, TMCC, equalisation, de-interleaving, Viterbi, Reed-Solomon")); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
-    if (!telemI(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Start the receiver with the ISDB-T switch selected."); ImGui::PopTextWrapPos(); } return; }
+    if (!telemI(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Start the receiver with the ISDB-T switch selected.")); ImGui::PopTextWrapPos(); } return; }
     const RxTelemetry& t = a.rx;
     auto row = [&](const char* k, const char* fmt, auto... v) {   // a long value wraps under itself in a narrow tab
-        ImGui::TextDisabled("%s", k); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-    row("channel width", "%d MHz%s, IFFT rate %.4f Msps", t.isdbt.bwMhz, a.isdbtBwMhz == 0 ? " (automatic)" : "", isdbt::sampleRateFor(t.isdbt.bwMhz) / 1e6);
+    row("channel width", N_("%d MHz%s, IFFT rate %.4f Msps"), t.isdbt.bwMhz, a.isdbtBwMhz == 0 ? " (automatic)" : "", isdbt::sampleRateFor(t.isdbt.bwMhz) / 1e6);
     row("synchronisation", "%s", t.isdbt.tmccOk ? "TMCC decoded" : t.fftN ? "signal found, waiting for the TMCC" : "searching for an ISDB-T signal");
     if (t.fftN) {
         const int mode = t.isdbt.mode ? t.isdbt.mode : (t.fftN == 2048 ? 1 : t.fftN == 4096 ? 2 : 3);
-        row("mode", "%d: %d carriers, %.3f kHz spacing, %d-point FFT, guard interval %s", mode, isdbt::totalCarriers(mode), (t.nativeRate > 0 ? t.nativeRate : isdbt::kSampleRate) / t.fftN / 1e3, t.fftN, isdbt::guardName(t.giIdx));
-        row("frame", "%d symbols, %.1f ms", isdbt::kSymbolsPerFrame, t.frameMs);
+        row("mode", N_("%d: %d carriers, %.3f kHz spacing, %d-point FFT, guard interval %s"), mode, isdbt::totalCarriers(mode), (t.nativeRate > 0 ? t.nativeRate : isdbt::kSampleRate) / t.fftN / 1e3, t.fftN, isdbt::guardName(t.giIdx));
+        row("frame", N_("%d symbols, %.1f ms"), isdbt::kSymbolsPerFrame, t.frameMs);
     }
     row("carrier offset", "%+.1f Hz", t.cfoHz);
-    row("sample clock", "%+.1f ppm corrected", t.sroPpm);
+    row(N_("sample clock"), N_("%+.1f ppm corrected"), t.sroPpm);
     if (t.isdbt.tmccOk && t.isdbt.emergency) ImGui::TextColored(ImVec4(1.f, 0.55f, 0.3f, 1), "%s", tr("Emergency warning: the broadcaster has set the alert start flag (TMCC)"));
     if (t.isdbt.tmccOk) {
-        row("signal to noise", "%.1f dB (pilots)", t.dataSnrDb);
-        row("TMCC", "%s%s, parameter switching %s, emergency alert flag %s", t.isdbt.partial ? "one-segment partial reception layer present" : "no partial reception layer",
+        row(N_("signal to noise"), N_("%.1f dB (pilots)"), t.dataSnrDb);
+        row("TMCC", N_("%s%s, parameter switching %s, emergency alert flag %s"), t.isdbt.partial ? "one-segment partial reception layer present" : "no partial reception layer",
             "", t.isdbt.switching == 15 ? "not announced" : "announced", t.isdbt.emergency ? "set" : "off");
         const isdbt::Params p = paramsOf(t);
         ImGui::Spacing();
         if (ImGui::BeginTable("isdbtlayers", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("Layer"); ImGui::TableSetupColumn("Segments"); ImGui::TableSetupColumn("Modulation"); ImGui::TableSetupColumn("Code rate");
-            ImGui::TableSetupColumn("Interleaving"); ImGui::TableSetupColumn("Bit rate"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Reed-Solomon");
+            ImGui::TableSetupColumn(tr("Layer")); ImGui::TableSetupColumn(tr("Segments")); ImGui::TableSetupColumn(tr("Modulation")); ImGui::TableSetupColumn(tr("Code rate"));
+            ImGui::TableSetupColumn(tr("Interleaving")); ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn("Reed-Solomon");
             ImGui::TableHeadersRow();
             for (int i = 0; i < 3; i++) {
                 const auto& L = t.isdbt.layer[i];
@@ -133,13 +133,13 @@ void isdbtReceiverTab(App& a) {
                 ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)L.packets);
                 ImGui::TableNextColumn();
                 const double tot = (double)(L.rsClean + L.rsCorrected + L.rsFailed);
-                { ImGui::PushTextWrapPos(0); ImGui::Text("%s  %llu fixed, %llu failed (%.1f%%)", L.synced ? "locked" : "searching", (unsigned long long)L.rsCorrected, (unsigned long long)L.rsFailed, tot > 0 ? 100.0 * (double)L.rsFailed / tot : 0.0); ImGui::PopTextWrapPos(); }
+                { ImGui::PushTextWrapPos(0); ImGui::Text(tr("%s  %llu fixed, %llu failed (%.1f%%)"), L.synced ? "locked" : "searching", (unsigned long long)L.rsCorrected, (unsigned long long)L.rsFailed, tot > 0 ? 100.0 * (double)L.rsFailed / tot : 0.0); ImGui::PopTextWrapPos(); }
             }
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        row("total net rate", "%.2f Mbit/s", isdbt::totalBitrate(p) / 1e6);
+        row(N_("total net rate"), "%.2f Mbit/s", isdbt::totalBitrate(p) / 1e6);
     }
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Picture and sound appear in the TV tab. Names written in the Japanese character set may show up with placeholder characters."); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Picture and sound appear in the TV tab. Names written in the Japanese character set may show up with placeholder characters.")); ImGui::PopTextWrapPos(); }
 }

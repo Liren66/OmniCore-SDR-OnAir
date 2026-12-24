@@ -56,17 +56,17 @@ double stddev(const std::vector<float>& v) {
 }
 
 void row(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void wrapped(const ImVec4* col, const char* fmt, ...) {
     char b[768];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
     ImGui::PushTextWrapPos(0);
-    if (col) ImGui::TextColored(*col, "%s", b); else ImGui::TextDisabled("%s", b);
+    if (col) ImGui::TextColored(*col, "%s", b); else ImGui::TextDisabled("%s", tr(b));
     ImGui::PopTextWrapPos();
 }
 
@@ -113,7 +113,7 @@ void clockMinMax(const std::vector<float>& v, float& lo, float& hi, float pad) {
 
 void clockPlot(const char* id, const char* label, const std::vector<float>& v, float lo, float hi, const char* unit) {
     if (v.size() < 2) return;
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine();
     float last = NAN;
     for (auto it = v.rbegin(); it != v.rend(); ++it) if (!std::isnan(*it)) { last = *it; break; }
@@ -127,34 +127,34 @@ void clockSyncPanel(App& a) {
     loadState();
     ClockDiscipline& cd = ClockDiscipline::get();
     const double now = systemUnixNow();
-    ImGui::TextUnformatted("Sync computer clock");
+    ImGui::TextUnformatted(tr("Sync computer clock"));
     ImGui::Spacing();
     // the source
-    ImGui::TextDisabled("Source"); kvColumn(130 * gUi);
+    ImGui::TextDisabled(tr("Source")); kvColumn(130 * gUi);
     for (int s = 0; s < kClockSources; s++) {
         if (s) ImGui::SameLine(0, 12 * gUi);
         if (ImGui::RadioButton(sourceName(s), S.source == s)) { S.source = s; plat::prefs().setI("clockSyncSource", s); plat::prefs().flush(); }
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock.");
+        ImGui::SetTooltip(tr("GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock."));
     ClockMeasurement m;
     const bool have = cd.latest(S.source, m, 30);
     if (have) {
         const double o = m.offsetMs;
         const ImVec4 c = std::fabs(o) < 50 ? pal::okGreen() : std::fabs(o) < 1000 ? pal::warnAmber() : pal::badRed();
-        ImGui::TextDisabled("measured offset"); kvColumn(130 * gUi);
+        ImGui::TextDisabled(tr("measured offset")); kvColumn(130 * gUi);
         ImGui::PushFont(a.mono, 0);
         ImGui::TextColored(c, "%+.1f ms %s (+- %.0f ms)", o, o >= 0 ? "ahead" : "behind", m.accuracyMs);
         ImGui::PopFont();
         row(a, "from", "%s%s%s", sourceName(S.source), S.source == ClockStation ? ": " : "", S.source == ClockStation ? m.label.c_str() : "");
     } else {
-        ImGui::TextDisabled("measured offset"); kvColumn(130 * gUi);
+        ImGui::TextDisabled(tr("measured offset")); kvColumn(130 * gUi);
         wrapped(nullptr, S.source == ClockGps ? "none: open the GNSS mode, start the receiver and wait for a fix with the date known"
                                               : "none: open the Time signals mode, start the receiver and wait until two decoded minutes agree");
     }
     { const ImVec4 amber = pal::warnAmber();
-      wrapped(&amber, "Accuracy: the offset includes the radio's USB and driver buffering (the earliest arrival over half a minute is used), typically 5 - 30 ms; "
-                      "with a time station also the path (a few ms). It tells whether the clock is seconds or hundreds of ms off, not whether it is within 1 ms."); }
+      wrapped(&amber, N_("Accuracy: the offset includes the radio's USB and driver buffering (the earliest arrival over half a minute is used), typically 5 - 30 ms; "
+                      "with a time station also the path (a few ms). It tells whether the clock is seconds or hundreds of ms off, not whether it is within 1 ms.")); }
     ImGui::Spacing();
     // the sync
     const ClockOs os = clockThisOs();
@@ -163,7 +163,7 @@ void clockSyncPanel(App& a) {
     if (S.job->running.load()) refuse = "waiting for the administrator prompt";
     const bool can = refuse.empty();
     if (!can) ImGui::BeginDisabled();
-    if (ImGui::Button("Sync now")) {
+    if (ImGui::Button(tr("Sync now"))) {
         const double off = m.offsetMs;
         auto job = S.job;
         { std::lock_guard<std::mutex> lk(job->mu); job->message.clear(); }
@@ -181,8 +181,8 @@ void clockSyncPanel(App& a) {
                                     : refuse.c_str());
     ImGui::SameLine(0, 10 * gUi);
     ImGui::AlignTextToFramePadding();
-    if (!can) ImGui::TextDisabled("not possible: %s", refuse.c_str());
-    else ImGui::TextDisabled("sets the clock %s by %.0f ms", m.offsetMs > 0 ? "back" : "forward", std::fabs(m.offsetMs));
+    if (!can) ImGui::TextDisabled(tr("not possible: %s"), refuse.c_str());
+    else ImGui::TextDisabled(tr("sets the clock %s by %.0f ms"), m.offsetMs > 0 ? "back" : "forward", std::fabs(m.offsetMs));
     {
         std::lock_guard<std::mutex> lk(S.job->mu);
         if (!S.job->message.empty()) {
@@ -194,20 +194,20 @@ void clockSyncPanel(App& a) {
     const double shown = have ? m.offsetMs : 0;
     static char cmd[512];
     snprintf(cmd, sizeof cmd, "%s", clockSetCommand(os, shown).c_str());
-    ImGui::TextDisabled("Command (run as administrator)");
+    ImGui::TextDisabled(tr("Command (run as administrator)"));
     ImGui::SetNextItemWidth(std::max(120.f, ImGui::GetContentRegionAvail().x - 70 * gUi));
     ImGui::InputText("##csyncCmd", cmd, sizeof cmd, ImGuiInputTextFlags_ReadOnly);
     ImGui::SameLine();
-    if (ImGui::Button("Copy##csync")) ImGui::SetClipboardText(cmd);
-    if (!have) wrapped(nullptr, "The command above is for an offset of 0 until a source is locked.");
-    if (os == OsWindows) wrapped(nullptr, "Windows: the button asks for elevation (UAC) and runs the same PowerShell command; you can also paste it into an administrator PowerShell.");
+    if (ImGui::Button(tr("Copy##csync"))) ImGui::SetClipboardText(cmd);
+    if (!have) wrapped(nullptr, N_("The command above is for an offset of 0 until a source is locked."));
+    if (os == OsWindows) wrapped(nullptr, N_("Windows: the button asks for elevation (UAC) and runs the same PowerShell command; you can also paste it into an administrator PowerShell."));
 
     // ---------------------------------------------------------------- NTP
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
     bool on = S.ntpOn && S.server.running();
-    if (ImGui::Checkbox("Act as NTP server (LAN)", &on)) {
+    if (ImGui::Checkbox(tr("Act as NTP server (LAN)"), &on)) {
         if (on) {
             std::string msg;
             S.ntpOn = S.server.start(1123, msg);
@@ -219,20 +219,20 @@ void clockSyncPanel(App& a) {
         }
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Serves the computer clock corrected by the measured offset to other computers on your network, on UDP port 123 (1123 without administrator rights).\nOff at every start. Only private (LAN) addresses are answered, at most %d requests per client in %.0f s.", ntp::RateLimiter::kPerClient, ntp::RateLimiter::kWindowS);
+        ImGui::SetTooltip(tr("Serves the computer clock corrected by the measured offset to other computers on your network, on UDP port 123 (1123 without administrator rights).\nOff at every start. Only private (LAN) addresses are answered, at most %d requests per client in %.0f s."), ntp::RateLimiter::kPerClient, ntp::RateLimiter::kWindowS);
     { const ImVec4 amber = pal::warnAmber();
-      wrapped(&amber, "For hobby use only. The accuracy is that of a USB radio and an ordinary computer clock (tens of ms), the source is only measured while this mode runs, "
-                      "and nothing here is a certified time service. Do not use it for anything that depends on exact time, and do not expose it to the internet."); }
+      wrapped(&amber, N_("For hobby use only. The accuracy is that of a USB radio and an ordinary computer clock (tens of ms), the source is only measured while this mode runs, "
+                      "and nothing here is a certified time service. Do not use it for anything that depends on exact time, and do not expose it to the internet.")); }
     if (!S.ntpMsg.empty()) wrapped(nullptr, "%s", S.ntpMsg.c_str());
     if (S.server.running()) {
         ClockMeasurement b;
         int src = ClockGps;
         const bool fresh = cd.best(b, src, 600);
         const ntp::ServerStats st = S.server.stats();
-        row(a, "serving", "UDP %d, %s", S.server.port(), fresh ? (src == ClockGps ? "stratum 1, reference GPS" : "stratum 2, from a time station") : "not synchronised (stratum 16): no fresh measurement");
-        row(a, "requests", "%llu answered, %llu rate limited, %llu refused (not LAN or not a client request)", (unsigned long long)st.requests, (unsigned long long)st.limited, (unsigned long long)st.refused);
-        if (st.lastClient) row(a, "last client", "%s", ntp::ipText(st.lastClient).c_str());
-        if (S.server.port() != 123) wrapped(nullptr, "Clients must use port %d (chrony: server HOST port %d), or forward UDP 123 to it.", S.server.port(), S.server.port());
+        row(a, N_("serving"), "UDP %d, %s", S.server.port(), fresh ? (src == ClockGps ? "stratum 1, reference GPS" : "stratum 2, from a time station") : "not synchronised (stratum 16): no fresh measurement");
+        row(a, N_("requests"), "%llu answered, %llu rate limited, %llu refused (not LAN or not a client request)", (unsigned long long)st.requests, (unsigned long long)st.limited, (unsigned long long)st.refused);
+        if (st.lastClient) row(a, N_("last client"), "%s", ntp::ipText(st.lastClient).c_str());
+        if (S.server.port() != 123) wrapped(nullptr, N_("Clients must use port %d (chrony: server HOST port %d), or forward UDP 123 to it."), S.server.port(), S.server.port());
     } else {
         S.ntpOn = false;
     }

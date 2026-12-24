@@ -5,6 +5,7 @@
 // ratio of at least 4.5:1 on that theme's panes once main.cpp has recoloured the frame (contrast.h), and the Light turn-over is exact.
 #include "ui/theme.h"
 #include "ui/contrast.h"
+#include "ui/keep_colours.h"
 #include <cstdio>
 #include <vector>
 
@@ -60,6 +61,24 @@ int main() {
     CHECK(contrast::ratio({1, 1, 1}, {0, 0, 0}) >= 7.f && contrast::ratio({1.f, 0.9f, 0.f}, {0, 0, 0}) >= 7.f && contrast::ratio({0.78f, 0.78f, 0.78f}, {0, 0, 0}) >= 7.f, "High contrast text/accent/disabled on black");
     CHECK(contrast::ratio({1, 1, 1}, {0.05f, 0.05f, 0.55f}) >= 7.f, "High contrast: white on the active fill");
     CHECK(contrast::ratio({1, 1, 1}, {0.22f, 0.22f, 0.22f}) >= 7.f, "High contrast: white on the hovered fill");
+
+    {   // #1008: the map grid's colour is the user's, whatever the theme: exactly the vertices drawn inside a Scope are left alone
+        struct List { struct { int Size = 0; } VtxBuffer; } a, b;
+        a.VtxBuffer.Size = 4; b.VtxBuffer.Size = 6;
+        { keepcol::Scope<List> k(&a, 1); a.VtxBuffer.Size = 7; }
+        a.VtxBuffer.Size = 9;
+        std::vector<unsigned char> ka(9, 0), kb(6, 0);
+        keepcol::mark(&a, ka); keepcol::mark(&b, kb);
+        CHECK((ka == std::vector<unsigned char>{0, 0, 0, 0, 1, 1, 1, 0, 0}), "the marked vertices, no others");
+        CHECK((kb == std::vector<unsigned char>(6, 0)), "another draw list is not touched");
+        keepcol::add(&b, 0, 2, 2);   // the next frame: the marks of the last one are gone
+        std::fill(ka.begin(), ka.end(), (unsigned char)0);
+        keepcol::mark(&a, ka); keepcol::mark(&b, kb);
+        CHECK((ka == std::vector<unsigned char>(9, 0)) && kb[0] && kb[1] && !kb[2], "marks live for one frame");
+        std::vector<unsigned char> small(1, 0);
+        keepcol::mark(&b, small);
+        CHECK(small[0] == 1, "a range past the list's end is cut");
+    }
 
     std::printf(failures ? "%d failure(s)\n" : "all passed\n", failures);
     return failures ? 1 : 0;

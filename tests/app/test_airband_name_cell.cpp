@@ -6,6 +6,8 @@
 #include "../../app/airband/name_cell.h"
 #include <cstdio>
 
+const char* tr(const char* s) { return s; }   // the real one is in app/i18n
+
 static int fails = 0;
 static void check(bool ok, const char* what) { if (!ok) { printf("FAIL: %s\n", what); fails++; } }
 

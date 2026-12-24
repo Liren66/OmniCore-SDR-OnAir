@@ -11,8 +11,82 @@
 
 namespace dect2 {
 
+// ------------------------------------------------------------------------------ PALplus (atv_palplus.h)
+int AtvVideo::Impl::plusWanted() const {
+    const int b = vbi.status().wssBits;
+    if (!prm.palplus || b < 0 || fmt.lines != 625 || fmt.fieldRows != kPlusRows || colourKind != kAtvPal || std::fabs(fmt.fscHz - 4433618.75) > 1000 || !colourLocked || killer || !prm.colourOn) return 0;
+    const auto bit = [&](int k) { return (b >> (13 - k)) & 1; };
+    int f = 0;
+    if (bit(5)) f |= kPlusColour;
+    if (bit(6) && ((b >> 10) & 15) == kAtvWssBox169) f |= kPlusHelper;
+    return f ? f | (bit(4) ? kPlusFilm : 0) : 0;
+}
+
+// at the first picture line of each frame: what this frame is decoded as
+void AtvVideo::Impl::plusBegin(int row, int field) {
+    if (field != 0 || row < 2 || plusField == vsyncCount) return;
+    plusField = vsyncCount;
+    const int w = plusWanted();
+    if (w == plusCand && w != plusFlags) {
+        plusFlags = w;
+        if (w) plusDec = std::make_unique<AtvPlusDecoder>(W, W / fmt.activeUs * 1e6); else plusDec.reset();
+        doLog(w & kPlusHelper ? "analog TV: PALplus" : w ? "analog TV: Colour Plus" : "analog TV: PALplus ended");
+        plusSecond = false;
+    }
+    plusCand = w;
+}
+
+// a line of a black bar: the helper is what the subcarrier carries in the phase of U (tq: the line mixed down by the locked reference)
+void AtvVideo::Impl::plusHelper(double pos0, double step, size_t len, float scale, int field, int k) {
+    constexpr int kPh = 64;
+    if (plusKernRate != fv) { plusKern = plusHelperKernel(fv, kPh, plusTaps); plusKernRate = fv; }
+    plusRow.resize((size_t)W);
+    for (int x = 0; x < W; x++) {
+        const double pos = pos0 + x * step;
+        int i0 = (int)std::floor(pos), ph = (int)((pos - i0) * kPh + 0.5);
+        const int from = i0 - (plusTaps / 2 - 1);
+        float s = 0;
+        if (from >= 0 && (size_t)(from + plusTaps) <= len) {
+            const float* h = &plusKern[(size_t)ph * (size_t)plusTaps]; const float* q = tq.data() + from;
+            for (int t = 0; t < plusTaps; t++) s += h[t] * q[t];
+        }
+        plusRow[(size_t)x] = s * scale;
+    }
+    plusDec->helperRow(field, k, plusRow.data());
+}
+
+bool AtvVideo::Impl::plusPicture() {
+    if (!plusDec) return false;
+    // in noise the helper brings more of that than detail: it fades out between 26 and 18 dB
+    double gain = 1;
+    if (gainValid && noiseVar > 0) gain = std::min(1.0, std::max(0.0, (20 * std::log10(lineGain() / std::sqrt(noiseVar)) - 18.0) / 8.0));
+    if (!plusDec->decode(plusFlags, (float)gain)) return false;
+    const float hr = (float)(prm.hueDeg * kPi / 180), hc = std::cos(hr), hs = std::sin(hr), sat = prm.saturation;
+    for (int f = 0; f < 2; f++)
+        for (int k = 0; k < kPlusRows; k++) {
+            const float* __restrict y = plusDec->y(f, k); const float* u = plusDec->u(f, k); const float* v = plusDec->v(f, k);
+            plusU.resize((size_t)W); plusV.resize((size_t)W);
+            for (int x = 0; x < W / 2; x++) {
+                const int n = std::min(W / 2 - 1, x + 1);
+                const float U = sat * (u[x] * hc - v[x] * hs), V = sat * (u[x] * hs + v[x] * hc), U2 = sat * (u[n] * hc - v[n] * hs), V2 = sat * (u[n] * hs + v[n] * hc);
+                plusU[(size_t)(2 * x)] = U; plusU[(size_t)(2 * x + 1)] = 0.5f * (U + U2);
+                plusV[(size_t)(2 * x)] = V; plusV[(size_t)(2 * x + 1)] = 0.5f * (V + V2);
+            }
+            const float* __restrict pu = plusU.data(); const float* __restrict pv = plusV.data();
+            uint8_t* __restrict o = &fbuf[(size_t)(2 * k + f) * (size_t)W * 4];
+            for (int x = 0; x < W; x++) {
+                const float r = (y[x] + 1.1403f * pv[x]) * 255.f + 0.5f, g = (y[x] - 0.3939f * pu[x] - 0.5808f * pv[x]) * 255.f + 0.5f, b = (y[x] + 2.0284f * pu[x]) * 255.f + 0.5f;
+                o[4 * x] = (uint8_t)std::min(255.f, std::max(0.f, r));
+                o[4 * x + 1] = (uint8_t)std::min(255.f, std::max(0.f, g));
+                o[4 * x + 2] = (uint8_t)std::min(255.f, std::max(0.f, b));
+                o[4 * x + 3] = 255;
+            }
+        }
+    return true;
+}
+
 void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
-    (void)field;
+    plusBegin(row, field);
     const int W = this->W;                    // a copy: the byte stores below could change the member as far as the compiler knows, which keeps loops from vectorising
     const AtvFormat& F = fmt;
     const double g = lineGain();
@@ -24,6 +98,9 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     const bool useColour = (colourKind == kAtvPal || colourKind == kAtvNtsc) && !bpf.empty();
     const bool colourNow = useColour && colourLocked && !killer && colourCapable && prm.colourOn;
     const bool secamNow = colourKind == kAtvSecam && secamLineOk && !bpf.empty() && !killer && colourCapable && prm.colourOn;
+    // PALplus: a picture line goes to its decoder, a line of the bars carries the helper; the picture is made when both fields are in
+    const PlusRow plusKind = !plusFlags || !plusDec ? PlusRow::Blank : plusFlags & kPlusHelper ? plusRowKind(field, row >> 1) : PlusRow::Picture;
+    if (plusFlags && (plusKind == PlusRow::Blank || !colourNow)) { prevValid = false; anyPicture = true; return; }
     std::vector<float>& rawv = yv;
     rawv.resize(len);
     for (size_t k = 0; k < len; k++) rawv[k] = rv[(uint64_t)(sa + (int64_t)k) & kMask];
@@ -66,13 +143,16 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     std::vector<float>& zq_ = zq;
     size_t nz = 0;
     const int Dz = zdec;
+    // does the subcarrier turn half a cycle in n lines?
+    auto halfCycle = [&](int n) { const double c = fmt.fscHz / fmt.lineHz * n; return std::fabs(c - std::floor(c) - 0.5) < 0.06; };
     if (colourNow || secamNow) {
         const int nb = (int)bpf.size(), mb = nb / 2;
         bp.resize(len);
         std::fill(bp.begin(), bp.end(), 0.f);
         desamp(rawv.data(), 1, bpf.data(), bp.data() + mb, (int)(len - (size_t)nb + 1), nb);
-        // NTSC: the line comb takes the chrominance out, using the line one period back (read from the sample ring)
-        if (colourKind == kAtvNtsc && colourNow && P > 0 && (double)sa - P - 8 >= 0) {
+        // NTSC: the line comb takes the chrominance out, using the line one period back (read from the sample ring). Only where the subcarrier turns
+        // half a cycle from line to line: not with the 4.43 and 3.58 MHz subcarriers of 625 lines, nor NTSC 4.43 on 525 lines
+        if (colourKind == kAtvNtsc && colourNow && halfCycle(1) && P > 0 && (double)sa - P - 8 >= 0) {
             combPrev.resize(len); combC.resize(len);
             combPrevLine(rv.data(), kMask, (double)sa - P, len, combPrev.data());
             ntscCombChroma(rawv.data(), combPrev.data(), bp.data(), combC.data(), len);
@@ -97,7 +177,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     // 3-D comb (opt-in): where the frame back agrees with the 2-D comb the chroma is half the difference of the two frames, else the 2-D result stays
     if (prm.comb3d && colourNow && (colourKind == kAtvNtsc || colourKind == kAtvPal) && P > 0) {
         const double D = (double)fmt.lines * P * (colourKind == kAtvPal ? 2.0 : 1.0);   // one colour frame back (NTSC), or 4 fields (PAL)
-        if ((double)sa - D - 16 >= 0 && (double)sa - D - 16 > (double)nAbs - (double)fr.size()) {
+        if (halfCycle(fmt.lines * (colourKind == kAtvPal ? 2 : 1)) && (double)sa - D - 16 >= 0 && (double)sa - D - 16 > (double)nAbs - (double)fr.size()) {
             comb2v.resize(len); comb3v.resize(len); backv.resize(len);
             combPrevLine(fr.data(), fMask, (double)sa - D, len, backv.data());
             for (size_t k = 0; k < len; k++) comb2v[k] = rawv[k] - lum[k];
@@ -138,6 +218,12 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             const size_t s0 = (size_t)((uint64_t)sa & kMask), first = std::min(len, kRing - s0);
             std::memcpy(yiL.data(), &ri[s0], first * sizeof(float)); std::memcpy(yqL.data(), &rq[s0], first * sizeof(float));
             if (first < len) { std::memcpy(yiL.data() + first, ri.data(), (len - first) * sizeof(float)); std::memcpy(yqL.data() + first, rq.data(), (len - first) * sizeof(float)); }
+        }
+        if (plusKind == PlusRow::Helper) {      // the carrier at black level, a constant here, out of the way of the helper
+            double mi = 0, mq = 0;
+            for (size_t k = 24; k + 24 < len; k++) { mi += yiL[k]; mq += yqL[k]; }
+            const float fi = (float)(mi / (double)(len - 48)), fq = (float)(mq / (double)(len - 48));
+            for (size_t k = 0; k < len; k++) { yiL[k] -= fi; yqL[k] -= fq; }
         }
         const std::complex<double> pd0 = std::polar(1.0, -ph0), rd = std::polar(1.0, -dph);
         float pr[4], pim[4];
@@ -190,10 +276,15 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     // a line whose pixels would reach outside the samples copied for it is not a line (a time that does not fit its position, #520: the sample
     // counter passes 2^31 after 215 s at 10 Msps, which a 32-bit long of Windows could not hold): the picture keeps what it had
     if (!(pos0 >= 3.f) || !(pos0 + (float)(W - 1) * stepY + 5.f < (float)len)) return;
+    if (plusKind == PlusRow::Helper) {
+        plusHelper((double)pos0 + advSamp, stepY, len, (float)(invG * accGain / (150.0 / 700.0)), field, row >> 1);
+        prevValid = false; anyPicture = true; lastColourNow = true;
+        return;
+    }
     yRowP.resize((size_t)W);
     {
         const float* kt = kern.data();
-        const float* lp = lum.data();
+        const float* lp = plusFlags & kPlusColour ? rawv.data() : lum.data();   // Colour Plus takes luminance and colour apart itself
         float* out = yRowP.data();
         float pos = pos0;
         for (int x = 0; x < W; x++, pos += stepY) {
@@ -243,6 +334,16 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             if (x + 1 < W + 2) { cuRow[(size_t)x + 1] = 0; cvRow[(size_t)x + 1] = 0; }
         }
         for (int x = 1; x < W; x += 2) { cuRow[(size_t)x] = 0.5f * (cuRow[(size_t)x - 1] + cuRow[(size_t)x + 1]); cvRow[(size_t)x] = 0.5f * (cvRow[(size_t)x - 1] + cvRow[(size_t)x + 1]); }
+        if (plusFlags) {
+            plusRow.resize((size_t)W); plusU.resize((size_t)W); plusV.resize((size_t)W);
+            float pk = 0;
+            for (int x = 0; x < W; x++) { const float y = ((float)clampB - yRowP[(size_t)x]) * invGY * scl - setup * scl; plusRow[(size_t)x] = y; pk = std::max(pk, y); }
+            for (int x = 0; x < W / 2; x++) { plusU[(size_t)x] = cuRow[(size_t)(2 * x)] * scl; plusV[(size_t)x] = cvRow[(size_t)(2 * x)] * scl; }
+            plusDec->row(field, row >> 1, plusRow.data(), plusU.data(), plusV.data());
+            whiteTrack = std::max(whiteTrack * 0.999f, pk); whiteLast = std::max(whiteLast, pk);
+            prevValid = false; anyPicture = true; lastColourNow = true;
+            return;
+        }
         chromaAvg.apply(curNo, row, W, yRowP.data(), (float)clampB, invGY * scl, setup * scl, cuRow.data(), cvRow.data());
         for (int x = 0; x < W; x++) { uRow[(size_t)x] = cuRow[(size_t)x]; vRow[(size_t)x] = cvRow[(size_t)x]; }
     } else if (secamNow) {
@@ -301,16 +402,17 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     lastColourNow = colourNow || secamNow || (colourKind == kAtvSecam && colourLocked && !killer && colourCapable && prm.colourOn);
 }
 
-void AtvVideo::Impl::publish(int field) {
+void AtvVideo::Impl::publish(int field, bool bob) {
     if (!owner || !owner->frameReady || W <= 0) return;
     auto f = std::make_shared<AtvFrame>();
     f->seq = ++frameSeq;
     f->width = W; f->height = Hh;
     f->fieldRate = fmt.fieldHz;
     f->colour = lastColourNow;
+    f->wide = (plusFlags & kPlusHelper) || atvWssIsWide(vbi.status().wssAspect);
     f->field = field;
     f->rgba = fbuf;
-    if (prm.deinterlace == 1) {            // bob: this field's rows, the others made from their neighbours
+    if (bob) {                             // bob: this field's rows, the others made from their neighbours
         for (int r = 0; r < Hh; r++) {
             if ((r & 1) == field) continue;
             const int a = r > 0 ? r - 1 : r + 1, b = r + 1 < Hh ? r + 1 : r - 1;

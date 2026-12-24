@@ -56,6 +56,7 @@ struct GpsEphemeris {
     double tgd = 0, toc = 0, af0 = 0, af1 = 0, af2 = 0;
     double toe = 0, sqrtA = 0, e = 0, m0 = 0, dn = 0, omega0 = 0, i0 = 0, omega = 0, omegaDot = 0, idot = 0;
     double cuc = 0, cus = 0, crc = 0, crs = 0, cic = 0, cis = 0;   // radians, metres
+    double adot = 0, dnDot = 0;  // BeiDou B-CNAV1 (B1C ICD 6.2.3): the rate of the semi-major axis (m/s) and of the mean motion difference (rad/s^2); 0 elsewhere
     int fitFlag = 0;
     bool beidou = false;        // a BeiDou ephemeris (BDS SIS ICD Table 5-11): CGCS2000 constants, BDT; tgd holds TGD1 (B1I)
     bool geo = false;           // BeiDou GEO: the orbit is computed in its own inclined frame and turned by -5 degrees (ICD Table 5-11)

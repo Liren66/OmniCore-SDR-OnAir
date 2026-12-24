@@ -9,6 +9,8 @@
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_ambe.h"
 #include "dect2/voicekeys/voice_decrypt.h"
+#include "dect2/nxdn/nxdn_proto.h"
+#include "dect2/voice/vocoder_fec.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/voice/voice_monitor.h"
 #include "dect2/dsp/exact_resampler.h"
@@ -180,7 +182,7 @@ struct DmrReceiver::Impl {
     std::atomic<bool> muted{false}, silent{false};
     std::mutex cbMu;
     std::function<void(const float*, const float*, size_t)> tap;
-    std::function<void(int, int, const uint8_t*)> voiceCb;
+    std::function<void(int, int, const uint8_t*)> voiceCb, voiceDataCb;
     // burst timing for the transmitter's slot sync (dmr_slot_sync.h): events of this feed() in link seconds, mapped to input time at its end
     struct TimingEv { double linkSec; int family, slot, at; };
     std::vector<TimingEv> timingEv;
@@ -209,27 +211,40 @@ struct DmrReceiver::Impl {
 
     // #972: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21) decrypted with a key the USER loaded (voicekeys, never a
     // search). One state per slot: the key, the message indicator of the current superframe and its 126 key stream bytes.
-    struct Crypt { bool on = false; uint64_t tag = 0; std::vector<uint8_t> key; std::string name; uint32_t mi = 0; int lastPos = -1; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {}; };
+    // The keys are looked up for every burst: one added, changed or locked away while a call is on the air counts at once.
+    struct Crypt { std::vector<uint8_t> key; std::string name; uint32_t mi = 0; const char* why = ""; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {}; };
     Crypt crypt[2];
-    bool cryptReady(int s, const Link::VoiceCtx& v, int pos) {
-        Crypt& c = crypt[s];
-        if (!v.pi || (v.piAlg & 0x07) != 1) { c.on = false; return false; }
-        const uint64_t tag = (uint64_t)v.piMi << 32 ^ (uint64_t)(v.piKey & 0xFF) << 24 ^ v.src ^ (uint64_t)v.dst << 8;
-        if (c.tag != tag) {
-            c = Crypt();
-            c.tag = tag;
-            voicekeys::CallKeyInfo info;
-            info.protocol = voicekeys::Protocol::Dmr; info.keyId = v.piKey; info.algId = 0x21; info.colourCode = v.cc;
-            info.talkgroup = v.dst ? (long)v.dst : -1; info.unitId = v.src ? (long)v.src : -1;
-            for (const voicekeys::VoiceKey& k : voicekeys::store().candidates(info))
-                if (k.algorithm == voicekeys::Algorithm::Rc4 && k.key.size() == 5) { c.key = k.key; c.name = k.name; c.on = true; break; }
-            if (!c.on) return false;
-            c.mi = v.piMi;
-            voicekeys::dmrRc4Superframe(c.key.data(), c.mi, c.ks);
+    // The user's 5-byte RC4 key for this call. Keys that name the call's key number come first, then keys entered without a number (blank matches
+    // any). When the number is not known (late entry) and different keys fit, none is taken: nothing is tried against the voice.
+    static bool cryptKey(const Link::VoiceCtx& v, voicekeys::VoiceKey& out, const char*& why) {
+        voicekeys::CallKeyInfo info;
+        info.protocol = voicekeys::Protocol::Dmr; info.colourCode = v.cc;
+        info.talkgroup = v.dst ? (long)v.dst : -1; info.unitId = v.src ? (long)v.src : -1;
+        const voicekeys::VoiceKey *exact = nullptr, *open = nullptr;
+        bool several = false, other = false;
+        const std::vector<voicekeys::VoiceKey> keys = voicekeys::store().candidates(info, false);
+        for (const voicekeys::VoiceKey& k : keys) {
+            if (k.algorithm != voicekeys::Algorithm::Rc4 || k.key.size() != 5 || (k.algId >= 0 && (k.algId & 7) != 1)) continue;
+            if (v.piKey >= 0 && k.keyId >= 0 && k.keyId != v.piKey) { other = true; continue; }
+            const voicekeys::VoiceKey*& slot = v.piKey >= 0 && k.keyId >= 0 ? exact : open;
+            if (!slot) slot = &k;
+            else if (v.piKey < 0 && slot->key != k.key) several = true;
         }
-        if (!c.on) return false;
-        if (c.lastPos >= 0 && pos <= c.lastPos) { c.mi = voicekeys::dmrRc4NextMi(c.mi); voicekeys::dmrRc4Superframe(c.key.data(), c.mi, c.ks); }   // the next superframe
-        c.lastPos = pos;
+        const voicekeys::VoiceKey* k = exact ? exact : open;
+        if (!k) { why = other ? "Encrypted: your DMR keys have another key ID" : "Encrypted: no RC4 key of yours fits this call"; return false; }
+        if (several) { why = "Encrypted: waiting for the key ID, several of your keys fit"; return false; }
+        out = *k;
+        return true;
+    }
+    bool cryptReady(int s, const Link::VoiceCtx& v) {
+        Crypt& c = crypt[s];
+        voicekeys::VoiceKey k;
+        c.why = "";
+        if (v.piAlg >= 0 && (v.piAlg & 0x07) != 1) c.why = "Encrypted: OnAir cannot decrypt this method";
+        else if (cryptKey(v, k, c.why) && !v.pi) c.why = "Encrypted: waiting for the start value of the call";
+        if (*c.why) { c.key.clear(); return false; }
+        if (c.key != k.key || c.mi != v.piMi) voicekeys::dmrRc4Superframe(k.key.data(), v.piMi, c.ks);
+        c.key = k.key; c.name = k.name; c.mi = v.piMi;
         return true;
     }
 
@@ -247,8 +262,22 @@ struct DmrReceiver::Impl {
         }
         // an encrypted call is never decoded (no vocoder, no sound, the call log shows ENC) unless the user loaded its key
         const bool enc = link.slotEncrypted(slot);
-        if (enc && !cryptReady(s, link.slotContext(slot), pos)) { encryptedSkipped++; if (mon) { ci.encrypted = true; mon->offer(ci); } return; }
+        if (enc && !cryptReady(s, link.slotContext(slot))) { encryptedSkipped++; if (mon) { ci.encrypted = true; mon->offer(ci); } return; }
         if (enc) ci.access += (ci.access.empty() ? "" : ", ") + std::string("decrypted with key ") + crypt[s].name;
+        if (!enc) crypt[s].why = "";
+        std::function<void(int, int, const uint8_t*)> dataCb;
+        { std::lock_guard<std::mutex> lk(cbMu); dataCb = voiceDataCb; }
+        if (dataCb) {
+            uint8_t f[3][72];
+            dmrVoiceFrames(vs, f);
+            for (int k = 0; k < 3; k++) {
+                char fr[4][24]; uint8_t d[49];
+                nxdn::ambeFrame(f[k], fr);
+                voicefec::ambeData49(fr, d);
+                if (enc) voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d);
+                dataCb(slot, pos * 3 + k, d);
+            }
+        }
         if (filter && !filter(ci)) return;
         voiceTick++;
         if (mon) {
@@ -627,6 +656,7 @@ struct DmrReceiver::Impl {
         samplesSincePublish = 0;
         DmrTelemetry t;
         link.snapshot(t);
+        for (int i = 0; i < 2; i++) if (t.slot[i].inCall && link.slotEncrypted(i + 1)) t.slot[i].keyNote = crypt[i].why;
         if (t.blocksOk != lastOk) { lastOk = t.blocksOk; quietReports = 0; }
         else if (carrierSeen && ++quietReports >= 4) {
             quietReports = 0;
@@ -739,6 +769,7 @@ void DmrReceiver::setListenSlot(int s) { p_->listenSlot = s == 1 || s == 2 ? s :
 uint64_t DmrReceiver::encryptedBurstsSkipped() const { return p_->encryptedSkipped; }
 void DmrReceiver::setAudioTap(std::function<void(const float*, const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->cbMu); p_->tap = std::move(cb); }
 void DmrReceiver::setBurstTimingCallback(std::function<void(double, int, int, int)> cb) { std::lock_guard<std::mutex> lk(p_->cbMu); p_->timingCb = std::move(cb); }
+void DmrReceiver::setVoiceDataCallback(std::function<void(int, int, const uint8_t*)> cb) { std::lock_guard<std::mutex> lk(p_->cbMu); p_->voiceDataCb = std::move(cb); }
 void DmrReceiver::setVoiceCallback(std::function<void(int, int, const uint8_t*)> cb) { std::lock_guard<std::mutex> lk(p_->cbMu); p_->voiceCb = std::move(cb); }
 
 ModeTuning dmrTuning() {

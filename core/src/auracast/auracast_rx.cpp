@@ -8,6 +8,8 @@
 #include "dect2/ble/ble_proto.h"
 #include "dect2/common/bits.h"
 #include "dect2/common/mathconst.h"
+#include "dect2/dsp/fast_phase.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -22,6 +24,40 @@ namespace dect2 {
 namespace {
 using dect2::math::kPi;
 constexpr double kOut = 4e6;
+constexpr int kTurn = 64;                        // samples a mixer turns from one exact phase
+// x (I Q pairs) turned by (cr, ci) times a table of turns, into re and im
+DECT2_SIMD_BODY void mixRunBody(const float* x, int n, float cr, float ci, const float* tc, const float* ts, float* re, float* im) {
+    for (int k = 0; k < n; k++) {
+        const float c = cr * tc[k] - ci * ts[k], s = cr * ts[k] + ci * tc[k];
+        re[k] = x[2 * k] * c - x[2 * k + 1] * s;
+        im[k] = x[2 * k] * s + x[2 * k + 1] * c;
+    }
+}
+DECT2_AVX2_DISPATCH(void, mixRun, (const float* x, int n, float cr, float ci, const float* tc, const float* ts, float* re, float* im), (x, n, cr, ci, tc, ts, re, im))
+// frequency (the turn from the sample before, times kf) and power of n samples; (pr, pi) is the sample before the first
+DECT2_SIMD_BODY void discRunBody(const float* y, int n, float pr, float pi, float kf, float* f, float* p) {
+    if (n <= 0) return;
+    f[0] = fastAtan2(y[1] * pr - y[0] * pi, y[0] * pr + y[1] * pi) * kf;
+    for (int k = 1; k < n; k++) f[k] = fastAtan2(y[2 * k + 1] * y[2 * k - 2] - y[2 * k] * y[2 * k - 1], y[2 * k] * y[2 * k - 2] + y[2 * k + 1] * y[2 * k - 1]) * kf;
+    for (int k = 0; k < n; k++) p[k] = y[2 * k] * y[2 * k] + y[2 * k + 1] * y[2 * k + 1];
+}
+DECT2_AVX2_DISPATCH(void, discRun, (const float* y, int n, float pr, float pi, float kf, float* f, float* p), (y, n, pr, pi, kf, f, p))
+// the taps against re and im, in eight sums each (one running sum is not vectorised: it was a fifth of an Auracast test's time)
+DECT2_SIMD_BODY void fir2Body(const float* h, const float* a, const float* b, int n, float* out) {
+    Vec8f sa = {}, sb = {}, h8, v;
+    int i = 0;
+    for (; i + 8 <= n; i += 8) {
+        DECT2_VEC_LOAD(h8, h + i);
+        DECT2_VEC_LOAD(v, a + i); sa += h8 * v;
+        DECT2_VEC_LOAD(v, b + i); sb += h8 * v;
+    }
+    float x[8], y[8], ra = 0, rb = 0;
+    DECT2_VEC_STORE(x, sa); DECT2_VEC_STORE(y, sb);
+    for (; i < n; i++) { ra += h[i] * a[i]; rb += h[i] * b[i]; }
+    for (int l = 0; l < 8; l++) { ra += x[l]; rb += y[l]; }
+    out[0] = ra; out[1] = rb;
+}
+DECT2_AVX2_DISPATCH(void, fir2, (const float* h, const float* a, const float* b, int n, float* out), (h, a, b, n, out))
 constexpr int kSps = 4, kMean = 160, kBlock = 1024;
 constexpr int kMaxBytes = ble::kMaxPdu + 3;
 constexpr int kNeed = (kMaxBytes * 8 + 2) * kSps + 8;
@@ -33,7 +69,6 @@ constexpr int kLostEvents = 150;                 // BIG events without a good PD
 
 struct SyncAddr { uint32_t aa, crc; int bc; };   // bc: index into the broadcast table (-1 for the advertising address)
 
-float fastAtan2(float y, float x) { return std::atan2(y, x); }
 }
 
 struct AuracastReceiver::Impl {
@@ -47,13 +82,15 @@ struct AuracastReceiver::Impl {
     double sec = 0;
     int64_t nIn = 0;
     int L = 1, L2 = 1;
-    std::vector<float> taps, taps2;
+    std::vector<float> taps, taps2, freq;
     uint64_t mask2 = 0;                  // channels the 2M path is wanted on (the channel maps of the 2M BIGs heard)
 
     struct Chan {
         int idx = 0; double offHz = 0;
         int sps = kSps, L = 1; const std::vector<float>* taps = nullptr; bool detect = true;
-        std::complex<double> lo{1, 0}, step{1, 0}; int loCount = 0;
+        std::complex<double> lo{1, 0}, big{1, 0}; double w = 0;   // the mixer's turn at the next sample, over kTurn samples, and its angle per sample
+        std::array<float, kTurn> tc{}, ts{};             // the turns of kTurn samples
+        void setStep(double angle) { w = angle; big = std::polar(1.0, w * kTurn); for (int k = 0; k < kTurn; k++) { tc[(size_t)k] = (float)std::cos(w * k); ts[(size_t)k] = (float)std::sin(w * k); } }
         std::vector<float> hr, hi;
         int64_t outK = 0;
         std::complex<float> prevY{0, 0};
@@ -139,7 +176,7 @@ struct AuracastReceiver::Impl {
             if (std::fabs(off) > rate / 2 - 0.75e6) continue;
             Chan c;
             c.idx = ch; c.offHz = off; c.L = L; c.taps = &taps;
-            c.step = std::polar(1.0, -2 * kPi * off / rate);
+            c.setStep(-2 * kPi * off / rate);
             c.hr.assign((size_t)(L + kBlock), 0.f); c.hi = c.hr;
             c.meanBuf.assign(kMean, 0.f);
             chans.push_back(std::move(c));
@@ -175,7 +212,7 @@ struct AuracastReceiver::Impl {
             if (!src || std::fabs(src->offHz) > rate / 2 - 1.3e6) continue;
             Chan c;
             c.idx = ch; c.offHz = src->offHz; c.sps = kSps2; c.L = L2; c.taps = &taps2; c.detect = false;
-            c.step = src->step; c.lo = src->lo;
+            c.w = src->w; c.big = src->big; c.tc = src->tc; c.ts = src->ts; c.lo = src->lo;
             c.hr.assign((size_t)(L2 + kBlock), 0.f); c.hi = c.hr;
             c.outK = src->outK; c.g = src->g; c.base = src->base + (int64_t)src->fb.size();
             c.skipUntil = c.doneUntil = c.g;
@@ -198,25 +235,22 @@ struct AuracastReceiver::Impl {
         const int L = c.L; const std::vector<float>& taps = *c.taps;
         {
             float* rr = c.hr.data() + L; float* ri = c.hi.data() + L;
-            std::complex<double> lo = c.lo;
-            for (int j = 0; j < k; j++) {
-                const std::complex<float> w((float)lo.real(), (float)lo.imag());
-                const float re = x[j].real(), im = x[j].imag();
-                rr[j] = re * w.real() - im * w.imag();
-                ri[j] = re * w.imag() + im * w.real();
-                lo *= c.step;
+            for (int j = 0; j < k; j += kTurn) {
+                const int m = std::min(kTurn, k - j);
+                mixRun(reinterpret_cast<const float*>(x + j), m, (float)c.lo.real(), (float)c.lo.imag(), c.tc.data(), c.ts.data(), rr + j, ri + j);
+                const std::complex<double> t = m == kTurn ? c.big : std::polar(1.0, c.w * m);
+                c.lo = {c.lo.real() * t.real() - c.lo.imag() * t.imag(), c.lo.real() * t.imag() + c.lo.imag() * t.real()};
             }
-            if (++c.loCount >= 8) { lo /= std::abs(lo); c.loCount = 0; }
-            c.lo = lo;
+            c.lo /= std::abs(c.lo);
             std::vector<std::complex<float>> yo;
             for (;;) {
                 const int64_t f = (int64_t)std::floor(c.outK * step + 0.5);
                 if (f >= end) break;
                 const float* a = c.hr.data() + (f - nIn + 1);
                 const float* b = c.hi.data() + (f - nIn + 1);
-                float sr = 0, si = 0;
-                for (int i = 0; i < L; i++) { sr += taps[(size_t)i] * a[i]; si += taps[(size_t)i] * b[i]; }
-                yo.emplace_back(sr, si);
+                float s[2];
+                fir2(taps.data(), a, b, L, s);
+                yo.emplace_back(s[0], s[1]);
                 c.outK++;
             }
             demod(c, yo);
@@ -228,11 +262,14 @@ struct AuracastReceiver::Impl {
 
     void demod(Chan& c, const std::vector<std::complex<float>>& y) {
         const float kf = (float)(kOut / (2 * kPi));
-        for (const std::complex<float>& v : y) {
-            const std::complex<float> z = v * std::conj(c.prevY);
-            c.prevY = v;
-            const float fHz = fastAtan2(z.imag(), z.real()) * kf;
-            c.pb.push_back(std::norm(v));
+        if (y.empty()) return;
+        const size_t n = y.size(), p0 = c.pb.size();
+        freq.resize(n);
+        c.pb.resize(p0 + n);
+        discRun(reinterpret_cast<const float*>(y.data()), (int)n, c.prevY.real(), c.prevY.imag(), kf, freq.data(), &c.pb[p0]);
+        c.prevY = y.back();
+        for (size_t i = 0; i < n; i++) {
+            const float fHz = freq[i];
             c.boxSum += fHz - c.box[c.boxPos]; c.box[c.boxPos] = fHz; c.boxPos = (c.boxPos + 1) & (c.sps - 1);
             const float sm = c.boxSum / (float)c.sps;
             if (!c.detect) { c.fb.push_back(sm); ++c.g; continue; }

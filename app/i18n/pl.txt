@@ -5149,8 +5149,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	Brak jeszcze par impulsów. Nastrój na częstotliwość odpowiedzi radiolatarni DME w pobliżu lotniska albo na trasie; radiolatarnia zwykle wymaga widoczności, a pomaga tabela kanałów z listy znanych częstotliwości.
 TACAN radial	Radial TACAN
 Voice codec loaded	Kodek mowy załadowany
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	Wtyczka AMBE+2. Zaszyfrowane rozmowy są pokazywane jako ENC i nie są dekodowane.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 przez zainstalowaną bibliotekę mbelib. Zaszyfrowane rozmowy nie są dekodowane.
 Trunked system	System trunkingowy
 Adjacent site	Sąsiednia stacja bazowa
 rest channel	kanał spoczynkowy

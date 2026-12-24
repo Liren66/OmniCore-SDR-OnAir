@@ -439,6 +439,18 @@ test("i18n: every language key exists in English, placeholders match, fallback w
   assert.strictEqual(I18N.pickLang("auto", ["lt-LT", "en"]), "lt"); assert.strictEqual(I18N.pickLang("auto", ["fr"]), "en"); assert.strictEqual(I18N.pickLang("de", ["lt"]), "de");
   for (const l of Object.keys(I18N.CAT)) assert.ok(I18N.coverage(l) > 0.2, l);
 });
+test("i18n: the Chinese catalog is complete and auto-detects from the browser", () => {
+  assert.ok(I18N.LANGS.includes("zh"));
+  assert.strictEqual(I18N.coverage("zh"), 1);
+  assert.strictEqual(I18N.pickLang("auto", ["zh-CN", "en"]), "zh");
+  assert.strictEqual(I18N.pickLang("zh", ["en"]), "zh");
+  assert.strictEqual(CFG.coerce("lang", "zh"), "zh");
+  I18N.setLang("zh");
+  assert.strictEqual(I18N.t("menu.view"), "视图");
+  assert.strictEqual(I18N.t("head.listeners", { n: 2, max: 8 }), "2 / 8 位听众");
+  assert.strictEqual(I18N.t("retry.in", { s: 5 }), "将在 5 秒后重试。");
+  I18N.setLang("en");
+});
 test("tone squelch choices match the receiver's tables, in both pages", () => {
   const src = require("fs").readFileSync(path.join(__dirname, "../../core/src/tones/tones_proto.cpp"), "utf8");
   const list = (re) => src.match(re)[1].split(",").map(Number);

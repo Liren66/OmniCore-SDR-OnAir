@@ -76,6 +76,7 @@ void record(const config& c) {
     rec("rx_freq", (double)c.rx_frequency); rec("tx_freq", (double)c.tx_frequency);
     rec("rx_bw", c.rx_bandwidth); rec("tx_bw", c.tx_bandwidth);
     rec("rx_gain", c.rx_gain[0]); rec("tx_atten", c.tx_attenuation[0]); rec("rx_agc", c.rx_agc);
+    rec("iq_bits", c.usb_iq_bits == 8 ? 8 : 12);
 }
 // A control call. "ctlfailin" = n: the n-th control call from now times out, and the handle refuses every later one with IO (OCH's
 // control_failed: "close/reopen device"). 0 = no failure.
@@ -151,16 +152,26 @@ EXPORT int och_get_info(device*, device_info* i) {
     i->struct_size = sizeof *i; i->abi_version = 1;
     strcpy(i->serial, "FAKE0001"); strcpy(i->name, "OmniCoreSDR"); strcpy(i->firmware, "fake");
     i->usb_speed_mbps = (uint32_t)(get("usb2") != 0 ? 480 : 5000);
-    i->rx_channels = i->tx_channels = 2; i->max_sample_rate = 61440000;
+    i->rx_channels = i->tx_channels = 2;
+    i->max_sample_rate = (uint32_t)(get("overclock") != 0 ? 122880000 : 61440000);
     return 0;
 }
 EXPORT int och_configure(device* d, const config* c) {
     std::lock_guard<std::mutex> lk(gDevMu);
     if (c->struct_size != sizeof(config)) return fail(-2, "och_config ABI size mismatch");
     if (const int r = ctlCall(d)) return r;
+    const uint32_t wantBits = c->usb_iq_bits == 8 ? 8 : 12;
+    const uint32_t curBits = d->cfg.usb_iq_bits == 8 ? 8 : 12;
     if ((d->rx || d->tx) && d->configured && (c->rx_mask != d->cfg.rx_mask || c->tx_mask != d->cfg.tx_mask))
         return fail(-2, "channel masks cannot change while streams exist");
-    if (!c->sample_rate || c->sample_rate > 61440000 || (!c->rx_mask && !c->tx_mask) || c->rx_mask > 3 || c->tx_mask > 3) return fail(-2, "invalid rate/channel masks");
+    if ((d->rx || d->tx) && d->configured && wantBits != curBits)
+        return fail(-4, "usb_iq_bits cannot change while streams exist");
+    if (wantBits == 8 && get("noiq8") != 0)
+        return fail(-6, "8-bit USB IQ requires iq8_all_modes=1");
+    if (c->sample_rate > 61440000 && get("overclock") == 0)
+        return fail(-6, "sample rates above 61.44 MSPS require overclock_122m=1 firmware");
+    if (!c->sample_rate || c->sample_rate > 122880000 || (!c->rx_mask && !c->tx_mask) || c->rx_mask > 3 || c->tx_mask > 3) return fail(-2, "invalid rate/channel masks");
+    if (c->sample_rate > 61440000 && (c->rx_mask == 3 || c->tx_mask == 3)) return fail(-2, "sample rates above 61.44 MSPS require single-channel 1R1T mode");
     const bool badFreq = c->rx_frequency < 70000000 || c->rx_frequency > 6000000000ULL || c->tx_frequency < 70000000 || c->tx_frequency > 6000000000ULL;
     const bool badBw = c->rx_bandwidth < 200000 || c->rx_bandwidth > 56000000 || c->tx_bandwidth < 200000 || c->tx_bandwidth > 56000000;
     const double maxGain = c->rx_frequency <= 1300000000ULL ? 73 : c->rx_frequency <= 4000000000ULL ? 71 : 62;
@@ -216,8 +227,9 @@ EXPORT int och_destroy_stream(stream* s) {
 }
 EXPORT int och_start(stream* s) {
     if (s->stopped) return fail(-7, "stopped streams cannot be restarted");
-    // as OCH: a transmit stream starts only with two USB transfers of wire data queued (12-bit: 3 bytes a sample, one channel here)
-    if (s->dir == 1 && s->queued * 3 < 2ull * s->transferBytes) return fail(-4, "queue at least two transfer blocks of TX samples before start");
+    // as OCH: a transmit stream starts only with two USB transfers of wire data queued (12-bit: 3 B/sample, 8-bit: 2 B/sample)
+    const uint64_t bps = (s->dev->cfg.usb_iq_bits == 8) ? 2ull : 3ull;
+    if (s->dir == 1 && s->queued * bps < 2ull * s->transferBytes) return fail(-4, "queue at least two transfer blocks of TX samples before start");
     s->t0 = std::chrono::steady_clock::now();
     s->started = true;
     return 0;

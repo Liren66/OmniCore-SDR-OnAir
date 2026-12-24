@@ -53,8 +53,9 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
+    S.satApplied = false;
     S.autoSave = plat::prefs().getB("fygeoAutoSave", true);
     S.filter = std::clamp((int)plat::prefs().getI("fygeoFilter", 0), 0, 2);
     S.sat = std::clamp((int)plat::prefs().getI("fygeoSat", 0), 0, 1);
@@ -68,10 +69,10 @@ template <int F> int linkNow(const App& a) { return F == 0 ? (live<F>(a) ? a.rx.
 double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool isImage(const Product& p) { return p.w > 0; }
@@ -205,7 +206,7 @@ void showProduct(App& a, const Product& p) {
                           goes::compressionName(p.hdr), rows, h, segs, segsT, complete ? "" : ", receiving", errors ? ", with errors" : "");
     else snprintf(info, sizeof info, "%s, %s, %llu bytes, VC %d%s%s", goes::kindName(p.kind), goes::compressionName(p.hdr), (unsigned long long)bytes, p.vcid,
                   complete ? "" : ", receiving", errors ? ", with errors" : "");
-    ImGui::TextDisabled("%s", info);
+    ImGui::TextDisabled("%s", tr(info));
     ImGui::PopTextWrapPos();
     if (isImage(p)) {
         upload(p);
@@ -224,7 +225,7 @@ void showProduct(App& a, const Product& p) {
     if (txt.empty()) { ImGui::TextDisabled("%s", complete ? "no text in this product (it can still be saved)" : "receiving"); return; }
     for (char& c : txt) if (c == '\r') c = ' '; else if ((unsigned char)c < 32 && c != '\n' && c != '\t') c = '.';
     ImGui::BeginChild("##fytxt", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(txt.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(txt.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::EndChild();
 }
 
@@ -245,17 +246,17 @@ template <int F> void tab(App& a) {
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##fyf", &S.filter, kFilters, 3)) { plat::prefs().setI("fygeoFilter", S.filter); plat::prefs().flush(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Newest", &S.follow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the newest image as it arrives (choosing a product in the list turns this off)");
+    ImGui::Checkbox(tr("Newest"), &S.follow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the newest image as it arrives (choosing a product in the list turns this off)"));
     flowNext(8 * gUi);
     auto sel = on ? selected(t) : nullptr;
-    if (ImGui::Button("Save") && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The product shown, into <data folder>/fengyun/: images as PNG, other files as they came, text as .txt");
+    if (ImGui::Button(tr("Save")) && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The product shown, into <data folder>/fengyun/: images as PNG, other files as they came, text as .txt"));
     flowNext(5 * gUi);
-    if (ImGui::Checkbox("Save automatically", &S.autoSave)) { plat::prefs().setB("fygeoAutoSave", S.autoSave); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every product once it is complete, into <data folder>/fengyun/");
+    if (ImGui::Checkbox(tr("Save automatically"), &S.autoSave)) { plat::prefs().setB("fygeoAutoSave", S.autoSave); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every product once it is complete, into <data folder>/fengyun/"));
     flowNext(5 * gUi);
-    if (ImGui::Button("Clear")) { a.engine.fygeo().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
+    if (ImGui::Button(tr("Clear"))) { a.engine.fygeo().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
     flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     if (on && !t.hint.empty() && t.state < 3) {
@@ -278,11 +279,11 @@ template <int F> void list(App& a) {
     loadState();
     if (!live<F>(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const FygeoTelemetry& t = a.rx.fygeo;
-    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no products yet"); ImGui::PopTextWrapPos(); return; }
+    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no products yet")); ImGui::PopTextWrapPos(); return; }
     if (!ImGui::BeginTable("##fyl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
-    ImGui::TableSetupColumn("Product", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kind");
-    ImGui::TableSetupColumn("Done");
+    ImGui::TableSetupColumn(tr("Product"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Kind"));
+    ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableHeadersRow();
     const auto cur = selected(t);
@@ -294,7 +295,7 @@ template <int F> void list(App& a) {
         ImGui::TableNextColumn();
         ImGui::PushID((int)p->id);
         if (ImGui::Selectable(p->name.c_str(), cur && cur->id == p->id, ImGuiSelectableFlags_SpanAllColumns)) { S.selId = p->id; S.follow = false; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nvirtual channel %d, APID %d", p->name.c_str(), p->vcid, p->apid);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nvirtual channel %d, APID %d"), p->name.c_str(), p->vcid, p->apid);
         ImGui::PopID();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", goes::kindName(p->kind));
         ImGui::TableNextColumn();
@@ -310,7 +311,7 @@ template <int F> void receiver(App& a) {
     const int L = t.link;
     kvRow(a, "state", "%s", dect2::fygeoSummary(t).c_str());
     if (!t.hint.empty()) {
-        ImGui::TextDisabled("Why nothing decodes yet"); kvColumn(130 * gUi);
+        ImGui::TextDisabled(tr("Why nothing decodes yet")); kvColumn(130 * gUi);
         ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", t.hint.c_str()); ImGui::PopTextWrapPos();
     }
     kvRow(a, "satellite", "%s", kSat[L]);
@@ -318,11 +319,11 @@ template <int F> void receiver(App& a) {
     kvRow(a, "carrier", "offset %+.2f kHz, %s, Es/N0 %.1f dB (ideal threshold %.1f dB)", t.cfoHz / 1e3, t.carrierLock ? "locked" : "searching", t.snrDb, dect2::fygeoIdealEsN0(L));
     if (dect2::fygeoIsS2(L)) {
         kvRow(a, "DVB-S2", "%s", t.signalInfo.c_str());
-        kvRow(a, "lock stages", "spectrum %s, timing %s, carrier %s, frames %s, LDPC/BCH %s, TS %s", t.s2Spectrum ? "yes" : "no", t.s2Timing ? "yes" : "no", t.s2Carrier ? "yes" : "no",
+        kvRow(a, N_("lock stages"), "spectrum %s, timing %s, carrier %s, frames %s, LDPC/BCH %s, TS %s", t.s2Spectrum ? "yes" : "no", t.s2Timing ? "yes" : "no", t.s2Carrier ? "yes" : "no",
               t.s2Frame ? "yes" : "no", t.s2Fec ? "yes" : "no", t.s2Ts ? "yes" : "no");
         kvRow(a, "quality", "MER %.1f dB, bit errors before the code %s", t.s2MerDb, t.s2PreFecBer >= 0 ? (std::to_string(t.s2PreFecBer)).c_str() : "-");
         kvRow(a, "frames", "%llu good, %llu failed", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-        kvRow(a, "transport", "%llu TS packets, %llu CADUs%s", (unsigned long long)t.tsPackets, (unsigned long long)t.caduCount, t.pids.empty() ? "" : (", PID " + std::to_string(t.pids[0].first)).c_str());
+        kvRow(a, N_("transport"), "%llu TS packets, %llu CADUs%s", (unsigned long long)t.tsPackets, (unsigned long long)t.caduCount, t.pids.empty() ? "" : (", PID " + std::to_string(t.pids[0].first)).c_str());
         if (t.scid >= 0) kvRow(a, "VCDU", "spacecraft %d, %llu VCDUs, %llu fill, %llu gaps", t.scid, (unsigned long long)t.vcdus, (unsigned long long)t.fillVcdus, (unsigned long long)t.vcduGaps);
         kvRow(a, "files", "%llu, %llu with errors, %llu picture segments, %llu pictures complete, %llu encrypted", (unsigned long long)t.files, (unsigned long long)t.fileErrors,
               (unsigned long long)t.imageSegments, (unsigned long long)t.imagesDone, (unsigned long long)t.encryptedFiles);
@@ -333,7 +334,7 @@ template <int F> void receiver(App& a) {
     }
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     if (!t.log.empty()) {
-        ImGui::Spacing(); ImGui::TextDisabled("Log");
+        ImGui::Spacing(); ImGui::TextDisabled(tr("Log"));
         ImGui::PushFont(a.mono, 0);
         for (size_t i = 0; i < t.log.size() && i < 20; i++) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.log[i].c_str()); ImGui::PopTextWrapPos(); }
         ImGui::PopFont();
@@ -363,7 +364,7 @@ template <int F> void status(App& a) {
     lamp("Data", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::fygeoSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -402,7 +403,7 @@ template <int F> void tick(App& a) {
 template <int F> void tuner(App& a, bool& retune) {
     loadState();
     if (F == 0) {
-        ImGui::TextDisabled("Satellite");
+        ImGui::TextDisabled(tr("Satellite"));
         sameLineIf(90 * gUi, 5 * gUi);
         ImGui::SetNextItemWidth(250 * gUi);
         const char* const sats[] = {"FY-4A (90 ksym/s, QPSK 2/5)", "FY-4B (120 ksym/s, QPSK 8/9)"};
@@ -412,11 +413,11 @@ template <int F> void tuner(App& a, bool& retune) {
             a.tune.synth.modeOpt[0] = S.sat;       // the built-in test signal follows
             retune = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("FY-4A sends LRIT as DVB-S2 QPSK 2/5 at 90 ksym/s, FY-4B as QPSK 8/9 at 120 ksym/s (both around 1697 MHz). The symbol rate follows the choice.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("FY-4A sends LRIT as DVB-S2 QPSK 2/5 at 90 ksym/s, FY-4B as QPSK 8/9 at 120 ksym/s (both around 1697 MHz). The symbol rate follows the choice."));
         flowNext(12 * gUi);
     }
     const int L = linkNow<F>(a);
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     char lab[32];
     snprintf(lab, sizeof lab, "%.4g MHz", dect2::fygeoMhz(L));
@@ -425,10 +426,10 @@ template <int F> void tuner(App& a, bool& retune) {
     if (F < 2) {
         flowNext(8 * gUi);
         if (ImGui::Button(F == 1 ? "1697 MHz (LRIT)" : "1679 MHz (HRIT)")) { tuneFreq(a, F == 1 ? 1697.0 : 1679.0); retune = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("FengYun-4 sends LRIT around 1697 MHz and HRIT around 1679 MHz");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("FengYun-4 sends LRIT around 1697 MHz and HRIT around 1679 MHz"));
     }
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Symbol rate");
+    ImGui::TextDisabled(tr("Symbol rate"));
     sameLineIf(90 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(130 * gUi);
     char fmt[48];
@@ -439,7 +440,7 @@ template <int F> void tuner(App& a, bool& retune) {
         plat::prefs().setD(("fygeoSym" + std::to_string(L)).c_str(), S.symKsym[L]); plat::prefs().flush();
         a.engine.fygeo().setSymbolRate((double)S.symKsym[L] * 1e3); S.appliedRate[F] = L * 1000000 + (int)(S.symKsym[L] * 10) + 1;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 = the link's own rate, found automatically. Type a rate in ksym/s only when a satellite changes it; there is no limit.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("0 = the link's own rate, found automatically. Type a rate in ksym/s only when a satellite changes it; there is no limit."));
     flowEnd();
 }
 

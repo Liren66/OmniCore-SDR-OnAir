@@ -4,10 +4,10 @@
 cmake_minimum_required(VERSION 3.20)
 set(ONAIR_ROOT ${CMAKE_CURRENT_SOURCE_DIR})   # the repository root (CMAKE_SOURCE_DIR is the bridge's folder when this is built as a subproject, as the Android app does)
 if(APPLE AND NOT DEFINED ANDROID_ABI)
-  project(OnAir VERSION 5.5 LANGUAGES C CXX OBJCXX)
+  project(OnAir VERSION 5.7 LANGUAGES C CXX OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
 else()
-  project(OnAir VERSION 5.5 LANGUAGES C CXX)
+  project(OnAir VERSION 5.7 LANGUAGES C CXX)
 endif()
 
 # A compiler cache, when one is installed, makes repeat builds take seconds (-DDECT2_CCACHE=OFF turns it off).
@@ -454,7 +454,7 @@ target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/results/rx
 target_sources(dect2core PRIVATE core/src/packs/packs.cpp core/src/packs/datasets.cpp core/src/packs/datasets_inventory.cpp)   # offline data packs: catalog, download with resume, checksums, disk guard, delete
 # User-supplied voice decryption keys: the key store, standard cipher primitives, per-call decryption and encrypted-at-rest persistence (docs/KEYS.md). Never an auto-decrypter.
 target_sources(dect2core PRIVATE core/src/voicekeys/voice_crypto.cpp core/src/voicekeys/net_crypto.cpp core/src/voicekeys/voice_keys.cpp core/src/voicekeys/voice_decrypt.cpp core/src/voicekeys/hytera.cpp core/src/voicekeys/key_persist.cpp)
-target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/map_guard.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/net/satnogs.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
+target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/map_guard.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/net/satnogs.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/source/radio_settings.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/source/mount_driver.cpp core/src/source/mount_track.cpp)   # antenna mount drivers: Hamlib rotctld, ASCOM Alpaca; pass-driven mount plan
 target_sources(dect2core PRIVATE core/src/results/sessions_json.cpp)   # the sessions as paged JSON for the remote API
@@ -475,6 +475,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # RxTelemetry's copy, move and destroy only (about 200 result structs): at -O3 this one file took 134 s, the slowest of the build; the copies
   # are member by member at any level, and they run a few times a second
   set_source_files_properties(core/src/t2/rx_telemetry.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
+  # 17,000 generated lines that copy JSON members into structs, 52 s at -O3: the last file every build waited for
+  set_source_files_properties(core/src/results/web_import_gen.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # libacars (szpajder/libacars, MIT, third_party/libacars): the asn1c tables, runtime and text formatter of the FANS-1/A CPDLC messages, see THIRD_PARTY.md
 file(GLOB ONAIR_LA_SRC CONFIGURE_DEPENDS third_party/libacars/libacars/*.c third_party/libacars/libacars/asn1/*.c)
@@ -958,7 +960,7 @@ if(DECT2_BUILD_APP)
   set(IMGUI_SOURCES
     third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
     third_party/imgui/backends/imgui_impl_glfw.cpp)
-  set(APP_SOURCES app/panels/heard_ui.cpp app/panels/insight_ui.cpp app/panels/radio_pick.cpp app/ui/window_groups.cpp app/wirecap/wireshark_ui.cpp app/ui/first_start.cpp app/ui/mode_hints.cpp app/panels/carousel_view.cpp app/main.cpp app/main_window.cpp app/main_start.cpp app/ui/kit/mode_actions.cpp app/ui/draw_ui.cpp app/ui/touch.cpp app/ui/touch_sheets.cpp app/ui/touch_shell.cpp app/ui/main_tabs.cpp app/ui/light_theme.cpp app/state/app_state.cpp app/state/presets_app.cpp app/state/prefs.cpp app/state/undo_ui.cpp app/ui/widgets.cpp app/ui/toolbar.cpp app/ui/toolbar_source.cpp app/ui/toolbar_rig.cpp app/ui/statusbar.cpp app/ui/mode_table.cpp app/ui/mode_select.cpp app/ui/mode_visibility.cpp app/ui/ui_common.cpp app/panels/radio_ui.cpp app/gfx/plots.cpp app/panels/analysis_tabs.cpp app/panels/tv.cpp app/panels/tv_hd.cpp app/panels/subs_ui.cpp app/scan/scan_outputs.cpp app/scan/cast_panel.cpp app/panels/antenna.cpp app/fm/fm_ui.cpp app/fm/fm_smart_ui.cpp app/fm/fm_tmc_ui.cpp app/shortwave/am_smart_ui.cpp app/shortwave/am_find_ui.cpp app/ui/ui2.cpp app/ui/ui2_theme.cpp app/ui/ui2_widgets.cpp app/ui/ui2_shell.cpp app/ui/command_palette.cpp app/panels/modeui.cpp app/atsc3/atsc3_ui.cpp app/isdbt/isdbt_ui.cpp app/panels/update_ui.cpp app/scan/scan_db_ui.cpp app/panels/diag_ui.cpp app/panels/hardware_ui.cpp app/ui/wizard.cpp app/gfx/plot.cpp app/gfx/gfx_png.cpp app/ui/popout.cpp app/ui/own_window.cpp app/panels/codec_help.cpp app/platform/discord_rpc.cpp app/panels/passes_ui.cpp app/panels/satnogs_ui.cpp app/df/df_ui.cpp app/panels/feeds_ui.cpp app/scan/scanner_ui.cpp app/memory/memory_options.cpp app/memory/memory_ui.cpp app/memory/bookmarks_ui.cpp app/memory/memory_lists_ui.cpp app/memory/radioreference_ui.cpp app/memory/memory_edit.cpp app/memory/memory_selftest.cpp app/map/map_ui.cpp app/map/wx_overlay.cpp app/map/map_send.cpp app/webshare/webshare.cpp app/webshare/webshare_text.cpp app/panels/rotator_ui.cpp app/panels/results_ui.cpp app/state/rx_prefs.cpp app/state/receivers.cpp app/panels/fixit.cpp app/panels/gallery_ui.cpp app/panels/enhance_ui.cpp app/state/results_export.cpp app/state/results_export_ui.cpp app/vdl2/vdl2_log.cpp app/state/rx_width.cpp app/panels/credits_ui.cpp app/bandplan/bandplan_ui.cpp app/sweep/sweep_ui.cpp app/sweep/panorama_ui.cpp app/freqdb/freqdb_ui.cpp app/clips/clips_core.cpp app/clips/clips_gen.cpp app/clips/clips_ui.cpp app/transcribe/transcribe_app.cpp app/panels/automation_ui.cpp app/panels/automation_sink.cpp app/panels/protolab_ui.cpp app/panels/modebuilder_ui.cpp app/panels/signallab_ui.cpp app/panels/msgdb_ui.cpp app/platform/spawn.cpp app/plugin/plugin_app.cpp app/panels/tvrec_ui.cpp app/panels/timemachine_ui.cpp app/panels/audio_cleanup_ui.cpp app/panels/audio_control_ui.cpp app/panels/voice_inversion_ui.cpp app/radar/passive_ui.cpp app/radar/radar_timeline.cpp app/radar/radar_timeline_ui.cpp app/rfi/rfi_ui.cpp app/watchlist/watchlist_ui.cpp app/integrations/integrations_ui.cpp app/df/rfcam_ui.cpp app/rooms/rooms_send.cpp app/rooms/rooms_net.cpp app/panels/report_problem.cpp app/panels/debug_report.cpp app/panels/sysinfo.cpp app/ui/typography.cpp app/ui/meter_ui.cpp app/platform/proc_cpu.cpp app/state/workspace.cpp app/state/layout.cpp app/state/workspace_ui.cpp app/panels/recording_open.cpp app/state/rec_tags.cpp app/state/spec_ghost.cpp app/gfx/spec_ghost_ui.cpp app/panels/backup_ui.cpp app/panels/scheduler_ui.cpp app/panels/recmgr_ui.cpp app/ui/dock_tree.cpp app/ui/ui2_dock.cpp app/ui/kit/kit.cpp app/ui/kit/anim.cpp app/ui/kit/notice.cpp app/ui/text_overlap.cpp app/ui/kit/kit_gallery.cpp app/panels/swarm_ui.cpp app/bandplan/tvchan_ui.cpp app/vfo/vfo_ui.cpp app/ui/kit/session_list.cpp app/ui/kit/export.cpp app/ui/kit/export_ui.cpp app/state/recdir.cpp app/state/recdir_core.cpp app/ui/kit/record_rules_ui.cpp app/ui/kit/mode_frame.cpp app/ui/kit/mode_panel.cpp app/ssbconv/ssbconv_ui.cpp app/ui/mode_picker.cpp app/ui/mode_info.cpp app/ui/ui_drive.cpp app/ui/settings_window.cpp app/ui/gpu_ui.cpp app/webshare/webshare_core.cpp app/webshare/webshare_net.cpp app/webshare/qr.cpp app/state/session_bundle.cpp app/clips/snapshot.cpp app/panels/sound_cues_ui.cpp app/trigger/trigger_ui.cpp app/ui/kit/mode_export_ui.cpp app/ui/incognito_ui.cpp)
+  set(APP_SOURCES app/panels/heard_ui.cpp app/panels/insight_ui.cpp app/panels/radio_pick.cpp app/ui/window_groups.cpp app/wirecap/wireshark_ui.cpp app/ui/first_start.cpp app/ui/mode_hints.cpp app/panels/carousel_view.cpp app/main.cpp app/main_window.cpp app/main_start.cpp app/ui/kit/mode_actions.cpp app/ui/draw_ui.cpp app/ui/touch.cpp app/ui/touch_sheets.cpp app/ui/touch_shell.cpp app/ui/main_tabs.cpp app/ui/light_theme.cpp app/state/app_state.cpp app/state/presets_app.cpp app/state/prefs.cpp app/state/undo_ui.cpp app/ui/widgets.cpp app/ui/toolbar.cpp app/ui/toolbar_source.cpp app/ui/toolbar_rig.cpp app/ui/statusbar.cpp app/ui/mode_table.cpp app/ui/mode_select.cpp app/ui/mode_visibility.cpp app/ui/ui_common.cpp app/panels/radio_ui.cpp app/gfx/plots.cpp app/panels/analysis_tabs.cpp app/panels/tv.cpp app/panels/tv_hd.cpp app/panels/subs_ui.cpp app/scan/scan_outputs.cpp app/scan/cast_panel.cpp app/panels/antenna.cpp app/fm/fm_ui.cpp app/fm/fm_smart_ui.cpp app/fm/fm_tmc_ui.cpp app/shortwave/am_smart_ui.cpp app/shortwave/am_find_ui.cpp app/ui/ui2.cpp app/ui/ui2_theme.cpp app/ui/ui2_widgets.cpp app/ui/ui2_shell.cpp app/ui/command_palette.cpp app/panels/modeui.cpp app/atsc3/atsc3_ui.cpp app/isdbt/isdbt_ui.cpp app/panels/update_ui.cpp app/scan/scan_db_ui.cpp app/panels/diag_ui.cpp app/panels/hardware_ui.cpp app/ui/wizard.cpp app/gfx/plot.cpp app/gfx/gfx_png.cpp app/ui/popout.cpp app/ui/own_window.cpp app/panels/codec_help.cpp app/platform/discord_rpc.cpp app/panels/passes_ui.cpp app/panels/satnogs_ui.cpp app/df/df_ui.cpp app/panels/feeds_ui.cpp app/scan/scanner_ui.cpp app/memory/memory_options.cpp app/memory/mode_bookmark.cpp app/memory/memory_ui.cpp app/memory/bookmarks_ui.cpp app/memory/memory_lists_ui.cpp app/memory/radioreference_ui.cpp app/memory/memory_edit.cpp app/memory/memory_selftest.cpp app/map/map_ui.cpp app/map/wx_overlay.cpp app/map/map_send.cpp app/webshare/webshare.cpp app/webshare/webshare_text.cpp app/panels/rotator_ui.cpp app/panels/results_ui.cpp app/state/rx_prefs.cpp app/state/receivers.cpp app/panels/fixit.cpp app/panels/gallery_ui.cpp app/panels/enhance_ui.cpp app/state/results_export.cpp app/state/results_export_ui.cpp app/vdl2/vdl2_log.cpp app/state/rx_width.cpp app/panels/credits_ui.cpp app/bandplan/bandplan_ui.cpp app/sweep/sweep_ui.cpp app/sweep/panorama_ui.cpp app/freqdb/freqdb_ui.cpp app/clips/clips_core.cpp app/clips/clips_gen.cpp app/clips/clips_ui.cpp app/transcribe/transcribe_app.cpp app/panels/automation_ui.cpp app/panels/automation_sink.cpp app/panels/protolab_ui.cpp app/panels/modebuilder_ui.cpp app/panels/signallab_ui.cpp app/panels/msgdb_ui.cpp app/platform/spawn.cpp app/plugin/plugin_app.cpp app/panels/tvrec_ui.cpp app/panels/timemachine_ui.cpp app/panels/audio_cleanup_ui.cpp app/panels/audio_control_ui.cpp app/panels/voice_inversion_ui.cpp app/radar/passive_ui.cpp app/radar/radar_timeline.cpp app/radar/radar_timeline_ui.cpp app/rfi/rfi_ui.cpp app/watchlist/watchlist_ui.cpp app/integrations/integrations_ui.cpp app/df/rfcam_ui.cpp app/rooms/rooms_send.cpp app/rooms/rooms_net.cpp app/panels/report_problem.cpp app/panels/debug_report.cpp app/panels/sysinfo.cpp app/ui/typography.cpp app/ui/meter_ui.cpp app/platform/proc_cpu.cpp app/state/workspace.cpp app/state/layout.cpp app/state/workspace_ui.cpp app/panels/recording_open.cpp app/state/rec_tags.cpp app/state/spec_ghost.cpp app/gfx/spec_ghost_ui.cpp app/panels/backup_ui.cpp app/panels/scheduler_ui.cpp app/panels/recmgr_ui.cpp app/ui/dock_tree.cpp app/ui/ui2_dock.cpp app/ui/kit/kit.cpp app/ui/kit/anim.cpp app/ui/kit/level.cpp app/ui/kit/notice.cpp app/ui/text_overlap.cpp app/ui/kit/kit_gallery.cpp app/panels/swarm_ui.cpp app/bandplan/tvchan_ui.cpp app/vfo/vfo_ui.cpp app/ui/kit/session_list.cpp app/ui/kit/export.cpp app/ui/kit/export_ui.cpp app/state/recdir.cpp app/state/recdir_core.cpp app/ui/kit/record_rules_ui.cpp app/ui/kit/mode_frame.cpp app/ui/kit/mode_panel.cpp app/ssbconv/ssbconv_ui.cpp app/ui/mode_picker.cpp app/ui/mode_info.cpp app/ui/ui_drive.cpp app/ui/settings_window.cpp app/ui/gpu_ui.cpp app/webshare/webshare_core.cpp app/webshare/webshare_net.cpp app/webshare/qr.cpp app/state/session_bundle.cpp app/clips/snapshot.cpp app/panels/sound_cues_ui.cpp app/trigger/trigger_ui.cpp app/ui/kit/mode_export_ui.cpp app/ui/incognito_ui.cpp)
   list(APPEND APP_SOURCES app/ui/synth_group_ui.cpp)
   list(APPEND APP_SOURCES app/state/tune_worker.cpp)   # the radio retune off the UI thread, newest request wins
   list(APPEND APP_SOURCES app/scan/fast_scan_ui.cpp app/scan/hunt_run.cpp app/ui/input_map.cpp)
@@ -1235,6 +1237,8 @@ if(DECT2_BUILD_APP)
   add_test(NAME meter_logic COMMAND test_meter_logic)
   add_executable(test_dial_logic tests/app/test_dial_logic.cpp)   # the analogue dial: value -> angle (linear / log, clamped) and the needle's moving-coil ballistics (app/ui/kit/dial_logic.h)
   add_test(NAME dial_logic COMMAND test_dial_logic)
+  add_executable(test_level_logic tests/app/test_level_logic.cpp)   # the level bar: quick up, slow down, the held peak, the clip lamp, the segments (app/ui/kit/level_logic.h)
+  add_test(NAME level_logic COMMAND test_level_logic)
   add_executable(test_anim_logic tests/app/test_anim_logic.cpp)   # the interface's movement: glide and pace by the frame's real duration (app/ui/kit/anim_logic.h)
   add_test(NAME anim_logic COMMAND test_anim_logic)
   add_executable(test_overlap_logic tests/app/test_overlap_logic.cpp)   # the --shot overlap check: which lines of text meet (app/ui/overlap_logic.h)
@@ -1317,6 +1321,9 @@ if(DECT2_BUILD_APP)
   target_compile_definitions(test_typography PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
   target_link_libraries(test_typography PRIVATE onair_cjk)
   add_test(NAME typography COMMAND test_typography)
+  add_executable(test_ui_motion tests/app/test_ui_motion.cpp app/ui/kit/anim.cpp)   # the movement on real ImGui controls: it ends, at rest it looks as without it, Reduce motion moves nothing (headless)
+  target_link_libraries(test_ui_motion PRIVATE imgui)
+  add_test(NAME ui_motion COMMAND test_ui_motion)
   add_executable(test_text_select tests/app/test_text_select.cpp)   # drag to select a part of any ImGui text and copy it (#344, headless)
   target_link_libraries(test_text_select PRIVATE imgui)
   add_test(NAME text_select COMMAND test_text_select)
@@ -1704,7 +1711,7 @@ if(DECT2_BUILD_TESTS)
   target_link_libraries(soak_session_writer PRIVATE dect2_session_lite)
   add_test(NAME session_soak_short COMMAND soak_session_writer --seconds 8)
   add_test(NAME session_soak_10min COMMAND soak_session_writer --seconds 600)
-  set_tests_properties(session_soak_short PROPERTIES TIMEOUT 300)
+  set_tests_properties(session_soak_short PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)   # 8 s that time an audio callback: beside other tests Windows once kept it off the CPU for 16 ms
   set_tests_properties(session_soak_10min PROPERTIES LABELS soak TIMEOUT 1500 RUN_SERIAL TRUE)   # soak.yml runs it weekly; never a CI tier (it held a CI runner alone for 10 min)
   # 100,000 sessions: page, search and filtered sort times against the limits of the spec
   add_executable(bench_session_db tests/session/bench_session_db.cpp)
@@ -2675,6 +2682,8 @@ if(DECT2_BUILD_TESTS)
     add_test(NAME mode_switch_restart COMMAND test_mode_switch)
     add_executable(test_autolabel tests/app/test_autolabel.cpp)   # the names on the spectrum: store, merge, stacking, thinning, hit test (app/gfx/autolabel_logic.h)
     add_test(NAME autolabel_logic COMMAND test_autolabel)
+    add_executable(test_mode_settings tests/app/test_mode_settings.cpp)   # the settings of a mode inside a bookmark: kept, set again, nothing foreign (app/state/mode_settings.h)
+    add_test(NAME mode_settings COMMAND test_mode_settings)
     # (not on Windows: the CI runner has no GPU, so the window cannot be created there and the program exits with 1 before the test starts)
     if(APPLE OR (WIN32 AND DECT2_WINDOW_TESTS))   # a hidden window run of the program itself (a renamed copy, its own data and settings folders): applies memories to a receiver and checks its state
       add_test(NAME memory_recall_app COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:dect2> -DDIR=${CMAKE_BINARY_DIR}/memory_recall_test -P ${ONAIR_ROOT}/tests/app/run_memory_recall.cmake)
@@ -3412,8 +3421,10 @@ if(DECT2_BUILD_TESTS)
     add_test(NAME tx_660_analog_modes COMMAND test_tx_660_analog_modes)
     add_executable(test_tx_param_model tests/tx/test_tx_param_model.cpp)   # TX parameter table (tx_params.h): every row of every mode changes the signal, no undeclared key is read (in memory)
     target_link_libraries(test_tx_param_model PRIVATE dect2core)
-    add_test(NAME tx_param_model COMMAND test_tx_param_model)
-    set_tests_properties(tx_param_model PROPERTIES TIMEOUT 1500)
+    foreach(k RANGE 1 4)   # every 4th mode each (TX_PARAM_PART): 522 s on one core as one test
+      add_test(NAME tx_param_model_${k} COMMAND test_tx_param_model)
+      set_tests_properties(tx_param_model_${k} PROPERTIES TIMEOUT 1500 ENVIRONMENT "TX_PARAM_PART=${k}/4")
+    endforeach()
     add_executable(test_tx_loopback tests/tx/test_tx_loopback.cpp)   # TX -> RX loop-back from the parameter table's defaults and combinations, with noise and offsets (in memory / temp files)
     target_link_libraries(test_tx_loopback PRIVATE dect2core ${CMAKE_DL_LIBS})
     add_test(NAME tx_loopback_tv COMMAND test_tx_loopback --group tv)
@@ -3804,6 +3815,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_t2_miso tests/t2/test_t2_miso.cpp)   # MISO, two transmitter groups
   target_link_libraries(test_t2_miso PRIVATE dect2core)
   add_test(NAME t2_miso COMMAND test_t2_miso)
+  add_executable(test_t2_plp_stop tests/t2/test_t2_plp_stop.cpp)   # closing a receiver never waits forever for its decoder thread
+  target_link_libraries(test_t2_plp_stop PRIVATE dect2core)
+  add_test(NAME t2_plp_stop COMMAND test_t2_plp_stop)
   add_executable(test_t2_plps tests/t2/test_t2_plps.cpp)   # common PLP, type 2 sub-slices, annex D merge
   target_link_libraries(test_t2_plps PRIVATE dect2core)
   add_test(NAME t2_plps COMMAND test_t2_plps)
@@ -4033,6 +4047,10 @@ if(DECT2_BUILD_TESTS)
   target_include_directories(test_hytera PRIVATE core/include)
   target_link_libraries(test_hytera PRIVATE dect2core)
   add_test(NAME hytera COMMAND test_hytera)
+  add_executable(test_dmr_key tests/dmr/test_dmr_key.cpp app/keys/keys_logic.cpp)
+  target_include_directories(test_dmr_key PRIVATE core/include app/keys)
+  target_link_libraries(test_dmr_key PRIVATE dect2core)
+  add_test(NAME dmr_key COMMAND test_dmr_key)
   add_executable(test_net_crypto tests/voicekeys/test_net_crypto.cpp)
   target_include_directories(test_net_crypto PRIVATE core/include)
   target_link_libraries(test_net_crypto PRIVATE dect2core)
@@ -4324,6 +4342,7 @@ if(DECT2_BUILD_TESTS)
   foreach(m ${DECT2_MODES})
     file(GLOB DECT2_MODE_TESTS CONFIGURE_DEPENDS tests/${m}/test_${m}_*.cpp)
     list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_[a-z0-9]+_proto_rs\\.cpp$")   # built above, only when the Rust crate is
+    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_key\\.cpp$")   # built above, with the app's key list
     foreach(src ${DECT2_MODE_TESTS})
       get_filename_component(stem ${src} NAME_WE)
       add_executable(${stem} ${src})
@@ -4506,11 +4525,14 @@ if(DECT2_BUILD_TESTS)
     set_tests_properties(autodet_tv PROPERTIES LABELS slow TIMEOUT 1200)
     add_test(NAME autodet_tv_quick COMMAND test_autodet_tv --quick)
   endif()
+  if(TEST atv_systems)   # the TV systems before 1950, NTSC on 405 lines and PAL-60: cases of the same program
+    add_test(NAME atv_historic COMMAND test_atv_systems old:)
+  endif()
   # Long-running tests (30 s and more): the quick CI on every push skips them (ctest -LE slow),
   # the full CI runs them nightly and on release tags.
   foreach(t gain overload channel t2_payload dvbt_rx dab_rx atsc3_synth_options
             atv_impair atv_interf atv_engine drm_impair drm_rx drm_smooth drm_mrr adsb_engine ism_rx ism_iot_rx btc_rx
-            protolab_sweep signallab_eval gnss_loops gnss_rates gnss_sweep gnss_rate20 gnss_gap gnss_qzss_sbas gnss_galileo gnss_beidou gnss_glonass gnss_smooth gnss_bench iq_modes sbas_engine)
+            protolab_sweep signallab_eval gnss_loops gnss_rates gnss_sweep gnss_rate20 gnss_gap gnss_qzss_sbas gnss_galileo gnss_beidou gnss_b1c gnss_glonass gnss_smooth gnss_bench iq_modes sbas_engine)
     if(TEST ${t})
       set_tests_properties(${t} PROPERTIES LABELS slow)
     endif()
@@ -4529,7 +4551,7 @@ if(DECT2_BUILD_TESTS)
     set_tests_properties(gnss_glonass_b PROPERTIES ENVIRONMENT GNSS_PART=1 LABELS slow)
   endif()
   # the GNSS tests run for minutes (gnss_beidou ~14 min alone), so give them room under parallel load
-  foreach(t gnss_beidou gnss_galileo gnss_glonass gnss_glonass_b gnss_qzss_sbas gnss_bench)
+  foreach(t gnss_beidou gnss_b1c gnss_galileo gnss_glonass gnss_glonass_b gnss_qzss_sbas gnss_bench)
     if(TEST ${t})
       set_tests_properties(${t} PROPERTIES TIMEOUT 2400)
     endif()
@@ -4754,8 +4776,9 @@ if(DECT2_BUILD_TESTS)
   endforeach()
   # CPU-budget checks that a loaded runner fails (sonde_all_rf: 2.7x real time against a limit of 3 next to a test of 777 s on Windows,
   # run 46026040650; hfdl_speed: 0.33/0.48/0.68 x real time alone, 1.36 at 16 Msps beside other tests, run 46178054008): the timing
-  # tier, two at a time, a failure tried once more
-  foreach(_t sonde_all_rf hfdl_speed)
+  # tier, two at a time, a failure tried once more. specan_stepped and spectran play a radio in real time: beside three other tests on
+  # Windows a retune took 184-195 ms and the sweeps ran out of time (run 51187658973), alone all pass
+  foreach(_t sonde_all_rf hfdl_speed specan_stepped spectran)
     if(TEST ${_t})
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
@@ -4934,6 +4957,7 @@ if(DECT2_BUILD_TESTS)
   # every platform when played faster (CI run 50617904313)
   set(_onair_realtime_tests scan_handover acars_engine mesh_engine iono_engine multitone_engine zwave_engine sarsat_engine engine_mode_switch_stall
       iridium_engine ais_engine pskdsp_engine
+      inmc_engine     # its lock must come within 14 s of signal: played flat out it gets a report only every 4 s of signal (failed at 15.0 s, run 51221713410)
       eczas_engine    # its test signal carries the computer's clock; the test turns pacing off itself (noPace) for the recordings after it
       marine_engine dvbc_engine)   # played faster, the macOS runners fall behind and drop reports and packets (they pass at real time, as in 5.3)
   get_property(_onair_tests DIRECTORY PROPERTY TESTS)

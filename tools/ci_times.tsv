@@ -2208,7 +2208,10 @@ tx_loraaprs	0.5	0.4
 tx_measure	0.9	0.8	
 tx_mux	40.6	48.0	
 tx_netsink	197.0	238.4	
-tx_param_model	522.4	265.0	
+tx_param_model_1	131.0	66.0	
+tx_param_model_2	131.0	66.0	
+tx_param_model_3	131.0	66.0	
+tx_param_model_4	131.0	66.0	
 tx_params	4.2	3.9	
 tx_polish	7.2	10.3	
 tx_quality_a	137.4	64.3	

@@ -6,6 +6,7 @@
 // setCustom() at the rate the app picks for the bandwidth; a frame on a regional Meshtastic slot through setMeshtasticPlan(); the
 // slot frequencies of every region and preset.
 #include "dect2/dsp/gen_util.h"
+#include "dect2/mesh/mesh_channel_url.h"
 #include "dect2/mesh/mesh_lora.h"
 #include "dect2/mesh/mesh_proto.h"
 #include "dect2/mesh/mesh_rx.h"
@@ -92,11 +93,25 @@ int main() {
 
     // every region and preset: a slot inside the region, the 2.4 GHz bandwidths in LORA_24
     const auto regions = meshtasticRegions(), presets = meshtasticPresetNames();
-    CHECK(regions.size() >= 26 && presets.size() == 10, "lists %zu %zu", regions.size(), presets.size());
+    CHECK(regions.size() >= 28 && presets.size() == 14, "lists %zu %zu", regions.size(), presets.size());
     {   // Finnish EU2 setup: SF8, 62.5 kHz, 4/8, centre frequency is the override 869.4312744 MHz
         MeshLoraSettings e;
         CHECK(meshtasticRegionPreset("EU_868", "EdgeFastLow", e) && e.sf == 8 && e.bwHz == 62500.0 && e.cr == 8 && e.freqHz == 869431274.0,
               "EdgeFastLow sf %d bw %.0f cr %d f %.1f", e.sf, e.bwHz, e.cr, e.freqHz);
+    }
+    {   // the European Lite and Narrow regions (#1027): fixed channel plans, own presets only
+        MeshLoraSettings e;
+        CHECK(meshtasticRegionPreset("EU_N_868", "NarrowSlow", e) && e.sf == 8 && e.bwHz == 62500.0 && e.cr == 6 && std::fabs(e.freqHz - 869.44165e6) < 1,
+              "NarrowSlow sf %d bw %.0f cr %d f %.1f", e.sf, e.bwHz, e.cr, e.freqHz);
+        CHECK(meshtasticRegionPreset("EU_868", "NarrowFast", e) && e.sf == 7 && std::fabs(e.freqHz - 869.44165e6) < 1, "NarrowFast in EU_868 %.1f", e.freqHz);
+        for (const char* pn : {"LiteFast", "LiteSlow"}) {
+            CHECK(meshtasticRegionPreset("EU_866", pn, e) && e.bwHz == 125000.0, "%s", pn);
+            const double k = (e.freqHz - 865.7e6) / 600e3;   // 865.7, 866.3, 866.9, 867.5 MHz
+            CHECK(k > -1e-3 && k < 3.001 && std::fabs(k - std::round(k)) < 1e-3, "%s at %.4f MHz", pn, e.freqHz / 1e6);
+        }
+        CHECK(!meshtasticRegionPreset("EU_N_868", "LongFast", e) && !meshtasticRegionPreset("EU_866", "NarrowSlow", e) && !meshtasticRegionPreset("US", "LiteFast", e)
+              && !meshtasticRegionPreset("EU_868", "LiteFast", e), "a region took another region's preset");
+        CHECK(meshtasticPresetToEnum("NarrowSlow") == 13 && meshtasticPresetFromEnum(10) == "LiteFast" && meshtasticRegionFromEnum(32) == "EU_N_868", "channel link numbers");
     }
     for (const char* want : {"EU_433", "EU_868", "US", "ANZ", "IN", "KR", "TW", "RU", "CN", "JP", "NZ_865", "TH", "UA_433", "UA_868", "MY_433", "MY_919",
                              "SG_923", "PH_433", "PH_868", "PH_915", "LORA_24"}) {

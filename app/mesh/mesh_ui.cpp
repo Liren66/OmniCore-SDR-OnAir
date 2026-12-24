@@ -268,10 +268,10 @@ void list(App& a) {
     size_t msgs = 0;
     for (const auto& m : t.messages) msgs += shows(a, m.protocol) ? 1 : 0;
     ImGui::PushTextWrapPos(0);
-    if (lorawanEntry(a)) ImGui::TextDisabled("%zu LoRaWAN devices", t.lorawanDevices.size());
-    else if (stationEntry(a)) ImGui::TextDisabled("%zu stations, %zu messages", sortedStations(a).size(), msgs);
-    else if (subMask(a)) ImGui::TextDisabled("%zu nodes, %zu messages", sortedNodes(a).size(), msgs);
-    else ImGui::TextDisabled("%zu nodes, %zu APRS stations, %zu messages", t.nodes.size(), t.aprsStations.size(), t.messages.size());
+    if (lorawanEntry(a)) ImGui::TextDisabled(tr("%zu LoRaWAN devices"), t.lorawanDevices.size());
+    else if (stationEntry(a)) ImGui::TextDisabled(tr("%zu stations, %zu messages"), sortedStations(a).size(), msgs);
+    else if (subMask(a)) ImGui::TextDisabled(tr("%zu nodes, %zu messages"), sortedNodes(a).size(), msgs);
+    else ImGui::TextDisabled(tr("%zu nodes, %zu APRS stations, %zu messages"), t.nodes.size(), t.aprsStations.size(), t.messages.size());
     ImGui::PopTextWrapPos();
     if (lorawanEntry(a)) lorawanDevices(a, true);
     else if (stationEntry(a)) aprsTable(a, true);
@@ -281,19 +281,19 @@ void list(App& a) {
 void receiver(App& a) {
     const dect2::MeshTelemetry& t = a.rx.mesh;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    if (t.custom) kv("tuned", "%.4f MHz, %.3f Msps, custom LoRa setting", t.tunedHz / 1e6, t.inputRate / 1e6);
-    else kv("tuned", "%.4f MHz, %.3f Msps, %s plan, Meshtastic %s", t.tunedHz / 1e6, t.inputRate / 1e6, t.region == 1 ? "US" : t.region == 2 ? "ANZ" : t.region == 3 ? "ANZ Mid" : "EU", t.mtRegion.c_str());
-    kv("frames", "%llu good, %llu CRC errors, %llu bad headers", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.headerBad);
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    if (t.custom) kv("tuned", N_("%.4f MHz, %.3f Msps, custom LoRa setting"), t.tunedHz / 1e6, t.inputRate / 1e6);
+    else kv("tuned", N_("%.4f MHz, %.3f Msps, %s plan, Meshtastic %s"), t.tunedHz / 1e6, t.inputRate / 1e6, t.region == 1 ? "US" : t.region == 2 ? "ANZ" : t.region == 3 ? "ANZ Mid" : "EU", t.mtRegion.c_str());
+    kv("frames", N_("%llu good, %llu CRC errors, %llu bad headers"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.headerBad);
     kv("preambles", "%llu", (unsigned long long)t.preambles);
     kv("signal time", "%s", clock(t.timeSec).c_str());
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("LoRa settings searched"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("LoRa settings searched")); ImGui::PopTextWrapPos(); }
     if (ImGui::BeginTable("##mdec", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX, ImVec2(0, std::max(60.f * gUi, ImGui::GetContentRegionAvail().y * 0.5f)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, hdrW("Setting", "LoRa APRS EU")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("BW kHz");
-        ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn("Sync"); ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "out of band")); ImGui::TableSetupColumn("Bad", ImGuiTableColumnFlags_WidthFixed, hdrW("Bad", "99999"));
-        ImGui::TableSetupColumn("Last SNR", ImGuiTableColumnFlags_WidthFixed, hdrW("Last SNR", "-12.5"));
+        ImGui::TableSetupColumn(tr("Setting"), ImGuiTableColumnFlags_WidthFixed, hdrW("Setting", "LoRa APRS EU")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("BW kHz"));
+        ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn(tr("Sync")); ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "out of band")); ImGui::TableSetupColumn(tr("Bad"), ImGuiTableColumnFlags_WidthFixed, hdrW("Bad", "99999"));
+        ImGui::TableSetupColumn(tr("Last SNR"), ImGuiTableColumnFlags_WidthFixed, hdrW("Last SNR", "-12.5"));
         ImGui::TableHeadersRow();
         for (const auto& d : t.decoders) {
             if (!d.inBand && d.protocol >= 3) continue;    // the 70 cm list is long: only the channels in the capture
@@ -305,21 +305,21 @@ void receiver(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%.1f", d.bwHz / 1e3);
             ImGui::TableNextColumn(); ImGui::Text("4/%d", d.cr);
             ImGui::TableNextColumn(); ImGui::Text("0x%02X", d.syncWord);
-            ImGui::TableNextColumn(); if (d.inBand) ImGui::Text("%llu", (unsigned long long)d.frames); else ImGui::TextDisabled("out of band");
+            ImGui::TableNextColumn(); if (d.inBand) ImGui::Text("%llu", (unsigned long long)d.frames); else ImGui::TextDisabled(tr("out of band"));
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)(d.crcBad + d.headerBad + d.syncBad));
             ImGui::TableNextColumn(); if (d.frames) ImGui::Text("%.1f", d.lastSnrDb); else ImGui::TextUnformatted("-");
         }
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Packets by type");
+    ImGui::TextDisabled(tr("Packets by type"));
     // at least a few rows: in a short tab the pane scrolls to it instead (it was left a sliver of its header)
     uint64_t cntTotal = 0;
     for (const auto& c : t.counts) cntTotal += c.count;   // 4.0: share and rate columns (docs/WIRING-4.0.md)
     if (ImGui::BeginTable("##mcnt", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
                           ImVec2(0, std::max(ImGui::GetContentRegionAvail().y, 5 * ImGui::GetTextLineHeightWithSpacing())))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, hdrW("Count", "99999"));
+        ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_WidthFixed, hdrW("Count", "99999"));
         ImGui::TableSetupColumn(tr("Share")); ImGui::TableSetupColumn(tr("Per min"));
         ImGui::TableHeadersRow();
         for (const auto& c : t.counts) {
@@ -344,8 +344,8 @@ void panels(App& a) {
     ImGui::BeginGroup();
     captionFit(w1, "Last packets");
     if (ImGui::BeginTable("##mpl", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(w1, plotH))) {
-        ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("SNR");
+        ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn("SNR");
         if (on) {
             for (size_t i = t.packets.size(); i-- > 0;) {
                 const dect2::MeshPacket& p = t.packets[i];
@@ -365,7 +365,7 @@ void panels(App& a) {
     ImGui::BeginGroup();
     captionFit(w2, "Packets by type");
     if (ImGui::BeginTable("##mcn", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(w2, plotH))) {
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("n");
+        ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("n");
         if (on) {
             for (const auto& c : t.counts) {
                 ImGui::TableNextRow();
@@ -397,8 +397,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -422,26 +422,26 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Band plan");
+    ImGui::TextDisabled(tr("Band plan"));
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     int r = effRegion(a);
     if (planCombo(a, "##mreg_t", r, true)) applyRegion(a, r);   // retunes by itself (tuneFreq)
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("EU / US / ANZ: the Meshtastic LongFast channel; MeshCore sits 93 kHz above it in the EU (one capture holds both).\nAPRS / MeshCom: 70 cm LoRa APRS and MeshCom; MeshCom EU at 433.175 MHz also holds LoRa APRS at 433.775 MHz.\nThe frequency box can be changed for other slots: the receiver follows it.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("EU / US / ANZ: the Meshtastic LongFast channel; MeshCore sits 93 kHz above it in the EU (one capture holds both).\nAPRS / MeshCom: 70 cm LoRa APRS and MeshCom; MeshCom EU at 433.175 MHz also holds LoRa APRS at 433.775 MHz.\nThe frequency box can be changed for other slots: the receiver follows it."));
 }
 
 void decoder(App& a, bool&) {
     loadState();
     if (customActive(a)) {
         const State::Custom& c = customOf(a);
-        ImGui::TextDisabled("custom: SF%d %g kHz 4/%d, sync 0x%02X", c.sf, c.bwHz / 1e3, c.cr, c.sync);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A custom LoRa setting is on (Settings tab of the mode).");
+        ImGui::TextDisabled(tr("custom: SF%d %g kHz 4/%d, sync 0x%02X"), c.sf, c.bwHz / 1e3, c.cr, c.sync);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A custom LoRa setting is on (Settings tab of the mode)."));
         return;
     }
     if (const int m = subMask(a)) {   // a protocol entry decodes only its own network
-        if (m == 1) { if (ImGui::Checkbox("all presets", &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also search MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate and LongSlow. Uses more CPU."); }
-        else ImGui::TextDisabled("%s only", curSub(a)->name);
+        if (m == 1) { if (ImGui::Checkbox(tr("all presets"), &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also search MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate and LongSlow. Uses more CPU.")); }
+        else ImGui::TextDisabled(tr("%s only"), curSub(a)->name);
         if (m == 16 && ImGui::IsItemHovered())
-            ImGui::SetTooltip("Every spreading factor (SF7 - SF12) of every channel in the capture at once.\nOnly the headers every gateway receives in the clear; payloads stay encrypted, nothing is decrypted.");
+            ImGui::SetTooltip(tr("Every spreading factor (SF7 - SF12) of every channel in the capture at once.\nOnly the headers every gateway receives in the clear; payloads stay encrypted, nothing is decrypted."));
         return;
     }
     bool mt = (S.protocols & 1) != 0, mc = (S.protocols & 2) != 0, la = (S.protocols & 4) != 0, mm = (S.protocols & 8) != 0, ch = false;
@@ -456,16 +456,16 @@ void decoder(App& a, bool&) {
     bool lw = (S.protocols & 16) != 0;
     sameLineIf(boxW("LoRaWAN"), 8 * gUi);
     if (ImGui::Checkbox("LoRaWAN", &lw)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LoRaWAN headers: one demodulator per channel and spreading factor (much more CPU). Payloads stay encrypted.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LoRaWAN headers: one demodulator per channel and spreading factor (much more CPU). Payloads stay encrypted."));
     if (ch) { S.protocols = (mt ? 1 : 0) | (mc ? 2 : 0) | (la ? 4 : 0) | (mm ? 8 : 0) | (lw ? 16 : 0); plat::prefs().setI("meshProtocols", S.protocols); }
     sameLineIf(boxW("all presets"), 8 * gUi);
-    if (ImGui::Checkbox("all presets", &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also search MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate and LongSlow. Uses more CPU.");
+    if (ImGui::Checkbox(tr("all presets"), &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also search MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate and LongSlow. Uses more CPU."));
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated mesh");
+    ImGui::TextDisabled(tr("simulated mesh"));
     flowNext(); ImGui::SetNextItemWidth(100 * gUi);
     const bool p70 = sc.modeOpt[1] == 2;
     int prot = sc.modeOpt[0] > 0 ? sc.modeOpt[0] : 15;
@@ -482,24 +482,24 @@ void synth(App& a, bool& changed) {
     flowNext(); ImGui::TextDisabled("SNR"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float snr = (float)sc.snrDb;
     if (ImGui::SliderFloat("##msnr", &snr, -20.f, 30.f, "%.0f dB")) { sc.snrDb = snr; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("SNR of the strongest node. The weakest is 20 dB lower unless set otherwise.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("SNR of the strongest node. The weakest is 20 dB lower unless set otherwise."));
     flowNext(); ImGui::TextDisabled("CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3);
     if (ImGui::SliderFloat("##mcfo", &cfo, -25, 25, "%.1f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's frequency error at 869 MHz (a 1 ppm TCXO is off by about 0.9 kHz).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's frequency error at 869 MHz (a 1 ppm TCXO is off by about 0.9 kHz)."));
     if (subMask(a)) return;   // the band follows the entry
     flowNext();
     bool us = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("US plan", &us)) { applyRegion(a, us ? 1 : 0); sc.modeOpt[0] = 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LongFast at 906.875 MHz and MeshCore at 910.525 MHz. MeshCore needs a rate of about 8 Msps to be inside the capture.");
+    if (ImGui::Checkbox(tr("US plan"), &us)) { applyRegion(a, us ? 1 : 0); sc.modeOpt[0] = 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LongFast at 906.875 MHz and MeshCore at 910.525 MHz. MeshCore needs a rate of about 8 Msps to be inside the capture."));
     flowNext();
     bool anz = sc.modeOpt[1] == 5;
-    if (ImGui::Checkbox("ANZ plan", &anz)) { applyRegion(a, anz ? 8 : 0); sc.modeOpt[0] = 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LongFast at 919.875 MHz and MeshCore AU at 915.8 MHz. MeshCore needs a rate of about 10 Msps to be inside the capture.");
+    if (ImGui::Checkbox(tr("ANZ plan"), &anz)) { applyRegion(a, anz ? 8 : 0); sc.modeOpt[0] = 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LongFast at 919.875 MHz and MeshCore AU at 915.8 MHz. MeshCore needs a rate of about 10 Msps to be inside the capture."));
     flowNext();
     bool b70 = p70;
     if (ImGui::Checkbox("70 cm", &b70)) { applyRegion(a, b70 ? 5 : 0); sc.modeOpt[0] = 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LoRa APRS stations on 433.775 MHz and MeshCom nodes on 433.175 MHz (tunes to MeshCom EU, which holds both).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LoRa APRS stations on 433.775 MHz and MeshCom nodes on 433.175 MHz (tunes to MeshCom EU, which holds both)."));
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

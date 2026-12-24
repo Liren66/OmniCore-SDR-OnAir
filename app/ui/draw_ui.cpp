@@ -30,6 +30,7 @@
 #include "dect2/codec/codec_guard.h"
 #include "input_map.h"
 #include "../ext/extension.h"
+#include "../memory/mode_bookmark.h"
 
 bool gIdentifyDev = false;   // --identify
 void sondePredict40FeedFollow();   // app/sonde/sonde_predict_ui.cpp
@@ -41,13 +42,15 @@ static void tickReceiver(App& a) {
     ingestRx(a);
     dabHistory(a);
     fmHistory(a);
-    if (const ModeUi* mu = modeUi(a.family)) if (mu->tick) mu->tick(a);
+    if (const ModeUi* mu = modeUi(a.family)) if (mu->tick) { modeset::Scope ms(a.family); mu->tick(a); }
+    modeSettingsFrame(a);
     sondePredict40FeedFollow();   // in every mode: the radiosonde network feed drops at once when Offline or its switch goes off
     horusListenLeave(a);
     syncAdsbReference(a);
     wideSync(a);
     a.engine.monitor().setMasterVolume(a.volume);
     a.engine.monitor().setMuted(a.muted);   // every frame: the Source panel that configures the monitor is not always drawn
+    if (const auto rc = a.engine.remote()) rc->setAudio(!a.muted, a.volume);   // an OnAir server's sound is played by the client itself: the same two controls
     secondModeTick(a);
     dabScanStep(a);
     fmScanStep(a);
@@ -201,7 +204,7 @@ static void codecNotePopup(ImVec2 disp) {
     ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(trw("Voice codec disabled"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushTextWrapPos(520 * gUi);
-        ImGui::TextUnformatted(note.c_str());
+        ImGui::TextUnformatted(tr(note.c_str()));
         ImGui::PopTextWrapPos();
         if (ImGui::Button(tr("OK"))) { note.clear(); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
@@ -220,7 +223,7 @@ static void crashNotePopup(ImVec2 disp) {
         ImGui::SetNextWindowSizeConstraints(ImVec2(420 * gUi, 0), ImVec2(560 * gUi, 400 * gUi));
         if (ImGui::BeginPopupModal(trw("OnAir SDR crashed"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::PushTextWrapPos(520 * gUi);
-            ImGui::TextUnformatted(gCrashNote.c_str());
+            ImGui::TextUnformatted(tr(gCrashNote.c_str()));
             ImGui::PopTextWrapPos();
             if (ImGui::Button(tr("OK"))) { gCrashNote.clear(); ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
@@ -270,6 +273,7 @@ void drawUI(App& a, ImVec2 disp, bool draw) {
     else drawShell2(a, disp);
     floatingWindows(a, disp);
     commandPalette(a);   // Ctrl+K (ui/command_palette.h)
+    bookmarkDialogs();   // the bookmark dialog opened from the spectrum
     modePicker(a);       // the Mode Browser: M key and the window (ui/mode_picker.cpp)
     crashNotePopup(disp);
     codecNotePopup(disp);

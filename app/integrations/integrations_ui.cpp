@@ -221,9 +221,9 @@ void statusTab() {
     const ig::Stats s = ig::global().stats();
     ImGui::Text("MQTT: %s", s.mqttStatus.empty() ? tr("off") : s.mqttStatus.c_str());
     ImGui::Text("%s %llu, %s %llu", tr("sent"), (unsigned long long)s.mqttSent, tr("failed"), (unsigned long long)s.mqttFailed);
-    ImGui::Text("Webhook: %llu %s, %llu %s", (unsigned long long)s.webhookSent, tr("sent"), (unsigned long long)s.webhookFailed, tr("failed"));
+    ImGui::Text(tr("Webhook: %llu %s, %llu %s"), (unsigned long long)s.webhookSent, tr("sent"), (unsigned long long)s.webhookFailed, tr("failed"));
     ImGui::Text("%s: %llu", tr("Saved messages"), (unsigned long long)s.archiveRecords);
-    ImGui::Text("JSON-lines: %llu %s", (unsigned long long)s.jsonlLines, tr("lines"));
+    ImGui::Text(tr("JSON-lines: %llu %s"), (unsigned long long)s.jsonlLines, tr("lines"));
     ImGui::Text("%s %llu, %s %llu", tr("Dropped (queue full):"), (unsigned long long)s.dropped, tr("over the rate limit:"), (unsigned long long)s.rateDropped);
     ImGui::Separator();
     ImGui::TextWrapped("%s", tr("The password and tokens are stored in the integrations folder of your data folder (readable by you only). They are never put into a log, a message or this window. Nothing is sent to the OnAir SDR map by this window."));

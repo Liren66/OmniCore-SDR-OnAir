@@ -11836,6 +11836,9 @@ bool ImGui::BeginItemTooltip()
 float ImGuiTouchRowMin = 0.0f;
 bool ImGuiSliderWheel = true;
 float ImGuiNavCursorThickness = 2.0f;
+unsigned int (*ImGuiFadeHook)(ImGuiID, unsigned int, unsigned int, bool) = NULL;
+float (*ImGuiTurnHook)(ImGuiID, bool, bool) = NULL;
+bool (*ImGuiTabLineHook)(ImGuiID, float*, float*) = NULL;
 void (*ImGuiA11yHook)(ImGuiID id, const char* label, int status_flags) = NULL;
 void (*ImGuiA11yItemHook)(ImGuiID, float, float, float, float) = NULL;
 void (*ImGuiA11yInfoHook)(ImGuiID, const char*, int) = NULL;

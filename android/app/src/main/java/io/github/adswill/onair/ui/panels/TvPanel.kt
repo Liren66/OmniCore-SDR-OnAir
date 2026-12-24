@@ -95,7 +95,7 @@ object TvPanel : ModePanel {
         val st by atv.state.collectAsStateWithLifecycle()
         var full by rememberSaveable { mutableStateOf(false) }
         val info = st.info
-        val ratio = analogAspect(info?.width ?: 0, info?.height ?: 0)
+        val ratio = analogAspect(info?.width ?: 0, info?.height ?: 0, info?.wide == true)
         @Composable fun picture(m: Modifier) {
             Box(m.background(Color.Black), contentAlignment = Alignment.Center) {
                 val b = st.bitmap

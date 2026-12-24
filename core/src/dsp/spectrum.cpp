@@ -3,6 +3,7 @@
 
 #include "dect2/dsp/gpu_fft.h"
 #include "dect2/dsp/gpu_policy.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/dsp/spectrum.h"
 #include "dect2/engine/spec_light.h"
 #include "dect2/dsp/zoom_spectrum.h"
@@ -178,6 +179,22 @@ static bool fastBlock(Worker& w) {
     return true;
 }
 
+namespace {
+// the levels of n floats (a multiple of 8, I Q in turn), in eight lanes: sum of squares, sum, peak
+DECT2_SIMD_BODY void levelsBody(const float* f, size_t n, float* sq, float* sm, float* pk) {
+    float a[8], b[8], c[8];
+    for (int j = 0; j < 8; j++) { a[j] = sq[j]; b[j] = sm[j]; c[j] = pk[j]; }   // locals: the compiler keeps them in registers
+    for (size_t i = 0; i < n; i += 8)
+        for (int j = 0; j < 8; j++) {
+            const float v = f[i + j], m = std::fabs(v);
+            a[j] += v * v; b[j] += v;
+            c[j] = c[j] < m ? m : c[j];
+        }
+    for (int j = 0; j < 8; j++) { sq[j] = a[j]; sm[j] = b[j]; pk[j] = c[j]; }
+}
+DECT2_AVX2_DISPATCH(void, levels, (const float* f, size_t n, float* sq, float* sm, float* pk), (f, n, sq, sm, pk))
+} // namespace
+
 void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
     Impl& s = *p_;
     Worker& w = s.w;
@@ -200,12 +217,7 @@ void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
             const cf32* y = x + p0;
             const float* f = reinterpret_cast<const float*>(y);
             float sq[8] = {}, sm[8] = {}, pk[8] = {};
-            for (size_t i = 0; i < p4 * 2; i += 8)
-                for (int j = 0; j < 8; j++) {
-                    const float v = f[i + j];
-                    sq[j] += v * v; sm[j] += v;
-                    pk[j] = std::max(pk[j], std::fabs(v));
-                }
+            levels(f, p4 * 2, sq, sm, pk);
             for (int j = 0; j < 8; j++) {
                 s.sumSq += sq[j]; (j & 1 ? s.sumQ : s.sumI) += sm[j];
                 s.peak = std::max(s.peak, pk[j]);

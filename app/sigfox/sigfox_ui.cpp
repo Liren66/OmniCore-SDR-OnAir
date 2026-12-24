@@ -30,8 +30,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 154; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.view = (int)std::max(0L, std::min(2L, (long)plat::prefs().getI("sigfoxView", 0)));
 }
 
@@ -56,10 +56,10 @@ const char* kHelp = N_(
     "and is never checked, and payloads are often encrypted by the application, so they are shown as hex.");
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void helpButton() {
@@ -125,7 +125,7 @@ void uplinksView(App& a) {
               (double)m.wallTime);
     }
     resexp::saveButton(x, "sigfox_uplinks", saveNote, "svsfx");
-    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     const float tableH = std::max(110.f * gUi, ImGui::GetContentRegionAvail().y * 0.55f);
     if (ImGui::BeginTable("##sfxlog", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
         ImGui::TableSetupScrollFreeze(0, 1);

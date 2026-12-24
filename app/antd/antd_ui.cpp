@@ -454,7 +454,7 @@ void view3d(float height) {
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) S.dragEnd = -1;
     if (hov && (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle))) { S.pan.x += io.MouseDelta.x; S.pan.y += io.MouseDelta.y; }
     if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { S.zoom = 1; S.pan = ImVec2(0, 0); }
-    if (hov && S.dragEnd < 0) ImGui::SetItemTooltip("Drag: orbit; wheel: zoom; right drag: pan; double click: reset.\nClick a wire to select it, then drag its end circles (Shift: up / down).");
+    if (hov && S.dragEnd < 0) ImGui::SetItemTooltip(tr("Drag: orbit; wheel: zoom; right drag: pan; double click: reset.\nClick a wire to select it, then drag its end circles (Shift: up / down)."));
 }
 
 // ---- inputs ----------------------------------------------------------------------------------------------------------------------------------
@@ -528,21 +528,21 @@ void designTab() {
     }
     if (cur) ImGui::TextWrapped("%s", cur->blurb.c_str());
     if (S.custom) {
-        ImGui::TextColored(pal::warnAmber(), "Hand-edited: the template sliders no longer apply.");
-        if (ImGui::Button("Back to the template")) buildFromTemplate();
+        ImGui::TextColored(pal::warnAmber(), tr("Hand-edited: the template sliders no longer apply."));
+        if (ImGui::Button(tr("Back to the template"))) buildFromTemplate();
         return;
     }
     bool ch = false;
     for (auto& p : S.params) ch |= paramSlider(p);
     if (ch) buildFromTemplate();
     if (!S.note.empty()) ImGui::TextDisabled("%s", S.note.c_str());
-    if (ImGui::Button("Defaults")) chooseTemplate(S.tpl, true);
+    if (ImGui::Button(tr("Defaults"))) chooseTemplate(S.tpl, true);
     ImGui::SameLine();
     if (cur && !cur->trim.empty()) {
         ImGui::BeginDisabled(S.opt.busy);
-        if (ImGui::Button("Trim to resonance")) startTrim();
+        if (ImGui::Button(tr("Trim to resonance"))) startTrim();
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the main dimension until the feed reactance is zero at the selected frequency");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Move the main dimension until the feed reactance is zero at the selected frequency"));
     }
     if (S.opt.isTrim) {
         std::lock_guard<std::mutex> lk(S.opt.mu);
@@ -553,7 +553,7 @@ void designTab() {
 
 void wiresTab() {
     ad::Model& m = S.model;
-    ImGui::Checkbox("Snap", &S.snap); ImGui::SameLine();
+    ImGui::Checkbox(tr("Snap"), &S.snap); ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     double g = S.u.len(S.gridM);
     if (ImGui::InputDouble(S.u.sys ? "grid (ft)" : "grid (m)", &g, 0, 0, "%.3f")) S.gridM = std::max(1e-4, S.u.lenIn(g));
@@ -561,7 +561,7 @@ void wiresTab() {
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 26 * gUi);
         ImGui::TableSetupColumn(S.u.sys ? "length ft" : "length m");
         ImGui::TableSetupColumn(S.u.sys ? "radius in" : "radius mm");
-        ImGui::TableSetupColumn("segs");
+        ImGui::TableSetupColumn(tr("segs"));
         ImGui::TableHeadersRow();
         for (int i = 0; i < (int)m.wires.size(); ++i) {
             ImGui::TableNextRow();
@@ -571,14 +571,14 @@ void wiresTab() {
             ImGui::TableNextColumn(); ImGui::Text("%.4f", S.u.len(ad::wireLength(m.wires[i])));
             ImGui::TableNextColumn(); ImGui::Text("%.3f", S.u.rad(m.wires[i].radius));
             ImGui::TableNextColumn();
-            if (m.wires[i].segments > 0) ImGui::Text("%d", m.wires[i].segments); else ImGui::TextDisabled("auto");
+            if (m.wires[i].segments > 0) ImGui::Text("%d", m.wires[i].segments); else ImGui::TextDisabled(tr("auto"));
         }
         ImGui::EndTable();
     }
     bool ch = false;
     if (S.selWire >= 0 && S.selWire < (int)m.wires.size()) {
         ad::Wire& w = m.wires[S.selWire];
-        ImGui::Text("Wire %d", S.selWire + 1);
+        ImGui::Text(tr("Wire %d"), S.selWire + 1);
         ImGui::PushID(S.selWire);
         double* v[6] = {&w.a.x, &w.a.y, &w.a.z, &w.b.x, &w.b.y, &w.b.z};
         const char* lb[6] = {"x1", "y1", "z1", "x2", "y2", "z2"};
@@ -604,21 +604,21 @@ void wiresTab() {
         if (ImGui::InputDouble(S.u.sys ? "radius (in)" : "radius (mm)", &rr, 0, 0, "%.3f")) { w.radius = std::max(1e-6, S.u.radIn(rr)); ch = true; }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(70 * gUi);
-        if (ImGui::InputInt("segments (0 auto)", &w.segments)) { w.segments = std::max(0, std::min(2000, w.segments)); ch = true; }
+        if (ImGui::InputInt(tr("segments (0 auto)"), &w.segments)) { w.segments = std::max(0, std::min(2000, w.segments)); ch = true; }
         const char* mats[] = {"perfect", "copper", "aluminium", "brass", "steel"};
         const double sig[] = {0, 5.8e7, 3.5e7, 1.5e7, 1.0e6};
         int mi = 0;
         for (int k = 1; k < 5; ++k) if (std::fabs(w.conductivity - sig[k]) < 1) mi = k;
         ImGui::SetNextItemWidth(120 * gUi);
-        if (ImGui::Combo("conductor", &mi, mats, 5)) { w.conductivity = sig[mi]; ch = true; }
+        if (ImGui::Combo(tr("conductor"), &mi, mats, 5)) { w.conductivity = sig[mi]; ch = true; }
         ImGui::PopID();
-        if (ImGui::Button("Feed here")) {
+        if (ImGui::Button(tr("Feed here"))) {
             m.sources.clear(); ad::Source s; s.wire = S.selWire; s.pos = 0.5; m.sources.push_back(s); ch = true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Add load")) { ad::Load l; l.wire = S.selWire; m.loads.push_back(l); ch = true; }
+        if (ImGui::Button(tr("Add load"))) { ad::Load l; l.wire = S.selWire; m.loads.push_back(l); ch = true; }
         ImGui::SameLine();
-        if (ImGui::Button("Delete wire")) {
+        if (ImGui::Button(tr("Delete wire"))) {
             const int d = S.selWire;
             m.wires.erase(m.wires.begin() + d);
             auto fix = [&](int& wi) { if (wi == d) wi = -1; else if (wi > d) --wi; };
@@ -637,14 +637,14 @@ void wiresTab() {
         ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::InputDouble(S.u.sys ? "radius (in)##n" : "radius (mm)##n", &rr, 0, 0, "%.3f")) S.nw[6] = std::max(1e-6, S.u.radIn(rr));
         ImGui::SameLine();
-        if (ImGui::Button("Add")) {
+        if (ImGui::Button(tr("Add"))) {
             ad::Wire w; w.a = Vec3(S.nw[0], S.nw[1], S.nw[2]); w.b = Vec3(S.nw[3], S.nw[4], S.nw[5]); w.radius = S.nw[6];
             if (ad::wireLength(w) > 0) { m.wires.push_back(w); S.selWire = (int)m.wires.size() - 1; ch = true; }
             else S.msg = "a wire needs two different ends";
         }
         if (S.selWire >= 0 && S.selWire < (int)m.wires.size()) {
             ImGui::SameLine();
-            if (ImGui::Button("From the selected end")) {
+            if (ImGui::Button(tr("From the selected end"))) {
                 const ad::Wire& s = m.wires[S.selWire];
                 S.nw[0] = s.b.x; S.nw[1] = s.b.y; S.nw[2] = s.b.z;
                 S.nw[3] = s.b.x + (s.b.x - s.a.x); S.nw[4] = s.b.y + (s.b.y - s.a.y); S.nw[5] = s.b.z + (s.b.z - s.a.z); S.nw[6] = s.radius;
@@ -653,24 +653,24 @@ void wiresTab() {
     }
     if (typo::collapsingHeader("Move, mirror, array")) {
         lenInput("dx##mv", &S.moveBy[0]); ImGui::SameLine(); lenInput("dy##mv", &S.moveBy[1]); ImGui::SameLine(); lenInput("dz##mv", &S.moveBy[2]);
-        if (ImGui::Button("Move all")) { ad::translate(m, Vec3(S.moveBy[0], S.moveBy[1], S.moveBy[2])); ch = true; }
+        if (ImGui::Button(tr("Move all"))) { ad::translate(m, Vec3(S.moveBy[0], S.moveBy[1], S.moveBy[2])); ch = true; }
         ImGui::SameLine();
-        if (ImGui::Button("Move selected") && S.selWire >= 0 && S.selWire < (int)m.wires.size()) {
+        if (ImGui::Button(tr("Move selected")) && S.selWire >= 0 && S.selWire < (int)m.wires.size()) {
             m.wires[S.selWire].a = m.wires[S.selWire].a + Vec3(S.moveBy[0], S.moveBy[1], S.moveBy[2]);
             m.wires[S.selWire].b = m.wires[S.selWire].b + Vec3(S.moveBy[0], S.moveBy[1], S.moveBy[2]);
             ch = true;
         }
-        if (ImGui::Button("Mirror copy in x")) { ad::mirror(m, 0); ch = true; } ImGui::SameLine();
-        if (ImGui::Button("in y")) { ad::mirror(m, 1); ch = true; } ImGui::SameLine();
-        if (ImGui::Button("in z")) { ad::mirror(m, 2); ch = true; }
-        if (ImGui::Button("Rotate 90 deg about z")) { ad::rotateZ(m, 90); ch = true; }
+        if (ImGui::Button(tr("Mirror copy in x"))) { ad::mirror(m, 0); ch = true; } ImGui::SameLine();
+        if (ImGui::Button(tr("in y"))) { ad::mirror(m, 1); ch = true; } ImGui::SameLine();
+        if (ImGui::Button(tr("in z"))) { ad::mirror(m, 2); ch = true; }
+        if (ImGui::Button(tr("Rotate 90 deg about z"))) { ad::rotateZ(m, 90); ch = true; }
         lenInput("step x##ar", &S.arrStep[0]); ImGui::SameLine(); lenInput("y##ar", &S.arrStep[1]); ImGui::SameLine(); lenInput("z##ar", &S.arrStep[2]);
         ImGui::SetNextItemWidth(80 * gUi);
-        ImGui::InputInt("copies", &S.arrN); S.arrN = std::max(1, std::min(64, S.arrN));
+        ImGui::InputInt(tr("copies"), &S.arrN); S.arrN = std::max(1, std::min(64, S.arrN));
         ImGui::SameLine();
-        if (ImGui::Button("Array the selected") && S.selWire >= 0) { ad::arrayCopy(m, {S.selWire}, S.arrN, Vec3(S.arrStep[0], S.arrStep[1], S.arrStep[2])); ch = true; }
+        if (ImGui::Button(tr("Array the selected")) && S.selWire >= 0) { ad::arrayCopy(m, {S.selWire}, S.arrN, Vec3(S.arrStep[0], S.arrStep[1], S.arrStep[2])); ch = true; }
         ImGui::SameLine();
-        if (ImGui::Button("Array all")) {
+        if (ImGui::Button(tr("Array all"))) {
             std::vector<int> all; for (int i = 0; i < (int)m.wires.size(); ++i) all.push_back(i);
             ad::arrayCopy(m, all, S.arrN, Vec3(S.arrStep[0], S.arrStep[1], S.arrStep[2])); ch = true;
         }
@@ -680,15 +680,15 @@ void wiresTab() {
         for (size_t i = 0; i < m.sources.size(); ++i) {
             ad::Source& s = m.sources[i];
             ImGui::PushID((int)i);
-            if (s.line >= 0) ImGui::Text("Feed %d: drives line %d", (int)i + 1, s.line + 1);
+            if (s.line >= 0) ImGui::Text(tr("Feed %d: drives line %d"), (int)i + 1, s.line + 1);
             else {
                 int w = s.wire + 1;
                 ImGui::SetNextItemWidth(70 * gUi);
-                if (ImGui::InputInt("wire##s", &w)) { s.wire = std::min(nwires, std::max(1, w)) - 1; ch = true; }
+                if (ImGui::InputInt(tr("wire##s"), &w)) { s.wire = std::min(nwires, std::max(1, w)) - 1; ch = true; }
                 ImGui::SameLine();
                 float pos = (float)s.pos;
                 ImGui::SetNextItemWidth(110 * gUi);
-                if (ImGui::SliderFloat("along##s", &pos, 0, 1, "%.3f")) { s.pos = pos; ch = true; }
+                if (ImGui::SliderFloat(tr("along##s"), &pos, 0, 1, "%.3f")) { s.pos = pos; ch = true; }
             }
             ImGui::SameLine();
             double mag = std::abs(s.volts), ph = std::arg(s.volts) * 180 / ad::kPi;
@@ -705,17 +705,17 @@ void wiresTab() {
             if (ImGui::SmallButton("x")) { m.sources.erase(m.sources.begin() + i); ch = true; ImGui::PopID(); break; }
             ImGui::PopID();
         }
-        if (ImGui::SmallButton("+ feed") && nwires > 0) { ad::Source s; s.wire = std::max(0, S.selWire); m.sources.push_back(s); ch = true; }
+        if (ImGui::SmallButton(tr("+ feed")) && nwires > 0) { ad::Source s; s.wire = std::max(0, S.selWire); m.sources.push_back(s); ch = true; }
         for (size_t i = 0; i < m.loads.size(); ++i) {
             ad::Load& l = m.loads[i];
             ImGui::PushID(1000 + (int)i);
             int w = l.wire + 1;
             ImGui::SetNextItemWidth(70 * gUi);
-            if (ImGui::InputInt("wire##l", &w)) { l.wire = std::min(nwires, std::max(1, w)) - 1; ch = true; }
+            if (ImGui::InputInt(tr("wire##l"), &w)) { l.wire = std::min(nwires, std::max(1, w)) - 1; ch = true; }
             ImGui::SameLine();
             float pos = (float)l.pos;
             ImGui::SetNextItemWidth(90 * gUi);
-            if (ImGui::SliderFloat("along##l", &pos, 0, 1, "%.3f")) { l.pos = pos; ch = true; }
+            if (ImGui::SliderFloat(tr("along##l"), &pos, 0, 1, "%.3f")) { l.pos = pos; ch = true; }
             ImGui::SameLine();
             int t = (int)l.type;
             const char* tn[] = {"R + jX", "series RLC", "parallel RLC"};
@@ -738,14 +738,14 @@ void wiresTab() {
         for (size_t i = 0; i < m.lines.size(); ++i) {
             ad::TLine& t = m.lines[i];
             ImGui::PushID(2000 + (int)i);
-            ImGui::Text("Line %d: wire %d at %.2f to %s", (int)i + 1, t.wire1 + 1, t.pos1, [&] {
+            ImGui::Text(tr("Line %d: wire %d at %.2f to %s"), (int)i + 1, t.wire1 + 1, t.pos1, [&] {
                 for (const auto& s : m.sources) if (s.line == (int)i) return std::string("the feed");
                 char b[48]; std::snprintf(b, sizeof b, "wire %d at %.2f", t.wire2 + 1, t.pos2); return std::string(b);
             }().c_str());
             ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble("Z0##t", &t.z0, 0, 0, "%.0f");
             ImGui::SameLine(); ch |= lenInput("length##t", &t.length, 0);
             ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ch |= ImGui::InputDouble("VF##t", &t.vf, 0, 0, "%.2f");
-            ImGui::SameLine(); ch |= ImGui::Checkbox("crossed##t", &t.crossed);
+            ImGui::SameLine(); ch |= ImGui::Checkbox(tr("crossed##t"), &t.crossed);
             t.vf = std::min(1.0, std::max(0.05, t.vf)); t.z0 = std::max(1.0, t.z0);
             ImGui::PopID();
         }
@@ -755,7 +755,7 @@ void wiresTab() {
 
 void optimiseTab() {
     Opt& o = S.opt;
-    if (S.custom) { ImGui::TextWrapped("The optimiser varies a template's parameters. This model was edited by hand: go back to a template to optimise."); return; }
+    if (S.custom) { ImGui::TextWrapped(tr("The optimiser varies a template's parameters. This model was edited by hand: go back to a template to optimise.")); return; }
     if (o.vary.size() != S.params.size()) {
         o.vary.assign(S.params.size(), 0); o.lo.clear(); o.hi.clear();
         for (const auto& p : S.params) {
@@ -766,7 +766,7 @@ void optimiseTab() {
             for (size_t i = 0; i < S.params.size(); ++i) if (S.params[i].key == t->trim) o.vary[i] = 1;
     }
     if (!o.goalInit) { o.goalInit = true; o.goal.f0Hz = S.f0MHz * 1e6; o.goal.f1Hz = S.f1MHz * 1e6; }
-    ImGui::TextDisabled("Vary (between min and max):");
+    ImGui::TextDisabled(tr("Vary (between min and max):"));
     for (size_t i = 0; i < S.params.size(); ++i) {
         ad::TParam& p = S.params[i];
         ImGui::PushID((int)i);
@@ -776,36 +776,36 @@ void optimiseTab() {
             const bool len = p.kind == ad::PKind::Length;
             double lo = len ? S.u.len(o.lo[i]) : o.lo[i], hi = len ? S.u.len(o.hi[i]) : o.hi[i];
             ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
-            if (ImGui::InputDouble("min", &lo, 0, 0, "%.4g")) o.lo[i] = std::max(p.lo, len ? S.u.lenIn(lo) : lo);
+            if (ImGui::InputDouble(tr("min"), &lo, 0, 0, "%.4g")) o.lo[i] = std::max(p.lo, len ? S.u.lenIn(lo) : lo);
             ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
-            if (ImGui::InputDouble("max", &hi, 0, 0, "%.4g")) o.hi[i] = std::min(p.hi, len ? S.u.lenIn(hi) : hi);
+            if (ImGui::InputDouble(tr("max"), &hi, 0, 0, "%.4g")) o.hi[i] = std::min(p.hi, len ? S.u.lenIn(hi) : hi);
         }
         ImGui::PopID();
     }
     ImGui::Separator();
-    ImGui::TextDisabled("Goals:");
+    ImGui::TextDisabled(tr("Goals:"));
     double a = o.goal.f0Hz / 1e6, b = o.goal.f1Hz / 1e6;
     ImGui::SetNextItemWidth(90 * gUi);
-    if (ImGui::InputDouble("from MHz", &a, 0, 0, "%.4f")) o.goal.f0Hz = a * 1e6;
+    if (ImGui::InputDouble(tr("from MHz"), &a, 0, 0, "%.4f")) o.goal.f0Hz = a * 1e6;
     ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
-    if (ImGui::InputDouble("to MHz", &b, 0, 0, "%.4f")) o.goal.f1Hz = b * 1e6;
+    if (ImGui::InputDouble(tr("to MHz"), &b, 0, 0, "%.4f")) o.goal.f1Hz = b * 1e6;
     ImGui::SameLine();
-    if (ImGui::SmallButton("= sweep")) { o.goal.f0Hz = S.f0MHz * 1e6; o.goal.f1Hz = S.f1MHz * 1e6; }
-    ImGui::SetNextItemWidth(60 * gUi); ImGui::InputInt("points", &o.goal.points); o.goal.points = std::max(1, std::min(9, o.goal.points));
-    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("SWR below", &o.goal.swrTarget, 0, 0, "%.2f");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble("weight##sw", &o.goal.swrWeight, 0, 0, "%.1f");
-    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("gain dBi", &o.goal.gainTarget, 0, 0, "%.1f");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble("weight##g", &o.goal.gainWeight, 0, 0, "%.1f");
+    if (ImGui::SmallButton(tr("= sweep"))) { o.goal.f0Hz = S.f0MHz * 1e6; o.goal.f1Hz = S.f1MHz * 1e6; }
+    ImGui::SetNextItemWidth(60 * gUi); ImGui::InputInt(tr("points"), &o.goal.points); o.goal.points = std::max(1, std::min(9, o.goal.points));
+    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble(tr("SWR below"), &o.goal.swrTarget, 0, 0, "%.2f");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble(tr("weight##sw"), &o.goal.swrWeight, 0, 0, "%.1f");
+    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble(tr("gain dBi"), &o.goal.gainTarget, 0, 0, "%.1f");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble(tr("weight##g"), &o.goal.gainWeight, 0, 0, "%.1f");
     ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("F/B dB", &o.goal.fbTarget, 0, 0, "%.1f");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble("weight##fb", &o.goal.fbWeight, 0, 0, "%.1f");
-    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("at elevation (deg)", &o.goal.elevationDeg, 0, 0, "%.0f");
-    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputInt("max solves", &o.maxEvals); o.maxEvals = std::max(10, std::min(5000, o.maxEvals));
-    ImGui::TextDisabled("Gain and F/B are toward +x (phi 0), where the directional templates point.");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ImGui::InputDouble(tr("weight##fb"), &o.goal.fbWeight, 0, 0, "%.1f");
+    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble(tr("at elevation (deg)"), &o.goal.elevationDeg, 0, 0, "%.0f");
+    ImGui::SetNextItemWidth(80 * gUi); ImGui::InputInt(tr("max solves"), &o.maxEvals); o.maxEvals = std::max(10, std::min(5000, o.maxEvals));
+    ImGui::TextDisabled(tr("Gain and F/B are toward +x (phi 0), where the directional templates point."));
     if (o.busy && !o.isTrim) {
-        if (ImGui::Button("Stop")) o.stop = true;
+        if (ImGui::Button(tr("Stop"))) o.stop = true;
     } else {
         ImGui::BeginDisabled(o.busy);
-        if (ImGui::Button("Optimise")) {
+        if (ImGui::Button(tr("Optimise"))) {
             std::vector<ad::OptVar> vars;
             for (size_t i = 0; i < S.params.size(); ++i) if (o.vary[i]) vars.push_back({S.params[i].key, o.lo[i], o.hi[i]});
             if (vars.empty()) S.msg = "tick at least one parameter to vary";
@@ -844,7 +844,7 @@ void optimiseTab() {
         std::lock_guard<std::mutex> lk(o.mu);
         if (o.haveResult && !o.busy) {
             ImGui::SameLine();
-            if (ImGui::Button("Apply the result")) { S.params = o.res.params; buildFromTemplate(); o.haveResult = false; }
+            if (ImGui::Button(tr("Apply the result"))) { S.params = o.res.params; buildFromTemplate(); o.haveResult = false; }
         }
         ImGui::BeginChild("##optlog", ImVec2(-1, 120 * gUi), ImGuiChildFlags_Borders);
         ImGui::TextUnformatted(o.log.c_str());
@@ -861,8 +861,8 @@ std::string safeName(std::string s) {
 
 void filesTab() {
     ImGui::SetNextItemWidth(-80 * gUi);
-    if (ImGui::InputText("name", S.name, sizeof S.name)) S.model.name = S.name;
-    if (ImGui::Button("Open NEC deck...")) {
+    if (ImGui::InputText(tr("name"), S.name, sizeof S.name)) S.model.name = S.name;
+    if (ImGui::Button(tr("Open NEC deck..."))) {
         const std::string p = openFileDialog();
         std::string t, err;
         ad::Model m; double f0 = 0, f1 = 0; int nf = 0;
@@ -879,45 +879,45 @@ void filesTab() {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Save NEC deck...")) {
+    if (ImGui::Button(tr("Save NEC deck..."))) {
         const std::string p = saveFileDialog((safeName(S.name) + ".nec").c_str());
         if (!p.empty()) S.msg = writeText(p, ad::writeNec(S.model, S.f0MHz * 1e6, S.f1MHz * 1e6, S.nPts)) ? "saved " + p : "could not write " + p;
     }
-    ImGui::TextDisabled("NEC-2 cards: GW GA GH GS GM GE GN EX LD TL FR (other cards are not read).");
+    ImGui::TextDisabled(tr("NEC-2 cards: GW GA GH GS GM GE GN EX LD TL FR (other cards are not read)."));
     ImGui::Separator();
     std::lock_guard<std::mutex> lk(S.mu);
     const bool have = S.res.valid && S.res.sol.ok;
     ImGui::BeginDisabled(!have);
-    if (ImGui::Button("Export the pattern for Propagation")) {
+    if (ImGui::Button(tr("Export the pattern for Propagation"))) {
         ad::Model m = S.res.m; m.name = S.name;
         const std::string p = antennaDir() + "/" + safeName(S.name) + ".csv";
         S.msg = writeText(p, ad::writePatternCsv(m, S.res.sol, 5, 5)) ? "saved " + p + " (Analyse > Propagation reads this folder)" : "could not write " + p;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The pattern at the selected frequency, 5-degree grid, compass azimuth (+y = north, +x = east); docs/ANTENNA.md");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The pattern at the selected frequency, 5-degree grid, compass azimuth (+y = north, +x = east); docs/ANTENNA.md"));
     ImGui::SameLine();
-    if (ImGui::Button("Pattern as...")) {
+    if (ImGui::Button(tr("Pattern as..."))) {
         const std::string p = saveFileDialog((safeName(S.name) + ".csv").c_str());
         ad::Model m = S.res.m; m.name = S.name;
         if (!p.empty()) S.msg = writeText(p, ad::writePatternCsv(m, S.res.sol, 5, 5)) ? "saved " + p : "could not write " + p;
     }
-    if (ImGui::Button("Sweep table...")) {
+    if (ImGui::Button(tr("Sweep table..."))) {
         const std::string p = saveFileDialog((safeName(S.name) + "-sweep.csv").c_str());
         if (!p.empty()) S.msg = writeText(p, ad::writeSweepCsv(S.res.sweep, S.res.z0)) ? "saved " + p : "could not write " + p;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Currents table...")) {
+    if (ImGui::Button(tr("Currents table..."))) {
         const std::string p = saveFileDialog((safeName(S.name) + "-currents.csv").c_str());
         if (!p.empty()) S.msg = writeText(p, ad::writeCurrentsCsv(S.res.m, S.res.sol)) ? "saved " + p : "could not write " + p;
     }
     ImGui::EndDisabled();
-    ImGui::TextDisabled("Pattern files go to %s", antennaDir().c_str());
+    ImGui::TextDisabled(tr("Pattern files go to %s"), antennaDir().c_str());
 }
 
 // ---- results ---------------------------------------------------------------------------------------------------------------------------------
 void sweepCharts(const Results& r) {
     std::vector<double> f, swr, R, X;
     for (const auto& p : r.sweep) if (p.ok) { f.push_back(p.fHz / 1e6); swr.push_back(std::min(p.swr, 10.0)); R.push_back(p.z.real()); X.push_back(p.z.imag()); }
-    if (f.size() < 2) { ImGui::TextDisabled("no sweep yet"); return; }
+    if (f.size() < 2) { ImGui::TextDisabled(tr("no sweep yet")); return; }
     const float h = std::max(120.f, (ImGui::GetContentRegionAvail().y - 8 * gUi) / 2);
     auto bandMarks = [&] {
         for (const auto& b : ad::bandPresets()) {
@@ -974,33 +974,33 @@ void summary(const Results& r) {
     const bool gnd = r.m.ground.type != ad::GroundType::Free;
     if (ImGui::BeginTable("##sum", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         auto row = [](const char* k, const char* fmt, auto... v) {
-            ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn(); ImGui::Text(fmt, v...);
+            ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn(); ImGui::Text(tr(fmt), v...);
         };
         row("Frequency", "%.4f MHz", r.fHz / 1e6);
-        row("Impedance", "%.2f %+.2fj ohm", z.real(), z.imag());
-        row("SWR", "%.3f against %g ohm (return loss %.1f dB, %.1f %% reflected)", mm.swr, r.z0, mm.returnLossDb, mm.reflectedPct);
+        row(N_("Impedance"), "%.2f %+.2fj ohm", z.real(), z.imag());
+        row("SWR", N_("%.3f against %g ohm (return loss %.1f dB, %.1f %% reflected)"), mm.swr, r.z0, mm.returnLossDb, mm.reflectedPct);
         if (r.sol.srcZ.size() > 1)
-            for (size_t i = 1; i < r.sol.srcZ.size(); ++i) row("  feed", "%d: %.2f %+.2fj ohm", (int)i + 1, r.sol.srcZ[i].real(), r.sol.srcZ[i].imag());
+            for (size_t i = 1; i < r.sol.srcZ.size(); ++i) row(N_("  feed"), "%d: %.2f %+.2fj ohm", (int)i + 1, r.sol.srcZ[i].real(), r.sol.srcZ[i].imag());
         row("Gain", "%.2f dBi  (%.2f dBd)", f.maxDbi, f.maxDbd);
-        row("Direction", "phi %.0f deg (from +x, counter-clockwise), elevation %.0f deg", f.azMaxDeg, f.elMaxDeg);
-        row("Front to back", "%.1f dB   front to side %.1f dB", f.fbDb, f.fsDb);
-        row("Beamwidth", "%s azimuth, %s elevation", f.bwAzDeg >= 359 ? "omni" : (std::to_string((int)std::lround(f.bwAzDeg)) + " deg").c_str(),
+        row("Direction", N_("phi %.0f deg (from +x, counter-clockwise), elevation %.0f deg"), f.azMaxDeg, f.elMaxDeg);
+        row(N_("Front to back"), N_("%.1f dB   front to side %.1f dB"), f.fbDb, f.fsDb);
+        row(N_("Beamwidth"), N_("%s azimuth, %s elevation"), f.bwAzDeg >= 359 ? "omni" : (std::to_string((int)std::lround(f.bwAzDeg)) + " deg").c_str(),
             f.bwElDeg >= 179 ? "wide" : (std::to_string((int)std::lround(f.bwElDeg)) + " deg").c_str());
-        if (gnd) row("Take-off angle", "%.0f deg", f.takeoffDeg);
-        row("Efficiency", "%.1f %%%s", 100 * r.pat.efficiency, gnd && r.m.ground.type == ad::GroundType::Real ? " (ground loss included)" : "");
-        row("Directivity", "%.2f dBi", r.pat.directivityDbi);
-        if (r.sol.pLoss > 0) row("Loss in loads / wires", "%.1f %% of the input", 100 * r.sol.pLoss / std::max(r.sol.pIn, 1e-30));
-        row("Model", "%d wires, %d segments, %d unknowns; %.0f ms", (int)r.m.wires.size(), (int)r.sol.mesh.segs.size(), (int)r.sol.mesh.basis.size(), r.ms);
-        if (r.haveConv) row("Convergence", "%s: %.2f %% change from %d to %d segments", r.conv.converged ? "converged" : "NOT converged", r.conv.changePct, r.conv.n1, r.conv.n2);
+        if (gnd) row(N_("Take-off angle"), "%.0f deg", f.takeoffDeg);
+        row(N_("Efficiency"), "%.1f %%%s", 100 * r.pat.efficiency, gnd && r.m.ground.type == ad::GroundType::Real ? " (ground loss included)" : "");
+        row(N_("Directivity"), "%.2f dBi", r.pat.directivityDbi);
+        if (r.sol.pLoss > 0) row(N_("Loss in loads / wires"), N_("%.1f %% of the input"), 100 * r.sol.pLoss / std::max(r.sol.pIn, 1e-30));
+        row("Model", N_("%d wires, %d segments, %d unknowns; %.0f ms"), (int)r.m.wires.size(), (int)r.sol.mesh.segs.size(), (int)r.sol.mesh.basis.size(), r.ms);
+        if (r.haveConv) row(N_("Convergence"), N_("%s: %.2f %% change from %d to %d segments"), r.conv.converged ? "converged" : "NOT converged", r.conv.changePct, r.conv.n1, r.conv.n2);
         ImGui::EndTable();
     }
-    if (ImGui::SmallButton("Check convergence")) { S.wantConv = true; touch(false); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solve again with twice the segments: below 2 %% change the segmentation is fine");
+    if (ImGui::SmallButton(tr("Check convergence"))) { S.wantConv = true; touch(false); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Solve again with twice the segments: below 2 %% change the segmentation is fine"));
     for (const auto& w : r.warn) ImGui::TextColored(pal::warnAmber(), "%s", w.c_str());
 }
 
 void currentsChart(const Results& r) {
-    if (!r.sol.ok || r.sol.segI.empty()) { ImGui::TextDisabled("no currents"); return; }
+    if (!r.sol.ok || r.sol.segI.empty()) { ImGui::TextDisabled(tr("no currents")); return; }
     std::vector<double> x, mag, ph;
     for (size_t i = 0; i < r.sol.segI.size(); ++i) {
         const cd I = 0.5 * (r.sol.segI[i].ia + r.sol.segI[i].ib);
@@ -1033,15 +1033,15 @@ void topBar() {
     bool ch = false;
     ImGui::SetNextItemWidth(110 * gUi);
     double d = S.designMHz;
-    if (ImGui::InputDouble("design MHz", &d, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue) && d > 0.001 && d < 100000) {
+    if (ImGui::InputDouble(tr("design MHz"), &d, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue) && d > 0.001 && d < 100000) {
         S.designMHz = d; rangeFor(d); S.fSelMHz = d;
         if (!S.custom) { S.params = ad::templateParams(S.tpl, d * 1e6); S.opt.vary.clear(); buildFromTemplate(); }
         else touch();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Press Enter: the template's dimensions are worked out again for this frequency");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Press Enter: the template's dimensions are worked out again for this frequency"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::BeginCombo("##band", "band...")) {
+    if (ImGui::BeginCombo("##band", tr("band..."))) {
         for (const auto& b : ad::bandPresets())
             if (ImGui::Selectable(b.name)) {
                 S.f0MHz = b.f0 / 1e6; S.f1MHz = b.f1 / 1e6; S.fSelMHz = 0.5 * (S.f0MHz + S.f1MHz);
@@ -1054,12 +1054,12 @@ void topBar() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(90 * gUi); ch |= ImGui::InputDouble("from", &S.f0MHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ch |= ImGui::InputDouble("to", &S.f1MHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetNextItemWidth(90 * gUi); ch |= ImGui::InputDouble(tr("from"), &S.f0MHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ch |= ImGui::InputDouble(tr("to"), &S.f1MHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi);
-    if (ImGui::InputInt("points", &S.nPts, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) { S.nPts = std::max(2, std::min(401, S.nPts)); ch = true; }
+    if (ImGui::InputInt(tr("points"), &S.nPts, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) { S.nPts = std::max(2, std::min(401, S.nPts)); ch = true; }
     ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
-    if (ImGui::InputDouble("at MHz", &S.fSelMHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue)) touch(false);
+    if (ImGui::InputDouble(tr("at MHz"), &S.fSelMHz, 0, 0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue)) touch(false);
     // second row: ground, reference impedance, units
     int gt = (int)S.ground.type;
     const char* gn[] = {"Free space", "Perfect ground", "Real ground"};
@@ -1073,7 +1073,7 @@ void topBar() {
         static const struct { const char* n; double er, s; } kG[] = {{"sea water", 80, 5}, {"fresh water", 80, 0.001}, {"wet ground", 30, 0.02},
                                                                      {"average ground", 13, 0.005}, {"poor / dry ground", 5, 0.001}, {"city / rock", 3, 0.0001}};
         ImGui::SetNextItemWidth(140 * gUi);
-        if (ImGui::BeginCombo("##gtype", "ground type...")) {
+        if (ImGui::BeginCombo("##gtype", tr("ground type..."))) {
             for (const auto& g : kG) if (ImGui::Selectable(g.n)) { S.ground.epsr = g.er; S.ground.sigma = g.s; ch = true; }
             ImGui::EndCombo();
         }
@@ -1082,14 +1082,14 @@ void topBar() {
         S.ground.epsr = std::max(1.0, S.ground.epsr); S.ground.sigma = std::max(0.0, S.ground.sigma);
     }
     ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi);
-    if (ImGui::InputDouble("ohm ref.", &S.z0, 0, 0, "%.0f")) { S.z0 = std::max(1.0, S.z0); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reference impedance of the SWR (50 coax, 75 TV, 200 / 450 / 2450 with a balun or transformer)");
+    if (ImGui::InputDouble(tr("ohm ref."), &S.z0, 0, 0, "%.0f")) { S.z0 = std::max(1.0, S.z0); ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The reference impedance of the SWR (50 coax, 75 TV, 200 / 450 / 2450 with a balun or transformer)"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     const char* un[] = {"metric", "imperial"};
     ImGui::Combo("##units", &S.u.sys, un, 2);
-    ImGui::SameLine(); ch |= ImGui::Checkbox("gain in sweep", &S.sweepGain);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also the best gain and front to back at every sweep point (slower)");
+    ImGui::SameLine(); ch |= ImGui::Checkbox(tr("gain in sweep"), &S.sweepGain);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also the best gain and front to back at every sweep point (slower)"));
     if (ch) touch();
 }
 
@@ -1102,40 +1102,40 @@ void antennaDesignerWindow(App& a) {
     }
     load();
     firstWindowSize(1180 * gUi, 820 * gUi);
-    if (!ImGui::Begin("Antenna designer", &a.antdOpen)) { ImGui::End(); return; }
+    if (!ImGui::Begin(trw("Antenna designer"), &a.antdOpen)) { ImGui::End(); return; }
     topBar();
     schedule();
     const float leftW = 400 * gUi;
     ImGui::BeginChild("##antleft", ImVec2(leftW, 0), ImGuiChildFlags_ResizeX);
     if (ImGui::BeginTabBar("##antl")) {
-        if (ImGui::BeginTabItem("Design")) { designTab(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Wires")) { wiresTab(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Optimise")) { optimiseTab(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Calculators")) {
+        if (ImGui::BeginTabItem(trw("Design"))) { designTab(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Wires"))) { wiresTab(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Optimise"))) { optimiseTab(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Calculators"))) {
             double f0 = 0, f1 = 0; bool picked = false;
             antdui::calculatorsTab(S.fSelMHz, S.z0, S.u, &f0, &f1, &picked);
             if (picked) { S.f0MHz = f0; S.f1MHz = f1; S.fSelMHz = 0.5 * (f0 + f1); touch(); }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Files")) { filesTab(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Files"))) { filesTab(); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     if (!S.msg.empty()) ImGui::TextWrapped("%s", S.msg.c_str());
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##antright", ImVec2(0, 0));
-    ImGui::Checkbox("pattern", &S.showPat); ImGui::SameLine(); ImGui::Checkbox("currents", &S.showCur); ImGui::SameLine();
-    ImGui::Checkbox("segments", &S.showSeg); ImGui::SameLine(); ImGui::Checkbox("grid", &S.showGrid);
+    ImGui::Checkbox(tr("pattern"), &S.showPat); ImGui::SameLine(); ImGui::Checkbox(tr("currents"), &S.showCur); ImGui::SameLine();
+    ImGui::Checkbox(tr("segments"), &S.showSeg); ImGui::SameLine(); ImGui::Checkbox(tr("grid"), &S.showGrid);
     ImGui::SameLine();
-    if (S.busy) ImGui::TextDisabled("solving..."); else if (S.dirty) ImGui::TextDisabled("..."); else ImGui::TextDisabled(" ");
+    if (S.busy) ImGui::TextDisabled(tr("solving...")); else if (S.dirty) ImGui::TextDisabled("..."); else ImGui::TextDisabled(" ");
     const float viewH = std::max(220.f, ImGui::GetContentRegionAvail().y * 0.48f);
     view3d(viewH);
     if (ImGui::BeginTabBar("##antr")) {
         std::lock_guard<std::mutex> lk(S.mu);   // the worker only takes it to hand over a finished result
         const Results& r = S.res;
-        if (ImGui::BeginTabItem("Summary")) { if (r.valid) summary(r); else ImGui::TextDisabled("computing..."); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("SWR / impedance")) { sweepCharts(r); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Pattern")) {
+        if (ImGui::BeginTabItem(trw("Summary"))) { if (r.valid) summary(r); else ImGui::TextDisabled(tr("computing...")); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("SWR / impedance"))) { sweepCharts(r); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Pattern"))) {
             if (r.valid && r.sol.ok) {
                 const float s = std::min(ImGui::GetContentRegionAvail().x / 2 - 10 * gUi, ImGui::GetContentRegionAvail().y - 30 * gUi);
                 char t[96];
@@ -1145,10 +1145,10 @@ void antennaDesignerWindow(App& a) {
                 std::snprintf(t, sizeof t, "Elevation toward phi %.0f deg", r.fig.azMaxDeg);
                 const bool gnd = r.m.ground.type != ad::GroundType::Free;
                 antdui::polarPlot("el", r.el, 1, !gnd, false, std::max(160.f, s), t, r.fig.elMaxDeg);
-            } else ImGui::TextDisabled("no pattern yet");
+            } else ImGui::TextDisabled(tr("no pattern yet"));
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Currents")) { currentsChart(r); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(trw("Currents"))) { currentsChart(r); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     ImGui::EndChild();

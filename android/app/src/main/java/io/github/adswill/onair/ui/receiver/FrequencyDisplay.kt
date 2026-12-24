@@ -33,6 +33,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.adswill.onair.CheckRow
 import io.github.adswill.onair.Dropdown
 import io.github.adswill.onair.Label
 import io.github.adswill.onair.LocalPalette
@@ -45,6 +46,9 @@ import io.github.adswill.onair.TextBox
 import io.github.adswill.onair.TypeScale
 import io.github.adswill.onair.ui.nav.DeepLink
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToLong
 
 /** The steps of the − and + buttons (Hz); 0 = automatic, from the mode's channel. */
@@ -59,6 +63,19 @@ fun autoStepHz(channelHz: Double): Double {
 
 /** [hz] moved to the nearest whole multiple of [stepHz] (a tap on the spectrum with "Tap tunes in steps", #993); [stepHz] 0 leaves it free. */
 fun snapToStep(hz: Double, stepHz: Double): Double = if (stepHz > 0 && hz.isFinite()) Math.round(hz / stepHz) * stepHz else hz
+
+/**
+ * Where the − ([dir] -1) and + ([dir] 1) buttons go from [hz]. [aligned] ("Tap tunes in steps", #1023): the next whole multiple of [stepHz], so a
+ * dial left between two steps by a drag comes back onto them; otherwise one step from where the dial is (PMR446 and other channel plans that do
+ * not start at a multiple of their step need that).
+ */
+fun stepFrom(hz: Double, stepHz: Double, dir: Int, aligned: Boolean): Double {
+    if (!aligned || stepHz <= 0 || !hz.isFinite()) return hz + dir * stepHz
+    val n = hz / stepHz
+    val near = Math.round(n).toDouble()
+    val from = if (abs(n - near) * stepHz < 0.5) near else if (dir > 0) floor(n) else ceil(n)   // half a hertz off counts as on the step
+    return (from + dir) * stepHz
+}
 
 fun stepText(hz: Double): String = when {
     hz >= 1e6 -> String.format(Locale.US, "%.0f MHz", hz / 1e6)
@@ -90,7 +107,7 @@ fun freqSpoken(mhz: Double): String = String.format(Locale.US, "%.6f", mhz).trim
 @Composable
 fun FrequencyDisplay(
     freqMhz: Double, stepHz: Double, autoStep: Double, onTune: (Double) -> Unit, onStepHz: (Double) -> Unit,
-    modifier: Modifier = Modifier, maxSize: Int = TypeScale.HERO,
+    modifier: Modifier = Modifier, maxSize: Int = TypeScale.HERO, aligned: Boolean = false, onAligned: (Boolean) -> Unit = {},
 ) {
     val p = LocalPalette.current
     var editing by remember { mutableStateOf(false) }
@@ -111,15 +128,15 @@ fun FrequencyDisplay(
                 Text(stringResource(R.string.hz), Modifier.padding(start = 6.dp), color = p.muted, fontFamily = Mono, fontSize = TypeScale.CAPTION.sp, maxLines = 1, softWrap = false)
             }
         }
-        OnAirIconButton(OnAirIcons.Minus, stringResource(R.string.cd_step_down, stepText(step)), framed = false) { onTune(freqMhz - step / 1e6) }
-        OnAirIconButton(OnAirIcons.Plus, stringResource(R.string.cd_step_up, stepText(step)), framed = false) { onTune(freqMhz + step / 1e6) }
+        OnAirIconButton(OnAirIcons.Minus, stringResource(R.string.cd_step_down, stepText(step)), framed = false) { onTune(stepFrom(freqMhz * 1e6, step, -1, aligned) / 1e6) }
+        OnAirIconButton(OnAirIcons.Plus, stringResource(R.string.cd_step_up, stepText(step)), framed = false) { onTune(stepFrom(freqMhz * 1e6, step, 1, aligned) / 1e6) }
     }
-    if (editing) FrequencyDialog(freqMhz, stepHz, autoStep, onStepHz, onDismiss = { editing = false }) { onTune(it); editing = false }
+    if (editing) FrequencyDialog(freqMhz, stepHz, autoStep, onStepHz, aligned, onAligned, onDismiss = { editing = false }) { onTune(it); editing = false }
 }
 
-/** Type a frequency; below it, the step of the − and + buttons. */
+/** Type a frequency; below it, the step of the − and + buttons and whether taps land on whole steps (#1023). */
 @Composable
-fun FrequencyDialog(freqMhz: Double, stepHz: Double, autoStep: Double, onStepHz: (Double) -> Unit, onDismiss: () -> Unit, onDone: (Double) -> Unit) {
+fun FrequencyDialog(freqMhz: Double, stepHz: Double, autoStep: Double, onStepHz: (Double) -> Unit, aligned: Boolean, onAligned: (Boolean) -> Unit, onDismiss: () -> Unit, onDone: (Double) -> Unit) {
     var text by remember { mutableStateOf(String.format(Locale.US, "%.6f", freqMhz).trimEnd('0').trimEnd('.')) }
     val parsed = DeepLink.parseFreqMhz(text)
     AlertDialog(
@@ -132,6 +149,7 @@ fun FrequencyDialog(freqMhz: Double, stepHz: Double, autoStep: Double, onStepHz:
                 if (parsed == null && text.isNotBlank()) Label(stringResource(R.string.frequency_invalid), color = LocalPalette.current.bad)
                 val names = StepChoices.map { if (it == 0.0) stringResource(R.string.step_auto, stepText(autoStep)) else stepText(it) }
                 Dropdown(names, StepChoices.indexOfFirst { it == stepHz }.coerceAtLeast(0), { onStepHz(StepChoices[it]) }, label = stringResource(R.string.step))
+                CheckRow(stringResource(R.string.tap_steps_setting), aligned, onAligned, help = stringResource(R.string.tap_steps_help))
             }
         },
         confirmButton = { TextButton({ parsed?.let(onDone) }, enabled = parsed != null) { Text(stringResource(R.string.ok)) } },

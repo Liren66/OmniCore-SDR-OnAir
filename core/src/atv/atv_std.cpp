@@ -18,11 +18,11 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
     }
     f = AtvFormat();
     f.sys = sys; f.colour = colour;
-    const bool ntscLines = sys == kAtvM;
-    const bool l405 = sys == kAtvA, l819 = sys == kAtvE;
+    const bool ntscLines = sys == kAtvM || sys == kAtvG60;
+    const bool l405 = sys == kAtvA, l819 = sys == kAtvE, hist = atvSysHistoric(sys);
     const bool positive = atvSysPositive(sys);
-    if ((l405 || l819) && colour != kAtvMono) { DIAG_DEBUG(778107, "The 405-line and 819-line analog TV systems were monochrome only, so colour code %d is refused.", colour); return false; }    // the 405 and 819-line services were monochrome
-    if (colour == kAtvNtsc && positive) { DIAG_DEBUG(532053, "NTSC colour was never sent with positive modulation, so analog TV system %d with NTSC is refused.", sys); return false; }          // NTSC was never sent with positive modulation
+    if ((l819 || hist || (l405 && colour != kAtvNtsc)) && colour != kAtvMono) { DIAG_DEBUG(778107, "The %d-line analog TV systems never had this colour encoding, so colour code %d is refused.", atvSysLines(sys), colour); return false; }
+    if (colour == kAtvNtsc && positive && !l405) { DIAG_DEBUG(532053, "NTSC colour was never sent with positive modulation, so analog TV system %d with NTSC is refused.", sys); return false; }          // NTSC was never sent with positive modulation
     switch (sys) {
     case kAtvB:  f.sysName = "B/G"; f.chanMhz = 7; f.soundSpacingMhz = 5.5; f.videoBwMhz = 5.0; f.vestigialMhz = 0.75; break;
     case kAtvG:  f.sysName = "B/G"; f.chanMhz = 8; f.soundSpacingMhz = 5.5; f.videoBwMhz = 5.0; f.vestigialMhz = 0.75; break;
@@ -38,7 +38,18 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
     case kAtvKp: f.sysName = "K'";  f.chanMhz = 8; f.soundSpacingMhz = 6.5; f.videoBwMhz = 6.0; f.vestigialMhz = 1.25; break;
     case kAtvL:  f.sysName = "L";   f.chanMhz = 8; f.soundSpacingMhz = 6.5; f.videoBwMhz = 6.0; f.vestigialMhz = 1.25; break;
     case kAtvLp: f.sysName = "L'";  f.chanMhz = 8; f.soundSpacingMhz = -6.5; f.videoBwMhz = 6.0; f.vestigialMhz = 1.25; f.visionOffMhz = 6.75; f.mirrored = true; break;
+    case kAtvG60: f.sysName = "B/G"; f.chanMhz = 8; f.soundSpacingMhz = 5.5; f.videoBwMhz = 5.0; f.vestigialMhz = 0.75; break;
+    // before 1950: both sidebands in full (the vestige is as wide as the video), except the 567 lines
+    case kAtvDe441: f.sysName = "Germany"; f.chanMhz = 5; f.soundSpacingMhz = -2.8; f.videoBwMhz = 2.0; f.vestigialMhz = 2.0; f.visionOffMhz = 3.0; f.mirrored = true; break;
+    case kAtvDe375: f.sysName = "Germany"; f.chanMhz = 5; f.soundSpacingMhz = -2.8; f.videoBwMhz = 2.0; f.vestigialMhz = 2.0; f.visionOffMhz = 3.0; f.mirrored = true; break;
+    case kAtvFr441: f.sysName = "France"; f.chanMhz = 7.5; f.soundSpacingMhz = -4.0; f.videoBwMhz = 3.0; f.vestigialMhz = 3.0; f.visionOffMhz = 4.25; f.mirrored = true; break;
+    case kAtvFr455: f.sysName = "France"; f.chanMhz = 7.5; f.soundSpacingMhz = -4.0; f.videoBwMhz = 3.0; f.vestigialMhz = 3.0; f.visionOffMhz = 4.25; f.mirrored = true; break;
+    case kAtvUs441: f.sysName = "USA"; f.chanMhz = 6; f.soundSpacingMhz = 3.25; f.videoBwMhz = 2.5; f.vestigialMhz = 2.5; f.visionOffMhz = 2.6; f.amSound = true; f.soundRelDb = -10; break;
+    case kAtvUs343: f.sysName = "USA"; f.chanMhz = 6; f.soundSpacingMhz = 3.0; f.videoBwMhz = 2.3; f.vestigialMhz = 2.3; f.visionOffMhz = 2.7; f.amSound = true; f.soundRelDb = -10; break;
+    case kAtvSu343: f.sysName = "USSR"; f.chanMhz = 6; f.soundSpacingMhz = 3.0; f.videoBwMhz = 2.3; f.vestigialMhz = 2.3; f.visionOffMhz = 2.7; f.amSound = true; f.soundRelDb = -10; break;
+    case kAtvNl567: f.sysName = "Philips"; f.chanMhz = 6; f.soundSpacingMhz = 4.5; f.videoBwMhz = 4.2; f.vestigialMhz = 0.75; f.soundDevKhz = 25; f.preEmphUs = 75; f.soundRelDb = -10; break;
     }
+    if (f.amSound) { f.preEmphUs = 0; f.soundDevKhz = 0; }
     if (positive) {
         // positive modulation, AM sound without pre-emphasis; the sound carrier 10 dB below the peak vision carrier (Table 3 item 4: 10/1 in L)
         f.positive = true; f.whitePct = 100; f.syncPct = 0; f.blankPct = l819 ? 25 : 30;
@@ -55,6 +66,33 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
         f.broadStart[0] = 6; f.broadStart[1] = 531;                 // first broad pulse: 3 H after the first equalising pulse
         f.picW = 640; f.picH = 480; f.fieldRows = 240;
         f.firstLine[0] = 22; f.firstLine[1] = 285;
+        if (sys == kAtvG60) { f.syncLevel = -3.0 / 7; f.setup = 0; }   // the levels of the 625-line machines that made it
+    } else if (hist) {
+        // The 441 lines of Germany and France: front porch 1.0 us, sync 9.0 us, back porch 6.3 us of the 90.7 us line, 8 broad pulses of 36.3 us and
+        // no equalising pulses, sync : picture 30 : 70. The 375 and 455-line services are these scaled to their line. The American pulses (and
+        // Moscow's, with its American equipment) are the 525-line ones scaled, those of the 567 lines the 625-line ones.
+        f.lines = atvSysLines(sys); f.fieldHz = sys == kAtvUs441 || sys == kAtvUs343 ? 60 : 50;
+        f.lineHz = f.lines * f.fieldHz / 2; f.lineUs = 1e6 / f.lineHz; f.halfLines = 2 * f.lines;
+        const bool american = sys == kAtvUs441 || sys == kAtvUs343 || sys == kAtvSu343;
+        f.setup = 0; f.syncLevel = -3.0 / 7;
+        double first = 0;
+        if (american || sys == kAtvNl567) {
+            const double k = f.lineUs / (american ? 286 / 4.5 : 64.0);
+            f.frontPorchUs = 1.5 * k; f.blankEndUs = (american ? 9.4 : 10.5) * k; f.syncUs = 4.7 * k; f.syncRiseUs = 0.25; f.blankRiseUs = 0.3;
+            f.eqUs = (american ? 2.3 : 2.35) * k; f.broadUs = (american ? 27.1 : 27.3) * k; f.eqPulses = f.broadPulses = american ? 6 : 5;
+            f.broadStart[0] = american ? 6 : 0;
+            f.fieldRows = sys == kAtvUs441 ? 201 : american ? 156 : 261; first = sys == kAtvUs441 ? 20 : american ? 16 : 23;
+        } else {
+            const double k = f.lineUs / (1e6 / 11025);
+            f.frontPorchUs = 1.0 * k; f.syncUs = 9.0 * k; f.blankEndUs = 15.3 * k; f.syncRiseUs = 0.3; f.blankRiseUs = 0.4;
+            f.eqUs = 0; f.broadUs = 36.3 * k; f.eqPulses = 0; f.broadPulses = 8;
+            f.broadStart[0] = 0;
+            f.fieldRows = sys == kAtvDe375 ? 163 : sys == kAtvFr455 ? 197 : 191; first = sys == kAtvDe375 ? 25 : sys == kAtvFr455 ? 31 : 30;
+        }
+        f.activeUs = f.lineUs - f.frontPorchUs - f.blankEndUs;
+        f.broadStart[1] = f.broadStart[0] + f.lines;
+        f.firstLine[0] = (int)first; f.firstLine[1] = (int)first + (f.lines + 1) / 2;
+        f.picH = 2 * f.fieldRows; f.picW = (int)std::lround(f.picH * 4.0 / 3 / 8) * 8;
     } else if (l405) {
         // 405 lines (Table 1 column A): line 98.77 us, blanking 18 us with a front porch of 1.75 us, line sync 9 us; the field sync is a block of
         // 8 broad pulses of 40 us half a line apart with no equalising pulses; sync : picture = 30 : 70 (blanking at 30 % of the carrier)
@@ -96,12 +134,18 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
             f.fscHz = 909.0 / 4 * f.lineHz; f.burstStartUs = 5.3; f.burstCycles = 9; f.burstAmp = 0.2; f.colourName = "PAL-M";
         } else if (sys == kAtvN) {     // Argentine PAL-N: (917/4 + 1/625) fH
             f.fscHz = (917.0 / 4 + 1.0 / 625) * f.lineHz; f.burstStartUs = 5.6; f.burstCycles = 9; f.burstAmp = 3.0 / 14; f.colourName = "PAL-N";
+        } else if (sys == kAtvG60) {   // PAL-60: the subcarrier of 625-line PAL, not tied to the 525-line line rate
+            f.fscHz = 4433618.75; f.burstStartUs = 5.3; f.burstCycles = 10; f.burstAmp = 3.0 / 14; f.colourName = "PAL-60";
         } else {                       // (1135/4 + 1/625) fH = 4 433 618.75 Hz
             f.fscHz = (1135.0 / 4 + 1.0 / 625) * f.lineHz; f.burstStartUs = 5.6; f.burstCycles = 10; f.burstAmp = 3.0 / 14; f.colourName = "PAL";
         }
         f.chromaDelayNs = 170;
     } else if (colour == kAtvNtsc) {
-        if (ntscLines) {               // 455/2 fH = 3 579 545.45 Hz, burst at 180 degrees to the B-Y axis, 9 cycles, 40 IRE p-p
+        if (l405) {                    // 525/2 fH; the length and place of the burst are ours: 7 cycles on the back porch
+            f.fscHz = 525.0 / 2 * f.lineHz; f.burstStartUs = 10.4; f.burstCycles = 7; f.burstAmp = 3.0 / 14; f.colourName = "NTSC";
+        } else if (sys == kAtvG60) {
+            f.fscHz = 4433618.75; f.burstStartUs = 5.3; f.burstCycles = 10; f.burstAmp = 3.0 / 14; f.colourName = "NTSC 4.43";
+        } else if (ntscLines) {               // 455/2 fH = 3 579 545.45 Hz, burst at 180 degrees to the B-Y axis, 9 cycles, 40 IRE p-p
             f.fscHz = 455.0 / 2 * f.lineHz; f.burstStartUs = 5.3; f.burstCycles = 9; f.burstAmp = 0.2; f.colourName = "NTSC";
         } else if (sys == kAtvN) {     // NTSC-N (Paraguay before PAL-N): NTSC on 625 lines with the 3.58 MHz subcarrier of system N
             f.fscHz = (917.0 / 4 + 1.0 / 625) * f.lineHz; f.burstStartUs = 5.6; f.burstCycles = 9; f.burstAmp = 3.0 / 14; f.colourName = "NTSC-N";
@@ -117,7 +161,7 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
     } else {
         f.colourName = "mono";
     }
-    const std::string rate = ntscLines ? "59.94" : "50";
+    const std::string rate = ntscLines ? "59.94" : f.fieldHz > 55 ? "60" : "50";
     const std::string raster = std::to_string(f.lines) + "/" + rate;
     f.name = colour == kAtvMono ? f.sysName + " " + raster + " mono"
            : (f.colourName.compare(0, 4, "PAL-") == 0 || f.colourName.compare(0, 5, "NTSC-") == 0) ? f.colourName + " " + raster   // PAL-M, PAL-N, NTSC-N name the system
@@ -125,12 +169,15 @@ bool atvMakeFormat(int sys, int colour, AtvFormat& f) {
     return true;
 }
 
-bool atvSysPositive(int sys) { return sys == kAtvA || sys == kAtvC || sys == kAtvE || sys == kAtvL || sys == kAtvLp; }
+bool atvSysPositive(int sys) { return sys == kAtvA || sys == kAtvC || sys == kAtvE || sys == kAtvL || sys == kAtvLp || (sys >= kAtvDe441 && sys <= kAtvDe375); }
 
-int atvSysLines(int sys) { return sys == kAtvM ? 525 : sys == kAtvA ? 405 : sys == kAtvE ? 819 : 625; }
+int atvSysLines(int sys) {
+    static const int h[kAtvHistoricCount] = {441, 441, 455, 375, 441, 343, 343, 567};
+    return sys == kAtvM || sys == kAtvG60 ? 525 : sys == kAtvA ? 405 : sys == kAtvE ? 819 : atvSysHistoric(sys) ? h[sys - kAtvDe441] : 625;
+}
 
 int atvDefaultColour(int sys) {
-    return sys == kAtvM ? kAtvNtsc : (sys == kAtvL || sys == kAtvLp || sys == kAtvKp) ? kAtvSecam : (sys == kAtvA || sys == kAtvC || sys == kAtvE) ? kAtvMono : kAtvPal;
+    return sys == kAtvM ? kAtvNtsc : (sys == kAtvL || sys == kAtvLp || sys == kAtvKp) ? kAtvSecam : (sys == kAtvA || sys == kAtvC || sys == kAtvE || atvSysHistoric(sys)) ? kAtvMono : kAtvPal;
 }
 
 int AtvFormat::pulseAt(int h) const {
@@ -155,6 +202,7 @@ bool AtvFormat::burstOnLine(int line) const {
         if (line >= s2 && line <= e2) return false;
         return true;
     }
+    if (lines == 405) return line > 5 && (line < 203 || line > 208);   // A: not around the 8 broad pulses of either field
     if (line >= 522 || line <= 7) return false;       // 11 lines: 522 to 7 and 260 to 270 (Table 2 item 2.17)
     if (line >= 260 && line <= 270) return false;
     return true;

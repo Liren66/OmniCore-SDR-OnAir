@@ -140,10 +140,10 @@ std::string cryptoOf(const dect2::P25Call& c) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void voiceLine() {
@@ -156,9 +156,9 @@ void voiceLine() {
     ImGui::SameLine(0, 10 * gUi);
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("OnAir SDR only receives. It shows what P25 radios send in the clear: talkgroups, unit IDs, the trunking system and,\n"
+        ImGui::SetTooltip(tr("OnAir SDR only receives. It shows what P25 radios send in the clear: talkgroups, unit IDs, the trunking system and,\n"
                           "with your own mbelib, clear voice. Encrypted calls are only reported as encrypted; nothing is decrypted.\n"
-                          "Listening to radio services is regulated in many countries: follow the rules where you live.");
+                          "Listening to radio services is regulated in many countries: follow the rules where you live."));
 }
 
 void nowView(App& a) {
@@ -175,10 +175,10 @@ void nowView(App& a) {
     ImGui::TextColored(n.active ? pal::okGreen() : pal::grey(0.6f), "%s  %s  ->  %s", n.active ? "ON AIR" : "last", dect2::p25Id(n.src).c_str(), dstOfUi(n).c_str());
     ImGui::PopFont();
     kvRow(a, "call", "%s, NAC %03X%s", n.group ? "group" : "unit to unit", n.nac < 0 ? 0 : n.nac, n.lateEntry ? ", joined late" : "");
-    if (n.emergency) { ImGui::TextDisabled("note"); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), "EMERGENCY"); }
+    if (n.emergency) { ImGui::TextDisabled(tr("note")); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), tr("EMERGENCY")); }
     if (n.encrypted) {
-        ImGui::TextDisabled("encryption"); kvColumn(130 * gUi);
-        if (n.decrypt.empty()) ImGui::TextColored(pal::warnAmber(), "%s: no sound (not decrypted)", cryptoOf(n).c_str());
+        ImGui::TextDisabled(tr("encryption")); kvColumn(130 * gUi);
+        if (n.decrypt.empty()) ImGui::TextColored(pal::warnAmber(), tr("%s: no sound (not decrypted)"), cryptoOf(n).c_str());
         else { ImGui::TextUnformatted(cryptoOf(n).c_str()); ImGui::SameLine(); voiceKeysStatus(a, n.decrypt); }   // the key status and the way to the Keys window
     }
     kvRow(a, "duration", "%.1f s, %u voice frames", n.durSec, n.voiceFrames);
@@ -190,7 +190,7 @@ void callsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the calls"); return; }
     const auto& log = a.rx.p25.log;
     if (typo::collapsingHeader(trw("Talkgroup activity"), 0)) d40P25Activity(a.rx.p25);   // 4.0 (app/d40)
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : log) {
             char b[400];
@@ -211,8 +211,8 @@ void callsView(App& a) {
     }
     if (!ImGui::BeginTable("##p25log", 7 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To");
-    ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Length");
+    if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
+    ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
     ImGui::TableHeadersRow();
     auto row = [&](const dect2::P25Call& e, bool on) {
         ImGui::TableNextRow();
@@ -225,37 +225,37 @@ void callsView(App& a) {
         ImGui::TableNextColumn();
         if (e.kind == 1) ImGui::Text("%s  %s", dect2::p25::channelText(e.channel).c_str(), mhz(e.freqHz).c_str()); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
-        if (e.emergency) { ImGui::TextColored(pal::warnAmber(), "EMERGENCY"); ImGui::SameLine(); }
+        if (e.emergency) { ImGui::TextColored(pal::warnAmber(), tr("EMERGENCY")); ImGui::SameLine(); }
         if (e.encrypted) { ImGui::TextColored(pal::warnAmber(), "%s", cryptoOf(e).c_str()); ImGui::SameLine(); }
         ImGui::TextUnformatted(e.kind == 0 ? (e.voice ? "voice played" : "") : e.text.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
         if (ImGui::IsItemHovered() && e.kind == 0)
-            ImGui::SetTooltip("NAC %03X, %u voice frames, %s%s", e.nac < 0 ? 0 : e.nac, e.voiceFrames, e.endSeen ? "ended with a terminator" : "signal lost", e.lateEntry ? ", joined late" : "");
+            ImGui::SetTooltip(tr("NAC %03X, %u voice frames, %s%s"), e.nac < 0 ? 0 : e.nac, e.voiceFrames, e.endSeen ? "ended with a terminator" : "signal lost", e.lateEntry ? ", joined late" : "");
     };
     if (a.rx.p25.now.active) row(a.rx.p25.now, true);
     for (const auto& e : log) row(e, false);
     ImGui::EndTable();
-    if (log.empty() && !a.rx.p25.now.active) ImGui::TextDisabled("nothing heard yet");
+    if (log.empty() && !a.rx.p25.now.active) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void trunkingView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::P25Telemetry& t = a.rx.p25;
     const dect2::P25Site& s = t.site;
-    if (!s.valid) ImGui::TextDisabled("no system information (a trunked control channel sends it; conventional channels do not)");
+    if (!s.valid) ImGui::TextDisabled(tr("no system information (a trunked control channel sends it; conventional channels do not)"));
     else {
-        kvRow(a, "WACN / system", "%05X / %03X", s.wacn < 0 ? 0 : s.wacn, s.sysId < 0 ? 0 : s.sysId);
+        kvRow(a, N_("WACN / system"), "%05X / %03X", s.wacn < 0 ? 0 : s.wacn, s.sysId < 0 ? 0 : s.sysId);
         kvRow(a, "RFSS / site", "%d / %d", s.rfss, s.site);
         kvRow(a, "NAC", "%03X", s.nac < 0 ? 0 : s.nac);
         kvRow(a, "control channel", "%s  %s", dect2::p25::channelText(s.channel).c_str(), mhz(s.freqHz).c_str());
-        kvRow(a, "service class", "0x%02X", s.ssc);
+        kvRow(a, N_("service class"), "0x%02X", s.ssc);
         kvRow(a, "heard", "%s%s", clock(s.wallTime).c_str(), dect2::timefmt::sfx());
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Adjacent sites");
-    if (t.adjacent.empty()) ImGui::TextDisabled("  none heard");
+    ImGui::TextDisabled(tr("Adjacent sites"));
+    if (t.adjacent.empty()) ImGui::TextDisabled(tr("  none heard"));
     else if (ImGui::BeginTable("##p25adj", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("System"); ImGui::TableSetupColumn("RFSS / site"); ImGui::TableSetupColumn("Control channel"); ImGui::TableSetupColumn("Heard");
+        ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("RFSS / site")); ImGui::TableSetupColumn(tr("Control channel")); ImGui::TableSetupColumn(tr("Heard"));
         ImGui::TableHeadersRow();
         for (const auto& j : t.adjacent) {
             ImGui::TableNextRow();
@@ -282,7 +282,7 @@ void trunkingView(App& a) {
         ImGui::TextDisabled("%s (%zu)", tr("Units on this site"), t.affiliations.size());
         ImGui::SameLine();
         resexp::saveButton(x, "p25_units", noteAff, "svp25u");
-        if (!noteAff.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", noteAff.c_str()); }
+        if (!noteAff.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(noteAff.c_str())); }
         if (!t.affiliations.empty() && ImGui::BeginTable("##p25aff", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, 150 * gUi))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Heard"));
@@ -297,12 +297,12 @@ void trunkingView(App& a) {
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Channel identifiers");
+    ImGui::TextDisabled(tr("Channel identifiers"));
     bool any = false;
     for (const auto& r : t.idens) any = any || r.valid;
-    if (!any) ImGui::TextDisabled("  none heard (identifier updates turn channel numbers into frequencies)");
+    if (!any) ImGui::TextDisabled(tr("  none heard (identifier updates turn channel numbers into frequencies)"));
     else if (ImGui::BeginTable("##p25iden", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn("Base"); ImGui::TableSetupColumn("Spacing"); ImGui::TableSetupColumn("Transmit offset"); ImGui::TableSetupColumn("Width");
+        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Base")); ImGui::TableSetupColumn(tr("Spacing")); ImGui::TableSetupColumn(tr("Transmit offset")); ImGui::TableSetupColumn(tr("Width"));
         ImGui::TableHeadersRow();
         for (int i = 0; i < 16; i++) {
             const auto& r = t.idens[i];
@@ -322,7 +322,7 @@ void talkgroupView(App& a) {
     tgdirui::section(dect2::TgKind::P25);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const auto& tg = a.rx.p25.talkgroups;
-    if (tg.empty()) { ImGui::TextDisabled("no talkgroups heard yet"); return; }
+    if (tg.empty()) { ImGui::TextDisabled(tr("no talkgroups heard yet")); return; }
     std::vector<dect2::trunk::Controller::TalkgroupRow> conv;
     if (T.on) conv = T.ctl.conversations();   // followed calls and airtime per talkgroup (the call log of the follower)
     {
@@ -338,14 +338,14 @@ void talkgroupView(App& a) {
     }
     if (!ImGui::BeginTable("##p25tg", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Talkgroup"); ImGui::TableSetupColumn("Grants"); ImGui::TableSetupColumn("Calls"); ImGui::TableSetupColumn("Last unit");
-    ImGui::TableSetupColumn("Last channel"); ImGui::TableSetupColumn("Last heard"); ImGui::TableSetupColumn("Followed"); ImGui::TableSetupColumn("Airtime"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Grants")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Last unit"));
+    ImGui::TableSetupColumn(tr("Last channel")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Followed")); ImGui::TableSetupColumn(tr("Airtime")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& g : tg) {
         ImGui::TableNextRow();
         const ImVec4 c = g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(c, "%d", g.tg); ImGui::PopFont();
-        { const std::string nm = tgdirui::nameOf(dect2::TgKind::P25, (uint32_t)g.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextUnformatted(nm.c_str()); } }
+        { const std::string nm = tgdirui::nameOf(dect2::TgKind::P25, (uint32_t)g.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextUnformatted(tr(nm.c_str())); } }
         ImGui::TableNextColumn(); ImGui::Text("%u", g.grants);
         ImGui::TableNextColumn(); ImGui::Text("%u", g.calls);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::p25Id(g.lastSrc).c_str());
@@ -353,12 +353,12 @@ void talkgroupView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextColored(c, "%s", g.active ? "active" : clock(g.lastWall).c_str());
         const dect2::trunk::Controller::TalkgroupRow* cv = nullptr;
         for (const auto& r : conv) if (r.tg == g.tg) { cv = &r; break; }
-        ImGui::TableNextColumn(); if (cv) ImGui::Text("%d of %d", cv->followed, cv->calls); else ImGui::TextDisabled("-");
+        ImGui::TableNextColumn(); if (cv) ImGui::Text(tr("%d of %d"), cv->followed, cv->calls); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); if (cv) ImGui::Text("%.0f s", cv->airSec); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         if (cv && !cv->lastNote.empty()) { ImGui::TextDisabled("%s", cv->lastNote.c_str()); ImGui::SameLine(); }
-        if (g.emergency) { ImGui::TextColored(pal::warnAmber(), "emergency"); ImGui::SameLine(); }
-        if (g.encrypted) ImGui::TextColored(pal::warnAmber(), "encrypted");
+        if (g.emergency) { ImGui::TextColored(pal::warnAmber(), tr("emergency")); ImGui::SameLine(); }
+        if (g.encrypted) ImGui::TextColored(pal::warnAmber(), tr("encrypted"));
     }
     ImGui::EndTable();
 }
@@ -367,9 +367,9 @@ void messageView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages"); return; }
     const auto& ev = a.rx.p25.events;
     ImGui::PushFont(a.mono, 0);
-    for (const auto& s : ev) ImGui::TextUnformatted(s.c_str());
+    for (const auto& s : ev) ImGui::TextUnformatted(tr(s.c_str()));
     ImGui::PopFont();
-    if (ev.empty()) ImGui::TextDisabled("no messages yet");
+    if (ev.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 
@@ -684,12 +684,12 @@ void voicePicker(App& a) {
     const std::vector<App*> all = receiversAll();
     std::string cur = T.voicePick < 0 ? "Off" : T.voicePick == 0 ? "Auto" : "RX " + std::to_string(T.voicePick);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Voice radio");
+    ImGui::TextUnformatted(tr("Voice radio"));
     ImGui::SameLine(0, 8 * gUi);
     ImGui::SetNextItemWidth(130 * gUi);
     if (ImGui::BeginCombo("##voiceradio", cur.c_str())) {
-        if (ImGui::Selectable("Auto", T.voicePick == 0)) T.voicePick = 0;
-        if (ImGui::Selectable("Off", T.voicePick < 0)) T.voicePick = -1;
+        if (ImGui::Selectable(tr("Auto"), T.voicePick == 0)) T.voicePick = 0;
+        if (ImGui::Selectable(tr("Off"), T.voicePick < 0)) T.voicePick = -1;
         for (const App* b : all) {
             if (b == &a) continue;
             char l[96];
@@ -701,20 +701,20 @@ void voicePicker(App& a) {
     ImGui::SameLine(0, 10 * gUi);
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("A second receiver for the voice channel while this one stays on the control channel. When a call is granted on a\n"
+        ImGui::SetTooltip(tr("A second receiver for the voice channel while this one stays on the control channel. When a call is granted on a\n"
                           "frequency outside this receiver's capture, the voice radio (in a P25 mode, Phase 1 or Phase 2) tunes there, plays the\n"
                           "call and goes back to what it was doing. Auto: the first other receiver that runs P25. Off: one radio, as before.\n"
-                          "Calls inside this receiver's capture never need it. Encrypted calls are left at once. See docs/trunking.md.");
-    if (T.voicePick < 0) { ImGui::TextDisabled("one radio: calls outside the capture need a wider capture or the radio retune"); return; }
+                          "Calls inside this receiver's capture never need it. Encrypted calls are left at once. See docs/trunking.md."));
+    if (T.voicePick < 0) { ImGui::TextDisabled(tr("one radio: calls outside the capture need a wider capture or the radio retune")); return; }
     if (T.voiceRx) {
         const App* b = receiverById(T.voiceRx);
         if (T.rm.call) {
             const dect2::trunk::CallRecord* r = T.ctl.log.byId(T.rm.call);
-            ImGui::TextColored(pal::okGreen(), "RX %d is on talkgroup %d at %s", T.voiceRx, r ? r->tg : 0, r ? mhz(r->freqHz).c_str() : "-");
-        } else ImGui::TextDisabled("RX %d is the voice radio (idle%s)", T.voiceRx, b && b->family == 180 ? ", Phase 2" : "");
+            ImGui::TextColored(pal::okGreen(), tr("RX %d is on talkgroup %d at %s"), T.voiceRx, r ? r->tg : 0, r ? mhz(r->freqHz).c_str() : "-");
+        } else ImGui::TextDisabled(tr("RX %d is the voice radio (idle%s)"), T.voiceRx, b && b->family == 180 ? ", Phase 2" : "");
         return;
     }
-    ImGui::TextDisabled("no voice radio: %s", T.voiceWhy.c_str());
+    ImGui::TextDisabled(tr("no voice radio: %s"), T.voiceWhy.c_str());
     // one click to make a second receiver ready: a receiver that is open but not in a P25 mode or not running
     for (App* b : all) {
         if (b == &a || (T.voicePick > 0 && b->rxId != T.voicePick) || (b->engine.running() && p25Family(*b))) continue;
@@ -729,15 +729,15 @@ void followView(App& a) {
     using namespace dect2::trunk;
     const bool otherOwns = T.on && T.owner && T.owner != a.rxId;
     if (otherOwns) ImGui::BeginDisabled();
-    if (ImGui::Checkbox("Follow calls", &T.on)) T.owner = T.on ? a.rxId : 0;
+    if (ImGui::Checkbox(tr("Follow calls"), &T.on)) T.owner = T.on ? a.rxId : 0;
     if (otherOwns) ImGui::EndDisabled();
-    if (otherOwns) { ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("RX %d is following (this receiver is its voice radio)", T.owner); }
+    if (otherOwns) { ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled(tr("RX %d is following (this receiver is its voice radio)"), T.owner); }
     ImGui::SameLine(0, 10 * gUi);
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Follows the voice grants of a P25 control channel. Inside a wide capture every channel is decoded and the sound moves to the call you should hear;\n"
+        ImGui::SetTooltip(tr("Follows the voice grants of a P25 control channel. Inside a wide capture every channel is decoded and the sound moves to the call you should hear;\n"
                           "outside it the one radio leaves the control channel for the call and comes back. Encrypted calls are logged as encrypted and never followed.\n"
-                          "Sound needs your own mbelib; the talkgroups and the call log work without it. See docs/trunking.md.");
+                          "Sound needs your own mbelib; the talkgroups and the call log work without it. See docs/trunking.md."));
     if (!T.on) { ImGui::TextDisabled("%s", live(a) ? "off: the control channel is only decoded, nothing is followed" : "start the receiver first"); }
     const double now = nowSec();
     const ControllerStatus st = T.ctl.status(now);
@@ -746,30 +746,30 @@ void followView(App& a) {
     kvRow(a, "control channel", "%llu good, %llu bad (%.0f %% ok), %u calls on air, %llu not followed",
           (unsigned long long)st.tsbkGood, (unsigned long long)st.tsbkBad, st.crcOkPct, (unsigned)st.activeCalls, (unsigned long long)st.missed);
     const SiteInfo& si = T.ctl.sys.site();
-    if (T.tsbkGap) kvRow(a, "missed", "%llu control messages were not read in time (the screen stalled)", (unsigned long long)T.tsbkGap);
+    if (T.tsbkGap) kvRow(a, N_("missed"), "%llu control messages were not read in time (the screen stalled)", (unsigned long long)T.tsbkGap);
     if (si.valid) kvRow(a, "site", "WACN %05X system %03X RFSS %d site %d NAC %03X", si.wacn < 0 ? 0 : si.wacn, si.sysId < 0 ? 0 : si.sysId, si.rfss, si.site, si.nac < 0 ? 0 : si.nac);
     if (T.p2Call) {
         const dect2::P25p2Telemetry& p = T.p2Second ? a.second.rx.p25p2 : a.rx.p25p2;
         kvRow(a, "Phase 2", "slot %d %s, descrambler %05X / %03X / %03X, ESS %llu ok, %llu voice frames", T.p2Slot + 1, T.p2Second ? "(second mode)" : "(radio on the channel)",
               p.wacn, p.sysId, p.colorCode, (unsigned long long)p.essOk, (unsigned long long)p.voiceFrames);
     }
-    if (a.wideFollow) ImGui::TextDisabled("calls inside the capture get a decoder when they are granted (up to %d Phase 1 at once, one Phase 2 as the second mode); outside it the radio leaves the control channel for them", T.ctl.follower.config().maxSlices);
-    else if (wideActive(a)) ImGui::TextDisabled("whole span: every carrier in the capture is decoded, the sound moves to the followed call (up to %d at once)", T.ctl.follower.config().maxSlices);
-    else ImGui::TextDisabled("single channel: the radio leaves the control channel for each call");
+    if (a.wideFollow) ImGui::TextDisabled(tr("calls inside the capture get a decoder when they are granted (up to %d Phase 1 at once, one Phase 2 as the second mode); outside it the radio leaves the control channel for them"), T.ctl.follower.config().maxSlices);
+    else if (wideActive(a)) ImGui::TextDisabled(tr("whole span: every carrier in the capture is decoded, the sound moves to the followed call (up to %d at once)"), T.ctl.follower.config().maxSlices);
+    else ImGui::TextDisabled(tr("single channel: the radio leaves the control channel for each call"));
     trunk1::section(a);
     FollowConfig fc = T.ctl.follower.config();
-    ImGui::SetNextItemWidth(110 * gUi); bool ch = ImGui::SliderInt("simultaneous calls", &fc.maxSlices, 1, 8);
-    ImGui::SameLine(0, 10 * gUi); ImGui::SetNextItemWidth(110 * gUi); ch |= ImGui::SliderFloat("hang time s", &S.hang, 0.5f, 6.f, "%.1f");
+    ImGui::SetNextItemWidth(110 * gUi); bool ch = ImGui::SliderInt(tr("simultaneous calls"), &fc.maxSlices, 1, 8);
+    ImGui::SameLine(0, 10 * gUi); ImGui::SetNextItemWidth(110 * gUi); ch |= ImGui::SliderFloat(tr("hang time s"), &S.hang, 0.5f, 6.f, "%.1f");
     fc.hangSec = S.hang;
-    ch |= ImGui::Checkbox("retune the radio", &fc.allowRetune);
+    ch |= ImGui::Checkbox(tr("retune the radio"), &fc.allowRetune);
     ImGui::SameLine(0, 10 * gUi);
-    ch |= ImGui::Checkbox("Phase 2 calls", &fc.followPhase2);
+    ch |= ImGui::Checkbox(tr("Phase 2 calls"), &fc.followPhase2);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Follow P25 Phase 2 (TDMA) voice grants: the Phase 2 receiver decodes the granted slot, descrambled with the site's\n"
-                          "WACN, system and NAC from this control channel. Inside a wide capture one Phase 2 call at a time runs as the second mode.");
+        ImGui::SetTooltip(tr("Follow P25 Phase 2 (TDMA) voice grants: the Phase 2 receiver decodes the granted slot, descrambled with the site's\n"
+                          "WACN, system and NAC from this control channel. Inside a wide capture one Phase 2 call at a time runs as the second mode."));
     ImGui::SameLine(0, 10 * gUi);
     bool so = T.ctl.tgs.scanOnly();
-    if (ImGui::Checkbox("scan list only", &so)) T.ctl.tgs.setScanOnly(so);
+    if (ImGui::Checkbox(tr("scan list only"), &so)) T.ctl.tgs.setScanOnly(so);
     ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("%s", tr("Demodulator"));
     ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(150 * gUi);
     const char* const demodNames[] = {tr("Auto"), tr("C4FM"), tr("Simulcast (LSM)")};
@@ -793,11 +793,11 @@ void followView(App& a) {
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Now talking");
+    ImGui::TextDisabled(tr("Now talking"));
     const auto nt = T.ctl.nowTalking();
-    if (nt.empty()) ImGui::TextDisabled("  nobody");
+    if (nt.empty()) ImGui::TextDisabled(tr("  nobody"));
     else if (ImGui::BeginTable("##tnow", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Talkgroup"); ImGui::TableSetupColumn("Name"); ImGui::TableSetupColumn("Unit"); ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const CallRecord* r : nt) {
             const TgEntry* e = T.ctl.tgs.find(r->tg);
@@ -807,24 +807,24 @@ void followView(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%d", r->src);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(mhz(r->freqHz).c_str());
             ImGui::TableNextColumn();
-            if (r->encrypted) ImGui::TextColored(pal::warnAmber(), "encrypted: not followed");
-            else if (r->followed) ImGui::TextColored(pal::okGreen(), "following");
+            if (r->encrypted) ImGui::TextColored(pal::warnAmber(), tr("encrypted: not followed"));
+            else if (r->followed) ImGui::TextColored(pal::okGreen(), tr("following"));
             else ImGui::TextDisabled("%s", r->note.c_str());
         }
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Talkgroup list");
-    if (ImGui::Button("Import CSV")) { const std::string p = openFileDialog(); if (!p.empty()) { tgLoad(p, true); T.dirty = true; } }
+    ImGui::TextDisabled(tr("Talkgroup list"));
+    if (ImGui::Button(tr("Import CSV"))) { const std::string p = openFileDialog(); if (!p.empty()) { tgLoad(p, true); T.dirty = true; } }
     ImGui::SameLine();
-    if (ImGui::Button("Export CSV")) { const std::string p = saveFileDialog("talkgroups.csv"); if (!p.empty()) tgSave(p); }
+    if (ImGui::Button(tr("Export CSV"))) { const std::string p = saveFileDialog("talkgroups.csv"); if (!p.empty()) tgSave(p); }
     ImGui::SameLine();
-    if (ImGui::Button("Add heard")) { for (const auto& g : a.rx.p25.talkgroups) T.ctl.tgs.upsert(g.tg); T.dirty = true; }
+    if (ImGui::Button(tr("Add heard"))) { for (const auto& g : a.rx.p25.talkgroups) T.ctl.tgs.upsert(g.tg); T.dirty = true; }
     if (!T.status.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", T.status.c_str()); }
     if (ImGui::BeginTable("##ttg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, 170 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Talkgroup"); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Listen"); ImGui::TableSetupColumn("Lockout");
-        ImGui::TableSetupColumn("Priority"); ImGui::TableSetupColumn("Tag");
+        ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Listen")); ImGui::TableSetupColumn(tr("Lockout"));
+        ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Tag"));
         ImGui::TableHeadersRow();
         std::vector<TgEntry>& v = const_cast<std::vector<TgEntry>&>(T.ctl.tgs.entries());
         for (TgEntry& e : v) {
@@ -841,12 +841,12 @@ void followView(App& a) {
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Call log");
-    if (ImGui::Button("Export log CSV")) { const std::string p = saveFileDialog("call_log.csv"); if (!p.empty()) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << T.ctl.log.exportCsv(&T.ctl.tgs); } }
+    ImGui::TextDisabled(tr("Call log"));
+    if (ImGui::Button(tr("Export log CSV"))) { const std::string p = saveFileDialog("call_log.csv"); if (!p.empty()) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << T.ctl.log.exportCsv(&T.ctl.tgs); } }
     if (ImGui::BeginTable("##tlog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(120.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Talkgroup"); ImGui::TableSetupColumn("Unit"); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Channel");
-        ImGui::TableSetupColumn("Encrypted"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Channel"));
+        ImGui::TableSetupColumn(tr("Encrypted")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         const auto& rs = T.ctl.log.records();
         for (size_t i = rs.size(); i-- > 0;) {
@@ -905,13 +905,13 @@ void list(App& a) {
     if (resultsClearButton("p25")) a.engine.clearResults(52);   // also the whole-span receivers
     const auto& tg = a.rx.p25.talkgroups;
     if (!ImGui::BeginTable("##p25l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("TG"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("TG"); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     const auto& n = a.rx.p25.now;
     if (n.active && !n.group) {
         const ImVec4 c = n.encrypted ? pal::warnAmber() : pal::okGreen();
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(c, "%s", dect2::p25Id(n.src).c_str()); ImGui::PopFont();
-        ImGui::TableNextColumn(); ImGui::TextColored(c, "on air -> %s%s", dstOf(n).c_str(), n.encrypted ? ", encrypted" : "");
+        ImGui::TableNextColumn(); ImGui::TextColored(c, tr("on air -> %s%s"), dstOf(n).c_str(), n.encrypted ? ", encrypted" : "");
     }
     // a running call is encrypted when the follower's record says so (that includes what a Phase 2 voice channel's encryption sync said: grants
     // do not always tell), else when the talkgroup was heard encrypted
@@ -924,8 +924,8 @@ void list(App& a) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(g.active ? on : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%d", g.tg); ImGui::PopFont();
         ImGui::TableNextColumn();
-        if (g.active) ImGui::TextColored(on, "active, unit %s%s", dect2::p25Id(g.lastSrc).c_str(), enc ? ", encrypted" : "");
-        else ImGui::TextDisabled("%s  %u grants, %u calls", clock(g.lastWall).c_str(), g.grants, g.calls);
+        if (g.active) ImGui::TextColored(on, tr("active, unit %s%s"), dect2::p25Id(g.lastSrc).c_str(), enc ? ", encrypted" : "");
+        else ImGui::TextDisabled(tr("%s  %u grants, %u calls"), clock(g.lastWall).c_str(), g.grants, g.calls);
     }
     ImGui::EndTable();
 }
@@ -944,8 +944,8 @@ void receiver(App& a) {
     kvRow(a, "data units", "HDU %llu, LDU1 %llu, LDU2 %llu, TDU %llu, TDULC %llu, PDU %llu", (unsigned long long)t.hdu, (unsigned long long)t.ldu1, (unsigned long long)t.ldu2,
           (unsigned long long)t.tdu, (unsigned long long)t.tdulc, (unsigned long long)t.pdu);
     kvRow(a, "TSBK", "%llu good, %llu failed CRC", (unsigned long long)t.tsbkOk, (unsigned long long)t.tsbkBad);
-    kvRow(a, "link control", "%llu good, %llu failed", (unsigned long long)t.lcOk, (unsigned long long)t.lcBad);
-    kvRow(a, "encryption sync", "%llu good, %llu failed; header %llu good, %llu failed", (unsigned long long)t.esOk, (unsigned long long)t.esBad, (unsigned long long)t.hduOk, (unsigned long long)t.hduBad);
+    kvRow(a, N_("link control"), "%llu good, %llu failed", (unsigned long long)t.lcOk, (unsigned long long)t.lcBad);
+    kvRow(a, N_("encryption sync"), "%llu good, %llu failed; header %llu good, %llu failed", (unsigned long long)t.esOk, (unsigned long long)t.esBad, (unsigned long long)t.hduOk, (unsigned long long)t.hduBad);
     kvRow(a, "voice", "%llu frames, %llu decoded%s, %llu calls joined late", (unsigned long long)t.voiceFrames, (unsigned long long)t.voiceDecoded, t.imbe ? "" : " (mbelib not found: click ? for the file names and folders)",
           (unsigned long long)t.lateEntries);
     if (t.imbe) kvRow(a, "mbelib", "%s", t.imbePath.c_str());
@@ -964,7 +964,7 @@ void status(App& a) {
     lamp("On air", !on ? 0 : a.rx.p25.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::p25Summary(a.rx.p25).c_str()); ImGui::PopFont();
 }
 

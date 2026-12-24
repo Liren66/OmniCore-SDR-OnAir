@@ -307,7 +307,7 @@ void window(App& a) {
             ImGui::TextDisabled("%s", tr("Turn it on in the Server menu."));
         }
     }
-    if (!msg.empty()) { if (msgBad) ImGui::TextColored(pal::warnAmber(), "%s", msg.c_str()); else ImGui::TextDisabled("%s", msg.c_str()); }
+    if (!msg.empty()) { if (msgBad) ImGui::TextColored(pal::warnAmber(), "%s", msg.c_str()); else ImGui::TextDisabled("%s", tr(msg.c_str())); }
     ImGui::Separator();
     ImGui::BeginDisabled(S.busy);
     if (ImGui::Button(tr("Refresh##badges"))) fetchMe(a);

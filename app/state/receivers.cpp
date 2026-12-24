@@ -103,10 +103,10 @@ App* create(int id) {
 }
 
 void drawWarning(App& first) {
-    if (gWarnAsk) { ImGui::OpenPopup("Add receiver##rxwarn"); gWarnAsk = false; }
+    if (gWarnAsk) { ImGui::OpenPopup(trw("Add receiver##rxwarn")); gWarnAsk = false; }
     ImVec2 c = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Add receiver##rxwarn", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (!ImGui::BeginPopupModal(trw("Add receiver##rxwarn"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     static bool dontShow = false;
     ImGui::PushTextWrapPos(430 * gUi);
     ImGui::TextUnformatted(tr("Running several radios at the same time needs a lot of processing power. Performance may limit what is possible: with too many or too fast receivers samples are dropped and decoding gets worse."));
@@ -334,6 +334,22 @@ bool receiverModeBusy(const App& a, std::string* why) {
         return true;
     }
     return false;
+}
+
+// The screen is locked, Remote Desktop is gone or the window is minimised: no frame is drawn, and with it the results were not taken in and
+// nothing went to the map server, so a followed aircraft went stale until the screen was unlocked (#1017). Called outside an ImGui frame and
+// possibly without a usable display: nothing here may draw, open a window or touch a texture (#783), which is why the modes' own ticks wait.
+void receiversBackground(App& first) {
+    gFirst = &first;
+    static double nextT = 0;
+    const double t = glfwGetTime();
+    if (t < nextT) return;
+    nextT = t + 0.25;
+    for (App* r : receiversAll()) {
+        PrefScope ps(r->rxId);
+        ingestRx(*r);
+    }
+    mapSendTick(first, false);
 }
 
 void receiversFrame(App& first, ImVec2 disp) {

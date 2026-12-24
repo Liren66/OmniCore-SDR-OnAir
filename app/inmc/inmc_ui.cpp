@@ -49,8 +49,8 @@ constexpr int kNumSats = (int)(sizeof kSats / sizeof kSats[0]);
 bool live(const App& a) { return a.rx.standard == 18; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.search = plat::prefs().getD("inmcSearch", 1.0) != 0.0;
     const long v = plat::prefs().getI("inmcSat", 0);
     S.sat = v >= 1 && v <= kNumSats ? (int)v : 0;
@@ -89,8 +89,8 @@ void tick(App& a) {
 // ---------------------------------------------------------------- views
 
 void kvLine(const App& a, const char* k, const char* v) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 const dect2::InmcMessage* findMsg(const dect2::InmcTelemetry& t, uint64_t key) {
@@ -99,7 +99,7 @@ const dect2::InmcMessage* findMsg(const dect2::InmcTelemetry& t, uint64_t key) {
 }
 
 void readingPane(const App& a, const dect2::InmcMessage* m) {
-    if (!m) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Click a message to read all of it."); ImGui::PopTextWrapPos(); } return; }
+    if (!m) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Click a message to read all of it.")); ImGui::PopTextWrapPos(); } return; }
     char b[160];
     snprintf(b, sizeof b, "%s, %s", m->rxTime.c_str(), dect2::inmc::priorityName(m->priority)); kvLine(a, "received", b);
     snprintf(b, sizeof b, "%02X  %s", m->serviceCode, m->serviceText.c_str()); kvLine(a, "service", b);
@@ -112,11 +112,11 @@ void readingPane(const App& a, const dect2::InmcMessage* m) {
     snprintf(b, sizeof b, "%s", m->presentation == 6 ? "ITA2" : m->presentation == 7 ? "binary" : m->presentation == 0 ? "IA5" : "other"); kvLine(a, "coding", b);
     if (m->seen > 0) { snprintf(b, sizeof b, "%u time%s complete", m->seen, m->seen == 1 ? "" : "s"); kvLine(a, "heard", b); }
     ImGui::Spacing();
-    ImGui::TextDisabled("Text");
+    ImGui::TextDisabled(tr("Text"));
     ImGui::BeginChild("##inmtext", ImVec2(0, 0), ImGuiChildFlags_Borders);
     ImGui::PushFont(a.mono, 0);
-    if (m->text.empty()) ImGui::TextDisabled("(no text yet)"); else ImGui::TextWrapped("%s", m->text.c_str());
-    if (m->truncated) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("(the rest of this older message was cut to keep the list small)"); ImGui::PopTextWrapPos(); }
+    if (m->text.empty()) ImGui::TextDisabled(tr("(no text yet)")); else ImGui::TextWrapped("%s", m->text.c_str());
+    if (m->truncated) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("(the rest of this older message was cut to keep the list small)")); ImGui::PopTextWrapPos(); }
     ImGui::PopFont();
     ImGui::EndChild();
 }
@@ -124,12 +124,12 @@ void readingPane(const App& a, const dect2::InmcMessage* m) {
 void messageView(App& a) {
     const dect2::InmcTelemetry& t = a.rx.inmc;
     const bool on = live(a);
-    ImGui::TextDisabled("Priority"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Priority")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
     static const char* prios[] = {"all", "safety +", "urgency +", "distress"};
     ImGui::Combo("##inmprio", &S.minPrio, prios, 4);
     ImGui::SameLine(0, 12 * gUi);
-    ImGui::TextDisabled("Service"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Service")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(100 * gUi);
     static const char* kinds[] = {"all", "SafetyNET", "FleetNET"};
     ImGui::Combo("##inmkind", &S.kindFilter, kinds, 3);
@@ -152,8 +152,8 @@ void messageView(App& a) {
     const float listH = std::max(120.f * gUi, H * 0.5f);
     if (ImGui::BeginTable("##inmmsg", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Priority"); ImGui::TableSetupColumn("Service"); ImGui::TableSetupColumn("Area"); ImGui::TableSetupColumn("Ch");
-        ImGui::TableSetupColumn("No."); ImGui::TableSetupColumn("Pkts"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("Area")); ImGui::TableSetupColumn(tr("Ch"));
+        ImGui::TableSetupColumn(tr("No.")); ImGui::TableSetupColumn(tr("Pkts")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         int shown = 0;
         if (on) {
@@ -213,7 +213,7 @@ void mapView(App& a) {
         sl.n++; sl.prio = std::max(sl.prio, m.priority);
         if (!sl.newest) sl.newest = keyOf(m);   // the list is newest first
     }
-    ImGui::TextDisabled("Priority"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Priority")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
     static const char* prios[] = {"all", "safety +", "urgency +", "distress"};
     ImGui::Combo("##inmprio", &S.minPrio, prios, 4);
@@ -248,7 +248,7 @@ void mapView(App& a) {
     if (hit) S.selected = slot[hit].newest;
     dl->PopClipRect();
     if (!on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages on the map"); ImGui::PopTextWrapPos(); }
-    else ImGui::TextDisabled("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message.");
+    else ImGui::TextDisabled(tr("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message."));
     ImGui::BeginChild("##inmmapdet", ImVec2(0, 0));
     readingPane(a, on ? findMsg(t, S.selected) : nullptr);
     ImGui::EndChild();
@@ -257,7 +257,7 @@ void mapView(App& a) {
 void channelView(App& a) {
     const dect2::InmcTelemetry& t = a.rx.inmc;
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the channel"); ImGui::PopTextWrapPos(); } return; }
-    if (ImGui::Button("Clear stations##inmles")) a.engine.inmc().reset();
+    if (ImGui::Button(tr("Clear stations##inmles"))) a.engine.inmc().reset();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Forget the stations (LES) and channels found so far and search the band again. The messages stay.");
     char b[160];
     snprintf(b, sizeof b, "%s, carrier %s, frames %s", stateName(t.state), t.carrierLock ? "locked" : "not locked", t.frameLock ? "in step" : "not found"); kvLine(a, "state", b);
@@ -271,8 +271,8 @@ void channelView(App& a) {
     ImGui::Spacing();
     const float avail = ImGui::GetContentRegionAvail().y;
     if (t.channels.size() > 1 && ImGui::BeginTable("##inmch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(avail * 0.4f, (float)(t.channels.size() + 1) * ImGui::GetTextLineHeightWithSpacing())))) {
-        ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("Eb/N0");
-        ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Msgs"); ImGui::TableSetupColumn("Station", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("Eb/N0");
+        ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& c : t.channels) {
             ImGui::TableNextRow();
@@ -287,10 +287,10 @@ void channelView(App& a) {
         ImGui::EndTable();
         ImGui::Spacing();
     }
-    ImGui::TextDisabled("Packets by type");
+    ImGui::TextDisabled(tr("Packets by type"));
     if (ImGui::BeginTable("##inmpk", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Descriptor"); ImGui::TableSetupColumn("Meaning", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Good"); ImGui::TableSetupColumn("Failed");
+        ImGui::TableSetupColumn(tr("Descriptor")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Failed"));
         ImGui::TableHeadersRow();
         for (int d = 0; d < 256; d++) {
             if (!t.pktOk[d] && !t.pktBad[d]) continue;
@@ -308,7 +308,7 @@ void channelView(App& a) {
 void systemView(const App& a) {
     const dect2::InmcTelemetry& t = a.rx.inmc;
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the system information"); ImGui::PopTextWrapPos(); } return; }
-    if (!t.ncs.valid) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("waiting for a bulletin board packet"); ImGui::PopTextWrapPos(); } return; }
+    if (!t.ncs.valid) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("waiting for a bulletin board packet")); ImGui::PopTextWrapPos(); } return; }
     const dect2::InmcNcsInfo& n = t.ncs;
     char b[200];
     kvLine(a, "ocean region", n.region.c_str());
@@ -321,7 +321,7 @@ void systemView(const App& a) {
     kvLine(a, "status", n.statusText.empty() ? "-" : n.statusText.c_str());
     snprintf(b, sizeof b, "%d", n.randomInterval); kvLine(a, "random interval", b);
     if (n.signallingUplinkMhz > 0) { snprintf(b, sizeof b, "%.4f MHz", n.signallingUplinkMhz); kvLine(a, "signalling uplink", b); }
-    ImGui::TextDisabled("services"); kvColumn(130 * gUi);
+    ImGui::TextDisabled(tr("services")); kvColumn(130 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextWrapped("%s", n.servicesText.empty() ? "-" : n.servicesText.c_str()); ImGui::PopFont();
 }
 
@@ -344,13 +344,13 @@ void panels(App& a) {
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages"); ImGui::PopTextWrapPos(); } return; }
     const float W = ImGui::GetContentRegionAvail().x;
     ImGui::BeginChild("##inmnew", ImVec2(W * 0.64f, 0), ImGuiChildFlags_Borders);
-    if (t.messages.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no message yet: a frame takes 8.64 s and a long message needs several frames"); ImGui::PopTextWrapPos(); }
+    if (t.messages.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no message yet: a frame takes 8.64 s and a long message needs several frames")); ImGui::PopTextWrapPos(); }
     else {
         const dect2::InmcMessage& m = t.messages.front();
         ImGui::PushStyleColor(ImGuiCol_Text, prioColour(m.priority));
         ImGui::Text("%s  %s", dect2::inmc::priorityName(m.priority), m.serviceText.c_str());
         ImGui::PopStyleColor();
-        ImGui::SameLine(); ImGui::TextDisabled("%s%s%s%s, no. %u, %d packet%s%s", m.navarea.c_str(), m.navarea.empty() ? "" : ", ", m.rxTime.c_str(), m.subject.empty() ? "" : (", " + m.subject).c_str(), m.id, m.packets, m.packets == 1 ? "" : "s", m.complete ? "" : ", more to come");
+        ImGui::SameLine(); ImGui::TextDisabled(tr("%s%s%s%s, no. %u, %d packet%s%s"), m.navarea.c_str(), m.navarea.empty() ? "" : ", ", m.rxTime.c_str(), m.subject.empty() ? "" : (", " + m.subject).c_str(), m.id, m.packets, m.packets == 1 ? "" : "s", m.complete ? "" : ", more to come");
         ImGui::PushFont(a.mono, 0);
         ImGui::TextWrapped("%s", m.text.empty() ? "(no text yet)" : m.text.c_str());
         ImGui::PopFont();
@@ -358,7 +358,7 @@ void panels(App& a) {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##inmpkt", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Packets good / failed"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Packets good / failed")); ImGui::PopTextWrapPos(); }
     for (int d = 0; d < 256; d++) {
         if (!t.pktOk[d] && !t.pktBad[d]) continue;
         { ImGui::PushTextWrapPos(0); ImGui::Text("%02X %-22s %u / %u", d, dect2::inmc::descriptorName((uint8_t)d), t.pktOk[d], t.pktBad[d]); ImGui::PopTextWrapPos(); }
@@ -370,10 +370,10 @@ void list(App& a) {
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see messages"); ImGui::PopTextWrapPos(); } return; }
     if (resultsClearButton("inmc")) a.engine.inmc().clearResults();
     const dect2::InmcTelemetry& t = a.rx.inmc;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu in the list, %u seen", t.messages.size(), t.messageCount); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%zu in the list, %u seen"), t.messages.size(), t.messageCount); ImGui::PopTextWrapPos(); }
     if (!ImGui::BeginTable("##inml", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Prio"); ImGui::TableSetupColumn("Service", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Prio")); ImGui::TableSetupColumn(tr("Service"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& m : t.messages) {
         ImGui::TableNextRow();
@@ -408,8 +408,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -434,41 +434,41 @@ void tuner(App& a, bool& retune) {
         const int pick = easeui::preselectSat(a, "inmcSat", lons, kNumSats, S.autoPick);
         if (pick >= 0) { S.sat = pick + 1; a.freqMhz = kSats[pick].mhz; retune = true; }
     }
-    ImGui::TextDisabled("Satellite"); ImGui::SameLine(0, 6 * gUi);
+    ImGui::TextDisabled(tr("Satellite")); ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##icsat", S.sat ? kSats[S.sat - 1].name : "Not chosen (tune by hand)")) {
-        if (ImGui::Selectable("Not chosen (tune by hand)", S.sat == 0)) { S.sat = 0; plat::prefs().setI("inmcSat", 0); savePrefs(a); }
+        if (ImGui::Selectable(tr("Not chosen (tune by hand)"), S.sat == 0)) { S.sat = 0; plat::prefs().setI("inmcSat", 0); savePrefs(a); }
         for (int i = 0; i < kNumSats; i++) {
             if (ImGui::Selectable(kSats[i].name, S.sat == i + 1)) {
                 S.sat = i + 1; plat::prefs().setI("inmcSat", i + 1); savePrefs(a); S.autoPick.undoable = false;
                 a.freqMhz = kSats[i].mhz; retune = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tunes to %.2f MHz.\n%s", kSats[i].mhz, kSats[i].tip);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tunes to %.2f MHz.\n%s"), kSats[i].mhz, kSats[i].tip);
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Optional. Choosing a satellite tunes to its NCS common channel; you can still tune by hand.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Optional. Choosing a satellite tunes to its NCS common channel; you can still tune by hand."));
     if (S.sat && easeui::satPointing(a, kSats[S.sat - 1].lonDeg, S.autoPick)) { S.sat = 0; plat::prefs().setI("inmcSat", 0); savePrefs(a); a.freqMhz = S.autoPick.prevMhz; retune = true; }
-    if (ImGui::Checkbox("find more channels", &S.search)) plat::prefs().setD("inmcSearch", S.search ? 1.0 : 0.0);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Look for other Inmarsat-C channels in the captured band and decode up to three of them at the same time.\nThe channel you tuned to is always decoded.");
+    if (ImGui::Checkbox(tr("find more channels"), &S.search)) plat::prefs().setD("inmcSearch", S.search ? 1.0 : 0.0);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Look for other Inmarsat-C channels in the captured band and decode up to three of them at the same time.\nThe channel you tuned to is always decoded."));
     // the hint only when nothing has come in for a while and no satellite is chosen
     const bool idle = !live(a) || t.messageCount > 0 || t.dataValid;
     if (S.sat != 0 || idle) S.hintSince = -1;
     else if (S.hintSince < 0) S.hintSince = ImGui::GetTime();
     if (S.hintSince >= 0 && ImGui::GetTime() - S.hintSince > 20.0)
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Tip: pick your satellite above so the receiver starts on its channels."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Tip: pick your satellite above so the receiver starts on its channels.")); ImGui::PopTextWrapPos(); }
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated NCS");
+    ImGui::TextDisabled(tr("simulated NCS"));
     flowNext(); ImGui::SetNextItemWidth(150 * gUi);
     float eb = sc.modeVal[0] != 0 ? (float)sc.modeVal[0] : 10.f;
     if (ImGui::SliderFloat("##inmeb", &eb, 2.f, 20.f, "Eb/N0 %.1f dB")) { sc.modeVal[0] = eb; changed = true; }
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int more = std::max(0, std::min(3, sc.modeOpt[3]));
     if (ImGui::SliderInt("##inmmore", &more, 0, 3, "+%d ch.")) { sc.modeOpt[3] = more; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("More channels in the same capture, with their own messages.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("More channels in the same capture, with their own messages."));
     flowNext(); ImGui::SetNextItemWidth(120 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3);
     if (ImGui::SliderFloat("##inmcfo", &cfo, -10, 10, "%.1f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
@@ -477,7 +477,7 @@ void synth(App& a, bool& changed) {
     if (ImGui::SliderFloat("##inmdr", &dr, -50, 50, "%.0f Hz/s")) { sc.modeVal[1] = dr; changed = true; }
     flowNext();
     bool inv = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("inverted", &inv)) { sc.modeOpt[1] = inv ? 1 : 0; changed = true; }
+    if (ImGui::Checkbox(tr("inverted"), &inv)) { sc.modeOpt[1] = inv ? 1 : 0; changed = true; }
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

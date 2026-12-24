@@ -72,7 +72,7 @@ void recordsPanel() {
             ImGui::TableNextColumn(); ImGui::Text("%s%s%s", r.category.c_str(), r.band.empty() ? "" : " ", r.band.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.0f km", r.km);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(r.id.c_str());
-            ImGui::TableNextColumn(); { const time_t t = (time_t)r.utc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%Y-%m-%d", &l); ImGui::TextUnformatted(b); }
+            ImGui::TableNextColumn(); { const time_t t = (time_t)r.utc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%Y-%m-%d", &l); ImGui::TextUnformatted(tr(b)); }
             ImGui::TableNextColumn(); ImGui::TextDisabled("%s", r.detail.c_str());
         }
         ImGui::EndTable();

@@ -16,6 +16,7 @@
 #include "../../server/web/web_server.h"
 #include "dect2/results/web_schema.h"
 #include "../common/test_util.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -360,19 +361,25 @@ int main() {
     {
         int n = 0, ok = 0, bad = 0;
         const webschema::WebModeRow* rows = webschema::webModeRows(n);
-        std::string firstBad;
+        std::string firstBad, badNames;
+        std::vector<std::pair<double, std::string>> took;   // seconds each mode took to answer
         for (int i = 0; i < n; i++) {
             const webschema::WebModeRow& m = rows[i];
             if (m.family == 999 || m.family >= 19999) continue;   // Plugins and Mode Builder are not receivers
             std::this_thread::sleep_for(std::chrono::milliseconds(40));   // two requests per mode: stay under the API's per-address rate
             lan.timeoutMs = 20000;   // a big receiver (X-band) takes seconds to set up while the host's lock is held
+            const auto t0 = std::chrono::steady_clock::now();
             r = lan.post("mode", "{\"family\":" + std::to_string(m.family) + ",\"sub\":\"" + m.sub + "\"}");
             if (r.status == 0) r = lan.post("mode", "{\"family\":" + std::to_string(m.family) + ",\"sub\":\"" + m.sub + "\"}");
+            took.push_back({std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), m.name});
             lan.timeoutMs = 4000;
             bool good = r.status == 200;
             if (good) { r = lan.get("status"); good = has(r.body, "\"row\":{\"family\":" + std::to_string(m.family) + ",") && has(r.body, "\"sub\":\"" + std::string(m.sub) + "\""); }
-            if (good) ok++; else { bad++; if (firstBad.empty()) firstBad = std::string(m.name) + ": " + std::to_string(r.status) + " " + r.body.substr(0, 160); }
+            if (good) ok++; else { bad++; badNames += std::string(badNames.empty() ? "" : ", ") + m.name; if (firstBad.empty()) firstBad = std::string(m.name) + ": " + std::to_string(r.status) + " " + r.body.substr(0, 160); }
         }
+        std::sort(took.rbegin(), took.rend());
+        for (size_t i = 0; i < took.size() && i < 8; i++) printf("  mode change %5.1f s  %s\n", took[i].first, took[i].second.c_str());
+        if (bad) printf("  refused: %s\n", badNames.c_str());
         CHECK(bad == 0, "%d of %d modes could not be selected through the app; first: %s", bad, ok + bad, firstBad.c_str());
         printf("modes selectable through the app: %d (%d refused)\n", ok, bad);
         lan.post("mode", "{\"id\":\"fm\"}");
@@ -675,7 +682,7 @@ int main() {
         // permitted means the request reaches the receiver: where the running test source cannot do it, the answer is the receiver's own, not 401/403
         struct Allowed { const char* path; const char* body; int status; const char* says; };
         const Allowed allowed[] = {{"mode", "{\"id\":\"fm\"}", 200, ""}, {"frequency", "{\"hz\":99500000}", 200, ""}, {"gain", "{\"db\":20}", 400, "no gain control"},
-            {"samplerate", "{\"hz\":0}", 400, "its own rate"}, {"bandwidth", "{\"hz\":0}", 200, ""}, {"demod", "{\"demod\":\"auto\"}", 200, ""},
+            {"samplerate", "{\"hz\":2400000}", 400, "its own rate"}, {"samplerate", "{\"hz\":0}", 200, ""}, {"bandwidth", "{\"hz\":0}", 200, ""}, {"demod", "{\"demod\":\"auto\"}", 200, ""},
             {"start", "{}", 409, "already running"}, {"stop", "{}", 200, ""}, {"start", "{\"device\":-1}", 200, ""}, {"stop", "{}", 200, ""}};
         for (const auto& a : allowed) {
             r = c.post(a.path, a.body);

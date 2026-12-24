@@ -26,6 +26,7 @@
 #pragma once
 #include "dmr_proto.h"
 #include "dect2/engine/mode_synth.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,6 +42,12 @@ struct DmrGenConfig {
     bool encrypted = false;      // the voice calls carry the privacy flag of the service options (the receiver must not decode them)
     int traffic = 0;             // 0 normal, 1 quiet, 2 busy
     uint32_t seed = 1;
+    // Tests: encrypt the voice with this 5-byte RC4 key. testPi: the PI header is sent; testKeyInF: burst F names algorithm and key; `encrypted`
+    // still decides whether the headers are flagged. The plain 49 bits of every vocoder frame go to testPlain.
+    std::vector<uint8_t> testKey;
+    int testKeyId = 1;
+    bool testPi = true, testKeyInF = true;
+    std::vector<std::array<uint8_t, 49>>* testPlain = nullptr;
     bool textMessages = true, talkerAlias = true;
     bool motoLrrp = false;       // the text messages are a Motorola LRRP position behind a compressed IP/UDP header instead (#335: a real report)
     int hangBursts = 6;          // base station: terminators repeated after a voice call (hang time)

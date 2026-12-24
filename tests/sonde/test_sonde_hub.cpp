@@ -156,7 +156,7 @@ static void testTelemetry() {
     CHECK(!js.empty() && validJson(js), "valid JSON: %s %s", js.c_str(), why.c_str());
     const char* mand[] = {"software_name", "software_version", "uploader_callsign", "time_received", "manufacturer", "type", "serial", "frame", "datetime", "lat", "lon", "alt"};
     for (const char* k : mand) CHECK(field(js, k) != "<none>", "mandatory field %s", k);
-    CHECK(field(js, "software_name") == "OnAir" && field(js, "software_version") == sondehub::softwareVersion(), "OnAir names itself");
+    CHECK(field(js, "software_name") == "OnAir-SDR" && field(js, "software_version") == sondehub::softwareVersion(), "OnAir names itself");
     CHECK(field(js, "uploader_callsign") == "DL1ABC" && field(js, "manufacturer") == "Vaisala" && field(js, "type") == "RS41" && field(js, "subtype") == "RS41-SGP", "names");
     CHECK(field(js, "time_received") == "2023-11-14T22:13:20.000000Z" && field(js, "datetime") == "2023-11-14T22:13:18.500000Z", "times: received from the clock, datetime from the sonde");
     CHECK(field(js, "frame") == "4321", "frame");
@@ -198,7 +198,7 @@ static void testTelemetry() {
     CHECK(!sondehub::telemetryJson(c, st, four, now).empty(), "4 satellites are a fix");
     // listener
     const std::string lj = sondehub::listenerJson(c, st);
-    CHECK(validJson(lj) && field(lj, "uploader_position") == "[52.50000,13.40000,40.0]" && field(lj, "mobile") == "false" && field(lj, "software_name") == "OnAir", "listener %s", lj.c_str());
+    CHECK(validJson(lj) && field(lj, "uploader_position") == "[52.50000,13.40000,40.0]" && field(lj, "mobile") == "false" && field(lj, "software_name") == "OnAir-SDR", "listener %s", lj.c_str());
     CHECK(!has(lj, "uploader_contact_email"), "no e-mail unless given");
     SondeHubConfig mc = c; mc.mobile = true; mc.email = "a@b.c";
     const std::string lm = sondehub::listenerJson(mc, st);
@@ -425,7 +425,7 @@ static void testUploader() {
         if (r.path == "/sondes/telemetry") {
             telem++;
             CHECK(r.method == "PUT" && r.header("content-encoding") == "gzip" && r.header("content-type") == "application/json", "telemetry: PUT gzip JSON");
-            CHECK(r.header("user-agent") == sondehub::userAgent() && has(r.header("user-agent"), "OnAir/"), "user agent %s", r.header("user-agent").c_str());
+            CHECK(r.header("user-agent") == sondehub::userAgent() && has(r.header("user-agent"), "OnAir-SDR/"), "user agent %s", r.header("user-agent").c_str());
             const std::string d = r.header("date");
             CHECK(d.size() == 29 && d.compare(d.size() - 4, 4, " GMT") == 0 && d[3] == ',', "Date header RFC 7231: '%s'", d.c_str());
             bool ok = false;

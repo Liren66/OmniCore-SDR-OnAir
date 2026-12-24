@@ -166,7 +166,7 @@ OnAir drives the OmniCoreSDR (AD9361 + Zynq + CH32H417 USB 3 bridge, USB id 1a86
 (OCH, `omnicore.dll` / `libomnicore.so`, C ABI 1). The library is not shipped with OnAir; OnAir loads it at run time and the radio is listed
 only when it is found:
 
-- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.0.4. Firmware v2026.11.07 and newer (framed USB transport,
+- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.1.1 (supports 122.88 MSPS 1R1T overclock with 56 MHz wideband analog BBF and all-mode 8-bit USB IQ on firmware v2026.12.25.1+). Firmware v2026.11.07 and newer (framed USB transport,
   `SDK_CMD_1.1` or later) needs OmniCore Host 0.6.0 or later; older Host versions refuse to open it.
 - Windows: install OmniCore Host 0.4.6 or later (0.4.7 for the RX RSSI) (`OmniCoreHost-<version>-win64-setup.exe`) and its libusbK driver (`och-driver install`).
   OnAir looks for `omnicore.dll` next to `OnAir.exe`, then in `C:\Program Files\OmniCore Host\bin`, then on the PATH.
@@ -224,7 +224,7 @@ says which library was loaded, how many radios it lists, and the firmware and US
 Experimental: written from Aaronia's public RTSA API samples and checked against a stand-in library
 (`tests/source/spectran_fake.cpp`). The V6 ECO has since run on a real device (receive, also below 5 MHz, and transmit); the full-size
 V6 has not. Receive (any rate through the RTSA API's IQ receiver, or the raw clock / decimation rates) and
-transmit (the TX option). It needs Aaronia's **RTSA-Suite PRO** (Windows or Linux, [aaronia.com/downloads](https://aaronia.com/downloads)),
+transmit (the TX option); a V6 ECO is listed three times, to receive, to transmit, and to do both at once. It needs Aaronia's **RTSA-Suite PRO** (Windows or Linux, [aaronia.com/downloads](https://aaronia.com/downloads)),
 which OnAir does not ship; close the RTSA-Suite PRO before starting the device in OnAir. Install steps, what is unverified and a test
 checklist: [docs/SPECTRAN-V6.md](docs/SPECTRAN-V6.md).
 

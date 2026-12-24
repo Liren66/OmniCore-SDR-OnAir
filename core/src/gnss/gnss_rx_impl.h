@@ -7,6 +7,7 @@
 #include "dect2/gnss/gnss_rx.h"
 #include "dect2/gnss/gnss_interf.h"
 #include "dect2/gnss/gnss_acq.h"
+#include "dect2/gnss/gnss_b1c.h"
 #include "dect2/gnss/gnss_bds.h"
 #include "dect2/gnss/gnss_codes.h"
 #include "dect2/gnss/gnss_front.h"
@@ -69,6 +70,13 @@ constexpr int kGalMs = 4;                    // code periods integrated per sear
 // BeiDou B1I: 1 ms codes of 2046 chips at 2.046 Mcps, 4096 samples of its own band; ranging codes 1..37
 constexpr int kBdsN = 4096;
 constexpr int kBdsPrns = 64;
+// BeiDou B1C on 1575.42 MHz: 10 ms codes of 10230 chips with the BOC(1,1) subcarrier, counted in half chips at 2.046 MHz, in a band of its own at
+// 3.2768 Msps (one code period is 32768 samples); its channels are BeiDou channels (the same PRNs as B1I) with band kB1cBand
+constexpr double kB1cFsOut = 3.2768e6;
+constexpr int kB1cN = 32768;
+constexpr int kB1cHalfChips = 2 * kB1cLen;
+constexpr int kB1cBand = 16;                // after GPS (0), B1I (1) and the GLONASS channels (2 .. 15)
+constexpr int kB1cBlocks = 4;               // code periods per search (40 ms, added without phase: the secondary code turns the pilot over every period)
 // GLONASS L1OF: 1 ms codes of 511 chips at 0.511 Mcps, 1024 samples of each frequency channel's own band
 constexpr double kGloFsOut = 1.024e6;
 constexpr int kGloN = 1024;
@@ -177,6 +185,20 @@ struct GnssReceiver::Impl {
     uint32_t bdsRoundSeen = 0;
     int bdsRoundHits = 0, bdsEmptyRounds = 0;
     double bdsIdleUntil = 0;
+    // BeiDou B1C (on L1, a band of its own): the pilot is searched and tracked, the data code read beside it; the ephemeris goes to bsat
+    bool b1cActive = false;
+    GnssBand b1cBand;
+    GnssAcq b1cAcq;
+    GnssSignalSpec b1cSpec;
+    std::vector<uint8_t> b1cPilot[kBdsPrns], b1cData[kBdsPrns];   // half chips: the code chip xor the subcarrier half (logic 0 = +1)
+    double b1cCredit = 0;
+    SearchPlan b1cPlan;
+    uint32_t b1cRoundSeen = 0;
+    int b1cRoundHits = 0, b1cEmptyRounds = 0;
+    double b1cIdleUntil = 0;
+    bool b1cFeed = true;            // the B1C front end runs: a channel, a hit or a new search segment needs its samples (else they are skipped)
+    std::vector<GnssAcqHit> b1cHeld;   // hits waiting for the samples their confirmation reads (the front end was idle when they were found)
+    bool b1cLong = false;
     // GLONASS: a band per frequency channel k = -7..6 (index k + 7), cut from the input or from a wide band around them all
     bool gloActive = false;
     bool gloSlotOn[kGloSlots] = {};
@@ -290,7 +312,7 @@ struct GnssReceiver::Impl {
         return t;
     }
     static double carrierOf(int sys, int fcn = 0) { return sys == GnssBeidou ? kBdsB1Hz : sys == GnssGlonass ? gloL1Hz(fcn) : kGpsL1Hz; }
-    GnssBand& bandOf(const GnssTracker& t) { return t.band == 1 ? bdsBand : t.band >= 2 ? gloBand[t.band - 2] : gpsBand; }
+    GnssBand& bandOf(const GnssTracker& t) { return t.band == kB1cBand ? b1cBand : t.band == 1 ? bdsBand : t.band >= 2 ? gloBand[t.band - 2] : gpsBand; }
     // GST - GPS time at GPS time of week t (word type 10: A0G + A1G (t - t0G + 604800 (WN - WN0G)), the 6 bit week difference within +-31)
     double ggtoAt(double t) const {
         if (!ggtoValid) return 0;
@@ -319,7 +341,8 @@ struct GnssReceiver::Impl {
     void replan();
     // the bands that the tuning and the rate hold, by the system that owns each (L1: GPS)
     unsigned activeMask() const {
-        return (gpsActive ? gnssSystemBit(GnssGps) : 0u) | (bdsActive ? gnssSystemBit(GnssBeidou) : 0u) | (gloActive ? gnssSystemBit(GnssGlonass) : 0u);
+        // B1C lies in the L1 band: a band of BeiDou's own only when GPS is not on it
+        return (gpsActive ? gnssSystemBit(GnssGps) : 0u) | (bdsActive || (b1cActive && !gpsActive) ? gnssSystemBit(GnssBeidou) : 0u) | (gloActive ? gnssSystemBit(GnssGlonass) : 0u);
     }
     void dropBand(int b) {
         trackers.erase(std::remove_if(trackers.begin(), trackers.end(), [b](const std::unique_ptr<GnssTracker>& t) { return t->band == b; }), trackers.end());
@@ -330,7 +353,7 @@ struct GnssReceiver::Impl {
     bool l1Standalone = false;     // SBAS / QZSS without GPS: gpsAcq searches their PRNs
     // the systems searched or tracked now (GnssTelemetry::decodeMask)
     unsigned decodeMask() const {
-        const unsigned b = (bdsActive ? gnssSystemBit(GnssBeidou) : 0u) | (gloActive ? gnssSystemBit(GnssGlonass) : 0u);
+        const unsigned b = (bdsActive || b1cActive ? gnssSystemBit(GnssBeidou) : 0u) | (gloActive ? gnssSystemBit(GnssGlonass) : 0u);
         if (!gpsActive) return b;
         return (gpsMaskNow & (gnssSystemBit(GnssGps) | gnssSystemBit(GnssQzss) | gnssSystemBit(GnssSbas))) | (galActive ? gnssSystemBit(GnssGalileo) : 0u) | b;
     }
@@ -362,6 +385,8 @@ struct GnssReceiver::Impl {
 
     void startBdsFromHit(const GnssAcqHit& found);
 
+    void startB1cFromHit(const GnssAcqHit& found);
+
     bool trackedGlo(int slot) const {
         for (auto& t : trackers) if (t->sys == GnssGlonass && t->fcn == slot + kGloMinK) return true;
         return false;
@@ -379,6 +404,9 @@ struct GnssReceiver::Impl {
 
     // BeiDou: the ephemeris from D1 subframes 1-3 of one frame or D2 pages 1-10; BDT - GPS from D1 subframe 5 page 9
     void handleBds(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow);
+
+    // BeiDou B1C: a B-CNAV1 frame (subframe 2: the ephemeris and clock; subframe 3 page type 1: the health)
+    void handleB1c(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow);
 
     // Galileo I/NAV words: the ephemeris from words 1-4 of one IODnav and word 5 (BGD, health, week); the GST-GPS offset from word 10
     void handleInav(GnssTracker& t, const GnssSubframeEvent& ev, double signalNow);
@@ -417,6 +445,9 @@ struct GnssReceiver::Impl {
     // BeiDou: with L1 in the same tune it is searched once GPS has a fix, in the window of the measured frequency error (as Galileo); on a tune of
     // its own it searches like GPS does, the window widening while nothing is found.
     void runBdsAcq(double seconds, double signalNow);
+
+    // BeiDou B1C: with GPS in the tune it follows the GPS search as Galileo does; BeiDou alone on L1 widens its own window while nothing is found
+    void runB1cAcq(double seconds, double signalNow);
 
     // GLONASS: every frequency channel has its own search of the one code. With L1 in the tune they follow the GPS window (scaled to 1602 MHz)
     // once GPS is locked; on a tune of their own they share one widening plan. The work goes round the channels.
@@ -479,6 +510,7 @@ struct GnssReceiver::Impl {
         const double c0 = cpuNow();
         if (gpsActive) gpsBand.process(blk.data(), m);
         if (bdsActive) bdsBand.process(blk.data(), m);
+        if (b1cActive) { if (b1cFeed) b1cBand.process(blk.data(), m); else b1cBand.skip(m); }
         if (gloActive) {
             if (gloUseWide) {
                 gloWide.process(blk.data(), m);
@@ -506,6 +538,7 @@ struct GnssReceiver::Impl {
             bool any = false;
             if (gpsActive && gpsBand.end() > 0) { tEnd = std::min(tEnd, gpsBand.timeOf((double)gpsBand.end())); any = true; }
             if (bdsActive && bdsBand.end() > 0) { tEnd = std::min(tEnd, bdsBand.timeOf((double)bdsBand.end())); any = true; }
+            if (b1cActive && b1cBand.end() > 0) { tEnd = std::min(tEnd, b1cBand.timeOf((double)b1cBand.end())); any = true; }
             for (int i = 0; i < kGloSlots && gloActive; i++)
                 if (gloSlotOn[i] && gloBand[i].end() > 0) { tEnd = std::min(tEnd, gloBand[i].timeOf((double)gloBand[i].end())); any = true; }
             if (any) while (tEnd - 0.08 > nextMeas) { measure(nextMeas); nextMeas += 1.0; }
@@ -516,6 +549,7 @@ struct GnssReceiver::Impl {
     void replanGps(double center, unsigned mask);   // The GPS L1 C/A channel plan for the current tuning and rate
     void replanGal(double center, unsigned mask);   // Galileo E1-B shares the GPS band; its channels follow
     void replanBds(double center, unsigned mask);   // BeiDou B1I on its own carrier
+    void replanB1c(double center, unsigned mask);   // BeiDou B1C on 1575.42 MHz, a band of its own
     void replanGlo(double center, unsigned mask);   // GLONASS L1OF: the frequency channels whose lobe lies in the band
     void applyFix(double S, bool solved, GnssSolution& sl, std::vector<GnssObs>& obs, std::vector<GnssMeasurement>& meas, std::vector<size_t>& idx, double tr0);   // Takes a position solution (or its loss) into the fix, the per-system solution info and the clock estimate
     void telFix(GnssTelemetry& t, double signalNow, float best, uint64_t ok, uint64_t bad);   // The fix, clock, leap seconds and the level histories

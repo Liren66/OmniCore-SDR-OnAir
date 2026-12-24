@@ -31,8 +31,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.audio = plat::prefs().getB("eczasAudio", false);
     S.tone = (int)std::max(50L, std::min(20000L, (long)plat::prefs().getI("eczasTone", 1000)));
 }
@@ -45,10 +45,10 @@ void saveState() {
 bool live(const App& a) { return a.rx.standard == 86; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string dateText(int64_t sec, bool date = true) {
@@ -84,7 +84,7 @@ void notes(const App& a) {
 
 void plot(const char* id, const char* label, const std::vector<float>& v, float lo, float hi, const char* unit) {
     if (v.size() < 2) return;
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine();
     float last = NAN;
     for (auto it = v.rbegin(); it != v.rend(); ++it) if (!std::isnan(*it)) { last = *it; break; }
@@ -210,7 +210,7 @@ void framesView(App& a) {
     ImGui::SameLine();
     if (ImGui::Button(tr("Clear"))) a.engine.eczas().clearResults();
     ImGui::SameLine();
-    ImGui::TextDisabled("%llu syncs, %llu frames, %llu time packets, %llu CRC failures, %llu other slots, %llu false syncs",
+    ImGui::TextDisabled(tr("%llu syncs, %llu frames, %llu time packets, %llu CRC failures, %llu other slots, %llu false syncs"),
                         (unsigned long long)t.syncs, (unsigned long long)t.frames, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad,
                         (unsigned long long)t.otherType, (unsigned long long)t.falseSync);
     {
@@ -218,7 +218,7 @@ void framesView(App& a) {
         resexp::Table x; x.cols = {"time", "frame_hex", "result", "ok"};
         for (const auto& l : t.log) x.add({dateText(l.wallTime, false), l.hex, l.text, l.ok ? "1" : "0"}, (double)l.wallTime);
         resexp::saveButton(x, "eczas_frames", xnote, "eczx");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
     if (!ImGui::BeginTable("##eczlog", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))

@@ -103,8 +103,8 @@ std::string placeText(const HdrTelemetry& t) {
 }
 
 void kvRow(const App& a, const char* k, const std::string& v, float x = 120.f) {
-    ImGui::TextDisabled("%s", k); kvColumn(x * gUi);   // a narrow pane: the column moves left and the value wraps
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(x * gUi);   // a narrow pane: the column moves left and the value wraps
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 // ---------------------------------------------------------------- pictures (LOT objects)
@@ -234,7 +234,7 @@ void programCards(App& a, const char* id) {
         const ImVec2 o = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton("##card", ImVec2(std::max(1.f, w), cardH))) S.sel = p.number;
         const bool hov = ImGui::IsItemHovered();
-        if (hov) ImGui::SetTooltip("%s: show its program data", progLabel(p).c_str());
+        if (hov) ImGui::SetTooltip(tr("%s: show its program data"), progLabel(p).c_str());
         dl->AddRectFilled(o, ImVec2(o.x + w, o.y + cardH - 4), sel ? IM_COL32(30, 36, 40, 255) : hov ? IM_COL32(26, 27, 29, 255) : IM_COL32(16, 17, 19, 255), 4.f);
         dl->AddRect(o, ImVec2(o.x + w, o.y + cardH - 4), sel ? pal::remap(IM_COL32(115, 184, 209, 255)) : IM_COL32(48, 50, 52, 255), 4.f, 0, sel ? 1.6f : 1.f);
         dl->AddText(a.ui, 15.f * gUi, ImVec2(o.x + 8 * gUi, o.y + 6 * gUi), sel ? pal::remap(IM_COL32(120, 200, 255, 255)) : IM_COL32(150, 170, 190, 255), progLabel(p).c_str());
@@ -299,15 +299,15 @@ void nowPlaying(App& a, const HdrProgram& p) {
         ImGui::Spacing();
         ImGui::PopTextWrapPos();
         const float kx = 70.f;
-        if (!p.genre.empty()) kvRow(a, "genre", p.genre, kx);
-        if (!p.comment.empty()) kvRow(a, "comment", p.comment, kx);
+        if (!p.genre.empty()) kvRow(a, N_("genre"), p.genre, kx);
+        if (!p.comment.empty()) kvRow(a, N_("comment"), p.comment, kx);
         if (!p.comSeller.empty() || !p.comPrice.empty() || !p.comDesc.empty()) {
             std::string c = p.comDesc;
             if (!p.comSeller.empty()) c += (c.empty() ? "" : ", ") + p.comSeller;
             if (!p.comPrice.empty()) c += (c.empty() ? "" : ", ") + p.comPrice;
             if (!p.comValid.empty()) c += " (until " + p.comValid + ")";
             if (!p.comUrl.empty()) c += "  " + p.comUrl;
-            kvRow(a, "advert", c, kx);
+            kvRow(a, N_("advert"), c, kx);
         }
         char b[64];
         snprintf(b, sizeof b, "%llu messages", (unsigned long long)p.psdCount);
@@ -316,9 +316,9 @@ void nowPlaying(App& a, const HdrProgram& p) {
     if (side) { ImGui::EndGroup(); ImGui::SameLine(std::max(0.f, ImGui::GetWindowContentRegionMax().x - box)); }
     drawPicture(pic, box, p.xhdrLot >= 0 ? (art ? "loading" : "waiting") : "no art");
     if (ImGui::IsItemHovered()) {
-        if (art) ImGui::SetTooltip("album art: %s, %s, LOT %d on port %04X", art->name.c_str(), sizeText(art->size).c_str(), art->lot, art->port);
-        else if (p.xhdrLot >= 0) ImGui::SetTooltip("the program data names LOT %d as the album art; it has not come in yet", p.xhdrLot);
-        else ImGui::SetTooltip("this program names no album art");
+        if (art) ImGui::SetTooltip(tr("album art: %s, %s, LOT %d on port %04X"), art->name.c_str(), sizeText(art->size).c_str(), art->lot, art->port);
+        else if (p.xhdrLot >= 0) ImGui::SetTooltip(tr("the program data names LOT %d as the album art; it has not come in yet"), p.xhdrLot);
+        else ImGui::SetTooltip(tr("this program names no album art"));
     }
 }
 
@@ -347,22 +347,22 @@ void bandBar(App& a) {
         plat::prefs().setD(dect2::hdrIsAmBand(mhz) ? "hdrLastAm" : "hdrLastFm", mhz);
     };
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     if (ImGui::RadioButton("FM##hdrb", !am) && am) go(snapChannel(S.lastFm, false, S.raster9));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("FM hybrid stations, 88 to 108 MHz (200 kHz raster)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("FM hybrid stations, 88 to 108 MHz (200 kHz raster)"));
     flowNext(6 * gUi);
     if (ImGui::RadioButton("AM##hdrb", am) && !am) go(snapChannel(S.lastAm, true, S.raster9));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("AM hybrid (MA1) and all-digital (MA3) stations, 530 to 1710 kHz. Needs a radio that reaches medium wave (an HF radio, an RTL-SDR in direct sampling, an upconverter); 1 Msps is plenty.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("AM hybrid (MA1) and all-digital (MA3) stations, 530 to 1710 kHz. Needs a radio that reaches medium wave (an HF radio, an RTL-SDR in direct sampling, an upconverter); 1 Msps is plenty."));
     flowNext(10 * gUi);
     const double step = am ? (S.raster9 ? 0.009 : 0.010) : 0.2;
     if (freqStepArrow("##hdrdn", ImGuiDir_Left)) go(snapChannel(snapChannel(a.freqMhz, am, S.raster9) - step, am, S.raster9));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("the channel below. Hold for a continuous change.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("the channel below. Hold for a continuous change."));
     flowNext(4 * gUi);
     ImGui::AlignTextToFramePadding();
     if (am) ImGui::Text("%.0f kHz", a.freqMhz * 1000); else ImGui::Text("%.1f MHz", a.freqMhz);
     flowNext(4 * gUi);
     if (freqStepArrow("##hdrup", ImGuiDir_Right)) go(snapChannel(snapChannel(a.freqMhz, am, S.raster9) + step, am, S.raster9));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("the channel above. Hold for a continuous change.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("the channel above. Hold for a continuous change."));
     if (am) {
         flowNext(10 * gUi);
         static const char* const items[] = {"10 kHz raster (the Americas)", "9 kHz raster (elsewhere)"};
@@ -371,7 +371,7 @@ void bandBar(App& a) {
         for (const char* it : items) tw = std::max(tw, ImGui::CalcTextSize(it).x);
         ImGui::SetNextItemWidth(tw + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
         if (ImGui::Combo("##hdrr", &cur, items, 2)) { S.raster9 = cur == 1; plat::prefs().setB("hdrAm9k", S.raster9); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("AM channels are 10 kHz apart in North and South America (where HD Radio AM is on the air), 9 kHz elsewhere");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("AM channels are 10 kHz apart in North and South America (where HD Radio AM is on the air), 9 kHz elsewhere"));
     }
     flowEnd();
 }
@@ -407,10 +407,10 @@ void stationTab(App& a) {
         const std::string& small = !t.longName.empty() ? t.stationName : std::string();
         if (!big.empty()) {
             ImGui::PushFont(a.ui, 18.f);
-            ImGui::TextUnformatted(big.c_str());
+            ImGui::TextUnformatted(tr(big.c_str()));
             ImGui::PopFont();
         }
-        if (!small.empty() && small != big) ImGui::TextDisabled("%s", small.c_str());
+        if (!small.empty() && small != big) ImGui::TextDisabled("%s", tr(small.c_str()));
     }
     if (!t.slogan.empty()) ImGui::TextUnformatted(t.slogan.c_str());
     ImGui::PopTextWrapPos();
@@ -419,16 +419,16 @@ void stationTab(App& a) {
     char b[96];
     std::string where = placeText(t);
     if (!t.countryCode.empty()) { snprintf(b, sizeof b, "%s%s, facility %d", where == "-" ? "" : "   ", t.countryCode.c_str(), t.facilityId); where = (where == "-" ? std::string() : where) + b; }
-    kvRow(a, "location", where.empty() ? "-" : where, 80);
+    kvRow(a, N_("location"), where.empty() ? "-" : where, 80);
     kvRow(a, "message", t.message.empty() ? "-" : t.message, 80);
     if (!t.alert.empty()) {
-        ImGui::TextDisabled("alert"); kvColumn(80 * gUi);
+        ImGui::TextDisabled(tr("alert")); kvColumn(80 * gUi);
         ImGui::PushTextWrapPos(0); ImGui::TextColored(kBad, "%s", t.alert.c_str()); ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
     // the programs
     sectionHeader(Ic::Radio, "Programs");
-    if (t.programs.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("reading the program list"); ImGui::PopTextWrapPos(); }
+    if (t.programs.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("reading the program list")); ImGui::PopTextWrapPos(); }
     programCards(a, "st");
     hdcNote(a);
     ImGui::Spacing();
@@ -441,15 +441,15 @@ void dataTab(App& a) {
     const HdrTelemetry& t = a.rx.hdr;
     if (!locked(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "no HD Radio signal yet" : "start the receiver"); ImGui::PopTextWrapPos(); return; }
     sectionHeader(Ic::File, "Files received (LOT)");
-    if (t.lots.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("none yet: pictures and other files come in the station's data services"); ImGui::PopTextWrapPos(); }
+    if (t.lots.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("none yet: pictures and other files come in the station's data services")); ImGui::PopTextWrapPos(); }
     else if (ImGui::BeginTable("hdrlot", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         const float th = 44 * gUi;
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, th);
-        ImGui::TableSetupColumn("Name");
-        ImGui::TableSetupColumn("Size");
-        ImGui::TableSetupColumn("Type");
-        ImGui::TableSetupColumn("Port");
-        ImGui::TableSetupColumn("State");
+        ImGui::TableSetupColumn(tr("Name"));
+        ImGui::TableSetupColumn(tr("Size"));
+        ImGui::TableSetupColumn(tr("Type"));
+        ImGui::TableSetupColumn(tr("Port"));
+        ImGui::TableSetupColumn(tr("State"));
         ImGui::TableHeadersRow();
         for (const auto& l : t.lots) {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, th + 4 * gUi);
@@ -471,8 +471,8 @@ void dataTab(App& a) {
             ImGui::TableNextColumn(); ImGui::TextDisabled("%s", l.size ? mimeText(l.mime).c_str() : "-");
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text("%04X", l.port); ImGui::PopFont();
             ImGui::TableNextColumn();
-            if (l.complete) ImGui::TextColored(kGood, "complete");
-            else ImGui::TextDisabled("%s of %s", sizeText(l.have).c_str(), l.size ? sizeText(l.size).c_str() : "?");
+            if (l.complete) ImGui::TextColored(kGood, tr("complete"));
+            else ImGui::TextDisabled(tr("%s of %s"), sizeText(l.have).c_str(), l.size ? sizeText(l.size).c_str() : "?");
             ImGui::PopTextWrapPos();
         }
         ImGui::EndTable();
@@ -481,12 +481,12 @@ void dataTab(App& a) {
     sectionHeader(Ic::Layers, "Data services");
     bool any = false;
     if (ImGui::BeginTable("hdrdsv", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Service");
-        ImGui::TableSetupColumn("Belongs to");
-        ImGui::TableSetupColumn("Port");
-        ImGui::TableSetupColumn("Transport");
-        ImGui::TableSetupColumn("Content");
-        ImGui::TableSetupColumn("Received");
+        ImGui::TableSetupColumn(tr("Service"));
+        ImGui::TableSetupColumn(tr("Belongs to"));
+        ImGui::TableSetupColumn(tr("Port"));
+        ImGui::TableSetupColumn(tr("Transport"));
+        ImGui::TableSetupColumn(tr("Content"));
+        ImGui::TableSetupColumn(tr("Received"));
         ImGui::TableHeadersRow();
         for (const auto& d : t.dataServices) {
             any = true;
@@ -494,7 +494,7 @@ void dataTab(App& a) {
             ImGui::PushTextWrapPos(0);
             ImGui::TableNextColumn();
             if (d.fromSig) ImGui::TextUnformatted(d.name.empty() ? ("service " + std::to_string(d.service)).c_str() : d.name.c_str());
-            else ImGui::TextDisabled("listed in the station information");
+            else ImGui::TextDisabled(tr("listed in the station information"));
             ImGui::TableNextColumn();
             if (d.program >= 0) ImGui::Text("HD%d", d.program + 1); else ImGui::TextDisabled("%s", d.fromSig ? "the station" : "-");
             ImGui::TableNextColumn();
@@ -504,23 +504,23 @@ void dataTab(App& a) {
             if (d.fromSig) {
                 const char* type = dect2::hdrDataTypeName(d.sdType);
                 ImGui::TextUnformatted(mimeText(d.mime).c_str());
-                if (d.sdType > 0 && *type) ImGui::TextDisabled("%s", type);
+                if (d.sdType > 0 && *type) ImGui::TextDisabled("%s", tr(type));
             }
             else {
                 const char* type = dect2::hdrDataTypeName(d.sdType);
-                ImGui::Text("type %d%s%s%s", d.sdType, *type ? " (" : "", type, *type ? ")" : "");
+                ImGui::Text(tr("type %d%s%s%s"), d.sdType, *type ? " (" : "", type, *type ? ")" : "");
             }
             ImGui::TableNextColumn();
-            if (d.fromSig) ImGui::TextDisabled("%llu packets, %s", (unsigned long long)d.packets, sizeText((uint32_t)std::min<uint64_t>(d.bytes, 0xFFFFFFFFu)).c_str());
+            if (d.fromSig) ImGui::TextDisabled(tr("%llu packets, %s"), (unsigned long long)d.packets, sizeText((uint32_t)std::min<uint64_t>(d.bytes, 0xFFFFFFFFu)).c_str());
             else ImGui::TextDisabled("-");
             ImGui::PopTextWrapPos();
         }
         ImGui::EndTable();
     }
-    if (!any) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("the station information guide has not come yet"); ImGui::PopTextWrapPos(); }
+    if (!any) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("the station information guide has not come yet")); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Pictures (album art, station logos) are shown; traffic, weather and other services are listed with the amount received, their content is not decoded.");
+    ImGui::TextDisabled(tr("Pictures (album art, station logos) are shown; traffic, weather and other services are listed with the amount received, their content is not decoded."));
     ImGui::PopTextWrapPos();
 }
 
@@ -535,7 +535,7 @@ void signalRows(App& a) {
     kvRow(a, "state", on ? stateText(t.state) : a.engine.running() ? "starting" : "stopped", 150);
     kvRow(a, "waveform", !on || t.band == 0 ? "-" : t.band == 1 ? "FM hybrid (analog FM with digital sidebands)"
                          : t.serviceMode == 2 ? "AM all-digital (the carrier and digital sidebands, no analog audio)" : "AM hybrid (analog AM with digital sidebands)", 150);
-    kvRow(a, "service mode", on && !t.modeName.empty() ? t.modeName : "-", 150);
+    kvRow(a, N_("service mode"), on && !t.modeName.empty() ? t.modeName : "-", 150);
     kf("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kf("signal time", "%.1f s", t.timeSec);
     kf("receiver load", "%.1f %% of real time", t.loadPct);
@@ -684,8 +684,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[80];
@@ -717,7 +717,7 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
     static const char* items[] = {"FM hybrid (MP1)", "AM hybrid (MA1)", "FM extended hybrid (MP3)", "AM all-digital (MA3)"};
-    ImGui::TextDisabled("test signal");
+    ImGui::TextDisabled(tr("test signal"));
     flowNext();
     const int cur = sc.modeOpt[0] >= 0 && sc.modeOpt[0] <= 3 ? sc.modeOpt[0] : 0;
     float tw = 0;
@@ -727,7 +727,7 @@ void synth(App& a, bool& changed) {
         for (int i = 0; i < 4; i++) if (ImGui::Selectable(items[i], cur == i)) { sc.modeOpt[0] = i; changed = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Station WONR with two programs (three in MP3), program data and a picture. The audio packets are filler, so there is nothing to hear.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Station WONR with two programs (three in MP3), program data and a picture. The audio packets are filler, so there is nothing to hear."));
 }
 
 } // namespace

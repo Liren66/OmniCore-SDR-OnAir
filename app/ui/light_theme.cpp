@@ -9,6 +9,7 @@
 #endif
 #include "app.h"
 #include "ui/contrast.h"
+#include "ui/keep_colours.h"
 #include "dect2/source/iq_file.h"
 #include "panels/gallery.h"
 #include "dect2/engine/crash_report.h"
@@ -34,6 +35,7 @@ void lightenDrawData(ImDrawData* dd, bool light, bool highContrast) {
     for (ImDrawList* dl : dd->CmdLists) {
         const int nv = dl->VtxBuffer.Size;
         keep.assign((size_t)nv, 0);
+        keepcol::mark(dl, keep);   // colours the user picked (the map grid, #1008)
         for (const ImDrawCmd& c : dl->CmdBuffer) {
             if (c.UserCallback == nullptr && c.TexRef._TexData != nullptr) continue;   // the font atlas
             for (unsigned i = 0; i < c.ElemCount; i++) {
@@ -64,4 +66,5 @@ void lightenDrawData(ImDrawData* dd, bool light, bool highContrast) {
             col = (col & IM_COL32_A_MASK) | (cl(nr) << IM_COL32_R_SHIFT) | (cl(ng) << IM_COL32_G_SHIFT) | (cl(nb) << IM_COL32_B_SHIFT);
         }
     }
+    keepcol::clear();
 }

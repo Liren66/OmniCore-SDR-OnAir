@@ -221,7 +221,7 @@ void logTable() {
             x.add({tb, resexp::num(h.mhz * 1e6, 0), h.mode, h.name, h.what, resexp::num(h.levelDb, 1), h.endT > h.startT ? resexp::num(h.endT - h.startT, 1) : ""});
         }
         resexp::saveButton(x, "scanner", note, "svscanner");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
     if (ImGui::BeginTable("##scanlog", 6, tf, ImVec2(0, std::max(120.f * gUi, ImGui::GetContentRegionAvail().y)))) {
@@ -243,7 +243,7 @@ void logTable() {
             dect2::localTime(h.wall, &tmv);
 #endif
             strftime(tb, sizeof tb, "%H:%M:%S", &tmv);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(tb);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(tb));
             ImGui::TableNextColumn(); ImGui::Text("%.4f", h.mhz);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(h.name.empty() ? modeName(h.mode) : (std::string(modeName(h.mode)) + " " + h.name).c_str());
             ImGui::TableNextColumn(); ImGui::Text(tr("%.1f dB"), h.levelDb);

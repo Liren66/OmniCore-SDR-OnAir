@@ -43,15 +43,15 @@ void gallery(App& a, ImVec2 disp) {
     sectionHeader("Table");
     ImGui::BeginChild("##gt", ImVec2(0, px(100)));
     if (beginTable("##t", 3, heads)) {
-        for (int r = 0; r < 6; r++) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::Text("%.3f", 88.0 + r * 0.8); ImGui::TableNextColumn(); ImGui::Text("Station %d", r); ImGui::TableNextColumn(); ImGui::Text("%d dB", 20 + r * 3); }
+        for (int r = 0; r < 6; r++) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::Text("%.3f", 88.0 + r * 0.8); ImGui::TableNextColumn(); ImGui::Text(tr("Station %d"), r); ImGui::TableNextColumn(); ImGui::Text("%d dB", 20 + r * 3); }
         endTable();
     }
     ImGui::EndChild();
     sectionHeader("Tabs");
     if (beginTabs("##gtabs")) {
-        if (tab("Overview")) { ImGui::TextDisabled("tab one"); endTab(); }
-        if (tab("Receiver")) { ImGui::TextDisabled("tab two"); endTab(); }
-        if (tab("History")) { ImGui::TextDisabled("tab three"); endTab(); }
+        if (tab("Overview")) { ImGui::TextDisabled(tr("tab one")); endTab(); }
+        if (tab("Receiver")) { ImGui::TextDisabled(tr("tab two")); endTab(); }
+        if (tab("History")) { ImGui::TextDisabled(tr("tab three")); endTab(); }
         endTabs();
     }
     (void)k;

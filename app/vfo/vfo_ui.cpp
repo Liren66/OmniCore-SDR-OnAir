@@ -101,7 +101,7 @@ bool vfoPlotMouse(App& a, int plotId) {
                     const ImGuiIO& io = ImGui::GetIO();
                     r.freqMhz = dragtune::vfoDragCentre(plt::GetPlotMousePos().x, gGrabOff, dragtune::dragStepHz(0, 100, hzPerPx, io.KeyShift || io.KeyCtrl));
                 } else r.freqMhz = std::round(plt::GetPlotMousePos().x * 1e4) / 1e4;
-                ImGui::SetTooltip("channel %d: %.4f MHz", r.id, r.freqMhz);
+                ImGui::SetTooltip(tr("channel %d: %.4f MHz"), r.id, r.freqMhz);
             }
             else { gDrag = -1; savePrefs(a); }
             return true;
@@ -206,7 +206,7 @@ void vfoPanelWindow(App& a) {
                 ImGui::TableNextColumn();
                 if (ImGui::SmallButton("x")) del = (int)i;
                 const std::string w = a.engine.vfoWarning(r.id);
-                if (!w.empty() && r.on) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.3f, 1), "!"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", w.c_str()); }
+                if (!w.empty() && r.on) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.3f, 1), "!"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(w.c_str())); }
                 if (ch) savePrefsSoon(a);
                 ImGui::PopID();
             }

@@ -53,7 +53,10 @@ bool RationalResampler::configure(double inRate, double outRate, double* relErro
         const double dw = (fs - fp) / inRate;
         const double atten = 65.0;
         const int taps = (int)std::ceil((atten - 7.95) / (2.285 * 2 * M_PI * dw)) + 1;
-        H_ = std::max(8, std::min(H_, ((taps + 1) / 2 + 3) / 4 * 4));   // a whole number of 8 tap blocks: desamp finishes a remainder with scalar code
+        // A whole number of 8 tap blocks: desamp finishes a remainder with scalar code. The bound is not the generic kernel's 64 taps: those are too
+        // few from a decimation by about 10 on (at 10 Msps a 48 kHz channel let in everything within 100 kHz: 7 dB of noise and the neighbours).
+        // The table of all phases stays within 2 MB, which only an odd rate with hundreds of phases reaches.
+        H_ = std::max(8, std::min(std::max(32, (1 << 18) / L_ / 4 * 4), ((taps + 1) / 2 + 3) / 4 * 4));
         fc = 0.5 * (fp + fs) / inRate;
         beta = 0.1102 * (atten - 8.7);
     }
@@ -64,6 +67,7 @@ bool RationalResampler::configure(double inRate, double outRate, double* relErro
     // n_p such that (n_p * M) mod L = p
     std::vector<int> nOf(L_);
     for (int n = 0; n < L_; n++) nOf[(int)(((long long)n * M_) % L_)] = n;
+    const double i0Beta = bessel0(beta);
     for (int p = 0; p < L_; p++) {
         int np = nOf[p];
         long long num = (long long)np * M_;
@@ -77,7 +81,7 @@ bool RationalResampler::configure(double inRate, double outRate, double* relErro
             double a = 2 * fc * x;
             double sinc = std::fabs(a) < 1e-12 ? 1.0 : std::sin(M_PI * a) / (M_PI * a);
             double r = x / H_;
-            double w = std::fabs(r) >= 1 ? 0 : bessel0(beta * std::sqrt(1 - r * r)) / bessel0(beta);
+            double w = std::fabs(r) >= 1 ? 0 : bessel0(beta * std::sqrt(1 - r * r)) / i0Beta;
             h[t] = 2 * fc * sinc * w;
             sum += h[t];
         }

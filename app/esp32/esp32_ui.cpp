@@ -134,7 +134,7 @@ void nrfTables(const Snapshot& sn) {
 void wifiTables(const Snapshot& sn) {
     const WifiSnapshot& W = sn.wifi;
     ImGui::TextDisabled("%s", tr("Observation only: this radio never transmits WiFi, never deauthenticates and never captures passwords."));
-    ImGui::TextDisabled("%zu %s, %zu %s, %llu beacons, %llu probes, %llu deauth", W.aps.size(), tr("networks"), W.clients.size(), tr("clients"), (unsigned long long)W.beacons, (unsigned long long)W.probes, (unsigned long long)W.deauths);
+    ImGui::TextDisabled(tr("%zu %s, %zu %s, %llu beacons, %llu probes, %llu deauth"), W.aps.size(), tr("networks"), W.clients.size(), tr("clients"), (unsigned long long)W.beacons, (unsigned long long)W.probes, (unsigned long long)W.deauths);
     subNav("e32w", S.view, {"Networks", "Clients", "Signal", "Channels", "Events"});
     const float h = ImGui::GetContentRegionAvail().y;
     const int64_t now = (int64_t)std::time(nullptr);
@@ -171,10 +171,10 @@ void wifiTables(const Snapshot& sn) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(c.mac.c_str());
                 ImGui::TableNextColumn(); ImGui::TextDisabled("%s", c.vendor.c_str());
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(net.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(net.c_str()));
                 ImGui::TableNextColumn(); ImGui::Text("%d", c.rssi);
                 ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)c.count);
-                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", asked.c_str());
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(asked.c_str()));
             }
             ImGui::EndTable();
         }
@@ -371,7 +371,7 @@ void windowPanel(App& a) {
     if (S.busy == 0 && S.th.joinable()) S.th.join();
     char info[200];
     std::snprintf(info, sizeof info, "%s on %s, firmware %d.%d, protocol %d", sn.info.name.c_str(), sn.info.port.c_str(), sn.info.fwMajor, sn.info.fwMinor, sn.info.protoVersion);
-    ImGui::TextUnformatted(info);
+    ImGui::TextUnformatted(tr(info));
     ImGui::SameLine();
     if (ImGui::Button(tr("Disconnect"))) { S.radio.disconnect(); S.listening = false; S.armed = false; ImGui::End(); return; }
     // radio and the simple controls (receive first)

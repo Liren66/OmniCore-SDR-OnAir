@@ -20,7 +20,18 @@ namespace dect2 {
 //   K'  625 / 50, 8 MHz, 6 MHz video, sound +6.5 MHz, vestigial sideband 1.25 MHz, negative, FM sound (French overseas territories)
 //   L   625 / 50, 8 MHz, 6 MHz video, sound +6.5 MHz, vestigial sideband 1.25 MHz, positive, AM sound (France)
 //   L'  the same in band I: the channel is turned round, the sound 6.5 MHz below the vision carrier
-enum AtvSys { kAtvB = 0, kAtvG, kAtvI, kAtvDK, kAtvM, kAtvN, kAtvA, kAtvC, kAtvE, kAtvH, kAtvKp, kAtvL, kAtvLp, kAtvSysCount };
+//   60  525 lines / 59.94 Hz on the channel of B/G, as video recorders, players and consoles made it: PAL-60 (the 4.43 MHz PAL subcarrier) or NTSC 4.43
+// The systems before 1950. They are not in BT.470: the line counts, rates, carriers and polarities are those of the published histories, and what
+// those do not give (most of the pulse lengths) is scaled from the nearest system that is known. Found only when chosen. All monochrome.
+//   441 / 50 Germany 1937 and Italy 1939: 2 MHz video in both sidebands, sound 2.8 MHz below, positive, AM sound
+//   441 / 50 France 1943 to 1956 (Eiffel tower): 3 MHz video, sound 4 MHz below, positive, AM sound;  455 / 50 the same tower, 1937 to 1939
+//   375 / 50 Germany 1936, on the carriers of the 441-line service
+//   441 / 60 USA 1938 to 1941: sound 3.25 MHz above, negative, AM sound;  343 / 60 USA 1936 and 343 / 50 Moscow 1938: sound 3 MHz above
+//   567 / 50 Netherlands 1948 (Philips): the 6 MHz channel, 4.2 MHz video, sound +4.5 MHz, negative, FM sound
+enum AtvSys { kAtvB = 0, kAtvG, kAtvI, kAtvDK, kAtvM, kAtvN, kAtvA, kAtvC, kAtvE, kAtvH, kAtvKp, kAtvL, kAtvLp,
+              kAtvG60, kAtvDe441, kAtvFr441, kAtvFr455, kAtvDe375, kAtvUs441, kAtvUs343, kAtvSu343, kAtvNl567, kAtvSysCount };
+inline bool atvSysHistoric(int sys) { return sys >= kAtvDe441 && sys < kAtvSysCount; }
+constexpr int kAtvHistoricCount = kAtvSysCount - kAtvDe441;
 enum AtvColourKind { kAtvMono = 0, kAtvPal, kAtvNtsc, kAtvSecam };
 
 struct AtvFormat {
@@ -100,7 +111,8 @@ struct AtvFormat {
     int visibleStartH(int field) const { return 2 * (firstLine[field] - 1); }
 };
 
-// Fills `f` for a system and a colour encoding. Returns false when the combination does not exist (colour on A or E, NTSC on a positive system).
+// Fills `f` for a system and a colour encoding. Returns false when the combination does not exist (colour on E or on a system before 1950, PAL or SECAM on A,
+// NTSC on another positive system). NTSC on A is the BBC's test of the 1950s: 405 lines with a 2.6578125 MHz subcarrier (525/2 line rates).
 // colour: kAtvMono, kAtvPal, kAtvNtsc, kAtvSecam; PAL on M is PAL-M, PAL on N is the Argentine PAL-N (3.58205625 MHz), NTSC on N is NTSC-N
 // (the same 3.58205625 MHz subcarrier on 625 lines), NTSC on the other 625-line systems is "NTSC 4.43" (4.43361875 MHz, as VCRs and some
 // closed systems made it), SECAM on M and N keeps the SECAM subcarriers of 625 lines (they overlap the 4.5 MHz sound carrier of M and N:

@@ -39,7 +39,7 @@ namespace dect2 {
 namespace sondehub {
 
 const char* softwareVersion() { return ONAIR_VERSION; }
-std::string userAgent() { return std::string("OnAir/") + ONAIR_VERSION; }
+std::string userAgent() { return std::string("OnAir-SDR/") + ONAIR_VERSION; }
 
 namespace {
 std::string trimmed(std::string s) {

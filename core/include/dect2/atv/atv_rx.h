@@ -19,7 +19,7 @@
 #include <string>
 
 namespace dect2 {
-struct NbtvRadioOpts; struct NbtvManual;   // atv_nbtv.h
+struct NbtvRadioOpts; struct NbtvManual; struct NbtvSoundRxOpts;   // atv_nbtv.h
 
 class AtvReceiver {
 public:
@@ -27,7 +27,7 @@ public:
     ~AtvReceiver();
 
     void configure(double inputRateHz);
-    bool ready() const;                                  // false when the input rate is too low (below 8 Msps)
+    bool ready() const;                                  // false when the input rate is too low (below 2 Msps; the picture alone from there, colour and sound from 6 to 8 Msps on)
     void reset();                                        // after a retune: forget the signal, drop queued output
     void feed(const cf32* x, size_t n);
     bool telemetry(AtvTelemetry& out, uint64_t lastSeq);
@@ -49,6 +49,7 @@ public:
     void setChromaDelayNs(double ns);                    // < 0: what the standard says (170 ns)
     void setColour(bool on);
     void setComb3d(bool on);
+    void setPalPlus(bool on);                            // put a PALplus picture together: 16:9, all 576 lines (on by default); off: its letterbox, as an ordinary set shows it
     void setSaturation(float s);                         // 1 = as sent
     void setHue(float degrees);                          // NTSC tint
     void setChannelWidth(int mhz);                       // 6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)
@@ -78,6 +79,7 @@ public:
     void setRaster(double syncPct, double blackPct, double aspect);   // the sync pulse as a share of the line (%), black (% of sync to white), width / height
     void setNbtvRadio(const NbtvRadioOpts& o);
     void setNbtvManual(const NbtvManual& m);
+    void setNbtvSound(const NbtvSoundRxOpts& o);   // the sound carrier beside the picture (modulation 2 and 3); on by itself unless it is switched off
 
 private:
     struct Impl;
@@ -85,5 +87,9 @@ private:
 };
 
 ModeTuning atvTuning();
+constexpr double kAtvFullRateHz = 8e6;   // from this rate the whole channel is received: picture, colour and sound
+// Where to tune a radio for the channel that starts at lowHz: its centre, or for a radio that cannot show all of it the place that keeps the
+// vision carrier in view with as much of the picture above it as fits
+double atvCentreHz(double lowHz, double widthHz, double rateHz);
 
 } // namespace dect2

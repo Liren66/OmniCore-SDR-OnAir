@@ -90,25 +90,25 @@ void makePlan(const App& a) {
 
 void scanBar(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Bands");
+    ImGui::TextDisabled(tr("Bands"));
     flowNext(6 * gUi);
     ImGui::Checkbox("GSM-R 921 - 925##gb0", &S.railway);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The railway allocation: ARFCN 955 - 973, 921.2 - 924.8 MHz");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The railway allocation: ARFCN 955 - 973, 921.2 - 924.8 MHz"));
     flowNext(6 * gUi);
     ImGui::Checkbox("GSM 900 925 - 960##gb1", &S.publicBand);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The public GSM 900 downlink: the same broadcast, the same decoder");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The public GSM 900 downlink: the same broadcast, the same decoder"));
     flowNext(6 * gUi);
     ImGui::Checkbox("DCS 1800 1805 - 1880##gb2", &S.dcsBand);
     flowNext(10 * gUi);
     if (!S.scanning) {
         if (runningButton(a, tr("Scan"), true)) { makePlan(a); S.step = 0; S.stepAt = 0; S.scanning = !S.plan.empty(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step the radio over the chosen bands; every carrier in each step is searched. Receive only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step the radio over the chosen bands; every carrier in each step is searched. Receive only."));
     } else {
-        if (ImGui::SmallButton("Stop scan")) S.scanning = false;
+        if (ImGui::SmallButton(tr("Stop scan"))) S.scanning = false;
         ImGui::SameLine(); ImGui::TextDisabled("%zu / %zu", S.step + 1, S.plan.size());
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear")) { a.engine.gsmr().clearCells(); clearAcc(); }
+    if (ImGui::SmallButton(tr("Clear"))) { a.engine.gsmr().clearCells(); clearAcc(); }
     flowNext(10 * gUi);
     {
         static std::string note;
@@ -119,7 +119,7 @@ void scanBar(App& a) {
                    c.hasLai ? std::to_string(c.lac) : "", c.hasSi3 ? std::to_string(c.cellId) : "", c.railway ? "GSM-R" : c.freqHz > 1.7e9 ? "DCS 1800" : "GSM 900",
                    resexp::num(c.levelDb, 0), resexp::num(c.snrDb, 0)});
         resexp::saveButton(t, "gsmr", note, "svgsmr");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowEnd();
 }
@@ -140,7 +140,7 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[128]; snprintf(l, sizeof l, "%s##g%zu", opText(c).c_str(), i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.1f MHz, BSIC %d-%d, offset %+.1f kHz, seen %s ago", opText(c).c_str(), c.freqHz / 1e6, c.ncc, c.bcc, c.cfoHz / 1e3, ago(c.lastWall).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %.1f MHz, BSIC %d-%d, offset %+.1f kHz, seen %s ago"), opText(c).c_str(), c.freqHz / 1e6, c.ncc, c.bcc, c.cfoHz / 1e3, ago(c.lastWall).c_str());
         ImGui::TableNextColumn(); if (c.arfcn >= 0) ImGui::Text("%d", c.arfcn); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.1f", c.freqHz / 1e6); }
         ImGui::TableNextColumn(); ImGui::Text("%d-%d", c.ncc, c.bcc);
@@ -165,15 +165,15 @@ void detail(App& a) {
     ImGui::PushTextWrapPos(0);
     struct Pop { ~Pop() { ImGui::PopTextWrapPos(); } } pop_;
     const dect2::GsmrTelemetry& t = cells(a);
-    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a base station"); return; }
+    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled(tr("select a base station")); return; }
     const auto& c = t.cells[(size_t)S.sel];
-    ImGui::Text("ARFCN %d (%.1f MHz)%s, BSIC NCC %d BCC %d, frame number %d", c.arfcn, c.freqHz / 1e6, c.railway ? ", GSM-R band" : "", c.ncc, c.bcc, c.fn);
-    ImGui::Text("level %.1f dBFS, SNR %.1f dB, offset %+.0f Hz, %llu SI messages, %llu failed", c.levelDb, c.snrDb, c.cfoHz, (unsigned long long)c.siMsgs, (unsigned long long)c.siBad);
-    if (c.hasLai) ImGui::Text("Location area: %s (%s), LAC %u (0x%04X)", opText(c).c_str(), dect2::gsmrCountry(c.mcc), c.lac, c.lac);
+    ImGui::Text(tr("ARFCN %d (%.1f MHz)%s, BSIC NCC %d BCC %d, frame number %d"), c.arfcn, c.freqHz / 1e6, c.railway ? ", GSM-R band" : "", c.ncc, c.bcc, c.fn);
+    ImGui::Text(tr("level %.1f dBFS, SNR %.1f dB, offset %+.0f Hz, %llu SI messages, %llu failed"), c.levelDb, c.snrDb, c.cfoHz, (unsigned long long)c.siMsgs, (unsigned long long)c.siBad);
+    if (c.hasLai) ImGui::Text(tr("Location area: %s (%s), LAC %u (0x%04X)"), opText(c).c_str(), dect2::gsmrCountry(c.mcc), c.lac, c.lac);
     if (c.hasSi3) {
-        ImGui::Text("SI3: cell identity %u, IMSI attach %s, CCCH-CONF %d, AG blocks reserved %d, paging multiframes %d, T3212 %d min",
+        ImGui::Text(tr("SI3: cell identity %u, IMSI attach %s, CCCH-CONF %d, AG blocks reserved %d, paging multiframes %d, T3212 %d min"),
                     c.cellId, c.attach ? "allowed" : "not allowed", c.ccchConf, c.agBlks, c.pagMfrms, c.t3212 * 6);
-        ImGui::Text("radio link timeout %d SACCH blocks, DTX %d, reselect hysteresis %d dB, access level min %d dBm, max TX power level %d%s%s",
+        ImGui::Text(tr("radio link timeout %d SACCH blocks, DTX %d, reselect hysteresis %d dB, access level min %d dBm, max TX power level %d%s%s"),
                     (c.rlTimeout + 1) * 4, c.dtx, c.reselHystDb, c.rxLevAccessMin - 110, c.msTxPwrMax, c.cellBar ? ", cell barred" : "", c.acBarred ? ", some access classes barred" : "");
     }
     if (c.hasLai) ImGui::Text(tr("Access flags: ACS %s, NECI %s"), c.acs ? tr("set") : tr("not set"), c.neci ? tr("set") : tr("not set"));
@@ -259,7 +259,7 @@ void detail(App& a) {
         ImGui::TextUnformatted(frameHex(r.frame).c_str());
     }
     std::string ty; for (int v : c.typesSeen) { ty += dect2::gsmr::siName(v); ty += " "; }
-    ImGui::Text("messages read: %s", ty.empty() ? "-" : ty.c_str());
+    ImGui::Text(tr("messages read: %s"), ty.empty() ? "-" : ty.c_str());
     if (std::find(c.typesSeen.begin(), c.typesSeen.end(), dect2::gsmr::kSi13) != c.typesSeen.end()) ImGui::TextUnformatted(tr("GPRS / EDGE: the cell sends SI13"));
     if (std::find(c.typesSeen.begin(), c.typesSeen.end(), dect2::gsmr::kSi2quater) != c.typesSeen.end()) ImGui::TextUnformatted(tr("3G / 4G neighbour information: the cell sends SI2quater"));
     if (const char* bn = dect2::gsmrBandName(c.freqHz); *bn) ImGui::Text(tr("Band: %s"), bn);
@@ -280,19 +280,19 @@ void listsView(App& a) {
         char h[96]; snprintf(h, sizeof h, "ARFCN %d %s##l%d_%d", c.arfcn, opText(c).c_str(), c.arfcn, c.bsic);
         if (!ImGui::TreeNode(h)) continue;
         if (c.hasSi1) {
-            ImGui::Text("cell allocation (SI1): %s", listText(c.cellAlloc).c_str());
+            ImGui::Text(tr("cell allocation (SI1): %s"), listText(c.cellAlloc).c_str());
             ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s: %s", tr("downlink / uplink MHz (R = railway band)"), d40GsmrFrequencies(c.cellAlloc).c_str()); ImGui::PopTextWrapPos();   // 4.0 (app/d40)
         }
         if (c.hasSi2) {
-            ImGui::Text("BCCH neighbours (SI2): %s", listText(c.neigh).c_str());
+            ImGui::Text(tr("BCCH neighbours (SI2): %s"), listText(c.neigh).c_str());
             ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s: %s", tr("downlink / uplink MHz (R = railway band)"), d40GsmrFrequencies(c.neigh).c_str()); ImGui::PopTextWrapPos();   // 4.0 (app/d40)
-            ImGui::Text("neighbour NCC permitted: 0x%02X", c.nccPermitted);
+            ImGui::Text(tr("neighbour NCC permitted: 0x%02X"), c.nccPermitted);
         }
         if (c.hasExtNeigh) ImGui::Text("%s %s", tr("Extended neighbours: ARFCN list:"), listText(c.neighExt).c_str());
         if (!c.neighBis.empty()) ImGui::Text("%s %s", tr("more BCCH neighbours (SI2bis):"), listText(c.neighBis).c_str());
         ImGui::TreePop();
     }
-    if (!any) ImGui::TextDisabled("no channel list read yet (SI1 / SI2)");
+    if (!any) ImGui::TextDisabled(tr("no channel list read yet (SI1 / SI2)"));
     ImGui::EndChild();
 }
 
@@ -330,14 +330,14 @@ void cbchView(App& a) {
 
 void carrierView(App& a) {
     const dect2::GsmrTelemetry& t = cells(a);
-    if (t.carriers.empty()) { ImGui::TextDisabled("no carriers in the last block"); return; }
+    if (t.carriers.empty()) { ImGui::TextDisabled(tr("no carriers in the last block")); return; }
     for (const auto& c : t.carriers)
-        ImGui::BulletText("%.2f MHz (ARFCN %d), %.0f dB over the floor, %s", c.freqHz / 1e6, dect2::gsmrHzToArfcn(c.freqHz), c.levelDb, c.synced ? "BCCH synchronised" : "no synchronisation");
+        ImGui::BulletText(tr("%.2f MHz (ARFCN %d), %.0f dB over the floor, %s"), c.freqHz / 1e6, dect2::gsmrHzToArfcn(c.freqHz), c.levelDb, c.synced ? "BCCH synchronised" : "no synchronisation");
 }
 
 void logView(App& a) {
     for (const auto& e : a.rx.gsmr.events) ImGui::TextUnformatted(e.text.c_str());
-    if (a.rx.gsmr.events.empty()) ImGui::TextDisabled("nothing yet");
+    if (a.rx.gsmr.events.empty()) ImGui::TextDisabled(tr("nothing yet"));
 }
 
 void tick(App& a) {
@@ -355,7 +355,7 @@ void tick(App& a) {
 void tab(App& a) {
     scanBar(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the public information every GSM / GSM-R base station broadcasts to all mobiles (identity, operator code, location area). Nothing addressed to a mobile is decoded.");
+    ImGui::TextDisabled(tr("Receive only: the public information every GSM / GSM-R base station broadcasts to all mobiles (identity, operator code, location area). Nothing addressed to a mobile is decoded."));
     ImGui::PopTextWrapPos();
     subNav("gsmrv", S.view, {"Cells", "Channel lists", "Carriers", "Log", "Cell broadcast"});
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to find the railway cells around you"); return; }
@@ -373,21 +373,21 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     for (const auto& c : cells(a).cells) ImGui::Text("%4d %-12s %.0f", c.arfcn, opText(c).c_str(), c.levelDb);
-    if (cells(a).cells.empty()) ImGui::TextDisabled("none yet");
+    if (cells(a).cells.empty()) ImGui::TextDisabled(tr("none yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::GsmrTelemetry& t = cells(a);
     ImGui::Text("%s", dect2::gsmrSummary(t).c_str());
-    ImGui::Text("%llu blocks searched, %llu SI messages, %llu failed", (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    if (t.inputRate < 3.5e6) ImGui::TextDisabled("%.1f MHz of the band at a time: use Scan for the rest", t.inputRate / 1e6 * 0.8);
+    ImGui::Text(tr("%llu blocks searched, %llu SI messages, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
+    if (t.inputRate < 3.5e6) ImGui::TextDisabled(tr("%.1f MHz of the band at a time: use Scan for the rest"), t.inputRate / 1e6 * 0.8);
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::gsmrSummary(a.rx.gsmr).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 

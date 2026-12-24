@@ -3,6 +3,7 @@
 
 // GK-2A through the engine (setStandard(232) LRIT, 233 HRIT): the synthetic source plays the test signal, the receiver reports through latestRx().
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/gk2a/gk2a_rx.h"
 #include <chrono>
 #include <cstdio>
@@ -30,8 +31,8 @@ static void run(int std_, double seconds, int minPictures) {
     RxTelemetry rx;
     uint64_t seq = 0;
     int reports = 0, wrong = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < seconds) {
+    enginetest::SignalClock clock(e, seconds);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; reports++; if (rx.standard != std_ - 1) wrong++; }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

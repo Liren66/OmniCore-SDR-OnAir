@@ -105,28 +105,28 @@ void wfExportPopup(App& a) {
     Export& e = st();
     static char dirBuf[1024] = "";
     ImGui::Separator();
-    ImGui::TextDisabled("Export frames (PNG files)");
+    ImGui::TextDisabled(tr("Export frames (PNG files)"));
     ImGui::BeginDisabled(e.on);
-    if (ImGui::RadioButton("Frames", !e.timelapse)) e.timelapse = false;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A PNG of the newest rows every few seconds");
+    if (ImGui::RadioButton(tr("Frames"), !e.timelapse)) e.timelapse = false;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A PNG of the newest rows every few seconds"));
     ImGui::SameLine(0, 6);
-    if (ImGui::RadioButton("Timelapse", e.timelapse)) e.timelapse = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("One row every few seconds, 512 rows to a frame: a long span in a short video");
+    if (ImGui::RadioButton(tr("Timelapse"), e.timelapse)) e.timelapse = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("One row every few seconds, 512 rows to a frame: a long span in a short video"));
     ImGui::SetNextItemWidth(170 * gUi);
     if (e.timelapse) ImGui::SliderFloat("##wfxtl", &e.tlSec, 1.f, 60.f, "one row every %.0f s");
     else ImGui::SliderFloat("##wfxfr", &e.frameSec, 1.f, 30.f, "a frame every %.0f s");
-    if (ImGui::Button("Choose folder...")) {
+    if (ImGui::Button(tr("Choose folder..."))) {
         const std::string d = plat::openFolderDialog();
         if (!d.empty()) snprintf(dirBuf, sizeof dirBuf, "%s", d.c_str());
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The folder for the PNG files (you can also type the path below)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The folder for the PNG files (you can also type the path below)"));
     ImGui::SetNextItemWidth(260 * gUi);
     ImGui::InputText("##wfxdir", dirBuf, sizeof dirBuf);
     ImGui::EndDisabled();
 
     if (!e.on) {
         ImGui::BeginDisabled(dirBuf[0] == 0);
-        if (ImGui::Button("Start")) {
+        if (ImGui::Button(tr("Start"))) {
             std::error_code ec;   // the folder is created when it is missing
             std::filesystem::create_directories(std::filesystem::path(reinterpret_cast<const char8_t*>(dirBuf)), ec);
             if (ec) { DIAG(822725, "Creating the waterfall export folder failed (%s), so the recording was not started.", ec.message().c_str()); e.status = "Could not create the folder"; }
@@ -147,16 +147,16 @@ void wfExportPopup(App& a) {
             }
         }
         ImGui::EndDisabled();
-    } else if (ImGui::Button("Stop")) {
+    } else if (ImGui::Button(tr("Stop"))) {
         if (e.timelapse) flushBlock();   // the last, shorter frame
         e.on = false;
         if (e.status == "Recording") e.status = "Stopped";   // keeps a write error shown
     }
     ImGui::SameLine(0, 10);
-    ImGui::Text("Frames: %ld", e.frames);
-    if (dirBuf[0]) ImGui::TextWrapped("Folder: %s", dirBuf);
-    else ImGui::TextDisabled("No folder chosen yet.");
+    ImGui::Text(tr("Frames: %ld"), e.frames);
+    if (dirBuf[0]) ImGui::TextWrapped(tr("Folder: %s"), dirBuf);
+    else ImGui::TextDisabled(tr("No folder chosen yet."));
     ImGui::TextDisabled("%s", e.status.c_str());
-    ImGui::TextWrapped("Each frame is a PNG file, up to 1024 x 512 pixels, newest row at the top. OnAir SDR does not make a video: "
-                       "turn the PNG files into one with your own tool, for example ffmpeg with an input pattern like wf_<start time>_%%06d.png.");
+    ImGui::TextWrapped(tr("Each frame is a PNG file, up to 1024 x 512 pixels, newest row at the top. OnAir SDR does not make a video: "
+                       "turn the PNG files into one with your own tool, for example ffmpeg with an input pattern like wf_<start time>_%%06d.png."));
 }

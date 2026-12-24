@@ -63,7 +63,7 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = kText) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -122,30 +122,30 @@ void receiver(App& a) {
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("Start the receiver with DVB-SH selected.")); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     const auto& p = t.params;
     kv(tr("channel width"), "%.1f MHz", t.bwMhz);
     kv(tr("carrier offset"), "%+.1f Hz", t.cfoHz);
     kv("SNR", "%.1f dB", t.snrDb);
     if (t.tdm) {
         kv(tr("waveform"), "%s", tr("TDM (SH-B)"));
-        if (t.tdmMod >= 0) kv(tr("TDM"), "%s, %.4f Msym/s, clock %+.1f ppm, %llu frames", dect2::dvbsh::tdmModName(t.tdmMod), t.symbolRate / 1e6, t.clockPpm, (unsigned long long)t.tdmFrames);
+        if (t.tdmMod >= 0) kv(tr("TDM"), N_("%s, %.4f Msym/s, clock %+.1f ppm, %llu frames"), dect2::dvbsh::tdmModName(t.tdmMod), t.symbolRate / 1e6, t.clockPpm, (unsigned long long)t.tdmFrames);
         if (t.locked) {
-            kv(tr("code rate"), "%s (pattern %d), frame width %d CU", dect2::dvbsh::rateName(t.sf.pat), t.sf.pat, t.sf.frameWidthCu);
-            kv(tr("time interleaver"), "common multiplier %d, late taps %d, slices %d, slice distance %d, non-late increment %d: %.2f s%s", t.sf.ti.commonMultiplier, t.sf.ti.lateTaps,
+            kv(tr("code rate"), N_("%s (pattern %d), frame width %d CU"), dect2::dvbsh::rateName(t.sf.pat), t.sf.pat, t.sf.frameWidthCu);
+            kv(tr("time interleaver"), N_("common multiplier %d, late taps %d, slices %d, slice distance %d, non-late increment %d: %.2f s%s"), t.sf.ti.commonMultiplier, t.sf.ti.lateTaps,
                t.sf.ti.slices, t.sf.ti.sliceDistance, t.sf.ti.nonLateIncrement, t.tiSeconds, t.tiTooLarge ? " (more memory than allowed)" : "");
             if (t.sf.llPresent) kv(tr("low latency"), "%s", tr("signalled; the low latency bursts (annex B) are not separated"));
         }
     } else if (t.locked) {
-        kv(tr("OFDM"), "%s, guard 1/%d, %s%s", dect2::dvbsh::modeName(p.mode), 32 >> p.guard, p.mod ? "16-QAM" : "QPSK", p.hier ? (p.hier == 1 ? ", hierarchical alpha 1" : p.hier == 2 ? ", hierarchical alpha 2" : ", hierarchical alpha 4") : "");
-        kv(tr("code rate"), "HP %s (pattern %d)%s", dect2::dvbsh::rateName(p.patHp), p.patHp, p.hier ? (std::string(", LP ") + dect2::dvbsh::rateName(p.patLp)).c_str() : "");
+        kv(tr("OFDM"), N_("%s, guard 1/%d, %s%s"), dect2::dvbsh::modeName(p.mode), 32 >> p.guard, p.mod ? "16-QAM" : "QPSK", p.hier ? (p.hier == 1 ? ", hierarchical alpha 1" : p.hier == 2 ? ", hierarchical alpha 2" : ", hierarchical alpha 4") : "");
+        kv(tr("code rate"), N_("HP %s (pattern %d)%s"), dect2::dvbsh::rateName(p.patHp), p.patHp, p.hier ? (std::string(", LP ") + dect2::dvbsh::rateName(p.patLp)).c_str() : "");
         kv(tr("time interleaver"), "common multiplier %d, late taps %d, slices %d, slice distance %d, non-late increment %d: %.2f s%s", p.ti.commonMultiplier, p.ti.lateTaps,
            p.ti.slices, p.ti.sliceDistance, p.ti.nonLateIncrement, t.tiSeconds, t.tiTooLarge ? " (more memory than allowed)" : "");
         kv(tr("cell id"), "0x%04X", (unsigned)p.cellId);
     }
     if (!t.tdm) kv(tr("TPS frames"), "%llu", (unsigned long long)t.tpsFrames);
-    kv(tr("codewords"), "%llu good, %llu bad, %.2f turbo iterations", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.avgIterations);
-    kv(tr("packets"), "%llu good, %llu with CRC errors", (unsigned long long)t.packetsOk, (unsigned long long)t.packetsBad);
+    kv(tr("codewords"), N_("%llu good, %llu bad, %.2f turbo iterations"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.avgIterations);
+    kv(tr("packets"), N_("%llu good, %llu with CRC errors"), (unsigned long long)t.packetsOk, (unsigned long long)t.packetsBad);
     kv(tr("input rate"), "%s", a.rx.rateOk ? tr("ok") : tr("too low for DVB-SH"));
 }
 

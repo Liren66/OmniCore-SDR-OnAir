@@ -87,6 +87,9 @@ struct ServiceFrameHeader {
 // The service multiplex frame of one logical frame: header, sub-frames, padding with ones up to `capacity` bytes
 std::vector<uint8_t> serviceFrameBytes(ServiceFrameHeader h, const std::vector<std::vector<uint8_t>>& subs, size_t capacity);
 
+// GY/T 268.2 Table 6: header length, flags and CRC-32, before any optional fields.
+inline constexpr int kMinSubFrameBytes = 6;
+
 struct ParsedSubFrame {
     bool headerOk = false, audioOk = false, dataOk = false;
     int len = 0;

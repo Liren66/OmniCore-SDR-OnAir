@@ -421,6 +421,12 @@ struct RemoteApiServer::Impl {
             getOnly([] { return Rotator::get().apiStatusJson(); });
             return;
         }
+        if (pr.ep == apipol::Ep::Radio && isGet) {
+            std::string j;
+            { std::lock_guard<std::mutex> lk(hostMu); j = host.radioJson(); }
+            if (j.empty()) sendErr(s, 501, "not available in this program"); else send(s, 200, j);
+            return;
+        }
         if (pr.ep == apipol::Ep::TxStatus) {
             std::string j;
             { std::lock_guard<std::mutex> lk(hostMu); j = host.txStatusJson(); }
@@ -490,7 +496,7 @@ struct RemoteApiServer::Impl {
             return;
         }
         const bool known = p == "/api/v1/start" || p == "/api/v1/stop" || p == "/api/v1/mode" || p == "/api/v1/frequency" || p == "/api/v1/samplerate" || p == "/api/v1/gain"
-                         || p == "/api/v1/autogain" || p == "/api/v1/bandwidth" || p == "/api/v1/capture_bandwidth" || p == "/api/v1/squelch" || p == "/api/v1/volume" || p == "/api/v1/mute"
+                         || p == "/api/v1/autogain" || p == "/api/v1/bandwidth" || p == "/api/v1/capture_bandwidth" || p == "/api/v1/radio" || p == "/api/v1/squelch" || p == "/api/v1/volume" || p == "/api/v1/mute"
                          || p == "/api/v1/recording/start" || p == "/api/v1/recording/stop" || p == "/api/v1/tx/start" || p == "/api/v1/tx/stop"
                          || p == "/api/v1/rotator/goto" || p == "/api/v1/rotator/stop" || p == "/api/v1/rotator/park";
         if (!known) { sendErr(s, 404, "no such endpoint"); return; }
@@ -552,6 +558,15 @@ struct RemoteApiServer::Impl {
             if (num("hz", v)) hz = v; else if (num("khz", v)) hz = v * 1e3; else if (num("mhz", v)) hz = v * 1e6; else { fail("give hz, khz or mhz (0 = the mode's own bandwidth)"); return; }
             if (!(hz >= 0) || !std::isfinite(hz)) { fail("not a bandwidth"); return; }
             if (host.setCaptureBandwidthHz(hz, err)) okJson(); else fail(err);
+        } else if (p == "/api/v1/radio") {   // {"key":"rfnotch","value":"1"}, or several at once: {"rfnotch":true,"agc":"slow"}
+            std::map<std::string, std::string> kv;
+            auto str = [&](const JsonVal& x) { return x.kind == JsonVal::Str ? x.str : x.kind == JsonVal::Bool ? std::string(x.b ? "1" : "0") : x.kind == JsonVal::Num ? jsonNum(x.num) : std::string(); };
+            if (j.count("key")) {
+                if (j["key"].kind != JsonVal::Str || !j.count("value")) { fail("give \"key\" and \"value\""); return; }
+                kv[j["key"].str] = str(j["value"]);
+            } else for (const auto& x : j) kv[x.first] = str(x.second);
+            if (kv.empty()) { fail("give \"key\" and \"value\" (see GET /api/v1/radio)"); return; }
+            if (host.setRadio(kv, err)) okJson(); else fail(err);
         } else if (p == "/api/v1/squelch") {
             auto on = j.find("on"), au = j.find("auto");
             double db = -100;

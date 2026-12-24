@@ -15,6 +15,7 @@ void receiverHear(int id);                        // solo: this receiver's sound
 std::vector<App*> receiversAll();                 // open receivers, RX 1 first
 App* addReceiver();                               // a new receiver (nullptr: no more room); it becomes the selected tab
 void closeReceiver(int id);                       // stops it and lets go of its radio (done at the start of the next frame)
+void receiversBackground(App& first);             // instead of receiversFrame() while the window is not drawn (screen locked, minimised): results are taken in and the map server gets its positions; no drawing, no textures
 void receiversFrame(App& first, ImVec2 disp);     // every frame: ticks all receivers, draws the selected one (and, with the touch interface, the tabs at the bottom)
 float receiverTabsHeight(const App& a);
 void receiverTabs(float width);                   // the receiver tabs, drawn at the cursor of the main window

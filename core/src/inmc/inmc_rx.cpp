@@ -16,6 +16,7 @@
 #include "dect2/inmc/inmc_code.h"
 #include "dect2/inmc/inmc_pkt.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -52,7 +53,9 @@ struct Chan {
     // ---- front end
     int D1 = 1, M = 5;
     double r1 = 0, r2 = 0, spsR1 = 0, spsR2 = 0;
-    std::complex<double> nco{1, 0}, ncoStep{1, 0};
+    static constexpr size_t kTurn = 256;
+    std::complex<double> nco{1, 0}, turnStep{1, 0};    // the carrier offset's phase now, and its turn over kTurn samples
+    std::array<cf32, kTurn> turn{};                    // its turn over 0 .. kTurn - 1 samples
     uint64_t ci[3][2] = {};          // CIC integrators (re, im), wrap-around arithmetic
     uint64_t cz[3][2] = {};          // comb delays
     int cicCount = 0;
@@ -173,42 +176,52 @@ struct Chan {
         setOffset();
     }
 
-    void setOffset() { ncoStep = std::polar(1.0, -2.0 * M_PI * offsetHz / rate); }
+    void setOffset() {
+        const double w = rate > 0 ? -2.0 * M_PI * offsetHz / rate : 0.0;
+        for (size_t k = 0; k < kTurn; k++) turn[k] = cf32(std::polar(1.0, w * (double)k));
+        turnStep = std::polar(1.0, w * (double)kTurn);
+    }
 
     // ---------------------------------------------------------------- input
     void feed(const cf32* x, size_t n) {
-        size_t i = 0;
-        while (i < n) {
-            const size_t blk = std::min<size_t>(n - i, 4096);
-            for (size_t k = 0; k < blk; k++) {
-                const cf32 s = x[i + k];
-                const std::complex<double> m = std::complex<double>(s.real(), s.imag()) * nco;
-                nco *= ncoStep;
+        for (size_t i = 0; i < n;) {
+            // The offset is mixed out a piece at a time: the turn over a piece comes from a table, so this loop vectorises; the phase itself is
+            // carried from piece to piece in double.
+            const size_t m = std::min(n - i, kTurn);
+            const float cr = (float)nco.real(), ci0 = (float)nco.imag();
+            int32_t v[2 * kTurn];
+            const float* in = reinterpret_cast<const float*>(x + i);
+            for (size_t k = 0; k < m; k++) {
+                const float tr = cr * turn[k].real() - ci0 * turn[k].imag(), ti = cr * turn[k].imag() + ci0 * turn[k].real();
+                const float sr = in[2 * k], si = in[2 * k + 1];
                 // clip and scale to integers for the CIC
-                const float fr = std::max(-200000.f, std::min(200000.f, (float)m.real() * 8192.f));
-                const float fi = std::max(-200000.f, std::min(200000.f, (float)m.imag() * 8192.f));
-                uint64_t v[2] = {(uint64_t)(int64_t)std::lrintf(fr), (uint64_t)(int64_t)std::lrintf(fi)};
-                for (int c = 0; c < 2; c++) {
-                    ci[0][c] += v[c];
-                    ci[1][c] += ci[0][c];
-                    ci[2][c] += ci[1][c];
-                }
-                if (++cicCount == D1) {
-                    cicCount = 0;
-                    int64_t o[2];
-                    for (int c = 0; c < 2; c++) {
-                        uint64_t y = ci[2][c];
-                        uint64_t d1 = y - cz[0][c]; cz[0][c] = y;
-                        uint64_t d2 = d1 - cz[1][c]; cz[1][c] = d1;
-                        uint64_t d3 = d2 - cz[2][c]; cz[2][c] = d2;
-                        o[c] = (int64_t)d3;
-                    }
-                    onR1(cf32((float)o[0] * cicScale, (float)o[1] * cicScale));
-                }
+                const float fr = std::max(-200000.f, std::min(200000.f, (sr * tr - si * ti) * 8192.f)), fi = std::max(-200000.f, std::min(200000.f, (sr * ti + si * tr) * 8192.f));
+                v[2 * k] = (int32_t)(fr + std::copysign(0.5f, fr)); v[2 * k + 1] = (int32_t)(fi + std::copysign(0.5f, fi));
             }
-            const double mag = std::abs(nco);
-            nco /= mag;
-            i += blk;
+            nco *= m == kTurn ? turnStep : std::polar(1.0, -2.0 * M_PI * offsetHz / rate * (double)m);
+            nco /= std::abs(nco);
+            i += m;
+            for (size_t k = 0; k < m;) {   // up to the next sample at r1, the integrators in registers
+                const size_t e = std::min(m, k + (size_t)(D1 - cicCount));
+                cicCount += (int)(e - k);
+                uint64_t a0 = ci[0][0], b0 = ci[0][1], a1 = ci[1][0], b1 = ci[1][1], a2 = ci[2][0], b2 = ci[2][1];
+                for (; k < e; k++) {
+                    a0 += (uint64_t)(int64_t)v[2 * k]; b0 += (uint64_t)(int64_t)v[2 * k + 1];
+                    a1 += a0; b1 += b0; a2 += a1; b2 += b1;
+                }
+                ci[0][0] = a0; ci[0][1] = b0; ci[1][0] = a1; ci[1][1] = b1; ci[2][0] = a2; ci[2][1] = b2;
+                if (cicCount < D1) break;
+                cicCount = 0;
+                int64_t o[2];
+                for (int c = 0; c < 2; c++) {
+                    uint64_t y = ci[2][c];
+                    uint64_t d1 = y - cz[0][c]; cz[0][c] = y;
+                    uint64_t d2 = d1 - cz[1][c]; cz[1][c] = d1;
+                    uint64_t d3 = d2 - cz[2][c]; cz[2][c] = d2;
+                    o[c] = (int64_t)d3;
+                }
+                onR1(cf32((float)o[0] * cicScale, (float)o[1] * cicScale));
+            }
         }
     }
 

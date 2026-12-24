@@ -59,12 +59,12 @@ int main() {
     need("app/kaal/kaal_ui.cpp", panel, "row(\"frames\"");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"SNR\"");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"CFO\"");
-    need("app/kaal/kaal_ui.cpp", panel, "row(\"sweep level\"");
+    need("app/kaal/kaal_ui.cpp", panel, "row(N_(\"sweep level\")");
     need("app/kaal/kaal_ui.cpp", panel, "\"audio level\"");
     need("app/kaal/kaal_ui.cpp", panel, "\"Last beacon\"");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"callsign\"");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"grid\"");
-    need("app/kaal/kaal_ui.cpp", panel, "row(\"location\"");
+    need("app/kaal/kaal_ui.cpp", panel, "row(N_(\"location\")");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"power\"");
     need("app/kaal/kaal_ui.cpp", panel, "row(\"quality\"");
     need("app/kaal/kaal_ui.cpp", panel, "\"bio text\"");

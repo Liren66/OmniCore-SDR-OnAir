@@ -5,6 +5,7 @@
 // 2 Msps and 15 dB, the engine reports through latestRx() with the mode's standard, and every page of a cycle must arrive with its exact text.
 // About 20 s: the test signal needs that long for one cycle.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/pager/pager_gen.h"
 #include "dect2/pager/pager_rx.h"
 #include <chrono>
@@ -33,8 +34,8 @@ int main() {
     uint64_t seq = 0;
     int reports = 0, wrong = 0;
     const double secs = pagerCycleSeconds() + 3.0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < secs) {
+    enginetest::SignalClock clock(e, secs, (int)(secs * 2) + 1);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) {
             seq = rx.seq;
             reports++;

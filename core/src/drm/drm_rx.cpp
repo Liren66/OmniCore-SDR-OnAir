@@ -1727,7 +1727,7 @@ struct DrmReceiver::Impl {
             }
             s.text = textMsgs[i];
             if (sd.label[i].present) s.label = sd.label[i].text;
-            if (sd.lang[i].present) { s.country = sd.lang[i].country; const std::string n = drmp::sdcLanguageName(sd.lang[i].language, s.languageName); if (!n.empty()) s.languageName = n; }   // the name, not the ISO code ("chi" showed as is)
+            if (sd.lang[i].present) { s.country = sd.lang[i].country == "--" ? "" : sd.lang[i].country; const std::string n = drmp::sdcLanguageName(sd.lang[i].language, s.languageName); if (!n.empty()) s.languageName = n; }   // the name, not the ISO code ("chi" showed as is)
             if (sd.audio[i].present) {
                 const SdcAudio& a = sd.audio[i];
                 s.audio = true;
@@ -1761,6 +1761,7 @@ struct DrmReceiver::Impl {
         const bool mscFlowing = be.mscOk != lastMscOk;
         if (mscFlowing) { sinceMsc = 0; lastMscOk = be.mscOk; } else sinceMsc += 1;
         t.state = !tracking ? 0 : (facRecent ? ((be.sdcValid() && be.mscReady() && sinceMsc < 12) ? 2 : 1) : 0);
+        if (t.state > 0 && be.sdcValid()) t.announcedApps = drmAnnouncedApps(sd);
         t.dataValid = t.state == 2 && audioOk > 0;
         // quality: FAC and audio success weighted by the SNR
         {
@@ -1838,6 +1839,27 @@ bool DrmReceiver::dataView(int shortId, DrmDataView& out) const {
     auto it = p_->dsvc.find(p_->dataPrimary[shortId]);
     if (it == p_->dsvc.end()) return false;
     it->second.fill(out);
+    return true;
+}
+bool DrmReceiver::website(DrmWebsite& out) const {
+    std::lock_guard<std::mutex> lk(p_->dataMu);
+    const DrmWebsite* best = nullptr;
+    int bestRank = -1;
+    for (const auto& entry : p_->dsvc) {
+        if (entry.second.userApp() != 0x003) continue;
+        const DrmWebsite& site = entry.second.website();
+        if (site.hasHtmlPage()) {
+            out = site;
+            return true;
+        }
+        const int rank = !site.files.empty() ? 2 : entry.second.decoded() ? 1 : 0;
+        if (rank > bestRank) {
+            best = &site;
+            bestRank = rank;
+        }
+    }
+    if (!best) return false;
+    out = *best;
     return true;
 }
 bool DrmReceiver::epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const {

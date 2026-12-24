@@ -19,44 +19,44 @@ const char* stateName(int s) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Loran-C at 100 kHz: pulse groups of 8 pulses (9 for the master) 1 ms apart, repeating every GRI, "
-                        "with the phase codes A and B. Needs a radio or downconverter that tunes to 100 kHz. The eLoran data channel (9th pulse, Eurofix) is not decoded. Receive only.");
+    ImGui::TextDisabled(tr("Loran-C at 100 kHz: pulse groups of 8 pulses (9 for the master) 1 ms apart, repeating every GRI, "
+                        "with the phase codes A and B. Needs a radio or downconverter that tunes to 100 kHz. The eLoran data channel (9th pulse, Eurofix) is not decoded. Receive only."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "tune to 100 kHz (90 - 110 kHz) and start the receiver"); return; }
 
     const dect2::ElLoranTelemetry& t = a.rx.eloran;
     auto row = [](const char* k, const char* v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v);
+        ImGui::TextUnformatted(tr(v));
     };
     char b[160];
     row("state", stateName(t.state));
     if (t.dataValid) snprintf(b, sizeof b, "%d  (%d us)", t.griUs / 10, t.griUs);
     else snprintf(b, sizeof b, "-");
     row("GRI", b);
-    if (!t.chain.empty()) row("chain", t.chain.c_str());
+    if (!t.chain.empty()) row(N_("chain"), t.chain.c_str());
     row("lock", t.locked ? "yes" : "no");
     snprintf(b, sizeof b, "%.1f", t.zScore);
-    row("repetition strength", b);
+    row(N_("repetition strength"), b);
     ImGui::Spacing();
 
     if (t.dataValid && !t.stations.empty()) {
         if (ImGui::BeginTable("loran_stations", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Station");
-            ImGui::TableSetupColumn("ToA offset (us)");
-            ImGui::TableSetupColumn("Level (dBFS)");
-            ImGui::TableSetupColumn("Phase code");
-            ImGui::TableSetupColumn("Margin (dB)");
-            ImGui::TableSetupColumn("9th pulse");
+            ImGui::TableSetupColumn(tr("Station"));
+            ImGui::TableSetupColumn(tr("ToA offset (us)"));
+            ImGui::TableSetupColumn(tr("Level (dBFS)"));
+            ImGui::TableSetupColumn(tr("Phase code"));
+            ImGui::TableSetupColumn(tr("Margin (dB)"));
+            ImGui::TableSetupColumn(tr("9th pulse"));
             ImGui::TableHeadersRow();
             int sec = 0;
             for (const dect2::loran::Station& s : t.stations) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                if (s.master) ImGui::TextUnformatted("master");
-                else ImGui::Text("secondary %d", ++sec);
+                if (s.master) ImGui::TextUnformatted(tr("master"));
+                else ImGui::Text(tr("secondary %d"), ++sec);
                 ImGui::TableNextColumn();
                 ImGui::Text("%.1f", s.toaUs);
                 ImGui::TableNextColumn();
@@ -70,27 +70,27 @@ void tab(App& a) {
             }
             ImGui::EndTable();
         }
-        if (!t.masterFound) ImGui::TextDisabled("no master seen: the offsets are relative to the strongest station");
+        if (!t.masterFound) ImGui::TextDisabled(tr("no master seen: the offsets are relative to the strongest station"));
         ImGui::Spacing();
         if (!t.pulseEnv.empty()) {
             float mx = 0;
             for (float v : t.pulseEnv) mx = std::max(mx, v);
-            ImGui::TextDisabled("Averaged pulse (first station), %.0f us before the start to %.0f us after", -t.envStartUs, t.envStartUs + t.envStepUs * (double)t.pulseEnv.size());
+            ImGui::TextDisabled(tr("Averaged pulse (first station), %.0f us before the start to %.0f us after"), -t.envStartUs, t.envStartUs + t.envStepUs * (double)t.pulseEnv.size());
             ImGui::PlotLines("##loranpulse", t.pulseEnv.data(), (int)t.pulseEnv.size(), 0, nullptr, -0.1f * mx, 1.1f * mx,
                              ImVec2(ImGui::GetContentRegionAvail().x, 110 * gUi));
         }
     } else {
-        ImGui::TextDisabled("listening: no group repetition found yet");
+        ImGui::TextDisabled(tr("listening: no group repetition found yet"));
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Input %.0f Hz, centre %.4f MHz", t.inputRate, t.centerHz / 1e6);
+    ImGui::TextDisabled(tr("Input %.0f Hz, centre %.4f MHz"), t.inputRate, t.centerHz / 1e6);
 }
 
 void receiver(App& a) {
     if (!live(a)) return;
     const dect2::ElLoranTelemetry& t = a.rx.eloran;
     ImGui::Text("%s", dect2::elLoranSummary(t).c_str());
-    if (t.dataValid) ImGui::Text("level %.1f dBFS, repetition strength %.1f", (double)t.levelDb, t.zScore);
+    if (t.dataValid) ImGui::Text(tr("level %.1f dBFS, repetition strength %.1f"), (double)t.levelDb, t.zScore);
 }
 
 void list(App&) {}
@@ -98,7 +98,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::elLoranSummary(a.rx.eloran).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

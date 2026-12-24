@@ -6,7 +6,9 @@
 // timed IQ packets (an eighth of a turn per sample: +rate/8, at half the reference level) and records what is sent to the transmitter.
 // fake_spectran_num / fake_spectran_set / fake_spectran_str let the test look at the state and steer it. "eco_real" makes the V6 ECO
 // behave as the measured one (its lowest centres, a span that changes while it streams), "tone_hz" puts the tone on a frequency of its
-// own, "stuck_starts" makes starts that deliver nothing.
+// own, "stuck_starts" makes starts that deliver nothing. The V6 ECO's "iqtransceiver" mode receives (at main/centerfreqrx, 1.5 x
+// main/demodspanfreq around main/demodcenterfreq) and takes transmit packets; "trx_gap" is for how many seconds its receiver delivers
+// nothing after device/transmittermode was changed while it streams (the measured one: 2 s).
 #include "../../core/src/source/aartsa_min.h"
 #include <chrono>
 #include <cmath>
@@ -45,7 +47,9 @@ const char* kDecim[] = {"Full", "1 / 2", "1 / 4", "1 / 8", "1 / 16", "1 / 32", "
 
 struct FakeDev {
     bool eco = false;
-    std::string serial, mode;   // mode: raw, iqreceiver, iqtransmitter
+    std::string serial, mode;   // mode: raw, iqreceiver, iqtransmitter, iqtransceiver
+    double gapUntil = 0;        // the receiver of the transceiver delivers nothing until then
+    double stallSince = 0;      // "trx_stall_once": it delivers nothing since then, until the transmitter mode is set again
     bool connected = false, started = false;
     std::map<std::string, std::string> cfg;   // path -> value as text
     double startT = 0;
@@ -61,6 +65,9 @@ std::vector<std::string> itemsOf(bool eco) {
     std::vector<std::string> v = {"main/centerfreq", "main/spanfreq", "main/reflevel", "main/decimation", "main/transgain",
                                   "device/outputformat", "device/usbcompression", "device/sclksource", "calibration/preamp", "calibration/rffilter"};
     if (!eco) for (const char* s : {"device/receiverclock", "device/receiverchannel", "device/gaincontrol"}) v.push_back(s);
+    else for (const char* s : {"main/centerfreqrx", "main/centerfreqtx", "main/demodcenterfreq", "main/demodspanfreq", "device/transmittermode",
+                               "device/transmitterautomute", "main/startfreq", "main/stopfreq", "main/rbwfreq", "main/fsweep",
+                               "calibration/SpectranV6EcoDCFastOffset1/bypass", "calibration/SpectranV6EcoDCFastOffset1/frequency"}) v.push_back(s);
     return v;
 }
 std::vector<std::string> gPaths;   // Config.d = index + 1 into this
@@ -86,6 +93,7 @@ double rateOf(FakeDev& d) {
         if (it != d.cfg.end()) for (int i = 0; i < 10; i++) if (it->second == kDecim[i]) k = i;
         return clockHz(d) / double(1 << k);
     }
+    if (d.mode == "iqtransceiver") return numCfg(d, "main/demodspanfreq", 1e6) * 1.5;
     return numCfg(d, "main/spanfreq", 1e6) * 1.5;
 }
 
@@ -148,7 +156,7 @@ FAKE_EXPORT Result AARTSAAPI_OpenDevice(Handle* h, Device* d, const wchar_t* typ
     if (slash == std::string::npos) return kErrorInvalidParameter;
     const std::string kind = t.substr(0, slash), mode = t.substr(slash + 1);
     if (kind != "spectranv6" && kind != "spectranv6eco") return kErrorNotFound;
-    if (mode != "raw" && mode != "iqreceiver" && mode != "iqtransmitter" && mode != "iqtransceiver") return kErrorInvalidParameter;
+    if (mode != "raw" && mode != "iqreceiver" && mode != "iqtransmitter" && mode != "iqtransceiver" && mode != "sweepsa") return kErrorInvalidParameter;
     if (mode == "iqtransmitter" && get("no_tx")) return kErrorNotFound;
     const bool eco = kind == "spectranv6eco";
     int idx = -1;
@@ -228,7 +236,15 @@ FAKE_EXPORT Result AARTSAAPI_ConfigSetFloat(Device* d, Config* c, double v) {
     // "eco_real": what was measured on a V6 ECO 150XA-6 (docs/SPECTRAN-V6.md). Its iqreceiver takes main/spanfreq while it streams,
     // and a main/centerfreq below 5 MHz (iqreceiver) or 22 MHz (iqtransmitter) comes back adjusted to that.
     const bool real = f->eco && get("eco_real") > 0;
-    if (f->started && rateItem(p) && !(real && f->mode == "iqreceiver" && p == "main/spanfreq")) { bump("rate_change_while_streaming"); return kErrorBusy; }
+    if (f->started && rateItem(p) && !(real && f->mode == "iqreceiver" && p == "main/spanfreq") && f->mode != "iqtransceiver") { bump("rate_change_while_streaming"); return kErrorBusy; }
+    if (real && (p == "main/centerfreqrx" || p == "main/centerfreqtx" || p == "main/demodcenterfreq") && v < 22e6) {
+        char b[64];
+        snprintf(b, sizeof b, "%.17g", 22e6);
+        f->cfg[p] = b;
+        str["cfg:" + p] = b;
+        num["cfg:" + p] = 22e6;
+        return kWarningValueAdjusted;
+    }
     Result r = kOk;
     if (real && p == "main/centerfreq") {
         const double lo = f->mode == "iqtransmitter" ? 22e6 : f->mode == "iqreceiver" ? 5e6 : 0;
@@ -280,6 +296,18 @@ FAKE_EXPORT Result AARTSAAPI_ConfigSetString(Device* d, Config* c, const wchar_t
         for (const char* n : kDecim) okv |= v == n;
         if (!okv) return kErrorValueInvalid;
     }
+    if (p == "device/transmittermode" && f->started && f->mode == "iqtransceiver" && get("trx_gap") > 0) {
+        f->gapUntil = nowSec() + get("trx_gap");
+        f->startT += get("trx_gap");   // (nothing is made up for afterwards)
+        if (f->stallSince > 0) { f->startT += nowSec() - f->stallSince; f->stallSince = 0; }
+        // "trx_stall_once": the receiver stays silent after the transmitter was switched on, until the mode is set again (seen on a V6 ECO)
+        if (v == "Stream" && get("trx_stall_once") > 0) {
+            num["trx_stall_once"] = 0;
+            bump("trx_stalls");
+            f->stallSince = nowSec();
+            f->gapUntil = nowSec() + 1e6;
+        }
+    }
     f->cfg[p] = v;
     str["cfg:" + p] = v;
     bump("set:" + p);
@@ -296,21 +324,55 @@ FAKE_EXPORT Result AARTSAAPI_GetPacket(Device* d, int32_t channel, int32_t index
     if (channel != 0 || index != 0) return kErrorInvalidChannel;
     if (!f->started) return kErrorNotConnected;
     if (f->stuck) return kEmpty;
+    if (!f->pending && nowSec() < f->gapUntil) return kEmpty;
     if (get("fail_after") > 0 && f->produced >= (long long)get("fail_after")) {
         num["fail_after"] = 0;
         f->started = f->connected = false;
         bump("failed_stream");
         return kErrorNotConnected;
     }
+    if (f->mode == "sweepsa") {
+        // the device's own sweep: spectra in dBm from main/startfreq to main/stopfreq, half main/rbwfreq apart; 500 a second with
+        // main/fsweep, else 150. Noise at -100 dBm and ("sweep_tone_hz") a carrier of -30 dBm
+        const double f0 = numCfg(*f, "main/startfreq", 0), f1 = numCfg(*f, "main/stopfreq", 0), step = numCfg(*f, "main/rbwfreq", 1e6) / 2;
+        const auto fs = f->cfg.find("main/fsweep");
+        const double perSec = fs != f->cfg.end() && fs->second == "true" ? 500.0 : 150.0;
+        const int64_t size = (int64_t)std::llround((f1 - f0) / step);
+        if (size <= 0) return kErrorInvalidConfig;
+        if (!f->pending) {
+            if ((nowSec() - f->startT) * perSec < double(f->produced)) return kEmpty;
+            f->buf.assign((size_t)size, -100.f);
+            // ("sweep_zero_line": the device's line at 0 Hz, -20 dBm with a skirt that falls 20 dB a decade from 10 kHz)
+            if (get("sweep_zero_line") > 0)
+                for (int64_t k = 0; k < size; k++) f->buf[(size_t)k] = std::max(-100.f, (float)(-20 - 20 * std::log10(1 + (f0 + k * step) / 1e4)));
+            const double tone = get("sweep_tone_hz");
+            if (tone >= f0 && tone < f1) f->buf[(size_t)std::llround((tone - f0) / step)] = -30.f;
+            f->pending = true;
+        }
+        memset(p, 0, sizeof *p);
+        p->cbsize = sizeof *p;
+        p->startTime = f->startT + double(f->produced) / perSec;
+        p->endTime = p->startTime + 1.0 / perSec;
+        p->startFrequency = f0;
+        p->stepFrequency = step;
+        p->spanFrequency = f1 - f0;
+        p->rbwFrequency = 2 * step;
+        p->num = 1;
+        p->size = size;
+        p->stride = size;
+        p->fp32 = f->buf.data();
+        return kOk;
+    }
     constexpr int64_t n = 4096;
     if (!f->pending) {
         if ((nowSec() - f->startT) * 200.0 < double(f->produced)) return kEmpty;
         const double ref = numCfg(*f, "main/reflevel", 0);
-        const double amp = 0.5 * std::sqrt(0.05) * std::pow(10.0, ref / 20.0);
+        const double amp = 0.5 * std::pow(10.0, ref / 20.0);   // (0 dBm is an amplitude of 1 on the receive side)
         f->buf.resize(2 * n);
         const double base = double(f->produced) * double(n);
         // the tone: at +rate/8, or ("tone_hz") a carrier on that frequency, wherever the device is tuned
-        const double cycles = get("tone_hz") > 0 ? (get("tone_hz") - numCfg(*f, "main/centerfreq", 0)) / rateOf(*f) : 1.0 / 8.0;
+        const char* centreItem = f->mode == "iqtransceiver" ? "main/demodcenterfreq" : "main/centerfreq";
+        const double cycles = get("tone_hz") > 0 ? (get("tone_hz") - numCfg(*f, centreItem, 0)) / rateOf(*f) : 1.0 / 8.0;
         for (int64_t k = 0; k < n; k++) {
             const double ph = 2 * kPi * std::fmod((base + double(k)) * cycles, 1.0);
             f->buf[2 * k] = float(amp * std::cos(ph));
@@ -318,7 +380,7 @@ FAKE_EXPORT Result AARTSAAPI_GetPacket(Device* d, int32_t channel, int32_t index
         }
         f->pending = true;
     }
-    const double rate = rateOf(*f), cf = numCfg(*f, "main/centerfreq", 0);
+    const double rate = rateOf(*f), cf = numCfg(*f, f->mode == "iqtransceiver" ? "main/demodcenterfreq" : "main/centerfreq", 0);
     memset(p, 0, sizeof *p);
     p->cbsize = sizeof *p;
     p->startTime = f->startT + double(f->produced * n) / rate;
@@ -357,6 +419,11 @@ FAKE_EXPORT Result AARTSAAPI_SendPacket(Device* d, int32_t channel, const Packet
     if (channel != 0) return kErrorInvalidChannel;
     if (f->mode != "iqtransmitter" && f->mode != "iqtransceiver") { bump("send_wrong_mode"); return kErrorInvalidConfig; }
     if (!f->started) return kErrorNotConnected;
+    if (f->mode == "iqtransceiver") {   // (a V6 ECO takes the packets with its transmitter off, and sends nothing)
+        const auto tm = f->cfg.find("device/transmittermode");
+        if (tm == f->cfg.end() || tm->second != "Stream") bump("tx_while_off");
+        if (nowSec() < f->gapUntil) bump("tx_in_gap");
+    }
     if (p->num <= 0 || !p->fp32 || p->stride < 2 || !(p->stepFrequency > 0)) { bump("bad_packet"); return kErrorInvalidParameter; }
     if (f->lastEnd >= 0 && std::fabs(p->startTime - f->lastEnd) > 1e-9) bump("tx_gaps");
     if (p->startTime < nowSec()) bump("tx_late");

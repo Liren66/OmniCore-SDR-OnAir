@@ -47,8 +47,8 @@ void saveState() {
 
 // Reads them once (the first version's region key is migrated).
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.scan = plat::prefs().getB("hlScan", false);
     const int old = (int)plat::prefs().getI("hlRegion", 0);   // the first version: 0 EU, 1 US
     S.region = std::max(0, std::min((int)dect2::halow::kNumRegions - 1, (int)plat::prefs().getI("hlReg2", old == 1 ? (int)Region::RegUS : (int)Region::RegEU)));
@@ -71,10 +71,10 @@ std::string clock(int64_t t) {
 
 // A key and its value on one row.
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -181,7 +181,7 @@ void channelStrip(App& a) {
         std::string tip = tb;
         for (const Chan& c : ch) if (std::fabs(c.mhz - mhz) <= c.widthMhz / 2.0) { char b[96]; snprintf(b, sizeof b, "\n%s %d: %.1f MHz, %d MHz wide, class %d", tr("channel"), c.ccf, c.mhz, c.widthMhz, operatingClass(S.region, c.widthMhz)); tip += b; }
         for (const auto& n : t.nets) if (n.freqMhz > 0 && std::fabs(n.freqMhz - mhz) <= std::max(1, n.opWidthMhz) / 2.0) tip += "\n" + nameOf(n) + "  " + std::to_string(std::max(n.opWidthMhz, n.seenWidthMhz)) + " MHz";
-        ImGui::SetTooltip("%s", tip.c_str());
+        ImGui::SetTooltip("%s", tr(tip.c_str()));
     }
 }
 
@@ -270,7 +270,7 @@ void networksView(App& a) {
         ImGui::TableNextColumn(); if (n.ccf) ImGui::Text("%d", n.ccf); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); if (n.freqMhz > 0) ImGui::Text("%.1f", n.freqMhz); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
-        if (n.opWidthMhz && n.opWidthMhz != n.seenWidthMhz) ImGui::Text("%d (op %d) MHz", n.seenWidthMhz, n.opWidthMhz); else ImGui::Text("%d MHz", n.seenWidthMhz);
+        if (n.opWidthMhz && n.opWidthMhz != n.seenWidthMhz) ImGui::Text(tr("%d (op %d) MHz"), n.seenWidthMhz, n.opWidthMhz); else ImGui::Text("%d MHz", n.seenWidthMhz);
         ImGui::TableNextColumn(); ImGui::Text("%d", n.mcs);
         ImGui::TableNextColumn(); ImGui::Text("%d", n.nss);
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", n.snrDb);
@@ -536,7 +536,7 @@ void list(App& a) {
         if (ImGui::Selectable("##row", S.sel == n.bssid, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.sel = S.sel == n.bssid ? std::string() : n.bssid;
         ImGui::SameLine(0, 0);
         ImGui::TextColored(recent ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", nameOf(n).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%.1f MHz, %d MHz wide, MCS %d x %d, %s", n.bssid.c_str(), n.freqMhz, n.seenWidthMhz, n.mcs, n.nss, n.security.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\n%.1f MHz, %d MHz wide, MCS %d x %d, %s"), n.bssid.c_str(), n.freqMhz, n.seenWidthMhz, n.mcs, n.nss, n.security.c_str());
         ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f", n.rssi);
         ImGui::PopID();
     }

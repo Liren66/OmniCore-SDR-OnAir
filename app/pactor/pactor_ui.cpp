@@ -30,8 +30,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 204; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.listen = plat::prefs().getB("pactorListen", false);
     S.demod = hfDemodLoad("pactorDemod");
     const std::string p = plat::prefs().getS("pactorHuffman", "");
@@ -99,7 +99,7 @@ void packetsView(App& a) {
             x.add({dect2::timefmt::clock(f.utc), f.kind, std::to_string(f.baud), f.count < 0 ? std::string() : std::to_string(f.count),
                    std::to_string(f.sender), f.crcOk && f.snrDb > 0 ? resexp::num(f.snrDb, 0) : std::string(), detail(f)}, (double)f.utc);
         resexp::saveButton(x, "pactor_packets", saveNote, "svpacf");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##pacf", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -111,7 +111,7 @@ void packetsView(App& a) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str());
         ImGui::TableNextColumn(); ImGui::TextColored(kindColour(f.kind), "%s", f.kind.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("tones %.0f / %.0f Hz%s%s", f.toneHz, f.toneHz + 200, f.inverted ? ", swapped" : "", f.header >= 0 ? (f.header == 0x55 ? ", header 55" : ", header AA") : "");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("tones %.0f / %.0f Hz%s%s"), f.toneHz, f.toneHz + 200, f.inverted ? ", swapped" : "", f.header >= 0 ? (f.header == 0x55 ? ", header 55" : ", header AA") : "");
         ImGui::TableNextColumn(); ImGui::Text("%d", f.baud);
         ImGui::TableNextColumn(); if (f.count < 0) ImGui::TextDisabled("-"); else ImGui::Text("%d", f.count);
         ImGui::TableNextColumn(); ImGui::Text("%d", f.sender);
@@ -155,7 +155,7 @@ void stationsView(App& a) {
         resexp::Table x; x.cols = {"station", "last_heard", "count", "seen_as"};
         for (const auto& s : st) x.add({s.call, dect2::timefmt::clock(s.lastSeen), std::to_string(s.count), s.how}, (double)s.lastSeen);
         resexp::saveButton(x, "pactor_stations", saveNote, "svpacs");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##pacs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -217,16 +217,16 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::PactorTelemetry& t = a.rx.pactor;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::pactorSummary(t).c_str());
     if (t.hfVariant == 2 || t.hfVariant == 3) {
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "%s", tr(t.hfVariant == 3 ? "PACTOR-III signal on the channel" : "PACTOR-II signal on the channel"));
-        if (t.hfVariant == 3 && t.hfLevel > 0) kv(tr("speed level"), "%d (%d carriers)", t.hfLevel, t.hfCarriers);
-        else kv(tr("carriers"), "%d at %.0f baud", t.hfCarriers, t.hfBaud);
+        if (t.hfVariant == 3 && t.hfLevel > 0) kv(tr("speed level"), N_("%d (%d carriers)"), t.hfLevel, t.hfCarriers);
+        else kv(tr("carriers"), N_("%d at %.0f baud"), t.hfCarriers, t.hfBaud);
         ImGui::TextDisabled("%s", tr("Detected from the signal only. The data cannot be decoded: PACTOR-II, -III and -IV are proprietary (SCS) and their coding is not public. The PACTOR-II / -III / -IV modes show the symbols."));
     }
     if (t.pairLowHz > 0) kv(tr("tone pair"), "%.0f / %.0f Hz", t.pairLowHz, t.pairLowHz + 200);
-    kv(tr("packets"), "%llu OK (%llu at 200 baud), %llu %s", (unsigned long long)t.blocksOk, (unsigned long long)t.fastPackets, (unsigned long long)t.blocksBad, tr("failed"));
+    kv(tr("packets"), N_("%llu OK (%llu at 200 baud), %llu %s"), (unsigned long long)t.blocksOk, (unsigned long long)t.fastPackets, (unsigned long long)t.blocksBad, tr("failed"));
     kv(tr("control signals"), "%llu", (unsigned long long)t.csCount);
     kv(tr("repeats"), "%llu", (unsigned long long)t.repeats);
     kv(tr("memory ARQ saves"), "%llu", (unsigned long long)t.memArqSaves);

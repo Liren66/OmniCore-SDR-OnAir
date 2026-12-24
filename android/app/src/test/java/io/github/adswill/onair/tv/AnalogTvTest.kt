@@ -43,6 +43,8 @@ class AnalogTvTest {
         assertEquals(16f / 9f, analogAspect(1024, 576), 1e-4f)   // MAC 16:9
         assertEquals(4f / 3f, analogAspect(0, 0), 1e-4f)
         assertEquals(1f, analogAspect(100, 1000), 1e-4f)
+        assertEquals(16f / 9f, analogAspect(768, 576, true), 1e-4f)   // anamorphic or PALplus
+        assertTrue(AnalogFrameInfo.from(doubleArrayOf(42.0, 768.0, 576.0, 1.0, 0.0, 50.0, 1.0))!!.wide)
         assertEquals(2.4f, analogAspect(5000, 10), 1e-4f)
     }
 

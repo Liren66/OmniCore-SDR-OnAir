@@ -36,8 +36,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.hop = plat::prefs().getB("bleHop", false);
     S.hopSec = std::max(1, std::min(30, (int)plat::prefs().getI("bleHopSec", 3)));
 }
@@ -50,10 +50,10 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -94,26 +94,26 @@ const char* kindShort(int k) { static const char* const n[] = {"public", "static
 
 void privacyNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the advertising packets devices broadcast openly, as a scanner app sees them. OnAir SDR never connects, pairs or "
-                        "transmits. Most phones use random private addresses that change every few minutes, so one phone can show up as several devices.");
+    ImGui::TextDisabled(tr("Receive only: the advertising packets devices broadcast openly, as a scanner app sees them. OnAir SDR never connects, pairs or "
+                        "transmits. Most phones use random private addresses that change every few minutes, so one phone can show up as several devices."));
     ImGui::PopTextWrapPos();
 }
 
 void filters(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##blef", "name, address, vendor", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##blef", tr("name, address, vendor"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Level above"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Level above")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
     ImGui::SliderFloat("##bler", &S.minRssi, -120, 0, "%.0f dBFS");
     flowNext(10 * gUi);
-    ImGui::Checkbox("named only", &S.namedOnly);
+    ImGui::Checkbox(tr("named only"), &S.namedOnly);
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) a.engine.ble().clearDevices();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every device and packet heard so far");
+    if (ImGui::Button(tr("Clear"))) a.engine.ble().clearDevices();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every device and packet heard so far"));
     flowBreak();
 }
 
@@ -139,13 +139,13 @@ void devicesView(App& a) {
               (double)d.lastWall);
     }
     resexp::saveButton(x, "ble_devices", saveNote, "svbledev");
-    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     if (!ImGui::BeginTable("##bledev", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Name"); ImGui::TableSetupColumn("Level");
-    ImGui::TableSetupColumn("Last seen"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Vendor"); ImGui::TableSetupColumn("Beacon / services", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Level"));
+    ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Beacon / services"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     int shown = 0;
     for (const auto& d : t.devices) {
@@ -162,7 +162,7 @@ void devicesView(App& a) {
         if (ImGui::IsItemHovered()) {
             std::string pdus;
             for (int i = 0; i < 8; i++) if (d.pduMask >> i & 1) { if (!pdus.empty()) pdus += ", "; pdus += dect2::ble::pduTypeName(i); }
-            ImGui::SetTooltip("%s address\n%s%s%s\nchannels:%s%s%s\nfirst heard %s%s%s%s", dect2::ble::addrKindName(d.kind), pdus.c_str(), d.connectable ? "\nconnectable" : "",
+            ImGui::SetTooltip(tr("%s address\n%s%s%s\nchannels:%s%s%s\nfirst heard %s%s%s%s"), dect2::ble::addrKindName(d.kind), pdus.c_str(), d.connectable ? "\nconnectable" : "",
                               d.scanned ? "\nscanned by another device" : "", d.chanMask & 1 ? " 37" : "", d.chanMask & 2 ? " 38" : "", d.chanMask & 4 ? " 39" : "",
                               clock(d.firstWall).c_str(), dect2::timefmt::sfx(), d.mfrHex.empty() ? "" : "\nmanufacturer data ", d.mfrHex.c_str());
         }
@@ -182,8 +182,8 @@ void devicesView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.devices.empty()) ImGui::TextDisabled("nothing heard yet");
-    else if (!shown) ImGui::TextDisabled("no device passes the filter");
+    if (t.devices.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
+    else if (!shown) ImGui::TextDisabled(tr("no device passes the filter"));
 }
 
 void packetsView(App& a) {
@@ -193,17 +193,17 @@ void packetsView(App& a) {
     if (!S.sel.empty()) {
         const dect2::BleDevice* d = findDevice(t, S.sel);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(pal::okGreen(), "Showing %s only", d && !d->name.empty() ? (d->name + " (" + S.sel + ")").c_str() : S.sel.c_str());
+        ImGui::TextColored(pal::okGreen(), tr("Showing %s only"), d && !d->name.empty() ? (d->name + " (" + S.sel + ")").c_str() : S.sel.c_str());
         ImGui::SameLine(0, 8 * gUi);
-        if (ImGui::SmallButton("Show all")) S.sel.clear();
+        if (ImGui::SmallButton(tr("Show all"))) S.sel.clear();
     }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##blepf", "address or name", S.pktFilter, sizeof S.pktFilter);
+    ImGui::InputTextWithHint("##blepf", tr("address or name"), S.pktFilter, sizeof S.pktFilter);
     ImGui::SameLine(0, 10 * gUi);
     const std::vector<size_t> rows = shownPackets(t);
-    if (ImGui::Button("Copy")) {   // what the log shows, selection and filter applied
+    if (ImGui::Button(tr("Copy"))) {   // what the log shows, selection and filter applied
         std::string txt;
         for (size_t i : rows) {
             const auto& p = log[i];
@@ -217,8 +217,8 @@ void packetsView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("PDU"); ImGui::TableSetupColumn("Address");
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("PDU"); ImGui::TableSetupColumn(tr("Address"));
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -235,8 +235,8 @@ void packetsView(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.info.c_str());
         }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("no packets yet");
-    else if (rows.empty()) ImGui::TextDisabled("no packet passes the filter");
+    if (log.empty()) ImGui::TextDisabled(tr("no packets yet"));
+    else if (rows.empty()) ImGui::TextDisabled(tr("no packet passes the filter"));
 }
 
 void hopTo(App& a, int ch) {
@@ -259,7 +259,7 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Channel");
+    ImGui::TextDisabled(tr("Channel"));
     const int cur = dect2::ble::advChannelOf(a.freqMhz);
     char label[32];
     if (cur) snprintf(label, sizeof label, "%d (%.0f MHz)", cur, dect2::ble::channelMhz(cur)); else snprintf(label, sizeof label, "other");
@@ -273,11 +273,11 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The three advertising channels. Devices send each advert on all three in turn, so any one of them hears every device;\n"
-                                                  "together they span 78 MHz, more than a radio takes in, so OnAir SDR listens to one at a time (4 Msps).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The three advertising channels. Devices send each advert on all three in turn, so any one of them hears every device;\n"
+                                                  "together they span 78 MHz, more than a radio takes in, so OnAir SDR listens to one at a time (4 Msps)."));
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Checkbox("hop", &S.hop)) { plat::prefs().setB("bleHop", S.hop); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step through channels 37, 38 and 39 (some devices skip a channel, and interference differs between them)");
+    if (ImGui::Checkbox(tr("hop"), &S.hop)) { plat::prefs().setB("bleHop", S.hop); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step through channels 37, 38 and 39 (some devices skip a channel, and interference differs between them)"));
     if (S.hop) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
@@ -294,7 +294,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::BleTelemetry& t = a.rx.ble;
     if (!ImGui::BeginTable("##blel", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Level");
+    ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level"));
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
         ImGui::TableNextRow();
@@ -319,10 +319,10 @@ void receiver(App& a) {
     if (t.channel) kvRow(a, "channel", "%d (%.0f MHz)%s", t.channel, dect2::ble::channelMhz(t.channel), S.hop ? ", hopping" : "");
     kvRow(a, "signal", "eye SNR %.1f dB, deviation %.0f kHz, offset %+.1f kHz", t.snrDb, t.deviationHz / 1e3, t.cfoHz / 1e3);
     kvRow(a, "packets", "%llu good, %llu failed CRC, %llu access address hits", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.aaHits);
-    kvRow(a, "by channel", "37: %llu, 38: %llu, 39: %llu", (unsigned long long)t.perChannel[0], (unsigned long long)t.perChannel[1], (unsigned long long)t.perChannel[2]);
+    kvRow(a, N_("by channel"), "37: %llu, 38: %llu, 39: %llu", (unsigned long long)t.perChannel[0], (unsigned long long)t.perChannel[1], (unsigned long long)t.perChannel[2]);
     std::string types;
     for (int i = 0; i < 8; i++) if (t.perType[i]) { char b[64]; snprintf(b, sizeof b, "%s%s %llu", types.empty() ? "" : ", ", dect2::ble::pduTypeName(i), (unsigned long long)t.perType[i]); types += b; }
-    kvRow(a, "PDU types", "%s", types.empty() ? "-" : types.c_str());
+    kvRow(a, N_("PDU types"), "%s", types.empty() ? "-" : types.c_str());
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
@@ -338,7 +338,7 @@ void status(App& a) {
     lamp("Adverts", !on ? 0 : a.rx.ble.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::bleSummary(a.rx.ble).c_str()); ImGui::PopFont();
 }
 

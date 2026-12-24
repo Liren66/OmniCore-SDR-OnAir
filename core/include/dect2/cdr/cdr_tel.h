@@ -4,6 +4,7 @@
 // CDR receiver telemetry, shared by the receiver and the UI.
 // The first members are copied into RxTelemetry (history plot, top bar): keep them and their meaning.
 #pragma once
+#include "dect2/cdr/cdr_mux.h"
 #include "dect2/common/ring.h"
 #include <cstdint>
 #include <cstdio>
@@ -24,7 +25,7 @@ struct CdrServiceInfo {
     uint16_t id = 0;             // service identifier (from the service multiplex configuration table)
     int smfId = 0;               // the service multiplex frame that carries it
     int subIndex = -1;           // its multiplex sub-frame in that frame
-    bool seen = false;           // its sub-frame has been decoded at least once
+    bool seen = false;           // a decoded header is available for this service
     bool audio = false, data = false;
     std::vector<CdrAudioInfo> streams;
     double kbps = 0;             // bytes of its sub-frame per logical frame, as a rate
@@ -33,8 +34,53 @@ struct CdrServiceInfo {
     std::vector<int> dataTypes;  // data unit types seen (Table 12)
     int dataBytes = 0;
     std::string text;            // the last data broadcast unit, when it is printable UTF-8 text
-    uint64_t subOk = 0, subBad = 0;   // sub-frame headers with good / bad CRC
+    uint64_t subOk = 0, subBad = 0;   // accepted / rejected sub-frame headers
+    int invalidSubBytes = -1;          // declared size of an invalid sub-frame in bytes (-1 when not applicable)
 };
+
+// The outer header protects the sub-frame lengths independently of the inner CRC.
+// Keep a known service through a transient header error, but never advertise stale
+// audio when the multiplex no longer allocates enough bytes for a header.
+inline bool cdrApplySubFrameHeader(CdrServiceInfo& s, const cdr::ParsedSubFrame& p) {
+    if (!p.headerOk) {
+        ++s.subBad;
+        if (s.seen && p.len >= cdr::kMinSubFrameBytes) return false;
+        s.invalidSubBytes = p.len;
+        s.seen = s.audio = s.data = false;
+        s.streams.clear();
+        s.dataTypes.clear();
+        s.text.clear();
+        s.audioBytes = s.audioUnits = s.dataBytes = 0;
+        s.kbps = 0;
+        return false;
+    }
+    ++s.subOk;
+    s.invalidSubBytes = -1;
+    s.seen = true;
+    s.audio = p.sf.hasAudio;
+    s.data = p.sf.hasData;
+    s.kbps = p.len * 8 / 0.64 / 1000.0;
+    return true;
+}
+
+// GY/T 433-2026 Table 9 assigns service IDs. A valid header takes precedence
+// over the ID range. Only a valid header with neither section present means idle.
+inline const char* cdrServiceKind(const CdrServiceInfo& s) {
+    if (!s.seen && s.invalidSubBytes < 0) return "Pending";
+    if (s.audio) return "Audio";
+    const bool idle = s.seen && !s.data;
+    if (s.id >= 2000 && s.id <= 2999) return idle ? "Emergency (Idle)" : "Emergency";
+    if (s.data) return "Data";
+    if ((s.id >= 1 && s.id <= 999) || (s.id >= 10001 && s.id <= 29999)) return idle ? "Audio (Idle)" : "Audio";
+    if (s.id >= 9000 && s.id <= 9999) return idle ? "Data (Idle)" : "Data";
+    return idle ? "Idle" : "Reserved";
+}
+
+inline std::string cdrSubFrameStatus(const CdrServiceInfo& s) {
+    if (s.seen) return {};
+    if (s.invalidSubBytes < 0) return "Waiting for a sub-frame";
+    return "Invalid subframe (" + std::to_string(s.invalidSubBytes) + " B)";
+}
 
 struct CdrTelemetry {
     uint64_t seq = 0;            // grows with every report

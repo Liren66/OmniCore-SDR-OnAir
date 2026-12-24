@@ -54,6 +54,11 @@ double tone(const std::vector<float>& a, size_t from, double hz, double fs) {   
     return tot > 0 ? 2.0 * (re * re + im * im) / ((double)n * n) / (tot / (double)n) : 0;
 }
 
+double lumaAt(const AtvFrame& f, int x, int y) {   // 0..1
+    const uint8_t* p = &f.rgba[((size_t)y * (size_t)f.width + (size_t)x) * 4];
+    return (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
+}
+
 const FpvChannelInfo* ch(const FpvTelemetry& t, const char* name) { for (const auto& c : t.channels) if (c.name == name) return &c; return nullptr; }
 
 } // namespace
@@ -80,6 +85,39 @@ int main() {
             const double p = tone(r.audio, from, 1000.0, 48000.0);
             printf("  sound: %.0f %% of the power at 1 kHz\n", p * 100);
             CHECK(p > 0.5, "1 kHz tone is only %.0f %% of the sound", p * 100);
+        }
+    }
+    // the transmit page's programme: a camera's picture (left half bright, right half dark, the last quarter of the lines grey) and its own sound (2 kHz)
+    {
+        FpvGenConfig g; g.cnrDb = 30;
+        double lastT = -1; bool ordered = true; int asked = 0;
+        g.pullVideo = [&](double t, int w, int h, float* y, float* u, float* v) {
+            if (t < lastT) ordered = false;
+            lastT = t; asked++;
+            for (int r = 0; r < h; r++) for (int x = 0; x < w; x++) { y[r * w + x] = r >= 3 * h / 4 ? 0.5f : x < w / 2 ? 0.8f : 0.2f; u[r * w + x] = v[r * w + x] = 0; }
+            return true;
+        };
+        uint64_t sn = 0;
+        g.pullAudio = [&](float* st, int n) { for (int i = 0; i < n; i++, sn++) st[2 * i] = st[2 * i + 1] = 0.7f * (float)std::sin(2 * M_PI * 2000.0 * (double)sn / 48000.0); return n; };
+        const Run r = run(g, r5, 2.0, true);
+        CHECK(r.t.state == 2 && r.frame, "own picture: state %d", r.t.state);
+        if (r.frame) {
+            const AtvFrame& f = *r.frame;
+            auto mean = [&](double x0, double x1, double y0, double y1) {
+                double s = 0; int n = 0;
+                for (int yy = (int)(y0 * f.height); yy < (int)(y1 * f.height); yy++) for (int xx = (int)(x0 * f.width); xx < (int)(x1 * f.width); xx++, n++) s += lumaAt(f, xx, yy);
+                return n ? s / n : 0;
+            };
+            const double left = mean(0.1, 0.4, 0.1, 0.65), right = mean(0.6, 0.9, 0.1, 0.65), low = mean(0.1, 0.9, 0.82, 0.95);
+            printf("own picture: left %.2f, right %.2f, below %.2f (sent 0.80, 0.20, 0.50); asked for %d pictures\n", left, right, low, asked);
+            CHECK(left > 0.7 && left < 0.9 && right > 0.1 && right < 0.3 && low > 0.4 && low < 0.6, "own picture: %.2f / %.2f / %.2f", left, right, low);
+        }
+        CHECK(ordered && asked > 20, "own picture: the source is asked in the order of time (%d times)", asked);
+        CHECK(r.audio.size() > 48000, "own sound: %zu samples", r.audio.size());
+        if (r.audio.size() > 48000) {
+            const double p2 = tone(r.audio, 24000, 2000.0, 48000.0), p1 = tone(r.audio, 24000, 1000.0, 48000.0);
+            printf("  own sound: %.0f %% of the power at 2 kHz, %.0f %% at 1 kHz\n", p2 * 100, p1 * 100);
+            CHECK(p2 > 0.5 && p1 < 0.05, "own sound: %.2f at 2 kHz, %.2f at 1 kHz", p2, p1);
         }
     }
     // NTSC with the sound on 6.0 MHz (found by itself)

@@ -279,7 +279,7 @@ void redButton(App& a) {
         if (tl.empty()) ImGui::TextDisabled("%s", tr("no text on this page"));
         ImGui::TreePop();
     }
-    ImGui::TextDisabled("scene %s, %llu events, %llu links fired, %llu unsupported actions", L.eng->scene().c_str(), (unsigned long long)L.eng->stats().events, (unsigned long long)L.eng->stats().linksFired, (unsigned long long)L.eng->stats().unsupported);
+    ImGui::TextDisabled(tr("scene %s, %llu events, %llu links fired, %llu unsupported actions"), L.eng->scene().c_str(), (unsigned long long)L.eng->stats().events, (unsigned long long)L.eng->stats().linksFired, (unsigned long long)L.eng->stats().unsupported);
     ImGui::Separator();
 }
 } // namespace
@@ -295,7 +295,7 @@ void aitTableView(const TsSnapshot& ts, const dect2::AitTable& t) {
         }
         return -1;
     };
-    ImGui::TextColored(pal::accent(), "AIT on PID 0x%04X: %s (type 0x%04X), version %d", t.pid, t.typeName.c_str(), t.appType, t.version);
+    ImGui::TextColored(pal::accent(), tr("AIT on PID 0x%04X: %s (type 0x%04X), version %d"), t.pid, t.typeName.c_str(), t.appType, t.version);
     ImGui::PushID(t.pid * 65536 + t.appType);
     for (size_t i = 0; i < t.apps.size(); i++) {
         const dect2::AitApplication& ap = t.apps[i];
@@ -447,7 +447,7 @@ void carouselView(App& a, const std::vector<int>* pids) {
         if (p.haveRender) {
             ImGui::Text(tr("Scene %dx%d: %zu drawn items, %d links and %d programs (not run)"), p.render.width, p.render.height, p.render.ops.size(), p.render.links, p.render.programs);
             drawScene(p.render, p.opImg);
-            for (const auto& n : p.render.notes) ImGui::TextDisabled("%s", n.c_str());
+            for (const auto& n : p.render.notes) ImGui::TextDisabled("%s", tr(n.c_str()));
         }
         ImGui::Checkbox(tr("Show the object tree"), &S.showTree);
         if (!p.error.empty()) ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s %s", tr("parse stopped:"), p.error.c_str());
@@ -489,7 +489,7 @@ void tvDataInspector(App& a) {
             aitPids.push_back(d.esPid);
             std::string types;
             for (int t : d.appTypes) types += std::string(types.empty() ? ": " : ", ") + dect2::aitAppTypeName(t);
-            ImGui::Text("PID 0x%04X  AIT (stream type 0x05)%s", d.esPid, types.c_str());
+            ImGui::Text(tr("PID 0x%04X  AIT (stream type 0x05)%s"), d.esPid, types.c_str());
         } else {
             carouselPids.push_back(d.esPid);
             std::string l;
@@ -497,7 +497,7 @@ void tvDataInspector(App& a) {
             if (d.componentTag >= 0) { snprintf(b, sizeof b, ", component tag 0x%02X", d.componentTag); l += b; }
             if (d.hasCarouselId) { snprintf(b, sizeof b, ", carousel id %u", d.carouselId); l += b; }
             if (d.dataBroadcastId >= 0) { snprintf(b, sizeof b, ", data broadcast id 0x%04X %s", d.dataBroadcastId, dect2::dataBroadcastIdName(d.dataBroadcastId)); l += b; }
-            ImGui::Text("PID 0x%04X  DSM-CC carousel (stream type 0x0B)%s", d.esPid, l.c_str());
+            ImGui::Text(tr("PID 0x%04X  DSM-CC carousel (stream type 0x0B)%s"), d.esPid, l.c_str());
         }
     }
     if (sv->interactive.empty()) ImGui::TextDisabled("%s", sv->havePmt ? tr("The PMT of this service announces no application table (AIT) and no DSM-CC carousel.") : tr("Waiting for the PMT of this service..."));

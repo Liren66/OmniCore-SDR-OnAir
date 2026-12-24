@@ -105,7 +105,7 @@ struct State {
 };
 State S;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 // 4.0: the same controls are drawn in the sidebar of the General screen (gSide: one narrow column) and in the old wide rows. In the sidebar the
 // next control goes on the same line only when it fits (flowNext) and sliders and combos take the column's width.
 bool gSide = false;
@@ -261,7 +261,21 @@ void startRecording(App& a) {   // for the remote API
     else S.recErr.clear();
 }
 
-// the S-meter: a bar from -130 to 0 dBFS with the squelch threshold marked
+// the bar of the S-meter: -130 to 0 dBFS, grey up to the noise in the channel, green above it while the squelch is open, the squelch threshold marked
+template <class Tel> void sMeterBar(const Tel& t, bool on, float w, float h, int ticks) {
+    auto at = [](float db) { return std::clamp((db + 130.f) / 130.f, 0.f, 1.f); };
+    kit::LevelSpec sp;
+    sp.dim = !on; sp.ticks = ticks; sp.rowH = ImGui::GetFrameHeight();
+    if (on) {
+        if (t.noiseDb > -199) sp.noiseAt = at(t.noiseDb);
+        if (t.squelchDb > -199) sp.mark = at(t.squelchDb);
+        if (!t.squelchOpen) sp.lowAt = 1.f;
+    }
+    kit::levelItem("##smeter", on ? at(t.levelDb) : 0.f, ImVec2(w, h), sp);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel level, -130 to 0 dBFS (after the channel filter).\nGrey up to the noise in the channel, coloured above it; the amber line is the squelch threshold."));
+}
+
+// the S-meter: the bar with its scale, or the large dial, and the readings after it
 void sMeter(const App& a) {
     const auto& t = T(a);
     const bool on = live(a) && t.levelDb > -199;
@@ -269,7 +283,7 @@ void sMeter(const App& a) {
         kit::DialSpec d; d.big = true; d.dim = !on; d.warnAt = 0.8f; d.errorAt = 0.95f; d.loLabel = "-130"; d.hiLabel = "0";
         if (on && t.squelchDb > -199) d.mark = std::min(1.f, std::max(0.f, (t.squelchDb + 130.f) / 130.f));
         kit::dial("##smeter", on ? std::min(1.f, std::max(0.f, (t.levelDb + 130.f) / 130.f)) : 0.f, ImVec2(std::min(360 * gUi, ImGui::GetContentRegionAvail().x), 0), d);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel level, -130 to 0 dBFS (after the channel filter).\nAmber mark: the squelch threshold.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel level, -130 to 0 dBFS (after the channel filter).\nAmber mark: the squelch threshold."));
         nxt(8);
         if (on) {
             if (t.dataValid) ImGui::Text("%.1f dBFS  SNR %.1f dB", t.levelDb, t.snrDb);
@@ -279,26 +293,13 @@ void sMeter(const App& a) {
         } else ImGui::TextDisabled("%s", a.engine.running() ? "no level yet" : "stopped");
         return;
     }
-    const float w = std::min(360 * gUi, ImGui::GetContentRegionAvail().x), h = ImGui::GetFrameHeight() * 0.7f;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(26, 30, 36, 255), 3.f);
-    auto xOf = [&](float db) { return p.x + w * std::clamp((db + 130.f) / 130.f, 0.f, 1.f); };
-    if (on) {
-        const ImU32 col = t.squelchOpen ? IM_COL32(90, 200, 120, 255) : IM_COL32(110, 130, 150, 255);
-        dl->AddRectFilled(p, ImVec2(xOf(t.levelDb), p.y + h), col, 3.f);
-        if (t.noiseDb > -199) dl->AddLine(ImVec2(xOf(t.noiseDb), p.y), ImVec2(xOf(t.noiseDb), p.y + h), IM_COL32(200, 200, 200, 140), 1.f);
-        if (t.squelchDb > -199) dl->AddLine(ImVec2(xOf(t.squelchDb), p.y - 2), ImVec2(xOf(t.squelchDb), p.y + h + 2), IM_COL32(240, 170, 60, 255), 2.f);
-    }
-    for (int db = -120; db <= -10; db += 10) dl->AddLine(ImVec2(xOf((float)db), p.y + h * 0.65f), ImVec2(xOf((float)db), p.y + h), IM_COL32(0, 0, 0, 120), 1.f);
-    ImGui::Dummy(ImVec2(w, h));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel level, -130 to 0 dBFS (after the channel filter).\nGrey line: the noise in the channel; amber: the squelch threshold.");
+    sMeterBar(t, on, std::min(360 * gUi, ImGui::GetContentRegionAvail().x), kit::px(11), 13);
     nxt(8);
     if (on) {
         if (t.dataValid) ImGui::Text("%.1f dBFS  SNR %.1f dB", t.levelDb, t.snrDb);
         else ImGui::Text("%.1f dBFS", t.levelDb);
         nxt(8);
-        ImGui::TextColored(t.squelchOpen ? ImVec4(0.45f, 0.85f, 0.55f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", t.squelchOpen ? "open" : "closed");
+        ImGui::TextColored(t.squelchOpen ? pal::okGreen() : pal::grey(), "%s", t.squelchOpen ? "open" : "closed");
     } else ImGui::TextDisabled("%s", a.engine.running() ? "no level yet" : "stopped");
 }
 
@@ -323,7 +324,7 @@ void toneUi(App& a) {
         for (int inv = 0; inv < 2; inv++) for (int c = 0; c < 778; c++) if (dect2::tones::dcsStandard(c)) item({-1, c, inv != 0});
         ImGui::EndCombo();
     }
-    tip("The CTCSS tone (Hz) or DCS code (D...) that opens the squelch");
+    tip(N_("The CTCSS tone (Hz) or DCS code (D...) that opens the squelch"));
     if (!live(a)) return;
     const std::string heard = dect2::generalToneName({T(a).toneCtcss, T(a).toneDcs, T(a).toneDcsInv});
     nxt(6);
@@ -346,7 +347,7 @@ void squelchUi(App& a) {
     if (nfm ? comboTr("##gsqm", &sm, {N_("Off"), N_("Level"), N_("Auto"), N_("Tone")}) : comboTr("##gsqm", &sm, {N_("Off"), N_("Level"), N_("Auto")})) {
         S.sqOn = sm != 0; S.sqAuto = sm >= 2; if (nfm) S.sqTone = sm == 3; save();
     }
-    tip("Off: everything is heard, no muting. Level: opens at the threshold in dBFS (drag the slider, or Set). Auto: USB and LSB open when the voice passband is 6 dB over its own noise (speech, no carrier needed). NFM, WFM, AM and CW open 6 dB over the noise beside the channel. CW holds the squelch open for a second so keyed signals and beacons do not chatter. Tone (NFM): like Auto, but only while the chosen CTCSS tone or DCS code is heard; it takes about a second to read.");
+    tip(N_("Off: everything is heard, no muting. Level: opens at the threshold in dBFS (drag the slider, or Set). Auto: USB and LSB open when the voice passband is 6 dB over its own noise (speech, no carrier needed). NFM, WFM, AM and CW open 6 dB over the noise beside the channel. CW holds the squelch open for a second so keyed signals and beacons do not chatter. Tone (NFM): like Auto, but only while the chosen CTCSS tone or DCS code is heard; it takes about a second to read."));
     if (toneOn(S.demod)) toneUi(a);
     else if (S.sqOn && !S.sqAuto) {
         nxt(6);
@@ -355,7 +356,7 @@ void squelchUi(App& a) {
         if (ImGui::IsItemDeactivatedAfterEdit()) save();
         nxt(4);
         if (ImGui::SmallButton(tr("Set")) && live(a) && T(a).levelDb > -199) { S.sqDb = std::round(T(a).levelDb + 3); save(); }
-        tip("Threshold 3 dB over the level now (set it while no one transmits)");
+        tip(N_("Threshold 3 dB over the level now (set it while no one transmits)"));
     }
     sMeter(a);
 }
@@ -410,7 +411,7 @@ void hamVoiceUi(App& a) {
         if (ImGui::SmallButton(g.button)) hamVoiceTune(a, g);
         if (on) ImGui::PopStyleColor();
         ImGui::PopID();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s %s: %.4f to %.4f MHz, %s\n%s %.4f MHz, %s, %.4g kHz", g.band, g.label, g.loHz / 1e6, g.hiHz / 1e6,
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s %s: %.4f to %.4f MHz, %s\n%s %.4f MHz, %s, %.4g kHz"), g.band, g.label, g.loHz / 1e6, g.hiHz / 1e6,
             g.mode == dect2::ham::VoiceMode::Nfm ? "FM" : g.mode == dect2::ham::VoiceMode::Usb ? "upper sideband" : "lower sideband", tr("Click: tune"), g.tuneHz / 1e6,
             dect2::generalDemodName(demodOf(g.mode)), g.bwHz / 1e3);
         flowNext(3 * gUi);
@@ -434,7 +435,7 @@ void guessUi(App& a) {
     static std::string guessNote;
     const bool have = a.engine.running() && !a.spec.dbfs.empty();
     ImGui::BeginDisabled(!have);
-    if (ImGui::SmallButton("What is this signal?")) {
+    if (ImGui::SmallButton(tr("What is this signal?"))) {
         guess.clear();
         const double fs = a.engine.sampleRate();
         const size_t n = a.spec.dbfs.size();
@@ -453,14 +454,14 @@ void guessUi(App& a) {
         } else guessNote = "The capture is too narrow to look at the signal.";
     }
     ImGui::EndDisabled();
-    tip("Measures the occupied bandwidth and the shape of the spectrum around the listening frequency and suggests the mode (AM, NFM, SSB, CW, FSK, wide FM, OFDM) and where to tune.");
-    if (!guessNote.empty()) { nxt(-1); ImGui::TextDisabled("%s", guessNote.c_str()); }
+    tip(N_("Measures the occupied bandwidth and the shape of the spectrum around the listening frequency and suggests the mode (AM, NFM, SSB, CW, FSK, wide FM, OFDM) and where to tune."));
+    if (!guessNote.empty()) { nxt(-1); ImGui::TextDisabled("%s", tr(guessNote.c_str())); }
     for (size_t gi = 0; gi < guess.size() && gi < 3; gi++) {
         const auto& g = guess[gi];
         ImGui::PushID((int)gi);
         ImGui::Text("%s  (%.0f%%)  %s", g.what.c_str(), g.confidence * 100, g.why.c_str());
         const int d = g.mode == "AM" ? dect2::GenAm : g.mode == "USB" ? dect2::GenUsb : g.mode == "LSB" ? dect2::GenLsb : g.mode == "CW" ? dect2::GenCw : g.mode == "FM" ? dect2::GenWfm : g.mode == "NFM" ? dect2::GenNfm : -1;
-        if (d >= 0) { ImGui::SameLine(); if (ImGui::SmallButton("Use")) { setDemod(d); setListen(a, g.offsetHz, false); } }
+        if (d >= 0) { ImGui::SameLine(); if (ImGui::SmallButton(tr("Use"))) { setDemod(d); setListen(a, g.offsetHz, false); } }
         ImGui::PopID();
     }
 }
@@ -484,7 +485,7 @@ void fmVoicePresetsUi(App& a) {
         if (ImGui::SmallButton(list[i].name)) { setDemod(dect2::GenNfm); S.chanOff = 0; tuneFreq(a, list[i].mhz); S.lastDial = a.freqMhz; save(); }
     }
     tip(simplex ? "The simplex calling frequencies of the IARU region (the region comes from the Ham setup or the locator)" : "Licence-free and common two-way radio channels: PMR446 (Europe), FRS / GMRS (USA), MURS (USA)");
-    nxt(10); ImGui::TextDisabled("filter");
+    nxt(10); ImGui::TextDisabled(tr("filter"));
     for (double w : {12500.0, 25000.0}) {
         nxt(4);
         const bool on = std::fabs(S.width[dect2::GenNfm] - w) < 1;
@@ -497,7 +498,7 @@ void fmVoicePresetsUi(App& a) {
 // medium wave and the shortwave broadcast bands (kHz: the band centre, or a common frequency): the AM broadcast entry's tune list
 void broadcastPresetsUi(App& a) {
     static const struct { const char* name; double khz; } kPre[] = {{"MW 531", 531}, {"MW 999", 999}, {"MW 1368", 1368}, {"MW 1566", 1566}};
-    ImGui::TextDisabled("presets");
+    ImGui::TextDisabled(tr("presets"));
     for (const auto& pr : kPre) {
         nxt(4);
         if (ImGui::SmallButton(pr.name)) { S.chanOff = 0; tuneFreq(a, pr.khz / 1e3); S.lastDial = a.freqMhz; save(); }
@@ -526,25 +527,25 @@ void broadcastPresetsUi(App& a) {
         ImGui::PopID();
     }
     if (gSide) flowEnd();
-    ImGui::TextDisabled("MW steps are 9 kHz (Europe, Asia) or 10 kHz (Americas); the shortwave buttons use 5 kHz. Needs a radio that reaches medium wave and shortwave (HF / direct sampling).");
+    ImGui::TextDisabled(tr("MW steps are 9 kHz (Europe, Asia) or 10 kHz (Americas); the shortwave buttons use 5 kHz. Needs a radio that reaches medium wave and shortwave (HF / direct sampling)."));
 }
 
 // AGC or the gain, de-emphasis, CW pitch, the AM processor and the noise blanker: what the demodulator in use offers
 void demodOptionsUi(App& a) {
     const bool fm = S.demod == dect2::GenNfm || S.demod == dect2::GenWfm;
     if (fm) {
-        ImGui::TextDisabled("de-emphasis"); flowNext(4 * gUi);
+        ImGui::TextDisabled(tr("de-emphasis")); flowNext(4 * gUi);
         int& de = S.demod == dect2::GenNfm ? S.deNfm : S.deWfm;
         wid(85);
         if (ImGui::Combo("##gde", &de, kDeemphNames, 4)) save();
-        tip("FM de-emphasis: 50 us in Europe, 75 us in the Americas for broadcast FM; 750 us for pre-emphasised narrow FM");
+        tip(N_("FM de-emphasis: 50 us in Europe, 75 us in the Americas for broadcast FM; 750 us for pre-emphasised narrow FM"));
         if (S.demod == dect2::GenWfm && ImGui::TreeNodeEx(trw("Advanced##gwfmadv"), ImGuiTreeNodeFlags_NoTreePushOnOpen)) {
             if (ImGui::Checkbox(tr("Mono##gwfmmono"), &S.wfmMono)) save();
-            tip("Force mono: the 19 kHz pilot is ignored (less noise on a weak station). The pilot lamp and the station name keep working. Stereo and RDS need a capture of 500 kHz or more.");
+            tip(N_("Force mono: the 19 kHz pilot is ignored (less noise on a weak station). The pilot lamp and the station name keep working. Stereo and RDS need a capture of 500 kHz or more."));
         }
     } else {
         if (ImGui::Checkbox("AGC", &S.agc)) save();
-        tip("Automatic gain: AM follows the carrier, SSB and CW the envelope (fast attack, slow release)");
+        tip(N_("Automatic gain: AM follows the carrier, SSB and CW the envelope (fast attack, slow release)"));
         if (!S.agc) {
             flowNext(4 * gUi);
             wid(130);
@@ -556,23 +557,23 @@ void demodOptionsUi(App& a) {
             wid(130);
             ImGui::SliderFloat("##gpitch", &S.pitch, 200, 1500, "pitch %.0f Hz");
             if (ImGui::IsItemDeactivatedAfterEdit()) save();
-            tip("BFO: the tone a carrier on the channel frequency gives");
+            tip(N_("BFO: the tone a carrier on the channel frequency gives"));
             if (ImGui::SmallButton(tr("Zero beat"))) zeroBeat(a);
-            tip("Moves the channel onto the strongest tone in the CW passband, so it sounds at the pitch (key Z)");
+            tip(N_("Moves the channel onto the strongest tone in the CW passband, so it sounds at the pitch (key Z)"));
         }
         if (S.demod == dect2::GenAm) {
             flowNext(10 * gUi);
             if (ImGui::Checkbox(tr("Auto quality"), &S.amAuto)) save();
-            tip("Locks onto the carrier, picks the cleaner sideband when the other one has interference, sets the audio bandwidth from what is received, cuts clicks, removes whistles and hum, reduces noise and keeps the loudness steady.\nAM has no noise immunity like FM: this removes what is not the programme, it cannot bring back sound that the noise covers.");
+            tip(N_("Locks onto the carrier, picks the cleaner sideband when the other one has interference, sets the audio bandwidth from what is received, cuts clicks, removes whistles and hum, reduces noise and keeps the loudness steady.\nAM has no noise immunity like FM: this removes what is not the programme, it cannot bring back sound that the noise covers."));
             if (S.amAuto) {
                 flowNext(6 * gUi);
                 wid(120);
                 int nrSel = S.amNr < 0 ? 0 : S.amNr == 0 ? 1 : S.amNr <= 40 ? 2 : 3;
                 if (comboTr("##gamnr", &nrSel, {N_("Noise: auto"), N_("Noise: off"), N_("Noise: gentle"), N_("Noise: strong")})) { S.amNr = nrSel == 0 ? -1 : nrSel == 1 ? 0 : nrSel == 2 ? 30 : 90; save(); }
-                tip("Noise reduction strength. Auto follows the signal to noise ratio (off on a clean station).");
+                tip(N_("Noise reduction strength. Auto follows the signal to noise ratio (off on a clean station)."));
                 flowNext(6 * gUi);
                 if (ImGui::Checkbox(tr("Enhanced treble"), &S.amEnh)) save();
-                tip("Experimental: adds synthetic treble above what the station sends (made from the audio below it). Not faithful; off by default.");
+                tip(N_("Experimental: adds synthetic treble above what the station sends (made from the audio below it). Not faithful; off by default."));
                 if (live(a) && T(a).amActive && !T(a).amStatus.empty()) {
                     // the status text changes length: keep a fixed three-line slot so the controls below do not jump (#762)
                     const float y0 = ImGui::GetCursorPosY(), slot = ImGui::GetTextLineHeightWithSpacing() * 3;
@@ -585,19 +586,19 @@ void demodOptionsUi(App& a) {
             wid(130);
             if (S.amAuto ? comboTr("##gamdet", &S.amDet, {N_("Detector: auto"), N_("Synchronous"), N_("Sync upper only"), N_("Sync lower only")})
                          : comboTr("##gamdet", &S.amDet, {N_("Envelope"), N_("Synchronous"), N_("Sync upper only"), N_("Sync lower only")})) save();
-            tip("Envelope: the classic AM detector, best with two stations on one frequency.\nSynchronous: locks onto the carrier; no distortion when the carrier fades on short wave, a little less noise on a weak station.\nUpper / lower only: one sideband, to leave out a station next to it on the other side.");
+            tip(N_("Envelope: the classic AM detector, best with two stations on one frequency.\nSynchronous: locks onto the carrier; no distortion when the carrier fades on short wave, a little less noise on a weak station.\nUpper / lower only: one sideband, to leave out a station next to it on the other side."));
         }
     }
     if (S.demod != dect2::GenWfm) {
         flowNext(10 * gUi);
-        if (ImGui::Checkbox("Blanker", &S.nb)) save();
-        tip("Noise blanker: cuts out clicks and pulses (ignition, electric fences, power line noise) before the channel filter. Off for clean signals.");
+        if (ImGui::Checkbox(tr("Blanker"), &S.nb)) save();
+        tip(N_("Noise blanker: cuts out clicks and pulses (ignition, electric fences, power line noise) before the channel filter. Off for clean signals."));
         if (S.nb) {
             flowNext(4 * gUi);
             wid(110);
             ImGui::SliderFloat("##gnbdb", &S.nbDb, 6, 30, "above %.0f dB");
             if (ImGui::IsItemDeactivatedAfterEdit()) save();
-            tip("How far above the average a pulse has to be to be cut out. Lower catches weaker pulses but can clip strong speech.");
+            tip(N_("How far above the average a pulse has to be to be cut out. Lower catches weaker pulses but can clip strong speech."));
         }
     }
     if (gSide) flowEnd();   // (the old row goes on with the volume)
@@ -607,7 +608,7 @@ void demodOptionsUi(App& a) {
 // is the record button beside the volume.
 void recordingUi(App& a) {
     {   // one file per transmission, for the voice modes
-        if (ImGui::Checkbox("One file per transmission", &S.txRec)) {
+        if (ImGui::Checkbox(tr("One file per transmission"), &S.txRec)) {
             std::error_code ec;
             const std::string dir = recordingsSub("audio-recordings");
             std::filesystem::create_directories(dir, ec);
@@ -617,13 +618,13 @@ void recordingUi(App& a) {
             r.setTransmissionGate(S.preRoll, S.txHang, channelIq(S.demod), true);
             r.setTransmissionRecording(S.txRec, dir, "");
         }
-        tip("One file each time the squelch opens. It starts with the pre-roll, so the first syllable is kept, and it stays open through the hang so a pause between words is not a new file. The name has the time, the frequency and the mode, and a line is added to transmissions.csv. Clips under half a second are dropped. Needs the squelch on.");
-        if (S.txRec) { nxt(6); ImGui::TextDisabled("%d saved", grx(a).transmissionFiles()); }
+        tip(N_("One file each time the squelch opens. It starts with the pre-roll, so the first syllable is kept, and it stays open through the hang so a pause between words is not a new file. The name has the time, the frequency and the mode, and a line is added to transmissions.csv. Clips under half a second are dropped. Needs the squelch on."));
+        if (S.txRec) { nxt(6); ImGui::TextDisabled(tr("%d saved"), grx(a).transmissionFiles()); }
     }
     if (live(a) && (T(a).recording || !T(a).recordPath.empty())) {
         nxt(8);
         if (T(a).recording) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "REC %.1f s", T(a).recordSec);
-        else ImGui::TextDisabled("saved");
+        else ImGui::TextDisabled(tr("saved"));
         nxt(6);
         if (gSide) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", T(a).recordPath.c_str()); ImGui::PopTextWrapPos(); }
         else ImGui::TextDisabled("%s", T(a).recordPath.c_str());
@@ -635,22 +636,22 @@ void recordingUi(App& a) {
         wid(190);
         if (ImGui::DragFloat("##gclipmin", &sec, 0.1f, 0.f, 600.f, sec > 0 ? "delete under %.1f s" : "delete short: off", ImGuiSliderFlags_AlwaysClamp)) dect2::clipmin::setSeconds(sec);
         if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("clipMinSec", dect2::clipmin::seconds());
-        tip("Delete a transmission file when the squelch was open for less than this many seconds (drag, or double-click to type). 0 keeps all. A recording started with the Record button is kept.");
+        tip(N_("Delete a transmission file when the squelch was open for less than this many seconds (drag, or double-click to type). 0 keeps all. A recording started with the Record button is kept."));
         nxt(8);
     }
     wid(155);
     ImGui::SliderFloat("##gpr", &S.preRoll, 0.f, 3.f, "pre-roll %.1f s");
     if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("genPreRoll", S.preRoll);
-    tip("Seconds of signal kept from before the squelch opens, written at the start of each transmission file (0 to 3).");
+    tip(N_("Seconds of signal kept from before the squelch opens, written at the start of each transmission file (0 to 3)."));
     nxt(8);
     wid(140);
     ImGui::SliderFloat("##ghang", &S.txHang, 0.f, 3.f, "hang %.1f s");
     if (ImGui::IsItemDeactivatedAfterEdit()) plat::prefs().setD("genTxHang", S.txHang);
-    tip("How long the file stays open after the squelch shuts. About 1.5 s keeps one SSB transmission together across a gap between words. The mute itself still waits 150 ms.");
+    tip(N_("How long the file stays open after the squelch shuts. About 1.5 s keeps one SSB transmission together across a gap between words. The mute itself still waits 150 ms."));
     nxt(8);
     bool iq = channelIq(S.demod);
-    if (ImGui::Checkbox("Channel IQ", &iq)) { S.txIq = iq ? 1 : 0; plat::prefs().setI("genTxIq", S.txIq); }
-    tip("Save the channel's complex baseband next to the audio (48 kHz float IQ, about 23 MB a minute), so the carrier can be measured afterwards. On for USB, LSB and RAW unless you change it; off for NFM, where those files would be large.");
+    if (ImGui::Checkbox(tr("Channel IQ"), &iq)) { S.txIq = iq ? 1 : 0; plat::prefs().setI("genTxIq", S.txIq); }
+    tip(N_("Save the channel's complex baseband next to the audio (48 kHz float IQ, about 23 MB a minute), so the carrier can be measured afterwards. On for USB, LSB and RAW unless you change it; off for NFM, where those files would be large."));
 }
 
 void controls(App& a) {
@@ -659,20 +660,20 @@ void controls(App& a) {
     ImGui::PushFont(a.mono, 0);
     ImGui::Text("%.4f MHz", listenHz(a) / 1e6);
     ImGui::PopFont();
-    tip("The frequency listened to: the dial plus where the channel marker sits.\nClick the spectrum or the waterfall to move it; drag the edges of the light band to change the filter.");
+    tip(N_("The frequency listened to: the dial plus where the channel marker sits.\nClick the spectrum or the waterfall to move it; drag the edges of the light band to change the filter."));
     flowNext(10 * gUi);
     if (freqStepArrow("##gdn", ImGuiDir_Left)) setListen(a, genlayout::snapHz(listenHz(a), stepHz()) - stepHz(), a.centreTuning);   // target button: the radio follows (#301)
-    tip("Down one step. Hold for a continuous change.");
+    tip(N_("Down one step. Hold for a continuous change."));
     ImGui::SameLine(0, 2 * gUi);
     if (freqStepArrow("##gup", ImGuiDir_Right)) setListen(a, genlayout::snapHz(listenHz(a), stepHz()) + stepHz(), a.centreTuning);
-    tip("Up one step. Hold for a continuous change.");
+    tip(N_("Up one step. Hold for a continuous change."));
     ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(95 * gUi);
     if (ImGui::Combo("##gstep", &S.step[S.demod], kStepNames, kNumSteps)) save();
-    tip("Frequency step: the arrows move by it and a click on the spectrum snaps to it");
+    tip(N_("Frequency step: the arrows move by it and a click on the spectrum snaps to it"));
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("Centre")) { S.chanOff = 0; tuneFreq(a, snap(listenHz(a)) / 1e6); S.lastDial = a.freqMhz; save(); }
-    tip("Tune the radio so the channel sits on the dial (the marker back in the middle)");
+    if (ImGui::SmallButton(tr("Centre"))) { S.chanOff = 0; tuneFreq(a, snap(listenHz(a)) / 1e6); S.lastDial = a.freqMhz; save(); }
+    tip(N_("Tune the radio so the channel sits on the dial (the marker back in the middle)"));
     flowEnd();
 
     // the demodulator (4.0: the same grid as the sidebar, one row when it fits)
@@ -682,7 +683,7 @@ void controls(App& a) {
     if (fmVoice(a)) fmVoicePresetsUi(a);
     // filter width presets
     ImGui::SameLine(0, 16 * gUi);
-    ImGui::TextDisabled("filter");
+    ImGui::TextDisabled(tr("filter"));
     int np = 0;
     const double* pr = dect2::generalWidthPresets(S.demod, np);
     for (int i = 0; i < np; i++) {
@@ -715,7 +716,7 @@ void controls(App& a) {
 void extraChannelsUi(App& a) {
     if (isSw(a)) return;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Channels");
+    ImGui::TextUnformatted(tr("Channels"));
     nxt(-1);
     ImGui::BeginDisabled(S.nExtra <= 0);
     if (ImGui::SmallButton("-##exn")) { S.nExtra--; }
@@ -730,15 +731,15 @@ void extraChannelsUi(App& a) {
         S.nExtra++;
     }
     ImGui::EndDisabled();
-    tip("Listen to more than one channel of the capture at once. Each extra channel is another demodulator and costs CPU time; drag the amber lines on the spectrum onto the signals. You hear the first channel; the others show their level and can record each transmission to a file.");
+    tip(N_("Listen to more than one channel of the capture at once. Each extra channel is another demodulator and costs CPU time; drag the amber lines on the spectrum onto the signals. You hear the first channel; the others show their level and can record each transmission to a file."));
     if (S.nExtra > 0) {
         nxt(-1);
-        ImGui::TextColored(pal::warnAmber(), "Each channel adds CPU load: use a lower sample rate when the computer struggles.");
+        ImGui::TextColored(pal::warnAmber(), tr("Each channel adds CPU load: use a lower sample rate when the computer struggles."));
     }
     for (int i = 0; i < S.nExtra && i < dect2::Engine::kGeneralExtra; i++) {
         ImGui::PushID(i);
         const auto& t = S.exTel[i];
-        ImGui::Text("Ch %d  %.4f MHz", i + 2, (a.freqMhz * 1e6 + S.exOff[i]) / 1e6);
+        ImGui::Text(tr("Ch %d  %.4f MHz"), i + 2, (a.freqMhz * 1e6 + S.exOff[i]) / 1e6);
         nxt(8);
         wid(70);
         if (ImGui::BeginCombo("##exd", dect2::generalDemodName(S.exDemod[i]))) {
@@ -747,16 +748,16 @@ void extraChannelsUi(App& a) {
         }
         nxt(8);
         if (live(a) && t.levelDb > -199) ImGui::TextColored(t.squelchOpen ? ImVec4(0.45f, 0.85f, 0.55f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%.1f dBFS %s", t.levelDb, t.squelchOpen ? "open" : "closed");
-        else ImGui::TextDisabled("no level yet");
+        else ImGui::TextDisabled(tr("no level yet"));
         nxt(8);
-        if (ImGui::SmallButton("Listen")) {   // swap with the channel that is heard
+        if (ImGui::SmallButton(tr("Listen"))) {   // swap with the channel that is heard
             std::swap(S.exOff[i], S.chanOff);
             { const int nd = S.exDemod[i]; S.exDemod[i] = S.demod; setDemod(nd); }   // its own squelch and AGC come with the demodulator
             save();
         }
-        tip("Hear this channel (it swaps places with the first one)");
+        tip(N_("Hear this channel (it swaps places with the first one)"));
         nxt(8);
-        if (ImGui::Checkbox("Rec", &S.exRec[i])) {
+        if (ImGui::Checkbox(tr("Rec"), &S.exRec[i])) {
             std::error_code ec;
             const std::string dir = recordingsSub("audio-recordings");
             std::filesystem::create_directories(dir, ec);
@@ -767,8 +768,8 @@ void extraChannelsUi(App& a) {
             x.setTransmissionGate(S.preRoll, S.txHang, channelIq(S.exDemod[i]), true);
             x.setTransmissionRecording(S.exRec[i], dir, "");
         }
-        tip("Record each transmission on this channel to its own file (time, frequency and mode in the name; audio-recordings folder)");
-        if (S.exRec[i]) { nxt(6); ImGui::TextDisabled("%d saved", a.engine.generalExtra(i).transmissionFiles()); }
+        tip(N_("Record each transmission on this channel to its own file (time, frequency and mode in the name; audio-recordings folder)"));
+        if (S.exRec[i]) { nxt(6); ImGui::TextDisabled(tr("%d saved"), a.engine.generalExtra(i).transmissionFiles()); }
         ImGui::PopID();
     }
 }
@@ -844,17 +845,17 @@ void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     ImGui::TextWrapped("%s", dect2::generalSummary(t).c_str());
     squelchUi(a);
-    ImGui::Text("Listening on %.6f MHz (%+.3f kHz from the dial)", listenHz(a) / 1e6, t.chanOffsetHz / 1e3);
-    ImGui::Text("Input %.3f Msps, demodulated at %.0f kHz", t.rate / 1e6, t.demodRate / 1e3);
-    ImGui::Text("Filter %+.2f to %+.2f kHz around the channel", t.filterLoHz / 1e3, t.filterHiHz / 1e3);
-    if (t.noiseDb > -199) ImGui::Text("Noise in the channel %.1f dBFS", t.noiseDb); else ImGui::TextDisabled("Noise not measured yet");
-    if (t.squelchDb > -199) ImGui::Text("Squelch threshold %.1f dBFS", t.squelchDb);
-    if (t.demod <= dect2::GenWfm && t.squelchOpen) ImGui::Text("FM offset %+.0f Hz", t.cfoHz);
+    ImGui::Text(tr("Listening on %.6f MHz (%+.3f kHz from the dial)"), listenHz(a) / 1e6, t.chanOffsetHz / 1e3);
+    ImGui::Text(tr("Input %.3f Msps, demodulated at %.0f kHz"), t.rate / 1e6, t.demodRate / 1e3);
+    ImGui::Text(tr("Filter %+.2f to %+.2f kHz around the channel"), t.filterLoHz / 1e3, t.filterHiHz / 1e3);
+    if (t.noiseDb > -199) ImGui::Text(tr("Noise in the channel %.1f dBFS"), t.noiseDb); else ImGui::TextDisabled(tr("Noise not measured yet"));
+    if (t.squelchDb > -199) ImGui::Text(tr("Squelch threshold %.1f dBFS"), t.squelchDb);
+    if (t.demod <= dect2::GenWfm && t.squelchOpen) ImGui::Text(tr("FM offset %+.0f Hz"), t.cfoHz);
     if (t.dmrHeard) {
         ImGui::Text("DMR  CC %d  %s%u  <  %u  %s", t.dmrCc, t.dmrKind == 0 ? "TG " : "", t.dmrDst, t.dmrSrc, t.dmrEncrypted ? tr("encrypted (silent)") : "");
         if (!t.dmrCodec) ImGui::TextDisabled("%s", tr("DMR voice needs the AMBE+2 codec that you install (docs/CODECS.md)."));
     }
-    ImGui::Text("Audio %.1f dBFS", t.audioDb);
+    ImGui::Text(tr("Audio %.1f dBFS"), t.audioDb);
 }
 
 void list(App& a) {
@@ -866,7 +867,7 @@ void list(App& a) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         if (ImGui::Selectable(txt, false, 0, ImVec2(ImGui::CalcTextSize(txt).x, 0))) ImGui::OpenPopup("##gsqpop");
         ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to change the squelch");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Click to change the squelch"));
     }
     if (ImGui::BeginPopup("##gsqpop")) { squelchUi(a); ImGui::EndPopup(); }
 }
@@ -894,13 +895,13 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("one station on the dial frequency, modulated by a 1 kHz tone (CW, CW-L, RAW: a steady carrier; DSB: no carrier), over noise"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("one station on the dial frequency, modulated by a 1 kHz tone (CW, CW-L, RAW: a steady carrier; DSB: no carrier), over noise")); ImGui::PopTextWrapPos(); }
     int m = std::clamp(sc.modeOpt[0], 0, (int)dect2::GenDemodCount - 1);
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::Combo("Modulation##gsyn", &m, "NFM\0WFM\0AM\0USB\0LSB\0CW\0DSB\0RAW\0CW-L\0")) { sc.modeOpt[0] = m; changed = true; }
+    if (ImGui::Combo(tr("Modulation##gsyn"), &m, "NFM\0WFM\0AM\0USB\0LSB\0CW\0DSB\0RAW\0CW-L\0")) { sc.modeOpt[0] = m; changed = true; }
     bool quiet = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("Noise only##gsyn", &quiet)) { sc.modeOpt[1] = quiet ? 1 : 0; changed = true; }
-    tip("No station: the squelch must stay closed");
+    if (ImGui::Checkbox(tr("Noise only##gsyn"), &quiet)) { sc.modeOpt[1] = quiet ? 1 : 0; changed = true; }
+    tip(N_("No station: the squelch must stay closed"));
 }
 
 // ---- 4.0: the demodulator grid, the shortcuts, Auto, the bar and the VFO menu (docs/GENERAL-4.0.md)
@@ -972,7 +973,7 @@ void widthSlider() {
     if (ImGui::SliderFloat("##gbw", &k, (float)(lo / 1e3), (float)(hi / 1e3), "bandwidth %.2f kHz", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
         S.width[S.demod] = std::round(dect2::generalClampWidth(S.demod, k * 1e3) / 10) * 10;
     if (ImGui::IsItemDeactivatedAfterEdit()) save();
-    tip("The channel filter (each demodulator keeps its own). Also: drag the edges of the band on the spectrum, or the presets above. Ctrl+click to type a value.");
+    tip(N_("The channel filter (each demodulator keeps its own). Also: drag the edges of the band on the spectrum, or the presets above. Ctrl+click to type a value."));
 }
 
 // the choices of the demodulator chip and of the right click on the VFO: the grid and the filter presets
@@ -1118,24 +1119,12 @@ void bandKeys(App& a) {
 void levelCompact(const App& a, float w) {
     const auto& t = T(a);
     const bool on = live(a) && t.levelDb > -199;
-    const float h = ImGui::GetFrameHeight() * 0.55f;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 p(p0.x, p0.y + (ImGui::GetFrameHeight() - h) * 0.5f);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(26, 30, 36, 255), 2.f);
-    auto xOf = [&](float db) { return p.x + w * std::clamp((db + 130.f) / 130.f, 0.f, 1.f); };
-    if (on) {
-        dl->AddRectFilled(p, ImVec2(xOf(t.levelDb), p.y + h), t.squelchOpen ? IM_COL32(90, 200, 120, 255) : IM_COL32(110, 130, 150, 255), 2.f);
-        if (t.noiseDb > -199) dl->AddLine(ImVec2(xOf(t.noiseDb), p.y), ImVec2(xOf(t.noiseDb), p.y + h), IM_COL32(200, 200, 200, 140), 1.f);
-        if (t.squelchDb > -199) dl->AddLine(ImVec2(xOf(t.squelchDb), p.y - 2), ImVec2(xOf(t.squelchDb), p.y + h + 2), IM_COL32(240, 170, 60, 255), 2.f);
-    }
-    ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel level, -130 to 0 dBFS (after the channel filter).\nGrey line: the noise in the channel; amber: the squelch threshold.");
+    sMeterBar(t, on, w, kit::px(9), 0);
     ImGui::SameLine(0, 6 * gUi);
     ImGui::AlignTextToFramePadding();
     if (on) {
         if (t.dataValid) ImGui::Text("SNR %.0f dB", t.snrDb); else ImGui::Text("%.0f dBFS", t.levelDb);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.1f dBFS in the channel, %.1f dB over its noise", t.levelDb, t.snrDb);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%.1f dBFS in the channel, %.1f dB over its noise"), t.levelDb, t.snrDb);
         ImGui::SameLine(0, 6 * gUi);
         ImGui::TextColored(!S.sqOn ? ImVec4(0.6f, 0.6f, 0.6f, 1) : t.squelchOpen ? ImVec4(0.45f, 0.85f, 0.55f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", !S.sqOn ? "sq off" : t.squelchOpen ? "open" : "closed");
     } else ImGui::TextDisabled("%s", a.engine.running() ? "no level yet" : "stopped");
@@ -1168,7 +1157,7 @@ void generalSideRadio(App& a) {
     gSide = true;
     demodGrid(0);
     if (ImGui::Checkbox(tr("Auto from the band plan"), &S.autoDemod)) { S.autoLastHz = -1; S.autoBand.clear(); save(); }
-    tip("On for a new profile; off for an existing one, and a saved choice is kept. On: when the frequency moves to another band, the demodulator and the filter are set for it from the band plan (FM broadcast: WFM; AM and airband: AM; PMR and marine: NFM; amateur bands: CW, LSB, USB or FM by the segment). Inside one band a demodulator you pick yourself stays.");
+    tip(N_("On for a new profile; off for an existing one, and a saved choice is kept. On: when the frequency moves to another band, the demodulator and the filter are set for it from the band plan (FM broadcast: WFM; AM and airband: AM; PMR and marine: NFM; amateur bands: CW, LSB, USB or FM by the segment). Inside one band a demodulator you pick yourself stays."));
     if (S.autoDemod && !S.autoWhy.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.autoWhy.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     widthPresets();
@@ -1193,10 +1182,10 @@ void generalSideBookmarks(App& a) {
     load();
     gSide = true;
     if (ImGui::SmallButton(tr("Memory..."))) a.memoryOpen = true;
-    tip("The frequencies you keep, with the demodulator, filter and squelch (Ctrl+M)");
+    tip(N_("The frequencies you keep, with the demodulator, filter and squelch (Ctrl+M)"));
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("Frequencies..."))) a.freqOpen = true;
-    tip("Known frequencies of every mode (Ctrl+Shift+F)");
+    tip(N_("Known frequencies of every mode (Ctrl+Shift+F)"));
     bookmarksList(a);
     hamVoiceUi(a);
     if (ImGui::TreeNodeEx(trw("Broadcast bands (AM)"), amBroadcast(a) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
@@ -1280,20 +1269,20 @@ void generalBar(App& a) {
     ImGui::TextDisabled("%s", tr("step"));
     ImGui::SameLine(0, 4 * gUi);
     if (freqStepArrow("##gbdn", ImGuiDir_Left)) setListen(a, genlayout::snapHz(listenHz(a), stepHz()) - stepHz(), a.centreTuning);
-    tip("Down one step (hold: continuous; also the wheel over the VFO band)");
+    tip(N_("Down one step (hold: continuous; also the wheel over the VFO band)"));
     ImGui::SameLine(0, 2 * gUi);
     ImGui::SetNextItemWidth(86 * gUi);
     if (ImGui::Combo("##gbstep", &S.step[S.demod], kStepNames, kNumSteps)) save();
-    tip("The tuning step of this demodulator: the arrows and the wheel over the VFO move by it; with Snap on, clicks and drags land on it");
+    tip(N_("The tuning step of this demodulator: the arrows and the wheel over the VFO move by it; with Snap on, clicks and drags land on it"));
     ImGui::SameLine(0, 2 * gUi);
     if (freqStepArrow("##gbup", ImGuiDir_Right)) setListen(a, genlayout::snapHz(listenHz(a), stepHz()) + stepHz(), a.centreTuning);
-    tip("Up one step");
+    tip(N_("Up one step"));
     ImGui::SameLine(0, 8 * gUi);
     if (ImGui::Checkbox(tr("Snap"), &S.snapOn)) save();
-    tip("Clicks and drags of the VFO land on a multiple of the step. Off: exactly where the mouse is (DSB, a station off the raster).");
+    tip(N_("Clicks and drags of the VFO land on a multiple of the step. Off: exactly where the mouse is (DSB, a station off the raster)."));
     ImGui::SameLine(0, 8 * gUi);
     if (ImGui::SmallButton(tr("Centre"))) { S.chanOff = 0; tuneFreq(a, snap(listenHz(a)) / 1e6); S.lastDial = a.freqMhz; save(); }
-    tip("Tune the radio so the VFO sits in the middle of the captured band");
+    tip(N_("Tune the radio so the VFO sits in the middle of the captured band"));
     // 4.9: A and B: a click tunes to the stored frequency; Shift-click stores the frequency the VFO is on now. Swap exchanges A and B.
     ImGui::SameLine(0, 6 * gUi);
     ImGui::PushID("gvfoab");
@@ -1313,23 +1302,23 @@ void generalBar(App& a) {
     if (S.chanOff != 0) {   // the RIT readout: how far the channel is moved off the dial
         ImGui::SameLine(0, 4 * gUi);
         ImGui::TextDisabled("%s", genlayout::offsetText(S.chanOff).c_str());
-        tip("The channel is moved this far off the dial. Centre puts it back.");
+        tip(N_("The channel is moved this far off the dial. Centre puts it back."));
     }
     if (S.demod == dect2::GenWfm && live(a) && T(a).wfmFm) {   // 4.9: the pilot lamp, the station name and the radio text of broadcast FM
         const auto& t = T(a);
         ImGui::SameLine(0, 10 * gUi);
         ImGui::TextColored(t.wfmStereo ? pal::okGreen() : pal::grey(), "%s", t.wfmStereo ? tr("STEREO") : t.wfmPilot ? tr("pilot") : tr("mono"));
-        tip("The 19 kHz stereo pilot: green STEREO when it is locked and the stereo decoder is on");
+        tip(N_("The 19 kHz stereo pilot: green STEREO when it is locked and the stereo decoder is on"));
         std::string ps = t.wfmPs, rt = t.wfmRt;
         for (std::string* q : {&ps, &rt}) { while (!q->empty() && (q->back() == ' ' || q->back() == '\r')) q->pop_back(); size_t b = 0; while (b < q->size() && (*q)[b] == ' ') b++; q->erase(0, b); }
-        if (!ps.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextUnformatted(ps.c_str()); tip("The station name (RDS)"); }
-        if (!rt.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", rt.c_str()); tip("The radio text (RDS)"); }
+        if (!ps.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextUnformatted(tr(ps.c_str())); tip(N_("The station name (RDS)")); }
+        if (!rt.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", tr(rt.c_str())); tip(N_("The radio text (RDS)")); }
     }
     if (S.demod == dect2::GenAm && live(a) && T(a).amssLock) {   // AMSS: the service identifier, and the label when it has come
         const auto& t = T(a);
         ImGui::SameLine(0, 10 * gUi);
         ImGui::TextDisabled("%s", tr("AMSS"));
-        tip("The AM signalling system: the service identifier, and the label once it is received");
+        tip(N_("The AM signalling system: the service identifier, and the label once it is received"));
         ImGui::SameLine(0, 8 * gUi);
         ImGui::Text("%06X", (unsigned)t.amssServiceId);
         if (!t.amssLabel.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextUnformatted(t.amssLabel.c_str()); }
@@ -1509,14 +1498,14 @@ void generalPlotMouse(App& a, int plotId) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         if (ImGui::IsMouseDown(0)) {
             S.exOff[S.exDrag] = snap(mhz * 1e6) - a.freqMhz * 1e6;
-            ImGui::SetTooltip("channel %d: %.4f MHz", S.exDrag + 2, (a.freqMhz * 1e6 + S.exOff[S.exDrag]) / 1e6);
+            ImGui::SetTooltip(tr("channel %d: %.4f MHz"), S.exDrag + 2, (a.freqMhz * 1e6 + S.exOff[S.exDrag]) / 1e6);
         } else S.exDrag = -1;
         return;
     }
     if (hov) for (int i = 0; i < S.nExtra && i < 3; i++) {
         if (std::fabs(mx - px((a.freqMhz * 1e6 + S.exOff[i]) / 1e6)) < 6 * gUi) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-            ImGui::SetTooltip("drag to move channel %d (%.4f MHz)", i + 2, (a.freqMhz * 1e6 + S.exOff[i]) / 1e6);
+            ImGui::SetTooltip(tr("drag to move channel %d (%.4f MHz)"), i + 2, (a.freqMhz * 1e6 + S.exOff[i]) / 1e6);
             if (ImGui::IsMouseClicked(0)) S.exDrag = i;
             return;
         }
@@ -1546,7 +1535,7 @@ void generalPlotMouse(App& a, int plotId) {
             const double d = (mhz - f) * 1e6;
             const double w = genlayout::edgeWidthHz(S.demod == dect2::GenUsb ? 1 : S.demod == dect2::GenLsb ? 2 : 0, d, dect2::kGeneralSsbLowCutHz);
             S.width[S.demod] = std::round(dect2::generalClampWidth(S.demod, w) / 10) * 10;
-            ImGui::SetTooltip("filter %.4g kHz", S.width[S.demod] / 1e3);
+            ImGui::SetTooltip(tr("filter %.4g kHz"), S.width[S.demod] / 1e3);
         } else { S.drag = -1; S.dragPlot = -1; S.dragged = true; save(); }
         return;
     }
@@ -1562,13 +1551,13 @@ void generalPlotMouse(App& a, int plotId) {
     if (edgeNear >= 0) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         if (ImGui::IsMouseClicked(0)) { S.drag = edgeNear; S.dragPlot = plotId; return; }
-        ImGui::SetTooltip("drag to change the filter (%.4g kHz)", S.width[S.demod] / 1e3);
+        ImGui::SetTooltip(tr("drag to change the filter (%.4g kHz)"), S.width[S.demod] / 1e3);
         return;
     }
     if (hit == genlayout::Hit::Body && !a.identifyTool && !ImGui::GetIO().KeyShift && !plt::PressOnScale() && !touch::on()) {   // grab the VFO
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (ImGui::IsMouseClicked(0)) { S.vfoGrab = plotId; S.vfoGrabOff = mhz * 1e6 - listenHz(a); S.dragged = false; return; }
-        ImGui::SetTooltip("%s %.4g kHz: drag to tune, wheel: %s steps, right click: demodulator and filter", demodLabel(), S.width[S.demod] / 1e3, kStepNames[S.step[S.demod]]);
+        ImGui::SetTooltip(tr("%s %.4g kHz: drag to tune, wheel: %s steps, right click: demodulator and filter"), demodLabel(), S.width[S.demod] / 1e3, kStepNames[S.step[S.demod]]);
         return;
     }
     if (ImGui::IsMouseClicked(0)) { S.dragged = false; gPressOnPlot = true; }
@@ -1587,7 +1576,7 @@ void generalPlotMouse(App& a, int plotId) {
         const double lx[2] = {to / 1e6, to / 1e6}, ly[2] = {lim.Y.Min, lim.Y.Max};
         plt::Spec ls; ls.LineColor = ImVec4(0.95f, 0.25f, 0.25f, 0.5f); ls.LineWeight = 1.f;
         plt::PlotLine("##gtunehere", lx, ly, 2, ls);
-        ImGui::SetTooltip("click to listen on %.4f MHz", to / 1e6);
+        ImGui::SetTooltip(tr("click to listen on %.4f MHz"), to / 1e6);
     }
 }
 

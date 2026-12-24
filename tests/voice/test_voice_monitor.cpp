@@ -323,6 +323,69 @@ static void testHeard() {
     CHECK(found, "callsign sources are listed too");
 }
 
+// ---- 5.6 (#1019): TETRA hands its voice over a capture (2.3 s) at a time, all frames at once
+static CallInfo tetraFrame(uint32_t dst, uint32_t issi, bool silent = false) {
+    CallInfo c; c.slot = 2; c.carrierHz = 390.0125e6; c.streamText = "390.0125/TS2"; c.dst = dst; c.src = issi; c.srcPrivate = true;
+    c.frameSec = 0.06; c.gapSec = 3.5; c.silent = silent;
+    return c;
+}
+
+static void testBatches() {
+    Monitor& m = fresh("t-batch");
+    gT = 100;
+    for (int i = 0; i < 20; i++) CHECK(m.offer(tetraFrame(0, 0, true)) != Verdict::Play, "silence alone does not play");
+    CHECK(m.calls().empty() && m.history().empty(), "silence alone is no call");
+    for (int cap = 0; cap < 3; cap++) {
+        for (int i = 0; i < 30; i++) { CHECK(m.offer(tetraFrame(4001, 2345678)) == Verdict::Play, "speech plays"); gT += 0.001; }
+        CHECK(m.offer(tetraFrame(4001, 2345678, true)) == Verdict::Play, "a pause inside the call passes");
+        gT += 2.3;
+    }
+    CHECK(m.calls().size() == 1 && m.history().size() == 1, "three captures of one call are one call (%zu active, %zu in the history, the active one with them)", m.calls().size(), m.history().size());
+    const CallEntry e = m.calls().empty() ? CallEntry() : m.calls()[0];
+    CHECK(e.info.dst == 4001 && e.info.src == 2345678 && targetText(e.info) == "TG 4001" && sourceText(e.info) == "2345678", "talkgroup and ISSI are shown");
+    CHECK(e.seconds() > 4.5 && e.seconds() < 6.0, "its length is air time: %.2f s", e.seconds());
+    for (int i = 0; i < 200; i++) { gT += 0.06; m.offer(tetraFrame(0, 0, true)); }
+    CHECK(m.calls().empty() && m.history().size() == 1, "silence does not keep a call open");
+    // one short call: the air time, not the microseconds its frames took to arrive
+    m.clearHistory();
+    for (int i = 0; i < 10; i++) m.offer(tetraFrame(4001, 0));
+    gT += 5; m.housekeep();
+    CHECK(m.history().size() == 1 && std::abs(m.history()[0].seconds() - 0.6) < 1e-6, "0.6 s of speech in one batch is 0.6 s");
+    // the set-up is not heard at first: named by the stream, then by the talkgroup, one entry; the stream's name still mutes it
+    m.clearHistory();
+    m.offer(tetraFrame(0, 0));
+    CHECK(m.calls().size() == 1 && targetText(m.calls()[0].info) == "390.0125/TS2" && Monitor::targetToken(m.calls()[0].info) == "390.0125/TS2", "an unknown target is named by its stream");
+    m.offer(tetraFrame(4001, 0));
+    CHECK(m.calls().size() == 1 && targetText(m.calls()[0].info) == "TG 4001", "found later: the same entry");
+    m.muteToken("390.0125/TS2");
+    CHECK(m.offer(tetraFrame(4001, 0)) == Verdict::Muted, "a muted stream stays muted once its talkgroup is known");
+}
+
+// the terminal's number is shown, never written: not in the file name, not in the JSON
+static void testPrivateSource() {
+    Monitor& m = fresh("t-priv");
+    gT = 50;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / "onair_vm_priv";
+    fs::remove_all(dir, ec);
+    Settings s; s.record = true; s.recordDir = dir.string();
+    m.setSettings(s);
+    const CallInfo c = tetraFrame(4001, 2345678);
+    const std::vector<float> pcm(8000, 0.25f);
+    CHECK(m.offer(c) == Verdict::Play, "plays");
+    m.audio(c, pcm.data(), pcm.size(), 1, 8000);
+    gT += 5; m.housekeep();
+    int files = 0;
+    for (auto& p : fs::recursive_directory_iterator(dir, ec)) {
+        if (!p.is_regular_file()) continue;
+        files++;
+        CHECK(p.path().filename().string().find("2345678") == std::string::npos, "no ISSI in %s", p.path().filename().string().c_str());
+        if (p.path().extension() == ".json") { const std::string js = readAll(p.path()); CHECK(js.find("2345678") == std::string::npos && js.find("TG 4001") != std::string::npos, "no ISSI in the JSON:\n%s", js.c_str()); }
+    }
+    CHECK(files == 2, "a WAV and a JSON (%d)", files);
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     testIdList();
     testOneAtATime();
@@ -336,5 +399,7 @@ int main() {
     testImportLabels();
     testHoldRelease();
     testHeard();
+    testBatches();
+    testPrivateSource();
     return testSummary("voice_monitor");
 }

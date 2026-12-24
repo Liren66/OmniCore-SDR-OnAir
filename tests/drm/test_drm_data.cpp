@@ -7,6 +7,7 @@
 #include "dect2/drm/drm_gen.h"
 #include "dect2/drm/drm_rx.h"
 #include "dect2/dab/dab.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <functional>
@@ -209,6 +210,12 @@ static void testWebsite(bool directory) {
     if (by.count("about.html")) CHECK(by["about.html"]->content.find("\xC3\xA9t\xC3\xA9") != std::string::npos, "%s: Latin-1 text not turned into UTF-8", what);
     if (by.count("style.css")) CHECK(by["style.css"]->content.find("color: #123456") != std::string::npos, "%s: css content", what);
     CHECK(w.slide.seq == 0, "%s: a website must not fill the slide show", what);
+    CHECK(w.website.files.size() == v.size() && w.website.revision, "%s: missing website snapshot", what);
+    CHECK(w.website.expected == (directory ? v.size() : 0), "%s: website directory size", what);
+    for (const auto& file : w.website.files) {
+        auto src = std::find_if(v.begin(), v.end(), [&](const DrmMotObject& m) { return m.name == file.name; });
+        CHECK(src != v.end() && *file.bytes == src->body, "%s: changed file %s", what, file.name.c_str());
+    }
     if (directory) CHECK(w.mot.directories >= 1 && w.directory.size() == 4, "%s: directory %zu", what, w.directory.size());
     else CHECK(w.lostPackets > 0 && w.otherIdPackets > 0, "%s: lost %llu other %llu", what, (unsigned long long)w.lostPackets, (unsigned long long)w.otherIdPackets);
     checkServiceTable(what, r, "MOT broadcast website");
@@ -222,7 +229,7 @@ public:
         std::vector<uint8_t> g = {0x40, 0x00};                    // data group type 0 (general data) with a CRC, no segment and no session field
         for (int f = 0; f < 2; f++) {
             const int len = 20 + 10 * f;
-            g.push_back(0xFF); g.push_back(0x00); g.push_back((uint8_t)len);       // TPEG transport frame: sync, length
+            for (const int v : {0xFF, 0x0F, 0, len, 0, 0, 0}) g.push_back((uint8_t)v);   // TPEG transport frame: sync word, length, header CRC (not checked), type
             for (int i = 0; i < len; i++) g.push_back((uint8_t)(n_ * 3 + i));
         }
         const uint16_t c = dab::crc16(g.data(), (int)g.size());
@@ -314,12 +321,177 @@ static void testSinglePackets() {
     CHECK(v.modeText.find("single packets: not decoded") != std::string::npos, "mode text '%s'", v.modeText.c_str());
 }
 
+static void testWebsiteBudget() {
+    DrmDataService svc;
+    drm::SdcApp app;
+    app.present = true; app.shortId = 1; app.streamId = 1; app.packet = true; app.dataUnit = true;
+    app.packetId = 1; app.packetLen = 45; app.domain = drm::kAppDomainDab;
+    app.appData = {0x00, 0x03};
+    svc.configure(app);
+
+    std::vector<DrmMotObject> v;
+    DrmMotObject home;
+    home.name = "index.html"; home.contentType = 1; home.subtype = 2;
+    home.body = text("<html><body><h1>Home</h1></body></html>");
+    DrmMotObject about;
+    about.name = "about.html"; about.contentType = 1; about.subtype = 2;
+    about.body = text("<html><body><p>About</p></body></html>");
+    v.push_back(home);
+    v.push_back(about);
+    for (int i = 0; i < 5; ++i) {
+        DrmMotObject img;
+        img.name = "big" + std::to_string(i) + ".png";
+        img.contentType = 2; img.subtype = 3;
+        img.body.assign(900u << 10, (uint8_t)('A' + i));
+        v.push_back(std::move(img));
+    }
+
+    // Feed through MOT header mode with 512-byte segments to exceed the 4 MiB website budget quickly.
+    auto src = makeDrmMotSource(v, 512, false);
+    DrmDataView view;
+    bool sawAll = false;
+    for (int i = 0; i < 20000; ++i) {
+        auto g = src->nextUnit();
+        svc.unit(g.data(), g.size());
+        if (i % 500 == 0) {
+            svc.fill(view);
+            if (view.mot.objects >= v.size()) { sawAll = true; break; }
+        }
+    }
+    svc.fill(view);
+    CHECK(sawAll, "website budget: only %llu MOT objects decoded", (unsigned long long)view.mot.objects);
+    size_t totalBytes = 0;
+    bool hasHome = false, hasAbout = false;
+    for (const auto& f : view.website.files) {
+        totalBytes += f.bytes->size();
+        if (f.name == "index.html") hasHome = true;
+        if (f.name == "about.html") hasAbout = true;
+    }
+    CHECK(totalBytes <= (4u << 20), "website budget exceeded: %zu bytes", totalBytes);
+    CHECK(hasHome && hasAbout && view.website.hasHtmlPage(), "website budget evicted HTML pages (home %d about %d)", (int)hasHome, (int)hasAbout);
+
+    // Non-HTML asset that cannot fit without evicting HTML must not discard existing CSS.
+    DrmDataService svc2;
+    svc2.configure(app);
+    std::vector<DrmMotObject> v2;
+    for (int i = 0; i < 4; ++i) {
+        DrmMotObject page;
+        page.name = "p" + std::to_string(i) + ".html";
+        page.contentType = 1; page.subtype = 2;
+        page.body.assign(900u << 10, 'p');
+        v2.push_back(std::move(page));
+    }
+    DrmMotObject css;
+    css.name = "style.css"; css.contentType = 0; css.subtype = 0;
+    css.body = text("body { color: #111; }");
+    v2.push_back(css);
+    DrmMotObject huge;
+    huge.name = "huge.png"; huge.contentType = 2; huge.subtype = 3;
+    huge.body.assign(900u << 10, 'h');
+    v2.push_back(huge);
+    auto src2 = makeDrmMotSource(v2, 512, false);
+    DrmDataView view2;
+    for (int i = 0; i < 20000; ++i) {
+        auto g = src2->nextUnit();
+        svc2.unit(g.data(), g.size());
+        if (i % 500 == 0) {
+            svc2.fill(view2);
+            if (view2.mot.objects >= v2.size()) break;
+        }
+    }
+    svc2.fill(view2);
+    bool keptCss = false, keptHuge = false;
+    for (const auto& f : view2.website.files) {
+        if (f.name == "style.css") keptCss = true;
+        if (f.name == "huge.png") keptHuge = true;
+    }
+    CHECK(keptCss && !keptHuge, "website budget dropped CSS or kept oversized non-HTML (css %d huge %d)", (int)keptCss, (int)keptHuge);
+
+    // Path validation in hasHtmlPage() matches Android DrmWebsite.valid().
+    DrmWebsite ws;
+    auto dummy = std::make_shared<const std::vector<uint8_t>>(text("x"));
+    ws.files = {{1, "/index.html", dummy}};
+    CHECK(!ws.hasHtmlPage(), "hasHtmlPage accepted leading slash");
+    ws.files = {{1, "../index.html", dummy}};
+    CHECK(!ws.hasHtmlPage(), "hasHtmlPage accepted parent traversal");
+    ws.files = {{1, "sub/\xE6\xB5\x8B\xE8\xAF\x95.html", dummy}};
+    CHECK(ws.hasHtmlPage(), "hasHtmlPage rejected valid UTF-8 subpath");
+}
+
+static void testWebPageText() {
+    const std::string bigStyle = "<html><head><style>" + std::string(20u << 10, ' ') +
+                                 "body { color: #112233; }</style></head><body><p>After style</p></body></html>";
+    const std::string bigOut = drmWebPageText((const uint8_t*)bigStyle.data(), bigStyle.size());
+    CHECK(bigOut.find("After style") != std::string::npos, "pageText: big style hid body ('%s')", bigOut.c_str());
+    CHECK(bigOut.find("#112233") == std::string::npos, "pageText: style leaked into output");
+
+    const std::string noCloseHead = "<html><head><title>News</title><body><p>Hello</p></body></html>";
+    const std::string noCloseOut = drmWebPageText((const uint8_t*)noCloseHead.data(), noCloseHead.size());
+    CHECK(noCloseOut.find("Hello") != std::string::npos && noCloseOut.find("News") == std::string::npos,
+          "pageText: omitted </head> gave '%s'", noCloseOut.c_str());
+
+    const std::string scriptInHead = "<html><head><script>var s=\"<body>\";</script><title>Hidden</title><body><p>Shown</p></body></html>";
+    const std::string scriptOut = drmWebPageText((const uint8_t*)scriptInHead.data(), scriptInHead.size());
+    CHECK(scriptOut.find("Shown") != std::string::npos && scriptOut.find("Hidden") == std::string::npos,
+          "pageText: script in head gave '%s'", scriptOut.c_str());
+
+    const std::string latin1 = "<html><body>\xE9t\xE9</body></html>";
+    const std::string latin1Out = drmWebPageText((const uint8_t*)latin1.data(), latin1.size());
+    CHECK(latin1Out.find("\xC3\xA9t\xC3\xA9") != std::string::npos, "pageText: Latin-1 gave '%s'", latin1Out.c_str());
+
+    const std::string scriptLt = "<script>if (a < b) f()</script><p>News</p>";
+    const std::string scriptLtOut = drmWebPageText((const uint8_t*)scriptLt.data(), scriptLt.size());
+    CHECK(scriptLtOut.find("News") != std::string::npos, "pageText: '<' inside script hid body ('%s')", scriptLtOut.c_str());
+
+    const std::string styleLt = "<style>/* < */ body{}</style><p>Styled</p>";
+    const std::string styleLtOut = drmWebPageText((const uint8_t*)styleLt.data(), styleLt.size());
+    CHECK(styleLtOut.find("Styled") != std::string::npos, "pageText: '<' inside style hid body ('%s')", styleLtOut.c_str());
+}
+
+static void testWebsiteServicePriority() {
+    DrmMotObject home;
+    home.name = "index.html"; home.contentType = 1; home.subtype = 2;
+    home.body = text("<html><body>Ready site</body></html>");
+    DrmTxConfig c = base(0x003, makeDrmMotSource({home}, 80, false));
+    // Add an unready BWS service on a lower map key (shortId 0, streamId 0, packetId 0).
+    drm::SdcApp unready;
+    unready.present = true; unready.shortId = 0; unready.streamId = 0;
+    unready.packet = true; unready.dataUnit = false; unready.packetId = 0; unready.packetLen = 45;
+    unready.domain = drm::kAppDomainDab;
+    unready.appData = {0x00, 0x03};
+    c.extraEntities.push_back({5, drm::sdcEntityApp(unready)});
+
+    DrmTransmitter tx(c, nullptr);
+    if (!tx.ok()) { CHECK(false, "website priority: transmitter rejected"); return; }
+    DrmReceiver rx;
+    rx.setSilent(true);
+    rx.configure(tx.sampleRate());
+    std::vector<cf32> buf;
+    DrmWebsite site;
+    bool ok = false;
+    double t = 0;
+    while (t < 60.0 && !ok) {
+        buf.clear();
+        tx.superFrame(buf);
+        for (size_t at = 0; at < buf.size(); at += 4096) {
+            const size_t n = std::min<size_t>(4096, buf.size() - at);
+            rx.feed(buf.data() + at, n);
+            t += (double)n / tx.sampleRate();
+            if (rx.website(site) && site.hasHtmlPage()) { ok = true; break; }
+        }
+    }
+    CHECK(ok, "website priority: unready lower-key BWS shadowed ready website");
+}
+
 int main() {
     std::vector<std::future<void>> jobs;
     jobs.push_back(std::async(std::launch::async, testSlideshowLossy));
     jobs.push_back(std::async(std::launch::async, testSlideshowDirectory));
     jobs.push_back(std::async(std::launch::async, [] { testWebsite(false); }));
     jobs.push_back(std::async(std::launch::async, [] { testWebsite(true); }));
+    jobs.push_back(std::async(std::launch::async, testWebsiteBudget));
+    jobs.push_back(std::async(std::launch::async, testWebPageText));
+    jobs.push_back(std::async(std::launch::async, testWebsiteServicePriority));
     jobs.push_back(std::async(std::launch::async, testTpeg));
     jobs.push_back(std::async(std::launch::async, testEpg));
     jobs.push_back(std::async(std::launch::async, testBinaryEpg));

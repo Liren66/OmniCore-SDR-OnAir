@@ -31,8 +31,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 206; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.demod = hfDemodLoad("roshfDemod");
 }
 
@@ -108,15 +108,15 @@ void waterfall(App& a) {
 void detection(App& a) {
     const dect2::RoshfTelemetry& t = a.rx.roshf;
     waterfall(a);
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::roshfSummary(t).c_str());
     if (t.state == 2) {
         kv(tr("sub-mode"), "%s%s", t.name.c_str(), t.weak ? tr(" (perhaps: few symbols)") : "");
         kv(tr("symbol rate"), "%.1f baud", t.baud);
-        kv(tr("tone grid"), "%.2f Hz, %d positions used", t.spacingHz, t.distinctTones);
-        kv(tr("tone range"), "%.0f - %.0f Hz (%.0f Hz wide)", t.loHz, t.hiHz, t.spanHz);
+        kv(tr("tone grid"), N_("%.2f Hz, %d positions used"), t.spacingHz, t.distinctTones);
+        kv(tr("tone range"), N_("%.0f - %.0f Hz (%.0f Hz wide)"), t.loHz, t.hiHz, t.spanHz);
         kv(tr("score"), "%.2f", t.score);
-        kv(tr("tuning"), "%+.0f Hz from the usual 1550 Hz centre", t.cfoHz);
+        kv(tr("tuning"), N_("%+.0f Hz from the usual 1550 Hz centre"), t.cfoHz);
         if (!t.why.empty()) { ImGui::TextDisabled("%s", t.why.c_str()); }
     }
     ImGui::Spacing();
@@ -186,7 +186,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::RoshfTelemetry& t = a.rx.roshf;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::roshfSummary(t).c_str());
     kv(tr("detections"), "%llu (%llu %s)", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("signals not ROS"));
     kv(tr("band over floor"), "%.0f dB", t.snrDb);

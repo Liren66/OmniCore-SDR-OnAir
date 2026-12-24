@@ -4,6 +4,7 @@
 // MAC television receiver (see mac_rx.h).
 #include "dect2/mac/mac_rx.h"
 #include "dect2/mac/mac_tel.h"
+#include "dect2/tv/teletext.h"
 #include "dect2/mac/mac_proto.h"
 #include "dect2/audio/audioout.h"
 #include "../atv/atv_dsp.h"
@@ -38,6 +39,7 @@ struct MacReceiver::Impl {
     std::atomic<bool> resetReq{true};
     std::function<void(const std::string&)> log;
     std::function<void(const float*, size_t)> tapSet, tap;
+    std::function<void(const float*, size_t)> tap48Set, tap48;
     std::atomic<bool> tapReq{false};
     std::atomic<float> volume{1.f};
     std::atomic<bool> muted{false}, silent{false};
@@ -122,16 +124,34 @@ struct MacReceiver::Impl {
     // packets
     std::vector<uint8_t> pk[2];
     int pkFill[2] = {0, 0}, pkCount[2] = {0, 0};
-    SiAssembler si;
-    int soundAddr = -1, ecmAddr = -1;
-    bool soundFromSi = false;
-    std::map<int, int> soundCand;
+    SiAssembler si[2];
+    int ecmAddr = -1;
+    // sound: every address that carries sound packets (key: the address, + 1024 in D-MAC's second subframe), and the one that is played
+    struct Channel {
+        uint64_t packets = 0;
+        uint64_t since = 0; int inWindow = 0;   // packets counted since this frame, for the rate
+        SoundFormat f;
+        bool told = false;                      // an interpretation block named the format
+        bool scrambled = false;                 // ... and says the blocks are scrambled
+        int guess = 0;                          // 1: no block, but the packet rate has settled it
+    };
+    std::map<int, Channel> channels;
+    std::map<int, int> siLang;                  // language of the addresses in the TV service's description
+    std::atomic<int> soundWant{-1};             // the user's choice, -1: the TV sound
+    int soundKey = -1, siSound = -1;
+    bool siTold = false;                        // the TV service description came: it says whether the sound is clear
     int lastSoundCi = -1;
-    // sound
-    Iir1 j17;
-    std::vector<float> aud, pcmOut;
-    float upPrev = 0; int upPhase = 0;
+    std::vector<uint8_t> blocks;                // sound bytes not yet a whole block (120-byte blocks run across packets)
+    bool aligned = false; int startCi = 0, runBad = 0, runAll = 0;
+    Iir1 j17[2];
+    std::vector<float> aud, pcmOut;             // the played channel, left and right in turn at the format's rate
+    std::vector<float> upHist; int upPhase = 0, upRate = 0;
+    std::vector<float> upTab;                   // 3 phases x kUpTaps
+    static constexpr int kUpTaps = 32;
     double sndPow = 0; int sndN = 0;
+    // teletext in the blanking lines, and the clock of line 625
+    std::shared_ptr<TeletextDecoder> ttx = std::make_shared<TeletextDecoder>();
+    UdtDecoder udt;
     std::unique_ptr<AudioOut> audioOut;
     // service information
     Sdf sdf; bool sdfSeen = false;
@@ -151,8 +171,10 @@ struct MacReceiver::Impl {
         black = 0; white = 1; calib = false; refVar = 0; refN = 0; invert = false;
         luma.assign((size_t)(kLines + 1) * kLumaN, 0.f); chroma.assign((size_t)(kLines + 1) * kChromaN, 0.5f); haveLine.assign(kLines + 1, 0);
         for (int s = 0; s < 2; s++) { pk[s].assign(kPacketBits, 0); pkFill[s] = 0; pkCount[s] = 0; }
-        si = SiAssembler(); soundAddr = -1; ecmAddr = -1; soundFromSi = false; soundCand.clear(); lastSoundCi = -1;
-        j17 = j17De(32000); aud.clear(); upPrev = 0; upPhase = 0; sndPow = 0; sndN = 0;
+        for (auto& a : si) a = SiAssembler();
+        ecmAddr = -1; channels.clear(); siLang.clear(); siSound = -1; siTold = false; soundKey = -1; startSound();
+        ttx = std::make_shared<TeletextDecoder>(); udt.reset();
+        sndPow = 0; sndN = 0;
         sdf = Sdf(); sdfSeen = false; accm = false; vconfWide = false; vconfKnown = false; caByte = -1;
         power = 0; nPower = 0; nIn = 0; nextReport = 0.25 * fs;
         const uint64_t seq = tel.seq;
@@ -178,7 +200,7 @@ struct MacReceiver::Impl {
         std::vector<double> acc[2][2];
         for (auto& h : acc) for (auto& v : h) v.assign(kLineSamples, 0.0);
         int offs[2][6]; float tm[6];
-        for (int V = 0; V < 2; V++) for (int b = 0; b < 6; b++) offs[V][b] = bitSample(V, b + 1);
+        for (int V = 0; V < 2; V++) for (int b = 0; b < 6; b++) offs[V][b] = bitSample(V, b + lswBit1(V));
         for (int b = 0; b < 6; b++) tm[b] = lswBit(true, b) ? 1.f : -1.f;
         for (int l = 0; l < kAcqLines; l++) {
             const double lb = a + (double)l * lineLen;
@@ -298,13 +320,14 @@ struct MacReceiver::Impl {
         decide(1, nbN);
         // line sync word
         int e1 = 0, e2 = 0;
-        for (int b = 0; b < 6; b++) { e1 += bits[(size_t)b + 1] != lswBit(true, b); e2 += bits[(size_t)b + 1] != lswBit(false, b); }
+        const int d1 = dataBit1(V), s1 = lswBit1(V);
+        for (int b = 0; b < 6; b++) { e1 += bits[(size_t)(b + s1)] != lswBit(true, b); e2 += bits[(size_t)(b + s1)] != lswBit(false, b); }
         const bool lswOk = std::min(e1, e2) <= 1;
         lswWin++; lswOkWin += lswOk;
         lswBadRun = lswOk ? 0 : lswBadRun + 1;
-        // frame sync sequence (bits 7..102)
+        // frame sync sequence (96 bits after the line sync word)
         int fe = 0;
-        for (int i = 0; i < 96; i++) fe += bits[(size_t)i + 7] != fsdBit(i);
+        for (int i = 0; i < 96; i++) fe += bits[(size_t)(i + d1)] != fsdBit(i);
         const bool fswTrue = fe <= 12, fswInv = fe >= 84;
         const bool fsw = fswTrue || fswInv;
         if (fsw) {
@@ -365,10 +388,10 @@ struct MacReceiver::Impl {
             if (lineNo == 1) for (int s = 0; s < 2; s++) { pkFill[s] = 0; pkCount[s] = 0; }
             for (int s = 0; s < subframes(V); s++)
                 for (int i = 0; i < kSubframeBits; i++) {
-                    const int bit = 7 + s * kSubframeBits + i;
+                    const int bit = d1 + s * kSubframeBits + i;
                     if (pkCount[s] >= kPacketsPerFrame) break;
-                    pk[s][(size_t)pkFill[s]++] = bits[(size_t)bit] ^ pr[(size_t)(lineNo - 1) * per + (bit - 7)];
-                    if (pkFill[s] == kPacketBits) { packet(pk[s].data()); pkFill[s] = 0; pkCount[s]++; }
+                    pk[s][(size_t)pkFill[s]++] = bits[(size_t)bit] ^ pr[(size_t)(lineNo - 1) * per + (bit - d1)];
+                    if (pkFill[s] == kPacketBits) { packet(pk[s].data(), s); pkFill[s] = 0; pkCount[s]++; }
                 }
         }
         if (lineNo >= kField1First && lineNo <= 622) {
@@ -378,11 +401,12 @@ struct MacReceiver::Impl {
             for (int n = 0; n < kChromaN; n++) C[n] = val(kChromaFirst + n);
             haveLine[(size_t)lineNo] = 1;
         }
+        if ((lineNo >= 1 && lineNo <= 22) || (lineNo >= 313 && lineNo <= 334)) teletextLine();
         if (lineNo == 624) line624();
         if (lineNo == 625) {
             decide(nbN + 1, line625Bits(V));
             uint8_t sp[546];
-            for (int i = 0; i < 546; i++) sp[i] = bits[(size_t)(103 + i)];
+            for (int i = 0; i < 546; i++) sp[i] = bits[(size_t)(d1 + 96 + i * (V == kD ? 2 : 1))];   // D-MAC: every other bit is energy dispersal
             Sdf s; Rdf r[5]; bool ok = false;
             const int good = line625Decode(sp, s, r, ok);
             tel.blocksBad += (uint64_t)(6 - good);
@@ -395,6 +419,9 @@ struct MacReceiver::Impl {
                 sdf = s; sdfSeen = true;
             }
             for (const Rdf& x : r) if (x.tdmcid >= 0) tel.fcnt = x.fcnt;
+            int group = 0;
+            for (int i = 0; i < 5; i++) group = group << 1 | sp[i];
+            if (udt.push((uint8_t)group)) { tel.clockUtc = (double)udt.utc + 1; tel.clockOffsetHours = udt.halfHours * 0.5; }   // the message took the second it names
             endFrame();
         }
         // next line
@@ -487,8 +514,25 @@ struct MacReceiver::Impl {
         pubFrame = f;
     }
 
+    // ------------------------------------------------------------ teletext: 360 bits in the vision part of the blanking lines, at D2-MAC's bit rate
+    void teletextLine() {
+        const int V = variant, first = V == kD ? 231 : 117, gap = V == kD ? 2 : 1;   // D-MAC sends energy dispersal bits in between
+        auto bit = [&](int i) { return std::fabs(val(bitSample(V, first + i * gap)) - 0.5f) > 0.5f * kDataAmp; };
+        static const char* const pat = "101010101010101011100100";
+        int bad = 0;
+        for (int i = 0; i < 24; i++) bad += bit(i) != (pat[i] == '1');
+        if (bad > 2) return;
+        uint8_t pes[9 + 1 + 2 + 44] = {0, 0, 1, 0xBD, 0, 0, 0x80, 0, 0};   // as DVB carries it, which is what the teletext decoder takes
+        pes[5] = (uint8_t)(sizeof pes - 6);
+        pes[9] = 0x10; pes[10] = 0x02; pes[11] = 44; pes[12] = 0x00; pes[13] = 0xE4;
+        for (int i = 0; i < 336; i++) if (bit(24 + i)) pes[14 + i / 8] |= (uint8_t)(0x80 >> (i & 7));
+        ttx->feedPes(pes, sizeof pes);
+        tel.ttxPackets++;
+        tel.ttx = ttx;
+    }
+
     // ------------------------------------------------------------ packets
-    void packet(const uint8_t* bits) {
+    void packet(const uint8_t* bits, int sub) {
         Packet p;
         const int e = parsePacket(bits, p);
         tel.packets++; tel.blocksOk++;
@@ -496,49 +540,133 @@ struct MacReceiver::Impl {
         if (p.address == 1023) { tel.dummyPackets++; return; }
         if (p.address == 0) {
             int tg; std::vector<SiCommand> cmds;
-            if (si.push(p, tg, cmds)) siGroup(tg, cmds);
-            tel.siGroupsOk = si.groupsOk; tel.siGroupsBad = si.groupsBad;
+            if (si[sub].push(p, tg, cmds)) siGroup(tg, cmds);
+            tel.siGroupsOk = si[0].groupsOk + si[1].groupsOk; tel.siGroupsBad = si[0].groupsBad + si[1].groupsBad;
             return;
         }
         if (p.address == ecmAddr) { tel.ecmPackets++; return; }
         const uint8_t pt = p.data[0];
-        const bool bc = pt == kPtBc1 || pt == kPtBc2;
-        if (soundAddr < 0 && bc) {
-            if (++soundCand[p.address] >= 8) { soundAddr = p.address; char b[80]; snprintf(b, sizeof b, "MAC: sound packets on address %d", soundAddr); say(b); }
+        const int key = p.address | sub << 10;
+        if (pt == kPtBi1) {
+            SoundFormat f; bool scr = false;
+            if (!soundInterpret(p.data, f, scr)) return;
+            Channel& c = channels[key];
+            const bool changed = !c.told || !(c.f == f);
+            c.told = true; c.scrambled = scr; c.f = f;
+            if (changed && key == soundKey) startSound();
             return;
         }
-        if (p.address != soundAddr) return;
-        if (!bc) return;   // interpretation blocks (BI): not decoded
+        if (pt != kPtBc1 && pt != kPtBc2) return;
+        if (channels.size() > 64 && !channels.count(key)) return;   // headers of a very noisy signal
+        Channel& c = channels[key];
+        if (!c.packets++) c.since = tel.frames;
+        c.inWindow++;
+        if (!c.told && tel.frames >= c.since + 25) {   // a second of it, and no interpretation block: the packet rate against what the address says
+            if (!c.guess && c.inWindow > 100) { guessFormat(c, key, c.inWindow * 25.0 / (double)(tel.frames - c.since)); if (key == soundKey) startSound(); }
+            c.since = tel.frames; c.inWindow = 0;
+        }
+        const int want = chooseSound();
+        if (want != soundKey) { soundKey = want; startSound(); if (want >= 0) { char b[80]; snprintf(b, sizeof b, "MAC: sound packets on address %d", want & 1023); say(b); } }
+        if (key != soundKey) return;
         tel.soundPackets++;
-        if (lastSoundCi >= 0 && p.ci != ((lastSoundCi + 1) & 3)) tel.soundErrors++;
+        const bool lost = lastSoundCi >= 0 && p.ci != ((lastSoundCi + 1) & 3);
+        if (lost) tel.soundErrors++;
         lastSoundCi = p.ci;
-        if (tel.soundScrambled) return;
-        if (!soundFromSi && tel.frames < 50) return;   // play only once the TV service description says the sound is clear (or none came for 2 s)
+        if (tel.soundScrambled || c.scrambled) return;
+        if (!siTold && tel.frames < 50) return;   // play only once the TV service description says the sound is clear (or none came for 2 s)
+        if (!c.told && !c.guess) return;
+        soundPacket(c, p, lost);
+    }
+
+    int chooseSound() const {
+        const int want = soundWant.load();
+        if (want >= 0 && channels.count(want)) return want;
+        if (siSound >= 0) return channels.count(siSound) ? siSound : channels.count(siSound | 1024) ? siSound | 1024 : soundKey;
+        if (soundKey >= 0 && channels.count(soundKey)) return soundKey;
+        for (const auto& c : channels) if (c.second.packets >= 8) return c.first;
+        return -1;
+    }
+
+    // Without interpretation blocks: the format the address stands for if the packets come at its rate, else the first that fits (companded, first level first)
+    void guessFormat(Channel& c, int key, double perSec) {
+        auto fits = [&](const SoundFormat& f) { return perSec > 0.85 * f.packetsPerSec() && perSec < 1.15 * f.packetsPerSec(); };
+        SoundFormat f;
+        c.guess = 1;
+        if (SoundFormat::fromAddress(key & 1023, f) && fits(f)) { c.f = f; return; }
+        for (int k = 0; k < 16; k++) {
+            f.level2 = k >> 3 & 1; f.linear = k >> 2 & 1; f.stereo = !(k >> 1 & 1); f.high = !(k & 1);
+            if (fits(f)) { c.f = f; return; }
+        }
+        c.f = SoundFormat();
+    }
+
+    void startSound() {
+        const Channel* c = soundKey >= 0 && channels.count(soundKey) ? &channels[soundKey] : nullptr;
+        const int rate = c ? c->f.rateHz() : 32000;
+        for (auto& f : j17) f = j17De(rate);
+        blocks.clear(); aligned = false; startCi = 0; runBad = runAll = 0; lastSoundCi = -1;
+        aud.clear(); upHist.assign((size_t)kUpTaps * 2, 0.f); upPhase = 0;
+        if (upRate != rate) {   // up to 48 kHz: three phases, the cut-off at the edge of the sound
+            upRate = rate;
+            upTab.assign((size_t)3 * kUpTaps, 0.f);
+            for (int p = 0; p < 3; p++) {
+                double sum = 0;
+                for (int t = 0; t < kUpTaps; t++) {
+                    const double tau = (kUpTaps / 2 - t) - 1 + p / 3.0, v = sinc(0.97 * tau) * kaiserW(tau / (kUpTaps / 2 + 0.5), 7.0);
+                    upTab[(size_t)p * kUpTaps + t] = (float)v; sum += v;
+                }
+                for (int t = 0; t < kUpTaps; t++) upTab[(size_t)p * kUpTaps + t] = (float)(upTab[(size_t)p * kUpTaps + t] / sum);
+            }
+        }
+    }
+
+    void soundPacket(const Channel& c, const Packet& p, bool lost) {
+        const int size = c.f.blockBytes();
+        if (size == 90) { soundBlock(c.f, p.data + 1); return; }
+        if (lost) { blocks.clear(); aligned = false; }
+        if (p.ci == startCi) { blocks.clear(); aligned = true; }
+        if (!aligned) return;
+        blocks.insert(blocks.end(), p.data + 1, p.data + kPacketBytes);
+        while (blocks.size() >= 120) {
+            runBad += soundBlock(c.f, blocks.data()); runAll += c.f.samples();
+            blocks.erase(blocks.begin(), blocks.begin() + 120);
+            if (runAll >= 12 * 64) {   // samples wrong all the time: the blocks start in another packet
+                if (runBad * 4 > runAll) { startCi = (startCi + 1) & 3; aligned = false; blocks.clear(); }
+                runBad = runAll = 0;
+            }
+        }
+    }
+
+    int soundBlock(const SoundFormat& f, const uint8_t* block) {
         int16_t x[64];
-        tel.soundErrors += (uint64_t)soundDecode(p.data + 1, false, x);
-        for (int i = 0; i < 64; i++) {
-            const float v = j17.run(x[i] / 8192.f);
+        int fixed = 0;
+        const int errs = soundDecode(block, f, x, nullptr, &fixed), n = f.samples();
+        tel.soundErrors += (uint64_t)errs; tel.soundCorrected += (uint64_t)fixed;
+        for (int i = 0; i < n; i++) {
+            const float v = j17[f.stereo ? i & 1 : 0].run(x[i] / 8192.f);
             aud.push_back(v);
+            if (!f.stereo) aud.push_back(v);
             sndPow += (double)v * v; sndN++;
         }
-        if (aud.size() >= 640) flushAudio();
+        if (aud.size() >= (size_t)f.rateHz() / 25) flushAudio(f);
+        return errs;
     }
 
     void siGroup(int tg, const std::vector<SiCommand>& cmds) {
         tel.siSeen = true;
         for (const SiCommand& c : cmds) {
-            if (c.ci == kCiNetwork) {
+            if ((c.ci & 0xFC) == kCiNetwork) {
                 for (const SiParam& p : c.params) {
                     if (p.pi == kPiNwo && p.field.size() >= 3) {
                         tel.satChannel = (p.field[0] >> 4) * 10 + (p.field[0] & 15);
                         tel.country = siText(p.field, 3);
                     } else if (p.pi == kPiNwname) tel.networkName = siText(p.field);
-                    else if (p.pi == kPiListx && p.field.size() >= 4 && p.field[0] == 0x01 && !soundFromSi) {
-                        const int acc = p.field[2] << 8 | p.field[3];
-                        if ((acc & 0x3FF) != 0) soundAddr = acc & 0x3FF;
+                    else if (p.pi == kPiListx && p.field.size() >= 4 && p.field[0] == 0x01 && siSound < 0) {
+                        const int acc = si16(p.field, 2);
+                        if ((acc & 0x3FF) != 0) siSound = acc & 0x3FF;
                     }
                 }
-            } else if (c.ci == kCiTv) {
+            } else if ((c.ci & 0xFC) == kCiTv) {
                 std::function<void(const std::vector<SiParam>&, bool)> walk = [&](const std::vector<SiParam>& ps, bool inCa) {
                     bool caHere = inCa;
                     for (const SiParam& p : ps) if (p.pi == kPiAccm) caHere = true;
@@ -551,13 +679,14 @@ struct MacReceiver::Impl {
                             vconfKnown = true; vconfWide = ((p.field[0] >> 3) & 7) == 6;
                         } else if (p.pi == kPiAccm && p.field.size() >= 2) {
                             accm = true;
-                            const int v = p.field[0] << 8 | p.field[1];
+                            const int v = si16(p.field, 0);
                             if (v >> 15 & 1) ecmAddr = v & 0x3FF;
                             if (p.field.size() >= 3) caByte = p.field[2];
-                        } else if (p.pi == kPiTvSound && p.field.size() >= 3) {
-                            const int acc = p.field[1] << 8 | p.field[2];
-                            if ((acc & 0x3FF) != 0) { soundAddr = acc & 0x3FF; soundFromSi = true; }
-                            tel.soundScrambled = caHere;
+                        } else if ((p.pi & 0xF0) == (kPiTvSound & 0xF0) && p.field.size() >= 3) {   // A4: the original sound; the others: further sounds of the programme
+                            const int adr = si16(p.field, 1) & 0x3FF;
+                            if (adr == 0) continue;
+                            siLang[adr] = p.field[0];
+                            if (p.pi == kPiTvSound) { siSound = adr; siTold = true; tel.soundScrambled = caHere; }
                         }
                     }
                 };
@@ -568,22 +697,32 @@ struct MacReceiver::Impl {
         if (tel.channelName.empty() && !tel.networkName.empty()) tel.channelName = tel.networkName;
     }
 
-    void flushAudio() {
+    void flushAudio(const SoundFormat& f) {
         if (aud.empty()) return;
-        if (tap) tap(aud.data(), aud.size());
-        if (!silent.load()) {
+        if (tap) {   // one channel at the format's rate
+            std::vector<float> mono(aud.size() / 2);
+            for (size_t i = 0; i < mono.size(); i++) mono[i] = 0.5f * (aud[2 * i] + aud[2 * i + 1]);
+            tap(mono.data(), mono.size());
+        }
+        if (tap48 || !silent.load()) {
+            // positions n + phase / 3; a step is 2/3 of an input sample from 32 kHz and 1/3 from 16 kHz
+            const int step = f.high ? 2 : 1;
             pcmOut.clear();
-            for (float s : aud) {   // 32 -> 48 kHz: three outputs per two inputs
-                // linear interpolation at 2/3 steps: outputs at input positions n + 0, n + 2/3, n + 4/3 ... (per input sample 1.5 outputs)
-                const int nOut = upPhase == 0 ? 2 : 1;
-                for (int k = 0; k < nOut; k++) {
-                    const float fr = upPhase == 0 ? (k == 0 ? 0.f : 2.f / 3) : 1.f / 3;
-                    const float v = upPrev + (s - upPrev) * fr;
-                    pcmOut.push_back(v); pcmOut.push_back(v);
+            for (size_t i = 0; i + 1 < aud.size(); i += 2) {
+                upHist.push_back(aud[i]); upHist.push_back(aud[i + 1]);
+                const float* h = upHist.data() + upHist.size() - (size_t)kUpTaps * 2;
+                for (; upPhase < 3; upPhase += step) {
+                    const float* w = &upTab[(size_t)upPhase * kUpTaps];
+                    float l = 0, r = 0;
+                    for (int t = 0; t < kUpTaps; t++) { l += w[t] * h[2 * t]; r += w[t] * h[2 * t + 1]; }
+                    pcmOut.push_back(l); pcmOut.push_back(r);
                 }
-                upPhase ^= 1;
-                upPrev = s;
+                upPhase -= 3;
             }
+            upHist.erase(upHist.begin(), upHist.end() - (std::ptrdiff_t)(kUpTaps * 2));
+            if (tap48) tap48(pcmOut.data(), pcmOut.size() / 2);
+        }
+        if (!silent.load()) {
             if (!audioOut) { audioOut = std::make_unique<AudioOut>(); audioOut->start(48000); audioOut->setStartThreshold(48000 / 5); }
             audioOut->setVolume(volume.load()); audioOut->setMuted(muted.load());
             if (audioOut->bufferedFrames() > 48000 * 3 / 2) audioOut->flush();
@@ -610,7 +749,7 @@ struct MacReceiver::Impl {
     }
 
     void report() {
-        if (tapReq.exchange(false)) { std::lock_guard<std::mutex> lk(mu); tap = tapSet; }
+        if (tapReq.exchange(false)) { std::lock_guard<std::mutex> lk(mu); tap = tapSet; tap48 = tap48Set; }
         tel.seq++;
         tel.levelDb = nPower ? (float)(10 * std::log10(power / (double)nPower + 1e-20)) : -200.f;
         power = 0; nPower = 0;
@@ -639,9 +778,21 @@ struct MacReceiver::Impl {
         } else if (vconfKnown) { tel.aspectKnown = true; tel.wide = vconfWide; }
         tel.scrambled = (sdfSeen && sdf.scrambled()) || accm;
         tel.caSystem = accm ? (caByte >= 0 ? caSystemName(caByte) : "conditional access") : (tel.scrambled && tel.controlledAccess ? "conditional access" : "");
-        tel.soundAddress = soundAddr;
-        tel.soundPresent = framed && tel.soundPackets > 0 && !tel.soundScrambled;
-        tel.soundMode = soundAddr < 0 ? "" : tel.soundScrambled ? "scrambled (not played)" : "companded 14/10, 32 kHz, first-level protection";
+        const Channel* sc = soundKey >= 0 && channels.count(soundKey) ? &channels[soundKey] : nullptr;
+        const bool scr = tel.soundScrambled || (sc && sc->scrambled);
+        tel.soundAddress = soundKey < 0 ? -1 : soundKey & 1023;
+        tel.soundPresent = framed && tel.soundPackets > 0 && !scr;
+        tel.soundMode = !sc ? "" : scr ? "scrambled (not played)" : sc->told || sc->guess ? sc->f.text() : "";
+        tel.soundStereo = sc && !scr && sc->f.stereo;
+        tel.sounds.clear();
+        for (const auto& c : channels) {
+            if (c.second.packets < 8) continue;
+            MacSound m;
+            m.id = c.first; m.address = c.first & 1023; m.packets = c.second.packets; m.playing = c.first == soundKey;
+            m.format = c.second.scrambled ? "scrambled" : c.second.told || c.second.guess ? c.second.f.text() : "";
+            if (const auto l = siLang.find(m.address); l != siLang.end()) m.language = languageName(l->second);
+            tel.sounds.push_back(std::move(m));
+        }
         if (sndN) { tel.soundLevelDb = (float)(10 * std::log10(sndPow / sndN + 1e-12)); sndPow = 0; sndN = 0; }
         else if (!tel.soundPresent) tel.soundLevelDb = -120;
         std::lock_guard<std::mutex> lk(mu);
@@ -684,7 +835,7 @@ void MacReceiver::reset() { p_->resetReq = true; }
 void MacReceiver::feed(const cf32* x, size_t n) {
     Impl& m = *p_;
     if (m.resetReq.exchange(false)) m.resetState();
-    if (m.tapReq.load()) { std::lock_guard<std::mutex> lk(m.mu); m.tap = m.tapSet; m.tapReq = false; }
+    if (m.tapReq.load()) { std::lock_guard<std::mutex> lk(m.mu); m.tap = m.tapSet; m.tap48 = m.tap48Set; m.tapReq = false; }
     if (m.fs <= 0 || n == 0) return;
     m.feed(x, n);
 }
@@ -708,6 +859,9 @@ void MacReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, 
 void MacReceiver::setMuted(bool m) { p_->muted = m; }
 void MacReceiver::setSilent(bool s) { p_->silent = s; }
 void MacReceiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
+
+void MacReceiver::setStereoTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tap48Set = std::move(cb); p_->tapReq = true; }
+void MacReceiver::setSound(int id) { p_->soundWant = id; }
 
 ModeTuning macTuning() {
     ModeTuning t;

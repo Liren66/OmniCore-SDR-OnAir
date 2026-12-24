@@ -40,6 +40,25 @@ int main() {
     CHECK(animlogic::easeOut(0.f) == 0.f && animlogic::easeOut(1.f) == 1.f, "ease ends");
     CHECK(animlogic::easeOut(0.5f) > 0.5f, "ease out is ahead half way");
     CHECK(animlogic::easeOut(2.f) == 1.f && animlogic::easeOut(-1.f) == 0.f, "ease clamps");
+    // a digit that rolls: once for a change, not at all while the readout counts fast or stands still for a picture
+    animlogic::Roll r;
+    r.step('1', 1.f / 60, true);
+    CHECK(r.t == 1.f && r.cur == '1', "the first digit is just there");
+    for (int i = 0; i < 20; i++) r.step('1', 1.f / 60, true);
+    r.step('2', 1.f / 60, true);
+    CHECK(r.t == 0.f && r.from == '1' && r.cur == '2', "a change rolls from the old one");
+    int n = 0;
+    while (r.t < 1.f && n < 100) { r.step('2', 1.f / 60, true); n++; }
+    CHECK(n >= 7 && n <= 9, "0.13 s at 60 fps is about 8 frames: %d", n);
+    r.step('3', 1.f / 60, true);
+    CHECK(r.t == 0.f, "a change after a calm moment rolls again");
+    r.step('4', 1.f / 60, true);
+    CHECK(r.t == 1.f && r.cur == '4', "a change while it rolls is shown at once");
+    r.step('5', 1.f / 60, true);
+    CHECK(r.t == 1.f && r.cur == '5', "and so is the next of a fast run");
+    for (int i = 0; i < 30; i++) r.step('5', 1.f / 60, true);
+    r.step('6', 1.f / 60, false);
+    CHECK(r.t == 1.f && r.cur == '6', "no movement: at once");
     std::printf(failures ? "anim logic: %d failure(s)\n" : "anim logic: ok\n", failures);
     return failures ? 1 : 0;
 }

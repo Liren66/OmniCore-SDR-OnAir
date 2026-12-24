@@ -127,8 +127,8 @@ const int kIoc[] = {0, 576, 288};
 bool live(const App& a) { return a.rx.standard == 16; }   // the engine reports its standard code minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.service = std::max(0, std::min(3, (int)d.getI("marineService", 0)));
     S.lpmIdx = std::max(0, std::min(4, (int)d.getI("marineLpm", 0)));
@@ -270,7 +270,7 @@ void navtexView(App& a) {
         if (ImGui::Selectable(b, m == sel)) S.navSel = navKey(*m);
         ImGui::SameLine(lw - 120 * gUi);
         if (m->errors) ImGui::TextColored(m->cer < 0.02f ? pal::warnAmber() : pal::badRed(), "%.1f %%", 100.f * m->cer);
-        else ImGui::TextColored(pal::okGreen(), "clean");
+        else ImGui::TextColored(pal::okGreen(), tr("clean"));
         ImGui::SameLine(lw - 64 * gUi);
         ImGui::TextDisabled("%s", utcText(m->rxTime).c_str());
         ImGui::PopID();
@@ -279,17 +279,17 @@ void navtexView(App& a) {
     ImGui::SameLine();
     ImGui::BeginChild("##nav_r", ImVec2(0, H), ImGuiChildFlags_Borders);
     if (!sel) {
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("the text of the selected message shows here"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("the text of the selected message shows here")); ImGui::PopTextWrapPos(); }
     } else {
         ImGui::TextColored(pal::heading(), "%s", sel->header.c_str());
         ImGui::SameLine(); ImGui::TextDisabled("%s", sel->subjectName.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("station %c, number %s, %u characters, %u unreadable (%.1f %%)%s, heard %d x, last at %s%s",
+        ImGui::TextWrapped(tr("station %c, number %s, %u characters, %u unreadable (%.1f %%)%s, heard %d x, last at %s%s"),
                             sel->station, sel->number >= 0 ? std::to_string(sel->number).c_str() : "?", sel->chars, sel->errors,
                             100.f * sel->cer, sel->complete ? "" : ", no NNNN", sel->repeats, utcText(sel->rxTime).c_str(), dect2::timefmt::sfx());
         ImGui::PopStyleColor();
-        if (ImGui::SmallButton("copy text")) ImGui::SetClipboardText(("ZCZC " + sel->header + "\n" + sel->text + "\nNNNN").c_str());
-        if (sel->textCut) { ImGui::SameLine(); ImGui::TextDisabled("older message: only the start is kept"); }
+        if (ImGui::SmallButton(tr("copy text"))) ImGui::SetClipboardText(("ZCZC " + sel->header + "\n" + sel->text + "\nNNNN").c_str());
+        if (sel->textCut) { ImGui::SameLine(); ImGui::TextDisabled(tr("older message: only the start is kept")); }
         ImGui::Separator();
         ImGui::BeginChild("##nav_txt");
         ImGui::PushFont(a.mono, 0);
@@ -428,8 +428,8 @@ void dscDetail(App& a, const DscCall* c, ImVec2 size) {
     if (!c) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", live(a) ? "click a call" : "start the receiver"); ImGui::PopTextWrapPos(); } return; }
     auto kv = [&](const char* k, const std::string& v) {
         if (v.empty()) return;
-        ImGui::TextDisabled("%s", k); kvColumn(96 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(96 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     const std::string head = c->kind.empty() ? c->formatName : c->kind;
     if (c->distress) ImGui::TextColored(pal::badRed(), "%s", head.c_str());
@@ -449,12 +449,12 @@ void dscDetail(App& a, const DscCall* c, ImVec2 size) {
     copyMmsi(c->to, "cpto");
     kv(tr("in distress"), mmsiLine(c->distressMmsi, "", c->distressCountry));
     copyMmsi(c->distressMmsi, "cpdis");
-    kv("nature", c->natureName);
+    kv(N_("nature"), c->natureName);
     kv("position", c->posText);
     if (c->hasTime) { char b[16]; snprintf(b, sizeof b, "%02d:%02d UTC", c->utcHour, c->utcMin); kv("time", b); }
-    kv("telecommand", c->telecmdText);
-    kv("frequency rx", c->freqRx);
-    kv("frequency tx", c->freqTx);
+    kv(N_("telecommand"), c->telecmdText);
+    kv(N_("frequency rx"), c->freqRx);
+    kv(N_("frequency tx"), c->freqTx);
     {   // a call that names a VHF working channel (or a distress alert: the channel to listen on is 16): one click to the Marine VHF mode on that channel
         int ch = dect2::marinevhf::channelFromDscText(c->freqRx);
         if (!ch) ch = dect2::marinevhf::channelFromDscText(c->freqTx);
@@ -556,12 +556,12 @@ void dscView(App& a) {
     if (ImGui::BeginTable("##dsc_t", 7, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC");
-        ImGui::TableSetupColumn("Call");
-        ImGui::TableSetupColumn("Category");
-        ImGui::TableSetupColumn("From");
-        ImGui::TableSetupColumn("To");
-        ImGui::TableSetupColumn("Position");
-        ImGui::TableSetupColumn("Check");
+        ImGui::TableSetupColumn(tr("Call"));
+        ImGui::TableSetupColumn(tr("Category"));
+        ImGui::TableSetupColumn(tr("From"));
+        ImGui::TableSetupColumn(tr("To"));
+        ImGui::TableSetupColumn(tr("Position"));
+        ImGui::TableSetupColumn(tr("Check"));
         ImGui::TableHeadersRow();
         for (size_t i = t.dsc.size(); i-- > 0;) {    // newest first
             const DscCall& c = t.dsc[i];
@@ -576,13 +576,13 @@ void dscView(App& a) {
             ImGui::TableNextColumn();
             std::string nm = c.kind.empty() ? c.formatName : c.kind;
             if (!c.natureName.empty()) nm += ": " + c.natureName;
-            if (c.distress) ImGui::TextColored(ImVec4(1.f, 0.55f, 0.5f, 1), "%s", nm.c_str()); else ImGui::TextUnformatted(nm.c_str());
+            if (c.distress) ImGui::TextColored(ImVec4(1.f, 0.55f, 0.5f, 1), "%s", nm.c_str()); else ImGui::TextUnformatted(tr(nm.c_str()));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(c.categoryName.c_str());
-            ImGui::TableNextColumn(); { const std::string nm2 = dect2::marine::ShipDb::global().name(c.fromMmsi); const std::string f = (c.fromMmsi.empty() ? std::string("?") : c.fromMmsi) + (nm2.empty() ? "" : " " + nm2); ImGui::TextUnformatted(f.c_str()); if (ImGui::IsItemHovered() && !c.fromCountry.empty()) ImGui::SetTooltip("%s", c.fromCountry.c_str()); }
-            ImGui::TableNextColumn(); { const std::string nm2 = dect2::marine::ShipDb::global().name(c.to); const std::string f = c.to + (nm2.empty() ? "" : " " + nm2); ImGui::TextUnformatted(f.c_str()); if (ImGui::IsItemHovered() && !c.toCountry.empty()) ImGui::SetTooltip("%s", c.toCountry.c_str()); }
+            ImGui::TableNextColumn(); { const std::string nm2 = dect2::marine::ShipDb::global().name(c.fromMmsi); const std::string f = (c.fromMmsi.empty() ? std::string("?") : c.fromMmsi) + (nm2.empty() ? "" : " " + nm2); ImGui::TextUnformatted(tr(f.c_str())); if (ImGui::IsItemHovered() && !c.fromCountry.empty()) ImGui::SetTooltip("%s", c.fromCountry.c_str()); }
+            ImGui::TableNextColumn(); { const std::string nm2 = dect2::marine::ShipDb::global().name(c.to); const std::string f = c.to + (nm2.empty() ? "" : " " + nm2); ImGui::TextUnformatted(tr(f.c_str())); if (ImGui::IsItemHovered() && !c.toCountry.empty()) ImGui::SetTooltip("%s", c.toCountry.c_str()); }
             ImGui::TableNextColumn(); if (c.hasPos) ImGui::TextUnformatted(c.posText.c_str()); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();
-            if (c.eccOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(pal::badRed(), "bad");
+            if (c.eccOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextColored(pal::badRed(), tr("bad"));
         }
         ImGui::EndTable();
     }
@@ -693,11 +693,11 @@ void faxView(App& a) {
     flowNext(); ImGui::SetNextItemWidth(130 * gUi);   // the controls wrap in a narrow window
     if (ImGui::Combo("##mfioc", &S.iocIdx, iocN, 3)) plat::prefs().setI("marineIoc", S.iocIdx);
     flowNext();
-    if (ImGui::Checkbox("auto slant", &S.autoSlant)) plat::prefs().setB("marineAutoSlant", S.autoSlant);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Measure the sample clock error from the phasing lines and straighten the picture.\nThe slider is added on top.");
+    if (ImGui::Checkbox(tr("auto slant"), &S.autoSlant)) plat::prefs().setB("marineAutoSlant", S.autoSlant);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Measure the sample clock error from the phasing lines and straighten the picture.\nThe slider is added on top."));
     flowNext(); ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::SliderFloat("##mfsl", &S.slant, -300.f, 300.f, "slant %+.1f ppm")) plat::prefs().setD("marineSlant", S.slant);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Straighten a slanted picture by hand. Applies to the lines already received too. Double-click to type.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Straighten a slanted picture by hand. Applies to the lines already received too. Double-click to type."));
     ImGui::SameLine();
     if (ImGui::SmallButton("0")) { S.slant = 0; plat::prefs().setD("marineSlant", 0.0); }
     flowNext(14 * gUi);
@@ -757,7 +757,7 @@ void faxView(App& a) {
     S.enh.e.setSource("Weather fax");
     S.enh.controls("faxenh");
     static const char* const st[] = {"waiting for the start tone", "phasing", "receiving", "stopped"};
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s, IOC %d, %d lpm, %d lines, %d px wide, slant %+.1f ppm, black at %.0f Hz (%+.0f Hz off), last tone %.0f Hz",
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%s, IOC %d, %d lpm, %d lines, %d px wide, slant %+.1f ppm, black at %.0f Hz (%+.0f Hz off), last tone %.0f Hz"),
                         st[std::max(0, std::min(3, f.state))], f.ioc, f.lpm, f.lines, f.width, f.slantPpm, f.blackHz, f.blackHz - 1500.0, f.toneHz); ImGui::PopTextWrapPos(); }
     if (!S.saveMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("  %s", S.saveMsg.c_str()); }
 
@@ -873,13 +873,13 @@ void stationsView(App& a) {
     ImGui::Combo("##wfreg", &S.region, kFaxRegions, 7);
     const std::string reg = S.region > 0 ? kFaxRegions[S.region] : "";
     ImGui::PushTextWrapPos(0);   // on its own line: beside the combo its first letters sat under the box and the text ran off the edge
-    ImGui::TextDisabled("Frequencies are the carriers; a click tunes the USB dial 1.9 kHz lower. Times (UTC) marked ~ are approximate: "
-                        "schedules change, check the NOAA Worldwide Marine Radiofacsimile Broadcast Schedules or the station.");
+    ImGui::TextDisabled(tr("Frequencies are the carriers; a click tunes the USB dial 1.9 kHz lower. Times (UTC) marked ~ are approximate: "
+                        "schedules change, check the NOAA Worldwide Marine Radiofacsimile Broadcast Schedules or the station."));
     ImGui::PopTextWrapPos();
     const float H = ImGui::GetContentRegionAvail().y, W = ImGui::GetContentRegionAvail().x;
     const long long now = (long long)time(nullptr);
     ImGui::BeginChild("##wfnext", ImVec2(std::min(520.f * gUi, W * 0.55f), H), ImGuiChildFlags_Borders);
-    ImGui::TextColored(pal::heading(), "Next broadcasts");
+    ImGui::TextColored(pal::heading(), tr("Next broadcasts"));
     if (ImGui::BeginTable("##wfnt", 4, ImGuiTableFlags_RowBg)) {
         // the product column takes what is left and is clipped, the frequency button column keeps its width so the button is always whole
         ImGui::TableSetupColumn("##wfnt0", ImGuiTableColumnFlags_WidthFixed);
@@ -900,18 +900,18 @@ void stationsView(App& a) {
             ImGui::TableNextColumn();
             char b[48]; snprintf(b, sizeof b, "%.1f##wfn%p", n.s->carrierKhz.empty() ? 0.0 : n.s->carrierKhz[0], (const void*)n.b);
             if (!n.s->carrierKhz.empty() && ImGui::SmallButton(b)) tuneStation(a, n.s->carrierKhz[0]);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %s: tune the dial to %.1f kHz USB (the station's first frequency; the directory has the others)", n.s->name, n.s->country, wefaxDialKhz(n.s->carrierKhz[0]));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %s: tune the dial to %.1f kHz USB (the station's first frequency; the directory has the others)"), n.s->name, n.s->country, wefaxDialKhz(n.s->carrierKhz[0]));
         }
         ImGui::EndTable();
     }
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##wfdir", ImVec2(0, H), ImGuiChildFlags_Borders);
-    ImGui::TextColored(pal::heading(), "Stations");
+    ImGui::TextColored(pal::heading(), tr("Stations"));
     const char* country = "";
     for (const WefaxStation& s : wefaxStations()) {
         if (!reg.empty() && reg != s.region) continue;
-        if (strcmp(country, s.country) != 0) { country = s.country; ImGui::Spacing(); ImGui::TextDisabled("%s", country); }
+        if (strcmp(country, s.country) != 0) { country = s.country; ImGui::Spacing(); ImGui::TextDisabled("%s", tr(country)); }
         ImGui::Text("  %s  %s", s.callsign, s.name);
         ImGui::Indent(14 * gUi);
         bool first = true;
@@ -923,7 +923,7 @@ void stationsView(App& a) {
             char b[48]; snprintf(b, sizeof b, "%.1f##wf%s%.1f", k, s.id, k);
             if (ImGui::SmallButton(b)) tuneStation(a, k);
             if (here) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("carrier %.1f kHz: dial %.1f kHz USB", k, wefaxDialKhz(k));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("carrier %.1f kHz: dial %.1f kHz USB"), k, wefaxDialKhz(k));
         }
         ImGui::Unindent(14 * gUi);
     }
@@ -987,10 +987,10 @@ void tuningPanel(App& a) {
     const ImVec2 av = ImGui::GetContentRegionAvail();
     tuningView(a, ImVec2(av.x, std::max(120.f * gUi, av.y - 3 * ImGui::GetTextLineHeightWithSpacing())));
     if (t.toneHighHz != 0 || t.toneLowHz != 0)
-        { ImGui::PushTextWrapPos(0); ImGui::Text("FSK tones %+.0f / %+.0f Hz, shift %.0f Hz (170 expected), centre %+.0f Hz, %.1f baud, %.0f dB over the noise",
+        { ImGui::PushTextWrapPos(0); ImGui::Text(tr("FSK tones %+.0f / %+.0f Hz, shift %.0f Hz (170 expected), centre %+.0f Hz, %.1f baud, %.0f dB over the noise"),
                     t.toneLowHz, t.toneHighHz, t.shiftHz, t.cfoHz, t.baudEst, t.fskLevelDb); ImGui::PopTextWrapPos(); }
-    else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no FSK signal found: NAVTEX and HF DSC sit on the dial frequency, 85 Hz either side"); ImGui::PopTextWrapPos(); }
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("VHF DSC (channel 70) is FM with audio tones of 1300 and 2100 Hz: it does not show in this spectrum."); ImGui::PopTextWrapPos(); }
+    else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no FSK signal found: NAVTEX and HF DSC sit on the dial frequency, 85 Hz either side")); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("VHF DSC (channel 70) is FM with audio tones of 1300 and 2100 Hz: it does not show in this spectrum.")); ImGui::PopTextWrapPos(); }
 }
 
 // the analysis row: the tuning aid and the newest message or the fax picture
@@ -1020,7 +1020,7 @@ void panels(App& a) {
         ImGui::BeginChild("##mar_last", ImVec2(rw, plotH), ImGuiChildFlags_Borders);
         const NavtexMessage* m = t.navtex.empty() ? nullptr : &t.navtex.back();
         const DscCall* c = t.dsc.empty() ? nullptr : &t.dsc.back();
-        if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("start the receiver"); ImGui::PopTextWrapPos(); }
+        if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("start the receiver")); ImGui::PopTextWrapPos(); }
         else if (!receiving && c && (!m || c->rxSec >= m->rxSec)) {
             if (c->distress) ImGui::TextColored(pal::badRed(), "%s", c->text.c_str()); else ImGui::TextWrapped("%s", c->text.c_str());
         } else if (receiving || m) {   // the message coming in now (with a cursor), or the last one
@@ -1029,7 +1029,7 @@ void panels(App& a) {
             ImGui::TextColored(pal::heading(), "%s  %s", hd.c_str(), sub.c_str());
             ImGui::PushFont(a.mono, 0); ImGui::TextWrapped("%s%s", receiving ? t.navtexLiveText.c_str() : m->text.c_str(), receiving ? "_" : ""); ImGui::PopFont();
             if (receiving && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2 * ImGui::GetTextLineHeight()) ImGui::SetScrollHereY(1.0f);   // follow the newest line unless scrolled up
-        } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("nothing decoded yet"); ImGui::PopTextWrapPos(); }
+        } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("nothing decoded yet")); ImGui::PopTextWrapPos(); }
         ImGui::EndChild();
     }
     ImGui::EndGroup();
@@ -1359,7 +1359,7 @@ void mapView(App& a) {
     if (!S.dscMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.dscMsg.c_str()); }
     int shown = 0, heardN = 0;
     for (const auto& kv : ents) if (kv.second.pos && passes(kv.second)) { shown++; heardN += kv.second.heard; }
-    ImGui::TextDisabled("%d %s, %d %s, %zu %s", shown, tr("on the map"), heardN, tr("heard"), S.fixes.size(), tr("positions kept"));
+    ImGui::TextDisabled(tr("%d %s, %d %s, %zu %s"), shown, tr("on the map"), heardN, tr("heard"), S.fixes.size(), tr("positions kept"));
 
     // ---- map (upper part) and table (lower part)
     const float availY = ImGui::GetContentRegionAvail().y;
@@ -1423,7 +1423,7 @@ void mapView(App& a) {
     }
     dl->PopClipRect();
     if (!hover.empty() && ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + sz.x, p0.y + sz.y))) {
-        ImGui::SetTooltip("%s", hover.c_str());
+        ImGui::SetTooltip("%s", tr(hover.c_str()));
         if (ImGui::IsMouseClicked(0)) S.mapSel = hoverMmsi;
     }
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 6 * gUi, p0.y + 6 * gUi));
@@ -1498,14 +1498,14 @@ void tab(App& a) {
     subNav("marv", S.view, {"NAVTEX", "DSC", "Fax", "Tuning", "Fax stations", "Bands", "DSC map", "Fax gallery"});
     if (S.view != before) S.follow = false;
     ImGui::SameLine(0, 20 * gUi);
-    ImGui::TextDisabled("Service"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Service")); ImGui::SameLine();
     static const char* const sv[] = {"auto", "NAVTEX", "DSC", "weather fax"};
     ImGui::SetNextItemWidth(120 * gUi);
     if (ImGui::Combo("##marsv", &S.service, sv, 4)) plat::prefs().setI("marineService", S.service);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("auto: by the frequency (490, 518, 4209.5 kHz NAVTEX; the DSC frequencies; otherwise fax).\nWith the test signal or a recording every decoder runs.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("auto: by the frequency (490, 518, 4209.5 kHz NAVTEX; the DSC frequencies; otherwise fax).\nWith the test signal or a recording every decoder runs."));
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("clear")) {
+    if (ImGui::SmallButton(tr("clear"))) {
         a.engine.marine().clearMessages();
         if (S.faxShown) { a.engine.marine().clearFax(); marineFaxClearUi(); }   // the Fax view is open: this button clears its picture too
     }
@@ -1517,10 +1517,10 @@ void tab(App& a) {
     }
     if (subService(a) == 0 || subService(a) == 1) {   // saving is for NAVTEX messages
     sameLineIf(ImGui::GetFrameHeight() + ImGui::CalcTextSize("Save messages").x + 100 * gUi, 20 * gUi);
-    if (ImGui::Checkbox("Save messages", &S.saveNav)) { plat::prefs().setB("marineSaveNavtex", S.saveNav); S.saver.clearError(); S.saveErr.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write each NAVTEX message to a text file as soon as it has been received (also one cut short, marked as such).\nOne file per message, in a folder per day.");
+    if (ImGui::Checkbox(tr("Save messages"), &S.saveNav)) { plat::prefs().setB("marineSaveNavtex", S.saveNav); S.saver.clearError(); S.saveErr.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Write each NAVTEX message to a text file as soon as it has been received (also one cut short, marked as such).\nOne file per message, in a folder per day."));
     sameLineIf(ImGui::CalcTextSize("Show folder").x + 16 * gUi);
-    if (ImGui::SmallButton("Show folder")) {
+    if (ImGui::SmallButton(tr("Show folder"))) {
         const std::string d = plat::dataDir() + "/navtex";
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(reinterpret_cast<const char8_t*>(d.c_str())), ec);
@@ -1605,20 +1605,20 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::MarineTelemetry& t = a.rx.marine;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     static const char* const sv[] = {"nothing yet", "NAVTEX", "DSC MF/HF", "weather fax", "DSC VHF"};
     static const char* const ss[] = {"auto", "NAVTEX", "DSC", "weather fax"};
     kv("state", "%s", t.state == 0 ? "searching" : t.state == 1 ? "signal" : "decoding");
-    kv("service", "%s (selector: %s)", sv[std::max(0, std::min(4, t.serviceActive))], ss[std::max(0, std::min(3, t.serviceSetting))]);
+    kv("service", N_("%s (selector: %s)"), sv[std::max(0, std::min(4, t.serviceActive))], ss[std::max(0, std::min(3, t.serviceSetting))]);
     kv("locked", "NAVTEX %s, DSC %s", t.navtexLocked ? "yes" : "no", t.dscLocked ? "yes" : "no");
-    kv("messages", "%llu NAVTEX, %llu DSC calls", (unsigned long long)t.navtexCount, (unsigned long long)t.dscCount);
+    kv("messages", N_("%llu NAVTEX, %llu DSC calls"), (unsigned long long)t.navtexCount, (unsigned long long)t.dscCount);
     kv("good / bad", "%llu / %llu", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     if (t.toneHighHz != 0 || t.toneLowHz != 0) {
-        kv("FSK tones", "%+.0f / %+.0f Hz, shift %.0f Hz", t.toneLowHz, t.toneHighHz, t.shiftHz);
+        kv(N_("FSK tones"), N_("%+.0f / %+.0f Hz, shift %.0f Hz"), t.toneLowHz, t.toneHighHz, t.shiftHz);
         kv("symbol rate", "%.2f baud", t.baudEst);
     }
-    kv("signal", "%.1f dB SNR in 3 kHz, carrier error %+.0f Hz", t.snrDb, t.cfoHz);
-    kv("fax", "state %d, %d lines, IOC %d, %d lpm, slant %+.1f ppm", t.fax.state, t.fax.lines, t.fax.ioc, t.fax.lpm, t.fax.slantPpm);
+    kv("signal", N_("%.1f dB SNR in 3 kHz, carrier error %+.0f Hz"), t.snrDb, t.cfoHz);
+    kv(N_("fax"), N_("state %d, %d lines, IOC %d, %d lpm, slant %+.1f ppm"), t.fax.state, t.fax.lines, t.fax.ioc, t.fax.lpm, t.fax.slantPpm);
 }
 
 void status(App& a) {
@@ -1645,7 +1645,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("send"); ImGui::SameLine(); ImGui::SetNextItemWidth(130 * gUi);
+    ImGui::TextDisabled(tr("send")); ImGui::SameLine(); ImGui::SetNextItemWidth(130 * gUi);
     static const char* const sv[] = {"NAVTEX", "DSC MF/HF", "weather fax", "DSC VHF ch 70"};
     int s = std::max(1, std::min(4, sc.modeOpt[0] ? sc.modeOpt[0] : 1)) - 1;
     const int only = subService(a);   // a protocol entry sends only its own service (DSC: MF/HF or VHF)
@@ -1654,12 +1654,12 @@ void synth(App& a, bool& changed) {
     else if (ImGui::Combo("##msv", &s, sv, 4)) { sc.modeOpt[0] = s + 1; changed = true; }
     flowNext();
     bool fade = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("HF fading", &fade)) { sc.modeOpt[1] = fade ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Two paths 1 ms apart, each fading with a 0.5 Hz Doppler spread.");
+    if (ImGui::Checkbox(tr("HF fading"), &fade)) { sc.modeOpt[1] = fade ? 1 : 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Two paths 1 ms apart, each fading with a 0.5 Hz Doppler spread."));
     flowNext(); ImGui::TextDisabled("SNR"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float snr = (float)sc.snrDb;
     if (ImGui::SliderFloat("##msnr", &snr, -10.f, 40.f, "%.0f dB")) { sc.snrDb = snr; changed = true; }
-    flowNext(); ImGui::TextDisabled("mistuned"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(); ImGui::TextDisabled(tr("mistuned")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float mt = (float)sc.modeVal[0];
     if (ImGui::SliderFloat("##mmt", &mt, -100.f, 100.f, "%+.0f Hz")) { sc.modeVal[0] = mt; changed = true; }
 }

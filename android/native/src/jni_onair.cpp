@@ -196,8 +196,26 @@ std::string tunerCaps(const DeviceInfo& d, const SpyServerStatus& spy) {
     return out;
 }
 
+// The spike a zero-IF radio leaves in the middle of its band (its own oscillator). In FM it sits on the station's carrier and the station
+// cannot be heard (#1037), so Auto tunes such a radio beside the station; the engine moves the channel back.
+bool hasDcSpike(const DeviceInfo& d) { return d.isRadio() && !d.tunesAtDial() && d.board != "kiwisdr"; }
+RadioSetting dcSpikeSetting() {
+    return choiceSetting("dcspike", "Spike in the middle", "The radio's own oscillator leaks into the middle of the spectrum. Auto tunes a HackRF or a Mirics stick beside an FM station, "
+                         "so the spike falls outside it.", {"auto", "leave", "remove", "beside"}, {"Auto", "Leave", "Remove", "Tune beside it"}, "auto");
+}
+// true when the change needs the radio opened again (offset tuning is set up at the start)
+bool applyDcSpike(Bridge& b) {
+    std::string v = hasDcSpike(b.dev) ? radioOption(b.tune, "dcspike", "auto") : "leave";
+    if (v == "auto") v = b.std == 7 && (b.dev.kind == DeviceInfo::HackRF || b.dev.board == "mirics") ? "beside" : "leave";
+    b.eng.iqFix().dc = v == "remove";
+    const bool was = b.eng.autoOffset(), beside = v == "beside";
+    b.eng.setAutoOffset(beside);
+    return was != beside;
+}
+
 std::string deviceJson(const DeviceInfo& d0) {
     DeviceInfo d = d0;
+    if (hasDcSpike(d)) d.settings.push_back(dcSpikeSetting());
     if (d.kind == DeviceInfo::HackRF) {
         for (auto& r : hackrfStageSettings()) d.settings.push_back(r);
         d.gainMinDb = 0; d.gainMaxDb = 116;   // the slider is the total of the three stages (startSource does the same)
@@ -362,6 +380,7 @@ FN(jstring, nativeStart)(JNIEnv* e, jobject, jint kind, jstring host, jint port,
     applySubMode(b.eng, b.sub);
     b.specSeq = 0; b.rxSeq = 0;
     if (b.std == 4) b.eng.dabSelect(DabReceiver::kAutoDabPlus);
+    applyDcSpike(b);
     const bool ok = b.eng.start(b.dev, b.tune, b.file);
     if (ok && b.dev.board == "spyserver") {   // its gain steps are known now that it answered (#962): the gain and the AGC go over all of them
         applyRadioOptionCaps(b.dev, b.tune);
@@ -420,7 +439,10 @@ FN(void, nativeSetRadio)(JNIEnv* e, jobject, jstring radio, jboolean bias) {
     parseRadio(jstr(e, radio), b.tune.radio);
     b.tune.biasTee = bias && b.dev.hasBiasTee;
     pushGain(b);   // the HackRF's stages set by hand are radio settings
-    if (b.eng.running()) b.eng.retune(b.tune);
+    const bool reopen = applyDcSpike(b);
+    if (!b.eng.running()) return;
+    if (!reopen) { b.eng.retune(b.tune); return; }
+    if (!b.eng.start(b.dev, b.tune, b.file)) b.lastError = b.eng.sourceNote().empty() ? "could not start the source" : b.eng.sourceNote();
 }
 
 // meta: [centreHz, spanHz, rmsDbfs, clipFraction]. true when a new line was copied into out (max-decimated to out.size() bins)
@@ -585,6 +607,29 @@ FN(jbyteArray, nativeDrmSlide)(JNIEnv* e, jobject, jlong lastSeq) {
     if (a) e->SetByteArrayRegion(a, 0, (jsize)o.size(), reinterpret_cast<const jbyte*>(o.data()));
     return a;
 }
+// Empty means no BWS service. An unchanged snapshot sends just its revision.
+FN(jbyteArray, nativeDrmWebsite)(JNIEnv* e, jobject, jlong previous) {
+    dect2::DrmWebsite site;
+    if (!gB || !gB->eng.drm().website(site)) return e->NewByteArray(0);
+    std::vector<uint8_t> out;
+    auto put = [&](uint64_t n, int width) {
+        for (int i = 0; i < width; ++i) out.push_back((uint8_t)(n >> (8 * i)));
+    };
+    put(site.revision, 8);
+    if (site.revision != (uint64_t)previous) {
+        put(site.expected, 4);
+        put(site.files.size(), 4);
+        for (const auto& file : site.files) {
+            put(file.name.size(), 4);
+            put(file.bytes->size(), 4);
+            out.insert(out.end(), file.name.begin(), file.name.end());
+            out.insert(out.end(), file.bytes->begin(), file.bytes->end());
+        }
+    }
+    jbyteArray a = e->NewByteArray((jsize)out.size());
+    if (a) e->SetByteArrayRegion(a, 0, (jsize)out.size(), reinterpret_cast<const jbyte*>(out.data()));
+    return a;
+}
 // The playing service's DRM SPI snapshot, with the encoded MOT logo only when it changes.
 FN(jbyteArray, nativeDrmEpg)(JNIEnv* e, jobject, jlong lastLogoHash) {
     if (!gB) return e->NewByteArray(0);
@@ -652,17 +697,28 @@ FN(jstring, nativeDrmJournaline)(JNIEnv* e, jobject, jint objectId) {
     for (const auto& it : o.items) s += "\nT\t" + clean(it);
     return mk(e, s);
 }
-// DRM services of the multiplex (#795 #516): one line per service "shortId\taudio(1/0)\tlabel\tcodec", and the one that plays is chosen with nativeDrmSelect.
+// Optional "apps" line for the whole multiplex, then one line per service (#795 #516).
+// The tags come from the SDC, never from service names or received file types.
 FN(jstring, nativeDrmServices)(JNIEnv* e, jobject) {
-    if (!gB) return mk(e, "");
+    if (!gB || !gB->eng.running()) return mk(e, "");
     dect2::DrmTelemetry t;
     std::string s;
-    if (gB->eng.drm().telemetry(t, 0))
+    if (gB->eng.drm().telemetry(t, 0)) {
+        const auto& apps = t.announcedApps;
+        if (apps.any()) {
+            s = "apps";
+            if (apps.epg) s += "\tEPG";
+            if (apps.slides) s += "\tSLS";
+            if (apps.journaline) s += "\tJournaline";
+            if (apps.website) s += "\tBWS";
+            if (apps.tpeg) s += "\tTPEG";
+        }
         for (const auto& v : t.services) {
             auto clean = [](std::string x) { for (char& c : x) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return x; };
             if (!s.empty()) s += "\n";
             s += std::to_string(v.shortId) + "\t" + (v.audio ? "1" : "0") + "\t" + clean(v.label) + "\t" + clean(v.codecText);
         }
+    }
     return mk(e, s);
 }
 // The DRM alarm / announcement line: "" when none (FAC alarm, SDC announcements switched on).

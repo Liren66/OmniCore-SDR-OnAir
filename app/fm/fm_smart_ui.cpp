@@ -104,7 +104,7 @@ void fmAfPanel(App& a) {
         plat::prefs().setB("fmAfAuto", gAfAuto);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("When this station gets weak, moves to a stronger frequency of the same programme, as a car radio does."));
-    if (!gAfMsg.empty()) ImGui::TextDisabled("%s", gAfMsg.c_str());
+    if (!gAfMsg.empty()) ImGui::TextDisabled("%s", tr(gAfMsg.c_str()));
 }
 
 void fmCensusPanel(App& a) {

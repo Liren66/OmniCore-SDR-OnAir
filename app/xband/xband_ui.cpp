@@ -47,10 +47,10 @@ State gS[kXbNumProfiles];
 bool live(const App& a, int P) { return a.engine.running() && a.rx.standard == 531 + P; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 // The telemetry shown: the recording being played, or the live receiver
@@ -118,7 +118,7 @@ void tab(App& a) {
     XbTelemetry dummy;
     const XbTelemetry& t = shown(a, P, s);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s. %s. Instruments: %s.", tr("A recording is the usual way to use this link"), L.needs, L.instruments);
+    ImGui::TextDisabled(tr("%s. %s. Instruments: %s."), tr("A recording is the usual way to use this link"), L.needs, L.instruments);
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     // the recording: the main path
@@ -215,7 +215,7 @@ void receiver(App& a) {
     if (t.vcid >= 0) kvRow(a, "virtual channel", "%d", t.vcid);
     kvRow(a, "packets", "%llu", (unsigned long long)t.packets);
     kvRow(a, "lines", "%llu", (unsigned long long)t.lines);
-    kvRow(a, "needs", "%s; %.0f Msps or more", L.needs, L.minRate / 1e6);
+    kvRow(a, N_("needs"), "%s; %.0f Msps or more", L.needs, L.minRate / 1e6);
     if (t.rateTooLow) kvRow(a, "note", "the sample rate is below %.1f Msps", L.minRate / 1e6);
 }
 
@@ -224,7 +224,7 @@ void list(App& a) {
     State& s = gS[P];
     const XbTelemetry& t = shown(a, P, s);
     ImGui::TextDisabled("%s", tr("Virtual channels"));
-    for (int v = 0; v < 64; v++) if (t.vcidFrames[v]) ImGui::Text("VCID %d: %llu frames", v, (unsigned long long)t.vcidFrames[v]);
+    for (int v = 0; v < 64; v++) if (t.vcidFrames[v]) ImGui::Text(tr("VCID %d: %llu frames"), v, (unsigned long long)t.vcidFrames[v]);
 }
 
 template<int P>
@@ -251,7 +251,7 @@ void status(App& a) {
     lamp("Frames", t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(run || s.runner ? xbandSummary(t).c_str() : "stopped"); ImGui::PopFont();
 }
 
@@ -271,8 +271,8 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 template<int P>
 void tuner(App& a, bool&) {
     char cur[32]; snprintf(cur, sizeof cur, "%.3f MHz", a.freqMhz);
-    ImGui::TextDisabled("Frequency"); sameLineIf(90 * gUi, 5 * gUi);
-    ImGui::TextDisabled("%s", cur);
+    ImGui::TextDisabled(tr("Frequency")); sameLineIf(90 * gUi, 5 * gUi);
+    ImGui::TextDisabled("%s", tr(cur));
     flowEnd();
 }
 

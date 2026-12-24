@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// DRM AAC encoder for the test signal (see drm_aacenc.h): MDCT with the 960 transform, one flat quantiser step for the whole frame, the Huffman codebooks
+// DRM AAC encoder (see drm_aacenc.h): MDCT with the 960 transform, one flat quantiser step for the whole frame, the Huffman codebooks
 // of drm_aactab.cpp, section data, and the spectral data in the order of the codeword reordering (HCR) of clause 5.4.1.
 #include "dect2/drm/drm_aacenc.h"
 #include "dect2/drm/drm_fec.h"
@@ -120,10 +120,12 @@ struct AacFrameEncoder::Impl {
     DrmFft fft{kW};
     std::vector<float> win;
     std::vector<cf32> pre, post;
-    std::vector<float> prev;
-    std::vector<float> spec;            // MDCT of the last two blocks, in the scale of 16 bit samples
+    int nCh = 1;
+    std::vector<float> prev[2];
+    std::vector<float> spec[2];         // MDCT of the last two blocks, in the scale of 16 bit samples (bands with ms: sum and difference)
+    std::vector<uint8_t> ms;            // stereo: the bands sent as sum and difference
 
-    explicit Impl(int r) : rate(r) {
+    Impl(int r, int channels) : rate(r), nCh(channels) {
         swb = swbLong(rate, nSfb);
         win.resize(kW);
         for (int n = 0; n < kW; n++) win[(size_t)n] = (float)std::sin(M_PI * (n + 0.5) / kW);
@@ -132,46 +134,72 @@ struct AacFrameEncoder::Impl {
         post.resize(kN);
         const double n0 = (kN + 1) / 2.0;                       // (N/2 + 1) / 2 for a window of N = 2 * 960
         for (int k = 0; k < kN; k++) { const double a = -2 * M_PI * n0 * (k + 0.5) / kW; post[(size_t)k] = cf32((float)std::cos(a), (float)std::sin(a)); }
-        prev.assign(kN, 0.f);
-        spec.assign(kN, 0.f);
+        for (auto& p : prev) p.assign(kN, 0.f);
+        for (auto& s : spec) s.assign(kN, 0.f);
+        ms.assign((size_t)nSfb, 0);
     }
 
-    void mdct(const float* cur) {
+    void mdct(int ch, const float* cur) {
         std::vector<cf32> y(kW);
         for (int n = 0; n < kW; n++) {
-            const float x = n < kN ? prev[(size_t)n] : cur[n - kN];
+            const float x = n < kN ? prev[ch][(size_t)n] : cur[n - kN];
             y[(size_t)n] = pre[(size_t)n] * (x * win[(size_t)n] * (float)kPcmScale);
         }
         fft.forward(y.data());
         // the analysis filter bank of ISO/IEC 14496-3 has a factor 2 in front of the sum (the decoder's inverse transform has 2 / N)
-        for (int k = 0; k < kN; k++) spec[(size_t)k] = 2.f * (y[(size_t)k] * post[(size_t)k]).real();
-        std::memcpy(prev.data(), cur, sizeof(float) * kN);
+        for (int k = 0; k < kN; k++) spec[ch][(size_t)k] = 2.f * (y[(size_t)k] * post[(size_t)k]).real();
+        std::memcpy(prev[ch].data(), cur, sizeof(float) * kN);
+    }
+
+    // stereo: every band as left and right, or as (L + R) / 2 and (L - R) / 2 when that takes fewer bits (the sum of the logarithms of the lines says so)
+    void midSide() {
+        for (int b = 0; b < nSfb; b++) {
+            double lr = 0, sd = 0;
+            for (int i = swb[b]; i < swb[b + 1]; i++) {
+                const double l = spec[0][(size_t)i], r = spec[1][(size_t)i];
+                lr += std::log2((1 + std::fabs(l)) * (1 + std::fabs(r)));
+                sd += std::log2((1 + std::fabs(0.5 * (l + r))) * (1 + std::fabs(0.5 * (l - r))));
+            }
+            ms[(size_t)b] = sd < lr;
+            if (!ms[(size_t)b]) continue;
+            for (int i = swb[b]; i < swb[b + 1]; i++) {
+                const float l = spec[0][(size_t)i], r = spec[1][(size_t)i];
+                spec[0][(size_t)i] = 0.5f * (l + r); spec[1][(size_t)i] = 0.5f * (l - r);
+            }
+        }
     }
 
     struct Coded {
         int gg = 0, maxSfb = 0;
         std::vector<int> q;             // quantised lines
         std::vector<int> bandCb;        // codebook per band
-        Bits si;
         std::vector<HcrCw> cws;
         std::vector<int> lens;
         int sumLen = 0, Lc = 0;
+        int L = 0;                      // bits of the spectral data, and the place of every bit of every code word in them
+        std::vector<std::vector<int>> where;
     };
 
-    // quantise with the step of scale factor gg and choose the codebooks; builds the side information up to (not including) the length fields
-    bool code(int gg, Coded& c) const {
+    // quantise with the step of scale factor gg: the lines and the number of bands with something in them
+    bool quantise(const std::vector<float>& x, int gg, Coded& c) const {
         const double g = std::pow(2.0, (gg - 100) / 4.0);
         c.gg = gg;
         c.q.assign(kN, 0);
         for (int i = 0; i < kN; i++) {
-            const double a = std::fabs((double)spec[(size_t)i]) / g;
+            const double a = std::fabs((double)x[(size_t)i]) / g;
             int q = (int)(std::pow(a, 0.75) + 0.4054);
             if (q > 8000) return false;
-            c.q[(size_t)i] = spec[(size_t)i] < 0 ? -q : q;
+            c.q[(size_t)i] = x[(size_t)i] < 0 ? -q : q;
         }
         int last = -1;
         for (int b = 0; b < nSfb; b++) for (int i = swb[b]; i < swb[b + 1]; i++) if (c.q[(size_t)i]) last = b;
         c.maxSfb = last + 1;
+        return true;
+    }
+
+    // choose the codebooks of maxSfb bands and list the code words; adds the side information up to (not including) the length fields to s
+    bool books(int maxSfb, Coded& c, Bits& s) const {
+        c.maxSfb = maxSfb;
         c.bandCb.assign((size_t)std::max(1, c.maxSfb), 0);
         for (int b = 0; b < c.maxSfb; b++) {
             int mx = 0;
@@ -201,13 +229,9 @@ struct AacFrameEncoder::Impl {
         }
         if (c.Lc > 63) return false;
         // side information
-        Bits& s = c.si;
-        s.b.clear();
-        s.put(0, 1); s.put(0, 2); s.put(0, 1);                  // reserved bit, only long windows, sine window
-        s.put((uint32_t)c.maxSfb, 6);
         s.put(0, 1);                                            // no TNS
         s.put(0, 1);                                            // no pulses
-        s.put((uint32_t)gg, 8);
+        s.put((uint32_t)c.gg, 8);
         for (int b = 0; b < c.maxSfb;) {
             int e = b;
             while (e < c.maxSfb && c.bandCb[(size_t)e] == c.bandCb[(size_t)b]) e++;
@@ -223,55 +247,99 @@ struct AacFrameEncoder::Impl {
         return true;
     }
 
-    bool finish(Coded& c, int budgetBits, Bits& out, int& siOut) const {
-        const int siBits = (int)c.si.size() + 14 + 6;
-        siOut = siBits;
-        const int room = budgetBits - siBits;
-        if (room < 0) return false;
-        if (c.cws.empty()) {
-            out = c.si;
-            out.put(0, 14); out.put(0, 6);
-            return true;
+    // one frame with the step gg: the lines of every channel, the common part (ics_info and the ms flags), each channel's side information.
+    // est: about how many bits the frame takes. The lengths of the spectral data are not in `head` yet: at[ch] is where they go.
+    struct Frame { Coded c[2]; Bits head[3]; int est = 0; };
+    bool code(int gg, Frame& f) const {
+        int bands = 0;
+        for (int ch = 0; ch < nCh; ch++) { if (!quantise(spec[ch], gg, f.c[ch])) return false; bands = std::max(bands, f.c[ch].maxSfb); }
+        Bits& h = f.head[0];
+        h.b.clear();
+        h.put(0, 1); h.put(0, 2); h.put(0, 1);                  // reserved bit, only long windows, sine window
+        h.put((uint32_t)bands, 6);
+        if (nCh == 2) {
+            const int used = (int)std::count(ms.begin(), ms.begin() + bands, (uint8_t)1);
+            const int mask = used == 0 ? 0 : used == bands ? 2 : 1;
+            h.put((uint32_t)mask, 2);
+            if (mask == 1) for (int b = 0; b < bands; b++) h.put(ms[(size_t)b], 1);
         }
-        // the shortest L that the decoder can read: bisect (the first L that works for every larger one in practice), then check
+        f.est = (int)h.size();
+        for (int ch = 0; ch < nCh; ch++) {
+            f.head[1 + ch].b.clear();
+            if (!books(bands, f.c[ch], f.head[1 + ch])) return false;
+            f.est += (int)f.head[1 + ch].size() + 20 + f.c[ch].sumLen + f.c[ch].sumLen / 40 + 8;
+        }
+        return true;
+    }
+
+    // the shortest spectral data of a channel that the decoder can read
+    bool place(Coded& c) const {
+        c.L = 0;
+        c.where.clear();
+        if (c.cws.empty()) { c.Lc = 0; return true; }
+        // bisect (the first L that works for every larger one in practice), then check
         int hi = 0;
         for (size_t i = 0; i < c.cws.size(); i++) hi += std::min(kMaxCwLen[c.cws[i].cb], c.Lc);
         int lo = c.sumLen;
-        std::vector<std::vector<int>> where;
         if (hi > 16383) hi = 16383;
-        if (!hcrPlace(c.cws, c.lens, hi, c.Lc, where)) return false;
+        if (!hcrPlace(c.cws, c.lens, hi, c.Lc, c.where)) return false;
         if (lo > hi) lo = hi;
         std::vector<std::vector<int>> w2;
         while (lo < hi) {
             const int mid = (lo + hi) / 2;
-            if (hcrPlace(c.cws, c.lens, mid, c.Lc, w2)) { hi = mid; where.swap(w2); } else lo = mid + 1;
+            if (hcrPlace(c.cws, c.lens, mid, c.Lc, w2)) { hi = mid; c.where.swap(w2); } else lo = mid + 1;
         }
-        const int L = hi;
-        if (L > room) return false;
-        out = c.si;
-        out.put((uint32_t)L, 14);
-        out.put((uint32_t)c.Lc, 6);
-        const size_t base = out.size();
-        out.b.resize(base + (size_t)L, 0);
+        c.L = hi;
+        return true;
+    }
+
+    // the side information of all channels, then their spectral data
+    bool finish(Frame& f, int budgetBits, Bits& out, int& siOut) const {
+        int siBits = (int)f.head[0].size();
+        for (int ch = 0; ch < nCh; ch++) siBits += (int)f.head[1 + ch].size() + 14 + 6;
+        siOut = siBits;
+        int room = budgetBits - siBits;
+        for (int ch = 0; ch < nCh; ch++) {
+            if (room < 0 || !place(f.c[ch])) return false;
+            room -= f.c[ch].L;
+        }
+        if (room < 0) return false;
+        out = f.head[0];
+        for (int ch = 0; ch < nCh; ch++) {
+            out.b.insert(out.b.end(), f.head[1 + ch].b.begin(), f.head[1 + ch].b.end());
+            out.put((uint32_t)f.c[ch].L, 14);
+            out.put((uint32_t)f.c[ch].Lc, 6);
+        }
         std::vector<uint8_t> cwBits;
-        for (size_t i = 0; i < c.cws.size(); i++) {
-            unitBits(c.cws[i].cb, &c.q[(size_t)c.cws[i].sp], cwBits);
-            for (size_t t = 0; t < cwBits.size(); t++) out.b[base + (size_t)where[i][t]] = cwBits[t];
+        for (int ch = 0; ch < nCh; ch++) {
+            const Coded& c = f.c[ch];
+            const size_t base = out.size();
+            out.b.resize(base + (size_t)c.L, 0);
+            for (size_t i = 0; i < c.cws.size(); i++) {
+                unitBits(c.cws[i].cb, &c.q[(size_t)c.cws[i].sp], cwBits);
+                for (size_t t = 0; t < cwBits.size(); t++) out.b[base + (size_t)c.where[i][t]] = cwBits[t];
+            }
         }
         return true;
     }
 };
 
-AacFrameEncoder::AacFrameEncoder(int rateHz) : p_(std::make_unique<Impl>(rateHz == 12000 ? 12000 : 24000)) {}
+AacFrameEncoder::AacFrameEncoder(int rateHz, int channels) : p_(std::make_unique<Impl>(rateHz == 12000 ? 12000 : 24000, channels == 2 ? 2 : 1)) {}
 AacFrameEncoder::~AacFrameEncoder() = default;
 int AacFrameEncoder::rateHz() const { return p_->rate; }
-void AacFrameEncoder::reset() { std::fill(p_->prev.begin(), p_->prev.end(), 0.f); }
+int AacFrameEncoder::channels() const { return p_->nCh; }
+void AacFrameEncoder::reset() { for (auto& p : p_->prev) std::fill(p.begin(), p.end(), 0.f); }
 
 bool AacFrameEncoder::encode(const float* pcm, int budgetBytes, std::vector<uint8_t>& frame, int* siBits) {
     Impl& d = *p_;
-    d.mdct(pcm);
+    if (d.nCh == 1) d.mdct(0, pcm);
+    else {
+        std::vector<float> one(kN);
+        for (int ch = 0; ch < 2; ch++) { for (int i = 0; i < kN; i++) one[(size_t)i] = pcm[2 * i + ch]; d.mdct(ch, one.data()); }
+        d.midSide();
+    }
     const int budgetBits = budgetBytes * 8;
-    Impl::Coded c;
+    Impl::Frame c;
     Bits out;
     int si = 0;
     bool ok = false;
@@ -279,10 +347,8 @@ bool AacFrameEncoder::encode(const float* pcm, int budgetBytes, std::vector<uint
     int lo = 40, hi = 250;
     while (lo < hi) {
         const int mid = (lo + hi) / 2;
-        Impl::Coded t;
-        const bool good = d.code(mid, t);
-        const int est = good ? (int)t.si.size() + 20 + t.sumLen + t.sumLen / 40 + 8 : 1 << 30;
-        if (good && est <= budgetBits) hi = mid; else lo = mid + 1;
+        Impl::Frame t;
+        if (d.code(mid, t) && t.est <= budgetBits) hi = mid; else lo = mid + 1;
     }
     for (int gg = lo; gg <= 255 && !ok; gg++) {
         if (!d.code(gg, c)) continue;
@@ -290,7 +356,9 @@ bool AacFrameEncoder::encode(const float* pcm, int budgetBytes, std::vector<uint
     }
     if (!ok) {                                                  // nothing fits: a frame without bands
         out.b.clear();
-        out.put(0, 1); out.put(0, 2); out.put(0, 1); out.put(0, 6); out.put(0, 1); out.put(0, 1); out.put(100, 8); out.put(0, 14); out.put(0, 6);
+        out.put(0, 1); out.put(0, 2); out.put(0, 1); out.put(0, 6);
+        if (d.nCh == 2) out.put(0, 2);
+        for (int ch = 0; ch < d.nCh; ch++) { out.put(0, 1); out.put(0, 1); out.put(100, 8); out.put(0, 14); out.put(0, 6); }
         si = (int)out.size();
     }
     frame.assign((size_t)budgetBytes, 0);
@@ -382,18 +450,19 @@ namespace {
 
 class DrmAacSource : public DrmAudioSource {
 public:
-    DrmAacSource(int rateHz, DrmTestSound kind, uint32_t seed) : enc_(rateHz), rate_(rateHz), kind_(kind), seed_(seed) {}
+    DrmAacSource(int rateHz, int channels, DrmTestSound kind, uint32_t seed) : enc_(rateHz, channels), rate_(rateHz), kind_(kind), seed_(seed) {}
     void nextSuperFrame(int numFrames, int payload, std::vector<std::vector<uint8_t>>& frames, std::vector<uint8_t>& crc) override {
         frames.assign((size_t)numFrames, {});
         crc.assign((size_t)numFrames, 0);
         const int base = payload / numFrames, extra = payload - base * numFrames;
-        float pcm[aac::kFrame];
+        float pcm[2 * aac::kFrame];
         for (int f = 0; f < numFrames; f++) {
             drmTestSound(kind_, rate_, seed_, block_ * (uint64_t)aac::kFrame, aac::kFrame, pcm);
+            if (enc_.channels() == 2) for (int i = aac::kFrame - 1; i >= 0; i--) pcm[2 * i] = pcm[2 * i + 1] = pcm[i];
             block_++;
             int si = 0;
             enc_.encode(pcm, base + (f < extra ? 1 : 0), frames[(size_t)f], &si);
-            // the CRC covers the side information (clause 5.4.1: mono1 and mono2)
+            // the CRC covers the side information (clause 5.4.1: mono1 and mono2, stereo1 to stereo3)
             std::vector<uint8_t> bits((size_t)si);
             for (int i = 0; i < si; i++) bits[(size_t)i] = (uint8_t)((frames[(size_t)f][(size_t)i >> 3] >> (7 - (i & 7))) & 1);
             crc[(size_t)f] = (uint8_t)crc8(bits.data(), bits.size());
@@ -401,7 +470,7 @@ public:
     }
     std::string describe() const override {
         static const char* names[] = {"melody", "1 kHz tone", "silence", "noise"};
-        return std::string("AAC-LC ") + (rate_ == 12000 ? "12" : "24") + " kHz mono, " + names[(int)kind_];
+        return std::string("AAC-LC ") + (rate_ == 12000 ? "12" : "24") + (enc_.channels() == 2 ? " kHz stereo, " : " kHz mono, ") + names[(int)kind_];
     }
 private:
     AacFrameEncoder enc_;
@@ -413,10 +482,10 @@ private:
 
 } // namespace
 
-// live sound: 48 kHz stereo pulled in, mono, a windowed-sinc low-pass at 0.45 of the AAC rate, every D-th sample kept (D = 48000 / rate)
+// live sound: 48 kHz stereo pulled in, mixed to mono (or kept as it is), a windowed-sinc low-pass at 0.45 of the AAC rate, every D-th sample kept (D = 48000 / rate)
 class DrmAacPullSource : public DrmAudioSource {
 public:
-    DrmAacPullSource(int rateHz, std::function<int(float*, int)> pull, float level) : enc_(rateHz), rate_(rateHz), d_(48000 / rateHz), pull_(std::move(pull)), level_(level) {
+    DrmAacPullSource(int rateHz, int channels, std::function<int(float*, int)> pull, float level) : enc_(rateHz, channels), rate_(rateHz), d_(48000 / rateHz), pull_(std::move(pull)), level_(level) {
         const int nt = 24 * d_ + 1;   // 49 taps for 24 kHz, 97 for 12 kHz
         const double fc = 0.45 * rateHz / 48000.0;
         taps_.resize((size_t)nt);
@@ -428,26 +497,29 @@ public:
             taps_[(size_t)i] = (float)(sinc * w); sum += sinc * w;
         }
         for (float& t : taps_) t = (float)(t / sum);
-        hist_.assign(taps_.size(), 0.f);
+        for (auto& h : hist_) h.assign(taps_.size(), 0.f);
     }
     void nextSuperFrame(int numFrames, int payload, std::vector<std::vector<uint8_t>>& frames, std::vector<uint8_t>& crc) override {
         frames.assign((size_t)numFrames, {});
         crc.assign((size_t)numFrames, 0);
         const int base = payload / numFrames, extra = payload - base * numFrames;
-        float pcm[aac::kFrame];
+        float pcm[2 * aac::kFrame];
+        const int nc = enc_.channels();
         std::vector<float> st((size_t)aac::kFrame * (size_t)d_ * 2);
         for (int f = 0; f < numFrames; f++) {
             const int want = aac::kFrame * d_;
             const int got = pull_ ? std::max(0, std::min(want, pull_(st.data(), want))) : 0;
             std::fill(st.begin() + 2 * (size_t)got, st.end(), 0.f);
             for (int i = 0; i < want; i++) {
-                const float mono = 0.5f * (st[2 * (size_t)i] + st[2 * (size_t)i + 1]) * level_;
-                hist_[hp_] = mono;
-                hp_ = (hp_ + 1) % hist_.size();
+                const float l = st[2 * (size_t)i] * level_, r = st[2 * (size_t)i + 1] * level_;
+                if (nc == 2) { hist_[0][hp_] = l; hist_[1][hp_] = r; } else hist_[0][hp_] = 0.5f * (l + r);
+                hp_ = (hp_ + 1) % taps_.size();
                 if (i % d_ != d_ - 1) continue;
-                float acc = 0;   // the filter over the last taps (hp_ is the oldest now)
-                for (size_t k = 0; k < taps_.size(); k++) acc += taps_[k] * hist_[(hp_ + k) % hist_.size()];
-                pcm[i / d_] = 0.95f * std::tanh(acc / 0.95f);   // a soft limit below full scale: the encoder must not clip
+                for (int ch = 0; ch < nc; ch++) {
+                    float acc = 0;   // the filter over the last taps (hp_ is the oldest now)
+                    for (size_t k = 0; k < taps_.size(); k++) acc += taps_[k] * hist_[ch][(hp_ + k) % taps_.size()];
+                    pcm[i / d_ * nc + ch] = 0.95f * std::tanh(acc / 0.95f);   // a soft limit below full scale: the encoder must not clip
+                }
             }
             int si = 0;
             enc_.encode(pcm, base + (f < extra ? 1 : 0), frames[(size_t)f], &si);
@@ -456,27 +528,27 @@ public:
             crc[(size_t)f] = (uint8_t)crc8(bits.data(), bits.size());
         }
     }
-    std::string describe() const override { return std::string("AAC-LC ") + (rate_ == 12000 ? "12" : "24") + " kHz mono, live sound"; }
+    std::string describe() const override { return std::string("AAC-LC ") + (rate_ == 12000 ? "12" : "24") + (enc_.channels() == 2 ? " kHz stereo, live sound" : " kHz mono, live sound"); }
 private:
     AacFrameEncoder enc_;
     int rate_, d_;
     std::function<int(float*, int)> pull_;
     float level_;
-    std::vector<float> taps_, hist_;
+    std::vector<float> taps_, hist_[2];
     size_t hp_ = 0;
 };
 
 std::unique_ptr<DrmAudioSource> makeDrmAacSource(const DrmTxConfig& cfg, int kind) {
-    if (cfg.audioCoding != 0 || cfg.audioSbr != 0 || cfg.audioMode != 0) return nullptr;
+    if (cfg.audioCoding != 0 || cfg.audioSbr != 0 || (cfg.audioMode != 0 && cfg.audioMode != 2)) return nullptr;
     if (cfg.audioRateHz != 12000 && cfg.audioRateHz != 24000) return nullptr;
     if (kind < 0 || kind > 3) return nullptr;
-    return std::make_unique<DrmAacSource>(cfg.audioRateHz, (DrmTestSound)kind, cfg.seed);
+    return std::make_unique<DrmAacSource>(cfg.audioRateHz, cfg.audioMode == 2 ? 2 : 1, (DrmTestSound)kind, cfg.seed);
 }
 
 std::unique_ptr<DrmAudioSource> makeDrmAacPullSource(const DrmTxConfig& cfg, std::function<int(float*, int)> pull48k, float level) {
-    if (cfg.audioCoding != 0 || cfg.audioSbr != 0 || cfg.audioMode != 0) return nullptr;
+    if (cfg.audioCoding != 0 || cfg.audioSbr != 0 || (cfg.audioMode != 0 && cfg.audioMode != 2)) return nullptr;
     if (cfg.audioRateHz != 12000 && cfg.audioRateHz != 24000) return nullptr;
-    return std::make_unique<DrmAacPullSource>(cfg.audioRateHz, std::move(pull48k), level > 0 ? level : 1.f);
+    return std::make_unique<DrmAacPullSource>(cfg.audioRateHz, cfg.audioMode == 2 ? 2 : 1, std::move(pull48k), level > 0 ? level : 1.f);
 }
 
 } // namespace dect2

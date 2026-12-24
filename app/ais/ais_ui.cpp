@@ -51,8 +51,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 15; }   // the engine reports its standard code minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.map.zoom = (int)d.getI("aisZoom", 9);
     S.labels = std::max(0, std::min(2, (int)d.getI("aisLabels", 0)));
@@ -191,8 +191,8 @@ void detail(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Close the details"));
     char b[96];
     auto kv = [&](const char* k, const char* s) {
-        ImGui::TextDisabled("%s", k); kvColumn(96 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(s); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(96 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(s)); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     kv("MMSI", mmsiText(v->mmsi).c_str());
     kv(tr("MMSI type"), tr(dect2::aisMmsiKindText(dect2::aisMmsiInfo(v->mmsi).kind)));
@@ -202,20 +202,20 @@ void detail(App& a) {
     if (v->shipType >= 0) { snprintf(b, sizeof b, "%s (%d)", dect2::aisShipTypeText(v->shipType), v->shipType); kv("type", b); }
     if (v->cls == dect2::AIS_CLASS_ATON && v->aidType >= 0) {
         snprintf(b, sizeof b, "type %d%s%s", v->aidType, v->virtualAid ? ", virtual" : "", v->offPosition ? ", off position" : "");
-        kv("aid", b);
+        kv(N_("aid"), b);
     }
     if (v->navStatus >= 0) kv("status", dect2::aisNavStatusText(v->navStatus));
     if (v->longRange) {
         snprintf(b, sizeof b, "message 27 x %u%s", v->longRangeMsgs, v->posLatency == 0 ? ", GNSS latency under 5 s" : v->posLatency == 1 ? ", GNSS latency 5 s or more" : "");
-        kv("long range", b);
+        kv(N_("long range"), b);
     }
     photolinks::shipButton(v->mmsi, v->imo, v->name);
     ImGui::Spacing();
-    if (v->hasPos) { snprintf(b, sizeof b, v->lrPosition ? "%.4f, %.4f (1/10 min)" : "%.5f, %.5f", v->lat, v->lon); kv("position", b); { std::string mine = mylocmap::distanceBearingText(v->lat, v->lon); if (!mine.empty()) kv("from me", mine.c_str()); } } else kv("position", "-");
+    if (v->hasPos) { snprintf(b, sizeof b, v->lrPosition ? "%.4f, %.4f (1/10 min)" : "%.5f, %.5f", v->lat, v->lon); kv("position", b); { std::string mine = mylocmap::distanceBearingText(v->lat, v->lon); if (!mine.empty()) kv(N_("from me"), mine.c_str()); } } else kv("position", "-");
     snprintf(b, sizeof b, "%.1f kn", v->sog); kv("speed", v->sog >= 0 ? b : "-");
-    snprintf(b, sizeof b, "%.1f deg", v->cog); kv("course", v->cog >= 0 ? b : "-");
+    snprintf(b, sizeof b, "%.1f deg", v->cog); kv(N_("course"), v->cog >= 0 ? b : "-");
     snprintf(b, sizeof b, "%d deg", v->heading); kv("heading", v->heading >= 0 && v->heading < 360 ? b : "-");
-    if (v->hasRot) { snprintf(b, sizeof b, "%+.1f deg/min", v->rotDegMin); kv("turn", b); }
+    if (v->hasRot) { snprintf(b, sizeof b, "%+.1f deg/min", v->rotDegMin); kv(N_("turn"), b); }
     if (v->altitudeM >= 0) { snprintf(b, sizeof b, "%d m", v->altitudeM); kv("altitude", b); }
     if (v->epfd >= 0) kv(tr("fix device"), v->epfd > 0 ? tr(dect2::aisEpfdText(v->epfd)) : "-");
     if (v->posAccuracy >= 0) kv(tr("fix accuracy"), v->posAccuracy ? tr("high, 10 m or better") : tr("low, over 10 m"));
@@ -228,16 +228,16 @@ void detail(App& a) {
             else snprintf(b, sizeof b, "%02d-%02d", v->etaMonth, v->etaDay);
             kv("ETA", b);
         }
-        if (v->draughtM > 0) { snprintf(b, sizeof b, "%.1f m", v->draughtM); kv("draught", b); }
-        if (v->dimA + v->dimB > 0 || v->dimC + v->dimD > 0) { snprintf(b, sizeof b, "%d x %d m", v->dimA + v->dimB, v->dimC + v->dimD); kv("length x beam", b); }
+        if (v->draughtM > 0) { snprintf(b, sizeof b, "%.1f m", v->draughtM); kv(N_("draught"), b); }
+        if (v->dimA + v->dimB > 0 || v->dimC + v->dimD > 0) { snprintf(b, sizeof b, "%d x %d m", v->dimA + v->dimB, v->dimC + v->dimD); kv(N_("length x beam"), b); }
     }
     ImGui::Spacing();
     snprintf(b, sizeof b, "%u, last type %d, channel %s", v->messages, v->lastType, chLabel(v->channel)); kv("messages", b);
     kv("last heard", (ageText(v->ageSec) + " ago").c_str());
     if (v->lastUtc > 0) kv("received", utcClock(v->lastUtc).c_str());
-    if (v->hasPos && ImGui::SmallButton("copy position")) { snprintf(b, sizeof b, "%.6f, %.6f", v->lat, v->lon); ImGui::SetClipboardText(b); }
+    if (v->hasPos && ImGui::SmallButton(tr("copy position"))) { snprintf(b, sizeof b, "%.6f, %.6f", v->lat, v->lon); ImGui::SetClipboardText(b); }
     ImGui::Spacing();
-    ImGui::TextDisabled("Last messages");
+    ImGui::TextDisabled(tr("Last messages"));
     int shown = 0;
     ImGui::PushFont(a.mono, 0);
     for (auto it = t.nmea.rbegin(); it != t.nmea.rend() && shown < 4; ++it) {
@@ -247,7 +247,7 @@ void detail(App& a) {
         shown++;
     }
     ImGui::PopFont();
-    if (!shown) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("none in the last 50"); ImGui::PopTextWrapPos(); }
+    if (!shown) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("none in the last 50")); ImGui::PopTextWrapPos(); }
 }
 
 // ---------------------------------------------------------------- application and network messages (ais_apps.h)
@@ -331,7 +331,7 @@ void reportsView(App& a) {
                r.title, r.summary, r.hasPos ? resexp::num(r.lat, 6) : "", r.hasPos ? resexp::num(r.lon, 6) : "", std::to_string(r.count), fs}, r.utc);
     }
     resexp::saveButton(x, "ais_reports", note, "svaisr");
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     ImGui::SameLine();
     ImGui::Checkbox(tr("on the map"), &S.showReports);
     ImGui::SameLine();
@@ -505,7 +505,7 @@ void vesselTable(App& a, bool compact) {
             if (r1 < 0 || r2 < 0) DIAG(481201, "The AIS tracks file could not be written (%s).", tnote.c_str());
             if (!tnote.empty()) note = tnote;
         }
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     // the full table scrolls sideways with the name kept at the left: fixed widths, so a narrow panel never squeezes the name and type to
     // nothing (the stretch columns used to give way to the fixed ones)
@@ -513,12 +513,12 @@ void vesselTable(App& a, bool compact) {
     if (!compact) fl |= ImGuiTableFlags_ScrollX;
     if (!ImGui::BeginTable(compact ? "##ais_s" : "##ais_f", cols, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(compact ? 0 : 1, 1);
-    if (compact) ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0, 0);
-    else ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 150 * gUi, 0);
-    if (!compact) { ImGui::TableSetupColumn("MMSI", 0, 0, 1); ImGui::TableSetupColumn(tr("Flag"), 0, 0, 7); ImGui::TableSetupColumn(tr("MMSI type"), 0, 0, 8); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 120 * gUi, 2); }
+    if (compact) ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch, 0, 0);
+    else ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi, 0);
+    if (!compact) { ImGui::TableSetupColumn("MMSI", 0, 0, 1); ImGui::TableSetupColumn(tr("Flag"), 0, 0, 7); ImGui::TableSetupColumn(tr("MMSI type"), 0, 0, 8); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 120 * gUi, 2); }
     ImGui::TableSetupColumn("SOG kn", 0, 0, 3);
-    ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_DefaultSort, 0, 4);
-    if (!compact) { ImGui::TableSetupColumn("Pos", 0, 0, 5); ImGui::TableSetupColumn("Ch", 0, 0, 6); }
+    ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_DefaultSort, 0, 4);
+    if (!compact) { ImGui::TableSetupColumn(tr("Pos"), 0, 0, 5); ImGui::TableSetupColumn(tr("Ch"), 0, 0, 6); }
     ImGui::TableHeadersRow();
     if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs()) {
         if (sp->SpecsCount > 0) { S.sortCol = (int)sp->Specs[0].ColumnUserID; S.sortDir = sp->Specs[0].SortDirection == ImGuiSortDirection_Descending ? -1 : 1; }
@@ -567,7 +567,7 @@ void vesselTable(App& a, bool compact) {
             ImGui::TableNextColumn();
             if (v->hasPos && v->lrPosition) ImGui::TextColored(ImVec4(0.96f, 0.6f, 0.25f, 1), "LR"); else ImGui::TextUnformatted(v->hasPos ? "yes" : "-");
             if (v->longRange && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "sends message 27 (long-range AIS)");
-            ImGui::TableNextColumn(); snprintf(b, sizeof b, "%s", chLabel(v->channel)); ImGui::TextUnformatted(b);
+            ImGui::TableNextColumn(); snprintf(b, sizeof b, "%s", chLabel(v->channel)); ImGui::TextUnformatted(tr(b));
         }
     }
     ImGui::EndTable();
@@ -582,10 +582,10 @@ void counters(App& a) {
     if (!nc) { chs[0] = 0; chs[1] = 1; nc = 2; }
     if (ImGui::BeginTable("##ais_cnt", nc + 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch);
         static const char* const hd[4] = {"AIS 1", "AIS 2", "Ch 75", "Ch 76"};
         for (int i = 0; i < nc; i++) ImGui::TableSetupColumn(hd[chs[i]]);
-        ImGui::TableSetupColumn("Total");
+        ImGui::TableSetupColumn(tr("Total"));
         ImGui::TableHeadersRow();
         for (int k = 1; k <= 32; k++) {
             const int ty = k == 32 ? 0 : k;
@@ -595,7 +595,7 @@ void counters(App& a) {
             if (!tot) continue;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (ty) ImGui::Text("%d  %s", ty, msgName(ty)); else ImGui::TextUnformatted("28 and up");
+            if (ty) ImGui::Text("%d  %s", ty, msgName(ty)); else ImGui::TextUnformatted(tr("28 and up"));
             for (int i = 0; i < nc; i++) { ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)t.typeCount[chs[i]][ty]); }
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)tot);
         }
@@ -606,8 +606,8 @@ void counters(App& a) {
 void channelStats(App& a) {
     const dect2::AisTelemetry& t = a.rx.ais;
     if (ImGui::BeginTable("##ais_ch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Good");
-        ImGui::TableSetupColumn("Bad"); ImGui::TableSetupColumn("per min"); ImGui::TableSetupColumn("Level dBFS"); ImGui::TableSetupColumn("Noise dBFS");
+        ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Good"));
+        ImGui::TableSetupColumn(tr("Bad")); ImGui::TableSetupColumn(tr("per min")); ImGui::TableSetupColumn(tr("Level dBFS")); ImGui::TableSetupColumn(tr("Noise dBFS"));
         ImGui::TableHeadersRow();
         for (int c = 0; c < 4; c++) {
             if (!(t.channelMask >> c & 1) && !t.channelOk[c]) continue;   // a pair the capture does not hold
@@ -626,15 +626,15 @@ void channelStats(App& a) {
 
 void nmeaView(App& a) {
     const dect2::AisTelemetry& t = a.rx.ais;
-    if (ImGui::SmallButton("copy all")) {
+    if (ImGui::SmallButton(tr("copy all"))) {
         std::string all;
         for (const auto& s : t.nmea) { all += s; all += '\n'; }
         ImGui::SetClipboardText(all.c_str());
     }
     ImGui::SameLine();
-    ImGui::Checkbox("follow", &S.nmeaScroll);
+    ImGui::Checkbox(tr("follow"), &S.nmeaScroll);
     ImGui::SameLine();
-    ImGui::TextDisabled("the last %zu good messages", t.nmea.size());
+    ImGui::TextDisabled(tr("the last %zu good messages"), t.nmea.size());
     {   // the NMEA 0183 UDP feed (Settings > Data feeds) right here: chart programs (OpenCPN, OpenSeaMap ...) read it
         bool on = a.feeds.on[dect2::kFeedAis];
         bool ch = ImGui::Checkbox(tr("Send to chart app (UDP)"), &on);
@@ -651,9 +651,9 @@ void nmeaView(App& a) {
     }
     ImGui::BeginChild("##ais_nmea", ImVec2(0, 0), ImGuiChildFlags_Borders);
     ImGui::PushFont(a.mono, 0);
-    for (const auto& s : t.nmea) ImGui::TextUnformatted(s.c_str());
+    for (const auto& s : t.nmea) ImGui::TextUnformatted(tr(s.c_str()));
     ImGui::PopFont();
-    if (t.nmea.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("nothing decoded yet"); ImGui::PopTextWrapPos(); }
+    if (t.nmea.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("nothing decoded yet")); ImGui::PopTextWrapPos(); }
     if (S.nmeaScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.f);
     ImGui::EndChild();
 }
@@ -713,12 +713,12 @@ void list(App& a) {
 void receiver(App& a) {
     const dect2::AisTelemetry& t = a.rx.ais;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 0 ? tr("searching") : t.state == 1 ? tr("signal, no good message") : tr("decoding"));
     kv("messages", tr("%llu good, %llu failed the CRC"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("bursts", tr("%llu detected"), (unsigned long long)t.bursts);
     kv("signal", tr("%.1f dB in 48 kHz, carrier error %+.0f Hz"), t.snrDb, t.cfoHz);
-    if (t.satellite) kv("satellite mode", tr("Doppler %+.0f Hz (%+.1f Hz/s); %llu recovered, %llu after cancelling"), t.dopplerHz[0], t.dopplerRateHzS[0],
+    if (t.satellite) kv(N_("satellite mode"), tr("Doppler %+.0f Hz (%+.1f Hz/s); %llu recovered, %llu after cancelling"), t.dopplerHz[0], t.dopplerRateHzS[0],
                         (unsigned long long)t.recovered, (unsigned long long)t.cancelled);
     if (t.longRangeVessels) kv("long range", tr("%u ships sent message 27"), t.longRangeVessels);
     kv("stations", tr("%u in the table"), t.vesselCount);
@@ -726,7 +726,7 @@ void receiver(App& a) {
     ImGui::Spacing();
     channelStats(a);
     ImGui::Spacing();
-    ImGui::TextDisabled("Messages by type");
+    ImGui::TextDisabled(tr("Messages by type"));
     counters(a);
 }
 
@@ -757,13 +757,13 @@ void tick(App& a) {
 void tuner(App& a, bool& retune) { aisChannelControls(a, retune); }
 
 void decoder(App& a, bool&) {
-    ImGui::TextDisabled("SHOW"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("SHOW")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##aiskind", kKinds[kindFilter()].name)) {
         for (int i = 0; i < kNumKinds; i++) if (ImGui::Selectable(kKinds[i].name, i == kindFilter())) { kindFilter() = i; plat::prefs().setI("aisKindFilter", i); pushKindFilter(a); }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("List the stations of one kind only (their messages, alerts and sentences too). Every station is still decoded.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("List the stations of one kind only (their messages, alerts and sentences too). Every station is still decoded."));
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

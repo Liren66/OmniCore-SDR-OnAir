@@ -16,3 +16,12 @@ inline void testSetEnv(const char* name, const char* value) {
 }
 
 inline void noPace() { testSetEnv("DECT2_NOPACE", "1"); }
+
+// back to the radio's speed, for a part of a test that measures in time
+inline void realPace() {
+#ifdef _WIN32
+    _putenv_s("DECT2_NOPACE", "");   // an empty value removes the variable
+#else
+    unsetenv("DECT2_NOPACE");
+#endif
+}

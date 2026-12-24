@@ -52,8 +52,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.autoSave = plat::prefs().getB("elektroAutoSave", true);
     S.filter = std::clamp((int)plat::prefs().getI("elektroFilter", 0), 0, 2);
     S.craft = std::clamp((int)plat::prefs().getI("elektroCraft", 0), 0, 2);
@@ -65,10 +65,10 @@ bool live(const App& a) { return a.rx.standard == 81; }  // family 80 / stdMode 
 double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool isImage(const Product& p) { return p.w > 0 || (p.hdr.hasImage && (p.hdr.noaaCompression == 2 || p.hdr.noaaCompression == 5)); }
@@ -194,7 +194,7 @@ void showProduct(App& a, const Product& p) {
                           goes::compressionName(p.hdr), rows, h, segs, segsT, complete ? "" : ", receiving", errors ? ", with errors" : "");
     else snprintf(info, sizeof info, "%s, %s, %llu bytes, VC %d%s%s", goes::kindName(p.kind), goes::compressionName(p.hdr), (unsigned long long)bytes, p.vcid,
                   complete ? "" : ", receiving", errors ? ", with errors" : "");
-    ImGui::TextDisabled("%s", info);
+    ImGui::TextDisabled("%s", tr(info));
     ImGui::PopTextWrapPos();
     if (isImage(p)) {
         upload(p);
@@ -213,7 +213,7 @@ void showProduct(App& a, const Product& p) {
     if (txt.empty()) { ImGui::TextDisabled("%s", complete ? "no text in this product (it can still be saved)" : "receiving"); return; }
     for (char& c : txt) if (c == '\r') c = ' '; else if ((unsigned char)c < 32 && c != '\n' && c != '\t') c = '.';
     ImGui::BeginChild("##eltxt", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(txt.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(txt.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::EndChild();
 }
 
@@ -227,11 +227,11 @@ void ggakTab(App& a) {
     static bool logging = false;
     if (ImGui::Checkbox(tr("Log every frame to a file"), &logging)) a.engine.elektro().ggak().setLogFile(logging ? plat::dataDir() + "/elektro_ggak.csv" : std::string());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("elektro_ggak.csv in the data folder: the time and the bytes of every frame, to work out the format from."));
-    if (t.magOk) ImGui::Text("B  %.0f  %.0f  %.0f nT   |B| %.0f nT  (first int16 triple after the header; unverified mapping)", t.bx, t.by, t.bz, t.bmag);
+    if (t.magOk) ImGui::Text(tr("B  %.0f  %.0f  %.0f nT   |B| %.0f nT  (first int16 triple after the header; unverified mapping)"), t.bx, t.by, t.bz, t.bmag);
     if (!ImGui::BeginTable("##ggakf", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
-    ImGui::TableSetupColumn("Marker");
+    ImGui::TableSetupColumn(tr("Marker"));
     ImGui::TableSetupColumn("Sub");
-    ImGui::TableSetupColumn("Timestamp");
+    ImGui::TableSetupColumn(tr("Timestamp"));
     ImGui::TableSetupColumn("CRC");
     ImGui::TableSetupColumn("B (nT)");
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -258,17 +258,17 @@ void tab(App& a) {
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##elf", &S.filter, kFilters, 3)) { plat::prefs().setI("elektroFilter", S.filter); plat::prefs().flush(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Newest", &S.follow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the newest image as it arrives (choosing a product in the list turns this off)");
+    ImGui::Checkbox(tr("Newest"), &S.follow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the newest image as it arrives (choosing a product in the list turns this off)"));
     flowNext(8 * gUi);
     auto sel = on ? selected(t) : nullptr;
-    if (ImGui::Button("Save") && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The product shown, into <data folder>/elektro/: images as PNG, pictures and ZIP files as they came, text as .txt");
+    if (ImGui::Button(tr("Save")) && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The product shown, into <data folder>/elektro/: images as PNG, pictures and ZIP files as they came, text as .txt"));
     flowNext(5 * gUi);
-    if (ImGui::Checkbox("Save automatically", &S.autoSave)) { plat::prefs().setB("elektroAutoSave", S.autoSave); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every product once it is complete, into <data folder>/elektro/");
+    if (ImGui::Checkbox(tr("Save automatically"), &S.autoSave)) { plat::prefs().setB("elektroAutoSave", S.autoSave); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every product once it is complete, into <data folder>/elektro/"));
     flowNext(5 * gUi);
-    if (ImGui::Button("Clear")) { a.engine.elektro().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
+    if (ImGui::Button(tr("Clear"))) { a.engine.elektro().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
     flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     if (!sel) {
@@ -287,18 +287,18 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     if (dect2::elektroIsGgak(S.link)) {
         const dect2::GgakTelemetry& t = a.rx.elektro.ggak;
-        if (t.frames.empty()) { ImGui::TextDisabled("no GGAK frames yet"); return; }
+        if (t.frames.empty()) { ImGui::TextDisabled(tr("no GGAK frames yet")); return; }
         for (const auto& f : t.frames) {
             ImGui::Text("m%d/%d %s", f.marker, f.sub, f.crcOk ? "crc" : "bad");
         }
         return;
     }
     const GoesTelemetry& t = a.rx.elektro.hrit;
-    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no products yet"); ImGui::PopTextWrapPos(); return; }
+    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no products yet")); ImGui::PopTextWrapPos(); return; }
     if (!ImGui::BeginTable("##ell", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
-    ImGui::TableSetupColumn("Product", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kind");
-    ImGui::TableSetupColumn("Done");
+    ImGui::TableSetupColumn(tr("Product"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Kind"));
+    ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableHeadersRow();
     const auto cur = selected(t);
@@ -310,7 +310,7 @@ void list(App& a) {
         ImGui::TableNextColumn();
         ImGui::PushID((int)p->id);
         if (ImGui::Selectable(p->name.c_str(), cur && cur->id == p->id, ImGuiSelectableFlags_SpanAllColumns)) { S.selId = p->id; S.follow = false; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nvirtual channel %d, APID %d, %s", p->name.c_str(), p->vcid, p->apid, goes::compressionName(p->hdr));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nvirtual channel %d, APID %d, %s"), p->name.c_str(), p->vcid, p->apid, goes::compressionName(p->hdr));
         ImGui::PopID();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", goes::kindName(p->kind));
         ImGui::TableNextColumn();
@@ -330,11 +330,11 @@ void receiver(App& a) {
         kvRow(a, "link", "GGAK PCM/PM 5 ksym/s, 1693 MHz (receive only)");
         kvRow(a, "carrier", "offset %+.2f kHz, %s, lock %.2f, Es/N0 %.1f dB", t.cfoHz / 1e3, t.carrierLock ? "locked" : "searching", t.lockMetric, t.snrDb);
         kvRow(a, "frames", "%llu good CRC, %llu bad, last marker %d / sub %d", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.lastMarker, t.lastSub);
-        kvRow(a, "timestamp", "%llu", (unsigned long long)t.lastTimestamp);
-        if (t.magOk) kvRow(a, "B (unverified)", "%.0f  %.0f  %.0f nT, |B| %.0f nT", t.bx, t.by, t.bz, t.bmag);
+        kvRow(a, N_("timestamp"), "%llu", (unsigned long long)t.lastTimestamp);
+        if (t.magOk) kvRow(a, N_("B (unverified)"), "%.0f  %.0f  %.0f nT, |B| %.0f nT", t.bx, t.by, t.bz, t.bmag);
         kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
         if (!t.log.empty()) {
-            ImGui::Spacing(); ImGui::TextDisabled("Log");
+            ImGui::Spacing(); ImGui::TextDisabled(tr("Log"));
             ImGui::PushFont(a.mono, 0);
             for (size_t i = 0; i < t.log.size() && i < 20; i++) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.log[i].c_str()); ImGui::PopTextWrapPos(); }
             ImGui::PopFont();
@@ -348,7 +348,7 @@ void receiver(App& a) {
     kvRow(a, "carrier", "offset %+.2f kHz, %s, lock %.2f, Es/N0 %.1f dB", t.cfoHz / 1e3, t.carrierLock ? "locked" : "searching", t.lockMetric, t.snrDb);
     const double want = dect2::elektroSymbolRate(e.link);
     kvRow(a, "symbol clock", "%.1f ksym/s (%+.0f ppm)", t.symbolRate / 1e3, (t.symbolRate / want - 1) * 1e6);
-    kvRow(a, "code", "K = 7, r = 1/2, second output %s", t.invertedG2 ? "inverted (CCSDS)" : "plain");
+    kvRow(a, N_("code"), "K = 7, r = 1/2, second output %s", t.invertedG2 ? "inverted (CCSDS)" : "plain");
     kvRow(a, "frames", "%llu good, %llu failed RS, %llu bytes corrected (%.3f%% now)%s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad,
           (unsigned long long)t.rsCorrected, t.rsByteErrors * 100, t.frameLock ? ", in sync" : "");
     if (t.scid >= 0) kvRow(a, "VCDU", "spacecraft %d, %llu VCDUs, %llu fill, %llu gaps", t.scid, (unsigned long long)t.vcdus, (unsigned long long)t.fillVcdus, (unsigned long long)t.vcduGaps);
@@ -382,7 +382,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : e.hrit.state >= 3 ? 1 : e.hrit.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::elektroSummary(e).c_str()); ImGui::PopFont();
 }
 
@@ -418,7 +418,7 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Satellite");
+    ImGui::TextDisabled(tr("Satellite"));
     sameLineIf(90 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(220 * gUi);
     if (ImGui::Combo("##elcraft", &S.craft, kCraft, 3)) {
@@ -426,24 +426,24 @@ void tuner(App& a, bool& retune) {
         a.engine.elektro().setCraft(S.craft); S.appliedCraft = S.craft;
         tuneFreq(a, dect2::elektroCraftMhz(S.craft)); retune = true;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Elektro-L N3 at 76°E, N4 at 165.8°E, N5 at 14.5°W. All three send L-band HRIT around 1691 MHz.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Elektro-L N3 at 76°E, N4 at 165.8°E, N5 at 14.5°W. All three send L-band HRIT around 1691 MHz."));
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Link");
+    ImGui::TextDisabled(tr("Link"));
     sameLineIf(90 * gUi, 5 * gUi);
     ImGui::SetNextItemWidth(180 * gUi);
     if (ImGui::Combo("##ellink", &S.link, kLink, 7)) {
         plat::prefs().setI("elektroLink", S.link); plat::prefs().flush();
         a.engine.elektro().setLink(S.link); S.appliedLink = S.link;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("HRIT 665.4 ksym/s is the usual Elektro-L L-band broadcast. LRIT is slower (64 or 128 ksym/s), sometimes on 1693 MHz.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("HRIT 665.4 ksym/s is the usual Elektro-L L-band broadcast. LRIT is slower (64 or 128 ksym/s), sometimes on 1693 MHz."));
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     if (ImGui::Button("1691 MHz")) { tuneFreq(a, 1691.0); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("L-band HRIT (and often LRIT). Point a dish with an LNA at the satellite; receive only, nothing is transmitted.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("L-band HRIT (and often LRIT). Point a dish with an LNA at the satellite; receive only, nothing is transmitted."));
     flowNext(8 * gUi);
     if (ImGui::Button("1693 MHz")) { tuneFreq(a, 1693.0); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Alternate LRIT listing for some Elektro-L spacecraft.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Alternate LRIT listing for some Elektro-L spacecraft."));
     flowEnd();
 }
 

@@ -229,28 +229,23 @@ void drawHeadroomBar(App& a, float w) {
         ImGui::SameLine(0, 6 * gUi);
         return;
     }
-    const float h = ImGui::GetFrameHeight() * 0.62f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##aghb", ImVec2(w, ImGui::GetFrameHeight()));
     const bool hov = ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float y0 = p.y + (ImGui::GetFrameHeight() - h) * 0.5f;
-    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
     // level: full scale at the right; 0..48 dB below it
     const double tgt = s.set.v2 ? s.c.target().minHeadroomDb : s.c.headroomTarget();   // v2: the headroom floor
     const double head = m.valid ? std::max(0.0, std::min(48.0, m.headroomDb)) : 48;
-    const float fill = (float)(1.0 - head / 48.0);
-    const ImVec4 col = m.clipping ? pal::badRed() : head < tgt - 3 ? pal::warnAmber() : head > tgt + 18 ? ImVec4(0.45f, 0.6f, 0.85f, 1) : pal::okGreen();
-    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w * fill, y0 + h), ImGui::ColorConvertFloat4ToU32(col), 3);
-    // the target mark
-    const float tx = p.x + w * (float)(1.0 - std::min(48.0, tgt) / 48.0);
-    dl->AddLine(ImVec2(tx, y0 - 2), ImVec2(tx, y0 + h + 2), ImGui::GetColorU32(ImGuiCol_Text), 1.5f);
-    // the clip lamp, held for 2 s
-    if (m.clipping) s.lastClipAt = ImGui::GetTime();
-    const bool lamp = ImGui::GetTime() - s.lastClipAt < 2.0;
-    const float r = h * 0.45f;
-    dl->AddCircleFilled(ImVec2(p.x + w + r + 4, y0 + h * 0.5f), r, lamp ? ImGui::ColorConvertFloat4ToU32(pal::badRed()) : ImGui::GetColorU32(ImGuiCol_FrameBg));
-    ImGui::SameLine(0, 2 * r + 8);
+    auto at = [](double headroomDb) { return (float)(1.0 - std::max(0.0, std::min(48.0, headroomDb)) / 48.0); };
+    kit::LevelSpec sp;
+    sp.dim = !m.valid;
+    sp.warnAt = at(tgt - 3); sp.errorAt = at(1);
+    sp.mark = at(tgt); sp.markColour = kit::tokens().text;   // the target
+    if (head > tgt + 18) sp.lowAt = 1.f;                     // far too little gain
+    sp.clip = m.clipping;                                    // the red end stays for 2 s
+    sp.ticks = 8;
+    const float h = std::floor(kit::px(9));
+    kit::levelBar(ImGui::GetWindowDrawList(), ImGui::GetID("##aghb"), ImVec2(p.x, p.y + std::floor((ImGui::GetFrameHeight() - h) * 0.5f)), ImVec2(w, h), at(head), sp);
+    ImGui::SameLine(0, kit::px(8));
     if (hov) {
         ImGui::BeginTooltip();
         ImGui::Text(tr("ADC headroom %.1f dB (target %.0f dB): the robust peak is that far below full scale"), m.headroomDb, tgt);
@@ -353,7 +348,7 @@ void advancedPopup(App& a, bool running) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Measured from the signal itself, never the wanted channel: the DC spike and the IQ mirror image are skipped in the modes they would harm, and a spur inside the channel is cut only when it stays at the same place of the baseband after a retune (a real signal moves with the tuner)."));
         const int lines = a.engine.spurNotchLines();
-        if (a.engine.spurNotch() && lines > 0) { char b[96]; snprintf(b, sizeof b, tr("%d spur(s) cut"), lines); ImGui::SameLine(); ImGui::TextDisabled("%s", b); }
+        if (a.engine.spurNotch() && lines > 0) { char b[96]; snprintf(b, sizeof b, tr("%d spur(s) cut"), lines); ImGui::SameLine(); ImGui::TextDisabled("%s", tr(b)); }
     }
     ImGui::Spacing();
     notchPanel(a);
@@ -639,7 +634,7 @@ bool manualStageControls(App& a, bool vertical) {
             if (st.steps.size() > 40) tip += " ...";
             tip += "\n";
             tip += tr("Set by hand it replaces what the overall gain gives this stage. Touching it turns Auto gain off.");
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::PopID();
     }

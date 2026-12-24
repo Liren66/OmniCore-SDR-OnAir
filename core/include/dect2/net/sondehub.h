@@ -20,7 +20,7 @@
 // tracker once enough flights per sonde type have been checked. The validation log (setLogPath, or ONAIR_SONDEHUB_LOG=<file>) writes every
 // telemetry object exactly as it is submitted, one JSON per line (wiki "Sonde Telemetry Validation"). The datetime is the sonde's own time as
 // sent (GPS time for an RS41, ref_datetime "GPS"), never converted to UTC by us. ONAIR_SONDEHUB=0 switches it off (tests).
-// Off until the user ticks it; nothing is connected or sent otherwise. software_name is "OnAir", software_version the OnAir version.
+// Off until the user ticks it; nothing is connected or sent otherwise. software_name is "OnAir-SDR" (since 5.6, as SondeHub asked in #526), software_version the OnAir version.
 #pragma once
 #include "dect2/net/sonde_upload.h"
 #include "dect2/sonde/sonde_tel.h"
@@ -49,7 +49,7 @@ struct SondeHubConfig {
 struct SondeHubStation { bool set = false; double lat = 0, lon = 0, altM = 0; bool live = false; };   // live: from a GPS right now
 
 namespace sondehub {
-constexpr const char* kSoftwareName = "OnAir";
+constexpr const char* kSoftwareName = "OnAir-SDR";
 const char* softwareVersion();        // ONAIR_VERSION
 std::string userAgent();
 bool allowed();                       // true, unless ONAIR_SONDEHUB=0

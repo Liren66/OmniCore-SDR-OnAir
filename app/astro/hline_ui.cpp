@@ -361,14 +361,14 @@ void calTab(App&, const HlineIn& in) {
     ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat(tr("hot K"), &H.tHot, 0, 0, "%.0f"); ImGui::SameLine();
     ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat(tr("cold K"), &H.tCold, 0, 0, "%.0f");
     auto meanPow = [&]() { double s = 0; if (in.on && !in.on->empty()) { const int n = (int)in.on->size(); for (int i = n / 4; i < n - n / 4; i++) s += (*in.on)[(size_t)i]; s /= (n - 2 * (n / 4)); } return s; };
-    if (ImGui::Button(tr("Capture hot"))) { H.pHot = meanPow(); say("hot load captured"); }
+    if (ImGui::Button(tr("Capture hot"))) { H.pHot = meanPow(); say(N_("hot load captured")); }
     ImGui::SameLine();
-    if (ImGui::Button(tr("Capture cold"))) { H.pCold = meanPow(); say("cold load captured"); }
+    if (ImGui::Button(tr("Capture cold"))) { H.pCold = meanPow(); say(N_("cold load captured")); }
     ImGui::SameLine();
     if (ImGui::Button(tr("Compute"))) {
         H.yf = hl::yFactor(H.pHot, H.pCold, H.tHot, H.tCold);
         if (H.yf.ok) { H.tsys = (float)hl::tsysFromTrx(H.yf.trx, H.sky); save(); say("Y-factor " + std::to_string(H.yf.y) + ", Trx " + std::to_string(H.yf.trx) + " K, Tsys " + std::to_string(H.tsys) + " K"); }
-        else say("Y-factor failed: the hot power must exceed the cold power");
+        else say(N_("Y-factor failed: the hot power must exceed the cold power"));
     }
     if (H.yf.ok) ImGui::Text(tr("Y = %.3f   receiver %.1f K   Tsys %.1f K"), H.yf.y, H.yf.trx, H.tsys);
     ImGui::Separator();

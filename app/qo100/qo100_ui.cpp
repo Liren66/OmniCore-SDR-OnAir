@@ -147,7 +147,7 @@ struct State {
 };
 State S;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 bool live(const App& a) { return a.rx.standard == 54; }   // the engine reports its standard code minus one
 const dect2::Qo100Telemetry& T(const App& a) { return a.rx.qo100; }
 
@@ -160,8 +160,8 @@ double loHz() { return dect2::lnbCorrectedLoHz(nominalLoHz(), S.lnbPpm); }
 std::string mhz(double hz, int dec = 3) { char b[40]; snprintf(b, sizeof b, "%.*f MHz", dec, hz / 1e6); return b; }
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     int n = 0; q::loPresets(n);
     S.loPreset = (int)std::clamp(p.getI("qo100LoPreset", 0), 0L, (long)n);
@@ -222,31 +222,31 @@ void lnbCalSection(const App& a) {
         if (now - S.calLastT >= 10.0) { S.calLastT = now; S.drift.add(now, S.lnbPpm + t.lnbErrPpm); }
     }
     ImGui::TextDisabled("%s", "LNB calibration (WIP)");
-    tip("Enter the beacon's known frequency and the IF peak measured on it (fine FFT peak). Apply stores the LNB error and corrects the LO for QO-100 tuning and presets.");
+    tip(N_("Enter the beacon's known frequency and the IF peak measured on it (fine FFT peak). Apply stores the LNB error and corrects the LO for QO-100 tuning and presets."));
     flowNext(16 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
     if (ImGui::InputDouble("##calbeacon", &S.calBeaconMhz, 0, 0, "%.3f MHz")) { S.calBeaconMhz = std::clamp(S.calBeaconMhz, 10000.0, 12750.0); save(); }
-    tip("The beacon's known frequency at the feed (QO-100 beacons: 10489.500 and 10490.000 MHz)");
+    tip(N_("The beacon's known frequency at the feed (QO-100 beacons: 10489.500 and 10490.000 MHz)"));
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
     ImGui::InputDouble("##calif", &S.calIfMhz, 0, 0, "%.4f MHz");
-    tip("The beacon's IF peak as the radio shows it (fine FFT peak with parabolic interpolation)");
+    tip(N_("The beacon's IF peak as the radio shows it (fine FFT peak with parabolic interpolation)"));
     flowNext(10 * gUi);
     if (S.calIfMhz > 0) {
         const double nominal = nominalLoHz();
         const dect2::LnbError e = dect2::lnbErrorFromBeacon(S.calBeaconMhz * 1e6, nominal, S.calIfMhz * 1e6, q::invertedLo(nominal));
-        ImGui::Text("Offset %+.1f Hz (%+.3f ppm)", e.hz, e.ppm);
+        ImGui::Text(tr("Offset %+.1f Hz (%+.3f ppm)"), e.hz, e.ppm);
         ImGui::SameLine();
-        if (ImGui::Button("Apply")) { S.lnbPpm = e.ppm; save(); }
-        tip("Stores this LNB error and sets the LO to nominal x (1 + error) for QO-100 tuning and its presets");
+        if (ImGui::Button(tr("Apply"))) { S.lnbPpm = e.ppm; save(); }
+        tip(N_("Stores this LNB error and sets the LO to nominal x (1 + error) for QO-100 tuning and its presets"));
     } else ImGui::TextDisabled("%s", "Enter the measured beacon IF");
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Applied %+.3f ppm", S.lnbPpm);
+    ImGui::TextDisabled(tr("Applied %+.3f ppm"), S.lnbPpm);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear")) { S.lnbPpm = 0; save(); }
+    if (ImGui::SmallButton(tr("Clear"))) { S.lnbPpm = 0; save(); }
     if (S.drift.valid()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("drift %+.4f ppm/h (%d samples)", S.drift.ppmPerHour(), S.drift.samples());
+        ImGui::TextDisabled(tr("drift %+.4f ppm/h (%d samples)"), S.drift.ppmPerHour(), S.drift.samples());
     }
 }
 
@@ -260,16 +260,16 @@ void strip(App& a) {
         for (int i = 0; i <= n; i++) if (ImGui::Selectable(i < n ? pr[i].name : "Custom", S.loPreset == i)) { S.loPreset = i; save(); }
         ImGui::EndCombo();
     }
-    tip("The LNB's local oscillator: 9750 MHz for a standard (Bullseye, Octagon) Ku LNB; an LO above 10489.5 MHz mirrors the spectrum (the tool turns it back)");
+    tip(N_("The LNB's local oscillator: 9750 MHz for a standard (Bullseye, Octagon) Ku LNB; an LO above 10489.5 MHz mirrors the spectrum (the tool turns it back)"));
     if (S.loPreset >= n) {
         flowNext(4 * gUi);
         ImGui::SetNextItemWidth(100 * gUi);
         if (ImGui::InputDouble("##qolocus", &S.customLoMhz, 0, 0, "%.3f MHz", ImGuiInputTextFlags_EnterReturnsTrue)) { S.customLoMhz = std::clamp(S.customLoMhz, 1.0, 20000.0); save(); }
-        tip("The oscillator frequency of your LNB or converter");
+        tip(N_("The oscillator frequency of your LNB or converter"));
     }
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Auto frequency correction", &S.autoCorr)) save();
-    tip("On: the LNB's frequency error is measured on the CW beacons and every frequency shown is corrected by it.\nOff: no correction (for a GPS-locked LNB). The beacons are still measured and the error is shown.");
+    if (ImGui::Checkbox(tr("Auto frequency correction"), &S.autoCorr)) save();
+    tip(N_("On: the LNB's frequency error is measured on the CW beacons and every frequency shown is corrected by it.\nOff: no correction (for a GPS-locked LNB). The beacons are still measured and the error is shown."));
     flowNext(10 * gUi);
     {
         const char* names[3] = {tr("Spectrum detail: normal"), tr("Spectrum detail: fine"), tr("Spectrum detail: finest")};
@@ -288,16 +288,16 @@ void strip(App& a) {
     double i0 = q::ifOf(q::kDownLoHz, lo), i1 = q::ifOf(q::kDownHiHz, lo);
     if (i0 > i1) std::swap(i0, i1);
     flowNext(10 * gUi);
-    ImGui::TextDisabled("downlink 10489.500 - 10500.000 MHz = IF %.3f - %.3f MHz%s", i0 / 1e6, i1 / 1e6, q::invertedLo(lo) ? " (inverted)" : "");
+    ImGui::TextDisabled(tr("downlink 10489.500 - 10500.000 MHz = IF %.3f - %.3f MHz%s"), i0 / 1e6, i1 / 1e6, q::invertedLo(lo) ? " (inverted)" : "");
     flowBreak();
-    if (ImGui::Button("Whole downlink")) tuneRf(a, q::kWholeCentreHz);
-    tip("Tune the radio to 10494.0 MHz (both beacons and the DATV channels): needs 10 Msps");
+    if (ImGui::Button(tr("Whole downlink"))) tuneRf(a, q::kWholeCentreHz);
+    tip(N_("Tune the radio to 10494.0 MHz (both beacons and the DATV channels): needs 10 Msps"));
     flowNext(6 * gUi);
-    if (ImGui::Button("Narrowband only")) tuneRf(a, q::kNarrowCentreHz);
-    tip("Tune the radio to 10490.1 MHz: the narrowband transponder and its beacons, 2 Msps is enough");
+    if (ImGui::Button(tr("Narrowband only"))) tuneRf(a, q::kNarrowCentreHz);
+    tip(N_("Tune the radio to 10490.1 MHz: the narrowband transponder and its beacons, 2 Msps is enough"));
     flowNext(10 * gUi);
     const double radioRf = q::rfOf(a.tune.centerHz, lo);
-    ImGui::TextDisabled("radio %.3f MHz = %s", a.tune.centerHz / 1e6, mhz(radioRf).c_str());
+    ImGui::TextDisabled(tr("radio %.3f MHz = %s"), a.tune.centerHz / 1e6, mhz(radioRf).c_str());
     flowNext(10 * gUi);
     sampleRateControl(a);
     flowEnd();
@@ -309,15 +309,15 @@ void lockLine(const App& a) {
     const int st = live(a) ? t.state : -1;
     lamp("Beacons", st == 2 ? 1 : st == 3 ? 2 : st == 1 ? 3 : 0, (int)Ic::Lock); flowNext(10 * gUi);
     if (!live(a)) ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "Start the receiver to lock onto the beacons");
-    else if (st == 0) ImGui::TextColored(pal::warnAmber(), "the narrowband transponder is outside the radio's band: tune to it (Narrowband only) or raise the sample rate");
-    else if (!t.corrValid) ImGui::TextDisabled("searching for the CW beacons (10489.500 and 10490.000 MHz)");
+    else if (st == 0) ImGui::TextColored(pal::warnAmber(), tr("the narrowband transponder is outside the radio's band: tune to it (Narrowband only) or raise the sample rate"));
+    else if (!t.corrValid) ImGui::TextDisabled(tr("searching for the CW beacons (10489.500 and 10490.000 MHz)"));
     else {
-        ImGui::Text("LNB error %+.3f kHz (%+.3f ppm)%s", t.lnbErrHz / 1e3, t.lnbErrPpm, t.corrApplied ? "" : ", not applied");
-        tip("The LNB's oscillator is this far from nominal (and the radio's own error with it): measured on the CW beacons, every frequency here is corrected by it");
+        ImGui::Text(tr("LNB error %+.3f kHz (%+.3f ppm)%s"), t.lnbErrHz / 1e3, t.lnbErrPpm, t.corrApplied ? "" : ", not applied");
+        tip(N_("The LNB's oscillator is this far from nominal (and the radio's own error with it): measured on the CW beacons, every frequency here is corrected by it"));
         flowNext(10 * gUi);
-        if (t.driftValid) ImGui::Text("drift %+.0f Hz/min", t.driftHzPerMin); else ImGui::TextDisabled("drift: measuring");
+        if (t.driftValid) ImGui::Text(tr("drift %+.0f Hz/min"), t.driftHzPerMin); else ImGui::TextDisabled(tr("drift: measuring"));
         flowNext(10 * gUi);
-        ImGui::TextDisabled("%s, %llu measurements", st == 2 ? "locked" : "held (beacons lost)", (unsigned long long)t.measurements);
+        ImGui::TextDisabled(tr("%s, %llu measurements"), st == 2 ? "locked" : "held (beacons lost)", (unsigned long long)t.measurements);
         for (int i = 0; i < 3; i++) {
             flowNext(10 * gUi);
             static const char* const kN[] = {"low CW", "PSK", "high CW"};
@@ -438,18 +438,18 @@ void wideView(App& a, float h) {
     }
     ImGui::SameLine();
     ImGui::BeginChild("##qodatv", ImVec2(tw, h), false);
-    if (!on) ImGui::TextDisabled("no spectrum yet");
-    else if (!t.wbOk) ImGui::TextDisabled("the wideband transponder (10491 - 10499 MHz) is outside the radio's band: Whole downlink, 10 Msps");
-    else if (t.datv.empty()) ImGui::TextDisabled("no DATV carrier seen");
+    if (!on) ImGui::TextDisabled(tr("no spectrum yet"));
+    else if (!t.wbOk) ImGui::TextDisabled(tr("the wideband transponder (10491 - 10499 MHz) is outside the radio's band: Whole downlink, 10 Msps"));
+    else if (t.datv.empty()) ImGui::TextDisabled(tr("no DATV carrier seen"));
     else if (ImGui::BeginTable("##qodt", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Downlink"); ImGui::TableSetupColumn("Symbol rate"); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn("Quality"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn(tr("Downlink")); ImGui::TableSetupColumn(tr("Symbol rate")); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn(tr("Quality")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         int i = 0;
         for (const auto& d : t.datv) {
             ImGui::PushID(i++);
             ImGui::TableNextRow(); ImGui::TableNextColumn();
             ImGui::Text("%.3f%s", d.rfHz / 1e6, d.beacon ? " beacon" : "");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("downlink %s, at the radio %s%s\n-3 dB width %.0f kHz", mhz(d.rfHz).c_str(), mhz(d.ifHz).c_str(), t.inverted ? " (inverted spectrum)" : "", d.bw3Hz / 1e3);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("downlink %s, at the radio %s%s\n-3 dB width %.0f kHz"), mhz(d.rfHz).c_str(), mhz(d.ifHz).c_str(), t.inverted ? " (inverted spectrum)" : "", d.bw3Hz / 1e3);
             ImGui::TableNextColumn(); ImGui::Text("%.0f ks/s", d.symRate / 1e3);
             {   // the carrier being decoded reports its own Es/N0 (the demodulator's); the others are estimated from the spectrum
                 const bool cur = decodingCarrier(a, d);
@@ -459,17 +459,17 @@ void wideView(App& a, float h) {
                 ImGui::TableNextColumn();
                 ImGui::TextColored(dq == q::kDatvGood || dq == q::kDatvLocked ? pal::okGreen() : dq == q::kDatvNone ? pal::grey() : pal::warnAmber(),
                                    "%s", q::datvQualityName(dq));
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Es/N0 %.1f dB, %+.1f dB over what DVB-S2 QPSK 1/2 needs (about %.0f dB)%s", es, q::datvMarginDb(es), q::kDatvThresholdDb,
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Es/N0 %.1f dB, %+.1f dB over what DVB-S2 QPSK 1/2 needs (about %.0f dB)%s"), es, q::datvMarginDb(es), q::kDatvThresholdDb,
                                                               cur ? "" : "\nestimated from the spectrum; decode the carrier for the demodulator's own reading");
             }
             ImGui::TableNextColumn();
             if (d.looksDvbs) {
                 const bool cur = decodingCarrier(a, d);
                 if (cur) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.45f));
-                if (ImGui::SmallButton("Decode with DVB-S/S2")) decodeBelow(a, d);
+                if (ImGui::SmallButton(tr("Decode with DVB-S/S2"))) decodeBelow(a, d);
                 if (cur) ImGui::PopStyleColor();
-                tip("Decode this carrier with DVB-S/S2 at its frequency and symbol rate: its picture and status appear below, "
-                    "the spectrum and the beacons stay live (the radio keeps its tuning)");
+                tip(N_("Decode this carrier with DVB-S/S2 at its frequency and symbol rate: its picture and status appear below, "
+                    "the spectrum and the beacons stay live (the radio keeps its tuning)"));
             } else ImGui::TextDisabled("-");
             ImGui::PopID();
         }
@@ -481,7 +481,7 @@ void wideView(App& a, float h) {
         const std::string now = resexp::stamp();
         for (const auto& d : t.datv) x.add({now, resexp::num(d.rfHz, 0), "QO-100", d.beacon ? "yes" : "no", resexp::num(d.symRate, 0), resexp::num(d.snrDb, 1), resexp::num(d.bw3Hz, 0), d.looksDvbs ? "yes" : "no"});
         resexp::saveButton(x, "qo100", note, "svqo");
-        if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+        if (!note.empty()) ImGui::TextDisabled("%s", tr(note.c_str()));
     }
     ImGui::EndChild();
 }
@@ -497,8 +497,8 @@ void decodePanel(App& a, float h) {
     flowNext(6 * gUi);
     ImGui::Text("%.3f MHz  %.0f ks/s", c.rfHz / 1e6, std::round(c.symRate / 1e3));
     flowNext(10 * gUi);
-    const bool close = ImGui::SmallButton("Close");
-    tip("Stop decoding this carrier");
+    const bool close = ImGui::SmallButton(tr("Close"));
+    tip(N_("Stop decoding this carrier"));
     flowEnd();
     if (close) { closeDecode(a); ImGui::EndChild(); return; }
     if (!asked) {
@@ -539,17 +539,17 @@ void decodePanel(App& a, float h) {
             if (sv.id == pl.selected()) pl.select(-1); else { pl.select(sv.id); pl.setVolume(a.volume); }
             S.autoPlay = false;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s%s\nclick: play or stop", sv.provider.c_str(), sv.provider.empty() ? "" : "\n", sv.scrambled ? "scrambled" : sv.caState == CaState::CaFlagClear ? "CA flag set, stream clear" : "free to air");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s%s%s\nclick: play or stop"), sv.provider.c_str(), sv.provider.empty() ? "" : "\n", sv.scrambled ? "scrambled" : sv.caState == CaState::CaFlagClear ? "CA flag set, stream clear" : "free to air");
     }
     if (pl.selected() >= 0) {
         if (ps.hasVideo) ImGui::TextDisabled("%s  %dx%d  %.1f fps", ps.videoCodec.c_str(), ps.width, ps.height, ps.fps);
-        if (ps.hasAudio) { const std::string dl = dolbytext::line(ps); if (dl.empty()) ImGui::TextDisabled("%s  %d ch", ps.audioCodec.c_str(), ps.audioChannels); else ImGui::TextDisabled("%s", dl.c_str()); }
-        ImGui::TextDisabled("%llu pictures shown, %llu errors", (unsigned long long)ps.shown, (unsigned long long)ps.errors);
+        if (ps.hasAudio) { const std::string dl = dolbytext::line(ps); if (dl.empty()) ImGui::TextDisabled(tr("%s  %d ch"), ps.audioCodec.c_str(), ps.audioChannels); else ImGui::TextDisabled("%s", tr(dl.c_str())); }
+        ImGui::TextDisabled(tr("%llu pictures shown, %llu errors"), (unsigned long long)ps.shown, (unsigned long long)ps.errors);
     }
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##qodsv", ImVec2(0, bodyH), ImGuiChildFlags_Borders);
-    if (pl.selected() < 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Pick a service to play it."); ImGui::PopTextWrapPos(); }
+    if (pl.selected() < 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Pick a service to play it.")); ImGui::PopTextWrapPos(); }
     else if (!ps.videoNote.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", ps.videoNote.c_str()); ImGui::PopTextWrapPos(); }
     else if (!a.video.has()) ImGui::TextDisabled("%s", ps.hasAudio && !ps.hasVideo ? "audio only" : ps.status.c_str());
     else a.video.draw(ImGui::GetContentRegionAvail());
@@ -559,7 +559,7 @@ void decodePanel(App& a, float h) {
 
 void driftView(App& a, float h) {
     const auto& t = T(a);
-    if (!live(a) || t.histT.empty()) { ImGui::TextDisabled("no measurement yet: the history starts when the beacons lock"); return; }
+    if (!live(a) || t.histT.empty()) { ImGui::TextDisabled(tr("no measurement yet: the history starts when the beacons lock")); return; }
     std::vector<double> xs(t.histT.begin(), t.histT.end()), ys(t.histErr.size());
     for (size_t i = 0; i < ys.size(); i++) ys[i] = t.histErr[i] / 1e3;
     auto mm = std::minmax_element(ys.begin(), ys.end());
@@ -631,7 +631,7 @@ void autoView(App& a, float h) {
     ImGui::TextDisabled(tr("%zu channels, %d dropped"), ad.slots.size(), ad.dropped);
     flowEnd();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("Start the receiver")); return; }
-    if (!t.nbOk) { ImGui::TextColored(pal::warnAmber(), "the narrowband transponder is outside the radio's band: tune to it (Narrowband only) or raise the sample rate"); return; }
+    if (!t.nbOk) { ImGui::TextColored(pal::warnAmber(), tr("the narrowband transponder is outside the radio's band: tune to it (Narrowband only) or raise the sample rate")); return; }
 
     const float sp = ImGui::GetStyle().ItemSpacing.x;
     const float lw = std::min((ImGui::GetContentRegionAvail().x - sp) * 0.46f, 560 * gUi);
@@ -698,7 +698,7 @@ void autoView(App& a, float h) {
         std::string tail = x.text.size() > 240 ? x.text.substr(x.text.size() - 240) : x.text;
         for (char& c : tail) if (c == '\n' || c == '\r') c = ' ';
         ImGui::TextColored(pal::accent(), "%s %.4f", dect2::qo100DecoderName(x.kind), x.rfHz / 1e6);
-        ImGui::SameLine(); ImGui::TextWrapped("%s", tail.c_str());
+        ImGui::SameLine(); ImGui::TextWrapped("%s", tr(tail.c_str()));
     }
     ImGui::EndChild();
     // SSTV pictures
@@ -791,19 +791,19 @@ void convView(App& a, float h) {
 void listenRow(App& a) {
     listenControls(a, S.listen, "qo100Listen", "qo100", "Play the upper sideband, 300 - 3000 Hz above the dial (corrected frequency), on the sound card");
     flowNext(10 * gUi);
-    ImGui::TextDisabled("dial"); flowNext(4 * gUi);
+    ImGui::TextDisabled(tr("dial")); flowNext(4 * gUi);
     ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::InputTextWithHint("##qodial", mhz(S.dialHz, 6).c_str(), S.dialBuf, sizeof S.dialBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
         double hz;
         if (dect2::specx::parseFreq(S.dialBuf, hz)) { if (hz < 1e9) hz += 10e9; setDial(hz); }   // "489.6M" means 10489.6 MHz
         S.dialBuf[0] = 0;
     }
-    tip("The USB dial (suppressed carrier) on the downlink: 10489.6M, or click the spectrum");
+    tip(N_("The USB dial (suppressed carrier) on the downlink: 10489.6M, or click the spectrum"));
     flowNext(4 * gUi);
     if (ImGui::SmallButton("-100")) setDial(S.dialHz - 100);
     flowNext(2 * gUi);
     if (ImGui::SmallButton("+100")) setDial(S.dialHz + 100);
-    if (live(a) && T(a).listening) { flowNext(10 * gUi); ImGui::TextDisabled("audio %.0f dBFS", T(a).audioDb); }
+    if (live(a) && T(a).listening) { flowNext(10 * gUi); ImGui::TextDisabled(tr("audio %.0f dBFS"), T(a).audioDb); }
     flowEnd();
 }
 
@@ -931,8 +931,8 @@ void tab(App& a) {
 void list(App& a) {
     load();
     const auto& t = T(a);
-    if (!live(a) || t.signals.empty()) { ImGui::TextDisabled("no signals yet"); return; }
-    ImGui::TextDisabled("narrowband, %s", t.corrValid ? "corrected" : "not corrected yet");
+    if (!live(a) || t.signals.empty()) { ImGui::TextDisabled(tr("no signals yet")); return; }
+    ImGui::TextDisabled(tr("narrowband, %s"), t.corrValid ? "corrected" : "not corrected yet");
     int i = 0;
     for (const auto& s : t.signals) {
         static const char* const kB[] = {"CW beacon", "PSK beacon", "CW beacon"};
@@ -945,7 +945,7 @@ void list(App& a) {
             const std::string prob = q::planProblem(s.rfHz, s.widthHz);
             double rel = 0; const bool hasRel = s.beacon != 1 && q::levelOverBeaconDb(t, s.levelDb, rel);
             char lv[48] = ""; if (hasRel) snprintf(lv, sizeof lv, "\n%+.0f dB against the middle beacon", rel);
-            ImGui::SetTooltip("%s, %.0f Hz wide\nband plan: %s%s%s%s\nclick: tune it in as %s", mhz(s.rfHz, 6).c_str(), s.widthHz, seg ? seg->name : "outside",
+            ImGui::SetTooltip(tr("%s, %.0f Hz wide\nband plan: %s%s%s%s\nclick: tune it in as %s"), mhz(s.rfHz, 6).c_str(), s.widthHz, seg ? seg->name : "outside",
                               s.beacon >= 0 || prob.empty() ? "" : "\nnote: ", s.beacon >= 0 ? "" : prob.c_str(), lv, ct.mode);
         }
     }
@@ -960,15 +960,15 @@ void receiver(App& a) {
     }
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     ImGui::TextWrapped("%s", dect2::qo100Summary(t).c_str());
-    ImGui::TextWrapped("Radio %s at %.3f Msps = %s - %s (LO %s%s)", mhz(t.centreIfHz).c_str(), t.rate / 1e6, mhz(t.wbF0Hz).c_str(),
+    ImGui::TextWrapped(tr("Radio %s at %.3f Msps = %s - %s (LO %s%s)"), mhz(t.centreIfHz).c_str(), t.rate / 1e6, mhz(t.wbF0Hz).c_str(),
                        mhz(t.wbF0Hz + t.wb.size() * t.wbBinHz).c_str(), mhz(t.loHz).c_str(), t.inverted ? ", inverted" : "");
-    ImGui::TextWrapped("Narrowband %s, %.0f Hz bins; wideband %s, %.1f kHz bins", t.nbOk ? "in the band" : "outside the band", t.nbBinHz, t.wbOk ? "in the band" : "outside the band", t.wbBinHz / 1e3);
+    ImGui::TextWrapped(tr("Narrowband %s, %.0f Hz bins; wideband %s, %.1f kHz bins"), t.nbOk ? "in the band" : "outside the band", t.nbBinHz, t.wbOk ? "in the band" : "outside the band", t.wbBinHz / 1e3);
     for (int i = 0; i < 3; i++) {
         const auto& b = t.beacons[i];
-        ImGui::Text("beacon %s: %s", mhz(b.nominalHz).c_str(), b.found ? "" : "not found");
-        if (b.found) { ImGui::SameLine(0, 0); ImGui::Text("at %s before correction, %.1f dB", mhz(b.rfHz, 6).c_str(), b.snrDb); }
+        ImGui::Text(tr("beacon %s: %s"), mhz(b.nominalHz).c_str(), b.found ? "" : "not found");
+        if (b.found) { ImGui::SameLine(0, 0); ImGui::Text(tr("at %s before correction, %.1f dB"), mhz(b.rfHz, 6).c_str(), b.snrDb); }
     }
-    if (t.corrValid) ImGui::TextWrapped("LNB oscillator %s (nominal %+.3f kHz, %+.3f ppm)", mhz(t.loHz + t.lnbErrHz, 6).c_str(), t.lnbErrHz / 1e3, t.lnbErrPpm);
+    if (t.corrValid) ImGui::TextWrapped(tr("LNB oscillator %s (nominal %+.3f kHz, %+.3f ppm)"), mhz(t.loHz + t.lnbErrHz, 6).c_str(), t.lnbErrHz / 1e3, t.lnbErrPpm);
 }
 
 void status(App& a) {
@@ -992,16 +992,16 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("the beacons, a test carrier at 10489.650, four SSB stations and two DATV carriers, through an LNB 27 kHz off that drifts"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("the beacons, a test carrier at 10489.650, four SSB stations and two DATV carriers, through an LNB 27 kHz off that drifts")); ImGui::PopTextWrapPos(); }
     bool quiet = sc.modeOpt[0] == 1;
-    if (ImGui::Checkbox("Noise only", &quiet)) { sc.modeOpt[0] = quiet ? 1 : 0; changed = true; }
-    tip("No signals: the beacons must not lock");
+    if (ImGui::Checkbox(tr("Noise only"), &quiet)) { sc.modeOpt[0] = quiet ? 1 : 0; changed = true; }
+    tip(N_("No signals: the beacons must not lock"));
     float err = (float)((dect2::kQo100SynthErrHz + sc.modeVal[0]) / 1e3);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::SliderFloat("LNB error", &err, -300, 300, "%.1f kHz")) { sc.modeVal[0] = err * 1e3 - dect2::kQo100SynthErrHz; changed = true; }
+    if (ImGui::SliderFloat(tr("LNB error"), &err, -300, 300, "%.1f kHz")) { sc.modeVal[0] = err * 1e3 - dect2::kQo100SynthErrHz; changed = true; }
     float dr = (float)(sc.modeVal[1] != 0 ? sc.modeVal[1] : dect2::kQo100SynthDriftHzPerMin);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::SliderFloat("Drift", &dr, -600, 600, "%.0f Hz/min")) { sc.modeVal[1] = dr == 0 ? 0.001 : dr; changed = true; }
+    if (ImGui::SliderFloat(tr("Drift"), &dr, -600, 600, "%.0f Hz/min")) { sc.modeVal[1] = dr == 0 ? 0.001 : dr; changed = true; }
 }
 
 } // namespace

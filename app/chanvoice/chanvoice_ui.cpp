@@ -44,9 +44,9 @@ struct SvcState {
     std::string ignored;              // #956: frequencies in MHz, comma separated, that never take the sound by themselves
     char recDir[400] = "";
     int micBand = -1;
+    bool loaded = false;
 };
 struct State {
-    bool loaded = false;
     SvcState s[chv::kServiceCount];
     bool dirty = true, wasRunning = false;
     float pushedVol = -1; bool pushedMute = false;
@@ -83,21 +83,18 @@ void save(chv::Service sv) {
     d.flush();
     S.dirty = true;
 }
-void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+void load(chv::Service sv) {   // each service has its own settings (a bookmark of one leaves the others alone)
+    SvcState& x = S.s[(int)sv];
+    modeset::Load once(x.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
-    for (int i = 0; i < chv::kServiceCount; i++) {
-        const chv::Service sv = (chv::Service)i;
-        SvcState& x = S.s[i];
-        x.regionMan = (int)d.getI(pk(sv, "region").c_str(), -1); x.demod = (int)d.getI(pk(sv, "demod").c_str(), -1); x.squelch = (int)d.getI(pk(sv, "squelch").c_str(), 50);
-        x.deemph = d.getB(pk(sv, "deemph").c_str(), true); x.scan = d.getB(pk(sv, "scan").c_str(), false); x.rec = d.getB(pk(sv, "rec").c_str(), false); x.onlyActive = d.getB(pk(sv, "onlyActive").c_str(), false);
-        x.dwell = (float)d.getD(pk(sv, "dwell").c_str(), sv == chv::Service::HfVoice ? 1.5 : 0.4); x.hang = (float)d.getD(pk(sv, "hang").c_str(), 2.0);
-        x.micBand = (int)d.getI(pk(sv, "micband").c_str(), -1); x.scanList = d.getS(pk(sv, "scanList").c_str(), ""); x.listen = d.getS(pk(sv, "listen").c_str(), "");
-        x.ignored = d.getS(pk(sv, "ignored").c_str(), "");
-        const std::string dir = d.getS(pk(sv, "recDir").c_str(), recordingsSub("audio-recordings") + "/" + chv::serviceId(sv));
-        snprintf(x.recDir, sizeof x.recDir, "%s", dir.c_str());
-    }
+    x.regionMan = (int)d.getI(pk(sv, "region").c_str(), -1); x.demod = (int)d.getI(pk(sv, "demod").c_str(), -1); x.squelch = (int)d.getI(pk(sv, "squelch").c_str(), 50);
+    x.deemph = d.getB(pk(sv, "deemph").c_str(), true); x.scan = d.getB(pk(sv, "scan").c_str(), false); x.rec = d.getB(pk(sv, "rec").c_str(), false); x.onlyActive = d.getB(pk(sv, "onlyActive").c_str(), false);
+    x.dwell = (float)d.getD(pk(sv, "dwell").c_str(), sv == chv::Service::HfVoice ? 1.5 : 0.4); x.hang = (float)d.getD(pk(sv, "hang").c_str(), 2.0);
+    x.micBand = (int)d.getI(pk(sv, "micband").c_str(), -1); x.scanList = d.getS(pk(sv, "scanList").c_str(), ""); x.listen = d.getS(pk(sv, "listen").c_str(), "");
+    x.ignored = d.getS(pk(sv, "ignored").c_str(), "");
+    const std::string dir = d.getS(pk(sv, "recDir").c_str(), recordingsSub("audio-recordings") + "/" + chv::serviceId(sv));
+    snprintf(x.recDir, sizeof x.recDir, "%s", dir.c_str());
 }
 
 // The region of the plan: the manual choice, else the setup country, else the receiver position, else the first plan
@@ -428,7 +425,7 @@ void activity(App& a, chv::Service sv) {
         if (r) {
             const std::string tn = toneText(r->tone);
             if (!tn.empty()) ImGui::TextColored(pal::okGreen(), "%s", tn.c_str());
-            else { const std::string lt = toneText(r->lastTone); if (!lt.empty()) ImGui::TextDisabled("%s", lt.c_str()); }
+            else { const std::string lt = toneText(r->lastTone); if (!lt.empty()) ImGui::TextDisabled("%s", tr(lt.c_str())); }
         }
         ImGui::TableNextColumn(); if (r && r->calls) ImGui::Text("%d", r->calls);
         ImGui::TableNextColumn(); if (r && r->calls) ImGui::Text("%.0f s", r->totalSec);
@@ -464,7 +461,7 @@ void callLog(App& a, chv::Service sv) {
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", c.durationSec);
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", c.peakDb);
         ImGui::TableNextColumn();
-        if (!c.file.empty()) { const std::string f = std::filesystem::path(c.file).filename().string(); ImGui::TextDisabled("%s", f.c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.file.c_str()); }
+        if (!c.file.empty()) { const std::string f = std::filesystem::path(c.file).filename().string(); ImGui::TextDisabled("%s", tr(f.c_str())); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.file.c_str()); }
     }
     ImGui::EndTable();
 }
@@ -483,11 +480,11 @@ void mdcList(App& a) {
             x.add({timeText(e.wallTime), resexp::num(e.mhz, 4), u, o, g, e.text + ex}, (double)e.wallTime);
         }
         resexp::saveButton(x, "mdc1200", saveNote, "svmdc");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##chvmdc", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Unit ID")); ImGui::TableSetupColumn("Op"); ImGui::TableSetupColumn(tr("Argument")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Unit ID")); ImGui::TableSetupColumn(tr("Op")); ImGui::TableSetupColumn(tr("Argument")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const dect2::ChvMdcEvent& e : t.mdc) {
         ImGui::TableNextRow();
@@ -515,7 +512,7 @@ void fsyncList(App& a) {
             x.add({timeText(e.wallTime), resexp::num(e.mhz, 4), std::to_string(e.fleet), std::to_string(e.unit), e.fs2 ? "FleetSync II" : "FleetSync", w}, (double)e.wallTime);
         }
         resexp::saveButton(x, "fleetsync", saveNote, "svfsync");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##chvfsync", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -590,7 +587,7 @@ void dmrList(App& a) {
 }
 
 void tick(App& a) {
-    load();
+    load(curSvc(a));
     if (!a.engine.running()) { S.wasRunning = false; S.pushedSvc = -1; return; }
     const chv::Service sv = curSvc(a);
     dect2::ChanVoiceReceiver& r = a.engine.chanVoice();
@@ -639,7 +636,7 @@ void tick(App& a) {
 }
 
 void tab(App& a) {
-    load();
+    load(curSvc(a));
     const chv::Service sv = curSvc(a);
     controls(a, sv);
     ImGui::Separator();
@@ -662,7 +659,7 @@ void tab(App& a) {
 }
 
 void list(App& a) {
-    load();
+    load(curSvc(a));
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::ChvTelemetry& t = a.rx.chanvoice;
     if (t.service == (int)chv::Service::Mic) {
@@ -687,7 +684,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::ChvTelemetry& t = a.rx.chanvoice;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int open = 0, act = 0;
     for (const auto& r : t.rows) { open += r.open; act += r.active; }
     kv(tr("state"), "%s", dect2::chvSummary(t).c_str());

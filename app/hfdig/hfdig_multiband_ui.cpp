@@ -29,8 +29,8 @@ struct MbUi {
 MbUi M;
 
 void load() {
-    if (M.loaded) return;
-    M.loaded = true;
+    modeset::Load once(M.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     M.on = p.getB("mbOn", false);
     M.mask = (uint64_t)(uint32_t)p.getI("mbMaskLo", 0) | ((uint64_t)(uint32_t)p.getI("mbMaskHi", 0) << 32);
@@ -63,16 +63,16 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
         // keep what was chosen working while the panel is folded
     } else {
         bool changed = false;
-        if (ImGui::Checkbox("Decode all selected at once", &M.on)) changed = true;
+        if (ImGui::Checkbox(tr("Decode all selected at once"), &M.on)) changed = true;
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Every selected band and mode that lies inside what this radio captures is decoded at the same time (each on its own dial\n"
-                              "frequency, from one slot clock). An RTL-SDR (2.4 MHz) hears one band; a wideband radio hears many.");
+            ImGui::SetTooltip(tr("Every selected band and mode that lies inside what this radio captures is decoded at the same time (each on its own dial\n"
+                              "frequency, from one slot clock). An RTL-SDR (2.4 MHz) hears one band; a wideband radio hears many."));
         ImGui::SameLine(0, 14);
-        if (ImGui::SmallButton("Clear")) { M.mask = 0; changed = true; }
+        if (ImGui::SmallButton(tr("Clear"))) { M.mask = 0; changed = true; }
         ImGui::SameLine(0, 6);
-        if (ImGui::SmallButton("All FT8")) { for (int b = 0; b < kMbBands; b++) M.mask |= 1ull << (b * kMbModes); changed = true; }
+        if (ImGui::SmallButton(tr("All FT8"))) { for (int b = 0; b < kMbBands; b++) M.mask |= 1ull << (b * kMbModes); changed = true; }
         ImGui::SameLine(0, 6);
-        if (ImGui::SmallButton("All on 20 m")) { for (int m = 0; m < kMbModes; m++) if (mbDialHz(5, m) > 0) M.mask |= 1ull << (5 * kMbModes + m); changed = true; }
+        if (ImGui::SmallButton(tr("All on 20 m"))) { for (int m = 0; m < kMbModes; m++) if (mbDialHz(5, m) > 0) M.mask |= 1ull << (5 * kMbModes + m); changed = true; }
 
         const double rate = t.inputRate > 0 ? t.inputRate : 0;
         const double centre = t.multiBandOn && t.multiBand.centreHz > 0 ? t.multiBand.centreHz : a.freqMhz * 1e6;
@@ -91,11 +91,11 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
                 for (int b = 0; b < kMbBands; b++) {
                     ImGui::TableNextColumn();
                     const double dial = mbDialHz(b, m);
-                    if (dial <= 0) { ImGui::TextDisabled(" -"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s has no standard dial frequency on %s", kModeName[m], mbBand(b).name); continue; }
+                    if (dial <= 0) { ImGui::TextDisabled(" -"); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s has no standard dial frequency on %s"), kModeName[m], mbBand(b).name); continue; }
                     ImGui::PushID(b * 8 + m);
                     bool v = selected(b, m);
                     if (ImGui::Checkbox("##c", &v)) { flip(b, m); changed = true; }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s on %s, dial %.4f MHz (upper sideband)", kModeName[m], mbBand(b).name, dial / 1e6);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s on %s, dial %.4f MHz (upper sideband)"), kModeName[m], mbBand(b).name, dial / 1e6);
                     const MbCover* c = v ? coverOf(b, m) : nullptr;
                     if (c && rate > 0) {
                         ImGui::SameLine(0, 2);
@@ -103,7 +103,7 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
                         else {
                             ImGui::TextColored(pal::warnAmber(), "!");
                             if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("Not covered by this radio: needs a retune or a wider SDR.\nThe capture would have to span %.1f MHz around %.3f MHz\n(now %.2f MHz around %.3f MHz).",
+                                ImGui::SetTooltip(tr("Not covered by this radio: needs a retune or a wider SDR.\nThe capture would have to span %.1f MHz around %.3f MHz\n(now %.2f MHz around %.3f MHz)."),
                                                   c->neededSpanHz / 1e6, centre / 1e6, rate / 1e6, centre / 1e6);
                         }
                     }
@@ -116,10 +116,10 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
         int nCov = 0, nNo = 0;
         for (const MbCover& c : cov) { if (c.covered) nCov++; else nNo++; }
         ImGui::AlignTextToFramePadding();
-        if (sels.empty()) ImGui::TextDisabled("Tick the bands and modes to monitor.");
-        else if (rate <= 0) ImGui::TextDisabled("Start the radio to see what it covers.");
+        if (sels.empty()) ImGui::TextDisabled(tr("Tick the bands and modes to monitor."));
+        else if (rate <= 0) ImGui::TextDisabled(tr("Start the radio to see what it covers."));
         else {
-            ImGui::TextDisabled("Capture %.3f MHz, %.2f Msps: %d of %zu selected covered", centre / 1e6, rate / 1e6, nCov, sels.size());
+            ImGui::TextDisabled(tr("Capture %.3f MHz, %.2f Msps: %d of %zu selected covered"), centre / 1e6, rate / 1e6, nCov, sels.size());
             if (nNo > 0) {
                 int best = 0;
                 const double bc = mbBestCentre(rate, sels, &best);
@@ -128,23 +128,23 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
                 snprintf(lb, sizeof lb, "Cover the most (%d): centre %.3f MHz###mbbest", best, bc / 1e6);
                 if (best > nCov && ImGui::SmallButton(lb)) tuneFreq(a, bc / 1e6);
                 const double need = mbNeededRate(sels);
-                if (need > 0) { ImGui::SameLine(0, 10); ImGui::TextDisabled("all of them at once need a capture of %.1f Msps", need / 1e6); }
+                if (need > 0) { ImGui::SameLine(0, 10); ImGui::TextDisabled(tr("all of them at once need a capture of %.1f Msps"), need / 1e6); }
             }
         }
         // the CPU guard
         if (t.multiBandOn) {
             const MbStatus& s = t.multiBand;
-            ImGui::TextDisabled("%d bands, %d dial frequencies decoding, load %.0f %%", s.bands, s.channels, s.load * 100);
+            ImGui::TextDisabled(tr("%d bands, %d dial frequencies decoding, load %.0f %%"), s.bands, s.channels, s.load * 100);
             if (s.tooSlow) {
                 std::string dropped;
                 for (const MbSel& d : s.droppedSel) { if (!dropped.empty()) dropped += ", "; dropped += std::string(mbBand(d.band).name) + " " + ftxModeName(d.mode); }
-                ImGui::TextColored(pal::warnAmber(), "Too slow for this computer%s%s: the quietest bands were left out. Select fewer bands or a lower sample rate.",
+                ImGui::TextColored(pal::warnAmber(), tr("Too slow for this computer%s%s: the quietest bands were left out. Select fewer bands or a lower sample rate."),
                                    dropped.empty() ? "" : ": dropped ", dropped.c_str());
             }
         }
         // presets
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Presets");
+        ImGui::TextDisabled(tr("Presets"));
         for (int i = 0; i < 4; i++) {
             ImGui::SameLine(0, 8);
             ImGui::PushID(100 + i);
@@ -156,18 +156,18 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(presetHas(i) ? "Load preset %d (the selection saved there)" : "Preset %d is empty: select, then Save", i + 1);
             ImGui::SameLine(0, 2);
-            if (ImGui::SmallButton("save")) {
+            if (ImGui::SmallButton(tr("save"))) {
                 plat::prefs().setI(presetKey(i, false).c_str(), (long)(uint32_t)(M.mask & 0xffffffffu));
                 plat::prefs().setI(presetKey(i, true).c_str(), (long)(uint32_t)(M.mask >> 32));
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the current selection as preset %d", i + 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Save the current selection as preset %d"), i + 1);
             ImGui::PopID();
         }
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("List"); ImGui::SameLine(0, 6 * gUi);
+        ImGui::TextDisabled(tr("List")); ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::BeginCombo("##mbfilter", M.bandFilter == 0 ? "all bands" : mbBand(M.bandFilter - 1).name)) {
-            if (ImGui::Selectable("all bands", M.bandFilter == 0)) M.bandFilter = 0;
+            if (ImGui::Selectable(tr("all bands"), M.bandFilter == 0)) M.bandFilter = 0;
             for (int b = 0; b < kMbBands; b++) if (ImGui::Selectable(mbBand(b).name, M.bandFilter == b + 1)) M.bandFilter = b + 1;
             ImGui::EndCombo();
         }

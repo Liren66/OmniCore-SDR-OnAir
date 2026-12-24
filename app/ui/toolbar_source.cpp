@@ -96,6 +96,8 @@ std::string rateWarning(const App& a) {
     if (a.family == 8 && (a.atvFm || a.atvWide) && !a.atvNbtv) need = std::max(need, 16e6);   // FM video: a link is about 17 MHz wide; system E 14 MHz
     // a PlutoSDR on its USB cable run above what the cable carries (linkRateFor): why it may break up, and the fix
     if (run && linkCapHz(d, a.tune) > 0 && rate >= need - 1) return linkNote(d, a.tune, rate);
+    if (a.family == 8 && !a.atvFm && !a.atvWide && !a.atvNbtv && rate >= need - 1 && rate < 5.9e6)
+        return tr("This radio shows only a part of the TV channel: the picture comes in black and white and less sharp, without sound. Colour and sound need 6 to 8 Msps.");
     if (rate <= 0 || need <= 0 || rate >= need - 1) return "";
     char what[64];
     if (a.family == 0) snprintf(what, sizeof what, "the %g MHz DVB-T2 / DVB-T channel", bw);
@@ -192,10 +194,10 @@ void sampleRateControl(App& a, bool row) {
     if (row) panel::gridRow(tr("Sample rate"));
     else { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr("Sample rate")); ImGui::SameLine(0, 5 * gUi); }
     const auto say = [&](const ImVec4& col, const char* mark, const char* text) {   // beside the box a short mark with the text as its tooltip; in the side panel the text itself under the row
-        if (row) { ImGui::PushStyleColor(ImGuiCol_Text, col); ImGui::PushTextWrapPos(0.f); ImGui::TextUnformatted(text); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); return; }
+        if (row) { ImGui::PushStyleColor(ImGuiCol_Text, col); ImGui::PushTextWrapPos(0.f); ImGui::TextUnformatted(tr(text)); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); return; }
         ImGui::SameLine(0, 6 * gUi);
         ImGui::TextColored(col, "%s", mark);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(text));
     };
     if (d.kind == DeviceInfo::File) {   // the file's own rate (set in the source options); nothing to choose
         ImGui::TextUnformatted((mspsText(run ? a.engine.radioRate() : a.file.sampleRate) + " (file)").c_str());
@@ -206,7 +208,7 @@ void sampleRateControl(App& a, bool row) {
         const double hz = run ? a.engine.radioRate() : 48000.0;
         char b[64];
         snprintf(b, sizeof b, "%.0f Hz (%s)", hz, d.kind == DeviceInfo::Hamlib ? tr("Hamlib + audio") : tr("sound card"));
-        ImGui::TextUnformatted(b);
+        ImGui::TextUnformatted(tr(b));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.kind == DeviceInfo::Hamlib
             ? tr("Hamlib follows the rig's frequency and mode both ways; IQ or audio is captured at the sound card's rate.")
             : tr("The capture rate of the sound card. The engine runs at this rate; there is no radio to tune."));
@@ -248,7 +250,7 @@ void sampleRateControl(App& a, bool row) {
             if (L.minHz > 0 || L.maxHz > 0) { snprintf(b, sizeof b, tr("This radio: %s to %s."), L.minHz > 0 ? mspsText(L.minHz).c_str() : "?", L.maxHz > 0 ? mspsText(L.maxHz).c_str() : "?"); more += std::string(b) + "\n"; }
             more += tr("A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate.");
             if (run && a.engine.radioRate() > 0) { snprintf(b, sizeof b, tr("The radio runs at %s."), mspsText(a.engine.radioRate()).c_str()); more += std::string("\n") + b; }
-            ImGui::TextWrapped("%s", more.c_str());
+            ImGui::TextWrapped("%s", tr(more.c_str()));
         }
         ImGui::PopTextWrapPos(); ImGui::EndTooltip();
     }
@@ -316,7 +318,7 @@ static void synthContentOptions(App& a, bool running) {
     ImGui::SameLine();
     if (sup == 0) {
         ImGui::TextDisabled("%s", tr("built-in"));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", note.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(note.c_str()));
         flowEnd();
         return;
     }
@@ -346,9 +348,9 @@ static void synthContentOptions(App& a, bool running) {
             ImGui::SameLine(); if (ImGui::SmallButton(tr("Clear##saud"))) { sc.mediaAudio.clear(); ch = true; }
         } else if (sc.mediaKind == 2 && (sup & kSynthMediaPicture)) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("the video's own")); }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", note.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(note.c_str()));
     const std::string st = synthMediaStatus();
-    if (!st.empty() && (sc.mediaKind != 0 || !sc.mediaAudio.empty())) { flowNext(); ImGui::TextDisabled("%s", st.c_str()); }
+    if (!st.empty() && (sc.mediaKind != 0 || !sc.mediaAudio.empty())) { flowNext(); ImGui::TextDisabled("%s", tr(st.c_str())); }
     flowEnd();
     if (ch) { savePrefsSoon(a); if (running) a.engine.retune(a.tune); }
 }
@@ -506,7 +508,7 @@ static void fileSourceOptions(App& a) {
         std::string shown = a.file.path.empty() ? "(none)" : a.file.path;
         const float room = std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - 8 * gUi);
         while (shown.size() > 4 && ImGui::CalcTextSize(shown.c_str()).x > room) shown = "..." + shown.substr(std::min(shown.size(), (size_t)4));
-        ImGui::TextUnformatted(shown.c_str());
+        ImGui::TextUnformatted(tr(shown.c_str()));
         if (shown != a.file.path && !a.file.path.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.file.path.c_str());
     }
     flowNext();
@@ -645,11 +647,7 @@ static void audioSourceOptions(App& a, bool running) {
         flowNext();
         const float lv = audioSourceLevel();
         if (kit::dialsOn()) { kit::DialSpec d; d.warnAt = 0.7f; d.errorAt = 0.95f; kit::dial("##srclevel", lv, ImVec2(70 * gUi, 0), d); }
-        else {
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, lv > 0.95f ? ImVec4(0.9f, 0.25f, 0.2f, 1) : ImVec4(0.3f, 0.7f, 0.4f, 1));
-        ImGui::ProgressBar(anim::glide(ImGui::GetID("##srclevelbar"), std::min(1.f, lv)), ImVec2(70 * gUi, 0), "");   // glides (kit/anim.h)
-        ImGui::PopStyleColor();
-        }
+        else { kit::LevelSpec sp; sp.warnAt = 0.7f; sp.errorAt = 0.95f; sp.clip = audioSourceClipping(); sp.rowH = ImGui::GetFrameHeight(); kit::levelItem("##srclevelbar", lv, ImVec2(110 * gUi, 0), sp); }
         ImGui::SameLine();
         if (audioSourceClipping()) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.3f, 1), "%s", tr("Clipping: lower the input level"));
         else ImGui::TextDisabled("%s", tr("Level"));

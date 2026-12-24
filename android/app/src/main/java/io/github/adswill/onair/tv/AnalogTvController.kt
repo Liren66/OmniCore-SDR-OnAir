@@ -43,7 +43,7 @@ class AnalogTvController {
         _state.value = AnalogUiState(source = source, libraryLoaded = TvNative.loaded)
         if (source == null || !TvNative.loaded) return
         job = scope.launch {
-            val meta = DoubleArray(6)
+            val meta = DoubleArray(7)
             var buf = ByteArray(768 * 576 * 4)
             val bitmaps = arrayOfNulls<Bitmap>(2)
             var turn = 0

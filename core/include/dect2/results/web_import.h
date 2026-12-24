@@ -162,11 +162,19 @@ template <class M> inline void rdMap(const JN& j, M& out) {
 }
 template <class K, class V, class C, class A> inline void rd(const JN& j, std::map<K, V, C, A>& out, int) { rdMap(j, out); }
 template <class K, class V, class H, class E, class A> inline void rd(const JN& j, std::unordered_map<K, V, H, E, A>& out, int) { rdMap(j, out); }
+// (a shared_ptr<const T> is how a receiver hands out a list it no longer changes, a pager's pages for one: read into a new object)
 template <class T> inline void rd(const JN& j, std::shared_ptr<T>& out, int) {
     if (j.k == JN::Null) { out.reset(); return; }
-    if constexpr (std::is_default_constructible<T>::value && !std::is_abstract<T>::value && !std::is_const<T>::value) {
-        if (!out) out = std::make_shared<T>();
-        rd(j, *out, 0);
+    using U = std::remove_const_t<T>;
+    if constexpr (std::is_default_constructible<U>::value && !std::is_abstract<U>::value) {
+        if constexpr (std::is_const<T>::value) {
+            auto p = std::make_shared<U>();
+            rd(j, *p, 0);
+            out = std::move(p);
+        } else {
+            if (!out) out = std::make_shared<T>();
+            rd(j, *out, 0);
+        }
     }
 }
 template <class T, class D> inline void rd(const JN& j, std::unique_ptr<T, D>& out, int) {

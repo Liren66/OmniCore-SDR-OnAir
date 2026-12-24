@@ -6,6 +6,10 @@
 #include "dect2/dmr/dmr_xpt.h"
 #include "dect2/dmr/dmr_lrrp.h"
 #include "dect2/dmr/dmr_dsp.h"
+#include "dect2/dmr/dmr_mi.h"
+#include "dect2/nxdn/nxdn_proto.h"
+#include "dect2/voicekeys/voice_decrypt.h"
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -309,6 +313,22 @@ private:
         q_.back().truth = truthId;
     }
 
+    // three encrypted vocoder frames, with their piece of the next message indicator (dmr_mi.h)
+    void testVoice(Bits& vs, int burst, const uint8_t* ks, const uint8_t nib[3]) {
+        int perm[96];
+        voicefec::permutationOf([](const uint8_t b[72], char fr[4][24]) { nxdn::ambeFrame(b, fr); }, perm);
+        for (int k = 0; k < 3; k++) {
+            std::array<uint8_t, 49> d;
+            for (auto& x : d) x = (uint8_t)(rng_.next() & 1);
+            if (c_.testPlain) c_.testPlain->push_back(d);
+            voicekeys::dmrRc4ApplyFrame(ks, burst * 3 + k, d.data());
+            char fr[4][24];
+            voicefec::ambeFrameFrom49(d.data(), fr);
+            for (int i = 0; i < 4; i++) fr[3][i] = (char)(nib[k] >> (3 - i) & 1);
+            for (int i = 0; i < 96; i++) if (perm[i] >= 0) vs[(size_t)(72 * k + perm[i])] = (uint8_t)fr[i / 24][i % 24];
+        }
+    }
+
     void pushVoiceCall(int kind) {
         const int nTg = std::max(1, std::min(8, c_.talkgroups));
         const uint32_t src = kUsers[(size_t)rng_.range(8)];
@@ -350,13 +370,30 @@ private:
             embLcEncode(r2, taFrag[p]);
         }
         Bits zero32(32, 0);
+        const bool crypt = c_.testKey.size() == 5;
+        uint32_t mi = 0;
+        if (crypt) {
+            mi = 0x13579BDFu ^ (uint32_t)rng_.next();
+            if (c_.testKeyInF) encIdEncode(1, c_.testKeyId, zero32);
+            const uint8_t pi[10] = {0x21, 0x10, (uint8_t)c_.testKeyId, (uint8_t)(mi >> 24), (uint8_t)(mi >> 16), (uint8_t)(mi >> 8), (uint8_t)mi, raw[3], raw[4], raw[5]};
+            Bits pinfo;
+            crcBlockInfo(pi, kMaskPi, pinfo);
+            if (c_.testPi) q_.push_back(bptcBurst(kDtPiHeader, pinfo));
+        }
         for (int sf = 0; sf < nSuper; sf++) {
+            uint8_t ks[voicekeys::kDmrRc4SuperframeBytes], nib[6][3];
+            if (crypt) {
+                voicekeys::dmrRc4Superframe(c_.testKey.data(), mi, ks);
+                mi = voicekeys::dmrRc4NextMi(mi);
+                miEncode(mi, nib);
+            }
             // the embedded message of this superframe: the call's own LC, every other one the next piece of the talker alias
             const Bits* fr = frag;
             if (taPieces && sf % 2 == 1 && sf / 2 < taPieces) fr = taFrag[sf / 2];
             Bits vs(216);
             for (int burst = 0; burst < 6; burst++) {
                 for (auto& x : vs) x = (uint8_t)(rng_.next() & 1);
+                if (crypt) testVoice(vs, burst, ks, nib[burst]);
                 Burst b;
                 if (burst == 0) b.bits = makeVoiceBurst(vs, sync(true), c_.cc, 0, 0, Bits());
                 else if (burst < 5) b.bits = makeVoiceBurst(vs, -1, c_.cc, 0, burst == 1 ? 1 : burst == 4 ? 2 : 3, fr[burst - 1]);

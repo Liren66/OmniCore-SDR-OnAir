@@ -58,7 +58,7 @@ struct State {
 };
 State S;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 
 bool live(const App& a) { return a.rx.standard == 49 && !a.rx.astro.avg.empty(); }
 
@@ -154,25 +154,25 @@ const char* yUnit() { return S.yMode == 1 ? "K" : S.yMode == 2 ? "dBFS" : "dB"; 
 
 void helpButton() {
     if (ImGui::SmallButton("?##ashelp")) ImGui::OpenPopup("##ashelpp");
-    tip("How to see the hydrogen line");
+    tip(N_("How to see the hydrogen line"));
     if (ImGui::BeginPopup("##ashelpp")) {
         ImGui::PushTextWrapPos(460 * gUi);
-        ImGui::TextUnformatted("Seeing the 21 cm hydrogen line of the Milky Way");
+        ImGui::TextUnformatted(tr("Seeing the 21 cm hydrogen line of the Milky Way"));
         ImGui::Separator();
-        ImGui::BulletText("You need: an antenna (a horn, a small dish, or a simple \"can\" feed: a tin about 15 cm across with a quarter-wave probe), "
+        ImGui::BulletText(tr("You need: an antenna (a horn, a small dish, or a simple \"can\" feed: a tin about 15 cm across with a quarter-wave probe), "
                           "a low-noise amplifier (LNA, noise figure under 1 dB) right at the antenna, and a band-pass filter for 1420 MHz after it. "
-                          "A bias-tee or the radio's antenna power can feed the LNA.");
-        ImGui::BulletText("Point at the Milky Way (the galactic plane: Cygnus, Cassiopeia, Aquila, Sagittarius). Pointing at the zenith works too "
-                          "when the plane passes overhead (a drift scan: leave it, the waterfall shows the sky going by).");
-        ImGui::BulletText("Integrate: 10 s shows a strong plane; a minute or more for weaker parts. Use a reference (point away from the plane, "
+                          "A bias-tee or the radio's antenna power can feed the LNA."));
+        ImGui::BulletText(tr("Point at the Milky Way (the galactic plane: Cygnus, Cassiopeia, Aquila, Sagittarius). Pointing at the zenith works too "
+                          "when the plane passes overhead (a drift scan: leave it, the waterfall shows the sky going by)."));
+        ImGui::BulletText(tr("Integrate: 10 s shows a strong plane; a minute or more for weaker parts. Use a reference (point away from the plane, "
                           "capture, point back) or frequency switching to take out the band shape, then a baseline fit (degree 2 to 4) "
-                          "outside the line window.");
-        ImGui::BulletText("What to expect: one or a few humps a few hundred kHz wide (tens of km/s), a few percent above the noise with a "
-                          "small system, near 1420.4 MHz; their velocities show the spiral arms moving relative to us.");
-        ImGui::BulletText("Velocity is the radio convention v = c (f0 - f) / f0, topocentric: no LSR correction is applied. The Earth's orbit "
-                          "and rotation and the Sun's motion shift it by up to about +-30 km/s depending on date, time and direction.");
-        ImGui::BulletText("Keep \"Remove DC\" on: the radio's own centre spike is bridged. Raise the gain until the noise floor rises "
-                          "clearly when the LNA is powered, without overload.");
+                          "outside the line window."));
+        ImGui::BulletText(tr("What to expect: one or a few humps a few hundred kHz wide (tens of km/s), a few percent above the noise with a "
+                          "small system, near 1420.4 MHz; their velocities show the spiral arms moving relative to us."));
+        ImGui::BulletText(tr("Velocity is the radio convention v = c (f0 - f) / f0, topocentric: no LSR correction is applied. The Earth's orbit "
+                          "and rotation and the Sun's motion shift it by up to about +-30 km/s depending on date, time and direction."));
+        ImGui::BulletText(tr("Keep \"Remove DC\" on: the radio's own centre spike is bridged. Raise the gain until the noise floor rises "
+                          "clearly when the LNA is powered, without overload."));
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
@@ -196,7 +196,7 @@ void controls(App& a) {
     const as::Line* ln = as::lines(nl);
     bool changed = false;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Line"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Line")); ImGui::SameLine();
     ImGui::SetNextItemWidth(170 * gUi);
     if (ImGui::BeginCombo("##asline", S.line < nl ? ln[S.line].name : "custom")) {
         for (int i = 0; i <= nl; i++)
@@ -206,7 +206,7 @@ void controls(App& a) {
             }
         ImGui::EndCombo();
     }
-    tip("The rest frequency the velocity is counted from; picking one tunes the radio there");
+    tip(N_("The rest frequency the velocity is counted from; picking one tunes the radio there"));
     if (S.line == nl) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(100 * gUi);
@@ -217,12 +217,12 @@ void controls(App& a) {
     ImGui::TextDisabled("FFT"); ImGui::SameLine();
     ImGui::SetNextItemWidth(80 * gUi);
     changed |= ImGui::Combo("##asfft", &S.fft, kFftName, 5);
-    tip("Bins across the band: more bins = finer resolution, the same sensitivity per km/s after smoothing");
+    tip(N_("Bins across the band: more bins = finer resolution, the same sensitivity per km/s after smoothing"));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Integrate"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Integrate")); ImGui::SameLine();
     ImGui::SetNextItemWidth(80 * gUi);
     changed |= ImGui::Combo("##asint", &S.integ, kIntName, 10);
-    tip("Seconds of samples averaged into one spectrum; then the next one starts (the drift scan below)");
+    tip(N_("Seconds of samples averaged into one spectrum; then the next one starts (the drift scan below)"));
     flowNext(8 * gUi);
     {
         const auto& t = a.rx.astro;
@@ -231,65 +231,65 @@ void controls(App& a) {
         ImGui::ProgressBar(live(a) ? t.progress : 0.f, ImVec2(140 * gUi, 0), ov);
     }
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("Restart")) { a.engine.astro().reset(); S.rows.clear(); S.seenDone = 0; S.wfDirty = true; }
-    tip("Start the integration again (and clear the drift scan)");
+    if (ImGui::SmallButton(tr("Restart"))) { a.engine.astro().reset(); S.rows.clear(); S.seenDone = 0; S.wfDirty = true; }
+    tip(N_("Start the integration again (and clear the drift scan)"));
     flowNext(6 * gUi);
     helpButton();
     flowEnd();
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Reference"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Reference")); ImGui::SameLine();
     ImGui::SetNextItemWidth(170 * gUi);
     ImGui::Combo("##asref", &S.ref, kRefName, 3);
-    tip("none: the spectrum over its median; reference: (on - off) / off with a captured off-source spectrum; frequency switching: the "
-        "radio alternates every second between its frequency and one shifted by the offset (needs a radio)");
+    tip(N_("none: the spectrum over its median; reference: (on - off) / off with a captured off-source spectrum; frequency switching: the "
+        "radio alternates every second between its frequency and one shifted by the offset (needs a radio)"));
     if (S.ref == 1) {
         flowNext(6 * gUi);
-        if (ImGui::SmallButton("Capture off") && live(a)) {
+        if (ImGui::SmallButton(tr("Capture off")) && live(a)) {
             const auto& t = a.rx.astro;
             S.refSpec = t.avg;
             char b[96]; snprintf(b, sizeof b, "reference: %.0f s, %d bins", t.doneSec, t.fftSize);
             S.refNote = b;
         }
-        tip("Point the antenna away from the line (cold sky, off the galactic plane), wait for the integration, then capture");
+        tip(N_("Point the antenna away from the line (cold sky, off the galactic plane), wait for the integration, then capture"));
         ImGui::SameLine();
         ImGui::TextDisabled("%s", S.refSpec.empty() ? "no reference" : S.refNote.c_str());
-        if (!S.refSpec.empty() && live(a) && S.refSpec.size() != a.rx.astro.avg.size()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, .6f, .3f, 1), "(other FFT size)"); }
+        if (!S.refSpec.empty() && live(a) && S.refSpec.size() != a.rx.astro.avg.size()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, .6f, .3f, 1), tr("(other FFT size)")); }
     } else if (S.ref == 2) {
         flowNext(6 * gUi);
         ImGui::SetNextItemWidth(90 * gUi);
         ImGui::InputFloat("kHz##assw", &S.swKhz, 0, 0, "%.0f");
-        tip("The second phase: the radio this far above (the line moves by this much)");
+        tip(N_("The second phase: the radio this far above (the line moves by this much)"));
         ImGui::SameLine();
-        ImGui::Checkbox("Fold", &S.fold);
-        tip("Put the negative image of the line back onto it (average of the two)");
-        if (live(a) && !a.rx.astro.switching) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, .6f, .3f, 1), "needs a radio"); }
+        ImGui::Checkbox(tr("Fold"), &S.fold);
+        tip(N_("Put the negative image of the line back onto it (average of the two)"));
+        if (live(a) && !a.rx.astro.switching) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, .6f, .3f, 1), tr("needs a radio")); }
     }
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Baseline"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Baseline")); ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     changed |= ImGui::SliderInt("##asdeg", &S.degree, -1, 9, S.degree < 0 ? "off" : "degree %d");
-    tip("Polynomial fitted outside the line window and taken away (flattens the band shape)");
+    tip(N_("Polynomial fitted outside the line window and taken away (flattens the band shape)"));
     flowNext(6 * gUi);
-    ImGui::Checkbox("Window", &S.window);
-    tip("Exclude this velocity range from the baseline fit and look for the peak in it; right-drag on the chart to mark it");
+    ImGui::Checkbox(tr("Window"), &S.window);
+    tip(N_("Exclude this velocity range from the baseline fit and look for the peak in it; right-drag on the chart to mark it"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(60 * gUi); ImGui::InputFloat("##aswl", &S.winLo, 0, 0, "%.0f");
-    ImGui::SameLine(); ImGui::TextDisabled("to"); ImGui::SameLine();
+    ImGui::SameLine(); ImGui::TextDisabled(tr("to")); ImGui::SameLine();
     ImGui::SetNextItemWidth(60 * gUi); ImGui::InputFloat("km/s##aswh", &S.winHi, 0, 0, "%.0f");
     flowNext(10 * gUi);
-    ImGui::Checkbox("Remove DC", &S.dc);
-    tip("Bridge the radio's centre spike (a few bins)");
+    ImGui::Checkbox(tr("Remove DC"), &S.dc);
+    tip(N_("Bridge the radio's centre spike (a few bins)"));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Smooth"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Smooth")); ImGui::SameLine();
     ImGui::SetNextItemWidth(80 * gUi);
     ImGui::SliderFloat("##assm", &S.smoothKms, 0, 20, "%.1f km/s");
     flowEnd();
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("X"); ImGui::SameLine();
-    if (ImGui::RadioButton("frequency", !S.xVel)) { S.xVel = false; changed = true; } ImGui::SameLine();
-    if (ImGui::RadioButton("velocity", S.xVel)) { S.xVel = true; changed = true; }
+    if (ImGui::RadioButton(tr("frequency"), !S.xVel)) { S.xVel = false; changed = true; } ImGui::SameLine();
+    if (ImGui::RadioButton(tr("velocity"), S.xVel)) { S.xVel = true; changed = true; }
     flowNext(12 * gUi);
     ImGui::TextDisabled("Y"); ImGui::SameLine();
     ImGui::SetNextItemWidth(130 * gUi);
@@ -297,12 +297,12 @@ void controls(App& a) {
     if (S.yMode == 1) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi);
         ImGui::InputFloat("K Tsys##astsys", &S.tsys, 0, 0, "%.0f");
-        tip("System temperature: the relative excess (on - off) / off times Tsys gives the line's antenna temperature");
+        tip(N_("System temperature: the relative excess (on - off) / off times Tsys gives the line's antenna temperature"));
         if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
     }
     flowNext(12 * gUi);
-    if (ImGui::SmallButton("Save CSV")) exportCsv(a);
-    tip("Frequency, velocity, power, the processed spectrum and the baseline, one row per bin");
+    if (ImGui::SmallButton(tr("Save CSV"))) exportCsv(a);
+    tip(N_("Frequency, velocity, power, the processed spectrum and the baseline, one row per bin"));
     if (!S.note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.note.c_str()); }
     flowEnd();
     if (changed) save();
@@ -396,7 +396,7 @@ void chart(App& a, float h) {
         const float mx = ImGui::GetIO().MousePos.x;
         const double k = std::clamp((double)kOfX(mx), (double)k0, (double)k1);
         const double hz = S.par.centerHz + (k - n / 2) * S.par.rate / n, v = as::velocityKms(hz, S.par.restHz);
-        ImGui::SetTooltip("%.4f MHz\n%+.1f km/s\n%.4g %s\nright-drag: mark the line window", hz / 1e6, v, yOf((int)std::lround(k)), yUnit());
+        ImGui::SetTooltip(tr("%.4f MHz\n%+.1f km/s\n%.4g %s\nright-drag: mark the line window"), hz / 1e6, v, yOf((int)std::lround(k)), yUnit());
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { S.dragging = true; S.dragV0 = (float)v; }
     }
     if (S.dragging) {
@@ -427,7 +427,7 @@ void waterfall(App& a, float h) {
         const int row = (int)((ImGui::GetIO().MousePos.y - p0.y) / std::max(1.f, h) * S.rows.size());
         const Row& rw = S.rows[S.rows.size() - 1 - (size_t)std::clamp(row, 0, (int)S.rows.size() - 1)];
         char t[32]; snprintf(t, sizeof t, "%s", dect2::timefmt::clock((int64_t)rw.when).c_str());
-        ImGui::SetTooltip("%s\npeak %+.1f km/s, %.2f%%, SNR %.1f", t, rw.peakKms, 100 * rw.peakRatio, rw.snr);
+        ImGui::SetTooltip(tr("%s\npeak %+.1f km/s, %.2f%%, SNR %.1f"), t, rw.peakKms, 100 * rw.peakRatio, rw.snr);
     }
 }
 
@@ -482,8 +482,8 @@ void tab(App& a) {
 
 void list(App& a) {
     (void)a;
-    if (S.rows.empty()) { ImGui::TextDisabled("no finished integration yet"); return; }
-    ImGui::TextDisabled("time      peak km/s   excess   SNR");
+    if (S.rows.empty()) { ImGui::TextDisabled(tr("no finished integration yet")); return; }
+    ImGui::TextDisabled(tr("time      peak km/s   excess   SNR"));
     for (size_t i = S.rows.size(); i-- > 0;) {
         const Row& r = S.rows[i];
         char t[32]; snprintf(t, sizeof t, "%s", dect2::timefmt::clock((int64_t)r.when).c_str());
@@ -495,17 +495,17 @@ void receiver(App& a) {
     const auto& t = a.rx.astro;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "integrating" : "stopped"); return; }
     ImGui::TextWrapped("%s", dect2::astroSummary(t).c_str());
-    ImGui::TextWrapped("Resolution %.0f Hz = %.2f km/s per bin; span %.3f MHz = %.0f km/s", t.rate / t.fftSize, t.rate / t.fftSize / restHz() * as::kC,
+    ImGui::TextWrapped(tr("Resolution %.0f Hz = %.2f km/s per bin; span %.3f MHz = %.0f km/s"), t.rate / t.fftSize, t.rate / t.fftSize / restHz() * as::kC,
                        t.rate / 1e6, t.rate / restHz() * as::kC);
-    ImGui::TextWrapped("Reference: %s%s", kRefName[S.ref], S.ref == 1 ? (S.refSpec.empty() ? " (not captured)" : (" - " + S.refNote).c_str()) : S.ref == 2 ? (t.switching ? " (running)" : " (needs a radio)") : "");
-    if (S.res.peak >= 0) ImGui::TextWrapped("Peak %.4f MHz, %+.1f km/s, %.3f%% over the reference, SNR %.1f (noise %.3f%% rms)", S.res.peakHz / 1e6, S.res.peakKms, 100 * S.res.peakRatio, S.res.snr, 100 * S.res.rms);
-    ImGui::TextDisabled("Velocities: radio convention, topocentric (no LSR correction, up to about +-30 km/s)");
+    ImGui::TextWrapped(tr("Reference: %s%s"), kRefName[S.ref], S.ref == 1 ? (S.refSpec.empty() ? " (not captured)" : (" - " + S.refNote).c_str()) : S.ref == 2 ? (t.switching ? " (running)" : " (needs a radio)") : "");
+    if (S.res.peak >= 0) ImGui::TextWrapped(tr("Peak %.4f MHz, %+.1f km/s, %.3f%% over the reference, SNR %.1f (noise %.3f%% rms)"), S.res.peakHz / 1e6, S.res.peakKms, 100 * S.res.peakRatio, S.res.snr, 100 * S.res.rms);
+    ImGui::TextDisabled(tr("Velocities: radio convention, topocentric (no LSR correction, up to about +-30 km/s)"));
     smart5AstroCard(a);   // round-5 smart checks (app/smart5, docs/SMART5-UI-3.9.md)
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::astroSummary(a.rx.astro).c_str() : (a.engine.running() ? "integrating" : "stopped"));
 }
 
@@ -521,10 +521,10 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("noise with a sloped band and a weak hydrogen line at -42 km/s, 20 dB under the noise"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("noise with a sloped band and a weak hydrogen line at -42 km/s, 20 dB under the noise")); ImGui::PopTextWrapPos(); }
     bool off = sc.modeOpt[0] == 1;
-    if (ImGui::Checkbox("Off source (no line)", &off)) { sc.modeOpt[0] = off ? 1 : 0; changed = true; }
-    tip("For trying the reference: capture with this on, then turn it off");
+    if (ImGui::Checkbox(tr("Off source (no line)"), &off)) { sc.modeOpt[0] = off ? 1 : 0; changed = true; }
+    tip(N_("For trying the reference: capture with this on, then turn it off"));
 }
 
 } // namespace

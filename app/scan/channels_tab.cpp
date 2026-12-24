@@ -71,7 +71,7 @@ void channelCard(App& a, ChannelSet& s, const ListenChannel& c, double now, floa
     char heard[48];
     if (c.lastVoiceSec < 0) snprintf(heard, sizeof heard, "%s", tr("Nothing heard yet"));
     else snprintf(heard, sizeof heard, "%s %.0f s", tr("Last heard"), std::max(0.0, now - c.lastVoiceSec));
-    ImGui::TextDisabled("%s", heard);
+    ImGui::TextDisabled("%s", tr(heard));
 
     // The three toggles: local copies, written back through the set so the mix rules stay in one place
     bool muted = c.muted, solo = c.solo, rec = c.recording;

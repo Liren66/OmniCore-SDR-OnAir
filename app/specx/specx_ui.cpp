@@ -116,7 +116,7 @@ struct State {
 };
 State S;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 bool live(const App& a) { return a.rx.standard == 42 && !a.rx.specx.spectrum.empty(); }
 double centreRadio(const App& a) { return a.tune.centerHz; }
 double rateOf(const App& a) { return a.rx.specx.rate > 0 ? a.rx.specx.rate : a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate; }
@@ -228,18 +228,18 @@ void identifyRfAt(App& a, double rfHz) {
 
 void measurePanel(App& a, const sx::Measure& m, bool canHand) {
     auto row = [](const char* k, const std::string& v, const char* t) {
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k); tip(t);
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k)); tip(t);
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[96];
     if (!ImGui::BeginTable("##sxm", 2, ImGuiTableFlags_SizingFixedFit)) return;
     row("Centre", sx::freqText(toRf(m.centreHz)), "Middle of the -3 dB band (RF frequency when a converter is set)");
-    snprintf(b, sizeof b, "%s", sx::freqText(m.bw3Hz).c_str()); row("Bandwidth -3 dB", b, "Width where the signal is half its top power");
+    snprintf(b, sizeof b, "%s", sx::freqText(m.bw3Hz).c_str()); row(N_("Bandwidth -3 dB"), b, "Width where the signal is half its top power");
     snprintf(b, sizeof b, "%s%s", m.bw26AtFloor ? "> " : "", sx::freqText(m.bw26Hz).c_str());
-    row("Bandwidth -26 dB", b, "Occupied width 26 dB down (\"> \": the signal meets the floor first; this is where)");
-    snprintf(b, sizeof b, "%s%s", m.bw20AtFloor ? "> " : "", sx::freqText(m.bw20Hz).c_str()); row("Bandwidth -20 dB", b, "Width 20 dB down");
-    row("Occupied (99 %)", sx::freqText(m.obwHz), "The width that holds 99 % of the signal's power over the floor");
-    snprintf(b, sizeof b, "%.1f dBFS", m.powerDb); row("Channel power", b, "All the power in the selected region");
+    row(N_("Bandwidth -26 dB"), b, "Occupied width 26 dB down (\"> \": the signal meets the floor first; this is where)");
+    snprintf(b, sizeof b, "%s%s", m.bw20AtFloor ? "> " : "", sx::freqText(m.bw20Hz).c_str()); row(N_("Bandwidth -20 dB"), b, "Width 20 dB down");
+    row(N_("Occupied (99 %)"), sx::freqText(m.obwHz), "The width that holds 99 % of the signal's power over the floor");
+    snprintf(b, sizeof b, "%.1f dBFS", m.powerDb); row(N_("Channel power"), b, "All the power in the selected region");
     snprintf(b, sizeof b, "%.1f dBFS at %s", m.peakDb, sx::freqText(toRf(m.peakHz)).c_str()); row("Peak", b, "The strongest bin");
     snprintf(b, sizeof b, "%.1f dB (floor %.1f dBFS)", m.snrDb, m.floorDb); row("SNR", b, "Top of the signal over the noise floor (per bin)");
     if (m.flatTop) {
@@ -253,13 +253,13 @@ void measurePanel(App& a, const sx::Measure& m, bool canHand) {
     }
     ImGui::EndTable();
     if (canHand) {
-        if (ImGui::Button("Identify this signal##region")) identifyRegionRadio(a, m.loHz, m.hiHz);
-        tip("Record a moment of this region and work out the modulation, symbol rate and the mode it could be");
+        if (ImGui::Button(tr("Identify this signal##region"))) identifyRegionRadio(a, m.loHz, m.hiHz);
+        tip(N_("Record a moment of this region and work out the modulation, symbol rate and the mode it could be"));
         if (m.looksDvbs) ImGui::SameLine();
     }
     if (m.looksDvbs && canHand) {
-        if (ImGui::Button("Open in DVB-S/S2")) openInDvbs(a, m);
-        tip("Switch to DVB-S/S2 with this carrier's frequency and symbol rate filled in");
+        if (ImGui::Button(tr("Open in DVB-S/S2"))) openInDvbs(a, m);
+        tip(N_("Switch to DVB-S/S2 with this carrier's frequency and symbol rate filled in"));
     }
 }
 
@@ -309,7 +309,7 @@ void gestures(App& a, float l, float r, bool hovered, float top, float bot) {
         }
     }
     if (ImGui::BeginPopup("##sxctx")) {
-        if (ImGui::MenuItem("Identify this signal##rf", nullptr, false, live(a))) identifyRfAt(a, S.ctxRf);
+        if (ImGui::MenuItem(tr("Identify this signal##rf"), nullptr, false, live(a))) identifyRfAt(a, S.ctxRf);
         ImGui::EndPopup();
     }
 }
@@ -429,24 +429,24 @@ void waterfallView(App& a, float h) {
 
 void helpButton() {
     if (ImGui::SmallButton("?##sxhelp")) ImGui::OpenPopup("##sxhelpp");
-    tip("Mouse gestures");
+    tip(N_("Mouse gestures"));
     if (ImGui::BeginPopup("##sxhelpp")) {
-        ImGui::TextUnformatted("Mouse over the spectrum or the waterfall:");
-        ImGui::BulletText("hover: frequency and level under the cursor");
-        ImGui::BulletText("click: put a marker (up to 8; Clear removes them)");
-        ImGui::BulletText("double-click: tune there (centre)");
-        ImGui::BulletText("scroll wheel: zoom around the cursor");
-        ImGui::BulletText("drag: pan (the radio follows when you leave its band)");
-        ImGui::BulletText("right-drag or shift-drag: select a region to measure");
-        ImGui::TextUnformatted("Frequencies: 1.2G, 433.92M, 145500k, or MHz without a unit.");
+        ImGui::TextUnformatted(tr("Mouse over the spectrum or the waterfall:"));
+        ImGui::BulletText(tr("hover: frequency and level under the cursor"));
+        ImGui::BulletText(tr("click: put a marker (up to 8; Clear removes them)"));
+        ImGui::BulletText(tr("double-click: tune there (centre)"));
+        ImGui::BulletText(tr("scroll wheel: zoom around the cursor"));
+        ImGui::BulletText(tr("drag: pan (the radio follows when you leave its band)"));
+        ImGui::BulletText(tr("right-drag or shift-drag: select a region to measure"));
+        ImGui::TextUnformatted(tr("Frequencies: 1.2G, 433.92M, 145500k, or MHz without a unit."));
         ImGui::EndPopup();
     }
 }
 
 void lnbControls(App& a) {
     int n; const sx::LnbPreset* pr = sx::lnbPresets(n);
-    if (ImGui::Checkbox("Converter##sxlnb", &S.lnb.on)) { saveLnb(); S.lastCentre = 0; }
-    tip("An LNB or converter before the radio: every frequency shown and typed is then the RF frequency");
+    if (ImGui::Checkbox(tr("Converter##sxlnb"), &S.lnb.on)) { saveLnb(); S.lastCentre = 0; }
+    tip(N_("An LNB or converter before the radio: every frequency shown and typed is then the RF frequency"));
     if (!S.lnb.on) return;
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(220 * gUi);
@@ -461,18 +461,18 @@ void lnbControls(App& a) {
         }
         ImGui::EndCombo();
     }
-    tip("Converter presets: Universal LNB 9750 / 10600 MHz, QO-100, C band 5150 MHz (inverted), HF upconverter +125 MHz");
+    tip(N_("Converter presets: Universal LNB 9750 / 10600 MHz, QO-100, C band 5150 MHz (inverted), HF upconverter +125 MHz"));
     if (S.lnbPreset >= n) {
         flowNext(6 * gUi);
         double lo = S.lnb.loHz / 1e6;
         ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::InputDouble("##sxlo", &lo, 0, 0, "%.3f MHz", ImGuiInputTextFlags_EnterReturnsTrue)) { S.lnb.loHz = std::max(0.0, lo) * 1e6; saveLnb(); S.lastCentre = 0; }
-        tip("Oscillator frequency of the converter");
+        tip(N_("Oscillator frequency of the converter"));
         flowNext(6 * gUi);
         static const char* kinds[] = {"RF - LO", "RF + LO", "LO - RF"};
         ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::Combo("##sxkind", &S.lnb.kind, kinds, 3)) { saveLnb(); S.lastCentre = 0; }
-        tip("RF - LO: down-converter, oscillator below; RF + LO: up-converter; LO - RF: oscillator above (spectrum inverted)");
+        tip(N_("RF - LO: down-converter, oscillator below; RF + LO: up-converter; LO - RF: oscillator above (spectrum inverted)"));
     }
     (void)a;
 }
@@ -484,22 +484,22 @@ void strip(App& a) {
         if (sx::parseFreq(S.freqBuf, hz)) { tuneRf(a, hz); S.freqBuf[0] = 0; }
         else S.freqErr = "not a frequency: try 1.2G, 433.92M or 145500k";
     }
-    tip("Type a frequency and press Enter: 1.2G, 433.92M, 145500k (no unit: MHz)");
+    tip(N_("Type a frequency and press Enter: 1.2G, 433.92M, 145500k (no unit: MHz)"));
     flowNext(6 * gUi);
     if (ImGui::Button("*##sxstar")) ImGui::OpenPopup("##sxbm");
-    tip("Bookmark this frequency, or the selected region as a named range");
+    tip(N_("Bookmark this frequency, or the selected region as a named range"));
     if (ImGui::BeginPopup("##sxbm")) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(160 * gUi);
-        const bool ent = ImGui::InputTextWithHint("##sxbmn", "name", S.markName, sizeof S.markName, ImGuiInputTextFlags_EnterReturnsTrue);
+        const bool ent = ImGui::InputTextWithHint("##sxbmn", tr("name"), S.markName, sizeof S.markName, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
         ImGui::ColorEdit3("##sxbmc", S.markCol, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-        tip("Colour of this bookmark");
+        tip(N_("Colour of this bookmark"));
         ImGui::SameLine();
-        const bool save = ImGui::Button("Save") || ent;
+        const bool save = ImGui::Button(tr("Save")) || ent;
         if (S.hasRegion) {
-            ImGui::Checkbox("Range (selected region)", &S.markAsRange);
-            tip("Save the selected region as a named range marker; off: the centre frequency as a point");
+            ImGui::Checkbox(tr("Range (selected region)"), &S.markAsRange);
+            tip(N_("Save the selected region as a named range marker; off: the centre frequency as a point"));
         }
         if (save) {
             const uint32_t rgb = ((uint32_t)(S.markCol[0] * 255 + 0.5f) << 16) | ((uint32_t)(S.markCol[1] * 255 + 0.5f) << 8) | (uint32_t)(S.markCol[2] * 255 + 0.5f);
@@ -515,7 +515,7 @@ void strip(App& a) {
         ImGui::EndPopup();
     }
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Span"); flowNext(4 * gUi);
+    ImGui::TextDisabled(tr("Span")); flowNext(4 * gUi);
     {
         const double rate = rateOf(a);
         static const double kF[] = {1, 0.5, 0.25, 0.1, 0.05, 0.01};
@@ -525,7 +525,7 @@ void strip(App& a) {
             for (int i = 0; i < 6; i++) if (ImGui::Selectable(kN[i])) { const double m = (S.viewLo + S.viewHi) / 2, s = rate * kF[i]; S.viewLo = m - s / 2; S.viewHi = m + s / 2; }
             ImGui::EndCombo();
         }
-        tip("Width shown (the scroll wheel zooms too)");
+        tip(N_("Width shown (the scroll wheel zooms too)"));
     }
     flowNext(10 * gUi);
     ImGui::TextDisabled("RBW"); flowNext(4 * gUi);
@@ -539,21 +539,21 @@ void strip(App& a) {
             }
             ImGui::EndCombo();
         }
-        tip("Resolution bandwidth: the frequency step of the spectrum (a finer one is slower and shows a lower floor)");
+        tip(N_("Resolution bandwidth: the frequency step of the spectrum (a finer one is slower and shows a lower floor)"));
     }
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(80 * gUi);
     if (ImGui::SliderInt("##sxavg", &S.avg, 1, 100, "avg %d")) plat::prefs().setI("specxAvg", S.avg);
-    tip("Averaging: how many spectra are averaged (smoother floor, slower response)");
+    tip(N_("Averaging: how many spectra are averaged (smoother floor, slower response)"));
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Peak hold", &S.peakHold)) plat::prefs().setB("specxPeak", S.peakHold);
-    tip("Keep the highest level of every bin");
+    if (ImGui::Checkbox(tr("Peak hold"), &S.peakHold)) plat::prefs().setB("specxPeak", S.peakHold);
+    tip(N_("Keep the highest level of every bin"));
     flowNext(4 * gUi);
-    if (ImGui::SmallButton("Reset##sxpk")) S.peak.clear();
-    tip("Forget the held peaks");
+    if (ImGui::SmallButton(tr("Reset##sxpk"))) S.peak.clear();
+    tip(N_("Forget the held peaks"));
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Auto range", &S.autoRange)) plat::prefs().setB("specxAuto", S.autoRange);
-    tip("Fit the level scale to the noise floor and the strongest signal");
+    if (ImGui::Checkbox(tr("Auto range"), &S.autoRange)) plat::prefs().setB("specxAuto", S.autoRange);
+    tip(N_("Fit the level scale to the noise floor and the strongest signal"));
     if (!S.autoRange) {
         flowNext(4 * gUi);
         ImGui::SetNextItemWidth(130 * gUi);
@@ -561,7 +561,7 @@ void strip(App& a) {
         tip("Bottom and top of the level scale (drag)");
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear##sxmk")) { S.markers.clear(); S.hasRegion = false; }
+    if (ImGui::SmallButton(tr("Clear##sxmk"))) { S.markers.clear(); S.hasRegion = false; }
     flowNext(6 * gUi);
     if (ImGui::SmallButton("GRAVES##sxgr")) {   // the French space radar, 143.050 MHz: a +-3 kHz window, finest bins, the echoes of meteors and satellites show as short Doppler tracks
         constexpr double kGraves = 143.050e6;
@@ -571,8 +571,8 @@ void strip(App& a) {
         S.avg = 1; plat::prefs().setI("specxAvg", 1);
         S.peakHold = false; S.autoRange = true; S.peak.clear();
     }
-    tip("GRAVES space radar view: 143.050 MHz, 6 kHz wide, the finest resolution, no averaging. Meteors and satellites crossing the beam show up as short bright tracks that bend with their Doppler shift. Needs an antenna for 2 m and a radio that tunes there.");
-    tip("Remove the markers and the region");
+    tip(N_("GRAVES space radar view: 143.050 MHz, 6 kHz wide, the finest resolution, no averaging. Meteors and satellites crossing the beam show up as short bright tracks that bend with their Doppler shift. Needs an antenna for 2 m and a radio that tunes there."));
+    tip(N_("Remove the markers and the region"));
     flowNext(10 * gUi);
     helpButton();
     flowBreak();
@@ -593,21 +593,21 @@ void sweepPanel(App& a, float h) {
     double lo = w.loRf / 1e6, hi = w.hiRf / 1e6;
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::InputDouble("##sxswlo", &lo, 0, 0, "%.3f MHz")) w.loRf = lo * 1e6;
-    tip("Sweep from (RF MHz)");
-    ImGui::SameLine(); ImGui::TextDisabled("to"); ImGui::SameLine();
+    tip(N_("Sweep from (RF MHz)"));
+    ImGui::SameLine(); ImGui::TextDisabled(tr("to")); ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::InputDouble("##sxswhi", &hi, 0, 0, "%.3f MHz")) w.hiRf = hi * 1e6;
-    tip("Sweep to (RF MHz)");
+    tip(N_("Sweep to (RF MHz)"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * gUi);
-    if (ImGui::BeginCombo("##sxswp", "Presets")) {
+    if (ImGui::BeginCombo("##sxswp", tr("Presets"))) {
         for (const P& p : kP) if (ImGui::Selectable(p.n)) { w.loRf = p.lo * 1e6; w.hiRf = p.hi * 1e6; }
         ImGui::EndCombo();
     }
-    tip("Ranges: satellite IF, Ku LNB IF 739-2150 MHz (Bullseye: QO-100 at 739.5 MHz), FM broadcast, airband, 2 m, 70 cm, ISM 433 / 868, L band, the radio's full range");
+    tip(N_("Ranges: satellite IF, Ku LNB IF 739-2150 MHz (Bullseye: QO-100 at 739.5 MHz), FM broadcast, airband, 2 m, 70 cm, ISM 433 / 868, L band, the radio's full range"));
     ImGui::SameLine();
     if (!w.active) {
-        if (ImGui::Button("Sweep a range")) {
+        if (ImGui::Button(tr("Sweep a range"))) {
             if (!a.engine.running()) startReceiver(a);
             double r0 = toRadio(w.loRf), r1 = toRadio(w.hiRf);
             if (r0 > r1) std::swap(r0, r1);
@@ -615,14 +615,14 @@ void sweepPanel(App& a, float h) {
             w.pano.init(r0, r1, 4096);
             w.idx = 0; w.stepT = 0; w.active = true; w.passes = 0; w.found.clear();
         }
-        tip("Step the radio across the range and stitch a panorama; signals are found on the way");
+        tip(N_("Step the radio across the range and stitch a panorama; signals are found on the way"));
     } else {
-        if (ImGui::Button("Stop sweep")) w.active = false;
-        tip("Stop stepping (the panorama stays)");
+        if (ImGui::Button(tr("Stop sweep"))) w.active = false;
+        tip(N_("Stop stepping (the panorama stays)"));
         ImGui::SameLine();
-        ImGui::TextDisabled("step %zu / %zu, pass %d", w.idx + 1, w.centres.size(), w.passes + 1);
+        ImGui::TextDisabled(tr("step %zu / %zu, pass %d"), w.idx + 1, w.centres.size(), w.passes + 1);
     }
-    if (w.pano.db.empty()) { ImGui::TextDisabled("No panorama yet."); return; }
+    if (w.pano.db.empty()) { ImGui::TextDisabled(tr("No panorama yet.")); return; }
     const float ph = std::max(60.f, (h - ImGui::GetFrameHeightWithSpacing() * 2) * 0.4f);
     const float tw = ImGui::GetContentRegionAvail().x * 0.4f;
     ImGui::BeginGroup();
@@ -649,7 +649,7 @@ void sweepPanel(App& a, float h) {
     ImGui::SameLine();
     if (ImGui::BeginTable("##sxfound", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV, ImVec2(tw, h - ImGui::GetFrameHeightWithSpacing()))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Centre"); ImGui::TableSetupColumn("BW -3 dB"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Sym. rate");
+        ImGui::TableSetupColumn(tr("Centre")); ImGui::TableSetupColumn("BW -3 dB"); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Sym. rate"));
         ImGui::TableHeadersRow();
         int i = 0;
         for (const auto& m : w.found) {
@@ -662,7 +662,7 @@ void sweepPanel(App& a, float h) {
                 S.hasRegion = true; S.regLo = toRf(m.loHz); S.regHi = toRf(m.hiHz);
                 if (S.regLo > S.regHi) std::swap(S.regLo, S.regHi);
             }
-            tip("Tune there and measure it");
+            tip(N_("Tune there and measure it"));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(sx::freqText(m.bw3Hz).c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.1f dB", m.snrDb);
             ImGui::TableNextColumn();
@@ -676,7 +676,7 @@ void sweepPanel(App& a, float h) {
         const std::string now = resexp::stamp();
         for (const auto& m : w.found) x.add({now, resexp::num(toRf(m.centreHz), 0), "spectrum explorer", resexp::num(m.bw3Hz, 0), resexp::num(m.snrDb, 1), m.flatTop ? resexp::num(m.symRateBest, 0) : ""});
         resexp::saveButton(x, "explorer", note, "svsx");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
 }
 
@@ -689,7 +689,7 @@ void displayPanel() {
         if (!d.found) continue;
         ImGui::TextColored(ImVec4(0.92f, 0.47f, 0.92f, 1.f), "%s%s", tr(dect2::dispem::label()), which == 0 ? "" : tr(" (in the sweep)"));
         ImGui::TextUnformatted(d.summary.c_str());
-        for (const std::string& e : d.evidence) ImGui::TextDisabled("%s", e.c_str());
+        for (const std::string& e : d.evidence) ImGui::TextDisabled("%s", tr(e.c_str()));
         for (size_t i = 1; i < d.matches.size(); i++) {
             const dect2::dispem::Match& m = d.matches[i];
             ImGui::TextDisabled(tr("or %s, %.0f %%"), m.timing >= 0 ? T[(size_t)m.timing].name : tr("an unknown timing"), m.confidence * 100);
@@ -763,8 +763,8 @@ void tab(App& a) {
                 sx::SpecView v = view(a);
                 double r0 = toRadio(S.regLo), r1 = toRadio(S.regHi);
                 const sx::Measure m = sx::measure(v, std::min(r0, r1), std::max(r0, r1));
-                if (m.valid) measurePanel(a, m, true); else ImGui::TextDisabled("Select a wider region inside the band.");
-            } else ImGui::TextDisabled("Start the receiver to measure.");
+                if (m.valid) measurePanel(a, m, true); else ImGui::TextDisabled(tr("Select a wider region inside the band."));
+            } else ImGui::TextDisabled(tr("Start the receiver to measure."));
             ImGui::EndTabItem();
         }
         if (S.upWatch && typo::beginTabItem(tr("Uplink activity"))) { uplinkPanel(a); ImGui::EndTabItem(); }
@@ -780,12 +780,12 @@ void list(App& a) {
     ImGui::Checkbox(tr("Watch cellular uplink activity"), &S.upWatch);
     tip(tr("Counts bursts and duty cycle in the phone uplink bands inside the span. Radio activity only: nothing is decoded, no identities."));
     ImGui::Separator();
-    ImGui::TextDisabled("Bookmarks");
-    if (S.marks.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("Star (*) a frequency, or a selected region as a named range, to keep it here."); ImGui::PopStyleColor(); }
+    ImGui::TextDisabled(tr("Bookmarks"));
+    if (S.marks.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped(tr("Star (*) a frequency, or a selected region as a named range, to keep it here.")); ImGui::PopStyleColor(); }
     for (size_t i = 0; i < S.marks.size(); i++) {
         ImGui::PushID((int)i);
         if (ImGui::SmallButton("x")) { S.marks.erase(S.marks.begin() + (long)i); saveMarks(); ImGui::PopID(); break; }
-        tip("Forget this bookmark");
+        tip(N_("Forget this bookmark"));
         ImGui::SameLine();
         {   // the colour chip; click it to change the colour
             const uint32_t c = S.marks[i].rgb;
@@ -808,7 +808,7 @@ void list(App& a) {
         tip(markRange(S.marks[i]) ? "Tune to the middle and show this range" : "Tune there");
         ImGui::PopID();
     }
-    if (ImGui::SmallButton("Export")) {
+    if (ImGui::SmallButton(tr("Export"))) {
         const std::string path = plat::saveFileDialog("bookmarks.csv");
         if (!path.empty()) {
             dect2::SaveStream o(dect2::u8file(path));
@@ -820,9 +820,9 @@ void list(App& a) {
             }
         }
     }
-    tip("Save the bookmarks to a CSV file: name, frequency in Hz, high frequency (0 for a point), colour");
+    tip(N_("Save the bookmarks to a CSV file: name, frequency in Hz, high frequency (0 for a point), colour"));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Import")) {
+    if (ImGui::SmallButton(tr("Import"))) {
         const std::string path = plat::openFileDialog();
         if (!path.empty()) {
             std::ifstream in(dect2::u8file(path));
@@ -864,10 +864,10 @@ void list(App& a) {
             saveMarks();
         }
     }
-    tip("Add the bookmarks from a CSV file written by Export");
+    tip(N_("Add the bookmarks from a CSV file written by Export"));
     if (!S.markers.empty()) {
         ImGui::Separator();
-        ImGui::TextDisabled("Markers");
+        ImGui::TextDisabled(tr("Markers"));
         for (size_t i = 0; i < S.markers.size(); i++) {
             ImGui::Text("M%zu %s  %.1f dBFS", i + 1, sx::freqText(S.markers[i]).c_str(), levelAt(a, S.markers[i]));
             if (i > 0) { ImGui::SameLine(); ImGui::TextDisabled("(%+.1f kHz)", (S.markers[i] - S.markers[0]) / 1e3); }
@@ -932,9 +932,9 @@ void status(App& a) {
     lamp("Spectrum", on ? 1 : 0, (int)Ic::Wave); flowNext(12 * gUi);
     if (on) {
         const dect2::SpecxTelemetry& t = a.rx.specx;
-        ImGui::Text("RBW %s  floor %.1f dBFS  peak %.1f dBFS  input %.1f dBFS", sx::freqText(t.rate / std::max(1, t.fftSize)).c_str(), t.floorDb, t.peakDb, t.powerDb);
-        if (S.lnb.on) { flowNext(12 * gUi); ImGui::TextDisabled("converter %s", sx::freqText(S.lnb.loHz).c_str()); }
-        if (S.sw.active) { flowNext(12 * gUi); ImGui::TextDisabled("sweeping"); }
+        ImGui::Text(tr("RBW %s  floor %.1f dBFS  peak %.1f dBFS  input %.1f dBFS"), sx::freqText(t.rate / std::max(1, t.fftSize)).c_str(), t.floorDb, t.peakDb, t.powerDb);
+        if (S.lnb.on) { flowNext(12 * gUi); ImGui::TextDisabled(tr("converter %s"), sx::freqText(S.lnb.loHz).c_str()); }
+        if (S.sw.active) { flowNext(12 * gUi); ImGui::TextDisabled(tr("sweeping")); }
     }
     flowEnd();
 }

@@ -8,14 +8,17 @@
 #include "dect2/atv/atv_testkit.h"
 #include "dect2/tx/tx.h"
 #include "dect2/tx/tx_params.h"
+#include "../common/jobs.h"
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <map>
 
 using namespace dect2;
 using namespace dect2::atvkit;
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+using testjobs::jprintf;
+static std::atomic<int> fails{0};
+#define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL: " __VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 
 struct Got { AtvTelemetry tel; std::shared_ptr<const AtvFrame> frame; std::vector<float> audio; };
 
@@ -59,7 +62,7 @@ static double luma(const AtvFrame& f, double x, double y) {
     return n ? s / n : 0;
 }
 
-static void sound(const char* name, const Got& g, double hz, double amp, double tol) {
+static void sound(const char* name, const Got& g, double hz, double amp, double tol, double minSnr = 25) {
     const size_t b = g.audio.size();
     CHECK(b > 48000, "%s: only %zu samples of sound", name, b);
     if (b <= 48000) return;
@@ -69,14 +72,14 @@ static void sound(const char* name, const Got& g, double hz, double amp, double 
     for (size_t i = a; i < b; i++) e += (double)g.audio[i] * g.audio[i];
     e /= (double)(b - a);
     const double snr = 10 * std::log10((v * v / 2) / std::max(1e-12, e - v * v / 2));
-    printf("%s: tone %.1f Hz, amplitude %.3f (sent %.2f), %.1f dB above the rest\n", name, f, v, amp, snr);
+    jprintf("%s: tone %.1f Hz, amplitude %.3f (sent %.2f), %.1f dB above the rest\n", name, f, v, amp, snr);
     CHECK(std::fabs(f - hz) < 2.5, "%s: the tone is at %.1f Hz", name, f);
     CHECK(std::fabs(v - amp) < tol, "%s: the tone's amplitude is %.3f", name, v);
-    CHECK(snr > 25, "%s: the tone is only %.1f dB above the rest", name, snr);
+    CHECK(snr > minSnr, "%s: the tone is only %.1f dB above the rest", name, snr);
 }
 
 static void picture(const char* name, const Got& g, int lines) {
-    printf("%s: state %d, %d lines, video SNR %.1f dB, colour %d\n", name, g.tel.state, g.tel.lines, g.tel.snrDb, (int)g.tel.colour);
+    jprintf("%s: state %d, %d lines, video SNR %.1f dB, colour %d\n", name, g.tel.state, g.tel.lines, g.tel.snrDb, (int)g.tel.colour);
     CHECK(g.tel.state == 2 && g.tel.lines == lines, "%s: no picture lock", name);
     CHECK(g.tel.colour, "%s: no colour", name);
     CHECK(g.frame, "%s: no picture", name);
@@ -112,18 +115,19 @@ int main() {
     const auto fm = [](int emph, int snd) { return [=](AtvReceiver& rx) { rx.setModulation(1); rx.setFmEmphasis(emph); rx.setFmSound(snd); }; };
     TxRequest r;
     r.audioSrc = 2; r.synth.modeOpt[3] = 4;   // a continuous 1 kHz tone
-    {   // the defaults: 625 lines, sound at 6.5 MHz, pre-emphasis; the receiver finds the subcarrier by itself
+    testjobs::Jobs jobs;   // the cases are independent: up to four at once, the output keeps their order
+    jobs.add([=] {   // the defaults: 625 lines, sound at 6.5 MHz, pre-emphasis; the receiver finds the subcarrier by itself
         const Got g = pass({{"atv.pattern", 1}}, r, 20e6, 3.4, fm(1, -1));
         picture("FM-ATV 625", g, 625);
         sound("FM-ATV 625", g, 1000, 0.5, 0.06);
         CHECK(g.tel.soundPresent && std::fabs(g.tel.soundHz - 6.5e6) < 10e3, "FM-ATV 625: the subcarrier is at %.3f MHz", g.tel.soundHz / 1e6);
-    }
-    {   // 525 lines NTSC, sound at 4.5 MHz chosen by hand
+    });
+    jobs.add([=] {   // 525 lines NTSC, sound at 4.5 MHz chosen by hand
         const Got g = pass({{"atv.pattern", 1}, {"hamtv.lines", 1}, {"hamtv.soundMhz", 3}}, r, 20e6, 2.4, fm(2, 4500));
         picture("FM-ATV 525", g, 525);
         sound("FM-ATV 525", g, 1000, 0.5, 0.08);
-    }
-    {   // no pre-emphasis, sound at 5.5 MHz from a live source
+    });
+    jobs.add([=] {   // no pre-emphasis, sound at 5.5 MHz from a live source
         TxRequest l = r;
         l.audioSrc = 0;
         double ph = 0;
@@ -131,17 +135,17 @@ int main() {
         const Got g = pass({{"atv.pattern", 1}, {"hamtv.emph", 0}, {"hamtv.soundMhz", 2}}, l, 20e6, 3.4, fm(0, -1));
         picture("FM-ATV live sound", g, 625);
         sound("FM-ATV live sound", g, 400, 0.4, 0.06);
-    }
-    {   // the sound subcarrier switched off: nothing is played and none is reported
+    });
+    jobs.add([=] {   // the sound subcarrier switched off: nothing is played and none is reported
         const Got g = pass({{"atv.pattern", 1}, {"hamtv.soundMhz", 4}}, r, 20e6, 2.4, fm(1, -1));
         CHECK(g.tel.state == 2 && g.audio.empty() && g.tel.soundHz == 0, "FM-ATV without sound: state %d, %zu samples, %.3f MHz", g.tel.state, g.audio.size(), g.tel.soundHz / 1e6);
-    }
-    {   // AM-TV in the layout of broadcast TV
+    });
+    jobs.add([=] {   // AM-TV in the layout of broadcast TV
         const Got g = pass({{"atv.pattern", 1}, {"hamtv.signal", 1}}, r, 10e6, 2.4, [](AtvReceiver&) {});
         picture("AM-TV", g, 625);
         sound("AM-TV", g, 1000, 0.5, 0.06);
-    }
-    for (int sig : {2, 3}) {   // narrow band TV with a live picture: white on the left, black on the right
+    });
+    for (int sig : {2, 3}) jobs.add([=] {   // narrow band TV with a live picture: white on the left, black on the right
         TxRequest l = r;
         l.videoSrc = 2;
         l.pullVideo = [](double, int w, int h, float* y, float* u, float* v) {
@@ -153,13 +157,13 @@ int main() {
         CHECK(g.frame, "NBTV %d: no picture", sig);
         if (g.frame) {
             const double a = luma(*g.frame, 0.25, 0.5), b = luma(*g.frame, 0.75, 0.5);
-            printf("NBTV %d: %d x %d, left %.0f, right %.0f\n", sig, g.frame->width, g.frame->height, a, b);
+            jprintf("NBTV %d: %d x %d, left %.0f, right %.0f\n", sig, g.frame->width, g.frame->height, a, b);
             CHECK(a > 180 && b < 60, "NBTV %d: left %.0f, right %.0f", sig, a, b);
         }
-    }
+    });
     struct Size { int sig, lines; double fps, rate; };
     // other line counts and picture rates, at the radio's rate and at the low rates a simulator asks for (the signal is filtered down to them)
-    for (const Size& z : {Size{2, 60, 5, 2e6}, Size{2, 120, 5, 2e6}, Size{2, 240, 12.5, 4e6}, Size{3, 60, 12.5, 2e6}, Size{2, 60, 5, 48e3}, Size{2, 120, 5, 240e3}}) {
+    for (const Size& z : {Size{2, 60, 5, 2e6}, Size{2, 120, 5, 2e6}, Size{2, 240, 12.5, 4e6}, Size{3, 60, 12.5, 2e6}, Size{2, 60, 5, 48e3}, Size{2, 120, 5, 240e3}}) jobs.add([=] {
         TxRequest l = r;
         l.videoSrc = 2;
         l.anyRate = l.basebandSink = z.rate < 1e6;
@@ -171,14 +175,14 @@ int main() {
                            [&z](AtvReceiver& rx) { rx.setModulation(z.sig); rx.setNbtv(z.lines, z.fps); });
         CHECK(g.tel.state == 2 && g.tel.lines == z.lines, "NBTV %d lines %g/s at %.0f kHz: state %d, %d lines", z.lines, z.fps, z.rate / 1e3, g.tel.state, g.tel.lines);
         CHECK(g.frame, "NBTV %d lines: no picture", z.lines);
-        if (!g.frame) continue;
+        if (!g.frame) return;
         const double a = luma(*g.frame, 0.25, 0.5), b = luma(*g.frame, 0.75, 0.5);
-        printf("NBTV %d, %d lines, %g/s at %.0f kHz: %d x %d, left %.0f, right %.0f\n", z.sig, z.lines, z.fps, z.rate / 1e3, g.frame->width, g.frame->height, a, b);
+        jprintf("NBTV %d, %d lines, %g/s at %.0f kHz: %d x %d, left %.0f, right %.0f\n", z.sig, z.lines, z.fps, z.rate / 1e3, g.frame->width, g.frame->height, a, b);
         CHECK(a > 180 && b < 60, "NBTV %d lines: left %.0f, right %.0f", z.lines, a, b);
-    }
+    });
     // narrow band TV on USB, LSB and VSB (hamtv.signal 4, 5, 6), and lines across as television (hamtv.nbScan 1)
     struct Side { int sig, scan, lines; double fps; };
-    for (const Side& z : {Side{4, 0, 60, 5}, Side{5, 0, 60, 5}, Side{6, 0, 60, 5}, Side{2, 1, 120, 5}, Side{4, 1, 120, 5}}) {
+    for (const Side& z : {Side{4, 0, 60, 5}, Side{5, 0, 60, 5}, Side{6, 0, 60, 5}, Side{2, 1, 120, 5}, Side{4, 1, 120, 5}}) jobs.add([=] {
         TxRequest l = r;
         l.videoSrc = 2;
         l.pullVideo = [](double, int w, int h, float* y, float* u, float* v) {
@@ -193,13 +197,13 @@ int main() {
                                rx.setModulation(2); rx.setNbtv(z.lines, z.fps, 5, z.scan == 0);
                            });
         CHECK(g.tel.state == 2 && g.tel.lines == z.lines && g.frame, "NBTV signal %d scan %d: state %d, %d lines", z.sig, z.scan, g.tel.state, g.tel.lines);
-        if (!g.frame) continue;
+        if (!g.frame) return;
         const double a = luma(*g.frame, 0.25, 0.5), b = luma(*g.frame, 0.75, 0.5);
-        printf("NBTV signal %d scan %d, %d lines: %d x %d, left %.0f, right %.0f\n", z.sig, z.scan, z.lines, g.frame->width, g.frame->height, a, b);
+        jprintf("NBTV signal %d scan %d, %d lines: %d x %d, left %.0f, right %.0f\n", z.sig, z.scan, z.lines, g.frame->width, g.frame->height, a, b);
         CHECK(a > 170 && b < 70, "NBTV signal %d scan %d: left %.0f, right %.0f", z.sig, z.scan, a, b);
-    }
+    });
     // the callsign over the picture: a black band with white letters near the bottom of an all-white picture
-    {
+    jobs.add([=] {
         TxRequest l = r;
         l.videoSrc = 2; l.callsign = "LY1ABC"; l.name.clear();
         l.pullVideo = [](double, int w, int h, float* y, float* u, float* v) { for (int j = 0; j < w * h; j++) { y[j] = 1.f; u[j] = v[j] = 0; } return true; };
@@ -210,12 +214,12 @@ int main() {
             double lo = 255;
             for (double x = 0.1; x < 0.9; x += 0.01) lo = std::min(lo, luma(*g.frame, x, 0.86));
             const double top = luma(*g.frame, 0.5, 0.3);
-            printf("NBTV callsign: darkest in the band %.0f, picture %.0f\n", lo, top);
+            jprintf("NBTV callsign: darkest in the band %.0f, picture %.0f\n", lo, top);
             CHECK(lo < 60 && top > 200, "NBTV callsign: band %.0f, picture %.0f", lo, top);
         }
-    }
+    });
     // one brightness all over: no line has anything but its sync pulse to go by, and the picture must not be taken for one turned over
-    for (const float level : {1.f, 0.f}) {
+    for (const float level : {1.f, 0.f}) jobs.add([=] {
         TxRequest l = r;
         l.videoSrc = 2;
         l.pullVideo = [level](double, int w, int h, float* y, float* u, float* v) {
@@ -224,10 +228,34 @@ int main() {
         };
         const Got g = pass({{"hamtv.signal", 2}}, l, 2e6, 4, [](AtvReceiver& rx) { rx.setModulation(2); });
         CHECK(g.tel.state == 2 && g.frame, "NBTV, all %s: state %d", level > 0 ? "white" : "black", g.tel.state);
-        if (!g.frame) continue;
+        if (!g.frame) return;
         const double a = luma(*g.frame, 0.5, 0.5);
-        printf("NBTV, all %s: state %d, brightness %.0f\n", level > 0 ? "white" : "black", g.tel.state, a);
+        jprintf("NBTV, all %s: state %d, brightness %.0f\n", level > 0 ? "white" : "black", g.tel.state, a);
         CHECK(level > 0 ? a > 220 : a < 30, "NBTV, all %s: brightness %.0f", level > 0 ? "white" : "black", a);
+    });
+    // narrow band TV with its sound carrier: the microphone, a file or the video's own sound is opened (as TxSession does, by txModeNeedsAudio) and is what
+    // the receiver plays, not the generator's own 1 kHz tone
+    for (const int snd : {1, 2}) for (const int src : {0, 1}) jobs.add([=] {
+        const TxModeSpec& m = *txModeById("hamtv");
+        const std::map<std::string, double> opt = {{"hamtv.signal", src ? 3 : 2}, {"hamtv.nbSound", snd}};
+        TxRequest l = r;
+        l.audioSrc = src; l.modeId = "hamtv";
+        TxRequest q = l;
+        txParamsApplyNumbers(txParams(m, {}), opt, q);
+        CHECK(txModeNeedsAudio(m, q), "narrow band TV, sound carrier %d, audio source %d: the sound is not opened", snd, src);
+        if (txModeNeedsAudio(m, q)) l.pullAudio = [ph = 0.0](float* st, int n) mutable {
+            for (int i = 0; i < n; i++) { st[2 * i] = st[2 * i + 1] = 0.5f * (float)std::sin(ph); ph += 2 * 3.14159265358979 * 1700 / 48000; }
+            return n;
+        };
+        const Got g = pass(opt, l, 2e6, 5, [=](AtvReceiver& rx) { rx.setModulation(src ? 3 : 2); });
+        char name[64]; std::snprintf(name, sizeof name, "narrow band TV, %s sound, source %d", snd == 2 ? "AM" : "WFM", src);
+        CHECK(g.tel.soundPresent && g.tel.soundSystem == (snd == 2 ? "AM" : "FM"), "%s: the receiver says '%s'", name, g.tel.soundSystem.c_str());
+        sound(name, g, 1700, 0.5, 0.08, snd == 2 ? 15 : 25);   // AM hears more of the picture beside it
+    });
+    {   // without its sound carrier it opens nothing
+        TxRequest q = r; q.modeId = "hamtv"; q.audioSrc = 0;
+        txParamsApplyNumbers(txParams(*txModeById("hamtv"), {}), {{"hamtv.signal", 2}}, q);
+        CHECK(!txModeNeedsAudio(*txModeById("hamtv"), q), "narrow band TV without a sound carrier opens the microphone");
     }
     {   // the width shown, and the sample rates that follow from it
         const TxModeSpec& m = *txModeById("hamtv");
@@ -244,6 +272,7 @@ int main() {
         const double w = width(2, 300, 30, q);
         CHECK(txRequestRate(m, q, {}) > 2 * w && txMinRateHz(m, q, false) > w, "300 lines, 30 a second: %.0f Hz does not fit the rates", w);
     }
-    printf(fails ? "atv_ham: %d FAILED\n" : "atv_ham ok\n", fails);
+    jobs.run();
+    jprintf(fails ? "atv_ham: %d FAILED\n" : "atv_ham ok\n", fails.load());
     return fails ? 1 : 0;
 }

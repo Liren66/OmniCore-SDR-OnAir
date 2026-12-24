@@ -24,7 +24,7 @@ namespace {
 
 struct State {
     int view = 0;                 // 0 frames, 1 nodes, 2 networks, 3 channels
-    bool loaded = false;
+    bool loaded = false, applied = false;   // applied: the receiver has the choice
     std::string region;           // "" automatic
     char filter[64] = "";
     std::string selHome;
@@ -35,8 +35,9 @@ State S;
 bool live(const App& a) { return a.rx.standard == 99; }   // the engine reports its standard code minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
+    S.applied = false;
     S.region = plat::prefs().getS("zwRegion", "");
     if (!S.region.empty() && !dect2::zwave::region(S.region)) S.region.clear();
 }
@@ -47,10 +48,10 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -58,20 +59,20 @@ std::string notLive(const App& a, const char* what) { return a.engine.running() 
 
 void filters(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##zwf", "home ID, node, command class", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##zwf", tr("home ID, node, command class"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
-    ImGui::Checkbox("hide acks", &S.hideAcks);
+    ImGui::Checkbox(tr("hide acks"), &S.hideAcks);
     flowNext(10 * gUi);
     if (!S.selHome.empty()) {
-        ImGui::TextColored(pal::okGreen(), "home ID %s only", S.selHome.c_str());
+        ImGui::TextColored(pal::okGreen(), tr("home ID %s only"), S.selHome.c_str());
         ImGui::SameLine(0, 5 * gUi);
-        if (ImGui::SmallButton("Show all")) S.selHome.clear();
+        if (ImGui::SmallButton(tr("Show all"))) S.selHome.clear();
         flowNext(10 * gUi);
     }
-    if (ImGui::Button("Clear")) a.engine.zwave().clearResults();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every network, node and frame heard so far");
+    if (ImGui::Button(tr("Clear"))) a.engine.zwave().clearResults();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every network, node and frame heard so far"));
     flowBreak();
 }
 
@@ -92,9 +93,9 @@ void framesView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Rate"); ImGui::TableSetupColumn("Home ID");
-    ImGui::TableSetupColumn("Source > destination"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Seq"); ImGui::TableSetupColumn("Level");
-    ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn("Home ID");
+    ImGui::TableSetupColumn(tr("Source > destination")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Level"));
+    ImGui::TableSetupColumn(tr("Command"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -110,14 +111,14 @@ void framesView(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(f.type.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%d%s", f.seq, f.ackReq ? " ack?" : "");
             ImGui::TableNextColumn(); ImGui::Text("%.0f", f.rssi);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.1f dBFS, SNR %.1f dB, %d octets", f.rssi, f.snrDb, f.len);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%.1f dBFS, SNR %.1f dB, %d octets"), f.rssi, f.snrDb, f.len);
             ImGui::TableNextColumn();
             if (f.encryption) ImGui::TextDisabled("%s", f.text.c_str()); else ImGui::TextUnformatted(f.text.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.hex.c_str());
         }
     ImGui::EndTable();
-    if (t.log.empty()) ImGui::TextDisabled("no frames yet");
-    else if (rows.empty()) ImGui::TextDisabled("no frame passes the selection");
+    if (t.log.empty()) ImGui::TextDisabled(tr("no frames yet"));
+    else if (rows.empty()) ImGui::TextDisabled(tr("no frame passes the selection"));
 }
 
 void nodesView(App& a) {
@@ -138,13 +139,13 @@ void nodesView(App& a) {
                n.sent ? resexp::num(n.rssi, 0) : "", resexp::num(std::max(0.0, t.timeSec - n.lastSec), 0), n.lastCc});
     }
     resexp::saveButton(x, "zwave_nodes", saveNote, "svzwn");
-    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     if (!ImGui::BeginTable("##zwn", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn("Node"); ImGui::TableSetupColumn("Role"); ImGui::TableSetupColumn("Sent"); ImGui::TableSetupColumn("Addressed");
-    ImGui::TableSetupColumn("Encrypted"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Last seen"); ImGui::TableSetupColumn("Last command class", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn(tr("Node")); ImGui::TableSetupColumn(tr("Role")); ImGui::TableSetupColumn(tr("Sent")); ImGui::TableSetupColumn(tr("Addressed"));
+    ImGui::TableSetupColumn(tr("Encrypted")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Last command class"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& n : t.nodes) {
         if (!keep(n)) continue;
@@ -153,16 +154,16 @@ void nodesView(App& a) {
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(n.home.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn(); ImGui::TextColored(ago < 5 ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%d", n.id);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(n.role.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Node 1 is the controller of a network when it is first included; a guess from the node ID");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Node 1 is the controller of a network when it is first included; a guess from the node ID"));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.sent);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.received);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.encrypted);
         ImGui::TableNextColumn(); if (n.sent) ImGui::Text("%.0f", n.rssi); else ImGui::TextDisabled("-");
-        ImGui::TableNextColumn(); if (n.sent) ImGui::Text(ago < 1 ? "now" : "%.0f s ago", ago); else ImGui::TextDisabled("addressed only");
+        ImGui::TableNextColumn(); if (n.sent) ImGui::Text(ago < 1 ? "now" : "%.0f s ago", ago); else ImGui::TextDisabled(tr("addressed only"));
         ImGui::TableNextColumn(); ImGui::TextUnformatted(n.lastCc.c_str());
     }
     ImGui::EndTable();
-    if (t.nodes.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (t.nodes.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void networksView(App& a) {
@@ -172,8 +173,8 @@ void networksView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn("Nodes"); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Encrypted");
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Last seen", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn(tr("Nodes")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Encrypted"));
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& n : t.networks) {
         ImGui::TableNextRow();
@@ -183,7 +184,7 @@ void networksView(App& a) {
         if (ImGui::Selectable("##row", S.selHome == n.home, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.selHome = S.selHome == n.home ? std::string() : n.home;
         ImGui::SameLine(0, 0);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(ago < 5 ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", n.home.c_str()); ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("click to show only this network's frames and nodes");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("click to show only this network's frames and nodes"));
         ImGui::TableNextColumn(); ImGui::Text("%d", n.nodes);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.frames);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.encrypted);
@@ -192,20 +193,20 @@ void networksView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.networks.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (t.networks.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void channelsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", notLive(a, "the channels").c_str()); return; }
     const dect2::ZwaveTelemetry& t = a.rx.zwave;
     if (!ImGui::BeginTable("##zwc", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
-    ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Rate"); ImGui::TableSetupColumn("In the band taken in"); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Failed checks");
+    ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("In the band taken in")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Failed checks"));
     ImGui::TableHeadersRow();
     for (const auto& c : t.chans) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%.2f", c.mhz);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::zwave::rateName(c.rate));
-        ImGui::TableNextColumn(); if (c.covered) ImGui::TextColored(pal::okGreen(), "yes"); else ImGui::TextDisabled("no");
+        ImGui::TableNextColumn(); if (c.covered) ImGui::TextColored(pal::okGreen(), tr("yes")); else ImGui::TextDisabled(tr("no"));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)c.frames);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)c.bad);
     }
@@ -213,7 +214,7 @@ void channelsView(App& a) {
     ImGui::Spacing();
     std::string cc;
     for (size_t i = 0; i < t.perCc.size() && i < 10; i++) { char b[64]; snprintf(b, sizeof b, "%s%s %llu", cc.empty() ? "" : ", ", t.perCc[i].first.c_str(), (unsigned long long)t.perCc[i].second); cc += b; }
-    kvRow(a, "command classes", "%s", cc.empty() ? "-" : cc.c_str());
+    kvRow(a, N_("command classes"), "%s", cc.empty() ? "-" : cc.c_str());
 }
 
 void applyRegion(App& a) { a.engine.zwave().setRegion(S.region); }
@@ -221,7 +222,7 @@ void applyRegion(App& a) { a.engine.zwave().setRegion(S.region); }
 void tuner(App& a, bool& retune) {
     loadState();
     namespace zw = dect2::zwave;
-    ImGui::TextDisabled("Region");
+    ImGui::TextDisabled(tr("Region"));
     ImGui::SameLine(0, 5 * gUi);
     const dect2::ZwaveTelemetry& t = a.rx.zwave;
     const zw::Region* cur = zw::region(S.region);
@@ -231,7 +232,7 @@ void tuner(App& a, bool& retune) {
     if (S.region.empty()) snprintf(label, sizeof label, "automatic (%s)", cur->id); else snprintf(label, sizeof label, "%s  %s", cur->id, cur->name);
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##zwreg", label)) {
-        if (ImGui::Selectable("automatic: the region with most channels in the band", S.region.empty())) { S.region.clear(); plat::prefs().setS("zwRegion", ""); plat::prefs().flush(); applyRegion(a); }
+        if (ImGui::Selectable(tr("automatic: the region with most channels in the band"), S.region.empty())) { S.region.clear(); plat::prefs().setS("zwRegion", ""); plat::prefs().flush(); applyRegion(a); }
         for (const zw::Region& r : zw::regions()) {
             char e[128];
             snprintf(e, sizeof e, "%-4s %s", r.id, r.name);
@@ -239,18 +240,18 @@ void tuner(App& a, bool& retune) {
             if (ImGui::IsItemHovered()) {
                 std::string tip;
                 for (const auto& c : r.chans) { char b[48]; snprintf(b, sizeof b, "%s%.2f MHz %s", tip.empty() ? "" : "\n", c.mhz, zw::rateName(c.rate)); tip += b; }
-                ImGui::SetTooltip("%s", tip.c_str());
+                ImGui::SetTooltip("%s", tr(tip.c_str()));
             }
         }
         ImGui::EndCombo();
     }
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::SmallButton("Centre on region")) { tuneFreq(a, cur->centreMhz); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tune to %.2f MHz: the channels of %s that fit the sample rate lie around it, off the radio's DC spike", cur->centreMhz, cur->name);
+    if (ImGui::SmallButton(tr("Centre on region"))) { tuneFreq(a, cur->centreMhz); retune = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tune to %.2f MHz: the channels of %s that fit the sample rate lie around it, off the radio's DC spike"), cur->centreMhz, cur->name);
     if (live(a) && t.inputRate > 0) {
         ImGui::SameLine(0, 8 * gUi);
-        if (t.channelsCovered > 0) ImGui::TextDisabled("%d of %zu channels in the band taken in", t.channelsCovered, t.chans.size());
-        else ImGui::TextColored(pal::warnAmber(), "no %s channel in the band taken in", t.region.c_str());
+        if (t.channelsCovered > 0) ImGui::TextDisabled(tr("%d of %zu channels in the band taken in"), t.channelsCovered, t.chans.size());
+        else ImGui::TextColored(pal::warnAmber(), tr("no %s channel in the band taken in"), t.region.c_str());
     }
 }
 
@@ -286,7 +287,7 @@ void healthView(App& a) {
     ImGui::TableHeadersRow();
     for (const auto& [id, n] : gHealth.nodes()) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(id.c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(id.c_str()));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.frames);
         ImGui::TableNextColumn(); ImGui::Text("%.0f %%", n.retryPct());
         ImGui::TableNextColumn(); if (n.ackAsked) ImGui::Text("%.0f %%", n.missPct()); else ImGui::TextDisabled("-");
@@ -300,8 +301,7 @@ void healthView(App& a) {
 void tick(App& a) {
     loadState();
     if (live(a)) healthFeed(a.rx.zwave);
-    static bool applied = false;
-    if (!applied) { applied = true; applyRegion(a); }
+    if (!S.applied) { S.applied = true; applyRegion(a); }
 }
 
 void tab(App& a) {
@@ -318,7 +318,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::ZwaveTelemetry& t = a.rx.zwave;
     if (!ImGui::BeginTable("##zwl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Home ID", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Nodes"); ImGui::TableSetupColumn("Level");
+    ImGui::TableSetupColumn("Home ID", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Nodes")); ImGui::TableSetupColumn(tr("Level"));
     for (const auto& n : t.networks) {
         ImGui::TableNextRow();
         ImGui::PushID((int)n.homeId);
@@ -339,8 +339,8 @@ void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::ZwaveTelemetry& t = a.rx.zwave;
     kvRow(a, "state", "%s", dect2::zwaveSummary(t).c_str());
-    kvRow(a, "region", "%s %s", t.region.c_str(), t.regionName.c_str());
-    if (t.loMhz > 0) kvRow(a, "band taken in", "%.2f - %.2f MHz, %d of %zu channels", t.loMhz, t.hiMhz, t.channelsCovered, t.chans.size());
+    kvRow(a, N_("region"), "%s %s", t.region.c_str(), t.regionName.c_str());
+    if (t.loMhz > 0) kvRow(a, N_("band taken in"), "%.2f - %.2f MHz, %d of %zu channels", t.loMhz, t.hiMhz, t.channelsCovered, t.chans.size());
     kvRow(a, "signal", "SNR %.1f dB, offset %+.1f kHz, level %.1f dBFS", t.snrDb, t.cfoHz / 1e3, t.levelDb);
     kvRow(a, "frames", "%llu good, %llu failed the check, %llu bursts, %llu acks", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.bursts, (unsigned long long)t.acks);
     kvRow(a, "by rate", "R1 %llu, R2 %llu, R3 %llu", (unsigned long long)t.perRate[0], (unsigned long long)t.perRate[1], (unsigned long long)t.perRate[2]);
@@ -348,8 +348,8 @@ void receiver(App& a) {
     kvRow(a, "input", "%.3f Msps", t.inputRate / 1e6);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: nothing is sent, included or answered. Frames are read from the headers every sniffer sees (G.9959 R1, R2, R3 FSK); S0 and S2 "
-                        "payloads are read only with a network key you import yourself (Decode > Voice keys, protocol Z-Wave); without one they stay bytes. Z-Wave Long Range (O-QPSK) is not decoded.");
+    ImGui::TextDisabled(tr("Receive only: nothing is sent, included or answered. Frames are read from the headers every sniffer sees (G.9959 R1, R2, R3 FSK); S0 and S2 "
+                        "payloads are read only with a network key you import yourself (Decode > Voice keys, protocol Z-Wave); without one they stay bytes. Z-Wave Long Range (O-QPSK) is not decoded."));
     ImGui::PopTextWrapPos();
 }
 
@@ -361,7 +361,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.zwave.state >= 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::zwaveSummary(a.rx.zwave).c_str()); ImGui::PopFont();
 }
 

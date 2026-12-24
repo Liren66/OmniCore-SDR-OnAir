@@ -285,7 +285,7 @@ void controls(App& a) {
     const dect2::SaPreset* pr = dect2::saPresets(np);
     bool range = false, other = false;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Range");
+    ImGui::TextDisabled(tr("Range"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::BeginCombo("##sapre", S.preset >= 0 ? pr[S.preset].name : "custom")) {
@@ -296,7 +296,7 @@ void controls(App& a) {
     ImGui::SetNextItemWidth(80 * gUi);
     ImGui::InputFloat("##salo", &S.loMhz, 0, 0, "%.1f");
     if (ImGui::IsItemDeactivatedAfterEdit()) { S.preset = -1; range = true; }
-    ImGui::SameLine(); ImGui::TextDisabled("to"); ImGui::SameLine();
+    ImGui::SameLine(); ImGui::TextDisabled(tr("to")); ImGui::SameLine();
     ImGui::SetNextItemWidth(80 * gUi);
     ImGui::InputFloat("MHz##sahi", &S.hiMhz, 0, 0, "%.1f");
     if (ImGui::IsItemDeactivatedAfterEdit()) { S.preset = -1; range = true; }
@@ -322,18 +322,18 @@ void controls(App& a) {
             ImGui::SetNextItemWidth(80 * gUi);
             ImGui::InputFloat("kHz##sarbwc", &customKhz, 0, 0, "%.2f");
             if (ImGui::IsItemDeactivatedAfterEdit() && customKhz > 0) { S.rbwHz = std::max((double)customKhz * 1e3, finest); other = true; }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any width at or above the finest bin (%s here); press Enter", rbwText(finest).c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Any width at or above the finest bin (%s here); press Enter"), rbwText(finest).c_str());
             ImGui::EndCombo();
         }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Resolution: the width of each point of the trace and of the CSV export (exact; any width from the finest FFT bin up). The HackRF sweep: 20 MHz / 4096 = 4.88 kHz is the finest; the finest bins are slow over a wide range");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Resolution: the width of each point of the trace and of the CSV export (exact; any width from the finest FFT bin up). The HackRF sweep: 20 MHz / 4096 = 4.88 kHz is the finest; the finest bins are slow over a wide range"));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Avg"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Avg")); ImGui::SameLine();
     ImGui::SetNextItemWidth(80 * gUi);
     if (ImGui::SliderInt("##saavg", &S.avgN, 1, 64)) other = true;
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Remove spurs", &S.spurs)) other = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Take out the radio's DC spike / LO leak at the centre of every tuning step");
+    if (ImGui::Checkbox(tr("Remove spurs"), &S.spurs)) other = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Take out the radio's DC spike / LO leak at the centre of every tuning step"));
     flowEnd();
     // gains: the HackRF's three stages (other radios: the overall gain of the top bar)
     ImGui::AlignTextToFramePadding();
@@ -346,21 +346,21 @@ void controls(App& a) {
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::SliderInt("##savga", &a.tune.vgaDb, 0, 62, "%d dB")) { a.tune.vgaDb = a.tune.vgaDb / 2 * 2; g = true; }
     flowNext(6 * gUi);
-    g |= ImGui::Checkbox("Amp", &a.tune.ampOn);
+    g |= ImGui::Checkbox(tr("Amp"), &a.tune.ampOn);
     if (g && a.engine.running()) a.engine.retune(a.tune);
     flowNext(12 * gUi);
-    ImGui::Checkbox("Live", &S.showLive); ImGui::SameLine();
-    ImGui::Checkbox("Peak", &S.showPeak); ImGui::SameLine();
-    ImGui::Checkbox("Average", &S.showAvg); ImGui::SameLine();
-    ImGui::Checkbox("Persistence", &S.persist); ImGui::SameLine();
-    ImGui::Checkbox("Bands", &S.bands);
+    ImGui::Checkbox(tr("Live"), &S.showLive); ImGui::SameLine();
+    ImGui::Checkbox(tr("Peak"), &S.showPeak); ImGui::SameLine();
+    ImGui::Checkbox(tr("Average"), &S.showAvg); ImGui::SameLine();
+    ImGui::Checkbox(tr("Persistence"), &S.persist); ImGui::SameLine();
+    ImGui::Checkbox(tr("Bands"), &S.bands);
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Reset peak")) a.engine.specan().resetPeak();
+    if (ImGui::SmallButton(tr("Reset peak"))) a.engine.specan().resetPeak();
     ImGui::SameLine();
     {
         const auto& t = a.rx.specan;
         const size_t bins = t.live.size();
-        if (ImGui::SmallButton("Export CSV") && live(a)) {
+        if (ImGui::SmallButton(tr("Export CSV")) && live(a)) {
             char nm[64];
             const std::time_t now = std::time(nullptr);
             std::strftime(nm, sizeof nm, "sweep_%Y%m%d_%H%M%S.csv", std::localtime(&now));
@@ -371,36 +371,36 @@ void controls(App& a) {
         if (live(a) && bins) {
             const size_t est = dect2::saCsvEstimateBytes(bins);
             ImGui::SameLine();
-            ImGui::TextDisabled("%zu bins of %.1f kHz, about %s%s", bins, t.binHz / 1e3, sizeText(est).c_str(), est > (6u << 20) ? " (large)" : "");
+            ImGui::TextDisabled(tr("%zu bins of %.1f kHz, about %s%s"), bins, t.binHz / 1e3, sizeText(est).c_str(), est > (6u << 20) ? " (large)" : "");
         }
     }
     if (!S.note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.note.c_str()); }
     flowEnd();
     loadAutoPrefs();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Auto-save CSV every");
+    ImGui::TextDisabled(tr("Auto-save CSV every"));
     ImGui::SameLine();
     bool pc = false;
     ImGui::SetNextItemWidth(70 * gUi);
     if (ImGui::InputInt("s##saasec", &S.autoSecs, 0, 0)) { S.autoSecs = std::max(1, S.autoSecs); pc = true; }
     flowNext(6 * gUi);
-    ImGui::TextDisabled("keep"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("keep")); ImGui::SameLine();
     ImGui::SetNextItemWidth(60 * gUi);
-    if (kit::inputIntDone("files (0 = all)##saakeep", &S.autoKeep, 0, 2000000000, 0, 0)) pc = true;
+    if (kit::inputIntDone(tr("files (0 = all)##saakeep"), &S.autoKeep, 0, 2000000000, 0, 0)) pc = true;
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(260 * gUi);
     if (ImGui::InputText("##saadir", S.autoDir, sizeof S.autoDir)) pc = true;
     ImGui::SameLine();
-    if (ImGui::SmallButton("Folder...")) {   // pick any file name inside the wanted folder
+    if (ImGui::SmallButton(tr("Folder..."))) {   // pick any file name inside the wanted folder
         const std::string p = saveFileDialog("specan_folder.csv");
         if (!p.empty()) { const auto d = std::filesystem::path(p).parent_path().string(); snprintf(S.autoDir, sizeof S.autoDir, "%s", d.c_str()); pc = true; }
     }
     if (pc) saveAutoPrefs();
     flowNext(6 * gUi);
-    if (ImGui::Checkbox("Auto-save on", &S.autoOn)) { S.autoNext = nowS(); if (S.autoOn) S.autoCount = 0, S.autoFiles.clear(); }
+    if (ImGui::Checkbox(tr("Auto-save on"), &S.autoOn)) { S.autoNext = nowS(); if (S.autoOn) S.autoCount = 0, S.autoFiles.clear(); }
     {
         std::lock_guard<std::mutex> lk(autoMu());
-        if (S.autoCount || S.autoOn) { ImGui::SameLine(); ImGui::TextDisabled("%d saved, last %s", S.autoCount, S.autoLast.empty() ? "-" : S.autoLast.c_str()); }
+        if (S.autoCount || S.autoOn) { ImGui::SameLine(); ImGui::TextDisabled(tr("%d saved, last %s"), S.autoCount, S.autoLast.empty() ? "-" : S.autoLast.c_str()); }
     }
     flowEnd();
     if (S.autoOn && live(a) && !S.autoBusy.load() && nowS() >= S.autoNext) {
@@ -503,8 +503,8 @@ void chart(App& a, float h) {
 // LEO monitor (WIP, detect only): carriers in the watched slice whose frequency drifts like a satellite downlink.
 void leoMonitor(App& a) {
     if (!typo::collapsingHeader("LEO monitor (WIP, detect only)")) return;
-    ImGui::TextWrapped("Detect only: lists carriers that drift like a satellite downlink. Nothing is decoded.");
-    bool changed = ImGui::Checkbox("Watch##leo", &S.leoOn);
+    ImGui::TextWrapped(tr("Detect only: lists carriers that drift like a satellite downlink. Nothing is decoded."));
+    bool changed = ImGui::Checkbox(tr("Watch##leo"), &S.leoOn);
     ImGui::SameLine();
     if (ImGui::SmallButton("137 MHz")) { S.leoMhz = 137.5; changed = true; }
     ImGui::SameLine();
@@ -512,14 +512,14 @@ void leoMonitor(App& a) {
     ImGui::SameLine();
     changed |= ImGui::InputDouble("MHz##leo", &S.leoMhz, 0.01, 1.0, "%.3f");
     ImGui::SameLine();
-    changed |= ImGui::InputFloat("Span (kHz)##leo", &S.leoSpanKhz, 10.f, 100.f, "%.0f");
+    changed |= ImGui::InputFloat(tr("Span (kHz)##leo"), &S.leoSpanKhz, 10.f, 100.f, "%.0f");
     if (changed) { S.leoFrames.clear(); S.leoFound.clear(); S.leoLastRun = 0; }
-    if (!live(a)) ImGui::TextDisabled("Needs a running sweep that covers the watched slice.");
+    if (!live(a)) ImGui::TextDisabled(tr("Needs a running sweep that covers the watched slice."));
     else if (S.leoFrames.empty()) ImGui::TextDisabled(S.leoOn ? "Waiting for sweeps over the watched slice." : "Tick Watch to collect sweeps.");
-    else ImGui::Text("%zu sweeps over %.0f s, %zu carriers", S.leoFrames.size(), (S.leoFrames.back().tMs - S.leoFrames.front().tMs) / 1000.0, S.leoFound.size());
-    if (ImGui::SmallButton("Clear##leo")) { S.leoFrames.clear(); S.leoFound.clear(); S.leoLastRun = 0; }
+    else ImGui::Text(tr("%zu sweeps over %.0f s, %zu carriers"), S.leoFrames.size(), (S.leoFrames.back().tMs - S.leoFrames.front().tMs) / 1000.0, S.leoFound.size());
+    if (ImGui::SmallButton(tr("Clear##leo"))) { S.leoFrames.clear(); S.leoFound.clear(); S.leoLastRun = 0; }
     ImGui::SameLine();
-    ImGui::TextDisabled("First seen        MHz      Drift Hz/s  Duration s");
+    ImGui::TextDisabled(tr("First seen        MHz      Drift Hz/s  Duration s"));
     const std::time_t now = std::time(nullptr);
     const double nowMs = nowS() * 1000.0;
     for (const auto& c : S.leoFound) {
@@ -542,20 +542,20 @@ void waterfall(App& a, float h) {
 // Burst monitor: watch one frequency sweep by sweep; a rise of Rise dB above the running median for at least Minimum ms is logged.
 void monitor(App& a) {
     if (!typo::collapsingHeader("Burst monitor (solar and Jupiter bursts)")) return;
-    bool changed = ImGui::Checkbox("Watch", &S.monOn);
+    bool changed = ImGui::Checkbox(tr("Watch"), &S.monOn);
     ImGui::SameLine();
     changed |= ImGui::InputDouble("MHz", &S.monMhz, 0.01, 1.0, "%.3f");
     ImGui::SameLine();
-    changed |= ImGui::SliderFloat("Rise (dB)", &S.monRiseDb, 1.f, 30.f, "%.0f");
+    changed |= ImGui::SliderFloat(tr("Rise (dB)"), &S.monRiseDb, 1.f, 30.f, "%.0f");
     ImGui::SameLine();
-    changed |= ImGui::InputFloat("Minimum (ms)", &S.monMinMs, 50.f, 500.f, "%.0f");
+    changed |= ImGui::InputFloat(tr("Minimum (ms)"), &S.monMinMs, 50.f, 500.f, "%.0f");
     if (changed) applyMonitor();
-    if (!live(a)) ImGui::TextDisabled("Needs a running sweep that covers the watched frequency.");
-    else ImGui::Text("Level %.1f dB, median %.1f dB, %s", S.monLast, S.monBase, S.mon.inBurst() ? "in a burst" : "quiet");
-    ImGui::TextDisabled("One level per sweep, so the time resolution is one sweep. Sweeps are read while this tab is open.");
-    if (ImGui::SmallButton("Clear log")) S.monLog.clear();
+    if (!live(a)) ImGui::TextDisabled(tr("Needs a running sweep that covers the watched frequency."));
+    else ImGui::Text(tr("Level %.1f dB, median %.1f dB, %s"), S.monLast, S.monBase, S.mon.inBurst() ? "in a burst" : "quiet");
+    ImGui::TextDisabled(tr("One level per sweep, so the time resolution is one sweep. Sweeps are read while this tab is open."));
+    if (ImGui::SmallButton(tr("Clear log"))) S.monLog.clear();
     ImGui::SameLine();
-    ImGui::TextDisabled("Ended        MHz       Peak dB  Median dB  Duration ms");
+    ImGui::TextDisabled(tr("Ended        MHz       Peak dB  Median dB  Duration ms"));
     for (size_t i = S.monLog.size(); i-- > 0;) {
         const auto& e = S.monLog[i];
         char when[16] = "";
@@ -568,26 +568,26 @@ void monitor(App& a) {
 // Pointing arc and LNB calibration are not done yet.
 void dish(App& a) {
     if (!typo::collapsingHeader("Dish alignment (WIP): beacon level and look angles")) return;
-    ImGui::TextDisabled("Work in progress: no dish-pointing arc and no LNB calibration yet.");
+    ImGui::TextDisabled(tr("Work in progress: no dish-pointing arc and no LNB calibration yet."));
     ImGui::SetNextItemWidth(130 * gUi);
-    if (ImGui::InputDouble("Beacon IF (MHz)", &S.dishMhz, 1.0, 10.0, "%.3f")) {
+    if (ImGui::InputDouble(tr("Beacon IF (MHz)"), &S.dishMhz, 1.0, 10.0, "%.3f")) {
         S.dishHist.clear();
         S.dishPeak = S.dishLevel = -200;
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Zero")) S.dishPeak = S.dishLevel;
-    ImGui::TextDisabled("Enter the frequency the receiver sees (after the LNB). The level is the strongest bin within +-5 kHz.");
+    if (ImGui::SmallButton(tr("Zero"))) S.dishPeak = S.dishLevel;
+    ImGui::TextDisabled(tr("Enter the frequency the receiver sees (after the LNB). The level is the strongest bin within +-5 kHz."));
     if (!live(a)) {
-        ImGui::TextDisabled("Needs a running sweep that covers the beacon frequency.");
+        ImGui::TextDisabled(tr("Needs a running sweep that covers the beacon frequency."));
     } else if (S.dishLevel <= -199) {
-        ImGui::TextDisabled("The beacon frequency is outside the sweep.");
+        ImGui::TextDisabled(tr("The beacon frequency is outside the sweep."));
     } else {
         ImGui::SetWindowFontScale(2.0f);
         ImGui::Text("%.1f dB", S.dishLevel);
         ImGui::SetWindowFontScale(1.0f);
     }
-    if (S.dishPeak > -199) ImGui::Text("Peak hold %.1f dB", S.dishPeak);
-    else ImGui::TextDisabled("Peak hold --");
+    if (S.dishPeak > -199) ImGui::Text(tr("Peak hold %.1f dB"), S.dishPeak);
+    else ImGui::TextDisabled(tr("Peak hold --"));
 
     // level bar on the chart's dB scale
     const float bot = S.refDb - S.rangeDb;
@@ -600,7 +600,7 @@ void dish(App& a) {
     dl->AddRectFilled(p, ImVec2(p.x + barW * frac, p.y + barH), IM_COL32(90, 200, 120, 255));
     if (S.dishPeak > -199) dl->AddLine(ImVec2(p.x + barW * pfrac, p.y), ImVec2(p.x + barW * pfrac, p.y + barH), IM_COL32(255, 210, 80, 255), 2.f);
     ImGui::Dummy(ImVec2(barW, barH));
-    ImGui::TextDisabled("Bar scale %.0f to %.0f dB", bot, S.refDb);
+    ImGui::TextDisabled(tr("Bar scale %.0f to %.0f dB"), bot, S.refDb);
 
     // 60 s strip chart of the level
     const float chartW = std::min(600 * gUi, ImGui::GetContentRegionAvail().x), chartH = 110 * gUi;
@@ -616,25 +616,25 @@ void dish(App& a) {
     }
     if (pts.size() >= 2) dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(110, 190, 255, 255), 0, 1.5f);
     ImGui::Dummy(ImVec2(chartW, chartH));
-    ImGui::TextDisabled("Last 60 s, top %.0f dB, bottom %.0f dB", S.refDb, bot);
+    ImGui::TextDisabled(tr("Last 60 s, top %.0f dB, bottom %.0f dB"), S.refDb, bot);
 
     // geostationary look angle from the user's position
     ImGui::Separator();
-    ImGui::TextDisabled("Look angle to a geostationary satellite (spherical Earth, no refraction)");
+    ImGui::TextDisabled(tr("Look angle to a geostationary satellite (spherical Earth, no refraction)"));
     ImGui::SetNextItemWidth(100 * gUi);
-    ImGui::InputDouble("Your latitude", &S.latMine, 0.1, 1.0, "%.4f");
+    ImGui::InputDouble(tr("Your latitude"), &S.latMine, 0.1, 1.0, "%.4f");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100 * gUi);
-    ImGui::InputDouble("Your longitude", &S.lonMine, 0.1, 1.0, "%.4f");
+    ImGui::InputDouble(tr("Your longitude"), &S.lonMine, 0.1, 1.0, "%.4f");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100 * gUi);
-    ImGui::InputDouble("Satellite longitude", &S.lonSat, 0.1, 1.0, "%.2f");
+    ImGui::InputDouble(tr("Satellite longitude"), &S.lonSat, 0.1, 1.0, "%.2f");
     S.latMine = std::clamp(S.latMine, -90.0, 90.0);
     S.lonMine = std::clamp(S.lonMine, -180.0, 180.0);
     S.lonSat = std::clamp(S.lonSat, -180.0, 180.0);
     const dect2::GeoLookAngle la = dect2::geoLookAngle(S.latMine, S.lonMine, S.lonSat);
-    ImGui::Text("Azimuth %.1f deg, elevation %.1f deg", la.azimuthDeg, la.elevationDeg);
-    if (la.elevationDeg < 0) ImGui::TextDisabled("The satellite is below your horizon.");
+    ImGui::Text(tr("Azimuth %.1f deg, elevation %.1f deg"), la.azimuthDeg, la.elevationDeg);
+    if (la.elevationDeg < 0) ImGui::TextDisabled(tr("The satellite is below your horizon."));
 }
 
 void tab(App& a) {
@@ -681,13 +681,13 @@ void receiver(App& a) {
     const auto& t = a.rx.specan;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "sweeping" : "stopped"); return; }
     ImGui::Text("%s", dect2::specanSummary(t).c_str());
-    ImGui::TextWrapped("%s, %d tuning steps per sweep, %zu bins of %.1f kHz", t.native ? "HackRF native sweep (20 MHz steps)" : "stepped retuning", t.steps, t.live.size(), t.binHz / 1e3);
-    ImGui::TextWrapped("%llu sweeps, %llu with gaps, input %.2f Msps", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.inputRate / 1e6);
+    ImGui::TextWrapped(tr("%s, %d tuning steps per sweep, %zu bins of %.1f kHz"), t.native ? "HackRF native sweep (20 MHz steps)" : "stepped retuning", t.steps, t.live.size(), t.binHz / 1e3);
+    ImGui::TextWrapped(tr("%llu sweeps, %llu with gaps, input %.2f Msps"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.inputRate / 1e6);
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::specanSummary(a.rx.specan).c_str() : (a.engine.running() ? "sweeping" : "stopped"));
 }
 

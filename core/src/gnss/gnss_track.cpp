@@ -4,6 +4,7 @@
 // One tracking channel (see gnss_track.h).
 #include "dect2/gnss/gnss_track.h"
 #include "dect2/common/diag.h"
+#include "dect2/gnss/gnss_b1c.h"
 #include "dect2/gnss/gnss_bds.h"
 #include "dect2/gnss/gnss_glo.h"
 #include "dect2/gnss/gnss_msg.h"
@@ -106,6 +107,7 @@ void GnssTracker::start(const GnssSignalSpec& sp, const uint8_t* chips, int prn_
     gsym_.clear(); gsymBase_ = 0; gloNextTm_ = -1; gloTmMiss_ = 0; gloPend_ = false;
     std::memset(nhRing_, 0, sizeof nhRing_); std::memset(nhAcc_, 0, sizeof nhAcc_); std::memset(nhAlt_, 0, sizeof nhAlt_); nhFill_ = 0; bdsInv_ = 0;
     isym_.clear(); isymBase_ = 0; nextPart_ = -1; inavPol_ = 1; syncMiss_ = 0; evenAt_ = -1; inavNoSync_ = 0; inavTry_ = 0; inavBase_ = 0;
+    chipsD_.clear(); csym_.clear(); csymBase_ = 0; b1cPend_.clear(); b1cNext_ = -1; b1cPol_ = 1; b1cSoh_ = 0; b1cCross_ = b1cDot_ = 0;
     events_.clear();
     epochT_.clear(); epochTFirst_ = 0;
     epochCyc_.clear(); cycles_ = 0;
@@ -119,6 +121,11 @@ void GnssTracker::start(const GnssSignalSpec& sp, const uint8_t* chips, int prn_
     pos_ += skip;
     theta_ = 0;
     codeHz_ = rc * sp.fsOut;
+}
+
+void GnssTracker::setDataCode(const uint8_t* chips) {
+    chipsD_.resize((size_t)spec.codeLen);
+    for (int i = 0; i < spec.codeLen; i++) chipsD_[(size_t)i] = chips[i] ? -1.f : 1.f;
 }
 
 int GnssTracker::state() const {
@@ -173,6 +180,35 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
     // normalise the prompt to the noise level: the variance of a correlation of N unit-variance samples is N
     const double nrm = 1.0 / std::sqrt((double)N);
     const double I = Ip * nrm, Q = Qp * nrm;
+    // B1C: the data component, 90 degrees from the pilot the loops hold on I, read with the data code at the same code phase
+    double qd = 0;
+    if (spec.msg == GnssMsgB1c && (int)chipsD_.size() == L) {
+        repD_.resize((size_t)N);
+        if (spec.halfSpacingChips > 0) gnssFractionalReplica(chipsD_.data(), L, phi_, rc, N, 0, repD_.data());
+        else {
+            double p = phi_ - std::floor(phi_ / L) * L;
+            for (int j = 0; j < N; j++) {
+                repD_[(size_t)j] = chipsD_[(size_t)std::min((int)p, L - 1)];
+                p += rc;
+                if (p >= L) p -= L;
+            }
+        }
+        float cd[6];
+        correlate(band.at(pos_), N, theta_, fcar_ / fs, repD_.data(), repD_.data(), repD_.data(), cd);
+        qd = cd[3] * nrm;
+        // The 10 ms period lets the Costas loop also hold 50 Hz off (half a cycle per period, taken for sign changes), where the data symbols
+        // alternate and no frame decodes. The prompt of the two halves of the period tells them apart: their phases differ by a quarter cycle there
+        // (the sign says which way), by nothing on the true frequency. Summed over 100 periods from 0.2 s after the lock (a frame lost to a late move
+        // costs 18 s); checked in the phase loop below.
+        if (locked_ && locked_epochs_ >= 20 && locked_epochs_ < 120) {
+            const int h = N / 2;
+            float c1[6], c2[6];
+            correlate(band.at(pos_), h, theta_, fcar_ / fs, rp, rp, rp, c1);
+            correlate(band.at(pos_ + h), N - h, theta_ + fcar_ / fs * h, fcar_ / fs, rp + h, rp + h, rp + h, c2);
+            b1cCross_ += (double)c1[2] * c2[3] - (double)c1[3] * c2[2];
+            b1cDot_ += (double)c1[2] * c2[2] + (double)c1[3] * c2[3];
+        }
+    }
 
     // ---- C/N0: the M2M4 estimator on the prompt magnitudes
     {
@@ -221,7 +257,7 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
         // A false lock half the epoch rate away (500 Hz with 1 ms epochs): the carrier turns half a cycle per epoch, which the Costas loop takes for
         // data changes. Where a data symbol lasts two epochs or more (LNAV, SBAS), consecutive prompts then cancel instead of adding up: compare the
         // power of their sum and of their difference over the first 500 epochs of the lock, and move the carrier by half the epoch rate if it is false.
-        if (spec.msg != GnssMsgInav && spec.msg != GnssMsgBdsD1 && havePrev_ && locked_epochs_ > 100 && locked_epochs_ <= 600) {
+        if (spec.msg != GnssMsgInav && spec.msg != GnssMsgBdsD1 && spec.msg != GnssMsgB1c && havePrev_ && locked_epochs_ > 100 && locked_epochs_ <= 600) {
             const double si = I + prevI_, sq = Q + prevQ_, di = I - prevI_, dq = Q - prevQ_;
             flSum_ += si * si + sq * sq; flDiff_ += di * di + dq * dq;
             if (locked_epochs_ == 600) {
@@ -233,6 +269,15 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
                 }
                 flSum_ = flDiff_ = 0;
             }
+        }
+        if (spec.msg == GnssMsgB1c && locked_epochs_ == 120) {
+            if (std::fabs(b1cCross_) > b1cDot_) {
+                const double half = 0.5 / Tn;
+                pllF0_ = fcar_ + (b1cCross_ > 0 ? half : -half);
+                fcar_ = pllF0_; pllInt_ = 0; locked_epochs_ = 0; lockIdx_ = 0;
+                falseLocks_++;
+            }
+            b1cCross_ = b1cDot_ = 0;
         }
         // lock indicator: (I^2 - Q^2) / (I^2 + Q^2), averaged
         const double li = (I * I - Q * Q) / (I * I + Q * Q + 1e-12);
@@ -280,6 +325,7 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
         else if (spec.msg == GnssMsgInav) inavLayer((float)I);
         else if (spec.msg == GnssMsgBdsD1 || spec.msg == GnssMsgBdsD2) bdsLayer((float)I);
         else if (spec.msg == GnssMsgGlo) gloLayer((float)I);
+        else if (spec.msg == GnssMsgB1c) b1cLayer((float)qd);
         else bitLayer((float)I);
     }
     ecount_++;
@@ -776,6 +822,98 @@ void GnssTracker::gloString(int64_t start) {
     const bool known = timeValid_ || (m == 1 && gloPend_);
     const double base = timeValid_ ? towAtEpoch0_ : gloPendT0_;
     ev.towStart = known ? std::fmod(base + (double)startEpoch * 1e-3 + 86400.0, 86400.0) : -1;
+    events_.push_back(ev);
+}
+
+// BeiDou B1C: one data symbol per 10 ms period. A frame is found by its subframe 1 (the PRN code is known: it also gives the polarity, which the
+// Costas loop leaves open) and decoded once its 1800 symbols are in; a frame whose subframe 2 passes its CRC sets the time (hours of week and SOH).
+// Synchronised, the next frame is expected 1800 symbols on and tried even when its subframe 1 is too noisy to be found by itself.
+void GnssTracker::b1cLayer(float qd) {
+    const int64_t k = (int64_t)ecount_;
+    if (!csym_.empty() && k != csymBase_ + (int64_t)csym_.size()) { csym_.clear(); b1cPend_.clear(); }   // a gap: the phase lock dropped
+    if (csym_.empty()) csymBase_ = k;
+    csym_.push_back(qd);
+    bitSync_ = true;
+    if (csym_.size() > 4000) {
+        const size_t d = csym_.size() - 3800;
+        csym_.erase(csym_.begin(), csym_.begin() + (long)d);
+        csymBase_ += (int64_t)d;
+    }
+    if (csym_.size() >= 72) {
+        const int64_t s = k - 71;
+        const float* y = &csym_[(size_t)(s - csymBase_)];
+        const bool expected = frameSync_ && b1cNext_ == s;
+        int soh = -1;
+        int pol = b1cMatchSf1(y, prn, expected ? 6 : 2, expected ? 14 : 6, &soh);
+        if (expected) {
+            if (pol == 0) pol = b1cPol_;
+            if (soh < 0) soh = (b1cSoh_ + 1) % 200;
+        }
+        if (pol != 0 && soh >= 0) {
+            bool dup = false;
+            for (auto& c : b1cPend_) dup = dup || c.start == s;
+            if (!dup && b1cPend_.size() < 8) { B1cCand c; c.start = s; c.pol = pol; c.soh = soh; b1cPend_.push_back(c); }
+        }
+    }
+    for (size_t i = 0; i < b1cPend_.size();) {
+        const B1cCand c = b1cPend_[i];
+        if (c.start < csymBase_) { b1cPend_.erase(b1cPend_.begin() + (long)i); continue; }
+        if (k < c.start + kB1cFrameSyms - 1) { i++; continue; }
+        b1cPend_.erase(b1cPend_.begin() + (long)i);
+        b1cFrame(c);
+    }
+}
+
+void GnssTracker::b1cFrame(const B1cCand& c) {
+    const float* y = &csym_[(size_t)(c.start - csymBase_)];
+    // log-likelihood ratios 2 A y / sigma^2: the prompt is normalised to a noise variance of 1, the amplitude comes from the frame's mean power
+    double p2 = 0;
+    for (int i = 0; i < kB1cFrameSyms; i++) p2 += (double)y[i] * y[i];
+    p2 /= kB1cFrameSyms;
+    const double A = std::sqrt(std::max(p2 - 1.0, 0.05));
+    std::vector<float> llr((size_t)kB1cFrameSyms);
+    for (int i = 0; i < kB1cFrameSyms; i++) llr[(size_t)i] = (float)(2.0 * A * c.pol * y[i]);
+    B1cFrame f;
+    f.prn = prn; f.soh = c.soh;
+    b1cDecodeFrame(llr.data(), f);
+    const bool expected = frameSync_ && c.start == b1cNext_;
+    if (!f.sf2Ok) {
+        if (expected) {
+            DIAG_DEBUG_EVERY(475215, 5.0, "A B-CNAV1 frame of BeiDou B1C PRN %d failed its LDPC decoding or CRC (%d bad in a row, frame sync is dropped at 3), so it is discarded.", prn, (int)badInRow_ + 1);
+            framesBad_++;
+            b1cNext_ = c.start + kB1cFrameSyms; b1cSoh_ = c.soh;
+            if (++badInRow_ >= 3) { dropFrame("3 B-CNAV1 frames in a row failed their LDPC decoding or CRC"); b1cNext_ = -1; }
+        }
+        return;
+    }
+    B1cSf2 s2;
+    b1cParseSf2(f.sf2, s2);
+    const double towStart = s2.how * 3600.0 + c.soh * 18.0;
+    const double t0 = towStart - (double)c.start * spec.epochS;
+    if (s2.how > 167 || (timeValid_ && std::fabs(gpsWrap(t0 - towAtEpoch0_)) > 2e-3)) {
+        DIAG_DEBUG_EVERY(318466, 5.0, "The time in a B-CNAV1 frame of BeiDou B1C PRN %d disagrees with an earlier frame, so the frame sync is dropped and searched for again.", prn);
+        framesBad_++;
+        dropFrame("the time count disagrees with an earlier frame"); timeValid_ = false; badInRow_ = 0; b1cNext_ = -1;
+        return;
+    }
+    towAtEpoch0_ = t0;
+    timeValid_ = true;
+    framesOk_++;
+    badInRow_ = 0;
+    frameSync_ = true;
+    framesSinceSync_++;
+    b1cNext_ = c.start + kB1cFrameSyms; b1cPol_ = c.pol; b1cSoh_ = c.soh;
+    // the other candidates inside this frame were false finds
+    b1cPend_.erase(std::remove_if(b1cPend_.begin(), b1cPend_.end(), [&](const B1cCand& o) { return o.start < c.start + kB1cFrameSyms; }), b1cPend_.end());
+    GnssSubframeEvent ev;
+    ev.kind = GnssMsgB1c;
+    std::memcpy(ev.b1c2, f.sf2, sizeof ev.b1c2);
+    std::memcpy(ev.b1c3, f.sf3, sizeof ev.b1c3);
+    ev.b1cSf3Ok = f.sf3Ok;
+    ev.b1cSoh = c.soh;
+    ev.b1cCorrected = f.corrected;
+    ev.towStart = towStart;
+    ev.startEpoch = c.start;
     events_.push_back(ev);
 }
 

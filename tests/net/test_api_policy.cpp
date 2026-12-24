@@ -100,6 +100,13 @@ static void testRoutes() {
     for (const std::string& line : endpointList()) CHECK(!pathRefused(line.substr(line.find(' ') + 1)), "an existing endpoint is not refused: %s", line.c_str());
     CHECK(!pathRefused("/api/v1/mute") && !pathRefused("/api/v1/memories") && !pathRefused("/api/v1/samplerate") && !pathRefused("/api/v1/x/stations"), "ordinary names pass");
     CHECK(endpointList().size() >= 28, "endpoint list");
+    {   // the one path with both verbs
+        const Route g = parseRoute("GET", "/api/v1/radio"), p = parseRoute("POST", "/api/v1/radio"), d = parseRoute("DELETE", "/api/v1/radio");
+        CHECK(g.status == 200 && g.ep == Ep::Radio && !g.post && p.status == 200 && p.ep == Ep::Radio && p.post, "radio settings are read and written: %d %d", g.status, p.status);
+        CHECK(d.status == 405 && d.allow == "GET, POST", "another verb: %d, allowed %s", d.status, d.allow.c_str());
+        const Route o = parseRoute("POST", "/api/v1/status");
+        CHECK(o.status == 405 && o.allow == "GET" && o.msg == "use GET", "a path with one verb still names it: %d %s", o.status, o.allow.c_str());
+    }
     {
         CHECK(parseRoute("GET", "/api/v1/metrics").ep == Ep::Metrics && parseRoute("POST", "/api/v1/metrics").status == 405, "metrics is a GET endpoint");
         Metrics m; m.running = true; m.mode = "AD\"S-B\n"; m.device = "RTL\\SDR"; m.droppedSamples = 7; m.frequencyHz = 1090e6; m.events = 12;

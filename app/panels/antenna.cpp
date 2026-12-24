@@ -74,7 +74,7 @@ void antennaTab(App& a) {
 
     ImGui::BeginChild("antL", ImVec2(leftW, h));
     if (st == DirectionFinder::State::Idle || st == DirectionFinder::State::Done) {
-        { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.7f, 0.76f, 0.84f, 1), "Which antenna do you use?"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.7f, 0.76f, 0.84f, 1), tr("Which antenna do you use?")); ImGui::PopTextWrapPos(); }
         ImGui::Spacing();
         const char* names[3] = {"Directional (Yagi, log-periodic, panel)", "Dipole / rabbit ears / loop (picks up two opposite directions)", "Omnidirectional (same in all directions)"};
         for (int i = 0; i < 3; i++) {   // a narrow pane: the part in brackets goes (shown on hover)
@@ -87,24 +87,24 @@ void antennaTab(App& a) {
                                   : a.antKind == 1 ? "The antenna hears two opposite ends equally, so the search finds the line to aim along. You will be asked to turn it to several headings."
                                   : "An omnidirectional antenna has no direction to find. Instead you will be asked to try different places (windowsill, higher up, another room), and the best one is picked.");
         ImGui::Spacing();
-        if (!running) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), "Start the receiver on the channel you want to improve first."); ImGui::PopTextWrapPos(); }
-        else if (!inDevice) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), "This is a recording or the synthetic signal: turning an antenna will not change anything. Try it with a HackRF."); ImGui::PopTextWrapPos(); }
+        if (!running) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), tr("Start the receiver on the channel you want to improve first.")); ImGui::PopTextWrapPos(); }
+        else if (!inDevice) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), tr("This is a recording or the synthetic signal: turning an antenna will not change anything. Try it with a HackRF.")); ImGui::PopTextWrapPos(); }
         ImGui::BeginDisabled(!running);
-        if (ImGui::Button("  Start  ", ImVec2(130 * gUi, 0))) { d.start((AntennaKind)a.antKind); a.dirAgcWas = false; }
+        if (ImGui::Button(tr("  Start  "), ImVec2(130 * gUi, 0))) { d.start((AntennaKind)a.antKind); a.dirAgcWas = false; }
         ImGui::EndDisabled();
         if (st == DirectionFinder::State::Done) {
             const DirRecommendation& r = d.recommendation();
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
             if (r.valid && !r.flat && a.antKind != 2) {
                 ImGui::PushFont(a.ui, 26);
-                { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.5f, 1), "Point at %s  (%.0f\xC2\xB0)", r.label.c_str(), r.heading); ImGui::PopTextWrapPos(); }
+                { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.5f, 1), tr("Point at %s  (%.0f\xC2\xB0)"), r.label.c_str(), r.heading); ImGui::PopTextWrapPos(); }
                 ImGui::PopFont();
                 char cb[32]; snprintf(cb, sizeof cb, "confidence %.0f%%", r.confidence * 100);
-                gaugePill(220, (float)r.confidence, r.confidence > 0.66 ? IM_COL32(40, 160, 90, 255) : r.confidence > 0.33 ? IM_COL32(200, 160, 40, 255) : IM_COL32(190, 70, 50, 255), cb);
+                gaugePill(220, (float)r.confidence, r.confidence > 0.66 ? IM_COL32(40, 160, 90, 255) : r.confidence > 0.33 ? IM_COL32(200, 160, 40, 255) : IM_COL32(190, 70, 50, 255), cb, false);
             }
             ImGui::TextWrapped("%s", r.text.c_str());
         }
-        if (!d.results().empty() && st == DirectionFinder::State::Done && ImGui::Button("Clear")) d.stop();
+        if (!d.results().empty() && st == DirectionFinder::State::Done && ImGui::Button(tr("Clear"))) d.stop();
     } else {
         ImGui::PushFont(a.ui, 24);
         const std::string ins = d.instruction();
@@ -112,28 +112,28 @@ void antennaTab(App& a) {
         ImGui::PopFont();
         ImGui::Spacing();
         if (st == DirectionFinder::State::WaitConfirm) {
-            ImGui::TextWrapped("Turn the antenna to this heading, hold it still, then press Measure. The receiver then listens for about %.0f seconds.", 14.0);
+            ImGui::TextWrapped(tr("Turn the antenna to this heading, hold it still, then press Measure. The receiver then listens for about %.0f seconds."), 14.0);
             ImGui::Spacing();
-            if (ImGui::Button("  Measure  ", ImVec2(140 * gUi, 0))) { d.confirm(ImGui::GetTime()); if (a.agcOn) a.dirAgcWas = true; }
+            if (ImGui::Button(tr("  Measure  "), ImVec2(140 * gUi, 0))) { d.confirm(ImGui::GetTime()); if (a.agcOn) a.dirAgcWas = true; }
             ImGui::SameLine();
-            if (ImGui::Button("Skip")) d.skip();
-            if (d.kind() == AntennaKind::Omni && d.results().size() >= 2) { ImGui::SameLine(); if (ImGui::Button("That is enough: pick the best")) d.finishNow(); }
+            if (ImGui::Button(tr("Skip"))) d.skip();
+            if (d.kind() == AntennaKind::Omni && d.results().size() >= 2) { ImGui::SameLine(); if (ImGui::Button(tr("That is enough: pick the best"))) d.finishNow(); }
         } else {
-            gaugePill(ImGui::GetContentRegionAvail().x - 8, (float)d.progress(ImGui::GetTime()), IM_COL32(52, 92, 108, 255), "measuring - do not touch the antenna");
+            gaugePill(ImGui::GetContentRegionAvail().x - 8, (float)d.progress(ImGui::GetTime()), IM_COL32(52, 92, 108, 255), "measuring - do not touch the antenna", false);
             const QualityReport& q = a.quality.report();
             ImGui::Spacing();
-            { ImGui::PushTextWrapPos(0); ImGui::Text("now: quality %.0f%%   SNR %.1f dB   %s", q.valid ? q.percent : 0.0, a.rx.dataValid ? a.rx.dataSnrDb : 0.f, a.rx.dataValid ? "locked" : "no lock"); ImGui::PopTextWrapPos(); }
-            if (a.spec.stats.clipFraction > 0.005) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.3f, 1), "ADC overload: lower the gain (AGC is paused during a measurement)"); ImGui::PopTextWrapPos(); }
+            { ImGui::PushTextWrapPos(0); ImGui::Text(tr("now: quality %.0f%%   SNR %.1f dB   %s"), q.valid ? q.percent : 0.0, a.rx.dataValid ? a.rx.dataSnrDb : 0.f, a.rx.dataValid ? "locked" : "no lock"); ImGui::PopTextWrapPos(); }
+            if (a.spec.stats.clipFraction > 0.005) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.3f, 1), tr("ADC overload: lower the gain (AGC is paused during a measurement)")); ImGui::PopTextWrapPos(); }
         }
         ImGui::Spacing();
-        if (ImGui::SmallButton("Stop and use what we have")) d.finishNow();
-        ImGui::SameLine(); if (ImGui::SmallButton("Cancel")) d.stop();
+        if (ImGui::SmallButton(tr("Stop and use what we have"))) d.finishNow();
+        ImGui::SameLine(); if (ImGui::SmallButton(tr("Cancel"))) d.stop();
         if (!running) { d.stop(); }
     }
     // results table
     ImGui::Spacing();
     if (!d.results().empty() && ImGui::BeginTable("dirres", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Heading"); ImGui::TableSetupColumn("Score"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("Lost"); ImGui::TableSetupColumn("Lock"); ImGui::TableSetupColumn("Multipath");
+        ImGui::TableSetupColumn(tr("Heading")); ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Lost")); ImGui::TableSetupColumn(tr("Lock")); ImGui::TableSetupColumn(tr("Multipath"));
         ImGui::TableHeadersRow();
         const int best = d.recommendation().bestIndex;
         for (size_t i = 0; i < d.results().size(); i++) {
@@ -141,7 +141,7 @@ void antennaTab(App& a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             if (d.kind() == AntennaKind::Omni) ImGui::Text("%s", r.label.c_str()); else ImGui::Text("%s  %.0f\xC2\xB0", r.label.c_str(), r.heading);
-            if ((int)i == best) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.5f, 1), "best"); }
+            if ((int)i == best) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.5f, 1), tr("best")); }
             ImGui::TableNextColumn(); ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(scoreColour(r.score)), "%.0f", r.score);
             ImGui::TableNextColumn(); if (r.lockFraction > 0.3) ImGui::Text("%.1f dB", r.snrDb); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%.1f%%", r.lossPct);
@@ -160,9 +160,9 @@ void antennaTab(App& a) {
         if (d.kind() == AntennaKind::Omni && !d.results().empty()) {
             for (const DirResult& r : d.results()) {
                 char t[48]; snprintf(t, sizeof t, "%s  score %.0f", r.label.c_str(), r.score);
-                gaugePill(ImGui::GetContentRegionAvail().x - 10, (float)r.score / 100.f, scoreColour(r.score), t);
+                gaugePill(ImGui::GetContentRegionAvail().x - 10, (float)r.score / 100.f, scoreColour(r.score), t, false);
             }
-        } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Places you try will be compared here."); ImGui::PopTextWrapPos(); }
+        } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Places you try will be compared here.")); ImGui::PopTextWrapPos(); }
     } else {
         compassRose(a, ImGui::GetContentRegionAvail());
     }

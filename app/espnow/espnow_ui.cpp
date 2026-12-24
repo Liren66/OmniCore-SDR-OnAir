@@ -38,8 +38,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.chan = std::max(0, std::min(14, (int)plat::prefs().getI("espnowChan", 1)));
     S.dwellMs = std::max(100, std::min(5000, (int)plat::prefs().getI("espnowDwellMs", 300)));
     S.with14 = plat::prefs().getB("espnowCh14", false);
@@ -55,10 +55,10 @@ bool live(const App& a) { return a.rx.standard == 899; }   // the engine reports
 std::string clock(int64_t t) { return t <= 0 ? "-" : dect2::timefmt::clock(t); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -165,7 +165,7 @@ void filters(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(180 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##espf", "address, vendor, payload", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##espf", tr("address, vendor, payload"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
     if (ImGui::Button(tr("Clear"))) { a.engine.espnow().clearDevices(); S.sel.clear(); S.selMsg = -1; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Forget every device and message heard so far"));
@@ -189,14 +189,14 @@ void devicesView(App& a) {
               (double)d.lastWall);
     }
     resexp::saveButton(x, "espnow_devices", saveNote, "svespd");
-    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+    if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     if (!ImGui::BeginTable("##espd", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Sender"); ImGui::TableSetupColumn("Vendor"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Rate");
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn("To"); ImGui::TableSetupColumn("Last seen");
-    ImGui::TableSetupColumn("Last payload", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Sender")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Rate"));
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Last seen"));
+    ImGui::TableSetupColumn(tr("Last payload"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
@@ -210,7 +210,7 @@ void devicesView(App& a) {
         ImGui::PopFont();
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s\nESP-NOW v%d, %llu packets (%llu broadcast, %llu encrypted)\nchannel %d, first heard %s%s", d.mac.c_str(), d.version,
+            ImGui::SetTooltip(tr("%s\nESP-NOW v%d, %llu packets (%llu broadcast, %llu encrypted)\nchannel %d, first heard %s%s"), d.mac.c_str(), d.version,
                               (unsigned long long)d.packets, (unsigned long long)d.broadcasts, (unsigned long long)d.encrypted, d.channel,
                               clock(d.firstWall).c_str(), dect2::timefmt::sfx());
         ImGui::TableNextColumn();
@@ -242,7 +242,7 @@ void hexDump(const App& a, const std::vector<uint8_t>& p) {
         std::string line = b;
         line += ' ';
         line += dect2::espnow::printable(p.data() + i, std::min<size_t>(16, p.size() - i));
-        ImGui::TextUnformatted(line.c_str());
+        ImGui::TextUnformatted(tr(line.c_str()));
     }
     ImGui::PopFont();
 }
@@ -260,8 +260,8 @@ void messagesView(App& a) {
     if (ImGui::BeginTable("##espm", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                           ImVec2(0, ImGui::GetContentRegionAvail().y - detailH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn("From");
-        ImGui::TableSetupColumn("To"); ImGui::TableSetupColumn("Seq"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn(tr("From"));
+        ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         ImGuiListClipper clip;
         clip.Begin((int)log.size());
@@ -295,11 +295,11 @@ void messagesView(App& a) {
         kvRow(a, "frame", "%s to %s, sequence %u, ESP-NOW v%d, %s, FCS %s", m.from.c_str(), m.to.c_str(), (unsigned)m.seq, m.version,
               rateText(m.rateKbps, m.shortPreamble).c_str(), m.fcsOk ? "good" : "bad");
         kvRow(a, "signal", "%.1f dBFS, SNR %.1f dB, offset %+.1f kHz", m.rssi, m.snrDb, m.cfoHz / 1e3);
-        if (m.encrypted && !m.decrypted) kvRow(a, "payload", "encrypted (CCMP): enter the peer's LMK under Decode > Voice keys, protocol ESP-NOW, to read your own");
+        if (m.encrypted && !m.decrypted) kvRow(a, N_("payload"), "encrypted (CCMP): enter the peer's LMK under Decode > Voice keys, protocol ESP-NOW, to read your own");
         else if (m.payload.empty()) kvRow(a, "payload", "empty");
         else {
             kvRow(a, "payload", "%zu bytes%s", m.payload.size(), m.decrypted ? ", decrypted with your key" : "");
-            if (dect2::espnow::mostlyText(m.payload.data(), m.payload.size())) kvRow(a, "text", "%s", dect2::espnow::printable(m.payload.data(), m.payload.size()).c_str());
+            if (dect2::espnow::mostlyText(m.payload.data(), m.payload.size())) kvRow(a, N_("text"), "%s", dect2::espnow::printable(m.payload.data(), m.payload.size()).c_str());
             hexDump(a, m.payload);
         }
         ImGui::EndChild();
@@ -319,7 +319,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::EspnowTelemetry& t = a.rx.espnow;
     if (!ImGui::BeginTable("##espl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Pkts");
+    ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Pkts"));
     for (const auto& d : t.devices) {
         ImGui::TableNextRow();
         ImGui::PushID(d.mac.c_str());
@@ -351,7 +351,7 @@ void receiver(App& a) {
           (unsigned long long)t.perRate[1], (unsigned long long)t.perRate[2], (unsigned long long)t.perRate[3], (unsigned long long)t.perRate[4]);
     std::string per;
     for (int c = 1; c <= 14; c++) if (t.perChannel[c]) { char b[32]; snprintf(b, sizeof b, "%s%d: %llu", per.empty() ? "" : ", ", c, (unsigned long long)t.perChannel[c]); per += b; }
-    if (!per.empty()) kvRow(a, "per channel", "%s", per.c_str());
+    if (!per.empty()) kvRow(a, N_("per channel"), "%s", per.c_str());
     kvRow(a, "signal", "SNR %.1f dB, offset %+.1f kHz", t.snrDb, t.cfoHz / 1e3);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     ImGui::Spacing();

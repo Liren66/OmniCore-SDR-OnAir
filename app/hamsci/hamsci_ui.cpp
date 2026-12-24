@@ -63,8 +63,8 @@ void notRunning(const App& a) { ImGui::TextDisabled("%s", a.engine.running() ? t
 
 void load(int K) {
     State& s = gS[K];
-    if (s.loaded) return;
-    s.loaded = true;
+    modeset::Load once(s.loaded);
+    if (!once) return;
     const std::string id = hamsciId(K);
     s.autoOn = plat::prefs().getB(("hsAuto_" + id).c_str(), true);
     s.centreHz = (float)plat::prefs().getD(("hsCentre_" + id).c_str(), 1000.0);
@@ -95,10 +95,10 @@ std::string ago(double s) {
 }
 
 void kv(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(150 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void intro(int K) {
@@ -173,7 +173,7 @@ void spectrogram(App& a, const HamsciTelemetry& t, float h) {
             }
     }
     ImGui::Dummy(ImVec2(w, h));
-    ImGui::TextDisabled("%.1f s per column, %.2f Hz per row, window %.0f Hz wide, centre %.1f Hz", t.qrss.rowSec, t.qrss.binHz, t.qrss.spanHz, t.qrss.centreHz);
+    ImGui::TextDisabled(tr("%.1f s per column, %.2f Hz per row, window %.0f Hz wide, centre %.1f Hz"), t.qrss.rowSec, t.qrss.binHz, t.qrss.spanHz, t.qrss.centreHz);
     (void)a;
 }
 

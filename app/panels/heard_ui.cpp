@@ -187,7 +187,7 @@ void heardWindow(App& a) {
             ImGui::TableNextColumn();
             std::string modes;
             for (const std::string& m : h.modes) { if (!modes.empty()) modes += ", "; modes += m; }
-            ImGui::TextUnformatted(modes.c_str());
+            ImGui::TextUnformatted(tr(modes.c_str()));
             ImGui::TableNextColumn(); ImGui::Text("%lld", (long long)h.count);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(timeText(h.first).c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(timeText(h.last).c_str());

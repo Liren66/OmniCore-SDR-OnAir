@@ -5,14 +5,17 @@
 // with the tone it sent, the timing with the standard.
 #include "dect2/atv/atv_testkit.h"
 #include "dect2/common/stable_random.h"
+#include "../common/jobs.h"
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <random>
 
 using namespace dect2;
 using namespace dect2::atvkit;
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+using testjobs::jprintf;
+static std::atomic<int> fails{0};
+#define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL: " __VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 static bool nearBy(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
 
 // the colour bars of the decoded picture against the EBU bars
@@ -37,12 +40,13 @@ static double barError(const Run& r, const AtvFormat& f, bool colour, double* wo
 
 int main() {
     // ---- B/G PAL at 10 Msps, clean
-    {
+    testjobs::Jobs jobs;   // the cases are independent: up to four at once, the output keeps their order
+    jobs.add([=] {
         AtvGenConfig c; c.sys = kAtvG; c.colour = kAtvPal; c.cnrDb = 45; c.rate = 10e6;
         const Run r = run(c, 3.0);
         const AtvTelemetry& t = r.tel;
-        for (const auto& l : r.log) printf("  log: %s\n", l.c_str());
-        printf("%s\n", atvSummary(t).c_str());
+        for (const auto& l : r.log) jprintf("  log: %s\n", l.c_str());
+        jprintf("%s\n", atvSummary(t).c_str());
         CHECK(t.state == 2 && t.dataValid, "locked: state %d", t.state);
         CHECK(t.system == "PAL B/G 625/50", "system '%s'", t.system.c_str());
         CHECK(t.colourSystem == "PAL" && t.colour && t.lines == 625, "colour '%s' %d lines %d", t.colourSystem.c_str(), (int)t.colour, t.lines);
@@ -69,7 +73,7 @@ int main() {
             int ex, ey, bx0, bx1, by0, by1;
             whiteBarEdges(*r.frame, card, ex, ey);
             card.barsArea(bx0, bx1, by0, by1);
-            printf("picture: bars worst channel error %.3f, luminance difference %.2f, white bar starts at %d,%d (card %d,%d)\n", worst, ld, ex, ey, bx0, by0);
+            jprintf("picture: bars worst channel error %.3f, luminance difference %.2f, white bar starts at %d,%d (card %d,%d)\n", worst, ld, ex, ey, bx0, by0);
             CHECK(worst < 0.09, "colour bars: worst channel error %.3f", worst);
             CHECK(ld < 4.5, "luminance difference %.2f", ld);
             CHECK(std::abs(ex - bx0) <= 2 && std::abs(ey - by0) <= 1, "the picture is shifted: the white bar starts at (%d,%d), the card has it at (%d,%d)", ex, ey, bx0, by0);
@@ -80,11 +84,11 @@ int main() {
         if (n > 48000 * 2) {
             const double hz = peakTone(r.audio, 24000, 24000 + 12000);
             const double amp = toneAmp(r.audio, 1000, 24000, 24000 + 12000);
-            printf("sound: tone %.1f Hz amplitude %.3f deviation reported %.1f kHz\n", hz, amp, t.soundDevKhz);
+            jprintf("sound: tone %.1f Hz amplitude %.3f deviation reported %.1f kHz\n", hz, amp, t.soundDevKhz);
             CHECK(nearBy(hz, 1000, 3), "tone at %.1f Hz", hz);
             CHECK(nearBy(amp, 0.5, 0.06), "tone amplitude %.3f (sent 0.5 of full scale)", amp);
         }
-    }
+    });
     // ---- the other systems
     struct Sys { int sys, col; const char* name; int lines; double spacing; double vision; };
     const Sys systems[] = {
@@ -95,12 +99,12 @@ int main() {
         {kAtvM, kAtvPal, "PAL-M 525/59.94", 525, 4.5, -1.75e6},
         {kAtvN, kAtvPal, "PAL-N 625/50", 625, 4.5, -1.75e6},
     };
-    for (const Sys& s : systems) {
+    for (const Sys& s : systems) jobs.add([=] {
         AtvGenConfig c; c.sys = s.sys; c.colour = s.col; c.cnrDb = 40; c.rate = 10e6;
         const Run r = run(c, 2.5);
         const AtvTelemetry& t = r.tel;
         AtvFormat f; atvMakeFormat(s.sys, s.col, f);
-        printf("%s\n", atvSummary(t).c_str());
+        jprintf("%s\n", atvSummary(t).c_str());
         CHECK(t.state == 2, "%s: state %d", s.name, t.state);
         CHECK(t.system == s.name, "%s: system '%s'", s.name, t.system.c_str());
         CHECK(t.colour, "%s: colour not decoded", s.name);
@@ -115,13 +119,13 @@ int main() {
             int ex, ey, bx0, bx1, by0, by1;
             whiteBarEdges(*r.frame, card, ex, ey);
             card.barsArea(bx0, bx1, by0, by1);
-            printf("   bars worst channel error %.3f, white bar starts at %d,%d (card %d,%d)\n", worst, ex, ey, bx0, by0);
+            jprintf("   bars worst channel error %.3f, white bar starts at %d,%d (card %d,%d)\n", worst, ex, ey, bx0, by0);
             CHECK(worst < 0.10, "%s: colour bars worst channel error %.3f", s.name, worst);
             CHECK(std::abs(ex - bx0) <= 2 && std::abs(ey - by0) <= 1, "%s: the picture is shifted: the white bar starts at (%d,%d), the card has it at (%d,%d)", s.name, ex, ey, bx0, by0);
         } else CHECK(false, "%s: no picture", s.name);
-    }
+    });
     // ---- a signal without colour
-    {
+    jobs.add([=] {
         AtvGenConfig c; c.sys = kAtvG; c.colour = kAtvMono; c.cnrDb = 40; c.rate = 10e6;
         const Run r = run(c, 2.0);
         AtvFormat f; atvMakeFormat(kAtvG, kAtvMono, f);
@@ -135,19 +139,19 @@ int main() {
             barColours(*r.frame, card, c3);
             double dev = 0;
             for (int i = 0; i < 8; i++) dev = std::max(dev, std::fabs(c3[i][0] - c3[i][2]));
-            printf("monochrome: bars luminance error %.3f, colour cast %.3f\n", worst, dev);
+            jprintf("monochrome: bars luminance error %.3f, colour cast %.3f\n", worst, dev);
             CHECK(worst < 0.08 && dev < 0.02, "monochrome picture: luminance error %.3f cast %.3f", worst, dev);
         }
-    }
+    });
     // ---- 8 Msps: the rate the receiver needs at least; the colour subcarrier does not fit, the picture is monochrome
-    {
+    jobs.add([=] {
         AtvGenConfig c; c.sys = kAtvG; c.colour = kAtvPal; c.cnrDb = 40; c.rate = 8e6;
         const Run r = run(c, 2.0);
-        printf("%s\n", atvSummary(r.tel).c_str());
+        jprintf("%s\n", atvSummary(r.tel).c_str());
         CHECK(r.tel.state == 2 && !r.tel.colour, "8 Msps: state %d colour %d", r.tel.state, (int)r.tel.colour);
-    }
+    });
     // ---- noise only: no picture, nothing found
-    {
+    jobs.add([=] {
         AtvReceiver rx;
         rx.setSilent(true);
         rx.configure(10e6);
@@ -169,9 +173,9 @@ int main() {
         }
         rx.telemetry(t, 0);
         CHECK(t.state == 0 && rx.frame(fs) == nullptr, "a bare carrier gives state %d", t.state);
-    }
+    });
     // ---- reset in the middle: the telemetry numbering goes on, the signal is found again
-    {
+    jobs.add([=] {
         AtvGenConfig c; c.sys = kAtvG; c.colour = kAtvPal; c.cnrDb = 40; c.rate = 10e6;
         AtvGenerator g(c);
         AtvReceiver rx;
@@ -194,19 +198,20 @@ int main() {
             }
         }
         CHECK(locked1 && down && locked2, "reset: locked before %d, down after reset %d, locked again %d", (int)locked1, (int)down, (int)locked2);
-    }
+    });
     // ---- chunk sizes
-    for (size_t chunk : {(size_t)1, (size_t)7, (size_t)4096}) {
+    for (size_t chunk : {(size_t)1, (size_t)7, (size_t)4096}) jobs.add([=] {
         AtvGenConfig c; c.sys = kAtvG; c.colour = kAtvPal; c.cnrDb = 40; c.rate = 10e6;
         Options o; o.chunk = chunk;
         const double secs = chunk == 1 ? 0.7 : 1.5;
         const Run r = run(c, secs, o);
         AtvFormat f; atvMakeFormat(kAtvG, kAtvPal, f);
-        printf("chunks of %zu: %s\n", chunk, atvSummary(r.tel).c_str());
+        jprintf("chunks of %zu: %s\n", chunk, atvSummary(r.tel).c_str());
         CHECK(r.tel.state == 2 && r.tel.system == "PAL B/G 625/50", "chunk %zu: state %d '%s'", chunk, r.tel.state, r.tel.system.c_str());
         if (r.frame && chunk != 1) { double w; barError(r, f, true, &w); CHECK(w < 0.09, "chunk %zu: bars error %.3f", chunk, w); }
-    }
-    if (fails) { printf("%d check(s) failed\n", fails); return 1; }
-    printf("OK\n");
+    });
+    jobs.run();
+    if (fails) { jprintf("%d check(s) failed\n", fails.load()); return 1; }
+    jprintf("OK\n");
     return 0;
 }

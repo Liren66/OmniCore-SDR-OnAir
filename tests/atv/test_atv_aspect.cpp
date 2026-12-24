@@ -7,14 +7,17 @@
 #include "dect2/atv/atv_aspect.h"
 #include "dect2/atv/atv_vbi.h"
 #include "dect2/atv/atv_testkit.h"
+#include "../common/jobs.h"
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
 using namespace dect2;
 using namespace dect2::atvkit;
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+using testjobs::jprintf;
+static std::atomic<int> fails{0};
+#define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL line %d: ", __LINE__); jprintf(__VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 
 // mean luminance 0..1 of a rectangle (fractions of the picture) of a decoded frame
 static double lumaOf(const AtvFrame& f, double x0, double x1, double y0, double y1) {
@@ -115,7 +118,8 @@ int main() {
     }
 
     // ---- the whole chain: generator -> receiver, with noise, a carrier offset and a sample clock error
-    {   // the test card: default setting changes nothing (no WSS, picture to the edges); 16:9 pillarboxes the 4:3 card and sends WSS 1110
+    testjobs::Jobs jobs;   // the cases are independent: up to four at once, the output keeps their order
+    jobs.add([=] {   // the test card: default setting changes nothing (no WSS, picture to the edges); 16:9 pillarboxes the 4:3 card and sends WSS 1110
         AtvGenConfig c; c.cnrDb = 38; c.cfoHz = 30e3; c.sroPpm = 25;
         const Run r = run(c, 2.5);
         CHECK(r.frame && r.tel.wssText.empty(), "default card: no WSS ('%s')", r.tel.wssText.c_str());
@@ -129,8 +133,8 @@ int main() {
         c.aspect = kAtvAspect43;
         const Run f = run(c, 2.5);
         CHECK(f.tel.wssText == "full format 4:3", "explicit 4:3: WSS '%s'", f.tel.wssText.c_str());
-    }
-    {   // a 16:9 camera: Auto sends the anamorphic frame with WSS and no bars; 4:3 letterboxes it; a 4:3 camera in 16:9 gets side bars
+    });
+    jobs.add([=] {   // a 16:9 camera: Auto sends the anamorphic frame with WSS and no bars; 4:3 letterboxes it; a 4:3 camera in 16:9 gets side bars
         const Run a = run(liveCfg(16.0 / 9, kAtvAspectAuto, 38), 2.5);
         CHECK(a.frame && a.tel.wssText == "full format 16:9 (anamorphic)", "16:9 source, auto: WSS '%s'", a.tel.wssText.c_str());
         if (a.frame) CHECK(lumaOf(*a.frame, 0.02, 0.09, 0.3, 0.7) > 0.3 && lumaOf(*a.frame, 0.3, 0.7, 0.03, 0.08) > 0.3, "no bars: %.3f %.3f", lumaOf(*a.frame, 0.02, 0.09, 0.3, 0.7), lumaOf(*a.frame, 0.3, 0.7, 0.03, 0.08));
@@ -142,13 +146,23 @@ int main() {
         if (d.frame) CHECK(lumaOf(*d.frame, 0.02, 0.09, 0.3, 0.7) < 0.05 && lumaOf(*d.frame, 0.4, 0.6, 0.3, 0.7) > 0.3, "side bars %.3f, middle %.3f", lumaOf(*d.frame, 0.02, 0.09, 0.3, 0.7), lumaOf(*d.frame, 0.4, 0.6, 0.3, 0.7));
         const Run e = run(liveCfg(4.0 / 3, kAtvAspectAuto, 38), 2.5);
         CHECK(e.frame && e.tel.wssText.empty(), "4:3 source, auto: no WSS ('%s')", e.tel.wssText.c_str());
-    }
-    {   // a 525-line system has no WSS: the picture is still fitted
+    });
+    jobs.add([=] {   // 4:3 without bars from a 16:9 source: cut off at the sides, or squeezed as it is
+        const AtvFit cut = atvCropSource(16.0 / 9, 4.0 / 3), none = atvCropSource(4.0 / 3, 4.0 / 3);
+        CHECK(none.identity() && !cut.identity(), "crop: a 4:3 source stays, a 16:9 one is cut");
+        for (int how : {(int)kAtvAspectCrop, (int)kAtvAspectSqueeze}) {
+            const Run e = run(liveCfg(16.0 / 9, how, 38), 2.5);
+            CHECK(e.frame && e.tel.wssText == "full format 4:3", "%d: WSS '%s'", how, e.tel.wssText.c_str());
+            if (e.frame) CHECK(lumaOf(*e.frame, 0.3, 0.7, 0.03, 0.08) > 0.3 && lumaOf(*e.frame, 0.3, 0.7, 0.92, 0.97) > 0.3 && lumaOf(*e.frame, 0.02, 0.09, 0.3, 0.7) > 0.3, "%d: bars", how);
+        }
+    });
+    jobs.add([=] {   // a 525-line system has no WSS: the picture is still fitted
         AtvGenConfig c = liveCfg(16.0 / 9, kAtvAspect43, 40); c.sys = kAtvM;
         const Run m = run(c, 2.5);
         CHECK(m.frame && m.tel.wssText.empty(), "525 lines: no WSS");
         if (m.frame) CHECK(lumaOf(*m.frame, 0.3, 0.7, 0.03, 0.08) < 0.06 && lumaOf(*m.frame, 0.3, 0.7, 0.4, 0.6) > 0.3, "525 letterbox: top %.3f, middle %.3f", lumaOf(*m.frame, 0.3, 0.7, 0.03, 0.08), lumaOf(*m.frame, 0.3, 0.7, 0.4, 0.6));
-    }
-    printf(fails ? "atv_aspect: %d FAILED\n" : "atv_aspect: all passed\n", fails);
+    });
+    jobs.run();
+    jprintf(fails ? "atv_aspect: %d FAILED\n" : "atv_aspect: all passed\n", fails.load());
     return fails ? 1 : 0;
 }

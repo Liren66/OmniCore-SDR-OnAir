@@ -42,8 +42,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.map.zoom = (int)plat::prefs().getI("ridZoom", 14);
 }
 
@@ -55,10 +55,10 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -83,19 +83,19 @@ std::string altText(float m) { if (m <= -1000) return "unknown"; char b[24]; snp
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: Remote ID is the identification drones must broadcast openly (EU 2019/945, FAA part 89), meant for anyone to read. "
-                        "OnAir SDR never transmits. Heard: Bluetooth LE legacy advertising (BLE 4) and Wi-Fi beacons; BLE 5 long range and Wi-Fi NAN are not.");
+    ImGui::TextDisabled(tr("Receive only: Remote ID is the identification drones must broadcast openly (EU 2019/945, FAA part 89), meant for anyone to read. "
+                        "OnAir SDR never transmits. Heard: Bluetooth LE legacy advertising (BLE 4) and Wi-Fi beacons; BLE 5 long range and Wi-Fi NAN are not."));
     ImGui::PopTextWrapPos();
 }
 
 void filters(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(180 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##ridf", "serial, session, operator, address", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##ridf", tr("serial, session, operator, address"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) { a.engine.rid().clearDrones(); S.sel.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every drone and message heard so far");
+    if (ImGui::Button(tr("Clear"))) { a.engine.rid().clearDrones(); S.sel.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every drone and message heard so far"));
     {
         static std::string note;
         const auto& dr = a.rx.rid.drones;
@@ -105,7 +105,7 @@ void filters(App& a) {
         if (kit::exportButton("Save KML...", "Drone, operator and trail positions for Google Earth", "rid", ".kml", [&] { const auto g = dect2::xport::ridGeo(dr); return dect2::xport::toKml(g.points, g.tracks, "Remote ID"); }, note) < 0) DIAG(481203, "The drone positions file could not be written (%s).", note.c_str());
         flowNext(4 * gUi);
         if (kit::exportButton("GPX...", "Drone, operator and trail positions for a GPS app", "rid", ".gpx", [&] { const auto g = dect2::xport::ridGeo(dr); return dect2::xport::toGpx(g.points, g.tracks, "Remote ID"); }, note) < 0) DIAG(481216, "The drone GPX file could not be written (%s).", note.c_str());
-        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowBreak();
 }
@@ -119,9 +119,9 @@ void dronesView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn("UA type"); ImGui::TableSetupColumn("Status"); ImGui::TableSetupColumn("Position");
-    ImGui::TableSetupColumn("Alt"); ImGui::TableSetupColumn("Height"); ImGui::TableSetupColumn("Speed / track"); ImGui::TableSetupColumn("Operator");
-    ImGui::TableSetupColumn("Via"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Last seen", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("UA type")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn(tr("Position"));
+    ImGui::TableSetupColumn(tr("Alt")); ImGui::TableSetupColumn(tr("Height")); ImGui::TableSetupColumn(tr("Speed / track")); ImGui::TableSetupColumn(tr("Operator"));
+    ImGui::TableSetupColumn(tr("Via")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     int shown = 0;
     for (const auto& d : t.drones) {
@@ -136,7 +136,7 @@ void dronesView(App& a) {
         if (ImGui::Selectable(idOf(d).c_str(), S.sel == d.mac, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.sel = d.mac;
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("address %s\nserial %s\nsession ID %s\nCAA registration %s\noperator ID %s\nSelf-ID %s\nEU %s, class %s\n%llu messages, first heard %s%s%s%s",
+            ImGui::SetTooltip(tr("address %s\nserial %s\nsession ID %s\nCAA registration %s\noperator ID %s\nSelf-ID %s\nEU %s, class %s\n%llu messages, first heard %s%s%s%s"),
                               d.mac.c_str(), d.serial.empty() ? "-" : d.serial.c_str(), d.sessionId.empty() ? "-" : d.sessionId.c_str(), d.caaId.empty() ? "-" : d.caaId.c_str(),
                               d.operatorId.empty() ? "-" : d.operatorId.c_str(), d.selfId.empty() ? "-" : d.selfId.c_str(), dect2::rid::categoryName(d.category),
                               dect2::rid::className(d.uaClass).c_str(), (unsigned long long)d.messages, clock(d.firstWall).c_str(), dect2::timefmt::sfx(),
@@ -148,23 +148,23 @@ void dronesView(App& a) {
         if (d.status == 3 || d.status == 4) ImGui::TextColored(pal::warnAmber(), "%s", dect2::rid::statusName(d.status)); else ImGui::TextUnformatted(dect2::rid::statusName(d.status));
         ImGui::TableNextColumn();
         if (d.hasPos) { ImGui::PushFont(a.mono, 0); ImGui::Text("%.6f %.6f", d.lat, d.lon); ImGui::PopFont(); } else ImGui::TextDisabled("-");
-        if (d.hasPos && ImGui::IsItemHovered()) ImGui::SetTooltip("accuracy: horizontal %s, vertical %s, speed code %d, barometric code %d, timestamp code %d",
+        if (d.hasPos && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("accuracy: horizontal %s, vertical %s, speed code %d, barometric code %d, timestamp code %d"),
                                                                  dect2::rid::horizAccText(d.horizAcc).c_str(), dect2::rid::vertAccText(d.vertAcc).c_str(), d.speedAcc, d.baroAcc, d.tsAcc);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(altText(d.altGeo).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("geodetic (WGS 84) altitude; pressure altitude %s", altText(d.altBaro).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("geodetic (WGS 84) altitude; pressure altitude %s"), altText(d.altBaro).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(altText(d.height).c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(d.heightType ? "height above the ground" : "height above the take-off point");
         ImGui::TableNextColumn();
         if (d.speed >= 0) {
             char b[64];
             if (d.direction >= 0) snprintf(b, sizeof b, "%.1f m/s %03.0f", d.speed, d.direction); else snprintf(b, sizeof b, "%.1f m/s", d.speed);
-            ImGui::TextUnformatted(b);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.0f km/h over the ground%s; vertical %s", d.speed * 3.6, d.direction >= 0 ? ", track true" : "",
+            ImGui::TextUnformatted(tr(b));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%.0f km/h over the ground%s; vertical %s"), d.speed * 3.6, d.direction >= 0 ? ", track true" : "",
                                                           d.vspeedValid ? (std::to_string((int)std::lround(d.vspeed * 10) / 10.0).substr(0, 5) + " m/s").c_str() : "unknown");
         } else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         if (d.hasOperator) { ImGui::PushFont(a.mono, 0); ImGui::Text("%.6f %.6f", d.opLat, d.opLon); ImGui::PopFont(); } else ImGui::TextDisabled("-");
-        if (d.hasOperator && ImGui::IsItemHovered()) ImGui::SetTooltip("operator position: %s, altitude %s", dect2::rid::opLocTypeName(d.opLocType), altText(d.opAlt).c_str());
+        if (d.hasOperator && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("operator position: %s, altitude %s"), dect2::rid::opLocTypeName(d.opLocType), altText(d.opAlt).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.viaBle && d.viaWifi ? "BLE + Wi-Fi" : d.viaBle ? "BLE" : "Wi-Fi");
         ImGui::TableNextColumn();
         ImGui::Text("%4.0f", d.rssi);
@@ -176,8 +176,8 @@ void dronesView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.drones.empty()) ImGui::TextDisabled("no drones heard yet");
-    else if (!shown) ImGui::TextDisabled("no drone passes the filter");
+    if (t.drones.empty()) ImGui::TextDisabled(tr("no drones heard yet"));
+    else if (!shown) ImGui::TextDisabled(tr("no drone passes the filter"));
 }
 
 ImU32 droneColour(const dect2::RidDrone& d, double ago, float alpha = 1) {
@@ -276,7 +276,7 @@ void mapView(App& a, ImVec2 size) {
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("fit"))) S.mapFollow = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show every drone and operator heard");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show every drone and operator heard"));
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -294,7 +294,7 @@ void mapView(App& a, ImVec2 size) {
 void messagesView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the messages"); return; }
     const auto& log = a.rx.rid.log;
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& p : log) {
             char b[600];
@@ -307,8 +307,8 @@ void messagesView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Via"); ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn("Level");
-    ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Via")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Level"));
+    ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)log.size());
@@ -323,7 +323,7 @@ void messagesView(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.info.c_str());
         }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("no messages yet");
+    if (log.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 // ---------------------------------------------------------------- hooks
@@ -333,7 +333,7 @@ void tuner(App& a, bool& retune) {
     struct Band { double mhz; const char* name; };
     static const Band kBands[] = {{2432, "BLE 38 + Wi-Fi 6 (2432 MHz)"}, {2437, "Wi-Fi 6 (2437 MHz)"}, {2412, "Wi-Fi 1 (2412 MHz)"}, {2462, "Wi-Fi 11 (2462 MHz)"},
                                   {2403, "BLE 37 + Wi-Fi 1 (2403 MHz)"}, {2426, "BLE 38 (2426 MHz)"}, {2478, "BLE 39 (2478 MHz)"}};
-    ImGui::TextDisabled("Band");
+    ImGui::TextDisabled(tr("Band"));
     const char* label = "other";
     for (const auto& b : kBands) if (std::fabs(a.freqMhz - b.mhz) < 0.05) label = b.name;
     ImGui::SameLine(0, 5 * gUi);
@@ -346,8 +346,8 @@ void tuner(App& a, bool& retune) {
         const dect2::RidPlan p = dect2::ridPlan(a.freqMhz * 1e6);
         char ble[48] = "BLE not in the band";
         if (p.bleChannel) snprintf(ble, sizeof ble, "BLE channel %d at %+.0f MHz", p.bleChannel, p.bleOffsetHz / 1e6);
-        ImGui::SetTooltip("One 20 MHz band of 2.4 GHz is heard at a time. Drones advertise on all three BLE channels, and most send Wi-Fi beacons on channel 6,\n"
-                          "so 2432 MHz hears both. Now: %s, Wi-Fi channel %d at %+.0f MHz.", ble, p.wifiChannel, p.wifiOffsetHz / 1e6);
+        ImGui::SetTooltip(tr("One 20 MHz band of 2.4 GHz is heard at a time. Drones advertise on all three BLE channels, and most send Wi-Fi beacons on channel 6,\n"
+                          "so 2432 MHz hears both. Now: %s, Wi-Fi channel %d at %+.0f MHz."), ble, p.wifiChannel, p.wifiOffsetHz / 1e6);
     }
 }
 
@@ -406,7 +406,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::RidTelemetry& t = a.rx.rid;
     if (!ImGui::BeginTable("##ridl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Drone", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Height");
+    ImGui::TableSetupColumn(tr("Drone"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Height"));
     for (const auto& d : t.drones) {
         ImGui::TableNextRow();
         ImGui::PushID(d.mac.c_str());
@@ -451,7 +451,7 @@ void status(App& a) {
     lamp("Remote ID", !on ? 0 : a.rx.rid.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::ridSummary(a.rx.rid).c_str()); ImGui::PopFont();
 }
 

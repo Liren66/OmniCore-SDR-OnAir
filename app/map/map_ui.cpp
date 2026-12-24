@@ -238,13 +238,13 @@ void infoPopup() {
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(layerColour(mk->layer)), "%s", mk->label.c_str());
         ImGui::TextDisabled("%s %s, %s", kind, mk->id.c_str(), kLayerName[mk->layer]);
         ImGui::Text("%.5f, %.5f  (%s)", mk->lat, mk->lon, dect2::toMaidenhead(mk->lat, mk->lon, 6).c_str());
-        if (mk->hasAlt) ImGui::Text("altitude %.0f m (%.0f ft)", mk->altM, mk->altM / 0.3048);
-        if (mk->hasSpeed) ImGui::Text("speed %.0f kn (%.0f km/h)", mk->speedKt, mk->speedKt * 1.852);
-        if (mk->headingDeg >= 0) ImGui::Text("heading %.0f°", mk->headingDeg);
+        if (mk->hasAlt) ImGui::Text(tr("altitude %.0f m (%.0f ft)"), mk->altM, mk->altM / 0.3048);
+        if (mk->hasSpeed) ImGui::Text(tr("speed %.0f kn (%.0f km/h)"), mk->speedKt, mk->speedKt * 1.852);
+        if (mk->headingDeg >= 0) ImGui::Text(tr("heading %.0f°"), mk->headingDeg);
         double rl, ro, km, brg; receiverLocation(rl, ro); dect2::greatCircle(rl, ro, mk->lat, mk->lon, km, brg);
-        ImGui::Text("%.1f km at %.0f° from the receiver", km, brg);
+        ImGui::Text(tr("%.1f km at %.0f° from the receiver"), km, brg);
         if (ImGui::Button(tr("Point antenna rotator"))) rotatorPointBearing(brg, 0);
-        ImGui::Text("last heard %s ago", dect2::ageText(mk->ageSec).c_str());
+        ImGui::Text(tr("last heard %s ago"), dect2::ageText(mk->ageSec).c_str());
         if (!mk->detail.empty()) ImGui::TextDisabled("%s", mk->detail.c_str());
         if (mk->track.size() > 1) {   // show, highlight or hide this station's track (sugusly)
             double len = 0;
@@ -254,20 +254,20 @@ void infoPopup() {
             ImGui::SetNextItemWidth(120 * gUi);
             ImGui::Combo(tr("Track"), &tm, modes, 3);
             ImGui::SameLine();
-            ImGui::TextDisabled("%zu points, %.1f km", mk->track.size(), len);
+            ImGui::TextDisabled(tr("%zu points, %.1f km"), mk->track.size(), len);
         }
     } else if (S.selLayer == dect2::LayerSat) {
         for (const auto& sp : S.sats)
             if (std::to_string(sp.norad) + sp.name == S.selId) {
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(layerColour(dect2::LayerSat)), "%s", sp.name.c_str());
-                ImGui::TextDisabled("NORAD %d, satellite", sp.norad);
-                ImGui::Text("under it: %.2f, %.2f", sp.lat, sp.lon);
-                ImGui::Text("altitude %.0f km, sees a circle of %.0f km radius", sp.altKm, sp.footprintKm);
+                ImGui::TextDisabled(tr("NORAD %d, satellite"), sp.norad);
+                ImGui::Text(tr("under it: %.2f, %.2f"), sp.lat, sp.lon);
+                ImGui::Text(tr("altitude %.0f km, sees a circle of %.0f km radius"), sp.altKm, sp.footprintKm);
             }
     } else if (S.selLayer == dect2::LayerCell) {
         for (const auto& c : S.towers)
-            if (c.label == S.selId) { ImGui::Text("%s", c.label.c_str()); ImGui::TextDisabled("cell tower, %.5f, %.5f, range %d m", c.lat, c.lon, c.rangeM); }
-    } else ImGui::TextDisabled("gone from the list");
+            if (c.label == S.selId) { ImGui::Text("%s", c.label.c_str()); ImGui::TextDisabled(tr("cell tower, %.5f, %.5f, range %d m"), c.lat, c.lon, c.rangeM); }
+    } else ImGui::TextDisabled(tr("gone from the list"));
     ImGui::EndPopup();
 }
 
@@ -298,7 +298,7 @@ void place(double lat, double lon, bool centre, int zoom = 0) {
 
 void inputs() {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Coordinates");
+    ImGui::TextDisabled(tr("Coordinates"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(230 * gUi);
     if (ImGui::InputTextWithHint("##mapcoord", "54.687, 25.280 or 54 41 13 N 25 16 48 E", S.coordBuf, sizeof S.coordBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -306,9 +306,9 @@ void inputs() {
         if (dect2::parseCoordinates(S.coordBuf, la, lo)) place(la, lo, true);
         else S.msg = "not a position: type latitude then longitude, decimal or degrees minutes seconds";
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Latitude and longitude, then Enter: 54.687, 25.280 / -33.9 151.2 / 54.687N 25.28E / 54\xC2\xB0" "41'13\"N 25\xC2\xB0" "16'48\"E");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Latitude and longitude, then Enter: 54.687, 25.280 / -33.9 151.2 / 54.687N 25.28E / 54\xC2\xB0" "41'13\"N 25\xC2\xB0" "16'48\"E"));
     ImGui::SameLine(0, 12 * gUi);
-    ImGui::TextDisabled("Locator");
+    ImGui::TextDisabled(tr("Locator"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::InputTextWithHint("##maploc", "KO24ab", S.locBuf, sizeof S.locBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -317,12 +317,12 @@ void inputs() {
         if (dect2::fromMaidenhead(S.locBuf, la, lo)) place(la, lo, true, n <= 2 ? 0 : n <= 4 ? 7 : n <= 6 ? 11 : 14);
         else S.msg = "not a locator: 2, 4, 6 or 8 characters, e.g. KO24, KO24ab, KO24ab12";
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A Maidenhead grid locator (4, 6 or 8 characters), then Enter: the marker goes to the centre of the square");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A Maidenhead grid locator (4, 6 or 8 characters), then Enter: the marker goes to the centre of the square"));
     if (!S.msg.empty()) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "%s", S.msg.c_str()); }
 }
 
 void markerInfo(App& a) {
-    if (!S.marker) { ImGui::TextDisabled("Click the map, or type coordinates or a locator, to place the marker."); return; }
+    if (!S.marker) { ImGui::TextDisabled(tr("Click the map, or type coordinates or a locator, to place the marker.")); return; }
     char b[160];
     const std::string loc6 = dect2::toMaidenhead(S.mLat, S.mLon, 6), loc8 = dect2::toMaidenhead(S.mLat, S.mLon, 8);
     ImGui::AlignTextToFramePadding();
@@ -337,13 +337,13 @@ void markerInfo(App& a) {
     if (km < 10) ImGui::Text("%.2f km", km); else ImGui::Text("%.0f km", km);
     ImGui::SameLine(); ImGui::Text("%.0f\xC2\xB0", brg);
     ImGui::SameLine(); ImGui::TextDisabled(receiverLocationSet() ? "from my location" : "from the placeholder location");
-    if (ImGui::SmallButton("Copy coordinates")) { snprintf(b, sizeof b, "%.6f, %.6f", S.mLat, S.mLon); ImGui::SetClipboardText(b); }
+    if (ImGui::SmallButton(tr("Copy coordinates"))) { snprintf(b, sizeof b, "%.6f, %.6f", S.mLat, S.mLon); ImGui::SetClipboardText(b); }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Copy locator")) ImGui::SetClipboardText(loc6.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies %s (the 6-character locator)", loc6.c_str());
+    if (ImGui::SmallButton(tr("Copy locator"))) ImGui::SetClipboardText(loc6.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Copies %s (the 6-character locator)"), loc6.c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Use as my location")) setReceiverLocation(a, S.mLat, S.mLon);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Make this the receiver location (ADS-B ranges, the pass planner, ...)");
+    if (ImGui::SmallButton(tr("Use as my location"))) setReceiverLocation(a, S.mLat, S.mLon);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Make this the receiver location (ADS-B ranges, the pass planner, ...)"));
 }
 
 void mapView(App& a) {
@@ -377,8 +377,8 @@ void mapView(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("me")) { S.map.lat = rl; S.map.lon = ro; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Centre the map on my location");
+    if (ImGui::Button(tr("me"))) { S.map.lat = rl; S.map.lon = ro; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Centre the map on my location"));
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the marker or your location");
@@ -406,7 +406,7 @@ void mapWindow(App& a) {
     if (!a.mapOpen || mapInOwnWindow()) return;   // (in its own OS window: ui/own_window.cpp draws it)
     load();
     firstWindowSize(820 * gUi, 600 * gUi);
-    if (!ImGui::Begin("Map", &a.mapOpen)) { ImGui::End(); return; }
+    if (!ImGui::Begin(trw("Map"), &a.mapOpen)) { ImGui::End(); return; }
     if (!gNoOsWindows) {
         if (ImGui::SmallButton(tr("Pop out"))) mapSetOwnWindow(true);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Pop out into a window of its own"));

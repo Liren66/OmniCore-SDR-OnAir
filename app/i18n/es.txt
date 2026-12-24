@@ -5154,8 +5154,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	Aún no hay pares de pulsos. Sintonice la frecuencia de respuesta de un radiofaro DME cerca de un aeropuerto o en una aerovía; un radiofaro suele necesitar línea de vista, y la tabla de canales de la lista de frecuencias conocidas ayuda.
 TACAN radial	Radial TACAN
 Voice codec loaded	Códec de voz cargado
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	Complemento AMBE+2. Las llamadas cifradas se muestran como ENC y no se decodifican.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 mediante la mbelib instalada. Las llamadas cifradas no se decodifican.
 Trunked system	Sistema troncalizado
 Adjacent site	Sitio adyacente
 rest channel	canal de reposo
@@ -6449,7 +6447,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	Clave (hex)
 Reveal##keyform	Mostrar##keyform
 Use this key for calls with (optional)	Usar esta clave para llamadas con (opcional)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	Déjelo en blanco para que coincida con cualquiera. Una llamada que lleve un id de clave usa solo las claves con ese id.
 Key id##k	ID de clave##k
 Algorithm id (e.g. 0x84)##k	ID de algoritmo (p. ej. 0x84)##k
 Talkgroup##k	Grupo de conversación##k

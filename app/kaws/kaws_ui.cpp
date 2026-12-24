@@ -78,25 +78,25 @@ void spectrumView(const dect2::KawsTelemetry& t) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAWS is an amateur HF weak-signal mode, 2.4 kHz wide, for chat messages, beacons and (with a speech codec) voice. Tune the dial frequency in "
+    ImGui::TextDisabled(tr("KAWS is an amateur HF weak-signal mode, 2.4 kHz wide, for chat messages, beacons and (with a speech codec) voice. Tune the dial frequency in "
                         "upper sideband: the audio is read from the radio's signal. A burst is sent in a UTC slot (15 s to 120 s long depending on the profile) starting "
                         "1.5 s after the slot begins, so this receiver takes its slot grid from the computer clock, which must be UTC-accurate (NTP). It looks for the "
                         "woven-lattice preamble after each slot has ended, so a message shows up some seconds after its slot, and after up to two minutes for the weakest "
-                        "profile. It only listens and sends no acknowledgement. KAWS is simulation-only: it has never been tried on a real HF path.");
+                        "profile. It only listens and sends no acknowledgement. KAWS is simulation-only: it has never been tried on a real HF path."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
 
     const dect2::KawsTelemetry& t = a.rx.kaws;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[200];
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 1 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", stateName(t.state));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear##kaws")) a.engine.kaws().clearLists();
+    if (ImGui::SmallButton(tr("Clear##kaws"))) a.engine.kaws().clearLists();
     {
         static std::string note;
         ImGui::SameLine();
@@ -104,20 +104,20 @@ void tab(App& a) {
         kit::exportNote(note);
     }
     ImGui::Spacing();
-    row("UTC (computer)", hms(t.utcNow));
+    row(N_("UTC (computer)"), hms(t.utcNow));
     row("profile", profileLabel(t.profile));
     snprintf(b, sizeof b, "%.1f dB in 2.4 kHz", (double)t.snrDb);
-    row("SNR estimate", t.profile >= 0 ? b : "-");
+    row(N_("SNR estimate"), t.profile >= 0 ? b : "-");
     snprintf(b, sizeof b, "%+.1f Hz", (double)t.cfoHz);
-    row("frequency offset", t.profile >= 0 ? b : "-");
+    row(N_("frequency offset"), t.profile >= 0 ? b : "-");
     snprintf(b, sizeof b, "%+.2f s from slot start + 1.5 s", t.clockErrSec);
-    row("slot timing", t.profile >= 0 ? b : "-");
+    row(N_("slot timing"), t.profile >= 0 ? b : "-");
     snprintf(b, sizeof b, "%llu good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     row("blocks", b);
     snprintf(b, sizeof b, "%llu chat, %llu beacons, %llu data frames", (unsigned long long)t.messages, (unsigned long long)t.beacons, (unsigned long long)t.dataFrames);
     row("received", b);
     snprintf(b, sizeof b, "%llu slot windows searched, %llu with a preamble", (unsigned long long)t.slotsTried, (unsigned long long)t.latticeHits);
-    row("searches", b);
+    row(N_("searches"), b);
 
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Preamble (woven lattice)");
@@ -126,7 +126,7 @@ void tab(App& a) {
         const dect2::kaws::ProfileInfo& P = dect2::kaws::kProfiles[p];
         char lab[96];
         snprintf(lab, sizeof lab, "P%d %s, %d s slots", p, P.name, P.slotSec);
-        ImGui::TextDisabled("%s", lab);
+        ImGui::TextDisabled("%s", tr(lab));
         kvColumn(230 * gUi);
         const bool seen = t.latticeSeen[p];
         const bool tried = t.latticeAgeSec[p] >= 0;
@@ -134,7 +134,7 @@ void tab(App& a) {
         else {
             ImGui::TextColored(seen ? ImVec4(0.45f, 0.85f, 0.5f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", seen ? "found" : "not found");
             ImGui::SameLine();
-            ImGui::TextDisabled("statistic %.1f, %d s ago", (double)t.latticeStat[p], (int)t.latticeAgeSec[p]);
+            ImGui::TextDisabled(tr("statistic %.1f, %d s ago"), (double)t.latticeStat[p], (int)t.latticeAgeSec[p]);
         }
     }
 
@@ -152,7 +152,7 @@ void tab(App& a) {
             ImGui::SameLine();
             ImGui::TextColored(ImVec4(0.55f, 0.8f, 1.f, 1), "%s", c.from.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("to %s  P%d  %.0f dB", c.to.c_str(), c.profile, (double)c.snrDb);
+            ImGui::TextDisabled(tr("to %s  P%d  %.0f dB"), c.to.c_str(), c.profile, (double)c.snrDb);
             ImGui::PushTextWrapPos(0);
             ImGui::TextUnformatted(c.text.c_str());
             ImGui::PopTextWrapPos();
@@ -163,11 +163,11 @@ void tab(App& a) {
     // compose: the message is handed to the TX view, where the radio or the IQ file is chosen and the transmission is started on purpose
     static char to[16] = {}, msg[128] = {};
     ImGui::SetNextItemWidth(110 * gUi);
-    ImGui::InputText("To##kawsto", to, sizeof to, ImGuiInputTextFlags_CharsUppercase);
+    ImGui::InputText(tr("To##kawsto"), to, sizeof to, ImGuiInputTextFlags_CharsUppercase);
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 240 * gUi));
-    ImGui::InputText("Message##kawsmsg", msg, sizeof msg);
+    ImGui::InputText(tr("Message##kawsmsg"), msg, sizeof msg);
     ImGui::SameLine();
-    if (ImGui::Button("Compose in the TX view##kaws")) {
+    if (ImGui::Button(tr("Compose in the TX view##kaws"))) {
         txui::TxUi& s = txui::ui();
         snprintf(s.dest, sizeof s.dest, "%s", to);
         snprintf(s.text, sizeof s.text, "%s", msg);
@@ -183,11 +183,11 @@ void tab(App& a) {
     if (t.beaconList.empty()) { ImGui::TextDisabled("%s", "none received yet"); }
     else if (ImGui::BeginTable("kawsBeacons", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("UTC", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableSetupColumn("call", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableSetupColumn("grid", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-        ImGui::TableSetupColumn("power", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
+        ImGui::TableSetupColumn(tr("call"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
+        ImGui::TableSetupColumn(tr("grid"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+        ImGui::TableSetupColumn(tr("power"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("P / SNR", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableSetupColumn("text / position");
+        ImGui::TableSetupColumn(tr("text / position"));
         ImGui::TableHeadersRow();
         for (const dect2::KawsBeaconEntry& e : t.beaconList) {
             ImGui::TableNextRow();
@@ -198,7 +198,7 @@ void tab(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("P%d / %.0f dB", e.profile, (double)e.snrDb);
             ImGui::TableNextColumn();
             if (e.full) ImGui::Text("%.4f, %.4f  %s", e.lat, e.lon, e.text.c_str());
-            else ImGui::TextDisabled("short beacon");
+            else ImGui::TextDisabled(tr("short beacon"));
         }
         ImGui::EndTable();
     }
@@ -254,24 +254,24 @@ void kawsPanel(TxUi& s, bool running) {
                               "KAWS is simulation-only: it has never been on the air. Empty callsign sends the demo identity ONAIR. OnAir SDR sets no limit on the frequency or the power.");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::BeginCombo("Kind", kKindNames[std::max(0, std::min(2, s.kawsKind))])) {
+    if (ImGui::BeginCombo(tr("Kind"), kKindNames[std::max(0, std::min(2, s.kawsKind))])) {
         for (int i = 0; i < 3; i++) if (ImGui::Selectable(kKindNames[i], s.kawsKind == i)) s.kawsKind = i;
         ImGui::EndCombo();
     }
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (9 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
+    if (ImGui::InputText(tr("Callsign (9 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
     ImGui::SetNextItemWidth(110 * gUi);
-    if (ImGui::InputText("Grid (6 characters, like KO24RM)", s.grid, sizeof s.grid, ImGuiInputTextFlags_CharsUppercase)) clampText(s.grid, 6);
+    if (ImGui::InputText(tr("Grid (6 characters, like KO24RM)"), s.grid, sizeof s.grid, ImGuiInputTextFlags_CharsUppercase)) clampText(s.grid, 6);
     if (s.kawsKind == 0) {
         ImGui::SetNextItemWidth(160 * gUi);
-        if (ImGui::InputText("To (empty: CQ)", s.dest, sizeof s.dest, ImGuiInputTextFlags_CharsUppercase)) clampText(s.dest, 9);
+        if (ImGui::InputText(tr("To (empty: CQ)"), s.dest, sizeof s.dest, ImGuiInputTextFlags_CharsUppercase)) clampText(s.dest, 9);
     }
     if (s.kawsKind != 1) {
         ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 160 * gUi));
         ImGui::InputText(s.kawsKind == 0 ? "Message (100 characters at most)" : "Text (10 characters at most)", s.text, sizeof s.text);
     }
     ImGui::SetNextItemWidth(320 * gUi);
-    if (ImGui::BeginCombo("Profile", dect2::kaws::kProfiles[std::max(0, std::min(5, s.kawsProfile))].name)) {
+    if (ImGui::BeginCombo(tr("Profile"), dect2::kaws::kProfiles[std::max(0, std::min(5, s.kawsProfile))].name)) {
         for (int i = 0; i < 6; i++) {
             const dect2::kaws::ProfileInfo& P = dect2::kaws::kProfiles[i];
             char lab[160];
@@ -279,19 +279,19 @@ void kawsPanel(TxUi& s, bool running) {
             if (ImGui::Selectable(lab, s.kawsProfile == i)) s.kawsProfile = i;
         }
         ImGui::BeginDisabled(true);
-        ImGui::Selectable("P6 Voice-700, P7 Voice-1200: voice codec not installed", false);
+        ImGui::Selectable(tr("P6 Voice-700, P7 Voice-1200: voice codec not installed"), false);
         ImGui::EndDisabled();
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The profile is fixed for the whole transmission: with no return link there is nothing to step it by. The thresholds are from the simulator, not from a radio.");
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::SliderInt("Passes", &s.kawsPasses, 1, 9);
+    ImGui::SliderInt(tr("Passes"), &s.kawsPasses, 1, 9);
     if (s.kawsKind != 0) {
         ImGui::SetNextItemWidth(160 * gUi);
-        ImGui::SliderInt("EIRP announced (dBm)", &s.kawsEirp, -40, 60);
+        ImGui::SliderInt(tr("EIRP announced (dBm)"), &s.kawsEirp, -40, 60);
         if (s.kawsKind == 1) ImGui::TextDisabled("%s", "The short beacon's power field spans -40 to -8.5 dBm in 0.5 dB steps; larger values are sent as -8.5 dBm.");
     }
-    ImGui::Checkbox("Wait for the next slot (UTC) before the first burst", &s.kawsAlign);
+    ImGui::Checkbox(tr("Wait for the next slot (UTC) before the first burst"), &s.kawsAlign);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On: the file or the radio gets silence until the burst's slot starts, as a real transmission would. Off: the first burst starts at once (a receiver that follows the UTC grid will not find it).");
     ImGui::EndDisabled();
 
@@ -302,7 +302,7 @@ void kawsPanel(TxUi& s, bool running) {
     std::string err;
     if (dect2::kawsFromRequest(r, plan, err)) {
         const double sec = dect2::kawsAirtimeSeconds(plan);
-        ImGui::TextDisabled("%d block%s, %d slot%s per pass (every second slot), about %d:%02d for %d pass%s (an estimate, without the wait for the first slot)", plan.blocks,
+        ImGui::TextDisabled(tr("%d block%s, %d slot%s per pass (every second slot), about %d:%02d for %d pass%s (an estimate, without the wait for the first slot)"), plan.blocks,
                             plan.blocks == 1 ? "" : "s", plan.slotsPerPass, plan.slotsPerPass == 1 ? "" : "s", (int)sec / 60, (int)sec % 60, plan.passes, plan.passes == 1 ? "" : "es");
     } else {
         ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), "%s", err.c_str());

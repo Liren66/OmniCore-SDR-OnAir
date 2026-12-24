@@ -136,10 +136,13 @@ void AtvCarrierSearch::spectrumDb(std::vector<float>& db, double& binHz) const {
 }
 
 std::vector<AtvCarrier> AtvCarrierSearch::candidates() const {
+    const int nSpc = only_ > 0 ? 1 : kAtvSpacingCount;                       // the sound spacings to look for
+    auto spc = [&](int i) { return only_ > 0 ? only_ : atvSpacingMhz(i); };
     std::vector<AtvCarrier> out;
     if (count_ < 4) return out;
     const int n = (int)nfft_;
     const double binHz = fs_ / n;
+    const double edge = (band_ > 0 ? std::min(band_, fs_ / 2) : fs_ / 2) - 150e3;
     std::vector<float> db((size_t)n);
     for (int k = 0; k < n; k++) db[(size_t)k] = 10 * std::log10(std::max(acc_[(size_t)k] / (float)count_, 1e-20f));
     auto at = [&](int k) { return db[(size_t)((k % n + n) % n)]; };
@@ -152,7 +155,7 @@ std::vector<AtvCarrier> AtvCarrierSearch::candidates() const {
     const int nearBy = bin(24e3), farBy = bin(90e3);
     for (int k = 0; k < n; k++) {
         const double f = freqOf(k);
-        if (std::fabs(f) < exclHz_ || std::fabs(f) > fs_ / 2 - 150e3) continue;
+        if (std::fabs(f) < exclHz_ || std::fabs(f) > edge) continue;
         const float v = at(k);
         bool top = true;
         for (int d = -8; d <= 8 && top; d++) if (d != 0 && at(k + d) > v) top = false;
@@ -174,9 +177,9 @@ std::vector<AtvCarrier> AtvCarrierSearch::candidates() const {
         // the sound carrier: an FM carrier at one of the standard spacings, a bump above its surroundings
         double bestProm = 0;
         bool soundOfTurned = false;                                          // a stronger carrier sits a sound spacing away: this is a sound carrier
-        for (int s = 0; s < kAtvSpacingCount; s++) {
-            const double fsnd = r.visionHz + atvSpacingMhz(s) * 1e6;
-            if (std::fabs(fsnd) > fs_ / 2 - 150e3) continue;
+        for (int s = 0; s < nSpc; s++) {
+            const double fsnd = r.visionHz + spc(s) * 1e6;
+            if (std::fabs(fsnd) > edge) continue;
             const int kc = bin(fsnd < 0 ? fsnd + fs_ : fsnd);
             double peak = -200, line = -200;
             for (int d = -bin(30e3); d <= bin(30e3); d++) {                  // the carrier moves a little with the modulation
@@ -191,26 +194,28 @@ std::vector<AtvCarrier> AtvCarrierSearch::candidates() const {
             const double prom = peak - 10 * std::log10(std::min(flU, flL) / cnt);
             // a line there stronger than the one taken for the vision carrier: that one is the sound carrier of a channel turned round (A, L')
             // and this is its vision carrier, not a sound carrier
-            if (prom > bestProm && line <= at(c.k)) { bestProm = prom; r.spacingMhz = atvSpacingMhz(s); r.soundHz = fsnd; r.soundDb = prom; r.soundRelDb = peak - at(c.k); }
+            if (prom > bestProm && line <= at(c.k)) { bestProm = prom; r.spacingMhz = spc(s); r.soundHz = fsnd; r.soundDb = prom; r.soundRelDb = peak - at(c.k); }
         }
         // A line a sound spacing above or below that is about as strong and has the picture around it: this one is the sound carrier (an AM
         // sound carrier is a line as clean as a vision carrier, and with nothing but its audio around it stands out more), of a channel the
         // right way round (vision below) or turned round (vision above, systems A and L')
-        auto around = [&](int k) {                          // the mean power 0.25 to 0.9 MHz either side: the video of a vision carrier
-            double sm = 0; int cn = 0;
-            for (int d = bin(0.25e6); d <= bin(0.9e6); d += 2) { sm += pw(k + d) + pw(k - d); cn += 2; }
-            return 10 * std::log10(std::max(sm / cn, 1e-30));
+        // The mean power 0.25 to 0.9 MHz either side: the video of a vision carrier. This line's own is taken on its quieter side: a vision
+        // carrier has video on both, while the colour subcarrier can sit on one side of a sound carrier (0.84 MHz off in NTSC on 405 lines)
+        auto around = [&](int k, bool quieter) {
+            double u = 0, l = 0; int cn = 0;
+            for (int d = bin(0.25e6); d <= bin(0.9e6); d += 2) { u += pw(k + d); l += pw(k - d); cn++; }
+            return 10 * std::log10(std::max((quieter ? std::min(u, l) : 0.5 * (u + l)) / cn, 1e-30));
         };
-        const double myAround = around(c.k);
-        for (int s = 0; s < kAtvSpacingCount && !soundOfTurned; s++)
+        const double myAround = around(c.k, true);
+        for (int s = 0; s < nSpc && !soundOfTurned; s++)
             for (int sg = -1; sg <= 1; sg += 2) {
-                const double f2 = r.visionHz + sg * atvSpacingMhz(s) * 1e6;
-                if (std::fabs(f2) > fs_ / 2 - 150e3) continue;
+                const double f2 = r.visionHz + sg * spc(s) * 1e6;
+                if (std::fabs(f2) > edge) continue;
                 const int k2 = bin(f2 < 0 ? f2 + fs_ : f2);
                 double line = -200;
                 int kl = k2;
                 for (int d = -bin(30e3); d <= bin(30e3); d++) if (at(k2 + d) > line) { line = at(k2 + d); kl = k2 + d; }
-                if (line > at(c.k) - 6 && around(kl) > myAround + 8) { soundOfTurned = true; break; }
+                if (line > at(c.k) - 6 && around(kl, false) > myAround + 8) { soundOfTurned = true; break; }
             }
         // The FM carrier is a strong line (40 dB above its surroundings; the line of the colour subcarrier is 10 to 15 dB, and well below the vision carrier)
         if (bestProm < 16 || r.soundRelDb < -30) { r.spacingMhz = 0; r.soundHz = 0; r.soundDb = 0; r.soundRelDb = -99; }

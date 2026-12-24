@@ -44,9 +44,14 @@ public:
     void pushSlot(const cf32* carriers, size_t count);
     // The finished packets, in order. cb(packets, count, seconds of signal they stand for).
     using PacketCb = std::function<void(const uint8_t* packets, size_t count, double seconds)>;
+    using RawMfsCb = std::function<void(const uint8_t* frame, size_t bytes, double seconds)>;
+    void setRawMfsCallback(RawMfsCb cb);
     void poll(const PacketCb& cb);
     void flush(const PacketCb& cb);
     Stats stats() const;
+    // Effective physical-layer config for a slot (CMCT-routed when active, else fixed cfg).
+    // Returns false when CMCT is active and the slot is unassigned.
+    bool slotConfig(int slotNumber, TxConfig& out, double* muxNetMbps = nullptr) const;
     // An offline source (file, test, tool): pushSlot waits for queue space instead of dropping the oldest slot.
     // Not for live input, where dropping on overload keeps the stream real time. Takes effect at once.
     void setBlocking(bool on);

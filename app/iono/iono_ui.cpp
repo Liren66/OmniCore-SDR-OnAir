@@ -42,7 +42,7 @@ struct State {
 };
 State S;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 bool live(const App& a) { return a.rx.standard == 53 && a.rx.iono.state == 1; }
 ImU32 sounderCol(int id) { return kSounderCol[(size_t)((id - 1) % 6 + 6) % 6]; }
 
@@ -114,39 +114,39 @@ void renderImage(const App& a) {
 
 void helpButton() {
     if (ImGui::SmallButton("?##iohelp")) ImGui::OpenPopup("##iohelpp");
-    tip("What the ionospheric sounders are and how to hear them");
+    tip(N_("What the ionospheric sounders are and how to hear them"));
     if (ImGui::BeginPopup("##iohelpp")) {
         ImGui::PushTextWrapPos(470 * gUi);
-        ImGui::TextUnformatted("Chirp sounders and ionograms");
+        ImGui::TextUnformatted(tr("Chirp sounders and ionograms"));
         ImGui::Separator();
-        ImGui::BulletText("Ionosondes and oblique sounders sweep a carrier across 0 - 30 MHz at a fixed rate (most often 100 kHz/s, also 125, "
+        ImGui::BulletText(tr("Ionosondes and oblique sounders sweep a carrier across 0 - 30 MHz at a fixed rate (most often 100 kHz/s, also 125, "
                           "150, 200 and 500 kHz/s) and start each sweep at a fixed second of their repetition period. They are heard across a "
                           "continent: what comes back from the ionosphere arrives a few milliseconds later, on one or more paths (E, F1, F2, "
-                          "several hops).");
-        ImGui::BulletText("The sweeps are found by dechirping: the samples are multiplied by the conjugate of a chirp of each candidate rate. "
+                          "several hops)."));
+        ImGui::BulletText(tr("The sweeps are found by dechirping: the samples are multiplied by the conjugate of a chirp of each candidate rate. "
                           "A sweep of that rate turns into a steady tone, an echo delayed by tau into a tone r x tau lower; its FFT is the delay "
-                          "profile at that frequency. All the profiles together are the ionogram: group range (c x tau, km) against frequency.");
-        ImGui::BulletText("Radio: a wide one sees the most of the band per sweep (a HackRF at 20 Msps around 10 MHz sees 1 - 19 MHz). A narrow "
+                          "profile at that frequency. All the profiles together are the ionogram: group range (c x tau, km) against frequency."));
+        ImGui::BulletText(tr("Radio: a wide one sees the most of the band per sweep (a HackRF at 20 Msps around 10 MHz sees 1 - 19 MHz). A narrow "
                           "radio sees the sweep only while it crosses its span: the strip above the ionogram shows what was captured. Use an HF "
-                          "antenna (a long wire or a loop); a HackRF needs it below 30 MHz without the amplifier when broadcast stations are strong.");
-        ImGui::BulletText("Timing locked: the sounders run from GPS and start on whole seconds, so with the computer clock right (NTP) the "
+                          "antenna (a long wire or a loop); a HackRF needs it below 30 MHz without the amplifier when broadcast stations are strong."));
+        ImGui::BulletText(tr("Timing locked: the sounders run from GPS and start on whole seconds, so with the computer clock right (NTP) the "
                           "delays are absolute. Clock errors of the computer shift the whole ionogram up or down; untick it to show delays "
                           "relative to the first echo. A frequency error of the radio shifts the delay too (100 Hz = 1 ms at 100 kHz/s): a "
-                          "GPS-locked or calibrated radio is best.");
-        ImGui::BulletText("The period and start offset are learned from two sweeps of the same rate; after that each sweep is expected and "
-                          "its whole crossing goes into the ionogram.");
-        ImGui::BulletText("Scaling: after each sweep the echo traces are picked out (delay peaks well over the noise, linked across "
+                          "GPS-locked or calibrated radio is best."));
+        ImGui::BulletText(tr("The period and start offset are learned from two sweeps of the same rate; after that each sweep is expected and "
+                          "its whole crossing goes into the ionogram."));
+        ImGui::BulletText(tr("Scaling: after each sweep the echo traces are picked out (delay peaks well over the noise, linked across "
                           "frequency; carriers that light a whole column are left out). A sounder close by (vertical incidence) gives the "
                           "standard values: foE, foF1, foF2 (where the O traces end), fxF2 (the X trace, about half the gyrofrequency higher), "
                           "h'E and h'F (the lowest virtual heights, half the group range), M(3000)F2 = 1490 / (h'(0.834 foF2) + 176) and "
                           "MUF(3000)F2 = foF2 x M(3000)F2. A '>' marks a value that only has a lower bound: the trace ran to the edge of "
-                          "what was captured.");
-        ImGui::BulletText("A distant sounder (oblique path): the distance from the known sounder's site and the receiver location (the "
+                          "what was captured."));
+        ImGui::BulletText(tr("A distant sounder (oblique path): the distance from the known sounder's site and the receiver location (the "
                           "antenna position shared with the ADS-B map), else estimated from the delay of the lowest trace; each trace is put "
                           "to a mode (1E, 2E, 1F, 2F, 3F) by the mirror height its delay implies; the MUF of a mode is the nose of its trace. "
-                          "The built-in list of sounders is short and unverified: an identification by the rate alone is a guess.");
-        ImGui::BulletText("Bands open: a band is open on a path when it starts below the path's MUF (MUF(3000)F2 for a nearby sounder, foF2 "
-                          "for short skip) and is not below the lowest echo heard (absorption).");
+                          "The built-in list of sounders is short and unverified: an identification by the rate alone is a guess."));
+        ImGui::BulletText(tr("Bands open: a band is open on a path when it starts below the path's MUF (MUF(3000)F2 for a nearby sounder, foF2 "
+                          "for short skip) and is not below the lowest echo heard (absorption)."));
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
@@ -187,40 +187,40 @@ void controls(App& a) {
     const auto& t = a.rx.iono;
     bool changed = false;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Sounder"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Sounder")); ImGui::SameLine();
     ImGui::SetNextItemWidth(260 * gUi);
     const std::string cur = S.sel >= 0 && S.sel < (int)t.sounders.size() ? sounderName(t.sounders[(size_t)S.sel]) : "the latest heard";
     if (ImGui::BeginCombo("##iosel", cur.c_str())) {
-        if (ImGui::Selectable("the latest heard", S.sel < 0)) S.sel = -1;
+        if (ImGui::Selectable(tr("the latest heard"), S.sel < 0)) S.sel = -1;
         for (size_t i = 0; i < t.sounders.size(); i++)
             if (ImGui::Selectable(sounderName(t.sounders[i]).c_str(), S.sel == (int)i)) S.sel = (int)i;
         ImGui::EndCombo();
     }
-    tip("The sounder whose ionogram is shown");
+    tip(N_("The sounder whose ionogram is shown"));
     flowNext(10 * gUi);
-    changed |= ImGui::Checkbox("Timing locked", &S.locked);
-    tip("Sweeps start on whole seconds (GPS-timed sounders): delays are absolute with the computer clock right; off: relative to the first echo");
+    changed |= ImGui::Checkbox(tr("Timing locked"), &S.locked);
+    tip(N_("Sweeps start on whole seconds (GPS-timed sounders): delays are absolute with the computer clock right; off: relative to the first echo"));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Range"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Range")); ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * gUi);
     changed |= ImGui::Combo("##iorange", &S.range, kRangeName, 2);
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Scale"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("Scale")); ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     changed |= ImGui::SliderFloat("##iodb", &S.dbHi, 3, 40, "0 - %.0f dB");
-    tip("Colour scale: dB over the median of each frequency column");
+    tip(N_("Colour scale: dB over the median of each frequency column"));
     flowNext(10 * gUi);
-    changed |= ImGui::Checkbox("Traces", &S.traces);
-    tip("Draw the echo traces the scaling found (from the newest sweep through each frequency) over the ionogram");
+    changed |= ImGui::Checkbox(tr("Traces"), &S.traces);
+    tip(N_("Draw the echo traces the scaling found (from the newest sweep through each frequency) over the ionogram"));
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear")) { a.engine.iono().clearResults(); S.sel = -1; }
-    tip("Forget the sounders, their ionograms and the coverage");
+    if (ImGui::SmallButton(tr("Clear"))) { a.engine.iono().clearResults(); S.sel = -1; }
+    tip(N_("Forget the sounders, their ionograms and the coverage"));
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("Save PNG")) savePng(a);
-    tip("The ionogram as a picture: 0 - 30 MHz across (50 kHz a pixel), group range up (15 km a pixel)");
+    if (ImGui::SmallButton(tr("Save PNG"))) savePng(a);
+    tip(N_("The ionogram as a picture: 0 - 30 MHz across (50 kHz a pixel), group range up (15 km a pixel)"));
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("Save CSV")) saveCsv(a);
-    tip("Frequency, delay, group range and dB, one line per ionogram cell with data");
+    if (ImGui::SmallButton(tr("Save CSV"))) saveCsv(a);
+    tip(N_("Frequency, delay, group range and dB, one line per ionogram cell with data"));
     flowNext(6 * gUi);
     helpButton();
     if (!S.note.empty()) { flowNext(8 * gUi); ImGui::TextDisabled("%s", S.note.c_str()); }
@@ -250,8 +250,8 @@ void coverage(App& a, float h) {
     dl->AddText(ImVec2(p0.x + 3, p0.y + (h - ImGui::GetTextLineHeight()) / 2), IM_COL32(130, 136, 150, 255), "band");
     ImGui::Dummy(ImVec2(w, h));
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("0 - 30 MHz: grey what the radio has captured since the start, the frame the span now, purple where the shown "
-                          "sounder was heard");
+        ImGui::SetTooltip(tr("0 - 30 MHz: grey what the radio has captured since the start, the frame the span now, purple where the shown "
+                          "sounder was heard"));
 }
 
 // ---- scaling
@@ -349,7 +349,7 @@ void ionogram(App& a, float h) {
         const double km = std::clamp((bot - m.y) / std::max(1.f, bot - top), 0.f, 1.f) * maxKm;
         const int c = std::clamp((int)(hz / io::kColHz), 0, io::kCols - 1), row = std::clamp((int)std::lround(km / io::groupRangeKm(io::kDelayBin)), 0, io::kRows - 1);
         const float v = t.ionoDb[(size_t)row * io::kCols + (size_t)c];
-        if (std::isnan(v)) ImGui::SetTooltip("%.2f MHz, %.0f km (%.2f ms)\nnot swept", hz / 1e6, km, io::rowDelay(row) * 1e3);
+        if (std::isnan(v)) ImGui::SetTooltip(tr("%.2f MHz, %.0f km (%.2f ms)\nnot swept"), hz / 1e6, km, io::rowDelay(row) * 1e3);
         else ImGui::SetTooltip("%.2f MHz, %.0f km (%.2f ms)\n%.1f dB", hz / 1e6, km, io::rowDelay(row) * 1e3, v);
     }
 }
@@ -387,7 +387,7 @@ void timeline(App& a, float h) {
         const float mx = ImGui::GetIO().MousePos.x;
         const dect2::IonoEvent* best = nullptr; float bd = 8 * gUi;
         for (const auto& e : t.timeline) { const float x = (float)(l + (e.t0 - t0) / span * (r - l)); if (std::fabs(x - mx) < bd) { bd = std::fabs(x - mx); best = &e; } }
-        if (best) ImGui::SetTooltip("%s  sounder #%d, %.0f kHz/s\n%.2f - %.2f MHz heard, %.1f dB%s", clock(best->t0).c_str(), best->sounder, best->rateHz / 1e3,
+        if (best) ImGui::SetTooltip(tr("%s  sounder #%d, %.0f kHz/s\n%.2f - %.2f MHz heard, %.1f dB%s"), clock(best->t0).c_str(), best->sounder, best->rateHz / 1e3,
                                     best->fLoHz / 1e6, best->fHiHz / 1e6, best->snrDb, best->predicted ? "\nexpected from the period" : "");
     }
 }
@@ -420,9 +420,9 @@ void saveHistory(App& a) {
 
 void row(const char* name, const std::string& v, const char* tipText) {
     ImGui::TableNextRow();
-    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", name);
+    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(name));
     if (tipText) tip(tipText);
-    ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(v.c_str()));
 }
 
 void values(const dect2::IonoTelemetry& t) {
@@ -436,13 +436,13 @@ void values(const dect2::IonoTelemetry& t) {
         const auto& k = io::knownSounders()[(size_t)s.known];
         ImGui::TextWrapped("%s %s%s", s.knownMatch == 2 ? "Sounder:" : "Possibly:", nm, k.verified ? "" : " (list entry unverified)");
         tip(k.note);
-    } else if (s.candidates > 0) ImGui::TextDisabled("Not identified: %d listed sounders sweep at this rate", s.candidates);
-    else if (s.geometry) ImGui::TextDisabled("No listed sounder sweeps at this rate");
-    if (s.geometry == 0) { ImGui::TextDisabled("No echo traces scaled yet"); ImGui::PopTextWrapPos(); return; }
-    if (s.geometry == 1) ImGui::TextDisabled("Vertical incidence (a local ionosonde)");
-    else ImGui::TextDisabled("Oblique path%s", s.distFrom == 2 ? ", distance from the sites" : s.distFrom == 1 ? ", distance from the delay" : "");
-    ImGui::TextDisabled("Sweep at %s, %d traces", clock(s.t).c_str(), s.traces);
-    if (!t.locked) ImGui::TextColored(ImVec4(1, .7f, .35f, 1), "Timing not locked: frequencies only");
+    } else if (s.candidates > 0) ImGui::TextDisabled(tr("Not identified: %d listed sounders sweep at this rate"), s.candidates);
+    else if (s.geometry) ImGui::TextDisabled(tr("No listed sounder sweeps at this rate"));
+    if (s.geometry == 0) { ImGui::TextDisabled(tr("No echo traces scaled yet")); ImGui::PopTextWrapPos(); return; }
+    if (s.geometry == 1) ImGui::TextDisabled(tr("Vertical incidence (a local ionosonde)"));
+    else ImGui::TextDisabled(tr("Oblique path%s"), s.distFrom == 2 ? ", distance from the sites" : s.distFrom == 1 ? ", distance from the delay" : "");
+    ImGui::TextDisabled(tr("Sweep at %s, %d traces"), clock(s.t).c_str(), s.traces);
+    if (!t.locked) ImGui::TextColored(ImVec4(1, .7f, .35f, 1), tr("Timing not locked: frequencies only"));
     ImGui::PopTextWrapPos();
     if (!ImGui::BeginTable("##iovals", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
     if (s.geometry == 1) {
@@ -460,7 +460,7 @@ void values(const dect2::IonoTelemetry& t) {
     } else {
         row("Distance", val(s.distKm, false, "%.0f km"), s.distFrom == 2 ? "Great circle from the known sounder to the receiver location"
                                                                           : "Estimated from the delay of the lowest trace (a 1-hop mirror)");
-        row("Path MUF", val(s.pathMuf, s.pathMufAbove, "%.2f MHz"), "The highest frequency heard over the path: the nose of the highest mode");
+        row(N_("Path MUF"), val(s.pathMuf, s.pathMufAbove, "%.2f MHz"), "The highest frequency heard over the path: the nose of the highest mode");
         for (const auto& m : s.modes) {
             char n[16]; snprintf(n, sizeof n, "%d%s", m.hops, m.layer == dect2::IonoTrace::E ? "E" : "F");
             char v[64]; snprintf(v, sizeof v, "%s, %.0f km", val(m.mufMhz, m.mufAbove, "%.2f MHz").c_str(), m.minRangeKm);
@@ -485,26 +485,26 @@ void bands(const dect2::IonoTelemetry& t) {
             paths.push_back({b, s.pathMufAbove ? NAN : s.pathMuf, s.fmin});
         }
     }
-    if (paths.empty()) { ImGui::TextDisabled("Bands open: no path scaled yet"); return; }
-    ImGui::TextDisabled("Bands open now");
-    tip("Per path: a band is open when it starts below the path's MUF and is not below the lowest echo. \"near\": a sounder close by, short "
-        "skip up to foF2; \"3000\": a 3000 km path through the F2 layer above it (MUF(3000)F2); oblique: the path to that sounder (km)");
+    if (paths.empty()) { ImGui::TextDisabled(tr("Bands open: no path scaled yet")); return; }
+    ImGui::TextDisabled(tr("Bands open now"));
+    tip(N_("Per path: a band is open when it starts below the path's MUF and is not below the lowest echo. \"near\": a sounder close by, short "
+        "skip up to foF2; \"3000\": a 3000 km path through the F2 layer above it (MUF(3000)F2); oblique: the path to that sounder (km)"));
     const int n = std::min<int>((int)paths.size(), 4);
     if (!ImGui::BeginTable("##iobands", n + 1, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) return;
-    ImGui::TableSetupColumn("Band");
+    ImGui::TableSetupColumn(tr("Band"));
     for (int i = 0; i < n; i++) ImGui::TableSetupColumn(paths[(size_t)i].name.c_str());
     ImGui::TableHeadersRow();
     for (const auto& b : io::hfBands()) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        if (b.broadcast) ImGui::TextDisabled("%s bc", b.name); else ImGui::TextUnformatted(b.name);
+        if (b.broadcast) ImGui::TextDisabled(tr("%s bc"), b.name); else ImGui::TextUnformatted(b.name);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.3f - %.3f MHz (%s)", b.loMhz, b.hiMhz, b.broadcast ? "broadcast" : "amateur");
         for (int i = 0; i < n; i++) {
             ImGui::TableNextColumn();
             const int st = io::bandState(b, paths[(size_t)i].muf, paths[(size_t)i].fmin);
-            if (st == 1) ImGui::TextColored(ImVec4(.45f, .9f, .5f, 1), "open");
-            else if (st == 0) ImGui::TextDisabled("closed");
-            else if (st == -1) ImGui::TextColored(ImVec4(1, .65f, .3f, 1), "absorbed");
+            if (st == 1) ImGui::TextColored(ImVec4(.45f, .9f, .5f, 1), tr("open"));
+            else if (st == 0) ImGui::TextDisabled(tr("closed"));
+            else if (st == -1) ImGui::TextColored(ImVec4(1, .65f, .3f, 1), tr("absorbed"));
             else ImGui::TextDisabled("-");
         }
     }
@@ -559,10 +559,10 @@ void historyChart(App& a, float h) {
         for (const auto& p : t.history) if (std::fabs(X(p.t) - mx) < bd) { bd = std::fabs(X(p.t) - mx); best = &p; }
         if (best) {
             if (best->geometry == 1)
-                ImGui::SetTooltip("%s\nfoF2 %s, MUF(3000)F2 %s\nfoE %s, h'F %s", clock(best->t).c_str(), val(best->foF2, false, "%.2f MHz").c_str(),
+                ImGui::SetTooltip(tr("%s\nfoF2 %s, MUF(3000)F2 %s\nfoE %s, h'F %s"), clock(best->t).c_str(), val(best->foF2, false, "%.2f MHz").c_str(),
                                   val(best->muf3000, false, "%.2f MHz").c_str(), val(best->foE, false, "%.2f MHz").c_str(), val(best->hF, false, "%.0f km").c_str());
             else
-                ImGui::SetTooltip("%s\npath MUF %s, distance %s", clock(best->t).c_str(), val(best->pathMuf, false, "%.2f MHz").c_str(),
+                ImGui::SetTooltip(tr("%s\npath MUF %s, distance %s"), clock(best->t).c_str(), val(best->pathMuf, false, "%.2f MHz").c_str(),
                                   val(best->distKm, false, "%.0f km").c_str());
         }
     }
@@ -571,18 +571,18 @@ void historyChart(App& a, float h) {
 void panel(App& a) {
     const auto& t = a.rx.iono;
     if (!live(a) || t.sel < 0 || t.sel >= (int)t.sounders.size()) {
-        ImGui::TextDisabled("Scaling");
+        ImGui::TextDisabled(tr("Scaling"));
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("The scaled values of the shown sounder appear here after its first sweep with echo traces.");
+        ImGui::TextDisabled(tr("The scaled values of the shown sounder appear here after its first sweep with echo traces."));
         ImGui::PopTextWrapPos();
         return;
     }
     values(t);
     ImGui::Spacing();
-    ImGui::TextDisabled("History");
+    ImGui::TextDisabled(tr("History"));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Save CSV##iohist")) saveHistory(a);
-    tip("The scaled values of every sweep of this sounder (time, foE, foF1, foF2, h'E, h'F, M(3000)F2, MUF(3000)F2, path MUF, distance)");
+    if (ImGui::SmallButton(tr("Save CSV##iohist"))) saveHistory(a);
+    tip(N_("The scaled values of every sweep of this sounder (time, foE, foF1, foF2, h'E, h'F, M(3000)F2, MUF(3000)F2, path MUF, distance)"));
     historyChart(a, 110 * gUi);
     ImGui::Spacing();
     bands(t);
@@ -623,7 +623,7 @@ void tab(App& a) {
 
 void list(App& a) {
     const auto& t = a.rx.iono;
-    if (!live(a) || t.sounders.empty()) { ImGui::TextDisabled("no sounder heard yet"); return; }
+    if (!live(a) || t.sounders.empty()) { ImGui::TextDisabled(tr("no sounder heard yet")); return; }
     for (size_t i = 0; i < t.sounders.size(); i++) {
         const auto& s = t.sounders[i];
         ImGui::PushID((int)i);
@@ -633,11 +633,11 @@ void list(App& a) {
         if (ImGui::Selectable(b, shown)) S.sel = (int)i;
         ImGui::PopStyleColor();
         ImGui::Indent(10 * gUi);
-        if (s.periodSec > 0) ImGui::TextDisabled("every %.0f s, starts at +%.0f s; next %s", s.periodSec, s.offsetSec, clock(s.nextT0).c_str());
-        else ImGui::TextDisabled("period: one more sweep needed");
-        ImGui::TextDisabled("%d sweeps%s, %.1f dB, %.1f - %.1f MHz", s.sweeps, s.missed ? (", " + std::to_string(s.missed) + " missed").c_str() : "",
+        if (s.periodSec > 0) ImGui::TextDisabled(tr("every %.0f s, starts at +%.0f s; next %s"), s.periodSec, s.offsetSec, clock(s.nextT0).c_str());
+        else ImGui::TextDisabled(tr("period: one more sweep needed"));
+        ImGui::TextDisabled(tr("%d sweeps%s, %.1f dB, %.1f - %.1f MHz"), s.sweeps, s.missed ? (", " + std::to_string(s.missed) + " missed").c_str() : "",
                             s.snrDb, s.fLoHz / 1e6, s.fHiHz / 1e6);
-        ImGui::TextDisabled("last heard %s (%.0f s ago)", clock(s.lastSeen).c_str(), std::max(0.0, t.nowSec - s.lastSeen));
+        ImGui::TextDisabled(tr("last heard %s (%.0f s ago)"), clock(s.lastSeen).c_str(), std::max(0.0, t.nowSec - s.lastSeen));
         ImGui::Unindent(10 * gUi);
         ImGui::PopID();
     }
@@ -647,17 +647,17 @@ void receiver(App& a) {
     const auto& t = a.rx.iono;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "listening" : "stopped"); return; }
     ImGui::TextWrapped("%s", dect2::ionoSummary(t).c_str());
-    ImGui::TextWrapped("Detector: %d-point FFT (%.1f ms, %.0f Hz bins), %llu FFTs, %llu chirp peaks not yet tied to a sweep; candidate rates 100, 125, 150, "
-                       "200 and 500 kHz/s", t.fftSize, t.rate > 0 ? 1e3 * t.fftSize / t.rate : 0.0, t.fftSize ? t.rate / t.fftSize : 0.0,
+    ImGui::TextWrapped(tr("Detector: %d-point FFT (%.1f ms, %.0f Hz bins), %llu FFTs, %llu chirp peaks not yet tied to a sweep; candidate rates 100, 125, 150, "
+                       "200 and 500 kHz/s"), t.fftSize, t.rate > 0 ? 1e3 * t.fftSize / t.rate : 0.0, t.fftSize ? t.rate / t.fftSize : 0.0,
                        (unsigned long long)t.frames, (unsigned long long)t.hits);
-    ImGui::TextWrapped("Ionogram: 0 - 30 MHz in 50 kHz columns, delay 0 - 10 ms in 0.05 ms rows (group range 0 - 3000 km, 15 km a row)");
-    ImGui::TextWrapped("Time: %s; %s", clock(t.nowSec, true).c_str(), t.locked ? "sweep starts rounded to whole seconds (absolute delays)" : "timing not locked (relative delays)");
-    if (t.spanHiHz <= t.spanLoHz) ImGui::TextColored(ImVec4(1, .6f, .3f, 1), "The captured span is outside 0 - 30 MHz: tune the radio into the HF band");
+    ImGui::TextWrapped(tr("Ionogram: 0 - 30 MHz in 50 kHz columns, delay 0 - 10 ms in 0.05 ms rows (group range 0 - 3000 km, 15 km a row)"));
+    ImGui::TextWrapped(tr("Time: %s; %s"), clock(t.nowSec, true).c_str(), t.locked ? "sweep starts rounded to whole seconds (absolute delays)" : "timing not locked (relative delays)");
+    if (t.spanHiHz <= t.spanLoHz) ImGui::TextColored(ImVec4(1, .6f, .3f, 1), tr("The captured span is outside 0 - 30 MHz: tune the radio into the HF band"));
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::ionoSummary(a.rx.iono).c_str() : (a.engine.running() ? "listening" : "stopped"));
 }
 
@@ -674,9 +674,9 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("two sounders in noise: 100 kHz/s every 30 s at +2 s and 500 kHz/s every 20 s at +7 s, each on two paths (1.6 / 2.4 ms and 1.8 / 2.9 ms)"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("two sounders in noise: 100 kHz/s every 30 s at +2 s and 500 kHz/s every 20 s at +7 s, each on two paths (1.6 / 2.4 ms and 1.8 / 2.9 ms)")); ImGui::PopTextWrapPos(); }
     bool off = sc.modeOpt[0] == 1;
-    if (ImGui::Checkbox("Noise only", &off)) { sc.modeOpt[0] = off ? 1 : 0; changed = true; }
+    if (ImGui::Checkbox(tr("Noise only"), &off)) { sc.modeOpt[0] = off ? 1 : 0; changed = true; }
     // the sweeps are placed for the frequency the radio is set to
     const double mhz = a.tune.centerHz / 1e6;
     if (std::fabs(sc.modeVal[0] - mhz) > 1e-6) { sc.modeVal[0] = mhz; changed = true; }

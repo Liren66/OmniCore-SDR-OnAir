@@ -85,7 +85,7 @@ object CdrPanel : ModePanel {
                 }
                 Spacer(Modifier.height(6.dp))
                 for (s in services) {
-                    val playing = cdr?.playing == s.id
+                    val playing = s.id != 0 && cdr?.playing == s.id
                     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).background(p.panel).padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Text(s.name + if (playing) "  ♪" else "", color = if (playing) p.accent else p.text, fontFamily = Mono, fontSize = 14.sp)
                         if (s.format.isNotEmpty()) Label(s.format, size = 11)

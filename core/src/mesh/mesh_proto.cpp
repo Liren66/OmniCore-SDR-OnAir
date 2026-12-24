@@ -59,7 +59,7 @@ MeshProto::MeshProto() : s_(std::make_unique<State>()) {
     // The default channel uses the key of PSK index 1 and, with an empty name, the name of the modem preset
     // (Channels::getName); so each preset name carries the default key.
     static const char* const names[] = {"LongFast", "LongSlow", "LongTurbo", "LongMod", "LongModerate", "MediumFast", "MediumSlow",
-                                        "ShortFast", "ShortSlow", "ShortTurbo", "EdgeFastLow"};
+                                        "ShortFast", "ShortSlow", "ShortTurbo", "EdgeFastLow", "LiteFast", "LiteSlow", "NarrowFast", "NarrowSlow"};
     for (const char* n : names) {
         MeshtasticChannel c;
         c.name = n;
@@ -136,7 +136,8 @@ static std::string lower(std::string s) {
 }
 
 namespace {
-struct PresetRow { const char* name; int sf; double bwKHz; int cr; const char* channel = nullptr; double fixedHz = 0; };   // channel: the default channel name, when not name
+enum Profile { kStd, kLite, kNarrow };   // which presets a region takes: the European Lite and Narrow ones belong to regions of their own (#1027)
+struct PresetRow { const char* name; int sf; double bwKHz; int cr; const char* channel = nullptr; double fixedHz = 0; Profile profile = kStd; };   // channel: the default channel name, when not name
 // MeshRadio.h modemPresetToParams (non-wide regions), names from DisplayFormatters.cpp
 const PresetRow kPresets[] = {
     {"ShortTurbo", 7, 500, 5},  {"ShortFast", 7, 250, 5},   {"ShortSlow", 8, 250, 5},
@@ -144,9 +145,12 @@ const PresetRow kPresets[] = {
     {"LongFast", 11, 250, 5},   {"LongModerate", 11, 125, 8, "LongMod"}, {"LongSlow", 12, 125, 8},
     // Finnish EU2 setup (areas with 868 MHz interference): not a firmware enum value, a user preset with an override frequency in EU_868
     {"EdgeFastLow", 8, 62.5, 8, nullptr, 869431274.4140625},
+    {"LiteFast", 9, 125, 5, nullptr, 0, kLite},     {"LiteSlow", 10, 125, 5, nullptr, 0, kLite},
+    {"NarrowFast", 7, 62.5, 6, nullptr, 0, kNarrow}, {"NarrowSlow", 8, 62.5, 6, nullptr, 0, kNarrow},
 };
-struct Region { const char* name; double startMHz, endMHz; bool wide = false; };
-// RadioInterface.cpp regions[] (freqStart, freqEnd; the spacing is 0 in all of them)
+// spacing: the gap between slots, padding: at both sides of a slot (MHz); slot: the fixed slot (1 is the first), 0: from the channel name
+struct Region { const char* name; double startMHz, endMHz; bool wide = false; Profile profile = kStd; double spacing = 0, padding = 0; int slot = 0; };
+// RadioInterface.cpp regions[] (freqStart, freqEnd) and their profiles
 const Region kRegions[] = {
     {"US", 902.0, 928.0},      {"EU_433", 433.0, 434.0},    {"EU_868", 869.4, 869.65},  {"CN", 470.0, 510.0},
     {"JP", 920.5, 923.5},      {"ANZ", 915.0, 928.0},       {"ANZ_433", 433.05, 434.79}, {"RU", 868.7, 869.2},
@@ -155,6 +159,7 @@ const Region kRegions[] = {
     {"MY_919", 919.0, 924.0},  {"SG_923", 917.0, 925.0},    {"PH_433", 433.0, 434.7},   {"PH_868", 868.0, 869.4},
     {"PH_915", 915.0, 918.0},  {"KZ_433", 433.075, 434.775}, {"KZ_863", 863.0, 868.0},  {"NP_865", 865.0, 868.0},
     {"BR_902", 902.0, 907.5},  {"LORA_24", 2400.0, 2483.5, true},
+    {"EU_866", 865.6, 867.6, false, kLite, 0.4, 0.0375},      {"EU_N_868", 869.4, 869.65, false, kNarrow, 0, 0.0104, 1},
 };
 const Region* findRegion(const std::string& name) {
     const std::string r = lower(name);                  // lower() drops '_' so "EU868" and "EU_868" both match
@@ -198,13 +203,17 @@ double meshtasticSlotHz(const std::string& region, const std::string& preset) {
     const PresetRow* p = findPreset(preset);
     const Region* g = findRegion(region);
     if (!p || !g) return 0;
+    // a Narrow preset picked in EU_868 moves the node to EU_N_868, the same band (regionSwapForPreset)
+    if (p->profile == kNarrow && lower(region) == "eu868") g = findRegion("EU_N_868");
+    if (p->profile != g->profile) return 0;                // the region does not take this preset
     if (p->fixedHz > 0 && lower(region) == "eu868") return std::round(p->fixedHz);   // the override frequency, not a slot
     const double bw = presetBwKHz(p->bwKHz, g->wide) / 1000.0;
-    if (g->endMHz - g->startMHz < bw) return 0;            // the firmware would fall back to LongFast here
-    const uint32_t n = (uint32_t)std::floor((g->endMHz - g->startMHz) / bw + 1e-9);
+    const double width = g->spacing + 2 * g->padding + bw;
+    if (g->endMHz - g->startMHz < width) return 0;         // the firmware would fall back to LongFast here
+    const uint32_t n = (uint32_t)std::floor((g->endMHz - g->startMHz + g->spacing) / width + 1e-9);
     if (n == 0) return 0;
-    const uint32_t slot = djb2(p->channel ? p->channel : p->name) % n;
-    return std::round((g->startMHz + bw / 2 + slot * bw) * 1e6);
+    const uint32_t slot = g->slot > 0 ? (uint32_t)g->slot - 1 : djb2(p->channel ? p->channel : p->name) % n;
+    return std::round((g->startMHz + g->padding + bw / 2 + slot * width) * 1e6);
 }
 
 bool meshtasticRegionPreset(const std::string& region, const std::string& preset, MeshLoraSettings& out) {
@@ -224,7 +233,8 @@ std::vector<std::string> meshtasticRegions() {
 
 std::vector<std::string> meshtasticPresetNames() {
     // the firmware's enum order after LongFast (the default)
-    return {"LongFast", "LongSlow", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "LongModerate", "ShortTurbo", "LongTurbo", "EdgeFastLow"};
+    return {"LongFast", "LongSlow", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "LongModerate", "ShortTurbo", "LongTurbo", "EdgeFastLow",
+            "LiteFast", "LiteSlow", "NarrowFast", "NarrowSlow"};
 }
 
 bool meshtasticRegionRange(const std::string& region, double& startHz, double& endHz) {

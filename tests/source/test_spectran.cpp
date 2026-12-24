@@ -3,12 +3,14 @@
 
 // The Aaronia SPECTRAN V6 / V6 ECO driver (source_spectran.cpp) against the fake RTSA API (spectran_fake.cpp): listing, the IQ receiver and
 // raw modes, the sample-rate plan, the reference level and the sample scale, live retunes, rate changes (the device stopped first), an
-// unplug and reopen, a busy device, the transmitter's timed packets and its end. Never touches a real device.
+// unplug and reopen, a busy device, the transmitter's timed packets and its end, and the three entries of a V6 ECO (RX, TX, RX+TX: the
+// transmitter sending through the device its receiver has open). Never touches a real device.
 // Only simulated: the fake follows Aaronia's public documentation and, with "eco_real" set, what was measured on a V6 ECO
 // (docs/SPECTRAN-V6.md): the last block checks what the driver does for that device.
 #include "../../core/src/source/native_common.h"
 #include <filesystem>
 #include "dect2/source/autogain.h"
+#include "dect2/source/spectran_sweep.h"
 #include <iostream>
 using namespace dect2;
 namespace ag = dect2::ag;
@@ -88,17 +90,27 @@ int main(int argc, char** argv) {
     // ---- the list
     std::vector<DeviceInfo> devs;
     native::listSpectran(devs);
-    CHECK(devs.size() == 2);
-    if (devs.size() != 2) { std::cerr << "no devices\n"; return 1; }
+    CHECK(devs.size() == 4);   // the V6, and the V6 ECO three times: RX, TX, RX+TX
+    if (devs.size() != 4) { std::cerr << "no devices\n"; return 1; }
     CHECK(num("init_with_path") == 1 && num("init") == 0 && num("memory") == 1 && num("rescan") >= 1);
     CHECK(fs::path(str("initpath")) == dir);
     const DeviceInfo& v6 = devs[0];
     const DeviceInfo& eco = devs[1];
+    const DeviceInfo& ecoTx = devs[2];
+    const DeviceInfo& ecoTrx = devs[3];
     CHECK(v6.board == "spectran" && v6.nativeArgs == "spectranv6|V6-1000" && v6.serial == "V6-1000");
     CHECK(eco.nativeArgs == "spectranv6eco|ECO-1000" && eco.name.find("V6 ECO") != std::string::npos);
-    CHECK(v6.maxRateHz == 245.76e6 && eco.maxRateHz == 61.44e6 && v6.canTransmit && eco.canTransmit);
+    CHECK(v6.maxRateHz == 245.76e6 && eco.maxRateHz == 61.44e6 && v6.canTransmit && v6.canReceive && !v6.txFullDuplex);
+    // the V6 ECO: RX never transmits, TX never receives, RX+TX does both at once; one device (one serial: one claim)
+    CHECK(eco.canReceive && !eco.canTransmit && !eco.txFullDuplex && eco.name.find(" RX (") != std::string::npos);
+    CHECK(!ecoTx.canReceive && ecoTx.canTransmit && !ecoTx.txFullDuplex && ecoTx.nativeArgs == "spectranv6eco|ECO-1000|tx" && ecoTx.name.find(" TX (") != std::string::npos);
+    CHECK(ecoTrx.canReceive && ecoTrx.canTransmit && ecoTrx.txFullDuplex && ecoTrx.nativeArgs == "spectranv6eco|ECO-1000|trx" && ecoTrx.name.find(" RX+TX (") != std::string::npos);
+    CHECK(eco.serial == ecoTx.serial && eco.serial == ecoTrx.serial && ecoTrx.minFreqHz == 14e6 && ecoTx.minFreqHz == 22e6);
+    CHECK(native::makeSpectranTx(eco) == nullptr && native::makeSpectran(ecoTx) == nullptr);
     auto hasKey = [](const DeviceInfo& d, const char* key) { for (const auto& s : d.settings) if (s.key == key) return true; return false; };
     CHECK(hasKey(v6, "clock") && hasKey(v6, "rxchan") && !hasKey(eco, "clock") && !hasKey(eco, "rxchan") && hasKey(eco, "preamp") && hasKey(eco, "mode"));
+    CHECK(hasKey(eco, "dcfix") && hasKey(ecoTrx, "dcfix") && !hasKey(ecoTx, "dcfix") && !hasKey(v6, "dcfix"));   // the ECO's fast DC offset correction: receiving entries only
+    CHECK(hasKey(ecoTrx, "txidle") && !hasKey(ecoTrx, "mode") && hasKey(ecoTrx, "txlead") && !hasKey(eco, "txidle") && !hasKey(eco, "txlead") && hasKey(v6, "txlead"));
     CHECK(num("bad_cbsize") == 0);
 
     IqRing ring(1 << 22);
@@ -162,11 +174,11 @@ int main(int argc, char** argv) {
         auto tx = native::makeSpectranTx(v6);
         TxTune tt; tt.centerHz = 433e6; tt.sampleRate = 1e6;
         err.clear();
-        CHECK(!tx->open(tt, err) && err.find("busy") != std::string::npos);
+        CHECK(!tx->open(tt, err) && err.find("already open") != std::string::npos && num("busy") == 0);   // (refused before the library is asked)
         // a rescan while it is open keeps it listed
         std::vector<DeviceInfo> again;
         native::listSpectran(again);
-        CHECK(again.size() == 2);
+        CHECK(again.size() == 4);
         rx->stop();
         CHECK(num("close_while_started") == 0 && num("bad_consume") == 0);
     }
@@ -233,7 +245,7 @@ int main(int argc, char** argv) {
     }
     {
         // ---- transmit on the V6 ECO: timed packets, kept ahead of the device clock, no gaps, 1.0 = 0 dBm, the end flags at close
-        auto tx = native::makeSpectranTx(eco);
+        auto tx = native::makeSpectranTx(ecoTx);
         TxTune tt;
         tt.centerHz = 145.5e6; tt.offsetHz = 1000; tt.sampleRate = 1e6; tt.gainDb = -10;   // the default lead of the ECO (0.5 s): a 50 ms lead failed on loaded macOS runners with one late packet
         err.clear();
@@ -326,7 +338,7 @@ int main(int argc, char** argv) {
         setv("tone_hz", 0);
         // the transmitter after the receiver: a reset before it is opened. Below its lowest frequency (22 MHz) it refuses, with that frequency
         const double resets3 = num("resets");
-        auto tx = native::makeSpectranTx(eco);
+        auto tx = native::makeSpectranTx(ecoTx);
         TxTune tt;
         tt.centerHz = 7.1e6; tt.sampleRate = 1e6; tt.gainDb = -30;
         err.clear();
@@ -339,6 +351,296 @@ int main(int argc, char** argv) {
         CHECK(num("cfg:main/centerfreq") == 433.92e6 && num("cfg:main/spanfreq") == 20e6);
         tx->close();
         setv("eco_real", 0);
+    }
+    {
+        // ---- the V6 ECO's RX+TX entry: opened as a transceiver, the transmitter off until something is sent
+        setv("eco_real", 1);
+        setv("trx_gap", 0.5);
+        std::vector<cf32> sig(100000, cf32(0.5f, 0.f));
+        t = TuneSettings();
+        t.centerHz = 433.92e6; t.sampleRate = 2e6; t.gainDb = 30;
+        t.radio = {{"dcfix", "20000"}};   // the fast DC offset correction 20 kHz wide
+        auto rx = native::makeSpectran(ecoTrx);
+        err.clear();
+        CHECK(rx->start(t, ring, err));
+        if (!err.empty()) std::cerr << "start: " << err << '\n';
+        CHECK(num("cfg:calibration/SpectranV6EcoDCFastOffset1/frequency") == 20000 && std::string(str("cfg:calibration/SpectranV6EcoDCFastOffset1/bypass")) == "false");
+        t.radio = {{"dcfix", "off"}};      // and off, while it streams
+        CHECK(rx->retune(t, err) && std::string(str("cfg:calibration/SpectranV6EcoDCFastOffset1/bypass")) == "true");
+        t.radio.clear();
+        // Keep again: back to what the device had (the stand-in has no width of its own: the 400 kHz read on a V6 ECO)
+        CHECK(rx->retune(t, err) && std::string(str("cfg:calibration/SpectranV6EcoDCFastOffset1/bypass")) == "false" && num("cfg:calibration/SpectranV6EcoDCFastOffset1/frequency") == 400e3);
+        CHECK(std::string(str("opentype")) == "spectranv6eco/iqtransceiver");
+        // the receiver is tuned beside the band it delivers (half the rate and 1 MHz above): around its own centre the noise rises
+        CHECK(num("cfg:main/centerfreqrx") == 433.92e6 + 2e6 && num("cfg:main/demodcenterfreq") == 433.92e6);
+        CHECK(num("cfg:main/spanfreq") == 20e6 && approx(num("cfg:main/demodspanfreq"), 2e6 / 1.5, 1e-3));
+        CHECK(std::string(str("cfg:device/transmittermode")) == "Off" && std::string(str("cfg:device/transmitterautomute")) == "true");
+        CHECK(rx->sampleRate() == 2e6);
+        CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01) && approx(step, kPi / 4, 1e-3));
+        // the transmitter of the same entry: no second open, switched on for the transmission (the packets wait for the receiver to be back)
+        auto tx = native::makeSpectranTx(ecoTrx);
+        TxTune tt;
+        tt.centerHz = 434.5e6; tt.sampleRate = 1e6; tt.gainDb = -30;
+        const double opens = num("opendevice"), closes = num("closedevice"), sent = num("tx_samples"), ends = num("tx_ends");
+        err.clear();
+        CHECK(tx->open(tt, err));
+        if (!err.empty()) std::cerr << "tx open: " << err << '\n';
+        CHECK(tx->fullDuplex() && num("opendevice") == opens);
+        CHECK(std::string(str("cfg:device/transmittermode")) == "Stream" && num("cfg:main/centerfreqtx") == 434.5e6 && num("cfg:main/transgain") == -30);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        CHECK(num("tx_samples") == sent + 100000 && num("tx_startfreq") == 434.5e6 - 0.5e6 && num("tx_rate") == 1e6);
+        CHECK(num("tx_while_off") == 0 && num("tx_in_gap") == 0 && num("send_wrong_mode") == 0);
+        CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));     // the receiver goes on
+        // the receiver is retuned and gets a new rate while the transmitter sends: neither stops the other
+        t.centerHz = 435e6; err.clear();
+        CHECK(rx->retune(t, err));
+        CHECK(num("cfg:main/centerfreqrx") == 435e6 + 2e6 && num("cfg:main/demodcenterfreq") == 435e6);
+        t.sampleRate = 3e6; err.clear();
+        CHECK(rx->retune(t, err));
+        CHECK(approx(num("cfg:main/demodspanfreq"), 2e6, 1e-3) && num("cfg:main/spanfreq") == 20e6 && rx->sampleRate() == 3e6);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        CHECK(tone(ring, mag, step) && approx(step, kPi / 4, 1e-3));
+        // the transmitter moves while it sends: its next packets say the new frequency (that is what moves a V6 ECO), the gain is taken,
+        // and the rate stays what it was opened with
+        tt.centerHz = 436e6; tt.gainDb = -35; err.clear();
+        CHECK(tx->retune(tt, err));
+        CHECK(num("cfg:main/centerfreqtx") == 436e6 && num("cfg:main/transgain") == -35);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        CHECK(num("tx_startfreq") == 436e6 - 0.5e6 && num("tx_rate") == 1e6);
+        {
+            TxTune other = tt;
+            other.sampleRate = 2e6; err.clear();
+            CHECK(!tx->retune(other, err));
+            CHECK(err.find("rate") != std::string::npos);
+        }
+        // From 14 to 22 MHz the device stays at 22 MHz, its lowest centre in this mode. The transmitter's packets say the frequency
+        // itself; the receiver runs wider, and what it delivers is shifted and decimated (a carrier 100 kHz above 18 MHz comes out there)
+        tt.centerHz = 18e6; err.clear();
+        CHECK(tx->retune(tt, err));
+        CHECK(num("cfg:main/centerfreqtx") == 22e6);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        CHECK(num("tx_startfreq") == 18e6 - 0.5e6);
+        setv("tone_hz", 18.1e6);
+        t.centerHz = 18e6; t.sampleRate = 2e6; err.clear();
+        CHECK(rx->retune(t, err));
+        CHECK(num("cfg:main/centerfreqrx") == 22e6 && num("cfg:main/demodcenterfreq") == 22e6 && num("cfg:main/spanfreq") == 20e6);
+        CHECK(rx->sampleRate() == 2e6 && num("cfg:main/demodspanfreq") * 1.5 >= 3 * 4e6 + 2e6 - 1);
+        CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.02) && approx(step, 2 * kPi * 0.05, 2e-3));
+        CHECK(tx->write(sig.data(), sig.size(), err));   // (the transmitter went on through the receiver's new span)
+        // below 14 MHz: both refuse, and the device is left as it is
+        tt.centerHz = 13e6; err.clear();
+        CHECK(!tx->retune(tt, err));
+        CHECK(err.find("22 MHz") != std::string::npos);
+        t.centerHz = 13e6; err.clear();
+        CHECK(!rx->retune(t, err));
+        CHECK(err.find("RX entry") != std::string::npos);
+        // and back up
+        setv("tone_hz", 0);
+        tt.centerHz = 434.5e6; tt.gainDb = -30; err.clear();
+        CHECK(tx->retune(tt, err));
+        t.centerHz = 435e6; t.sampleRate = 3e6; err.clear();
+        CHECK(rx->retune(t, err));
+        CHECK(num("cfg:main/centerfreqrx") == 435e6 + 2.5e6 && num("cfg:main/demodcenterfreq") == 435e6 && rx->sampleRate() == 3e6);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        CHECK(tone(ring, mag, step) && approx(step, kPi / 4, 1e-3));
+        // the end: the end flags, the transmitter off again, the device still open and receiving
+        tx->close();
+        CHECK(num("tx_ends") == ends + 1 && std::string(str("cfg:device/transmittermode")) == "Off" && num("closedevice") == closes);
+        CHECK(!tx->fullDuplex());
+        CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));
+        // the receiver stays silent after the transmitter was switched on (seen on a V6 ECO): off and on again, once, and it is back
+        {
+            setv("trx_stall_once", 1);
+            const double modeSets = num("set:device/transmittermode");
+            err.clear();
+            CHECK(tx->open(tt, err));
+            CHECK(num("trx_stalls") == 1 && num("set:device/transmittermode") == modeSets + 3 && std::string(str("cfg:device/transmittermode")) == "Stream");
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            CHECK(num("tx_in_gap") == 0);
+            CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));
+            tx->close();
+        }
+        // a signal wider than the device's span is refused while it receives
+        tt.sampleRate = 30e6; err.clear();
+        CHECK(!tx->open(tt, err));
+        CHECK(err.find("TX entry") != std::string::npos && std::string(str("cfg:device/transmittermode")) == "Off");
+        tt.sampleRate = 1e6;
+        // the receiver stopped while the transmitter sends: the device stays open and the transmitter goes on; it closes it at its end
+        err.clear();
+        CHECK(tx->open(tt, err));
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        {
+            const double closesNow = num("closedevice"), sentNow = num("tx_samples");
+            rx->stop();
+            CHECK(num("closedevice") == closesNow);
+            err.clear();
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            CHECK(err.empty() && num("tx_samples") == sentNow + 100000);
+            // ... and the receiver comes back meanwhile: no second open, the transmitter stays on
+            const double opensNow = num("opendevice");
+            err.clear();
+            CHECK(rx->start(t, ring, err));
+            CHECK(num("opendevice") == opensNow && std::string(str("cfg:device/transmittermode")) == "Stream");
+            CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            rx->stop();
+            CHECK(num("closedevice") == closesNow);
+            tx->close();
+            CHECK(num("closedevice") == closesNow + 1);
+        }
+        // "txidle" = ready: the transmitter is on from the start and stays on; nothing waits for the receiver
+        t.radio = {{"txidle", "ready"}}; err.clear();
+        CHECK(rx->start(t, ring, err));
+        CHECK(std::string(str("cfg:device/transmittermode")) == "Stream");
+        const double modeSets = num("set:device/transmittermode");
+        const auto t0 = std::chrono::steady_clock::now();
+        err.clear();
+        CHECK(tx->open(tt, err));
+        CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 0.3);
+        CHECK(tx->write(sig.data(), sig.size(), err));
+        tx->close();
+        CHECK(num("set:device/transmittermode") == modeSets && std::string(str("cfg:device/transmittermode")) == "Stream");
+        rx->stop();
+        t.radio.clear();
+        // below the transceiver's lowest frequency (22 MHz): refused, with the way out
+        t.centerHz = 7.1e6; err.clear();
+        CHECK(!rx->start(t, ring, err));
+        CHECK(err.find("RX entry") != std::string::npos);
+        rx->stop();
+        t.centerHz = 433.92e6;
+        // the transmitter first, with no receiver: it opens the device as a transceiver itself, with the transmitter on
+        auto rxOnly = native::makeSpectran(eco);
+        {
+            const double opensNow = num("opendevice"), closesNow = num("closedevice"), sentNow = num("tx_samples");
+            err.clear();
+            CHECK(tx->open(tt, err));
+            if (!err.empty()) std::cerr << "tx open (alone): " << err << '\n';
+            CHECK(std::string(str("opentype")) == "spectranv6eco/iqtransceiver" && tx->fullDuplex() && num("opendevice") == opensNow + 1);
+            CHECK(std::string(str("cfg:device/transmittermode")) == "Stream" && std::string(str("cfg:device/transmitterautomute")) == "true");
+            CHECK(num("cfg:main/centerfreqtx") == 434.5e6 && num("cfg:main/transgain") == -30 && num("cfg:main/spanfreq") == 20e6);
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            CHECK(num("tx_samples") == sentNow + 100000);
+            // the receiver of the RX entry is refused in plain words
+            err.clear();
+            CHECK(!rxOnly->start(t, ring, err));
+            CHECK(err.find("already open") != std::string::npos);
+            rxOnly->stop();
+            // the receiver of the same entry joins: no second open, the transmitter is not touched, both run
+            const double modeSets = num("set:device/transmittermode");
+            err.clear();
+            CHECK(rx->start(t, ring, err));
+            if (!err.empty()) std::cerr << "start (joining): " << err << '\n';
+            CHECK(num("opendevice") == opensNow + 1 && num("set:device/transmittermode") == modeSets);
+            CHECK(num("cfg:main/centerfreqrx") == 433.92e6 + 2.5e6 && approx(num("cfg:main/demodspanfreq"), 3e6 / 1.5, 1e-3) && rx->sampleRate() == 3e6);
+            CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            // a rate beyond the span is refused while the transmitter sends
+            t.sampleRate = 45e6; err.clear();
+            CHECK(!rx->retune(t, err));
+            CHECK(err.find("stop the transmitter") != std::string::npos);
+            rx->stop();   // (a refused rate stops the receiver; the transmitter keeps the device)
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            t.sampleRate = 3e6; err.clear();
+            CHECK(rx->start(t, ring, err));
+            CHECK(num("opendevice") == opensNow + 1);
+            // the transmitter ends: the receiver keeps the device, the transmitter is switched off ("txidle" off)
+            tx->close();
+            CHECK(num("closedevice") == closesNow && std::string(str("cfg:device/transmittermode")) == "Off");
+            CHECK(tone(ring, mag, step) && approx(mag, 0.5, 0.01));
+            rx->stop();
+            CHECK(num("closedevice") == closesNow + 1);
+            // the transmitter alone, start to end: the device is closed with it
+            err.clear();
+            CHECK(tx->open(tt, err));
+            CHECK(tx->write(sig.data(), sig.size(), err));
+            tx->close();
+            CHECK(num("closedevice") == closesNow + 2 && num("tx_in_gap") == 0);
+        }
+        // the receiver on the RX entry: the RX+TX entry's transmitter does not get in
+        err.clear();
+        CHECK(rxOnly->start(t, ring, err));
+        CHECK(std::string(str("opentype")) == "spectranv6eco/iqreceiver");
+        err.clear();
+        CHECK(!tx->open(tt, err));
+        CHECK(err.find("already open") != std::string::npos && err.find("RX+TX") != std::string::npos);
+        CHECK(tone(ring, mag, step));
+        rxOnly->stop();
+        CHECK(num("tx_while_off") == 0 && num("send_wrong_mode") == 0 && num("bad_packet") == 0 && num("bad_consume") == 0);
+        setv("trx_gap", 0);
+        setv("eco_real", 0);
+    }
+    {
+        // ---- the V6 ECO sweeping by itself: finished spectra from the device, as the Sweep the sweep panel works with
+        CHECK(native::spectranSweeps(eco) && !native::spectranSweeps(ecoTx) && !native::spectranSweeps(ecoTrx) && !native::spectranSweeps(v6));
+        CHECK(hasKey(eco, "sweepfast") && !hasKey(ecoTrx, "sweepfast") && !hasKey(v6, "sweepfast"));
+        setv("sweep_tone_hz", 433.9e6);
+        t = TuneSettings();
+        t.gainDb = 30;   // reference level -20 dBm
+        sweep::SweepConfig sc;
+        sc.startHz = 400e6; sc.stopHz = 500e6; sc.binHz = 50e3; sc.dwellSec = 0.05; sc.maxSweeps = 3;
+        std::vector<sweep::Sweep> got;
+        const double opens = num("opendevice"), closes = num("closedevice");
+        err.clear();
+        CHECK(native::runSpectranSweep(eco, t, sc, [&](const sweep::Sweep& s) { got.push_back(s); return true; }, err));
+        if (!err.empty()) std::cerr << "sweep: " << err << '\n';
+        CHECK(std::string(str("opentype")) == "spectranv6eco/sweepsa" && num("opendevice") == opens + 1 && num("closedevice") == closes + 1);
+        CHECK(num("cfg:main/startfreq") == 400e6 && num("cfg:main/stopfreq") == 500e6 && num("cfg:main/rbwfreq") == 100e3 && num("cfg:main/reflevel") == -20);
+        CHECK(std::string(str("cfg:main/fsweep")) == "true");
+        CHECK(got.size() == 3);
+        if (got.size() == 3) {
+            const sweep::Sweep& s = got[2];
+            CHECK(s.startHz == 400e6 && s.binHz == 50e3 && s.bins() == 2000 && s.floorDb.size() == 2000);
+            // about 500 spectra a second went into 100 ms each (the least, whatever the dwell time); 100 MHz in 2 ms
+            CHECK(s.averages >= 35 && s.averages <= 70 && approx(s.elapsedSec, 0.002, 0.3));
+            // dB relative to the reference level: the noise at -100 dBm is -80, the carrier of -30 dBm is -10
+            CHECK(approx(s.db[100], -80, 0.01) && std::fabs(s.floorOverallDb + 80) < 0.5);
+            const size_t k = (size_t)std::llround((433.9e6 - 400e6) / 50e3);
+            CHECK(approx(s.db[k], -10, 0.01));
+            CHECK(s.signals.size() == 1 && std::fabs(s.signals[0].freqHz - 433.9e6) < 50e3 && approx(s.signals[0].peakDb, -10, 0.01));
+        }
+        // the normal speed, a step too fine for the range (widened to a million bins), and stopping from the callback and from outside
+        t.radio = {{"sweepfast", "normal"}};
+        sc.startHz = 9e3; sc.stopHz = 6e9; sc.binHz = 100; sc.maxSweeps = 0;
+        got.clear(); err.clear();
+        CHECK(native::runSpectranSweep(eco, t, sc, [&](const sweep::Sweep& s) { got.push_back(s); return false; }, err));
+        CHECK(got.size() == 1 && std::string(str("cfg:main/fsweep")) == "false" && approx(num("cfg:main/rbwfreq"), 2 * (6e9 - 9e3) / 1e6, 1e-9));
+        if (!got.empty()) CHECK(got[0].startHz == 9e3 && got[0].bins() == 1000000);
+        t.radio.clear();
+        std::atomic<bool> cancel{false};
+        sc.startHz = 400e6; sc.stopHz = 500e6; sc.binHz = 50e3;
+        int n = 0;
+        err.clear();
+        CHECK(!native::runSpectranSweep(eco, t, sc, [&](const sweep::Sweep&) { if (++n == 2) cancel = true; return true; }, err, &cancel));
+        CHECK(err == "cancelled" && n == 2);
+        // the device's line at 0 Hz: its skirt becomes the floor, and a carrier on the skirt is still found
+        setv("sweep_zero_line", 1);
+        setv("sweep_tone_hz", 1e6);
+        sc.startHz = 9e3; sc.stopHz = 50e6; sc.binHz = 10e3; sc.maxSweeps = 1;
+        got.clear(); err.clear();
+        CHECK(native::runSpectranSweep(eco, t, sc, [&](const sweep::Sweep& s) { got.push_back(s); return true; }, err));
+        CHECK(got.size() == 1);
+        if (got.size() == 1) {
+            const sweep::Sweep& s = got[0];
+            CHECK(s.db[0] > -30 && approx(s.floorDb[0], s.db[0], 0.01) && approx(s.floorDb[10], s.db[10], 0.01));
+            CHECK(s.signals.size() == 1 && std::fabs(s.signals[0].freqHz - 1e6) < 10e3 && approx(s.signals[0].peakDb, -10, 0.01));
+            if (s.signals.size() != 1) for (const auto& g : s.signals) std::cerr << "  signal " << g.freqHz / 1e6 << " MHz " << g.peakDb << " dB\n";
+        }
+        setv("sweep_zero_line", 0);
+        setv("sweep_tone_hz", 433.9e6);
+        sc.startHz = 400e6; sc.stopHz = 500e6; sc.binHz = 50e3; sc.maxSweeps = 0;
+        // while it receives, the device does not sweep too
+        auto rx = native::makeSpectran(eco);
+        t.centerHz = 433.92e6; t.sampleRate = 2e6;
+        err.clear();
+        CHECK(rx->start(t, ring, err));
+        err.clear();
+        CHECK(!native::runSpectranSweep(eco, t, sc, [&](const sweep::Sweep&) { return true; }, err));
+        CHECK(err.find("already open") != std::string::npos);
+        rx->stop();
+        // only the RX entry of a V6 ECO
+        err.clear();
+        CHECK(!native::runSpectranSweep(v6, t, sc, [&](const sweep::Sweep&) { return true; }, err) && !err.empty());
+        setv("sweep_tone_hz", 0);
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

@@ -42,7 +42,7 @@ inline void richText(const std::string& text, float maxX) {
         }
         newLine = false;
         if (dect2::cw::isCallsign(w)) ImGui::TextColored(kCallCol, "%s", w.c_str());
-        else ImGui::TextUnformatted(w.c_str());
+        else ImGui::TextUnformatted(tr(w.c_str()));
         x += ww;
         first = false;
         i = e;
@@ -76,8 +76,8 @@ struct Ui {
     static std::string key(const char* k) { return std::string(Tr::key()) + k; }
 
     static void load() {
-        if (S.loaded) return;
-        S.loaded = true;
+        modeset::Load once(S.loaded);
+        if (!once) return;
         S.speed = (int)plat::prefs().getI(key("Speed").c_str(), -1);
         if (S.speed < -1 || S.speed >= dect2::kbd33::speedCount(Tr::ifkp())) S.speed = -1;
         S.listen = plat::prefs().getB(key("Listen").c_str(), false);
@@ -330,7 +330,7 @@ struct Ui {
     static void receiver(App& a) {
         if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
         const dect2::Kbd33Telemetry& t = Tr::tel(a);
-        auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+        auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
         kv(tr("state"), "%s", dect2::kbd33Summary(t, Tr::name()).c_str());
         if (t.speed >= 0) {
             kv(tr("speed"), "%s (%.2g baud)", dect2::kbd33::speedName(Tr::ifkp(), t.speed), t.baud);

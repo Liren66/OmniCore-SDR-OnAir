@@ -223,18 +223,18 @@ void bigView(App&) {
     if (mi == g.meta.end()) { g.sel.clear(); return; }
     WefaxArchiveMeta& m = mi->second;
     if (g.bigBase != g.sel) { loadBig(g.sel); g.zoom = 0; g.pan = ImVec2(0, 0); }
-    if (ImGui::SmallButton("< Back")) { g.sel.clear(); g.big.reset(); g.bigBase.clear(); return; }
+    if (ImGui::SmallButton(tr("< Back"))) { g.sel.clear(); g.big.reset(); g.bigBase.clear(); return; }
     ImGui::SameLine();
     if (ImGui::SmallButton(m.starred ? "Unstar" : "Star")) { m.starred = !m.starred; writeMeta(g.sel); g.dirty = true; }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Delete")) {
+    if (ImGui::SmallButton(tr("Delete"))) {
         emptyTrash();
         if (moveBase(g.sel, P(folder()), P(folder()) / ".trash")) { g.trashed = {g.sel}; g.msg = "deleted, Undo brings it back"; }
         g.sel.clear(); g.big.reset(); g.bigBase.clear(); g.dirty = true;
         return;
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Export PNG")) {
+    if (ImGui::SmallButton(tr("Export PNG"))) {
         const std::string out = plat::saveFileDialog((g.sel + ".png").c_str());
         if (!out.empty()) {
             std::error_code ec;
@@ -243,10 +243,10 @@ void bigView(App&) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Rotate right")) { rotateSaved(g.sel, 1); return; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turn this saved chart 90 degrees clockwise. The PNG on disk is rewritten.");
+    if (ImGui::SmallButton(tr("Rotate right"))) { rotateSaved(g.sel, 1); return; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Turn this saved chart 90 degrees clockwise. The PNG on disk is rewritten."));
     ImGui::SameLine();
-    if (ImGui::SmallButton("left")) { rotateSaved(g.sel, 3); return; }
+    if (ImGui::SmallButton(tr("left"))) { rotateSaved(g.sel, 3); return; }
     ImGui::SameLine();
     if (ImGui::SmallButton("180")) { rotateSaved(g.sel, 2); return; }
     ImGui::SameLine();
@@ -254,28 +254,28 @@ void bigView(App&) {
         static int step = 0; static std::string stepFor;
         if (stepFor != g.sel) { step = 0; stepFor = g.sel; }
         const int pw = g.bigW > 1 ? g.bigW : 2;
-        ImGui::TextDisabled("Phase");
+        ImGui::TextDisabled(tr("Phase"));
         ImGui::SameLine();
         if (ImGui::SmallButton("-##gph-")) { phaseSaved(g.sel, -1, false); return; }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160 * gUi);
         ImGui::SliderInt("##gphase", &step, -(pw / 2), pw / 2, "%d px");
         if (ImGui::IsItemDeactivatedAfterEdit()) { const int s = step; step = 0; phaseSaved(g.sel, s, false); return; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Slide every line of this saved chart sideways (wrapping round), for a chart whose black margin bar is in the middle. Applied when you let go; the PNG on disk is rewritten, the opposite shift undoes it.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Slide every line of this saved chart sideways (wrapping round), for a chart whose black margin bar is in the middle. Applied when you let go; the PNG on disk is rewritten, the opposite shift undoes it."));
         ImGui::SameLine();
         if (ImGui::SmallButton("+##gph+")) { phaseSaved(g.sel, 1, false); return; }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Auto##gpha")) { phaseSaved(g.sel, 0, true); return; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Finds the darkest vertical bar and moves it to the left edge.");
+        if (ImGui::SmallButton(tr("Auto##gpha"))) { phaseSaved(g.sel, 0, true); return; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Finds the darkest vertical bar and moves it to the left edge."));
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Copy path")) ImGui::SetClipboardText(U(P(folder()) / P(g.sel + ".png")).c_str());
+    if (ImGui::SmallButton(tr("Copy path"))) ImGui::SetClipboardText(U(P(folder()) / P(g.sel + ".png")).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("fit"))) { g.zoom = 0; g.pan = ImVec2(0, 0); }
     ImGui::SameLine();
     if (ImGui::SmallButton("1:1")) g.zoom = 1;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s  %.1f kHz USB  %s  IOC %d  %d lpm  %d x %d  sync %s, SNR %.0f dB  ended: %s",
+    ImGui::TextDisabled(tr("%s  %.1f kHz USB  %s  IOC %d  %d lpm  %d x %d  sync %s, SNR %.0f dB  ended: %s"),
                         when(m.startUtc).c_str(), m.dialKhz, m.station.empty() ? "station unknown" : m.station.c_str(), m.ioc, m.lpm, m.width, m.height,
                         m.phasingLines > 0 ? "phased" : "no phasing", m.snrDb, m.endReason.c_str());
     ImGui::PopTextWrapPos();
@@ -335,27 +335,27 @@ std::string autosave(const Capture& c) {
 
 void settingsBlock() {
     bool on = enabled();
-    if (ImGui::Checkbox("Save every chart automatically", &on)) plat::prefs().setB("wefaxAutosave", on);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("At the end of each chart (stop tone, signal gone, or a new start tone) a PNG and a small JSON file\n(frequency, IOC, lpm, UTC times, station, sync quality) go into the folder below.");
-    ImGui::TextDisabled("Folder"); ImGui::SameLine();
+    if (ImGui::Checkbox(tr("Save every chart automatically"), &on)) plat::prefs().setB("wefaxAutosave", on);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("At the end of each chart (stop tone, signal gone, or a new start tone) a PNG and a small JSON file\n(frequency, IOC, lpm, UTC times, station, sync quality) go into the folder below."));
+    ImGui::TextDisabled(tr("Folder")); ImGui::SameLine();
     static char buf[512]; static bool init = false;
     if (!init) { snprintf(buf, sizeof buf, "%s", plat::prefs().getS("wefaxDir", "").c_str()); init = true; }
     ImGui::SetNextItemWidth(260 * gUi);
     if (ImGui::InputTextWithHint("##wfgdir", folder().c_str(), buf, sizeof buf)) { plat::prefs().setS("wefaxDir", buf); g.dirty = true; g.thumbs.clear(); }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Choose...")) {
+    if (ImGui::SmallButton(tr("Choose..."))) {
         const std::string d = plat::openFolderDialog();
         if (!d.empty()) { snprintf(buf, sizeof buf, "%s", d.c_str()); plat::prefs().setS("wefaxDir", d); g.dirty = true; g.thumbs.clear(); }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Default")) { buf[0] = 0; plat::prefs().setS("wefaxDir", ""); g.dirty = true; g.thumbs.clear(); }
+    if (ImGui::SmallButton(tr("Default"))) { buf[0] = 0; plat::prefs().setS("wefaxDir", ""); g.dirty = true; g.thumbs.clear(); }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Open folder")) { ensureFolder(); dect2::openUrl(folder()); }
-    ImGui::TextDisabled("Disk budget (MB, 0 = no limit)"); ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Open folder"))) { ensureFolder(); dect2::openUrl(folder()); }
+    ImGui::TextDisabled(tr("Disk budget (MB, 0 = no limit)")); ImGui::SameLine();
     int mb = (int)budgetMb();
     ImGui::SetNextItemWidth(90 * gUi);
     if (kit::inputIntDone("##wfgmb", &mb, 0, 2000000000, 0, 0)) plat::prefs().setI("wefaxBudgetMb", std::max(0, mb));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the saved charts exceed this, the oldest are deleted first. Starred charts are never deleted.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("When the saved charts exceed this, the oldest are deleted first. Starred charts are never deleted."));
 }
 
 void galleryView(App& a) {
@@ -368,21 +368,21 @@ void galleryView(App& a) {
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::Combo("##wfgsort", &g.sort, sortN, 4)) plat::prefs().setI("wefaxSort", g.sort);
     ImGui::SameLine(); ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::InputTextWithHint("##wfgq", "search station, frequency, date", g.query, sizeof g.query);
-    ImGui::SameLine(); ImGui::Checkbox("starred", &g.starredOnly);
+    ImGui::InputTextWithHint("##wfgq", tr("search station, frequency, date"), g.query, sizeof g.query);
+    ImGui::SameLine(); ImGui::Checkbox(tr("starred"), &g.starredOnly);
     if (!g.trashed.empty()) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Undo delete")) {
+        if (ImGui::SmallButton(tr("Undo delete"))) {
             for (const auto& b : g.trashed) moveBase(b, P(folder()) / ".trash", P(folder()));
             g.trashed.clear(); g.dirty = true; g.msg = "restored";
         }
     }
     if (!g.msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", g.msg.c_str()); }
     long long total = 0; for (const auto& e : g.entries) total += e.bytes;
-    ImGui::TextDisabled("%zu charts, %.1f MB in %s", g.entries.size(), total / 1048576.0, folder().c_str());
+    ImGui::TextDisabled(tr("%zu charts, %.1f MB in %s"), g.entries.size(), total / 1048576.0, folder().c_str());
 
     const std::vector<size_t> order = wefaxGalleryList(g.entries, (WefaxSort)g.sort, g.query, g.starredOnly);
-    if (g.entries.empty()) { ImGui::TextDisabled("No charts yet. Each chart that ends is saved here when autosave is on."); return; }
+    if (g.entries.empty()) { ImGui::TextDisabled(tr("No charts yet. Each chart that ends is saved here when autosave is on.")); return; }
     ImGui::BeginChild("##wfggrid", ImVec2(0, 0), false);
     const float cell = 190 * gUi;
     const int cols = std::max(1, (int)(ImGui::GetContentRegionAvail().x / cell));

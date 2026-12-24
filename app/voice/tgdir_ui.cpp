@@ -114,7 +114,7 @@ void section(TgKind k) {
         flowNext(6 * gUi);
         ImGui::SetNextItemWidth(140 * gUi);
         ImGui::InputTextWithHint("##tgfilter", tr("Search"), e.filter, sizeof e.filter);
-        if (!gMsg.empty()) ImGui::TextDisabled("%s", gMsg.c_str());
+        if (!gMsg.empty()) ImGui::TextDisabled("%s", tr(gMsg.c_str()));
         const auto rows = snap.entries(k, e.filter);
         if (!rows.empty() && ImGui::BeginTable("##tgtab", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min<float>(220 * gUi, (rows.size() + 1) * ImGui::GetTextLineHeightWithSpacing() + 6)))) {
             ImGui::TableSetupScrollFreeze(0, 1);

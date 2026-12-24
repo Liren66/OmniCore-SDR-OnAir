@@ -40,8 +40,8 @@ const char* callName(int cm) { return cm == 0 ? "group / CQ" : cm == 3 ? "indivi
 const char* routeName(int mr) { return mr == 0 ? "direct" : mr == 1 ? "downlink (uplink idle)" : mr == 2 ? "downlink (uplink busy)" : mr < 0 ? "-" : "reserved"; }
 
 void field(const char* label, const std::string& v) {
-    if (v.empty()) ImGui::TextDisabled("%s: -", label);
-    else ImGui::Text("%s: %s", label, v.c_str());
+    if (v.empty()) ImGui::TextDisabled("%s: -", tr(label));
+    else ImGui::Text("%s: %s", tr(label), v.c_str());
 }
 
 // the whole-span bank makes a receiver per carrier: each opens its own decoder from the same plug-in
@@ -140,7 +140,7 @@ void tick(App& a) {
 void codecBlock(App& a) {
     const dect2::FusionTelemetry& t = a.rx.fusion;
     ImGui::Spacing();
-    ImGui::TextUnformatted("Voice");
+    ImGui::TextUnformatted(tr("Voice"));
     appcodec::voiceCodecLine("ysf", "AMBE+2 (Yaesu)");
     if (!S.codecGiven) {
         // the gate draws the not-installed text, the notice dialog or the load error, and hands over the codec once it is ready
@@ -150,9 +150,9 @@ void codecBlock(App& a) {
             a.engine.setFusionCodecFactory(codecFactory());
         }
     }
-    if (ImGui::TreeNode("Install helper##ysf")) { appcodec::codecInstallHelper("ysf"); ImGui::TreePop(); }
-    if (S.codecGiven) ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.6f, 1), "codec ready: %llu of %llu voice frames decoded", (unsigned long long)t.voiceDecoded, (unsigned long long)t.voiceSubFrames);
-    else ImGui::TextDisabled("no audio until the codec above is ready. Callsigns and data are still decoded (%llu voice frames received)", (unsigned long long)t.voiceSubFrames);
+    if (ImGui::TreeNode(trw("Install helper##ysf"))) { appcodec::codecInstallHelper("ysf"); ImGui::TreePop(); }
+    if (S.codecGiven) ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.6f, 1), tr("codec ready: %llu of %llu voice frames decoded"), (unsigned long long)t.voiceDecoded, (unsigned long long)t.voiceSubFrames);
+    else ImGui::TextDisabled(tr("no audio until the codec above is ready. Callsigns and data are still decoded (%llu voice frames received)"), (unsigned long long)t.voiceSubFrames);
 }
 
 void tab(App& a) {
@@ -179,35 +179,35 @@ void tab(App& a) {
     const dect2::FusionTelemetry& t = a.rx.fusion;
     ImGui::TextUnformatted("Yaesu System Fusion: C4FM 4800 symbols/s, 12.5 kHz");
     ImGui::Spacing();
-    ImGui::Text("Lock: %s", t.dataValid ? "receiving" : t.blocksOk ? "idle (last transmission below)" : "listening");
-    ImGui::Text("Frames: %llu good, %llu bad (headers %llu, communication %llu, terminators %llu)", (unsigned long long)t.blocksOk,
+    ImGui::Text(tr("Lock: %s"), t.dataValid ? "receiving" : t.blocksOk ? "idle (last transmission below)" : "listening");
+    ImGui::Text(tr("Frames: %llu good, %llu bad (headers %llu, communication %llu, terminators %llu)"), (unsigned long long)t.blocksOk,
                 (unsigned long long)t.blocksBad, (unsigned long long)t.headers, (unsigned long long)t.comms, (unsigned long long)t.terminators);
-    ImGui::Text("Data channel units: %llu good, %llu bad", (unsigned long long)t.dchOk, (unsigned long long)t.dchBad);
-    ImGui::Text("Level %.0f dBFS, offset %+.0f Hz, SNR %.0f dB%s", t.levelDb, t.cfoHz, t.snrDb, t.inverted ? ", spectrum mirrored" : "");
+    ImGui::Text(tr("Data channel units: %llu good, %llu bad"), (unsigned long long)t.dchOk, (unsigned long long)t.dchBad);
+    ImGui::Text(tr("Level %.0f dBFS, offset %+.0f Hz, SNR %.0f dB%s"), t.levelDb, t.cfoHz, t.snrDb, t.inverted ? ", spectrum mirrored" : "");
     ImGui::Spacing();
-    ImGui::Text("Last frame: %s, %s, frame %d of %d", frameName(t.frameType), dataName(t.dataType), t.fn + 1, t.ft + 1);
-    ImGui::Text("Call mode: %s", callName(t.callMode));
-    ImGui::Text("Routing: %s%s", routeName(t.routing), t.voip == 1 ? ", via internet" : "");
-    if (t.squelch > 0) ImGui::Text("Squelch code: %d", t.squelch);
+    ImGui::Text(tr("Last frame: %s, %s, frame %d of %d"), frameName(t.frameType), dataName(t.dataType), t.fn + 1, t.ft + 1);
+    ImGui::Text(tr("Call mode: %s"), callName(t.callMode));
+    ImGui::Text(tr("Routing: %s%s"), routeName(t.routing), t.voip == 1 ? ", via internet" : "");
+    if (t.squelch > 0) ImGui::Text(tr("Squelch code: %d"), t.squelch);
     ImGui::Spacing();
     field("Source", t.src);
     field("Destination", t.dest);
     field("Repeater downlink", t.down);
     field("Repeater uplink", t.up);
-    if (t.haveCsd[2]) ImGui::Text("Supplementary: %s | %s | %s | %s", t.rem[0].c_str(), t.rem[1].c_str(), t.rem[2].c_str(), t.rem[3].c_str());
+    if (t.haveCsd[2]) ImGui::Text(tr("Supplementary: %s | %s | %s | %s"), t.rem[0].c_str(), t.rem[1].c_str(), t.rem[2].c_str(), t.rem[3].c_str());
     ImGui::Spacing();
-    ImGui::TextUnformatted("Position / slow data text");
+    ImGui::TextUnformatted(tr("Position / slow data text"));
     if (t.hasGps) ImGui::Text("%s: %s, %.5f %.5f", tr("GPS"), t.radioModel.empty() ? "-" : t.radioModel.c_str(), t.gpsLat, t.gpsLon);
     if (!t.gpsExtraHex.empty()) ImGui::TextDisabled("%s: %s", tr("GPS bytes after the fields"), t.gpsExtraHex.c_str());
-    if (t.slowText.empty() && t.slowHex.empty()) ImGui::TextDisabled("none received (the GPS data format is not in the public specification, so only the text is shown)");
+    if (t.slowText.empty() && t.slowHex.empty()) ImGui::TextDisabled(tr("none received (the GPS data format is not in the public specification, so only the text is shown)"));
     else {
         std::string shown = t.slowText;
         if (!t.slowHex.empty()) shown += (shown.empty() ? "" : "\n") + std::string(tr("Hex")) + ": " + t.slowHex;
-        ImGui::TextWrapped("%s", shown.c_str());
+        ImGui::TextWrapped("%s", tr(shown.c_str()));
     }
     codecBlock(a);
     ImGui::Spacing();
-    ImGui::TextDisabled("Input %.0f Hz, centre %.4f MHz", t.inputRate, t.centerHz / 1e6);
+    ImGui::TextDisabled(tr("Input %.0f Hz, centre %.4f MHz"), t.inputRate, t.centerHz / 1e6);
     wideCarriersTable(a, 0);   // whole span: every Fusion carrier in the span (callsigns; the sound of the one listened to)
 }
 
@@ -216,14 +216,14 @@ void receiver(App& a) {
     if (!live(a)) return;
     const dect2::FusionTelemetry& t = a.rx.fusion;
     ImGui::Text("%s", dect2::fusionSummary(t).c_str());
-    ImGui::Text("frames %llu, level %.1f dBFS, offset %+.1f Hz", (unsigned long long)t.blocksOk, t.levelDb, t.cfoHz);
+    ImGui::Text(tr("frames %llu, level %.1f dBFS, offset %+.1f Hz"), (unsigned long long)t.blocksOk, t.levelDb, t.cfoHz);
 }
 
 void list(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::fusionSummary(a.rx.fusion).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

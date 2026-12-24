@@ -8,8 +8,11 @@
 #include "dect2/dvbt/dvbt_gen.h"
 #include "dect2/common/stable_random.h"
 #include "dect2/dvbt/dvbt_rx.h"
+#include "../common/jobs.h"
+#include "../common/threshold.h"
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <cstdlib>
 #ifdef _WIN32
 static int setenv(const char* k, const char* v, int) { return _putenv_s(k, v); }
@@ -94,7 +97,7 @@ static Out run(const Signal& sig, double snrDb) {
             if (ok) r.good++; else if (r.good) r.bad++;
         }
     });
-    static std::vector<cf32> out;
+    thread_local std::vector<cf32> out;
     sig.at(snrDb, out);
     for (size_t i = 0; i < out.size(); i += 1 << 14) rx.feed(out.data() + i, std::min<size_t>(1 << 14, out.size() - i));
     rx.flush();
@@ -107,12 +110,7 @@ static bool passes(const Out& o) { return o.locked && o.good > 80 && o.bad * 20 
 
 // lowest SNR (0.5 dB steps, descending from `start`) at which the packets still come out; 99 if none
 static double threshold(const Signal& sig, double start) {
-    double last = 99;
-    int fails = 0;
-    for (double snr = start; snr > 0; snr -= 0.5) {
-        if (passes(run(sig, snr))) { last = snr; fails = 0; } else if (++fails >= 2) break;
-    }
-    return last;
+    return testutil::lowestPass(start, 0.5, [&](double snr) { return passes(run(sig, snr)); });
 }
 
 int main() {
@@ -130,14 +128,21 @@ int main() {
         {"flat n0", "1", "1"}, {"channel-state", nullptr, "1"}, {"channel-state + erase", nullptr, nullptr}};
     int fails = 0;
     printf("%-48s %12s %15s %22s   gain csi  gain erase\n", "channel (2K 16-QAM 2/3 GI 1/4, threshold = SNR dB for <=5%% damaged packets)", vars[0].name, vars[1].name, vars[2].name);
+    constexpr int kChans = sizeof chans / sizeof chans[0];
+    std::unique_ptr<Signal> sigs[kChans];
+    double ths[kChans][3];
+    for (int v = 0; v < 3; v++) {   // the variant is chosen by the environment, so the channels run side by side and the variants one after the other
+        if (vars[v].flat) setenv("DECT2_OFDM_FLAT_N0", vars[v].flat, 1); else unsetenv("DECT2_OFDM_FLAT_N0");
+        if (vars[v].noerase) setenv("DECT2_OFDM_NO_ERASE", vars[v].noerase, 1); else unsetenv("DECT2_OFDM_NO_ERASE");
+        testjobs::Jobs jobs;
+        for (int c = 0; c < kChans; c++) jobs.add([&, c, v] {
+            if (!sigs[c]) sigs[c] = std::make_unique<Signal>(p, frames, chans[c]);
+            ths[c][v] = threshold(*sigs[c], chans[c].cwCount ? 30 : 26);
+        });
+        jobs.run();
+    }
     for (const Chan& ch : chans) {
-        const Signal sig(p, frames, ch);
-        double th[3];
-        for (int v = 0; v < 3; v++) {
-            if (vars[v].flat) setenv("DECT2_OFDM_FLAT_N0", vars[v].flat, 1); else unsetenv("DECT2_OFDM_FLAT_N0");
-            if (vars[v].noerase) setenv("DECT2_OFDM_NO_ERASE", vars[v].noerase, 1); else unsetenv("DECT2_OFDM_NO_ERASE");
-            th[v] = threshold(sig, ch.cwCount ? 30 : 26);
-        }
+        const double* th = ths[&ch - chans];
         printf("%-48s %12.1f %15.1f %22.1f   %+.1f dB   %+.1f dB\n", ch.name, th[0], th[1], th[2], th[0] - th[1], th[1] - th[2]);
         fflush(stdout);
         if (th[1] > 98 && th[0] > 98) { /* the channel is too hard for either variant: no claim */ }

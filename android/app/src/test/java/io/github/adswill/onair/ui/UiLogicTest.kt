@@ -5,6 +5,7 @@ package io.github.adswill.onair.ui
 
 import io.github.adswill.onair.Modes
 import io.github.adswill.onair.model.SourceKind
+import io.github.adswill.onair.netradio.NetRadioType
 import io.github.adswill.onair.ui.about.Credits
 import io.github.adswill.onair.ui.modes.ModeFilter
 import io.github.adswill.onair.ui.modes.PickerFilter
@@ -14,7 +15,9 @@ import io.github.adswill.onair.ui.nav.DeepLink
 import io.github.adswill.onair.ui.nav.Dest
 import io.github.adswill.onair.ui.receiver.autoStepHz
 import io.github.adswill.onair.ui.receiver.snapToStep
+import io.github.adswill.onair.ui.receiver.stepFrom
 import io.github.adswill.onair.ui.receiver.viewWindow
+import io.github.adswill.onair.ui.receiver.zoomAnchor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -104,6 +107,10 @@ class ModeFilterTest {
         assertEquals(listOf(0, 1, 2, 3), capable.filterIsInstance<PickerRow.Mode>().map { it.def.index })   // the selected one stays
         val collapsed = ModeFilter.rows(Modes.all, Modes.GROUPS, names, blurbs, PickerFilter(collapsed = setOf(0)), 0) { true }
         assertTrue(collapsed.filterIsInstance<PickerRow.Mode>().none { it.def.group == 0 })
+        // #997: closed but for the favourites, the groups left open and the selected mode's group
+        assertEquals(setOf(0, 2), ModeFilter.collapsed(4, setOf(-1, 3), 1, emptySet()))
+        assertEquals(setOf(0, 1, 2), ModeFilter.collapsed(4, setOf(-1, 3), 1, setOf(1)))
+        assertEquals(setOf(-1, 0, 1, 2), ModeFilter.collapsed(3, emptySet(), null, emptySet()))
     }
 }
 
@@ -114,6 +121,13 @@ class SpectrumMathTest {
         assertEquals(0.375f, lo, 1e-6f); assertEquals(0.625f, hi, 1e-6f)
         val (lo2, hi2) = viewWindow(4f, 100e6, 2e6, 99e6)            // anchored at the left edge: clamped
         assertEquals(0f, lo2, 1e-6f); assertEquals(0.25f, hi2, 1e-6f)
+    }
+
+    @Test fun zoomButtonsKeepTheTunedFrequencyInPlace() {   // #1024
+        val anchor = zoomAnchor(2f, 4f, 100e6, 2e6, 100.2e6, 100.4e6)
+        fun place(z: Float, a: Double): Double { val (lo, hi) = viewWindow(z, 100e6, 2e6, a); return (100.4e6 / 2e6 - 100e6 / 2e6 + 0.5 - lo) / (hi - lo) }
+        assertEquals(place(2f, 100.2e6), place(4f, anchor), 1e-3)
+        assertEquals(100.4e6, zoomAnchor(1f, 64f, 100e6, 2e6, 99e6, 100.4e6), 10e3)   // from the whole capture: towards the tuned frequency
     }
 
     @Test fun autoStep() {
@@ -142,12 +156,36 @@ class PrefsAndCreditsTest {
         assertEquals(Double.NaN, snapToStep(Double.NaN, 1e3), 0.0)
     }
 
+    // #1023: with "Tap tunes in steps" the - and + buttons go to whole steps too; without it, one step from where the dial is
+    @Test fun buttonsStepToMultiples() {
+        assertEquals(1.005e6, stepFrom(1.0023e6, 5e3, 1, true), 1e-3)
+        assertEquals(1.000e6, stepFrom(1.0023e6, 5e3, -1, true), 1e-3)
+        assertEquals(1.010e6, stepFrom(1.005e6, 5e3, 1, true), 1e-3)       // on a step already: the next one
+        assertEquals(1.000e6, stepFrom(1.005e6, 5e3, -1, true), 1e-3)
+        assertEquals(1.010e6, stepFrom(1.0050001e6, 5e3, 1, true), 1e-3)   // a rounding rest is not a step
+        assertEquals(1.0073e6, stepFrom(1.0023e6, 5e3, 1, false), 1e-3)
+        assertEquals(446.01875e6, stepFrom(446.00625e6, 12.5e3, 1, false), 1e-3)   // PMR446 keeps its channels
+    }
+
     @Test fun sdrppServerRadioRoundTrip() {
         val r = NetworkRadio(SourceKind.NETWORK, "Attic", "10.0.0.5", 5259, "sdrpp")
         assertEquals(r, NetworkRadio.decode(r.encode()))
         assertTrue(r.id != NetworkRadio(SourceKind.NETWORK, "Attic", "10.0.0.5", 5259, "kiwisdr").id)
         assertEquals(null, NetworkRadio.decode("5|n|h|5259"))        // a network-kind radio needs its type key
         assertEquals(null, NetworkRadio.decode("2|n|h|1234|sdrpp"))  // rtl_tcp has none
+    }
+
+    // #968: the dialog listed three fixed types, so the Hermes Lite 2 of the core's list never showed
+    @Test fun dialogListsEveryUsableType() {
+        val t = NetworkRadio.dialogTypes
+        assertTrue(NetRadioType.HERMES_LITE2 in t && NetRadioType.SDRPP in t && NetRadioType.RTL_TCP in t && NetRadioType.SPYSERVER in t)
+        assertTrue(t.none { it.hasRemote || !it.availableOnAndroid })
+        for (x in t) {
+            val (kind, key) = NetworkRadio.kindOf(x)
+            assertEquals(x, NetworkRadio.typeOf(kind, key))
+            val r = NetworkRadio(kind, "Shack", "10.0.0.7", x.defaultPort, key)
+            assertEquals(r, NetworkRadio.decode(r.encode()))
+        }
     }
 
     @Test fun creditsParsers() {

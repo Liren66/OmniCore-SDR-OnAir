@@ -39,16 +39,16 @@ State S;
 bool live(const App& a) { return a.rx.standard == 912; }   // the engine reports its standard code minus one (engine standard 913)
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.maxCarriers = (int)plat::prefs().getI("thurayaMaxCarriers", 24);
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
     ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 const char* roleName(int r) {
@@ -113,39 +113,39 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
     const dect2::ThurayaBeam& b = t.beams[(size_t)S.beam];
     const dect2::gmr1::SystemInfo& s = b.si;
     ImGui::BeginChild("##thbeam", ImVec2(0, 0));
-    kvRow(a, "broadcast carrier", "%d  (%.5f MHz)", b.arfcn, mhz(b.arfcn));
-    if (b.fn >= 0) kvRow(a, "frame number", "%d", b.fn);
+    kvRow(a, N_("broadcast carrier"), "%d  (%.5f MHz)", b.arfcn, mhz(b.arfcn));
+    if (b.fn >= 0) kvRow(a, N_("frame number"), "%d", b.fn);
     if (s.has3A) {
         kvRow(a, "network", "%03d-%02d   location area %d", s.mcc, s.mnc, s.lac);
         kvRow(a, "satellite", "%d at %s %s, radius %.1f km (system %d)", s.satId, latText(s.satLat).c_str(), lonText(s.satLonEast).c_str(), s.satRadiusKm, s.systemId);
-        kvRow(a, "beam centre", "%s %s", latText(s.beamLat).c_str(), lonText(s.beamLonEast).c_str());
-        kvRow(a, "reselection timer", "%d min", s.reselTimerMin);
+        kvRow(a, N_("beam centre"), "%s %s", latText(s.beamLat).c_str(), lonText(s.beamLonEast).c_str());
+        kvRow(a, N_("reselection timer"), "%d min", s.reselTimerMin);
     }
     if (s.has1A) {
-        kvRow(a, "access", "%s%s%s, classes 0x%04X, max %d retransmissions", s.cellBarred ? tr("barred") : tr("open"), s.testCell ? ", test cell" : "",
+        kvRow(a, N_("access"), "%s%s%s, classes 0x%04X, max %d retransmissions", s.cellBarred ? tr("barred") : tr("open"), s.testCell ? ", test cell" : "",
               s.priorityAccess ? ", priority access" : "", s.accessClasses, s.maxRetrans);
-        kvRow(a, "versions", "class 2 v%d, class 3 v%d%s", s.class2Version, s.class3Version, s.gbchPresent ? ", GPS broadcast channel present" : "");
-        kvRow(a, "timing", "frame offset %d slots, symbol offset %d, frequency offset %d Hz, rotation %d frames", s.frameTsOffset, s.symbolOffset, s.freqOffsetHz, s.randomisationFrames);
+        kvRow(a, N_("versions"), "class 2 v%d, class 3 v%d%s", s.class2Version, s.class3Version, s.gbchPresent ? ", GPS broadcast channel present" : "");
+        kvRow(a, N_("timing"), "frame offset %d slots, symbol offset %d, frequency offset %d Hz, rotation %d frames", s.frameTsOffset, s.symbolOffset, s.freqOffsetHz, s.randomisationFrames);
     }
     if (s.has2A) {
         kvRow(a, "BCCH", "timeslot %d, SIRFN delay %d", s.bcchStn, s.sirfnDelay);
-        kvRow(a, "paging / access", "paging config %d, %d page occurrences, BACH config 0x%02X, RACH offset %d slots", s.pchConfig, s.nPageOccurrences, s.bachConfig, s.rachTsOffset);
-        kvRow(a, "selection", "RX level min %.1f dB, spot beam selection power %.1f dB, IMSI attach %s", s.rxlevSelectMinDb, s.sbSelectionPowerDb, s.imsiAttach ? tr("yes") : tr("no"));
+        kvRow(a, N_("paging / access"), "paging config %d, %d page occurrences, BACH config 0x%02X, RACH offset %d slots", s.pchConfig, s.nPageOccurrences, s.bachConfig, s.rachTsOffset);
+        kvRow(a, N_("selection"), "RX level min %.1f dB, spot beam selection power %.1f dB, IMSI attach %s", s.rxlevSelectMinDb, s.sbSelectionPowerDb, s.imsiAttach ? tr("yes") : tr("no"));
     }
     if (s.has3I) {
-        kvRow(a, "cell broadcast", s.cbchArfcn != 2047 ? "config %d on carrier %d, timeslot %d" : "config %d (none)", s.cbchConfig, s.cbchArfcn, s.cbchTs);
-        kvRow(a, "timers", "pause %.1f s, RACH access %.1f s, alert %d s, page %d s, periodic update %d min", s.pauseTimeSec, s.rachAccessTimerSec, s.alertTimerSec, s.pageTimerSec, s.periodicLuMin);
+        kvRow(a, N_("cell broadcast"), s.cbchArfcn != 2047 ? "config %d on carrier %d, timeslot %d" : "config %d (none)", s.cbchConfig, s.cbchArfcn, s.cbchTs);
+        kvRow(a, N_("timers"), "pause %.1f s, RACH access %.1f s, alert %d s, page %d s, periodic update %d min", s.pauseTimeSec, s.rachAccessTimerSec, s.alertTimerSec, s.pageTimerSec, s.periodicLuMin);
         kvRow(a, "GPS", "update every %d min or %d km, position age %d min (paging %d min), position reporting %s%s", s.gpsUpdateTimerMin, s.gpsUpdateDistKm, s.gpsPositionAgeMin, s.pageGpsPositionAgeMin, reportingName(s.positionReporting), s.almanacOnPch ? ", almanac on the paging channel" : "");
     }
-    if (s.radioLinkTimeout >= 0) kvRow(a, "radio link timeout", "%d", s.radioLinkTimeout);
+    if (s.radioLinkTimeout >= 0) kvRow(a, N_("radio link timeout"), "%d", s.radioLinkTimeout);
     if (s.nConcurrent > 0) {
         std::string c;
         for (auto& x : s.concurrent) { char q[80]; snprintf(q, sizeof q, "%s%d (sat %d, %03d-%02d)", c.empty() ? "" : ", ", x.arfcn, x.satId, x.mcc, x.mnc); c += q; }
-        kvRow(a, "concurrent BCCHs", "%d: %s", s.nConcurrent, c.empty() ? "(list not complete)" : c.c_str());
+        kvRow(a, N_("concurrent BCCHs"), "%d: %s", s.nConcurrent, c.empty() ? "(list not complete)" : c.c_str());
     }
-    if (!s.ccchList.empty()) kvRow(a, "CCCH carriers", "%s", listText(s.ccchList).c_str());
-    if (!s.agchList.empty()) kvRow(a, "AGCH carriers", "%s", listText(s.agchList).c_str());
-    if (!s.bcchFullList.empty()) kvRow(a, "BCCH list", "%s", listText(s.bcchFullList).c_str());
+    if (!s.ccchList.empty()) kvRow(a, N_("CCCH carriers"), "%s", listText(s.ccchList).c_str());
+    if (!s.agchList.empty()) kvRow(a, N_("AGCH carriers"), "%s", listText(s.agchList).c_str());
+    if (!s.bcchFullList.empty()) kvRow(a, N_("BCCH list"), "%s", listText(s.bcchFullList).c_str());
     if (s.hasNeighbours && ImGui::BeginTable("##thnb", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn(tr("Neighbour")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn("MHz");
         ImGui::TableSetupColumn(tr("BCCH slot / frame")); ImGui::TableSetupColumn(tr("Centre offset"), ImGuiTableColumnFlags_WidthStretch);
@@ -162,14 +162,14 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
                 ImGui::TableNextColumn(); ImGui::Text("%d / %d", n.bcchStn, n.relFrame);
             }
             ImGui::TableNextColumn();
-            if (n.posKnown) ImGui::Text("%+.1f lat, %+.1f lon", n.latOff, n.lonOff); else ImGui::TextDisabled("-");
+            if (n.posKnown) ImGui::Text(tr("%+.1f lat, %+.1f lon"), n.latOff, n.lonOff); else ImGui::TextDisabled("-");
         }
         ImGui::EndTable();
     }
     if (s.hasPowerControl) {
         std::string p;
         for (auto& kv : s.powerControl) { if (!p.empty()) p += ", "; p += kv.first + " " + std::to_string(kv.second); }
-        kvRow(a, "power control", "%s", p.c_str());
+        kvRow(a, N_("power control"), "%s", p.c_str());
     }
     // the GPS broadcast channel (GBCH): GPS time, the GPS satellites in view of the beam, their Doppler, code phase and where they are
     const auto& g = b.gps;
@@ -178,7 +178,7 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
                              g.frameNumber, dect2::gmr1::gpsWeekTime(g.fitTowSec).c_str());
         int msgs = 0;
         for (int i = 0; i < 32; i++) msgs += (g.messagesSeen >> i) & 1;
-        kvRow(a, "GPS broadcast", "%d satellites in view, data set %d, %d of 32 messages (%llu blocks)", g.visible(), g.sequence, msgs, (unsigned long long)g.blocks);
+        kvRow(a, N_("GPS broadcast"), "%d satellites in view, data set %d, %d of 32 messages (%llu blocks)", g.visible(), g.sequence, msgs, (unsigned long long)g.blocks);
         if (g.visible() > 0 && ImGui::BeginTable("##thgps", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Code phase"));
             ImGui::TableSetupColumn(tr("Over")); ImGui::TableSetupColumn(tr("Height")); ImGui::TableSetupColumn(tr("Speed"), ImGuiTableColumnFlags_WidthStretch);
@@ -201,7 +201,7 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
     // the GPS almanac from the unused paging slots: every GPS satellite's orbit; where each one is now when the beam sends GPS time
     const auto& al = t.almanac;
     if (al.wordsReceived > 0) {
-        kvRow(a, "GPS almanac", "%d satellites, week %d, reference time %d s (%llu words from the paging channel)", al.satellites(), al.weekNumber, al.toaSec,
+        kvRow(a, N_("GPS almanac"), "%d satellites, week %d, reference time %d s (%llu words from the paging channel)", al.satellites(), al.weekNumber, al.toaSec,
               (unsigned long long)al.wordsReceived);
         if (al.satellites() > 0 && ImGui::BeginTable("##thalm", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Health")); ImGui::TableSetupColumn(tr("Eccentricity"));
@@ -282,7 +282,7 @@ void cbView(const App& a, const dect2::ThurayaTelemetry& t) {
     if (t.cbchTexts.empty()) { ImGui::TextDisabled("%s", tr("no cell broadcast page yet")); return; }
     ImGui::BeginChild("##thcb", ImVec2(0, 0));
     for (const auto& s : t.cbchTexts) {
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(s.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(s.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
         ImGui::Separator();
     }
     ImGui::EndChild();
@@ -376,15 +376,15 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
         const auto& si = bm.si;
         if (!si.has3A) continue;
         kvRow(a, "satellite", "%d (system %d) at %.1f E, %.2f N, radius %.1f km  [carrier %d]", si.satId, si.systemId, si.satLonEast, si.satLat, si.satRadiusKm, bm.arfcn);
-        kvRow(a, "beam", "centre %s %s, location area %d (read as switching centre %d, spot beam %d: a community finding, not in the specification)",
+        kvRow(a, N_("beam"), "centre %s %s, location area %d (read as switching centre %d, spot beam %d: a community finding, not in the specification)",
               latText(si.beamLat).c_str(), lonText(si.beamLonEast).c_str(), si.lac, si.lac >> 10, si.lac & 0x3FF);
         if (si.has1A) kvRow(a, "access", "%s", accessText(si.accessClasses, si.cellBarred, si.priorityAccess).c_str());
-        for (const auto& c : si.concurrent) kvRow(a, "also here", "broadcast carrier %d of satellite %d, network %03d-%02d", c.arfcn, c.satId, c.mcc, c.mnc);
+        for (const auto& c : si.concurrent) kvRow(a, N_("also here"), "broadcast carrier %d of satellite %d, network %03d-%02d", c.arfcn, c.satId, c.mcc, c.mnc);
     }
     // each satellite over the session: does it move?
     for (const auto& tk : t.satTracks) {
         const double hours = (tk.lastSec - tk.firstSec) / 3600;
-        kvRow(a, "satellite moves", "%d: broadcast position %.2f to %.2f N, %.2f to %.2f E, radius %.0f to %.0f km over %.1f h", tk.satId, tk.latMin, tk.latMax,
+        kvRow(a, N_("satellite moves"), "%d: broadcast position %.2f to %.2f N, %.2f to %.2f E, radius %.0f to %.0f km over %.1f h", tk.satId, tk.latMin, tk.latMax,
               tk.lonMin, tk.lonMax, tk.radMin, tk.radMax, hours);
         if (tk.cfo.size() >= 2) {
             std::vector<float> v;
@@ -407,15 +407,15 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
     for (const auto& bm : t.beams) {
         const auto& si = bm.si;
         if (!si.has3I) continue;
-        kvRow(a, "position reporting", "%s  [carrier %d]", tr(reportingName(si.positionReporting)), bm.arfcn);
-        kvRow(a, "phones report", "every %d min or after %d km; a position older than %d min (%d min for a call to the phone) is measured again",
+        kvRow(a, N_("position reporting"), "%s  [carrier %d]", tr(reportingName(si.positionReporting)), bm.arfcn);
+        kvRow(a, N_("phones report"), "every %d min or after %d km; a position older than %d min (%d min for a call to the phone) is measured again",
               si.gpsUpdateTimerMin, si.gpsUpdateDistKm, si.gpsPositionAgeMin, si.pageGpsPositionAgeMin);
     }
-    if (t.rejectPosTimerMin >= 0) kvRow(a, "in rejects", "every %d min or after %d km", t.rejectPosTimerMin, t.rejectPosDistKm);
+    if (t.rejectPosTimerMin >= 0) kvRow(a, N_("in rejects"), "every %d min or after %d km", t.rejectPosTimerMin, t.rejectPosDistKm);
     if (t.rejectCauses.empty() && t.positionAccepted == 0) ImGui::TextDisabled("%s", tr("no refusal or position check yet"));
     for (const auto& [k, v] : t.rejectCauses) kvRow(a, "refused", "%llu x %s", (unsigned long long)v, k.c_str());
     if (t.positionAccepted || t.regionTexts || t.redirects)
-        kvRow(a, "position checks", "%llu accepted, %llu country / region names sent (never shown), %llu redirects to another carrier",
+        kvRow(a, N_("position checks"), "%llu accepted, %llu country / region names sent (never shown), %llu redirects to another carrier",
               (unsigned long long)t.positionAccepted, (unsigned long long)t.regionTexts, (unsigned long long)t.redirects);
     ImGui::SeparatorText(tr("Signals that are not GMR-1 carriers"));
     if (t.otherSignals.empty()) ImGui::TextDisabled("%s", tr("none in the capture"));
@@ -460,7 +460,7 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
             hi = std::max(hi, pa.back()); hb = std::max(hb, bs.back());
         }
         const auto& last = t.activity[t.activity.size() - 2];
-        kvRow(a, "last minute", "%u pages (%u terminals), %u assignments, %u refusals, up to %d timeslots busy, %u alert bursts", last.pages, last.pagedTerminals,
+        kvRow(a, N_("last minute"), "%u pages (%u terminals), %u assignments, %u refusals, up to %d timeslots busy, %u alert bursts", last.pages, last.pagedTerminals,
               last.assignments, last.rejects, last.busySlots, last.alertBursts);
         ImGui::PlotLines("##thact", pa.data(), (int)pa.size(), 0, tr("pages + assignments per minute"), 0, hi * 1.1f, ImVec2(-1, 60));
         ImGui::PlotHistogram("##thbusy", bs.data(), (int)bs.size(), 0, tr("busiest timeslots per minute"), 0, hb * 1.1f, ImVec2(-1, 40));
@@ -528,7 +528,7 @@ void list(App& a) {
             ImGui::Text("%d", c.arfcn);
             ImGui::PopStyleColor();
             ImGui::TableNextColumn();
-            if (c.activeSlots > 0) ImGui::Text("%s, %d busy", tr(roleName(c.role)), c.activeSlots); else ImGui::TextUnformatted(tr(roleName(c.role)));
+            if (c.activeSlots > 0) ImGui::Text(tr("%s, %d busy"), tr(roleName(c.role)), c.activeSlots); else ImGui::TextUnformatted(tr(roleName(c.role)));
             ImGui::TableNextColumn(); ImGui::Text("%.0f", c.snrDb);
         }
         ImGui::EndTable();
@@ -558,15 +558,15 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", dect2::thurayaSummary(t).c_str());
     kvRow(a, "carriers", "%d active of %d on the grid, %zu watched", t.carriersActive, t.carriersSeen, t.carriers.size());
     if (t.state >= 2) kvRow(a, "frequency error", "%.0f Hz (%.2f ppm)", t.cfoHz, t.ppm);
-    kvRow(a, "broadcast blocks", "%llu system information (%llu by combining repeats), FCCH %llu", (unsigned long long)t.bcchBlocks,
+    kvRow(a, N_("broadcast blocks"), "%llu system information (%llu by combining repeats), FCCH %llu", (unsigned long long)t.bcchBlocks,
           (unsigned long long)t.bcchCombined, (unsigned long long)t.fcchBursts);
     if (t.gbchBlocks > 0) kvRow(a, "GPS broadcast", "%llu blocks (%llu by combining repeats)", (unsigned long long)t.gbchBlocks, (unsigned long long)t.gbchCombined);
     kvRow(a, "paging / access", "%llu pages (%llu terminals), %llu assignments, %llu rejects (%llu by combining)", (unsigned long long)t.pages,
           (unsigned long long)t.pagedTerminals, (unsigned long long)t.assignments, (unsigned long long)t.rejects, (unsigned long long)t.dc6Combined);
-    if (t.alertBursts > 0) kvRow(a, "alerts (BACH)", "%llu bursts, about %llu alerts (15 bursts each; who they are for is not read)", (unsigned long long)t.alertBursts,
+    if (t.alertBursts > 0) kvRow(a, N_("alerts (BACH)"), "%llu bursts, about %llu alerts (15 bursts each; who they are for is not read)", (unsigned long long)t.alertBursts,
                                  (unsigned long long)(t.alertBursts / 15));
     kvRow(a, "traffic", "%d busy channels; %llu voice and %llu data bursts", t.activeCalls, (unsigned long long)t.voiceBursts, (unsigned long long)t.dataBursts);
-    kvRow(a, "signalling", "%llu blocks in the clear, %llu ciphered (not decoded)", (unsigned long long)t.clearSignalling, (unsigned long long)t.cipheredBlocks);
+    kvRow(a, N_("signalling"), "%llu blocks in the clear, %llu ciphered (not decoded)", (unsigned long long)t.clearSignalling, (unsigned long long)t.cipheredBlocks);
     kvRow(a, "blocks", "%llu passed the CRC, %llu failed", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kvRow(a, "signal", "%.1f dB (broadcast carrier, Es/N0), level %.1f dB", t.snrDb, t.levelDb);
     kvRow(a, "input", "%.3f Msps", t.inputRate / 1e6);

@@ -286,10 +286,11 @@ namespace {
 void callsTab(vm::Monitor& m, const vm::Settings& s) {
     const auto calls = m.calls();
     if (calls.empty()) { ImGui::TextDisabled(tr("No call in the last %.0f s."), s.hangSec); return; }
-    if (!ImGui::BeginTable("##vmcalls", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
+    if (!ImGui::BeginTable("##vmcalls", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Talkgroup / target"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
+    ImGui::TableSetupColumn(tr("MHz"), ImGuiTableColumnFlags_WidthFixed, 72 * gUi);
     ImGui::TableSetupColumn(tr("Access"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
     ImGui::TableSetupColumn(tr("Slot"), ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
     ImGui::TableSetupColumn("s", ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
@@ -302,6 +303,7 @@ void callsTab(vm::Monitor& m, const vm::Settings& s) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextColored(e.verdict == vm::Verdict::Play ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s%s", e.priority ? "* " : "", target(e).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(source(e).c_str());
+        ImGui::TableNextColumn(); if (e.info.carrierHz > 0) ImGui::Text("%.4f", e.info.carrierHz / 1e6); else ImGui::TextUnformatted("-");
         ImGui::TableNextColumn(); ImGui::TextUnformatted(e.info.access.empty() ? "-" : e.info.access.c_str());
         ImGui::TableNextColumn(); if (e.info.slot) ImGui::Text("%d", e.info.slot); else ImGui::TextUnformatted("-");
         ImGui::TableNextColumn(); ImGui::Text("%.1f", e.seconds());
@@ -392,11 +394,12 @@ void historyTab(vm::Monitor& m, Bufs& b) {
     if (ImGui::SmallButton(tr("Clear history"))) m.clearHistory();
     const auto h = m.history(b.search, 500);
     ImGui::SameLine(); ImGui::TextDisabled(tr("%zu calls"), h.size());
-    if (!ImGui::BeginTable("##vmhist", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
+    if (!ImGui::BeginTable("##vmhist", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 64 * gUi);
     ImGui::TableSetupColumn(tr("Talkgroup / target"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
+    ImGui::TableSetupColumn(tr("MHz"), ImGuiTableColumnFlags_WidthFixed, 72 * gUi);
     ImGui::TableSetupColumn(tr("Access"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
     ImGui::TableSetupColumn("s", ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
     ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
@@ -407,6 +410,7 @@ void historyTab(vm::Monitor& m, Bufs& b) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.wallStart).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(target(e).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(source(e).c_str());
+        ImGui::TableNextColumn(); if (e.info.carrierHz > 0) ImGui::Text("%.4f", e.info.carrierHz / 1e6); else ImGui::TextUnformatted("-");
         ImGui::TableNextColumn(); ImGui::TextUnformatted(e.info.access.empty() ? "-" : e.info.access.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.1f", e.seconds());
         ImGui::TableNextColumn(); ImGui::TextColored(verdictColour(e.played ? vm::Verdict::Play : e.verdict), "%s", e.played ? (e.active ? tr("playing") : tr("played")) : vm::verdictText(e.verdict));
@@ -498,7 +502,7 @@ void conversationsTab(vm::Monitor& m) {
     static const int64_t sinces[] = {0, 3600, 6 * 3600, 24 * 3600};
     static const char* sinceNames[] = {N_("all session"), N_("last hour"), N_("last 6 hours"), N_("last 24 hours")};
     ImGui::SetNextItemWidth(200 * gUi);
-    ImGui::InputTextWithHint("##cvsearch", "search: talkgroup, ID, callsign, name, state", u.search, sizeof u.search);
+    ImGui::InputTextWithHint("##cvsearch", tr("search: talkgroup, ID, callsign, name, state"), u.search, sizeof u.search);
     ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::BeginCombo("##cvgap", tr(gapNames[u.gapIdx]))) {
         for (int i = 0; i < 5; ++i) if (ImGui::Selectable(tr(gapNames[i]), u.gapIdx == i)) u.gapIdx = i;
@@ -568,11 +572,11 @@ void conversationsTab(vm::Monitor& m) {
         ImGui::TableNextColumn(); ImGui::Text("%zu", v.calls.size());
         ImGui::TableNextColumn(); ImGui::Text("%.0f", v.talkSeconds);
         ImGui::TableNextColumn();
-        { std::string t; for (size_t i = 0; i < v.talkers.size() && i < 3; ++i) t += (i ? ", " : "") + v.talkers[i].who; if (v.talkers.size() > 3) t += " +" + std::to_string(v.talkers.size() - 3); ImGui::TextUnformatted(t.c_str()); }
+        { std::string t; for (size_t i = 0; i < v.talkers.size() && i < 3; ++i) t += (i ? ", " : "") + v.talkers[i].who; if (v.talkers.size() > 3) t += " +" + std::to_string(v.talkers.size() - 3); ImGui::TextUnformatted(tr(t.c_str())); }
         ImGui::TableNextColumn();
         if (v.avgError >= 0) ImGui::TextColored(v.avgError < 0.02f ? pal::okGreen() : v.avgError < 0.08f ? pal::warnAmber() : pal::badRed(), "%s %.1f %%", vm::signalLabel(v.avgError), v.avgError * 100.f);
         else ImGui::TextDisabled("-");
-        ImGui::TableNextColumn(); if (v.withAudio) ImGui::Text("%zu clip%s", v.withAudio, v.withAudio == 1 ? "" : "s"); else ImGui::TextDisabled("-");
+        ImGui::TableNextColumn(); if (v.withAudio) ImGui::Text(tr("%zu clip%s"), v.withAudio, v.withAudio == 1 ? "" : "s"); else ImGui::TextDisabled("-");
         if (openNode) {
             for (size_t i = 0; i < v.calls.size(); ++i) {
                 const auto& c = v.calls[v.calls.size() - 1 - i];   // newest call first inside a thread
@@ -600,10 +604,10 @@ void conversationsTab(vm::Monitor& m) {
 }
 
 bool listBox(const char* label, const char* id, char* buf, size_t n, const char* tip, float h) {
-    ImGui::TextUnformatted(label);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    ImGui::TextUnformatted(tr(label));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     const bool ch = ImGui::InputTextMultiline(id, buf, n, ImVec2(-1, h));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     return ch;
 }
 

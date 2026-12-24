@@ -43,8 +43,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 34; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.map.zoom = (int)plat::prefs().getI("dstarZoom", 9);
 }
 
@@ -55,11 +55,11 @@ std::string myOf(const dect2::DstarCall& c) {
 
 void presets(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Calling"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Calling")); flowNext(6 * gUi);
     static const struct { const char* name; double mhz; } kP[] = {{"2 m  145.375", 145.375}, {"70 cm  433.450", 433.450}};
     for (const auto& p : kP) {
         if (ImGui::Button(p.name)) tuneFreq(a, p.mhz);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Digital voice calling channel of the IARU Region 1 (Europe) band plan; repeaters have their own frequencies");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Digital voice calling channel of the IARU Region 1 (Europe) band plan; repeaters have their own frequencies"));
         flowNext(6 * gUi);
     }
     ImGui::AlignTextToFramePadding();
@@ -77,7 +77,7 @@ void nowView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to hear D-STAR"); return; }
     const dect2::DstarTelemetry& t = a.rx.dstar;
     const dect2::DstarCall& n = t.now;
-    if (n.wallTime == 0) { ImGui::TextDisabled("nothing heard yet"); return; }
+    if (n.wallTime == 0) { ImGui::TextDisabled(tr("nothing heard yet")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(n.active ? pal::okGreen() : pal::grey(0.6f), "%s  %s  ->  %s", n.active ? "ON AIR" : "last", myOf(n).c_str(), n.ur.empty() ? "?" : n.ur.c_str());
     ImGui::PopFont();
@@ -85,24 +85,24 @@ void nowView(App& a) {
     else {
         kvRow(a, "RPT1 / RPT2", "%s / %s", n.rpt1.c_str(), n.rpt2.c_str());
         kvRow(a, "flags", "%s%s", n.flags.c_str(), n.headerFromSlow ? (n.lateEntry ? " (header from the slow data, joined late)" : " (header from the slow data)") : "");
-        kvRow(a, "flag bytes 2-3", "%s", dect2::dstar::flagBytesHex(n.flag).c_str());
-        if (n.flag[0] & 0x08) { ImGui::TextDisabled("note"); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), "emergency flag set"); }
+        kvRow(a, N_("flag bytes 2-3"), "%s", dect2::dstar::flagBytesHex(n.flag).c_str());
+        if (n.flag[0] & 0x08) { ImGui::TextDisabled(tr("note")); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), tr("emergency flag set")); }
     }
     kvRow(a, "duration", "%.1f s, %u voice frames", n.durSec, n.voiceFrames);
     kvRow(a, "started", "%s%s", clockText(n.wallTime).c_str(), dect2::timefmt::sfx());
     kvRow(a, "voice", "%s", n.voice ? "playing (AMBE through mbelib)" : t.ambe ? "-" : "no mbelib: frames counted only");
     if (!n.text.empty()) kvRow(a, "message", "%s%s", n.text.c_str(), n.textBlocks == 15 ? "" : " (part)");
     if (n.hasPos) kvRow(a, "position", "%.5f, %.5f", n.lat, n.lon);
-    if (!n.gps.empty()) kvRow(a, "GPS text", "%s", n.gps.c_str());
+    if (!n.gps.empty()) kvRow(a, N_("GPS text"), "%s", n.gps.c_str());
     for (const auto& r : n.slowRaw) if (!r.empty()) kvRow(a, "slow data", "%s", r.c_str());
-    if (n.squelch >= 0) kvRow(a, "code squelch", "%d", n.squelch);
+    if (n.squelch >= 0) kvRow(a, N_("code squelch"), "%d", n.squelch);
     kvRow(a, "bit errors", "%.2f %% (header and data syncs)", n.berPct);
 }
 
 void callsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the calls"); return; }
     const auto& log = a.rx.dstar.log;
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : log) {
             char b[400];
@@ -113,8 +113,8 @@ void callsView(App& a) {
     }
     if (!ImGui::BeginTable("##dstarlog", 8 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn("RPT1");
-    ImGui::TableSetupColumn("RPT2"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("BER");
+    if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn("RPT1");
+    ImGui::TableSetupColumn("RPT2"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("BER");
     ImGui::TableHeadersRow();
     auto row = [&](const dect2::DstarCall& e, bool on) {
         ImGui::TableNextRow();
@@ -126,7 +126,7 @@ void callsView(App& a) {
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(e.rpt1.empty() ? "?" : e.rpt1.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(e.rpt2.empty() ? "?" : e.rpt2.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn();
-        if (e.flag[0] & 0x08) { ImGui::TextColored(pal::warnAmber(), "EMERGENCY"); ImGui::SameLine(); }
+        if (e.flag[0] & 0x08) { ImGui::TextColored(pal::warnAmber(), tr("EMERGENCY")); ImGui::SameLine(); }
         ImGui::TextUnformatted(e.text.c_str());
         if (e.hasPos) { ImGui::SameLine(); ImGui::TextDisabled("[pos]"); }
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
@@ -137,7 +137,7 @@ void callsView(App& a) {
     if (a.rx.dstar.now.active) row(a.rx.dstar.now, true);
     for (const auto& e : log) row(e, false);
     ImGui::EndTable();
-    if (log.empty() && !a.rx.dstar.now.active) ImGui::TextDisabled("nothing heard yet");
+    if (log.empty() && !a.rx.dstar.now.active) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void messageView(App& a) {
@@ -145,7 +145,7 @@ void messageView(App& a) {
     const auto& m = a.rx.dstar.messages;
     if (!ImGui::BeginTable("##dstarmsg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& e : m) {
         ImGui::TableNextRow();
@@ -155,7 +155,7 @@ void messageView(App& a) {
         ImGui::TableNextColumn(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(e.text.c_str()); ImGui::PopTextWrapPos();
     }
     ImGui::EndTable();
-    if (m.empty()) ImGui::TextDisabled("no messages yet");
+    if (m.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 void mapView(App& a) {
@@ -246,12 +246,12 @@ void list(App& a) {
     if (resultsClearButton("dstar")) a.engine.clearResults(35);   // also the whole-span receivers
     const auto& log = a.rx.dstar.log;
     if (!ImGui::BeginTable("##dstarl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     const auto& n = a.rx.dstar.now;
     if (n.active) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(pal::okGreen(), "%s", myOf(n).c_str()); ImGui::PopFont();
-        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), "on air");
+        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), tr("on air"));
     }
     std::vector<std::string> seen;
     for (const auto& e : log) {
@@ -273,9 +273,9 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", dect2::dstarSummary(t).c_str());
     kvRow(a, "signal", "bit SNR %.1f dB, bit sync level %.0f Hz, offset %+.0f Hz%s", t.snrDb, t.deviationHz, t.cfoHz, t.inverted ? ", spectrum mirrored" : "");
     kvRow(a, "bit errors", "%.2f %% (header before its FEC, data syncs)", t.berPct);
-    kvRow(a, "headers", "%llu good, %llu failed CRC, %llu from the slow data, %llu joined late", (unsigned long long)t.headersOk, (unsigned long long)t.headersBad,
+    kvRow(a, N_("headers"), "%llu good, %llu failed CRC, %llu from the slow data, %llu joined late", (unsigned long long)t.headersOk, (unsigned long long)t.headersBad,
           (unsigned long long)t.slowHeaders, (unsigned long long)t.lateEntries);
-    kvRow(a, "voice frames", "%llu received, %llu data syncs missed, %llu end patterns", (unsigned long long)t.voiceFrames, (unsigned long long)t.blocksBad, (unsigned long long)t.endPatterns);
+    kvRow(a, N_("voice frames"), "%llu received, %llu data syncs missed, %llu end patterns", (unsigned long long)t.voiceFrames, (unsigned long long)t.blocksBad, (unsigned long long)t.endPatterns);
     kvRow(a, "GPS", "%llu lines, %llu damaged", (unsigned long long)t.gpsLines, (unsigned long long)t.gpsBad);
     kvRow(a, "voice", "%llu AMBE frames decoded%s", (unsigned long long)t.voiceDecoded, t.ambe ? "" : " (mbelib not found: click ? for the file names and folders)");
     if (t.ambe) kvRow(a, "mbelib", "%s", t.ambePath.c_str());

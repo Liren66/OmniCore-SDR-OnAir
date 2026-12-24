@@ -5,8 +5,10 @@
 #include "dect2/mac/mac_proto.h"
 #include <mutex>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include "dect2/common/crc.h"
 #include "dect2/common/mathconst.h"
 
@@ -130,7 +132,7 @@ int unham84(uint8_t byte) {
     return tab[byte];
 }
 
-uint16_t crc16(const uint8_t* bytes, size_t n) { return (uint16_t)crc::generic(bytes, n, 16, 0x1021, 0, true, false, 0); }   // bytes LSB first into an MSB-first register
+uint16_t crc16(const uint8_t* bytes, size_t n) { return (uint16_t)crc::generic(bytes, n, 16, 0x1021, 0, true, true, 0); }   // reflected: the low byte, sent first and LSB first, starts with the highest power
 
 const std::vector<int>& interleave() {
     static const std::vector<int> p = [] {
@@ -187,103 +189,148 @@ namespace {
 // scale factor code (R2 R1 R0) of a coding / protection range (Part 3 Table 2), index = protection range 1..7, 8 = silence
 const int kScaleCode[9] = {0, 7, 6, 5, 3, 4, 2, 1, 0};
 int codingRangeOf(int code) { switch (code) { case 7: return 1; case 6: return 2; case 5: return 3; case 3: return 4; default: return 5; } }
-// the samples (1 based) that carry R2, R1, R0 of FE1 / FE2 and CIB1 / CIB2
-void sfSamples(bool stereo, int fe, int bit, int* idx) {   // 9 indices
-    for (int k = 0; k < 9; k++) {
-        if (stereo) idx[k] = 1 + 6 * k + (fe ? 1 : 0) + 2 * bit;            // R2A 1,7,..; R1A 3,9,..; R0A 5,11,..; R2B 2,8,..
-        else idx[k] = (fe ? 28 : 1) + 3 * k + bit;                          // R2n 1,4,..; R1n 2,5,..; R0n 3,6,..; FE2 from 28
-    }
+int parityOf(int v) { return __builtin_popcount((unsigned)v) & 1; }
+
+// The second-level code (16,11): five check bits over the eleven upper bits of a sample. Every column has odd weight, so an odd syndrome is one wrong
+// bit (corrected) and an even one two (concealed). The first check bits' positions 0..4; position 4 also carries the scale factor signalling.
+int level2Check(int b) {
+    auto x = [b](std::initializer_list<int> k) { int r = 0; for (int i : k) r ^= b >> i; return r & 1; };
+    return x({0, 3, 4, 6, 7, 8, 10}) | x({0, 1, 3, 5, 6, 8, 9}) << 1 | x({0, 1, 2, 4, 6, 7, 9}) << 2 | x({1, 2, 4, 5, 6, 8, 10}) << 3 | x({2, 3, 5, 6, 7, 9, 10}) << 4;
 }
-int parity6(int s10) { return __builtin_popcount((unsigned)(s10 >> 4) & 0x3F) & 1; }
+// the data bit a syndrome points at (0..10), 11 a check bit, -1 none
+int level2Bit(int syndrome) {
+    static const std::array<int8_t, 32> t = [] {
+        std::array<int8_t, 32> v; v.fill(-1);
+        for (int b = 0; b < 11; b++) v[(size_t)level2Check(1 << b)] = (int8_t)b;
+        for (int c = 0; c < 5; c++) v[(size_t)(1 << c)] = 11;
+        return v;
+    }();
+    return t[(size_t)(syndrome & 31)];
+}
+
+// How the samples of a block carry the scale factors: sample index of place k (0..26, or 0..17 in blocks of 36) of factor fe; the bits R2 R1 R0 take turns
+struct SoundLayout {
+    int n, bits, check, sfPlaces;
+    explicit SoundLayout(const SoundFormat& f) : n(f.samples()), bits(f.linear ? 14 : 10), check(f.level2 ? 5 : 1), sfPlaces(n == 36 ? 18 : 27) {}
+    int sample(bool stereo, int fe, int k) const { return stereo ? fe + 2 * k : fe * sfPlaces + k; }
+    int head(const SoundFormat& f) const { return f.linear == f.level2 ? (f.linear ? 36 : 16) : 0; }   // bits before the samples
+};
+// the eleven bits the second level protects, and the bits under the first level's parity
+int level2Data(int v, bool linear) { return linear ? v >> 3 : (v << 1) & 0x7E0; }
+int parityData(int v, bool linear) { return linear ? v >> 3 : v >> 4; }
 } // namespace
 
-void soundEncode(const int16_t* x, bool stereo, uint8_t block[90]) {
+bool SoundFormat::fromAddress(int a, SoundFormat& f) {
+    if ((a & 0x380) != 0x80) return false;
+    f.stereo = a >> 6 & 1; f.high = a >> 5 & 1; f.level2 = a >> 4 & 1; f.linear = a >> 3 & 1;
+    return true;
+}
+
+std::string SoundFormat::text() const {
+    return std::string(stereo ? "stereo" : "mono") + (high ? ", 32 kHz" : ", 16 kHz") + (linear ? ", linear 14-bit" : ", companded 14/10") + (level2 ? ", second-level protection" : ", first-level protection");
+}
+
+void soundEncode(const int16_t* x, const SoundFormat& f, uint8_t* block) {
+    const SoundLayout L(f);
     int code[2];
     for (int fe = 0; fe < 2; fe++) {
         int peak = 0;
-        for (int i = 0; i < 64; i++) {
-            const bool inGroup = stereo ? ((i & 1) == fe) : (i / 32 == fe);
-            if (inGroup) peak = std::max(peak, std::abs((int)x[i]));
-        }
-        // protection range from the peak relative to the overload 8192 (6 dB steps)
-        int pr = 1;
-        double lvl = peak > 0 ? 20 * std::log10(peak / 8192.0) : -100;
-        if (lvl < -6) pr = 2;
-        if (lvl < -12) pr = 3;
-        if (lvl < -18) pr = 4;
-        if (lvl < -24) pr = 5;
-        if (lvl < -30) pr = 6;
-        if (lvl < -36) pr = 7;
+        for (int i = 0; i < L.n; i++) if ((f.stereo ? (i & 1) : i / (L.n / 2)) == fe) peak = std::max(peak, x[i] < 0 ? ~(int)x[i] : (int)x[i]);
+        int pr = 1;                                     // the protection range: 6 dB steps below the overload of 8192
+        while (pr < 7 && peak < 4096 >> (pr - 1)) pr++;
         code[fe] = kScaleCode[pr];
     }
-    uint16_t s11[64];
-    for (int i = 0; i < 64; i++) {
-        const int fe = stereo ? (i & 1) : i / 32;
-        const int shift = 5 - codingRangeOf(code[fe]);   // range 1: drop 4 bits ... range 5: none
-        int v = x[i] >> shift;
-        v = std::max(-512, std::min(511, v));
-        const int s10 = v & 0x3FF;
-        s11[i] = (uint16_t)(s10 | parity6(s10) << 10);   // even parity over X4..X9 and P
+    int s[64];
+    const int all = (1 << L.bits) - 1;
+    for (int i = 0; i < L.n; i++) {
+        const int fe = f.stereo ? (i & 1) : i / (L.n / 2);
+        int v = x[i];
+        if (!f.linear) v = std::max(-512, std::min(511, v >> (5 - codingRangeOf(code[fe]))));   // range 1: drop 4 bits ... range 5: none
+        v &= all;
+        s[i] = v | (f.level2 ? level2Check(level2Data(v, f.linear)) : parityOf(parityData(v, f.linear))) << L.bits;
     }
-    // signal the scale factors and the control bits in the parity bits
-    for (int fe = 0; fe < 2; fe++)
-        for (int bit = 0; bit < 3; bit++) {
-            int idx[9]; sfSamples(stereo, fe, bit, idx);
-            const int r = (code[fe] >> (2 - bit)) & 1;
-            for (int k = 0; k < 9; k++) s11[idx[k] - 1] ^= (uint16_t)(r << 10);
-        }
-    // CIB1 = CIB2 = 0: parity unchanged on 55..64
-    std::memset(block, 0xFF, 2);   // 16 unallocated bits (set to 1)
-    std::memset(block + 2, 0, 88);
-    int bitPos = 16;
-    for (int i = 0; i < 64; i++)
-        for (int b = 0; b < 11; b++, bitPos++)
-            if (s11[i] >> b & 1) block[bitPos >> 3] |= (uint8_t)(1 << (bitPos & 7));
+    for (int fe = 0; fe < 2; fe++)                      // the scale factors in the last check bits; the control bits (all 0) leave the rest as they are
+        for (int k = 0; k < L.sfPlaces; k++) s[L.sample(f.stereo, fe, k)] ^= (code[fe] >> (2 - k % 3) & 1) << (L.bits + L.check - 1);
+    std::memset(block, 0, (size_t)f.blockBytes());
+    int at = L.head(f);
+    if (at == 16) std::memset(block, 0xFF, 2);          // unallocated bits: 1
+    else if (at == 36)                                  // linear with the second level: 18 reserved bits, then each scale factor three times
+        for (int k = 0; k < 18; k++) if (code[k / 9] >> (2 - k % 3) & 1) block[(18 + k) >> 3] |= (uint8_t)(1 << ((18 + k) & 7));
+    for (int i = 0; i < L.n; i++)
+        for (int b = 0; b < L.bits + L.check; b++, at++) if (s[i] >> b & 1) block[at >> 3] |= (uint8_t)(1 << (at & 7));
 }
 
-int soundDecode(const uint8_t block[90], bool stereo, int16_t* x, int range[2]) {
-    uint16_t s11[64];
-    int bitPos = 16;
-    for (int i = 0; i < 64; i++) {
-        uint16_t v = 0;
-        for (int b = 0; b < 11; b++, bitPos++) v |= (uint16_t)(((block[bitPos >> 3] >> (bitPos & 7)) & 1) << b);
-        s11[i] = v;
+int soundDecode(const uint8_t* block, const SoundFormat& f, int16_t* x, int range[2], int* corrected) {
+    const SoundLayout L(f);
+    int data[64], syn[64];
+    bool flag[64];                                      // the signalled bit, if the sample has at most one error
+    int at = L.head(f);
+    const int flip = 1 << (L.check - 1);
+    for (int i = 0; i < L.n; i++) {
+        int v = 0;
+        for (int b = 0; b < L.bits + L.check; b++, at++) v |= (block[at >> 3] >> (at & 7) & 1) << b;
+        data[i] = v & ((1 << L.bits) - 1);
+        syn[i] = v >> L.bits ^ (f.level2 ? level2Check(level2Data(data[i], f.linear)) : parityOf(parityData(data[i], f.linear)));
+        flag[i] = f.level2 ? syn[i] == flip || (syn[i] && !parityOf(syn[i])) : syn[i] != 0;
     }
-    auto sig = [&](int i) { return ((s11[i] >> 10) & 1) ^ parity6(s11[i] & 0x3FF); };   // the signalled bit (if no error)
-    int code[2];
+    int code[2], expect[64] = {};
     for (int fe = 0; fe < 2; fe++) {
+        int ones[3] = {0, 0, 0};
+        for (int k = 0; k < L.sfPlaces; k++) ones[k % 3] += flag[L.sample(f.stereo, fe, k)];
         code[fe] = 0;
-        for (int bit = 0; bit < 3; bit++) {
-            int idx[9]; sfSamples(stereo, fe, bit, idx);
-            int ones = 0;
-            for (int k = 0; k < 9; k++) ones += sig(idx[k] - 1);
-            code[fe] |= (ones >= 5 ? 1 : 0) << (2 - bit);
-        }
+        for (int b = 0; b < 3; b++) code[fe] |= (ones[b] * 6 > L.sfPlaces ? 1 : 0) << (2 - b);
+        for (int k = 0; k < L.sfPlaces; k++) expect[L.sample(f.stereo, fe, k)] = code[fe] >> (2 - k % 3) & 1;
     }
-    // the expected signalling bit of each sample, to find parity errors
-    int expect[64] = {};
-    for (int fe = 0; fe < 2; fe++)
-        for (int bit = 0; bit < 3; bit++) {
-            int idx[9]; sfSamples(stereo, fe, bit, idx);
-            for (int k = 0; k < 9; k++) expect[idx[k] - 1] = (code[fe] >> (2 - bit)) & 1;
-        }
-    int cib[2] = {0, 0};
-    for (int c = 0; c < 2; c++) { int ones = 0; for (int k = 0; k < 5; k++) ones += sig(54 + 5 * c + k); cib[c] = ones >= 3; }
-    for (int i = 54; i < 64; i++) expect[i] = cib[(i - 54) / 5];
-    int errs = 0;
+    for (int c = 0; L.n == 64 && c < 2; c++) {          // the two control bits, five samples each
+        int ones = 0;
+        for (int k = 0; k < 5; k++) ones += flag[54 + 5 * c + k];
+        for (int k = 0; k < 5; k++) expect[54 + 5 * c + k] = ones >= 3;
+    }
+    int errs = 0, fixed = 0;
     int16_t prev[2] = {0, 0};
-    for (int i = 0; i < 64; i++) {
-        const int fe = stereo ? (i & 1) : i / 32;
-        const int ch = stereo ? (i & 1) : 0;
-        const int shift = 5 - codingRangeOf(code[fe]);
-        int v = s11[i] & 0x3FF;
-        if (v & 0x200) v -= 0x400;
-        if (sig(i) != expect[i]) { errs++; x[i] = prev[ch]; continue; }
-        x[i] = (int16_t)(v * (1 << shift));
+    for (int i = 0; i < L.n; i++) {
+        const int fe = f.stereo ? (i & 1) : i / (L.n / 2), ch = f.stereo ? fe : 0;
+        const int s = syn[i] ^ (expect[i] ? flip : 0);
+        int v = data[i];
+        bool bad = s != 0;
+        if (bad && f.level2) {
+            const int b = level2Bit(s);
+            if (b == 11) bad = false;                   // a check bit
+            else if (b >= 0 && (f.linear || b >= 5)) { v ^= 1 << (f.linear ? b + 3 : b - 1); bad = false; }
+            fixed += !bad;
+        }
+        if (bad) { errs++; x[i] = prev[ch]; continue; }
+        if (v >> (L.bits - 1) & 1) v -= 1 << L.bits;
+        x[i] = (int16_t)(f.linear ? v : v * (1 << (5 - codingRangeOf(code[fe]))));
         prev[ch] = x[i];
     }
     if (range) { range[0] = codingRangeOf(code[0]); range[1] = codingRangeOf(code[1]); }
+    if (corrected) *corrected = fixed;
     return errs;
+}
+
+void soundInterpretation(const SoundFormat& f, bool scrambled, uint8_t d[kPacketBytes]) {
+    std::memset(d, 0, kPacketBytes);
+    d[0] = kPtBi1;
+    const int head[6] = {0, 1, 0, 12, 1, 10};           // one packet, 12 bytes in the last, command 1, 10 bytes of parameters
+    for (int i = 0; i < 6; i++) d[1 + i] = ham84(head[i]);
+    int w = 1 << 11 | f.level2 << 7 | !f.linear << 6 | scrambled << 5 | scrambled << 4 | f.stereo << 2 | !f.high << 1;   // the coding blocks are BC1
+    w |= parityOf(w) << 8;
+    for (int k = 0; k < 5; k++) { d[7 + 2 * k] = (uint8_t)(w >> 8); d[8 + 2 * k] = (uint8_t)w; }
+}
+
+bool soundInterpret(const uint8_t d[kPacketBytes], SoundFormat& f, bool& scrambled) {
+    if (d[0] != kPtBi1 || unham84(d[5]) != 1) return false;
+    int w = 0;
+    for (int b = 0; b < 16; b++) {                      // the word is sent five times: the majority of each bit
+        int ones = 0;
+        for (int k = 0; k < 5; k++) ones += (d[7 + 2 * k] << 8 | d[8 + 2 * k]) >> b & 1;
+        w |= (ones >= 3) << b;
+    }
+    if (parityOf(w)) return false;
+    f.level2 = w >> 7 & 1; f.linear = !(w >> 6 & 1); f.stereo = w >> 2 & 1; f.high = !(w >> 1 & 1);
+    scrambled = w >> 4 & 1;
+    return true;
 }
 
 // ---------------------------------------------------------------- service identification
@@ -354,10 +401,10 @@ std::vector<Packet> siDataGroup(int tg, int continuity, const std::vector<SiComm
     const size_t total = 8 + body.size() + 2;
     const int S = (int)((total + 87) / 88);
     const int F = (int)(total - (size_t)(S - 1) * 88);
-    const int hdr[8] = {tg & 15, continuity & 15, 0, (S >> 4) & 15, S & 15, (F >> 4) & 15, F & 15, 1};
+    const int hdr[8] = {tg & 15, continuity & 15, 15, (S >> 4) & 15, S & 15, (F >> 4) & 15, F & 15, 1};
     for (int h : hdr) g.push_back(ham84(h));
     g.insert(g.end(), body.begin(), body.end());
-    g.push_back((uint8_t)(dgs >> 8)); g.push_back((uint8_t)dgs);
+    putSi16(g, dgs);
     std::vector<Packet> pk;
     for (int s = 0; s < S; s++) {
         Packet p;
@@ -365,7 +412,7 @@ std::vector<Packet> siDataGroup(int tg, int continuity, const std::vector<SiComm
         p.data[0] = s == 0 ? kPtBc2 : kPtBc1;   // F8: first packet of a data group, C7: next
         for (int k = 0; k < 88; k++) { const size_t at = (size_t)s * 88 + k; p.data[1 + k] = at < g.size() ? g[at] : 0; }
         const uint16_t ps = crc16(p.data + 1, 88);
-        p.data[89] = (uint8_t)(ps >> 8); p.data[90] = (uint8_t)ps;
+        p.data[89] = (uint8_t)ps; p.data[90] = (uint8_t)(ps >> 8);
         pk.push_back(p);
     }
     return pk;
@@ -373,38 +420,52 @@ std::vector<Packet> siDataGroup(int tg, int continuity, const std::vector<SiComm
 
 bool SiAssembler::push(const Packet& p, int& tg, std::vector<SiCommand>& cmds) {
     const uint8_t pt = p.data[0];
-    if (pt == kPtBi1 || pt == kPtBi2) { golayPackets++; return false; }   // the Golay coded form is not decoded
-    if (pt != kPtBc1 && pt != kPtBc2) return false;
-    const uint16_t ps = crc16(p.data + 1, 88);
-    if (ps != (uint16_t)(p.data[89] << 8 | p.data[90])) { packetsBad++; if (want_) { groupsBad++; want_ = 0; } return false; }
-    if (pt == kPtBc2) {   // first packet: the data group header
+    const bool golay = pt == kPtBi1 || pt == kPtBi2;
+    if (!golay && pt != kPtBc1 && pt != kPtBc2) return false;
+    uint8_t info[88] = {};
+    if (golay) {                               // 30 words of 12 information, 11 check and one parity bit
+        golayPackets++;
+        for (int w = 0; w < 30; w++) {
+            uint8_t cw[23], in[12];
+            for (int i = 0; i < 23; i++) cw[i] = p.data[1 + 3 * w + i / 8] >> (i & 7) & 1;
+            golay23Decode(cw, in);
+            for (int i = 0; i < 12; i++) info[(12 * w + i) / 8] |= (uint8_t)(in[i] << ((12 * w + i) & 7));
+        }
+    } else {
+        if (crc16(p.data + 1, 88) != (uint16_t)(p.data[89] | p.data[90] << 8)) { packetsBad++; if (want_) { groupsBad++; want_ = 0; } return false; }
+        std::memcpy(info, p.data + 1, 88);
+    }
+    const size_t unit = golay ? 45 : 88;
+    if (pt == kPtBc2 || pt == kPtBi1) {        // first packet: the data group header
         int h[8];
-        for (int i = 0; i < 8; i++) h[i] = unham84(p.data[1 + i]);
+        for (int i = 0; i < 8; i++) h[i] = unham84(info[i]);
         bool ok = true;
         for (int v : h) ok &= v >= 0;
         if (want_) groupsBad++;
         want_ = 0;
         if (!ok) { groupsBad++; return false; }
         tg_ = h[0];
+        unit_ = unit;
         want_ = h[3] << 4 | h[4];
         last_ = h[5] << 4 | h[6];
-        if (want_ < 1 || last_ < 1 || last_ > 88) { want_ = 0; groupsBad++; return false; }
-        buf_.assign(p.data + 1, p.data + 89);
+        if (golay && want_ == 1 && last_ > 45) { want_ = (last_ + 44) / 45; last_ -= (want_ - 1) * 45; }   // hacktv gives the whole group's length here
+        if (want_ < 1 || last_ < 1 || last_ > (int)unit) { want_ = 0; groupsBad++; return false; }
+        buf_.assign(info, info + unit);
         have_ = 1;
     } else {
-        if (!want_) return false;
+        if (!want_ || unit != unit_) return false;
         if (lastCi_ >= 0 && p.ci != ((lastCi_ + 1) & 3)) { groupsBad++; want_ = 0; lastCi_ = p.ci; return false; }   // a packet was lost
-        buf_.insert(buf_.end(), p.data + 1, p.data + 89);
+        buf_.insert(buf_.end(), info, info + unit);
         have_++;
     }
     lastCi_ = p.ci;
     if (have_ < want_) return false;
-    const size_t total = (size_t)(want_ - 1) * 88 + (size_t)last_;
+    const size_t total = (size_t)(want_ - 1) * unit_ + (size_t)last_;
     want_ = 0;
     if (total < 10 || total > buf_.size()) { groupsBad++; return false; }
     const uint8_t* body = buf_.data() + 8;
     const size_t n = total - 10;
-    const uint16_t dgs = (uint16_t)(buf_[total - 2] << 8 | buf_[total - 1]);
+    const uint16_t dgs = (uint16_t)(buf_[total - 2] | buf_[total - 1] << 8);
     if (crc16(body, n) != dgs) { groupsBad++; return false; }
     cmds.clear();
     if (!siParseCommands(body, n, cmds)) { groupsBad++; return false; }
@@ -425,8 +486,15 @@ std::string siText(const std::vector<uint8_t>& f, size_t from) {
 }
 
 const char* caSystemName(int ca) {
-    if (ca == kCaEuroCrypt) return "EuroCrypt";
+    if (ca == kCaEuroCrypt || ca == kCaEuroCryptS) return "EuroCrypt";
     return "conditional access";
+}
+
+const char* languageName(int c) {
+    static const char* const n[] = {"", "Albanian", "Breton", "Catalan", "Croatian", "Welsh", "Czech", "Danish", "German", "English", "Spanish", "Esperanto", "Estonian", "Basque",
+        "Faroese", "French", "Frisian", "Irish", "Gaelic", "Galician", "Icelandic", "Italian", "Lappish", "Latin", "Latvian", "Luxembourgish", "Lithuanian", "Hungarian", "Maltese",
+        "Dutch", "Norwegian", "Occitan", "Polish", "Portuguese", "Romanian", "Romansh", "Serbian", "Slovak", "Slovene", "Finnish", "Swedish", "Turkish", "Flemish", "Walloon"};
+    return c >= 0 && c < (int)(sizeof n / sizeof *n) ? n[c] : "";
 }
 
 std::string vsamText(const Sdf& s) {
@@ -444,7 +512,7 @@ uint32_t getBits(const uint8_t*& p, int n) { uint32_t v = 0; for (int i = 0; i <
 
 void line625Encode(const Sdf& s, const Rdf rdf[5], uint8_t udt5, uint8_t out[546]) {
     uint8_t* p = out;
-    putBits(p, udt5, 5);
+    for (int i = 4; i >= 0; i--) *p++ = (uint8_t)(udt5 >> i & 1);   // the chain code bit first
     uint8_t m[94], *q = m;
     putBits(q, s.chid, 16); putBits(q, s.sdfscr, 8); putBits(q, s.mvscg, 8); putBits(q, s.cafcnt, 20);
     putBits(q, 1, 1); putBits(q, 1, 1); putBits(q, 3, 2); putBits(q, s.sift ? 1 : 0, 1);   // Rp, Fp, unallocated, SIFT
@@ -481,6 +549,35 @@ int line625Decode(const uint8_t in[546], Sdf& s, Rdf rdf[5], bool& sdfOk) {
         good++;
     }
     return good;
+}
+
+
+// ---------------------------------------------------------------- the clock
+namespace {
+constexpr uint32_t kUdtChain = 0x13E3750;   // the bit of frame i is bit i
+}
+uint8_t udtGroup(int64_t t, int halfHours, int i) {
+    const int64_t day = (t >= 0 ? t : t - 86399) / 86400;
+    const int mjd = (int)(day + 40587), sec = (int)(t - day * 86400);
+    const int hh = sec / 3600, mm = sec / 60 % 60, ss = sec % 60, off = std::abs(halfHours) | (halfHours < 0 ? 1 << 5 : 0);
+    const int d[17] = {mjd / 10000 % 10, mjd / 1000 % 10, mjd / 100 % 10, mjd / 10 % 10, mjd % 10, hh / 10, hh % 10, mm / 10, mm % 10, ss / 10, ss % 10, 0, 0, 0, 0, off >> 4 & 15, off & 15};
+    return (uint8_t)((kUdtChain >> i & 1) << 4 | (i < 17 ? d[i] : 0));
+}
+bool UdtDecoder::push(uint8_t g) {
+    std::memmove(g_, g_ + 1, 24);
+    g_[24] = g & 31;
+    if (++n_ < 25) return false;
+    for (int i = 0; i < 25; i++) if ((g_[i] >> 4) != (kUdtChain >> i & 1)) return false;
+    n_ = 0;
+    int d[17];
+    for (int i = 0; i < 17; i++) d[i] = g_[i] & 15;
+    for (int i = 0; i < 11; i++) if (d[i] > 9) return false;
+    const int mjd = d[0] * 10000 + d[1] * 1000 + d[2] * 100 + d[3] * 10 + d[4], hh = d[5] * 10 + d[6], mm = d[7] * 10 + d[8], ss = d[9] * 10 + d[10];
+    if (hh > 23 || mm > 59 || ss > 60) return false;
+    utc = ((int64_t)mjd - 40587) * 86400 + hh * 3600 + mm * 60 + ss;
+    const int off = d[15] << 4 | d[16];
+    halfHours = (off & 31) * (off >> 5 & 1 ? -1 : 1);
+    return true;
 }
 
 } // namespace mac

@@ -38,8 +38,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 32; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.can = (int)plat::prefs().getI("m17Can", -1);
     S.map.zoom = (int)plat::prefs().getI("m17Zoom", 9);
 }
@@ -53,16 +53,16 @@ std::string clock(int64_t t) {
 void codecHelp(const App& a) {
     ImGui::SameLine(0, 4 * gUi);
     if (ImGui::SmallButton("?##m17codec")) ImGui::OpenPopup("##m17codechelp");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the M17 voice needs");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("What the M17 voice needs"));
     if (ImGui::BeginPopup("##m17codechelp")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-        ImGui::TextUnformatted("M17 voice is Codec 2 (3200 or 1600 bit/s). OnAir SDR ships Codec 2 as the library libcodec2 next to the program, and decodes the voice through it: nothing to install.");
+        ImGui::TextUnformatted(tr("M17 voice is Codec 2 (3200 or 1600 bit/s). OnAir SDR ships Codec 2 as the library libcodec2 next to the program, and decodes the voice through it: nothing to install."));
         ImGui::Spacing();
         ImGui::TextDisabled("%s", dect2::m17Codec2InstallHint());
         ImGui::Spacing();
         std::string path;
-        if (dect2::m17Codec2Available(&path)) ImGui::TextColored(pal::okGreen(), "found: %s", path.c_str());
-        else ImGui::TextColored(pal::warnAmber(), "not found (this copy of OnAir SDR came without it): callsigns, text and positions are shown, without sound");
+        if (dect2::m17Codec2Available(&path)) ImGui::TextColored(pal::okGreen(), tr("found: %s"), path.c_str());
+        else ImGui::TextColored(pal::warnAmber(), tr("not found (this copy of OnAir SDR came without it): callsigns, text and positions are shown, without sound"));
         (void)a;
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
@@ -71,11 +71,11 @@ void codecHelp(const App& a) {
 
 void presets(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Calling"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Calling")); flowNext(6 * gUi);
     static const struct { const char* name; double mhz; } kP[] = {{"2 m  144.875", 144.875}, {"70 cm  433.475", 433.475}};
     for (const auto& p : kP) {
         if (ImGui::Button(p.name)) tuneFreq(a, p.mhz);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("M17 frequency suggested for IARU Region 1 (Europe) in the IARU VHF+ newsletter 92 (June 2023)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("M17 frequency suggested for IARU Region 1 (Europe) in the IARU VHF+ newsletter 92 (June 2023)"));
         flowNext(6 * gUi);
     }
     ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("CAN"); ImGui::SameLine(0, 5 * gUi);
@@ -83,7 +83,7 @@ void presets(App& a) {
     const char* items[] = {"all", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"};
     int idx = S.can + 1;
     if (ImGui::Combo("##m17can", &idx, items, 17)) { S.can = idx - 1; plat::prefs().setI("m17Can", S.can); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel access number: play only stations sending this CAN (all are still shown)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel access number: play only stations sending this CAN (all are still shown)"));
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
     const bool c2 = dect2::m17Codec2Available();
@@ -93,10 +93,10 @@ void presets(App& a) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void nowView(App& a) {
@@ -105,27 +105,27 @@ void nowView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to hear M17"); return; }
     const dect2::M17Telemetry& t = a.rx.m17;
     const dect2::M17Transmission& n = t.now;
-    if (n.wallTime == 0) { ImGui::TextDisabled("nothing heard yet"); return; }
+    if (n.wallTime == 0) { ImGui::TextDisabled(tr("nothing heard yet")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(n.active ? pal::okGreen() : pal::grey(0.6f), "%s  %s  ->  %s", n.active ? "ON AIR" : "last", n.src.empty() ? "?" : n.src.c_str(), n.dst.empty() ? "?" : n.dst.c_str());
     ImGui::PopFont();
     kvRow(a, "type", "%s%s", n.type.empty() ? "?" : n.type.c_str(), n.lsfFromLich ? " (LSF rebuilt from the LICH)" : "");
     kvRow(a, "CAN", n.can >= 0 ? "%d" : "?", n.can);
-    if (!n.enc.empty()) { ImGui::TextDisabled("encryption"); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), "encrypted (%s): not decoded", n.enc.c_str()); }
+    if (!n.enc.empty()) { ImGui::TextDisabled(tr("encryption")); kvColumn(130 * gUi); ImGui::TextColored(pal::warnAmber(), tr("encrypted (%s): not decoded"), n.enc.c_str()); }
     kvRow(a, "duration", "%.1f s, %u frames%s", n.durSec, n.frames, n.badFrames ? (" (" + std::to_string(n.badFrames) + " lost)").c_str() : "");
     kvRow(a, "started", "%s%s", clock(n.wallTime).c_str(), dect2::timefmt::sfx());
     if (!n.packet && n.enc.empty()) kvRow(a, "voice", "%s", n.voice ? "playing (Codec 2)" : t.codec2 ? "-" : "no libcodec2: frames only");
     if (!n.text.empty()) kvRow(a, n.packet ? "message" : "text", "%s", n.text.c_str());
     if (!n.data.empty()) kvRow(a, "data", "%s", n.data.c_str());
     if (n.hasGnss) kvRow(a, "position", "%.5f, %.5f", n.lat, n.lon);
-    if (!n.ext1.empty()) kvRow(a, "via", "%s%s%s", n.ext1.c_str(), n.ext2.empty() ? "" : "  reflector ", n.ext2.c_str());
+    if (!n.ext1.empty()) kvRow(a, N_("via"), "%s%s%s", n.ext1.c_str(), n.ext2.empty() ? "" : "  reflector ", n.ext2.c_str());
     kvRow(a, "bit errors", "%.2f %% corrected", n.berPct);
 }
 
 void activityView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the activity"); return; }
     const auto& log = a.rx.m17.log;
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& e : log) {
             char b[400];
@@ -137,8 +137,8 @@ void activityView(App& a) {
     }
     if (!ImGui::BeginTable("##m17log", 7 + (wideActive(a) ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    if (wideActive(a)) ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To"); ImGui::TableSetupColumn("Type");
-    ImGui::TableSetupColumn("CAN"); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+    if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Type"));
+    ImGui::TableSetupColumn("CAN"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& e : log) {
         ImGui::TableNextRow();
@@ -150,11 +150,11 @@ void activityView(App& a) {
         ImGui::TableNextColumn(); if (e.can >= 0) ImGui::Text("%d", e.can); else ImGui::TextDisabled("?");
         ImGui::TableNextColumn(); ImGui::Text("%.1f s", e.durSec);
         ImGui::TableNextColumn();
-        if (!e.enc.empty()) { ImGui::TextColored(pal::warnAmber(), "encrypted %s", e.enc.c_str()); ImGui::SameLine(); }
+        if (!e.enc.empty()) { ImGui::TextColored(pal::warnAmber(), tr("encrypted %s"), e.enc.c_str()); ImGui::SameLine(); }
         ImGui::TextUnformatted(e.text.c_str());
     }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (log.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void messageView(App& a) {
@@ -162,7 +162,7 @@ void messageView(App& a) {
     const auto& m = a.rx.m17.messages;
     if (!ImGui::BeginTable("##m17msg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& e : m) {
         ImGui::TableNextRow();
@@ -172,7 +172,7 @@ void messageView(App& a) {
         ImGui::TableNextColumn(); ImGui::PushTextWrapPos(0); ImGui::Text("%s%s", e.sms ? "" : "[META] ", e.text.c_str()); ImGui::PopTextWrapPos();
     }
     ImGui::EndTable();
-    if (m.empty()) ImGui::TextDisabled("no messages yet");
+    if (m.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 void mapView(App& a) {
@@ -270,12 +270,12 @@ void list(App& a) {
     if (resultsClearButton("m17")) a.engine.clearResults(33);   // also the whole-span receivers
     const auto& log = a.rx.m17.log;
     if (!ImGui::BeginTable("##m17l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Heard", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     const auto& n = a.rx.m17.now;
     if (n.active) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(pal::okGreen(), "%s", n.src.empty() ? "?" : n.src.c_str()); ImGui::PopFont();
-        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), "on air");
+        ImGui::TableNextColumn(); ImGui::TextColored(pal::okGreen(), tr("on air"));
     }
     std::vector<std::string> seen;
     for (const auto& e : log) {
@@ -298,7 +298,7 @@ void receiver(App& a) {
     kvRow(a, "bit errors", "%.2f %% (corrected by the decoders)", t.berPct);
     kvRow(a, "frames", "%llu decoded, %llu lost", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kvRow(a, "LSF", "%llu, %llu rebuilt from the LICH", (unsigned long long)t.lsfOk, (unsigned long long)t.lichLsf);
-    kvRow(a, "stream / packet", "%llu / %llu frames, %llu packets (%llu failed CRC), %llu BERT", (unsigned long long)t.streamFrames, (unsigned long long)t.packetFrames,
+    kvRow(a, N_("stream / packet"), "%llu / %llu frames, %llu packets (%llu failed CRC), %llu BERT", (unsigned long long)t.streamFrames, (unsigned long long)t.packetFrames,
           (unsigned long long)t.packetsOk, (unsigned long long)t.packetsBad, (unsigned long long)t.bertFrames);
     kvRow(a, "voice", "%llu Codec 2 frames%s", (unsigned long long)t.voiceFrames, t.codec2 ? "" : " (libcodec2 not found)");
     if (t.codec2) kvRow(a, "codec2", "%s", t.codec2Path.c_str());
@@ -316,7 +316,7 @@ void status(App& a) {
     lamp("On air", !on ? 0 : a.rx.m17.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::m17Summary(a.rx.m17).c_str()); ImGui::PopFont();
 }
 

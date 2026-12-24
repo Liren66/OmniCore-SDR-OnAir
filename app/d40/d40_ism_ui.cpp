@@ -19,6 +19,6 @@ void d40IsmClassifyLine(const dect2::IsmRaw& r) {
     ImGui::Text("%s: %s, %.0f / %.0f us, %d %s, %d %s (%.0f %%)", tr("Classifier"), c.coding.c_str(), c.shortUs, c.longUs, c.rows, tr("rows"), c.bitsPerRow, tr("bits per row"), c.confidence * 100);
     if (!c.flex.empty()) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Copy flex##d40ismflex")) ImGui::SetClipboardText(c.flex.c_str());
+        if (ImGui::SmallButton(tr("Copy flex##d40ismflex"))) ImGui::SetClipboardText(c.flex.c_str());
     }
 }

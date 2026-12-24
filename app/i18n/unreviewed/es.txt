@@ -1735,8 +1735,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.
 TACAN radial
 Voice codec loaded
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.
 Trunked system
 Adjacent site
 rest channel

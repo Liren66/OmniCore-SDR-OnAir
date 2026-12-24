@@ -3,6 +3,7 @@
 
 // T2-Lite and MISO signalling: the receiver must lock on a T2-Lite SISO signal, and and on a T2-Base MISO signal.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -23,8 +24,8 @@ static RxTelemetry run(int s1, double secs) {
     e.start(dev, t, fo);
     RxTelemetry rx; uint64_t seq = 0, best = 0;
     RxTelemetry last;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < secs) {
+    enginetest::SignalClock clock(e, secs);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; if (rx.l1preOk) { last = rx; best = seq; } }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

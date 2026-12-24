@@ -46,8 +46,8 @@ bool writeLive(const dect2::SondeInfo& s) {
 }
 void load() {
     Lv& l = L();
-    if (l.loaded) return;
-    l.loaded = true;
+    modeset::Load once(l.loaded);
+    if (!once) return;
     l.on = plat::prefs().getB("sondeLiveKmlOn", false);
 }
 }  // namespace

@@ -3,6 +3,8 @@
 
 package io.github.adswill.onair.ui.receiver
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,6 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.adswill.onair.Chip
 import io.github.adswill.onair.LocalPalette
 import io.github.adswill.onair.Mono
+import io.github.adswill.onair.OnAirIconButton
+import io.github.adswill.onair.OnAirIcons
 import io.github.adswill.onair.Palette
 import io.github.adswill.onair.R
 import io.github.adswill.onair.TypeScale
@@ -68,6 +72,13 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+
+/** The view's new centre (Hz) when the zoom goes from [zoom] to [newZoom] with [focalHz] staying where it is on the screen. */
+internal fun zoomAnchor(zoom: Float, newZoom: Float, centreHz: Double, spanHz: Double, anchorHz: Double, focalHz: Double): Double {
+    val (lo, hi) = viewWindow(zoom, centreHz, spanHz, anchorHz)
+    val view = centreHz + ((lo + hi) / 2.0 - 0.5) * spanHz
+    return focalHz + (view - focalHz) * zoom / newZoom
+}
 
 /** The visible part of the capture as fractions of the span, centred on [anchorHz] where the capture allows, for a zoom of 1 or more. */
 internal fun viewWindow(zoom: Float, centreHz: Double, spanHz: Double, anchorHz: Double): Pair<Float, Float> {
@@ -143,13 +154,22 @@ fun SpectrumWaterfallContent(
     val aUp = stringResource(R.string.cd_tune_up)
     val aDown = stringResource(R.string.cd_tune_down)
 
+    // the zoom buttons (#1024): the tuned frequency stays in its place on the screen, or in the middle where the view follows the dial
+    fun zoomTo(z: Float) {
+        val nz = z.coerceIn(1f, 64f)
+        val fr = frame.value
+        if (nz <= 1f) anchor = Double.NaN
+        else if (!centre && !anchor.isNaN() && fr.spanHz > 0) anchor = zoomAnchor(zoom, nz, fr.centreHz, fr.spanHz, anchor, state.value.freqMhz * 1e6)
+        zoom = nz
+    }
+
     Column(
         modifier.background(p.plate)
             .semantics {
                 contentDescription = desc
                 customActions = listOf(
-                    CustomAccessibilityAction(aZoomIn) { zoom = (zoom * 2f).coerceAtMost(64f); true },
-                    CustomAccessibilityAction(aZoomOut) { zoom = (zoom / 2f).coerceAtLeast(1f); true },
+                    CustomAccessibilityAction(aZoomIn) { zoomTo(zoom * 2f); true },
+                    CustomAccessibilityAction(aZoomOut) { zoomTo(zoom / 2f); true },
                     CustomAccessibilityAction(aUp) { val f = frame.value; if (f.spanHz > 0) tune(state.value.freqMhz + f.spanHz / zoom / 20 / 1e6); true },
                     CustomAccessibilityAction(aDown) { val f = frame.value; if (f.spanHz > 0) tune(state.value.freqMhz - f.spanHz / zoom / 20 / 1e6); true },
                 )
@@ -192,7 +212,13 @@ fun SpectrumWaterfallContent(
                 version.value                               // read in the draw phase: a new line invalidates only this draw
                 drawTraces(frame.value, state.value.freqMhz, settings.value, zoom, anchorHz(), p, trace, peak)
             }
-            if (zoom > 1.01f) Chip(String.format(Locale.US, "x%.1f", zoom), Modifier.align(Alignment.TopEnd).padding(horizontal = 4.dp), onClick = { zoom = 1f; anchor = Double.NaN })
+            Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (zoom > 1.01f) {
+                    Chip(String.format(Locale.US, "x%.1f", zoom), onClick = { zoomTo(1f) })
+                    OnAirIconButton(OnAirIcons.Minus, aZoomOut) { zoomTo(zoom / 2f) }
+                }
+                OnAirIconButton(OnAirIcons.Plus, aZoomIn, enabled = zoom < 64f) { zoomTo(zoom * 2f) }
+            }
         }
         Canvas(Modifier.fillMaxWidth().height(axisHeight).background(p.panel).graphicsLayer()) { drawAxis(place.first, place.second, zoom, anchorHz(), p, measurer, label) }
         Box(Modifier.weight(0.55f).fillMaxWidth()) {

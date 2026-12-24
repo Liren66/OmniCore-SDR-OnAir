@@ -5438,8 +5438,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	Henüz darbe çifti yok. Bir havalimanı yakınındaki ya da bir hava yolundaki bir DME işaretçisinin yanıt frekansına ayarlayın; işaretçi genellikle doğrudan görüş hattı ister, Bilinen frekanslar listesindeki kanal tablosu yardımcı olur.
 TACAN radial	TACAN radyali
 Voice codec loaded	Ses kodeği yüklendi
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2 eklentisi. Şifreli çağrılar ENC olarak gösterilir ve çözülmez.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	Kurduğunuz mbelib üzerinden AMBE+2. Şifreli çağrılar çözülmez.
 Trunked system	Trunk sistemi
 Adjacent site	Komşu site
 rest channel	dinlenme kanalı
@@ -6664,7 +6662,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	Anahtar (onaltılık)
 Reveal##keyform	Göster##keyform
 Use this key for calls with (optional)	Bu anahtarı şu çağrılarda kullan (isteğe bağlı)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	Herhangi biriyle eşleşmesi için boş bırakın. Anahtar kimliği taşıyan bir çağrı yalnızca o kimliğe sahip anahtarları kullanır.
 Key id##k	Anahtar kimliği##k
 Algorithm id (e.g. 0x84)##k	Algoritma kimliği (ör. 0x84)##k
 Talkgroup##k	Konuşma grubu##k

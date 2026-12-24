@@ -38,10 +38,10 @@ void atmosView(App& a) {
       ImGui::PopTextWrapPos(); }
     if (p.layers.empty()) { ImGui::TextDisabled("%s", tr("No aircraft has sent wind or temperature yet (needs Comm-B replies: an interrogating radar nearby).")); }
     else {
-        ImGui::Text("%d aircraft", p.aircraft);
+        ImGui::Text(tr("%d aircraft"), p.aircraft);
         if (p.hasTropo) { ImGui::SameLine(0, 18 * gUi); ImGui::Text("%s %d ft (%.0f C)", tr("tropopause"), p.tropoFt, p.tropoTempC); }
         if (p.hasFreezing) { ImGui::SameLine(0, 18 * gUi); ImGui::Text("%s %d ft", tr("freezing level"), p.freezingFt); }
-        if (p.hasJet) { ImGui::SameLine(0, 18 * gUi); ImGui::Text("%s %03.0f/%.0f kt at %d ft", tr("jet core"), p.jetFromDeg, p.jetKt, p.jetFt); }
+        if (p.hasJet) { ImGui::SameLine(0, 18 * gUi); ImGui::Text(tr("%s %03.0f/%.0f kt at %d ft"), tr("jet core"), p.jetFromDeg, p.jetKt, p.jetFt); }
     }
     const float half = ImGui::GetContentRegionAvail().y * 0.6f;
     if (!p.layers.empty() && ImGui::BeginTable("##atmos", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, half))) {

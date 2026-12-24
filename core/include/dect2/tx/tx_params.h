@@ -22,7 +22,8 @@ enum class TxPLevel { Simple, Advanced };
 // A request field a row writes (the numbers and texts of TxRequest that are not keys of TxRequest::opt). None: the row writes opt[key], or uses `set`.
 enum class TxPField {
     None, Callsign, Grid, Text, Dest, Path, File, Name, Network, Address, Lat, Lon, ToneHz, Variant, Kind, BaudIdx, ShiftIdx, Wpm, Dbm, Function,
-    Reverse, RdsPi, Slot, ColorCode, Talkgroup, BandwidthMhz, Deviation, Preemph, Logo, LoraHex
+    Reverse, RdsPi, Slot, ColorCode, Talkgroup, BandwidthMhz, Deviation, Preemph, Logo, LoraHex,
+    KeyedText                      // Text / File rows: TxRequest::texts[key], a text of its own for each row
 };
 
 struct TxParamDef {
@@ -41,6 +42,7 @@ struct TxParamDef {
     std::vector<double> values;
     double base = 0;
     const char* when = nullptr;    // shown only when another row of the table has this value: "key=v", "key=v1|v2", "key>v", "key<v", "key!=v"
+    bool multiline = false;        // Text rows: a box of several lines (KeyedText and LoraHex rows)
     bool custom = false;           // drawn by the mode's own widget in the panel (a picture source, the multiplex, a node identity ...), not by the generic rows
     bool hidden = false;           // declared (a generator reads it) but not drawn: a test hook or a value another screen sets
     bool needsAudio = false;       // only changes the signal when the audio is the microphone or a file (the test tone bypasses it)
@@ -61,6 +63,8 @@ struct TxParamCtx {
     std::string subId;             // the mode list's protocol entry ("wefax", "navtex", ...)
 };
 
+// The two letters (ISO 3166-1, small) of a country row's value; empty for "not given"
+std::string txCountryCode(int value);
 // The rows of a mode, in drawing order. The same pointer for the same mode and context.
 const std::vector<TxParamDef>& txParams(const TxModeSpec& m, const TxParamCtx& ctx);
 // A row by key, or nullptr

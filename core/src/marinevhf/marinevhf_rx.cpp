@@ -29,6 +29,9 @@ constexpr double kRate = kMarineVhfAudioRate;
 constexpr int kBlock = 480;                       // 10 ms: the squelch is decided per block
 constexpr int kLookBlocks = 3;                    // the audio runs 30 ms late, so the first syllable is not cut
 constexpr int kHangBlocks = 15;                   // the squelch stays open 150 ms after the signal went
+constexpr int kCarrierHoldBlocks = 1000;          // and through pauses of up to 10 s while the carrier itself is still there
+constexpr int kSoftBlocks = 4;                    // softly spoken: 40 ms of it, a click of a weak carrier is shorter
+constexpr double kSoftDevHz = 60.0;               // and at least this much deviation (rms, 300 to 3000 Hz)
 constexpr double kDevHz = 5000.0;                 // full scale
 constexpr double kDeemphTau = 750e-6;
 constexpr double kDeemphGain = 4.8;               // unity at about 1 kHz
@@ -63,6 +66,7 @@ struct Ctx {
     std::mutex dirMu;
     std::string recDir;
     std::atomic<int> playKey{-1};
+    std::atomic<int> feedSlot{-1};   // the slot whose blocks go to the sound card: one side of a duplex channel at a time (ChannelRx::feeds)
     std::atomic<double> spanSec{0};
     // one slot per channel and side (2k: the ship frequency, 2k+1: the coast frequency of a duplex channel): the two carriers of a duplex channel
     // are separate receivers, and sharing a slot let an idle ship carrier close the coast station's squelch flag and write silence into its audio (#614)
@@ -105,7 +109,7 @@ public:
     }
     ~ChannelRx() {
         log_.closeAll(tSec_);
-        if (ctx_ && key_ >= 0 && key_ < kMaxKeys) { ctx_->act[slot()].open = 0; ctx_->act[slot()].level = -200.f; }
+        if (ctx_ && key_ >= 0 && key_ < kMaxKeys) { ctx_->act[slot()].open = 0; ctx_->act[slot()].level = -200.f; int me = slot(); ctx_->feedSlot.compare_exchange_strong(me, -1); }
     }
     void configure(double) {}
     void bind(Ctx* c, int key, int number, char suffix, double mhz, bool coast = false) {
@@ -122,7 +126,8 @@ public:
     void feed(const cf32* x, size_t n) {
         for (size_t i = 0; i < n; i++) {
             const cf32 s = x[i];
-            pw_ += (double)std::norm(s);
+            const double p2 = (double)std::norm(s);
+            pw_ += p2; env_ += std::sqrt(p2);
             const cf32 d = s * std::conj(prev_);
             prev_ = s;
             const double f = std::atan2((double)d.imag(), (double)d.real()) * (kRate / (2 * kPi));
@@ -133,7 +138,7 @@ public:
             de_ += aDe_ * (lo - de_);
             const double a = (deemph_ ? de_ * kDeemphGain : lo) * 0.5;
             blk_[(size_t)nb_++] = (float)std::max(-1.0, std::min(1.0, a));   // a click of the discriminator (no signal) may not overload the sound card
-            if (nb_ == kBlock) { block(); nb_ = 0; pw_ = plo_ = phi_ = 0; }
+            if (nb_ == kBlock) { block(); nb_ = 0; pw_ = env_ = plo_ = phi_ = 0; }
         }
     }
 
@@ -144,17 +149,27 @@ private:
         deemph_ = ctx_ ? ctx_->deemph.load(std::memory_order_relaxed) : true;
         const double lvl = 10 * std::log10(pw_ / kBlock + 1e-20);
         const double lo = plo_ / kBlock, hi = phi_ / kBlock;
-        if (!init_) { qlo_ = lo; qhi_ = hi; init_ = true; }
-        else { qlo_ += 0.4 * (lo - qlo_); qhi_ += 0.4 * (hi - qhi_); }
+        // how unsteady the envelope is: 4 / pi - 1 = 0.27 for noise alone whatever the filter, about 1 / (2 SNR) for an FM carrier
+        const double spread = pw_ * kBlock / (env_ * env_ + 1e-30) - 1.0;
+        if (!init_) { qlo_ = lo; qhi_ = hi; qsp_ = spread; init_ = true; }
+        else { qlo_ += 0.4 * (lo - qlo_); qhi_ += 0.4 * (hi - qhi_); qsp_ += 0.4 * (spread - qsp_); }
         const double quiet = 10 * std::log10((qlo_ + 1e-7) / (qhi_ + 1e-7));
         const int sq = ctx_ ? ctx_->squelch.load(std::memory_order_relaxed) : 50;
         const double thr = -8.0 + 0.1 * std::max(0, std::min(100, sq));   // noise alone measures about -8 dB, a clean signal +5 dB
+        // quiet compares the voice band with the noise above it, so it drops in every pause of a softly spoken station however strong its carrier is:
+        // speech opens the squelch, the carrier keeps it open (#614)
+        const bool carrier = qsp_ < 0.12 - 0.0008 * std::max(0, std::min(100, sq));   // 50 %: about 8 dB in the channel
+        // An unmodulated carrier reads -19.7 dB (+-1.2 dB) whatever its strength, soft speech on it 4 to 10 dB more, far below the threshold that keeps
+        // plain noise out. The deviation has to be more than the phase noise of a strong carrier too.
+        const double soft = -15.5 + 0.1 * (std::max(0, std::min(100, sq)) - 50);
+        const bool voiced = carrier && qlo_ > kSoftDevHz * kSoftDevHz / (kDevHz * kDevHz);
         bool rose = false;
         if (!open_) {
-            if (quiet > thr) { if (++above_ >= 2) { open_ = true; rose = true; hang_ = kHangBlocks; } }
+            if (quiet > thr || (voiced && quiet > soft)) { if (++above_ >= (quiet > thr ? 2 : kSoftBlocks)) { open_ = true; rose = true; hang_ = kHangBlocks; hold_ = kCarrierHoldBlocks; } }
             else above_ = 0;
         } else {
-            if (quiet > thr - 2) hang_ = kHangBlocks;
+            if (quiet > thr - 2 || (voiced && quiet > soft - 1.5)) { hang_ = kHangBlocks; hold_ = kCarrierHoldBlocks; }
+            else if (carrier && --hold_ > 0) hang_ = kHangBlocks;
             else if (--hang_ <= 0) { open_ = false; above_ = 0; }
         }
         blocks_++;
@@ -184,13 +199,24 @@ private:
         }
     }
 
+    // Whether this block goes to the sound card. The two sides of a duplex channel are two receivers with one sound stream: blocks of both would
+    // interleave, so the side that opened last owns the stream, and it goes on writing its silence after it closed: a stream that stops at every
+    // pause runs the sound card dry, and it then waits for a full buffer again (#614).
+    bool feeds(bool gate) {
+        int own = ctx_->feedSlot.load(std::memory_order_relaxed);
+        if (own == slot()) return true;
+        const bool mine = own >= 0 && own / 2 == key_;   // the other side of this channel owns it
+        if (!gate) return !mine && !coast_;               // nobody was heard yet: the ship side's silence starts the stream
+        if (mine && ctx_->act[own].open.load(std::memory_order_relaxed)) return false;
+        return ctx_->feedSlot.compare_exchange_strong(own, slot());
+    }
+
     void emit(const Blk& b) {
         static const std::array<float, kBlock> zeros{};
         const float* p = b.gate ? b.a.data() : zeros.data();
         if (ctx_) {
             if (ctx_->tap && number_) ctx_->tap(number_, suffix_, p, kBlock);
-            // the open side of a duplex channel alone feeds the sound card: the other side's silence would interleave with the speech
-            if (key_ >= 0 && ctx_->audio && ctx_->playKey.load(std::memory_order_relaxed) == key_ && (b.gate || (!coast_ && !ctx_->act[2 * key_ + 1].open.load(std::memory_order_relaxed)))) ctx_->audio(key_, p, kBlock);
+            if (key_ >= 0 && ctx_->audio && ctx_->playKey.load(std::memory_order_relaxed) == key_ && feeds(b.gate)) ctx_->audio(key_, p, kBlock);
         }
         if (callActive_) {
             if (b.gate && !recStarted_) recStarted_ = true;
@@ -240,9 +266,9 @@ private:
     cf32 prev_{1.f, 0.f};
     std::array<float, kBlock> blk_{};
     int nb_ = 0;
-    double pw_ = 0, plo_ = 0, phi_ = 0, qlo_ = 0, qhi_ = 0;
+    double pw_ = 0, env_ = 0, plo_ = 0, phi_ = 0, qlo_ = 0, qhi_ = 0, qsp_ = 0;
     bool init_ = false, open_ = false;
-    int above_ = 0, hang_ = 0;
+    int above_ = 0, hang_ = 0, hold_ = 0;
     uint64_t blocks_ = 0;
     double tSec_ = 0, callSpan_ = 0;
     bool callActive_ = false, recStarted_ = false;

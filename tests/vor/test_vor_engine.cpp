@@ -4,6 +4,7 @@
 // VOR / ILS through the engine (setStandard(32)): the synthetic source plays a Doppler VOR on radial 123.4, the VOR entry measures it
 // and reports through latestRx(); then the ILS entry on a localizer channel reads the DDM; a retune keeps the report numbers growing.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/vor/vor_rx.h"
 #include <chrono>
 #include <cmath>
@@ -15,8 +16,8 @@ using namespace dect2;
 static RxTelemetry runFor(Engine& e, double secs, int& reports, int& wrong) {
     RxTelemetry rx;
     uint64_t seq = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < secs) {
+    enginetest::SignalClock clock(e, secs);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; reports++; if (rx.standard != 31) wrong++; }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

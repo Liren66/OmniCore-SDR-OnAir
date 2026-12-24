@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// MAC television test signal (D2-MAC/packet or D-MAC/packet over FM, as a satellite sends it). Nothing is transmitted: the samples only
-// exist in memory or in a file.
+// MAC television signal (D2-MAC/packet or D-MAC/packet over FM, as a satellite sends it): the test signal of the receiver and what the
+// transmitter sends.
 //
-// A loop of frames (two by default, 80 ms) is built once: the analog TV test card as time-compressed components (3:2 luminance, 3:1 colour
+// The test signal is a loop of frames (two by default, 80 ms) built once: the analog TV test card as time-compressed components (3:2 luminance, 3:1 colour
 // difference on alternate lines), the duobinary data bursts with the packet multiplex (companded 32 kHz mono sound with a tone, the service
 // identification with the channel name, dummy packets, ECM packets when scrambled), line 624 references and line 625 (frame sync, SDF with
 // the aspect and scrambling flags, RDF). Pre-emphasis, 25 Hz energy dispersal, FM at 13.5 MHz/V on a 40.5 Msps grid, then the radio's
@@ -12,11 +12,15 @@
 // Scrambled: the vision by single-cut line rotation (random cut points), the sound block by a pseudo-random sequence, and the service
 // marked as under EuroCrypt conditional access (VSAM, ACCM): a receiver can only detect it.
 //
+// With a live picture or sound, teletext, a clock or another sound format than the usual one the signal is made frame by frame instead, without end.
+//
 // SynthConfig (makeMacSynth): snrDb (carrier to noise in 27 MHz), cfoHz; modeOpt[0] 0 D2-MAC / 1 D-MAC, [1] scrambled, [2] 16:9,
 // [3] picture (0 test card, 1 colour bars, 2 grey ramp); modeVal[0] tone Hz (0: 1000).
 #pragma once
 #include "dect2/engine/mode_synth.h"
+#include "dect2/mac/mac_proto.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,12 +38,26 @@ struct MacGenConfig {
     int pattern = 0;              // test card, colour bars, grey ramp
     std::string name = "ONAIR TV", network = "ONAIR SATELLITE", country = "LITHUANIA";
     double toneHz = 1000, toneDbfs = -10;
+    bool toneLeftOnly = false;    // stereo: the right channel is silent (tests)
     bool preEmphasis = true, dispersal = true;
     bool invert = false;          // spectrum inversion (the radio's I and Q swapped)
     double radioBwHz = 0;         // the radio's filter after FM (0: 0.96 x rate, up to 36 MHz)
     int loopFrames = 2;
     uint16_t chid = 0x1A2B;
     uint32_t seed = 1;
+    // ---- what a transmission carries
+    mac::SoundFormat sound;       // the usual one: mono, 32 kHz, companded, first level of protection
+    int language = 9;             // of the sound, EBU code (9: English)
+    std::function<bool(double t, int w, int h, float* y, float* u, float* v)> pullVideo;   // as AtvGenConfig::pullVideo: a camera or a file; false or empty: the test picture
+    std::function<double()> pullAspect;                        // the live picture's width / height
+    std::function<int(float* stereo, int frames)> pullAudio;   // 48 kHz stereo; empty: the tone
+    bool autoWide = false;        // 16:9 when the live picture is wide, else as `wide` says
+    bool fit = false;             // the picture is fitted into the frame without distortion (bars), not stretched
+    bool teletext = false;        // on lines 7 to 22 and 320 to 334
+    std::string text;             // of the teletext pages; empty: a test page
+    double clockUtc = -1;         // the time at the start, Unix; < 0: no clock
+    double clockOffset = 0;       // local time against UTC, seconds
+    bool stream = false;          // frame by frame even when a loop would do (tests)
 };
 
 class MacGenerator {
@@ -52,12 +70,13 @@ public:
     void referenceFrame(int k, std::vector<uint8_t>& rgba) const;
     int loopFrames() const;
     static double noiseSigma(const MacGenConfig& c);   // complex rms of the noise at the output rate
-    static constexpr int kSoundAddress = 224, kEcmAddress = 346;
+    static constexpr int kEcmAddress = 346;   // the sound: SoundFormat::address()
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;
 };
 
+std::unique_ptr<ModeSynth> makeMacTxSynth(const MacGenConfig& c);   // null below 8 Msps
 std::unique_ptr<ModeSynth> makeMacSynth(const SynthConfig& cfg, double sampleRate);
 
 } // namespace dect2

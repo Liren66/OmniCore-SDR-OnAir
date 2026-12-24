@@ -66,6 +66,7 @@ struct DmrSlot {
     bool inCall = false;
     int callKind = 0;            // as DmrCall::kind
     uint32_t src = 0, dst = 0;
+    const char* keyNote = "";    // why this encrypted call is not decrypted (a fixed text, for tr()); empty: it is, or it is clear
     int voiceFrames = 0;         // of the current call
     float rmsErr = 0;            // eye quality: rms distance of the symbols from their level, in units of the level spacing (0.25 is poor, 0.1 good)
     float ber = 0;               // bit error rate estimated from what the codes repaired

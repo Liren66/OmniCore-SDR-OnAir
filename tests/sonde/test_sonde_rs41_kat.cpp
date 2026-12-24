@@ -130,6 +130,37 @@ int main() {
             CHECK(out[0].hasPos && std::fabs(out[0].altM - 28410.0) < 1.0, "alt");
         }
     }
+    // temperature, pressure and humidity of the same counts and calibration as rs1729's own get_T, get_P, Ph and get_RH2adv (rs41mod.c of
+    // 2026-12-09, compiled as they are, a made-up calibration that uses every term). Three humidities each: pressure from the height, pressure
+    // measured, pressure not known.
+    {
+        uint8_t cal[kRs41CalFrames * 16] = {};
+        auto put = [&](int at, float v) { std::memcpy(cal + at, &v, 4); };
+        const float co[3] = {-243.911f, 0.187654f, 8.2e-06f}, ca1[3] = {1.279928f, -0.063965f, 0.0038336f}, ca2[3] = {1.303041f, -0.071f, 0.0021f};
+        put(61, 750.f); put(65, 1100.f); put(69, 0.f); put(73, 47.f); put(117, 45.9068f); put(121, 4.81316f);
+        for (int i = 0; i < 3; i++) { put(77 + 4 * i, co[i]); put(89 + 4 * i, ca1[i]); put(293 + 4 * i, co[i]); put(305 + 4 * i, ca2[i]); put(678 + 4 * i, (float)(0.21 / (i + 1))); }
+        for (int j = 0; j < 7; j++) for (int k = 0; k < 6; k++)
+            put(125 + 4 * (6 * j + k), (float)((j == 0 ? -0.4 : j == 1 ? 118.0 : -9.0 / j) * (k == 0 ? 1.0 : 0.13 * (k % 2 ? 1 : -1) / k)));
+        for (int j = 0; j < 12; j++) put(698 + 4 * j, (float)(0.35 * (j % 3 ? 0.4 : 1.0) / (j / 4 + 1)));
+        const float cp[18] = {-180, 420, 1.5f, -0.02f, 0.001f, 0.0001f, 1.02f, 0.05f, -0.01f, 0.002f, 0.0003f, 0.001f, 0.0002f, -0.0001f, 0.00005f, 0.00002f, 0.00001f, -0.000005f};
+        for (int j = 0; j < 18; j++) put(606 + 4 * j, cp[j]);
+        struct Row { uint32_t t, h, th, p; int tp; double alt, T, P, rhAlt, rhP, rhNone; };
+        const Row rows[] = {
+            {147000, 533500, 146800, 515000, 1234, 5000, -34.7575, 149.7970, 37.2732, 41.2396, 34.1379},
+            {137000, 532000, 137500, 880000, -2500, 16000, -49.9053, -52.2132, 27.2946, 17.6358, 17.6358},   // no valid pressure
+            {152500, 534500, 152600, 362000, 2210, 300, -26.3880, 769.5459, 46.6317, 48.4863, 47.3313},
+            {134500, 531000, 136000, 611000, -4075, 33500, -53.6783, 51.7696, 18.0883, 17.4124, 4.5664},
+            {165000, 536000, 165300, 341000, 3000, 24000, -7.2657, 1100.6503, 74.7707, 63.6967, 65.4544}};
+        for (const Row& r : rows) {
+            const uint32_t m[12] = {r.t, 132630, 193349, r.h, 464547, 532098, r.th, 132630, 193349, r.p, 280000, 460000};
+            const Rs41Ptu a = rs41Ptu(cal, m, r.tp, true, false, r.alt), b = rs41Ptu(cal, m, r.tp, true, true, r.alt), c = rs41Ptu(cal, m, r.tp, true, false, NAN);
+            CHECK(a.hasTemp && std::fabs(a.tempC - r.T) < 0.005, "temperature %.4f, rs1729 %.4f", a.tempC, r.T);
+            CHECK(!a.hasPressure && b.hasPressure == (r.P > 0) && (!b.hasPressure || std::fabs(b.pressureHpa - r.P) < 0.02), "pressure %.4f, rs1729 %.4f", b.pressureHpa, r.P);
+            CHECK(a.hasHumidity && std::fabs(a.humidity - r.rhAlt) < 0.02, "humidity with the pressure of the height %.4f, rs1729 %.4f", a.humidity, r.rhAlt);
+            CHECK(b.hasHumidity && std::fabs(b.humidity - r.rhP) < 0.02, "humidity with the measured pressure %.4f, rs1729 %.4f", b.humidity, r.rhP);
+            CHECK(c.hasHumidity && std::fabs(c.humidity - r.rhNone) < 0.02, "humidity without a pressure %.4f, rs1729 %.4f", c.humidity, r.rhNone);
+        }
+    }
     if (fails) return 1;
     printf("ok\n");
     return 0;

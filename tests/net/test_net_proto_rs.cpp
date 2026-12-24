@@ -447,5 +447,6 @@ int main() {
     radiosFamily(iters);
     abiMisuse();
     if (abiFails) return 1;
-    return golden::check("net_proto_rs", dig, 0xfcbb7b851760e7dcull, !getenv("ONAIR_DIFF_ITERS"));
+    // recorded again for 5.6: the list of network radios keeps the token of an OnAir server and of a shared rtl_tcp; nothing else differs
+    return golden::check("net_proto_rs", dig, 0x8beba293d1e444c7ull, !getenv("ONAIR_DIFF_ITERS"));
 }

@@ -24,8 +24,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 909; }   // the active standard of MUSE (engine standard 910 minus one)
 
 void kv(const App& a, const char* k, const std::string& v, float col = 130) {
-    ImGui::TextDisabled("%s", k); kvColumn(col * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(col * gUi);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 std::string fmt(const char* f, double v) { char b[64]; snprintf(b, sizeof b, f, v); return b; }
 std::string num(unsigned long long n) { return std::to_string(n); }
@@ -93,9 +93,9 @@ void tab(App& a) {
     {
         ImGui::PushFont(a.mono, 0);
         const std::string cap = caption(a), shown = ellipsize(cap, std::max(40 * gUi, W - 12 * gUi));
-        ImGui::TextUnformatted(shown.c_str());
+        ImGui::TextUnformatted(tr(shown.c_str()));
         ImGui::PopFont();
-        if (shown != cap && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cap.c_str());
+        if (shown != cap && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(cap.c_str()));
     }
     const float rest = ImGui::GetContentRegionAvail().y;
     const bool side = W - rest * 16.f / 9.f > 260 * gUi;
@@ -104,11 +104,11 @@ void tab(App& a) {
         picture(a, ImVec2(W - sw - 8 * gUi, rest));
         ImGui::SameLine(0, 8 * gUi);
         ImGui::BeginGroup();
-        ImGui::TextDisabled("Lock");
+        ImGui::TextDisabled(tr("Lock"));
         kv(a, "state", !on ? "-" : t.state == 2 ? "frame lock" : t.state == 1 ? "line sync" : "searching", 96);
         kv(a, "lines", on ? num(t.lines) : "-", 96);
         kv(a, "frames", on ? num(t.frames) : "-", 96);
-        kv(a, "sync error", on && t.state ? fmt("%+.0f ppm", t.lineErrPpm) : "-", 96);
+        kv(a, N_("sync error"), on && t.state ? fmt("%+.0f ppm", t.lineErrPpm) : "-", 96);
         ImGui::EndGroup();
     } else {
         picture(a, ImVec2(W, rest));
@@ -128,8 +128,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     if (!on) { ro("State", run ? "starting" : "stopped"); return; }
@@ -155,28 +155,28 @@ void receiver(App& a) {
     ImGui::BeginChild("##muse_kv", ImVec2(0, 0));
     if (ImGui::BeginTable("##musekv", 2, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextColumn();
-        ImGui::TextDisabled("Signal");
+        ImGui::TextDisabled(tr("Signal"));
         kv(a, "state", t.state == 2 ? "frame lock, decoding" : t.state == 1 ? "line sync" : "searching");
-        kv(a, "picture quality", fmt("%.1f", t.snrDb));
-        kv(a, "data valid", t.dataValid ? "yes" : "no");
+        kv(a, N_("picture quality"), fmt("%.1f", t.snrDb));
+        kv(a, N_("data valid"), t.dataValid ? "yes" : "no");
         kv(a, "input", fmt("%.3f Msps", t.inputRate / 1e6));
         kv(a, "offset", fmt("%+.1f kHz", t.cfoHz / 1e3));
         ImGui::Spacing();
-        ImGui::TextDisabled("Sync");
+        ImGui::TextDisabled(tr("Sync"));
         kv(a, "line sync", fmt("%.0f %%", t.syncQuality * 100));
         snprintf(b, sizeof b, "%+.1f ppm", t.lineErrPpm); kv(a, "sync error", t.state ? b : "-");
-        snprintf(b, sizeof b, "%llu of %llu", (unsigned long long)t.missed, (unsigned long long)t.lines); kv(a, "missed lines", b);
-        kv(a, "locks", num(t.locks));
-        kv(a, "re-anchors", num(t.reanchors));
+        snprintf(b, sizeof b, "%llu of %llu", (unsigned long long)t.missed, (unsigned long long)t.lines); kv(a, N_("missed lines"), b);
+        kv(a, N_("locks"), num(t.locks));
+        kv(a, N_("re-anchors"), num(t.reanchors));
 
         ImGui::TableNextColumn();
-        ImGui::TextDisabled("Frames");
+        ImGui::TextDisabled(tr("Frames"));
         kv(a, "frames", num(t.frames));
         snprintf(b, sizeof b, "%llu ok, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad); kv(a, "decoded", b);
-        kv(a, "levels", t.levelsOk ? "ok" : "not found");
-        kv(a, "frame pulse", t.pulseOk ? "ok" : "not found");
+        kv(a, N_("levels"), t.levelsOk ? "ok" : "not found");
+        kv(a, N_("frame pulse"), t.pulseOk ? "ok" : "not found");
         kv(a, "sound", t.audioMode == 0 ? "none" : fmt("%.0f kHz", t.audioRate / 1e3) + ", " + std::to_string(t.audioChannels) + " ch (mode " + (t.audioMode == 1 ? "A" : "B") + "), " + num(t.audioErrors) + " errors");
-        kv(a, "field motion", t.fieldMotion < 0 ? "-" : std::to_string(t.fieldMotion));
+        kv(a, N_("field motion"), t.fieldMotion < 0 ? "-" : std::to_string(t.fieldMotion));
         ImGui::EndTable();
     }
     ImGui::EndChild();
@@ -185,14 +185,14 @@ void receiver(App& a) {
 void list(App& a) {
     const dect2::MuseTelemetry& t = a.rx.muse;
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see the picture"); ImGui::PopTextWrapPos(); return; }
-    if (t.state == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("searching for MUSE line sync"); ImGui::PopTextWrapPos(); return; }
+    if (t.state == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("searching for MUSE line sync")); ImGui::PopTextWrapPos(); return; }
     kv(a, "system", "MUSE Hi-Vision", 90);
     kv(a, "aspect", "16:9", 90);
     kv(a, "lines", num(t.lines), 90);
     kv(a, "frames", num(t.frames), 90);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Tune the centre of the FM channel (about 32 Msps). The picture and the digital sound are decoded.");
+    ImGui::TextDisabled(tr("Tune the centre of the FM channel (about 32 Msps). The picture and the digital sound are decoded."));
     ImGui::PopTextWrapPos();
 }
 

@@ -530,6 +530,10 @@ bool readM4a(const std::string& path, std::vector<uint8_t>& asc, std::vector<std
 }
 } // namespace
 
+bool drmDecodeSoundFile(const std::string& path, int channels, double maxSeconds, std::vector<float>& out, std::string& err) {
+    return decodeFile(path, channels == 2 ? 2 : 1, maxSeconds, out, err);
+}
+
 std::unique_ptr<DrmAudioSource> makeDrmXheLiveSource(DrmTxConfig& tc, std::function<int(float*, int)> pull48k, int preset, int channels, std::string& err) {
     ExhaleApi api;
     { std::lock_guard<std::mutex> lk(gMu); scanLocked(); api = gApi; }

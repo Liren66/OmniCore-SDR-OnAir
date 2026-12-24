@@ -15,8 +15,8 @@ State S;
 
 // Loads the saved band, domain and hop settings once.
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.hop = plat::prefs().getB("wifiHop", false);
     S.band = std::max(0, std::min(2, (int)plat::prefs().getI("wifiBand", 0)));
     S.domain = std::max(0, std::min(dect2::wifi::kDomains - 1, (int)plat::prefs().getI("wifiDomain", 0)));

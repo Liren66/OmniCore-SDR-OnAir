@@ -66,7 +66,7 @@ void airportView(App& a) {
     ImGui::TableHeadersRow();
     for (auto it = v.rbegin(); it != v.rend(); ++it) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); { const time_t t = (time_t)it->utc; struct tm l = *localtime(&t); char b[16]; std::strftime(b, sizeof b, "%H:%M", &l); ImGui::TextUnformatted(b); }
+        ImGui::TableNextColumn(); { const time_t t = (time_t)it->utc; struct tm l = *localtime(&t); char b[16]; std::strftime(b, sizeof b, "%H:%M", &l); ImGui::TextUnformatted(tr(b)); }
         ImGui::TableNextColumn(); ImGui::TextColored(it->landing ? kGood : kWarn, "%s", it->landing ? tr("landed") : tr("took off"));
         ImGui::TableNextColumn(); ImGui::TextUnformatted(it->callsign.empty() ? "-" : it->callsign.c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(it->registration.empty() ? "-" : it->registration.c_str());

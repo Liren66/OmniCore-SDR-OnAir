@@ -77,11 +77,11 @@ fun ModePickerScreen(vm: ReceiverViewModel, onPicked: () -> Unit, modifier: Modi
     val s by vm.viewSettings.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
     ModePickerContent(
-        selected = st.modeIndex, favourites = ui.favourites, hidden = ui.hidden, hideUnused = ui.hideUnused, onlyCapable = ui.onlyCapable,
+        selected = st.modeIndex, favourites = ui.favourites, hidden = ui.hidden, hideUnused = ui.hideUnused, onlyCapable = ui.onlyCapable, openGroups = ui.openGroups,
         needsWide = { m -> st.needsWideRadio(m, s.source) }, minRateMsps = { m -> (st.tuningFor(m)?.minRate ?: 0.0) / 1e6 },
         heavy = { m -> (st.tuningFor(m)?.rate ?: 0.0) >= HEAVY_RATE_HZ },
         onPick = { vm.pickMode(it); onPicked() }, onFavourite = vm::toggleFavourite, onHide = vm::setHidden,
-        onHideUnused = vm::setHideUnused, onOnlyCapable = vm::setOnlyCapable, modifier = modifier,
+        onHideUnused = vm::setHideUnused, onOnlyCapable = vm::setOnlyCapable, onGroupOpen = vm::setGroupOpen, modifier = modifier,
     )
 }
 
@@ -90,6 +90,7 @@ fun ModePickerContent(
     selected: Int, favourites: Set<Int>, hidden: Set<Int>, hideUnused: Boolean, onlyCapable: Boolean,
     needsWide: (ModeDef) -> Boolean, minRateMsps: (ModeDef) -> Double, heavy: (ModeDef) -> Boolean = { false },
     onPick: (Int) -> Unit, onFavourite: (Int) -> Unit, onHide: (Int, Boolean) -> Unit, onHideUnused: (Boolean) -> Unit, onOnlyCapable: (Boolean) -> Unit,
+    openGroups: Set<Int> = setOf(-1), onGroupOpen: (Int, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -97,9 +98,10 @@ fun ModePickerContent(
     val blurbs = stringArrayResource(R.array.mode_subs).toList()
     val keys = stringArrayResource(R.array.mode_keys).toList()
     var query by rememberSaveable { mutableStateOf("") }
-    var collapsed by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    var closedHere by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    val collapsed = ModeFilter.collapsed(Modes.GROUPS, openGroups, Modes.all.getOrNull(selected)?.group, closedHere.toSet())
     var menu by remember { mutableStateOf(false) }
-    val filter = PickerFilter(query, favourites, hidden, hideUnused, onlyCapable, collapsed.toSet())
+    val filter = PickerFilter(query, favourites, hidden, hideUnused, onlyCapable, collapsed)
     // ~120 modes: cheap enough to filter on every recomposition (which happens on typing and on a mode or source change, not per frame)
     val searchText = blurbs.mapIndexed { i, b -> b + " " + keys.getOrElse(i) { "" } }
     val rows = ModeFilter.rows(Modes.shown, Modes.GROUPS, names, searchText, filter, selected) { !needsWide(it) }
@@ -122,7 +124,11 @@ fun ModePickerContent(
         LazyColumn(Modifier.fillMaxSize()) {
             items(rows, key = { it.key }, contentType = { it is PickerRow.Header }) { row ->
                 when (row) {
-                    is PickerRow.Header -> GroupRow(row) { collapsed = if (row.group in collapsed) collapsed - row.group else collapsed + row.group }
+                    is PickerRow.Header -> GroupRow(row) {
+                        val open = row.group in collapsed
+                        closedHere = if (open) closedHere - row.group else closedHere + row.group
+                        onGroupOpen(row.group, open)
+                    }
                     is PickerRow.Mode -> {
                         val i = row.def.index
                         val wide = needsWide(row.def); val slow = heavy(row.def)

@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstdio>
 #include "dect2/common/mathconst.h"
+#include "dect2/common/threadpool.h"
 
 namespace dect2 {
 
@@ -33,7 +34,6 @@ constexpr int kFft = 2048, kHop = 1024;
 constexpr double kBinHz = kFs / kFft;
 constexpr int kBinLo = 77, kBinHi = 844;   // 300 .. 3300 Hz
 constexpr double kLockRatio = 251.0, kKeepRatio = 100.0;
-constexpr double kBauds[3] = {45.45, 50.0, 75.0};
 constexpr int kBaudIdx[3] = {0, 1, 2};
 constexpr int kShiftN = 5;
 constexpr int kShiftIdx[kShiftN] = {0, 1, 2, 3, 4};      // 170, 200, 425, 450, 850 Hz (kRttyShiftTable; 450 Hz is the weather RTTY of DWD, #506)
@@ -45,8 +45,7 @@ constexpr double kRttyStep = 2150.0;         // channel spacing: a pair of 850 H
 struct Track {
     double lo = 0;
     int shiftSel = 0;
-    std::vector<std::unique_ptr<HfdigRtty>> dec;     // 3 bauds x 2 polarities until resolved
-    std::vector<std::pair<int, bool>> cfg;           // baud index, reverse
+    std::unique_ptr<RttyPairDecoder> dec;            // 3 bauds x 2 polarities until resolved
     int best = -1;                                   // the settled decoder
     double age = 0;                                  // audio seconds
     int weak = 0;
@@ -72,8 +71,7 @@ public:
             if (++ringPos_ >= kFft) ringPos_ = 0;
             if (++since_ >= kHop) { since_ = 0; frame(); }
         }
-        for (Track& t : tracks_)
-            for (auto& d : t.dec) if (d) d->feedAudio(x, n);
+        for (Track& t : tracks_) t.dec->feedAudio(x, n);
         sec_ += (double)n / kFs;
         for (Track& t : tracks_) { t.age += (double)n / kFs; }
         resolve();
@@ -82,7 +80,7 @@ public:
         for (const Track& t : tracks_) out.push_back(make(t, centre, true));
         for (const RttyWideSignal& s : gone_) { RttyWideSignal g = s; g.lowHz += centre; out.push_back(std::move(g)); }
     }
-    void clearText() { gone_.clear(); for (Track& t : tracks_) for (auto& d : t.dec) if (d) d->clearText(); }
+    void clearText() { gone_.clear(); for (Track& t : tracks_) t.dec->clearText(); }
 private:
     Fft fft_;
     std::vector<float> win_, ring_, pw_;
@@ -109,23 +107,19 @@ private:
         s.lowHz = t.lo + centre; s.shiftHz = kShiftHz[t.shiftSel]; s.active = active;
         s.resolved = t.best >= 0;
         const int bi = t.best >= 0 ? t.best : bestGuess(t);
-        if (bi >= 0 && bi < (int)t.dec.size() && t.dec[(size_t)bi]) {
-            HfdigRttyTelemetry rt;
-            t.dec[(size_t)bi]->telemetry(rt);
-            s.baud = rt.baud; s.reverse = rt.reverse; s.chars = rt.chars; s.framingErrors = rt.framingErrors; s.text = rt.text;
-            s.quality = rt.quality;
+        if (bi >= 0) {
+            const RttyPairDecoder& d = *t.dec;
+            s.baud = d.baud(bi); s.reverse = (bi & 1) != 0; s.chars = d.chars(bi); s.framingErrors = d.framingErrors(bi); s.text = d.text(bi);
+            s.quality = d.quality(bi);
         }
         s.lastSec = t.lastSec;
         return s;
     }
-    static double score(const HfdigRttyTelemetry& r) { return (double)r.chars - 4.0 * (double)r.framingErrors; }
+    static double score(const RttyPairDecoder& d, int i) { return (double)d.chars(i) - 4.0 * (double)d.framingErrors(i); }
     int bestGuess(const Track& t) const {
         int bi = -1; double bs = -1e9;
-        for (size_t i = 0; i < t.dec.size(); i++) {
-            if (!t.dec[i]) continue;
-            HfdigRttyTelemetry r; t.dec[i]->telemetry(r);
-            if (score(r) > bs) { bs = score(r); bi = (int)i; }
-        }
+        for (int i = 0; i < t.dec->count(); i++)
+            if (t.dec->on(i) && score(*t.dec, i) > bs) { bs = score(*t.dec, i); bi = i; }
         return bi;
     }
 
@@ -143,16 +137,14 @@ private:
         for (size_t ti = 0; ti < tracks_.size();) {
             Track& t = tracks_[ti];
             uint64_t all = 0;
-            for (auto& d : t.dec) if (d) { HfdigRttyTelemetry r; d->telemetry(r); all += r.chars; }
+            for (int i = 0; i < t.dec->count(); i++) if (t.dec->on(i)) all += t.dec->chars(i);
             if (all != t.lastCharsAll) { t.lastCharsAll = all; t.lastSec = sec_; }
             if (t.best < 0 && t.age > 6.0) {
                 int bi = -1; double bs = 0;
-                for (size_t i = 0; i < t.dec.size(); i++) {
-                    HfdigRttyTelemetry r; t.dec[i]->telemetry(r);
-                    if (score(r) > bs) { bs = score(r); bi = (int)i; }
-                }
+                for (int i = 0; i < t.dec->count(); i++)
+                    if (score(*t.dec, i) > bs) { bs = score(*t.dec, i); bi = i; }
                 if (bi >= 0 && bs >= 8) {
-                    for (size_t i = 0; i < t.dec.size(); i++) if ((int)i != bi) t.dec[i].reset();
+                    t.dec->keepOnly(bi);
                     t.best = bi;
                 } else if (t.age > 20.0) {
                     hold_.push_back({t.lo, sec_ + 30.0});
@@ -242,14 +234,7 @@ private:
         if (tracks_.size() >= 6) return;
         Track t;
         t.lo = lo; t.shiftSel = shiftSel; t.lastSec = sec_;
-        for (int b = 0; b < 3; b++)
-            for (int r = 0; r < 2; r++) {
-                auto d = makeRttyDecoder();
-                d->setBaudIndex(kBaudIdx[b]); d->setShiftIndex(kShiftIdx[shiftSel]); d->setReverse(r == 1);
-                d->setFixedPair(lo);
-                t.dec.push_back(std::move(d));
-                t.cfg.push_back({b, r == 1});
-            }
+        t.dec = std::make_unique<RttyPairDecoder>(lo, kShiftIdx[shiftSel], std::vector<int>(std::begin(kBaudIdx), std::end(kBaudIdx)));
         tracks_.push_back(std::move(t));
     }
 };
@@ -398,7 +383,10 @@ void HfdigWide::feed(const cf32* x, size_t n) {
     m.dec.process(x, n, m.buf);
     if (m.buf.empty()) return;
     for (auto& c : m.ftxChains) c->feed(m.buf.data(), m.buf.size());
-    for (auto& c : m.rttyChains) c->feed(m.buf.data(), m.buf.size());
+    // every channel has its own state: they run side by side
+    const auto one = [&m](size_t i) { m.rttyChains[i]->feed(m.buf.data(), m.buf.size()); };
+    if (m.buf.size() >= 1024) ThreadPool::shared().parallelFor(m.rttyChains.size(), one);
+    else for (size_t i = 0; i < m.rttyChains.size(); i++) one(i);
 }
 
 void HfdigWide::rttyTelemetry(std::vector<RttyWideSignal>& out) {

@@ -146,13 +146,13 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
     ImGui::BeginDisabled(running);
     if (s.destKind == 1) {
         ImGui::SetNextItemWidth(std::max(160.f * gUi, ImGui::GetContentRegionAvail().x - 190 * gUi));
-        if (ImGui::InputText("Folder##ifp", s.ifPath, sizeof s.ifPath)) pr.setS("tx.ifPath", s.ifPath);
+        if (ImGui::InputText(tr("Folder##ifp"), s.ifPath, sizeof s.ifPath)) pr.setS("tx.ifPath", s.ifPath);
         ImGui::SameLine();
-        if (ImGui::Button("Browse...##ifp")) { const std::string d = plat::openFolderDialog(); if (!d.empty()) { snprintf(s.ifPath, sizeof s.ifPath, "%s", d.c_str()); pr.setS("tx.ifPath", s.ifPath); } }
+        if (ImGui::Button(tr("Browse...##ifp"))) { const std::string d = plat::openFolderDialog(); if (!d.empty()) { snprintf(s.ifPath, sizeof s.ifPath, "%s", d.c_str()); pr.setS("tx.ifPath", s.ifPath); } }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The folder for the file. The name is made from the mode, the frequency, the rate and the time. Empty: the current folder.");
         ImGui::SetNextItemWidth(250 * gUi);
         const int fi = std::max(0, std::min(kIqFileFormats - 1, s.ifFormat));
-        if (ImGui::BeginCombo("Format", iqFileFormatName((IqFileFormat)fi))) {
+        if (ImGui::BeginCombo(tr("Format"), iqFileFormatName((IqFileFormat)fi))) {
             for (int i = 0; i < kIqFileFormats; i++) if (ImGui::Selectable(iqFileFormatName((IqFileFormat)i), fi == i)) { s.ifFormat = i; pr.setI("tx.ifFormat", i); }
             ImGui::EndCombo();
         }
@@ -161,7 +161,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
         char cur[48];
         snprintf(cur, sizeof cur, "%g ksps", s.ifRateHz / 1e3);
         ImGui::SetNextItemWidth(160 * gUi);
-        if (ImGui::BeginCombo("Sample rate", cur)) {
+        if (ImGui::BeginCombo(tr("Sample rate"), cur)) {
             for (int i = 0; i < nr; i++) {
                 if (rates[i] < bbMin - 1 || (rates[i] < 13000 && bbMin <= 0)) continue;   // below what the mode's generator works at
                 char lab[48];
@@ -188,7 +188,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90 * gUi);
         int port = s.netSimtx ? s.simtxPort : s.netPort;
-        if (ImGui::InputInt("Port##nettx", &port, 0, 0)) {
+        if (ImGui::InputInt(tr("Port##nettx"), &port, 0, 0)) {
             port = std::max(1, std::min(65535, port));
             if (s.netSimtx) { s.simtxPort = port; pr.setI("tx.simtxPort", port); }
             else { s.netPort = port; pr.setI("tx.netPort", port); }
@@ -215,7 +215,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
             static bool typing = false;
             if (!typing) typed = shown;
             ImGui::SetNextItemWidth(160 * gUi);
-            ImGui::InputDouble("Sample rate, Hz##simtx", &typed, 0, 0, "%.0f");
+            ImGui::InputDouble(tr("Sample rate, Hz##simtx"), &typed, 0, 0, "%.0f");
             typing = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 s.simtxRateHz = typed >= 1 ? std::max(100.0, typed) : 0;   // 0: automatic again
@@ -231,7 +231,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
             char cur[48];
             if (s.netRateHz > 0) snprintf(cur, sizeof cur, "%g ksps", s.netRateHz / 1e3); else snprintf(cur, sizeof cur, "%s", tr("Automatic"));
             ImGui::SetNextItemWidth(160 * gUi);
-            if (ImGui::BeginCombo("Sample rate##nettx", cur)) {
+            if (ImGui::BeginCombo(tr("Sample rate##nettx"), cur)) {
                 if (ImGui::Selectable(tr("Automatic"), s.netRateHz <= 0)) { s.netRateHz = 0; pr.setD("tx.netRateHz", 0); }
                 int nr = 0;
                 const double* rates = iqFileRates(nr);
@@ -249,7 +249,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
     if (s.destKind == 3) {   // a sound card (a cable into another radio, or a virtual audio cable)
         const std::vector<std::string> devs = AudioOut::devices();
         ImGui::SetNextItemWidth(std::max(160.f * gUi, ImGui::GetContentRegionAvail().x - 120 * gUi));
-        if (ImGui::BeginCombo("Output##sndtx", s.soundDevice.empty() ? tr("System default") : s.soundDevice.c_str())) {
+        if (ImGui::BeginCombo(tr("Output##sndtx"), s.soundDevice.empty() ? tr("System default") : s.soundDevice.c_str())) {
             if (ImGui::Selectable(tr("System default"), s.soundDevice.empty())) { s.soundDevice.clear(); pr.setS("tx.soundDevice", ""); }
             for (const auto& d : devs) {
                 if (d.empty()) continue;
@@ -260,7 +260,7 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
         ImGui::SetNextItemWidth(120 * gUi);
         char cur[32];
         snprintf(cur, sizeof cur, "%g kHz", s.soundRateHz / 1e3);
-        if (ImGui::BeginCombo("Sample rate##sndtx", cur)) {
+        if (ImGui::BeginCombo(tr("Sample rate##sndtx"), cur)) {
             for (int r : {8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000}) {
                 if (r < bbMin - 1) continue;   // below what the mode's own bandwidth needs
                 snprintf(cur, sizeof cur, "%g kHz", r / 1e3);
@@ -270,11 +270,11 @@ void destinationPanel(TxUi& s, const TxModeSpec& mode, bool running) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The signal is made at this rate. A mode that needs a wider signal than the card can play is not offered here: use the network or an IQ file."));
         ImGui::SameLine();
-        if (ImGui::Checkbox("Mono (real signal)##sndtx", &s.soundMono)) pr.setB("tx.soundMono", s.soundMono);
+        if (ImGui::Checkbox(tr("Mono (real signal)##sndtx"), &s.soundMono)) pr.setB("tx.soundMono", s.soundMono);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Off: left channel = I, right = Q (for an SDR or a program that takes IQ). On: the real part on both channels (a plain audio signal)."));
         ImGui::SetNextItemWidth(160 * gUi);
         float lv = s.soundLevel * 100.f;
-        if (ImGui::SliderFloat("Level##sndtx", &lv, 5.f, 100.f, "%.0f %%")) { s.soundLevel = lv / 100.f; pr.setD("tx.soundLevel", s.soundLevel); }
+        if (ImGui::SliderFloat(tr("Level##sndtx"), &lv, 5.f, 100.f, "%.0f %%")) { s.soundLevel = lv / 100.f; pr.setD("tx.soundLevel", s.soundLevel); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The volume of the signal on the cable. Keep it low enough that the radio on the other end is not overdriven."));
     }
     ImGui::EndDisabled();
@@ -313,28 +313,28 @@ void iqStreamPanel(TxUi& s, bool running) {
     (void)s;
     TxIqStreamConfig c = txIqStreamFromPrefs();
     ImGui::BeginDisabled(running);
-    if (ImGui::Checkbox("Send the IQ over TCP##iqtcp", &c.enabled)) pr.setB("tx.iqTcp", c.enabled);
+    if (ImGui::Checkbox(tr("Send the IQ over TCP##iqtcp"), &c.enabled)) pr.setB("tx.iqTcp", c.enabled);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Serves the IQ of the transmission on a TCP port while it runs (also in a test or into a file), for GNU Radio: a TCP source client, complex samples. It never stops a transmission; if the port cannot be opened the log says so.");
     if (c.enabled) {
         ImGui::SetNextItemWidth(100 * gUi);
         int port = c.port;
-        if (ImGui::InputInt("Port##iqtcp", &port, 0, 0)) pr.setI("tx.iqTcpPort", std::max(1, std::min(65534, port)));
+        if (ImGui::InputInt(tr("Port##iqtcp"), &port, 0, 0)) pr.setI("tx.iqTcpPort", std::max(1, std::min(65534, port)));
         ImGui::SameLine();
         char bind[64];
         snprintf(bind, sizeof bind, "%s", c.bindAddr.c_str());
         ImGui::SetNextItemWidth(130 * gUi);
-        if (ImGui::InputText("Bind address##iqtcp", bind, sizeof bind)) pr.setS("tx.iqTcpBind", bind);
+        if (ImGui::InputText(tr("Bind address##iqtcp"), bind, sizeof bind)) pr.setS("tx.iqTcpBind", bind);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "127.0.0.1: this computer only (default). 0.0.0.0: any computer on the network can read the IQ.");
         const char* fm[] = {"cf32", "cs16", "ci16", "cs8", "cu8"};
         ImGui::SetNextItemWidth(100 * gUi);
-        if (ImGui::BeginCombo("Format##iqtcp", fm[(int)c.format])) {
+        if (ImGui::BeginCombo(tr("Format##iqtcp"), fm[(int)c.format])) {
             for (int i = 0; i < 5; i++) if (ImGui::Selectable(fm[i], (int)c.format == i)) pr.setI("tx.iqTcpFmt", i);
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        if (ImGui::Checkbox("JSON line first##iqtcp", &c.headerLine)) pr.setB("tx.iqTcpHeader", c.headerLine);
+        if (ImGui::Checkbox(tr("JSON line first##iqtcp"), &c.headerLine)) pr.setB("tx.iqTcpHeader", c.headerLine);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Put one line of JSON (format, sample_rate, center_freq, mode) before the samples. Off: raw samples only; read the same line from port + 1.");
-        ImGui::TextDisabled("Sample rate and centre frequency: connect to port %d and read one JSON line (it also works while nothing is sent).", c.port + 1);
+        ImGui::TextDisabled(tr("Sample rate and centre frequency: connect to port %d and read one JSON line (it also works while nothing is sent)."), c.port + 1);
     }
     ImGui::EndDisabled();
 }
@@ -442,7 +442,7 @@ void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const 
         }
         ImGui::EndDisabled();
     }
-    auto section = [](const char* name) { ImGui::Spacing(); ImGui::TextDisabled("%s", name); ImGui::Separator(); };
+    auto section = [](const char* name) { ImGui::Spacing(); ImGui::TextDisabled("%s", tr(name)); ImGui::Separator(); };
     if (s.destKind == 0) { section(tr("Radio")); radioControlPanel(s, radio, running); externalPttPanel(a, s, running); }
     section(tr("Schedule"));
     schedulePanel(s, running);

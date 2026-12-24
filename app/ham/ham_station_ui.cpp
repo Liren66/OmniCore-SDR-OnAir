@@ -237,7 +237,7 @@ bool hamBandBar(App& a, const std::string& modeId, int slotMode) {
         const double target = s.mem.recall(b, modeId, bands[i].second);
         if (ImGui::IsItemHovered()) {
             const char* where = s.mem.has(b, modeId) ? ", where you were last" : ", the usual frequency";
-            if (b == "11m") ImGui::SetTooltip("%.4f MHz%s. CB: not an amateur band, you are responsible for being allowed to transmit here", target / 1e6, where);
+            if (b == "11m") ImGui::SetTooltip(tr("%.4f MHz%s. CB: not an amateur band, you are responsible for being allowed to transmit here"), target / 1e6, where);
             else ImGui::SetTooltip("%.4f MHz%s (Alt+Up / Alt+Down)", target / 1e6, where);
         }
         if (click && target > 0) {
@@ -480,7 +480,7 @@ void hamActivateTab(App& a) {
         } else ImGui::Text("%d %s", p.qsos, tr("QSOs"));
         std::string pb;
         for (const auto& kv : p.perBand) pb += kv.first + " " + std::to_string(kv.second) + "   ";
-        if (!pb.empty()) ImGui::TextDisabled("%s", pb.c_str());
+        if (!pb.empty()) ImGui::TextDisabled("%s", tr(pb.c_str()));
         if (s.act.prog == ham::Program::Pota) {
             for (const auto& r : s.act.refs) {
                 ImGui::PushID(r.c_str());
@@ -570,7 +570,7 @@ void hamCallbookPanel(const std::string& call) {
         std::string t = e.name;
         if (!e.qth.empty()) t += (t.empty() ? "" : ", ") + e.qth;
         if (!e.state.empty()) t += " " + e.state;
-        ImGui::TextUnformatted(t.c_str());
+        ImGui::TextUnformatted(tr(t.c_str()));
         if (ImGui::IsItemHovered()) {
             ImGui::BeginTooltip();
             ImGui::Text("%s: %s", tr("from"), e.source.c_str());
@@ -601,7 +601,7 @@ void hamStationWizardExtras(char* grid, size_t gridN) {
     }
     ImGui::SameLine();
     const std::string plan = ham::hamCountryPlanName(s.country);
-    if (!plan.empty()) ImGui::TextDisabled("%s, IARU Region %d", plan.c_str(), ham::regionForCountry(s.country));
+    if (!plan.empty()) ImGui::TextDisabled(tr("%s, IARU Region %d"), plan.c_str(), ham::regionForCountry(s.country));
     else if (cc[0]) ImGui::TextDisabled("%s", tr("no built-in band plan for it: the region is used"));
     if (receiverLocationSet() && !ham::hamGridValid(grid)) {   // the station step has the same button; here only while the grid is still missing
         double la = 0, lo = 0;
@@ -716,7 +716,7 @@ void hamLogToolsUi() {
         }
     }
     const ham::QslSummary q = ham::qslSummary(o.log.qsos());
-    ImGui::TextDisabled("%d QSOs: %d confirmed (LoTW %d, cards %d), eQSL %d, QSL sent %d and still waiting %d", q.qsos, q.confirmed, q.lotw, q.rcvd, q.eqsl, q.sent, q.pending);
+    ImGui::TextDisabled(tr("%d QSOs: %d confirmed (LoTW %d, cards %d), eQSL %d, QSL sent %d and still waiting %d"), q.qsos, q.confirmed, q.lotw, q.rcvd, q.eqsl, q.sent, q.pending);
     // backups
     if (ImGui::Button(tr("Back up the log now"))) {
         std::string err;

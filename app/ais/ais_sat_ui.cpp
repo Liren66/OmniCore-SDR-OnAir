@@ -50,15 +50,15 @@ struct SatState {
 SatState S;
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.sat = d.getI("aisSatMode", 0) != 0;
     S.norad = (int)d.getI("aisSatNorad", 0);
     S.autoArm = d.getI("aisSatArm", 0) != 0;
     S.hop = d.getI("aisHop", 0) != 0;
     S.minEl = (float)d.getD("aisSatMinEl", 0.0);
-    S.map.zoom = 2; S.map.lat = 20; S.map.lon = 0;
+    if (once.first()) { S.map.zoom = 2; S.map.lat = 20; S.map.lon = 0; }
 }
 
 std::string readText(const std::string& p) {
@@ -183,14 +183,14 @@ void mapView(App& a, ImVec2 size) {
 
 void passesView(App& a) {
     loadStore();
-    ImGui::TextDisabled("Receiving satellite");
+    ImGui::TextDisabled(tr("Receiving satellite"));
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::InputText("##aissatf", S.filter, sizeof S.filter);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260 * gUi);
     const std::string cur = S.haveTle ? S.tle.name + " (" + std::to_string(S.tle.norad) + ")" : S.norad ? std::to_string(S.norad) : "none";
     if (ImGui::BeginCombo("##aissat", cur.c_str())) {
-        if (ImGui::Selectable("none", S.norad == 0)) { S.norad = 0; S.haveTle = false; S.stats.clearSatellite(); a.engine.ais().setSatelliteTle(nullptr); plat::prefs().setI("aisSatNorad", 0); }
+        if (ImGui::Selectable(tr("none"), S.norad == 0)) { S.norad = 0; S.haveTle = false; S.stats.clearSatellite(); a.engine.ais().setSatelliteTle(nullptr); plat::prefs().setI("aisSatNorad", 0); }
         std::string f = S.filter; for (char& c : f) c = (char)toupper((unsigned char)c);
         for (const dect2::Tle& t : S.store) {
             std::string n = t.name; for (char& c : n) c = (char)toupper((unsigned char)c);
@@ -205,9 +205,9 @@ void passesView(App& a) {
     if (!S.haveTle) return;
     double lat, lon;
     receiverLocation(lat, lon);
-    ImGui::TextDisabled("area of interest: %.3f, %.3f (the receiver position%s)", lat, lon, receiverLocationSet() ? "" : ", not set");
+    ImGui::TextDisabled(tr("area of interest: %.3f, %.3f (the receiver position%s)"), lat, lon, receiverLocationSet() ? "" : ", not set");
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::SliderFloat("minimum elevation##aissat", &S.minEl, 0.f, 40.f, "%.0f deg")) { plat::prefs().setD("aisSatMinEl", S.minEl); S.passesAt = 0; S.stats.setMinElevDeg(S.minEl); }
+    if (ImGui::SliderFloat(tr("minimum elevation##aissat"), &S.minEl, 0.f, 40.f, "%.0f deg")) { plat::prefs().setD("aisSatMinEl", S.minEl); S.passesAt = 0; S.stats.setMinElevDeg(S.minEl); }
     const double now = nowUnix();
     if (now - S.passesAt > 600) {
         S.passesAt = now;
@@ -218,10 +218,10 @@ void passesView(App& a) {
             S.passes = dect2::findPasses(g, o, now - 1800, now + 86400, S.minEl);
         }
     }
-    if (ImGui::Checkbox("Arm the passes (start AIS in satellite mode at AOS, stop at LOS)", &S.autoArm)) plat::prefs().setI("aisSatArm", S.autoArm);
+    if (ImGui::Checkbox(tr("Arm the passes (start AIS in satellite mode at AOS, stop at LOS)"), &S.autoArm)) plat::prefs().setI("aisSatArm", S.autoArm);
     if (ImGui::BeginTable("##aispasses", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("AOS (UTC)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("LOS"); ImGui::TableSetupColumn("max el"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn("AOS (UTC)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("LOS"); ImGui::TableSetupColumn(tr("max el")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         for (const dect2::Pass& p : S.passes) {
             if (p.los < now) continue;
@@ -232,7 +232,7 @@ void passesView(App& a) {
             ImGui::TableNextColumn();
             if (p.aos <= now) ImGui::TextColored(pal::okGreen(), "%s", S.inPass ? "receiving" : "now");
         }
-        if (S.passes.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("no pass in the next 24 hours"); }
+        if (S.passes.empty()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled(tr("no pass in the next 24 hours")); }
         ImGui::EndTable();
     }
 }
@@ -242,19 +242,19 @@ void passesView(App& a) {
 void statsView() {
     refreshCache();
     const dect2::AisSatStats& st = S.stats;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(200 * gUi); ImGui::Text(fmt, v...); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(200 * gUi); ImGui::Text(tr(fmt), v...); };
     kv("receptions", "%llu", (unsigned long long)st.receptions());
-    kv("vessels heard", "%zu in %zu passes", st.vessels().size(), st.passes().size());
-    kv("new-type vessels", "%u (%.1f %%) sent message 27", st.newTypeCount(), 100 * st.newTypeRatio());
-    kv("still sending 1 - 3 / 18 / 19", "%.1f %% of the new-type vessels", 100 * st.newTypeStillCommonShare());
+    kv(N_("vessels heard"), N_("%zu in %zu passes"), st.vessels().size(), st.passes().size());
+    kv(N_("new-type vessels"), N_("%u (%.1f %%) sent message 27"), st.newTypeCount(), 100 * st.newTypeRatio());
+    kv(N_("still sending 1 - 3 / 18 / 19"), N_("%.1f %% of the new-type vessels"), 100 * st.newTypeStillCommonShare());
     ImGui::Spacing();
     const float half = ImGui::GetContentRegionAvail().x * 0.5f - 6 * gUi;
     ImGui::BeginChild("##aisst_l", ImVec2(half, ImGui::GetContentRegionAvail().y));
-    ImGui::TextDisabled("Detections per pass");
+    ImGui::TextDisabled(tr("Detections per pass"));
     if (ImGui::BeginTable("##aisst_p", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y * 0.5f))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Pass (UTC)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("msgs"); ImGui::TableSetupColumn("27");
-        ImGui::TableSetupColumn("ships"); ImGui::TableSetupColumn("new"); ImGui::TableSetupColumn("SNR");
+        ImGui::TableSetupColumn(tr("Pass (UTC)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("msgs")); ImGui::TableSetupColumn("27");
+        ImGui::TableSetupColumn(tr("ships")); ImGui::TableSetupColumn(tr("new")); ImGui::TableSetupColumn("SNR");
         ImGui::TableHeadersRow();
         for (int i = (int)st.passes().size() - 1; i >= 0; i--) {
             const dect2::AisSatPass& p = st.passes()[(size_t)i];
@@ -271,10 +271,10 @@ void statsView() {
         }
         ImGui::EndTable();
     }
-    ImGui::TextDisabled("Per month (detection probability: ships heard / ships in the footprint with elements, else / passes x ships)");
+    ImGui::TextDisabled(tr("Per month (detection probability: ships heard / ships in the footprint with elements, else / passes x ships)"));
     if (ImGui::BeginTable("##aisst_m", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Month", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("passes"); ImGui::TableSetupColumn("ships");
-        ImGui::TableSetupColumn("new-type"); ImGui::TableSetupColumn("P(detect)");
+        ImGui::TableSetupColumn(tr("Month"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("passes")); ImGui::TableSetupColumn(tr("ships"));
+        ImGui::TableSetupColumn(tr("new-type")); ImGui::TableSetupColumn("P(detect)");
         ImGui::TableHeadersRow();
         for (const dect2::AisMonthStat& m : S.months) {
             ImGui::TableNextRow();
@@ -289,25 +289,25 @@ void statsView() {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##aisst_r", ImVec2(0, ImGui::GetContentRegionAvail().y));
-    ImGui::TextDisabled("Message types");
+    ImGui::TextDisabled(tr("Message types"));
     const auto mix = st.typeMix();
     uint64_t tot = 0; for (uint64_t v : mix) tot += v;
     if (ImGui::BeginTable("##aisst_t", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 0))) {
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("count"); ImGui::TableSetupColumn("share");
+        ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("count")); ImGui::TableSetupColumn(tr("share"));
         ImGui::TableHeadersRow();
         for (int k = 1; k <= 28; k++) {
             const int ti = k == 28 ? 0 : k;
             if (!mix[(size_t)ti]) continue;
             ImGui::TableNextRow();
-            ImGui::TableNextColumn(); if (ti) ImGui::Text("%d", ti); else ImGui::TextUnformatted("28 and up");
+            ImGui::TableNextColumn(); if (ti) ImGui::Text("%d", ti); else ImGui::TextUnformatted(tr("28 and up"));
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)mix[(size_t)ti]);
             ImGui::TableNextColumn(); ImGui::Text("%.1f %%", tot ? 100.0 * (double)mix[(size_t)ti] / (double)tot : 0.0);
         }
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("SNR against the satellite's elevation seen from the ship (dB, 10 deg bins)");
-    if (!S.haveTle) ImGui::TextDisabled("needs the satellite's elements (Passes)");
+    ImGui::TextDisabled(tr("SNR against the satellite's elevation seen from the ship (dB, 10 deg bins)"));
+    if (!S.haveTle) ImGui::TextDisabled(tr("needs the satellite's elements (Passes)"));
     else {
         float vals[9] = {}; int nb = 0; float lo = 1e9f, hi = -1e9f;
         for (const dect2::AisSnrBin& b : S.snr) { if (nb < 9) { vals[nb] = (float)b.snrMeanDb; if (b.n) { lo = std::min(lo, vals[nb]); hi = std::max(hi, vals[nb]); } nb++; } }
@@ -316,17 +316,17 @@ void statsView() {
         for (const dect2::AisSnrBin& b : S.snr) if (b.n) ImGui::TextDisabled("%2.0f - %2.0f deg: %.1f dB (%u)", b.elevLo, b.elevHi, b.snrMeanDb, b.n);
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Export (CSV or JSON by the file name)");
+    ImGui::TextDisabled(tr("Export (CSV or JSON by the file name)"));
     { const resexp::Table t = tableOf(st.receptionsCsv()); resexp::saveButton(t, "ais_sat_receptions", S.note, "aisx1"); }
-    ImGui::SameLine(); ImGui::TextUnformatted("receptions");
+    ImGui::SameLine(); ImGui::TextUnformatted(tr("receptions"));
     { const resexp::Table t = tableOf(st.passesCsv()); resexp::saveButton(t, "ais_sat_passes", S.note, "aisx2"); }
-    ImGui::SameLine(); ImGui::TextUnformatted("passes");
+    ImGui::SameLine(); ImGui::TextUnformatted(tr("passes"));
     { const resexp::Table t = tableOf(st.vesselsCsv()); resexp::saveButton(t, "ais_sat_vessels", S.note, "aisx3"); }
-    ImGui::SameLine(); ImGui::TextUnformatted("vessels");
+    ImGui::SameLine(); ImGui::TextUnformatted(tr("vessels"));
     { const resexp::Table t = tableOf(st.monthsCsv()); resexp::saveButton(t, "ais_sat_months", S.note, "aisx4"); }
-    ImGui::SameLine(); ImGui::TextUnformatted("months");
+    ImGui::SameLine(); ImGui::TextUnformatted(tr("months"));
     if (!S.note.empty()) ImGui::TextDisabled("%s", S.note.c_str());
-    if (ImGui::SmallButton("clear the statistics")) { S.stats.clear(); S.selPass = -1; S.cacheN = ~0ull; }
+    if (ImGui::SmallButton(tr("clear the statistics"))) { S.stats.clear(); S.selPass = -1; S.cacheN = ~0ull; }
     ImGui::EndChild();
 }
 
@@ -336,8 +336,8 @@ void vesselsView() {
     std::sort(rows.begin(), rows.end(), [](const auto* x, const auto* y) { return x->lastUtc > y->lastUtc; });
     if (ImGui::BeginTable("##aissatv", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("MMSI"); ImGui::TableSetupColumn("Last seen (UTC)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("msgs");
-        ImGui::TableSetupColumn("27"); ImGui::TableSetupColumn("passes"); ImGui::TableSetupColumn("Pos"); ImGui::TableSetupColumn("SNR");
+        ImGui::TableSetupColumn("MMSI"); ImGui::TableSetupColumn(tr("Last seen (UTC)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("msgs"));
+        ImGui::TableSetupColumn("27"); ImGui::TableSetupColumn(tr("passes")); ImGui::TableSetupColumn(tr("Pos")); ImGui::TableSetupColumn("SNR");
         ImGui::TableHeadersRow();
         for (const auto* v : rows) {
             ImGui::TableNextRow();
@@ -433,12 +433,12 @@ void aisSatPanel(App& a) {
     {   // the state line
         const dect2::AisTelemetry& t = a.rx.ais;
         if (liveAis(a) && t.satellite)
-            ImGui::TextDisabled("satellite mode: Doppler AIS 1 %+.0f Hz (%+.1f Hz/s), AIS 2 %+.0f Hz; %llu found on another frequency or part, %llu after cancelling", t.dopplerHz[0],
+            ImGui::TextDisabled(tr("satellite mode: Doppler AIS 1 %+.0f Hz (%+.1f Hz/s), AIS 2 %+.0f Hz; %llu found on another frequency or part, %llu after cancelling"), t.dopplerHz[0],
                                 t.dopplerRateHzS[0], t.dopplerHz[1], (unsigned long long)t.recovered, (unsigned long long)t.cancelled);
         else ImGui::TextDisabled("%s", S.sat ? "satellite mode on (start the receiver)" : "satellite mode off: turn it on in the tuner panel for IQ from a satellite");
         if (a.devices[a.devIdx].kind == DeviceInfo::File) {
             ImGui::SetNextItemWidth(160 * gUi);
-            ImGui::InputDouble("recording start, UNIX time (0 = now)##aisfs", &S.fileStartUnix, 0, 0, "%.0f");
+            ImGui::InputDouble(tr("recording start, UNIX time (0 = now)##aisfs"), &S.fileStartUnix, 0, 0, "%.0f");
         }
     }
     if (S.view == 0) mapView(a, ImGui::GetContentRegionAvail());

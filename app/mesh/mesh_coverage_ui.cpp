@@ -37,7 +37,7 @@ void meshCoverageCard() {
     if (gCov.farthest(f, 1)) ImGui::Text("%zu %s, %s %.1f km (%.0f dB SNR)", cells.size(), tr("cells"), tr("farthest"), f.km, f.bestSnr);
     std::sort(cells.begin(), cells.end(), [](const dect2::CoverageCell& a, const dect2::CoverageCell& b) { return a.km > b.km; });
     if (!ImGui::BeginTable("##meshcov", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, std::max(80.f, ImGui::GetContentRegionAvail().y)))) return;
-    ImGui::TableSetupColumn("km"); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("SNR median / best")); ImGui::TableSetupColumn(tr("Margin"));
+    ImGui::TableSetupColumn(tr("km")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("SNR median / best")); ImGui::TableSetupColumn(tr("Margin"));
     ImGui::TableHeadersRow();
     for (const auto& c : cells) {
         ImGui::TableNextRow();

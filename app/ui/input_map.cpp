@@ -69,7 +69,7 @@ bool capture(Binding& out) {
 // grey text that wraps at the window's edge
 void hint(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", text);
+    ImGui::TextWrapped("%s", tr(text));
     ImGui::PopStyleColor();
 }
 
@@ -279,7 +279,7 @@ void editor() {
                 if (d.scope != Scope::Global) {
                     const std::string note = std::string("(") + tr(scopeName(d.scope)) + ")";
                     sameLineIf(ImGui::CalcTextSize(note.c_str()).x);
-                    ImGui::TextDisabled("%s", note.c_str());
+                    ImGui::TextDisabled("%s", tr(note.c_str()));
                 }
                 ImGui::PopTextWrapPos();
                 const std::vector<int> cf = conflictsWith(s, i);
@@ -288,7 +288,7 @@ void editor() {
                     std::string t;
                     if (!cf.empty()) { t = tr("Also used by:"); for (int o : cf) t += std::string("\n  ") + tr(defs()[o].label); }
                     if (!sh.empty()) { if (!t.empty()) t += "\n"; t += tr("These take the key while their screen is shown:"); for (int o : sh) t += std::string("\n  ") + tr(defs()[o].label) + " (" + tr(scopeName(defs()[o].scope)) + ")"; }
-                    ImGui::SetTooltip("%s", t.c_str());
+                    ImGui::SetTooltip("%s", tr(t.c_str()));
                 }
                 ImGui::TableSetColumnIndex(1);
                 changed |= keyCell(s, i, 0, cf);

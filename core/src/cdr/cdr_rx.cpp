@@ -831,12 +831,7 @@ struct CdrReceiver::Impl {
         for (size_t i = 0; i < sf.subs.size() && i < e->services.size(); i++) {
             CdrServiceInfo& s = svc[e->services[i]];
             const ParsedSubFrame& ps = sf.subs[i];
-            if (!ps.headerOk) { s.subBad++; continue; }
-            s.subOk++;
-            s.seen = true;
-            s.audio = ps.sf.hasAudio;
-            s.data = ps.sf.hasData;
-            s.kbps = ps.len * 8 / 0.64 / 1000.0;
+            if (!cdrApplySubFrameHeader(s, ps)) continue;
             s.streams.clear();
             for (const auto& st : ps.sf.streams) {
                 CdrAudioInfo a;

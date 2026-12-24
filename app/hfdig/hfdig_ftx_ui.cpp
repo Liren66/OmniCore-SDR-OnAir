@@ -103,7 +103,7 @@ void countryChip(const std::string& call) {
     dl->AddRectFilled(p0, ImVec2(p0.x + ts.x + 2 * padX, p0.y + ts.y), ImGui::GetColorU32(bg), 3 * gUi);
     dl->AddText(ImVec2(p0.x + padX, p0.y), kit::u32(kit::tokens().text), iso.c_str());
     ImGui::Dummy(ImVec2(ts.x + 2 * padX, ts.y));
-    if (ImGui::IsItemHovered()) { const std::string t = hamCountryTag(call); if (!t.empty()) ImGui::SetTooltip("%s", t.c_str()); }
+    if (ImGui::IsItemHovered()) { const std::string t = hamCountryTag(call); if (!t.empty()) ImGui::SetTooltip("%s", tr(t.c_str())); }
 }
 
 // WSJT-X UDP (GridTracker, JTAlert, Log4OM listen on port 2237): Heartbeat every 15 s, a Status on a new slot and a Decode for every FT8 / FT4
@@ -159,8 +159,8 @@ void udpPump(const dect2::HfdigFtxTelemetry& f) {
 void udpSettingsUi() {
     udpLoad();
     plat::Prefs& p = plat::basePrefs();
-    if (ImGui::Checkbox("Send decodes to GridTracker / WSJT-X UDP", &U.on)) { p.setB("ftx.udpOn", U.on); p.flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sends the FT8 and FT4 decodes as WSJT-X network messages (Heartbeat, Status, Decode) to the address and port below, so GridTracker, JTAlert or Log4OM can show them. In GridTracker, set its WSJT-X / UDP port to the same number (2237 by default). Off by default.");
+    if (ImGui::Checkbox(tr("Send decodes to GridTracker / WSJT-X UDP"), &U.on)) { p.setB("ftx.udpOn", U.on); p.flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Sends the FT8 and FT4 decodes as WSJT-X network messages (Heartbeat, Status, Decode) to the address and port below, so GridTracker, JTAlert or Log4OM can show them. In GridTracker, set its WSJT-X / UDP port to the same number (2237 by default). Off by default."));
     if (!U.on) return;
     ImGui::SameLine(0, 8 * gUi);
     static char host[96]; static bool init = false;
@@ -171,7 +171,7 @@ void udpSettingsUi() {
     ImGui::SetNextItemWidth(60 * gUi);
     if (ImGui::InputInt("##ftxudpp", &U.port, 0, 0)) { U.port = std::clamp(U.port, 1, 65535); p.setI("ftx.udpPort", U.port); p.flush(); }
     ImGui::SameLine(0, 4 * gUi);
-    ImGui::TextDisabled("%llu sent%s%s", (unsigned long long)U.packets, U.tx.error().empty() ? "" : ", ", U.tx.error().c_str());
+    ImGui::TextDisabled(tr("%llu sent%s%s"), (unsigned long long)U.packets, U.tx.error().empty() ? "" : ", ", U.tx.error().c_str());
 }
 
 void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
@@ -201,17 +201,17 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
     ImGui::TableSetupColumn("dB");
     ImGui::TableSetupColumn("DT");
     ImGui::TableSetupColumn("Hz");
-    if (mb) { ImGui::TableSetupColumn("Band"); ImGui::TableSetupColumn("Dial MHz"); }
+    if (mb) { ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Dial MHz")); }
     if (wsprOnly) {
-        ImGui::TableSetupColumn("Call");
-        ImGui::TableSetupColumn("Grid");
+        ImGui::TableSetupColumn(tr("Call"));
+        ImGui::TableSetupColumn(tr("Grid"));
         ImGui::TableSetupColumn("dBm");
-        ImGui::TableSetupColumn("Ctry");
-        ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Ctry"));
+        ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     } else {
-        ImGui::TableSetupColumn("Mode");
-        ImGui::TableSetupColumn("Ctry");
-        ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Mode"));
+        ImGui::TableSetupColumn(tr("Ctry"));
+        ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     }
     ImGui::TableHeadersRow();
     double lastSlot = -1;
@@ -227,7 +227,7 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
         ImGui::PushFont(a.mono, 0);
         ImGui::TableNextColumn();
         utcText(d.slotUtc, b, sizeof b, d.mode != 3);
-        if (newSlot) ImGui::TextUnformatted(b); else ImGui::TextDisabled("%s", b);
+        if (newSlot) ImGui::TextUnformatted(tr(b)); else ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); ImGui::Text("%+3.0f", d.snrDb);
         ImGui::TableNextColumn(); ImGui::Text("%+4.1f", d.dt);
         ImGui::TableNextColumn(); ImGui::Text(d.mode == 3 ? "%7.1f" : "%5.0f", d.hz);
@@ -256,10 +256,10 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s may be a busted copy: %s"), d.call.c_str(), why.c_str());
             }
         }
-        if (d.mirrored) { ImGui::SameLine(); ImGui::TextDisabled("(upside down)"); }
-        if (d.early) { ImGui::SameLine(); ImGui::TextDisabled("(early)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decoded before the slot ended; the full decode replaces it."); }
-        if (d.how == 1) { ImGui::SameLine(); ImGui::TextDisabled("(combined)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decoded by adding this signal's soft bits from earlier slots (the same message repeated)."); }
-        else if (d.how == 2) { ImGui::SameLine(); ImGui::TextDisabled("(a-priori)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decoded with the calls of a conversation heard on the band taken as known."); }
+        if (d.mirrored) { ImGui::SameLine(); ImGui::TextDisabled(tr("(upside down)")); }
+        if (d.early) { ImGui::SameLine(); ImGui::TextDisabled(tr("(early)")); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decoded before the slot ended; the full decode replaces it.")); }
+        if (d.how == 1) { ImGui::SameLine(); ImGui::TextDisabled(tr("(combined)")); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decoded by adding this signal's soft bits from earlier slots (the same message repeated).")); }
+        else if (d.how == 2) { ImGui::SameLine(); ImGui::TextDisabled(tr("(a-priori)")); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decoded with the calls of a conversation heard on the band taken as known.")); }
         ImGui::PopFont();
     }
     ImGui::EndTable();
@@ -376,7 +376,7 @@ void bandButtons(App& a, int mode) {
     else if (mode == 10) { b = kJt4Bands; n = IM_ARRAYSIZE(kJt4Bands); }
     else if (mode == 8) { b = kMsk144Bands; n = IM_ARRAYSIZE(kMsk144Bands); }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     for (int i = 0; i < n; i++) {
         const bool here = std::fabs(a.freqMhz - b[i].mhz) < 0.002;
         if (here) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.45f));
@@ -384,7 +384,7 @@ void bandButtons(App& a, int mode) {
         if (ImGui::SmallButton(b[i].name)) tuneFreq(a, b[i].mhz);
         ImGui::PopID();
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s on %s: dial %.4f MHz (upper sideband)", dect2::ftxModeName(mode), b[i].name, b[i].mhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s on %s: dial %.4f MHz (upper sideband)"), dect2::ftxModeName(mode), b[i].name, b[i].mhz);
         flowNext(4 * gUi);
     }
     flowEnd();
@@ -430,7 +430,7 @@ void modeOptions(App& a, int only, const dect2::HfdigFtxTelemetry& f) {
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: the length of the transmit / receive periods", ftxModeName(m));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s: the length of the transmit / receive periods"), ftxModeName(m));
     };
     auto subCombo = [&](int m, const char* const* names, int n, const char* id) {
         ModeOpt& o = modeOpt(m);
@@ -443,7 +443,7 @@ void modeOptions(App& a, int only, const dect2::HfdigFtxTelemetry& f) {
     static const char* const abc[] = {"A", "B", "C"};
     static const char* const ae[] = {"A", "B", "C", "D", "E"};
     static const double q65p[] = {15, 30, 60, 120, 300}, fstp[] = {15, 30, 60, 120, 300, 900, 1800}, mskp[] = {15, 30};
-    auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", t); ImGui::SameLine(0, 4 * gUi); };
+    auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr(t)); ImGui::SameLine(0, 4 * gUi); };
     // The one mode on screen: Auto (the default), the options under Advanced. With several modes listed the options stay as they are.
     const bool single = only >= 4 && only < kFtxModes && only != 5;
     if (single) {
@@ -466,8 +466,8 @@ void modeOptions(App& a, int only, const dect2::HfdigFtxTelemetry& f) {
     }
     const bool showManual = !single || ImGui::TreeNode(trw("Advanced##ftxopt"));
     if (showManual) {
-    if (only < 0 || only == 4) { label("JT65"); subCombo(4, abc, 3, "##jt65sub"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("JT65 sub-mode: A, B and C have tone spacings of 2.7, 5.4 and 10.8 Hz"); flowNext(10 * gUi); }
-    if (only < 0 || only == 10) { static const char* const ag[] = {"A", "B", "C", "D", "E", "F", "G"}; label("JT4"); subCombo(10, ag, 7, "##jt4sub"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("JT4 sub-mode: A to G have tone spacings of 4.4 Hz doubling up to 280 Hz"); flowNext(10 * gUi); }
+    if (only < 0 || only == 4) { label("JT65"); subCombo(4, abc, 3, "##jt65sub"); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("JT65 sub-mode: A, B and C have tone spacings of 2.7, 5.4 and 10.8 Hz")); flowNext(10 * gUi); }
+    if (only < 0 || only == 10) { static const char* const ag[] = {"A", "B", "C", "D", "E", "F", "G"}; label("JT4"); subCombo(10, ag, 7, "##jt4sub"); if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("JT4 sub-mode: A to G have tone spacings of 4.4 Hz doubling up to 280 Hz")); flowNext(10 * gUi); }
     if (only < 0 || only == 6) { label("Q65"); subCombo(6, ae, 5, "##q65sub"); flowNext(4 * gUi); periodCombo(6, q65p, 5, "##q65per"); flowNext(10 * gUi); }
     if (only < 0 || only == 7) { label("FST4"); periodCombo(7, fstp, 7, "##fst4per"); flowNext(10 * gUi); }
     if (only < 0 || only == 7) { label("FST4W"); periodCombo(9, fstp, 7, "##fst4wper"); flowNext(10 * gUi); }
@@ -480,7 +480,7 @@ void modeOptions(App& a, int only, const dect2::HfdigFtxTelemetry& f) {
 
 void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
     using namespace dect2;
-    if (!S.loaded) { S.loaded = true; S.map.zoom = (int)plat::prefs().getI("ftxZoom", 3); }
+    if (modeset::Load once{S.loaded}) { S.map.zoom = (int)plat::prefs().getI("ftxZoom", 3); }
     const HfdigFtxTelemetry& f = t.ftx;
     HfdigFtx& dec = a.engine.hfdig().ftx();
     udpPump(f);
@@ -495,33 +495,33 @@ void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
         ImGui::PushStyleColor(ImGuiCol_CheckMark, modeColour(m));
         if (ImGui::Checkbox(ftxModeName(m), &on)) dec.setEnabled(m, on);
         ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decode %s (%g s slots)", ftxModeName(m), ftxPeriod(m));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decode %s (%g s slots)"), ftxModeName(m), ftxPeriod(m));
         flowNext(10 * gUi);
     }
     bool mir = dec.mirrored();
-    if (ImGui::Checkbox("Upside down too", &mir)) dec.setMirrored(mir);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also look for signals sent on the lower sideband (their tones run backwards). FT8, FT4, FT2 and WSPR only: the other modes expect upper sideband.");
+    if (ImGui::Checkbox(tr("Upside down too"), &mir)) dec.setMirrored(mir);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also look for signals sent on the lower sideband (their tones run backwards). FT8, FT4, FT2 and WSPR only: the other modes expect upper sideband."));
     flowNext(14 * gUi);
     bool early = dec.earlyDecode();
-    if (ImGui::Checkbox("Early decode", &early)) dec.setEarlyDecode(early);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("FT8 and FT4: a first decode a few seconds before the slot ends, marked (early) and replaced by the full decode.");
+    if (ImGui::Checkbox(tr("Early decode"), &early)) dec.setEarlyDecode(early);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("FT8 and FT4: a first decode a few seconds before the slot ends, marked (early) and replaced by the full decode."));
     flowNext(14 * gUi);
     udpSettingsUi();
     flowNext(14 * gUi);
     if (only < 0) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Show"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Show")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(78 * gUi);
         if (ImGui::BeginCombo("##ftxfilter", S.filter == 0 ? "all" : ftxModeName(S.filter - 1))) {
-            if (ImGui::Selectable("all", S.filter == 0)) S.filter = 0;
+            if (ImGui::Selectable(tr("all"), S.filter == 0)) S.filter = 0;
             for (int i = 0; i < kFtxModes; i++) if (ImGui::Selectable(ftxModeName(i), i + 1 == S.filter)) S.filter = i + 1;
             ImGui::EndCombo();
         }
         flowNext(10 * gUi);
     }
-    ImGui::Checkbox("CQ only", &S.cqOnly);
+    ImGui::Checkbox(tr("CQ only"), &S.cqOnly);
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) a.engine.hfdig().clearResults(8);   // the decodes the receiver keeps (also in the results file)
+    if (ImGui::Button(tr("Clear"))) a.engine.hfdig().clearResults(8);   // the decodes the receiver keeps (also in the results file)
     flowEnd();
     modeOptions(a, only, f);
     flowEnd();
@@ -547,10 +547,10 @@ void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
         if (f.clockN > 0) {
             char b[96];
             snprintf(b, sizeof b, "DT %+.2f s, spread %.2f s, %d decodes", f.clockErr, f.dtSpread, f.clockN);
-            if (f.clockWarn) ImGui::TextColored(pal::warnAmber(), "clock off by %+.1f s: set the computer clock (decodes still work to 2.5 s)", f.clockErr);
-            else ImGui::TextDisabled("%s", b);
+            if (f.clockWarn) ImGui::TextColored(pal::warnAmber(), tr("clock off by %+.1f s: set the computer clock (decodes still work to 2.5 s)"), f.clockErr);
+            else ImGui::TextDisabled("%s", tr(b));
             if (f.clockTrim != 0.f) { ImGui::SameLine(0, 10 * gUi); ImGui::TextColored(pal::warnAmber(), tr("computer clock corrected by %+.1f s"), f.clockTrim); }
-        } else ImGui::TextDisabled("no decodes yet");
+        } else ImGui::TextDisabled(tr("no decodes yet"));
         flowEnd();
         std::string last;
         for (int m = 0; m < kFtxModes; m++) {
@@ -560,7 +560,7 @@ void hfdigFtxTab(App& a, const dect2::HfdigTelemetry& t) {
             snprintf(b, sizeof b, "%s%s %s: %d (%.0f ms)", last.empty() ? "" : "   ", ftxModeName(m), tm, f.lastSlotCount[m], f.decodeMs[m]);
             last += b;
         }
-        if (!last.empty()) { ImGui::TextDisabled("last slots"); ImGui::SameLine(0, 6 * gUi); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(last.c_str()); ImGui::PopFont(); }
+        if (!last.empty()) { ImGui::TextDisabled(tr("last slots")); ImGui::SameLine(0, 6 * gUi); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(last.c_str())); ImGui::PopFont(); }
     }
     if (only >= 0) {   // FT8 / FT4 / FT2: decodes and map; WSPR: spots and map
         if (S.view > 1) S.view = 0;

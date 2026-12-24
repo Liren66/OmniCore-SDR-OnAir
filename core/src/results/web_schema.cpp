@@ -16,8 +16,12 @@ namespace detail {
 void vnum(std::string& s, double v) {
     if (!std::isfinite(v)) { s += "null"; return; }
     if (v == std::floor(v) && std::fabs(v) < 1e15) { char b[32]; snprintf(b, sizeof b, "%.0f", v); s += b; return; }
-    char b[32];
-    snprintf(b, sizeof b, "%.6g", v);
+    // six significant digits, and never fewer than three decimals: a time of day as seconds since 1970 with a fraction came out as
+    // 1.79789e+09 (the FT8 slot clock of an OnAir server stood still for 10000 s at a time), a frequency in Hz lost its last digits
+    const double a = std::fabs(v);
+    const int whole = a >= 1 ? (int)std::floor(std::log10(a)) + 1 : 0;
+    char b[40];
+    snprintf(b, sizeof b, "%.*g", a < 1e15 && whole + 3 > 6 ? whole + 3 : 6, v);
     s += b;
 }
 void vu64(std::string& s, unsigned long long v) { s += std::to_string(v); }

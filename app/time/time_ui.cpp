@@ -35,8 +35,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.station = std::max(-1, std::min((int)kNumStations - 1, (int)plat::prefs().getI("timeStation", -1)));
     if (S.station == Chu) S.station = Wwv;   // CHU removed (#150)
     S.pref60 = (int)plat::prefs().getI("timePref60", Msf);
@@ -55,10 +55,10 @@ void saveState() {
 bool live(const App& a) { return a.rx.standard == 59; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string utcText(double u, bool date = true) {
@@ -107,7 +107,7 @@ const char* dstText(const Fields& f, int st) {
 
 void plot(const char* id, const char* label, const std::vector<float>& v, float lo, float hi, const char* unit) {
     if (v.size() < 2) return;
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine();
     float last = NAN;
     for (auto it = v.rbegin(); it != v.rend(); ++it) if (!std::isnan(*it)) { last = *it; break; }
@@ -149,7 +149,7 @@ void timeView(App& a) {
     if (t.timeValid && f.utcOffsetMin) {
         ImGui::SameLine(0, 12 * gUi);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("station time %s (UTC%+d:%02d)", utcText(t.utcNow + f.utcOffsetMin * 60, false).c_str(), f.utcOffsetMin / 60, std::abs(f.utcOffsetMin % 60));
+        ImGui::TextDisabled(tr("station time %s (UTC%+d:%02d)"), utcText(t.utcNow + f.utcOffsetMin * 60, false).c_str(), f.utcOffsetMin / 60, std::abs(f.utcOffsetMin % 60));
     }
     kvRow(a, "station", "%s%s, %s", stationName(t.station), t.station == Wwv ? (t.hawaii ? " (WWVH, 1200 Hz ticks)" : " (WWV, 1000 Hz ticks)") : "", stationTimeZone(t.station));
     kvRow(a, "state", "%s", t.state == 2 ? (t.confirmed ? "time decoded, two minutes agree" : "time decoded (one minute)") : t.state == 1 ? "seconds found, waiting for a whole minute" : "searching for the seconds");
@@ -162,12 +162,12 @@ void timeView(App& a) {
         if (t.station == BpmC) {
             if (f.hasDut1Ms) kvRow(a, "DUT1", "%+.*f ms (UT1 - UTC)%s", f.dut1Tenth >= 0 ? 1 : 0, f.dut1Ms, f.dut1Tenth >= 0 ? "" : ", the 0.1 ms digit comes with the next minute frame");
             kvRow(a, "TAI - UTC", f.leapCount >= 0 ? "%d s" : "not read yet (comes with the minute frame)", f.leapCount);
-            kvRow(a, "parity", "PC1 - PC7 of the second frame%s pass", f.leapCount >= 0 ? ", PC8 - PC10 of the minute frame" : "");
+            kvRow(a, N_("parity"), "PC1 - PC7 of the second frame%s pass", f.leapCount >= 0 ? ", PC8 - PC10 of the minute frame" : "");
         }
         if (t.station == Bpc) kvRow(a, "frame", "%d of 3 in the minute (starts at second %d); parity P3 and P4 pass; AM / PM from P3", f.frameIndex + 1, f.second);
-        if (t.station == Hla) kvRow(a, "checks", "marker positions, the unused seconds and the ranges (HLA sends no parity); the year is not sent: this year is assumed");
-        if (t.station == Bpm) kvRow(a, "BPM seconds", "%s", f.ut1 ? "UT1 (the ticks of this minute follow UT1; the offset allows for DUT1)" : "UTC");
-        if (f.callBit) kvRow(a, "call bit", "set: DCF77 runs on its reserve antenna");
+        if (t.station == Hla) kvRow(a, N_("checks"), "marker positions, the unused seconds and the ranges (HLA sends no parity); the year is not sent: this year is assumed");
+        if (t.station == Bpm) kvRow(a, N_("BPM seconds"), "%s", f.ut1 ? "UT1 (the ticks of this minute follow UT1; the offset allows for DUT1)" : "UTC");
+        if (f.callBit) kvRow(a, N_("call bit"), "set: DCF77 runs on its reserve antenna");
         kvRow(a, "last minute", "%.0f s ago, %llu decoded, %llu rejected", t.secsSinceFrame, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     }
     ImGui::Spacing();
@@ -175,24 +175,24 @@ void timeView(App& a) {
     if (t.clockValid) {
         const double o = t.clockOffsetAvgMs;
         const ImVec4 c = std::fabs(o) < 20 ? pal::okGreen() : std::fabs(o) < 500 ? pal::warnAmber() : pal::badRed();
-        ImGui::TextDisabled("computer clock"); kvColumn(130 * gUi);
+        ImGui::TextDisabled(tr("computer clock")); kvColumn(130 * gUi);
         ImGui::PushFont(a.mono, 0);
         ImGui::TextColored(c, "%+.1f ms %s", o, o >= 0 ? "ahead" : "behind");
         ImGui::PopFont();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("The computer clock when each second arrived, minus the received second and the path delay, averaged over the last minute.\n"
-                              "It includes the radio's USB buffering (the earliest arrival is used), typically a few ms.");
-        kvRow(a, "last second", "%+.1f ms", t.clockOffsetMs);
+            ImGui::SetTooltip(tr("The computer clock when each second arrived, minus the received second and the path delay, averaged over the last minute.\n"
+                              "It includes the radio's USB buffering (the earliest arrival is used), typically a few ms."));
+        kvRow(a, N_("last second"), "%+.1f ms", t.clockOffsetMs);
     } else {
         kvRow(a, "computer clock", "%s", t.timeValid ? "nothing to compare (a recording)" : "once the time is decoded");
     }
     kvRow(a, "path", "%.0f km from %s, %.2f ms %s%s", t.distanceKm, stationName(t.station), t.propDelayMs, stationIsHf(t.station) ? "(sky wave estimate)" : "(ground wave)",
           t.locationSet ? "" : "; set your position in ADS-B (Receiver position) for the right delay");
-    kvRow(a, "seconds tick", "at %.3f ms of the signal second, %.2f ms rms jitter", t.secPhaseMs, t.tickJitterMs);
+    kvRow(a, N_("seconds tick"), "at %.3f ms of the signal second, %.2f ms rms jitter", t.secPhaseMs, t.tickJitterMs);
     kvRow(a, "second", "%s", t.secondOfMinute >= 0 ? std::to_string(t.secondOfMinute).c_str() : "-");
-    ImGui::TextDisabled("this minute"); kvColumn(130 * gUi);
+    ImGui::TextDisabled(tr("this minute")); kvColumn(130 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.bitsNow.empty() ? "-" : t.bitsNow.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("One symbol a second: 0 / 1 bits (MSF: 0 - 3 = A + 2 B), M a marker, - no keying, ? not read");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("One symbol a second: 0 / 1 bits (MSF: 0 - 3 = A + 2 B), M a marker, - no keying, ? not read"));
     ImGui::Spacing();
     float lo, hi;
     minMax(t.offsetHist, lo, hi, 1);
@@ -207,25 +207,25 @@ void timeView(App& a) {
 void logView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the minutes decoded"); return; }
     const auto& log = a.rx.timesig.log;
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& l : log) txt += clock(l.wallTime) + "\t" + (l.ok ? "ok" : "rejected") + "\t" + l.text + "\t" + l.bits + "\n";
         ImGui::SetClipboardText(txt.c_str());
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear")) a.engine.timesig().clearLog();
+    if (ImGui::Button(tr("Clear"))) a.engine.timesig().clearLog();
     {
         static std::string xnote;
         resexp::Table x; x.cols = {"time", "ok", "minute", "symbols"};
         for (const auto& l : log) x.add({clock(l.wallTime), l.ok ? "1" : "0", l.text, l.bits}, (double)l.wallTime);
         resexp::saveButton(x, "time_signals", xnote, "timx");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
     if (!ImGui::BeginTable("##tmlog", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Computer UTC"); ImGui::TableSetupColumn("Minute"); ImGui::TableSetupColumn("Symbols", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Computer UTC")); ImGui::TableSetupColumn(tr("Minute")); ImGui::TableSetupColumn(tr("Symbols"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& l : log) {
         ImGui::TableNextRow();
@@ -235,7 +235,7 @@ void logView(App& a) {
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(l.bits.c_str()); ImGui::PopFont();
     }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("no minute yet: a whole minute after the seconds are found");
+    if (log.empty()) ImGui::TextDisabled(tr("no minute yet: a whole minute after the seconds are found"));
 }
 
 // ---------------------------------------------------------------- hooks
@@ -257,12 +257,12 @@ void tick(App& a) { loadState(); pushSettings(a); clockPublishStation(a); }
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Station");
+    ImGui::TextDisabled(tr("Station"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     const char* cur = S.station < 0 ? "from the frequency" : stationName(S.station);
     if (ImGui::BeginCombo("##tmst", cur)) {
-        if (ImGui::Selectable("from the frequency", S.station < 0)) { S.station = -1; saveState(); }
+        if (ImGui::Selectable(tr("from the frequency"), S.station < 0)) { S.station = -1; saveState(); }
         for (int s = 0; s < kNumStations; s++) {
             if (s == Chu) continue;
             char b[64];
@@ -277,7 +277,7 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("DCF77 Germany, MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DCF77 Germany, MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day."));
     const int st = S.station >= 0 ? S.station : stationForKhz(a.freqMhz * 1e3, S.pref60);
     if (st == Wwv || st == Bpm || st == BpmC || st == Hla || st == Rwm) {
         ImGui::SameLine(0, 8 * gUi);
@@ -295,14 +295,14 @@ void tuner(App& a, bool& retune) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st == Wwv ? "WWV and WWVH share 2.5, 5, 10 and 15 MHz (WWV also 20 MHz); the 1000 / 1200 Hz ticks tell them apart" : st == Bpm ? "BPM (China, Pucheng) shares 2.5, 5, 10 and 15 MHz with WWV: choose the station by hand, the frequency cannot tell them apart" : st == BpmC ? "BPM's coded time signal (2.5 and 5 MHz, in the 5 minute pure carrier slots of every half hour)" : st == Rwm ? "RWM (Russia, Moscow region): 4.996, 9.996 and 14.996 MHz. No time of day is sent: the seconds, the minute pulse and DUT1 are read, the minute comes from the computer clock" : "HLA (Korea) 5 MHz");
     }
-    if (st < 0) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), "no station at this frequency"); }
+    if (st < 0) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), tr("no station at this frequency")); }
     ImGui::SameLine(0, 8 * gUi);
     listenControls(a, S.listen, "timeListen", "time", "Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY); decoding is the same either way");
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated station");
+    ImGui::TextDisabled(tr("simulated station"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(130 * gUi, ImGui::GetContentRegionAvail().x));
     int s = sc.modeOpt[0] > 0 ? sc.modeOpt[0] - 1 : Dcf77;
@@ -318,7 +318,7 @@ void synth(App& a, bool& changed) {
         bool h = sc.modeOpt[1] == 1;
         if (ImGui::Checkbox("WWVH", &h)) { sc.modeOpt[1] = h ? 1 : 0; changed = true; }
     }
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("It carries the computer's time, so the clock offset shows the delay of the path only."); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("It carries the computer's time, so the clock offset shows the delay of the path only.")); ImGui::PopTextWrapPos(); }
 }
 
 void tab(App& a) {
@@ -346,27 +346,27 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", dect2::timeSummary(t).c_str());
     kvRow(a, "carrier", "%.1f dBFS, offset %+.2f Hz from the dial", t.levelDb, t.cfoHz);
     kvRow(a, stationIsHf(t.station) ? "ticks" : "keying", stationIsHf(t.station) ? "%.2f of the tick above the background, SNR %.1f dB" : "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
-    if (t.station == Wwv) kvRow(a, "tick tones", "1000 Hz (WWV) %.1f dB, 1200 Hz (WWVH) %.1f dB", t.tick1000Db, t.tick1200Db);
+    if (t.station == Wwv) kvRow(a, N_("tick tones"), "1000 Hz (WWV) %.1f dB, 1200 Hz (WWVH) %.1f dB", t.tick1000Db, t.tick1200Db);
     kvRow(a, "seconds tick", "%.3f ms, jitter %.2f ms rms", t.secPhaseMs, t.tickJitterMs);
     kvRow(a, "minutes", "%llu decoded, %llu rejected", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kvRow(a, "input", "%.3f Msps", t.inputRate / 1e6);
     ImGui::Spacing();
-    ImGui::TextDisabled("Recording of demodulated audio");
-    if (ImGui::Checkbox("Audio, not IQ", &S.audio)) saveState();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The file holds the station's audio (a WAV with the audio on the left channel and silence on the right): HLA, BPM and the other HF stations as heard, BPC as the tone its carrier became");
+    ImGui::TextDisabled(tr("Recording of demodulated audio"));
+    if (ImGui::Checkbox(tr("Audio, not IQ"), &S.audio)) saveState();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The file holds the station's audio (a WAV with the audio on the left channel and silence on the right): HLA, BPM and the other HF stations as heard, BPC as the tone its carrier became"));
     if (S.audio && !stationIsHf(t.station)) {
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt("tone Hz", &S.tone, 10, 100)) { S.tone = std::max(50, std::min(20000, S.tone)); saveState(); }
+        if (ImGui::InputInt(tr("tone Hz"), &S.tone, 10, 100)) { S.tone = std::max(50, std::min(20000, S.tone)); saveState(); }
     }
     ImGui::SetNextItemWidth(110 * gUi);
-    if (ImGui::InputFloat("recorder clock error %", &S.clockPct, 0.1f, 1.0f, "%.2f")) { S.clockPct = std::max(-10.f, std::min(10.f, S.clockPct)); saveState(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A recording whose sample clock ran slow shows the 1 kHz of BPM at 975 Hz and the seconds 1.0255 s long: enter 2.55. 0 for a good recording or a radio");
+    if (ImGui::InputFloat(tr("recorder clock error %"), &S.clockPct, 0.1f, 1.0f, "%.2f")) { S.clockPct = std::max(-10.f, std::min(10.f, S.clockPct)); saveState(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A recording whose sample clock ran slow shows the 1 kHz of BPM at 975 Hz and the seconds 1.0255 s long: enter 2.55. 0 for a good recording or a radio"));
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    if (t.dcfPhaseLocked) ImGui::TextDisabled("DCF77 phase code: locked, correlation %.2f, last bit %d", t.dcfPhaseCorr, t.dcfPhaseBit);
-    if (t.wwvbPhaseLocked) ImGui::TextDisabled("WWVB phase code: minute %lld (UTC seconds)", (long long)t.wwvbPhaseUtc);
-    ImGui::TextDisabled("Not used: the WWV voice announcements.");
+    if (t.dcfPhaseLocked) ImGui::TextDisabled(tr("DCF77 phase code: locked, correlation %.2f, last bit %d"), t.dcfPhaseCorr, t.dcfPhaseBit);
+    if (t.wwvbPhaseLocked) ImGui::TextDisabled(tr("WWVB phase code: minute %lld (UTC seconds)"), (long long)t.wwvbPhaseUtc);
+    ImGui::TextDisabled(tr("Not used: the WWV voice announcements."));
     ImGui::PopTextWrapPos();
 }
 

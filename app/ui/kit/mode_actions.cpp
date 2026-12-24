@@ -63,7 +63,7 @@ void modeActionBar(App& a) {
         ImGui::PushID("##modeactions");
         const std::string note = ellipsize(gUndo.what, 260 * gUi);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", note.c_str());
+        ImGui::TextDisabled("%s", tr(note.c_str()));
         if (note != gUndo.what && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", gUndo.what.c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Undo"))) doUndo(a);

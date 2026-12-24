@@ -243,7 +243,7 @@ void GnssReceiver::Impl::measure(double S) {
         double tow;
         if (!t->transmitTime(S, &tow)) continue;
         GnssMeasurement m;
-        m.sys = t->sys; m.prn = t->prn; m.fcn = t->fcn; m.rxTime = S; m.txTow = tow; m.dopplerHz = t->dopplerHz(); m.cn0 = t->cn0();
+        m.sys = t->sys; m.prn = t->prn; m.fcn = t->fcn; m.rxTime = S; m.txTow = tow; m.dopplerHz = t->dopplerHz(); m.rfHz = t->spec.rfHz; m.cn0 = t->cn0();
         // only a phase-locked loop follows the carrier; a channel in pull-in (FLL) or after a phase drop starts its smoothing again
         m.hasCarrier = t->carrierLocked() && t->carrierCycles(S, &m.carrierCycles);
         if (m.sys == GnssGlonass) m.txTow = std::fmod(tow, 86400.0);
@@ -393,7 +393,7 @@ void GnssReceiver::Impl::solveVelocity(const GnssSolution& sl, const std::vector
         const double rg = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         if (rg < 1e6) continue;
         for (int a = 0; a < 3; a++) { r.u[a] = d[a] / rg; r.satVel[a] = (p2[a] - p1[a]) / 0.5; }
-        r.rangeRate = -dop * kC / carrierOf(m.sys, m.fcn);
+        r.rangeRate = -dop * kC / (m.rfHz > 0 ? m.rfHz : carrierOf(m.sys, m.fcn));
         r.elDeg = sl.elDeg[k]; r.cn0 = m.cn0;
         const double se = std::sin(std::max(r.elDeg, 5.0) * 3.14159265358979 / 180.0);
         r.weight = se * se * std::min(4.0, std::pow(10.0, (m.cn0 - 44.0) / 10.0));
@@ -493,7 +493,7 @@ void GnssReceiver::Impl::estimateClock(const GnssSolution& sl, const std::vector
         const double rr = (r2 - r1) / 0.5;
         // the satellite clock rate in the transmitted frequency is negligible here (a few mHz)
         // at the signal's own carrier; the radio's error is reported as seen at L1
-        const double fc = carrierOf(m.sys, m.fcn);
+        const double fc = m.rfHz > 0 ? m.rfHz : carrierOf(m.sys, m.fcn);
         const double expected = -rr / kC * fc;
         res.push_back((m.dopplerHz - expected) * (kGpsL1Hz / fc));
     }
@@ -532,7 +532,7 @@ void GnssReceiver::Impl::predictSky(double tow) {
     // only the satellites with an ephemeris are known: the prediction just puts them first, the round still holds every other one
     galAcq.setPriority(predictedGal);
     predictedGal.clear();
-    if (bdsActive) {
+    if (bdsActive || b1cActive) {
         std::vector<int> pb;
         for (int p = 1; p <= kBdsMaxPrn; p++) {
             if (!bsat[p].hasEph) continue;
@@ -541,7 +541,8 @@ void GnssReceiver::Impl::predictSky(double tow) {
             azElFromEcef(fix.ecef, pos, &az, &el);
             if (el > -2.0) pb.push_back(p);
         }
-        bdsAcq.setPriority(pb);
+        if (bdsActive) bdsAcq.setPriority(pb);
+        if (b1cActive) b1cAcq.setPriority(pb);
     }
 }
 

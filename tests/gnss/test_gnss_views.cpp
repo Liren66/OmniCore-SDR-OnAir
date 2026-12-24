@@ -39,7 +39,8 @@ int main() {
         // the satellites locked at any report
         std::set<int> seen[6]; int others = 0;
         for (const auto& rep : r.reports) for (const auto& c : rep.channels) if (c.state >= GnssChLocked) { seen[c.sys].insert(c.prn); if (w.sys >= 0 && c.sys != w.sys) others++; }
-        printf("  %-12s locked at some report: GPS %zu, Galileo %zu, QZSS %zu, other systems %d\n", w.name, seen[GnssGps].size(), seen[GnssGalileo].size(), seen[GnssQzss].size(), others);
+        printf("  %-12s locked at some report: GPS %zu, Galileo %zu, QZSS %zu, other systems %d; receiver CPU %.1f s (%.3f x real time)\n", w.name, seen[GnssGps].size(),
+               seen[GnssGalileo].size(), seen[GnssQzss].size(), others, r.cpuSecs, r.cpuSecs / std::max(r.signalSecs, 1e-9));
         if (w.sys < 0) { for (int s = 0; s < 6; s++) all[s] = seen[s]; CHECK(seen[GnssGps].size() >= 4 && seen[GnssGalileo].size() >= 2 && seen[GnssQzss].size() >= 1, "every system: GPS %zu, Galileo %zu, QZSS %zu", seen[GnssGps].size(), seen[GnssGalileo].size(), seen[GnssQzss].size()); }
         else {
             CHECK(others == 0, "%s view: %d locked channels of other systems", w.name, others);

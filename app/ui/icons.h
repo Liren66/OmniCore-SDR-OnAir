@@ -5,7 +5,9 @@
 // Every icon is designed on a -1..1 square and scaled to `size` pixels.
 #pragma once
 #include "imgui.h"
+#include "kit/anim.h"
 #include "scale.h"
+#include "../i18n/i18n.h"
 #include <string>
 #include <cmath>
 
@@ -195,7 +197,7 @@ inline ImU32 iconAccent() { return pal::remap(IM_COL32(132, 158, 184, 255)); }
 inline void iconLabel(Ic id, const char* text, ImU32 col = 0) {
     iconInline(id, col ? col : iconDim());
     ImGui::SameLine(0, 4 * gUi);
-    ImGui::TextDisabled("%s", text);
+    ImGui::TextDisabled("%s", tr(text));
 }
 
 // A button with a label; returns true when clicked. id, bg and fg: the icon and colours of callers from before the one look, not drawn
@@ -222,10 +224,12 @@ inline bool iconFlat(Ic id, const char* tip, bool active = false, bool framed = 
     const bool clicked = ImGui::InvisibleButton((std::string(tip ? tip : "") + "##if").c_str(), ImVec2(h, h));   // the tip is the name (#667)
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hov || active || framed) dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(active ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    const ImU32 rest = active ? ImGui::GetColorU32(ImGuiCol_ButtonActive) : framed ? ImGui::GetColorU32(ImGuiCol_Button) : 0;
+    const ImU32 fill = anim::controlCol(ImGui::GetItemID(), rest, hov && !active ? ImGui::GetColorU32(ImGuiCol_ButtonHovered) : rest, hov);
+    if (fill & IM_COL32_A_MASK) dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), fill);
     if (framed) dl->AddRect(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(ImGuiCol_Border));
     icons::draw(id, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.62f, ImGui::GetColorU32(hov || active || framed ? ImGuiCol_Text : ImGuiCol_TextDisabled));
-    if (hov && tip && tip[0]) ImGui::SetTooltip("%s", tip);
+    if (hov && tip && tip[0]) ImGui::SetTooltip("%s", tr(tip));
     ImGui::PopID();
     return clicked;
 }
@@ -233,7 +237,7 @@ inline bool iconFlat(Ic id, const char* tip, bool active = false, bool framed = 
 // Section title: text and a hairline running to the right edge
 inline void sectionHeader(Ic id, const char* text) {
     (void)id;
-    ImGui::TextDisabled("%s", text);
+    ImGui::TextDisabled("%s", tr(text));
     ImGui::SameLine(0, 8 * gUi);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = std::max(1.f, ImGui::GetContentRegionAvail().x), lh = ImGui::GetTextLineHeight();

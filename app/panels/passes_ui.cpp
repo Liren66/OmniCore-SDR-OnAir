@@ -933,7 +933,7 @@ void tleSection(App& a) {
         std::string tip = tr(S.autoTle ? "Downloads when you click, and by itself once a day. Fetches:" : "Downloads only when you click. Fetches:");
         for (const Source& s : kSources) tip += std::string("\n") + s.url;
         tip += "\nSaved in " + tleDir();
-        ImGui::SetTooltip("%s", tip.c_str());
+        ImGui::SetTooltip("%s", tr(tip.c_str()));
     }
     ImGui::SameLine();
     if (ImGui::Checkbox(tr("Automatic update"), &S.autoTle)) plat::prefs().setB("passTleAuto", S.autoTle);
@@ -1008,7 +1008,7 @@ void tleSection(App& a) {
     if (!S.missing.empty() && !S.tles.empty()) {
         std::string m = std::string(tr("No TLE for:")) + " ";
         for (size_t i = 0; i < S.missing.size(); i++) m += (i ? ", " : "") + S.missing[i];
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", m.c_str()); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(m.c_str())); ImGui::PopTextWrapPos();
     }
     if (S.showPaste) {
         ImGui::InputTextMultiline("##tlepaste", S.paste.data(), S.paste.size(), ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 8));
@@ -1218,7 +1218,7 @@ void timeline(double now) {
         bar(sl.start, sl.end, 0, ImGui::GetColorU32(sl.trimmed ? pal::warnAmber() : pal::okGreen()), rowFor(sl.sp.sat, sl.sp.pass), label(sl.sp.sat, sl.sp.pass));
     if (S.run.active()) bar(S.run.job().start, S.run.job().end, 0, ImGui::GetColorU32(pal::accent()), nullptr, S.run.job().name);
     dl->AddLine(ImVec2(p0.x, p0.y), ImVec2(p0.x, p0.y + h), ImGui::GetColorU32(ImGuiCol_Text), 2.f);
-    if (!tip.empty()) ImGui::SetTooltip("%s", tip.c_str());
+    if (!tip.empty()) ImGui::SetTooltip("%s", tr(tip.c_str()));
     if (clicked && hit) { S.selSat = hit->sat; S.selAos = hit->p.aos; S.selName = S.sats[hit->sat].name; }
 }
 
@@ -1388,7 +1388,7 @@ void satList(App& a, double now, float h) {
             if (ImGui::Selectable(s.name.c_str(), S.focusNorad == s.norad, 0, ImVec2(std::max(20.f, ImGui::GetContentRegionAvail().x - rw - 8 * gUi), 0))) selectSat(i, now);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s  %.3f MHz\n%s", s.name.c_str(), s.ln().mode.c_str(), s.ln().hz / 1e6, tr(yieldsOf(s.ln())));
             ImGui::SameLine();
-            if (up) ImGui::TextColored(pal::okGreen(), "%s", right); else ImGui::TextDisabled("%s", right);
+            if (up) ImGui::TextColored(pal::okGreen(), "%s", right); else ImGui::TextDisabled("%s", tr(right));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(up ? "Above the horizon now: elevation" : "Time to its next pass"));
             ImGui::PopID();
         }
@@ -1455,7 +1455,7 @@ void bigMap(const Row* sel, double now, float w, float h) {
         if (ImGui::IsWindowHovered() && std::fabs(mp.x - q.x) < 7 * gUi && std::fabs(mp.y - q.y) < 7 * gUi) {
             dect2::Look l;
             const bool lk = lookNow(s, now, l);
-            ImGui::SetTooltip("%s\n%.1f, %.1f  alt %.0f km%s", s.name.c_str(), pt->lat, pt->lon, pt->altKm, lk && l.elDeg > 0 ? "\nabove your horizon" : "");
+            ImGui::SetTooltip(tr("%s\n%.1f, %.1f  alt %.0f km%s"), s.name.c_str(), pt->lat, pt->lon, pt->altKm, lk && l.elDeg > 0 ? "\nabove your horizon" : "");
         }
     };
     if (sel) {   // the stretch of the chosen pass, under the orbits
@@ -1547,7 +1547,7 @@ void passPanel(App& a, const Row* r, double now, float w, float h) {
         const double age = dect2::tleAgeDays(s.sgp.tle(), r->p.aos);
         const dect2::TleFresh f = dect2::tleFreshness(age);
         char b[160]; snprintf(b, sizeof b, tr("Orbit %.1f days old at this pass"), age);
-        if (f == dect2::TleFresh::Fresh) ImGui::TextDisabled("%s", b);
+        if (f == dect2::TleFresh::Fresh) ImGui::TextDisabled("%s", tr(b));
         else {
             ImGui::TextColored(pal::warnAmber(), "%s", b);
             ImGui::TextColored(pal::warnAmber(), tr("The times could be off by about %.0f s. Update the orbits."), dect2::tleTimingErrorSec(age));
@@ -1683,7 +1683,7 @@ void passTable(double now) {
             const char* st = planStatus(r, &why);
             if (ai >= 0 || (st && !S.sched)) {
                 if (ImGui::SmallButton(tr("Cancel"))) { if (ai >= 0) { S.queue.erase(S.queue.begin() + ai); saveQueue(); } S.planDirty = true; }
-                if (st) { ImGui::SameLine(); ImGui::TextColored(strstr(st, "skipped") ? pal::badRed() : strcmp(st, "trimmed") == 0 ? pal::warnAmber() : pal::okGreen(), "%s", tr(st)); if (ImGui::IsItemHovered() && !why.empty()) { char b[120]; snprintf(b, sizeof b, tr("conflict with %s"), why.c_str()); ImGui::SetTooltip("%s", b); } }
+                if (st) { ImGui::SameLine(); ImGui::TextColored(strstr(st, "skipped") ? pal::badRed() : strcmp(st, "trimmed") == 0 ? pal::warnAmber() : pal::okGreen(), "%s", tr(st)); if (ImGui::IsItemHovered() && !why.empty()) { char b[120]; snprintf(b, sizeof b, tr("conflict with %s"), why.c_str()); ImGui::SetTooltip("%s", tr(b)); } }
             } else {
                 if (ImGui::SmallButton(tr("Arm"))) armRow(r);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Track and record this pass: at AOS the receiver tunes, sets the mode, follows the Doppler shift and records"));
@@ -1767,7 +1767,7 @@ void advancedPage(App& a) {
         for (int i = (int)S.history.size() - 1, n = 0; i >= 0 && n < 30; i--, n++) {
             std::string l = S.history[i];
             std::replace(l.begin(), l.end(), '\t', ' ');
-            ImGui::TextUnformatted(l.c_str());
+            ImGui::TextUnformatted(tr(l.c_str()));
         }
     }
     ImGui::EndChild();

@@ -55,6 +55,13 @@ struct CallInfo {
     std::string srcText, dstText;   // callsigns or names when the mode has no numeric IDs (D-STAR, M17, Yaesu)
     std::string alias;           // talker alias
     std::string access;          // the channel's access code as shown: "CC 1", "NAC 293", "RAN 5", "MCC 234 MNC 10"
+    std::string streamText;      // the name of the stream ("390.0125/TS2") for a call whose target is not known (TETRA heard without its set-up): shown,
+                                 // held and muted in place of the target, and still matched by the lists once the target is found
+    bool srcPrivate = false;     // src is shown while the program runs, never written: not in the session store, a recording's name or its JSON (TETRA ISSI)
+    // a receiver that hands over the voice in batches (TETRA: 2.3 s of air at a time, all frames at once)
+    double frameSec = 0;         // the air time of this frame, s: the call's length is counted from it (0: from when the frames came)
+    double gapSec = 0;           // frames of one call can come this far apart: it is not over before (0: Settings::hangSec alone)
+    bool silent = false;         // filler for a pause or a lost burst: passes while its call plays, never opens a call or keeps one open
 };
 
 // The text of the target ("TG 91", "1234", "CQCQCQ") and of the source
@@ -102,13 +109,14 @@ struct CallEntry {
     Verdict verdict = Verdict::Busy;    // the last frame's
     uint64_t frames = 0, played = 0;
     float errorRate = -1.f;      // smoothed
+    double airSec = 0;           // the sum of the frames' frameSec
     bool active = true;
     bool priority = false;
     std::string label;           // the label of the target (labels)
     std::string srcLabel;        // the name of the source radio (labels: "RID <id>=name", or the plain id / callsign)
     std::string file;            // the recording (empty: none)
     uint64_t sessionId = 0;      // the call's Session in the session store (core/include/dect2/session), 0 = none
-    double seconds() const { return lastSec > firstSec ? lastSec - firstSec : 0.0; }
+    double seconds() const { const double d = lastSec > firstSec ? lastSec - firstSec : 0.0; return d > airSec ? d : airSec; }
 };
 
 // One heard radio / callsign, summed over the history and the active calls (Monitor::heard): the "last heard" list.
@@ -204,6 +212,7 @@ private:
     std::function<double()> clock_;
     std::function<int64_t()> wall_;
     double now() const;
+    double hangLocked(const Live& l) const { return l.e.info.gapSec > set_.hangSec ? l.e.info.gapSec : set_.hangSec; }
     void housekeepLocked(double t);
     void finishLocked(Live& l);
     void applyLocked();

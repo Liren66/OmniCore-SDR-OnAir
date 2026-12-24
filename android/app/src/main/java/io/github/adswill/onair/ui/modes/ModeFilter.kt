@@ -29,6 +29,10 @@ data class PickerFilter(
  * [capable] says whether the chosen radio can run a mode.
  */
 object ModeFilter {
+    /** The closed groups (#997): all but the ones left open, and the group of the selected mode unless it was closed on this visit. */
+    fun collapsed(groups: Int, open: Set<Int>, selectedGroup: Int?, closedHere: Set<Int>): Set<Int> =
+        (-1 until groups).filter { it !in open && (it != selectedGroup || it in closedHere) }.toSet()
+
     fun rows(
         modes: List<ModeDef>, groups: Int, names: List<String>, blurbs: List<String>, f: PickerFilter, selected: Int,
         capable: (ModeDef) -> Boolean,

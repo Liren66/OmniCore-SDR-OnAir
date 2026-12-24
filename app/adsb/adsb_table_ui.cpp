@@ -32,7 +32,7 @@ std::string dash(bool has, const std::string& v) { return has ? v : "-"; }
 // the units toggle (aviation / metric, and km/h or m/s), saved in the prefs
 void unitsControls() {
     bool ch = false;
-    ImGui::TextDisabled("Units");
+    ImGui::TextDisabled(tr("Units"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(130 * gUi);
     int sys = S.units.metric() ? 1 : 0;
@@ -43,7 +43,7 @@ void unitsControls() {
         int sp = S.units.spd == au::Speed::MS ? 1 : 0;
         if (ImGui::Combo("##adsbspd", &sp, "km/h\0m/s\0")) { S.units.spd = sp ? au::Speed::MS : au::Speed::KmH; ch = true; }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aviation: knots, feet, nautical miles, ft/min. Metric: km/h or m/s, metres, km, m/min. Only what is shown and exported changes; SBS and the feeds stay in aviation units.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Aviation: knots, feet, nautical miles, ft/min. Metric: km/h or m/s, metres, km, m/min. Only what is shown and exported changes; SBS and the feeds stay in aviation units."));
     if (ch) { plat::prefs().setI("adsbUnits", S.units.metric() ? 1 : 0); plat::prefs().setI("adsbSpeedUnit", S.units.spd == au::Speed::MS ? 1 : 0); plat::prefs().flush(); }
 }
 
@@ -187,28 +187,28 @@ void aircraftTable(App& a, bool compact) {
         sameLineIf(200 * gUi, -1.f);   // wraps in a narrow pane
         unitsControls();
         sameLineIf(70 * gUi, -1.f); displayControls();
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (!ImGui::BeginTable(compact ? "##acs" : "##acf", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(1, 1);   // the ICAO address stays at the left while the columns scroll
-    ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn("Callsign", ImGuiTableColumnFlags_WidthFixed, 72 * gUi);
-    if (!noReg) ImGui::TableSetupColumn("Reg", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-    if (!compact) { ImGui::TableSetupColumn("Ctry", ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn("Operator", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }
+    ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn(tr("Callsign"), ImGuiTableColumnFlags_WidthFixed, 72 * gUi);
+    if (!noReg) ImGui::TableSetupColumn(tr("Reg"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
+    if (!compact) { ImGui::TableSetupColumn(tr("Ctry"), ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn(tr("Operator"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi); }
     const std::string hAlt = std::string("Alt ") + au::altUnit(S.units), hSpd = std::string("Spd ") + au::speedUnit(S.units), hVs = std::string("V/S ") + au::vrateUnit(S.units), hDist = std::string("Dist ") + au::distUnit(S.units);
     const std::string hGeo = std::string("GNSS ") + au::altUnit(S.units), hSel = std::string("Sel ") + au::altUnit(S.units);
     ImGui::TableSetupColumn(hAlt.c_str());
     if (!compact) {
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 140 * gUi);
-        ImGui::TableSetupColumn(hSpd.c_str()); ImGui::TableSetupColumn("Hdg"); ImGui::TableSetupColumn(hVs.c_str());
-        ImGui::TableSetupColumn("Lat", ImGuiTableColumnFlags_WidthFixed, 78 * gUi); ImGui::TableSetupColumn("Lon", ImGuiTableColumnFlags_WidthFixed, 82 * gUi);
+        ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 140 * gUi);
+        ImGui::TableSetupColumn(hSpd.c_str()); ImGui::TableSetupColumn(tr("Hdg")); ImGui::TableSetupColumn(hVs.c_str());
+        ImGui::TableSetupColumn(tr("Lat"), ImGuiTableColumnFlags_WidthFixed, 78 * gUi); ImGui::TableSetupColumn(tr("Lon"), ImGuiTableColumnFlags_WidthFixed, 82 * gUi);
     } else {
-        ImGui::TableSetupColumn("Lat", ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn("Lon", ImGuiTableColumnFlags_WidthFixed, 66 * gUi);
+        ImGui::TableSetupColumn(tr("Lat"), ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn(tr("Lon"), ImGuiTableColumnFlags_WidthFixed, 66 * gUi);
     }
     ImGui::TableSetupColumn(hDist.c_str());
     if (!compact) {
-        ImGui::TableSetupColumn("Brg"); ImGui::TableSetupColumn("Fix"); ImGui::TableSetupColumn("Sqk");
+        ImGui::TableSetupColumn(tr("Brg")); ImGui::TableSetupColumn(tr("Fix")); ImGui::TableSetupColumn("Sqk");
         ImGui::TableSetupColumn(hGeo.c_str()); ImGui::TableSetupColumn("IAS"); ImGui::TableSetupColumn("Mach"); ImGui::TableSetupColumn(hSel.c_str());
-        ImGui::TableSetupColumn("Emg"); ImGui::TableSetupColumn("NACp"); ImGui::TableSetupColumn("Ver"); ImGui::TableSetupColumn("Msgs"); ImGui::TableSetupColumn("Age s"); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn("Source");
+        ImGui::TableSetupColumn(tr("Emg")); ImGui::TableSetupColumn("NACp"); ImGui::TableSetupColumn(tr("Ver")); ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn(tr("Age s")); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Source"));
     }
     ImGui::TableHeadersRow();
     std::vector<const AdsbAircraft*> rows;   // by address, not by last heard: the rows do not move about
@@ -230,7 +230,7 @@ void aircraftTable(App& a, bool compact) {
         }
         if (ac.modeSOnly) { ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kWarn, "%s", tr("Mode S")); }
         if (seenNewToday(ac.icao)) {   // never heard before today (adsb_seen_ui.cpp)
-            ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kGood, "new");
+            ImGui::SameLine(0, 4 * gUi); ImGui::TextColored(kGood, tr("new"));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("First heard ever today (ADS-B, History)"));
         }
         if (const int nm = acarslog::count(ac.icao)) {   // ACARS messages from this aircraft: a mark after the callsign
@@ -259,9 +259,9 @@ void aircraftTable(App& a, bool compact) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(num(ac.hasRange, "%.0f", ac.bearingDeg).c_str());
             ImGui::TableNextColumn();
             if (ac.hasPos) ImGui::TextUnformatted(ac.posKind == 2 ? "global" : ac.posKind == 3 ? "local+" : "local");
-            else if ((ac.cprHave & 3) == 3) ImGui::TextUnformatted("pair");
-            else if (ac.cprHave & 1) ImGui::TextUnformatted("even");
-            else if (ac.cprHave & 2) ImGui::TextUnformatted("odd");
+            else if ((ac.cprHave & 3) == 3) ImGui::TextUnformatted(tr("pair"));
+            else if (ac.cprHave & 1) ImGui::TextUnformatted(tr("even"));
+            else if (ac.cprHave & 2) ImGui::TextUnformatted(tr("odd"));
             else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); if (ac.hasSquawk) ImGui::Text("%04d", ac.squawk); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(dash(ac.hasGeoAlt, uAlt(ac.geoAltFt)).c_str());
@@ -324,7 +324,7 @@ void detail(App& a) {
     const AdsbTelemetry& t = a.rx.adsb;
     const AdsbAircraft* cur = nullptr;
     if (live(a)) for (const auto& x : t.aircraft) if (x.icao == S.sel) cur = &x;
-    if (!cur) { have = false; ImGui::PushTextWrapPos(0); ImGui::TextDisabled("click an aircraft"); ImGui::PopTextWrapPos(); return; }
+    if (!cur) { have = false; ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("click an aircraft")); ImGui::PopTextWrapPos(); return; }
     const double now = ImGui::GetTime();
     if (!have || of != cur->icao || now - at > 1.0) { shown = *cur; have = true; of = cur->icao; at = now; }
     const AdsbAircraft* ac = &shown;
@@ -334,10 +334,10 @@ void detail(App& a) {
         else firstStartSay(tr("No airport with airband frequencies near this aircraft."));
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Switches this receiver to Airband, tuned to the nearest airport. The channel is a best guess from the aircraft's height and position."));
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     char b[96];
     kv("ICAO", icaoText(ac->icao) + (ac->icao >> 24 ? " (not ICAO)" : ""));
-    { const std::string rg = registrationOf(ac->icao); kv("registration", rg.empty() ? "-" : rg); }
+    { const std::string rg = registrationOf(ac->icao); kv(N_("registration"), rg.empty() ? "-" : rg); }
     { const dect2::AdsbCountry c = ac->icao >> 24 ? dect2::AdsbCountry{"", "unknown"} : dect2::adsbCountry(ac->icao); kv("country", c.iso[0] ? std::string(c.iso) + "  " + c.name : "-"); }
     {
         const dect2::AdsbRegEntry* e = ac->icao >> 24 ? nullptr : S.db.find(ac->icao);
@@ -349,7 +349,7 @@ void detail(App& a) {
         }
         if (e && rotor::rotorcraftByType(ac->category, e->type)) ty += std::string("  ") + tr("(helicopter by its type: no category received)");   // #958: why the map draws a helicopter
         kv("type", ty.empty() ? "-" : ty);   // database type, and the ADS-B emitter category (the signal does not send a type designator such as B738)
-        kv("operator", e && !e->operatorName.empty() ? e->operatorName : "-");
+        kv(N_("operator"), e && !e->operatorName.empty() ? e->operatorName : "-");
     }
     kv("source", sourceName(a.rx.adsb, ac->srcId));
     photolinks::aircraftButton(ac->icao, registrationOf(ac->icao), ac->callsign);
@@ -367,19 +367,19 @@ void detail(App& a) {
     if (ac->hasRange) snprintf(b, sizeof b, "%s %s at %.0f deg", uDist(ac->distNm).c_str(), au::distUnit(S.units), ac->bearingDeg); else snprintf(b, sizeof b, "-");
     kv("range", b);
     kv("altitude", ac->ground ? "on the ground" : ac->hasAlt ? uAlt(ac->altFt) + " " + au::altUnit(S.units) : "-");
-    kv("GNSS height", ac->hasGeoAlt ? uAlt(ac->geoAltFt) + " " + au::altUnit(S.units) : "-");
+    kv(N_("GNSS height"), ac->hasGeoAlt ? uAlt(ac->geoAltFt) + " " + au::altUnit(S.units) : "-");
     kv("speed", ac->hasSpeed ? uSpd(ac->speedKt) + " " + au::speedUnit(S.units) + (ac->speedKind == 0 ? " ground" : ac->speedKind == 1 ? " ias" : " tas") : "-");
     kv(ac->headingIsTrack ? "track" : "heading", ac->hasHeading ? num(true, "%.0f deg", ac->headingDeg) : "-");
-    kv("vertical", ac->hasVrate ? uVr(ac->vrateFpm) + " " + au::vrateUnit(S.units) : "-");
+    kv(N_("vertical"), ac->hasVrate ? uVr(ac->vrateFpm) + " " + au::vrateUnit(S.units) : "-");
     if (ac->hasSquawk) snprintf(b, sizeof b, "%04d", ac->squawk); else snprintf(b, sizeof b, "-");
-    kv("squawk", b);
-    kv("selected alt", ac->hasSelAlt ? uAlt(ac->selAltFt) + " " + au::altUnit(S.units) : "-");
-    kv("mach", ac->hasMach ? num(true, "%.2f", ac->mach) : "-");
+    kv(N_("squawk"), b);
+    kv(N_("selected alt"), ac->hasSelAlt ? uAlt(ac->selAltFt) + " " + au::altUnit(S.units) : "-");
+    kv(N_("mach"), ac->hasMach ? num(true, "%.2f", ac->mach) : "-");
     if (ac->hasWindDer) snprintf(b, sizeof b, "%03.0f/%s %s derived", ac->windDerDir, uSpd(ac->windDerKt).c_str(), au::speedUnit(S.units));
     else if (ac->hasWindRep) snprintf(b, sizeof b, "%03.0f/%s %s reported", ac->windRepDir, uSpd(ac->windRepKt).c_str(), au::speedUnit(S.units));
     else snprintf(b, sizeof b, "-");
     if (ac->hasWindDer && ac->hasWindRep) { char r[48]; snprintf(r, sizeof r, "\n%03.0f/%s %s reported", ac->windRepDir, uSpd(ac->windRepKt).c_str(), au::speedUnit(S.units)); strncat(b, r, sizeof b - strlen(b) - 1); }
-    kv("wind", b);
+    kv(N_("wind"), b);
     if (ac->hasSat) snprintf(b, sizeof b, "%+.0f C %s", ac->satC, ac->satDerived ? "derived" : "reported"); else snprintf(b, sizeof b, "-");
     kv("SAT", b);
     kv(tr("roll"), ac->hasRoll ? num(true, "%+.1f deg", ac->rollDeg) : "-");
@@ -430,7 +430,7 @@ void detail(App& a) {
                                               N_("position jumps"), N_("claimed speed does not match the positions"), N_("registration callsign does not match the address"), N_("same callsign on another address far away")};
             for (int i = 0; i < 7; i++) if (ac->trustFlags & (1u << i)) ImGui::TextWrapped("- %s", tr(why[i]));
         }
-        else ImGui::TextUnformatted(b);
+        else ImGui::TextUnformatted(tr(b));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Checks what this aircraft claims against what the receiver can measure. A low score is a hint, not proof: a shaded antenna, ducting or a faulty transponder look similar."));
     }
     for (const auto& e : t.raEvents) {   // the conflict timeline of this aircraft: as the one manoeuvring or as the threat
@@ -440,7 +440,7 @@ void detail(App& a) {
         if (e.icao == ac->icao && e.threat) line += ", " + (e.threatCallsign.empty() ? icaoText(e.threat) : e.threatCallsign);
         if (e.hasSeparation) { line += ", " + uDist(e.separationNm, 1) + " " + au::distUnit(S.units); }
         if (e.hasAlt && e.hasThreatAlt) { line += ", " + uAlt(std::abs(e.altFt - e.threatAltFt)) + " " + au::altUnit(S.units); }
-        ImGui::TextDisabled("%s", tr("conflict")); kvColumn(96 * gUi); ImGui::TextWrapped("%s", line.c_str());
+        ImGui::TextDisabled("%s", tr("conflict")); kvColumn(96 * gUi); ImGui::TextWrapped("%s", tr(line.c_str()));
     }
     if (ac->emergency) snprintf(b, sizeof b, "state %d", ac->emergency); else snprintf(b, sizeof b, "none");
     kv("emergency", b);
@@ -481,32 +481,32 @@ void statsView(App& a) {
         resexp::saveButton(x, "adsbstats", note, "svadsbst");
     }
     ImGui::SameLine();
-    if (ImGui::Button("Reset##adsbst") && on) a.engine.adsb().resetStats();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Empty the range statistics (the aircraft stay). They are saved with the session otherwise.");
+    if (ImGui::Button(tr("Reset##adsbst")) && on) a.engine.adsb().resetStats();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Empty the range statistics (the aircraft stay). They are saved with the session otherwise."));
     ImGui::SameLine();
-    if (ImGui::Button("Copy coverage CSV##adsbcov")) { ImGui::SetClipboardText(dect2::adsbCoverageCsv(st).c_str()); note = "coverage copied (nm and km, all heights and each altitude band)"; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The polar plot as CSV on the clipboard: the farthest position per 10 degrees of bearing, for all heights and for each altitude band, in nautical miles and km. \"Save results\" has the same numbers in the chosen units, with the histograms.");
+    if (ImGui::Button(tr("Copy coverage CSV##adsbcov"))) { ImGui::SetClipboardText(dect2::adsbCoverageCsv(st).c_str()); note = "coverage copied (nm and km, all heights and each altitude band)"; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The polar plot as CSV on the clipboard: the farthest position per 10 degrees of bearing, for all heights and for each altitude band, in nautical miles and km. \"Save results\" has the same numbers in the chosen units, with the histograms."));
     ImGui::SameLine();
     unitsControls();
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
-    if (on && !t.refValid) ImGui::TextColored(kWarn, "Set the antenna position (Tuner section): ranges need it.");
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
+    if (on && !t.refValid) ImGui::TextColored(kWarn, tr("Set the antenna position (Tuner section): ranges need it."));
     char b[160];
     snprintf(b, sizeof b, "farthest %s %s   max altitude %s %s   %llu positions counted", uDist(st.maxRangeNm, 0).c_str(), au::distUnit(S.units),
              st.hasMaxAlt ? uAlt(st.maxAltFt).c_str() : "-", au::altUnit(S.units), (unsigned long long)st.positions);
-    ImGui::TextUnformatted(b);
+    ImGui::TextUnformatted(tr(b));
     // coverage view: all heights, the bands overlaid (one colour each, as the map colours the altitude), or one band
     static int cov = 0;   // 0 all heights, 1 bands overlaid, 2.. one band
     {
         ImGui::SetNextItemWidth(190 * gUi);
         comboTr("##adsbcov", &cov, {N_("All heights"), N_("By height (overlaid)"), "under 10000 ft", "10000-20000 ft", "20000-30000 ft", "30000-40000 ft", "40000 ft and above"});
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The coverage of the antenna and the gain by height: low aircraft show the radio horizon (trees, buildings, hills), high ones the real reach. Heights are barometric; a position with no altitude is only in \"All heights\".");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The coverage of the antenna and the gain by height: low aircraft show the radio horizon (trees, buildings, hills), high ones the real reach. Heights are barometric; a position with no altitude is only in \"All heights\"."));
         if (cov == 1) {
             for (int k = 0; k < dect2::kAdsbAltBands; k++) {
                 const dect2::adsbd::Rgb c = dect2::adsbd::altRgb(true, k * 10000 + 5000, false);
                 ImGui::SameLine();
                 ImGui::TextColored(ImVec4(c.r / 255.f, c.g / 255.f, c.b / 255.f, 1), "%s", k == 0 ? "<10" : k == 4 ? "40+" : (std::to_string(k * 10) + "-" + std::to_string(k * 10 + 10)).c_str());
             }
-            ImGui::SameLine(); ImGui::TextDisabled("(thousand ft)");
+            ImGui::SameLine(); ImGui::TextDisabled(tr("(thousand ft)"));
         }
     }
     const ImVec2 av = ImGui::GetContentRegionAvail();
@@ -567,7 +567,7 @@ void statsView(App& a) {
             if (cov == 1) {
                 std::string tip = std::to_string(sec * 10) + " - " + std::to_string(sec * 10 + 10) + " deg";
                 for (int k = 0; k < dect2::kAdsbAltBands; k++) tip += std::string("\n") + dect2::adsbAltBandName(k) + ": " + (st.sectorBandMaxNm[k][sec] > 0 ? uDist(st.sectorBandMaxNm[k][sec], 0) + " " + au::distUnit(S.units) : "-");
-                ImGui::SetTooltip("%s", tip.c_str());
+                ImGui::SetTooltip("%s", tr(tip.c_str()));
             } else {
                 const float v = cov >= 2 ? st.sectorBandMaxNm[cov - 2][sec] : st.sectorMaxNm[sec];
                 ImGui::SetTooltip("%d - %d deg: %s %s", sec * 10, sec * 10 + 10, uDist(v, 0).c_str(), au::distUnit(S.units));
@@ -591,7 +591,7 @@ void statsView(App& a) {
         }
         if (ImGui::IsItemHovered()) {
             const int i = std::min(nb - 1, std::max(0, (int)((ImGui::GetMousePos().x - q.x) / bw)));
-            ImGui::SetTooltip("%s - %s %s: %u positions", uDist(i * 10.0, 0).c_str(), uDist(i * 10.0 + 10, 0).c_str(), au::distUnit(S.units), st.rangeHist[i]);
+            ImGui::SetTooltip(tr("%s - %s %s: %u positions"), uDist(i * 10.0, 0).c_str(), uDist(i * 10.0 + 10, 0).c_str(), au::distUnit(S.units), st.rangeHist[i]);
         }
     }
     captionFit(cw, "Messages per second (a point per 10 s)");
@@ -604,7 +604,7 @@ void statsView(App& a) {
 // the feeds in from other receivers, and the aircraft database
 void sourcesPanel(App& a) {
     const AdsbTelemetry& t = a.rx.adsb;
-    ImGui::TextDisabled("Other receivers (Beast or SBS, one host:port per line)");
+    ImGui::TextDisabled(tr("Other receivers (Beast or SBS, one host:port per line)"));
     char buf[1024];
     snprintf(buf, sizeof buf, "%s", S.srcText.c_str());
     if (ImGui::InputTextMultiline("##adsbsrc", buf, sizeof buf, ImVec2(std::min(240 * gUi, ImGui::GetContentRegionAvail().x), 60 * gUi))) {
@@ -613,24 +613,24 @@ void sourcesPanel(App& a) {
         for (char& c : st) if (c == '\n') c = '|';
         plat::prefs().setS("adsbSources", st); plat::prefs().flush();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("dump1090 / readsb: port 30005 (Beast) or 30003 (SBS); another OnAir SDR: the port of its Beast or SBS feed. Their aircraft join this table and the map. Positions from other receivers are shown, not computed (no MLAT: that needs synchronised time stamps across sites).");
-    if (ImGui::Checkbox("also hosts outside my network", &S.srcAny)) { plat::prefs().setB("adsbSrcAny", S.srcAny); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: only addresses on this network (192.168.x.x, 10.x.x.x, 172.16-31.x.x, localhost, *.local). On: any host. Positions from other receivers are shown, not computed.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("dump1090 / readsb: port 30005 (Beast) or 30003 (SBS); another OnAir SDR: the port of its Beast or SBS feed. Their aircraft join this table and the map. Positions from other receivers are shown, not computed (no MLAT: that needs synchronised time stamps across sites)."));
+    if (ImGui::Checkbox(tr("also hosts outside my network"), &S.srcAny)) { plat::prefs().setB("adsbSrcAny", S.srcAny); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Off: only addresses on this network (192.168.x.x, 10.x.x.x, 172.16-31.x.x, localhost, *.local). On: any host. Positions from other receivers are shown, not computed."));
     for (size_t i = 1; i < t.sources.size(); i++) {
         const dect2::AdsbSourceInfo& s = t.sources[i];
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%s", s.name.c_str());
         if (!s.error.empty()) ImGui::TextColored(kWarn, "%s", s.error.c_str());
-        else ImGui::TextColored(s.state ? kGood : kDim, "%s %s  %llu msgs  %u aircraft", s.state ? "connected" : "connecting", s.format.c_str(), (unsigned long long)s.msgs, s.aircraft);
+        else ImGui::TextColored(s.state ? kGood : kDim, tr("%s %s  %llu msgs  %u aircraft"), s.state ? "connected" : "connecting", s.format.c_str(), (unsigned long long)s.msgs, s.aircraft);
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Aircraft database");
+    ImGui::TextDisabled(tr("Aircraft database"));
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", S.dbMsg.c_str());
     ImGui::PopTextWrapPos();
-    if (ImGui::Button("Reload aircraft.csv")) reloadDb();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nicao,registration,type,operator (one aircraft per line; the readsb / tar1090 aircraft database works too). Registrations of US, Canadian and Australian aircraft come from the address itself, with no file.", dbPath().c_str());
+    if (ImGui::Button(tr("Reload aircraft.csv"))) reloadDb();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nicao,registration,type,operator (one aircraft per line; the readsb / tar1090 aircraft database works too). Registrations of US, Canadian and Australian aircraft come from the address itself, with no file."), dbPath().c_str());
 }
 
 }  // namespace adsbui

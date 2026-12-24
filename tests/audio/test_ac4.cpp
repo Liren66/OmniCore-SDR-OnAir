@@ -151,7 +151,49 @@ static std::vector<uint8_t> runRemux(const std::vector<std::pair<std::vector<uin
     return ts;
 }
 
+// an AC-4 frame's first bits (TS 103 190-1 4.2.3.1): version 2, no wait_frames, 48 kHz, frame rate index 3
+static std::vector<uint8_t> tocFrame(int seq, bool iframe, bool wait = false, bool sync = false) {
+    std::string b;
+    auto put = [&](int v, int n) { for (int i = n - 1; i >= 0; i--) b += (v >> i & 1) ? '1' : '0'; };
+    put(2, 2); put(seq, 10); put(wait, 1);
+    if (wait) { put(5, 3); put(1, 2); }
+    put(1, 1); put(3, 4); put(iframe, 1); put(0, 24);
+    std::vector<uint8_t> v;
+    if (sync) v = {0xAC, 0x40, 0x00, (uint8_t)((b.size() + 7) / 8)};
+    for (size_t i = 0; i < b.size(); i += 8) { int x = 0; for (size_t k = 0; k < 8; k++) x = x << 1 | (i + k < b.size() && b[i + k] == '1'); v.push_back((uint8_t)x); }
+    return v;
+}
+// #650: FFmpeg's AC-4 decoder aborts the program on a frame that depends on one it never had
+static void testStartGate() {
+    for (const bool wait : {false, true}) for (const bool sync : {false, true}) for (const bool i : {false, true}) {
+        const auto f = tocFrame(777, i, wait, sync);
+        const Ac4Toc t = ac4Toc(f.data(), f.size());
+        if (!t.valid || t.bitstreamVersion != 2 || t.sequence != 777 || t.iframe != i) { printf("FAIL: the AC-4 frame start is read wrong\n"); fails++; }
+    }
+    const uint8_t two[2] = {0x80, 0x00};
+    if (ac4Toc(two, 2).valid || ac4Toc(nullptr, 0).valid) { printf("FAIL: a cut frame counts as valid\n"); fails++; }
+    using Do = Ac4StartGate::Do;
+    Ac4StartGate g;
+    auto step = [&](int seq, bool i, Do want, const char* what) {
+        const auto f = tocFrame(seq, i);
+        if (g.next(ac4Toc(f.data(), f.size())) != want) { printf("FAIL: AC-4 start gate: %s\n", what); fails++; }
+    };
+    step(500, false, Do::Skip, "tuned in between I-frames");
+    step(501, false, Do::Skip, "still none");
+    step(502, true, Do::Feed, "the first I-frame starts the decoder");
+    step(503, false, Do::Feed, "the frames after it follow");
+    step(504, true, Do::Feed, "a later I-frame needs no restart");
+    step(507, false, Do::Skip, "two frames lost: the next one cannot be decoded");
+    step(508, false, Do::Skip, "nor the one after it");
+    step(509, true, Do::Restart, "the next I-frame starts a fresh decoder");
+    step(1020, true, Do::Restart, "a jump onto an I-frame is a new stream");
+    step(1, false, Do::Feed, "the counter wraps from 1020 to 1");
+    g.reset();
+    step(2, false, Do::Skip, "after a flush an I-frame is needed again");
+}
+
 int main(int argc, char** argv) {
+    testStartGate();
     const std::string libDir = argc > 1 ? argv[1] : "";
 
     // ---- signalling ----

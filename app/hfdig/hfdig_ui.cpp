@@ -40,6 +40,7 @@ struct State {
     bool tapSet = false;
     bool listen = false, listenLoaded = false;   // "Listen": off until switched on
     int pushedListen = -1;
+    bool demodLoaded = false;
     std::string demodKey;                // the prefs key of the demodulator choice: one per protocol entry
     int demod = dect2::HfDemodAuto;
     // the audio spectrum (UI thread): 1024-point frames every 512 samples, four of them averaged into one display row
@@ -144,8 +145,9 @@ void loadDemod(const App& a) {
     const SubMode* sm = curSub(a);
     std::string k = "hfdigDemod";
     if (sm) { k += "."; k += sm->id; }
-    if (k == S.demodKey) return;
-    S.demodKey = k;
+    if (k != S.demodKey) { S.demodKey = k; S.demodLoaded = false; }
+    modeset::Load once(S.demodLoaded);   // a bookmark keeps the choice of its own entry
+    if (!once) return;
     S.demod = hfDemodLoad(k.c_str());
 }
 } // namespace
@@ -173,7 +175,7 @@ void tick(App& a) {
         a.engine.hfdig().setMuted(a.muted);
         S.pushedVol = a.volume; S.pushedMute = a.muted;
     }
-    if (!S.listenLoaded) { S.listenLoaded = true; S.listen = plat::prefs().getB("hfdigListen", false); }
+    if (modeset::Load once{S.listenLoaded}) { S.listen = plat::prefs().getB("hfdigListen", false); }
     if (run && (!S.wasRunning || (int)S.listen != S.pushedListen)) { a.engine.hfdig().setListen(S.listen); S.pushedListen = S.listen; }
     loadDemod(a);
     if (run) a.engine.hfdig().setDemod(dect2::hfDemodResolveFor(S.demod, a.freqMhz, dect2::hfdigSidebandOnly(decMask(a))));   // Auto follows the dial
@@ -212,7 +214,7 @@ void tab(App& a) {
         return;
     }
     static bool viewLoaded = false;   // the view is remembered
-    if (!viewLoaded) { viewLoaded = true; S.view = (int)std::max(0L, std::min(4L, plat::prefs().getI("hfdigView", 0))); }
+    if (modeset::Load once{viewLoaded}) { S.view = (int)std::max(0L, std::min(4L, plat::prefs().getI("hfdigView", 0))); }
     const int was = S.view;
     subNav("hfdv", S.view, {"RTTY", "SSTV", "FreeDV", "FT8 / WSPR", "HamDRM"});
     if (S.view != was) plat::prefs().setI("hfdigView", S.view);
@@ -240,7 +242,7 @@ void list(App& a) {
     if ((dm & 4) && !S.fdvText.empty()) ev.push_back({S.fdvT, 2, 0});
     if (dm & 8) for (size_t i = t.ftx.decodes.size(), n = 0; i-- > 0 && n < 8; n++) ev.push_back({t.ftx.decodes[i].slotUtc, 3, i});   // the newest decodes
     if (dm & 16) for (size_t i = 0; i < t.hamdrm.history.size() && i < 3; i++) if (t.hamdrm.history[i]) ev.push_back({(double)t.hamdrm.history[i]->unixTime, 4, i});
-    if (ev.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("nothing yet: listening"); ImGui::PopTextWrapPos(); return; }
+    if (ev.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("nothing yet: listening")); ImGui::PopTextWrapPos(); return; }
     std::stable_sort(ev.begin(), ev.end(), [](const Ev& x, const Ev& y) { return x.t > y.t; });   // newest first
     ImGui::PushTextWrapPos(0);
     for (const Ev& e : ev) {
@@ -250,13 +252,13 @@ void list(App& a) {
             for (char& c : x) if (c == '\n' || c == '\r') c = ' ';
             if (x.size() > 60) x = x.substr(x.size() - 60);
             ImGui::TextColored(pal::heading(), "RTTY:"); ImGui::SameLine(0, 5 * gUi);
-            ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(x.c_str()); ImGui::PopFont();
+            ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(x.c_str())); ImGui::PopFont();
         } else if (e.kind == 1) {
             const auto& im = *t.sstv.history[e.pic];
             char tm[16];
             clock(im.unixTime, tm, sizeof tm);
             ImGui::TextColored(pal::heading(), "SSTV:"); ImGui::SameLine(0, 5 * gUi);
-            ImGui::Text("%s picture finished %s", im.mode.c_str(), tm);
+            ImGui::Text(tr("%s picture finished %s"), im.mode.c_str(), tm);
             for (const auto& p : S.pics) if (p.id == im.id) {
                 const float th = 64 * gUi, z = std::min(th / (float)p.w, th / (float)p.h);
                 const ImVec2 q = ImGui::GetCursorScreenPos();
@@ -277,7 +279,7 @@ void list(App& a) {
             ImGui::Text("%s%s%s, %zu bytes, %s", f.name.empty() ? "file" : f.name.c_str(), f.callsign.empty() ? "" : " from ", f.callsign.c_str(), f.data.size(), tm);
         } else {
             ImGui::TextColored(pal::heading(), "FreeDV:"); ImGui::SameLine(0, 5 * gUi);
-            ImGui::Text("%s sync, text '%s'", S.fdvMode >= 0 ? dect2::freedvModeName(S.fdvMode) : "no", S.fdvText.c_str());
+            ImGui::Text(tr("%s sync, text '%s'"), S.fdvMode >= 0 ? dect2::freedvModeName(S.fdvMode) : "no", S.fdvText.c_str());
         }
         ImGui::PopID();
         ImGui::Spacing();
@@ -382,7 +384,7 @@ void panels(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::HfdigTelemetry& t = a.rx.hfdig;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", dect2::hfdigSummary(t).c_str());
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     const int dm = a.engine.hfdig().demod();
@@ -409,7 +411,7 @@ void status(App& a) {
     if (dm & 32) { lamp(sm ? sm->name : "Keyboard", on && t.kbd.state == 1 ? 1 : 0); flowNext(10 * gUi); }
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::hfdigSummary(t).c_str()); ImGui::PopFont();
 }
 

@@ -39,11 +39,34 @@ struct FpvGenerator::Impl {
         a.cnrDb = 100;
         a.rate = AtvGenerator::kInternalRate;
         a.sound = 3;   // no sound carrier of the broadcast signal
+        a.ident = c.ident; a.pullVideo = c.pullVideo; a.pullAspect = c.pullAspect; a.aspect = c.aspect;
         g = std::make_unique<AtvGenerator>(a);
         g->setCompositeTap([this](const float* v, size_t n) { comp.insert(comp.end(), v, v + n); });
         rs.configure(AtvGenerator::kInternalRate, c.rate);
         const double nPow = c.amp * c.amp / std::pow(10.0, c.cnrDb / 10) * (c.rate / 17e6);
         noiseSigma = c.cnrDb >= 99 ? 0.0 : std::sqrt(nPow / 2);
+    }
+
+    // the programme's sound at the output rate: 48 kHz mono, straight lines between the samples (the images lie 40 kHz and more from the subcarrier's
+    // audio and a receiver's sound filter takes them out)
+    float pcm[2 * 64] = {};
+    int pcmN = 0, pcmAt = 0;
+    double sndPos = 1;
+    float snd0 = 0, snd1 = 0;
+    float nextPcm() {
+        if (pcmAt >= pcmN) {
+            pcmN = std::min(64, c.pullAudio(pcm, 64)); pcmAt = 0;
+            if (pcmN <= 0) { pcmN = 0; return 0.f; }
+        }
+        const float v = 0.5f * (pcm[2 * pcmAt] + pcm[2 * pcmAt + 1]);
+        pcmAt++;
+        return std::min(1.f, std::max(-1.f, v));
+    }
+    float liveSound(double step) {
+        while (sndPos >= 1) { sndPos -= 1; snd0 = snd1; snd1 = nextPcm(); }
+        const float v = snd0 + (float)sndPos * (snd1 - snd0);
+        sndPos += step;
+        return v;
     }
 
     void refill(size_t want) {
@@ -74,6 +97,8 @@ struct FpvGenerator::Impl {
         const uint64_t period = (uint64_t)std::llround(2.0 * c.rate), gapFrom = (uint64_t)std::llround(1.8 * c.rate);
         const float a = c.off ? 0.f : (float)c.amp, subLevel = (float)(c.soundLevel * 0.715);
         const std::complex<double> toneRot = std::polar(1.0, k * 1000.0);
+        const bool live = (bool)c.pullAudio;
+        const double sndStep = 48000.0 / c.rate;
         for (size_t i = 0; i < n; i++) {
             float v = pend[pendPos++].real();
             if (c.sound) {
@@ -81,7 +106,7 @@ struct FpvGenerator::Impl {
                 if (++gapPos >= period) gapPos = 0;
                 const bool gap = gapPos > gapFrom;
                 tone *= toneRot;   // the 1 kHz tone: a rotating phasor (renormalised once a block)
-                const double fi = fsub + (gap ? 0.0 : c.soundDevHz * tone.imag());
+                const double fi = fsub + (live ? c.soundDevHz * liveSound(sndStep) : gap ? 0.0 : c.soundDevHz * tone.imag());
                 subPh += k * fi; if (subPh > 2 * M_PI) subPh -= 2 * M_PI;
                 v += subLevel * genutil::fastPolar(subPh).real();
             }
@@ -105,8 +130,8 @@ void FpvGenerator::generate(cf32* out, size_t n) { p_->generate(out, n); }
 namespace {
 class FpvSynth : public ModeSynth {
 public:
-    FpvSynth(const SynthConfig& s, double rate) : rate_(rate) {
-        FpvGenConfig c;
+    FpvSynth(const SynthConfig& s, double rate, const FpvGenConfig& programme) : rate_(rate) {
+        FpvGenConfig c = programme;
         c.rate = rate;
         c.cnrDb = s.snrDb;
         c.cfoHz = s.cfoHz;
@@ -127,8 +152,12 @@ private:
 } // namespace
 
 std::unique_ptr<ModeSynth> makeFpvSynth(const SynthConfig& cfg, double sampleRate) {
+    return makeFpvSynth(cfg, sampleRate, FpvGenConfig{});
+}
+
+std::unique_ptr<ModeSynth> makeFpvSynth(const SynthConfig& cfg, double sampleRate, const FpvGenConfig& programme) {
     if (sampleRate < 16e6) return nullptr;   // a link is about 17 MHz wide
-    return std::make_unique<FpvSynth>(cfg, sampleRate);
+    return std::make_unique<FpvSynth>(cfg, sampleRate, programme);
 }
 
 } // namespace dect2

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/source/converter.h"
 #include "dect2/sweep/sweep.h"
 #include "dect2/sweep/settle_gate.h"
 #include "dect2/automation/engine.h"
@@ -314,7 +315,7 @@ IqSweepSource::~IqSweepSource() { close(); }
 bool IqSweepSource::open(std::string& err) {
     src_ = makeSource(dev_);
     if (!src_) { err = "no driver for this radio"; return false; }
-    if (!src_->start(base_, ring_, err)) { src_.reset(); return false; }
+    if (!src_->start(hw(base_.centerHz), ring_, err)) { src_.reset(); return false; }
     open_ = true;
     return true;
 }
@@ -323,20 +324,27 @@ void IqSweepSource::close() {
     open_ = false;
     src_.reset();
 }
-bool IqSweepSource::retune(double hz, std::string& err) {
-    if (!src_) { err = "not open"; return false; }
+TuneSettings IqSweepSource::hw(double hz) const {
     TuneSettings s = base_;
     s.centerHz = hz;
+    const Converter c = converterFromRadio(base_.radio);
+    if (src_ && src_->realtimeHardware() && c.active && c.reachable(hz)) s.centerHz = c.rfToIf(hz);
+    return s;
+}
+bool IqSweepSource::retune(double hz, std::string& err) {
+    if (!src_) { err = "not open"; return false; }
+    const TuneSettings s = hw(hz);
     retuneAt_ = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     return src_->retune(s, err);
 }
 bool IqSweepSource::scanBegin(const ScanHints& h) {
-    return src_ && src_->scanBegin(base_, h.lowHz, h.highHz, h.stepHz);
+    if (!src_) return false;
+    const double a = hw(h.lowHz).centerHz, b = hw(h.highHz).centerHz;   // an LO above the signal turns the range round
+    return src_->scanBegin(hw(base_.centerHz), std::min(a, b), std::max(a, b), h.stepHz);
 }
 bool IqSweepSource::retuneFast(double hz, std::string& err) {
     if (!src_) { err = "not open"; return false; }
-    TuneSettings s = base_;
-    s.centerHz = hz;
+    const TuneSettings s = hw(hz);
     retuneAt_ = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     return src_->retuneFast(s, err);
 }
@@ -354,6 +362,7 @@ size_t IqSweepSource::capture(cf32* out, size_t n) {
             if (++idle > 20000) break;   // 10 s without data
         } else idle = 0;
     }
+    if (src_ && src_->realtimeHardware() && converterFromRadio(base_.radio).inverts()) swapIq(out, got);
     return got;
 }
 double IqSweepSource::sampleRate() const { return src_ ? src_->sampleRate() : base_.sampleRate; }

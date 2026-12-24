@@ -40,14 +40,14 @@ void hfdigFreedvTab(App& a, const dect2::HfdigTelemetry& t) {
     codecHelpButton(CodecHelp::Codec2);
     if (!found) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("codec2 library not found: FreeDV needs it to decode. It normally comes with OnAir SDR. Press ? to see what to do.");
+        ImGui::TextDisabled(tr("codec2 library not found: FreeDV needs it to decode. It normally comes with OnAir SDR. Press ? to see what to do."));
         ImGui::TextDisabled("%s", installHint());
         ImGui::PopTextWrapPos();
     }
 
     int choice = dect2::hfdigFreedvMode();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Mode");
+    ImGui::TextDisabled(tr("Mode"));
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(130 * gUi);
     if (ImGui::BeginCombo("##fdvmode", tr(kChoices[std::min(std::max(choice, 0), 3)]))) {
@@ -61,7 +61,7 @@ void hfdigFreedvTab(App& a, const dect2::HfdigTelemetry& t) {
     char b[96];
     ImGui::SameLine(0, 15 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Receiving");
+    ImGui::TextDisabled(tr("Receiving"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     ImGui::TextUnformatted(live ? dect2::freedvModeName(f.mode) : (run ? "searching" : "-"));
@@ -75,18 +75,18 @@ void hfdigFreedvTab(App& a, const dect2::HfdigTelemetry& t) {
         const ImU32 col = fr < 0.25f ? IM_COL32(176, 66, 58, 255) : fr < 0.45f ? IM_COL32(176, 130, 48, 255) : pal::remap(IM_COL32(40, 112, 150, 255));
         snprintf(b, sizeof b, live ? "%.1f dB" : "-", f.snr);
         gaugePill(130, fr, col, b);
-        if (ImGui::IsItemHovered() && live) ImGui::SetTooltip("The codec2 library's SNR estimate in 3 kHz. FreeDV 700D/E work down to about 0 dB.");
+        if (ImGui::IsItemHovered() && live) ImGui::SetTooltip(tr("The codec2 library's SNR estimate in 3 kHz. FreeDV 700D/E work down to about 0 dB."));
     }
     ImGui::SameLine(0, 15 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Speech frames");
+    ImGui::TextDisabled(tr("Speech frames"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     ImGui::Text("%llu", (unsigned long long)f.speechFrames);
     ImGui::PopFont();
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Text");
+    ImGui::TextDisabled(tr("Text"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     ImGui::PushTextWrapPos(0);

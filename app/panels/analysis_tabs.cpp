@@ -11,17 +11,17 @@
 void syncTab(App& a) {
     if (a.rx.standard == 1) {
         const RxTelemetry& rx = a.rx;
-        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "DVB-T synchronisation"); ImGui::PopTextWrapPos(); }
-        if (rx.state == 0) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("looking for a cyclic prefix: the FFT size (2K/8K) and guard interval are found from the correlation of each symbol's guard with its end"); ImGui::PopTextWrapPos(); } return; }
+        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("DVB-T synchronisation")); ImGui::PopTextWrapPos(); }
+        if (rx.state == 0) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("looking for a cyclic prefix: the FFT size (2K/8K) and guard interval are found from the correlation of each symbol's guard with its end")); ImGui::PopTextWrapPos(); } return; }
         if (ImGui::BeginTable("synct", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 220 * gUi);
-            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(b); };
-            row("FFT size / guard interval", "%d / %s (%d samples)", rx.fftN, dvbt::guardName(rx.giIdx), rx.guard);
-            row("Carrier frequency offset", "%+.1f Hz", rx.cfoHz);
-            row("Symbols processed", "%llu", (unsigned long long)rx.symbols);
-            row("Frame length", "%.2f ms (68 symbols)", rx.frameMs);
-            row("TPS frame sync", "%s", rx.dvbt.tpsOk ? "locked" : "searching (sync word + BCH over 68 symbols)");
-            row("Noise / SNR estimate", "%.1f dB", rx.dataSnrDb);
+            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(tr(b)); };
+            row(N_("FFT size / guard interval"), N_("%d / %s (%d samples)"), rx.fftN, dvbt::guardName(rx.giIdx), rx.guard);
+            row(N_("Carrier frequency offset"), "%+.1f Hz", rx.cfoHz);
+            row(N_("Symbols processed"), "%llu", (unsigned long long)rx.symbols);
+            row(N_("Frame length"), N_("%.2f ms (68 symbols)"), rx.frameMs);
+            row(N_("TPS frame sync"), "%s", rx.dvbt.tpsOk ? "locked" : "searching (sync word + BCH over 68 symbols)");
+            row(N_("Noise / SNR estimate"), "%.1f dB", rx.dataSnrDb);
             ImGui::EndTable();
         }
         return;
@@ -69,23 +69,23 @@ void syncTab(App& a) {
     const float capH = ImGui::GetTextLineHeightWithSpacing();
     ImGui::TextDisabled("CFO (Hz)"); historyPlot("##hc", nullptr, a.hCfo, ImVec2(-1, hh - capH));
     ImGui::TextDisabled("CP-SNR (dB)"); historyPlot("##hs", nullptr, a.hSnr, ImVec2(-1, hh - capH));
-    ImGui::TextDisabled("timing (samples)"); historyPlot("##ht", nullptr, a.hTiming, ImVec2(-1, hh - capH));
+    ImGui::TextDisabled(tr("timing (samples)")); historyPlot("##ht", nullptr, a.hTiming, ImVec2(-1, hh - capH));
     ImGui::EndChild();
 }
 
 void historyTab(App& a) {
-    if (a.hist.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("history fills while the receiver runs (4 samples per second, last 15 minutes)"); ImGui::PopTextWrapPos(); } return; }
+    if (a.hist.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("history fills while the receiver runs (4 samples per second, last 15 minutes)")); ImGui::PopTextWrapPos(); } return; }
     const double nowT = glfwGetTime();
     {
         static const int wins[] = {30, 60, 300, 900};
         static const char* names[] = {"30 s", "1 min", "5 min", "15 min"};
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("window");
+        ImGui::TextDisabled(tr("window"));
         for (int i = 0; i < 4; i++) { ImGui::SameLine(0, 6 * gUi); if (pillButton(names[i], a.histWindow == wins[i])) a.histWindow = wins[i]; }
         const char* hint = a.fmMode ? "gaps in a line mean there was no station on the frequency" : a.dabMode ? "gaps in a line mean the receiver was not locked"
                                     : "gaps in a line mean the receiver was not locked; CFO and SRO are on Receiver > Sync";
         sameLineIf(ImGui::CalcTextSize(hint).x, 14 * gUi);   // on a line of its own (wrapped) when the tab is narrow
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", hint); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(hint)); ImGui::PopTextWrapPos();
     }
     std::vector<float> xs(a.hist.size());
     for (size_t i = 0; i < xs.size(); i++) xs[i] = (float)(a.hist[i].t - nowT);
@@ -128,7 +128,7 @@ void historyTab(App& a) {
 void frameMapTab(App& a) {
     if (a.rx.standard == 1) {
         const RxTelemetry& rx = a.rx;
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("A DVB-T frame has 68 OFDM symbols; four frames form a superframe. Forward error correction here is a continuous stream (Viterbi + Reed-Solomon), so there is no block map as in DVB-T2."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("A DVB-T frame has 68 OFDM symbols; four frames form a superframe. Forward error correction here is a continuous stream (Viterbi + Reed-Solomon), so there is no block map as in DVB-T2.")); ImGui::PopTextWrapPos(); }
         if (rx.dvbt.tpsOk) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ImVec2 o = ImGui::GetCursorScreenPos();
@@ -145,14 +145,14 @@ void frameMapTab(App& a) {
         return;
     }
     const RxTelemetry& rx = a.rx;
-    if (!rx.l1preOk) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("the frame structure appears once L1-pre has been decoded"); ImGui::PopTextWrapPos(); } return; }
+    if (!rx.l1preOk) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("the frame structure appears once L1-pre has been decoded")); ImGui::PopTextWrapPos(); } return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const L1Pre& p = rx.l1pre;
     static const int nP2tab[6] = {8, 2, 4, 16, 1, 1};
     const int fftCode = p.s2 >> 1;
     const int nP2 = fftCode >= 0 && fftCode < 6 ? nP2tab[fftCode] : 1;
     const int nData = p.numDataSyms;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("T2 frame: P1 + %d P2 symbol%s + %d data symbols (%s, GI %s)  -  %.1f ms", nP2, nP2 == 1 ? "" : "s", nData, fftModeFromSize(rx.fftN) ? fftModeFromSize(rx.fftN)->name : "?", guardName(rx.giIdx), rx.frameMs); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("T2 frame: P1 + %d P2 symbol%s + %d data symbols (%s, GI %s)  -  %.1f ms"), nP2, nP2 == 1 ? "" : "s", nData, fftModeFromSize(rx.fftN) ? fftModeFromSize(rx.fftN)->name : "?", guardName(rx.giIdx), rx.frameMs); ImGui::PopTextWrapPos(); }
     ImVec2 o = ImGui::GetCursorScreenPos();
     const float W = ImGui::GetContentRegionAvail().x - 10, H = 34;
     const double symUnits = 1.0;             // widths in OFDM symbols; P1 is about half a long symbol
@@ -169,11 +169,11 @@ void frameMapTab(App& a) {
     seg(nP2, IM_COL32(230, 120, 190, 255), "P2");
     seg(nData, IM_COL32(90, 200, 120, 255), "data symbols (PLP cells, pilots, edge pilots)");
     ImGui::Dummy(ImVec2(W, H + 6));
-    if (rx.plpValid) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("PLP %d: %d FEC blocks per frame (%s, rate index %d%s), time interleaver %d", rx.plpId, rx.plpBlocks, rx.plpFec.mod == 0 ? "QPSK" : rx.plpFec.mod == 1 ? "16-QAM" : rx.plpFec.mod == 2 ? "64-QAM" : "256-QAM", rx.plpFec.rate, rx.plpFec.rotation ? ", rotated" : "", p.numDataSyms > 0 ? 0 : 0); ImGui::PopTextWrapPos(); }
+    if (rx.plpValid) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("PLP %d: %d FEC blocks per frame (%s, rate index %d%s), time interleaver %d"), rx.plpId, rx.plpBlocks, rx.plpFec.mod == 0 ? "QPSK" : rx.plpFec.mod == 1 ? "16-QAM" : rx.plpFec.mod == 2 ? "64-QAM" : "256-QAM", rx.plpFec.rate, rx.plpFec.rotation ? ", rotated" : "", p.numDataSyms > 0 ? 0 : 0); ImGui::PopTextWrapPos(); }
     ImGui::Separator();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("FEC block map: one row per decoded frame (newest at the bottom), one cell per FEC block. Green = decoded, red = failed."); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("FEC block map: one row per decoded frame (newest at the bottom), one cell per FEC block. Green = decoded, red = failed.")); ImGui::PopTextWrapPos(); }
     const auto& bm = rx.blockMap;
-    if (bm.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no decoded frames yet"); ImGui::PopTextWrapPos(); } return; }
+    if (bm.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no decoded frames yet")); ImGui::PopTextWrapPos(); } return; }
     size_t nb = 0;
     for (auto& f : bm) nb = std::max(nb, f.size());
     ImVec2 g = ImGui::GetCursorScreenPos();
@@ -256,33 +256,33 @@ void signallingTab(App& a) {
     }
     if (a.rx.standard == 1) {
         const RxTelemetry& rx = a.rx;
-        if (!rx.dvbt.tpsOk) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("TPS (transmission parameter signalling) has not been decoded yet"); ImGui::PopTextWrapPos(); } return; }
+        if (!rx.dvbt.tpsOk) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("TPS (transmission parameter signalling) has not been decoded yet")); ImGui::PopTextWrapPos(); } return; }
         static const char* modes[] = {"2K", "8K", "4K (DVB-H)", "?"}; static const char* hier[] = {"non-hierarchical", "hierarchical, alpha = 1", "hierarchical, alpha = 2", "hierarchical, alpha = 4"};
         dvbt::Params q; q.mode = rx.dvbt.mode; q.guard = rx.dvbt.guard; q.mod = rx.dvbt.mod; q.hier = rx.dvbt.hier; q.crHp = rx.dvbt.crHp; q.crLp = rx.dvbt.crLp;
-        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "DVB-T transmission parameters (TPS, EN 300 744)"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("DVB-T transmission parameters (TPS, EN 300 744)")); ImGui::PopTextWrapPos(); }
         if (ImGui::BeginTable("tps", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 200 * gUi);
-            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(b); };
-            row("FFT mode", "%s (%d carriers, %d data carriers per symbol)", modes[rx.dvbt.mode & 3], dvbt::carriersK(rx.dvbt.mode), dvbt::dataCarriers(rx.dvbt.mode));
-            row("Guard interval", "%s of the useful symbol (%d samples)", dvbt::guardName(rx.dvbt.guard), dvbt::guardSamples(rx.dvbt.mode, rx.dvbt.guard));
+            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(tr(b)); };
+            row(N_("FFT mode"), N_("%s (%d carriers, %d data carriers per symbol)"), modes[rx.dvbt.mode & 3], dvbt::carriersK(rx.dvbt.mode), dvbt::dataCarriers(rx.dvbt.mode));
+            row("Guard interval", N_("%s of the useful symbol (%d samples)"), dvbt::guardName(rx.dvbt.guard), dvbt::guardSamples(rx.dvbt.mode, rx.dvbt.guard));
             row("Constellation", "%s", dvbt::modName(rx.dvbt.mod));
-            row("Hierarchy", "%s", hier[rx.dvbt.hier & 3]);
-            row("Code rate (high priority)", "%s", dvbt::rateName(rx.dvbt.crHp));
-            row("Code rate (low priority)", "%s", dvbt::rateName(rx.dvbt.crLp));
-            row("Cell identifier", "%d", rx.dvbt.cellId);
-            if (rx.dvbt.mode != dvbt::k8K) row("Inner interleaver", "%s", rx.dvbt.indepth ? "in-depth (DVB-H)" : "native");
+            row(N_("Hierarchy"), "%s", hier[rx.dvbt.hier & 3]);
+            row(N_("Code rate (high priority)"), "%s", dvbt::rateName(rx.dvbt.crHp));
+            row(N_("Code rate (low priority)"), "%s", dvbt::rateName(rx.dvbt.crLp));
+            row(N_("Cell identifier"), "%d", rx.dvbt.cellId);
+            if (rx.dvbt.mode != dvbt::k8K) row(N_("Inner interleaver"), "%s", rx.dvbt.indepth ? "in-depth (DVB-H)" : "native");
             if (rx.dvbt.dvbh) {
                 row("DVB-H", "%s, %s", rx.dvbt.timeSlicing ? "time slicing" : "no time slicing", rx.dvbt.mpeFec ? "MPE-FEC" : "no MPE-FEC");
                 if (rx.dvbt.mpePid >= 0)
-                    row("IP datagrams (MPE)", "%llu on PID %d, MPE-FEC rows corrected %llu, failed %llu", (unsigned long long)rx.dvbt.mpeDatagrams, rx.dvbt.mpePid,
+                    row(N_("IP datagrams (MPE)"), N_("%llu on PID %d, MPE-FEC rows corrected %llu, failed %llu"), (unsigned long long)rx.dvbt.mpeDatagrams, rx.dvbt.mpePid,
                         (unsigned long long)rx.dvbt.mpeRowsCorrected, (unsigned long long)rx.dvbt.mpeRowsFailed);
             }
-            row("Frame in superframe", "%d of 4   (symbol %d of 68)", rx.dvbt.frameIdx + 1, rx.dvbt.symbolIdx + 1);
-            row("Net bit rate", "%.2f Mbit/s", dvbt::netBitrate(q, rx.nativeRate) / 1e6);
-            row("TPS block age", "%.2f s", rx.dvbt.secSinceTps);
+            row(N_("Frame in superframe"), N_("%d of 4   (symbol %d of 68)"), rx.dvbt.frameIdx + 1, rx.dvbt.symbolIdx + 1);
+            row(N_("Net bit rate"), "%.2f Mbit/s", dvbt::netBitrate(q, rx.nativeRate) / 1e6);
+            row(N_("TPS block age"), "%.2f s", rx.dvbt.secSinceTps);
             ImGui::EndTable();
         }
-        if (rx.dvbt.hier) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.2f, 1), "! hierarchical modulation is announced: only the high-priority stream is decoded correctly by this receiver"); ImGui::PopTextWrapPos(); }
+        if (rx.dvbt.hier) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.2f, 1), tr("! hierarchical modulation is announced: only the high-priority stream is decoded correctly by this receiver")); ImGui::PopTextWrapPos(); }
         if (rx.dvbt.dvbh || rx.dvbt.mpePid >= 0) ipOutputControls(a, rx.dvbt.mpeDatagrams);
         return;
     }
@@ -290,75 +290,75 @@ void signallingTab(App& a) {
     ImGui::PushFont(a.mono, 0);
     auto row = [](const char* k, const char* fmt, ...) {
         char b[160];
-        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-        ImGui::TextDisabled("%-22s", k); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos();   // a long value wraps under itself
+        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+        ImGui::TextDisabled("%-22s", k); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos();   // a long value wraps under itself
     };
-    ImGui::TextColored(pal::heading(), "P1 preamble");
+    ImGui::TextColored(pal::heading(), tr("P1 preamble"));
     if (rx.p1.valid) {
         const FftMode* fm = fftModeFromS2(rx.p1.s2field1);
         row("S1", "%d  %s", rx.p1.s1, s1Name(rx.p1.s1));
-        row("S2 field 1", "%d  FFT %s", rx.p1.s2field1, fm ? fm->name : "?");
-        row("S2 field 2", "%d  %s", rx.p1.mixed, rx.p1.mixed ? "mixed (T2 + FEF/other frames)" : "all frames same preamble type");
-        row("sequence correlation", "%.2f", rx.p1.conf);
-        row("C-A-B correlation", "%.2f", rx.p1.metric);
-        row("P1 carrier CFO", "%+.1f Hz", rx.p1.cfoHz);
-        row("P1 detections", "%llu", (unsigned long long)rx.p1Count);
-        row("last P1", "%.2f s ago", rx.secSinceP1);
-    } else ImGui::TextDisabled("no P1 decoded yet");
+        row(N_("S2 field 1"), "%d  FFT %s", rx.p1.s2field1, fm ? fm->name : "?");
+        row(N_("S2 field 2"), "%d  %s", rx.p1.mixed, rx.p1.mixed ? "mixed (T2 + FEF/other frames)" : "all frames same preamble type");
+        row(N_("sequence correlation"), "%.2f", rx.p1.conf);
+        row(N_("C-A-B correlation"), "%.2f", rx.p1.metric);
+        row(N_("P1 carrier CFO"), "%+.1f Hz", rx.p1.cfoHz);
+        row(N_("P1 detections"), "%llu", (unsigned long long)rx.p1Count);
+        row(N_("last P1"), N_("%.2f s ago"), rx.secSinceP1);
+    } else ImGui::TextDisabled(tr("no P1 decoded yet"));
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "OFDM / frame (blind, before L1-pre)"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("OFDM / frame (blind, before L1-pre)")); ImGui::PopTextWrapPos(); }
     if (rx.state >= 1) {
         row("FFT size", "%d", rx.fftN);
-        row("carriers (normal)", "%d", rx.carriers);
+        row(N_("carriers (normal)"), "%d", rx.carriers);
         if (rx.giIdx >= 0) {
-            row("guard interval", "%s  (%d samples)  margin %.2fx", guardName(rx.giIdx), rx.guard, rx.giMargin);
-            row("symbol duration", "%.1f us", (rx.fftN + rx.guard) / rx.nativeRate * 1e6);
+            row(N_("guard interval"), N_("%s  (%d samples)  margin %.2fx"), guardName(rx.giIdx), rx.guard, rx.giMargin);
+            row(N_("symbol duration"), "%.1f us", (rx.fftN + rx.guard) / rx.nativeRate * 1e6);
         }
         if (rx.frameMs > 0) {
-            row("frame length", "%.2f ms  =  P1 + %d symbols", rx.frameMs, rx.symbolsPerFrame);
-            row("sample clock offset", "%+.1f ppm", rx.sroPpm);
+            row(N_("frame length"), N_("%.2f ms  =  P1 + %d symbols"), rx.frameMs, rx.symbolsPerFrame);
+            row(N_("sample clock offset"), "%+.1f ppm", rx.sroPpm);
         }
-        row("CFO (tracked)", "%+.1f Hz", rx.cfoHz);
-        row("CP correlation", "%.3f  (~%.1f dB SNR)", rx.cpCorr, rx.cpSnrDb);
-        row("symbols processed", "%llu", (unsigned long long)rx.symbols);
+        row(N_("CFO (tracked)"), "%+.1f Hz", rx.cfoHz);
+        row(N_("CP correlation"), "%.3f  (~%.1f dB SNR)", rx.cpCorr, rx.cpSnrDb);
+        row(N_("symbols processed"), "%llu", (unsigned long long)rx.symbols);
     }
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "L1-pre   (decoded %llu, failed %llu, LDPC iterations %d)", (unsigned long long)rx.l1preGood, (unsigned long long)rx.l1preBad, rx.l1Iters); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("L1-pre   (decoded %llu, failed %llu, LDPC iterations %d)"), (unsigned long long)rx.l1preGood, (unsigned long long)rx.l1preBad, rx.l1Iters); ImGui::PopTextWrapPos(); }
     if (rx.l1preGood > 0) {
         const L1Pre& p = rx.l1pre;
         static const char* paprN[] = {"off", "ACE", "TR", "ACE + TR"};
         static const char* modN[] = {"BPSK", "QPSK", "16-QAM", "64-QAM"};
         static const char* verN[] = {"1.1.1", "1.2.1", "1.3.1"};
         row("TYPE", "%d  %s", p.type, p.type == 0 ? "TS" : p.type == 1 ? "GSE/GS" : "TS + GS");
-        row("carrier mode", "%s", p.bwtExt ? "extended" : "normal");
+        row(N_("carrier mode"), "%s", p.bwtExt ? "extended" : "normal");
         row("S1 / S2", "%d / %d (FFT %s%s)", p.s1, p.s2, fftModeFromS2(p.s2 >> 1) ? fftModeFromS2(p.s2 >> 1)->name : "?", (p.s2 & 1) ? ", FEF present" : "");
         row("guard interval", "%s", guardName(p.guardInterval));
         row("PAPR", "%s", p.papr < 4 ? paprN[p.papr] : "reserved");
-        row("L1-post", "%s, rate 1/2, %s FEC, %d cells, %d info bits%s", p.l1Mod < 4 ? modN[p.l1Mod] : "?", p.l1Fec == 0 ? "16K" : "64K", p.postSize, p.postInfoSize, p.postScrambled ? ", scrambled" : "");
-        row("pilot pattern", "PP%d", p.pilotPattern + 1);
-        row("cell / network / system", "%d / 0x%04X / 0x%04X", p.cellId, p.networkId, p.systemId);
-        row("T2 frames per super-frame", "%d", p.numFrames);
-        row("data symbols per frame", "%d", p.numDataSyms);
-        row("T2 version", "%s%s", p.version < 3 ? verN[p.version] : "?", p.s1 == 3 || p.s1 == 4 ? "  (T2-Lite)" : p.lite ? "  (T2_BASE_LITE: T2-Lite receivers can take it too)" : "");
-        row("RF channels", "%d (current %d)  regen %d  tx-id %d", p.numRf, p.curRf, p.regen, p.txIdAvail);
-    } else ImGui::TextDisabled("not decoded yet");
+        row("L1-post", N_("%s, rate 1/2, %s FEC, %d cells, %d info bits%s"), p.l1Mod < 4 ? modN[p.l1Mod] : "?", p.l1Fec == 0 ? "16K" : "64K", p.postSize, p.postInfoSize, p.postScrambled ? ", scrambled" : "");
+        row(N_("pilot pattern"), "PP%d", p.pilotPattern + 1);
+        row(N_("cell / network / system"), "%d / 0x%04X / 0x%04X", p.cellId, p.networkId, p.systemId);
+        row(N_("T2 frames per super-frame"), "%d", p.numFrames);
+        row(N_("data symbols per frame"), "%d", p.numDataSyms);
+        row(N_("T2 version"), "%s%s", p.version < 3 ? verN[p.version] : "?", p.s1 == 3 || p.s1 == 4 ? "  (T2-Lite)" : p.lite ? "  (T2_BASE_LITE: T2-Lite receivers can take it too)" : "");
+        row(N_("RF channels"), N_("%d (current %d)  regen %d  tx-id %d"), p.numRf, p.curRf, p.regen, p.txIdAvail);
+    } else ImGui::TextDisabled(tr("not decoded yet"));
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "L1-post   (decoded %llu, failed %llu)", (unsigned long long)rx.l1postGood, (unsigned long long)rx.l1postBad); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("L1-post   (decoded %llu, failed %llu)"), (unsigned long long)rx.l1postGood, (unsigned long long)rx.l1postBad); ImGui::PopTextWrapPos(); }
     if (rx.l1postGood > 0) {
         const L1Post& q = rx.l1post;
         static const char* cod[] = {"1/2", "3/5", "2/3", "3/4", "4/5", "5/6", "1/3", "2/5"};
         static const char* pmod[] = {"QPSK", "16-QAM", "64-QAM", "256-QAM"};
         static const char* ptype[] = {"common", "data type 1", "data type 2"};
-        row("sub-slices / PLPs / aux", "%d / %d / %d", q.subSlices, q.numPlp, q.numAux);
-        for (auto& rf : q.rf) row("RF frequency", "%.3f MHz  (index %d)", rf.freq / 1e6, rf.idx);
-        row("frame index", "%d   change counter %d", q.frameIdx, q.changeCounter);
+        row(N_("sub-slices / PLPs / aux"), "%d / %d / %d", q.subSlices, q.numPlp, q.numAux);
+        for (auto& rf : q.rf) row(N_("RF frequency"), N_("%.3f MHz  (index %d)"), rf.freq / 1e6, rf.idx);
+        row(N_("frame index"), N_("%d   change counter %d"), q.frameIdx, q.changeCounter);
         for (size_t i = 0; i < q.plps.size(); i++) {
             const L1PlpConf& c = q.plps[i];
             char hdr[32]; snprintf(hdr, sizeof hdr, "PLP %d", c.id);
-            row(hdr, "%s, %s, rate %s, %s, %s FEC, rotation %s", c.type < 3 ? ptype[c.type] : "?", c.mod < 4 ? pmod[c.mod] : "?", c.cod < 8 ? cod[c.cod] : "?",
+            row(hdr, N_("%s, %s, rate %s, %s, %s FEC, rotation %s"), c.type < 3 ? ptype[c.type] : "?", c.mod < 4 ? pmod[c.mod] : "?", c.cod < 8 ? cod[c.cod] : "?",
                 c.payloadType == 3 ? "TS" : c.payloadType == 0 ? "GFPS" : c.payloadType == 1 ? "GCS" : "GSE", c.fecType == 1 ? "64K" : "16K", c.rotation ? "on" : "off");
-            row("", "max %d FEC blocks, TI %d (%s), group %d, interval %d, mode %d", c.numBlocksMax, c.timeIlLength, c.timeIlType ? "multi-frame" : "one frame", c.groupId, c.frameInterval, c.plpMode);
-            if (i < q.dyn.size()) row("", "start %d, %d blocks in this frame", q.dyn[i].start, q.dyn[i].numBlocks);
+            row("", N_("max %d FEC blocks, TI %d (%s), group %d, interval %d, mode %d"), c.numBlocksMax, c.timeIlLength, c.timeIlType ? "multi-frame" : "one frame", c.groupId, c.frameInterval, c.plpMode);
+            if (i < q.dyn.size()) row("", N_("start %d, %d blocks in this frame"), q.dyn[i].start, q.dyn[i].numBlocks);
         }
     } else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", rx.l1preGood ? "not decoded (L1-pre must be valid first)" : "not decoded yet"); ImGui::PopTextWrapPos(); }
     ImGui::PopFont();
@@ -430,15 +430,15 @@ void atscPanels(App& a) {
     ImGui::BeginChild("atxt", sz);
     ImGui::PushFont(a.mono, 0);
     ImGui::PushTextWrapPos(0);   // the lines wrap in a narrow row
-    ImGui::Text("pilot       %s", at.pilot ? "locked" : "searching");
-    { ImGui::PushTextWrapPos(0); ImGui::Text("segment     %s  sync %.2f", at.segSync ? "locked" : "searching", at.syncQuality); ImGui::PopTextWrapPos(); }
-    { ImGui::PushTextWrapPos(0); ImGui::Text("field       %s  (%d)", at.fieldSync ? "locked" : "searching", at.fieldParity); ImGui::PopTextWrapPos(); }
+    ImGui::Text(tr("pilot       %s"), at.pilot ? "locked" : "searching");
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("segment     %s  sync %.2f"), at.segSync ? "locked" : "searching", at.syncQuality); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("field       %s  (%d)"), at.fieldSync ? "locked" : "searching", at.fieldParity); ImGui::PopTextWrapPos(); }
     { ImGui::PushTextWrapPos(0); ImGui::Text("CFO %+.0f Hz  SRO %+.1f ppm", at.cfoHz, at.sroPpm); ImGui::PopTextWrapPos(); }
-    { ImGui::PushTextWrapPos(0); ImGui::Text("SNR %.1f dB  data %.1f dB", at.snrDb, at.dataSnrDb); ImGui::PopTextWrapPos(); }
-    ImGui::Text("fields %llu", (unsigned long long)at.fields);
-    { ImGui::PushTextWrapPos(0); ImGui::Text("RS ok %llu fixed %llu", (unsigned long long)at.rsClean, (unsigned long long)at.rsCorrected); ImGui::PopTextWrapPos(); }
-    { ImGui::PushTextWrapPos(0); ImGui::Text("RS failed %llu (%.1f%%)", (unsigned long long)at.rsFailed, at.segErrorRate * 100); ImGui::PopTextWrapPos(); }
-    ImGui::Text("lock losses %llu", (unsigned long long)at.lockLosses);
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("SNR %.1f dB  data %.1f dB"), at.snrDb, at.dataSnrDb); ImGui::PopTextWrapPos(); }
+    ImGui::Text(tr("fields %llu"), (unsigned long long)at.fields);
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("RS ok %llu fixed %llu"), (unsigned long long)at.rsClean, (unsigned long long)at.rsCorrected); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("RS failed %llu (%.1f%%)"), (unsigned long long)at.rsFailed, at.segErrorRate * 100); ImGui::PopTextWrapPos(); }
+    ImGui::Text(tr("lock losses %llu"), (unsigned long long)at.lockLosses);
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::EndChild();
@@ -448,12 +448,12 @@ void atscPanels(App& a) {
 // A compact read-out next to the constellations (new interface): the numbers that say how the receiver is doing
 void receiverGlance(App& a, float w, float h) {
     const RxTelemetry& rx = a.rx;
-    if (const ModeUi* mu = modeUi(a.family)) if (mu->receiver) { mu->receiver(a); return; }
-    ImGui::TextDisabled("Receiver");
+    if (const ModeUi* mu = modeUi(a.family)) if (mu->receiver) { modeset::Scope f(a.family); mu->receiver(a); return; }
+    ImGui::TextDisabled(tr("Receiver"));
     ImGui::BeginChild("##glance", ImVec2(w, std::max(40.f, h - ImGui::GetTextLineHeightWithSpacing())));   // scrolls when the row is short
     auto kv = [&](const char* k, const char* fmt, auto... v) {
-        ImGui::TextDisabled("%s", k); kvColumn(112 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(112 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     const bool run = a.engine.running();
     kv("state", "%s", !run ? "stopped" : rx.state == 2 ? "locked" : "searching");
@@ -462,9 +462,9 @@ void receiverGlance(App& a, float w, float h) {
             kv("SNR", "%.1f dB", rx.dataValid ? rx.dataSnrDb : rx.cpSnrDb);
             kv("carrier offset", "%+.0f Hz", rx.cfoHz);
             kv("clock offset", "%+.2f ppm", rx.sroPpm);
-            kv("FFT / guard", "%d / %s", rx.fftN, rx.giIdx >= 0 ? guardName(rx.giIdx) : "-");
-            kv("L1 pre / post", "%llu / %llu ok", (unsigned long long)rx.l1preGood, (unsigned long long)rx.l1postGood);
-            kv("FEC blocks", "%llu ok, %llu bad", (unsigned long long)rx.blocksOk, (unsigned long long)rx.blocksBad);
+            kv(N_("FFT / guard"), "%d / %s", rx.fftN, rx.giIdx >= 0 ? guardName(rx.giIdx) : "-");
+            kv("L1 pre / post", N_("%llu / %llu ok"), (unsigned long long)rx.l1preGood, (unsigned long long)rx.l1postGood);
+            kv(N_("FEC blocks"), "%llu ok, %llu bad", (unsigned long long)rx.blocksOk, (unsigned long long)rx.blocksBad);
             if (rx.plpMerDb > 0) kv("MER", "%.1f dB", rx.plpMerDb);
         } else if (rx.standard == 1) {
             kv("SNR", "%.1f dB", rx.dataSnrDb);
@@ -473,18 +473,18 @@ void receiverGlance(App& a, float w, float h) {
             kv("TPS", "%s", rx.dvbt.tpsOk ? "ok" : "searching");
             if (rx.dvbt.tpsOk) kv("modulation", "%s %s", dvbt::modName(rx.dvbt.mod), dvbt::rateName(rx.dvbt.crHp));
             kv("packets", "%llu", (unsigned long long)rx.dvbt.packets);
-            kv("Reed-Solomon", "%llu fixed, %llu failed", (unsigned long long)rx.dvbt.rsCorrected, (unsigned long long)rx.dvbt.rsFailed);
+            kv("Reed-Solomon", N_("%llu fixed, %llu failed"), (unsigned long long)rx.dvbt.rsCorrected, (unsigned long long)rx.dvbt.rsFailed);
         } else {
             kv("SNR", "%.1f dB", rx.dataSnrDb);
             kv("carrier offset", "%+.0f Hz", rx.cfoHz);
         }
         {
             const SampleLoss l = a.engine.sampleLoss();
-            ImGui::TextDisabled("dropped"); kvColumn(112 * gUi);
+            ImGui::TextDisabled(tr("dropped")); kvColumn(112 * gUi);
             ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextColored(lossColour(l), "%s", lossText(l).c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
             lossTooltip(l);
             if (l.live) {
-                ImGui::TextDisabled("arriving"); kvColumn(112 * gUi);
+                ImGui::TextDisabled(tr("arriving")); kvColumn(112 * gUi);
                 ImGui::PushFont(a.mono, 0);
                 if (l.deliveredPct < 0) ImGui::TextUnformatted("-");
                 else if (l.rateLow) ImGui::TextColored(pal::badRed(), "%.1f%%", l.deliveredPct);
@@ -492,7 +492,7 @@ void receiverGlance(App& a, float w, float h) {
                 ImGui::PopFont();
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Samples the radio handed over, as a percent of the rate it was set to. Warns below 97%. Not the receiver load.");
             }
-            kv("receiver load", "%.0f%%", l.loadPct);
+            kv(N_("receiver load"), "%.0f%%", l.loadPct);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Processing time of a block versus its duration. High load is not the same as lost samples.");
         }
     }
@@ -530,7 +530,7 @@ void constellationsTab(App& a) {
         snprintf(cap, sizeof cap, fmt, args...);
         const float y0 = ImGui::GetCursorPosY();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + side);
-        ImGui::TextDisabled("%s", cap);
+        ImGui::TextDisabled("%s", tr(cap));
         ImGui::PopTextWrapPos();
         const float two = 2 * ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
         if (side < 300 * gUi && ImGui::GetCursorPosY() - y0 < two) ImGui::Dummy(ImVec2(1, two - (ImGui::GetCursorPosY() - y0)));
@@ -598,7 +598,7 @@ void constellationsTab(App& a) {
             comboTr("##cview", &a.constView, {N_("cells"), N_("density"), N_("clusters")});
         }
         ImGui::PopID();
-        if (a.constView == 2 && ImGui::IsItemHovered()) ImGui::SetTooltip("One ring per transmitted point: centre = average received position, radius = 1 sigma of the error.\nColour is relative to the average ring: green = tighter, red = looser.\nAt this MER the rings overlap their neighbours; the LDPC code corrects the resulting errors.");
+        if (a.constView == 2 && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("One ring per transmitted point: centre = average received position, radius = 1 sigma of the error.\nColour is relative to the average ring: green = tighter, red = looser.\nAt this MER the rings overlap their neighbours; the LDPC code corrects the resulting errors."));
     } else if (rx.standard == 1 && rx.dvbt.tpsOk) {
         if (plt::BeginPlot("##c2", sz, plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Equal)) {
             plt::SetupAxes(nullptr, nullptr, plt::AxisFlags_NoTickLabels, plt::AxisFlags_NoTickLabels);
@@ -640,11 +640,11 @@ void constellationsTab(App& a) {
 
 void channelTab(App& a) {
     const RxTelemetry& rx = a.rx;
-    if (!rx.chValid) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no channel estimate yet (needs a decoded P1 and a P2 symbol)"); ImGui::PopTextWrapPos(); } return; }
+    if (!rx.chValid) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no channel estimate yet (needs a decoded P1 and a P2 symbol)")); ImGui::PopTextWrapPos(); } return; }
     {
         const MultipathReport& mr = a.mpd.report();
         { ImGui::PushTextWrapPos(0); ImGui::TextColored(mr.level == MultipathLevel::None ? ImVec4(0.4f, 0.85f, 0.5f, 1) : mr.level == MultipathLevel::Mild ? ImVec4(0.95f, 0.8f, 0.3f, 1) : ImVec4(0.95f, 0.5f, 0.25f, 1),
-                           "Multipath analysis: %s", mr.headline.c_str()); ImGui::PopTextWrapPos(); }
+                           tr("Multipath analysis: %s"), mr.headline.c_str()); ImGui::PopTextWrapPos(); }
         for (auto& r : mr.reasons) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("- %s", r.c_str()); ImGui::PopTextWrapPos(); }
         ImGui::Separator();
     }
@@ -677,7 +677,7 @@ void channelTab(App& a) {
 
 void impulseTab(App& a) {
     const RxTelemetry& rx = a.rx;
-    if (!rx.chValid || rx.irDb.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no channel estimate yet"); ImGui::PopTextWrapPos(); } return; }
+    if (!rx.chValid || rx.irDb.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no channel estimate yet")); ImGui::PopTextWrapPos(); } return; }
     std::vector<float> xs(rx.irDb.size());
     double usPerSample = 1e6 / rx.nativeRate;
     for (size_t i = 0; i < xs.size(); i++) xs[i] = (float)((rx.irTauMin + (double)i) * usPerSample);
@@ -698,7 +698,7 @@ void impulseTab(App& a) {
     ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(er.verdict.c_str()); ImGui::PopTextWrapPos();
     if (!er.fix.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", er.fix.c_str()); ImGui::PopTextWrapPos(); }
     if (!er.echoes.empty() && ImGui::BeginTable("##echoes", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("delay (us)"); ImGui::TableSetupColumn("level (dB)"); ImGui::TableSetupColumn("extra path (km)"); ImGui::TableSetupColumn("kind");
+        ImGui::TableSetupColumn(tr("delay (us)")); ImGui::TableSetupColumn(tr("level (dB)")); ImGui::TableSetupColumn(tr("extra path (km)")); ImGui::TableSetupColumn(tr("kind"));
         ImGui::TableHeadersRow();
         for (const dect2::tvdiag::Echo& e : er.echoes) {
             ImGui::TableNextRow();
@@ -714,7 +714,7 @@ void impulseTab(App& a) {
 
 void snrTab(App& a) {
     const RxTelemetry& rx = a.rx;
-    if (rx.snrDb.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("per-carrier SNR appears once a full frame has been received"); ImGui::PopTextWrapPos(); } if (rx.chValid) { ImGui::PushTextWrapPos(0); ImGui::Text("SNR estimate: %.1f dB", rx.p2SnrDb); ImGui::PopTextWrapPos(); } return; }
+    if (rx.snrDb.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("per-carrier SNR appears once a full frame has been received")); ImGui::PopTextWrapPos(); } if (rx.chValid) { ImGui::PushTextWrapPos(0); ImGui::Text(tr("SNR estimate: %.1f dB"), rx.p2SnrDb); ImGui::PopTextWrapPos(); } return; }
     double binMhz = rx.nativeRate / 1e6 / rx.fftN;
     std::vector<float> xs(rx.snrDb.size());
     for (size_t i = 0; i < xs.size(); i++) xs[i] = (float)(a.freqMhz + ((double)(i * rx.snrStep) - (rx.chCarriers - 1) / 2.0) * binMhz);
@@ -733,66 +733,66 @@ void snrTab(App& a) {
         int shown = 0;
         for (const auto& d : dips) {
             if (!d.narrow || shown >= 4) continue;
-            ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Narrowband interferer near %.3f MHz: %.0f dB dip, %d points wide. Check for LTE, a radio link or cable ingress on that frequency.", d.freqMhz, d.depthDb, d.widthPoints); ImGui::PopTextWrapPos();
+            ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Narrowband interferer near %.3f MHz: %.0f dB dip, %d points wide. Check for LTE, a radio link or cable ingress on that frequency."), d.freqMhz, d.depthDb, d.widthPoints); ImGui::PopTextWrapPos();
             shown++;
         }
-        if (!dips.empty() && shown == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Broad dips in the SNR: a multipath notch or tilt, see the Echoes tab."); ImGui::PopTextWrapPos(); }
+        if (!dips.empty() && shown == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Broad dips in the SNR: a multipath notch or tilt, see the Echoes tab.")); ImGui::PopTextWrapPos(); }
     }
 }
 
 void fecTab(App& a) {
     if (a.rx.standard == 1) {
         const RxTelemetry& rx = a.rx;
-        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "DVB-T channel decoder: de-interleaving, Viterbi (inner code), outer de-interleaver, Reed-Solomon (204,188)"); ImGui::PopTextWrapPos(); }
-        if (!rx.dvbt.tpsOk) { ImGui::TextDisabled("waiting for TPS"); return; }
+        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("DVB-T channel decoder: de-interleaving, Viterbi (inner code), outer de-interleaver, Reed-Solomon (204,188)")); ImGui::PopTextWrapPos(); }
+        if (!rx.dvbt.tpsOk) { ImGui::TextDisabled(tr("waiting for TPS")); return; }
         const double tot = (double)(rx.dvbt.rsClean + rx.dvbt.rsCorrected + rx.dvbt.rsFailed);
         if (ImGui::BeginTable("fect", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 230 * gUi);
-            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(b); };
-            row("Transport stream sync", "%s", rx.dvbt.fecSync ? "locked" : "searching (puncturing phase, byte phase)");
-            row("Puncturing phase", "%d", rx.dvbt.punctPhase);
-            row("Viterbi path-metric margin", "%.2f   (1.0 = noiseless)", rx.dvbt.viterbiMargin);
-            row("Reed-Solomon blocks", "%llu", (unsigned long long)rx.dvbt.packets);
-            row("   decoded without errors", "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsClean, tot ? 100.0 * rx.dvbt.rsClean / tot : 0.0);
-            row("   corrected", "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsCorrected, tot ? 100.0 * rx.dvbt.rsCorrected / tot : 0.0);
-            row("   uncorrectable", "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsFailed, tot ? 100.0 * rx.dvbt.rsFailed / tot : 0.0);
+            auto row = [&](const char* k, const char* fmt, auto... args) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn(); char b[160]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(tr(b)); };
+            row(N_("Transport stream sync"), "%s", rx.dvbt.fecSync ? "locked" : "searching (puncturing phase, byte phase)");
+            row(N_("Puncturing phase"), "%d", rx.dvbt.punctPhase);
+            row(N_("Viterbi path-metric margin"), N_("%.2f   (1.0 = noiseless)"), rx.dvbt.viterbiMargin);
+            row(N_("Reed-Solomon blocks"), "%llu", (unsigned long long)rx.dvbt.packets);
+            row(N_("   decoded without errors"), "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsClean, tot ? 100.0 * rx.dvbt.rsClean / tot : 0.0);
+            row(N_("   corrected"), "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsCorrected, tot ? 100.0 * rx.dvbt.rsCorrected / tot : 0.0);
+            row(N_("   uncorrectable"), "%llu  (%.2f%%)", (unsigned long long)rx.dvbt.rsFailed, tot ? 100.0 * rx.dvbt.rsFailed / tot : 0.0);
             ImGui::EndTable();
         }
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Uncorrectable packets are passed on with the transport_error_indicator set, so the player skips them."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Uncorrectable packets are passed on with the transport_error_indicator set, so the player skips them.")); ImGui::PopTextWrapPos(); }
         return;
     }
     const RxTelemetry& rx = a.rx;
     ImGui::PushFont(a.mono, 0);
     auto row = [](const char* k, const char* fmt, ...) {
         char b[200];
-        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-        ImGui::TextDisabled("%-26s", k); ImGui::SameLine(); ImGui::TextUnformatted(b);
+        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+        ImGui::TextDisabled("%-26s", k); ImGui::SameLine(); ImGui::TextUnformatted(tr(b));
     };
     if (!rx.plpValid) {
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("waiting for L1-post (PLP configuration)..."); ImGui::PopTextWrapPos(); }
-        if (rx.plpSkipped) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.2f, 1), "%d frame(s) skipped: PLP lies outside the received cells or its L1 fields are inconsistent", rx.plpSkipped); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("waiting for L1-post (PLP configuration)...")); ImGui::PopTextWrapPos(); }
+        if (rx.plpSkipped) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.2f, 1), tr("%d frame(s) skipped: PLP lies outside the received cells or its L1 fields are inconsistent"), rx.plpSkipped); ImGui::PopTextWrapPos(); }
         ImGui::PopFont();
         return;
     }
     static const char* modN[] = {"QPSK", "16-QAM", "64-QAM", "256-QAM"};
     ImGui::TextColored(pal::heading(), "PLP %d", rx.plpId);
-    row("FEC frame / code rate", "%s, %s", rx.plpFec.shortFrame ? "short (16200)" : "normal (64800)", rateName(rx.plpFec.rate));
+    row(N_("FEC frame / code rate"), "%s, %s", rx.plpFec.shortFrame ? "short (16200)" : "normal (64800)", rateName(rx.plpFec.rate));
     row("constellation", "%s%s", modN[rx.plpFec.mod & 3], rx.plpFec.rotation ? ", rotated + cyclic Q delay" : "");
-    row("FEC blocks per frame", "%d", rx.plpBlocks);
+    row(N_("FEC blocks per frame"), "%d", rx.plpBlocks);
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "decoder (all frames since start)"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("decoder (all frames since start)")); ImGui::PopTextWrapPos(); }
     double tot = (double)(rx.blocksOk + rx.blocksBad);
-    row("frames decoded", "%llu  (dropped, decoder busy: %llu)", (unsigned long long)rx.plpFrames, (unsigned long long)rx.plpFramesDropped);
-    row("FEC blocks OK / failed", "%llu / %llu  (%.2f%% good)", (unsigned long long)rx.blocksOk, (unsigned long long)rx.blocksBad, tot ? 100.0 * rx.blocksOk / tot : 0.0);
-    row("BB headers with valid CRC", "%llu", (unsigned long long)rx.headersOk);
-    row("BCH bit errors corrected", "%llu", (unsigned long long)rx.plpBchCorrected);
+    row(N_("frames decoded"), N_("%llu  (dropped, decoder busy: %llu)"), (unsigned long long)rx.plpFrames, (unsigned long long)rx.plpFramesDropped);
+    row(N_("FEC blocks OK / failed"), N_("%llu / %llu  (%.2f%% good)"), (unsigned long long)rx.blocksOk, (unsigned long long)rx.blocksBad, tot ? 100.0 * rx.blocksOk / tot : 0.0);
+    row(N_("BB headers with valid CRC"), "%llu", (unsigned long long)rx.headersOk);
+    row(N_("BCH bit errors corrected"), "%llu", (unsigned long long)rx.plpBchCorrected);
     ImGui::Spacing();
-    ImGui::TextColored(pal::heading(), "last frame");
+    ImGui::TextColored(pal::heading(), tr("last frame"));
     row("MER", "%.1f dB", rx.plpMerDb);
-    row("BER before LDPC", "%.2e", rx.plpPreBer);
-    row("LDPC iterations (average)", "%.1f", rx.plpIters);
-    row("decode time", "%.0f ms for %.0f ms of signal (%s)", rx.plpDecodeMs, rx.frameMs, rx.plpOnGpu ? "GPU" : "CPU");
-    if (rx.plpHeaderUpl) row("BB header", "UPL %d bits, DFL %d bits, SYNCD %d", rx.plpHeaderUpl, rx.plpHeaderDfl, rx.plpHeaderSyncd);
+    row(N_("BER before LDPC"), "%.2e", rx.plpPreBer);
+    row(N_("LDPC iterations (average)"), "%.1f", rx.plpIters);
+    row(N_("decode time"), N_("%.0f ms for %.0f ms of signal (%s)"), rx.plpDecodeMs, rx.frameMs, rx.plpOnGpu ? "GPU" : "CPU");
+    if (rx.plpHeaderUpl) row(N_("BB header"), N_("UPL %d bits, DFL %d bits, SYNCD %d"), rx.plpHeaderUpl, rx.plpHeaderDfl, rx.plpHeaderSyncd);
     ImGui::PopFont();
 }
 
@@ -800,15 +800,15 @@ static void tsPidsView(App& a) {
     const TsSnapshot& ts = a.ts;
     ImGui::PushFont(a.mono, 0);
     char b[64], b2[64];
-    { ImGui::PushTextWrapPos(0); ImGui::Text("network \"%s\"  onid 0x%04X  tsid 0x%04X   %s", ts.networkName.c_str(), ts.onid, ts.tsid, ts.utc.c_str()); ImGui::PopTextWrapPos(); }
-    { ImGui::PushTextWrapPos(0); ImGui::Text("multiplex %s (null packets %s)   packets %llu   continuity errors %llu   TEI %llu",
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("network \"%s\"  onid 0x%04X  tsid 0x%04X   %s"), ts.networkName.c_str(), ts.onid, ts.tsid, ts.utc.c_str()); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("multiplex %s (null packets %s)   packets %llu   continuity errors %llu   TEI %llu"),
                 fmtKbps(b, sizeof b, ts.muxKbps), fmtKbps(b2, sizeof b2, ts.nullKbps), (unsigned long long)ts.totalPackets, (unsigned long long)ts.ccErrors, (unsigned long long)ts.teiPackets); ImGui::PopTextWrapPos(); }
     {   // ETSI TR 101 290: the checks that have fired (only those)
         std::string fired;
         for (const Tr290Check& c : a.engine.tr290Checks()) if (c.count) { char x[64]; snprintf(x, sizeof x, "%s%s %llu", fired.empty() ? "" : ", ", c.name, (unsigned long long)c.count); fired += x; }
-        ImGui::PushTextWrapPos(0); ImGui::Text("TR 101 290: %s  PCR jitter %.3f ms", fired.empty() ? tr("no errors") : fired.c_str(), a.engine.tr290JitterMs()); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::Text(tr("TR 101 290: %s  PCR jitter %.3f ms"), fired.empty() ? tr("no errors") : fired.c_str(), a.engine.tr290JitterMs()); ImGui::PopTextWrapPos();
     }
-    { ImGui::PushTextWrapPos(0); ImGui::Text("BB frames %llu (lost %llu)  mode %s  ISSYI %d NPD %d  SIS/MIS %d ISI %d  resyncs %llu  CRC-8 errors %llu  skipped %llu", (unsigned long long)a.bb.frames, (unsigned long long)a.bb.framesLost,
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("BB frames %llu (lost %llu)  mode %s  ISSYI %d NPD %d  SIS/MIS %d ISI %d  resyncs %llu  CRC-8 errors %llu  skipped %llu"), (unsigned long long)a.bb.frames, (unsigned long long)a.bb.framesLost,
                 a.bb.hem ? "high-efficiency" : "normal", a.bb.issyi, a.bb.npd, a.bb.sisMis, a.bb.isi, (unsigned long long)a.bb.resyncs, (unsigned long long)a.bb.crcErrors, (unsigned long long)a.bb.unsupported); ImGui::PopTextWrapPos(); }
     ImGui::PopFont();
     ImGui::Spacing();
@@ -816,11 +816,11 @@ static void tsPidsView(App& a) {
     if (ImGui::BeginTable("pids", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp, ImVec2(0, -1))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("PID", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableSetupColumn("content");
-        ImGui::TableSetupColumn("packets", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableSetupColumn("rate", ImGuiTableColumnFlags_WidthFixed, 100 * gUi);
-        ImGui::TableSetupColumn("CC err", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableSetupColumn("scr", ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
+        ImGui::TableSetupColumn(tr("content"));
+        ImGui::TableSetupColumn(tr("packets"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
+        ImGui::TableSetupColumn(tr("rate"), ImGuiTableColumnFlags_WidthFixed, 100 * gUi);
+        ImGui::TableSetupColumn(tr("CC err"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
+        ImGui::TableSetupColumn(tr("scr"), ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
         ImGui::TableHeadersRow();
         for (auto& p : ts.pids) {
             ImGui::TableNextRow();
@@ -829,7 +829,7 @@ static void tsPidsView(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)p.packets);
             ImGui::TableNextColumn(); { char r[32]; ImGui::TextUnformatted(fmtKbps(r, sizeof r, p.kbps)); }
             ImGui::TableNextColumn(); if (p.ccErrors) ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.3f, 1), "%llu", (unsigned long long)p.ccErrors); else ImGui::TextDisabled("0");
-            ImGui::TableNextColumn(); if (p.scrambled) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.2f, 1), "yes"); else ImGui::TextDisabled("-");
+            ImGui::TableNextColumn(); if (p.scrambled) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.2f, 1), tr("yes")); else ImGui::TextDisabled("-");
         }
         ImGui::EndTable();
     }
@@ -854,7 +854,7 @@ static void tsTablesView(App& a, int view) {
     const TsSnapshot& ts = a.ts;
     const SiSnapshot* si = ts.si.get();
     ImGui::PushFont(a.mono, 0);
-    auto none = [&](const char* what) { ImGui::TextDisabled("%s", what); };
+    auto none = [&](const char* what) { ImGui::TextDisabled("%s", tr(what)); };
     if (view == 1) {   // networks and transponders
         if (si && !si->networks.empty()) {
             const SiOrbitGuess g = siGuessOrbit(*si, {});
@@ -862,9 +862,9 @@ static void tsTablesView(App& a, int view) {
         }
         if (!si || si->networks.empty()) none("no network information table received yet");
         else for (const auto& n : si->networks) {
-            ImGui::TextColored(pal::accent(), "network 0x%04X \"%s\"%s  %zu transport streams", n.id, n.name.c_str(), n.actual ? "  (this network)" : "", n.transponders.size());
+            ImGui::TextColored(pal::accent(), tr("network 0x%04X \"%s\"%s  %zu transport streams"), n.id, n.name.c_str(), n.actual ? "  (this network)" : "", n.transponders.size());
             if (ImGui::BeginTable(("##nit" + std::to_string(n.id)).c_str(), 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
-                ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn("delivery"); ImGui::TableSetupColumn("frequency"); ImGui::TableSetupColumn("pol / bw"); ImGui::TableSetupColumn("symbol rate"); ImGui::TableSetupColumn("modulation, FEC"); ImGui::TableSetupColumn("position, services");
+                ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn(tr("delivery")); ImGui::TableSetupColumn(tr("frequency")); ImGui::TableSetupColumn(tr("pol / bw")); ImGui::TableSetupColumn(tr("symbol rate")); ImGui::TableSetupColumn(tr("modulation, FEC")); ImGui::TableSetupColumn(tr("position, services"));
                 ImGui::TableHeadersRow();
                 for (const auto& t : n.transponders) {
                     ImGui::TableNextRow();
@@ -875,7 +875,7 @@ static void tsTablesView(App& a, int view) {
                     ImGui::TableNextColumn(); if (t.kind == 1) ImGui::TextUnformatted(siPolName(t.pol)); else if (t.bandwidthMhz > 0) ImGui::Text("%.1f MHz", t.bandwidthMhz); else ImGui::TextUnformatted("-");
                     ImGui::TableNextColumn(); if (t.symbolRateK > 0) ImGui::Text("%.1f ksym/s", t.symbolRateK); else ImGui::TextUnformatted("-");
                     ImGui::TableNextColumn(); if (t.kind == 1 || t.kind == 2) ImGui::Text("%s, %s", siModName(t.kind, t.modulation), siFecName(t.fecInner)); else ImGui::TextUnformatted("-");
-                    ImGui::TableNextColumn(); if (t.kind == 1) ImGui::Text("%.1f %c, %zu services", std::fabs(t.orbitDeg), t.orbitDeg >= 0 ? 'E' : 'W', t.services.size()); else ImGui::Text("%zu services", t.services.size());
+                    ImGui::TableNextColumn(); if (t.kind == 1) ImGui::Text(tr("%.1f %c, %zu services"), std::fabs(t.orbitDeg), t.orbitDeg >= 0 ? 'E' : 'W', t.services.size()); else ImGui::Text(tr("%zu services"), t.services.size());
                 }
                 ImGui::EndTable();
             }
@@ -884,7 +884,7 @@ static void tsTablesView(App& a, int view) {
         if (!si || si->otherServices.empty()) none("no services of other transport streams received yet (SDT other)");
         else if (ImGui::BeginTable("##sdto", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn("service"); ImGui::TableSetupColumn("name"); ImGui::TableSetupColumn("provider"); ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn(tr("service")); ImGui::TableSetupColumn(tr("name")); ImGui::TableSetupColumn(tr("provider")); ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             for (const auto& v : si->otherServices) {
                 ImGui::TableNextRow();
@@ -893,7 +893,7 @@ static void tsTablesView(App& a, int view) {
                 ImGui::TableNextColumn(); ImGui::Text("%d", v.sid);
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(v.name.c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(v.provider.c_str());
-                ImGui::TableNextColumn(); if (v.freeCa) ImGui::TextColored(pal::warnAmber(), "CA flag set");
+                ImGui::TableNextColumn(); if (v.freeCa) ImGui::TextColored(pal::warnAmber(), tr("CA flag set"));
             }
             ImGui::EndTable();
         }
@@ -905,25 +905,25 @@ static void tsTablesView(App& a, int view) {
     } else if (view == 3) {   // bouquets
         if (!si || si->bouquets.empty()) none("no bouquet association table received yet");
         else for (const auto& b : si->bouquets) {
-            ImGui::TextColored(pal::accent(), "bouquet 0x%04X \"%s\"  %zu services", b.id, b.name.c_str(), b.services.size());
+            ImGui::TextColored(pal::accent(), tr("bouquet 0x%04X \"%s\"  %zu services"), b.id, b.name.c_str(), b.services.size());
             std::string l;
             for (size_t i = 0; i < b.services.size() && i < 60; i++) { char x[48]; snprintf(x, sizeof x, "%s%d/0x%04X", i ? ", " : "", b.services[i].sid, b.services[i].tsid); l += x; }
-            ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(l.c_str()); ImGui::PopTextWrapPos();
+            ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(l.c_str())); ImGui::PopTextWrapPos();
         }
     } else if (view == 4) {   // time
         ImGui::Text("TDT: %s", ts.utc.empty() ? "-" : ts.utc.c_str());
         if (si && si->totUtc) ImGui::Text("TOT: %s", fmtUtc(si->totUtc).c_str());
         if (!si || si->timeOffsets.empty()) none("no local time offsets received yet (TOT)");
-        else for (const auto& o : si->timeOffsets) ImGui::Text("%s region %d: UTC%+d:%02d, next %+d:%02d at %s", o.country.c_str(), o.region, o.offsetMin / 60, std::abs(o.offsetMin) % 60, o.nextOffsetMin / 60, std::abs(o.nextOffsetMin) % 60, fmtUtc(o.changeAt).c_str());
+        else for (const auto& o : si->timeOffsets) ImGui::Text(tr("%s region %d: UTC%+d:%02d, next %+d:%02d at %s"), o.country.c_str(), o.region, o.offsetMin / 60, std::abs(o.offsetMin) % 60, o.nextOffsetMin / 60, std::abs(o.nextOffsetMin) % 60, fmtUtc(o.changeAt).c_str());
     } else if (view == 5) {   // CA
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Conditional access is only listed: the CA systems named in the CAT and which streams are scrambled. Nothing is descrambled.");
+        ImGui::TextDisabled(tr("Conditional access is only listed: the CA systems named in the CAT and which streams are scrambled. Nothing is descrambled."));
         ImGui::PopTextWrapPos();
         if (!si || si->ca.empty()) none("no conditional access table received yet");
-        else for (const auto& c : si->ca) ImGui::Text("CA system 0x%04X %s, EMM PID 0x%04X", c.caSystemId, c.name.empty() ? "" : ("(" + c.name + ")").c_str(), c.emmPid);
+        else for (const auto& c : si->ca) ImGui::Text(tr("CA system 0x%04X %s, EMM PID 0x%04X"), c.caSystemId, c.name.empty() ? "" : ("(" + c.name + ")").c_str(), c.emmPid);
         int scr = 0;
         for (const auto& sv : ts.services) if (sv.scrambled) scr++;
-        ImGui::Text("%d of %zu services arrive scrambled", scr, ts.services.size());
+        ImGui::Text(tr("%d of %zu services arrive scrambled"), scr, ts.services.size());
     } else if (view == 6) {   // carousels
         carouselView(a, nullptr);
     } else if (view == 7) {   // application signalling and other payloads
@@ -932,34 +932,34 @@ static void tsTablesView(App& a, int view) {
             for (const auto& t : ts.data->ait) aitTableView(ts, t);
             for (const auto& c : ts.data->scte) ImGui::Text("SCTE-35 PID 0x%04X: %s x%llu%s%s", c.pid, c.commandName.c_str(), (unsigned long long)c.count, c.outOfNetwork ? ", out of network" : "", c.durationSec > 0 ? (", break " + std::to_string((int)c.durationSec) + " s").c_str() : "");
             ImGui::Spacing();
-            ImGui::TextColored(pal::accent(), "private PIDs");
-            for (const auto& p : ts.data->pids) ImGui::Text("  0x%04X  %s  (%llu packets)", p.pid, p.kind.c_str(), (unsigned long long)p.packets);
+            ImGui::TextColored(pal::accent(), tr("private PIDs"));
+            for (const auto& p : ts.data->pids) ImGui::Text(tr("  0x%04X  %s  (%llu packets)"), p.pid, p.kind.c_str(), (unsigned long long)p.packets);
         }
     } else if (view == 8) {   // DVB-RCS / RCS2 signalling
         if (!ts.rcs) none("no DVB-RCS signalling found (an interactive network's outbound declares it with RCS content descriptors in its PMT)");
         else {
             const RcsView& r = *ts.rcs;
-            ImGui::TextColored(pal::accent(), "INTERACTIVE NETWORK  %s  (id %d)", r.networkName.empty() ? "(no name)" : r.networkName.c_str(), r.networkId);
+            ImGui::TextColored(pal::accent(), tr("INTERACTIVE NETWORK  %s  (id %d)"), r.networkName.empty() ? "(no name)" : r.networkName.c_str(), r.networkId);
             for (const auto& f : r.forward) {
                 static const char* stds[] = {"DVB-S", "DVB-S2 CCM", "DVB-S2 ACM", "DVB-S2X"};
                 static const char* pols[] = {"H", "V", "left", "right"};
-                ImGui::Text("forward link: satellite %d beam %d NCC %d  %.5f GHz %s  %.1f deg  %s  %.3f Msym/s%s", f.satelliteId, f.beamId, f.nccId, f.frequencyHz / 1e9, pols[f.polarization & 3], f.orbitalDeg, stds[f.standard & 3], f.symbolRate / 1e6, f.isi >= 0 ? (" ISI " + std::to_string(f.isi)).c_str() : "");
+                ImGui::Text(tr("forward link: satellite %d beam %d NCC %d  %.5f GHz %s  %.1f deg  %s  %.3f Msym/s%s"), f.satelliteId, f.beamId, f.nccId, f.frequencyHz / 1e9, pols[f.polarization & 3], f.orbitalDeg, stds[f.standard & 3], f.symbolRate / 1e6, f.isi >= 0 ? (" ISI " + std::to_string(f.isi)).c_str() : "");
             }
-            for (const auto& l : r.returns) ImGui::Text("return link: satellite %d beam %d gateway %d  superframe %d  offset %+.1f kHz", l.satelliteId, l.beamId, l.gatewayId, l.superframeId, l.txOffsetHz / 1e3);
-            if (r.haveNcr) ImGui::Text("NCR on PID 0x%04X: %llu packets%s%s", r.ncr.pid, (unsigned long long)r.ncr.packets, r.ncr.intervalS > 0 ? (", every " + std::to_string((int)std::round(r.ncr.intervalS * 1000)) + " ms").c_str() : "", r.ncr.havePpm ? (", clock " + std::to_string(r.ncr.ppm).substr(0, 6) + " ppm").c_str() : "");
-            for (const auto& s : r.superframes) ImGui::Text("superframe %d: centre %.4f GHz, %.2f ms, %zu frames", s.id, s.centreHz / 1e9, s.durationS * 1e3, s.frames.size());
-            for (const auto& f : r.frameTypes) { ImGui::Text("frame type %d: %.2f ms, %d timeslots, %zu groups", f.id, f.durationS * 1e3, f.timeslots, f.groups.size()); }
-            for (const auto& t : r.timeslots) ImGui::Text("timeslot type %d: %.0f Bd, %s %s%s, %s", t.id, t.symbolRate, rcsModulationName(t.modulation), rcsRateName(t.codeRate), t.turbo ? " turbo" : "", rcsPayloadName(t.payload));
-            ImGui::Text("TBTP: %llu assignments to %zu terminals;  CMT: %llu entries for %zu;  TIM: %llu unicast to %zu terminals", (unsigned long long)r.tbtpAssignments, r.tbtpLogons, (unsigned long long)r.cmtEntries, r.cmtLogons, (unsigned long long)r.timUnicast, r.timMacs);
-            if (r.timStatus >= 0) { std::string fl; for (const auto& x : rcsTimFlags(r.timStatus)) fl += (fl.empty() ? "" : ", ") + x; ImGui::Text("TIM status 0x%02X%s%s", r.timStatus, fl.empty() ? "" : ": ", fl.c_str()); }
+            for (const auto& l : r.returns) ImGui::Text(tr("return link: satellite %d beam %d gateway %d  superframe %d  offset %+.1f kHz"), l.satelliteId, l.beamId, l.gatewayId, l.superframeId, l.txOffsetHz / 1e3);
+            if (r.haveNcr) ImGui::Text(tr("NCR on PID 0x%04X: %llu packets%s%s"), r.ncr.pid, (unsigned long long)r.ncr.packets, r.ncr.intervalS > 0 ? (", every " + std::to_string((int)std::round(r.ncr.intervalS * 1000)) + " ms").c_str() : "", r.ncr.havePpm ? (", clock " + std::to_string(r.ncr.ppm).substr(0, 6) + " ppm").c_str() : "");
+            for (const auto& s : r.superframes) ImGui::Text(tr("superframe %d: centre %.4f GHz, %.2f ms, %zu frames"), s.id, s.centreHz / 1e9, s.durationS * 1e3, s.frames.size());
+            for (const auto& f : r.frameTypes) { ImGui::Text(tr("frame type %d: %.2f ms, %d timeslots, %zu groups"), f.id, f.durationS * 1e3, f.timeslots, f.groups.size()); }
+            for (const auto& t : r.timeslots) ImGui::Text(tr("timeslot type %d: %.0f Bd, %s %s%s, %s"), t.id, t.symbolRate, rcsModulationName(t.modulation), rcsRateName(t.codeRate), t.turbo ? " turbo" : "", rcsPayloadName(t.payload));
+            ImGui::Text(tr("TBTP: %llu assignments to %zu terminals;  CMT: %llu entries for %zu;  TIM: %llu unicast to %zu terminals"), (unsigned long long)r.tbtpAssignments, r.tbtpLogons, (unsigned long long)r.cmtEntries, r.cmtLogons, (unsigned long long)r.timUnicast, r.timMacs);
+            if (r.timStatus >= 0) { std::string fl; for (const auto& x : rcsTimFlags(r.timStatus)) fl += (fl.empty() ? "" : ", ") + x; ImGui::Text(tr("TIM status 0x%02X%s%s"), r.timStatus, fl.empty() ? "" : ": ", fl.c_str()); }
             ImGui::Spacing();
-            ImGui::TextColored(pal::accent(), "SIGNALLING TABLES");
+            ImGui::TextColored(pal::accent(), tr("SIGNALLING TABLES"));
             for (const auto& kv : r.tables) {
                 const RcsTableTally& t = kv.second;
-                ImGui::Text("  0x%02X %-28s PID 0x%04X  %llu sections, %llu bytes%s%s", kv.first, rcsTableName(kv.first), t.pid, (unsigned long long)t.sections, (unsigned long long)t.bytes,
+                ImGui::Text(tr("  0x%02X %-28s PID 0x%04X  %llu sections, %llu bytes%s%s"), kv.first, rcsTableName(kv.first), t.pid, (unsigned long long)t.sections, (unsigned long long)t.bytes,
                             t.sections >= 3 ? (", every " + std::to_string((int)std::round((t.lastS - t.firstS) / (double)(t.sections - 1) * 1000)) + " ms").c_str() : "", t.crcBad ? ", CRC errors" : "");
             }
-            for (const auto& m : r.declaredMissing) ImGui::TextDisabled("  declared on PID 0x%04X, not sent: %s", m.first, rcsTableName(m.second));
+            for (const auto& m : r.declaredMissing) ImGui::TextDisabled(tr("  declared on PID 0x%04X, not sent: %s"), m.first, rcsTableName(m.second));
         }
     }
     ImGui::PopFont();
@@ -973,13 +973,13 @@ void tsTab(App& a) {
 }
 
 void logPanel(App& a) {
-    ImGui::TextDisabled("Log");
+    ImGui::TextDisabled(tr("Log"));
     ImGui::SameLine();
     size_t total = 0;
     auto lines = a.engine.logSnapshot(total);
-    ImGui::TextDisabled("%zu lines", total);
+    ImGui::TextDisabled(tr("%zu lines"), total);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Copy")) {
+    if (ImGui::SmallButton(tr("Copy"))) {
         std::string all;
         for (auto& l : lines) all += l + "\n";
         ImGui::SetClipboardText(all.c_str());
@@ -990,10 +990,10 @@ void logPanel(App& a) {
         if (!path.empty()) if (FILE* f = dect2::saveFopen(path.c_str(), "wb")) { for (const auto& l : lines) { fputs(l.c_str(), f); fputc('\n', f); } fclose(f); }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear")) a.engine.clearLog();
+    if (ImGui::SmallButton(tr("Clear"))) a.engine.clearLog();
     ImGui::BeginChild("logtext", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::PushFont(a.mono, 0);
-    for (auto& l : lines) ImGui::TextUnformatted(l.c_str());
+    for (auto& l : lines) ImGui::TextUnformatted(tr(l.c_str()));
     ImGui::PopFont();
     if (a.autoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
     ImGui::EndChild();

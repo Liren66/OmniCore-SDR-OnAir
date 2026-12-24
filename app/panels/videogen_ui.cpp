@@ -548,7 +548,7 @@ void outputSection(State& s, float col, float w) {
     } else if (c.output == Output::Transmitter) {
         rowLabel(N_("Name for the transmitter"), col);
         const std::string spec = generatorSpec(c.instanceId);
-        ImGui::TextUnformatted(spec.c_str());
+        ImGui::TextUnformatted(tr(spec.c_str()));
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Copy##vgspec"))) ImGui::SetClipboardText(spec.c_str());
         ImGui::TextDisabled("%s", tr("In Transmit, choose \"Video generator\" as the video source (or type this name as the video file). Start streaming here first: until then the transmitter sends null packets."));
@@ -836,12 +836,12 @@ void estimatePanel(const Settings& e) {
         auto row = [](const char* k, double v, bool strong = false) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(k);
+            ImGui::TextUnformatted(tr(k));
             ImGui::TableNextColumn();
             const std::string t = kbpsText(v);
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(t.c_str()).x);
-            if (strong) ImGui::TextUnformatted(t.c_str());
-            else ImGui::TextDisabled("%s", t.c_str());
+            if (strong) ImGui::TextUnformatted(tr(t.c_str()));
+            else ImGui::TextDisabled("%s", tr(t.c_str()));
         };
         row(tr("Video"), b.video, true);
         if (b.videoPeak > b.video) row(tr("Video peak"), b.videoPeak);
@@ -872,7 +872,7 @@ void estimatePanel(const Settings& e) {
     ImGui::Dummy(ImVec2(bw, bh));
     ImGui::TextDisabled("%s", tr("video | audio | headers | signalling | null packets"));
     ImGui::Spacing();
-    ImGui::TextWrapped("%s: %d kbit/s, %dx%d, %.1f fps", tr("Video"), effectiveVideoKbps(e), e.width, e.height, e.fps);
+    ImGui::TextWrapped(tr("%s: %d kbit/s, %dx%d, %.1f fps"), tr("Video"), effectiveVideoKbps(e), e.width, e.height, e.fps);
     for (const std::string& w : checkSettings(e, b)) ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.2f, 1), "%s", tr(w.c_str()));
 }
 
@@ -920,7 +920,7 @@ void paletteItem(const char* label, BlockKind k, Param p, const char* tip, State
     if (ImGui::BeginDragDropSource()) {
         const DropItem d{(int)k, (int)p};
         ImGui::SetDragDropPayload("VGBLOCK", &d, sizeof d);
-        ImGui::TextUnformatted(label);
+        ImGui::TextUnformatted(tr(label));
         ImGui::EndDragDropSource();
     }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // double click: place it in the middle
@@ -930,7 +930,7 @@ void paletteItem(const char* label, BlockKind k, Param p, const char* tip, State
         s.cfg.overlay.blocks.push_back(b);
         s.sel = (int)s.cfg.overlay.blocks.size() - 1;
     }
-    if (tip && ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) ImGui::SetTooltip("%s", tip);
+    if (tip && ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) ImGui::SetTooltip("%s", tr(tip));
 }
 
 void palette(State& s) {
@@ -1226,7 +1226,7 @@ void controlBar(State& s) {
             const int sec = (int)st.seconds;
             snprintf(t, sizeof t, "%s: %d:%02d, %.0f kbit/s", tr("Streaming"), sec / 60, sec % 60, st.kbps);
         }
-        ImGui::TextUnformatted(t);
+        ImGui::TextUnformatted(tr(t));
         ImGui::SameLine();
         ImGui::TextDisabled("%s%s%s", st.videoEncoder.c_str(), st.audioEncoder.empty() ? "" : " + ", st.audioEncoder.c_str());
         if (!st.notice.empty()) {

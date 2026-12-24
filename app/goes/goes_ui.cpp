@@ -60,8 +60,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.autoSave = plat::prefs().getB("goesAutoSave", true);
     S.filter = std::clamp((int)plat::prefs().getI("goesFilter", 0), 0, 2);
     S.saveCadu = plat::prefs().getB("goesSaveCadu", false);
@@ -93,10 +93,10 @@ bool live(const App& a) { return a.rx.standard == 61; }   // the engine reports 
 double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool isImage(const Product& p) { return p.w > 0 || (p.hdr.hasImage && (p.hdr.noaaCompression == 2 || p.hdr.noaaCompression == 5)); }
@@ -226,7 +226,7 @@ void showProduct(App& a, const Product& p) {
                           goes::compressionName(p.hdr), rows, h, segs, segsT, complete ? "" : ", receiving", errors ? ", with errors" : "");
     else snprintf(info, sizeof info, "%s, %s, %llu bytes, VC %d%s%s", goes::kindName(p.kind), goes::compressionName(p.hdr), (unsigned long long)bytes, p.vcid,
                   complete ? "" : ", receiving", errors ? ", with errors" : "");
-    ImGui::TextDisabled("%s", info);
+    ImGui::TextDisabled("%s", tr(info));
     ImGui::PopTextWrapPos();
     if (p.kind == goes::KFullDisk && p.w > 0 && wxoverlay::wanted(a, 10.0)) {   // the full disk on the map (Decode > Map), rows not received yet clear
         std::vector<uint32_t> px; int w = 0, hh = 0; uint64_t ver = 0;
@@ -269,7 +269,7 @@ void showProduct(App& a, const Product& p) {
         }
     }
     ImGui::BeginChild("##goestxt", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(txt.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(txt.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::EndChild();
 }
 
@@ -283,15 +283,15 @@ void tab(App& a) {
     ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##goesf", &S.filter, kFilters, 3)) { plat::prefs().setI("goesFilter", S.filter); plat::prefs().flush(); }
     flowNext(8 * gUi);
-    ImGui::Checkbox("Newest", &S.follow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the newest image as it arrives (choosing a product in the list turns this off)");
+    ImGui::Checkbox(tr("Newest"), &S.follow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the newest image as it arrives (choosing a product in the list turns this off)"));
     flowNext(8 * gUi);
     auto sel = on ? selected(t) : nullptr;
-    if (ImGui::Button("Save") && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The product shown, into <data folder>/goes/: images as PNG, pictures and ZIP files as they came, text as .txt");
+    if (ImGui::Button(tr("Save")) && sel) { std::string where; S.msg = saveProduct(*sel, where) ? "saved " + where : "nothing to save yet"; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The product shown, into <data folder>/goes/: images as PNG, pictures and ZIP files as they came, text as .txt"));
     flowNext(5 * gUi);
-    if (ImGui::Checkbox("Save automatically", &S.autoSave)) { plat::prefs().setB("goesAutoSave", S.autoSave); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every product once it is complete, into <data folder>/goes/");
+    if (ImGui::Checkbox(tr("Save automatically"), &S.autoSave)) { plat::prefs().setB("goesAutoSave", S.autoSave); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every product once it is complete, into <data folder>/goes/"));
     flowNext(5 * gUi);
     if (ImGui::Checkbox(tr("Save CADU"), &S.saveCadu)) { plat::prefs().setB("goesSaveCadu", S.saveCadu); plat::prefs().flush(); setCaduSaving(a, S.saveCadu); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Every frame Reed-Solomon passes, as 1024 byte CADUs into <data folder>/goes/frames.cadu (the same kind of file SatDump writes), to compare decoders"));
@@ -307,7 +307,7 @@ void tab(App& a) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Decode a .cadu file (1024 byte frames, from this program or SatDump) through Reed-Solomon, the packets and the files; GOES HRIT must be running"));
     flowNext(5 * gUi);
-    if (ImGui::Button("Clear")) { a.engine.goes().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
+    if (ImGui::Button(tr("Clear"))) { a.engine.goes().clearProducts(); S.msg.clear(); S.selId = 0; S.follow = true; }
     flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     if (!sel) {
@@ -325,11 +325,11 @@ void list(App& a) {
     loadState();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const GoesTelemetry& t = a.rx.goes;
-    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no products yet"); ImGui::PopTextWrapPos(); return; }
+    if (t.products.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no products yet")); ImGui::PopTextWrapPos(); return; }
     if (!ImGui::BeginTable("##goesl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY)) return;
-    ImGui::TableSetupColumn("Product", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kind");
-    ImGui::TableSetupColumn("Done");
+    ImGui::TableSetupColumn(tr("Product"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Kind"));
+    ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableHeadersRow();
     const auto cur = selected(t);
@@ -341,7 +341,7 @@ void list(App& a) {
         ImGui::TableNextColumn();
         ImGui::PushID((int)p->id);
         if (ImGui::Selectable(p->name.c_str(), cur && cur->id == p->id, ImGuiSelectableFlags_SpanAllColumns)) { S.selId = p->id; S.follow = false; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nvirtual channel %d, APID %d, %s", p->name.c_str(), p->vcid, p->apid, goes::compressionName(p->hdr));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\nvirtual channel %d, APID %d, %s"), p->name.c_str(), p->vcid, p->apid, goes::compressionName(p->hdr));
         ImGui::PopID();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", goes::kindName(p->kind));
         ImGui::TableNextColumn();
@@ -365,7 +365,7 @@ void receiver(App& a) {
     if (!t.vcids.empty()) {
         std::string s;
         for (const auto& v : t.vcids) { if (!s.empty()) s += ", "; s += std::to_string(v.first) + ": " + std::to_string(v.second); }
-        kvRow(a, "virtual channels", "%s", s.c_str());
+        kvRow(a, N_("virtual channels"), "%s", s.c_str());
     }
     kvRow(a, "packets", "%llu, %llu CRC errors", (unsigned long long)t.packets, (unsigned long long)t.crcErrors);
     kvRow(a, "files", "%llu, %llu with errors, %zu products kept", (unsigned long long)t.files, (unsigned long long)t.fileErrors, t.products.size());
@@ -373,7 +373,7 @@ void receiver(App& a) {
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     if (!t.log.empty()) {
         ImGui::Spacing();
-        ImGui::TextDisabled("Log");
+        ImGui::TextDisabled(tr("Log"));
         ImGui::PushFont(a.mono, 0);
         for (size_t i = 0; i < t.log.size() && i < 40; i++) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.log[i].c_str()); ImGui::PopTextWrapPos(); }
         ImGui::PopFont();
@@ -404,7 +404,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state >= 3 ? 1 : t.state == 2 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::goesSummary(t).c_str()); ImGui::PopFont();
 }
 
@@ -443,7 +443,7 @@ void tick(App& a) {
 }
 
 void tuner(App& a, bool& retune) {
-    ImGui::TextDisabled("Frequency");
+    ImGui::TextDisabled(tr("Frequency"));
     sameLineIf(90 * gUi, 5 * gUi);
     loadState();
     if (ImGui::Button(S.link == 1 ? "1691.0 MHz" : "1694.1 MHz")) { tuneFreq(a, linkMhz(S.link)); retune = true; }

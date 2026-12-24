@@ -57,6 +57,21 @@ void forceMetric(bool on) { gForceMetric = on; }
 bool markerOn() { return !streamer::hideLocation() && plat::prefs().getB("mapMyLoc", true); }
 bool ringsOn() { return !streamer::hideLocation() && plat::prefs().getB("mapMyLocRings", false); }
 
+void ringSettings() {
+    ImGui::Separator();
+    bool on = plat::prefs().getB("mapMyLocRings", false);
+    if (ImGui::Checkbox(tr("Range rings around my location"), &on)) { plat::prefs().setB("mapMyLocRings", on); plat::prefs().flush(); }
+    if (!on) return;
+    static char text[96];
+    static bool editing = false;
+    if (!editing) std::snprintf(text, sizeof text, "%s", plat::prefs().getS("mapMyLocRingList", "50,100,200").c_str());
+    ImGui::SetNextItemWidth(190 * gUi);
+    ImGui::InputText(tr("Range ring distances"), text, sizeof text);
+    editing = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit()) { plat::prefs().setS("mapMyLocRingList", text); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Comma separated, in the distance unit of Settings > Units (nm or km), up to 8, e.g. 50,100,200."));
+}
+
 bool describeFromMe(double lat, double lon, std::string& out) {
     if (!receiverLocationSet()) return false;
     double ml, mo;

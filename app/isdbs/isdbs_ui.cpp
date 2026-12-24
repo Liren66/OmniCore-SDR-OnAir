@@ -54,7 +54,7 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = kText) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -115,26 +115,26 @@ void panels(App& a) {
 void receiver(App& a) {
     const IsdbsTelemetry& t = a.rx.isdbs;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("ISDB-S (ARIB STD-B20, BS satellite television): 28.86 Msymbol/s, roll-off 0.35, frames of 48 slots, a BPSK header with the TMCC, BPSK / QPSK / "
+    ImGui::TextDisabled(tr("ISDB-S (ARIB STD-B20, BS satellite television): 28.86 Msymbol/s, roll-off 0.35, frames of 48 slots, a BPSK header with the TMCC, BPSK / QPSK / "
                         "trellis coded 8PSK slots, Reed-Solomon (204,188). Matched filter and timing loop, coarse carrier from the 8th power, frame sync, carrier from the "
-                        "known burst symbols, then each slot of the chosen stream is decoded and the packets go to the player.");
+                        "known burst symbols, then each slot of the chosen stream is decoded and the packets go to the player."));
     ImGui::TextColored(kWarn, "%s", kNote);
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "Start the receiver with ISDB-S selected."); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("frame sync", "%s", t.locked ? "yes" : "searching");
     kv("carrier offset", "%+.1f Hz", t.cfoHz);
     kv("Es/N0", "%.1f dB", t.snrDb);
-    kv("frames", "%llu (%llu super-frames), sync lost %llu times", (unsigned long long)t.frames, (unsigned long long)t.superFrames, (unsigned long long)t.syncLosses);
-    kv("TMCC", "%llu good, %llu bad super-frames, change counter %d", (unsigned long long)t.tmccGood, (unsigned long long)t.tmccBad, t.tmcc.change);
+    kv("frames", N_("%llu (%llu super-frames), sync lost %llu times"), (unsigned long long)t.frames, (unsigned long long)t.superFrames, (unsigned long long)t.syncLosses);
+    kv("TMCC", N_("%llu good, %llu bad super-frames, change counter %d"), (unsigned long long)t.tmccGood, (unsigned long long)t.tmccBad, t.tmcc.change);
     ImGui::Spacing();
-    if (t.streams.empty()) kv("streams", "not known yet");
+    if (t.streams.empty()) kv(N_("streams"), N_("not known yet"));
     for (const auto& s : t.streams)
-        kv(s.rel == t.selected ? "stream (decoded)" : "stream", "%d: TS id %u, %d slots, %s, up to %.2f Mbit/s%s", s.rel, (unsigned)s.tsId, s.slots, dect2::isdbs::modName(s.mod), s.bitrate / 1e6, s.mixed ? ", slots of mixed modulation" : "");
+        kv(s.rel == t.selected ? "stream (decoded)" : "stream", N_("%d: TS id %u, %d slots, %s, up to %.2f Mbit/s%s"), s.rel, (unsigned)s.tsId, s.slots, dect2::isdbs::modName(s.mod), s.bitrate / 1e6, s.mixed ? ", slots of mixed modulation" : "");
     ImGui::Spacing();
     kv("Reed-Solomon", "%llu clean, %llu corrected, %llu failed", (unsigned long long)t.rsClean, (unsigned long long)t.rsCorrected, (unsigned long long)t.rsFailed);
-    kv("transport stream", "%llu packets, %.2f Mbit/s measured", (unsigned long long)t.packets, t.tsBitrate / 1e6);
+    kv("transport stream", N_("%llu packets, %.2f Mbit/s measured"), (unsigned long long)t.packets, t.tsBitrate / 1e6);
     kv("input rate", "%s", a.rx.rateOk ? "ok" : "too low for ISDB-S (39 Msample/s or more)");
 }
 
@@ -151,8 +151,8 @@ template <size_t N> bool combo(const char* id, float w, int& v, const char* cons
 void tuner(App& a, bool& retune) {
     (void)retune;
     // BS-1 to BS-23 (odd numbers): 11727.48 MHz + 38.36 MHz a step, here as the L-band IF after the usual 10.678 GHz LNB oscillator
-    ImGui::TextDisabled("BS channel");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Transponders BS-1 to BS-23 (odd numbers) as the L-band IF after an LNB with a 10.678 GHz oscillator.\n%s", kNote);
+    ImGui::TextDisabled(tr("BS channel"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Transponders BS-1 to BS-23 (odd numbers) as the L-band IF after an LNB with a 10.678 GHz oscillator.\n%s"), kNote);
     sameLineIf(90 * gUi, 5 * gUi);
     char cur[48] = "custom";
     for (int k = 0; k < 12; k++) if (std::fabs(a.freqMhz - (1049.48 + 38.36 * k)) < 1.0) snprintf(cur, sizeof cur, "BS-%d  %.2f MHz", 1 + 2 * k, 1049.48 + 38.36 * k);
@@ -166,12 +166,12 @@ void tuner(App& a, bool& retune) {
         ImGui::EndCombo();
     }
     flowNext(8 * gUi);
-    ImGui::TextDisabled("Stream");
+    ImGui::TextDisabled(tr("Stream"));
     sameLineIf(50 * gUi, 5 * gUi);
     std::string cs = S.sel < 0 ? "biggest" : "TS " + std::to_string(S.sel);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##isdbssel", cs.c_str())) {
-        if (ImGui::Selectable("biggest", S.sel < 0)) S.sel = -1;
+        if (ImGui::Selectable(tr("biggest"), S.sel < 0)) S.sel = -1;
         if (live(a)) for (const auto& s : a.rx.isdbs.streams) {
             char n[64]; snprintf(n, sizeof n, "%d: id %u, %d slots", s.rel, (unsigned)s.tsId, s.slots);
             if (ImGui::Selectable(n, S.sel == s.rel)) S.sel = s.rel;
@@ -191,7 +191,7 @@ void synth(App& a, bool& changed) {
     float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##issnr", &snr, 4, 40, "%.0f dB")) { sc.snrDb = snr; changed = true; }
     flowNext(8 * gUi); ImGui::TextDisabled("CFO"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(110 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3); if (ImGui::SliderFloat("##iscfo", &cfo, -1500, 1500, "%.0f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("clock"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("clock")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     float ppm = (float)sc.modeVal[1]; if (ImGui::SliderFloat("##isppm", &ppm, -100, 100, "%.0f ppm")) { sc.modeVal[1] = ppm; changed = true; }
 }
 

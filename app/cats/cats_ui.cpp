@@ -167,7 +167,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::CatsTelemetry& t = a.rx.cats;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::catsSummary(t).c_str());
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv(tr("signal time"), "%.1f s", t.timeSec);
@@ -182,7 +182,7 @@ void receiver(App& a) {
     else if (fc.felinetOn) {
         const dect2::felinet::Status st = dect2::felinet::status();
         if (fc.aprsCall.empty()) ImGui::TextColored(pal::warnAmber(), "%s", tr("Set your callsign in Settings > Station first."));
-        kv(tr("FELiNET"), "%s, %llu sent%s%s", st.connected ? tr("connected") : tr("not connected"), (unsigned long long)st.sent, st.lastError.empty() ? "" : ", ", st.lastError.c_str());
+        kv(tr("FELiNET"), N_("%s, %llu sent%s%s"), st.connected ? tr("connected") : tr("not connected"), (unsigned long long)st.sent, st.lastError.empty() ? "" : ", ", st.lastError.c_str());
     }
 }
 

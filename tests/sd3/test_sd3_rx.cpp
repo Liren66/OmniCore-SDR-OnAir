@@ -5,9 +5,12 @@
 #include "dect2/sd3/sd3_gen.h"
 #include "dect2/sd3/sd3_proto.h"
 #include "dect2/sd3/sd3_rx.h"
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace dect2;
@@ -164,6 +167,31 @@ int main(int argc, char** argv) {
         auto r = run(kSd3Uhrit, 0, 30e6, 0.4, 16, 10000); show("UHRIT 14 dB", r);
         CHECK(r.t.files >= 2, "uhrit files %llu", (unsigned long long)r.t.files);
         CHECK(r.t.lastText.find("IMG_TEST") != std::string::npos, "uhrit name %s", r.t.lastText.c_str());
+    }
+    if (want("live")) {
+        // GRB as a radio plays it: the frames arrive on the decoder's thread while this one publishes, clears the pictures, starts over and destroys the
+        // receiver in the middle of the signal. The lists of both were changed without a lock (the heap was damaged). A sanitizer build sees the rest.
+        Sd3GenConfig g;
+        g.profile = kSd3Grb; g.rate = 20e6; g.snrDb = 25;
+        Sd3Generator gen(g);
+        std::vector<cf32> x((size_t)(g.rate * 0.4));
+        gen.generate(x.data(), x.size());
+        uint64_t frames = 0;
+        for (int round = 0; round < 3; round++) {
+            Sd3Receiver rx(kSd3Grb);
+            rx.configure(g.rate);
+            Sd3Telemetry t;
+            const size_t end = round == 2 ? x.size() / 2 : x.size();   // the last one ends in the middle
+            for (size_t at = 0, k = 0; at < end; at += 65536, k++) {
+                rx.feed(x.data() + at, std::min<size_t>(65536, end - at));
+                std::this_thread::sleep_for(std::chrono::microseconds(3277));   // the pace of the radio
+                rx.telemetry(t, 0);
+                if (k == 60) { if (round == 0) rx.clearImage(); else if (round == 1) rx.reset(); }
+            }
+            if (round == 0) { rx.flush(); rx.telemetry(t, 0); frames = t.blocksOk; }
+        }
+        printf("GRB live: %llu frames\n", (unsigned long long)frames);
+        CHECK(frames > 0, "no frame of the live signal");
     }
     printf("%s\n", fails ? "FAILED" : "PASS");
     return fails ? 1 : 0;

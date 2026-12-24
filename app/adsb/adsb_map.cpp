@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../ui/keep_colours.h"
 #include "dect2/common/incognito.h"
 #include "dect2/map/scroll_zoom.h"
 #include "dect2/common/thread_name.h"
@@ -471,6 +472,7 @@ void patternedGridLine(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 colour, float t
 
 void drawCoordinateGrid(ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
     if (size.x < 80 || size.y < 80) return;
+    const keepcol::Scope<ImDrawList> keep(dl, ImGui::GetFrameCount());   // the grid has the colour picked, in the Light theme too (#1008)
     const float left = p0.x, right = p0.x + size.x;
     const float top = p0.y, bottom = p0.y + size.y;
     const double ws = worldSize(zoom);
@@ -645,7 +647,7 @@ void mapLabel(ImDrawList* dl, ImVec2 at, ImU32 col, const char* text) {
 }
 void legend(float mapWidth, const char* fmt, ...) {
     char b[256];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
     const float room = mapWidth - 16 * gUi - ((onlineMap || gAny) ? ImGui::CalcTextSize(kCredit).x + 12 * gUi : 0.f);
     ImGui::TextDisabled("%s", ellipsize(b, std::max(0.f, room)).c_str());
 }
@@ -696,13 +698,13 @@ void dlStart(std::vector<dect2::TileKey> list) {
 
 void areaDownload() {
     static int toZoom = 0, lastZoom = -1;
-    ImGui::TextUnformatted("Download this area for offline use");
+    ImGui::TextUnformatted(tr("Download this area for offline use"));
     if (dlRunning) {
         ImGui::ProgressBar(dlTotal > 0 ? (float)dlDone / (float)dlTotal : 0.f, ImVec2(220 * gUi, 0));
         ImGui::SameLine();
         ImGui::Text("%d / %d", dlDone.load(), dlTotal.load());
-        if (dlFailed) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "%d failed", dlFailed.load()); }
-        if (ImGui::Button("Stop")) dlStop = true;
+        if (dlFailed) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), tr("%d failed"), dlFailed.load()); }
+        if (ImGui::Button(tr("Stop"))) dlStop = true;
         return;
     }
     dlJoin();
@@ -713,24 +715,24 @@ void areaDownload() {
     const int z0 = gZoom;
     if (lastZoom != z0 || toZoom < z0) { toZoom = std::min(kMaxZoom - 2, std::max(z0, dect2::deepestZoomFitting(s1, w1, n1, e1, z0, std::min(z0 + 3, 16)))); lastZoom = z0; }
     ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::InputInt("deepest zoom", &toZoom, 1, 1);
+    ImGui::InputInt(tr("deepest zoom"), &toZoom, 1, 1);
     toZoom = std::max(z0, std::min(16, toZoom));
     const dect2::AreaPlan plan = wide ? dect2::planArea(-85, -180, 85, 180, z0, toZoom) : dect2::planArea(s1, w1, n1, e1, z0, toZoom);
     if (plan.tooMany) {
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "Too many tiles (over %d): zoom in or lower the deepest zoom.", dect2::kMaxDownloadTiles);
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), tr("Too many tiles (over %d): zoom in or lower the deepest zoom."), dect2::kMaxDownloadTiles);
     } else {
-        ImGui::Text("Zoom %d to %d: %ld tiles, about %s. Tiles you already have are skipped.", z0, toZoom, plan.count, sizeText(plan.estBytes).c_str());
+        ImGui::Text(tr("Zoom %d to %d: %ld tiles, about %s. Tiles you already have are skipped."), z0, toZoom, plan.count, sizeText(plan.estBytes).c_str());
         const bool osm = tileTpl == tileurl::kDefault;   // the OpenStreetMap tile usage policy forbids bulk downloading
         const bool can = onlineMap && plan.count > 0 && !osm;
         if (!can) ImGui::BeginDisabled();
-        if (ImGui::Button("Download")) dlStart(plan.tiles);
+        if (ImGui::Button(tr("Download"))) dlStart(plan.tiles);
         if (!can) ImGui::EndDisabled();
-        if (osm && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("OpenStreetMap's tile servers do not allow bulk downloads. Choose another tile server in Settings, or use an MBTiles file.");
-        else if (!onlineMap && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Switch on \"online map\" first.");
+        if (osm && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("OpenStreetMap's tile servers do not allow bulk downloads. Choose another tile server in Settings, or use an MBTiles file."));
+        else if (!onlineMap && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Switch on \"online map\" first."));
         ImGui::SameLine();
-        ImGui::TextDisabled("one tile every 0.4 s, at most %d per download", dect2::kMaxDownloadTiles);
+        ImGui::TextDisabled(tr("one tile every 0.4 s, at most %d per download"), dect2::kMaxDownloadTiles);
     }
-    if (dlTotal > 0 && dlDone > 0) ImGui::TextDisabled("Last download: %d of %d tiles done, %d failed.", dlDone.load(), dlTotal.load(), dlFailed.load());
+    if (dlTotal > 0 && dlDone > 0) ImGui::TextDisabled(tr("Last download: %d of %d tiles done, %d failed."), dlDone.load(), dlTotal.load(), dlFailed.load());
 }
 
 // forget every tile picture and queued request (the source changed): they are decoded again from the new source
@@ -742,14 +744,14 @@ void resetTiles() {
 
 // the MBTiles file: chosen here, kept in the settings (mapMbPath, mapMbMode)
 void mbSettings() {
-    ImGui::TextUnformatted("Offline map file (MBTiles)");
-    if (mbPath.empty()) ImGui::TextDisabled("none chosen");
+    ImGui::TextUnformatted(tr("Offline map file (MBTiles)"));
+    if (mbPath.empty()) ImGui::TextDisabled(tr("none chosen"));
     else {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380 * gUi);
-        ImGui::TextDisabled("%s", mbPath.c_str());
+        ImGui::TextDisabled("%s", tr(mbPath.c_str()));
         ImGui::PopTextWrapPos();
     }
-    if (ImGui::SmallButton("Choose file...")) {
+    if (ImGui::SmallButton(tr("Choose file..."))) {
         const std::string p = plat::openFileDialog();
         if (!p.empty()) {
             int m = (int)plat::prefs().getI("mapMbMode", 1);
@@ -761,18 +763,18 @@ void mbSettings() {
         }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear")) { mbOpen(std::string(), 0); mbPath.clear(); plat::prefs().setS("mapMbPath", ""); plat::prefs().flush(); resetTiles(); }
+    if (ImGui::SmallButton(tr("Clear"))) { mbOpen(std::string(), 0); mbPath.clear(); plat::prefs().setS("mapMbPath", ""); plat::prefs().flush(); resetTiles(); }
     if (!mbError.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1), "%s", mbError.c_str());
     else if (mb.isOpen()) {
         const std::string nm = mb.meta("name"), at = mb.meta("attribution");
         ImGui::TextDisabled("%s%s%s", nm.empty() ? "opened" : nm.c_str(), mb.hasIndex() ? "" : " (no index: slow lookups)", at.empty() ? "" : ("  -  " + at).c_str());
         int m = mbMode;
         bool changed = false;
-        changed |= ImGui::RadioButton("after the downloaded tiles, before the network", &m, 1);
-        changed |= ImGui::RadioButton("first (instead of downloaded tiles)", &m, 2);
+        changed |= ImGui::RadioButton(tr("after the downloaded tiles, before the network"), &m, 1);
+        changed |= ImGui::RadioButton(tr("first (instead of downloaded tiles)"), &m, 2);
         if (changed) { mbMode = m; plat::prefs().setI("mapMbMode", m); plat::prefs().flush(); }
     }
-    ImGui::TextDisabled("Raster 256 px PNG/JPEG tiles only (vector MBTiles cannot be drawn).");
+    ImGui::TextDisabled(tr("Raster 256 px PNG/JPEG tiles only (vector MBTiles cannot be drawn)."));
 }
 
 } // namespace
@@ -781,7 +783,7 @@ void mbSettings() {
 void colourSettings() {
     using namespace mapcol;
     scheme();
-    ImGui::TextUnformatted("Map colours");
+    ImGui::TextUnformatted(tr("Map colours"));
     ImGui::SetNextItemWidth(170 * gUi);
     const char* cur = gSchemeSel < kPresetCount ? kPresets[gSchemeSel].name : "Custom";
     bool ch = false;
@@ -789,19 +791,19 @@ void colourSettings() {
         for (int i = 0; i < kPresetCount; i++) if (ImGui::Selectable(kPresets[i].name, gSchemeSel == i)) { gSchemeSel = i; gScheme = kPresets[i].s; ch = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Colours of the map on every screen, full screen too. Overlay text, markers and panels adapt to the sea colour.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Colours of the map on every screen, full screen too. Overlay text, markers and panels adapt to the sea colour."));
     auto pick = [&](const char* label, uint32_t& c, const char* tip) {
         float f[3] = {unpack(c).r, unpack(c).g, unpack(c).b};
         if (ImGui::ColorEdit3(label, f, ImGuiColorEditFlags_NoInputs)) { c = pack({f[0], f[1], f[2]}); gSchemeSel = kCustom; ch = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     };
     pick("sea / background", gScheme.sea, "The map background (shows where there is no tile, and the sea).");
     pick("grid", gScheme.grid, "The graticule lines.");
     pick("land outline / borders", gScheme.coast, "The rough world outline drawn under the tiles.");
     pick("labels", gScheme.label, "The map caption and credit text.");
     pick("tile tint", gScheme.tint, "Multiplies the downloaded tile pictures: white leaves them as they are, grey dims them.");
-    if (ImGui::SmallButton("Reset to default")) { gSchemeSel = kDefault; gScheme = kPresets[kDefault].s; ch = true; }
-    if (gSchemeSel == kCustom && ratio(gScheme.label, gScheme.sea) < kMinLabelRatio) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "Labels are hard to read on this sea colour.");
+    if (ImGui::SmallButton(tr("Reset to default"))) { gSchemeSel = kDefault; gScheme = kPresets[kDefault].s; ch = true; }
+    if (gSchemeSel == kCustom && ratio(gScheme.label, gScheme.sea) < kMinLabelRatio) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), tr("Labels are hard to read on this sea colour."));
     if (ch) schemeSave();
 }
 
@@ -814,29 +816,29 @@ void tilesMenu(ImVec4 buttonColour) {
     static double countedAt = -1e9;   // counted again every 2 s while the menu is open: tiles keep arriving
     static bool confirm = false;
     ImGui::PushStyleColor(ImGuiCol_Button, buttonColour);
-    if (ImGui::Button("tiles")) { ImGui::OpenPopup("##maptiles"); countedAt = -1e9; confirm = false; }
+    if (ImGui::Button(tr("tiles"))) { ImGui::OpenPopup("##maptiles"); countedAt = -1e9; confirm = false; }
     ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The map tiles downloaded so far: keep them or not, how much room they take, delete them.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The map tiles downloaded so far: keep them or not, how much room they take, delete them."));
     if (!ImGui::BeginPopup("##maptiles")) return;
     if (ImGui::GetTime() - countedAt > 2) { uk = scan(kept); ut = scan(temp); countedAt = ImGui::GetTime(); }
     const float wrap = 380 * gUi;
-    ImGui::TextUnformatted("Downloaded map tiles");
+    ImGui::TextUnformatted(tr("Downloaded map tiles"));
     ImGui::Separator();
     const bool keep = keepNew;
-    if (ImGui::RadioButton("Keep them on this computer", keep) && !keep) { moveTree(temp, kept); setKeep(true); countedAt = -1e9; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tiles stay until you delete them here, so the map also works offline where you have looked before.\nSwitching to this keeps the tiles of this session too.");
-    if (ImGui::RadioButton("Delete them when OnAir SDR closes", !keep) && keep) setKeep(false);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("New tiles go to a temporary folder that is emptied when OnAir SDR closes.\nTiles kept before stay (and are still used) until you delete them below.");
+    if (ImGui::RadioButton(tr("Keep them on this computer"), keep) && !keep) { moveTree(temp, kept); setKeep(true); countedAt = -1e9; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tiles stay until you delete them here, so the map also works offline where you have looked before.\nSwitching to this keeps the tiles of this session too."));
+    if (ImGui::RadioButton(tr("Delete them when OnAir SDR closes"), !keep) && keep) setKeep(false);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("New tiles go to a temporary folder that is emptied when OnAir SDR closes.\nTiles kept before stay (and are still used) until you delete them below."));
     ImGui::Spacing();
     const long nk = uk.files(), nt = ut.files();
-    if (nk + nt == 0) ImGui::TextDisabled("No tiles downloaded yet.");
+    if (nk + nt == 0) ImGui::TextDisabled(tr("No tiles downloaded yet."));
     else {
         const bool session = nt > 0 || !keep;   // the column of this session's tiles, only when there can be some
         if (ImGui::BeginTable("##tiles", session ? 5 : 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-            ImGui::TableSetupColumn("zoom");
-            ImGui::TableSetupColumn("shows");
-            ImGui::TableSetupColumn("kept");
-            if (session) ImGui::TableSetupColumn("this session");
+            ImGui::TableSetupColumn(tr("zoom"));
+            ImGui::TableSetupColumn(tr("shows"));
+            ImGui::TableSetupColumn(tr("kept"));
+            if (session) ImGui::TableSetupColumn(tr("this session"));
             ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             auto cell = [](long cnt, uint64_t b) { if (cnt) ImGui::Text("%ld  (%s)", cnt, sizeText(b).c_str()); else ImGui::TextDisabled("-"); };
@@ -849,63 +851,63 @@ void tilesMenu(ImVec4 buttonColour) {
                 if (session) { ImGui::TableNextColumn(); cell(ut.n[z], ut.bytes[z]); }
                 ImGui::TableNextColumn();
                 ImGui::PushID(z);
-                if (ImGui::SmallButton("delete")) { removeZoom(kept, z); removeZoom(temp, z); countedAt = -1e9; }
+                if (ImGui::SmallButton(tr("delete"))) { removeZoom(kept, z); removeZoom(temp, z); countedAt = -1e9; }
                 ImGui::PopID();
             }
             ImGui::TableNextRow();
-            ImGui::TableNextColumn(); ImGui::TextUnformatted("all");
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr("all"));
             ImGui::TableNextColumn();
             ImGui::TableNextColumn(); cell(nk, uk.size());
             if (session) { ImGui::TableNextColumn(); cell(nt, ut.size()); }
             ImGui::TableNextColumn();
             ImGui::EndTable();
         }
-        if (!confirm) { if (ImGui::Button("Delete all...")) confirm = true; }
+        if (!confirm) { if (ImGui::Button(tr("Delete all..."))) confirm = true; }
         else {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "Delete all %ld tiles (%s)?", nk + nt, sizeText(uk.size() + ut.size()).c_str());
-            if (ImGui::Button("Delete")) {
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), tr("Delete all %ld tiles (%s)?"), nk + nt, sizeText(uk.size() + ut.size()).c_str());
+            if (ImGui::Button(tr("Delete"))) {
                 std::error_code ec;
                 dect2::saveRemoveAll(fsPath(kept), ec); dect2::saveRemoveAll(fsPath(temp), ec);
                 countedAt = -1e9; confirm = false;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel")) confirm = false;
+            if (ImGui::Button(tr("Cancel"))) confirm = false;
         }
     }
     ImGui::Spacing();
     {
         int mb = (int)plat::prefs().getI("mapCapMb", (int)dect2::kDefaultTileCapMb);
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt("size limit (MB)", &mb, 50, 100, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+        if (ImGui::InputInt(tr("size limit (MB)"), &mb, 50, 100, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
             mb = std::max(20, std::min(100000, mb));
             plat::prefs().setI("mapCapMb", mb); plat::prefs().flush();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the tiles take more room than this, the ones used longest ago are deleted (checked at start and every 50 downloads). Default 500 MB.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When the tiles take more room than this, the ones used longest ago are deleted (checked at start and every 50 downloads). Default 500 MB."));
     }
     ImGui::Separator();
     colourSettings();
     ImGui::Separator();
-    ImGui::TextUnformatted("Concurrent loading");
+    ImGui::TextUnformatted(tr("Concurrent loading"));
     int concurrent = parallelTiles.load();
     ImGui::SetNextItemWidth(240 * gUi);
-    if (ImGui::SliderInt("tiles in parallel", &concurrent, 1, kMaxTileWorkers)) {
+    if (ImGui::SliderInt(tr("tiles in parallel"), &concurrent, 1, kMaxTileWorkers)) {
         parallelTiles = concurrent;
         plat::prefs().setI("mapParallelTiles", concurrent);
         plat::prefs().flush();
         cv.notify_all();  // changes take effect on the next queued tile
     }
-    ImGui::TextDisabled("Applies to online map tiles. Check your tile provider's request limits.");
+    ImGui::TextDisabled(tr("Applies to online map tiles. Check your tile provider's request limits."));
     ImGui::Separator();
     mbSettings();
     ImGui::Separator();
     areaDownload();
     ImGui::Separator();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
-    ImGui::TextDisabled("Kept in %s", kept.c_str());
+    ImGui::TextDisabled(tr("Kept in %s"), kept.c_str());
     ImGui::PopTextWrapPos();
-    if (ImGui::SmallButton("Open the folder")) { std::error_code ec; fs::create_directories(fsPath(kept), ec); openUrl(kept); }
+    if (ImGui::SmallButton(tr("Open the folder"))) { std::error_code ec; fs::create_directories(fsPath(kept), ec); openUrl(kept); }
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
-    ImGui::TextDisabled("Deleting frees the disk: tiles already on the screen stay there for now. A tile takes about 10-40 KB.");
+    ImGui::TextDisabled(tr("Deleting frees the disk: tiles already on the screen stay there for now. A tile takes about 10-40 KB."));
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();
 }
@@ -970,13 +972,13 @@ void tileControls(const char* privacy, bool fullBtn) {
     // The button opens settings like the tiles button. Visibility is controlled
     // inside the popup and persisted together with the formatting preferences.
     ImGui::PushStyleColor(ImGuiCol_Button, showCoordinateGrid ? ImVec4(0.15f, 0.35f, 0.43f, 0.90f) : ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
-    if (ImGui::Button("grid")) ImGui::OpenPopup("##mapgrid");
+    if (ImGui::Button(tr("grid"))) ImGui::OpenPopup("##mapgrid");
     ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Configure the latitude/longitude grid.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The latitude and longitude grid, and the range rings around your location."));
     if (ImGui::BeginPopup("##mapgrid")) {
-        ImGui::TextUnformatted("Coordinate grid");
+        ImGui::TextUnformatted(tr("Coordinate grid"));
         ImGui::Separator();
-        if (ImGui::Checkbox("Show grid", &showCoordinateGrid)) {
+        if (ImGui::Checkbox(tr("Show grid"), &showCoordinateGrid)) {
             plat::prefs().setB("mapCoordinateGrid", showCoordinateGrid);
             plat::prefs().flush();
         }
@@ -984,38 +986,39 @@ void tileControls(const char* privacy, bool fullBtn) {
         const char* lonPositions[] = {"Top", "Bottom", "None"};
         const char* gridStyles[] = {"Line", "Dotted", "Dashed"};
         const char* gridColors[] = {"White", "Light-gray", "Gray", "Dark-gray", "Black"};
-        if (ImGui::Combo("Latitude labels", &gridLatitudeLabels, latPositions, 3)) {
+        if (ImGui::Combo(tr("Latitude labels"), &gridLatitudeLabels, latPositions, 3)) {
             plat::prefs().setI("mapGridLatLabels", gridLatitudeLabels);
             plat::prefs().flush();
         }
-        if (ImGui::Combo("Longitude labels", &gridLongitudeLabels, lonPositions, 3)) {
+        if (ImGui::Combo(tr("Longitude labels"), &gridLongitudeLabels, lonPositions, 3)) {
             plat::prefs().setI("mapGridLonLabels", gridLongitudeLabels);
             plat::prefs().flush();
         }
-        if (ImGui::Combo("Grid style", &gridLineStyle, gridStyles, 3)) {
+        if (ImGui::Combo(tr("Grid style"), &gridLineStyle, gridStyles, 3)) {
             plat::prefs().setI("mapGridStyle", gridLineStyle);
             plat::prefs().flush();
         }
-        if (ImGui::Combo("Grid and label color", &gridColor, gridColors, 5)) {
+        if (ImGui::Combo(tr("Grid and label color"), &gridColor, gridColors, 5)) {
             plat::prefs().setI("mapGridColor", gridColor);
             plat::prefs().flush();
         }
         ImGui::SetNextItemWidth(190 * gUi);
-        if (ImGui::SliderInt("Line thickness", &gridThicknessTenths, 5, 30, "%d", ImGuiSliderFlags_NoInput)) {
+        if (ImGui::SliderInt(tr("Line thickness"), &gridThicknessTenths, 5, 30, "%d", ImGuiSliderFlags_NoInput)) {
             plat::prefs().setI("mapGridThickness10", gridThicknessTenths);
             plat::prefs().flush();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Line thickness: 0.5 to 3.0 pixels.");
-        ImGui::TextDisabled("Thickness: %.1f px", gridThicknessTenths / 10.0f);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Line thickness: 0.5 to 3.0 pixels."));
+        ImGui::TextDisabled(tr("Thickness: %.1f px"), gridThicknessTenths / 10.0f);
+        mylocmap::ringSettings();
         ImGui::EndPopup();
     }
     place(onlineW + 4 * gUi, false);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.8f, 0.82f, 0.84f, 1));
-    if (ImGui::Checkbox("online map", &onlineMap)) { plat::prefs().setB("adsbMap", onlineMap); plat::prefs().flush(); }
+    if (ImGui::Checkbox(tr("online map"), &onlineMap)) { plat::prefs().setB("adsbMap", onlineMap); plat::prefs().flush(); }
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fetch map tiles from the OpenStreetMap tile server (tile.openstreetmap.org) and %s.\nOnly tile numbers are sent%s%s. "
-                          "Switch off to work offline: the map then shows the tiles already downloaded, or a plain grid.\nThis switch and the tiles menu are the same on every map.",
+        ImGui::SetTooltip(tr("Fetch map tiles from the OpenStreetMap tile server (tile.openstreetmap.org) and %s.\nOnly tile numbers are sent%s%s. "
+                          "Switch off to work offline: the map then shows the tiles already downloaded, or a plain grid.\nThis switch and the tiles menu are the same on every map."),
                           keepNew ? "keep them on this computer until you delete them (the tiles menu)" : "keep them only until OnAir SDR closes (the tiles menu)",
                           privacy ? ", " : "", privacy ? privacy : "");
     if (canFull) {

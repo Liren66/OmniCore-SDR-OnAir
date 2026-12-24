@@ -32,8 +32,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 244; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.thrDb = (float)plat::prefs().getD("sfericsThr", 10.0);
     S.mergeMs = (float)plat::prefs().getD("sfericsMerge", 0.5);
     S.mains = plat::prefs().getB("sfericsMains", true);
@@ -52,7 +52,7 @@ void notRunning(const App& a) { ImGui::TextDisabled("%s", a.engine.running() ? t
 
 void meters(App& a) {
     const dect2::SfericsTelemetry& t = a.rx.sferics;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::sfericsSummary(t).c_str());
     kv(tr("activity"), "%s", tr(dect2::sfericsActivity(t.perMin1)));
     if (t.stormPhase != 0) {
@@ -85,7 +85,7 @@ void recent(App& a) {
         for (const dect2::SfericsStrike& s : t.recent)
             x.add({dect2::timefmt::clock(s.utc), resexp::num(s.peakDb, 1), resexp::num(s.widthUs, 0), std::to_string(s.flash), resexp::num(s.timeSec, 4)}, (double)s.utc);
         resexp::saveButton(x, "sferics_strikes", xnote, "sfx");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
     if (!ImGui::BeginTable("##sferr", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -129,10 +129,10 @@ void tab(App& a) {
 void receiver(App& a) {
     if (!live(a)) { notRunning(a); return; }
     const dect2::SfericsTelemetry& t = a.rx.sferics;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont(); };
     kv(tr("noise floor"), "%.1f dBFS", (double)t.floorDb);
     kv(tr("threshold"), "%.0f dB over the floor", (double)t.thresholdDb);
-    kv(tr("last strike strength"), "%.1f dB over the floor", (double)t.snrDb);
+    kv(tr("last strike strength"), N_("%.1f dB over the floor"), (double)t.snrDb);
     kv(tr("mains impulses ignored"), "%llu", (unsigned long long)t.mains);
     kv(tr("too long (over 5 ms), ignored"), "%llu", (unsigned long long)t.tooLong);
     kv(tr("input"), "%.3f Msps", t.inputRate / 1e6);

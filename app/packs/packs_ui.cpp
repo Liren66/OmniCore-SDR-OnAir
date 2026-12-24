@@ -241,7 +241,7 @@ void body() {
     const float creditH = ImGui::CalcTextSize(credit, nullptr, false, ImGui::GetContentRegionAvail().x).y;
     table(-(creditH + ImGui::GetStyle().ItemSpacing.y + 2 * gUi));
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s", credit);
+    ImGui::TextDisabled("%s", tr(credit));
     ImGui::PopTextWrapPos();
 }
 

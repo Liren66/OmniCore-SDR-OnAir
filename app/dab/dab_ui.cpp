@@ -51,7 +51,7 @@ bool dabChannelCombo(App& a) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("DAB Band III channels 5A to 13F. Every DAB multiplex (ensemble) sits on one of these.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DAB Band III channels 5A to 13F. Every DAB multiplex (ensemble) sits on one of these."));
     return changed;
 }
 
@@ -78,7 +78,7 @@ void dabStatus(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = ImVec4(0.93f, 0.95f, 0.97f, 1)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -111,14 +111,14 @@ void dabStatus(App& a) {
             const double pc = units > 0 ? 100.0 * (double)au.concealedFrames / units : 0.0;
             snprintf(b, sizeof b, "%.1f%% concealed", pc);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Audio"); ImGui::SameLine(0, 5 * gUi);
+            ImGui::TextDisabled(tr("Audio")); ImGui::SameLine(0, 5 * gUi);
             ImGui::PushFont(a.mono, 0);
             ImGui::TextColored(pc < 0.5 ? ImVec4(0.93f, 0.95f, 0.97f, 1) : pc < 5 ? ImVec4(0.95f, 0.70f, 0.15f, 1) : ImVec4(0.95f, 0.35f, 0.25f, 1), "%s", b);
             ImGui::PopFont();
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Reed-Solomon: %llu bytes fixed, %llu code words beyond repair\n%s: %llu ok, %llu lost and concealed\nSilent after long losses: %.1f s\n"
+                ImGui::SetTooltip(tr("Reed-Solomon: %llu bytes fixed, %llu code words beyond repair\n%s: %llu ok, %llu lost and concealed\nSilent after long losses: %.1f s\n"
                                   "Sync lost %llu times (%llu found again at once), %llu CIFs lost on the way (decoded as erasures)\n"
-                                  "Impulse blanker: %llu samples\nOutput: %d ms queued, rate correction %+.0f ppm",
+                                  "Impulse blanker: %llu samples\nOutput: %d ms queued, rate correction %+.0f ppm"),
                                   (unsigned long long)au.rsCorrected, (unsigned long long)au.rsUncorrectable, au.dabPlus ? "Access units" : "MP2 frames",
                                   (unsigned long long)(au.dabPlus ? au.auOk : au.frames - std::min(au.frames, au.concealedFrames)), (unsigned long long)au.concealedFrames,
                                   (double)au.silenceMs / 1000.0, (unsigned long long)d.syncLosses, (unsigned long long)d.relocks, (unsigned long long)d.erasedCifs,
@@ -128,30 +128,30 @@ void dabStatus(App& a) {
     }
     if (run) { snprintf(b, sizeof b, "%.3f Msps", a.engine.sampleRate() / 1e6); ro("fs", b); }
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     {
         const ImU32 col = adc == AdcStatus::Overload ? IM_COL32(176, 66, 58, 255) : adc == AdcStatus::Good ? pal::remap(IM_COL32(40, 112, 150, 255)) : IM_COL32(176, 130, 48, 255);
         snprintf(b, sizeof b, run ? "%.1f dBFS" : "-", st.rmsDbfs);
         gaugePill(130, run ? (st.rmsDbfs + 60.f) / 60.f : 0.f, col, b);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f", adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f"), adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
     }
     flowNext(15 * gUi);
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Signal, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Signal"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Signal, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Signal")); ImGui::SameLine(0, 5 * gUi);
     {
         const float t = live && d.state == 2 ? std::min(1.f, std::max(0.f, (float)((d.snrDb - 4.0) / 18.0))) : 0.f;
         const ImU32 col = t < 0.25f ? IM_COL32(176, 66, 58, 255) : t < 0.5f ? IM_COL32(176, 130, 48, 255) : pal::remap(IM_COL32(40, 112, 150, 255));
         snprintf(b, sizeof b, live && d.state == 2 ? "%.0f%%  %s" : "-", t * 100, t > 0.8f ? tr("excellent") : t > 0.55f ? tr("good") : t > 0.3f ? tr("fair") : tr("poor"));
         gaugePill(130, t, col, b);
-        if (ImGui::IsItemHovered() && live) ImGui::SetTooltip("DAB needs roughly 10 dB SNR for error-free audio.\nSNR %.1f dB, FIC blocks ok %d of 12 in the last frame.", d.snrDb, d.ficRecentOk);
+        if (ImGui::IsItemHovered() && live) ImGui::SetTooltip(tr("DAB needs roughly 10 dB SNR for error-free audio.\nSNR %.1f dB, FIC blocks ok %d of 12 in the last frame."), d.snrDb, d.ficRecentOk);
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
         else flowBreak();
     } else flowBreak();
 }
@@ -519,8 +519,8 @@ void dabSlidePanel(App& a, const DabEnsemble& ens, float maxH) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.f * gUi, bw - (float)gDabSlide.w * sc - 14 * gUi));
     if (!gDabSlide.name.empty()) ImGui::TextUnformatted(gDabSlide.name.c_str());
     ImGui::TextDisabled("%d x %d", gDabSlide.w, gDabSlide.h);
-    if (!title.empty()) ImGui::TextUnformatted(title.c_str());
-    else if (!dls.empty()) ImGui::TextDisabled("%s", dls.c_str());
+    if (!title.empty()) ImGui::TextUnformatted(tr(title.c_str()));
+    else if (!dls.empty()) ImGui::TextDisabled("%s", tr(dls.c_str()));
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
 }
@@ -559,7 +559,7 @@ static void dabRecordUi(App& a, const DabEnsemble& ens) {
     kit::recordingsButton("dab", "dab-recordings");
     if (!rs.active) {
         ImGui::BeginDisabled(au.sub < 0);
-        if (ImGui::Button("Record")) {
+        if (ImGui::Button(tr("Record"))) {
             std::string name = "dab";
             for (const auto& kv : ens.services) { const DabComponent* c = kv.second.playable(); if (c && c->subId == au.sub) name = kv.second.label; }
             for (char& c : name) if (!(std::isalnum((unsigned char)c) || c == '-' || c == '_' || (unsigned char)c >= 0x80)) c = '_';
@@ -579,13 +579,13 @@ static void dabRecordUi(App& a, const DabEnsemble& ens) {
         if (comboTr("##recfmt", &a.dabRecFmt, {N_("WAV (decoded)"), N_("As broadcast (m4a / mp2)")})) plat::prefs().setI("dabRecFmt", a.dabRecFmt);
         {
             ImGui::SameLine();
-            if (ImGui::Checkbox("Label log", &a.dabRecLog)) plat::prefs().setB("dabRecLog", a.dabRecLog);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also write the dynamic labels, with the time, to a text file beside the recording");
+            if (ImGui::Checkbox(tr("Label log"), &a.dabRecLog)) plat::prefs().setB("dabRecLog", a.dabRecLog);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also write the dynamic labels, with the time, to a text file beside the recording"));
         }
         if (!a.dabRecErr.empty()) kit::warnLine(3, a.dabRecErr.c_str(), true);   // the user's Record press failed: needs action
-        if (au.sub < 0) ImGui::TextDisabled("play a DAB or DAB+ station to record it");
+        if (au.sub < 0) ImGui::TextDisabled(tr("play a DAB or DAB+ station to record it"));
     } else {
-        if (ImGui::Button("Stop")) a.engine.dabAudio().stopRecording();
+        if (ImGui::Button(tr("Stop"))) a.engine.dabAudio().stopRecording();
         ImGui::SameLine();
         const int sec = (int)rs.seconds;
         ImGui::Text("%02d:%02d   %.1f MB", sec / 60, sec % 60, (double)rs.bytes / 1e6);
@@ -596,9 +596,9 @@ static void dabRecordUi(App& a, const DabEnsemble& ens) {
 }
 
 static void dabAnnouncementUi(App& a, const DabEnsemble& ens) {
-    if (ImGui::Checkbox("Switch to announcements", &a.dabAnnOn)) plat::prefs().setB("dabAnnOn", a.dabAnnOn);
+    if (ImGui::Checkbox(tr("Switch to announcements"), &a.dabAnnOn)) plat::prefs().setB("dabAnnOn", a.dabAnnOn);
     ImGui::SameLine();
-    if (ImGui::SmallButton("types...")) ImGui::OpenPopup("dabanntypes");
+    if (ImGui::SmallButton(tr("types..."))) ImGui::OpenPopup("dabanntypes");
     if (ImGui::BeginPopup("dabanntypes")) {
         for (int t = 0; t < kDabAnnTypes; t++) {
             bool on = (a.dabAnnMask >> t) & 1;
@@ -606,19 +606,19 @@ static void dabAnnouncementUi(App& a, const DabEnsemble& ens) {
         }
         ImGui::EndPopup();
     }
-    if (ImGui::Checkbox("Follow to other frequencies", &a.dabFollow)) plat::prefs().setB("dabFollow", a.dabFollow);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the signal is lost for a few seconds, look for the station on the other frequencies of its ensemble and on the other ensembles that carry it (frequency information of the broadcast)");
+    if (ImGui::Checkbox(tr("Follow to other frequencies"), &a.dabFollow)) plat::prefs().setB("dabFollow", a.dabFollow);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When the signal is lost for a few seconds, look for the station on the other frequencies of its ensemble and on the other ensembles that carry it (frequency information of the broadcast)"));
     if (a.dabFollowing) kit::warnLine(2, tr("signal lost: looking on other frequencies"));
-    else if (a.dabFollow && !a.dabAlts.empty()) ImGui::TextDisabled("%zu alternative frequencies known", a.dabAlts.size());
+    else if (a.dabFollow && !a.dabAlts.empty()) ImGui::TextDisabled(tr("%zu alternative frequencies known"), a.dabAlts.size());
     if (a.dabAnnActive) {
         std::string who = "sub-channel " + std::to_string(a.dabAnnSub);
         for (const auto& kv : ens.services) for (const auto& c : kv.second.comps) if (c.subId == a.dabAnnSub) who = kv.second.label;
         kit::warnLine(1, (std::string(dabAnnouncementTypeName(a.dabAnnType)) + ": " + who).c_str());
-        if (ImGui::SmallButton("Back to the station")) {
+        if (ImGui::SmallButton(tr("Back to the station"))) {
             a.dabAnnSuspended = true; a.dabAnnActive = false;
             dabPlaySub(a, a.dabUserSub);
         }
-    } else if (a.dabAnnSuspended) ImGui::TextDisabled("announcement skipped");
+    } else if (a.dabAnnSuspended) ImGui::TextDisabled(tr("announcement skipped"));
 }
 
 void dabStations(App& a) {
@@ -663,20 +663,20 @@ void dabStations(App& a) {
     const DmbStats& dmb = a.rx.dab.dmb;
     const bool video = cur >= 0 && dmb.active && dmb.sub == cur;   // a DMB video service: the player shows it
     sectionHeader(Ic::Play, "Player");
-    if (cur < 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("click a station to play it"); ImGui::PopTextWrapPos(); }
+    if (cur < 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("click a station to play it")); ImGui::PopTextWrapPos(); }
     else if (video && ImGui::BeginTable("dmbkv", 2, ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 88 * gUi);
         ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);   // the values wrap in the rest of the panel
         auto row = [&](Ic ic, const char* k, const char* fmt, auto... args) {
-            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn();
-            char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos();
+            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn();
+            char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos();
         };
         const PlayerStats ps = a.engine.player().stats();
         if (ps.hasVideo) row(Ic::Tv, "Video", "%s  %dx%d  %.1f fps", dmb.video.empty() ? ps.videoCodec.c_str() : dmb.video.c_str(), ps.width, ps.height, ps.fps);
         else row(Ic::Tv, "Video", "%s", dmb.video.empty() ? (dmb.sync ? "reading the stream..." : "searching the packet sync...") : ps.status.c_str());
         if (!dmb.note.empty()) row(Ic::Speaker, "Audio", "%s", dmb.note.c_str());
         else row(Ic::Speaker, "Audio", "%s  %.0f kHz %s", dmb.audio.empty() ? "-" : dmb.audio.c_str(), dmb.sampleRate / 1000.0, dmb.channels == 1 ? "mono" : "stereo");
-        row(Ic::Clock, "Buffer", "%.0f ms     A/V %+.0f ms", ps.audioBufferMs, ps.avOffsetMs);
+        row(Ic::Clock, N_("Buffer"), "%.0f ms     A/V %+.0f ms", ps.audioBufferMs, ps.avOffsetMs);
         row(Ic::Layers, "Blocks", "%llu Reed-Solomon ok / %llu lost", (unsigned long long)dmb.rsOk, (unsigned long long)dmb.rsFailed);
         row(Ic::Warning, "Errors", "%llu bytes fixed, %llu pictures late", (unsigned long long)dmb.rsCorrected, (unsigned long long)ps.late);
         ImGui::EndTable();
@@ -685,8 +685,8 @@ void dabStations(App& a) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 88 * gUi);
         ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);   // the values wrap in the rest of the panel
         auto row = [&](Ic ic, const char* k, const char* fmt, auto... args) {
-            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn();
-            char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos();   // wraps in a narrow column
+            ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn();
+            char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos();   // wraps in a narrow column
         };
         row(Ic::Speaker, "Audio", "%s  %dk  %.0f kHz %s", au.codec.empty() ? "-" : au.codec.c_str(), au.bitrate, au.sampleRate / 1000.0, au.channels == 1 ? "mono" : "stereo");
         if (au.aac.valid) {   // what the superframe header says, exactly
@@ -734,7 +734,7 @@ void dabStations(App& a) {
         const std::string guideNow = playSid ? dabSpiNowText(a, playSid) : std::string();   // now / next from the programme guide (SPI)
         auto drawTags = [&](float bw) {   // the tagged parts of the label (DL Plus), the plain label as well when it says more
             for (const auto& t : tags) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", t.first.c_str()); ImGui::SameLine(); ImGui::Text("%s", t.second.c_str()); ImGui::PopTextWrapPos(); }
-            if (!guideNow.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", guideNow.c_str()); ImGui::PopTextWrapPos(); }
+            if (!guideNow.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", tr(guideNow.c_str())); ImGui::PopTextWrapPos(); }
         };
         if (video && a.video.has()) { a.video.draw(ImGui::GetContentRegionAvail()); ImGui::EndChild(); return; }   // the DMB picture, drawn as the TV modes draw theirs
         dabSlideUpdate(a);
@@ -742,7 +742,7 @@ void dabStations(App& a) {
             const float bw = ImGui::GetContentRegionAvail().x;
             const ImVec2 ns = ImGui::CalcTextSize(name.c_str());
             ImGui::SetCursorPosX(std::max(0.f, (bw - ns.x) * 0.5f));
-            ImGui::TextUnformatted(name.c_str());
+            ImGui::TextUnformatted(tr(name.c_str()));
             const float dlsH = tags.empty() ? (dls.empty() ? 0.f : ImGui::CalcTextSize(dls.c_str(), nullptr, false, std::max(1.f, bw - 16)).y + ImGui::GetStyle().ItemSpacing.y)
                                             : (float)tags.size() * (ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
             const ImVec2 av = ImGui::GetContentRegionAvail();
@@ -754,7 +754,7 @@ void dabStations(App& a) {
                 if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tr("Double-click: the picture in a window of its own")); if (ImGui::IsMouseDoubleClicked(0)) gDabSlidePop = true; }
             }
             drawTags(bw);
-            if (!dls.empty() && tags.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", dls.c_str()); ImGui::PopTextWrapPos(); }
+            if (!dls.empty() && tags.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", tr(dls.c_str())); ImGui::PopTextWrapPos(); }
             ImGui::EndChild();
             return;
         }
@@ -763,9 +763,9 @@ void dabStations(App& a) {
         ImGui::Dummy(ImVec2(1 * gUi, 6 * gUi));
         const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
         ImGui::SetCursorPosX(std::max(0.f, (cw - ts.x) * 0.5f));
-        ImGui::TextUnformatted(name.c_str());
+        ImGui::TextUnformatted(tr(name.c_str()));
         drawTags(cw);
-        if (!dls.empty() && tags.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(cw - 8); ImGui::TextDisabled("%s", dls.c_str()); ImGui::PopTextWrapPos(); }
+        if (!dls.empty() && tags.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(cw - 8); ImGui::TextDisabled("%s", tr(dls.c_str())); ImGui::PopTextWrapPos(); }
         ImGui::EndChild();
     }
 }
@@ -783,11 +783,11 @@ void dabRadioTab(App& a) {
     {   // what does not fit goes on the next line (a narrow tab)
         char info[64]; snprintf(info, sizeof info, "%zu stations   ensemble id %04X", ens.services.size(), ens.eid);
         sameLineIf(ImGui::CalcTextSize(info).x, 12 * gUi);
-        ImGui::TextDisabled("%s", info);
+        ImGui::TextDisabled("%s", tr(info));
     }
     if (ens.utc) {
         time_t t = (time_t)ens.utc; struct tm m; dect2::gmTime(t, &m); char tb[64]; strftime(tb, sizeof tb, "broadcast time %a %d %b %Y %H:%M UTC", &m);
-        sameLineIf(ImGui::CalcTextSize(tb).x, 12 * gUi); ImGui::TextDisabled("%s", tb);
+        sameLineIf(ImGui::CalcTextSize(tb).x, 12 * gUi); ImGui::TextDisabled("%s", tr(tb));
     }
     {   // what the FIC says about the ensemble beyond its services: local time, alternative frequencies (FIG 0/21), the ensemble's own network (0/24)
         static DabFicInfo fic; static double ficAt = -10; static uint16_t ficEid = 0;
@@ -803,10 +803,10 @@ void dabRadioTab(App& a) {
             char b[64]; snprintf(b, sizeof b, "%s%s %.3f MHz", fr.empty() ? "" : "\n", f.rm <= 1 ? "DAB" : f.rm <= 9 && f.rm >= 8 ? "FM" : "other", k / 1000);
             if (nf++ < 24) fr += b;
         }
-        if (lt[0]) { sameLineIf(ImGui::CalcTextSize(lt).x, 12 * gUi); ImGui::TextDisabled("%s", lt); }
+        if (lt[0]) { sameLineIf(ImGui::CalcTextSize(lt).x, 12 * gUi); ImGui::TextDisabled("%s", tr(lt)); }
         if (nf) {
             char b[64]; snprintf(b, sizeof b, "%d alternative frequencies", nf);
-            sameLineIf(ImGui::CalcTextSize(b).x, 12 * gUi); ImGui::TextDisabled("%s", b);
+            sameLineIf(ImGui::CalcTextSize(b).x, 12 * gUi); ImGui::TextDisabled("%s", tr(b));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", fr.c_str(), nf > 24 ? "\n..." : "");
         }
     }
@@ -815,11 +815,11 @@ void dabRadioTab(App& a) {
     smart5DabCard(a);   // round-5 smart checks: ensemble change log, fault or reception (app/smart5)
     if (ImGui::BeginTable("dabtbl", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 34 * gUi);
-        ImGui::TableSetupColumn("Station");
-        ImGui::TableSetupColumn("Type");
-        ImGui::TableSetupColumn("Stream");
+        ImGui::TableSetupColumn(tr("Station"));
+        ImGui::TableSetupColumn(tr("Type"));
+        ImGui::TableSetupColumn(tr("Stream"));
         ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("0000").x + 8 * gUi);   // the 4 hex digits never wrap ("CE0/1")
-        ImGui::TableSetupColumn("Now", 0, 1.6f);   // the widest share: the programme text
+        ImGui::TableSetupColumn(tr("Now"), 0, 1.6f);   // the widest share: the programme text
         ImGui::TableHeadersRow();
         for (const auto& kv : ens.services) {
             const DabService& sv = kv.second;
@@ -844,7 +844,7 @@ void dabRadioTab(App& a) {
                 const std::string gd = dabSpiNowText(a, sv.sid);
                 const char* now = dp.empty() ? sv.dls.c_str() : dp.c_str();
                 ImGui::TextDisabled("%s", *now ? now : gd.empty() ? "-" : "");   // "-" rather than an empty cell before the first text arrives
-                if (!gd.empty()) ImGui::TextDisabled("%s", gd.c_str());   // from the programme guide (SPI)
+                if (!gd.empty()) ImGui::TextDisabled("%s", tr(gd.c_str()));   // from the programme guide (SPI)
             }
             ImGui::PopTextWrapPos();
         }
@@ -858,20 +858,20 @@ void dabEnsembleTab(App& a) {
     helpHint(tr("DAB receiver"), tr("DAB receiver, transmission mode I: null symbol and phase reference sync, DQPSK, fast information channel, EEP sub-channels, DAB+ superframes"));
     ImGui::Spacing();
     auto row = [&](const char* k, const char* fmt, auto... v) {   // a long value wraps under itself in a narrow tab
-        ImGui::TextDisabled("%s", k); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     row("frame sync", "%s", d.state == 2 ? "locked" : "searching");
-    row("phase reference", "correlation peak %.0f times the noise floor", d.cirPeak);
+    row(N_("phase reference"), N_("correlation peak %.0f times the noise floor"), d.cirPeak);
     row("carrier offset", "%+.1f Hz", d.cfoHz);
-    row("signal quality", "%.1f dB (DQPSK cluster scatter)", d.snrDb);
-    row("frames", "%llu (96 ms each)", (unsigned long long)d.frames);
-    row("fast information", "%llu blocks ok, %llu bad, %d of 12 ok in the last frame", (unsigned long long)d.fibOk, (unsigned long long)d.fibBad, d.ficRecentOk);
-    row("ensemble", "%s  (id %04X)", ens.label.c_str(), ens.eid);
+    row(N_("signal quality"), N_("%.1f dB (DQPSK cluster scatter)"), d.snrDb);
+    row("frames", N_("%llu (96 ms each)"), (unsigned long long)d.frames);
+    row(N_("fast information"), N_("%llu blocks ok, %llu bad, %d of 12 ok in the last frame"), (unsigned long long)d.fibOk, (unsigned long long)d.fibBad, d.ficRecentOk);
+    row(N_("ensemble"), "%s  (id %04X)", ens.label.c_str(), ens.eid);
     ImGui::Spacing();
     sectionHeader(Ic::Layers, "Sub-channels");
     if (ImGui::BeginTable("dsub", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn("Start (CU)"); ImGui::TableSetupColumn("Size (CU)"); ImGui::TableSetupColumn("Protection"); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn("Carries");
+        ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Start (CU)")); ImGui::TableSetupColumn(tr("Size (CU)")); ImGui::TableSetupColumn(tr("Protection")); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn(tr("Carries"));
         ImGui::TableHeadersRow();
         for (const auto& kv : ens.subs) {
             const DabSubchannel& s = kv.second;
@@ -883,7 +883,7 @@ void dabEnsembleTab(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%d", s.size);
             ImGui::TableNextColumn(); ImGui::Text(s.eep ? "EEP %d-%c" : "UEP %d", s.eep ? s.level + 1 : s.uepIndex, s.option ? 'B' : 'A');
             ImGui::TableNextColumn(); ImGui::Text("%d", s.bitrate);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(who.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(who.c_str()));
         }
         ImGui::EndTable();
     }
@@ -961,11 +961,11 @@ void dabScanTab(App& a) {
             dabSelectStation(a, -1, false);
         }
         ImGui::EndDisabled();
-        if (!run) { ImGui::SameLine(); ImGui::TextDisabled("start the receiver first"); }
+        if (!run) { ImGui::SameLine(); ImGui::TextDisabled(tr("start the receiver first")); }
     } else {
         if (iconButton(Ic::Stop, "Stop scan", IM_COL32(112, 48, 48, 255), IM_COL32(146, 62, 62, 255))) { s.running = false; dabTuneMhz(a, s.savedFreq); }   // back where it was (the radio too, not only the box)
         ImGui::SameLine(0, 12 * gUi);
-        ImGui::TextDisabled("channel %d of %d", std::max(0, s.idx) + 1, kNumDabCh);
+        ImGui::TextDisabled(tr("channel %d of %d"), std::max(0, s.idx) + 1, kNumDabCh);
         ImGui::ProgressBar((float)(std::max(0, s.idx)) / kNumDabCh, ImVec2(220, ImGui::GetFrameHeight() - 6));
     }
     ImGui::Spacing();
@@ -975,11 +975,11 @@ void dabScanTab(App& a) {
         const std::string now = resexp::stamp();
         for (const auto& r : s.results) if (r.found) t.add({now, resexp::num(r.mhz * 1e6, 0), "DAB", r.name, r.label, resexp::num(r.snr, 1), r.stations});
         resexp::saveButton(t, "dab", note, "svdab");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (ImGui::BeginTable("dscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
-        ImGui::TableSetupColumn("Ensemble"); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn("Stations");
+        ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
+        ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn(tr("Stations"));
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < s.results.size(); i++) {
             const auto& r = s.results[i];
@@ -999,7 +999,7 @@ void dabScanTab(App& a) {
         }
         ImGui::EndTable();
     }
-    if (!s.running && s.results.empty()) ImGui::TextDisabled("no scan yet");
+    if (!s.running && s.results.empty()) ImGui::TextDisabled(tr("no scan yet"));
 }
 
 // The scan state machine, called every frame
@@ -1088,7 +1088,7 @@ void dabJournalineTab(App& a) {
         ImGui::PopID();
         shown++;
     }
-    if (!shown) { ImGui::TextDisabled("No service of this ensemble has a Journaline component that can be decoded yet."); return; }
+    if (!shown) { ImGui::TextDisabled(tr("No service of this ensemble has a Journaline component that can be decoded yet.")); return; }
     if (have) {
         auto it = ens.services.find(chosen);
         if (it != ens.services.end() && a.engine.dabSelected() >= 0) { ImGui::Separator(); journalineView("dabjl", a.engine.dabJournaline(), jv, it->second.jlEntry); }

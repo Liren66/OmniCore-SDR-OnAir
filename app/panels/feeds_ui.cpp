@@ -98,7 +98,7 @@ template <class F> void settingsExpander(const char* id, F body) {
 // one line of counters / last result under a row
 void resultLine(const std::string& text, const std::string& err) {
     ImGui::Indent();
-    if (!text.empty()) ImGui::TextDisabled("%s", text.c_str());
+    if (!text.empty()) ImGui::TextDisabled("%s", tr(text.c_str()));
     if (!err.empty()) ImGui::TextColored(pal::badRed(), "%s", err.c_str());
     ImGui::Unindent();
 }

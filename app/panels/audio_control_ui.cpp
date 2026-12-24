@@ -125,7 +125,7 @@ bool slider(const char* id, float& v, float lo, float hi, const char* fmt, float
 }
 bool sw(const char* label, bool& v, const char* tip = nullptr) {
     const bool c = ImGui::Checkbox(label, &v);
-    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     return c;
 }
 bool combo(const char* id, int& v, const char* const* names, int n, float w = 110) {

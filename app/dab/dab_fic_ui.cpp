@@ -77,7 +77,7 @@ void dabFicTab(App& a) {
     const DabFicAnalysis& fic = v.a;
 
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Everything the fast information channel (FIC) carries, decoded FIG by FIG (EN 300 401 clause 5.2 and 8, TS 101 756).");
+    ImGui::TextDisabled(tr("Everything the fast information channel (FIC) carries, decoded FIG by FIG (EN 300 401 clause 5.2 and 8, TS 101 756)."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
 
@@ -87,7 +87,7 @@ void dabFicTab(App& a) {
         const double fill = fic.fibCount ? (double)fic.fillBytes / ((double)fic.fibCount * 30.0) * 100.0 : 0.0;
         sectionHeader(Ic::Gauge, "Fast information channel");
         ImGui::PushFont(a.mono, 0);
-        ImGui::Text("%llu frames   %llu blocks ok, %llu bad (%.1f %% bad)   %.0f %% of the capacity used", (unsigned long long)fic.frames, (unsigned long long)fic.fibOk,
+        ImGui::Text(tr("%llu frames   %llu blocks ok, %llu bad (%.1f %% bad)   %.0f %% of the capacity used"), (unsigned long long)fic.frames, (unsigned long long)fic.fibOk,
                     (unsigned long long)fic.fibBad, fibs > 0 ? 100.0 * (double)fic.fibBad / fibs : 0.0, fill);
         ImGui::PopFont();
         // the 12 FIBs of the last frame: bytes used of the 30 each carries
@@ -102,15 +102,15 @@ void dabFicTab(App& a) {
             else dl->AddRectFilled(ImVec2(x, p.y + h * (1.f - (float)u / 30.f)), ImVec2(x + cw, p.y + h), ImGui::GetColorU32(pal::accent()));
         }
         ImGui::Dummy(ImVec2(12 * (cw + 3 * gUi), h + 2 * gUi));
-        ImGui::TextDisabled("last frame: bytes used in each of its 12 blocks of 30 (red = bad CRC)");
+        ImGui::TextDisabled(tr("last frame: bytes used in each of its 12 blocks of 30 (red = bad CRC)"));
     }
     ImGui::Spacing();
 
     if (ImGui::Button(v.pause ? "Resume" : "Pause")) v.pause = !v.pause;
     ImGui::SameLine();
-    if (ImGui::Button("Copy as text")) ImGui::SetClipboardText(dabFicText(fic).c_str());
+    if (ImGui::Button(tr("Copy as text"))) ImGui::SetClipboardText(dabFicText(fic).c_str());
     ImGui::SameLine();
-    ImGui::Checkbox("Only FIGs with errors", &v.errorsOnly);
+    ImGui::Checkbox(tr("Only FIGs with errors"), &v.errorsOnly);
     ImGui::Spacing();
 
     if (fic.figs.empty()) { ImGui::TextDisabled(a.rx.dab.state == 2 ? "waiting for the first FIGs" : "no signal: nothing in the FIC yet"); return; }
@@ -120,8 +120,8 @@ void dabFicTab(App& a) {
         uint64_t total = 0;
         for (const DabFicStat& s : fic.stats) total += s.bytes;
         if (ImGui::BeginTable("ficstat", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("FIG", ImGuiTableColumnFlags_WidthFixed, 56 * gUi); ImGui::TableSetupColumn("Content");
-            ImGui::TableSetupColumn("Received"); ImGui::TableSetupColumn("Bytes"); ImGui::TableSetupColumn("Share");
+            ImGui::TableSetupColumn("FIG", ImGuiTableColumnFlags_WidthFixed, 56 * gUi); ImGui::TableSetupColumn(tr("Content"));
+            ImGui::TableSetupColumn(tr("Received")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Share"));
             ImGui::TableHeadersRow();
             for (const DabFicStat& s : fic.stats) {
                 ImGui::TableNextRow();

@@ -50,24 +50,24 @@ void constellation(const dect2::KappTelemetry& t) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAPP is amateur packet data 100 kHz wide: bursts of LDPC blocks from BPSK 1/4 to 1024-QAM 5/6, each block with its own CRC, "
+    ImGui::TextDisabled(tr("KAPP is amateur packet data 100 kHz wide: bursts of LDPC blocks from BPSK 1/4 to 1024-QAM 5/6, each block with its own CRC, "
                         "and a message is rebuilt block by block (selective repeat). This receiver only listens: it sends no acknowledgement, so a sender that waits for "
                         "ACKs cannot finish through it; a one-way sender repeats the message instead (the OnAir SDR transmitter does). A message has no check of its own beyond the block CRCs. "
-                        "To transmit, switch to TX and pick KAPP.");
+                        "To transmit, switch to TX and pick KAPP."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
 
     const dect2::KappTelemetry& t = a.rx.kapp;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[200];
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 1 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", stateName(t.state));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear##kapp")) a.engine.kapp().clearPackets();
+    if (ImGui::SmallButton(tr("Clear##kapp"))) a.engine.kapp().clearPackets();
     ImGui::Spacing();
     row("profile", t.profile >= 0 && t.profile < 9 ? kProfileNames[t.profile] : "none yet");
     snprintf(b, sizeof b, "%.1f dB", (double)t.snrDb);
@@ -86,7 +86,7 @@ void tab(App& a) {
     snprintf(b, sizeof b, "%llu complete, %llu repeats ignored, %llu bytes", (unsigned long long)t.messages, (unsigned long long)t.repeats, (unsigned long long)t.bytesDelivered);
     row("messages", b);
     snprintf(b, sizeof b, "%u bytes of %u incomplete", (unsigned)t.partialBytes, (unsigned)t.partialMessages);
-    row("in progress", b);
+    row(N_("in progress"), b);
 
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Bursts per profile");
@@ -114,14 +114,14 @@ void tab(App& a) {
             x.add({clock(p.atSec), p.callsign, std::to_string(p.bytes), std::to_string(p.profile), resexp::num(p.snrDb, 1),
                    p.binary ? "(binary data) " + p.preview : p.preview}, p.atSec);
         resexp::saveButton(x, "kapp_packets", saveNote, "svkapp");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (ImGui::BeginTable("kappPackets", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("time", ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
-        ImGui::TableSetupColumn("from", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
-        ImGui::TableSetupColumn("bytes", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
+        ImGui::TableSetupColumn(tr("time"), ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
+        ImGui::TableSetupColumn(tr("from"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
+        ImGui::TableSetupColumn(tr("bytes"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("profile / Es/N0", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-        ImGui::TableSetupColumn("content");
+        ImGui::TableSetupColumn(tr("content"));
         ImGui::TableHeadersRow();
         for (const dect2::KappPacket& p : t.packets) {
             ImGui::TableNextRow();
@@ -130,7 +130,7 @@ void tab(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%u", (unsigned)p.bytes);
             ImGui::TableNextColumn(); ImGui::Text("%d / %.1f dB", p.profile, (double)p.snrDb);
             ImGui::TableNextColumn();
-            if (p.binary) ImGui::TextDisabled("(binary data) %s", p.preview.c_str());
+            if (p.binary) ImGui::TextDisabled(tr("(binary data) %s"), p.preview.c_str());
             else ImGui::TextWrapped("%s", p.preview.c_str());
         }
         ImGui::EndTable();
@@ -175,17 +175,17 @@ void kappPanel(TxUi& s, bool running) {
                               "Empty callsign sends the demo identity ONAIR; an empty message sends a short demo text. OnAir SDR sets no limit on the frequency or the power.");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (7 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 7);
+    if (ImGui::InputText(tr("Callsign (7 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 7);
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 160 * gUi));
-    ImGui::InputText("Message (text)", s.text, sizeof s.text);
+    ImGui::InputText(tr("Message (text)"), s.text, sizeof s.text);
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 260 * gUi));
-    ImGui::InputText("File (sent instead of the text)", s.kappFile, sizeof s.kappFile);
+    ImGui::InputText(tr("File (sent instead of the text)"), s.kappFile, sizeof s.kappFile);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kappfile")) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kappFile, sizeof s.kappFile, "%s", f.c_str()); }
+    if (ImGui::Button(tr("Browse...##kappfile"))) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kappFile, sizeof s.kappFile, "%s", f.c_str()); }
     ImGui::SameLine();
-    if (ImGui::Button("Clear##kappfile")) s.kappFile[0] = 0;
+    if (ImGui::Button(tr("Clear##kappfile"))) s.kappFile[0] = 0;
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::BeginCombo("Profile", kProfileNames[std::max(0, std::min(8, s.kappProfile))])) {
+    if (ImGui::BeginCombo(tr("Profile"), kProfileNames[std::max(0, std::min(8, s.kappProfile))])) {
         for (int i = 0; i < 9; i++) {
             char lab[96];
             snprintf(lab, sizeof lab, "%s   (needs about %+.1f dB Es/N0)", kProfileNames[i], (double)dect2::kapp::kProfiles[(size_t)i].needEsN0Db);
@@ -195,7 +195,7 @@ void kappPanel(TxUi& s, bool running) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The profile is fixed for the whole transmission: with no return link there is nothing to step it by. A low profile reaches further, a high one is faster.");
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::SliderInt("Passes", &s.kappPasses, 1, 9);
+    ImGui::SliderInt(tr("Passes"), &s.kappPasses, 1, 9);
     ImGui::EndDisabled();
 
     size_t bytes = strlen(s.text);
@@ -207,7 +207,7 @@ void kappPanel(TxUi& s, bool running) {
     }
     if (bytes == 0) bytes = 75;   // the demo text
     const double sec = dect2::kappAirtimeSeconds(bytes, s.kappProfile, s.kappPasses);
-    ImGui::TextDisabled("%zu bytes, about %d:%02d of airtime for %d pass%s (an estimate)", bytes, (int)sec / 60, (int)sec % 60, s.kappPasses, s.kappPasses == 1 ? "" : "es");
+    ImGui::TextDisabled(tr("%zu bytes, about %d:%02d of airtime for %d pass%s (an estimate)"), bytes, (int)sec / 60, (int)sec % 60, s.kappPasses, s.kappPasses == 1 ? "" : "es");
     if (bytes > ((size_t)1 << 23)) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), "%s", "A KAPP message is at most 8 MiB.");
 
     char sig[900];

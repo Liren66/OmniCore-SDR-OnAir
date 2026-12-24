@@ -8,9 +8,10 @@
 // bytes), companded sound (Part 3: 14/10-bit near-instantaneous law, first-level protection, scale factors in the parity bits), the service
 // identification channel (Part 5: data groups with Hamming-coded headers, CRC packet suffix, commands and parameters) and the modulation
 // (Part 7A: 13.5 MHz/V, linear pre-emphasis, 25 Hz energy dispersal).
-// D-MAC is not in that document: its burst (206 bits at 20.25 Mbit/s, one bit per clock period, two 99-bit subframes) is laid out here by
-// analogy with D2-MAC and is not checked against EBU Tech. 3258. The energy dispersal generator's initialisation word is not given in the
-// copy of the specification read here (all ones is used), nor is the exact W1 / W2 pattern at the frame boundary (Table 1).
+// What that document leaves open follows hacktv (src/mac.c, Copyright 2022 Philip Heron, GPL v3 or later), whose signal the receivers of the
+// time accept: D-MAC's burst (206 bits at 20.25 Mbit/s: a run-in bit, the line sync word, two 99-bit subframes, a spare bit) and its line 625
+// (every other bit is energy dispersal), the pattern of W1 and W2 at the frame boundary, the start of the energy dispersal generator, the byte
+// order of the checksums and of the access coordinates, the sound formats besides the companded one, their addresses and interpretation blocks.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -31,13 +32,16 @@ enum Variant { kD2 = 0, kD = 1 };
 const char* variantName(int v);           // "D2-MAC", "D-MAC"
 
 // The data burst: bits per line (with the 6-bit line sync word), bits of line 625, and where bit i (1 based) sits: the sample number relative to
-// sample 1296 of the previous line (= 0). D2: even samples, the first bit on sample 1294 of the previous line; D: every sample from 1291.
+// sample 1296 of the previous line (= 0). D2: even samples, the first bit on sample 1294 of the previous line; D: every sample from 1296 on.
+// The line sync word starts at bit lswBit1(v): D-MAC sends a run-in bit before it. The packet data (the FSD of line 625) follow it.
 inline int burstBits(int v) { return v == kD ? 206 : 105; }
 inline int line625Bits(int v) { return v == kD ? 1296 : 648; }
 inline int bitSpacing(int v) { return v == kD ? 1 : 2; }
-inline int bitSample(int v, int bit) { return v == kD ? bit - 6 : 2 * bit - 4; }
+inline int bitSample(int v, int bit) { return v == kD ? bit - 1 : 2 * bit - 4; }
+inline int lswBit1(int v) { return v == kD ? 2 : 1; }
+inline int dataBit1(int v) { return lswBit1(v) + 6; }
 inline int subframes(int v) { return v == kD ? 2 : 1; }
-constexpr int kSubframeBits = 99;          // per line and subframe: bits 7..105 (and 106..204 in D-MAC)
+constexpr int kSubframeBits = 99;          // per line and subframe: bits 7..105 (8..106 and 107..205 in D-MAC)
 constexpr int kPacketBits = 751, kPacketsPerFrame = 82, kPacketBytes = 91;
 constexpr int kDataLines = 623;            // lines 1..623 carry the packet multiplex
 
@@ -72,7 +76,9 @@ Iir1 j17De(double fs);
 // ---- synchronisation words, transmission order
 constexpr uint8_t kLswW1 = 0x0B;           // 001011, the first transmitted bit is the MSB of these 6 bits; W2 = ~W1
 int lswBit(bool w1, int i);                // bit i (0..5) of W1 or W2
-// the 96-bit frame synchronising sequence of line 625 (clock run-in 55555555, FSW 65AEF3153F41C246), MSB first; inverted on odd frames
+// whether line `line` of the frame with counter `fcnt` carries W1: they alternate from line to line, but for lines 623 and 624, which are swapped
+inline bool lswIsW1(int fcnt, int line) { return (((fcnt + line) & 1) != 0) != (line == 623 || line == 624); }
+// the 96-bit frame synchronising sequence of line 625 (clock run-in 55555555, FSW 65AEF3153F41C246), MSB first; inverted when the frame counter is even
 int fsdBit(int i);                         // i = 0..95
 constexpr uint32_t kClampMarker = 0xEAF3927Fu;   // line 624 (MSB first)
 
@@ -86,7 +92,7 @@ int bchDecode(uint8_t* cw, int n);                           // corrects one err
 // Hamming 8/4 (Part 3 Table 4): nibble -> byte (b1 transmitted first = bit 0), and back (-1: two errors)
 uint8_t ham84(int nibble);
 int unham84(uint8_t byte);
-// CRC x^16 + x^12 + x^5 + 1 over bytes sent LSB first (the packet and data group suffixes)
+// CRC x^16 + x^12 + x^5 + 1 over bytes sent LSB first (the packet and data group suffixes); sent low byte first, so its highest power leads
 uint16_t crc16(const uint8_t* bytes, size_t n);
 // bit interleaving of a 751-bit packet (Part 1 3.6): transmitted position t carries packet bit perm[t]
 const std::vector<int>& interleave();
@@ -110,11 +116,31 @@ void packetBits(const Packet& p, uint8_t out[kPacketBits]);           // header 
 // de-interleave and decode; returns the Golay corrections (0..3) of the header
 int parsePacket(const uint8_t in[kPacketBits], Packet& p);
 
-// ---- sound: companded (14/10) first-level protection, 64 samples in a 90-byte block (Part 3 6.2, Fig. 4b)
+// ---- sound (Part 3 clause 6): blocks of 64 samples (36 for linear sound with second-level protection), the two channels in turn or one channel
 constexpr uint8_t kPtBc1 = 0xC7, kPtBc2 = 0xF8, kPtBi1 = 0x00, kPtBi2 = 0x3F;   // packet type byte (sound / SI CRC: F8 first packet, C7 next)
-void soundEncode(const int16_t* x14, bool stereo, uint8_t block[90]);        // x14: 64 samples, -8192 .. 8191
-// returns the samples with a parity error (concealed by repeating the previous sample)
-int soundDecode(const uint8_t block[90], bool stereo, int16_t* x14, int range[2] = nullptr);
+struct SoundFormat {
+    bool stereo = false;
+    bool high = true;      // 32 kHz sampling, 15 kHz sound; false: 16 kHz, 7 kHz
+    bool level2 = false;   // second-level protection: each sample's upper bits in a code that corrects one error; false: a parity bit
+    bool linear = false;   // 14 bits; false: 14 companded to 10
+    int rateHz() const { return high ? 32000 : 16000; }
+    int channels() const { return stereo ? 2 : 1; }
+    int samples() const { return linear && level2 ? 36 : 64; }        // of a block
+    int blockBytes() const { return linear != level2 ? 120 : 90; }    // 120: three blocks in four packets, the first starts in the packet with continuity index 0
+    double packetsPerSec() const { return (double)rateHz() * channels() / samples() * blockBytes() / 90.0; }
+    // the packet address the format is given on satellite (001, stereo, high quality, second level, linear, number 0..7), and what an address says
+    int address(int number = 0) const { return 0x80 | (stereo ? 0x40 : 0) | (high ? 0x20 : 0) | (level2 ? 0x10 : 0) | (linear ? 8 : 0) | (number & 7); }
+    static bool fromAddress(int address, SoundFormat& f);
+    bool fits() const { return packetsPerSec() < 1900; }   // in one subframe of 2050 packets a second, beside the service identification: all sixteen do, the largest with 1778
+    std::string text() const;   // "stereo, 32 kHz, companded, first-level protection"
+    bool operator==(const SoundFormat& o) const { return stereo == o.stereo && high == o.high && level2 == o.level2 && linear == o.linear; }
+};
+void soundEncode(const int16_t* x14, const SoundFormat& f, uint8_t* block);   // x14: samples() values, -8192 .. 8191; block: blockBytes()
+// returns the samples lost to errors (concealed by repeating the channel's previous sample); corrected: samples put right (second level)
+int soundDecode(const uint8_t* block, const SoundFormat& f, int16_t* x14, int range[2] = nullptr, int* corrected = nullptr);
+// the interpretation block (packet type BI1) that names the format, about three times a second
+void soundInterpretation(const SoundFormat& f, bool scrambled, uint8_t data[kPacketBytes]);
+bool soundInterpret(const uint8_t data[kPacketBytes], SoundFormat& f, bool& scrambled);
 
 // ---- service identification (packet address 0): data groups of commands
 struct SiParam { uint8_t pi = 0; std::vector<uint8_t> field; std::vector<SiParam> group; };   // group: a parameter group (PI 0x80)
@@ -131,6 +157,7 @@ public:
 private:
     std::vector<uint8_t> buf_;
     int want_ = 0, have_ = 0, tg_ = 0, last_ = 0, lastCi_ = -1;
+    size_t unit_ = 88;                 // bytes of the data group in a packet: 88 with a CRC, 45 in the Golay-coded form
 };
 // parameter field helpers
 std::string siText(const std::vector<uint8_t>& f, size_t from = 0);   // RDS / EBU Latin text (the ASCII part kept)
@@ -139,6 +166,11 @@ std::string siText(const std::vector<uint8_t>& f, size_t from = 0);   // RDS / E
 constexpr uint8_t kCiNetwork = 0x10, kCiTv = 0x90;
 constexpr uint8_t kPiNwo = 0x10, kPiNwname = 0x14, kPiListx = 0x18, kPiSref = 0x40, kPiPg = 0x80, kPiAccm = 0x88, kPiVconf = 0x90, kPiTvSound = 0xA4;
 constexpr uint8_t kCaEuroCrypt = 0x40;     // the CA system byte of EuroCrypt (Part 5 Annex 2)
+constexpr uint8_t kCaEuroCryptS = 0x20;    // EuroCrypt S
+constexpr int kTgNetwork = 0, kTgTv = 3;   // the data groups the network's and the TV service's commands are sent in
+inline int si16(const std::vector<uint8_t>& f, size_t i) { return f[i] | f[i + 1] << 8; }   // access coordinates and the like: low byte first
+inline void putSi16(std::vector<uint8_t>& f, int v) { f.push_back((uint8_t)v); f.push_back((uint8_t)(v >> 8)); }
+const char* languageName(int code);        // EBU language code (Tech. 3244): "English"; "" when unknown
 const char* caSystemName(int caByte);      // "EuroCrypt", "VideoGuard" (unverified code) or "conditional access"
 
 // ---- line 625: special data (after the 102-bit FSD)
@@ -160,6 +192,20 @@ std::string vsamText(const Sdf& s);
 void line625Encode(const Sdf& s, const Rdf rdf[5], uint8_t udt5, uint8_t out[546]);
 // returns the number of good blocks (SDF + RDF); sdfOk tells whether the SDF passed its BCH check
 int line625Decode(const uint8_t in[546], Sdf& s, Rdf rdf[5], bool& sdfOk);
+
+
+// ---- the clock: five bits of each line 625, a message of 25 frames (one second)
+uint8_t udtGroup(int64_t unixSec, int halfHours, int frame25);   // the group of frame 0..24: the chain code bit (sent first) and a digit
+class UdtDecoder {
+public:
+    bool push(uint8_t group5);      // true when a message is complete: utc and halfHours are new
+    void reset() { n_ = 0; }
+    int64_t utc = 0;                // Unix time (UTC) at the start of the message
+    int halfHours = 0;              // the local time's offset
+private:
+    uint8_t g_[25] = {};
+    int n_ = 0;
+};
 
 } // namespace mac
 } // namespace dect2

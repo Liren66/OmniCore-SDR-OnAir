@@ -10,7 +10,7 @@
 namespace dect2 {
 
 bool atvWssIsWide(int bits) { return bits >= 0 && (bits & 15) == kAtvWssFull169; }
-bool atvWssTextIsWide(const std::string& t) { return !t.empty() && t == atvWssAspectName(kAtvWssFull169); }
+bool atvWssTextIsWide(const std::string& t) { return !t.empty() && (t == atvWssAspectName(kAtvWssFull169) || t == kAtvPlusText); }
 
 double atvDisplayAspect(int mode, int wss) {
     if (mode == kAtvAspect43) return kAtvAspectValue43;
@@ -24,13 +24,13 @@ double atvDisplayAspect(int mode, const std::string& wssText) {
 }
 
 int atvTxFrame(int mode, double src) {
-    if (mode == kAtvAspect43) return kAtvAspect43;
-    if (mode == kAtvAspect169) return kAtvAspect169;
+    if (mode == kAtvAspect43 || mode == kAtvAspectCrop || mode == kAtvAspectSqueeze) return kAtvAspect43;
+    if (mode == kAtvAspect169 || mode == kAtvAspectPlus) return kAtvAspect169;
     return src >= 1.55 ? kAtvAspect169 : kAtvAspect43;   // 1.55 lies between 4:3 (1.33) and 16:9 (1.78)
 }
 int atvTxWss(int mode, int frame) {
     if (frame == kAtvAspect169) return kAtvWssFull169;
-    return mode == kAtvAspect43 ? kAtvWssFull43 : -1;
+    return mode != kAtvAspectAuto ? kAtvWssFull43 : -1;
 }
 
 AtvFit atvFitSource(double src, double frame) {
@@ -38,6 +38,14 @@ AtvFit atvFitSource(double src, double frame) {
     if (!(src > 0.1) || !(frame > 0.1) || std::fabs(src - frame) < 1e-3 * frame) return f;
     if (src > frame) { const double h = frame / src; f.y0 = 0.5 - 0.5 * h; f.y1 = 0.5 + 0.5 * h; }   // wider than the frame: bars above and below
     else { const double w = src / frame; f.x0 = 0.5 - 0.5 * w; f.x1 = 0.5 + 0.5 * w; }               // narrower: bars at the sides
+    return f;
+}
+
+AtvFit atvCropSource(double src, double frame) {
+    AtvFit f;
+    if (!(src > 0.1) || !(frame > 0.1) || std::fabs(src - frame) < 1e-3 * frame) return f;
+    if (src > frame) { const double w = src / frame; f.x0 = 0.5 - 0.5 * w; f.x1 = 0.5 + 0.5 * w; }
+    else { const double h = frame / src; f.y0 = 0.5 - 0.5 * h; f.y1 = 0.5 + 0.5 * h; }
     return f;
 }
 

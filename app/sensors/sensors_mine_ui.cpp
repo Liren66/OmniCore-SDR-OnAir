@@ -102,7 +102,7 @@ void sensorsMineView(const dect2::SensorsTelemetry& t) {
                 ImGui::SetNextItemWidth(90 * gUi); if (ImGui::InputText("##v", v, sizeof v, ImGuiInputTextFlags_EnterReturnsTrue)) { mk.vehicle = v; saveMarks(); gTyres.unmark(d.key); gFedUtc.erase(d.key); }
                 ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); if (ImGui::InputText("##p", p, sizeof p, ImGuiInputTextFlags_EnterReturnsTrue)) { mk.position = p; saveMarks(); gTyres.unmark(d.key); gFedUtc.erase(d.key); }
             } else ImGui::TextDisabled("%s", isTpms(d) ? "TPMS" : tr("meter"));
-            ImGui::TableNextColumn(); ImGui::TextDisabled("%lld s ago", (long long)(now - d.lastSeen));
+            ImGui::TableNextColumn(); ImGui::TextDisabled(tr("%lld s ago"), (long long)(now - d.lastSeen));
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -117,8 +117,8 @@ void sensorsMineView(const dect2::SensorsTelemetry& t) {
     for (const auto& [k, ty] : gTyres.tyres()) {
         if (!ty.readings) continue;
         const std::string name = ty.position.empty() ? ty.id : ty.position;
-        ImGui::Text("%s / %s: %.0f kPa (%.0f kPa at 20 C)", ty.vehicle.c_str(), name.c_str(), ty.lastKpa, ty.lastCorrKpa);
-        if (ty.hasTrend) { ImGui::SameLine(); ImGui::TextDisabled("%+.1f kPa/day over %.1f days", ty.kpaPerDay, ty.trendDays); }
+        ImGui::Text(tr("%s / %s: %.0f kPa (%.0f kPa at 20 C)"), ty.vehicle.c_str(), name.c_str(), ty.lastKpa, ty.lastCorrKpa);
+        if (ty.hasTrend) { ImGui::SameLine(); ImGui::TextDisabled(tr("%+.1f kPa/day over %.1f days"), ty.kpaPerDay, ty.trendDays); }
         if (!ty.text.empty()) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.25f, 1), "%s", ty.text.c_str());
     }
 }

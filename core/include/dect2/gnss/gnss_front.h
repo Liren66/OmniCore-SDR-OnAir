@@ -18,6 +18,8 @@ public:
     void reset();
     // n input samples (already DC-corrected and scaled)
     void process(const cf32* x, size_t n);
+    // n input samples passed by unread (nothing uses the band for now): the output numbering goes on, the buffer starts again empty after them
+    void skip(size_t n);
     // output samples are numbered from 0 since the start; buf holds [base, base + buf.size())
     int64_t base() const { return base_; }
     int64_t end() const { return base_ + (int64_t)buf_.size(); }

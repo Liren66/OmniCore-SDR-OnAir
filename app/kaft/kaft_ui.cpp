@@ -74,10 +74,10 @@ void ladder(const dect2::KaftTelemetry& t) {
 void tab(App& a) {
     loadFolder();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAFT is amateur file transfer in 200 kHz, 500 kHz or 1 MHz: ten profiles from BPSK 1/4 to 1024-QAM 9/10, frames of LDPC blocks each with a CRC-32, "
+    ImGui::TextDisabled(tr("KAFT is amateur file transfer in 200 kHz, 500 kHz or 1 MHz: ten profiles from BPSK 1/4 to 1024-QAM 9/10, frames of LDPC blocks each with a CRC-32, "
                         "a session (OPEN, data, FINISH) and a hash check of the whole file. This receiver only listens: it sends no reply, so a sender that waits for ACKs "
                         "cannot finish through it; the OnAir SDR transmitter sends one-way and repeats the file, so a late start or a lost block is made up on a later pass. "
-                        "A file is kept only when its hash matches. To transmit, switch to TX and pick KAFT.");
+                        "A file is kept only when its hash matches. To transmit, switch to TX and pick KAFT."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
 
@@ -86,25 +86,25 @@ void tab(App& a) {
     ImGui::SetNextItemWidth(std::max(200.f * gUi, ImGui::GetContentRegionAvail().x - 190 * gUi));
     ImGui::InputText("##kaftfolder", P.folder, sizeof P.folder);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kaftfolder")) { const std::string d = plat::openFolderDialog(); if (!d.empty()) snprintf(P.folder, sizeof P.folder, "%s", d.c_str()); }
+    if (ImGui::Button(tr("Browse...##kaftfolder"))) { const std::string d = plat::openFolderDialog(); if (!d.empty()) snprintf(P.folder, sizeof P.folder, "%s", d.c_str()); }
     if (!P.folder[0]) ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", "No folder chosen: a file that arrives is checked but not kept.");
     ImGui::Spacing();
 
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::KaftTelemetry& t = a.rx.kaft;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[220];
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 1 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", stateName(t.state));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear list##kaft")) a.engine.kaft().clearFiles();
+    if (ImGui::SmallButton(tr("Clear list##kaft"))) a.engine.kaft().clearFiles();
     ImGui::Spacing();
 
     ImGui::TextColored(pal::heading(), "%s", "Transfer");
-    row("session", sessionName(t.session));
+    row(N_("session"), sessionName(t.session));
     if (t.session != 0) {
         row("file", t.fileName.empty() ? "-" : t.fileName);
         row("from", t.peer.empty() ? "-" : t.peer);
@@ -115,30 +115,30 @@ void tab(App& a) {
         ImGui::ProgressBar(std::max(0.f, std::min(1.f, frac)), ImVec2(240 * gUi, 0), b);
         if (t.resumedBytes) {
             snprintf(b, sizeof b, "%s were already held from an earlier pass or session", size(t.resumedBytes).c_str());
-            row("resume", b);
+            row(N_("resume"), b);
         }
     }
     if (t.heldSessions) {
         snprintf(b, sizeof b, "%d unfinished transfer%s kept for a resume", t.heldSessions, t.heldSessions == 1 ? "" : "s");
-        row("held", b);
+        row(N_("held"), b);
     }
 
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Link");
-    row("width", t.width >= 0 && t.width < 3 ? kWidthNames[t.width] : "none yet");
+    row(N_("width"), t.width >= 0 && t.width < 3 ? kWidthNames[t.width] : "none yet");
     row("profile", t.profile >= 0 && t.profile < dect2::kaft::kNumProfiles ? dect2::kaft::kProfiles[t.profile].name : "none yet");
     snprintf(b, sizeof b, "%.1f dB", (double)t.esN0Db);
     row("Es/N0", t.width >= 0 ? b : "-");
     snprintf(b, sizeof b, "%+.0f Hz", (double)t.cfoHz);
     row("CFO", t.width >= 0 ? b : "-");
-    row("last sender", t.callsign.empty() ? "-" : t.callsign);
+    row(N_("last sender"), t.callsign.empty() ? "-" : t.callsign);
     snprintf(b, sizeof b, "%llu data, %llu control, %llu ACK; %llu with a failed block", (unsigned long long)t.framesData, (unsigned long long)t.framesCtrl,
              (unsigned long long)t.framesAck, (unsigned long long)t.framesBad);
     row("frames", b);
     snprintf(b, sizeof b, "%llu good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     row("blocks", b);
     snprintf(b, sizeof b, "%.1f kbit/s", t.throughputBps / 1000.0);
-    row("throughput", b);
+    row(N_("throughput"), b);
     ImGui::TextDisabled("%s", "profile ladder");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", "(green: the profile of the frames; yellow outline: the profile this receiver would ask for - no return link, so it is not sent)");
@@ -148,9 +148,9 @@ void tab(App& a) {
     ImGui::TextColored(pal::heading(), "%s", "Files received");
     if (t.files.empty()) { ImGui::TextDisabled("%s", "none yet"); return; }
     if (ImGui::BeginTable("kaftFiles", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("file");
-        ImGui::TableSetupColumn("size", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
-        ImGui::TableSetupColumn("status");
+        ImGui::TableSetupColumn(tr("file"));
+        ImGui::TableSetupColumn(tr("size"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
+        ImGui::TableSetupColumn(tr("status"));
         ImGui::TableHeadersRow();
         for (const dect2::KaftFile& f : t.files) {
             ImGui::TableNextRow();
@@ -214,15 +214,15 @@ void kaftPanel(TxUi& s, bool running) {
                               "OnAir SDR sets no limit on the frequency or the power.");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (6 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 6);
+    if (ImGui::InputText(tr("Callsign (6 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 6);
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 260 * gUi));
-    ImGui::InputText("File to send", s.kaftFile, sizeof s.kaftFile);
+    ImGui::InputText(tr("File to send"), s.kaftFile, sizeof s.kaftFile);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kaftfile")) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kaftFile, sizeof s.kaftFile, "%s", f.c_str()); }
+    if (ImGui::Button(tr("Browse...##kaftfile"))) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kaftFile, sizeof s.kaftFile, "%s", f.c_str()); }
     ImGui::SameLine();
-    if (ImGui::Button("Clear##kaftfile")) s.kaftFile[0] = 0;
+    if (ImGui::Button(tr("Clear##kaftfile"))) s.kaftFile[0] = 0;
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::BeginCombo("Width", kWidthNames[std::max(0, std::min(2, s.kaftWidth))])) {
+    if (ImGui::BeginCombo(tr("Width"), kWidthNames[std::max(0, std::min(2, s.kaftWidth))])) {
         for (int i = 2; i >= 0; i--) {
             char lab[96];
             snprintf(lab, sizeof lab, "%s   (needs a rate of at least %g Msps)", kWidthNames[i], dect2::kaftMinRateHz(i) / 1e6);
@@ -232,7 +232,7 @@ void kaftPanel(TxUi& s, bool running) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In a file the sample rate is chosen under Destination; with a radio it follows the radio. A wider channel is faster.");
     ImGui::SetNextItemWidth(260 * gUi);
-    if (ImGui::BeginCombo("Profile", dect2::kaft::kProfiles[std::max(0, std::min(dect2::kaft::kNumProfiles - 1, s.kaftProfile))].name)) {
+    if (ImGui::BeginCombo(tr("Profile"), dect2::kaft::kProfiles[std::max(0, std::min(dect2::kaft::kNumProfiles - 1, s.kaftProfile))].name)) {
         for (int i = 0; i < dect2::kaft::kNumProfiles; i++) {
             char lab[96];
             snprintf(lab, sizeof lab, "%s   (needs about %+.1f dB Es/N0)", dect2::kaft::kProfiles[i].name, dect2::kaft::kProfiles[i].reqEsN0Db);
@@ -242,7 +242,7 @@ void kaftPanel(TxUi& s, bool running) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Fixed for the whole transmission: with no return link there is nothing to step it by. The Es/N0 figures are the specification's estimates, not measurements of this build.");
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::SliderInt("Passes", &s.kaftPasses, 1, 9);
+    ImGui::SliderInt(tr("Passes"), &s.kaftPasses, 1, 9);
     ImGui::EndDisabled();
 
     size_t bytes = 0;
@@ -259,7 +259,7 @@ void kaftPanel(TxUi& s, bool running) {
     }
     if (!bad) {
         const double sec = dect2::kaftAirtimeSeconds(bytes, s.kaftProfile, s.kaftWidth, s.kaftPasses);
-        ImGui::TextDisabled("%.1f kB, about %d:%02d of airtime for %d pass%s (an estimate)", (double)bytes / 1024.0, (int)sec / 60, (int)sec % 60, s.kaftPasses, s.kaftPasses == 1 ? "" : "es");
+        ImGui::TextDisabled(tr("%.1f kB, about %d:%02d of airtime for %d pass%s (an estimate)"), (double)bytes / 1024.0, (int)sec / 60, (int)sec % 60, s.kaftPasses, s.kaftPasses == 1 ? "" : "es");
     }
 
     char sig[700];

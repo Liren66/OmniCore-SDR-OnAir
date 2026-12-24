@@ -41,8 +41,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 212; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.listen = plat::prefs().getB("atisListen", true);
 }
 
@@ -161,7 +161,7 @@ void converterView(App& a) {
     const std::string id = dect2::atis::idFromCallsign(S.csBuf, mid);
     ImGui::PushFont(a.mono, 0);
     if (id.empty()) ImGui::TextDisabled("%s", tr("two letters and four digits, for example PC8075"));
-    else ImGui::Text("ATIS %s  (%s)", id.c_str(), dect2::marine::midCountry(mid));
+    else ImGui::Text(tr("ATIS %s  (%s)"), id.c_str(), dect2::marine::midCountry(mid));
     ImGui::PopFont();
     ImGui::Spacing();
     ImGui::TextWrapped("%s", tr("ATIS number to call sign"));
@@ -202,9 +202,9 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::AtisTelemetry& t = a.rx.atis;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::atisSummary(t).c_str());
-    kv(tr("messages"), "%llu ok, %llu %s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("check failed"));
+    kv(tr("messages"), N_("%llu ok, %llu %s"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("check failed"));
     kv(tr("other DSC calls"), "%llu", (unsigned long long)t.otherCalls);
     kv(tr("carrier offset"), "%+.0f Hz", t.cfoHz);
     kv(tr("channel"), "%.1f dBFS, %.0f dB %s", t.levelDb, t.snrDb, tr("over the floor"));

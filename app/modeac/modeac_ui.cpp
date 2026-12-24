@@ -69,12 +69,12 @@ void codesTable(App& a, bool compact) {
     }
     if (!ImGui::BeginTable(compact ? "##mac" : "##macf", compact ? 4 : 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Squawk", ImGuiTableColumnFlags_WidthFixed, 56 * gUi);
+    ImGui::TableSetupColumn(tr("Squawk"), ImGuiTableColumnFlags_WidthFixed, 56 * gUi);
     const std::string hAlt = std::string("Alt ") + au::altUnit(S.units);
     ImGui::TableSetupColumn(hAlt.c_str(), ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 38 * gUi);
-    if (!compact) { ImGui::TableSetupColumn("Ident", ImGuiTableColumnFlags_WidthFixed, 44 * gUi); ImGui::TableSetupColumn("Replies"); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn("Age"); }
-    ImGui::TableSetupColumn("Aircraft", ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
+    ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 38 * gUi);
+    if (!compact) { ImGui::TableSetupColumn(tr("Ident"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi); ImGui::TableSetupColumn(tr("Replies")); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Age")); }
+    ImGui::TableSetupColumn(tr("Aircraft"), ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
     ImGui::TableHeadersRow();
     if (on) for (const auto& c : t.codes) {
         ImGui::TableNextRow();
@@ -109,13 +109,13 @@ void detailPane(App& a) {
         bool any = false;
         for (const auto& c : t.codes) if (c.icao == S.sel) {
             any = true;
-            ImGui::TextDisabled("Mode %s", kindName(c)); ImGui::SameLine(0, 6 * gUi);
+            ImGui::TextDisabled(tr("Mode %s"), kindName(c)); ImGui::SameLine(0, 6 * gUi);
             ImGui::PushFont(a.mono, 0);
-            if (c.kind == 2) ImGui::Text("%s  %u replies", altText(c).c_str(), c.count);
-            else ImGui::Text("%s  %u replies%s", dect2::modeac::squawkText(c.squawk).c_str(), c.count, c.spi ? "  SPI" : "");
+            if (c.kind == 2) ImGui::Text(tr("%s  %u replies"), altText(c).c_str(), c.count);
+            else ImGui::Text(tr("%s  %u replies%s"), dect2::modeac::squawkText(c.squawk).c_str(), c.count, c.spi ? "  SPI" : "");
             ImGui::PopFont();
         }
-        if (!any) ImGui::TextDisabled("no Mode A/C reply matched to it yet");
+        if (!any) ImGui::TextDisabled(tr("no Mode A/C reply matched to it yet"));
         ImGui::Separator();
     }
     AdsbView v(a);
@@ -139,22 +139,22 @@ void tab(App& a) {
 void list(App& a) {
     if (!mlive(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver to see the codes")); ImGui::PopTextWrapPos(); return; }
     if (resultsClearButton("modeac")) a.engine.modeac().clearResults();
-    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%u codes, %u matched to a Mode S aircraft", a.rx.modeac.codeCount, a.rx.modeac.matched); ImGui::PopTextWrapPos();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%u codes, %u matched to a Mode S aircraft"), a.rx.modeac.codeCount, a.rx.modeac.matched); ImGui::PopTextWrapPos();
     codesTable(a, true);
 }
 
 void receiver(App& a) {
     const ModeAcTelemetry& t = a.rx.modeac;
     if (!mlive(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 2 ? "receiving replies" : t.state == 1 ? "Mode S only, no replies" : "searching");
-    kv("replies", "%.1f / s, %llu accepted", (double)t.repliesPerSec, (unsigned long long)t.blocksOk);
-    kv("candidates", "%llu pairs, %llu failed the shape test", (unsigned long long)t.candidates, (unsigned long long)t.blocksBad);
-    kv("on Mode S", "%llu left out (a Mode S message was there)", (unsigned long long)t.masked);
-    kv("waiting", "%llu codes seen once", (unsigned long long)t.pending);
+    kv(N_("replies"), N_("%.1f / s, %llu accepted"), (double)t.repliesPerSec, (unsigned long long)t.blocksOk);
+    kv(N_("candidates"), N_("%llu pairs, %llu failed the shape test"), (unsigned long long)t.candidates, (unsigned long long)t.blocksBad);
+    kv(N_("on Mode S"), N_("%llu left out (a Mode S message was there)"), (unsigned long long)t.masked);
+    kv("waiting", N_("%llu codes seen once"), (unsigned long long)t.pending);
     kv("signal", "%.1f dBFS, noise %.1f dBFS, SNR %.1f dB", (double)t.levelDbfs, (double)t.noiseDbfs, (double)t.snrDb);
-    kv("codes", "%u (%u matched)", t.codeCount, t.matched);
-    kv("Mode S", "%llu messages, %u aircraft (%u with position)", (unsigned long long)t.modeSGood, t.adsb.aircraftCount, t.adsb.withPosition);
+    kv(N_("codes"), N_("%u (%u matched)"), t.codeCount, t.matched);
+    kv("Mode S", N_("%llu messages, %u aircraft (%u with position)"), (unsigned long long)t.modeSGood, t.adsb.aircraftCount, t.adsb.withPosition);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("Mode A is the squawk, Mode C the altitude in 100 ft steps. A reply does not say which of the two it is: a code shows as A/C until it can only be a squawk or is matched to a Mode S aircraft by its squawk or its altitude."));
@@ -195,8 +195,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -220,33 +220,33 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 void tuner(App& a, bool& retune) {
     double la, lo;
     receiverLocation(la, lo);    // loads the antenna position the ADS-B screen keeps
-    ImGui::TextDisabled("Band");
+    ImGui::TextDisabled(tr("Band"));
     ImGui::SetNextItemWidth(std::min(220 * gUi, ImGui::GetContentRegionAvail().x));
     const bool std1090 = std::fabs(a.freqMhz - 1090.0) < 0.001;
     if (ImGui::BeginCombo("##macband", std1090 ? "1090 MHz  Mode A/C / Mode S" : "custom frequency")) {
         if (ImGui::Selectable("1090 MHz  Mode A/C / Mode S", std1090)) { a.freqMhz = 1090.0; retune = true; }
         ImGui::EndCombo();
     }
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Antenna position (for the map)"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Antenna position (for the map)")); ImGui::PopTextWrapPos(); }
     positionFields(a);
 }
 
 void decoder(App& a, bool&) {
     static const char* names[] = {"1 reply", "2 replies", "3 replies"};
-    ImGui::TextDisabled("Show after"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Show after")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
     const int cur = std::max(1, std::min(3, M.confirm)) - 1;
     if (ImGui::BeginCombo("##macconf", names[cur])) {
         for (int i = 0; i < 3; i++) if (ImGui::Selectable(names[i], cur == i)) M.confirm = i + 1;
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A code goes into the table after this many replies with the same pattern. One reply lets in more false codes from garbled replies; three is the cleanest.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A code goes into the table after this many replies with the same pattern. One reply lets in more false codes from garbled replies; three is the cleanest."));
     (void)a;
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("simulated airspace"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("simulated airspace")); ImGui::PopTextWrapPos(); }
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int n = sc.modeOpt[0] == 0 ? 12 : sc.modeOpt[0];
     if (ImGui::SliderInt("##macn", &n, 1, 100, "%d aircraft")) { sc.modeOpt[0] = n; changed = true; }
@@ -255,13 +255,13 @@ void synth(App& a, bool& changed) {
     if (ImGui::SliderFloat("##macm", &mul, 0.2f, 10.f, "x%.1f replies", ImGuiSliderFlags_Logarithmic)) { sc.modeVal[0] = mul; changed = true; }
     flowNext();
     bool ms = sc.modeOpt[1] == 0;
-    if (ImGui::Checkbox("Mode S traffic", &ms)) { sc.modeOpt[1] = ms ? 0 : 1; changed = true; }
+    if (ImGui::Checkbox(tr("Mode S traffic"), &ms)) { sc.modeOpt[1] = ms ? 0 : 1; changed = true; }
     flowNext();
     bool emg = sc.modeOpt[3] == 1;
-    if (ImGui::Checkbox("squawk 7700", &emg)) { sc.modeOpt[3] = emg ? 1 : 0; changed = true; }
+    if (ImGui::Checkbox(tr("squawk 7700"), &emg)) { sc.modeOpt[3] = emg ? 1 : 0; changed = true; }
     flowNext();
     bool spi = sc.modeOpt[3] == 2;
-    if (ImGui::Checkbox("ident pulse", &spi)) { sc.modeOpt[3] = spi ? 2 : 0; changed = true; }
+    if (ImGui::Checkbox(tr("ident pulse"), &spi)) { sc.modeOpt[3] = spi ? 2 : 0; changed = true; }
 }
 
 void tick(App& a) {

@@ -420,6 +420,52 @@ std::vector<std::string> ac4SearchFolders() { LibState& s = S(); std::lock_guard
 // the decoder
 // ===================================================================================================================================
 
+Ac4Toc ac4Toc(const uint8_t* d, size_t n) {
+    Ac4Toc t;
+    if (!d) return t;
+    if (n >= 4 && d[0] == 0xAC && (d[1] == 0x40 || d[1] == 0x41)) {   // sync frame: a 16 bit size, or 0xFFFF and 24 bits
+        const size_t h = d[2] == 0xFF && d[3] == 0xFF ? 7 : 4;
+        if (n <= h) return t;
+        d += h; n -= h;
+    }
+    size_t pos = 0;
+    bool over = false;
+    auto bits = [&](int k) {
+        int v = 0;
+        for (; k > 0; k--, pos++) {
+            if (pos / 8 >= n) { over = true; return 0; }
+            v = v << 1 | (d[pos / 8] >> (7 - pos % 8) & 1);
+        }
+        return v;
+    };
+    t.bitstreamVersion = bits(2);
+    if (t.bitstreamVersion == 3)   // variable_bits(2)
+        for (int v = 0, i = 0; i < 8 && !over; i++) {
+            v += bits(2);
+            if (!bits(1)) { t.bitstreamVersion += v; break; }
+            v = (v + 1) << 2;
+        }
+    t.sequence = bits(10);
+    if (bits(1) && bits(3) > 0) bits(2);   // b_wait_frames, wait_frames, br_code
+    bits(1); bits(4);                      // fs_index, frame_rate_index
+    t.iframe = bits(1) != 0;
+    t.valid = !over;
+    return t;
+}
+
+Ac4StartGate::Do Ac4StartGate::next(const Ac4Toc& t) {
+    if (!t.valid) return Do::Skip;
+    // the counter runs 1..1020 and again from 1; 0 is used around splices. The same number twice is let through (an encoder that does not count)
+    const bool follows = running_ && (t.sequence == last_ + 1 || t.sequence == last_ || (last_ == 1020 && t.sequence <= 1));
+    last_ = t.sequence;
+    if (follows) return Do::Feed;
+    running_ = t.iframe;
+    if (!t.iframe) return Do::Skip;
+    const bool fresh = !used_;
+    used_ = true;
+    return fresh ? Do::Feed : Do::Restart;
+}
+
 struct Ac4Decoder::Impl {
     const Lib* L = nullptr;
     AVCodecContext* ctx = nullptr;
@@ -429,6 +475,8 @@ struct Ac4Decoder::Impl {
     void* a4 = nullptr;
     std::vector<float> a4buf;
     int wantCh = 0;
+    bool gated = false;         // FFmpeg's "ac4" decoder: frames go through the gate
+    Ac4StartGate gate;
     std::string err;
     int channels = 0, rate = 0;
 
@@ -486,6 +534,7 @@ bool Ac4Decoder::open() {
         name = s.decoderName;
     }
     p_->L = L;
+    p_->gated = name == "ac4";
     const AVCodec* c = L->find_decoder_by_name(name.c_str());
     if (!c) { p_->err = "the library has no AC-4 decoder"; return false; }
     p_->ctx = L->alloc_context3(c);
@@ -499,7 +548,7 @@ bool Ac4Decoder::open() {
 }
 
 void Ac4Decoder::flush() {
-    if (p_->ctx) p_->L->flush_buffers(p_->ctx);
+    if (p_->ctx) { p_->L->flush_buffers(p_->ctx); p_->gate.reset(); }
     if (p_->a4) { p_->A->close(p_->a4); p_->a4 = nullptr; p_->openA4(); }   // a new stream: the frames inside are dropped
 }
 
@@ -512,6 +561,16 @@ int Ac4Decoder::decode(const uint8_t* data, size_t size, std::vector<float>& pcm
     }
     if (!p_->ctx || !data || size == 0 || size > (1u << 24)) return -1;
     const Lib& L = *p_->L;
+    if (p_->gated) {
+        const Ac4StartGate::Do what = p_->gate.next(ac4Toc(data, size));
+        if (what == Ac4StartGate::Do::Skip) return 0;
+        if (what == Ac4StartGate::Do::Restart) {
+            const AVCodec* c = L.find_decoder_by_name("ac4");
+            L.free_context(&p_->ctx);
+            p_->ctx = c ? L.alloc_context3(c) : nullptr;
+            if (!p_->ctx || L.open2(p_->ctx, c, nullptr) < 0) { if (p_->ctx) L.free_context(&p_->ctx); p_->err = "the AC-4 decoder would not open again"; return -1; }
+        }
+    }
     L.packet_unref(p_->pkt);
     if (L.new_packet(p_->pkt, (int)size) < 0) return -1;
     memcpy(p_->pkt->data, data, size);

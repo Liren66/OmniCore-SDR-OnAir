@@ -66,21 +66,21 @@ void makePlan(const App& a) {
 
 void scanBar(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Bands");
+    ImGui::TextDisabled(tr("Bands"));
     const auto& list = dect2::nbiotBands();
     for (int i = 0; i < kMaxBands && i < (int)list.size(); i++) {
         flowNext(6 * gUi);
         char l[24]; snprintf(l, sizeof l, "B%d##nb%d", list[(size_t)i], i);
         ImGui::Checkbox(l, &S.bands[i]);
-        if (ImGui::IsItemHovered()) if (const dect2::LteBand* b = dect2::lteBandInfo(list[(size_t)i])) ImGui::SetTooltip("Band %d: %.0f - %.0f MHz (%s)", b->band, b->dlLowMhz, b->dlHighMhz, b->region);
+        if (ImGui::IsItemHovered()) if (const dect2::LteBand* b = dect2::lteBandInfo(list[(size_t)i])) ImGui::SetTooltip(tr("Band %d: %.0f - %.0f MHz (%s)"), b->band, b->dlLowMhz, b->dlHighMhz, b->region);
     }
     flowNext(10 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::Combo("NTN cycle##nbn", &S.ntn, "Auto\0On\0Off\0");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("IoT NTN cells (band 249, Iridium NTN Direct) send in one 8 ms window every 90 ms. Auto: used when the radio is tuned inside band 249 (1616 - 1626.5 MHz). Only the MIB-NB is read in this mode.");
+    ImGui::Combo(tr("NTN cycle##nbn"), &S.ntn, "Auto\0On\0Off\0");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("IoT NTN cells (band 249, Iridium NTN Direct) send in one 8 ms window every 90 ms. Auto: used when the radio is tuned inside band 249 (1616 - 1626.5 MHz). Only the MIB-NB is read in this mode."));
     flowNext(10 * gUi);
-    ImGui::Checkbox("Custom##nbc", &S.custom);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also scan a range of your own, start and end in MHz, on the 100 kHz raster");
+    ImGui::Checkbox(tr("Custom##nbc"), &S.custom);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also scan a range of your own, start and end in MHz, on the 100 kHz raster"));
     if (S.custom) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("##nblo", &S.customLo, 0, 0, "%.1f");
         ImGui::SameLine(); ImGui::TextUnformatted("-"); ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("MHz##nbhi", &S.customHi, 0, 0, "%.1f");
@@ -89,13 +89,13 @@ void scanBar(App& a) {
     flowNext(10 * gUi);
     if (!S.scanning) {
         if (runningButton(a, tr("Scan"), true)) { makePlan(a); S.step = 0; S.stepAt = 0; S.scanning = !S.plan.empty(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step the radio over the chosen bands; every 100 kHz raster point in each step is searched for an NB-IoT carrier. Receive only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step the radio over the chosen bands; every 100 kHz raster point in each step is searched for an NB-IoT carrier. Receive only."));
     } else {
-        if (ImGui::SmallButton("Stop scan")) S.scanning = false;
+        if (ImGui::SmallButton(tr("Stop scan"))) S.scanning = false;
         ImGui::SameLine(); ImGui::TextDisabled("%zu / %zu", S.step + 1, S.plan.size());
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear") && live(a)) a.engine.nbiot().clearCells();
+    if (ImGui::SmallButton(tr("Clear")) && live(a)) a.engine.nbiot().clearCells();
     flowNext(10 * gUi);
     {
         static std::string note;
@@ -106,7 +106,7 @@ void scanBar(App& a) {
                    c.hasMib ? dect2::nbiotModeName(c.mode) : "", c.hasSib1 ? std::to_string(c.enb) : "", c.hasSib1 ? std::to_string(c.sector) : "", c.hasSib1 ? std::to_string(c.tac) : "",
                    resexp::num(c.levelDb, 1), resexp::num(c.snrDb, 1)});
         resexp::saveButton(t, "nbiot", note, "svnbiot");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowEnd();
 }
@@ -127,12 +127,12 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[96]; snprintf(l, sizeof l, "%s##nc%zu", wide ? opText(c).c_str() : (c.hasSib1 && !c.plmns.empty() ? c.plmns[0].c_str() : "-"), i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %.1f MHz, TAC %u, SNR %.1f dB, seen %s ago", opText(c).c_str(), c.freqHz / 1e6, c.tac, c.snrDb, ago(c.lastWall).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %.1f MHz, TAC %u, SNR %.1f dB, seen %s ago"), opText(c).c_str(), c.freqHz / 1e6, c.tac, c.snrDb, ago(c.lastWall).c_str());
         ImGui::TableNextColumn(); if (c.band) ImGui::Text("B%d", c.band); else ImGui::TextDisabled("?");
         ImGui::TableNextColumn(); if (c.earfcn >= 0) ImGui::Text("%d", c.earfcn); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.1f", c.freqHz / 1e6); }
         ImGui::TableNextColumn(); ImGui::Text("%d", c.pci);
-        ImGui::TableNextColumn(); if (c.hasMib) ImGui::TextUnformatted(dect2::nbiotModeName(c.mode)); else ImGui::TextDisabled("sync only");
+        ImGui::TableNextColumn(); if (c.hasMib) ImGui::TextUnformatted(dect2::nbiotModeName(c.mode)); else ImGui::TextDisabled(tr("sync only"));
         ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u/%d", c.enb, c.sector); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); if (c.hasSib1) ImGui::Text("%u", c.tac); else ImGui::TextDisabled("-"); }
         ImGui::TableNextColumn(); ImGui::Text("%.0f", c.levelDb);
@@ -140,38 +140,38 @@ void cellTable(App& a) {
         if (wide) { ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(c.lastWall).c_str()); }
     }
     ImGui::EndTable();
-    if (t.cells.empty()) ImGui::TextDisabled("no NB-IoT carrier found yet: it takes a second or more per block; tune to a band with NB-IoT or press Scan");
+    if (t.cells.empty()) ImGui::TextDisabled(tr("no NB-IoT carrier found yet: it takes a second or more per block; tune to a band with NB-IoT or press Scan"));
 }
 
 void detail(App& a) {
     const dect2::NbiotTelemetry& t = a.rx.nbiot;
-    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a cell for its details"); return; }
+    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled(tr("select a cell for its details")); return; }
     const dect2::NbCell& c = t.cells[(size_t)S.sel];
     auto row = [&](const char* k, const char* fmt, ...) {
-        ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
         char b[512];
-        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-    if (c.ntn) row("cycle", "%s", dect2::nbiotCellModeText(c).c_str());
-    row("cell", "PCI %d at %.1f MHz%s, %+.1f kHz from the raster", c.pci, c.freqHz / 1e6, c.earfcn >= 0 ? (" (EARFCN " + std::to_string(c.earfcn) + ")").c_str() : "", c.offsetKhz);
-    if (c.hasMib) row("operating mode", "%s, %d NRS port%s, SFN %d, SIB1 schedule %d, value tag %d%s", dect2::nbiotModeName(c.mode), c.ports, c.ports == 1 ? "" : "s", c.sfn, c.sched, c.valueTag, c.ab ? ", access barring on" : "");
-    else row("operating mode", "not read yet (the MIB-NB takes about 640 ms of a clear signal)");
+    if (c.ntn) row(N_("cycle"), "%s", dect2::nbiotCellModeText(c).c_str());
+    row(N_("cell"), N_("PCI %d at %.1f MHz%s, %+.1f kHz from the raster"), c.pci, c.freqHz / 1e6, c.earfcn >= 0 ? (" (EARFCN " + std::to_string(c.earfcn) + ")").c_str() : "", c.offsetKhz);
+    if (c.hasMib) row(N_("operating mode"), N_("%s, %d NRS port%s, SFN %d, SIB1 schedule %d, value tag %d%s"), dect2::nbiotModeName(c.mode), c.ports, c.ports == 1 ? "" : "s", c.sfn, c.sched, c.valueTag, c.ab ? ", access barring on" : "");
+    else row("operating mode", N_("not read yet (the MIB-NB takes about 640 ms of a clear signal)"));
     if (c.hasSib1) {
         std::string pl;
         for (const auto& p : c.plmns) pl += (pl.empty() ? "" : ", ") + p;
-        row("operator", "%s %s", pl.c_str(), c.op.c_str());
-        row("area / cell", "TAC %u, cell identity %u (eNB %u, sector %d)", c.tac, c.cellId, c.enb, c.sector);
-        row("access", "%s%s, band %d, q-RxLevMin %d dBm%s", c.barred ? "barred" : "not barred", c.reservedOp ? ", reserved for operator use" : "", c.band, c.qRxLevMinDbm,
+        row(N_("operator"), "%s %s", pl.c_str(), c.op.c_str());
+        row(N_("area / cell"), N_("TAC %u, cell identity %u (eNB %u, sector %d)"), c.tac, c.cellId, c.enb, c.sector);
+        row(N_("access"), N_("%s%s, band %d, q-RxLevMin %d dBm%s"), c.barred ? "barred" : "not barred", c.reservedOp ? ", reserved for operator use" : "", c.band, c.qRxLevMinDbm,
             c.pMaxDbm > -99 ? (", p-Max " + std::to_string(c.pMaxDbm) + " dBm").c_str() : "");
-    } else if (c.ntn) row("operator", "SIB1 not read in NTN mode");
-    else row("operator", "not read yet (SIB1-NB repeats over 2.56 s)");
-    row("signal", "level %.1f dBFS, SNR %.1f dB, offset %+.1f kHz, clock %+.1f ppm, detection %.1f", c.levelDb, c.snrDb, c.cfoHz / 1e3, c.clockPpm, c.npssScore);
+    } else if (c.ntn) row("operator", N_("SIB1 not read in NTN mode"));
+    else row("operator", N_("not read yet (SIB1-NB repeats over 2.56 s)"));
+    row("signal", N_("level %.1f dBFS, SNR %.1f dB, offset %+.1f kHz, clock %+.1f ppm, detection %.1f"), c.levelDb, c.snrDb, c.cfoHz / 1e3, c.clockPpm, c.npssScore);
 }
 
 void logView(App& a) {
     for (const auto& e : a.rx.nbiot.events) ImGui::TextUnformatted(e.text.c_str());
-    if (a.rx.nbiot.events.empty()) ImGui::TextDisabled("nothing yet");
+    if (a.rx.nbiot.events.empty()) ImGui::TextDisabled(tr("nothing yet"));
 }
 
 void tick(App& a) {
@@ -195,8 +195,8 @@ void tab(App& a) {
     a.engine.nbiot().setNtnMode(S.ntn);
     scanBar(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the public information every NB-IoT cell broadcasts to all devices (cell id, operating mode, operator, band). Nothing addressed to a device "
-                        "is decoded: no paging, no data, no device identities. Receiving broadcasts is legal in most places, but laws differ: check the rules where you live.");
+    ImGui::TextDisabled(tr("Receive only: the public information every NB-IoT cell broadcasts to all devices (cell id, operating mode, operator, band). Nothing addressed to a device "
+                        "is decoded: no paging, no data, no device identities. Receiving broadcasts is legal in most places, but laws differ: check the rules where you live."));
     ImGui::PopTextWrapPos();
     subNav("nbv", S.view, {"Cells", "Log"});
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to find the NB-IoT cells around you"); return; }
@@ -211,20 +211,20 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     for (const auto& c : a.rx.nbiot.cells) ImGui::Text("%-14s PCI %3d %.0f", opText(c).c_str(), c.pci, c.levelDb);
-    if (a.rx.nbiot.cells.empty()) ImGui::TextDisabled("none yet");
+    if (a.rx.nbiot.cells.empty()) ImGui::TextDisabled(tr("none yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NbiotTelemetry& t = a.rx.nbiot;
     ImGui::Text("%s", dect2::nbiotSummary(t).c_str());
-    ImGui::Text("%llu blocks searched, %llu SIB1-NB messages, %llu failed", (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
+    ImGui::Text(tr("%llu blocks searched, %llu SIB1-NB messages, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::nbiotSummary(a.rx.nbiot).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 

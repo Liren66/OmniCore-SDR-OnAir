@@ -145,15 +145,13 @@ jobs:
           if [ -n "$R" ] && gh run download "$R" -R "$GITHUB_REPOSITORY" -n "ccache-${{ inputs.os }}" -D .ccache-base; then
             mkdir -p .ccache && cp -an .ccache-base/. .ccache/ && rm -rf .ccache-base && echo "warm from $BASE (run $R)"
           else echo "no warm-up artifact for $BASE yet: main's cache only"; fi
-      - name: Restore this branch's ccache delta
-        id: cc
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache-delta-in
-          key: ccache-${{ inputs.os }}-delta-${{ github.ref_name }}-${{ github.run_id }}
-          restore-keys: ccache-${{ inputs.os }}-delta-${{ github.ref_name }}-
-      - name: Lay the delta over the warm cache
-        run: tools/ci_ccache_delta.sh restore .ccache-delta-in
+      - name: What this branch's last run compiled (its ccache delta, a run artifact), laid over the warm cache
+        shell: bash
+        continue-on-error: true   # without it the run is slower, not wrong
+        env: { GH_TOKEN: "${{ github.token }}", BRANCH: "${{ github.ref_name }}", CCACHE_DIR: .ccache }
+        run: |
+          tools/ci_ccache_delta.sh fetch "${{ inputs.os }}" "$BRANCH" .ccache-delta.tar
+          tools/ci_ccache_delta.sh restore .ccache-delta.tar
       - name: Configure
         env: { EXTRA_CMAKE: "${{ inputs.cmake_args }}" }
         run: |
@@ -193,6 +191,7 @@ jobs:
           [ -n "$SEL" ] || { echo "nothing to build"; exit 1; }
           ccache -z
           cmake --build build -j 4 --target $SEL -- -k 0   # every compile error in one round, not the first one only
+          python3 tools/build_times.py build 15 || true   # the slowest files
       - name: ccache statistics (this build; also in the step summary)
         if: always()
         run: |
@@ -204,23 +203,26 @@ jobs:
           git fetch --depth=1 origin "$CMP"
           git worktree add "$RUNNER_TEMP/cmp" FETCH_HEAD
           LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
-          cmake -S "$RUNNER_TEMP/cmp" -B build-cmp -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $LD
+          B="$RUNNER_TEMP/cmp/build"   # inside its tree, like every other build: the same relative paths, so main's warm cache has these objects
+          cmake -S "$RUNNER_TEMP/cmp" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_C_FLAGS=-g0 "-DCMAKE_CXX_FLAGS=-g0 -D_GLIBCXX_ASSERTIONS" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $LD
+          (cd "$RUNNER_TEMP/cmp" && python3 tools/ci_pch_sum.py --build-dir build --targets all) || true
           # the programs of the tests as ctest names them: qa_sweep_05 is test_qa_sweep, fuzz_engine_modes_2 a part of another program
-          T=$(ctest --test-dir build-cmp -N --show-only=json-v1 | python3 -c 'import json,os,sys; want=set(sys.argv[1:]); print(" ".join(sorted({os.path.basename(t["command"][0]) for t in json.load(sys.stdin)["tests"] if t["name"] in want and t.get("command")})))' $TESTS)
+          T=$(ctest --test-dir "$B" -N --show-only=json-v1 | python3 -c 'import json,os,sys; want=set(sys.argv[1:]); print(" ".join(sorted({os.path.basename(t["command"][0]) for t in json.load(sys.stdin)["tests"] if t["name"] in want and t.get("command")})))' $TESTS)
           T="$T $(for t in $TESTS; do printf ' test_%s' "$t"; done)"   # and the plain names, for a test the ref does not have yet
           [ -f sel/targets.txt ] && T="$T $(tr -d '\r' < sel/targets.txt | tr '\n' ' ')"   # and what this branch's build of them needed (helper programs)
-          ALL=$(ninja -C build-cmp -t targets all | cut -d: -f1)
+          ALL=$(ninja -C "$B" -t targets all | cut -d: -f1)
           SEL=""; for t in $T; do echo "$ALL" | grep -qx "$t" && SEL="$SEL $t"; done
-          if [ -n "$SEL" ]; then cmake --build build-cmp -j 4 --target $SEL; else echo "::warning::compare: no program of these tests in $CMP"; fi
+          if [ -n "$SEL" ]; then cmake --build "$B" -j 4 --target $SEL; else echo "::warning::compare: no program of these tests in $CMP"; fi
       - name: Collect this branch's ccache delta
         id: dl
         if: always()
-        run: tools/ci_ccache_delta.sh collect .ccache-delta-out
-      - name: Save the delta (also after compile errors, so the next round recompiles only what changed)
-        uses: actions/cache/save@v6
-        # a superset of the delta it restored (the old delta's files stay in it), so a failed round never loses earlier work
-        if: always() && (steps.cc.outputs.cache-matched-key != '' || success()) && steps.dl.outputs.files != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-        with: { path: .ccache-delta-out, key: "ccache-${{ inputs.os }}-delta-${{ github.ref_name }}-${{ github.run_id }}" }
+        shell: bash
+        env: { CCACHE_DIR: .ccache }
+        run: tools/ci_ccache_delta.sh collect .ccache-delta.tar
+      - name: Hand the delta to this branch's next run (also after compile errors and when a newer run cancels this one)
+        uses: actions/upload-artifact@v7
+        if: always() && steps.dl.outputs.files != ''
+        with: { name: "ccache-delta-${{ inputs.os }}", path: .ccache-delta.tar, retention-days: 3, compression-level: 0, include-hidden-files: true, overwrite: true }
       - name: Test
         if: inputs.tests != ''
         env: { TESTS: "${{ env.TESTS_N }}", TEST_ENV: "${{ inputs.env }}", TEST_TIMEOUT: "${{ inputs.timeout }}", VERBOSE: "${{ inputs.verbose }}", REPEAT: "${{ inputs.repeat }}", CMP: "${{ inputs.compare }}" }
@@ -241,7 +243,7 @@ jobs:
             F=$(cut -d: -f2 build/Testing/Temporary/LastTestsFailed.log | xargs)
             { echo "### Failed: $F"; echo '```'; echo "gh workflow run quick.yml -R $GITHUB_REPOSITORY --ref $GITHUB_REF_NAME -f os=${{ inputs.os }} -f tests=\"$F\""; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ -d build-cmp ]; then echo "===== the same tests from $CMP ====="; ctest --test-dir build-cmp -j 4 -R "$R" --output-on-failure --timeout "$TEST_TIMEOUT" $V || true; fi
+          if [ -d "$RUNNER_TEMP/cmp/build" ]; then echo "===== the same tests from $CMP ====="; ctest --test-dir "$RUNNER_TEMP/cmp/build" -j 4 -R "$R" --output-on-failure --timeout "$TEST_TIMEOUT" $V || true; fi
           exit $rc
       - name: Stacks of the crashes (core files)
         if: failure() && runner.os == 'Linux'
@@ -313,15 +315,13 @@ jobs:
           restore-keys: |
             ccache-windows-warm-${{ github.ref_name }}-
             ccache-windows-warm-main-
-      - name: Restore this branch's ccache delta
-        id: cc
-        uses: actions/cache/restore@v6
-        with:
-          path: .ccache-delta-in
-          key: ccache-windows-delta-${{ github.ref_name }}-${{ github.run_id }}
-          restore-keys: ccache-windows-delta-${{ github.ref_name }}-
-      - name: Lay the delta over the warm cache
-        run: tools/ci_ccache_delta.sh restore .ccache-delta-in
+      - name: What this branch's last run compiled (its ccache delta, a run artifact), laid over the warm cache
+        shell: bash
+        continue-on-error: true   # without it the run is slower, not wrong
+        env: { GH_TOKEN: "${{ github.token }}", BRANCH: "${{ github.ref_name }}", CCACHE_DIR: .ccache }
+        run: |
+          tools/ci_ccache_delta.sh fetch "${{ inputs.os }}" "$BRANCH" .ccache-delta.tar
+          tools/ci_ccache_delta.sh restore .ccache-delta.tar
       - name: Configure and build
         env: { TESTS: "${{ env.TESTS_N }}", EXTRA: "${{ inputs.targets }}", EXTRA_CMAKE: "${{ inputs.cmake_args }}" }
         run: |
@@ -344,12 +344,13 @@ jobs:
       - name: Collect this branch's ccache delta
         id: dl
         if: always()
-        run: tools/ci_ccache_delta.sh collect .ccache-delta-out
-      - name: Save the delta (also after compile errors, so the next round recompiles only what changed)
-        uses: actions/cache/save@v6
-        # a superset of the delta it restored (the old delta's files stay in it), so a failed round never loses earlier work
-        if: always() && (steps.cc.outputs.cache-matched-key != '' || success()) && steps.dl.outputs.files != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-        with: { path: .ccache-delta-out, key: "ccache-windows-delta-${{ github.ref_name }}-${{ github.run_id }}" }
+        shell: bash
+        env: { CCACHE_DIR: .ccache }
+        run: tools/ci_ccache_delta.sh collect .ccache-delta.tar
+      - name: Hand the delta to this branch's next run (also after compile errors and when a newer run cancels this one)
+        uses: actions/upload-artifact@v7
+        if: always() && steps.dl.outputs.files != ''
+        with: { name: "ccache-delta-${{ inputs.os }}", path: .ccache-delta.tar, retention-days: 3, compression-level: 0, include-hidden-files: true, overwrite: true }
       - name: Create /tmp for the native tests
         run: mkdir -p /d/tmp /c/tmp
       - name: Test

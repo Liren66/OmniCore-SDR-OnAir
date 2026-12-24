@@ -602,7 +602,7 @@ void sondePredict40Advanced() {
         if (!T().msg.empty()) ImGui::TextDisabled("%s", T().msg.c_str());
     }
     const std::string st = fetcher().status();
-    if (!st.empty()) ImGui::TextDisabled("%s", st.c_str());
+    if (!st.empty()) ImGui::TextDisabled("%s", tr(st.c_str()));
     if (ImGui::TreeNode(trw("How the prediction works##sp40help"))) {
         ImGui::PushTextWrapPos(std::min(430 * gUi, ImGui::GetContentRegionAvail().x));
         ImGui::TextWrapped("%s", tr("While the sonde climbs, its own track is cut into 200 m layers and the wind of each layer is measured from how far it drifted. After the burst, the fall rate is fitted to the measured descent (a parachute falls faster in thin air), and the wind it drifts in now, from the newest fixes, replaces the ascent wind in the layers just below it, fading with depth. Climb rate, fall rate and drift are averaged over the \"landing average\" window (default 10 s), not taken from two neighbouring fixes. If the ascent was missed, an optional forecast fills the gaps. The path is then flown down to the ground, which is read from the terrain tiles if downloaded, else from the ground height you set. The circles come from flying a few hundred varied copies: half of them land inside the 50 percent circle, 95 percent inside the larger one."));

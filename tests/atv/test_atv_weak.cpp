@@ -105,6 +105,31 @@ int main() {
         CHECK(r.tel.lines == s.lines, "%s C/N %.0f: %d lines", s.name, l.cnr, r.tel.lines);
         CHECK(luma < l.maxLuma, "%s C/N %.0f: luminance difference %.1f (limit %.0f)", s.name, l.cnr, luma, l.maxLuma);
     }); }
+    // A bright right edge next to the short NTSC front porch used to shift the picture even with sync locked.
+    jobs.add([] {
+        AtvGenConfig c; c.sys = kAtvM; c.colour = kAtvNtsc; c.cnrDb = 12; c.rate = 10e6; c.sound = 4;
+        c.pullVideo = [](double, int w, int h, float* y, float* u, float* v) {
+            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+                const size_t k = (size_t)j * w + i;
+                y[k] = ((i >= w / 4 && i < w / 2) || i >= w - 8) ? 1.f : 0.2f;
+                u[k] = v[k] = 0;
+            }
+            return true;
+        };
+        const Run r = run(c, 1.8);
+        CHECK(r.tel.state == 2 && r.frame, "NTSC bright edge: no locked picture");
+        if (!r.frame) return;
+        // Sample both sides of the inner bar's leading edge, averaging rows to suppress noise.
+        const int x = r.frame->width / 4, h = r.frame->height;
+        auto luma = [&](int from, int to) {
+            double rgb[3];
+            meanRgb(*r.frame, from, h / 4, to, 3 * h / 4, rgb);
+            return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+        };
+        const double grey = luma(x - 12, x - 4), white = luma(x + 4, x + 12);
+        jprintf("NTSC bright edge: grey %.2f, white %.2f\n", grey, white);
+        CHECK(grey < 0.5 && white > 0.6, "NTSC bright edge: grey %.2f, white %.2f", grey, white);
+    });
     // noise alone, for a long time: no lock, no picture
     jobs.add([] {
         AtvReceiver rx;

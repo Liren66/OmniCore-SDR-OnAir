@@ -874,6 +874,7 @@ struct TetraReceiver::Impl {
     std::atomic<bool> single{false};      // Single carrier: only the user's channel is decoded, no search of the span
     std::atomic<double> playCarrierHz{0.0};   // the stream whose voice reached the sink in the last capture (0: none)
     std::atomic<int> playTn{0};
+    std::atomic<uint32_t> playTg{0}, playIssi{0};   // its talkgroup and talking terminal, 0 not known
     // A carrier's name across captures. The centre of its rise in the spectrum moves a few kHz from capture to capture (and a carrier near the
     // middle of two 25 kHz grid steps changed name every time, losing its call state and its place in the voice stream), so a carrier within
     // kSameCarrierHz of a known one is that carrier. Analysis thread only.
@@ -1017,6 +1018,8 @@ struct TetraReceiver::Impl {
                 SpeechFrameSink* vs = voiceSink.load();
                 if (vs && d.voiceTn > 0) {   // speech: this carrier is the capture's voice; told at once, not after the other carriers (the sink may hold it)
                     if (d.voicePassed > 0) { playCarrierHz = (center > 0 ? center : 0.0) + c.off + d.cfoHz; playTn = d.voiceTn; gaveVoice = true; }
+                    const bool one = d.voicePassed > 0 && d.voiceTn >= 1 && d.voiceTn <= 4;
+                    playTg = one ? d.slotTg[d.voiceTn - 1] : 0; playIssi = one ? d.slotIssi[d.voiceTn - 1] : 0;
                     buf.flush(*vs);
                     vs->onCaptureEnd();
                     voiced = true;
@@ -1033,7 +1036,7 @@ struct TetraReceiver::Impl {
         if (!voiced) {   // no carrier gave speech: the silence of the first followed one (pauses keep their length), then the end of the capture
             if (SpeechFrameSink* vs = voiceSink.load()) { if (haveFallback) fallback.flush(*vs); vs->onCaptureEnd(); }
         }
-        if (!gaveVoice) { playCarrierHz = 0.0; playTn = 0; }
+        if (!gaveVoice) { playCarrierHz = 0.0; playTn = 0; playTg = 0; playIssi = 0; }
         identifyOthers(x, center, fs, car, seen, seenRise, g);
         std::lock_guard<std::mutex> lk(mu);
         if (gen.load() != g) return;
@@ -1316,6 +1319,8 @@ void TetraReceiver::setSingleCarrier(bool on) { if (p_->single.exchange(on) != o
 bool TetraReceiver::singleCarrier() const { return p_->single.load(); }
 double TetraReceiver::voiceCarrierHz() const { return p_->playCarrierHz.load(); }
 int TetraReceiver::voiceTimeslot() const { return p_->playTn.load(); }
+uint32_t TetraReceiver::voiceTalkgroup() const { return p_->playTg.load(); }
+uint32_t TetraReceiver::voiceIssi() const { return p_->playIssi.load(); }
 void TetraReceiver::setVoiceSlot(const SlotSelect& s) {
     p_->slotId.store(s.id);
     p_->slotSel.store((uint32_t)s.mode | ((uint32_t)(s.slot & 0xff) << 8));

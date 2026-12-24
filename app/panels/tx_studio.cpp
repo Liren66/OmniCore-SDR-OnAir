@@ -94,6 +94,7 @@ std::string keyOfReq(const dect2::TxRequest& r, const Studio& s, double rate) {
              r.function, r.serviceId, r.address, r.toneHz, r.lat, r.lon, (int)r.reverse, r.deviationHz, r.preemphUs, r.rdsPi, r.slot, r.colorCode, r.talkgroup, (int)r.analogVoice, r.audioSrc);
     std::string k = b;
     for (const auto& sv : r.services) k += sv + ",";
+    for (const auto& kv : r.texts) k += " " + kv.first + "=" + std::to_string(kv.second.size()) + ":" + kv.second;
     for (const auto& kv : r.opt) { snprintf(b, sizeof b, " %s=%.5f", kv.first.c_str(), kv.second); k += b; }
     for (int v : r.synth.modeOpt) k += " " + std::to_string(v);
     return k;
@@ -417,7 +418,7 @@ void plots(Studio& s, float height) {
 void measureTab(Studio& s) {
     const StudioMeasure& m = s.shown.m;
     if (!m.valid) { ImGui::TextDisabled("%s", tr("No signal yet.")); return; }
-    auto row = [](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); ImGui::SameLine(210 * gUi); ImGui::TextUnformatted(v.c_str()); };
+    auto row = [](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(210 * gUi); ImGui::TextUnformatted(tr(v.c_str())); };
     char b[160];
     row(tr("Sample rate"), hzText(m.rateHz));
     snprintf(b, sizeof b, "%.3f s (%llu samples)", m.seconds, (unsigned long long)m.samples);

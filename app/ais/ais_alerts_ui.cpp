@@ -241,7 +241,7 @@ void aisAlertsPanel(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(it->kind == "cpa" ? "CPA" : it->kind == "enter" ? "enter" : "exit");
             ImGui::TableNextColumn(); ImGui::Text("%s (%09u)", it->name.empty() ? "-" : it->name.c_str(), it->mmsi);
             ImGui::TableNextColumn();
-            if (it->kind == "cpa") ImGui::Text("%.2f nm in %.0f min, now %.1f nm", it->dcpaNm, it->tcpaMin, it->distNm);
+            if (it->kind == "cpa") ImGui::Text(tr("%.2f nm in %.0f min, now %.1f nm"), it->dcpaNm, it->tcpaMin, it->distNm);
             else ImGui::Text("%s", it->fence.c_str());
         }
         ImGui::EndTable();

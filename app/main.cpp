@@ -156,10 +156,12 @@ static bool minimisedFrame(GLFWwindow* window, App& app, const DevOpts& o, int& 
 #endif
     glfwGetFramebufferSize(window, &w, &h);
     // Remote Desktop disconnected or screen locked: no window is drawn (any GL call can crash the driver) until the desktop is back (#783)
-    if (!o.shotPath && !uidrive::active() && ::power::sessionAway()) { glfwWaitEventsTimeout(0.25); return true; }
+    if (!o.shotPath && !uidrive::active() && ::power::sessionAway()) { receiversBackground(app); glfwWaitEventsTimeout(0.25); return true; }
+    if (gGfx) gGfx->recover();   // back from a Remote Desktop disconnect: the context and its pictures are made again (#783)
     const bool skipDraw = !o.shotPath && !uidrive::active() && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
                 if (skipDraw || w == 0 || h == 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
                     // minimised: nothing to draw in the main window, but the pop-out video window stays and keeps playing
+                    receiversBackground(app);
                     if (!popOutShown() && !ownWindowShown()) { glfwWaitEventsTimeout(0.1); return true; }
                     ImGui_ImplGlfw_NewFrame();
                     ImGui::NewFrame();

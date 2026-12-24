@@ -39,8 +39,8 @@ constexpr int kCodes[] = {23, 25, 26, 31, 32, 43, 47, 51, 54, 65, 71, 72, 73, 74
 constexpr int kNumCodes = (int)(sizeof kCodes / sizeof kCodes[0]);
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.listen = plat::prefs().getB("tonesListen", false);
     S.gateMode = (int)std::max(0L, std::min(2L, (long)plat::prefs().getI("tonesGateMode", 0)));
     S.gateKind = (int)std::max(0L, std::min(1L, (long)plat::prefs().getI("tonesGateKind", 0)));
@@ -62,10 +62,10 @@ void save() {
 bool live(const App& a) { return a.rx.standard == 90; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string clockText(int64_t sec) {
@@ -150,7 +150,7 @@ void historyView(App& a) {
         msglog_ui::bar("tones", "tones", rows);
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("CTCSS %d, DCS %d, DTMF %d, %s %d, SELCAL %d, %s %d", t.counts[dect2::TkCtcss], t.counts[dect2::TkDcs], t.counts[dect2::TkDtmf], tr("5-tone"), t.counts[dect2::TkSeq],
+    ImGui::TextDisabled(tr("CTCSS %d, DCS %d, DTMF %d, %s %d, SELCAL %d, %s %d"), t.counts[dect2::TkCtcss], t.counts[dect2::TkDcs], t.counts[dect2::TkDtmf], tr("5-tone"), t.counts[dect2::TkSeq],
                         t.counts[dect2::TkSelcal], tr("2-tone"), t.counts[dect2::TkTwoTone]);
     if (!ImGui::BeginTable("##tnhist", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))

@@ -26,6 +26,7 @@ struct AtvVideoParams {
     double chromaDelayNs = -1;       // < 0: what the standard says (170 ns), otherwise this
     bool colourOn = true;
     bool comb3d = false;             // 3-D comb (a colour frame back) where the picture is still; off by default until measured
+    bool palplus = true;             // put the picture of a PALplus signal together (atv_palplus.h); off: the letterbox as an ordinary set shows it
     float saturation = 1.f;
     float hueDeg = 0.f;
 };

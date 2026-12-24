@@ -4,7 +4,7 @@ OnAir exists because of the people below: they sent fixes, reported bugs, shared
 
 In the program: Help, Credits, tab Contributors. To add someone, edit `tools/contributors.tsv` and run `python3 tools/gen_credits.py`.
 
-## People (113)
+## People (114)
 
 | Who | What | Kind | Where | Reference |
 |---|---|---|---|---|
@@ -34,6 +34,7 @@ In the program: Help, Credits, tab Contributors. To add someone, edit `tools/con
 | [Curium-3391](https://github.com/Curium-3391) | Stable layout of the FM live status readout | fix | FM | [#366](https://github.com/adswill/OnAir-SDR/issues/366) |
 | [datosg](https://github.com/datosg) | Tektronix RSA306, Signal Hound and IQ stream receivers; Spectran V6 ECO fixes | pull request | Radios | [#538](https://github.com/adswill/OnAir-SDR/issues/538), [#557](https://github.com/adswill/OnAir-SDR/issues/557), [#728](https://github.com/adswill/OnAir-SDR/issues/728), [#766](https://github.com/adswill/OnAir-SDR/issues/766) |
 | [Debegege](https://github.com/Debegege) | DVB-T with a Pluto on Windows 11, 0.2.3 crash, spectrum height question | bug report | DVB | [#18](https://github.com/adswill/OnAir-SDR/issues/18), [#59](https://github.com/adswill/OnAir-SDR/issues/59), [#91](https://github.com/adswill/OnAir-SDR/issues/91) |
+| [Delta154](https://github.com/DeltaILS154) | Russian translation reviewed and extended | translation | Languages | [#1029](https://github.com/adswill/OnAir-SDR/issues/1029) |
 | [DG9BFC](https://github.com/DG9BFC) | Pop-out player and DVB-S range requests | idea | DVB-S/S2 | [#20](https://github.com/adswill/OnAir-SDR/issues/20), [#30](https://github.com/adswill/OnAir-SDR/issues/30), [#93](https://github.com/adswill/OnAir-SDR/issues/93) |
 | [DG9BFC](https://github.com/DG9BFC) | Pluto over network and USB tests, network radio and buffer requests | testing | Network radios | [#18](https://github.com/adswill/OnAir-SDR/issues/18), [#28](https://github.com/adswill/OnAir-SDR/issues/28), [#96](https://github.com/adswill/OnAir-SDR/issues/96), [#97](https://github.com/adswill/OnAir-SDR/issues/97) |
 | [dhihacker](https://github.com/dhihacker) | Maldives ISDB-T and DVB-T/T2 8 MHz Pluto reports | bug report | ISDB-T; DVB | [#50](https://github.com/adswill/OnAir-SDR/issues/50), [#54](https://github.com/adswill/OnAir-SDR/issues/54), [#96](https://github.com/adswill/OnAir-SDR/issues/96) |
@@ -232,7 +233,7 @@ In the program: Help, Credits, tab Contributors. To add someone, edit `tools/con
 - **Credits**: DickvanNoort
 - **Docker**: sbuchweitz
 - **Interface**: A2ureIm4la, andriux26, drelectro, grahampaull, Jamiar, m6c7l, Maciej Malinowski (webglobepl), nature.van, peterdewitte, richt314, Sunnnset5, Tech500, Ugo300, unilabs-exp, vaizki, Voyager-III
-- **Languages**: andriux26, BG2GGF, BI8SYN, ffishman, HamRVO, ptmy53, PU2SWX, thalorex
+- **Languages**: andriux26, BG2GGF, BI8SYN, Delta154, ffishman, HamRVO, ptmy53, PU2SWX, thalorex
 - **MCP server**: venglin
 - **Memory**: Ken W4KRR
 - **Network radios**: andriux26, Chercheur, DG9BFC, drelectro, F5OEO, ffishman, MUSTARDTIGERFPV, nmaster2042, rlabs-oss, tortyl

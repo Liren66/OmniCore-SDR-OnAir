@@ -35,10 +35,10 @@ State S;
 bool live(const App& a) { return a.rx.standard == 93; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.map.zoom = (int)plat::prefs().getI("sarsatZoom", 3);
-    S.map.lat = 40.0; S.map.lon = 10.0;
+    if (once.first()) { S.map.lat = 40.0; S.map.lon = 10.0; }
     S.view = (int)std::max(0L, std::min(2L, (long)plat::prefs().getI("sarsatView", 0)));
 }
 
@@ -81,10 +81,10 @@ const char* typeName(const sarsat::Beacon& b) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void helpButton() {
@@ -184,7 +184,7 @@ void beaconsView(App& a) {
                    b.hasPos ? resexp::num(b.lat, 5) : "", b.hasPos ? resexp::num(b.lon, 5) : ""}, (double)e.wallTime);
         }
         resexp::saveButton(x, "sarsat", note, "svsar");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     const float tableH = std::max(110.f * gUi, ImGui::GetContentRegionAvail().y * 0.5f);
     if (ImGui::BeginTable("##sarlog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
@@ -276,7 +276,7 @@ void mapView(App& a, ImVec2 size) {
 
 void rawView(App& a) {
     const dect2::SarsatTelemetry& t = a.rx.sarsat;
-    if (ImGui::SmallButton("copy all##sarraw")) {
+    if (ImGui::SmallButton(tr("copy all##sarraw"))) {
         std::string all;
         for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) all += clockText(it->wallTime) + "  " + it->b.rawHex + "\n";
         ImGui::SetClipboardText(all.c_str());
@@ -391,7 +391,7 @@ int gWideCh = 0;   // 0 = every 90 kHz finder the sample rate holds; fewer = les
 bool wideWanted(const App& a) { return gWideSet || (a.freqMhz > 1543.5 && a.freqMhz < 1546.0); }
 
 void tick(App& a) {
-    if (!gWideLoaded) { gWideLoaded = true; gWideSet = plat::prefs().getB("sarsatWide", false); gWideCh = plat::prefs().getI("sarsatWideCh", 0); gExportSet = plat::prefs().getB("sarsatExport", false); }
+    if (modeset::Load once{gWideLoaded}) { gWideSet = plat::prefs().getB("sarsatWide", false); gWideCh = plat::prefs().getI("sarsatWideCh", 0); gExportSet = plat::prefs().getB("sarsatExport", false); }
     if (a.engine.running()) { a.engine.sarsat().setWideMaxChannels(gWideCh); a.engine.sarsat().setWideSearch(wideWanted(a)); a.engine.sarsat().setBurstExport(gExportSet ? plat::dataDir() + "/sarsat" : std::string()); }
 }
 

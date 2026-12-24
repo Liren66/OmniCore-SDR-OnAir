@@ -42,30 +42,49 @@ public:
             for (size_t i = 0; i < n; i++) { mi += x[i].real(); mq += x[i].imag(); }
             mi /= (double)n; mq /= (double)n;
         }
-        float i1 = i1_, i2 = i2_, q1 = q1_, q2 = q2_;
-        for (size_t i = 0; i < n; i++) {
-            float I = x[i].real(), Q = x[i].imag();
-            nDc = std::min(nDc + 1, kDcSamples);
+        // In steps of 64 samples: the mean moves once a step, by what its 64 samples would have moved it (in between it wanders by less than a ten
+        // thousandth of the signal), so each loop below has no value carried from sample to sample but plain sums and the compiler can vectorise it.
+        constexpr size_t kStep = 64, kLanes = 8;
+        float iv[kStep + 2], qv[kStep + 2];   // the step's I and Q behind the last two samples of the step before
+        iv[0] = i2_; iv[1] = i1_; qv[0] = q2_; qv[1] = q1_;
+        float* I = iv + 2; float* Q = qv + 2;
+        for (size_t o = 0; o < n; o += kStep) {
+            const size_t m = std::min(kStep, n - o);
+            float* d = reinterpret_cast<float*>(x + o);
+            for (size_t i = 0; i < m; i++) { I[i] = d[2 * i]; Q[i] = d[2 * i + 1]; }
+            float li[kLanes] = {}, lq[kLanes] = {};
+            size_t i = 0;
+            for (; i + kLanes <= m; i += kLanes) for (size_t l = 0; l < kLanes; l++) { li[l] += I[i + l]; lq[l] += Q[i + l]; }
+            for (; i < m; i++) { li[0] += I[i]; lq[0] += Q[i]; }
+            double si = 0, sq = 0;
+            for (size_t l = 0; l < kLanes; l++) { si += li[l]; sq += lq[l]; }
+            nDc = std::min(nDc + (double)m, kDcSamples);
             const double k = 1.0 / std::max(nDc, kDcStart);
-            mi += k * (I - mi); mq += k * (Q - mq);
-            const float ci = (float)mi, cq = (float)mq;
-            I -= ci; Q -= cq;
+            mi += k * (si - (double)m * mi); mq += k * (sq - (double)m * mq);
+            const float ci = (float)mi, cq = (float)mq, bi = doDc ? 0.f : ci, bq = doDc ? 0.f : cq;   // b: what goes back in when the DC stays
+            for (i = 0; i < m; i++) { I[i] -= ci; Q[i] -= cq; }
             if (doIq) {
                 // the statistics are taken of the second difference of the signal, a high-pass that weights the band by f^4 around the centre:
                 // the imbalance is the same at every frequency, while what is not circular in a proper signal sits near the centre (the
                 // carrier and the sidebands of an FM station or an AM channel there, a BPSK or FSK carrier on the centre) and so does the
                 // DC that keepDc leaves in. Without it a quiet FM station on the centre went from 42 to 20 dB S/N with the correction on.
-                const float dI = I - 2 * i1 + i2, dQ = Q - 2 * q1 + q2;
-                i2 = i1; i1 = I; q2 = q1; q1 = Q;
-                sII += (double)dI * dI; sQQ += (double)dQ * dQ; sIQ += (double)dI * dQ;
-                Q = gs_ * (Q - a_ * I);   // Q made orthogonal to I and as strong as it,
-                I = s_ * I;               // both scaled so that the signal keeps its power
-            }
-            if (!doDc) { I += ci; Q += cq; }
-            x[i] = cf32(I, Q);
+                float a[kLanes] = {}, b[kLanes] = {}, c[kLanes] = {};
+                auto add = [&](size_t j, size_t l) {
+                    const float dI = I[j] - 2 * iv[j + 1] + iv[j], dQ = Q[j] - 2 * qv[j + 1] + qv[j];
+                    a[l] += dI * dI; b[l] += dQ * dQ; c[l] += dI * dQ;
+                };
+                for (i = 0; i + kLanes <= m; i += kLanes) for (size_t l = 0; l < kLanes; l++) add(i + l, l);
+                for (; i < m; i++) add(i, 0);
+                for (size_t l = 0; l < kLanes; l++) { sII += a[l]; sQQ += b[l]; sIQ += c[l]; }
+                const float s = s_, gs = gs_, a1 = a_;
+                // Q made orthogonal to I and as strong as it, both scaled so that the signal keeps its power
+                for (i = 0; i < m; i++) { d[2 * i] = s * I[i] + bi; d[2 * i + 1] = gs * (Q[i] - a1 * I[i]) + bq; }
+                const float i2 = iv[m], i1 = iv[m + 1], q2 = qv[m], q1 = qv[m + 1];
+                iv[0] = i2; iv[1] = i1; qv[0] = q2; qv[1] = q1;
+            } else for (i = 0; i < m; i++) { d[2 * i] = I[i] + bi; d[2 * i + 1] = Q[i] + bq; }
         }
         mi_ = mi; mq_ = mq; nDc_ = nDc;
-        i1_ = i1; i2_ = i2; q1_ = q1; q2_ = q2;
+        if (doIq) { i2_ = iv[0]; i1_ = iv[1]; q2_ = qv[0]; q1_ = qv[1]; }
         if (doIq && n) {
             // the powers and the I-Q correlation of the uncorrected signal, averaged over about 2^20 samples
             const double w = fresh_ ? 1.0 : std::min(1.0, (double)n / 1048576.0);   // the first block starts the averages

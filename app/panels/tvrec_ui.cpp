@@ -533,7 +533,7 @@ void detailsPane(App& a) {
     if (e.rating) meta += (meta.empty() ? "" : "   ") + std::string("age ") + std::to_string(e.rating) + "+";
     if (!e.lang.empty()) meta += (meta.empty() ? "" : "   ") + e.lang;
     if (e.freeCa) meta += (meta.empty() ? "" : "   ") + std::string("CA flag set");   // free_CA_mode: a hint only, free services carry it too
-    if (!meta.empty()) ImGui::TextDisabled("%s", meta.c_str());
+    if (!meta.empty()) ImGui::TextDisabled("%s", tr(meta.c_str()));
     // buttons
     const std::vector<RecJob> jobs = s.rec.schedule().list();
     const RecJob* one = findJob(jobs, s.selKey, e, false);
@@ -599,9 +599,9 @@ void searchResults(App& a) {
     const auto hits = s.epg.search(s.search, 200);
     const int64_t now = nowUtc();
     if (ImGui::BeginTable("srch", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
-        ImGui::TableSetupColumn("time", ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
-        ImGui::TableSetupColumn("channel", ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
-        ImGui::TableSetupColumn("programme");
+        ImGui::TableSetupColumn(tr("time"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
+        ImGui::TableSetupColumn(tr("channel"), ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
+        ImGui::TableSetupColumn(tr("programme"));
         for (auto& h : hits) {
             if (h.ev.end() < now) continue;
             ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -819,7 +819,7 @@ void tvPlaybackBar(App& a) {
                 for (int p : s.file.t2miPlps()) { char b[24]; snprintf(b, sizeof b, "PLP %d", p); if (ImGui::Selectable(b, p == cur) && p != cur) switchT2miPlp(p); }
                 ImGui::EndCombo();
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("T2-MI on PID 0x%X: the transport stream of this PLP plays", s.file.t2miPid());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("T2-MI on PID 0x%X: the transport stream of this PLP plays"), s.file.t2miPid());
         }
         // sidecar subtitles: show the current cue under the controls
     }
@@ -843,7 +843,7 @@ void tvRecordingsTab(App& a) {
         const auto act = s.rec.active();
         const int64_t now = nowUtc();
         if (ImGui::BeginTable("sched", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("when"); ImGui::TableSetupColumn("channel"); ImGui::TableSetupColumn("programme", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("state"); ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn(tr("when")); ImGui::TableSetupColumn(tr("channel")); ImGui::TableSetupColumn(tr("programme"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("state")); ImGui::TableSetupColumn("");
             int shown = 0;
             for (auto& j : jobs) {
                 if (j.state == RecJob::Done || j.state == RecJob::Cancelled) continue;
@@ -921,7 +921,7 @@ void tvRecordingsTab(App& a) {
         if (s.recs.empty()) ImGui::TextDisabled("%s", tr("No recordings yet."));
         const auto act = s.rec.active();
         if (ImGui::BeginTable("recs", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, 260 * gUi))) {
-            ImGui::TableSetupColumn("date"); ImGui::TableSetupColumn("channel"); ImGui::TableSetupColumn("title", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("size"); ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn(tr("date")); ImGui::TableSetupColumn(tr("channel")); ImGui::TableSetupColumn(tr("title"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("size")); ImGui::TableSetupColumn("");
             for (size_t i = 0; i < s.recs.size(); i++) {
                 const RecordingEntry& e = s.recs[i];
                 bool running = false;
@@ -934,7 +934,7 @@ void tvRecordingsTab(App& a) {
                 ImGui::TextUnformatted(e.title.c_str());
                 if (e.status == "failed") { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "(%s)", e.error.c_str()); }
                 if (running) { ImGui::SameLine(); ImGui::TextColored(pal::badRed(), "%s", tr("recording")); }
-                if (!e.subtitleFiles.empty()) { ImGui::SameLine(); ImGui::TextDisabled("[subs]"); }
+                if (!e.subtitleFiles.empty()) { ImGui::SameLine(); ImGui::TextDisabled(tr("[subs]")); }
                 if (ImGui::IsItemHovered() && !e.description.empty()) ImGui::SetTooltip("%s", e.description.c_str());
                 ImGui::TableNextColumn(); ImGui::Text("%.1f MB", e.bytes / 1e6);
                 ImGui::TableNextColumn();

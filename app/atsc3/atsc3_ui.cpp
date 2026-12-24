@@ -49,7 +49,7 @@ void atsc3Status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = ImVec4(0.93f, 0.95f, 0.97f, 1)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -72,12 +72,12 @@ void atsc3Status(App& a) {
     }
     if (run) { snprintf(b, sizeof b, "%.3f Msps", a.engine.sampleRate() / 1e6); ro("fs", b); }
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     {
         const ImU32 col = adc == AdcStatus::Overload ? IM_COL32(176, 66, 58, 255) : adc == AdcStatus::Good ? pal::remap(IM_COL32(40, 112, 150, 255)) : IM_COL32(176, 130, 48, 255);
         snprintf(b, sizeof b, run ? "%.1f dBFS" : "-", st.rmsDbfs);
         gaugePill(130, run ? (st.rmsDbfs + 60.f) / 60.f : 0.f, col, b);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f", adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ADC level (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f"), adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
     }
     flowNext(15 * gUi);
     if (live && t.load > 0) {
@@ -88,42 +88,42 @@ void atsc3Status(App& a) {
     if (run && live && t.droppedBlocks) ro("blocks lost", std::to_string(t.droppedBlocks), ImVec4(0.95f, 0.45f, 0.3f, 1));
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
         else flowBreak();
     } else flowBreak();
 }
 
 void atsc3ReceiverTab(App& a) {
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("ATSC 3.0 receiver: bootstrap search with carrier offset, Preamble and L1 signalling, OFDM frames, LDPC, link layer, ROUTE and MMTP, MP4 remux"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("ATSC 3.0 receiver: bootstrap search with carrier offset, Preamble and L1 signalling, OFDM frames, LDPC, link layer, ROUTE and MMTP, MP4 remux")); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
     Atsc3Telemetry t;
-    if (!telem(a, t)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Start the receiver with the ATSC 3.0 switch selected."); ImGui::PopTextWrapPos(); } return; }
+    if (!telem(a, t)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Start the receiver with the ATSC 3.0 switch selected.")); ImGui::PopTextWrapPos(); } return; }
     auto row = [&](const char* k, const char* fmt, auto... v) {   // a long value wraps under itself in a narrow tab
-        ImGui::TextDisabled("%s", k); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-    row("synchronisation", "%s", t.locked ? "locked" : t.bootstraps > 0 ? "bootstrap seen, no frame decodes yet" : "searching for a bootstrap");
+    row(N_("synchronisation"), "%s", t.locked ? "locked" : t.bootstraps > 0 ? "bootstrap seen, no frame decodes yet" : "searching for a bootstrap");
     row("carrier offset", "%+.1f Hz", t.cfoHz);
-    row("bootstraps / frames", "%ld found, %ld decoded, %ld failed", t.bootstraps, t.frames, t.framesFailed);
+    row(N_("bootstraps / frames"), N_("%ld found, %ld decoded, %ld failed"), t.bootstraps, t.frames, t.framesFailed);
     if (t.frame.valid) {
         const auto& f = t.frame;
-        row("frame", "%dK FFT, guard %d samples, scattered pilots 1 in %d (every %d symbols), %d symbols, %d Preamble symbol(s)", f.fftSize / 1024, f.guard, f.spDx, f.spDy, f.symbols, f.preambleSymbols);
-        row("bootstrap", "minor version %d, %d MHz channel, preamble structure %d", f.bootstrapMinor, f.bandwidthMhz, f.preambleStructure);
+        row("frame", N_("%dK FFT, guard %d samples, scattered pilots 1 in %d (every %d symbols), %d symbols, %d Preamble symbol(s)"), f.fftSize / 1024, f.guard, f.spDx, f.spDy, f.symbols, f.preambleSymbols);
+        row(N_("bootstrap"), N_("minor version %d, %d MHz channel, preamble structure %d"), f.bootstrapMinor, f.bandwidthMhz, f.preambleStructure);
         for (auto& p : f.plps)
-            if (p.leftOut) row("PLP", "%d: %s, code rate %d/15, %dK LDPC, left out: the service playing does not use it", p.id, modName(p.bitsPerCell), p.rate15, p.nInner / 1000);
-            else row("PLP","%d: %s, code rate %d/15, %dK LDPC, %d block(s) in the last frame, %d decoded", p.id, modName(p.bitsPerCell), p.rate15, p.nInner / 1000, p.blocks, p.blocksOk);
+            if (p.leftOut) row("PLP", N_("%d: %s, code rate %d/15, %dK LDPC, left out: the service playing does not use it"), p.id, modName(p.bitsPerCell), p.rate15, p.nInner / 1000);
+            else row("PLP",N_("%d: %s, code rate %d/15, %dK LDPC, %d block(s) in the last frame, %d decoded"), p.id, modName(p.bitsPerCell), p.rate15, p.nInner / 1000, p.blocks, p.blocksOk);
     }
-    row("baseband packets", "%ld (%ld bad)", t.bbPackets, t.bbBad);
-    row("link layer", "%ld ALP packets, %ld UDP datagrams, %ld service list tables, %ld ROUTE objects", t.alpPackets, t.udp, t.llsTables, t.routeObjects);
-    if (t.selected >= 0) row("service signaling", "%ld objects on its signaling channel, %ld documents read%s", t.slsObjects, t.slsTables, t.llsSigned ? " (the station signs its signaling)" : "");
+    row(N_("baseband packets"), N_("%ld (%ld bad)"), t.bbPackets, t.bbBad);
+    row("link layer", N_("%ld ALP packets, %ld UDP datagrams, %ld service list tables, %ld ROUTE objects"), t.alpPackets, t.udp, t.llsTables, t.routeObjects);
+    if (t.selected >= 0) row(N_("service signaling"), N_("%ld objects on its signaling channel, %ld documents read%s"), t.slsObjects, t.slsTables, t.llsSigned ? " (the station signs its signaling)" : "");
     if (t.alpCompressedIp > 0) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(pal::warnAmber(), "%ld link layer packets have a compressed IP header (ROHC), which OnAir SDR does not decode yet: services sent that way stay silent", t.alpCompressedIp);
+        ImGui::TextColored(pal::warnAmber(), tr("%ld link layer packets have a compressed IP header (ROHC), which OnAir SDR does not decode yet: services sent that way stay silent"), t.alpCompressedIp);
         ImGui::PopTextWrapPos();
     }
-    row("decoder load", "%.0f%% of real time%s", 100 * t.load, t.droppedBlocks ? "  (samples were dropped)" : "");
+    row(N_("decoder load"), N_("%.0f%% of real time%s"), 100 * t.load, t.droppedBlocks ? "  (samples were dropped)" : "");
     ImGui::Spacing();
     if (!t.alerts.empty()) {
         ImGui::Separator();
@@ -139,10 +139,10 @@ void atsc3ReceiverTab(App& a) {
         }
     }
     ImGui::Separator();
-    ImGui::Text("Services");
-    if (t.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("waiting for the service list (sent about once a second)"); ImGui::PopTextWrapPos(); } return; }
+    ImGui::Text(tr("Services"));
+    if (t.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("waiting for the service list (sent about once a second)")); ImGui::PopTextWrapPos(); } return; }
     if (ImGui::BeginTable("atsc3svc", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("Name"); ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Delivery"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Delivery")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         static const char* cats[] = {"?", "TV", "Radio", "App", "Guide", "Alerts", "DRM"};
         for (auto& s : t.services) {
@@ -155,9 +155,9 @@ void atsc3ReceiverTab(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%s", s.slsProtocol == 1 ? "ROUTE" : s.slsProtocol == 2 ? "MMTP" : "-");
             ImGui::TableNextColumn();
             ImGui::PushID(s.serviceId);
-            if (!playable) { ImGui::TextDisabled("not supported yet"); }
+            if (!playable) { ImGui::TextDisabled(tr("not supported yet")); }
             else if (t.selected == s.serviceId) { { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.35f, 0.9f, 0.45f, 1), t.serviceReady ? "receiving" : "waiting for its signaling"); ImGui::PopTextWrapPos(); } }
-            else if (ImGui::SmallButton("Receive")) a.engine.atsc3Select(s.serviceId);
+            else if (ImGui::SmallButton(tr("Receive"))) a.engine.atsc3Select(s.serviceId);
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -166,16 +166,16 @@ void atsc3ReceiverTab(App& a) {
         const Ac4Status a4 = ac4Status();
         if (a4.seen) {
             ImGui::Spacing();
-            ImGui::TextDisabled("AC-4 sound"); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
+            ImGui::TextDisabled(tr("AC-4 sound")); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
             codecHelpButton(CodecHelp::Ac4); ImGui::SameLine();
             ImGui::PushTextWrapPos(0);
             char b[200];
             if (a4.hasDecoder && a4.decoded > 0) { snprintf(b, sizeof b, "playing: %llu frames decoded, %d channel(s), %d Hz%s%s", (unsigned long long)a4.decoded, a4.channels, a4.sampleRate, a4.failed ? ", errors: " : "", a4.failed ? std::to_string(a4.failed).c_str() : ""); ImGui::TextColored(pal::okGreen(), "%s", b); }
-            else if (a4.hasDecoder) ImGui::TextColored(pal::warnAmber(), "decoder found (%s), waiting for the first frames%s%s", a4.libPath.c_str(), a4.failed ? ": errors " : "", a4.failed ? std::to_string(a4.failed).c_str() : "");
-            else ImGui::TextColored(pal::warnAmber(), "%s: the sound is left out. It needs an FFmpeg with the AC-4 decoder (press ? for how to get it)", a4.detail.empty() ? "AC-4" : a4.detail.c_str());
+            else if (a4.hasDecoder) ImGui::TextColored(pal::warnAmber(), tr("decoder found (%s), waiting for the first frames%s%s"), a4.libPath.c_str(), a4.failed ? ": errors " : "", a4.failed ? std::to_string(a4.failed).c_str() : "");
+            else ImGui::TextColored(pal::warnAmber(), tr("%s: the sound is left out. It needs an FFmpeg with the AC-4 decoder (press ? for how to get it)"), a4.detail.empty() ? "AC-4" : a4.detail.c_str());
             ImGui::PopTextWrapPos();
         }
     }
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Picture and sound appear in the TV tab. Services that use MMTP instead of ROUTE play their picture and sound; their captions are not shown yet."); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Picture and sound appear in the TV tab. Services that use MMTP instead of ROUTE play their picture and sound; their captions are not shown yet.")); ImGui::PopTextWrapPos(); }
 }

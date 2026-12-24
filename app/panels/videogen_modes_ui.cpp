@@ -138,7 +138,7 @@ void recompute(Selector& s) {
 
 void amberText(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.65f, 0.2f, 1.f));
-    ImGui::TextWrapped("%s", text);
+    ImGui::TextWrapped("%s", tr(text));
     ImGui::PopStyleColor();
 }
 
@@ -147,11 +147,11 @@ void row(const char* key, const char* fmt, ...) IM_FMTARGS(2);
 void row(const char* key, const char* fmt, ...) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextDisabled("%s", key);
+    ImGui::TextDisabled("%s", tr(key));
     ImGui::TableNextColumn();
     va_list args;
     va_start(args, fmt);
-    ImGui::TextV(fmt, args);
+    ImGui::TextV(tr(fmt), args);
     va_end(args);
 }
 
@@ -178,7 +178,7 @@ void modeTooltip(const DvbMode& m) {
 // returns whether the value changed
 bool numberRow(const char* label, const char* id, double& v, const char* fmt, double lo, double hi) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(tr(label));
     ImGui::SameLine(100 * gUi);
     ImGui::SetNextItemWidth(-1);
     const double before = v;
@@ -313,7 +313,7 @@ void modeList(const SystemState& st, DvbSystem system) {
             const ModeChoice& c = st.list[i];
             const auto number = [](const char* fmt, double v) {
                 ImGui::TableNextColumn();
-                ImGui::Text(fmt, v);
+                ImGui::Text(tr(fmt), v);
             };
             ImGui::TableNextRow();
             if (i == 0) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(ImGuiCol_Header));

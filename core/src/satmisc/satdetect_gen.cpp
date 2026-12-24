@@ -70,11 +70,16 @@ private:
     void makeSymbol() {
         const size_t N = (size_t)std::round(1056.0 / 240e6 * rate_);
         sym_.assign(N, cf32(0, 0));
+        if (root_.size() != N) { root_.resize(N); for (size_t i = 0; i < N; i++) root_[i] = std::polar(1.0, 2 * M_PI * (double)i / (double)N); }
         const int K = 32;
         for (int k = 0; k < K; k++) {
             const double re = u_(g_) < 0.5 ? 1 : -1, im = u_(g_) < 0.5 ? 1 : -1;
-            const double w = 2 * M_PI * (k - K / 2) / (double)N;
-            for (size_t i = 0; i < N; i++) { const double p = w * (double)i; sym_[i] += cf32((float)(re * std::cos(p) - im * std::sin(p)), (float)(re * std::sin(p) + im * std::cos(p))); }
+            // carrier k - K/2 at sample i is the root (k - K/2) i mod N of the circle
+            const size_t inc = (size_t)((k - K / 2 + (long)K * (long)N) % (long)N);
+            for (size_t i = 0, q = 0; i < N; i++, q = q + inc >= N ? q + inc - N : q + inc) {
+                const double c = root_[q].real(), s = root_[q].imag();
+                sym_[i] += cf32((float)(re * c - im * s), (float)(re * s + im * c));
+            }
         }
         const float sc = 1.f / std::sqrt((float)K * 2);
         for (auto& v : sym_) v *= sc;
@@ -95,6 +100,7 @@ private:
     int fr_ = -1;
     size_t symPos_ = 0, pos_ = 0;
     std::vector<cf32> sym_, seq_;
+    std::vector<std::complex<double>> root_;   // the N roots of the circle, for makeSymbol()
     std::mt19937 g_;
     std::normal_distribution<float> n_;
     std::uniform_real_distribution<float> u_;

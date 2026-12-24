@@ -3,6 +3,7 @@
 
 #include "panels/journaline_view.h"
 #include "imgui.h"
+#include "../i18n/i18n.h"
 #include <cstdio>
 #include <string>
 
@@ -18,14 +19,14 @@ void journalineView(const char* id, JournalineDecoder& jl, JlViewState& st, int 
         else snprintf(t, sizeof t, "%d objects received (no table of contents yet)", s.cached);
         const float f = s.expected > 0 ? (float)s.expectedHave / (float)s.expected : 0.f;
         ImGui::ProgressBar(f > 1.f ? 1.f : f, ImVec2(-1, 0), t);
-        if (s.badCrc || s.badObjects) ImGui::TextDisabled("%llu data groups with a bad CRC, %llu objects not understood", (unsigned long long)s.badCrc, (unsigned long long)s.badObjects);
+        if (s.badCrc || s.badObjects) ImGui::TextDisabled(tr("%llu data groups with a bad CRC, %llu objects not understood"), (unsigned long long)s.badCrc, (unsigned long long)s.badObjects);
     }
     const bool canBack = st.path.size() > 1;
     if (!canBack) ImGui::BeginDisabled();
-    if (ImGui::Button("Back")) st.path.pop_back();
+    if (ImGui::Button(tr("Back"))) st.path.pop_back();
     if (!canBack) ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Home")) st.reset(entry);
+    if (ImGui::Button(tr("Home"))) st.reset(entry);
     ImGui::SameLine();
     {   // breadcrumb: the titles of the pages on the path
         std::string bc;
@@ -36,13 +37,13 @@ void journalineView(const char* id, JournalineDecoder& jl, JlViewState& st, int 
             bc += (i ? " > " : "") + t;
         }
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", bc.c_str());
+        ImGui::TextDisabled("%s", tr(bc.c_str()));
     }
     ImGui::Separator();
     JlObject o;
     const uint16_t cur = st.path.back();
     if (!jl.get(cur, o)) {
-        ImGui::TextDisabled("Waiting for page %u to arrive in the carousel...", (unsigned)cur);
+        ImGui::TextDisabled(tr("Waiting for page %u to arrive in the carousel..."), (unsigned)cur);
         ImGui::PopID();
         return;
     }

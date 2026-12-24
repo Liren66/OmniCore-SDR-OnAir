@@ -385,6 +385,12 @@ extern float ImGuiTouchRowMin;
 // OnAir: false = the mouse wheel does not change a hovered slider / drag (it scrolls the panel). Set from the "sliderWheel" pref.
 extern bool ImGuiSliderWheel;
 extern float ImGuiNavCursorThickness;   // OnAir (#667): the keyboard focus ring, 2 px by default, thicker in Settings > Accessibility
+// OnAir (app/ui/kit/anim.cpp): the controls' movement, all NULL = off (then every widget draws as before). Fade: a control's colour on its way from `base` to
+// `target`; hot = the control is hovered, held or just clicked (else a fade under way goes back). Turn: 0..1 of the way from closed to open of a tree node or
+// section header, for its arrow. TabLine: the line over the selected tab, from x0 to x1 (from the tab bar's left edge); true while it is on its way.
+extern unsigned int (*ImGuiFadeHook)(ImGuiID id, unsigned int base, unsigned int target, bool hot);
+extern float (*ImGuiTurnHook)(ImGuiID id, bool open, bool toggled);
+extern bool (*ImGuiTabLineHook)(ImGuiID tab_bar, float* x0, float* x1);
 // OnAir (#667): called for the keyboard-focused item (NavId) with its label and status flags while it is submitted; the screen reader support speaks it. NULL = off.
 extern void (*ImGuiA11yHook)(ImGuiID id, const char* label, int status_flags);
 // OnAir (#667): the screen reader tree (app/ui/a11y_tree.cpp), all NULL = off. Item: every item with an id as ItemAdd() takes it (screen rectangle).

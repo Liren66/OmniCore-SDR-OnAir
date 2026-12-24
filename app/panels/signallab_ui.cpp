@@ -355,7 +355,7 @@ void summaryTab() {
     for (const std::string& l : A.log) {
         const bool head = !l.empty() && l[0] >= '1' && l[0] <= '6';
         if (head) ImGui::TextColored(pal::accent(), "%s", l.c_str());
-        else ImGui::TextUnformatted(l.c_str());
+        else ImGui::TextUnformatted(tr(l.c_str()));
     }
     ImGui::EndChild();
     if (ImGui::Button(tr("Copy the log"))) {
@@ -568,10 +568,10 @@ void interpretations(const sl::Bits& f, size_t s, size_t n) {
     ImGui::Text(tr("Frame %d, bits %zu..%zu (%zu bits)"), S.selFrame, s, s + n - 1, n);
     ImGui::Checkbox(tr("LSB first"), &S.lsbFirst);
     ImGui::Text("bits     %s", sl::interpretBits(f, s, n, 4).c_str());
-    ImGui::Text("hex      %s", sl::interpretHex(f, s, n, S.lsbFirst).c_str());
+    ImGui::Text(tr("hex      %s"), sl::interpretHex(f, s, n, S.lsbFirst).c_str());
     if (n <= 64) {
-        ImGui::Text("unsigned %s", sl::interpretDecimal(f, s, n, S.lsbFirst, false).c_str());
-        ImGui::Text("signed   %s", sl::interpretDecimal(f, s, n, S.lsbFirst, true).c_str());
+        ImGui::Text(tr("unsigned %s"), sl::interpretDecimal(f, s, n, S.lsbFirst, false).c_str());
+        ImGui::Text(tr("signed   %s"), sl::interpretDecimal(f, s, n, S.lsbFirst, true).c_str());
     }
     if (n >= 8) ImGui::Text("ASCII    %s", sl::interpretAscii(f, s, n, S.lsbFirst).c_str());
     // the same bits across the frames
@@ -671,7 +671,7 @@ void bitViewerTab() {
                 snprintf(b, sizeof b, tr("bit %d: ones %.0f %%, entropy %.2f, changes %.0f %%"), c, A.columns[(size_t)c].p1 * 100, A.columns[(size_t)c].entropy, A.columns[(size_t)c].change * 100);
                 tip += b;
             }
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
             if (r >= 0 && r < (int)fr.size()) {
                 if (ImGui::IsMouseClicked(0)) { S.selFrame = r; S.selA = S.selB = c; S.dragging = true; }
                 else if (S.dragging && ImGui::IsMouseDown(0)) S.selB = c;
@@ -744,7 +744,7 @@ void exportTab() {
     if (ImGui::Button(tr("Copy the hex dump"))) { ImGui::SetClipboardText(sl::toHexDump(A).c_str()); msg = tr("Copied"); }
     if (ImGui::Button(tr("Save the analysis..."))) msg = saveText("signal-lab-analysis.json", sl::saveAnalysisJson(A)) ? tr("Saved") : "";
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The description plus the frames, the decoded streams, the log and your notes; load it again under Saved analysis."));
-    if (!msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", msg.c_str()); }
+    if (!msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(msg.c_str())); }
 }
 
 void evaluationTab() {
@@ -904,7 +904,7 @@ void loraTab(App& a) {
         int shown = 0;
         for (const auto& c : S.lrDet.candidates) {
             if (++shown > 6) break;
-            ImGui::BulletText("SF%d, %.1f kHz: %d frame(s), %d with a good CRC, %d preamble(s)", c.sf, c.bwHz / 1e3, c.frames, c.crcOk, c.preambles);
+            ImGui::BulletText(tr("SF%d, %.1f kHz: %d frame(s), %d with a good CRC, %d preamble(s)"), c.sf, c.bwHz / 1e3, c.frames, c.crcOk, c.preambles);
         }
     }
     if (!S.lrSurvey.entries.empty() && ImGui::BeginTable("##lrsurvey", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY, ImVec2(0, 200 * gUi))) {
@@ -955,8 +955,8 @@ void loraTab(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(!f.crcPresent ? "none" : f.crcOk ? "good" : "BAD");
             ImGui::TableNextColumn(); ImGui::Text("%.1f", f.snrDb);
             ImGui::TableNextColumn(); ImGui::Text("%+.0f", f.cfoHz);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(hex.c_str());
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(txt.c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(hex.c_str()));
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(txt.c_str()));
         }
         ImGui::EndTable();
     }

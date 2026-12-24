@@ -8,6 +8,7 @@
 // the code drifts against the samples in proportion to the frequency (100 ppm is 0.4 samples per millisecond): the non-coherent sum follows that drift.
 #pragma once
 #include "gnss_front.h"
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -50,6 +51,9 @@ public:
     // This looks for the satellite again in the newest samples, around the Doppler of the hit (three bins of 100 Hz), over all code phases,
     // integrating as long as the search that found it (at least 8 ms).
     bool confirm(const GnssBand& band, int prn, double dopplerHz, int hitBlocks, GnssAcqHit* out);
+    // the samples confirm() reads for a hit of this integration, and whether the next work() takes a new segment (the band's samples are read only then)
+    int64_t confirmSamples(int hitBlocks) const { return (int64_t)std::max(8, std::min(kMaxBlocks, hitBlocks & ~1)) * N_; }
+    bool wantsSegment() const { return state_ == 0; }
     // For the interface
     int currentPrn() const { return curPrn_; }
     float progress() const { return queue_.empty() ? 0.f : (float)qPos_ / (float)queue_.size(); }

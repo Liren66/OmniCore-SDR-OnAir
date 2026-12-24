@@ -3,12 +3,14 @@
 
 // MAC receiver against the test signal: D2-MAC and D-MAC at 20 Msps (the outer part of the 27 MHz channel cut off as a 20 Msps radio
 // does), lock, the picture (colour bars against the test card), the channel name, the tone of the sound, +-200 kHz offset, 18 dB C/N,
-// 16:9, EuroCrypt scrambling, spectrum inversion, noise only. Silent.
+// 16:9, EuroCrypt scrambling, spectrum inversion, noise only; what a transmission carries: the sound formats, stereo, teletext, the clock,
+// a live picture and live sound. Silent.
 #include "dect2/mac/mac_gen.h"
 #include "dect2/mac/mac_rx.h"
 #include "dect2/mac/mac_tel.h"
 #include "dect2/atv/atv_card.h"
 #include "dect2/atv/atv_std.h"
+#include "dect2/tv/teletext.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -22,7 +24,7 @@ using namespace dect2;
 struct Result {
     MacTelemetry t;
     std::shared_ptr<const AtvFrame> frame;
-    std::vector<float> audio;
+    std::vector<float> audio, st;   // mono at the format's rate, and as it is played: stereo, 48 kHz
     double secs = 0;
 };
 
@@ -32,6 +34,7 @@ static Result run(const MacGenConfig& c, double seconds, double rxRate = 0) {
     rx.setSilent(true);
     Result r;
     rx.setAudioTap([&](const float* x, size_t n) { r.audio.insert(r.audio.end(), x, x + n); });
+    rx.setStereoTap([&](const float* x, size_t n) { r.st.insert(r.st.end(), x, x + 2 * n); });
     rx.configure(rxRate > 0 ? rxRate : c.rate);
     std::vector<cf32> buf(1 << 16);
     const size_t total = (size_t)(seconds * c.rate);
@@ -48,13 +51,13 @@ static Result run(const MacGenConfig& c, double seconds, double rxRate = 0) {
 }
 
 // tone frequency from the zero crossings of the last part of the sound
-static double toneHz(const std::vector<float>& a) {
+static double toneHz(const std::vector<float>& a, double rate = 32000) {
     if (a.size() < 8000) return 0;
     const size_t from = a.size() / 2;
     int zc = 0; size_t first = 0, last = 0;
     for (size_t i = from + 1; i < a.size(); i++)
         if (a[i - 1] < 0 && a[i] >= 0) { if (!zc) first = i; last = i; zc++; }
-    return zc > 2 ? (zc - 1) * 32000.0 / (double)(last - first) : 0;
+    return zc > 2 ? (zc - 1) * rate / (double)(last - first) : 0;
 }
 
 // the colour bars of the decoded picture against the test card: mean absolute error (0..255) over the middle of each bar
@@ -176,6 +179,67 @@ int main() {
             if (needOk) CHECK(r.t.state == 2 && r.t.channelName == "ONAIR TV" && r.frame && barsError(*r.frame) < 18, "%s: state %d name '%s' bars %.1f", lb, r.t.state,
                               r.t.channelName.c_str(), r.frame ? barsError(*r.frame) : -1.0);
         }
+    }
+    // ---- the sound formats, in stereo with a silent right channel; the streamed signal
+    for (int k : {1, 5, 9, 12, 2, 10}) {
+        MacGenConfig c; c.snrDb = 35; c.seed = 20 + (uint32_t)k; c.toneHz = 1000; c.toneLeftOnly = true; c.variant = k == 9;
+        c.sound.stereo = k & 1; c.sound.high = !(k & 2); c.sound.linear = k & 4; c.sound.level2 = k & 8;
+        Result r = run(c, 1.2);
+        report(c.sound.text().c_str(), r);
+        std::vector<float> l, q;
+        for (size_t i = 0; i + 1 < r.st.size(); i += 2) { l.push_back(r.st[i]); q.push_back(r.st[i + 1]); }
+        double pl = 0, pr = 0;
+        for (size_t i = l.size() / 2; i < l.size(); i++) { pl += l[i] * l[i]; pr += q[i] * q[i]; }
+        const double lev = 10 * std::log10(2 * pl / std::max<size_t>(1, l.size() - l.size() / 2) + 1e-12);
+        CHECK(r.t.soundMode == c.sound.text() && r.t.soundStereo == c.sound.stereo && r.t.soundErrors == 0, "'%s' for '%s', %llu errors", r.t.soundMode.c_str(), c.sound.text().c_str(), (unsigned long long)r.t.soundErrors);
+        CHECK(l.size() > 20000 && std::fabs(toneHz(l, 48000) - 1000) < 3 && std::fabs(lev + 10) < 0.5, "%s: %zu samples, tone %.1f Hz, %.2f dB", c.sound.text().c_str(), l.size(), toneHz(l, 48000), lev);
+        CHECK(c.sound.stereo ? pr < 1e-6 * pl : std::fabs(pr - pl) < 1e-6 * pl, "%s: right against left %.1f dB", c.sound.text().c_str(), 10 * std::log10((pr + 1e-12) / (pl + 1e-12)));
+        CHECK(r.frame && barsError(*r.frame) < 16, "%s: bars error %.1f", c.sound.text().c_str(), r.frame ? barsError(*r.frame) : -1.0);
+        CHECK(r.t.sounds.size() == 1 && r.t.sounds[0].address == c.sound.address() && r.t.sounds[0].language == "English" && r.t.sounds[0].playing, "%zu sounds", r.t.sounds.size());
+    }
+    // ---- teletext and the clock
+    for (int v : {0, 1}) {
+        MacGenConfig c; c.variant = v; c.snrDb = 30; c.seed = 30; c.teletext = true; c.text = "The first line of the page\nand another"; c.clockUtc = 1734858123; c.clockOffset = 7200;
+        Result r = run(c, 2.3);
+        report(v ? "D-MAC teletext" : "D2-MAC teletext", r);
+        TtxPage pg; TtxGrid grid; std::string row;
+        if (r.t.ttx && r.t.ttx->page(100, pg)) { ttxRender(pg, grid); row = ttxRowText(grid, 2); }
+        CHECK(row.find("The first line of the page") != std::string::npos, "%s: page 100: '%s' (%llu packets)", r.t.variantName.c_str(), row.c_str(), (unsigned long long)r.t.ttxPackets);
+        CHECK(std::fabs(r.t.clockUtc - 1734858125) < 1.5 && r.t.clockOffsetHours == 2, "%s: clock %.0f %+.1f h", r.t.variantName.c_str(), r.t.clockUtc, r.t.clockOffsetHours);
+        CHECK(r.t.channelName == "ONAIR TV" && r.frame && barsError(*r.frame) < 16, "%s: name '%s'", r.t.variantName.c_str(), r.t.channelName.c_str());
+    }
+    // ---- a live picture (16:9, left half white, right half black) and live sound
+    {
+        MacGenConfig c; c.snrDb = 35; c.seed = 31; c.autoWide = true; c.fit = true; c.sound.stereo = true;
+        c.pullVideo = [](double, int w, int h, float* y, float* u, float* v) {
+            for (int i = 0; i < w * h; i++) { y[i] = i % w < w / 2 ? 1.f : 0.f; u[i] = v[i] = 0; }
+            return true;
+        };
+        c.pullAspect = [] { return 16.0 / 9; };
+        double ph = 0;
+        c.pullAudio = [&ph](float* s, int n) { for (int i = 0; i < n; i++) { s[2 * i] = 0.2f * (float)std::sin(ph * 700); s[2 * i + 1] = 0.2f * (float)std::sin(ph * 3000); ph += 2 * M_PI / 48000; } return n; };
+        Result r = run(c, 1.2);
+        report("live", r);
+        std::vector<float> l, q;
+        for (size_t i = 0; i + 1 < r.st.size(); i += 2) { l.push_back(r.st[i]); q.push_back(r.st[i + 1]); }
+        CHECK(std::fabs(toneHz(l, 48000) - 700) < 3 && std::fabs(toneHz(q, 48000) - 3000) < 5, "live sound: %.1f and %.1f Hz", toneHz(l, 48000), toneHz(q, 48000));
+        CHECK(r.t.wide && r.frame && r.frame->width == 1024, "live picture: wide %d", r.t.wide);
+        if (r.frame) {
+            const AtvFrame& f = *r.frame;
+            const size_t mid = (size_t)(f.height / 2) * f.width;
+            CHECK(f.rgba[(mid + f.width / 4) * 4] > 235 && f.rgba[(mid + f.width * 3 / 4) * 4] < 20, "live picture: %d and %d", f.rgba[(mid + f.width / 4) * 4], f.rgba[(mid + f.width * 3 / 4) * 4]);
+        }
+    }
+    // ---- how long a second of the streamed signal takes to make (printed, not judged)
+    {
+        MacGenConfig c; c.stream = true;
+        MacGenerator g(c);
+        std::vector<cf32> buf(1 << 16);
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t n = 0;
+        for (; n < 20000000; n += buf.size()) g.generate(buf.data(), buf.size());
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        printf("  one second of D2-MAC at 20 Msps in %.2f s\n", s);
     }
     // ---- noise only: no lock
     {

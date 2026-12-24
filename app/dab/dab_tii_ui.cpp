@@ -314,33 +314,33 @@ void submitTransmitter(int eid, int mainId, int subId, double mhz, double lat, d
 // the window that asks where the transmitter stands; called every frame
 void submitDialog() {
     auto& P = S.pend;
-    if (P.want) { ImGui::OpenPopup("Submit a transmitter"); P.want = false; }
-    if (!ImGui::BeginPopupModal("Submit a transmitter", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::Text("Transmitter %04X, MainId %d / SubId %d", P.eid & 0xFFFF, P.mainId, P.subId);
+    if (P.want) { ImGui::OpenPopup(trw("Submit a transmitter")); P.want = false; }
+    if (!ImGui::BeginPopupModal(trw("Submit a transmitter"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::Text(tr("Transmitter %04X, MainId %d / SubId %d"), P.eid & 0xFFFF, P.mainId, P.subId);
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
     ImGui::TextDisabled("%s", tr("Optional: only if you know where this transmitter stands. It puts it on the map for everyone who hears it."));
-    ImGui::TextDisabled("Where the TRANSMITTER stands (not where you are), in decimal degrees, e.g. 51.50134 and -0.14190. A map or the broadcaster's "
-                        "site list gives it. Your own position is never sent.");
+    ImGui::TextDisabled(tr("Where the TRANSMITTER stands (not where you are), in decimal degrees, e.g. 51.50134 and -0.14190. A map or the broadcaster's "
+                        "site list gives it. Your own position is never sent."));
     ImGui::TextDisabled("%s", tr("Only positions you know yourself or from a source that allows it: not from qt-dab's or FMLIST's list."));
     ImGui::PopTextWrapPos();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10); ImGui::InputText("latitude", P.lat, sizeof P.lat);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10); ImGui::InputText("longitude", P.lon, sizeof P.lon);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18); ImGui::InputText("site name (optional)", P.site, sizeof P.site);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10); ImGui::InputText(tr("latitude"), P.lat, sizeof P.lat);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10); ImGui::InputText(tr("longitude"), P.lon, sizeof P.lon);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18); ImGui::InputText(tr("site name (optional)"), P.site, sizeof P.site);
     double la = 0, lo = 0;
     const bool okLa = parseDegrees(P.lat, 90, la), okLo = parseDegrees(P.lon, 180, lo);
     const bool zero = okLa && okLo && std::fabs(la) < 1e-6 && std::fabs(lo) < 1e-6;
-    if (P.lat[0] && !okLa) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "latitude: a number between -90 and 90");
-    if (P.lon[0] && !okLo) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "longitude: a number between -180 and 180");
-    if (zero) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "0, 0 is not a place where a transmitter stands");
-    ImGui::TextDisabled("Your browser opens GitHub with this filled in; press Submit new issue there.\nGitHub shows your user name on the issue; the data becomes public domain (CC0).");
+    if (P.lat[0] && !okLa) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("latitude: a number between -90 and 90"));
+    if (P.lon[0] && !okLo) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("longitude: a number between -180 and 180"));
+    if (zero) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("0, 0 is not a place where a transmitter stands"));
+    ImGui::TextDisabled(tr("Your browser opens GitHub with this filled in; press Submit new issue there.\nGitHub shows your user name on the issue; the data becomes public domain (CC0)."));
     adoptKnownCountry();   // the wizard may have run after the list was first loaded
     const bool noCountry = countryOf(P.eid).empty();
-    if (noCountry) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "No country known yet: type it into \"country\" on this tab first.");
+    if (noCountry) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), tr("No country known yet: type it into \"country\" on this tab first."));
     ImGui::BeginDisabled(!(okLa && okLo) || zero || noCountry);
-    if (ImGui::Button("  Open GitHub  ")) { submitTransmitter(P.eid, P.mainId, P.subId, P.mhz, la, lo, P.site); ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button(tr("  Open GitHub  "))) { submitTransmitter(P.eid, P.mainId, P.subId, P.mhz, la, lo, P.site); ImGui::CloseCurrentPopup(); }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -501,8 +501,8 @@ void dabTransmittersTab(App& a) {
     const double now = ImGui::GetTime();
 
     { ImGui::PushTextWrapPos(0);
-      ImGui::TextDisabled("Every transmitter of a DAB network sends its own identification (TII: MainId / SubId) in the null symbol. OnAir SDR lists every one it hears, on every channel "
-                          "(run a band scan to fill the list), and puts them on the map where a transmitter list or the ensemble itself (FIG 0/22) gives the position. Click a marker or a row to tune that ensemble.");
+      ImGui::TextDisabled(tr("Every transmitter of a DAB network sends its own identification (TII: MainId / SubId) in the null symbol. OnAir SDR lists every one it hears, on every channel "
+                          "(run a band scan to fill the list), and puts them on the map where a transmitter list or the ensemble itself (FIG 0/22) gives the position. Click a marker or a row to tune that ensemble."));
       ImGui::PopTextWrapPos(); }
 
     struct Row { const Heard* h; const TxSite* site; double km = -1, deg = 0; bool live; };
@@ -566,7 +566,7 @@ void dabTransmittersTab(App& a) {
         if (hit) {
             char dist[32] = "";
             if (hit->km >= 0) snprintf(dist, sizeof dist, ", %s%.0f km", hit->site->src == Src::AirMain ? "~" : "", hit->km);
-            ImGui::SetTooltip("%s  %.3f MHz\nTII %d / %d, %.0f dB above the noise%s\n%s\nclick to tune this ensemble", hit->h->ens.c_str(), hit->h->mhz, hit->h->mainId, hit->h->subId,
+            ImGui::SetTooltip(tr("%s  %.3f MHz\nTII %d / %d, %.0f dB above the noise%s\n%s\nclick to tune this ensemble"), hit->h->ens.c_str(), hit->h->mhz, hit->h->mainId, hit->h->subId,
                               hit->h->levelDb, dist, siteName(*hit).c_str());
             if (ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) tuneTo(*hit->h);
         }
@@ -627,9 +627,9 @@ void dabTransmittersTab(App& a) {
     } else if (ImGui::BeginTable("##dabtii", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX,
                                ImVec2(0, std::max(5 * ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y - 4 * ImGui::GetTextLineHeightWithSpacing())))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("TII"); ImGui::TableSetupColumn("Ensemble"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Level");
-        ImGui::TableSetupColumn("Transmitter", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Distance"); ImGui::TableSetupColumn("Bearing"); ImGui::TableSetupColumn("Power");
+        ImGui::TableSetupColumn("TII"); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level"));
+        ImGui::TableSetupColumn(tr("Transmitter"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Bearing")); ImGui::TableSetupColumn(tr("Power"));
         ImGui::TableHeadersRow();
         for (const auto& r : rows) {
             const Heard& h = *r.h;
@@ -641,7 +641,7 @@ void dabTransmittersTab(App& a) {
             ImGui::PushFont(a.mono, 0);
             if (ImGui::Selectable(id, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) tuneTo(h);
             ImGui::PopFont();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("MainId %d (pattern), SubId %d (comb)\n%.1f dB above the noise of the null symbol\nclick to tune %s", h.mainId, h.subId, h.levelDb, h.ens.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("MainId %d (pattern), SubId %d (comb)\n%.1f dB above the noise of the null symbol\nclick to tune %s"), h.mainId, h.subId, h.levelDb, h.ens.c_str());
             ImGui::TableNextColumn(); if (r.live) ImGui::TextUnformatted(h.ens.c_str()); else ImGui::TextDisabled("%s", h.ens.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%.3f", h.mhz);
             ImGui::TableNextColumn(); ImGui::Text("%.0f dB", h.levelDb);
@@ -665,7 +665,7 @@ void dabTransmittersTab(App& a) {
                 ImGui::BeginDisabled(demo);
                 if (ImGui::SmallButton(tr("share..."))) { auto& P = S.pend; P = State::Pending(); P.want = true; P.eid = h.eid; P.mainId = h.mainId; P.subId = h.subId; P.mhz = h.mhz; }
                 ImGui::EndDisabled();
-                if (demo && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Only transmitters received with a radio can be submitted (the test signal's and recordings' are not real ones).");
+                if (demo && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Only transmitters received with a radio can be submitted (the test signal's and recordings' are not real ones)."));
                 else if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Optional. If you know where this transmitter stands, share it: OnAir SDR asks for its latitude and longitude,\n"
                                                                             "then your browser opens GitHub with everything filled in; press Submit there.\n"
                                                                             "GitHub shows your user name on the issue; the data becomes public domain (CC0)."));
@@ -709,15 +709,15 @@ void dabTransmittersTab(App& a) {
         if (!st.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s %s", tr("shared lists:"), st.c_str()); ImGui::PopTextWrapPos(); }
     }
     ImGui::TextDisabled("%s", S.loadMsg.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The shared list: github.com/adswill/OnAir-channels (dab-tii/<country>.csv), crowd-sourced.\n"
-                                                  "Your own additions: %s\n(columns eid,main,sub,lat,lon,site,power_kw,channel_mhz; eid in hex; # starts a comment)", S.ownFile.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The shared list: github.com/adswill/OnAir-channels (dab-tii/<country>.csv), crowd-sourced.\n"
+                                                  "Your own additions: %s\n(columns eid,main,sub,lat,lon,site,power_kw,channel_mhz; eid in hex; # starts a comment)"), S.ownFile.c_str());
     if (!S.extPath.empty()) {
         ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.extMsg.c_str()); ImGui::PopTextWrapPos();
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("stop using it"))) { S.extPath.clear(); S.extMsg.clear(); plat::prefs().setS("dabTiiExternal", ""); load(); S.fitted = false; }
     }
     flowNext(10 * gUi);   // the row wraps in a narrow window
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("country"); ImGui::SameLine(0, 4 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("country")); ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("WWW").x + 2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::InputText("##dabtiicc", S.country, sizeof S.country, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_EnterReturnsTrue) && S.country[0] && S.country[1]) {
         plat::prefs().setS("dabTiiCountry", S.country); load(); want(S.country); pump();
@@ -726,30 +726,30 @@ void dabTransmittersTab(App& a) {
                                                            "The lists of the countries of the ensembles heard are fetched as well."));
     flowNext(6 * gUi);
     ImGui::BeginDisabled(!S.country[0] || (S.dl && S.dl->state == 0));
-    if (ImGui::SmallButton("download")) { S.queue.push_front(S.country); pump(); }
+    if (ImGui::SmallButton(tr("download"))) { S.queue.push_front(S.country); pump(); }
     ImGui::EndDisabled();
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("reload")) { load(); S.fitted = false; }
+    if (ImGui::SmallButton(tr("reload"))) { load(); S.fitted = false; }
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("open folder")) dect2::openUrl(plat::dataDir());
+    if (ImGui::SmallButton(tr("open folder"))) dect2::openUrl(plat::dataDir());
     flowNext(6 * gUi);
     ImGui::BeginDisabled(S.heard.empty());
-    if (ImGui::SmallButton("export heard")) exportHeard();
+    if (ImGui::SmallButton(tr("export heard"))) exportHeard();
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Save every transmitter heard (all channels) as a CSV file in OnAir SDR's data folder, to share or to add to the list");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Save every transmitter heard (all channels) as a CSV file in OnAir SDR's data folder, to share or to add to the list"));
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("import list...")) { const std::string p = plat::openFileDialog(); if (!p.empty()) importList(p); }
+    if (ImGui::SmallButton(tr("import list..."))) { const std::string p = plat::openFileDialog(); if (!p.empty()) importList(p); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", tr("Add the transmitters of a CSV file to your own list (columns eid,main,sub,lat,lon,site,power_kw,channel_mhz, eid in hex):\n"
                                                               "an export of heard transmitters with the positions filled in, or a list someone shares; rows without a position are skipped.\n"
                                                               "qt-dab's .txdata.tii is used where it is instead (FMLIST data, personal use)."), S.ownFile.c_str());
     flowNext(6 * gUi);
-    if (ImGui::SmallButton("clear heard")) S.heard.clear();
+    if (ImGui::SmallButton(tr("clear heard"))) S.heard.clear();
     flowNext(6 * gUi);
     if (ImGui::SmallButton("?##dabtiiq2")) ImGui::OpenPopup("##dabtiihelp");
     helpPopup();
     flowEnd();
     if (!S.exportMsg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.exportMsg.c_str()); ImGui::PopTextWrapPos(); }
     if (!S.importMsg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.importMsg.c_str()); ImGui::PopTextWrapPos(); }
-    if (!S.haveRef) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Distances and bearings: set the antenna position in the ADS-B tuner."); ImGui::PopTextWrapPos(); }
+    if (!S.haveRef) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Distances and bearings: set the antenna position in the ADS-B tuner.")); ImGui::PopTextWrapPos(); }
     if (full) ImGui::EndChild();
 }

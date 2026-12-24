@@ -11,8 +11,12 @@
 #include <cstdio>
 #include <vector>
 using namespace dect2;
-#include "../common/test_util.h"
+#include "../common/jobs.h"
 #include "../common/test_long.h"
+
+static std::atomic<int> fails{0};
+using testjobs::jprintf;
+#define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL line %d: ", __LINE__); jprintf(__VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 
 static void run(const char* name, double rate, double ebn0, double cfo, int nTones, double secs) {
     SynthConfig cfg;
@@ -59,19 +63,20 @@ static void run(const char* name, double rate, double ebn0, double cfo, int nTon
     rx.telemetry(tel, 0);
     int got = 0;
     for (const auto& c : tel.channels) if (c.bitRate == 10500 && c.state == 3 && std::fabs(c.offsetHz - (want - aeroTuning().tuneOffsetHz + aeroTuning().tuneOffsetHz)) < 5000) got++;
-    printf("%-34s %zu carriers, 10500 bit/s decoded: %d\n", name, tel.channels.size(), got);
-    for (const auto& c : tel.channels) if (c.bitRate == 10500) printf("    10500 bit/s %+9.1f Hz Eb/N0 %.1f SUs %llu/%llu\n", c.offsetHz, c.ebn0Db, (unsigned long long)c.susOk, (unsigned long long)c.susBad);
+    jprintf("%-34s %zu carriers, 10500 bit/s decoded: %d\n", name, tel.channels.size(), got);
+    for (const auto& c : tel.channels) if (c.bitRate == 10500) jprintf("    10500 bit/s %+9.1f Hz Eb/N0 %.1f SUs %llu/%llu\n", c.offsetHz, c.ebn0Db, (unsigned long long)c.susOk, (unsigned long long)c.susBad);
     CHECK(got == 1, "%s: 10500 bit/s channel decoded %d times", name, got);
 }
 
 int main() {
+    testjobs::Jobs jobs;
     // the channel is found in about 3 s and a 10500 bit/s frame lasts 0.5 s: 10 s by default for the two easy cases (the long run 40 s);
     // the 6 dB case keeps its 50 s (12 s decoded nothing, quick run 42881392517)
-    run("2.4 Msps, 10 tones, clean", 2.4e6, 12, 0, 10, testLongPick(10, 40));
-    run("4 Msps, 10 tones, cfo +4.3 kHz", 4e6, 10, 4300, 10, testLongPick(10, 40));
-    run("4 Msps, 14 tones, 6 dB", 4e6, 6, -3100, 14, 50);
+    jobs.add([] { run("2.4 Msps, 10 tones, clean", 2.4e6, 12, 0, 10, testLongPick(10, 40)); });
+    jobs.add([] { run("4 Msps, 10 tones, cfo +4.3 kHz", 4e6, 10, 4300, 10, testLongPick(10, 40)); });
+    jobs.add([] { run("4 Msps, 14 tones, 6 dB", 4e6, 6, -3100, 14, 50); });
     // noise alone: no channel
-    {
+    jobs.add([] {
         SynthConfig cfg; cfg.mode = 20; cfg.modeOpt[0] = 0; cfg.modeOpt[1] = 3;
         AeroReceiver rx; rx.configure(2.4e6); rx.setSignalOffset(-aeroTuning().tuneOffsetHz);
         std::vector<cf32> buf(65536);
@@ -85,8 +90,9 @@ int main() {
         size_t synced = 0;
         for (const auto& c : tel.channels) synced += c.state >= 2;
         CHECK(synced == 0, "noise only: %zu channels in sync", synced);
-    }
-    if (fails) { printf("%d failures\n", fails); return 1; }
+    });
+    jobs.run();
+    if (fails) { printf("%d failures\n", fails.load()); return 1; }
     printf("ok\n");
     return 0;
 }

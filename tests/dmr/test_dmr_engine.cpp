@@ -6,6 +6,7 @@
 // thread while the analysis thread feeds, a retune in between must reset the receiver without the sequence number going back, and no samples may be
 // dropped.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/engine/modes.h"
 #include <chrono>
 #include <cmath>
@@ -53,8 +54,8 @@ int main() {
         uint64_t lastSeq = 0;
         size_t maxLog = 0, maxMsg = 0;
         float maxSnr = 0;
-        const auto t0 = std::chrono::steady_clock::now();
-        while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < secs) {
+        enginetest::SignalClock clock(e, secs);
+        while (clock.on(seq)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (e.latestRx(t, seq)) {
                 seq = t.seq;
@@ -73,7 +74,7 @@ int main() {
             // the interface also reads the receiver directly, from this thread while the analysis thread feeds
             DmrTelemetry d;
             e.dmr().telemetry(d, 0);
-            const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            const double el = clock.signal();
             if (!direct && !retuned && el > 7.0) {
                 CHECK(e.retuneReset(tune), "retune");
                 retuned = true;

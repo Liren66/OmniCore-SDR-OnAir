@@ -67,7 +67,7 @@ int main() {
     need("app/kaws/kaws_ui.cpp", ui, "const ModeUi kKawsUi");
     need("app/kaws/kaws_ui.cpp", ui, "a.rx.standard == 134");
     need("app/kaws/kaws_ui.cpp", ui, "row(\"profile\"");
-    need("app/kaws/kaws_ui.cpp", ui, "row(\"SNR estimate\"");
+    need("app/kaws/kaws_ui.cpp", ui, "row(N_(\"SNR estimate\")");
     need("app/kaws/kaws_ui.cpp", ui, "row(\"blocks\"");
     need("app/kaws/kaws_ui.cpp", ui, "\"Preamble (woven lattice)\"");
     need("app/kaws/kaws_ui.cpp", ui, "\"Signal (audio spectrum)\"");

@@ -32,8 +32,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 141; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.listen = plat::prefs().getB("ardopListen", false);
     S.demod = hfDemodLoad("ardopDemod");
 }
@@ -107,7 +107,7 @@ void framesView(App& a) {
             x.add({u, f.name, s, f.from, f.to.empty() ? f.locator : f.to, resexp::num(f.toneSnrDb, 0), detail(f)}, (double)f.utc);
         }
         resexp::saveButton(x, "ardop_frames", saveNote, "svardf");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##ardf", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -118,9 +118,9 @@ void framesView(App& a) {
     char b[48];
     for (const auto& f : fr) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); utcText((double)f.utc, b, sizeof b); ImGui::TextDisabled("%s", b);
+        ImGui::TableNextColumn(); utcText((double)f.utc, b, sizeof b); ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); ImGui::TextColored(frameColour(f.kind), "%s", f.name.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("0x%02X, %s%s%s, offset %+.1f Hz", f.code, f.kind.c_str(), f.mod.empty() ? "" : ", ", f.mod.c_str(), f.offsetHz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("0x%02X, %s%s%s, offset %+.1f Hz"), f.code, f.kind.c_str(), f.mod.empty() ? "" : ", ", f.mod.c_str(), f.offsetHz);
         ImGui::TableNextColumn();
         if (f.sid < 0 || f.sid == 255) ImGui::TextDisabled("-"); else ImGui::Text("%02X", f.sid);
         ImGui::TableNextColumn(); if (f.from.empty()) ImGui::TextDisabled("-"); else ImGui::TextColored(kCallCol, "%s", f.from.c_str());
@@ -148,7 +148,7 @@ void stationsView(App& a) {
             x.add({s.call, u, s.locator, std::to_string(s.count), s.heardTo, s.last}, (double)s.lastSeen);
         }
         resexp::saveButton(x, "ardop_stations", saveNote, "svards");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##ards", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -160,7 +160,7 @@ void stationsView(App& a) {
     for (const auto& s : st) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextColored(kCallCol, "%s", s.call.c_str());
-        ImGui::TableNextColumn(); utcText((double)s.lastSeen, b, sizeof b); ImGui::TextDisabled("%s", b);
+        ImGui::TableNextColumn(); utcText((double)s.lastSeen, b, sizeof b); ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); if (s.locator.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(s.locator.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)s.count);
         ImGui::TableNextColumn(); if (s.heardTo.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(s.heardTo.c_str());
@@ -231,10 +231,10 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::ArdopTelemetry& t = a.rx.ardop;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::ardopSummary(t).c_str());
     kv(tr("frames"), "%llu, %llu %s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("unreadable"));
-    kv(tr("data frames"), "%llu OK, %llu %s", (unsigned long long)t.dataOk, (unsigned long long)t.dataBad, tr("failed"));
+    kv(tr("data frames"), N_("%llu OK, %llu %s"), (unsigned long long)t.dataOk, (unsigned long long)t.dataBad, tr("failed"));
     kv(tr("other modulations"), "%llu", (unsigned long long)t.otherModulations);
     kv(tr("Reed-Solomon corrections"), "%llu", (unsigned long long)t.rsCorrections);
     kv(tr("tone offset"), "%+.1f Hz", t.cfoHz);

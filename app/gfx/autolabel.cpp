@@ -8,6 +8,7 @@
 #include "specx/general_auto_click.h"
 #include "../app.h"
 #include "../memory/memory_options.h"
+#include "../memory/mode_bookmark.h"
 #include "../ui/ui_common.h"
 #include "plot_util.h"
 #include "dect2/channels/freq_db.h"
@@ -26,6 +27,8 @@ Label gMarine;   // #597: the Marine VHF channel that plays now, marked at its f
 std::map<std::pair<int, long>, Label> gHeard;   // what was heard on a channel in this session: (source, kHz) -> name
 size_t gPerSrc[autolabel::NumSrc] = {};
 bool gHovered = false;
+uint64_t gHoverId = 0;   // the bookmark under the pointer
+uint64_t gMenuId = 0;   // the bookmark whose menu is open on the waterfall
 std::string gTunedText;   // the name in the spectrum's header bar this frame (autoLabelTuned): left out of the names drawn on the spectrum
 double gTunedMhz = 0;
 std::string gNote;
@@ -55,6 +58,11 @@ ImU32 srcColour(int s, int alpha) {
                                               IM_COL32(190, 140, 220, 255), IM_COL32(235, 140, 95, 255), IM_COL32(240, 215, 100, 255)};
     ImU32 o = pal::remap(c[s >= 0 && s < autolabel::NumSrc ? s : 0]);
     return (o & 0x00FFFFFFu) | ((ImU32)alpha << 24);
+}
+
+ImU32 labelColour(const Label& l, int alpha) {
+    if (!l.colour) return srcColour(l.src, alpha);
+    return IM_COL32((l.colour >> 16) & 255, (l.colour >> 8) & 255, l.colour & 255, alpha);
 }
 
 std::string clip(const std::string& s, size_t n) {
@@ -112,7 +120,7 @@ uint64_t revision(const App& a) {
     for (const auto& r : a.dabScan.results) { h = mix(h, (uint64_t)std::llround(r.mhz * 1000)); h = mix(h, r.label); h = mix(h, r.name); }
     for (const auto& s : a.fmSaved) { h = mix(h, (uint64_t)std::llround(s.mhz * 1000)); h = mix(h, s.name); }
     for (const auto& r : a.scanner.results()) { h = mix(h, (uint64_t)std::llround(r.freqMHz * 1000)); h = mix(h, r.networkName); h = mix(h, (uint64_t)r.services.size()); }
-    for (const auto& m : memoryBank().all()) { h = mix(h, m.freqHz); h = mix(h, (uint64_t)std::llround(m.bandwidthHz)); h = mix(h, m.name); }
+    for (const auto& m : memoryBank().all()) { h = mix(h, m.freqHz); h = mix(h, (uint64_t)std::llround(m.bandwidthHz)); h = mix(h, m.name); h = mix(h, m.mode); h = mix(h, (uint64_t)m.colour); h = mix(h, m.notes); h = mix(h, m.id); }
     for (const auto& kv : gHeard) { h = mix(h, (uint64_t)kv.first.second); h = mix(h, kv.second.text); }
     h = mix(h, (uint64_t)std::llround(gMarine.mhz * 1e6)); h = mix(h, gMarine.text);
     h = mix(h, (uint64_t)dect2::builtinFrequencies().size());
@@ -165,6 +173,8 @@ void rebuild(App& a) {
     for (const auto& m : memoryBank().all()) {
         if (m.name.empty() || m.freqHz == 0) continue;
         Label l; l.mhz = (double)m.freqHz / 1e6; l.text = m.name; l.mode = m.mode; l.src = Memories; l.bwMhz = m.bandwidthHz > 0 ? m.bandwidthHz / 1e6 : 0.0;
+        l.id = m.id; l.colour = m.colour;
+        if (const int mi = memoryModeIndex(m.mode); mi >= 0 && m.name != kModes[mi].name) l.detail = kModes[mi].name;
         gStore.add(l);
     }
     gStore.finish();
@@ -183,6 +193,17 @@ void refresh(App& a) {
 }
 
 void activate(App& a, const Label& l) {
+    if (l.id) {   // a bookmark: its mode, the settings it keeps, its gains and its frequency
+        dect2::MemoryBank& b = memoryBank();
+        const dect2::Memory* m = b.find(l.id);
+        if (!m) return;
+        const dect2::Memory copy = *m;
+        std::string note;
+        if (!copy.mode.empty() && memoryModeIndex(copy.mode) < 0) { spectrumTune(a, l.mhz); return; }   // a mode this build lacks: its frequency only
+        if (memoryRecallApp(a, copy, true, note)) { b.touch(l.id, 0); memoryChanged(); }
+        else { gNote = note.empty() ? tr("Could not open this mode.") : note; gNoteT = ImGui::GetTime(); }
+        return;
+    }
     const bool sameMode = l.mode.empty() || l.mode == modeKeyOf(a);
     if (sameMode || memoryModeIndex(l.mode) < 0) { spectrumTune(a, l.mhz); return; }   // the mode is already right (or this build lacks it): the usual click
     dect2::Memory m;
@@ -226,6 +247,7 @@ void popupBody(App& a) {
 } // namespace
 
 bool autoLabelsHovered() { return gHovered; }
+uint64_t autoLabelBookmark() { return gHovered ? gHoverId : 0; }
 
 std::string autoLabelTuned(const App& a, double loMhz, double hiMhz, double centreMhz) {
     gTunedText.clear();
@@ -250,7 +272,7 @@ float autoLabelsButton(App& a, ImVec2 plotMin, ImVec2 plotSize, float rightUsed)
 }
 
 void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double loMhz, double hiMhz) {
-    if (plotId == 0) gHovered = false;
+    if (plotId == 0) { gHovered = false; gHoverId = 0; }
     if (!a.specLabels || (plotId && !a.wfLabels) || a.specLabelMask == 0 || plotSize.x < 80 * gUi || plotSize.y < 60 * gUi || !(hiMhz > loMhz)) return;
     if (plotId == 0) refresh(a);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -283,14 +305,14 @@ void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double 
     const bool clickOk = gate[plotId ? 1 : 0].accept(ImGui::IsMouseReleased(0), over);
     int hot = -1;
     if (plotHover) hot = autolabel::hit(sl.r, ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y, y0, rowH, rowGap);
-    if (hot >= 0) gHovered = true;
+    if (hot >= 0) { gHovered = true; gHoverId = gStore.at(sl.r.placed[(size_t)hot].idx).id; }
     // the faint line from a name down through the plot, so the name can be matched to its signal
     for (size_t i = 0; i < sl.r.placed.size(); i++) {
         const autolabel::Placed& p = sl.r.placed[i];
         const Label& l = gStore.at(p.idx);
         if (!p.centreIn || (int)i != hot) continue;
         const float yTop = y0 + p.row * (rowH + rowGap) + rowH + triH;
-        dl->AddLine(ImVec2(p.cx, yTop), ImVec2(p.cx, plotMin.y + plotSize.y), srcColour(l.src, 150), 1.f);
+        dl->AddLine(ImVec2(p.cx, yTop), ImVec2(p.cx, plotMin.y + plotSize.y), labelColour(l, 150), 1.f);
     }
     for (size_t i = 0; i < sl.r.placed.size(); i++) {
         const autolabel::Placed& p = sl.r.placed[i];
@@ -302,13 +324,13 @@ void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double 
         if (p.centreIn) dl->AddLine(ImVec2(p.cx, y + rowH), ImVec2(p.cx, y + rowH + triH), IM_COL32(170, 176, 184, 150), 1.f);
         else {
             const float ex = p.side < 0 ? v.px0 - 2 * gUi : v.px1 + 2 * gUi, d = p.side < 0 ? 1.f : -1.f, ym = y + rowH + triH * 0.5f;
-            dl->AddTriangleFilled(ImVec2(ex, ym), ImVec2(ex + d * triH, ym - triH * 0.7f), ImVec2(ex + d * triH, ym + triH * 0.7f), srcColour(l.src, 200));
+            dl->AddTriangleFilled(ImVec2(ex, ym), ImVec2(ex + d * triH, ym - triH * 0.7f), ImVec2(ex + d * triH, ym + triH * 0.7f), labelColour(l, 200));
         }
         const int dim = l.src == autolabel::Band ? 175 : 235;
         // a flat tag with the colour of its source along the left edge
         const float rr = 3 * gUi;
         dl->AddRectFilled(ImVec2(p.x0, y), ImVec2(p.x1, y + rowH), h ? IM_COL32(44, 50, 59, 248) : IM_COL32(27, 32, 39, 235), rr);
-        dl->AddRectFilled(ImVec2(p.x0, y), ImVec2(p.x0 + 3 * gUi, y + rowH), srcColour(l.src, 255), rr, ImDrawFlags_RoundCornersLeft);
+        dl->AddRectFilled(ImVec2(p.x0, y), ImVec2(p.x0 + 3 * gUi, y + rowH), labelColour(l, 255), rr, ImDrawFlags_RoundCornersLeft);
         dl->AddText(font, fs, ImVec2(p.x0 + padX + 3 * gUi, y + (rowH - fs) * 0.5f), IM_COL32(236, 238, 240, dim), shown(l, sl.r.detailed).c_str());
     }
     if (hot >= 0) {   // the name under the pointer shades its whole band down the plot
@@ -317,9 +339,9 @@ void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double 
         if (l.bwMhz > 0 && !l.allocation) {
             const float bx0 = autolabel::xOf(v, l.mhz - l.bwMhz * 0.5), bx1 = autolabel::xOf(v, l.mhz + l.bwMhz * 0.5);
             const float yb = y0 + p.row * (rowH + rowGap) + rowH;
-            dl->AddRectFilled(ImVec2(bx0, yb), ImVec2(bx1, plotMin.y + plotSize.y), srcColour(l.src, 30));
-            dl->AddLine(ImVec2(bx0, yb), ImVec2(bx0, plotMin.y + plotSize.y), srcColour(l.src, 120), 1.f);
-            dl->AddLine(ImVec2(bx1, yb), ImVec2(bx1, plotMin.y + plotSize.y), srcColour(l.src, 120), 1.f);
+            dl->AddRectFilled(ImVec2(bx0, yb), ImVec2(bx1, plotMin.y + plotSize.y), labelColour(l, 30));
+            dl->AddLine(ImVec2(bx0, yb), ImVec2(bx0, plotMin.y + plotSize.y), labelColour(l, 120), 1.f);
+            dl->AddLine(ImVec2(bx1, yb), ImVec2(bx1, plotMin.y + plotSize.y), labelColour(l, 120), 1.f);
         }
     }
     dl->PopClipRect();
@@ -330,11 +352,19 @@ void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double 
         ImGui::TextDisabled("%s  -  %s", plt::formatFreqUnit(l.mhz).c_str(), srcName(l.src));
         if (l.bwMhz > 0 && !l.allocation) ImGui::TextDisabled(tr("Bandwidth: %s"), plt::formatFreqUnit(l.bwMhz).c_str());
         if (!l.detail.empty()) { ImGui::PushTextWrapPos(320 * gUi); ImGui::TextUnformatted(clip(l.detail, 240).c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::TextDisabled("%s", l.mode.empty() ? tr("Click to tune here") : tr("Click to tune here and open its mode"));
+        int kept = 0;
+        if (const dect2::Memory* m = l.id ? memoryBank().find(l.id) : nullptr) {
+            kept = modeSettingsCount(m->options);
+            if (!m->notes.empty()) { ImGui::PushTextWrapPos(320 * gUi); ImGui::TextUnformatted(clip(m->notes, 240).c_str()); ImGui::PopTextWrapPos(); }
+        }
+        ImGui::TextDisabled("%s", l.mode.empty() ? tr("Click to tune here") : kept ? tr("Click to open its mode with the settings it keeps") : tr("Click to tune here and open its mode"));
+        if (l.id) ImGui::TextDisabled("%s", tr("Right-click to edit or delete it"));
         ImGui::EndTooltip();
         const ImVec2 d = ImGui::GetMouseDragDelta(0, 0);
         if (clickOk && std::fabs(d.x) < 4 && std::fabs(d.y) < 4) activate(a, l);
+        if (plotId == 1 && l.id && ImGui::IsMouseReleased(1) && ImGui::GetIO().MouseDragMaxDistanceSqr[1] < 16) { gMenuId = l.id; ImGui::OpenPopup("##wfbookmark"); }   // the spectrum has a menu of its own (plots.cpp)
     }
+    if (plotId == 1 && ImGui::BeginPopup("##wfbookmark")) { bookmarkMenu(a, gMenuId); ImGui::EndPopup(); }
     if (gNoteT > ImGui::GetTime() - 4 && plotId == 0) {
         const ImVec2 ts = ImGui::CalcTextSize(gNote.c_str());
         const ImVec2 q(plotMin.x + 8 * gUi, plotMin.y + plotSize.y - ts.y - 8 * gUi);

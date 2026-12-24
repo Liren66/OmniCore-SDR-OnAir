@@ -356,7 +356,7 @@ void listTab(App& a, double now) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(sc::kindName(c.kind));
         ImGui::TableNextColumn();
         if (c.clues.empty()) ImGui::TextDisabled("-");
-        else { std::string s; for (size_t i = 0; i < c.clues.size() && i < 3; i++) s += (i ? " " : "") + c.clues[i]; ImGui::TextUnformatted(s.c_str()); }
+        else { std::string s; for (size_t i = 0; i < c.clues.size() && i < 3; i++) s += (i ? " " : "") + c.clues[i]; ImGui::TextUnformatted(tr(s.c_str())); }
         ImGui::TableNextColumn();
         const bool me = S.listening == c.id;
         if (!c.ended) {

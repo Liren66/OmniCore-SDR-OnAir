@@ -64,10 +64,10 @@ void startDemod() {
 // ---- small widgets -------------------------------------------------------------------------------------------------------------------
 
 static void kv(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(150 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 static void selectionNote() {
@@ -78,7 +78,7 @@ static void selectionNote() {
     char b[256];
     if (f1 > f0) snprintf(b, sizeof b, "Selection: %s to %s, band %s to %s", fmtTime((double)t0 / r).c_str(), fmtTime((double)t1 / r).c_str(), fmtFreq(f0 + s.src->centerHz(), 3).c_str(), fmtFreq(f1 + s.src->centerHz(), 3).c_str());
     else snprintf(b, sizeof b, "Selection: %s to %s, the whole band (drag a rectangle in the spectrogram to pick a band)", fmtTime((double)t0 / r).c_str(), fmtTime((double)t1 / r).c_str());
-    ImGui::TextDisabled("%s", b);
+    ImGui::TextDisabled("%s", tr(b));
 }
 
 // ---- Measure -------------------------------------------------------------------------------------------------------------------------
@@ -88,44 +88,44 @@ void drawMeasure(App& a) {
     if (!s.src) { noSource("measure"); return; }
     selectionNote();
     ImGui::BeginDisabled(s.mJob.running);
-    if (ImGui::Button("Measure selection")) { s.note.clear(); startMeasure(); }
+    if (ImGui::Button(tr("Measure selection"))) { s.note.clear(); startMeasure(); }
     ImGui::EndDisabled();
-    if (s.mJob.running) { ImGui::SameLine(0, 8 * gUi); ImGui::ProgressBar((float)s.mJob.prog.load(), ImVec2(120 * gUi, 0)); ImGui::SameLine(); if (ImGui::Button("Cancel")) s.mJob.cancel = true; }
+    if (s.mJob.running) { ImGui::SameLine(0, 8 * gUi); ImGui::ProgressBar((float)s.mJob.prog.load(), ImVec2(120 * gUi, 0)); ImGui::SameLine(); if (ImGui::Button(tr("Cancel"))) s.mJob.cancel = true; }
     ImGui::SameLine(0, 12 * gUi);
     ImGui::TextDisabled("FFT"); ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(70 * gUi);
     static const char* ff[] = {"2048", "4096", "8192", "16384", "32768", "65536"};
     ImGui::Combo("##wbmfft", &gMoFft, ff, 6);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Resolution of the averaged spectrum the peaks and widths come from");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Resolution of the averaged spectrum the peaks and widths come from"));
     ImGui::SameLine(0, 8 * gUi);
     ImGui::SetNextItemWidth(60 * gUi);
     ImGui::SliderInt("##wbtop", &gMo.topN, 3, 40, "top %d");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many peaks to list");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How many peaks to list"));
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::Checkbox("modulation", &gMo.ident);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run the signal identifier: modulation class, symbol rate, candidates (a few seconds on a long selection)");
+    ImGui::Checkbox(tr("modulation"), &gMo.ident);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Run the signal identifier: modulation class, symbol rate, candidates (a few seconds on a long selection)"));
     ImGui::SameLine(0, 4 * gUi);
-    ImGui::Checkbox("symbol rate", &gMo.symbolRate);
+    ImGui::Checkbox(tr("symbol rate"), &gMo.symbolRate);
     ImGui::SameLine(0, 4 * gUi);
-    ImGui::Checkbox("bursts", &gMo.bursts);
+    ImGui::Checkbox(tr("bursts"), &gMo.bursts);
     if (!s.haveMeas) {
         if (!s.note.empty()) ImGui::TextColored(pal::warnAmber(), "%s", s.note.c_str());
-        ImGui::TextDisabled("Select a time range and a band on the Signal tab (or none: the whole file), then press Measure selection.");
+        ImGui::TextDisabled(tr("Select a time range and a band on the Signal tab (or none: the whole file), then press Measure selection."));
         return;
     }
     const Measurement& m = s.meas;
     ImGui::Spacing();
     const double c = s.src->centerHz();
-    kv(a, "band measured", "%s to %s (%s)", fmtFreq(m.f0 + c).c_str(), fmtFreq(m.f1 + c).c_str(), fmtFreq(m.f1 - m.f0).c_str());
+    kv(a, N_("band measured"), "%s to %s (%s)", fmtFreq(m.f0 + c).c_str(), fmtFreq(m.f1 + c).c_str(), fmtFreq(m.f1 - m.f0).c_str());
     kv(a, "level", "peak %.1f dBFS in one bin, band power %.1f dBFS, noise floor %.1f dB per bin (%.1f Hz bins)", m.peakDb, m.bandPowerDb, m.noiseFloorDb, m.binHz);
     kv(a, "SNR", "%.1f dB (signal inside the 99%% band over the noise in it)", m.snrDb);
     kv(a, "bandwidth", "-3 dB: %s    -20 dB: %s%s    99%% occupied: %s", fmtFreq(m.bw3Hz, 2).c_str(), fmtFreq(m.bw20Hz, 2).c_str(), m.bw20Limited ? " (the noise hides the -20 dB point)" : "", fmtFreq(m.obwHz, 2).c_str());
-    kv(a, "occupied band", "%s to %s, centre %s", fmtFreq(m.obwLoHz + c, 3).c_str(), fmtFreq(m.obwHiHz + c, 3).c_str(), fmtFreq(m.centreHz + c, 3).c_str());
-    if (!m.peaks.empty()) kv(a, "carrier / strongest line", "%s, %+.1f Hz from the centre of the occupied band", fmtFreq(m.carrierHz + c, 3).c_str(), m.carrierOffsetHz);
+    kv(a, N_("occupied band"), "%s to %s, centre %s", fmtFreq(m.obwLoHz + c, 3).c_str(), fmtFreq(m.obwHiHz + c, 3).c_str(), fmtFreq(m.centreHz + c, 3).c_str());
+    if (!m.peaks.empty()) kv(a, N_("carrier / strongest line"), "%s, %+.1f Hz from the centre of the occupied band", fmtFreq(m.carrierHz + c, 3).c_str(), m.carrierOffsetHz);
     if (m.sym.baud > 0) {
         kv(a, "symbol rate", "%.1f Bd (%s line, %.1f dB over its surroundings)", m.sym.baud, m.sym.method.c_str(), m.sym.strengthDb);
         ImGui::SameLine(0, 8 * gUi);
-        if (ImGui::SmallButton("use as baud")) { s.dp.baud = snapBaud(m.sym.baud); s.tab = 2; }
+        if (ImGui::SmallButton(tr("use as baud"))) { s.dp.baud = snapBaud(m.sym.baud); s.tab = 2; }
         if (m.sym.cands.size() > 1) {
             std::string o;
             char b[64];
@@ -134,7 +134,7 @@ void drawMeasure(App& a) {
         }
     } else if (gMo.symbolRate) kv(a, "symbol rate", "no clear line (a carrier, noise or an analogue signal)");
     if (m.identValid) {
-        kv(a, "modulation hint", "%s", m.ident.summary.c_str());
+        kv(a, N_("modulation hint"), "%s", m.ident.summary.c_str());
         int shown = 0;
         for (const auto& cd : m.ident.cands) {
             if (shown++ >= 4) break;
@@ -171,10 +171,10 @@ void drawMeasure(App& a) {
     }
     // peaks table
     ImGui::Spacing();
-    ImGui::TextColored(pal::heading(), "PEAKS");
+    ImGui::TextColored(pal::heading(), tr("PEAKS"));
     if (ImGui::BeginTable("##wbpeaks", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(180.f * gUi, 24.f * gUi * (float)(m.peaks.size() + 1))))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn("Frequency", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("From DC"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Width (-3 dB)");
+        ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("From DC")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Width (-3 dB)"));
         ImGui::TableHeadersRow();
         int i = 1;
         for (const Peak& p : m.peaks) {
@@ -189,11 +189,11 @@ void drawMeasure(App& a) {
         }
         ImGui::EndTable();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click a row to put the cursor on that frequency");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Click a row to put the cursor on that frequency"));
     // power over time and bursts
     if (!m.power.empty()) {
         ImGui::Spacing();
-        ImGui::TextColored(pal::heading(), "POWER OVER TIME AND BURSTS");
+        ImGui::TextColored(pal::heading(), tr("POWER OVER TIME AND BURSTS"));
         if (plt::BeginPlot("##wbpow", ImVec2(-1, 130 * gUi), plt::Flags_NoLegend)) {
             plt::SetupAxes("seconds", "dBFS in the band");
             const double dt = m.powerStepSec;
@@ -211,7 +211,7 @@ void drawMeasure(App& a) {
         }
         if (!m.bursts.empty() && ImGui::BeginTable("##wbbursts", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(170.f * gUi, 24.f * gUi * (float)(m.bursts.size() + 1))))) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Peak"); ImGui::TableSetupColumn("Mean");
+            ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Start"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Peak")); ImGui::TableSetupColumn(tr("Mean"));
             ImGui::TableHeadersRow();
             int i = 1;
             for (const Burst& b : m.bursts) {
@@ -229,7 +229,7 @@ void drawMeasure(App& a) {
                 ImGui::PopID(); i++;
             }
             ImGui::EndTable();
-            ImGui::TextDisabled("Click a burst to select it and zoom the Signal tab to it.");
+            ImGui::TextDisabled(tr("Click a burst to select it and zoom the Signal tab to it."));
         }
     }
 }
@@ -373,7 +373,7 @@ static void histPlot(const DemodResult& r, ImVec2 size) {
 static void timePlot(const char* id, const char* ylabel, const std::vector<float>& y, double rate, float h, ImVec4 col, double yCentre = 0, bool sameLimits = false) {
     (void)yCentre; (void)sameLimits;
     if (y.empty()) return;
-    ImGui::TextDisabled("%s", id);
+    ImGui::TextDisabled("%s", tr(id));
     if (plt::BeginPlot(id, ImVec2(-1, h), plt::Flags_NoLegend)) {
         plt::SetupAxes("seconds", ylabel);
         std::vector<float> xs(y.size());
@@ -394,7 +394,7 @@ void drawDemod(App& a) {
     selectionNote();
     DemodParams& p = s.dp;
     // the demodulator
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Demodulator"); ImGui::SameLine(0, 6 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Demodulator")); ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("Auto"))) autoAll(a);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Finds the modulation and symbol rate of the selection and fills them in. You can change them afterwards."));
     ImGui::SameLine(0, 8 * gUi);
@@ -404,21 +404,21 @@ void drawDemod(App& a) {
         for (int k : order) if (ImGui::Selectable(kindName(k), p.kind == k)) { p.kind = k; if (k == KAfsk) { p.markHz = kAfsk[s.afskPreset].mark ? kAfsk[s.afskPreset].mark : p.markHz; } }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("AM, FM, USB, LSB, CW give audio (and the plots below). ASK/OOK, 2-FSK, 4-FSK, AFSK, BPSK, QPSK, 8PSK, MSK and GMSK also recover the bit stream.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("AM, FM, USB, LSB, CW give audio (and the plots below). ASK/OOK, 2-FSK, 4-FSK, AFSK, BPSK, QPSK, 8PSK, MSK and GMSK also recover the bit stream."));
     const bool bits = kindHasBits(p.kind);
     if (bits) {
         ImGui::SameLine(0, 10 * gUi);
-        ImGui::TextDisabled("Baud"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Baud")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(90 * gUi);
         ImGui::InputDouble("##wbbaud", &p.baud, 0, 0, "%.2f", ImGuiInputTextFlags_AutoSelectAll);
         p.baud = std::max(1.0, p.baud);
         ImGui::SameLine(0, 4 * gUi);
-        if (ImGui::Button("Auto-detect")) autoBaud(a);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Find the symbol rate of the selection from the lines of its envelope and frequency steps and use the nearest standard rate. Select a burst of data first.");
+        if (ImGui::Button(tr("Auto-detect"))) autoBaud(a);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Find the symbol rate of the selection from the lines of its envelope and frequency steps and use the nearest standard rate. Select a burst of data first."));
     }
     ImGui::SameLine(0, 10 * gUi);
-    ImGui::Checkbox("band from selection", &s.bwFromSel);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Demodulate the band selected in the spectrogram. Off: type the centre and filter width below.");
+    ImGui::Checkbox(tr("band from selection"), &s.bwFromSel);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Demodulate the band selected in the spectrogram. Off: type the centre and filter width below."));
     if (!s.bwFromSel) {
         ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(100 * gUi);
@@ -430,24 +430,24 @@ void drawDemod(App& a) {
     }
     // the options of the chosen demodulator
     if (kindIsPsk(p.kind)) {
-        ImGui::Checkbox("carrier recovery", &p.carrierRecovery);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Find the frequency offset from the x^M line (M = 2, 4, 8) and track the phase with a loop. Off: the constellation turns.");
+        ImGui::Checkbox(tr("carrier recovery"), &p.carrierRecovery);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Find the frequency offset from the x^M line (M = 2, 4, 8) and track the phase with a loop. Off: the constellation turns."));
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::Checkbox("differential", &p.differential);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The data is in the phase step between symbols (DBPSK, DQPSK, D8PSK): also removes the phase ambiguity of the carrier loop.");
+        ImGui::Checkbox(tr("differential"), &p.differential);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The data is in the phase step between symbols (DBPSK, DQPSK, D8PSK): also removes the phase ambiguity of the carrier loop."));
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextDisabled("roll-off"); ImGui::SameLine(0, 4 * gUi);
+        ImGui::TextDisabled(tr("roll-off")); ImGui::SameLine(0, 4 * gUi);
         ImGui::SetNextItemWidth(80 * gUi);
         float ro = (float)p.rolloff;
         if (ImGui::SliderFloat("##wbro", &ro, 0.f, 1.f, "%.2f")) p.rolloff = ro;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Root-raised-cosine matched filter with this roll-off; 0: a boxcar over one symbol");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Root-raised-cosine matched filter with this roll-off; 0: a boxcar over one symbol"));
     }
     if (p.kind == KFsk2 || p.kind == KFsk4 || p.kind == KMsk || p.kind == KGmsk) {
         bool inv = p.fskInvert != 0;
-        if (ImGui::Checkbox("swap which side is 1", &inv)) p.fskInvert = inv ? 1.0 : 0.0;
+        if (ImGui::Checkbox(tr("swap which side is 1"), &inv)) p.fskInvert = inv ? 1.0 : 0.0;
     }
     if (p.kind == KAfsk) {
-        ImGui::TextDisabled("Tones"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Tones")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(280 * gUi);
         if (ImGui::BeginCombo("##wbaf", kAfsk[s.afskPreset].name)) {
             for (int i = 0; i < (int)(sizeof kAfsk / sizeof kAfsk[0]); i++)
@@ -457,34 +457,34 @@ void drawDemod(App& a) {
         ImGui::SameLine(0, 6 * gUi);
         ImGui::TextDisabled("mark"); ImGui::SameLine(0, 3 * gUi); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputDouble("##wbmk", &p.markHz, 0, 0, "%.0f");
         ImGui::SameLine(0, 4 * gUi);
-        ImGui::TextDisabled("space"); ImGui::SameLine(0, 3 * gUi); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputDouble("##wbsp", &p.spaceHz, 0, 0, "%.0f");
+        ImGui::TextDisabled(tr("space")); ImGui::SameLine(0, 3 * gUi); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputDouble("##wbsp", &p.spaceHz, 0, 0, "%.0f");
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::Checkbox("FM first", &p.fmFirst);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The selection is an FM carrier carrying the tones (a recording of the radio signal): demodulate FM first, the tones are in its audio. Off: the selection holds the tones themselves (an audio recording).");
+        ImGui::Checkbox(tr("FM first"), &p.fmFirst);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The selection is an FM carrier carrying the tones (a recording of the radio signal): demodulate FM first, the tones are in its audio. Off: the selection holds the tones themselves (an audio recording)."));
     }
     if (p.kind == KCw) {
-        ImGui::TextDisabled("pitch"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(80 * gUi);
+        ImGui::TextDisabled(tr("pitch")); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(80 * gUi);
         ImGui::InputDouble("##wbcw", &p.cwPitchHz, 0, 0, "%.0f Hz");
     }
     if (bits) {
-        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Clock recovery"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Clock recovery")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(170 * gUi);
         static const char* cl[] = {"best phase only", "Gardner timing loop"};
         ImGui::Combo("##wbclk", &p.clock, cl, 2);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Best phase: sample at the best instant of the first symbols and keep the rate fixed. Gardner: a loop that follows a small difference between the real symbol rate and the one typed in.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Best phase: sample at the best instant of the first symbols and keep the rate fixed. Gardner: a loop that follows a small difference between the real symbol rate and the one typed in."));
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextDisabled("loop"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+        ImGui::TextDisabled(tr("loop")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
         float lb = (float)p.loopBw;
         if (ImGui::SliderFloat("##wblb", &lb, 0.002f, 0.1f, "%.3f", ImGuiSliderFlags_Logarithmic)) p.loopBw = lb;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bandwidth of the timing and carrier loops, as a fraction of the symbol rate: narrower is quieter, wider follows faster");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Bandwidth of the timing and carrier loops, as a fraction of the symbol rate: narrower is quieter, wider follows faster"));
     }
     ImGui::Spacing();
     ImGui::BeginDisabled(s.dJob.running);
-    if (ImGui::Button("Demodulate selection")) { s.note.clear(); startDemod(); savePrefs(); }
+    if (ImGui::Button(tr("Demodulate selection"))) { s.note.clear(); startDemod(); savePrefs(); }
     ImGui::EndDisabled();
-    if (s.dJob.running) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("working..."); }
+    if (s.dJob.running) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled(tr("working...")); }
     if (!s.note.empty()) { ImGui::SameLine(0, 10 * gUi); ImGui::TextColored(pal::warnAmber(), "%s", s.note.c_str()); }
-    if (!s.haveDemod) { ImGui::TextDisabled("Select a burst (a time range and, to keep other signals out, a band) and press Demodulate selection."); return; }
+    if (!s.haveDemod) { ImGui::TextDisabled(tr("Select a burst (a time range and, to keep other signals out, a band) and press Demodulate selection.")); return; }
     const DemodResult& r = s.dr;
     ImGui::Spacing();
     ImGui::Separator();
@@ -492,15 +492,15 @@ void drawDemod(App& a) {
         char b[300];
         snprintf(b, sizeof b, "%zu symbols at %.2f Bd (%d bit%s each), %.2f samples per symbol, SNR %.1f dB, offset %+.1f Hz%s", r.symbols, r.baud, r.bitsPerSymbol, r.bitsPerSymbol > 1 ? "s" : "", r.sps, r.snrDb, r.cfoHz,
                  r.devHz > 0 ? (std::string(", deviation ") + fmtFreq(r.devHz, 1)).c_str() : "");
-        ImGui::TextDisabled("%s", b);
+        ImGui::TextDisabled("%s", tr(b));
     }
     // listening
     if (!r.audio.empty()) {
-        if (!s.playing) { if (ImGui::Button("Listen")) { s.playing = true; s.playPos = 0; if (s.aud) s.aud->flush(); } }
-        else if (ImGui::Button("Stop")) stopAudio();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play the demodulated audio through OnAir SDR's audio output (volume and mute are the app's)");
+        if (!s.playing) { if (ImGui::Button(tr("Listen"))) { s.playing = true; s.playPos = 0; if (s.aud) s.aud->flush(); } }
+        else if (ImGui::Button(tr("Stop"))) stopAudio();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Play the demodulated audio through OnAir SDR's audio output (volume and mute are the app's)"));
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextDisabled("%.1f s of audio", (double)r.audio.size() / 48000);
+        ImGui::TextDisabled(tr("%.1f s of audio"), (double)r.audio.size() / 48000);
     }
     // the plots
     const float h = std::max(70.f * gUi, std::min(110.f * gUi, ImGui::GetContentRegionAvail().y / 6));
@@ -518,15 +518,15 @@ void drawDemod(App& a) {
             scatter("##wbconst", pts, ImVec2(sz * 0.75f, sz * 0.75f), 1.6, ImVec4(0.5f, 0.8f, 1, 0.5f));
         } else histPlot(r, ImVec2(sz, sz * 0.75f));
         ImGui::Spacing();
-        ImGui::TextColored(pal::heading(), "BITS");
+        ImGui::TextColored(pal::heading(), tr("BITS"));
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextDisabled("%zu bits as demodulated; the Bits tab has the line codes, views, search and export", r.bits.size());
+        ImGui::TextDisabled(tr("%zu bits as demodulated; the Bits tab has the line codes, views, search and export"), r.bits.size());
         ImGui::PushFont(a.mono, 0);
         ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(bitsToString(r.bits, 0, 320).c_str());
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
-        if (ImGui::Button("Open in Bits tab")) s.tab = 3;
+        if (ImGui::Button(tr("Open in Bits tab"))) s.tab = 3;
     }
 }
 
@@ -551,28 +551,28 @@ void recomputeBits() {
 void drawBits(App& a) {
     State& s = S();
     if (!s.haveDemod || !kindHasBits(s.dp.kind) || s.dr.bits.empty()) {
-        ImGui::TextDisabled("No bit stream yet: choose a digital demodulator on the Demodulate tab and run it on a burst.");
+        ImGui::TextDisabled(tr("No bit stream yet: choose a digital demodulator on the Demodulate tab and run it on a burst."));
         return;
     }
     bool ch = s.bitsDirty;
-    ImGui::TextDisabled("Line code and bit order");
-    ch |= ImGui::Checkbox("invert", &s.bo.invert); ImGui::SameLine(0, 8 * gUi);
-    ch |= ImGui::Checkbox("differential decode", &s.bo.diffDecode);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("out = in XOR the previous in (undo differential encoding at the bit level; PSK has its own option on the Demodulate tab)");
+    ImGui::TextDisabled(tr("Line code and bit order"));
+    ch |= ImGui::Checkbox(tr("invert"), &s.bo.invert); ImGui::SameLine(0, 8 * gUi);
+    ch |= ImGui::Checkbox(tr("differential decode"), &s.bo.diffDecode);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("out = in XOR the previous in (undo differential encoding at the bit level; PSK has its own option on the Demodulate tab)"));
     ImGui::SameLine(0, 8 * gUi);
     ch |= ImGui::Checkbox("NRZI", &s.bo.nrzi);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("NRZI decode: a change of level is 0, no change is 1 (HDLC / USB / AX.25). Invert for the other convention.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("NRZI decode: a change of level is 0, no change is 1 (HDLC / USB / AX.25). Invert for the other convention."));
     ImGui::SameLine(0, 8 * gUi);
     ImGui::SetNextItemWidth(130 * gUi);
     static const char* mc[] = {"no Manchester", "Manchester IEEE 802.3", "Manchester G.E. Thomas"};
     ch |= ImGui::Combo("##wbman", &s.bo.manchester, mc, 3);
-    if (s.bo.manchester) { ImGui::SameLine(0, 4 * gUi); int ph = s.bo.manchesterPhase; ImGui::SetNextItemWidth(60 * gUi); if (ImGui::SliderInt("##wbmp", &ph, 0, 1, "phase %d")) { s.bo.manchesterPhase = ph; ch = true; } ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%zu invalid pairs", s.manchErrors); }
+    if (s.bo.manchester) { ImGui::SameLine(0, 4 * gUi); int ph = s.bo.manchesterPhase; ImGui::SetNextItemWidth(60 * gUi); if (ImGui::SliderInt("##wbmp", &ph, 0, 1, "phase %d")) { s.bo.manchesterPhase = ph; ch = true; } ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("%zu invalid pairs"), s.manchErrors); }
     ImGui::SameLine(0, 8 * gUi);
-    ch |= ImGui::Checkbox("reverse bits in each byte", &s.bo.bitReverse);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Byte alignment"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(70 * gUi);
+    ch |= ImGui::Checkbox(tr("reverse bits in each byte"), &s.bo.bitReverse);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Byte alignment")); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(70 * gUi);
     ch |= ImGui::SliderInt("##wbsk", &s.bskip, 0, 7, "skip %d");
     ImGui::SameLine(0, 10 * gUi);
-    ch |= ImGui::Checkbox("LSB first in bytes", &s.blsb);
+    ch |= ImGui::Checkbox(tr("LSB first in bytes"), &s.blsb);
     ImGui::SameLine(0, 10 * gUi);
     ImGui::SetNextItemWidth(100 * gUi);
     static const char* vw[] = {"hex", "binary", "ASCII"};
@@ -582,12 +582,12 @@ void drawBits(App& a) {
     ch |= ImGui::SliderInt("##wbbpl", &s.bpl, 4, 32, "%d / line");
     if (ch) recomputeBits();
     // search
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Find"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Find")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(170 * gUi);
     bool sc = ImGui::InputText("##wbpat", s.pat, sizeof s.pat);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A bit pattern: 0x7E, 7E, 1011 0010, 0b1010 ...");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A bit pattern: 0x7E, 7E, 1011 0010, 0b1010 ..."));
     ImGui::SameLine(0, 6 * gUi);
-    sc |= ImGui::Checkbox("also inverted", &s.bInvertAlso);
+    sc |= ImGui::Checkbox(tr("also inverted"), &s.bInvertAlso);
     ImGui::SameLine(0, 6 * gUi);
     ImGui::SetNextItemWidth(80 * gUi);
     sc |= ImGui::SliderInt("##wbmm", &s.patMis, 0, 6, "%d wrong");
@@ -595,36 +595,36 @@ void drawBits(App& a) {
     Bits pat;
     const bool patOk = parsePattern(s.pat, pat);
     ImGui::SameLine(0, 8 * gUi);
-    if (!patOk) ImGui::TextColored(pal::warnAmber(), "not a pattern");
-    else ImGui::TextDisabled("%zu found%s", s.hits.size(), s.bInvertAlso ? (", " + std::to_string(s.hitsInv.size()) + " inverted").c_str() : "");
+    if (!patOk) ImGui::TextColored(pal::warnAmber(), tr("not a pattern"));
+    else ImGui::TextDisabled(tr("%zu found%s"), s.hits.size(), s.bInvertAlso ? (", " + std::to_string(s.hitsInv.size()) + " inverted").c_str() : "");
     // numbers
     size_t ones = 0;
     for (uint8_t v : s.shown) ones += v & 1;
-    ImGui::TextDisabled("%zu bits, %.1f %% ones, %zu bytes", s.shown.size(), s.shown.empty() ? 0.0 : 100.0 * (double)ones / (double)s.shown.size(), s.shown.size() / 8);
+    ImGui::TextDisabled(tr("%zu bits, %.1f %% ones, %zu bytes"), s.shown.size(), s.shown.empty() ? 0.0 : 100.0 * (double)ones / (double)s.shown.size(), s.shown.size() / 8);
     // pages
     const size_t bytesPage = (size_t)s.bpl * 192;
     const int pages = (int)std::max<size_t>(1, (s.shown.size() / 8 + bytesPage - 1) / bytesPage);
     ImGui::SameLine(0, 12 * gUi);
     if (ImGui::SmallButton("<") && s.bpage > 0) { s.bpage--; recomputeBits(); }
-    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled("page %d / %d", s.bpage + 1, pages); ImGui::SameLine(0, 3 * gUi);
+    ImGui::SameLine(0, 3 * gUi); ImGui::TextDisabled(tr("page %d / %d"), s.bpage + 1, pages); ImGui::SameLine(0, 3 * gUi);
     if (ImGui::SmallButton(">") && s.bpage + 1 < pages) { s.bpage++; recomputeBits(); }
     ImGui::SameLine(0, 12 * gUi);
-    if (ImGui::Button("Copy bits")) {
+    if (ImGui::Button(tr("Copy bits"))) {
         std::string t = bitsToString(s.shown, 0, 1u << 20);
         ImGui::SetClipboardText(t.c_str());
         s.note = "bits copied";
     }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Copy hex")) { ImGui::SetClipboardText(formatBits(s.shown, ViewHex, 32, s.blsb, 1u << 20).c_str()); s.note = "hex copied"; }
+    if (ImGui::Button(tr("Copy hex"))) { ImGui::SetClipboardText(formatBits(s.shown, ViewHex, 32, s.blsb, 1u << 20).c_str()); s.note = "hex copied"; }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Save text...")) { const std::string p = saveFileDialog("bits.txt"); if (!p.empty()) { std::string e; s.note = writeBitsText(p, s.shown, e) ? "saved " + p : e; } }
+    if (ImGui::Button(tr("Save text..."))) { const std::string p = saveFileDialog("bits.txt"); if (!p.empty()) { std::string e; s.note = writeBitsText(p, s.shown, e) ? "saved " + p : e; } }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Save binary...")) { const std::string p = saveFileDialog("bits.bin"); if (!p.empty()) { std::string e; s.note = writeBitsBin(p, s.shown, s.blsb, e) ? "saved " + p : e; } }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The bits packed into bytes (MSB first, or LSB first when that is ticked); the last byte is padded with zeros");
+    if (ImGui::Button(tr("Save binary..."))) { const std::string p = saveFileDialog("bits.bin"); if (!p.empty()) { std::string e; s.note = writeBitsBin(p, s.shown, s.blsb, e) ? "saved " + p : e; } }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The bits packed into bytes (MSB first, or LSB first when that is ticked); the last byte is padded with zeros"));
     if (!s.note.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::okGreen(), "%s", s.note.c_str()); }
     // matches
     if (patOk && (!s.hits.empty() || !s.hitsInv.empty())) {
-        ImGui::TextDisabled("at bit:");
+        ImGui::TextDisabled(tr("at bit:"));
         int n = 0;
         auto jump = [&](size_t bit) { s.bpage = (int)((bit / 8) / bytesPage); recomputeBits(); };
         for (size_t h : s.hits) { if (n++ >= 14) break; ImGui::SameLine(0, 6 * gUi); char b[32]; snprintf(b, sizeof b, "%zu##h%zu", h, h); if (ImGui::SmallButton(b)) jump(h); }
@@ -645,12 +645,12 @@ void drawExport(App& a) {
     if (!s.src) { noSource("export"); return; }
     selectionNote();
     static int fmt = ExCf32;
-    ImGui::AlignTextToFramePadding(); ImGui::TextColored(pal::heading(), "SELECTION AS A RECORDING");
-    ImGui::TextDisabled("Format"); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(250 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextColored(pal::heading(), tr("SELECTION AS A RECORDING"));
+    ImGui::TextDisabled(tr("Format")); ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(250 * gUi);
     static const char* ef[] = {"WAV (float, two channels I / Q; mono for a real recording)", "cf32 (raw float32 I/Q)", "SigMF (cf32 data + meta, with the centre frequency)"};
     ImGui::Combo("##wbef", &fmt, ef, 3);
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Button("Export selection...")) {
+    if (ImGui::Button(tr("Export selection..."))) {
         uint64_t t0, t1; double f0, f1;
         selection(t0, t1, f0, f1);
         const std::string p = saveFileDialog(fmt == ExWav ? "selection.wav" : fmt == ExCf32 ? "selection.cf32" : "selection.sigmf-data");
@@ -659,29 +659,29 @@ void drawExport(App& a) {
             s.note = exportSelection(*s.src, t0, t1, f0, f1, p, fmt, err) ? "saved " + p : "export failed: " + err;
         }
     }
-    ImGui::TextDisabled("With a band selected only that band is written, moved to baseband and at a lower sample rate (its centre goes into the SigMF file).");
+    ImGui::TextDisabled(tr("With a band selected only that band is written, moved to baseband and at a lower sample rate (its centre goes into the SigMF file)."));
     ImGui::Spacing();
-    ImGui::TextColored(pal::heading(), "RESULTS");
+    ImGui::TextColored(pal::heading(), tr("RESULTS"));
     ImGui::BeginDisabled(!s.haveDemod || s.dr.audio.empty());
-    if (ImGui::Button("Demodulated audio (.wav)...")) {
+    if (ImGui::Button(tr("Demodulated audio (.wav)..."))) {
         const std::string p = saveFileDialog("demodulated.wav");
         if (!p.empty()) { std::string err; s.note = writeWavMono16(p, s.dr.audio, 48000, err) ? "saved " + p : err; }
     }
     ImGui::EndDisabled();
     ImGui::SameLine(0, 6 * gUi);
     ImGui::BeginDisabled(!s.haveDemod || s.dr.bits.empty());
-    if (ImGui::Button("Bits (.txt)...")) { const std::string p = saveFileDialog("bits.txt"); if (!p.empty()) { std::string err; s.note = writeBitsText(p, s.shown.empty() ? s.dr.bits : s.shown, err) ? "saved " + p : err; } }
+    if (ImGui::Button(tr("Bits (.txt)..."))) { const std::string p = saveFileDialog("bits.txt"); if (!p.empty()) { std::string err; s.note = writeBitsText(p, s.shown.empty() ? s.dr.bits : s.shown, err) ? "saved " + p : err; } }
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Bits (.bin)...")) { const std::string p = saveFileDialog("bits.bin"); if (!p.empty()) { std::string err; s.note = writeBitsBin(p, s.shown.empty() ? s.dr.bits : s.shown, s.blsb, err) ? "saved " + p : err; } }
+    if (ImGui::Button(tr("Bits (.bin)..."))) { const std::string p = saveFileDialog("bits.bin"); if (!p.empty()) { std::string err; s.note = writeBitsBin(p, s.shown.empty() ? s.dr.bits : s.shown, s.blsb, err) ? "saved " + p : err; } }
     ImGui::EndDisabled();
     ImGui::SameLine(0, 6 * gUi);
     ImGui::BeginDisabled(!s.haveMeas || s.meas.peaks.empty());
-    if (ImGui::Button("Peaks (.csv)...")) {
+    if (ImGui::Button(tr("Peaks (.csv)..."))) {
         const std::string p = saveFileDialog("peaks.csv");
         if (!p.empty()) { std::string err; s.note = writeTextFile(p, peaksCsv(s.meas, s.src->centerHz()), err) ? "saved " + p : err; }
     }
     ImGui::EndDisabled();
-    if (!s.haveMeas) ImGui::TextDisabled("(the peaks need a measurement, the audio and bits a demodulation)");
+    if (!s.haveMeas) ImGui::TextDisabled(tr("(the peaks need a measurement, the audio and bits a demodulation)"));
     if (!s.note.empty()) ImGui::TextColored(pal::okGreen(), "%s", s.note.c_str());
 }
 

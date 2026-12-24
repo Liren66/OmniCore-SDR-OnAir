@@ -129,7 +129,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::Nrf24Telemetry& t = a.rx.nrf24;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::nrf24Summary(t).c_str());
     kv(tr("channel"), "%d (%.0f MHz)", channelOf(a), 2400.0 + channelOf(a));
     kv(tr("frames"), "%llu (CRC-16 %llu, CRC-8 %llu)", (unsigned long long)t.blocksOk, (unsigned long long)t.crc16Frames, (unsigned long long)t.crc8Frames);

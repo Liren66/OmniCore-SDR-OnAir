@@ -19,24 +19,24 @@ std::string pairKey(const DmThread& th) { return std::to_string(th.protocol) + "
 void details(const dect2::MeshTelemetry& t, const DmRow& r) {
     const dect2::MeshPacket& p = *r.p;
     if (!r.text.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.text.c_str()); ImGui::PopTextWrapPos(); }
-    const auto kv = [](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); ImGui::SameLine(110 * gUi); ImGui::TextUnformatted(v.c_str()); };
+    const auto kv = [](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(110 * gUi); ImGui::TextUnformatted(tr(v.c_str())); };
     char b[64];
-    if (p.packetId) { snprintf(b, sizeof b, "%08x", p.packetId); kv("packet id", b); }
+    if (p.packetId) { snprintf(b, sizeof b, "%08x", p.packetId); kv(N_("packet id"), b); }
     kv("type", p.type);
     if (p.protocol == 1) {
-        snprintf(b, sizeof b, "%d / %d", p.hopLimit, p.hopStart); kv("hop limit / start", b);
-        if (p.relayNode >= 0) { snprintf(b, sizeof b, "%02x", p.relayNode); kv("relay", b); }
-        kv("via MQTT", p.viaMqtt ? "yes" : "no");
-        kv("want ack", p.wantAck ? "yes" : "no");
-        if (p.channelHash >= 0) { snprintf(b, sizeof b, "%02x", p.channelHash); kv("channel hash", b); }
+        snprintf(b, sizeof b, "%d / %d", p.hopLimit, p.hopStart); kv(N_("hop limit / start"), b);
+        if (p.relayNode >= 0) { snprintf(b, sizeof b, "%02x", p.relayNode); kv(N_("relay"), b); }
+        kv(N_("via MQTT"), p.viaMqtt ? "yes" : "no");
+        kv(N_("want ack"), p.wantAck ? "yes" : "no");
+        if (p.channelHash >= 0) { snprintf(b, sizeof b, "%02x", p.channelHash); kv(N_("channel hash"), b); }
         kv("PKI", p.pki ? "yes" : "no");
     } else {
-        if (p.routeType >= 0) { snprintf(b, sizeof b, "%d", p.routeType); kv("route type", b); }
-        if (p.pathLen >= 0) { snprintf(b, sizeof b, "%d", p.pathLen); kv("path length", b); }
+        if (p.routeType >= 0) { snprintf(b, sizeof b, "%d", p.routeType); kv(N_("route type"), b); }
+        if (p.pathLen >= 0) { snprintf(b, sizeof b, "%d", p.pathLen); kv(N_("path length"), b); }
         if (!p.path.empty()) kv("path", p.path);
-        if (!p.srcHash.empty()) kv("src / dst hash", p.srcHash + " / " + p.dstHash);
+        if (!p.srcHash.empty()) kv(N_("src / dst hash"), p.srcHash + " / " + p.dstHash);
     }
-    snprintf(b, sizeof b, "%zu bytes", p.payloadLen ? p.payloadLen : (size_t)p.size); kv("payload", b);
+    snprintf(b, sizeof b, "%zu bytes", p.payloadLen ? p.payloadLen : (size_t)p.size); kv(N_("payload"), b);
     snprintf(b, sizeof b, "%d (%s)", r.copies, r.copies > 1 ? "retries or relays heard" : "heard once"); kv("copies", b);
     kv("ack", r.acked ? "seen" : "not seen");
     if (!p.dmKey.empty()) kv("key", p.dmKey);
@@ -71,7 +71,7 @@ void dmView(const App& a) {
             if (selRow == key) chosen = &r;
             ImGui::TableNextColumn(); ImGui::Text("%s -> %s", r.from.c_str(), r.to.c_str());
             ImGui::TableNextColumn();
-            if (p.hopStart >= 0 && p.hopLimit >= 0) ImGui::Text("%d hop", p.hopStart - p.hopLimit); else if (p.pathLen >= 0) ImGui::Text("%d hop", p.pathLen); else ImGui::TextDisabled("-");
+            if (p.hopStart >= 0 && p.hopLimit >= 0) ImGui::Text(tr("%d hop"), p.hopStart - p.hopLimit); else if (p.pathLen >= 0) ImGui::Text(tr("%d hop"), p.pathLen); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f dB / %.1f", p.levelDb, p.snrDb);
             ImGui::TableNextColumn();
             const std::string st = dmStatus(t, r);

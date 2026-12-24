@@ -498,7 +498,10 @@ class Emitter:
         if t.kind == "skip":
             self.skipped[t.why] += 1
             return None
+        # a list its header says is kept oldest first: the cap keeps its newest rows (the first 200 of FT8's 1000 decodes were ten minutes old)
+        self.tail = "oldest first" in (mem.comment or "").lower()
         v = self.value_code("v." + mem.name, t, q, depth)
+        self.tail = False
         if v is None:
             self.skipped[mem.type] += 1
             return None
@@ -563,10 +566,14 @@ class Emitter:
                     ("(%s).data()" % expr if not getattr(t, "carray", None) else expr),
                     ("(%s).size()" % expr if not getattr(t, "carray", None) else t.carray), CAP_CPLX)
             cap = CAP_ROWS if e.kind in ("struct", "pair", "map", "ptr", "vec") else CAP_PRIM
+            tail = getattr(self, "tail", False)
+            self.tail = False   # the member's own list only, not the lists inside its rows
             inner = self.value_code("(%s)[i]" % expr, e, here, depth)
             if inner is None:
                 return None
             n = ("(size_t)(%s)" % t.carray) if getattr(t, "carray", None) else "(%s).size()" % expr
+            if tail:
+                return "{ detail::Arr a(s); const size_t n = %s; for (size_t i = n > %d ? n - %d : 0; i < n; i++) { a.next(); %s } a.end(); }" % (n, cap, cap, inner)
             return "{ detail::Arr a(s); const size_t n = %s; for (size_t i = 0; i < n && i < %d; i++) { a.next(); %s } a.end(); }" % (n, cap, inner)
         return None
 

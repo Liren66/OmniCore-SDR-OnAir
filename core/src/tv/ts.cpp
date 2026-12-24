@@ -115,7 +115,7 @@ void TsDemux::noteIds(int tsid, int onid) {
     prev.tsid = tsid_; prev.onid = onid_;
     cur.tsid = tsid; cur.onid = onid;
     if (isDifferentMux(prev, cur)) {   // only the service state: the section being parsed lives in sec_ and must stay
-        psip_ = psip::State(); services_.clear(); pmtToService_.clear(); epg_.clear(); epgExt_.clear(); network_.clear(); si_.resetTextCountry();
+        psip_ = psip::State(); services_.clear(); pmtToService_.clear(); caSources_.clear(); epg_.clear(); epgExt_.clear(); network_.clear(); si_.resetTextCountry();
     }
     tsid_ = tsid;
     if (onid > 0) onid_ = onid;
@@ -302,7 +302,9 @@ void TsDemux::parsePmt(int pid, const uint8_t* s, int len) {
     }
     sv.streams = streams;
     sv.havePmt = true;
-    sv.caFlag = sv.caFlag || pmt.ca;
+    auto& cs = caSources_[sv.id];
+    cs.pmt = pmt.ca;
+    sv.caFlag = cs.pmt || cs.sdt;
     PmtSignalling sig;   // parsePmtSignalling clears sig when the section does not fit; the section's CRC was checked in section()
     parsePmtSignalling(s, len, sig);
     sv.ca = sig.ca;
@@ -320,7 +322,9 @@ void TsDemux::parseSdt(const uint8_t* s, int len) {
         TsService& sv = services_[e.sid];
         sv.id = e.sid;
         sv.haveSdt = true;
-        sv.caFlag = sv.caFlag || e.freeCa;
+        auto& cs = caSources_[e.sid];
+        cs.sdt = e.freeCa;
+        sv.caFlag = cs.pmt || cs.sdt;
         if (e.hasType) sv.type = e.type;
         if (e.hasProvider) sv.provider = dvbText(s + e.provider.off, (int)e.provider.len, context);
         if (e.hasName) sv.name = dvbText(s + e.name.off, (int)e.name.len, context);

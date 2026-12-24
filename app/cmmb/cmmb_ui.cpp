@@ -64,33 +64,33 @@ template <size_t N> bool combo(const char* id, float w, int& v, const char* cons
 void receiver(App& a) {
     const dect2::cmmb::Telemetry& t = a.rx.cmmb;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("CMMB (GY/T 220.1 / 220.2) receiver: OFDM slot → LDPC/RS → multiplex frames (MFS). Business frames are remuxed to MPEG-TS (H.264 + HE-AAC/AAC or DRA) for the shared TV player. COL_ORDER on by default. Synth defaults to QPSK / 1/2 / RS(240,240) for this IQ; pick BPSK for CLCH. Optional env CMMB_MF=<id>.");
-    ImGui::TextDisabled("Only the 8 MHz channel is implemented (10 MHz sample rate, 4096 point transform); the 2 MHz variant of the standard is not. LDPC runs on the CPU (no GPU path for CMMB; DTMB/DVB-T2/S2 can use GPU).");
+    ImGui::TextDisabled(tr("CMMB (GY/T 220.1 / 220.2) receiver: OFDM slot → LDPC/RS → multiplex frames (MFS). Business frames are remuxed to MPEG-TS (H.264 + HE-AAC/AAC or DRA) for the shared TV player. COL_ORDER on by default. Synth defaults to QPSK / 1/2 / RS(240,240) for this IQ; pick BPSK for CLCH. Optional env CMMB_MF=<id>."));
+    ImGui::TextDisabled(tr("Only the 8 MHz channel is implemented (10 MHz sample rate, 4096 point transform); the 2 MHz variant of the standard is not. LDPC runs on the CPU (no GPU path for CMMB; DTMB/DVB-T2/S2 can use GPU)."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "Start the receiver with CMMB selected."); ImGui::PopTextWrapPos(); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 2 ? "locked, decoding" : t.state == 1 ? "beacon tracked" : "searching for the beacon");
-    kv("slot number", "%d", t.slotNumber);
+    kv(N_("slot number"), "%d", t.slotNumber);
     kv("modulation", "%s", t.modulation >= 0 && t.modulation < 3 ? kMod[t.modulation] : "not known yet");
-    kv("LDPC code rate", "%s", t.rate >= 0 && t.rate < 2 ? kRate[t.rate] : "not known yet");
-    kv("RS code", "%s", t.rsCode >= 0 && t.rsCode < 4 ? kRs[t.rsCode] : "not known yet");
-    kv("scrambler option", "%d", t.scramblerOption);
+    kv(N_("LDPC code rate"), "%s", t.rate >= 0 && t.rate < 2 ? kRate[t.rate] : "not known yet");
+    kv(N_("RS code"), "%s", t.rsCode >= 0 && t.rsCode < 4 ? kRs[t.rsCode] : "not known yet");
+    kv(N_("scrambler option"), "%d", t.scramblerOption);
     kv("carrier offset", "%+.0f Hz", t.cfoHz);
-    kv("signal to noise", "%.1f dB", t.snrDb);
-    kv("modulation error", "%.1f dB", t.merDb);
-    kv("LDPC iterations", "%d", t.ldpcIterations);
-    kv("LDPC decoder", "%s", "CPU (no GPU for CMMB)");
-    kv("codewords", "%llu ok, %llu bad, %llu dropped", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.blocksDropped);
-    kv("RS errors", "%llu", (unsigned long long)t.rsErrors);
-    kv("upper layer (MFS→TS)", "%llu packets, %.3f Mbit/s", (unsigned long long)t.packets, t.netMbps);
+    kv(N_("signal to noise"), "%.1f dB", t.snrDb);
+    kv(N_("modulation error"), "%.1f dB", t.merDb);
+    kv(N_("LDPC iterations"), "%d", t.ldpcIterations);
+    kv(N_("LDPC decoder"), "%s", "CPU (no GPU for CMMB)");
+    kv("codewords", N_("%llu ok, %llu bad, %llu dropped"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.blocksDropped);
+    kv(N_("RS errors"), "%llu", (unsigned long long)t.rsErrors);
+    kv(N_("upper layer (MFS→TS)"), N_("%llu packets, %.3f Mbit/s"), (unsigned long long)t.packets, t.netMbps);
     ImGui::Spacing();
-    ImGui::TextDisabled("LDPC threads"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("LDPC threads")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::SliderInt("##cmmbthr", &S.threads, 0, 8, S.threads ? "%d" : "auto")) {
         plat::prefs().setI("cmmbThreads", S.threads);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Worker threads of the CMMB LDPC decoder. Auto uses about half of the cores, at most 4. Takes effect on the next chain rebuild.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Worker threads of the CMMB LDPC decoder. Auto uses about half of the cores, at most 4. Takes effect on the next chain rebuild."));
 }
 
 void status(App& a) {
@@ -123,7 +123,7 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = kText) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -154,12 +154,12 @@ void status(App& a) {
     }
     if (run) { snprintf(b, sizeof b, "%.3f Msps", a.engine.sampleRate() / 1e6); ro("fs", b); }
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     {
         const ImU32 col = adc == AdcStatus::Overload ? kit::u32(kit::tokens().error) : adc == AdcStatus::Good ? kit::u32(kit::tokens().ok) : kit::u32(kit::tokens().warn);
         snprintf(b, sizeof b, run ? "%.1f dBFS" : "-", st.rmsDbfs);
         gaugePill(130, run ? (st.rmsDbfs + 60.f) / 60.f : 0.f, col, b);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("ADC level of the whole captured band (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f", adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ADC level of the whole captured band (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f"), adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
@@ -169,9 +169,9 @@ void status(App& a) {
     }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().error, "ADC OVERLOAD - %s", a.agcOn ? "AGC is lowering the gain" : "reduce the gain (or enable AGC)"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().error, tr("ADC OVERLOAD - %s"), a.agcOn ? "AGC is lowering the gain" : "reduce the gain (or enable AGC)"); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
         else flowBreak();
     } else flowBreak();
 }
@@ -193,8 +193,8 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 // The channel: the CMMB service rides on the same channel plan as DTMB (the DS raster of GB 4943 / GY/T 106),
 // and the standard fixes the width at 8 MHz.
 void tuner(App& a, bool& retune) {
-    ImGui::TextDisabled("Channel");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The CMMB service uses the same channel plan as DTMB (GB 4943 / GY/T 106, the DS raster).\nThe channel width is 8 MHz, as the standard fixes it.");
+    ImGui::TextDisabled(tr("Channel"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The CMMB service uses the same channel plan as DTMB (GB 4943 / GY/T 106, the DS raster).\nThe channel width is 8 MHz, as the standard fixes it."));
     sameLineIf(90 * gUi, 5 * gUi);
     if (tvChannelCombo(a)) retune = true;   // the numbered channels of the band plan (the China plan)
 }

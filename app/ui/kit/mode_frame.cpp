@@ -137,7 +137,7 @@ void modeHeader(const HeaderInfo& h) {
             const std::string ant = gTabOwner ? modeAntennaHint(*gTabOwner) : std::string();
             if (!ant.empty()) {   // the antenna the mode needs: behind a (?) beside the name
                 ImGui::SameLine(0, 4 * u); ImGui::TextDisabled("(?)");
-                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30); ImGui::TextUnformatted(ant.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30); ImGui::TextUnformatted(tr(ant.c_str())); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
             }
         }
         else if (mg.valid && f[i] == mgText) {   // coloured by how much is to spare
@@ -148,7 +148,7 @@ void modeHeader(const HeaderInfo& h) {
     if (ImGui::IsItemHovered() || ImGui::IsMouseHoveringRect(p, ImVec2(p.x + avail, p.y + ImGui::GetTextLineHeight()))) {
         std::string tip = h.lock == 1 ? tr("Locked on a signal") : h.lock == 2 ? tr("Searching") : tr("Receiver off");
         for (size_t i = keep; i < f.size(); i++) tip += "\n" + f[i];
-        ImGui::SetTooltip("%s", tip.c_str());
+        ImGui::SetTooltip("%s", tr(tip.c_str()));
     }
 }
 

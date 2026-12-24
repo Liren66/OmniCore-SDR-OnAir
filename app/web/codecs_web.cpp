@@ -153,7 +153,7 @@ bool importButtons() {
         ImGui::SetTooltip("%s", tr("The browser keeps the files you pick (in its own storage, for this site): import them once. It needs the WebAssembly (.wasm) build of each codec, not the .so, .dylib or .dll of the desktop app."));
     std::string note;
     { std::lock_guard<std::mutex> lk(gMu); note = gNote; }
-    if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+    if (!note.empty()) ImGui::TextDisabled("%s", tr(note.c_str()));
     const auto files = installed();
     if (files.empty()) {
         ImGui::TextDisabled("%s", tr("No codec imported in this browser yet."));

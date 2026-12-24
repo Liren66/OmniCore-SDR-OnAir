@@ -11,10 +11,11 @@
 // colour difference (349 samples, 3:1) and the luminance (697 samples, 3:2) into a 576-line picture (U and V on alternate lines, the other
 // one interpolated vertically), line 624 references for the levels, line 625 for the SDF (aspect ratio, scrambling, channel id) and the RDF.
 // Packets: energy dispersal removed, de-interleaved, Golay header, the service identification (address 0: data groups, channel and network
-// name, the TV sound address, conditional access), companded 32 kHz sound played through the sound output. EuroCrypt and the other
-// conditional-access systems are detected, never descrambled.
-// Not decoded: B-MAC and C-MAC (C-MAC's data is PSK at RF, B-MAC's multilevel data and 525-line options are other formats), linear and
-// second-level protected sound (the BI interpretation blocks are counted only), stereo, the Golay-coded SI form, teletext, the AM/VSB cable form.
+// name, the TV sound address, conditional access; the CRC form and the Golay-coded one), sound in all sixteen formats (mono or stereo, 32 or
+// 16 kHz, companded or linear, first or second level of protection; named by the interpretation blocks, else found from the address and the
+// packet rate) played through the sound output, any of a channel's sounds to choose. Teletext from the blanking lines, the clock of line 625.
+// EuroCrypt and the other conditional-access systems are detected, never descrambled.
+// Not decoded: B-MAC and C-MAC (C-MAC's data is PSK at RF, B-MAC's multilevel data and 525-line options are other formats), the AM/VSB cable form.
 //
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry(), frame() and the setters from the interface thread.
@@ -49,7 +50,9 @@ public:
     void setVolume(float v);
     void setMuted(bool m);
     void setSilent(bool s);
-    void setAudioTap(std::function<void(const float* x, size_t n)> cb);   // tests: the decoded sound, 32 kHz mono, called from feed()
+    void setAudioTap(std::function<void(const float* x, size_t n)> cb);   // tests: the decoded sound, one channel at the format's rate, called from feed()
+    void setStereoTap(std::function<void(const float* lr, size_t frames)> cb);   // the same as it is played: stereo, 48 kHz
+    void setSound(int id);   // which of the channel's sounds is played (MacSound::id); -1: the TV programme's
 
 private:
     struct Impl;

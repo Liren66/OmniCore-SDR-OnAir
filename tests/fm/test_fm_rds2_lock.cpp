@@ -78,16 +78,18 @@ int main() {
 
     // pass 2: this thread feeds, another thread reads status() until the feed ends
     FmSubcarriers f; f.configure(fm);
-    std::atomic<bool> done{false};
+    std::atomic<bool> done{false}, started{false};
     size_t reads = 0, bad = 0;
     std::string firstBad;
     std::thread reader([&] {
         while (!done.load()) {
             const std::string k = key(f.status());
             reads++;
+            started = true;
             if (!seen.count(k)) { if (bad == 0) firstBad = k; bad++; }
         }
     });
+    while (!started.load()) std::this_thread::yield();   // a loaded machine can take longer to start the thread than the whole feed lasts
     for (size_t o = 0; o < v.size(); o += blk) f.feed(v.data() + o, std::min(blk, v.size() - o));
     done = true;
     reader.join();

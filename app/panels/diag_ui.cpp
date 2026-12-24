@@ -137,11 +137,7 @@ std::string cpuName() {
 
 // The OpenGL renderer when the window uses OpenGL; the Metal back end has no such string
 std::string gpuName() {
-    typedef const unsigned char* (*GetString)(unsigned);
-    if (glfwGetCurrentContext()) {
-        auto gs = (GetString)glfwGetProcAddress("glGetString");
-        if (gs) { const unsigned char* r = gs(0x1F01 /* GL_RENDERER */); if (r) return (const char*)r; }
-    }
+    if (const char* r = gGfx ? gGfx->glText(0x1F01 /* GL_RENDERER */) : nullptr) return r;
 #ifdef __APPLE__
     return "Metal";
 #else
@@ -178,16 +174,16 @@ void recordUi(App& a, int part = 0) {
         ImGui::PushStyleColor(ImGuiCol_Text, pal::badRed());
         if (ImGui::SmallButton(b)) a.engine.stopRecording();
         ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stops the recording");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Stops the recording"));
         if (rs.segment > 1) {   // one file is capped at 4 GiB: the recording carries on in the next numbered file
             flowNext(4 * gUi);
-            ImGui::TextDisabled("continued in file %d", rs.segment);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("A file holds at most 4 GiB, so the recording carries on in a new numbered file. Now writing %s", rs.currentPath.c_str());
+            ImGui::TextDisabled(tr("continued in file %d"), rs.segment);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A file holds at most 4 GiB, so the recording carries on in a new numbered file. Now writing %s"), rs.currentPath.c_str());
         }
         if (rs.droppedSamples) {
             flowNext(4 * gUi);
-            ImGui::TextColored(pal::warnAmber(), "· dropped");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("The disk was too slow: some samples are missing from the recording. Record to a faster drive or use the 8-bit format.");
+            ImGui::TextColored(pal::warnAmber(), tr("· dropped"));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The disk was too slow: some samples are missing from the recording. Record to a faster drive or use the 8-bit format."));
         }
     } else {
         const bool can = a.engine.running() && !isFile;
@@ -208,13 +204,13 @@ void recordUi(App& a, int part = 0) {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("8-bit: 2 bytes per sample, small. Float: 8 bytes per sample, exact. X-Midas BLUE: float samples in a .tmp file with the rate and centre frequency in its header (for X-Midas, SigPlot and other BLUE tools).");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("8-bit: 2 bytes per sample, small. Float: 8 bytes per sample, exact. X-Midas BLUE: float samples in a .tmp file with the rate and centre frequency in its header (for X-Midas, SigPlot and other BLUE tools)."));
     }   // part != 2
     if (part != 1) {
     ImGui::BeginDisabled(rs.active);
     if (ImGui::Checkbox("SigMF", &a.recSigmf)) { plat::prefs().setB("recSigmf", a.recSigmf); a.engine.setRecordSigmf(a.recSigmf); }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Writes a .sigmf-meta file (sample rate, data type, centre frequency, time) next to the recording, and the same data under a .sigmf-data name, so the recording opens in IQEngine (iqengine.org) and other SigMF tools.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Writes a .sigmf-meta file (sample rate, data type, centre frequency, time) next to the recording, and the same data under a .sigmf-data name, so the recording opens in IQEngine (iqengine.org) and other SigMF tools."));
     }   // part != 1
     if (part != 2 && !a.recDonePath.empty() && !rs.active) {
         flowNext(6 * gUi);
@@ -362,7 +358,7 @@ void audioMonitorUi(App& a) {
         if (ImGui::Checkbox(tr("Network audio stream"), &a.monNet)) save();
         if (a.monNet) {
             ImGui::SetNextItemWidth(100 * gUi);
-            if (ImGui::InputInt("Port##monport", &a.monPort, 0, 0)) { a.monPort = std::max(1024, std::min(65535, a.monPort)); save(); }
+            if (ImGui::InputInt(tr("Port##monport"), &a.monPort, 0, 0)) { a.monPort = std::max(1024, std::min(65535, a.monPort)); save(); }
             if (ImGui::Checkbox(tr("WAV header"), &a.monWav)) save();
             if (ImGui::Checkbox(tr("Allow other computers"), &a.monBindAll)) save();
             ImGui::TextDisabled(a.monBindAll ? "0.0.0.0:%d" : "127.0.0.1:%d", a.monPort);
@@ -691,7 +687,7 @@ static void atvRecordUi(App& a) {
     ImGui::EndDisabled();
     if (!a.atvRecDonePath.empty() && !rs.active) {
         flowNext(6 * gUi);
-        if (ImGui::SmallButton(tr("Show recording##atv"))) dect2::openUrl(a.atvRecDonePath.substr(0, a.atvRecDonePath.find_last_of("/\\")));
+        if (ImGui::SmallButton(tr("Open folder##atv"))) dect2::openUrl(a.atvRecDonePath.substr(0, a.atvRecDonePath.find_last_of("/\\")));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", a.atvRecDonePath.c_str());
     }
     flowEnd();
@@ -727,13 +723,18 @@ void recordButton(App& a) {
     const bool hit = ImGui::InvisibleButton("##recbtn", ImVec2(w, h));
     const bool hov = ImGui::IsItemHovered(), menu = ImGui::IsItemClicked(ImGuiMouseButton_Right);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), on ? ImGui::GetColorU32(pal::onAirFill()) : ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    const ImGuiID id = ImGui::GetItemID();
+    const ImU32 rest = ImGui::GetColorU32(anim::colour(id, on ? pal::onAirFill() : ImGui::GetStyleColorVec4(ImGuiCol_Button)));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), anim::controlCol(id, rest, hov && !on ? ImGui::GetColorU32(ImGuiCol_ButtonHovered) : rest, hov));
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_Border));
     const float r = std::floor(ImGui::GetFontSize() * 0.36f);
     const ImVec2 c(std::floor(p.x + 9 * gUi + r), std::floor(p.y + h * 0.5f));
-    const ImU32 red = ImGui::GetColorU32(pal::badRed());
-    if (on) dl->AddRectFilled(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), red);
-    else dl->AddCircleFilled(c, r, red);
+    // the dot turns into the square of "stop"; while it records the square breathes
+    const float square = anim::state(id, on);
+    ImVec4 red = pal::badRed();
+    if (on && anim::on()) red.w *= pal::pulse(ImGui::GetTime(), 3.2f, 0.55f);
+    if (square <= 0.f) dl->AddCircleFilled(c, r, ImGui::GetColorU32(red));
+    else dl->AddRectFilled(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImGui::GetColorU32(red), r * (1.f - square));
     dl->AddText(ImVec2(c.x + r + 6 * gUi, p.y + std::floor((h - ImGui::GetFontSize()) * 0.5f)), ImGui::GetColorU32(ImGuiCol_Text), on ? t.c_str() : tr("Record"));
     if (hit && on) {
         if (a.engine.recordingStats().active) a.engine.stopRecording();
@@ -763,7 +764,7 @@ void radioMessagesUi(App& a, bool vertical) {
         ImGui::PushID((int)i);
         if (m.kind <= 1) {   // errors can be dismissed; the range and the hints go away by themselves
             if (ImGui::SmallButton("x")) { if (m.kind == 0) a.hackrfErrHidden = true; else a.startErr.clear(); }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Dismiss");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Dismiss"));
             ImGui::SameLine();
         }
         ImGui::PushStyleColor(ImGuiCol_Text, col);

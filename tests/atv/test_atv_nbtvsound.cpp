@@ -6,6 +6,7 @@
 #include "dect2/atv/atv_gen.h"
 #include "dect2/atv/atv_nbtv.h"
 #include "dect2/atv/atv_nbtv_sound.h"
+#include "dect2/atv/atv_rx.h"
 #include "dect2/source/source.h"
 #include <cmath>
 #include <complex>
@@ -143,11 +144,73 @@ static void withPicture() {
     CHECK(e > 1e-3, "the sound carrier adds nothing to the picture's signal");
 }
 
+// The receiver plays the sound carrier with the picture: found by itself, in WFM or AM, in every modulation of the picture; also where OnAir would
+// not have put it (elsewhere), and nothing is heard when there is none
+struct RxCase { const char* name; int lines, mod, snd; double cfo, elsewhere, cnr, minSnr; };
+static void received(const RxCase& k) {
+    NbtvRfConfig g;
+    g.fmt = nbtvMechanical(k.lines, 12.5); g.fmt.vertical = false; g.fmt.aspect = 4.0 / 3;
+    g.mod = k.mod; g.fm = k.mod == kNbtvFm; g.rate = 1e6; g.cnrDb = k.cnr; g.cfoHz = k.cfo; g.devHz = 5000;
+    NbtvRadioOpts o; o.mod = k.mod; o.devHz = g.devHz;
+    AtvNbtvRfGen pic(g);
+    NbtvSoundConfig s;
+    s.mod = k.snd; s.rate = g.rate;
+    s.offsetHz = k.cfo + k.elsewhere + nbtvSoundAutoOffsetHz(nbtvWidthHz(g.fmt, o), k.mod, nbtvSoundWidthHz(s));
+    s.pull = [ph = 0.0](float* st, int n) mutable {
+        for (int i = 0; i < n; i++) { st[2 * i] = st[2 * i + 1] = 0.5f * (float)std::sin(ph); ph += 2 * kPi * 1000 / 48000; }
+        return n;
+    };
+    NbtvSoundGen snd(s);
+    AtvReceiver rx;
+    rx.setSilent(true);
+    std::vector<float> heard;
+    rx.setAudioTap([&](const float* l, const float*, size_t n) { heard.insert(heard.end(), l, l + n); });
+    rx.setRaster(g.fmt.syncFrac * 100, g.fmt.blackLevel * 100, g.fmt.aspect);
+    rx.setNbtv(k.lines, 12.5, g.devHz / 1e3, false);
+    rx.setNbtvRadio(o);
+    rx.setModulation(g.fm ? 3 : 2);
+    rx.configure(g.rate);
+    std::vector<cf32> b(32768);
+    AtvTelemetry t; uint64_t seq = 0;
+    const double secs = k.elsewhere != 0 || k.snd == kNbtvSoundOff ? 7 : 4.5;
+    for (double d = 0; d < secs * g.rate; d += (double)b.size()) {
+        pic.generate(b.data(), b.size());
+        if (k.snd != kNbtvSoundOff) snd.add(b.data(), b.size());
+        rx.feed(b.data(), b.size());
+        if (rx.telemetry(t, seq)) seq = t.seq;
+    }
+    if (k.snd == kNbtvSoundOff) {
+        double pw = 0; for (float v : heard) pw = std::max(pw, (double)std::fabs(v));
+        printf("%-34s sound %d, loudest %.4f\n", k.name, (int)t.soundPresent, pw);
+        CHECK(!t.soundPresent && pw < 0.01, "%s: something is heard (%.3f) without a sound carrier", k.name, pw);
+        return;
+    }
+    const size_t n = 24000;
+    double e = 0, si = 0, co = 0;
+    if (heard.size() >= n) for (size_t i = 0; i < n; i++) {
+        const double v = heard[heard.size() - n + i], w = 2 * kPi * 1000 * (double)i / 48000;
+        e += v * v; si += v * std::sin(w); co += v * std::cos(w);
+    }
+    e /= (double)n; si *= 2.0 / (double)n; co *= 2.0 / (double)n;
+    const double amp = std::hypot(si, co), snr = 10 * std::log10(0.5 * amp * amp / std::max(1e-12, e - 0.5 * amp * amp));
+    printf("%-34s %s at %+.2f kHz  tone %.3f  SNR %.1f dB  picture %d\n", k.name, t.soundSystem.c_str(), t.soundSpacingMhz * 1e3, amp, snr, t.state);
+    CHECK(t.state == 2, "%s: the picture is not locked (%d)", k.name, t.state);
+    CHECK(t.soundPresent && t.soundSystem == (k.snd == kNbtvSoundAm ? "AM" : "FM"), "%s: the sound is '%s' (%d)", k.name, t.soundSystem.c_str(), (int)t.soundPresent);
+    CHECK(std::fabs(amp - 0.5) < 0.05 && snr > k.minSnr, "%s: the tone comes back at %.3f (sent 0.5), %.1f dB over the rest (at least %.1f)", k.name, amp, snr, k.minSnr);
+}
+
 int main() {
     wfm();
     am();
     timing();
     withPicture();
+    const RxCase cases[] = {
+        {"32 lines AM, WFM sound", 32, kNbtvAm, kNbtvSoundWfm, 300, 0, 35, 35}, {"32 lines AM, AM sound", 32, kNbtvAm, kNbtvSoundAm, 300, 0, 45, 20},
+        {"32 lines LSB, WFM sound", 32, kNbtvLsb, kNbtvSoundWfm, -1800, 0, 35, 35}, {"60 lines USB, AM sound", 60, kNbtvUsb, kNbtvSoundAm, 4000, 0, 45, 24},
+        {"60 lines VSB, WFM sound", 60, kNbtvVsb, kNbtvSoundWfm, 0, 0, 35, 40}, {"60 lines FM, WFM sound", 60, kNbtvFm, kNbtvSoundWfm, 500, 0, 35, 40},
+        {"60 lines AM, WFM 25 kHz higher", 60, kNbtvAm, kNbtvSoundWfm, 300, 25e3, 35, 35}, {"60 lines USB, AM 20 kHz higher", 60, kNbtvUsb, kNbtvSoundAm, 300, 20e3, 45, 20},
+        {"60 lines AM, no sound", 60, kNbtvAm, kNbtvSoundOff, 300, 0, 40, 0}, {"32 lines LSB, no sound", 32, kNbtvLsb, kNbtvSoundOff, 300, 0, 40, 0}};
+    for (const RxCase& k : cases) received(k);
     if (fails) { printf("%d FAILED\n", fails); return 1; }
     printf("ALL PASSED\n");
     return 0;

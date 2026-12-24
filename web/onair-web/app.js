@@ -887,7 +887,7 @@
   }
 
   // ---------- the Settings panel: built from the schema in onair-settings.js ----------
-  const LANG_NAMES = { en: "English", lt: "Lietuvių", de: "Deutsch" };
+  const LANG_NAMES = { en: "English", lt: "Lietuvių", de: "Deutsch", zh: "简体中文" };
   const SET_ORDER = {
     receiver: ["agc", "gainDb", "deemphUs", "audioCodec", "audioRate", "step", "autoMode"],
     display: ["palette", "rangeMode", "range", "floorAdj", "minDb", "maxDb", "wfFps", "fftBins", "smooth", "peakHold", "showBands", "showMarks", "showGrid"],

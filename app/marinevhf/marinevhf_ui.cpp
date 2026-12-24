@@ -63,8 +63,8 @@ void save() {
 }
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.region = (int)d.getI("mvRegion", 0); S.squelch = (int)d.getI("mvSquelch", 50);
     S.deemph = d.getB("mvDeemph", true); S.prio = d.getB("mvPrio", true); S.scan = d.getB("mvScan", false); S.rec = d.getB("mvRec", false);
@@ -170,7 +170,7 @@ std::string flagsText(const mv::Channel& c) {
 // ---------------------------------------------------------------- the controls
 
 void controls(App& a) {
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Plan"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Plan")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::BeginCombo("##mvreg", mv::regionName(region()))) {
         for (int i = 0; i < mv::kRegionCount; i++) if (ImGui::Selectable(mv::regionName((mv::Region)i), i == S.region)) { S.region = i; S.sel.clear(); S.listen.clear(); save(); }
@@ -178,14 +178,14 @@ void controls(App& a) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The channel plan: international (ITU Appendix 18), Europe, Baltic Sea, USA or Canada. The numbers and the A / B variants differ.");
     flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Channel"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Channel")); ImGui::SameLine(0, 5 * gUi);
     const mv::Channel* cur = selected();
     if (ImGui::ArrowButton("##mvdown", ImGuiDir_Down)) { const mv::Channel* n = mv::stepChannel(region(), cur, -1); if (n) pick(a, *n); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The previous voice channel");
     ImGui::SameLine(0, 3 * gUi);
     ImGui::SetNextItemWidth(300 * gUi);
     if (ImGui::BeginCombo("##mvch", cur ? cur->title().c_str() : "Automatic: the strongest open channel", ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable("Automatic: the strongest open channel", !cur)) { S.sel.clear(); S.listen.clear(); save(); }
+        if (ImGui::Selectable(tr("Automatic: the strongest open channel"), !cur)) { S.sel.clear(); S.listen.clear(); save(); }
         for (const mv::Channel& c : mv::channels(region())) {
             char b[200];
             snprintf(b, sizeof b, "%-4s %s%s   %.3f MHz", c.label().c_str(), c.name.c_str(), c.voice() ? "" : " (data)", c.shipMhz);
@@ -198,19 +198,19 @@ void controls(App& a) {
     if (ImGui::ArrowButton("##mvup", ImGuiDir_Up)) { const mv::Channel* n = mv::stepChannel(region(), cur, +1); if (n) pick(a, *n); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "The next voice channel");
     flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Squelch"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Squelch")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
     ImGui::SliderInt("##mvsq", &S.squelch, 0, 100, "%d %%");
     if (ImGui::IsItemDeactivatedAfterEdit()) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Quieting squelch: opens when the FM noise drops, whatever the signal strength. 0 stays open, higher wants a cleaner signal.");
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("De-emphasis##mvde", &S.deemph)) save();
+    if (ImGui::Checkbox(tr("De-emphasis##mvde"), &S.deemph)) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Marine radios send pre-emphasised audio (6 dB per octave, 750 us); this takes it out. Off gives flat audio, brighter and noisier.");
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Watch channel 16##mvpr", &S.prio)) save();
+    if (ImGui::Checkbox(tr("Watch channel 16##mvpr"), &S.prio)) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Priority watch: when 16 opens it takes over from the channel you hear, and the radio goes back when it has been quiet for the hang time.");
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Scan##mvscan", &S.scan)) save();
+    if (ImGui::Checkbox(tr("Scan##mvscan"), &S.scan)) save();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Play the first of the chosen channels that opens, stay on it until it has been quiet for the hang time, then go on. A narrow radio steps from channel to channel.");
     if (S.scan) {
         ImGui::SameLine(0, 5 * gUi);
@@ -223,15 +223,15 @@ void controls(App& a) {
         ImGui::SliderFloat("##mvhg", &S.hang, 0.f, 6.f, "hang %.1f s");
         if (ImGui::IsItemDeactivatedAfterEdit()) save();
         ImGui::SameLine(0, 5 * gUi);
-        if (ImGui::Button("Channels...##mvsl")) ImGui::OpenPopup("##mvscanpop");
+        if (ImGui::Button(tr("Channels...##mvsl"))) ImGui::OpenPopup("##mvscanpop");
         if (ImGui::BeginPopup("##mvscanpop")) {
-            if (ImGui::SmallButton("All voice")) setScanGroup(0, true);
-            ImGui::SameLine(); if (ImGui::SmallButton("Safety")) setScanGroup(mv::kDistress | mv::kSar | mv::kBridge | mv::kCalling, false);
-            ImGui::SameLine(); if (ImGui::SmallButton("Port ops")) setScanGroup(mv::kPort, false);
-            ImGui::SameLine(); if (ImGui::SmallButton("Intership")) setScanGroup(mv::kIntership, false);
-            ImGui::SameLine(); if (ImGui::SmallButton("Public")) setScanGroup(mv::kPublic, false);
-            ImGui::SameLine(); if (ImGui::SmallButton("Coast Guard")) setScanGroup(mv::kGovernment, false);
-            ImGui::SameLine(); if (ImGui::SmallButton("None")) { S.scanList.clear(); save(); }
+            if (ImGui::SmallButton(tr("All voice"))) setScanGroup(0, true);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Safety"))) setScanGroup(mv::kDistress | mv::kSar | mv::kBridge | mv::kCalling, false);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Port ops"))) setScanGroup(mv::kPort, false);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Intership"))) setScanGroup(mv::kIntership, false);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Public"))) setScanGroup(mv::kPublic, false);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("Coast Guard"))) setScanGroup(mv::kGovernment, false);
+            ImGui::SameLine(); if (ImGui::SmallButton(tr("None"))) { S.scanList.clear(); save(); }
             ImGui::Separator();
             ImGui::BeginChild("##mvsc", ImVec2(420 * gUi, 260 * gUi));
             for (const mv::Channel& c : mv::channels(region())) {
@@ -245,7 +245,7 @@ void controls(App& a) {
         }
     }
     flowNext(10 * gUi);
-    if (ImGui::Checkbox("Record##mvrec", &S.rec)) save();
+    if (ImGui::Checkbox(tr("Record##mvrec"), &S.rec)) save();
     ImGui::SameLine(); kit::recordingsButton("mv", "audio-recordings/marine-vhf");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "One WAV file per transmission, for every channel of the span: time, channel and frequency in the name.");
     if (S.rec) {
@@ -255,17 +255,17 @@ void controls(App& a) {
         if (ImGui::IsItemDeactivatedAfterEdit()) save();
         ImGui::SameLine(0, 3 * gUi);
         if (ImGui::SmallButton("...##mvdb")) { const std::string p = plat::openFolderDialog(); if (!p.empty()) { snprintf(S.recDir, sizeof S.recDir, "%s", p.c_str()); save(); } }
-        if (live(a)) { ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%d saved", a.rx.marinevhf.recordedFiles); }
+        if (live(a)) { ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled(tr("%d saved"), a.rx.marinevhf.recordedFiles); }
     }
     flowEnd();
 }
 
 void links(App& a, const mv::Channel& c) {
     if (c.use == mv::Use::Dsc) {
-        if (ImGui::SmallButton("Open the DSC mode (digital selective calling)##mvdsc")) selectMode(a, 15, "dsc");
+        if (ImGui::SmallButton(tr("Open the DSC mode (digital selective calling)##mvdsc"))) selectMode(a, 15, "dsc");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Channel 70 carries data, not voice: the DSC mode decodes distress alerts and calls and names the channel to go to.");
     } else if (c.use == mv::Use::Ais || c.use == mv::Use::LongRangeAis) {
-        if (ImGui::SmallButton("Open the AIS mode##mvais")) selectMode(a, 14);
+        if (ImGui::SmallButton(tr("Open the AIS mode##mvais"))) selectMode(a, 14);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "AIS is data, not voice: the AIS mode shows the ships on 161.975 and 162.025 MHz.");
     }
 }
@@ -274,13 +274,13 @@ void detail(App& a) {
     const mv::Channel* c = selected();
     if (!c) { ImGui::TextDisabled("%s", "Automatic: the strongest open channel plays. Click a channel in the list to listen to it."); return; }
     ImGui::PushFont(a.mono, 0);
-    ImGui::Text("Ch %s  %s", c->label().c_str(), c->name.c_str());
+    ImGui::Text(tr("Ch %s  %s"), c->label().c_str(), c->name.c_str());
     ImGui::PopFont();
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", c->purpose.c_str());
     ImGui::PopTextWrapPos();
-    if (c->duplex()) ImGui::Text("Ship transmits %.3f MHz, coast station %.3f MHz (duplex)", c->shipMhz, c->coastMhz);
-    else ImGui::Text("%.3f MHz (simplex)", c->shipMhz);
+    if (c->duplex()) ImGui::Text(tr("Ship transmits %.3f MHz, coast station %.3f MHz (duplex)"), c->shipMhz, c->coastMhz);
+    else ImGui::Text(tr("%.3f MHz (simplex)"), c->shipMhz);
     const std::string f = flagsText(*c);
     ImGui::TextDisabled("%s%.4g W%s%s", c->powerW <= 1 ? "limited to " : "up to ", c->powerW, f.empty() ? "" : "   ", f.c_str());
     links(a, *c);
@@ -291,14 +291,14 @@ void detail(App& a) {
 void activity(App& a) {
     const bool on = live(a);
     const dect2::MarineVhfTelemetry* t = on ? &a.rx.marinevhf : nullptr;
-    if (ImGui::Checkbox("Only channels that are active or heard##mvoa", &S.onlyActive)) save();
+    if (ImGui::Checkbox(tr("Only channels that are active or heard##mvoa"), &S.onlyActive)) save();
     ImGui::SameLine(0, 10 * gUi);
-    if (t) ImGui::TextDisabled("%d carriers followed, %llu calls", t->carriers, (unsigned long long)t->callsTotal);
+    if (t) ImGui::TextDisabled(tr("%d carriers followed, %llu calls"), t->carriers, (unsigned long long)t->callsTotal);
     else ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver: a wide radio (8 Msps) follows every channel at once");
     if (!ImGui::BeginTable("##mvact", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("", 0, 18 * gUi); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Use", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("Calls"); ImGui::TableSetupColumn("Total"); ImGui::TableSetupColumn("Last heard");
+    ImGui::TableSetupColumn("", 0, 18 * gUi); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Use"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Total")); ImGui::TableSetupColumn(tr("Last heard"));
     ImGui::TableHeadersRow();
     const auto& chs = mv::channels(region());
     const mv::Channel* sel = selected();
@@ -331,15 +331,15 @@ void activity(App& a) {
             ImGui::PopStyleColor();
         } else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
-        if (r && r->open) ImGui::TextColored(pal::okGreen(), "OPEN");
-        else if (r && r->active) ImGui::TextDisabled("carrier");
-        else if (!c.voice()) ImGui::TextDisabled("data");
+        if (r && r->open) ImGui::TextColored(pal::okGreen(), tr("OPEN"));
+        else if (r && r->active) ImGui::TextDisabled(tr("carrier"));
+        else if (!c.voice()) ImGui::TextDisabled(tr("data"));
         else ImGui::TextDisabled(" ");
-        if (r && r->inScan) { ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("scan"); }
+        if (r && r->inScan) { ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("scan")); }
         ImGui::TableNextColumn(); if (r && r->calls) ImGui::Text("%d", r->calls);
         ImGui::TableNextColumn(); if (r && r->calls) ImGui::Text("%.0f s", r->totalSec);
         ImGui::TableNextColumn();
-        if (r && r->open) ImGui::TextColored(pal::okGreen(), "now");
+        if (r && r->open) ImGui::TextColored(pal::okGreen(), tr("now"));
         else if (r && r->calls) ImGui::TextDisabled("%s", agoText(r->lastHeardAgoSec).c_str());
         ImGui::PopID();
     }
@@ -352,8 +352,8 @@ void callLog(App& a) {
     if (t.calls.empty()) { ImGui::TextDisabled("%s", "no call yet"); return; }
     if (!ImGui::BeginTable("##mvcalls", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(160.f * gUi, ImGui::GetContentRegionAvail().y - 4 * gUi)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Peak");
-    ImGui::TableSetupColumn("Mean"); ImGui::TableSetupColumn("Recording", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Peak"));
+    ImGui::TableSetupColumn(tr("Mean")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const dect2::MarineVhfCall& c : t.calls) {
         ImGui::TableNextRow();
@@ -368,7 +368,7 @@ void callLog(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", c.peakDb);
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", c.meanDb);
         ImGui::TableNextColumn();
-        if (!c.file.empty()) { const std::string f = std::filesystem::path(c.file).filename().string(); ImGui::TextDisabled("%s", f.c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.file.c_str()); }
+        if (!c.file.empty()) { const std::string f = std::filesystem::path(c.file).filename().string(); ImGui::TextDisabled("%s", tr(f.c_str())); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.file.c_str()); }
     }
     ImGui::EndTable();
 }
@@ -442,16 +442,16 @@ void list(App& a) {
     const dect2::MarineVhfTelemetry& t = a.rx.marinevhf;
     const auto& chs = mv::channels(region());
     if (!ImGui::BeginTable("##mvl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthStretch);
     for (size_t i = 0; i < t.rows.size() && i < chs.size(); i++) {
         const auto& r = t.rows[i];
         if (!(r.active || r.open || r.calls)) continue;
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(chs[i].label().c_str()); ImGui::PopFont();
         ImGui::TableNextColumn();
-        if (r.open) ImGui::TextColored(pal::okGreen(), "%s OPEN", chs[i].name.c_str());
-        else if (r.active) ImGui::TextDisabled("%s carrier", chs[i].name.c_str());
-        else ImGui::TextDisabled("%s  %d calls", chs[i].name.c_str(), r.calls);
+        if (r.open) ImGui::TextColored(pal::okGreen(), tr("%s OPEN"), chs[i].name.c_str());
+        else if (r.active) ImGui::TextDisabled(tr("%s carrier"), chs[i].name.c_str());
+        else ImGui::TextDisabled(tr("%s  %d calls"), chs[i].name.c_str(), r.calls);
     }
     ImGui::EndTable();
 }
@@ -459,14 +459,14 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::MarineVhfTelemetry& t = a.rx.marinevhf;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int open = 0, act = 0;
     for (const auto& r : t.rows) { open += r.open; act += r.active; }
     kv("state", "%s", dect2::marineVhfSummary(t).c_str());
     kv("plan", "%s", mv::regionName((mv::Region)t.region));
-    kv("channels", "%d carriers, %d active, %d open", t.carriers, act, open);
+    kv("channels", N_("%d carriers, %d active, %d open"), t.carriers, act, open);
     kv("plays", "%s", t.playingNumber ? (std::to_string(t.playingNumber) + (t.playingSuffix ? std::string(1, t.playingSuffix) : std::string())).c_str() : "nothing");
-    kv("calls", "%llu, %d recorded", (unsigned long long)t.callsTotal, t.recordedFiles);
+    kv("calls", N_("%llu, %d recorded"), (unsigned long long)t.callsTotal, t.recordedFiles);
     kv("radio centre", "%.4f MHz, %.3f Msps", t.centerHz / 1e6, t.inputRate / 1e6);
     kv("signal time", "%.1f s", t.timeSec);
 }

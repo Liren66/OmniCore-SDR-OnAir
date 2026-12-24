@@ -175,6 +175,21 @@ void GnssBand::process(const cf32* x, size_t n) {
     }
 }
 
+void GnssBand::skip(size_t n) {
+    if (!valid() || n == 0) return;
+    mixPhase_ -= offset_ / fsIn_ * (double)n;
+    mixPhase_ -= std::floor(mixPhase_);
+    inTotal_ += (int64_t)n;
+    hist_.clear();
+    inBase_ = inTotal_;
+    // the first output whose filter window lies wholly in the input still to come (output m starts at input floor(m * ratio) - (taps/2 - 1))
+    const int64_t first = (int64_t)std::ceil((double)(inTotal_ + taps_ / 2) / ratio_);
+    nextOut_ = std::max(nextOut_, first);
+    raw_.clear(); rawBase_ = nextOut_; exNextFrame_ = nextOut_;
+    std::fill(exTail_.begin(), exTail_.end(), cf32(0.f, 0.f));
+    buf_.clear(); base_ = nextOut_;
+}
+
 void GnssBand::trimTo(int64_t idx) {
     const int64_t end = base_ + (int64_t)buf_.size();
     const int64_t floorIdx = end - (int64_t)keep_;

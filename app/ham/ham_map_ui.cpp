@@ -128,7 +128,7 @@ void hamMapTab(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) M.view.zoom = std::max(adsbmap::kMinZoom, M.view.zoom - 1);
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("me") && haveMe) { M.view.lat = la; M.view.lon = lo; }
+    if (ImGui::Button(tr("me")) && haveMe) { M.view.lat = la; M.view.lon = lo; }
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the stations or your grid");
@@ -179,7 +179,7 @@ void hamSpotsTab(App& a, const std::function<void(const std::string&, const std:
         }
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered() && !s.lastMsg.empty()) ImGui::SetTooltip("%s", s.lastMsg.c_str());
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(country.c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(country.c_str()));
         ImGui::TableNextColumn(); ImGui::TextUnformatted(s.band.c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(s.mode.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%+d", s.snr);
@@ -189,7 +189,7 @@ void hamSpotsTab(App& a, const std::function<void(const std::string&, const std:
         const bool p = ham::pathBetween(o.myGrid, s.grid, pi);
         ImGui::TableNextColumn(); if (p) ImGui::Text("%.0f", pi.km);
         ImGui::TableNextColumn(); if (p) ImGui::Text("%.0f", pi.bearing);
-        ImGui::TableNextColumn(); ImGui::Text("%.0f min ago, %dx", (now - s.lastUtc) / 60, s.count);
+        ImGui::TableNextColumn(); ImGui::Text(tr("%.0f min ago, %dx"), (now - s.lastUtc) / 60, s.count);
         ImGui::PopID();
     }
     ImGui::EndTable();

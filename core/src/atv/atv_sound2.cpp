@@ -503,7 +503,32 @@ struct NicamTx::Impl {
         ok = rs.configure(16 * nicam::kSymbolRate, c.rate, 8);
     }
 
+    // the live sound, 48 -> 32 kHz: every output sample is 1.5 input samples after the last one, low-pass at 14.5 kHz
+    std::vector<float> lp;                   // at 96 kHz: the taps of whole and of half input samples alternate
+    std::vector<float> inL, inR; uint64_t i48 = 0, inBase = 0;
+    float live(int ch, uint64_t n) {
+        constexpr int kHalf = 24;            // input samples on each side
+        if (lp.empty()) {
+            lp.resize(4 * kHalf + 1);
+            for (int i = 0; i <= 4 * kHalf; i++) {
+                const double x = (i - 2 * kHalf) / 2.0, w = 0.42 + 0.5 * std::cos(kPi * x / kHalf) + 0.08 * std::cos(2 * kPi * x / kHalf), f = 2 * 14.5e3 / 48000;
+                lp[(size_t)i] = (float)(w * (x == 0 ? f : std::sin(kPi * f * x) / (kPi * x)));
+            }
+        }
+        const uint64_t twice = 3 * n, c0 = twice / 2;    // the position in half input samples; the input sample at or before it
+        while (i48 <= c0 + kHalf) { float l = 0, r = 0; c.pull(i48++, l, r); inL.push_back(l); inR.push_back(r); }
+        const std::vector<float>& in = ch ? inR : inL;
+        double y = 0;
+        for (int64_t k = (int64_t)c0 - kHalf + 1; k <= (int64_t)c0 + kHalf; k++) {
+            if (k < (int64_t)inBase) continue;
+            y += in[(size_t)((uint64_t)k - inBase)] * lp[(size_t)(2 * k - (int64_t)twice + 2 * kHalf)];
+        }
+        if (inL.size() > 8192) { inL.erase(inL.begin(), inL.begin() + 6144); inR.erase(inR.begin(), inR.begin() + 6144); inBase += 6144; }
+        return (float)y;
+    }
+
     int16_t toneSample(int ch, uint64_t n) {
+        if (c.pull) return (int16_t)std::lround(std::max(-1.0f, std::min(1.0f, nicam::preEmphasis(em[ch], 0.5f * live(ch, n)))) * 8191.f);
         const double f = ch == 0 ? c.toneLHz : c.toneRHz;
         if (f <= 0) return 0;
         const double v = c.amp * std::sin(2 * kPi * f * (double)n / 32000.0);
@@ -698,6 +723,8 @@ double goertzel(const std::vector<float>& x, double f, double fsr) {
 
 struct A2Rx::Impl {
     double fs = 0, fs2 = 0;
+    int kind = 0;
+    a2::Layout lay = a2::layout(0);
     FmChain c1, c2;
     std::vector<float> a1, a2, disc2;
     // pilot analysis: the discriminator of carrier 2 mixed to baseband at the pilot (and at a noise reference), boxcar, envelope
@@ -720,7 +747,7 @@ struct A2Rx::Impl {
         fs2 = c2.fs2;
         const int dec = std::max(1, (int)std::lround(fs2 / 5000.0));
         pil.dec = noi.dec = dec;
-        pil.w = -2 * kPi * a2::kPilotHz / fs2;
+        pil.w = -2 * kPi * lay.pilotHz / fs2;
         noi.w = -2 * kPi * 80000.0 / fs2;
         reset();
     }
@@ -764,8 +791,8 @@ struct A2Rx::Impl {
                 const double fsr = fs2 / pil.dec;
                 std::vector<float> w0(win);
                 for (auto& v : w0) v = (float)(v - dc);
-                const double m117 = dc > 0 ? 2 * goertzel(w0, a2::kStereoToneHz, fsr) / ((double)winN * dc) : 0;
-                const double m274 = dc > 0 ? 2 * goertzel(w0, a2::kDualToneHz, fsr) / ((double)winN * dc) : 0;
+                const double m117 = dc > 0 ? 2 * goertzel(w0, lay.stereoHz, fsr) / ((double)winN * dc) : 0;
+                const double m274 = dc > 0 ? 2 * goertzel(w0, lay.dualHz, fsr) / ((double)winN * dc) : 0;
                 const bool present = dc > 1.8 * nz && dc > 0.004;
                 int mode = -1;
                 if (present) mode = (m117 > 0.2 && m117 > 2 * m274) ? 1 : (m274 > 0.2 && m274 > 2 * m117) ? 2 : 0;
@@ -783,12 +810,13 @@ struct A2Rx::Impl {
         a1.clear(); a2.clear(); disc2.clear();
         const double dev = devKhz * 1e3;
         c1.run(x, n, f1, dev, tauUs, a1, nullptr);
-        c2.run(x, n, f1 + a2::kCarrier2OffsetHz, dev, tauUs, a2, &disc2);
+        c2.run(x, n, f1 + lay.offsetHz, dev, tauUs, a2, &disc2);
         pilot();
         const size_t m = std::min(a1.size(), a2.size());
         const int mode = st.carrier2 ? st.mode : -1;
         for (size_t i = 0; i < m; i++) {
-            if (mode == 1) { l.push_back(2 * a1[i] - a2[i]); r.push_back(a2[i]); }
+            if (mode == 1 && lay.difference) { l.push_back(a1[i] + a2[i]); r.push_back(a1[i] - a2[i]); }
+            else if (mode == 1) { l.push_back(2 * a1[i] - a2[i]); r.push_back(a2[i]); }
             else if (mode == 2) { l.push_back(a1[i]); r.push_back(a2[i]); }
             else { l.push_back(a1[i]); r.push_back(a1[i]); }
         }
@@ -801,33 +829,53 @@ void A2Rx::reset() { if (p_ && p_->fs > 0) p_->reset(); }
 void A2Rx::process(const cf32* x, size_t n, double carrier1Hz, double devKhz, double preEmphUs, std::vector<float>& l, std::vector<float>& r) {
     if (p_ && p_->fs > 0) p_->process(x, n, carrier1Hz, devKhz, preEmphUs, l, r);
 }
+void A2Rx::setKind(int kind) {
+    if (!p_ || p_->kind == kind) return;
+    p_->kind = kind; p_->lay = a2::layout(kind);
+    if (p_->fs > 0) { p_->pil.w = -2 * kPi * p_->lay.pilotHz / p_->fs2; p_->reset(); }
+}
+int A2Rx::kind() const { return p_ ? p_->kind : 0; }
 A2Status A2Rx::status() const { return p_ ? p_->st : A2Status(); }
 
 // ------------------------------------------------------------------------------------------------ A2 transmitter
 
 struct A2Tx::Impl {
     A2TxConfig c;
+    a2::Layout lay;
     std::complex<double> toneL, toneR, stepL, stepR, pilot, pilotStep, modOsc, modStep;
     double ph1 = 0, ph2 = 0;
     uint64_t n = 0;
     double gainL, gainR;
-    explicit Impl(const A2TxConfig& cc) : c(cc) {
+    double preA = 1, last = 0, s0 = 0, s1 = 0, pos = 1; uint64_t i48 = 0;   // the live sound: pre-emphasised at 48 kHz, a straight line in between
+    double liveNext() {
+        pos += 48000.0 / c.rate;
+        while (pos >= 1) {
+            pos -= 1;
+            float l = 0, r = 0;
+            c.pull(i48++, l, r);
+            if (lay.difference && c.mode == 1) r = 0.5f * (l - r);
+            s0 = s1; s1 = std::min(1.0, std::max(-1.0, (r - (1 - preA) * last) / preA)); last = r;
+        }
+        return s0 + pos * (s1 - s0);
+    }
+    explicit Impl(const A2TxConfig& cc) : c(cc), lay(a2::layout(cc.kind)) {
+        if (c.preUs > 0) preA = 1 - std::exp(-1.0 / (48000.0 * c.preUs * 1e-6));
         auto g = [&](double f) { const double w = 2 * kPi * f * c.preUs * 1e-6; return std::sqrt(1 + w * w); };
         gainL = g(c.toneLHz); gainR = g(c.toneRHz);
         toneL = toneR = pilot = modOsc = 1.0;
         stepL = std::polar(1.0, 2 * kPi * c.toneLHz / c.rate);
         stepR = std::polar(1.0, 2 * kPi * c.toneRHz / c.rate);
-        pilotStep = std::polar(1.0, 2 * kPi * a2::kPilotHz / c.rate);
-        const double fm = c.mode == 1 ? a2::kStereoToneHz : c.mode == 2 ? a2::kDualToneHz : 0;
+        pilotStep = std::polar(1.0, 2 * kPi * lay.pilotHz / c.rate);
+        const double fm = c.mode == 1 ? lay.stereoHz : c.mode == 2 ? lay.dualHz : 0;
         modStep = std::polar(1.0, 2 * kPi * fm / c.rate);
     }
     void add(cf32* out, size_t cnt, double f1) {
-        const double w1 = 2 * kPi * f1 / c.rate, w2 = 2 * kPi * (f1 + a2::kCarrier2OffsetHz) / c.rate;
-        const double dk = 2 * kPi * a2::kDevHz / c.rate;
+        const double w1 = 2 * kPi * f1 / c.rate, w2 = 2 * kPi * (f1 + lay.offsetHz) / c.rate;
+        const double dk = 2 * kPi * lay.devHz / c.rate;
         for (size_t i = 0; i < cnt; i++) {
-            const double sl = c.amp * gainL * toneL.imag(), sr = c.amp * gainR * toneR.imag();
+            const double sl = c.amp * gainL * toneL.imag(), sr = c.pull ? liveNext() : c.amp * gainR * toneR.imag();
             // second carrier: R (stereo), sound B (dual) or nothing but the pilot (mono)
-            const double m2 = (c.mode == 0 ? 0.0 : sr);
+            const double m2 = c.mode == 0 ? 0.0 : lay.difference && c.mode == 1 && !c.pull ? 0.5 * (sl - sr) : sr;
             const double pa = (c.mode == 0 ? 1.0 : 1.0 + 0.5 * modOsc.imag());
             const double pil = 0.05 * pa * pilot.imag();
             ph2 += w2 + dk * (m2 + pil);

@@ -199,7 +199,7 @@ void toolbarButton(App& a) {
         else msg = err.empty() ? tr("Nothing to import") : err;
     }
     if (ImGui::MenuItem(tr("Reset mode to defaults"))) { resetModeToDefaults(a); msg.clear(); }
-    if (!msg.empty()) ImGui::TextWrapped("%s", msg.c_str());
+    if (!msg.empty()) ImGui::TextWrapped("%s", tr(msg.c_str()));
     ImGui::EndPopup();
 }
 

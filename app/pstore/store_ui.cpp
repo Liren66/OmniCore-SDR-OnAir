@@ -184,7 +184,7 @@ bool registryPanel(App& a, dp::Manager& mgr, const std::function<void(const std:
         ImGui::TextDisabled("%s %s (#%d)", tr("List from"), st.generated().empty() ? "?" : st.generated().substr(0, 10).c_str(), st.serial());
     } else ImGui::TextDisabled("%s", tr("No list yet. Press Refresh."));
     { std::string m; bool bad; { std::lock_guard<std::mutex> lk(S.mu); m = S.msg; bad = S.msgBad; }
-      if (!m.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, bad ? pal::badRed() : pal::okGreen()); ImGui::TextWrapped("%s", m.c_str()); ImGui::PopStyleColor(); } }
+      if (!m.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, bad ? pal::badRed() : pal::okGreen()); ImGui::TextWrapped("%s", tr(m.c_str())); ImGui::PopStyleColor(); } }
     if (!st.notice().empty() && st.source() == ps::Source::Cache) ImGui::TextDisabled("%s", st.notice().c_str());
     if (st.hiddenCount()) ImGui::TextDisabled("%zu %s", st.hiddenCount(), tr("listing(s) hidden: not for this computer, this plugin interface version or this OnAir SDR version."));
 

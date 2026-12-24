@@ -119,22 +119,22 @@ std::string groupText(int v, bool group) { return group && v >= 0 ? tgdirui::wit
 
 void voiceSection(App& a, const dect2::EdacsTelemetry& t) {
     ImGui::Spacing();
-    ImGui::SeparatorText("Voice channels");
-    ImGui::TextDisabled("Analog FM calls, and ProVoice calls through the user-installed IMBE plug-in (onair-codec-imbe). Nothing encrypted is handled. Needs a capture wide enough to hold the channels.");
-    ImGui::TextUnformatted("Frequency table (MHz): one line per channel, the first line is LCN 1, or \"LCN frequency\"");
+    ImGui::SeparatorText(tr("Voice channels"));
+    ImGui::TextDisabled(tr("Analog FM calls, and ProVoice calls through the user-installed IMBE plug-in (onair-codec-imbe). Nothing encrypted is handled. Needs a capture wide enough to hold the channels."));
+    ImGui::TextUnformatted(tr("Frequency table (MHz): one line per channel, the first line is LCN 1, or \"LCN frequency\""));
     if (ImGui::InputTextMultiline("##edtable", S.table, sizeof S.table, ImVec2(-1, 90 * gUi))) S.dirty = true;
-    if (ImGui::Checkbox("Follow calls", &S.follow)) S.dirty = true;
+    if (ImGui::Checkbox(tr("Follow calls"), &S.follow)) S.dirty = true;
     ImGui::SameLine();
-    if (ImGui::Checkbox("Also follow carriers no message announced", &S.followAct)) S.dirty = true;
+    if (ImGui::Checkbox(tr("Also follow carriers no message announced"), &S.followAct)) S.dirty = true;
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::InputText("Only groups", S.groups, sizeof S.groups)) S.dirty = true;
+    if (ImGui::InputText(tr("Only groups"), S.groups, sizeof S.groups)) S.dirty = true;
     ImGui::SameLine();
-    ImGui::TextDisabled("(empty: every call; numbers separated by commas)");
-    if (!S.status.empty()) ImGui::TextDisabled("table: %s", S.status.c_str());
+    ImGui::TextDisabled(tr("(empty: every call; numbers separated by commas)"));
+    if (!S.status.empty()) ImGui::TextDisabled(tr("table: %s"), S.status.c_str());
     if (!t.note.empty()) ImGui::TextColored(pal::warnAmber(), "%s", t.note.c_str());
-    if (t.followLcn) ImGui::Text("Listening to LCN %d%s", t.followLcn, t.audioOpen ? "" : " (waiting for the carrier)");
+    if (t.followLcn) ImGui::Text(tr("Listening to LCN %d%s"), t.followLcn, t.audioOpen ? "" : " (waiting for the carrier)");
     if (!t.channels.empty() && ImGui::BeginTable("edchan", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Level (dBFS)"); ImGui::TableSetupColumn("Floor"); ImGui::TableSetupColumn("State");
+        ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level (dBFS)")); ImGui::TableSetupColumn(tr("Floor")); ImGui::TableSetupColumn(tr("State"));
         ImGui::TableHeadersRow();
         for (const dect2::EdacsChannelActivity& c : t.channels) {
             ImGui::TableNextRow();
@@ -143,10 +143,10 @@ void voiceSection(App& a, const dect2::EdacsTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::Text("%.0f", c.levelDb);
             ImGui::TableNextColumn(); ImGui::Text("%.0f", c.floorDb);
             ImGui::TableNextColumn();
-            if (!c.inCapture) ImGui::TextDisabled("outside the capture");
-            else if (c.lcn == t.followLcn) ImGui::TextColored(pal::okGreen(), "listening");
-            else if (c.active) ImGui::TextColored(pal::okGreen(), "carrier");
-            else ImGui::TextDisabled("idle");
+            if (!c.inCapture) ImGui::TextDisabled(tr("outside the capture"));
+            else if (c.lcn == t.followLcn) ImGui::TextColored(pal::okGreen(), tr("listening"));
+            else if (c.active) ImGui::TextColored(pal::okGreen(), tr("carrier"));
+            else ImGui::TextDisabled(tr("idle"));
         }
         ImGui::EndTable();
     }
@@ -155,15 +155,15 @@ void voiceSection(App& a, const dect2::EdacsTelemetry& t) {
 void messageSection(App& a, const dect2::EdacsTelemetry& t) {
     (void)a;
     ImGui::Spacing();
-    ImGui::SeparatorText("Control channel messages");
-    ImGui::TextDisabled("Read as the published Standard / Networked layout (TSB-69.3), or Extended Addressing; check bits verified (BCH 40,28).");
-    if (t.siteValid) ImGui::Text("Site %s, area %s, control channel LCN %s, highest LCN seen %s", idOf(t.siteId).c_str(), idOf(t.systemId).c_str(), idOf(t.controlLcn).c_str(), idOf(t.nChannels).c_str());
-    else ImGui::TextDisabled("Site: not heard");
-    ImGui::TextDisabled("%llu words, %llu of them read as a known message type", (unsigned long long)t.messages, (unsigned long long)t.messagesKnown);
+    ImGui::SeparatorText(tr("Control channel messages"));
+    ImGui::TextDisabled(tr("Read as the published Standard / Networked layout (TSB-69.3), or Extended Addressing; check bits verified (BCH 40,28)."));
+    if (t.siteValid) ImGui::Text(tr("Site %s, area %s, control channel LCN %s, highest LCN seen %s"), idOf(t.siteId).c_str(), idOf(t.systemId).c_str(), idOf(t.controlLcn).c_str(), idOf(t.nChannels).c_str());
+    else ImGui::TextDisabled(tr("Site: not heard"));
+    ImGui::TextDisabled(tr("%llu words, %llu of them read as a known message type"), (unsigned long long)t.messages, (unsigned long long)t.messagesKnown);
     if (ImGui::BeginTable("edcall", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 150 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Group / unit"); ImGui::TableSetupColumn("From");
-        ImGui::TableSetupColumn("Seconds"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Group / unit")); ImGui::TableSetupColumn(tr("From"));
+        ImGui::TableSetupColumn(tr("Seconds")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const dect2::EdacsCall& c : t.calls) {
             ImGui::TableNextRow();
@@ -179,7 +179,7 @@ void messageSection(App& a, const dect2::EdacsTelemetry& t) {
         ImGui::EndTable();
     }
     if (!t.talkgroups.empty() && ImGui::BeginTable("edtg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Group"); ImGui::TableSetupColumn("Calls"); ImGui::TableSetupColumn("Last unit"); ImGui::TableSetupColumn("Last LCN"); ImGui::TableSetupColumn("Frequency");
+        ImGui::TableSetupColumn(tr("Group")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Last unit")); ImGui::TableSetupColumn(tr("Last LCN")); ImGui::TableSetupColumn(tr("Frequency"));
         ImGui::TableHeadersRow();
         for (const dect2::EdacsTalkgroup& g : t.talkgroups) {
             ImGui::TableNextRow();
@@ -199,26 +199,26 @@ void tab(App& a) {
         return;
     }
     const dect2::EdacsTelemetry& t = a.rx.edacs;
-    ImGui::TextUnformatted("EDACS trunking: 9600 bit/s control channel, analog voice following");
+    ImGui::TextUnformatted(tr("EDACS trunking: 9600 bit/s control channel, analog voice following"));
     ImGui::Spacing();
-    ImGui::Text("Lock: %s", t.locked ? "yes" : "no");
-    ImGui::Text("Good frames: %llu   Bad frames: %llu", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("Level: %.0f dBFS, data swing %.0f Hz", t.levelDb, t.deviationHz);
-    ImGui::TextDisabled("Data polarity: %s (found from the sync word and the check bits)", t.inverted ? "inverted" : "normal");
-    if (t.follow) ImGui::TextDisabled("%d of %d voice slots in use. %s", t.slotsInUse, t.voiceSlots, t.slotsStatus.c_str());
+    ImGui::Text(tr("Lock: %s"), t.locked ? "yes" : "no");
+    ImGui::Text(tr("Good frames: %llu   Bad frames: %llu"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("Level: %.0f dBFS, data swing %.0f Hz"), t.levelDb, t.deviationHz);
+    ImGui::TextDisabled(tr("Data polarity: %s (found from the sync word and the check bits)"), t.inverted ? "inverted" : "normal");
+    if (t.follow) ImGui::TextDisabled(tr("%d of %d voice slots in use. %s"), t.slotsInUse, t.voiceSlots, t.slotsStatus.c_str());
     trunk1::section(a);
-    if (ImGui::Checkbox("Extended Addressing", &S.ea)) S.dirty = true;
+    if (ImGui::Checkbox(tr("Extended Addressing"), &S.ea)) S.dirty = true;
     ImGui::SameLine();
-    if (ImGui::Checkbox("ESK mask (0xA0)", &S.esk)) S.dirty = true;
+    if (ImGui::Checkbox(tr("ESK mask (0xA0)"), &S.esk)) S.dirty = true;
     ImGui::SameLine();
-    ImGui::TextDisabled("(Standard / Networked is the default; EA and ESK only when the system uses them)");
+    ImGui::TextDisabled(tr("(Standard / Networked is the default; EA and ESK only when the system uses them)"));
     messageSection(a, t);
     voiceSection(a, t);
     ImGui::Spacing();
-    ImGui::TextUnformatted("Data words (28 bits, raw)");
+    ImGui::TextUnformatted(tr("Data words (28 bits, raw)"));
     if (ImGui::BeginTable("edword", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Word");
-        ImGui::TableSetupColumn("Count");
+        ImGui::TableSetupColumn(tr("Word"));
+        ImGui::TableSetupColumn(tr("Count"));
         ImGui::TableHeadersRow();
         for (const dect2::EdacsWordCount& w : t.words) {
             ImGui::TableNextRow();
@@ -227,7 +227,7 @@ void tab(App& a) {
         }
         ImGui::EndTable();
     }
-    if (!t.dataValid) ImGui::TextDisabled("listening: no frame with agreeing copies yet");
+    if (!t.dataValid) ImGui::TextDisabled(tr("listening: no frame with agreeing copies yet"));
     wideCarriersTable(a, 0);   // whole span: every control channel in the span
 }
 
@@ -235,7 +235,7 @@ void receiver(App& a) {
     if (!live(a)) return;
     const dect2::EdacsTelemetry& t = a.rx.edacs;
     ImGui::Text("%s", dect2::edacsSummary(t).c_str());
-    ImGui::Text("good %llu, bad %llu, level %.1f dBFS", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.levelDb);
+    ImGui::Text(tr("good %llu, bad %llu, level %.1f dBFS"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.levelDb);
     tgdirui::section(dect2::TgKind::Edacs);
 }
 
@@ -243,11 +243,11 @@ void list(App& a) {
     if (!live(a)) return;
     const dect2::EdacsTelemetry& t = a.rx.edacs;
     if (ImGui::BeginTable("edmsg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Message A");
-        ImGui::TableSetupColumn("Message B");
-        ImGui::TableSetupColumn("Copy errors");
-        ImGui::TableSetupColumn("Time (s)");
-        ImGui::TableSetupColumn("Read as", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Message A"));
+        ImGui::TableSetupColumn(tr("Message B"));
+        ImGui::TableSetupColumn(tr("Copy errors"));
+        ImGui::TableSetupColumn(tr("Time (s)"));
+        ImGui::TableSetupColumn(tr("Read as"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const dect2::EdacsFrame& f : t.frames) {
             ImGui::TableNextRow();
@@ -263,7 +263,7 @@ void list(App& a) {
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::edacsSummary(a.rx.edacs).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

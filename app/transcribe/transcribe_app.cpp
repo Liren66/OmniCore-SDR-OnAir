@@ -663,7 +663,7 @@ void captions(App& a) {
     f.mode = "airband";
     const auto v = gStore.find(f, 3);
     ImGui::BeginChild("##capbox", ImVec2(0, 78 * gUi), true);
-    if (v.empty()) { int lv = 0; const std::string sl = statusLine(&lv); ImGui::TextDisabled("%s", sl.c_str()); }
+    if (v.empty()) { int lv = 0; const std::string sl = statusLine(&lv); ImGui::TextDisabled("%s", tr(sl.c_str())); }
     ImGui::PushTextWrapPos(0);
     for (auto it = v.rbegin(); it != v.rend(); ++it) {
         ImGui::TextDisabled("%s  %s", tstr(it->wall).c_str(), it->channel.c_str());
@@ -767,7 +767,7 @@ const char* kLangs[][2] = {{"en", "English"}, {"auto", "Auto-detect (needs a mul
 // A lightweight heading and rule keep the half-width settings pane scannable.
 void settingsSection(const char* heading) {
     ImGui::Spacing();
-    ImGui::TextUnformatted(heading);
+    ImGui::TextUnformatted(tr(heading));
     ImGui::Separator();
     ImGui::Spacing();
 }
@@ -834,7 +834,7 @@ void modelSelector() {
     ImGui::TextUnformatted(tr("Engine")); ImGui::SameLine(labelWidth);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##txengine", moon ? "Moonshine" : "Whisper")) {
-        if (ImGui::Selectable("Whisper", !moon)) {
+        if (ImGui::Selectable(tr("Whisper"), !moon)) {
             std::string chosen = "whisper:none";
             for (const auto& m : dect2::speechModels()) if (dect2::speechModelInstalled(dir, m)) { chosen = m.id; break; }
             if (chosen == "whisper:none" && !gUserFiles.empty()) chosen = "file:" + gUserFiles.front();
@@ -868,14 +868,14 @@ void modelSelector() {
         }
         ImGui::EndCombo();
     }
-    if (!modelPresent(C.model)) ImGui::TextDisabled("No installed model selected. See Speech model settings.");
+    if (!modelPresent(C.model)) ImGui::TextDisabled(tr("No installed model selected. See Speech model settings."));
 }
 
 // Wrap long runtime messages at the current settings-pane boundary.
 void processingMessage(const char* message, const ImVec4* color = nullptr) {
     ImGui::PushTextWrapPos(0);
     if (color) ImGui::TextColored(*color, "%s", message);
-    else ImGui::TextDisabled("%s", message);
+    else ImGui::TextDisabled("%s", tr(message));
     ImGui::PopTextWrapPos();
 }
 
@@ -1024,7 +1024,7 @@ void settingsPanel(App& a) {
                 if (!gMoonLibrariesScanned) scanMoonLibraries(dir);
                 settingsSection("Runtime libraries");
                 const bool librariesSelected = !gMoonLibraries.selectedMoonshine.empty() && !gMoonLibraries.selectedOnnx.empty();
-                ImGui::TextDisabled("Using first colocated libraries for Moonshine and ONNX");
+                ImGui::TextDisabled(tr("Using first colocated libraries for Moonshine and ONNX"));
                 // Show paths relative to the searched models root, never absolute system paths.
                 const auto libraryLabel = [&](const std::string& path) {
                     if (path.empty()) return std::string("not found");
@@ -1033,7 +1033,7 @@ void settingsPanel(App& a) {
                     if (!ec && !rel.empty() && *rel.begin() != "..") return rel.generic_string();
                     return std::filesystem::path(dect2::u8file(path)).filename().string();
                 };
-                ImGui::TextUnformatted("Moonshine:");
+                ImGui::TextUnformatted(tr("Moonshine:"));
                 ImGui::TextDisabled("%s", libraryLabel(gMoonLibraries.selectedMoonshine).c_str());
                 ImGui::TextUnformatted("ONNX Runtime:");
                 ImGui::TextDisabled("%s", libraryLabel(gMoonLibraries.selectedOnnx).c_str());
@@ -1045,7 +1045,7 @@ void settingsPanel(App& a) {
                 if (downloading) {
                     const double total = (double)std::max<uint64_t>(1, gMoonDl.totalBytes());
                     ImGui::ProgressBar((float)(gMoonDl.doneBytes() / total), ImVec2(-1, 0));
-                    if (ImGui::SmallButton("Cancel Moonshine download")) gMoonDl.cancel();
+                    if (ImGui::SmallButton(tr("Cancel Moonshine download"))) gMoonDl.cancel();
                 } else if (downloadState == dect2::MoonshineModelDownloader::State::Failed)
                     ImGui::TextColored(pal::badRed(), "%s", gMoonDl.error().c_str());
                 struct M { const char* name; const char* lang; int arch; };
@@ -1069,7 +1069,7 @@ void settingsPanel(App& a) {
                     }
                     ImGui::PushID(name.c_str());
                     if (installed) ImGui::Text("%s (%.1f MB)", name.c_str(), size / 1048576.0);
-                    else ImGui::Text("%s (size unknown)", name.c_str());
+                    else ImGui::Text(tr("%s (size unknown)"), name.c_str());
                     settingsModelActionAlignment(installed);
                     if (installed) ImGui::TextDisabled("%s", tr("Installed"));
                     else if (canDownload) {
@@ -1091,10 +1091,10 @@ void settingsPanel(App& a) {
                 settingsSection("Engine information");
                 const auto info = dect2::moonshineEngineInfo();
                 const bool selectedInfo = info.moonshinePath == gMoonLibraries.selectedMoonshine && info.onnxPath == gMoonLibraries.selectedOnnx;
-                ImGui::Text("Moonshine library version: %s", selectedInfo && !info.moonshineVersion.empty() ? info.moonshineVersion.c_str() : "Unknown (library unavailable)");
-                ImGui::Text("ONNX Runtime version: %s", selectedInfo && !info.onnxVersion.empty() ? info.onnxVersion.c_str() : "Unknown (library unavailable)");
+                ImGui::Text(tr("Moonshine library version: %s"), selectedInfo && !info.moonshineVersion.empty() ? info.moonshineVersion.c_str() : "Unknown (library unavailable)");
+                ImGui::Text(tr("ONNX Runtime version: %s"), selectedInfo && !info.onnxVersion.empty() ? info.onnxVersion.c_str() : "Unknown (library unavailable)");
                 const bool moonLoaded = gBackend && std::strcmp(gBackend->name(), "moonshine-voice") == 0 && gLoadedFile == modelFile(C.model);
-                ImGui::Text("Model status: %s", moonLoaded ? "Loaded" : "Not loaded");
+                ImGui::Text(tr("Model status: %s"), moonLoaded ? "Loaded" : "Not loaded");
 
                 settingsSection("Processing");
                 const auto stats = gTr.stats();
@@ -1108,7 +1108,7 @@ void settingsPanel(App& a) {
             }
             ImGui::EndDisabled();
             if (!dect2::moonshineAvailable() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Moonshine support is currently available on Linux desktop only.");
+                ImGui::SetTooltip(tr("Moonshine support is currently available on Linux desktop only."));
             ImGui::EndTabBar();
         }
         ImGui::EndTabItem();
@@ -1177,8 +1177,8 @@ void windowPanel(App& a) {
     if (!ind.empty()) {
         ImGui::TextColored(pal::badRed(), "%s", "\xE2\x97\x8F");
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", ind.c_str());   // plain status text; amber is for real warnings
-    } else ImGui::TextDisabled("%s", status);
+        ImGui::TextDisabled("%s", tr(ind.c_str()));   // plain status text; amber is for real warnings
+    } else ImGui::TextDisabled("%s", tr(status));
     ImGui::Separator();
 
     // Draggable split: both panes keep a usable minimum width where possible.
@@ -1272,7 +1272,7 @@ void windowPanel(App& a) {
                     if (i == 0) gmtime_r(&t, &tm); else localtime_r(&t, &tm);
 #endif
                     char d[32]; std::strftime(d, sizeof d, "%m-%d %H:%M:%S", &tm);
-                    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d); ImGui::PopFont();
+                    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(d)); ImGui::PopFont();
                 } else if (i == 2) {
                     ImGui::TextUnformatted(e.channel.c_str());
                     if (!e.speaker.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", tr("Speaker (a guess from the wording)"), e.speaker.c_str());
@@ -1290,7 +1290,7 @@ void windowPanel(App& a) {
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Click to copy this line"));
                 } else if (i == 5) {
                     const std::string ac = !e.callsign.empty() ? e.callsign : e.reg;
-                    if (!ac.empty()) ImGui::TextUnformatted(ac.c_str()); else ImGui::TextDisabled("-");
+                    if (!ac.empty()) ImGui::TextUnformatted(tr(ac.c_str())); else ImGui::TextDisabled("-");
                     if (!e.aircraft.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", tr("Aircraft on the screen"), e.aircraft.c_str());
                 } else if (!e.confidenceAvailable) ImGui::TextDisabled("N/A");
                 else ImGui::TextDisabled("%.0f%%", e.confidence * 100.0);

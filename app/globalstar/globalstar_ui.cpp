@@ -31,10 +31,10 @@ State S;
 bool live(const App& a) { return a.engine.running() && a.rx.standard == 63; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string clock(int64_t t, double sigSec) {
@@ -61,8 +61,8 @@ ImU32 chanCol(int c) {
 void channelsView(App& a) {
     const bool on = live(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only. The Globalstar L-band signal (1610 - 1626.5 MHz, the terminal uplink; the satellite downlink is S-band, 2483.5 - 2500 MHz, and is not received here) is spread (CDMA) and encrypted: this screen shows which of its 1.23 MHz channels carry a signal, how strongly and how often, and the Doppler shift. "
-                        "Nothing is decoded, and nothing can be: the content is not for listening.");
+    ImGui::TextDisabled(tr("Receive only. The Globalstar L-band signal (1610 - 1626.5 MHz, the terminal uplink; the satellite downlink is S-band, 2483.5 - 2500 MHz, and is not received here) is spread (CDMA) and encrypted: this screen shows which of its 1.23 MHz channels carry a signal, how strongly and how often, and the Doppler shift. "
+                        "Nothing is decoded, and nothing can be: the content is not for listening."));
     ImGui::PopTextWrapPos();
     if (!on) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::GlobalstarTelemetry& t = a.rx.globalstar;
@@ -73,12 +73,12 @@ void channelsView(App& a) {
             x.add({std::to_string(c.index + 1), resexp::num(c.centreMhz, 2), c.inView ? "1" : "0", c.active ? "1" : "0", c.inView ? resexp::num(c.powerDb, 1) : "",
                    c.active ? resexp::num(c.snrDb, 1) : "", resexp::num(c.occupancy, 3), c.active ? resexp::num(c.dopplerHz, 0) : "", std::to_string(c.events)});
         resexp::saveButton(x, "globalstar_channels", note, "svgsc");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (ImGui::BeginTable("##gsc", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Power");
-        ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("Occupancy", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Doppler"); ImGui::TableSetupColumn("Events");
+        ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Power"));
+        ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Occupancy"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Events"));
         ImGui::TableHeadersRow();
         for (const dect2::GsChannel& c : t.chan) {
             ImGui::TableNextRow();
@@ -87,7 +87,7 @@ void channelsView(App& a) {
             else ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::Text("%d", c.index + 1);
             ImGui::TableNextColumn(); ImGui::Text("%.2f", c.centreMhz);
-            if (!c.inView) { ImGui::TableNextColumn(); ImGui::TextUnformatted("outside the band sampled"); ImGui::PopStyleColor(); continue; }
+            if (!c.inView) { ImGui::TableNextColumn(); ImGui::TextUnformatted(tr("outside the band sampled")); ImGui::PopStyleColor(); continue; }
             ImGui::TableNextColumn(); ImGui::Text("%.1f dB", c.powerDb);
             ImGui::TableNextColumn(); ImGui::Text(c.active ? "%.1f dB" : "-", c.snrDb);
             ImGui::TableNextColumn(); ImGui::ProgressBar(std::min(1.f, c.occupancy), ImVec2(-1, 0), "");
@@ -114,8 +114,8 @@ void dopplerView(App& a) {
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::SliderFloat("##gsw", &S.windowSec, 60, 600, "%.0f s");
     flowNext();
-    ImGui::Checkbox("Pass planner overlay", &S.overlay);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The predicted Doppler of every Globalstar satellite above the horizon, from the TLEs of the pass planner (Receive > Passes: download, and set your position in the ADS-B screen)");
+    ImGui::Checkbox(tr("Pass planner overlay"), &S.overlay);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The predicted Doppler of every Globalstar satellite above the horizon, from the TLEs of the pass planner (Receive > Passes: download, and set your position in the ADS-B screen)"));
     const bool on = live(a);
     const dect2::GlobalstarTelemetry empty;
     const dect2::GlobalstarTelemetry& t = on ? a.rx.globalstar : empty;
@@ -167,11 +167,11 @@ void eventsView(App& a) {
     const bool on = live(a);
     const std::vector<dect2::GsEvent> none;
     const std::vector<dect2::GsEvent>& ev = on ? a.rx.globalstar.events : none;
-    if (ImGui::SmallButton("Clear")) a.engine.globalstar().clearResults();
+    if (ImGui::SmallButton(tr("Clear"))) a.engine.globalstar().clearResults();
     if (ImGui::BeginTable("##gse", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Channel"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Duration");
-        ImGui::TableSetupColumn("Peak SNR"); ImGui::TableSetupColumn("Doppler start to end", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Duration"));
+        ImGui::TableSetupColumn(tr("Peak SNR")); ImGui::TableSetupColumn(tr("Doppler start to end"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const dect2::GsEvent& e : ev) {
             ImGui::TableNextRow();
@@ -180,7 +180,7 @@ void eventsView(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%.2f", dect2::globalstarChannelHz(e.chan) / 1e6);
             ImGui::TableNextColumn(); ImGui::Text("%.2f s", e.durationSec);
             ImGui::TableNextColumn(); ImGui::Text("%.1f dB", e.peakSnrDb);
-            ImGui::TableNextColumn(); ImGui::Text("%+.1f to %+.1f kHz", e.dopplerStartHz / 1e3, e.dopplerEndHz / 1e3);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%+.1f to %+.1f kHz"), e.dopplerStartHz / 1e3, e.dopplerEndHz / 1e3);
         }
         ImGui::EndTable();
     }
@@ -196,7 +196,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::GlobalstarTelemetry& t = a.rx.globalstar;
     if (!ImGui::BeginTable("##gsl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Doppler");
+    ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Doppler"));
     int n = 0;
     for (const dect2::GsChannel& c : t.chan) {
         if (!c.active) continue;
@@ -206,7 +206,7 @@ void list(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%+.1f kHz", c.dopplerHz / 1e3);
     }
     ImGui::EndTable();
-    if (!n) ImGui::TextDisabled("no channel active");
+    if (!n) ImGui::TextDisabled(tr("no channel active"));
 }
 
 void receiver(App& a) {
@@ -221,8 +221,8 @@ void receiver(App& a) {
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Doppler is the centroid of a channel's spectrum against its nominal centre; two satellites on one channel give a mixture. "
-                        "Receive only: no decoding, no decryption. Check your local rules before listening to satellite phone and data links.");
+    ImGui::TextDisabled(tr("Doppler is the centroid of a channel's spectrum against its nominal centre; two satellites on one channel give a mixture. "
+                        "Receive only: no decoding, no decryption. Check your local rules before listening to satellite phone and data links."));
     ImGui::PopTextWrapPos();
 }
 
@@ -235,7 +235,7 @@ void status(App& a) {
     lamp("Activity", !on ? 0 : a.rx.globalstar.activeNow > 0 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::globalstarSummary(a.rx.globalstar).c_str()); ImGui::PopFont();
 }
 
@@ -246,7 +246,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated");
+    ImGui::TextDisabled(tr("simulated"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     static const char* const names[3] = {"a satellite pass", "steady channel", "silence"};

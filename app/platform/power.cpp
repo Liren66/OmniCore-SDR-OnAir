@@ -93,10 +93,10 @@ LRESULT CALLBACK sessionWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_WTSSESSION_CHANGE:
         switch (w) {
-        case WTS_CONSOLE_DISCONNECT: case WTS_REMOTE_DISCONNECT: case WTS_SESSION_LOCK:
-            gGate.event(sessgate::Event::Away, nowSec()); break;
-        case WTS_CONSOLE_CONNECT: case WTS_REMOTE_CONNECT: case WTS_SESSION_UNLOCK:
-            gGate.event(sessgate::Event::Back, nowSec()); break;
+        case WTS_CONSOLE_DISCONNECT: case WTS_REMOTE_DISCONNECT: gGate.event(sessgate::Event::Disconnect, nowSec()); break;
+        case WTS_CONSOLE_CONNECT: case WTS_REMOTE_CONNECT: gGate.event(sessgate::Event::Connect, nowSec()); break;
+        case WTS_SESSION_LOCK: gGate.event(sessgate::Event::Away, nowSec()); break;
+        case WTS_SESSION_UNLOCK: gGate.event(sessgate::Event::Back, nowSec()); break;
         }
         return 0;
     case WM_DISPLAYCHANGE: gGate.event(sessgate::Event::DisplayChange, nowSec()); return 0;
@@ -133,6 +133,14 @@ bool sessionAway() {
     return false;
 #endif
 }
+
+#if defined(_WIN32)
+bool displayMoved() { return gGate.moved(); }
+void displaySettled() { gGate.settled(); }
+#else
+bool displayMoved() { return false; }
+void displaySettled() {}
+#endif
 
 bool sampleUsage(Usage& u) {
     static double lastT = 0;

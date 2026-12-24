@@ -90,7 +90,7 @@ void iridiumSkyView(App& a, float W, float H) {
                 char b[16]; snprintf(b, sizeof b, "#%d", s.satId);
                 dl->AddText(ImVec2(q.x + 7, q.y - 7), IM_COL32(230, 240, 230, 255), b);
             } else dl->AddCircleFilled(q, 3 * gUi, IM_COL32(150, 155, 160, 255));
-            if (ImGui::IsMouseHoveringRect(ImVec2(q.x - 6, q.y - 6), ImVec2(q.x + 6, q.y + 6))) ImGui::SetTooltip("%s\nel %.0f az %.0f range %.0f km\nDoppler %+.1f kHz", s.name.c_str(), s.elDeg, s.azDeg, s.rangeKm, s.dopplerHz / 1e3);
+            if (ImGui::IsMouseHoveringRect(ImVec2(q.x - 6, q.y - 6), ImVec2(q.x + 6, q.y + 6))) ImGui::SetTooltip(tr("%s\nel %.0f az %.0f range %.0f km\nDoppler %+.1f kHz"), s.name.c_str(), s.elDeg, s.azDeg, s.rangeKm, s.dopplerHz / 1e3);
         }
         ImGui::Dummy(ImVec2(2 * R + 8, 2 * R + 8));
     }

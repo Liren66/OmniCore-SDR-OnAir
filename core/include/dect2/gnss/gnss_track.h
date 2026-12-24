@@ -5,7 +5,8 @@
 // A channel reads whole code periods from its band's buffer; every epoch it updates the loops. The message layer is the LNAV of GPS and QZSS (50 bps,
 // 20 code periods a bit), the SBAS messages (500 symbols a second, two code periods a symbol, Viterbi decoding) or the Galileo I/NAV of E1-B
 // (one symbol per 4 ms code period, page parts found by their sync pattern), the BeiDou D1 (50 bps under the 20 bit NH code) and D2 (500 bps) subframes,
-// or the GLONASS strings (10 ms symbols, strings of 2 s found by their time mark).
+// or the GLONASS strings (10 ms symbols, strings of 2 s found by their time mark), or the BeiDou B-CNAV1 frames of B1C (one data symbol per 10 ms
+// period on a second prompt correlator with the data code; the loops track the pilot).
 #pragma once
 #include "gnss_front.h"
 #include "gnss_nav.h"
@@ -28,7 +29,7 @@ struct GnssSignalSpec {
     int msg = 0;                  // the message layer: GnssMsgLnav, GnssMsgSbas or GnssMsgInav
     double epochS = 1e-3;         // one code period, seconds (codeLen / chipRate)
 };
-enum { GnssMsgLnav = 0, GnssMsgSbas = 1, GnssMsgInav = 2, GnssMsgBdsD1 = 3, GnssMsgBdsD2 = 4, GnssMsgGlo = 5 };
+enum { GnssMsgLnav = 0, GnssMsgSbas = 1, GnssMsgInav = 2, GnssMsgBdsD1 = 3, GnssMsgBdsD2 = 4, GnssMsgGlo = 5, GnssMsgB1c = 6 };
 // The code replica for the sample windows of one epoch: out[n] is the mean of the periodic chip sequence over the window of one sample (rc chips
 // wide, rc < 1) centred at phi + n * rc + shiftChips. Unlike a point sample, a fractional shift changes it at any sample rate.
 void gnssFractionalReplica(const float* chips, int L, double phi, double rc, int N, double shiftChips, float* out);
@@ -42,6 +43,10 @@ struct GnssSubframeEvent {
     uint8_t sar[22] = {};         // I/NAV: the SAR field of the odd part (OS SIS ICD Table 60)
     uint8_t bits[300] = {};       // BeiDou: the information bits of the subframe (ICD numbering, after the BCH correction); GLONASS: the 85 bits of a string
     LnavSubframe sf;
+    // BeiDou B1C: a B-CNAV1 frame whose subframe 2 passed its CRC (gnss_b1c.h): subframes 2 and 3 as decoded, the SOH of subframe 1
+    uint8_t b1c2[600] = {}, b1c3[264] = {};
+    bool b1cSf3Ok = false;
+    int b1cSoh = -1, b1cCorrected = 0;
     double towStart = 0;          // time of week of the first bit of the subframe, from its handover word (I/NAV: of the page, -1 when the word has none)
     int64_t startEpoch = 0;
 };
@@ -54,6 +59,8 @@ public:
     void start(const GnssSignalSpec& spec, const uint8_t* chips, int prn, double dopplerHz, int64_t idx, double phase);
     // The code rate error the code loop starts with (chips per second on top of the carrier aiding), e.g. a sample clock error measured on other channels
     void setCodeRateHint(double chipsPerSec) { dllInt_ = dllRate_ = chipsPerSec; }
+    // BeiDou B1C: the data code (codeLen values as `chips`, logic 1 = -1), read by a prompt correlator beside the pilot the loops track. After start().
+    void setDataCode(const uint8_t* chips);
     // That error as the loop holds it now
     double codeRateCorrection() const { return dllInt_; }
     // Process one code period if the band has the samples. Returns false when it has not.
@@ -111,6 +118,17 @@ private:
     void gloLayer(float I);
     void gloTry();
     void gloString(int64_t startSym);
+    void b1cLayer(float qd);
+    struct B1cCand { int64_t start = 0; int pol = 1; int soh = 0; };
+    void b1cFrame(const B1cCand& c);
+    std::vector<float> chipsD_;        // B1C data code (empty for the other signals)
+    std::vector<float> repD_;
+    std::vector<float> csym_;          // B1C data symbols (soft, the prompt of the data code at 90 degrees from the pilot), symbol k of epoch csymBase_ + k
+    int64_t csymBase_ = 0;
+    std::vector<B1cCand> b1cPend_;     // frames whose subframe 1 was found, decoded once their 1800 symbols are in
+    int64_t b1cNext_ = -1;             // the epoch the next frame starts at when synchronised
+    int b1cPol_ = 1, b1cSoh_ = 0;
+    double b1cCross_ = 0, b1cDot_ = 0;   // the false lock check of B1C (gnss_track.cpp)
     std::deque<float> gsym_;           // GLONASS 10 ms symbols, absolute number gsymBase_ + index (symbol k starts at epoch firstBitEpoch_ + 10 k)
     int64_t gsymBase_ = 0;
     int64_t gloNextTm_ = -1;           // the symbol that ends the next time mark when synchronised

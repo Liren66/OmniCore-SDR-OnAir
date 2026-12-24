@@ -47,7 +47,7 @@ bool exportStations(const std::string& path, const std::vector<Station>& v) {
 void mapView(App&, const dect2::DgpsTelemetry& t) {
     const std::vector<Station> st = stationsOf(t);
     if (!M.loaded) { M.loaded = true; M.map.zoom = 6; }
-    if (ImGui::SmallButton("Save the station list...")) {
+    if (ImGui::SmallButton(tr("Save the station list..."))) {
         const std::string p = saveFileDialog("dgps-stations.csv");
         if (!p.empty()) M.msg = exportStations(p, st) ? "saved" : "could not write the file";
     }
@@ -130,7 +130,7 @@ void scanView(App&) {
     helpHint(tr("283.5 - 325 kHz, 0.5 kHz steps"), tr("About 6 s on each channel, so a whole frame fits. Every station heard is listed once with its strongest frequency; Stop keeps the list."));
     if (SC.on && SC.tuned) {
         char b[96]; snprintf(b, sizeof b, "%s %.1f kHz", tr("listening on"), sc::channelKhz(p, SC.step));
-        ImGui::TextDisabled("%s", b);
+        ImGui::TextDisabled("%s", tr(b));
     }
     if (SC.heard.empty()) {
         ImGui::TextDisabled("%s", tr("no stations heard yet"));
@@ -167,20 +167,20 @@ void tab(App& a) {
     subNav("dgpsv", M.view, {"Messages", "Map", "Scan"});
     if (M.view == 1) { mapView(a, t); return; }
     if (M.view == 2) { scanView(a); return; }
-    ImGui::Text("DGPS beacon: MSK at %.0f bit/s, RTCM SC-104 messages", t.dataValid ? t.bitRate : 200.0);
+    ImGui::Text(tr("DGPS beacon: MSK at %.0f bit/s, RTCM SC-104 messages"), t.dataValid ? t.bitRate : 200.0);
     ImGui::Spacing();
-    if (t.dataValid) ImGui::Text("Station ID: %d", t.stationId);
-    else ImGui::TextDisabled("Station ID: -");
-    ImGui::Text("Carrier offset: %+.1f Hz", t.cfoHz);
-    ImGui::Text("Level: %.0f dBFS", t.levelDb);
-    ImGui::Text("Frames: %llu, complete messages: %llu, words with bad parity: %llu", (unsigned long long)t.blocksOk, (unsigned long long)t.messagesComplete, (unsigned long long)t.wordsBad);
-    ImGui::Text("Message types seen: %s", typesText(t).c_str());
-    if (t.dataValid) ImGui::Text("Last frame: type %d, Z-count %d (0.6 s units), health %d", t.lastType, t.zcount, t.health);
-    if (t.hasPosition) ImGui::Text("Reference station: %.5f, %.5f, %.1f m above the ellipsoid", t.lat, t.lon, t.height);
-    if (t.satellites) ImGui::Text("Satellites corrected: %d", t.satellites);
-    if (!t.specialText.empty()) ImGui::Text("Station message: %s", t.specialText.c_str());
+    if (t.dataValid) ImGui::Text(tr("Station ID: %d"), t.stationId);
+    else ImGui::TextDisabled(tr("Station ID: -"));
+    ImGui::Text(tr("Carrier offset: %+.1f Hz"), t.cfoHz);
+    ImGui::Text(tr("Level: %.0f dBFS"), t.levelDb);
+    ImGui::Text(tr("Frames: %llu, complete messages: %llu, words with bad parity: %llu"), (unsigned long long)t.blocksOk, (unsigned long long)t.messagesComplete, (unsigned long long)t.wordsBad);
+    ImGui::Text(tr("Message types seen: %s"), typesText(t).c_str());
+    if (t.dataValid) ImGui::Text(tr("Last frame: type %d, Z-count %d (0.6 s units), health %d"), t.lastType, t.zcount, t.health);
+    if (t.hasPosition) ImGui::Text(tr("Reference station: %.5f, %.5f, %.1f m above the ellipsoid"), t.lat, t.lon, t.height);
+    if (t.satellites) ImGui::Text(tr("Satellites corrected: %d"), t.satellites);
+    if (!t.specialText.empty()) ImGui::Text(tr("Station message: %s"), t.specialText.c_str());
     if (!t.almanac.empty() && ImGui::BeginTable("dgalm", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Beacon"); ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Position"); ImGui::TableSetupColumn("Range"); ImGui::TableSetupColumn("Bit rate"); ImGui::TableSetupColumn("Health");
+        ImGui::TableSetupColumn(tr("Beacon")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Range")); ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Health"));
         ImGui::TableHeadersRow();
         for (const dect2::DgpsBeacon& b : t.almanac) {
             ImGui::TableNextRow();
@@ -194,15 +194,15 @@ void tab(App& a) {
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Input %.0f Hz, centre %.4f MHz", t.inputRate, t.centerHz / 1e6);
-    if (!t.dataValid) ImGui::TextDisabled("listening: no frame with a good header yet");
+    ImGui::TextDisabled(tr("Input %.0f Hz, centre %.4f MHz"), t.inputRate, t.centerHz / 1e6);
+    if (!t.dataValid) ImGui::TextDisabled(tr("listening: no frame with a good header yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) return;
     const dect2::DgpsTelemetry& t = a.rx.dgps;
     ImGui::Text("%s", dect2::dgpsSummary(t).c_str());
-    ImGui::Text("frames %llu, level %.1f dBFS, offset %+.1f Hz", (unsigned long long)t.blocksOk, t.levelDb, t.cfoHz);
+    ImGui::Text(tr("frames %llu, level %.1f dBFS, offset %+.1f Hz"), (unsigned long long)t.blocksOk, t.levelDb, t.cfoHz);
 }
 
 void list(App& a) {
@@ -210,7 +210,7 @@ void list(App& a) {
     const dect2::DgpsTelemetry& t = a.rx.dgps;
     if (ImGui::BeginTable("dgmsg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Z-count"); ImGui::TableSetupColumn("Health"); ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn("Z-count"); ImGui::TableSetupColumn(tr("Health")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const dect2::DgpsMessageRow& r : t.rows) {
             ImGui::TableNextRow();
@@ -227,7 +227,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::dgpsSummary(a.rx.dgps).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

@@ -325,7 +325,7 @@ void dockBody(App& a, float bodyH) {
         const char* t = tr("Nothing is docked. Drag a window by its title onto a target here, or bring the panels back: View > Docking > Panels.");
         ImGui::SetCursorScreenPos(ImVec2(gF.r.x + 12 * gUi, gF.r.y + 12 * gUi));
         ImGui::PushTextWrapPos(gF.r.x + gF.r.w - 12 * gUi);
-        ImGui::TextDisabled("%s", t);
+        ImGui::TextDisabled("%s", tr(t));
         ImGui::PopTextWrapPos();
     }
     ImGui::SetCursorScreenPos(ImVec2(gF.r.x, gF.r.y));

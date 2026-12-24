@@ -12,6 +12,7 @@
 #include "dect2/source/iq_file.h"
 #include "../app.h"
 #include "state_internal.h"
+#include "../memory/mode_bookmark.h"
 #include "../ais/ais_alerts_ui.h"
 #include <algorithm>
 #include <climits>
@@ -181,6 +182,11 @@ const std::vector<PrefKey>& keyTable() {
         shared(scaled("atvRasterAspect", AT(a.atvRasterAspect), 100, 0, 0, 4, true)),
         shared(scaled("atvRasterSync", AT(a.atvRasterSyncPct), 10, 60, 1, 30, true)),
         shared(scaled("atvRasterBlack", AT(a.atvRasterBlackPct), 10, 300, 5, 60, true)),
+        shared(flagI("atvRasterFollow", AT(a.atvRasterFollow), true)),
+        shared(num("atvRasterSnd", AT(a.atvRasterSnd), 0, 0, 3, true)),
+        shared(scaled("atvRasterSndKhz", AT(a.atvRasterSndKhz), 10, 0, -5000, 5000, true)),
+        shared(scaled("atvRasterSndBw", AT(a.atvRasterSndBwKhz), 10, 50, 0.5, 15, true)),
+        shared(scaled("atvRasterSndDev", AT(a.atvRasterSndDevKhz), 10, 250, 1, 100, true)),
         shared(scaled("atvRasterBfo", AT(a.atvRasterBfoHz), 1, 0, -2000, 2000, true)),
         shared(scaled("atvRasterIn", AT(a.atvRasterInKhz), 10, 0, 0, 20000, true)),
         shared(scaled("atvRasterOpp", AT(a.atvRasterOppKhz), 10, -10, -1, 20000, true)),
@@ -189,6 +195,7 @@ const std::vector<PrefKey>& keyTable() {
         shared(flagI("atvManVSync", AT(a.atvManVSync), true)),
         shared(flagI("atvManHalf", AT(a.atvManHalf), false)),
         shared(num("atvManPol", AT(a.atvManPol), 0, -1, 1, true)),
+        shared(num("atvManColour", AT(a.atvManColour), 0, -1, 1, true)),
         shared(scaled("atvManLevel", AT(a.atvManSyncLevel), 10, -10, -1, 90, true)),
         shared(scaled("atvManTrim", AT(a.atvManTrimPpm), 1, 0, -50000, 50000, true)),
         shared(scaled("atvNbtvFps", AT(a.atvNbtvFps), 10, 125, 1, 60, true)),
@@ -293,6 +300,45 @@ void loadKeys(plat::Prefs& d, App& a, bool earlyPhase) {
 void saveKeys(plat::Prefs& d, const App& a, bool sharedKeys) {
     for (const PrefKey& k : keyTable()) if (k.shared == sharedKeys) saveKey(d, a, k);
 }
+
+} // namespace
+
+namespace {
+char typeOf(const PrefKey& k) {
+    switch (k.kind) {
+        case Kind::Flag: return 'b';
+        case Kind::FlagInt: case Kind::Int: case Kind::Scaled: return 'i';
+        case Kind::Float: case Kind::Double: return 'd';
+        default: return 0;   // names, paths and the switches of the engine are not a mode's settings
+    }
+}
+std::string keyText(plat::Prefs& d, const App& a, const PrefKey& k) {
+    saveKey(d, a, k);
+    modeset::Key t; t.type = typeOf(k);
+    return modeset::text(t, t.type == 'b' ? d.getB(k.key, false) : t.type == 'i' ? (double)d.getI(k.key, 0) : d.getD(k.key, 0), std::string());
+}
+bool startsWith(const char* s, const char* p) { return !strncmp(s, p, strlen(p)); }
+}
+void appSettingsCapture(const App& a, const char* prefix, std::map<std::string, std::string>& out) {
+    for (const PrefKey& k : keyTable()) if (startsWith(k.key, prefix) && typeOf(k) && modeset::allowed(k.key, typeOf(k))) out[k.key] = keyText(plat::prefs(), a, k);
+}
+bool appSettingsApply(App& a, const char* prefix, std::map<std::string, std::string>& want) {
+    plat::Prefs& d = plat::prefs();
+    bool changed = false;
+    for (const PrefKey& k : keyTable()) {
+        const auto it = want.find(k.key);
+        if (it == want.end() || !startsWith(k.key, prefix) || !typeOf(k)) continue;
+        double v = 0; std::string s;
+        if (modeset::allowed(k.key, typeOf(k)) && modeset::parse(it->second, typeOf(k), v, s) && keyText(d, a, k) != it->second) {
+            if (typeOf(k) == 'b') d.setB(k.key, v != 0); else if (typeOf(k) == 'i') d.setI(k.key, std::lround(v)); else d.setD(k.key, v);
+            loadKey(d, a, k);   // with the limits a start would apply
+            changed = true;
+        }
+        want.erase(it);
+    }
+    return changed;
+}
+namespace {
 
 // the stations the FM scan found: mhz|name|type|snr|stereo|rds|pi (hex)|tp|radio text|scrolling name, one per line
 void loadFmStations(plat::Prefs& d, App& a) {

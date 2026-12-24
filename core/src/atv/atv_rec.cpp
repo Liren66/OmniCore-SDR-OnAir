@@ -164,9 +164,9 @@ struct AtvRecorder::Impl {
     }
 
     // frames in order: a gap in the receiver's clock repeats the last picture so the picture keeps the sound's time
-    void putFrame(const InFrame& in) {
+    void putFrame(const InFrame& in, double origin) {
         if (!vOpen) return;
-        const int64_t idx = (int64_t)std::llround((in.t - t0) * fps.num / fps.den);
+        const int64_t idx = (int64_t)std::llround((in.t - origin) * fps.num / fps.den);
         if (nFrames == 0) {
             vBase = (opt.sound && opt.oneFile) ? 0 : idx;
             nextIdx = vBase;
@@ -216,16 +216,16 @@ struct AtvRecorder::Impl {
         bool soundStarted = false;
         if (opt.sound) openAudio(*soundOut);   // the stream has to exist before the header of a shared file is written
         for (;;) {
-            std::deque<InFrame> fr; std::vector<int16_t> au; double aT = 0, t00 = 0; bool stop;
+            std::deque<InFrame> fr; std::vector<int16_t> au; double aT = 0, origin = 0; bool stop;
             {
                 std::unique_lock<std::mutex> lk(m);
                 cv.wait(lk, [&] { return stopping || !frames.empty() || !aq.empty(); });
-                fr.swap(frames); au.swap(aq); aT = aStartT; t00 = t0; stop = stopping;
+                // A later sound block can move t0 earlier. Use the origin captured with this batch for both streams.
+                fr.swap(frames); au.swap(aq); aT = aStartT; origin = t0; stop = stopping;
             }
-            t0 = t00;
             for (auto& f : fr) mine.push_back(std::move(f));
             if (aOpen && !au.empty()) {
-                if (!soundStarted) { soundStarted = true; aOff = opt.picture && opt.oneFile ? (int64_t)std::llround((aT - t0) * kRate) : 0; aPts = std::max<int64_t>(0, aOff); }
+                if (!soundStarted) { soundStarted = true; aOff = opt.picture && opt.oneFile ? (int64_t)std::llround((aT - origin) * kRate) : 0; aPts = std::max<int64_t>(0, aOff); }
                 apend.insert(apend.end(), au.begin(), au.end());
             }
             if (opt.picture && !mine.empty() && !vOpen && !(mine.size() < 2 && !stop)) {
@@ -238,7 +238,7 @@ struct AtvRecorder::Impl {
                 }
                 if (!openVideo(f0, snapFps(hz))) mine.clear();
             }
-            if (vOpen) { for (auto& f : mine) putFrame(f); mine.clear(); }
+            if (vOpen) { for (auto& f : mine) putFrame(f, origin); mine.clear(); }
             if (aOpen) putAudio(false);
             publishStats();
             if (stop) {

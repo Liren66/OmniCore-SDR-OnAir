@@ -40,8 +40,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 78; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.anyNet = plat::prefs().getB("antAnyNet", true);
     S.wheelMm = (int)plat::prefs().getI("antWheelMm", 2096);
 }
@@ -116,60 +116,60 @@ void sensorView(App& a) {
     const AntDevice* d = selected(t);
     if (!d) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("No sensor heard yet. A heart rate strap or a watch broadcasting its heart rate sends four frames a second on 2457 MHz; bike sensors and footpods the same. Hold the radio's antenna within a few metres: the transmitters are weak (about 0 dBm).");
+        ImGui::TextDisabled(tr("No sensor heard yet. A heart rate strap or a watch broadcasting its heart rate sends four frames a second on 2457 MHz; bike sensors and footpods the same. Hold the radio's antenna within a few metres: the transmitters are weak (about 0 dBm)."));
         ImGui::PopTextWrapPos();
         return;
     }
     // the headline
     ImGui::PushFont(a.mono, 0);
     if (d->type == dect2::ant::HeartRate) {
-        if (d->heartRate > 0) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.f), "%d bpm", d->heartRate); else ImGui::TextDisabled("no heart rate (the strap is not on the skin)");
+        if (d->heartRate > 0) ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.f), "%d bpm", d->heartRate); else ImGui::TextDisabled(tr("no heart rate (the strap is not on the skin)"));
         ImGui::SameLine(0, 16 * gUi);
-        ImGui::Text("beat %d", d->beatCount);
+        ImGui::Text(tr("beat %d"), d->beatCount);
         if (d->rrSec > 0) { ImGui::SameLine(0, 16 * gUi); ImGui::Text("R-R %.0f ms", d->rrSec * 1000); }
     } else if (d->type == dect2::ant::BikePower) {
         ImGui::Text("%d W", std::max(0, d->powerW));
         if (d->cadenceRpm >= 0) { ImGui::SameLine(0, 16 * gUi); ImGui::Text("%d rpm", d->cadenceRpm); }
     } else if (d->type == dect2::ant::Environment) ImGui::Text("%.2f C", d->temperatureC);
     else {
-        if (d->speedKmh >= 0) ImGui::Text("%.1f km/h", d->speedKmh); else ImGui::TextDisabled("waiting for a second frame");
+        if (d->speedKmh >= 0) ImGui::Text("%.1f km/h", d->speedKmh); else ImGui::TextDisabled(tr("waiting for a second frame"));
         if (d->cadenceRpm >= 0) { ImGui::SameLine(0, 16 * gUi); ImGui::Text("%d %s", d->cadenceRpm, d->type == dect2::ant::StrideSdm ? "strides/min" : "rpm"); }
         if (d->distanceM >= 0) { ImGui::SameLine(0, 16 * gUi); ImGui::Text("%.0f m", d->distanceM); }
     }
     ImGui::PopFont();
-    ImGui::TextDisabled("%s %u, transmission type %u%s, %s, %.1f dBFS, %llu frames%s", d->typeName.c_str(), d->deviceNumber, d->transType,
+    ImGui::TextDisabled(tr("%s %u, transmission type %u%s, %s, %.1f dBFS, %llu frames%s"), d->typeName.c_str(), d->deviceNumber, d->transType,
                         d->marker == dect2::ant::kAntPlusMarker ? "" : " (another ANT network)", ago(t.timeSec, d->lastSec).c_str(), d->rssi,
                         (unsigned long long)d->frames, d->pairing ? ", pairing requested" : "");
     const float H = ImGui::GetContentRegionAvail().y;
     valuePlot(a, *d, std::max(120 * gUi, H * 0.45f));
-    ImGui::Checkbox("Auto range##antar", &S.autoRange);
+    ImGui::Checkbox(tr("Auto range##antar"), &S.autoRange);
     if (!S.autoRange) { ImGui::SameLine(0, 8 * gUi); ImGui::SetNextItemWidth(180 * gUi); ImGui::DragFloatRange2("##antrange", &S.plotMin, &S.plotMax, 1, -50, 2000, "%.0f", "%.0f"); }
     ImGui::Spacing();
-    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    kv("last page", "%s: %s", d->lastPage.c_str(), d->lastText.c_str());
-    if (!d->manufacturer.empty() || d->serial >= 0) kv("manufacturer", "%s%s%s", d->manufacturer.c_str(), d->serial >= 0 ? ", serial " : "", d->serial >= 0 ? std::to_string(d->serial).c_str() : "");
-    if (d->model >= 0 || d->hwRev >= 0 || d->swRev >= 0) kv("product", "model %d, hardware %d, software %d", d->model, d->hwRev, d->swRev);
+    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    kv(N_("last page"), "%s: %s", d->lastPage.c_str(), d->lastText.c_str());
+    if (!d->manufacturer.empty() || d->serial >= 0) kv(N_("manufacturer"), "%s%s%s", d->manufacturer.c_str(), d->serial >= 0 ? ", serial " : "", d->serial >= 0 ? std::to_string(d->serial).c_str() : "");
+    if (d->model >= 0 || d->hwRev >= 0 || d->swRev >= 0) kv(N_("product"), N_("model %d, hardware %d, software %d"), d->model, d->hwRev, d->swRev);
     if (d->batteryStatus >= 0) {
         if (d->batteryPct >= 0 && d->batteryV >= 0) kv("battery", "%d %%, %.2f V (%s)", d->batteryPct, d->batteryV, dect2::ant::batteryStatusName(d->batteryStatus));
         else if (d->batteryV >= 0) kv("battery", "%.2f V (%s)", d->batteryV, dect2::ant::batteryStatusName(d->batteryStatus));
         else kv("battery", "%s", dect2::ant::batteryStatusName(d->batteryStatus));
     }
-    if (d->operatingTimeSec >= 0) kv("operating time", "%.1f h", d->operatingTimeSec / 3600);
-    if (d->periodSec > 0) kv("message period", "%.0f ms (%.2f a second)", d->periodSec * 1000, 1 / d->periodSec);
+    if (d->operatingTimeSec >= 0) kv(N_("operating time"), "%.1f h", d->operatingTimeSec / 3600);
+    if (d->periodSec > 0) kv(N_("message period"), N_("%.0f ms (%.2f a second)"), d->periodSec * 1000, 1 / d->periodSec);
     {
         std::string pages;
         for (int p = 0; p < 32; p++) if (d->pagesSeen >> p & 1) { if (!pages.empty()) pages += ", "; pages += std::to_string(p); }
-        if (!pages.empty()) kv("pages seen", "%s", pages.c_str());
+        if (!pages.empty()) kv(N_("pages seen"), "%s", pages.c_str());
     }
-    kv("first heard", "%s%s", clockText(d->firstWall).c_str(), dect2::timefmt::sfx());
+    kv(N_("first heard"), "%s%s", clockText(d->firstWall).c_str(), dect2::timefmt::sfx());
 }
 
 void framesView(App& a) {
     const dect2::AntTelemetry& t = a.rx.ant;
     if (!ImGui::BeginTable("##antlog", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("Sensor"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("dBFS");
-    ImGui::TableSetupColumn("Payload"); ImGui::TableSetupColumn("Decoded", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Sensor")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("dBFS");
+    ImGui::TableSetupColumn(tr("Payload")); ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::AntFrameLog& f : t.log) {
@@ -205,19 +205,19 @@ void saveTcxButton(const App& a) {
             }
         }
     }
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
 }
 
 void tab(App& a) {
     load();
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver on 2457 MHz to hear ANT+ sensors"); ImGui::PopTextWrapPos(); return; }
-    ImGui::RadioButton("Sensor##antv", &S.view, 0); ImGui::SameLine();
-    ImGui::RadioButton("Frames##antv", &S.view, 1); ImGui::SameLine(0, 24 * gUi);
+    ImGui::RadioButton(tr("Sensor##antv"), &S.view, 0); ImGui::SameLine();
+    ImGui::RadioButton(tr("Frames##antv"), &S.view, 1); ImGui::SameLine(0, 24 * gUi);
     saveTcxButton(a);
     ImGui::Separator();
     if (S.view == 1) framesView(a); else sensorView(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the open broadcasts every ANT+ sensor sends, as a watch hears them. Nothing is sent, paired or acknowledged.");
+    ImGui::TextDisabled(tr("Receive only: the open broadcasts every ANT+ sensor sends, as a watch hears them. Nothing is sent, paired or acknowledged."));
     ImGui::PopTextWrapPos();
 }
 
@@ -226,10 +226,10 @@ void list(App& a) {
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see sensors"); ImGui::PopTextWrapPos(); return; }
     const dect2::AntTelemetry& t = a.rx.ant;
     if (resultsClearButton("ant")) a.engine.ant().clearResults();
-    ImGui::TextDisabled("%zu sensors, %llu frames", t.devices.size(), (unsigned long long)t.blocksOk);
+    ImGui::TextDisabled(tr("%zu sensors, %llu frames"), t.devices.size(), (unsigned long long)t.blocksOk);
     if (!ImGui::BeginTable("##ant_l", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Sensor", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Value"); ImGui::TableSetupColumn("Heard");
+    ImGui::TableSetupColumn(tr("Sensor"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Value")); ImGui::TableSetupColumn(tr("Heard"));
     ImGui::TableHeadersRow();
     const AntDevice* sel = selected(t);
     for (const AntDevice& d : t.devices) {
@@ -258,18 +258,18 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::AntTelemetry& t = a.rx.ant;
-    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state ? "frames heard" : "nothing heard lately");
     kv("channel", "%s", t.channelMhz > 0 ? (std::to_string((int)std::lround(t.channelMhz)) + " MHz" + (std::fabs(t.channelMhz - dect2::ant::kChannelMhz) < 0.5 ? " (ANT+)" : "")).c_str() : "a file");
-    kv("frames", "%llu good, %llu bad CRC, %llu preamble hits", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.preambleHits);
-    kv("signal", "eye %.1f dB, carrier error %+.0f Hz, deviation %.0f kHz", t.snrDb, t.cfoHz, t.deviationHz / 1e3);
+    kv("frames", N_("%llu good, %llu bad CRC, %llu preamble hits"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.preambleHits);
+    kv("signal", N_("eye %.1f dB, carrier error %+.0f Hz, deviation %.0f kHz"), t.snrDb, t.cfoHz, t.deviationHz / 1e3);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     ImGui::Spacing();
-    if (ImGui::Checkbox("Also other ANT networks (not only ANT+)", &S.anyNet)) plat::prefs().setB("antAnyNet", S.anyNet);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("ANT+ devices share one network marker; private ANT networks use their own, found by the frame's checksum");
+    if (ImGui::Checkbox(tr("Also other ANT networks (not only ANT+)"), &S.anyNet)) plat::prefs().setB("antAnyNet", S.anyNet);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ANT+ devices share one network marker; private ANT networks use their own, found by the frame's checksum"));
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::InputInt("Wheel circumference, mm", &S.wheelMm)) { S.wheelMm = std::max(500, std::min(3000, S.wheelMm)); plat::prefs().setI("antWheelMm", S.wheelMm); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("For the bike speed sensors: 2096 mm is a 700x23c road wheel");
+    if (ImGui::InputInt(tr("Wheel circumference, mm"), &S.wheelMm)) { S.wheelMm = std::max(500, std::min(3000, S.wheelMm)); plat::prefs().setI("antWheelMm", S.wheelMm); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("For the bike speed sensors: 2096 mm is a 700x23c road wheel"));
 }
 
 void status(App& a) {
@@ -282,12 +282,12 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : t.state ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Sensors"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Sensors")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     if (on) ImGui::Text("%zu", t.devices.size()); else ImGui::TextUnformatted(run ? "starting" : "stopped");
     ImGui::PopFont();
     const AntDevice* d = on ? selected(t) : nullptr;
-    if (d && d->type == dect2::ant::HeartRate && d->heartRate > 0) { flowNext(10 * gUi); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Heart rate"); ImGui::SameLine(0, 5 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text("%d bpm", d->heartRate); ImGui::PopFont(); }
+    if (d && d->type == dect2::ant::HeartRate && d->heartRate > 0) { flowNext(10 * gUi); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Heart rate")); ImGui::SameLine(0, 5 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text("%d bpm", d->heartRate); ImGui::PopFont(); }
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {
@@ -297,10 +297,10 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tuner(App& a, bool& retune) {
     load();
-    ImGui::TextDisabled("Channel");
+    ImGui::TextDisabled(tr("Channel"));
     ImGui::SameLine(0, 5 * gUi);
     if (ImGui::SmallButton("ANT+ 2457 MHz")) { tuneFreq(a, dect2::ant::kChannelMhz); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every ANT+ device (heart rate, bike, footpod...) is on 2457 MHz; other ANT networks use any 1 MHz channel from 2400 to 2524 MHz");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every ANT+ device (heart rate, bike, footpod...) is on 2457 MHz; other ANT networks use any 1 MHz channel from 2400 to 2524 MHz"));
 }
 
 void synth(App& a, bool& changed) {

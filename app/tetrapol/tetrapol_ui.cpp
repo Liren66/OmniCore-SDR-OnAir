@@ -84,7 +84,7 @@ const char* verdictShort(int v) {
 
 void helpButton() {
     if (ImGui::SmallButton("?##tpolhelp")) ImGui::OpenPopup("##tpolhelppop");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What this mode reads");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("What this mode reads"));
     if (ImGui::BeginPopup("##tpolhelppop")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32);
         ImGui::TextUnformatted(tr(kHelp));
@@ -137,9 +137,9 @@ void voiceStrip(App& a) {
     wire(a);
     const dect2::TetrapolTelemetry& t = a.rx.tetrapol;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Voice");
+    ImGui::TextDisabled(tr("Voice"));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Install helper##tpol")) ImGui::OpenPopup("tpolhelper");
+    if (ImGui::SmallButton(tr("Install helper##tpol"))) ImGui::OpenPopup("tpolhelper");
     if (ImGui::BeginPopup("tpolhelper")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
         appcodec::codecInstallHelper("tetrapol");
@@ -154,17 +154,17 @@ void voiceStrip(App& a) {
         if (appcodec::speechCodecPoll("tetrapol", c).status == dect2::codec::CodecStatus::Ready && c) a.engine.tetrapol().setCodec(std::move(c));
     }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Listen to");
+    ImGui::TextUnformatted(tr("Listen to"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
     const char* ls[2] = {"clear calls", "nothing (mute)"};
     int li = S.listen ? 0 : 1;
     if (ImGui::Combo("##tpollisten", &li, ls, 2)) S.listen = li == 0;
     ImGui::SameLine();
-    ImGui::Checkbox("Record calls##tpol", &S.record);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("One WAV per clear call in the recordings folder (date and time in the name, no numbers)");
+    ImGui::Checkbox(tr("Record calls##tpol"), &S.record);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("One WAV per clear call in the recordings folder (date and time in the name, no numbers)"));
     ImGui::SameLine(); kit::recordingsButton("tpol");
-    if (!t.wavPath.empty()) { ImGui::SameLine(); ImGui::TextDisabled("recording %s", t.wavPath.c_str()); }
+    if (!t.wavPath.empty()) { ImGui::SameLine(); ImGui::TextDisabled(tr("recording %s"), t.wavPath.c_str()); }
     ImGui::TextDisabled("%s", t.voiceStatus.empty() ? "no call" : t.voiceStatus.c_str());
 }
 
@@ -173,7 +173,7 @@ void frameLine(const dect2::TetrapolTelemetry& t) {
     if (t.channelKind == 1) snprintf(kind, sizeof kind, "%s, frame %d of the superframe; ", tr("control channel"), t.superframePos);
     else if (t.channelKind == 2) snprintf(kind, sizeof kind, "%s; ", tr("traffic channel"));
     else if (t.synced && t.stuffing > 0 && t.tsdus == 0) snprintf(kind, sizeof kind, "%s; ", tr("idle carrier (fill frames only)"));
-    ImGui::TextDisabled("%s%s; polarity %s%s, %s coding, scramble %s, frames ok %llu / bad %llu, SNR %.1f dB, offset %+.0f Hz", kind,
+    ImGui::TextDisabled(tr("%s%s; polarity %s%s, %s coding, scramble %s, frames ok %llu / bad %llu, SNR %.1f dB, offset %+.0f Hz"), kind,
                         t.synced ? tr("frame sync") : tr("looking for frames"), t.polarity == 1 ? "normal" : t.polarity == 2 ? "inverted" : "-",
                         t.polarityAuto ? " (found)" : " (set)", t.band == 1 ? "VHF" : t.band == 2 ? "UHF" : "-",
                         t.scramble >= 0 ? std::to_string(t.scramble).c_str() : "-", (unsigned long long)t.blocksOk,
@@ -201,7 +201,7 @@ void tab(App& a) {
     apply(a);
     helpButton();
     ImGui::SameLine();
-    ImGui::TextUnformatted("TETRAPOL (receive only)");
+    ImGui::TextUnformatted(tr("TETRAPOL (receive only)"));
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to hear TETRAPOL"); return; }
     const dect2::TetrapolTelemetry& t = a.rx.tetrapol;
     ImGui::TextDisabled("%s", dect2::tetrapolSummary(t).c_str());
@@ -210,7 +210,7 @@ void tab(App& a) {
     const float h = ImGui::GetContentRegionAvail().y;
     if (ImGui::BeginTable("##tpolcells", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, h * 0.16f))) {
         ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("Cell"));
-        ImGui::TableSetupColumn("LA"); ImGui::TableSetupColumn("BN"); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn(tr("Scramble"));   // #408: the control channel number is back
+        ImGui::TableSetupColumn("LA"); ImGui::TableSetupColumn("BN"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Scramble"));   // #408: the control channel number is back
         ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Last"));
         ImGui::TableHeadersRow();
         auto num = [](int v) { if (v >= 0) ImGui::Text("%d", v); else ImGui::TextUnformatted("-"); };
@@ -313,7 +313,7 @@ int spacingHz() {   // 12500 or 10000: the channel raster of the country (saved)
 // the channel raster beside the frequency box: the arrows step by one channel (hold for a continuous change), and the choice is saved
 void tuner(App& a, bool& retune) {
     int sp = spacingHz();
-    ImGui::TextDisabled("Channels");
+    ImGui::TextDisabled(tr("Channels"));
     ImGui::SameLine(0, 5 * gUi);
     static const char* const items[] = {"12.5 kHz", "10 kHz"};
     int cur = sp == 10000 ? 1 : 0;
@@ -324,15 +324,15 @@ void tuner(App& a, bool& retune) {
         a.engine.tetrapol().setSpacingHz(S.spacing);
         sp = S.spacing;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel spacing of the network: 10 kHz (France) or 12.5 kHz (Switzerland and others). The arrows step by one channel.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel spacing of the network: 10 kHz (France) or 12.5 kHz (Switzerland and others). The arrows step by one channel."));
     const double stepMhz = sp / 1e6;
     auto snap = [&](double mhz) { return std::round(mhz / stepMhz) * stepMhz; };
     ImGui::SameLine(0, 6 * gUi);
     if (freqStepArrow("##tpoldn", ImGuiDir_Left)) { tuneFreq(a, snap(snap(a.freqMhz) - stepMhz)); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("the channel below. Hold for a continuous change.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("the channel below. Hold for a continuous change."));
     ImGui::SameLine(0, 4 * gUi);
     if (freqStepArrow("##tpolup", ImGuiDir_Right)) { tuneFreq(a, snap(snap(a.freqMhz) + stepMhz)); retune = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("the channel above. Hold for a continuous change.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("the channel above. Hold for a continuous change."));
 }
 
 // Control channel to traffic channel following. The grant (D_GROUP_ACTIVATION) gives a channel NUMBER and only clear calls expose it
@@ -373,20 +373,20 @@ void followControls(App& a) {
         int cur = spacingHz() == 10000 ? 1 : 0;
         static const char* const items[] = {"12.5 kHz", "10 kHz"};
         ImGui::SetNextItemWidth(90 * gUi);
-        if (ImGui::Combo("Channel spacing##tpolfsp", &cur, items, 2)) {
+        if (ImGui::Combo(tr("Channel spacing##tpolfsp"), &cur, items, 2)) {
             S.spacing = cur == 1 ? 10000 : 12500;
             plat::prefs().setI("tpolSpacing", S.spacing);
             a.engine.tetrapol().setSpacingHz(S.spacing);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("10 kHz in France, 12.5 kHz in Switzerland and others. Following needs the right one: voice channel = this frequency + (granted number - control channel number) x spacing.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("10 kHz in France, 12.5 kHz in Switzerland and others. Following needs the right one: voice channel = this frequency + (granted number - control channel number) x spacing."));
     }
-    if (ImGui::Checkbox("Follow clear calls to their traffic channel", &S.follow)) plat::prefs().setI("tpolFollow", S.follow ? 1 : 0);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the control channel announces a clear (unencrypted) group call, the radio retunes to that channel and returns to the control channel afterwards.\nEncrypted calls are never followed and never decoded.\nNeeds the channel number of this control channel, below.");
+    if (ImGui::Checkbox(tr("Follow clear calls to their traffic channel"), &S.follow)) plat::prefs().setI("tpolFollow", S.follow ? 1 : 0);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When the control channel announces a clear (unencrypted) group call, the radio retunes to that channel and returns to the control channel afterwards.\nEncrypted calls are never followed and never decoded.\nNeeds the channel number of this control channel, below."));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(70 * gUi);
-    if (ImGui::InputInt("Control channel number", &S.ccChan, 0, 0)) { if (S.ccChan < -1) S.ccChan = -1; plat::prefs().setI("tpolCcChan", S.ccChan); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel number of the control channel you are tuned to (from the network's channel plan; -1 unknown). Traffic channel = this frequency + (granted number - this number) x channel spacing.");
-    if (S.following) ImGui::TextDisabled("following channel %d", S.followedCh);
+    if (ImGui::InputInt(tr("Control channel number"), &S.ccChan, 0, 0)) { if (S.ccChan < -1) S.ccChan = -1; plat::prefs().setI("tpolCcChan", S.ccChan); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Channel number of the control channel you are tuned to (from the network's channel plan; -1 unknown). Traffic channel = this frequency + (granted number - this number) x channel spacing."));
+    if (S.following) ImGui::TextDisabled(tr("following channel %d"), S.followedCh);
 }
 
 void receiver(App& a) { a.engine.tetrapol().setSpacingHz(spacingHz()); followControls(a); }
@@ -405,7 +405,7 @@ void tick(App& a) {
 }
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::tetrapolSummary(a.rx.tetrapol).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 void summary(const App& a, std::string& l1, std::string& l2) {

@@ -197,10 +197,10 @@ void lockedBody() {
 }
 
 void editDialog() {
-    if (S.openEdit) { ImGui::OpenPopup("Key##voicekeyedit"); S.openEdit = false; }
+    if (S.openEdit) { ImGui::OpenPopup(trw("Key##voicekeyedit")); S.openEdit = false; }
     centre(520, 520);
     bool open = true;
-    if (!ImGui::BeginPopupModal("Key##voicekeyedit", &open)) return;
+    if (!ImGui::BeginPopupModal(trw("Key##voicekeyedit"), &open)) return;
     using namespace keyswin;
     auto& f = S.form;
     char buf[256];
@@ -232,11 +232,11 @@ void editDialog() {
     ImGui::SameLine(); ImGui::TextUnformatted(tr("Key (hex)"));
     ImGui::Checkbox(tr("Reveal##keyform"), &S.formReveal);
     const std::string counter = keyswin::hexCounter(alg, f.hex);
-    if (!counter.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", counter.c_str()); }
+    if (!counter.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(counter.c_str())); }
     const std::string hp = f.hex.empty() ? std::string() : keyswin::hexProblem(alg, f.hex);
     if (!hp.empty()) ImGui::TextColored(pal::badRed(), "%s", hp.c_str());
     ImGui::SeparatorText(tr("Use this key for calls with (optional)"));
-    ImGui::TextDisabled("%s", tr("Leave blank to match any. A call that carries a key id uses only the keys with that id."));
+    ImGui::TextDisabled("%s", tr("Leave blank to match any. A call that carries a key ID uses only the keys with that ID; on DMR a key without an ID fits too."));
     text(tr("Key id##k"), f.keyId, 120);
     text(tr("Algorithm id (e.g. 0x84)##k"), f.algId, 120);
     text(tr("Talkgroup##k"), f.talkgroup, 120);
@@ -265,8 +265,8 @@ void editDialog() {
 }
 
 void confirmDialogs() {
-    if (S.openDelete) { ImGui::OpenPopup("Delete key##vkdel"); S.openDelete = false; }
-    if (ImGui::BeginPopupModal("Delete key##vkdel", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (S.openDelete) { ImGui::OpenPopup(trw("Delete key##vkdel")); S.openDelete = false; }
+    if (ImGui::BeginPopupModal(trw("Delete key##vkdel"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const auto keys = vk::store().list();
         if (S.deleteIndex >= 0 && S.deleteIndex < (int)keys.size()) {
             ImGui::Text("%s \"%s\"?", tr("Delete the key"), keys[S.deleteIndex].name.c_str());
@@ -282,8 +282,8 @@ void confirmDialogs() {
         if (ImGui::Button((std::string(tr("Cancel")) + "##c275").c_str())) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    if (S.openClear) { ImGui::OpenPopup("Clear all keys##vkclear"); S.openClear = false; }
-    if (ImGui::BeginPopupModal("Clear all keys##vkclear", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (S.openClear) { ImGui::OpenPopup(trw("Clear all keys##vkclear")); S.openClear = false; }
+    if (ImGui::BeginPopupModal(trw("Clear all keys##vkclear"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("%s", tr("Delete ALL voice keys?"));
         ImGui::TextDisabled("%s", tr("Every key is removed from this computer. Export them first if you want a copy."));
         if (ImGui::Button(tr("Delete all keys"))) {
@@ -312,10 +312,10 @@ void startImport() {
 }
 
 void importDialog() {
-    if (S.openImport) { ImGui::OpenPopup("Import keys##vkimp"); S.openImport = false; }
+    if (S.openImport) { ImGui::OpenPopup(trw("Import keys##vkimp")); S.openImport = false; }
     centre(760, 480);
     bool open = true;
-    if (!ImGui::BeginPopupModal("Import keys##vkimp", &open)) return;
+    if (!ImGui::BeginPopupModal(trw("Import keys##vkimp"), &open)) return;
     auto close = [&] { wipe(S.importBytes); S.preview = {}; wipe(S.importPass, sizeof S.importPass); ImGui::CloseCurrentPopup(); };
     if (S.importNeedsPass) {
         ImGui::TextUnformatted(tr("This is an OnAir SDR export locked with a passphrase. Type it to see what is inside."));
@@ -340,7 +340,7 @@ void importDialog() {
     if (ImGui::BeginChild("##imppreview", ImVec2(0, -70 * gUi), true)) {
         for (const auto& r : S.preview.rows) {
             const std::string line = keyswin::previewLine(r);
-            if (r.duplicate) ImGui::TextDisabled("%s", line.c_str()); else ImGui::TextUnformatted(line.c_str());
+            if (r.duplicate) ImGui::TextDisabled("%s", tr(line.c_str())); else ImGui::TextUnformatted(tr(line.c_str()));
         }
         for (const auto& e : S.preview.errors) ImGui::TextColored(pal::badRed(), "%s", e.c_str());
         if (S.preview.rows.empty() && S.preview.errors.empty()) ImGui::TextDisabled("%s", tr("No keys found in that file. Columns: name,protocol,algorithm,key,keyid,algid,talkgroup,unit,nac,cc,enabled"));
@@ -360,10 +360,10 @@ void importDialog() {
 }
 
 void exportDialog() {
-    if (S.openExport) { ImGui::OpenPopup("Export keys##vkexp"); S.openExport = false; S.exportError.clear(); wipe(S.pass, sizeof S.pass); wipe(S.pass2, sizeof S.pass2); }
+    if (S.openExport) { ImGui::OpenPopup(trw("Export keys##vkexp")); S.openExport = false; S.exportError.clear(); wipe(S.pass, sizeof S.pass); wipe(S.pass2, sizeof S.pass2); }
     centre(560, 360);
     bool open = true;
-    if (!ImGui::BeginPopupModal("Export keys##vkexp", &open)) return;
+    if (!ImGui::BeginPopupModal(trw("Export keys##vkexp"), &open)) return;
     ImGui::PushStyleColor(ImGuiCol_Text, pal::warnAmber());
     ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted(tr(keyswin::exportWarning(S.exportEncrypted)));

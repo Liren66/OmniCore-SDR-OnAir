@@ -282,7 +282,7 @@ void drawDevices() {
             ImGui::TableNextColumn();
             if (d.tg >= 0) {
                 ImGui::Text("%d", d.tg);
-                for (const tp::CallRecord& cr : p.calls()) if (cr.id == d.call) { const std::string nm = tgName(cr.proto, d.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", nm.c_str()); } break; }
+                for (const tp::CallRecord& cr : p.calls()) if (cr.id == d.call) { const std::string nm = tgName(cr.proto, d.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(nm.c_str())); } break; }
             } else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();
             if (d.freqHz > 0) ImGui::Text("%.4f", d.freqHz / 1e6); else ImGui::TextDisabled("-");
@@ -312,7 +312,7 @@ void drawCalls() {
             ImGui::PushID((int)r.id);
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d%s", r.tg, r.emergency ? " !" : "");
-            { const std::string nm = tgName(r.proto, r.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", nm.c_str()); } }
+            { const std::string nm = tgName(r.proto, r.tg); if (!nm.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(nm.c_str())); } }
             ImGui::TableNextColumn(); if (r.src >= 0) ImGui::Text("%d", r.src); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%.4f", r.freqHz / 1e6);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(r.deviceName.empty() ? "-" : r.deviceName.c_str());

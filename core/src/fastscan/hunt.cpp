@@ -82,6 +82,13 @@ double fastHopSec(const RadioProfile& r, double settleSec, double blockBytes, do
     return settleSec + blockBytes / (r.rateHz * 2.0) + lookSec;
 }
 
+double huntAirChannelHz(double hz) {
+    const double narrow = 25000.0 / 3, a = std::round(hz / narrow) * narrow, b = std::round(hz / 25000.0) * 25000.0;
+    if (std::fabs(hz - a) <= 700) return std::round(a);   // 700 Hz: the error of an uncorrected radio
+    if (std::fabs(hz - b) <= 7700) return b;
+    return std::round(hz / 100) * 100;
+}
+
 // ---------------- DSP helpers ----------------
 namespace {
 using cd = std::complex<double>;
@@ -110,6 +117,22 @@ const std::vector<double>& hann(size_t n) {
     }
     return w;
 }
+
+// the products of n values summed in eight lanes: out[0] those at even places, out[1] at odd ones
+DECT2_SIMD_BODY void dotPairsBody(const double* a, const double* b, int n, double* out) {
+    typedef double v4 __attribute__((vector_size(32)));
+    v4 s0{}, s1{};
+    int i = 0;
+    for (; i + 8 <= n; i += 8) {
+        v4 x, y, u, v;
+        memcpy(&x, a + i, sizeof x); memcpy(&y, b + i, sizeof x); memcpy(&u, a + i + 4, sizeof x); memcpy(&v, b + i + 4, sizeof x);
+        s0 += x * y; s1 += u * v;
+    }
+    double e = s0[0] + s0[2] + s1[0] + s1[2], o = s0[1] + s0[3] + s1[1] + s1[3];
+    for (; i < n; i++) (i & 1 ? o : e) += a[i] * b[i];
+    out[0] = e; out[1] = o;
+}
+DECT2_AVX2_DISPATCH(void, dotPairs, (const double* a, const double* b, int n, double* out), (a, b, n, out))
 
 constexpr size_t kTurnLen = 256;   // samples one call of turnSums takes
 
@@ -213,6 +236,8 @@ void lowpass(std::vector<cd>& z, double cutHz, double rate) {
         h[i] = sn * (0.54 - 0.46 * std::cos(2 * M_PI * i / (L - 1)));
         sum += h[i];
     }
+    double h2[2 * L];   // each tap twice, for the real and the imaginary part
+    for (int i = 0; i < 2 * L; i++) h2[i] = h[i / 2];
     std::vector<cd> o(z.size());
     const size_t head = std::min(z.size(), (size_t)L - 1);
     for (size_t i = 0; i < head; i++) {   // the first outputs see fewer than L samples
@@ -221,10 +246,9 @@ void lowpass(std::vector<cd>& z, double cutHz, double rate) {
         o[i] = a / sum;
     }
     for (size_t i = head; i < z.size(); i++) {   // the rest without the check in the inner loop (it kept the compiler from unrolling it)
-        double ar = 0, ai = 0;
-        const cd* zp = z.data() + i;
-        for (int k = 0; k < L; k++) { ar += zp[-k].real() * h[k]; ai += zp[-k].imag() * h[k]; }
-        o[i] = cd(ar, ai) / sum;
+        double a[2];
+        dotPairs(reinterpret_cast<const double*>(z.data() + i - (L - 1)), h2, 2 * L, a);   // the taps are symmetric
+        o[i] = cd(a[0], a[1]) / sum;
     }
     z.swap(o);
 }
@@ -343,10 +367,10 @@ Proof proveSync(const HuntTarget& t, const cf32* iq, size_t n, double rate, doub
             for (size_t i = 0; i + L <= s.size(); i++) {
                 const double sm = (c1[i + L] - c1[i]) / L;
                 const double ss = (c2[i + L] - c2[i]) - (double)L * sm * sm;
-                double sc = 0;
-                for (size_t j = 0; j < L; j++) sc += s[i + j] * q[j];
+                double sc[2];
+                dotPairs(&s[i], q.data(), (int)L, sc);
                 if (ss < 1e-9 || pp < 1e-9) continue;
-                const double r = sc / std::sqrt(ss * pp);
+                const double r = (sc[0] + sc[1]) / std::sqrt(ss * pp);
                 best = std::max(best, r);
                 if (r >= sp.minR) hits.push_back(i);
             }
@@ -461,6 +485,7 @@ static const size_t kAmMinSamples = 4096;
 static const double kAmDepthMin = 0.08;    // modulation depth (envelope spread over mean, noise share taken off) that makes a carrier speech
 Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double offHz) {
     Proof pr;
+    pr.lineOffHz = offHz;
     const int d = std::max(1, (int)(rate / 48000.0));
     const double rOut = rate / d;
     auto z = channel(iq, n, rate, offHz, d);
@@ -478,7 +503,6 @@ Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double
         double f = (double)i * binHz;
         if (f > rOut / 2) f -= rOut;
         p[i] = std::norm(a[i]);
-        if (std::fabs(f) < 10000) tot += p[i];
     }
     double pk = 0;
     size_t pi = 0;
@@ -489,11 +513,15 @@ Proof proveAm(const HuntTarget& t, const cf32* iq, size_t n, double rate, double
     }
     double line = 0;
     for (int k = -3; k <= 3; k++) line += p[(pi + N + (size_t)(k + (int)N)) % N];
+    // against what is around the carrier itself: a 25 kHz channel can hold several (transmitters with offset carriers, two 8.33 kHz channels)
+    const int side = (int)(kAmVoiceHz / binHz);
+    for (int k = -side; k <= side; k++) tot += p[(pi + N + (size_t)(k + (int)N)) % N];
     const double carrier = tot > 0 ? line / tot : 0;
     // The envelope of the carrier and its voice sidebands only. Over the whole 48 kHz a strong signal in the next channel beats with a plain
     // carrier, which then looked like speech (a spur 12.5 kHz from a DMR station was locked as AM).
     double fc = (double)pi * binHz;
     if (fc > rOut / 2) fc -= rOut;
+    pr.lineOffHz = offHz + fc;
     for (size_t i = 0; i < z.size(); i++) z[i] *= std::polar(1.0, -2 * M_PI * std::fmod(fc / rOut * (double)i, 1.0));
     lowpass(z, kAmVoiceHz, rOut);
     z.erase(z.begin(), z.begin() + 32);   // the filter filling up
@@ -1214,6 +1242,9 @@ bool Hunter::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, HuntL
     struct Pend { double next = 0, step = 0.25; };
     std::map<long, Pend> pend;
     const bool amTarget = t->id == "am";
+    // AM candidates are followed at the carrier itself, not at the 25 kHz raster: an 8.33 kHz channel lies up to 8.3 kHz beside it, where the
+    // proof never found its carrier (#767). A failed look is repeated later like a pending one: speech comes and goes, no channel is given up on.
+    const double cell = amTarget ? 25000.0 / 3 : su_.channelHz;
     std::vector<int> order(su_.hops > 0 ? su_.hops : 0);
     for (int h = 0; h < su_.hops; h++) order[h] = h;
     double clock = 0;
@@ -1268,7 +1299,7 @@ bool Hunter::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, HuntL
                     const double f = centre + c.peakOffHz;
                     for (double cf : comb) if (std::fabs(cf - f) <= binHz) return true;
                     const double fs = std::round(f / su_.channelHz) * su_.channelHz;   // lockouts are kept on the raster
-                    return (!amTarget && L->spurs.isSpur(f)) || L->locks.isLockedNear((int64_t)std::lround(fs), su_.channelHz * 0.5, now) || L->locks.isLockedNear((int64_t)std::lround(f), su_.channelHz * 0.5, now);
+                    return (!amTarget && L->spurs.isSpur(f)) || L->locks.isLockedNear((int64_t)std::lround(amTarget ? f : fs), cell * 0.5, now, amTarget) || L->locks.isLockedNear((int64_t)std::lround(f), cell * 0.5, now, amTarget);
                 }), cands.end());
             } else {
                 cands = huntLookPower(sp, rate, *t, cfg_.bwHz, cfg_.thresholdDb);
@@ -1288,12 +1319,12 @@ bool Hunter::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, HuntL
             // snap to the raster, drop learned spurs, keep the best few
             std::vector<HuntCandidate> keep;
             for (auto c : cands) {
-                const double f = centre + c.offHz;
-                const double fs = std::round(f / su_.channelHz) * su_.channelHz;
+                const double f = centre + (amTarget ? c.peakOffHz : c.offHz);
+                const double fs = amTarget ? f : std::round(f / su_.channelHz) * su_.channelHz;
                 if (fs < cfg_.range.loHz - su_.channelHz || fs > cfg_.range.hiHz + su_.channelHz) continue;
-                const auto it = fails.find((long)std::lround(fs / su_.channelHz));
+                const auto it = fails.find((long)std::lround(fs / cell));
                 if (it != fails.end() && it->second >= cfg_.learnAfter) continue;
-                const auto pd = pend.find((long)std::lround(fs / su_.channelHz));
+                const auto pd = pend.find((long)std::lround(fs / cell));
                 if (pd != pend.end() && clock < pd->second.next) continue;
                 c.offHz = fs - centre;
                 keep.push_back(c);
@@ -1318,8 +1349,8 @@ bool Hunter::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, HuntL
                     const Proof pr = proveTarget(*t, proof.data(), proof.size(), rate, c.offHz);
                     isPend[ci] = pr.pending ? 1 : 0;
                     if (!pr.ok) continue;
-                    double off = c.offHz, bestE = channelEnergy(proof.data(), proof.size(), rate, off, su_.channelHz);
-                    for (double dOff : {-su_.channelHz, su_.channelHz}) {
+                    double off = amTarget ? huntAirChannelHz(centre + pr.lineOffHz) - centre : c.offHz, bestE = amTarget ? 0 : channelEnergy(proof.data(), proof.size(), rate, off, su_.channelHz);
+                    if (!amTarget) for (double dOff : {-su_.channelHz, su_.channelHz}) {
                         const double e = channelEnergy(proof.data(), proof.size(), rate, c.offHz + dOff, su_.channelHz);
                         if (e > bestE) { bestE = e; off = c.offHz + dOff; }
                     }
@@ -1346,10 +1377,10 @@ bool Hunter::run(sweep::SweepSource& src, const std::atomic<bool>* cancel, HuntL
             if (locked) return true;
             for (size_t ci = 0; ci < keep.size(); ci++) {
                 const auto& c = keep[ci];
-                if (isPend[ci]) {   // carrier without modulation: wait, then look again (the delay doubles up to 30 s)
-                    Pend& pd = pend[(long)std::lround((centre + c.offHz) / su_.channelHz)];
+                if (isPend[ci] || amTarget) {   // carrier without modulation: wait, then look again (the delay doubles up to 10 s)
+                    Pend& pd = pend[(long)std::lround((centre + c.offHz) / cell)];
                     pd.next = clock + pd.step;
-                    pd.step = std::min(pd.step * 2, 30.0);
+                    pd.step = std::min(pd.step * 2, 10.0);
                     continue;
                 }
                 st_.candidates++;

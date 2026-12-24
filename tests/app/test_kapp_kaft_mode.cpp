@@ -99,7 +99,7 @@ int main() {
     need("app/kaft/kaft_ui.cpp", kaft, "\"Save received files to\"");
     need("app/kaft/kaft_ui.cpp", kaft, "\"Transfer\"");
     need("app/kaft/kaft_ui.cpp", kaft, "\"progress\"");
-    need("app/kaft/kaft_ui.cpp", kaft, "row(\"resume\"");
+    need("app/kaft/kaft_ui.cpp", kaft, "row(N_(\"resume\")");
     need("app/kaft/kaft_ui.cpp", kaft, "\"profile ladder\"");
     need("app/kaft/kaft_ui.cpp", kaft, "\"Files received\"");
     need("app/kaft/kaft_ui.cpp", kaft, "setSaveFolder");

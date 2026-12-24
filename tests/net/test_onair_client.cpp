@@ -40,6 +40,33 @@ struct FakeHost : RemoteApiHost {
     double freq = 100e6, gain = 0, rate = 0;
     bool running = false;
     uint64_t specSeq = 0;
+    DeviceInfo radio;                  // the server's radio (#1021), with a setting of every kind
+    RadioInfo info;
+    int radioSeq = -1, radioCalls = 0, device = -1;   // radioSeq -1: an older server, its status has none
+    void giveRadio() {
+        std::lock_guard<std::mutex> lk(mu);
+        auto add = [&](const char* key, RadioSetting::Type t, const char* def) { RadioSetting s; s.key = key; s.label = std::string("The \"") + key + "\""; s.type = t; s.def = def; radio.settings.push_back(s); return &radio.settings.back(); };
+        add("notch", RadioSetting::Bool, "0");
+        { RadioSetting* s = add("agc", RadioSetting::Choice, "slow"); s->values = {"slow", "fast"}; s->names = {"Slow", "Fast"}; }
+        { RadioSetting* s = add("ppm", RadioSetting::Number, "0"); s->minV = -200; s->maxV = 200; s->step = 0.1; s->unit = "ppm"; }
+        add("password", RadioSetting::Text, "")->secret = true;
+        radio.hasBiasTee = true;
+        info.settings = radio.settings; info.hasBiasTee = true; info.device = "Radio A"; info.deviceIndex = 1; info.devices = {{0, "Test signal"}, {1, "Radio A"}};
+        info.values["password"] = "hunter2";
+        radioSeq = 1;
+    }
+    std::string radioJson() override { std::lock_guard<std::mutex> lk(mu); return radioSeq < 0 ? std::string() : radioInfoJson(info, (uint64_t)radioSeq); }
+    bool setRadio(const std::map<std::string, std::string>& ch, std::string& err) override {
+        std::lock_guard<std::mutex> lk(mu);
+        radioCalls++;
+        for (const auto& kv : ch) {
+            RadioChange c;
+            if (!checkRadioSetting(radio, kv.first, kv.second, c, err)) return false;
+            if (c.key == radioBiasKey()) info.biasTee = c.value == "1"; else info.values[c.key] = c.value;
+        }
+        radioSeq++;
+        return true;
+    }
     std::string remotePanelJson(uint64_t& seq) override {   // an ADS-B report, as webschema::panelJsonFull writes it
         dect2::RxTelemetry t;
         t.standard = 12;
@@ -57,17 +84,18 @@ struct FakeHost : RemoteApiHost {
         snprintf(b, sizeof b, "{\"running\":%s,\"wanted\":true,\"deviceIndex\":0,\"device\":\"Test signal\",\"deviceKind\":\"synthetic\",\"family\":%d,\"mode\":\"m\",\"modeId\":\"m\",\"sub\":%s,"
                  "\"demod\":\"auto\",\"error\":\"\",\"frequencyHz\":%.0f,\"sampleRateHz\":%.0f,\"gainDb\":%.1f}",
                  running ? "true" : "false", family, sub.empty() ? "null" : ("\"" + sub + "\"").c_str(), freq, rate > 0 ? rate : 2e6, gain);
-        return b;
+        return radioSeq < 0 ? std::string(b) : std::string(b, std::strlen(b) - 1) + ",\"radioSeq\":" + std::to_string(radioSeq) + "}";
     }
     std::string devicesJson() override { return "[]"; }
     std::string modesJson() override { return "[]"; }
     std::string telemetryJson(uint64_t& seq) override { seq = 1; return "{}"; }
-    std::string spectrumJson(int, uint64_t& seq) override { seq = 1; return "{}"; }
-    bool start(int, std::string&) override { std::lock_guard<std::mutex> lk(mu); running = true; return true; }
+    std::string spectrumJson(int, uint64_t& seq) override { seq = 1; return "{\"running\":true,\"seq\":1,\"rmsDbfs\":-1.3,\"peak\":1,\"clipFraction\":0.034,\"bins\":0,\"dbfs\":[]}"; }
+    bool start(int d, std::string&) override { std::lock_guard<std::mutex> lk(mu); running = true; if (d >= 0) device = d; return true; }
     bool stop(std::string&) override { std::lock_guard<std::mutex> lk(mu); running = false; return true; }
     bool setMode(int f, const std::string& s, std::string&) override { std::lock_guard<std::mutex> lk(mu); family = f; sub = s; modeCalls++; return true; }
     bool setFrequencyHz(double hz, std::string&) override { std::lock_guard<std::mutex> lk(mu); freq = hz; return true; }
-    bool setSampleRateHz(double hz, std::string&) override { std::lock_guard<std::mutex> lk(mu); rate = hz; return true; }
+    int rateCalls = 0; bool rateRefuse = false;
+    bool setSampleRateHz(double hz, std::string& e) override { std::lock_guard<std::mutex> lk(mu); rateCalls++; if (rateRefuse) { e = "not now"; return false; } rate = hz; return true; }
     bool setGainDb(double db, std::string&) override { std::lock_guard<std::mutex> lk(mu); gain = db; return true; }
     bool spectrumBinary(int bins, uint64_t& seq, std::string& frame) override {
         std::lock_guard<std::mutex> lk(mu);
@@ -136,6 +164,29 @@ int main() {
         const std::string sj = onairc::subscribeJson(true);
         CHECK(sj.find("\"spectrum\":true") != std::string::npos && sj.find("\"fmt\":\"u8\"") != std::string::npos && sj.find("\"audio\":true") != std::string::npos);
     }
+    // ---- the radio's settings: what a value may be
+    {
+        FakeHost h;
+        h.giveRadio();
+        RadioChange c;
+        std::string e;
+        CHECK(checkRadioSetting(h.radio, "notch", "1", c, e) && c.value == "1" && !c.restart);
+        CHECK(!checkRadioSetting(h.radio, "notch", "2", c, e) && !checkRadioSetting(h.radio, "agc", "medium", c, e) && e.find("slow, fast") != std::string::npos);
+        CHECK(checkRadioSetting(h.radio, "ppm", "-1.50", c, e) && c.value == "-1.5");
+        CHECK(!checkRadioSetting(h.radio, "ppm", "201", c, e) && !checkRadioSetting(h.radio, "ppm", "1x", c, e) && !checkRadioSetting(h.radio, "ppm", "nan", c, e));
+        CHECK(checkRadioSetting(h.radio, "agc", "", c, e) && c.value == "slow");        // empty: the default
+        CHECK(!checkRadioSetting(h.radio, "password", "x", c, e) && !checkRadioSetting(h.radio, "nothing", "1", c, e));
+        CHECK(checkRadioSetting(h.radio, "bias_tee", "1", c, e) && !checkRadioSetting(h.radio, "bias_tee", "yes", c, e));
+        h.radio.hasBiasTee = false;
+        CHECK(!checkRadioSetting(h.radio, "bias_tee", "1", c, e));
+        CHECK(checkRadioSetting(h.radio, "conv", "hamitdown", c, e) && !checkRadioSetting(h.radio, "conv", "nonsense", c, e) && checkRadioSetting(h.radio, "conv.lo", "125", c, e) && !checkRadioSetting(h.radio, "conv.lo", "-1", c, e));
+        CHECK(checkRadioSetting(h.radio, "decim", "4", c, e) && c.restart && !checkRadioSetting(h.radio, "decim", "3", c, e));
+        RadioInfo in;                                                               // the text there and back, without the password
+        const std::string j = h.radioJson();
+        CHECK(j.find("hunter2") == std::string::npos && parseRadioInfo(j, in) && in.valid && in.settings.size() == 4 && in.devices.size() == 2 && in.deviceIndex == 1);
+        CHECK(in.settings[0].label == "The \"notch\"" && in.settings[1].names[1] == "Fast" && in.settings[2].maxV == 200 && in.settings[3].secret && in.values.empty());
+        CHECK(!parseRadioInfo("{}", in) && !parseRadioInfo("[1", in) && !in.valid);
+    }
     // ---- against the real remote-control server
     {
         FakeHost host;
@@ -182,6 +233,40 @@ int main() {
         CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(host.mu); return host.running && host.freq == 14074000 && host.gain == 20 && host.rate == 250000 && host.family == 43 && host.sub == "ft8"; }));
         CHECK(waitFor([&] { const onairc::Status s = cl.status(); return s.valid && s.running && s.family == 43 && s.sub == "ft8" && s.freqHz == 14074000; }));
         CHECK(waitFor([&] { return cl.latestSpectrum(f, 0, centre, rate) && std::fabs(centre - 14074000) < 2; }));   // the spectrum follows the server
+        {   // the level at the server's ADC reaches the app's meter (the stream's spectrum frames carry none)
+            float r = 0, p = 0, c = 0;
+            CHECK(onairc::parseLevel("{\"rmsDbfs\":-12.5,\"peak\":0.5,\"clipFraction\":0,\"dbfs\":[]}", r, p, c) && std::fabs(r + 12.5f) < 1e-4f && std::fabs(p - 0.5f) < 1e-6f && c == 0);
+            CHECK(!onairc::parseLevel("{\"rmsDbfs\":null,\"peak\":null,\"clipFraction\":null}", r, p, c) && !onairc::parseLevel("{}", r, p, c));
+            dect2::SpectrumFrame lf;
+            double lc = 0, lr = 0;
+            CHECK(waitFor([&] { return cl.latestSpectrum(lf, 0, lc, lr) && std::fabs(lf.stats.rmsDbfs + 1.3f) < 1e-3f && lf.stats.peak == 1.0f && std::fabs(lf.stats.clipFraction - 0.034f) < 1e-5f; }));
+        }
+        cl.setSampleRate(0);        // Auto goes too: the server holds a rate until it is told otherwise
+        CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(host.mu); return host.rate == 0; }));
+        {   // the same rate again is not sent (the radio would restart for it), unless the server did not take it
+            { std::lock_guard<std::mutex> lk(host.mu); host.rateCalls = 0; host.rateRefuse = true; }
+            cl.setSampleRate(1e6); cl.setSampleRate(1e6);
+            CHECK(waitFor([&] { return cl.lastError().find("not now") != std::string::npos; }));
+            { std::lock_guard<std::mutex> lk(host.mu); CHECK(host.rateCalls == 1 && host.rate == 0); host.rateRefuse = false; }
+            CHECK(waitFor([&] { cl.setSampleRate(1e6); std::lock_guard<std::mutex> lk(host.mu); return host.rate == 1e6; }));
+            { std::lock_guard<std::mutex> lk(host.mu); CHECK(host.rateCalls == 2); }
+        }
+        {   // the settings of the server's radio (#1021)
+            RadioInfo ri;
+            uint64_t rs = 0;
+            CHECK(cl.status().radioSeq < 0 && !cl.radio(ri, 0, rs));              // an older server
+            host.giveRadio();
+            CHECK(waitFor([&] { return cl.radio(ri, rs, rs); }) && ri.settings.size() == 4 && ri.device == "Radio A" && ri.values.empty() && !ri.biasTee);
+            cl.setRadio("notch", "1"); cl.setRadio("ppm", "2"); cl.setRadio("ppm", "2.5"); cl.setRadio("bias_tee", "1");
+            CHECK(!cl.radio(ri, 0, rs));                                         // on their way: the older answer does not take them back
+            CHECK(waitFor([&] { return cl.radio(ri, rs, rs) && ri.values.size() == 2; }) && ri.values["notch"] == "1" && ri.values["ppm"] == "2.5" && ri.biasTee);
+            cl.setRadio("ppm", "900");                                           // refused: the server's own value comes back, with its reason
+            CHECK(waitFor([&] { return cl.radio(ri, rs, rs); }) && ri.values["ppm"] == "2.5" && cl.lastError().find("ppm must be from") != std::string::npos);
+            { std::lock_guard<std::mutex> lk(host.mu); host.info.values["agc"] = "fast"; host.radioSeq++; }   // changed by somebody else
+            CHECK(waitFor([&] { return cl.radio(ri, rs, rs); }) && ri.values["agc"] == "fast");
+            cl.setDevice(0);
+            CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(host.mu); return host.device == 0; }));
+        }
         cl.setFrequency(7074000);
         cl.setFrequency(7047500);   // the newest value of each is what goes
         CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(host.mu); return host.freq == 7047500; }));

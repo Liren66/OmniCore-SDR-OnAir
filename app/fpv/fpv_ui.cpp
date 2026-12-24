@@ -68,8 +68,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 102; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     if (const char* v = std::getenv("ONAIR_FPV_VIEW")) S.view = std::max(0, std::min(2, std::atoi(v)));   // dev: the screen to open on (screenshots)
     S.deint = (int)plat::prefs().getI("fpvDeint", 0) == 1 ? 1 : 0;
     S.aspect = (int)std::max<long long>(0, std::min<long long>(2, (long long)plat::prefs().getI("fpvAspect", 0)));
@@ -80,10 +80,10 @@ void say(const std::string& s) { S.note = s; S.noteT = ImGui::GetTime(); }
 void sayf(const char* fmt, const char* arg) { char b[700]; snprintf(b, sizeof b, fmt, arg); say(b); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void nextIf(float w) { sameLineIf(w * gUi, 8 * gUi); }
@@ -284,9 +284,9 @@ void videoView(App& a) {
         const float pillsX = W - 250 * gUi, x0 = ImGui::GetCursorPosX();
         ImGui::PushFont(a.mono, 0);
         const std::string cap = caption(a), shown = ellipsize(cap, std::max(40 * gUi, pillsX - x0 - 12 * gUi));
-        ImGui::TextUnformatted(shown.c_str());
+        ImGui::TextUnformatted(tr(shown.c_str()));
         ImGui::PopFont();
-        if (shown != cap && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cap.c_str());
+        if (shown != cap && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(cap.c_str()));
     }
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 20 * gUi, W - 250 * gUi));
     if (pillButton(tr("Snapshot"), false)) snapshot(a);

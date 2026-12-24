@@ -96,7 +96,7 @@ void rxWidthControl(App& a, bool vertical) {
         if (ImGui::Selectable(tr("Other…"))) openCustom = true;
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     static char typed[32] = "1";
     if (openCustom) { std::snprintf(typed, sizeof typed, "%g", shown); ImGui::OpenPopup("##rxbwc"); }
     if (ImGui::BeginPopup("##rxbwc")) {
@@ -109,7 +109,7 @@ void rxWidthControl(App& a, bool vertical) {
     }
     if (const std::string w = widthWarning(a); !w.empty()) {   // a warning, never a refusal
         if (vertical) { ImGui::PushTextWrapPos(0.f); ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "%s", w.c_str()); ImGui::PopTextWrapPos(); }
-        else { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "!"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", w.c_str()); }
+        else { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "!"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(w.c_str())); }
     }
     if (pick < 0) return;
     const std::string pk = key(a);

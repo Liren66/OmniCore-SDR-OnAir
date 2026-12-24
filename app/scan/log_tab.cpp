@@ -192,7 +192,7 @@ void logTab(App& a) {
             ImGui::TableSetColumnIndex(6);
             std::string tags;
             for (const std::string& t : r.tags) tags += (tags.empty() ? "" : " ") + t;
-            ImGui::TextDisabled("%s", tags.c_str());
+            ImGui::TextDisabled("%s", tr(tags.c_str()));
             ImGui::PopID();
         }
         kit::endTable();

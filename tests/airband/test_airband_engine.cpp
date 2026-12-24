@@ -5,6 +5,7 @@
 // through latestRx(); a retune keeps the report numbers growing.
 #include "dect2/airband/airband_rx.h"
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -31,8 +32,8 @@ int main() {
     RxTelemetry rx;
     uint64_t seq = 0;
     int reports = 0, wrong = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 9.0) {
+    enginetest::SignalClock clock(e, 9.0);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; reports++; if (rx.standard != 27) wrong++; }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

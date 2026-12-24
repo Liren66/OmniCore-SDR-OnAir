@@ -7,6 +7,7 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/cdr/cdr_ldpc.h"
 #include "dect2/cdr/cdr_mux.h"
+#include "dect2/cdr/cdr_tel.h"
 #include "dect2/dab/dab.h"
 #include <cmath>
 #include <complex>
@@ -252,6 +253,77 @@ int main() {
                   p.sf.audio[1].data.size() == 101 && p.sf.data.size() == 1 && printableText(p.sf.data[0].data) == "hi", "sub-frame");
         }
         CHECK(sampleRateHz(7) == 48000 && sampleRateHz(3) == 22050 && std::string(dataUnitTypeText(160)) == "data broadcast", "Tables 9, 12");
+    }
+    // GY/T 433-2026 Table 9. A service listed in the SMCT may have no sub-frame yet.
+    {
+        CdrServiceInfo s;
+        const auto expect = [&](int id, const char* kind) {
+            s.id = (uint16_t)id;
+            CHECK(std::strcmp(cdrServiceKind(s), kind) == 0, "service %d: expected %s, got %s", id, kind, cdrServiceKind(s));
+        };
+        expect(2000, "Pending");
+        expect(60000, "Pending");
+        CHECK(cdrSubFrameStatus(s) == "Waiting for a sub-frame", "no sub-frame yet");
+        MuxSubFrame empty;
+        empty.hasStartTime = false;
+        const auto idle = subFrameBytes(empty);
+        CHECK(idle.size() == 6, "minimum idle header");
+        MuxSubFrame sound;
+        sound.hasAudio = true;
+        sound.audio = {{0, 0, {1, 2, 3}}};
+        const auto audio = subFrameBytes(sound);
+        for (int len = 0; len < 6; ++len) {
+            const std::vector<uint8_t> shortSub(len, 0x5a);
+            const auto frame = serviceFrameBytes({}, {shortSub, audio, idle}, 128);
+            ServiceFrame f;
+            CHECK(parseServiceFrame(frame.data(), frame.size(), f) && f.subs.size() == 3, "outer header and following services");
+            if (f.subs.size() != 3) continue;
+            s.streams.emplace_back();
+            s.audioBytes = s.audioUnits = 1;
+            s.dataTypes = {160};
+            s.text = "old";
+            s.dataBytes = 3;
+            CHECK(!cdrApplySubFrameHeader(s, f.subs[0]) && !s.audio && !s.data && !s.seen && s.kbps == 0, "invalid allocation");
+            CHECK(s.streams.empty() && !s.audioBytes && !s.audioUnits && s.dataTypes.empty() && s.text.empty() && !s.dataBytes, "clear stale metadata");
+            CHECK(cdrSubFrameStatus(s) == "Invalid subframe (" + std::to_string(len) + " B)", "declared size");
+            for (int id : {0, 1000, 1999, 3000, 8999, 10000, 30000, 60000, 65535}) expect(id, "Reserved");
+            expect(701, "Audio");
+            expect(2000, "Emergency");
+            expect(9999, "Data");
+            s.id = 60000;
+            CHECK(f.subs[1].audioOk && cdrApplySubFrameHeader(s, f.subs[1]) && s.audio && cdrSubFrameStatus(s).empty(), "recovery");
+            expect(60000, "Audio");
+            CHECK(cdrApplySubFrameHeader(s, f.subs[2]) && s.seen && !s.audio && !s.data, "valid minimal idle");
+            expect(2000, "Emergency (Idle)");
+            CHECK(cdrApplySubFrameHeader(s, f.subs[1]) && s.audio, "active before next short allocation");
+        }
+        CHECK(s.subBad == 6 && s.subOk == 18, "header counts");
+        auto corrupt = idle;
+        corrupt.back() ^= 1;
+        const auto frame = serviceFrameBytes({}, {corrupt}, 64);
+        ServiceFrame f;
+        CHECK(parseServiceFrame(frame.data(), frame.size(), f) && f.subs.size() == 1, "bad inner CRC");
+        if (f.subs.size() == 1) {
+            CHECK(!cdrApplySubFrameHeader(s, f.subs[0]) && s.audio && s.seen && s.subBad == 7, "keep audio on a transient CRC error");
+            s = CdrServiceInfo{};
+            CHECK(!cdrApplySubFrameHeader(s, f.subs[0]) && cdrSubFrameStatus(s) == "Invalid subframe (6 B)", "bad first header");
+            expect(60000, "Reserved");
+        }
+        s = CdrServiceInfo{};
+        s.seen = true;
+        for (int id : {1, 701, 999, 10001, 29999}) expect(id, "Audio (Idle)");
+        for (int id : {2000, 2999}) expect(id, "Emergency (Idle)");
+        for (int id : {9000, 9999}) expect(id, "Data (Idle)");
+        for (int id : {0, 1000, 1999, 3000, 8999, 10000, 30000, 65535}) expect(id, "Idle");
+        s.data = true;
+        expect(2000, "Emergency");
+        expect(701, "Data");
+        expect(9000, "Data");
+        expect(60000, "Data");
+        s.audio = true;
+        expect(703, "Audio");
+        s.data = false;
+        expect(702, "Audio");
     }
     printf("%s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;

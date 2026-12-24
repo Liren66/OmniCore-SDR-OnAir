@@ -139,7 +139,7 @@ static void contributorsTab() {
             ImGui::PushID(who.c_str());
             const ContribEntry& first = kContribs[idx[0]];
             if (first.link[0] != '-') { if (ImGui::Selectable(who.c_str(), false, 0, ImVec2(ImGui::CalcTextSize(who.c_str()).x, 0))) dect2::openUrl(first.link); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", first.link); }
-            else ImGui::TextUnformatted(who.c_str());
+            else ImGui::TextUnformatted(tr(who.c_str()));
             for (int i : idx) {
                 ImGui::Indent(16 * gUi);
                 personLine(kContribs[i]);
@@ -161,7 +161,7 @@ static void contributorsTab() {
                 if (!head) { head = true; ImGui::Spacing(); ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kGroupCols[g]), "%s", groupLabel(g)); }
                 std::string t; for (const auto& n : names) { if (!t.empty()) t += ", "; t += n; }
                 ImGui::PushID(m.name);
-                ImGui::Bullet(); ImGui::TextUnformatted(m.name); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", t.c_str()); ImGui::PopTextWrapPos();
+                ImGui::Bullet(); ImGui::TextUnformatted(m.name); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(t.c_str())); ImGui::PopTextWrapPos();
                 if (ImGui::IsItemHovered()) {
                     ImGui::BeginTooltip();
                     for (int i : rows) ImGui::Text("%s: %s", kContribs[i].who, kContribs[i].what);
@@ -178,7 +178,7 @@ static void contributorsTab() {
             ImGui::Spacing(); ImGui::TextColored(ImVec4(0.72f, 0.76f, 0.82f, 1), "%s", tr("GENERAL & TOOLS"));
             for (auto& [ar, names] : areas) {
                 std::string t; for (const auto& n : names) { if (!t.empty()) t += ", "; t += n; }
-                ImGui::Bullet(); ImGui::TextUnformatted(ar.c_str()); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", t.c_str()); ImGui::PopTextWrapPos();
+                ImGui::Bullet(); ImGui::TextUnformatted(tr(ar.c_str())); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(t.c_str())); ImGui::PopTextWrapPos();
             }
         }
     }

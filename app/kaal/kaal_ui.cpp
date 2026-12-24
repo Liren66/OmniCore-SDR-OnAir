@@ -27,7 +27,7 @@ void status(App& a) {
     lamp("Voice", !run || !lv ? 0 : k.dataValid ? (k.blocksOk > 4 * k.blocksBad ? 1 : 2) : 0, (int)Ic::Speaker); flowNext(12 * gUi);
     lamp("Beacon", !run || !lv ? 0 : k.beaconValid ? (k.beaconAgeSec < 25 ? 1 : 2) : 0); flowNext(12 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(lv ? dect2::kaalSummary(k).c_str() : (run ? "starting" : "stopped"));
 }
 
@@ -43,18 +43,18 @@ void heardList();
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAAL is a digital voice link 10 kHz wide: a 12, 16, 24 or 32 kbit/s voice codec on 16-QAM with LDPC, a sweep signature for synchronisation and station ID, and "
+    ImGui::TextDisabled(tr("KAAL is a digital voice link 10 kHz wide: a 12, 16, 24 or 32 kbit/s voice codec on 16-QAM with LDPC, a sweep signature for synchronisation and station ID, and "
                         "a narrow beacon side channel with the station identity. Tune to the signal; the speech plays through the sound output (the volume and "
-                        "the mute of the top bar apply). To transmit, switch to TX and pick KAAL.");
+                        "the mute of the top bar apply). To transmit, switch to TX and pick KAAL."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
 
     const dect2::KaalTelemetry& t = a.rx.kaal;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[160];
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 1 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", stateName(t.state));
@@ -68,9 +68,9 @@ void tab(App& a) {
     snprintf(b, sizeof b, "%+.1f Hz", t.cfoHz);
     row("CFO", b);
     snprintf(b, sizeof b, "%.1f dB", (double)t.sweepDb);
-    row("sweep level", b);
+    row(N_("sweep level"), b);
     if (t.frameVersion == 4) {
-        row("frame", "version 4: four slots, chirp sync every 40 ms");
+        row("frame", N_("version 4: four slots, chirp sync every 40 ms"));
         for (int i = 0; i < 4; i++) {
             static const char* const kP[7] = {"idle", "voice 8.0k", "voice 6.0k", "voice 4.8k", "voice 3.2k", "data", "data (robust)"};
             const int pr = t.v4Profile[i];
@@ -80,10 +80,10 @@ void tab(App& a) {
             row(k, b);
         }
         snprintf(b, sizeof b, "%llu", (unsigned long long)t.v4Texts);
-        row("texts", b);
+        row(N_("texts"), b);
     }
-    if (t.bitrateKbps) { snprintf(b, sizeof b, "%d kbit/s (read from the frame header)", t.bitrateKbps); row("voice codec", b); }
-    row("sweep ID", t.sweepIdValid ? t.sweepId : std::string("not received yet (a full cycle takes 12 s)"));
+    if (t.bitrateKbps) { snprintf(b, sizeof b, "%d kbit/s (read from the frame header)", t.bitrateKbps); row(N_("voice codec"), b); }
+    row(N_("sweep ID"), t.sweepIdValid ? t.sweepId : std::string("not received yet (a full cycle takes 12 s)"));
 
     ImGui::TextDisabled("%s", "audio level");
     kvColumn(130 * gUi);
@@ -99,7 +99,7 @@ void tab(App& a) {
     }
     row("callsign", t.callsign);
     row("grid", t.grid);
-    row("location", position(t.lat, t.lon));
+    row(N_("location"), position(t.lat, t.lon));
     snprintf(b, sizeof b, "%.1f dBm", t.powerDbm);
     row("power", b);
     snprintf(b, sizeof b, "%d", t.linkQuality);
@@ -146,7 +146,7 @@ void heardList() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Each station whose beacon was valid since the receiver started: last heard, beacon frames and best SNR."));
     ImGui::SameLine();
     resexp::saveButton(x, "kaal_heard", note, "svkaalh");
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     if (gHeard.entries().empty()) { ImGui::TextDisabled("%s", tr("none yet")); return; }
     if (ImGui::BeginTable("kaalHeard", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("callsign"));
@@ -221,15 +221,15 @@ void kaalPanel(TxUi& s, bool running) {
         int fv = s.kaalFrame == 4 ? 1 : 0;
         static const char* const kFrames[2] = {"v3: one voice stream (10 / 20 kHz)", "v4: four slots, voice + data, 20 kHz (new)"};
         ImGui::SetNextItemWidth(330 * gUi);
-        if (ImGui::Combo("Frame", &fv, kFrames, 2)) s.kaalFrame = fv ? 4 : 3;
+        if (ImGui::Combo(tr("Frame"), &fv, kFrames, 2)) s.kaalFrame = fv ? 4 : 3;
     }
     if (s.kaalFrame == 4) {
         static const char* const kProf[4] = {"8.0 kbit/s per slot", "6.0 kbit/s per slot (default)", "4.8 kbit/s per slot (weak signals)", "3.2 kbit/s per slot (QPSK, most robust)"};
         int pi = s.kaalV4Profile - 1;
         ImGui::SetNextItemWidth(330 * gUi);
-        if (ImGui::Combo("Slot voice", &pi, kProf, 4)) s.kaalV4Profile = pi + 1;
+        if (ImGui::Combo(tr("Slot voice"), &pi, kProf, 4)) s.kaalV4Profile = pi + 1;
         ImGui::SetNextItemWidth(120 * gUi);
-        ImGui::SliderInt("Voice slots", &s.kaalV4Voice, 0, 4);
+        ImGui::SliderInt(tr("Voice slots"), &s.kaalV4Voice, 0, 4);
         ImGui::TextDisabled("%s", "Slots without voice carry the text (any length) and data. The beacon goes in the control channel every 400 ms. "
                                   "Voice uses the KAAL voice codec 4; while the speaker is silent the slot carries data.");
     } else {
@@ -239,29 +239,29 @@ void kaalPanel(TxUi& s, bool running) {
         int cur = 1;
         for (int i = 0; i < 4; i++) if (kRates[i] == s.kaalBitrate) cur = i;
         ImGui::SetNextItemWidth(330 * gUi);
-        if (ImGui::BeginCombo("Voice codec", kNames[cur])) {
+        if (ImGui::BeginCombo(tr("Voice codec"), kNames[cur])) {
             for (int i = 0; i < 4; i++) if (ImGui::Selectable(kNames[i], i == cur)) s.kaalBitrate = kRates[i];
             ImGui::EndCombo();
         }
         ImGui::TextDisabled("%s", "The receiver reads the bitrate from the frame header. The callsign (6 characters + /P, /M, ...) is also sent in the sweep.");
     }
-    ImGui::Checkbox("Send the beacon (station identity)", &s.kaalBeacon);
+    ImGui::Checkbox(tr("Send the beacon (station identity)"), &s.kaalBeacon);
     ImGui::BeginDisabled(!s.kaalBeacon);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (9 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
+    if (ImGui::InputText(tr("Callsign (9 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
     ImGui::SetNextItemWidth(120 * gUi);
-    if (ImGui::InputText("Grid (6 characters, e.g. KO26ab)", s.grid, sizeof s.grid)) clampText(s.grid, 6);
+    if (ImGui::InputText(tr("Grid (6 characters, e.g. KO26ab)"), s.grid, sizeof s.grid)) clampText(s.grid, 6);
     ImGui::SetNextItemWidth(140 * gUi);
-    ImGui::InputDouble("Latitude (degrees, north +)", &s.lat, 0.0, 0.0, "%.5f");
+    ImGui::InputDouble(tr("Latitude (degrees, north +)"), &s.lat, 0.0, 0.0, "%.5f");
     ImGui::SetNextItemWidth(140 * gUi);
-    ImGui::InputDouble("Longitude (degrees, east +)", &s.lon, 0.0, 0.0, "%.5f");
+    ImGui::InputDouble(tr("Longitude (degrees, east +)"), &s.lon, 0.0, 0.0, "%.5f");
     s.lat = std::max(-90.0, std::min(90.0, s.lat));
     s.lon = std::max(-180.0, std::min(180.0, s.lon));
     ImGui::SetNextItemWidth(140 * gUi);
-    ImGui::InputDouble("Power (dBm, -40 to 87.5)", &s.kaalPower, 0.5, 5.0, "%.1f");
+    ImGui::InputDouble(tr("Power (dBm, -40 to 87.5)"), &s.kaalPower, 0.5, 5.0, "%.1f");
     s.kaalPower = std::max(-40.0, std::min(87.5, s.kaalPower));
     ImGui::SetNextItemWidth(std::max(200.f * gUi, ImGui::GetContentRegionAvail().x - 160 * gUi));
-    if (ImGui::InputText("Bio text (100 characters at most)", s.text, sizeof s.text)) clampText(s.text, 100);
+    if (ImGui::InputText(tr("Bio text (100 characters at most)"), s.text, sizeof s.text)) clampText(s.text, 100);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     audioSourceRow(s, running);

@@ -23,6 +23,8 @@
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/t2/t2rx.h"
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -40,7 +42,7 @@
 #include <vector>
 using namespace dect2;
 
-static int fails = 0;
+static std::atomic<int> fails{0};
 #define CHECK(c, fmt, ...) do { if (!(c)) { std::printf("FAIL line %d: " fmt "\n", __LINE__ __VA_OPT__(,) __VA_ARGS__); fails++; } } while (0)   // Flawfinder: ignore (the format is a literal)
 
 struct MapPrefs {   // the settings store of the app, in memory
@@ -208,7 +210,9 @@ int main(int argc, char** argv) {
     }
     if (csv) std::printf("std,id,name,minMhz,maxMhz,rate_msps,basebandHz,bw_mhz,minrate_msps,wide6_rate,wide6_bbf,tiny_rate,huge_rate\n");
     DeviceInfo syn;   // the test signal
-    int engines = 0, planned = 0;
+    std::atomic<int> engines{0};
+    int planned = 0;
+    std::vector<const ModeTuning*> started;   // the modes whose engines this part starts
     for (const ModeTuning* mt : tunings) {
         if (!mt->id || !*mt->id) { CHECK(false, "engine standard %d has no id", mt->stdMode); continue; }
         // 1. nothing saved: the standard width and rate, untouched
@@ -282,12 +286,20 @@ int main(int argc, char** argv) {
             if (std::sscanf(sh, "%d/%d", &k, &n) == 2 && n > 1 && (engineRow++ % n) != k - 1) continue;
         }
         if (const char* only = std::getenv("ONAIR_TEST_MODES")) { const std::string l = std::string(",") + only + ","; if (l.find(std::string(",") + mt->id + ",") == std::string::npos) continue; }   // debugging: the engine starts of these modes only
+        started.push_back(mt);
+    }
+    if (csv) return 0;
+
+    // The engine starts, a few side by side: a start mostly waits for its generator and its first block (one after the other the four parts took
+    // 590 s of a runner that did nothing else). alone: no other engine runs, so a mode that did not come up in time next to others gets its
+    // whole time again, and only then it counts.
+    const auto startMode = [&](const ModeTuning* mt, bool alone) {
         TuneSettings wide = ownTune(*mt), typed = ownTune(*mt);
         rxApplyWidth(wide, 6.0, mt->minSampleRate);
         { DeviceInfo hackrf; hackrf.kind = DeviceInfo::HackRF; rxApplyRate(typed, 3.5e6, rateLimitsOf(hackrf), mt->minSampleRate); }
         struct Case { const char* what; TuneSettings t; };
         const Case cases[] = {{"default", ownTune(*mt)}, {"6 MHz wide", wide}, {"typed 3.5 Msps", typed}};
-        std::printf("engine: %s (standard %d)\n", mt->id, mt->stdMode);   // where a run stopped at its time limit was
+        std::printf("engine: %s (standard %d)%s\n", mt->id, mt->stdMode, alone ? ", again, alone" : "");   // where a run stopped at its time limit was
         for (const auto& c : cases) {
             Engine e;
             e.setStandard(mt->stdMode);
@@ -303,6 +315,7 @@ int main(int argc, char** argv) {
                 if (secs > 3.0) std::printf("slow start: %s, %s: %.1f s to the first signal\n", mt->id, c.what, secs);
                 std::fflush(stdout);
             }
+            if (!ran && !alone) { e.stop(); return false; }
             // (the test signal of DVB-T2 / DVB-T / ATSC is made at its native rate whatever the radio is asked: those four only need to run)
             const bool fixedSynth = mt->stdMode <= 3;
             CHECK(fixedSynth || std::fabs(e.sampleRate() - c.t.sampleRate) < 1.0 || std::fabs(e.sampleRate() - c.t.sampleRate) < c.t.sampleRate * 1e-3,
@@ -311,8 +324,17 @@ int main(int argc, char** argv) {
             CHECK(e.running(), "%s, %s: the engine stopped by itself", mt->id, c.what);
             e.stop();
         }
+        return true;
+    };
+    {
+        std::atomic<size_t> next{0};
+        std::vector<char> late(started.size(), 0);
+        std::vector<std::thread> th;
+        for (unsigned w = 0; w < std::clamp(std::thread::hardware_concurrency(), 1u, 4u); w++)
+            th.emplace_back([&] { for (size_t i; (i = next++) < started.size();) late[i] = !startMode(started[i], false); });
+        for (auto& t : th) t.join();
+        for (size_t i = 0; i < started.size(); i++) if (late[i]) startMode(started[i], true);
     }
-    if (csv) return 0;
 
     // 5b. a custom capture bandwidth must not break decoding: DVB-T2 on the test signal (an 8 MHz channel) still locks (P1, L1-pre and L1-post decoded)
     // when the radio is asked for 12 MHz, 20 MHz or 40 MHz around it. (Before 3.6 the custom width replaced the channel width the receiver decodes with.)
@@ -361,7 +383,7 @@ int main(int argc, char** argv) {
         if (d) { TuneSettings t = ownTune(*d); const double own = t.basebandFilterHz; rxApplyRate(t, d->sampleRate, rateLimitsOf(hackrf), d->minSampleRate); CHECK(t.basebandFilterHz == own, "DMR at its own rate: the filter must not change"); }
     }
 
-    if (fails) std::printf("custom bandwidth, all modes: %d FAILED\n", fails);
-    else std::printf("custom bandwidth, all modes: all passed (%zu mode-table rows, %d with a tuning, %d engine standards incl. plugin, %d engine starts)\n", rows.size(), rowsWithTuning, planned, engines);
+    if (fails) std::printf("custom bandwidth, all modes: %d FAILED\n", fails.load());
+    else std::printf("custom bandwidth, all modes: all passed (%zu mode-table rows, %d with a tuning, %d engine standards incl. plugin, %d engine starts)\n", rows.size(), rowsWithTuning, planned, engines.load());
     return fails ? 1 : 0;
 }

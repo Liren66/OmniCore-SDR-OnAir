@@ -91,7 +91,7 @@ void makePlan(const App& a) {
 
 void scanBar(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Bands");
+    ImGui::TextDisabled(tr("Bands"));
     for (int i = 0; i < kNb; i++) {
         flowNext(6 * gUi);
         char l[16]; snprintf(l, sizeof l, "n%d##nb%d", kScanBands[i], i);
@@ -100,8 +100,8 @@ void scanBar(App& a) {
             ImGui::SetTooltip("n%d: %.0f - %.0f MHz (%s), %d kHz SSB, GSCN %d - %d", b->band, b->dlLowMhz, b->dlHighMhz, b->region, b->scsKhz, b->gscnLo, b->gscnHi);
     }
     flowNext(10 * gUi);
-    ImGui::Checkbox("Custom##nbc", &S.custom);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also scan a range of your own, start and end in MHz, over the NR sync raster (GSCN)");
+    ImGui::Checkbox(tr("Custom##nbc"), &S.custom);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also scan a range of your own, start and end in MHz, over the NR sync raster (GSCN)"));
     if (S.custom) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("##nblo", &S.customLo, 0, 0, "%.1f");
         ImGui::SameLine(); ImGui::TextUnformatted("-"); ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputFloat("MHz##nbhi", &S.customHi, 0, 0, "%.1f");
@@ -110,21 +110,21 @@ void scanBar(App& a) {
     flowNext(10 * gUi);
     if (!S.scanning) {
         if (runningButton(a, tr("Scan"), true)) { makePlan(a); S.step = 0; S.stepAt = 0; S.scanning = !S.plan.empty(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step the radio over the chosen bands; every sync raster point (GSCN) inside each step is searched for SS/PBCH blocks. Receive only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step the radio over the chosen bands; every sync raster point (GSCN) inside each step is searched for SS/PBCH blocks. Receive only."));
     } else {
-        if (ImGui::SmallButton("Stop scan")) S.scanning = false;
+        if (ImGui::SmallButton(tr("Stop scan"))) S.scanning = false;
         ImGui::SameLine(); ImGui::TextDisabled("%zu / %zu", S.step + 1, S.plan.size());
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear")) a.engine.nr().clearCells();
+    if (ImGui::SmallButton(tr("Clear"))) a.engine.nr().clearCells();
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Hide bands"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputTextWithHint("##nbhide", "e.g. 41 79", S.hide, sizeof S.hide);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("NR band numbers whose cells are left out of the list and the export (bands overlap, so a frequency can be named for the wrong band).");
+    ImGui::TextDisabled(tr("Hide bands")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputTextWithHint("##nbhide", "e.g. 41 79", S.hide, sizeof S.hide);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("NR band numbers whose cells are left out of the list and the export (bands overlap, so a frequency can be named for the wrong band)."));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("Min RSRP"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::SliderFloat("##nbmin", &S.minRsrp, -120, -20, S.minRsrp <= -120 ? "off" : "%.0f dBFS");
+    ImGui::TextDisabled(tr("Min RSRP")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::SliderFloat("##nbmin", &S.minRsrp, -120, -20, S.minRsrp <= -120 ? "off" : "%.0f dBFS");
     flowNext(10 * gUi);
-    ImGui::Checkbox("MIB read##nbmib", &S.mibOnly);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lists only cells whose PBCH decoded (not those known from the synchronisation signals alone).");
+    ImGui::Checkbox(tr("MIB read##nbmib"), &S.mibOnly);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Lists only cells whose PBCH decoded (not those known from the synchronisation signals alone)."));
     flowNext(10 * gUi);
     {
         static std::string note;
@@ -137,7 +137,7 @@ void scanBar(App& a) {
                    resexp::num(c.rsrpDb, 1), resexp::num(c.rsrqDb, 1), resexp::num(c.sinrDb, 1)});
         }
         resexp::saveButton(t, "nr", note, "svnr");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowEnd();
 }
@@ -159,12 +159,12 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[64]; snprintf(l, sizeof l, "%s##nc%zu", bandText(c).c_str(), i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("PCI %d (N_ID1 %d, N_ID2 %d), %.2f MHz, %d kHz SSB, RSRQ %.1f dB, seen %s ago", c.pci, c.nid1, c.nid2, c.freqHz / 1e6, c.scsKhz, c.rsrqDb, ago(c.lastWall).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("PCI %d (N_ID1 %d, N_ID2 %d), %.2f MHz, %d kHz SSB, RSRQ %.1f dB, seen %s ago"), c.pci, c.nid1, c.nid2, c.freqHz / 1e6, c.scsKhz, c.rsrqDb, ago(c.lastWall).c_str());
         ImGui::TableNextColumn(); if (c.gscn > 0) ImGui::Text("%d", c.gscn); else ImGui::TextDisabled("-");
         if (wide) { ImGui::TableNextColumn(); ImGui::Text("%.2f", c.freqHz / 1e6); }
         ImGui::TableNextColumn(); ImGui::Text("%d", c.pci);
         ImGui::TableNextColumn(); ImGui::Text("%d kHz", c.scsKhz);
-        ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%zu / %d", c.beams.size(), c.lmax); else ImGui::TextDisabled("sync only");
+        ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%zu / %d", c.beams.size(), c.lmax); else ImGui::TextDisabled(tr("sync only"));
         if (wide) { ImGui::TableNextColumn(); if (c.hasMib) ImGui::Text("%d", c.sfn); else ImGui::TextDisabled("-"); }
         if (wide) { ImGui::TableNextColumn(); if (!c.hasMib) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(c.sib1Scheduled ? "yes" : "none"); }
         ImGui::TableNextColumn(); ImGui::Text("%.0f", c.rsrpDb);
@@ -179,20 +179,20 @@ void detail(App& a) {
     ImGui::PushTextWrapPos(0);
     struct Pop { ~Pop() { ImGui::PopTextWrapPos(); } } pop_;
     const dect2::NrTelemetry& t = a.rx.nr;
-    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a cell"); return; }
+    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled(tr("select a cell")); return; }
     const auto& c = t.cells[(size_t)S.sel];
     ImGui::Text("PCI %d (N_ID1 %d, N_ID2 %d), %s %.2f MHz, GSCN %d, %d kHz SSB", c.pci, c.nid1, c.nid2, bandText(c).c_str(), c.freqHz / 1e6, c.gscn, c.scsKhz);
-    ImGui::Text("SS-RSRP %.1f dBFS, SS-RSRQ %.1f dB, SS-SINR %.1f dB, offset %+.0f Hz", c.rsrpDb, c.rsrqDb, c.sinrDb, c.cfoHz);
-    if (!c.hasMib) { ImGui::TextDisabled("MIB not decoded yet (PSS / SSS only)"); return; }
-    ImGui::Text("MIB: SFN %d, half frame %d, common subcarrier spacing %d kHz, k_SSB %d, DMRS type A position %d, %s, intra-frequency reselection %s", c.sfn, c.hrf ? 1 : 0, c.scsCommonKhz,
+    ImGui::Text(tr("SS-RSRP %.1f dBFS, SS-RSRQ %.1f dB, SS-SINR %.1f dB, offset %+.0f Hz"), c.rsrpDb, c.rsrqDb, c.sinrDb, c.cfoHz);
+    if (!c.hasMib) { ImGui::TextDisabled(tr("MIB not decoded yet (PSS / SSS only)")); return; }
+    ImGui::Text(tr("MIB: SFN %d, half frame %d, common subcarrier spacing %d kHz, k_SSB %d, DMRS type A position %d, %s, intra-frequency reselection %s"), c.sfn, c.hrf ? 1 : 0, c.scsCommonKhz,
                 c.kSsb, c.dmrsTypeAPos, c.barred ? "barred" : "not barred", c.intraFreqResel ? "allowed" : "not allowed");
     if (c.sib1Scheduled) {
-        if (c.cs0Rbs) ImGui::Text("SIB1: CORESET#0 index %d (%d RBs, %d symbol%s, %d RB offset), search space 0 index %d (SIB1 is not decoded)", c.coreset0, c.cs0Rbs, c.cs0Syms, c.cs0Syms == 1 ? "" : "s",
+        if (c.cs0Rbs) ImGui::Text(tr("SIB1: CORESET#0 index %d (%d RBs, %d symbol%s, %d RB offset), search space 0 index %d (SIB1 is not decoded)"), c.coreset0, c.cs0Rbs, c.cs0Syms, c.cs0Syms == 1 ? "" : "s",
                                   c.cs0OffRb, c.ss0);
-        else ImGui::Text("SIB1: CORESET#0 index %d, search space 0 index %d (SIB1 is not decoded)", c.coreset0, c.ss0);
-        if (c.sib1DciFound) ImGui::Text("SIB1 scheduled: RBs %d-%d, MCS %d, slot %d", c.sib1RbStart, c.sib1RbStart + c.sib1RbLen - 1, c.sib1Mcs, c.sib1Slot);
-    } else ImGui::Text("No SIB1 on this SSB (k_SSB %d > 23): an SSB for measurements or for a non-standalone (EN-DC) carrier", c.kSsb);
-    ImGui::Text("Strongest SSB %d of Lmax %d, %llu PBCH decoded", c.ssbIdx, c.lmax, (unsigned long long)c.mibs);
+        else ImGui::Text(tr("SIB1: CORESET#0 index %d, search space 0 index %d (SIB1 is not decoded)"), c.coreset0, c.ss0);
+        if (c.sib1DciFound) ImGui::Text(tr("SIB1 scheduled: RBs %d-%d, MCS %d, slot %d"), c.sib1RbStart, c.sib1RbStart + c.sib1RbLen - 1, c.sib1Mcs, c.sib1Slot);
+    } else ImGui::Text(tr("No SIB1 on this SSB (k_SSB %d > 23): an SSB for measurements or for a non-standalone (EN-DC) carrier"), c.kSsb);
+    ImGui::Text(tr("Strongest SSB %d of Lmax %d, %llu PBCH decoded"), c.ssbIdx, c.lmax, (unsigned long long)c.mibs);
 }
 
 void beamsView(App& a) {
@@ -214,13 +214,13 @@ void beamsView(App& a) {
         }
         ImGui::TreePop();
     }
-    if (!any) ImGui::TextDisabled("no beam identified yet (the SSB index comes with the MIB)");
+    if (!any) ImGui::TextDisabled(tr("no beam identified yet (the SSB index comes with the MIB)"));
     ImGui::EndChild();
 }
 
 void mapView(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Tower positions are looked up by their cell identity (OpenCelliD, as in Cell towers), which an NR cell sends only in SIB1; SIB1 is not decoded yet, so only the receiver is shown.");
+    ImGui::TextDisabled(tr("Tower positions are looked up by their cell identity (OpenCelliD, as in Cell towers), which an NR cell sends only in SIB1; SIB1 is not decoded yet, so only the receiver is shown."));
     ImGui::PopTextWrapPos();
     const ImVec2 sz = ImGui::GetContentRegionAvail();
     if (sz.y < 40) return;
@@ -244,7 +244,7 @@ void mapView(App& a) {
 
 void logView(App& a) {
     for (const auto& e : a.rx.nr.events) ImGui::TextUnformatted(e.text.c_str());
-    if (a.rx.nr.events.empty()) ImGui::TextDisabled("nothing yet");
+    if (a.rx.nr.events.empty()) ImGui::TextDisabled(tr("nothing yet"));
 }
 
 void tick(App& a) {
@@ -267,7 +267,7 @@ void tick(App& a) {
 void tab(App& a) {
     scanBar(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the public SS/PBCH blocks every 5G NR cell broadcasts to all phones (cell id, beams, MIB). Nothing addressed to a phone is decoded, nothing is decrypted.");
+    ImGui::TextDisabled(tr("Receive only: the public SS/PBCH blocks every 5G NR cell broadcasts to all phones (cell id, beams, MIB). Nothing addressed to a phone is decoded, nothing is decrypted."));
     ImGui::PopTextWrapPos();
     subNav("nrv", S.view, {"Cells", "Beams", "Map", "Log"});
     if (S.view == 2) { mapView(a); return; }
@@ -284,23 +284,23 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     for (const auto& c : a.rx.nr.cells) ImGui::Text("%-4s PCI %4d %.0f", bandText(c).c_str(), c.pci, c.rsrpDb);
-    if (a.rx.nr.cells.empty()) ImGui::TextDisabled("none yet");
+    if (a.rx.nr.cells.empty()) ImGui::TextDisabled(tr("none yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::NrTelemetry& t = a.rx.nr;
     ImGui::Text("%s", dect2::nrSummary(t).c_str());
-    ImGui::Text("%llu blocks searched, %llu PBCH decoded, %llu failed", (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    if (t.lastGscnLo > 0) ImGui::Text("last block: GSCN %d - %d, %d candidate%s", t.lastGscnLo, t.lastGscnHi, t.lastCandidates, t.lastCandidates == 1 ? "" : "s");
-    else ImGui::Text("last block: %d candidate%s (the dial frequency)", t.lastCandidates, t.lastCandidates == 1 ? "" : "s");
-    if (t.inputRate > 0 && t.inputRate < 7.68e6 * 0.97) ImGui::TextDisabled("below 7.68 Msps: only 15 kHz SSBs (n1, n3, n7, n8, n20, n28, n38) are searched");
+    ImGui::Text(tr("%llu blocks searched, %llu PBCH decoded, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
+    if (t.lastGscnLo > 0) ImGui::Text(tr("last block: GSCN %d - %d, %d candidate%s"), t.lastGscnLo, t.lastGscnHi, t.lastCandidates, t.lastCandidates == 1 ? "" : "s");
+    else ImGui::Text(tr("last block: %d candidate%s (the dial frequency)"), t.lastCandidates, t.lastCandidates == 1 ? "" : "s");
+    if (t.inputRate > 0 && t.inputRate < 7.68e6 * 0.97) ImGui::TextDisabled(tr("below 7.68 Msps: only 15 kHz SSBs (n1, n3, n7, n8, n20, n28, n38) are searched"));
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::nrSummary(a.rx.nr).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 

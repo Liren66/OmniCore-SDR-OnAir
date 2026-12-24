@@ -36,7 +36,7 @@ void hfdigSetDemod(const App& a, int d);   // hfdig_ui.cpp
 namespace {
 void rttyBandButtons(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     for (int i = 0; i < IM_ARRAYSIZE(kRttyBands); i++) {
         const RttyBand& b = kRttyBands[i];
         const int demod = b.mhz < 10.0 ? dect2::HfDemodLsb : dect2::HfDemodUsb;
@@ -46,11 +46,11 @@ void rttyBandButtons(App& a) {
         if (ImGui::SmallButton(b.name)) { hfdigSetDemod(a, demod); tuneFreq(a, b.mhz); }
         ImGui::PopID();
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("RTTY on %s: %.3f MHz, %s%s%s", b.name, b.mhz, dect2::hfDemodName(demod), b.note[0] ? "; " : "", b.note);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("RTTY on %s: %.3f MHz, %s%s%s"), b.name, b.mhz, dect2::hfDemodName(demod), b.note[0] ? "; " : "", b.note);
         flowNext(4 * gUi);
     }
     if (ImGui::SmallButton("RTTY QRG (rttyops.com)")) dect2::openUrl("https://rttyops.com/index.php/rtty-qrg/2-about-us");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The RTTY Operators' list of calling frequencies (opens the browser)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The RTTY Operators' list of calling frequencies (opens the browser)"));
     flowEnd();
 }
 }
@@ -112,12 +112,12 @@ void hfdigRttyTab(App& a, const dect2::HfdigTelemetry& t) {
         ImGui::TreePop();
     }
     bool uns = dec.unshiftOnSpace();
-    if (ImGui::Checkbox("Unshift on space", &uns)) dec.setUnshiftOnSpace(uns);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A space switches the figures back to letters.");
+    if (ImGui::Checkbox(tr("Unshift on space"), &uns)) dec.setUnshiftOnSpace(uns);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A space switches the figures back to letters."));
     flowNext(12 * gUi);
-    if (ImGui::Button("Clear")) a.engine.hfdig().clearResults(1);   // the text the receiver keeps (also in the results file)
+    if (ImGui::Button(tr("Clear"))) a.engine.hfdig().clearResults(1);   // the text the receiver keeps (also in the results file)
     flowNext(6 * gUi);
-    if (ImGui::Button("Copy")) ImGui::SetClipboardText(r.text.c_str());
+    if (ImGui::Button(tr("Copy"))) ImGui::SetClipboardText(r.text.c_str());
     flowEnd();
 
     // status line
@@ -125,22 +125,22 @@ void hfdigRttyTab(App& a, const dect2::HfdigTelemetry& t) {
     lamp("RTTY", !run ? 0 : (r.state == 2 ? 1 : 2)); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(a.mono, 0);
-    if (on) ImGui::Text("mark %.0f Hz  space %.0f Hz", r.markHz, r.spaceHz);
+    if (on) ImGui::Text(tr("mark %.0f Hz  space %.0f Hz"), r.markHz, r.spaceHz);
     else ImGui::TextDisabled("%s", run ? "searching for a signal" : "start the receiver");
     ImGui::PopFont();
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Quality"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Quality")); ImGui::SameLine(0, 5 * gUi);
     const float q = on ? std::clamp(r.quality, 0.f, 1.f) : 0.f;
     char qt[16];
     snprintf(qt, sizeof qt, "%d%%", (int)(q * 100 + 0.5f));
-    gaugePill(70 * gUi, q, ImGui::ColorConvertFloat4ToU32(q > 0.6f ? pal::okGreen() : (q > 0.3f ? pal::warnAmber() : pal::badRed())), qt);
+    gaugePill(70 * gUi, q, ImGui::ColorConvertFloat4ToU32(q > 0.6f ? pal::okGreen() : (q > 0.3f ? pal::warnAmber() : pal::badRed())), qt, false);
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Chars"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Chars")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::Text("%llu", (unsigned long long)r.chars); ImGui::PopFont();
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Errors"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Errors")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::Text("%llu", (unsigned long long)r.framingErrors); ImGui::PopFont();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Characters dropped because the start or the stop bit was wrong.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Characters dropped because the start or the stop bit was wrong."));
     flowEnd();
 
     // weather reports (SYNOP / SHIP, as in the 50 baud bulletins of weather services) found in the text: read into one line each

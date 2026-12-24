@@ -75,6 +75,40 @@ int main() {
         t.adsb.aircraft.resize(1);
         CHECK(webimport::panelImport(full(t), b) && b.adsb.aircraft.size() == 1, "check failed");
     }
+    {   // a list handed out as shared_ptr<const ...>: a pager's pages (the desktop app showed the server's counters and no page)
+        RxTelemetry t;
+        t.standard = 24;
+        t.pager.messagesTotal = 2;
+        auto pages = std::make_shared<std::vector<PagerMessage>>(2);
+        (*pages)[0].serial = 7; (*pages)[0].address = 1234567; (*pages)[0].function = 3; (*pages)[0].text = "Einsatz \"B2\" Z\xC3\xBCrich";
+        (*pages)[1].serial = 6; (*pages)[1].flex = true; (*pages)[1].address = 42;
+        t.pager.messages = pages;
+        RxTelemetry b;
+        CHECK(webimport::panelImport(full(t), b) && b.standard == 24 && b.pager.messagesTotal == 2, "check failed");
+        CHECK(b.pager.messages && b.pager.messages->size() == 2, "the pages are read: %zu", b.pager.messages ? b.pager.messages->size() : (size_t)0);
+        if (b.pager.messages && b.pager.messages->size() == 2) {
+            const PagerMessage& m = (*b.pager.messages)[0];
+            CHECK(m.serial == 7 && m.address == 1234567u && m.function == 3 && m.text == (*pages)[0].text, "page: %s", m.text.c_str());
+            CHECK((*b.pager.messages)[1].flex && (*b.pager.messages)[1].address == 42u, "check failed");
+        }
+        t.pager.messages.reset();   // none: null on the wire, null here
+        CHECK(webimport::panelImport(full(t), b) && !b.pager.messages, "check failed");
+    }
+    {   // a list kept oldest first and longer than the cap: its newest rows go (FT8's 1000 decodes: the first 200 were ten minutes old)
+        RxTelemetry t;
+        t.standard = 26;
+        t.hfdig.ftx.nowUtc = 1797891523.25;
+        t.hfdig.ftx.decodes.resize(300);
+        for (size_t i = 0; i < 300; i++) { t.hfdig.ftx.decodes[i].slotUtc = 1797890000.0 + 15.0 * (double)i; t.hfdig.ftx.decodes[i].msg = "CQ T" + std::to_string(i); }
+        RxTelemetry b;
+        CHECK(webimport::panelImport(full(t), b) && b.standard == 26, "check failed");
+        CHECK(b.hfdig.ftx.decodes.size() == 200, "the cap holds: %zu", b.hfdig.ftx.decodes.size());
+        if (b.hfdig.ftx.decodes.size() == 200) {
+            CHECK(b.hfdig.ftx.decodes.back().msg == "CQ T299" && b.hfdig.ftx.decodes.front().msg == "CQ T100", "the newest rows: %s .. %s", b.hfdig.ftx.decodes.front().msg.c_str(), b.hfdig.ftx.decodes.back().msg.c_str());
+            CHECK(b.hfdig.ftx.decodes.back().slotUtc == t.hfdig.ftx.decodes.back().slotUtc, "check failed");
+        }
+        CHECK(std::fabs(b.hfdig.ftx.nowUtc - t.hfdig.ftx.nowUtc) < 0.01, "the slot clock keeps its seconds: %.2f", b.hfdig.ftx.nowUtc);
+    }
     {   // 3. pictures and the parser
         uint8_t g[15];
         for (int i = 0; i < 15; i++) g[i] = (uint8_t)(i * 17);

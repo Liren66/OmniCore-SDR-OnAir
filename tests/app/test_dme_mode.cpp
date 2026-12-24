@@ -33,9 +33,9 @@ int main() {
     const std::string panel = readSource("app/dme/dme_ui.cpp");
     need("app/dme/dme_ui.cpp", panel, "const ModeUi kDmeUi");
     need("app/dme/dme_ui.cpp", panel, "row(\"channel\"");
-    need("app/dme/dme_ui.cpp", panel, "row(\"pair rate\"");
+    need("app/dme/dme_ui.cpp", panel, "row(N_(\"pair rate\")");
     need("app/dme/dme_ui.cpp", panel, "row(\"level\"");
-    need("app/dme/dme_ui.cpp", panel, "row(\"ident\"");
+    need("app/dme/dme_ui.cpp", panel, "row(N_(\"ident\")");
     need("app/dme/dme_ui.cpp", panel, "DME");
 
     const std::string live = readSource("core/src/dme/dme_live.cpp");

@@ -70,7 +70,7 @@ void tab(App& a) {
             x.add({dect2::timefmt::clock(m.wallTime), m.train, m.speedKmh, m.kmMarker, m.direction, m.loco, m.route,
                    m.rssiDb > -199 ? resexp::num(m.rssiDb, 0) : std::string(), m.crcOk ? "1" : "0"}, (double)m.wallTime);
         resexp::saveButton(x, "lbj", saveNote, "svlbj");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (ImGui::BeginTable("##lbjlog", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y * 0.7f))) {
         ImGui::TableSetupColumn(tr("Seen"));
@@ -118,7 +118,7 @@ void receiver(App& a) {
     const dect2::LbjTelemetry& t = a.rx.lbj;
     ImGui::Text("%s", dect2::lbjSummary(t).c_str());
     ImGui::Text(tr("%llu messages, %llu sync words, %llu blank, %llu failed checks"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocks, (unsigned long long)t.emptyFrames, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
 }
 
 void list(App&) {}
@@ -126,7 +126,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::lbjSummary(a.rx.lbj).c_str() : (a.engine.running() ? tr("starting") : tr("stopped")));
 }

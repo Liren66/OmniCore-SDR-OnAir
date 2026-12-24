@@ -133,7 +133,7 @@ void sparkline(const dect2::IsmDevice& d, float w, float h) {
     ImGui::PopStyleColor(2);
     if (ImGui::IsItemHovered()) {
         const std::string tip = d.histName + ": " + std::to_string(d.hist.size()) + " " + tr("readings") + ", " + fixed1(lo) + " " + tr("to") + " " + fixed1(hi) + " " + d.histUnit;
-        ImGui::SetTooltip("%s", tip.c_str());
+        ImGui::SetTooltip("%s", tr(tip.c_str()));
     }
 }
 
@@ -185,7 +185,7 @@ void deviceView(App& a) {
         ImGui::TextUnformatted(d.model.c_str());
         if (ImGui::IsItemHovered()) {
             const std::string tip = std::string(kindLabel(d.kind)) + ", " + (d.fsk ? "FSK" : "OOK") + ", " + tr("checked by") + " " + d.mic;
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d.id.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn();
@@ -198,19 +198,19 @@ void deviceView(App& a) {
         else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         const std::string r = dect2::ismReadingText(d.fields);
-        ImGui::TextUnformatted(r.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.c_str());
+        ImGui::TextUnformatted(tr(r.c_str()));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(r.c_str()));
         ImGui::TableNextColumn();
         sparkline(d, 86 * gUi, ImGui::GetTextLineHeight());
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", d.rssiDb);
         if (ImGui::IsItemHovered()) {
             const std::string tip = std::string(tr("burst power")) + " " + fixed1(d.rssiDb) + " dBFS, " + fixed1(d.snrDb) + " dB " + tr("over the noise");
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(d.lastWall).c_str());
         if (ImGui::IsItemHovered()) {
             const std::string tip = std::string(tr("last")) + " " + hhmmss(d.lastWall) + ", " + tr("first") + " " + hhmmss(d.firstWall);
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.count);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(freqText(t, d.freqHz).c_str());
@@ -257,12 +257,12 @@ void zwaveView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.model.c_str() + 7);
         if (ImGui::IsItemHovered()) {
             const std::string tip = std::string(tr("checked by")) + " " + d.mic;
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(ago(d.lastWall).c_str());
         if (ImGui::IsItemHovered()) {
             const std::string tip = std::string(tr("last")) + " " + hhmmss(d.lastWall) + ", " + tr("first") + " " + hhmmss(d.firstWall);
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::Text("%.0f dB", d.rssiDb);
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.count);
@@ -276,7 +276,7 @@ void zwaveView(App& a) {
             cmd += dect2::ismReadingText({f});
         }
         if (cmd.empty()) cmd = tr("no payload (acknowledgement or empty frame)");
-        ImGui::TextUnformatted(cmd.c_str());
+        ImGui::TextUnformatted(tr(cmd.c_str()));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", dect2::ismReadingText(d.fields).c_str());
         ImGui::PopID();
     }
@@ -375,16 +375,16 @@ void pulseViewer(App& a, const dect2::IsmRaw& r) {
     const std::string heading = hhmmss(r.wallTime) + ", " + (r.fsk ? "FSK" : "OOK") + " " + r.guess.code + ", " +
                                 std::to_string(r.pulses.size()) + " " + tr("pulses") + ", " + tr("at") + " " +
                                 freqText(t, r.freqHz) + ", " + fixed0(r.snrDb) + " dB " + tr("over the noise");
-    ImGui::TextUnformatted(heading.c_str());
+    ImGui::TextUnformatted(tr(heading.c_str()));
     if (r.guess.shortUs > 0) {
         ImGui::SameLine();
         const std::string timing = std::string(tr("short")) + " " + fixed0(r.guess.shortUs) + " us, " + tr("long") + " " + fixed0(r.guess.longUs) + " us";
-        ImGui::TextDisabled("%s", timing.c_str());
+        ImGui::TextDisabled("%s", tr(timing.c_str()));
     }
     if (r.fsk) {
         ImGui::SameLine();
         const std::string deviation = std::string(tr("deviation")) + " ±" + fixed0(r.fskDevHz / 1e3) + " kHz";
-        ImGui::TextDisabled("%s", deviation.c_str());
+        ImGui::TextDisabled("%s", tr(deviation.c_str()));
     }
     if (ImGui::SmallButton(tr("Copy pulses"))) {
         std::string s;
@@ -419,7 +419,7 @@ void pulseViewer(App& a, const dect2::IsmRaw& r) {
     }
     ImGui::Dummy(ImVec2(W, H));
     const std::string shown = std::string(tr("shown")) + " " + fixed1(span / 1000) + " ms / " + fixed1(total / 1000) + " ms";
-    ImGui::TextDisabled("%s", shown.c_str());
+    ImGui::TextDisabled("%s", tr(shown.c_str()));
     d40IsmClassifyLine(r);   // 4.0: line code classifier (app/d40)
     {
         std::vector<dect2::ookscatter::Burst> bs;
@@ -442,9 +442,9 @@ void pulseViewer(App& a, const dect2::IsmRaw& r) {
             char b[40];
             snprintf(b, sizeof b, "%6.0f/%-6.0f ", r.pulses[i].pulseUs, r.pulses[i].gapUs);
             line += b;
-            if (i % 8 == 7) { ImGui::TextUnformatted(line.c_str()); line.clear(); }
+            if (i % 8 == 7) { ImGui::TextUnformatted(tr(line.c_str())); line.clear(); }
         }
-        if (!line.empty()) ImGui::TextUnformatted(line.c_str());
+        if (!line.empty()) ImGui::TextUnformatted(tr(line.c_str()));
         ImGui::PopFont();
     }
     ImGui::EndChild();
@@ -522,7 +522,7 @@ void list(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.model.c_str());
         if (ImGui::IsItemHovered()) {
             const std::string tip = "ID " + d.id + ": " + dect2::ismReadingText(d.fields);
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", ago(d.lastWall).c_str());
     }
@@ -535,7 +535,7 @@ void receiver(App& a) {
     const dect2::IsmTelemetry& t = a.rx.ism;
     auto kv = [&](const char* k, const std::string& value) {
         ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(value.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(value.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     std::string state;
     if (t.state == 0) {

@@ -4,6 +4,7 @@
 // The 8-bit converter of a radio, for generated signals: x in -1..1 to the nearest of 256 levels, halves away from zero (std::round's rule).
 // std::round is a library call per value on x86 without SSE4.1 and keeps a loop from vectorising; this gives the same value for every input.
 #pragma once
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <complex>
 #include <cstddef>
@@ -17,9 +18,8 @@ inline float quant8(float x) {
 }
 
 // n samples times gain through the converter
-inline void quant8(std::complex<float>* x, size_t n, float gain = 1.f) {
-    float* f = reinterpret_cast<float*>(x);
-    for (size_t i = 0; i < 2 * n; i++) f[i] = quant8(f[i] * gain);
-}
+DECT2_SIMD_BODY void quant8RunBody(float* f, size_t n, float gain) { for (size_t i = 0; i < n; i++) f[i] = quant8(f[i] * gain); }
+DECT2_AVX2_DISPATCH(inline void, quant8Run, (float* f, size_t n, float gain), (f, n, gain))
+inline void quant8(std::complex<float>* x, size_t n, float gain = 1.f) { quant8Run(reinterpret_cast<float*>(x), 2 * n, gain); }
 
 }  // namespace dect2

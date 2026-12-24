@@ -39,8 +39,9 @@ State S;
 void saveState() { plat::prefs().setB("djiDecode", S.decode); S.pushed = false; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
+    S.pushed = false;
     S.decode = plat::prefs().getB("djiDecode", true);
 }
 
@@ -61,10 +62,10 @@ std::string clock(int64_t t, double sigSec) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 const char* kShapeNote = "Detected by signal shape, not a certain identification: a class is a guess from the width, burst timing and OFDM-like structure, with a confidence. "
@@ -72,9 +73,9 @@ const char* kShapeNote = "Detected by signal shape, not a certain identification
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: nothing is transmitted and nothing is decrypted. The video link of DJI drones is encrypted and proprietary: it is only recognised by its shape. "
+    ImGui::TextDisabled(tr("Receive only: nothing is transmitted and nothing is decrypted. The video link of DJI drones is encrypted and proprietary: it is only recognised by its shape. "
                         "DroneID is a clear broadcast of the drone's serial number and position; it is shown only as received, kept for this session (and in the results file only if you keep results). "
-                        "Check the rules for receiving radio signals where you are. The standard Remote ID broadcast (Wi-Fi / Bluetooth) is the Drone Remote ID mode.");
+                        "Check the rules for receiving radio signals where you are. The standard Remote ID broadcast (Wi-Fi / Bluetooth) is the Drone Remote ID mode."));
     ImGui::PopTextWrapPos();
 }
 
@@ -96,15 +97,15 @@ std::string freqText(const dect2::DjiTrack& k) {
 
 void trackDetail(const App& a, const dect2::DjiTrack& k) {
     kvRow(a, "class", "%s, confidence %.0f%%", dect2::djiClassName(k.cls).c_str(), k.conf * 100);
-    kvRow(a, "why", "%s", k.note.c_str());
+    kvRow(a, N_("why"), "%s", k.note.c_str());
     kvRow(a, "frequency", "%s (%+.2f MHz from the centre)", freqText(k).c_str(), k.offsetHz / 1e6);
-    kvRow(a, "width", "%.1f MHz%s", k.bwMhz, k.clipped ? " (fills the capture: it may be wider)" : "");
+    kvRow(a, N_("width"), "%.1f MHz%s", k.bwMhz, k.clipped ? " (fills the capture: it may be wider)" : "");
     kvRow(a, "bursts", "%d, %.0f us long, every %.2f ms (regularity %.0f%%), on %.0f%% of the time", k.bursts, k.durUs, k.periodMs, k.periodQ * 100, k.duty * 100);
-    kvRow(a, "OFDM-like", "%.2f (cyclic prefix correlation at 15 / 30 kHz spacing; noise and Wi-Fi are below 0.35)", k.ofdm);
+    kvRow(a, N_("OFDM-like"), "%.2f (cyclic prefix correlation at 15 / 30 kHz spacing; noise and Wi-Fi are below 0.35)", k.ofdm);
     kvRow(a, "level", "%.1f dBFS, SNR %.1f dB over the capture", k.levelDb, k.snrDb);
     if (k.zc) kvRow(a, "DroneID", "Zadoff-Chu symbols found; %d packets decoded, %d failed their CRC", k.decoded, k.failed);
     if (k.rssi.size() >= 2) {
-        ImGui::TextDisabled("level over time (one point per 0.25 s with a burst)");
+        ImGui::TextDisabled(tr("level over time (one point per 0.25 s with a burst)"));
         float lo = FLT_MAX, hi = -FLT_MAX;
         for (float v : k.rssi) { lo = std::min(lo, v); hi = std::max(hi, v); }
         ImGui::PlotLines("##djr", k.rssi.data(), (int)k.rssi.size(), 0, nullptr, lo - 3, hi + 3, ImVec2(std::min(420 * gUi, ImGui::GetContentRegionAvail().x), 70 * gUi));
@@ -118,18 +119,18 @@ void signalsView(App& a) {
     ImGui::PopTextWrapPos();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver (20 Msps or more) to see the wideband signals around you"); return; }
     const dect2::DjiTelemetry& t = a.rx.dji;
-    if (ImGui::SmallButton("Clear")) { a.engine.dji().clearResults(); S.selTrack = 0; S.selDrone.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every signal, burst and drone heard so far");
+    if (ImGui::SmallButton(tr("Clear"))) { a.engine.dji().clearResults(); S.selTrack = 0; S.selDrone.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every signal, burst and drone heard so far"));
     flowNext(10 * gUi);
-    ImGui::TextDisabled("capture level, strongest burst per 0.25 s");
+    ImGui::TextDisabled(tr("capture level, strongest burst per 0.25 s"));
     if (t.levelHist.size() >= 2) ImGui::PlotLines("##djl", t.levelHist.data(), (int)t.levelHist.size(), 0, nullptr, -90.f, 0.f, ImVec2(std::min(420 * gUi, ImGui::GetContentRegionAvail().x), 46 * gUi));
     const float h = ImGui::GetContentRegionAvail().y;
     if (ImGui::BeginTable("##djt", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                           ImVec2(0, S.selTrack ? h * 0.4f : h))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Class"); ImGui::TableSetupColumn("Conf."); ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Width");
-        ImGui::TableSetupColumn("Burst"); ImGui::TableSetupColumn("Period"); ImGui::TableSetupColumn("Duty"); ImGui::TableSetupColumn("Level");
-        ImGui::TableSetupColumn("Last seen", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Class")); ImGui::TableSetupColumn(tr("Conf.")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Width"));
+        ImGui::TableSetupColumn(tr("Burst")); ImGui::TableSetupColumn(tr("Period")); ImGui::TableSetupColumn(tr("Duty")); ImGui::TableSetupColumn(tr("Level"));
+        ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& k : t.tracks) {
             ImGui::TableNextRow();
@@ -145,12 +146,12 @@ void signalsView(App& a) {
             ImGui::TableNextColumn(); if (k.periodMs > 0) ImGui::Text("%.2f ms", k.periodMs); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (k.periodMs > 0) ImGui::Text("%.0f%%", k.duty * 100); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%.0f dBFS", k.levelDb);
-            ImGui::TableNextColumn(); ImGui::Text("%.1f s ago", std::max(0.0, t.timeSec - k.lastSec));
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.1f s ago"), std::max(0.0, t.timeSec - k.lastSec));
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
-    if (t.tracks.empty()) ImGui::TextDisabled("no wideband burst yet: a drone must be flying and transmitting inside the 20 MHz that are tuned");
+    if (t.tracks.empty()) ImGui::TextDisabled(tr("no wideband burst yet: a drone must be flying and transmitting inside the 20 MHz that are tuned"));
     if (!S.selTrack) return;
     for (const auto& k : t.tracks)
         if (k.id == S.selTrack) {
@@ -200,19 +201,19 @@ void trailPlot(const dect2::DjiDrone& d, ImVec2 size) {
 
 void droneDetail(const App& a, const dect2::DjiDrone& d) {
     const dect2::dji::DroneId& id = d.last;
-    kvRow(a, "serial", "%s", d.serial.empty() ? "(empty)" : d.serial.c_str());
-    kvRow(a, "device type", "%d (the code the drone sends; the model table is not published)", id.deviceType);
+    kvRow(a, N_("serial"), "%s", d.serial.empty() ? "(empty)" : d.serial.c_str());
+    kvRow(a, N_("device type"), "%d (the code the drone sends; the model table is not published)", id.deviceType);
     kvRow(a, "position", "%.6f, %.6f%s", id.lat(), id.lon(), std::abs(id.lat()) < 1e-4 ? "  (no GPS lock yet)" : "");
-    kvRow(a, "altitude / height", "%.2f m / %.2f m (raw %d / %d; the scale is read from the published examples)", id.altitudeM(), id.heightM(), id.altRaw, id.heightRaw);
+    kvRow(a, N_("altitude / height"), "%.2f m / %.2f m (raw %d / %d; the scale is read from the published examples)", id.altitudeM(), id.heightM(), id.altRaw, id.heightRaw);
     kvRow(a, "speed", "%.2f m/s over ground, course %03.0f deg, vertical %+.2f m/s (raw N %d, E %d, up %d; cm/s assumed from the published notes)", id.speedMps(), id.courseDeg(), id.upMps(), id.vNorth, id.vEast, id.vUp);
     kvRow(a, "heading", "%.1f deg (raw %d; 0.01 deg assumed from the published notes)", id.yawDeg(), id.yaw);
-    kvRow(a, "home point", "%.6f, %.6f", id.homeLat(), id.homeLon());
-    kvRow(a, "pilot (phone / controller)", "%.6f, %.6f", id.appLat(), id.appLon());
-    kvRow(a, "GPS time", "%llu ms since 1970", (unsigned long long)id.gpsMs);
+    kvRow(a, N_("home point"), "%.6f, %.6f", id.homeLat(), id.homeLon());
+    kvRow(a, N_("pilot (phone / controller)"), "%.6f, %.6f", id.appLat(), id.appLon());
+    kvRow(a, N_("GPS time"), "%llu ms since 1970", (unsigned long long)id.gpsMs);
     kvRow(a, "packet", "sequence %d, state %04X, version %d, %s", id.seq, id.state, id.version, id.crc16Ok ? "inner CRC-16 ok" : "inner CRC-16 differs (the CRC-24 passed)");
     kvRow(a, "received", "%llu packets on %.1f MHz, SNR %.1f dB, last %s", (unsigned long long)d.packets, d.freqMhz, d.snrDb, clock(d.lastWall, d.lastSec).c_str());
     ImGui::Spacing();
-    if (ImGui::SmallButton("Copy position")) { char b[80]; snprintf(b, sizeof b, "%.6f, %.6f", id.lat(), id.lon()); ImGui::SetClipboardText(b); }
+    if (ImGui::SmallButton(tr("Copy position"))) { char b[80]; snprintf(b, sizeof b, "%.6f, %.6f", id.lat(), id.lon()); ImGui::SetClipboardText(b); }
     ImGui::Spacing();
     trailPlot(d, ImVec2(std::min(360 * gUi, ImGui::GetContentRegionAvail().x), 200 * gUi));
 }
@@ -220,23 +221,23 @@ void droneDetail(const App& a, const dect2::DjiDrone& d) {
 void droneIdView(App& a) {
     receiveNote();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("DJI DroneID is what OcuSync 2 drones (Mini 2, Mavic Air 2, Mavic 2, ...) broadcast about every 0.64 s: serial number, position, home point, pilot position. "
-                        "Layout from the NDSS 2023 paper and the open notes of proto17/dji_droneid; the packet is decoded here only if its CRC-24 passes.");
+    ImGui::TextDisabled(tr("DJI DroneID is what OcuSync 2 drones (Mini 2, Mavic Air 2, Mavic 2, ...) broadcast about every 0.64 s: serial number, position, home point, pilot position. "
+                        "Layout from the NDSS 2023 paper and the open notes of proto17/dji_droneid; the packet is decoded here only if its CRC-24 passes."));
     ImGui::PopTextWrapPos();
-    if (ImGui::SmallButton("Open the Drone Remote ID mode")) selectMode(a, 56);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("DJI drones also broadcast the standard Remote ID (ASTM F3411) over Wi-Fi and Bluetooth: that is the other mode. Stop the receiver first to switch.");
+    if (ImGui::SmallButton(tr("Open the Drone Remote ID mode"))) selectMode(a, 56);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("DJI drones also broadcast the standard Remote ID (ASTM F3411) over Wi-Fi and Bluetooth: that is the other mode. Stop the receiver first to switch."));
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see DroneID packets"); return; }
     const dect2::DjiTelemetry& t = a.rx.dji;
     if (t.drones.empty()) {
-        ImGui::TextDisabled("no DroneID packet yet (%llu failed their CRC). The burst is 10 MHz wide and comes every 0.64 s on one of a few frequencies in 2.4 and 5.8 GHz: the 20 MHz tuned must contain it.", (unsigned long long)t.blocksBad);
+        ImGui::TextDisabled(tr("no DroneID packet yet (%llu failed their CRC). The burst is 10 MHz wide and comes every 0.64 s on one of a few frequencies in 2.4 and 5.8 GHz: the 20 MHz tuned must contain it."), (unsigned long long)t.blocksBad);
         return;
     }
     const float h = ImGui::GetContentRegionAvail().y;
     if (ImGui::BeginTable("##djdr", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                           ImVec2(0, S.selDrone.empty() ? h : h * 0.3f))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Serial"); ImGui::TableSetupColumn("Position"); ImGui::TableSetupColumn("Alt"); ImGui::TableSetupColumn("Height");
-        ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("Last seen", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Serial")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Alt")); ImGui::TableSetupColumn(tr("Height"));
+        ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& d : t.drones) {
             ImGui::TableNextRow();
@@ -244,12 +245,12 @@ void droneIdView(App& a) {
             ImGui::TableNextColumn();
             if (ImGui::Selectable(d.serial.empty() ? "(empty)" : d.serial.c_str(), S.selDrone == d.serial, ImGuiSelectableFlags_SpanAllColumns)) S.selDrone = S.selDrone == d.serial ? "" : d.serial;
             ImGui::TableNextColumn();
-            if (std::abs(d.last.lat()) > 1e-4) { ImGui::PushFont(a.mono, 0); ImGui::Text("%.6f %.6f", d.last.lat(), d.last.lon()); ImGui::PopFont(); } else ImGui::TextDisabled("no fix");
+            if (std::abs(d.last.lat()) > 1e-4) { ImGui::PushFont(a.mono, 0); ImGui::Text("%.6f %.6f", d.last.lat(), d.last.lon()); ImGui::PopFont(); } else ImGui::TextDisabled(tr("no fix"));
             ImGui::TableNextColumn(); ImGui::Text("%.1f m", d.last.altitudeM());
             ImGui::TableNextColumn(); ImGui::Text("%.1f m", d.last.heightM());
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)d.packets);
             ImGui::TableNextColumn(); ImGui::Text("%.0f dB", d.snrDb);
-            ImGui::TableNextColumn(); ImGui::Text("%.1f s ago", std::max(0.0, t.timeSec - d.lastSec));
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.1f s ago"), std::max(0.0, t.timeSec - d.lastSec));
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -269,8 +270,8 @@ void burstsView(App& a) {
     const dect2::DjiTelemetry& t = a.rx.dji;
     if (!ImGui::BeginTable("##djb", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Offset"); ImGui::TableSetupColumn("Width"); ImGui::TableSetupColumn("Length");
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("OFDM"); ImGui::TableSetupColumn("DroneID", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Offset")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Length"));
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("OFDM"); ImGui::TableSetupColumn("DroneID", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     static const char* zcText[] = {"-", "tried, no ZC symbols", "ZC found, CRC failed", "decoded"};
     for (const auto& b : t.bursts) {
@@ -352,7 +353,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::DjiTelemetry& t = a.rx.dji;
     if (!ImGui::BeginTable("##djl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Signal", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Conf.");
+    ImGui::TableSetupColumn(tr("Signal"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Conf."));
     for (const auto& d : t.drones) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -361,7 +362,7 @@ void list(App& a) {
         if (ImGui::Selectable(("DroneID " + d.serial).c_str(), S.selDrone == d.serial)) { S.selDrone = d.serial; S.view = 1; }
         ImGui::PopID();
         ImGui::PopStyleColor();
-        ImGui::TableNextColumn(); ImGui::TextDisabled("CRC ok");
+        ImGui::TableNextColumn(); ImGui::TextDisabled(tr("CRC ok"));
     }
     for (const auto& k : t.tracks) {
         if (k.cls == dect2::kDjiOther) continue;
@@ -392,10 +393,10 @@ void receiver(App& a) {
     kvRow(a, "signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("What each radio can see (the capture must hold the whole burst: 10 MHz for DroneID, 10 to 20 MHz for OcuSync-like links; at least 16 Msps, 20 Msps recommended): "
+    ImGui::TextDisabled(tr("What each radio can see (the capture must hold the whole burst: 10 MHz for DroneID, 10 to 20 MHz for OcuSync-like links; at least 16 Msps, 20 Msps recommended): "
                         "HackRF One / Pro at 20 Msps: yes (20 MHz, the widest it gives); PlutoSDR (AD9361 hack, up to 61 Msps), bladeRF, USRP, LimeSDR, SDRplay RSPdx: yes; "
                         "Airspy R2 (10 Msps) and Mini (6 Msps), RTL-SDR, Airspy HF+: no. 40 MHz links can only be seen in part. "
-                        "The tuner hears 20 MHz at a time: DroneID hops between a few channels, so a single window sees a fraction of its bursts.");
+                        "The tuner hears 20 MHz at a time: DroneID hops between a few channels, so a single window sees a fraction of its bursts."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     receiveNote();
@@ -403,16 +404,16 @@ void receiver(App& a) {
 
 void decoder(App& a, bool&) {
     loadState();
-    if (ImGui::Checkbox("Decode DroneID", &S.decode)) { saveState(); tick(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Try every 0.5 - 1.5 ms burst that is 7 - 11 MHz wide as a DroneID burst: Zadoff-Chu synchronisation, turbo decoding, CRC-24.");
+    if (ImGui::Checkbox(tr("Decode DroneID"), &S.decode)) { saveState(); tick(a); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Try every 0.5 - 1.5 ms burst that is 7 - 11 MHz wide as a DroneID burst: Zadoff-Chu synchronisation, turbo decoding, CRC-24."));
     flowNext();
-    if (ImGui::SmallButton("Clear")) { a.engine.dji().clearResults(); S.selTrack = 0; S.selDrone.clear(); }
+    if (ImGui::SmallButton(tr("Clear"))) { a.engine.dji().clearResults(); S.selTrack = 0; S.selDrone.clear(); }
 }
 
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
     static const char* kScen[] = {"everything", "DroneID only", "OcuSync-like only", "Lightbridge-like only", "Wi-Fi-like only", "DroneID with Wi-Fi collisions"};
-    ImGui::TextDisabled("test signal");
+    ImGui::TextDisabled(tr("test signal"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(210 * gUi, ImGui::GetContentRegionAvail().x));
     const int cur = std::max(0, std::min(5, sc.modeOpt[0]));
@@ -422,12 +423,12 @@ void synth(App& a, bool& changed) {
     }
     flowNext(8 * gUi);
     bool eight = sc.modeOpt[1] == 1;
-    if (ImGui::Checkbox("8 symbols", &eight)) { sc.modeOpt[1] = eight ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("DroneID bursts without the first symbol, as the Mavic 2 and older OcuSync drones send them");
+    if (ImGui::Checkbox(tr("8 symbols"), &eight)) { sc.modeOpt[1] = eight ? 1 : 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DroneID bursts without the first symbol, as the Mavic 2 and older OcuSync drones send them"));
     flowNext(8 * gUi);
     bool wide = sc.modeOpt[2] == 1;
     if (ImGui::Checkbox("20 MHz", &wide)) { sc.modeOpt[2] = wide ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The OcuSync-like train 20 MHz wide, centred (the OcuSync-like and Lightbridge-like signals are stand-ins of the described shape, not the real protocols)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The OcuSync-like train 20 MHz wide, centred (the OcuSync-like and Lightbridge-like signals are stand-ins of the described shape, not the real protocols)"));
 }
 
 void status(App& a) {
@@ -441,7 +442,7 @@ void status(App& a) {
     lamp("DroneID", !on ? 0 : a.rx.dji.state >= 3 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::djiSummary(a.rx.dji).c_str()); ImGui::PopFont();
 }
 

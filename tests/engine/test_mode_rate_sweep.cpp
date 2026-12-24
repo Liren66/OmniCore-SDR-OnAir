@@ -7,6 +7,7 @@
 // The synthetic signal is generated at the rate asked for; a mode that has no generator at that rate fails to start, which is fine.
 // No sound. POSIX only.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/engine/mode_tuning.h"
 #include <chrono>
 #include <cstdio>
@@ -47,9 +48,10 @@ static int sweepMode(const ModeTuning& mt) {
             RxTelemetry rx;
             uint64_t seq = 0;
             const auto t0 = std::chrono::steady_clock::now();
-            while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 0.35) {
+            // 0.35 s of signal, or of time for a receiver that is slower than the radio at this rate
+            while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 0.35 && enginetest::signalSecs(e) < 0.35) {
                 if (e.latestRx(rx, seq)) seq = rx.seq;
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             e.stop();
         }

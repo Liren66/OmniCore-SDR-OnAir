@@ -98,13 +98,29 @@ void wireVoice(App& a) {
         static std::vector<dect2::cf32> in, out;
         static std::vector<float> rec;
         if (rate <= 0) return;
-        // the voice monitor (voice_monitor.h): the stream is named by its carrier and timeslot (TETRA identities are not decoded)
+        // the voice monitor (voice_monitor.h): the talkgroup and the talking terminal of the call's set-up; the carrier and timeslot name the
+        // stream when the set-up was not heard. The terminal's number is shown, not kept. The voice comes a capture at a time.
         dect2::voice::Monitor& mon = dect2::voice::monitor("tetra");
+        static dect2::voice::CallInfo last;   // the stream of the frame before (this callback runs on the receiver's thread only)
         dect2::voice::CallInfo ci;
         ci.slot = a.engine.tetra().voiceTimeslot();
         ci.carrierHz = a.engine.tetra().voiceCarrierHz();
-        if (ci.carrierHz > 0 && ci.slot > 0) { char b[48]; snprintf(b, sizeof b, "%.4f/TS%d", ci.carrierHz / 1e6, ci.slot); ci.dstText = b; }
+        if (ci.slot == last.slot && std::fabs(ci.carrierHz - last.carrierHz) < 3e3) ci.carrierHz = last.carrierHz;   // measured anew every capture, a few Hz off: the same carrier
+        ci.dst = a.engine.tetra().voiceTalkgroup();
+        ci.src = a.engine.tetra().voiceIssi();
+        ci.srcPrivate = true;
+        ci.frameSec = (double)n / rate;
+        ci.gapSec = dect2::TetraReceiver::kCaptureSec + 1.2;   // the next capture's frames, with the time its decoding takes
+        ci.silent = std::all_of(pcm, pcm + n, [](int16_t v) { return v == 0; });
+        if (ci.carrierHz > 0 && ci.slot > 0) { char b[48]; snprintf(b, sizeof b, "%.4f/TS%d", ci.carrierHz / 1e6, ci.slot); ci.streamText = b; }
         { std::lock_guard<std::mutex> lk(gPlayout.mu); ci.access = gVoiceAccess; }
+        if (!ci.silent) {
+            // the receiver follows one stream at a time: speech of another one says that the last call is over, so the new one does not wait for it
+            const bool other = ci.slot != last.slot || ci.carrierHz != last.carrierHz || (ci.dst && last.dst && ci.dst != last.dst);
+            if (other && last.slot > 0) { dect2::voice::CallInfo end; end.slot = last.slot; end.carrierHz = last.carrierHz; mon.endCall(end); }
+            const uint32_t dst = ci.dst ? ci.dst : other ? 0 : last.dst;
+            last = ci; last.dst = dst;
+        }
         if (mon.offer(ci) != dect2::voice::Verdict::Play) return;
         rec.resize(n);
         for (size_t i = 0; i < n; i++) rec[i] = pcm[i] / 32768.f;
@@ -163,7 +179,7 @@ void voiceStrip(App& a) {
     {   // what is listened to (issue #267): the whole span or one 25 kHz channel, the timeslot, the carrier
         bool ch = !gListen.pushed;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Listen to");
+        ImGui::TextDisabled(tr("Listen to"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(190 * gUi);
         const char* lm[2] = {"the whole span", "this channel only (25 kHz)"};
@@ -171,8 +187,8 @@ void voiceStrip(App& a) {
             for (int i = 0; i < 2; i++) if (ImGui::Selectable(lm[i], gListen.mode == i)) { gListen.mode = i; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This channel only: only the carrier at the dial frequency is decoded. The same call sent by other sites in the span\n"
-                                                      "is not heard again, and a capture is decoded much faster, so less speech is lost between captures.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("This channel only: only the carrier at the dial frequency is decoded. The same call sent by other sites in the span\n"
+                                                      "is not heard again, and a capture is decoded much faster, so less speech is lost between captures."));
         flowNext(8 * gUi);
         ImGui::SetNextItemWidth(110 * gUi);
         const char* ts[5] = {"any timeslot", "timeslot 1", "timeslot 2", "timeslot 3", "timeslot 4"};
@@ -180,21 +196,21 @@ void voiceStrip(App& a) {
             for (int i = 0; i < 5; i++) if (ImGui::Selectable(ts[i], gListen.tn == i)) { gListen.tn = i; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any: the first timeslot with clear voice is followed. A number: only that timeslot is played.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Any: the first timeslot with clear voice is followed. A number: only that timeslot is played."));
         flowNext(8 * gUi);
         ImGui::SetNextItemWidth(170 * gUi);
         char cur[48];
         if (gListen.carrierHz > 0) snprintf(cur, sizeof cur, "%.4f MHz", gListen.carrierHz / 1e6); else snprintf(cur, sizeof cur, "strongest carrier");
         if (ImGui::BeginCombo("##tetracar", cur)) {
-            if (ImGui::Selectable("strongest carrier", gListen.carrierHz <= 0)) { gListen.carrierHz = 0; ch = true; }
+            if (ImGui::Selectable(tr("strongest carrier"), gListen.carrierHz <= 0)) { gListen.carrierHz = 0; ch = true; }
             for (const auto& c : t.cells) {
                 char b[96]; snprintf(b, sizeof b, "%.4f MHz%s", c.freqHz / 1e6, c.encryption() ? "  (encryption)" : "");
                 if (ImGui::Selectable(b, std::fabs(gListen.carrierHz - c.freqHz) < 1e3)) { gListen.carrierHz = c.freqHz; ch = true; }
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Strongest: the strongest carrier with clear voice is followed. A carrier: only its voice is played.");
-        if (playHz > 0) { flowNext(8 * gUi); ImGui::TextDisabled("playing %.4f MHz, timeslot %d", playHz / 1e6, a.engine.tetra().voiceTimeslot()); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Strongest: the strongest carrier with clear voice is followed. A carrier: only its voice is played."));
+        if (playHz > 0) { flowNext(8 * gUi); ImGui::TextDisabled(tr("playing %.4f MHz, timeslot %d"), playHz / 1e6, a.engine.tetra().voiceTimeslot()); }
         flowEnd();
         if (ch) {
             a.engine.tetra().setSingleCarrier(gListen.mode == 1);
@@ -204,9 +220,9 @@ void voiceStrip(App& a) {
         }
     }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Voice");
+    ImGui::TextDisabled(tr("Voice"));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Install helper##tetra")) ImGui::OpenPopup("tetrahelper");
+    if (ImGui::SmallButton(tr("Install helper##tetra"))) ImGui::OpenPopup("tetrahelper");
     if (ImGui::BeginPopup("tetrahelper")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
         appcodec::codecInstallHelper("tetra");
@@ -227,7 +243,7 @@ void voiceStrip(App& a) {
     }
     ImGui::TextUnformatted(gVoice.status().c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled("(clear calls only; %s / %s)", dect2::tetra::voiceVerdictText(dect2::tetra::VoiceVerdict::EncryptedNotDecoded),
+    ImGui::TextDisabled(tr("(clear calls only; %s / %s)"), dect2::tetra::voiceVerdictText(dect2::tetra::VoiceVerdict::EncryptedNotDecoded),
                         dect2::tetra::voiceVerdictText(dect2::tetra::VoiceVerdict::StateUnknownNotDecoded));
 }
 
@@ -239,17 +255,17 @@ void slotPanel(App& a) {
     static const char* modes[] = {"first clear voice", "slot 1", "slot 2", "slot 3", "slot 4", "talkgroup", "ISSI"};
     int cur = a.tetraSlotMode == 1 ? a.tetraSlotNum + 0 : a.tetraSlotMode == 2 ? 5 : a.tetraSlotMode == 3 ? 6 : 0;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Carriers");
+    ImGui::TextUnformatted(tr("Carriers"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::BeginCombo("##tetrasingle", a.tetraSingle ? "Single carrier" : "Search span")) {
-        if (ImGui::Selectable("Search span", !a.tetraSingle)) a.tetraSingle = 0;
-        if (ImGui::Selectable("Single carrier", a.tetraSingle != 0)) a.tetraSingle = 1;
+        if (ImGui::Selectable(tr("Search span"), !a.tetraSingle)) a.tetraSingle = 0;
+        if (ImGui::Selectable(tr("Single carrier"), a.tetraSingle != 0)) a.tetraSingle = 1;
         ImGui::EndCombo();
     }
     {   bool pu = a.tetraPlayUnknown != 0;
         ImGui::SameLine(0, 14 * gUi);
-        if (ImGui::Checkbox("Play calls of unknown state", &pu)) a.tetraPlayUnknown = pu ? 1 : 0;
+        if (ImGui::Checkbox(tr("Play calls of unknown state"), &pu)) a.tetraPlayUnknown = pu ? 1 : 0;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "When OnAir SDR joins a call after its set-up, nothing says whether it is encrypted. Off (default): such calls are muted. On: they are played when no encrypted signalling is seen in the capture; an encrypted one then sounds like noise. Nothing is decrypted either way.");
     }
     ImGui::SameLine();
@@ -266,7 +282,7 @@ void slotPanel(App& a) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "72 % is the flat part of a radio's decimation filter. Raise it on a wide capture whose edges are flat too. The wider the capture (Advanced: Custom bandwidth and sample rate), the more carriers are listed and decoded.");
     }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Listen to");
+    ImGui::TextUnformatted(tr("Listen to"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(150 * gUi);
     if (ImGui::BeginCombo("##tetraslot", modes[cur])) {
@@ -282,10 +298,10 @@ void slotPanel(App& a) {
         ImGui::SetNextItemWidth(110 * gUi);
         ImGui::InputInt("##tetraid", &a.tetraSlotId, 0, 0);
         if (a.tetraSlotId < 0) a.tetraSlotId = 0;
-        if (a.tetraSlotId == 0) { ImGui::SameLine(); ImGui::TextDisabled("enter the id"); }
+        if (a.tetraSlotId == 0) { ImGui::SameLine(); ImGui::TextDisabled(tr("enter the id")); }
     }
     if (a.tetraSlotMode >= 2)
-        ImGui::TextDisabled("Talkgroup and ISSI come from the set-up of calls that are not encrypted; encrypted calls show none. They stay on this computer.");
+        ImGui::TextDisabled(tr("Talkgroup and ISSI come from the set-up of calls that are not encrypted; encrypted calls show none. They stay on this computer."));
     if (!live(a)) return;
     // the strongest recently heard cell with a main carrier shows its four slots
     const dect2::TetraCell* best = nullptr;
@@ -302,7 +318,7 @@ void slotPanel(App& a) {
         if (k.issi) { snprintf(ids + strlen(ids), sizeof ids - strlen(ids), " ISSI %u", k.issi); const std::string nm = tetranames::nameOf(dect2::TetraIdKind::Issi, k.issi, best->mcc, best->mnc); if (!nm.empty()) snprintf(ids + strlen(ids), sizeof ids - strlen(ids), " %s", nm.c_str()); }
         const bool enc = k.state == T::SlotState::Encrypted || k.state == T::SlotState::Unknown;
         if (enc) ImGui::PushStyleColor(ImGuiCol_Text, pal::warnAmber());
-        ImGui::Text("slot %d: %s%s, last heard %s%s", i + 1, T::slotStateText(k.state), ids, heard,
+        ImGui::Text(tr("slot %d: %s%s, last heard %s%s"), i + 1, T::slotStateText(k.state), ids, heard,
                     (a.tetraSlotMode == 1 && a.tetraSlotNum == i + 1) ? "  <- listening" : "");
         if (enc) ImGui::PopStyleColor();
     }
@@ -368,10 +384,10 @@ void makePlan(const App& a) {
 
 void helpButton() {
     if (ImGui::SmallButton("?##tetrahelp")) ImGui::OpenPopup("##tetrahelppop");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What this mode reads, and what it never does");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("What this mode reads, and what it never does"));
     if (ImGui::BeginPopup("##tetrahelppop")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32);
-        ImGui::TextUnformatted(kHelp);
+        ImGui::TextUnformatted(tr(kHelp));
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
@@ -379,7 +395,7 @@ void helpButton() {
 
 void scanBar(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Span");
+    ImGui::TextDisabled(tr("Span"));
     flowNext(16 * gUi);
     static const char* spans[] = {"390 - 395 MHz (emergency services)", "410 - 430 MHz", "450 - 470 MHz", "Custom", "380 - 400 MHz (whole range)"};
     // as wide as its longest choice (plus the arrow) while the line has room: "...(emergency services)" was cut at 220 px
@@ -390,19 +406,19 @@ void scanBar(App& a) {
     if (S.span == 3) {
         flowNext(10 * gUi);
         ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("##tlo", &S.lo, 0, 0, "%.3f");
-        ImGui::SameLine(); ImGui::TextDisabled("to"); ImGui::SameLine();
+        ImGui::SameLine(); ImGui::TextDisabled(tr("to")); ImGui::SameLine();
         ImGui::SetNextItemWidth(80 * gUi); ImGui::InputDouble("MHz##thi", &S.hi, 0, 0, "%.3f");
     }
     flowNext(10 * gUi);
     if (!S.scanning) {
         if (runningButton(a, tr("Scan"), true)) { makePlan(a); S.step = 0; S.stepAt = 0; S.scanning = !S.plan.empty(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step the radio over the span; every TETRA carrier in each step is listed with its network information. Receive only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step the radio over the span; every TETRA carrier in each step is listed with its network information. Receive only."));
     } else {
-        if (ImGui::SmallButton("Stop scan")) S.scanning = false;
+        if (ImGui::SmallButton(tr("Stop scan"))) S.scanning = false;
         ImGui::SameLine(); ImGui::TextDisabled("%zu / %zu", S.step + 1, S.plan.size());
     }
     flowNext(10 * gUi);
-    if (ImGui::SmallButton("Clear##tclr")) { a.engine.tetra().clearCells(); S.sel = -1; }
+    if (ImGui::SmallButton(tr("Clear##tclr"))) { a.engine.tetra().clearCells(); S.sel = -1; }
     flowNext(10 * gUi);
     {
         static std::string note;
@@ -413,7 +429,7 @@ void scanBar(App& a) {
                    c.hasSysinfo ? airEncShort(c) : "", c.hasSysinfo ? (c.isMain ? "main" : "other") : "",
                    resexp::num(c.levelDb, 0), resexp::num(c.snrDb, 0)});
         resexp::saveButton(t, "tetra", note, "svtetra");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowNext(4 * gUi);
     helpButton();
@@ -436,8 +452,8 @@ void cellTable(App& a) {
         ImGui::TableNextColumn();
         char l[64]; snprintf(l, sizeof l, "%.4f##t%zu", c.nominalHz / 1e6, i);
         if (ImGui::Selectable(l, S.sel == (int)i, ImGuiSelectableFlags_SpanAllColumns)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, colour code %d, offset %+.0f Hz, heard %s ago", netText(c).c_str(), c.colourCode, c.cfoHz, ago(c.lastWall).c_str());
-        ImGui::TableNextColumn(); { const std::string n = memoryNameAt(c.nominalHz); if (n.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(n.c_str()); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, colour code %d, offset %+.0f Hz, heard %s ago"), netText(c).c_str(), c.colourCode, c.cfoHz, ago(c.lastWall).c_str());
+        ImGui::TableNextColumn(); { const std::string n = memoryNameAt(c.nominalHz); if (n.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(tr(n.c_str())); }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(netText(c).c_str());
         ImGui::TableNextColumn(); if (c.la >= 0) ImGui::Text("%d", c.la); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); ImGui::Text("%d", c.colourCode);
@@ -455,31 +471,31 @@ void detail(App& a) {
     ImGui::PushTextWrapPos(0);
     struct Pop { ~Pop() { ImGui::PopTextWrapPos(); } } pop_;
     const dect2::TetraTelemetry& t = a.rx.tetra;
-    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled("select a carrier"); return; }
+    if (S.sel < 0 || S.sel >= (int)t.cells.size()) { ImGui::TextDisabled(tr("select a carrier")); return; }
     const auto& c = t.cells[(size_t)S.sel];
-    ImGui::Text("%.4f MHz, network %s, colour code %d, system code %d", c.nominalHz / 1e6, netText(c).c_str(), c.colourCode, c.systemCode);
+    ImGui::Text(tr("%.4f MHz, network %s, colour code %d, system code %d"), c.nominalHz / 1e6, netText(c).c_str(), c.colourCode, c.systemCode);
     static const char* share[] = {"continuous transmission", "carrier sharing", "MCCH sharing", "traffic carrier sharing"};
     static const char* load[] = {"unknown", "low", "medium", "high"};
-    ImGui::Text("%s, cell load %s, late entry %s, neighbour broadcast %s; last sync timeslot %d frame %d multiframe %d",
+    ImGui::Text(tr("%s, cell load %s, late entry %s, neighbour broadcast %s; last sync timeslot %d frame %d multiframe %d"),
                 share[c.sharingMode & 3], load[c.cellLoad & 3], c.lateEntry ? "yes" : "no", (c.nbrBroadcast & 2) ? "yes" : "no", c.tn, c.fn, c.mn);
-    ImGui::Text("level %.1f dBFS, SNR %.1f dB, offset %+.0f Hz; %llu sync bursts, %llu SYSINFO, %llu blocks good, %llu failed",
+    ImGui::Text(tr("level %.1f dBFS, SNR %.1f dB, offset %+.0f Hz; %llu sync bursts, %llu SYSINFO, %llu blocks good, %llu failed"),
                 c.levelDb, c.snrDb, c.cfoHz, (unsigned long long)c.bschOk, (unsigned long long)c.bnchOk, (unsigned long long)c.blocksOk, (unsigned long long)c.blocksBad);
     if (c.hasSysinfo) {
-        ImGui::Text("Location area %d; main carrier %d = %.4f MHz (band %d, offset %d)%s; uplink %s", c.la, c.mainCarrier, c.mainHz / 1e6, c.band, c.offset,
+        ImGui::Text(tr("Location area %d; main carrier %d = %.4f MHz (band %d, offset %d)%s; uplink %s"), c.la, c.mainCarrier, c.mainHz / 1e6, c.band, c.offset,
                     c.isMain ? ", this carrier" : "", c.uplinkHz > 0 ? (std::to_string(c.uplinkHz / 1e6).substr(0, 8) + " MHz").c_str() : "unknown");
-        ImGui::Text("secondary control channels %d, max terminal power level %d, access level min %d, access parameter %d, radio downlink timeout %d",
+        ImGui::Text(tr("secondary control channels %d, max terminal power level %d, access level min %d, access parameter %d, radio downlink timeout %d"),
                     c.numScch, c.msTxPwrMax, c.rxLevAccessMin, c.accessParam, c.dlTimeout);
-        ImGui::Text("services: %s", dect2::tetra::serviceText(c.bsService).c_str());
-        if (c.cckFlag) ImGui::Text("common cipher key identifier %d", c.hyperframeOrCck); else ImGui::Text("hyperframe %d", c.hyperframeOrCck);
-        if (c.secValid) ImGui::Text("security: authentication %s, class 1 %s, class 2 %s, class 3 %s", c.authRequired ? "required" : "not required",
+        ImGui::Text(tr("services: %s"), dect2::tetra::serviceText(c.bsService).c_str());
+        if (c.cckFlag) ImGui::Text(tr("common cipher key identifier %d"), c.hyperframeOrCck); else ImGui::Text(tr("hyperframe %d"), c.hyperframeOrCck);
+        if (c.secValid) ImGui::Text(tr("security: authentication %s, class 1 %s, class 2 %s, class 3 %s"), c.authRequired ? "required" : "not required",
                                     c.secClass1 ? "yes" : "no", c.secClass2 ? "yes" : "no", c.secClass3 ? "yes" : "no");
     }
     ImGui::Text(tr("Air-interface encryption: %s"), airEncShort(c));
     ImGui::Text(tr("%llu signalling PDUs with an encryption mode set (not decrypted); %llu blocks unreadable (CRC failed)"), (unsigned long long)c.encryptedPdus, (unsigned long long)c.blocksBad);
     std::string ts;
     for (int i = 0; i < 4; i++) { ts += "TS" + std::to_string(i + 1) + " " + dect2::tetra::dlUsageText(c.tsUsage[i]); if (i < 3) ts += ", "; }
-    ImGui::Text("timeslots: %s", ts.c_str());
-    if (!c.netTime.empty()) ImGui::Text("network time: %s", c.netTime.c_str());
+    ImGui::Text(tr("timeslots: %s"), ts.c_str());
+    if (!c.netTime.empty()) ImGui::Text(tr("network time: %s"), c.netTime.c_str());
     // TEDS (3.9): what the cell's extended services broadcast says, and the pi/8-D8PSK slots seen on this carrier
     if (c.tedsD8psk >= 0 || c.tedsQamMask >= 0 || c.p8Slots > 0) {
         std::string q;
@@ -501,19 +517,19 @@ void neighbourView(App& a) {
         char h[96]; snprintf(h, sizeof h, "%.4f MHz %s LA %d##n%.0f", c.nominalHz / 1e6, netText(c).c_str(), c.la, c.freqHz);
         if (!ImGui::TreeNode(h)) continue;
         for (const auto& n : c.neighbours) {
-            if (n.freqHz > 0) ImGui::BulletText("cell %d: carrier %d (%.4f MHz), LA %d%s", n.cellId, n.carrier, n.freqHz / 1e6, n.la, n.synced ? ", synchronised" : "");
-            else ImGui::BulletText("cell %d: carrier %d, LA %d", n.cellId, n.carrier, n.la);
+            if (n.freqHz > 0) ImGui::BulletText(tr("cell %d: carrier %d (%.4f MHz), LA %d%s"), n.cellId, n.carrier, n.freqHz / 1e6, n.la, n.synced ? ", synchronised" : "");
+            else ImGui::BulletText(tr("cell %d: carrier %d, LA %d"), n.cellId, n.carrier, n.la);
         }
-        if (c.neighbours.empty()) ImGui::TextDisabled("no neighbours listed");
+        if (c.neighbours.empty()) ImGui::TextDisabled(tr("no neighbours listed"));
         ImGui::TreePop();
     }
-    if (!any) ImGui::TextDisabled("no neighbour cell broadcast read yet (D-NWRK-BROADCAST on the main control channel)");
+    if (!any) ImGui::TextDisabled(tr("no neighbour cell broadcast read yet (D-NWRK-BROADCAST on the main control channel)"));
     ImGui::EndChild();
 }
 
 void carrierView(App& a) {
     const dect2::TetraTelemetry& t = a.rx.tetra;
-    if (t.carriers.empty()) { ImGui::TextDisabled("no carriers in the last block"); return; }
+    if (t.carriers.empty()) { ImGui::TextDisabled(tr("no carriers in the last block")); return; }
     for (const auto& c : t.carriers) {
         if (c.kind == 3) {   // TEDS QAM (3.9): identified from its sub-carriers, never decoded
             char ord[48] = "";
@@ -526,7 +542,7 @@ void carrierView(App& a) {
         std::string what = c.synced ? tr("TETRA synchronisation") : tr("no TETRA synchronisation in this block");
         if (c.kind == 1 && c.p8Slots > 0) what += std::string(", ") + tr("pi/8-D8PSK slots (TEDS)");
         else if (c.kind == 2) what = tr("pi/8-D8PSK carrier (TEDS), no TETRA synchronisation");
-        ImGui::BulletText("%.4f MHz, %.0f dB over the floor, %s", c.freqHz / 1e6, c.levelDb, what.c_str());
+        ImGui::BulletText(tr("%.4f MHz, %.0f dB over the floor, %s"), c.freqHz / 1e6, c.levelDb, what.c_str());
     }
 }
 
@@ -539,7 +555,7 @@ void messageView(App& a) {
         x.add({std::to_string(r.wallTime), r.fromIssi >= 0 ? std::to_string(r.fromIssi) : "", r.toAddr >= 0 ? std::to_string(r.toAddr) : "", r.kind, r.text,
                r.hasPos ? resexp::num(r.lat, 6) : "", r.hasPos ? resexp::num(r.lon, 6) : "", std::to_string(r.count), resexp::num(r.freqHz, 0)}, (double)r.wallTime);
     resexp::saveButton(x, "tetra_sds", note, "svtetrasds");
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     if (t.sds.empty()) { ImGui::TextDisabled("%s", tr("no clear messages heard")); return; }
     if (ImGui::BeginTable("##tsds", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Borders, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -558,7 +574,7 @@ void messageView(App& a) {
             gmtime_r(&tt, &tmv);
 #endif
             strftime(tb, sizeof tb, "%H:%M:%S", &tmv);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted(tb);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(tb));
             ImGui::TableNextColumn(); if (r.fromIssi >= 0) ImGui::TextUnformatted(tetranames::withName(dect2::TetraIdKind::Issi, (uint32_t)r.fromIssi).c_str()); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();   // the address is a terminal (ISSI) or a group (GSSI): a name of either is shown
             if (r.toAddr >= 0) { std::string nm = tetranames::nameOf(dect2::TetraIdKind::Issi, (uint32_t)r.toAddr); if (nm.empty()) nm = tetranames::nameOf(dect2::TetraIdKind::Gssi, (uint32_t)r.toAddr); ImGui::Text("%d%s%s", r.toAddr, nm.empty() ? "" : "  ", nm.c_str()); } else ImGui::TextDisabled("-");
@@ -661,7 +677,7 @@ void talkgroupView(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("One talkgroup number per line, for programming a scanner."));
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("Clear##tetratgc"))) { gTg.clear(); tgSave(); }
-    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+    if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     ImGui::TextDisabled("%zu %s", gTg.size(), tr("talkgroups"));
     if (!ImGui::BeginTable("##tetratg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -675,14 +691,14 @@ void talkgroupView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(tgTime(kv.second.first).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(tgTime(kv.second.last).c_str());
         ImGui::TableNextColumn(); ImGui::Text("%u", kv.second.count);
-        ImGui::TableNextColumn(); ImGui::Text("%.4f MHz, slot %d", kv.second.hz / 1e6, kv.second.slot);
+        ImGui::TableNextColumn(); ImGui::Text(tr("%.4f MHz, slot %d"), kv.second.hz / 1e6, kv.second.slot);
     }
     ImGui::EndTable();
 }
 
 void logView(App& a) {
     for (const auto& e : a.rx.tetra.events) ImGui::TextUnformatted(e.text.c_str());
-    if (a.rx.tetra.events.empty()) ImGui::TextDisabled("nothing yet");
+    if (a.rx.tetra.events.empty()) ImGui::TextDisabled(tr("nothing yet"));
 }
 
 void tick(App& a) {
@@ -716,7 +732,7 @@ void tick(App& a) {
 void tab(App& a) {
     scanBar(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the public information every TETRA base station broadcasts to all terminals (network code, location area, services, encryption advertised). Nothing is decrypted; no messages or identities are decoded. Clear (unencrypted) voice can be played only with a speech codec you install yourself; encrypted calls are never decoded.");
+    ImGui::TextDisabled(tr("Receive only: the public information every TETRA base station broadcasts to all terminals (network code, location area, services, encryption advertised). Nothing is decrypted; no messages or identities are decoded. Clear (unencrypted) voice can be played only with a speech codec you install yourself; encrypted calls are never decoded."));
     ImGui::PopTextWrapPos();
     voiceStrip(a);
     tetranames::speakingLine(a);
@@ -743,7 +759,7 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     for (const auto& c : a.rx.tetra.cells) ImGui::Text("%.4f %-10s %s", c.nominalHz / 1e6, netText(c).c_str(), c.airEnc() >= 2 ? "enc" : "");
-    if (a.rx.tetra.cells.empty()) ImGui::TextDisabled("none yet");
+    if (a.rx.tetra.cells.empty()) ImGui::TextDisabled(tr("none yet"));
 }
 
 void receiver(App& a) {
@@ -752,14 +768,14 @@ void receiver(App& a) {
     const dect2::TetraTelemetry& t = a.rx.tetra;
     voiceWhyRow(a, dect2::tetraWhy(t));
     ImGui::Text("%s", dect2::tetraSummary(t).c_str());
-    ImGui::Text("%llu blocks searched, %llu signalling blocks decoded, %llu failed", (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    ImGui::Text("input %.2f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    ImGui::TextDisabled("pi/4-DQPSK 18 ksym/s, 25 kHz channels; %.1f MHz of the band at a time: raise the sample rate and bandwidth (Advanced > Custom) or use Scan for a wider span", t.inputRate / 1e6 * a.tetraSearchPct / 100.0);
+    ImGui::Text(tr("%llu blocks searched, %llu signalling blocks decoded, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
+    ImGui::TextDisabled(tr("pi/4-DQPSK 18 ksym/s, 25 kHz channels; %.1f MHz of the band at a time: raise the sample rate and bandwidth (Advanced > Custom) or use Scan for a wider span"), t.inputRate / 1e6 * a.tetraSearchPct / 100.0);
 }
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine();
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::tetraSummary(a.rx.tetra).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
 
@@ -787,12 +803,21 @@ void synthOptions(App& a, bool& changed) {
         flowNext(10 * gUi);
         int n = sc.modeOpt[1] > 0 ? sc.modeOpt[1] : 12;
         ImGui::SetNextItemWidth(70 * gUi);
-        if (ImGui::InputInt("carriers##tetran", &n, 0, 0)) { sc.modeOpt[1] = std::max(1, n); changed = true; }
+        if (ImGui::InputInt(tr("carriers##tetran"), &n, 0, 0)) { sc.modeOpt[1] = std::max(1, n); changed = true; }
     }
     flowNext(14 * gUi); ImGui::TextDisabled("%s", "SNR"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##tsnr", &snr, 5, 45, "%.0f dB")) { sc.snrDb = snr; changed = true; }
     flowNext(); ImGui::TextDisabled("%s", "CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3); if (ImGui::SliderFloat("##tcfo", &cfo, -20, 20, "%.2f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
+}
+
+// the cell on the tuned frequency, else the strongest one (#1028); nothing until a cell was heard in the last 30 s
+void meters(const App& a, std::vector<ModeMeter>& out) {
+    const dect2::TetraTelemetry& t = a.rx.tetra;
+    float snr = t.snrDb;
+    for (const auto& c : t.cells) if (t.timeSec - c.lastSec < 30 && std::fabs(c.freqHz - a.freqMhz * 1e6) < 12.5e3) snr = c.snrDb;
+    out.push_back({"SNR  dB", "%.1f", snr, 0, 40, !t.dataValid || snr < -50 ? 0 : snr >= 15 ? 1 : snr >= 8 ? 2 : 3});
+    out.push_back({"LEVEL  dBFS", "%.1f", t.levelDb, -100, 0, 0});
 }
 
 } // namespace
@@ -809,6 +834,7 @@ const ModeUi kTetraUi = {
     .summary = summary,
     .synth = synthOptions,
     .tick = tick,
+    .meters = meters,
 };
 
 // #800: the program's end. gVoice (the user's codec plug-in) and gVoiceOut (a sound-card thread) are globals: left to the static destructors

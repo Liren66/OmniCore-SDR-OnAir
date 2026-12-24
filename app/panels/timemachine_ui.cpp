@@ -136,7 +136,7 @@ void timeMachineUi(App& a) {
     if (st.enabled) {
         char b[200];
         snprintf(b, sizeof b, tr("Reaches back %s using %d MB; %s in memory now (%.3f Msps)"), timeText(st.windowSeconds).c_str(), (int)(st.bytes / 1048576), timeText(st.filledSeconds).c_str(), st.storedRateHz / 1e6);
-        ImGui::TextDisabled("%s", b);
+        ImGui::TextDisabled("%s", tr(b));
         if (st.windowSeconds + 0.5 < S.seconds) ImGui::TextColored(pal::warnAmber(), "%s", tr("The memory limit shortens the window; raise it or keep fewer samples."));
     }
     ImGui::Separator();
@@ -171,7 +171,7 @@ void timeMachineUi(App& a) {
         if (ImGui::SmallButton(tr("Show recording"))) dect2::openUrl(st.lastPath.substr(0, st.lastPath.find_last_of("/\\")));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st.lastPath.c_str());
     }
-    if (!gMsg.empty() && !st.saving && st.error.empty() && st.lastPath.empty()) ImGui::TextDisabled("%s", gMsg.c_str());
+    if (!gMsg.empty() && !st.saving && st.error.empty() && st.lastPath.empty()) ImGui::TextDisabled("%s", tr(gMsg.c_str()));
     if (ImGui::SmallButton(tr("Record on decode..."))) a.triggerOpen = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Save the samples around any decode that matches a rule you set"));
     ImGui::PopTextWrapPos();

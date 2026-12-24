@@ -384,35 +384,35 @@ void drawEditor(App& a) {
     sd::Job& j = S.E;
     ImGui::SeparatorText(S.isNew ? "New job" : "Edit job");
     ImGui::SetNextItemWidth(260 * gUi);
-    ImGui::InputText("Name", S.name, sizeof S.name);
+    ImGui::InputText(tr("Name"), S.name, sizeof S.name);
     ImGui::SameLine();
-    ImGui::Checkbox("Enabled", &j.enabled);
+    ImGui::Checkbox(tr("Enabled"), &j.enabled);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::InputInt("Priority", &j.priority);
+    ImGui::InputInt(tr("Priority"), &j.priority);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "When two jobs overlap, the higher number wins; a higher priority job cuts a running one short");
 
     static const char* const kinds[] = {"Once", "Every", "Daily", "Weekly", "Cron-like", "Satellite pass"};
     int k = (int)j.when.kind;
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::Combo("When", &k, kinds, 6)) j.when.kind = (sd::Schedule::Kind)k;
+    if (ImGui::Combo(tr("When"), &k, kinds, 6)) j.when.kind = (sd::Schedule::Kind)k;
     ImGui::SameLine();
     switch (j.when.kind) {
     case sd::Schedule::Once:
         ImGui::SetNextItemWidth(170 * gUi);
-        ImGui::InputText("local time", S.onceText, sizeof S.onceText);
+        ImGui::InputText(tr("local time"), S.onceText, sizeof S.onceText);
         break;
     case sd::Schedule::Every: {
         int mins = (int)(j.when.everySec / 60);
         ImGui::SetNextItemWidth(110 * gUi);
-        if (ImGui::InputInt("minutes", &mins)) j.when.everySec = std::max(1, mins) * 60;
+        if (ImGui::InputInt(tr("minutes"), &mins)) j.when.everySec = std::max(1, mins) * 60;
         break;
     }
     case sd::Schedule::Daily: case sd::Schedule::Weekly:
         ImGui::SetNextItemWidth(70 * gUi); ImGui::InputInt("##h", &j.when.hour, 0, 0); ImGui::SameLine(); ImGui::TextUnformatted(":"); ImGui::SameLine();
         ImGui::SetNextItemWidth(70 * gUi); ImGui::InputInt("##m", &j.when.minute, 0, 0);
         j.when.hour = std::max(0, std::min(23, j.when.hour)); j.when.minute = std::max(0, std::min(59, j.when.minute));
-        ImGui::SameLine(); ImGui::TextDisabled("(your local time)");
+        ImGui::SameLine(); ImGui::TextDisabled(tr("(your local time)"));
         if (j.when.kind == sd::Schedule::Weekly) {
             static const char* const dn[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
             for (int d = 1; d <= 7; d++) {
@@ -425,7 +425,7 @@ void drawEditor(App& a) {
         break;
     case sd::Schedule::Cron:
         ImGui::SetNextItemWidth(200 * gUi);
-        ImGui::InputText("min hour day month weekday", S.cron, sizeof S.cron);
+        ImGui::InputText(tr("min hour day month weekday"), S.cron, sizeof S.cron);
         {
             sd::CronFields c; std::string err;
             if (!sd::parseCron(S.cron, c, err)) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", err.c_str()); }
@@ -433,34 +433,34 @@ void drawEditor(App& a) {
         break;
     case sd::Schedule::Pass: {
         ImGui::SetNextItemWidth(160 * gUi);
-        ImGui::InputText("satellite", S.sat, sizeof S.sat);
+        ImGui::InputText(tr("satellite"), S.sat, sizeof S.sat);
         std::string resolved;
         const bool ok = passesFindSat(S.sat, (double)nowUtc(), &resolved) != nullptr;
         ImGui::SameLine();
         if (ok) ImGui::TextDisabled("= %s", resolved.c_str()); else ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", "not in the satellite data (open Passes and update the elements)");
         float el = (float)j.when.minElevationDeg;
         ImGui::SetNextItemWidth(160 * gUi);
-        if (ImGui::SliderFloat("above (deg)", &el, 0, 80, "%.0f")) j.when.minElevationDeg = el;
+        if (ImGui::SliderFloat(tr("above (deg)"), &el, 0, 80, "%.0f")) j.when.minElevationDeg = el;
         ImGui::SameLine();
         ImGui::SetNextItemWidth(100 * gUi);
-        ImGui::InputInt("start early (s)", &j.when.leadSec);
+        ImGui::InputInt(tr("start early (s)"), &j.when.leadSec);
         j.when.leadSec = std::max(0, std::min(600, j.when.leadSec));
         break;
     }
     }
     if (j.when.kind != sd::Schedule::Pass) {
         ImGui::SetNextItemWidth(110 * gUi);
-        ImGui::InputInt("for (minutes)", &S.durMin);
+        ImGui::InputInt(tr("for (minutes)"), &S.durMin);
         S.durMin = std::max(0, std::min(24 * 60, S.durMin));
     } else ImGui::TextDisabled("%s", "A pass is recorded from the rise to the set.");
 
-    ImGui::SeparatorText("What it does");
+    ImGui::SeparatorText(tr("What it does"));
     ImGui::SetNextItemWidth(150 * gUi);
-    ImGui::InputDouble("Frequency (MHz, 0 = as it is)", &S.freqMhz, 0, 0, "%.6f");
+    ImGui::InputDouble(tr("Frequency (MHz, 0 = as it is)"), &S.freqMhz, 0, 0, "%.6f");
     const std::string mlabel = j.action.mode.empty() ? "(mode as it is)" : modeNameOf(j.action.mode);
     ImGui::SetNextItemWidth(240 * gUi);
-    if (ImGui::BeginCombo("Mode", mlabel.c_str())) {
-        if (ImGui::Selectable("(mode as it is)", j.action.mode.empty())) j.action.mode.clear();
+    if (ImGui::BeginCombo(tr("Mode"), mlabel.c_str())) {
+        if (ImGui::Selectable(tr("(mode as it is)"), j.action.mode.empty())) j.action.mode.clear();
         const char* q = modeSearchBox();
         for (int i = 0; i < kNumModes; i++) {
             if (q && *q && !modeMatches(kModes[i], q)) continue;
@@ -472,8 +472,8 @@ void drawEditor(App& a) {
     {
         const std::string rl = j.action.radio.empty() ? "(radio in use)" : j.action.radio;
         ImGui::SetNextItemWidth(240 * gUi);
-        if (ImGui::BeginCombo("Radio", rl.c_str())) {
-            if (ImGui::Selectable("(radio in use)", j.action.radio.empty())) j.action.radio.clear();
+        if (ImGui::BeginCombo(tr("Radio"), rl.c_str())) {
+            if (ImGui::Selectable(tr("(radio in use)"), j.action.radio.empty())) j.action.radio.clear();
             for (const DeviceInfo& d : a.devices) if (ImGui::Selectable(d.name.c_str(), d.name == j.action.radio)) j.action.radio = d.name;
             ImGui::EndCombo();
         }
@@ -481,12 +481,12 @@ void drawEditor(App& a) {
     ImGui::SameLine();
     float g = (float)j.action.gainDb;
     ImGui::SetNextItemWidth(150 * gUi);
-    if (ImGui::InputFloat("Gain (dB, -1 = as it is)", &g, 0, 0, "%.0f")) j.action.gainDb = g;
-    ImGui::Checkbox("Record audio", &j.action.recordAudio);
-    ImGui::SameLine(); ImGui::Checkbox("Record IQ", &j.action.recordIq);
-    ImGui::SameLine(); ImGui::Checkbox("Save the receiver log", &j.action.recordLog);
+    if (ImGui::InputFloat(tr("Gain (dB, -1 = as it is)"), &g, 0, 0, "%.0f")) j.action.gainDb = g;
+    ImGui::Checkbox(tr("Record audio"), &j.action.recordAudio);
+    ImGui::SameLine(); ImGui::Checkbox(tr("Record IQ"), &j.action.recordIq);
+    ImGui::SameLine(); ImGui::Checkbox(tr("Save the receiver log"), &j.action.recordLog);
     ImGui::SetNextItemWidth(380 * gUi);
-    ImGui::InputText("File name", S.pattern, sizeof S.pattern);
+    ImGui::InputText(tr("File name"), S.pattern, sizeof S.pattern);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Leave empty for {date}_{time}_{mode}_{freq}. Tokens: {date} {time} {datetime} {yyyy} {mm} {dd} {HH} {MM} {SS} {utcdate} {utctime} {mode} {freq} {freq_khz} {job} {sat} {n:3}. A / makes a sub-folder.");
     {
         const std::string bad = sd::validateName(S.pattern);
@@ -496,18 +496,18 @@ void drawEditor(App& a) {
         else ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", bad.c_str());
     }
     ImGui::SetNextItemWidth(380 * gUi);
-    ImGui::InputText("Folder (empty = recordings)", S.folder, sizeof S.folder);
+    ImGui::InputText(tr("Folder (empty = recordings)"), S.folder, sizeof S.folder);
 
-    ImGui::SeparatorText("If it was missed (the program was closed or the computer asleep)");
+    ImGui::SeparatorText(tr("If it was missed (the program was closed or the computer asleep)"));
     int mp = j.missed == sd::Missed::RunLate ? 1 : 0;
     ImGui::SetNextItemWidth(220 * gUi);
     if (ImGui::Combo("##missed", &mp, "Skip it, note it in the history\0Run it late\0")) j.missed = mp ? sd::Missed::RunLate : sd::Missed::Skip;
-    if (j.missed == sd::Missed::RunLate) { ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi); ImGui::InputInt("only within (min)", &S.graceMin); }
+    if (j.missed == sd::Missed::RunLate) { ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi); ImGui::InputInt(tr("only within (min)"), &S.graceMin); }
 
     if (!S.msg.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", S.msg.c_str());
-    if (ImGui::Button("Save job")) commitEdit(a);
+    if (ImGui::Button(tr("Save job"))) commitEdit(a);
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) S.editing = false;
+    if (ImGui::Button(tr("Cancel"))) S.editing = false;
 }
 
 void drawJobs(App& a) {
@@ -516,23 +516,23 @@ void drawJobs(App& a) {
         S.nextAt = now;
         for (const sd::Job& j : S.sc.jobs) S.nextCache[j.id] = j.enabled ? S.sc.nextRunOf(j, now, S.host) : -1;
     }
-    if (ImGui::Button("New job")) beginEdit(nullptr);
+    if (ImGui::Button(tr("New job"))) beginEdit(nullptr);
     ImGui::SameLine();
     if (S.sc.active()) {
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "Running: %s until %s", S.sc.activeJobId().c_str(), localText(S.sc.activeEnd(), true).c_str());
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), tr("Running: %s until %s"), S.sc.activeJobId().c_str(), localText(S.sc.activeEnd(), true).c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Stop now")) { S.sc.stopActive(now, S.host); save(); }
+        if (ImGui::SmallButton(tr("Stop now"))) { S.sc.stopActive(now, S.host); save(); }
     } else ImGui::TextDisabled("%s", "Idle");
-    if (S.sc.queued()) { ImGui::SameLine(); ImGui::TextDisabled("(%d waiting)", (int)S.sc.queued()); }
+    if (S.sc.queued()) { ImGui::SameLine(); ImGui::TextDisabled(tr("(%d waiting)"), (int)S.sc.queued()); }
     if (!S.sc.lastWarning().empty()) ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", S.sc.lastWarning().c_str());
     if (S.sc.jobs.empty()) { ImGui::TextDisabled("%s", "No jobs yet. A job tunes the radio, records for a while, then puts everything back."); return; }
     if (ImGui::BeginTable("##jobs", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX)) {
-        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("When");
-        ImGui::TableSetupColumn("Next run");
-        ImGui::TableSetupColumn("Does");
-        ImGui::TableSetupColumn("Pri", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(tr("On"), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("When"));
+        ImGui::TableSetupColumn(tr("Next run"));
+        ImGui::TableSetupColumn(tr("Does"));
+        ImGui::TableSetupColumn(tr("Pri"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableHeadersRow();
         int del = -1;
@@ -548,7 +548,7 @@ void drawJobs(App& a) {
             ImGui::TextUnformatted(sd::describe(j.when).c_str());
             ImGui::TableSetColumnIndex(3);
             const auto nc = S.nextCache.find(j.id);
-            if (!j.enabled) ImGui::TextDisabled("off");
+            if (!j.enabled) ImGui::TextDisabled(tr("off"));
             else if (nc == S.nextCache.end()) ImGui::TextDisabled("...");
             else if (nc->second < 0) ImGui::TextDisabled("%s", j.when.kind == sd::Schedule::Pass ? "no pass soon" : "never");
             else ImGui::TextUnformatted(localText(nc->second).c_str());
@@ -561,16 +561,16 @@ void drawJobs(App& a) {
                 if (j.action.recordIq) d += "IQ ";
                 if (j.action.recordLog) d += "log ";
                 if (j.when.kind != sd::Schedule::Pass) d += "for " + std::to_string(j.durationSec / 60) + " min";
-                ImGui::TextUnformatted(d.c_str());
+                ImGui::TextUnformatted(tr(d.c_str()));
             }
             ImGui::TableSetColumnIndex(5);
             ImGui::Text("%d", j.priority);
             ImGui::TableSetColumnIndex(6);
-            if (ImGui::SmallButton("Run now")) { if (!S.sc.runNow(j.id, now, S.host)) S.msg = "another job with the same or higher priority is running"; else S.msg.clear(); save(); }
+            if (ImGui::SmallButton(tr("Run now"))) { if (!S.sc.runNow(j.id, now, S.host)) S.msg = "another job with the same or higher priority is running"; else S.msg.clear(); save(); }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Edit")) beginEdit(&j);
+            if (ImGui::SmallButton(tr("Edit"))) beginEdit(&j);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Delete")) del = (int)i;
+            if (ImGui::SmallButton(tr("Delete"))) del = (int)i;
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -584,7 +584,7 @@ void drawUpcoming() {
     if (now - S.upcomingAt >= 30) { S.upcomingAt = now; S.upcoming = S.sc.upcoming(now, 24 * 3600, S.host); }
     if (S.upcoming.empty()) { ImGui::TextDisabled("%s", "Nothing is planned for the next 24 hours."); return; }
     if (ImGui::BeginTable("##up", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
-        ImGui::TableSetupColumn("Starts"); ImGui::TableSetupColumn("Ends"); ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Note");
+        ImGui::TableSetupColumn(tr("Starts")); ImGui::TableSetupColumn(tr("Ends")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Note"));
         ImGui::TableHeadersRow();
         for (const sd::PlannedRun& r : S.upcoming) {
             std::string nm = r.jobId;
@@ -593,10 +593,10 @@ void drawUpcoming() {
             ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(localText(r.start).c_str());
             ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(localText(r.end).c_str());
             ImGui::TableSetColumnIndex(2);
-            if (r.state == sd::PlannedRun::Dropped) ImGui::TextDisabled("%s", nm.c_str()); else ImGui::TextUnformatted(nm.c_str());
+            if (r.state == sd::PlannedRun::Dropped) ImGui::TextDisabled("%s", tr(nm.c_str())); else ImGui::TextUnformatted(tr(nm.c_str()));
             ImGui::TableSetColumnIndex(3);
             const char* st = r.state == sd::PlannedRun::Delayed ? "starts later: another job first" : r.state == sd::PlannedRun::Shortened ? "cut short by a higher priority job" : r.state == sd::PlannedRun::Dropped ? "will not run: overlap" : "";
-            ImGui::TextUnformatted(st);
+            ImGui::TextUnformatted(tr(st));
         }
         ImGui::EndTable();
     }
@@ -604,10 +604,10 @@ void drawUpcoming() {
 
 void drawHistory() {
     if (S.sc.history.empty()) { ImGui::TextDisabled("%s", "No runs yet."); return; }
-    if (ImGui::SmallButton("Clear history")) { S.sc.history.clear(); S.histSeen = 0; save(); return; }
+    if (ImGui::SmallButton(tr("Clear history"))) { S.sc.history.clear(); S.histSeen = 0; save(); return; }
     if (ImGui::BeginTable("##hist", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, 200 * gUi))) {
-        ImGui::TableSetupColumn("When"); ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Result");
-        ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Size"); ImGui::TableSetupColumn("Files / error", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
+        ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         for (size_t n = S.sc.history.size(); n-- > 0;) {
@@ -623,7 +623,7 @@ void drawHistory() {
             if (!r.error.empty()) ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", r.error.c_str());
             for (const sd::FileResult& f : r.files) {
                 ImGui::TextUnformatted(f.path.c_str());
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %s (click to open the folder)", f.kind.c_str(), sizeText(f.bytes).c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %s (click to open the folder)"), f.kind.c_str(), sizeText(f.bytes).c_str());
                 if (ImGui::IsItemClicked()) dect2::openUrl(f.path.substr(0, f.path.find_last_of("/\\")));
             }
             ImGui::PopID();
@@ -635,13 +635,13 @@ void drawHistory() {
 void drawSettings() {
     sd::Settings& st = S.sc.settings;
     bool ch = false;
-    ch |= ImGui::Checkbox("A job that overlaps another waits its turn (otherwise it is skipped)", &st.conflict.queue);
+    ch |= ImGui::Checkbox(tr("A job that overlaps another waits its turn (otherwise it is skipped)"), &st.conflict.queue);
     ImGui::SetNextItemWidth(100 * gUi);
     int wait = st.conflict.maxDelaySec / 60;
-    if (ImGui::InputInt("longest wait (min)", &wait)) { st.conflict.maxDelaySec = std::max(0, wait) * 60; ch = true; }
+    if (ImGui::InputInt(tr("longest wait (min)"), &wait)) { st.conflict.maxDelaySec = std::max(0, wait) * 60; ch = true; }
     ImGui::SetNextItemWidth(100 * gUi);
     float gb = (float)(st.minFreeBytes / 1e9);
-    if (ImGui::InputFloat("stop recording when less than this much disk is free (GB)", &gb, 0, 0, "%.1f")) { st.minFreeBytes = (int64_t)(std::max(0.f, gb) * 1e9); ch = true; }
+    if (ImGui::InputFloat(tr("stop recording when less than this much disk is free (GB)"), &gb, 0, 0, "%.1f")) { st.minFreeBytes = (int64_t)(std::max(0.f, gb) * 1e9); ch = true; }
     if (ch) save();
 }
 
@@ -706,26 +706,26 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
         }
     }
     if (!SV.have) { ImGui::TextDisabled("%s", "Reading the server's jobs..."); return; }
-    if (ImGui::Button("New job")) beginEdit(nullptr);
+    if (ImGui::Button(tr("New job"))) beginEdit(nullptr);
     ImGui::SameLine();
     if (!SV.active.empty()) {
         std::string nm = SV.active;
         for (const sd::Job& j : SV.jobs) if (j.id == SV.active) nm = j.name;
-        ImGui::TextColored(pal::badRed(), "Running on the server: %s until %s", nm.c_str(), localText(SV.activeEnd, true).c_str());
+        ImGui::TextColored(pal::badRed(), tr("Running on the server: %s until %s"), nm.c_str(), localText(SV.activeEnd, true).c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Stop now")) rc.jobPost("stop", "{}");
+        if (ImGui::SmallButton(tr("Stop now"))) rc.jobPost("stop", "{}");
     } else ImGui::TextDisabled("%s", "Idle");
-    if (SV.queued) { ImGui::SameLine(); ImGui::TextDisabled("(%d waiting)", SV.queued); }
+    if (SV.queued) { ImGui::SameLine(); ImGui::TextDisabled(tr("(%d waiting)"), SV.queued); }
     if (!SV.warn.empty()) ImGui::TextColored(pal::warnAmber(), "%s", SV.warn.c_str());
     const std::string m = rc.jobMessage();
     if (!m.empty()) ImGui::TextColored(pal::warnAmber(), "%s", m.c_str());
     if (!SV.shown.empty()) ImGui::TextColored(pal::okGreen(), "%s", SV.shown.c_str());
     if (SV.jobs.empty()) ImGui::TextDisabled("%s", "No jobs on the server yet. They run there with this app shut: the server tunes, decodes and records, then puts the radio back.");
     else if (ImGui::BeginTable("##srvjobs", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX)) {
-        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("When");
-        ImGui::TableSetupColumn("Next run");
+        ImGui::TableSetupColumn(tr("On"), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("When"));
+        ImGui::TableSetupColumn(tr("Next run"));
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < SV.jobs.size(); i++) {
@@ -742,25 +742,25 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
             ImGui::TableSetColumnIndex(3);
             int64_t next = -1;
             for (const sd::PlannedRun& r : SV.up) if (r.jobId == j.id && r.state != sd::PlannedRun::Dropped) { next = r.start; break; }
-            if (!j.enabled) ImGui::TextDisabled("off");
+            if (!j.enabled) ImGui::TextDisabled(tr("off"));
             else if (next < 0) ImGui::TextDisabled("%s", "not in the next 24 h");
             else ImGui::TextUnformatted(localText(next).c_str());
             ImGui::TableSetColumnIndex(4);
-            if (ImGui::SmallButton("Run now")) rc.jobPost("run", idBody(j.id));
+            if (ImGui::SmallButton(tr("Run now"))) rc.jobPost("run", idBody(j.id));
             ImGui::SameLine();
-            if (ImGui::SmallButton("Edit")) beginEdit(&j);
+            if (ImGui::SmallButton(tr("Edit"))) beginEdit(&j);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Delete")) rc.jobPost("delete", idBody(j.id));
+            if (ImGui::SmallButton(tr("Delete"))) rc.jobPost("delete", idBody(j.id));
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
     if (!typo::collapsingHeader("History on the server", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (SV.hist.empty()) { ImGui::TextDisabled("%s", "No runs yet."); return; }
-    if (ImGui::SmallButton("Clear history##srv")) rc.jobPost("clear", "{}");
+    if (ImGui::SmallButton(tr("Clear history##srv"))) rc.jobPost("clear", "{}");
     if (ImGui::BeginTable("##srvhist", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, 200 * gUi))) {
-        ImGui::TableSetupColumn("When"); ImGui::TableSetupColumn("Job", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Result");
-        ImGui::TableSetupColumn("Size"); ImGui::TableSetupColumn("Files on the server / error", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
+        ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files on the server / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         for (size_t n = SV.hist.size(); n-- > 0;) {
@@ -777,11 +777,11 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
                 const sd::FileResult& fr = r.files[f];
                 ImGui::PushID((int)f);
                 if (fr.kind == "results") {
-                    if (ImGui::SmallButton("Show results")) rc.jobPost("result", "{\"file\":\"" + dect2::jsonEscape(fr.path) + "\"}");
+                    if (ImGui::SmallButton(tr("Show results"))) rc.jobPost("result", "{\"file\":\"" + dect2::jsonEscape(fr.path) + "\"}");
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Shows on the mode's screens what this run had decoded when it ended (pick the job's mode first)");
                 } else {
                     ImGui::TextUnformatted(fileName(fr.path).c_str());
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s, %s, on the server: %s", fr.kind.c_str(), sizeText(fr.bytes).c_str(), fr.path.c_str());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s, %s, on the server: %s"), fr.kind.c_str(), sizeText(fr.bytes).c_str(), fr.path.c_str());
                 }
                 ImGui::PopID();
             }
@@ -798,11 +798,11 @@ void schedulerWindow(App& a) {
     const auto rc = a.engine.remote();
     if (!rc) S.onServer = false;
     if (rc) {   // connected to an OnAir server: its own jobs, which run with this app shut
-        ImGui::TextUnformatted("Jobs run on:");
+        ImGui::TextUnformatted(tr("Jobs run on:"));
         ImGui::SameLine();
-        if (ImGui::RadioButton("This computer", !S.onServer)) { S.onServer = false; S.editing = false; }
+        if (ImGui::RadioButton(tr("This computer"), !S.onServer)) { S.onServer = false; S.editing = false; }
         ImGui::SameLine();
-        if (ImGui::RadioButton("The OnAir server", S.onServer)) { S.onServer = true; S.editing = false; }
+        if (ImGui::RadioButton(tr("The OnAir server"), S.onServer)) { S.onServer = true; S.editing = false; }
     }
     if (rc) rc->watchJobs(S.onServer);
     if (rc && a.engine.startEpoch() != SV.epoch) {   // a new connection, maybe to another server: its jobs, never the last server's ids

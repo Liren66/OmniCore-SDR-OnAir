@@ -9,6 +9,7 @@
 #include "dect2/engine/quality.h"
 #include "dect2/net/remote_api.h"
 #include "dect2/source/gain.h"
+#include "dect2/source/radio_settings.h"
 #include "dect2/tetra/tetra_voice_codec.h"
 #include "server_config.h"
 #include "server_jobs.h"
@@ -63,6 +64,8 @@ public:
     bool setSampleRateHz(double hz, std::string& err) override;
     bool setCaptureBandwidthHz(double hz, std::string& err) override;
     bool setGainDb(double db, std::string& err) override;
+    std::string radioJson() override;   // the radio's own settings (#1021), kept in the settings file: radio.<key>=<value> for every radio, radio@<name>.<key> for one
+    bool setRadio(const std::map<std::string, std::string>& changes, std::string& err) override;
     std::string indexHtml() override;
     bool spectrumBinary(int bins, uint64_t& seq, std::string& frame) override;
     // Waterfall zoom: the part of the capture zoom times narrower than the whole, centred on centreHz (moved inside the capture), as the
@@ -195,6 +198,9 @@ private:
     void refreshDevices(bool force);        // under mu_
     void saveState();                       // under mu_: into cfg_, marks it for writing
     int effectiveDemod() const;
+    dect2::RadioValues radioValues(const dect2::DeviceInfo& d) const;
+    void applyRadio(const dect2::DeviceInfo& d, dect2::TuneSettings& t) const;
+    uint64_t radioSeq_ = 1;   // counts the changes of the radio's settings and of the radio itself
     dect2::TuneSettings buildTune(const dect2::DeviceInfo& d) const;
 };
 

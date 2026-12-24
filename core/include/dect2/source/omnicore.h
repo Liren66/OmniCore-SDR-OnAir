@@ -1,5 +1,6 @@
 // What the OmniCoreSDR driver (core/src/source/source_omnicore.cpp) reports of a radio while it receives, for the interface.
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace dect2 {
@@ -13,6 +14,10 @@ struct OmniCoreStatus {
     // measured (it does not while its state machine is not receiving)
     bool valid[2] = {false, false};
     double rssiDb[2] = {0, 0};
+    bool overclockCapable = false; // firmware reported overclock_122m=1 (max_sample_rate > 61.44 Msps)
+    bool overclockActive = false;  // current sample rate > 61.44 Msps (wideband 56 MHz analog BBF active)
+    uint32_t analogBwHz = 0;       // applied RX analog filter bandwidth (Hz; 56 MHz baseline during overclock)
+    uint32_t usbIqBits = 12;       // active USB IQ wire width (12 or 8)
     std::string note;          // why there is no reading, in plain words; empty otherwise
 };
 

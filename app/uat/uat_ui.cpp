@@ -32,8 +32,8 @@ bool live(const App& a) { return a.rx.standard == 84; }
 std::string rawFile();   // below: the raw messages file of today
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     if (d.has("uatLat")) S.refLat = d.getD("uatLat", S.refLat);
     if (d.has("uatLon")) S.refLon = d.getD("uatLon", S.refLon);
@@ -67,9 +67,9 @@ void tuner(App& a, bool&) {
 
 void aircraftTable(const dect2::UatTelemetry& t) {
     if (ImGui::BeginTable("##uata", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, 0))) {
-        ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("Alt ft");
-        ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Hdg"); ImGui::TableSetupColumn("Range");
-        ImGui::TableSetupColumn("Src"); ImGui::TableSetupColumn("Age");
+        ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Alt ft"));
+        ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Hdg")); ImGui::TableSetupColumn(tr("Range"));
+        ImGui::TableSetupColumn(tr("Src")); ImGui::TableSetupColumn(tr("Age"));
         ImGui::TableHeadersRow();
         for (const auto& ac : t.aircraft) {
             ImGui::TableNextRow();
@@ -183,7 +183,7 @@ void tab(App& a) {
                 dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + std::max(1.f, k.dLon * sx), y0 + std::max(1.f, k.dLat * sy)), lev[k.value & 7]);
             }
             ImGui::Dummy(ImVec2(w, h));
-            ImGui::TextDisabled("%s: %.2f to %.2f, %s: %.2f to %.2f (%s)", tr("latitude"), laMin, laMax, tr("longitude"), loMin > 180 ? loMin - 360 : loMin, loMax > 180 ? loMax - 360 : loMax, tr("levels 2 to 7, last 15 minutes"));
+            ImGui::TextDisabled(tr("%s: %.2f to %.2f, %s: %.2f to %.2f (%s)"), tr("latitude"), laMin, laMax, tr("longitude"), loMin > 180 ? loMin - 360 : loMin, loMax > 180 ? loMax - 360 : loMax, tr("levels 2 to 7, last 15 minutes"));
         }
         ImGui::EndTabItem();
     }
@@ -230,7 +230,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void synth(App& a, bool& changed) {
     int n = a.tune.synth.modeOpt[0] > 0 ? a.tune.synth.modeOpt[0] : 4;
-    if (ImGui::SliderInt("Aircraft", &n, 1, 12)) { a.tune.synth.modeOpt[0] = n; changed = true; }
+    if (ImGui::SliderInt(tr("Aircraft"), &n, 1, 12)) { a.tune.synth.modeOpt[0] = n; changed = true; }
 }
 
 } // namespace

@@ -24,10 +24,10 @@ State S;
 bool live(const App& a) { return a.rx.standard == 87; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string clock(int64_t sec) {
@@ -40,7 +40,7 @@ std::string clock(int64_t sec) {
 std::string key(const dect2::WmbusDevice& d) { return d.mfr + " " + d.id; }
 
 void stats(const dect2::WmbusTelemetry& t) {
-    ImGui::TextDisabled("%llu frames, %llu CRC failures, %llu encrypted, %llu syncs, %llu false syncs",
+    ImGui::TextDisabled(tr("%llu frames, %llu CRC failures, %llu encrypted, %llu syncs, %llu false syncs"),
                         (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.encryptedFrames,
                         (unsigned long long)t.syncs, (unsigned long long)t.falseSync);
 }
@@ -64,7 +64,7 @@ void metersView(App& a) {
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d.id.c_str()); ImGui::PopFont();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(d.type.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::wmbus::phyName((dect2::wmbus::Phy)d.phy));
-            ImGui::TableNextColumn(); ImGui::Text("%llux, %s", (unsigned long long)d.count, clock(d.lastSeen).c_str());
+            ImGui::TableNextColumn(); ImGui::Text(tr("%llux, %s"), (unsigned long long)d.count, clock(d.lastSeen).c_str());
             ImGui::TableNextColumn();
             if (d.encrypted) ImGui::TextColored(pal::warnAmber(), "%s", tr("encrypted payload"));
             else ImGui::TextUnformatted(d.last.c_str());
@@ -227,20 +227,20 @@ void pushFilters(App& a) { a.engine.wmbus().setPhyMask(kPhys[phyFilter()].mask);
 void tick(App& a) { pushFilters(a); }
 
 void decoder(App& a, bool&) {
-    ImGui::TextDisabled("MODE"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("MODE")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##wmbphy", kPhys[phyFilter()].name)) {
         for (int i = 0; i < kNumPhys; i++) if (ImGui::Selectable(kPhys[i].name, i == phyFilter())) { phyFilter() = i; plat::prefs().setI("wmbusPhyFilter", i); pushFilters(a); }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("List the meters and frames of one mode only. Every channel is still searched (N1 needs the 169 MHz plan).");
-    ImGui::TextDisabled("MAKER"); ImGui::SameLine(0, 5 * gUi);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("List the meters and frames of one mode only. Every channel is still searched (N1 needs the 169 MHz plan)."));
+    ImGui::TextDisabled(tr("MAKER")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##wmbmfr", kMfrs[mfrFilter()].name)) {
         for (int i = 0; i < kNumMfrs; i++) if (ImGui::Selectable(kMfrs[i].name, i == mfrFilter())) { mfrFilter() = i; plat::prefs().setI("wmbusMfrFilter", i); pushFilters(a); }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("List the meters of one manufacturer only (the code in the frame header), in every mode.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("List the meters of one manufacturer only (the code in the frame header), in every mode."));
 }
 
 void synth(App&, bool&) {

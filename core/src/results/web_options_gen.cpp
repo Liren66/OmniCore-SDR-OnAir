@@ -64,6 +64,7 @@
 #include "dect2/ism/ism_rx.h"
 #include "dect2/lrfhss/lrfhss_rx.h"
 #include "dect2/m17/m17_rx.h"
+#include "dect2/mac/mac_rx.h"
 #include "dect2/marine/marine_rx.h"
 #include "dect2/mesh/mesh_rx.h"
 #include "dect2/meteor/meteor_rx.h"
@@ -147,7 +148,7 @@ static bool set_8(Engine& e, const std::string& n, double v) {
     if (n == "setLossless") { call(r, &Rx<decltype(r)>::setLossless, v); return true; }
     return false;
 }
-static const char kOpt_9[] = R"JSON([{"n":"setDeinterlace","k":"int","l":"Deinterlace","h":"0 weave (default), 1 bob","t":"s"},{"n":"setNoiseReduction","k":"int","l":"Noise Reduction","h":"temporal noise reduction of the picture: -1 automatic (default; by the video S/N), 0 off, 1 light, 2 medium, 3 strong","t":"s"},{"n":"setBlackSetup","k":"int","l":"Black Setup","h":"-1 by system (7.5 IRE in M), 0 none, 1 7.5 IRE","t":"s"},{"n":"setChromaDelayNs","k":"num","l":"Chroma Delay Ns","h":"< 0: what the standard says (170 ns)","t":"s"},{"n":"setColour","k":"bool","l":"Colour","t":"a"},{"n":"setComb3d","k":"bool","l":"Comb3d","t":"a"},{"n":"setSaturation","k":"num","l":"Saturation","h":"1 = as sent","t":"a"},{"n":"setHue","k":"num","l":"Hue","h":"NTSC tint","t":"a"},{"n":"setChannelWidth","k":"int","l":"Channel Width","h":"6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)","u":"MHz","t":"a"},{"n":"setSoundSystem","k":"int","l":"Sound System","h":"0 automatic (NICAM-728 or A2 when there, else the FM sound), 1 the FM / AM sound carrier only","t":"a"},{"n":"setSoundGate","k":"bool","l":"Sound Gate","h":"FM sound: the noise gate mutes the sound between words (off by default; the click suppressor always runs)","t":"a"},{"n":"setSoundPll","k":"bool","l":"Sound Pll","h":"FM sound: a phase-locked loop demodulates instead of the discriminator, for weak signals (off by default)","t":"a"},{"n":"setDualSound","k":"int","l":"Dual Sound","h":"two-language NICAM or A2: 0 the first channel (sound A), 1 the second (sound B)","t":"a"},{"n":"setDetector","k":"int","l":"Detector","h":"0 automatic (synchronous when the carrier is locked), 1 envelope detector only","t":"a"},{"n":"setModulation","k":"int","l":"Modulation","t":"a"},{"n":"setFmEmphasis","k":"int","l":"Fm Emphasis","t":"a"},{"n":"setFmSound","k":"int","l":"Fm Sound","t":"a"}])JSON";
+static const char kOpt_9[] = R"JSON([{"n":"setDeinterlace","k":"int","l":"Deinterlace","h":"0 weave (default), 1 bob","t":"s"},{"n":"setNoiseReduction","k":"int","l":"Noise Reduction","h":"temporal noise reduction of the picture: -1 automatic (default; by the video S/N), 0 off, 1 light, 2 medium, 3 strong","t":"s"},{"n":"setBlackSetup","k":"int","l":"Black Setup","h":"-1 by system (7.5 IRE in M), 0 none, 1 7.5 IRE","t":"s"},{"n":"setChromaDelayNs","k":"num","l":"Chroma Delay Ns","h":"< 0: what the standard says (170 ns)","t":"s"},{"n":"setColour","k":"bool","l":"Colour","t":"a"},{"n":"setComb3d","k":"bool","l":"Comb3d","t":"a"},{"n":"setPalPlus","k":"bool","l":"Pal Plus","h":"put a PALplus picture together: 16:9, all 576 lines (on by default); off: its letterbox, as an ordinary set shows it","t":"a"},{"n":"setSaturation","k":"num","l":"Saturation","h":"1 = as sent","t":"a"},{"n":"setHue","k":"num","l":"Hue","h":"NTSC tint","t":"a"},{"n":"setChannelWidth","k":"int","l":"Channel Width","h":"6, 7 or 8 (default 8): the channel the user tuned; only matters for the carrier offset of 5.5 MHz sound (B/G)","u":"MHz","t":"a"},{"n":"setSoundSystem","k":"int","l":"Sound System","h":"0 automatic (NICAM-728 or A2 when there, else the FM sound), 1 the FM / AM sound carrier only","t":"a"},{"n":"setSoundGate","k":"bool","l":"Sound Gate","h":"FM sound: the noise gate mutes the sound between words (off by default; the click suppressor always runs)","t":"a"},{"n":"setSoundPll","k":"bool","l":"Sound Pll","h":"FM sound: a phase-locked loop demodulates instead of the discriminator, for weak signals (off by default)","t":"a"},{"n":"setDualSound","k":"int","l":"Dual Sound","h":"two-language NICAM or A2: 0 the first channel (sound A), 1 the second (sound B)","t":"a"},{"n":"setDetector","k":"int","l":"Detector","h":"0 automatic (synchronous when the carrier is locked), 1 envelope detector only","t":"a"},{"n":"setModulation","k":"int","l":"Modulation","t":"a"},{"n":"setFmEmphasis","k":"int","l":"Fm Emphasis","t":"a"},{"n":"setFmSound","k":"int","l":"Fm Sound","t":"a"}])JSON";
 static bool set_9(Engine& e, const std::string& n, double v) {
     auto& r = e.atv();
     if (n == "setDeinterlace") { call(r, &Rx<decltype(r)>::setDeinterlace, v); return true; }
@@ -156,6 +157,7 @@ static bool set_9(Engine& e, const std::string& n, double v) {
     if (n == "setChromaDelayNs") { call(r, &Rx<decltype(r)>::setChromaDelayNs, v); return true; }
     if (n == "setColour") { call(r, &Rx<decltype(r)>::setColour, v); return true; }
     if (n == "setComb3d") { call(r, &Rx<decltype(r)>::setComb3d, v); return true; }
+    if (n == "setPalPlus") { call(r, &Rx<decltype(r)>::setPalPlus, v); return true; }
     if (n == "setSaturation") { call(r, &Rx<decltype(r)>::setSaturation, v); return true; }
     if (n == "setHue") { call(r, &Rx<decltype(r)>::setHue, v); return true; }
     if (n == "setChannelWidth") { call(r, &Rx<decltype(r)>::setChannelWidth, v); return true; }
@@ -427,6 +429,12 @@ static bool set_47(Engine& e, const std::string& n, double v) {
     if (n == "setVoiceCarrier") { call(r, &Rx<decltype(r)>::setVoiceCarrier, v); return true; }
     if (n == "setSingleCarrier") { call(r, &Rx<decltype(r)>::setSingleCarrier, v); return true; }
     if (n == "setSearchBand") { call(r, &Rx<decltype(r)>::setSearchBand, v); return true; }
+    return false;
+}
+static const char kOpt_48[] = R"JSON([{"n":"setSound","k":"int","l":"Sound","h":"which of the channel's sounds is played (MacSound::id); -1: the TV programme's","t":"s"}])JSON";
+static bool set_48(Engine& e, const std::string& n, double v) {
+    auto& r = e.mac();
+    if (n == "setSound") { call(r, &Rx<decltype(r)>::setSound, v); return true; }
     return false;
 }
 static const char kOpt_49[] = R"JSON([{"n":"setFftSize","k":"int","l":"Fft Size","h":"1024 .. 16384, a power of two (default 4096); restarts the integration","t":"s"},{"n":"setIntegration","k":"num","l":"Integration","h":"1 .. 3600 s of samples (default 10)","t":"s"}])JSON";
@@ -1526,6 +1534,7 @@ const OptEntry kOpt[] = {
     {45, kOpt_45, set_45},
     {46, kOpt_46, set_46},
     {47, kOpt_47, set_47},
+    {48, kOpt_48, set_48},
     {49, kOpt_49, set_49},
     {50, kOpt_50, set_50},
     {51, kOpt_51, set_51},

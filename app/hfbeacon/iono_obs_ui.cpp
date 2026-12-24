@@ -82,8 +82,8 @@ void gridView(const io::HeardGrid& g, int64_t now) {
         const int row = (int)((m.y - p0.y) / (rowH + 2 * gUi)), h = (int)((m.x - p0.x - labW) / cell);
         const int b = io::kBands - 1 - row;
         if (b >= 0 && b < io::kBands && h >= 0 && h < 24) {
-            if (g.count[b][h]) ImGui::SetTooltip("%s %02d UTC: %d heard, best %+.0f dB", io::bandName(b), h, g.count[b][h], (double)g.bestSnr[b][h]);
-            else ImGui::SetTooltip("%s %02d UTC: nothing heard (or not listened to)", io::bandName(b), h);
+            if (g.count[b][h]) ImGui::SetTooltip(tr("%s %02d UTC: %d heard, best %+.0f dB"), io::bandName(b), h, g.count[b][h], (double)g.bestSnr[b][h]);
+            else ImGui::SetTooltip(tr("%s %02d UTC: nothing heard (or not listened to)"), io::bandName(b), h);
         }
     }
 }
@@ -203,7 +203,7 @@ void view(App& a) {
     if (!G.note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", G.note.c_str()); }
 
     const std::vector<io::Obs> v = io::inWindow(G.obs, now, (io::Window)G.window);
-    ImGui::Text("%zu receptions in the window, %zu in the log", v.size(), G.obs.size());
+    ImGui::Text(tr("%zu receptions in the window, %zu in the log"), v.size(), G.obs.size());
     ImGui::Spacing();
     ImGui::TextDisabled("%s", tr("Heard, per band and UTC hour (colour: best SNR)"));
     gridView(io::heardGrid(v), now);
@@ -224,7 +224,7 @@ void view(App& a) {
     const io::PredObs po = io::compare(v, mufAt, -1);
     ImGui::TextDisabled("%s", tr("MUF estimate per distance = the highest band with decodes there (an observation, not a model), and the model's MUF now"));
     if (ImGui::BeginTable("##iomuf", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("distance"); ImGui::TableSetupColumn("observed MUF"); ImGui::TableSetupColumn("model MUF now"); ImGui::TableSetupColumn("bands heard");
+        ImGui::TableSetupColumn(tr("distance")); ImGui::TableSetupColumn(tr("observed MUF")); ImGui::TableSetupColumn(tr("model MUF now")); ImGui::TableSetupColumn(tr("bands heard"));
         ImGui::TableHeadersRow();
         for (int d = 0; d < io::kDistBins; d++) {
             ImGui::TableNextRow();
@@ -260,7 +260,7 @@ void view(App& a) {
         }
         ImGui::EndTable();
     }
-    ImGui::TextDisabled("agree %d, disagree %d (all the window's receptions against the model for this hour, today's date and a default solar flux)", po.agree, po.disagree);
+    ImGui::TextDisabled(tr("agree %d, disagree %d (all the window's receptions against the model for this hour, today's date and a default solar flux)"), po.agree, po.disagree);
     (void)a;
     maybeSave();
 }

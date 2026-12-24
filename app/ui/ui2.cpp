@@ -108,6 +108,7 @@ static void receiveView(App& a, float bodyH, ImVec2 disp) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kRail);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));   // the section bars run from edge to edge; their rows are indented
     ImGui::BeginChild("##side", ImVec2(sideW, bodyH));
+    anim::fadeThisWindow();   // back from Transmit, Ham or Scan: the view comes up
     ImGui::PopStyleVar();
     sidebar(a);
     ImGui::EndChild();
@@ -117,6 +118,7 @@ static void receiveView(App& a, float bodyH, ImVec2 disp) {
     ImGui::SameLine(0, 0);
     // scrolls only when even the smallest panes do not fit (a 1366 x 768 screen at 150 %)
     ImGui::BeginChild("##content", ImVec2(0, bodyH));
+    anim::fadeThisWindow();
     const float gap = std::max(1.f, std::floor(4 * gUi));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
     if (ImGui::GetContentRegionAvail().x >= 820 * gUi) receiverBody(a, ImGui::GetContentRegionAvail().y);
@@ -137,6 +139,7 @@ static void receiveView(App& a, float bodyH, ImVec2 disp) {
 template <class F> static void wholeBody(const char* id, float bodyH, F&& draw) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * gUi, 6 * gUi));
     ImGui::BeginChild(id, ImVec2(0, bodyH), ImGuiChildFlags_AlwaysUseWindowPadding);
+    anim::fadeThisWindow();
     ImGui::PopStyleVar();
     draw();
     ImGui::EndChild();

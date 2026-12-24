@@ -27,8 +27,8 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.fmt = std::max(0, std::min(2, (int)plat::prefs().getI("dwFmt", 0)));
     // applied by the tick: the engine may not be running yet
 }
@@ -41,18 +41,18 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: Datawell Waverider wave buoys send their data to a shore receiver on HF. The 2FSK format (DWR-MkIII, DWR-G, WR-SG) is decoded from the "
+    ImGui::TextDisabled(tr("Receive only: Datawell Waverider wave buoys send their data to a shore receiver on HF. The 2FSK format (DWR-MkIII, DWR-G, WR-SG) is decoded from the "
                         "published Datawell reference manual: displacements, wave height and period, temperatures, position, directional spectrum. The 4FSK format (DWR4 with the "
                         "acoustic current meter) is not: its over-the-air coding is not public, so only the carrier, its tones and a few bit-stream measurements are shown. "
-                        "Know your local rules before receiving: the buoy channels sit near the 10 m amateur band (28.0 - 29.7 MHz).");
+                        "Know your local rules before receiving: the buoy channels sit near the 10 m amateur band (28.0 - 29.7 MHz)."));
     ImGui::PopTextWrapPos();
 }
 
@@ -70,9 +70,9 @@ void plotSpectrum(const dect2::DatawellTelemetry& t) {
     ImGui::Dummy(ImVec2(W, H));
     if (ImGui::IsItemHovered()) {
         const ImVec2 mp = ImGui::GetMousePos();
-        ImGui::SetTooltip("%+.0f Hz from the signal centre", ((mp.x - p0.x) / W - 0.5) * t.psdSpanHz);
+        ImGui::SetTooltip(tr("%+.0f Hz from the signal centre"), ((mp.x - p0.x) / W - 0.5) * t.psdSpanHz);
     }
-    ImGui::TextDisabled("%+.0f Hz", -t.psdSpanHz / 2); ImGui::SameLine(W / 2 - 25 * gUi); ImGui::TextDisabled("signal centre"); ImGui::SameLine(W - 60 * gUi); ImGui::TextDisabled("%+.0f Hz", t.psdSpanHz / 2);
+    ImGui::TextDisabled("%+.0f Hz", -t.psdSpanHz / 2); ImGui::SameLine(W / 2 - 25 * gUi); ImGui::TextDisabled(tr("signal centre")); ImGui::SameLine(W - 60 * gUi); ImGui::TextDisabled("%+.0f Hz", t.psdSpanHz / 2);
 }
 
 // the mean frequency of every symbol, in order: the tones show as 2 or 4 levels
@@ -91,35 +91,35 @@ void plotSymbols(const dect2::DatawellTelemetry& t) {
         dl->AddCircleFilled(ImVec2(x, y), 1.8f * gUi, IM_COL32(255, 210, 90, 255));
     }
     ImGui::Dummy(ImVec2(W, H));
-    ImGui::TextDisabled("mean tone of each symbol (Hz about the centre, +-%.0f Hz); %s tone levels expected", span / 2, t.format == "4MFSK" ? "four" : "two");
+    ImGui::TextDisabled(tr("mean tone of each symbol (Hz about the centre, +-%.0f Hz); %s tone levels expected"), span / 2, t.format == "4MFSK" ? "four" : "two");
 }
 
 void linkView(App& a) {
     receiveNote();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to look for a buoy FSK link"); return; }
     const dect2::DatawellTelemetry& t = a.rx.datawell;
-    if (ImGui::Button("Clear")) a.engine.datawell().clearResults();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget the bits and frames found so far");
+    if (ImGui::Button(tr("Clear"))) a.engine.datawell().clearResults();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget the bits and frames found so far"));
     ImGui::SameLine(0, 8 * gUi);
     ImGui::TextDisabled("%s", dect2::datawellSummary(t).c_str());
     plotSpectrum(t);
     ImGui::Spacing();
-    if (t.state == 0) { ImGui::TextDisabled("no FSK-like signal heard yet"); return; }
-    kvRow(a, "format guess", "%s%s (from the width at 90%% of the power: narrower than about 205 Hz is 2FSK, wider 4FSK; a guess, not an identification)", t.format.c_str(), t.formatForced ? ", set by hand" : "");
+    if (t.state == 0) { ImGui::TextDisabled(tr("no FSK-like signal heard yet")); return; }
+    kvRow(a, N_("format guess"), "%s%s (from the width at 90%% of the power: narrower than about 205 Hz is 2FSK, wider 4FSK; a guess, not an identification)", t.format.c_str(), t.formatForced ? ", set by hand" : "");
     kvRow(a, "centre", "%+.1f Hz from the tuned frequency%s%s", t.offsetHz, t.freqMhz > 0 ? ", " : "", t.freqMhz > 0 ? (std::to_string(t.freqMhz).substr(0, 9) + " MHz").c_str() : "");
-    if (!t.channel.empty()) kvRow(a, "listed channel", "%s", t.channel.c_str());
-    kvRow(a, "width / level", "%.0f Hz (90%% of the power), %.1f dB in 100 Hz, peak %.1f dB over the floor", t.bwHz, t.snrDb, t.peakDb);
-    if (t.state < 2) { ImGui::TextDisabled("symbols not locked yet%s", t.format == "carrier / narrow tone" ? " (a steady carrier or a narrow tone is not FSK data)" : ""); return; }
+    if (!t.channel.empty()) kvRow(a, N_("listed channel"), "%s", t.channel.c_str());
+    kvRow(a, N_("width / level"), "%.0f Hz (90%% of the power), %.1f dB in 100 Hz, peak %.1f dB over the floor", t.bwHz, t.snrDb, t.peakDb);
+    if (t.state < 2) { ImGui::TextDisabled(tr("symbols not locked yet%s"), t.format == "carrier / narrow tone" ? " (a steady carrier or a narrow tone is not FSK data)" : ""); return; }
     kvRow(a, "symbol clock", "%.3f baud (the buoys send %.2f; %+.0f ppm), %llu symbols", t.baud, dect2::datawell::kBaud, t.clockPpm, (unsigned long long)t.symbols);
     kvRow(a, t.format == "4MFSK" ? "tone spacing" : "tone shift", "%.1f Hz measured (sigidwiki recordings: about %.0f Hz), symbol error %.2f of the spacing", t.stepHz, t.format == "4MFSK" ? dect2::datawell::kSpacing4Mfsk : dect2::datawell::kShift2Fsk, t.symErr);
     if (t.format == "2FSK") {
-        if (t.hxvLocked) kvRow(a, "HXV vectors", "%llu (%llu clean, %llu repaired by the parity code, %llu lost), %llu blocks%s", (unsigned long long)t.hxvVectors, (unsigned long long)t.hxvClean, (unsigned long long)t.hxvRepaired, (unsigned long long)t.hxvLost, (unsigned long long)t.hxvBlocks, t.hxvInverted ? ", tones inverted" : "");
+        if (t.hxvLocked) kvRow(a, N_("HXV vectors"), "%llu (%llu clean, %llu repaired by the parity code, %llu lost), %llu blocks%s", (unsigned long long)t.hxvVectors, (unsigned long long)t.hxvClean, (unsigned long long)t.hxvRepaired, (unsigned long long)t.hxvLost, (unsigned long long)t.hxvBlocks, t.hxvInverted ? ", tones inverted" : "");
         else kvRow(a, "HXV vectors", "looking for the 64-bit vector alignment (three clean vectors in a row, about 2.5 s of good signal)");
     }
     ImGui::Spacing();
     plotSymbols(t);
     ImGui::Spacing();
-    ImGui::TextDisabled("Bit stream (higher tone = 1; 4FSK: the tone number as two bits, natural binary: assumptions)");
+    ImGui::TextDisabled(tr("Bit stream (higher tone = 1; 4FSK: the tone number as two bits, natural binary: assumptions)"));
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.bits.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
@@ -127,29 +127,29 @@ void framesView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to look for frames"); return; }
     const dect2::DatawellTelemetry& t = a.rx.datawell;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("For the 4FSK (HVA) format, whose over-the-air coding is not public: frames are only cut when the bit stream repeats with a fixed period and a constant start pattern. "
-                        "The pattern, the period and the CRC attempt are measured from the bits, not from a specification. (The 2FSK HXV format is decoded on the Waves and Sea state tabs.)");
+    ImGui::TextDisabled(tr("For the 4FSK (HVA) format, whose over-the-air coding is not public: frames are only cut when the bit stream repeats with a fixed period and a constant start pattern. "
+                        "The pattern, the period and the CRC attempt are measured from the bits, not from a specification. (The 2FSK HXV format is decoded on the Waves and Sea state tabs.)"));
     ImGui::PopTextWrapPos();
     if (t.periodBits == 0) { ImGui::TextDisabled("%s", t.state < 2 ? "symbols are not locked" : "no repeating period found in the bits yet (needs a few thousand bits)"); return; }
-    kvRow(a, "period", "%d bits (%.2f s), %.0f standard deviations over chance", t.periodBits, t.periodSec, t.periodZ);
-    if (t.syncBits) kvRow(a, "start pattern", "%s (%d bits, constant in every frame found)", t.syncHex.c_str(), t.syncBits);
+    kvRow(a, N_("period"), "%d bits (%.2f s), %.0f standard deviations over chance", t.periodBits, t.periodSec, t.periodZ);
+    if (t.syncBits) kvRow(a, N_("start pattern"), "%s (%d bits, constant in every frame found)", t.syncHex.c_str(), t.syncBits);
     else kvRow(a, "start pattern", "none found: the frame boundary is unknown, so no frames are cut and no CRC is tried");
     if (!t.crcName.empty()) kvRow(a, "CRC attempt", "%s accepts %d of %d frames (%s bit order, %s polarity) - unverified", t.crcName.c_str(), t.crcPass, t.crcTotal, t.crcLsbFirst ? "LSB first" : "MSB first", t.crcInverted ? "inverted" : "as received");
     else if (t.syncBits) kvRow(a, "CRC attempt", "none of the 16 / 32 bit CRCs tried fits (CCITT, XMODEM, Kermit, X-25, ARC, Modbus and others)");
     kvRow(a, "frames", "%llu accepted, %llu not", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (const auto& f : t.frames) txt += clock(f.wall) + "\t" + f.hex + (f.crcOk ? "\tcrc-attempt-ok\n" : "\n");
         ImGui::SetClipboardText(txt.c_str());
     }
     if (!ImGui::BeginTable("##dwfr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("CRC attempt"); ImGui::TableSetupColumn("Frame (hex)", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("CRC attempt")); ImGui::TableSetupColumn(tr("Frame (hex)"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& f : t.frames) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(f.wall).c_str());
-        ImGui::TableNextColumn(); if (t.crcName.empty()) ImGui::TextDisabled("-"); else if (f.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextDisabled("fails");
+        ImGui::TableNextColumn(); if (t.crcName.empty()) ImGui::TextDisabled("-"); else if (f.crcOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextDisabled(tr("fails"));
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(f.hex.c_str()); ImGui::PopFont();
     }
     ImGui::EndTable();
@@ -177,49 +177,49 @@ void plotLines(const std::vector<dect2::DwDisp>& d, float H) {
         }
     }
     ImGui::Dummy(ImVec2(W, H));
-    ImGui::TextColored(ImVec4(1.f, 0.82f, 0.35f, 1), "heave"); ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextColored(ImVec4(0.43f, 0.75f, 0.94f, 1), "north"); ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextColored(ImVec4(0.6f, 0.86f, 0.6f, 1), "west"); ImGui::SameLine(0, 10 * gUi);
-    ImGui::TextDisabled("+-%d cm, one sample every 0.78 s (WR-SG: the two vertical samples are drawn as heave and north)", mx);
+    ImGui::TextColored(ImVec4(1.f, 0.82f, 0.35f, 1), tr("heave")); ImGui::SameLine(0, 10 * gUi);
+    ImGui::TextColored(ImVec4(0.43f, 0.75f, 0.94f, 1), tr("north")); ImGui::SameLine(0, 10 * gUi);
+    ImGui::TextColored(ImVec4(0.6f, 0.86f, 0.6f, 1), tr("west")); ImGui::SameLine(0, 10 * gUi);
+    ImGui::TextDisabled(tr("+-%d cm, one sample every 0.78 s (WR-SG: the two vertical samples are drawn as heave and north)"), mx);
 }
 
 void wavesView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to look for a buoy"); return; }
     const dect2::DatawellTelemetry& t = a.rx.datawell;
-    if (t.format != "2FSK") { ImGui::TextDisabled("Displacements are decoded for the 2FSK (HXV) format only. The 4FSK (HVA) over-the-air coding is not public: see the Frames and Notes tabs."); return; }
-    if (!t.hxvLocked || t.disp.empty()) { ImGui::TextDisabled("looking for the HXV vectors (about 2.5 s of good signal)"); return; }
+    if (t.format != "2FSK") { ImGui::TextDisabled(tr("Displacements are decoded for the 2FSK (HXV) format only. The 4FSK (HVA) over-the-air coding is not public: see the Frames and Notes tabs.")); return; }
+    if (!t.hxvLocked || t.disp.empty()) { ImGui::TextDisabled(tr("looking for the HXV vectors (about 2.5 s of good signal)")); return; }
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Heave, north and west displacements of the buoy: 12-bit sign-magnitude centimetres in 64-bit vectors at 1.28 Hz (Datawell DWR-MkIII reference manual, section 5.7.1.1). "
-                        "Vectors the parity code repaired are drawn too; a vector with three or more bit errors is dropped or, about half of the time, repaired to something wrong, so isolated spikes can be repairs.");
+    ImGui::TextDisabled(tr("Heave, north and west displacements of the buoy: 12-bit sign-magnitude centimetres in 64-bit vectors at 1.28 Hz (Datawell DWR-MkIII reference manual, section 5.7.1.1). "
+                        "Vectors the parity code repaired are drawn too; a vector with three or more bit errors is dropped or, about half of the time, repaired to something wrong, so isolated spikes can be repairs."));
     ImGui::PopTextWrapPos();
     const dect2::DwDisp& l = t.disp.back();
-    if (l.wrsg) ImGui::Text("last vector: vertical %d cm and %d cm (WR-SG: two vertical samples, no horizontal data)", l.h, l.n);
-    else ImGui::Text("last vector: heave %d cm, north %d cm, west %d cm", l.h, l.n, l.w);
+    if (l.wrsg) ImGui::Text(tr("last vector: vertical %d cm and %d cm (WR-SG: two vertical samples, no horizontal data)"), l.h, l.n);
+    else ImGui::Text(tr("last vector: heave %d cm, north %d cm, west %d cm"), l.h, l.n, l.w);
     plotLines(t.disp, 160.f * gUi);
 }
 
 void seaView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to look for a buoy"); return; }
     const dect2::DatawellTelemetry& t = a.rx.datawell;
-    if (t.format != "2FSK" || !t.hxvLocked) { ImGui::TextDisabled("Sea state numbers come with the 2FSK (HXV) format: one system word per 14 s block, 16 words (225 s) for a full set."); return; }
+    if (t.format != "2FSK" || !t.hxvLocked) { ImGui::TextDisabled(tr("Sea state numbers come with the 2FSK (HXV) format: one system word per 14 s block, 16 words (225 s) for a full set.")); return; }
     const dect2::DwSystem& s = t.sys;
     int got = 0;
     for (int i = 0; i < 16; i++) got += s.have[i] ? 1 : 0;
-    ImGui::TextDisabled("System file words %d of 16 received, spectrum points %d of 64 (the buoy repeats the set 8 times in 30 minutes).", got, t.specCount);
-    if (s.have[1]) kvRow(a, "wave height", "Hrms %.3f m, Hs %.2f m (4 Hrms)", s.hrms, s.hs);
-    if (s.have[2]) kvRow(a, "zero-crossing period", "Tz %.1f s", s.tz);
-    if (s.have[3]) kvRow(a, "peak density", "%.2f m^2/Hz", s.psdMax);
-    if (s.have[5]) kvRow(a, "water temperature", "%.2f C", s.tw);
-    if (s.have[4]) kvRow(a, "internal reference", "%.2f C (the buoy's own check: 25 C when healthy)", s.tr);
+    ImGui::TextDisabled(tr("System file words %d of 16 received, spectrum points %d of 64 (the buoy repeats the set 8 times in 30 minutes)."), got, t.specCount);
+    if (s.have[1]) kvRow(a, N_("wave height"), "Hrms %.3f m, Hs %.2f m (4 Hrms)", s.hrms, s.hs);
+    if (s.have[2]) kvRow(a, N_("zero-crossing period"), "Tz %.1f s", s.tz);
+    if (s.have[3]) kvRow(a, N_("peak density"), "%.2f m^2/Hz", s.psdMax);
+    if (s.have[5]) kvRow(a, N_("water temperature"), "%.2f C", s.tw);
+    if (s.have[4]) kvRow(a, N_("internal reference"), "%.2f C (the buoy's own check: 25 C when healthy)", s.tr);
     if (s.have[10] && s.have[11] && s.have[12] && s.have[13]) kvRow(a, "position", "%.5f %s, %.5f %s%s", std::fabs(s.lat), s.lat < 0 ? "S" : "N", std::fabs(s.lon), s.lon < 0 ? "W" : "E", s.have[0] && !s.gpsFix ? " (no current GPS fix)" : "");
-    if (s.have[6]) kvRow(a, "battery / life", "status %d, %d weeks of operational life left", s.battery & 7, s.tolWeeks);
-    if (s.have[0]) kvRow(a, "transmission", "number %d of 8, GPS module %s", s.tn, s.gpsModuleOk ? "ok" : "not ok");
-    if (s.have[14]) kvRow(a, "orientation", "%.1f deg", s.orientDeg);
-    if (s.have[15]) kvRow(a, "field inclination", "%.1f deg", s.inclDeg);
-    if (s.have[7]) kvRow(a, "accelerometer offset", "vertical %.3f m/s^2", s.av0);
+    if (s.have[6]) kvRow(a, N_("battery / life"), "status %d, %d weeks of operational life left", s.battery & 7, s.tolWeeks);
+    if (s.have[0]) kvRow(a, N_("transmission"), "number %d of 8, GPS module %s", s.tn, s.gpsModuleOk ? "ok" : "not ok");
+    if (s.have[14]) kvRow(a, N_("orientation"), "%.1f deg", s.orientDeg);
+    if (s.have[15]) kvRow(a, N_("field inclination"), "%.1f deg", s.inclDeg);
+    if (s.have[7]) kvRow(a, N_("accelerometer offset"), "vertical %.3f m/s^2", s.av0);
     ImGui::Spacing();
-    if (t.specCount == 0) { ImGui::TextDisabled("no spectrum points yet (a block carries 4 of the 64)"); return; }
-    if (ImGui::Button("Copy spectrum")) {
+    if (t.specCount == 0) { ImGui::TextDisabled(tr("no spectrum points yet (a block carries 4 of the 64)")); return; }
+    if (ImGui::Button(tr("Copy spectrum"))) {
         std::string txt = "f_Hz\tPSD_m2_per_Hz\trel_PSD\tdir_deg\tspread_deg\tm2\tn2\tK\n";
         for (int i = 0; i < 64; i++) if (t.spec[i].valid) { char b[200]; snprintf(b, sizeof b, "%.3f\t%.5f\t%.4f\t%.1f\t%.1f\t%.3f\t%.3f\t%.2f\n", t.spec[i].hz, t.spec[i].psd, t.spec[i].rpsd, t.spec[i].dirDeg, t.spec[i].spreadDeg, t.spec[i].m2, t.spec[i].n2, t.spec[i].k); txt += b; }
         ImGui::SetClipboardText(txt.c_str());
@@ -237,7 +237,7 @@ void seaView(App& a) {
         dl->AddRectFilled(ImVec2(x, p0.y + H * (1 - (float)v)), ImVec2(x + W / 64.f - 1, p0.y + H), IM_COL32(110, 190, 240, 255));
     }
     ImGui::Dummy(ImVec2(W, H));
-    ImGui::TextDisabled("power spectral density against frequency, 0.025 to 0.635 Hz (%s)", s.have[3] ? "m^2/Hz" : "relative: the peak density word has not arrived yet");
+    ImGui::TextDisabled(tr("power spectral density against frequency, 0.025 to 0.635 Hz (%s)"), s.have[3] ? "m^2/Hz" : "relative: the peak density word has not arrived yet");
     {
         static std::string xnote;
         resexp::Table x; x.cols = {"hz", "psd_m2_per_hz", "direction_deg", "spread_deg", "m2", "n2", "k", "relative_psd"};
@@ -248,12 +248,12 @@ void seaView(App& a) {
                    resexp::num(p.m2, 2), resexp::num(p.n2, 2), resexp::num(p.k, 2), resexp::num(p.rpsd, 4)});
         }
         resexp::saveButton(x, "datawell_waves", xnote, "dwx");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
     if (!ImGui::BeginTable("##dwsp", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("PSD m2/Hz"); ImGui::TableSetupColumn("Direction"); ImGui::TableSetupColumn("Spread"); ImGui::TableSetupColumn("m2");
-    ImGui::TableSetupColumn("n2"); ImGui::TableSetupColumn("K"); ImGui::TableSetupColumn("Relative", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("PSD m2/Hz"); ImGui::TableSetupColumn(tr("Direction")); ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn("m2");
+    ImGui::TableSetupColumn("n2"); ImGui::TableSetupColumn("K"); ImGui::TableSetupColumn(tr("Relative"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (int i = 0; i < 64; i++) {
         const dect2::DwSpec& p = t.spec[i];
@@ -273,23 +273,23 @@ void seaView(App& a) {
 
 void notesView() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextWrapped("Sources and what each part rests on:");
-    ImGui::BulletText("Channels, 2FSK and 4FSK: sigidwiki.com/wiki/Datawell_Buoy_HF_Link and its audio samples. Listed channels 25.5 - 35.5 MHz (45 MHz on request), received as USB, about 50 km range.");
-    ImGui::BulletText("81.92 symbols per second: 2FSK is 81.92 bit/s, 4FSK 163.84 bit/s (Datawell RX-C4 manual, specifications). Tone distances measured on the sigidwiki recordings: 2FSK about 129 Hz apart, 4FSK about 78 Hz apart.");
-    ImGui::BulletText("2FSK (HXV: DWR-MkIII, DWR-G, WR-SG): 64-bit vectors every 0.78 s: 16-bit cyclic word, heave, north and west in cm (12-bit sign-magnitude), 12 parity bits. 18 vectors make a block "
-                      "(sync word 0x7FFF, one system file word, 16 spectrum words), 16 blocks a full set. Datawell Waverider Reference Manual (DWR-MkIII), section 5.7; the RX-C4 manual's HXV examples checked the vectors.");
-    ImGui::BulletText("The parity code is not in the manual (it only says a Galois code table encodes 63 bits). It was found from the sigidwiki recording and the RX-C4 examples: BCH(63,51), generator 12471 octal, "
-                      "over the 63 bits of the vector without the least significant heave bit, repairing up to 2 bit errors. All 27 vectors checked agree. A finding, not a published fact.");
-    ImGui::BulletText("A buoy sending the other format than its receiver expects shows as a wrong-format signal: use the format choice in the tuning bar to force one.");
+    ImGui::TextWrapped(tr("Sources and what each part rests on:"));
+    ImGui::BulletText(tr("Channels, 2FSK and 4FSK: sigidwiki.com/wiki/Datawell_Buoy_HF_Link and its audio samples. Listed channels 25.5 - 35.5 MHz (45 MHz on request), received as USB, about 50 km range."));
+    ImGui::BulletText(tr("81.92 symbols per second: 2FSK is 81.92 bit/s, 4FSK 163.84 bit/s (Datawell RX-C4 manual, specifications). Tone distances measured on the sigidwiki recordings: 2FSK about 129 Hz apart, 4FSK about 78 Hz apart."));
+    ImGui::BulletText(tr("2FSK (HXV: DWR-MkIII, DWR-G, WR-SG): 64-bit vectors every 0.78 s: 16-bit cyclic word, heave, north and west in cm (12-bit sign-magnitude), 12 parity bits. 18 vectors make a block "
+                      "(sync word 0x7FFF, one system file word, 16 spectrum words), 16 blocks a full set. Datawell Waverider Reference Manual (DWR-MkIII), section 5.7; the RX-C4 manual's HXV examples checked the vectors."));
+    ImGui::BulletText(tr("The parity code is not in the manual (it only says a Galois code table encodes 63 bits). It was found from the sigidwiki recording and the RX-C4 examples: BCH(63,51), generator 12471 octal, "
+                      "over the 63 bits of the vector without the least significant heave bit, repairing up to 2 bit errors. All 27 vectors checked agree. A finding, not a published fact."));
+    ImGui::BulletText(tr("A buoy sending the other format than its receiver expects shows as a wrong-format signal: use the format choice in the tuning bar to force one."));
     ImGui::Spacing();
-    ImGui::TextWrapped("Not decoded: the 4FSK (HVA) format. Datawell's transmission protocol specification (DWTP) describes it only after the receiver's error correction (a BCH / Reed-Solomon concatenation "
-                       "that is not published). The sigidwiki 4FSK recording does show a repeating 128-bit frame (one vector per 0.78 s): that, and the bits themselves, is all that is shown, on the Frames tab.");
+    ImGui::TextWrapped(tr("Not decoded: the 4FSK (HVA) format. Datawell's transmission protocol specification (DWTP) describes it only after the receiver's error correction (a BCH / Reed-Solomon concatenation "
+                       "that is not published). The sigidwiki 4FSK recording does show a repeating 128-bit frame (one vector per 0.78 s): that, and the bits themselves, is all that is shown, on the Frames tab."));
     ImGui::Spacing();
-    ImGui::TextWrapped("Checked on the sigidwiki 2FSK recording (20 s: sync word, system word 4 = 25.0 C reference temperature, spectrum points, smooth displacements, every parity check clean) and on the "
-                       "29.525 MHz buoy recording (a WR-SG: vertical samples and the 0xAAA dummy decode, but the signal is noisy and vectors are lost). Everything else on synthetic signals built from the documented layout.");
+    ImGui::TextWrapped(tr("Checked on the sigidwiki 2FSK recording (20 s: sync word, system word 4 = 25.0 C reference temperature, spectrum points, smooth displacements, every parity check clean) and on the "
+                       "29.525 MHz buoy recording (a WR-SG: vertical samples and the 0xAAA dummy decode, but the signal is noisy and vectors are lost). Everything else on synthetic signals built from the documented layout."));
     ImGui::Spacing();
-    ImGui::TextWrapped("Legal note: receive only, nothing is transmitted. Datawell manuals say a transmit licence is needed in territorial waters and that 28.0 - 29.7 MHz is reserved for amateur radio; "
-                       "whether and how you may receive and keep this telemetry depends on your country.");
+    ImGui::TextWrapped(tr("Legal note: receive only, nothing is transmitted. Datawell manuals say a transmit licence is needed in territorial waters and that 28.0 - 29.7 MHz is reserved for amateur radio; "
+                       "whether and how you may receive and keep this telemetry depends on your country."));
     ImGui::PopTextWrapPos();
 }
 
@@ -299,11 +299,11 @@ void tab(App& a) {
 }
 
 void list(App& a) {
-    ImGui::TextDisabled("Listed buoy channels (click to tune)");
+    ImGui::TextDisabled(tr("Listed buoy channels (click to tune)"));
     int n = 0;
     const dect2::datawell::Channel* ch = dect2::datawell::channels(n);
     if (!ImGui::BeginTable("##dwch", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("MHz");
+    ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("MHz");
     for (int i = 0; i < n; i++) {
         ImGui::TableNextRow();
         ImGui::PushID(i);
@@ -341,7 +341,7 @@ void status(App& a) {
     lamp("Symbols", !on ? 0 : a.rx.datawell.state >= 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::datawellSummary(a.rx.datawell).c_str()); ImGui::PopFont();
 }
 
@@ -360,7 +360,7 @@ void tuner(App& a, bool& retune) {
     int n = 0;
     const dect2::datawell::Channel* ch = dect2::datawell::channels(n);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Channel");
+    ImGui::TextDisabled(tr("Channel"));
     ImGui::SameLine(0, 5 * gUi);
     std::string cur = dect2::datawell::channelNear(a.freqMhz, 1);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
@@ -368,10 +368,10 @@ void tuner(App& a, bool& retune) {
         for (int i = 0; i < n; i++) if (ImGui::Selectable(ch[i].name, cur == ch[i].name)) { tuneFreq(a, ch[i].mhz); retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Buoy channels listed on sigidwiki (the buoy's own channel is set by its owner: others are possible)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Buoy channels listed on sigidwiki (the buoy's own channel is set by its owner: others are possible)"));
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Format");
+    ImGui::TextDisabled(tr("Format"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     static const char* names[] = {"automatic", "2FSK (HXV)", "4MFSK (HVA)"};
@@ -379,7 +379,7 @@ void tuner(App& a, bool& retune) {
         for (int i = 0; i < 3; i++) if (ImGui::Selectable(names[i], S.fmt == i)) { S.fmt = i; plat::prefs().setI("dwFmt", i); plat::prefs().flush(); a.engine.datawell().setFormat(i); }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic tells 2FSK from 4MFSK by the width of the signal. Choose one when a buoy sends the other format than the one it should.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Automatic tells 2FSK from 4MFSK by the width of the signal. Choose one when a buoy sends the other format than the one it should."));
     flowEnd();
 }
 

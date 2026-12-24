@@ -27,6 +27,7 @@
 //   test_qa_sweep --hostile  every mode on broken input (zeros, clipped, NaN ...): no crash, no hang (qa_hostile.inc)
 //   test_qa_sweep --switch   one Engine, every mode in turn (start, 0.4 s, stop): no stale state, no hang, no thread or memory growth
 //   test_qa_sweep [--long] [--shard k/N] [--mode id[,id..]] [--seconds S] [--snr dB] [--out prefix] [--list] [--strict]
+#include "dect2/dsp/simd.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/dsp/gen_util.h"
 #include "dect2/engine/engine.h"
@@ -250,24 +251,55 @@ bool lockOf(const RxTelemetry& r) {
 }
 
 // ------------------------------------------------------------------ stage 1: the generator once, five files from it
-struct Resampler {   // streaming 4-point Lagrange: output n is input position n * step
+// n outputs of the 4-point Lagrange interpolator from consecutive inputs: output k is at input x[k] plus f0 + k d, with 0 <= f0 + k d < 1
+DECT2_SIMD_BODY void lagrangeRunBody(const float* x, int n, double f0, double d, float* out) {
+    for (int k = 0; k < n; k++) {
+        const float f = (float)(f0 + (double)k * d);
+        const float w0 = -f * (f - 1) * (f - 2) / 6, w1 = (f + 1) * (f - 1) * (f - 2) / 2, w2 = -(f + 1) * f * (f - 2) / 2, w3 = (f + 1) * f * (f - 1) / 6;
+        out[2 * k] = x[2 * k - 2] * w0 + x[2 * k] * w1 + x[2 * k + 2] * w2 + x[2 * k + 4] * w3;
+        out[2 * k + 1] = x[2 * k - 1] * w0 + x[2 * k + 1] * w1 + x[2 * k + 3] * w2 + x[2 * k + 5] * w3;
+    }
+}
+DECT2_AVX2_DISPATCH(void, lagrangeRun, (const float* x, int n, double f0, double d, float* out), (x, n, f0, d, out))
+
+// The clock error of the pos / neg files, a few parts in 10^5: output n is input position n * step. With a step this close to 1 the outputs take
+// the inputs one after the other for thousands of samples, until the fraction wraps, and such a run vectorises.
+struct Resampler {
     double step = 1, pos = 1;
     std::vector<cf32> in;
     void push(const cf32* x, size_t n, std::vector<cf32>& out) {
         in.insert(in.end(), x, x + n);
-        out.reserve(out.size() + (size_t)((double)in.size() / step) + 4);
         while (pos + 2 < (double)in.size()) {
             const size_t i0 = (size_t)pos;
-            const float f = (float)(pos - i0);
-            const cf32 a = in[i0 - 1], b = in[i0], c = in[i0 + 1], d = in[i0 + 2];
-            const float w0 = -f * (f - 1) * (f - 2) / 6, w1 = (f + 1) * (f - 1) * (f - 2) / 2, w2 = -(f + 1) * f * (f - 2) / 2, w3 = (f + 1) * f * (f - 1) / 6;
-            out.push_back(a * w0 + b * w1 + c * w2 + d * w3);
-            pos += step;
+            const double f = pos - (double)i0, d = step - 1;
+            size_t run = std::min<size_t>(4096, in.size() - 2 - i0);   // the last one reads in[i0 + run + 1]
+            if (d > 0) run = std::min(run, (size_t)std::max(1.0, std::ceil((1 - f) / d) - 1));
+            else if (d < 0) run = std::min(run, (size_t)std::max(1.0, std::ceil(f / -d)));
+            const size_t o = out.size();
+            out.resize(o + run);
+            lagrangeRun(reinterpret_cast<const float*>(&in[i0]), (int)run, f, d, reinterpret_cast<float*>(&out[o]));
+            pos += step * (double)run;
         }
         const size_t drop = (size_t)pos > 2 ? (size_t)pos - 2 : 0;
         if (drop > 0) { in.erase(in.begin(), in.begin() + (long)drop); pos -= (double)drop; }
     }
 };
+
+// n floats times g to int16, halves away from zero as lround does (what the truncation leaves of a float in this range is exact); returns
+// whether one was clipped
+DECT2_SIMD_BODY int toInt16Body(const float* s, size_t n, float g, int16_t* o) {
+    int over = 0;
+    for (size_t i = 0; i < n; i++) {
+        const float x = s[i] * g * 32767.f;
+        over |= std::fabs(x) > 32767.f;
+        const float c = x > 32767.f ? 32767.f : x < -32767.f ? -32767.f : x;
+        const int t = (int)c;
+        const float r = c - (float)t;
+        o[i] = (int16_t)(t + (r >= 0.5f) - (r <= -0.5f));
+    }
+    return over;
+}
+DECT2_AVX2_DISPATCH(int, toInt16, (const float* s, size_t n, float g, int16_t* o), (s, n, g, o))
 
 struct Writer {
     FILE* f = nullptr;
@@ -277,20 +309,8 @@ struct Writer {
     void put(const std::vector<cf32>& v) {
         if (!f) return;   // a condition that is not written (--cpu: clean and noise only)
         buf.resize(v.size() * 2);
-        // round half away from zero as lround, in a loop the compiler vectorises (8 to 12 % of the sweep's CPU one by one, perf run 49873354121): what
-        // the truncation leaves of a float in this range is exact
-        const float* s = reinterpret_cast<const float*>(v.data());
-        int16_t* o = buf.data();
-        int over = 0;
-        for (size_t i = 0; i < 2 * v.size(); i++) {
-            const float x = s[i] * gain * 32767.f;
-            over |= std::fabs(x) > 32767.f;
-            const float c = x > 32767.f ? 32767.f : x < -32767.f ? -32767.f : x;
-            const int t = (int)c;
-            const float r = c - (float)t;
-            o[i] = (int16_t)(t + (r >= 0.5f) - (r <= -0.5f));
-        }
-        if (over) for (size_t i = 0; i < v.size(); i++) clipped += std::fabs(v[i].real() * gain * 32767.f) > 32767.f || std::fabs(v[i].imag() * gain * 32767.f) > 32767.f;
+        if (toInt16(reinterpret_cast<const float*>(v.data()), 2 * v.size(), gain, buf.data()))
+            for (size_t i = 0; i < v.size(); i++) clipped += std::fabs(v[i].real() * gain * 32767.f) > 32767.f || std::fabs(v[i].imag() * gain * 32767.f) > 32767.f;
         fwrite(buf.data(), 2, buf.size(), f);
         n += v.size();
     }
@@ -1156,6 +1176,7 @@ int main(int argc, char** argv) {
         if (knownClean) lens = {longRun ? lens[lens.size() - 2] : lens.front()};
         double actual = e->rate;
         bool done = false;
+        double sized = 0;   // > 0: the next length, from the block rate the last try measured (below the ladder's next step)
         bool txDone = false, genOk = false;   // genOk: the last generator run made the test signal (its transmitter file is made here, once)
         auto txRun = [&]() {
             txDone = true;
@@ -1208,6 +1229,8 @@ int main(int argc, char** argv) {
             r.paced = paced;
             const double rr = e->rate > 0 ? e->rate : 9.142857e6;
             double s = std::min(want, maxSamples / rr);
+            if (sized > 0 && attempt == 0 && !paced && sized < s) { s = sized; firstShort = true; }   // an unexpected failure at it runs the mode again on the plain ladder
+            sized = 0;
             if (li == 0 && attempt == 0 && !paced && !knownClean && s * rr > kFirstSamples) { s = kFirstSamples / rr; firstShort = true; }
             if (!paced && want > secs && s <= r.secs + 0.5) continue;   // no longer run possible
             r.secs = s;
@@ -1286,6 +1309,8 @@ int main(int argc, char** argv) {
             // a mode that must decode: a lock without a checked block does not end the tries while a longer one is left
             const bool lockNoDecode = needsDecode(e->id, e->stdMode) && r.c[0].good == 0 && r.c[0].locked && li + 2 < lens.size() && maxSamples / rr > s + 0.5;
             if (((r.c[0].good > 0 && !few) || r.byRes || (r.c[0].locked && r.c[0].good == 0) || r.c[0].verdict != "-") && !lockShort && !lockNoDecode) done = true;   // a lock alone ends it only for a mode that counts no blocks
+            // some blocks, but too few or too late: long enough for 12 of them (8 are needed), with the first in the first half
+            if (few && !lockNoDecode && r.c[0].first >= 0) sized = std::max({s * 1.5, r.c[0].first + 12.0 * (s - r.c[0].first) / (double)r.c[0].good, 2.0 * r.c[0].first});
             if (!done && !paced) { for (auto& c : r.c) c = CondRes(); continue; }   // the next try starts afresh
             // The other conditions side by side, on the two processors the test has (PROCESSORS 2): as many at once as the clean run left room
             // for. One that keeps its processors busy runs alone or in twos; a real-time try mostly waits for its samples.

@@ -56,6 +56,7 @@ public:
     void feed(const cf32* x, size_t n);
     // How many seconds of signal the live input queue holds before the oldest is dropped (blocking mode never drops). Set before the first samples.
     void setQueueSeconds(double s) { queueSeconds_ = s; }
+    double droppedSeconds() const { return droppedSec_; }   // the same as the telemetry's droppedSec, up to the last feed()
     static constexpr double kQueueSeconds = 6.0;
     void setBlocking(bool b) { blocking_ = b; }         // recordings: wait when behind instead of dropping samples
     void setGuideOnly(bool on) { guideOnly_ = on; }     // a channel scan: read the service list and the guide, select and play nothing (before the first samples)

@@ -93,7 +93,7 @@ void amSmartPanel(App& a) {
         dect2::GeneralTelemetry t1, t2;
         a.engine.general().telemetry(t1, 0); a.engine.generalExtra(0).telemetry(t2, 0);
         d.setSnr(t1.amActive ? t1.amSnrDb : t1.snrDb, t2.amActive ? t2.amSnrDb : t2.snrDb);
-        ImGui::Text("%s: %s  (%d %s, %.0f ms)", tr("Two frequencies"), d.active() == 0 ? tr("first") : tr("second"), d.switches(), tr("changes"), d.delaySamples() / 48.0);
+        ImGui::Text(tr("%s: %s  (%d %s, %.0f ms)"), tr("Two frequencies"), d.active() == 0 ? tr("first") : tr("second"), d.switches(), tr("changes"), d.delaySamples() / 48.0);
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Stop"))) { a.engine.setAmDiversity(false); installTap(a); }
     }

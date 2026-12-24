@@ -11,6 +11,10 @@
 #include "imgui_impl_opengl3.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#ifdef _WIN32
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -121,31 +125,109 @@ struct StateGuard {
     }
 };
 
+#ifdef __EMSCRIPTEN__
+int gLevel = kGlesLevel;   // the browser has one level: WebGL 2 = OpenGL ES 3.0
+#else
+int gLevel = 0;   // index into kGlLevels: set by setLevel() before the windows are created
+#endif
+
+// ------------------------------------------------------------------------------------------------------------------------------------
+// The contexts. GLFW makes one per window and uses it for the window's whole life. On Windows a Remote Desktop reconnect can leave them
+// dead (Intel's ig75icd64 faults on the first draw, #783), so there a window can get a second context of OnAir's own on the same drawing
+// surface; GLFW then holds no current context and every switch goes through makeCurrent(). The old ones are left alone: freeing them is a
+// call into the driver that lost them.
+// ------------------------------------------------------------------------------------------------------------------------------------
+GLFWwindow* gCurrent = nullptr;   // the window whose context is current (interface thread only)
+
+#ifdef _WIN32
+struct Wgl {
+    HGLRC(WINAPI* create)(HDC, HGLRC, const int*) = nullptr;   // wglCreateContextAttribsARB
+    BOOL(WINAPI* interval)(int) = nullptr;                     // wglSwapIntervalEXT
+    BOOL(WINAPI* current)(HDC, HGLRC) = nullptr;
+    void load() {   // while the first context is current
+        create = (decltype(create))(void*)glfwGetProcAddress("wglCreateContextAttribsARB");
+        interval = (decltype(interval))(void*)glfwGetProcAddress("wglSwapIntervalEXT");
+        if (HMODULE m = GetModuleHandleA("opengl32.dll")) current = (decltype(current))(void*)GetProcAddress(m, "wglMakeCurrent");
+    }
+};
+Wgl gWgl;
+std::vector<std::pair<GLFWwindow*, HGLRC>> gOwn;   // the windows with a context of OnAir's own
+HGLRC ownContext(GLFWwindow* w) { for (auto& p : gOwn) if (p.first == w) return p.second; return nullptr; }
+// a context for w at the level the window was opened with, sharing textures with `share`
+HGLRC newContext(GLFWwindow* w, HGLRC share) {
+    if (!gWgl.create || !gWgl.current) return nullptr;
+    const GlLevel& l = glLevel(gLevel);
+    const int attr[] = {0x2091 /* MAJOR_VERSION */, l.major, 0x2092 /* MINOR_VERSION */, l.minor, 0x2094 /* CONTEXT_FLAGS */, l.core ? 2 /* forward compatible */ : 0,
+                        l.core ? 0x9126 /* PROFILE_MASK */ : 0, l.core ? 1 /* core */ : 0, 0};
+    return gWgl.create(GetDC(glfwGetWin32Window(w)), share, attr);   // the window class has its own DC: GetDC() is the one GLFW draws on
+}
+#endif
+
+bool ownContexts() {
+#ifdef _WIN32
+    return !gOwn.empty();
+#else
+    return false;
+#endif
+}
+
+void makeCurrent(GLFWwindow* w) {
+#ifdef _WIN32
+    if (HGLRC rc = w ? ownContext(w) : nullptr) { gWgl.current(GetDC(glfwGetWin32Window(w)), rc); gCurrent = w; return; }
+#endif
+    glfwMakeContextCurrent(w);
+    gCurrent = w;
+}
+
 int gMaxTex = 16384;   // GL_MAX_TEXTURE_SIZE of the context (4096 on the Raspberry Pi 4/5 V3D, #284), read in create()
 
 // An image larger than the GPU takes (the 8192-wide waterfall on a 4096 V3D, #284: glTexImage2D failed and the waterfall stayed empty)
 // is kept at the largest size it takes and each update is shrunk onto it (tex_shrink.h). The texture coordinates are 0..1 of the whole
 // image, so the callers draw it the same.
+struct GlImage;
+struct GlVideo;
+std::vector<GlImage*> gImages;   // every live picture and video, to make them again in a new context
+std::vector<GlVideo*> gVideos;
+
 struct GlImage : Image {
     GLuint tex = 0;
     int lw, lh, pw, ph;          // the size asked for and the size of the texture
     std::vector<uint32_t> tmp;   // the shrunk update
+    std::vector<uint32_t> keep;  // Windows: the picture, as a lost context cannot be read back (recover())
     GlImage(int w, int h, uint32_t fill) : lw(w), lh(h), pw(texshrink::side(w, gMaxTex)), ph(texshrink::side(h, gMaxTex)) {
         if (pw != lw || ph != lh) fprintf(stderr, "graphics: a %dx%d picture is larger than this GPU's %d pixel limit, kept at %dx%d\n", lw, lh, gMaxTex, pw, ph);
         std::vector<uint32_t> px((size_t)pw * ph, fill);
         StateGuard g;
-        tex = makeTexture(RGBA8, RGBA, pw, ph, px.data(), LINEAR);
+        if (!::power::displayMoved()) tex = makeTexture(RGBA8, RGBA, pw, ph, px.data(), LINEAR);
+#ifdef _WIN32
+        keep = std::move(px);
+#endif
+        gImages.push_back(this);
     }
-    ~GlImage() override { if (tex) glDeleteTextures(1, &tex); }
+    ~GlImage() override {
+        gImages.erase(std::find(gImages.begin(), gImages.end(), this));
+        if (tex && !::power::displayMoved()) glDeleteTextures(1, &tex);
+    }
+    // the picture in a texture of the context that is current now
+    void remake(bool newContext) {
+        if (!newContext && tex) glDeleteTextures(1, &tex);
+        StateGuard g;
+        tex = makeTexture(RGBA8, RGBA, pw, ph, keep.empty() ? nullptr : keep.data(), LINEAR);
+    }
     ImTextureID texture() const override { return (ImTextureID)(intptr_t)tex; }
     void update(int x, int y, int w, int h, const uint32_t* rgba) override {
         pictureChanged();
+        int X0 = x, X1 = x + w, Y0 = y, Y1 = y + h;
+        if (pw != lw || ph != lh) {
+            if (!texshrink::shrink(rgba, x, y, w, h, lw, lh, pw, ph, tmp, X0, X1, Y0, Y1)) return;
+            rgba = tmp.data();
+        }
+        if (!keep.empty() && X0 >= 0 && Y0 >= 0 && X1 <= pw && Y1 <= ph)
+            for (int r = Y0; r < Y1; r++) std::memcpy(&keep[(size_t)r * pw + X0], rgba + (size_t)(r - Y0) * (X1 - X0), (size_t)(X1 - X0) * 4);
+        if (::power::displayMoved()) return;   // recover() puts the kept picture in the new texture
         StateGuard g;
         glBindTexture(TEXTURE_2D, tex);
-        if (pw == lw && ph == lh) { glTexSubImage2D(TEXTURE_2D, 0, x, y, w, h, RGBA, UNSIGNED_BYTE, rgba); return; }
-        int X0, X1, Y0, Y1;
-        if (!texshrink::shrink(rgba, x, y, w, h, lw, lh, pw, ph, tmp, X0, X1, Y0, Y1)) return;
-        glTexSubImage2D(TEXTURE_2D, 0, X0, Y0, X1 - X0, Y1 - Y0, RGBA, UNSIGNED_BYTE, tmp.data());
+        glTexSubImage2D(TEXTURE_2D, 0, X0, Y0, X1 - X0, Y1 - Y0, RGBA, UNSIGNED_BYTE, rgba);
     }
 };
 
@@ -181,12 +263,6 @@ void main() {
     o = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 )";
-
-#ifdef __EMSCRIPTEN__
-int gLevel = kGlesLevel;   // the browser has one level: WebGL 2 = OpenGL ES 3.0
-#else
-int gLevel = 0;   // index into kGlLevels: set by setLevel() before the windows are created
-#endif
 
 GLuint compile(GLenum type, const char* body) {
     static char text[4096];
@@ -228,6 +304,10 @@ struct GlVideo : Video {
     int w, h;
     GLuint out = 0, yTex = 0, uvTex = 0, fbo = 0;
     GlVideo(int w_, int h_) : w(w_), h(h_) {
+        gVideos.push_back(this);
+        if (!::power::displayMoved()) make();
+    }
+    void make() {
         StateGuard g;
         out = makeTexture(RGBA8, RGBA, w, h, nullptr, LINEAR);
         yTex = makeTexture(R8, RED, w, h, nullptr, NEAREST);
@@ -236,10 +316,16 @@ struct GlVideo : Video {
         glBindFramebuffer(FRAMEBUFFER, fbo);
         glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, out, 0);
     }
-    ~GlVideo() override { glDeleteTextures(1, &out); glDeleteTextures(1, &yTex); glDeleteTextures(1, &uvTex); glDeleteFramebuffers(1, &fbo); }
+    void drop() { glDeleteTextures(1, &out); glDeleteTextures(1, &yTex); glDeleteTextures(1, &uvTex); glDeleteFramebuffers(1, &fbo); }
+    void remake(bool newContext) { if (!newContext) drop(); make(); }   // black until the next picture
+    ~GlVideo() override {
+        gVideos.erase(std::find(gVideos.begin(), gVideos.end(), this));
+        if (!::power::displayMoved()) drop();
+    }
     ImTextureID texture() const override { return (ImTextureID)(intptr_t)out; }
     void uploadRGBA(const uint8_t* rgba) override {
         pictureChanged();
+        if (::power::displayMoved()) return;
         StateGuard g;
         glBindTexture(TEXTURE_2D, out);
         glPixelStorei(UNPACK_ALIGNMENT, 1);
@@ -248,6 +334,7 @@ struct GlVideo : Video {
     }
     bool uploadNV12(const uint8_t* y, const uint8_t* uv, bool bt709, bool fullRange, bool deint) override {
         pictureChanged();
+        if (::power::displayMoved()) return true;   // this picture is skipped
         StateGuard g;
         if (!gConv.ready()) return false;
         glPixelStorei(UNPACK_ALIGNMENT, 1);
@@ -270,26 +357,52 @@ struct GlVideo : Video {
 
 // The pop-out window: its own context, sharing textures and buffers with the main one (the ImGui renderer makes its vertex array per draw,
 // as those are not shared). The main context is current again afterwards.
+struct GlSurface;
+std::vector<GlSurface*> gSurfaces;
+
 struct GlSurface : Surface {
     GLFWwindow* win;
-    explicit GlSurface(GLFWwindow* w) : win(w) {
+    explicit GlSurface(GLFWwindow* w, GLFWwindow* main) : win(w) {
+        gSurfaces.push_back(this);
+        if (ownContexts()) { remake(main); makeCurrent(main); return; }
         GLFWwindow* prev = glfwGetCurrentContext();
-        glfwMakeContextCurrent(win);
+        makeCurrent(win);
         glfwSwapInterval(0);   // the main window already waits for the display: two waits per frame would halve the frame rate
-        glfwMakeContextCurrent(prev);
+        makeCurrent(prev);
     }
+    ~GlSurface() override {
+        gSurfaces.erase(std::find(gSurfaces.begin(), gSurfaces.end(), this));
+#ifdef _WIN32
+        gOwn.erase(std::remove_if(gOwn.begin(), gOwn.end(), [&](const auto& p) { return p.first == win; }), gOwn.end());
+#endif
+    }
+    // a context of OnAir's own for this window, sharing the main window's new one; leaves it current
+    void remake(GLFWwindow* main) {
+#ifdef _WIN32
+        gOwn.erase(std::remove_if(gOwn.begin(), gOwn.end(), [&](const auto& p) { return p.first == win; }), gOwn.end());
+        HGLRC rc = newContext(win, ownContext(main));
+        ok = rc != nullptr;
+        if (!ok) { fprintf(stderr, "graphics: no new context for a second window; it stays empty\n"); return; }
+        gOwn.emplace_back(win, rc);
+        makeCurrent(win);
+        if (gWgl.interval) gWgl.interval(0);
+#else
+        (void)main;
+#endif
+    }
+    bool ok = true;
     void present(ImDrawData* dd, int fbW, int fbH) override {
-        if (fbW <= 0 || fbH <= 0 || ::power::sessionAway()) return;   // (a Remote Desktop disconnect mid-frame, #783)
-        GLFWwindow* prev = glfwGetCurrentContext();
+        if (!ok || fbW <= 0 || fbH <= 0 || ::power::sessionAway() || ::power::displayMoved()) return;   // (a Remote Desktop disconnect mid-frame, #783)
+        GLFWwindow* prev = gCurrent;
         if (prev) glFlush();   // the picture converted in the main context must reach the GPU before another context samples it
-        glfwMakeContextCurrent(win);
+        makeCurrent(win);
         glBindFramebuffer(FRAMEBUFFER, 0);
         glViewport(0, 0, fbW, fbH);
         glClearColor(0, 0, 0, 1);
         glClear(COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(dd);
         glfwSwapBuffers(win);
-        glfwMakeContextCurrent(prev);
+        makeCurrent(prev);
     }
 };
 
@@ -303,7 +416,7 @@ struct GlBackend : Backend {
     float clear[4] = {0, 0, 0, 1};
     void newFrame(int w, int h, const float c[4]) override { fbW = w; fbH = h; std::memcpy(clear, c, sizeof clear); ImGui_ImplOpenGL3_NewFrame(); }
     void endFrame(ImDrawData* dd, const char* shotPath) override {
-        if (!shotPath && ::power::sessionAway()) return;   // the display went away while the frame was built: no GL call (#783)
+        if ((!shotPath && ::power::sessionAway()) || ::power::displayMoved()) return;   // the display went away while the frame was built: no GL call (#783)
         glBindFramebuffer(FRAMEBUFFER, 0);
         glViewport(0, 0, fbW, fbH);
         glClearColor(clear[0], clear[1], clear[2], clear[3]);
@@ -320,9 +433,44 @@ struct GlBackend : Backend {
         glfwSwapBuffers(win);
         rcaps::frameDone(glfwGetTime() - rcaps::frameStart());   // DECT2_FRAMETIME=1: build, render and swap of this frame
     }
-    void skipFrame() override { if (!::power::sessionAway()) glFlush(); }   // texture rows uploaded meanwhile do not pile up in the driver
-    GLFWwindow* shareWindow() const override { return win; }
-    Surface* createSurface(GLFWwindow* w) override { return new GlSurface(w); }
+    void skipFrame() override { if (!::power::sessionAway() && !::power::displayMoved()) glFlush(); }   // texture rows uploaded meanwhile do not pile up in the driver
+    GLFWwindow* shareWindow() const override { return ownContexts() ? nullptr : win; }   // GLFW can only share its own (dead) context
+    Surface* createSurface(GLFWwindow* w) override { return new GlSurface(w, win); }
+    const char* glText(unsigned id) const override { return ::power::displayMoved() ? nullptr : (const char*)glGetString(id); }
+    void recover() override {
+#ifdef _WIN32
+        static const char* test = getenv("DECT2_GL_REMAKE");   // dev: act as after a reconnect at this frame (tools/release/win_start_check.sh)
+        static int frame = 0;
+        const bool forced = test && ++frame == std::max(2, atoi(test));
+        if (!::power::displayMoved() && !forced) return;
+        ::power::displaySettled();   // first: a further change during this is seen on the next frame
+        // Only Intel's driver is known to lose its context here; elsewhere the pictures are just sent again
+        bool fresh = false;
+        if (forced || intel) {
+            if (HGLRC rc = newContext(win, nullptr)) {
+                gOwn.clear();
+                glfwMakeContextCurrent(nullptr);   // GLFW would otherwise switch back to its own after opening a window
+                gOwn.emplace_back(win, rc);
+                makeCurrent(win);
+                if (gWgl.interval) gWgl.interval(rcaps::noVsync() ? 0 : 1);
+                for (GlSurface* s : gSurfaces) s->remake(win);
+                makeCurrent(win);
+                fresh = true;
+            } else fprintf(stderr, "graphics: the driver gave no new context after the display changed (error %lu)\n", (unsigned long)GetLastError());
+        }
+        if (fresh) {
+            gConv = Converter();
+            for (ImTextureData* t : ImGui::GetPlatformIO().Textures)   // ImGui sends its fonts again
+                if (t->TexID != ImTextureID_Invalid) { t->SetTexID(ImTextureID_Invalid); t->SetStatus(ImTextureStatus_Destroyed); }
+            ImGui_ImplOpenGL3_DestroyDeviceObjects();   // names the new context does not know: ignored; made again by the next NewFrame
+        }
+        for (GlImage* i : gImages) i->remake(fresh);
+        for (GlVideo* v : gVideos) v->remake(fresh);
+        pictureChanged();
+        fprintf(stderr, "graphics: the display changed (Remote Desktop); %s, %d pictures sent again\n", fresh ? "new drawing context" : "same drawing context", (int)gImages.size());
+#endif
+    }
+    bool intel = false;
     void shutdown() override { ImGui_ImplOpenGL3_Shutdown(); }
 };
 
@@ -375,7 +523,7 @@ namespace gfx {
 #endif
 
 Backend* create(GLFWwindow* window) {
-    glfwMakeContextCurrent(window);
+    makeCurrent(window);
 #if defined(__linux__)
     // Native Wayland: eglSwapBuffers with an interval of 1 waits for the compositor's frame callback, which a hidden, minimised or
     // covered window does not get, so Mesa holds the frame loop (and the whole interface) until the window is shown again. The loop paces
@@ -399,7 +547,13 @@ Backend* create(GLFWwindow* window) {
     if (glLevel(gLevel).es && imgl3wInit2([](const char* n) { return (GL3WglProc)glfwGetProcAddress(n); }) != 0) { fprintf(stderr, "OpenGL ES: the function loader failed\n"); return nullptr; }
 #endif
     if (!ImGui_ImplOpenGL3_Init(glLevel(gLevel).glsl)) return nullptr;
-    return new GlBackend(window);
+    auto* b = new GlBackend(window);
+#ifdef _WIN32
+    gWgl.load();
+    const char* vendor = (const char*)glGetString(0x1F00);
+    b->intel = vendor && std::strstr(vendor, "Intel");
+#endif
+    return b;
 }
 
 }

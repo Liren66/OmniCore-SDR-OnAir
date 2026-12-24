@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <map>
 #include <mutex>
 #include "dect2/common/endian.h"
@@ -79,7 +80,8 @@ void parseClientSync(const unsigned char* b, uint32_t n, SpyInfo& i) {
 void widenRange(SpyInfo& i) {
     if (!i.synced || i.maxIqCenter == 0 || i.maxIqCenter < i.minIqCenter) return;
     if (i.maxIqCenter > i.maxFreq) i.maxFreq = i.maxIqCenter;
-    if (i.minIqCenter > 0 && (i.minFreq == 0 || i.minIqCenter < i.minFreq)) i.minFreq = i.minIqCenter;
+    // (a DEVICE_INFO without a lowest frequency stays without one: the IQ centre's limit is half a band above what the radio receives, #1036)
+    if (i.minIqCenter > 0 && i.minIqCenter < i.minFreq) i.minFreq = i.minIqCenter;
 }
 void noteInfo(const std::string& addr, const SpyInfo& in) { SpyInfo i = in; widenRange(i); std::lock_guard<std::mutex> lk(gInfoMu); gInfo[addr] = i; }
 
@@ -253,7 +255,9 @@ protected:
             }
         }
         const uint32_t hz = (uint32_t)std::llround(std::min(f, 4.29e9));
+        { std::lock_guard<std::mutex> lk(infoMu_); want_ = hz; bandHz_ = rate_; if (hz != sentFreq_) sentLimit_ = 0; }
         if (hz != sentFreq_) { ok = ok && setting(kSetIqFrequency, hz); sentFreq_ = hz; }
+        placeBand();
         if (i.canControl && i.maxGainIndex > 0) {
             const uint32_t g = (uint32_t)std::lround(std::min(std::max(s.gainDb, 0.0), (double)i.maxGainIndex));
             if (g != sentGain_) { ok = ok && setting(kSetGain, g); sentGain_ = g; }
@@ -310,14 +314,14 @@ protected:
             if (t == kMsgIqUint8) {
                 conv_.resize(n / 2);
                 for (size_t k = 0; k < n / 2; k++) conv_[k] = cf32((b[2 * k] - 128.f) / 128.f * scale, (b[2 * k + 1] - 128.f) / 128.f * scale);
-                push(conv_.data(), n / 2);
+                pushIq(conv_.data(), n / 2);
             } else if (t == kMsgIqInt16) {
                 conv_.resize(n / 4);
                 for (size_t k = 0; k < n / 4; k++) {
                     const int16_t re = (int16_t)(b[4 * k] | b[4 * k + 1] << 8), im = (int16_t)(b[4 * k + 2] | b[4 * k + 3] << 8);
                     conv_[k] = cf32(re / 32768.f * scale, im / 32768.f * scale);
                 }
-                push(conv_.data(), n / 4);
+                pushIq(conv_.data(), n / 4);
             } else if (t == kMsgIqFloat) {
                 conv_.resize(n / 8);
                 for (size_t k = 0; k < n / 8; k++) {
@@ -327,14 +331,17 @@ protected:
                     conv_[k] = cf32(re * scale, im * scale);
                 }
                 scrubNonFinite(conv_.data(), n / 8);
-                push(conv_.data(), n / 8);
+                pushIq(conv_.data(), n / 8);
             } else if (t == kMsgClientSync) {   // the controlling client moved the radio, or control changed hands
-                std::lock_guard<std::mutex> lk(infoMu_);
-                const bool was = info_.canControl;
-                parseClientSync(b, (uint32_t)n, info_);
-                if (!info_.canControl) sentGain_ = UINT32_MAX;   // the other client may have moved the gain
-                noteInfo(addr_, info_);
-                if (was != info_.canControl) { fprintf(stderr, "SpyServer: %s\n", info_.canControl ? "now in control" : "now read only"); fflush(stderr); }
+                {
+                    std::lock_guard<std::mutex> lk(infoMu_);
+                    const bool was = info_.canControl;
+                    parseClientSync(b, (uint32_t)n, info_);
+                    if (!info_.canControl) sentGain_ = UINT32_MAX;   // the other client may have moved the gain
+                    noteInfo(addr_, info_);
+                    if (was != info_.canControl) { fprintf(stderr, "SpyServer: %s\n", info_.canControl ? "now in control" : "now read only"); fflush(stderr); }
+                }
+                placeBand();
             }
         }
         if (run_) {
@@ -346,6 +353,42 @@ protected:
     void interrupt() override { if (sock_ != kBadSock) sockShutdown(sock_); }
 
 private:
+    // The whole IQ band has to lie within what the server's radio receives, so its centre stops half a band short of the ends: an Airspy HF+ at
+    // 1.5 Msps goes no lower than about 600 kHz, whatever is asked for (#1036). The server is then sent the nearest centre it can do, and the
+    // samples are moved by the difference, so that long wave is where the app shows it. What comes round at the far end of the band lies below
+    // the radio's range (below 0 Hz), or above it at the upper end. Called after a change of ours and after each CLIENT_SYNC.
+    void placeBand() {
+        uint32_t send = 0;
+        double shift = 0;
+        {
+            std::lock_guard<std::mutex> lk(infoMu_);
+            const SpyInfo& i = info_;
+            const double w = want_, lo = i.minIqCenter, hi = i.maxIqCenter, limit = w < lo ? lo : hi;
+            const bool outside = i.synced && hi > lo && (w < lo || w > hi) && std::fabs(limit - w) < bandHz_ / 2;
+            // limits far wider than the band are the radio's own; narrow ones are the window around where another client holds the radio, which
+            // moves with it: there only the centre the server reports counts
+            const bool radioLimits = i.canControl && hi - lo > 4.0 * i.maxRate;
+            if (outside && (radioLimits || std::fabs((double)i.iqCenter - limit) < 2)) {
+                shift = limit - w;
+                if (radioLimits && sentLimit_ != (uint32_t)limit) send = sentLimit_ = (uint32_t)limit;
+            } else if (sentLimit_ && !outside) {   // the limits moved (another rate): what is wanted can be done now
+                send = want_;
+                sentLimit_ = 0;
+            }
+            shiftStep_ = bandHz_ > 0 ? 2 * M_PI * shift / bandHz_ : 0;
+        }
+        if (send) setting(kSetIqFrequency, send);
+    }
+    void pushIq(cf32* p, size_t n) {
+        const double w = shiftStep_.load();
+        if (w != 0) {
+            const std::complex<double> step = std::polar(1.0, w);
+            std::complex<double> r = osc_;
+            for (size_t k = 0; k < n; k++) { p[k] *= cf32((float)r.real(), (float)r.imag()); r *= step; }
+            osc_ = r / std::abs(r);
+        }
+        push(p, n);
+    }
     bool setting(uint32_t id, uint32_t v) {
         const std::string c = netp::spySetSetting(id, v);
         std::lock_guard<std::mutex> lk(sendMu_);
@@ -356,6 +399,10 @@ private:
     sock_t sock_ = kBadSock;
     std::mutex sendMu_, infoMu_;
     SpyInfo info_;
+    uint32_t want_ = 0, sentLimit_ = 0;   // under infoMu_: the centre asked for; the server's own limit sent in its place (0: not)
+    double bandHz_ = 0;                   // under infoMu_: the rate of the stream
+    std::atomic<double> shiftStep_{0};    // the server's centre minus the one asked for, in radians a sample (placeBand)
+    std::complex<double> osc_{1, 0};      // the stream thread's oscillator for it
     uint32_t sentDec_ = UINT32_MAX, sentFreq_ = UINT32_MAX, sentFmt_ = UINT32_MAX;
     std::atomic<uint32_t> sentGain_{UINT32_MAX};
     std::chrono::steady_clock::time_point lostAt_{};

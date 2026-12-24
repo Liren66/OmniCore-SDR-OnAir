@@ -9,6 +9,7 @@
 #include "theme.h"
 #include "kit/kit.h"
 #include "touch.h"
+#include "../i18n/i18n.h"
 #include <algorithm>
 #include <cfloat>
 #include <string>
@@ -36,8 +37,8 @@ inline void subHeading(const char* text) {
 // returns that width. The touch sheets keep a narrow label column, so the control gets the width of the sheet.
 inline void gridRow(const char* label, const char* tip = nullptr) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip);
+    ImGui::TextUnformatted(tr(label));
+    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(tip));
     const float avail = ImGui::GetContentRegionAvail().x, lw = ImGui::CalcTextSize(label).x + 8 * gUi;
     const float w = touch::on() ? avail - labelW() : std::floor(std::min(152.f * gUi, avail * 0.58f));
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + lw, ImGui::GetCursorPosX() + avail - w));

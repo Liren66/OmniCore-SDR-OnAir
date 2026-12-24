@@ -111,4 +111,25 @@ private:
 
 std::unique_ptr<HfdigRtty> makeRttyDecoder();
 
+// Whole-span decoding: one given pair of tones at several speeds, each in both polarities, with the work they share done once. Decoder i is
+// speed i / 2 of the list, reversed (the mark is the upper tone) when i is odd; each gives the text HfdigRtty gives with setFixedPair (#839).
+class RttyPairDecoder {
+public:
+    RttyPairDecoder(double lowToneHz, int shiftIdx, const std::vector<int>& baudIdx);
+    ~RttyPairDecoder();
+    void feedAudio(const float* x, size_t n);
+    int count() const;
+    bool on(int i) const;
+    void keepOnly(int i);              // the speed and polarity are settled: the others stop
+    uint64_t chars(int i) const;
+    uint64_t framingErrors(int i) const;
+    const std::string& text(int i) const;
+    double baud(int i) const;
+    float quality(int i) const;
+    void clearText();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
 } // namespace dect2

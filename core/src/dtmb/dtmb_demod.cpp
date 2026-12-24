@@ -11,10 +11,50 @@ namespace dect2::dtmb {
 
 // ---------------------------------------------------------------- channel estimate
 namespace {
-// sum over t < n of (re + j im)[t] * c[t]; re and im carry zeros up to the next multiple of 8, the chips may run on
-inline void correlate(const float* re, const float* im, const float* c, int n, float& sr, float& si) {
+// sum over t < n of (re + j im)[t] * c[t]; re and im carry zeros up to the next multiple of 8, the chips may run on.
+// Compiled twice on x86-64: the baseline path and one for AVX2 + FMA, picked at run time (dect2/dsp/simd.h). Only the ARM build has
+// hand-written NEON in dotRI; on x86 the loop of the body vectorises itself under the AVX2 target, which the caller does not have.
+DECT2_SIMD_BODY void correlateBody(const float* re, const float* im, const float* c, int n, float& sr, float& si) {
     dotRI(re, im, c, (n + 7) & ~7, sr, si);
 }
+DECT2_AVX2_DISPATCH(void, correlate, (const float* re, const float* im, const float* c, int n, float& sr, float& si), (re, im, c, n, sr, si))
+
+// Body equaliser: the per-bin pass (a complex multiply with a reciprocal of the response magnitude). 4096 bins a frame, and
+// this loop is the single hottest scalar loop of the multi-carrier path: compiled for baseline and AVX2 + FMA like the rest.
+DECT2_SIMD_BODY void equalizeBinsBody(const cf32* y, const cf32* h, cf32* out, float* var, float noise, int n) {
+    for (int k = 0; k < n; k++) {
+        const float hr = h[(size_t)k].real(), hi = h[(size_t)k].imag();
+        const float p = hr * hr + hi * hi;
+        const float den = p > 1e-9f ? p : 1e-9f;
+        const float inv = 1.f / den;
+        const float yr = y[(size_t)k].real(), yi = y[(size_t)k].imag();
+        out[(size_t)k] = cf32((yr * hr + yi * hi) * inv, (yi * hr - yr * hi) * inv);
+        var[(size_t)k] = noise * inv;
+    }
+}
+DECT2_AVX2_DISPATCH(void, equalizeBins, (const cf32* y, const cf32* h, cf32* out, float* var, float noise, int n), (y, h, out, var, noise, n))
+
+// Single-carrier equaliser: the MMSE filter of one bin, y *= conj(h) / (|h|^2 + lambda), and the mean gain over the bins.
+DECT2_SIMD_BODY void mmseBinsBody(cf32* y, const cf32* h, int n, float lambda, float& gSum) {
+    float acc = 0.f;
+    for (int k = 0; k < n; k++) {
+        const float hr = h[(size_t)k].real(), hi = h[(size_t)k].imag();
+        const float p = hr * hr + hi * hi;
+        const float d = p + lambda;
+        const float inv = 1.f / d;
+        acc += p * inv;
+        const float yr = y[(size_t)k].real(), yi = y[(size_t)k].imag();
+        y[(size_t)k] = cf32((yr * hr + yi * hi) * inv, (yi * hr - yr * hi) * inv);
+    }
+    gSum = acc;
+}
+DECT2_AVX2_DISPATCH(void, mmseBins, (cf32* y, const cf32* h, int n, float lambda, float& gSum), (y, h, n, lambda, gSum))
+
+// v *= s over n complex values (the FFT normalisation of the body)
+DECT2_SIMD_BODY void scaleCf32Body(cf32* v, float s, int n) {
+    for (int i = 0; i < n; i++) v[(size_t)i] *= s;
+}
+DECT2_AVX2_DISPATCH(void, scaleCf32, (cf32* v, float s, int n), (v, s, n))
 } // namespace
 
 HeaderEstimator::HeaderEstimator(Header h) : h_(h) {
@@ -147,11 +187,11 @@ BodyEqualizer::BodyEqualizer() : fft_(kBody) {
     z_.resize((size_t)kBody + 2048);
     y_.resize((size_t)kBody);
     hh_.resize((size_t)kBody);
-    resp_.resize((size_t)kBody);
 }
 
 // z[t' + pre] for t' = -pre .. N + post - 1: the received samples of the body (r points at t' = 0) with the leakage of the header before it and of
-// the header after it taken out, using the channel estimates of those two headers
+// the header after it taken out, using the channel estimates of those two headers. Each tap reaches a contiguous run of samples (a tap at
+// lag m puts chip n at t' = n + m - Lh for the header before and t' = N + n + m for the one after), so the runs are written as plain AXPYs.
 static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, int N, cf32* z) {
     const int pre = ha.pre, post = ha.post;
     const int span = N + post + pre;
@@ -163,11 +203,8 @@ static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, c
         if (h == cf32(0, 0)) continue;
         const int m = mi - ha.pre;
         const cf32 hv = h * pa;
-        for (int tp = -pre; tp < post; tp++) {
-            const int n = tp + Lh - m;
-            if (n < 0 || n >= Lh) continue;
-            z[tp + pre] -= hv * (float)chipsA[n];
-        }
+        int lo = std::max(-pre, m - Lh), hi = std::min(post - 1, m - 1);   // t' of chip 0 .. Lh - 1 is [m - Lh, m - 1]
+        for (int tp = lo; tp <= hi; tp++) z[tp + pre] -= hv * (float)chipsA[tp + Lh - m];
     }
     // header after the body: chip n sits at t' = N + n + m
     for (int mi = 0; mi < (int)hb.v.size(); mi++) {
@@ -175,11 +212,8 @@ static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, c
         if (h == cf32(0, 0)) continue;
         const int m = mi - hb.pre;
         const cf32 hv = h * pa;
-        for (int tp = N - pre; tp < N + post; tp++) {
-            const int n = tp - N - m;
-            if (n < 0 || n >= Lh) continue;
-            z[tp + pre] -= hv * (float)chipsB[n];
-        }
+        int lo = std::max(N - pre, N + m), hi = std::min(N + post - 1, N + m + Lh - 1);
+        for (int tp = lo; tp <= hi; tp++) z[tp + pre] -= hv * (float)chipsB[tp - N - m];
     }
 }
 
@@ -202,25 +236,19 @@ void BodyEqualizer::run(const cf32* r, const Taps& ha, const int8_t* chipsA, con
     for (int t = N - pre; t < N; t++) y_[(size_t)t] += z_[(size_t)(t - N + pre)];
     const float norm = 1.f / std::sqrt((float)N);
     fft_.forward(y_.data());
-    for (auto& v : y_) v *= norm;
+    scaleCf32(y_.data(), norm, N);
     // frequency response: the mean of the two header estimates, unit gain for a single tap at lag 0
     std::fill(hh_.begin(), hh_.end(), cf32(0, 0));
     for (int mi = 0; mi < (int)ha.v.size(); mi++) { const int m = mi - ha.pre; hh_[(size_t)((m + N) % N)] += 0.5f * ha.v[(size_t)mi]; }
     for (int mi = 0; mi < (int)hb.v.size(); mi++) { const int m = mi - hb.pre; hh_[(size_t)((m + N) % N)] += 0.5f * hb.v[(size_t)mi]; }
     fft_.forward(hh_.data());
-    for (int k = 0; k < N; k++) resp_[(size_t)k] = hh_[(size_t)k];
     // The body is equalised with the mean of the two responses; if the channel (or the level, or the carrier phase) moved between the headers, the
     // difference is an error of the carriers that no noise estimate sees. A body with a level step in the middle would otherwise come out as
     // confidently wrong symbols, and the symbol interleaver spreads those over about 170 frames of codewords. Half the difference is the worst
     // error, a quarter of its energy the variance of a linear change.
     const float diff = headerDifference(ha, hb);
     const float noise = 0.5f * (ha.noise + hb.noise) + 0.25f * diff;
-    for (int k = 0; k < N; k++) {
-        const float p = std::norm(hh_[(size_t)k]);
-        const float den = std::max(p, 1e-9f);
-        bins[k] = y_[(size_t)k] * std::conj(hh_[(size_t)k]) / den;
-        var[k] = noise / den;
-    }
+    equalizeBins(y_.data(), hh_.data(), bins, var, noise, N);
 }
 
 // ---------------------------------------------------------------- single carrier body
@@ -248,13 +276,9 @@ void SingleCarrierEqualizer::run(const cf32* r, const Taps& ha, const int8_t* ch
     // noise per sample (header fit, plus what a change of the channel between the headers does), per bin of the symbol energy: lambda
     const float noise = 0.5f * (ha.noise + hb.noise) + 0.25f * headerDifference(ha, hb);
     const float lambda = std::max(noise * (float)span / (float)N, 1e-9f);
-    double gSum = 0;
-    for (int k = 0; k < P; k++) {
-        const float p = std::norm(hh_[(size_t)k]);
-        gSum += p / (p + lambda);
-        y_[(size_t)k] *= std::conj(hh_[(size_t)k]) / (p + lambda);
-    }
-    const float g = std::max(1e-3f, (float)(gSum / P));
+    float gSum = 0;
+    mmseBins(y_.data(), hh_.data(), P, lambda, gSum);
+    const float g = std::max(1e-3f, (float)((double)gSum / P));
     fft_.inverse(y_.data());
     const float scale = 1.f / ((float)P * g);
     // unbiased output: the error is the MMSE (1 - g) in units of the biased output, so (1 - g) / g after scaling

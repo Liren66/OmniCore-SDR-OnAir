@@ -16,7 +16,7 @@ the live USB device list to the source picker. Install it over an earlier APK, r
 then select the **OmniCore SDR** row in the Radio screen. `Ready` means Android has handed its USB descriptor to the app;
 press Start to open the radio and begin receiving. The source-picker fix also has offline regression coverage.
 The public version follows upstream without a fork suffix. The same package id and signing key are retained;
-`versionCode=5050099` is greater than the early APKs' `3030001`, `3030002`, `4000099`, `4090099`, and `5010099`, so updates preserve settings.
+`versionCode=5070099` is greater than the early APKs' `3030001`, `3030002`, `4000099`, `4090099`, `5010099`, and `5050099`, so updates preserve settings.
 
 The release also corrects non-local returns inside Compose layout lambdas: opening Tables with no data,
 or filtering out every row, must display an empty message without unbalancing the composition stack.
@@ -24,7 +24,7 @@ The same pattern is corrected in Messages, aircraft/vessel lists and RDS. Tables
 by offline Robolectric tests for empty, populated and filtered states; these do not require a phone or radio.
 
 For this fork, set `LIBUSB_SRC` to libusb 1.0.27 source when building. OmniCore support defaults to ON;
-`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `03eb2f8bc10eb3dd9e141dcd7f1ce1bd4b3f8d82 (1.0.4)`,
+`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `2af56fc7d0f8801bd4e4a8578d8c6e2a9295d171 (1.1.1)`,
 otherwise CMake downloads it. The Android patch is applied only to a build-local copy.
 `ONAIR_ANDROID_OMNICORE=OFF` restores the upstream build without this additional library.
 The native build enables 16 KB page compatibility for Android 15+ devices.

@@ -52,7 +52,7 @@ void presets(App& a, int v) {
 
 void signalView(App& a, int v) {
     const dect2::PactorHfTelemetry& t = a.rx.pactorhf;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::pactorHfSummary(t).c_str());
     if (t.variant == 0) { ImGui::TextDisabled("%s", tr("no signal yet")); return; }
     if (t.variant != v) ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "%s %s", tr("The signal on the channel looks like"), dect2::pactorHfName(t.variant));
@@ -72,7 +72,7 @@ void signalView(App& a, int v) {
         }
         if (t.framePeriod) {
             kv(tr("frame repeats"), "%d %s = %.3f s (%d %s)", t.framePeriod, tr("symbols"), t.framePeriodSec, t.frameCopies, tr("copies"));
-            if (t.syncLen > 0) kv(tr("constant part"), "%d %s from symbol %d: %s", t.syncLen, tr("symbols"), t.syncPos, t.syncHex.c_str());
+            if (t.syncLen > 0) kv(tr("constant part"), N_("%d %s from symbol %d: %s"), t.syncLen, tr("symbols"), t.syncPos, t.syncHex.c_str());
         } else kv(tr("frame repeats"), "%s", tr("none found yet"));
     }
 }
@@ -123,7 +123,7 @@ void textView(App& a, int v) {
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0);
     std::string shown;
     for (char ch : t.text) shown.push_back(ch == '\r' ? '\n' : ((unsigned char)ch < 32 && ch != '\n') ? '.' : ch);
-    ImGui::TextUnformatted(shown.c_str());
+    ImGui::TextUnformatted(tr(shown.c_str()));
     ImGui::PopTextWrapPos(); ImGui::PopFont();
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
     ImGui::EndChild();
@@ -147,7 +147,7 @@ template <int V> void list(App& a) {
 template <int V> void receiver(App& a) {
     if (!live<V>(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::PactorHfTelemetry& t = a.rx.pactorhf;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::pactorHfSummary(t).c_str());
     kv(tr("analyses"), "%llu (%llu %s)", (unsigned long long)t.analyses, (unsigned long long)t.detections, tr("with a signal"));
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);

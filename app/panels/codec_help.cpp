@@ -286,12 +286,12 @@ void codecHelpButton(CodecHelp c, const char* label) {
     if (const char* pid0 = pluginIdFor(c)) appcodec::codecNoticePrompt(pid0);
     ImGui::PushID((int)c + 7100);
     if (ImGui::SmallButton(label)) ImGui::OpenPopup("codechelp");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How to get the %s codec", t.title);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How to get the %s codec"), t.title);
     if (ImGui::BeginPopup("codechelp")) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
         ImGui::TextUnformatted(t.title);
         ImGui::Separator();
-        if (ImGui::SmallButton("All optional libraries: which, where, official sources")) dect2::openUrl("https://github.com/adswill/OnAir-SDR/blob/main/docs/OPTIONAL-LIBRARIES.md");
+        if (ImGui::SmallButton(tr("All optional libraries: which, where, official sources"))) dect2::openUrl("https://github.com/adswill/OnAir-SDR/blob/main/docs/OPTIONAL-LIBRARIES.md");
         // a codec that crashed or hung this run (codec_guard.h): said first; Look again tries it once more
         if (const std::string gm = dect2::codec::guardAllMessages(); !gm.empty()) { ImGui::TextColored(pal::warnAmber(), "%s", gm.c_str()); ImGui::Separator(); }
         appcodec::codecArchLines(true);   // OnAir's processor, Rosetta notice, which architecture to build for
@@ -301,32 +301,32 @@ void codecHelpButton(CodecHelp c, const char* label) {
         }
         if (c == CodecHelp::AvsPlus) {   // the optional AVS+ FFmpeg add-on (same layout as AC-4)
             const dect2::AvsPlusLibInfo li = dect2::avsPlusLibrary();
-            if (li.hasDecoder) ImGui::TextColored(pal::okGreen(), "AVS+ decoder found: %s", li.path.c_str());
-            else ImGui::TextColored(pal::warnAmber(), "AVS+ add-on not found: AVS+ services play without a picture%s%s", li.message.empty() ? "" : "\n", li.message.c_str());
+            if (li.hasDecoder) ImGui::TextColored(pal::okGreen(), tr("AVS+ decoder found: %s"), li.path.c_str());
+            else ImGui::TextColored(pal::warnAmber(), tr("AVS+ add-on not found: AVS+ services play without a picture%s%s"), li.message.empty() ? "" : "\n", li.message.c_str());
             ImGui::Spacing();
             ImGui::TextUnformatted(t.what);
             ImGui::Spacing();
-            ImGui::TextDisabled("Install");
+            ImGui::TextDisabled(tr("Install"));
             ImGui::TextUnformatted(t.install);
             ImGui::Spacing();
-            ImGui::TextDisabled("File names OnAir SDR looks for");
-            ImGui::TextUnformatted("libavcodec.dylib / libavcodec.NN.dylib (macOS), libavcodec.so.NN (Linux), avcodec-NN.dll (Windows), and the libavutil of the same kind in the same folder");
-            ImGui::TextDisabled("Folders, in this order");
+            ImGui::TextDisabled(tr("File names OnAir SDR looks for"));
+            ImGui::TextUnformatted(tr("libavcodec.dylib / libavcodec.NN.dylib (macOS), libavcodec.so.NN (Linux), avcodec-NN.dll (Windows), and the libavutil of the same kind in the same folder"));
+            ImGui::TextDisabled(tr("Folders, in this order"));
             for (const auto& d : dect2::avsPlusSearchFolders()) ImGui::BulletText("%s", d.c_str());
             ImGui::Spacing();
             const auto folders = dect2::codecFolderList();
             if (!folders.empty()) {
-                if (ImGui::Button("Open codecs folder")) {
+                if (ImGui::Button(tr("Open codecs folder"))) {
                     std::error_code ec;
                     std::filesystem::create_directories(std::filesystem::path(folders.back()), ec);
                     dect2::openUrl(folders.back());
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n(made if it does not exist)", folders.back().c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\n(made if it does not exist)"), folders.back().c_str());
                 ImGui::SameLine();
             }
-            if (ImGui::Button("Look again")) dect2::avsPlusLibrary(true);
+            if (ImGui::Button(tr("Look again"))) dect2::avsPlusLibrary(true);
             ImGui::SameLine();
-            if (ImGui::Button("Full instructions")) dect2::openUrl(kDocUrl);
+            if (ImGui::Button(tr("Full instructions"))) dect2::openUrl(kDocUrl);
             appcodec::discordCodecButton();
             ImGui::PopTextWrapPos();
             ImGui::EndPopup();
@@ -335,23 +335,23 @@ void codecHelpButton(CodecHelp c, const char* label) {
         }
         if (c == CodecHelp::Ac4) {   // its own layout: the optional FFmpeg, not mbelib or codec2
             const dect2::Ac4LibInfo li = dect2::ac4Library();
-            if (li.hasDecoder) ImGui::TextColored(pal::okGreen(), "AC-4 decoder found (%s%s%s): %s", li.backend.c_str(), li.version.empty() ? "" : " ", li.version.c_str(), li.path.c_str());
-            else ImGui::TextColored(pal::warnAmber(), "AC-4 decoder not found: AC-4 sound is left out%s%s", li.message.empty() ? "" : "\n", li.message.c_str());
+            if (li.hasDecoder) ImGui::TextColored(pal::okGreen(), tr("AC-4 decoder found (%s%s%s): %s"), li.backend.c_str(), li.version.empty() ? "" : " ", li.version.c_str(), li.path.c_str());
+            else ImGui::TextColored(pal::warnAmber(), tr("AC-4 decoder not found: AC-4 sound is left out%s%s"), li.message.empty() ? "" : "\n", li.message.c_str());
             ImGui::Spacing();
             ImGui::TextUnformatted(t.what);
             ImGui::Spacing();
-            ImGui::TextDisabled("Install");
+            ImGui::TextDisabled(tr("Install"));
             ImGui::TextUnformatted(t.install);
             ImGui::Spacing();
-            ImGui::TextDisabled("File names OnAir SDR looks for");
+            ImGui::TextDisabled(tr("File names OnAir SDR looks for"));
             ImGui::TextUnformatted("libac4dec.so (Linux), libac4dec.dylib (macOS), ac4dec.dll (Windows); or libavcodec.dylib / libavcodec.NN.dylib (macOS), libavcodec.so.NN (Linux), avcodec-NN.dll (Windows), and the libavutil of the same kind in the same folder");
-            ImGui::TextDisabled("Folders, in this order");
+            ImGui::TextDisabled(tr("Folders, in this order"));
             for (const auto& d : dect2::ac4SearchFolders()) ImGui::BulletText("%s", d.c_str());
             ImGui::Spacing();
             if (appcodec::openCodecFolderButtons()) ImGui::SameLine();
-            if (ImGui::Button("Look again")) dect2::ac4Library(true);
+            if (ImGui::Button(tr("Look again"))) dect2::ac4Library(true);
             ImGui::SameLine();
-            if (ImGui::Button("Full instructions")) dect2::openUrl(kDocUrl);
+            if (ImGui::Button(tr("Full instructions"))) dect2::openUrl(kDocUrl);
             ImGui::PopTextWrapPos();
             ImGui::EndPopup();
             ImGui::PopID();
@@ -362,25 +362,25 @@ void codecHelpButton(CodecHelp c, const char* label) {
             std::string path, problem;
             if (dra ? dect2::cdr::draAvailable(&path, &problem) : dect2::hdr::hdcAvailable(&path, &problem)) ImGui::TextColored(pal::okGreen(), dra ? "DRA+ decoder loaded: %s" : "HDC library found: %s", path.c_str());
             else if (!problem.empty()) ImGui::TextColored(pal::warnAmber(), dra ? "DRA+ add-on found but not usable (%s): %s" : "HDC library found but not usable (%s): %s", path.c_str(), problem.c_str());
-            else if (dra) ImGui::TextColored(pal::warnAmber(), "DRA+ decoder add-on not installed: services and data are shown, without sound");
-            else ImGui::TextColored(pal::warnAmber(), "HDC sound codec not installed: stations and data are shown, without sound");
+            else if (dra) ImGui::TextColored(pal::warnAmber(), tr("DRA+ decoder add-on not installed: services and data are shown, without sound"));
+            else ImGui::TextColored(pal::warnAmber(), tr("HDC sound codec not installed: stations and data are shown, without sound"));
             ImGui::Spacing();
             ImGui::TextUnformatted(t.what);
             ImGui::Spacing();
-            ImGui::TextDisabled("Install");
+            ImGui::TextDisabled(tr("Install"));
             ImGui::TextUnformatted(t.install);
             ImGui::Spacing();
-            ImGui::TextDisabled("File names OnAir SDR looks for");
+            ImGui::TextDisabled(tr("File names OnAir SDR looks for"));
             std::string names;
             for (const auto& n : dra ? dect2::cdr::draFileNames() : dect2::hdr::hdcFileNames()) names += (names.empty() ? "" : ", ") + n;
-            ImGui::TextUnformatted(names.c_str());
+            ImGui::TextUnformatted(tr(names.c_str()));
             ImGui::TextDisabled(dra ? "Folders, in this order (or set DECT2_DRA_PATH to the file)" : "Folders, in this order (or set DECT2_FAAD_HDC_PATH to the file)");
             for (const auto& d : dect2::codecSearchPlaces()) ImGui::BulletText("%s", d.c_str());
             ImGui::Spacing();
             if (appcodec::openCodecFolderButtons()) ImGui::SameLine();
-            if (ImGui::Button("Look again")) { if (dra) dect2::cdr::draRescan(); else dect2::hdr::hdcRescan(); }
+            if (ImGui::Button(tr("Look again"))) { if (dra) dect2::cdr::draRescan(); else dect2::hdr::hdcRescan(); }
             ImGui::SameLine();
-            if (ImGui::Button("Full instructions")) dect2::openUrl(kDocUrl);
+            if (ImGui::Button(tr("Full instructions"))) dect2::openUrl(kDocUrl);
             ImGui::PopTextWrapPos();
             ImGui::EndPopup();
             ImGui::PopID();
@@ -391,10 +391,10 @@ void codecHelpButton(CodecHelp c, const char* label) {
             // DMR is mbelib's AMBE+2 too (it used to fall through to codec2 here and showed codec2's state, #252)
             const bool mbe = c != CodecHelp::Codec2;
             const bool found = c == CodecHelp::P25Imbe ? dect2::p25ImbeAvailable(&path) : c == CodecHelp::NxdnAmbe || c == CodecHelp::DpmrAmbe || c == CodecHelp::DmrAmbe ? dect2::nxdnAmbeAvailable(&path) : mbe ? dect2::dstarAmbeAvailable(&path) : dect2::hfdigFreedvLibrary(&path, &ver);
-            if (found) ImGui::TextColored(pal::okGreen(), "%s found: %s", mbe ? "mbelib" : "codec2", path.c_str());
-            else ImGui::TextColored(pal::warnAmber(), "%s not found%s", mbe ? "mbelib" : "codec2", mbe ? ": calls and data are shown, without sound" : ": this copy of OnAir SDR came without it");
+            if (found) ImGui::TextColored(pal::okGreen(), tr("%s found: %s"), mbe ? "mbelib" : "codec2", path.c_str());
+            else ImGui::TextColored(pal::warnAmber(), tr("%s not found%s"), mbe ? "mbelib" : "codec2", mbe ? ": calls and data are shown, without sound" : ": this copy of OnAir SDR came without it");
         } else {
-            ImGui::TextColored(pal::warnAmber(), "Not decoded in OnAir SDR");
+            ImGui::TextColored(pal::warnAmber(), tr("Not decoded in OnAir SDR"));
         }
         ImGui::Spacing();
         ImGui::TextUnformatted(t.what);
@@ -404,22 +404,22 @@ void codecHelpButton(CodecHelp c, const char* label) {
         if (t.loadable) {
             const bool mbe = c != CodecHelp::Codec2;
             ImGui::Spacing();
-            ImGui::TextDisabled("Which codec which mode needs");
-            ImGui::TextUnformatted("mbelib: DMR, P25, NXDN, dPMR, D-STAR (AMBE / AMBE+2 / IMBE).\ncodec2: FreeDV and M17 only; it does nothing for DMR, P25, NXDN or dPMR.\nTETRA: its own speech codec, needs no library from you.");
+            ImGui::TextDisabled(tr("Which codec which mode needs"));
+            ImGui::TextUnformatted(tr("mbelib: DMR, P25, NXDN, dPMR, D-STAR (AMBE / AMBE+2 / IMBE).\ncodec2: FreeDV and M17 only; it does nothing for DMR, P25, NXDN or dPMR.\nTETRA: its own speech codec, needs no library from you."));
             ImGui::Spacing();
-            ImGui::TextDisabled("File names OnAir SDR looks for (%s)", mbe ? "mbelib" : "codec2");
+            ImGui::TextDisabled(tr("File names OnAir SDR looks for (%s)"), mbe ? "mbelib" : "codec2");
             std::string names;
             for (const auto& n : dect2::codecFileNameList(!mbe)) names += (names.empty() ? "" : ", ") + n;
-            ImGui::TextUnformatted(names.c_str());
-            ImGui::TextDisabled("Folders, in this order");
+            ImGui::TextUnformatted(tr(names.c_str()));
+            ImGui::TextDisabled(tr("Folders, in this order"));
             for (const auto& d : dect2::codecSearchPlaces()) ImGui::BulletText("%s", d.c_str());
             ImGui::Spacing();
             if (appcodec::openCodecFolderButtons()) ImGui::SameLine();
-            if (ImGui::Button("Look again")) { if (c == CodecHelp::P25Imbe) dect2::p25ImbeRescan(); else if (c == CodecHelp::NxdnAmbe || c == CodecHelp::DpmrAmbe || c == CodecHelp::DmrAmbe) dect2::nxdnAmbeRescan(); else if (c == CodecHelp::DstarAmbe) dect2::dstarAmbeRescan(); else dect2::hfdigFreedvRescan(); }
+            if (ImGui::Button(tr("Look again"))) { if (c == CodecHelp::P25Imbe) dect2::p25ImbeRescan(); else if (c == CodecHelp::NxdnAmbe || c == CodecHelp::DpmrAmbe || c == CodecHelp::DmrAmbe) dect2::nxdnAmbeRescan(); else if (c == CodecHelp::DstarAmbe) dect2::dstarAmbeRescan(); else dect2::hfdigFreedvRescan(); }
             ImGui::SameLine();
         }
-        if (ImGui::Button("Full instructions")) dect2::openUrl(kDocUrl);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kDocUrl);
+        if (ImGui::Button(tr("Full instructions"))) dect2::openUrl(kDocUrl);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(kDocUrl));
         if (!t.loadable) appcodec::discordCodecButton();   // the loadable topics got it with the folder buttons above
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();

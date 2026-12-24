@@ -109,7 +109,7 @@ void diversityRunning(App& a, const std::string& name) {
     const ImVec4 good(0.4f, 0.85f, 0.45f, 1), warn(0.95f, 0.78f, 0.25f, 1);
     ImGui::TextColored(st.combining ? good : warn, "%s", st.state.c_str());
     for (const auto& m : st.members) {
-        ImGui::BulletText("%s: %s, %.1f %% of the samples", m.name.c_str(), m.running ? tr("delivering") : tr("not delivering"), m.deliveredPct);
+        ImGui::BulletText(tr("%s: %s, %.1f %% of the samples"), m.name.c_str(), m.running ? tr("delivering") : tr("not delivering"), m.deliveredPct);
         if (!m.error.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", m.error.c_str());
     }
     if (st.combining) {
@@ -187,7 +187,7 @@ void synthGroupWindow(App& a) {
             ImGui::PushID(gi);
             const SynthGroupDef& g = a.synthGroups[(size_t)gi];
             if (g.diversity) ImGui::Text("%s  (%s)", g.name.c_str(), tr("diversity pair"));
-            else ImGui::Text("%s  (%zu radios, %.3f MHz span)", g.name.c_str(), g.members.size(), g.spanHz / 1e6);
+            else ImGui::Text(tr("%s  (%zu radios, %.3f MHz span)"), g.name.c_str(), g.members.size(), g.spanHz / 1e6);
             ImGui::SameLine();
             if (!g.diversity) { if (ImGui::SmallButton(tr("Edit"))) loadIntoEditor(a, gi); ImGui::SameLine(); }
             const bool live = [&] { SynthGroupStatus s; DiversitySourceStatus d; return g.diversity ? diversityStatus(g.name, d) : synthGroupStatus(g.name, s); }();

@@ -24,6 +24,7 @@ public:
     void set(const std::string& key, const std::string& value);   // replaces the key's lines by one (the first keeps its place)
     void setNum(const std::string& key, double v);
     bool has(const std::string& key) const;
+    std::vector<std::string> keysFrom(const std::string& prefix) const;   // every key that starts like this, in order
 private:
     struct Line { std::string raw, key, value; bool kv = false; };
     std::vector<Line> lines_;

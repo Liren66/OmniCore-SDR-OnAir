@@ -57,8 +57,8 @@ const Band kDomino[] = {{"80m", 3.5830}, {"40m", 7.0385}, {"20m", 14.0715}, {"15
 const Band kHell[] = {{"80m", 3.5810}, {"40m", 7.0430}, {"20m", 14.0630}};
 
 void load(App& a, int fam) {
-    if (S.loaded[fam]) return;
-    S.loaded[fam] = true;
+    modeset::Load once(S.loaded[fam]);
+    if (!once) return;
     (void)a;
     char k[48];
     KbdConfig c;
@@ -95,7 +95,7 @@ void bandButtons(App& a, int fam) {
     else if (fam == KbdDominoex) { b = kDomino; n = (int)IM_ARRAYSIZE(kDomino); }
     else if (fam == KbdHell) { b = kHell; n = (int)IM_ARRAYSIZE(kHell); }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     for (int i = 0; i < n; i++) {
         const bool here = std::fabs(a.freqMhz - b[i].mhz) < 0.002;
         if (here) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.45f));
@@ -103,7 +103,7 @@ void bandButtons(App& a, int fam) {
         if (ImGui::SmallButton(b[i].name)) tuneFreq(a, b[i].mhz);
         ImGui::PopID();
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s on %s: dial %.4f MHz (upper sideband), the usual place; band plans differ by region", kbdFamilyName(fam), b[i].name, b[i].mhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s on %s: dial %.4f MHz (upper sideband), the usual place; band plans differ by region"), kbdFamilyName(fam), b[i].name, b[i].mhz);
         flowNext(4 * gUi);
     }
     flowEnd();
@@ -111,9 +111,9 @@ void bandButtons(App& a, int fam) {
 
 void hellPicture(App& a, const HfdigKbdTelemetry& k) {
     static bool invert = false, dual = false;
-    ImGui::Checkbox("Invert (black on white)", &invert); ImGui::SameLine(0, 10 * gUi);
-    ImGui::Checkbox("Dual line", &dual);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every column is drawn twice, one copy straight above the other at the same time, as the Hell printers did: when the picture slants or sits too high or too low, a whole line of text shows across the two copies");
+    ImGui::Checkbox(tr("Invert (black on white)"), &invert); ImGui::SameLine(0, 10 * gUi);
+    ImGui::Checkbox(tr("Dual line"), &dual);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every column is drawn twice, one copy straight above the other at the same time, as the Hell printers did: when the picture slants or sits too high or too low, a whole line of text shows across the two copies"));
     ImGui::BeginChild("##hellpic", ImVec2(0, 0), ImGuiChildFlags_Borders);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -337,7 +337,7 @@ void hfdigKbdTab(App& a, const dect2::HfdigTelemetry& t) {
         bool manualChange = false;
     ImGui::AlignTextToFramePadding();
     if (fam == KbdOlivia || fam == KbdContestia) {
-        ImGui::TextDisabled("Tones"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Tones")); ImGui::SameLine(0, 5 * gUi);
         char lbl[32];
         snprintf(lbl, sizeof lbl, "%d", c.tones);
         ImGui::SetNextItemWidth(70 * gUi);
@@ -347,7 +347,7 @@ void hfdigKbdTab(App& a, const dect2::HfdigTelemetry& t) {
         }
         flowNext(12 * gUi);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Bandwidth"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Bandwidth")); ImGui::SameLine(0, 5 * gUi);
         snprintf(lbl, sizeof lbl, "%d Hz", c.bandwidth);
         ImGui::SetNextItemWidth(92 * gUi);
         if (ImGui::BeginCombo("##kbbw", lbl)) {
@@ -355,7 +355,7 @@ void hfdigKbdTab(App& a, const dect2::HfdigTelemetry& t) {
             ImGui::EndCombo();
         }
     } else {
-        ImGui::TextDisabled("Mode"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Mode")); ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(130 * gUi);
         if (ImGui::BeginCombo("##kbvar", kbdVariantName(fam, c.variant))) {
             for (int v = 0; v < kbdVariantCount(fam); v++) if (ImGui::Selectable(kbdVariantName(fam, v), v == c.variant)) { c.variant = v; changed = true; manualChange = true; }
@@ -368,18 +368,18 @@ void hfdigKbdTab(App& a, const dect2::HfdigTelemetry& t) {
         ImGui::TreePop();
     }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Audio"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Audio")); ImGui::SameLine(0, 5 * gUi);
     float centre = (float)c.centreHz;
     ImGui::SetNextItemWidth(84 * gUi);
     if (ImGui::InputFloat("##kbcentre", &centre, 0, 0, "%.0f Hz")) { c.centreHz = std::clamp((double)centre, 300.0, 3500.0); changed = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The audio frequency of the middle of the signal, 300 .. 3500 Hz from the dial. Click the signal in the spectrum or waterfall to set it: the dial stays where it is."));
     flowNext(8 * gUi);
-    if (ImGui::Checkbox("Find signal", &c.autoCentre)) changed = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Look for the signal in the audio while none is decoding; it moves the audio frequency above.");
+    if (ImGui::Checkbox(tr("Find signal"), &c.autoCentre)) changed = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Look for the signal in the audio while none is decoding; it moves the audio frequency above."));
     flowNext(12 * gUi);
-    if (ImGui::Button("Clear")) dec.clearText();
+    if (ImGui::Button(tr("Clear"))) dec.clearText();
     flowNext(6 * gUi);
-    if (ImGui::Button("Copy")) ImGui::SetClipboardText(k.text.c_str());
+    if (ImGui::Button(tr("Copy"))) ImGui::SetClipboardText(k.text.c_str());
     flowEnd();
     if (changed) { S.cf[fam] = c; save(c); }
     dec.setConfig(c);
@@ -389,26 +389,26 @@ void hfdigKbdTab(App& a, const dect2::HfdigTelemetry& t) {
     lamp(kbdFamilyName(fam), !run ? 0 : (on ? 1 : 2)); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(a.mono, 0);
-    if (!run) ImGui::TextDisabled("start the receiver");
-    else if (on) ImGui::Text("%s at %.0f Hz", fam == KbdOlivia || fam == KbdContestia ? "locked" : kbdVariantName(fam, k.cfg.variant), k.centreHz + k.offsetHz);
-    else ImGui::TextDisabled("searching, listening at %.0f Hz", k.centreHz > 0 ? k.centreHz : c.centreHz);
+    if (!run) ImGui::TextDisabled(tr("start the receiver"));
+    else if (on) ImGui::Text(tr("%s at %.0f Hz"), fam == KbdOlivia || fam == KbdContestia ? "locked" : kbdVariantName(fam, k.cfg.variant), k.centreHz + k.offsetHz);
+    else ImGui::TextDisabled(tr("searching, listening at %.0f Hz"), k.centreHz > 0 ? k.centreHz : c.centreHz);
     ImGui::PopFont();
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Bandwidth"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Bandwidth")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::Text("%.0f Hz", kbdBandwidthHz(c)); ImGui::PopFont();
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     const float q = on ? std::clamp(k.snr / 30.f, 0.f, 1.f) : 0.f;
     char qt[16];
     snprintf(qt, sizeof qt, "%.0f dB", on ? k.snr : 0.f);
-    gaugePill(70 * gUi, q, ImGui::ColorConvertFloat4ToU32(q > 0.5f ? pal::okGreen() : (q > 0.2f ? pal::warnAmber() : pal::badRed())), qt);
+    gaugePill(70 * gUi, q, ImGui::ColorConvertFloat4ToU32(q > 0.5f ? pal::okGreen() : (q > 0.2f ? pal::warnAmber() : pal::badRed())), qt, false);
     if (fam != KbdHell) {
         flowNext(12 * gUi);
-        ImGui::TextDisabled("Chars"); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled(tr("Chars")); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::Text("%llu", (unsigned long long)k.chars); ImGui::PopFont();
         if (!k.callsign.empty()) {
             flowNext(12 * gUi);
-            ImGui::TextDisabled("Callsign"); ImGui::SameLine(0, 5 * gUi);
+            ImGui::TextDisabled(tr("Callsign")); ImGui::SameLine(0, 5 * gUi);
             ImGui::PushFont(a.mono, 0); hamCallText(k.callsign, a.freqMhz * 1e6, kbdFamilyName(fam)); ImGui::PopFont();   // country, worked-before colour (ham/ham_events_ui.h)
         }
     }

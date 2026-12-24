@@ -77,12 +77,12 @@ void mapView(App& a, ImVec2 size) {
     dl->PopClipRect();
     if (tipA && ImGui::IsWindowHovered()) {
         const std::string mineA = mylocmap::distanceBearingText(tipA->st.lat, tipA->st.lon);
-        ImGui::SetTooltip("%s  %s  %s\n%.5f, %.5f%s%s\n%s\nSNR %.1f dB, heard %s ago", tipA->st.call.c_str(), protoName(tipA->protocol), symbolText(tipA->st).c_str(), tipA->st.lat, tipA->st.lon,
+        ImGui::SetTooltip(tr("%s  %s  %s\n%.5f, %.5f%s%s\n%s\nSNR %.1f dB, heard %s ago"), tipA->st.call.c_str(), protoName(tipA->protocol), symbolText(tipA->st).c_str(), tipA->st.lat, tipA->st.lon,
                           mineA.empty() ? "" : "  ", mineA.c_str(), tipA->st.comment.c_str(), tipA->lastSnrDb, ago(t.timeSec, tipA->st.lastHeardSec).c_str());
     }
     if (tip && ImGui::IsWindowHovered()) {
         const std::string mineN = mylocmap::distanceBearingText(tip->lat, tip->lon);
-        ImGui::SetTooltip("%s  %s\n%s  %s\n%.5f, %.5f  %.0f m%s%s\nSNR %.1f dB, heard %s ago", nodeLabel(*tip).c_str(), tip->id.c_str(), protoName(tip->protocol),
+        ImGui::SetTooltip(tr("%s  %s\n%s  %s\n%.5f, %.5f  %.0f m%s%s\nSNR %.1f dB, heard %s ago"), nodeLabel(*tip).c_str(), tip->id.c_str(), protoName(tip->protocol),
                           tip->hwModel.c_str(), tip->lat, tip->lon, tip->altM, mineN.empty() ? "" : "  ", mineN.c_str(), tip->lastSnrDb, ago(t.timeSec, tip->lastHeard).c_str());
     }
     ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
@@ -108,51 +108,51 @@ void nodeCard(const App& a) {
     const dect2::MeshTelemetry& t = a.rx.mesh;
     const dect2::MeshNode* n = nullptr;
     if (live(a)) for (const auto& x : t.nodes) if (S.sel == nodeKey(x)) n = &x;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(96 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     const dect2::MeshAprsStation* as = nullptr;
     if (live(a)) for (const auto& x : t.aprsStations) if (S.sel == aprsKey(x)) as = &x;
     if (as) {
         ImGui::TextColored(protoColour(as->protocol), "%s", as->st.call.c_str());
         ImGui::TextDisabled("%s%s", protoName(as->protocol), as->st.isObject ? " object" : " station");
         ImGui::Spacing();
-        kv("symbol", "%s", symbolText(as->st).c_str());
-        if (as->st.isObject) kv("sent by", "%s", as->st.via.c_str());
-        kv("heard", "%s ago, %u frames", ago(t.timeSec, as->st.lastHeardSec).c_str(), as->st.count);
+        kv(N_("symbol"), "%s", symbolText(as->st).c_str());
+        if (as->st.isObject) kv(N_("sent by"), "%s", as->st.via.c_str());
+        kv("heard", N_("%s ago, %u frames"), ago(t.timeSec, as->st.lastHeardSec).c_str(), as->st.count);
         kv("last", "%s", as->lastType.c_str());
-        kv("last SNR", "%.1f dB", as->lastSnrDb);
+        kv(N_("last SNR"), "%.1f dB", as->lastSnrDb);
         if (!as->path.empty()) kv("path", "%s", as->path.c_str());
         if (as->st.hasPos) kv("position", "%.5f %.5f", as->st.lat, as->st.lon);
         if (as->st.hasAlt) kv("altitude", "%.0f m", as->st.altM);
         if (as->st.hasCourse || as->st.hasSpeed) kv("course", "%d deg, %.0f km/h", as->st.courseDeg, as->st.speedKnots * 1.852);
         if (as->batteryPct >= 0) kv("battery", "%d %%", as->batteryPct);
-        if (!as->st.comment.empty()) kv("comment", "%s", as->st.comment.c_str());
+        if (!as->st.comment.empty()) kv(N_("comment"), "%s", as->st.comment.c_str());
         return;
     }
-    if (!n) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Select a node or station in a table or on the map."); ImGui::PopTextWrapPos(); } return; }
+    if (!n) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Select a node or station in a table or on the map.")); ImGui::PopTextWrapPos(); } return; }
     ImGui::TextColored(protoColour(n->protocol), "%s", nodeLabel(*n).c_str());
     ImGui::TextDisabled("%s", protoName(n->protocol));
     ImGui::Spacing();
     kv("id", "%s", n->id.c_str());
-    if (!n->shortName.empty()) kv("short name", "%s", n->shortName.c_str());
-    if (!n->hwModel.empty()) kv("hardware", "%s", n->hwModel.c_str());
+    if (!n->shortName.empty()) kv(N_("short name"), "%s", n->shortName.c_str());
+    if (!n->hwModel.empty()) kv(N_("hardware"), "%s", n->hwModel.c_str());
     if (!n->role.empty()) kv("role", "%s", n->role.c_str());
-    kv("heard", "%s ago, %u packets", ago(t.timeSec, n->lastHeard).c_str(), n->packets);
+    kv("heard", N_("%s ago, %u packets"), ago(t.timeSec, n->lastHeard).c_str(), n->packets);
     kv("last SNR", "%.1f dB", n->lastSnrDb);
-    if (n->hopsAway >= 0) kv("hops away", "%d", n->hopsAway);
+    if (n->hopsAway >= 0) kv(N_("hops away"), "%d", n->hopsAway);
     if (n->hasPosition) {
         kv("position", "%.5f %.5f", n->lat, n->lon);
         kv("altitude", "%.0f m", n->altM);
     }
     if (n->batteryPct > 100) kv("battery", "powered");
     else if (n->batteryPct >= 0) kv("battery", "%.0f %%", n->batteryPct);
-    if (n->voltage > 0) kv("voltage", "%.2f V", n->voltage);
-    if (n->channelUtilPct >= 0) kv("channel use", "%.1f %%", n->channelUtilPct);
-    if (n->airUtilTxPct >= 0) kv("air time tx", "%.2f %%", n->airUtilTxPct);
-    if (n->uptimeS >= 0) kv("uptime", "%s", clock((double)n->uptimeS).c_str());
+    if (n->voltage > 0) kv(N_("voltage"), "%.2f V", n->voltage);
+    if (n->channelUtilPct >= 0) kv(N_("channel use"), "%.1f %%", n->channelUtilPct);
+    if (n->airUtilTxPct >= 0) kv(N_("air time tx"), "%.2f %%", n->airUtilTxPct);
+    if (n->uptimeS >= 0) kv(N_("uptime"), "%s", clock((double)n->uptimeS).c_str());
     if (n->hasEnv) {
         kv("temperature", "%.1f C", n->tempC);
         kv("humidity", "%.0f %%", n->humidity);
-        kv("pressure", "%.0f hPa", n->pressureHpa);
+        kv(N_("pressure"), "%.0f hPa", n->pressureHpa);
     }
 }
 
@@ -175,7 +175,7 @@ void chatView(const App& a) {
     if (S.chatChannel > 0) cur = std::string(protoName(chans[S.chatChannel - 1][0] - '0')) + ": " + chans[S.chatChannel - 1].substr(1);
     ImGui::SetNextItemWidth(260 * gUi);
     if (ImGui::BeginCombo("##mchan", cur.c_str())) {
-        if (ImGui::Selectable("All channels", S.chatChannel == 0)) S.chatChannel = 0;
+        if (ImGui::Selectable(tr("All channels"), S.chatChannel == 0)) S.chatChannel = 0;
         for (size_t i = 0; i < chans.size(); i++) {
             const std::string l = std::string(protoName(chans[i][0] - '0')) + ": " + chans[i].substr(1);
             if (ImGui::Selectable(l.c_str(), S.chatChannel == (int)i + 1)) S.chatChannel = (int)i + 1;
@@ -183,7 +183,7 @@ void chatView(const App& a) {
         ImGui::EndCombo();
     }
     ImGui::SameLine(0, 10 * gUi);
-    { size_t nm = 0; for (const auto& m : t.messages) nm += shows(a, m.protocol) ? 1 : 0; ImGui::TextDisabled("%zu messages", nm); }
+    { size_t nm = 0; for (const auto& m : t.messages) nm += shows(a, m.protocol) ? 1 : 0; ImGui::TextDisabled(tr("%zu messages"), nm); }
     ImGui::BeginChild("##mchat", ImVec2(0, 0), ImGuiChildFlags_Borders);
     bool any = false;
     if (on) {
@@ -198,8 +198,8 @@ void chatView(const App& a) {
             if (S.chatChannel == 0) { ImGui::TextDisabled("[%s]", m.channel.c_str()); ImGui::SameLine(0, 6 * gUi); }
             const std::string who = m.fromName.empty() ? m.from : m.fromName;
             ImGui::TextColored(ImVec4(0.9f, 0.92f, 0.94f, 1), "%s", who.c_str());
-            if ((m.protocol == 1 && m.to != "^all" && !m.to.empty()) || (m.protocol >= 3 && !m.to.empty() && m.to != "*")) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled("to %s", m.to.c_str()); }
-            if (m.hops > 0) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled("(%d hop%s)", m.hops, m.hops == 1 ? "" : "s"); }
+            if ((m.protocol == 1 && m.to != "^all" && !m.to.empty()) || (m.protocol >= 3 && !m.to.empty() && m.to != "*")) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled(tr("to %s"), m.to.c_str()); }
+            if (m.hops > 0) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled(tr("(%d hop%s)"), m.hops, m.hops == 1 ? "" : "s"); }
             ImGui::PushTextWrapPos(0);
             ImGui::Indent(18 * gUi);
             ImGui::TextUnformatted(m.text.c_str());

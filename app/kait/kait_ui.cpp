@@ -95,18 +95,18 @@ void autoSavePicture(const dect2::KaitTelemetry& t) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAIT sends a 1080p picture in a 10 s burst, 190 kHz wide, in layers: a coarse picture first in the most robust coding, then more detail in less robust "
+    ImGui::TextDisabled(tr("KAIT sends a 1080p picture in a 10 s burst, 190 kHz wide, in layers: a coarse picture first in the most robust coding, then more detail in less robust "
                         "codings. The picture shown is what the layers that decoded give, so a weak signal still shows an outline. Tune to the signal and wait for a burst; "
-                        "the picture appears when the burst ends and builds up layer by layer. To transmit, switch to TX and pick KAIT.");
+                        "the picture appears when the burst ends and builds up layer by layer. To transmit, switch to TX and pick KAIT."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
 
     const dect2::KaitTelemetry& t = a.rx.kait;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     const ImVec4 col = t.state >= 3 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 2 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1);
     ImGui::TextColored(col, "%s", dect2::kaitSummary(t).c_str());
@@ -125,10 +125,10 @@ void tab(App& a) {
         ImGui::TextDisabled("%s", "no picture yet");
     }
     if (t.image) {
-        if (ImGui::Button("Save picture...")) savePicture(t);
+        if (ImGui::Button(tr("Save picture..."))) savePicture(t);
         if (!P.saveMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", P.saveMsg.c_str()); }
     }
-    if (!P.autoLoaded) { P.autoLoaded = true; P.autoSave = plat::prefs().getB("kaitAutoSave", false); }
+    if (modeset::Load once{P.autoLoaded}) { P.autoSave = plat::prefs().getB("kaitAutoSave", false); }
     if (ImGui::Checkbox(tr("Auto-save pictures"), &P.autoSave)) plat::prefs().setB("kaitAutoSave", P.autoSave);
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
@@ -150,19 +150,19 @@ void tab(App& a) {
         snprintf(b, sizeof b, "%zu of %zu bytes", t.bytesGood, t.bytesTotal);
         row("stream", b);
         snprintf(b, sizeof b, "%d of %d", t.layersComplete, t.nLayers);
-        row("layers complete", b);
+        row(N_("layers complete"), b);
         ImGui::Spacing();
         for (size_t i = 0; i < t.layerBlocks.size() && i < t.layerBlocksOk.size(); i++) {
             const int n = t.layerBlocks[i], ok = t.layerBlocksOk[i];
             snprintf(b, sizeof b, "layer %zu", i);
-            ImGui::TextDisabled("%s", b);
+            ImGui::TextDisabled("%s", tr(b));
             kvColumn(130 * gUi);
             snprintf(b, sizeof b, "%d / %d blocks", ok, n);
             ImGui::ProgressBar(n > 0 ? (float)ok / (float)n : 0.f, ImVec2(200 * gUi, 0), b);
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("%llu burst%s seen, %llu with a good header; input %.0f Hz", (unsigned long long)t.bursts, t.bursts == 1 ? "" : "s", (unsigned long long)t.burstsDecoded, t.inputRate);
+    ImGui::TextDisabled(tr("%llu burst%s seen, %llu with a good header; input %.0f Hz"), (unsigned long long)t.bursts, t.bursts == 1 ? "" : "s", (unsigned long long)t.burstsDecoded, t.inputRate);
 }
 
 void receiver(App& a) {
@@ -175,7 +175,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::kaitSummary(a.rx.kait).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }
@@ -246,18 +246,18 @@ void kaitPanel(TxUi& s, bool running) {
                               "robust coding first. Empty file: a demo picture. Empty callsign: ONAIR. OnAir SDR sets no limit on the frequency or the power.");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (9 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
+    if (ImGui::InputText(tr("Callsign (9 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 9);
     ImGui::SetNextItemWidth(std::max(200.f * gUi, ImGui::GetContentRegionAvail().x - 260 * gUi));
-    ImGui::InputText("Picture file (PNG, PPM, JPEG ...)", s.file, sizeof s.file);
+    ImGui::InputText(tr("Picture file (PNG, PPM, JPEG ...)"), s.file, sizeof s.file);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kait")) {
+    if (ImGui::Button(tr("Browse...##kait"))) {
         const std::string f = openFileDialog();
         if (!f.empty()) snprintf(s.file, sizeof s.file, "%s", f.c_str());
     }
     ImGui::SameLine();
-    if (ImGui::Button("Demo picture##kait")) s.file[0] = 0;
+    if (ImGui::Button(tr("Demo picture##kait"))) s.file[0] = 0;
     ImGui::SetNextItemWidth(360 * gUi);
-    if (ImGui::BeginCombo("Profile", kProfiles[s.kaitProfile])) {
+    if (ImGui::BeginCombo(tr("Profile"), kProfiles[s.kaitProfile])) {
         for (int i = 0; i < 4; i++)
             if (ImGui::Selectable(kProfiles[i], i == s.kaitProfile)) s.kaitProfile = i;
         ImGui::EndCombo();

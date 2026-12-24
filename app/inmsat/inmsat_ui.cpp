@@ -7,6 +7,7 @@
 // What the mode does and does not decode is said on the Voice tab and in docs/INMARSAT.md. See docs/INMARSAT-REVAMP.md.
 #include "../adsb/adsb_map.h"
 #include "../ui/typography.h"
+#include "../ui/kit/kit.h"
 #include "../codec/speech_codec_ui.h"
 #include "../panels/picsave_ui.h"
 #include "app.h"
@@ -57,8 +58,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 209; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.budget = (double)std::max(2L, std::min(24L, plat::prefs().getI("inmsatBudget", 10)));
     S.inmcOn = plat::prefs().getI("inmsatInmc", 1) != 0;
     S.record = plat::prefs().getI("inmsatRecord", 0) != 0;
@@ -85,18 +86,18 @@ bool contains(const std::string& hay, const char* needle) {
 
 void header(App& a) {
     ImGui::AlignTextToFramePadding();
-    if (ImGui::Button("Auto##inmsat")) {
+    if (ImGui::Button(tr("Auto##inmsat"))) {
         S.focusId = 0;
         a.engine.inmsat().reset();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Automatic is the normal mode: every carrier in the capture is found and decoded. This button forgets the carriers and searches again\n(after you moved the antenna or changed the gain). Messages stay.");
     flowNext(6 * gUi);
-    if (ImGui::Button("Clear##inmsat")) a.engine.inmsat().clearResults();
+    if (ImGui::Button(tr("Clear##inmsat"))) a.engine.inmsat().clearResults();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Empty the message, aircraft and log-on lists.");
     flowNext(10 * gUi);
     if (live(a)) {
         const dect2::InmsatTelemetry& t = a.rx.inmsat;
-        ImGui::TextDisabled("%.2f Msps, %zu carriers, %zu windows, CPU %.1f of %.0f", t.rate / 1e6, t.carriers.size(), t.windows.size(), t.cpuCost, t.cpuBudget);
+        ImGui::TextDisabled(tr("%.2f Msps, %zu carriers, %zu windows, CPU %.1f of %.0f"), t.rate / 1e6, t.carriers.size(), t.windows.size(), t.cpuCost, t.cpuBudget);
         flowNext(10 * gUi);
         // the aircraft with a position, one click from anywhere; before the first one, what is being waited for
         const int placed = dect2::inmsat::placedCount(t.aircraft);
@@ -107,7 +108,7 @@ void header(App& a) {
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Show these aircraft on the map (Aircraft view).");
         } else {
-            ImGui::TextDisabled("waiting for position reports (%zu aircraft heard)", t.aircraft.size());
+            ImGui::TextDisabled(tr("waiting for position reports (%zu aircraft heard)"), t.aircraft.size());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Aero P channels are what the ground stations send TO the aircraft. The aircraft's own ADS-C position reports go the other way (R and T channels, 1626 to 1660 MHz) and cannot be heard from the ground, so a position shows up only when a ground-to-aircraft message happens to carry one.\nMany hours with aircraft heard and no position is normal for this mode.");
         }
     }
@@ -145,21 +146,21 @@ void strip(App& a, const dect2::InmsatTelemetry& t) {
 void satellitePanel(const dect2::InmsatTelemetry& t) {
     const dect2::inmsat::SatResult& s = t.sat;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Satellite");
+    ImGui::TextDisabled(tr("Satellite"));
     ImGui::SameLine(0, 8 * gUi);
     if (s.valid) {
         ImGui::Text("%s", s.name.c_str());
         char lon[24]; snprintf(lon, sizeof lon, "%.1f%c", std::fabs(s.lonDeg), s.lonDeg < 0 ? 'W' : 'E');
-        ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", lon);
+        ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", tr(lon));
         if (!s.beam.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", s.beam.c_str()); }
         ImGui::SameLine(0, 8 * gUi);
-        if (s.manual) ImGui::TextDisabled("chosen by you");
-        else ImGui::TextColored(s.confidence >= 0.7 ? ImVec4(0.45f, 0.85f, 0.55f, 1) : s.confidence >= 0.4 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.9f, 0.5f, 0.4f, 1), "%.0f%% sure%s", s.confidence * 100, s.ambiguous ? ", close call" : "");
+        if (s.manual) ImGui::TextDisabled(tr("chosen by you"));
+        else ImGui::TextColored(s.confidence >= 0.7 ? ImVec4(0.45f, 0.85f, 0.55f, 1) : s.confidence >= 0.4 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.9f, 0.5f, 0.4f, 1), tr("%.0f%% sure%s"), s.confidence * 100, s.ambiguous ? ", close call" : "");
     } else {
         ImGui::TextDisabled("%s", s.summary.c_str());
     }
     {
-        if (!s.ranked.empty() && ImGui::TreeNode("Evidence##inmsatev")) {
+        if (!s.ranked.empty() && ImGui::TreeNode(trw("Evidence##inmsatev"))) {
             const size_t n = std::min<size_t>(3, s.ranked.size());
             for (size_t i = 0; i < n; i++) {
                 const auto& c = s.ranked[i];
@@ -182,13 +183,13 @@ void carriersView(App& a) {
     {   // how many P channels of each rate: the 10500 bit/s ones are easy to miss among the narrow carriers
         int n600 = 0, n1200 = 0, n10500 = 0, g10500 = 0;
         for (const auto& c : t.carriers) { n600 += c.bitRate == 600 && c.state >= 2; n1200 += c.type == dect2::inmsat::CarrierType::AeroP && c.bitRate == 1200 && c.state >= 2; n10500 += c.bitRate == 10500 && c.state >= 2; g10500 += !c.bitRate && c.rateGuess == 10500; }
-        ImGui::TextDisabled("P channels decoded:  600 bit/s x %d   1200 bit/s x %d   10500 bit/s x %d%s", n600, n1200, n10500, g10500 ? "   (wide carriers that may be 10500 bit/s are marked ~10500, still searching)" : "");
+        ImGui::TextDisabled(tr("P channels decoded:  600 bit/s x %d   1200 bit/s x %d   10500 bit/s x %d%s"), n600, n1200, n10500, g10500 ? "   (wide carriers that may be 10500 bit/s are marked ~10500, still searching)" : "");
     }
     if (!ImGui::BeginTable("##inmc", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Frequency"); ImGui::TableSetupColumn("Satellite"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Rate"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Eb/N0");
-    ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Last"); ImGui::TableSetupColumn("Width"); ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("Eb/N0");
+    ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     std::vector<dect2::inmsat::CarrierRow> rows = t.carriers;
@@ -214,7 +215,7 @@ void carriersView(App& a) {
         if (c.type == dect2::inmsat::CarrierType::AeroC && c.callAes) { char ab[48]; snprintf(ab, sizeof ab, "aircraft %06X, GES %02X", (unsigned)c.callAes, (unsigned)c.callGes); note += std::string(note.empty() ? "" : ", ") + ab; }
         else if (c.voiceCandidate) note += std::string(note.empty() ? "" : ", ") + "may be a voice (C) channel: no frame lock";
         if (c.type == dect2::inmsat::CarrierType::Unknown && !c.voiceCandidate && !c.parked && c.state < 1) note += std::string(note.empty() ? "" : ", ") + dect2::inmsat::carrierClassName(c.cls);
-        ImGui::TextDisabled("%s", note.c_str());
+        ImGui::TextDisabled("%s", tr(note.c_str()));
     }
     ImGui::PopFont();
     ImGui::EndTable();
@@ -222,14 +223,14 @@ void carriersView(App& a) {
 
 void messagesView(App& a) {
     const dect2::InmsatTelemetry& t = a.rx.inmsat;
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(); ImGui::SetNextItemWidth(160 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(); ImGui::SetNextItemWidth(160 * gUi);
     ImGui::InputText("##inmflt", S.filter, sizeof S.filter);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Shows messages whose registration, flight, label or text contains this.");
-    ImGui::SameLine(); ImGui::TextDisabled("%zu ACARS / ADS-C, %zu Inmarsat-C", t.messages.size(), t.egc.size());
+    ImGui::SameLine(); ImGui::TextDisabled(tr("%zu ACARS / ADS-C, %zu Inmarsat-C"), t.messages.size(), t.egc.size());
     if (!ImGui::BeginTable("##inmmsg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("Aircraft / area"); ImGui::TableSetupColumn("Label"); ImGui::TableSetupColumn("Rate");
-    ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Aircraft / area")); ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Rate"));
+    ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     for (size_t i = t.messages.size(); i-- > 0;) {
@@ -400,13 +401,13 @@ void mapCanvas(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-##inmz", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; }
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit##inmz")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit##inmz"))) S.mapFollow = true;
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button("?##inmhelp")) ImGui::OpenPopup("##inmplanehelp");
     ImGui::PopStyleColor();
     if (ImGui::BeginPopup("##inmplanehelp")) {
         ImGui::PushTextWrapPos(420 * gUi);
-        ImGui::TextUnformatted("Where the aircraft are");
+        ImGui::TextUnformatted(tr("Where the aircraft are"));
         ImGui::Separator();
         ImGui::TextWrapped("%s", "The Aero P channels OnAir SDR decodes are the ground-to-aircraft direction: log-ons, ACARS and ADS-C requests sent to the aircraft. An aircraft's own ADS-C position reports travel on the R and T channels (1626 to 1660 MHz), which a ground receiver does not hear. So an aircraft gets a position only when a message sent to it carries one (a POS, label 16 / 20 or weather text with a position); many hours with aircraft listed and no position is normal, not broken.");
         ImGui::Spacing();
@@ -439,24 +440,24 @@ void mapCanvas(App& a, ImVec2 size) {
 void aircraftTable(App& a) {
     const dect2::InmsatTelemetry& t = a.rx.inmsat;
     const int64_t now = (int64_t)std::time(nullptr);
-    ImGui::TextDisabled("Search"); ImGui::SameLine(); ImGui::SetNextItemWidth(150 * gUi);
+    ImGui::TextDisabled(tr("Search")); ImGui::SameLine(); ImGui::SetNextItemWidth(150 * gUi);
     ImGui::InputText("##inmsearch", S.search, sizeof S.search);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Flight, registration, ICAO address (hex) or report type.");
-    ImGui::SameLine(); ImGui::TextDisabled("%d with a position, %zu heard", dect2::inmsat::placedCount(t.aircraft), t.aircraft.size());
+    ImGui::SameLine(); ImGui::TextDisabled(tr("%d with a position, %zu heard"), dect2::inmsat::placedCount(t.aircraft), t.aircraft.size());
     if (!ImGui::BeginTable("##inmair", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0, std::max(60.f * gUi, ImGui::GetContentRegionAvail().y)))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Flight", 0, 0, 0);
-    ImGui::TableSetupColumn("Registration", ImGuiTableColumnFlags_NoSort, 0, 1);
+    ImGui::TableSetupColumn(tr("Flight"), 0, 0, 0);
+    ImGui::TableSetupColumn(tr("Registration"), ImGuiTableColumnFlags_NoSort, 0, 1);
     ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_NoSort, 0, 2);
-    ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_NoSort, 0, 3);
-    ImGui::TableSetupColumn("Altitude", ImGuiTableColumnFlags_PreferSortDescending, 0, 4);
-    ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_PreferSortDescending, 0, 5);
-    ImGui::TableSetupColumn("Track", ImGuiTableColumnFlags_NoSort, 0, 6);
-    ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_DefaultSort, 0, 7);
-    ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_NoSort, 0, 8);
-    ImGui::TableSetupColumn("Heard on", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthStretch, 0, 9);
-    ImGui::TableSetupColumn("Msgs", ImGuiTableColumnFlags_PreferSortDescending, 0, 10);
+    ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_NoSort, 0, 3);
+    ImGui::TableSetupColumn(tr("Altitude"), ImGuiTableColumnFlags_PreferSortDescending, 0, 4);
+    ImGui::TableSetupColumn(tr("Speed"), ImGuiTableColumnFlags_PreferSortDescending, 0, 5);
+    ImGui::TableSetupColumn(tr("Track"), ImGuiTableColumnFlags_NoSort, 0, 6);
+    ImGui::TableSetupColumn(tr("Age"), ImGuiTableColumnFlags_DefaultSort, 0, 7);
+    ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_NoSort, 0, 8);
+    ImGui::TableSetupColumn(tr("Heard on"), ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthStretch, 0, 9);
+    ImGui::TableSetupColumn(tr("Msgs"), ImGuiTableColumnFlags_PreferSortDescending, 0, 10);
     ImGui::TableHeadersRow();
     dect2::inmsat::PlaneSort key = dect2::inmsat::PlaneSort::Age; bool desc = false;
     if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs(); sp && sp->SpecsCount > 0) {
@@ -475,7 +476,7 @@ void aircraftTable(App& a) {
         if (ImGui::Selectable(id, !S.sel.empty() && k == S.sel, ImGuiSelectableFlags_SpanAllColumns)) { S.sel = k; if (c.hasPos) { S.map.lat = c.lat; S.map.lon = c.lon; S.mapFollow = false; } }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(c.registration.c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::inmsat::planeIcao(c).c_str());
-        ImGui::TableNextColumn(); if (c.hasPos) ImGui::Text("%.3f %.3f", c.lat, c.lon); else ImGui::TextDisabled("waiting");
+        ImGui::TableNextColumn(); if (c.hasPos) ImGui::Text("%.3f %.3f", c.lat, c.lon); else ImGui::TextDisabled(tr("waiting"));
         ImGui::TableNextColumn(); if (c.hasPos && c.hasAlt) ImGui::Text("FL%03d", (c.altFt + 50) / 100); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); if (c.hasSpeed) ImGui::Text("%.0f kt", c.speedKt); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn(); if (c.hasTrack) ImGui::Text("%03.0f", c.trackDeg); else ImGui::TextDisabled("-");
@@ -499,7 +500,7 @@ void aircraftHistory(App& a, ImVec2 size) {
     } else {
         ImGui::TextUnformatted(dect2::inmsat::planeName(*sel).c_str());
         const auto hist = dect2::inmsat::planeHistory(t.messages, *sel, 40);
-        ImGui::SameLine(); ImGui::TextDisabled("%zu messages kept", hist.size());
+        ImGui::SameLine(); ImGui::TextDisabled(tr("%zu messages kept"), hist.size());
         ImGui::PushFont(a.mono, 0);
         ImGui::PushTextWrapPos(0);
         for (size_t i = hist.size(); i-- > 0;) {
@@ -541,17 +542,17 @@ void voiceView(App& a) {
     ImGui::SameLine();
     appcodec::voiceCodecLine("aeroambe", "AMBE (Inmarsat Aero)");   // finds onair-codec-aeroambe, asks for the notice and registers it (#440)
     if (!t.voiceMessage.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1), "%s", t.voiceMessage.c_str()); ImGui::PopTextWrapPos(); }
-    if (ImGui::Checkbox("Record calls##inmrec", &S.record)) plat::prefs().setI("inmsatRecord", S.record ? 1 : 0);
+    if (ImGui::Checkbox(tr("Record calls##inmrec"), &S.record)) plat::prefs().setI("inmsatRecord", S.record ? 1 : 0);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Writes each call to <Save pictures to>/Inmarsat as a WAV (with the codec) and always as the raw coded frames (.bits), so a capture is not wasted.");
     ImGui::Spacing();
     int cand = 0;
     for (const auto& c : t.carriers) cand += c.voiceCandidate;
-    ImGui::TextDisabled("%d voice receiver%s running, %d locked on a frame; %d wide carrier%s without a lock.", t.cChannels, t.cChannels == 1 ? "" : "s", t.cLocked, cand, cand == 1 ? "" : "s");
+    ImGui::TextDisabled(tr("%d voice receiver%s running, %d locked on a frame; %d wide carrier%s without a lock."), t.cChannels, t.cChannels == 1 ? "" : "s", t.cLocked, cand, cand == 1 ? "" : "s");
     if (t.voice.empty()) { ImGui::TextDisabled("%s", "no calls yet (a C channel only transmits while a call is up)"); return; }
     if (ImGui::BeginTable("##inmv", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn("State"); ImGui::TableSetupColumn("Aircraft"); ImGui::TableSetupColumn("GES");
-        ImGui::TableSetupColumn("Eb/N0"); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Mute");
-        ImGui::TableSetupColumn("Solo"); ImGui::TableSetupColumn("Recording", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
+        ImGui::TableSetupColumn("Eb/N0"); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Mute"));
+        ImGui::TableSetupColumn(tr("Solo")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& v : t.voice) {
             ImGui::TableNextRow();
@@ -561,7 +562,7 @@ void voiceView(App& a) {
             ImGui::TableNextColumn(); if (v.aesId) ImGui::Text("%02X", (unsigned)v.gesId); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (v.active) ImGui::Text("%.1f dB", v.ebn0Db); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%llu / %llu", (unsigned long long)v.decoded, (unsigned long long)v.frames);
-            ImGui::TableNextColumn(); ImGui::ProgressBar(v.level, ImVec2(60 * gUi, 8 * gUi), "");
+            ImGui::TableNextColumn(); { kit::LevelSpec sp; sp.dim = !v.active; sp.rowH = ImGui::GetTextLineHeight(); char lid[24]; snprintf(lid, sizeof lid, "##vl%d", v.id); kit::levelItem(lid, v.level, ImVec2(60 * gUi, 0), sp); }
             ImGui::TableNextColumn(); bool m = v.mute; char id[24]; snprintf(id, sizeof id, "##vm%d", v.id);
             if (ImGui::Checkbox(id, &m)) a.engine.inmsat().voice().setMute(v.id, m);
             ImGui::TableNextColumn(); bool s = v.solo; snprintf(id, sizeof id, "##vs%d", v.id);
@@ -574,8 +575,8 @@ void voiceView(App& a) {
         ImGui::Spacing();
         ImGui::TextDisabled("%s", "Finished calls");
         if (ImGui::BeginTable("##inmvh", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
-            ImGui::TableSetupColumn("Start"); ImGui::TableSetupColumn("Carrier"); ImGui::TableSetupColumn("Aircraft"); ImGui::TableSetupColumn("GES");
-            ImGui::TableSetupColumn("Length"); ImGui::TableSetupColumn("Bit errors"); ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(tr("Start")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
+            ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Bit errors")); ImGui::TableSetupColumn(tr("File"), ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableHeadersRow();
             for (auto it = t.callHistory.rbegin(); it != t.callHistory.rend(); ++it) {
                 ImGui::TableNextRow();
@@ -588,7 +589,7 @@ void voiceView(App& a) {
                     localtime_r(&w, &lt);
 #endif
                     std::strftime(tm, sizeof tm, "%H:%M:%S", &lt); }
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(tm);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(tm));
                 ImGui::TableNextColumn(); ImGui::Text("%.4f MHz", it->freqHz / 1e6);
                 ImGui::TableNextColumn(); if (it->aesId) ImGui::Text("%06X", (unsigned)it->aesId); else ImGui::TextDisabled("-");
                 ImGui::TableNextColumn(); if (it->aesId) ImGui::Text("%02X", (unsigned)it->gesId); else ImGui::TextDisabled("-");
@@ -619,19 +620,19 @@ void tick(App& a) {
 void tuner(App&, bool&) {
     load();
     if (typo::collapsingHeader("Advanced##inmsat")) {
-        ImGui::TextDisabled("CPU budget"); ImGui::SameLine(); ImGui::SetNextItemWidth(120 * gUi);
+        ImGui::TextDisabled(tr("CPU budget")); ImGui::SameLine(); ImGui::SetNextItemWidth(120 * gUi);
         float b = (float)S.budget;
         if (ImGui::SliderFloat("##inmbud", &b, 2.f, 24.f, "%.0f")) { S.budget = std::round(b); plat::prefs().setI("inmsatBudget", (long)S.budget); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "How much decoding runs at once. One window of carriers (an Aero receiver) costs 1, an added Inmarsat-C receiver 0.6.\nCarriers that do not fit are listed as parked. The focused carrier is served first.");
-        ImGui::TextDisabled("Satellite"); ImGui::SameLine(); ImGui::SetNextItemWidth(220 * gUi);
+        ImGui::TextDisabled(tr("Satellite")); ImGui::SameLine(); ImGui::SetNextItemWidth(220 * gUi);
         if (ImGui::BeginCombo("##inmsatsel", S.satChoice[0] ? S.satChoice : "Automatic")) {
-            if (ImGui::Selectable("Automatic", !S.satChoice[0])) { S.satChoice[0] = 0; plat::prefs().setS("inmsatSat", ""); }
+            if (ImGui::Selectable(tr("Automatic"), !S.satChoice[0])) { S.satChoice[0] = 0; plat::prefs().setS("inmsatSat", ""); }
             for (const auto& s : dect2::inmsat::satTable())
                 if (ImGui::Selectable(s.name, !strcmp(S.satChoice, s.name))) { snprintf(S.satChoice, sizeof S.satChoice, "%s", s.name); plat::prefs().setS("inmsatSat", s.name); }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Normally found automatically from the decoded system table, the carrier frequencies and where the satellite stands in your sky (set your location under Decode > Map). Choose one here to override it.");
-        if (ImGui::Checkbox("Voice (Aero C)##inmvoice", &S.voiceOn)) plat::prefs().setI("inmsatVoice", S.voiceOn ? 1 : 0);
+        if (ImGui::Checkbox(tr("Voice (Aero C)##inmvoice"), &S.voiceOn)) plat::prefs().setI("inmsatVoice", S.voiceOn ? 1 : 0);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Try the wide carriers that no data decoder holds as Aero C voice channels (costs 0.5 CPU units each).");
         if (ImGui::Checkbox("Inmarsat-C##inmc", &S.inmcOn)) plat::prefs().setI("inmsatInmc", S.inmcOn ? 1 : 0);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Also decode the 2 kHz Inmarsat-C channels (EGC safety and news broadcasts) found in the capture.");
@@ -662,9 +663,9 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::InmsatTelemetry& t = a.rx.inmsat;
     const int64_t now = (int64_t)std::time(nullptr);
-    ImGui::TextDisabled("%d of %zu with a position", dect2::inmsat::placedCount(t.aircraft), t.aircraft.size());
+    ImGui::TextDisabled(tr("%d of %zu with a position"), dect2::inmsat::placedCount(t.aircraft), t.aircraft.size());
     if (!ImGui::BeginTable("##inml", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Aircraft"); ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Msgs");
+    ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Msgs"));
     for (size_t i : dect2::inmsat::sortedPlanes(t.aircraft, dect2::inmsat::PlaneSort::Age, false, "", now)) {
         const dect2::AeroAircraft& c = t.aircraft[i];
         const std::string k = dect2::inmsat::planeKey(c);
@@ -674,7 +675,7 @@ void list(App& a) {
         if (ImGui::Selectable(id, !S.sel.empty() && k == S.sel)) { S.sel = k; S.view = 2; if (c.hasPos) { S.map.lat = c.lat; S.map.lon = c.lon; S.mapFollow = false; } }
         ImGui::PopFont();
         ImGui::TableNextColumn();
-        if (c.hasPos) ImGui::TextDisabled("%s", dect2::inmsat::ageText(dect2::inmsat::posAgeSec(c, now)).c_str()); else ImGui::TextDisabled("waiting");
+        if (c.hasPos) ImGui::TextDisabled("%s", dect2::inmsat::ageText(dect2::inmsat::posAgeSec(c, now)).c_str()); else ImGui::TextDisabled(tr("waiting"));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)c.messages);
     }
     ImGui::EndTable();
@@ -684,18 +685,18 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::InmsatTelemetry& t = a.rx.inmsat;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int dec = 0, voice = 0, parked = 0;
     for (const auto& c : t.carriers) { dec += c.state >= 2; voice += c.voiceCandidate; parked += c.parked; }
-    kv("capture", "%.2f Msps around %.4f MHz", t.rate / 1e6, t.centerHz / 1e6);
-    kv("carriers", "%zu found, %d decoding, %d parked, %d maybe voice", t.carriers.size(), dec, parked, voice);
-    kv("windows", "%zu of cost %.1f (budget %.0f)", t.windows.size(), t.cpuCost, t.cpuBudget);
+    kv(N_("capture"), N_("%.2f Msps around %.4f MHz"), t.rate / 1e6, t.centerHz / 1e6);
+    kv("carriers", N_("%zu found, %d decoding, %d parked, %d maybe voice"), t.carriers.size(), dec, parked, voice);
+    kv(N_("windows"), N_("%zu of cost %.1f (budget %.0f)"), t.windows.size(), t.cpuCost, t.cpuBudget);
     kv("signal units", "%llu good, %llu failed the check", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("messages", "%llu ACARS, %llu with a position, %zu Inmarsat-C", (unsigned long long)t.messagesTotal, (unsigned long long)t.positionsTotal, t.egc.size());
+    kv("messages", N_("%llu ACARS, %llu with a position, %zu Inmarsat-C"), (unsigned long long)t.messagesTotal, (unsigned long long)t.positionsTotal, t.egc.size());
     kv("signal time", "%.1f s", t.timeSec);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Decoded: Aero P channels (600, 1200, 10500 bit/s) and Inmarsat-C, all carriers of the capture at once. Aero C (voice) channels: framing and decoding, sound through the codec plug-in you install. Not decoded: R and T channels (aircraft to satellite, 1626 to 1660 MHz).");
+    ImGui::TextDisabled(tr("Decoded: Aero P channels (600, 1200, 10500 bit/s) and Inmarsat-C, all carriers of the capture at once. Aero C (voice) channels: framing and decoding, sound through the codec plug-in you install. Not decoded: R and T channels (aircraft to satellite, 1626 to 1660 MHz)."));
     ImGui::PopTextWrapPos();
     smart5LbandCard(a);   // round-5 smart checks (app/smart5, docs/SMART5-UI-3.9.md)
 }

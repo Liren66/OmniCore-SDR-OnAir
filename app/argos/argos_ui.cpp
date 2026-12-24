@@ -31,8 +31,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 153; }   // the engine reports its standard code minus one
 
 void load(App& a) {
-    if (!S.loaded) {
-        S.loaded = true;
+    if (modeset::Load once{S.loaded}) {
+        S.linkSent = false;
         S.view = (int)std::max(0L, std::min(3L, (long)plat::prefs().getI("argosView", 0)));
         S.link = (int)std::max(0L, std::min(2L, (long)plat::prefs().getI("argosLink", 0)));
     }
@@ -61,10 +61,10 @@ const char* kHelp = N_(
     "not public; they are shown as hex.\n\nOnAir SDR only receives.");
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void helpButton() {
@@ -107,7 +107,7 @@ void burstsView(App& a) {
             x.add({clockText(e.wallTime), kindName(e.kind), e.kind == 1 ? e.msg.idHex : "-", e.kind == 1 ? argos::hexOf(e.msg.data) : "-",
                    resexp::num(e.carrierHz, 0), resexp::num(e.levelDb, 0), resexp::num(e.snrDb, 0)});
         resexp::saveButton(x, "argos_bursts", note, "svargos");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (ImGui::BeginTable("##arglog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -248,7 +248,7 @@ void downlinkView(App& a) {
 
 void rawView(App& a) {
     const dect2::ArgosTelemetry& t = a.rx.argos;
-    if (ImGui::SmallButton("copy all##argraw")) {
+    if (ImGui::SmallButton(tr("copy all##argraw"))) {
         std::string all;
         for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) if (it->kind == 1) all += clockText(it->wallTime) + "  " + it->msg.rawHex + "\n";
         ImGui::SetClipboardText(all.c_str());

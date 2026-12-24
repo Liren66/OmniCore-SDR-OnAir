@@ -54,6 +54,11 @@ struct Backend {
     virtual GLFWwindow* shareWindow() const { return nullptr; }
     // After the window exists (created after windowHints() and with shareWindow()); delete the Surface before destroying the window.
     virtual Surface* createSurface(GLFWwindow* window) = 0;
+    // At the start of a frame, before anything is uploaded: after a Remote Desktop reconnect the old context (Intel's driver, #783) or the
+    // pictures in it are gone, so they are made again. Nothing to do elsewhere.
+    virtual void recover() {}
+    // glGetString() of the main window's context; null without one (Metal)
+    virtual const char* glText(unsigned id) const { (void)id; return nullptr; }
     virtual void shutdown() = 0;
 };
 

@@ -181,17 +181,17 @@ void tvHdCheckbox(App& a) {
             char fq[32]; snprintf(fq, sizeof fq, "%.3f", t.freqMhz);
             const std::string b = std::string(isHd ? "Switches back to " : "Switches to ") + t.name + (farFreq ? std::string(" on ") + fq + " MHz (retunes)" : std::string()) +
                                   "  [" + (isHd ? a.hdCacheWhySd : a.hdCacheWhyHd) + "]";
-            ImGui::SetTooltip("%s", b.c_str());
+            ImGui::SetTooltip("%s", tr(b.c_str()));
         } else ImGui::SetTooltip("%s", i < 0 ? "Pick a service to see whether it has an HD version" : "no HD version found on this multiplex or in your scan");
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("...##hdo")) ImGui::OpenPopup("hdopts");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("HD options and the pairing table");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("HD options and the pairing table"));
     if (ImGui::BeginPopup("hdopts")) {
-        if (ImGui::Checkbox("Always prefer HD when available", &a.hdAlways)) { a.hdRev++; savePrefs(a); }
-        ImGui::TextDisabled("A programme you switched by hand keeps your choice.");
+        if (ImGui::Checkbox(tr("Always prefer HD when available"), &a.hdAlways)) { a.hdRev++; savePrefs(a); }
+        ImGui::TextDisabled(tr("A programme you switched by hand keeps your choice."));
         ImGui::Separator();
-        ImGui::TextUnformatted("Pairing table (overrides the automatic match)");
+        ImGui::TextUnformatted(tr("Pairing table (overrides the automatic match)"));
         for (size_t k = 0; k < a.hdTable.size(); k++) {
             ImGui::PushID((int)k);
             if (ImGui::SmallButton("x")) { a.hdTable.erase(a.hdTable.begin() + k); a.hdRev++; savePrefs(a); ImGui::PopID(); break; }
@@ -199,17 +199,17 @@ void tvHdCheckbox(App& a) {
             ImGui::Text("%s  ->  %s", a.hdTable[k].sd.c_str(), a.hdTable[k].hd == "-" ? "never pair" : a.hdTable[k].hd.c_str());
             ImGui::PopID();
         }
-        if (a.hdTable.empty()) ImGui::TextDisabled("empty");
+        if (a.hdTable.empty()) ImGui::TextDisabled(tr("empty"));
         if (i >= 0) {
             ImGui::Separator();
             const std::string me = cat.all()[i].name;
-            ImGui::Text("For %s:", me.c_str());
-            if (ImGui::SmallButton("never pair")) {
+            ImGui::Text(tr("For %s:"), me.c_str());
+            if (ImGui::SmallButton(tr("never pair"))) {
                 a.hdTable.erase(std::remove_if(a.hdTable.begin(), a.hdTable.end(), [&](const hd::Override& o) { return o.sd == me; }), a.hdTable.end());
                 a.hdTable.push_back({me, "-"}); a.hdRev++; savePrefs(a);
             }
             ImGui::SetNextItemWidth(260 * gUi);
-            if (ImGui::BeginCombo("##hdpick", "pair with...")) {
+            if (ImGui::BeginCombo("##hdpick", tr("pair with..."))) {
                 for (size_t k = 0; k < cat.all().size(); k++) {
                     const hd::Service& s = cat.all()[k];
                     if ((int)k == i || s.tier() < hd::kHD) continue;

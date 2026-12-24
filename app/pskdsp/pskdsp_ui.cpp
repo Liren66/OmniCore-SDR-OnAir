@@ -36,8 +36,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 203; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     S.cfg.order = (int)p.getI("pskdOrder", 0);
     S.cfg.baud = p.getD("pskdBaud", 0);
@@ -166,7 +166,7 @@ void topRow(App& a) {
 
 void analyserView(App& a) {
     const dect2::PskdTelemetry& t = a.rx.pskd;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.92f, 0.6f, 1) : ImVec4(0.9f, 0.85f, 0.55f, 1), "%s", t.status.c_str());
     ImGui::PopFont();
@@ -261,7 +261,7 @@ void bitsView(App& a) {
             } else {
                 for (size_t k = L.first; k < L.first + L.second; k++) { s += t.bits[k] ? '1' : '0'; if ((k - L.first) % 8 == 7) s += ' '; }
             }
-            ImGui::TextUnformatted(s.c_str());
+            ImGui::TextUnformatted(tr(s.c_str()));
         }
     ImGui::PopFont();
     ImGui::EndChild();
@@ -312,10 +312,10 @@ void panels(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::PskdTelemetry& t = a.rx.pskd;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::pskdSummary(t).c_str());
     kv(tr("search span"), "%.1f kHz", t.spanHz / 1e3);
-    kv(tr("channel rate"), "%.0f samples/s", t.chanRate);
+    kv(tr("channel rate"), N_("%.0f samples/s"), t.chanRate);
     kv(tr("analyses"), "%llu", (unsigned long long)t.analyses);
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv(tr("signal time"), "%.1f s", t.timeSec);

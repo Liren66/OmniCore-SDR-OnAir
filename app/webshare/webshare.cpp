@@ -786,7 +786,7 @@ void textField(const char* label, const char* id, std::string& s, size_t cap, fl
     char b[320];
     snprintf(b, sizeof b, "%s", s.c_str());
     ImGui::SetNextItemWidth(width * gUi);
-    if (label && *label) { ImGui::TextUnformatted(label); }
+    if (label && *label) { ImGui::TextUnformatted(tr(label)); }
     const bool ch = hint ? ImGui::InputTextWithHint(id, hint, b, std::min(sizeof b, cap + 1), fl) : ImGui::InputText(id, b, std::min(sizeof b, cap + 1), fl);
     if (ch) { s = b; markDirty(); }
 }
@@ -826,7 +826,7 @@ void drawQr(const std::string& text, float px) {
 
 void wrapped(const ImVec4& col, const std::string& s) {
     ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextWrapped("%s", s.c_str());
+    ImGui::TextWrapped("%s", tr(s.c_str()));
     ImGui::PopStyleColor();
 }
 
@@ -858,7 +858,7 @@ bool autoGate() {
 }
 
 bool intField(const char* label, const char* id, int& v, int lo, int hi, int step, float width = 120) {
-    if (label && *label) ImGui::TextUnformatted(label);
+    if (label && *label) ImGui::TextUnformatted(tr(label));
     ImGui::SetNextItemWidth(width * gUi);
     int x = v;
     if (ImGui::InputInt(id, &x, step, step * 10)) { v = std::clamp(x, lo, hi); markDirty(); return true; }
@@ -946,7 +946,7 @@ void tabRadio(App& a, const std::vector<RigCaps>& rigs, const RigCaps& rig, cons
     ImGui::Spacing();
     char line[200];
     snprintf(line, sizeof line, tr("Listeners will see %s MHz, captured at %.2f Msps around %.4f MHz."), rangeSpecMHz(plan.loHz, plan.hiHz).c_str(), plan.rateHz / 1e6, plan.centreHz / 1e6);
-    ImGui::TextWrapped("%s", line);
+    ImGui::TextWrapped("%s", tr(line));
     if (!plan.warning.empty()) wrapped(warnCol(), plan.warning);
     if (running) ImGui::TextDisabled("%s", tr("To change the radio or range, stop sharing first (changes to decoders and access can be applied while sharing)."));
 }
@@ -1026,7 +1026,7 @@ void tabDecoders(const Plan& plan) {
     textField(tr("Blocked frequencies (optional)"), "##wsBlock", S.blockRanges, 240, 380);
     char est[160];
     snprintf(est, sizeof est, tr("Estimated load: decoders %d points, up to %d listeners. A listener costs roughly a quarter of one core."), cpuScore(rows), S.maxUsers);
-    ImGui::TextDisabled("%s", est);
+    ImGui::TextDisabled("%s", tr(est));
 }
 
 // ---- tab 3: access and listing
@@ -1234,7 +1234,7 @@ void statusBlock(App& a, const std::vector<RigCaps>& rigs, const RigCaps& rig, c
     const bool valid = settingsValid(S, why);
     if (ph == Phase::Idle || ph == Phase::Failed || ph == Phase::NeedHelper) {
         if (ph == Phase::Failed) {
-            ImGui::PushStyleColor(ImGuiCol_Text, badCol()); ImGui::TextWrapped("%s", error.c_str()); ImGui::PopStyleColor();
+            ImGui::PushStyleColor(ImGuiCol_Text, badCol()); ImGui::TextWrapped("%s", tr(error.c_str())); ImGui::PopStyleColor();
             if (!advice.empty()) { ImGui::Indent(12 * gUi); ImGui::TextWrapped("%s %s", tr("What to do:"), advice.c_str()); ImGui::Unindent(12 * gUi); }
         } else ImGui::TextDisabled("%s", tr("Not sharing."));
         // the one-button way: what it will do, in a sentence
@@ -1300,7 +1300,7 @@ void statusBlock(App& a, const std::vector<RigCaps>& rigs, const RigCaps& rig, c
     if (fallback) ImGui::TextDisabled("%s", tr("This is a temporary Cloudflare link (it changes when you share again). OnAir SDR switches to the OnAir SDR relay by itself when it answers."));
     if (pub == 1) ImGui::TextColored(okCol(), "%s", tr("The public address answers."));
     else if (pub == 0) { wrapped(warnCol(), publicNote.empty() ? tr("The public address does not answer.") : publicNote); }
-    else if (!publicNote.empty()) ImGui::TextDisabled("%s", publicNote.c_str());
+    else if (!publicNote.empty()) ImGui::TextDisabled("%s", tr(publicNote.c_str()));
     ImGui::Spacing();
     ImGui::SeparatorText(tr("Public listing"));
     listingControls(S, plan, url, !url.empty());
@@ -1330,7 +1330,7 @@ void statusBlock(App& a, const std::vector<RigCaps>& rigs, const RigCaps& rig, c
         if (!inviteText.empty()) {
             ImGui::SameLine();
             if (ImGui::SmallButton(tr("Copy invite link"))) ImGui::SetClipboardText(inviteText.c_str());
-            ImGui::TextDisabled("%s", inviteText.c_str());
+            ImGui::TextDisabled("%s", tr(inviteText.c_str()));
         }
         if (!inviteNote.empty()) wrapped(warnCol(), inviteNote);
     }
@@ -1482,7 +1482,7 @@ void drawItems(App& a, bool menu) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Share this radio on the web with one button and a link. Everything else, including the public listing, is optional."));
     if (ph == Phase::Sharing) {
         const std::string url = currentUrl();
-        ImGui::TextDisabled("%s", url.c_str());
+        ImGui::TextDisabled("%s", tr(url.c_str()));
     }
 }
 

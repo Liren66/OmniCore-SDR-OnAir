@@ -4,6 +4,7 @@
 // BTSC stereo and SAP: see atv_btsc.h. Compander values from FCC OET Bulletin 60, section B(c).
 #include "dect2/atv/atv_btsc.h"
 #include "dect2/common/stable_random.h"
+#include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -23,7 +24,7 @@ struct Sos1 {
     double run(double x) { const double y = b0 * x + z; z = b1 * x - a1 * y; return y; }
     void reset() { z = 0; }
 };
-double gComp = 192000;   // set by the filter builder, below
+thread_local double gComp = 192000;   // set by the filter builder, below (two receivers may build theirs at the same time)
 double warp(double fKhz) { return 2 * gComp * std::tan(kPi * fKhz * 1e3 / gComp) / (2 * kPi * 1e3); }   // the analogue corner, kHz
 Sos1 pz(double zeroKhz, double poleKhz) {   // (1 + s/zero) / (1 + s/pole): unit gain at DC
     const double K = 2 * gComp / (2 * kPi * 1e3);
@@ -59,7 +60,7 @@ double gainQ(double f) {
     return std::abs(a * a * a / ((-(f / 7.66) * (f / 7.66) + j * f / 7.31 + 1.0) * (j * f / 26.9 + 1.0) * (j * f / 3.92 + 1.0)));
 }
 
-// a symmetric low-pass FIR
+// a symmetric low-pass FIR. The last samples are kept twice, one length apart, so that they always lie in one piece for the filter kernel
 struct Fir {
     std::vector<float> taps, hist; size_t pos = 0;
     void design(double cutoff, int n) {   // cutoff: cycles per sample
@@ -72,10 +73,10 @@ struct Fir {
             taps[(size_t)i] = (float)(s * w); sum += s * w;
         }
         for (auto& v : taps) v = (float)(v / sum);
-        hist.assign((size_t)n, 0); pos = 0;
+        hist.assign(2 * (size_t)n, 0); pos = 0;
     }
-    void push(float v) { hist[pos] = v; pos = (pos + 1) % hist.size(); }
-    float out() const { float a = 0; size_t k = pos; for (float t : taps) { a += t * hist[k]; k = (k + 1) % hist.size(); } return a; }
+    void push(float v) { hist[pos] = hist[pos + taps.size()] = v; if (++pos == taps.size()) pos = 0; }
+    float out() const { float a = 0; desamp(hist.data() + pos, 1, taps.data(), &a, 1, (int)taps.size()); return a; }
     void reset() { std::fill(hist.begin(), hist.end(), 0.f); pos = 0; }
 };
 }   // namespace
@@ -160,8 +161,10 @@ float BtscCompander::expand(float y) {
 struct BtscRx::Impl {
     uint64_t runs = 0;                               // process() calls on a configured decoder
     double fs = 0; int dec = 1; double outRate = 384000;
-    Fir ifI, ifQ; size_t ifPhase = 0;
-    double mixPh = 0;
+    std::vector<float> ifTaps, ifI, ifQ, ifOutI, ifOutQ;   // the channel filter: the last taps - 1 mixed samples, then this call's
+    size_t ifPhase = 0;                              // samples since its last output
+    std::complex<double> mix{1, 0};                  // the mixer to the carrier, turned from sample to sample
+    std::vector<float> devs;                         // the deviation in this call
     std::complex<float> prev{1, 0};
     double fsDisc = 384000;
     // pilot loop
@@ -176,7 +179,7 @@ struct BtscRx::Impl {
     BtscStatus st;
     void configure(double f) {
         fs = f; dec = std::max(1, (int)std::lround(fs / 384000.0)); fsDisc = fs / dec;
-        ifI.design(130e3 / fs, std::clamp(dec * 16 + 1, 31, 801)); ifQ = ifI;
+        { Fir f; f.design(130e3 / fs, std::clamp(dec * 16 + 1, 31, 801)); ifTaps = f.taps; }
         const double r = fsDisc;
         lpMain.design(16e3 / r, 127); lpSub = lpMain;
         sapI.design(14e3 / r, 127); sapQ = sapI; sapOut.design(8e3 / r, 63);
@@ -185,21 +188,45 @@ struct BtscRx::Impl {
         reset();
     }
     void reset() {
-        ifPhase = 0; prev = {1, 0}; ph = 0; frq = 2 * kPi * kFh / fsDisc; pI = pQ = 0; pilot = false; pilotT = 0; mixPh = 0;
-        ifI.reset(); ifQ.reset(); lpMain.reset(); lpSub.reset(); lpOut1.reset(); lpOut2.reset(); sapI.reset(); sapQ.reset(); sapOut.reset();
+        ifPhase = 0; prev = {1, 0}; ph = 0; frq = 2 * kPi * kFh / fsDisc; pI = pQ = 0; pilot = false; pilotT = 0; mix = 1; devs.clear();
+        ifI.assign(ifTaps.empty() ? 0 : ifTaps.size() - 1, 0.f); ifQ = ifI; lpMain.reset(); lpSub.reset(); lpOut1.reset(); lpOut2.reset(); sapI.reset(); sapQ.reset(); sapOut.reset();
         cnt = cnt2 = 0; outPos = 0; o1p = o2p = 0; dm = 0; comp.reset(); compSap.reset(); sapPh = 0; sapPrev = {1, 0}; sapAvg = 0; sapT = 0; sap = false; st = BtscStatus(); subAvg = 0; sapLvl = sapNoise = 0;
     }
     void process(const cf32* x, size_t n, double carrierHz, bool wantSap, std::vector<float>& l, std::vector<float>& r) {
-        const double w = -2 * kPi * carrierHz / fs;
-        for (size_t i = 0; i < n; i++) {
-            const cf32 m = x[i] * cf32((float)std::cos(mixPh), (float)std::sin(mixPh));
-            mixPh = std::fmod(mixPh + w, 2 * kPi);
-            ifI.push(m.real()); ifQ.push(m.imag());
-            if (++ifPhase < (size_t)dec) continue;
-            ifPhase = 0;
-            const std::complex<float> v(ifI.out(), ifQ.out());
+        devs.clear();
+        if (!n) return;
+        const size_t base = ifTaps.size() - 1;
+        ifI.resize(base + n); ifQ.resize(base + n);
+        // the carrier to 0 Hz: a double phasor every 256 samples, single precision between them
+        const std::complex<double> turn = std::polar(1.0, -2 * kPi * carrierHz / fs);
+        const cf32 turnF((float)turn.real(), (float)turn.imag());
+        for (size_t i = 0; i < n;) {
+            const size_t m = std::min<size_t>(256, n - i);
+            cf32 o((float)mix.real(), (float)mix.imag());
+            float *di = ifI.data() + base + i, *dq = ifQ.data() + base + i;
+            for (size_t k = 0; k < m; k++) {
+                const float a = x[i + k].real(), b = x[i + k].imag();
+                di[k] = a * o.real() - b * o.imag(); dq[k] = a * o.imag() + b * o.real();
+                o = cf32(o.real() * turnF.real() - o.imag() * turnF.imag(), o.real() * turnF.imag() + o.imag() * turnF.real());
+            }
+            mix *= std::polar(1.0, std::arg(turn) * (double)m);
+            i += m;
+        }
+        mix /= std::abs(mix);
+        // the channel filter keeps every dec-th sample
+        const size_t first = (size_t)dec - 1 - ifPhase, cnt0 = first < n ? (n - first + (size_t)dec - 1) / (size_t)dec : 0;
+        ifPhase = (ifPhase + n) % (size_t)dec;
+        if (cnt0) {
+            ifOutI.resize(cnt0); ifOutQ.resize(cnt0);
+            desamp(ifI.data() + first, dec, ifTaps.data(), ifOutI.data(), (int)cnt0, (int)ifTaps.size());
+            desamp(ifQ.data() + first, dec, ifTaps.data(), ifOutQ.data(), (int)cnt0, (int)ifTaps.size());
+        }
+        std::copy(ifI.end() - (std::ptrdiff_t)base, ifI.end(), ifI.begin()); std::copy(ifQ.end() - (std::ptrdiff_t)base, ifQ.end(), ifQ.begin());
+        for (size_t j = 0; j < cnt0; j++) {
+            const std::complex<float> v(ifOutI[j], ifOutQ[j]);
             const float dphi = std::arg(v * std::conj(prev)); prev = v;
-            step(dphi / (2 * (float)kPi) * (float)fsDisc, wantSap, l, r);
+            devs.push_back(dphi / (2 * (float)kPi) * (float)fsDisc);
+            step(devs.back(), wantSap, l, r);
         }
     }
     void step(float dev, bool wantSap, std::vector<float>& l, std::vector<float>& r) {   // dev: instantaneous deviation, Hz
@@ -260,6 +287,8 @@ void BtscRx::configure(double fs) { p_->configure(fs); }
 void BtscRx::reset() { p_->reset(); }
 void BtscRx::process(const cf32* x, size_t n, double f, bool s, std::vector<float>& l, std::vector<float>& r) { if (p_->fs > 0) { p_->runs++; p_->process(x, n, f, s, l, r); } }
 BtscStatus BtscRx::status() const { return p_->st; }
+const std::vector<float>& BtscRx::deviation() const { return p_->devs; }
+double BtscRx::deviationRate() const { return p_->fsDisc; }
 uint64_t BtscRx::runs() const { return p_->runs; }
 
 // ------------------------------------------------------------------------------------------------ transmitter

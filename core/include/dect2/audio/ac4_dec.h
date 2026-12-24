@@ -56,6 +56,21 @@ Ac4Dsi parseDac4(const uint8_t* payload, size_t size);
 // `channels` is the channel count of the sample entry (a hint only), `dsi` the 'dac4' box when present.
 bool findAc4InInit(const uint8_t* init, size_t size, Ac4Dsi* dsi = nullptr, int* channels = nullptr);
 
+// The first fields of an AC-4 frame's table of contents (ETSI TS 103 190-1 4.2.3.1), of an ISO-BMFF sample or a sync frame (0xAC40/0xAC41)
+struct Ac4Toc { bool valid = false; int bitstreamVersion = 0, sequence = 0; bool iframe = false; };
+Ac4Toc ac4Toc(const uint8_t* data, size_t size);
+// Which frames an FFmpeg "ac4" decoder may get: it aborts the whole program on a frame that builds on one it never had (#650: another
+// service picked mid-stream). So a decoder starts on an I-frame, and starts again on one after a gap in the sequence.
+class Ac4StartGate {
+public:
+    enum class Do { Feed, Restart, Skip };   // Restart: a fresh decoder, then feed; Skip: not for the decoder
+    Do next(const Ac4Toc& t);
+    void reset() { running_ = false; }
+private:
+    bool running_ = false, used_ = false;
+    int last_ = 0;
+};
+
 // ---- the optional library -----------------------------------------------------------------------------------------------------------
 
 struct Ac4LibInfo {

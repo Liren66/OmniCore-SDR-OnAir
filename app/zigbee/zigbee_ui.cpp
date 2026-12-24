@@ -55,10 +55,10 @@ std::string clock(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -77,35 +77,35 @@ bool passes(const dect2::ZbDevice& d) {
 
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: OnAir SDR never transmits, joins or answers a network. Encrypted payloads are read only with a network key you import yourself (Decode > Voice keys: protocol Zigbee, or Thread for Thread); "
+    ImGui::TextDisabled(tr("Receive only: OnAir SDR never transmits, joins or answers a network. Encrypted payloads are read only with a network key you import yourself (Decode > Voice keys: protocol Zigbee, or Thread for Thread); "
                         "without one only frames sent in the clear are shown in full: beacons, MAC commands, headers and the few unencrypted messages. Needs a fast radio "
-                        "(4 Msps or more, 2.4 GHz: not an RTL-SDR).");
+                        "(4 Msps or more, 2.4 GHz: not an RTL-SDR)."));
     if (S.curThread)
-        ImGui::TextDisabled("Thread: nearly all frames are AES-CCM encrypted at the link layer. For them the 802.15.4 header, the frame counter and the key index are shown "
+        ImGui::TextDisabled(tr("Thread: nearly all frames are AES-CCM encrypted at the link layer. For them the 802.15.4 header, the frame counter and the key index are shown "
                             "and the content (6LoWPAN, IPv6, MLE, CoAP) is marked encrypted until you import your own Thread network key (Decode > Voice keys). Beacons (network name, extended PAN ID), Joiner scans (MLE Discovery) and other "
-                            "clear frames are decoded.");
+                            "clear frames are decoded."));
     ImGui::PopTextWrapPos();
 }
 
 void filters(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##zbf", "address, vendor, role, PAN", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##zbf", tr("address, vendor, role, PAN"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Level above"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Level above")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
     ImGui::SliderFloat("##zbr", &S.minRssi, -120, 0, "%.0f dBFS");
     flowNext(10 * gUi);
     if (S.selPan >= 0) {
-        ImGui::TextColored(pal::okGreen(), "PAN %s only", panText((uint16_t)S.selPan).c_str());
+        ImGui::TextColored(pal::okGreen(), tr("PAN %s only"), panText((uint16_t)S.selPan).c_str());
         ImGui::SameLine(0, 5 * gUi);
-        if (ImGui::SmallButton("Show all")) S.selPan = -1;
+        if (ImGui::SmallButton(tr("Show all"))) S.selPan = -1;
         flowNext(10 * gUi);
     }
-    if (ImGui::Button("Clear")) a.engine.zigbee().clearResults();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every network, device and frame heard so far");
+    if (ImGui::Button(tr("Clear"))) a.engine.zigbee().clearResults();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every network, device and frame heard so far"));
     flowNext(10 * gUi);
     bool savePcap = !a.engine.zigbee().pcapFile().empty();
     if (ImGui::Checkbox(tr("Save PCAP"), &savePcap))
@@ -120,7 +120,7 @@ void networksView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the networks around you"); return; }
     const dect2::ZigbeeTelemetry& t = zt(a);
     if (t.ppsHist.size() >= 2) {
-        ImGui::TextDisabled("Frames per second");
+        ImGui::TextDisabled(tr("Frames per second"));
         ImGui::PlotLines("##zbpps", t.ppsHist.data(), (int)t.ppsHist.size(), 0, nullptr, 0, FLT_MAX, ImVec2(ImGui::GetContentRegionAvail().x, 44 * gUi));
     }
     const bool th = isThread(a);
@@ -128,8 +128,8 @@ void networksView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("PAN ID"); if (th) ImGui::TableSetupColumn("Network name"); ImGui::TableSetupColumn("Extended PAN ID"); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("Coordinator");
-    ImGui::TableSetupColumn("Devices"); ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Last seen", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("PAN ID"); if (th) ImGui::TableSetupColumn(tr("Network name")); ImGui::TableSetupColumn("Extended PAN ID"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Coordinator"));
+    ImGui::TableSetupColumn(tr("Devices")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& p : t.pans) {
         ImGui::TableNextRow();
@@ -140,7 +140,7 @@ void networksView(App& a) {
         if (ImGui::Selectable("##row", S.selPan == p.pan, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.selPan = S.selPan == p.pan ? -1 : p.pan;
         ImGui::SameLine(0, 0);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(c, "%s", panText(p.pan).c_str()); ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s%s\nclick to show only this network's devices and frames", th ? (p.zigbee ? "Thread network" : "IEEE 802.15.4 network (no Thread header seen)") : p.zigbee ? "Zigbee network" : "IEEE 802.15.4 network (no Zigbee header seen)",
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s%s%s\nclick to show only this network's devices and frames"), th ? (p.zigbee ? "Thread network" : "IEEE 802.15.4 network (no Thread header seen)") : p.zigbee ? "Zigbee network" : "IEEE 802.15.4 network (no Zigbee header seen)",
                                                       p.stackProfile >= 0 ? (p.stackProfile == 2 ? ", stack profile 2 (Zigbee PRO)" : p.stackProfile == 1 ? ", stack profile 1" : "") : "", p.joinOpen ? "\njoining is open" : "");
         if (th) { ImGui::TableNextColumn(); if (p.networkName.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(p.networkName.c_str()); }
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(p.extPan.c_str()); ImGui::PopFont();
@@ -153,7 +153,7 @@ void networksView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.pans.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (t.pans.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void devicesView(App& a) {
@@ -165,8 +165,8 @@ void devicesView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Short"); ImGui::TableSetupColumn("Extended"); ImGui::TableSetupColumn("Vendor"); ImGui::TableSetupColumn("PAN"); ImGui::TableSetupColumn("Role");
-    ImGui::TableSetupColumn("Level"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Last seen / last frame", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Short")); ImGui::TableSetupColumn(tr("Extended")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn("PAN"); ImGui::TableSetupColumn(tr("Role"));
+    ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Last seen / last frame"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     int shown = 0;
     for (const auto& d : t.devices) {
@@ -191,8 +191,8 @@ void devicesView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.devices.empty()) ImGui::TextDisabled("nothing heard yet");
-    else if (!shown) ImGui::TextDisabled("no device passes the filter");
+    if (t.devices.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
+    else if (!shown) ImGui::TextDisabled(tr("no device passes the filter"));
 }
 
 void framesView(App& a) {
@@ -201,9 +201,9 @@ void framesView(App& a) {
     const auto& log = t.log;
     if (!S.sel.empty() || S.selPan >= 0) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(pal::okGreen(), "Showing %s only", !S.sel.empty() ? S.sel.c_str() : panText((uint16_t)S.selPan).c_str());
+        ImGui::TextColored(pal::okGreen(), tr("Showing %s only"), !S.sel.empty() ? S.sel.c_str() : panText((uint16_t)S.selPan).c_str());
         ImGui::SameLine(0, 8 * gUi);
-        if (ImGui::SmallButton("Show all")) { S.sel.clear(); S.selPan = -1; }
+        if (ImGui::SmallButton(tr("Show all"))) { S.sel.clear(); S.selPan = -1; }
     }
     const std::string key = S.sel;
     std::vector<size_t> rows;
@@ -216,7 +216,7 @@ void framesView(App& a) {
         }
         rows.push_back(i);
     }
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (size_t i : rows) {
             const auto& f = log[i];
@@ -227,13 +227,13 @@ void framesView(App& a) {
         ImGui::SetClipboardText(txt.c_str());
     }
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("%.0f frames/s", t.pps);
+    ImGui::TextDisabled(tr("%.0f frames/s"), t.pps);
     if (!ImGui::BeginTable("##zblog", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("Ch"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Source > destination");
-    ImGui::TableSetupColumn("Len"); ImGui::TableSetupColumn("FCS"); ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Source > destination"));
+    ImGui::TableSetupColumn(tr("Len")); ImGui::TableSetupColumn("FCS"); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -246,12 +246,12 @@ void framesView(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(f.type.c_str());
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text("%s > %s", f.src.c_str(), f.dst.c_str()); ImGui::PopFont();
             ImGui::TableNextColumn(); ImGui::Text("%d", f.len);
-            ImGui::TableNextColumn(); if (f.fcsOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextDisabled("bad");
+            ImGui::TableNextColumn(); if (f.fcsOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextDisabled(tr("bad"));
             ImGui::TableNextColumn(); if (f.encrypted) ImGui::TextDisabled("%s", f.info.c_str()); else ImGui::TextUnformatted(f.info.c_str());
         }
     ImGui::EndTable();
-    if (log.empty()) ImGui::TextDisabled("no frames yet");
-    else if (rows.empty()) ImGui::TextDisabled("no frame passes the selection");
+    if (log.empty()) ImGui::TextDisabled(tr("no frames yet"));
+    else if (rows.empty()) ImGui::TextDisabled(tr("no frame passes the selection"));
 }
 
 void hopTo(App& a, int ch) {
@@ -285,7 +285,7 @@ void healthView(App& a) {
     ImGui::TableHeadersRow();
     for (const auto& [id, n] : H.feed.health().nodes()) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(id.c_str());
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(id.c_str()));
         ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)n.frames);
         ImGui::TableNextColumn(); ImGui::Text("%.0f %%", n.retryPct());
         ImGui::TableNextColumn(); if (n.ackAsked) ImGui::Text("%.0f %%", n.missPct()); else ImGui::TextDisabled("-");
@@ -314,7 +314,7 @@ void tick(App& a) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Channel");
+    ImGui::TextDisabled(tr("Channel"));
     const int cur = dect2::zigbee::channelCodeOf(a.freqMhz);
     char label[48];
     if (cur) snprintf(label, sizeof label, "%s (%.1f MHz)", dect2::zigbee::channelCodeName(cur).c_str(), dect2::zigbee::channelCodeMhz(cur)); else snprintf(label, sizeof label, "other");
@@ -334,13 +334,13 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("802.15.4 channels 11 to 26, 2 MHz wide, 5 MHz apart from 2405 MHz. A radio takes in one channel at a time at 4 Msps;\n"
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("802.15.4 channels 11 to 26, 2 MHz wide, 5 MHz apart from 2405 MHz. A radio takes in one channel at a time at 4 Msps;\n"
                                                   "channels 15, 20, 25 and 26 are the ones Zigbee networks usually avoid Wi-Fi with. Single-channel mode listens to the one chosen.\n"
-                                                  "Below the line: the sub-GHz BPSK channels, 868.3 MHz (Europe) and 906 - 924 MHz in 2 MHz steps (US, Australia), at 20 and 40 kbit/s.");
+                                                  "Below the line: the sub-GHz BPSK channels, 868.3 MHz (Europe) and 906 - 924 MHz in 2 MHz steps (US, Australia), at 20 and 40 kbit/s."));
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Checkbox("scan", &S.scan)) { plat::prefs().setB("zbScan", S.scan); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step through channels 11 to 26, listening to each for the dwell time (a radio that takes in a single 2 MHz channel misses what is sent\n"
-                                                  "on the others meanwhile). Off: single channel.");
+    if (ImGui::Checkbox(tr("scan"), &S.scan)) { plat::prefs().setB("zbScan", S.scan); plat::prefs().flush(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Step through channels 11 to 26, listening to each for the dwell time (a radio that takes in a single 2 MHz channel misses what is sent\n"
+                                                  "on the others meanwhile). Off: single channel."));
     if (S.scan) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
@@ -359,7 +359,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::ZigbeeTelemetry& t = zt(a);
     if (!ImGui::BeginTable("##zbl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Network / device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Level");
+    ImGui::TableSetupColumn(tr("Network / device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level"));
     for (const auto& p : t.pans) {
         ImGui::TableNextRow();
         ImGui::PushID((int)(p.pan * 32 + p.channel));
@@ -368,7 +368,7 @@ void list(App& a) {
         if (ImGui::Selectable("##row", S.selPan == p.pan, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) S.selPan = S.selPan == p.pan ? -1 : p.pan;
         ImGui::SameLine(0, 0);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(recent ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "PAN %s", panText(p.pan).c_str()); ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("channel %s, %d devices\n%s", dect2::zigbee::channelCodeName(p.channel).c_str(), p.devices, p.extPan.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("channel %s, %d devices\n%s"), dect2::zigbee::channelCodeName(p.channel).c_str(), p.devices, p.extPan.c_str());
         ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f", p.rssi);
         ImGui::PopID();
     }
@@ -402,7 +402,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : zt(a).state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::zigbeeSummary(zt(a)).c_str()); ImGui::PopFont();
 }
 

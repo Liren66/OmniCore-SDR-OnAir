@@ -33,12 +33,12 @@ Session toSession(const voice::CallEntry& e, const std::string& monitorMode, uin
     s.mode = (uint16_t)std::max(0, modeNumber(monitorMode));
     s.receiver = receiver;
     s.kind = (uint8_t)Kind::Call;
-    const std::string target = voice::targetText(c), source = voice::sourceText(c);
+    const std::string target = voice::targetText(c), source = c.srcPrivate ? std::string("-") : voice::sourceText(c);
     s.key = target.empty() ? std::string("?") : target;
     if (c.slot > 0) s.key += "/slot" + std::to_string(c.slot);
     s.who[0] = source;
     s.who[1] = target;
-    s.alias[0] = c.alias;
+    s.alias[0] = c.srcPrivate ? std::string() : c.alias;
     s.alias[1] = e.label;
     s.startWall = e.wallStart * 1000;
     s.endWall = ended ? std::max<int64_t>(e.wallEnd, e.wallStart) * 1000 : 0;

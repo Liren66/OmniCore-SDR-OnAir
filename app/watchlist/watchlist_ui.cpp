@@ -206,7 +206,7 @@ std::string when(double t) {
 bool minuteField(const char* label, const char* idBase, int& minutes) {
     int h = minutes / 60, m = minutes % 60;
     bool ch = false;
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(tr(label));
     ImGui::SameLine(150 * gUi);
     ImGui::SetNextItemWidth(60 * gUi);
     char id[32];
@@ -351,7 +351,7 @@ void alertsTab() {
         std::lock_guard<std::mutex> lk(gMu);
         st = gStatus;
     }
-    if (!st.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", st.c_str()); }
+    if (!st.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(st.c_str())); }
 }
 
 void limitsTab() {

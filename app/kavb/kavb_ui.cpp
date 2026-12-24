@@ -75,27 +75,27 @@ void tick(App& a) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("KAVB is amateur digital video, 1 to 2 MHz wide: single-carrier 16-QAM or 64-QAM frames with LDPC, a V-shaped sweep signature, and video, audio and data "
+    ImGui::TextDisabled(tr("KAVB is amateur digital video, 1 to 2 MHz wide: single-carrier 16-QAM or 64-QAM frames with LDPC, a V-shaped sweep signature, and video, audio and data "
                         "packets in forward-error-correction groups. This build receives the frames and the packets but has no AV1 video or Opus audio decoder, so no picture or sound is shown: "
                         "the panel lists the packets as they arrive, counts their payload bytes and can write the payload to a file. Video decoder not installed. "
-                        "The receiver listens to one symbol rate at a time (C and D share one); the profile of each frame is read from its header. To transmit, switch to TX and pick KAVB.");
+                        "The receiver listens to one symbol rate at a time (C and D share one); the profile of each frame is read from its header. To transmit, switch to TX and pick KAVB."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
 
     const dect2::KavbTelemetry& t = a.rx.kavb;
     auto row = [](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v.c_str());
+        ImGui::TextUnformatted(tr(v.c_str()));
     };
     char b[240];
     ImGui::TextColored(t.state == 2 ? ImVec4(0.45f, 0.85f, 0.5f, 1) : t.state == 1 ? ImVec4(0.95f, 0.8f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1), "%s", stateName(t.state));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear##kavb")) a.engine.kavb().clearPackets();
+    if (ImGui::SmallButton(tr("Clear##kavb"))) a.engine.kavb().clearPackets();
     ImGui::Spacing();
     ImGui::SetNextItemWidth(260 * gUi);
-    if (ImGui::BeginCombo("Listen to", kProfileNames[P.listen])) {
+    if (ImGui::BeginCombo(tr("Listen to"), kProfileNames[P.listen])) {
         for (int i = 0; i < 4; i++) {
             if (ImGui::Selectable(kProfileNames[i], P.listen == i)) { P.listen = i; plat::basePrefs().setI("kavb.listen", i); }
         }
@@ -113,37 +113,37 @@ void tab(App& a) {
     snprintf(b, sizeof b, "%llu good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     row("blocks", b);
     snprintf(b, sizeof b, "%s", t.profile >= 0 ? fecName(t.fecProfile).c_str() : "-");
-    row("FEC group", b);
+    row(N_("FEC group"), b);
     snprintf(b, sizeof b, "%llu complete, %llu restored by FEC, %llu lost, %llu cells missing", (unsigned long long)t.groupsOk, (unsigned long long)t.groupsRecovered, (unsigned long long)t.groupsLost,
              (unsigned long long)t.cellsMissing);
-    row("FEC groups", b);
+    row(N_("FEC groups"), b);
     snprintf(b, sizeof b, "%llu (%llu dropped by CRC)", (unsigned long long)t.packets, (unsigned long long)t.packetsDropped);
     row("packets", b);
     snprintf(b, sizeof b, "video %llu, audio %llu, text %llu, picture %llu, data %llu", (unsigned long long)t.packetsByType[0], (unsigned long long)t.packetsByType[1],
              (unsigned long long)t.packetsByType[2], (unsigned long long)t.packetsByType[3], (unsigned long long)t.packetsByType[4]);
-    row("by type", b);
+    row(N_("by type"), b);
     snprintf(b, sizeof b, "%llu bytes, %.1f kbit/s", (unsigned long long)t.payloadBytes, t.throughputBps / 1000.0);
-    row("payload", b);
+    row(N_("payload"), b);
     ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", "Video decoder not installed: the AV1 and Opus payload is counted, not played.");
 
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", "Save the payload");
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 260 * gUi));
-    ImGui::InputText("File##kavbout", P.outFile, sizeof P.outFile);
+    ImGui::InputText(tr("File##kavbout"), P.outFile, sizeof P.outFile);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kavbout")) { const std::string f = plat::saveFileDialog("kavb_payload.bin"); if (!f.empty()) snprintf(P.outFile, sizeof P.outFile, "%s", f.c_str()); }
+    if (ImGui::Button(tr("Browse...##kavbout"))) { const std::string f = plat::saveFileDialog("kavb_payload.bin"); if (!f.empty()) snprintf(P.outFile, sizeof P.outFile, "%s", f.c_str()); }
     if (!P.saving) {
-        if (ImGui::Button("Start saving##kavb") && P.outFile[0]) {
+        if (ImGui::Button(tr("Start saving##kavb")) && P.outFile[0]) {
             a.engine.kavb().setOutputFile(P.outFile);
             plat::basePrefs().setS("kavb.outFile", P.outFile);
             P.saving = true;
         }
-    } else if (ImGui::Button("Stop saving##kavb")) {
+    } else if (ImGui::Button(tr("Stop saving##kavb"))) {
         a.engine.kavb().setOutputFile("");
         P.saving = false;
     }
     ImGui::SameLine();
-    if (!t.savePath.empty()) ImGui::TextDisabled("%llu bytes written to %s", (unsigned long long)t.savedBytes, t.savePath.c_str());
+    if (!t.savePath.empty()) ImGui::TextDisabled(tr("%llu bytes written to %s"), (unsigned long long)t.savedBytes, t.savePath.c_str());
     else ImGui::TextDisabled("%s", "Raw payload bytes of every packet but the station ID, in arrival order (a file sent by OnAir SDR comes back byte for byte when nothing was lost; video units are not a playable file).");
     if (!t.saveError.empty()) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), "%s", t.saveError.c_str());
 
@@ -156,11 +156,11 @@ void tab(App& a) {
     ImGui::TextColored(pal::heading(), "%s", "Packets");
     if (t.recent.empty()) { ImGui::TextDisabled("%s", "none received yet"); return; }
     if (ImGui::BeginTable("kavbPackets", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("time", ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
-        ImGui::TableSetupColumn("type", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableSetupColumn("stream", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-        ImGui::TableSetupColumn("seq", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-        ImGui::TableSetupColumn("bytes");
+        ImGui::TableSetupColumn(tr("time"), ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
+        ImGui::TableSetupColumn(tr("type"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
+        ImGui::TableSetupColumn(tr("stream"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+        ImGui::TableSetupColumn(tr("seq"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
+        ImGui::TableSetupColumn(tr("bytes"));
         ImGui::TableHeadersRow();
         for (const dect2::KavbPacketInfo& p : t.recent) {
             ImGui::TableNextRow();
@@ -214,28 +214,28 @@ void kavbPanel(TxUi& s, bool running) {
                               "OnAir SDR sets no limit on the frequency or the power.");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::InputText("Callsign (7 characters at most)", s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 7);
+    if (ImGui::InputText(tr("Callsign (7 characters at most)"), s.callsign, sizeof s.callsign, ImGuiInputTextFlags_CharsUppercase)) clampText(s.callsign, 7);
     ImGui::SetNextItemWidth(std::max(220.f * gUi, ImGui::GetContentRegionAvail().x - 260 * gUi));
-    ImGui::InputText("File (empty: the test stream)", s.kavbFile, sizeof s.kavbFile);
+    ImGui::InputText(tr("File (empty: the test stream)"), s.kavbFile, sizeof s.kavbFile);
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##kavbfile")) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kavbFile, sizeof s.kavbFile, "%s", f.c_str()); }
+    if (ImGui::Button(tr("Browse...##kavbfile"))) { const std::string f = plat::openFileDialog(); if (!f.empty()) snprintf(s.kavbFile, sizeof s.kavbFile, "%s", f.c_str()); }
     ImGui::SameLine();
-    if (ImGui::Button("Clear##kavbfile")) s.kavbFile[0] = 0;
+    if (ImGui::Button(tr("Clear##kavbfile"))) s.kavbFile[0] = 0;
     ImGui::SetNextItemWidth(260 * gUi);
-    if (ImGui::BeginCombo("Profile", kProfileNames[std::max(0, std::min(3, s.kavbProfile))])) {
+    if (ImGui::BeginCombo(tr("Profile"), kProfileNames[std::max(0, std::min(3, s.kavbProfile))])) {
         for (int i = 0; i < 4; i++) if (ImGui::Selectable(kProfileNames[i], s.kavbProfile == i)) s.kavbProfile = i;
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "A higher profile carries more data but needs a stronger signal and a wider channel. The radio rate must be at least 1.6 times the symbol rate.");
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::BeginCombo("FEC group (data + parity cells)", fecName(s.kavbFec).c_str())) {
+    if (ImGui::BeginCombo(tr("FEC group (data + parity cells)"), fecName(s.kavbFec).c_str())) {
         for (int i = 0; i < dect2::kavb::kNumFecProfiles; i++) if (ImGui::Selectable(fecName(i).c_str(), s.kavbFec == i)) s.kavbFec = i;
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Parity cells let a receiver restore lost cells of a group. 4 + 0 is no protection.");
     if (!s.kavbFile[0]) {
         ImGui::SetNextItemWidth(160 * gUi);
-        ImGui::SliderInt("Test stream (seconds)", &s.kavbSeconds, 1, 600);
+        ImGui::SliderInt(tr("Test stream (seconds)"), &s.kavbSeconds, 1, 600);
     }
     ImGui::EndDisabled();
 
@@ -247,7 +247,7 @@ void kavbPanel(TxUi& s, bool running) {
         if (ec) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), "%s", "The file cannot be read.");
     }
     const double sec = dect2::kavbAirtimeSeconds(bytes, s.kavbProfile, s.kavbFec, s.kavbSeconds);
-    ImGui::TextDisabled("%s, about %d:%02d of airtime (an estimate), radio rate at least %.2f MHz", s.kavbFile[0] ? "file" : "test stream", (int)sec / 60, (int)sec % 60,
+    ImGui::TextDisabled(tr("%s, about %d:%02d of airtime (an estimate), radio rate at least %.2f MHz"), s.kavbFile[0] ? "file" : "test stream", (int)sec / 60, (int)sec % 60,
                         dect2::kavbMinRate(s.kavbProfile) / 1e6);
     if (bytes > ((size_t)64 << 20)) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), "%s", "A KAVB file is at most 64 MiB.");
 

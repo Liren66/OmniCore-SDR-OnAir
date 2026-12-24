@@ -156,7 +156,7 @@ void netRadioWindow(App& a) {
     ImGui::BeginDisabled(busy);
     static const char* kTypes[] = {"PlutoSDR (by IP)", "rtl_tcp", "SoapyRemote", "SpyServer", "Hermes Lite 2", "Red Pitaya", "SDR++ server", "SDRplay nRSP-ST (SDRconnect)", "KiwiSDR / Web-888 / UberSDR", "SoapySDR (device string)", "TCI (network)", "Web SDR: OpenWebRX", "IQ stream", "IQ stream (UDP)", "ANAN / OpenHPSDR (Protocol 2)", "OnAir server (no IQ)"};
     ImGui::SetNextItemWidth(200 * gUi);
-    if (ImGui::Combo("Type", &a.netAddType, kTypes, IM_ARRAYSIZE(kTypes))) {
+    if (ImGui::Combo(tr("Type"), &a.netAddType, kTypes, IM_ARRAYSIZE(kTypes))) {
         const auto t = (NetRadio::Type)a.netAddType;
         a.netAddPort = netRadioDefaultPort(t);
         const std::string h = a.netAddHost;
@@ -256,7 +256,7 @@ void netRadioWindow(App& a) {
     }
     if (a.netAddType == NetRadio::SoapyRemote && !soapySupported()) ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1), "%s", tr("This build has no SoapySDR, which SoapyRemote needs."));
     if (a.netAddType == NetRadio::SoapyRemote) {
-        ImGui::InputTextWithHint(tr("Remote driver"), "mirisdr  (empty: list what the server offers)", a.netAddRemote, sizeof a.netAddRemote);
+        ImGui::InputTextWithHint(tr("Remote driver"), tr("mirisdr  (empty: list what the server offers)"), a.netAddRemote, sizeof a.netAddRemote);
         helpHint(tr("About remote drivers"), tr("The radio's SoapySDR driver on the server, or a key=value list: driver=sdrplay,serial=1."));
         helpHint(tr("Server setup"), tr("On the radio's computer run SoapySDRServer --bind=\"0.0.0.0:55132\" (port 55132, open it in the firewall). "
                                      "The samples go over UDP by default, which works on a LAN; through the internet, a VPN or NAT add prot=tcp to the field "
@@ -382,7 +382,7 @@ static bool hamlibRigConnection(App& a, const RigModelInfo* cur) {
     if (ImGui::Button(tr("Refresh"))) a.hamlibPorts = listSerialPorts();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Look for serial ports again (after plugging the rig in)."));
     ImGui::SetNextItemWidth(330 * gUi);
-    ImGui::InputTextWithHint(tr("Port or address"), "/dev/cu.usbserial…, COM3 or localhost:4532", a.hamlibAddPath, sizeof a.hamlibAddPath);
+    ImGui::InputTextWithHint(tr("Port or address"), tr("/dev/cu.usbserial…, COM3 or localhost:4532"), a.hamlibAddPath, sizeof a.hamlibAddPath);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Type it by hand if the list does not show your port. host:port is for a rigctld (model 2) on this or another computer."));
     if (ImGui::IsItemDeactivatedAfterEdit()) savePrefs(a);
     const bool netPath = looksLikeNetworkRigPath(a.hamlibAddPath);

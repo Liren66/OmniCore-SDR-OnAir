@@ -130,7 +130,7 @@ void signalStripCell(App& a, float x, float y, float h) {
         ImGui::BeginTooltip();
         ImGui::Text("%s: %s", tr("Signal"), word);
         const std::string n = numbersText(s);
-        if (!n.empty()) ImGui::TextDisabled("%s", n.c_str());
+        if (!n.empty()) ImGui::TextDisabled("%s", tr(n.c_str()));
         ImGui::TextDisabled("%s", tr("No signal / Weak / Locked / Good: the same four steps in every mode."));
         ImGui::EndTooltip();
     }
@@ -147,7 +147,7 @@ void signalRow(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(q == Quality::None ? ui2::T.dim : qualityColour(q), "%s", tr(qualityWord(q)));
     const std::string n = numbersText(s);
-    if (!n.empty()) { ImGui::SameLine(0, 12 * gUi); ImGui::TextDisabled("%s", n.c_str()); }
+    if (!n.empty()) { ImGui::SameLine(0, 12 * gUi); ImGui::TextDisabled("%s", tr(n.c_str())); }
 }
 
 void cpuReliefTick(App& a, float cpuPct, int cores) {

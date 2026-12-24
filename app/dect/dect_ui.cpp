@@ -103,24 +103,24 @@ void basesView(App& a) {
     const DectBase* b = selected(t);
     if (!b) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("No base station heard yet. A DECT base (a cordless phone's charging stand, a router with a phone, a DECT repeater) sends a beacon every 10 ms on one of ten carriers, 1881.792 - 1897.344 MHz in Europe (1921.536 - 1928.448 MHz in the US and Canada). Pick the band and tune to a carrier, or scan the band (the Receiver tab).");
+        ImGui::TextDisabled(tr("No base station heard yet. A DECT base (a cordless phone's charging stand, a router with a phone, a DECT repeater) sends a beacon every 10 ms on one of ten carriers, 1881.792 - 1897.344 MHz in Europe (1921.536 - 1928.448 MHz in the US and Canada). Pick the band and tune to a carrier, or scan the band (the Receiver tab)."));
         ImGui::PopTextWrapPos();
         return;
     }
-    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushFont(a.mono, 0);
     ImGui::Text("RFPI %s", dect::hex40(b->rfpi).c_str());
     ImGui::PopFont();
     ImGui::Spacing();
-    if (b->emc >= 0) kv("manufacturer code", "%d (0x%04X)", b->emc, b->emc); else kv("manufacturer code", "%s", "not a standard public RFPI");
-    if (b->fpn >= 0) kv("number in the system", "%d", b->fpn);
-    kv("access rights class", "%d", b->arc);
-    kv("beacons", "%llu good (%d identity, %d system information)", (unsigned long long)b->frames, b->ntSeen, b->qtSeen);
+    if (b->emc >= 0) kv(N_("manufacturer code"), "%d (0x%04X)", b->emc, b->emc); else kv(N_("manufacturer code"), "%s", "not a standard public RFPI");
+    if (b->fpn >= 0) kv(N_("number in the system"), "%d", b->fpn);
+    kv(N_("access rights class"), "%d", b->arc);
+    kv("beacons", N_("%llu good (%d identity, %d system information)"), (unsigned long long)b->frames, b->ntSeen, b->qtSeen);
     kv("level", "%.0f dBFS", b->rssi);
     {
         std::string slots;
         for (int s = 0; s < dect::kSlots; s++) if (b->slotsMask >> s & 1) { if (!slots.empty()) slots += ", "; slots += std::to_string(s); }
-        kv("slots used", "%s%s", slots.c_str(), __builtin_popcount(b->slotsMask) > 2 ? " (several: a call or data link is up)" : "");
+        kv(N_("slots used"), "%s%s", slots.c_str(), __builtin_popcount(b->slotsMask) > 2 ? " (several: a call or data link is up)" : "");
     }
     if (b->qtSeen) kv("system information", "%s", dect::hex40(b->qtLast).c_str());
     kv("first heard", "%s%s", clockText(b->firstWall).c_str(), dect2::timefmt::sfx());
@@ -131,7 +131,7 @@ void logView(App& a) {
     const dect2::DectTelemetry& t = a.rx.dect;
     if (!ImGui::BeginTable("##dectlog", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn("Tail", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Content");
+    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Tail"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Content"));
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::DectLog& l : t.log) {
@@ -148,12 +148,12 @@ void logView(App& a) {
 
 void tab(App& a) {
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver on a DECT carrier (Europe 1881.792 - 1897.344 MHz, US/Canada 1921.536 - 1928.448 MHz) to hear base stations"); ImGui::PopTextWrapPos(); return; }
-    ImGui::RadioButton("Base stations##dectv", &S.view, 0); ImGui::SameLine();
-    ImGui::RadioButton("Bursts##dectv", &S.view, 1);
+    ImGui::RadioButton(tr("Base stations##dectv"), &S.view, 0); ImGui::SameLine();
+    ImGui::RadioButton(tr("Bursts##dectv"), &S.view, 1);
     ImGui::Separator();
     if (S.view == 1) logView(a); else basesView(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Activity and signalling only: calls are encrypted and the voice is not decoded. Nothing is sent.");
+    ImGui::TextDisabled(tr("Activity and signalling only: calls are encrypted and the voice is not decoded. Nothing is sent."));
     ImGui::PopTextWrapPos();
 }
 
@@ -161,10 +161,10 @@ void list(App& a) {
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see base stations"); ImGui::PopTextWrapPos(); return; }
     const dect2::DectTelemetry& t = a.rx.dect;
     if (resultsClearButton("dect")) a.engine.dect().clearResults();
-    ImGui::TextDisabled("%zu base stations, %llu beacons", t.bases.size(), (unsigned long long)t.blocksOk);
+    ImGui::TextDisabled(tr("%zu base stations, %llu beacons"), t.bases.size(), (unsigned long long)t.blocksOk);
     if (!ImGui::BeginTable("##dect_l", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("RFPI", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn("Heard");
+    ImGui::TableSetupColumn("RFPI", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Heard"));
     ImGui::TableHeadersRow();
     const DectBase* sel = selected(t);
     for (const DectBase& b : t.bases) {
@@ -186,14 +186,14 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::DectTelemetry& t = a.rx.dect;
-    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state ? "bursts heard" : "nothing heard lately");
     if (t.carrier >= 0) kv("carrier", "%d (%.3f MHz), %s", t.carrier, t.channelMhz, bandName(t.band));
     else kv("channel", "%s", t.channelMhz > 0 ? (std::to_string(t.channelMhz) + " MHz, not a DECT carrier").c_str() : "a file");
-    kv("bursts", "%llu from bases, %llu from handsets", (unsigned long long)t.baseBursts, (unsigned long long)t.handsetBursts);
-    kv("A-fields", "%llu good, %llu bad CRC", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("CRC form", "%llu plain, %llu complemented", (unsigned long long)t.crcPlain, (unsigned long long)t.crcInverted);
-    kv("signal", "eye %.1f dB, carrier error %+.0f Hz", t.snrDb, t.cfoHz);
+    kv("bursts", N_("%llu from bases, %llu from handsets"), (unsigned long long)t.baseBursts, (unsigned long long)t.handsetBursts);
+    kv(N_("A-fields"), N_("%llu good, %llu bad CRC"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv(N_("CRC form"), N_("%llu plain, %llu complemented"), (unsigned long long)t.crcPlain, (unsigned long long)t.crcInverted);
+    kv("signal", N_("eye %.1f dB, carrier error %+.0f Hz"), t.snrDb, t.cfoHz);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
 }
 
@@ -207,7 +207,7 @@ void status(App& a) {
     lamp("Bursts", !on ? 0 : t.state ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Bases"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Bases")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     if (on) ImGui::Text("%zu", t.bases.size()); else ImGui::TextUnformatted(run ? "starting" : "stopped");
     ImGui::PopFont();

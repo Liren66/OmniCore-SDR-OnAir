@@ -220,7 +220,7 @@ void previewPanel() {
     const Validation& v = u.pendVal;
     ImGui::Text(tr("%zu record(s), %zu error(s), %zu warning(s)"), v.records, v.errors(), v.issues.size() - v.errors());
     if (!v.preview.empty() && ImGui::TreeNodeEx(trw("Preview"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (const std::string& l : v.preview) ImGui::TextDisabled("%s", l.c_str());
+        for (const std::string& l : v.preview) ImGui::TextDisabled("%s", tr(l.c_str()));
         ImGui::TreePop();
     }
     size_t shown = 0;
@@ -280,7 +280,7 @@ void table(float h) {
         if (bundledBytes || mine) {
             std::string s = sizeText(bundledBytes);
             if (mine) s += " + " + sizeText(userCopyBytes(d.id));
-            ImGui::TextUnformatted(s.c_str());
+            ImGui::TextUnformatted(tr(s.c_str()));
         } else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         const Status st = statusOf(d, u.newer);

@@ -154,10 +154,10 @@ static void meshCorePresets(App& a) {
     if (S.mcFetch == 2 || S.mcFetch == 3) { if (S.mcThread.joinable()) S.mcThread.join(); if (S.mcFetch == 2) mcLoad(); S.mcFetch = S.mcFetch == 2 ? 4 : 5; }
     const dect2::MeshCorePresetEntry* cur = nullptr;
     for (const auto& p : S.mcList) if (p.title == S.mcPreset) cur = &p;
-    ImGui::TextDisabled("MeshCore radio preset");
+    ImGui::TextDisabled(tr("MeshCore radio preset"));
     ImGui::SetNextItemWidth(340 * gUi);
     if (ImGui::BeginCombo("##mcpre", cur ? cur->title.c_str() : "Custom")) {
-        if (ImGui::Selectable("Custom", !cur)) {   // Custom opens the custom LoRa setting (its bandwidth, spreading factor ... fields), on its own frequency (#659)
+        if (ImGui::Selectable(tr("Custom"), !cur)) {   // Custom opens the custom LoRa setting (its bandwidth, spreading factor ... fields), on its own frequency (#659)
             S.mcPreset.clear(); plat::prefs().setS("meshCorePreset", "");
             double mhz = a.freqMhz;
             const bool restart = dect2::meshChooseCustomPreset(customOf(a), mhz);
@@ -166,7 +166,7 @@ static void meshCorePresets(App& a) {
             if (restart && a.engine.running()) startReceiver(a);
         }
         for (const auto& reg : dect2::meshCoreRegions(S.mcList)) {
-            ImGui::TextDisabled("%s", reg.c_str());
+            ImGui::TextDisabled("%s", tr(reg.c_str()));
             for (const auto& p : S.mcList) {
                 if (p.region != reg) continue;
                 const std::string lab = p.title + "   " + dect2::meshCorePresetSummary(p) + "##mcp" + p.title;
@@ -179,15 +179,15 @@ static void meshCorePresets(App& a) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio settings the MeshCore app suggests for each region (frequency, bandwidth, spreading factor, coding rate). A preset fills in the\ncustom LoRa setting and tunes to its frequency. Custom keeps the values you enter below. %s", S.mcFromFile ? "The list is the one you refreshed from meshcore.nz." : "The list is the one built into this version.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio settings the MeshCore app suggests for each region (frequency, bandwidth, spreading factor, coding rate). A preset fills in the\ncustom LoRa setting and tunes to its frequency. Custom keeps the values you enter below. %s"), S.mcFromFile ? "The list is the one you refreshed from meshcore.nz." : "The list is the one built into this version.");
     if (cur) ImGui::TextDisabled("%s", dect2::meshCorePresetSummary(*cur).c_str());
     ImGui::BeginDisabled(S.mcFetch == 1);
-    if (ImGui::SmallButton("Refresh from meshcore.nz")) mcRefresh();
+    if (ImGui::SmallButton(tr("Refresh from meshcore.nz"))) mcRefresh();
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Contacts the internet (api.meshcore.nz), only when you click, and nothing about you is sent. Saves the list of presets and uses it instead of the built-in one.");
-    if (S.mcFetch == 1) { ImGui::SameLine(); ImGui::TextDisabled("fetching..."); }
-    else if (S.mcFetch == 4) { ImGui::SameLine(); ImGui::TextDisabled("%zu presets loaded", S.mcList.size()); }
-    else if (S.mcFetch == 5) { ImGui::SameLine(); ImGui::TextDisabled("could not fetch (the previous list stays)"); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Contacts the internet (api.meshcore.nz), only when you click, and nothing about you is sent. Saves the list of presets and uses it instead of the built-in one."));
+    if (S.mcFetch == 1) { ImGui::SameLine(); ImGui::TextDisabled(tr("fetching...")); }
+    else if (S.mcFetch == 4) { ImGui::SameLine(); ImGui::TextDisabled(tr("%zu presets loaded"), S.mcList.size()); }
+    else if (S.mcFetch == 5) { ImGui::SameLine(); ImGui::TextDisabled(tr("could not fetch (the previous list stays)")); }
     ImGui::Spacing();
 }
 
@@ -261,13 +261,13 @@ void channelLink(App& a) {
         ImGui::SetClipboardText(dect2::meshtasticUrlEncode(cs).c_str());
         msg = "link copied (default channel first, then your Meshtastic keys)";
     }
-    if (!msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", msg.c_str()); ImGui::PopTextWrapPos(); }
+    if (!msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(msg.c_str())); ImGui::PopTextWrapPos(); }
 }
 
 void loraSettings(App& a) {
     State::Custom& c = customOf(a);
     if (subMask(a) == 2) meshCorePresets(a);
-    ImGui::TextDisabled("LoRa setting");
+    ImGui::TextDisabled(tr("LoRa setting"));
     int mode = c.on ? 1 : 0;
     ImGui::SetNextItemWidth(220 * gUi);
     static const char* modes[] = {"Presets of the band plan", "Custom"};
@@ -279,7 +279,7 @@ void loraSettings(App& a) {
         saveCustom(a);
         if (a.engine.running()) startReceiver(a);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Custom: one LoRa setting of your own (bandwidth, spreading factor, coding rate, sync word, preamble) on the\nfrequency below, for networks that do not use the usual presets. Only that setting is searched. Kept for each mode entry.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Custom: one LoRa setting of your own (bandwidth, spreading factor, coding rate, sync word, preamble) on the\nfrequency below, for networks that do not use the usual presets. Only that setting is searched. Kept for each mode entry."));
     if (!c.on) {
         if (!meshtasticShown(a)) return;
         // Meshtastic: any firmware region and modem preset; the frequency box goes to the preset's slot
@@ -287,18 +287,23 @@ void loraSettings(App& a) {
         const auto presets = dect2::meshtasticPresetNames();
         bool ch = false;
         ImGui::SetNextItemWidth(220 * gUi);
-        if (ImGui::BeginCombo("Meshtastic region##mtreg", S.mtRegion.empty() ? "from the band plan" : S.mtRegion.c_str())) {
-            if (ImGui::Selectable("from the band plan", S.mtRegion.empty())) { S.mtRegion.clear(); ch = true; }
+        if (ImGui::BeginCombo(tr("Meshtastic region##mtreg"), S.mtRegion.empty() ? "from the band plan" : S.mtRegion.c_str())) {
+            if (ImGui::Selectable(tr("from the band plan"), S.mtRegion.empty())) { S.mtRegion.clear(); ch = true; }
             for (const auto& r : regions) if (ImGui::Selectable(r.c_str(), r == S.mtRegion)) { S.mtRegion = r; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The region set in the Meshtastic app (Config > LoRa > Region). The channel slot follows from the region,\nthe modem preset and the channel name, as the firmware computes it. LORA_24 is 2.4 GHz LoRa (812.5 kHz and wider).");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The region set in the Meshtastic app (Config > LoRa > Region). The channel slot follows from the region,\nthe modem preset and the channel name, as the firmware computes it. LORA_24 is 2.4 GHz LoRa (812.5 kHz and wider)."));
         ImGui::SetNextItemWidth(220 * gUi);
-        if (ImGui::BeginCombo("Modem preset##mtpre", S.mtPreset.c_str())) {
-            for (const auto& p : presets) if (ImGui::Selectable(p.c_str(), p == S.mtPreset)) { S.mtPreset = p; ch = true; }
+        if (ImGui::BeginCombo(tr("Modem preset##mtpre"), S.mtPreset.c_str())) {
+            const std::string from = !S.mtRegion.empty() ? S.mtRegion : planRegionName(kPlans[effRegion(a)].rxRegion);
+            for (const auto& p : presets) if (dect2::meshtasticSlotHz(from, p) > 0 && ImGui::Selectable(p.c_str(), p == S.mtPreset)) { S.mtPreset = p; ch = true; }
             ImGui::EndCombo();
         }
         if (ch) {
+            // EU_866 and EU_N_868 take only their own presets: the first one of the new region when it has not the one picked before
+            const std::string now = !S.mtRegion.empty() ? S.mtRegion : planRegionName(kPlans[effRegion(a)].rxRegion);
+            if (dect2::meshtasticSlotHz(now, S.mtPreset) <= 0)
+                for (const auto& p : presets) if (dect2::meshtasticSlotHz(now, p) > 0) { S.mtPreset = p; break; }
             plat::prefs().setS("meshMtRegion", S.mtRegion);
             plat::prefs().setS("meshMtPreset", S.mtPreset);
             dect2::MeshLoraSettings s;
@@ -310,36 +315,36 @@ void loraSettings(App& a) {
         const std::string reg = !S.mtRegion.empty() ? S.mtRegion : planRegionName(kPlans[effRegion(a)].rxRegion);
         if (dect2::meshtasticRegionPreset(reg, S.mtPreset, s))
             ImGui::TextDisabled("%s %s: %.4f MHz, SF%d, %g kHz, 4/%d", reg.c_str(), S.mtPreset.c_str(), s.freqHz / 1e6, s.sf, s.bwHz / 1e3, s.cr);
-        else ImGui::TextDisabled("%s has no slot for %s (the region is narrower than the preset)", reg.c_str(), S.mtPreset.c_str());
+        else ImGui::TextDisabled(tr("%s has no slot for %s (the region is narrower than the preset)"), reg.c_str(), S.mtPreset.c_str());
         return;
     }
     bool ch = false, retune = false;
     ImGui::SetNextItemWidth(220 * gUi);
     double mhz = a.freqMhz;
-    if (ImGui::InputDouble("Frequency (MHz)##mcf", &mhz, 0.025, 1.0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue) && mhz > 0) {   // any frequency: the radio is the limit
+    if (ImGui::InputDouble(tr("Frequency (MHz)##mcf"), &mhz, 0.025, 1.0, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue) && mhz > 0) {   // any frequency: the radio is the limit
         a.freqMhz = mhz; retune = true;
     }
     if (S.customEntry == subMask(a) && std::fabs(c.mhz - a.freqMhz) > 1e-7) { c.mhz = a.freqMhz; ch = true; }   // the frequency box is the custom frequency
     int bi = 7;
     for (int i = 0; i < kNumBws; i++) if (std::fabs(kBws[i] - c.bwHz) < 1) bi = i;
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::Combo("Bandwidth##mcb", &bi, kBwNames, kNumBws)) {
+    if (ImGui::Combo(tr("Bandwidth##mcb"), &bi, kBwNames, kNumBws)) {
         const bool rateChange = (kBws[bi] > 500e3) != (c.bwHz > 500e3);
         c.bwHz = kBws[bi]; ch = true; retune |= rateChange;
     }
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::SliderInt("Spreading factor##mcs", &c.sf, 5, 12, "SF%d")) { c.sf = std::max(5, std::min(12, c.sf)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("SF5 and SF6 follow the SX126x frame layout (two more symbols after the sync word); they are not checked against a real radio yet.");
+    if (ImGui::SliderInt(tr("Spreading factor##mcs"), &c.sf, 5, 12, "SF%d")) { c.sf = std::max(5, std::min(12, c.sf)); ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("SF5 and SF6 follow the SX126x frame layout (two more symbols after the sync word); they are not checked against a real radio yet."));
     int ci = c.cr - 5;
     static const char* crs[] = {"4/5", "4/6", "4/7", "4/8"};
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::Combo("Coding rate##mcc", &ci, crs, 4)) { c.cr = ci + 5; ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame's header carries its coding rate: frames at any rate decode.");
+    if (ImGui::Combo(tr("Coding rate##mcc"), &ci, crs, 4)) { c.cr = ci + 5; ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Each frame's header carries its coding rate: frames at any rate decode."));
     char sw[8];
     snprintf(sw, sizeof sw, "%02X", c.sync);
     ImGui::SetNextItemWidth(60 * gUi);
     if (ImGui::InputText("##mcw", sw, sizeof sw, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_EnterReturnsTrue)) { c.sync = (int)strtol(sw, nullptr, 16) & 0xFF; ch = true; }
-    ImGui::SameLine(0, 6 * gUi); ImGui::TextUnformatted("Sync word (hex)");
+    ImGui::SameLine(0, 6 * gUi); ImGui::TextUnformatted(tr("Sync word (hex)"));
     if (ImGui::SmallButton("0x2B Meshtastic / MeshCom")) { c.sync = 0x2B; ch = true; }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::SmallButton("0x12 MeshCore / LoRa APRS")) { c.sync = 0x12; ch = true; }
@@ -353,53 +358,53 @@ void loraSettings(App& a) {
         c.bwHz = 812500; c.sf = 11; c.cr = 8; c.sync = 0x2B; c.mhz = 2450.0; a.freqMhz = 2450.0; ch = true; retune = true;
     }
     ImGui::SetNextItemWidth(220 * gUi);
-    if (ImGui::InputInt("Preamble (symbols)##mcp", &c.preamble, 1, 4)) { c.preamble = std::max(6, std::min(65535, c.preamble)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Meshtastic 16, MeshCore 32 (SF8 and below) or 16, LoRa APRS and LoRaWAN 8.");
-    ImGui::TextDisabled("Low data rate optimisation: %s (on when a symbol lasts 16 ms or more)", dect2::meshLoraLdro(c.sf, c.bwHz) ? "on" : "off");
+    if (ImGui::InputInt(tr("Preamble (symbols)##mcp"), &c.preamble, 1, 4)) { c.preamble = std::max(6, std::min(65535, c.preamble)); ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Meshtastic 16, MeshCore 32 (SF8 and below) or 16, LoRa APRS and LoRaWAN 8."));
+    ImGui::TextDisabled(tr("Low data rate optimisation: %s (on when a symbol lasts 16 ms or more)"), dect2::meshLoraLdro(c.sf, c.bwHz) ? "on" : "off");
     if (ch) { saveCustom(a); if (!S.mcPreset.empty()) { S.mcPreset.clear(); plat::prefs().setS("meshCorePreset", ""); } }
     if (retune && a.engine.running()) startReceiver(a);
 }
 
 void settingsView(App& a) {
     loadState();
-    ImGui::TextDisabled("Band plan");
+    ImGui::TextDisabled(tr("Band plan"));
     ImGui::SetNextItemWidth(340 * gUi);
     int r = effRegion(a);
     if (planCombo(a, "##mreg", r, false)) {
         applyRegion(a, r);
         if (a.engine.running()) startReceiver(a);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sets the tuning frequency (and the Meshtastic / MeshCore channel plan). Meshtastic and MeshCore use different\nfrequencies in each region; the US pair is 3.65 MHz apart and needs a radio rate of about 8 Msps or more (ANZ: 4.1 MHz).\nLoRa APRS and MeshCom are on 70 cm: every known LoRa APRS and MeshCom channel inside the captured band is searched.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Sets the tuning frequency (and the Meshtastic / MeshCore channel plan). Meshtastic and MeshCore use different\nfrequencies in each region; the US pair is 3.65 MHz apart and needs a radio rate of about 8 Msps or more (ANZ: 4.1 MHz).\nLoRa APRS and MeshCom are on 70 cm: every known LoRa APRS and MeshCom channel inside the captured band is searched."));
     ImGui::Spacing();
     if (lorawanEntry(a)) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("EU868: 868.1, 868.3 and 868.5 MHz (every network), and 867.1 - 867.9 MHz when the capture is wide enough, at SF7 - SF12, 125 kHz, "
+        ImGui::TextDisabled(tr("EU868: 868.1, 868.3 and 868.5 MHz (every network), and 867.1 - 867.9 MHz when the capture is wide enough, at SF7 - SF12, 125 kHz, "
                             "and SF7 250 kHz on 868.3 MHz. US915: the 125 kHz uplink channels (902.3 + 0.2 n MHz, SF7 - SF10) and the 500 kHz ones inside the capture. "
-                            "Sync word 0x34 (public networks). Every spreading factor of each channel is searched at once. Downlinks (inverted chirps) are not received.");
+                            "Sync word 0x34 (public networks). Every spreading factor of each channel is searched at once. Downlinks (inverted chirps) are not received."));
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         lorawanPrivacyNote();
         return;
     }
     if (!subMask(a)) {
-    ImGui::TextDisabled("Networks");
+    ImGui::TextDisabled(tr("Networks"));
     bool mt = (S.protocols & 1) != 0, mc = (S.protocols & 2) != 0, la = (S.protocols & 4) != 0, mm = (S.protocols & 8) != 0, lw = (S.protocols & 16) != 0, ch = false;
     if (ImGui::Checkbox("Meshtastic", &mt)) ch = true;
     ImGui::SameLine(0, 14 * gUi);
     if (ImGui::Checkbox("MeshCore", &mc)) ch = true;
     ImGui::SameLine(0, 14 * gUi);
     if (ImGui::Checkbox("LoRa APRS", &la)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LoRa APRS (lora-aprs / CA2RXU trackers and iGates): 125 kHz, sync word 0x12;\n433.775 MHz SF12 4/5 (EU), 434.855 MHz SF9 4/7 (PL), 439.9125 MHz SF12 (UK), 915 MHz SF12.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LoRa APRS (lora-aprs / CA2RXU trackers and iGates): 125 kHz, sync word 0x12;\n433.775 MHz SF12 4/5 (EU), 434.855 MHz SF9 4/7 (PL), 439.9125 MHz SF12 (UK), 915 MHz SF12."));
     ImGui::SameLine(0, 14 * gUi);
     if (ImGui::Checkbox("MeshCom", &mm)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("MeshCom 4 (icssw.org): sync word 0x2B, 4/6; 433.175 MHz SF11 250 kHz (EU) and the firmware's other country profiles.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("MeshCom 4 (icssw.org): sync word 0x2B, 4/6; 433.175 MHz SF11 250 kHz (EU) and the firmware's other country profiles."));
     ImGui::SameLine(0, 14 * gUi);
     if (ImGui::Checkbox("LoRaWAN", &lw)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("LoRaWAN headers (EU868 / US915, SF7 - SF12): one demodulator per channel and spreading factor, so it uses much more CPU.\nOnly the clear headers are shown; payloads stay encrypted.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("LoRaWAN headers (EU868 / US915, SF7 - SF12): one demodulator per channel and spreading factor, so it uses much more CPU.\nOnly the clear headers are shown; payloads stay encrypted."));
     if (ch) { S.protocols = (mt ? 1 : 0) | (mc ? 2 : 0) | (la ? 4 : 0) | (mm ? 8 : 0) | (lw ? 16 : 0); plat::prefs().setI("meshProtocols", S.protocols); }
     }
-    if (!subMask(a) || subMask(a) == 1)    if (ImGui::Checkbox("Search every Meshtastic preset of the region", &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: LongFast only (the default of every new node). On: also MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate\nand LongSlow, each on its own channel slot. Uses more CPU, and only the slots inside the captured band are searched.");
+    if (!subMask(a) || subMask(a) == 1)    if (ImGui::Checkbox(tr("Search every Meshtastic preset of the region"), &S.allPresets)) plat::prefs().setB("meshPresets", S.allPresets);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Off: LongFast only (the default of every new node). On: also MediumFast, MediumSlow, ShortFast, ShortSlow, LongModerate\nand LongSlow, each on its own channel slot. Uses more CPU, and only the slots inside the captured band are searched."));
     {
         static const char* sz[] = {"standard", "5 times", "20 times", "100 times", "200 times"};
         static const int kScale[] = {1, 5, 20, 100, 200};   // (#455)
@@ -417,18 +422,18 @@ void settingsView(App& a) {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
-    ImGui::TextDisabled("Channel keys");
-    ImGui::TextWrapped("The default keys are built in (Meshtastic default channel, MeshCore Public). Add a key for a private channel: Meshtastic takes the channel name and the key in base64; MeshCore takes the channel name and the secret in hex or base64.");
+    ImGui::TextDisabled(tr("Channel keys"));
+    ImGui::TextWrapped(tr("The default keys are built in (Meshtastic default channel, MeshCore Public). Add a key for a private channel: Meshtastic takes the channel name and the key in base64; MeshCore takes the channel name and the secret in hex or base64."));
     ImGui::Spacing();
     ImGui::SetNextItemWidth(120 * gUi);
     static const char* protos[] = {"Meshtastic", "MeshCore"};
     ImGui::Combo("##mkp", &S.keyProto, protos, 2);
     ImGui::SameLine(0, 6 * gUi); ImGui::SetNextItemWidth(150 * gUi);
-    ImGui::InputTextWithHint("##mkn", "channel name", S.keyName, sizeof S.keyName);
+    ImGui::InputTextWithHint("##mkn", tr("channel name"), S.keyName, sizeof S.keyName);
     ImGui::SameLine(0, 6 * gUi); ImGui::SetNextItemWidth(260 * gUi);
-    ImGui::InputTextWithHint("##mks", "key (base64 or hex)", S.keySecret, sizeof S.keySecret, ImGuiInputTextFlags_Password);
+    ImGui::InputTextWithHint("##mks", tr("key (base64 or hex)"), S.keySecret, sizeof S.keySecret, ImGuiInputTextFlags_Password);
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("Add")) {
+    if (ImGui::Button(tr("Add"))) {
         const int proto = S.keyProto == 0 ? 1 : 2;
         const bool ok = proto == 1 ? a.engine.mesh().addMeshtasticChannel(S.keyName, S.keySecret) : a.engine.mesh().addMeshCoreChannel(S.keyName, S.keySecret);
         if (ok) {
@@ -446,7 +451,7 @@ void settingsView(App& a) {
         ImGui::TextColored(protoColour(S.keys[i].proto), "%s", protoName(S.keys[i].proto));
         ImGui::SameLine(110 * gUi); ImGui::TextUnformatted(S.keys[i].name.c_str());
         ImGui::SameLine(300 * gUi);
-        if (ImGui::SmallButton("remove")) {
+        if (ImGui::SmallButton(tr("remove"))) {
             S.keys.erase(S.keys.begin() + (long)i);
             saveKeys(); pushKeys(a);
             ImGui::PopID();
@@ -454,7 +459,7 @@ void settingsView(App& a) {
         }
         ImGui::PopID();
     }
-    if (S.keys.empty()) ImGui::TextDisabled("no key added");
+    if (S.keys.empty()) ImGui::TextDisabled(tr("no key added"));
     {   // a plain text file, one key per line (mesh_channel_url.h): back up, move to another PC, or edit by hand
         static std::string keysFileMsg;
         if (ImGui::SmallButton(tr("Export keys...##mkexp"))) {
@@ -491,7 +496,7 @@ void settingsView(App& a) {
                               std::to_string(bad + failed) + " not valid";
             }
         }
-        if (!keysFileMsg.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", keysFileMsg.c_str()); }
+        if (!keysFileMsg.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", tr(keysFileMsg.c_str())); }
     }
     ImGui::Spacing();
     channelLink(a);
@@ -500,7 +505,7 @@ void settingsView(App& a) {
     ImGui::Spacing();
     meshFwdSettings();
     ImGui::Spacing();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Keys are kept in this computer's settings, never sent anywhere."); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Keys are kept in this computer's settings, never sent anywhere.")); ImGui::PopTextWrapPos(); }
 }
 
 }  // namespace meshui

@@ -668,7 +668,7 @@ void swarmWindow(App& a) {
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(timeText(r.timeMs).c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(r.kind.c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(r.text.c_str());
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(tags.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(tags.c_str()));
             }
             ImGui::EndTable();
         }

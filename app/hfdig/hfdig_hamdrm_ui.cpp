@@ -93,7 +93,7 @@ void makeTexture(Item& it) {
 }
 
 void update(const dect2::HfdigHamdrmTelemetry& t) {
-    if (!S.loaded) { S.loaded = true; S.autoSave = plat::prefs().getB("hfdigHamdrmAutoSave", true); }
+    if (modeset::Load once{S.loaded}) { S.autoSave = plat::prefs().getB("hfdigHamdrmAutoSave", true); }
     for (size_t k = t.history.size(); k-- > 0;) {
         const auto& h = t.history[k];
         if (!h || h->id <= S.lastId) continue;
@@ -115,7 +115,7 @@ void update(const dect2::HfdigHamdrmTelemetry& t) {
 void progress(const dect2::HfdigHamdrmTelemetry& t, float width) {
     ImGui::PushTextWrapPos(0);
     if (!t.haveFile) {
-        ImGui::TextDisabled("no file yet");
+        ImGui::TextDisabled(tr("no file yet"));
         ImGui::ProgressBar(0, ImVec2(width, 0), "");
         ImGui::PopTextWrapPos();
         return;
@@ -132,12 +132,12 @@ void progress(const dect2::HfdigHamdrmTelemetry& t, float width) {
     if (t.bodySize > 0) { snprintf(b, sizeof b, "%lld bytes", (long long)t.bodySize); info = b; }
     snprintf(b, sizeof b, "%s%d transmission%s heard", info.empty() ? "" : ", ", t.transmissions, t.transmissions == 1 ? "" : "s");
     info += b;
-    ImGui::TextDisabled("%s", info.c_str());
+    ImGui::TextDisabled("%s", tr(info.c_str()));
     if (!t.fileDone && !t.missing.empty() && t.segTotal > 0) {
         std::string m;
         for (size_t i = 0; i < t.missing.size() && i < 20; i++) m += (i ? ", " : "") + std::to_string(t.missing[i]);
         if ((int)t.missing.size() < t.segTotal - t.segHave || t.missing.size() > 20) m += ", ...";
-        ImGui::TextDisabled("missing: %s%s", m.c_str(), t.state == 2 ? " (waiting for a repeat)" : "");
+        ImGui::TextDisabled(tr("missing: %s%s"), m.c_str(), t.state == 2 ? " (waiting for a repeat)" : "");
     }
     ImGui::PopTextWrapPos();
 }
@@ -163,18 +163,18 @@ void pictureBox(ImVec2 size, bool running) {
 void side(App& a, bool wrap) {
     const Item* cur = S.sel >= 0 && S.sel < (int)S.items.size() ? &S.items[(size_t)S.sel] : nullptr;
     ImGui::BeginDisabled(!cur);
-    if (ImGui::Button("Save") && cur) save(*cur->f);
+    if (ImGui::Button(tr("Save")) && cur) save(*cur->f);
     ImGui::EndDisabled();
     if (wrap) flowNext(8 * gUi); else ImGui::SameLine();
-    if (ImGui::Button("Clear")) { for (Item& it : S.items) delete it.tex; S.items.clear(); S.sel = 0; S.msg.clear(); a.engine.hfdig().clearResults(16); }
+    if (ImGui::Button(tr("Clear"))) { for (Item& it : S.items) delete it.tex; S.items.clear(); S.sel = 0; S.msg.clear(); a.engine.hfdig().clearResults(16); }
     if (wrap) flowNext(12 * gUi);
-    if (ImGui::Checkbox("Save every picture", &S.autoSave)) plat::prefs().setB("hfdigHamdrmAutoSave", S.autoSave);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The files as they were sent, in %s/hamdrm", plat::dataDir().c_str());
+    if (ImGui::Checkbox(tr("Save every picture"), &S.autoSave)) plat::prefs().setB("hfdigHamdrmAutoSave", S.autoSave);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The files as they were sent, in %s/hamdrm"), plat::dataDir().c_str());
     if (wrap) flowEnd();
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
-    ImGui::TextDisabled("Received");
-    if (S.items.empty()) { ImGui::TextDisabled("none yet"); return; }
+    ImGui::TextDisabled(tr("Received"));
+    if (S.items.empty()) { ImGui::TextDisabled(tr("none yet")); return; }
     for (size_t i = 0; i < S.items.size(); i++) {
         const HamdrmFile& f = *S.items[i].f;
         char tm[16];
@@ -189,7 +189,7 @@ void side(App& a, bool wrap) {
         char lab[160];
         snprintf(lab, sizeof lab, "%s  %s%s%s##hd%zu", tm, f.name.empty() ? "file" : f.name.c_str(), f.callsign.empty() ? "" : "  ", f.callsign.c_str(), i);
         if (ImGui::Selectable(lab, S.sel == (int)i)) S.sel = (int)i;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu bytes, %s, after %d transmission%s", f.data.size(), f.mime.c_str(), f.transmissions, f.transmissions == 1 ? "" : "s");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%zu bytes, %s, after %d transmission%s"), f.data.size(), f.mime.c_str(), f.transmissions, f.transmissions == 1 ? "" : "s");
     }
 }
 
@@ -210,8 +210,8 @@ void hfdigHamdrmTab(App& a, const dect2::HfdigTelemetry& t) {
     else if (h.state == 1) snprintf(st, sizeof st, "locked on mode %s", dect2::hamdrmModeName(h.mode));
     else if (h.state == 2) snprintf(st, sizeof st, "transmission ended, waiting for the next");
     else snprintf(st, sizeof st, "searching (modes A, B, E around 1600 Hz)");
-    ImGui::TextDisabled("%s", st);
-    if (run && h.framesOk + h.framesBad > 0) { flowNext(10 * gUi); ImGui::TextDisabled("frames %llu ok, %llu bad", (unsigned long long)h.framesOk, (unsigned long long)h.framesBad); }
+    ImGui::TextDisabled("%s", tr(st));
+    if (run && h.framesOk + h.framesBad > 0) { flowNext(10 * gUi); ImGui::TextDisabled(tr("frames %llu ok, %llu bad"), (unsigned long long)h.framesOk, (unsigned long long)h.framesBad); }
     flowEnd();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 60 * gUi || avail.y < 60 * gUi) return;

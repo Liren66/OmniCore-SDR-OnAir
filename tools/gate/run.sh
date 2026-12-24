@@ -67,6 +67,8 @@ spdx_headers() {   # warns only, so a merged branch with new files does not stop
 }
 step "SPDX headers on OnAir source files (tools/release/add_spdx.py --check)" spdx_headers
 step "socket timeouts are a DWORD on Windows (tools/lint/sock_timeo.py)" bash -c "python3 tools/lint/sock_timeo.py --self-test && python3 tools/lint/sock_timeo.py"
+step "no Windows macro as a name in app/ (tools/lint/win_macros.py)" bash -c "python3 tools/lint/win_macros.py --self-test && python3 tools/lint/win_macros.py"
+step "every core source file is in the build (tools/lint/cmake_sources.py)" python3 tools/lint/cmake_sources.py
 step "diagnostic code rules (tools/lint/diag_check.py --self-test)" python3 tools/lint/diag_check.py --self-test
 step "diagnostic codes: numbers, unique codes and messages, permanence (tools/lint/diag_check.py)" python3 tools/lint/diag_check.py
 

@@ -35,6 +35,18 @@ int main() {
     d.event(Event::Back, 40);   // Back without a prior Away changes nothing
     CHECK(!d.away(40), "Back alone does not close the gate");
 
+    sessgate::Gate r;   // a reconnect: the graphics context is looked after once; a lock leaves it alone
+    r.event(Event::Away, 1); r.event(Event::Back, 2);
+    CHECK(!r.moved(), "lock and unlock keep the display");
+    r.event(Event::Disconnect, 10);
+    CHECK(r.away(10) && r.moved(), "a disconnect closes the gate and marks the display as gone");
+    r.event(Event::Connect, 20);
+    CHECK(r.away(20.5) && !r.away(20 + sessgate::Gate::kSettle + 0.01) && r.moved(), "a reconnect settles like an unlock; the mark stays");
+    r.settled();
+    CHECK(!r.moved(), "until the graphics layer has dealt with it");
+    r.event(Event::Connect, 40);   // the session taken over by another computer without a disconnect seen
+    CHECK(r.moved() && !r.away(40), "a connect alone marks it too");
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("session gate: OK\n");
     return 0;

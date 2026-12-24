@@ -77,15 +77,72 @@ int main() {
             const double amp = 8000 * std::pow(0.5, blk % 7);
             for (int i = 0; i < 64; i++) x[i] = (int16_t)std::lround(amp * std::sin(0.2 * (blk * 64 + i)));
             uint8_t b[90];
-            soundEncode(x, false, b);
+            const SoundFormat f;
+            soundEncode(x, f, b);
             int rg[2];
-            const int e = soundDecode(b, false, y, rg);
+            const int e = soundDecode(b, f, y, rg);
             CHECK(e == 0, "sound block %d: %d parity errors", blk, e);
             for (int i = 0; i < 64; i++) { err += (x[i] - y[i]) * (double)(x[i] - y[i]); sig += (double)x[i] * x[i]; }
         }
         const double snr = 10 * std::log10(sig / (err + 1));
         CHECK(snr > 45, "companding SNR %.1f dB", snr);
         printf("  companded sound: %.1f dB\n", snr);
+    }
+    // the sixteen sound formats: block sizes, the address, the round trip, single errors (found with the first level, put right with the second)
+    for (int k = 0; k < 16; k++) {
+        SoundFormat f, g; f.stereo = k & 1; f.high = !(k & 2); f.linear = k & 4; f.level2 = k & 8;
+        CHECK(SoundFormat::fromAddress(f.address(3), g) && g == f && (f.address(3) & 7) == 3, "address %d", f.address(3));
+        CHECK(f.samples() * ((f.linear ? 14 : 10) + (f.level2 ? 5 : 1)) + (f.linear == f.level2 ? (f.linear ? 36 : 16) : 0) == f.blockBytes() * 8, "%s: the block is full", f.text().c_str());
+        CHECK(f.fits() && f.packetsPerSec() < 82 * 25, "%s: %.0f packets a second", f.text().c_str(), f.packetsPerSec());
+        double err = 0, sig = 0; int bad = 0, fixed = 0, wrong = 0;
+        for (int blk = 0; blk < 24; blk++) {
+            int16_t x[64], y[64], z[64];
+            const int n = f.samples();
+            for (int i = 0; i < n; i++) {
+                const int right = f.stereo && (i & 1), t = f.stereo ? i / 2 : i;
+                x[i] = (int16_t)std::lround((right ? 700 : 8000 * std::pow(0.5, blk % 7)) * std::sin((right ? 0.31 : 0.2) * (blk * 64 + t) + 0.5));
+            }
+            uint8_t b[120];
+            soundEncode(x, f, b);
+            int fx = 0;
+            bad += soundDecode(b, f, y, nullptr, &fx); fixed += fx;
+            for (int i = 0; i < n; i++) { err += (x[i] - y[i]) * (double)(x[i] - y[i]); sig += (double)x[i] * x[i]; }
+            // one wrong bit in each of four samples, among those the code protects
+            const int per = (f.linear ? 14 : 10) + (f.level2 ? 5 : 1), head = f.blockBytes() * 8 - n * per, top = f.linear ? 13 : 9;
+            for (int i : {3, 11, 20, 33}) { const int at = head + i * per + top; b[at >> 3] ^= (uint8_t)(1 << (at & 7)); }
+            int fx2 = 0;
+            const int e2 = soundDecode(b, f, z, nullptr, &fx2);
+            if (f.level2) wrong += fx2 != 4 || e2 != 0 || memcmp(y, z, (size_t)n * 2) != 0;
+            else wrong += e2 != 4;
+        }
+        const double snr = 10 * std::log10(sig / (err + 1));
+        CHECK(bad == 0 && fixed == 0 && snr > (f.linear ? 90 : 45), "%s: %d errors, %d corrected, %.1f dB", f.text().c_str(), bad, fixed, snr);
+        CHECK(wrong == 0, "%s: %d of 24 damaged blocks went wrong", f.text().c_str(), wrong);
+        uint8_t bi[kPacketBytes]; bool scr = true;
+        soundInterpretation(f, false, bi);
+        bi[8] ^= 0x10; bi[11] ^= 2;
+        CHECK(soundInterpret(bi, g, scr) && g == f && !scr, "%s: interpretation block", f.text().c_str());
+    }
+    {   // the usual format's word as real channels send it: BC1, companded, first level, mono, high quality
+        uint8_t bi[kPacketBytes];
+        soundInterpretation(SoundFormat(), false, bi);
+        CHECK((bi[7] << 8 | bi[8]) == 0x0840, "interpretation word %02X%02X", bi[7], bi[8]);
+    }
+    // the checksum's byte order: low byte first
+    {
+        const uint8_t d[7] = {0x10, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05};
+        CHECK(crc16(d, 7) == 0x4CD5, "crc %04X", crc16(d, 7));
+    }
+    // D-MAC and D2-MAC bursts, and which of the two sync words a line carries
+    CHECK(bitSample(kD, 1) == 0 && lswBit1(kD) == 2 && dataBit1(kD) == 8 && bitSample(kD2, 1) == -2 && dataBit1(kD2) == 7, "burst layout");
+    CHECK(lswIsW1(1, 2) && !lswIsW1(1, 1) && lswIsW1(2, 1) && lswIsW1(1, 622) && lswIsW1(1, 623) && !lswIsW1(1, 624) && !lswIsW1(1, 625), "sync words at the end of the frame");
+    // the clock
+    {
+        UdtDecoder d;
+        const int64_t t = 1734858123;   // 2024-12-22 09:02:03
+        int got = 0;
+        for (int i = 7; i < 82; i++) if (d.push(udtGroup(t + i / 25, -7, i % 25))) { got++; CHECK(d.utc == t + i / 25 && d.halfHours == -7, "clock %lld %d", (long long)d.utc, d.halfHours); }
+        CHECK(got == 2, "%d clock messages", got);
     }
     // a service-identification data group through the assembler
     {
@@ -104,6 +161,23 @@ int main() {
         if (got) {
             CHECK(siText(out[0].params[0].field, 1) == "TEST", "SI name '%s'", siText(out[0].params[0].field, 1).c_str());
             CHECK(out[0].params[1].group.size() == 1 && out[0].params[1].group[0].field[2] == kCaEuroCrypt, "PG / ACCM");
+        }
+        // the same group in the Golay-coded form: three errors in every word
+        {
+            SiAssembler gs;
+            Packet p = pks[0];
+            p.data[0] = kPtBi1;
+            uint8_t info[45]; memcpy(info, pks[0].data + 1, 45);
+            memset(p.data + 1, 0, 90);
+            for (int w = 0; w < 30; w++) {
+                uint8_t in[12], cw[24] = {};
+                for (int i = 0; i < 12; i++) in[i] = info[(12 * w + i) / 8] >> ((12 * w + i) & 7) & 1;
+                golay23Encode(in, cw);
+                for (int k = 0; k < 3; k++) cw[rng() % 23] ^= 1;
+                for (int i = 0; i < 24; i++) p.data[1 + 3 * w + i / 8] |= (uint8_t)(cw[i] << (i & 7));
+            }
+            std::vector<SiCommand> o2; int tg2 = -1;
+            CHECK(gs.push(p, tg2, o2) && tg2 == 3 && o2.size() == 1 && siText(o2[0].params[0].field, 1) == "TEST", "Golay-coded SI group");
         }
         pks[0].data[30] ^= 4;
         got = false;

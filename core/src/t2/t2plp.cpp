@@ -236,7 +236,7 @@ PlpDecoder::PlpDecoder(int threads) {
 }
 
 PlpDecoder::~PlpDecoder() {
-    stop_ = true;
+    { std::lock_guard<std::mutex> lk(mu_); stop_ = true; }   // under the lock: else a worker about to wait misses the wake-up and the join never returns
     cv_.notify_all();
     idle_.notify_all();   // a blocking submit() waits on it
     if (th_.joinable()) th_.join();

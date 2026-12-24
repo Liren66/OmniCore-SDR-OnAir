@@ -72,10 +72,10 @@ std::string clock(int64_t t, double sigSec) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -106,9 +106,9 @@ void frameDetail(const App& a, const dect2::CubeFrame& f) {
     ImGui::TextDisabled("ASCII");
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(asciiOf(f.payload).c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::Spacing();
-    ImGui::TextDisabled("hex (%zu bytes)", f.data.size());
+    ImGui::TextDisabled(tr("hex (%zu bytes)"), f.data.size());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(hexDump(f.data).c_str());
+    if (ImGui::SmallButton(tr("Copy"))) ImGui::SetClipboardText(hexDump(f.data).c_str());
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(hexDump(f.data).c_str()); ImGui::PopFont();
 }
 
@@ -117,9 +117,9 @@ void framesView(App& a) {
     const std::vector<dect2::CubeFrame> none;
     const std::vector<dect2::CubeFrame>& fr = on ? a.rx.cube.frames : none;
     ImGui::SetNextItemWidth(std::min(220 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##cbf", "filter: satellite, callsign, text", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##cbf", tr("filter: satellite, callsign, text"), S.filter, sizeof S.filter);
     flowNext();
-    if (ImGui::SmallButton("Clear")) { a.engine.cubesat().clearFrames(); S.selKey = 0; }
+    if (ImGui::SmallButton(tr("Clear"))) { a.engine.cubesat().clearFrames(); S.selKey = 0; }
     ImGui::SameLine();
     {
         static std::string note;
@@ -130,14 +130,14 @@ void framesView(App& a) {
                    std::to_string(f.data.size()), std::to_string(f.rsErrors), asciiOf(f.payload)});
         }
         resexp::saveButton(x, "cubesat_frames", note, "svcbt");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     const float h = ImGui::GetContentRegionAvail().y;
     const float listH = S.selKey ? h * 0.45f : h;
     if (ImGui::BeginTable("##cbt", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Satellite"); ImGui::TableSetupColumn("Framing");
-        ImGui::TableSetupColumn("From / to"); ImGui::TableSetupColumn("Bytes"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Framing"));
+        ImGui::TableSetupColumn(tr("From / to")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         for (const auto& f : fr) {
             if (!passes(f)) continue;
@@ -168,14 +168,14 @@ void framesView(App& a) {
 
 void satsView(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Frames are named after this table: by the AX.25 callsign, else the satellite the pass planner follows, else the frequency tuned. "
-                        "Every framing is decoded whatever the table says; by frequency a frame is named only after a satellite listed with its framing. Frequencies change: edit them.");
+    ImGui::TextDisabled(tr("Frames are named after this table: by the AX.25 callsign, else the satellite the pass planner follows, else the frequency tuned. "
+                        "Every framing is decoded whatever the table says; by frequency a frame is named only after a satellite listed with its framing. Frequencies change: edit them."));
     ImGui::PopTextWrapPos();
     bool changed = false;
     int del = -1;
     if (ImGui::BeginTable("##cbs", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("NORAD"); ImGui::TableSetupColumn("MHz");
-        ImGui::TableSetupColumn("Framing"); ImGui::TableSetupColumn("Baud"); ImGui::TableSetupColumn("Callsign"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("NORAD"); ImGui::TableSetupColumn("MHz");
+        ImGui::TableSetupColumn(tr("Framing")); ImGui::TableSetupColumn(tr("Baud")); ImGui::TableSetupColumn(tr("Callsign")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         for (int i = 0; i < (int)S.sats.size(); i++) {
             SatDef& s = S.sats[(size_t)i];
@@ -194,7 +194,7 @@ void satsView(App& a) {
             char cb[16]; snprintf(cb, sizeof cb, "%s", s.call.c_str());
             ImGui::TableNextColumn(); ImGui::SetNextItemWidth(80 * gUi); if (ImGui::InputText("##cs", cb, sizeof cb, ImGuiInputTextFlags_CharsUppercase)) { s.call = cb; changed = true; }
             ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Tune")) tuneFreq(a, s.mhz);
+            if (ImGui::SmallButton(tr("Tune"))) tuneFreq(a, s.mhz);
             ImGui::SameLine();
             if (ImGui::SmallButton("x")) del = i;
             ImGui::PopID();
@@ -202,9 +202,9 @@ void satsView(App& a) {
         ImGui::EndTable();
     }
     if (del >= 0) { S.sats.erase(S.sats.begin() + del); changed = true; }
-    if (ImGui::Button("Add a satellite")) { SatDef d; d.name = "new satellite"; d.mhz = 437.0; d.framing = Ax25G3ruh; d.baud = 9600; S.sats.push_back(d); changed = true; }
+    if (ImGui::Button(tr("Add a satellite"))) { SatDef d; d.name = "new satellite"; d.mhz = 437.0; d.framing = Ax25G3ruh; d.baud = 9600; S.sats.push_back(d); changed = true; }
     ImGui::SameLine();
-    if (ImGui::Button("Restore the defaults")) { S.sats = defaultSats(); changed = true; }
+    if (ImGui::Button(tr("Restore the defaults"))) { S.sats = defaultSats(); changed = true; }
     if (changed) saveState();
 }
 
@@ -237,7 +237,7 @@ void list(App& a) {
         it->n++;
     }
     if (!ImGui::BeginTable("##cbl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Satellite", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Frames");
+    ImGui::TableSetupColumn(tr("Satellite"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Frames"));
     for (const auto& x : h) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -254,10 +254,10 @@ void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::CubeTelemetry& t = a.rx.cube;
     kvRow(a, "state", "%s", dect2::cubesatSummary(t).c_str());
-    if (!t.tracked.empty()) kvRow(a, "pass planner", "following %s (#%d), Doppler corrected about once a second", t.tracked.c_str(), t.trackedNorad);
-    if (!t.trackedSetup.empty()) kvRow(a, "set up for it", "%s", t.trackedSetup.c_str());
+    if (!t.tracked.empty()) kvRow(a, N_("pass planner"), "following %s (#%d), Doppler corrected about once a second", t.tracked.c_str(), t.trackedNorad);
+    if (!t.trackedSetup.empty()) kvRow(a, N_("set up for it"), "%s", t.trackedSetup.c_str());
     kvRow(a, "frames", "%llu good, %llu failed their checks, %llu put right by Reed-Solomon", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.rsFixed);
-    kvRow(a, "by framing", "AFSK %llu, G3RUH %llu, AX100 Mode 5 %llu, Mode 6 %llu, CCSDS %llu", (unsigned long long)t.perFraming[0], (unsigned long long)t.perFraming[1],
+    kvRow(a, N_("by framing"), "AFSK %llu, G3RUH %llu, AX100 Mode 5 %llu, Mode 6 %llu, CCSDS %llu", (unsigned long long)t.perFraming[0], (unsigned long long)t.perFraming[1],
           (unsigned long long)t.perFraming[2], (unsigned long long)t.perFraming[3], (unsigned long long)t.perFraming[4]);
     kvRow(a, "KISS", "%llu frames sent%s", (unsigned long long)t.kissSent, dect2::Feeds::get().wantKiss() ? "" : " (the KISS feed is off: Server > Data feeds)");
     kvRow(a, "signal", "%s, SNR %.1f dB, offset %+.2f kHz", t.carrier ? "carrier" : "no carrier", t.snrDb, t.cfoHz / 1e3);
@@ -268,25 +268,25 @@ void receiver(App& a) {
 
 void decoder(App& a, bool&) {
     loadState();
-    if (ImGui::Checkbox("Frames to KISS", &S.forwardKiss)) { saveState(); tick(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every decoded frame goes to the KISS TCP server of the data feeds (Server > Data feeds), for SatNOGS-style tools:\n"
-                                                  "AX.25 frames without their FCS, AX100 frames as the CSP packet, CCSDS frames as the data field.");
+    if (ImGui::Checkbox(tr("Frames to KISS"), &S.forwardKiss)) { saveState(); tick(a); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every decoded frame goes to the KISS TCP server of the data feeds (Server > Data feeds), for SatNOGS-style tools:\n"
+                                                  "AX.25 frames without their FCS, AX100 frames as the CSP packet, CCSDS frames as the data field."));
     flowNext();
-    ImGui::TextDisabled("CCSDS block");
+    ImGui::TextDisabled(tr("CCSDS block"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(70 * gUi);
     if (ImGui::InputInt("##cbcl", &S.ccsdsLen, 0, 0)) { S.ccsdsLen = std::max(33, std::min(255, S.ccsdsLen)); saveState(); tick(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The length of a CCSDS Reed-Solomon code block in bytes, 32 of them parity (255: the full code; shorter: a shortened code)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The length of a CCSDS Reed-Solomon code block in bytes, 32 of them parity (255: the full code; shorter: a shortened code)"));
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated frames");
+    ImGui::TextDisabled(tr("simulated frames"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     const int cur = sc.modeOpt[0] >= 1 && sc.modeOpt[0] <= kNumFramings ? sc.modeOpt[0] : 0;
     if (ImGui::BeginCombo("##cbsy", cur ? framingName(cur - 1) : "every framing")) {
-        if (ImGui::Selectable("every framing", cur == 0)) { sc.modeOpt[0] = 0; changed = true; }
+        if (ImGui::Selectable(tr("every framing"), cur == 0)) { sc.modeOpt[0] = 0; changed = true; }
         for (int k = 0; k < kNumFramings; k++) if (ImGui::Selectable(framingName(k), cur == k + 1)) { sc.modeOpt[0] = k + 1; changed = true; }
         ImGui::EndCombo();
     }
@@ -302,7 +302,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.cube.state >= 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::cubesatSummary(a.rx.cube).c_str()); ImGui::PopFont();
 }
 

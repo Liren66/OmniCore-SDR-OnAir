@@ -7,6 +7,7 @@
 // itself, lock every satellite, fix, and report the offset. A last case gives it the offset remembered from an earlier run (2 kHz stale): it must lock fast.
 #include "dect2/gnss/gnss_testkit.h"
 #include "dect2/engine/test_parallel.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -41,8 +42,8 @@ static void runCase(const Case& k, CaseOut& out) {
     double hz = 0, vt = 0;
     if (t.fix.valid) fixError(sim, t.fix, &hz, &vt);
     const int locked = lockedCount(t);
-    out.print("%-36s %+8.0f Hz: first lock %5.1f s, %d of %d locked, %s, error %.1f / %.1f m, offset estimate %+.0f Hz, first fix %.1f s, longest feed() %.0f ms\n", k.what, k.cfoHz, r.firstLock, locked, nTx,
-              t.fix.valid ? "fix" : "NO FIX", hz, vt, t.cfoHz, t.fix.firstFixSecs, r.maxFeedSecs * 1e3);
+    out.print("%-36s %+8.0f Hz: first lock %5.1f s, %d of %d locked, %s, error %.1f / %.1f m, offset estimate %+.0f Hz, first fix %.1f s, longest feed() %.0f ms, receiver CPU %.1f s (%.3f x real time)\n", k.what, k.cfoHz, r.firstLock, locked, nTx,
+              t.fix.valid ? "fix" : "NO FIX", hz, vt, t.cfoHz, t.fix.firstFixSecs, r.maxFeedSecs * 1e3, r.cpuSecs, r.cpuSecs / std::max(r.signalSecs, 1e-9));
     CHECK(r.firstLock >= 0 && r.firstLock <= k.lockBy, "%s: first lock at %.1f s (wanted by %.0f s)", k.what, r.firstLock, k.lockBy);
     CHECK(locked >= nTx - 1, "%s: %d of %d locked", k.what, locked, nTx);
     CHECK(t.fix.valid && t.fix.nSats >= nTx - 2, "%s: no fix or too few satellites (%d of %d)", k.what, t.fix.nSats, nTx);

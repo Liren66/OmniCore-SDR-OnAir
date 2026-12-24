@@ -4,6 +4,7 @@
 // What a memory captures from a receiver and how it is applied again (see memory_options.h). The option table lists the App fields of the
 // modes that keep their settings there; modes with state of their own register theirs (the general receiver: general_ui.cpp).
 #include "memory_options.h"
+#include "mode_bookmark.h"
 #include "../ui/toolbar_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -72,7 +73,8 @@ dect2::Memory memoryCapture(const App& a) {
     m.bandwidthHz = a.tune.signalBwMhz() * 1e6;
     if (a.devIdx >= 0 && a.devIdx < (int)a.devices.size()) m.radio = a.devices[a.devIdx].name;
     m.hasGain = true; m.lna = a.tune.lnaDb; m.vga = a.tune.vgaDb; m.amp = a.tune.ampOn; m.gainDb = a.tune.gainDb;
-    for (const MemoryOption& o : memoryOptions()) if (o.applies(a)) m.options[o.key] = o.get(a);
+    for (const auto& kv : modeSettingsOf(a, a.family, a.fmMode)) m.options[kv.first] = kv.second;
+    for (const MemoryOption& o : memoryOptions()) if (o.applies(a)) { m.options[o.key] = o.get(a); m.options.erase(modeset::kOption + std::string(o.key)); }
     return m;
 }
 
@@ -160,6 +162,10 @@ bool memoryRecallApp(App& a, const dect2::Memory& m, bool withMode, std::string&
     const dect2::RecallResult r = dect2::memoryRecall(h, m, withMode);
     note = r.note;
     if (!r.ok) return false;
+    if (withMode && !m.mode.empty() && modeSettingsRecall(a, m.options)) {   // the mode's own settings: read when the receiver starts
+        if (a.engine.running() && !h.restart) { a.engine.stop(); h.restart = true; }
+        if (!a.engine.running()) modeSettingsSettle(a);
+    }
     if (h.restart) startReceiver(a);
     else if (h.live) modeSwitchRetune(a);
     else savePrefs(a);

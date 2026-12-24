@@ -32,8 +32,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 905; }   // the engine reports its standard code (906) minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.srMsym = std::max(0.0, plat::prefs().getD("dvbnipSr", 0.0));
 }
 
@@ -185,7 +185,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { notRunning(a); return; }
     const dect2::DvbNipTelemetry& t = a.rx.dvbnip;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::dvbnipSummary(t).c_str());
     kv(tr("symbol rate"), "%.3f Msym/s", t.phy.symbolRate / 1e6);
     kv(tr("Es/N0"), "%.1f dB", t.snrDb);
@@ -223,7 +223,7 @@ void tuner(App& a, bool& retune) {
         ImGui::SetTooltip("%s", tr("Auto measures the width of the carrier in the spectrum. Set it by hand for weak or narrow carriers."));
     sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Auto").x, 6 * gUi);
     bool autoSr = S.srMsym <= 0;
-    if (ImGui::Checkbox("Auto##nipsr", &autoSr)) {
+    if (ImGui::Checkbox(tr("Auto##nipsr"), &autoSr)) {
         if (autoSr) S.srMsym = 0;
         else S.srMsym = live(a) && a.rx.dvbnip.phy.symbolRate > 0 ? std::round(a.rx.dvbnip.phy.symbolRate / 1e3) / 1e3 : 5.0;
         ch = true;

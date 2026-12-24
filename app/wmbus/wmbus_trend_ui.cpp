@@ -52,7 +52,7 @@ void wmbusTrendView(App& a, const std::string& meterKey) {
     if (w.ratePerHour(rate)) snprintf(b, sizeof b, "%+.3f %s, %.3f %s/h", change, unit.c_str(), rate, unit.c_str());
     else snprintf(b, sizeof b, "%+.3f %s", change, unit.c_str());
     ImGui::TextDisabled("%s", tr("trend")); kvColumn(130 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(b); ImGui::PopFont();
+    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(b)); ImGui::PopFont();
     ImGui::SameLine(); ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The last readings of this meter's volume or energy register, oldest on the left. The change starts again when the register steps back."));
 
@@ -64,5 +64,5 @@ void wmbusTrendView(App& a, const std::string& meterKey) {
     ImGui::PushStyleColor(ImGuiCol_FrameBg, pal::accent(0));   // no frame behind the plot
     ImGui::PlotLines("##wmtrend", v.data(), (int)v.size(), 0, nullptr, lo, hi, ImVec2(std::min(360 * gUi, ImGui::GetContentRegionAvail().x), 46 * gUi));
     ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu readings, %.3f to %.3f %s", v.size(), (double)vmin, (double)vmax, unit.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%zu readings, %.3f to %.3f %s"), v.size(), (double)vmin, (double)vmax, unit.c_str());
 }

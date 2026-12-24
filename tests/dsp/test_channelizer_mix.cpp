@@ -78,6 +78,24 @@ int main() {
         printf("      table mixer: max error %.2e of rms %.3f over %zu outputs\n", err, rms, n);
         check(o1.size() == o2.size() && rms > 0.1 && err < 1e-6, "Channelizer table mixer matches a double phasor mixer");
     }
+    // the channel filter: flat over the channel and closed to what folds into it, at every rate of a radio (it was as long as the filter of a small
+    // decimation at all of them, so at 10 Msps a carrier 100 kHz away came through at -2 dB and the channel had 7 dB more noise)
+    for (double fs : {2.4e6, 6e6, 10e6, 20e6, 61.44e6}) {
+        auto gainDb = [&](double hz) {
+            Channelizer ch; ch.configure(fs, 48e3, 0, 8000);
+            std::vector<cf32> t((size_t)(fs * 0.02)), y;
+            for (size_t i = 0; i < t.size(); i++) t[i] = cf32(std::polar(1.0, 2 * M_PI * std::fmod(hz * (double)i / fs, 1.0)));
+            ch.process(t.data(), t.size(), y);
+            double pw = 0; size_t n = 0;
+            for (size_t i = y.size() / 2; i < y.size(); i++, n++) pw += std::norm(y[i]);
+            return 10 * std::log10(pw / (double)std::max<size_t>(1, n) + 1e-20);
+        };
+        double worst = -200;
+        for (double hz : {44e3, 48e3, 52e3, 75e3, 96e3, 100e3, 250e3}) worst = std::max(worst, gainDb(hz));
+        const double edge = gainDb(4000);
+        printf("      channel filter at %.2f Msps: %.2f dB at the channel edge, at most %.0f dB outside\n", fs / 1e6, edge, worst);
+        check(edge > -0.5 && worst < -55, "Channelizer: a flat channel, and nothing from outside in it");
+    }
     {   // the finder in odd block sizes
         CarrierCfg cfg; cfg.stepHz = 12500; cfg.debounceSec = 0.05;
         CarrierFinder a, b; a.configure(rate, cfg); b.configure(rate, cfg);

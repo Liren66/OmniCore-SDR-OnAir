@@ -41,10 +41,10 @@ State S;
 bool live(const App& a) { return a.rx.standard == 77; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.map.zoom = (int)plat::prefs().getI("sameZoom", 4);
-    S.map.lat = 39.0; S.map.lon = -96.0;
+    if (once.first()) { S.map.lat = 39.0; S.map.lon = -96.0; }
     S.listen = plat::prefs().getB("sameListen", false);
     S.country = (int)plat::prefs().getI("sameCountry", 0);
     const std::string p = plat::prefs().getS("sameCounties", "");
@@ -122,43 +122,43 @@ const SameAlert* selected(const dect2::SameTelemetry& t) {
 
 void details(App& a, const SameAlert& al) {
     const auto kv = [&](const char* k, const char* fmt, auto... v) {
-        ImGui::TextDisabled("%s", k); kvColumn(120 * gUi);
-        ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos();
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(120 * gUi);
+        ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos();
     };
     ImGui::TextColored(al.valid ? kindColour(al.msg.eventKind) : pal::badRed(), "%s", eventTitle(al).c_str());
     if (al.valid && !al.eom) {
         const auto& m = al.msg;
         kv("from", "%s%s%s", m.org.c_str(), m.orgName.empty() ? "" : " - ", m.orgName.c_str());
-        kv("sender", "%s", m.callsign.c_str());
+        kv(N_("sender"), "%s", m.callsign.c_str());
         kv("received", "%s", dateClock(al.wall).c_str());
         const std::string it = dect2::same::issueText(al.year, m.issueDay, m.issueHour, m.issueMin);
-        kv("issued", "day %03d, %02d:%02d UTC%s%s%s", m.issueDay, m.issueHour, m.issueMin, it.empty() ? "" : " (", it.c_str(), it.empty() ? "" : " this year)");
-        kv("valid for", "%s", dect2::same::purgeText(m.purgeMin).c_str());
-        kv("repeats", "%d of %d identical%s", al.agreeing, al.bursts, al.bitsFixed ? (std::string(", ") + std::to_string(al.bitsFixed) + " bit errors voted away").c_str() : "");
-        kv("attention tone", "%s", al.toneSec > 0 ? (std::to_string((int)std::lround(al.toneSec * 10) / 10.0).substr(0, 4) + " s of 1050 Hz").c_str() : "none heard");
+        kv(N_("issued"), N_("day %03d, %02d:%02d UTC%s%s%s"), m.issueDay, m.issueHour, m.issueMin, it.empty() ? "" : " (", it.c_str(), it.empty() ? "" : " this year)");
+        kv(N_("valid for"), "%s", dect2::same::purgeText(m.purgeMin).c_str());
+        kv("repeats", N_("%d of %d identical%s"), al.agreeing, al.bursts, al.bitsFixed ? (std::string(", ") + std::to_string(al.bitsFixed) + " bit errors voted away").c_str() : "");
+        kv(N_("attention tone"), "%s", al.toneSec > 0 ? (std::to_string((int)std::lround(al.toneSec * 10) / 10.0).substr(0, 4) + " s of 1050 Hz").c_str() : "none heard");
         ImGui::Spacing();
-        ImGui::TextDisabled("Locations (%zu)", m.locs.size());
+        ImGui::TextDisabled(tr("Locations (%zu)"), m.locs.size());
         if (ImGui::BeginTable("##same_loc", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Code"); ImGui::TableSetupColumn("Part"); ImGui::TableSetupColumn("Area", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(tr("Code")); ImGui::TableSetupColumn(tr("Part")); ImGui::TableSetupColumn(tr("Area"), ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableHeadersRow();
             for (const auto& l0 : m.locs) {
                 const dect2::same::Location l = dect2::same::locate(l0.code, (dect2::same::Country)S.country);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(l.code.c_str()); ImGui::PopFont();
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("P = %d (partial county digit), SS = %02d (state), CCC = %03d (county)", l.pca, l.state, l.county);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("P = %d (partial county digit), SS = %02d (state), CCC = %03d (county)"), l.pca, l.state, l.county);
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(l.pca == 0 ? "whole" : l.pcaName.c_str());
                 ImGui::TableNextColumn(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(l.text.c_str()); ImGui::PopTextWrapPos();
             }
             ImGui::EndTable();
         }
     } else if (!al.valid) {
-        kv("why", "%s", al.err.c_str());
+        kv(N_("why"), "%s", al.err.c_str());
         kv("received", "%s", dateClock(al.wall).c_str());
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("as sent");
+    ImGui::TextDisabled(tr("as sent"));
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(al.raw.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
-    if (ImGui::SmallButton("copy##samecopy")) ImGui::SetClipboardText(al.raw.c_str());
+    if (ImGui::SmallButton(tr("copy##samecopy"))) ImGui::SetClipboardText(al.raw.c_str());
 }
 
 void alertsView(App& a) {
@@ -166,8 +166,8 @@ void alertsView(App& a) {
     const float listH = std::max(120.f * gUi, ImGui::GetContentRegionAvail().y * 0.45f);
     if (ImGui::BeginTable("##same_t", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("Event", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("Areas", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Valid"); ImGui::TableSetupColumn("Repeats");
+        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("Areas"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Valid")); ImGui::TableSetupColumn(tr("Repeats"));
         ImGui::TableHeadersRow();
         const SameAlert* sel = selected(t);
         for (const SameAlert& al : t.alerts) {
@@ -182,7 +182,7 @@ void alertsView(App& a) {
             ImGui::TableNextColumn(); if (al.valid && !al.eom) ImGui::TextUnformatted(al.msg.org.c_str()); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(fitText(areasText(al, 1), ImGui::GetContentRegionAvail().x).c_str());
             ImGui::TableNextColumn();
-            if (al.valid && !al.eom) { if (current(al)) ImGui::TextColored(pal::okGreen(), "now"); else ImGui::TextDisabled("%s", dect2::same::purgeText(al.msg.purgeMin).c_str()); } else ImGui::TextDisabled("-");
+            if (al.valid && !al.eom) { if (current(al)) ImGui::TextColored(pal::okGreen(), tr("now")); else ImGui::TextDisabled("%s", dect2::same::purgeText(al.msg.purgeMin).c_str()); } else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%d / %d", al.agreeing, al.bursts);
         }
         ImGui::EndTable();
@@ -197,9 +197,9 @@ void alertsView(App& a) {
                    ok ? std::to_string(al.msg.issueMin) : "", ok ? al.msg.callsign : "", std::to_string(al.bursts), std::to_string(al.agreeing), al.raw}, (double)al.wall);
         }
         resexp::saveButton(x, "same_alerts", xnote, "samex");
-        if (!xnote.empty()) ImGui::TextDisabled("%s", xnote.c_str());
+        if (!xnote.empty()) ImGui::TextDisabled("%s", tr(xnote.c_str()));
     }
-    if (t.alerts.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("no alert received yet: the weather radio sends one only when something is issued, and a test on Wednesdays (the required weekly test)"); ImGui::PopTextWrapPos(); }
+    if (t.alerts.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("no alert received yet: the weather radio sends one only when something is issued, and a test on Wednesdays (the required weekly test)")); ImGui::PopTextWrapPos(); }
     ImGui::BeginChild("##same_d", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (const SameAlert* s = selected(t)) details(a, *s);
     ImGui::EndChild();
@@ -282,23 +282,23 @@ void mapView(App& a, ImVec2 size) {
 
 void rawView(App& a) {
     const dect2::SameTelemetry& t = a.rx.same;
-    if (ImGui::SmallButton("copy all##sameraw")) {
+    if (ImGui::SmallButton(tr("copy all##sameraw"))) {
         std::string all;
         for (auto it = t.alerts.rbegin(); it != t.alerts.rend(); ++it) all += clockText(it->wall) + "  " + it->raw + "\n";
         ImGui::SetClipboardText(all.c_str());
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%zu messages, %llu bursts heard; each message is sent three times and voted bit by bit", t.alerts.size(), (unsigned long long)t.bursts);
+    ImGui::TextDisabled(tr("%zu messages, %llu bursts heard; each message is sent three times and voted bit by bit"), t.alerts.size(), (unsigned long long)t.bursts);
     ImGui::BeginChild("##same_raw", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (ImGui::BeginTable("##same_rt", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("Repeats"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Repeats")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         ImGui::PushFont(a.mono, 0);
         for (const SameAlert& al : t.alerts) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(al.wall).c_str());
             ImGui::TableNextColumn(); ImGui::Text("%d/%d", al.agreeing, al.bursts);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%d bit%s changed by the vote, %.1f dB, carrier %+.0f Hz", al.bitsFixed, al.bitsFixed == 1 ? "" : "s", al.snrDb, al.cfoHz);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%d bit%s changed by the vote, %.1f dB, carrier %+.0f Hz"), al.bitsFixed, al.bitsFixed == 1 ? "" : "s", al.snrDb, al.cfoHz);
             ImGui::TableNextColumn(); ImGui::PushTextWrapPos(0);
             if (al.valid) ImGui::TextUnformatted(al.raw.c_str()); else ImGui::TextColored(pal::badRed(), "%s  (%s)", al.raw.c_str(), al.err.c_str());
             ImGui::PopTextWrapPos();
@@ -306,7 +306,7 @@ void rawView(App& a) {
         ImGui::PopFont();
         ImGui::EndTable();
     }
-    if (t.alerts.empty()) ImGui::TextDisabled("nothing decoded yet");
+    if (t.alerts.empty()) ImGui::TextDisabled(tr("nothing decoded yet"));
     ImGui::EndChild();
 }
 
@@ -324,7 +324,7 @@ void lamps(App& a) {
 
 void channelButtons(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Channel"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Channel")); flowNext(6 * gUi);
     int n = 0;
     const dect2::same::Channel* c = dect2::same::channels(n);
     for (int i = 0; i < n; i++) {
@@ -333,7 +333,7 @@ void channelButtons(App& a) {
         char b[32]; snprintf(b, sizeof b, "%s##samech%d", c[i].name, i);
         if (ImGui::Button(b)) tuneFreq(a, c[i].mhz);
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("NOAA Weather Radio channel %s, %.3f MHz (narrow FM)", c[i].name, c[i].mhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("NOAA Weather Radio channel %s, %.3f MHz (narrow FM)"), c[i].name, c[i].mhz);
         flowNext(4 * gUi);
     }
 }
@@ -353,7 +353,7 @@ void tuner(App& a, bool& retune) {
     int n = 0;
     const dect2::same::Channel* c = dect2::same::channels(n);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Channel");
+    ImGui::TextDisabled(tr("Channel"));
     ImGui::SameLine(0, 5 * gUi);
     const char* cur = "other";
     for (int i = 0; i < n; i++) if (std::fabs(a.freqMhz - c[i].mhz) < 0.0005) cur = c[i].name;
@@ -365,14 +365,14 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The seven NOAA Weather Radio channels (US and Canada); each transmitter uses one of them");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The seven NOAA Weather Radio channels (US and Canada); each transmitter uses one of them"));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Country");
+    ImGui::TextDisabled(tr("Country"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     if (comboTr("##samecountry", &S.country, {N_("United States"), N_("Canada")})) { plat::prefs().setI("sameCountry", S.country); plat::prefs().flush(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How the state part of a location code is named. The US FIPS state codes and Canada's province codes overlap (35 is New Mexico\n"
-                                                  "or Ontario), and the message does not say which: choose the country of the transmitter you listen to.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How the state part of a location code is named. The US FIPS state codes and Canada's province codes overlap (35 is New Mexico\n"
+                                                  "or Ontario), and the message does not say which: choose the country of the transmitter you listen to."));
 }
 
 void tab(App& a) {
@@ -388,7 +388,7 @@ void tab(App& a) {
     else if (S.view == 2) rawView(a);
     else alertsView(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only. The text of an alert is a public broadcast; this is not an alerting system: do not rely on it for your safety.");
+    ImGui::TextDisabled(tr("Receive only. The text of an alert is a public broadcast; this is not an alerting system: do not rely on it for your safety."));
     ImGui::PopTextWrapPos();
 }
 
@@ -396,10 +396,10 @@ void list(App& a) {
     load();
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see alerts"); ImGui::PopTextWrapPos(); return; }
     if (resultsClearButton("same")) a.engine.same().clearResults();
-    ImGui::TextDisabled("%zu messages", a.rx.same.alerts.size());
+    ImGui::TextDisabled(tr("%zu messages"), a.rx.same.alerts.size());
     if (!ImGui::BeginTable("##same_l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Event", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("UTC");
+    ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("UTC");
     ImGui::TableHeadersRow();
     const SameAlert* sel = selected(a.rx.same);
     for (const SameAlert& al : a.rx.same.alerts) {
@@ -409,7 +409,7 @@ void list(App& a) {
         if (ImGui::Selectable("##r", &al == sel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) { S.selWall = al.wall; S.selSec = al.timeSec; }
         ImGui::PopID();
         ImGui::SameLine(0, 0);
-        if (al.eom) ImGui::TextDisabled("end");
+        if (al.eom) ImGui::TextDisabled(tr("end"));
         else ImGui::TextColored(al.valid ? kindColour(al.msg.eventKind) : pal::badRed(), "%s", al.valid ? al.msg.event.c_str() : "damaged");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", eventTitle(al).c_str());
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(al.wall).c_str());
@@ -420,31 +420,31 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::SameTelemetry& t = a.rx.same;
-    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    const auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 0 ? "no signal" : t.state == 1 ? "signal, no message lately" : "message decoded lately");
-    kv("messages", "%llu decoded, %llu damaged", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("data bursts", "%llu heard (3 per message)", (unsigned long long)t.bursts);
-    kv("alert tone", "%zu heard%s", t.tones.size(), t.toneNow ? ", on the air now" : "");
+    kv("messages", N_("%llu decoded, %llu damaged"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv(N_("data bursts"), N_("%llu heard (3 per message)"), (unsigned long long)t.bursts);
+    kv(N_("alert tone"), N_("%zu heard%s"), t.tones.size(), t.toneNow ? ", on the air now" : "");
     kv("signal", "%.1f dB over the noise, carrier error %+.0f Hz", t.snrDb, t.cfoHz);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv("country", "%s", S.country == 1 ? "Canada (province codes)" : "United States (state FIPS codes)");
-    kv("county names", "%zu loaded%s", dect2::same::countyCount(), dect2::same::countyCount() ? "" : " (none built in: load a county CSV below)");
+    kv(N_("county names"), N_("%zu loaded%s"), dect2::same::countyCount(), dect2::same::countyCount() ? "" : " (none built in: load a county CSV below)");
     ImGui::Spacing();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("County CSV"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("County CSV")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::max(120.f * gUi, ImGui::GetContentRegionAvail().x - 150 * gUi));
-    ImGui::InputTextWithHint("##samecsv", "path of a county table (SSCCC,Name)", S.countyPath, sizeof S.countyPath);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lines of 'SSCCC,Name', 'SS,CCC,Name' or the Census file national_county.txt. Counties are named only from this file:\nno county names are built in. See docs/same.md.");
+    ImGui::InputTextWithHint("##samecsv", tr("path of a county table (SSCCC,Name)"), S.countyPath, sizeof S.countyPath);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Lines of 'SSCCC,Name', 'SS,CCC,Name' or the Census file national_county.txt. Counties are named only from this file:\nno county names are built in. See docs/same.md."));
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Load##samecsv")) loadCounties(true);
+    if (ImGui::Button(tr("Load##samecsv"))) loadCounties(true);
     ImGui::SameLine(0, 4 * gUi);
-    if (ImGui::Button("Unload##samecsv")) { dect2::same::clearCounties(); S.countyMsg = "county names unloaded"; }
+    if (ImGui::Button(tr("Unload##samecsv"))) { dect2::same::clearCounties(); S.countyMsg = "county names unloaded"; }
     if (!S.countyMsg.empty()) ImGui::TextDisabled("%s", S.countyMsg.c_str());
     if (!S.countyTried) { S.countyTried = true; if (S.countyPath[0]) loadCounties(false); }
     ImGui::Spacing();
-    ImGui::TextDisabled("Attention tones");
+    ImGui::TextDisabled(tr("Attention tones"));
     for (size_t i = 0; i < t.tones.size() && i < 8; i++) ImGui::Text("%s%s, %.1f s, %.0f dB", clockText(t.tones[i].wall).c_str(), dect2::timefmt::sfx(), t.tones[i].durSec, t.tones[i].levelDb);
-    if (t.tones.empty()) ImGui::TextDisabled("none heard (the NOAA alert tone is 1050 Hz for 8 - 10 s after the header)");
+    if (t.tones.empty()) ImGui::TextDisabled(tr("none heard (the NOAA alert tone is 1050 Hz for 8 - 10 s after the header)"));
 }
 
 void status(App& a) {
@@ -458,7 +458,7 @@ void status(App& a) {
     lamp("1050 Hz tone", !on ? 0 : t.toneNow ? 3 : t.timeSec - t.lastToneSec < 60 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Messages"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Messages")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     if (on) ImGui::Text("%llu", (unsigned long long)t.blocksOk); else ImGui::TextUnformatted(run ? "starting" : "stopped");
     ImGui::PopFont();

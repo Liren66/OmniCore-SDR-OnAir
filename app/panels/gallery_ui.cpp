@@ -579,7 +579,7 @@ bool overlayControls(View& v) {
     if (ImGui::Checkbox(tr("Borders"), &v.border)) ch = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A few of the longest country borders, simplified"));
     ImGui::SameLine();
-    if (ImGui::Checkbox("Graticule", &v.grat)) ch = true;
+    if (ImGui::Checkbox(tr("Graticule"), &v.grat)) ch = true;
     ImGui::SameLine();
     ImGui::SetNextItemWidth(60 * gUi);
     char cur[16]; snprintf(cur, sizeof cur, "%g deg", kSteps[v.gratStep]);
@@ -637,15 +637,15 @@ void mosaicViewer() {
         ImGui::SameLine();
         ImGui::TextUnformatted(S.mosaicNames[i].c_str());
         ImGui::PopID();
-        if (i >= 5 && S.mosaic.size() > 6) { ImGui::TextDisabled("... %zu more", S.mosaic.size() - 6); break; }
+        if (i >= 5 && S.mosaic.size() > 6) { ImGui::TextDisabled(tr("... %zu more"), S.mosaic.size() - 6); break; }
     }
     if (drop >= 0) { S.mosaic.erase(S.mosaic.begin() + drop); S.mosaicNames.erase(S.mosaicNames.begin() + drop); rebuildMosaic(); if (S.mosaic.empty()) return; }
     if (overlayControls(v)) applyOverlays(v);
     cropControls(v, v.map.w, v.map.h);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Fit")) v.fit = true;
+    if (ImGui::SmallButton(tr("Fit"))) v.fit = true;
     ImGui::SameLine();
-    if (ImGui::SmallButton("Save PNG...")) saveMapPng(v, "mosaic.png");
+    if (ImGui::SmallButton(tr("Save PNG..."))) saveMapPng(v, "mosaic.png");
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("Save GeoTIFF..."))) saveGeoTiffFile(v, "mosaic.tif");
     ImGui::SameLine();
@@ -677,17 +677,17 @@ void viewer(Item& it) {
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("False colour: which channels go to red, green and blue (channel combinations, or a thermal palette for infrared)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("False colour: which channels go to red, green and blue (channel combinations, or a thermal palette for infrared)"));
         ImGui::SameLine();
     }
     ImGui::PopItemWidth();
-    if (ImGui::Checkbox("Stretch", &v.stretch)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Contrast stretch: the darkest and brightest few percent of the picture are cut off and the rest spread over the full range");
+    if (ImGui::Checkbox(tr("Stretch"), &v.stretch)) ch = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Contrast stretch: the darkest and brightest few percent of the picture are cut off and the rest spread over the full range"));
     ImGui::SameLine();
-    if (ImGui::Checkbox("Equalise", &v.equalise)) ch = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Histogram equalisation");
+    if (ImGui::Checkbox(tr("Equalise"), &v.equalise)) ch = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Histogram equalisation"));
     ImGui::SameLine();
-    if (ImGui::Checkbox("Invert", &v.invert)) ch = true;
+    if (ImGui::Checkbox(tr("Invert"), &v.invert)) ch = true;
     if (v.stretch) {
         ImGui::SetNextItemWidth(110 * gUi);
         if (ImGui::SliderFloat("##lo", &v.loPct, 0.f, 20.f, "low %.1f%%")) ch = true;
@@ -715,32 +715,32 @@ void viewer(Item& it) {
     ImGui::SameLine();
     if (ImGui::Checkbox(tr("Histogram"), &v.hist)) ch = true;
     ImGui::SameLine();
-    if (ImGui::SmallButton("Reset")) { v.preset = 0; v.stretch = false; v.loPct = 1.f; v.hiPct = 99.f; v.gamma = 1.f; v.curve = v.palette = 0; v.equalise = v.invert = false; ch = true; }
+    if (ImGui::SmallButton(tr("Reset"))) { v.preset = 0; v.stretch = false; v.loPct = 1.f; v.hiPct = 99.f; v.gamma = 1.f; v.curve = v.palette = 0; v.equalise = v.invert = false; ch = true; }
     // the enhancement: its own row
     if (v.enh.controls("genh")) v.dirty = true;
     if (v.enh.poll()) v.dirty = true;
     if (ch) v.dirty = true;
     if (v.hist) histogramStrip(v);
     if (v.geo) {
-        if (ImGui::Checkbox("Map projection", &v.mapOn)) { v.fit = true; v.mapDirty = true; v.cropOn = false; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Equirectangular reprojection of the pass from its ground track (an approximation: 2800 km swath, nadir track from the TLE at the picture time)");
+        if (ImGui::Checkbox(tr("Map projection"), &v.mapOn)) { v.fit = true; v.mapDirty = true; v.cropOn = false; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Equirectangular reprojection of the pass from its ground track (an approximation: 2800 km swath, nadir track from the TLE at the picture time)"));
         if (v.mapOn) {
             ImGui::SameLine();
             if (overlayControls(v)) v.ovDirty = true;
         }
     } else if (it.lpt == 0 && it.source.find("Meteor") != std::string::npos) {
-        ImGui::TextDisabled("(no map: needs a TLE, download them in Receive > Passes)");
+        ImGui::TextDisabled(tr("(no map: needs a TLE, download them in Receive > Passes)"));
     }
     cropControls(v, v.mapOn && v.mapTex ? v.map.w : v.dw, v.mapOn && v.mapTex ? v.map.h : v.dh);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Fit")) v.fit = true;
+    if (ImGui::SmallButton(tr("Fit"))) v.fit = true;
     ImGui::SameLine();
     if (ImGui::SmallButton("1:1")) { v.zoom = 1.f; v.pan = ImVec2(0, 0); }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Save PNG...")) saveView(it, v);
+    if (ImGui::SmallButton(tr("Save PNG..."))) saveView(it, v);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(v.mapOn ? "The map as PNG, with a .pgw world file next to it" : "The picture as shown (with the enhancements) as PNG");
     ImGui::SameLine();
-    if (ImGui::SmallButton("Save original...")) saveOriginal(it);
+    if (ImGui::SmallButton(tr("Save original..."))) saveOriginal(it);
     if (v.mapOn && v.geo) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Save GeoTIFF..."))) saveGeoTiffFile(v, fileStamp(it.time) + "-" + fsafe(it.sat.empty() ? it.source : it.sat) + ".tif");
@@ -814,9 +814,9 @@ void windowPanel(App& a) {
     if (S.sel.empty()) for (Item& it : S.items) if (!gPend.hidden(it.id)) { selectItem(it); break; }
     uint64_t tot = 0; size_t shown = 0;
     for (const Item& it : S.items) if (!gPend.hidden(it.id)) { tot += it.bytes; shown++; }
-    ImGui::Text("%zu pictures, %s", shown, sizeText(tot).c_str());
+    ImGui::Text(tr("%zu pictures, %s"), shown, sizeText(tot).c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Open folder")) dect2::openUrl(S.dir);
+    if (ImGui::SmallButton(tr("Open folder"))) dect2::openUrl(S.dir);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     char cap[32]; snprintf(cap, sizeof cap, "keep %ld MB", S.capMb);
@@ -824,7 +824,7 @@ void windowPanel(App& a) {
         for (long c : kCaps) { snprintf(cap, sizeof cap, "%ld MB", c); if (ImGui::Selectable(cap, c == S.capMb)) { S.capMb = c; plat::prefs().setI("galleryCapMb", c); enforceCap(); saveIndex(); } }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The oldest pictures are deleted when the folder gets bigger than this");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The oldest pictures are deleted when the folder gets bigger than this"));
     ImGui::SameLine();
     char mt[48]; snprintf(mt, sizeof mt, "%s (%zu)##mosaic", tr("Mosaic"), S.mosaic.size());
     if (ImGui::Selectable(mt, S.showMosaic, 0, ImVec2(80 * gUi, 0))) S.showMosaic = !S.showMosaic;
@@ -840,7 +840,7 @@ void windowPanel(App& a) {
     ImGui::Separator();
     const float lw = 300 * gUi;
     ImGui::BeginChild("##glist", ImVec2(lw, 0), ImGuiChildFlags_Borders);
-    if (shown == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("No pictures yet. Weather satellites (Meteor, GOES), weather fax, SSTV and HamDRM pictures appear here as they finish."); ImGui::PopTextWrapPos(); }
+    if (shown == 0) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("No pictures yet. Weather satellites (Meteor, GOES), weather fax, SSTV and HamDRM pictures appear here as they finish.")); ImGui::PopTextWrapPos(); }
     int del = -1;
     int made = 0;
     for (size_t i = 0; i < S.items.size(); i++) {
@@ -890,7 +890,7 @@ void windowPanel(App& a) {
     for (Item& it : S.items) if (it.id == S.sel) cur = &it;
     if (S.showMosaic) mosaicViewer();
     else if (cur) viewer(*cur);
-    else ImGui::TextDisabled("Choose a picture on the left.");
+    else ImGui::TextDisabled(tr("Choose a picture on the left."));
     ImGui::EndChild();
     ImGui::End();
 }

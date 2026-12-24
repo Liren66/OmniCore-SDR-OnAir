@@ -11,7 +11,11 @@
 #include "dect2/dmr/dmr_mbc.h"
 #include "dect2/dmr/dmr_repair.h"
 #include "dect2/dmr/dmr_response.h"
+#include "dect2/dmr/dmr_mi.h"
+#include "dect2/nxdn/nxdn_proto.h"
+#include "dect2/voicekeys/voice_decrypt.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -776,6 +780,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
             tel_.crcOk++; o.valid = true;
             // PI header: layout not decoded, the 80 information bits as hex; MBC header and USBD: fields decoded (dmr_mbc.h)
             if (dt == kDtPiHeader && d[1] == 0x10) {   // manufacturer 0x10: algorithm, key id, the 32-bit message indicator (DSD-FME dmr_pi.c)
+                t.forgetPi();
                 t.pi = true; t.piAlg = d[0]; t.piKey = d[2];
                 t.piMi = (uint32_t)d[3] << 24 | (uint32_t)d[4] << 16 | (uint32_t)d[5] << 8 | d[6];
                 char b[96]; snprintf(b, sizeof b, "PI header: algorithm 0x%02X, key %d, MI %08X", t.piAlg, t.piKey, (unsigned)t.piMi);
@@ -1016,6 +1021,54 @@ void Link::finishMessage(Track& t) {
 
 // ---------------------------------------------------------------------------------------------------- voice
 
+// The indicator of the superframe this burst belongs to: one step per superframe that began since the last voice burst, by the clock, so that
+// superframes lost in a fade are counted too.
+void Link::miStep(Track& t, int pos) {
+    if (t.miPos >= 0) {
+        const double bursts = (double)(n_ - t.miAt) / 2880.0;
+        const long steps = std::lround((bursts - (pos - t.miPos)) / 6.0);
+        if (steps > 0) t.miHave = 0;
+        for (long i = 0; i < steps && i < 1000; i++) {
+            if (t.miNextOk) { t.piMi = t.miNext; t.pi = true; t.miNextOk = false; }
+            else if (t.pi) t.piMi = voicekeys::dmrRc4NextMi(t.piMi);
+        }
+    }
+    t.miAt = n_; t.miPos = pos;
+}
+
+void Link::miCollect(Track& t, int pos, const Bits& vs, const Bits& emb32) {
+    if (pos < 0 || pos > 5 || vs.size() < 216) return;
+    static const std::array<int, 4> kAt = [] {   // where the first four C3 bits of a vocoder frame are among its 72 bits
+        int perm[96];
+        voicefec::permutationOf([](const uint8_t b[72], char fr[4][24]) { nxdn::ambeFrame(b, fr); }, perm);
+        return std::array<int, 4>{perm[72], perm[73], perm[74], perm[75]};
+    }();
+    for (int f = 0; f < 3; f++) {
+        unsigned v = 0;
+        for (int i = 0; i < 4; i++) v = v << 1 | (vs[(size_t)(72 * f + kAt[(size_t)i])] & 1u);
+        t.miNib[pos][f] = (uint8_t)v;
+    }
+    t.miHave |= 1u << pos;
+    if (pos != 5) return;
+    int alg = 0, key = 0;
+    if (encIdDecode(emb32, alg, key)) {
+        const int id = key << 3 | alg;
+        if (id == t.encPend && t.piAlg < 0) { t.piAlg = alg; t.piKey = key; }
+        t.encPend = id;
+    }
+    uint32_t mi = 0;
+    const int fixed = t.miHave == 0x3F ? miDecode(t.miNib, mi) : -1;
+    t.miHave = 0;
+    if (fixed < 0) return;
+    // Voice of a clear call passes the check now and then: only an indicator that follows from the one before counts as proof, else the call must
+    // be marked encrypted. Proof also marks the call itself: a system may protect its headers so that the flag in them cannot be read.
+    const bool follows = t.miSeen && voicekeys::dmrRc4NextMi(t.miLast) == mi;
+    const bool expected = t.pi && voicekeys::dmrRc4NextMi(t.piMi) == mi;
+    t.miSeen = true; t.miLast = mi;
+    if (follows && t.inCall) t.call.privacy = true;
+    if (follows || expected || (t.call.privacy && fixed <= 2)) { t.miNext = mi; t.miNextOk = true; }
+}
+
 void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits& emb32, bool hadSync, const float* z) {
     tel_.voiceBursts++;
     t.state = 1;
@@ -1030,9 +1083,10 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
         if (!t.inCall && (hadSync || t.voiceRun >= 2)) startCall(t, 0, 0, 0, 0, true, false);
         if (t.inCall) t.call.voiceFrames += 3;
     }
+    miStep(t, pos);
+    Bits vs;
+    burstVoicePayload(burst, vs);
     if (onVoiceBurst) {
-        Bits vs;
-        burstVoicePayload(burst, vs);
         // reliability of the 216 voice bits: dibits 0..53 and 78..131 of the burst (the middle 24 dibits are the sync or the embedded field)
         for (int i = 0; i < 216; i++) {
             const int bit = i < 108 ? i : i + 48;   // the bit position in the burst (156 follows 108)
@@ -1041,6 +1095,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
         }
         onVoiceBurst(slotOf(t), pos, vs);
     }
+    miCollect(t, pos, vs, lcss == 0 ? emb32 : Bits());
     if (hadSync) { t.lcHave = 0; return; }
     // embedded link control: LCSS 1 starts, 3 continues, 2 ends the four fragments
     if (lcss == 1) { t.lcFrag[0] = emb32; t.lcHave = 1; }
@@ -1073,7 +1128,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
                 } else if (!t.inCall) startCall(t, kind, f.src, f.dst, f.svc, true, true);
                 else if (!t.call.idsKnown) {
                     t.call.src = f.src; t.call.dst = f.dst; t.call.kind = kind; t.call.idsKnown = true;
-                    t.call.emergency = f.svc & 0x80; t.call.privacy = f.svc & 0x40;
+                    t.call.emergency = f.svc & 0x80; t.call.privacy = t.call.privacy || (f.svc & 0x40);
                     say("slot " + std::to_string(slotOf(t)) + ": call from " + idText(f.src) + " to " + idText(f.dst));
                 } else if (idChange) {
                     startCall(t, kind, f.src, f.dst, f.svc, true, true);
@@ -1133,7 +1188,7 @@ void Link::endCall(Track& t, bool terminated) {
         std::to_string(t.call.voiceFrames) + " voice frames" + (terminated ? "" : " (no terminator)"));
     t.inCall = false;
     t.call = DmrCall();
-    t.pi = false; t.piAlg = t.piKey = -1; t.piMi = 0;
+    t.forgetPi();
 }
 
 void Link::addLog(const DmrCall& c) {

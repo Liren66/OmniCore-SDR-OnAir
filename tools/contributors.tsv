@@ -161,3 +161,4 @@ vaizki	https://github.com/vaizki	pull request	Bandwidth on frequency labels; lab
 venglin	https://github.com/venglin	fix	MCP server and onair-server answers; HackRF sample rates	area:MCP server	#846, #847, #857, #858, #862
 vlig-alt	https://github.com/vlig-alt	pull request	DMR position decoding (LRRP, NMEA) and the radio map	DMR	#290, #305, #306, #307
 xeonliu	https://github.com/xeonliu	fix	DTMB GBK service names	DTMB	#276
+Delta154	https://github.com/DeltaILS154	translation	Russian translation reviewed and extended	area:Languages	#1029

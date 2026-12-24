@@ -80,6 +80,9 @@ public:
     virtual bool setBandwidthHz(double /*hz*/, std::string& err) { err = "not supported"; return false; }
     // The custom capture bandwidth of the mode on screen (the "Custom" bandwidth of the Advanced row): any positive width; 0 = the mode's own bandwidth again
     virtual bool setCaptureBandwidthHz(double /*hz*/, std::string& err) { err = "not supported"; return false; }
+    // The radio's own settings (dect2/source/radio_settings.h): the list with the values, and changes to it (key -> value; "bias_tee" too)
+    virtual std::string radioJson() { return std::string(); }
+    virtual bool setRadio(const std::map<std::string, std::string>& /*changes*/, std::string& err) { err = "not supported"; return false; }
     virtual bool setAutoGain(bool /*on*/, std::string& err) { err = "not supported"; return false; }
     virtual bool recordStart(const std::string& /*kind: "iq" or "audio"*/, std::string& err) { err = "not supported"; return false; }
     virtual bool recordStop(std::string& err) { err = "not supported"; return false; }

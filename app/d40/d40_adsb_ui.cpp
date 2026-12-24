@@ -39,7 +39,7 @@ void d40AdsbReplayView(App& a, double refLat, double refLon, const std::function
         ImGui::TextColored(pal::warnAmber(), "%s", tr("Flying circles or a holding pattern:"));
         for (const auto& o : orb) {
             auto n = names.find(o.icao);
-            ImGui::BulletText("%s  %.1f %s %s, radius %.1f km, around %.3f, %.3f", n != names.end() ? n->second.c_str() : "?", o.turns, tr("turns"), o.clockwise ? tr("clockwise") : tr("anticlockwise"), o.radiusKm, o.centreLat, o.centreLon);
+            ImGui::BulletText(tr("%s  %.1f %s %s, radius %.1f km, around %.3f, %.3f"), n != names.end() ? n->second.c_str() : "?", o.turns, tr("turns"), o.clockwise ? tr("clockwise") : tr("anticlockwise"), o.radiusKm, o.centreLat, o.centreLon);
         }
     } else ImGui::TextDisabled("%s", tr("No aircraft is flying circles (needs about one full turn in 15 minutes)."));
     float m = (float)minutesBack;
@@ -57,7 +57,7 @@ void d40AdsbReplayView(App& a, double refLat, double refLon, const std::function
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             const std::string n = nameOf ? nameOf(s.first) : std::string();
-            if (n.empty()) ImGui::Text("%06X", (unsigned)(s.first & 0xFFFFFF)); else ImGui::TextUnformatted(n.c_str());
+            if (n.empty()) ImGui::Text("%06X", (unsigned)(s.first & 0xFFFFFF)); else ImGui::TextUnformatted(tr(n.c_str()));
             ImGui::TableNextColumn(); ImGui::Text("%.4f%s", s.second.lat, s.second.interpolated ? " ~" : "");
             ImGui::TableNextColumn(); ImGui::Text("%.4f", s.second.lon);
             ImGui::TableNextColumn(); ImGui::Text("%.0f", s.second.altFt);

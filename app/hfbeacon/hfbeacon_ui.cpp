@@ -99,8 +99,8 @@ void loadList(App& a, bool restoreDefault) {
 }
 
 void load(App& a) {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& p = plat::prefs();
     S.listen = p.getB("hfbListen", false);
     S.view = (int)std::max(0L, std::min(6L, p.getI("hfbView", 0)));
@@ -118,10 +118,10 @@ void saveSettings() {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string utcText(const HfbTelemetry& t, double v) {
@@ -202,7 +202,7 @@ void beaconsView(App& a) {
     static const dect2::HfbTelemetry none;
     const dect2::HfbTelemetry& t = on ? a.rx.hfb : none;
     ImGui::SetNextItemWidth(std::min(170 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##hfbf", "filter: name, band, kHz", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##hfbf", tr("filter: name, band, kHz"), S.filter, sizeof S.filter);
     flowNext();
     ImGui::SetNextItemWidth(130 * gUi);
     static const char* const kf[] = {"All beacons", "In the capture", "NCDXF/IARU", "Long Dashes", "Single letters", "Your own"};
@@ -217,7 +217,7 @@ void beaconsView(App& a) {
         static std::string note;
         flowNext(6 * gUi);
         if (kit::exportButton("Save CSV...", "Every beacon of the list with what was heard, as a table", "hf-beacons", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::hfbBeaconTable(S.list, t.beacons)); }, note) < 0) DIAG(481217, "The beacon table could not be written (%s).", note.c_str());
-        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (!S.listErr.empty()) ImGui::TextColored(pal::warnAmber(), "%s", S.listErr.c_str());
     if (on && t.clockValid && std::fabs(t.clockOffsetSec) < 1e-9) {
@@ -228,7 +228,7 @@ void beaconsView(App& a) {
         dect2::gmTime(now, &gm);
         gm.tm_isdst = lt.tm_isdst;
         const long off = (long)difftime(mktime(&lt), mktime(&gm));   // seconds east of UTC, without tm_gmtoff (not on Windows)
-        ImGui::TextDisabled("Times are UTC (your clock is UTC%+ld:%02ld). The NCDXF/IARU slots are told from the computer clock: keep it within about a second of true time, or set the offset in Settings.",
+        ImGui::TextDisabled(tr("Times are UTC (your clock is UTC%+ld:%02ld). The NCDXF/IARU slots are told from the computer clock: keep it within about a second of true time, or set the offset in Settings."),
                             off / 3600, std::labs(off % 3600) / 60);
     }
     std::vector<int> idx;
@@ -247,9 +247,9 @@ void beaconsView(App& a) {
     if (!ImGui::BeginTable("##hfbt", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 22 * gUi);
-    ImGui::TableSetupColumn("Beacon", ImGuiTableColumnFlags_WidthFixed, 210 * gUi);
-    ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("Last heard UTC"); ImGui::TableSetupColumn("SNR now"); ImGui::TableSetupColumn("1 h best"); ImGui::TableSetupColumn("24 h best");
-    ImGui::TableSetupColumn("Distance"); ImGui::TableSetupColumn("Trend", ImGuiTableColumnFlags_WidthFixed, 80 * gUi); ImGui::TableSetupColumn("Note", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Beacon"), ImGuiTableColumnFlags_WidthFixed, 210 * gUi);
+    ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard UTC")); ImGui::TableSetupColumn(tr("SNR now")); ImGui::TableSetupColumn(tr("1 h best")); ImGui::TableSetupColumn(tr("24 h best"));
+    ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Trend"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi); ImGui::TableSetupColumn(tr("Note"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)idx.size());
@@ -272,9 +272,9 @@ void beaconsView(App& a) {
                 ImGui::TextDisabled("%s, %s", hfb::kindName(b.kind), b.mode.c_str());
                 if (!b.schedule.empty()) ImGui::TextDisabled("%s", b.schedule.c_str());
                 ImGui::TextDisabled("%.2f, %.2f%s", b.lat, b.lon, b.uncertain ? "  (uncertain)" : "");
-                ImGui::PushTextWrapPos(420 * gUi); ImGui::TextDisabled("Source: %s", b.source.c_str()); ImGui::PopTextWrapPos();
+                ImGui::PushTextWrapPos(420 * gUi); ImGui::TextDisabled(tr("Source: %s"), b.source.c_str()); ImGui::PopTextWrapPos();
                 if (!st.note.empty()) ImGui::Text("%s", st.note.c_str());
-                ImGui::TextDisabled("Click to select, tune and listen");
+                ImGui::TextDisabled(tr("Click to select, tune and listen"));
                 ImGui::EndTooltip();
             }
             ImGui::TableNextColumn(); ImGui::Text("%.1f%s", b.khz, b.uncertain ? " ?" : "");
@@ -294,9 +294,9 @@ void beaconsView(App& a) {
                 ImGui::Dummy(ImVec2(76 * gUi, ImGui::GetTextLineHeight()));
             }
             ImGui::TableNextColumn();
-            if (st.heard && b.kind == hfb::Ncdxf && st.steps > 0) ImGui::Text("%d of 4 power steps", st.steps);
+            if (st.heard && b.kind == hfb::Ncdxf && st.steps > 0) ImGui::Text(tr("%d of 4 power steps"), st.steps);
             else if (!st.note.empty() && (st.heard || st.conf)) ImGui::TextUnformatted(st.note.c_str());
-            else if (!st.inSpan && on) ImGui::TextDisabled("outside the capture");
+            else if (!st.inSpan && on) ImGui::TextDisabled(tr("outside the capture"));
             ImGui::PopID();
         }
     ImGui::EndTable();
@@ -306,13 +306,13 @@ void bandsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::HfbTelemetry& t = a.rx.hfb;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Bands open: of the beacons whose frequency is in the capture, how many are heard now (NCDXF/IARU: within the last 3 minute cycle; single letters 1 minute; "
-                        "Long Dashes 90 s), and the farthest one. A band with nothing in the capture is not listened to: the capture covers %.2f - %.2f MHz.", t.spanLoHz / 1e6, t.spanHiHz / 1e6);
+    ImGui::TextDisabled(tr("Bands open: of the beacons whose frequency is in the capture, how many are heard now (NCDXF/IARU: within the last 3 minute cycle; single letters 1 minute; "
+                        "Long Dashes 90 s), and the farthest one. A band with nothing in the capture is not listened to: the capture covers %.2f - %.2f MHz."), t.spanLoHz / 1e6, t.spanHiHz / 1e6);
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!ImGui::BeginTable("##hfbb", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
-    ImGui::TableSetupColumn("Band"); ImGui::TableSetupColumn("In the list"); ImGui::TableSetupColumn("In the capture"); ImGui::TableSetupColumn("Heard now");
-    ImGui::TableSetupColumn("Open", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Farthest");
+    ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("In the list")); ImGui::TableSetupColumn(tr("In the capture")); ImGui::TableSetupColumn(tr("Heard now"));
+    ImGui::TableSetupColumn(tr("Open"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Farthest"));
     ImGui::TableHeadersRow();
     for (const auto& b : t.bands) {
         if (b.total == 0) continue;
@@ -361,7 +361,7 @@ void mapView(App& a) {
     static const dect2::HfbTelemetry none;
     const dect2::HfbTelemetry& t = on ? a.rx.hfb : none;
     if (!S.mapInit) { S.mapInit = true; receiverLocation(S.map.lat, S.map.lon); S.map.zoom = 2; S.map.lat = 20; S.map.lon = 20; }
-    ImGui::Checkbox("Also heard in the last hour##hfbmr", &S.mapRecent);
+    ImGui::Checkbox(tr("Also heard in the last hour##hfbmr"), &S.mapRecent);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 size(ImGui::GetContentRegionAvail().x, std::max(160 * gUi, ImGui::GetContentRegionAvail().y));
     adsbmap::draw(S.map, size);
@@ -400,7 +400,7 @@ void mapView(App& a) {
 }
 
 void historyView(App& a) {
-    if (S.sel < 0 || S.sel >= (int)S.list.size()) { ImGui::TextDisabled("Select a beacon in the table to see its last 24 hours."); return; }
+    if (S.sel < 0 || S.sel >= (int)S.list.size()) { ImGui::TextDisabled(tr("Select a beacon in the table to see its last 24 hours.")); return; }
     const hfb::Beacon& b = S.list[(size_t)S.sel];
     ImGui::Text("%s  %.1f kHz", b.name.c_str(), b.khz);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
@@ -435,41 +435,41 @@ void historyView(App& a) {
         dl->AddRectFilled(ImVec2(x - bw * 0.5f, y), ImVec2(x + bw * 0.5f, p0.y + hh), snrCol(p.snr));
     }
     ImGui::Dummy(ImVec2(w, hh + ImGui::GetTextLineHeight() + 4));
-    ImGui::TextDisabled("%zu listens (%s), heard %d times; bar = best SNR in 100 Hz, grey tick = listened without hearing it.", h.size(), b.kind == hfb::Ncdxf ? "one per 3 minute cycle" : "one per minute", heard);
+    ImGui::TextDisabled(tr("%zu listens (%s), heard %d times; bar = best SNR in 100 Hz, grey tick = listened without hearing it."), h.size(), b.kind == hfb::Ncdxf ? "one per 3 minute cycle" : "one per minute", heard);
 }
 
 void settingsView(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("The beacon list is the file below (JSON: name, khz, pattern ncdxf / letter / dashes / carrier, lat, lon, source...). Edit it with any text editor and press Reload. "
-                        "Pressing Restore writes the built-in list again (the old file is kept as .bak).");
+    ImGui::TextDisabled(tr("The beacon list is the file below (JSON: name, khz, pattern ncdxf / letter / dashes / carrier, lat, lon, source...). Edit it with any text editor and press Reload. "
+                        "Pressing Restore writes the built-in list again (the old file is kept as .bak)."));
     ImGui::PopTextWrapPos();
     ImGui::TextUnformatted(S.listPath.c_str());
-    if (ImGui::SmallButton("Copy path")) ImGui::SetClipboardText(S.listPath.c_str());
+    if (ImGui::SmallButton(tr("Copy path"))) ImGui::SetClipboardText(S.listPath.c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Reload")) loadList(a, false);
+    if (ImGui::SmallButton(tr("Reload"))) loadList(a, false);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Restore the built-in list")) loadList(a, true);
+    if (ImGui::SmallButton(tr("Restore the built-in list"))) loadList(a, true);
     if (!S.listErr.empty()) ImGui::TextColored(pal::warnAmber(), "%s", S.listErr.c_str());
-    ImGui::TextDisabled("%zu beacons", S.list.size());
+    ImGui::TextDisabled(tr("%zu beacons"), S.list.size());
     ImGui::Separator();
     bool ch = false;
-    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Frequency error");
+    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr("Frequency error"));
     ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::InputDouble("##hfbppm", &S.ppm, 0, 0, "%.1f ppm")) { S.ppm = std::max(-100.0, std::min(100.0, S.ppm)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's reference error: 1 ppm is 14 Hz at 14 MHz. The single-letter beacons are 100 Hz apart and the detector watches a 70 Hz wide channel,\n"
-                                                  "so it needs a reference within a few ppm (a GPSDO, or a TCXO radio). The Long Dashes are searched +-1 kHz and need none.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's reference error: 1 ppm is 14 Hz at 14 MHz. The single-letter beacons are 100 Hz apart and the detector watches a 70 Hz wide channel,\n"
+                                                  "so it needs a reference within a few ppm (a GPSDO, or a TCXO radio). The Long Dashes are searched +-1 kHz and need none."));
     ImGui::SameLine(0, 14 * gUi);
-    ImGui::TextUnformatted("Clock ahead of UTC");
+    ImGui::TextUnformatted(tr("Clock ahead of UTC"));
     ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::InputDouble("##hfbclk", &S.clockOff, 0, 0, "%.1f s")) { S.clockOff = std::max(-30.0, std::min(30.0, S.clockOff)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far the computer clock runs ahead of true UTC. The NCDXF/IARU beacons are told apart by the 10 s slot of the 3 minute cycle, so\nthis must be right to about a second.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How far the computer clock runs ahead of true UTC. The NCDXF/IARU beacons are told apart by the 10 s slot of the 3 minute cycle, so\nthis must be right to about a second."));
     ImGui::Separator();
-    ImGui::TextUnformatted("When the capture is narrower than the list");
-    if (ImGui::Checkbox("Step through the bands##hfbhop", &S.hop)) ch = true;
+    ImGui::TextUnformatted(tr("When the capture is narrower than the list"));
+    if (ImGui::Checkbox(tr("Step through the bands##hfbhop"), &S.hop)) ch = true;
     ImGui::SameLine(0, 10 * gUi); ImGui::SetNextItemWidth(80 * gUi);
-    if (ImGui::InputInt("s per stop##hfbd", &S.dwell, 0, 0)) { S.dwell = std::max(10, std::min(600, S.dwell)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("An NCDXF/IARU beacon is on a band for 10 s once in 3 minutes: 180 s per stop hears all 18 on every band in the capture.\nThe Long Dashes cycle takes 27 s, the single letters repeat within seconds.");
-    ImGui::TextDisabled("Watch");
+    if (ImGui::InputInt(tr("s per stop##hfbd"), &S.dwell, 0, 0)) { S.dwell = std::max(10, std::min(600, S.dwell)); ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("An NCDXF/IARU beacon is on a band for 10 s once in 3 minutes: 180 s per stop hears all 18 on every band in the capture.\nThe Long Dashes cycle takes 27 s, the single letters repeat within seconds."));
+    ImGui::TextDisabled(tr("Watch"));
     static const char* const kn[4] = {"Carriers", "NCDXF/IARU", "Single letters", "Long Dashes"};
     static const int kk[4] = {hfb::Carrier, hfb::Ncdxf, hfb::Letter, hfb::Dashes};
     for (int k = 0; k < 4; k++) { ImGui::SameLine(); if (ImGui::Checkbox(kn[k], &S.kinds[kk[k]])) { ch = true; S.plan.clear(); S.planSig++; } }
@@ -477,7 +477,7 @@ void settingsView(App& a) {
         std::vector<hfb::Beacon> sub;
         for (const auto& b : S.list) if (S.kinds[b.kind]) sub.push_back(b);
         const auto p = hfb::planCentres(sub, a.rx.hfb.rate);
-        ImGui::TextDisabled("With %.2f Msps: %zu stop%s cover the %zu beacons watched.", a.rx.hfb.rate / 1e6, p.size(), p.size() == 1 ? "" : "s", sub.size());
+        ImGui::TextDisabled(tr("With %.2f Msps: %zu stop%s cover the %zu beacons watched."), a.rx.hfb.rate / 1e6, p.size(), p.size() == 1 ? "" : "s", sub.size());
     }
     if (ch) { saveSettings(); S.pushed = false; }
 }
@@ -528,7 +528,7 @@ void tab(App& a) {
     load(a);
     listenControls(a, S.listen, "hfbListen", "hfbeacon", "Play the selected beacon (USB, the carrier as a 700 Hz tone) on the sound card; detection is the same either way");
     flowNext(10 * gUi);
-    if (S.hop && a.rx.standard == 68 && S.plan.size() > 1) ImGui::TextDisabled("stepping %zu stops, %d s each", S.plan.size(), S.dwell);
+    if (S.hop && a.rx.standard == 68 && S.plan.size() > 1) ImGui::TextDisabled(tr("stepping %zu stops, %d s each"), S.plan.size(), S.dwell);
     const int v0 = S.view;
     subNav("hfbv", S.view, {"Beacons", "Bands open", "Map", "History", "Settings", tr("Propagation"), tr("My ionosphere")});
     if (v0 != S.view) plat::prefs().setI("hfbView", S.view);
@@ -548,7 +548,7 @@ void list(App& a) {
     for (size_t i = 0; i < t.beacons.size(); i++) if (t.beacons[i].heard) h.push_back((int)i);
     std::sort(h.begin(), h.end(), [&](int x, int y) { return t.beacons[(size_t)x].snr > t.beacons[(size_t)y].snr; });
     if (!ImGui::BeginTable("##hfbl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Beacon", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("SNR");
+    ImGui::TableSetupColumn(tr("Beacon"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("SNR");
     for (int i : h) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -559,14 +559,14 @@ void list(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%+.0f", (double)t.beacons[(size_t)i].snr);
     }
     ImGui::EndTable();
-    if (h.empty()) ImGui::TextDisabled("nothing heard yet");
+    if (h.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::HfbTelemetry& t = a.rx.hfb;
     kvRow(a, "state", "%s", dect2::hfbeaconSummary(t).c_str());
-    kvRow(a, "capture", "%.3f MHz centre, %.3f Msps, %d narrow channels watched", t.centerHz / 1e6, t.rate / 1e6, t.channels);
+    kvRow(a, N_("capture"), "%.3f MHz centre, %.3f Msps, %d narrow channels watched", t.centerHz / 1e6, t.rate / 1e6, t.channels);
     kvRow(a, "clock", t.clockValid ? "computer clock, offset %+.1f s" : "stream time from 0 (no radio: NCDXF slots are not told)", t.clockOffsetSec);
     kvRow(a, "frames", "%llu spectra of 13 - 21 ms", (unsigned long long)t.frames);
     kvRow(a, "frequency error", "%+.1f ppm applied", S.ppm);
@@ -579,7 +579,7 @@ void decoder(App& a, bool&) {
     ImGui::TextDisabled("ppm");
     ImGui::SameLine(0, 5 * gUi); ImGui::SetNextItemWidth(70 * gUi);
     if (ImGui::InputDouble("##hfbppm2", &S.ppm, 0, 0, "%.1f")) { S.ppm = std::max(-100.0, std::min(100.0, S.ppm)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's frequency error: signals are looked for at f * (1 + ppm * 1e-6)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's frequency error: signals are looked for at f * (1 + ppm * 1e-6)"));
     if (ch) { saveSettings(); S.pushed = false; tick(a); }
 }
 
@@ -592,7 +592,7 @@ void status(App& a) {
     lamp("Heard", !on ? 0 : a.rx.hfb.heardNow > 0 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::hfbeaconSummary(a.rx.hfb).c_str()); ImGui::PopFont();
 }
 

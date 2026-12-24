@@ -147,7 +147,7 @@ void compass(ImVec2 c, float r, double radial, bool valid) {
 }
 
 void bar(const char* label, float v, float nominal, float full, const char* fmt) {
-    ImGui::TextDisabled("%s", label); kvColumn(120 * gUi);
+    ImGui::TextDisabled("%s", tr(label)); kvColumn(120 * gUi);
     char b[48]; snprintf(b, sizeof b, fmt, v);
     const float ok = nominal > 0 ? v / nominal : 0;
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ok > 0.7f && ok < 1.3f ? pal::okGreen() : pal::warnAmber());
@@ -156,24 +156,24 @@ void bar(const char* label, float v, float nominal, float full, const char* fmt)
 }
 
 void identLine(const App& a, const dect2::VorTelemetry& t) {
-    ImGui::TextDisabled("identification"); kvColumn(120 * gUi);
+    ImGui::TextDisabled(tr("identification")); kvColumn(120 * gUi);
     ImGui::PushFont(a.mono, 0);
     if (!t.ident.empty()) {
         ImGui::Text("%s", t.ident.c_str());
         std::string m;
         for (char c : t.ident) { if (const char* p = dect2::navMorse(c)) { if (!m.empty()) m += "  "; m += p; } }
-        ImGui::SameLine(); ImGui::TextDisabled("%s", m.c_str());
+        ImGui::SameLine(); ImGui::TextDisabled("%s", tr(m.c_str()));
     } else ImGui::TextDisabled("%s", t.identLast.empty() ? "listening for the 1020 Hz Morse" : ("heard " + t.identLast + ", waiting for it again").c_str());
     ImGui::PopFont();
-    ImGui::TextDisabled("keying"); kvColumn(120 * gUi);
+    ImGui::TextDisabled(tr("keying")); kvColumn(120 * gUi);
     ImGui::TextColored(t.identKey ? pal::okGreen() : pal::grey(), t.identKey ? "tone" : "-");
-    ImGui::SameLine(); ImGui::TextDisabled("%s  %.0f wpm, %.0f %% depth", t.morse.c_str(), t.identWpm, t.identDepth * 100);
+    ImGui::SameLine(); ImGui::TextDisabled(tr("%s  %.0f wpm, %.0f %% depth"), t.morse.c_str(), t.identWpm, t.identDepth * 100);
     const double mhz = t.dialHz > 0 ? t.dialHz / 1e6 : a.freqMhz;
     if (const dect2::NavStation* s = stationOf(t.ident, mhz)) {
-        ImGui::TextDisabled("station"); kvColumn(120 * gUi);
-        ImGui::TextWrapped("%s %s (%s), %.4f %.4f, variation %+.1f", s->ident.c_str(), s->name.c_str(), s->type.c_str(), s->lat, s->lon, s->magVarDeg);
+        ImGui::TextDisabled(tr("station")); kvColumn(120 * gUi);
+        ImGui::TextWrapped(tr("%s %s (%s), %.4f %.4f, variation %+.1f"), s->ident.c_str(), s->name.c_str(), s->type.c_str(), s->lat, s->lon, s->magVarDeg);
     } else if (!t.ident.empty()) {
-        ImGui::TextDisabled("station"); kvColumn(120 * gUi);
+        ImGui::TextDisabled(tr("station")); kvColumn(120 * gUi);
         ImGui::TextDisabled("%s", S.db.empty() ? "import a station list (Stations) to place it" : "not in the station list on this frequency");
     }
 }
@@ -226,8 +226,8 @@ void radialView(App& a) {
         ImGui::SetWindowFontScale(2.2f);
         ImGui::Text("%05.1f", t.radialDeg);
         ImGui::SetWindowFontScale(1.f);
-        ImGui::Text("FROM %05.1f   TO %05.1f", t.radialDeg, dect2::vorToBearing(t.radialDeg));
-        ImGui::TextDisabled("raw %05.1f, scatter %.2f deg", t.radialRawDeg, t.radialStdDeg);
+        ImGui::Text(tr("FROM %05.1f   TO %05.1f"), t.radialDeg, dect2::vorToBearing(t.radialDeg));
+        ImGui::TextDisabled(tr("raw %05.1f, scatter %.2f deg"), t.radialRawDeg, t.radialStdDeg);
     } else ImGui::TextDisabled("%s", !on ? (a.engine.running() ? "starting" : "stopped") : t.state == 0 ? "no carrier" : "no VOR signal");
     ImGui::PopFont();
     if (on) {
@@ -317,47 +317,47 @@ void fixView(App& a) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::InputDouble("MHz", &S.fix[i].freqMhz, 0.05, 0.5, "%.2f")) { S.fix[i].freqMhz = std::max(108.0, std::min(117.95, S.fix[i].freqMhz)); S.fix[i].valid = false; save(); }
         ImGui::SameLine();
-        if (ImGui::Button("tune")) tuneFreq(a, S.fix[i].freqMhz);
+        if (ImGui::Button(tr("tune"))) tuneFreq(a, S.fix[i].freqMhz);
         ImGui::SameLine();
-        if (S.fix[i].valid) ImGui::Text("%s radial %05.1f +- %.1f", S.fix[i].ident.empty() ? "?" : S.fix[i].ident.c_str(), S.fix[i].radial, S.fix[i].sd);
-        else ImGui::TextDisabled("no radial yet");
+        if (S.fix[i].valid) ImGui::Text(tr("%s radial %05.1f +- %.1f"), S.fix[i].ident.empty() ? "?" : S.fix[i].ident.c_str(), S.fix[i].radial, S.fix[i].sd);
+        else ImGui::TextDisabled(tr("no radial yet"));
         ImGui::PopID();
     }
-    if (ImGui::Checkbox("hop between A and B", &S.hop)) { S.scan = false; S.hopIdx = 0; S.hopT0 = 0; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio retunes between the two stations; each radial is kept from the end of its dwell.");
+    if (ImGui::Checkbox(tr("hop between A and B"), &S.hop)) { S.scan = false; S.hopIdx = 0; S.hopT0 = 0; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio retunes between the two stations; each radial is kept from the end of its dwell."));
     ImGui::SameLine(); ImGui::SetNextItemWidth(120 * gUi);
     if (ImGui::SliderFloat("##dwell", &S.dwell, 4, 30, "dwell %.0f s")) save();
     if (f.ok) ImGui::SameLine();   // only before the text: with no fix the map below would start on this line
-    if (f.ok) ImGui::Text("%.4f %.4f   95 %%: %.1f x %.1f km, crossing %.0f deg", f.lat, f.lon, 2.45 * f.sigMajorM / 1e3, 2.45 * f.sigMinorM / 1e3, f.crossDeg);
+    if (f.ok) ImGui::Text(tr("%.4f %.4f   95 %%: %.1f x %.1f km, crossing %.0f deg"), f.lat, f.lon, 2.45 * f.sigMajorM / 1e3, 2.45 * f.sigMinorM / 1e3, f.crossDeg);
     fixMap(a, ImVec2(ImGui::GetContentRegionAvail().x, std::max(120 * gUi, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3)), st, f);
     ImGui::SetNextItemWidth(std::min(360 * gUi, ImGui::GetContentRegionAvail().x - 120 * gUi));
     if (ImGui::InputText("##scanl", S.scanText, sizeof S.scanText)) save();
     ImGui::SameLine();
-    if (ImGui::Checkbox("scan", &S.scan)) { S.hop = false; S.hopIdx = 0; S.hopT0 = 0; S.scanRes.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hop through these frequencies (MHz) and list what each one hears; pick two for the position.");
+    if (ImGui::Checkbox(tr("scan"), &S.scan)) { S.hop = false; S.hopIdx = 0; S.hopT0 = 0; S.scanRes.clear(); }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Hop through these frequencies (MHz) and list what each one hears; pick two for the position."));
     for (size_t i = 0; i < S.scanRes.size(); i++) {
         const Slot& r = S.scanRes[i];
         ImGui::PushID((int)i);
         ImGui::Text("%.2f  %-5s %s", r.freqMhz, r.ident.c_str(), r.valid ? "" : "no VOR");
-        if (r.valid) { ImGui::SameLine(); ImGui::Text("radial %05.1f", r.radial); ImGui::SameLine(); if (ImGui::SmallButton("A")) { S.fix[0] = r; save(); } ImGui::SameLine(); if (ImGui::SmallButton("B")) { S.fix[1] = r; save(); } }
+        if (r.valid) { ImGui::SameLine(); ImGui::Text(tr("radial %05.1f"), r.radial); ImGui::SameLine(); if (ImGui::SmallButton("A")) { S.fix[0] = r; save(); } ImGui::SameLine(); if (ImGui::SmallButton("B")) { S.fix[1] = r; save(); } }
         ImGui::PopID();
     }
 }
 
 void stationsView(App& a) {
-    if (ImGui::Button("Import CSV...")) { const std::string p = openFileDialog(); if (!p.empty() && loadDb(p)) save(); }
+    if (ImGui::Button(tr("Import CSV..."))) { const std::string p = openFileDialog(); if (!p.empty() && loadDb(p)) save(); }
     ImGui::SameLine();
     ImGui::TextDisabled("%s", S.dbMsg.empty() ? "no station list" : S.dbMsg.c_str());
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("OurAirports navaids (public domain): https://davidmegginson.github.io/ourairports-data/navaids.csv  -  OpenAIP (CC BY-NC, export a country's navaids as CSV): https://www.openaip.net. Nothing is bundled; the file stays where it is.");
+    ImGui::TextDisabled(tr("OurAirports navaids (public domain): https://davidmegginson.github.io/ourairports-data/navaids.csv  -  OpenAIP (CC BY-NC, export a country's navaids as CSV): https://www.openaip.net. Nothing is bundled; the file stays where it is."));
     ImGui::PopTextWrapPos();
     ImGui::SetNextItemWidth(160 * gUi);
-    ImGui::InputTextWithHint("##vsrch", "search ident or name", S.search, sizeof S.search);
+    ImGui::InputTextWithHint("##vsrch", tr("search ident or name"), S.search, sizeof S.search);
     if (S.db.empty()) return;
     if (!ImGui::BeginTable("##vdb", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Ident"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Position"); ImGui::TableSetupColumn("");
+    ImGui::TableSetupColumn(tr("Ident")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn("");
     ImGui::TableHeadersRow();
     std::string q(S.search);
     for (auto& c : q) c = (char)toupper((unsigned char)c);
@@ -374,7 +374,7 @@ void stationsView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(s.name.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%.3f %.3f", s.lat, s.lon);
         ImGui::TableNextColumn();
-        if (ImGui::SmallButton("tune")) tuneFreq(a, s.freqMhz);
+        if (ImGui::SmallButton(tr("tune"))) tuneFreq(a, s.freqMhz);
         if (!isIls(a)) {
             ImGui::SameLine(); if (ImGui::SmallButton("A")) { S.fix[0] = Slot(); S.fix[0].freqMhz = s.freqMhz; save(); }
             ImGui::SameLine(); if (ImGui::SmallButton("B")) { S.fix[1] = Slot(); S.fix[1].freqMhz = s.freqMhz; save(); }
@@ -422,19 +422,19 @@ void approachView(App& a) {
     const dect2::VorTelemetry& t = a.rx.vor;
     const double gs = dect2::ilsGlideslopeFor(S.locMhz);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("localizer"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
+    ImGui::TextDisabled(tr("localizer")); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     if (ImGui::InputDouble("##locf", &S.locMhz, 0.05, 0.2, "%.2f")) { S.locMhz = std::max(108.10, std::min(111.95, S.locMhz)); }
-    flowNext(); ImGui::TextDisabled("glide slope"); ImGui::SameLine();
-    if (gs > 0) ImGui::Text("%.2f MHz", gs); else ImGui::TextDisabled("(not an ILS channel)");
+    flowNext(); ImGui::TextDisabled(tr("glide slope")); ImGui::SameLine();
+    if (gs > 0) ImGui::Text("%.2f MHz", gs); else ImGui::TextDisabled(tr("(not an ILS channel)"));
     flowEnd();
-    if (ImGui::Button("tune localizer")) { S.ilsHop = false; tuneFreq(a, S.locMhz); }
-    if (gs > 0) { flowNext(); if (ImGui::Button("tune glide slope")) { S.ilsHop = false; tuneFreq(a, gs); } }
+    if (ImGui::Button(tr("tune localizer"))) { S.ilsHop = false; tuneFreq(a, S.locMhz); }
+    if (gs > 0) { flowNext(); if (ImGui::Button(tr("tune glide slope"))) { S.ilsHop = false; tuneFreq(a, gs); } }
     flowNext();
-    if (ImGui::Button("markers 75 MHz")) { S.ilsHop = false; tuneFreq(a, dect2::kIlsMarkerMhz); }
+    if (ImGui::Button(tr("markers 75 MHz"))) { S.ilsHop = false; tuneFreq(a, dect2::kIlsMarkerMhz); }
     if (gs > 0) {
         flowNext();
-        if (ImGui::Checkbox("hop", &S.ilsHop)) { S.hopIdx = 0; S.hopT0 = 0; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Alternate between the localizer and its glide slope every 4 s, to show both needles.");
+        if (ImGui::Checkbox(tr("hop"), &S.ilsHop)) { S.hopIdx = 0; S.hopT0 = 0; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Alternate between the localizer and its glide slope every 4 s, to show both needles."));
     }
     flowEnd();
     // the needles: the current function, and the other one kept from the last hop
@@ -455,19 +455,19 @@ void approachView(App& a) {
     ImGui::BeginGroup();
     if (!on) ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped");
     else {
-        auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(120 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
+        auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(120 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont(); };
         kv("receiving", "%s", dect2::navFunctionName(t.function));
         if (t.function != dect2::NavFunction::Marker) {
             kv("DDM", t.ilsValid ? "%+.4f" : "-", t.ddm);
             kv("90 / 150 Hz", "%.1f %% / %.1f %%", t.m90 * 100, t.m150 * 100);
             kv("SDM", "%.1f %%", t.sdm * 100);
-            kv("scatter", "%.4f", t.ddmStd);
+            kv(N_("scatter"), "%.4f", t.ddmStd);
             const double fs = t.function == dect2::NavFunction::Glideslope ? dect2::kIlsGsFullScaleDdm : dect2::kIlsLocFullScaleDdm;
-            if (t.ilsValid) kv("needle", "%s %.0f %% of full scale", t.function == dect2::NavFunction::Glideslope ? (t.ddm > 0 ? "fly down" : "fly up") : (t.ddm > 0 ? "fly right" : "fly left"), std::min(100.0, std::fabs(t.ddm) / fs * 100));
+            if (t.ilsValid) kv(N_("needle"), N_("%s %.0f %% of full scale"), t.function == dect2::NavFunction::Glideslope ? (t.ddm > 0 ? "fly down" : "fly up") : (t.ddm > 0 ? "fly right" : "fly left"), std::min(100.0, std::fabs(t.ddm) / fs * 100));
         }
         static const char* mk[4] = {"none", "outer (400 Hz)", "middle (1300 Hz)", "inner (3000 Hz)"};
         static const char* mkKey[4] = {"", ", keyed dashes", ", keyed dot-dash", ", keyed dots"};
-        kv("marker", "%s%s%s", mk[t.marker & 3], mkKey[t.markerKeying & 3], t.markerKeying && !t.markerKeyingOk ? " (not the pattern of this tone)" : "");
+        kv(N_("marker"), "%s%s%s", mk[t.marker & 3], mkKey[t.markerKeying & 3], t.markerKeying && !t.markerKeyingOk ? " (not the pattern of this tone)" : "");
         kv("C/N (25 kHz)", "%.1f dB", t.snrDb);
         identLine(a, t);
     }
@@ -561,7 +561,7 @@ void list(App& a) {
     load();
     if (isIls(a)) {   // the 40 ILS channels with their glide paths
         if (!ImGui::BeginTable("##ilsl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-        ImGui::TableSetupColumn("Localizer"); ImGui::TableSetupColumn("Glide slope", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("Localizer")); ImGui::TableSetupColumn(tr("Glide slope"), ImGuiTableColumnFlags_WidthStretch);
         for (int i = 0; i < dect2::ilsChannelCount(); i++) {
             double l, g; dect2::ilsChannel(i, l, g);
             ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -585,20 +585,20 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::VorTelemetry& t = a.rx.vor;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", dect2::vorSummary(t).c_str());
-    kv("function", "%s (%s)", dect2::navFunctionName(t.function), t.dialHz > 0 ? "by the frequency" : "frequency unknown");
-    kv("carrier", "%+.0f Hz, C/N %.1f dB in 25 kHz", t.cfoHz, t.snrDb);
+    kv(N_("function"), "%s (%s)", dect2::navFunctionName(t.function), t.dialHz > 0 ? "by the frequency" : "frequency unknown");
+    kv("carrier", N_("%+.0f Hz, C/N %.1f dB in 25 kHz"), t.cfoHz, t.snrDb);
     if (t.function == dect2::NavFunction::Vor) {
-        kv("30 Hz", "AM %.1f %%, FM %.0f Hz deviation", t.am30 * 100, t.fmDevHz);
+        kv("30 Hz", N_("AM %.1f %%, FM %.0f Hz deviation"), t.am30 * 100, t.fmDevHz);
         kv("subcarrier", "%.1f Hz, %.1f %% AM", t.subcarrierHz, t.sub9960 * 100);
-        kv("radial", "%05.1f (raw %05.1f, scatter %.2f)", t.radialDeg, t.radialRawDeg, t.radialStdDeg);
-    } else kv("tones", "90 Hz %.2f %%, 150 Hz %.2f %%, DDM %+.4f", t.m90 * 100, t.m150 * 100, t.ddm);
-    kv("measurements", "%llu good, %llu without signal", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("identification", "%s (%llu words)", t.ident.empty() ? "-" : t.ident.c_str(), (unsigned long long)t.identCount);
-    kv("input", "%.3f Msps, %.1f dBFS; envelope at %.0f Hz", t.inputRate / 1e6, t.levelDb, t.demodRate);
+        kv(N_("radial"), N_("%05.1f (raw %05.1f, scatter %.2f)"), t.radialDeg, t.radialRawDeg, t.radialStdDeg);
+    } else kv(N_("tones"), "90 Hz %.2f %%, 150 Hz %.2f %%, DDM %+.4f", t.m90 * 100, t.m150 * 100, t.ddm);
+    kv(N_("measurements"), N_("%llu good, %llu without signal"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv("identification", N_("%s (%llu words)"), t.ident.empty() ? "-" : t.ident.c_str(), (unsigned long long)t.identCount);
+    kv("input", N_("%.3f Msps, %.1f dBFS; envelope at %.0f Hz"), t.inputRate / 1e6, t.levelDb, t.demodRate);
     kv("signal time", "%.1f s", t.timeSec);
-    if (ImGui::Checkbox("take the 1020 Hz identification out of the voice", &S.identFilter)) save();
+    if (ImGui::Checkbox(tr("take the 1020 Hz identification out of the voice"), &S.identFilter)) save();
 }
 
 void status(App& a) {
@@ -612,7 +612,7 @@ void status(App& a) {
     lamp("Ident", !on ? 0 : !a.rx.vor.ident.empty() ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::vorSummary(a.rx.vor).c_str()); ImGui::PopFont();
 }
 

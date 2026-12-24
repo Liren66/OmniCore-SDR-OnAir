@@ -51,8 +51,8 @@ std::string baudName(int b) {   // 115200 and 96000 are the two Wenet links
 bool live(const App& a) { return a.rx.standard == 207; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.baudChoice = (int)std::max(0L, std::min((long)kNumBauds - 1, plat::prefs().getI("ssdvBaud", 0)));
 }
 
@@ -90,10 +90,10 @@ void showPicture(App& a, const dect2::SsdvImage& im) {
         }
         S.texKey = key; S.texRev = im.rev;
     }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(120 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(120 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("picture"), "%s #%d, %d x %d", im.call.c_str(), im.imageId, im.width, im.height);
     const int total = im.lastPacket >= 0 ? im.lastPacket + 1 : 0;
-    if (total > 0) kv(tr("packets"), "%d of %d%s", im.packets, total, im.complete ? tr(" (complete)") : "");
+    if (total > 0) kv(tr("packets"), N_("%d of %d%s"), im.packets, total, im.complete ? tr(" (complete)") : "");
     else kv(tr("packets"), "%d (%s)", im.packets, tr("end not seen yet"));
     if (total > 0) {
         const float frac = std::min(1.f, (float)im.packets / (float)total);
@@ -215,20 +215,20 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::SsdvTelemetry& t = a.rx.ssdv;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::ssdvSummary(t).c_str());
     if (t.wenetGps.valid) {
         const dect2::WenetGps& g = t.wenetGps;
-        kv(tr("position"), "%.5f, %.5f  %.0f m  %d sats", g.lat, g.lon, g.alt, g.numSv);
-        kv(tr("motion"), "%.1f m/s, heading %.0f, climb %+.1f m/s", g.speed, g.heading, g.ascent);
+        kv(tr("position"), N_("%.5f, %.5f  %.0f m  %d sats"), g.lat, g.lon, g.alt, g.numSv);
+        kv(tr("motion"), N_("%.1f m/s, heading %.0f, climb %+.1f m/s"), g.speed, g.heading, g.ascent);
         if (g.haveSys) kv(tr("radio / CPU"), "%.1f C / %.1f C", g.radioTemp, g.cpuTemp);
         if (g.havePower) kv(tr("battery"), "%.2f V, %d mA", g.battV, g.battI);
     }
-    if (t.wenetOrient.valid) kv(tr("attitude"), "heading %.1f, roll %.1f, pitch %.1f", t.wenetOrient.heading, t.wenetOrient.roll, t.wenetOrient.pitch);
+    if (t.wenetOrient.valid) kv(tr("attitude"), N_("heading %.1f, roll %.1f, pitch %.1f"), t.wenetOrient.heading, t.wenetOrient.roll, t.wenetOrient.pitch);
     if (!t.wenetTexts.empty()) kv(tr("message"), "%s", t.wenetTexts.back().text.c_str());
     if (t.baud) kv(tr("speed"), "%d baud%s", t.baud, t.wenet ? tr(", Wenet (LDPC)") : t.async ? tr(", RTTY-framed bytes") : "");
-    if (t.wenetOther || t.wenetIdle) kv(tr("Wenet other"), "%llu telemetry / text, %llu idle", (unsigned long long)t.wenetOther, (unsigned long long)t.wenetIdle);
-    kv(tr("packets"), "%llu OK, %llu %s, %llu %s", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("failed"), (unsigned long long)t.corrected, tr("corrected"));
+    if (t.wenetOther || t.wenetIdle) kv(tr("Wenet other"), N_("%llu telemetry / text, %llu idle"), (unsigned long long)t.wenetOther, (unsigned long long)t.wenetIdle);
+    kv(tr("packets"), N_("%llu OK, %llu %s, %llu %s"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, tr("failed"), (unsigned long long)t.corrected, tr("corrected"));
     kv(tr("pictures"), "%zu (%llu %s)", t.images.size(), (unsigned long long)t.imagesDone, tr("complete"));
     kv(tr("carrier offset"), "%+.0f Hz", t.cfoHz);
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);

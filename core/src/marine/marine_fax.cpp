@@ -828,17 +828,40 @@ struct FaxDecoder::State {
     int smD = 8;
     double fAt(int64_t n) const { return (cum[static_cast<size_t>(n + smD - base)] - cum[static_cast<size_t>(n - base)]) / smD; }
 
-    // Normalised correlation of f over [a, a + len) with f over [a + lag, a + lag + len).
-    double corrAt(int64_t a, int64_t len, int64_t lag) const {
-        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
-        for (int64_t n = a; n < a + len; n++) {
-            const double x = fAt(n), y = fAt(n + lag);
-            sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    // Normalised correlation of f over [a, a + len) with f over [a + lag, a + lag + len): setCorr() takes the smoothed f of the stretch once
+    // (less 1900 Hz, so that floats hold it well), corrAt() then only sums products, in lanes the compiler can vectorise.
+    std::vector<float> cf;
+    size_t cLen = 0;
+    double cSx = 0, cSxx = 0;
+    struct Sums { double y = 0, yy = 0, xy = 0; };
+    Sums sums(const float* x, const float* y, size_t n) const {
+        constexpr size_t L = 8, kPart = 256;
+        Sums t;
+        for (size_t o = 0; o < n; o += kPart) {
+            const size_t e = std::min(n, o + kPart);
+            float a[L] = {}, b[L] = {}, c[L] = {};
+            size_t i = o;
+            for (; i + L <= e; i += L) for (size_t l = 0; l < L; l++) { a[l] += y[i + l]; b[l] += y[i + l] * y[i + l]; c[l] += x[i + l] * y[i + l]; }
+            for (; i < e; i++) { a[0] += y[i]; b[0] += y[i] * y[i]; c[0] += x[i] * y[i]; }
+            for (size_t l = 0; l < L; l++) { t.y += a[l]; t.yy += b[l]; t.xy += c[l]; }
         }
-        const double N = static_cast<double>(len);
-        const double vx = sxx - sx * sx / N, vy = syy - sy * sy / N;
+        return t;
+    }
+    void setCorr(int64_t a, int64_t len, int64_t maxLag) {
+        cf.resize(static_cast<size_t>(len + maxLag));
+        const double* c = cum.data() + (a - base);
+        const double k = 1.0 / smD;
+        for (size_t i = 0; i < cf.size(); i++) cf[i] = static_cast<float>((c[i + static_cast<size_t>(smD)] - c[i]) * k - 1900.0);
+        cLen = static_cast<size_t>(len);
+        const Sums s = sums(cf.data(), cf.data(), cLen);
+        cSx = s.y; cSxx = s.yy;
+    }
+    double corrAt(int64_t lag) const {
+        const Sums s = sums(cf.data(), cf.data() + lag, cLen);
+        const double N = static_cast<double>(cLen);
+        const double vx = cSxx - cSx * cSx / N, vy = s.yy - s.y * s.y / N;
         if (vx <= 0 || vy <= 0) return 0;
-        return (sxy - sx * sy / N) / std::sqrt(vx * vy);
+        return (s.xy - cSx * s.y / N) / std::sqrt(vx * vy);
     }
 
     // No start tone and no phasing: a picture is a signal that repeats almost exactly one line later. Look for that at each
@@ -870,8 +893,9 @@ struct FaxDecoder::State {
             if (inBand < 0.6 * total) continue;
             std::vector<double> rr(static_cast<size_t>(2 * R + 1));
             int64_t bi = -R;
+            setCorr(a, len, L0 + R);
             for (int64_t d = -R; d <= R; d++) {
-                rr[static_cast<size_t>(d + R)] = corrAt(a, len, L0 + d);
+                rr[static_cast<size_t>(d + R)] = corrAt(L0 + d);
                 if (rr[static_cast<size_t>(d + R)] > rr[static_cast<size_t>(bi + R)]) bi = d;
             }
             if (bi <= -R || bi >= R) continue;      // the peak at the edge of the search: not this line rate
@@ -879,7 +903,7 @@ struct FaxDecoder::State {
             double P = static_cast<double>(L0 + bi);
             const double den = l - 2 * c + h;
             if (den < 0) P += std::min(0.5, std::max(-0.5, 0.5 * (l - h) / den));
-            const double rOff = corrAt(a, len, static_cast<int64_t>(std::lround(0.37 * Pn)));   // no line structure there
+            const double rOff = corrAt(static_cast<int64_t>(std::lround(0.37 * Pn)));   // no line structure there
             if (c - rOff < 0.15) continue;
             cands.push_back({lpm, c, P});
             rMax = std::max(rMax, c);

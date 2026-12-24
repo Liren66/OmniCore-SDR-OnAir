@@ -46,10 +46,10 @@ void clearRx(App& a) { if (gHr) a.engine.hrdcp().clearResults(); else a.engine.g
 std::string summaryOf(const dect2::DcsTelemetry& t) { return gHr ? dect2::hrdcpSummary(t) : dect2::dcsSummary(t); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::tm utc(int64_t t) {
@@ -173,7 +173,7 @@ void reportsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver to see the reports")); return; }
     const dect2::DcsTelemetry& t = T(a);
     controls(a);
-    ImGui::TextDisabled("%llu reports from %zu platforms, %llu cut off or with a bad address", (unsigned long long)t.blocksOk, t.platforms.size(), (unsigned long long)t.blocksBad);
+    ImGui::TextDisabled(tr("%llu reports from %zu platforms, %llu cut off or with a bad address"), (unsigned long long)t.blocksOk, t.platforms.size(), (unsigned long long)t.blocksBad);
     if (t.messages.empty()) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(pal::warnAmber(), "%s", gHr ? tr("No message yet. Tune 402.3 MHz (the HRDCP part of the Meteosat regional band, 402.2 to 402.435 MHz) with 0.25 Msps or more: platforms send in their assigned time slots, once every few minutes to once an hour.")
@@ -236,7 +236,7 @@ void platformsView(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Loads a CSV of platform names: address (8 hex digits), name, latitude, longitude, agency. The file is kept in the data folder, and the names replace the addresses."));
     ImGui::SameLine();
     ImGui::TextDisabled("%zu", names().size());
-    if (!gNamesMsg.empty()) { if (gNamesErr) ImGui::TextColored(pal::warnAmber(), "%s", gNamesMsg.c_str()); else ImGui::TextDisabled("%s", gNamesMsg.c_str()); }
+    if (!gNamesMsg.empty()) { if (gNamesErr) ImGui::TextColored(pal::warnAmber(), "%s", gNamesMsg.c_str()); else ImGui::TextDisabled("%s", tr(gNamesMsg.c_str())); }
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver to see the platforms")); return; }
     const dect2::DcsTelemetry& t = T(a);
     ImGui::TextDisabled("%s", tr("platforms heard, the most recent first"));

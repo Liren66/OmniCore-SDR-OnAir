@@ -271,7 +271,7 @@ void chatView(App& a) {
         else { ImGui::PushFont(a.mono, 0); ImGui::TextDisabled("%s", c.hex.c_str()); ImGui::PopFont(); }
         ImGui::PopTextWrapPos();
         if (c.dir == 0 && ImGui::IsItemHovered())
-            ImGui::SetTooltip("%d packet%s, level %.1f dBFS, SNR %.1f dB, frequency offset %+.1f kHz\n%s", c.packets, c.packets == 1 ? "" : "s", c.levelDb, c.snrDb, c.cfoHz / 1e3, c.hex.c_str());
+            ImGui::SetTooltip(tr("%d packet%s, level %.1f dBFS, SNR %.1f dB, frequency offset %+.1f kHz\n%s"), c.packets, c.packets == 1 ? "" : "s", c.levelDb, c.snrDb, c.cfoHz / 1e3, c.hex.c_str());
         ImGui::PopID();
     }
     if (a.engine.running()) S.sentStopped.clear();
@@ -323,7 +323,7 @@ void packetsView(App& a) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::timefmt::clock(p.wallTime).c_str());
         ImGui::TableNextColumn(); ImGui::Text("%d", p.len);
-        ImGui::TableNextColumn(); if (p.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(pal::badRed(), "bad");
+        ImGui::TableNextColumn(); if (p.crcOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextColored(pal::badRed(), tr("bad"));
         ImGui::TableNextColumn(); ImGui::Text("%.1f dBFS", p.levelDb);
         ImGui::TableNextColumn(); ImGui::Text("%+.1f kHz", p.cfoHz / 1e3);
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(p.hex.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
@@ -365,13 +365,13 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const EsubghzTelemetry& t = a.rx.esubghz;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", esubghzSummary(t).c_str());
-    kv(tr("signal"), "SNR %.1f dB, offset %+.1f kHz, level %.1f dBFS", t.snrDb, t.cfoHz / 1e3, t.levelDb);
-    kv(tr("packets"), "%llu good, %llu failed the CRC, %llu bursts", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.bursts);
-    kv(tr("messages"), "%llu heard, %llu decrypted, %llu not readable with this key, %llu repeats dropped, %llu sent", (unsigned long long)t.messages,
+    kv(tr("signal"), N_("SNR %.1f dB, offset %+.1f kHz, level %.1f dBFS"), t.snrDb, t.cfoHz / 1e3, t.levelDb);
+    kv(tr("packets"), N_("%llu good, %llu failed the CRC, %llu bursts"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.bursts);
+    kv(tr("messages"), N_("%llu heard, %llu decrypted, %llu not readable with this key, %llu repeats dropped, %llu sent"), (unsigned long long)t.messages,
        (unsigned long long)t.decrypted, (unsigned long long)t.unreadable, (unsigned long long)t.replays, (unsigned long long)t.sent);
-    kv(tr("channel"), "%+.0f kHz from the radio's centre", t.signalOffsetHz / 1e3);
+    kv(tr("channel"), N_("%+.0f kHz from the radio's centre"), t.signalOffsetHz / 1e3);
     kv(tr("input"), "%.3f Msps", t.inputRate / 1e6);
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);

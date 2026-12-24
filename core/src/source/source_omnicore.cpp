@@ -149,11 +149,13 @@ namespace {
 
 constexpr double kMinFreqHz = 70e6, kMaxFreqHz = 6e9;   // what OCH accepts (the AD9361 in its AD9364 range)
 // Without the AD9361's FIR the converter clock chain needs 12 x the rate >= 25 MHz: 2.083 Msps and up; OnAir resamples narrower channels
-constexpr double kMinRateHz = 2.084e6, kMaxRateHz = 61.44e6;
+constexpr double kMinRateHz = 2.084e6, kMaxStandardRateHz = 61.44e6, kMaxOverclockRateHz = 122.88e6;
 constexpr double kMinBwHz = 0.2e6, kMaxBwHz = 56e6;
 constexpr double kMaxAttenDb = 89.75;
 constexpr double kUsb2RateHz = 14e6;   // OmniCore Host docs/usb2.md: one channel of 12-bit samples on USB 2.0 High-Speed
-constexpr size_t kChunk = 1 << 16;     // samples per och_recv (matches one 196608 B transfer payload: 65472 1-ch 12-bit samples)
+constexpr size_t kChunk = 1 << 18;     // samples per och_recv (drains larger USB transfers cleanly up to 122.88 Msps)
+
+uint32_t normIqBits(uint32_t b) { return b == 8 ? 8u : 12u; }
 
 std::string mhz(double hz) {
     char b[32];
@@ -165,8 +167,13 @@ std::string mhz(double hz) {
 // both streams, so the gain is held within it
 double maxRxGain(double f) { return f <= 1.3e9 ? 73 : f <= 4e9 ? 71 : 62; }
 
-// An analog filter bandwidth: the radio setting (MHz, 0 = automatic) first, then what OnAir asks for, else 95 % of the sample rate
+// An analog filter bandwidth: when overclocked above 61.44 Msps (1R1T), always hold the nominal RF bandwidth at 56 MHz
+// (the wideband analog BBF baseline): OCH 1.1.1 sends rx/tx_rf_bandwidth= before clock_sample_rate= and firmware v2026.12.25.1
+// locks BBF/TIA/TX2 to the widened 56 MHz baseline; keeping it fixed at 56 MHz also avoids BBF overwrite on v2026.12.25 and
+// prevents unnecessary stream pauses during overclock retunes. At <= 61.44 Msps, restore setting -> asked -> 95% of rate.
 uint32_t filterHz(double settingMhz, double asked, double rate) {
+    if (rate > kMaxStandardRateHz + 1)
+        return (uint32_t)std::llround(kMaxBwHz);
     const double bw = settingMhz > 0 ? settingMhz * 1e6 : asked > 0 ? asked : rate * 0.95;
     return (uint32_t)std::llround(std::clamp(bw, kMinBwHz, kMaxBwHz));
 }
@@ -190,9 +197,16 @@ std::vector<RadioSetting> omniSettings() {
                           "Slow / fast attack, hybrid: the AD9361's own AGC sets it; the gain slider then has no effect.",
                           {"manual", "slow", "fast", "hybrid"}, {"Manual", "Radio AGC, slow attack", "Radio AGC, fast attack", "Radio AGC, hybrid"}, "manual"),
             bwSetting("rxbw", "RX analog bandwidth",
-                      "The AD9361's receive analog filter, 0.2 to 56 MHz. 0 = automatic: the channel's bandwidth, else 95 % of the sample rate."),
+                      "The AD9361's receive analog filter, 0.2 to 56 MHz. 0 = automatic: the channel's bandwidth, else 95 % of the sample rate.\n"
+                      "Above 61.44 Msps (1R1T overclock), the 56 MHz wideband analog BBF is always used; this setting applies again at <= 61.44 Msps."),
             bwSetting("txbw", "TX analog bandwidth",
-                      "The AD9361's transmit analog filter, 0.2 to 56 MHz. 0 = automatic: what the transmission asks for, else 95 % of the sample rate."),
+                      "The AD9361's transmit analog filter, 0.2 to 56 MHz. 0 = automatic: what the transmission asks for, else 95 % of the sample rate.\n"
+                      "Above 61.44 Msps (1R1T overclock), the 56 MHz wideband analog BBF is always used; this setting applies again at <= 61.44 Msps."),
+            choiceSetting("iqbits", "USB IQ width",
+                          "12-bit: default wire format (3 bytes/sample/channel, compatible with all firmware).\n"
+                          "8-bit: cuts USB bandwidth by 1/3 (2 bytes/sample/channel, recommended for 122.88 Msps full-duplex 1T1R; "
+                          "requires OmniCore Host 1.1.0+ and firmware v2026.12.25+ / FPGA 0x01030003). Changing it restarts streams for a moment.",
+                          {"12", "8"}, {"12-bit (default)", "8-bit (less USB bandwidth)"}, "12"),
             boolSetting("dccorr", "RX DC correction",
                         "The AD9361's RF and baseband DC offset tracking (both RX inputs). On by default: removes the spike at the centre.\n"
                         "Off: the correction found so far is kept but no longer updated. Needs OmniCore Host 0.3.1 and firmware with rx_correction.", true),
@@ -251,6 +265,20 @@ struct OmniRadio {
         if (dev) a.close(dev);
     }
     double rate() const { return cfg.sample_rate; }
+    double maxRate() const { return info.max_sample_rate > 0 ? std::min<double>(info.max_sample_rate, kMaxOverclockRateHz) : kMaxStandardRateHz; }
+    void publishRadioStatus() const {
+        const bool ocCap = maxRate() > kMaxStandardRateHz + 1;
+        const bool ocAct = cfg.sample_rate > kMaxStandardRateHz + 1;
+        const uint32_t bw = cfg.rx_bandwidth;
+        const uint32_t iq = normIqBits(cfg.usb_iq_bits);
+        noteStatus(serial, [&](OmniCoreStatus& st) {
+            st.receiving = true;
+            st.overclockCapable = ocCap;
+            st.overclockActive = ocAct;
+            st.analogBwHz = bw;
+            st.usbIqBits = iq;
+        });
+    }
     // (ctl) the result of a control call; a timeout or an I/O failure marks the control link lost
     int link(int r) {
         if ((r == och::TIMEOUT || r == och::IO) && !linkLost) {
@@ -362,8 +390,13 @@ struct OmniRadio {
         if (!rssiWanted || !a.get_rx_rssi) {
             rssiNext = now + std::chrono::milliseconds(500);
             const bool lib = a.get_rx_rssi != nullptr, want = rssiWanted;
+            const bool ocCap = maxRate() > kMaxStandardRateHz + 1;
+            const bool ocAct = cfg.sample_rate > kMaxStandardRateHz + 1;
+            const uint32_t bw = cfg.rx_bandwidth;
+            const uint32_t iq = normIqBits(cfg.usb_iq_bits);
             noteStatus(serial, [&](OmniCoreStatus& st) {
                 st.receiving = true; st.rssiOn = want; st.rssiKnown = false; st.input = input;
+                st.overclockCapable = ocCap; st.overclockActive = ocAct; st.analogBwHz = bw; st.usbIqBits = iq;
                 st.note = !want ? "" : lib ? "" : "this OmniCore Host library has no RX RSSI (0.4.7 or later has it)";
             });
             return;
@@ -376,9 +409,14 @@ struct OmniRadio {
         const auto took = std::chrono::steady_clock::now() - now;
         rssiEvery = std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(took * 10), std::chrono::milliseconds(500), std::chrono::milliseconds(5000));
         rssiNext = now + rssiEvery;
+        const bool ocCap = maxRate() > kMaxStandardRateHz + 1;
+        const bool ocAct = cfg.sample_rate > kMaxStandardRateHz + 1;
+        const uint32_t bw = cfg.rx_bandwidth;
+        const uint32_t iq = normIqBits(cfg.usb_iq_bits);
         lk.unlock();
         noteStatus(serial, [&](OmniCoreStatus& st) {
             st.receiving = true; st.rssiOn = true; st.input = input;
+            st.overclockCapable = ocCap; st.overclockActive = ocAct; st.analogBwHz = bw; st.usbIqBits = iq;
             st.rssiKnown = r == och::OK && m.enabled;
             for (int k = 0; k < 2; k++) { st.valid[k] = st.rssiKnown && m.valid[k]; st.rssiDb[k] = st.valid[k] ? m.rssi_db[k] : 0; }
             st.note = r == och::UNSUPPORTED ? "this OmniCoreSDR firmware does not report the RX RSSI"
@@ -394,21 +432,21 @@ private:
     // of about 5 ms, 16 of them in flight and 32 on the host: about 0.25 s from write() to the antenna. Measured on the radio (USB 3,
     // 4 to 61.44 Msps): fewer in flight (8) or a host ring of about 10 transfers runs the USB queue dry hundreds of times in 6 s; the host
     // ring is counted in transfers because OCH divides it into whole transfers.
-    static void txArgs(och::stream_args& args, double rate) {
+    static void txArgs(och::stream_args& args, double rate, uint32_t iqBits) {
         constexpr uint32_t kUnit = 49152, kMaxTransfer = 1048576;   // OCH: transfer_bytes a multiple of 49152, at most 1 MiB
-        const double wireBytes = rate * 3;                         // 12-bit samples, one channel
+        const double wireBytes = rate * (iqBits == 8 ? 2.0 : 3.0);  // one channel: 2 B/sample (8-bit) or 3 B/sample (12-bit)
         const uint32_t units = (uint32_t)std::clamp(std::lround(wireBytes * 0.005 / kUnit), 1L, (long)(kMaxTransfer / kUnit));
         args.transfer_bytes = units * kUnit;
         args.usb_queue_depth = 16;
         args.host_buffer_bytes = 32 * args.transfer_bytes;
     }
-    // Scale RX USB transfers to ~5 ms in multiples of 49152 B (49152..196608 B): keeps latency
-    // low at 2-8 Msps (~4 ms/transfer) and avoids DeliveryCheck false positives even with older
-    // OCH 1.0.1 runtimes, while preserving full 196608 B transfers up to 61.44 Msps.
-    static void rxArgs(och::stream_args& args, double rate) {
-        constexpr uint32_t kUnit = 49152, kMaxTransfer = 196608;
-        const double wireBytes = rate * 3;                         // 12-bit samples, one channel
-        const uint32_t units = (uint32_t)std::clamp(std::lround(wireBytes * 0.005 / kUnit), 1L, (long)(kMaxTransfer / kUnit));
+    // Scale RX USB transfers to ~5 ms in multiples of 49152 B (49152..196608 B at standard rates, up to 589824 B when overclocked):
+    // keeps latency low at 2-8 Msps (~4 ms/transfer) and reduces USB transfer rate 3x at 122.88 Msps.
+    static void rxArgs(och::stream_args& args, double rate, uint32_t iqBits) {
+        constexpr uint32_t kUnit = 49152;
+        const uint32_t maxTransfer = rate > kMaxStandardRateHz + 1 ? 589824u : 196608u;
+        const double wireBytes = rate * (iqBits == 8 ? 2.0 : 3.0);  // one channel: 2 B/sample (8-bit) or 3 B/sample (12-bit)
+        const uint32_t units = (uint32_t)std::clamp(std::lround(wireBytes * 0.005 / kUnit), 1L, (long)(maxTransfer / kUnit));
         args.transfer_bytes = units * kUnit;
     }
     bool open(int dir, bool on, std::string& err) {
@@ -417,8 +455,9 @@ private:
         och::stream_args args{};
         a.default_stream_args(&args, dir);
         args.format = och::FC32;
-        if (dir == och::TX) txArgs(args, cfg.sample_rate);
-        else rxArgs(args, cfg.sample_rate);
+        const uint32_t iqBits = normIqBits(cfg.usb_iq_bits);
+        if (dir == och::TX) txArgs(args, cfg.sample_rate, iqBits);
+        else rxArgs(args, cfg.sample_rate, iqBits);
         och::stream* s = nullptr;
         if (const int r = a.create_stream(dev, &args, &s); r != och::OK || !s) {
             err = std::string("OmniCoreSDR: the ") + (dir == och::RX ? "receive" : "transmit") + " stream could not be created: " + a.why(r);
@@ -426,8 +465,8 @@ private:
         }
         if (dir == och::TX) {
             // och_start refuses a transmit stream with less than two USB transfers queued (2 x transfer_bytes of wire data): silence
-            // first. One sample per transfer byte is more than that for every wire format (12-bit: 3 bytes a sample per channel).
-            std::vector<cf32> zeros(args.transfer_bytes);
+            // first. Strictly more than 2 x transfer_bytes wire bytes for both 12-bit (3 B/sample) and 8-bit (2 B/sample).
+            std::vector<cf32> zeros(args.transfer_bytes + 4096);
             size_t sent = 0;
             for (int k = 0; sent < zeros.size() && k < 100; k++) {
                 size_t done = 0;
@@ -551,7 +590,12 @@ protected:
             if (!live) openFailure_ = OpenFailure::Final;
             return false;
         }
-        const double want = r.txOn ? r.rate() : std::clamp(s.sampleRate > 0 ? s.sampleRate : 10e6, kMinRateHz, kMaxRateHz);
+        const double want = r.txOn ? r.rate() : std::clamp(s.sampleRate > 0 ? s.sampleRate : 10e6, kMinRateHz, kMaxOverclockRateHz);
+        if (want > kMaxStandardRateHz + 1 && r.maxRate() <= kMaxStandardRateHz + 1) {
+            err = "OmniCoreSDR: sample rates above 61.44 Msps require firmware v2026.12.25.1+ (overclock_122m=1) and OmniCore Host 1.1.1+";
+            if (!live) openFailure_ = OpenFailure::Final;
+            return false;
+        }
         och::config c = r.cfg;
         c.sample_rate = (uint32_t)std::llround(want);
         c.rx_frequency = (uint64_t)std::llround(tuneHz);
@@ -559,20 +603,28 @@ protected:
         c.rx_agc = agcMode(radioOption(s, "gainmode", "manual"));
         const double g = std::clamp(std::round(s.gainDb), 0.0, maxRxGain(tuneHz));
         c.rx_gain[0] = c.rx_gain[1] = g;
+        c.usb_iq_bits = radioOption(s, "iqbits", "12") == "8" ? 8u : 12u;
         const uint32_t mask = radioOption(s, "rxport", "rx1") == "rx2" ? 2 : 1;
         // the RX tracking and the RSSI switch before the streams are (re)started: OCH changes the tracking by pausing the streams, and a
         // control command just after a stream started timed out on the radio (firmware at 3.125 MBd)
         r.corrections(radioFlag(s, "dccorr", true), radioFlag(s, "iqcorr", true), err);
         r.setRssi(radioFlag(s, "rssi", true));
         const och::config before = r.cfg;
+        const uint32_t oldMask = r.rxMask;
+        const bool wasRxOn = r.rxOn;
+        const bool iqChanged = normIqBits(c.usb_iq_bits) != normIqBits(before.usb_iq_bits);
         r.cfg = c;
         bool ok = !r.linkLost;
         if (!ok) {}
-        else if (!r.rxOn || mask != r.rxMask) {   // a new stream, or the other input: both streams are set up again
+        else if (!wasRxOn || mask != oldMask || iqChanged) {   // a new stream, another input, or 8/12-bit switch: rebuild streams
             r.rxOn = ownsRx_ = true;
             r.rxMask = mask;
             ok = r.rebuild(err);
-            if (!ok) { r.rxOn = ownsRx_ = false; r.cfg = before; std::string e2; if (r.txOn) r.rebuild(e2); }
+            if (!ok) {
+                r.cfg = before; r.rxMask = oldMask;
+                if (!wasRxOn) { r.rxOn = ownsRx_ = false; std::string e2; if (r.txOn) r.rebuild(e2); }
+                else { std::string e2; r.rebuild(e2); }
+            }
         } else {
             ok = r.configure(err);
             if (!ok) r.cfg = before;
@@ -585,8 +637,16 @@ protected:
         }
         rate_ = r.rate();
         requested_ = s.sampleRate;
+        r.publishRadioStatus();
         checkRate(std::max(s.sampleRate, kMinRateHz), err);
         addNote(err, usb2Note(r, rate_, r.txOn ? 2 : 1));
+        if (rate_ > kMaxStandardRateHz + 1) {
+            const double setBw = radioNumber(s, "rxbw", 0);
+            if (setBw > 0 && setBw < 55.99)
+                addNote(err, "overclock (>61.44 Msps) uses the 56 MHz wideband analog BBF; the RX analog bandwidth setting applies again at <= 61.44 Msps");
+            else
+                addNote(err, "overclock active (wideband 56 MHz AD9361 analog BBF; flat ~+-20 MHz, rolling off toward band edges)");
+        }
         if (g < s.gainDb - 0.5 && c.rx_agc == 0) {
             char b[120];
             snprintf(b, sizeof b, "the AD9361 gives at most %.0f dB of gain at %s MHz", g, mhz(f).c_str());
@@ -650,7 +710,7 @@ private:
     // (ctl) false when a transmitter runs the shared clock slower than this receiver needs
     bool rateFits(const TuneSettings& s, std::string& err) const {
         if (!radio_ || !radio_->txOn) return true;
-        const double need = std::clamp(s.sampleRate > 0 ? s.sampleRate : 10e6, kMinRateHz, kMaxRateHz);
+        const double need = std::clamp(s.sampleRate > 0 ? s.sampleRate : 10e6, kMinRateHz, kMaxOverclockRateHz);
         if (need <= radio_->rate() + 1) return true;
         err = "OmniCoreSDR: receive and transmit share one sample rate; the transmitter runs at " + mhz(radio_->rate()) + " Msps, this needs " + mhz(need) +
               " Msps: stop the transmission first";
@@ -690,9 +750,17 @@ public:
             rate = r->rate();
         } else {
             if (t.sampleRate < kMinRateHz - 1) { err = "OmniCoreSDR: the AD9361 runs from 2.084 Msps up; " + mhz(t.sampleRate) + " Msps is below that"; return false; }
-            rate = std::min(t.sampleRate, kMaxRateHz);
+            rate = std::min(t.sampleRate, kMaxOverclockRateHz);
+        }
+        if (rate > kMaxStandardRateHz + 1 && r->maxRate() <= kMaxStandardRateHz + 1) {
+            err = "OmniCoreSDR: sample rates above 61.44 Msps require firmware v2026.12.25.1+ (overclock_122m=1) and OmniCore Host 1.1.1+";
+            return false;
         }
         och::config c = r->cfg;
+        if (!r->rxOn) {
+            TuneSettings ts; ts.radio = t.radio;
+            c.usb_iq_bits = radioOption(ts, "iqbits", "12") == "8" ? 8u : 12u;
+        }
         if (!apply(t, rate, c, err)) return false;
         const och::config before = r->cfg;
         r->cfg = c;
@@ -709,6 +777,12 @@ public:
         rate_ = r->rate();
         rateAsked_ = t.sampleRate;
         addNote(err, usb2Note(*r, rate_, r->rxOn ? 2 : 1));
+        if (rate_ > kMaxStandardRateHz + 1) {
+            TuneSettings ts; ts.radio = t.radio;
+            const double setBw = radioNumber(ts, "txbw", 0);
+            if (setBw > 0 && setBw < 55.99)
+                addNote(err, "overclock (>61.44 Msps) uses the 56 MHz wideband analog BBF; the TX analog bandwidth setting applies again at <= 61.44 Msps");
+        }
         return true;
     }
 
@@ -751,14 +825,23 @@ public:
         if (std::fabs(t.sampleRate - rateAsked_) > 1) { err = "OmniCoreSDR: the transmit sample rate changes only when the transmission starts again"; return false; }
         if (t.channel < 0 || t.channel > 1) { err = "the OmniCoreSDR has two transmit outputs (TX1, TX2)"; return false; }
         och::config c = r.cfg;
+        if (!r.rxOn) {
+            TuneSettings ts; ts.radio = t.radio;
+            c.usb_iq_bits = radioOption(ts, "iqbits", "12") == "8" ? 8u : 12u;
+        }
         if (!apply(t, r.rate(), c, err)) return false;
         const och::config before = r.cfg;
+        const uint32_t oldMask = r.txMask;
+        const bool iqChanged = normIqBits(c.usb_iq_bits) != normIqBits(before.usb_iq_bits);
         r.cfg = c;
         const uint32_t mask = t.channel == 1 ? 2 : 1;
         bool ok;
-        if (mask != r.txMask) { r.txMask = mask; ok = r.rebuild(err); }
+        if (mask != oldMask || iqChanged) { r.txMask = mask; ok = r.rebuild(err); }
         else ok = r.configure(err);
-        if (!ok) r.cfg = before;
+        if (!ok) {
+            r.cfg = before; r.txMask = oldMask;
+            if (mask != oldMask || iqChanged) { std::string e2; r.rebuild(e2); }
+        }
         return ok;
     }
 
@@ -845,7 +928,9 @@ void listOmnicore(std::vector<DeviceInfo>& out) {
         d.nativeArgs = d.serial;
         const std::string nm = trimmed(i.name, sizeof i.name);
         d.name = (nm.empty() ? std::string("OmniCoreSDR") : nm) + (d.serial.empty() ? "" : " " + d.serial) + " (native, experimental)";
-        d.minRateHz = kMinRateHz; d.maxRateHz = i.max_sample_rate ? std::min<double>(i.max_sample_rate, kMaxRateHz) : kMaxRateHz;
+        const bool allowOverclock = !usbFdPlatform() && i.usb_speed_mbps != 480;
+        const double maxListedRate = allowOverclock ? kMaxOverclockRateHz : kMaxStandardRateHz;
+        d.minRateHz = kMinRateHz; d.maxRateHz = maxListedRate;
         if (i.usb_speed_mbps == 480) d.steadyRateHz = kUsb2RateHz;
         if (usbFdPlatform()) d.steadyRateHz = 4e6; // start conservatively until real-phone throughput is measured
         d.gainMinDb = 0; d.gainMaxDb = 73;
@@ -854,7 +939,7 @@ void listOmnicore(std::vector<DeviceInfo>& out) {
         d.canTransmit = true;
         d.txFullDuplex = true;
         d.txChannels = 2;
-        d.txMinRateHz = kMinRateHz; d.txMaxRateHz = kMaxRateHz;
+        d.txMinRateHz = kMinRateHz; d.txMaxRateHz = maxListedRate;
         d.txGainMinDb = -kMaxAttenDb; d.txGainMaxDb = 0;
         d.txGainNote = "the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most), 0.25 dB steps";
         d.settings = omniSettings();

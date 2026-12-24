@@ -43,8 +43,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 38; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     for (int m = 0; m < 3; m++) { char k[24]; snprintf(k, sizeof k, "js8Sub%d", m); S.en[m] = plat::prefs().getB(k, true); }
     S.map.zoom = (int)plat::prefs().getI("js8Zoom", 4);
     S.listen = plat::prefs().getB("js8Listen", false);
@@ -58,7 +58,7 @@ const char* subLetter(int m) { return m == 0 ? "N" : m == 1 ? "F" : "T"; }
 
 void presets(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     int n = 0;
     const dect2::Js8Preset* p = dect2::js8Presets(n);
     for (int i = 0; i < n; i++) {
@@ -67,7 +67,7 @@ void presets(App& a) {
         char b[40]; snprintf(b, sizeof b, "%s##js8p%d", p[i].name, i);
         if (ImGui::Button(b)) tuneFreq(a, p[i].mhz);
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("JS8Call dial frequency %.3f MHz (upper sideband)", p[i].mhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("JS8Call dial frequency %.3f MHz (upper sideband)"), p[i].mhz);
         flowNext(4 * gUi);
     }
     ImGui::TextDisabled("|"); flowNext(8 * gUi);
@@ -80,7 +80,7 @@ void presets(App& a) {
     }
     listenControls(a, S.listen, "js8Listen", "js8", "Play the sideband (dial + 200 Hz to 3.8 kHz) on the sound card; decoding is the same either way");
     flowNext(8 * gUi);
-    if (ImGui::Button("Clear##js8")) a.engine.js8().clearDecodes();
+    if (ImGui::Button(tr("Clear##js8"))) a.engine.js8().clearDecodes();
     flowEnd();
 }
 
@@ -135,7 +135,7 @@ void waterfall(App& a, float h) {
         dl->AddText(ImVec2(l + 10, top + 10), txt, a.engine.running() ? "starting" : "start the receiver to listen");
     }
     ImGui::InvisibleButton("##js8wf", ImVec2(w, h));
-    if (on && ImGui::IsItemHovered()) ImGui::SetTooltip("%.0f Hz above the dial", lo + (ImGui::GetIO().MousePos.x - l) / std::max(1.f, r - l) * (hi - lo));
+    if (on && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%.0f Hz above the dial"), lo + (ImGui::GetIO().MousePos.x - l) / std::max(1.f, r - l) * (hi - lo));
 }
 
 void framesView(App& a) {
@@ -155,13 +155,13 @@ void framesView(App& a) {
     if (!ImGui::BeginTable("##js8d", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("DT"); ImGui::TableSetupColumn("Hz");
-    ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : d) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); utcText(x.slotUtc, b, sizeof b); ImGui::TextDisabled("%s", b);
+        ImGui::TableNextColumn(); utcText(x.slotUtc, b, sizeof b); ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", subLetter(x.submode));
         ImGui::TableNextColumn(); ImGui::Text("%+.0f", x.snrDb);
         ImGui::TableNextColumn(); ImGui::Text("%+.1f", x.dt);
@@ -169,46 +169,46 @@ void framesView(App& a) {
         ImGui::TableNextColumn();
         const bool hb = x.type == dect2::js8::kHeartbeat;
         if (hb) ImGui::TextColored(ImVec4(0.6f, 0.85f, 1.f, 1), "%s", x.text.c_str()); else ImGui::TextUnformatted(x.text.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("frame %s, flags %s%s%s", x.chars.c_str(), x.flags & 1 ? "first " : "", x.flags & 2 ? "last " : "", x.flags & 4 ? "data" : "");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("frame %s, flags %s%s%s"), x.chars.c_str(), x.flags & 1 ? "first " : "", x.flags & 2 ? "last " : "", x.flags & 4 ? "data" : "");
     }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
     ImGui::PopFont();
     ImGui::EndTable();
-    if (d.empty()) ImGui::TextDisabled("no frames yet");
+    if (d.empty()) ImGui::TextDisabled(tr("no frames yet"));
 }
 
 void messagesView(App& a) {
     const auto& m = a.rx.js8.messages;
     if (!ImGui::BeginTable("##js8m", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : m) {
         ImGui::TableNextRow();
-        ImGui::TableNextColumn(); utcText(x.utc, b, sizeof b); ImGui::TextDisabled("%s", b);
+        ImGui::TableNextColumn(); utcText(x.utc, b, sizeof b); ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); ImGui::Text("%+.0f", x.snrDb);
         ImGui::TableNextColumn(); ImGui::Text("%.0f", x.hz);
         ImGui::TableNextColumn();
         ImGui::PushTextWrapPos(0);
         const ImVec4 col = x.relay ? ImVec4(0.95f, 0.75f, 0.45f, 1) : x.complete ? ImVec4(0.92f, 0.94f, 0.96f, 1) : ImVec4(0.6f, 0.62f, 0.65f, 1);
         ImGui::TextColored(col, "%s%s", x.text.c_str(), x.complete ? "" : " ...");
-        if (x.relay && !x.relayTo.empty()) ImGui::TextDisabled("relay: %s -> %s -> %s", x.from.c_str(), x.to.c_str(), x.relayTo.c_str());
+        if (x.relay && !x.relayTo.empty()) ImGui::TextDisabled(tr("relay: %s -> %s -> %s"), x.from.c_str(), x.to.c_str(), x.relayTo.c_str());
         ImGui::PopTextWrapPos();
     }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
     ImGui::PopFont();
     ImGui::EndTable();
-    if (m.empty()) ImGui::TextDisabled("no messages yet");
+    if (m.empty()) ImGui::TextDisabled(tr("no messages yet"));
 }
 
 void stationsView(App& a) {
     const auto& st = a.rx.js8.stations;
     if (!ImGui::BeginTable("##js8s", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("Grid"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("UTC");
-    ImGui::TableSetupColumn("Last", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Grid")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("UTC");
+    ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
@@ -218,12 +218,12 @@ void stationsView(App& a) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(s.grid.empty() ? "-" : s.grid.c_str());
         ImGui::TableNextColumn(); ImGui::Text("%+.0f", s.snrDb);
         ImGui::TableNextColumn(); ImGui::Text("%.0f", s.hz);
-        ImGui::TableNextColumn(); utcText(s.lastUtc, b, sizeof b); ImGui::TextDisabled("%s", b);
+        ImGui::TableNextColumn(); utcText(s.lastUtc, b, sizeof b); ImGui::TextDisabled("%s", tr(b));
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", s.lastText.c_str());
     }
     ImGui::PopFont();
     ImGui::EndTable();
-    if (st.empty()) ImGui::TextDisabled("no stations yet");
+    if (st.empty()) ImGui::TextDisabled(tr("no stations yet"));
 }
 
 void mapView(App& a) {
@@ -282,7 +282,7 @@ void mapView(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-##js8z", ImVec2(26 * gUi, 0))) { S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); S.mapFollow = false; } if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("fit##js8")) S.mapFollow = true;
+    if (ImGui::Button(tr("fit##js8"))) S.mapFollow = true;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     contactlines::controls();
@@ -328,26 +328,26 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     if (!ImGui::BeginTable("##js8l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("Grid", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Grid"), ImGuiTableColumnFlags_WidthStretch);
     for (const auto& s : a.rx.js8.stations) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(s.call.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s %+.0f dB", s.grid.c_str(), s.snrDb);
     }
     ImGui::EndTable();
-    if (a.rx.js8.stations.empty()) ImGui::TextDisabled("no stations yet");
+    if (a.rx.js8.stations.empty()) ImGui::TextDisabled(tr("no stations yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::Js8Telemetry& t = a.rx.js8;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", dect2::js8Summary(t).c_str());
-    kv("clock", "%s, DT median %+.2f s", t.timeMode ? "the recording's start time" : "system clock (UTC)", t.clockErr);
-    if (t.clockTrim != 0.f) kv("correction", "computer clock %+.1f s (automatic)", t.clockTrim);
+    kv("clock", N_("%s, DT median %+.2f s"), t.timeMode ? "the recording's start time" : "system clock (UTC)", t.clockErr);
+    if (t.clockTrim != 0.f) kv(N_("correction"), N_("computer clock %+.1f s (automatic)"), t.clockTrim);
     for (int m = 0; m < 3; m++)
-        kv(dect2::js8::spec(m).name, "%s, %llu slots, %d frames in the last, %.0f ms to decode", t.enabled[m] ? "on" : "off", (unsigned long long)t.slots[m], t.lastSlotCount[m], t.decodeMs[m]);
-    kv("frames", "%llu decoded, %llu candidates that did not", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+        kv(dect2::js8::spec(m).name, N_("%s, %llu slots, %d frames in the last, %.0f ms to decode"), t.enabled[m] ? "on" : "off", (unsigned long long)t.slots[m], t.lastSlotCount[m], t.decodeMs[m]);
+    kv("frames", N_("%llu decoded, %llu candidates that did not"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
 }
 
@@ -361,7 +361,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.js8.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::js8Summary(a.rx.js8).c_str()); ImGui::PopFont();
 }
 

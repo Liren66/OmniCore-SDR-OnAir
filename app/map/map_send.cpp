@@ -962,7 +962,7 @@ void mapToast(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.08f, 0.09f, 0.10f, 0.94f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4 * gUi);
     if (ImGui::Begin("##maptoast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing)) {
-        ImGui::TextUnformatted(text);
+        ImGui::TextUnformatted(tr(text));
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1115,9 +1115,9 @@ void mapHamHeard(const char* mode, double rfHz, const std::string& from, const s
     gHamFeed.offer(gHamSw, c, (double)std::time(nullptr));
 }
 
-void mapSendTick(App& a) {
+void mapSendTick(App& a, bool popups) {
     App& s = rootApp(a);
-    mapPopups(a);
+    if (popups) mapPopups(a);
     gHamSw = {s.mapSend, s.mapConsent, s.mapHam, s.mapHamConsent};
     if (dect2::mapguard::holdingNow()) {   // transmitting, or less than 10 minutes since: no upload, no connection attempt; local decoding goes on
         gShowHoldNote = s.mapSend && s.mapConsent;

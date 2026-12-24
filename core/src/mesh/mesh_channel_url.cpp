@@ -109,7 +109,8 @@ void wBytes(std::string& o, int f, const std::string& b) { wKey(o, f, 2); wVar(o
 void wU(std::string& o, int f, uint64_t v) { if (v) { wKey(o, f, 0); wVar(o, v); } }
 void wF32(std::string& o, int f, uint32_t v) { if (v) { wKey(o, f, 5); for (int i = 0; i < 4; i++) o += (char)(uint8_t)(v >> (8 * i)); } }
 
-const char* const kPresets[] = {"LongFast", "LongSlow", "", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "LongModerate", "ShortTurbo", "LongTurbo"};
+const char* const kPresets[] = {"LongFast", "LongSlow", "", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "LongModerate", "ShortTurbo", "LongTurbo",
+                                "LiteFast", "LiteSlow", "NarrowFast", "NarrowSlow"};
 const char* const kRegions[] = {"UNSET", "US", "EU_433", "EU_868", "CN", "JP", "ANZ", "KR", "TW", "RU", "IN", "NZ_865", "TH", "LORA_24", "UA_433", "UA_868", "MY_433", "MY_919",
                                 "SG_923", "PH_433", "PH_868", "PH_915", "ANZ_433", "KZ_433", "KZ_863", "NP_865", "BR_902", "ITU1_2M", "ITU2_2M", "EU_866", "EU_874",
                                 "EU_917", "EU_N_868", "ITU3_2M", "ITU1_70CM", "ITU2_70CM", "ITU3_70CM", "ITU2_125CM"};

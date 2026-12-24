@@ -57,6 +57,44 @@ D pick(const char* key, const char* label, const char* help, double defIdx, std:
     d.type = TxPType::Choice; d.choices = std::move(names); d.base = base; d.values = std::move(values);
     return d;
 }
+// ISO 3166-1 codes and names, by name
+struct CountryRow { const char* code; const char* name; };
+constexpr CountryRow kCountries[] = {
+    {"af", "Afghanistan"}, {"al", "Albania"}, {"dz", "Algeria"}, {"ad", "Andorra"}, {"ao", "Angola"}, {"aq", "Antarctica"}, {"ar", "Argentina"}, {"am", "Armenia"},
+    {"au", "Australia"}, {"at", "Austria"}, {"az", "Azerbaijan"}, {"bs", "Bahamas"}, {"bh", "Bahrain"}, {"bd", "Bangladesh"}, {"bb", "Barbados"}, {"by", "Belarus"},
+    {"be", "Belgium"}, {"bz", "Belize"}, {"bj", "Benin"}, {"bm", "Bermuda"}, {"bt", "Bhutan"}, {"bo", "Bolivia"}, {"ba", "Bosnia and Herzegovina"},
+    {"bw", "Botswana"}, {"br", "Brazil"}, {"bn", "Brunei"}, {"bg", "Bulgaria"}, {"bf", "Burkina Faso"}, {"bi", "Burundi"}, {"kh", "Cambodia"}, {"cm", "Cameroon"},
+    {"ca", "Canada"}, {"cv", "Cape Verde"}, {"cf", "Central African Republic"}, {"td", "Chad"}, {"cl", "Chile"}, {"cn", "China"}, {"co", "Colombia"},
+    {"km", "Comoros"}, {"cg", "Congo"}, {"cd", "Congo (DR)"}, {"cr", "Costa Rica"}, {"hr", "Croatia"}, {"cu", "Cuba"}, {"cy", "Cyprus"}, {"cz", "Czechia"},
+    {"dk", "Denmark"}, {"dj", "Djibouti"}, {"do", "Dominican Republic"}, {"ec", "Ecuador"}, {"eg", "Egypt"}, {"sv", "El Salvador"}, {"gq", "Equatorial Guinea"},
+    {"er", "Eritrea"}, {"ee", "Estonia"}, {"sz", "Eswatini"}, {"et", "Ethiopia"}, {"fj", "Fiji"}, {"fi", "Finland"}, {"fr", "France"}, {"gf", "French Guiana"},
+    {"pf", "French Polynesia"}, {"ga", "Gabon"}, {"gm", "Gambia"}, {"ge", "Georgia"}, {"de", "Germany"}, {"gh", "Ghana"}, {"gi", "Gibraltar"}, {"gr", "Greece"},
+    {"gl", "Greenland"}, {"gu", "Guam"}, {"gt", "Guatemala"}, {"gn", "Guinea"}, {"gw", "Guinea-Bissau"}, {"gy", "Guyana"}, {"ht", "Haiti"}, {"hn", "Honduras"},
+    {"hk", "Hong Kong"}, {"hu", "Hungary"}, {"is", "Iceland"}, {"in", "India"}, {"id", "Indonesia"}, {"ir", "Iran"}, {"iq", "Iraq"}, {"ie", "Ireland"},
+    {"il", "Israel"}, {"it", "Italy"}, {"ci", "Ivory Coast"}, {"jm", "Jamaica"}, {"jp", "Japan"}, {"jo", "Jordan"}, {"kz", "Kazakhstan"}, {"ke", "Kenya"},
+    {"ki", "Kiribati"}, {"kw", "Kuwait"}, {"kg", "Kyrgyzstan"}, {"la", "Laos"}, {"lv", "Latvia"}, {"lb", "Lebanon"}, {"ls", "Lesotho"}, {"lr", "Liberia"},
+    {"ly", "Libya"}, {"li", "Liechtenstein"}, {"lt", "Lithuania"}, {"lu", "Luxembourg"}, {"mo", "Macao"}, {"mg", "Madagascar"}, {"mw", "Malawi"}, {"my", "Malaysia"},
+    {"mv", "Maldives"}, {"ml", "Mali"}, {"mt", "Malta"}, {"mh", "Marshall Islands"}, {"mr", "Mauritania"}, {"mu", "Mauritius"}, {"mx", "Mexico"},
+    {"fm", "Micronesia"}, {"md", "Moldova"}, {"mc", "Monaco"}, {"mn", "Mongolia"}, {"me", "Montenegro"}, {"ma", "Morocco"}, {"mz", "Mozambique"}, {"mm", "Myanmar"},
+    {"na", "Namibia"}, {"nr", "Nauru"}, {"np", "Nepal"}, {"nl", "Netherlands"}, {"nc", "New Caledonia"}, {"nz", "New Zealand"}, {"ni", "Nicaragua"}, {"ne", "Niger"},
+    {"ng", "Nigeria"}, {"kp", "North Korea"}, {"mk", "North Macedonia"}, {"mp", "Northern Mariana Islands"}, {"no", "Norway"}, {"om", "Oman"}, {"pk", "Pakistan"},
+    {"pw", "Palau"}, {"ps", "Palestine"}, {"pa", "Panama"}, {"pg", "Papua New Guinea"}, {"py", "Paraguay"}, {"pe", "Peru"}, {"ph", "Philippines"}, {"pl", "Poland"},
+    {"pt", "Portugal"}, {"pr", "Puerto Rico"}, {"qa", "Qatar"}, {"ro", "Romania"}, {"ru", "Russia"}, {"rw", "Rwanda"}, {"ws", "Samoa"}, {"sm", "San Marino"},
+    {"st", "Sao Tome and Principe"}, {"sa", "Saudi Arabia"}, {"sn", "Senegal"}, {"rs", "Serbia"}, {"sc", "Seychelles"}, {"sl", "Sierra Leone"}, {"sg", "Singapore"},
+    {"sk", "Slovakia"}, {"si", "Slovenia"}, {"sb", "Solomon Islands"}, {"so", "Somalia"}, {"za", "South Africa"}, {"kr", "South Korea"}, {"ss", "South Sudan"},
+    {"es", "Spain"}, {"lk", "Sri Lanka"}, {"sd", "Sudan"}, {"sr", "Suriname"}, {"se", "Sweden"}, {"ch", "Switzerland"}, {"sy", "Syria"}, {"tw", "Taiwan"},
+    {"tj", "Tajikistan"}, {"tz", "Tanzania"}, {"th", "Thailand"}, {"tl", "Timor-Leste"}, {"tg", "Togo"}, {"to", "Tonga"}, {"tt", "Trinidad and Tobago"},
+    {"tn", "Tunisia"}, {"tr", "Turkey"}, {"tm", "Turkmenistan"}, {"tv", "Tuvalu"}, {"ug", "Uganda"}, {"ua", "Ukraine"}, {"ae", "United Arab Emirates"},
+    {"gb", "United Kingdom"}, {"us", "United States"}, {"uy", "Uruguay"}, {"uz", "Uzbekistan"}, {"vu", "Vanuatu"}, {"va", "Vatican City"}, {"ve", "Venezuela"},
+    {"vn", "Vietnam"}, {"ye", "Yemen"}, {"zm", "Zambia"}, {"zw", "Zimbabwe"},
+};
+// The value of the row is the code itself, (first letter) * 26 + (second letter) + 1, so a longer list never changes what a saved preset means
+D country(const char* key, const char* label, const char* help) {
+    std::vector<const char*> names = {"not given"};
+    std::vector<double> values = {0};
+    for (const CountryRow& c : kCountries) { names.push_back(c.name); values.push_back((c.code[0] - 'a') * 26 + (c.code[1] - 'a') + 1); }
+    return pick(key, label, help, 0, std::move(names), 0, std::move(values));
+}
 D text(const char* key, const char* label, const char* help, TxPField f) {
     D d; d.key = key; d.label = label; d.help = help; d.type = TxPType::Text; d.field = f; d.group = TxPGroup::Payload; d.level = TxPLevel::Simple;
     return d;
@@ -82,6 +120,7 @@ D G(D d, TxPGroup g) { d.group = g; return d; }
 D S(D d) { d.level = TxPLevel::Simple; return d; }
 D A(D d, TxPGroup g) { d.level = TxPLevel::Advanced; d.group = g; return d; }
 D FLD(D d, TxPField f) { d.field = f; return d; }
+D ML(D d) { d.multiline = true; return d; }
 D SET(D d, void (*f)(TxRequest&, double)) { d.set = f; return d; }
 D W(D d, const char* when) { d.when = when; return d; }
 D META(D d, const char* why) { d.meta = why; return d; }
@@ -92,6 +131,27 @@ D AUD(D d) { d.needsAudio = true; return d; }
 D HID(D d) { d.hidden = true; return d; }
 
 void add(std::vector<D>& v, std::initializer_list<D> l) { v.insert(v.end(), l.begin(), l.end()); }
+
+// What broadcast television carries besides the picture and the first sound: the rows of the analog TV transmitter and of amateur AM-TV (`when`: the row that shows them; null: always)
+void tvServiceRows(std::vector<D>& v, const char* when) {
+    auto w = [when](D d) { return when ? W(d, when) : d; };
+    add(v, {
+        w(S(G(pick("atv.stereo", "Stereo and second language", "A second sound channel beside the normal sound, from the two channels of the file or the microphone. A2 and NICAM are for the 625-line systems (A2: B/G and D/K; NICAM: B/G, I, D/K and L), BTSC, EIAJ and the Korean A2 for system M. A system that never had the chosen one is sent in mono.", 0,
+                   {"mono", "A2 stereo", "A2 two languages", "A2 pilot only (mono)", "NICAM stereo", "NICAM two languages", "BTSC stereo (NTSC)", "BTSC second programme (SAP)", "EIAJ stereo (Japan)", "EIAJ two languages (Japan)",
+                    "A2 stereo (Korea)", "A2 two languages (Korea)", "A2 stereo, D/K1", "A2 stereo, D/K3"}), TxPGroup::Payload))),
+        w(S(G(flag("atv.textOn", "Teletext or captions", "Sends the text below as teletext from page 100 on (625 lines) or as closed captions (525 lines).", false), TxPGroup::Payload))),
+        W(text("atv.text", "Text", "The text of the teletext pages or the captions. Empty: a test page.", TxPField::Text), "atv.textOn>0"),
+        w(G(flag("atv.station", "Station name and clock", "Sends the name on the card and the time in the blanking lines, as real stations do: teletext packet 8/30 and VPS for video recorders (625 lines), or the extended data service (525 lines).", false), TxPGroup::Payload)),
+        W(A(TV(hexr("atv.cni", "VPS station code", "The number a video recorder knows the station by, 000 to FFF. EEE is not given to any station.", 0xEEE, 0, 0xFFF, "%03X"), 0x123), TxPGroup::Payload), "atv.station>0"),
+        w(A(flag("atv.vitc", "Time code (VITC)", "Sends the time of day with the frame number on two blanking lines of each field, as studio recorders do.", false), TxPGroup::Payload)),
+        w(A(pick("atv.copy", "Copy protection flag", "What a recorder is told: in the wide screen signalling (625 lines) or in CGMS-A (525 lines). It is only a flag; the picture is not changed.", 0, {"not sent", "copying free", "no more copies", "one copy", "never copy"}), TxPGroup::Payload)),
+        w(A(flag("atv.vits", "Test lines", "Sends a white bar and a multiburst on blanking lines 17 and 18 of both fields, for measuring a receiver or a link.", false), TxPGroup::Payload)),
+        w(A(TV(num("atv.sndDev", "Sound deviation", "The peak swing of the FM sound. 0 is the usual one for the system: 50 kHz, or 25 kHz in M and N.", "kHz", 0, 0, 100, "%.0f"), 40), TxPGroup::Modulation)),
+        w(A(TV(num("atv.sndDb", "Sound level", "The sound carrier against the picture's peak. 0 is the usual one for the system (-13 dB, or -10 dB in I, M and N).", "dB", 0, -40, 0, "%.0f"), -20), TxPGroup::Modulation)),
+        w(A(flag("atv.nyquist", "Nyquist slope in the transmitter", "Sends the picture with the receiver's sloped filter already applied, as simple modulators with a SAW filter do. Off is right for ordinary receivers.", false), TxPGroup::Modulation)),
+        w(A(flag("atv.noGd", "No colour delay correction", "Leaves out the 170 ns by which stations send the colour early, to make up for the receiver's filter.", false), TxPGroup::Modulation)),
+    });
+}
 
 const char* const kSideband[] = {"Upper sideband (USB)", "Lower sideband (LSB)"};
 
@@ -533,7 +593,9 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
                 W(S(G(TV(intr("hamtv.nbLines", "Lines", "Lines in a picture; 32 is the usual narrow band TV. Twice the lines need four times the width. The receiver must be set to the same.", "", 32, 24, 1000), 60), TxPGroup::Payload)), "hamtv.signal>1"),
                 W(S(G(TV(num("hamtv.nbFps", "Pictures a second", "12.5 is usual. Fewer pictures need less width, and movement becomes jerky. The receiver must be set to the same.", "", 12.5, 1, 30, "%.1f"), 5), TxPGroup::Payload)), "hamtv.signal>1"),
                 W(S(G(pick("hamtv.nbScan", "Scan", "Down: the lines run top to bottom, side by side, as mechanical television. Across: left to right at 4:3, as television. The receiver must be set to the same.", 0, {"Down (NBTV)", "Across (TV)"}), TxPGroup::Payload)), "hamtv.signal>1"),
-                W(S(G(pick("hamtv.nbPicture", "Picture", "The test picture sent when no camera or video file is chosen. The test card is the one analog TV sends (with the moving box, the frame strip and the clock); it needs about 100 lines or more to be read.", 0, {"Bars and grey band", "Grey bars", "Grey ramp", "Chessboard", "Ramp across", "Test card (as analog TV)"}), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(S(G(pick("hamtv.nbPicture", "Picture", "The test picture sent when no camera or video file is chosen. The test card is the one analog TV sends (with the moving box, the frame strip and the clock); it needs about 100 lines or more to be read.", 0, {"Bars and grey band", "Bars", "Grey ramp", "Chessboard", "Ramp across", "Test card (as analog TV)"}), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(S(G(flag("hamtv.nbColour", "Colour", "Sends the picture in colour, on AM, FM, USB, LSB and VSB alike: the colour follows the brightness inside every line. It takes 1.7 times the width. OnAir SDR from 5.6 on shows it by itself; other receivers show a squeezed grey picture.", false), TxPGroup::Payload)), "hamtv.signal>1"),
+                W(META(S(G(pick("hamtv.nbFit", "Camera or file shape", "What happens to a camera or video file of another shape, such as 16:9. Fill: the sides are cut off. Black bars: the whole picture, with bars. Squeeze: the whole picture, pressed into the shape of the frame.", 0, {"Fill (cut the sides)", "Black bars (letterbox)", "Squeeze to fit"}), TxPGroup::Payload)), "only with a camera or a video file (tests/atv/test_atv_raster.cpp)"), "hamtv.signal>1"),
                 W(G(flag("hamtv.nbText", "Callsign on the picture", "Writes your callsign (or the station name) in white on a black band near the bottom of the picture. Needs about 60 lines or more to be read.", true), TxPGroup::Payload), "hamtv.signal>1"),
                 W(S(G(TV(pick("hamtv.nbSound", "Sound carrier", "The sound on a carrier of its own beside the picture, in wide FM or AM, as a second transmitter would send it (the Sound row above picks what it plays). Listen with a second receiver set to WFM or AM on its frequency.", 0, {"none", "WFM", "AM"}), 1), TxPGroup::Payload)), "hamtv.signal>1"),
                 W(A(TV(num("hamtv.nbSndKhz", "Sound carrier offset", "Where the sound carrier sits from the picture carrier. 0 puts it just above the picture; a negative offset puts it below.", "kHz", 0, -5000, 5000, "%.1f"), 40), TxPGroup::Modulation), "hamtv.nbSound>0"),
@@ -547,9 +609,10 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
                 W(A(num("hamtv.devMhz", "Video deviation", "FM-ATV: the swing from the sync tip to white.", "MHz", 7, 1, 14, "%.1f"), TxPGroup::Modulation), "hamtv.signal=0"),
                 W(A(pick("hamtv.soundMhz", "Sound subcarrier", "FM-ATV: where the sound sits above the picture. The receiver must be set to the same.", 0, {"6.5 MHz", "6.0 MHz", "5.5 MHz", "4.5 MHz (NTSC)", "none"}, 0, {6.5, 6.0, 5.5, 4.5, 0}), TxPGroup::Modulation), "hamtv.signal=0"),
                 W(A(flag("hamtv.emph", "Video pre-emphasis", "FM-ATV: the CCIR 405 curve satellite and most 23 cm receivers expect. Turn it off for FPV receivers.", true), TxPGroup::Modulation), "hamtv.signal=0"),
-                W(A(TV(pick("atv.aspect", "Picture format", "How the picture is fitted into the frame. Auto: 16:9 for a wide camera or file, else 4:3.", 0, {"Auto", "4:3", "16:9"}), 2), TxPGroup::Modulation), "hamtv.signal<2"),
+                W(A(TV(pick("atv.aspect", "Picture format", "How the picture is fitted into the frame. Auto: 16:9 for a wide camera or file, else 4:3. Two more fill a 4:3 picture without bars. PALplus (625 lines, PAL): a letterbox on 4:3 sets, the full 16:9 picture on PALplus ones.", 0, {"Auto", "4:3", "16:9", "4:3, sides cut off", "4:3, squeezed", "16:9 PALplus"}), 2), TxPGroup::Modulation), "hamtv.signal<2"),
                 A(SET(pick("atv.pattern", "Test picture", "What the test card source draws.", 0, {"test card", "colour bars", "grey ramp"}), [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
             });
+            tvServiceRows(v, "hamtv.signal=1");
             for (auto& d : v) if (!d.custom) d.probeSec = 0.03;
             break;
         }
@@ -557,13 +620,17 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             custom("atv.picture", "Picture source", "The test card, a video file or a camera / capture card.", TxPField::File),
             text("atv.ident", "Ident on the card", "The station name drawn on the test card (empty: ONAIR TEST).", TxPField::Name),
             custom("atv.sound", "Sound carrier", "A tone, a melody, an unmodulated carrier, none, the microphone or a file."),
-            A(SET(pick("atv.system", "System", "The line standard and the channel: B/G, I, D/K, M (NTSC) ...", 0, {"B/G", "B (7 MHz)", "I", "D/K", "M (NTSC)", "N", "A (405)", "C", "E (819)", "H", "K'", "L", "L'", "FM-ATV (23 cm, 625 lines)"}),
-                  [](TxRequest& r, double x) { r.synth.modeOpt[0] = x >= 13 ? 15 : (int)x; }), TxPGroup::Modulation),   // the last entry is FM-ATV (system option 15; 13 and 14 are NBTV)
+            A(SET(pick("atv.system", "System", "The line standard and the channel: B/G, I, D/K, M (NTSC) ...", 0, {"B/G", "B (7 MHz)", "I", "D/K", "M (NTSC)", "N", "A (405)", "C", "E (819)", "H", "K'", "L", "L'", "FM-ATV (23 cm, 625 lines)",
+                       "525 lines, PAL-60 / NTSC 4.43", "441 lines, Germany", "441 lines, France", "455 lines, France", "375 lines, Germany", "441 lines, USA", "343 lines, USA", "343 lines, Moscow", "567 lines, Philips"}),
+                  [](TxRequest& r, double x) { r.synth.modeOpt[0] = x >= 13 ? 2 + (int)x : (int)x; }), TxPGroup::Modulation),   // from FM-ATV on: system options 15 .. (13 and 14 are NBTV)
             A(SET(TV(pick("atv.colour", "Colour", "The colour system; usual for the system is PAL, or NTSC for M.", 0, {"usual for the system", "PAL", "NTSC", "SECAM", "monochrome"}), 2),
                   [](TxRequest& r, double x) { r.synth.modeOpt[1] = (int)x; }), TxPGroup::Modulation),
-            A(TV(pick("atv.aspect", "Picture format", "How the picture is fitted into the frame. 4:3: a wider picture gets bars above and below. 16:9: the anamorphic frame of 16:9 receivers and transceivers such as the Icom IC-905 (a 4:3 picture gets bars at the sides); the wide screen signalling (625 lines, line 23) says which. Auto: 16:9 for a wide camera or file, else 4:3.", 0, {"Auto", "4:3", "16:9"}), 2), TxPGroup::Modulation),
+            A(TV(pick("atv.aspect", "Picture format", "How the picture is fitted into the frame. 4:3: a wider picture gets bars above and below. 16:9: the anamorphic frame of 16:9 receivers and transceivers such as the Icom IC-905 (a 4:3 picture gets bars at the sides); the wide screen signalling (625 lines, line 23) says which. Auto: 16:9 for a wide camera or file, else 4:3. Two more fill a 4:3 picture without bars. PALplus (625 lines, PAL): a letterbox on 4:3 sets, the full 16:9 picture on PALplus ones.", 0, {"Auto", "4:3", "16:9", "4:3, sides cut off", "4:3, squeezed", "16:9 PALplus"}), 2), TxPGroup::Modulation),
             A(SET(pick("atv.pattern", "Test picture", "What the test card source draws.", 0, {"test card", "colour bars", "grey ramp"}), [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
+            W(A(pick("atv.setup", "Black level", "NTSC sends black a little above the blanking level (7.5 IRE); Japan sends both at the same level.", 0, {"7.5 IRE (America)", "0 IRE (Japan)"}), TxPGroup::Modulation), "atv.system=4"),
+            W(A(pick("atv.secam", "SECAM line identification", "How the receiver tells the two colour lines apart: by the subcarrier before the picture of each line, by nine lines in the field blanking, or both.", 0, {"lines and fields", "lines only", "fields only"}), TxPGroup::Modulation), "atv.colour=3"),
         });
+        tvServiceRows(v, nullptr);
         for (auto& d : v) if (!d.custom) d.probeSec = 0.03;
         break;
     case TxPayloadKind::BroadcastAudio:
@@ -571,7 +638,7 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
         else if (id == "drm") {   // a full DRM transmitter: live sound (our own AAC-LC encoder), the whole channel coding, the SDC, a slide show
             add(v, {
                 TT(text("drm.label", "Station label", "The station label in the SDC (up to 16 characters).", TxPField::Name), "ONAIR DRM"),
-                text("drm.text", "Text message", "The text message the receiver shows.", TxPField::Text),
+                text("drm.text", "Text message", "The text message the receiver shows. Several messages, with | between them, take turns.", TxPField::Text),
             });
             audioSource(v);
             D width = SET(pick("drm.width", "Bandwidth", "The channel the signal fills: 9 or 10 kHz are the usual short wave channels, 18 or 20 kHz double ones. DRM+ (mode E) is always 100 kHz.", 3,
@@ -589,21 +656,56 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
                       [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
                 A(SET(pick("drm.prot", "Protection", "The error correction of the data carriers. Usual: level 1 (64-QAM) or 0 (16-QAM). Level 0 is the most robust, level 3 carries the most; 16-QAM has levels 0 and 1 only.", 0,
                            {"usual", "level 0 (most robust)", "level 1", "level 2", "level 3 (most data)"}), [](TxRequest& r, double x) { r.synth.modeOpt[3] = (int)x; }), TxPGroup::Modulation),
+                A(W(TV(pick("drm.uep", "Protection of the sound's main part", "Sends the start of every sound frame with its own, stronger protection, so the sound breaks up later when the signal gets weak (unequal error protection). Pick a lower level than the one above; it costs some bit rate.", 0,
+                       {"same as the rest", "level 0 (most robust)", "level 1", "level 2"}), 1), "drm.mode<4"), TxPGroup::Modulation),
+                A(pick("drm.sdcq", "Modulation of the service data", "The SDC: label, text settings and service list. The second choice is more robust and carries half as much, so names come more slowly.", 0, {"16-QAM (DRM+: 4-QAM)", "4-QAM (DRM+: 4-QAM, stronger code)"}), TxPGroup::Modulation),
                 A(SET(pick("drm.interleave", "Time interleaving", "Long (2 s) rides through the fades of short wave; short (400 ms) starts faster at the receiver.", 0, {"long (2 s)", "short (400 ms)"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[4] = (int)x; }), TxPGroup::Modulation),
                 META(S(pick("drm.codec", "Audio coding", "AAC: OnAir's own encoder, nothing to install. xHE-AAC: much better sound at the same bit rate, coded by exhale, which you get once with the button below (it is not part of OnAir). xHE-AAC needs about 19 kbit/s: a 10 kHz channel with 64-QAM, or wider.", 0,
                        {"AAC (built in)", "xHE-AAC (exhale)"})), "only with the user-installed exhale encoder and sound from the microphone or a file (tests/drm/test_drm_xhe_enc.cpp)"),
                 W(custom("drm.xhe", "xHE-AAC encoder", "Whether exhale was found, and the button to get it."), "drm.codec>0"),
+                A(W(pick("drm.stereo", "AAC channels", "Stereo needs more bits: use it from 18 kHz of bandwidth on, or in DRM+.", 0, {"mono", "stereo"}), "drm.codec<1"), TxPGroup::Audio),
                 META(A(W(pick("drm.xhech", "xHE-AAC channels", "Auto: stereo when the channel has room for it (about 50 kbit/s), else mono.", 0, {"auto", "mono", "stereo"}), "drm.codec>0"), TxPGroup::Audio), "only with the user-installed exhale encoder (tests/drm/test_drm_xhe_enc.cpp)"),
                 A(pick("drm.rate", "Audio sampling rate", "24 kHz sounds better; 12 kHz needs fewer bits (narrow channels, strong protection). DRM+ always uses 24 kHz.", 0, {"24 kHz", "12 kHz"}), TxPGroup::Audio),
                 A(SET(pick("drm.sound", "Test sound", "What is sent when the audio input is the test tone.", 0, {"melody", "1 kHz tone", "silence"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[5] = (int)x; }), TxPGroup::Audio),
+                A(W(FLD(num("audio.tone", "Test tone", "The pitch of the test tone.", "Hz", 1000, 50, 10000, "%.0f"), TxPField::ToneHz), "drm.sound=1"), TxPGroup::Audio),
+                A(W(num("drm.toneDb", "Test tone level", "The peak of the test tone against full scale.", "dB", -6, -60, 0, "%.0f"), "drm.sound=1"), TxPGroup::Audio),
                 A(hexr("drm.sid", "Service ID", "The 24 bit service identifier: receivers keep the station under it. Use your own, not a broadcaster's.", 0xE12345, 1, 0xFFFFFF, "%06X"), TxPGroup::Payload),
                 A(pick("drm.lang", "Language", "The language of the programme (SDC).", 5, {"none", "Arabic", "Bengali", "Chinese", "Dutch", "English", "French", "German", "Hindi", "Japanese", "Javanese", "Korean", "Portuguese", "Russian", "Spanish", "other"}), TxPGroup::Payload),
                 A(pick("drm.ptype", "Programme type", "What the station carries (SDC), like the RDS programme type.", 10,
                        {"none", "news", "current affairs", "information", "sport", "education", "drama", "culture", "science", "varied", "pop music", "rock music", "easy listening", "light classical", "serious classical", "other music"}), TxPGroup::Payload),
-                A(META(FLD(file("drm.slides", "Slide show picture", "A JPEG or PNG of at most 50 kB, sent again and again as a MOT slide show next to the sound (modes A to D). Empty: no slide show."), TxPField::Path),
-                       "a file of the test machine; tests/drm/test_drm_txlive.cpp sends one"), TxPGroup::Payload),
+                PROBE(TV(A(country("drm.country", "Country", "The country of the station (SDC)."), TxPGroup::Payload), 5), 3),
+                PROBE(A(flag("drm.time", "Date and time", "Sends the date and time (UTC) of this computer.", true), TxPGroup::Payload), 3),
+                A(flag("drm.textOn", "Send the text message", "Off: no text message, 80 bit/s more for the sound.", true), TxPGroup::Payload),
+                PROBE(A(num("drm.af1", "Other frequency 1", "Another frequency of the same programme: a receiver can change to it by itself. 0: none.", "kHz", 0, 0, 300000, "%.0f"), TxPGroup::Payload), 3),
+                PROBE(A(W(num("drm.af2", "Other frequency 2", "Another frequency of the same programme. 0: none.", "kHz", 0, 0, 300000, "%.0f"), "drm.af1>0"), TxPGroup::Payload), 3),
+                PROBE(A(W(num("drm.af3", "Other frequency 3", "Another frequency of the same programme. 0: none.", "kHz", 0, 0, 300000, "%.0f"), "drm.af2>0"), TxPGroup::Payload), 3),
+                A(META(FLD(file("drm.slides", "Slide show or website", "A JPEG or PNG picture (at most 50 kB) or a folder of them: a slide show next to the sound. The index.html of a website, or its folder: a broadcast website. Empty: neither."), TxPField::Path),
+                       "a file of the test machine; tests/drm/test_drm_txdata.cpp sends them"), TxPGroup::Payload),
+                A(META(FLD(file("drm.news", "News pages (Journaline)", "A text file. The first line is the name of the service; a line that starts with # is the title of a page, the lines below it are its text. Empty: no news pages."), TxPField::Logo),
+                       "a file of the test machine; tests/drm/test_drm_txdata.cpp sends one"), TxPGroup::Payload),
+                A(META(text("drm.dataName", "Name of the data services", "Up to 16 characters. Empty: the station label.", TxPField::Network), "only with a slide show, a website or news pages (tests/drm/test_drm_txdata.cpp)"), TxPGroup::Payload),
+                A(META(pick("drm.dataRate", "Slide show or website: speed", "What the pictures or pages take from the channel, in bit/s (DRM+: four times as much). A 20 kB picture takes 45 s at 3600.", 2, {"900", "1800", "3600", "7200", "10800"}, 0, {1, 2, 4, 8, 12}),
+                       "only with a slide show or a website (tests/drm/test_drm_txdata.cpp)"), TxPGroup::Payload),
+                A(META(pick("drm.newsRate", "News pages: speed", "What the news pages take from the channel, in bit/s (DRM+: four times as much).", 1, {"900", "1800", "3600", "7200"}, 0, {1, 2, 4, 8}),
+                       "only with news pages (tests/drm/test_drm_txdata.cpp)"), TxPGroup::Payload),
+                A(flag("drm.st2", "Second station", "A second station with its own name and sound in the same signal. The two share the bits for sound, so use a wide channel (18 or 20 kHz, or DRM+).", false), TxPGroup::Payload),
+                PROBE(TT(A(W(text("drm.st2name", "Second station: name", "Up to 16 characters. Empty: the name of the first station and a 2.", TxPField::KeyedText), "drm.st2=1"), TxPGroup::Payload), "SECOND"), 6),
+                A(W(META(FLD(file("drm.st2file", "Second station: sound file", "A WAV, MP3 or other sound file. It plays over and over (its first 10 minutes). Empty: the test melody."), TxPField::KeyedText),
+                         "a file of the test machine; tests/drm/test_drm_txservices.cpp sends one"), "drm.st2=1"), TxPGroup::Payload),
+                A(W(intr("drm.st2share", "Second station: share of the sound", "How much of the bits for sound the second station gets. The first station has the rest.", "%", 50, 10, 90), "drm.st2=1"), TxPGroup::Payload),
+                A(W(hexr("drm.st2sid", "Second station: ID", "The 24 bit service identifier of the second station. It must not be the ID of the first station or one of the three after it: the data services use those.", 0xE12340, 1, 0xFFFFFF, "%06X"), "drm.st2=1"), TxPGroup::Payload),
+                A(W(pick("drm.st2stereo", "Second station: channels", "Stereo needs more bits.", 0, {"mono", "stereo"}), "drm.st2=1"), TxPGroup::Payload),
+                META(A(flag("drm.more", "More data services", "A programme guide, TPEG traffic data and a second slide show or website. A signal has room for three data services, or two beside a second station.", false), TxPGroup::Payload),
+                     "only shows the rows below"),
+                TT(A(W(ML(text("drm.guide", "Programme guide", "One programme on each line: start (UTC), length in minutes, title, and after a | what it is about. Example: 20:00 60 Evening news | The day in the world. A line with a date (2026-12-24) sets the day of the lines below it; without one it is today.", TxPField::KeyedText)), "drm.more=1"), TxPGroup::Payload), "20:00 60 Evening news"),
+                A(W(META(FLD(file("drm.tpeg", "TPEG file", "A file of TPEG traffic data (at most 1 MB). It is sent over and over. Empty: no TPEG."), TxPField::KeyedText),
+                         "a file of the test machine; tests/drm/test_drm_txservices.cpp sends one"), "drm.more=1"), TxPGroup::Payload),
+                A(W(META(FLD(file("drm.slides2", "Second slide show or website", "A picture, a folder of pictures or a website, sent beside the first one. Empty: none."), TxPField::KeyedText),
+                         "a file of the test machine; tests/drm/test_drm_txservices.cpp sends one"), "drm.more=1"), TxPGroup::Payload),
+                A(W(META(pick("drm.moreRate", "Guide, TPEG, second slide show: speed", "What each of them takes from the channel, in bit/s (DRM+: four times as much).", 1, {"900", "1800", "3600", "7200"}, 0, {1, 2, 4, 8}),
+                         "only with one of the three services above (tests/drm/test_drm_txservices.cpp)"), "drm.more=1"), TxPGroup::Payload),
             });
         }
         else if (id == "cquam") {   // AM stereo: C-QUAM of the microphone or a file, or plain AM
@@ -973,8 +1075,8 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             META(S(G(pick("lora.payloadFormat", "Payload format", "Enter the frame payload as text or hexadecimal bytes.", 0,
                           {"Text", "HEX"}), TxPGroup::Payload)), "both formats can represent the same payload bytes"),
             W(text("loraraw.text", "Payload", "The bytes of one LoRa frame as text.", TxPField::Text), "lora.payloadFormat=0"),
-            W(text("loraraw.hex", "HEX Payload", "Up to 255 bytes as pairs of hex digits, for example 00 41 FF. Spaces and colons are optional.",
-                   TxPField::LoraHex), "lora.payloadFormat=1"),
+            W(ML(text("loraraw.hex", "HEX Payload", "Up to 255 bytes as pairs of hex digits, for example 00 41 FF. Spaces and colons are optional.",
+                   TxPField::LoraHex)), "lora.payloadFormat=1"),
             A(intr("lora.sf", "Spreading factor", "SF5 to SF12. Each step doubles the symbol duration.", "", 7, 5, 12), TxPGroup::Modulation),
             A(pick("lora.bwIdx", "Bandwidth", "The LoRa bandwidth.", 1, std::move(bandwidths)), TxPGroup::Modulation),
             A(pick("lora.cr", "Coding rate", "The forward error correction: 4/5 is the least, 4/8 the most.", 0, {"4/5", "4/6", "4/7", "4/8"}, 5), TxPGroup::Modulation),
@@ -1093,9 +1195,16 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             add(v, {
                 A(SET(pick("fpv.system", "System", "The video standard: PAL 625 lines or NTSC 525 lines.", 0, {"PAL", "NTSC"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x; }), TxPGroup::Modulation),
-                A(SET(pick("fpv.picture", "Picture", "What the video shows: a test card with a clock, or colour bars.", 0, {"Test card", "Colour bars"}),
+                custom("atv.picture", "Picture source", "The test card, a video file or a camera / capture card.", TxPField::File),
+                text("atv.ident", "Name on the card", "Your callsign or name, drawn on the test card (empty: ONAIR TEST).", TxPField::Name),
+            });
+            audioSource(v);
+            add(v, {
+                A(TV(pick("fpv.aspect", "Picture format", "How a camera or file of another shape is put into the frame. Auto: 16:9 for a wide picture, else 4:3. The last two fill a 4:3 picture without bars.", 0,
+                       {"Auto", "4:3", "16:9", "4:3, sides cut off", "4:3, squeezed"}), 2), TxPGroup::Modulation),
+                A(SET(pick("fpv.picture", "Test picture", "What the test card source draws: a test card with a clock, or colour bars.", 0, {"Test card", "Colour bars"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[1] = (int)x; }), TxPGroup::Modulation),
-                A(SET(pick("fpv.sound", "Sound subcarrier", "The sound carrier added to the video, as FPV and 1.2 / 5.8 GHz links carry it (FM, a 1 kHz tone).", 0, {"6.5 MHz", "6.0 MHz", "None"}),
+                A(SET(pick("fpv.sound", "Sound subcarrier", "The sound carrier added to the video, as FPV and 1.2 / 5.8 GHz links carry it (FM). It carries the audio input.", 0, {"6.5 MHz", "6.0 MHz", "None"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
                 A(SET(num("fpv.devMhz", "Deviation", "How far the video swings the frequency, sync tip to white is plus and minus this. Analog FPV transmitters use about 8 MHz.", "MHz", 8, 1, 20, "%.1f"),
                       [](TxRequest& r, double x) { r.synth.modeVal[1] = x; }), TxPGroup::Modulation),
@@ -1107,12 +1216,29 @@ std::vector<D> build(const TxModeSpec& m, const TxParamCtx& c) {
             add(v, {
                 A(SET(pick("mac.variant", "System", "D2-MAC (the duobinary sound and data burst at 10.125 Mbit/s) or D-MAC (20.25 Mbit/s).", 0, {"D2-MAC", "D-MAC"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[0] = (int)x; r.synth.modeOpt[1] = 0; }), TxPGroup::Modulation),
-                A(SET(pick("mac.aspect", "Aspect", "The picture shape signalled in line 625.", 0, {"4:3", "16:9"}),
-                      [](TxRequest& r, double x) { r.synth.modeOpt[2] = (int)x; }), TxPGroup::Modulation),
-                A(SET(pick("mac.picture", "Picture", "What the vision shows.", 0, {"Test card", "Colour bars", "Grey ramp"}),
+                custom("atv.picture", "Picture source", "The test card, a video file or a camera / capture card.", TxPField::File),
+                TT(text("mac.name", "Channel name", "The name receivers show (up to 32 characters).", TxPField::Name), "MY CHANNEL"),
+                TT(text("mac.network", "Network name", "The name of the network or satellite in the service identification.", TxPField::Network), "MY NETWORK"),
+            });
+            audioSource(v);
+            add(v, {
+                S(G(pick("mac.stereo", "Sound", "One channel or two. A receiver plays either by itself.", 0, {"Mono", "Stereo"}), TxPGroup::Payload)),
+                S(G(flag("mac.textOn", "Teletext", "Sends the text below as teletext from page 100 on, or a test page when it is empty.", false), TxPGroup::Payload)),
+                W(TT(text("mac.text", "Teletext pages", "The text of the pages, 22 lines of 39 characters each.", TxPField::Text), "Hello from OnAir"), "mac.textOn=1"),
+                S(G(flag("mac.clock", "Clock", "Sends this computer's date and time in line 625, as stations do.", false), TxPGroup::Payload)),
+                A(SET(TV(pick("mac.aspect", "Picture format", "The picture shape signalled in line 625. Auto: 16:9 for a wide camera or file, else 4:3. A picture of another shape gets bars.", 0, {"Auto", "4:3", "16:9"}), 2),
+                      [](TxRequest& r, double x) { r.synth.modeOpt[2] = x > 1.5; r.opt["mac.aspect"] = x; }), TxPGroup::Modulation),
+                A(SET(pick("mac.picture", "Test picture", "What the test card source draws.", 0, {"Test card", "Colour bars", "Grey ramp"}),
                       [](TxRequest& r, double x) { r.synth.modeOpt[3] = (int)x; }), TxPGroup::Modulation),
-                A(SET(num("mac.toneHz", "Sound tone", "The tone in the 32 kHz sound channel.", "Hz", 1000, 100, 10000, "%.0f"),
+                A(SET(num("mac.toneHz", "Sound tone", "The test tone, when it is the audio input.", "Hz", 1000, 100, 10000, "%.0f"),
                       [](TxRequest& r, double x) { r.synth.modeVal[0] = x; }), TxPGroup::Modulation),
+                A(pick("mac.quality", "Sound bandwidth", "High: 32 kHz sampling, sound up to 15 kHz. Medium: 16 kHz, up to 7 kHz, for speech.", 0, {"High (15 kHz)", "Medium (7 kHz)"}), TxPGroup::Modulation),
+                A(pick("mac.coding", "Sound coding", "Companded: 14 bits pressed into 10, what most channels used. Linear: all 14 bits.", 0, {"Companded", "Linear"}), TxPGroup::Modulation),
+                A(pick("mac.protection", "Sound protection", "First level: a parity bit finds errors, which are covered up. Second level: a code corrects them, for weak signals. Stereo with linear coding and the high bandwidth always has the first level: more does not fit.",
+                       0, {"First level", "Second level"}), TxPGroup::Modulation),
+                A(pick("mac.language", "Sound language", "The language signalled for the sound.", 0,
+                       {"English", "German", "French", "Spanish", "Italian", "Dutch", "Danish", "Norwegian", "Swedish", "Finnish", "Lithuanian", "Latvian", "Estonian", "Polish", "Czech", "Hungarian", "Portuguese", "Turkish", "Not given"}, 0,
+                       {9, 8, 15, 10, 21, 29, 7, 30, 40, 39, 26, 24, 12, 32, 6, 27, 33, 41, 0}), TxPGroup::Modulation),
             });
             v.push_back(A(custom("video.rate", "Sample rate", "MAC over FM is about 27 MHz wide: run the radio at 20 Msps or more (8 Msps is the least the generator accepts, and the picture is then cut)."), TxPGroup::Output));
             break;
@@ -1177,6 +1303,11 @@ const std::vector<TxParamDef>& txParams(const TxModeSpec& m, const TxParamCtx& c
     return it->second;
 }
 
+std::string txCountryCode(int value) {
+    if (value < 1 || value > 26 * 26) return std::string();
+    return {(char)('a' + (value - 1) / 26), (char)('a' + (value - 1) % 26)};
+}
+
 const TxParamDef* txParamFind(const std::vector<TxParamDef>& rows, const std::string& key) {
     for (const auto& d : rows) if (key == d.key) return &d;
     return nullptr;
@@ -1206,6 +1337,7 @@ void txParamApply(const TxParamDef& d, double v, const std::string& txt, TxReque
         case TxPField::Name: r.name = txt; break;
         case TxPField::Logo: r.logo = txt; break;
         case TxPField::Network: r.network = txt; break;
+        case TxPField::KeyedText: if (txt.empty()) r.texts.erase(d.key); else r.texts[d.key] = txt; break;
         default: break;
         }
         return;
@@ -1293,6 +1425,10 @@ void txParamsSanitize(const TxModeSpec& m, const TxParamCtx& ctx, TxRequest& r) 
     if (!has(TxPField::Name)) r.name.clear();
     if (!has(TxPField::Logo)) r.logo.clear();
     if (!has(TxPField::Network)) r.network.clear();
+    for (auto it = r.texts.begin(); it != r.texts.end();) {
+        const TxParamDef* d = txParamFind(rows, it->first);
+        if (d && d->field == TxPField::KeyedText) ++it; else it = r.texts.erase(it);
+    }
     if (!has(TxPField::Address)) r.address = 0;
     if (!has(TxPField::Lat)) r.lat = 0;
     if (!has(TxPField::Lon)) r.lon = 0;

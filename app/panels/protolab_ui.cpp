@@ -342,12 +342,12 @@ void packetsTab(const pl::Candidate& c) {
         const size_t i = (size_t)S.selByte;
         auto at = [&](size_t k) -> uint32_t { return i + k < v.size() ? v[i + k] : 0; };
         ImGui::Text(tr("Packet %d, byte %d"), S.selPkt, S.selByte);
-        ImGui::Text("u8 %u   i8 %d   bits ", at(0), (int)(int8_t)at(0));
+        ImGui::Text(tr("u8 %u   i8 %d   bits "), at(0), (int)(int8_t)at(0));
         ImGui::SameLine(0, 0);
         char bits[10];
         for (int k = 0; k < 8; k++) bits[k] = (char)('0' + ((at(0) >> (7 - k)) & 1));
         bits[8] = 0;
-        ImGui::TextUnformatted(bits);
+        ImGui::TextUnformatted(tr(bits));
         if (i + 2 <= v.size()) ImGui::Text("u16 LE %u   u16 BE %u   i16 LE %d", at(0) | at(1) << 8, at(0) << 8 | at(1), (int)(int16_t)(at(0) | at(1) << 8));
         if (i + 4 <= v.size()) {
             const uint32_t le = at(0) | at(1) << 8 | at(2) << 16 | at(3) << 24, be = at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3);
@@ -412,7 +412,7 @@ void compareTab(const pl::Candidate& c) {
     S.cmpB = std::clamp(S.cmpB, 0, n - 1);
     const std::string d = pl::bitDiff(c.packets[(size_t)S.cmpA], c.packets[(size_t)S.cmpB]);
     ImGui::BeginChild("##pldiff", ImVec2(0, 150 * gUi), true, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::TextUnformatted(d.c_str());
+    ImGui::TextUnformatted(tr(d.c_str()));
     ImGui::EndChild();
     ImGui::TextDisabled("%s", tr("^ marks the bits that differ."));
 }
@@ -538,7 +538,7 @@ void exportTab(const pl::Candidate& c) {
     const std::string rtl = pl::rtl433Spec(c, S.name);
     ImGui::TextUnformatted(tr("rtl_433 decoder line (a starting point, not a tested decoder):"));
     ImGui::BeginChild("##plrtl", ImVec2(0, 72 * gUi), true, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::TextUnformatted(rtl.c_str());
+    ImGui::TextUnformatted(tr(rtl.c_str()));
     ImGui::EndChild();
     if (ImGui::Button(tr("Copy the rtl_433 line"))) ImGui::SetClipboardText(rtl.c_str());
     ImGui::SameLine();

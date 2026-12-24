@@ -147,6 +147,14 @@ int main() {
         CHECK(basebandFilterFor(0, 2e6, 10e6) == 0);             // Auto stays Auto
         CHECK(basebandFilterFor(1.75e6, 0, 10e6) == 1.75e6);     // no rate known for the mode: as before
     }
+    {   // a radio capped at 61.44 Msps stops there; an overclock-capable 122.88 Msps radio offers 80, 100 and 122.88 Msps too
+        DeviceInfo std61; std61.kind = DeviceInfo::Native; std61.minRateHz = 2.084e6; std61.maxRateHz = 61.44e6;
+        auto e61 = rateEntries(rateLimitsOf(std61), 0);
+        CHECK(has(e61, 61.44e6) && !has(e61, 80e6) && !has(e61, 100e6) && !has(e61, 122.88e6));
+        DeviceInfo oc122; oc122.kind = DeviceInfo::Native; oc122.minRateHz = 2.084e6; oc122.maxRateHz = 122.88e6;
+        auto e122 = rateEntries(rateLimitsOf(oc122), 0);
+        CHECK(has(e122, 61.44e6) && has(e122, 80e6) && has(e122, 100e6) && has(e122, 122.88e6));
+    }
     if (fails) { printf("%d failures\n", fails); return 1; }
     printf("rate choice ok\n");
     return 0;

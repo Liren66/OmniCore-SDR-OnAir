@@ -203,7 +203,9 @@ struct DeviceInfo {
     // The automatic gain has nothing to work on: a digital gain, and a Signal Hound, whose calibrated float samples have the reference
     // level as full scale. The loop reads a floor that far above "the ADC's noise" as wasted gain at every setting and walks the gain
     // down to its end (seen on a BB60D and an SP145). The gain slider stays in view and is the user's.
-    bool noAutoGain() const { return gainIsDigital() || (kind == Native && board == "signalhound"); }
+    // An OnAir server sends no samples: the loop here sees an empty ADC (-120 dBFS) as endless headroom and walks the server's gain
+    // up to its end (seen: 111 dB on the server's radio, and its decoder stopped). The slider's value is what goes to the server.
+    bool noAutoGain() const { return gainIsDigital() || (kind == Native && (board == "signalhound" || board == "onair-server")); }
     bool network = false;                  // reached over a network link, not USB (set where the name does not say "(network)": a Pluto found by mDNS)
     bool isNetwork() const { return network || name.find(" (network") != std::string::npos; }   // rtl_tcp, SpyServer, KiwiSDR, a Pluto by IP, ...
 };

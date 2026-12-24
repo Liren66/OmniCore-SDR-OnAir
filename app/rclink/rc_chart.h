@@ -10,7 +10,7 @@
 namespace rcui {
 
 inline void chart(const char* title, const std::vector<float>& v, float lo, float hi) {
-    ImGui::TextDisabled("%s", title);
+    ImGui::TextDisabled("%s", tr(title));
     if (v.size() < 2) { ImGui::TextDisabled("%s", tr("no data yet")); return; }
     ImGui::PushID(title);
     ImGui::PushStyleColor(ImGuiCol_PlotLines, pal::accent());

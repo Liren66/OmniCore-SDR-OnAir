@@ -396,7 +396,9 @@ bool txModeNeedsAudio(const TxModeSpec& m, const TxRequest& r) {
     if (r.analogVoice) return true;
     if (id == "qo100" && r.variant == 1) return false;
     if (id == "fm" || id == "airband" || id == "qo100") return true;
-    if (id == "atv" || (id == "hamtv" && r.o("hamtv.signal", 0) < 2)) return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "hamtv" && r.o("hamtv.signal", 0) > 1.5 && r.o("hamtv.nbSound", 0) < 0.5) return false;   // narrow band TV without its sound carrier
+    if (id == "atv" || id == "hamtv") return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "mac" || id == "fpv") return r.audioSrc == 0 || r.audioSrc == 1;
     if (id == "drm") return r.audioSrc == 0 || r.audioSrc == 1;   // live sound, coded by the DRM AAC encoder
     if (id == "hdr") return r.audioSrc == 0 || r.audioSrc == 1;
     if (id == "cquam") return r.audioSrc == 0 || r.audioSrc == 1;   // AM stereo of the microphone or a file
@@ -1126,6 +1128,7 @@ NbtvFormat txNarrowTvFormat(const TxRequest& r) {
     const bool across = r.o("hamtv.nbScan", 0) > 0.5;
     NbtvFormat f = lines == 32 && fps == 12.5 && !across ? nbtvStandard() : nbtvMechanical(lines, fps);
     if (across) { f.vertical = false; f.aspect = 4.0 / 3; }
+    f.colour = r.o("hamtv.nbColour", 0) > 0.5;
     return f;
 }
 
@@ -1161,11 +1164,7 @@ double txNarrowTvSoundOffsetHz(const TxRequest& r) {
     if (sw <= 0) return 0;
     const double k = r.o("hamtv.nbSndKhz", 0);
     if (std::fabs(k) >= 0.05) return 1e3 * k;
-    // automatic: just above the picture's upper edge, with a guard of a tenth of the picture (at least 2 kHz)
-    const double w = txNarrowTvPictureHz(r);
-    const int mod = txNarrowTvMod(r.o("hamtv.signal", 0));
-    const double upper = mod == kNbtvUsb || mod == kNbtvVsb ? w : mod == kNbtvLsb ? 0.1 * w : 0.5 * w;
-    return upper + std::max(2e3, 0.1 * w) + 0.5 * sw;
+    return nbtvSoundAutoOffsetHz(txNarrowTvPictureHz(r), txNarrowTvMod(r.o("hamtv.signal", 0)), sw);   // automatic: just above the picture
 }
 
 double txNarrowTvWidthHz(const TxRequest& r) {
@@ -1271,6 +1270,7 @@ std::string txUnavailableReason(const DeviceInfo& d) {
     if (b == "rtlsdr" || b == "rtltcp") return "RTL-SDR dongles can only receive";
     if (b == "airspy" || b == "airspyhf") return n + " cannot transmit: Airspy radios are receive-only";
     if (b == "sdrplay" || b == "mirics") return n + " cannot transmit: SDRplay radios and Mirics sticks are receive-only";
+    if (b == "spectran") return n + " is the entry that only receives: to transmit, choose the TX or the RX+TX entry of this device (none in the list: update the RTSA-Suite)";
     if (b == "usrp") return n + " cannot transmit in this build: the installed UHD has no transmit functions (UHD 3.15 or newer is needed)";
     if (b == "bladerf" || b == "lime") return n + " cannot transmit through its native driver here: it is receive-only in OnAir SDR; install its SoapySDR module to transmit";
     if (d.kind == DeviceInfo::HackRF) return n + " cannot transmit in this build: no transmit path for this driver";
@@ -1464,7 +1464,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         if (!aerr.empty() || !audio_->start(k, 48000, arg, req_.toneHz > 0 ? req_.toneHz : 1000, aerr)) {
             if (k == AudioIn::Mic) { err = aerr; note("could not start: " + err); closeSink(); sink_.reset(); audio_.reset(); return false; }
             // the sound of the analog TV picture's own video file: a video without a soundtrack sends silence, not a test tone
-            const bool videoSound = k == AudioIn::File && mode->stdMode == 10 && req_.videoSrc == 1;
+            const bool videoSound = k == AudioIn::File && (mode->stdMode == 10 || mode->stdMode == 49 || mode->stdMode == 103) && req_.videoSrc == 1;
             if (videoSound) note("the video file has no sound the transmitter can read: silence on the sound carrier");
             else if (k == AudioIn::File) note("audio file not used: " + aerr + "; a 1 kHz tone is sent instead");
             if (videoSound) audio_->start(AudioIn::Silence, 48000, {}, 0, aerr);
@@ -1481,7 +1481,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         }
         req_.pullAudio = [this](float* st, int n) { return audio_ ? audio_->read(st, n) : 0; };
     }
-    if (!req_.carrierTune && mode->stdMode == 10 && req_.videoSrc > 0) {
+    if (!req_.carrierTune && (mode->stdMode == 10 || mode->stdMode == 49 || mode->stdMode == 103) && req_.videoSrc > 0) {
         video_ = std::make_unique<VideoIn>();
         std::string verr;
         const VideoIn::Kind vk = req_.videoSrc == 2 ? VideoIn::Camera : VideoIn::File;

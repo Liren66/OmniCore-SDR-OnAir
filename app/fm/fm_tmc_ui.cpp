@@ -119,10 +119,10 @@ void chip(const std::string& s) {
 // one labelled field; an empty value leaves no line
 void field(const char* label, const std::string& v, float labelW) {
     if (v.empty()) return;
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine(labelW);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(v.c_str());
+    ImGui::TextUnformatted(tr(v.c_str()));
     ImGui::PopTextWrapPos();
 }
 
@@ -179,7 +179,7 @@ void fmTmcPanel(App& a) {
         if (!p.extent.empty()) more = p.extent;
         if (!p.duration.empty()) more += (more.empty() ? "" : ", ") + p.duration;
         if (!p.diversion.empty()) more += (more.empty() ? "" : ", ") + std::string(tr("diversion advised"));
-        if (!more.empty()) ImGui::TextDisabled("%s", more.c_str());
+        if (!more.empty()) ImGui::TextDisabled("%s", tr(more.c_str()));
         char raw[96];
         snprintf(raw, sizeof raw, "event %d, location %d%s", m.event, m.location, m.negative ? ", negative" : "");
         ImGui::TextDisabled(tr("%s; received %d min ago, expires in %d min"), raw, (int)std::max(0.0, (now - m.received) / 60), (int)std::max(0.0, (m.expires - now) / 60));
@@ -203,7 +203,7 @@ void fmTmcPanel(App& a) {
             reload();
             gMsg = tr("The TMC files were removed from the settings folder.");
         }
-        if (!gMsg.empty()) ImGui::TextDisabled("%s", gMsg.c_str());
+        if (!gMsg.empty()) ImGui::TextDisabled("%s", tr(gMsg.c_str()));
         const std::vector<std::string> langs = gDb.languages();
         if (!langs.empty()) {
             ImGui::SetNextItemWidth(120 * gUi);
@@ -263,7 +263,7 @@ void fmTmcWindow(App& a) {
         gmtime_r(&tt, &g);
 #endif
         strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &g);
-        ImGui::TextDisabled("%s", when);
+        ImGui::TextDisabled("%s", tr(when));
         ImGui::SameLine();
         ImGui::TextDisabled(tr("(expires in %d min)"), (int)std::max(0.0, (m.expires - now) / 60));
         for (size_t i = 0; const auto& e : eventsOf(p)) { if (i++) ImGui::SameLine(); chip(e); }
@@ -278,7 +278,7 @@ void fmTmcWindow(App& a) {
             for (const auto& x : p.route) r += (r.empty() ? "" : "  >  ") + x;
             field(tr("Route"), r, lw);
         }
-        ImGui::TextDisabled("event %d, location %d, %s, extent %d", m.event, m.location, m.negative ? "negative" : "positive", m.extent);
+        ImGui::TextDisabled(tr("event %d, location %d, %s, extent %d"), m.event, m.location, m.negative ? "negative" : "positive", m.extent);
         ImGui::EndChild();
         ImGui::PopID();
     }

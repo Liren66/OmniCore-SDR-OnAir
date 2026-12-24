@@ -119,7 +119,7 @@ void notRunning(const App& a) { ImGui::TextDisabled("%s", a.engine.running() ? t
 // ---- this station's clock
 void clockPane(App& a) {
     const dect2::LtPosTelemetry& t = a.rx.ltpos;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(170 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(170 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont(); };
     const TimeSrc src = (TimeSrc)t.timeSource;
     kv(tr("state"), "%s", dect2::ltposSummary(t).c_str());
     kv(tr("timing source"), "%s", tr(timeSrcName(src)));
@@ -285,11 +285,11 @@ void tab(App& a) {
 void receiver(App& a) {
     if (!live(a)) { notRunning(a); return; }
     const dect2::LtPosTelemetry& t = a.rx.ltpos;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(170 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, v...); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(170 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), v...); ImGui::PopFont(); };
     kv(tr("noise floor"), "%.1f dBFS", (double)t.floorDb);
-    kv(tr("threshold"), "%.0f dB over the floor", (double)t.thresholdDb);
+    kv(tr("threshold"), N_("%.0f dB over the floor"), (double)t.thresholdDb);
     kv(tr("sferics timed"), "%llu", (unsigned long long)t.pulses);
-    kv(tr("detections sent"), "%llu (%llu errors)", (unsigned long long)t.sent, (unsigned long long)t.sendErrors);
+    kv(tr("detections sent"), N_("%llu (%llu errors)"), (unsigned long long)t.sent, (unsigned long long)t.sendErrors);
     kv(tr("packets accepted"), "%llu", (unsigned long long)t.packetsOk);
     kv(tr("refused: authentication"), "%llu", (unsigned long long)t.packetsAuth);
     kv(tr("refused: replay"), "%llu", (unsigned long long)t.packetsReplay);

@@ -52,6 +52,7 @@ struct TxUi {
     int tickFrame = -1;
     char callsign[16] = {}, grid[8] = {}, dest[24] = {}, name[16] = {}, path[512] = {}, file[512] = {}, logo[512] = {}, text[256] = {};
     std::string loraHex;
+    std::map<std::string, std::string> texts;   // the KeyedText rows by key, saved as tx.txt.<key>
     std::string rdsRt;
     std::string audioDevice;   // the microphone (listAudioInputs id: its name, which can be longer than 64 bytes); empty = default
     char provider[64] = {}, network[64] = {}, svc[4][48] = {}, svcFile[4][512] = {}, svcCam[4][96] = {}, videoDevice[96] = {};

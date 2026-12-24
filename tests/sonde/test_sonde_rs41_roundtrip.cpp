@@ -41,11 +41,12 @@ int main() {
         const int done = std::min(fr + 1, 51);
         if (done < 51) CHECK(x.note == "calibrating " + std::to_string(done) + "/51", "note '%s' at frame %d", x.note.c_str(), fr);
         else CHECK(x.note.empty(), "note '%s'", x.note.c_str());
-        // temperature needs subframes 3..6 (from the 7th frame on), humidity also 7 (from the 8th)
+        // temperature needs subframes 3..6 (from the 7th frame on), humidity its whole matrix, sensor temperature and pressure terms (up to 0x2E)
         if (fr >= 6) CHECK(x.hasTemp && std::fabs(x.tempC - t.tempC) < 0.01, "frame %d temp %.3f want %.3f", fr, x.tempC, t.tempC);
         else CHECK(!x.hasTemp, "temperature before calibration, frame %d", fr);
-        if (fr >= 7) CHECK(x.hasHumidity && std::fabs(x.humidity - t.humidity) < 0.1, "frame %d rh %.2f want %.2f", fr, x.humidity, t.humidity);
+        if (fr >= 0x2E) CHECK(x.hasHumidity && std::fabs(x.humidity - t.humidity) < 0.1, "frame %d rh %.2f want %.2f", fr, x.humidity, t.humidity);
         else CHECK(!x.hasHumidity, "humidity before calibration, frame %d", fr);
+        CHECK(!x.hasPressure && x.subtype == (fr >= 0x22 ? "RS41-SG" : ""), "frame %d subtype '%s'", fr, x.subtype.c_str());
         CHECK(std::fabs(dec.announcedFreqHz() - (fr >= 0 ? 403.0e6 : 0)) < 1.0, "freq %.1f", dec.announcedFreqHz());
         if (fr >= 2) CHECK(x.burstKillS == 30600, "kill timer %d", x.burstKillS);
         ok++;
@@ -90,6 +91,30 @@ int main() {
         d4.push(sym.data(), sym.size(), 0.0, out);
         CHECK(out.size() == 1 && out[0].crcOk && out[0].serial == "X0000009" && out[0].frame == 77 && out[0].corrected >= 3, "extended frame: %zu fixes, crc %d", out.size(), out.empty() ? 0 : (int)out[0].crcOk);
         if (out.size() == 1) CHECK(out[0].hasPos && std::fabs(out[0].altM - 9000) < 0.02, "extended frame position");
+    }
+    // firmware 0x50DD: position, velocity, date and time in one block after a block of an unknown kind (issue #526), and a sonde with a pressure sensor
+    {
+        const Rs41Cal pc = rs41MakeCal(404.5e6, -1, "RS41-SGPE");
+        Rs41Decoder d5;
+        for (int fr = 0; fr < 52; fr++) {
+            SondeTruth t; t.serial = "W1234567"; t.frame = 200 + fr; t.lat = -33.95 + 0.001 * fr; t.lon = 151.17; t.altM = 21000 + 6.0 * fr;
+            t.vSpeed = 6.0; t.hSpeed = 22.0; t.headingDeg = 215.0; t.sats = 14; t.batteryV = 2.6;
+            t.unixTime = 1798761590.25 + fr;                                         // over new year 2026 -> 2027, with a fraction
+            t.tempC = -61.0 + 0.2 * fr; t.humidity = 4 + 1.2 * fr; t.pressureHpa = 45 - 0.3 * fr;
+            std::vector<SondeFix> out;
+            const std::vector<uint8_t> sym = rs41Symbols(rs41Frame(t, pc, fr, true));
+            d5.push(sym.data(), sym.size(), fr * 1.0, out);
+            CHECK(out.size() == 1 && out[0].crcOk && out[0].serial == "W1234567" && out[0].frame == 200 + fr, "0x50DD frame %d: %zu fixes", fr, out.size());
+            if (out.size() != 1) continue;
+            const SondeFix& x = out[0];
+            CHECK(x.hasPos && std::fabs(x.lat - t.lat) < 2e-7 && std::fabs(x.lon - t.lon) < 2e-7 && std::fabs(x.altM - t.altM) < 0.02, "0x50DD position %.7f %.7f %.2f", x.lat, x.lon, x.altM);
+            CHECK(x.hasVel && std::fabs(x.hSpeed - 22.0) < 0.02 && std::fabs(x.vSpeed - 6.0) < 0.02 && std::fabs(x.headingDeg - 215.0) < 0.2, "0x50DD velocity %.2f %.2f %.1f", x.hSpeed, x.vSpeed, x.headingDeg);
+            CHECK(x.hasTime && std::fabs(x.unixTime - t.unixTime) < 0.002 && x.sondeAheadS == 0, "0x50DD time %.3f want %.3f (UTC, ahead %.0f)", x.unixTime, t.unixTime, x.sondeAheadS);
+            CHECK(x.sats == 14, "0x50DD satellites %d", x.sats);
+            CHECK(x.subtype == (fr >= 0x22 ? "RS41-SGPE" : ""), "0x50DD subtype '%s'", x.subtype.c_str());
+            CHECK(x.hasPressure == (fr >= 0x2A) && (!x.hasPressure || std::fabs(x.pressureHpa - t.pressureHpa) < 0.02), "0x50DD frame %d pressure %.3f want %.3f", fr, x.pressureHpa, t.pressureHpa);
+            CHECK(x.hasHumidity == (fr >= 0x2E) && (!x.hasHumidity || std::fabs(x.humidity - t.humidity) < 0.1), "0x50DD frame %d humidity %.2f want %.2f", fr, x.humidity, t.humidity);
+        }
     }
     // announced frequency in 10 kHz steps (rs41mod.c): every step of a 40 kHz cell
     for (double f : {402.37e6, 403.01e6, 404.02e6, 405.31e6}) {

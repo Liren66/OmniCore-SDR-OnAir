@@ -720,18 +720,18 @@ void cdrResults(Out& o, const CdrTelemetry& t, int listen, std::string& extra) {
     else sound = "DRA+ add-on loaded, waiting for sound";
     o.card("Sound", sound);
     auto ch = [](int c) { return c == 1 ? std::string("mono") : c == 2 ? std::string("stereo") : c == 3 ? std::string("5.1") : std::string("-"); };
-    Table tb({"Id", "Kind", "Format", "Kbps", "Language", "Text", "Playing"});
+    Table tb({"Id", "Kind", "Format", "Share kbps", "Language", "Text", "Playing"});
     std::string svc;
     for (const auto& s : t.services) {
-        std::string format, lang;
+        std::string format = cdrSubFrameStatus(s), lang;
         if (s.audio && !s.streams.empty()) {
             const auto& a = s.streams[0];
             format = a.bitrate > 0 ? fmt("DRA+ %.0f kbit/s, %g kHz %s", a.bitrate / 1000.0, a.sampleRate / 1000.0, ch(a.channelsCode).c_str())
                                    : fmt("DRA+, %g kHz %s", a.sampleRate / 1000.0, ch(a.channelsCode).c_str());
             lang = a.language;
         }
-        const char* kind = s.audio ? "audio" : s.data ? "data" : "-";
-        tb.row({fmt("%04X", s.id), kind, format, fmt("%.1f", s.kbps), lang, s.text, (int)s.id == playing ? "yes" : ""});
+        const char* kind = cdrServiceKind(s);
+        tb.row({fmt("%04X", s.id), kind, format, s.seen ? fmt("%.1f", s.kbps) : "-", lang, s.text, playing != 0 && (int)s.id == playing ? "yes" : ""});
         if (!svc.empty()) svc += ',';
         svc += "{\"id\":" + std::to_string(s.id) + ",\"audio\":" + (s.audio ? "true" : "false") + ",\"name\":" + q(fmt("%s %04X", kind, s.id)) + ",\"format\":" + q(format) + "}";
     }
@@ -889,6 +889,29 @@ void tvCards(Out& o, const RxTelemetry& rx) {
         if (d.echoSpanUs > 0) o.card("Echo span", fmt("%.1f us", d.echoSpanUs));
         break;
     }
+    case 902: {   // CMMB (#942): what the desktop's status line shows
+        const dect2::cmmb::Telemetry& c = rx.cmmb;
+        static const char* mod[3] = {"BPSK", "QPSK", "16QAM"};
+        static const char* rs[4] = {"RS(240,240)", "RS(240,224)", "RS(240,192)", "RS(240,176)"};
+        o.card("SNR", c.locked ? fmt("%.1f dB", c.snrDb) : std::string("-"));
+        o.card("MER", c.locked ? fmt("%.1f dB", c.merDb) : std::string("-"));
+        o.card("Modulation", c.modulation >= 0 && c.modulation < 3 ? mod[c.modulation] : "searching");
+        if (c.rate >= 0 && c.rate < 2) o.card("LDPC code rate", c.rate ? "3/4" : "1/2");
+        if (c.rsCode >= 0 && c.rsCode < 4) o.card("Reed-Solomon", rs[c.rsCode]);
+        if (c.locked) {
+            o.card("Transform", "4096 points, 8 MHz");
+            if (c.slotNumber >= 0) o.card("Slot", std::to_string(c.slotNumber));
+            o.card("Scrambler", std::to_string(c.scramblerOption));
+            o.card("Carrier offset", fmt("%+.0f Hz", c.cfoHz));
+        }
+        o.card("Blocks ok / bad", std::to_string(c.blocksOk) + " / " + std::to_string(c.blocksBad));
+        if (c.blocksOk) o.card("LDPC iterations", std::to_string(c.ldpcIterations));
+        o.card("Reed-Solomon errors", std::to_string(c.rsErrors));
+        o.card("TS packets", std::to_string(c.packets));
+        if (c.netMbps > 0) o.card("Payload rate", fmt("%.3f Mbit/s", c.netMbps));
+        if (c.blocksDropped) o.card("Codewords dropped (phone too slow)", std::to_string(c.blocksDropped));
+        break;
+    }
     case 41:
         o.card("Symbol rate", fmt("%.2f Msym/s", rx.dvbc.symbolRate / 1e6));
         o.card("QAM", std::to_string((int)rx.dvbc.qam));
@@ -1025,7 +1048,7 @@ std::string resultsJson(const RxTelemetry& rx, bool running, const dect2::DabEns
     case 25: packet(o, rx.packet); break;
     case 56: general(o, rx.general); extra = ",\"general\":{\"demod\":" + std::to_string(rx.general.demod) + ",\"squelchOpen\":" + (rx.general.squelchOpen ? "true" : "false") +
                                        ",\"levelDb\":" + jsonNum(rx.general.levelDb) + ",\"audioDb\":" + jsonNum(rx.general.audioDb) + ",\"squelchDb\":" + jsonNum(rx.general.squelchDb) + "}"; break;
-    case 0: case 1: case 2: case 7: case 8: case 41: tvCards(o, rx); break;
+    case 0: case 1: case 2: case 7: case 8: case 41: case 902: tvCards(o, rx); break;
     case 4: atsc3Cards(o, rx, atsc3); break;
     case 23: cdrResults(o, rx.cdr, cdrListen, extra); break;
     case 22: hdrResults(o, rx.hdr, extra); break;

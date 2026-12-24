@@ -237,7 +237,7 @@ void songListRow() {
         const std::string p = plat::openFolderDialog();
         if (!p.empty()) { snprintf(folder, sizeof folder, "%s", p.c_str()); plat::basePrefs().setS("tx.station.folder", folder); stationFolderLoad(); }
     }
-    if (!msg.empty()) ImGui::TextDisabled("%s", msg.c_str());
+    if (!msg.empty()) ImGui::TextDisabled("%s", tr(msg.c_str()));
 }
 
 void audioSourceRow(TxUi& s, bool running) {
@@ -280,7 +280,7 @@ void audioSourceRow(TxUi& s, bool running) {
     if (running) {
         const float pk = s.session.stats().audioPeak;
         if (kit::dialsOn()) { kit::DialSpec d; d.warnAt = 0.7f; d.errorAt = 0.95f; d.text = tr("Mic level"); kit::dial("##miclevel", pk, ImVec2(220 * gUi, 0), d); }
-        else ImGui::ProgressBar(pk, ImVec2(220 * gUi, 0), tr("Mic level"));
+        else { kit::LevelSpec sp; sp.warnAt = 0.7f; sp.errorAt = 0.95f; sp.clip = pk >= 0.99f; kit::levelText("##miclevel", pk, ImVec2(220 * gUi, 0), tr("Mic level"), sp); }
     }
     // the keypad where the audio goes out as analog voice (NFM / AM / SSB); broadcast FM and the vocoders do not carry it
     if (s.modeId != "fm" && (s.analogVoice || s.modeId == "airband" || s.modeId == "qo100")) dtmfKeypadRow(running);
@@ -307,7 +307,7 @@ void hellFontRow() {
     if (ImGui::Button(tr("Use this font"))) apply(path);
     ImGui::SameLine();
     if (ImGui::Button(tr("Built-in glyphs only"))) { path[0] = 0; apply(""); }
-    if (!msg.empty()) ImGui::TextDisabled("%s", msg.c_str());
+    if (!msg.empty()) ImGui::TextDisabled("%s", tr(msg.c_str()));
     ImGui::TreePop();
 }
 
@@ -404,7 +404,7 @@ void muxIdentity(TxUi& s) {
     // the label left of its field, as in Settings (it sat on the right, which is hard to scan); the id stays the label
     auto lrow = [](const char* label, float w) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
+        ImGui::TextUnformatted(tr(label));
         ImGui::SameLine(std::max(std::floor(180 * gUi), ImGui::GetItemRectSize().x + 12 * gUi));
         ImGui::SetNextItemWidth(w * gUi);
         return std::string("##") + label;
@@ -636,20 +636,20 @@ void dabServices(TxUi& s) {
 // DRM xHE-AAC: is exhale there, and the one-click way to get it (it is never shipped: docs/CODECS.md)
 static void drmXheRow() {
     const dect2::XheEncoderStatus st = dect2::xheEncoderStatus();
-    if (st.live()) ImGui::TextColored(pal::okGreen(), "exhale library found: live sound and files (%s)", st.lib.c_str());
+    if (st.live()) ImGui::TextColored(pal::okGreen(), tr("exhale library found: live sound and files (%s)"), st.lib.c_str());
     else if (!st.exe.empty()) {
-        ImGui::TextColored(pal::okGreen(), "exhale program found: sound files (%s)", st.exe.c_str());
-        ImGui::TextDisabled("The microphone needs the exhale library (exhaleLib); until then it is sent as AAC.");
+        ImGui::TextColored(pal::okGreen(), tr("exhale program found: sound files (%s)"), st.exe.c_str());
+        ImGui::TextDisabled(tr("The microphone needs the exhale library (exhaleLib); until then it is sent as AAC."));
     } else {
-        ImGui::TextColored(pal::warnAmber(), "exhale is not installed: DRM sends AAC until you get it.");
-        helpHint("How to add exhale", "1. Get exhale (free, open source). 2. Put exhale (exhale.exe on Windows) or its library in the codecs folder. 3. Press Look again.");
+        ImGui::TextColored(pal::warnAmber(), tr("exhale is not installed: DRM sends AAC until you get it."));
+        helpHint(N_("How to add exhale"), N_("1. Get exhale (free, open source). 2. Put exhale (exhale.exe on Windows) or its library in the codecs folder. 3. Press Look again."));
     }
     for (const auto& f : st.failed) ImGui::TextColored(pal::warnAmber(), "%s", f.c_str());
-    if (ImGui::Button("Get exhale")) dect2::openUrl(dect2::xheEncoderGetUrl());
+    if (ImGui::Button(tr("Get exhale"))) dect2::openUrl(dect2::xheEncoderGetUrl());
     ImGui::SameLine();
     const auto folders = dect2::codecFolderList();
     if (!folders.empty()) {
-        if (ImGui::Button("Open codecs folder")) {
+        if (ImGui::Button(tr("Open codecs folder"))) {
             std::error_code ec;
             std::filesystem::create_directories(std::filesystem::u8path(folders.back()), ec);
             dect2::openUrl(folders.back());
@@ -657,7 +657,7 @@ static void drmXheRow() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", folders.back().c_str());
         ImGui::SameLine();
     }
-    if (ImGui::Button("Look again")) dect2::xheEncoderRescan();
+    if (ImGui::Button(tr("Look again"))) dect2::xheEncoderRescan();
 }
 
 // HD Radio: is the user's HDC encoder there (it is never shipped: docs/CODECS.md)
@@ -670,14 +670,14 @@ static void hdcEncoderRow() {
     ImGui::SameLine();
     const auto folders = dect2::codecFolderList();
     if (!folders.empty()) {
-        if (ImGui::Button("Open codecs folder")) {
+        if (ImGui::Button(tr("Open codecs folder"))) {
             std::error_code ec;
             std::filesystem::create_directories(std::filesystem::u8path(folders.back()), ec);
             dect2::openUrl(folders.back());
         }
         ImGui::SameLine();
     }
-    if (ImGui::Button("Look again")) dect2::hdr::hdcEncoderRescan();
+    if (ImGui::Button(tr("Look again"))) dect2::hdr::hdcEncoderRescan();
 }
 
 void customRow(TxUi& s, const TxModeSpec& mode, const PDef& d, bool running) {
@@ -753,7 +753,7 @@ void payloadPanel(TxUi& s, const TxModeSpec& mode, bool running) {
         const TxLoraAprsRadio lr = txLoraAprsRadio(r);
         if (tnc2.empty()) ImGui::TextDisabled("%s", tr("No callsign: the demo LoRa APRS stations are sent (EU settings)."));
         else ImGui::TextDisabled("%s: %s", tr("Sent"), tnc2.c_str());
-        ImGui::TextDisabled("SF%d, %.1f kHz, 4/%d, %s %d, %s 0x%02X, CRC %s", lr.sf, lr.bwHz / 1e3, lr.cr, tr("preamble"), lr.preamble, tr("sync word"), lr.syncWord,
+        ImGui::TextDisabled(tr("SF%d, %.1f kHz, 4/%d, %s %d, %s 0x%02X, CRC %s"), lr.sf, lr.bwHz / 1e3, lr.cr, tr("preamble"), lr.preamble, tr("sync word"), lr.syncWord,
                             lr.crc ? tr("on") : tr("off"));
         if (lr.mhz > 0 && std::fabs(s.freqMhz - lr.mhz) > 1e-6) {
             std::string mhz = std::to_string(lr.mhz);   // "433.775000": four decimals, as the presets are written

@@ -20,7 +20,7 @@ void tab(App& a) {
     ImGui::TextDisabled("%s", tr("OpenSky's air interface is not public and its traffic is encrypted."));
     ImGui::Spacing();
     if (!t.dataValid) { ImGui::TextDisabled("%s", tr("analysing (about 1.5 s of signal)")); return; }
-    ImGui::Text("%s: %.0f baud (%.1f dB above the floor)", tr("Symbol rate"), t.baud, t.lineDb);
+    ImGui::Text(tr("%s: %.0f baud (%.1f dB above the floor)"), tr("Symbol rate"), t.baud, t.lineDb);
     ImGui::Text("%s: %d", tr("Frequency levels"), t.levels);
     ImGui::Text("%s: %.0f Hz", tr("Level spread"), t.deviationHz);
     ImGui::Text("%s: %.1f kHz", tr("Occupied width (90 %)"), t.occupiedHz / 1e3);

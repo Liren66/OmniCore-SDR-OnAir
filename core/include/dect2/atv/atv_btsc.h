@@ -49,6 +49,9 @@ public:
     // program on both channels, while it is there.
     void process(const cf32* x, size_t n, double carrierHz, bool wantSap, std::vector<float>& l, std::vector<float>& r);
     BtscStatus status() const;
+    // the deviation of the carrier (Hz) measured in the last process(), at deviationRate(): what the EIAJ decoder reads (atv_mts.h)
+    const std::vector<float>& deviation() const;
+    double deviationRate() const;
     uint64_t runs() const;      // blocks decoded since construction (diagnostics: the receiver's gates are tested by counting these)
 private:
     struct Impl;

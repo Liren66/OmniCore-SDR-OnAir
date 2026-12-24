@@ -137,7 +137,7 @@ void sondeSitesView(App& a) {
             for (const auto& l : s.landings) { la += l.first; lo += l.second; }
             la /= s.landings.size(); lo /= s.landings.size();
             const double r = 3.14159265358979 / 180, dy = (la - s.lat) * 111.2, dx = (lo - s.lon) * 111.2 * std::cos(s.lat * r);
-            ImGui::Text("%.0f km at %.0f deg", std::hypot(dx, dy), std::fmod(std::atan2(dx, dy) / r + 360, 360));
+            ImGui::Text(tr("%.0f km at %.0f deg"), std::hypot(dx, dy), std::fmod(std::atan2(dx, dy) / r + 360, 360));
         } else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         {   // the launch clock: when this site usually sends a sonde, and "tune now" inside the window
@@ -147,11 +147,11 @@ void sondeSitesView(App& a) {
             else {
                 const int sod = (int)(p.nextUtc % 86400); char b[24]; std::snprintf(b, sizeof b, "%02d:%02d", sod / 3600, sod / 60 % 60);
                 if (dect2::launchWindowOpen(p, now)) ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.f), "%s  %s", b, tr("now: tune in"));
-                else ImGui::Text("%s  (+/- %d min)", b, p.spreadMin / 2 + 1);
+                else ImGui::Text(tr("%s  (+/- %d min)"), b, p.spreadMin / 2 + 1);
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Learned from the launches this station heard: the usual time of day of this site's sondes. Tune in about 15 minutes before."));
         }
-        ImGui::TableNextColumn(); { const time_t t = (time_t)s.lastUtc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%Y-%m-%d %H:%M", &l); ImGui::TextUnformatted(b); }
+        ImGui::TableNextColumn(); { const time_t t = (time_t)s.lastUtc; struct tm l = *localtime(&t); char b[24]; std::strftime(b, sizeof b, "%Y-%m-%d %H:%M", &l); ImGui::TextUnformatted(tr(b)); }
     }
     ImGui::EndTable();
     if (G.renameId) {

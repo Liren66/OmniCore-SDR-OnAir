@@ -254,7 +254,7 @@ bool Enhancer::controls(const char* id) {
         if (settings()) { gen_++; ch = true; savePrefs(); }
         ImGui::Separator();
         if (!enh_.empty())
-            ImGui::TextDisabled("%s: slant %+.3f px/line, line start %d, %d lines repaired, %d specks, %.0f ms", tr(kPresetNames[repPreset_]), rep_.slantPx, rep_.phase,
+            ImGui::TextDisabled(tr("%s: slant %+.3f px/line, line start %d, %d lines repaired, %d specks, %.0f ms"), tr(kPresetNames[repPreset_]), rep_.slantPx, rep_.phase,
                                 rep_.repaired, rep_.impulses, rep_.ms);
         ImGui::EndPopup();
     }
@@ -279,7 +279,7 @@ bool Enhancer::controls(const char* id) {
     if (ImGui::Checkbox(tr("Apply to all new images"), &autoNew_)) savePrefs();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", source_.c_str(), tr("new pictures start enhanced, and the gallery keeps an enhanced copy next to each one"));
     if (busy() && on_) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("enhancing...")); }
-    else if (!msg_.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", msg_.c_str()); }
+    else if (!msg_.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(msg_.c_str())); }
     ImGui::PopID();
     if (ch) viewDirty_ = true;
     return ch;

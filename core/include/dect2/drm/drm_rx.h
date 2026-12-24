@@ -48,6 +48,7 @@ public:
     // The other data services (MOT slide show, broadcast website, EPG, TPEG; the others by name): what the data service with this short id has received.
     // False when the multiplex has no application information for it. Safe to call while feed() runs.
     bool dataView(int shortId, DrmDataView& out) const;
+    bool website(DrmWebsite& out) const;
     bool epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const;
     // Slide show pictures that came since the last call (any service), oldest first; the app saves them to the gallery
     bool takeSlide(int& shortId, DrmSlide& out);

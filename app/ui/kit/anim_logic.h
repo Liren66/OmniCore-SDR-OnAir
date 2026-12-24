@@ -33,4 +33,20 @@ inline float easeOut(float t) {
     return 1.f - u * u * u;
 }
 
+// One digit of a readout: the old one moves out while the new one moves in (t: 0 .. 1). A digit that changes again while it still moves, or
+// right after (the wheel held, a scan), is simply the new one: a readout that counts fast stays readable.
+struct Roll {
+    static constexpr float kSeconds = 0.13f, kQuiet = 0.12f;
+    char cur = 0, from = 0;
+    float t = 1.f, since = 1.f;   // since: seconds since the last change
+    void step(char c, float dt, bool move) {
+        since = std::min(1.f, since + std::max(0.f, dt));
+        if (c != cur) {
+            const bool calm = move && cur != 0 && t >= 1.f && since > kQuiet;
+            from = cur; cur = c; since = 0.f;
+            t = calm ? 0.f : 1.f;
+        } else if (t < 1.f) t = move ? std::min(1.f, t + frameDt(dt) / kSeconds) : 1.f;
+    }
+};
+
 }   // namespace animlogic

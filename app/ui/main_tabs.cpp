@@ -40,7 +40,7 @@ void overviewTab(App& a) {
 }
 
 void receiverTab(App& a) {
-    if (const ModeUi* mu = modeUi(a.family)) if (mu->receiver) { mu->receiver(a); return; }
+    if (const ModeUi* mu = modeUi(a.family)) if (mu->receiver) { modeset::Scope ms(a.family); mu->receiver(a); return; }
     if (a.dabMode) { dabEnsembleTab(a); return; }
     if (a.atsc3Mode) { atsc3ReceiverTab(a); return; }
     if (a.isdbtMode) { isdbtReceiverTab(a); return; }
@@ -49,22 +49,22 @@ void receiverTab(App& a) {
         helpHint(tr("ATSC 8-VSB receiver"), tr("ATSC 8-VSB receiver: matched filter, pilot loop, symbol clock, field sync, per-field equaliser, trellis, Reed-Solomon"));
         ImGui::Spacing();
         auto row = [&](const char* k, const char* fmt, auto... v) {   // a long value wraps under itself in a narrow tab
-        ImGui::TextDisabled("%s", k); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); ImGui::SameLine(std::min(190 * gUi, ImGui::GetContentRegionAvail().x * 0.45f));
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
-        row("pilot carrier", "%s", at.pilot ? "locked" : "searching");
+        row(N_("pilot carrier"), "%s", at.pilot ? "locked" : "searching");
         row("carrier offset", "%+.1f Hz", at.cfoHz);
-        row("symbol clock offset", "%+.2f ppm", at.sroPpm);
-        row("segment sync", "%s  (correlation %.2f)", at.segSync ? "locked" : "searching", at.syncQuality);
-        row("field sync", "%s  (field %d)", at.fieldSync ? "locked" : "searching", at.fieldParity);
-        row("equaliser", "%s, SNR %.1f dB from the known sync symbols", at.eqTrained ? "trained" : "not trained", at.snrDb);
-        row("data symbols", "%.1f dB from the nearest of the 8 levels", at.dataSnrDb);
-        row("fields decoded", "%llu", (unsigned long long)at.fields);
-        row("Reed-Solomon", "%llu clean, %llu corrected, %llu failed", (unsigned long long)at.rsClean, (unsigned long long)at.rsCorrected, (unsigned long long)at.rsFailed);
-        row("lock losses", "%llu (field sync misses %llu)", (unsigned long long)at.lockLosses, (unsigned long long)at.fieldSyncMisses);
+        row(N_("symbol clock offset"), "%+.2f ppm", at.sroPpm);
+        row(N_("segment sync"), N_("%s  (correlation %.2f)"), at.segSync ? "locked" : "searching", at.syncQuality);
+        row(N_("field sync"), N_("%s  (field %d)"), at.fieldSync ? "locked" : "searching", at.fieldParity);
+        row(N_("equaliser"), N_("%s, SNR %.1f dB from the known sync symbols"), at.eqTrained ? "trained" : "not trained", at.snrDb);
+        row(N_("data symbols"), N_("%.1f dB from the nearest of the 8 levels"), at.dataSnrDb);
+        row(N_("fields decoded"), "%llu", (unsigned long long)at.fields);
+        row("Reed-Solomon", N_("%llu clean, %llu corrected, %llu failed"), (unsigned long long)at.rsClean, (unsigned long long)at.rsCorrected, (unsigned long long)at.rsFailed);
+        row(N_("lock losses"), N_("%llu (field sync misses %llu)"), (unsigned long long)at.lockLosses, (unsigned long long)at.fieldSyncMisses);
         row("decoder load", "%.0f%% of real time%s", 100 * at.decodeLoad, at.fieldsDropped ? "" : "  (no field dropped)");
         if (at.fieldsDropped || at.packetsDropped)
-            row("dropped", "%llu fields (decoder too slow), %llu packets (player or recorder too slow)", (unsigned long long)at.fieldsDropped, (unsigned long long)at.packetsDropped);
+            row("dropped", N_("%llu fields (decoder too slow), %llu packets (player or recorder too slow)"), (unsigned long long)at.fieldsDropped, (unsigned long long)at.packetsDropped);
         return;
     }
     subNav("rx", a.subRx, {"Sync", "Signalling", "FEC", "Frame map", "Channel"});
@@ -157,7 +157,7 @@ static void mainTabsInner(App& a) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Empty this mode's decoded lists. Clear all, at the right of the menu bar, empties every mode."));
         if (const ModeUi* mu = modeUi(a.family)) {   // a mode added after FM: its own tabs
-            if (mu->tab && tabItem(mu->tabName ? mu->tabName : "Mode", mu->tabIcon)) { adsbmap::FullScope fs(&a, [&a, mu]{ mu->tab(a); }); easeui::codecNotice(a); mu->tab(a); ImGui::EndTabItem(); }
+            if (mu->tab && tabItem(mu->tabName ? mu->tabName : "Mode", mu->tabIcon)) { adsbmap::FullScope fs(&a, [&a, mu]{ mu->tab(a); }); easeui::codecNotice(a); { modeset::Scope ms(a.family); mu->tab(a); } ImGui::EndTabItem(); }
             else if (!mu->tab && mu->stream && tabItem(N_("TV"), Ic::Tv)) { adsbmap::FullScope fs(&a, [&a]{ tvTab(a); }); tvTab(a); ImGui::EndTabItem(); }
             if (mu->receiver && tabItem(N_("Receiver"), Ic::Antenna)) { adsbmap::FullScope fs(&a, [&a]{ receiverTab(a); }); receiverTab(a); ImGui::EndTabItem(); }
             if (mu->stream && tabItem(N_("Stream"), Ic::Layers)) { adsbmap::FullScope fs(&a, [&a]{ streamTab(a); }); streamTab(a); ImGui::EndTabItem(); }

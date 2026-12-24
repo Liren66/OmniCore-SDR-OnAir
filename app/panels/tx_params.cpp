@@ -125,6 +125,7 @@ const std::vector<PDef>& paramsFor(TxUi& s, const TxModeSpec& m) {
         s.paramsKey = key;
         s.params = txParams(m, c);
         for (const auto& d : s.params) if (!s.pv.count(d.key) && !d.custom && d.type != TxPType::Text && d.type != TxPType::File) s.pv[d.key] = d.def;
+        for (const auto& d : s.params) if (d.field == TxPField::KeyedText && !s.texts.count(d.key)) s.texts[d.key] = plat::basePrefs().getS(("tx.txt." + std::string(d.key)).c_str(), "");
     }
     return s.params;
 }
@@ -148,6 +149,11 @@ void paramsApply(const TxUi& s, TxRequest& r) {
     const TxParamCtx c = paramCtx(s, *m);
     const auto& rows = txParams(*m, c);
     txParamsApplyNumbers(rows, s.pv, r);
+    r.texts.clear();
+    for (const auto& d : rows) {
+        const auto it = s.texts.find(d.key);
+        if (d.field == TxPField::KeyedText && it != s.texts.end() && txParamShown(d, rows, s.pv)) txParamApply(d, 0, it->second, r);
+    }
     if (m->stdMode == 73 && r.o("lora.payloadFormat", 0) > 0.5) r.text = s.loraHex;
     txParamsSanitize(*m, c, r);
 }
@@ -159,13 +165,14 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
     (void)running;
     const float labW = std::max(140.f * gUi, ImGui::GetContentRegionAvail().x * 0.38f);
     const bool isText = d.type == TxPType::Text || d.type == TxPType::File;
-    const bool loraHex = d.field == TxPField::LoraHex;
+    const bool isFile = d.type == TxPType::File;
+    std::string* own = d.field == TxPField::LoraHex ? &s.loraHex : d.field == TxPField::KeyedText ? &s.texts[d.key] : nullptr;   // a text of the row itself, any length
     double& v = s.pv[d.key];
     size_t cap = 0;
     char* buf = isText ? textBuf(s, d.field, cap) : nullptr;
-    if (isText && !buf && !loraHex) return false;
+    if (isText && !buf && !own) return false;
     ImGui::AlignTextToFramePadding();
-    const bool changed0 = loraHex ? !s.loraHex.empty() : isText ? buf[0] != 0 : std::fabs(v - d.def) > 1e-9;
+    const bool changed0 = own ? !own->empty() : isText ? buf[0] != 0 : std::fabs(v - d.def) > 1e-9;
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(changed0 ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     ImGui::TextUnformatted(tr(d.label));
     ImGui::PopStyleColor();
@@ -173,7 +180,7 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
         char def[96] = "";
         if (d.type == TxPType::Choice) snprintf(def, sizeof def, "%s", tr(d.choices[(size_t)std::max(0.0, std::min(d.hi, d.def))]));
         else if (d.type == TxPType::Bool) snprintf(def, sizeof def, "%s", d.def > 0.5 ? tr("on") : tr("off"));
-        else if (loraHex) snprintf(def, sizeof def, "%s", tr("empty"));
+        else if (own) snprintf(def, sizeof def, "%s", tr("empty"));
         else if (isText) snprintf(def, sizeof def, "%s", tr("empty: the mode's demo content"));
         else snprintf(def, sizeof def, fmtOf(d).c_str(), d.def);
         ImGui::BeginTooltip();
@@ -186,26 +193,44 @@ bool paramRow(TxUi& s, const PDef& d, bool running) {
     ImGui::SameLine(labW);
     ImGui::PushID(d.key);
     bool ch = false;
-    if (loraHex) {
+    if (own) {
         auto resize = [](ImGuiInputTextCallbackData* data) {
             auto& text = *static_cast<std::string*>(data->UserData);
             text.resize((size_t)data->BufTextLen);
             data->Buf = text.data();
             return 0;
         };
-        ch = ImGui::InputTextMultiline("##t", s.loraHex.data(), s.loraHex.capacity() + 1, ImVec2(-1, ImGui::GetTextLineHeight() * 3),
-                                      ImGuiInputTextFlags_CallbackResize, resize, &s.loraHex);
-        if (ch) saveStr("tx.loraHex", s.loraHex.c_str());
+        const bool folder = !strcmp(d.key, "drm.slides2");
+        if (d.multiline)
+            ch = ImGui::InputTextMultiline("##t", own->data(), own->capacity() + 1, ImVec2(-1, ImGui::GetTextLineHeight() * (own == &s.loraHex ? 3 : 6)),
+                                          ImGuiInputTextFlags_CallbackResize, resize, own);
+        else {
+            ImGui::SetNextItemWidth(isFile ? std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - (folder ? 170 : 80) * gUi) : -1);
+            ch = ImGui::InputText("##t", own->data(), own->capacity() + 1, ImGuiInputTextFlags_CallbackResize, resize, own);
+        }
+        if (isFile) {
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Browse…"))) { const std::string f = openFileDialog(); if (!f.empty()) { *own = f; ch = true; } }
+            if (folder) {
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Folder..."))) { const std::string f = plat::openFolderDialog(); if (!f.empty()) { *own = f; ch = true; } }
+            }
+        }
+        if (ch) saveStr(own == &s.loraHex ? "tx.loraHex" : ("tx.txt." + std::string(d.key)).c_str(), own->c_str());
         ImGui::PopID();
         return ch;
     }
     if (isText) {
-        const bool isFile = d.type == TxPType::File;
-        ImGui::SetNextItemWidth(isFile ? std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - 80 * gUi) : -1);
+        const bool orFolder = !strcmp(d.key, "drm.slides");   // a folder of pictures, or a website's
+        ImGui::SetNextItemWidth(isFile ? std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - (orFolder ? 170 : 80) * gUi) : -1);
         if (ImGui::InputText("##t", buf, cap)) { ch = true; if (const char* k = prefKey(d.field)) saveStr(k, buf); }
         if (isFile) {
             ImGui::SameLine();
             if (ImGui::Button(tr("Browse…"))) { const std::string f = openFileDialog(); if (!f.empty()) { snprintf(buf, cap, "%s", f.c_str()); ch = true; } }
+            if (orFolder) {
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Folder..."))) { const std::string f = plat::openFolderDialog(); if (!f.empty()) { snprintf(buf, cap, "%s", f.c_str()); ch = true; } }
+            }
         }
         ImGui::PopID();
         return ch;

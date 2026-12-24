@@ -70,7 +70,7 @@ void d40FtxCard(App& a, const dect2::HfdigFtxTelemetry& f) {
             std::vector<dect2::SlotSignal> sg;
             for (const auto& d : f.decodes) if (d.mode == mode && !d.early && d.slotUtc >= newest - 3 * per) sg.push_back({d.hz, (int)std::fmod(std::floor(d.slotUtc / per), 2.0), mode == 0 ? 50.0 : 90.0});
             const auto c = dect2::findClearFreq(sg, 200, 2900, mode == 0 ? 50.0 : 90.0);
-            ImGui::Text("%s: %s %.0f Hz (%.0f Hz free), %s %.0f Hz (%.0f Hz free); %s: %s", tr("Clear frequency"), tr("even slots"), c.hz[0], c.gapHz[0], tr("odd slots"), c.hz[1], c.gapHz[1],
+            ImGui::Text(tr("%s: %s %.0f Hz (%.0f Hz free), %s %.0f Hz (%.0f Hz free); %s: %s"), tr("Clear frequency"), tr("even slots"), c.hz[0], c.gapHz[0], tr("odd slots"), c.hz[1], c.gapHz[1],
                         tr("quieter"), c.quieterParity ? tr("odd") : tr("even"));
         }
     }

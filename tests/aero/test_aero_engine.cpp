@@ -5,6 +5,7 @@
 // tuneOffsetHz above the user's frequency), the engine must find both P channels, decode SUs, logons and ACARS messages, keep every sample
 // and report through latestRx(). A retune empties the tables and the report numbers go on growing.
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/aero/aero_gen.h"
 #include <chrono>
 #include <cmath>
@@ -58,7 +59,9 @@ int main() {
     const auto t0 = std::chrono::steady_clock::now();
     const double wall = signalSecs / pace;
     size_t maxBytes = 0;
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < wall) {
+    // 24 s of signal: played as fast as the receiver goes for 24 s of wall time it was 400 s of it on a fast machine, and the report's message table full
+    enginetest::SignalClock clock(e, signalSecs, (int)(signalSecs * 2) + 1, wall);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) {
             reports++;
             seqOk &= rx.seq > last; last = rx.seq; seq = rx.seq;

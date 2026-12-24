@@ -5100,8 +5100,6 @@ listening on	hallgatás ezen:
 Bit rate	Bitsebesség
 TACAN radial	TACAN-radiál
 Voice codec loaded	Hangkodek betöltve
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2 bővítmény. A titkosított hívások ENC-ként jelennek meg, dekódolás nélkül.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 a telepített mbelib-en át. A titkosított hívások nincsenek dekódolva.
 Trunked system	Csoportosított rendszer
 Adjacent site	Szomszédos telephely
 rest channel	pihenő csatorna
@@ -6423,7 +6421,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	Kulcs (hex)
 Reveal##keyform	Megjelenítés##keyform
 Use this key for calls with (optional)	Ezt a kulcsot használd ezekhez a hívásokhoz (nem kötelező)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	Üresen hagyva bármelyikre illik. A kulcsazonosítót hordozó hívás csak az azonos azonosítójú kulcsokat használja.
 Key id##k	Kulcsazonosító##k
 Algorithm id (e.g. 0x84)##k	Algoritmusazonosító (pl. 0x84)##k
 Talkgroup##k	Csoport##k

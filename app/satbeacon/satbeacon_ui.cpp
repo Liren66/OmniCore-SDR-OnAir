@@ -26,10 +26,10 @@ State S;
 bool live(const App& a) { return a.rx.standard == 145; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string logFile() { return plat::dataDir() + "/satellite_beacon.csv"; }
@@ -121,7 +121,7 @@ void carrierView(App& a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%zu", (size_t)(&l - &t.lines[0]) + 1);
             ImGui::TableNextColumn(); ImGui::Text("%+.1f Hz", l.offsetHz);
-            ImGui::TableNextColumn(); ImGui::Text("%.1f dB over the noise, %+.1f dB", (double)l.levelDb, (double)l.relDb);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.1f dB over the noise, %+.1f dB"), (double)l.levelDb, (double)l.relDb);
             ImGui::TableNextColumn(); ImGui::TextDisabled("%s", l.side ? "modulation" : "");
         }
         ImGui::PopFont();

@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Analog TV, any raster (atv_nbtv.h): the sound on a carrier of its own beside the picture, in wide FM or AM, as a second transmitter would
-// send it. A receiver hears it with a second receiver set to WFM or AM on its frequency. The sound can be moved against the picture
+// send it. The receiver plays it with the picture (NbtvSoundRxOpts, atv_nbtv_sound_rx.h); any other one hears it in WFM or AM on its frequency.
+// The sound can be moved against the picture
 // (positive: later) so lips and sound meet at the receiver.
 #pragma once
 #include "dect2/common/ring.h"
@@ -33,6 +34,18 @@ struct NbtvSoundConfig {
 
 // The width the sound carrier takes: AM twice the audio bandwidth, WFM twice the deviation plus twice the audio bandwidth (Carson)
 double nbtvSoundWidthHz(const NbtvSoundConfig& c);
+// Where the sender puts the sound by itself and the receiver looks for it: from the picture carrier, for a picture `pictureHz` wide on the air
+// (nbtvWidthHz) in the modulation `pictureMod` (NbtvMod) and a sound carrier `soundHz` wide
+double nbtvSoundAutoOffsetHz(double pictureHz, int pictureMod, double soundHz);
+
+// The sound in the receiver
+enum NbtvSoundRxMode { kNbtvSoundRxAuto = 0, kNbtvSoundRxOff = 1, kNbtvSoundRxWfm = 2, kNbtvSoundRxAm = 3 };
+struct NbtvSoundRxOpts {
+    int mode = kNbtvSoundRxAuto;  // NbtvSoundRxMode; automatic: looks for WFM, then AM, until one is there
+    double offsetHz = 0;          // the sound carrier from the picture carrier; 0: where OnAir sends it
+    double audioBwHz = 5000;
+    double devHz = 25000;         // WFM: the deviation of full scale
+};
 // The sound timing control in ms (positive: sound later) as the delay of the sound and the delay of the picture; one of them is 0
 double nbtvAudioDelaySec(double syncMs);
 double nbtvVideoDelaySec(double syncMs);

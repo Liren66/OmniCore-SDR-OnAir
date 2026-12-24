@@ -332,17 +332,17 @@ void drawDetail(App& a, rm::Entry e) {
 
     // tags, notes, favourite
     bool fav = e.favourite;
-    if (ImGui::Checkbox("Favourite (never cleaned up)", &fav) && root) {
+    if (ImGui::Checkbox(tr("Favourite (never cleaned up)"), &fav) && root) {
         rm::Meta& m = root->idx.meta[rm::relKey(root->path, e.path)];
         m.favourite = fav; m.tags = e.tags; m.notes = e.notes; m.mode = e.mode; m.freqHz = e.freqHz;
         saveIdx(*root); rescan();
     }
     ImGui::SetNextItemWidth(320 * gUi);
-    const bool tagsDone = ImGui::InputText("Tags (comma separated)", S.tags, sizeof S.tags) | false;
+    const bool tagsDone = ImGui::InputText(tr("Tags (comma separated)"), S.tags, sizeof S.tags) | false;
     (void)tagsDone;
     const bool tagsOut = ImGui::IsItemDeactivatedAfterEdit();
     ImGui::SetNextItemWidth(420 * gUi);
-    ImGui::InputText("Notes", S.notes, sizeof S.notes);
+    ImGui::InputText(tr("Notes"), S.notes, sizeof S.notes);
     const bool notesOut = ImGui::IsItemDeactivatedAfterEdit();
     if ((tagsOut || notesOut) && root) {
         rm::Meta& m = root->idx.meta[rm::relKey(root->path, e.path)];
@@ -357,8 +357,8 @@ void drawDetail(App& a, rm::Entry e) {
         S.player.pump();
         const bool mine = S.player.path == e.path && S.player.f;
         if (!mine || !S.player.playing) {
-            if (ImGui::Button("Play")) { std::string err; if (!S.player.start(e.path, err)) S.msg = err; }
-        } else if (ImGui::Button("Stop")) S.player.stop();
+            if (ImGui::Button(tr("Play"))) { std::string err; if (!S.player.start(e.path, err)) S.msg = err; }
+        } else if (ImGui::Button(tr("Stop"))) S.player.stop();
         if (mine && S.player.f) {
             ImGui::SameLine();
             float p = S.player.wi.frames() ? (float)((double)S.player.pos / (double)S.player.wi.frames()) : 0;
@@ -376,7 +376,7 @@ void drawDetail(App& a, rm::Entry e) {
         } else ImGui::TextDisabled("%s", "This picture cannot be shown here.");
     }
     if (e.kind == rm::Kind::SigMF || e.kind == rm::Kind::Iq) {
-        if (ImGui::Button("Open as IQ source")) { S.msg = recordingOpenPath(a, e.path, 0, 0) ? "set as the IQ file source: press Start" : "could not open it (stop the receiver first)"; }
+        if (ImGui::Button(tr("Open as IQ source"))) { S.msg = recordingOpenPath(a, e.path, 0, 0) ? "set as the IQ file source: press Start" : "could not open it (stop the receiver first)"; }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replays the recording through the receiver as a file source");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(190 * gUi);
@@ -390,24 +390,24 @@ void drawDetail(App& a, rm::Entry e) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open folder")) dect2::openUrl(e.path.substr(0, e.path.find_last_of("/\\")));
+    if (ImGui::Button(tr("Open folder"))) dect2::openUrl(e.path.substr(0, e.path.find_last_of("/\\")));
 
     // trim
     const bool iqKind = e.kind == rm::Kind::SigMF || (e.kind == rm::Kind::Iq && e.samples > 0);
     const bool wavKind = e.kind == rm::Kind::Audio && e.path.size() > 4 && (e.path.substr(e.path.size() - 4) == ".wav" || e.path.substr(e.path.size() - 4) == ".WAV");
     if ((iqKind || wavKind) && typo::collapsingHeader("Trim")) {
-        ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText("from (s)", S.trimStart, sizeof S.trimStart);
-        ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText("to (s)", S.trimEnd, sizeof S.trimEnd);
+        ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText(tr("from (s)"), S.trimStart, sizeof S.trimStart);
+        ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi); ImGui::InputText(tr("to (s)"), S.trimEnd, sizeof S.trimEnd);
         double rate = e.sampleRate;
-        if (iqKind && rate <= 0) { ImGui::SetNextItemWidth(130 * gUi); ImGui::InputDouble("sample rate (Hz)", &S.rateIn, 0, 0, "%.0f"); rate = S.rateIn; }
+        if (iqKind && rate <= 0) { ImGui::SetNextItemWidth(130 * gUi); ImGui::InputDouble(tr("sample rate (Hz)"), &S.rateIn, 0, 0, "%.0f"); rate = S.rateIn; }
         const uint64_t total = iqKind ? e.samples : (uint64_t)std::llround(e.seconds * e.sampleRate);
         rm::SampleRange r; std::string err;
         const bool ok = rm::trimRange(atof(S.trimStart), atof(S.trimEnd), rate, total, r, err);
-        if (ok) ImGui::TextDisabled("exact: samples %llu to %llu (%llu samples, %.6f s)", (unsigned long long)r.first, (unsigned long long)r.end, (unsigned long long)(r.end - r.first), (double)(r.end - r.first) / rate);
+        if (ok) ImGui::TextDisabled(tr("exact: samples %llu to %llu (%llu samples, %.6f s)"), (unsigned long long)r.first, (unsigned long long)r.end, (unsigned long long)(r.end - r.first), (double)(r.end - r.first) / rate);
         else ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1), "%s", err.c_str());
-        ImGui::SetNextItemWidth(260 * gUi); ImGui::InputText("new file name", S.outName, sizeof S.outName);
+        ImGui::SetNextItemWidth(260 * gUi); ImGui::InputText(tr("new file name"), S.outName, sizeof S.outName);
         ImGui::BeginDisabled(!ok);
-        if (ImGui::Button("Save the cut as a new file")) {
+        if (ImGui::Button(tr("Save the cut as a new file"))) {
             const std::string dir = e.path.substr(0, e.path.find_last_of("/\\") + 1);
             const std::string base = dir + S.outName;
             rm::SampleRange used; std::string er;
@@ -431,8 +431,8 @@ void drawDetail(App& a, rm::Entry e) {
         const std::string x = e.path.find_last_of('.') == std::string::npos ? "" : e.path.substr(e.path.find_last_of('.'));
         const std::string dt = x == ".cs8" ? "ci8" : x == ".cu8" ? "cu8" : x == ".cf32" || x == ".fc32" ? "cf32_le" : x == ".ci16" ? "ci16_le" : "";
         if (!dt.empty()) {
-            if (e.sampleRate <= 0) { ImGui::SetNextItemWidth(130 * gUi); ImGui::InputDouble("sample rate (Hz)##b", &S.rateIn, 0, 0, "%.0f"); }
-            if (ImGui::Button("Write SigMF metadata beside it")) {
+            if (e.sampleRate <= 0) { ImGui::SetNextItemWidth(130 * gUi); ImGui::InputDouble(tr("sample rate (Hz)##b"), &S.rateIn, 0, 0, "%.0f"); }
+            if (ImGui::Button(tr("Write SigMF metadata beside it"))) {
                 std::string err;
                 const double rate = e.sampleRate > 0 ? e.sampleRate : S.rateIn;
                 if (rate <= 0) S.msg = "enter the sample rate first";
@@ -441,9 +441,9 @@ void drawDetail(App& a, rm::Entry e) {
             }
             static const char* const fm[] = {"cs8", "cu8", "ci16", "cf32"};
             ImGui::SetNextItemWidth(100 * gUi);
-            ImGui::Combo("convert to", &S.convTo, "8-bit signed (cs8)\0" "8-bit unsigned (cu8)\0" "16-bit (ci16)\0" "float (cf32)\0");
+            ImGui::Combo(tr("convert to"), &S.convTo, "8-bit signed (cs8)\0" "8-bit unsigned (cu8)\0" "16-bit (ci16)\0" "float (cf32)\0");
             ImGui::SameLine();
-            if (ImGui::Button("Convert")) {
+            if (ImGui::Button(tr("Convert"))) {
                 const std::string src = x == ".cs8" ? "cs8" : x == ".cu8" ? "cu8" : x == ".ci16" ? "ci16" : "cf32";
                 const std::string dst = stemOf(e.path) + "_" + fm[S.convTo] + "." + fm[S.convTo];
                 std::string err;
@@ -457,7 +457,7 @@ void drawDetail(App& a, rm::Entry e) {
     ImGui::SetNextItemWidth(260 * gUi);
     ImGui::InputText("##ren", S.rename, sizeof S.rename);
     ImGui::SameLine();
-    if (ImGui::Button("Rename")) {
+    if (ImGui::Button(tr("Rename"))) {
         std::string np, err;
         const std::string oldKey = root ? rm::relKey(root->path, e.path) : "";
         if (S.player.path == e.path) S.player.stop();
@@ -469,7 +469,7 @@ void drawDetail(App& a, rm::Entry e) {
     }
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.45f, 1));
-    if (ImGui::Button("Delete")) {
+    if (ImGui::Button(tr("Delete"))) {
         if (S.player.path == e.path) S.player.stop();
         if (!inUse(e, a)) { trashEntry(e, std::time(nullptr)); S.selPath.clear(); S.bufFor.clear(); rescan(); }
         else S.msg = "this recording is still being written";
@@ -480,11 +480,11 @@ void drawDetail(App& a, rm::Entry e) {
 void drawStorage(App& a) {
     uint64_t total = 0;
     for (Root& r : S.roots) total += r.bytes;
-    ImGui::Text("All recording folders: %s", sizeText(total).c_str());
-    if (ImGui::Checkbox("Clean up automatically (every 30 minutes; files go to the trash first)", &S.autoClean)) plat::prefs().setB("recmgr.auto", S.autoClean);
+    ImGui::Text(tr("All recording folders: %s"), sizeText(total).c_str());
+    if (ImGui::Checkbox(tr("Clean up automatically (every 30 minutes; files go to the trash first)"), &S.autoClean)) plat::prefs().setB("recmgr.auto", S.autoClean);
     if (ImGui::BeginTable("##stor", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("Folder"); ImGui::TableSetupColumn("Files"); ImGui::TableSetupColumn("Used");
-        ImGui::TableSetupColumn("Keep newest (GB, 0 = no limit)"); ImGui::TableSetupColumn("Delete older (days, 0 = never)"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn(tr("Folder")); ImGui::TableSetupColumn(tr("Files")); ImGui::TableSetupColumn(tr("Used"));
+        ImGui::TableSetupColumn(tr("Keep newest (GB, 0 = no limit)")); ImGui::TableSetupColumn(tr("Delete older (days, 0 = never)")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < S.roots.size(); i++) {
             Root& r = S.roots[i];
@@ -501,26 +501,26 @@ void drawStorage(App& a) {
             ImGui::SetNextItemWidth(90 * gUi);
             if (kit::inputIntDone("##days", &r.maxDays, 0, 2000000000, 0, 0)) { plat::prefs().setI(("recmgr.days." + r.name).c_str(), r.maxDays); }
             ImGui::TableSetColumnIndex(5);
-            if (ImGui::SmallButton("Open")) dect2::openUrl(r.path);
+            if (ImGui::SmallButton(tr("Open"))) dect2::openUrl(r.path);
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
-    if (ImGui::Button("Clean up now")) autoCleanup(a, true);
+    if (ImGui::Button(tr("Clean up now"))) autoCleanup(a, true);
     ImGui::SameLine();
     ImGui::TextDisabled("%s", "Favourites and files tagged keep are never deleted. A file written in the last two minutes is left alone.");
     if (!S.lastTrashGroup.empty()) {
-        if (ImGui::Button("Undo the last delete")) {
+        if (ImGui::Button(tr("Undo the last delete"))) {
             std::string err;
             if (rm::restoreFromTrash(S.lastTrashRoot + "/.trash", S.lastTrashGroup, err)) { S.msg = "restored"; S.lastTrashGroup.clear(); rescan(); }
             else S.msg = "cannot restore: " + err;
         }
     }
-    if (ImGui::TreeNode("Trash")) {
+    if (ImGui::TreeNode(trw("Trash"))) {
         for (Root& r : S.roots) {
             const auto items = rm::listTrash(r.path + "/.trash");
             if (items.empty()) continue;
-            ImGui::TextDisabled("%s: %d file(s)", r.name.c_str(), (int)items.size());
+            ImGui::TextDisabled(tr("%s: %d file(s)"), r.name.c_str(), (int)items.size());
             std::string lastGroup;
             for (const auto& t : items) {
                 if (t.group == lastGroup) continue;
@@ -528,7 +528,7 @@ void drawStorage(App& a) {
                 ImGui::PushID(t.group.c_str());
                 ImGui::TextUnformatted(fs::path(dect2::u8file(t.original)).filename().string().c_str());
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Restore")) { std::string err; S.msg = rm::restoreFromTrash(r.path + "/.trash", t.group, err) ? "restored" : "cannot restore: " + err; rescan(); ImGui::PopID(); break; }
+                if (ImGui::SmallButton(tr("Restore"))) { std::string err; S.msg = rm::restoreFromTrash(r.path + "/.trash", t.group, err) ? "restored" : "cannot restore: " + err; rescan(); ImGui::PopID(); break; }
                 ImGui::PopID();
             }
             if (ImGui::SmallButton(("Empty the " + r.name + " trash").c_str())) { const uint64_t f = rm::purgeTrash(r.path + "/.trash", 0, std::time(nullptr)); S.msg = "freed " + sizeText(f); }
@@ -554,13 +554,13 @@ void recmgrWindow(App& a) {
     if (!wasOpen) { wasOpen = true; rescan(); }
     if (!toolTabBegin(a, &App::recmgrOpen)) { ImGui::End(); return; }
     ImGui::SetNextItemWidth(260 * gUi);
-    if (ImGui::InputTextWithHint("##q", "Search: words, tag:x kind:iq mode:fm fav >100MB <5min", S.query, sizeof S.query)) S.dirty = true;
+    if (ImGui::InputTextWithHint("##q", tr("Search: words, tag:x kind:iq mode:fm fav >100MB <5min"), S.query, sizeof S.query)) S.dirty = true;
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * gUi);
     {
         const char* kl = S.kindFilter < 0 ? "all kinds" : rm::kindName((rm::Kind)S.kindFilter);
         if (ImGui::BeginCombo("##kind", kl)) {
-            if (ImGui::Selectable("all kinds", S.kindFilter < 0)) { S.kindFilter = -1; S.dirty = true; }
+            if (ImGui::Selectable(tr("all kinds"), S.kindFilter < 0)) { S.kindFilter = -1; S.dirty = true; }
             for (int k = 0; k <= (int)rm::Kind::Other; k++) if (ImGui::Selectable(rm::kindName((rm::Kind)k), S.kindFilter == k)) { S.kindFilter = k; S.dirty = true; }
             ImGui::EndCombo();
         }
@@ -570,34 +570,34 @@ void recmgrWindow(App& a) {
     {
         const char* fl = S.rootFilter < 0 || S.rootFilter >= (int)S.roots.size() ? "all folders" : S.roots[(size_t)S.rootFilter].name.c_str();
         if (ImGui::BeginCombo("##root", fl)) {
-            if (ImGui::Selectable("all folders", S.rootFilter < 0)) { S.rootFilter = -1; S.dirty = true; }
+            if (ImGui::Selectable(tr("all folders"), S.rootFilter < 0)) { S.rootFilter = -1; S.dirty = true; }
             for (size_t i = 0; i < S.roots.size(); i++) if (ImGui::Selectable(S.roots[i].name.c_str(), S.rootFilter == (int)i)) { S.rootFilter = (int)i; S.dirty = true; }
             ImGui::EndCombo();
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Refresh")) rescan();
+    if (ImGui::Button(tr("Refresh"))) rescan();
     ImGui::SameLine();
     {
         uint64_t total = 0;
         for (Root& r : S.roots) total += r.bytes;
-        ImGui::TextDisabled("%d recordings, %s", (int)S.all.size(), sizeText(total).c_str());
+        ImGui::TextDisabled(tr("%d recordings, %s"), (int)S.all.size(), sizeText(total).c_str());
     }
     if (S.dirty) refilter();
 
     const float detailH = (S.sel >= 0 || S.storageOpen) ? 320 * gUi : 0;
     if (ImGui::BeginTable("##rec", 10, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Sortable | ImGuiTableFlags_Hideable,
                           ImVec2(0, ImGui::GetContentRegionAvail().y - detailH - (S.msg.empty() ? 0 : ImGui::GetTextLineHeightWithSpacing()) - 30 * gUi))) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0, (ImGuiID)rm::Column::Name);
-        ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending, 0, (ImGuiID)rm::Column::Date);
-        ImGui::TableSetupColumn("Kind", 0, 0, (ImGuiID)rm::Column::Kind);
-        ImGui::TableSetupColumn("Mode", 0, 0, (ImGuiID)rm::Column::Mode);
-        ImGui::TableSetupColumn("Frequency", 0, 0, (ImGuiID)rm::Column::Frequency);
-        ImGui::TableSetupColumn("Length", 0, 0, (ImGuiID)rm::Column::Length);
-        ImGui::TableSetupColumn("Size", 0, 0, (ImGuiID)rm::Column::Size);
-        ImGui::TableSetupColumn("Tags", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableSetupColumn("Notes", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableSetupColumn("Folder", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch, 0, (ImGuiID)rm::Column::Name);
+        ImGui::TableSetupColumn(tr("Date"), ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending, 0, (ImGuiID)rm::Column::Date);
+        ImGui::TableSetupColumn(tr("Kind"), 0, 0, (ImGuiID)rm::Column::Kind);
+        ImGui::TableSetupColumn(tr("Mode"), 0, 0, (ImGuiID)rm::Column::Mode);
+        ImGui::TableSetupColumn(tr("Frequency"), 0, 0, (ImGuiID)rm::Column::Frequency);
+        ImGui::TableSetupColumn(tr("Length"), 0, 0, (ImGuiID)rm::Column::Length);
+        ImGui::TableSetupColumn(tr("Size"), 0, 0, (ImGuiID)rm::Column::Size);
+        ImGui::TableSetupColumn(tr("Tags"), ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn(tr("Folder"), ImGuiTableColumnFlags_NoSort);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs()) {

@@ -4,6 +4,7 @@
 // The Name cell of the airband channel table: click to rename, right-click to remove the channel. Only ImGui, so a test can click it.
 #pragma once
 #include "imgui.h"
+#include "../i18n/i18n.h"
 #include <cstdio>
 #include <string>
 
@@ -32,7 +33,7 @@ inline NameAct nameCell(std::string& label, int row, int& editing, bool& editFoc
         const std::string shown = (label.empty() ? std::string("-") : label) + "##name";
         const float textW = ImGui::CalcTextSize(shown.c_str(), nullptr, true).x;
         if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(textW > width ? textW : width, 0))) { editing = row; editFocus = true; snprintf(buf, cap, "%s", label.c_str()); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to rename; right-click to remove the channel.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Click to rename; right-click to remove the channel."));
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) act = NameAct::Remove;
     }
     return act;

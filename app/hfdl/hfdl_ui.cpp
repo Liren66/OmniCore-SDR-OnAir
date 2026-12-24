@@ -65,16 +65,16 @@ bool gBbfInit = false;
 bool live(const App& a) { return a.rx.standard == 36; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     snprintf(S.chans, sizeof S.chans, "%s", d.getS("hfdlChans", "").c_str());
     S.map.zoom = (int)d.getI("hfdlZoom", 2);
     S.hopMode = d.has("hfdlHopMode") ? (int)std::max(0L, std::min(2L, d.getI("hfdlHopMode", 0))) : (d.getB("hfdlHop", false) ? 1 : 0);
     S.onlyPos = d.getB("hfdlOnlyPos", false);
     S.expireMin = hfdlexpire::clampMinutes(d.getI("hfdlExpireMin", 0));
-    S.map.lat = 40; S.map.lon = -30;
-    S.range.plot.configure(5.0, 0.0, 20040.0);   // HF reaches anywhere: the sanity limit is half way round the Earth, not the VHF 1000 km
+    if (once.first()) { S.map.lat = 40; S.map.lon = -30; }
+    if (once.first()) S.range.plot.configure(5.0, 0.0, 20040.0);   // HF reaches anywhere: the sanity limit is half way round the Earth, not the VHF 1000 km
     if (const char* e = getenv("DECT2_HFDL_VIEW")) S.viewMode = std::max(0, std::min(5, atoi(e)));   // dev: open on a view (screenshots)
 }
 
@@ -268,11 +268,11 @@ bool passes(const dect2::HfdlMessage& m) {
 }
 
 void filterRow() {
-    ImGui::TextDisabled("Aircraft / station"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Aircraft / station")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(150 * gUi);
-    ImGui::InputTextWithHint("##hffa", "ICAO, reg, flight, GS", S.fAir, sizeof S.fAir);
+    ImGui::InputTextWithHint("##hffa", tr("ICAO, reg, flight, GS"), S.fAir, sizeof S.fAir);
     flowNext(12 * gUi);
-    ImGui::TextDisabled("Text"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Text")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(100 * gUi);
     ImGui::InputText("##hfft", S.fText, sizeof S.fText);
     flowNext(12 * gUi);
@@ -283,18 +283,18 @@ void filterRow() {
 }
 
 void detailPane(const App& a, const dect2::HfdlMessage* m) {
-    if (!m) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Click a message to see every layer of it."); ImGui::PopTextWrapPos(); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(100 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
-    kv("time", "%s%s  %.3f MHz  %d bit/s (%d slot%s)  %.0f dBFS  SNR %.0f dB  %+.0f Hz", clock(m->wallTime).c_str(), dect2::timefmt::sfx(), m->freqHz / 1e6, m->bps, m->slots, m->slots == 1 ? "" : "s", m->levelDb, m->snrDb, m->cfoHz);
+    if (!m) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Click a message to see every layer of it.")); ImGui::PopTextWrapPos(); return; }
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(100 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    kv("time", N_("%s%s  %.3f MHz  %d bit/s (%d slot%s)  %.0f dBFS  SNR %.0f dB  %+.0f Hz"), clock(m->wallTime).c_str(), dect2::timefmt::sfx(), m->freqHz / 1e6, m->bps, m->slots, m->slots == 1 ? "" : "s", m->levelDb, m->snrDb, m->cfoHz);
     kv("station", "%s, %s", gsLabel(m->gsId).c_str(), m->uplink ? "uplink (ground to air)" : "downlink (air to ground)");
     if (m->icao || m->acId >= 0) kv("aircraft", "%s%s", m->icao ? hex6(m->icao).c_str() : "-", m->acId >= 0 ? (", id " + std::to_string(m->acId)).c_str() : "");
     ImGui::Spacing();
-    ImGui::TextDisabled("Decoded");
+    ImGui::TextDisabled(tr("Decoded"));
     ImGui::BeginChild("##hfdet", ImVec2(0, 0), ImGuiChildFlags_Borders);
     ImGui::PushFont(a.mono, 0);
     ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted(m->detail.c_str());
-    if (m->acars && !m->acarsText.empty()) { ImGui::Spacing(); ImGui::TextDisabled("ACARS text"); ImGui::TextUnformatted(m->acarsText.c_str()); }
+    if (m->acars && !m->acarsText.empty()) { ImGui::Spacing(); ImGui::TextDisabled(tr("ACARS text")); ImGui::TextUnformatted(m->acarsText.c_str()); }
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::EndChild();
@@ -309,8 +309,8 @@ void messageView(App& a) {
     const dect2::HfdlMessage* sel = nullptr;
     if (ImGui::BeginTable("##hfmsg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("bit/s"); ImGui::TableSetupColumn("GS");
-        ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("bit/s"); ImGui::TableSetupColumn(tr("GS"));
+        ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         int shown = 0;
         if (on) {
@@ -438,8 +438,8 @@ void mapCanvas(App& a, ImVec2 size) {
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("fit"))) S.mapFollow = true;
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("me")) { S.map.lat = rl; S.map.lon = ro; S.mapFollow = false; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Centre the map on my location");
+    if (ImGui::Button(tr("me"))) { S.map.lat = rl; S.map.lon = ro; S.mapFollow = false; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Centre the map on my location"));
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     gPred.controls();
@@ -474,10 +474,10 @@ void mapSide(App& a) {
     const dect2::HfdlAircraft* c = on ? findAir(t, S.selAir) : nullptr;
     if (!c) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Dots: aircraft positions from performance and frequency data and ACARS position reports. Squares: the ground stations (bright: heard).");
+        ImGui::TextDisabled(tr("Dots: aircraft positions from performance and frequency data and ACARS position reports. Squares: the ground stations (bright: heard)."));
         ImGui::PopTextWrapPos();
         if (!on) return;
-        if (S.expireMin > 0) ImGui::TextDisabled("%ld aircraft removed (not heard for %d min)", S.expire.removed, S.expireMin);
+        if (S.expireMin > 0) ImGui::TextDisabled(tr("%ld aircraft removed (not heard for %d min)"), S.expire.removed, S.expireMin);
         int n = 0;
         for (const auto& x : t.aircraft) {
             if (!x.hasPos || expired(x)) continue;
@@ -488,12 +488,12 @@ void mapSide(App& a) {
         }
         return;
     }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(84 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(84 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushStyleColor(ImGuiCol_Text, pal::heading());
     ImGui::TextUnformatted(airName(*c).c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    if (ImGui::SmallButton("clear")) S.selAir = 0;
+    if (ImGui::SmallButton(tr("clear"))) S.selAir = 0;
     if (c->hasPos) kv("position", "%.4f %.4f", c->lat, c->lon);
     {
         derivedkin::Lines L;
@@ -503,9 +503,9 @@ void mapSide(App& a) {
         }
     }
     if (c->hasPos) kv("range", "%s%s", rangeText(*c).c_str(), receiverLocationSet() ? "" : " (set my location in Decode > Map)");
-    if (!c->posKind.empty()) kv("source", "%s, %s ago", c->posKind.c_str(), ago(t.nowSec, c->posTime).c_str());
+    if (!c->posKind.empty()) kv("source", N_("%s, %s ago"), c->posKind.c_str(), ago(t.nowSec, c->posTime).c_str());
     kv("station", "%s%s", gsLabel(c->gsId).c_str(), c->loggedOn ? ", logged on" : "");
-    kv("messages", "%u, last %s ago on %.0f kHz", c->messages, ago(t.nowSec, c->lastHeardSec).c_str(), c->freqHz / 1e3);
+    kv("messages", N_("%u, last %s ago on %.0f kHz"), c->messages, ago(t.nowSec, c->lastHeardSec).c_str(), c->freqHz / 1e3);
 }
 
 void mapView(App& a) {
@@ -546,15 +546,15 @@ void aircraftView(const App& a) {
                    k.d.ok ? resexp::num(k.d.dtSec, 0) : ""});
         }
         resexp::saveButton(x, "hfdl_aircraft", note, "svhfair");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
         ImGui::SameLine(0, 12 * gUi); onlyPosBox();
     }
     if (!ImGui::BeginTable("##hfair", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn("Reg"); ImGui::TableSetupColumn("Flight"); ImGui::TableSetupColumn("Station");
-    ImGui::TableSetupColumn("Msgs"); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("Last heard"); ImGui::TableSetupColumn("Position");
-    ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Track");
-    ImGui::TableSetupColumn("Range");
+    ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Station"));
+    ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Position"));
+    ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track"));
+    ImGui::TableSetupColumn(tr("Range"));
     ImGui::TableHeadersRow();
     if (live(a))
         for (const auto& c : t.aircraft) {
@@ -580,8 +580,8 @@ void stationView(const App& a) {
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
     if (!ImGui::BeginTable("##hfgs", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Station"); ImGui::TableSetupColumn("Status"); ImGui::TableSetupColumn("Squitters"); ImGui::TableSetupColumn("Heard on");
-    ImGui::TableSetupColumn("Last heard"); ImGui::TableSetupColumn("Frame"); ImGui::TableSetupColumn("In use (kHz)", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn("Squitters"); ImGui::TableSetupColumn(tr("Heard on"));
+    ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("In use (kHz)"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     const std::vector<dect2::HfdlFreqLearner::Row> learnRows = dect2::HfdlFreqLearner::global().rows();
     for (const auto& s : dect2::hfdlStations()) {
@@ -606,7 +606,7 @@ void stationView(const App& a) {
             if (lr && lr->drift) txt += "   [system table v" + std::to_string(lr->version) + " changed: frequencies are the ones heard]";
             if (lr && !lr->learned.empty()) txt += "   learned " + khzList(lr->learned);
             if (lr && !lr->retired.empty()) txt += "   dropped " + khzList(lr->retired);
-            ImGui::TextUnformatted(txt.c_str());
+            ImGui::TextUnformatted(tr(txt.c_str()));
         }
     }
     ImGui::EndTable();
@@ -642,7 +642,7 @@ void channelView(const App& a) {
     }
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Bar: level of the last burst (-110 to -20 dBFS); orange line: the channel's noise floor. Green dot: a good burst in the last 40 s.");
+    ImGui::TextDisabled(tr("Bar: level of the last burst (-110 to -20 dBFS); orange line: the channel's noise floor. Green dot: a good burst in the last 40 s."));
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }
@@ -669,11 +669,11 @@ void list(App& a) {
     if (resultsClearButton("hfdl")) a.engine.hfdl().clearResults();
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
     int heard = 0; for (const auto& g : t.stations) heard += g.heardDirect;
-    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%zu aircraft, %d with a position, %d ground stations heard", t.aircraft.size(), dect2::hfdlCountWithPos(t.aircraft), heard); ImGui::PopTextWrapPos();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%zu aircraft, %d with a position, %d ground stations heard"), t.aircraft.size(), dect2::hfdlCountWithPos(t.aircraft), heard); ImGui::PopTextWrapPos();
     onlyPosBox();
     if (!ImGui::BeginTable("##hfl_s", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Aircraft"); ImGui::TableSetupColumn("Msgs");
+    ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Msgs"));
     ImGui::TableHeadersRow();
     for (const auto& c : t.aircraft) {
         if (S.onlyPos && !c.hasPos) continue;
@@ -689,22 +689,22 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     int inBand = 0, act = 0;
     uint64_t bursts = 0;
     for (const auto& c : t.channels) { inBand += c.inBand; act += c.active; bursts += c.bursts; }
-    kv("centre", "%.4f MHz, %d of %zu channels in the band, %d active", t.centerHz / 1e6, inBand, t.channels.size(), act);
-    kv("rates", "%.0f kS/s in, 7.2 kS/s per channel (4 samples per symbol, 1800 baud)", t.inputRate / 1e3);
-    kv("bursts", "%llu preambles, %llu failed", (unsigned long long)bursts, (unsigned long long)t.blocksBad);
-    kv("why bad", "preamble not confirmed %llu, burst FEC/check failed %llu (squitter %llu, MPDU header %llu, short %llu), LPDU check %llu, LPDU type unknown %llu",
+    kv("centre", N_("%.4f MHz, %d of %zu channels in the band, %d active"), t.centerHz / 1e6, inBand, t.channels.size(), act);
+    kv(N_("rates"), N_("%.0f kS/s in, 7.2 kS/s per channel (4 samples per symbol, 1800 baud)"), t.inputRate / 1e3);
+    kv("bursts", N_("%llu preambles, %llu failed"), (unsigned long long)bursts, (unsigned long long)t.blocksBad);
+    kv(N_("why bad"), N_("preamble not confirmed %llu, burst FEC/check failed %llu (squitter %llu, MPDU header %llu, short %llu), LPDU check %llu, LPDU type unknown %llu"),
        (unsigned long long)t.whyPreambleRejected, (unsigned long long)(t.whySpduFcs + t.whyMpduFcs + t.whyShort), (unsigned long long)t.whySpduFcs,
        (unsigned long long)t.whyMpduFcs, (unsigned long long)t.whyShort, (unsigned long long)t.whyLpduFcs, (unsigned long long)t.whyUnknownLpdu);
-    kv("PDUs", "%llu good: %llu squitters, %llu LPDUs, %llu ACARS", (unsigned long long)t.blocksOk, (unsigned long long)t.squitters, (unsigned long long)t.lpdus, (unsigned long long)t.acarsMsgs);
+    kv("PDUs", N_("%llu good: %llu squitters, %llu LPDUs, %llu ACARS"), (unsigned long long)t.blocksOk, (unsigned long long)t.squitters, (unsigned long long)t.lpdus, (unsigned long long)t.acarsMsgs);
     kv("by rate", "300: %llu  600: %llu  1200: %llu  1800: %llu", (unsigned long long)t.byRate[0], (unsigned long long)t.byRate[1], (unsigned long long)t.byRate[2], (unsigned long long)t.byRate[3]);
-    kv("last burst", "%+.1f Hz from the channel, SNR %.1f dB", t.cfoHz, t.snrDb);
+    kv(N_("last burst"), N_("%+.1f Hz from the channel, SNR %.1f dB"), t.cfoHz, t.snrDb);
     kv("positions", "%llu", (unsigned long long)t.positionsTotal);
     const double maxKm = receiverLocationSet() ? S.range.plot.overallMaxKm(rangeNow()) : 0;
-    if (maxKm > 0) kv("farthest", "%.0f %s at %.0f deg", maxKm * unitPerKm(), distUnit(), S.range.plot.farthestAzDeg(rangeNow()));
+    if (maxKm > 0) kv("farthest", N_("%.0f %s at %.0f deg"), maxKm * unitPerKm(), distUnit(), S.range.plot.farthestAzDeg(rangeNow()));
 }
 
 void status(App& a) {
@@ -720,8 +720,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -739,7 +739,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tuner(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("Band");
+    ImGui::TextDisabled(tr("Band"));
     ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
     static int bandSel = -1;   // the chosen band stays shown in the box
     if (ImGui::BeginCombo("##hfband", bandSel >= 0 ? dect2::hfdlBands()[(size_t)bandSel].name : "presets")) {
@@ -747,31 +747,31 @@ void tuner(App& a, bool&) {
         for (const auto& b : dect2::hfdlBands()) { if (ImGui::Selectable(b.name, i == bandSel)) { bandSel = i; tuneFreq(a, b.centreMhz); } i++; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tune to an HFDL band: every ground station frequency of the built-in table inside the sample band is decoded at once.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tune to an HFDL band: every ground station frequency of the built-in table inside the sample band is decoded at once."));
     {
         static const char* kHop[] = {"Stay on this band", "Find a working band", "Busiest band"};
         ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::Combo("##hfhop", &S.hopMode, kHop, 3)) { plat::prefs().setI("hfdlHopMode", S.hopMode); resetHop(); }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("How OnAir SDR chooses the HFDL band (it retunes the radio by itself in the two automatic choices, also with Whole span on):\n"
+            ImGui::SetTooltip(tr("How OnAir SDR chooses the HFDL band (it retunes the radio by itself in the two automatic choices, also with Whole span on):\n"
                               "Stay on this band: never retunes.\n"
                               "Find a working band: leaves a silent band and stays on the first band where it decodes something, even if another band is busier.\n"
                               "Busiest band: listens to each band for about a minute and a quarter, scores it (messages per minute, aircraft and ground stations heard,\n"
                               "signal to noise), stays on the best one and checks the others again every 20 minutes, or at once when the band goes quiet.\n"
-                              "Both start with the bands where the nearby ground stations are active (their squitters and, when on, the hfdl.observer list: Nearby view).");
+                              "Both start with the bands where the nearby ground stations are active (their squitters and, when on, the hfdl.observer list: Nearby view)."));
         const std::string st = S.hopMode == 1 ? S.hopper.status() : S.hopMode == 2 ? S.busiest.status() : std::string();
-        if (S.hopMode && live(a) && !st.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", st.c_str()); ImGui::PopTextWrapPos(); }
+        if (S.hopMode && live(a) && !st.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(st.c_str())); ImGui::PopTextWrapPos(); }
         hfdlst::tunerLine(a);
     }
-    ImGui::TextDisabled("Channels kHz");
+    ImGui::TextDisabled(tr("Channels kHz"));
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));
-    if (ImGui::InputTextWithHint("##hfch", "the station table", S.chans, sizeof S.chans)) plat::prefs().setS("hfdlChans", S.chans);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The HFDL channels to decode (dial frequencies in kHz, upper sideband), separated by spaces.\nEmpty: every frequency of the built-in ground station table inside the sample band.\nWhole span (top right of the spectrum): the table plus this list; with it off, this list replaces the table.");
+    if (ImGui::InputTextWithHint("##hfch", tr("the station table"), S.chans, sizeof S.chans)) plat::prefs().setS("hfdlChans", S.chans);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The HFDL channels to decode (dial frequencies in kHz, upper sideband), separated by spaces.\nEmpty: every frequency of the built-in ground station table inside the sample band.\nWhole span (top right of the spectrum): the table plus this list; with it off, this list replaces the table."));
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("simulated aircraft"); ImGui::PopTextWrapPos();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("simulated aircraft")); ImGui::PopTextWrapPos();
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int n = sc.modeOpt[0] > 0 ? sc.modeOpt[0] : 6;
     if (ImGui::SliderInt("##hfn", &n, 1, 24, "%d aircraft")) { sc.modeOpt[0] = n; changed = true; }
@@ -779,7 +779,7 @@ void synth(App& a, bool& changed) {
     static const char* ch[] = {"clean channel", "HF moderate (1 ms, 0.5 Hz)", "HF poor (2 ms, 1 Hz)"};
     int c = std::max(0, std::min(2, sc.modeOpt[2]));
     if (ImGui::Combo("##hfpath", &c, ch, 3)) { sc.modeOpt[2] = c; changed = true; }
-    flowNext(); ImGui::TextDisabled("rate"); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
+    flowNext(); ImGui::TextDisabled(tr("rate")); ImGui::SameLine(); ImGui::SetNextItemWidth(80 * gUi);
     float rate = sc.modeVal[0] > 0 ? (float)sc.modeVal[0] : 1.f;
     if (ImGui::SliderFloat("##hfrate", &rate, 0.5f, 4.f, "x%.1f")) { sc.modeVal[0] = rate; changed = true; }
     flowNext(); ImGui::TextDisabled("CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);

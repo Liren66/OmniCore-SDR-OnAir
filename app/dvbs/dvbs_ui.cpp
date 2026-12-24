@@ -31,8 +31,8 @@ constexpr size_t kHist = 240;           // reports kept: about a minute
 bool live(const App& a) { return a.rx.standard == 7; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.srMsym = std::max(0.0, d.getD("dvbsSr", 0.0));
     S.stdHint = (int)std::max(0L, std::min(2L, d.getI("dvbsStd", 0)));
@@ -94,7 +94,7 @@ const ImVec4 kDim(0.62f, 0.65f, 0.68f, 1);
 void lampTip(const char* label, int state, const char* tip) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     lamp(label, state);
-    if (ImGui::IsMouseHoveringRect(p, ImVec2(ImGui::GetItemRectMax().x, p.y + ImGui::GetTextLineHeight())) && ImGui::IsWindowHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsMouseHoveringRect(p, ImVec2(ImGui::GetItemRectMax().x, p.y + ImGui::GetTextLineHeight())) && ImGui::IsWindowHovered()) ImGui::SetTooltip("%s", tr(tip));
 }
 
 struct Stages { int carrier, timing, frame, fec, ts; };
@@ -155,7 +155,7 @@ void statusRows(App& a, const DvbsTelemetry& t, bool on, bool run, bool standalo
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = ImVec4(0.93f, 0.95f, 0.97f, 1)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -286,20 +286,20 @@ void panels(App& a) {
     lampTip("TS lock", s.ts, kTipTs);
     flowEnd();
     auto kv = [&](const char* k, const std::string& v) {
-        ImGui::TextDisabled("%s", k); kvColumn(84 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(k)); kvColumn(84 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
     };
     if (on) {
         if (t.standard >= 2) {
             kv("frames", cnt(t.blocksOk) + " / " + cnt(t.blocksBad));
-            kv("LDPC iter", fmt("%.1f", t.ldpcIterAvg));
+            kv(N_("LDPC iter"), fmt("%.1f", t.ldpcIterAvg));
         } else if (t.standard == 1) {
-            kv("RS fixed", cnt(t.rsCorrected));
-            kv("RS failed", cnt(t.rsFailed));
+            kv(N_("RS fixed"), cnt(t.rsCorrected));
+            kv(N_("RS failed"), cnt(t.rsFailed));
         }
-        if (t.preFecBer >= 0) { char b[24]; snprintf(b, sizeof b, "%.1e", t.preFecBer); kv("pre-FEC BER", b); }
+        if (t.preFecBer >= 0) { char b[24]; snprintf(b, sizeof b, "%.1e", t.preFecBer); kv(N_("pre-FEC BER"), b); }
         kv("packets", cnt(t.packets));
-        kv("bad packets", cnt(t.packetsBad));
+        kv(N_("bad packets"), cnt(t.packetsBad));
     }
     ImGui::EndChild();
     ImGui::EndGroup();
@@ -313,7 +313,7 @@ void streamsSection(App& a, const DvbsTelemetry& t) {
     ImGui::Spacing();
     ImGui::TextColored(pal::accent(), t.streams.size() > 1 ? "INPUT STREAMS (MULTISTREAM)" : "INPUT STREAM");
     if (ImGui::BeginTable("##dvbsstreams", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
-        ImGui::TableSetupColumn("ISI"); ImGui::TableSetupColumn("carries"); ImGui::TableSetupColumn("mode"); ImGui::TableSetupColumn("frames"); ImGui::TableSetupColumn("MODCODs"); ImGui::TableSetupColumn("rate"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn("ISI"); ImGui::TableSetupColumn(tr("carries")); ImGui::TableSetupColumn(tr("mode")); ImGui::TableSetupColumn(tr("frames")); ImGui::TableSetupColumn("MODCODs"); ImGui::TableSetupColumn(tr("rate")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& d : t.streams) {
@@ -326,10 +326,10 @@ void streamsSection(App& a, const DvbsTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::Text("%.1f kbit/s", d.bps / 1e3);
             ImGui::TableNextColumn();
             if (d.decoded) {
-                ImGui::TextColored(pal::accent(), "decoded as TS");
+                ImGui::TextColored(pal::accent(), tr("decoded as TS"));
             } else if (!d.single && (d.content == "transport stream" || d.content.rfind("transport packets", 0) == 0)) {
                 ImGui::PushID(d.isi);
-                if (ImGui::SmallButton("Decode")) { a.engine.dvbs().setIsi(d.isi); a.engine.player().select(-1); }
+                if (ImGui::SmallButton(tr("Decode"))) { a.engine.dvbs().setIsi(d.isi); a.engine.player().select(-1); }
                 ImGui::PopID();
             }
         }
@@ -372,10 +372,10 @@ void feedHunterSection(App& a, const DvbsTelemetry& t) {
 void carriersSection(App& a, const DvbsTelemetry& t) {
     if (t.carriers.empty() && !g_symDumpOn && t.symbolDumpPath.empty()) return;
     ImGui::Spacing();
-    ImGui::TextColored(pal::accent(), "CARRIERS IN THE SPECTRUM");
+    ImGui::TextColored(pal::accent(), tr("CARRIERS IN THE SPECTRUM"));
     if (t.carriers.size() > 1 || t.carrierPicked) {
         if (ImGui::BeginTable("##dvbscarriers", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
-            ImGui::TableSetupColumn("offset"); ImGui::TableSetupColumn("symbol rate"); ImGui::TableSetupColumn("roll-off"); ImGui::TableSetupColumn("level"); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn(tr("offset")); ImGui::TableSetupColumn(tr("symbol rate")); ImGui::TableSetupColumn(tr("roll-off")); ImGui::TableSetupColumn(tr("level")); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             ImGui::PushFont(a.mono, 0);
             int id = 0;
@@ -388,18 +388,18 @@ void carriersSection(App& a, const DvbsTelemetry& t) {
                 ImGui::TableNextColumn(); ImGui::Text("%.1f dB", c.snrDb);
                 ImGui::TableNextColumn();
                 ImGui::PushID(id++);
-                if (c.selected) ImGui::TextColored(pal::accent(), "decoding");
-                else if (ImGui::SmallButton("Decode")) a.engine.dvbs().selectCarrier(true, c.centerHz);
+                if (c.selected) ImGui::TextColored(pal::accent(), tr("decoding"));
+                else if (ImGui::SmallButton(tr("Decode"))) a.engine.dvbs().selectCarrier(true, c.centerHz);
                 ImGui::PopID();
             }
             ImGui::PopFont();
             ImGui::EndTable();
         }
-        if (t.carrierPicked && ImGui::SmallButton("Back to the carrier nearest the centre")) a.engine.dvbs().selectCarrier(false, 0);
+        if (t.carrierPicked && ImGui::SmallButton(tr("Back to the carrier nearest the centre"))) a.engine.dvbs().selectCarrier(false, 0);
     }
     feedHunterSection(a, t);
     bool on = g_symDumpOn;
-    if (ImGui::Checkbox("Write the symbols to a file", &on)) {
+    if (ImGui::Checkbox(tr("Write the symbols to a file"), &on)) {
         g_symDumpOn = on;
         a.engine.dvbs().setSymbolDump(on ? plat::dataDir() + "/dvbs_symbols.cf32" : std::string());
     }
@@ -413,21 +413,21 @@ bool g_cidOn = false;
 void cidSection(App& a, const DvbsTelemetry& t) {
     if (!live(a) || !t.lockSpectrum) return;
     ImGui::Spacing();
-    ImGui::TextColored(pal::accent(), "CARRIER ID (DVB-CID)");
+    ImGui::TextColored(pal::accent(), tr("CARRIER ID (DVB-CID)"));
     bool on = g_cidOn;
-    if (ImGui::Checkbox("Look for the carrier identification signal", &on)) { g_cidOn = on; a.engine.dvbs().setCidSearch(on); }
+    if (ImGui::Checkbox(tr("Look for the carrier identification signal"), &on)) { g_cidOn = on; a.engine.dvbs().setCidSearch(on); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "A low-level spread-spectrum signal under the carrier that names the uplink modulator (TS 103 129). It needs a long observation (a frame lasts 36 s at 112 kchip/s) and a steady signal; it uses some processing.");
     if (!t.cid.on) return;
     const DvbsCid& c = t.cid;
-    if (!c.acquired && !c.haveGuid) { ImGui::TextDisabled("searching (up to a few minutes)"); return; }
-    ImGui::Text("%s  %+.0f Hz from the carrier centre, %.1f dB per bit, %llu bits, %llu frames%s", c.acquired ? "tracking" : "lost", c.offsetHz, c.snrDb, (unsigned long long)c.bits, (unsigned long long)c.frames, c.badFrames ? (", " + std::to_string(c.badFrames) + " not decoded").c_str() : "");
+    if (!c.acquired && !c.haveGuid) { ImGui::TextDisabled(tr("searching (up to a few minutes)")); return; }
+    ImGui::Text(tr("%s  %+.0f Hz from the carrier centre, %.1f dB per bit, %llu bits, %llu frames%s"), c.acquired ? "tracking" : "lost", c.offsetHz, c.snrDb, (unsigned long long)c.bits, (unsigned long long)c.frames, c.badFrames ? (", " + std::to_string(c.badFrames) + " not decoded").c_str() : "");
     if (c.haveGuid) {
         ImGui::PushFont(a.mono, 0);
-        ImGui::Text("unique identifier  %s", c.guid.c_str());
-        if (!c.mac.empty()) ImGui::Text("MAC address        %s", c.mac.c_str());
-        if (c.havePosition) ImGui::Text("position           %.4f, %.4f", c.latitude, c.longitude);
-        if (!c.telephone.empty()) ImGui::Text("telephone          %s", c.telephone.c_str());
-        if (!c.text.empty()) ImGui::Text("text               %s", c.text.c_str());
+        ImGui::Text(tr("unique identifier  %s"), c.guid.c_str());
+        if (!c.mac.empty()) ImGui::Text(tr("MAC address        %s"), c.mac.c_str());
+        if (c.havePosition) ImGui::Text(tr("position           %.4f, %.4f"), c.latitude, c.longitude);
+        if (!c.telephone.empty()) ImGui::Text(tr("telephone          %s"), c.telephone.c_str());
+        if (!c.text.empty()) ImGui::Text(tr("text               %s"), c.text.c_str());
         ImGui::PopFont();
     }
 }
@@ -442,50 +442,50 @@ void ipSection(App& a, const DvbsTelemetry& t) {
     const DvbsIpTel& ip = t.ip;
     if (!ip.active && ip.gseFields == 0 && t.gseFrames == 0) return;
     ImGui::Spacing();
-    ImGui::TextColored(pal::accent(), "IP DATA");
+    ImGui::TextColored(pal::accent(), tr("IP DATA"));
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(pal::warnAmber(), "Satellite IP links can carry other people's private traffic. You are responsible for what the law where you live allows you to receive and keep. "
-                                        "Nothing encrypted or scrambled is decoded here, and payloads are never shown: only addresses, ports, protocols and counts.");
+    ImGui::TextColored(pal::warnAmber(), tr("Satellite IP links can carry other people's private traffic. You are responsible for what the law where you live allows you to receive and keep. "
+                                        "Nothing encrypted or scrambled is decoded here, and payloads are never shown: only addresses, ports, protocols and counts."));
     ImGui::PopTextWrapPos();
     char b[200];
     snprintf(b, sizeof b, "%s  |  %llu packets, %.1f MB  (IPv4 %llu, IPv6 %llu)  |  %llu GSE data fields%s", ip.source.empty() ? "no IP found yet" : ip.source.c_str(), (unsigned long long)ip.packets, (double)ip.bytes / 1e6,
              (unsigned long long)ip.ipv4, (unsigned long long)ip.ipv6, (unsigned long long)ip.gseFields, ip.reassembled ? ("  |  " + std::to_string(ip.reassembled) + " IPv4 datagrams reassembled").c_str() : "");
-    ImGui::TextUnformatted(b);
+    ImGui::TextUnformatted(tr(b));
     bool on = g_ipPcapOn;
-    if (ImGui::Checkbox("Write a PCAP file", &on)) {
+    if (ImGui::Checkbox(tr("Write a PCAP file"), &on)) {
         g_ipPcapOn = on;
         a.engine.dvbs().setIpPcap(on ? plat::dataDir() + "/dvbs_ip.pcap" : std::string());
         g_ipSaved = on ? plat::dataDir() + "/dvbs_ip.pcap" : std::string();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Every IP packet found is appended to dvbs_ip.pcap in the data folder (libpcap, link type RAW), also with this window hidden. Open it in Wireshark.");
     ImGui::SameLine();
-    if (ImGui::Button("Clear")) a.engine.dvbs().clearIp();
-    if (!ip.pcapPath.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s  %llu packets, %.1f MB", ip.pcapPath.c_str(), (unsigned long long)ip.pcapPackets, (double)ip.pcapBytes / 1e6); }
+    if (ImGui::Button(tr("Clear"))) a.engine.dvbs().clearIp();
+    if (!ip.pcapPath.empty()) { ImGui::SameLine(); ImGui::TextDisabled(tr("%s  %llu packets, %.1f MB"), ip.pcapPath.c_str(), (unsigned long long)ip.pcapPackets, (double)ip.pcapBytes / 1e6); }
     if (!ip.protocols.empty()) {
         std::string l = "protocols: ";
         for (size_t i = 0; i < ip.protocols.size() && i < 8; i++) l += (i ? ", " : "") + ip.protocols[i].first + " " + std::to_string(ip.protocols[i].second);
-        ImGui::TextDisabled("%s", l.c_str());
+        ImGui::TextDisabled("%s", tr(l.c_str()));
     }
     auto ports = [&](const char* nm, const std::vector<std::pair<std::string, uint64_t>>& v) {
         if (v.empty()) return;
         std::string l = std::string(nm) + " destination ports: ";
         for (size_t i = 0; i < v.size() && i < 8; i++) l += (i ? ", " : "") + v[i].first + " (" + std::to_string(v[i].second) + ")";
-        ImGui::TextDisabled("%s", l.c_str());
+        ImGui::TextDisabled("%s", tr(l.c_str()));
     };
     ports("UDP", ip.udpPorts); ports("TCP", ip.tcpPorts);
-    if (ip.encryptedFlows) ImGui::TextColored(pal::warnAmber(), "%zu of %zu flows have good headers but failing UDP checksums: encrypted in transit, not decoded.", ip.encryptedFlows, ip.flowCount);
+    if (ip.encryptedFlows) ImGui::TextColored(pal::warnAmber(), tr("%zu of %zu flows have good headers but failing UDP checksums: encrypted in transit, not decoded."), ip.encryptedFlows, ip.flowCount);
     if (!ip.otherPdus.empty()) {
         std::string l = "other GSE PDUs by protocol type: ";
         for (size_t i = 0; i < ip.otherPdus.size() && i < 6; i++) l += (i ? ", " : "") + ip.otherPdus[i].first + "h x" + std::to_string(ip.otherPdus[i].second);
-        ImGui::TextDisabled("%s", l.c_str());
+        ImGui::TextDisabled("%s", tr(l.c_str()));
         if (ip.otherEntropy >= 0) {
-            if (ip.otherEncrypted) ImGui::TextColored(pal::warnAmber(), "They read as random bytes (%.2f bits per byte): link encryption, not decoded.", ip.otherEntropy);
-            else ImGui::TextDisabled("%.2f bits per byte: a format, not ciphertext.", ip.otherEntropy);
+            if (ip.otherEncrypted) ImGui::TextColored(pal::warnAmber(), tr("They read as random bytes (%.2f bits per byte): link encryption, not decoded."), ip.otherEntropy);
+            else ImGui::TextDisabled(tr("%.2f bits per byte: a format, not ciphertext."), ip.otherEntropy);
         }
     }
     if (!ip.flows.empty() && ImGui::BeginTable("##dvbsipflows", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, 160 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("source"); ImGui::TableSetupColumn("destination"); ImGui::TableSetupColumn("proto"); ImGui::TableSetupColumn("packets"); ImGui::TableSetupColumn("bytes"); ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn(tr("source")); ImGui::TableSetupColumn(tr("destination")); ImGui::TableSetupColumn(tr("proto")); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("bytes")); ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : ip.flows) {
@@ -495,15 +495,15 @@ void ipSection(App& a, const DvbsTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(f.protocol.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)f.packets);
             ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)f.bytes);
-            ImGui::TableNextColumn(); if (f.encrypted) ImGui::TextColored(pal::warnAmber(), "encrypted");
+            ImGui::TableNextColumn(); if (f.encrypted) ImGui::TextColored(pal::warnAmber(), tr("encrypted"));
         }
         ImGui::PopFont();
         ImGui::EndTable();
     }
     if (!ip.media.empty()) {
-        ImGui::TextDisabled("multicast streams in the traffic: %zu", ip.media.size());
+        ImGui::TextDisabled(tr("multicast streams in the traffic: %zu"), ip.media.size());
         if (ImGui::BeginTable("##dvbsipmedia", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
-            ImGui::TableSetupColumn("address"); ImGui::TableSetupColumn("kind"); ImGui::TableSetupColumn("codec"); ImGui::TableSetupColumn("packets"); ImGui::TableSetupColumn("rate"); ImGui::TableSetupColumn("what it carries");
+            ImGui::TableSetupColumn(tr("address")); ImGui::TableSetupColumn(tr("kind")); ImGui::TableSetupColumn(tr("codec")); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("rate")); ImGui::TableSetupColumn(tr("what it carries"));
             ImGui::TableHeadersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& m : ip.media) {
@@ -517,18 +517,18 @@ void ipSection(App& a, const DvbsTelemetry& t) {
                 std::string w;
                 for (size_t i = 0; i < m.services.size() && i < 6; i++) w += (i ? ", " : "") + m.services[i];
                 if (m.scrambled) w += (w.empty() ? "" : "; ") + std::string("scrambled: only labelled");
-                ImGui::TextUnformatted(w.c_str());
+                ImGui::TextUnformatted(tr(w.c_str()));
             }
             ImGui::PopFont();
             ImGui::EndTable();
         }
     }
-    for (const auto& d : ip.sdp) ImGui::TextDisabled("announcement: \"%s\"%s%s  %s  %s  (%llu times, from %s)", d.name.c_str(), d.info.empty() ? "" : " - ", d.info.c_str(), d.address.c_str(), d.media.c_str(), (unsigned long long)d.seen, d.source.c_str());
+    for (const auto& d : ip.sdp) ImGui::TextDisabled(tr("announcement: \"%s\"%s%s  %s  %s  (%llu times, from %s)"), d.name.c_str(), d.info.empty() ? "" : " - ", d.info.c_str(), d.address.c_str(), d.media.c_str(), (unsigned long long)d.seen, d.source.c_str());
     if (!ip.labels.empty()) {
-        ImGui::TextDisabled("GSE labels (terminals of an outbound): %zu, with the MODCODs each is sent in", ip.labelCount);
+        ImGui::TextDisabled(tr("GSE labels (terminals of an outbound): %zu, with the MODCODs each is sent in"), ip.labelCount);
         if (ImGui::BeginTable("##dvbsiplabels", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, 140 * gUi))) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("label"); ImGui::TableSetupColumn("PDUs"); ImGui::TableSetupColumn("bytes"); ImGui::TableSetupColumn("addresses"); ImGui::TableSetupColumn("MODCODs");
+            ImGui::TableSetupColumn(tr("label")); ImGui::TableSetupColumn("PDUs"); ImGui::TableSetupColumn(tr("bytes")); ImGui::TableSetupColumn(tr("addresses")); ImGui::TableSetupColumn("MODCODs");
             ImGui::TableHeadersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& l : ip.labels) {
@@ -536,7 +536,7 @@ void ipSection(App& a, const DvbsTelemetry& t) {
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(l.label.c_str());
                 ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)l.pdus);
                 ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)l.bytes);
-                ImGui::TableNextColumn(); { std::string s; for (size_t i = 0; i < l.addrs.size(); i++) s += (i ? ", " : "") + l.addrs[i]; ImGui::TextUnformatted(s.c_str()); }
+                ImGui::TableNextColumn(); { std::string s; for (size_t i = 0; i < l.addrs.size(); i++) s += (i ? ", " : "") + l.addrs[i]; ImGui::TextUnformatted(tr(s.c_str())); }
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(l.modcods.c_str());
             }
             ImGui::PopFont();
@@ -656,16 +656,16 @@ void receiver(App& a) {
     d40SatCard(a);   // 4.0: blind scan, modcods, dish pointing (app/d40)
     smart5DvbsCard(a);   // round-5 smart checks: rain fade and margin log (app/smart5)
     ImGui::Spacing();
-    ImGui::TextColored(pal::accent(), "NOTES");
+    ImGui::TextColored(pal::accent(), tr("NOTES"));
     ImGui::PushTextWrapPos(0);
     if (live(a) && !t.lockSpectrum) { if (S.searchSince < 0) S.searchSince = ImGui::GetTime(); } else S.searchSince = -1;
     if (S.searchSince >= 0 && ImGui::GetTime() - S.searchSince > 10)
-        ImGui::TextColored(pal::warnAmber(), "No carrier found. Most often the LNB is on the other polarisation (13 V vertical, 18 V horizontal) or the other band (22 kHz tone), or the dish is off target.");
+        ImGui::TextColored(pal::warnAmber(), tr("No carrier found. Most often the LNB is on the other polarisation (13 V vertical, 18 V horizontal) or the other band (22 kHz tone), or the dish is off target."));
     if (!t.signalNote.empty()) ImGui::TextUnformatted(t.signalNote.c_str());
     if (!t.superframe.empty()) ImGui::TextUnformatted(t.superframe.c_str());
-    ImGui::TextDisabled("DVB-S2X: the MODCODs of EN 302 307-2 table 17a and the VL-SNR frames of table 18a (set 1 and 2, PLS codes 129 and 131) are decoded; the low roll-offs 0.15, 0.10 and 0.05 are signalled and followed. Superframes (Annex E) and bundled channels are not decoded.");
-    if (t.standard == 3) ImGui::TextUnformatted("A DVB-S2X signal was recognised.");
-    ImGui::TextDisabled("Margin is measured against the ideal-demodulator Es/N0 of EN 302 307-1 table 13 (DVB-S2X: EN 302 307-2 tables 20a and 20c, 50 LDPC iterations): a real receiver needs a little more.");
+    ImGui::TextDisabled(tr("DVB-S2X: the MODCODs of EN 302 307-2 table 17a and the VL-SNR frames of table 18a (set 1 and 2, PLS codes 129 and 131) are decoded; the low roll-offs 0.15, 0.10 and 0.05 are signalled and followed. Superframes (Annex E) and bundled channels are not decoded."));
+    if (t.standard == 3) ImGui::TextUnformatted(tr("A DVB-S2X signal was recognised."));
+    ImGui::TextDisabled(tr("Margin is measured against the ideal-demodulator Es/N0 of EN 302 307-1 table 13 (DVB-S2X: EN 302 307-2 tables 20a and 20c, 50 LDPC iterations): a real receiver needs a little more."));
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }
@@ -683,16 +683,16 @@ void tuner(App& a, bool& retune) {
     const double fs = a.engine.running() ? a.engine.sampleRate() : dvbsTuning().sampleRate;
     const double maxMsym = std::floor(dvbsMaxSymbolRate(fs) / 1e3) / 1e3;
     bool ch = false;
-    ImGui::TextDisabled("Symbol rate");
+    ImGui::TextDisabled(tr("Symbol rate"));
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Auto measures the width of the carrier in the spectrum. Set it by hand for weak or narrow carriers, or when Auto is a few percent off.\n\n"
+        ImGui::SetTooltip(tr("Auto measures the width of the carrier in the spectrum. Set it by hand for weak or narrow carriers, or when Auto is a few percent off.\n\n"
                           "A HackRF sees about 17 MHz of band at most (20 Msps), which is a carrier of up to about %.1f Msym/s.\n"
                           "At %.0f Msps the limit is %.1f Msym/s. Wide transponders (27.5 Msym/s and more) do not fit: use a recording or a wider radio.\n"
-                          "Narrow carriers (reduced bandwidth DATV): Auto finds them down to %.0f ksym/s at this rate, by hand down to %.0f ksym/s.",
+                          "Narrow carriers (reduced bandwidth DATV): Auto finds them down to %.0f ksym/s at this rate, by hand down to %.0f ksym/s."),
                           dvbsMaxSymbolRate(20e6) / 1e6, fs / 1e6, dvbsMaxSymbolRate(fs) / 1e6, dvbsMinAutoSymbolRate(fs) / 1e3, dvbsMinSymbolRate() / 1e3);
     sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Auto").x, 6 * gUi);
     bool autoSr = S.srMsym <= 0;
-    if (ImGui::Checkbox("Auto##dvbssr", &autoSr)) {
+    if (ImGui::Checkbox(tr("Auto##dvbssr"), &autoSr)) {
         if (autoSr) S.srMsym = 0;
         else {
             const DvbsTelemetry& t = a.rx.dvbs;
@@ -708,7 +708,7 @@ void tuner(App& a, bool& retune) {
         if (!autoSr) { S.srMsym = std::max(dvbsMinSymbolRate() / 1e6, std::min(maxMsym, v)); ch = true; }
     }
     ImGui::EndDisabled();
-    ImGui::TextDisabled("Standard");
+    ImGui::TextDisabled(tr("Standard"));
     ImGui::SameLine(0, 6 * gUi);
     static const char* names[] = {"Auto", "DVB-S only", "DVB-S2 only"};
     ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
@@ -716,31 +716,31 @@ void tuner(App& a, bool& retune) {
         for (int i = 0; i < 3; i++) if (ImGui::Selectable(names[i], S.stdHint == i)) { S.stdHint = i; ch = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto tries DVB-S2 and DVB-S. Choose one to skip the other search on a weak signal.");
-    if (ImGui::Checkbox("Play a single service by itself##dvbsautosvc", &S.autoSvc)) { if (S.autoSvc) S.as = dect2::AutoServiceState(); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the signal carries one service, start its decoder as soon as the transport stream locks, and again after you move to another signal (QO-100 carriers).\nA signal with several services stays manual. Stopping the service by hand keeps it stopped until the signal changes.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto tries DVB-S2 and DVB-S. Choose one to skip the other search on a weak signal."));
+    if (ImGui::Checkbox(tr("Play a single service by itself##dvbsautosvc"), &S.autoSvc)) { if (S.autoSvc) S.as = dect2::AutoServiceState(); ch = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When the signal carries one service, start its decoder as soon as the transport stream locks, and again after you move to another signal (QO-100 carriers).\nA signal with several services stays manual. Stopping the service by hand keeps it stopped until the signal changes."));
     {   // polarisation: the radio cannot switch the LNB (13 V vertical, 18 V horizontal), so this only warns when the two do not match
         static const char* pn[] = {"not set", "vertical", "horizontal"};
         ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
-        ImGui::TextDisabled("Transponder");
+        ImGui::TextDisabled(tr("Transponder"));
         ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##dvbstxpol", pn[S.txPol])) {
             for (int i = 0; i < 3; i++) if (ImGui::Selectable(pn[i], S.txPol == i)) { S.txPol = i; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The polarisation of the transponder you want (from the satellite's channel list, e.g. 11.727 GHz V).");
-        ImGui::TextDisabled("LNB supply");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The polarisation of the transponder you want (from the satellite's channel list, e.g. 11.727 GHz V)."));
+        ImGui::TextDisabled(tr("LNB supply"));
         ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(std::min(100 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##dvbslnbpol", pn[S.lnbPol])) {
             for (int i = 0; i < 3; i++) if (ImGui::Selectable(pn[i], S.lnbPol == i)) { S.lnbPol = i; ch = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("What your LNB is switched to: about 13 V is vertical, about 18 V is horizontal.\nOnAir SDR cannot change this itself: the radio's bias-tee is only about 5 V. Use a power inserter or a switch.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("What your LNB is switched to: about 13 V is vertical, about 18 V is horizontal.\nOnAir SDR cannot change this itself: the radio's bias-tee is only about 5 V. Use a power inserter or a switch."));
         if (S.txPol && S.lnbPol && S.txPol != S.lnbPol) {
             ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(pal::warnAmber(), "This transponder is %s but the LNB is set to %s. Switch the LNB supply (%s) or this channel will not be received.",
+            ImGui::TextColored(pal::warnAmber(), tr("This transponder is %s but the LNB is set to %s. Switch the LNB supply (%s) or this channel will not be received."),
                                pn[S.txPol], pn[S.lnbPol], S.txPol == 1 ? "13 V" : "18 V");
             ImGui::PopTextWrapPos();
         }
@@ -751,7 +751,7 @@ void tuner(App& a, bool& retune) {
         const bool gpuOk = GpuLdpc::instance().available();
         char lbl[48];
         snprintf(lbl, sizeof lbl, "%s", a.computeMode == 2 ? (live(a) && t.onGpu ? "Auto (GPU)" : "Auto (CPU)") : modes[a.computeMode]);
-        ImGui::TextDisabled("Compute");
+        ImGui::TextDisabled(tr("Compute"));
         ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##dvbscompute", lbl)) {
@@ -764,11 +764,11 @@ void tuner(App& a, bool& retune) {
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Where the error correction runs: the LDPC decoder of DVB-S2 and the Viterbi decoder of DVB-S.\n"
+            ImGui::SetTooltip(tr("Where the error correction runs: the LDPC decoder of DVB-S2 and the Viterbi decoder of DVB-S.\n"
                               "The decoded stream is the same on either.\n"
                               "CPU: all cores. GPU: %s.\n"
                               "Auto: the GPU when there is one and it is faster, measured while it runs; otherwise the CPU.\n"
-                              "Graphics: %s",
+                              "Graphics: %s"),
 #ifdef __APPLE__
                               "Metal compute",
 #else
@@ -861,7 +861,7 @@ void synth(App& a, bool& changed) {
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Code rate. Only the combinations the standard defines are listed.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Code rate. Only the combinations the standard defines are listed."));
     }
     flowNext(10 * gUi);
     ImGui::TextDisabled("Rs");
@@ -874,7 +874,7 @@ void synth(App& a, bool& changed) {
             sc.modeVal[0] = std::max(0.1, std::min(mx, rs)) * 1e6;
             changed = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Symbol rate of the test signal. Press Enter to apply. The limit is set by the sample rate (%.1f Msym/s at %.0f Msps).",
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Symbol rate of the test signal. Press Enter to apply. The limit is set by the sample rate (%.1f Msym/s at %.0f Msps)."),
                                                       dvbsMaxSymbolRate(dvbsTuning().sampleRate) / 1e6, dvbsTuning().sampleRate / 1e6);
     }
     flowNext(10 * gUi);
@@ -892,18 +892,18 @@ void synth(App& a, bool& changed) {
     ImGui::BeginDisabled(s1);
     {
         bool sh = !s1 && sc.modeOpt[4] != 0;
-        if (ImGui::Checkbox("short", &sh)) { sc.modeOpt[4] = sh ? 1 : 0; fixRate(sc); changed = true; }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Short frames (16200 bits) instead of normal ones (64800). Short frames have no 9/10.");
+        if (ImGui::Checkbox(tr("short"), &sh)) { sc.modeOpt[4] = sh ? 1 : 0; fixRate(sc); changed = true; }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Short frames (16200 bits) instead of normal ones (64800). Short frames have no 9/10."));
         ImGui::SameLine(0, 8 * gUi);
         bool pl = !s1 && sc.modeOpt[5] != 0;
-        if (ImGui::Checkbox("pilots", &pl)) { sc.modeOpt[5] = pl ? 1 : 0; changed = true; }
+        if (ImGui::Checkbox(tr("pilots"), &pl)) { sc.modeOpt[5] = pl ? 1 : 0; changed = true; }
     }
     ImGui::EndDisabled();
     flowNext(10 * gUi);
     {
         bool inv = sc.modeOpt[6] != 0;
-        if (ImGui::Checkbox("inverted", &inv)) { sc.modeOpt[6] = inv ? 1 : 0; changed = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turn the spectrum around, as an LNB with a high-side oscillator does.");
+        if (ImGui::Checkbox(tr("inverted"), &inv)) { sc.modeOpt[6] = inv ? 1 : 0; changed = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Turn the spectrum around, as an LNB with a high-side oscillator does."));
     }
     flowNext(10 * gUi);
     ImGui::BeginDisabled(s1);
@@ -915,7 +915,7 @@ void synth(App& a, bool& changed) {
             for (int i = 0; i < 4; i++) if (ImGui::Selectable(nm[i], i == e)) { sc.modeOpt[7] = i; changed = true; }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("VCM demo: the MODCOD changes from frame to frame.\nLNB noise: oscillator phase noise of EN 302 307-1 annex H.8 (DVB-S2 only).");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("VCM demo: the MODCOD changes from frame to frame.\nLNB noise: oscillator phase noise of EN 302 307-1 annex H.8 (DVB-S2 only)."));
     }
     ImGui::EndDisabled();
     flowNext(10 * gUi);

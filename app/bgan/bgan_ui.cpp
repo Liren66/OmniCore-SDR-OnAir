@@ -69,7 +69,7 @@ void header(App& a) {
         if (kit::exportButton(tr("Save carriers CSV..."), tr("The carriers found as a table"), "bgan-carriers", ".csv", [&] { return dect2::xport::toCsv(dect2::xport::bganTable(a.rx.bgan.rows)); }, note) < 0) DIAG(481208, "The BGAN carrier table could not be written (%s).", note.c_str());
         flowNext(4 * gUi);
         if (kit::exportButton(tr("Save signalling..."), tr("The network, satellites, spot beams and log as plain text"), "bgan-signalling", ".txt", [&] { return dect2::xport::bganText(a.rx.bgan); }, note) < 0) DIAG(481215, "The BGAN signalling text could not be written (%s).", note.c_str());
-        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     {
         static bool cap = false;
@@ -80,14 +80,14 @@ void header(App& a) {
             static std::string pnote;
             flowNext(4 * gUi);
             if (kit::exportButton(tr("Save packets (pcap)..."), tr("The IPv4 packets found, as a pcap file you can open in Wireshark"), "bgan-packets", ".pcap", [&] { return a.engine.bgan().dataPcap(); }, pnote) < 0) DIAG(481222, "The BGAN packet file could not be written (%s).", pnote.c_str());
-            if (!pnote.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", pnote.c_str()); }
+            if (!pnote.empty()) { flowNext(6 * gUi); ImGui::TextDisabled("%s", tr(pnote.c_str())); }
         }
     }
     flowNext(10 * gUi);
     if (live(a)) {
         const dect2::BganTelemetry& t = a.rx.bgan;
         if (S.scanning) ImGui::TextDisabled(tr("scanning step %d of %d"), S.step + 1, S.steps);
-        else ImGui::TextDisabled("%.2f Msps, %d carriers", t.rate / 1e6, t.carriers);
+        else ImGui::TextDisabled(tr("%.2f Msps, %d carriers"), t.rate / 1e6, t.carriers);
     }
 }
 
@@ -124,7 +124,7 @@ void logList(App& a) {
     if (t.dataCapture && !t.dataSummary.empty()) { ImGui::TextDisabled("%s", tr("User data (counts only)")); ImGui::TextWrapped("%s", t.dataSummary.c_str()); ImGui::Spacing(); }
     ImGui::TextDisabled("%s", tr("What the network broadcasts"));
     if (ImGui::BeginChild("##bganlog", ImVec2(0, 0), true)) {
-        for (const auto& l : t.log) ImGui::TextUnformatted(l.c_str());
+        for (const auto& l : t.log) ImGui::TextUnformatted(tr(l.c_str()));
     }
     ImGui::EndChild();
 }
@@ -132,7 +132,7 @@ void logList(App& a) {
 void beams(App& a) {
     if (!live(a) || a.rx.bgan.beams.empty()) return;
     ImGui::TextDisabled("%s", tr("Primary bearers announced"));
-    for (const auto& b : a.rx.bgan.beams) ImGui::Text("spot %d: %.4f MHz (%s)", b.spot, b.mhz, b.bearer.c_str());
+    for (const auto& b : a.rx.bgan.beams) ImGui::Text(tr("spot %d: %.4f MHz (%s)"), b.spot, b.mhz, b.bearer.c_str());
 }
 
 void tab(App& a) {

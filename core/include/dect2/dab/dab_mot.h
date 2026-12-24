@@ -70,6 +70,10 @@ public:
     const MotStats& stats() const { return stats_; }
     // The directory last received (directory mode): the objects it announces, in order
     const std::vector<MotObject>& directory() const { return dirList_; }
+    bool receivedInDirectory(uint16_t tid) const {
+        const auto it = dirEntries_.find(tid);
+        return it != dirEntries_.end() && it->second.received;
+    }
     size_t receivedInDirectory() const;   // complete bodies for the current directory headers
 
 private:

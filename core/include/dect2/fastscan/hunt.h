@@ -60,7 +60,10 @@ HuntSetup huntSetup(const FreqRange& range, const HuntTarget& t, double userBwHz
 double fastHopSec(const RadioProfile& r, double settleSec, double blockBytes, double lookSec);
 
 // ---- stage 2: proof ----
-struct Proof { bool ok = false; double score = 0; std::string what; std::string mode; int hits = 0; bool pending = false; };   // mode: the proving target's id (empty unless ok); hits: sync hits over the windows; pending: AM carrier without modulation (yet), retry later, not a failed proof
+// The airband channel of a carrier seen at hz: an 8.33 kHz channel when it is on one (25 kHz channels are every third of them), the 25 kHz
+// channel when it is one of the offset carriers several transmitters share it with (+-2.5 to +-7.5 kHz), else the carrier itself (#767)
+double huntAirChannelHz(double hz);
+struct Proof { bool ok = false; double score = 0; std::string what; std::string mode; int hits = 0; bool pending = false; double lineOffHz = 0; };   // lineOffHz: AM: the carrier found, from the centre of the capture; mode: the proving target's id (empty unless ok); hits: sync hits over the windows; pending: AM carrier without modulation (yet), retry later, not a failed proof
 // iq: a capture at rateHz of the hop; offHz: the channel's offset from the centre. The deadline is the caller's (how much it captured).
 Proof proveTarget(const HuntTarget& t, const cf32* iq, size_t n, double rateHz, double offHz);
 

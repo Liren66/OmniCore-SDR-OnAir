@@ -351,7 +351,7 @@ void closeExtras(const std::set<ImGuiID>& base) {
         if (!any && !extraPopup(base)) return;
     }
     if (extraPopup(base)) {   // a popup that ignores Escape: close it from outside, so the rest of the test is not stuck behind it
-        say("closing a popup that Escape does not close");
+        say(N_("closing a popup that Escape does not close"));
         ImGui::ClosePopupToLevel(0, false);
         wait(2);
     }
@@ -361,7 +361,7 @@ void closeExtras(const std::set<ImGuiID>& base) {
 // nothing; the test script opens it with DECT2_SETUP), and any question.
 // "Nothing to press" has to hold for a few seconds before it counts.
 void firstStart() {
-    say("first start: through the opening screens");
+    say(N_("first start: through the opening screens"));
     const char* const answers[] = {"Not now", "Maybe later", "Next", "Skip setup", "Finish", "Skip", "Cancel", "Dismiss", "OK", "Close"};
     std::unordered_map<ImGuiID, int> tries;
     const double t0 = now();
@@ -520,7 +520,7 @@ void scenarioSearch() {
         typeAll("command palette (Ctrl+K)", paletteBox, false, true, true);
         closeExtras(base);
         // the Modes shown window, from the palette
-        say("search: Modes shown");
+        say(N_("search: Modes shown"));
         if (ImGuiID box = paletteBox()) {
             replaceText(box, "Modes shown");
             press(ImGuiKey_Enter);
@@ -644,7 +644,7 @@ struct Crawl {
     void windows(const std::string& where, const std::set<ImGuiID>& roots, int depth) {
         typeIntoBoxes(where, typed);
         for (int round = 0; round < 400 && budget > 0; round++) {
-            if (deadline > 0 && now() > deadline) { if (!gCutShort) say("buttons: time is up, the rest of this part is left out"); gCutShort = true; return; }
+            if (deadline > 0 && now() > deadline) { if (!gCutShort) say(N_("buttons: time is up, the rest of this part is left out")); gCutShort = true; return; }
             const Item* next = nullptr;
             for (const Item& it : gLast) {
                 if (it.disabled || it.label.empty() || it.mode >= 0) continue;
@@ -726,7 +726,7 @@ void scenarioButtons(int shard, int shards) {
     c.shardDepth = 3;
     c.deadline = now() + 900;
     c.splitMenus = true;
-    say("buttons: the main screen");
+    say(N_("buttons: the main screen"));
     c.windows("main screen", {}, 3);
     closeExtras(base);
     c.splitMenus = false;   // the palette's windows are shared out by name below
@@ -743,7 +743,7 @@ void scenarioButtons(int shard, int shards) {
         int at = 0;
         for (const std::string& n : names) {
             if (at++ % shards != shard) continue;
-            if (now() > c.deadline) { say("buttons: time is up, the rest of the palette is left out"); gCutShort = true; break; }
+            if (now() > c.deadline) { say(N_("buttons: time is up, the rest of the palette is left out")); gCutShort = true; break; }
             bool isMode = false;
             for (int i = 0; i < kNumModes; i++) if (n == kModes[i].name) isMode = true;
             if (isMode || leftAlone(n) || n == tr("Documentation") || n == tr("Troubleshooting")) continue;
@@ -764,7 +764,7 @@ void scenarioButtons(int shard, int shards) {
         lap("palette");
     }
     // the receiver running on the test signal, and the main screen's controls again
-    say("buttons: with the receiver running");
+    say(N_("buttons: with the receiver running"));
     scrollTops();
     setRunning(true);
     if (gApp->engine.running()) {

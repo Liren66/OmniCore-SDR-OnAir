@@ -201,8 +201,8 @@ void exportAll(App& a, const std::vector<SmartPacket>& v) {
 }
 
 void kv(const App& a, const char* k, const std::string& v) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 const ImVec4 stateColour(const std::string& s) {
@@ -321,7 +321,7 @@ void packetDetail(const App& a, const SmartPacket& p) {
     }
     if (!p.data.empty()) {
         ImGui::Spacing();
-        ImGui::TextDisabled("hex (%zu)", p.data.size());
+        ImGui::TextDisabled(tr("hex (%zu)"), p.data.size());
         ImGui::SameLine();
         if (ImGui::SmallButton((std::string(tr("Copy")) + "##csm_copy").c_str())) ImGui::SetClipboardText(hexDump(p.data).c_str());
         ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(hexDump(p.data).c_str()); ImGui::PopFont();

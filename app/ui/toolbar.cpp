@@ -90,7 +90,7 @@ static void toolbarSource(App& a, bool vertical, bool running) {
             if (!init) { init = true; snprintf(buf, sizeof buf, "%s", uhdExtraArgs().c_str()); }
             ImGui::TextDisabled("%s", tr("USRP / UHD device arguments"));
             ImGui::SetNextItemWidth(240 * gUi);
-            if (ImGui::InputTextWithHint("##uhdargs", "type=... or addr=...", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (ImGui::InputTextWithHint("##uhdargs", tr("type=... or addr=..."), buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
                 setUhdExtraArgs(buf); a.devicesDirty = true; savePrefs(a);
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Press Enter to search again. UHD is also asked for the devices these arguments find, the same as uhd_find_devices --args.\nEmpty: only the usual search."));
@@ -119,7 +119,7 @@ static void toolbarSource(App& a, bool vertical, bool running) {
                 for (const auto& p : ports) {
                     if (ImGui::Selectable(p.label.c_str(), p.devIdx == a.devIdx) && p.devIdx != a.devIdx) { a.devIdx = p.devIdx; a.tune.biasTee = false; }
                     const std::string h = antennaPortHint(a.devices[(size_t)p.devIdx], p.label);
-                    if (!h.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", h.c_str());
+                    if (!h.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(h.c_str()));
                 }
                 ImGui::EndCombo();
             }
@@ -145,7 +145,7 @@ static void toolbarSource(App& a, bool vertical, bool running) {
         else if (!rw.empty()) {
             ImGui::SameLine(0, 6 * gUi);
             ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "(!)");
-            if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", rw.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+            if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", tr(rw.c_str())); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
         }
     }
     if (running && a.devices[a.devIdx].kind == DeviceInfo::Hamlib) {   // the CAT link of the rig is down: said here, the receiver keeps running
@@ -155,8 +155,8 @@ static void toolbarSource(App& a, bool vertical, bool running) {
             if (vertical) { ImGui::PushTextWrapPos(0.0f); ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1), "%s", msg.c_str()); ImGui::PopTextWrapPos(); }
             else {
                 ImGui::SameLine(0, 6 * gUi);
-                ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1), "(rig!)");
-                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", msg.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+                ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1), tr("(rig!)"));
+                if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", tr(msg.c_str())); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
             }
         }
     }
@@ -164,7 +164,7 @@ static void toolbarSource(App& a, bool vertical, bool running) {
 
 // the mode's own tuner controls, or the channel bandwidth / DAB channel / FM station box
 static void toolbarTuner(App& a, bool vertical, bool& retune, const ModeUi* mu) {
-    if (mu) { if (mu->tuner) { if (!vertical) flowNext(10 * gUi); mu->tuner(a, retune); } } else {
+    if (mu) { if (mu->tuner) { if (!vertical) flowNext(10 * gUi); modeset::Scope ms(a.family); mu->tuner(a, retune); } } else {
     if (!vertical) flowNext(10 * gUi);   // one bar: the groups wrap in a narrow window
     ImGui::TextDisabled("%s", tr(a.dabMode ? "CH" : a.fmMode ? "FM" : "BW"));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(a.dabMode ? "DAB channel" : a.fmMode ? "FM station" : "Channel bandwidth"));
@@ -206,7 +206,7 @@ static void toolbarTuner(App& a, bool vertical, bool& retune, const ModeUi* mu) 
         if (const std::string rw = rateWarning(a); !rw.empty()) {
             ImGui::SameLine(0, 6 * gUi);
             ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.28f, 1), "(!)");
-            if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", rw.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+            if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::PushTextWrapPos(420 * gUi); ImGui::TextWrapped("%s", tr(rw.c_str())); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
         }
     }
     }
@@ -236,7 +236,7 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
     // one label column in the side panel (panel::labelW); the slider fills the rest of the row and shows its value and unit
     const auto gainLabel = [&](const char* label, const char* tip, float narrowW) {
         if (vertical) { const float w = panel::rowLabel(label, tip); ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : w); return; }
-        ImGui::TextDisabled("%s", label);
+        ImGui::TextDisabled("%s", tr(label));
         ImGui::SameLine(0);
         ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : narrowW * gUi);
     };
@@ -411,7 +411,7 @@ void bbfWidget(App& a, const char* key) {
     ch |= ImGui::Checkbox(tr("Custom filter"), &c.enabled);
     if (c.enabled) {
         ImGui::SetNextItemWidth(170 * gUi);
-        if (ImGui::BeginCombo("##bbfpre", "presets")) {
+        if (ImGui::BeginCombo("##bbfpre", tr("presets"))) {
             for (const auto& p : bbf::presets()) if ((!std::strcmp(p.mode, key) || !*p.mode) && ImGui::Selectable(p.name)) { c = p.cfg; ch = true; }
             ImGui::EndCombo();
         }
@@ -475,6 +475,7 @@ void toolbarParts(App& a, int mask, bool vertical) {
 
     if ((mask & TbDecoder) && mu && mu->decoder) {
         if (!vertical) vSeparator();
+        modeset::Scope ms(a.family);
         mu->decoder(a, retune);
     }
     if ((mask & TbDecoder) && captureRowShown(a)) {   // how much spectrum the radio captures, in every mode (state/rx_width.cpp)
@@ -595,16 +596,16 @@ void secondModeControl(App& a, bool vertical) {
     if (a.second.modeIdx >= 0) snprintf(lbl, sizeof lbl, "Second: %s %.3f MHz###second", kModes[a.second.modeIdx].name, a.second.mhz);
     else snprintf(lbl, sizeof lbl, "Second mode###second");
     if (ImGui::Button(lbl)) ImGui::OpenPopup("##secondmode");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Decode a second mode from the same radio samples, in its own tab.\nIts frequency must lie inside the band the radio captures.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Decode a second mode from the same radio samples, in its own tab.\nIts frequency must lie inside the band the radio captures."));
     if (!ImGui::BeginPopup("##secondmode")) return;
     static int pick = -1;
     static double mhz = 0;
     if (ImGui::IsWindowAppearing() && a.second.modeIdx >= 0) { pick = a.second.modeIdx; mhz = a.second.mhz; }
     const float wrap = 380 * gUi;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
-    ImGui::TextDisabled("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen.");
+    ImGui::TextDisabled(tr("A second receiver decodes from the same samples as the first mode; its sound stays off unless chosen."));
     ImGui::SetNextItemWidth(200 * gUi);
-    if (ImGui::BeginCombo("Mode##second", pick >= 0 ? kModes[pick].name : "choose a mode")) {
+    if (ImGui::BeginCombo(tr("Mode##second"), pick >= 0 ? kModes[pick].name : "choose a mode")) {
         for (int i = 0; i < kNumModes; i++) {
             const ModeDef& m = kModes[i];
             if (m.family < 6 || m.family == a.family || !Engine::secondaryAllowed(m.family + 2)) continue;
@@ -619,7 +620,7 @@ void secondModeControl(App& a, bool vertical) {
     }
     ImGui::SetNextItemWidth(200 * gUi);
     ImGui::InputDouble("MHz##second", &mhz, 0, 0, "%.4f");
-    if (ImGui::Checkbox("Play its sound", &a.second.audio)) a.engine.setSecondarySound(a.second.audio);
+    if (ImGui::Checkbox(tr("Play its sound"), &a.second.audio)) a.engine.setSecondarySound(a.second.audio);
     if (pick >= 0) {   // the same check the engine makes, with what the radio runs at (or will)
         const bool run = a.engine.running();
         const ModeTuning* pt = modeTuning(engineStd(a));
@@ -627,19 +628,19 @@ void secondModeControl(App& a, bool vertical) {
         const double rate = run ? a.engine.sampleRate() : a.tune.sampleRate;
         const std::string why = Engine::secondaryCheck(engineStd(a), kModes[pick].family + 2, centre, rate, mhz * 1e6);
         if (!why.empty()) ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.3f, 1), "%s", why.c_str());
-        else ImGui::TextDisabled("Fits: %.3f MHz from the centre of the %.2f Msps capture", (mhz * 1e6 - centre) / 1e6, rate / 1e6);
+        else ImGui::TextDisabled(tr("Fits: %.3f MHz from the centre of the %.2f Msps capture"), (mhz * 1e6 - centre) / 1e6, rate / 1e6);
     }
     ImGui::BeginDisabled(pick < 0);
-    if (ImGui::Button("Run")) setSecondMode(a, pick, mhz);
+    if (ImGui::Button(tr("Run"))) setSecondMode(a, pick, mhz);
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(a.second.modeIdx < 0);
-    if (ImGui::Button("Off")) { setSecondMode(a, -1, 0); pick = -1; }
+    if (ImGui::Button(tr("Off"))) { setSecondMode(a, -1, 0); pick = -1; }
     ImGui::EndDisabled();
     const std::string note = a.engine.secondaryNote();
     if (!note.empty()) ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.3f, 1), "%s", note.c_str());
     if (a.engine.secondaryRunning())
-        ImGui::TextDisabled("Running at %.2f Msps; %.2f s of signal lost", a.engine.secondaryRate() / 1e6, a.engine.secondaryDropped() / std::max(1.0, a.engine.sampleRate()));
+        ImGui::TextDisabled(tr("Running at %.2f Msps; %.2f s of signal lost"), a.engine.secondaryRate() / 1e6, a.engine.secondaryDropped() / std::max(1.0, a.engine.sampleRate()));
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();
 }

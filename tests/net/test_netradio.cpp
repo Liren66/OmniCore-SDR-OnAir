@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -445,6 +446,7 @@ struct FakeSpy {
     std::thread th;
     std::atomic<bool> run{true}, dropNow{false}, canControl{true};
     bool hfPlus = false;
+    bool longWave = false;   // #1036: a radio whose IQ centre goes no lower than 600 kHz (300 kHz from decimation 4 on); it says where it stopped
     std::atomic<int> skipEvery{0}, syncEvery{0};   // #435: leave out every n-th IQ message (its sequence number is used up); a CLIENT_SYNC after every n-th
     std::atomic<uint64_t> skipped{0};               // IQ messages left out
     std::atomic<int> connections{0};
@@ -452,6 +454,12 @@ struct FakeSpy {
     std::vector<std::pair<uint32_t, uint32_t>> sets;
 
     static void put(std::vector<unsigned char>& b, uint32_t v) { for (int i = 0; i < 4; i++) b.push_back((unsigned char)(v >> (8 * i))); }
+    static std::vector<unsigned char> centreAt(uint32_t hz, uint32_t dec) {   // CLIENT_SYNC of the long-wave radio asked for hz
+        const uint32_t lo = dec >= 4 ? 300000 : 600000, at = std::max(hz, lo);
+        std::vector<unsigned char> b;
+        for (uint32_t v : {1u, 8u, at, at, at, lo, 1700000000u, lo, 1700000000u}) put(b, v);
+        return b;
+    }
     static uint32_t get(const unsigned char* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
     static bool message(sock_t c, uint32_t type, uint32_t seq, const std::vector<unsigned char>& body) {
         std::vector<unsigned char> m;
@@ -499,7 +507,7 @@ struct FakeSpy {
             connections++;
             std::vector<unsigned char> pend;
             bool streaming = false;
-            uint32_t fmt = 1, seq = 0, gainDb = 0;
+            uint32_t fmt = 1, seq = 0, gainDb = 0, asked = 7000000, dec = 0;
             uint64_t iqCount = 0;
             std::vector<unsigned char> syncBody;
             while (run && !dropNow) {
@@ -520,6 +528,7 @@ struct FakeSpy {
                                 for (uint32_t v : {1u, 0x1234abcdu, 10000000u, 8000000u, 9u, 1u, 21u, 24000000u, 1800000000u, 12u, 0u, 0u}) put(di, v);
                             }
                             for (uint32_t v : {canControl ? 1u : 0u, 8u, 100000000u, 100000000u, 100000000u, 99000000u, 101000000u, 99000000u, 101000000u}) put(cs, v);
+                            if (longWave) cs = centreAt(7000000, 0);
                             message(c, 0, seq++, di);
                             message(c, 1, seq++, cs);
                             syncBody = cs;
@@ -527,6 +536,11 @@ struct FakeSpy {
                             const uint32_t id = get(pend.data() + 8), v = get(pend.data() + 12);
                             { std::lock_guard<std::mutex> lk(mu); sets.push_back({id, v}); }
                             if (id == 1) streaming = v != 0;
+                            if (longWave && (id == 101 || id == 102)) {
+                                if (id == 101) asked = v; else dec = v;
+                                syncBody = centreAt(asked, dec);
+                                message(c, 1, seq++, syncBody);
+                            }
                             if (id == 100) fmt = v;
                             if (id == 103) gainDb = v == UINT32_MAX ? 20 : v;
                         }
@@ -682,6 +696,45 @@ static void testSpyHfPlus() {
     CHECK(status.known && status.canControl && status.maxGainIndex == 8);
     CHECK(known.rateRanges.size() == 8 && known.minRateHz == 3000 && known.maxRateHz == 384000);
     CHECK(src->sampleRate() == 3000);
+    src->stop();
+    srv.stop();
+}
+
+// #1036: long wave on a SpyServer. The radio's IQ centre stops at 600 kHz; the fake server sends a carrier at its centre, which has to come out
+// where it really is: 348 kHz above the 252 kHz asked for. At the next slower rate the radio goes lower, and the shift follows.
+static void testSpyLongWave() {
+    FakeSpy srv;
+    srv.longWave = true;
+    CHECK(srv.start());
+    if (!srv.port) return;
+    auto src = makeSource(native::spyServerDevice("127.0.0.1", srv.port));
+    IqRing ring(1u << 20);
+    TuneSettings s;
+    s.sampleRate = 1.25e6; s.centerHz = 252e3; s.gainDb = 10;
+    std::string err;
+    CHECK(src->start(s, ring, err));
+    // the frequency of the carrier in what the source gives, once it has settled
+    const auto carrierAt = [&](double want) {
+        double hz = 0;
+        for (int round = 0; round < 100; round++) {
+            std::vector<cf32> buf(4096);
+            if (!readIq(ring, buf)) return -1.0;
+            std::complex<double> a(0, 0);
+            for (size_t i = 1; i < buf.size(); i++) a += std::complex<double>(buf[i]) * std::conj(std::complex<double>(buf[i - 1]));
+            hz = std::arg(a) / (2 * M_PI) * src->sampleRate();
+            if (std::fabs(hz - want) < 5) break;
+        }
+        return hz;
+    };
+    CHECK(std::fabs(carrierAt(348e3) - 348e3) < 5);
+    CHECK(srv.waitFor(101, 600000));   // the nearest centre the radio can do
+    CHECK(srv.waitFor(102, 3));
+    s.sampleRate = 625e3;              // decimation 4: down to 300 kHz
+    CHECK(src->retune(s, err));
+    CHECK(std::fabs(carrierAt(48e3) - 48e3) < 5);
+    s.centerHz = 1e6;                  // within the range: nothing is moved
+    CHECK(src->retune(s, err));
+    CHECK(std::fabs(carrierAt(0)) < 5);
     src->stop();
     srv.stop();
 }
@@ -945,6 +998,7 @@ int main() {
     testRtlTcpRates();
     testSpyServer();
     testSpyHfPlus();
+    testSpyLongWave();
     testSpyServerBytes();
     testShare();
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }

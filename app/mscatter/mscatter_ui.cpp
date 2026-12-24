@@ -38,10 +38,10 @@ State S;
 bool live(const App& a) { return a.rx.standard == 105; }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::tm utc(int64_t t) {
@@ -157,7 +157,7 @@ void pingsView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("start the receiver to see the pings")); return; }
     const dect2::MsTelemetry& t = a.rx.mscatter;
     controls(a);
-    ImGui::TextDisabled("%llu pings, %.0f per hour, %llu bursts rejected", (unsigned long long)t.blocksOk, (double)t.ratePerHour, (unsigned long long)t.rejected);
+    ImGui::TextDisabled(tr("%llu pings, %.0f per hour, %llu bursts rejected"), (unsigned long long)t.blocksOk, (double)t.ratePerHour, (unsigned long long)t.rejected);
     if (t.state == 0) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(pal::warnAmber(), "%s", tr("No beacon line found. Tune to the beacon (GRAVES: 143.050 MHz) so that it lies within 4 kHz of the centre, with 1 Msps or more."));
@@ -322,7 +322,7 @@ void satView(App& a) {
         gmtime_r(&tt, &tmv);
 #endif
         strftime(tb, sizeof tb, "%H:%M:%S", &tmv);
-        ImGui::TableNextColumn(); ImGui::TextUnformatted(tb);
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(tb));
         ImGui::TableNextColumn(); ImGui::Text("%.1f", e.durationSec);
         ImGui::TableNextColumn(); ImGui::Text("%+.0f > %+.0f", e.startHz, e.endHz);
         ImGui::TableNextColumn(); ImGui::Text("%.0f", e.peakSnrDb);

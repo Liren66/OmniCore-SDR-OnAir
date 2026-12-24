@@ -3,6 +3,7 @@
 
 // VDES through the engine (setStandard(65)): the synthetic source plays ASM and VDE-TER bursts, the receiver reports them through latestRx().
 #include "dect2/engine/engine.h"
+#include "dect2/engine/engine_testkit.h"
 #include "dect2/engine/modes.h"
 #include "dect2/vdes/vdes_rx.h"
 #include <chrono>
@@ -28,8 +29,8 @@ int main() {
     RxTelemetry rx;
     uint64_t seq = 0;
     int reports = 0, wrong = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 8.0) {
+    enginetest::SignalClock clock(e, 8.0);
+    while (clock.on(seq)) {
         if (e.latestRx(rx, seq)) { seq = rx.seq; reports++; if (rx.standard != 64) wrong++; }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

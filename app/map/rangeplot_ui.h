@@ -75,7 +75,7 @@ inline void rangeView(RangeView& v, ImVec2 size, double unitPerKm, const char* u
     else {
         char b[200];
         snprintf(b, sizeof b, tr("Longest range: %.0f %s at %.0f deg (%llu reports)"), rp.overallMaxKm(now) * unitPerKm, unit, rp.farthestAzDeg(now), (unsigned long long)rp.samples());
-        ImGui::TextUnformatted(b);
+        ImGui::TextUnformatted(tr(b));
     }
     ImGui::EndGroup();
 

@@ -350,11 +350,13 @@ void TextEncoder::set(const std::string& message) {
     }
 }
 
-void TextEncoder::next(uint8_t* four) {
-    if (stream_.empty()) { std::memset(four, 0, 4); return; }
+bool TextEncoder::next(uint8_t* four) {
+    if (stream_.empty()) { std::memset(four, 0, 4); return false; }
     for (int i = 0; i < 4; i++) four[i] = stream_[pos_ + (size_t)i];
     pos_ += 4;
-    if (pos_ >= stream_.size()) pos_ = 0;
+    if (pos_ < stream_.size()) return false;
+    pos_ = 0;
+    return true;
 }
 
 // ---------------------------------------------------------------- AAC audio super frame

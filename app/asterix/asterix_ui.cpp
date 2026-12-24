@@ -58,10 +58,10 @@ void loadState() {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 bool catShown(int cat) { return cat == 21 ? S.showCat[0] : cat == 48 ? S.showCat[1] : S.showCat[2]; }
@@ -93,20 +93,20 @@ void controls(App& a) {
     dect2::AsterixReceiver& rx = a.engine.asterix();
     const dect2::AsterixTelemetry& t = S.tel;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("UDP port"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("UDP port")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(80 * gUi);
     ImGui::InputInt("##astport", &S.port, 0, 0);
     S.port = std::max(1, std::min(65535, S.port));
     ImGui::SameLine(0, 8 * gUi);
     ImGui::SetNextItemWidth(120 * gUi);
-    ImGui::InputTextWithHint("##astgrp", "multicast group", S.group, sizeof S.group);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Optional: a multicast group address (224.0.0.0 to 239.255.255.255) to join, as radars and ground stations often send to one.\nLeave empty for a unicast port.");
+    ImGui::InputTextWithHint("##astgrp", tr("multicast group"), S.group, sizeof S.group);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Optional: a multicast group address (224.0.0.0 to 239.255.255.255) to join, as radars and ground stations often send to one.\nLeave empty for a unicast port."));
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::Checkbox("let other computers send", &S.lan);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: the port listens on this computer only (loopback). On: it listens on every network interface, so other computers can send data to it.\nA multicast group needs the second.");
+    ImGui::Checkbox(tr("let other computers send"), &S.lan);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Off: the port listens on this computer only (loopback). On: it listens on every network interface, so other computers can send data to it.\nA multicast group needs the second."));
     ImGui::SameLine(0, 8 * gUi);
     if (!t.listening) {
-        if (ImGui::Button("Listen")) {
+        if (ImGui::Button(tr("Listen"))) {
             std::string err;
             if (rx.startUdp(S.port, S.lan, S.group, err)) {
                 S.msg = "listening";
@@ -114,18 +114,18 @@ void controls(App& a) {
                 savePrefs(a);
             } else S.msg = err;
         }
-    } else if (ImGui::Button("Stop")) { rx.stopUdp(); S.msg = "stopped"; }
+    } else if (ImGui::Button(tr("Stop"))) { rx.stopUdp(); S.msg = "stopped"; }
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Button("Open file...")) {
+    if (ImGui::Button(tr("Open file..."))) {
         const std::string p = openFileDialog();
         if (!p.empty()) { std::string err; S.msg = rx.loadFile(p, err) ? "reading " + p : err; }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A recording: ASTERIX data blocks one after another, or a classic pcap capture (Ethernet, IPv4, UDP). pcapng: save as pcap first.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A recording: ASTERIX data blocks one after another, or a classic pcap capture (Ethernet, IPv4, UDP). pcapng: save as pcap first."));
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Checkbox("demo traffic", &S.demo)) rx.setDemo(S.demo);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Made-up aircraft in all three categories (a radar, an ADS-B ground station and a system track server), sent through the same decoder.");
+    if (ImGui::Checkbox(tr("demo traffic"), &S.demo)) rx.setDemo(S.demo);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Made-up aircraft in all three categories (a radar, an ADS-B ground station and a system track server), sent through the same decoder."));
     ImGui::SameLine(0, 8 * gUi);
-    if (ImGui::Button("Clear")) { rx.clear(); S.sel = 0; }
+    if (ImGui::Button(tr("Clear"))) { rx.clear(); S.sel = 0; }
     {
         static std::string note;
         ImGui::SameLine(0, 8 * gUi);
@@ -140,7 +140,7 @@ void controls(App& a) {
     }
 
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("radar / system centre"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("radar / system centre")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
     const bool enter = ImGui::InputText("##astpos", S.posText, sizeof S.posText, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(0, 5 * gUi);
@@ -150,7 +150,7 @@ void controls(App& a) {
         else if (fromMaidenhead(S.posText, la, lo)) { setPosition(a, la, lo); S.map.lat = la; S.map.lon = lo; S.msg = "position set from the locator"; }
         else S.msg = "not a position: try 54.687, 25.280 or a locator such as KO24";
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where the radar (CAT 048: range and azimuth) or the system's centre (Cartesian positions) is. Records that carry a WGS-84 position do not need it.\nThe same setting as the ADS-B screen's position. Positions worked out from it are approximate (marked ~).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Where the radar (CAT 048: range and azimuth) or the system's centre (Cartesian positions) is. Records that carry a WGS-84 position do not need it.\nThe same setting as the ADS-B screen's position. Positions worked out from it are approximate (marked ~)."));
     if (!S.msg.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", S.msg.c_str()); }
     if (!t.error.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.25f, 1), "%s", t.error.c_str()); }
 }
@@ -213,9 +213,9 @@ void tableView(App& a) {
     if (ImGui::BeginTable("##astt", 13, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
                           ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Cat"); ImGui::TableSetupColumn("Source"); ImGui::TableSetupColumn("Track"); ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn("Callsign");
-        ImGui::TableSetupColumn("Squawk"); ImGui::TableSetupColumn("FL"); ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Course"); ImGui::TableSetupColumn("V/S");
-        ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Age"); ImGui::TableSetupColumn("Reports");
+        ImGui::TableSetupColumn(tr("Cat")); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Callsign"));
+        ImGui::TableSetupColumn(tr("Squawk")); ImGui::TableSetupColumn("FL"); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Course")); ImGui::TableSetupColumn("V/S");
+        ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Age")); ImGui::TableSetupColumn(tr("Reports"));
         ImGui::TableHeadersRow();
         for (const auto& k : t.tracks) {
             if (!catShown(k.cat)) continue;
@@ -238,7 +238,7 @@ void tableView(App& a) {
             ImGui::TableNextColumn(); if (k.hasTrack) ImGui::Text("%.0f", k.trackDeg); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (k.hasVrate) ImGui::Text("%+.0f", k.vrateFpm); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(posText(k).c_str());
-            ImGui::TableNextColumn(); if (k.ageS > 0) ImGui::Text("%.0f s", k.ageS); else ImGui::TextDisabled("file");
+            ImGui::TableNextColumn(); if (k.ageS > 0) ImGui::Text("%.0f s", k.ageS); else ImGui::TextDisabled(tr("file"));
             ImGui::TableNextColumn(); ImGui::Text("%u", k.reports);
         }
         ImGui::EndTable();
@@ -249,7 +249,7 @@ void tableView(App& a) {
 void sourcesView(App& a) {
     const dect2::AsterixTelemetry& t = S.tel;
     if (ImGui::BeginTable("##asts", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("SAC/SIC"); ImGui::TableSetupColumn("CAT 021"); ImGui::TableSetupColumn("CAT 048"); ImGui::TableSetupColumn("CAT 062"); ImGui::TableSetupColumn("Records"); ImGui::TableSetupColumn("Last");
+        ImGui::TableSetupColumn("SAC/SIC"); ImGui::TableSetupColumn("CAT 021"); ImGui::TableSetupColumn("CAT 048"); ImGui::TableSetupColumn("CAT 062"); ImGui::TableSetupColumn(tr("Records")); ImGui::TableSetupColumn(tr("Last"));
         ImGui::TableHeadersRow();
         for (const auto& s : t.sources) {
             ImGui::TableNextRow();
@@ -258,17 +258,17 @@ void sourcesView(App& a) {
             ImGui::TableNextColumn(); ImGui::Text("%u", s.perCat[1]);
             ImGui::TableNextColumn(); ImGui::Text("%u", s.perCat[2]);
             ImGui::TableNextColumn(); ImGui::Text("%u", s.reports);
-            ImGui::TableNextColumn(); ImGui::Text("%.0f s ago", s.ageS);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.0f s ago"), s.ageS);
         }
         ImGui::EndTable();
     }
-    if (t.sources.empty()) ImGui::TextDisabled("no data yet: press Listen and point a radar or a ground station at this computer, open a recording, or use the demo traffic");
+    if (t.sources.empty()) ImGui::TextDisabled(tr("no data yet: press Listen and point a radar or a ground station at this computer, open a recording, or use the demo traffic"));
     ImGui::Spacing();
     kvRow(a, "input", "%s", t.input.c_str());
-    kvRow(a, "datagrams", "%llu, %llu bytes", (unsigned long long)t.datagrams, (unsigned long long)t.bytes);
-    kvRow(a, "data blocks", "%u (CAT 021: %u, 048: %u, 062: %u, other categories: %u, bad length: %u)", t.stats.blocks, t.stats.perCat[21], t.stats.perCat[48], t.stats.perCat[62], t.stats.otherCategory, t.stats.badBlocks);
-    kvRow(a, "records", "%u (%u cut at an item of unknown length)", t.stats.records, t.stats.partialRecords);
-    kvRow(a, "without a track", "%llu records had neither a track number nor an address", (unsigned long long)t.noIdentity);
+    kvRow(a, N_("datagrams"), "%llu, %llu bytes", (unsigned long long)t.datagrams, (unsigned long long)t.bytes);
+    kvRow(a, N_("data blocks"), "%u (CAT 021: %u, 048: %u, 062: %u, other categories: %u, bad length: %u)", t.stats.blocks, t.stats.perCat[21], t.stats.perCat[48], t.stats.perCat[62], t.stats.otherCategory, t.stats.badBlocks);
+    kvRow(a, N_("records"), "%u (%u cut at an item of unknown length)", t.stats.records, t.stats.partialRecords);
+    kvRow(a, N_("without a track"), "%llu records had neither a track number nor an address", (unsigned long long)t.noIdentity);
     if (t.fileFraction >= 0) kvRow(a, "file", "%.0f %% read", t.fileFraction * 100.0);
 }
 
@@ -282,7 +282,7 @@ void recordsView(App& a) {
         }
         ImGui::EndTable();
     }
-    if (t.recent.empty()) ImGui::TextDisabled("no record yet");
+    if (t.recent.empty()) ImGui::TextDisabled(tr("no record yet"));
 }
 
 void tab(App& a) {
@@ -293,8 +293,8 @@ void tab(App& a) {
     ImGui::Checkbox("048", &S.showCat[1]); ImGui::SameLine(0, 4 * gUi);
     ImGui::Checkbox("062", &S.showCat[2]);
     if (S.view == 0) {
-        ImGui::SameLine(0, 10 * gUi); ImGui::Checkbox("trails", &S.trails);
-        ImGui::SameLine(0, 4 * gUi); ImGui::Checkbox("labels", &S.labels);
+        ImGui::SameLine(0, 10 * gUi); ImGui::Checkbox(tr("trails"), &S.trails);
+        ImGui::SameLine(0, 4 * gUi); ImGui::Checkbox(tr("labels"), &S.labels);
         ImGui::SameLine(0, 12 * gUi); adsbmap::tileControls("never the position itself");
     }
     controls(a);
@@ -309,7 +309,7 @@ void tab(App& a) {
 void list(App& a) {
     const dect2::AsterixTelemetry& t = S.tel;
     if (ImGui::BeginTable("##astl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-        ImGui::TableSetupColumn("Cat"); ImGui::TableSetupColumn("Track", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("FL"); ImGui::TableSetupColumn("Age");
+        ImGui::TableSetupColumn(tr("Cat")); ImGui::TableSetupColumn(tr("Track"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("FL"); ImGui::TableSetupColumn(tr("Age"));
         for (const auto& k : t.tracks) {
             if (!catShown(k.cat)) continue;
             ImGui::TableNextRow();
@@ -321,7 +321,7 @@ void list(App& a) {
         }
         ImGui::EndTable();
     }
-    if (t.tracks.empty()) ImGui::TextDisabled("no track yet");
+    if (t.tracks.empty()) ImGui::TextDisabled(tr("no track yet"));
     (void)a;
 }
 
@@ -335,25 +335,25 @@ void receiver(App& a) {
     for (const auto& k : t.tracks) if (k.key == S.sel) sel = &k;
     if (sel) {
         ImGui::Spacing();
-        ImGui::TextUnformatted("Selected track");
-        kvRow(a, "identity", "CAT %03d %d/%d, track %d, address %s, callsign %s", sel->cat, sel->sac, sel->sic, sel->trackNo, dect2::asterix::addressText(sel->address).c_str(), sel->callsign.c_str());
-        kvRow(a, "squawk", "%s", dect2::asterix::squawkText(sel->squawk).c_str());
+        ImGui::TextUnformatted(tr("Selected track"));
+        kvRow(a, N_("identity"), "CAT %03d %d/%d, track %d, address %s, callsign %s", sel->cat, sel->sac, sel->sic, sel->trackNo, dect2::asterix::addressText(sel->address).c_str(), sel->callsign.c_str());
+        kvRow(a, N_("squawk"), "%s", dect2::asterix::squawkText(sel->squawk).c_str());
         kvRow(a, "position", "%s", posText(*sel).c_str());
         if (sel->hasLevel) kvRow(a, "level", "FL%03.0f", sel->flightLevel);
         if (sel->hasAltFt) kvRow(a, "altitude", "%.0f ft", sel->altFt);
-        if (sel->hasGs) kvRow(a, "ground speed", "%.0f kt", sel->gsKt);
-        if (sel->hasTrack) kvRow(a, "course", "%.1f deg", sel->trackDeg);
-        if (sel->hasVrate) kvRow(a, "vertical rate", "%+.0f ft/min", sel->vrateFpm);
+        if (sel->hasGs) kvRow(a, N_("ground speed"), "%.0f kt", sel->gsKt);
+        if (sel->hasTrack) kvRow(a, N_("course"), "%.1f deg", sel->trackDeg);
+        if (sel->hasVrate) kvRow(a, N_("vertical rate"), "%+.0f ft/min", sel->vrateFpm);
         if (!sel->kind.empty()) kvRow(a, "kind", "%s", sel->kind.c_str());
-        if (!sel->dep.empty() || !sel->dst.empty()) kvRow(a, "flight plan", "%s to %s", sel->dep.c_str(), sel->dst.c_str());
+        if (!sel->dep.empty() || !sel->dst.empty()) kvRow(a, N_("flight plan"), "%s to %s", sel->dep.c_str(), sel->dst.c_str());
         kvRow(a, "reports", "%u", sel->reports);
     }
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("ASTERIX is EUROCONTROL's format for surveillance data. A radar's own pulses cannot be received by a software radio, so this mode reads the data a radar, "
+    ImGui::TextDisabled(tr("ASTERIX is EUROCONTROL's format for surveillance data. A radar's own pulses cannot be received by a software radio, so this mode reads the data a radar, "
                         "an ADS-B or multilateration ground station or a tracker sends on a network (CAT 048 monoradar target reports, CAT 021 ADS-B target reports, CAT 062 system tracks), "
                         "or a recording of it. Ask the operator before you listen to a live feed; the port is closed until you press Listen. Record layouts follow the public category descriptions "
-                        "(CAT 021 edition 2.x, 048 and 062 edition 1.x); an item whose length is not known ends the decoding of that record. Nothing here was checked against a live radar.");
+                        "(CAT 021 edition 2.x, 048 and 062 edition 1.x); an item whose length is not known ends the decoding of that record. Nothing here was checked against a live radar."));
     ImGui::PopTextWrapPos();
 }
 
@@ -361,14 +361,14 @@ void decoder(App& a, bool&) {
     loadState();
     ImGui::SetNextItemWidth(80 * gUi);
     static float maxAge = 60.f;
-    if (ImGui::InputFloat("drop live tracks after (s)", &maxAge, 0, 0, "%.0f")) a.engine.asterix().setMaxAge(std::max(0.f, maxAge));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A live track that has not been reported for this long is removed. 0 keeps them. Tracks read from a file are never removed.");
+    if (ImGui::InputFloat(tr("drop live tracks after (s)"), &maxAge, 0, 0, "%.0f")) a.engine.asterix().setMaxAge(std::max(0.f, maxAge));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A live track that has not been reported for this long is removed. 0 keeps them. Tracks read from a file are never removed."));
 }
 
 void synth(App& a, bool&) {
     (void)a;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("this mode needs no radio samples; the built-in source only keeps the engine running. Use the demo traffic switch for made-up data.");
+    ImGui::TextDisabled(tr("this mode needs no radio samples; the built-in source only keeps the engine running. Use the demo traffic switch for made-up data."));
     ImGui::PopTextWrapPos();
 }
 
@@ -378,7 +378,7 @@ void status(App& a) {
     lamp("Tracks", t.tracks.empty() ? 0 : 1); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(dect2::asterixSummary(t).c_str()); ImGui::PopFont();
 }
 

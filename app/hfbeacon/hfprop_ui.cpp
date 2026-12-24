@@ -118,7 +118,7 @@ void view(App& a) {
         ImGui::Text("%s", tr("Best band now"));
         ImGui::SameLine();
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.5f, 1.f), "%s", hfp::bandName(best)); ImGui::PopFont();
-        ImGui::SameLine(); ImGui::TextDisabled("%s", why.c_str());
+        ImGui::SameLine(); ImGui::TextDisabled("%s", tr(why.c_str()));
     } else {
         ImGui::TextDisabled("%s", tr("Nothing heard in the last 30 minutes: start the HF beacons or the HF digital screen and leave it running."));
     }
@@ -139,7 +139,7 @@ void view(App& a) {
             ImGui::TableNextColumn();
             std::string s;
             for (int q = 0; q < hfp::kSources; q++) if (r.bySource[q]) { char b[64]; snprintf(b, sizeof b, "%s%s %d", s.empty() ? "" : "  ", hfp::sourceName(q), r.bySource[q]); s += b; }
-            if (s.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(s.c_str());
+            if (s.empty()) ImGui::TextDisabled("-"); else ImGui::TextUnformatted(tr(s.c_str()));
         }
         ImGui::EndTable();
     }

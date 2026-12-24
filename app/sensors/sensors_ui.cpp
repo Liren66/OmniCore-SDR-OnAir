@@ -433,7 +433,7 @@ void messagesView(App& a) {
     ImGui::TextDisabled("%s", tr("The messages as rtl_433 prints them (JSON), newest first."));
     ImGui::BeginChild("##sensm", ImVec2(0, ImGui::GetContentRegionAvail().y), false);
     ImGui::PushFont(a.mono, 0);
-    for (const auto& l : r) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(l.c_str()); ImGui::PopTextWrapPos(); }
+    for (const auto& l : r) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(l.c_str())); ImGui::PopTextWrapPos(); }
     ImGui::PopFont();
     if (r.empty()) ImGui::TextDisabled("%s", tr("no messages yet"));
     ImGui::EndChild();
@@ -677,7 +677,7 @@ void uploadView(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("CW stations need none (-1). A licensed amateur uses the APRS-IS passcode of the callsign. The position is the receiver position."));
     if (P.cwop && !receiverLocationSet()) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.25f, 1), "%s", tr("CWOP needs the receiver position (Tuner, Locate)."));
     if (ch) pwsSave();
-    { std::string t2; { std::lock_guard<std::mutex> lk(P.status->mu); t2 = P.status->text; } if (!t2.empty()) ImGui::TextDisabled("%s", t2.c_str()); }
+    { std::string t2; { std::lock_guard<std::mutex> lk(P.status->mu); t2 = P.status->text; } if (!t2.empty()) ImGui::TextDisabled("%s", tr(t2.c_str())); }
 }
 
 // ----- long history: daily min / max / mean and rain per day, kept between sessions -----
@@ -777,7 +777,7 @@ void list(App& a) {
         const std::string h = humText(d), p = presText(d);
         if (!h.empty()) v += (v.empty() ? "" : "  ") + h;
         if (!p.empty()) v += (v.empty() ? "" : "  ") + p;
-        ImGui::TextDisabled("%s", v.c_str());
+        ImGui::TextDisabled("%s", tr(v.c_str()));
     }
     ImGui::EndTable();
     if (dv.empty()) ImGui::TextDisabled("%s", tr("no sensors yet"));
@@ -786,7 +786,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::SensorsTelemetry& t = a.rx.sensors;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::sensorsSummary(t).c_str());
     kv(tr("messages"), "%llu", (unsigned long long)t.blocksOk);
     kv(tr("sensors"), "%zu", t.devices.size());

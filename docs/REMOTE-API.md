@@ -25,6 +25,7 @@ GET (no body):
 | `/api/v1` | name, version, the endpoint list |
 | `/status` | running, device, mode, frequency, rate, gain |
 | `/devices` | the radios and sources |
+| `/radio` | the radio's own settings (`settings`: key, type `bool` / `choice` / `number` / `text`, label, help, value, default, allowed values or range), `hasBiasTee`, `biasTee`, the converter and decimation (`extra`), the radios to choose from. onair-server 5.6; the status has `radioSeq`, which changes when this does |
 | `/modes` | modes (`family`, `name`, `sub`) that `/mode` accepts |
 | `/telemetry` | the active mode's telemetry |
 | `/spectrum?bins=N` | latest spectrum line, 16 to 4096 bins (dBFS, strongest bin of each group) |
@@ -47,6 +48,7 @@ POST (JSON body, answer `{"ok":true}`):
 | `/frequency` | `{"hz":162550000}` or `{"mhz":162.55}` |
 | `/samplerate` | `{"hz":2400000}` or `{"msps":2.4}`; 0 = automatic |
 | `/gain` | `{"db":30}` (also turns the AGC off) |
+| `/radio` | `{"key":"rfnotch","value":"1"}`, or several at once: `{"ppm":-1.5,"bias_tee":true}`. An unknown key or a value outside the list or range answers 400 and changes nothing; an empty value goes back to the default. onair-server 5.6 |
 | `/autogain` | `{"on":true}` |
 | `/bandwidth` | `{"hz":12500}` or `{"khz":12.5}` (not the General receiver) |
 | `/squelch` | `{"on":true,"auto":false,"db":-60}`, optional `"tone":"88.5"` or `"D023N"` (General receiver, NFM) |

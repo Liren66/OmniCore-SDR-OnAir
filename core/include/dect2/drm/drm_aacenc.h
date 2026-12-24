@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// DRM AAC encoder for the test signal: mono AAC-LC with the 960 transform, written as a DRM audio frame (side information, then the spectral data in
+// DRM AAC encoder: mono or stereo AAC-LC with the 960 transform, written as a DRM audio frame (side information, then the spectral data in
 // codeword reordering order, clause 5.4.1), and the test sounds it codes (melody, tone, silence, noise). libavcodec's AAC encoder cannot be used: it only
 // makes 1024 sample frames and no HCR. The decoder side (drm_aac.h) reads these frames and hands them to libavcodec's AAC-LC decoder, which is the
 // independent check that the frames are right.
@@ -14,15 +14,17 @@ namespace dect2 { namespace drm {
 
 class AacFrameEncoder {
 public:
-    explicit AacFrameEncoder(int rateHz);      // 12000 or 24000
+    explicit AacFrameEncoder(int rateHz, int channels = 1);      // 12000 or 24000; 1 or 2 channels
     ~AacFrameEncoder();
     void reset();                              // forget the previous block (the next frame overlaps with silence)
-    // pcm: the next 960 samples of the mono signal (+-1.0 is full scale). The frame that comes out codes the 1920 samples of the previous and this block
+    // pcm: the next 960 samples of the signal, stereo interleaved (+-1.0 is full scale). Stereo is coded band by band as left and right or as sum and
+    // difference, whichever has less in it, so a sound that is the same on both sides costs hardly more than mono. The frame that comes out codes the 1920 samples of the previous and this block
     // (the usual 50 % overlap, so a frame lags the sound by one block). The frame is exactly budgetBytes long: the data are padded with zero bytes, and a
     // coarser quantiser is used until they fit. Returns false when no quantiser fits (budget too small), the frame is then silent but valid.
     // siBits: bits of the side information (what the CRC of the frame covers, and what has to sit in the higher protected part).
     bool encode(const float* pcm, int budgetBytes, std::vector<uint8_t>& frame, int* siBits = nullptr);
     int rateHz() const;
+    int channels() const;
     struct Impl;
 private:
     std::unique_ptr<Impl> p_;

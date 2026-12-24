@@ -16,6 +16,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.adswill.onair.diag.AppLog
 import io.github.adswill.onair.model.SourceKind
+import io.github.adswill.onair.netradio.NetRadioType
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -28,7 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * A network radio the user added (rtl_tcp, SpyServer, SDR++ server), shown in the radio picker. rtl_tcp and SpyServer have their own source
+ * A network radio the user added (rtl_tcp, SpyServer, Hermes Lite 2, SDR++ server, ...), shown in the radio picker. rtl_tcp and SpyServer have their own source
  * kinds; other types go through [SourceKind.NETWORK] and [netKey] is the core's type key ("sdrpp", netradio/NetRadioType.key).
  */
 data class NetworkRadio(val kind: SourceKind, val name: String, val host: String, val port: Int, val netKey: String = "") {
@@ -46,6 +47,20 @@ data class NetworkRadio(val kind: SourceKind, val name: String, val host: String
             if ((kind == SourceKind.NETWORK) != key.isNotEmpty()) return null
             return NetworkRadio(kind, f[1], f[2], f[3].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null, key)
         }
+        /** The types the "Add network radio" dialog lists (#968): every type of the core's list the app can use, except those that need
+         *  a field this dialog does not have (KiwiSDR's password). */
+        val dialogTypes: List<NetRadioType> get() = NetRadioType.offered.filter { !it.hasRemote }
+        /** The source kind and [netKey] of a type: rtl_tcp and SpyServer have their own kinds, the rest go through the core's list. */
+        fun kindOf(t: NetRadioType): Pair<SourceKind, String> = when (t) {
+            NetRadioType.RTL_TCP -> SourceKind.RTL_TCP to ""
+            NetRadioType.SPYSERVER -> SourceKind.SPYSERVER to ""
+            else -> SourceKind.NETWORK to t.key
+        }
+        fun typeOf(kind: SourceKind, netKey: String): NetRadioType? = when (kind) {
+            SourceKind.RTL_TCP -> NetRadioType.RTL_TCP
+            SourceKind.SPYSERVER -> NetRadioType.SPYSERVER
+            else -> NetRadioType.ofKey(netKey)
+        }
         fun decodeAll(s: String): List<NetworkRadio> = s.split(";;").mapNotNull { if (it.isBlank()) null else decode(it) }
         fun encodeAll(l: List<NetworkRadio>): String = l.joinToString(";;") { it.encode() }
     }
@@ -62,11 +77,13 @@ data class UiPrefs(
     /** Mode indices the user does not use; hidden from the picker while [hideUnused] is on. */
     val hidden: Set<Int> = emptySet(),
     val hideUnused: Boolean = false,
+    /** Groups the user left open on the Modes page (-1: the favourites); all others start closed (#997). */
+    val openGroups: Set<Int> = setOf(-1),
     /** Only modes the chosen radio can run (sample rate high enough). */
     val onlyCapable: Boolean = false,
     /** The desktop's tuning toggle: true = a tap centres the radio on the touched frequency, false = normal (the view stays). */
     val centreTuning: Boolean = false,
-    /** A tap on the spectrum tunes to the nearest step of the frequency buttons (#993); dragging stays free. */
+    /** A tap on the spectrum tunes to the nearest step of the frequency buttons (#993), and the buttons go to whole steps (#1023); dragging stays free. */
     val tapSteps: Boolean = false,
     /** Landscape / tablet: share of the width the spectrum gets (the divider is draggable). */
     val landscapeSplit: Float = 0.58f,
@@ -104,6 +121,7 @@ class UiPrefsStore(ctx: Context, private val scope: CoroutineScope) {
         val fav = stringSetPreferencesKey("fav")
         val hidden = stringSetPreferencesKey("hidden")
         val hideUnused = booleanPreferencesKey("hideUnused")
+        val openGroups = stringSetPreferencesKey("openGroups")
         val onlyCapable = booleanPreferencesKey("onlyCapable")
         val centre = booleanPreferencesKey("centreTuning")
         val tapSteps = booleanPreferencesKey("tapSteps")
@@ -136,6 +154,7 @@ class UiPrefsStore(ctx: Context, private val scope: CoroutineScope) {
         favourites = p[K.fav].orEmpty().mapNotNull { it.toIntOrNull() }.toSet(),
         hidden = p[K.hidden].orEmpty().mapNotNull { it.toIntOrNull() }.toSet(),
         hideUnused = p[K.hideUnused] ?: false,
+        openGroups = p[K.openGroups]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: setOf(-1),
         onlyCapable = p[K.onlyCapable] ?: false,
         centreTuning = p[K.centre] ?: false,
         tapSteps = p[K.tapSteps] ?: false,
@@ -164,6 +183,7 @@ class UiPrefsStore(ctx: Context, private val scope: CoroutineScope) {
                     e[K.fav] = v.favourites.map { it.toString() }.toSet()
                     e[K.hidden] = v.hidden.map { it.toString() }.toSet()
                     e[K.hideUnused] = v.hideUnused
+                    e[K.openGroups] = v.openGroups.map { it.toString() }.toSet()
                     e[K.onlyCapable] = v.onlyCapable
                     e[K.centre] = v.centreTuning
                     e[K.tapSteps] = v.tapSteps

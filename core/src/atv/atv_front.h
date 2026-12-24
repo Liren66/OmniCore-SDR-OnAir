@@ -38,13 +38,17 @@ public:
     void setMonitor(bool on);
     // lines closer than this to the centre are the radio's own spike and are not looked at (12 kHz; none when the vision carrier may be tuned)
     void setCentreExclusion(double hz) { exclHz_ = hz; }
+    // look for a sound carrier this far from the vision carrier only (MHz; 0: at every standard spacing). The systems before 1950 have their own
+    void setSpacing(double mhz) { only_ = mhz; }
+    // the input holds signal only this far to either side of the centre (Hz; 0: all of it). A slower radio's samples were interpolated
+    void setBand(double halfHz) { band_ = halfHz; }
     // Monitor spectrum around a carrier: `points` values from loMhz to hiMhz above `centreHz`, dB below the strongest of them (peak of the bins in each step)
     void display(double centreHz, double loMhz, double hiMhz, int points, std::vector<float>& out) const;
     // The strongest line within +-halfWidthHz of centreHz in the monitor spectrum: its frequency (parabolic interpolation) and how far it stands
     // above the rest of that stretch, dB, and its level (dB, arbitrary reference). False when there is no spectrum yet.
     bool peakNear(double centreHz, double halfWidthHz, double& fHz, double& promDb, double& levelDb) const;
 private:
-    double fs_ = 0, exclHz_ = 12e3;
+    double fs_ = 0, exclHz_ = 12e3, only_ = 0, band_ = 0;
     bool monitor_ = false;
     size_t nfft_ = 8192, fill_ = 0, skip_ = 0;
     std::vector<cf32> buf_;

@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 using namespace dect2;
+#include "../common/cpu_time.h"
 #include "../common/test_util.h"
 
 // white noise of a given power in 3 kHz (the generator's audio has a tone of amplitude 0.5: power 0.125)
@@ -56,6 +57,45 @@ static bool textOk(const std::string& text, int minCopies) {
     const std::string tail = text.substr(first);
     if (expect.compare(0, tail.size(), tail) != 0) return false;
     return (int)(tail.size() / msg.size()) >= minCopies;
+}
+
+// Whole-span decoding (#839): the shared pair decoder gives, for every speed and polarity, the text of a decoder of its own, for less work
+static void pairDecoder() {
+    const std::vector<int> bauds = {0, 1, 2};
+    double oldCpu = 0, newCpu = 0;
+    for (int si : {0, 3}) for (int bi : bauds) for (int rev = 0; rev < 2; rev++) {
+        auto src = makeRttyTxAudio("RYRY CQ DE ONAIR 599 THE QUICK BROWN FOX\n", bi, si, rev != 0, 1000);
+        std::vector<float> a((size_t)(30 * kHfdigAudioRate));
+        src->generate(a.data(), a.size());
+        Noise ns;
+        for (float& v : a) v = v * 0.3f + 0.05f * ns.next();
+        RttyPairDecoder p(1000, si, bauds);
+        std::vector<std::unique_ptr<HfdigRtty>> one;
+        for (int i = 0; i < p.count(); i++) {
+            auto d = makeRttyDecoder();
+            d->setBaudIndex(bauds[(size_t)i / 2]); d->setShiftIndex(si); d->setReverse(i & 1); d->setFixedPair(1000);
+            one.push_back(std::move(d));
+        }
+        for (size_t k = 0; k < a.size(); k += 777) {
+            const size_t n = std::min<size_t>(777, a.size() - k);
+            const double t0 = threadCpuSecs();
+            for (auto& d : one) d->feedAudio(&a[k], n);
+            const double t1 = threadCpuSecs();
+            p.feedAudio(&a[k], n);
+            oldCpu += t1 - t0; newCpu += threadCpuSecs() - t1;
+        }
+        for (int i = 0; i < p.count(); i++) {
+            HfdigRttyTelemetry t; one[(size_t)i]->telemetry(t);
+            CHECK(t.text == p.text(i) && t.chars == p.chars(i) && t.framingErrors == p.framingErrors(i) && t.baud == p.baud(i),
+                  "pair decoder %d, shift %d baud %d reverse %d: %llu chars, alone %llu", i, si, bi, rev, (unsigned long long)p.chars(i), (unsigned long long)t.chars);
+        }
+        CHECK(p.text(bi * 2 + rev).find("QUICK BROWN FOX") != std::string::npos, "no text: shift %d baud %d reverse %d", si, bi, rev);
+        p.keepOnly(bi * 2 + rev);
+        const uint64_t before = p.chars(bi * 2 + rev), other = p.chars(((bi * 2 + rev) + 1) % 6);
+        p.feedAudio(a.data(), a.size());
+        CHECK(p.chars(bi * 2 + rev) > before && p.chars(((bi * 2 + rev) + 1) % 6) == other, "keepOnly");
+    }
+    printf("one pair, every speed and polarity: %.1f ms per second alone, %.1f ms shared\n", oldCpu / 360 * 1e3, newCpu / 360 * 1e3);
 }
 
 int main() {
@@ -165,6 +205,7 @@ int main() {
            (unsigned long long)r.framingErrors, r.text.c_str());
     CHECK(got, "no RTTY text through the engine");
     CHECK(std::fabs(r.markHz - 2125) < 10 && std::fabs(r.spaceHz - 2295) < 10, "tones %.1f / %.1f", r.markHz, r.spaceHz);
+    pairDecoder();
     printf("%s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

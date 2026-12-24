@@ -77,7 +77,7 @@ void Js8Generator::generate(cf32* out, size_t n) {
             const double f = m.cfg.dialOffsetHz + m.cfg.cfoHz + g.s.hz + g.s.driftHzPerMin * t / 60 + g.frames[(size_t)idx][(size_t)sym] * baud;
             g.ph = std::remainder(g.ph + 2 * kPi * f * dt, 2 * kPi);
             const double edge = std::min(1.0, std::min(tt, dur - tt) / 0.01);   // 10 ms ramps
-            const double a = g.amp * (0.5 - 0.5 * std::cos(kPi * edge));
+            const double a = edge >= 1.0 ? g.amp : g.amp * (0.5 - 0.5 * std::cos(kPi * edge));
             out[i] += cf32((float)(a * std::cos(g.ph)), (float)(a * std::sin(g.ph)));
         }
     }

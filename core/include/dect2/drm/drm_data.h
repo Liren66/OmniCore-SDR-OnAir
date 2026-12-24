@@ -4,7 +4,7 @@
 // DRM data services (ETSI ES 201 980 clauses 6.4.3.6 and 6.6): the application information of the SDC names the application of each data service;
 // the packet mode applications that are decoded here carry MOT objects (ETSI EN 301 234) in MSC data groups: the MOT slide show (user application 0x002,
 // TS 101 499), the MOT broadcast website (0x003, TS 101 498), and EPG (0x007, TS 102 371) which is listed; TPEG (0x004, TS 102 818) is identified and
-// counted. Journaline (0x44A) has its own decoder (dab_journaline.h). Nothing that is received is ever run or opened: web pages are shown as text.
+// counted. Journaline (0x44A) has its own decoder (dab_journaline.h). Website files stay in memory, separate from the slide show.
 #pragma once
 #include "dect2/dab/dab_mot.h"
 #include "dect2/dab/dab_spi.h"
@@ -41,6 +41,23 @@ struct DrmObjectInfo {
     std::string note;                  // the slide show / directory parameters, EPG: "XML in the clear"
 };
 
+// Original MOT bytes, shared with the UI so a polling receiver need not copy images or truncate pages.
+struct DrmWebFile {
+    uint16_t tid;
+    std::string name;
+    std::shared_ptr<const std::vector<uint8_t>> bytes;
+};
+
+struct DrmWebsite {
+    std::vector<DrmWebFile> files;
+    size_t expected = 0;
+    uint64_t revision = 0;
+    bool hasHtmlPage() const;
+};
+
+// Decode and strip HTML bytes from a received BWS page into plain UTF-8 text (bounded for display).
+std::string drmWebPageText(const uint8_t* data, size_t len);
+
 // What the UI shows of one data service
 struct DrmDataView {
     int shortId = 0, domain = 0, userApp = -1;
@@ -56,6 +73,7 @@ struct DrmDataView {
     uint64_t unitBytes = 0;
     MotStats mot;
     DrmSlide slide;
+    DrmWebsite website;
     std::vector<DrmObjectInfo> objects;   // by order of arrival, at most 96
     uint64_t tpegFrames = 0, tpegBytes = 0;
     std::vector<MotObject> directory;    // objects announced by the last MOT directory (without bodies)
@@ -92,10 +110,13 @@ public:
     bool fillEpg(uint32_t sid, DrmEpgView& out) const;
     // The pictures that came since the last call, oldest first (at most 16 are kept): the view only holds the latest one, and several can arrive within one poll
     bool takeSlide(DrmSlide& out);
+    const DrmWebsite& website() const { return view_.website; }
     int userApp() const { return view_.userApp; }
+    bool decoded() const { return view_.decoded; }
 
 private:
     void motObject(const MotObject& m);
+    void webFile(const MotObject& m);
     DrmDataView view_;
     DrmPacketDemux demux_;
     MotDecoder mot_;

@@ -69,19 +69,19 @@ const char* rateText(int r) { static const char* n[] = {"1/4", "1/3", "1/2", "3/
 const char* modName(int m) { return m >= 0 && m <= 2 ? dect2::cdr::modText(m) : "-"; }
 
 std::string serviceName(const dect2::CdrServiceInfo& s) {
-    char b[48]; snprintf(b, sizeof b, "%s %04X", s.audio ? "Audio service" : s.data ? "Data service" : "Service", s.id); return b;
+    char b[48]; snprintf(b, sizeof b, "%s %04X", s.audio ? "Audio service" : cdrServiceKind(s), s.id); return b;
 }
 
 std::string channelsText(int c) { return c == 1 ? "mono" : c == 2 ? "stereo" : c == 3 ? "5.1" : "-"; }
 
 std::string serviceFacts(const dect2::CdrServiceInfo& s) {
     char b[160];
+    if (!s.seen) return cdrSubFrameStatus(s);
     if (s.audio && !s.streams.empty()) {
         const auto& st = s.streams[0];
         if (st.bitrate > 0) snprintf(b, sizeof b, "DRA+ %.0f kbit/s, %g kHz %s", st.bitrate / 1000.0, st.sampleRate / 1000.0, channelsText(st.channelsCode).c_str());
         else snprintf(b, sizeof b, "DRA+ (rate not signalled), %g kHz %s", st.sampleRate / 1000.0, channelsText(st.channelsCode).c_str());   // #189: never show "0 kbit/s"
-    } else if (s.data) snprintf(b, sizeof b, "data %.1f kbit/s%s", s.kbps, s.text.empty() ? "" : ", text");
-    else snprintf(b, sizeof b, "%.1f kbit/s", s.kbps);
+    } else snprintf(b, sizeof b, "%.1f kbit/s share%s", s.kbps, s.data && !s.text.empty() ? ", text" : "");
     return b;
 }
 
@@ -132,8 +132,8 @@ void resyncButton(App& a) {
 }
 
 void kvRow(const App& a, const char* k, const std::string& v, float x = 110.f) {
-    ImGui::TextDisabled("%s", k); kvColumn(x * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(x * gUi);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 // ---------------------------------------------------------------- the Radio tab
@@ -161,9 +161,10 @@ void details(App& a, float w, float h) {
     resyncButton(a);
     ImGui::Spacing();
     char b[96];
-    snprintf(b, sizeof b, "%04X  (multiplex frame %d, sub-frame %d)", s->id, s->smfId, s->subIndex); kvRow(a, "service id", b);
-    kvRow(a, "kind", s->audio ? "audio" : s->data ? "data" : "-");
-    snprintf(b, sizeof b, "%.1f kbit/s", s->kbps); kvRow(a, "share", b);
+    snprintf(b, sizeof b, "%04X  (multiplex frame %d, sub-frame %d)", s->id, s->smfId, s->subIndex); kvRow(a, N_("service id"), b);
+    kvRow(a, "kind", cdrServiceKind(*s));
+    if (s->seen) { snprintf(b, sizeof b, "%.1f kbit/s", s->kbps); kvRow(a, "share", b); }
+    else kvRow(a, "status", cdrSubFrameStatus(*s).c_str());
     for (const auto& st : s->streams) {
         snprintf(b, sizeof b, "DRA+ (algorithm code %d)", st.algo); kvRow(a, "codec", b);
         snprintf(b, sizeof b, "%.1f kbit/s", st.bitrate / 1000.0); kvRow(a, "bit rate", st.bitrate ? b : "-");
@@ -172,17 +173,21 @@ void details(App& a, float w, float h) {
     }
     if (s->audio) {
         snprintf(b, sizeof b, "%d units, %d bytes per logical frame", s->audioUnits, s->audioBytes); kvRow(a, "received", b);
-        ImGui::TextDisabled("sound"); kvColumn(110 * gUi);
+        ImGui::TextDisabled(tr("sound")); kvColumn(110 * gUi);
         draNotice(t, false);
-        if (a.engine.cdr().savingAudioStream()) {
-            if (ImGui::Button("Stop saving")) a.engine.cdr().stopSaveAudioStream();
-            ImGui::SameLine(); ImGui::TextDisabled("%.1f kB written", a.engine.cdr().savedAudioBytes() / 1024.0);
+    }
+    // Keep Stop available if the selected service loses its audio section.
+    const bool saving = a.engine.cdr().savingAudioStream();
+    if (s->audio || saving) {
+        if (saving) {
+            if (ImGui::Button(tr("Stop saving"))) a.engine.cdr().stopSaveAudioStream();
+            ImGui::SameLine(); ImGui::TextDisabled(tr("%.1f kB written"), a.engine.cdr().savedAudioBytes() / 1024.0);
         } else {
-            if (ImGui::Button("Save stream")) {
+            if (ImGui::Button(tr("Save stream"))) {
                 S.savedPath = streamSavePathImpl(serviceName(*s)) + ".dra";
                 if (!a.engine.cdr().saveAudioStream(s->id, S.savedPath)) { S.saveErr = "cannot write " + S.savedPath; S.savedPath.clear(); } else S.saveErr.clear();
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write the raw DRA+ sound of this service to a .dra file you can play with FFmpeg (see the README).\nOnAir SDR plays it only with the DRA+ decoder add-on installed.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Write the raw DRA+ sound of this service to a .dra file you can play with FFmpeg (see the README).\nOnAir SDR plays it only with the DRA+ decoder add-on installed."));
         }
         if (!S.saveErr.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kWarn, "%s", S.saveErr.c_str()); ImGui::PopTextWrapPos(); }
         else if (!S.savedPath.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.savedPath.c_str()); ImGui::PopTextWrapPos(); }
@@ -190,9 +195,9 @@ void details(App& a, float w, float h) {
     if (s->data) {
         std::string ty;
         for (int d : s->dataTypes) { if (!ty.empty()) ty += ", "; ty += std::to_string(d) + " " + dect2::cdr::dataUnitTypeText(d); }
-        kvRow(a, "data units", ty.empty() ? "-" : ty);
+        kvRow(a, N_("data units"), ty.empty() ? "-" : ty);
     }
-    snprintf(b, sizeof b, "%llu ok, %llu bad", (unsigned long long)s->subOk, (unsigned long long)s->subBad); kvRow(a, "sub-frames", b);
+    snprintf(b, sizeof b, "%llu ok, %llu bad", (unsigned long long)s->subOk, (unsigned long long)s->subBad); kvRow(a, N_("sub-frames"), b);
     ImGui::Spacing();
     sectionHeader(Ic::Radio, "Text");
     ImGui::PushTextWrapPos(0);
@@ -200,12 +205,12 @@ void details(App& a, float w, float h) {
     else {
         const dect2::CdrServiceInfo* tx = nullptr;
         for (const auto& o : t.services) if (!o.text.empty()) { tx = &o; break; }
-        if (tx) ImGui::Text("%04X: %s", tx->id, tx->text.c_str()); else ImGui::TextDisabled("no text service");
+        if (tx) ImGui::Text("%04X: %s", tx->id, tx->text.c_str()); else ImGui::TextDisabled(tr("no text service"));
     }
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Service names and programme types belong to the electronic service guide, which is not decoded.");
+    ImGui::TextDisabled(tr("Service names and programme types belong to the electronic service guide, which is not decoded."));
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }
@@ -218,11 +223,11 @@ void signalPanel(App& a, float w, float h) {
     char b[96];
     snprintf(b, sizeof b, "%d", t.tm); kvRow(a, "mode", on ? b : "-", 100);
     const dect2::cdr::SpectrumMode* sm = dect2::cdr::spectrumMode(t.sm);
-    snprintf(b, sizeof b, "%d  (%d00 kHz)", t.sm, sm ? sm->ni : 0); kvRow(a, "spectrum", on ? b : "-", 100);
+    snprintf(b, sizeof b, "%d  (%d00 kHz)", t.sm, sm ? sm->ni : 0); kvRow(a, N_("spectrum"), on ? b : "-", 100);
     const bool si = on && t.siValid;
-    snprintf(b, sizeof b, "%s, rate %s", modName(t.msdMod), rateText(t.rate)); kvRow(a, "service data", si ? b : "-", 100);
-    kvRow(a, "description", si ? modName(t.sdiMod) : "-", 100);
-    snprintf(b, sizeof b, "mode %d", t.alloc); kvRow(a, "allocation", si ? b : "-", 100);
+    snprintf(b, sizeof b, "%s, rate %s", modName(t.msdMod), rateText(t.rate)); kvRow(a, N_("service data"), si ? b : "-", 100);
+    kvRow(a, N_("description"), si ? modName(t.sdiMod) : "-", 100);
+    snprintf(b, sizeof b, "mode %d", t.alloc); kvRow(a, N_("allocation"), si ? b : "-", 100);
     snprintf(b, sizeof b, "%.1f dB", t.snrDb); kvRow(a, "SNR", on ? b : "-", 100);
     snprintf(b, sizeof b, "%+.1f Hz", t.cfoHz); kvRow(a, "carrier offset", on ? b : "-", 108);
     ImGui::Spacing();
@@ -249,7 +254,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see stations"); ImGui::PopTextWrapPos(); return; }
     if (t.services.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(t.state > 0 ? "reading the multiplex" : "searching for a CDR signal"); ImGui::PopTextWrapPos(); return; }
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%zu service%s. Select a service for DRA+ playback.", t.services.size(), t.services.size() == 1 ? "" : "s");
+    ImGui::TextDisabled(tr("%zu service%s. Select a service for DRA+ playback."), t.services.size(), t.services.size() == 1 ? "" : "s");
     ImGui::PopTextWrapPos();
     { bool anyAudio = false; for (const auto& s : t.services) anyAudio |= s.audio; if (anyAudio && !t.draFound) draNotice(t, true); }
     const dect2::CdrServiceInfo* cur = picked(t);
@@ -261,7 +266,7 @@ void list(App& a) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddText(ImVec2(p.x + 4 * gUi, p.y + 1), ImGui::GetColorU32(ImGuiCol_Text), serviceName(s).c_str());
         dl->AddText(ImVec2(p.x + 4 * gUi, p.y + lh + 1), ImGui::GetColorU32(ImGuiCol_TextDisabled), serviceFacts(s).c_str());
-        if (s.audio && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kDraNote);
+        if (s.audio && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(kDraNote));
         ImGui::PopID();
     }
 }
@@ -332,8 +337,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[80];
@@ -380,8 +385,8 @@ void receiver(App& a) {
         kf("service data", "%s, LDPC rate %s%s", modName(t.msdMod), rateText(t.rate), t.uniform ? "" : " (unequal)");
         kf("hierarchy", "%d", t.hier);
         kf("nominal frequency", "%d kHz", t.nominalKhz);
-        kv("multi-frequency", t.multiFreq ? "signalled" : "no");
-    } else kv("system information", "-");
+        kv(N_("multi-frequency"), t.multiFreq ? "signalled" : "no");
+    } else kv(N_("system information"), "-");
     kf("SIC blocks", "%llu ok, %llu bad", (unsigned long long)t.siOk, (unsigned long long)t.siBad);
     sectionHeader(Ic::Layers, "Multiplex");
     kf("control frames", "%llu ok, %llu bad", (unsigned long long)t.sdcOk, (unsigned long long)t.sdcBad);
@@ -396,24 +401,27 @@ void receiver(App& a) {
     {
         std::string f;
         for (double m : t.freqsMhz) { snprintf(b, sizeof b, "%s%.3f MHz", f.empty() ? "" : ", ", m); f += b; }
-        kv("frequencies", f.empty() ? "-" : f);
+        kv(N_("frequencies"), f.empty() ? "-" : f);
     }
     if (!t.otherTables.empty()) {
         std::string o;
         for (int x : t.otherTables) { snprintf(b, sizeof b, "%s0x%02X", o.empty() ? "" : ", ", x); o += b; }
-        kv("tables not decoded", o);
+        kv(N_("tables not decoded"), o);
     }
     sectionHeader(Ic::Radio, "Services");
-    if (t.services.empty()) ImGui::TextDisabled("none yet");
+    if (t.services.empty()) ImGui::TextDisabled(tr("none yet"));
     for (const auto& s : t.services) {
         ImGui::PushFont(a.mono, 0); ImGui::Text("%04X", s.id); ImGui::PopFont();
         ImGui::SameLine(0, 10 * gUi);
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s, %.1f kbit/s share, %s", s.audio ? "audio" : "data", s.kbps, serviceFacts(s).c_str()); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0);
+        if (s.audio && !s.streams.empty()) ImGui::TextDisabled(tr("%s, %.1f kbit/s share, %s"), cdrServiceKind(s), s.kbps, serviceFacts(s).c_str());
+        else ImGui::TextDisabled("%s, %s", cdrServiceKind(s), serviceFacts(s).c_str());
+        ImGui::PopTextWrapPos();
     }
     sectionHeader(Ic::Warning, "Not supported");
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s.", t.draFound ? kDraNote : "DRA+ sound needs the decoder add-on (not included, see the ! notice in the service panel)");
-    ImGui::TextDisabled("The electronic service guide (service names, programme types), hierarchical modulation and unequal protection are not decoded.");
+    ImGui::TextDisabled(tr("The electronic service guide (service names, programme types), hierarchical modulation and unequal protection are not decoded."));
     for (const auto& n : t.notes) ImGui::TextColored(kWarn, "%s", n.c_str());
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
@@ -442,7 +450,7 @@ void synth(App& a, bool& changed) {
     static const char* sdi[] = {"SDC QPSK", "SDC 16QAM", "SDC 64QAM"};
     static const char* al[] = {"allocation 1", "allocation 1 ", "allocation 2", "allocation 3"};
     int v = 0;
-    ImGui::TextDisabled("test signal");
+    ImGui::TextDisabled(tr("test signal"));
     flowNext();
     if (combo("##ct", 70, tm, 4, sc.modeOpt[0], v)) { sc.modeOpt[0] = v; changed = true; } flowNext(6 * gUi);
     if (combo("##cs", 100, sm, 7, sc.modeOpt[1], v)) { sc.modeOpt[1] = v; changed = true; } flowNext(6 * gUi);
@@ -451,8 +459,8 @@ void synth(App& a, bool& changed) {
     if (combo("##cd", 90, sdi, 3, sc.modeOpt[4], v)) { sc.modeOpt[4] = v; changed = true; } flowNext(6 * gUi);
     if (combo("##ca", 100, al, 4, sc.modeOpt[5], v)) { sc.modeOpt[5] = v; changed = true; } flowNext(8 * gUi);
     bool fm = sc.modeOpt[6] == 0, text = sc.modeOpt[7] == 0;
-    if (ImGui::Checkbox("FM programme", &fm)) { sc.modeOpt[6] = fm ? 0 : 1; changed = true; } flowNext(8 * gUi);
-    if (ImGui::Checkbox("text service", &text)) { sc.modeOpt[7] = text ? 0 : 1; changed = true; }
+    if (ImGui::Checkbox(tr("FM programme"), &fm)) { sc.modeOpt[6] = fm ? 0 : 1; changed = true; } flowNext(8 * gUi);
+    if (ImGui::Checkbox(tr("text service"), &text)) { sc.modeOpt[7] = text ? 0 : 1; changed = true; }
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

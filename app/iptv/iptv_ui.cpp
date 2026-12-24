@@ -429,15 +429,15 @@ void drawStatus(App& a) {
     if (i.measuredBps > 0) { char b[48]; snprintf(b, sizeof b, "  |  %.1f Mbit/s download", i.measuredBps / 1e6); line += b; }
     if (i.bufferedSec > 0.05) { char b[48]; snprintf(b, sizeof b, "  |  %.0f s buffered", i.bufferedSec); line += b; }
     if (i.reconnects) line += "  |  reconnected " + std::to_string(i.reconnects) + "x";
-    if (!line.empty()) ImGui::TextDisabled("%s", line.c_str());
+    if (!line.empty()) ImGui::TextDisabled("%s", tr(line.c_str()));
     if (i.variantCount > 1) {
         // quality: automatic, or one of the stream's own variants (Advanced)
         ImGui::SetNextItemWidth(220 * gUi);
         char cur[96];
         if (S.quality < 0) snprintf(cur, sizeof cur, "Automatic%s", i.vh > 0 ? (" (" + std::to_string(i.vh) + "p)").c_str() : "");
         else snprintf(cur, sizeof cur, "Fixed: variant %d", S.quality + 1);
-        if (ImGui::BeginCombo("Quality##iptvq", cur)) {
-            if (ImGui::Selectable("Automatic (follows your connection)", S.quality < 0)) { S.quality = -1; S.stream.setVariant(-1); }
+        if (ImGui::BeginCombo(tr("Quality##iptvq"), cur)) {
+            if (ImGui::Selectable(tr("Automatic (follows your connection)"), S.quality < 0)) { S.quality = -1; S.stream.setVariant(-1); }
             for (int v = 0; v < i.variantCount; v++) { char l[48]; snprintf(l, sizeof l, "Variant %d of %d (lowest first)", v + 1, i.variantCount); if (ImGui::Selectable(l, S.quality == v)) { S.quality = v; S.stream.setVariant(v); } }
             ImGui::EndCombo();
         }
@@ -446,13 +446,13 @@ void drawStatus(App& a) {
         std::string t = "Stream lists";
         if (!i.audioTracks.empty()) { t += " audio: "; for (size_t k = 0; k < i.audioTracks.size() && k < 6; k++) t += (k ? ", " : "") + i.audioTracks[k]; }
         if (!i.subtitleTracks.empty()) { t += "  subtitles: "; for (size_t k = 0; k < i.subtitleTracks.size() && k < 6; k++) t += (k ? ", " : "") + i.subtitleTracks[k]; }
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", t.c_str()); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(t.c_str())); ImGui::PopTextWrapPos();
     }
     if (i.state == "error" || i.state == "ended") {
-        if (ImGui::Button("Try again##iptvretry")) { const std::string u = S.playing; iptv::Channel c = S.playingCh; const bool have = !c.url.empty(); play(a, u, have ? &c : nullptr, S.playingName); }
+        if (ImGui::Button(tr("Try again##iptvretry"))) { const std::string u = S.playing; iptv::Channel c = S.playingCh; const bool have = !c.url.empty(); play(a, u, have ? &c : nullptr, S.playingName); }
         ImGui::SameLine();
     }
-    if (ImGui::Button("Stop##iptvstop")) stopPlaying(a);
+    if (ImGui::Button(tr("Stop##iptvstop"))) stopPlaying(a);
     ImGui::SameLine();
     if (!S.playingCh.url.empty()) {
         const bool fav = S.favs.count(S.playingKey) > 0;
@@ -482,20 +482,20 @@ void tab(App& a) {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(std::max(160.f * gUi, ImGui::GetContentRegionAvail().x - 330 * gUi));
-    const bool enter = ImGui::InputTextWithHint("##iptvurl", "Playlist or stream address: https://..., http://..., udp://@239.1.1.1:1234, rtp://...", S.urlBuf, sizeof S.urlBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool enter = ImGui::InputTextWithHint("##iptvurl", tr("Playlist or stream address: https://..., http://..., udp://@239.1.1.1:1234, rtp://..."), S.urlBuf, sizeof S.urlBuf, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
     ImGui::BeginDisabled(S.busy || !S.urlBuf[0]);
     if (ImGui::Button(S.busy ? "Loading...##iptvgo" : "Add / Play##iptvgo") || (enter && S.urlBuf[0])) { loadPlaylistAsync(iptv::trim(S.urlBuf), false); saveState(); }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("A playlist address is added to your lists and its channels shown on the right. A single stream (HLS .m3u8, MPEG-TS over http, udp:// or rtp://, also multicast) starts playing."));
     ImGui::SameLine();
-    if (ImGui::Button("Open file...##iptvfile")) { const std::string p = openFileDialog(); if (!p.empty()) loadPlaylistAsync(p, true); }
+    if (ImGui::Button(tr("Open file...##iptvfile"))) { const std::string p = openFileDialog(); if (!p.empty()) loadPlaylistAsync(p, true); }
     if (!S.msg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(S.msg.find("annot") != std::string::npos || S.msg.find("No channels") != std::string::npos || S.msg.find("DRM") != std::string::npos ? ImVec4(0.95f, 0.6f, 0.4f, 1) : ImVec4(0.7f, 0.85f, 0.7f, 1), "%s", S.msg.c_str()); ImGui::PopTextWrapPos(); }
     // playlists
     if (!S.lists.empty()) {
         ImGui::SetNextItemWidth(260 * gUi);
         const std::string curName = S.cur >= 0 && S.cur < (int)S.lists.size() ? S.lists[S.cur].name : "choose a playlist";
-        if (ImGui::BeginCombo("Playlist##iptvpl", curName.c_str())) {
+        if (ImGui::BeginCombo(tr("Playlist##iptvpl"), curName.c_str())) {
             for (int i = 0; i < (int)S.lists.size(); i++) {
                 if (ImGui::Selectable((S.lists[i].name + "##pl" + std::to_string(i)).c_str(), i == S.cur)) {
                     S.cur = i;
@@ -508,9 +508,9 @@ void tab(App& a) {
         }
         ImGui::SameLine();
         if (S.cur >= 0 && S.cur < (int)S.lists.size()) {
-            if (ImGui::Button("Refresh##iptvrf")) { const std::string s = S.lists[S.cur].src; loadPlaylistAsync(s, !iptv::parseUrl(s).ok); }
+            if (ImGui::Button(tr("Refresh##iptvrf"))) { const std::string s = S.lists[S.cur].src; loadPlaylistAsync(s, !iptv::parseUrl(s).ok); }
             ImGui::SameLine();
-            if (ImGui::Button("Remove##iptvrm")) {
+            if (ImGui::Button(tr("Remove##iptvrm"))) {
                 std::error_code ec; dect2::saveRemove(u8file(dir() + "/pl_" + hashHex(S.lists[S.cur].src) + ".m3u"), ec);
                 S.lists.erase(S.lists.begin() + S.cur); S.cur = -1; S.channels.clear(); S.dirty = true; saveState();
             }
@@ -518,22 +518,22 @@ void tab(App& a) {
     }
     // guide
     ImGui::SetNextItemWidth(std::max(160.f * gUi, ImGui::GetContentRegionAvail().x - 150 * gUi));
-    ImGui::InputTextWithHint("##iptvguide", "Programme guide (XMLTV) address or file - optional", S.guideBuf, sizeof S.guideBuf);
+    ImGui::InputTextWithHint("##iptvguide", tr("Programme guide (XMLTV) address or file - optional"), S.guideBuf, sizeof S.guideBuf);
     ImGui::SameLine();
     ImGui::BeginDisabled(S.busy || !S.guideBuf[0]);
-    if (ImGui::Button("Load guide##iptvguidego")) { loadGuideAsync(iptv::trim(S.guideBuf)); saveState(); }
+    if (ImGui::Button(tr("Load guide##iptvguidego"))) { loadGuideAsync(iptv::trim(S.guideBuf)); saveState(); }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Matched to the channels by their tvg-id. The playlist often names its own guide; it is filled in for you."));
     // advanced
     if (typo::collapsingHeader("Advanced##iptvadv")) {
-        ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("User-Agent##iptvua", "OnAir SDR (some providers want a player name, e.g. VLC/3.0)", S.uaBuf, sizeof S.uaBuf);
-        ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("Referer##iptvref", "optional", S.refBuf, sizeof S.refBuf);
-        ImGui::InputTextMultiline("Headers##iptvhdr", S.hdrBuf, sizeof S.hdrBuf, ImVec2(320 * gUi, 56 * gUi));
+        ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("User-Agent##iptvua", tr("OnAir SDR (some providers want a player name, e.g. VLC/3.0)"), S.uaBuf, sizeof S.uaBuf);
+        ImGui::SetNextItemWidth(320 * gUi); ImGui::InputTextWithHint("Referer##iptvref", tr("optional"), S.refBuf, sizeof S.refBuf);
+        ImGui::InputTextMultiline(tr("Headers##iptvhdr"), S.hdrBuf, sizeof S.hdrBuf, ImVec2(320 * gUi, 56 * gUi));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("One per line, Name: value. For example Authorization or Cookie, if your provider gives you one."));
-        ImGui::SetNextItemWidth(160 * gUi); ImGui::InputTextWithHint("Multicast interface##iptvif", "this computer's address, optional", S.ifaceBuf, sizeof S.ifaceBuf);
-        ImGui::Checkbox("Ignore certificate errors (only for a stream you trust)##iptvins", &S.insecure);
+        ImGui::SetNextItemWidth(160 * gUi); ImGui::InputTextWithHint(tr("Multicast interface##iptvif"), tr("this computer's address, optional"), S.ifaceBuf, sizeof S.ifaceBuf);
+        ImGui::Checkbox(tr("Ignore certificate errors (only for a stream you trust)##iptvins"), &S.insecure);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("By default OnAir SDR refuses an https server whose certificate does not verify (self-signed, expired, wrong name) and shows the reason. Tick this to open it anyway."));
-        if (ImGui::Button("Save these settings##iptvsave")) saveState();
+        if (ImGui::Button(tr("Save these settings##iptvsave"))) saveState();
     }
     ImGui::Separator();
     if (S.havePlaying) {
@@ -553,21 +553,21 @@ void list(App& a) {
     takeResults(a);
     if (S.dirty) rebuildShown();
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##iptvsearch", "search channels", S.searchBuf, sizeof S.searchBuf)) { S.search = S.searchBuf; S.dirty = true; }
+    if (ImGui::InputTextWithHint("##iptvsearch", tr("search channels"), S.searchBuf, sizeof S.searchBuf)) { S.search = S.searchBuf; S.dirty = true; }
     // groups
     std::vector<std::string> groups;
     { std::set<std::string> g; for (auto& c : S.channels) if (!c.group.empty()) g.insert(c.group); groups.assign(g.begin(), g.end()); }
     ImGui::SetNextItemWidth(std::max(80.f * gUi, ImGui::GetContentRegionAvail().x - 90 * gUi));
     if (ImGui::BeginCombo("##iptvgrp", S.group.empty() ? "All groups" : S.group.c_str())) {
-        if (ImGui::Selectable("All groups", S.group.empty())) { S.group.clear(); S.dirty = true; }
+        if (ImGui::Selectable(tr("All groups"), S.group.empty())) { S.group.clear(); S.dirty = true; }
         for (auto& g : groups) if (ImGui::Selectable(g.c_str(), g == S.group)) { S.group = g; S.dirty = true; }
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Favs##iptvfo", &S.favOnly)) S.dirty = true;
+    if (ImGui::Checkbox(tr("Favs##iptvfo"), &S.favOnly)) S.dirty = true;
     // last watched first when nothing is searched
     if (S.channels.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("No channels yet. Add a playlist on the left.")); ImGui::PopTextWrapPos(); return; }
-    ImGui::TextDisabled("%zu of %zu channels", S.shown.size(), S.channels.size());
+    ImGui::TextDisabled(tr("%zu of %zu channels"), S.shown.size(), S.channels.size());
     ImGui::BeginChild("iptvlist", ImVec2(-1, -1));
     ImGuiListClipper clip;
     std::vector<int> order = S.shown;
@@ -601,7 +601,7 @@ void list(App& a) {
         if (fav) dl->AddText(ImVec2(p.x + w - 20 * gUi, p.y + 6 * gUi), IM_COL32(250, 210, 90, 255), "*");
         if (ImGui::BeginPopupContextItem("##ctx")) {
             if (ImGui::MenuItem(fav ? "Remove from favourites" : "Add to favourites")) { if (fav) S.favs.erase(key); else S.favs.insert(key); S.dirty = true; saveState(); }
-            if (ImGui::MenuItem("Copy address")) ImGui::SetClipboardText(c.url.c_str());
+            if (ImGui::MenuItem(tr("Copy address"))) ImGui::SetClipboardText(c.url.c_str());
             ImGui::EndPopup();
         }
         ImGui::PopID();
@@ -612,7 +612,7 @@ void list(App& a) {
 void status(App& a) {
     const iptv::StreamInfo i = S.stream.info();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Internet TV"); ImGui::SameLine(0, 8 * gUi);
+    ImGui::TextDisabled(tr("Internet TV")); ImGui::SameLine(0, 8 * gUi);
     ImGui::PushFont(a.mono, 0);
     ImGui::TextUnformatted(S.havePlaying ? (i.state + (i.kind.empty() ? "" : "  " + i.kind)).c_str() : "idle");
     ImGui::PopFont();

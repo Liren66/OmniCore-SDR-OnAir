@@ -77,8 +77,8 @@ std::string sourceLine(const dect2::TetraPos& p) {
 
 void cardRow(const char* k, const std::string& v) {
     ImGui::TableNextRow();
-    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k);
-    ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+    ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k));
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(v.c_str()));
 }
 
 std::string num(double v, const char* f) { char b[48]; snprintf(b, sizeof b, f, v); return b; }
@@ -178,7 +178,7 @@ void tetraMap(App& a) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1);
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("me")) { double rl, ro; receiverLocation(rl, ro); S.map.lat = rl; S.map.lon = ro; }
+    if (ImGui::Button(tr("me"))) { double rl, ro; receiverLocation(rl, ro); S.map.lat = rl; S.map.lon = ro; }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(S.metric ? "km/h" : "mph", ImVec2(46 * gUi, 0))) S.metric = !S.metric;
     ImGui::PopStyleColor();

@@ -43,8 +43,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 13; }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.map.zoom = (int)d.getI("gnssZoom", 10);
     S.elMask = d.getD("gnssElMask", 5.0);
@@ -195,7 +195,7 @@ void skyPlot(const GnssTelemetry& t, bool on, ImVec2 size) {
         }
     }
     if (tip) {
-        ImGui::SetTooltip("%s (%s)  azimuth %.0f, elevation %.0f deg\n%s%s%s", satNameK(tip->sys, tip->prn, tip->fcn).c_str(), gnssSystemName(tip->sys), tip->azDeg, tip->elDeg,
+        ImGui::SetTooltip(tr("%s (%s)  azimuth %.0f, elevation %.0f deg\n%s%s%s"), satNameK(tip->sys, tip->prn, tip->fcn).c_str(), gnssSystemName(tip->sys), tip->azDeg, tip->elDeg,
                           tip->tracked ? "tracked" : "not tracked", tip->used ? ", in the fix" : "", tip->fromEphemeris ? "" : "  (position from the almanac)");
     }
     if (t.sky.empty()) {   // wrapped inside the plot: one long line ran into the info column beside it
@@ -297,34 +297,34 @@ void fixCard(const App& a) {
     const GnssTelemetry& t = a.rx.gnss;
     const bool on = live(a);
     const GnssFix& f = t.fix;
-    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", k); kvColumn(92 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const std::string& v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(92 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     char b[96];
     ImGui::PushStyleColor(ImGuiCol_Text, pal::heading());
     { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(on && f.valid ? f.type.c_str() : on ? (t.nTracked > 0 ? "tracking, no fix yet" : "searching") : "stopped"); ImGui::PopTextWrapPos(); }
     ImGui::PopStyleColor();
     if (on && !f.valid) {
         ImGui::PushTextWrapPos(0.f);
-        for (const auto& l : progressLines(t)) ImGui::TextDisabled("%s", l.c_str());
+        for (const auto& l : progressLines(t)) ImGui::TextDisabled("%s", tr(l.c_str()));
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
     }
     const bool v = on && f.valid;
     kv("latitude", v ? latText(f.latDeg) : "-");
     kv("longitude", v ? lonText(f.lonDeg) : "-");
-    snprintf(b, sizeof b, "%.1f m", f.heightM); kv("height", v ? b : "-");
+    snprintf(b, sizeof b, "%.1f m", f.heightM); kv(N_("height"), v ? b : "-");
     snprintf(b, sizeof b, "%.1f m (1 sigma)", f.hErrM); kv("error", v ? b : "-");
-    kv("accuracy", v ? dect2::accuracyText(f.hErrM) : "-");
-    snprintf(b, sizeof b, "H %.1f m  V %.1f m", f.hPlM, f.vPlM); kv("protection", v ? b : "-");
+    kv(N_("accuracy"), v ? dect2::accuracyText(f.hErrM) : "-");
+    snprintf(b, sizeof b, "H %.1f m  V %.1f m", f.hPlM, f.vPlM); kv(N_("protection"), v ? b : "-");
     snprintf(b, sizeof b, "H %.1f  V %.1f  P %.1f", f.hdop, f.vdop, f.pdop); kv("DOP", v ? b : "-");
     snprintf(b, sizeof b, "%d of %d tracked", f.nSats, t.nTracked); kv("satellites", v ? b : on ? std::to_string(t.nTracked) + " tracked" : "-");
     if (on && f.timeValid) snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d:%04.1f", f.year, f.month, f.day, f.hour, f.minute, f.second); else snprintf(b, sizeof b, "-");
     kv("UTC", b);
     if (on && f.gpsWeek >= 0) snprintf(b, sizeof b, "week %d, %.0f s", f.gpsWeek, f.gpsTow); else snprintf(b, sizeof b, "-");
-    kv("GPS time", b);
+    kv(N_("GPS time"), b);
     snprintf(b, sizeof b, "%.1f km/h, %.0f deg", f.speedMps * 3.6, f.courseDeg); kv("speed", v && f.hasVelocity ? b : "-");
     snprintf(b, sizeof b, "%.0f m (%.0f ns)", f.clockBiasM[GnssGps], f.clockBiasM[GnssGps] / 0.299792458); kv("clock", v && f.systemInFix[GnssGps] ? b : "-");
-    snprintf(b, sizeof b, "%.1f s", f.firstFixSecs); kv("first fix", on && f.firstFixSecs >= 0 ? b : "-");
-    if (v && ImGui::SmallButton("copy position")) { snprintf(b, sizeof b, "%.6f, %.6f", f.latDeg, f.lonDeg); ImGui::SetClipboardText(b); }
+    snprintf(b, sizeof b, "%.1f s", f.firstFixSecs); kv(N_("first fix"), on && f.firstFixSecs >= 0 ? b : "-");
+    if (v && ImGui::SmallButton(tr("copy position"))) { snprintf(b, sizeof b, "%.6f, %.6f", f.latDeg, f.lonDeg); ImGui::SetClipboardText(b); }
 }
 
 void mapView(App& a, ImVec2 size) {
@@ -382,7 +382,7 @@ void mapView(App& a, ImVec2 size) {
     ImGui::SameLine(0, 2 * gUi);
     if (ImGui::Button("-", ImVec2(26 * gUi, 0))) S.map.zoom = std::max(adsbmap::kMinZoom, S.map.zoom - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zoom out"));
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("follow")) { S.mapFollow = true; if (on && t.fix.valid) { S.map.lat = t.fix.latDeg; S.map.lon = t.fix.lonDeg; } }
+    if (ImGui::Button(tr("follow"))) { S.mapFollow = true; if (on && t.fix.valid) { S.map.lat = t.fix.latDeg; S.map.lon = t.fix.lonDeg; } }
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::Button(tr("fit"))) {
         S.mapFollow = false;
@@ -398,7 +398,7 @@ void mapView(App& a, ImVec2 size) {
         }
     }
     ImGui::SameLine(0, 6 * gUi);
-    if (ImGui::Button("clear trail")) S.fixes.clear();
+    if (ImGui::Button(tr("clear trail"))) S.fixes.clear();
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * gUi);
     adsbmap::tileControls("never the position itself");
@@ -426,13 +426,13 @@ void channelTable(const App& a, bool compact) {
     }
     if (!ImGui::BeginTable(compact ? "##gch_s" : "##gch_f", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Sat");
-    if (!compact) ImGui::TableSetupColumn("System");
+    ImGui::TableSetupColumn(tr("Sat"));
+    if (!compact) ImGui::TableSetupColumn(tr("System"));
     ImGui::TableSetupColumn("C/N0");
-    if (!compact) { ImGui::TableSetupColumn("Doppler Hz"); ImGui::TableSetupColumn("Code chips"); ImGui::TableSetupColumn("Az"); ImGui::TableSetupColumn("El"); }
-    ImGui::TableSetupColumn("State");
-    if (!compact) { ImGui::TableSetupColumn("Lock s"); ImGui::TableSetupColumn("Frames"); ImGui::TableSetupColumn("Resid m"); ImGui::TableSetupColumn("Health"); }
-    ImGui::TableSetupColumn("Fix");
+    if (!compact) { ImGui::TableSetupColumn(tr("Doppler Hz")); ImGui::TableSetupColumn(tr("Code chips")); ImGui::TableSetupColumn("Az"); ImGui::TableSetupColumn(tr("El")); }
+    ImGui::TableSetupColumn(tr("State"));
+    if (!compact) { ImGui::TableSetupColumn(tr("Lock s")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Resid m")); ImGui::TableSetupColumn(tr("Health")); }
+    ImGui::TableSetupColumn(tr("Fix"));
     ImGui::TableHeadersRow();
     if (on) {
         std::vector<const GnssChannel*> ch;
@@ -443,7 +443,7 @@ void channelTable(const App& a, bool compact) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(sysColour(c.sys))); ImGui::TextUnformatted(satNameK(c.sys, c.prn, c.fcn).c_str()); ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) {
-                if (c.sys == GnssGlonass) ImGui::SetTooltip("GLONASS slot %d, frequency channel k = %+d (%.4f MHz)", c.prn, c.fcn, 1602.0 + 0.5625 * c.fcn);
+                if (c.sys == GnssGlonass) ImGui::SetTooltip(tr("GLONASS slot %d, frequency channel k = %+d (%.4f MHz)"), c.prn, c.fcn, 1602.0 + 0.5625 * c.fcn);
                 else ImGui::SetTooltip("%s PRN %d", gnssSystemName(c.sys), c.prn);
             }
             if (!compact) { ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(sysColour(c.sys))); ImGui::TextUnformatted(gnssSystemName(c.sys)); ImGui::PopStyleColor(); }
@@ -635,16 +635,16 @@ void interfView(App& a) {
     // status line
     ImGui::AlignTextToFramePadding();
     if (!on) ImGui::TextDisabled("%s", live(a) ? "measuring the band..." : "start the receiver to monitor the band");
-    else if (r.learning) ImGui::TextColored(pal::accent(), "learning the band (the first %.0f s)", GnssInterfMonitor::kLearnSecs);
+    else if (r.learning) ImGui::TextColored(pal::accent(), tr("learning the band (the first %.0f s)"), GnssInterfMonitor::kLearnSecs);
     else {
         ImGui::TextColored(interfColour(r.status), "%s", r.status == GnssInterfClear ? "CLEAR" : r.status == GnssInterfRaised ? "RAISED NOISE" : "INTERFERENCE");
         if (!r.reason.empty()) { ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.reason.c_str()); ImGui::PopTextWrapPos(); }
     }
-    if (on && r.spoofing) { ImGui::TextColored(pal::badRed(), "SPOOFING INDICATOR"); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.spoofReason.c_str()); ImGui::PopTextWrapPos(); }
+    if (on && r.spoofing) { ImGui::TextColored(pal::badRed(), tr("SPOOFING INDICATOR")); ImGui::SameLine(); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.spoofReason.c_str()); ImGui::PopTextWrapPos(); }
     ImGui::BeginDisabled(!on || r.history.empty());
-    if (ImGui::SmallButton("Export CSV")) interfExport(r);
+    if (ImGui::SmallButton(tr("Export CSV"))) interfExport(r);
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The history (noise floor, power, C/N0, status) and the event log as a CSV file");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("The history (noise floor, power, C/N0, status) and the event log as a CSV file"));
     if (!S.interfNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", ellipsize(S.interfNote, ImGui::GetContentRegionAvail().x).c_str()); }
     const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
     const float cw = std::min(360.f * gUi, W * 0.38f);
@@ -657,26 +657,26 @@ void interfView(App& a) {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##ginterf_r", ImVec2(0, H));
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(110 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(110 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     auto flag = [&](const char* k, bool up, const char* detail) {
         ImGui::TextColored(up ? pal::badRed() : pal::okGreen(), "%s", up ? "!" : "ok"); ImGui::SameLine(26 * gUi);
         ImGui::PushTextWrapPos(0);
-        if (detail[0]) ImGui::Text("%s  (%s)", k, detail); else ImGui::TextUnformatted(k);
+        if (detail[0]) ImGui::Text("%s  (%s)", k, detail); else ImGui::TextUnformatted(tr(k));
         ImGui::PopTextWrapPos();
     };
     if (on) {
-        ImGui::TextDisabled("Band");
+        ImGui::TextDisabled(tr("Band"));
         kv("noise floor", "%.1f dBFS/Hz, %+.1f dB", r.noiseDb, r.riseDb);
-        kv("total power", "%.1f dBFS", r.powerDb);
-        kv("flatness", "%.2f", r.flatness);
-        kv("signal type", "%s", gnssInterfKindNames(r.kinds).c_str());
-        if (r.kinds & GnssKindChirp) kv("swept tone", "%.0f %%, %.3f MHz/us", r.chirpScore * 100, r.chirpRateHzPerUs / 1e6);
+        kv(N_("total power"), "%.1f dBFS", r.powerDb);
+        kv(N_("flatness"), "%.2f", r.flatness);
+        kv(N_("signal type"), "%s", gnssInterfKindNames(r.kinds).c_str());
+        if (r.kinds & GnssKindChirp) kv(N_("swept tone"), "%.0f %%, %.3f MHz/us", r.chirpScore * 100, r.chirpRateHzPerUs / 1e6);
         else kv("swept tone", "%.0f %%", r.chirpScore * 100);
-        kv("pulses", "%.0f /s, duty %.2f %%", r.pulseRateHz, r.pulseDuty * 100);
-        if (r.cn0N) kv("C/N0", "%.1f dB-Hz, %d sats (ref %.1f)", r.cn0Avg, r.cn0N, r.cn0Ref);
+        kv("pulses", N_("%.0f /s, duty %.2f %%"), r.pulseRateHz, r.pulseDuty * 100);
+        if (r.cn0N) kv("C/N0", N_("%.1f dB-Hz, %d sats (ref %.1f)"), r.cn0Avg, r.cn0N, r.cn0Ref);
         else kv("C/N0", "%s", "no satellite tracked");
         ImGui::Spacing();
-        ImGui::TextDisabled("Spoofing indicators");
+        ImGui::TextDisabled(tr("Spoofing indicators"));
         char b[96];
         snprintf(b, sizeof b, "spread %.1f dB", r.cn0Spread); flag("C/N0 alike on all satellites", r.cn0Uniform, r.cn0N >= 5 ? b : "");
         snprintf(b, sizeof b, "%.0f m", r.lastJumpM); flag("Position jump", r.posJump, r.posJump ? b : "");
@@ -685,7 +685,7 @@ void interfView(App& a) {
         snprintf(b, sizeof b, "%.1f km", r.almMismatchKm); flag("Ephemeris against almanac", r.almanacMismatch, r.almMismatchKm > 0 ? b : "");
         ImGui::Spacing();
         if (!r.spikes.empty() && ImGui::BeginTable("##gspk", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("Line kHz"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn(tr("Line kHz")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             for (const auto& sp : r.spikes) {
                 ImGui::TableNextRow();
@@ -697,13 +697,13 @@ void interfView(App& a) {
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Log");
+    ImGui::TextDisabled(tr("Log"));
     ImGui::BeginChild("##gilog", ImVec2(0, 0), ImGuiChildFlags_Borders);
     for (const auto& e : r.events) {
         char ts[16];
         const std::time_t tt = (std::time_t)e.unixS;
         snprintf(ts, sizeof ts, "%s", dect2::timefmt::clock((int64_t)tt).c_str());
-        ImGui::TextDisabled("%s", ts); ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr(ts)); ImGui::SameLine();
         ImGui::PushTextWrapPos(0);
         if (e.level == 0) ImGui::TextUnformatted(e.text.c_str());
         else ImGui::TextColored(e.level == 2 ? pal::badRed() : pal::warnAmber(), "%s", e.text.c_str());
@@ -727,32 +727,32 @@ void clockView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to read the time from the satellites"); return; }
     const GnssFix& f = t.fix;
     ImGui::BeginChild("##gnssclk", ImVec2(0, 0));
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     ImGui::PushFont(a.mono, 30.f);
     if (f.valid && f.timeValid) ImGui::TextColored(t.utcValid ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%.19s UTC", gnssUtcText(f).c_str());
     else ImGui::TextDisabled("----.--.-- --:--:-- UTC");
     ImGui::PopFont();
     if (f.valid && f.timeValid) {
-        kv("GPS time", "week %d, %.3f s of the week (GPS - UTC %d s%s)", f.gpsWeek, f.gpsTow, t.utcValid ? t.leapSeconds : 18, t.utcValid ? "" : ", assumed until the message says");
+        kv("GPS time", N_("week %d, %.3f s of the week (GPS - UTC %d s%s)"), f.gpsWeek, f.gpsTow, t.utcValid ? t.leapSeconds : 18, t.utcValid ? "" : ", assumed until the message says");
         if (t.utcValid) {
-            if (t.leapPending) kv("leap second", "announced: GPS - UTC becomes %d s after day %d of GPS week %d (mod 256)", t.leapNext, t.leapDn, t.leapWn);
-            else kv("leap second", "none announced (GPS - UTC = %d s)", t.leapSeconds);
-        } else kv("leap second", "not yet: the UTC parameters come with subframe 4, page 18 (up to 12.5 minutes)");
-        kv("UT1 - UTC", "not in the L1 C/A message (GPS sends UT1 only on the newer L2C / L5 civil signals); a time station sends DUT1");
-        kv("receiver clock", "%+.1f m (%+.1f ns) from GPS time, drift %+.2f m/s", f.clockBiasM[GnssGps], f.clockBiasM[GnssGps] / 0.299792458, f.clockDriftMps);
+            if (t.leapPending) kv("leap second", N_("announced: GPS - UTC becomes %d s after day %d of GPS week %d (mod 256)"), t.leapNext, t.leapDn, t.leapWn);
+            else kv("leap second", N_("none announced (GPS - UTC = %d s)"), t.leapSeconds);
+        } else kv("leap second", N_("not yet: the UTC parameters come with subframe 4, page 18 (up to 12.5 minutes)"));
+        kv("UT1 - UTC", N_("not in the L1 C/A message (GPS sends UT1 only on the newer L2C / L5 civil signals); a time station sends DUT1"));
+        kv(N_("receiver clock"), N_("%+.1f m (%+.1f ns) from GPS time, drift %+.2f m/s"), f.clockBiasM[GnssGps], f.clockBiasM[GnssGps] / 0.299792458, f.clockDriftMps);
     }
     ImGui::Spacing();
     if (t.clockValid) {
         const double o = t.clockOffsetAvgMs;
         const ImVec4 c = std::fabs(o) < 50 ? pal::okGreen() : std::fabs(o) < 1000 ? pal::warnAmber() : pal::badRed();
-        ImGui::TextDisabled("computer clock"); kvColumn(130 * gUi);
+        ImGui::TextDisabled(tr("computer clock")); kvColumn(130 * gUi);
         ImGui::PushFont(a.mono, 0);
         ImGui::TextColored(c, "%+.1f ms %s", o, o >= 0 ? "ahead" : "behind");
         ImGui::PopFont();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("The computer's clock when each sample arrived, minus the satellites' UTC for that sample, averaged over the last minute.\nIt includes the radio's USB buffering (the earliest arrival is used), typically 5 - 30 ms.");
-        kv("last fix", "%+.1f ms", t.clockOffsetMs);
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Accuracy: limited by the USB and driver latency of the radio, not by GPS (which is good to nanoseconds). Read the offset as +- 5 - 30 ms."); ImGui::PopTextWrapPos(); }
+            ImGui::SetTooltip(tr("The computer's clock when each sample arrived, minus the satellites' UTC for that sample, averaged over the last minute.\nIt includes the radio's USB buffering (the earliest arrival is used), typically 5 - 30 ms."));
+        kv(N_("last fix"), "%+.1f ms", t.clockOffsetMs);
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Accuracy: limited by the USB and driver latency of the radio, not by GPS (which is good to nanoseconds). Read the offset as +- 5 - 30 ms.")); ImGui::PopTextWrapPos(); }
     } else {
         kv("computer clock", "%s", f.valid ? "nothing to compare (a recording or the simulator)" : "once there is a fix with the date known");
     }
@@ -800,47 +800,47 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see satellites"); ImGui::PopTextWrapPos(); } return; }
     const GnssTelemetry& t = a.rx.gnss;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%d tracked, %d in the fix", t.nTracked, t.fix.valid ? t.fix.nSats : 0); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%d tracked, %d in the fix"), t.nTracked, t.fix.valid ? t.fix.nSats : 0); ImGui::PopTextWrapPos(); }
     channelTable(a, true);
 }
 
 void receiver(App& a) {
     const GnssTelemetry& t = a.rx.gnss;
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     std::string sys;
     const unsigned dm = t.decodeMask ? t.decodeMask : t.activeMask;
     for (int s = 0; s < GnssSystems; s++) if (dm & gnssSystemBit(s)) sys += std::string(sys.empty() ? "" : ", ") + gnssSystemName(s);
-    kv("signals", "%s at %.3f MHz, %.3f Msps", sys.empty() ? "none in this band" : sys.c_str(), t.centerMhz, t.inputRate / 1e6);
+    kv(N_("signals"), N_("%s at %.3f MHz, %.3f Msps"), sys.empty() ? "none in this band" : sys.c_str(), t.centerMhz, t.inputRate / 1e6);
     kv("search", "%s", t.searching ? (satName(t.searchSys, t.searchPrn) + ", " + std::to_string((int)(t.searchProgress * 100)) + " % of round " + std::to_string(t.searchRounds + 1)).c_str() : "idle");
-    kv("search window", "%+.1f kHz +- %.1f kHz, %d ms", t.searchCenterHz / 1e3, t.searchHalfHz / 1e3, t.searchMs);
-    if (t.fix.valid) kv("frequency error", "%+.0f Hz (%+.2f ppm), measured; remembered for this radio", t.cfoHz, t.cfoHz / 1575.42);
+    kv(N_("search window"), "%+.1f kHz +- %.1f kHz, %d ms", t.searchCenterHz / 1e3, t.searchHalfHz / 1e3, t.searchMs);
+    if (t.fix.valid) kv("frequency error", N_("%+.0f Hz (%+.2f ppm), measured; remembered for this radio"), t.cfoHz, t.cfoHz / 1575.42);
     else kv("frequency error", "%s", t.nTracked > 0 ? "about the search centre until the fix" : "not known yet");
-    if (t.firstLockSecs >= 0) kv("first lock", "%.1f s", t.firstLockSecs);
-    kv("navigation", "%llu frames good, %llu failed the parity", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    if (t.sbasMessages > 0) kv("SBAS", "%llu messages (types shown, corrections not applied)", (unsigned long long)t.sbasMessages);
-    if (t.fix.gloTimeValid) kv("GLONASS time", "tau_GPS %+.1f ns, tau_c %+.1f ns (UTC(SU) + 3 h)", t.fix.gloTauGpsNs, t.fix.gloTauCNs);
-    if (t.fix.bdtGpsApplied || t.fix.bdtGpsNs != 0) kv("BDT - GPS", "%+.1f ns (less 14 s)", t.fix.bdtGpsNs);
-    kv("almanac", "%d GPS satellites", t.almanacGps);
-    kv("ionosphere", "%s", t.ionoValid ? "model from the satellites" : "not yet");
-    if (t.utcValid) kv("leap seconds", "%d", t.leapSeconds); else kv("leap seconds", "not yet");
-    kv("front end", "%.1f dBFS, clipped %.2f %%, DC %+.3f %+.3f", t.levelDbfs, t.clipPercent, t.dcI, t.dcQ);
+    if (t.firstLockSecs >= 0) kv(N_("first lock"), "%.1f s", t.firstLockSecs);
+    kv(N_("navigation"), N_("%llu frames good, %llu failed the parity"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    if (t.sbasMessages > 0) kv("SBAS", N_("%llu messages (types shown, corrections not applied)"), (unsigned long long)t.sbasMessages);
+    if (t.fix.gloTimeValid) kv(N_("GLONASS time"), "tau_GPS %+.1f ns, tau_c %+.1f ns (UTC(SU) + 3 h)", t.fix.gloTauGpsNs, t.fix.gloTauCNs);
+    if (t.fix.bdtGpsApplied || t.fix.bdtGpsNs != 0) kv("BDT - GPS", N_("%+.1f ns (less 14 s)"), t.fix.bdtGpsNs);
+    kv(N_("almanac"), N_("%d GPS satellites"), t.almanacGps);
+    kv(N_("ionosphere"), "%s", t.ionoValid ? "model from the satellites" : "not yet");
+    if (t.utcValid) kv(N_("leap seconds"), "%d", t.leapSeconds); else kv(N_("leap seconds"), "not yet");
+    kv(N_("front end"), N_("%.1f dBFS, clipped %.2f %%, DC %+.3f %+.3f"), t.levelDbfs, t.clipPercent, t.dcI, t.dcQ);
     kv("signal time", "%.1f s", t.signalSecs);
     ImGui::Spacing();
-    ImGui::TextDisabled("Navigation data");
+    ImGui::TextDisabled(tr("Navigation data"));
     if (ImGui::BeginTable("##gnav", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Sat"); ImGui::TableSetupColumn("Ephemeris"); ImGui::TableSetupColumn("IODE"); ImGui::TableSetupColumn("Age s");
-        ImGui::TableSetupColumn("Week"); ImGui::TableSetupColumn("TOW s"); ImGui::TableSetupColumn("Clock us");
+        ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Ephemeris")); ImGui::TableSetupColumn("IODE"); ImGui::TableSetupColumn(tr("Age s"));
+        ImGui::TableSetupColumn(tr("Week")); ImGui::TableSetupColumn("TOW s"); ImGui::TableSetupColumn(tr("Clock us"));
         ImGui::TableHeadersRow();
         for (const auto& n : t.nav) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(satNameK(n.sys, n.prn, n.fcn).c_str());
             ImGui::TableNextColumn();
-            if (n.hasEphemeris) ImGui::TextUnformatted("yes");
-            else if (n.sys == GnssSbas) { if (n.sbasMessages > 0) ImGui::Text("%u msgs, type %d", n.sbasMessages, n.sbasLastType); else ImGui::TextUnformatted("no message yet"); }
+            if (n.hasEphemeris) ImGui::TextUnformatted(tr("yes"));
+            else if (n.sys == GnssSbas) { if (n.sbasMessages > 0) ImGui::Text(tr("%u msgs, type %d"), n.sbasMessages, n.sbasLastType); else ImGui::TextUnformatted(tr("no message yet")); }
             else if (n.ephEtaS >= 0) ImGui::Text("%d/3, ~%.0f s", n.ephParts, n.ephEtaS);
-            else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted("waiting for the frame"); ImGui::PopTextWrapPos(); }
+            else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr("waiting for the frame")); ImGui::PopTextWrapPos(); }
             ImGui::TableNextColumn(); if (n.iode >= 0) ImGui::Text("%d", n.iode); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); if (n.hasEphemeris) ImGui::Text("%.0f", n.ephAgeS); else ImGui::TextUnformatted("-");
             ImGui::TableNextColumn(); if (n.week >= 0) ImGui::Text("%d", n.week); else ImGui::TextUnformatted("-");
@@ -905,8 +905,8 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
-        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(val.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
+        ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(tr(val.c_str())); ImGui::PopFont();
         flowNext(15 * gUi);
     };
     char b[64];
@@ -932,12 +932,12 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tuner(App& a, bool& retune) {
     loadState();
-    ImGui::TextDisabled("Signal");
+    ImGui::TextDisabled(tr("Signal"));
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     const int cur = gnssTuneOf(a.freqMhz);
     struct TuneItem { const char* label; const char* tip; };
     static const TuneItem kItems[] = {
-        {"L1 / E1  1575.42 MHz", "GPS L1 C/A, Galileo E1, QZSS and SBAS, all at once on the same band."},
+        {"L1 / E1  1575.42 MHz", N_("GPS L1 C/A, Galileo E1, BeiDou B1C, QZSS and SBAS, all at once on the same band.")},
         {"BeiDou B1I  1561.098 MHz", "BeiDou B1I: the MEO and IGSO satellites (D1 message) and the GEO satellites (D2), 4 Msps.\n14 MHz below L1: a tune of its own."},
         {"GLONASS L1  1602 MHz", "GLONASS L1OF: fourteen frequency channels, 1602 MHz + k x 0.5625 MHz (k = -7 .. +6), 10 Msps for all of them.\n"
                                  "A radio held to fewer (a PlutoSDR on USB, 4 Msps) gets the middle channels, about k = -2 .. +2."},
@@ -964,13 +964,13 @@ void tuner(App& a, bool& retune) {
             if (off) ImGui::BeginDisabled();
             if (ImGui::Selectable(kItems[k].label, cur == k) && cur != k) pick(k);
             if (off) ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s%s%s", kItems[k].tip, off ? "\n\n" : "", off ? allWhy : "");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s%s%s", tr(kItems[k].tip), off ? "\n\n" : "", off ? allWhy : "");
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("GPS, Galileo, QZSS and SBAS on 1575.42 MHz, BeiDou B1I on 1561.098 MHz, GLONASS on 1602 MHz. Galileo needs 4 Msps or more and starts once GPS has a fix.\n"
-                                                  "An active antenna is needed: switch on the antenna power of the radio (HackRF: the antenna port power)\n"
-                                                  "and give the antenna a view of the sky. Indoors there is usually nothing to receive.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("GPS, Galileo, BeiDou B1C, QZSS and SBAS on 1575.42 MHz, BeiDou B1I on 1561.098 MHz, GLONASS on 1602 MHz. Galileo and BeiDou B1C need 4 Msps or more.\n"
+                                                           "An active antenna is needed: switch on the antenna power of the radio (HackRF: the antenna port power)\n"
+                                                           "and give the antenna a view of the sky. Indoors there is usually nothing to receive."));
 }
 
 // the system filter: one satellite system wanted (GnssReceiver::setSystems). Galileo is not offered alone: its search needs a GPS lock in the same band.
@@ -989,24 +989,24 @@ void pushSysFilter(App& a) {   // on a change only (setSystems replans the searc
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("Systems"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Systems")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(140 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo("##gsys", kSysChoices[sysFilter()].name)) {
         for (int i = 0; i < kNumSysChoices; i++) if (ImGui::Selectable(kSysChoices[i].name, i == sysFilter())) { sysFilter() = i; plat::prefs().setI("gnssSysFilter", i); pushSysFilter(a); }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Track one satellite system only, or every system the tune covers. GLONASS and BeiDou need their own tune (Band above).");
-    ImGui::TextDisabled("MASK"); ImGui::SameLine(0, 5 * gUi);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Track one satellite system only, or every system the tune covers. BeiDou B1C shares the L1 band; GLONASS and BeiDou B1I need their own tune (Band above)."));
+    ImGui::TextDisabled(tr("MASK")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(90 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     float m = (float)S.elMask;
     if (ImGui::SliderFloat("##gmask", &m, 0.f, 30.f, "%.0f deg")) { S.elMask = m; plat::prefs().setD("gnssElMask", S.elMask); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Satellites lower than this are tracked but left out of the position: low signals cross more air and reflect more.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Satellites lower than this are tracked but left out of the position: low signals cross more air and reflect more."));
     (void)a;
 }
 
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("simulated sky"); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("simulated sky")); ImGui::PopTextWrapPos(); }
     {
         // the systems in the simulated sky (modeOpt[0], gnssSystemBit; 0 = GPS alone)
         const int sysList[6] = {GnssGps, GnssGalileo, GnssQzss, GnssSbas, GnssBeidou, GnssGlonass};
@@ -1033,27 +1033,27 @@ void synth(App& a, bool& changed) {
                 sc.modeOpt[0] = (int)m; changed = true;
             }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("QZSS and SBAS send on the GPS band with their own codes; Galileo E1-B needs 4 Msps or more.\nBeiDou B1I is on 1561.098 MHz and GLONASS on 1598 to 1605 MHz: only a tune that holds their band shows them.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("QZSS and SBAS send on the GPS band with their own codes; Galileo E1-B needs 4 Msps or more.\nBeiDou B1I is on 1561.098 MHz and GLONASS on 1598 to 1605 MHz: only a tune that holds their band shows them."));
     }
     flowNext(); ImGui::SetNextItemWidth(100 * gUi);
     float cn0 = sc.modeVal[3] > 0 ? (float)sc.modeVal[3] : 44.f;
     if (ImGui::SliderFloat("##gcn0", &cn0, 30.f, 50.f, "%.0f dB-Hz")) { sc.modeVal[3] = cn0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("C/N0 of a satellite overhead. Lower satellites are weaker (about 9 dB less near the horizon).\nAbout 44 dB-Hz is a good outdoor antenna, below about 30 the navigation data no longer decodes.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("C/N0 of a satellite overhead. Lower satellites are weaker (about 9 dB less near the horizon).\nAbout 44 dB-Hz is a good outdoor antenna, below about 30 the navigation data no longer decodes."));
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
     int n = sc.modeOpt[1] > 0 ? sc.modeOpt[1] : 0;
     if (ImGui::SliderInt("##gns", &n, 0, 12, n == 0 ? "all in view" : "%d satellites")) { sc.modeOpt[1] = n; changed = true; }
     flowNext();
     bool cold = sc.modeOpt[2] == 1;
-    if (ImGui::Checkbox("cold start", &cold)) { sc.modeOpt[2] = cold ? 1 : 0; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Warm: the signal starts at a convenient place in the navigation message and the first fix comes after about 26 s.\nCold: like switching on at a random moment, about 35 s.");
+    if (ImGui::Checkbox(tr("cold start"), &cold)) { sc.modeOpt[2] = cold ? 1 : 0; changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Warm: the signal starts at a convenient place in the navigation message and the first fix comes after about 26 s.\nCold: like switching on at a random moment, about 35 s."));
     flowNext();
     bool jam = (sc.modeOpt[3] & 1) != 0;
-    if (ImGui::Checkbox("jammer", &jam)) { sc.modeOpt[3] = (sc.modeOpt[3] & ~1) | (jam ? 1 : 0); changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A continuous tone 400 kHz from the centre, much stronger than the satellites. The receiver notches it out.");
+    if (ImGui::Checkbox(tr("jammer"), &jam)) { sc.modeOpt[3] = (sc.modeOpt[3] & ~1) | (jam ? 1 : 0); changed = true; }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A continuous tone 400 kHz from the centre, much stronger than the satellites. The receiver notches it out."));
     flowNext(); ImGui::TextDisabled("CFO"); ImGui::SameLine(); ImGui::SetNextItemWidth(100 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3);
     if (ImGui::SliderFloat("##gcfo", &cfo, -160, 160, "%.1f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The radio's frequency error at 1575 MHz: a 1 ppm TCXO is off by about 1.6 kHz, a HackRF up to 31 kHz (20 ppm),\na dongle without a TCXO up to 160 kHz (100 ppm). Ctrl+click to type a value.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The radio's frequency error at 1575 MHz: a 1 ppm TCXO is off by about 1.6 kHz, a HackRF up to 31 kHz (20 ppm),\na dongle without a TCXO up to 160 kHz (100 ppm). Ctrl+click to type a value."));
 }
 
 void meters(const App& a, std::vector<ModeMeter>& out) {

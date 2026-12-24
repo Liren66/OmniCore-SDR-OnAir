@@ -11,6 +11,7 @@ namespace mylocmap {
 void forceMetric(bool on);
 bool markerOn();
 bool ringsOn();
+void ringSettings();   // the switch and the distances of the range rings, for a menu on the map (#1025); the same settings as Settings > Location
 void overlay(ImDrawList* dl, ImVec2 origin, ImVec2 size, bool hovered);
 bool describeFromMe(double lat, double lon, std::string& out);
 void infoLine(double lat, double lon);

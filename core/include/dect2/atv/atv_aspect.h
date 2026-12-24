@@ -18,6 +18,9 @@
 namespace dect2 {
 
 constexpr int kAtvAspectAuto = 0, kAtvAspect43 = 1, kAtvAspect169 = 2;
+constexpr int kAtvAspectCrop = 3, kAtvAspectSqueeze = 4;   // transmit only: a 4:3 frame filled by a wider source, its sides cut off or the whole of it pressed in
+constexpr int kAtvAspectPlus = 5;                          // transmit only: PALplus (atv_palplus.h); where that does not exist, as 16:9
+constexpr const char* kAtvPlusText = "16:9 PALplus";         // what the receiver reports as the picture format while it puts a PALplus picture together
 constexpr int kAtvWssFull43 = 0b0001, kAtvWssFull169 = 0b1110;   // EN 300 294 table 1, b0 b1 b2 b3 (b0 the most significant bit here)
 constexpr double kAtvAspectValue43 = 4.0 / 3.0, kAtvAspectValue169 = 16.0 / 9.0;
 
@@ -37,6 +40,7 @@ int atvTxWss(int mode, int frame);
 // The part of the frame (0 .. 1 in x and y) a source of aspect srcAspect takes in a frame of aspect frameAspect, centred, the whole source visible, no distortion
 struct AtvFit { double x0 = 0, x1 = 1, y0 = 0, y1 = 1; bool identity() const { return x0 == 0 && x1 == 1 && y0 == 0 && y1 == 1; } };
 AtvFit atvFitSource(double srcAspect, double frameAspect);
+AtvFit atvCropSource(double srcAspect, double frameAspect);   // the frame filled: the rectangle of the source reaches beyond it (atvFitPlanes cuts it)
 
 // Fits the picture src (w x h samples, the whole source stretched over them) into the frame dst (w x h samples) as `fit` says: bilinear inside the
 // rectangle, black outside (Y 0, U and V 0). src and dst are three planes each; dst may not be src.

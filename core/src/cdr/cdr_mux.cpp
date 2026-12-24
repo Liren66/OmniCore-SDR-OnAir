@@ -273,7 +273,7 @@ std::vector<uint8_t> unblock(const uint8_t* d, size_t n, int* unitType) {
 }
 
 bool parseSubFrame(const uint8_t* d, size_t n, ParsedSubFrame& out) {
-    if (n < 6) return false;
+    if (n < kMinSubFrameBytes) return false;
     const size_t hl = d[0];
     if (hl < 2 || hl + 4 > n || !crc32Ok(d, hl)) return false;
     BitReader r(d, hl);

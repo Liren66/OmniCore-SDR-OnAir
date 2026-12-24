@@ -98,7 +98,7 @@ void addMemory(const si::Candidate& c, const si::Features& f) {
 
 void row(const char* k, const std::string& v) {
     ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k));
-    ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(v.c_str()));
 }
 
 // a confidence bar with the percentage inside
@@ -121,7 +121,7 @@ void verifyTag(const si::Candidate& c) {
     if (ImGui::IsItemHovered() && !c.verifyNotes.empty()) {
         std::string t;
         for (const std::string& n : c.verifyNotes) t += n + "\n";
-        ImGui::SetTooltip("%s", t.c_str());
+        ImGui::SetTooltip("%s", tr(t.c_str()));
     }
 }
 

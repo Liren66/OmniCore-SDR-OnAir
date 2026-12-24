@@ -26,6 +26,7 @@ struct GnssMeasurement {
     double txTow = 0;            // the satellite's transmit time of the signal received at rxTime: its own clock, seconds of its system's week
                                  // (GPS, QZSS: GPS time; Galileo: GST; BeiDou: BDT) or of the day (GLONASS: the satellite's GLONASS time of day)
     double dopplerHz = 0;
+    double rfHz = 0;             // the carrier of the tracked signal (BeiDou: B1I on 1561.098 MHz or B1C on 1575.42 MHz)
     double cn0 = 0;
     double carrierCycles = 0;    // the carrier since the channel started, cycles (see GnssTracker::carrierCycles); only its change means anything
     bool hasCarrier = false;

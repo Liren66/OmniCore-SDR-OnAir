@@ -176,10 +176,10 @@ void kv(App& a, const char* k, const char* fmt, ...) {
     char b[400];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(b, sizeof b, fmt, ap);
+    vsnprintf(b, sizeof b, tr(fmt), ap);
     va_end(ap);
-    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", k);
-    ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr(k));
+    ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string utcText(int64_t t) {
@@ -201,7 +201,7 @@ std::string ltoText(int half) { char b[24]; snprintf(b, sizeof b, "UTC%c%d:%02d"
 void announceText(App& a, unsigned flags) {
     std::string s;
     for (int i = 0; i < 16; i++) if (flags & (1u << i)) s += (s.empty() ? "" : ", ") + std::string(dabAnnouncementName(i));
-    kv(a, "Announcements", "%s", s.empty() ? "none" : s.c_str());
+    kv(a, N_("Announcements"), "%s", s.empty() ? "none" : s.c_str());
 }
 
 void details(App& a, View& v) {
@@ -213,32 +213,32 @@ void details(App& a, View& v) {
         int used = 0, kbit = 0;
         for (const auto& kvp : e.subs) { used += kvp.second.size; kbit += kvp.second.bitrate; }
         kv(a, "Label", "%s", e.label.c_str());
-        kv(a, "Ensemble id", "0x%04X", e.eid);
-        if (in.country >= 0) kv(a, "Country id", "%d", in.country);
-        if (in.hasEcc) kv(a, "Extended country code", "0x%02X", in.ecc);
-        if (in.eref >= 0) kv(a, "Ensemble reference", "%d", in.eref);
-        kv(a, "International table", "%d", in.intlTable);
-        if (in.hasLto) kv(a, "Local time offset", "%s", ltoText(in.ltoHalfHours).c_str());
+        kv(a, N_("Ensemble id"), "0x%04X", e.eid);
+        if (in.country >= 0) kv(a, N_("Country id"), "%d", in.country);
+        if (in.hasEcc) kv(a, N_("Extended country code"), "0x%02X", in.ecc);
+        if (in.eref >= 0) kv(a, N_("Ensemble reference"), "%d", in.eref);
+        kv(a, N_("International table"), "%d", in.intlTable);
+        if (in.hasLto) kv(a, N_("Local time offset"), "%s", ltoText(in.ltoHalfHours).c_str());
         kv(a, "Time", "%s", utcText(e.utc).c_str());
-        if (in.cifHigh >= 0) kv(a, "CIF counter", "%d / %d", in.cifHigh, in.cifLow);
-        kv(a, "Alarm flag", "%s", in.alarm ? "alarm" : "no");
+        if (in.cifHigh >= 0) kv(a, N_("CIF counter"), "%d / %d", in.cifHigh, in.cifLow);
+        kv(a, N_("Alarm flag"), "%s", in.alarm ? "alarm" : "no");
         kv(a, "Services", "%zu", e.services.size());
-        if (in.services >= 0) kv(a, "Services (FIG 0/7)", "%d", in.services);
-        if (in.reconfCount >= 0) kv(a, "Reconfiguration count", "%d", in.reconfCount);
-        kv(a, "Sub-channels", "%zu", e.subs.size());
-        kv(a, "MSC capacity used", "%d of %d CU (%.0f %%)", used, kCu, 100.0 * used / kCu);
-        kv(a, "Sub-channel bit rates", "%d kbit/s of %d kbit/s", kbit, kCu * 64 / 24);
-        for (const DabAnnSwitch& sw : e.annActive) kv(a, "Announcement on", "cluster %d: %s, sub-channel %d", sw.cluster, [&] { std::string t; for (int i = 0; i < 16; i++) if (sw.asw & (1u << i)) t += (t.empty() ? "" : ", ") + std::string(dabAnnouncementTypeName(i)); return t; }().c_str(), sw.subId);
-        for (const auto& kv2 : e.fmSwitch) kv(a, "FM announcement switch", "cluster %d: PI 0x%04X, region %d, %s", kv2.first, kv2.second.pi, kv2.second.region, kv2.second.newFlag ? "new" : "repeated");
+        if (in.services >= 0) kv(a, N_("Services (FIG 0/7)"), "%d", in.services);
+        if (in.reconfCount >= 0) kv(a, N_("Reconfiguration count"), "%d", in.reconfCount);
+        kv(a, N_("Sub-channels"), "%zu", e.subs.size());
+        kv(a, N_("MSC capacity used"), "%d of %d CU (%.0f %%)", used, kCu, 100.0 * used / kCu);
+        kv(a, N_("Sub-channel bit rates"), "%d kbit/s of %d kbit/s", kbit, kCu * 64 / 24);
+        for (const DabAnnSwitch& sw : e.annActive) kv(a, N_("Announcement on"), "cluster %d: %s, sub-channel %d", sw.cluster, [&] { std::string t; for (int i = 0; i < 16; i++) if (sw.asw & (1u << i)) t += (t.empty() ? "" : ", ") + std::string(dabAnnouncementTypeName(i)); return t; }().c_str(), sw.subId);
+        for (const auto& kv2 : e.fmSwitch) kv(a, N_("FM announcement switch"), "cluster %d: PI 0x%04X, region %d, %s", kv2.first, kv2.second.pi, kv2.second.region, kv2.second.newFlag ? "new" : "repeated");
         if (e.redirectSeen) {   // FIG 0/31: the FIG types carried in the other FIC (AIC)
             std::string t;
             auto add = [&t](int type, int j) { char b[16]; snprintf(b, sizeof b, "%d/%d", type, j); t += (t.empty() ? "" : ", ") + std::string(b); };
             for (int j = 0; j < 32; j++) if (e.redirect.type0 & (1u << j)) add(0, j);
             for (int j = 0; j < 8; j++) if (e.redirect.type1 & (1u << j)) add(1, j);
             for (int j = 0; j < 8; j++) if (e.redirect.type2 & (1u << j)) add(2, j);
-            kv(a, "FIC re-direction", "%s", t.empty() ? "none" : ("FIG " + t + " in the AIC").c_str());
+            kv(a, N_("FIC re-direction"), "%s", t.empty() ? "none" : ("FIG " + t + " in the AIC").c_str());
         }
-        kv(a, "FIC blocks", "%llu ok, %llu bad", (unsigned long long)v.fic.fibOk, (unsigned long long)v.fic.fibBad);
+        kv(a, N_("FIC blocks"), "%llu ok, %llu bad", (unsigned long long)v.fic.fibOk, (unsigned long long)v.fic.fibBad);
     } else if (s.rfind("svc:", 0) == 0) {
         const uint32_t sid = (uint32_t)std::strtoul(s.c_str() + 4, nullptr, 10);
         const auto it = e.services.find(sid);
@@ -252,22 +252,22 @@ void details(App& a, View& v) {
                 kv(a, "Role", "%s", only->primary ? "primary component" : "secondary component");
                 kv(a, "Transport", "%s", only->tmid == 0 ? "MSC stream audio" : only->tmid == 1 ? "MSC stream data" : only->tmid == 3 ? "MSC packet data" : "FIDC");
                 kv(a, "Type", "%s", compKind(*only).c_str());
-                kv(a, "Sub-channel", "%d", only->subId);
+                kv(a, N_("Sub-channel"), "%d", only->subId);
                 const auto sub = e.subs.find(only->subId);
                 if (sub != e.subs.end()) {
-                    kv(a, "Start / size", "CU %d, %d CU", sub->second.start, sub->second.size);
+                    kv(a, N_("Start / size"), "CU %d, %d CU", sub->second.start, sub->second.size);
                     kv(a, "Protection", "%s", protection(sub->second).c_str());
                     kv(a, "Bit rate", "%d kbit/s", sub->second.bitrate);
                 }
             } else {
                 kv(a, "Label", "%s", sv.label.c_str());
-                if (dabLogoImage(a, e, sid, 48 * gUi)) ImGui::TextDisabled("station logo (SPI)");
-                kv(a, "Service id", sid > 0xFFFF ? "0x%08X  (data service)" : "0x%04X  (programme service)", sid);
-                kv(a, "Country / reference", "%u / %u", sid > 0xFFFF ? (sid >> 20) & 15 : (sid >> 12) & 15, sid > 0xFFFF ? sid & 0xFFFFF : sid & 0xFFF);
+                if (dabLogoImage(a, e, sid, 48 * gUi)) ImGui::TextDisabled(tr("station logo (SPI)"));
+                kv(a, N_("Service id"), sid > 0xFFFF ? "0x%08X  (data service)" : "0x%04X  (programme service)", sid);
+                kv(a, N_("Country / reference"), "%u / %u", sid > 0xFFFF ? (sid >> 20) & 15 : (sid >> 12) & 15, sid > 0xFFFF ? sid & 0xFFFFF : sid & 0xFFF);
                 if (sid > 0xFFFF) kv(a, "ECC", "0x%02X", sid >> 24); else if (in.hasEcc) kv(a, "ECC (ensemble)", "0x%02X", in.ecc);
                 kv(a, "Format", "%s", sv.dmb() ? "DMB video" : sv.dabPlus() ? "DAB+ audio (HE-AAC)" : sv.audio() ? "DAB audio (MP2)" : "data");
                 const auto pt = in.pty.find(sid);
-                if (pt != in.pty.end()) kv(a, "Programme type", "%d  %s", pt->second, dabPtyName(in.intlTable, pt->second));
+                if (pt != in.pty.end()) kv(a, N_("Programme type"), "%d  %s", pt->second, dabPtyName(in.intlTable, pt->second));
                 const auto lg = in.language.find(sid);
                 if (lg != in.language.end()) kv(a, "Language", "%d  %s", lg->second, dabLanguageName(lg->second));
                 const auto an = in.announce.find(sid);
@@ -276,28 +276,28 @@ void details(App& a, View& v) {
                 if (fm != e.fmSupport.end()) {
                     std::string pis;
                     for (int p : fm->second.pi) { char b[16]; snprintf(b, sizeof b, "0x%04X", p); pis += (pis.empty() ? "" : ", ") + std::string(b); }
-                    kv(a, "FM announcement", "%s", pis.empty() ? "PI code from the CEI" : ("PI " + pis).c_str());
+                    kv(a, N_("FM announcement"), "%s", pis.empty() ? "PI code from the CEI" : ("PI " + pis).c_str());
                 }
                 const auto ua = in.userApps.find(sid);
-                if (ua != in.userApps.end()) for (int t : ua->second) kv(a, "User application", "0x%03X  %s", t, dabUserAppName(t).c_str());
+                if (ua != in.userApps.end()) for (int t : ua->second) kv(a, N_("User application"), "0x%03X  %s", t, dabUserAppName(t).c_str());
                 const auto oe = in.otherEnsembles.find(sid);
-                if (oe != in.otherEnsembles.end()) { std::string l; for (uint16_t x : oe->second) { char b[12]; snprintf(b, sizeof b, "%s%04X", l.empty() ? "" : ", ", x); l += b; } kv(a, "Also in ensembles", "%s", l.c_str()); }
-                kv(a, "Components", "%zu", sv.comps.size());
+                if (oe != in.otherEnsembles.end()) { std::string l; for (uint16_t x : oe->second) { char b[12]; snprintf(b, sizeof b, "%s%04X", l.empty() ? "" : ", ", x); l += b; } kv(a, N_("Also in ensembles"), "%s", l.c_str()); }
+                kv(a, N_("Components"), "%zu", sv.comps.size());
                 const DabAudioStats& as = a.rx.dab.audio;
                 const DabComponent* pc = sv.playable();
                 if (pc && as.sub == pc->subId && as.aac.valid) {
-                    kv(a, "Audio profile", "%s", as.aac.profile.c_str());
-                    kv(a, "AAC core", "%.0f kHz, %s", as.aac.coreRate / 1000.0, as.aac.coreChannels == 2 ? "stereo" : "mono");
+                    kv(a, N_("Audio profile"), "%s", as.aac.profile.c_str());
+                    kv(a, N_("AAC core"), "%.0f kHz, %s", as.aac.coreRate / 1000.0, as.aac.coreChannels == 2 ? "stereo" : "mono");
                     kv(a, "SBR", "%s", as.aac.sbr ? "yes: output rate is twice the core rate" : "no");
-                    kv(a, "Parametric stereo", "%s", as.aac.ps ? "yes: the mono core is made stereo" : "no");
+                    kv(a, N_("Parametric stereo"), "%s", as.aac.ps ? "yes: the mono core is made stereo" : "no");
                     kv(a, "Output", "%.0f kHz, %s", as.aac.outRate / 1000.0, as.aac.outChannels == 2 ? "stereo" : "mono");
                     kv(a, "MPEG Surround", "%s", as.aac.surround ? "configuration present" : "none");
-                    kv(a, "Access units", "%d per superframe (120 ms)", as.aac.auPerSuperframe);
+                    kv(a, N_("Access units"), "%d per superframe (120 ms)", as.aac.auPerSuperframe);
                     if (as.aac.sbr && as.sbrDecoded) kv(a, "Decoder", "%s: SBR%s applied", as.decoder.c_str(), as.psDecoded ? " and PS" : "");
                     else if (as.aac.sbr) kv(a, "Decoder", "%s, core only (%.0f kHz): FFmpeg cannot apply SBR%s to DAB+'s 960-sample frames; install faad2 (libfaad)", as.decoder.c_str(), as.aac.coreRate / 1000.0, as.aac.ps ? " or PS" : "");
                     else kv(a, "Decoder", "%s", as.decoder.c_str());
                 }
-                if (!sv.dls.empty()) kv(a, "Dynamic label", "%s", sv.dls.c_str());
+                if (!sv.dls.empty()) kv(a, N_("Dynamic label"), "%s", sv.dls.c_str());
                 for (const DabDlpTag& t : sv.dlPlus) kv(a, (std::string("DL Plus ") + dabDlpTypeName(t.type)).c_str(), "%s", t.text.c_str());
             }
         }
@@ -306,13 +306,13 @@ void details(App& a, View& v) {
         const auto it = e.subs.find(id);
         if (it != e.subs.end()) {
             const DabSubchannel& sc = it->second;
-            kv(a, "Sub-channel id", "%d", sc.id);
-            kv(a, "Start address", "CU %d", sc.start);
+            kv(a, N_("Sub-channel id"), "%d", sc.id);
+            kv(a, N_("Start address"), "CU %d", sc.start);
             kv(a, "Size", "%d CU (CU %d..%d)", sc.size, sc.start, sc.start + sc.size - 1);
             kv(a, "Protection", "%s%s", protection(sc).c_str(), sc.eep ? "  (equal error protection)" : "  (unequal error protection)");
             kv(a, "Bit rate", "%d kbit/s", sc.bitrate);
             const auto fe = in.subFec.find(id);
-            if (fe != in.subFec.end()) kv(a, "Packet FEC", "%s", fe->second == 1 ? "applied (EN 300 401 5.3.5)" : fe->second == 0 ? "none" : "reserved");
+            if (fe != in.subFec.end()) kv(a, N_("Packet FEC"), "%s", fe->second == 1 ? "applied (EN 300 401 5.3.5)" : fe->second == 0 ? "none" : "reserved");
             const auto lg = in.subLanguage.find(id);
             if (lg != in.subLanguage.end()) kv(a, "Language", "%d  %s", lg->second, dabLanguageName(lg->second));
             kv(a, "Carries", "%s", subUsers(e, id).c_str());
@@ -348,8 +348,8 @@ void details(App& a, View& v) {
         for (const auto& t : in.transmitters) { char k[24]; snprintf(k, sizeof k, "Main id %d", t.mainId); kv(a, k, "%.5f, %.5f", t.lat, t.lng); }
     } else if (s == "fic") {
         kv(a, "Frames", "%llu", (unsigned long long)v.fic.frames);
-        kv(a, "Distinct FIGs", "%zu", v.fic.figs.size());
-        kv(a, "FIC fill", "%.0f %%", v.fic.fibCount ? 100.0 * (double)v.fic.fillBytes / (30.0 * (double)v.fic.fibCount) : 0.0);
+        kv(a, N_("Distinct FIGs"), "%zu", v.fic.figs.size());
+        kv(a, N_("FIC fill"), "%.0f %%", v.fic.fibCount ? 100.0 * (double)v.fic.fillBytes / (30.0 * (double)v.fic.fibCount) : 0.0);
         for (const auto& st : v.fic.stats) { char k[16]; snprintf(k, sizeof k, "FIG %d/%d", st.type, st.ext); kv(a, k, "%llu  %s", (unsigned long long)st.count, dabFigName(st.type, st.ext)); }
     }
     ImGui::EndTable();
@@ -478,10 +478,10 @@ void allocation(App& a, View& v) {
     if (hover >= 0) {
         if (ImGui::IsItemClicked()) v.sel = "sub:" + std::to_string(hover);
         const DabSubchannel& s = e.subs.at(hover);
-        ImGui::SetTooltip("Sub-channel %d\nCU %d..%d (%d CU)\n%s, %d kbit/s\n%s", s.id, s.start, s.start + s.size - 1, s.size, protection(s).c_str(), s.bitrate, subUsers(e, s.id).c_str());
+        ImGui::SetTooltip(tr("Sub-channel %d\nCU %d..%d (%d CU)\n%s, %d kbit/s\n%s"), s.id, s.start, s.start + s.size - 1, s.size, protection(s).c_str(), s.bitrate, subUsers(e, s.id).c_str());
     }
-    ImGui::TextDisabled("MSC: %d of %d CU in use, %d free%s", used, kCu, kCu - used, overlap ? "" : "");
-    if (overlap) { ImGui::SameLine(); ImGui::TextColored(pal::badRed(), "   %d CU claimed by two sub-channels", overlap); }
+    ImGui::TextDisabled(tr("MSC: %d of %d CU in use, %d free%s"), used, kCu, kCu - used, overlap ? "" : "");
+    if (overlap) { ImGui::SameLine(); ImGui::TextColored(pal::badRed(), tr("   %d CU claimed by two sub-channels"), overlap); }
     (void)a;
 }
 

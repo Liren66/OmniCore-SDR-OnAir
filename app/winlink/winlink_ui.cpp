@@ -360,7 +360,7 @@ void mailList(Folder f) {
             if (ImGui::Selectable(id, sel, ImGuiSelectableFlags_SpanAllColumns)) { d.selMid = e.mid; d.mb.load(f, e.mid, d.preview); }
             ImGui::TableNextColumn();
             std::string who = f == Folder::Inbox ? e.from : (e.to.empty() ? std::string() : e.to[0] + (e.to.size() > 1 ? " +" + std::to_string(e.to.size() - 1) : ""));
-            ImGui::TextUnformatted(who.c_str());
+            ImGui::TextUnformatted(tr(who.c_str()));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(e.subject.c_str()); if (e.files) { ImGui::SameLine(); ImGui::TextDisabled("(%d %s)", e.files, tr("files")); }
             ImGui::TableNextColumn(); ImGui::Text("%zu", e.bytes);
         }
@@ -404,7 +404,7 @@ void mailList(Folder f) {
         ImGui::PushTextWrapPos(0);
         std::string b = m.bodyText();
         b.erase(std::remove(b.begin(), b.end(), '\r'), b.end());
-        ImGui::TextUnformatted(b.c_str());
+        ImGui::TextUnformatted(tr(b.c_str()));
         ImGui::PopTextWrapPos();
     }
     ImGui::EndChild();
@@ -795,7 +795,7 @@ void winlinkPanel(App& a, int ctx) {
     ImGui::EndChild();
     if (ImGui::BeginChild("##wllog", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
         ImGui::PushFont(a.mono, 0);
-        for (const auto& l : d.log) ImGui::TextUnformatted(l.c_str());
+        for (const auto& l : d.log) ImGui::TextUnformatted(tr(l.c_str()));
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.0f);
         ImGui::PopFont();
     }

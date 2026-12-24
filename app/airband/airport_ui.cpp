@@ -358,7 +358,7 @@ void airportSection(App& a, const std::function<void(const std::vector<dect2::Ai
                 line += c.label.substr(c.label.find(' ') == std::string::npos ? 0 : c.label.find(' ') + 1) + " " + dect2::airbandName(c.freqHz, c.is833);
             }
             ImGui::PushTextWrapPos(0);
-            ImGui::TextUnformatted(line.c_str());
+            ImGui::TextUnformatted(tr(line.c_str()));
             ImGui::PopTextWrapPos();
             if (S.skipped > 0) ImGui::TextDisabled(tr("%d more outside the airband (not received here)."), S.skipped);
             if (ImGui::Button(tr("Load channels##aptload"))) { apply(S.chans, true); select(a, S.sel, true); say(fm(tr("Loaded %s"), ap.icao)); }
@@ -388,7 +388,7 @@ void airportSection(App& a, const std::function<void(const std::vector<dect2::Ai
     // the data
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s %zu airports. %s", S.user ? tr("Imported table:") : tr("Built-in table (OurAirports, public domain):"), db.size(), tr("Community data: can be out of date. Never use it for navigation."));
+    ImGui::TextDisabled(tr("%s %zu airports. %s"), S.user ? tr("Imported table:") : tr("Built-in table (OurAirports, public domain):"), db.size(), tr("Community data: can be out of date. Never use it for navigation."));
     ImGui::PopTextWrapPos();
     const bool busy = S.job.load() == 1;
     ImGui::BeginDisabled(busy);

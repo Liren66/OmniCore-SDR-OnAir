@@ -27,7 +27,7 @@ void syncTokens() {
     k.bg0 = P.bg; k.bg1 = P.rail; k.bg2 = P.button; k.bg3 = mix(P.button, P.bright, 0.10f);
     k.border = P.edge; k.controlBorder = P.ctlEdge; k.text = P.text; k.textDim = P.dim; k.accent = P.accent;
     k.ok = pal::okGreen(); k.warn = pal::warnAmber(); k.error = pal::badRed();
-    k.head = P.head; k.selection = P.select; k.hover = mix(P.button, P.bright, 0.10f);
+    k.head = P.head; k.selection = P.select; k.hover = mix(P.button, P.bright, 0.10f); k.well = P.plotBg;
 }
 
 static ImU32 C(const ImVec4& c) { return u32(c); }
@@ -69,16 +69,18 @@ bool sw(const char* label, bool* on) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(label);
     const bool hit = ImGui::InvisibleButton("##sw", ImVec2(w, ImGui::GetFrameHeight()));
+    const ImGuiID id = ImGui::GetItemID();
     ImGui::PopID();
     if (hit) *on = !*on;
+    const float t = anim::state(id, *on);   // the knob slides across and the fill follows it
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float y0 = p.y + (ImGui::GetFrameHeight() - h) * 0.5f;
-    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), C(*on ? mix(k.bg2, k.accent, 0.6f) : k.bg2));   // flat: the fill alone
-    const float kx = *on ? p.x + w - h + 2 : p.x + 2;
-    dl->AddRectFilled(ImVec2(kx, y0 + 2), ImVec2(kx + h - 4, y0 + h - 2), C(*on ? k.bg0 : k.textDim));
+    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y0 + h), C(mix(k.bg2, k.accent, 0.6f * t)));   // flat: the fill alone
+    const float kx = p.x + 2 + (w - h) * t;
+    dl->AddRectFilled(ImVec2(kx, y0 + 2), ImVec2(kx + h - 4, y0 + h - 2), C(mix(k.textDim, k.bg0, t)));
     ImGui::SameLine(0, px(k.s6));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(tr(label));
     return hit;
 }
 bool iconButton(const char* id, Ic ic, const char* tip, bool active) {
@@ -88,9 +90,10 @@ bool iconButton(const char* id, Ic ic, const char* tip, bool active) {
     const bool hit = ImGui::InvisibleButton((std::string(tip ? tip : "") + id).c_str(), ImVec2(bs, bs));   // "Stop (Space)##railRun": the tip is the name (#667)
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hov) dl->AddRectFilled(p, ImVec2(p.x + bs, p.y + bs), C(k.hover));
+    const ImU32 fill = anim::controlCol(ImGui::GetItemID(), 0, hov ? C(k.hover) : 0, hov);
+    if (fill & IM_COL32_A_MASK) dl->AddRectFilled(p, ImVec2(p.x + bs, p.y + bs), fill);
     icons::draw(ic, ImVec2(p.x + bs * 0.5f, p.y + bs * 0.5f), bs * 0.62f, C(active ? k.accent : hov ? k.text : k.textDim), dl);
-    if (hov && tip) ImGui::SetTooltip("%s", tip);
+    if (hov && tip) ImGui::SetTooltip("%s", tr(tip));
     return hit;
 }
 bool sliderValue(const char* label, float* v, float lo, float hi, const char* fmt, float width) {
@@ -107,7 +110,7 @@ bool combo(const char* label, int* cur, const char* const* items, int n, float w
         for (int i = 0; i < n; i++) if (ImGui::Selectable(items[i], *cur == i)) { *cur = i; changed = true; }
         ImGui::EndCombo();
     }
-    if (clipped && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", shown);   // the cut-off choice is what the user needs to read
+    if (clipped && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tr(shown));   // the cut-off choice is what the user needs to read
     return changed;
 }
 
@@ -182,7 +185,7 @@ void sectionHeader(const char* text) {
     const Tokens& k = tokens();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", text);
+    ImGui::TextDisabled("%s", tr(text));
     const float x0 = p.x + ImGui::CalcTextSize(text).x + px(k.s6), x1 = p.x + ImGui::GetContentRegionAvail().x, y = p.y + ImGui::GetFrameHeight() * 0.5f;
     if (x1 > x0 + px(8)) ImGui::GetWindowDrawList()->AddLine(ImVec2(x0, y), ImVec2(x1, y), C(k.border), 1.f);
 }
@@ -244,7 +247,7 @@ void statusBarEnd() { ImGui::EndChild(); ImGui::PopStyleColor(); }
 
 void tooltip(const char* text, const char* keyHint) {
     if (!ImGui::IsItemHovered()) return;
-    if (keyHint) ImGui::SetTooltip("%s  [%s]", text, keyHint); else ImGui::SetTooltip("%s", text);
+    if (keyHint) ImGui::SetTooltip("%s  [%s]", tr(text), keyHint); else ImGui::SetTooltip("%s", tr(text));
 }
 
 bool& dialsOn() { static bool v = false; return v; }
@@ -306,17 +309,12 @@ void dial(const char* id, float frac, ImVec2 size, const DialSpec& sp) {
 }
 
 void meter(float frac, float width, float warnAt, float errorAt) {
-    const Tokens& k = tokens();
-    frac = std::min(1.f, std::max(0.f, frac));
-    if (!dialsOn()) { const ImVec2 q = ImGui::GetCursorPos(); char id[40]; snprintf(id, sizeof id, "##kmg%d_%d", (int)q.x, (int)q.y); frac = anim::glide(ImGui::GetID(id), frac); }   // the bar glides (the dial has its own needle)
-    if (dialsOn()) { DialSpec d; d.warnAt = warnAt; d.errorAt = errorAt; { const ImVec2 q = ImGui::GetCursorScreenPos(); char id[40]; snprintf(id, sizeof id, "##km%d_%d", (int)q.x, (int)q.y); dial(id, frac, ImVec2(width, 0), d); } return; }
-    const float h = px(k.s8);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(width, h));
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), C(k.bg2));
-    const ImVec4& col = frac >= errorAt ? k.error : frac >= warnAt ? k.warn : k.ok;
-    dl->AddRectFilled(p, ImVec2(p.x + width * frac, p.y + h), C(col));
+    const ImVec2 q = ImGui::GetCursorPos();
+    char id[40];
+    snprintf(id, sizeof id, "##km%d_%d", (int)q.x, (int)q.y);
+    if (dialsOn()) { DialSpec d; d.warnAt = warnAt; d.errorAt = errorAt; dial(id, frac, ImVec2(width, 0), d); return; }
+    LevelSpec l; l.warnAt = warnAt; l.errorAt = errorAt;
+    levelItem(id, frac, ImVec2(width, 0), l);
 }
 void overlayPanel(const char* id, ImVec2 mn, ImVec2 mx, float width, void (*body)(void*), void* user) {
     const float pad = px(8), top = mn.y + ImGui::GetFrameHeight() + px(16);   // under the map's buttons (tiles, grid, Full screen)
@@ -333,11 +331,11 @@ void overlayPanel(const char* id, ImVec2 mn, ImVec2 mx, float width, void (*body
     ImGui::PopStyleColor();
 }
 void labelValue(const char* label, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine(0, tokens().s6 * gUi);
     char b[256];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::TextUnformatted(b);
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::TextUnformatted(tr(b));
 }
 
 }  // namespace kit
@@ -373,7 +371,7 @@ void statusText(Status st, const char* text) {
     ImGui::Dummy(ImVec2(h, h));
     ImGui::SameLine(0, px(k.s4));
     ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextUnformatted(text);
+    ImGui::TextUnformatted(tr(text));
     ImGui::PopStyleColor();
 }
 
@@ -386,7 +384,7 @@ bool emptyState(const char* message, const char* action) {
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::max(0.f, (avail.x - ts.x) * 0.5f), ImGui::GetCursorPosY() + std::max(px(k.s8), (avail.y - total) * 0.4f)));
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(wrap, 40.f));
     ImGui::PushStyleColor(ImGuiCol_Text, k.textDim);
-    ImGui::TextUnformatted(message);
+    ImGui::TextUnformatted(tr(message));
     ImGui::PopStyleColor();
     ImGui::PopTextWrapPos();
     bool clicked = false;

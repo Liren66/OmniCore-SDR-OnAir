@@ -33,7 +33,7 @@ void banner(Note kind, const char* text) {
     dl->AddRectFilled(p0, ImVec2(p0.x + bar, p0.y + h), ImGui::GetColorU32(col));
     ImGui::SetCursorScreenPos(ImVec2(p0.x + bar + pad, p0.y + pad));
     ImGui::PushTextWrapPos(p0.x + w - pad - ImGui::GetWindowPos().x + ImGui::GetScrollX());
-    ImGui::TextUnformatted(text);
+    ImGui::TextUnformatted(tr(text));
     ImGui::PopTextWrapPos();
     ImGui::SetCursorScreenPos(p0);
     ImGui::Dummy(ImVec2(w, h));   // an item the size of the box: the window grows to hold it (a bare cursor move would not)
@@ -232,7 +232,7 @@ void drawStatusHeader(App& a, TxUi& s, const DeviceInfo* radio, int conflict, co
     if (running) {
         ImGui::SameLine(0, 12 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text("%s", elapsedText(ImGui::GetTime() - s.startedAt).c_str()); ImGui::PopFont();
         const std::string left = remainingText(s, mode, running);
-        if (!left.empty()) { ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("%s", left.c_str()); }
+        if (!left.empty()) { ImGui::SameLine(0, 10 * gUi); ImGui::TextDisabled("%s", tr(left.c_str())); }
     } else if (st == State::Armed) {
         ImGui::SameLine(0, 12 * gUi);
         ImGui::TextDisabled(tr("disarms in %d s"), (int)std::max(0.0, kArmTimeoutSec - (ImGui::GetTime() - s.armedAt)));

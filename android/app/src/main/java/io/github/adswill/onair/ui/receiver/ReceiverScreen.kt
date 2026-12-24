@@ -144,14 +144,14 @@ fun ReceiverHeader(vm: ReceiverViewModel, compact: Boolean, onModeClick: () -> U
     val overload by remember { derivedStateOf { meters.value.clip > 0.001f } }
     HeaderContent(
         st = st, modeName = names.getOrElse(st.modeIndex) { "" }, lock = lock, snrDb = snr, overload = overload, stepHz = ui.stepHz,
-        compact = compact, onTune = vm::tune, onStepHz = vm::setStepHz, onModeClick = onModeClick,
+        compact = compact, onTune = vm::tune, onStepHz = vm::setStepHz, onModeClick = onModeClick, stepsAligned = ui.tapSteps, onStepsAligned = vm::setTapSteps,
     )
 }
 
 @Composable
 fun HeaderContent(
     st: ReceiverState, modeName: String, lock: LockState?, snrDb: Double?, overload: Boolean, stepHz: Double, compact: Boolean,
-    onTune: (Double) -> Unit, onStepHz: (Double) -> Unit, onModeClick: () -> Unit,
+    onTune: (Double) -> Unit, onStepHz: (Double) -> Unit, onModeClick: () -> Unit, stepsAligned: Boolean = false, onStepsAligned: (Boolean) -> Unit = {},
 ) {
     val p = LocalPalette.current
     val state = stringResource(
@@ -165,7 +165,7 @@ fun HeaderContent(
         },
     ).lowercase()
     Column(Modifier.fillMaxWidth().background(p.panel).ruleBelow(p.border).padding(start = 12.dp, end = 4.dp, top = if (compact) 0.dp else 4.dp, bottom = if (compact) 4.dp else 8.dp)) {
-        FrequencyDisplay(st.freqMhz, stepHz, autoStepHz(st.channelHz()), onTune, onStepHz, Modifier.fillMaxWidth(), maxSize = if (compact) 26 else TypeScale.HERO)
+        FrequencyDisplay(st.freqMhz, stepHz, autoStepHz(st.channelHz()), onTune, onStepHz, Modifier.fillMaxWidth(), maxSize = if (compact) 26 else TypeScale.HERO, aligned = stepsAligned, onAligned = onStepsAligned)
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 Modifier.weight(1f, fill = false).width(200.dp).heightIn(min = LocalSpacing.current.touch).clip(ControlShape).background(p.button).border(1.dp, p.edge, ControlShape)

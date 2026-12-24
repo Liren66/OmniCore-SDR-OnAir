@@ -79,9 +79,10 @@ void Engine::followRetune(const TuneSettings& tune, bool moved) {
 
 bool Engine::retune(const TuneSettings& tune) {
     std::lock_guard<std::recursive_mutex> ctl(engineControlMutex());   // the tuning thread and the UI's start / stop take turns
-    if (remote_) {   // an OnAir server: the gain and a chosen rate go over; the frequency and the mode follow the app (remoteSync)
+    if (remote_) {   // an OnAir server: the gain and the rate go over; the frequency and the mode follow the app (remoteSync)
         remote_->setGain(tune.gainDb);
-        if (tune.rateChosen) remote_->setSampleRate(tune.sampleRate);
+        // Auto is sent too, as 0: the server keeps a rate it was given for every mode after it (FT8's 0.25 Msps left POCSAG without a receiver)
+        remote_->setSampleRate(tune.rateChosen ? tune.sampleRate : 0);
         return true;
     }
     if (!src_) { DIAG_DEBUG(913103, "A retune was requested while no radio is open, so it is ignored."); return false; }

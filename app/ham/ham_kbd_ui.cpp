@@ -164,7 +164,7 @@ void hamKbdPanel(HamKbdCtx& c, int preset) {
     const float h = std::max(80.0f, ImGui::GetContentRegionAvail().y * 0.4f);
     ImGui::BeginChild("##kbdrx", ImVec2(0, h), true);
     if (p.family == KbdHell && p.kind == ham::KbdKind::Hfdig) ImGui::TextDisabled("%s", tr("Hellschreiber is a picture: see the Hellschreiber view of the receiver."));
-    else ImGui::TextWrapped("%s", rx.c_str());
+    else ImGui::TextWrapped("%s", tr(rx.c_str()));
     static size_t lastLen = 0;
     if (rx.size() != lastLen) { lastLen = rx.size(); ImGui::SetScrollHereY(1.0f); }
     ImGui::EndChild();

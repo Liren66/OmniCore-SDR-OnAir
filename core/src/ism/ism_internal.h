@@ -228,6 +228,7 @@ void decEmt7110(Bits& B, Out& out);
 void decScmPlus(Bits& B, Out& out);
 // 4.9 (ism_dec_davis.cpp)
 void decDavis(Bits& B, Out& out);
+void decEmax(Bits& B, Out& out);
 // 4.9 (ism_dec_keeloq.cpp)
 void decKeeLoq(Bits& B, Out& out);
 // 4.9 (ism_dec_iohome.cpp)

@@ -43,11 +43,11 @@ float labelWidth() { return std::max(140.f * gUi, ImGui::GetContentRegionAvail()
 
 void rowLabel(const char* label, const char* tip) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(tr(label));
     if (tip && ImGui::IsItemHovered()) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(320 * gUi);
-        ImGui::TextUnformatted(tip);
+        ImGui::TextUnformatted(tr(tip));
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
@@ -282,7 +282,7 @@ void powerReadout(TxUi& s, const DeviceInfo* radio) {
     const double mw = std::pow(10.0, p / 10.0);
     if (mw >= 1000) snprintf(b, sizeof b, tr("a full-scale carrier at this level: about %.1f dBm (%.2f W), from this radio's power table"), p, mw / 1000);
     else snprintf(b, sizeof b, tr("a full-scale carrier at this level: about %.1f dBm (%.3g mW), from this radio's power table"), p, mw);
-    ImGui::TextDisabled("%s", b);
+    ImGui::TextDisabled("%s", tr(b));
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::InputDouble("##txtarget", &s.targetDbm, 0, 0, "%.1f dBm")) plat::basePrefs().setD("tx.targetDbm", s.targetDbm);
     ImGui::SameLine();

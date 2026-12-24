@@ -17,10 +17,10 @@ std::string clockText(int64_t t) {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void voiceWhyRow(const App&, dect2::VoiceWhy w) {
@@ -49,7 +49,7 @@ void statusStateLabel(const App& a, bool live, const std::string& summaryText) {
     // a wider gap before the state on the same line; no bar: on a wrapped line the "|" stood alone at the start
     ImGui::Dummy(ImVec2(ImGui::GetCursorScreenPos().x > ImGui::GetItemRectMax().x ? 10 * gUi : 0.f, 1)); flowNext(0);   // always one item: flowNext counts them
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!live ? (run ? "starting" : "stopped") : summaryText.c_str()); ImGui::PopFont();
 }
 
@@ -66,7 +66,7 @@ void mapCornerButtons(adsbmap::View& map, bool& follow, const char* tileNote) {
 }
 
 void helpHint(const char* label, const char* longText) {
-    ImGui::TextDisabled("%s", label);
+    ImGui::TextDisabled("%s", tr(label));
     ImGui::SameLine(0, 4 * gUi);
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) wrapTooltip(380 * gUi, longText);
@@ -75,7 +75,7 @@ void helpHint(const char* label, const char* longText) {
 void wrapTooltip(float width, const char* text) {
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(width);
-    ImGui::TextUnformatted(text);
+    ImGui::TextUnformatted(tr(text));
     ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
 }

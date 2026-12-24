@@ -8,6 +8,7 @@
 // work as with a radio of its own.
 #pragma once
 #include "dect2/dsp/spectrum.h"
+#include "dect2/source/radio_settings.h"
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -38,9 +39,12 @@ struct Status {
     bool valid = false, running = false;
     double freqHz = 0, rateHz = 0, gainDb = 0;
     int family = -1;
+    double radioSeq = -1;   // changes with the settings of the server's radio (GET /api/v1/radio); -1: the server is older than 5.6 and has none
     std::string sub, mode, device, error;
 };
 bool parseStatus(const std::string& json, Status& out);
+// The ADC level of GET /api/v1/spectrum (rmsDbfs, peak, clipFraction); false when the answer has none
+bool parseLevel(const std::string& json, float& rmsDbfs, float& peak, float& clipFraction);
 
 // 16-bit little-endian mono at rateHz (up to 48 kHz) to interleaved float stereo at 48 kHz (linear interpolation). `prev` carries the
 // last sample and `phase` the position between calls (start both at 0), so consecutive blocks join without a click.
@@ -79,6 +83,12 @@ public:
     void setGain(double db);
     void setSampleRate(double hz);
     void run(bool on);
+    void setDevice(int index);   // the server runs its receiver on another of its radios
+
+    // The settings of the server's radio, when newer than lastSeq. Nothing while a change made here is still on its way, so what the user
+    // has just set is not taken back by the answer to the change before it.
+    bool radio(RadioInfo& out, uint64_t lastSeq, uint64_t& seq) const;
+    void setRadio(const std::string& key, const std::string& value);   // "" = back to the default; a change that the server refuses comes back with radio()
     void setAudio(bool on, float volume);   // the demodulated sound of the server (on by default)
 
     // The server's scheduled jobs (GET /api/v1/scheduler, every 3 s while watched): the scheduler's JSON, newer than lastSeq
@@ -101,6 +111,7 @@ private:
     int port_;
     std::atomic<bool> quit_{false}, wsUp_{false}, audioOn_{true};
     std::atomic<float> volume_{1.0f};
+    std::atomic<double> sentRate_{-1.0};   // the sample rate last sent (-1: none yet)
     std::atomic<double> kbps_{0};
     std::atomic<long long> wsSock_{-1};
     std::thread ws_, cmd_;
@@ -126,6 +137,12 @@ private:
     std::mutex cmdMu_;
     std::condition_variable cmdCv_;
     std::map<int, std::pair<std::string, std::string>> pending_;   // by sending order: path, body
+    std::map<std::string, std::string> radioTodo_;                 // the radio settings to send, all in one request
+
+    mutable std::mutex radioMu_;
+    RadioInfo radio_;
+    uint64_t radioCount_ = 0;
+    bool radioFresh_ = false;
 
     std::unique_ptr<AudioOut> audio_;   // the WebSocket thread's (playPcm); closed by stop() after that thread ends
     bool audioFailed_ = false;

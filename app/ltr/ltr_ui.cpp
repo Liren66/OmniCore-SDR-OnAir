@@ -18,21 +18,21 @@ void tab(App& a) {
         return;
     }
     const dect2::LtrTelemetry& t = a.rx.ltr;
-    ImGui::TextUnformatted("LTR trunking: 300 bit/s subaudible control words, no voice");
+    ImGui::TextUnformatted(tr("LTR trunking: 300 bit/s subaudible control words, no voice"));
     ImGui::Spacing();
-    ImGui::Text("Lock: %s", t.locked ? "yes" : "no");
-    ImGui::Text("Good words: %llu   Bad words: %llu", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    if (t.area >= 0) ImGui::Text("Area: %d", t.area); else ImGui::TextDisabled("Area: -");
-    ImGui::Text("System: %zu repeaters seen", t.repeaters.size());
-    ImGui::Text("Level: %.0f dBFS, data swing %.0f Hz", t.levelDb, t.deviationHz);
+    ImGui::Text(tr("Lock: %s"), t.locked ? "yes" : "no");
+    ImGui::Text(tr("Good words: %llu   Bad words: %llu"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    if (t.area >= 0) ImGui::Text(tr("Area: %d"), t.area); else ImGui::TextDisabled(tr("Area: -"));
+    ImGui::Text(tr("System: %zu repeaters seen"), t.repeaters.size());
+    ImGui::Text(tr("Level: %.0f dBFS, data swing %.0f Hz"), t.levelDb, t.deviationHz);
     ImGui::Spacing();
-    ImGui::TextUnformatted("Repeaters");
+    ImGui::TextUnformatted(tr("Repeaters"));
     if (ImGui::BeginTable("ltrrep", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Repeater");
+        ImGui::TableSetupColumn(tr("Repeater"));
         ImGui::TableSetupColumn("Go-to");
-        ImGui::TableSetupColumn("Home");
-        ImGui::TableSetupColumn("Free");
-        ImGui::TableSetupColumn("Last (s)");
+        ImGui::TableSetupColumn(tr("Home"));
+        ImGui::TableSetupColumn(tr("Free"));
+        ImGui::TableSetupColumn(tr("Last (s)"));
         ImGui::TableHeadersRow();
         for (const dect2::LtrRepeater& r : t.repeaters) {
             ImGui::TableNextRow();
@@ -44,7 +44,7 @@ void tab(App& a) {
         }
         ImGui::EndTable();
     }
-    if (!t.dataValid) ImGui::TextDisabled("listening: no word with a good sync and plausible fields yet");
+    if (!t.dataValid) ImGui::TextDisabled(tr("listening: no word with a good sync and plausible fields yet"));
     wideCarriersTable(a, 0);   // whole span: every repeater of the site in the span
 }
 
@@ -52,19 +52,19 @@ void receiver(App& a) {
     if (!live(a)) return;
     const dect2::LtrTelemetry& t = a.rx.ltr;
     ImGui::Text("%s", dect2::ltrSummary(t).c_str());
-    ImGui::Text("good %llu, bad %llu, level %.1f dBFS", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.levelDb);
+    ImGui::Text(tr("good %llu, bad %llu, level %.1f dBFS"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.levelDb);
 }
 
 void list(App& a) {
     if (!live(a)) return;
     const dect2::LtrTelemetry& t = a.rx.ltr;
     if (ImGui::BeginTable("ltrmsg", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Talkgroup");
+        ImGui::TableSetupColumn(tr("Talkgroup"));
         ImGui::TableSetupColumn("Go-to");
-        ImGui::TableSetupColumn("Free");
-        ImGui::TableSetupColumn("Check");
-        ImGui::TableSetupColumn("Kind");
-        ImGui::TableSetupColumn("Time (s)");
+        ImGui::TableSetupColumn(tr("Free"));
+        ImGui::TableSetupColumn(tr("Check"));
+        ImGui::TableSetupColumn(tr("Kind"));
+        ImGui::TableSetupColumn(tr("Time (s)"));
         ImGui::TableHeadersRow();
         for (const dect2::LtrMessage& m : t.messages) {
             ImGui::TableNextRow();
@@ -83,7 +83,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::ltrSummary(a.rx.ltr).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

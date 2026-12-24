@@ -80,7 +80,7 @@ void d40SatCard(App& a) {
         const auto fit = d4::modcodFor(a.rx.dvbs.snrDb);
         std::string t;
         for (size_t i = 0; i < fit.size() && i < 3; i++) { char b[64]; snprintf(b, sizeof b, "%s%s (+%.1f dB)", i ? ", " : "", fit[i].name.c_str(), fit[i].marginDb); t += b; }
-        ImGui::TextDisabled("Es/N0 %.1f dB would carry: %s", a.rx.dvbs.snrDb, t.empty() ? "-" : t.c_str());
+        ImGui::TextDisabled(tr("Es/N0 %.1f dB would carry: %s"), a.rx.dvbs.snrDb, t.empty() ? "-" : t.c_str());
     }
     // dish pointing
     if (ImGui::Checkbox(tr("Dish pointing aid"), &S.pointing) && !S.pointing) S.aid.reset();
@@ -88,7 +88,7 @@ void d40SatCard(App& a) {
         const double rate = S.aid.feed(S.lastCn);
         ImGui::SameLine(); if (ImGui::SmallButton(tr("Reset peak"))) S.aid.reset();
         const int tr_ = S.aid.trend();
-        ImGui::Text("C/N %.1f dB, peak %.1f dB, %.1f dB below the peak, %s%s", S.lastCn, S.aid.peakDb(), S.aid.belowPeakDb(), tr_ > 0 ? "rising" : (tr_ < 0 ? "falling" : "steady"), S.aid.atPeak() ? " - at the peak" : "");
+        ImGui::Text(tr("C/N %.1f dB, peak %.1f dB, %.1f dB below the peak, %s%s"), S.lastCn, S.aid.peakDb(), S.aid.belowPeakDb(), tr_ > 0 ? "rising" : (tr_ < 0 ? "falling" : "steady"), S.aid.atPeak() ? " - at the peak" : "");
         (void)rate;
     }
     // LNB warm-up drift

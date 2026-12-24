@@ -72,7 +72,7 @@ void settingRow() {
     ImGui::SameLine(0, 6 * gUi);
     const std::string f = folder();
     ImGui::TextUnformatted(ellipsize(f, std::max(60.f * gUi, ImGui::GetContentRegionAvail().x - 190 * gUi), ImGui::GetFontSize()).c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(f.c_str()));
     ImGui::SameLine(0, 6 * gUi);
     if (ImGui::SmallButton(tr("Choose..."))) {
         const std::string d = plat::openFolderDialog();
@@ -89,7 +89,7 @@ void settingRow() {
 void statusLine() {
     if (gStatus.empty() || ImGui::GetTime() - gStatusAt > 30.0) return;
     ImGui::PushTextWrapPos(0);
-    if (gStatusBad) ImGui::TextColored(pal::warnAmber(), "%s", gStatus.c_str()); else ImGui::TextDisabled("%s", gStatus.c_str());
+    if (gStatusBad) ImGui::TextColored(pal::warnAmber(), "%s", gStatus.c_str()); else ImGui::TextDisabled("%s", tr(gStatus.c_str()));
     ImGui::PopTextWrapPos();
     if (!gStatusBad && !gLastPath.empty()) {
         ImGui::SameLine(0, 6 * gUi);

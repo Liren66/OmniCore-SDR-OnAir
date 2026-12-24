@@ -35,10 +35,10 @@ bool live(const App& a) { return a.rx.standard == 381; }   // the engine reports
 std::string clock(int64_t t) { return t <= 0 ? std::string("-") : dect2::timefmt::clock(t); }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -54,10 +54,10 @@ bool passes(const dect2::BtcDevice& d) {
 
 void privacyNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: OnAir SDR listens and never inquires, pages or answers. Every Bluetooth Classic packet starts with the sync word of the "
+    ImGui::TextDisabled(tr("Receive only: OnAir SDR listens and never inquires, pages or answers. Every Bluetooth Classic packet starts with the sync word of the "
                         "master's LAP, so a piconet in use shows up by its LAP. A device that is discoverable and answers an inquiry also gives its full "
                         "address and class of device. The radio hops over 79 channels, so a capture of 20 MHz sees about a quarter of the packets. "
-                        "Names are not sent in these packets. Bluetooth LE devices are in the Bluetooth LE mode.");
+                        "Names are not sent in these packets. Bluetooth LE devices are in the Bluetooth LE mode."));
     ImGui::PopTextWrapPos();
 }
 
@@ -67,27 +67,27 @@ void devicesView(App& a) {
     privacyNote();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see the devices around you"); return; }
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(160 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##btcf", "LAP, address, class", S.filter, sizeof S.filter);
+    ImGui::InputTextWithHint("##btcf", tr("LAP, address, class"), S.filter, sizeof S.filter);
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Level above"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Level above")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
     ImGui::SliderFloat("##btcr", &S.minRssi, -120, 0, "%.0f dBFS");
     flowNext(10 * gUi);
-    ImGui::Checkbox("discoverable only", &S.respondersOnly);
+    ImGui::Checkbox(tr("discoverable only"), &S.respondersOnly);
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) a.engine.btc().clearDevices();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget every device and packet heard so far");
+    if (ImGui::Button(tr("Clear"))) a.engine.btc().clearDevices();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Forget every device and packet heard so far"));
     flowBreak();
     const dect2::BtcTelemetry& t = a.rx.btc;
     if (!ImGui::BeginTable("##btcdev", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX,
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn("Address"); ImGui::TableSetupColumn("Kind"); ImGui::TableSetupColumn("Level");
-    ImGui::TableSetupColumn("Last seen"); ImGui::TableSetupColumn("Packets"); ImGui::TableSetupColumn("Channels"); ImGui::TableSetupColumn("Class of device", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Level"));
+    ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Channels")); ImGui::TableSetupColumn(tr("Class of device"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     int shown = 0;
     for (const auto& d : t.devices) {
@@ -102,7 +102,7 @@ void devicesView(App& a) {
         if (ImGui::Selectable("##row", isSel, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) { S.hasSel = !isSel; S.sel = d.lap; }
         ImGui::SameLine(0, 0);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(c, "%s", d.lapText.c_str()); ImGui::PopFont();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("first heard %s%s\nlast on %.0f MHz", clock(d.firstWall).c_str(), dect2::timefmt::sfx(), d.lastMhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("first heard %s%s\nlast on %.0f MHz"), clock(d.firstWall).c_str(), dect2::timefmt::sfx(), d.lastMhz);
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d.addr.c_str()); ImGui::PopFont();
         if (!d.vendor.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", d.vendor.c_str()); }
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.kind.c_str());
@@ -119,8 +119,8 @@ void devicesView(App& a) {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    if (t.devices.empty()) ImGui::TextDisabled("nothing heard yet");
-    else if (!shown) ImGui::TextDisabled("no device passes the filter");
+    if (t.devices.empty()) ImGui::TextDisabled(tr("nothing heard yet"));
+    else if (!shown) ImGui::TextDisabled(tr("no device passes the filter"));
 }
 
 void packetsView(App& a) {
@@ -128,13 +128,13 @@ void packetsView(App& a) {
     const dect2::BtcTelemetry& t = a.rx.btc;
     if (S.hasSel) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(pal::okGreen(), "Showing LAP %s only", dect2::btc::lapText(S.sel).c_str());
+        ImGui::TextColored(pal::okGreen(), tr("Showing LAP %s only"), dect2::btc::lapText(S.sel).c_str());
         ImGui::SameLine(0, 8 * gUi);
-        if (ImGui::SmallButton("Show all")) S.hasSel = false;
+        if (ImGui::SmallButton(tr("Show all"))) S.hasSel = false;
     }
     std::vector<size_t> rows;
     for (size_t i = 0; i < t.log.size(); i++) if (!S.hasSel || t.log[i].lap == S.sel) rows.push_back(i);
-    if (ImGui::Button("Copy")) {
+    if (ImGui::Button(tr("Copy"))) {
         std::string txt;
         for (size_t i : rows) {
             const auto& p = t.log[i];
@@ -148,8 +148,8 @@ void packetsView(App& a) {
                            ImVec2(0, ImGui::GetContentRegionAvail().y)))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn("Level");
-    ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn(tr("Level"));
+    ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -164,8 +164,8 @@ void packetsView(App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.info.c_str());
         }
     ImGui::EndTable();
-    if (t.log.empty()) ImGui::TextDisabled("no access codes yet");
-    else if (rows.empty()) ImGui::TextDisabled("no packet passes the filter");
+    if (t.log.empty()) ImGui::TextDisabled(tr("no access codes yet"));
+    else if (rows.empty()) ImGui::TextDisabled(tr("no packet passes the filter"));
 }
 
 // ---------------------------------------------------------------- hooks
@@ -179,7 +179,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::BtcTelemetry& t = a.rx.btc;
     if (!ImGui::BeginTable("##btcl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Level");
+    ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level"));
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
         ImGui::TableNextRow();
@@ -201,10 +201,10 @@ void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::BtcTelemetry& t = a.rx.btc;
     kvRow(a, "state", "%s", dect2::btcSummary(t).c_str());
-    kvRow(a, "coverage", "%d channels of 1 MHz%s", t.channelsCovered, t.centerMhz > 0 ? "" : " (centre taken as 2441 MHz)");
+    kvRow(a, N_("coverage"), "%d channels of 1 MHz%s", t.channelsCovered, t.centerMhz > 0 ? "" : " (centre taken as 2441 MHz)");
     kvRow(a, "signal", "SNR %.1f dB, offset %+.1f kHz", t.snrDb, t.cfoHz / 1e3);
-    kvRow(a, "access codes", "%llu found, %llu bursts without one", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kvRow(a, "inquiry", "%llu ID packets (something is scanning), %llu responses decoded", (unsigned long long)t.giacIds, (unsigned long long)t.fhsCount);
+    kvRow(a, N_("access codes"), "%llu found, %llu bursts without one", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kvRow(a, N_("inquiry"), "%llu ID packets (something is scanning), %llu responses decoded", (unsigned long long)t.giacIds, (unsigned long long)t.fhsCount);
     kvRow(a, "bursts", "%llu analysed, %llu wideband skipped (Wi-Fi and the like)", (unsigned long long)t.burstsSeen, (unsigned long long)t.burstsWide);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kvRow(a, "signal time", "%.1f s", t.timeSec);
@@ -221,7 +221,7 @@ void status(App& a) {
     lamp("Access codes", !on ? 0 : a.rx.btc.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::btcSummary(a.rx.btc).c_str()); ImGui::PopFont();
 }
 

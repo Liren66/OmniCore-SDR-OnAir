@@ -48,6 +48,13 @@ class UpdateLogicTest {
         assertTrue(UpdateLogic.compareVersions("3.8.0-beta.2", "3.8.0-beta.1") > 0)
         assertTrue(UpdateLogic.compareVersions("3.8.0", "3.8.0-debug") == 0)           // a debug suffix is ignored
         assertTrue(UpdateLogic.compareVersions("3.7.0", "garbage") > 0)
+        // two-part versions, the way releases are named since 4.8 (#1034)
+        assertTrue(UpdateLogic.compareVersions("5.7", "5.6") > 0)
+        assertTrue(UpdateLogic.compareVersions("5.10", "5.9") > 0)
+        assertTrue(UpdateLogic.compareVersions("5.6", "5.7") < 0)
+        assertEquals(0, UpdateLogic.compareVersions("v5.7", "5.7.0"))
+        assertEquals(0, UpdateLogic.compareVersions("5.7", "5.7-debug"))
+        assertTrue(UpdateLogic.compareVersions("5.7", "5.7-beta.1") > 0)
     }
 
     @Test fun checksumFile() {

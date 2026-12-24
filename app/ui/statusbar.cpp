@@ -205,7 +205,7 @@ void statusBar(App& a) {
     autodetStatus(a);   // "TV (auto)" / "Digital voice (auto)": what it found or is doing
     {   // live transcripts are on: always visible
         std::string t;
-        if (tx::indicator(t)) { ImGui::TextColored(pal::badRed(), "\xE2\x97\x8F"); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%s", t.c_str()); }   // plain status, not a warning: normal dim text
+        if (tx::indicator(t)) { ImGui::TextColored(pal::badRed(), "\xE2\x97\x8F"); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("%s", tr(t.c_str())); }   // plain status, not a warning: normal dim text
     }
     // a radio on the network: the samples that did not arrive (the connection dropped and came back, or the receiver was too slow)
     if (a.engine.running() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].kind == DeviceInfo::Native &&
@@ -235,7 +235,7 @@ void statusBar(App& a) {
         if (ImGui::IsItemHovered() && !det.empty()) {
             std::string tip;
             for (const std::string& d : det) tip += (tip.empty() ? "" : "\n") + d;
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
     }
     if (a.engine.running() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
@@ -257,10 +257,10 @@ void statusBar(App& a) {
             dl->AddText(ImVec2(p0.x + padX + dotR * 2.f + 5.f * gUi, p0.y + padY), ImGui::ColorConvertFloat4ToU32(pal::okGreen()), lbl);
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
-                ImGui::Text("piiod-fast (%s)  %s:%d", pf.udp ? "UDP" : "TCP", pf.host.c_str(), pf.port);
-                ImGui::Text("%.1f Mbit/s   lost: %llu B   xruns: %llu", pf.mbitPerSec, (unsigned long long)pf.lostBytes, (unsigned long long)pf.xruns);
+                ImGui::Text(tr("piiod-fast (%s)  %s:%d"), pf.udp ? "UDP" : "TCP", pf.host.c_str(), pf.port);
+                ImGui::Text(tr("%.1f Mbit/s   lost: %llu B   xruns: %llu"), pf.mbitPerSec, (unsigned long long)pf.lostBytes, (unsigned long long)pf.xruns);
                 if (pf.lateDatagrams || pf.dmaTimeouts)
-                    ImGui::Text("late datagrams: %llu   DMA timeouts: %llu", (unsigned long long)pf.lateDatagrams, (unsigned long long)pf.dmaTimeouts);
+                    ImGui::Text(tr("late datagrams: %llu   DMA timeouts: %llu"), (unsigned long long)pf.lateDatagrams, (unsigned long long)pf.dmaTimeouts);
                 ImGui::EndTooltip();
             }
         }

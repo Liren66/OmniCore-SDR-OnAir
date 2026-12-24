@@ -34,6 +34,10 @@ struct SimRadio {
     double lockAt = 8;               // the decoder locks above this SNR
     bool decoder = true;             // the mode reports SNR / MER
     double jitterDb = 0.25;
+    // the app's gain meter: one transform every frameSec, handed out at every tick (0: a clean mean spectrum at every tick, its number not told)
+    double frameSec = 0, frameAt = -1e9;
+    double blockWidthHz = 0;         // the strong neighbours are FM stations this wide whose lines move with the sound (0: carriers)
+    std::vector<float> frame;
     uint32_t seed = 4242;
     // what the test reads
     double lastClip = 0;
@@ -153,9 +157,12 @@ struct SimRadio {
         for (int i = 0; i < bins; i++) v[(size_t)i] = (float)(floorBin + jit() * 2);
         (void)c0;
         put(chanOff, sigDbm + g, chB);
-        for (const auto& b : blockers) put(b.offHz, b.dbm + g, 1);
+        if (blockWidthHz > 0) {      // the station's power sits in a few lines somewhere in its channel, elsewhere in every transform
+            for (const auto& b : blockers) for (int k = 0; k < 4; k++) put(b.offHz + (r01() - 0.5) * blockWidthHz, b.dbm + g - 6, 2);
+        } else for (const auto& b : blockers) put(b.offHz, b.dbm + g, 1);
         for (const auto& x : im3()) if (std::fabs(x.offHz) < rateHz / 2) put(x.offHz, x.dbm + g, 1);
         if (lastClip > 1e-4) for (auto& x : v) x = (float)dbv(lin(x) + lin(totalOutDbfs() - dbv(bins)) * lastClip * 30);
+        if (frameSec > 0) for (auto& x : v) x += (float)dbv(-std::log(std::max(1e-6, r01())));   // one periodogram: every bin exponentially distributed
         return v;
     }
     Quality quality() {
@@ -179,7 +186,11 @@ void run(AutoGainController& c, SimRadio& r, double& now, double sec, F each, do
         AgInput in;
         in.now = now;
         in.adc = r.adc();
-        spec = r.spectrum();
+        if (r.frameSec > 0) {
+            in.spectrumFrames = 0;
+            if (now - r.frameAt >= r.frameSec - 1e-6 || r.frame.empty()) { r.frame = r.spectrum(); r.frameAt = now; in.spectrumFrames = 1; }
+            spec = r.frame;
+        } else spec = r.spectrum();
         in.spectrum = &spec;
         in.rateHz = r.rateHz; in.chanBwHz = r.chanBw; in.offsetHz = r.chanOff;
         in.q = r.quality();

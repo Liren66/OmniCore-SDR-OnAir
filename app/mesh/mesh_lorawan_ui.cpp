@@ -19,9 +19,9 @@ namespace meshui {
 
 void lorawanPrivacyNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only: the frame headers every LoRaWAN gateway in range receives in the clear (message type, DevAddr, frame counter, "
+    ImGui::TextDisabled(tr("Receive only: the frame headers every LoRaWAN gateway in range receives in the clear (message type, DevAddr, frame counter, "
                         "MAC commands, port, MIC; DevEUI and JoinEUI of join requests). The payloads are encrypted with the devices' own keys and "
-                        "stay encrypted: OnAir SDR never decrypts them, never checks a MIC and never transmits. These are other people's devices.");
+                        "stay encrypted: OnAir SDR never decrypts them, never checks a MIC and never transmits. These are other people's devices."));
     ImGui::PopTextWrapPos();
 }
 
@@ -39,7 +39,7 @@ void lwNetworkCombo(const App& a, const char* id) {
     std::sort(nets.begin(), nets.end());
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::BeginCombo(id, S.lwNet.empty() ? "all networks" : S.lwNet.c_str())) {
-        if (ImGui::Selectable("all networks", S.lwNet.empty())) S.lwNet.clear();
+        if (ImGui::Selectable(tr("all networks"), S.lwNet.empty())) S.lwNet.clear();
         for (const auto& n : nets) if (ImGui::Selectable(n.c_str(), S.lwNet == n)) S.lwNet = n;
         ImGui::EndCombo();
     }
@@ -47,9 +47,9 @@ void lwNetworkCombo(const App& a, const char* id) {
 
 void lwFilters(const App& a, bool frames) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Filter"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Filter")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(190 * gUi, ImGui::GetContentRegionAvail().x));
-    ImGui::InputTextWithHint("##lwf", "DevAddr, EUI, network, vendor", S.lwFilter, sizeof S.lwFilter);
+    ImGui::InputTextWithHint("##lwf", tr("DevAddr, EUI, network, vendor"), S.lwFilter, sizeof S.lwFilter);
     flowNext(10 * gUi);
     lwNetworkCombo(a, "##lwn");
     flowNext(10 * gUi);
@@ -58,11 +58,11 @@ void lwFilters(const App& a, bool frames) {
         ImGui::SetNextItemWidth(std::min(130 * gUi, ImGui::GetContentRegionAvail().x));
         ImGui::Combo("##lwt", &S.lwType, types, 5);
         flowNext(10 * gUi);
-        ImGui::Checkbox("hex", &S.lwRaw);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The frame's bytes in hex in the last column (hover a row to see them either way)");
+        ImGui::Checkbox(tr("hex"), &S.lwRaw);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The frame's bytes in hex in the last column (hover a row to see them either way)"));
     } else {
-        ImGui::Checkbox("join-only devices", &S.lwJoins);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also list devices heard only by their join requests (by DevEUI): after joining they use a DevAddr\nthe network assigns, which cannot be linked to the DevEUI without the network's keys.");
+        ImGui::Checkbox(tr("join-only devices"), &S.lwJoins);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also list devices heard only by their join requests (by DevEUI): after joining they use a DevAddr\nthe network assigns, which cannot be linked to the DevEUI without the network's keys."));
     }
     flowBreak();
 }
@@ -96,7 +96,7 @@ void lorawanDevices(const App& a, bool compact) {
     if (compact) {
         if (ImGui::BeginTable("##lwd_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("SNR");
+            ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR");
             ImGui::TableHeadersRow();
             if (on) for (const auto* d : sortedDevices(a, false)) {
                 ImGui::TableNextRow();
@@ -107,24 +107,24 @@ void lorawanDevices(const App& a, bool compact) {
             }
             ImGui::EndTable();
         }
-        if (!on || t.lorawanDevices.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", none); ImGui::PopTextWrapPos(); }
+        if (!on || t.lorawanDevices.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(none)); ImGui::PopTextWrapPos(); }
         return;
     }
     lorawanPrivacyNote();
     lwFilters(a, false);
     const auto devs = sortedDevices(a, true);
-    if (on) ImGui::TextDisabled("%zu of %zu devices", devs.size(), t.lorawanDevices.size());
+    if (on) ImGui::TextDisabled(tr("%zu of %zu devices"), devs.size(), t.lorawanDevices.size());
     if (!ImGui::BeginTable("##lwd", 14, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(1, 1);
     ImGui::TableSetupColumn("DevAddr / DevEUI", ImGuiTableColumnFlags_WidthFixed, hdrW("DevAddr / DevEUI", "DevEUI A84041000181C61A"));
-    ImGui::TableSetupColumn("Network", ImGuiTableColumnFlags_WidthFixed, hdrW("Network", "The Things Network"));
-    ImGui::TableSetupColumn("Vendor / JoinEUI", ImGuiTableColumnFlags_WidthFixed, hdrW("Vendor / JoinEUI", "A840410000000101"));
-    ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("Level dBFS", ImGuiTableColumnFlags_WidthFixed, hdrW("Level dBFS", "-100.0"));
+    ImGui::TableSetupColumn(tr("Network"), ImGuiTableColumnFlags_WidthFixed, hdrW("Network", "The Things Network"));
+    ImGui::TableSetupColumn(tr("Vendor / JoinEUI"), ImGuiTableColumnFlags_WidthFixed, hdrW("Vendor / JoinEUI", "A840410000000101"));
+    ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Level dBFS"), ImGuiTableColumnFlags_WidthFixed, hdrW("Level dBFS", "-100.0"));
     ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5")); ImGui::TableSetupColumn("FCnt", ImGuiTableColumnFlags_WidthFixed, hdrW("FCnt", "65535"));
-    ImGui::TableSetupColumn("Missed", ImGuiTableColumnFlags_WidthFixed, hdrW("Missed", "999")); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500"));
-    ImGui::TableSetupColumn("Packets", ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "999 / 99 / 9"));
-    ImGui::TableSetupColumn("Last", ImGuiTableColumnFlags_WidthFixed, hdrW("Last", "Unconfirmed down")); ImGui::TableSetupColumn("Port"); ImGui::TableSetupColumn("MAC / status", ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
+    ImGui::TableSetupColumn(tr("Missed"), ImGuiTableColumnFlags_WidthFixed, hdrW("Missed", "999")); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500"));
+    ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "999 / 99 / 9"));
+    ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthFixed, hdrW("Last", "Unconfirmed down")); ImGui::TableSetupColumn(tr("Port")); ImGui::TableSetupColumn(tr("MAC / status"), ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
         for (const auto* d : devs) {
@@ -142,7 +142,7 @@ void lorawanDevices(const App& a, bool compact) {
             ImGui::TableNextColumn(); ImGui::Text("%d", d->sf);
             ImGui::TableNextColumn(); ImGui::Text("%.3f", d->freqHz / 1e6);
             ImGui::TableNextColumn(); ImGui::Text("%u / %u / %u", d->uplinks, d->downlinks, d->joins);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("uplinks / downlinks / join requests (%u confirmed)", d->confirmed);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("uplinks / downlinks / join requests (%u confirmed)"), d->confirmed);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(d->lastType.c_str());
             ImGui::TableNextColumn(); if (d->lastFport >= 0) ImGui::Text("%d", d->lastFport); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();
@@ -151,7 +151,7 @@ void lorawanDevices(const App& a, bool compact) {
         }
     }
     ImGui::EndTable();
-    if (!on || t.lorawanDevices.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", none); ImGui::PopTextWrapPos(); }
+    if (!on || t.lorawanDevices.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(none)); ImGui::PopTextWrapPos(); }
 }
 
 void lorawanFrames(const App& a) {
@@ -161,14 +161,14 @@ void lorawanFrames(const App& a) {
     if (!ImGui::BeginTable("##lwp", 14, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, hdrW("Type", "Unconfirmed down"));
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, hdrW("Type", "Unconfirmed down"));
     ImGui::TableSetupColumn("DevAddr / DevEUI", ImGuiTableColumnFlags_WidthFixed, hdrW("DevAddr / DevEUI", "A84041000181C61A"));
-    ImGui::TableSetupColumn("Network", ImGuiTableColumnFlags_WidthFixed, hdrW("Network", "The Things Network"));
-    ImGui::TableSetupColumn("FCnt", ImGuiTableColumnFlags_WidthFixed, hdrW("FCnt", "65535")); ImGui::TableSetupColumn("Port");
-    ImGui::TableSetupColumn("Payload", ImGuiTableColumnFlags_WidthFixed, hdrW("Payload", "222 B encrypted")); ImGui::TableSetupColumn("FCtrl");
-    ImGui::TableSetupColumn("MAC commands", ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn("MIC", ImGuiTableColumnFlags_WidthFixed, hdrW("MIC", "DEADBEEF"));
+    ImGui::TableSetupColumn(tr("Network"), ImGuiTableColumnFlags_WidthFixed, hdrW("Network", "The Things Network"));
+    ImGui::TableSetupColumn("FCnt", ImGuiTableColumnFlags_WidthFixed, hdrW("FCnt", "65535")); ImGui::TableSetupColumn(tr("Port"));
+    ImGui::TableSetupColumn(tr("Payload"), ImGuiTableColumnFlags_WidthFixed, hdrW("Payload", "222 B encrypted")); ImGui::TableSetupColumn("FCtrl");
+    ImGui::TableSetupColumn(tr("MAC commands"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn("MIC", ImGuiTableColumnFlags_WidthFixed, hdrW("MIC", "DEADBEEF"));
     ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5"));
-    ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500")); ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthFixed, 380 * gUi);
+    ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthFixed, 380 * gUi);
     ImGui::TableHeadersRow();
     size_t shown = 0;
     if (on) {
@@ -183,15 +183,15 @@ void lorawanFrames(const App& a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(p.timeSec).c_str());
             ImGui::TableNextColumn();
-            if (!p.crcOk) ImGui::TextColored(pal::badRed(), "CRC error");
-            else if (!p.parsed) ImGui::TextColored(pal::warnAmber(), "not LoRaWAN");
+            if (!p.crcOk) ImGui::TextColored(pal::badRed(), tr("CRC error"));
+            else if (!p.parsed) ImGui::TextColored(pal::warnAmber(), tr("not LoRaWAN"));
             else ImGui::TextUnformatted(p.type.c_str());
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(protoColour(5), "%s", p.from.c_str()); ImGui::PopFont();
             if (!p.to.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("JoinEUI %s", p.to.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.network.c_str());
             ImGui::TableNextColumn(); if (p.parsed && p.mtype >= 2 && p.mtype <= 5) ImGui::Text("%u", p.packetId); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (p.fport >= 0) ImGui::Text("%d", p.fport); else ImGui::TextDisabled("-");
-            ImGui::TableNextColumn(); if (p.frmLen >= 0) ImGui::TextColored(pal::warnAmber(), "%d B encrypted", p.frmLen); else ImGui::TextDisabled("-");
+            ImGui::TableNextColumn(); if (p.frmLen >= 0) ImGui::TextColored(pal::warnAmber(), tr("%d B encrypted"), p.frmLen); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.flags.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.mac.c_str());
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); if (p.parsed && p.mtype != 7) ImGui::Text("%08X", p.mic); else ImGui::TextDisabled("-"); ImGui::PopFont();

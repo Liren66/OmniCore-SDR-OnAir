@@ -35,6 +35,8 @@
     <string name="open_driver">Open driver</string>
     <string name="driver_missing">The driver app is not installed.</string>
     <string name="sdrpp_hint">SDR++ running as a server (sdrpp --server, default port 5259). It takes one client at a time: close other clients first.</string>
+    <string name="hl2_hint">A Hermes Lite 2 on this network (HPSDR Protocol 1, UDP port 1024). Give the radio\'s own IP address; close other programs that use it.</string>
+    <string name="tci_hint">A TCI server on a computer (ExpertSDR3 and others, default port 50001). Receive only.</string>
     <string name="choose_file">Choose IQ file</string>
     <string name="no_file">No file chosen</string>
     <string name="file_format">Format</string>
@@ -209,7 +211,7 @@
     <string name="tuning_centre_setting">Centre tuning</string>
     <string name="tuning_centre_help">On: the view follows the dial and dragging tunes. Off (normal): the view stays and the marker moves inside it.</string>
     <string name="tap_steps_setting">Tap tunes in steps</string>
-    <string name="tap_steps_help">On: a tap on the spectrum tunes to the nearest step of the − and + buttons. Dragging still tunes freely.</string>
+    <string name="tap_steps_help">On: a tap on the spectrum and the − and + buttons tune to whole steps (with 5 kHz: 1000, 1005, 1010). Dragging still tunes freely.</string>
     <string name="reduce_motion">Reduce motion</string>
     <string name="reduce_motion_help">No animations. The system\'s “Remove animations” does the same.</string>
     <string name="map_tiles">Online map tiles</string>
@@ -286,6 +288,7 @@
     <string name="drm_no_slide">No picture received yet. Slide show pictures appear here when the station sends them.</string>
     <string name="drm_no_journaline">No Journaline page received yet. It can take a minute or two.</string>
     <string name="drm_back">Back</string>
+    <string name="drm_signalled">Signalled   ● %1$s</string>
     <string name="drm_services">Services</string>
     <string name="fox_title">Fox hunt</string>
     <string name="fox_why">Fox hunt finds a hidden transmitter. Walk or drive with the phone and the radio: the signal strength is shown big and a beep gets higher and faster as you get closer. To place the readings on a map it needs your phone location while this screen is open. The location stays on the phone and nothing is uploaded.</string>
@@ -410,4 +413,10 @@
     <string name="spy_rate">IQ stream sample rate</string>
     <string name="spy_rate_next">IQ stream sample rate (next start)</string>
     <string name="spy_rate_actual">Current IQ stream sample rate</string>
+    <string name="drm_bws">Broadcast website</string>
+    <string name="drm_bws_open">Open offline website</string>
+    <string name="drm_bws_waiting">Waiting for a page</string>
+    <string name="drm_bws_home">Home</string>
+    <string name="drm_bws_close">Close</string>
+    <string name="drm_bws_files">Received %1$d files</string>
 </resources>

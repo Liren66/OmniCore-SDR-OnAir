@@ -57,11 +57,11 @@ public:
     // up to the unknown gain of the header relative to the body.
     void run(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int headerLength, double amp, cf32* bins, float* var);
     // frequency response of the last run (3780 values), for the display
-    const std::vector<cf32>& response() const { return resp_; }
+    const std::vector<cf32>& response() const { return hh_; }
 
 private:
     MixedFft fft_;
-    std::vector<cf32> z_, y_, hh_, resp_;
+    std::vector<cf32> z_, y_, hh_;
 };
 
 // Body of a single carrier frame (C=1): the 3780 symbols in transmit order, after the leakage of the headers is removed and the channel is undone by a

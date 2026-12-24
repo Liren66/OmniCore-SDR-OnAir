@@ -46,8 +46,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 25; }   // the engine reports its standard code minus one
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.map.zoom = (int)plat::prefs().getI("packetZoom", 9);
     S.listen = plat::prefs().getB("packetListen", false);
     S.tableScale = (int)plat::prefs().getI("packetTableScale", 1); if (S.tableScale != 5 && S.tableScale != 20 && S.tableScale != 100 && S.tableScale != 200) S.tableScale = 1;
@@ -164,11 +164,11 @@ void stationTable(App& a, bool compact) {
     ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
     if (!ImGui::BeginTable(compact ? "##pk_s" : "##pk_f", cols, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Callsign", ImGuiTableColumnFlags_WidthStretch);
-    if (!compact) ImGui::TableSetupColumn("Symbol");
-    if (wide && !compact) ImGui::TableSetupColumn("Frequency MHz");
-    ImGui::TableSetupColumn("Last heard");
-    if (!compact) { ImGui::TableSetupColumn("Position"); ImGui::TableSetupColumn("Comment", ImGuiTableColumnFlags_WidthStretch); }
+    ImGui::TableSetupColumn(tr("Callsign"), ImGuiTableColumnFlags_WidthStretch);
+    if (!compact) ImGui::TableSetupColumn(tr("Symbol"));
+    if (wide && !compact) ImGui::TableSetupColumn(tr("Frequency MHz"));
+    ImGui::TableSetupColumn(tr("Last heard"));
+    if (!compact) { ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthStretch); }
     ImGui::TableHeadersRow();
     for (const PacketStation& s : t.stations) {      // newest first, as the receiver orders them
         ImGui::TableNextRow();
@@ -216,7 +216,7 @@ void digiTable(App& a) {
         if (d.igate) n += std::string(tr("IGate")) + "  ";
         if (d.looping) n += std::string(tr("looping")) + "  ";
         if (d.silent) n += std::string(tr("silent")) + "  ";
-        ImGui::TextUnformatted(n.c_str());
+        ImGui::TextUnformatted(tr(n.c_str()));
     }
     ImGui::EndTable();
 }
@@ -358,22 +358,22 @@ std::string frameLine(const dect2::PacketFrameInfo& f) {
 
 void packetLog(App& a) {
     const dect2::PacketTelemetry& t = a.rx.packet;
-    if (ImGui::SmallButton("copy all")) {
+    if (ImGui::SmallButton(tr("copy all"))) {
         std::string all;
         for (const auto& f : t.frames) { if (wideActive(a) && f.carrierId > 0) { char fb[24]; snprintf(fb, sizeof fb, "%.4f  ", radioCenterMhz(a) + f.carrierHz / 1e6); all += fb; } all += clockText(f.timeSec) + "  " + frameLine(f) + ":" + printable(f.info) + "\n"; }
         ImGui::SetClipboardText(all.c_str());
     }
     ImGui::SameLine();
-    ImGui::Checkbox("follow", &S.logScroll);
+    ImGui::Checkbox(tr("follow"), &S.logScroll);
     ImGui::SameLine();
-    ImGui::TextDisabled("the last %zu good packets", t.frames.size());
+    ImGui::TextDisabled(tr("the last %zu good packets"), t.frames.size());
     ImGui::BeginChild("##pk_log", ImVec2(0, 0), ImGuiChildFlags_Borders);
     const bool wide = wideActive(a);
     if (ImGui::BeginTable("##pk_t", 3 + (wide ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
-        if (wide) ImGui::TableSetupColumn("Frequency MHz");
-        ImGui::TableSetupColumn("Time");
-        ImGui::TableSetupColumn("From > To,Path");
-        ImGui::TableSetupColumn("Info", ImGuiTableColumnFlags_WidthStretch);
+        if (wide) ImGui::TableSetupColumn(tr("Frequency MHz"));
+        ImGui::TableSetupColumn(tr("Time"));
+        ImGui::TableSetupColumn(tr("From > To,Path"));
+        ImGui::TableSetupColumn(tr("Info"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : t.frames) {
@@ -387,7 +387,7 @@ void packetLog(App& a) {
         ImGui::PopFont();
         ImGui::EndTable();
     }
-    if (t.frames.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("nothing decoded yet"); ImGui::PopTextWrapPos(); }
+    if (t.frames.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("nothing decoded yet")); ImGui::PopTextWrapPos(); }
     if (S.logScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) ImGui::SetScrollHereY(1.f);
     ImGui::EndChild();
 }
@@ -481,7 +481,7 @@ void controls(App& a) {
                 snprintf(b, sizeof b, tr("\nMeasured on the last frames: 1200 Hz %+.1f dB against 2200 Hz."), t.twistDb);
                 tip += b;
             }
-            ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::SetTooltip("%s", tr(tip.c_str()));
         }
         flowNext(10 * gUi);
         static const char* kFix[] = {"Off", "1 bit", "2 bits"};
@@ -531,7 +531,7 @@ void channelUse(App& a) {
         if (s.fast) n += std::string(tr("beacons fast")) + "  ";
         if (s.hog) n += std::string(tr("big share")) + "  ";
         if (s.repeat) n += std::string(tr("same text again and again")) + "  ";
-        ImGui::TextUnformatted(n.c_str());
+        ImGui::TextUnformatted(tr(n.c_str()));
     }
     ImGui::EndTable();
 }
@@ -564,7 +564,7 @@ void list(App& a) {
     loadState();
     if (!live(a)) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see stations"); ImGui::PopTextWrapPos(); return; }
     if (resultsClearButton("packet")) a.engine.clearResults(26);   // also the whole-span receivers
-    ImGui::TextDisabled("%zu stations", a.rx.packet.stations.size());
+    ImGui::TextDisabled(tr("%zu stations"), a.rx.packet.stations.size());
     stationTable(a, true);
 }
 
@@ -572,14 +572,14 @@ void receiver(App& a) {
     wideCarriersTable(a, 0);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::PacketTelemetry& t = a.rx.packet;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 0 ? "no signal" : t.state == 1 ? "signal, no good frame" : "decoding");
     kv("1200 baud", "%llu good, %llu failed the check", (unsigned long long)t.ok1200, (unsigned long long)t.bad1200);
     kv("9600 baud", "%llu good, %llu failed the check", (unsigned long long)t.ok9600, (unsigned long long)t.bad9600);
-    kv("APRS packets", "%llu of %llu good frames", (unsigned long long)t.aprsFrames, (unsigned long long)t.blocksOk);
-    kv("signal", "%.1f dB over the noise, carrier error %+.0f Hz", t.snrDb, t.cfoHz);
+    kv("APRS packets", N_("%llu of %llu good frames"), (unsigned long long)t.aprsFrames, (unsigned long long)t.blocksOk);
+    kv("signal", N_("%.1f dB over the noise, carrier error %+.0f Hz"), t.snrDb, t.cfoHz);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
-    kv("stations", "%zu in the table", t.stations.size());
+    kv("stations", N_("%zu in the table"), t.stations.size());
     kv("signal time", "%.1f s", t.timeSec);
 }
 
@@ -600,7 +600,7 @@ void status(App& a) {
     lamp("APRS", !on ? 0 : t.aprsFrames && t.timeSec - t.lastAprsSec < 60 ? 1 : t.aprsFrames ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Frames"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Frames")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0);
     if (on) ImGui::Text("%llu", (unsigned long long)t.blocksOk); else ImGui::TextUnformatted(run ? "starting" : "stopped");
     ImGui::PopFont();

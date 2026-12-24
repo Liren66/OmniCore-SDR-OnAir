@@ -76,8 +76,20 @@ int main() {
         CHECK(c11 && c11->startStop && o.text[11].find(kMsg + 5) != std::string::npos, "multi ch 11: \"%s\"", o.text[11].c_str());
         CHECK(c7 && !c7->startStop && std::fabs(c7->baud - 75) < 0.1 && o.text[7].size() < 5, "multi ch 7: sync stream at 75 Bd (%.2f), %zu chars", c7 ? c7->baud : 0, o.text[7].size());
     }
-    // a full band: all 16 channels, plain text at 50 Bd
-    {
+    // a full band: all 16 channels, each with a text of its own (the same text on all of them keys all tones together, which hid the neighbours' leakage)
+    for (double baud : {45.45, 50.0, 75.0}) {
+        hfu::S4481GenCfg g; g.multi = true; g.baud = baud;
+        std::vector<hfu::S4481Content> all;
+        for (int n = 1; n <= 16; n++) all.push_back({n, std::string(kMsg).substr((size_t)(4 * n)) + " " + kMsg, 0, (unsigned)n});
+        auto x = hfu::genStanag4481(g, all, 1500 / baud);
+        noise3k(x, 25, 6);
+        const Out o = run(x);
+        int ok = 0;
+        for (int n = 1; n <= 16; n++) ok += o.text[n].find(kMsg + 5) != std::string::npos;
+        printf("full band, %.2f Bd: %d channels with the text\n", baud, ok);
+        CHECK(ok == 16, "full band, %.2f Bd: %d texts", baud, ok);
+    }
+    {   // all 16 are listed while they send
         hfu::S4481GenCfg g; g.multi = true; g.baud = 50;
         std::vector<hfu::S4481Content> all;
         for (int n = 1; n <= 16; n++) all.push_back({n, std::string("CHANNEL ") + std::to_string(n) + " " + kMsg, 0, (unsigned)n});
@@ -89,14 +101,61 @@ int main() {
         printf("full band: %zu channels on, %d with the text\n", o.st.channels.size(), ok);
         CHECK(o.st.channels.size() == 16 && ok == 16, "full band: %zu on, %d texts", o.st.channels.size(), ok);
     }
-    // noise only
+    // noise only, ten times 16 s: no channel is ever reported, not even for one report (a peak of the noise put one on for a few ms, and the mode sweep's
+    // noise run caught it)
     {
-        std::vector<cf32> x(24000 * 6, cf32(0.f, 0.f));
-        noise3k(x, 0, 9);
-        for (auto& v : x) v += cf32(0, 0);
-        const Out o = run(x);
-        int chars = 0; for (auto& t : o.text) chars += (int)t.size();
-        CHECK(o.st.mode == 0 && chars < 4, "noise: mode %d, %d chars", o.st.mode, chars);
+        int seen = 0, chars = 0;
+        for (unsigned seed = 11; seed < 21; seed++) {
+            hfu::Stanag4481Rx rx;
+            rx.setTextSink([&](int, const std::string& s) { chars += (int)s.size(); });
+            std::mt19937 rng(seed);
+            std::normal_distribution<float> g(0.f, 1.f);
+            std::vector<cf32> x(240);
+            for (int k = 0; k < 1600; k++) {
+                for (auto& v : x) v = cf32(g(rng), g(rng));
+                rx.push(x.data(), x.size());
+                const hfu::S4481Status st = rx.status();
+                seen += st.mode != 0 || !st.channels.empty();
+            }
+        }
+        printf("noise only: %d reports with a channel, %d characters\n", seen, chars);
+        CHECK(seen == 0 && chars < 4, "noise: %d reports with a channel, %d characters", seen, chars);
+    }
+    // Fading at up to 2 Hz (eight paths), one channel and sixteen: the signal goes under the threshold several times a second. Its channels are shown while it is
+    // over it, and the text comes through
+    for (const bool multi : {false, true}) {
+        hfu::S4481GenCfg g; g.multi = multi; g.baud = 75;
+        std::vector<hfu::S4481Content> c;
+        for (int k = multi ? 1 : 0; k <= (multi ? 16 : 0); k++) c.push_back({k, kMsg, 0, (unsigned)k + 1});
+        double shown = 0;
+        int right = 0, reports = 0, events = 0, words = 0;
+        for (int run = 0; run < 3; run++) {
+            auto x = hfu::genStanag4481(g, c, 20.0);
+            std::mt19937 rng((unsigned)run + 1);
+            std::normal_distribution<float> q(0.f, 0.15f);
+            for (size_t i = 0; i < x.size(); i++) {
+                std::complex<double> h = 0;
+                for (int k = 0; k < 8; k++) h += std::polar(1 / std::sqrt(8.0), 2 * M_PI * (2 * std::cos(0.7 + 2.4 * k + run) * (double)i / 24000 + std::fmod(0.13 + 0.618 * k + 0.37 * run, 1.0)));
+                x[i] = x[i] * cf32((float)h.real(), (float)h.imag()) * (multi ? 1.f : 0.5f) + cf32(q(rng), q(rng));
+            }
+            hfu::Stanag4481Rx rx;
+            std::string text[17];
+            rx.setTextSink([&](int ch, const std::string& t) { text[ch] += t; });
+            rx.setEventSink([&](const std::string&) { events++; });
+            for (size_t i = 0; i + 240 <= x.size(); i += 240) {
+                rx.push(&x[i], 240);
+                const hfu::S4481Status st = rx.status();
+                reports++;
+                right += st.mode == (multi ? 2 : 1);
+                shown += (double)st.channels.size();
+            }
+            for (const std::string& t : text)
+                for (const char* w : {"NAVAL", "BROADCAST", "TEST", "0123456789", "QUICK", "BROWN", "FOX", "JUMPS", "OVER", "LAZY", "DOG", "NNNN"}) words += t.find(w) != std::string::npos;
+        }
+        printf("fading, %s: the right kind in %d of %d reports, %.2f channels shown on average, %d words, %d events\n", multi ? "16 channels" : "one channel", right, reports, shown / reports, words, events);
+        CHECK(right > reports * 3 / 10 && shown / reports > (multi ? 4.5 : 0.3), "fading: %d of %d reports, %.2f channels", right, reports, shown / reports);
+        CHECK(words >= (multi ? 50 : 12), "fading: %d words", words);
+        CHECK(events < (multi ? 250 : 60), "fading: %d events", events);   // each channel comes and goes a few times, not with every dip
     }
     // through the HF utility receiver at 250 ksps
     {

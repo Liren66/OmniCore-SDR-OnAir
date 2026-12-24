@@ -29,8 +29,8 @@ struct Hop {
 };
 Hop H;
 void load() {
-    if (H.loaded) return;
-    H.loaded = true;
+    modeset::Load once(H.loaded);
+    if (!once) return;
     plat::Prefs& p = plat::prefs();
     H.on = p.getB("hfdigHopOn", false);
     H.plan = p.has("hfdigHopPlan") ? dect2::hopFromText(p.getS("hfdigHopPlan", "")) : dect2::HopPlan::allHours(0x3FF);
@@ -159,7 +159,7 @@ void hfdigHopPanel(App& a, int mode) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Delete"))) del = i;
         const std::string w = dect2::hopUserWarning(u.hz, u.mode);
-        if (!w.empty()) { ImGui::SameLine(); ImGui::TextDisabled("(!)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", w.c_str()); }
+        if (!w.empty()) { ImGui::SameLine(); ImGui::TextDisabled("(!)"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(w.c_str())); }
         ImGui::PopID();
     }
     if (del >= 0) { dect2::hopRemoveUser(H.plan, del); save(); H.lastSlot = 0; }

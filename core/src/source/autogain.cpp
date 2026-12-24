@@ -457,8 +457,9 @@ void AutoGainController::accumulate(AgTrial& t, const AgInput& in) {
     t.headroomMin = std::min(t.headroomMin, in.adc.headroomDb);
     t.clipMax = std::max(t.clipMax, in.adc.clipFraction);
     if (in.spectrum && !in.spectrum->empty()) {   // a mean spectrum in dB (good enough for comparing lines)
+        if (in.spectrumFrames > 0) t.frames += in.spectrumFrames;
         if (t.spec.size() != in.spectrum->size()) t.spec = *in.spectrum;
-        else for (size_t k = 0; k < t.spec.size(); k++) t.spec[k] += ((*in.spectrum)[k] - t.spec[k]) / (float)std::min(t.n, 8);
+        else if (in.spectrumFrames != 0) for (size_t k = 0; k < t.spec.size(); k++) t.spec[k] += ((*in.spectrum)[k] - t.spec[k]) / (float)std::min(t.n, 8);
     }
 }
 
@@ -555,7 +556,7 @@ bool AutoGainController::tickOnce(const AgInput& in, AgCommand& out) {
     for (int k = ti_ - 1; k >= 0; k--) {
         const AgTrial& p = trials_[(size_t)k];
         if (!p.done || p.pol != t.pol || p.plan.totalDb >= t.plan.totalDb - 0.5 || p.spec.size() != t.spec.size() || p.spec.empty()) continue;
-        const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb);
+        const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb, p.frames, t.frames);
         if (r.valid && r.overload && p.headroomMin > 1 && (!radio_.stepsUncertain || radio_.calibrated() || unitLearned_)) { t.imd = true; imdSeen_ = imdSeen_ || r.spurs > 0; compSeen_ = compSeen_ || r.compressed; }
         break;
     }
@@ -615,7 +616,7 @@ bool AutoGainController::tickSafe(const AgInput& in, AgCommand& out) {
     if (ti_ > 0) {
         const AgTrial& p = trials_[(size_t)ti_ - 1];
         if (!p.spec.empty() && p.spec.size() == t.spec.size() && t.plan.totalDb > p.plan.totalDb + 0.5) {
-            const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb);
+            const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb, p.frames, t.frames);
             if (r.valid && r.overload && p.headroomMin > 1 && (!radio_.stepsUncertain || radio_.calibrated() || unitLearned_)) { t.imd = true; imdSeen_ = imdSeen_ || r.spurs > 0; compSeen_ = compSeen_ || r.compressed; }
         }
     }
@@ -930,7 +931,7 @@ void AutoGainController::beginBracket(const AgInput& in) {
         if (snapped > last + 0.4) { queue_.push_back({snapped, pol}); last = snapped; }
     }
     if (queue_.size() < 3) { queue_.clear(); return; }   // too coarse a radio to bracket: the loop does its normal work
-    br_ = 1; brExtra_ = priorMode ? 4 : 0;   // a prior: the search stays within a few dB of it (the climb goes on from there)
+    br_ = 1; brSuspect_ = -1; brExtra_ = priorMode ? 4 : 0;   // a prior: the search stays within a few dB of it (the climb goes on from there)
     phase_ = Phase::Sweeping;
     logEvent(in.now, cur_.totalDb, cur_.totalDb, fmt("quick search: %.0f gains around %.0f dB", (double)queue_.size(), star) + (retuneWhy_.empty() ? std::string() : " (" + retuneWhy_ + ")"));
     retuneWhy_.clear();
@@ -948,13 +949,22 @@ bool AutoGainController::tickBracket(const AgInput& in, AgCommand& out) {
         const bool bad = in.adc.clipFraction > clipLimitNow() * 3 || in.adc.headroomDb < 0.1;
         if (now - brFrom_ < set_.bracketSec && !bad) return false;
         t.done = true;
-        for (int k = ti_ - 1; k >= 0; k--) {   // intermodulation: against the step below (a product rises about 3 dB per dB)
+        bool compared = false, products = false, squeezed = false;
+        for (int k = ti_ - 1; k >= 0; k--) {   // intermodulation: against the step below (a product rises about 3 dB per dB). One or two transforms a gain: without their number
+            // the bins of a band full of FM stations, which jump with the modulation, passed for products and ended the search far too low (#723)
             const AgTrial& p = trials_[(size_t)k];
             if (!p.done || p.pol != t.pol || p.plan.totalDb >= t.plan.totalDb - 0.5 || p.spec.size() != t.spec.size() || p.spec.empty()) continue;
-            const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb);
-            if (r.valid && r.overload && p.headroomMin > 1 && (!radio_.stepsUncertain || radio_.calibrated() || unitLearned_)) { t.imd = true; imdSeen_ = imdSeen_ || r.spurs > 0; compSeen_ = compSeen_ || r.compressed; }
+            const ImdReport r = imdCompare(p.spec, t.spec, t.plan.totalDb - p.plan.totalDb, p.frames, t.frames);
+            compared = r.valid;
+            if (r.valid && r.overload && p.headroomMin > 1 && (!radio_.stepsUncertain || radio_.calibrated() || unitLearned_)) { t.imd = true; products = r.spurs > 0; squeezed = r.compressed; }
             break;
         }
+        // Two or three transforms of a crowded band can look like products by chance, and one such verdict at the bottom of the search left a weak station
+        // at the lowest gain. With this much headroom the next gain is tried before it counts: real products rise about 3 dB per dB, so it has them too
+        if (brSuspect_ >= 0 && (t.imd || !compared)) { trials_[(size_t)brSuspect_].imd = true; imdSeen_ = imdSeen_ || !compared; brSuspect_ = -1; }
+        else if (brSuspect_ >= 0) brSuspect_ = -1;
+        else if (t.imd && t.headroomMin > 10 && t.clipMax <= clipLimitNow() && !queue_.empty() && queue_.front().first > t.plan.totalDb && queue_.front().first < t.plan.totalDb + 6.0) { t.imd = false; brSuspect_ = ti_; }
+        if (t.imd) { imdSeen_ = imdSeen_ || products; compSeen_ = compSeen_ || squeezed; }
         if (t.clipMax > clipLimitNow() || t.imd || t.headroomMin < 0.5) {   // the gains above it are worse still
             queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const std::pair<double, Policy>& q) { return q.first >= t.plan.totalDb - 0.01; }), queue_.end());
             if (t.clipMax > clipLimitNow()) { met_.overloads++; }

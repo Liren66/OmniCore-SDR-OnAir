@@ -41,8 +41,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 37; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.mode = std::max(0, std::min(dect2::kPskModes - 1, (int)plat::prefs().getI("pskMode", 0)));
     S.autoOn = plat::prefs().getI("pskAuto", 1) != 0;
     S.thrDb = (float)plat::prefs().getD("pskThreshold", 5);
@@ -73,7 +73,7 @@ void richText(const std::string& text, float maxX) {
         }
         newLine = false;
         if (dect2::cw::isCallsign(w)) ImGui::TextColored(kCallCol, "%s", w.c_str());
-        else ImGui::TextUnformatted(w.c_str());
+        else ImGui::TextUnformatted(tr(w.c_str()));
         x += ww;
         first = false;
         i = e;
@@ -83,7 +83,7 @@ void richText(const std::string& text, float maxX) {
 
 void presets(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     int n = 0;
     const dect2::PskPreset* p = dect2::pskPresets(n);
     for (int i = 0; i < n; i++) {
@@ -92,11 +92,11 @@ void presets(App& a) {
         char b[40]; snprintf(b, sizeof b, "%s##pskp%d", p[i].name, i);
         if (ImGui::Button(b)) tuneFreq(a, p[i].mhz);
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("PSK31 dial frequency %.3f MHz (upper sideband); the signals sit 100 Hz to 3.9 kHz above it", p[i].mhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("PSK31 dial frequency %.3f MHz (upper sideband); the signals sit 100 Hz to 3.9 kHz above it"), p[i].mhz);
         flowNext(4 * gUi);
     }
     ImGui::TextDisabled("|"); flowNext(8 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Mode"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Mode")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(100 * gUi);
     if (ImGui::BeginCombo("##pskmode", S.autoOn ? tr("Auto") : dect2::pskModeName(S.mode))) {
         if (ImGui::Selectable(tr("Auto"), S.autoOn)) { S.autoOn = true; plat::prefs().setI("pskAuto", 1); }
@@ -113,14 +113,14 @@ void presets(App& a) {
         else ImGui::TextDisabled("%s", tr("Auto: listening..."));
     }
     flowNext(8 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Threshold"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Threshold")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::SliderFloat("##pskthr", &S.thrDb, 4, 20, "%.0f dB")) plat::prefs().setD("pskThreshold", S.thrDb);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far over the noise floor a signal must be to get a decoder");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How far over the noise floor a signal must be to get a decoder"));
     flowNext(8 * gUi);
     listenControls(a, S.listen, "pskListen", "psk", "Play the sideband (dial + 200 Hz to 3.8 kHz) on the sound card; decoding is the same either way");
     flowNext(8 * gUi);
-    if (ImGui::Button("Clear##psk")) a.engine.psk().clearSignals();
+    if (ImGui::Button(tr("Clear##psk"))) a.engine.psk().clearSignals();
     flowEnd();
 }
 
@@ -174,7 +174,7 @@ void waterfall(App& a, float h) {
     ImGui::InvisibleButton("##pskwf", ImVec2(w, h));
     if (on && ImGui::IsItemHovered()) {
         const double hz = lo + (ImGui::GetIO().MousePos.x - l) / std::max(1.f, r - l) * (hi - lo);
-        ImGui::SetTooltip("%.0f Hz (%.3f kHz): click to decode this signal", hz, absKhz(a, hz));
+        ImGui::SetTooltip(tr("%.0f Hz (%.3f kHz): click to decode this signal"), hz, absKhz(a, hz));
         if (ImGui::IsItemClicked()) a.engine.psk().setFocusHz(hz);
     }
 }
@@ -183,7 +183,7 @@ void signalTable(App& a, float h) {
     const dect2::PskTelemetry& t = a.rx.psk;
     if (!ImGui::BeginTable("##psksig", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("AFC"); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("AFC"); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& s : t.signals) {
         ImGui::TableNextRow();
@@ -208,7 +208,7 @@ void signalTable(App& a, float h) {
 void focusView(App& a) {
     const dect2::PskTelemetry& t = a.rx.psk;
     const dect2::PskSignal* f = dect2::pskFocus(t);
-    if (!f) { ImGui::TextDisabled("click a signal on the waterfall or in the table to read it here"); return; }
+    if (!f) { ImGui::TextDisabled(tr("click a signal on the waterfall or in the table to read it here")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(f->dcd ? pal::okGreen() : pal::grey(0.8f), "%.0f Hz  %.3f kHz", f->offsetHz, absKhz(a, f->offsetHz));
     ImGui::SameLine(0, 14 * gUi); ImGui::Text("SNR %.0f dB", f->snrDb);
@@ -221,7 +221,7 @@ void focusView(App& a) {
     if (logW > 0) {   // the chat log of the focused signal: one row per line
         if (ImGui::BeginTable("##psklog", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersOuter, ImVec2(logW, 0))) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Line"), ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableHeadersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& l : f->lines) {
@@ -281,7 +281,7 @@ void tab(App& a) {
 void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     if (!ImGui::BeginTable("##pskl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthStretch);
     int n = 0;
     for (const auto& s : a.rx.psk.signals)
         for (const auto& c : s.calls) {
@@ -294,16 +294,16 @@ void list(App& a) {
             ImGui::TableNextColumn(); ImGui::TextDisabled("%.0f", s.offsetHz);
         }
     ImGui::EndTable();
-    if (n == 0) ImGui::TextDisabled("no callsigns yet");
+    if (n == 0) ImGui::TextDisabled(tr("no callsigns yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::PskTelemetry& t = a.rx.psk;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", dect2::pskSummary(t).c_str());
-    kv("window", "dial + %.0f .. %.0f Hz, noise floor %.1f dB/bin", t.loHz, t.hiHz, t.floorDb);
-    kv("characters", "%llu decoded, %llu codes not in the table", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv("window", N_("dial + %.0f .. %.0f Hz, noise floor %.1f dB/bin"), t.loHz, t.hiHz, t.floorDb);
+    kv("characters", N_("%llu decoded, %llu codes not in the table"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv("signal time", "%.1f s", t.timeSec);
 }
@@ -318,7 +318,7 @@ void status(App& a) {
     lamp("Text", !on ? 0 : a.rx.psk.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::pskSummary(a.rx.psk).c_str()); ImGui::PopFont();
 }
 

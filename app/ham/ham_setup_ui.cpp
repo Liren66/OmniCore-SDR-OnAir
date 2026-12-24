@@ -73,7 +73,7 @@ void hamSetupWizard(App& a, char* call, size_t callN, char* grid, size_t gridN, 
         if (grid[0] && !gOk) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s", tr("A grid is 2 letters, 2 digits and optionally 2 letters (KO24 / KO24pq)."));
         if (cOk) {
             const ham::DxccHit h = o.dxcc.lookup(call);
-            if (h.e) ImGui::TextDisabled("%s: %s, CQ %d, ITU %d", tr("Callsign of"), h.e->name.c_str(), h.cqz, h.ituz);
+            if (h.e) ImGui::TextDisabled(tr("%s: %s, CQ %d, ITU %d"), tr("Callsign of"), h.e->name.c_str(), h.cqz, h.ituz);
         }
         canNext = cOk && gOk;
         break;

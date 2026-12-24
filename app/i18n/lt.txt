@@ -5153,8 +5153,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	Impulsų porų kol kas nėra. Nustatykite DME bakeno atsakymo dažnį prie oro uosto arba oro koridoriuje; bakenui paprastai reikia matomumo, o kanalų lentelė Žinomų dažnių sąraše padeda.
 TACAN radial	TACAN radialas
 Voice codec loaded	Balso kodekas įkeltas
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2 papildinys. Šifruoti skambučiai rodomi kaip ENC ir nedekoduojami.
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	AMBE+2 per jūsų įdiegtą mbelib. Šifruoti skambučiai nedekoduojami.
 Trunked system	Sekama sistema
 Adjacent site	Gretimas centras
 rest channel	poilsio kanalas
@@ -6447,7 +6445,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	Raktas (hex)
 Reveal##keyform	Rodyti##keyform
 Use this key for calls with (optional)	Naudoti šį raktą skambučiams su (neprivaloma)
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	Palikite tuščią, kad tiktų bet kuris. Skambutis su raktų ID naudoja tik raktus su tuo ID.
 Key id##k	Raktų ID##k
 Algorithm id (e.g. 0x84)##k	Algoritmo ID (pvz., 0x84)##k
 Talkgroup##k	Pokalbių grupė##k

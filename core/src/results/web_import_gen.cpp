@@ -291,6 +291,7 @@ void rd(const JN& j, dect2::drm::SdcCa& v, int);
 void rd(const JN& j, dect2::drm::SdcPacketFec& v, int);
 void rd(const JN& j, dect2::drm::SdcOther& v, int);
 void rd(const JN& j, dect2::drm::SdcExtra& v, int);
+void rd(const JN& j, dect2::DrmDataApps& v, int);
 void rd(const JN& j, dect2::DrmService& v, int);
 void rd(const JN& j, dect2::DrmAltFreq& v, int);
 void rd(const JN& j, dect2::DrmTelemetry& v, int);
@@ -1357,6 +1358,11 @@ void rd(const JN& j, dect2::AtvTelemetry& v, int) {
     if ((x = j.get("ttx"))) rd(*x, v.ttx, 0);
     if ((x = j.get("wssText"))) rd(*x, v.wssText, 0);
     if ((x = j.get("captions"))) rd(*x, v.captions, 0);
+    if ((x = j.get("station"))) rd(*x, v.station, 0);
+    if ((x = j.get("vps"))) rd(*x, v.vps, 0);
+    if ((x = j.get("timecode"))) rd(*x, v.timecode, 0);
+    if ((x = j.get("flags"))) rd(*x, v.flags, 0);
+    if ((x = j.get("xds"))) rd(*x, v.xds, 0);
     if ((x = j.get("ghostFound"))) rd(*x, v.ghostFound, 0);
     if ((x = j.get("ghostDelayUs"))) rd(*x, v.ghostDelayUs, 0);
     if ((x = j.get("ghostDb"))) rd(*x, v.ghostDb, 0);
@@ -1640,6 +1646,15 @@ void rd(const JN& j, dect2::drm::SdcExtra& v, int) {
     if ((x = j.get("packetFec"))) rd(*x, v.packetFec, 0);
     if ((x = j.get("others"))) rd(*x, v.others, 0);
 }
+void rd(const JN& j, dect2::DrmDataApps& v, int) {
+    if (j.k != JN::Obj) return;
+    const JN* x;
+    if ((x = j.get("epg"))) rd(*x, v.epg, 0);
+    if ((x = j.get("slides"))) rd(*x, v.slides, 0);
+    if ((x = j.get("journaline"))) rd(*x, v.journaline, 0);
+    if ((x = j.get("website"))) rd(*x, v.website, 0);
+    if ((x = j.get("tpeg"))) rd(*x, v.tpeg, 0);
+}
 void rd(const JN& j, dect2::DrmService& v, int) {
     if (j.k != JN::Obj) return;
     const JN* x;
@@ -1715,6 +1730,7 @@ void rd(const JN& j, dect2::DrmTelemetry& v, int) {
     if ((x = j.get("identity"))) rd(*x, v.identity, 0);
     if ((x = j.get("reconfiguration"))) rd(*x, v.reconfiguration, 0);
     if ((x = j.get("hierarchicalUnsupported"))) rd(*x, v.hierarchicalUnsupported, 0);
+    if ((x = j.get("announcedApps"))) rd(*x, v.announcedApps, 0);
     if ((x = j.get("services"))) rd(*x, v.services, 0);
     if ((x = j.get("serviceAudioSelected"))) rd(*x, v.serviceAudioSelected, 0);
     if ((x = j.get("timeValid"))) rd(*x, v.timeValid, 0);
@@ -3817,6 +3833,7 @@ void rd(const JN& j, dect2::CdrServiceInfo& v, int) {
     if ((x = j.get("text"))) rd(*x, v.text, 0);
     if ((x = j.get("subOk"))) rd(*x, v.subOk, 0);
     if ((x = j.get("subBad"))) rd(*x, v.subBad, 0);
+    if ((x = j.get("invalidSubBytes"))) rd(*x, v.invalidSubBytes, 0);
 }
 void rd(const JN& j, dect2::CdrTelemetry& v, int) {
     if (j.k != JN::Obj) return;
@@ -6513,8 +6530,14 @@ void rd(const JN& j, dect2::MacTelemetry& v, int) {
     if ((x = j.get("soundPresent"))) rd(*x, v.soundPresent, 0);
     if ((x = j.get("soundMode"))) rd(*x, v.soundMode, 0);
     if ((x = j.get("soundLevelDb"))) rd(*x, v.soundLevelDb, 0);
+    if ((x = j.get("soundStereo"))) rd(*x, v.soundStereo, 0);
     if ((x = j.get("soundPackets"))) rd(*x, v.soundPackets, 0);
     if ((x = j.get("soundErrors"))) rd(*x, v.soundErrors, 0);
+    if ((x = j.get("soundCorrected"))) rd(*x, v.soundCorrected, 0);
+    if ((x = j.get("ttxPackets"))) rd(*x, v.ttxPackets, 0);
+    if ((x = j.get("ttx"))) rd(*x, v.ttx, 0);
+    if ((x = j.get("clockUtc"))) rd(*x, v.clockUtc, 0);
+    if ((x = j.get("clockOffsetHours"))) rd(*x, v.clockOffsetHours, 0);
     if ((x = j.get("lineWave"))) rd(*x, v.lineWave, 0);
     if ((x = j.get("eye"))) rd(*x, v.eye, 0);
 }

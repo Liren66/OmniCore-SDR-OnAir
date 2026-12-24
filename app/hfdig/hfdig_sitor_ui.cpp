@@ -41,17 +41,17 @@ void feedHistory(const App& a) {
 
 void tab(App& a) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("SITOR-B (CCIR 476, ITU-R M.476): 100 baud FSK with 170 Hz shift, every character sent twice. The tones, their polarity and the "
-                        "character phase are found automatically. Receive only.");
+    ImGui::TextDisabled(tr("SITOR-B (CCIR 476, ITU-R M.476): 100 baud FSK with 170 Hz shift, every character sent twice. The tones, their polarity and the "
+                        "character phase are found automatically. Receive only."));
     ImGui::TextDisabled("%s", tr("SITOR-A / AMTOR (ARQ) links are monitored too: both stations, repeats dropped. Tested on simulated signals."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::SitorTelemetry& t = a.rx.sitor;
     auto row = [](const char* k, const char* v) {
-        ImGui::TextDisabled("%s", k);
+        ImGui::TextDisabled("%s", tr(k));
         kvColumn(130 * gUi);
-        ImGui::TextUnformatted(v);
+        ImGui::TextUnformatted(tr(v));
     };
     char b[160];
     row("state", t.state == 2 ? "locked" : t.state == 1 ? "FSK found, not locked" : "no FSK signal");
@@ -60,7 +60,7 @@ void tab(App& a) {
     snprintf(b, sizeof b, "%.1f dB", static_cast<double>(t.snrDb));
     row("SNR", b);
     snprintf(b, sizeof b, "%llu good, %llu bad code words", static_cast<unsigned long long>(t.blocksOk), static_cast<unsigned long long>(t.blocksBad));
-    row("words", b);
+    row(N_("words"), b);
     if (t.arqLocked || !t.arqText.empty()) {
         snprintf(b, sizeof b, "%s, %llu blocks, %llu repeats, %llu mutilated", t.arqLocked ? tr("locked") : tr("lost"), static_cast<unsigned long long>(t.arqNew),
                  static_cast<unsigned long long>(t.arqRepeats), static_cast<unsigned long long>(t.arqBad));
@@ -93,14 +93,14 @@ void list(App& a) {
     const std::string& l = a.rx.sitor.arqLog;
     if (l.empty()) { ImGui::TextDisabled("%s", tr("no SITOR-A link heard yet")); return; }
     ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(l.c_str());
+    ImGui::TextUnformatted(tr(l.c_str()));
     ImGui::PopTextWrapPos();
 }
 void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::sitorSummary(a.rx.sitor).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

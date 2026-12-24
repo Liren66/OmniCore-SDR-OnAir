@@ -28,6 +28,8 @@ struct Label {
     std::string text;      // the name
     std::string detail;    // shown when there is room (and in the tooltip): services of a mux, the radio text of a station ...
     std::string mode;      // the mode a click opens ("" = only tune); a Memory / Scanner mode key
+    uint64_t id = 0;       // Memories: the bookmark (its mode, settings and frequency open on a click)
+    uint32_t colour = 0;   // 0xRRGGBB the user gave the bookmark; 0: the colour of its source
     double bwMhz = 0;      // the nominal bandwidth around mhz (0 = not known): a name whose band is in view stays, a bar shows the band
     bool allocation = false;   // a broad allocation (a whole band): its extent keeps the name while any of it is in view, but it gets no bandwidth bar
     int src = Band;

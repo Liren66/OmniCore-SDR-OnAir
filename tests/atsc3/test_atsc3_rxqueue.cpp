@@ -40,6 +40,17 @@ int main() {
     std::vector<cf32> buf;
     double fed = 0;
     const auto t0 = std::chrono::steady_clock::now();
+    // where the queue dropped signal: an overflow takes the oldest blocks of the queue until it is a quarter full with the new one in it
+    std::vector<std::pair<double, double>> gaps;
+    auto feed = [&](const cf32* p, size_t n, double before) {
+        const double had = rx.droppedSeconds();
+        rx.feed(p, n);
+        const double lost = rx.droppedSeconds() - had;
+        if (lost <= 0) return;
+        const size_t keep = (size_t)(rate / 4) / chunk * chunk;   // whole blocks, the new one included
+        const double end = before + ((double)n - (double)keep) / rate;
+        gaps.push_back({end - lost, end});
+    };
     double ahead = 0;   // signal seconds fed ahead of the wall clock (the stalls)
     auto feedPaced = [&](double secs) {
         const size_t total = (size_t)(secs * rate);
@@ -49,14 +60,14 @@ int main() {
             synth->generate(buf.data(), n);
             fed += (double)n / rate;
             std::this_thread::sleep_until(t0 + std::chrono::duration<double>(fed - ahead));
-            rx.feed(buf.data(), n);
+            feed(buf.data(), n, fed - (double)n / rate);
         }
     };
     auto feedStall = [&](double secs) {
         // generated first, then handed over at once: the receiver sees what a decoder that stopped for `secs` would see
         std::vector<cf32> all((size_t)(secs * rate));
         synth->generate(all.data(), all.size());
-        for (size_t off = 0; off < all.size(); off += chunk) rx.feed(all.data() + off, std::min(chunk, all.size() - off));
+        for (size_t off = 0; off < all.size(); off += chunk) feed(all.data() + off, std::min(chunk, all.size() - off), fed + (double)off / rate);
         fed += secs;
         ahead += secs;
     };
@@ -92,9 +103,18 @@ int main() {
     CHECK(t.droppedSec < 0.5 * fed, "most of the signal is kept");
     CHECK(t.framesFailed == 0, "no frame cut by a gap is decoded");
     CHECK(t.bbBad == 0, "every baseband packet is good");
-    // every overflow (0.75 s dropped) cuts one frame: 6 of them in the stalls alone, 8 on the Windows runners
-    const long gaps = std::max(6L, std::lround(t.droppedSec / 0.75));
-    CHECK(t.frames >= (long)(kept / frameSec) - gaps, "the frames after each gap are found");
+    // every frame that is whole between two gaps is found; a frame a gap touches (give or take a block) is not counted. Nor are the ones that start in the
+    // first quarter of a second: the first search takes the strongest bootstrap in it, which can be the second or third
+    // (so the up to three frames of that time that are found are a tolerance of this check)
+    const double slack = 2.0 * (double)chunk / rate;
+    long whole = 0;
+    for (long k = (long)std::ceil(0.25 / frameSec); (double)(k + 1) * frameSec + slack <= fed; k++) {
+        bool cut = false;
+        for (const auto& g : gaps) cut |= (double)(k + 1) * frameSec + slack > g.first && (double)k * frameSec - slack < g.second;
+        whole += !cut;
+    }
+    printf("  %zu gaps, %ld whole frames between them\n", gaps.size(), whole);
+    CHECK(t.frames >= whole, "the frames after each gap are found");
     CHECK(ts1end - ts1 > 100000 && ts2end - ts2 > 100000, "the transport stream carries on after each stall");
     CHECK(opened && video >= (long)((kept - 6.0) * 25), "video frames");
     printf("atsc3 rx queue: %s\n", fails ? "FAILED" : "ok");

@@ -5142,8 +5142,6 @@ Drones above 120 m, within 5 km of an airport, or near a manned aircraft heard o
 No pulse pairs yet. Tune to the reply frequency of a DME beacon near an airport or on an airway; a beacon usually needs a line of sight, and the channel table in the Known frequencies list helps.	パルスペアはまだありません。空港近くまたは航空路上の DME ビーコンの応答周波数に合わせてください。ビーコンは通常見通しが必要です。既知の周波数リストのチャンネル表が役立ちます。
 TACAN radial	TACAN ラジアル
 Voice codec loaded	音声コーデック読み込み済み
-AMBE+2 plug-in. Encrypted calls are shown as ENC and not decoded.	AMBE+2 プラグイン。暗号化された通話は ENC と表示され、デコードしません。
-AMBE+2 through the mbelib you installed. Encrypted calls are not decoded.	インストールした mbelib による AMBE+2。暗号化された通話はデコードしません。
 Trunked system	トランキングシステム
 Adjacent site	隣接サイト
 rest channel	待機チャンネル
@@ -6436,7 +6434,6 @@ Hytera privacy is not an ETSI standard: the method follows the open-source DSD-F
 Key (hex)	鍵 (16 進)
 Reveal##keyform	表示##keyform
 Use this key for calls with (optional)	この鍵を使う通話（任意）
-Leave blank to match any. A call that carries a key id uses only the keys with that id.	空欄にすると、すべての通話に一致します。鍵 ID を含む通話は、その ID の鍵のみを使います。
 Key id##k	鍵 ID##k
 Algorithm id (e.g. 0x84)##k	アルゴリズム ID (例: 0x84)##k
 Talkgroup##k	トークグループ##k

@@ -52,11 +52,11 @@ bool LockoutBook::isLocked(int64_t f, double now) const {
     return it != rec_.end() && it->second.kind != LockKind::None && now < it->second.lockedUntil;
 }
 
-bool LockoutBook::isLockedNear(int64_t f, double tolHz, double now) const {
-    if (isLocked(f, now)) return true;
+bool LockoutBook::isLockedNear(int64_t f, double tolHz, double now, bool byUserOnly) const {
+    if (!byUserOnly && isLocked(f, now)) return true;
     const int64_t tol = (int64_t)std::llround(std::max(0.0, tolHz));
     for (auto it = rec_.lower_bound(f - tol); it != rec_.end() && it->first <= f + tol; ++it)
-        if (it->second.kind != LockKind::None && now < it->second.lockedUntil) return true;
+        if (it->second.kind != LockKind::None && !(byUserOnly && it->second.kind == LockKind::Auto) && now < it->second.lockedUntil) return true;
     return false;
 }
 

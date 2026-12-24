@@ -13,6 +13,7 @@
 #include "dect2/dab/dab_proto.h"
 #include "dect2/dab/dab_fm_ann.h"
 #include "dect2/dsp/resampler.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/channels/channel_find.h"
 #include "dect2/common/diag.h"
 #include <algorithm>
@@ -42,19 +43,77 @@ std::string labelText(int charset, const uint8_t* d, int n) {
     return text::clean(text::dabCharset(charset, d, (size_t)n));
 }
 
-// max*(a, b) = log(e^a + e^b): the larger plus a correction from a table (1/8 steps up to 8, then nothing). DECT2_DAB_MAXLOG=1: the larger only
-// (the table and the switch are built once at start-up: a function-local static costs a guard check in every call, 20 calls a cell)
-struct MaxStarTab {
-    float v[65];
-    bool maxLog;
-    MaxStarTab() { for (int i = 0; i <= 64; i++) v[i] = (float)std::log1p(std::exp(-(i + 0.5) / 8.0)); v[64] = 0; maxLog = std::getenv("DECT2_DAB_MAXLOG") != nullptr; }
-};
-const MaxStarTab gMaxStar;
-inline float maxStar(float a, float b) {
-    const float m = a > b ? a : b, d = std::fabs(a - b);
-    if (gMaxStar.maxLog || !(d < 8.f)) return m;
-    return m + gMaxStar.v[(int)(d * 8.f)];
+// max*(a, b) = log(e^a + e^b): the larger plus the correction log(1 + e^-d), d = |a - b|, as a polynomial up to d = 8 (within 0.002), then nothing.
+// DECT2_DAB_MAXLOG=1: the larger only
+const float gMaxStar = std::getenv("DECT2_DAB_MAXLOG") != nullptr ? 0.f : 1.f;
+DECT2_SIMD_BODY float maxStarFix(float d, float on) {
+    const float t = 1.f - d * 0.125f, u = t > 0.f ? t : 0.f;
+    return on * u * (0.01420616f + u * (-0.16666494f + u * (1.06088724f + u * (-2.35243179f + u * 2.13873675f))));
 }
+DECT2_SIMD_BODY float maxStar(float a, float b, float on) { return (a > b ? a : b) + maxStarFix(std::fabs(a - b), on); }
+
+// The loops over the carriers of a symbol in channelSoft(), on the floats of the complex values (I Q in turn) and without library calls: they
+// were a quarter of the receiver's time.
+constexpr float kR2 = 0.70710678f;
+// decides each cell of y with the estimate 2 ha - hp and turns it back by the decision: e is the channel as this symbol saw it
+DECT2_SIMD_BODY void decideBody(const float* ha, const float* hp, const float* y, int n, bool diag, float* e) {
+    for (int k = 0; k < n; k++) {
+        const float hr = 2.f * ha[2 * k] - hp[2 * k], hi = 2.f * ha[2 * k + 1] - hp[2 * k + 1], yr = y[2 * k], yi = y[2 * k + 1];
+        const float zr = hr * yr + hi * yi, zi = hr * yi - hi * yr;
+        const float a = diag ? kR2 : 1.f, sr = zr >= 0 ? a : -a, si = zi >= 0 ? a : -a;
+        const bool real = std::fabs(zr) >= std::fabs(zi);
+        const float dr = diag || real ? sr : 0.f, di = diag || !real ? si : 0.f;
+        e[2 * k] = yr * dr + yi * di;
+        e[2 * k + 1] = yi * dr - yr * di;
+    }
+}
+DECT2_AVX2_DISPATCH(void, decide, (const float* ha, const float* hp, const float* y, int n, bool diag, float* e), (ha, hp, y, n, diag, e))
+// the sums of |a - b|^2 and |b|^2 over n floats, n a multiple of 8
+DECT2_SIMD_BODY void distBody(const float* a, const float* b, int n, double* diff, double* power) {
+    Vec8f d = {}, q = {}, x, y;
+    for (int k = 0; k + 8 <= n; k += 8) { DECT2_VEC_LOAD(x, a + k); DECT2_VEC_LOAD(y, b + k); x -= y; d += x * x; q += y * y; }
+    *diff = *power = 0;
+    for (int l = 0; l < 8; l++) { *diff += d[l]; *power += q[l]; }
+}
+DECT2_AVX2_DISPATCH(void, dist, (const float* a, const float* b, int n, double* diff, double* power), (a, b, n, diff, power))
+// The soft bits of the step from y0 to y1 (channels ha, hb): the log of the likelihood of d = (dr + j di) / sqrt 2, summed over the four s_{l-1}
+// (log-MAP with the Jacobian correction). l0 > 0: the real part negative, bit 1; l1 the same for the imaginary part.
+DECT2_SIMD_BODY void softStepBody(const float* ha, const float* y0, const float* hb, const float* y1, int n, float g, bool diag, float on, float* l0, float* l1) {
+    // max*(w, -w) = |w| + the correction for 2 |w|, and s_{l-1} on the axes (diag) or between them
+    auto M = [&](float ar, float ai, float br, float bi) {
+        const float wr = g * (ar + br), wi = g * (ai + bi);
+        const float a = std::fabs(diag ? wr : (wr + wi) * kR2), b = std::fabs(diag ? wi : (wr - wi) * kR2);
+        return maxStar(a + maxStarFix(2.f * a, on), b + maxStarFix(2.f * b, on), on);
+    };
+    for (int k = 0; k < n; k++) {
+        const float ar = ha[2 * k] * y0[2 * k] + ha[2 * k + 1] * y0[2 * k + 1], ai = ha[2 * k] * y0[2 * k + 1] - ha[2 * k + 1] * y0[2 * k];
+        const float br = (hb[2 * k] * y1[2 * k] + hb[2 * k + 1] * y1[2 * k + 1]) * kR2, bi = (hb[2 * k] * y1[2 * k + 1] - hb[2 * k + 1] * y1[2 * k]) * kR2;
+        const float mpp = M(ar, ai, br + bi, bi - br), mpm = M(ar, ai, br - bi, bi + br), mmp = M(ar, ai, bi - br, -bi - br), mmm = M(ar, ai, -br - bi, br - bi);
+        l0[k] = maxStar(mmp, mmm, on) - maxStar(mpp, mpm, on);
+        l1[k] = maxStar(mpm, mmm, on) - maxStar(mpp, mmp, on);
+    }
+}
+DECT2_AVX2_DISPATCH(void, softStep, (const float* ha, const float* y0, const float* hb, const float* y1, int n, float g, bool diag, float on, float* l0, float* l1),
+                    (ha, y0, hb, y1, n, g, diag, on, l0, l1))
+// the sum of |x| over n floats, n a multiple of 8
+DECT2_SIMD_BODY double absSumBody(const float* x, int n) {
+    float a[8] = {};
+    for (int k = 0; k + 8 <= n; k += 8) for (int l = 0; l < 8; l++) a[l] += std::fabs(x[k + l]);
+    double s = 0;
+    for (float v : a) s += v;
+    return s;
+}
+DECT2_AVX2_DISPATCH(double, absSum, (const float* x, int n), (x, n))
+// x times g to -127 .. 127, halves away from zero
+DECT2_SIMD_BODY void toSoft8Body(const float* x, int n, float g, int8_t* o) {
+    for (int k = 0; k < n; k++) {
+        const float v = x[k] * g, c = v > 127.f ? 127.f : v > -127.f ? v : -127.f;
+        const int t = (int)c;
+        const float r = c - (float)t;
+        o[k] = (int8_t)(t + (r >= 0.5f) - (r <= -0.5f));
+    }
+}
+DECT2_AVX2_DISPATCH(void, toSoft8, (const float* x, int n, float g, int8_t* o), (x, n, g, o))
 
 bool baselineMode() {
     static const bool b = [] {
@@ -482,7 +541,7 @@ struct DabReceiver::Impl {
         if (kept == 0 || kept > kTu / 4) return false;   // nothing stands out (no signal) or nothing is sparse (noise-like): plain differential
         hA.resize(kCarriers); hB.resize(kCarriers);
         cleanEstimate(e.data(), hA.data());
-        static const float r2 = 0.70710678f;
+        auto flt = [](const cf32* v) { return reinterpret_cast<const float*>(v); };
         std::vector<float> L((size_t)(kSymbols - 1) * 2 * kCarriers);
         double sum = 0, dH = 0, pH = 0;
         hP.assign(hA.begin(), hA.end());   // the estimate two symbols back (a straight line through the last two predicts the next)
@@ -491,36 +550,17 @@ struct DabReceiver::Impl {
             const cf32* y1 = &ys[(size_t)l * kCarriers];
             const bool diag = l & 1;   // the phase reference is on the axes, every DQPSK step turns by an odd multiple of 45 degrees
             // decide s_l with the estimate of the symbol before, then estimate the channel of this one
-            for (int n = 0; n < kCarriers; n++) {
-                const cf32 z = std::conj(2.f * hA[(size_t)n] - hP[(size_t)n]) * y1[n];
-                cf32 s;
-                if (diag) s = cf32(z.real() >= 0 ? r2 : -r2, z.imag() >= 0 ? r2 : -r2);
-                else if (std::fabs(z.real()) >= std::fabs(z.imag())) s = cf32(z.real() >= 0 ? 1.f : -1.f, 0.f);
-                else s = cf32(0.f, z.imag() >= 0 ? 1.f : -1.f);
-                e[(size_t)n] = y1[n] * std::conj(s);
-            }
+            decide(flt(hA.data()), flt(hP.data()), flt(y1), kCarriers, diag, reinterpret_cast<float*>(e.data()));
             cleanEstimate(e.data(), hB.data());
             // the noise of this symbol: what is left after the channel times the decided symbol (wrong decisions make it larger, not smaller)
-            double res = 0, pw = 0;
-            for (int n = 0; n < kCarriers; n++) { res += std::norm(e[(size_t)n] - hB[(size_t)n]); pw += std::norm(hB[(size_t)n]); }
+            double res, pw, step, was;
+            dist(flt(e.data()), flt(hB.data()), 2 * kCarriers, &res, &pw);
             const float g = (float)(2.0 * kCarriers / std::max(res, 1e-6 * pw + 1e-30));   // 2 / sigma^2
             float* o = &L[(size_t)(l - 1) * 2 * kCarriers];
-            for (int n = 0; n < kCarriers; n++) {
-                const cf32 A = std::conj(hA[(size_t)n]) * y0[n], B = std::conj(hB[(size_t)n]) * y1[n];
-                // log of the likelihood of d = (dr + j di) / sqrt 2, summed over the four s_{l-1} (log-MAP with the Jacobian correction)
-                auto M = [&](float dr, float di) {
-                    const float wr = g * (A.real() + (B.real() * dr + B.imag() * di) * r2), wi = g * (A.imag() + (B.imag() * dr - B.real() * di) * r2);
-                    if (diag) return maxStar(maxStar(wr, -wr), maxStar(wi, -wi));   // s_{l-1} on the axes
-                    const float a = (wr + wi) * r2, b = (wr - wi) * r2;
-                    return maxStar(maxStar(a, -a), maxStar(b, -b));
-                };
-                const float mpp = M(1, 1), mpm = M(1, -1), mmp = M(-1, 1), mmm = M(-1, -1);
-                const float l0 = maxStar(mmp, mmm) - maxStar(mpp, mpm);   // > 0: the real part negative, bit 1
-                const float l1 = maxStar(mpm, mmm) - maxStar(mpp, mmp);
-                o[n] = l0; o[kCarriers + n] = l1;
-                sum += std::fabs(l0) + std::fabs(l1);
-            }
-            for (int n = 0; n < kCarriers; n++) { dH += std::norm(hB[(size_t)n] - hA[(size_t)n]); pH += std::norm(hA[(size_t)n]); }
+            softStep(flt(hA.data()), flt(y0), flt(hB.data()), flt(y1), kCarriers, g, diag, gMaxStar, o, o + kCarriers);
+            sum += absSum(o, 2 * kCarriers);
+            dist(flt(hB.data()), flt(hA.data()), 2 * kCarriers, &step, &was);
+            dH += step; pH += was;
             hP.swap(hA);
             hA.swap(hB);
         }
@@ -531,11 +571,10 @@ struct DabReceiver::Impl {
         const double mean = sum / ((double)L.size()) + 1e-12;
         if (good) llrRef = llrRef > 0 ? 0.8 * llrRef + 0.2 * mean : mean;
         const float sc = (float)(40.0 / std::max(mean, llrRef));
-        auto q8 = [&](float v) { return (int8_t)std::max(-127.f, std::min(127.f, std::round(v * sc))); };
         for (int l = 1; l < kSymbols; l++) {
             const float* o = &L[(size_t)(l - 1) * 2 * kCarriers];
             int8_t* dst = l <= kFicSymbols ? &ficSoft[(size_t)(l - 1) * 2 * kCarriers] : &mscSoft[(size_t)(l - kFicSymbols - 1) * 2 * kCarriers];
-            for (int i = 0; i < 2 * kCarriers; i++) dst[i] = q8(o[i]);
+            toSoft8(o, 2 * kCarriers, sc, dst);
         }
         return true;
     }

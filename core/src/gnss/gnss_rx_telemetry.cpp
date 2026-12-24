@@ -197,7 +197,7 @@ void GnssReceiver::Impl::telSky(GnssTelemetry& t) {
 // What the search is doing, the signal level, the status line and the interference monitor
 void GnssReceiver::Impl::telSearchAndStatus(GnssTelemetry& t, double signalNow, const std::vector<const GnssTracker*>& order) {
     // search: the L1 one, or the BeiDou one on a tune of its own
-    t.searching = gpsActive || bdsActive || gloActive;
+    t.searching = gpsActive || bdsActive || b1cActive || gloActive;
     if (gpsActive) {
         t.searchSys = gpsAcq.currentPrn() > 0 ? l1caSystem(gpsAcq.currentPrn()) : GnssGps; t.searchPrn = gpsAcq.currentPrn();
         t.searchProgress = gpsAcq.progress(); t.searchRounds = gpsAcq.rounds();
@@ -212,6 +212,13 @@ void GnssReceiver::Impl::telSearchAndStatus(GnssTelemetry& t, double signalNow, 
         t.acqCorr = bdsAcq.lastCorr(); t.acqPeakIndex = bdsAcq.lastPeakIndex();
         t.searchCenterHz = (float)bdsAcq.windowCenterHz(); t.searchHalfHz = (float)bdsAcq.windowHalfHz(); t.searchMs = bdsAcq.blocksNow();
         t.searchStage = t.nTracked > 0 ? 0 : bdsPlan.stage;
+    } else if (b1cActive) {
+        t.searchSys = GnssBeidou; t.searchPrn = b1cAcq.currentPrn();
+        t.searchProgress = b1cAcq.progress(); t.searchRounds = b1cAcq.rounds();
+        t.acqSys = GnssBeidou; t.acqPrn = b1cAcq.lastPrn(); t.acqDopplerHz = (float)b1cAcq.lastDoppler(); t.acqPeakToNoise = b1cAcq.lastRatio();
+        t.acqCorr = b1cAcq.lastCorr(); t.acqPeakIndex = b1cAcq.lastPeakIndex();
+        t.searchCenterHz = (float)b1cAcq.windowCenterHz(); t.searchHalfHz = (float)b1cAcq.windowHalfHz(); t.searchMs = 10 * b1cAcq.blocksNow();
+        t.searchStage = t.nTracked > 0 ? 0 : b1cPlan.stage;
     } else if (gloActive) {
         int i = gloNext;
         for (int n = 0; n < kGloSlots && !gloSlotOn[i]; n++) i = (i + 1) % kGloSlots;

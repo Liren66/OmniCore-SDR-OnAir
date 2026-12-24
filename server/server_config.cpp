@@ -123,6 +123,12 @@ bool ConfigFile::flag(const std::string& key, bool def) const {
     return v == "1" || v == "true" || v == "yes" || v == "on";
 }
 
+std::vector<std::string> ConfigFile::keysFrom(const std::string& prefix) const {
+    std::vector<std::string> v;
+    for (const Line& l : lines_) if (l.kv && l.key.compare(0, prefix.size(), prefix) == 0) v.push_back(l.key);
+    return v;
+}
+
 void ConfigFile::set(const std::string& key, const std::string& value) {
     bool placed = false;
     for (size_t i = 0; i < lines_.size();) {

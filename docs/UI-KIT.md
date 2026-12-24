@@ -21,6 +21,19 @@ A small set of components on top of Dear ImGui (ImGui stays). One theme file, on
 | `statusBarBegin` / `statusBarEnd` | bottom bar, 1 px rule on top |
 | `tooltip(text, keyHint)` | hover text with a `[key]` hint |
 | `meter(frac, width)`, `labelValue` | level bar (ok, warn, error); dim label plus value |
+| `levelItem`, `levelBar`, `levelText` with a `LevelSpec` | the level bar with everything it can show (below) |
+
+## Levels
+Every level, SNR and S-meter bar is `kit/level.cpp`: a dark track cut into fine segments. It rises at once and falls slower, one bright segment holds the
+highest value for a second, the warning and error zones show faintly before they are reached, and the last segment stays red for two seconds after a clip.
+`LevelSpec` adds the noise's place on the scale (grey up to it, colour above), a set level (squelch, target), and a scale under the bar. The number stands
+beside the bar and is never smoothed. Ask `dialsOn()` first: the user may have chosen analogue dials. Progress bars stay `ImGui::ProgressBar`.
+
+## Movement
+`kit/anim.h`. What the mouse or a click moves is short (100 to 160 ms) and always ends: `slide` (a knob, a selection), `state` (a shape that changes),
+`colour` (a lamp, a selected fill), `controlCol` (hover and press), `fadeThisWindow` (a view that takes another's place). Dear ImGui's own buttons, lists,
+tabs, check marks and tree arrows use the same through the OnAir hooks in `third_party/imgui`. Nothing moves with Reduce motion or in `--shot` runs, and
+nothing at rest costs a frame (`tests/app/test_ui_motion.cpp`).
 
 ## Converting a file
 Run `tools/lint_ui.sh` for the count of raw calls per file, convert one file, run it again. Behaviour must stay identical.

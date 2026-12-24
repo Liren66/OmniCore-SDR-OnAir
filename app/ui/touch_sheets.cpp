@@ -25,7 +25,7 @@ double gStep = -1;   // Hz
 bool sheetHeader(const char* title) {
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-    ImGui::TextUnformatted(title);
+    ImGui::TextUnformatted(tr(title));
     ImGui::PopFont();
     const float w = ImGui::CalcTextSize(tr("Close")).x + ImGui::GetStyle().FramePadding.x * 2 + 8 * gUi;
     ImGui::SameLine(ImGui::GetContentRegionMax().x - w);

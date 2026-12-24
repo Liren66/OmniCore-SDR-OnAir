@@ -149,7 +149,7 @@ void devicesTab(ScadaView& v) {
             if (d.crcBad) n += std::to_string(d.crcBad) + " " + tr("CRC failed") + "  ";
             if (!d.lastIin.empty() && d.lastIin != "none") n += "IIN: " + d.lastIin;
             if (!d.points.empty()) n += "  " + std::to_string(d.points.size()) + " " + tr("points");
-            ImGui::TextUnformatted(n.c_str());
+            ImGui::TextUnformatted(tr(n.c_str()));
         }
         ImGui::EndTable();
     }

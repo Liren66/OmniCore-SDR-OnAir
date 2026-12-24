@@ -63,6 +63,7 @@
 #include "ui/icons.h"
 #include "ui/scale.h"
 #include "platform/platform.h"
+#include "state/mode_settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -334,11 +335,16 @@ struct App {
     float atvRasterAspect = 0.f;    // picture width / height; 0: 2:3 down, 4:3 across
     float atvRasterSyncPct = 6.f;   // the line sync pulse, % of the line
     float atvRasterBlackPct = 30.f; // black, % of the way from the sync tip to white
-    float atvRasterBfoHz = 0.f;     // USB, LSB, VSB: the carrier this far from the centre (-2000 .. 2000)
+    bool atvRasterFollow = true;    // AM, USB, LSB, VSB: the carrier is found and followed; false: it is at atvRasterBfoHz
+    float atvRasterBfoHz = 0.f;     // follow off: the carrier this far from the centre (-2000 .. 2000)
     float atvRasterInKhz = 0.f;     // the filter on the kept sideband, kHz; 0 the video bandwidth
     float atvRasterOppKhz = -1.f;   // the filter on the other sideband, kHz; < 0 by modulation
     float atvRasterDevKhz = 5.f;    // FM: peak deviation
+    int atvRasterSnd = 0;           // the sound carrier beside the picture: dect2::NbtvSoundRxMode (0 automatic, 1 off, 2 WFM, 3 AM)
+    float atvRasterSndKhz = 0.f;    // its place from the picture carrier; 0 automatic
+    float atvRasterSndBwKhz = 5.f, atvRasterSndDevKhz = 25.f;   // audio bandwidth; WFM: peak deviation
     bool atvManHSync = true, atvManVSync = true, atvManHalf = false;
+    int atvManColour = 0;           // any raster: 0 found by itself, 1 colour, -1 black and white
     int atvManPol = 0;              // 0 automatic, 1 as received, -1 inverted
     float atvManSyncLevel = -1.f;   // the slicer, % from the sync tips; < 0 automatic
     float atvManTrimPpm = 0.f;      // line length trim, ppm
@@ -798,7 +804,7 @@ void propagationWindow(App& a);                     // prop_ui.cpp: Analyse > Pr
 void menuAccelOpen(int menu, const char* popupId);  // ui2_shell.cpp: call just before BeginMenu: opens that top-level menu when its Alt+letter (menugroups::TopMenu) was pressed this frame (#596)
 void mapSendServerMenu(App& a, bool menuOpen);      // map_send.cpp: Tools > Server (opt-in public map); menuOpen false: only its pop-ups
 void antennaDesignerWindow(App& a);                 // antd_ui.cpp: Analyse > Antenna designer (a.antdOpen): templates, wires, SWR, pattern, optimiser
-void mapSendTick(App& a);                           // POST current decoded positions when opted in
+void mapSendTick(App& a, bool popups = true);       // POST current decoded positions when opted in; popups false: outside a drawn frame, its dialogs wait
 bool mapPauseForTransmit(App& a);                   // turn the map connection off before the radio is keyed; true if it was on
 void mapTransmitAbort(App& a);                      // the radio did not start: put the connection back if it was on
 void mapTransmitEnded();                            // the radio is quiet: the Server control works again; the next send skips what is already on screen
@@ -918,7 +924,7 @@ int subNav(const char* id, int& cur, std::initializer_list<const char*> names);
 void tabsWantRoom();        // a tab with a picture (the TV player) asks the receiver column for height: the list under the tabs shrinks
 bool tabsWantedRoom();      // asked in the last frame
 float tagAt(ImDrawList* dl, ImVec2 pos, const char* text, ImU32 bg, ImU32 fg = IM_COL32(225, 232, 240, 255));
-void gaugePill(float width, float frac, ImU32 fill, const char* text);
+void gaugePill(float width, float frac, ImU32 fill, const char* text, bool level = true);   // level false: a score or progress, no held peak
 void lamp(const char* label, int state /*0 grey 1 green 2 amber 3 red*/, int icon = -1);
 // Lost samples (Engine::sampleLoss()) for the "dropped" read-outs: "0", or where they went (callback gaps, ring overflow) and, when the
 // radio is under about 97% of its set rate, that rate. Red while that is happening or a loss is recent, amber after; the tooltip says
@@ -999,10 +1005,11 @@ void netRadioWindow(App& a);
 void synthGroupWindow(App& a);   // the "Group radios" window: define, save and watch synthetic wideband groups (synth_group_ui.cpp)   // the "Add network radio" window (toolbar_rig.cpp)
 void hamlibRigWindow(App& a);  // the "Add Hamlib rig" window (toolbar_rig.cpp)
 void applyBandwidth(App& a);
-namespace dect2 { struct NbtvFormat; struct NbtvRadioOpts; struct NbtvManual; }
+namespace dect2 { struct NbtvFormat; struct NbtvRadioOpts; struct NbtvManual; struct NbtvSoundRxOpts; }
 dect2::NbtvFormat atvRasterFormat(const App& a);     // any raster: the format, radio settings and manual settings the panel sets (atv/atv_ui.cpp)
 dect2::NbtvRadioOpts atvRasterOpts(const App& a);
 dect2::NbtvManual atvRasterManual(const App& a);
+dect2::NbtvSoundRxOpts atvRasterSound(const App& a);
 void atvFollowSynth(App& a);      // analog TV on the test signal: the receiver's modulation, line count and system E follow the signal's system (atv/atv_ui.cpp)
 double halowWantedRateHz();       // Wi-Fi HaLow (halow/halow_ui.cpp): the radio rate the chosen receive width needs (4 / 20 Msps for Auto, else the width's own)
 double halowWantedWidthMhz();     // and the widest channel it means, for the spectrum's channel marker
@@ -1061,7 +1068,10 @@ void saveBiasTee(const App& a);   // toolbar_source.cpp: the "Sample rate" contr
 // selected radio's values into a.tune.radio when another radio was chosen, saving them after a change
 std::string radioKeyOf(const DeviceInfo& d);
 void syncRadioSettings(App& a);
+std::map<std::string, std::string> savedRadioSettings(const std::string& key);   // of any radio of the list, by radioKeyOf()
 void saveRadioSettings(const App& a);
+bool serverRadio(const App& a);                     // the selected radio is an OnAir server: it keeps its radio's settings itself (#1021)
+const dect2::RadioInfo& serverRadioInfo();          // what it told about its radio; not valid while not connected (or the server is older)
 std::string openFileDialog();
 std::string saveFileDialog(const char* name);
 void wfExportRow(App& a, double now);   // gfx/wf_export.cpp: a row the waterfall took, for a running PNG export
@@ -1455,6 +1465,7 @@ void autoLabelsDraw(App& a, int plotId, ImVec2 plotMin, ImVec2 plotSize, double 
 // the name of the channel tuned, for the spectrum's header bar: the name (of a source shown) nearest centreMhz inside loMhz .. hiMhz, "" for
 // none. That name then stays out of the names drawn on the spectrum this frame.
 std::string autoLabelTuned(const App& a, double loMhz, double hiMhz, double centreMhz);
+uint64_t autoLabelBookmark();              // the bookmark whose name is under the mouse on the spectrum or the waterfall, 0: none
 bool autoLabelsHovered();                 // the mouse is on a name: the plot's own click-to-tune stands back
 float autoLabelsButton(App& a, ImVec2 plotMin, ImVec2 plotSize, float rightUsed);   // the "Labels" corner button with the source toggles; returns its width
 // bandplan_ui.cpp and freqdb_ui.cpp: what they offer to the labels, and the click on a database entry

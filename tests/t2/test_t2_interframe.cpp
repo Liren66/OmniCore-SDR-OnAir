@@ -7,6 +7,7 @@
 #include "dect2/t2/t2gen.h"
 #include "dect2/t2/t2rx.h"
 #include "dect2/common/stable_random.h"
+#include "../common/jobs.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +19,9 @@
 #include <random>
 #include <thread>
 using namespace dect2;
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+static std::atomic<int> fails{0};
+using testjobs::jprintf;
+#define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL: " __VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 struct Cfg { const char* name; int pI; int iJump; int wantPlp; double snr; int groups; int drop = -1; int blocks = 2; int mod = 2; bool overLimit = false; int start = 0; };   // snr <= 0: noiseless; drop: index of a T2 frame never fed; start: the first T2 frame fed (the frames before it are only generated, so FRAME_IDX is near the wrap when the receiver locks)
 static void run(const Cfg& c) {
     uint64_t nA = 0, nB = 0;
@@ -75,7 +77,7 @@ static void run(const Cfg& c) {
         if (all) exact.insert(abs);
     }
     int listed = 0; for (auto& p : t.plpList) if (p.id == 1) listed = p.supported ? 1 : -1;
-    printf("%-28s want %d: %d results %d same %d bad, %zu exact, unsupported %zu (%.1f s)\n", c.name, c.wantPlp, got, same, bad, exact.size(), t.unsupported.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+    jprintf("%-28s want %d: %d results %d same %d bad, %zu exact, unsupported %zu (%.1f s)\n", c.name, c.wantPlp, got, same, bad, exact.size(), t.unsupported.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
     if (c.overLimit) {
         CHECK(got == 0 && bad == 0, "%s: an over-limit PLP produced %d results (%d bad)", c.name, got, bad);
         CHECK(listed == -1, "%s: PLP list does not flag the PLP that exceeds M_TI", c.name);
@@ -94,7 +96,7 @@ static void run(const Cfg& c) {
         const int first = exact.empty() ? -1 : *exact.begin();
         CHECK(first >= 0 && first <= c.start + (c.start ? 4 : 2) * span, "%s: no exact interleaving frame by the lock-in group (first %d)", c.name, first);
         int missing = 0, after = 0;
-        for (int e : ends) if (first >= 0 && e >= first) { after++; if (!exact.count(e)) { missing++; printf("  missing frame %d\n", e); } }
+        for (int e : ends) if (first >= 0 && e >= first) { after++; if (!exact.count(e)) { missing++; jprintf("  missing frame %d\n", e); } }
         CHECK(missing == 0 && after >= c.groups - c.start / span - 3, "%s: %d of %d interleaving frames after lock-in did not decode exactly", c.name, missing, after);
         CHECK(bad == 0, "%s: %d wrong blocks", c.name, bad);
         if (c.drop >= 0) CHECK(!ends.empty() && exact.count(ends.back()), "%s: no recovery after the lost frame", c.name);
@@ -107,22 +109,24 @@ static void run(const Cfg& c) {
 }
 int main() {
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    run({"P_I 2, I_JUMP 1", 2, 1, 1, 0, 4});
-    run({"P_I 2, I_JUMP 1, noise", 2, 1, 1, 30, 4});
-    run({"P_I 4, I_JUMP 1", 4, 1, 1, 0, 3});
-    run({"P_I 4, I_JUMP 1, noise", 4, 1, 1, 30, 3});
-    run({"P_I 2, I_JUMP 2", 2, 2, 1, 0, 3});
-    run({"P_I 2, I_JUMP 2, noise", 2, 2, 1, 30, 3});
-    run({"P_I 4, I_JUMP 2", 4, 2, 1, 0, 3});
-    run({"P_I 4, I_JUMP 2, noise", 4, 2, 1, 30, 3});
-    run({"plain PLP beside, I_JUMP 2", 2, 2, 2, 30, 3});
+    testjobs::Jobs jobs;
+    jobs.add([] { run({"P_I 2, I_JUMP 1", 2, 1, 1, 0, 4}); });
+    jobs.add([] { run({"P_I 2, I_JUMP 1, noise", 2, 1, 1, 30, 4}); });
+    jobs.add([] { run({"P_I 4, I_JUMP 1", 4, 1, 1, 0, 3}); });
+    jobs.add([] { run({"P_I 4, I_JUMP 1, noise", 4, 1, 1, 30, 3}); });
+    jobs.add([] { run({"P_I 2, I_JUMP 2", 2, 2, 1, 0, 3}); });
+    jobs.add([] { run({"P_I 2, I_JUMP 2, noise", 2, 2, 1, 30, 3}); });
+    jobs.add([] { run({"P_I 4, I_JUMP 2", 4, 2, 1, 0, 3}); });
+    jobs.add([] { run({"P_I 4, I_JUMP 2, noise", 4, 2, 1, 30, 3}); });
+    jobs.add([] { run({"plain PLP beside, I_JUMP 2", 2, 2, 2, 30, 3}); });
     // frame loss: one whole T2 frame never arrives; only its interleaving frame is lost
-    run({"loss, P_I 4, I_JUMP 1", 4, 1, 1, 0, 6, 9});
-    run({"loss, P_I 2, I_JUMP 2", 2, 2, 1, 0, 6, 12});
+    jobs.add([] { run({"loss, P_I 4, I_JUMP 1", 4, 1, 1, 0, 6, 9}); });
+    jobs.add([] { run({"loss, P_I 2, I_JUMP 2", 2, 2, 1, 0, 6, 12}); });
     // FRAME_IDX wraps at NUM_T2_FRAMES (240): decoding goes on across it (P_I 4 x I_JUMP 1 divides 240)
-    run({"wrap of FRAME_IDX, P_I 4", 4, 1, 1, 0, 62, -1, 2, 2, false, 208});
+    jobs.add([] { run({"wrap of FRAME_IDX, P_I 4", 4, 1, 1, 0, 62, -1, 2, 2, false, 208}); });
     // M_TI: 20 QPSK blocks of 32400 cells are one TI block of 648000 cells, more than 2^19 + 2^15
-    run({"over M_TI", 4, 1, 1, 0, 2, -1, 20, 0, true});
+    jobs.add([] { run({"over M_TI", 4, 1, 1, 0, 2, -1, 20, 0, true}); });
+    jobs.run();
     {
         // t2LiteMaxBlocks counts P_I and I_JUMP: the 4 Mbit/s are spread over more frames
         const int one = t2LiteMaxBlocks(7032, 8100, 0.1, 0), four = t2LiteMaxBlocks(7032, 8100, 0.1, 0, 4, 2);

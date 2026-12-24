@@ -50,7 +50,7 @@ void spectrogram(const dect2::MilhfTelemetry& t) {
         dl->AddText(ImVec2(x + 2, p.y + h - 18), IM_COL32(200, 200, 200, 200), b);
     }
     ImGui::Dummy(ImVec2(w, h));
-    ImGui::TextDisabled("Audio 0 - 3600 Hz (upper sideband), newest at the bottom, last %.0f s", dect2::kMilhfRows * 0.2);
+    ImGui::TextDisabled(tr("Audio 0 - 3600 Hz (upper sideband), newest at the bottom, last %.0f s"), dect2::kMilhfRows * 0.2);
 }
 
 void saveClip(App& a) {
@@ -74,46 +74,46 @@ void tab(App& a) {
     }
     const dect2::MilhfTelemetry& t = a.rx.milhf;
     const dect2::milhf::Features& f = t.res.f;
-    ImGui::TextUnformatted("HF waveform ID - Identification only");
-    ImGui::TextWrapped("The candidates below are estimates from measured physical-layer features. Nothing is decoded, no message content is read and no encryption is touched.");
+    ImGui::TextUnformatted(tr("HF waveform ID - Identification only"));
+    ImGui::TextWrapped(tr("The candidates below are estimates from measured physical-layer features. Nothing is decoded, no message content is read and no encryption is touched."));
     ImGui::Spacing();
     spectrogram(t);
     ImGui::Spacing();
-    if (!t.analysed) { ImGui::TextDisabled("collecting audio (a first estimate after about 3 seconds)"); return; }
-    if (!f.signal) { ImGui::TextDisabled("No signal above the noise floor (%.0f dBFS)", t.levelDb); }
+    if (!t.analysed) { ImGui::TextDisabled(tr("collecting audio (a first estimate after about 3 seconds)")); return; }
+    if (!f.signal) { ImGui::TextDisabled(tr("No signal above the noise floor (%.0f dBFS)"), t.levelDb); }
 
-    ImGui::TextUnformatted("Candidates (best estimate first)");
+    ImGui::TextUnformatted(tr("Candidates (best estimate first)"));
     if (ImGui::BeginTable("##milhfc", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Waveform", ImGuiTableColumnFlags_WidthStretch, 2.f);
-        ImGui::TableSetupColumn("Confidence", ImGuiTableColumnFlags_WidthFixed, 90.f * gUi);
-        ImGui::TableSetupColumn("Measured basis", ImGuiTableColumnFlags_WidthStretch, 3.f);
+        ImGui::TableSetupColumn(tr("Waveform"), ImGuiTableColumnFlags_WidthStretch, 2.f);
+        ImGui::TableSetupColumn(tr("Confidence"), ImGuiTableColumnFlags_WidthFixed, 90.f * gUi);
+        ImGui::TableSetupColumn(tr("Measured basis"), ImGuiTableColumnFlags_WidthStretch, 3.f);
         ImGui::TableHeadersRow();
         for (const auto& c : t.res.cands) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextWrapped("%s", c.name.c_str());
-            ImGui::TableNextColumn(); ImGui::Text("%.0f %% (est.)", 100.0 * c.conf);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.0f %% (est.)"), 100.0 * c.conf);
             ImGui::TableNextColumn(); ImGui::TextWrapped("%s", c.basis.c_str());
         }
         ImGui::EndTable();
     }
     ImGui::Spacing();
-    ImGui::TextUnformatted("Measured parameters");
+    ImGui::TextUnformatted(tr("Measured parameters"));
     if (f.signal) {
-        if (f.bwHz > 0) ImGui::Text("Occupied band: %.0f - %.0f Hz (%.0f Hz wide, centre %.0f Hz), SNR %.0f dB", f.loHz, f.hiHz, f.bwHz, f.centreHz, f.snrDb);
-        if (f.baudHz > 0) ImGui::Text("Clock line: %.1f Bd (%.0f dB over its surroundings)", f.baudHz, f.baudDb);
-        else ImGui::TextDisabled("Clock line: none found");
-        if (f.order) ImGui::Text("Constellation guess at that clock: %s (rough)", f.order == 99 ? "higher order or unclear" : (std::to_string(f.order) + "-PSK").c_str());
-        if (f.frameLagSym) ImGui::Text("Repetition period: %d symbols (%.1f ms), correlation %.2f", f.frameLagSym, f.frameLagMs, f.frameCorr);
-        if (f.combScore >= 0.3) ImGui::Text("Tone comb: %d peaks, spacing %.1f Hz (regularity %.2f)", f.nTones, f.toneSpacingHz, f.combScore);
-        if (f.shiftHz > 0) ImGui::Text("Two peaks %.0f Hz apart", f.shiftHz);
-        if (f.pilot605) ImGui::Text("Steady tone at 605 Hz (%.0f dB)%s", f.pilot605Db, f.sync2915 ? ", and at 2915 Hz" : "");
-        if (f.carrierDb > 0) ImGui::Text("Carrier line: %.1f Hz (%.0f dB)", f.carrierHz, f.carrierDb);
-        if (f.envModDb > 0) ImGui::Text("Envelope modulation: %.1f Hz (%.0f dB)", f.envModHz, f.envModDb);
-        if (f.bursts > 0) ImGui::Text("Bursts: %d, on %.0f %% of the time", f.bursts, 100.0 * f.duty);
-        else ImGui::Text("Continuous (no bursts)");
+        if (f.bwHz > 0) ImGui::Text(tr("Occupied band: %.0f - %.0f Hz (%.0f Hz wide, centre %.0f Hz), SNR %.0f dB"), f.loHz, f.hiHz, f.bwHz, f.centreHz, f.snrDb);
+        if (f.baudHz > 0) ImGui::Text(tr("Clock line: %.1f Bd (%.0f dB over its surroundings)"), f.baudHz, f.baudDb);
+        else ImGui::TextDisabled(tr("Clock line: none found"));
+        if (f.order) ImGui::Text(tr("Constellation guess at that clock: %s (rough)"), f.order == 99 ? "higher order or unclear" : (std::to_string(f.order) + "-PSK").c_str());
+        if (f.frameLagSym) ImGui::Text(tr("Repetition period: %d symbols (%.1f ms), correlation %.2f"), f.frameLagSym, f.frameLagMs, f.frameCorr);
+        if (f.combScore >= 0.3) ImGui::Text(tr("Tone comb: %d peaks, spacing %.1f Hz (regularity %.2f)"), f.nTones, f.toneSpacingHz, f.combScore);
+        if (f.shiftHz > 0) ImGui::Text(tr("Two peaks %.0f Hz apart"), f.shiftHz);
+        if (f.pilot605) ImGui::Text(tr("Steady tone at 605 Hz (%.0f dB)%s"), f.pilot605Db, f.sync2915 ? ", and at 2915 Hz" : "");
+        if (f.carrierDb > 0) ImGui::Text(tr("Carrier line: %.1f Hz (%.0f dB)"), f.carrierHz, f.carrierDb);
+        if (f.envModDb > 0) ImGui::Text(tr("Envelope modulation: %.1f Hz (%.0f dB)"), f.envModHz, f.envModDb);
+        if (f.bursts > 0) ImGui::Text(tr("Bursts: %d, on %.0f %% of the time"), f.bursts, 100.0 * f.duty);
+        else ImGui::Text(tr("Continuous (no bursts)"));
     }
     ImGui::Spacing();
-    ImGui::TextUnformatted("Notes and sources");
+    ImGui::TextUnformatted(tr("Notes and sources"));
     for (const auto& c : t.res.cands) {
         ImGui::PushID(c.name.c_str());
         ImGui::BulletText("%s", c.name.c_str());
@@ -122,23 +122,23 @@ void tab(App& a) {
         if (!c.url.empty()) {
             ImGui::TextDisabled("%s", c.url.c_str());
             ImGui::SameLine();
-            if (ImGui::SmallButton("Copy link")) ImGui::SetClipboardText(c.url.c_str());
+            if (ImGui::SmallButton(tr("Copy link"))) ImGui::SetClipboardText(c.url.c_str());
         }
         ImGui::Unindent();
         ImGui::PopID();
     }
     ImGui::Spacing();
-    if (ImGui::Button("Save audio clip for sigidwiki")) saveClip(a);
+    if (ImGui::Button(tr("Save audio clip for sigidwiki"))) saveClip(a);
     ImGui::SameLine();
-    ImGui::TextDisabled("last 20 s of audio as a WAV, to share on the public Signal Identification Wiki");
-    if (!clipMsg.empty()) ImGui::TextWrapped("%s", clipMsg.c_str());
+    ImGui::TextDisabled(tr("last 20 s of audio as a WAV, to share on the public Signal Identification Wiki"));
+    if (!clipMsg.empty()) ImGui::TextWrapped("%s", tr(clipMsg.c_str()));
 }
 
 void receiver(App& a) {
     if (!live(a)) return;
     const dect2::MilhfTelemetry& t = a.rx.milhf;
     ImGui::Text("%s", dect2::milhfSummary(t).c_str());
-    ImGui::Text("audio %.0f Hz, level %.1f dBFS, identification only (estimates)", t.audioRate, t.levelDb);
+    ImGui::Text(tr("audio %.0f Hz, level %.1f dBFS, identification only (estimates)"), t.audioRate, t.levelDb);
 }
 
 void list(App&) {}
@@ -146,7 +146,7 @@ void tick(App&) {}
 
 void status(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State");
+    ImGui::TextDisabled(tr("State"));
     ImGui::SameLine();
     ImGui::TextUnformatted(live(a) ? dect2::milhfSummary(a.rx.milhf).c_str() : (a.engine.running() ? "starting" : "stopped"));
 }

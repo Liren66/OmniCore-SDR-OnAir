@@ -272,7 +272,30 @@ GainSetting hackrfGain(const DeviceInfo& d, double db, bool amp) {
     return m.split(tot, amp, 40);
 }
 
-TuneSettings ServerHost::buildTune(const DeviceInfo& d) const {
+static std::string radioPrefix(const DeviceInfo& d) {   // a settings file line has one '=', and a '#' at its start is a remark
+    std::string n = d.name;
+    for (char& c : n) if (c == '=' || c == '\n' || c == '\r') c = '_';
+    return "radio@" + n + ".";
+}
+
+RadioValues ServerHost::radioValues(const DeviceInfo& d) const {
+    RadioValues v;
+    for (const std::string& p : {std::string("radio."), radioPrefix(d)})
+        for (const std::string& k : cfg_.keysFrom(p)) v[k.substr(p.size())] = cfg_.get(k);
+    for (auto it = v.begin(); it != v.end();) it = it->first.empty() || it->second.empty() ? v.erase(it) : std::next(it);
+    return v;
+}
+
+void ServerHost::applyRadio(const DeviceInfo& d, TuneSettings& t) const {
+    RadioValues v = radioValues(d);
+    const auto b = v.find(radioBiasKey());
+    t.biasTee = b != v.end() && (b->second == "1" || b->second == "true" || b->second == "yes" || b->second == "on");
+    if (b != v.end()) v.erase(b);
+    t.radio = std::move(v);
+}
+
+TuneSettings ServerHost::buildTune(const DeviceInfo& listed) const {
+    DeviceInfo d = listed;
     const ModeEntry& m = modes_[(size_t)modeIdx_];
     TuneSettings t;
     const ModeTuning* mt = m.family >= 8 ? modeTuning(m.family) : nullptr;
@@ -291,6 +314,7 @@ TuneSettings ServerHost::buildTune(const DeviceInfo& d) const {
     else if (d.isRadio() && mt && mt->stdMode == 22 && captureBwMhz_ <= 0) {   // Mesh on an RTL-SDR: 1.024 Msps for the 250 kHz channel, as in the window (#386)
         if (const double r = meshRtlRateHz(d.board, 250e3); r > 0) { t.sampleRate = r; t.basebandFilterHz = 0.45 * r; }
     }
+    if (d.isRadio()) { applyRadio(d, t); applyRadioOptionCaps(d, t); }
     if (d.kind == DeviceInfo::Audio) {   // the sound-card settings: the same keys and defaults as the app (audio_if.h)
         static const char* const keys[] = {"audio_iq", "audio_chan", "audio_rate", "audio_if_hz", "audio_invert", "audio_gain_db", "audio_dc"};
         for (const char* k : keys) if (cfg_.has(k)) t.radio[k] = cfg_.get(k);
@@ -446,7 +470,7 @@ bool ServerHost::start(int dev, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     refreshDevices(false);
     if (dev >= (int)devices_.size()) { err = "no such device (see /api/v1/devices)"; return false; }
-    if (dev >= 0) devIdx_ = dev;
+    if (dev >= 0 && dev != devIdx_) { stopLocked(); devIdx_ = dev; radioSeq_++; }   // another radio, or another input of the same one
     wantRun_ = true;
     const bool ok = startLocked(err);
     if (ok) err_.clear(); else err_ = err;
@@ -493,7 +517,8 @@ bool ServerHost::setFrequencyHz(double hz, std::string& err) {
 
 bool ServerHost::setSampleRateHz(double hz, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (devIdx_ >= 0 && devIdx_ < (int)devices_.size() && !devices_[(size_t)devIdx_].isRadio()) { err = "this source runs at its own rate"; return false; }
+    if (devIdx_ >= 0 && devIdx_ < (int)devices_.size() && !devices_[(size_t)devIdx_].isRadio()) { if (hz == 0) return true; err = "this source runs at its own rate"; return false; }   // 0 (automatic) is what it does
+    if (hz == rateHz_) return true;   // the same again (a client that connects sends its setting): the radio is not restarted for it
     rateHz_ = hz;
     const bool was = e_.running();
     stopLocked();
@@ -526,6 +551,61 @@ bool ServerHost::setGainDb(double db, std::string& err) {
     return retuneLocked(err);
 }
 
+std::string ServerHost::radioJson() {
+    std::lock_guard<std::mutex> lk(mu_);
+    refreshDevices(false);
+    RadioInfo r;
+    for (size_t i = 0; i < devices_.size(); i++) if (devices_[i].kind != DeviceInfo::File) r.devices.push_back({(int)i, devices_[i].name});
+    r.deviceIndex = devIdx_;
+    if (devIdx_ >= 0 && devIdx_ < (int)devices_.size()) {
+        DeviceInfo d = devices_[(size_t)devIdx_];
+        r.device = d.name;
+        if (d.isRadio()) {
+            soapyLearnRanges(d);   // a SoapySDR driver tells its settings once it was opened
+            TuneSettings t;
+            applyRadio(d, t);
+            r.settings = d.settings; r.values = t.radio;
+            r.hasBiasTee = d.hasBiasTee; r.biasTee = d.hasBiasTee && t.biasTee;
+        }
+    }
+    return radioInfoJson(r, radioSeq_);
+}
+
+bool ServerHost::setRadio(const std::map<std::string, std::string>& changes, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (devIdx_ < 0 || devIdx_ >= (int)devices_.size() || !devices_[(size_t)devIdx_].isRadio()) { err = "this source has no radio settings"; return false; }
+    DeviceInfo d = devices_[(size_t)devIdx_];
+    soapyLearnRanges(d);
+    std::vector<RadioChange> todo;
+    for (const auto& kv : changes) {   // all of them are checked before the first one is kept
+        RadioChange c;
+        if (!checkRadioSetting(d, kv.first, kv.second, c, err)) return false;
+        todo.push_back(c);
+    }
+    const RadioValues now = radioValues(d);
+    bool changed = false, restart = false;
+    for (const RadioChange& c : todo) {
+        std::string was;   // the same value again (a client that connects sends what it has) neither retunes nor restarts the radio
+        if (const auto it = now.find(c.key); it != now.end()) was = it->second;
+        else if (c.key == radioBiasKey()) was = "0";
+        else for (const RadioSetting& s : d.settings) if (s.key == c.key) was = s.def;
+        if (was == c.value) continue;
+        cfg_.set(radioPrefix(d) + c.key, c.value);
+        changed = true;
+        restart |= c.restart;
+    }
+    if (!changed) return true;
+    radioSeq_++;
+    dirty_ = true;
+    if (!e_.running()) return true;
+    if (!restart) { applyRadio(d, tune_); return retuneLocked(err); }
+    stopLocked();
+    if (!wantRun_) return true;
+    const bool ok = startLocked(err);
+    err_ = ok ? std::string() : err;
+    return ok;
+}
+
 std::string ServerHost::statusJson() {
     std::lock_guard<std::mutex> lk(mu_);
     const bool run = e_.running();
@@ -535,8 +615,10 @@ std::string ServerHost::statusJson() {
     snprintf(b, sizeof b, ",\"frequencyHz\":%.0f,\"sampleRateHz\":%.0f,\"gainDb\":%s,\"gainMinDb\":%s,\"gainMaxDb\":%s,\"droppedSamples\":%llu,\"loadPct\":%.0f,\"cpuPct\":%.0f}",
              freqHz_, run ? e_.radioRate() : (rateHz_ > 0 ? rateHz_ : 0.0), jsonNum(gainDb_).c_str(), jsonNum(d && d->isGeneric() ? d->gainMinDb : d && d->kind == DeviceInfo::HackRF && cfg_.flag("amp", false) ? 14 : 0).c_str(),
              jsonNum(d ? (d->isGeneric() ? d->gainMaxDb : d->kind == DeviceInfo::HackRF ? (cfg_.flag("amp", false) ? 116 : 102) : 0) : 0).c_str(), (unsigned long long)e_.droppedSamples(), (double)e_.sampleLoss().loadPct, (double)e_.sampleLoss().cpuPct);   // load: wall time, cpuPct: on the CPU
+    const bool soapy = d && d->kind == DeviceInfo::Soapy && run;   // its driver tells its settings once it was opened: the list is worth another look
     std::string meshJ;   // Mesh (LoRa): frames saved by undoing sample jumps since the program started (RxFrame::jumpsFixed)
     if (m.family == 22) meshJ = ",\"meshJumpFrames\":" + std::to_string((unsigned long long)e_.mesh().framesWithJumpsFixed());
+    meshJ += ",\"radioSeq\":" + std::to_string((unsigned long long)(2 * radioSeq_ + (soapy ? 1 : 0)));   // changes when GET /api/v1/radio does
     if (d && d->kind == DeviceInfo::HackRF) {   // the +14 dB amplifier: only the user's "amp" setting turns it on, and then at every gain (hackrfGain)
         const bool allowed = cfg_.flag("amp", false), on = run ? tune_.ampOn : hackrfGain(*d, gainDb_, allowed).amp;
         meshJ += std::string(",\"ampAllowed\":") + (allowed ? "true" : "false") + ",\"ampOn\":" + (on ? "true" : "false");

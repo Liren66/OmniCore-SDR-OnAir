@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The "Fast scan" scope of the merged Scanner view. See fast_scan_ui.h and docs/fast-scan.md.
+#include "dect2/source/converter.h"
 #include "dect2/common/exit_stop.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/fastscan/fwsweep.h"
@@ -250,7 +251,7 @@ void startScan(App& a) {
     S.cancel = false; S.running = true; S.ready = false; S.msg.clear(); S.hist.clear(); S.hits.clear(); S.settleMeasured = 0; S.fitOnce = true;
     saveState();
     bool useFw = false;
-    if (S.fwSweep && S.radio.id == "hackrf" && !S.prof.record) {
+    if (S.fwSweep && S.radio.id == "hackrf" && !S.prof.record && !dect2::converterFromRadio(t.radio).active) {   // the firmware sweep knows no converter
         double lo = 1e18, hi = 0;
         for (const FreqRange& r : cfg.plan.bands) { lo = std::min(lo, r.loHz); hi = std::max(hi, r.hiHz); }
         useFw = hi - lo >= 30e6;
@@ -404,17 +405,17 @@ void controls(App& a) {
     ImGui::BeginDisabled(run);
     ch |= ImGui::Checkbox(tr("HackRF firmware sweep"), &S.fwSweep);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("On a HackRF the firmware retunes by itself for spans over 30 MHz (much faster, receive only, no hit recording). Falls back to the normal retune loop when the radio cannot do it."));
-    ImGui::SetNextItemWidth(80 * gUi); ch |= ImGui::InputDouble("step kHz", &S.prof.stepKhz, 0, 0, "%.2f");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble("dwell ms", &S.prof.dwellMs, 0, 0, "%.1f");
+    ImGui::SetNextItemWidth(80 * gUi); ch |= ImGui::InputDouble(tr("step kHz"), &S.prof.stepKhz, 0, 0, "%.2f");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble(tr("dwell ms"), &S.prof.dwellMs, 0, 0, "%.1f");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Capture per hop after the radio has settled: longer averages more (weak signals show) but scans slower."));
     ImGui::SameLine(); ImGui::SetNextItemWidth(130 * gUi);
-    { float f = (float)S.prof.channelKhz; if (ImGui::InputFloat("channel kHz", &f, 0, 0, "%.2f")) { S.prof.channelKhz = f; ch = true; } }
+    { float f = (float)S.prof.channelKhz; if (ImGui::InputFloat(tr("channel kHz"), &f, 0, 0, "%.2f")) { S.prof.channelKhz = f; ch = true; } }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("0: hits are free frequencies. A channel width snaps hits to that raster (25, 12.5, 8.33 ...)."));
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(130 * gUi); { float f = (float)S.prof.thresholdDb; if (ImGui::SliderFloat("##fsthr", &f, 3, 30, tr("floor +%.0f dB"))) { S.prof.thresholdDb = f; ch = true; } }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A hit starts this far above the dynamic noise floor of its own channel."));
-    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble("min s", &S.prof.minDurSec, 0, 0, "%.2f");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble("hang s", &S.prof.hangSec, 0, 0, "%.1f");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble(tr("min s"), &S.prof.minDurSec, 0, 0, "%.2f");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble(tr("hang s"), &S.prof.hangSec, 0, 0, "%.1f");
     ImGui::BeginDisabled(run);
     ImGui::SameLine(); ch |= ImGui::Checkbox(tr("measure retune"), &S.autoSettle);
     ImGui::SameLine(); ch |= ImGui::Checkbox(tr("keep floor"), &S.persistFloor);
@@ -425,9 +426,9 @@ void controls(App& a) {
     ImGui::EndDisabled();
     if (S.prof.record) {
         ImGui::SameLine(); ImGui::BeginDisabled(run); ch |= ImGui::Checkbox(tr("IQ instead of audio"), &S.prof.recordIq);
-        ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ch |= ImGui::InputInt("channels", &S.prof.maxRecordings, 0, 0);
+        ImGui::SameLine(); ImGui::SetNextItemWidth(60 * gUi); ch |= ImGui::InputInt(tr("channels"), &S.prof.maxRecordings, 0, 0);
         S.prof.maxRecordings = std::max(1, std::min(100, S.prof.maxRecordings));
-        ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble("MB budget", &S.prof.budgetMb, 0, 0, "%.0f");
+        ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ch |= ImGui::InputDouble(tr("MB budget"), &S.prof.budgetMb, 0, 0, "%.0f");
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Recordings go to scan-recordings in the data folder; the oldest are deleted to stay inside this size."));
         if (run) {

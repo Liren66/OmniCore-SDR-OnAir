@@ -17,7 +17,7 @@ namespace ad = dect2::antd;
 void polarPlot(const char* id, const std::vector<double>& g, double step, bool full, bool compass, float size, const char* title, double mark) {
     ImGui::PushID(id);
     ImGui::BeginGroup();
-    if (title && *title) ImGui::TextUnformatted(title);
+    if (title && *title) ImGui::TextUnformatted(tr(title));
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float w = size, h = full ? size : size * 0.56f;
     ImGui::InvisibleButton("##polar", ImVec2(w, h));
@@ -72,7 +72,7 @@ void polarPlot(const char* id, const std::vector<double>& g, double step, bool f
             a *= 180 / dect2::antd::kPi;
             if (a < 0) a += 360;
             const int i = (int)std::lround(a / step);
-            if (i >= 0 && i < (int)g.size()) ImGui::SetTooltip("%.0f deg: %.2f dBi (%.2f dB below the maximum)", i * step, g[i], gmax - g[i]);
+            if (i >= 0 && i < (int)g.size()) ImGui::SetTooltip(tr("%.0f deg: %.2f dBi (%.2f dB below the maximum)"), i * step, g[i], gmax - g[i]);
         }
     }
     ImGui::EndGroup();
@@ -107,7 +107,7 @@ bool num(const char* label, double* v, const char* fmt = "%.4g", double step = 0
 
 void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, double* setF1, bool* picked) {
     if (!C.init) { C.init = true; C.f = fMHz; C.z0 = z0; C.lz0 = z0; C.tZ0 = z0; }
-    if (ImGui::SmallButton("Use the designer's frequency")) { C.f = fMHz; C.z0 = z0; }
+    if (ImGui::SmallButton(tr("Use the designer's frequency"))) { C.f = fMHz; C.z0 = z0; }
     ImGui::SameLine();
     num("MHz##cf", &C.f, "%.4f");
     C.f = std::max(C.f, 1e-3);
@@ -117,20 +117,20 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         num("velocity factor##wl", &C.vf, "%.3f");
         C.vf = std::min(1.0, std::max(0.05, C.vf));
         const double lam = ad::wavelength(fHz), lamv = ad::wavelength(fHz, C.vf);
-        ImGui::Text("Wavelength %.4f %s  (in the line %.4f %s);  half %.4f, quarter %.4f %s", u.len(lam), u.lenUnit(), u.len(lamv), u.lenUnit(),
+        ImGui::Text(tr("Wavelength %.4f %s  (in the line %.4f %s);  half %.4f, quarter %.4f %s"), u.len(lam), u.lenUnit(), u.len(lamv), u.lenUnit(),
                     u.len(lam / 2), u.len(lam / 4), u.lenUnit());
         const ad::WireLengths w = ad::wireLengths(fHz);
-        ImGui::Text("Half-wave dipole %.3f %s total (142.65 / f), each leg %.3f", u.len(w.halfDipole), u.lenUnit(), u.len(w.halfDipole / 2));
-        ImGui::Text("Inverted-V %.3f %s total;  quarter-wave vertical %.3f %s (71.3 / f)", u.len(w.inverted_v), u.lenUnit(), u.len(w.quarterVertical), u.lenUnit());
-        ImGui::Text("Full-wave loop %.3f %s (306.3 / f);  EFHW %.3f %s;  5/8 vertical %.3f %s", u.len(w.fullLoop), u.lenUnit(), u.len(w.efhw), u.lenUnit(),
+        ImGui::Text(tr("Half-wave dipole %.3f %s total (142.65 / f), each leg %.3f"), u.len(w.halfDipole), u.lenUnit(), u.len(w.halfDipole / 2));
+        ImGui::Text(tr("Inverted-V %.3f %s total;  quarter-wave vertical %.3f %s (71.3 / f)"), u.len(w.inverted_v), u.lenUnit(), u.len(w.quarterVertical), u.lenUnit());
+        ImGui::Text(tr("Full-wave loop %.3f %s (306.3 / f);  EFHW %.3f %s;  5/8 vertical %.3f %s"), u.len(w.fullLoop), u.lenUnit(), u.len(w.efhw), u.lenUnit(),
                     u.len(w.fiveEighths), u.lenUnit());
-        ImGui::Text("Quarter-wave line (velocity factor %.2f): %.3f %s;  half-wave %.3f %s", C.vf, u.len(lamv / 4), u.lenUnit(), u.len(lamv / 2), u.lenUnit());
+        ImGui::Text(tr("Quarter-wave line (velocity factor %.2f): %.3f %s;  half-wave %.3f %s"), C.vf, u.len(lamv / 4), u.lenUnit(), u.len(lamv / 2), u.lenUnit());
     }
     if (typo::collapsingHeader("Cable loss")) {
         const auto& cs = ad::cables();
         C.cable = std::min(std::max(C.cable, 0), (int)cs.size() - 1);
         ImGui::SetNextItemWidth(220 * gUi);
-        if (ImGui::BeginCombo("cable", cs[C.cable].name)) {
+        if (ImGui::BeginCombo(tr("cable"), cs[C.cable].name)) {
             for (int i = 0; i < (int)cs.size(); ++i) if (ImGui::Selectable(cs[i].name, i == C.cable)) C.cable = i;
             ImGui::EndCombo();
         }
@@ -142,54 +142,54 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         const ad::Cable& c = cs[C.cable];
         const double a = ad::cableLossDb(c, fHz, C.cableLen);
         const ad::LineLoss ll = ad::mismatchedLineLoss(a, C.cableSwr);
-        ImGui::Text("%s: %.0f ohm, velocity factor %.2f%s%s", c.name, c.z0, c.vf, *c.note ? ", " : "", c.note);
-        ImGui::Text("Matched loss %.2f dB (%.2f dB / 100 m); with the mismatch %.2f dB", a, ad::cableLossDb(c, fHz, 100), ll.totalDb);
-        ImGui::Text("SWR at the radio %.2f;  power at the antenna %.1f W of %.1f W", ll.swrIn, C.cableP * std::pow(10.0, -ll.totalDb / 10), C.cableP);
-        ImGui::TextDisabled("Typical datasheet values, approximate; old or wet cable is worse.");
+        ImGui::Text(tr("%s: %.0f ohm, velocity factor %.2f%s%s"), c.name, c.z0, c.vf, *c.note ? ", " : "", c.note);
+        ImGui::Text(tr("Matched loss %.2f dB (%.2f dB / 100 m); with the mismatch %.2f dB"), a, ad::cableLossDb(c, fHz, 100), ll.totalDb);
+        ImGui::Text(tr("SWR at the radio %.2f;  power at the antenna %.1f W of %.1f W"), ll.swrIn, C.cableP * std::pow(10.0, -ll.totalDb / 10), C.cableP);
+        ImGui::TextDisabled(tr("Typical datasheet values, approximate; old or wet cable is worse."));
     }
     if (typo::collapsingHeader("SWR, return loss, mismatch")) {
         bool ch = false;
         ad::Mismatch m{};
         if (num("SWR##sw", &C.swr, "%.3f")) { C.swr = std::max(1.0, C.swr); ch = true; m = ad::fromSwr(C.swr); C.rl = m.returnLossDb; }
         if (num("return loss (dB)##rl", &C.rl, "%.2f")) { m = ad::fromReturnLoss(C.rl); C.swr = m.swr; ch = true; }
-        ImGui::TextUnformatted("or from an impedance:");
+        ImGui::TextUnformatted(tr("or from an impedance:"));
         bool zc = num("R##zr", &C.zr, "%.2f"); ImGui::SameLine(); zc |= num("X##zx", &C.zx, "%.2f"); ImGui::SameLine(); zc |= num("Z0##zz", &C.z0, "%.1f");
         if (zc) { m = ad::fromZ(ad::cd(C.zr, C.zx), C.z0); C.swr = m.swr; C.rl = m.returnLossDb; }
         (void)ch;
         m = ad::fromSwr(C.swr);
-        ImGui::Text("|Gamma| %.4f;  return loss %.2f dB;  mismatch loss %.3f dB;  reflected power %.2f %%", m.gamma, m.returnLossDb, m.mismatchLossDb, m.reflectedPct);
+        ImGui::Text(tr("|Gamma| %.4f;  return loss %.2f dB;  mismatch loss %.3f dB;  reflected power %.2f %%"), m.gamma, m.returnLossDb, m.mismatchLossDb, m.reflectedPct);
     }
     if (typo::collapsingHeader("Matching: L network")) {
         num("load R##lr", &C.lr, "%.2f"); ImGui::SameLine(); num("load X##lx", &C.lx, "%.2f"); ImGui::SameLine(); num("to (ohm)##lz", &C.lz0, "%.1f");
         const auto sol = ad::lNetwork(ad::cd(C.lr, C.lx), C.lz0, fHz);
-        if (sol.empty()) ImGui::TextDisabled("needs a load resistance above 0");
+        if (sol.empty()) ImGui::TextDisabled(tr("needs a load resistance above 0"));
         int k = 1;
         for (const auto& s : sol) {
-            ImGui::Text("%d: %s  series %s (X %+.1f ohm), shunt %s (X %+.1f ohm)", k++, s.shuntAtLoad ? "shunt across the load, then" : "series at the load, then shunt at the radio;",
+            ImGui::Text(tr("%d: %s  series %s (X %+.1f ohm), shunt %s (X %+.1f ohm)"), k++, s.shuntAtLoad ? "shunt across the load, then" : "series at the load, then shunt at the radio;",
                         s.series.c_str(), s.xSeries, s.shunt.c_str(), s.xShunt);
         }
     }
     if (typo::collapsingHeader("Matching: stub, quarter-wave, gamma, balun")) {
-        ImGui::TextUnformatted("Single shunt stub (load above, line Z0 below):");
+        ImGui::TextUnformatted(tr("Single shunt stub (load above, line Z0 below):"));
         num("line Z0##st", &C.tZ0, "%.1f"); ImGui::SameLine(); num("velocity factor##stv", &C.vf, "%.3f");
-        ImGui::SameLine(); ImGui::RadioButton("shorted", &C.stubOpen, 0); ImGui::SameLine(); ImGui::RadioButton("open", &C.stubOpen, 1);
+        ImGui::SameLine(); ImGui::RadioButton(tr("shorted"), &C.stubOpen, 0); ImGui::SameLine(); ImGui::RadioButton(tr("open"), &C.stubOpen, 1);
         for (const auto& s : ad::stubMatch(ad::cd(C.lr, C.lx), C.tZ0, fHz, C.vf, C.stubOpen == 1))
-            ImGui::Text("  stub %.4f lambda (%.3f %s) at %.4f lambda (%.3f %s) from the load", s.lLambda, u.len(s.lM), u.lenUnit(), s.dLambda, u.len(s.dM), u.lenUnit());
+            ImGui::Text(tr("  stub %.4f lambda (%.3f %s) at %.4f lambda (%.3f %s) from the load"), s.lLambda, u.len(s.lM), u.lenUnit(), s.dLambda, u.len(s.dM), u.lenUnit());
         ImGui::Separator();
         num("load R (quarter-wave)##q", &C.qrl, "%.1f");
         const ad::QuarterWave q = ad::quarterWave(C.qrl, C.lz0, fHz, C.vf);
-        ImGui::Text("Quarter-wave transformer: %.1f ohm line, %.3f %s long (velocity factor %.2f)", q.z, u.len(q.lengthM), u.lenUnit(), C.vf);
+        ImGui::Text(tr("Quarter-wave transformer: %.1f ohm line, %.3f %s long (velocity factor %.2f)"), q.z, u.len(q.lengthM), u.lenUnit(), C.vf);
         ImGui::Separator();
         double d = u.rad(C.elemD);
         std::snprintf(b, sizeof b, "element diameter (%s)##gd", u.radUnit());
         if (num(b, &d, "%.2f")) C.elemD = std::max(1e-4, u.radIn(d));
         const ad::Gamma g = ad::gammaMatch(fHz, C.elemD);
-        ImGui::Text("Gamma match start: rod %.3f %s, spacing %.3f %s, rod diameter %.2f %s, capacitor about %.0f pF (trim on the antenna)",
+        ImGui::Text(tr("Gamma match start: rod %.3f %s, spacing %.3f %s, rod diameter %.2f %s, capacitor about %.0f pF (trim on the antenna)"),
                     u.len(g.rodLengthM), u.lenUnit(), u.len(g.rodSpacingM), u.lenUnit(), u.rad(C.elemD * g.rodDiameterRatio), u.radUnit(), g.capPf);
         ImGui::Separator();
         num("high Z##bh", &C.balHi, "%.0f"); ImGui::SameLine(); num("low Z##bl", &C.balLo, "%.0f"); ImGui::SameLine(); num("choke ohm##bc", &C.chokeOhm, "%.0f");
         const ad::Choke ck = ad::balunChoke(fHz, C.balHi, C.balLo, C.chokeOhm);
-        ImGui::Text("Transformer %.0f:%.0f = %.2f:1 impedance, turns ratio %.2f:1;  a %.0f-ohm choke needs %.2f uH at this frequency",
+        ImGui::Text(tr("Transformer %.0f:%.0f = %.2f:1 impedance, turns ratio %.2f:1;  a %.0f-ohm choke needs %.2f uH at this frequency"),
                     C.balHi, C.balLo, C.balLo > 0 ? C.balHi / C.balLo : 0.0, ck.turnsRatio, C.chokeOhm, ck.inductanceH * 1e6);
     }
     if (typo::collapsingHeader("Impedance through a line, series / parallel")) {
@@ -200,12 +200,12 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         if (num(b, &len, "%.3f")) C.tLen = std::max(0.0, u.lenIn(len));
         num("velocity factor##tv", &C.tVf, "%.3f"); ImGui::SameLine(); num("loss (dB/100 m)##tlo", &C.tLoss, "%.2f");
         const ad::cd zin = ad::lineTransform(ad::cd(C.tR, C.tX), C.tZ0, C.tLen, fHz, std::max(0.05, C.tVf), C.tLoss / 100);
-        ImGui::Text("Input impedance %.2f %+.2fj ohm (SWR %.2f on the line's Z0); electrical length %.1f deg", zin.real(), zin.imag(),
+        ImGui::Text(tr("Input impedance %.2f %+.2fj ohm (SWR %.2f on the line's Z0); electrical length %.1f deg"), zin.real(), zin.imag(),
                     ad::vswr(ad::cd(C.tR, C.tX), C.tZ0), 360 * C.tLen / ad::wavelength(fHz, std::max(0.05, C.tVf)));
         ImGui::Separator();
         num("R series##sr", &C.sR, "%.2f"); ImGui::SameLine(); num("X series##sx", &C.sX, "%.2f");
         double rp, xp; ad::seriesToParallel(ad::cd(C.sR, C.sX), rp, xp);
-        ImGui::Text("Parallel equivalent: %.2f ohm in parallel with %+.2fj ohm (%s)", rp, xp, ad::reactancePart(xp, fHz).c_str());
+        ImGui::Text(tr("Parallel equivalent: %.2f ohm in parallel with %+.2fj ohm (%s)"), rp, xp, ad::reactancePart(xp, fHz).c_str());
     }
     if (typo::collapsingHeader("EIRP / ERP, antenna factor")) {
         num("transmitter (W)##tw", &C.txW, "%.2f"); ImGui::SameLine(); num("feeder loss (dB)##fl", &C.lossDb, "%.2f"); ImGui::SameLine(); num("gain (dBi)##gd", &C.gDbi, "%.2f");
@@ -213,9 +213,9 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
         ImGui::Text("EIRP %.2f W (%.2f dBm, %.2f dBW);  ERP %.2f W (%.2f dBm)", e.eirpW, e.eirpDbm, e.eirpDbm - 30, e.erpW, e.erpDbm);
         ImGui::Separator();
         num("antenna gain (dBi)##af", &C.afG, "%.2f"); ImGui::SameLine(); num("Z0##afz", &C.z0, "%.1f");
-        ImGui::Text("Antenna factor %.2f dB(1/m): field (dBuV/m) = receiver (dBuV) + AF", ad::antennaFactorDb(fHz, C.afG, C.z0));
+        ImGui::Text(tr("Antenna factor %.2f dB(1/m): field (dBuV/m) = receiver (dBuV) + AF"), ad::antennaFactorDb(fHz, C.afG, C.z0));
         num("aperture (m2)##ap", &C.ap, "%.3f");
-        ImGui::Text("A dish or horn of that aperture: %.2f dBi (100 %% efficient; about 55 %% is typical: %.2f dBi)", ad::gainFromAperture(C.ap, fHz),
+        ImGui::Text(tr("A dish or horn of that aperture: %.2f dBi (100 %% efficient; about 55 %% is typical: %.2f dBi)"), ad::gainFromAperture(C.ap, fHz),
                     ad::gainFromAperture(C.ap * 0.55, fHz));
     }
     if (typo::collapsingHeader("Band presets")) {
@@ -226,7 +226,7 @@ void calculatorsTab(double fMHz, double z0, const Units& u, double* setF0, doubl
                 if (ImGui::Selectable(bp.name, false, ImGuiSelectableFlags_SpanAllColumns) && setF0 && setF1 && picked) {
                     *setF0 = bp.f0 / 1e6; *setF1 = bp.f1 / 1e6; *picked = true;
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sweep this band in the designer");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Sweep this band in the designer"));
                 ImGui::TableNextColumn(); ImGui::Text("%.4f - %.4f MHz", bp.f0 / 1e6, bp.f1 / 1e6);
                 ImGui::TableNextColumn(); ImGui::TextDisabled("%s", bp.note);
             }

@@ -175,6 +175,9 @@ struct Sd3Receiver::Impl {
     const int P;
     const Sd3ProfileInfo info;
     mutable std::mutex mu;
+    // The DVB-S2 links: the frames arrive on the decoder's own thread (s2Field) and change tel, the pictures and the lists that publish() and
+    // initImages() use on the analysis thread. Never held while dvb is destroyed: that waits for the thread, which may be waiting for this.
+    std::mutex s2Mu;
     std::function<void(const std::string&)> logCb;
     double rate = 0, offset = 0;
     std::atomic<bool> resetReq{false}, clearReq{false}, blocking{false};
@@ -276,7 +279,10 @@ struct Sd3Receiver::Impl {
         imgDirty[w] = true;
     }
 
+    ~Impl() { dvb.reset(); }   // its thread writes to the members declared after it
+
     void setup() {
+        dvb.reset();   // first: its thread uses the decoders and the lists that are set up again below
         linkIdx = std::clamp(linkReq.load(), 0, sd3LinkCount(P) - 1);
         link = sd3LinkAt(P, linkIdx);
         tel.link = pub.link = linkIdx;
@@ -324,6 +330,7 @@ struct Sd3Receiver::Impl {
             }
             if (rate > 0) {
                 dvb = std::make_unique<DvbsReceiver>();
+                dvbSeq = 0; dvbState = 0;
                 dvb->configure(rate);
                 dvb->setStandardHint(2);
                 dvb->setSymbolRate(link.sym);
@@ -347,6 +354,7 @@ struct Sd3Receiver::Impl {
 
     void s2Field(const uint8_t* bb, size_t n) {
         if (n <= 10) return;
+        std::lock_guard<std::mutex> lk(s2Mu);
         caduS.push(bb + 10, n - 10, [this](const uint8_t* c) {
             int scid, vcid; frameIds(c, kGrbCadu, scid, vcid);
             tel.scid = scid; tel.vcid = vcid;
@@ -714,6 +722,9 @@ struct Sd3Receiver::Impl {
     void publish(bool force) {
         if (!force && nIn < nextPub) return;
         nextPub = nIn + (int64_t)(rate * kPubSec);
+        DvbsTelemetry d;
+        const bool dNew = s2 && dvb && dvb->telemetry(d, dvbSeq);
+        std::lock_guard<std::mutex> work(s2Mu);
         const double now = nowSec();
         tel.seq++;
         tel.inputRate = rate;
@@ -733,8 +744,7 @@ struct Sd3Receiver::Impl {
         } else {
             int ds = 0;
             if (dvb) {
-                DvbsTelemetry d;
-                if (dvb->telemetry(d, dvbSeq)) { dvbSeq = d.seq; tel.cfoHz = d.cfoHz; tel.snrDb = (float)d.snrDb; dvbState = d.state; tel.carrierLock = d.state >= 2 ? 1.f : 0.f; if (d.modcod >= 0) { char m[48]; snprintf(m, sizeof m, "MODCOD %d", d.modcod); tel.hint = m; } }
+                if (dNew) { dvbSeq = d.seq; tel.cfoHz = d.cfoHz; tel.snrDb = (float)d.snrDb; dvbState = d.state; tel.carrierLock = d.state >= 2 ? 1.f : 0.f; if (d.modcod >= 0) { char m[48]; snprintf(m, sizeof m, "MODCOD %d", d.modcod); tel.hint = m; } }
                 ds = dvbState;
             }
             tel.state = (now - lastGood < 3) ? 3 : (ds >= 1 ? 1 : 0);
@@ -776,6 +786,7 @@ void Sd3Receiver::setLogCallback(std::function<void(const std::string&)> cb) { p
 void Sd3Receiver::configure(double r) {
     p_->rate = r;
     p_->tStart = nowSec();
+    p_->dvb.reset();   // no frame of the old one may reach the pictures any more
     p_->initImages();
     p_->setup();
 }
@@ -795,12 +806,11 @@ void Sd3Receiver::feed(const cf32* x, size_t n) {
     if (I.rate <= 0) return;
     if (I.linkReq.load() != I.linkIdx) I.setup();
     if (I.resetReq.exchange(false)) {
-        I.dvb.reset();
         I.setup();
         I.tel.asmHits = 0; I.tel.blocksOk = I.tel.blocksBad = 0; I.tel.packets = 0; I.tel.files = 0; I.tel.rsCorrected = 0;
         I.tel.frames.clear();
     }
-    if (I.clearReq.exchange(false)) { I.initImages(); if (I.gvar) I.gvarSoftPlanesReset(); if (I.sensor) I.sdDec.resetPicture(); }
+    if (I.clearReq.exchange(false)) { { std::lock_guard<std::mutex> lk(I.s2Mu); I.initImages(); } if (I.gvar) I.gvarSoftPlanesReset(); if (I.sensor) I.sdDec.resetPicture(); }
     I.process(x, n);
     I.publish(false);
 }

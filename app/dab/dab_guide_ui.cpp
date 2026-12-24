@@ -253,12 +253,12 @@ void details(App& a, Guide& g, const DabEnsemble& ens) {
     snprintf(when, sizeof when, "%s  %s", fmtDay(ev->start, ev->offMin).c_str(), fmtClock(ev->start, ev->offMin).c_str());
     std::string line = sname + "   " + when;
     if (ev->duration > 0) line += " - " + fmtClock(ev->start + ev->duration, ev->offMin) + "  (" + std::to_string(ev->duration / 60) + " min)";
-    ImGui::TextDisabled("%s", line.c_str());
+    ImGui::TextDisabled("%s", tr(line.c_str()));
     if (!p->longName.empty() && p->longName != p->title()) ImGui::TextUnformatted(p->longName.c_str());
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0);
     const std::string d = p->description();
-    if (!d.empty()) ImGui::TextUnformatted(d.c_str());
+    if (!d.empty()) ImGui::TextUnformatted(tr(d.c_str()));
     else ImGui::TextDisabled("%s", tr("No description in the guide."));
     if (!p->shortDesc.empty() && !p->longDesc.empty() && p->shortDesc != p->longDesc) { ImGui::Spacing(); ImGui::TextDisabled("%s", p->shortDesc.c_str()); }
     ImGui::PopTextWrapPos();
@@ -325,7 +325,7 @@ void dabGuideTab(App& a) {
         char u[160];
         if (g.lastChangeT >= 0) { const int s = (int)(ImGui::GetTime() - g.lastChangeT); snprintf(u, sizeof u, "%s %d:%02d", tr("last update"), s / 60, s % 60); }
         else snprintf(u, sizeof u, "%s", g.fromCache ? tr("cached data, expires with time") : tr("no update yet"));
-        ImGui::TextDisabled("%s", u);
+        ImGui::TextDisabled("%s", tr(u));
         ImGui::TextDisabled("%zu %s, %zu %s, %zu %s   (%llu %s)", g.snap.services.size(), tr("services"), g.snap.programmes.size(), tr("programmes"), g.snap.events.size(), tr("scheduled"),
                             (unsigned long long)ss.objects, tr("objects decoded"));
     }

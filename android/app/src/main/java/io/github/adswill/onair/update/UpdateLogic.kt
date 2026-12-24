@@ -71,14 +71,15 @@ object UpdateLogic {
         return out
     }
 
-    private val verRe = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?""")
+    // releases have two parts since 4.8 ("v5.7"); with three required, every one of them read as 0.0.0 and no update was ever found (#1034)
+    private val verRe = Regex("""^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-beta\.(\d+))?""")
 
     /** Numeric, dot separated; a beta is older than its stable release. > 0 if [a] is newer than [b]; an unreadable version counts as 0.0.0. */
     fun compareVersions(a: String, b: String): Int {
         fun key(s: String): List<Int> {
             val m = verRe.find(s.trim()) ?: return listOf(0, 0, 0, 0)
             val beta = m.groupValues[4].toIntOrNull() ?: Int.MAX_VALUE
-            return listOf(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(), beta)
+            return listOf(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toIntOrNull() ?: 0, beta)
         }
         val x = key(a); val y = key(b)
         for (i in 0 until 4) if (x[i] != y[i]) return x[i].compareTo(y[i])

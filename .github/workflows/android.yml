@@ -99,7 +99,7 @@ jobs:
       - name: Build tools and headers
         run: |
           tools/release/retry.sh tools/release/apt_update.sh -qq
-          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 pkg-config ccache libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 patch pkg-config ccache libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Headers only (the distribution's pkg-config files would put the host's glibc headers before the NDK's)
         run: |
           android/tools/stage_host_headers.sh "$RUNNER_TEMP/host-headers"
@@ -131,7 +131,7 @@ jobs:
     # schedule: the nightly builds libonair.so only and saves its ccache under main, so a release tag starts warm (5.0: the 4.9 APK spent 25 min
     # compiling: its cache was only saved by releases and had long been evicted by the next one)
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || (github.event_name == 'workflow_call' && inputs.native) || (github.event_name == 'workflow_dispatch' && (inputs.native || inputs.debug) && !inputs.link)
-    runs-on: macos-15            # the maintainer's own build host: Homebrew gives the pkg-config headers the core configures with
+    runs-on: ubuntu-24.04        # was macos-15: on 5.6's release day the job waited 15 min for a Mac and was cancelled; the NDK builds the same on Linux
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -139,66 +139,37 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c   # v5.0.2
       - name: Build tools and headers
-        # only headers are used for Android (android/native/src/stubs_ext.c stands in for the libraries)
-        run: tools/release/retry.sh brew install pkg-config ccache hackrf libusb ffmpeg
-      - name: Rust with the Android target
         run: |
-          # (rustup's cargo first on the PATH: only rustup can add the Android target)
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          tools/release/retry.sh rustup toolchain install stable --profile minimal
-          rustup default stable
-          tools/release/retry.sh rustup target add aarch64-linux-android
-      - name: NDK and CMake
+          tools/release/retry.sh tools/release/apt_update.sh -qq
+          tools/release/retry.sh sudo apt-get install -y -o Acquire::Retries=5 patch pkg-config ccache libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Headers only (the distribution's pkg-config files would put the host's glibc headers before the NDK's)
         run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          tools/release/retry.sh "$SDKM" --install "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-          echo "CMAKE=$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" >> "$GITHUB_ENV"
+          android/tools/stage_host_headers.sh "$RUNNER_TEMP/host-headers"
+          echo "PKG_CONFIG_LIBDIR=$RUNNER_TEMP/host-headers/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/android-native-deps
+        with: { ndk: "${{ env.NDK_VERSION }}", cmake: "${{ env.CMAKE_VERSION }}" }
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "ONAIR_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"; fi
-      - name: libusb source (official tag, for the USB radios; own empty folder, nothing from it is run)
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/libusb-src"
-          tools/release/retry.sh git clone --depth 1 --branch v1.0.27 https://github.com/libusb/libusb "$RUNNER_TEMP/libusb-src"
-          echo "libusb v1.0.27 commit $(git -C "$RUNNER_TEMP/libusb-src" rev-parse HEAD)"
-          echo "LIBUSB_SRC=$RUNNER_TEMP/libusb-src" >> "$GITHUB_ENV"
-      - name: libairspy and libairspyhf sources (pinned commits with airspy_open_fd / airspyhf_open_fd; own empty folders, nothing from them is run)
-        # the tagged releases (airspyone_host v1.0.10, airspyhf 1.6.8) predate the descriptor entry points Android needs, so these are pinned
-        # master commits; without them the APK lists an Airspy but cannot open it (docs/ANDROID-4.0.md)
-        run: |
-          set -eu
-          fetch() {   # repo commit folder
-            mkdir -p "$3"; git -C "$3" init -q; git -C "$3" remote add origin "https://github.com/$1"
-            tools/release/retry.sh git -C "$3" fetch -q --depth 1 origin "$2"; git -C "$3" checkout -q FETCH_HEAD
-            echo "$1 at $(git -C "$3" rev-parse HEAD)"
-          }
-          fetch airspy/airspyone_host fc61ab6be57ed61f0e2bdd9c6dfae74cacef57d0 "$RUNNER_TEMP/airspy-src"
-          fetch airspy/airspyhf 24fe8ffcb00b14f827268bbad89ae1392de055e5 "$RUNNER_TEMP/airspyhf-src"
-          grep -q airspy_open_fd "$RUNNER_TEMP/airspy-src/libairspy/src/airspy.h"
-          grep -q airspyhf_open_fd "$RUNNER_TEMP/airspyhf-src/libairspyhf/src/airspyhf.h"
-          echo "AIRSPY_SRC=$RUNNER_TEMP/airspy-src" >> "$GITHUB_ENV"
-          echo "AIRSPYHF_SRC=$RUNNER_TEMP/airspyhf-src" >> "$GITHUB_ENV"
       - name: Restore ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-android-apk-${{ github.run_id }}
-          restore-keys: ccache-android-apk-
+          key: ccache-android-apk-linux-${{ github.run_id }}
+          restore-keys: |
+            ccache-android-apk-linux-
+            ccache-android-linux-
       - name: libonair.so (core + JNI bridge)
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_BASEDIR: ${{ github.workspace }}
-        run: JOBS=$(sysctl -n hw.ncpu) android/tools/build_native.sh
+        run: JOBS=$(nproc) android/tools/build_native.sh
       - name: Save ccache (the nightly run, under main)
         if: success() && github.event_name == 'schedule'
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ccache-android-apk-${{ github.run_id }}
+          key: ccache-android-apk-linux-${{ github.run_id }}
       - name: Debug APK (no signing key)
         if: github.event_name == 'workflow_dispatch' && inputs.debug
         working-directory: android

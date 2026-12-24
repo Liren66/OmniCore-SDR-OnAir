@@ -83,7 +83,7 @@ void wmbusMineView(App& a) {
             ImGui::TableNextColumn();
             const auto* r = reg(d);
             if (r) ImGui::TextUnformatted(r->value.c_str()); else ImGui::TextDisabled("%s", d.encrypted ? tr("encrypted") : tr("no volume or energy register"));
-            ImGui::TableNextColumn(); ImGui::TextDisabled("%lld s ago", (long long)(now - d.lastSeen));
+            ImGui::TableNextColumn(); ImGui::TextDisabled(tr("%lld s ago"), (long long)(now - d.lastSeen));
             ImGui::PopID();
         }
         ImGui::EndTable();

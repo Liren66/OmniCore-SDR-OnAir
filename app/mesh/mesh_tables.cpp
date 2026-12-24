@@ -67,7 +67,7 @@ void nodeTable(const App& a, bool compact) {
         }
         resexp::saveButton(x, "mesh-nodes", note, "svmn");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Report...")) {   // a short text summary: copied to the clipboard and saved as .txt
+        if (ImGui::SmallButton(tr("Report..."))) {   // a short text summary: copied to the clipboard and saved as .txt
             char mhz[32];
             snprintf(mhz, sizeof mhz, "  %.3f MHz", a.freqMhz);
             const std::string rep = dect2::meshReport(t, std::string(kPlans[effRegion(a)].shortName) + (t.custom ? "  (custom LoRa setting)" : "") + mhz, now);
@@ -79,21 +79,21 @@ void nodeTable(const App& a, bool compact) {
                 note = f ? "report saved to " + path + " and copied" : "could not write " + path;
             } else note = "report copied to the clipboard";
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A short text report: period, frames and CRC errors, packet types, every node with its SNR range,\nhops, battery, sensors and position, and the text messages. Copied to the clipboard and saved as a .txt file.");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A short text report: period, frames and CRC errors, packet types, every node with its SNR range,\nhops, battery, sensors and position, and the text messages. Copied to the clipboard and saved as a .txt file."));
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     const int cols = compact ? 3 : 11;
     if (!ImGui::BeginTable(compact ? "##mn_s" : "##mn_f", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | (compact ? 0 : ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX),
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     if (compact) {
-        ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("SNR");
+        ImGui::TableSetupColumn(tr("Node"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR");
     } else {
-        ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 160 * gUi); ImGui::TableSetupColumn("Short");
-        ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); ImGui::TableSetupColumn("Hardware", ImGuiTableColumnFlags_WidthFixed, 170 * gUi);
-        ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn("Heard");
-        ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5")); ImGui::TableSetupColumn("Hops", ImGuiTableColumnFlags_WidthFixed, hdrW("Hops", "3/7"));
-        ImGui::TableSetupColumn("Battery", ImGuiTableColumnFlags_WidthFixed, hdrW("Battery", "powered")); ImGui::TableSetupColumn("Packets", ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "99999"));
+        ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthFixed, 160 * gUi); ImGui::TableSetupColumn(tr("Short"));
+        ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, 110 * gUi); ImGui::TableSetupColumn(tr("Hardware"), ImGuiTableColumnFlags_WidthFixed, 170 * gUi);
+        ImGui::TableSetupColumn(tr("Role"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn(tr("Heard"));
+        ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5")); ImGui::TableSetupColumn(tr("Hops"), ImGuiTableColumnFlags_WidthFixed, hdrW("Hops", "3/7"));
+        ImGui::TableSetupColumn(tr("Battery"), ImGuiTableColumnFlags_WidthFixed, hdrW("Battery", "powered")); ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "99999"));
     }
     ImGui::TableHeadersRow();
     if (on) {
@@ -122,7 +122,7 @@ void nodeTable(const App& a, bool compact) {
                 ImGui::TableNextColumn(); ImGui::Text("%.1f", n->lastSnrDb);
                 ImGui::TableNextColumn(); if (n->hopsAway >= 0) ImGui::Text("%d", n->hopsAway); else ImGui::TextUnformatted("-");
                 ImGui::TableNextColumn();
-                if (n->batteryPct > 100) ImGui::TextUnformatted("powered");
+                if (n->batteryPct > 100) ImGui::TextUnformatted(tr("powered"));
                 else if (n->batteryPct >= 0) ImGui::Text("%.0f %%", n->batteryPct);
                 else if (n->voltage > 0) ImGui::Text("%.2f V", n->voltage);
                 else ImGui::TextUnformatted("-");
@@ -159,14 +159,14 @@ void telemetryTable(const App& a) {
         }
         resexp::saveButton(x, "mesh-telemetry", note, "svmt");
         ImGui::SameLine();
-        ImGui::TextDisabled("%zu reports (the last %d kept); KML / GPX: one point per position", t.readings.size(), 2000);
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        ImGui::TextDisabled(tr("%zu reports (the last %d kept); KML / GPX: one point per position"), t.readings.size(), 2000);
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (!ImGui::BeginTable("##mt", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn("Battery");
-    ImGui::TableSetupColumn("Voltage"); ImGui::TableSetupColumn("Ch util"); ImGui::TableSetupColumn("Air tx"); ImGui::TableSetupColumn("Temp");
-    ImGui::TableSetupColumn("Humidity"); ImGui::TableSetupColumn("Pressure"); ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Node"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn(tr("Battery"));
+    ImGui::TableSetupColumn(tr("Voltage")); ImGui::TableSetupColumn(tr("Ch util")); ImGui::TableSetupColumn(tr("Air tx")); ImGui::TableSetupColumn(tr("Temp"));
+    ImGui::TableSetupColumn(tr("Humidity")); ImGui::TableSetupColumn(tr("Pressure")); ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     if (on) {
         ImGuiListClipper clip;   // up to 2000 rows: draw only the visible ones
@@ -181,10 +181,10 @@ void telemetryTable(const App& a) {
                 {
                     const std::string full = meshTime(meshEpochOf(t, r.unixTime, r.timeSec, dect2::timesrc::wallNow()));
                     ImGui::TextUnformatted(full.size() > 11 ? full.c_str() + 11 : clock(r.timeSec).c_str());
-                    if (!full.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s after the start)", full.c_str(), clock(r.timeSec).c_str());
+                    if (!full.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s (%s after the start)"), full.c_str(), clock(r.timeSec).c_str());
                 }
                 ImGui::TableNextColumn(); ImGui::TextColored(protoColour(r.protocol), "%s", nameOf(r).c_str());
-                ImGui::TableNextColumn(); if (r.batteryPct > 100) ImGui::TextUnformatted("powered"); else if (r.batteryPct >= 0) ImGui::Text("%.0f %%", r.batteryPct);
+                ImGui::TableNextColumn(); if (r.batteryPct > 100) ImGui::TextUnformatted(tr("powered")); else if (r.batteryPct >= 0) ImGui::Text("%.0f %%", r.batteryPct);
                 ImGui::TableNextColumn(); if (r.voltage >= 0) ImGui::Text("%.2f V", r.voltage);
                 ImGui::TableNextColumn(); if (r.channelUtilPct >= 0) ImGui::Text("%.1f %%", r.channelUtilPct);
                 ImGui::TableNextColumn(); if (r.airUtilTxPct >= 0) ImGui::Text("%.1f %%", r.airUtilTxPct);
@@ -222,15 +222,15 @@ void packetTable(const App& a) {
                    pid, rel, nxt, mt ? (p.viaMqtt ? "yes" : "no") : "", resexp::num(p.cfoHz, 0), std::to_string(p.jumpsFixed)}, ep);
         }
         resexp::saveButton(x, "mesh-packets", note, "svmp");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
-    ImGui::Checkbox("raw payload", &S.rawView);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show the frame's bytes as text (other bytes as \\xNN) in the last column, for LoRa APRS, MeshCom\nand frames that did not parse. Hover a row's last column to see it either way.");
+    ImGui::Checkbox(tr("raw payload"), &S.rawView);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Show the frame's bytes as text (other bytes as \\xNN) in the last column, for LoRa APRS, MeshCom\nand frames that did not parse. Hover a row's last column to see it either way."));
     if (!ImGui::BeginTable("##mp", 12, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Time"); ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Type"); ImGui::TableSetupColumn("From"); ImGui::TableSetupColumn("To");
-    ImGui::TableSetupColumn("Bytes"); ImGui::TableSetupColumn("Content"); ImGui::TableSetupColumn("Hops"); ImGui::TableSetupColumn("SNR dB");
-    ImGui::TableSetupColumn("SF / BW"); ImGui::TableSetupColumn("Jumps"); ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
+    ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Content")); ImGui::TableSetupColumn(tr("Hops")); ImGui::TableSetupColumn("SNR dB");
+    ImGui::TableSetupColumn("SF / BW"); ImGui::TableSetupColumn(tr("Jumps")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     if (on) {
         for (size_t i = t.packets.size(); i-- > 0;) {
@@ -240,14 +240,14 @@ void packetTable(const App& a) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(p.timeSec).c_str());
             ImGui::TableNextColumn(); ImGui::TextColored(protoColour(p.protocol), "%s", protoTag(p.protocol));
             ImGui::TableNextColumn();
-            if (!p.crcOk) ImGui::TextColored(pal::badRed(), "CRC error");
+            if (!p.crcOk) ImGui::TextColored(pal::badRed(), tr("CRC error"));
             else ImGui::TextUnformatted(p.type.empty() ? "?" : p.type.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.from.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(p.to.c_str());
             ImGui::TableNextColumn(); ImGui::Text("%d", p.size);
             ImGui::TableNextColumn();
             if (!p.crcOk) ImGui::TextDisabled("-");
-            else if (p.decrypted) ImGui::TextColored(pal::okGreen(), "decrypted");
+            else if (p.decrypted) ImGui::TextColored(pal::okGreen(), tr("decrypted"));
             else ImGui::TextColored(pal::warnAmber(), "%s", p.note.empty() ? "encrypted" : p.note.c_str());
             ImGui::TableNextColumn();
             if (p.hopStart >= 0 && p.hopLimit >= 0) ImGui::Text("%d", p.hopStart - p.hopLimit);
@@ -265,7 +265,7 @@ void packetTable(const App& a) {
         }
     }
     ImGui::EndTable();
-    if (!on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("start the receiver to see packets"); ImGui::PopTextWrapPos(); }
+    if (!on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("start the receiver to see packets")); ImGui::PopTextWrapPos(); }
 }
 
 std::string aprsKey(const dect2::MeshAprsStation& s) { return "A" + std::to_string(s.protocol) + s.st.call; }
@@ -293,7 +293,7 @@ void aprsTable(const App& a, bool compact) {
     if (compact) {   // the list beside the main view: call, heard, SNR
         if (ImGui::BeginTable("##maprs_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Station", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("SNR");
+            ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR");
             ImGui::TableHeadersRow();
             if (on) for (const auto* s : sortedStations(a)) {
                 ImGui::TableNextRow();
@@ -306,18 +306,18 @@ void aprsTable(const App& a, bool compact) {
             }
             ImGui::EndTable();
         }
-        if (!on || sortedStations(a).empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", none); ImGui::PopTextWrapPos(); }
+        if (!on || sortedStations(a).empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(none)); ImGui::PopTextWrapPos(); }
         return;
     }
     if (!ImGui::BeginTable("##maprs", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Net"); ImGui::TableSetupColumn("Call", ImGuiTableColumnFlags_WidthFixed, hdrW("Call", "A61ABC-15")); ImGui::TableSetupColumn("Sym");
-    ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthFixed, hdrW("Position", "25.0805N 155.1403E")); ImGui::TableSetupColumn("Last");
-    ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5"));
-    ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "9999")); ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
-    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, hdrW("Status", "Emergency"));
-    ImGui::TableSetupColumn("Comment", ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
+    ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Call"), ImGuiTableColumnFlags_WidthFixed, hdrW("Call", "A61ABC-15")); ImGui::TableSetupColumn("Sym");
+    ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthFixed, hdrW("Position", "25.0805N 155.1403E")); ImGui::TableSetupColumn(tr("Last"));
+    ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5"));
+    ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "9999")); ImGui::TableSetupColumn(tr("Path"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
+    ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthFixed, hdrW("Status", "Emergency"));
+    ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
     ImGui::TableHeadersRow();
     if (on) {
         for (const auto* s : sortedStations(a)) {
@@ -336,13 +336,13 @@ void aprsTable(const App& a, bool compact) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s->st.isObject ? ("by " + s->st.via).c_str() : s->path.c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s->micEStatus.c_str());
             ImGui::TableNextColumn();
-            if (s->batteryPct >= 0) { ImGui::Text("battery %d %%", s->batteryPct); ImGui::SameLine(0, 6 * gUi); }
+            if (s->batteryPct >= 0) { ImGui::Text(tr("battery %d %%"), s->batteryPct); ImGui::SameLine(0, 6 * gUi); }
             ImGui::TextUnformatted(s->st.comment.c_str());
             ImGui::PopID();
         }
     }
     ImGui::EndTable();
-    if (!on || sortedStations(a).empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", none); ImGui::PopTextWrapPos(); }
+    if (!on || sortedStations(a).empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(none)); ImGui::PopTextWrapPos(); }
 }
 
 }  // namespace meshui

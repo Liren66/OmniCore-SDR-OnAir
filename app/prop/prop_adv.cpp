@@ -51,7 +51,7 @@ void cablePick(const char* id, double* loss, double fMHz) {
     ImGui::SameLine();
     if (ImGui::BeginCombo(id, nullptr, ImGuiComboFlags_NoPreview)) {
         ImGui::SetNextItemWidth(70 * gUi);
-        ImGui::InputDouble("m of", &lengthM, 0, 0, "%.4g");
+        ImGui::InputDouble(tr("m of"), &lengthM, 0, 0, "%.4g");
         lengthM = std::clamp(lengthM, 0.0, 10000.0);
         for (const pr::CablePreset& c : pr::cablePresets()) {
             char b[96];
@@ -59,7 +59,7 @@ void cablePick(const char* id, double* loss, double fMHz) {
             std::snprintf(b, sizeof b, "%s  (%.1f dB at %.4g MHz)", c.name, l, fMHz);
             if (ImGui::Selectable(b)) *loss = l;
         }
-        ImGui::TextDisabled("Typical datasheet loss; add about 0.2 dB per connector.");
+        ImGui::TextDisabled(tr("Typical datasheet loss; add about 0.2 dB per connector."));
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("%s", "Common cables: pick one and its length");
@@ -69,7 +69,7 @@ void txSection(State& S, pr::Scenario& s) {
     placeRowUi();
     S.labelCol = 150 * gUi;
     const auto& ps = pr::presets();
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Preset"); ImGui::SameLine(S.labelCol);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Preset")); ImGui::SameLine(S.labelCol);
     ImGui::SetNextItemWidth(190 * gUi);
     if (ImGui::BeginCombo("##advpreset", ps[s.preset].name)) {
         for (int i = 0; i < (int)ps.size(); i++)
@@ -92,8 +92,8 @@ void txSection(State& S, pr::Scenario& s) {
     enumCombo("Polarisation", &pol, kPol, "Vertical for most mobile and FM, horizontal for TV and HF dipoles. A mismatch with the receive antenna costs 3 to 20 dB.");
     s.txPol = (pr::Pol)pol;
     const int i = S.advanced && S.compare ? S.editing : 0;
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Pattern file"); ImGui::SameLine(S.labelCol);
-    if (ImGui::SmallButton("Load...")) {
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Pattern file")); ImGui::SameLine(S.labelCol);
+    if (ImGui::SmallButton(tr("Load..."))) {
         const std::string f = openFileDialog();
         if (!f.empty()) { s.txPatternPath = f; loadPatternFor(i); }
     }
@@ -101,7 +101,7 @@ void txSection(State& S, pr::Scenario& s) {
                                 "It replaces the gain above, by bearing from the boresight.");
     if (!s.txPatternPath.empty()) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Clear##pat")) { s.txPatternPath.clear(); loadPatternFor(i); }
+        if (ImGui::SmallButton(tr("Clear##pat"))) { s.txPatternPath.clear(); loadPatternFor(i); }
         if (S.pattern[i]) {
             ImGui::SameLine(); ImGui::TextDisabled("%s", S.pattern[i]->name.c_str());
             numField("Boresight azimuth", &s.txAzDeg, "deg", "Where the pattern's 0 degrees points (0 north, 90 east).");
@@ -116,10 +116,10 @@ void signalSection(State& S, pr::Scenario& s) {
     numField("Frequency", &s.fMHz, "MHz", "Below 30 MHz the HF model (ground wave + skywave), from 30 MHz the VHF/UHF model.");
     // 4.0: "will mode X decode here?" from OnAir's measured thresholds
     const pr::ModeSnr* cm = s.decodeMode.empty() ? nullptr : pr::findModeThreshold(s.decodeMode);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Will it decode?"); ImGui::SameLine(S.labelCol);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Will it decode?")); ImGui::SameLine(S.labelCol);
     ImGui::SetNextItemWidth(210 * gUi);
     if (ImGui::BeginCombo("##advdmode", cm ? cm->name : "(type the SNR below)")) {
-        if (ImGui::Selectable("(type the SNR below)", !cm)) s.decodeMode.clear();
+        if (ImGui::Selectable(tr("(type the SNR below)"), !cm)) s.decodeMode.clear();
         for (const pr::ModeSnr& m : pr::modeThresholds())
             if (ImGui::Selectable(m.name, cm == &m)) s.decodeMode = m.id;
         ImGui::EndCombo();
@@ -130,7 +130,7 @@ void signalSection(State& S, pr::Scenario& s) {
         enumCombo("Channel", &s.decodeCondition, "clean (white noise)\0real radio (offsets, echo, phase noise)\0mobile fading (TU6)\0",
                   "Which measured threshold to use: white noise only, the 'combined' set of real-radio impairments, or Rayleigh fading "
                   "(a car or a handheld on the move). A mode without a figure for that case falls back to the one before it.");
-        ImGui::TextDisabled("%s needs %.0f dB SNR in %.4g kHz (measured on generated signals).", cm->name, pr::modeRequiredSnrDb(*cm, s.decodeCondition), cm->bwHz / 1e3);
+        ImGui::TextDisabled(tr("%s needs %.0f dB SNR in %.4g kHz (measured on generated signals)."), cm->name, pr::modeRequiredSnrDb(*cm, s.decodeCondition), cm->bwHz / 1e3);
     } else {
         numField("Bandwidth", &s.bandwidthHz, "Hz", "The receiver's noise bandwidth: 2400 SSB, 12500 narrow FM, 200000 broadcast FM, 125000 LoRa, 7.6e6 DVB-T.", 100 * gUi, "%.6g");
         numField("Required SNR", &s.requiredSnrDb, "dB", "SNR in that bandwidth at which the mode just works: narrow FM 12, SSB 10, DAB 10, DVB-T 64QAM about 20, FT8 -21, LoRa SF12 -20.");
@@ -139,7 +139,7 @@ void signalSection(State& S, pr::Scenario& s) {
 
 void statsSection(State& S, pr::Scenario& s) {
     S.labelCol = 150 * gUi;
-    if (s.fMHz < 30) ImGui::TextDisabled("Used from 30 MHz (ITU-R P.1812-8, the Auto path model).");
+    if (s.fMHz < 30) ImGui::TextDisabled(tr("Used from 30 MHz (ITU-R P.1812-8, the Auto path model)."));
     numField("Time", &s.timePct, "%", "ITU-R P.1812: the path loss is not exceeded for this % of the time (1 to 50). 50 = the median, normal conditions. "
              "1 to 10 = the strong signals of super-refraction and ducting (DX, and the interference view).", 70 * gUi);
     numField("Locations", &s.locPct, "%", "... and at this % of locations around each point (1 to 99). 50 = the median; coverage planning uses 90 or 95 "
@@ -151,7 +151,7 @@ void statsSection(State& S, pr::Scenario& s) {
                             {"humid tropics", 70, 380}};
     int sel = -1;
     for (int i = 0; i < 5; i++) if (std::fabs(s.deltaN - cl[i].dn) < 1e-9 && std::fabs(s.n0 - cl[i].n0) < 1e-9) sel = i;
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Climate"); ImGui::SameLine(S.labelCol);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Climate")); ImGui::SameLine(S.labelCol);
     ImGui::SetNextItemWidth(190 * gUi);
     if (ImGui::BeginCombo("##advclim", sel >= 0 ? cl[sel].name : "custom")) {
         for (int i = 0; i < 5; i++) if (ImGui::Selectable(cl[i].name, i == sel)) { s.deltaN = cl[i].dn; s.n0 = cl[i].n0; }
@@ -176,7 +176,7 @@ void rxSection(State& S, pr::Scenario& s) {
     enumCombo("Polarisation", &pol, kPol, "The receive antenna's polarisation.");
     s.rxPol = (pr::Pol)pol;
     const auto& rs = pr::radios();
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Radio"); ImGui::SameLine(S.labelCol);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Radio")); ImGui::SameLine(S.labelCol);
     ImGui::SetNextItemWidth(200 * gUi);
     if (ImGui::BeginCombo("##advradio", rs[s.radio].name)) {
         for (int i = 0; i < (int)rs.size(); i++)
@@ -186,7 +186,7 @@ void rxSection(State& S, pr::Scenario& s) {
     if (*rs[s.radio].note) ImGui::SetItemTooltip("%s", rs[s.radio].note);
     if (s.radio == 0) numField("Noise figure", &s.rxNfDb, "dB", "The receiver's own noise figure (an SDR 4 to 8, a good preamplifier 0.5 to 1).");
     else {
-        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Gain setting"); ImGui::SameLine(S.labelCol);
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Gain setting")); ImGui::SameLine(S.labelCol);
         ImGui::SetNextItemWidth(140 * gUi);
         float g = (float)s.radioGainPct;
         if (ImGui::SliderFloat("##advgain", &g, 0, 100, "%.0f %%")) s.radioGainPct = g;
@@ -194,8 +194,8 @@ void rxSection(State& S, pr::Scenario& s) {
         ImGui::SameLine();
         ImGui::TextDisabled("NF %.1f dB", pr::radioNfDb(s, s.fMHz));
     }
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Preamplifier"); ImGui::SameLine(S.labelCol);
-    ImGui::Checkbox("at the antenna##advpre", &s.preamp);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Preamplifier")); ImGui::SameLine(S.labelCol);
+    ImGui::Checkbox(tr("at the antenna##advpre"), &s.preamp);
     ImGui::SetItemTooltip("%s", "A low-noise amplifier at the antenna, before the feeder: it hides the feeder loss and the radio's noise figure (Friis).");
     if (s.preamp) {
         numField("  gain", &s.preampGainDb, "dB", "Preamplifier gain (typically 15 to 25 dB).", 70 * gUi);
@@ -203,7 +203,7 @@ void rxSection(State& S, pr::Scenario& s) {
     }
     const double nf = pr::cascadeNfDb(s.rxFeederDb, pr::radioNfDb(s, s.fMHz), s.preamp, s.preampGainDb, s.preampNfDb);
     const double floorR = pr::ktbDbm(std::max(s.bandwidthHz, 1.0)) + nf;
-    ImGui::TextDisabled("Chain noise figure %.1f dB. Radio alone: noise %.1f dBm, sensitivity %.1f dBm (%.3g uV) for %.0f dB SNR.", nf, floorR,
+    ImGui::TextDisabled(tr("Chain noise figure %.1f dB. Radio alone: noise %.1f dBm, sensitivity %.1f dBm (%.3g uV) for %.0f dB SNR."), nf, floorR,
                         floorR + s.requiredSnrDb, pr::dbmToUv50(floorR + s.requiredSnrDb), s.requiredSnrDb);
     helpMark("Sensitivity = kTB + noise figure + required SNR, before the outside noise. The link budget adds the man-made, galactic and atmospheric noise at the antenna.");
 }
@@ -225,24 +225,24 @@ void pathSection(State& S, pr::Scenario& s) {
     enumCombo("Noise there", &en, "quiet rural\0rural\0residential\0city\0",
               "ITU-R P.372 man-made noise. It dominates HF and low VHF: a city is about 20 dB noisier than quiet countryside.");
     s.pathModel = (pr::PathModel)pm; s.hfModel = (pr::HfModel)hm; s.ground = (pr::Ground)gr; s.rxClutter = (pr::Clutter)cl; s.env = (pr::Env)en;
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Atmospheric noise"); ImGui::SameLine(S.labelCol);
-    ImGui::Checkbox("lightning (HF)##advatm", &s.atmosphericNoise);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Atmospheric noise")); ImGui::SameLine(S.labelCol);
+    ImGui::Checkbox(tr("lightning (HF)##advatm"), &s.atmosphericNoise);
     ImGui::SetItemTooltip("%s", "Noise from thunderstorms, carried by the ionosphere: strong at night on the low HF bands, in summer and in the tropics (rough P.372 fit).");
 }
 
 void ionoSection(State& S, pr::Scenario& s) {
     S.labelCol = 150 * gUi;
-    if (s.fMHz >= 30) ImGui::TextDisabled("Used below 30 MHz (and for the atmospheric noise).");
+    if (s.fMHz >= 30) ImGui::TextDisabled(tr("Used below 30 MHz (and for the atmospheric noise)."));
     numField("Solar flux (SFI)", &s.sfi, "sfu", "The 10.7 cm solar flux index, 65 (quiet sun) to 300 (very active). Type today's value from any space-weather source: nothing is downloaded.");
     numField("Sunspot number", &s.r12, "R12", "The 12-month smoothed sunspot number the ITU-R P.1239 ionospheric maps are indexed by (0 to 160; "
              "higher counts as 160 for foF2). -1: worked out from the SFI above (ITU-R P.371).", 70 * gUi);
-    if (s.r12 < 0) { ImGui::SameLine(); ImGui::TextDisabled("= %.0f from the SFI", pr::hf::r12FromSfi(s.sfi)); }
+    if (s.r12 < 0) { ImGui::SameLine(); ImGui::TextDisabled(tr("= %.0f from the SFI"), pr::hf::r12FromSfi(s.sfi)); }
     numField("K index", &s.kIndex, "", "Planetary K index 0 to 9. Used only by the 3.9 HF model (the P.533 maps are monthly medians, not storm-time).", 60 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("HF skywave model"); ImGui::SameLine(S.labelCol);
-    ImGui::Checkbox("use the 3.9 estimate##advhfleg", &s.hfLegacy);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("HF skywave model")); ImGui::SameLine(S.labelCol);
+    ImGui::Checkbox(tr("use the 3.9 estimate##advhfleg"), &s.hfLegacy);
     ImGui::SetItemTooltip("%s", "Off (default): ITU-R P.533-14 with the CCIR ionospheric maps of P.1239. On: the simple one-layer estimate of 3.9, for comparison.");
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Date and time"); ImGui::SameLine(S.labelCol);
-    ImGui::Checkbox("now (UTC)##advnow", &s.useNow);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Date and time")); ImGui::SameLine(S.labelCol);
+    ImGui::Checkbox(tr("now (UTC)##advnow"), &s.useNow);
     if (s.useNow) { ImGui::SameLine(); ImGui::TextDisabled("%04d-%02d-%02d %02d:%02d", s.year, s.month, s.day, s.hour, s.minute); }
     else {
         ImGui::SetCursorPosX(S.labelCol);
@@ -251,14 +251,14 @@ void ionoSection(State& S, pr::Scenario& s) {
         ImGui::SetNextItemWidth(34 * gUi); ImGui::InputInt("##advd", &s.day, 0, 0); ImGui::SameLine();
         ImGui::SetNextItemWidth(34 * gUi); ImGui::InputInt("##advh", &s.hour, 0, 0); ImGui::SameLine();
         ImGui::SetNextItemWidth(34 * gUi); ImGui::InputInt("##advmi", &s.minute, 0, 0);
-        ImGui::SameLine(); ImGui::TextDisabled("y m d h min");
+        ImGui::SameLine(); ImGui::TextDisabled(tr("y m d h min"));
         s.year = std::clamp(s.year, 1950, 2100);
     }
     const double c = pr::solarCosZenith(s.txLat, s.txLon, s.year, s.month, s.day, s.hour + s.minute / 60.0);
     const bool north = s.txLat >= 0;
     const int m = s.month;
     const char* season = (m >= 5 && m <= 8) == north ? "summer" : (m == 11 || m == 12 || m <= 2) == north ? "winter" : "equinox season";
-    ImGui::TextDisabled("At the transmitter: %s, sun %.0f deg %s the horizon; %s.", c > 0.1 ? "day" : c < -0.1 ? "night" : "dawn or dusk",
+    ImGui::TextDisabled(tr("At the transmitter: %s, sun %.0f deg %s the horizon; %s."), c > 0.1 ? "day" : c < -0.1 ? "night" : "dawn or dusk",
                         std::fabs(std::asin(std::clamp(c, -1.0, 1.0)) * 57.29578), c >= 0 ? "above" : "below", season);
 }
 
@@ -271,8 +271,8 @@ void atmoSection(State& S, pr::Scenario& s) {
     for (int i = 0; i < 6; i++) if (std::fabs(s.rainMmH - rr[i]) < 1e-9) sel = i;
     ImGui::SetNextItemWidth(100 * gUi);
     if (ImGui::Combo("##advrain", &sel, "none\0light\0moderate\0heavy\0very heavy\0tropical\0") && sel >= 0) s.rainMmH = rr[sel];
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Gases"); ImGui::SameLine(S.labelCol);
-    ImGui::Checkbox("oxygen and water vapour##advgas", &s.gas);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Gases")); ImGui::SameLine(S.labelCol);
+    ImGui::Checkbox(tr("oxygen and water vapour##advgas"), &s.gas);
     ImGui::SetItemTooltip("%s", "ITU-R P.676-13 line-by-line absorption of oxygen and water vapour at sea level (15 C, 7.5 g/m3): 0.02 dB/km at 12 GHz, "
                                 "0.2 dB/km at 22 GHz, 15 dB/km at 60 GHz.");
 }
@@ -320,20 +320,20 @@ void terrainSection(State& S, pr::Scenario& s) {
             if (std::find(S.terrainFiles.begin(), S.terrainFiles.end(), f) == S.terrainFiles.end()) { S.terrainFiles.push_back(f); add = true; }
         if (add) reloadTerrain();
     }
-    ImGui::TextWrapped("Without terrain every path is a flat sea-level profile, so hills are ignored. Download elevation tiles (opt-in) or add files "
+    ImGui::TextWrapped(tr("Without terrain every path is a flat sea-level profile, so hills are ignored. Download elevation tiles (opt-in) or add files "
                        "you have: SRTM .hgt tiles (keep their names, like N54E025.hgt), downloaded .hgt.gz tiles, or an uncompressed GeoTIFF in "
-                       "WGS 84 latitude / longitude.");
+                       "WGS 84 latitude / longitude."));
     S.labelCol = 150 * gUi;
     numField("Download around", &S.dlRadiusKm, "km", "Tiles of 1 x 1 degree covering this radius around the transmitter, and the path to the chosen point (at most 9).", 70 * gUi);
     S.dlRadiusKm = std::clamp(S.dlRadiusKm, 1.0, 300.0);
     ImGui::BeginDisabled(S.dlBusy);
-    if (ImGui::SmallButton("Download elevation tiles")) startTileDownload(S, s);
+    if (ImGui::SmallButton(tr("Download elevation tiles"))) startTileDownload(S, s);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s", "Downloads the public 'Terrain Tiles' (SRTM-based, 1 arc-second, open data on Amazon Web Services; about 3 to 15 MB a tile) "
                                 "into OnAir SDR's data folder (terrain/), kept for next time. Only when you press this button; nothing is sent but the tile names.");
     { std::lock_guard<std::mutex> lk(S.dlMu); if (!S.dlMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.dlMsg.c_str()); } }
-    ImGui::TextDisabled("Elevation data: Terrain Tiles (Mapzen), NASA SRTM and contributors.");
-    if (ImGui::SmallButton("Add elevation file...")) {
+    ImGui::TextDisabled(tr("Elevation data: Terrain Tiles (Mapzen), NASA SRTM and contributors."));
+    if (ImGui::SmallButton(tr("Add elevation file..."))) {
         const std::string f = openFileDialog();
         if (!f.empty() && std::find(S.terrainFiles.begin(), S.terrainFiles.end(), f) == S.terrainFiles.end()) {
             S.terrainFiles.push_back(f);
@@ -343,11 +343,11 @@ void terrainSection(State& S, pr::Scenario& s) {
     }
     if (!S.terrainFiles.empty()) {
         ImGui::SameLine();
-        if (ImGui::SmallButton("Remove all##terr")) { S.terrainFiles.clear(); reloadTerrain(); }
+        if (ImGui::SmallButton(tr("Remove all##terr"))) { S.terrainFiles.clear(); reloadTerrain(); }
     }
     ImGui::TextDisabled("%s", S.terrain ? S.terrain->describe().c_str() : "no terrain: smooth earth");
     if (!S.terrainMsg.empty()) ImGui::TextColored(pal::warnAmber(), "%s", S.terrainMsg.c_str());
-    if (S.terrain) ImGui::TextDisabled("Paths that start or end outside the tiles use a flat sea-level profile. The sweeps always do; the Profile tab uses the tiles.");
+    if (S.terrain) ImGui::TextDisabled(tr("Paths that start or end outside the tiles use a flat sea-level profile. The sweeps always do; the Profile tab uses the tiles."));
 }
 
 void viewSection(State& S, pr::Scenario&) {
@@ -374,14 +374,14 @@ void probeLine(const Result& r, int i) {
     const pr::Params& p = r.p[i];
     if (r.compare) { ImGui::TextColored(i ? ImVec4(0.45f, 0.85f, 1, 1) : ImVec4(1, 1, 1, 1), "%s", i ? "B" : "A"); ImGui::SameLine(); }
     const ImVec4 c = q.marginDb >= 10 ? pal::okGreen() : q.marginDb >= 0 ? pal::warnAmber() : pal::badRed();
-    ImGui::TextColored(c, "%s: SNR %.1f dB, margin %+.1f dB", pr::ratingName(pr::rating(q.marginDb)), q.snrDb, q.marginDb);
+    ImGui::TextColored(c, tr("%s: SNR %.1f dB, margin %+.1f dB"), pr::ratingName(pr::rating(q.marginDb)), q.snrDb, q.marginDb);
     ImGui::SameLine();
-    ImGui::TextDisabled("%s, %.1f km at %.0f deg, %s, loss %.1f dB, %.1f dBm (%.1f dBuV/m), noise %.1f dBm", where.c_str(), q.distKm, q.bearingDeg,
+    ImGui::TextDisabled(tr("%s, %.1f km at %.0f deg, %s, loss %.1f dB, %.1f dBm (%.1f dBuV/m), noise %.1f dBm"), where.c_str(), q.distKm, q.bearingDeg,
                         pr::pointModelName(q.model), q.pathLossDb, q.rxDbm, q.fieldDbuvm, q.noiseDbm);
     if (p.fMHz < 30) {
-        if (q.hops > 0) ImGui::TextDisabled("    skywave %d hop(s) at %.0f deg, MUF %.1f MHz, absorption %.1f dB%s", q.hops, q.elevDeg, q.muf, q.absorptionDb,
+        if (q.hops > 0) ImGui::TextDisabled(tr("    skywave %d hop(s) at %.0f deg, MUF %.1f MHz, absorption %.1f dB%s"), q.hops, q.elevDeg, q.muf, q.absorptionDb,
                                             q.aboveMufDb > 0.5 ? ", above the MUF (scatter)" : "");
-        else ImGui::TextDisabled("    no skywave: %.4g MHz is above the MUF (%.1f MHz) of this path now", p.fMHz, q.muf);
+        else ImGui::TextDisabled(tr("    no skywave: %.4g MHz is above the MUF (%.1f MHz) of this path now"), p.fMHz, q.muf);
     }
 }
 
@@ -390,8 +390,8 @@ void rangeLine(const Result& r, int i) {
     if (r.compare) { ImGui::TextColored(i ? ImVec4(0.45f, 0.85f, 1, 1) : ImVec4(1, 1, 1, 1), "%s", i ? "B" : "A"); ImGui::SameLine(); }
     const pr::Verdict v = pr::verdict(r.p[i], g, nullptr, nullptr);
     ImGui::TextWrapped("%s", v.headline.c_str());
-    if (r.p[i].terrain && r.bestKm[i] > g.maxKm * 1.2) { ImGui::SameLine(); ImGui::TextDisabled("(median of 8 directions; best %s)", pr::kmText(r.bestKm[i]).c_str()); }
-    else if (r.p[i].fMHz >= 30) { ImGui::SameLine(); ImGui::TextDisabled("(radio horizon %s)", pr::kmText(pr::radioHorizonKm(r.p[i].txHeightM, r.p[i].rxHeightM)).c_str()); }
+    if (r.p[i].terrain && r.bestKm[i] > g.maxKm * 1.2) { ImGui::SameLine(); ImGui::TextDisabled(tr("(median of 8 directions; best %s)"), pr::kmText(r.bestKm[i]).c_str()); }
+    else if (r.p[i].fMHz >= 30) { ImGui::SameLine(); ImGui::TextDisabled(tr("(radio horizon %s)"), pr::kmText(pr::radioHorizonKm(r.p[i].txHeightM, r.p[i].rxHeightM)).c_str()); }
 }
 
 void budgetTable(const Result& r) {
@@ -400,15 +400,15 @@ void budgetTable(const Result& r) {
     const auto a = pr::budget(r.p[0], qa);
     std::vector<pr::BudgetRow> b;
     if (r.compare) { budgetPoint(r, 1, qb, wb); b = pr::budget(r.p[1], qb); }
-    ImGui::TextDisabled("At %s. Hover a term for what it means.", wa.c_str());
+    ImGui::TextDisabled(tr("At %s. Hover a term for what it means."), wa.c_str());
     const int cols = r.compare ? 5 : 3;
     if (ImGui::BeginTable("##propbudget", cols, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
                           ImVec2(0, std::max(160 * gUi, ImGui::GetContentRegionAvail().y - 34 * gUi)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Term", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn(tr("Term"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
         ImGui::TableSetupColumn(r.compare ? "A" : "Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         if (r.compare) { ImGui::TableSetupColumn("B", ImGuiTableColumnFlags_WidthStretch, 1.0f); ImGui::TableSetupColumn("B - A", ImGuiTableColumnFlags_WidthStretch, 1.0f); }
-        ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+        ImGui::TableSetupColumn(tr("Unit"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
         ImGui::TableHeadersRow();
         for (const pr::BudgetRow& row : a) {
             ImGui::TableNextRow();
@@ -481,11 +481,11 @@ void seriesPlot(const char* id, const Result& r, const pr::Series* sa, const pr:
 }
 
 void sweepsTab(const Result& r) {
-    if (!r.sweeps) { ImGui::TextDisabled("computing..."); return; }
+    if (!r.sweeps) { ImGui::TextDisabled(tr("computing...")); return; }
     const bool cmp = r.compare;
-    ImGui::TextDisabled("Toward %s (bearing %.0f deg); smooth earth. White: A%s.", st().havePoint || receiverLocationSet() ? "the receiver point" : "north",
+    ImGui::TextDisabled(tr("Toward %s (bearing %.0f deg); smooth earth. White: A%s."), st().havePoint || receiverLocationSet() ? "the receiver point" : "north",
                         r.sweepBearing, cmp ? ", blue: B" : "");
-    ImGui::TextUnformatted("Signal against distance");
+    ImGui::TextUnformatted(tr("Signal against distance"));
     seriesPlot("##sw1", r, &r.sigVsDist[0], cmp ? &r.sigVsDist[1] : nullptr, r.p[0].requiredSnrDb, "needed");
     if (!r.lossByModel.empty()) {
         ImGui::TextUnformatted(r.p[0].fMHz >= 30 ? "Path loss against distance, model by model (scenario A)" : "Path loss against distance (scenario A)");
@@ -500,15 +500,15 @@ void sweepsTab(const Result& r) {
             }
             plt::EndPlot();
         }
-        ImGui::TextDisabled("Higher is a weaker signal. The orange (90 %% of locations) curve is the safe planning value; green shows the ducting nights.");
+        ImGui::TextDisabled(tr("Higher is a weaker signal. The orange (90 %% of locations) curve is the safe planning value; green shows the ducting nights."));
     }
-    ImGui::TextUnformatted("Range against transmitter power");
+    ImGui::TextUnformatted(tr("Range against transmitter power"));
     seriesPlot("##sw2", r, &r.rangeVsPower[0], cmp ? &r.rangeVsPower[1] : nullptr, 0, nullptr);
-    ImGui::TextUnformatted("Range against frequency (same antennas and power)");
+    ImGui::TextUnformatted(tr("Range against frequency (same antennas and power)"));
     seriesPlot("##sw3", r, &r.rangeVsFreq[0], cmp ? &r.rangeVsFreq[1] : nullptr, 0, nullptr);
     if (r.p[0].fMHz < 30 && !r.day[0].hour.empty()) {
         const pr::HfDay& d = r.day[0];
-        ImGui::Text("HF over the day (UTC), %s path: median MUF, FOT (the MUF on 90 %% of days) and LUF (dots: the lowest frequency that still meets the SNR)", pr::kmText(r.sweepKm).c_str());
+        ImGui::Text(tr("HF over the day (UTC), %s path: median MUF, FOT (the MUF on 90 %% of days) and LUF (dots: the lowest frequency that still meets the SNR)"), pr::kmText(r.sweepKm).c_str());
         if (plt::BeginPlot("##swday", ImVec2(-1, 190 * gUi), plt::Flags_NoTitle)) {
             plt::SetupAxes("UTC hour", "MHz", 0, plt::AxisFlags_AutoFit);
             plt::SetupAxisLimits(plt::X1, 0, 24, plt::Cond_Always);
@@ -525,18 +525,18 @@ void sweepsTab(const Result& r) {
             plt::PlotInfLines("your frequency", &fo, 1, h);
             plt::EndPlot();
         }
-        ImGui::TextDisabled("Usable when your frequency is between the LUF dots and the MUF line.");
+        ImGui::TextDisabled(tr("Usable when your frequency is between the LUF dots and the MUF line."));
     }
 }
 
 void profileTab(const Result& r) {
     const pr::ProfileView& v = r.profile;
-    if (v.dKm.size() < 2) { ImGui::TextDisabled("computing..."); return; }
+    if (v.dKm.size() < 2) { ImGui::TextDisabled(tr("computing...")); return; }
     std::string lab; double la, lo;
     const bool pt = receiverPoint(la, lo, lab);
-    ImGui::TextWrapped("Toward %s: %.1f km. Ground (brown) bent by the earth's curvature for k = %.2f; the line of sight between the antenna tops "
+    ImGui::TextWrapped(tr("Toward %s: %.1f km. Ground (brown) bent by the earth's curvature for k = %.2f; the line of sight between the antenna tops "
                        "(white) and the first Fresnel zone (blue). Worst clearance: %.0f %% of the Fresnel radius at %.1f km (60 %% or more: no "
-                       "diffraction loss; below 0: the path is blocked).",
+                       "diffraction loss; below 0: the path is blocked)."),
                        pt ? lab.c_str() : "north (no point chosen)", v.dKm.back(), v.kFactor, v.worstClearancePct, v.worstKm);
     if (!v.terrain) ImGui::TextColored(pal::warnAmber(), "%s", "No terrain under this path: a flat sea-level profile. Download tiles in Advanced > Terrain.");
     const size_t n = v.dKm.size();
@@ -560,14 +560,14 @@ void profileTab(const Result& r) {
 }
 
 void hfChartTab(const Result& r) {
-    if (!r.haveChart || r.hfChart.freqMHz.empty()) { ImGui::TextDisabled("computing..."); return; }
+    if (!r.haveChart || r.hfChart.freqMHz.empty()) { ImGui::TextDisabled(tr("computing...")); return; }
     const pr::hf::Chart& c = r.hfChart;
     const pr::Params& p = r.p[0];
     std::string lab; double la, lo;
     const bool pt = receiverPoint(la, lo, lab);
     const double km = pr::greatCircleKm(p.txLat, p.txLon, r.tgtLat, r.tgtLon);
-    ImGui::TextWrapped("ITU-R P.533-14 reliability toward %s (%s), month %d, sunspot number %.0f: the share of days the SNR reaches %.0f dB in %.0f Hz, "
-                       "by UTC hour and band. The number is the median SNR (dB). Your frequency is marked with >.",
+    ImGui::TextWrapped(tr("ITU-R P.533-14 reliability toward %s (%s), month %d, sunspot number %.0f: the share of days the SNR reaches %.0f dB in %.0f Hz, "
+                       "by UTC hour and band. The number is the median SNR (dB). Your frequency is marked with >."),
                        pt ? lab.c_str() : "north", pr::kmText(km).c_str(), p.month, p.r12 >= 0 ? p.r12 : pr::hf::r12FromSfi(p.sfi), p.requiredSnrDb, p.bandwidthHz);
     const size_t nf = c.freqMHz.size();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -592,14 +592,14 @@ void hfChartTab(const Result& r) {
             const ImVec2 a(o.x + lw + h * cw, y), z(a.x + cw - 1, y + ch - 1);
             dl->AddRectFilled(a, z, ImGui::GetColorU32(col));
             if (cw > 22 * gUi && snr > -90) { std::snprintf(b, sizeof b, "%.0f", snr); dl->AddText(ImVec2(a.x + 2, a.y + 2), IM_COL32(255, 255, 255, 200), b); }
-            if (ImGui::IsMouseHoveringRect(a, z)) ImGui::SetTooltip("%02d UTC, %.4g MHz: reliability %.0f %%, median SNR %.1f dB, MUF %.1f MHz", h, c.freqMHz[i], 100 * rel, snr, c.muf[h]);
+            if (ImGui::IsMouseHoveringRect(a, z)) ImGui::SetTooltip(tr("%02d UTC, %.4g MHz: reliability %.0f %%, median SNR %.1f dB, MUF %.1f MHz"), h, c.freqMHz[i], 100 * rel, snr, c.muf[h]);
         }
     }
     ImGui::Dummy(ImVec2(lw + 24 * cw, (nf + 1) * ch + 4));
     std::string mufs = "Median MUF by hour (MHz):";
     for (int h = 0; h < 24; h += 2) { char b[16]; std::snprintf(b, sizeof b, " %02d:%.0f", h, c.muf[h]); mufs += b; }
-    ImGui::TextDisabled("%s", mufs.c_str());
-    ImGui::TextDisabled("Green: open on most days; red: rarely; grey: closed. Monthly medians from the CCIR maps: a given day differs, sporadic E is not included.");
+    ImGui::TextDisabled("%s", tr(mufs.c_str()));
+    ImGui::TextDisabled(tr("Green: open on most days; red: rarely; grey: closed. Monthly medians from the CCIR maps: a given day differs, sporadic E is not included."));
 }
 
 void satTab() {
@@ -607,8 +607,8 @@ void satTab() {
     SatUi& u = S.sat;
     const pr::Scenario& s = S.sc[0];
     S.labelCol = 170 * gUi;
-    ImGui::TextWrapped("An earth-space link from the transmitter position (your station, %.3f, %.3f): geometry, ITU-R P.618-14 rain and scintillation, "
-                       "P.676-13 slant-path gases, the sky noise, and the C/N against what the mode needs.", s.txLat, s.txLon);
+    ImGui::TextWrapped(tr("An earth-space link from the transmitter position (your station, %.3f, %.3f): geometry, ITU-R P.618-14 rain and scintillation, "
+                       "P.676-13 slant-path gases, the sky noise, and the C/N against what the mode needs."), s.txLat, s.txLon);
     enumCombo("Satellite", &u.kind, "geostationary\0low orbit (one pass)\0", "A GEO satellite at an orbit longitude, or a low-orbit satellite at an altitude and the elevation you want to look at.");
     if (u.kind == 0) numField("Orbit longitude", &u.satLon, "deg E", "e.g. Astra 19.2, Eutelsat Hot Bird 13, Es'hail-2 / QO-100 25.9, Arabsat 26, Nilesat 7 W = -7.", 80 * gUi);
     else {
@@ -619,7 +619,7 @@ void satTab() {
     numField("EIRP of the sender", &u.eirpDbw, "dBW", "The satellite's EIRP toward you for a downlink (Ku TV 45 to 55, QO-100 NB beacon about 30), or your own for an uplink.", 80 * gUi);
     numField("Dish diameter", &u.dishM, "m", "Receive antenna diameter (also used for scintillation).", 80 * gUi);
     ImGui::SameLine();
-    if (ImGui::SmallButton("gain from dish")) u.rxGainDbi = 10 * std::log10(std::max(u.eff, 0.05) * std::pow(3.14159265 * u.dishM * u.fGHz / 0.299792458, 2));
+    if (ImGui::SmallButton(tr("gain from dish"))) u.rxGainDbi = 10 * std::log10(std::max(u.eff, 0.05) * std::pow(3.14159265 * u.dishM * u.fGHz / 0.299792458, 2));
     numField("Antenna gain", &u.rxGainDbi, "dBi", "Receive antenna gain (a 0.8 m dish at 11.7 GHz with 60 % efficiency: 37.6 dBi; a turnstile for 137 MHz: about 3).", 80 * gUi);
     numField("LNB / LNA noise figure", &u.nfDb, "dB", "The first amplifier's noise figure (a Ku LNB 0.5 to 1, an SDR alone 4 to 8).", 80 * gUi);
     numField("Feeder loss", &u.feederDb, "dB", "Loss before the first amplifier (0 for an LNB at the dish).", 80 * gUi);
@@ -628,10 +628,10 @@ void satTab() {
     numField("Availability", &u.availPct, "%", "The share of the year the link must work: the rain and scintillation margins are for the rest (99.9 = 8.8 hours a year down).", 80 * gUi);
     enumCombo("Polarisation", &u.pol, "horizontal\0vertical\0circular\0", "Rain attenuates horizontal polarisation a little more (P.838).");
     const auto& ms = pr::modeThresholds();
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Mode"); ImGui::SameLine(S.labelCol);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Mode")); ImGui::SameLine(S.labelCol);
     ImGui::SetNextItemWidth(200 * gUi);
     if (ImGui::BeginCombo("##satmode", u.mode >= 0 && u.mode < (int)ms.size() ? ms[u.mode].name : "(type the bandwidth and SNR)")) {
-        if (ImGui::Selectable("(type the bandwidth and SNR)", u.mode < 0)) u.mode = -1;
+        if (ImGui::Selectable(tr("(type the bandwidth and SNR)"), u.mode < 0)) u.mode = -1;
         for (int i = 0; i < (int)ms.size(); i++) if (ImGui::Selectable(ms[i].name, i == u.mode)) u.mode = i;
         ImGui::EndCombo();
     }
@@ -652,55 +652,55 @@ void satTab() {
         const pr::sat::Look k = pr::sat::look(s.txLat, s.txLon, 0, 0, u.satLon, 35786);
         l.elevDeg = k.elevDeg; l.rangeKm = k.rangeKm;
         ImGui::Separator();
-        if (k.elevDeg <= 0) { ImGui::TextColored(pal::badRed(), "The satellite is below your horizon (elevation %.1f deg).", k.elevDeg); return; }
-        ImGui::Text("Look angles: elevation %.1f deg, azimuth %.1f deg (true), range %.0f km.", k.elevDeg, k.azDeg, k.rangeKm);
+        if (k.elevDeg <= 0) { ImGui::TextColored(pal::badRed(), tr("The satellite is below your horizon (elevation %.1f deg)."), k.elevDeg); return; }
+        ImGui::Text(tr("Look angles: elevation %.1f deg, azimuth %.1f deg (true), range %.0f km."), k.elevDeg, k.azDeg, k.rangeKm);
     } else {
         l.elevDeg = std::clamp(u.leoElevDeg, 0.0, 90.0); l.rangeKm = pr::sat::slantRangeKm(u.leoAltKm, l.elevDeg);
         rr = pr::sat::rangeRateKmS(u.leoAltKm, l.elevDeg);
         ImGui::Separator();
-        ImGui::Text("Range %.0f km at %.0f deg; orbital speed %.2f km/s; Doppler now up to %.2f kHz, at the horizon %.2f kHz (an overhead pass).",
+        ImGui::Text(tr("Range %.0f km at %.0f deg; orbital speed %.2f km/s; Doppler now up to %.2f kHz, at the horizon %.2f kHz (an overhead pass)."),
                     l.rangeKm, l.elevDeg, pr::sat::orbitalSpeedKmS(u.leoAltKm), pr::sat::dopplerHz(l.fGHz * 1000, rr) / 1e3,
                     pr::sat::dopplerHz(l.fGHz * 1000, pr::sat::rangeRateKmS(u.leoAltKm, 0)) / 1e3);
     }
     const pr::sat::Budget b = pr::sat::budget(l);
-    ImGui::Text("Free space %.1f dB, gases %.2f dB, rain %.2f dB and scintillation %.2f dB (exceeded %.3g %% of the year), total %.1f dB.",
+    ImGui::Text(tr("Free space %.1f dB, gases %.2f dB, rain %.2f dB and scintillation %.2f dB (exceeded %.3g %% of the year), total %.1f dB."),
                 b.fsplDb, b.gasDb, b.rainDb, b.scintDb, 100 - l.availabilityPct, b.totalLossDb);
-    ImGui::Text("Sky %.0f K, system %.0f K, G/T %.1f dB/K. Received %.1f dBW, C/N0 %.1f dBHz.", b.skyK, b.tsysK, b.gtDbK, b.rxDbw, b.cn0DbHz);
+    ImGui::Text(tr("Sky %.0f K, system %.0f K, G/T %.1f dB/K. Received %.1f dBW, C/N0 %.1f dBHz."), b.skyK, b.tsysK, b.gtDbK, b.rxDbw, b.cn0DbHz);
     const ImVec4 c = b.marginDb >= 3 ? pal::okGreen() : b.marginDb >= 0 ? pal::warnAmber() : pal::badRed();
-    ImGui::TextColored(c, "C/N %.1f dB in %.4g kHz (clear sky %.1f dB): margin %+.1f dB at %.3g %% availability.", b.cnDb, l.bandwidthHz / 1e3,
+    ImGui::TextColored(c, tr("C/N %.1f dB in %.4g kHz (clear sky %.1f dB): margin %+.1f dB at %.3g %% availability."), b.cnDb, l.bandwidthHz / 1e3,
                        b.clearSkyCnDb, b.marginDb, l.availabilityPct);
-    ImGui::TextDisabled("Rain height from the latitude (a fit of the P.839 map); no cloud attenuation (P.840 needs its maps). LEO Doppler for a pass through the zenith.");
+    ImGui::TextDisabled(tr("Rain height from the latitude (a fit of the P.839 map); no cloud attenuation (P.840 needs its maps). LEO Doppler for a pass through the zenith."));
 }
 
 void modelsTab(const Result& r) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(pal::heading(), "Now: %s", pr::modelName(r.p[0]));
+    ImGui::TextColored(pal::heading(), tr("Now: %s"), pr::modelName(r.p[0]));
     ImGui::TextWrapped("%s", pr::modelLimits(r.p[0]).c_str());
     ImGui::Separator();
-    ImGui::TextColored(pal::heading(), "30 MHz and up");
-    ImGui::BulletText("Auto = ITU-R P.1812-8 (09/2025), checked against all 57 published ITU validation results: free space with multipath and focusing "
+    ImGui::TextColored(pal::heading(), tr("30 MHz and up"));
+    ImGui::BulletText(tr("Auto = ITU-R P.1812-8 (09/2025), checked against all 57 published ITU validation results: free space with multipath and focusing "
                       "corrections, delta-Bullington diffraction over the terrain profile for the median effective earth radius (k from the "
                       "refractivity lapse rate, P.453) and for the super-refractive k = 3, troposcatter, ducting and layer reflection, blended for "
-                      "the time %% you set, then the location variability for the locations %%.");
-    ImGui::BulletText("Free space (P.525), exact two-ray ground reflection, P.526 smooth earth and the 3.9 combination stay selectable for comparison; "
-                      "the Sweeps tab draws them side by side.");
-    ImGui::BulletText("Gases: ITU-R P.676-13 line by line (44 oxygen and 35 water vapour lines). Rain: ITU-R P.838-3 coefficients with the P.530 "
-                      "path reduction. Receiver clutter: ITU-R P.2108. Terrain: downloaded SRTM tiles or your own files; without them a flat profile.");
-    ImGui::BulletText("Not modelled: buildings in detail, building entry loss, foliage depth, sporadic E, aircraft scatter.");
-    ImGui::TextColored(pal::heading(), "Below 30 MHz");
-    ImGui::BulletText("Sky wave: ITU-R P.533-14 with the ITU-R P.1239-4 ionosphere: the CCIR numerical maps of foF2 and M(3000)F2 for the month, hour "
+                      "the time %% you set, then the location variability for the locations %%."));
+    ImGui::BulletText(tr("Free space (P.525), exact two-ray ground reflection, P.526 smooth earth and the 3.9 combination stay selectable for comparison; "
+                      "the Sweeps tab draws them side by side."));
+    ImGui::BulletText(tr("Gases: ITU-R P.676-13 line by line (44 oxygen and 35 water vapour lines). Rain: ITU-R P.838-3 coefficients with the P.530 "
+                      "path reduction. Receiver clutter: ITU-R P.2108. Terrain: downloaded SRTM tiles or your own files; without them a flat profile."));
+    ImGui::BulletText(tr("Not modelled: buildings in detail, building entry loss, foliage depth, sporadic E, aircraft scatter."));
+    ImGui::TextColored(pal::heading(), tr("Below 30 MHz"));
+    ImGui::BulletText(tr("Sky wave: ITU-R P.533-14 with the ITU-R P.1239-4 ionosphere: the CCIR numerical maps of foF2 and M(3000)F2 for the month, hour "
                       "and sunspot number (with the 1960 magnetic field for the modified dip), foE, E and F2 modes with E-layer screening, mirror "
                       "heights, absorption at every 90 km penetration point, auroral loss, the long-path method beyond 7000 km, and the reliability "
-                      "from the decile spread of MUF, signal and noise (P.1239, P.842, P.372).");
-    ImGui::BulletText("Ground wave: Norton's surface wave (Terman's form) over the chosen ground with the earth's curvature from P.526.");
-    ImGui::BulletText("Not modelled: sporadic E, storm-time ionosphere (monthly medians only), antenna patterns by take-off angle unless a pattern file is loaded.");
-    ImGui::TextColored(pal::heading(), "Satellites");
-    ImGui::BulletText("Look angles from a WGS 84 station, slant range, LEO Doppler; ITU-R P.618-14 rain and scintillation for the availability, "
-                      "P.676-13 slant-path gases through the P.835 reference atmosphere, sky noise from the attenuation.");
-    ImGui::TextColored(pal::heading(), "Noise and the receiver");
-    ImGui::BulletText("ITU-R P.372-18: man-made noise by environment, galactic noise above foF2, atmospheric noise (a fit of the P.372 maps). "
-                      "The receive chain by Friis. 'Will it decode?' uses each mode's measured threshold from docs/SENSITIVITY.md.");
-    ImGui::TextDisabled("All formulas are written from the public ITU-R texts; docs/PROPAGATION-4.0.md lists the versions and the validation.");
+                      "from the decile spread of MUF, signal and noise (P.1239, P.842, P.372)."));
+    ImGui::BulletText(tr("Ground wave: Norton's surface wave (Terman's form) over the chosen ground with the earth's curvature from P.526."));
+    ImGui::BulletText(tr("Not modelled: sporadic E, storm-time ionosphere (monthly medians only), antenna patterns by take-off angle unless a pattern file is loaded."));
+    ImGui::TextColored(pal::heading(), tr("Satellites"));
+    ImGui::BulletText(tr("Look angles from a WGS 84 station, slant range, LEO Doppler; ITU-R P.618-14 rain and scintillation for the availability, "
+                      "P.676-13 slant-path gases through the P.835 reference atmosphere, sky noise from the attenuation."));
+    ImGui::TextColored(pal::heading(), tr("Noise and the receiver"));
+    ImGui::BulletText(tr("ITU-R P.372-18: man-made noise by environment, galactic noise above foF2, atmospheric noise (a fit of the P.372 maps). "
+                      "The receive chain by Friis. 'Will it decode?' uses each mode's measured threshold from docs/SENSITIVITY.md."));
+    ImGui::TextDisabled(tr("All formulas are written from the public ITU-R texts; docs/PROPAGATION-4.0.md lists the versions and the validation."));
     ImGui::PopTextWrapPos();
 }
 
@@ -724,7 +724,7 @@ void advancedInputs(App&) {
             S.patternMsg[S.editing] = S.patternMsg[o];
         }
         ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextDisabled("map:");
+        ImGui::TextDisabled(tr("map:"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(50 * gUi);
         ImGui::Combo("##advshow", &S.show, "A\0B\0");
@@ -745,24 +745,24 @@ void advancedInputs(App&) {
 void advancedResults(App& a, const std::shared_ptr<const Result>& r) {
     State& S = st();
     if (r) for (int i = 0; i < (r->compare ? 2 : 1); i++) rangeLine(*r, i);
-    else ImGui::TextDisabled("computing...");
+    else ImGui::TextDisabled(tr("computing..."));
     if (ImGui::BeginTabBar("##proptabs")) {
-        if (ImGui::BeginTabItem("Map")) {
+        if (ImGui::BeginTabItem(trw("Map"))) {
             const float lines = r ? (float)(r->compare ? 2 : 1) * (r->p[0].fMHz < 30 ? 2.f : 1.f) : 1.f;
             mapView(a, (lines + 0.5f) * ImGui::GetFrameHeightWithSpacing());
             if (r) for (int i = 0; i < (r->compare ? 2 : 1); i++) probeLine(*r, i);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Link budget")) {
+        if (ImGui::BeginTabItem(trw("Link budget"))) {
             if (r) {
-                if (ImGui::SmallButton("Export CSV")) exportCsv(*r);
+                if (ImGui::SmallButton(tr("Export CSV"))) exportCsv(*r);
                 ImGui::SetItemTooltip("%s", "The link budget, the sweeps and (HF) the MUF over the day, in one CSV file.");
                 if (!S.csvMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.csvMsg.c_str()); }
                 budgetTable(*r);
             }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Sweeps")) {
+        if (ImGui::BeginTabItem(trw("Sweeps"))) {
             if (r) {
                 ImGui::BeginChild("##propsweeps", ImVec2(0, 0));
                 sweepsTab(*r);
@@ -770,25 +770,25 @@ void advancedResults(App& a, const std::shared_ptr<const Result>& r) {
             }
             ImGui::EndTabItem();
         }
-        if (r && r->p[0].fMHz >= 30 && ImGui::BeginTabItem("Profile")) {
+        if (r && r->p[0].fMHz >= 30 && ImGui::BeginTabItem(trw("Profile"))) {
             ImGui::BeginChild("##propprofile", ImVec2(0, 0));
             profileTab(*r);
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
-        if (r && r->p[0].fMHz < 30 && ImGui::BeginTabItem("HF hours x bands")) {
+        if (r && r->p[0].fMHz < 30 && ImGui::BeginTabItem(trw("HF hours x bands"))) {
             ImGui::BeginChild("##prophfchart", ImVec2(0, 0));
             hfChartTab(*r);
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Satellite")) {
+        if (ImGui::BeginTabItem(trw("Satellite"))) {
             ImGui::BeginChild("##propsat", ImVec2(0, 0));
             satTab();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Models")) {
+        if (ImGui::BeginTabItem(trw("Models"))) {
             if (r) {
                 ImGui::BeginChild("##propmodels", ImVec2(0, 0));
                 modelsTab(*r);

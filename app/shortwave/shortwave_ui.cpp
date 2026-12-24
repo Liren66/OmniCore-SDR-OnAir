@@ -70,7 +70,7 @@ struct Ui {
 };
 Ui U;
 
-void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", t); }
+void tip(const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr(t)); }
 
 void say(const std::string& s) { U.msg = s; U.msgAt = ImGui::GetTime(); }
 
@@ -87,8 +87,8 @@ const std::vector<swbands::Span>& broadcastSpans() {
 swbands::Span hamSpan(const Band& b) { return {std::string("ham.") + b.name, b.loKhz, b.hiKhz, b.tuneKhz}; }
 
 void load() {
-    if (U.loaded) return;
-    U.loaded = true;
+    modeset::Load once(U.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     U.group = (int)std::clamp(p.getI("sw.group", 0), 0L, 3L);
     for (const auto& b : broadcastSpans()) U.bands.keep(b, p.getD(("sw.last." + b.key).c_str(), 0));
@@ -132,7 +132,7 @@ void pressDecoder(App& a, Dec d) {
 void bandButtons(App& a) {
     load();
     static const char* const kG[] = {"Broadcast", "Ham", "Utility", "Digital"};
-    ImGui::TextDisabled("bands");
+    ImGui::TextDisabled(tr("bands"));
     for (int g = 0; g < 4; g++) {
         ImGui::SameLine(0, 4 * gUi);
         const bool sel = U.group == g;
@@ -149,7 +149,7 @@ void bandButtons(App& a) {
         if (khz > 0) generalSetListenHz(a, khz * 1e3);
         U.enterBuf[0] = 0;
     }
-    tip("Tune by typing a frequency in kHz and pressing Enter (7040, 10130.5 ...). The decoders that run follow it.");
+    tip(N_("Tune by typing a frequency in kHz and pressing Enter (7040, 10130.5 ...). The decoders that run follow it."));
     // the buttons of the group
     const swbands::Span here = bandAt(generalListenHz(a) / 1e3);
     auto draw = [&](const char* name, const swbands::Span& b, const char* tipText, bool remembers) {
@@ -187,30 +187,30 @@ void decoderStrip(App& a) {
     int n = 0;
     const dect2::swr::DecoderInfo* tab = dect2::swr::decoderTable(n);
     const int detected = live(a) ? T(a).detected : -1;
-    ImGui::TextUnformatted("Decoders");
+    ImGui::TextUnformatted(tr("Decoders"));
     ImGui::SameLine(0, 8 * gUi);
     const bool anyOn = !r.running().empty();
     ImGui::BeginDisabled(!anyOn);
-    if (ImGui::SmallButton("None")) r.stopAllDecoders();
+    if (ImGui::SmallButton(tr("None"))) r.stopAllDecoders();
     ImGui::EndDisabled();
-    tip("Stop every decoder (the listening goes on)");
+    tip(N_("Stop every decoder (the listening goes on)"));
     ImGui::SameLine(0, 6 * gUi);
     const bool autoOn = r.autoOn();
     if (autoOn) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
     if (ImGui::SmallButton(autoOn ? "Auto: trying..." : "Auto")) r.setAuto(!autoOn);
     if (autoOn) ImGui::PopStyleColor();
-    tip("Tries the likely text decoders (RTTY, CW, PSK31, Olivia, MFSK, ALE) on this channel at once and keeps the one that produces valid text. The others stop.");
+    tip(N_("Tries the likely text decoders (RTTY, CW, PSK31, Olivia, MFSK, ALE) on this channel at once and keeps the one that produces valid text. The others stop."));
     if (live(a) && T(a).autoPhase == 2 && T(a).autoPick >= 0) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1), "-> %s", dect2::swr::decoderInfo((Dec)T(a).autoPick).name); }
-    else if (live(a) && T(a).autoPhase == 2) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled("nothing decoded"); }
+    else if (live(a) && T(a).autoPhase == 2) { ImGui::SameLine(0, 6 * gUi); ImGui::TextDisabled(tr("nothing decoded")); }
     ImGui::SameLine(0, 8 * gUi);
-    ImGui::TextDisabled("press one to decode what you are tuned to");
+    ImGui::TextDisabled(tr("press one to decode what you are tuned to"));
     static const char* const kGroups[] = {"Text", "Weak signal", "Images", "Data links", "Other"};
     for (const char* g : kGroups) {
         bool first = true;
         for (int i = 0; i < n; i++) {
             if (strcmp(tab[i].group, g) != 0) continue;
             const Dec d = tab[i].id;
-            if (first) { flowNext(10 * gUi); ImGui::TextDisabled("%s", g); first = false; }
+            if (first) { flowNext(10 * gUi); ImGui::TextDisabled("%s", tr(g)); first = false; }
             const bool on = r.decoderActive(d);
             const auto* st = statusOf(a, d);
             ImGui::PushID(i);
@@ -228,7 +228,7 @@ void decoderStrip(App& a) {
                 std::string t = std::string(tab[i].blurb);
                 if (tab[i].needs) t += std::string("\n\nNeeds ") + tab[i].needs + ".";
                 if (hot) t += "\n\nThe signal identifier thinks this signal is " + std::string(tab[i].name) + ".";
-                ImGui::SetTooltip("%s", t.c_str());
+                ImGui::SetTooltip("%s", tr(t.c_str()));
             }
             ImGui::PopID();
         }
@@ -237,14 +237,14 @@ void decoderStrip(App& a) {
     // decoders that need something from the user
     std::string needs;
     for (int i = 0; i < n; i++) if (tab[i].needs) needs += (needs.empty() ? "" : "; ") + std::string(tab[i].name) + " needs " + tab[i].needs;
-    if (!needs.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Decoders available: %d. %s. OnAir SDR does not ship it; see docs/CODECS.md.", n, needs.c_str()); ImGui::PopTextWrapPos(); }
+    if (!needs.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Decoders available: %d. %s. OnAir SDR does not ship it; see docs/CODECS.md."), n, needs.c_str()); ImGui::PopTextWrapPos(); }
 }
 
 void advanced(App& a) {
     auto& r = rx(a);
-    if (!ImGui::TreeNode("Advanced##swadv")) return;
+    if (!ImGui::TreeNode(trw("Advanced##swadv"))) return;
     const auto run = r.running();
-    if (run.empty()) ImGui::TextDisabled("Start a decoder to set its options. Everything is automatic by default.");
+    if (run.empty()) ImGui::TextDisabled(tr("Start a decoder to set its options. Everything is automatic by default."));
     for (Dec d : run) {
         const auto& info = dect2::swr::decoderInfo(d);
         dect2::swr::Opts o = r.decoderOpts(d);
@@ -255,12 +255,12 @@ void advanced(App& a) {
         ImGui::SameLine(0, 8 * gUi);
         ImGui::SetNextItemWidth(130 * gUi);
         if (ImGui::Combo("##sb", &sb, "Sideband: default\0Upper\0Lower\0")) { o.sideband = sb == 0 ? 0 : sb == 1 ? 1 : -1; ch = true; }
-        tip("The sideband the signal is sent in. Lower: the decoder gets the mirrored capture.");
+        tip(N_("The sideband the signal is sent in. Lower: the decoder gets the mirrored capture."));
         float pitch = o.pitchHz < 0 ? (float)info.pitchHz : (float)o.pitchHz;
         ImGui::SameLine(0, 8 * gUi);
         ImGui::SetNextItemWidth(150 * gUi);
         if (ImGui::SliderFloat("##pitch", &pitch, 0, 3000, "signal at %.0f Hz")) { o.pitchHz = pitch; ch = true; }
-        tip("Where the marker's signal sits in the decoder's audio. The decoder's dial is put this far below the marker.");
+        tip(N_("Where the marker's signal sits in the decoder's audio. The decoder's dial is put this far below the marker."));
         if (d == Dec::Rtty) {
             int baud = o.rttyBaud + 1, shift = o.rttyShift + 1;
             ImGui::SetNextItemWidth(110 * gUi);
@@ -269,8 +269,8 @@ void advanced(App& a) {
             ImGui::SetNextItemWidth(120 * gUi);
             if (ImGui::Combo("##shift", &shift, "Shift: auto\000170 Hz\000200 Hz\000425 Hz\000450 Hz\000850 Hz\00085 Hz\000")) { o.rttyShift = shift - 1; ch = true; }
             ImGui::SameLine(0, 6 * gUi);
-            if (ImGui::Checkbox("Reverse", &o.rttyReverse)) ch = true;
-            tip("Mark is the upper tone. Only used when baud and shift are fixed (automatic tries both polarities).");
+            if (ImGui::Checkbox(tr("Reverse"), &o.rttyReverse)) ch = true;
+            tip(N_("Mark is the upper tone. Only used when baud and shift are fixed (automatic tries both polarities)."));
         } else if (d == Dec::Psk) {
             ImGui::SetNextItemWidth(130 * gUi);
             if (ImGui::Combo("##pm", &o.pskMode, "BPSK31\000BPSK63\000QPSK31\000QPSK63\000BPSK125\000BPSK250\000QPSK125\0008PSK125\0008PSK250\000")) ch = true;
@@ -313,22 +313,22 @@ void pane(App& a, Dec d, const dect2::SwDecoderStatus* st, float height) {
     const auto& info = dect2::swr::decoderInfo(d);
     ImGui::PushID((int)d);
     ImGui::BeginChild("##swpane", ImVec2(0, height), true);
-    if (ImGui::SmallButton("Clear")) r.clearDecoder(d);
-    tip("Empty this pane");
+    if (ImGui::SmallButton(tr("Clear"))) r.clearDecoder(d);
+    tip(N_("Empty this pane"));
     ImGui::SameLine(0, 3 * gUi);
-    if (ImGui::SmallButton("Save")) {
+    if (ImGui::SmallButton(tr("Save"))) {
         const std::string path = logDir() + "/" + info.key + "_" + std::to_string((long long)std::time(nullptr)) + ".txt";
         std::string err;
         say(r.saveDecoderText(d, path, &err) ? "Saved " + path : "Not saved: " + err);
     }
-    tip("Save what this pane holds to a text file in the shortwave-logs folder of the data folder");
+    tip(N_("Save what this pane holds to a text file in the shortwave-logs folder of the data folder"));
     ImGui::SameLine(0, 3 * gUi);
     bool lg = U.logOn[(int)d];
-    if (ImGui::Checkbox("Log", &lg)) { U.logOn[(int)d] = lg; r.setDecoderLog(d, lg, logDir()); }
-    tip("Append everything this decoder produces to a text file (shortwave-logs folder) as it arrives");
+    if (ImGui::Checkbox(tr("Log"), &lg)) { U.logOn[(int)d] = lg; r.setDecoderLog(d, lg, logDir()); }
+    tip(N_("Append everything this decoder produces to a text file (shortwave-logs folder) as it arrives"));
     ImGui::SameLine(0, 3 * gUi);
-    if (ImGui::SmallButton("Stop")) r.stopDecoder(d);
-    tip("Stop this decoder");
+    if (ImGui::SmallButton(tr("Stop"))) r.stopDecoder(d);
+    tip(N_("Stop this decoder"));
     ImGui::SameLine(0, 10 * gUi);
     const bool named = st && st->status.rfind(info.name, 0) == 0;   // the status line already starts with the decoder's name
     if (!named) { ImGui::TextColored(ImVec4(0.92f, 0.78f, 0.46f, 1), "%s", info.name); ImGui::SameLine(0, 6 * gUi); }
@@ -362,7 +362,7 @@ void panes(App& a) {
     const auto run = r.running();
     if (run.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Tune to a signal on the waterfall (click it), then press a decoder above. The text appears here and follows the marker when you retune.");
+        ImGui::TextDisabled(tr("Tune to a signal on the waterfall (click it), then press a decoder above. The text appears here and follows the marker when you retune."));
         ImGui::PopTextWrapPos();
         return;
     }
@@ -434,15 +434,15 @@ void receiver(App& a) {
     const auto& t = T(a);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     ImGui::TextWrapped("%s", dect2::shortwaveSummary(t).c_str());
-    ImGui::Text("Listening on %.4f MHz, channel %+.3f kHz from the capture centre", generalListenHz(a) / 1e6, t.channelOffsetHz / 1e3);
-    ImGui::Text("Input %.3f Msps", t.inputRate / 1e6);
+    ImGui::Text(tr("Listening on %.4f MHz, channel %+.3f kHz from the capture centre"), generalListenHz(a) / 1e6, t.channelOffsetHz / 1e3);
+    ImGui::Text(tr("Input %.3f Msps"), t.inputRate / 1e6);
     for (const auto& d : t.decoders) ImGui::Text("%s: %s", dect2::swr::decoderInfo((Dec)d.id).name, d.status.c_str());
 }
 
 void list(App& a) {
     ImGui::TextDisabled("%.4f MHz", generalListenHz(a) / 1e6);
     const auto run = rx(a).running();
-    if (run.empty()) ImGui::TextDisabled("no decoder");
+    if (run.empty()) ImGui::TextDisabled(tr("no decoder"));
     for (Dec d : run) {
         const auto* st = statusOf(a, d);
         ImGui::TextColored(stateColor(st ? st->state : 0), "%s", dect2::swr::decoderInfo(d).name);
@@ -507,11 +507,11 @@ void tick(App& a) {
 void synth(App& a, bool& changed) {
     dect2::SynthConfig& sc = a.tune.synth;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("a slice of an HF band: an AM station 25 kHz above the dial, RTTY (centre 51.36 kHz), a CW carrier on it and a BPSK31 signal, over noise");
+    ImGui::TextDisabled(tr("a slice of an HF band: an AM station 25 kHz above the dial, RTTY (centre 51.36 kHz), a CW carrier on it and a BPSK31 signal, over noise"));
     ImGui::PopTextWrapPos();
     int w = std::clamp(sc.modeOpt[0], 0, 5);
     ImGui::SetNextItemWidth(160 * gUi);
-    if (ImGui::Combo("Signals##swsyn", &w, "All four\0AM only\0RTTY only\0CW only\0PSK31 only\0Noise only\0")) { sc.modeOpt[0] = w; changed = true; }
+    if (ImGui::Combo(tr("Signals##swsyn"), &w, "All four\0AM only\0RTTY only\0CW only\0PSK31 only\0Noise only\0")) { sc.modeOpt[0] = w; changed = true; }
 }
 
 }  // namespace

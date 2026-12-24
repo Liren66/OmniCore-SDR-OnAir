@@ -21,7 +21,7 @@ void AtvVideo::setParams(const AtvVideoParams& p) {
     s.prm = p;
     // a forced system with the other polarity or another line count: the line search starts again
     const int fp = s.forcedPol();
-    if ((fp != 0 && fp != s.pol) || (p.forceSys >= 0 && s.fmtKnown && atvSysLines(p.forceSys) != s.fmt.lines)) {
+    if ((fp != 0 && fp != s.pol) || (p.forceSys >= 0 && s.fmtKnown && (atvSysLines(p.forceSys) != s.fmt.lines || AtvVideo::Impl::rasterOf(p.forceSys) != s.rast))) {
         if (fp != 0 && fp != s.pol) s.flipPolarity();
         s.resetSync();
         return;

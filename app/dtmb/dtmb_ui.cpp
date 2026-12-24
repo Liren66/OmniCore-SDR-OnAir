@@ -33,8 +33,8 @@ const int kBodyLen = 3780;                            // symbols of the frame bo
 const ImVec4 kDim(0.6f, 0.64f, 0.68f, 1), kGood(0.35f, 0.90f, 0.45f, 1), kWarn(0.95f, 0.60f, 0.25f, 1), kBad(0.95f, 0.45f, 0.30f, 1), kText(0.93f, 0.95f, 0.97f, 1);
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.threads = (int)plat::prefs().getI("dtmbThreads", 0);
     if (S.threads < 0 || S.threads > 4) S.threads = 0;
 }
@@ -89,7 +89,7 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = kText) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -120,12 +120,12 @@ void status(App& a) {
     }
     if (run) { snprintf(b, sizeof b, "%.3f Msps", a.engine.sampleRate() / 1e6); ro("fs", b); }
     ImGui::AlignTextToFramePadding();
-    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled("Level"); ImGui::SameLine(0, 5 * gUi);
+    iconInline(Ic::Gauge, iconDim(), 0.9f); ImGui::SameLine(0, 4 * gUi); ImGui::TextDisabled(tr("Level")); ImGui::SameLine(0, 5 * gUi);
     {
         const ImU32 col = adc == AdcStatus::Overload ? IM_COL32(176, 66, 58, 255) : adc == AdcStatus::Good ? pal::remap(IM_COL32(40, 112, 150, 255)) : IM_COL32(176, 130, 48, 255);
         snprintf(b, sizeof b, run ? "%.1f dBFS" : "-", st.rmsDbfs);
         gaugePill(130, run ? (st.rmsDbfs + 60.f) / 60.f : 0.f, col, b);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("ADC level of the whole captured band (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f", adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ADC level of the whole captured band (rms). %s\npeak %.2f   clip %.3f%%   DC %+.3f / %+.3f"), adcAdvice(adc).c_str(), st.peak, st.clipFraction * 100, st.dcI, st.dcQ);
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
@@ -135,9 +135,9 @@ void status(App& a) {
     }
     if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
         ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), "ADC OVERLOAD - %s", adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC level low - raise the gain"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), "ADC sees almost nothing - antenna / gain?"); ImGui::PopTextWrapPos(); }
+        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
+        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
         else flowBreak();
     } else flowBreak();
 }
@@ -220,46 +220,46 @@ void panels(App& a) {
 void receiver(App& a) {
     const DtmbTelemetry& t = a.rx.dtmb;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("DTMB (GB 20600) receiver: PN header search, carrier and clock loops, channel estimate from the PN, system information, LDPC and BCH.");
-    ImGui::TextDisabled("Not supported: DTMB-A (APSK modulations and the extra LDPC rates), and channels other than 8 MHz at 7.56 Msymbol/s.");
+    ImGui::TextDisabled(tr("DTMB (GB 20600) receiver: PN header search, carrier and clock loops, channel estimate from the PN, system information, LDPC and BCH."));
+    ImGui::TextDisabled(tr("Not supported: DTMB-A (APSK modulations and the extra LDPC rates), and channels other than 8 MHz at 7.56 Msymbol/s."));
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "Start the receiver with DTMB selected."); ImGui::PopTextWrapPos(); } return; }
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.state == 2 ? "locked" : t.state == 1 ? "frames tracked" : "searching for PN headers");
-    kv("frame header", "%s", t.header >= 0 ? kHeader[t.header] : "not known yet");
+    kv(N_("frame header"), "%s", t.header >= 0 ? kHeader[t.header] : "not known yet");
     if (t.header >= 0) {
         const int sym = kHeaderLen[t.header] + kBodyLen;
-        kv("signal frame", "%d symbols, %.1f us (header %d + body %d)", sym, sym / kSymbolRate * 1e6, kHeaderLen[t.header], kBodyLen);
+        kv(N_("signal frame"), N_("%d symbols, %.1f us (header %d + body %d)"), sym, sym / kSymbolRate * 1e6, kHeaderLen[t.header], kBodyLen);
     }
-    kv("PN phase", "%s", t.header < 0 ? "-" : t.header == 1 ? (t.phaseRotates ? "changes from frame to frame" : "fixed") : (t.phaseRotates ? "rotating in the super-frame" : "fixed"));
+    kv(N_("PN phase"), "%s", t.header < 0 ? "-" : t.header == 1 ? (t.phaseRotates ? "changes from frame to frame" : "fixed") : (t.phaseRotates ? "rotating in the super-frame" : "fixed"));
     kv("carriers", "%s", t.carriers == 3780 ? "3780 (multi-carrier)" : t.carriers == 1 ? "1 (single carrier)" : "not known yet");
     kv("system information", "%s", t.siOk ? "decoded" : "not decoded");
-    if (t.siOk) kv("  information word", "%d of 3..24, correlation %.2f", t.siIndex, t.siScore);
-    else if (t.siScore > 0) kv("  information word", "best correlation %.2f", t.siScore);
+    if (t.siOk) kv(N_("  information word"), N_("%d of 3..24, correlation %.2f"), t.siIndex, t.siScore);
+    else if (t.siScore > 0) kv("  information word", N_("best correlation %.2f"), t.siScore);
     if (t.siOk) {
         kv("modulation", "%s", kMap[t.mapping]);
         kv("LDPC code rate", "%s", kRate[t.rate]);
         kv("time interleaver", "%s (%s)", interleaverText(t.interleaver).c_str(), t.interleaver == 2 ? "M = 720, about 253 ms" : "M = 240, about 84 ms");
-        kv("payload rate", "%.2f Mbit/s", t.netMbps);
+        kv(N_("payload rate"), "%.2f Mbit/s", t.netMbps);
     }
     ImGui::Spacing();
     kv("carrier offset", "%+.1f Hz", t.cfoHz);
-    kv("sample clock", "%+.1f ppm corrected", t.clockPpm);
-    kv("input level", "%.1f dBFS", t.levelDbfs);
-    kv("C/N (PN header)", "%.1f dB", t.snrPnDb);
-    if (t.siOk && t.merDb > 0) kv("MER (data carriers)", "%.1f dB", t.merDb); else kv("MER (data carriers)", "-");
-    kv("echo span", "%.2f us", t.echoSpanUs);
-    kv("strongest path", "%+.2f us from nominal", t.peakOffsetUs);
-    kv("frames", "%llu, %.1f %% recently without a usable header", (unsigned long long)t.frames, t.frameLossPct);
+    kv(N_("sample clock"), N_("%+.1f ppm corrected"), t.clockPpm);
+    kv(N_("input level"), "%.1f dBFS", t.levelDbfs);
+    kv(N_("C/N (PN header)"), "%.1f dB", t.snrPnDb);
+    if (t.siOk && t.merDb > 0) kv(N_("MER (data carriers)"), "%.1f dB", t.merDb); else kv(N_("MER (data carriers)"), "-");
+    kv(N_("echo span"), "%.2f us", t.echoSpanUs);
+    kv(N_("strongest path"), N_("%+.2f us from nominal"), t.peakOffsetUs);
+    kv("frames", N_("%llu, %.1f %% recently without a usable header"), (unsigned long long)t.frames, t.frameLossPct);
     ImGui::Spacing();
-    kv("LDPC codewords", "%llu ok, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
-    kv("LDPC iterations", "%.1f per codeword (recent mean)", t.ldpcIter);
+    kv(N_("LDPC codewords"), N_("%llu ok, %llu bad"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv("LDPC iterations", N_("%.1f per codeword (recent mean)"), t.ldpcIter);
     kv("LDPC decoder", "%s", t.onGpu ? "GPU" : "CPU");
-    kv("BCH corrections", "%llu codewords with one bit corrected", (unsigned long long)t.bchCorrected);
-    kv("dropped codewords", "%llu (decoder behind)", (unsigned long long)t.cwDropped);
-    kv("skipped codewords", "%llu (not tried after a run of failures)", (unsigned long long)t.cwSkipped);
-    kv("transport stream", "%llu packets, %s", (unsigned long long)t.packets, t.tsLock ? "sync bytes good" : "no lock");
+    kv(N_("BCH corrections"), N_("%llu codewords with one bit corrected"), (unsigned long long)t.bchCorrected);
+    kv(N_("dropped codewords"), N_("%llu (decoder behind)"), (unsigned long long)t.cwDropped);
+    kv(N_("skipped codewords"), N_("%llu (not tried after a run of failures)"), (unsigned long long)t.cwSkipped);
+    kv(N_("transport stream"), "%llu packets, %s", (unsigned long long)t.packets, t.tsLock ? "sync bytes good" : "no lock");
     kv("input rate", "%s", t.rateOk ? "ok" : "too low for DTMB (8 Msps or more)");
 }
 
@@ -267,8 +267,8 @@ void receiver(App& a) {
 
 // the channel width: 8 MHz (China, Hong Kong, Macau) or 6 MHz (Cuba, in the American 6 MHz raster); the signal is the same, 7.56 or 5.67 Msym/s
 void tuner(App& a, bool& retune) {
-    ImGui::TextDisabled("Channel");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("DTMB channel width: 8 MHz in China, Hong Kong and Macau, 6 MHz in Cuba.\nA receiver set to the wrong width finds nothing.");
+    ImGui::TextDisabled(tr("Channel"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DTMB channel width: 8 MHz in China, Hong Kong and Macau, 6 MHz in Cuba.\nA receiver set to the wrong width finds nothing."));
     sameLineIf(90 * gUi, 5 * gUi);
     static const char* const kW[] = {N_("Automatic"), N_("8 MHz"), N_("6 MHz (Cuba)")};
     int cur = a.dtmbAuto ? 0 : a.dtmbBwMhz == 6 ? 2 : 1;
@@ -283,7 +283,7 @@ void tuner(App& a, bool& retune) {
 
 void decoder(App& a, bool&) {
     loadState();
-    ImGui::TextDisabled("LDPC threads"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("LDPC threads")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));   // no wider than the side panel
     char cur[16]; if (S.threads == 0) snprintf(cur, sizeof cur, "auto"); else snprintf(cur, sizeof cur, "%d", S.threads);
     if (ImGui::BeginCombo("##dtmbthr", cur)) {
@@ -293,14 +293,14 @@ void decoder(App& a, bool&) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Threads of the LDPC decoder. Auto uses about half of the cores, at most 4. Takes effect at the next lock.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Threads of the LDPC decoder. Auto uses about half of the cores, at most 4. Takes effect at the next lock."));
     {   // where the LDPC decoder runs (the same choice as DVB-T2 and DVB-S have; it applies to all of them)
         static const char* modes[] = {"CPU", "GPU", "Auto"};
         const DtmbTelemetry& t = a.rx.dtmb;
         const bool gpuOk = GpuLdpc::instance().qcAvailable();
         char lbl[48];
         snprintf(lbl, sizeof lbl, "%s", a.computeMode == 2 ? (live(a) && t.onGpu ? "Auto (GPU)" : "Auto (CPU)") : (a.computeMode == 1 && live(a) && !t.onGpu && t.state == 2 ? "GPU (CPU now)" : modes[a.computeMode]));
-        ImGui::TextDisabled("Compute"); ImGui::SameLine(0, 6 * gUi);
+        ImGui::TextDisabled(tr("Compute")); ImGui::SameLine(0, 6 * gUi);
         ImGui::SetNextItemWidth(std::min(120 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##dtmbcompute", lbl)) {
             for (int i = 0; i < 3; i++) {
@@ -312,10 +312,10 @@ void decoder(App& a, bool&) {
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Where the LDPC decoder of DTMB runs. The decoded stream is the same on either.\n"
+            ImGui::SetTooltip(tr("Where the LDPC decoder of DTMB runs. The decoded stream is the same on either.\n"
                               "CPU: the LDPC threads above. GPU: %s, several codewords at once.\n"
                               "Auto: the GPU when there is one and it is faster, measured while it runs; otherwise the CPU.\n"
-                              "Graphics: %s",
+                              "Graphics: %s"),
 #ifdef __APPLE__
                               "Metal compute",
 #else
@@ -323,7 +323,7 @@ void decoder(App& a, bool&) {
 #endif
                               gpuOk ? GpuLdpc::instance().deviceName() : "none usable for DTMB");
         sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Use GPU")).x, 8 * gUi); gpuModeTick(a, "DTMB");   // the next line when it does not fit ("Use GPL" was cut)
-        if (gpuOk && live(a) && t.gpuWords) { ImGui::TextDisabled("%llu codewords decoded on the GPU", (unsigned long long)t.gpuWords); }
+        if (gpuOk && live(a) && t.gpuWords) { ImGui::TextDisabled(tr("%llu codewords decoded on the GPU"), (unsigned long long)t.gpuWords); }
     }
 }
 
@@ -351,14 +351,14 @@ void synth(App& a, bool& changed) {
     ImGui::EndDisabled();
     flowNext(6 * gUi);
     if (combo("##tdm", 80, sc.modeOpt[1], mod)) changed = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("32QAM and 4QAM-NR exist at code rate 0.8 only: that rate is used for them.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("32QAM and 4QAM-NR exist at code rate 0.8 only: that rate is used for them."));
     flowNext(6 * gUi);
     if (combo("##tdr", 56, sc.modeOpt[2], rate)) changed = true;
     flowNext(6 * gUi);
     if (combo("##tdi", 72, sc.modeOpt[3], il)) changed = true;
     flowNext(8 * gUi);
     if (combo("##tdc", 72, sc.modeOpt[4], car)) changed = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("C=1: single carrier. It always uses PN595 with a fixed phase.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("C=1: single carrier. It always uses PN595 with a fixed phase."));
     flowNext(8 * gUi);
     ImGui::BeginDisabled(single);
     if (combo("##tdp", 96, sc.modeOpt[5], phase)) changed = true;
@@ -367,9 +367,9 @@ void synth(App& a, bool& changed) {
     float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##tdsnr", &snr, 0, 40, "%.0f dB")) { sc.snrDb = snr; changed = true; }
     flowNext(8 * gUi); ImGui::TextDisabled("CFO"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(100 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3); if (ImGui::SliderFloat("##tdcfo", &cfo, -40, 40, "%.2f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("echo"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("echo")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     float ec = (float)sc.echoDb; if (ImGui::SliderFloat("##tdec", &ec, 0, 30, ec == 0 ? "off" : "-%.0f dB")) { sc.echoDb = ec; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("delay"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("delay")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     int dl = sc.echoDelay; if (ImGui::SliderInt("##tded", &dl, 5, 600, "%d smp")) { sc.echoDelay = dl; changed = true; }
 }
 

@@ -482,7 +482,7 @@ void secondModeTick(App& a) {
     RxTelemetry t;
     if (a.engine.latestRx2(t, a.second.seq)) { a.second.seq = t.seq; a.second.rx = std::move(t); }
     const ModeUi* mu = modeUi(kModes[a.second.modeIdx].family);
-    if (mu && mu->tick) { SecondScope s(a); mu->tick(a); }
+    if (mu && mu->tick) { SecondScope s(a); modeset::Scope f(kModes[a.second.modeIdx].family); mu->tick(a); }
 }
 
 void secondModeTabs(App& a) {
@@ -494,9 +494,9 @@ void secondModeTabs(App& a) {
     if (!tabItem(name, mu ? mu->tabIcon : Ic::Layers)) return;
     if (!a.engine.secondaryRunning()) {
         const std::string note = a.engine.secondaryNote();
-        ImGui::TextDisabled("%s at %.4f MHz is not running%s%s", m.name, a.second.mhz, note.empty() ? "" : ": ", note.c_str());
+        ImGui::TextDisabled(tr("%s at %.4f MHz is not running%s%s"), m.name, a.second.mhz, note.empty() ? "" : ": ", note.c_str());
     }
-    if (mu && mu->tab) { SecondScope s(a); mu->tab(a); }
+    if (mu && mu->tab) { SecondScope s(a); modeset::Scope f(m.family); mu->tab(a); }
     ImGui::EndTabItem();
 }
 
@@ -533,6 +533,7 @@ void setWideFam(App& a, int f, bool on) {
 }
 
 bool wideActive(const App& a) {
+    if (a.engine.remote()) return false;   // an OnAir server decodes the tuned channel only: no carriers, no Frequency column of "-"
     return (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && a.engine.running() &&
            Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1;
 }
@@ -562,7 +563,7 @@ void wideSync(App& a) {
 void wideNameCell(const App& a, int carrierId, double relHz) {
     const std::string n = memoryNameAt((carrierId > 0 ? radioCenterMhz(a) + relHz / 1e6 : a.freqMhz) * 1e6);
     if (n.empty()) ImGui::TextDisabled("-");
-    else ImGui::TextUnformatted(n.c_str());
+    else ImGui::TextUnformatted(tr(n.c_str()));
 }
 
 void wideCarrierCell(const App& a, int carrierId, double relHz) {

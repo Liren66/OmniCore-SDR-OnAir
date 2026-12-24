@@ -112,6 +112,31 @@ int main() {
         }
         CHECK(k.o.sound ? r.audio.size() > 48000 * 3 : true, "%s: the receiver made %zu sound samples", k.tag, r.audio.size());
     }
+    // The first sound block can arrive after the first picture but start two PAL frames earlier.
+    {
+        AtvRecorder& rec = AtvRecorder::instance();
+        std::string err;
+        const bool started = rec.start(tmpBase("origin"), one, err);
+        CHECK(started, "origin: start: %s", err.c_str());
+        if (started) {
+            auto f = std::make_shared<AtvFrame>();
+            f->width = 160; f->height = 120; f->fieldRate = 50;
+            f->rgba.resize(f->width * f->height * 4, 128);
+            const std::vector<float> samples(4800);
+            AtvRecorder::offerFrame(f, 1.08);
+            AtvRecorder::offerAudio(samples.data(), nullptr, samples.size(), 1.10);
+            AtvRecorder::offerFrame(f, 1.12);
+            rec.stop();
+            const AtvRecStats st = rec.stats();
+            CHECK(st.error.empty() && st.paths.size() == 1, "origin: shared recording: %s", st.error.c_str());
+            for (const auto& path : st.paths) {
+                const Back b = readBack(path);
+                CHECK(b.ok && b.vFrames == 2 && b.aSamples == 4800, "origin: %d pictures, %lld samples", b.vFrames, b.aSamples);
+                CHECK(b.aStart >= 0 && std::fabs(b.vStart - b.aStart - 0.08) < 0.002, "origin: picture %.3f s, sound %.3f s", b.vStart, b.aStart);
+                std::remove(path.c_str());
+            }
+        }
+    }
     printf(fails ? "atv_rec: %d FAILED\n" : "atv_rec: ok\n", fails);
     return fails ? 1 : 0;
 }

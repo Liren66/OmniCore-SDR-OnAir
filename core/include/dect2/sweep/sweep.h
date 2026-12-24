@@ -157,6 +157,7 @@ public:
     void setFastReads(bool on) { base_.scanMode = on; fast_ = on; }   // before open(): small USB blocks (scan mode); off = normal streaming
     void useSourceForTest(std::unique_ptr<IqSource> s) { src_ = std::move(s); open_ = true; }   // tests: a fake driver instead of a radio
 private:
+    TuneSettings hw(double centerHz) const;   // base_ at this frequency at the antenna, through the radio's converter (converter.h), as Engine::hwTune
     bool fast_ = false;
     double retuneAt_ = 0;   // steady-clock seconds when the last retune started
     DeviceInfo dev_;

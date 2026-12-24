@@ -4,11 +4,16 @@
 // The Memory panel's dialogs: edit a memory (also where "Store current" lands, with the name prefilled) and the question when the same
 // frequency and mode are stored already.
 #include "memory_ui.h"
+#include "mode_bookmark.h"
+#include "../gfx/autolabel_logic.h"
+#include "../state/receivers.h"
 #include <algorithm>
 #include <cstring>
 #include <sstream>
 
 namespace memui {
+
+static int gEditRx = 1;   // the receiver the dialog was opened for (by its number: it may be closed meanwhile)
 
 std::string freqReadout(uint64_t hz) {
     std::string d = std::to_string((unsigned long long)hz), o;
@@ -25,7 +30,8 @@ std::string memoryTitle(const dect2::Memory& m) {
 
 namespace {
 struct E {
-    bool request = false, askDup = false, isNew = false, useCol = false;
+    bool request = false, askDup = false, isNew = false, useCol = false, keepSet = false;
+    std::map<std::string, std::string> modeSet;   // the mode's settings the bookmark keeps (mode_bookmark.h); edited as one: kept or not
     uint64_t id = 0, dupId = 0, stored = 0;
     dect2::Memory m;
     char name[96] = "", group[64] = "", tags[128] = "", notes[512] = "", radio[96] = "", opts[768] = "";
@@ -64,6 +70,7 @@ dect2::Memory collect() {
     m.freqHz = (uint64_t)std::max(0.0, e.mhz * 1e6 + 0.5);
     m.sampleRateHz = std::max(0.0, e.rateKhz * 1e3); m.bandwidthHz = std::max(0.0, e.bwKhz * 1e3);
     m.options = parseOptions(e.opts);
+    if (e.keepSet) m.options.insert(e.modeSet.begin(), e.modeSet.end());
     m.colour = e.useCol ? ((uint32_t)(e.col[0] * 255 + 0.5f) << 16 | (uint32_t)(e.col[1] * 255 + 0.5f) << 8 | (uint32_t)(e.col[2] * 255 + 0.5f)) : 0;
     if (e.useCol && m.colour == 0) m.colour = 0x000001;   // black is a colour too: 0 means none
     return m;
@@ -83,10 +90,18 @@ void commit(const dect2::Memory& m, bool update) {
 }
 }  // namespace
 
-void openEdit(const dect2::Memory& m, bool isNew) {
+void openEdit(const App& a, const dect2::Memory& m, bool isNew) {
+    gEditRx = a.rxId;
     e.m = m; e.isNew = isNew; e.id = m.id; e.err.clear(); e.askDup = false; e.modeFilter[0] = 0;
     put(e.name, sizeof e.name, m.name); put(e.group, sizeof e.group, m.group); put(e.tags, sizeof e.tags, m.tags);
-    put(e.notes, sizeof e.notes, m.notes); put(e.radio, sizeof e.radio, m.radio); put(e.opts, sizeof e.opts, optionsText(m.options));
+    put(e.notes, sizeof e.notes, m.notes); put(e.radio, sizeof e.radio, m.radio); {
+        std::map<std::string, std::string> plain = m.options;
+        modeSettingsDrop(plain);
+        put(e.opts, sizeof e.opts, optionsText(plain));
+        e.modeSet.clear();
+        for (const auto& kv : m.options) if (!plain.count(kv.first)) e.modeSet.insert(kv);
+        e.keepSet = !e.modeSet.empty();
+    }
     e.mhz = (double)m.freqHz / 1e6; e.rateKhz = m.sampleRateHz / 1e3; e.bwKhz = m.bandwidthHz / 1e3;
     e.useCol = m.colour != 0;
     if (e.useCol) { e.col[0] = ((m.colour >> 16) & 255) / 255.f; e.col[1] = ((m.colour >> 8) & 255) / 255.f; e.col[2] = (m.colour & 255) / 255.f; }
@@ -99,7 +114,7 @@ uint64_t editDialogs() {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(trw("Edit memory"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const float w = 330 * gUi;
-        auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", t); ImGui::SameLine(140 * gUi); ImGui::SetNextItemWidth(w); };
+        auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", tr(t)); ImGui::SameLine(140 * gUi); ImGui::SetNextItemWidth(w); };
         label(tr("Name")); ImGui::InputText("##mname", e.name, sizeof e.name);
         label(tr("Frequency (MHz)")); ImGui::InputDouble("##mfreq", &e.mhz, 0, 0, "%.6f");
         label(tr("Mode"));
@@ -112,9 +127,20 @@ uint64_t editDialogs() {
                 if (ImGui::Selectable(kModes[i].name, i == cur)) {
                     e.m.mode = memoryModeKey(kModes[i]); e.m.family = kModes[i].family; e.m.subId = kModes[i].subId ? kModes[i].subId : "";
                     e.m.stdMode = kModes[i].family >= 6 ? kModes[i].family + 2 : 0;
+                    if (i != cur) {   // another mode: its own settings as they are now, and nothing of the mode before
+                        const App* a = receiverById(gEditRx);
+                        e.modeSet = a ? modeSettingsOf(*a, kModes[i].family, kModes[i].family == 5) : std::map<std::string, std::string>();
+                        e.keepSet = !e.modeSet.empty();
+                        e.opts[0] = 0; e.m.hasGain = false; e.rateKhz = 0; e.bwKhz = 0;
+                    }
                 }
             }
             ImGui::EndCombo();
+        }
+        if (!e.modeSet.empty()) {
+            label("");
+            ImGui::Checkbox(tr("Open with the mode's settings"), &e.keepSet);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The bookmark keeps %d settings of the mode as they were when it was made, and sets them again when you open it. Off: the mode opens with its last settings."), (int)e.modeSet.size());
         }
         label(tr("Sample rate (kHz)")); ImGui::InputDouble("##mrate", &e.rateKhz, 0, 0, e.rateKhz == 0 ? "Auto" : "%.3f");   // 0 is the mode's own rate: say so, not 0.000
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("0 keeps the mode's own rate (Auto)"));
@@ -125,7 +151,7 @@ uint64_t editDialogs() {
         if (e.m.hasGain) {
             ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputInt("LNA##mlna", &e.m.lna, 0, 0);
             ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputInt("VGA##mvga", &e.m.vga, 0, 0);
-            ImGui::SameLine(); ImGui::Checkbox("Amp##mamp", &e.m.amp);
+            ImGui::SameLine(); ImGui::Checkbox(tr("Amp##mamp"), &e.m.amp);
             ImGui::SameLine(); ImGui::SetNextItemWidth(70 * gUi); ImGui::InputDouble("dB##mgain", &e.m.gainDb, 0, 0, "%.1f");
         }
         // the mode's raw settings (fmChanKhz=0 ...) are for the few who edit them: folded until opened
@@ -184,3 +210,42 @@ uint64_t editDialogs() {
 }
 
 }  // namespace memui
+
+// ---- the bookmarks on the spectrum
+void bookmarkAddAt(App& a, double mhz) {
+    dect2::Memory m = memoryCapture(a);
+    m.freqHz = (uint64_t)std::llround(std::max(0.0, mhz) * 1e6);
+    const int mi = memoryModeIndex(m.mode);
+    m.name = mi >= 0 ? kModes[mi].name : "";
+    memui::openEdit(a, m, true);
+    if (!a.specLabels || !((a.specLabelMask >> autolabel::Memories) & 1)) {   // a bookmark put on the spectrum is meant to be seen there
+        a.specLabels = true; a.specLabelMask |= 1 << autolabel::Memories;
+        savePrefs(a);
+    }
+}
+
+void bookmarkMenu(App& a, uint64_t id) {
+    dect2::MemoryBank& b = memoryBank();
+    const dect2::Memory* m = b.find(id);
+    if (!m) return;
+    ImGui::TextDisabled("%s", memui::memoryTitle(*m).c_str());
+    if (ImGui::MenuItem(tr("Open"))) {
+        std::string note;
+        const dect2::Memory copy = *m;
+        if (memoryRecallApp(a, copy, true, note)) { b.touch(id, 0); memoryChanged(); }
+        return;
+    }
+    if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(a, *m, false);
+    const bool here = m->mode == memoryCurrentModeKey(a);
+    if (ImGui::MenuItem(tr("Keep the current settings in it"), nullptr, false, here)) {
+        dect2::Memory n = memoryCapture(a);   // everything the receiver has now, at the bookmark's own place
+        n.name = m->name; n.group = m->group; n.tags = m->tags; n.notes = m->notes; n.colour = m->colour; n.freqHz = m->freqHz;
+        n.favourite = m->favourite; n.scan = m->scan; n.dwellSec = m->dwellSec; n.lastUsed = m->lastUsed;
+        if (b.update(id, n)) memoryChanged();
+        return;
+    }
+    if (!here && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Open the bookmark first: its mode is not the one that runs now."));
+    if (ImGui::MenuItem(tr("Delete")) && b.remove(id)) memoryChanged();
+}
+
+void bookmarkDialogs() { memui::editDialogs(); }

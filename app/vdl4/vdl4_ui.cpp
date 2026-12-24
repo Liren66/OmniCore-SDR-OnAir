@@ -35,11 +35,11 @@ void tab(App& a) {
     if (live(a)) kit::modeNav("vdl4v", S.view, {{tr("Messages"), 0}, {tr("Map"), 1}, {tr("Aircraft"), 2}});   // the view selector is part of the tab (as VDL2 and ACARS)
     if (S.view == 0) {
         if (ImGui::BeginTable("vdl4m", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 220 * gUi))) {
-            ImGui::TableSetupColumn("Time");
+            ImGui::TableSetupColumn(tr("Time"));
             ImGui::TableSetupColumn("MHz");
-            ImGui::TableSetupColumn("From");
-            ImGui::TableSetupColumn("Type");
-            ImGui::TableSetupColumn("Summary");
+            ImGui::TableSetupColumn(tr("From"));
+            ImGui::TableSetupColumn(tr("Type"));
+            ImGui::TableSetupColumn(tr("Summary"));
             ImGui::TableHeadersRow();
             for (const auto& m : t.messages) {
                 ImGui::TableNextRow();
@@ -73,10 +73,10 @@ void tab(App& a) {
         }
     } else {
         if (ImGui::BeginTable("vdl4a", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn("Address");
-            ImGui::TableSetupColumn("Msgs");
-            ImGui::TableSetupColumn("Position");
-            ImGui::TableSetupColumn("Last");
+            ImGui::TableSetupColumn(tr("Address"));
+            ImGui::TableSetupColumn(tr("Msgs"));
+            ImGui::TableSetupColumn(tr("Position"));
+            ImGui::TableSetupColumn(tr("Last"));
             ImGui::TableHeadersRow();
             for (const auto& ac : t.aircraft) {
                 ImGui::TableNextRow();
@@ -107,7 +107,7 @@ void receiver(App& a) {
             x.add({m.wallTime > 0 ? dect2::xport::isoUtc((double)m.wallTime) : "", resexp::num(m.freqHz, 0), hex6(m.src), m.msgName, m.summary, m.detail,
                    m.hasPos ? resexp::num(m.lat, 6) : "", m.hasPos ? resexp::num(m.lon, 6) : "", m.hasPos && m.hasAlt ? std::to_string(m.altFt) : ""}, (double)m.wallTime);
         resexp::saveButton(x, "vdl4_messages", msgNote, "svvdl4m");
-        if (!msgNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", msgNote.c_str()); }
+        if (!msgNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(msgNote.c_str())); }
     }
     {
         resexp::Table x; x.cols = {"address", "messages", "frequency_hz", "lat", "lon", "alt_ft", "last_heard_s_ago"};
@@ -120,8 +120,8 @@ void receiver(App& a) {
         kit::exportButton(tr("Positions KML..."), tip, "vdl4-positions", ".kml", [&] { const auto g = dect2::xport::vdl4Geo(t.aircraft); return dect2::xport::toKml(g.points, g.tracks, "VDL Mode 4"); }, geoNote);
         ImGui::SameLine();
         kit::exportButton(tr("Positions GPX..."), tip, "vdl4-positions", ".gpx", [&] { const auto g = dect2::xport::vdl4Geo(t.aircraft); return dect2::xport::toGpx(g.points, g.tracks, "VDL Mode 4"); }, geoNote);
-        if (!acNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", acNote.c_str()); }
-        if (!geoNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", geoNote.c_str()); }
+        if (!acNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(acNote.c_str())); }
+        if (!geoNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(geoNote.c_str())); }
     }
 }
 

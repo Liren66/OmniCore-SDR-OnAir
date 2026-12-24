@@ -126,6 +126,7 @@ public:
 private:
     dvbsi::TextEncoding textEncoding_ = dvbsi::TextEncoding::Dvb;
     struct SectionBuf { std::vector<uint8_t> data; bool active = false; };
+    struct CaSource { bool pmt = false; bool sdt = false; };
     struct PidState { uint32_t scrWin = 0, clrWin = 0; uint64_t packets = 0, bytesWin = 0, ccErrors = 0, tei = 0; int lastCc = -1; double kbps = 0; bool scrambled = false; bool resync = true; };
     void section(int pid, const uint8_t* s, int len);
     void noteIds(int tsid, int onid);   // a changed transport stream / network id empties the service list
@@ -147,6 +148,7 @@ private:
     std::map<int, SectionBuf> sec_;
     std::map<int, TsService> services_;   // by service id
     std::map<int, int> pmtToService_;
+    std::map<int, CaSource> caSources_;
     std::map<int, std::map<int, EpgEvent>> epg_;   // service id -> event id -> event
     std::map<int, std::map<int, std::string>> epgExt_; // extended text pieces by event
     int64_t tdtUnix_ = 0;

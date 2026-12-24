@@ -8,6 +8,7 @@
 // SDR++ made popular (one menu on the left, the plots everywhere else).
 // The layout state (and its maths) is general_layout.h; the pieces of the General receiver it draws are in general_ui.cpp (general_panels.h).
 #include "ui/ui2_internal.h"
+#include "ui/kit/anim.h"
 #include "general/general_layout.h"
 #include "general/general_panels.h"
 #include "memory/memory_options.h"
@@ -32,10 +33,10 @@ bool gForced = false;   // the sidebar shown by its button although the window i
 bool sec(const char* title, int s) {
     genlayout::Layout& L = lay();
     const bool was = (L.open & genlayout::bit(s)) != 0;
-    ImGui::SetNextItemOpen(was, ImGuiCond_Always);
-    const bool open = section(title, was);
+    bool open = was;
+    const bool body = anim::keptSection(open, [&] { return section(title, was); });
     if (open != was) { L.open = open ? (L.open | genlayout::bit(s)) : (L.open & ~genlayout::bit(s)); saveLay(); }
-    return open;
+    return body;   // drawn while it slides shut too
 }
 struct Ind { Ind() { ImGui::Indent(8 * gUi); } ~Ind() { ImGui::Unindent(8 * gUi); ImGui::Spacing(); } };
 
@@ -74,7 +75,7 @@ void drawerTabs(App& a) {
     if (kit::beginTabs("##gdrawer")) {
         gMainTabBar = ImGui::GetCurrentTabBar();
         const ModeUi* mu = modeUi(a.family);
-        if (mu && mu->receiver && tabItem(N_("Receiver"), Ic::Antenna)) { mu->receiver(a); ImGui::EndTabItem(); }
+        if (mu && mu->receiver && tabItem(N_("Receiver"), Ic::Antenna)) { { modeset::Scope ms(a.family); mu->receiver(a); } ImGui::EndTabItem(); }
         if (tabItem(N_("History"), Ic::Chart)) { historyLogTab(a); ImGui::EndTabItem(); }
         memoryTabItem(a);
         secondModeTabs(a);

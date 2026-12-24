@@ -17,6 +17,8 @@ bool selectMode(App& a, const std::string& modeId);                 // the trans
 std::string modeId();                                               // the chosen one ("" none)
 void setText(dect2::TxPField field, const std::string& v);          // a payload text: Callsign, Grid, Text, Dest, Path, File, Name, Network
 std::string text(dect2::TxPField field);
+bool setText(const std::string& key, const std::string& v);         // a text or file row with a text of its own (TxPField::KeyedText); false: not such a row
+std::string text(const std::string& key);
 bool setParam(const std::string& key, double value);                // a number row of the chosen mode's table (tx_params.h); false: not a row of it
 double param(const std::string& key, double def = 0);
 void setFrequencyMhz(double mhz);                                   // the transmit frequency (unlinks it from the receiver)

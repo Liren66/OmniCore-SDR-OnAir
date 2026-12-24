@@ -75,6 +75,7 @@ struct NicamTxConfig {
     double toneLHz = 1000, toneRHz = 1500;    // the two channels: tone frequencies (0: silence)
     double amp = 0.25;            // of the 14 bit full scale, before the pre-emphasis
     double level = 0.02;          // carrier amplitude of the QPSK signal (peak, in the same scale as the vision carrier 0.4)
+    std::function<void(uint64_t i48, float& l, float& r)> pull;   // the sound instead of the tones: sample i48 of 48 kHz, -1 .. 1, asked for in order
 };
 
 class NicamTx {
@@ -96,6 +97,18 @@ constexpr double kPilotHz = 54687.5;              // 3.5 line rates
 constexpr double kStereoToneHz = 117.5;
 constexpr double kDualToneHz = 274.1;
 constexpr double kDevHz = 50000.0;
+// Where the second carrier is and what it carries. B/G and most of D/K have it 15.5 line rates above the first; D/K1 has it as far below (6.258 MHz),
+// D/K3 48.5 line rates below (5.742 MHz). Korea has A2 on system M: the carrier 14.25 line rates above the first (4.724 MHz), the pilot at 3.5 of its own
+// line rates, 1/105 and 1/57 of the line rate as its tones, 25 kHz deviation, and L-R instead of R, so that a mono set and a stereo one hear the same level.
+enum Kind { kStandard = 0, kDK1, kDK3, kKorea };
+struct Layout { double offsetHz, pilotHz, stereoHz, dualHz, devHz; bool difference; };
+inline Layout layout(int kind) {
+    const double fM = 4.5e6 / 286;
+    if (kind == kDK1) return {-kCarrier2OffsetHz, kPilotHz, kStereoToneHz, kDualToneHz, kDevHz, false};
+    if (kind == kDK3) return {-48.5 * 15625, kPilotHz, kStereoToneHz, kDualToneHz, kDevHz, false};
+    if (kind == kKorea) return {14.25 * fM, 3.5 * fM, fM / 105, fM / 57, 25000.0, true};
+    return {kCarrier2OffsetHz, kPilotHz, kStereoToneHz, kDualToneHz, kDevHz, false};
+}
 } // namespace a2
 
 struct A2Status {
@@ -112,6 +125,8 @@ public:
     // carrier1Hz: the first sound carrier from the centre of the input. Appends 48 kHz audio: stereo: left, right; dual: sound A on `l` and sound B on `r`;
     // mono: the first carrier on both. Nothing is appended until both carriers were processed for the same stretch.
     void process(const cf32* x, size_t n, double carrier1Hz, double devKhz, double preEmphUs, std::vector<float>& l, std::vector<float>& r);
+    void setKind(int kind);       // a2::Kind; another one starts over
+    int kind() const;
     A2Status status() const;
 private:
     struct Impl;
@@ -121,12 +136,14 @@ private:
 struct A2TxConfig {
     double rate = 10e6;
     int mode = 1;                 // 0 mono (pilot not modulated), 1 stereo, 2 dual
+    int kind = 0;                 // a2::Kind
     double toneLHz = 1000, toneRHz = 1500;    // left / sound A and right / sound B
     double amp = 0.25;            // of full deviation (50 kHz), before the pre-emphasis gain
     double preUs = 50;
     double level2 = 0.02;         // amplitude of the second carrier
     double level1 = 0.02;         // amplitude of the first carrier (the generator of the vision signal has its own; here for tests of the receiver alone)
     bool withFirst = false;       // also make the first carrier (L+R or sound A)
+    std::function<void(uint64_t i48, float& l, float& r)> pull;   // the second carrier's sound (r) instead of the tone: sample i48 of 48 kHz, -1 .. 1, asked for in order
 };
 
 class A2Tx {

@@ -51,7 +51,7 @@ Size checkSizes(size_t headerBytes, const std::string& contentLengthHeader, size
 
 // ---- routes
 enum class Ep {
-    None, Page, Index, Status, Devices, Modes, Telemetry, Spectrum, Rotator, Ws, Events, Memories, Sessions, Scheduler, Audio, Recording, Metrics,
+    None, Page, Index, Status, Devices, Modes, Telemetry, Spectrum, Radio, Rotator, Ws, Events, Memories, Sessions, Scheduler, Audio, Recording, Metrics,
     Start, Stop, Mode, Frequency, SampleRate, Gain, AutoGain, Bandwidth, Squelch, Volume, Mute, RecordStart, RecordStop,
     RotatorGoto, RotatorStop, RotatorPark, TxStatus, TxStart, TxStop, TxStation, Extra
 };

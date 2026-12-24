@@ -398,12 +398,12 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
                            : c.method == 2 ? tr("Time stations and long/medium-wave broadcast carriers are exact. The radio must reach the frequency (direct sampling or an upconverter below 24 MHz).")
                            : nullptr;
     if (methodShort) {
-        ImGui::TextDisabled("%s", methodShort);
+        ImGui::TextDisabled("%s", tr(methodShort));
         ImGui::SameLine();
         if (ImGui::SmallButton("?##calmethod")) ImGui::OpenPopup("calmethodhelp");
         if (ImGui::BeginPopup("calmethodhelp")) {
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-            ImGui::TextUnformatted(methodLong);
+            ImGui::TextUnformatted(tr(methodLong));
             ImGui::PopTextWrapPos();
             ImGui::EndPopup();
         }
@@ -459,9 +459,9 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
     case selfcal::Wizard::Idle: ImGui::TextUnformatted(tr("Ready.")); break;
     case selfcal::Wizard::Searching: ImGui::TextUnformatted(tr("Looking for a reference signal.")); break;
     case selfcal::Wizard::Integrating:
-        snprintf(b, sizeof b, tr("Measuring: %+.2f ppm, uncertainty %.2f ppm."), c.wiz.result().ppm, c.wiz.result().sigmaPpm); ImGui::TextUnformatted(b); break;
+        snprintf(b, sizeof b, tr("Measuring: %+.2f ppm, uncertainty %.2f ppm."), c.wiz.result().ppm, c.wiz.result().sigmaPpm); ImGui::TextUnformatted(tr(b)); break;
     case selfcal::Wizard::Done:
-        snprintf(b, sizeof b, tr("Done: %+.2f ppm (95%% interval +-%.2f ppm)."), c.wiz.result().ppm, 1.96 * c.wiz.result().sigmaPpm); ImGui::TextUnformatted(b); break;
+        snprintf(b, sizeof b, tr("Done: %+.2f ppm (95%% interval +-%.2f ppm)."), c.wiz.result().ppm, 1.96 * c.wiz.result().sigmaPpm); ImGui::TextUnformatted(tr(b)); break;
     case selfcal::Wizard::Failed: ImGui::TextUnformatted(tr("No usable reference signal was found.")); break;
     }
     if (c.haveQuick) ImGui::TextColored(c.quickRes.verdict == selfcal::QuickVerdict::Good ? ImVec4(0.5f, 1, 0.5f, 1) : ImVec4(1, 0.7f, 0.3f, 1), "%s", c.quickRes.text.c_str());
@@ -491,7 +491,7 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
         for (const auto& n : san.notes) { ImGui::PushTextWrapPos(450 * gUi); ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "%s", n.c_str()); ImGui::PopTextWrapPos(); }
         if (c.avg.count() > 1) {
             snprintf(b, sizeof b, tr("%d measurements this session: %+.2f ppm, 95%% interval +-%.2f ppm."), c.avg.count(), c.avg.mean(), c.avg.ci95());
-            ImGui::TextDisabled("%s", b);
+            ImGui::TextDisabled("%s", tr(b));
         }
         ImGui::BeginDisabled(!san.accepted || !hasPpm);
         snprintf(b, sizeof b, tr("Apply %+.2f ppm to this radio"), np);
@@ -507,7 +507,7 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
     {
         auto it = a.tune.radio.find("ppm");
         snprintf(b, sizeof b, tr("Current setting: %.2f ppm"), it != a.tune.radio.end() ? atof(it->second.c_str()) : 0.0);
-        ImGui::TextDisabled("%s", b);
+        ImGui::TextDisabled("%s", tr(b));
     }
     {
         CarrierCal& k = carrierCal();
@@ -538,7 +538,7 @@ bool calibrateDialog(App& a, const DeviceInfo& d) {
         ImGui::TextUnformatted(tr("History of this radio (ppm)"));
         calHistoryPlot(h);
         double dr = 0;
-        if (c.store.drift(serial, 3600, dr)) { snprintf(b, sizeof b, tr("Drift: %+.3f ppm per minute"), dr); ImGui::TextDisabled("%s", b); }
+        if (c.store.drift(serial, 3600, dr)) { snprintf(b, sizeof b, tr("Drift: %+.3f ppm per minute"), dr); ImGui::TextDisabled("%s", tr(b)); }
     }
     if (ImGui::Button(tr("Close"))) keep = false;
     if (!keep) { calStop(a); c.tracking = false; carrierStop(); ImGui::CloseCurrentPopup(); }
@@ -608,7 +608,7 @@ static void icomFirmwareUi(App& a) {
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
-    if (!note.empty()) ImGui::TextWrapped("%s", note.c_str());
+    if (!note.empty()) ImGui::TextWrapped("%s", tr(note.c_str()));
 }
 
 void radioSettingsUi(App& a, bool vertical) {
@@ -637,7 +637,26 @@ void radioSettingsUi(App& a, bool vertical) {
     static std::set<std::string> probedTried;   // tried while the panel stayed open; cleared on close so a failed probe retries
     if (!open) { probedTried.clear(); return; }
     bool restart = false, retune = false;
-    for (const auto& r : d.settings) {
+    const bool server = serverRadio(a), known = !server || serverRadioInfo().valid;   // an OnAir server: its radio's settings, shown and changed over the link (#1021)
+    if (!known) {
+        const auto rc = a.engine.remote();
+        ImGui::TextDisabled("%s", !rc ? tr("Press Play to connect: the settings of the server's radio\nshow up here then.")
+                                      : rc->status().valid && rc->status().radioSeq < 0 ? tr("This server is older than 5.6: the settings of its radio\ncan only be changed on the server.")
+                                                                                        : tr("Loading the settings of the server's radio..."));
+    } else if (server) {
+        const dect2::RadioInfo& si = serverRadioInfo();
+        ImGui::SetNextItemWidth(260 * gUi);
+        if (ImGui::BeginCombo(tr("Radio on the server"), si.device.c_str())) {
+            for (const auto& o : si.devices) {
+                ImGui::PushID(o.first);
+                if (ImGui::Selectable(o.second.c_str(), o.first == si.deviceIndex) && o.first != si.deviceIndex) if (const auto rc = a.engine.remote()) rc->setDevice(o.first);
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The server runs one radio at a time: everyone who listens to it hears the one chosen here."));
+    }
+    if (known) for (const auto& r : d.settings) {
         auto it = a.tune.radio.find(r.key);
         std::string v = it != a.tune.radio.end() ? it->second : std::string();
         if (!settingRow(r, v, vertical)) continue;
@@ -646,7 +665,7 @@ void radioSettingsUi(App& a, bool vertical) {
         if (r.restart) restart = true; else retune = true;
     }
     if (d.board == "icr8600") icomFirmwareUi(a);
-    if (d.board == "omnicore") {   // the AD9361's RX RSSI the driver reads while receiving (radio setting "RX RSSI")
+    if (d.board == "omnicore") {   // the AD9361's RX RSSI and overclock/BBF status the driver reports while receiving
         const dect2::OmniCoreStatus st = dect2::omnicoreStatus(d.serial);
         if (!a.engine.running() || !st.receiving) ImGui::TextDisabled("%s", tr("RX RSSI: shown while this radio receives"));
         else if (!st.rssiOn) ImGui::TextDisabled("%s", tr("RX RSSI: off"));
@@ -662,9 +681,15 @@ void radioSettingsUi(App& a, bool vertical) {
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", tr("The AD9361's signal strength of both receivers, read twice a second (* = the input in use).\n"
                                        "Relative dB, higher is stronger: not a calibrated input power, the gain and the front end change it."));
+        if (a.engine.running() && st.receiving && st.overclockActive) {
+            ImGui::TextDisabled(tr("Overclock active: wideband 56 MHz analog BBF (%u-bit USB IQ)"), st.usbIqBits);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", tr("Sample rates above 61.44 Msps use 1R1T overclock with the widened 56 MHz AD9361 analog BBF (flat ~+-20 MHz, rolling off toward band edges).\n"
+                                           "The RX/TX analog bandwidth settings apply again at 61.44 Msps or below."));
+        }
     }
-    if (converterUi(a, vertical)) { saveRadioSettings(a); retune = true; }
-    if (d.kind == DeviceInfo::HackRF || d.kind == DeviceInfo::Soapy || d.kind == DeviceInfo::Native) {   // #233: decimation in OnAir, for radios that are poor at low sample rates
+    if (known && converterUi(a, vertical)) { saveRadioSettings(a); retune = true; }
+    if (known && (d.kind == DeviceInfo::HackRF || d.kind == DeviceInfo::Soapy || d.kind == DeviceInfo::Native)) {   // #233: decimation in OnAir, for radios that are poor at low sample rates
         static const int kDec[] = {1, 2, 4, 8, 16};
         const int cur = dect2::radioDecimation(a.tune);
         char lb[48];
@@ -690,7 +715,7 @@ void radioSettingsUi(App& a, bool vertical) {
     {
         bool hasPpm = false;
         for (const auto& r : d.settings) if (r.key == "ppm") hasPpm = true;
-        if (hasPpm) {
+        if (hasPpm && !server) {   // the calibration measures the I/Q, which stays on the server
             if (ImGui::SmallButton(tr("Calibrate..."))) cal().open = true;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Measure this radio's frequency error against an FM station or a carrier of known frequency"));
         }
@@ -719,7 +744,7 @@ void radioSettingsUi(App& a, bool vertical) {
         else ImGui::TextDisabled("%s", tr("The driver's own settings show up here\nonce this radio has been started."));
     }
     if (vertical) ImGui::TreePop(); else ImGui::EndPopup();
-    if (!a.engine.running()) return;   // the next start takes them
+    if (!a.engine.running() || server) return;   // the next start takes them; the server retunes or restarts its radio itself
     if (restart) { a.engine.log("radio setting changed: restarting the radio"); startReceiver(a); }
     else if (retune) { a.tune.centerHz = settingsRetuneCentreHz(a); a.engine.retune(a.tune); }
 }

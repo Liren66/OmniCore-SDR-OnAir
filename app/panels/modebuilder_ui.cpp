@@ -333,7 +333,7 @@ void framesTable(const char* id, const mb::Definition& d, const C& frames, float
                 std::string hx;
                 static const char* H = "0123456789ABCDEF";
                 for (uint8_t b : f.bytes) { hx += H[b >> 4]; hx += H[b & 15]; hx += ' '; }
-                ImGui::SetTooltip("%s", hx.c_str());
+                ImGui::SetTooltip("%s", tr(hx.c_str()));
             }
             ImGui::TableNextColumn();
             if (!f.hasCrc) ImGui::TextDisabled("-");

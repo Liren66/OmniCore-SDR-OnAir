@@ -38,10 +38,16 @@ so scan once with nothing transmitting nearby, or start on an empty channel, for
 A radio that gives 16 Msps or more (a HackRF at 20 Msps). A 20 Msps capture holds one channel with a few MHz to spare; two 5.8 GHz channels are never in it together except
 neighbouring bands' duplicates. Tuning to 5.8 GHz needs a radio that goes there (HackRF, or a PlutoSDR with the extended range).
 
+## Transmit
+
+FM video with your own picture and sound: a camera or capture card, a video file with its soundtrack, or the test card with your name on it; the microphone, a sound file, a
+tone or silence on the 6.5 or 6.0 MHz subcarrier; PAL or NTSC and the deviation. The radio must send at 16 Msps or more. No video pre-emphasis, as FPV transmitters send it;
+for links with the CCIR 405 curve use **Amateur TV**, FM-ATV.
+
 ## Test signal and tests
 
 The built-in test signal is an FM video transmitter on the tuned channel: PAL or NTSC test card or colour bars, a 1 kHz tone on a 6.5 or 6.0 MHz subcarrier, noise, an offset
-and an AC-coupled transmitter (`core/include/dect2/fpv/fpv_gen.h`). `tests/fpv` runs it through the receiver: PAL and NTSC lock, the sound tone, an off-centre channel, an empty channel and a scan.
+and an AC-coupled transmitter (`core/include/dect2/fpv/fpv_gen.h`). `tests/fpv` runs it through the receiver: PAL and NTSC lock, the sound tone, a camera's picture and sound, an off-centre channel, an empty channel and a scan.
 Checked against synthetic signals only, not yet against a real transmitter.
 
 ## Credits

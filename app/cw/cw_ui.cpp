@@ -46,8 +46,8 @@ State S;
 bool live(const App& a) { return a.rx.standard == 35; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.sidetone = plat::prefs().getB("cwSidetone", false);
     S.pitch = (float)plat::prefs().getD("cwPitch", 700);
     S.thrDb = (float)plat::prefs().getD("cwThreshold", 10);
@@ -77,7 +77,7 @@ void richText(const std::string& text, float maxX) {
             else { ImGui::SameLine(0, spaceW); x += spaceW; }
         }
         if (dect2::cw::isCallsign(w)) ImGui::TextColored(kCallCol, "%s", w.c_str());
-        else ImGui::TextUnformatted(w.c_str());
+        else ImGui::TextUnformatted(tr(w.c_str()));
         x += ww;
         first = false;
         i = e;
@@ -87,7 +87,7 @@ void richText(const std::string& text, float maxX) {
 
 void presets(App& a) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Band"); flowNext(6 * gUi);
+    ImGui::TextDisabled(tr("Band")); flowNext(6 * gUi);
     int n = 0;
     const dect2::CwBand* b = dect2::cwBands(n);
     for (int i = 0; i < n; i++) {
@@ -95,7 +95,7 @@ void presets(App& a) {
         if (here) ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.45f));
         if (ImGui::Button(b[i].name)) tuneFreq(a, std::min(b[i].loMhz + 0.007, (b[i].loMhz + b[i].hiMhz) / 2));
         if (here) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("CW segment %.3f - %.3f MHz (IARU Region 1); the window covers +-7 kHz", b[i].loMhz, b[i].hiMhz);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("CW segment %.3f - %.3f MHz (IARU Region 1); the window covers +-7 kHz"), b[i].loMhz, b[i].hiMhz);
         flowNext(4 * gUi);
     }
     ImGui::TextDisabled("|"); flowNext(8 * gUi);
@@ -103,18 +103,18 @@ void presets(App& a) {
     if (S.sidetone) {
         flowNext(6 * gUi); ImGui::SetNextItemWidth(90 * gUi);
         if (ImGui::SliderFloat("##cwpitch", &S.pitch, 400, 1000, "%.0f Hz")) plat::prefs().setD("cwPitch", S.pitch);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pitch of the tone (400 - 1000 Hz)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Pitch of the tone (400 - 1000 Hz)"));
     }
     flowNext(8 * gUi);
-    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Threshold"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(tr("Threshold")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::SliderFloat("##cwthr", &S.thrDb, 6, 24, "%.0f dB")) plat::prefs().setD("cwThreshold", S.thrDb);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far over the noise floor a carrier must be to get a decoder");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("How far over the noise floor a carrier must be to get a decoder"));
     flowNext(8 * gUi);
     if (ImGui::Checkbox(tr("Single frequency"), &S.single)) plat::prefs().setB("cwSingle", S.single);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Decode only the signal you click on the waterfall (no threshold, so a weak signal works too); the skimmer adds no others"));
     flowNext(8 * gUi);
-    if (ImGui::Button("Clear")) a.engine.cw().clearSignals();
+    if (ImGui::Button(tr("Clear"))) a.engine.cw().clearSignals();
     flowEnd();
 }
 
@@ -170,7 +170,7 @@ void waterfall(App& a, float h) {
     ImGui::InvisibleButton("##cwwf", ImVec2(w, h));
     if (on && ImGui::IsItemHovered()) {
         const double hz = (ImGui::GetIO().MousePos.x - l) / std::max(1.f, r - l) * 2 * W - W;
-        ImGui::SetTooltip("%.2f kHz: click to decode this signal", absKhz(a, hz));
+        ImGui::SetTooltip(tr("%.2f kHz: click to decode this signal"), absKhz(a, hz));
         if (ImGui::IsItemClicked()) a.engine.cw().setFocusHz(hz);
     }
 }
@@ -184,11 +184,11 @@ void signalTable(App& a, float h) {
             x.add({resexp::num(absKhz(a, s.offsetHz), 2), s.locked ? resexp::num(s.wpm, 0) : std::string(), resexp::num(s.snrDb, 0),
                    s.calls.empty() ? std::string() : s.calls.back(), s.text});
         resexp::saveButton(x, "cw_signals", saveNote, "svcwsig");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##cwsig", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("WPM"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Call and country")); ImGui::TableSetupColumn("Text", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("WPM"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Call and country")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (const auto& s : t.signals) {
         ImGui::TableNextRow();
@@ -217,11 +217,11 @@ void signalTable(App& a, float h) {
 void focusView(App& a) {
     const dect2::CwTelemetry& t = a.rx.cw;
     const dect2::CwSignal* f = dect2::cwFocus(t);
-    if (!f) { ImGui::TextDisabled("click a signal on the waterfall or in the table to read it here"); return; }
+    if (!f) { ImGui::TextDisabled(tr("click a signal on the waterfall or in the table to read it here")); return; }
     ImGui::PushFont(a.mono, 0);
     ImGui::TextColored(f->key ? pal::okGreen() : pal::grey(0.8f), "%.2f kHz", absKhz(a, f->offsetHz));
     ImGui::SameLine(0, 14 * gUi);
-    if (f->locked) ImGui::Text("%.0f WPM%s", f->wpm, f->farnsworth ? " (Farnsworth spacing)" : ""); else ImGui::TextDisabled("measuring the speed");
+    if (f->locked) ImGui::Text("%.0f WPM%s", f->wpm, f->farnsworth ? " (Farnsworth spacing)" : ""); else ImGui::TextDisabled(tr("measuring the speed"));
     ImGui::SameLine(0, 14 * gUi);
     ImGui::Text("SNR %.0f dB", f->snrDb);
     for (const auto& c : f->calls) { ImGui::SameLine(0, 10 * gUi); hamCallText(c, a.freqMhz * 1e6 + f->offsetHz, "CW"); }
@@ -288,7 +288,7 @@ void keyTrendCard(App& a) {
     if (kt.size() == 0) { ImGui::TextDisabled("%s", tr("waiting for a locked signal")); }
     else {
         const dect2::cw::KeyMeans m = kt.means();
-        ImGui::Text("%.0f WPM, 1:%.1f, %.1f dots", m.wpm, m.dashRatio, m.gapDots);
+        ImGui::Text(tr("%.0f WPM, 1:%.1f, %.1f dots"), m.wpm, m.dashRatio, m.gapDots);
     }
     const float gap = 8 * gUi, w = std::max(60.f, (ImGui::GetContentRegionAvail().x - 2 * gap) / 3.f), h = 110 * gUi;
     keyTrendPlot(kt, dect2::cw::KeyMetric::Wpm, "##ktwpm", tr("WPM"), 0, 50, 0, ImVec2(w, h));
@@ -322,10 +322,10 @@ void list(App& a) {
         for (const auto& s : a.rx.cw.signals)
             for (const auto& c : s.calls) x.add({c, resexp::num(absKhz(a, s.offsetHz), 2)});
         resexp::saveButton(x, "cw_callsigns", saveNote, "svcwcall");
-        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", saveNote.c_str()); }
+        if (!saveNote.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(saveNote.c_str())); }
     }
     if (!ImGui::BeginTable("##cwl", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Call"); ImGui::TableSetupColumn("kHz", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn("kHz", ImGuiTableColumnFlags_WidthStretch);
     int n = 0;
     for (const auto& s : a.rx.cw.signals)
         for (const auto& c : s.calls) {
@@ -338,16 +338,16 @@ void list(App& a) {
             ImGui::TableNextColumn(); ImGui::TextDisabled("%.2f", absKhz(a, s.offsetHz));
         }
     ImGui::EndTable();
-    if (n == 0) ImGui::TextDisabled("no callsigns yet");
+    if (n == 0) ImGui::TextDisabled(tr("no callsigns yet"));
 }
 
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::CwTelemetry& t = a.rx.cw;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", dect2::cwSummary(t).c_str());
-    kv("window", "+-%.0f Hz around the dial, noise floor %.1f dB/bin", t.windowHz, t.floorDb);
-    kv("characters", "%llu decoded, %llu not in the table", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    kv("window", N_("+-%.0f Hz around the dial, noise floor %.1f dB/bin"), t.windowHz, t.floorDb);
+    kv("characters", N_("%llu decoded, %llu not in the table"), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kv("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kv("signal time", "%.1f s", t.timeSec);
 }
@@ -362,7 +362,7 @@ void status(App& a) {
     lamp("Text", !on ? 0 : a.rx.cw.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::cwSummary(a.rx.cw).c_str()); ImGui::PopFont();
 }
 

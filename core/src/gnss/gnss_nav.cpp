@@ -222,10 +222,12 @@ static double solveKepler(double M, double e) {
 }
 
 void gpsEphemerisState(const GpsEphemeris& e, double t, double pos[3], double* clockS, double* eccAnom) {
-    const double A = e.sqrtA * e.sqrtA;
-    const double n0 = std::sqrt((e.galileo || e.beidou ? kGalMu : kGpsMu) / (A * A * A));
+    const double A0 = e.sqrtA * e.sqrtA;
+    const double n0 = std::sqrt((e.galileo || e.beidou ? kGalMu : kGpsMu) / (A0 * A0 * A0));
     const double tk = gpsWrap(t - e.toe);
-    const double n = n0 + e.dn;
+    // B-CNAV1 (B1C ICD 6.2.3 Table 7-1): the semi-major axis and the mean motion difference change at their broadcast rates from toe
+    const double A = A0 + e.adot * tk;
+    const double n = n0 + e.dn + 0.5 * e.dnDot * tk;
     const double Mk = e.m0 + n * tk;
     const double Ek = solveKepler(Mk, e.e);
     const double sE = std::sin(Ek), cE = std::cos(Ek);

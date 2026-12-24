@@ -85,7 +85,7 @@ template <int K> void list(App& a) {
 template <int K> void receiver(App& a) {
     if (!live<K>(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::HfUtilTelemetry& t = a.rx.hfutil;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(fmt, x...); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::Text(tr(fmt), x...); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::hfUtilSummary(t).c_str());
     if (K == dect2::kHfuKind4481) { kv(tr("channels on"), "%llu", (unsigned long long)t.blocksOk); kv(tr("speed"), "%.2f Bd", t.baud); }
     else if (K == dect2::kHfuKindLink11) { kv(tr("Doppler tone offset"), "%+.1f Hz", t.cfoHz); kv(tr("messages"), "%llu", (unsigned long long)t.blocksOk); }

@@ -60,7 +60,7 @@ void planReadouts(TxUi& s, const DeviceInfo* radio) {
         const auto ramp = dect2::powerRamp(G.rampStart, s.targetDbm, G.rampStep);
         std::string rt;
         for (size_t i = 0; i < ramp.size() && i < 12; i++) { char q[40]; snprintf(q, sizeof q, "%s%.0f", i ? " > " : "", ramp[i]); rt += q; }
-        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s: %s dBm (%zu steps)", tr("Steps to the target power"), rt.c_str(), ramp.size()); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%s: %s dBm (%zu steps)"), tr("Steps to the target power"), rt.c_str(), ramp.size()); ImGui::PopTextWrapPos();
         ImGui::TextDisabled("%s", tr("Set the level for each step with \"Set the level for this power\" and watch the SWR."));
     }
     // SWR
@@ -72,7 +72,7 @@ void planReadouts(TxUi& s, const DeviceInfo* radio) {
         const double back = dect2::swrBackoffDb(G.swr);
         char t[200];
         snprintf(t, sizeof t, tr("SWR %.2f: %.0f %% of the forward power is reflected. %s"), G.swr, dect2::reflectedFraction(G.swr) * 100, back <= 0 ? tr("No change needed.") : "");
-        ImGui::TextUnformatted(t);
+        ImGui::TextUnformatted(tr(t));
         if (back > 0) {
             ImGui::SameLine();
             char u[160]; snprintf(u, sizeof u, tr("Advice: back off about %.1f dB%s"), back, std::isfinite(pdbm) ? "" : "");

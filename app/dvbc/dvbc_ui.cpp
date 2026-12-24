@@ -32,8 +32,8 @@ const ImVec4 kDim(0.6f, 0.64f, 0.68f, 1), kGood(0.35f, 0.90f, 0.45f, 1), kWarn(0
 const char* kCableNote = "DVB-C needs a cable feed: connect the radio to the cable TV outlet (through a DC block and an attenuator), not to an antenna.";
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     S.srMsym = std::max(0.0, d.getD("dvbcSr", 0.0));
     S.qam = (int)std::max(-1L, std::min(4L, d.getI("dvbcQam", -1)));
@@ -96,7 +96,7 @@ void status(App& a) {
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     auto ro = [&](const char* label, const std::string& val, ImVec4 col = kText) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label); ImGui::SameLine(0, 5 * gUi);
+        ImGui::TextDisabled("%s", tr(label)); ImGui::SameLine(0, 5 * gUi);
         ImGui::PushFont(a.mono, 0); ImGui::TextColored(col, "%s", val.c_str()); ImGui::PopFont();
         flowNext(15 * gUi);
     };
@@ -194,36 +194,36 @@ void receiver(App& a) {
     const DvbcTelemetry& t = a.rx.dvbc;
     { int pol = -1; easeui::nitTransponders(a, 2, live(a) && t.tsLock, t.inverted, pol); }
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("DVB-C (EN 300 429 / ITU-T J.83 annex A, and annex C): symbol rate from the spectrum, matched filter and timing loop, blind then "
-                        "decision-directed equaliser with a carrier loop, QAM order found from the stream, Reed-Solomon (204,188), energy dispersal.");
+    ImGui::TextDisabled(tr("DVB-C (EN 300 429 / ITU-T J.83 annex A, and annex C): symbol rate from the spectrum, matched filter and timing loop, blind then "
+                        "decision-directed equaliser with a carrier loop, QAM order found from the stream, Reed-Solomon (204,188), energy dispersal."));
     ImGui::TextColored(kWarn, "%s", kCableNote);
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "Start the receiver with DVB-C selected."); return; }
     d40DvbcQamLine(t);   // 4.0: constellation check (app/d40)
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(190 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv("state", "%s", t.stage.c_str());
     if (!t.note.empty()) kv("note", "%s", t.note.c_str());
-    kv("annex", "%s, roll-off %.2f", t.annexB ? "B (6 MHz, clear QAM)" : t.annexC ? "C (6 MHz)" : "A (8 MHz)", t.rollOff);
+    kv(N_("annex"), N_("%s, roll-off %.2f"), t.annexB ? "B (6 MHz, clear QAM)" : t.annexC ? "C (6 MHz)" : "A (8 MHz)", t.rollOff);
     if (t.docsis.present) {
-        kv(tr("DOCSIS"), "%llu MAC frames, %llu management, CMTS %s", (unsigned long long)t.docsis.framesTotal, (unsigned long long)t.docsis.framesMgmt, t.docsis.lastMac.c_str());
-        for (auto& u : t.docsis.upstream) kv(tr("upstream"), "id %d: %.3f MHz, %.2f Msym/s, %d bursts", u.first, u.second.frequencyMhz, u.second.symbolRateMsym, u.second.bursts);
+        kv(tr("DOCSIS"), N_("%llu MAC frames, %llu management, CMTS %s"), (unsigned long long)t.docsis.framesTotal, (unsigned long long)t.docsis.framesMgmt, t.docsis.lastMac.c_str());
+        for (auto& u : t.docsis.upstream) kv(tr("upstream"), N_("id %d: %.3f MHz, %.2f Msym/s, %d bursts"), u.first, u.second.frequencyMhz, u.second.symbolRateMsym, u.second.bursts);
         for (auto& d : t.docsis.downstream) kv(tr("downstream"), "id %d: %.3f MHz %s", d.channelId, d.frequencyMhz, d.primaryCapable ? "primary" : "");
     }
     kv("QAM", "%s%s", t.qam >= 0 ? kQam[t.qam] : "not known yet", t.qamManual ? " (manual)" : "");
     kv("symbol rate", "%.4f Msym/s%s", t.symbolRate / 1e6, t.symbolRateManual ? " (manual)" : "");
-    kv("  measured", "%.4f Msym/s (envelope line), carrier width %.3f MHz", t.symbolRateMeasured / 1e6, t.width3dBHz / 1e6);
+    kv(N_("  measured"), N_("%.4f Msym/s (envelope line), carrier width %.3f MHz"), t.symbolRateMeasured / 1e6, t.width3dBHz / 1e6);
     kv("symbol clock", "%+.1f ppm", t.clockPpm);
     kv("carrier offset", "%+.1f Hz", t.cfoHz);
-    kv("spectrum", "%s", t.inverted ? "inverted" : "normal");
+    kv(N_("spectrum"), "%s", t.inverted ? "inverted" : "normal");
     kv("input level", "%.1f dBFS", t.levelDbfs);
     kv("MER", "%.1f dB", t.merDb);
     kv("payload rate", "%.2f Mbit/s", t.netMbps);
     ImGui::Spacing();
-    kv("Reed-Solomon", "%llu clean, %llu corrected, %llu failed", (unsigned long long)t.rsClean, (unsigned long long)t.rsCorrected, (unsigned long long)t.rsFailed);
-    kv("bytes corrected", "%.2e of the bytes", t.preRsByteErr);
-    kv("transport stream", "%llu packets, %llu with errors, %s", (unsigned long long)t.packets, (unsigned long long)t.packetsBad, t.tsLock ? "locked" : "no lock");
-    kv("searches", "%llu", (unsigned long long)t.reacquisitions);
+    kv("Reed-Solomon", N_("%llu clean, %llu corrected, %llu failed"), (unsigned long long)t.rsClean, (unsigned long long)t.rsCorrected, (unsigned long long)t.rsFailed);
+    kv("bytes corrected", N_("%.2e of the bytes"), t.preRsByteErr);
+    kv("transport stream", N_("%llu packets, %llu with errors, %s"), (unsigned long long)t.packets, (unsigned long long)t.packetsBad, t.tsLock ? "locked" : "no lock");
+    kv(N_("searches"), "%llu", (unsigned long long)t.reacquisitions);
     kv("input rate", "%s", a.rx.rateOk ? "ok" : "too low for DVB-C (7 Msps or more)");
 }
 
@@ -243,8 +243,8 @@ void tuner(App& a, bool& retune) {
     (void)retune;
     loadState();
     // the European cable raster: channel centres 114 + 8 k MHz up to 858 MHz
-    ImGui::TextDisabled("Channel");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("European cable raster, 8 MHz channels from 114 to 862 MHz.\n%s", kCableNote);
+    ImGui::TextDisabled(tr("Channel"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("European cable raster, 8 MHz channels from 114 to 862 MHz.\n%s"), kCableNote);
     sameLineIf(90 * gUi, 5 * gUi);
     char cur[48];
     snprintf(cur, sizeof cur, "%.0f MHz", dvbcChannelCentreMhz(a.freqMhz));
@@ -260,14 +260,14 @@ void tuner(App& a, bool& retune) {
     sameLineIf(130 * gUi, 6 * gUi);
     { const double before = a.freqMhz; if (tvChannelCombo(a)) { const double f = a.freqMhz; a.freqMhz = before; tuneFreq(a, f); } }   // the numbered cable channels (S1-S41, E, UHF)
     flowNext(8 * gUi);
-    ImGui::TextDisabled("Symbol rate");
+    ImGui::TextDisabled(tr("Symbol rate"));
     sameLineIf(90 * gUi, 5 * gUi);
     static const double kRates[] = {0, 6.952, 6.900, 6.875, 6.111, 5.361, 5.274};
     static const char* const kRateNames[] = {"auto", "6.952", "6.900", "6.875", "6.111", "5.361 (C)", "5.274 (C)"};
     int ri = 0;
     for (int i = 1; i < 7; i++) if (std::fabs(S.srMsym - kRates[i]) < 1e-6) ri = i;
     if (combo("##dvbcsr", 96, ri, kRateNames)) { S.srMsym = kRates[ri]; saveState(a); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Msym/s. Auto measures it from the signal; a manual rate that does not lock gives way to the measured one.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Msym/s. Auto measures it from the signal; a manual rate that does not lock gives way to the measured one."));
     {   // 3.4: any symbol rate, not only the list
         flowNext(4 * gUi);
         static float typed = 0;
@@ -275,7 +275,7 @@ void tuner(App& a, bool& retune) {
         if (synced != S.srMsym) { typed = (float)S.srMsym; synced = S.srMsym; }   // follows the list, not the typing
         ImGui::SetNextItemWidth(70 * gUi);
         if (ImGui::InputFloat("Msym/s##dvbcsrfree", &typed, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue)) { S.srMsym = typed > 0 ? (double)typed : 0.0; saveState(a); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Type any symbol rate in Msym/s and press Enter (0 = auto).");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Type any symbol rate in Msym/s and press Enter (0 = auto)."));
     }
     flowNext(8 * gUi);
     ImGui::TextDisabled("QAM");
@@ -285,12 +285,12 @@ void tuner(App& a, bool& retune) {
     if (combo("##dvbcqam", 90, qi, kQamNames)) { S.qam = qi - 1; saveState(a); }
     flowNext(8 * gUi);
     bool c = S.annexC;
-    if (ImGui::Checkbox("Annex C", &c)) { S.annexC = c; saveState(a); }
+    if (ImGui::Checkbox(tr("Annex C"), &c)) { S.annexC = c; saveState(a); }
     flowNext(8 * gUi);
     bool bx = S.annexB;
-    if (ImGui::Checkbox("Annex B (clear QAM)", &bx)) { S.annexB = bx; saveState(a); }
+    if (ImGui::Checkbox(tr("Annex B (clear QAM)"), &bx)) { S.annexB = bx; saveState(a); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("ITU-T J.83 annex B: North American cable, 64-QAM or 256-QAM with its own error correction."));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("ITU-T J.83 annex C (Japan, 6 MHz channels): roll-off 0.13 instead of 0.15.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("ITU-T J.83 annex C (Japan, 6 MHz channels): roll-off 0.13 instead of 0.15."));
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(kWarn, "%s", kCableNote);
     ImGui::PopTextWrapPos();
@@ -310,11 +310,11 @@ void synth(App& a, bool& changed) {
     float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##tcsnr", &snr, 10, 45, "%.0f dB")) { sc.snrDb = snr; changed = true; }
     flowNext(8 * gUi); ImGui::TextDisabled("CFO"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(100 * gUi);
     float cfo = (float)(sc.cfoHz / 1e3); if (ImGui::SliderFloat("##tccfo", &cfo, -100, 100, "%.1f kHz")) { sc.cfoHz = cfo * 1e3; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("clock"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("clock")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     float ppm = (float)sc.modeVal[1]; if (ImGui::SliderFloat("##tcppm", &ppm, -100, 100, "%.0f ppm")) { sc.modeVal[1] = ppm; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("echo"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("echo")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     float ec = (float)sc.echoDb; if (ImGui::SliderFloat("##tcec", &ec, 0, 30, ec == 0 ? "off" : "-%.0f dB")) { sc.echoDb = ec; changed = true; }
-    flowNext(8 * gUi); ImGui::TextDisabled("delay"); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
+    flowNext(8 * gUi); ImGui::TextDisabled(tr("delay")); ImGui::SameLine(0, 4 * gUi); ImGui::SetNextItemWidth(90 * gUi);
     int dl = sc.echoDelay; if (ImGui::SliderInt("##tced", &dl, 1, 40, "%d smp")) { sc.echoDelay = dl; changed = true; }
 }
 

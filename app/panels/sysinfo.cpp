@@ -197,11 +197,8 @@ std::string memoryLine() {
 }
 
 std::string glString(unsigned id) {
-    typedef const unsigned char* (*GetString)(unsigned);
-    if (!glfwGetCurrentContext()) return "";
-    auto gs = (GetString)glfwGetProcAddress("glGetString");
-    const unsigned char* r = gs ? gs(id) : nullptr;
-    return r ? std::string((const char*)r) : std::string();
+    const char* r = gGfx ? gGfx->glText(id) : nullptr;
+    return r ? r : "";
 }
 
 std::string graphicsDetails() {

@@ -6,10 +6,22 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace dect2 {
+
+class TeletextDecoder;
+
+struct MacSound {                // one of the channel's sounds
+    int id = 0;                  // for MacReceiver::setSound: the packet address, + 1024 in D-MAC's second subframe
+    int address = 0;
+    std::string format;          // "stereo, 32 kHz, companded 14/10, first-level protection", "scrambled", "" not known yet
+    std::string language;        // from the service identification, "" not given
+    uint64_t packets = 0;
+    bool playing = false;
+};
 
 struct MacTelemetry {
     uint64_t seq = 0;
@@ -57,9 +69,16 @@ struct MacTelemetry {
     // sound
     int soundAddress = -1;
     bool soundPresent = false;
-    std::string soundMode;       // "companded 32 kHz mono", ...
+    std::string soundMode;       // "mono, 32 kHz, companded 14/10, first-level protection", ...
     float soundLevelDb = -120;
+    bool soundStereo = false;
     uint64_t soundPackets = 0, soundErrors = 0;
+    uint64_t soundCorrected = 0;                    // samples put right by the second level of protection
+    std::vector<MacSound> sounds;                   // all of the channel's sounds
+    // the data beside the picture
+    uint64_t ttxPackets = 0; std::shared_ptr<TeletextDecoder> ttx;   // teletext from the blanking lines
+    double clockUtc = 0;                            // the channel's clock, Unix time at the last message (0: none)
+    double clockOffsetHours = 0;                    // and its local time's distance from UTC
     // scope: one line of the baseband (512 points over 1296 samples, 0..1 V), and the data burst eye (the decision samples, last line)
     std::vector<float> lineWave;
     std::vector<float> eye;

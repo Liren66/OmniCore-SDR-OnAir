@@ -15,5 +15,5 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DONAIR_VERSION="$version"
 cmake --build "$build" --parallel "${BUILD_JOBS:-6}" --target \
   dect2 dect2cli dect2scan onair-server onair-plugin-host omnicore_probe \
-  test_omnicore test_backup test_latest_slot test_gui_rules test_updater test_updater_mirror
-LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ctest --test-dir "$build" --output-on-failure -R '^(omnicore|backup|latest_slot|gui_rules|updater|updater_mirror)$'
+  test_omnicore test_backup test_latest_slot test_gui_rules test_updater test_updater_mirror test_rate_choice
+LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ctest --test-dir "$build" --output-on-failure -R '^(omnicore|backup|latest_slot|gui_rules|updater|updater_mirror|rate_choice)$'

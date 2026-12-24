@@ -54,7 +54,7 @@ bool Engine::startRemote(const DeviceInfo& dev, const TuneSettings& tune) {
         return false;
     }
     c->setGain(tune.gainDb);
-    if (tune.rateChosen) c->setSampleRate(tune.sampleRate);
+    c->setSampleRate(tune.rateChosen ? tune.sampleRate : 0);   // 0: the server's own choice for the mode (it may hold a rate of an earlier session)
     c->run(true);
     { std::lock_guard<std::mutex> lk(remoteMu_); remote_ = std::move(c); }
     remoteCentreHz_ = 0;

@@ -120,14 +120,22 @@ void AtvVideo::Impl::burstAndColour(double tL, bool picture) {
     if (colourKind < 0) {                      // still deciding what the colour is: every candidate gets a loop of its own
         if (cands.empty()) {
             // 625 lines: PAL at 4.43 and 3.58 MHz (PAL-N), and NTSC at the same two (NTSC 4.43, NTSC-N; not with positive modulation);
-            // 525 lines: NTSC and PAL-M
+            // 525 lines: NTSC and PAL-M,
             candKind.clear();
             if (fmt.lines == 625) {
                 const int nc = pol < 0 ? 2 : 4;
                 cands.resize((size_t)nc);
                 cands[0].reset(4433618.75); cands[1].reset(3582056.25); candKind = {kAtvPal, kAtvPal};
                 if (nc == 4) { cands[2].reset(4433618.75); cands[3].reset(3582056.25); candKind.push_back(kAtvNtsc); candKind.push_back(kAtvNtsc); }
-            } else { cands.resize(2); cands[0].reset(455.0 / 2 * (4.5e6 / 286)); cands[1].reset(909.0 / 4 * (4.5e6 / 286)); candKind = {kAtvNtsc, kAtvPal}; }
+            } else {
+                // ... and the 4.43 MHz subcarrier of video recorders and consoles (PAL-60, NTSC 4.43), which a 4.5 MHz sound carrier leaves no room for
+                const bool only358 = prm.forceSys == kAtvM || (prm.forceSys < 0 && soundSpacing > 4.4 && soundSpacing < 4.6);
+                std::vector<double> f;
+                if (prm.forceSys != kAtvG60) { f = {455.0 / 2 * (4.5e6 / 286), 909.0 / 4 * (4.5e6 / 286)}; candKind = {kAtvNtsc, kAtvPal}; }
+                if (!only358) { f.push_back(4433618.75); f.push_back(4433618.75); candKind.push_back(kAtvPal); candKind.push_back(kAtvNtsc); }
+                cands.resize(f.size());
+                for (size_t k = 0; k < f.size(); k++) cands[k].reset(f[k]);
+            }
             candLines = 0;
         }
         for (size_t k = 0; k < cands.size(); k++) {
@@ -202,7 +210,9 @@ void AtvVideo::Impl::decideColour() {
         if (secamFound) { kind = kAtvSecam; secamHow = viaLines ? (viaField ? 3 : 1) : 2; }
     }
     // PAL-M is the second candidate of the 525-line systems; PAL-N and NTSC-N use the 3.58 MHz subcarrier on 625 lines
-    bool palM = best == 1 && lines == 525;
+    const bool f443 = best >= 0 && lines == 525 && cands[(size_t)best].fsc0 > 4e6;
+    sub443 = f443;
+    bool palM = best >= 0 && lines == 525 && !f443 && candKind[(size_t)best] == kAtvPal;
     bool palN = best == 1 && lines == 625;
     const bool ntscN = best == 3 && lines == 625;
     const bool ntsc443 = best == 2 && lines == 625;
@@ -213,7 +223,7 @@ void AtvVideo::Impl::decideColour() {
         doLog(("analog TV: colour search:" + d).c_str());
     }
     if (secamFound) snprintf(b, sizeof b, "analog TV: colour search: SECAM (%s; lead-in found on %d lines, %d of %d pairs alternate, %d identification line pairs)", secamHow == 3 ? "lead-in on the lines and identification lines" : secamHow == 1 ? "lead-in on the lines" : "identification lines of the field blanking", sLead, sAlt, sPairs, sBottle);
-    else snprintf(b, sizeof b, "analog TV: colour search: %s", best < 0 ? "no colour subcarrier (monochrome)" : lines == 625 ? (palN ? "PAL-N burst" : ntscN ? "NTSC-N burst (3.58 MHz)" : ntsc443 ? "NTSC 4.43 burst" : "PAL burst") : (palM ? "PAL-M burst" : "NTSC burst"));
+    else snprintf(b, sizeof b, "analog TV: colour search: %s", best < 0 ? "no colour subcarrier (monochrome)" : lines == 625 ? (palN ? "PAL-N burst" : ntscN ? "NTSC-N burst (3.58 MHz)" : ntsc443 ? "NTSC 4.43 burst" : "PAL burst") : f443 ? (kind == kAtvPal ? "PAL-60 burst (4.43 MHz)" : "NTSC 4.43 burst") : (palM ? "PAL-M burst" : "NTSC burst"));
     doLog(b);
     colourKind = prm.forceColour >= 0 ? prm.forceColour : kind;
     // PAL on N means the Argentine system, whose sound is at +4.5 MHz: the subcarrier decides here

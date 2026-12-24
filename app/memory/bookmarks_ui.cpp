@@ -41,7 +41,7 @@ void bookmarksList(App& a) {
             if (ImGui::IsMouseDoubleClicked(0)) gForceTab = "Memory";
         }
         if (ImGui::BeginPopupContextItem("##bmctx")) {
-            if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(m, false);
+            if (ImGui::MenuItem(tr("Edit..."))) memui::openEdit(a, m, false);
             if (ImGui::MenuItem(tr(m.scan ? "Lock out of the scan" : "Include in the scan"))) { if (bookmarks::setScan(b, m.id, !m.scan)) memoryChanged(); }
             if (ImGui::MenuItem(tr("Delete"))) del = m.id;
             ImGui::EndPopup();

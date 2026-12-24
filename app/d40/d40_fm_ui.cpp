@@ -80,7 +80,7 @@ void d40FmCard(App& a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", s.mhz);
             ImGui::TableNextColumn(); if (s.name.empty()) ImGui::TextDisabled("%s", s.pi ? "..." : "-"); else ImGui::TextUnformatted(s.name.c_str());
-            ImGui::TableNextColumn(); { std::string t; for (double m : s.alsoMhz) { char b[24]; snprintf(b, sizeof b, "%s%.1f", t.empty() ? "" : ", ", m); t += b; } ImGui::TextUnformatted(t.c_str()); }
+            ImGui::TableNextColumn(); { std::string t; for (double m : s.alsoMhz) { char b[24]; snprintf(b, sizeof b, "%s%.1f", t.empty() ? "" : ", ", m); t += b; } ImGui::TextUnformatted(tr(t.c_str())); }
             ImGui::TableNextColumn(); ImGui::PushID((int)(s.mhz * 10)); if (ImGui::SmallButton(tr("Listen"))) fmTune(a, s.mhz); ImGui::PopID();
         }
         ImGui::EndTable();

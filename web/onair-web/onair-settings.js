@@ -38,7 +38,7 @@
     showGrid:   { group: "display", type: "bool", def: true },
     // ---- layout and look ----
     theme:      { group: "layout", type: "enum", values: ["auto", "dark", "light"], def: "auto" },
-    lang:       { group: "layout", type: "enum", values: ["auto", "en", "lt", "de"], def: "auto" },
+    lang:       { group: "layout", type: "enum", values: ["auto", "en", "lt", "de", "zh"], def: "auto" },
     layout:     { group: "layout", type: "enum", values: ["auto", "wide", "compact"], def: "auto" },
     panelLeft:  { group: "layout", type: "bool", def: true },
     panelRight: { group: "layout", type: "bool", def: true },

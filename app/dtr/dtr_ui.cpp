@@ -20,8 +20,8 @@ bool live(const App& a) { return a.rx.standard == 913; }   // the engine reports
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
     ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 ImU32 hopCol(int h) { return ImGui::ColorConvertFloat4ToU32(ImColor::HSV(((h - 1) % 10) / 10.0f, 0.65f, 0.95f)); }
@@ -37,7 +37,7 @@ void tableView(const App& a, const dect2::DtrTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::TextUnformatted(h.active ? tr("yes") : tr("no"));
             ImGui::TableNextColumn(); if (h.dwellMs > 0) ImGui::Text("%.2f ms", h.dwellMs); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (h.hopRate > 0) ImGui::Text("%.1f /s", h.hopRate); else ImGui::TextDisabled("-");
-            ImGui::TableNextColumn(); ImGui::Text("%d of 50", h.channelsSeen);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%d of 50"), h.channelsSeen);
             ImGui::TableNextColumn(); if (h.lastHeardAgoSec >= 0) ImGui::Text("%.1f s", h.lastHeardAgoSec); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); if (h.group) ImGui::Text("%c%s", 'A' + h.group - 1, h.overlapsOther ? " *" : ""); else ImGui::TextDisabled("-");
         }
@@ -87,7 +87,7 @@ void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::DtrTelemetry& t = a.rx.dtr;
     kvRow(a, "state", "%s", dect2::dtrSummary(t).c_str());
-    kvRow(a, "in view", "%.3f - %.3f MHz, %d of 500 channels", t.coverLoMhz, t.coverHiMhz, t.channelsCovered);
+    kvRow(a, N_("in view"), "%.3f - %.3f MHz, %d of 500 channels", t.coverLoMhz, t.coverHiMhz, t.channelsCovered);
     kvRow(a, "bursts", "%llu counted, %llu rejected", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     kvRow(a, "offset", "%.1f kHz from the grid (estimate)", t.freqOffsetHz / 1e3);
     kvRow(a, "input", "%.3f Msps", t.inputRate / 1e6);

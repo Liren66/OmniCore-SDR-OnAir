@@ -10,8 +10,11 @@
 #include "dect2/codec/speech_codec.h"
 #include "dect2/net/remote_api.h"
 #include "dect2/sched/sched.h"
+#include "dect2/source/radio_settings.h"
+#include <atomic>
 #include <chrono>
 #include <ctime>
+#include <mutex>
 #include <map>
 #include <cstring>
 #include <cstdlib>
@@ -224,6 +227,122 @@ static void testHost() {
     CHECK(saved.load(cfgPath) && saved.get("autostart") == "0", "stop is saved as autostart=0");
 
     // a restart with autostart: comes up running by itself
+    srv.configure(RemoteApiConfig());
+    host.shutdown();
+    std::filesystem::remove_all(dir);
+}
+
+// ---------------------------------------------------------------- the radio's own settings (#1021), on a small rtl_tcp server
+struct FakeRtlTcp {
+    sock_t ls = kBadSock;
+    int port = 0;
+    std::atomic<bool> run{true};
+    std::atomic<int> connections{0};
+    std::mutex mu;
+    std::vector<std::pair<int, uint32_t>> cmds;
+    std::thread th;
+    bool start() {
+        ls = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (ls == kBadSock || bind(ls, (sockaddr*)&a, sizeof a) != 0 || listen(ls, 2) != 0) return false;
+        socklen_t len = sizeof a;
+        getsockname(ls, (sockaddr*)&a, &len);
+        port = ntohs(a.sin_port);
+        th = std::thread([this] { loop(); });
+        return true;
+    }
+    ~FakeRtlTcp() { run = false; if (th.joinable()) th.join(); if (ls != kBadSock) sockClose(ls); }
+    static bool ready(sock_t s, int us) { fd_set r; FD_ZERO(&r); FD_SET(s, &r); timeval t{0, us}; return select((int)s + 1, &r, nullptr, nullptr, &t) > 0; }
+    void loop() {
+        const unsigned char hdr[12] = {'R', 'T', 'L', '0', 0, 0, 0, 5, 0, 0, 0, 29};
+        const std::vector<unsigned char> quiet(4096, 127);
+        while (run) {
+            if (!ready(ls, 50000)) continue;
+            const sock_t c = accept(ls, nullptr, nullptr);
+            if (c == kBadSock) continue;
+            connections++;
+            sockSendAll(c, hdr, sizeof hdr);
+            std::vector<unsigned char> in;
+            while (run) {
+                if (ready(c, 1000)) {
+                    unsigned char b[256];
+                    const long long k = sockRecv(c, b, sizeof b);
+                    if (k <= 0) break;
+                    in.insert(in.end(), b, b + k);
+                    for (; in.size() >= 5; in.erase(in.begin(), in.begin() + 5)) {
+                        std::lock_guard<std::mutex> lk(mu);
+                        cmds.push_back({in[0], (uint32_t)in[1] << 24 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 8 | in[4]});
+                    }
+                }
+                if (!sockSendAll(c, quiet.data(), quiet.size())) break;
+            }
+            sockClose(c);
+        }
+    }
+    bool got(int cmd, uint32_t v) {
+        for (int i = 0; i < 300; i++) {
+            { std::lock_guard<std::mutex> lk(mu); for (const auto& c : cmds) if (c.first == cmd && c.second == v) return true; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+    int count(int cmd) { std::lock_guard<std::mutex> lk(mu); int n = 0; for (const auto& c : cmds) n += c.first == cmd; return n; }
+};
+
+static void testRadioSettings() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("onair_srv_radio_" + std::to_string((long long)std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::string cfgPath = (dir / "server.conf").string();
+    FakeRtlTcp radio;
+    CHECK(radio.start(), "the fake radio listens");
+    const std::string name = "rtl_tcp 127.0.0.1:" + std::to_string(radio.port) + " (network)";
+    ConfigFile cfg;
+    cfg.set("net_radio", "rtltcp,127.0.0.1," + std::to_string(radio.port));
+    cfg.set("device", name);
+    cfg.set("mode", "adsb");
+    cfg.set("radio.ppm", "7");           // for every radio
+    cfg.set("radio.bias_tee", "1");
+    ServerHost host(cfg);
+    host.init();
+    RemoteApiServer srv(host);
+    RemoteApiConfig rc; rc.on = true; rc.port = 0;
+    CHECK(srv.configure(rc), "the API starts: %s", srv.status().lastError.c_str());
+    const int port = srv.config().port;
+    const auto info = [&] { RadioInfo ri; const Resp r = request(port, "GET", "/api/v1/radio"); CHECK(r.status == 200 && parseRadioInfo(r.body, ri), "GET radio: %d %s", r.status, r.body.c_str()); return ri; };
+    const auto post = [&](const char* body) { return request(port, "POST", "/api/v1/radio", body); };
+
+    RadioInfo ri = info();
+    CHECK(ri.device == name && ri.hasBiasTee && ri.biasTee && ri.values["ppm"] == "7" && knownRadioKey(ri.settings, "ds"), "the settings of the radio: %s ppm %s", ri.device.c_str(), ri.values["ppm"].c_str());
+    Resp r = request(port, "POST", "/api/v1/start", "{}");
+    CHECK(r.status == 200, "start: %d %s", r.status, r.body.c_str());
+    CHECK(radio.got(0x05, 7) && radio.got(0x0e, 1), "the saved correction and antenna power reach the radio");
+
+    r = post("{\"key\":\"ppm\",\"value\":-3}");
+    CHECK(r.status == 200 && radio.got(0x05, (uint32_t)-3), "a new correction reaches the running radio: %d %s", r.status, r.body.c_str());
+    r = post("{\"bias_tee\":false,\"ds\":\"off\"}");
+    CHECK(r.status == 200 && radio.got(0x0e, 0), "two at once: %d %s", r.status, r.body.c_str());
+    CHECK(radio.connections == 1, "none of them restarts the radio: %d connections", radio.connections.load());
+    const int before = radio.count(0x05);
+    r = post("{\"ppm\":-3}");
+    CHECK(r.status == 200 && radio.count(0x05) == before && radio.count(0x01) >= 1, "the same value again does nothing");
+    r = post("{\"ppm\":4,\"ds\":\"sideways\"}");
+    CHECK(r.status == 400 && info().values["ppm"] == "-3", "one bad value: nothing changes: %d", r.status);
+    CHECK(post("{\"nothing\":1}").status == 400 && post("{}").status == 400 && post("{\"key\":\"ppm\"}").status == 400, "unknown and incomplete requests are refused");
+    r = post("{\"decim\":2}");         // the radio runs at another rate: a restart
+    CHECK(r.status == 200 && host.engine().running() && radio.connections == 2, "decimation restarts the radio: %d %s, %d connections", r.status, r.body.c_str(), radio.connections.load());
+
+    host.supervise(cfgPath);
+    ConfigFile saved;
+    CHECK(saved.load(cfgPath) && saved.get("radio@" + name + ".ppm") == "-3" && saved.get("radio.ppm") == "7" && saved.get("radio@" + name + ".bias_tee") == "0", "saved for this radio: %s", saved.get("radio@" + name + ".ppm").c_str());
+
+    // another radio from the list, without a stop in between
+    int test = -1;
+    for (const auto& d : info().devices) if (d.second.find("Test signal") != std::string::npos) test = d.first;
+    r = request(port, "POST", "/api/v1/start", "{\"device\":" + std::to_string(test) + "}");
+    ri = info();
+    CHECK(test >= 0 && r.status == 200 && host.engine().running() && ri.deviceIndex == test && ri.settings.empty(), "the server changes to the test signal: %d %s", r.status, r.body.c_str());
+    CHECK(post("{\"ppm\":1}").status == 400, "the test signal has no settings");
     srv.configure(RemoteApiConfig());
     host.shutdown();
     std::filesystem::remove_all(dir);
@@ -456,6 +575,7 @@ int main(int argc, char** argv) {
     testConfig();
     testHackrfAmp();
     testHost();
+    testRadioSettings();
     testAutostartAndSupervision();
     testJobs();
     testTetraPlayout();

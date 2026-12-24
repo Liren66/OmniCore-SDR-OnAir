@@ -7,7 +7,7 @@ use crate::{atoi, Span};
 
 /// PlutoSDR.
 pub const PLUTO: u32 = 0;
-/// rtl_tcp.
+/// rtl_tcp; its `remote` text is the token of a shared one, if it asks for one.
 pub const RTL_TCP: u32 = 1;
 /// SoapyRemote.
 pub const SOAPY_REMOTE: u32 = 2;
@@ -210,7 +210,7 @@ pub fn parse(s: &[u8], radios: &mut [Radio], arena: &mut [u8]) -> usize {
         let hl = clean_host(raw_host, &mut arena[used..used + raw_host.len()]);
         let mut port = atoi(&item[c2 + 1..]);
         let mut remote = Span::default();
-        if let (Some(c3), SOAPY_REMOTE | KIWI_SDR | SOAPY_ARGS | OPENWEBRX | IQ_STREAM | IQ_STREAM_UDP) = (c3, kind) {
+        if let (Some(c3), RTL_TCP | SOAPY_REMOTE | KIWI_SDR | SOAPY_ARGS | OPENWEBRX | IQ_STREAM | IQ_STREAM_UDP | ONAIR_SERVER) = (c3, kind) {
             remote = Span { off: (base + c3 + 1) as u32, len: (item.len() - c3 - 1) as u32 };
         }
         if !(0..=65535).contains(&port) {
@@ -282,7 +282,7 @@ pub fn format(radios: &[Radio], pool: &[u8], out: &mut [u8]) -> usize {
             }
         }
         put(&digits[d..], &mut n);
-        if matches!(r.kind, SOAPY_REMOTE | KIWI_SDR | SOAPY_ARGS | OPENWEBRX | IQ_STREAM | IQ_STREAM_UDP) {
+        if matches!(r.kind, RTL_TCP | SOAPY_REMOTE | KIWI_SDR | SOAPY_ARGS | OPENWEBRX | IQ_STREAM | IQ_STREAM_UDP | ONAIR_SERVER) {
             let rem = sl(r.remote);
             if rem.iter().any(|&c| c != b';') {
                 put(b",", &mut n);
@@ -303,7 +303,7 @@ mod kiwi_tests {
 
     #[test]
     fn kiwisdr_keeps_its_password_and_the_tables_name_it() {
-        let text = b"kiwisdr,kiwi.example.org,8074,pass word;kiwisdr,h2,0;rtltcp,h3,1,notkept";
+        let text = b"kiwisdr,kiwi.example.org,8074,pass word;kiwisdr,h2,0;pluto,h3,1,notkept";
         let mut radios = [Radio::default(); 4];
         let mut arena = vec![0u8; text.len()];
         let n = parse(text, &mut radios, &mut arena);
@@ -314,6 +314,31 @@ mod kiwi_tests {
         assert_eq!(radios[1].remote.len, 0);
         assert_eq!(radios[2].remote.len, 0);
         assert_eq!((type_key(KIWI_SDR), type_name(KIWI_SDR), default_port(KIWI_SDR)), ("kiwisdr", "KiwiSDR", 8073));
+    }
+
+    // An OnAir server's token and the token of a shared rtl_tcp are the `remote` text too: saved and read back with the radio, or the
+    // next start asks the server without one and is refused (401).
+    #[test]
+    fn onair_server_and_rtl_tcp_keep_their_token() {
+        for (kind, key) in [(ONAIR_SERVER, "onair"), (RTL_TCP, "rtltcp")] {
+            let pool = b"192.168.0.96s3cret-Token_01";
+            let radio = Radio { kind, port: 8765, host: Span { off: 0, len: 12 }, remote: Span { off: 12, len: 15 } };
+            let mut out = [0u8; 64];
+            let len = format(&[radio], pool, &mut out);
+            assert_eq!(&out[..len], format!("{key},192.168.0.96,8765,s3cret-Token_01").as_bytes());
+            let mut radios = [Radio::default(); 2];
+            let mut arena = [0u8; 64];
+            assert_eq!(parse(&out[..len], &mut radios, &mut arena), 1);
+            let r = radios[0];
+            assert_eq!((r.kind, r.port), (kind, 8765));
+            assert_eq!(&arena[r.host.off as usize..(r.host.off + r.host.len) as usize], b"192.168.0.96");
+            assert_eq!(&out[r.remote.off as usize..(r.remote.off + r.remote.len) as usize], b"s3cret-Token_01");
+            // without a token nothing is added, and two servers that differ only in the token are two radios
+            let len = format(&[Radio { remote: Span::default(), ..radio }], pool, &mut out);
+            assert_eq!(&out[..len], format!("{key},192.168.0.96,8765").as_bytes());
+            let two = format!("{key},h,1,a;{key},h,1,b;{key},h,1,a");
+            assert_eq!(parse(two.as_bytes(), &mut radios, &mut arena), 2);
+        }
     }
 
     #[test]

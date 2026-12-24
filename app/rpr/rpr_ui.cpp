@@ -50,13 +50,13 @@ void presets(App& a) {
 
 void signalView(App& a) {
     const dect2::RprTelemetry& t = a.rx.rpr;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(150 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::rprSummary(t).c_str());
     if (t.state == 0) { ImGui::TextDisabled("%s", tr("no signal yet")); return; }
     kv(tr("centre"), "%.0f Hz (%+.0f Hz %s 1500 Hz)", t.centreHz, t.cfoHz, tr("from"));
     kv(tr("comb contrast"), "%.0f dB", t.combDb);
     kv(tr("symbol rate"), "%s", "50 baud, 8 carriers 60 Hz apart");
-    if (t.level) kv(tr("speed level"), "%d: %s, code rate %s (%s)", t.level, t.level == 1 ? "D-BPSK" : "D-QPSK", t.level == 1 ? "1/2" : "3/4", tr("from the published description"));
+    if (t.level) kv(tr("speed level"), N_("%d: %s, code rate %s (%s)"), t.level, t.level == 1 ? "D-BPSK" : "D-QPSK", t.level == 1 ? "1/2" : "3/4", tr("from the published description"));
     for (size_t i = 0; i < t.carrierHz.size(); i++) {
         char k[40]; snprintf(k, sizeof k, "%s %zu", tr("carrier"), i + 1);
         kv(k, "%.1f Hz", t.carrierHz[i]);
@@ -129,7 +129,7 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::RprTelemetry& t = a.rx.rpr;
-    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... x) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), x...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::rprSummary(t).c_str());
     kv(tr("analyses"), "%llu (%llu %s)", (unsigned long long)t.analyses, (unsigned long long)t.detections, tr("with a signal"));
     kv(tr("input"), "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);

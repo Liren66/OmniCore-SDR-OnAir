@@ -32,8 +32,8 @@ constexpr size_t kHist = 300;
 bool live(const App& a) { return a.rx.standard == 108; }   // the engine reports its standard code minus one
 
 void load() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.mode = std::max(0, std::min(2, (int)plat::prefs().getI("cquamMode", 0)));
     const int w = (int)plat::prefs().getI("cquamWidth", 5000);
     S.widthHz = (w == 4500 || w == 5000 || w == 7500 || w == 10000 || w == 15000) ? w : 5000;
@@ -210,13 +210,13 @@ void list(App& a) {
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::CquamTelemetry& t = a.rx.cquam;
-    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", k); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(fmt, v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
+    auto kv = [&](const char* k, const char* fmt, auto... v) { ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi); ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::Text(tr(fmt), v...); ImGui::PopTextWrapPos(); ImGui::PopFont(); };
     kv(tr("state"), "%s", dect2::cquamSummary(t).c_str());
     kv(tr("carrier"), "%.3f kHz (%+.1f Hz), %.1f dBFS", a.freqMhz * 1000.0 + t.cfoHz / 1000.0, t.cfoHz, t.levelDb);
-    kv(tr("carrier to noise"), "%.1f dB (%.0f kHz each side)", t.snrDb, t.widthHz / 1000.0);
-    kv(tr("pilot"), "%.1f dB over its neighbours, %.1f %% of the carrier%s", t.pilotDb, t.pilotPct, t.pilotSeen ? "" : ", not found");
-    kv(tr("modulation"), "%.0f %% (L + R, peak of the last second)", t.modPct);
-    if (t.state == 2) kv(tr("separation"), "L - R is %.1f dB against L + R", t.widthDb);
+    kv(tr("carrier to noise"), N_("%.1f dB (%.0f kHz each side)"), t.snrDb, t.widthHz / 1000.0);
+    kv(tr("pilot"), N_("%.1f dB over its neighbours, %.1f %% of the carrier%s"), t.pilotDb, t.pilotPct, t.pilotSeen ? "" : ", not found");
+    kv(tr("modulation"), N_("%.0f %% (L + R, peak of the last second)"), t.modPct);
+    if (t.state == 2) kv(tr("separation"), N_("L - R is %.1f dB against L + R"), t.widthDb);
     kv(tr("stereo phase"), "cos = %.2f", t.lockQuality);
     kv(tr("pilot checks"), "%llu %s, %llu %s", (unsigned long long)t.blocksOk, tr("found"), (unsigned long long)t.blocksBad, tr("not found"));
     kv(tr("input"), "%.3f Msps", t.inputRate / 1e6);

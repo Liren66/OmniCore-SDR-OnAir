@@ -382,7 +382,7 @@ Not an rtl_433 list entry but also decoded: Z-Wave R1 / R2 / R3, Sigfox (their o
 | 206 | LaCrosse TX34-IT rain gauge | not covered |
 | 213 | Fine Offset Electronics WS80 weather station | not covered |
 | 214 | EMOS E6016 weatherstation with DCF77, EMOS E6018 temperature/humidity sensor | not covered |
-| 215 | Emax W6 and rebrands, Weather Station or temperature/humidity sensor | not covered |
+| 215 | Emax W6 and rebrands, Weather Station or temperature/humidity sensor | covered: Emax W6 weather stations |
 | 217 | EMOS E6016 rain gauge | not covered |
 | 219 | Fine Offset Electronics WH45 air quality sensor | not covered |
 | 220 | Maverick XR-30 BBQ Sensor | not covered |

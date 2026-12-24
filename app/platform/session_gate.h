@@ -5,13 +5,15 @@
 // program; some GL drivers (Intel ig75icd64) then fault inside a draw or swap call (#783). Polling "can the input desktop be opened"
 // a few times a second is not enough: the disconnect lands between two polls, mid-frame. So the session events (WM_WTSSESSION_CHANGE,
 // WM_DISPLAYCHANGE, delivered on their own thread) close the gate at once, the probe is asked again right before drawing, and after the
-// display is back drawing waits a moment for the driver to settle. Pure logic, no Windows calls: tested in tests/app/test_session_gate.cpp.
+// display is back drawing waits a moment for the driver to settle. A session that moved to another display (a disconnect or a connect, not
+// a lock) is also remembered until the graphics layer has looked after its context: the old one faults on its first draw. Pure logic, no Windows calls: tested in tests/app/test_session_gate.cpp.
 #pragma once
 #include <mutex>
 
 namespace sessgate {
 
-enum class Event { Away, Back, DisplayChange };   // Away: disconnect or lock; Back: reconnect or unlock; DisplayChange: the display mode changed
+// Away / Back: lock and unlock; Disconnect / Connect: the session left its display or got one; DisplayChange: the display mode changed
+enum class Event { Away, Back, Disconnect, Connect, DisplayChange };
 
 class Gate {
 public:
@@ -19,8 +21,11 @@ public:
 
     void event(Event e, double now) {
         std::lock_guard<std::mutex> lk(mu_);
+        if (e == Event::Disconnect || e == Event::Connect) moved_ = true;
         switch (e) {
+        case Event::Disconnect:
         case Event::Away:          eventAway_ = true; break;
+        case Event::Connect:
         case Event::Back:          if (eventAway_) holdUntil_ = now + kSettle; eventAway_ = false; break;
         case Event::DisplayChange: holdUntil_ = now + kSettle; break;
         }
@@ -36,9 +41,13 @@ public:
         return eventAway_ || probeAway_ || now < holdUntil_;
     }
 
+    // the session changed its display since the last settled(): what the graphics context holds may be gone
+    bool moved() const { std::lock_guard<std::mutex> lk(mu_); return moved_; }
+    void settled() { std::lock_guard<std::mutex> lk(mu_); moved_ = false; }
+
 private:
     mutable std::mutex mu_;
-    bool eventAway_ = false, probeAway_ = false;
+    bool eventAway_ = false, probeAway_ = false, moved_ = false;
     double holdUntil_ = -1e18;
 };
 

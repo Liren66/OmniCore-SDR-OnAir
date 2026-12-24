@@ -3,7 +3,9 @@
 
 // Vaisala RS41: frame decoder from hard symbols, and the frame builder for the test signal.
 // Facts (frame layout, whitening mask, CRC, RS code, field positions, temperature / humidity formulas) are from rs1729/RS
-// (demod/mod/rs41mod.c, rs41/rs41ptu.c, demod/mod/bch_ecc_mod.c) and from the example frame in rs41/rs41.txt there.
+// (demod/mod/rs41mod.c, rs41/rs41ptu.c, demod/mod/bch_ecc_mod.c) and from the example frame in rs41/rs41.txt there. The humidity through the
+// sonde's calibration matrix, its pressure correction, the pressure (RS41-SGP) and the position / date / time block of firmware 0x50DD follow
+// rs41mod.c of 2026-12-09 (get_RH2adv, get_P, Ph, get_posdatetime, get_gnssSVs; GPL-3.0, zilog80, with the work of DF9DQ).
 //
 // On air: 4800 bit/s GFSK, a 320 bit preamble of alternating bits, then the frame, each byte sent LSB first. Every byte of the frame
 // (header included) is XORed with a 64 byte mask. Frame of 320 bytes (518 when byte 0x38 is 0xF0):
@@ -53,16 +55,26 @@ private:
 
 std::unique_ptr<SondeBitDecoder> makeRs41Decoder();
 
+// The measurements of a PTU packet: 24 bit counts m[0..2] air temperature sensor and its two references, m[3..5] humidity sensor, m[6..8] the
+// humidity sensor's own temperature, m[9..11] pressure; pTemp the pressure sensor's temperature in 0.01 C; cal the 816 calibration bytes.
+// haveHum / havePress: the calibration of that sensor has arrived. altM gives the pressure of sondes that do not measure it (NaN: not known).
+struct Rs41Ptu {
+    bool hasTemp = false, hasHumidity = false, hasPressure = false;
+    double tempC = 0, humidity = 0, pressureHpa = 0;
+};
+Rs41Ptu rs41Ptu(const uint8_t* cal, const uint32_t m[12], int pTemp, bool haveHum, bool havePress, double altM);
+
 // ---- test signal side ----
 // Calibration data (51 subframes of 16 bytes) of a made-up sonde: realistic structure and magnitudes, not a real sonde's numbers.
 struct Rs41Cal {
     uint8_t bytes[kRs41CalFrames * 16] = {};
 };
-Rs41Cal rs41MakeCal(double freqHz, int killTimerS = -1);
-// 24 bit counts of the PTU packet for a temperature (C) and relative humidity (%), inverse of the receiver's formulas
-void rs41PtuCounts(const Rs41Cal& cal, double tempC, double rh, uint32_t meas[12]);
+Rs41Cal rs41MakeCal(double freqHz, int killTimerS = -1, const char* type = "RS41-SG");   // type "RS41-SGP": with a pressure sensor
+// 24 bit counts of the PTU packet for a temperature (C), relative humidity (%), pressure and height, inverse of the receiver's formulas
+void rs41PtuCounts(const Rs41Cal& cal, double tempC, double rh, double pressureHpa, double altM, uint32_t meas[12]);
 // A normal frame (320 bytes, not whitened, with RS parity and block CRCs). `subframe` (0..50) is the calibration subframe it carries.
-std::vector<uint8_t> rs41Frame(const SondeTruth& t, const Rs41Cal& cal, int subframe);
+// fw50dd: the blocks of firmware 0x50DD (0x82 position, date and time, 0x83 satellites) instead of 0x7C, 0x7D and 0x7B.
+std::vector<uint8_t> rs41Frame(const SondeTruth& t, const Rs41Cal& cal, int subframe, bool fw50dd = false);
 // On-air bits (one per byte, 0/1) of a frame: optional preamble, then the whitened bytes LSB first
 std::vector<uint8_t> rs41Symbols(const std::vector<uint8_t>& frame, bool preamble = true);
 

@@ -35,8 +35,8 @@ void saveState() {
     p.flush();
 }
 void loadState(App& a) {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     auto& p = plat::prefs();
     S.cfg.followDial = p.getB("lsFollow", true); S.cfg.autoSf = p.getB("lsAutoSf", true); S.cfg.sf = (int)p.getI("lsSf", 11); S.cfg.autoBw = p.getB("lsAutoBw", false);
     S.cfg.bwKhz = (int)p.getI("lsBw", 125); S.cfg.sync = (int)p.getI("lsSync", -1); S.cfg.track = p.getB("lsTrack", true); S.cfg.dopplerMaxHz = p.getI("lsDopp", 0);
@@ -59,18 +59,18 @@ std::string clock(int64_t t) {
     return b;
 }
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void note() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only. A satellite pass moves the signal by up to +-10 kHz at 436 MHz and +-20 kHz at 868 / 915 MHz, and the shift changes by up to 150 - 300 Hz per second: "
+    ImGui::TextDisabled(tr("Receive only. A satellite pass moves the signal by up to +-10 kHz at 436 MHz and +-20 kHz at 868 / 915 MHz, and the shift changes by up to 150 - 300 Hz per second: "
                         "the channel filter is widened for it and the decoder follows the carrier through each frame, so the pass planner does not retune the radio for this mode. "
                         "The preset list is unverified (see docs/LORA_SATELLITES.md): satellites change frequency and retire, and a frequency of your own can always be typed in. "
-                        "Needs a radio with 1 Msps or more.");
+                        "Needs a radio with 1 Msps or more."));
     ImGui::PopTextWrapPos();
 }
 
@@ -78,9 +78,9 @@ void framesView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see LoRa satellite frames"); return; }
     const dect2::LoraSatTelemetry& t = a.rx.lorasat;
     ImGui::AlignTextToFramePadding();
-    if (t.presetRunning >= 0) ImGui::TextDisabled("preset: %s", dect2::lorasat::presets()[(size_t)t.presetRunning].name); else ImGui::TextDisabled("manual settings");
+    if (t.presetRunning >= 0) ImGui::TextDisabled(tr("preset: %s"), dect2::lorasat::presets()[(size_t)t.presetRunning].name); else ImGui::TextDisabled(tr("manual settings"));
     flowNext(10 * gUi);
-    if (ImGui::Button("Clear")) a.engine.lorasat().clearResults();
+    if (ImGui::Button(tr("Clear"))) a.engine.lorasat().clearResults();
     ImGui::SameLine();
     {
         static std::string note;
@@ -89,7 +89,7 @@ void framesView(App& a) {
             x.add({clock(r.wallTime), r.sat, std::to_string(r.sf), resexp::num(r.bwHz / 1e3, 1), resexp::num(r.cfoStartHz, 0), resexp::num(r.rateHzS, 0),
                    resexp::num(r.snrDb, 1), resexp::num(r.levelDb, 0), !r.hasCrc ? "none" : r.crcOk ? "ok" : "bad", r.hex, r.ascii});
         resexp::saveButton(x, "lorasat_frames", note, "svlsf");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     flowBreak();
     if (!ImGui::BeginTable("##lslog", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y)))
@@ -107,18 +107,18 @@ void framesView(App& a) {
         ImGui::TableNextColumn(); ImGui::Text("%+.0f", r.rateHzS);
         ImGui::TableNextColumn(); ImGui::Text("%.1f", r.snrDb);
         ImGui::TableNextColumn(); ImGui::Text("%.0f", r.levelDb);
-        ImGui::TableNextColumn(); if (!r.hasCrc) ImGui::TextDisabled("none"); else if (r.crcOk) ImGui::TextColored(pal::okGreen(), "ok"); else ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "bad");
+        ImGui::TableNextColumn(); if (!r.hasCrc) ImGui::TextDisabled(tr("none")); else if (r.crcOk) ImGui::TextColored(pal::okGreen(), tr("ok")); else ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), tr("bad"));
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(r.hex.c_str()); ImGui::PopFont();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(r.ascii.c_str()); ImGui::PopFont();
     }
     ImGui::EndTable();
-    if (t.log.empty()) ImGui::TextDisabled("no frames yet");
+    if (t.log.empty()) ImGui::TextDisabled(tr("no frames yet"));
 }
 
 void dopplerView(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver first"); return; }
     const dect2::LoraSatTelemetry& t = a.rx.lorasat;
-    ImGui::TextDisabled("Carrier offset of each good frame against time: the Doppler curve of the pass. The filter allows +-%.1f kHz.", t.dopplerMaxHz / 1e3);
+    ImGui::TextDisabled(tr("Carrier offset of each good frame against time: the Doppler curve of the pass. The filter allows +-%.1f kHz."), t.dopplerMaxHz / 1e3);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float w = std::max(200.f, ImGui::GetContentRegionAvail().x), h = std::max(120.f * gUi, std::min(ImGui::GetContentRegionAvail().y - 4, 260.f * gUi));
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -139,18 +139,18 @@ void dopplerView(App& a) {
     snprintf(b, sizeof b, "+%.0f kHz", lim / 1e3); dl->AddText(ImVec2(p0.x + 3, p0.y + 1), IM_COL32(150, 150, 150, 255), b);
     snprintf(b, sizeof b, "-%.0f kHz", lim / 1e3); dl->AddText(ImVec2(p0.x + 3, p0.y + h - ImGui::GetTextLineHeight() - 1), IM_COL32(150, 150, 150, 255), b);
     ImGui::Dummy(ImVec2(w, h));
-    ImGui::TextDisabled("Dots: carrier at the start of each frame. Short lines: the drift through the frame (Hz per second), drawn for four seconds.");
+    ImGui::TextDisabled(tr("Dots: carrier at the start of each frame. Short lines: the drift through the frame (Hz per second), drawn for four seconds."));
 }
 
 void presetsView(App& a) {
     loadState(a);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Public frequencies and settings of satellites that use LoRa. None of them was checked against a real signal: 'plausible' is from the operator's public descriptions, "
-                        "'uncertain' is from memory of community lists. Click a row to tune the frequency; with 'Follow the dial' on, the receiver then uses the preset's settings.");
+    ImGui::TextDisabled(tr("Public frequencies and settings of satellites that use LoRa. None of them was checked against a real signal: 'plausible' is from the operator's public descriptions, "
+                        "'uncertain' is from memory of community lists. Click a row to tune the frequency; with 'Follow the dial' on, the receiver then uses the preset's settings."));
     ImGui::PopTextWrapPos();
     if (!ImGui::BeginTable("##lspre", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     for (const char* h : {"MHz", "SF", "BW kHz", "Sure?", "Direction"}) ImGui::TableSetupColumn(h);
     ImGui::TableHeadersRow();
     const auto& v = dect2::lorasat::presets();
@@ -161,7 +161,7 @@ void presetsView(App& a) {
         if (ImGui::Selectable(p.name, false, ImGuiSelectableFlags_SpanAllColumns)) { tuneFreq(a, p.mhz); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p.note);
         ImGui::TableNextColumn(); ImGui::Text("%.3f", p.mhz);
-        ImGui::TableNextColumn(); if (p.sf) ImGui::Text("%d", p.sf); else ImGui::TextDisabled("search");
+        ImGui::TableNextColumn(); if (p.sf) ImGui::Text("%d", p.sf); else ImGui::TextDisabled(tr("search"));
         ImGui::TableNextColumn(); ImGui::Text("%.1f", dect2::lorasat::bandwidthHz(p.bwKhz) / 1e3);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::lorasat::confidenceName(p.conf));
         ImGui::TableNextColumn(); ImGui::TextUnformatted(p.uplinkOnly ? "ground to satellite" : "satellite to ground");
@@ -173,10 +173,10 @@ void settings(App& a, bool& retune) {
     (void)retune;
     loadState(a);
     bool ch = false;
-    ch |= ImGui::Checkbox("Follow the dial", &S.cfg.followDial);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the frequency is within 15 kHz of a preset, run that preset's spreading factor, bandwidth and sync word.");
+    ch |= ImGui::Checkbox(tr("Follow the dial"), &S.cfg.followDial);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When the frequency is within 15 kHz of a preset, run that preset's spreading factor, bandwidth and sync word."));
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("SF auto", &S.cfg.autoSf);
+    ch |= ImGui::Checkbox(tr("SF auto"), &S.cfg.autoSf);
     if (!S.cfg.autoSf) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(70 * gUi, ImGui::GetContentRegionAvail().x));
@@ -187,7 +187,7 @@ void settings(App& a, bool& retune) {
         }
     }
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("BW auto", &S.cfg.autoBw);
+    ch |= ImGui::Checkbox(tr("BW auto"), &S.cfg.autoBw);
     if (!S.cfg.autoBw) {
         ImGui::SameLine(0, 5 * gUi);
         ImGui::SetNextItemWidth(std::min(90 * gUi, ImGui::GetContentRegionAvail().x));
@@ -200,32 +200,32 @@ void settings(App& a, bool& retune) {
     }
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Sync"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("Sync")); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(130 * gUi, ImGui::GetContentRegionAvail().x));
     const char* sn = S.cfg.sync < 0 ? "0x12 and 0x34" : S.cfg.sync == 0x12 ? "0x12" : "0x34";
     if (ImGui::BeginCombo("##lssync", sn)) {
-        if (ImGui::Selectable("0x12 and 0x34", S.cfg.sync < 0)) { S.cfg.sync = -1; ch = true; }
+        if (ImGui::Selectable(tr("0x12 and 0x34"), S.cfg.sync < 0)) { S.cfg.sync = -1; ch = true; }
         if (ImGui::Selectable("0x12", S.cfg.sync == 0x12)) { S.cfg.sync = 0x12; ch = true; }
         if (ImGui::Selectable("0x34", S.cfg.sync == 0x34)) { S.cfg.sync = 0x34; ch = true; }
         ImGui::EndCombo();
     }
     flowNext(10 * gUi);
-    ch |= ImGui::Checkbox("Follow the carrier through a frame", &S.cfg.track);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Needed for long frames (SF10 - SF12) while the Doppler shift changes. Off: one measurement per frame, as for a ground link.");
+    ch |= ImGui::Checkbox(tr("Follow the carrier through a frame"), &S.cfg.track);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Needed for long frames (SF10 - SF12) while the Doppler shift changes. Off: one measurement per frame, as for a ground link."));
     flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Doppler +-Hz"); ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));
     int dm = (int)S.cfg.dopplerMaxHz;
     if (ImGui::InputInt("##lsd", &dm, 0, 0)) { S.cfg.dopplerMaxHz = std::max(0, std::min(60000, dm)); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The widest shift the channel filter passes. 0: worked out from the frequency (LEO at 600 km, with some margin).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The widest shift the channel filter passes. 0: worked out from the frequency (LEO at 600 km, with some margin)."));
     flowBreak();
     if (ch) apply(a);
 }
 
 void tuner(App& a, bool& retune) {
     loadState(a);
-    ImGui::TextDisabled("Preset");
+    ImGui::TextDisabled(tr("Preset"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(230 * gUi, ImGui::GetContentRegionAvail().x));
     const int cur = dect2::lorasat::nearest(a.freqMhz, 1.0);
@@ -234,7 +234,7 @@ void tuner(App& a, bool& retune) {
         for (size_t i = 0; i < v.size(); i++) if (ImGui::Selectable(v[i].name, (int)i == cur)) { tuneFreq(a, v[i].mhz); retune = true; }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Public LoRa satellite frequencies (unverified, see the Presets tab). Any frequency of 137 MHz - 1 GHz can be typed in.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Public LoRa satellite frequencies (unverified, see the Presets tab). Any frequency of 137 MHz - 1 GHz can be typed in."));
 }
 
 void tab(App& a) {
@@ -250,7 +250,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::LoraSatTelemetry& t = a.rx.lorasat;
     if (!ImGui::BeginTable("##lsl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
-    ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("Doppler");
+    ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("Doppler"));
     for (size_t i = 0; i < t.log.size() && i < 60; i++) {
         const auto& r = t.log[i];
         ImGui::TableNextRow();
@@ -269,7 +269,7 @@ void receiver(App& a) {
     kvRow(a, "settings", "%s", t.presetRunning >= 0 ? dect2::lorasat::presets()[(size_t)t.presetRunning].name : "manual");
     kvRow(a, "frames", "%llu good, %llu CRC errors, %llu preambles", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, (unsigned long long)t.preambles);
     kvRow(a, "last frame", "SNR %.1f dB, Doppler %+.0f Hz", t.snrDb, t.cfoHz);
-    kvRow(a, "channel filter", "%.0f kHz (Doppler +-%.1f kHz)", t.filterHz / 1e3, t.dopplerMaxHz / 1e3);
+    kvRow(a, N_("channel filter"), "%.0f kHz (Doppler +-%.1f kHz)", t.filterHz / 1e3, t.dopplerMaxHz / 1e3);
     kvRow(a, "input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     ImGui::Spacing();
     note();
@@ -284,7 +284,7 @@ void status(App& a) {
     lamp("Frames", !on ? 0 : a.rx.lorasat.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::loraSatSummary(a.rx.lorasat).c_str()); ImGui::PopFont();
 }
 
@@ -294,13 +294,13 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 }
 
 void synth(App& a, bool& changed) {
-    ImGui::TextDisabled("Test signal");
+    ImGui::TextDisabled(tr("Test signal"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(240 * gUi, ImGui::GetContentRegionAvail().x));
     int& o = a.tune.synth.modeOpt[0];
     if (ImGui::BeginCombo("##lssyn", o == 1 ? "10 minute pass at 868.1 MHz, SF10" : "10 minute pass at 436.8 MHz, SF11")) {
-        if (ImGui::Selectable("10 minute pass at 436.8 MHz, SF11", o == 0)) { o = 0; changed = true; }
-        if (ImGui::Selectable("10 minute pass at 868.1 MHz, SF10", o == 1)) { o = 1; changed = true; }
+        if (ImGui::Selectable(tr("10 minute pass at 436.8 MHz, SF11"), o == 0)) { o = 0; changed = true; }
+        if (ImGui::Selectable(tr("10 minute pass at 868.1 MHz, SF10"), o == 1)) { o = 1; changed = true; }
         ImGui::EndCombo();
     }
 }

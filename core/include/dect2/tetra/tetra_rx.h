@@ -65,6 +65,10 @@ public:
     // The stream whose clear voice reached the sink in the last capture: its carrier (Hz, 0 none) and timeslot (0 none). Any thread.
     double voiceCarrierHz() const;
     int voiceTimeslot() const;
+    // Its talkgroup (GSSI) and the terminal talking (ISSI) from the call's set-up; 0 not known. Only clear voice reaches the sink, so never those of an
+    // encrypted call. Set before the capture's frames go to the sink. Any thread.
+    uint32_t voiceTalkgroup() const;
+    uint32_t voiceIssi() const;
     // Which traffic slot is listened to (tetra_slots.h): Auto (the first clear voice), a slot 1..4, or the slot carrying a talkgroup / ISSI.
     // Encrypted and unknown-state slots stay undecoded whatever is chosen.
     void setVoiceSlot(const SlotSelect& s);

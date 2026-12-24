@@ -87,10 +87,10 @@ int main(int argc, char** argv) {
     const DeviceInfo d = list[0];
     CHECK(d.board == "omnicore" && d.kind == DeviceInfo::Native && d.serial == "FAKE0001" && d.nativeArgs == "FAKE0001");
     CHECK(d.canTransmit && d.txFullDuplex && d.txChannels == 2);
-    CHECK(d.minFreqHz == 70e6 && d.maxFreqHz == 6e9 && d.maxRateHz == 61.44e6 && d.minRateHz > 2.08e6 && d.minRateHz < 2.09e6);
+    CHECK(d.minFreqHz == 70e6 && d.maxFreqHz == 6e9 && d.maxRateHz == 122.88e6 && d.txMaxRateHz == 122.88e6 && d.minRateHz > 2.08e6 && d.minRateHz < 2.09e6);
     CHECK(d.txGainMinDb == -89.75 && d.txGainMaxDb == 0);
     auto has = [&](const char* k) { for (const auto& s : d.settings) if (s.key == k) return true; return false; };
-    CHECK(has("rxbw") && has("txbw") && has("dccorr") && has("iqcorr") && has("gainmode") && has("rxport") && has("ppm"));
+    CHECK(has("rxbw") && has("txbw") && has("iqbits") && has("dccorr") && has("iqcorr") && has("gainmode") && has("rxport") && has("ppm"));
 
     // ---- receive
     auto rx = native::makeOmnicore(d);
@@ -373,6 +373,71 @@ int main(int argc, char** argv) {
         rx->stop();
     }
     fset("usb2", 0);
+
+    // ---- overclock (>61.44..122.88 Msps): rejected without overclock_122m=1 without touching the running stream
+    {
+        TuneSettings oc = t;
+        oc.sampleRate = 80e6;
+        err.clear();
+        CHECK(!rx->retune(oc, err));
+        CHECK(err.find("overclock_122m=1") != std::string::npos && fget("refused") == 0 && fget("rate") == 4e6);
+        CHECK(receive(ring, 100).n > 0);
+    }
+    rx->stop();
+    CHECK(fget("open") == 0);
+
+    // ---- overclock with overclock_122m=1: 56 MHz wideband analog BBF is locked while >61.44 Msps, restored at <=61.44 Msps
+    fset("overclock", 1);
+    {
+        TuneSettings oc;
+        oc.centerHz = 100e6; oc.sampleRate = 80e6; oc.gainDb = 20; oc.basebandFilterHz = 2e6;
+        err.clear();
+        CHECK(rx->start(oc, ring, err));
+        CHECK(fget("rate") == 80e6 && fget("rx_bw") == 56e6);
+        CHECK(err.find("56 MHz") != std::string::npos);
+        OmniCoreStatus st = statusWhen([](const OmniCoreStatus& x) { return x.overclockActive; });
+        CHECK(st.overclockCapable && st.overclockActive && st.analogBwHz == 56000000 && st.usbIqBits == 12);
+        // explicit manual rxbw=18 at 122.88 Msps still holds 56 MHz wideband BBF with a note
+        oc.sampleRate = 122.88e6; oc.radio["rxbw"] = "18";
+        err.clear();
+        CHECK(rx->retune(oc, err));
+        CHECK(fget("rate") == 122.88e6 && fget("rx_bw") == 56e6);
+        CHECK(err.find("56 MHz") != std::string::npos);
+        // full-duplex 1T1R at 122.88 Msps with 8-bit USB IQ
+        oc.radio["iqbits"] = "8";
+        const double beforeRxStreams = fget("rx_streams");
+        err.clear();
+        CHECK(rx->retune(oc, err));
+        CHECK(fget("iq_bits") == 8 && fget("rx_streams") > beforeRxStreams);
+        CHECK(statusWhen([](const OmniCoreStatus& x) { return x.usbIqBits == 8; }).usbIqBits == 8);
+        auto ocTx = native::makeOmnicoreTx(d);
+        TxTune ott;
+        ott.centerHz = 433.92e6; ott.sampleRate = 122.88e6; ott.gainDb = -40; ott.radio["txbw"] = "10";
+        err.clear();
+        CHECK(ocTx->open(ott, err));
+        CHECK(fget("tx_bw") == 56e6 && fget("iq_bits") == 8 && ocTx->sampleRate() == 122.88e6);
+        CHECK(err.find("56 MHz") != std::string::npos);
+        ocTx->close();
+        // dropping back to <=61.44 Msps restores the user's 18 MHz analog bandwidth setting
+        oc.sampleRate = 20e6;
+        err.clear();
+        CHECK(rx->retune(oc, err));
+        CHECK(fget("rate") == 20e6 && fget("rx_bw") == 18e6);
+        CHECK(!statusWhen([](const OmniCoreStatus& x) { return !x.overclockActive; }).overclockActive);
+        // refused 8-bit switch on older firmware keeps the radio cleanly running in 12-bit
+        fset("noiq8", 1);
+        oc.radio["iqbits"] = "12";
+        CHECK(rx->retune(oc, err));
+        CHECK(fget("iq_bits") == 12);
+        oc.radio["iqbits"] = "8";
+        err.clear();
+        CHECK(!rx->retune(oc, err));
+        CHECK(fget("iq_bits") == 12 && receive(ring, 100).n > 0);
+        fset("noiq8", 0);
+        rx->stop();
+        CHECK(fget("open") == 0);
+    }
+    fset("overclock", 0);
 
     // ---- restarts release the radio each time
     for (int k = 0; k < 3; k++) {

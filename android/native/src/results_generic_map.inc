@@ -261,6 +261,7 @@ case 48: {
     cardIf(o, "Channel Name", t.channelName);
     cardIf(o, "Network Name", t.networkName);
     cardIf(o, "Country", t.country);
+    { Table tb({"Id", "Address", "Format", "Language", "Packets"}); int n = 0; for (auto it = t.sounds.rbegin(); it != t.sounds.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.id), cell(e.address), cell(e.format), cell(e.language), cell(e.packets)}); } if (n) addTable(o, "Sounds", tb); }
     break;
 }
 case 49: {

@@ -4,6 +4,7 @@
 // The settings store as one receiver sees it (docs/multi-sdr.md): the keys that belong to a receiver (radio, mode, frequency, gain)
 // get the prefix "rx<N>_" for receiver N >= 2; receiver 1 and every shared key keep today's names, so nothing is lost.
 #include "../platform/platform.h"
+#include "mode_settings.h"
 #include "streamer_keys.h"
 #include <cstring>
 
@@ -27,10 +28,12 @@ struct RxPrefs : Prefs {
     }
     std::string key(const char* k) const { return gPrefRx > 1 && perReceiver(k) ? "rx" + std::to_string(gPrefRx) + "_" + k : std::string(k); }
     bool has(const char* k) override { return !hidden(k) && b().has(key(k).c_str()); }
-    double getD(const char* k, double d) override { return hidden(k) ? d : b().getD(key(k).c_str(), d); }
-    long getI(const char* k, long d) override { return hidden(k) ? d : b().getI(key(k).c_str(), d); }
-    bool getB(const char* k, bool d) override { return hidden(k) ? d : b().getB(key(k).c_str(), d); }
-    std::string getS(const char* k, const std::string& d) override { return hidden(k) ? d : b().getS(key(k).c_str(), d); }
+    // a mode screen that loads its settings: what it reads is written down for the bookmarks (mode_settings.h)
+    static void note(const char* k, char type, double num, const std::string& str = std::string()) { if (modeset::loading()) modeset::registry().note(k, type, num, str); }
+    double getD(const char* k, double d) override { note(k, 'd', d); return hidden(k) ? d : b().getD(key(k).c_str(), d); }
+    long getI(const char* k, long d) override { note(k, 'i', (double)d); return hidden(k) ? d : b().getI(key(k).c_str(), d); }
+    bool getB(const char* k, bool d) override { note(k, 'b', d ? 1 : 0); return hidden(k) ? d : b().getB(key(k).c_str(), d); }
+    std::string getS(const char* k, const std::string& d) override { note(k, 's', 0, d); return hidden(k) ? d : b().getS(key(k).c_str(), d); }
     void setD(const char* k, double v) override { if (hidden(k)) return; b().setD(key(k).c_str(), v); }
     void setI(const char* k, long v) override { if (hidden(k)) return; b().setI(key(k).c_str(), v); }
     void setB(const char* k, bool v) override { if (hidden(k)) return; b().setB(key(k).c_str(), v); }

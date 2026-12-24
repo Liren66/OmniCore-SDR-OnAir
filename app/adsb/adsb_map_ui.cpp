@@ -221,7 +221,7 @@ static void drawJam(ImDrawList* dl, ImVec2 p0, ImVec2 size) {
         dl->AddRectFilled(lo, hi, col[lv]);
         if (mouse.x >= lo.x && mouse.x < hi.x && mouse.y >= lo.y && mouse.y < hi.y && ImGui::IsWindowHovered()) tip = &c;
     }
-    if (tip) ImGui::SetTooltip("%d of %d aircraft reported a poor GPS position in the last hour (%d with a position jump).\nAn indicator, not proof of jamming.", tip->degraded, tip->aircraft, tip->jumps);
+    if (tip) ImGui::SetTooltip(tr("%d of %d aircraft reported a poor GPS position in the last hour (%d with a position jump).\nAn indicator, not proof of jamming."), tip->degraded, tip->aircraft, tip->jumps);
 }
 
 // winds aloft: an arrow downwind from each aircraft, 1 px per kt, a tick per 50 kt
@@ -340,11 +340,11 @@ static void mapCorner(App& a, ImVec2 p0, ImVec2 size, bool wrongRef, double area
     });
     flow.item("antpos", [&] {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
-        if (ImGui::Button("antenna")) { S.map.lat = S.refLat; S.map.lon = S.refLon; S.mapHome = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Centre the map on the antenna");
+        if (ImGui::Button(tr("antenna"))) { S.map.lat = S.refLat; S.map.lon = S.refLon; S.mapHome = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Centre the map on the antenna"));
         ImGui::SameLine(0, 2 * gUi);
-        if (ImGui::Button("position")) ImGui::OpenPopup("##adsbpos");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Set where the antenna is: for ranges, the radar rings and decoding positions locally. You can also right-click the map.");
+        if (ImGui::Button(tr("position"))) ImGui::OpenPopup("##adsbpos");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Set where the antenna is: for ranges, the radar rings and decoding positions locally. You can also right-click the map."));
         ImGui::PopStyleColor();
     });
     flow.item("full", [&] {
@@ -356,14 +356,14 @@ static void mapCorner(App& a, ImVec2 p0, ImVec2 size, bool wrongRef, double area
     if (small) {
         flow.item("more", [&] {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.07f, 0.08f, 0.85f));
-            if (ImGui::Button("options")) ImGui::OpenPopup("##mapopts");
+            if (ImGui::Button(tr("options"))) ImGui::OpenPopup("##mapopts");
             ImGui::PopStyleColor();
         });
         if (ImGui::BeginPopup("##mapopts")) {
             unitsControls();
             displayControls();
-            if (ImGui::Checkbox("winds aloft##popup", &S.winds)) { plat::prefs().setB("adsbWinds", S.winds); plat::prefs().flush(); }
-            if (ImGui::Checkbox("GPS interference##popup", &S.jamLayer)) { plat::prefs().setB("adsbGpsJam", S.jamLayer); plat::prefs().flush(); }
+            if (ImGui::Checkbox(tr("winds aloft##popup"), &S.winds)) { plat::prefs().setB("adsbWinds", S.winds); plat::prefs().flush(); }
+            if (ImGui::Checkbox(tr("GPS interference##popup"), &S.jamLayer)) { plat::prefs().setB("adsbGpsJam", S.jamLayer); plat::prefs().flush(); }
             gPred.load("adsb", true, false); gPred.controls();
             adsbmap::tileControls(nullptr, false);
             ImGui::EndPopup();
@@ -372,12 +372,12 @@ static void mapCorner(App& a, ImVec2 p0, ImVec2 size, bool wrongRef, double area
     if (!small) flow.item("units", [&] { unitsControls(); });
     if (!small) flow.item("display", [&] { displayControls(); });
     if (!small) flow.item("winds", [&] {
-        if (ImGui::Checkbox("winds aloft", &S.winds)) { plat::prefs().setB("adsbWinds", S.winds); plat::prefs().flush(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wind arrows (downwind) at the aircraft, coloured by altitude: derived from Comm-B 5,0 + 6,0 replies, or reported in 4,4.");
+        if (ImGui::Checkbox(tr("winds aloft"), &S.winds)) { plat::prefs().setB("adsbWinds", S.winds); plat::prefs().flush(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Wind arrows (downwind) at the aircraft, coloured by altitude: derived from Comm-B 5,0 + 6,0 replies, or reported in 4,4."));
     });
     if (!small) flow.item("jam", [&] {
-        if (ImGui::Checkbox("GPS interference", &S.jamLayer)) { plat::prefs().setB("adsbGpsJam", S.jamLayer); plat::prefs().flush(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shades 0.5 degree squares by the share of aircraft that reported a poor GPS position (NACp / NIC low, or a position jump) in the last hour; at least 3 aircraft per square. An indicator, not proof of jamming.");
+        if (ImGui::Checkbox(tr("GPS interference"), &S.jamLayer)) { plat::prefs().setB("adsbGpsJam", S.jamLayer); plat::prefs().flush(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Shades 0.5 degree squares by the share of aircraft that reported a poor GPS position (NACp / NIC low, or a position jump) in the last hour; at least 3 aircraft per square. An indicator, not proof of jamming."));
     });
     if (!small) flow.item("pred", [&] { gPred.load("adsb", true, false); gPred.controls(); });
     if (!small) flow.item("tiles", [&] { adsbmap::tileControls(nullptr, false); });
@@ -386,23 +386,23 @@ static void mapCorner(App& a, ImVec2 p0, ImVec2 size, bool wrongRef, double area
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.18f, 0.14f, 0.04f, 0.92f));
         ImGui::BeginChild("##wrongref", ImVec2(std::min(size.x - 16 * gUi, 520 * gUi), 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), "The antenna position (%.2f, %.2f) is %.0f nm from the nearest aircraft: it is probably not set, so ranges are wrong.", S.refLat, S.refLon, nearest);
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1), tr("The antenna position (%.2f, %.2f) is %.0f nm from the nearest aircraft: it is probably not set, so ranges are wrong."), S.refLat, S.refLon, nearest);
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("Use the aircraft's area")) setReference(a, areaLat, areaLon);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts the antenna in the middle of the aircraft received (within about 100 nm). For exact ranges type your position in the Tuner section.");
+        if (ImGui::Button(tr("Use the aircraft's area"))) setReference(a, areaLat, areaLon);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Puts the antenna in the middle of the aircraft received (within about 100 nm). For exact ranges type your position in the Tuner section."));
         ImGui::EndChild();
         ImGui::PopStyleColor();
     }
     if (ImGui::BeginPopup("##adsbpos")) {
-        ImGui::TextDisabled("Antenna position");
+        ImGui::TextDisabled(tr("Antenna position"));
         positionFields(a);
-        ImGui::TextDisabled("or right-click the map to put it there");
+        ImGui::TextDisabled(tr("or right-click the map to put it there"));
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("##adsbmapctx")) {
         ImGui::TextDisabled("%.4f  %.4f", S.ctxLat, S.ctxLon);
-        if (ImGui::MenuItem("Put the antenna here")) { setReference(a, S.ctxLat, S.ctxLon); S.mapHome = true; S.locMsg.clear(); }
-        if (ImGui::MenuItem("Centre the map here")) { S.map.lat = S.ctxLat; S.map.lon = S.ctxLon; S.mapHome = false; }
+        if (ImGui::MenuItem(tr("Put the antenna here"))) { setReference(a, S.ctxLat, S.ctxLon); S.mapHome = true; S.locMsg.clear(); }
+        if (ImGui::MenuItem(tr("Centre the map here"))) { S.map.lat = S.ctxLat; S.map.lon = S.ctxLon; S.mapHome = false; }
         ImGui::EndPopup();
     }
 }

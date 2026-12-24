@@ -130,7 +130,7 @@ void tvPlaybackRow(App& a) {
     flowNext(6 * gUi);
     ImGui::SetNextItemWidth(84 * gUi);
     char cur[24]; snprintf(cur, sizeof cur, "%d MB", pl.bufferMB());
-    if (ImGui::BeginCombo("buffer##tvbuf", cur)) {
+    if (ImGui::BeginCombo(tr("buffer##tvbuf"), cur)) {
         for (int mb : {64, 128, 256, 512, 1024, 2048}) { char l[24]; snprintf(l, sizeof l, "%d MB", mb); if (ImGui::Selectable(l, mb == pl.bufferMB())) { pl.setBufferMB(mb); a.tvBufMb = mb; plat::prefs().setI("tvBufMb", mb); } }
         ImGui::EndCombo();
     }
@@ -170,10 +170,10 @@ void tvRecordRow(App& a) {
     flowNext(6 * gUi);
     ImGui::BeginDisabled(rs.active);
     ImGui::SetNextItemWidth(70 * gUi);
-    if (ImGui::InputInt("min##tvrecmin", &a.tvRecMin, 0, 0)) { a.tvRecMin = std::max(0, std::min(24 * 60, a.tvRecMin)); plat::prefs().setI("tvRecMin", a.tvRecMin); }
+    if (ImGui::InputInt(tr("min##tvrecmin"), &a.tvRecMin, 0, 0)) { a.tvRecMin = std::max(0, std::min(24 * 60, a.tvRecMin)); plat::prefs().setI("tvRecMin", a.tvRecMin); }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Stop the recording after this many minutes (0 = no limit)"));
     flowNext(6 * gUi);
-    if (ImGui::Checkbox("at##tvrecat", &a.tvRecAtOn)) plat::prefs().setB("tvRecAtOn", a.tvRecAtOn);
+    if (ImGui::Checkbox(tr("at##tvrecat"), &a.tvRecAtOn)) plat::prefs().setB("tvRecAtOn", a.tvRecAtOn);
     ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(44 * gUi);
     if (ImGui::InputInt("##tvrech", &a.tvRecAtH, 0, 0)) { a.tvRecAtH = std::max(0, std::min(23, a.tvRecAtH)); plat::prefs().setI("tvRecAtH", a.tvRecAtH); }
@@ -213,7 +213,7 @@ void teletextTab(App& a) {
     }
     ImGui::SetNextItemWidth(80 * gUi);
     int pageIn = a.ttxPage;
-    if (ImGui::InputInt("page", &pageIn, 0, 0) && pageIn != a.ttxPage) goPage(pageIn);
+    if (ImGui::InputInt(tr("page"), &pageIn, 0, 0) && pageIn != a.ttxPage) goPage(pageIn);
     ImGui::SameLine(); if (ImGui::SmallButton("<")) goPage(a.ttxPage - 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Previous page"));
     ImGui::SameLine(); if (ImGui::SmallButton(">")) goPage(a.ttxPage + 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Next page"));
     ImGui::SameLine(); if (ImGui::SmallButton("100")) goPage(100);
@@ -233,7 +233,7 @@ void teletextTab(App& a) {
             std::string l = "available: ";
             int n = 0;
             for (int p : pages) { if (n++ >= 14) { l += "..."; break; } l += std::to_string(p) + " "; }
-            ImGui::TextDisabled("%s", l.c_str());
+            ImGui::TextDisabled("%s", tr(l.c_str()));
         }
     }
     TtxPage pg;
@@ -420,7 +420,7 @@ void playerTab(App& a) {
         for (auto& u : rx.unsupported) { ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.2f, 1), "! %s", u.c_str()); }
         if (a.engine.t2miFound()) {
             char lb[80]; snprintf(lb, sizeof lb, "T2-MI on PID 0x%X", a.engine.t2miPid());
-            ImGui::TextDisabled("%s", lb); ImGui::SameLine();
+            ImGui::TextDisabled("%s", tr(lb)); ImGui::SameLine();
             ImGui::SetNextItemWidth(160 * gUi);
             std::string cur = a.engine.t2miPlp() < 0 ? tr("this stream") : "PLP " + std::to_string(a.engine.t2miPlp());
             if (ImGui::BeginCombo("##t2mi", cur.c_str())) {
@@ -486,7 +486,7 @@ void playerTab(App& a) {
         const char* cur = "Broadcaster's order";
         for (auto& l : kLangs) if (epgLanguageKey(l.code) == epgLanguageKey(a.tvLang)) cur = l.name;
         ImGui::SetNextItemWidth(std::min(150.f * gUi, std::max(70.f * gUi, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("language").x - 12 * gUi)));
-        if (ImGui::BeginCombo("language", cur)) {
+        if (ImGui::BeginCombo(tr("language"), cur)) {
             for (auto& l : kLangs) if (ImGui::Selectable(l.name, epgLanguageKey(l.code) == epgLanguageKey(a.tvLang))) { a.tvLang = l.code; savePrefs(a); }
             ImGui::EndCombo();
         }
@@ -582,6 +582,7 @@ static void multiChannelTable(App& a) {
 void rightPanel(App& a) {
     if (const ModeUi* mu = modeUi(a.family)) if (mu->list) {
         if (!a.engine.running() && a.rx.standard > 0) ImGui::TextDisabled(tr("stopped - showing saved results"));
+        modeset::Scope ms(a.family);
         mu->list(a); return;
     }
     const bool run = a.engine.running();
@@ -595,13 +596,13 @@ void rightPanel(App& a) {
         ImGui::Text("%s%s", hm, ss);
         ImGui::SameLine(0, 6 * gUi);
         ImGui::TextDisabled(tr("UTC"));
-        ImGui::TextDisabled("%s", date);
+        ImGui::TextDisabled("%s", tr(date));
         {   // the parts that do not fit go on the next line (a narrow list)
             const std::string loc = "local " + fmtLocal(now, "%H:%M"), src = a.ts.utcNow ? "(broadcast time)" : "(computer clock)";
             sameLineIf(ImGui::CalcTextSize(loc.c_str()).x, 10 * gUi);
-            ImGui::TextDisabled("%s", loc.c_str());
+            ImGui::TextDisabled("%s", tr(loc.c_str()));
             sameLineIf(ImGui::CalcTextSize(src.c_str()).x, 12 * gUi);
-            ImGui::TextDisabled("%s", src.c_str());
+            ImGui::TextDisabled("%s", tr(src.c_str()));
         }
     }
     ImGui::Spacing();
@@ -736,7 +737,7 @@ void rightPanel(App& a) {
                 snprintf(b, sizeof b, tr("Video: %s (OnAir SDR cannot decode this video) — audio, subtitles and data still work"), fam.c_str());
                 t += b;
             }
-            if (!t.empty()) ImGui::SetTooltip("%s", t.c_str());
+            if (!t.empty()) ImGui::SetTooltip("%s", tr(t.c_str()));
         }
         ImGui::PopID();
     }
@@ -756,8 +757,8 @@ void rightPanel(App& a) {
         else if (ImGui::BeginTable("pkv", 2, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 88 * gUi);
             auto row = [&](Ic ic, const char* k, const char* fmt, auto... args) {
-                ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", k); ImGui::TableNextColumn();
-                char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(b);
+                ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(ic, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled("%s", tr(k)); ImGui::TableNextColumn();
+                char b[120]; snprintf(b, sizeof b, fmt, args...); ImGui::TextUnformatted(tr(b));
             };
             if (ps.hasVideo) row(Ic::Tv, "Video", "%s  %dx%d  %.1f fps  %s", ps.videoCodec.c_str(), ps.width, ps.height, ps.fps, ps.hardware ? "(hardware)" : "(software)");
             if (ps.hasAudio) {
@@ -766,10 +767,10 @@ void rightPanel(App& a) {
                 else row(Ic::Speaker, "Audio", "%s", dl.c_str());
             }
             row(Ic::Clock, "Buffer", "%.0f ms     A/V %+.0f ms", ps.audioBufferMs, ps.avOffsetMs);
-            row(Ic::Camera, "Pictures", "%llu shown / %llu late", (unsigned long long)ps.shown, (unsigned long long)ps.late);
+            row(Ic::Camera, N_("Pictures"), "%llu shown / %llu late", (unsigned long long)ps.shown, (unsigned long long)ps.late);
             row(Ic::Warning, "Errors", "%llu     underruns %d", (unsigned long long)ps.errors, ps.underruns);
             if (ps.repairEvents) row(Ic::Camera, "Repaired", "%llu damaged spans, %llu pictures replaced", (unsigned long long)ps.repairEvents, (unsigned long long)ps.repairedFrames);
-            if (ps.concealEvents) row(Ic::Pulse, "Smoothed", "%llu gaps, %llu pictures generated (%s)", (unsigned long long)ps.concealEvents, (unsigned long long)ps.concealedFrames, ps.concealBackend.c_str());
+            if (ps.concealEvents) row(Ic::Pulse, N_("Smoothed"), "%llu gaps, %llu pictures generated (%s)", (unsigned long long)ps.concealEvents, (unsigned long long)ps.concealedFrames, ps.concealBackend.c_str());
             ImGui::TableNextRow(); ImGui::TableNextColumn(); iconInline(Ic::Pulse, iconDim(), 0.9f); ImGui::SameLine(0, 5 * gUi); ImGui::TextDisabled(tr("Gaps")); ImGui::TableNextColumn();
             { bool on = a.engine.player().conceal(); if (ImGui::Checkbox(tr("smooth picture gaps"), &on)) a.engine.player().setConceal(on);
               if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("When a fade swallows part of the stream or damages the pictures after it, generate the missing pictures\n(Apple ML interpolation) instead of freezing or showing smears. It hides the loss; it cannot bring the data back.\nThe sound is not changed: a dropout stays a clean silence.")); }
@@ -806,7 +807,7 @@ void rightPanel(App& a) {
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Write the raw audio stream of this service (DRA, else MPEG audio) to a file you can play with FFmpeg (see the README)."));
                 }
                 if (!saveErr.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", saveErr.c_str()); ImGui::PopTextWrapPos(); }
-                else if (!savedTo.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", savedTo.c_str()); ImGui::PopTextWrapPos(); }
+                else if (!savedTo.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr(savedTo.c_str())); ImGui::PopTextWrapPos(); }
             }
         }
     }

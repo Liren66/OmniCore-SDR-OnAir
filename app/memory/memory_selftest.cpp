@@ -5,6 +5,7 @@
 // recall is tested through the real App without drawing anything or touching a radio. tests/app/run_memory_recall.cmake runs it from a
 // renamed copy of the program with its own data and settings folders. Prints one line per check; the exit code is the number of failures.
 #include "memory_options.h"
+#include "mode_bookmark.h"
 #include <cmath>
 #include <cstdio>
 
@@ -75,6 +76,47 @@ int memorySelfTest(App& a) {
         check(memoryRecallApp(a, p, true, note) && a.family == 23 && a.pagerNarrow, "pager: mode and option");
         check(a.sub == subIndexOf(pager->subId) && std::fabs(a.freqMhz - 153.35) < 1e-9, "pager: sub-mode and frequency");
         check(memoryCapture(a).subId == (pager->subId ? pager->subId : ""), "capture keeps the sub-mode id");
+    }
+    // a bookmark opens a mode with the mode's own settings (mode_bookmark.h): WEFAX at 60 lines a minute, and back to the first one
+    if (const ModeDef* fax = modeOfFamily(15, "wefax")) {
+        plat::Prefs& p = plat::prefs();
+        const long lpm0 = p.getI("marineLpm", 0);
+        const bool send0 = p.getB("mapSend", false);
+        check(memoryRecallApp(a, mem(*fax, 3853100), true, note) && a.family == 15, "WEFAX: mode");
+        if (const ModeUi* mu = modeUi(15)) { modeset::Scope s(15); mu->tick(a); }
+        dect2::Memory one = memoryCapture(a);
+        check(modeSettingsCount(one.options) > 3 && one.options.count("set.marineLpm") == 1, "WEFAX: the bookmark keeps the mode's settings");
+        dect2::Memory two = one;
+        two.options["set.marineLpm"] = one.options["set.marineLpm"] == "i1" ? "i2" : "i1";
+        two.options["set.mapSend"] = send0 ? "b0" : "b1";   // not a setting of this mode: must not be written
+        check(memoryRecallApp(a, mem(*fm, 100100000), true, note) && a.family == 5, "away to FM");
+        check(memoryRecallApp(a, two, true, note) && a.family == 15, "the second WEFAX bookmark");
+        if (const ModeUi* mu = modeUi(15)) { modeset::Scope s(15); mu->tick(a); }
+        check(memoryCapture(a).options["set.marineLpm"] == two.options["set.marineLpm"], "WEFAX: its setting is set");
+        check(p.getB("mapSend", false) == send0, "a foreign setting in a bookmark is ignored");
+        check(memoryRecallApp(a, one, true, note) && memoryCapture(a).options["set.marineLpm"] == one.options["set.marineLpm"], "WEFAX: the first one again, the mode open already");
+        // a setting whose screen has not loaded yet waits for it, and a second receiver in another mode does not take it away
+        dect2::Memory three = one;
+        three.options["set.selfTestTab"] = "i7";
+        check(memoryRecallApp(a, three, true, note), "WEFAX: a bookmark with a setting of a tab nobody opened");
+        static App other;   // an App is large
+        other.rxId = 2; other.family = 23;
+        modeSettingsFrame(other);
+        static bool tabLoaded = false;
+        { modeset::Scope s(15); modeset::Load once(tabLoaded); p.getI("selfTestTab", 0); }
+        modeSettingsFrame(other); modeSettingsFrame(a);
+        check(p.getI("selfTestTab", 0) == 7 && !tabLoaded, "the tab's setting is there when it opens");
+        p.setI("marineLpm", lpm0);
+    } else check(false, "WEFAX is in the mode list");
+    // the settings the App keeps: TETRA's slot choice
+    if (const ModeDef* tetra = modeOfFamily(46)) {
+        check(memoryRecallApp(a, mem(*tetra, 390000000), true, note) && a.family == 46, "TETRA: mode");
+        const int was = a.tetraSlotNum;
+        a.tetraSlotNum = 3;
+        const dect2::Memory t = memoryCapture(a);
+        a.tetraSlotNum = 1;
+        check(memoryRecallApp(a, t, true, note) && a.tetraSlotNum == 3, "TETRA: the slot of the bookmark");
+        a.tetraSlotNum = was;
     }
     // a mode this build lacks changes nothing
     {

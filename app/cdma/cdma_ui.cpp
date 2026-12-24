@@ -34,11 +34,11 @@ void tab(App& a) {
             ImGui::TableNextColumn();
             if (c.hasMsg) {
                 const double hz = t.bandClass >= 0 ? cdma::cdmaChannelHz(t.bandClass, c.msg.cdmaFreq) : 0;
-                if (hz > 0) ImGui::Text("%s, ch %d (%.3f MHz)", cdma::pratText(c.msg.prat), c.msg.cdmaFreq, hz / 1e6);
-                else ImGui::Text("%s, ch %d", cdma::pratText(c.msg.prat), c.msg.cdmaFreq);
+                if (hz > 0) ImGui::Text(tr("%s, ch %d (%.3f MHz)"), cdma::pratText(c.msg.prat), c.msg.cdmaFreq, hz / 1e6);
+                else ImGui::Text(tr("%s, ch %d"), cdma::pratText(c.msg.prat), c.msg.cdmaFreq);
                 if (c.msg.extCdmaFreq != c.msg.cdmaFreq && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Extended paging channel: ch %d"), c.msg.extCdmaFreq);
             }
-            ImGui::TableNextColumn(); if (c.hasMsg) ImGui::Text("P_REV %d (min %d)", c.msg.pRev, c.msg.minPRev);
+            ImGui::TableNextColumn(); if (c.hasMsg) ImGui::Text(tr("P_REV %d (min %d)"), c.msg.pRev, c.msg.minPRev);
             ImGui::TableNextColumn();
             if (c.hasMsg) {
                 ImGui::TextUnformatted(cdma::sysTimeText(c.msg.sysTime, c.msg.lpSec, c.msg.ltmOff, false).c_str());

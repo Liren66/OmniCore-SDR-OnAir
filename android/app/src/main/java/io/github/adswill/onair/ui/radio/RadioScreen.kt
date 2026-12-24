@@ -73,6 +73,7 @@ import io.github.adswill.onair.model.Demod
 import io.github.adswill.onair.model.RadioOptions
 import io.github.adswill.onair.model.RadioSetting
 import io.github.adswill.onair.model.SourceKind
+import io.github.adswill.onair.netradio.NetRadioType
 import io.github.adswill.onair.model.Telemetry
 import io.github.adswill.onair.ruleBelow
 import io.github.adswill.onair.settings.Converter
@@ -152,7 +153,7 @@ private fun SourceSection(vm: ReceiverViewModel, pickFile: () -> Unit, onAdd: ()
         for (r in ui.networkRadios) devices += Device(r.name.ifBlank { r.host + ":" + r.port }, r == saved) { vm.useNetworkRadio(r) }
         devices += Device(stringResource(R.string.source_file), s.source == SourceKind.IQ_FILE) { vm.chooseSource(SourceKind.IQ_FILE) }
         if (devices.none { it.selected }) {      // unplugged, or an address that was never saved
-            val name = if (s.source.isNetwork) kindName(NetworkRadio(s.source, "", "", 0, if (s.source == SourceKind.NETWORK) "sdrpp" else "")) else stringResource(R.string.source_usb)
+            val name = if (s.source.isNetwork) kindName(NetworkRadio(s.source, "", "", 0, selectedNetKey(s))) else stringResource(R.string.source_usb)
             devices.add(0, Device(name, true) { usb?.refresh() })
         }
         devices += Device(stringResource(R.string.add_network_radio), false) { onAdd() }
@@ -360,16 +361,28 @@ private fun DisplaySection(vm: ReceiverViewModel) {
 private fun isSelected(r: NetworkRadio, s: Settings): Boolean {
     if (s.source != r.kind) return false
     if (r.kind != SourceKind.NETWORK) return endpointOf(s.source, s.rtlHost, s.rtlPort, s.spyHost, s.spyPort) == (r.host to r.port)
-    val list = io.github.adswill.onair.netradio.NetworkRadioList.decode(s.netRadios)
-    val cur = list.getOrNull(s.netSelected) ?: list.firstOrNull() ?: return false
+    val cur = selectedNetRadio(s) ?: return false
     return cur.type.key == r.netKey && cur.host == r.host && cur.portOrDefault == r.port
 }
+
+/** The radio of the core's network list in use, null when the list is empty. */
+private fun selectedNetRadio(s: Settings): io.github.adswill.onair.netradio.NetworkRadio? {
+    val list = io.github.adswill.onair.netradio.NetworkRadioList.decode(s.netRadios)
+    return list.getOrNull(s.netSelected) ?: list.firstOrNull()
+}
+
+/** [NetworkRadio.netKey] of the source in use ("" for rtl_tcp and SpyServer). */
+private fun selectedNetKey(s: Settings): String = if (s.source == SourceKind.NETWORK) selectedNetRadio(s)?.type?.key.orEmpty() else ""
 
 private fun endpointOf(kind: SourceKind, rh: String, rp: Int, sh: String, sp: Int): Pair<String, Int> =
     if (kind == SourceKind.SPYSERVER) sh to sp else rh to rp
 
 @Composable
-private fun kindName(r: NetworkRadio): String = stringResource(when { r.kind == SourceKind.NETWORK -> R.string.source_sdrpp; r.kind == SourceKind.SPYSERVER -> R.string.source_spy; else -> R.string.source_rtltcp })
+private fun kindName(r: NetworkRadio): String = typeName(NetworkRadio.typeOf(r.kind, r.netKey) ?: NetRadioType.SDRPP)
+
+/** The name of a network radio type; only "SDR++ server" has a translation, the others are product names. */
+@Composable
+private fun typeName(t: NetRadioType): String = if (t == NetRadioType.SDRPP) stringResource(R.string.source_sdrpp) else t.label
 
 /** One selectable source: icon, name, a line of detail; the whole row is the target (radio-button semantics). */
 @Composable
@@ -445,7 +458,7 @@ private fun SettingRow(vm: ReceiverViewModel, kind: SourceKind, radio: RadioOpti
 fun AddNetworkRadioDialog(discoveryOn: Boolean, onDiscovery: (Boolean) -> Unit, onDismiss: () -> Unit, onAdd: (NetworkRadio) -> Unit) {
     val p = LocalPalette.current
     var kind by remember { mutableStateOf(SourceKind.RTL_TCP) }
-    var netKey by remember { mutableStateOf("") }   // "sdrpp" for an SDR++ server (kind NETWORK), else ""
+    var netKey by remember { mutableStateOf("") }   // the core's type key (kind NETWORK: "hl2", "sdrpp", ...), else ""
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("1234") }
@@ -457,13 +470,19 @@ fun AddNetworkRadioDialog(discoveryOn: Boolean, onDiscovery: (Boolean) -> Unit, 
         title = { Text(stringResource(R.string.add_network_radio)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                val kinds = listOf(SourceKind.RTL_TCP, SourceKind.SPYSERVER, SourceKind.NETWORK)
-                Dropdown(kinds.map { kindName(NetworkRadio(it, "", "", 0, if (it == SourceKind.NETWORK) "sdrpp" else "")) }, kinds.indexOf(kind), {
-                    kind = kinds[it]
-                    netKey = if (kind == SourceKind.NETWORK) "sdrpp" else ""
-                    if (port == "1234" || port == "5555" || port == "5259") port = when (kind) { SourceKind.SPYSERVER -> "5555"; SourceKind.NETWORK -> "5259"; else -> "1234" }
+                val types = NetworkRadio.dialogTypes
+                val type = NetworkRadio.typeOf(kind, netKey) ?: NetRadioType.RTL_TCP
+                Dropdown(types.map { typeName(it) }, types.indexOf(type), {
+                    val (k, key) = NetworkRadio.kindOf(types[it])
+                    if (port.isEmpty() || port == type.defaultPort.toString()) port = types[it].defaultPort.toString()   // a port the user typed stays
+                    kind = k; netKey = key
                 }, label = stringResource(R.string.network_kind))
-                if (kind == SourceKind.NETWORK) Label(stringResource(R.string.sdrpp_hint), color = p.muted)
+                when (type) {
+                    NetRadioType.SDRPP -> Label(stringResource(R.string.sdrpp_hint), color = p.muted)
+                    NetRadioType.HERMES_LITE2 -> Label(stringResource(R.string.hl2_hint), color = p.muted)
+                    NetRadioType.TCI -> Label(stringResource(R.string.tci_hint), color = p.muted)
+                    else -> {}
+                }
                 Spacer(Modifier.height(6.dp))
                 TextBox(name, { name = it }, label = stringResource(R.string.network_name), placeholder = stringResource(R.string.network_name_hint))
                 Spacer(Modifier.height(6.dp))

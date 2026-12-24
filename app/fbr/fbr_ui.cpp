@@ -28,18 +28,18 @@ struct State {
 State S;
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     S.invert = plat::prefs().getI("fbrInvert", 0) != 0;
 }
 
 bool live(const App& a) { return a.rx.standard == 871; }   // the engine reports its standard code minus one
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void receiveNote() {
@@ -131,7 +131,7 @@ void channelsView(App& a) {
             x.add({std::to_string(c), classText(ch.cls), resexp::num(ch.activity * 100, 0), resexp::num(ch.ones * 100, 0), ch.hex});
         }
         resexp::saveButton(x, "fbr_channels", note, "svfbr");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     if (t.framed) {
         ImGui::Spacing();
@@ -146,7 +146,7 @@ void messagesView(App& a) {
     ImGui::TextDisabled("%s", tr("Log"));
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0);
     if (t.log.empty()) ImGui::TextDisabled("-");
-    for (const std::string& l : t.log) ImGui::TextUnformatted(l.c_str());
+    for (const std::string& l : t.log) ImGui::TextUnformatted(tr(l.c_str()));
     ImGui::PopTextWrapPos(); ImGui::PopFont();
     ImGui::Spacing();
     ImGui::TextDisabled("%s", tr("Frames as 16 bit words (hex, channel 0 is the top bit, newest last)"));

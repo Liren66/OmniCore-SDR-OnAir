@@ -91,7 +91,7 @@ void supportButton() {
         ImGui::TextUnformatted(tr("Support OnAir SDR on Ko-fi"));
         ImGui::Separator();
         ImGui::TextDisabled("%s", tr("Thank you to our supporters:"));
-        for (const char* n : kSupporters) ImGui::TextUnformatted(n);
+        for (const char* n : kSupporters) ImGui::TextUnformatted(tr(n));
         ImGui::EndTooltip();
     }
 }

@@ -108,7 +108,7 @@ void form() {
     ImGui::Checkbox(tr("Webhook"), &gDraft.actWebhook);
     if (gDraft.actWebhook) textField(tr("Webhook URL"), gDraft.webhookUrl);
     ImGui::InputInt(tr("Cooldown (s)"), &gCooldown);
-    if (!gErr.empty()) ImGui::TextUnformatted(gErr.c_str());
+    if (!gErr.empty()) ImGui::TextUnformatted(tr(gErr.c_str()));
     if (ImGui::Button(tr("Save"))) saveDraft();
     ImGui::SameLine();
     if (ImGui::Button(tr("Cancel"))) gOpen = false;

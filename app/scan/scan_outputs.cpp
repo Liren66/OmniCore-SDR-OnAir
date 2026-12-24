@@ -15,7 +15,7 @@ static void scanTabMode(App& a);
 void scanTab(App& a) { scanDbHost(a, scanTabMode); }
 
 static void scanTabMode(App& a) {
-    if (const ModeUi* mu = modeUi(a.family)) { if (mu->scan) mu->scan(a); else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Scanning is not available for this mode yet. Tune with the frequency field."); ImGui::PopTextWrapPos(); } return; }
+    if (const ModeUi* mu = modeUi(a.family)) { if (mu->scan) mu->scan(a); else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Scanning is not available for this mode yet. Tune with the frequency field.")); ImGui::PopTextWrapPos(); } return; }
     if (a.dabMode) { dabScanTab(a); return; }
     if (a.fmMode) { fmScanTab(a); return; }
     scanTabCommon(a);
@@ -32,7 +32,7 @@ void scanTabCommon(App& a) {
     // its other antenna sockets)
     if (a.devices[a.devIdx].isRadio()) hw = a.devIdx;
     else for (int i = 0; i < (int)a.devices.size(); i++) if (a.devices[i].isRadio()) { hw = i; break; }
-    if (hw < 0) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Scanning needs a radio (HackRF, Airspy, SDRplay, ...)."); ImGui::PopTextWrapPos(); } return; }
+    if (hw < 0) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Scanning needs a radio (HackRF, Airspy, SDRplay, ...).")); ImGui::PopTextWrapPos(); } return; }
     static std::string scanErr;
     ImGui::BeginDisabled(pr.running);
     // The ranges come from the band plan (Scan tab > Band plan: a country, or the user's own file); "None" keeps the lists below.
@@ -79,7 +79,7 @@ void scanTabCommon(App& a) {
     auto field = [&](const char* label, const char* id, double* v, float w, const char* fmt) {
         flowNext();
         ImGui::BeginGroup();
-        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(label); ImGui::SameLine(0, 4 * gUi);
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(tr(label)); ImGui::SameLine(0, 4 * gUi);
         ImGui::SetNextItemWidth(w * gUi); ImGui::InputDouble(id, v, 0, 0, fmt);
         ImGui::EndGroup();
     };
@@ -90,17 +90,17 @@ void scanTabCommon(App& a) {
     field("bw", "##bw", &a.scanCfg.bwMhz, 60, "%.0f");
     ImGui::EndDisabled();
     ImGui::BeginDisabled(a.atscMode || dtmb);   // the 6 MHz modes and DTMB have a fixed width
-    flowNext(); ImGui::Checkbox("detect bandwidth", &a.scanCfg.autoBandwidth);
+    flowNext(); ImGui::Checkbox(tr("detect bandwidth"), &a.scanCfg.autoBandwidth);
     flowEnd();
     ImGui::EndDisabled();
-    ImGui::Checkbox("read service names (slower, ~9 s per mux)", &a.scanCfg.identifyServices);
-    ImGui::Checkbox("optimise the gain on every signal found (up to ~12 s each)", &a.scanCfg.autoGain);
+    ImGui::Checkbox(tr("read service names (slower, ~9 s per mux)"), &a.scanCfg.identifyServices);
+    ImGui::Checkbox(tr("optimise the gain on every signal found (up to ~12 s each)"), &a.scanCfg.autoGain);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Auto gain's \"Optimise once\" on each occupied channel before it is decoded: the gain with the best MER that does not overload.\n"
                                                         "The next channel starts from it. The amp and the antenna power stay as you set them.");
     ImGui::EndDisabled();
     if (a.scanCfg.stepMHz < 1) a.scanCfg.stepMHz = 1;
     if (!pr.running) {
-        if (ImGui::Button("  Start scan  ")) {
+        if (ImGui::Button(tr("  Start scan  "))) {
             a.scanCfg.tune = a.tune;
             a.scanCfg.atsc = a.atscMode && !a.isdbtMode && !a.atsc3Mode;
             a.scanCfg.atsc3 = a.atsc3Mode;
@@ -120,10 +120,10 @@ void scanTabCommon(App& a) {
             }
         }
         ImGui::SameLine();
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s  (uses the gains from the toolbar; stops the receiver while scanning)", pr.phase.c_str()); ImGui::PopTextWrapPos(); }
-        if (!scanErr.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.3f, 1), "Cannot scan: %s", scanErr.c_str());
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%s  (uses the gains from the toolbar; stops the receiver while scanning)"), pr.phase.c_str()); ImGui::PopTextWrapPos(); }
+        if (!scanErr.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.3f, 1), tr("Cannot scan: %s"), scanErr.c_str());
     } else {
-        if (ImGui::Button("  Stop scan  ")) a.scanner.stop();
+        if (ImGui::Button(tr("  Stop scan  "))) a.scanner.stop();
         ImGui::SameLine();
         ImGui::ProgressBar(pr.total ? (float)pr.index / pr.total : 0, ImVec2(260 * gUi, 0));
         ImGui::SameLine();
@@ -141,7 +141,7 @@ void scanTabCommon(App& a) {
                    r.t2 && (r.snrDb != 0 || r.standard != "ATSC 3.0") ? resexp::num(r.snrDb, 1) : "", r.plpInfo, sv});
         }
         resexp::saveButton(t, "tv", note, "svtv");
-        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", note.c_str()); }
+        if (!note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(note.c_str())); }
     }
     ImGui::Separator();
     // the scan list keeps every transponder scanned (one row each, headed by its frequency); the live service list shows only the tuned one
@@ -157,12 +157,12 @@ void scanTabCommon(App& a) {
     if (ImGui::BeginTable("scan", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupScrollFreeze(1, 1);
         ImGui::TableSetupColumn(tr(satScan ? "Transponder MHz" : "Channel MHz"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-        ImGui::TableSetupColumn("level", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableSetupColumn("result", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
-        ImGui::TableSetupColumn("mode", ImGuiTableColumnFlags_WidthFixed, 240 * gUi);
+        ImGui::TableSetupColumn(tr("level"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
+        ImGui::TableSetupColumn(tr("result"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
+        ImGui::TableSetupColumn(tr("mode"), ImGuiTableColumnFlags_WidthFixed, 240 * gUi);
         ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
         ImGui::TableSetupColumn("PLP", ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
-        ImGui::TableSetupColumn("services", ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
+        ImGui::TableSetupColumn(tr("services"), ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < res.size(); i++) {
             auto& r = res[i];
@@ -179,10 +179,10 @@ void scanTabCommon(App& a) {
                 a.engine.start(a.devices[hw], a.tune, a.file);
                 a.devIdx = hw; a.smooth.clear(); a.peak.clear(); a.lastSeq = 0; savePrefs(a);
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to tune the receiver to this channel");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Click to tune the receiver to this channel"));
             ImGui::TableNextColumn(); ImGui::Text("%.1f dBFS", r.levelDbfs);
             ImGui::TableNextColumn();
-            if (r.t2) ImGui::TextColored(ImVec4(0.4f, 1, 0.5f, 1), "%s", r.standard.c_str()); else ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "too weak");
+            if (r.t2) ImGui::TextColored(ImVec4(0.4f, 1, 0.5f, 1), "%s", r.standard.c_str()); else ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), tr("too weak"));
             ImGui::TableNextColumn(); ImGui::TextUnformatted(r.mode.c_str());
             ImGui::TableNextColumn(); if (r.t2) { if (r.snrDb != 0 || r.standard != "ATSC 3.0") ImGui::Text("%.1f dB", r.snrDb); else ImGui::TextDisabled("-"); }   // the ATSC 3.0 receiver reports no SNR
             ImGui::TableNextColumn(); ImGui::TextUnformatted(r.plpInfo.c_str());
@@ -191,7 +191,7 @@ void scanTabCommon(App& a) {
             for (auto& x : r.services) { if (!sv.empty()) sv += ",  "; sv += x; }
             if (sv.empty() && !r.t2) sv = r.note;
             if (!r.unsupported.empty()) sv = (sv.empty() ? "" : sv + "  ") + "! " + r.unsupported[0];
-            ImGui::TextWrapped("%s", sv.c_str());
+            ImGui::TextWrapped("%s", tr(sv.c_str()));
         }
         ImGui::EndTable();
     }
@@ -226,7 +226,7 @@ void outputsTab(App& a) {
         if (hs.httpOpen) ImGui::TextDisabled(tr("HTTP server on port %d, %d viewer(s)"), hs.httpPortInUse, hs.httpClients);
     }
     ImGui::Spacing();
-    ImGui::TextColored(pal::heading(), "What to send");
+    ImGui::TextColored(pal::heading(), tr("What to send"));
     {
         // Two programmes often share a name and a type (two "W8RZ-DT (TV)" rows). The visible text can match; the id after ## cannot, or ImGui reports a conflicting ID.
         auto face = [](const TsService& sv) {
@@ -241,8 +241,8 @@ void outputsTab(App& a) {
         std::string cur = "Whole multiplex";
         for (auto& sv : a.ts.services) if (sv.id == a.selService) cur = labelOf(sv);
         ImGui::SetNextItemWidth(std::min(320 * gUi, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("service").x - ImGui::GetStyle().ItemInnerSpacing.x));
-        if (ImGui::BeginCombo("service", cur.c_str())) {
-            if (ImGui::Selectable("Whole multiplex", a.selService < 0)) { a.selService = -1; ch = true; }
+        if (ImGui::BeginCombo(tr("service"), cur.c_str())) {
+            if (ImGui::Selectable(tr("Whole multiplex"), a.selService < 0)) { a.selService = -1; ch = true; }
             for (auto& sv : a.ts.services) {
                 const std::string n = labelOf(sv) + "##svc" + std::to_string(sv.id);
                 if (ImGui::Selectable(n.c_str(), sv.id == a.selService)) { a.selService = sv.id; ch = true; }
@@ -251,33 +251,33 @@ void outputsTab(App& a) {
         }
     }
     // the rows of this tab wrap in a narrow window (flowNext() between their parts)
-    if (ImGui::Checkbox("remove null packets", &a.out.dropNull)) ch = true;
-    flowNext(); ImGui::TextDisabled("(a single service is always rewritten with its own PAT)"); flowEnd();
+    if (ImGui::Checkbox(tr("remove null packets"), &a.out.dropNull)) ch = true;
+    flowNext(); ImGui::TextDisabled(tr("(a single service is always rewritten with its own PAT)")); flowEnd();
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", tr("File (.ts)"));
     ImGui::SetNextItemWidth(std::min(520 * gUi, ImGui::GetContentRegionAvail().x));
     ImGui::InputText("##fp", a.filePath, sizeof a.filePath);
     flowNext();
-    if (ImGui::Button("Choose...")) { auto p = saveFileDialog("recording.ts"); if (!p.empty()) snprintf(a.filePath, sizeof a.filePath, "%s", p.c_str()); }
+    if (ImGui::Button(tr("Choose..."))) { auto p = saveFileDialog("recording.ts"); if (!p.empty()) snprintf(a.filePath, sizeof a.filePath, "%s", p.c_str()); }
     flowNext();
-    if (ImGui::Checkbox("record", &a.out.file)) ch = true;
+    if (ImGui::Checkbox(tr("record"), &a.out.file)) ch = true;
     flowEnd();
     ImGui::Spacing();
     const bool advNet = ImGui::TreeNode(trw("Advanced network output (address, port, TTL, RTP, HTTP server, multicast adapter)"));
     if (advNet) {
     ImGui::TextColored(pal::heading(), "UDP");
     ImGui::SetNextItemWidth(200 * gUi);
-    if (ImGui::InputText("address", a.udpHost, sizeof a.udpHost)) {}
+    if (ImGui::InputText(tr("address"), a.udpHost, sizeof a.udpHost)) {}
     flowNext(); ImGui::SetNextItemWidth(90 * gUi);
-    ImGui::InputInt("port", &a.out.port, 0, 0);
+    ImGui::InputInt(tr("port"), &a.out.port, 0, 0);
     flowNext(); ImGui::SetNextItemWidth(70 * gUi);
     ImGui::InputInt("TTL", &a.out.ttl, 0, 0);
     flowNext();
     ImGui::Checkbox("RTP", &a.out.rtp);
     flowNext();
-    if (ImGui::Checkbox("stream", &a.out.udp)) ch = true;
+    if (ImGui::Checkbox(tr("stream"), &a.out.udp)) ch = true;
     flowEnd();
-    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Unicast or multicast (e.g. 239.1.1.1). Datagrams carry 7 packets and are paced evenly. Play with: ffplay udp://@:%d", a.out.port); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Unicast or multicast (e.g. 239.1.1.1). Datagrams carry 7 packets and are paced evenly. Play with: ffplay udp://@:%d"), a.out.port); ImGui::PopTextWrapPos(); }
     ImGui::TextColored(pal::heading(), "%s", tr("HTTP server (.ts)"));
     ImGui::SetNextItemWidth(90 * gUi);
     ImGui::InputInt(tr("port##http"), &a.out.httpPort, 0, 0);
@@ -295,25 +295,25 @@ void outputsTab(App& a) {
     ImGui::Spacing();
     OutputStats os = a.engine.outputStats();
     ImGui::PushFont(a.mono, 0);
-    if (os.fileOpen) { ImGui::PushTextWrapPos(0); ImGui::Text("recording: %llu packets, %.1f MB", (unsigned long long)os.filePackets, os.fileBytes / 1e6); ImGui::PopTextWrapPos(); }
-    else ImGui::TextDisabled("recording: off");
-    if (os.udpOpen) { ImGui::PushTextWrapPos(0); ImGui::Text("streaming: %llu datagrams, queue %.0f ms, dropped %llu, send errors %llu, catch-ups %llu", (unsigned long long)os.udpDatagrams, os.udpQueueMs, (unsigned long long)os.udpDropped, (unsigned long long)os.udpSendErrors, (unsigned long long)os.udpCatchUps); ImGui::PopTextWrapPos(); }
-    else ImGui::TextDisabled("streaming: off");
+    if (os.fileOpen) { ImGui::PushTextWrapPos(0); ImGui::Text(tr("recording: %llu packets, %.1f MB"), (unsigned long long)os.filePackets, os.fileBytes / 1e6); ImGui::PopTextWrapPos(); }
+    else ImGui::TextDisabled(tr("recording: off"));
+    if (os.udpOpen) { ImGui::PushTextWrapPos(0); ImGui::Text(tr("streaming: %llu datagrams, queue %.0f ms, dropped %llu, send errors %llu, catch-ups %llu"), (unsigned long long)os.udpDatagrams, os.udpQueueMs, (unsigned long long)os.udpDropped, (unsigned long long)os.udpSendErrors, (unsigned long long)os.udpCatchUps); ImGui::PopTextWrapPos(); }
+    else ImGui::TextDisabled(tr("streaming: off"));
     ImGui::PopFont();
     if (!os.error.empty()) ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.3f, 1), "%s", os.error.c_str());
     ImGui::Spacing();
-    ImGui::TextColored(pal::heading(), "Network tuner");
+    ImGui::TextColored(pal::heading(), tr("Network tuner"));
     {
         const NetTunerStats ns = a.net.stats();
         bool apply = false;
         ImGui::BeginDisabled(ns.running);
-        ImGui::SetNextItemWidth(90 * gUi); ImGui::InputInt("port##net", &a.netPort, 0, 0);
-        flowNext(); ImGui::Checkbox("share on the network", &a.netLan);
-        flowNext(); ImGui::SetNextItemWidth(130 * gUi); ImGui::InputText("key (optional)", a.netKey, sizeof a.netKey);
+        ImGui::SetNextItemWidth(90 * gUi); ImGui::InputInt(tr("port##net"), &a.netPort, 0, 0);
+        flowNext(); ImGui::Checkbox(tr("share on the network"), &a.netLan);
+        flowNext(); ImGui::SetNextItemWidth(130 * gUi); ImGui::InputText(tr("key (optional)"), a.netKey, sizeof a.netKey);
         ImGui::EndDisabled();
         flowNext();
         bool on = ns.running;
-        if (ImGui::Checkbox("serve", &on)) apply = true;
+        if (ImGui::Checkbox(tr("serve"), &on)) apply = true;
         flowEnd();
         if (apply) {
             if (on) {
@@ -328,23 +328,23 @@ void outputsTab(App& a) {
             ImGui::PushFont(a.mono, 0);
             const std::string k = a.netKey[0] ? std::string("?key=") + a.netKey : "";
             for (const auto& ad : a.net.addresses()) { ImGui::PushTextWrapPos(0); ImGui::Text("http://%s:%d/lineup.m3u%s", ad.c_str(), ns2.port, k.c_str()); ImGui::PopTextWrapPos(); }
-            { ImGui::PushTextWrapPos(0); ImGui::Text("viewers: %d   sent: %.1f MB", ns2.clients, ns2.bytesSent / 1e6); ImGui::PopTextWrapPos(); }
+            { ImGui::PushTextWrapPos(0); ImGui::Text(tr("viewers: %d   sent: %.1f MB"), ns2.clients, ns2.bytesSent / 1e6); ImGui::PopTextWrapPos(); }
             ImGui::PopFont();
         }
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Open the playlist in VLC or any IPTV app; /guide.xml has the programme guide. Plex and Jellyfin: add an HDHomeRun at that address."); ImGui::PopTextWrapPos(); }
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Without a key, anyone on your network can watch while \"share on the network\" is on."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Open the playlist in VLC or any IPTV app; /guide.xml has the programme guide. Plex and Jellyfin: add an HDHomeRun at that address.")); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Without a key, anyone on your network can watch while \"share on the network\" is on.")); ImGui::PopTextWrapPos(); }
     }
     if (airplay::available() && !dect2::netgate::active()) {   // incognito: no casting (castPanel says so)
         ImGui::Spacing();
-        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), "Cast to a TV (AirPlay)"); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::heading(), tr("Cast to a TV (AirPlay)")); ImGui::PopTextWrapPos(); }
         const int sid = a.engine.player().selected();
         const airplay::State st = airplay::state();
         ImGui::BeginDisabled(sid < 0 || st == airplay::State::Choosing);
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::Button("Cast the playing service...");
+        const bool pressed = ImGui::Button(tr("Cast the playing service..."));
         const ImVec2 sz = ImGui::GetItemRectSize();
         ImGui::EndDisabled();
-        if (sid < 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play a service first (click it in the list).");
+        if (sid < 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("Play a service first (click it in the list)."));
         if (pressed) {
             // an Apple TV fetches the stream from this computer: the network tuner must be reachable from the network, with a key
             NetTunerStats ns = a.net.stats();
@@ -365,10 +365,10 @@ void outputsTab(App& a) {
             } else a.engine.log("casting: the network tuner is not reachable from the network");
         }
         ImGui::SameLine();
-        if (st == airplay::State::Casting) { ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1), "casting"); ImGui::SameLine(); if (ImGui::SmallButton("stop casting")) airplay::stop(); }
-        else if (st == airplay::State::Choosing) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("choose a device in the list..."); ImGui::PopTextWrapPos(); }
+        if (st == airplay::State::Casting) { ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1), tr("casting")); ImGui::SameLine(); if (ImGui::SmallButton(tr("stop casting"))) airplay::stop(); }
+        else if (st == airplay::State::Choosing) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("choose a device in the list...")); ImGui::PopTextWrapPos(); }
         else if (st == airplay::State::Failed) ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.3f, 1), "%s", airplay::message().c_str());
-        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Starting takes several seconds. The picture is H.264 or HEVC as broadcast; the sound is converted to AAC. OnAir SDR plays on as usual: mute it here if you do not want it twice."); ImGui::PopTextWrapPos(); }
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Starting takes several seconds. The picture is H.264 or HEVC as broadcast; the sound is converted to AAC. OnAir SDR plays on as usual: mute it here if you do not want it twice.")); ImGui::PopTextWrapPos(); }
     }
     castPanel(a);
 }

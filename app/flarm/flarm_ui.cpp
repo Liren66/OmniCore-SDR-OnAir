@@ -80,8 +80,8 @@ void outlandView() {
 }
 
 void loadState() {
-    if (S.loaded) return;
-    S.loaded = true;
+    modeset::Load once(S.loaded);
+    if (!once) return;
     plat::Prefs& d = plat::prefs();
     if (d.has("adsbLat") && d.has("adsbLon")) { S.lat = d.getD("adsbLat", S.lat); S.lon = d.getD("adsbLon", S.lon); S.haveRef = true; }
     S.map.zoom = (int)d.getI("flarmZoom", 10);
@@ -93,10 +93,10 @@ void loadState() {
 }
 
 void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", k); kvColumn(130 * gUi);
+    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
     char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(b); ImGui::PopTextWrapPos(); ImGui::PopFont();
+    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
+    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string idText(uint32_t i) { char b[12]; snprintf(b, sizeof b, "%06X", i & 0xFFFFFF); return b; }
@@ -124,7 +124,7 @@ void setPosition(App& a, double lat, double lon) {
 }
 
 void positionControls(App& a) {
-    ImGui::TextDisabled("receiver position");
+    ImGui::TextDisabled(tr("receiver position"));
     ImGui::SameLine(0, 5 * gUi);
     ImGui::SetNextItemWidth(std::min(200 * gUi, ImGui::GetContentRegionAvail().x));
     const bool enter = ImGui::InputText("##flpos", S.posText, sizeof S.posText, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -135,15 +135,15 @@ void positionControls(App& a) {
         else if (fromMaidenhead(S.posText, la, lo)) { setPosition(a, la, lo); S.msg = "position set from the locator"; }
         else S.msg = "not a position: try 54.687, 25.280 or a locator such as KO24";
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where your antenna is (decimal degrees, degrees minutes seconds, or a Maidenhead locator). FLARM sends only the low bits of a position;\n"
-                                                  "the receiver completes them around this point (within about 300 km). The same setting as the ADS-B screen's.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Where your antenna is (decimal degrees, degrees minutes seconds, or a Maidenhead locator). FLARM sends only the low bits of a position;\n"
+                                                  "the receiver completes them around this point (within about 300 km). The same setting as the ADS-B screen's."));
     if (!S.msg.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", S.msg.c_str()); }
 }
 
 void privacyNote() {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Receive only, as the Open Glider Network does. Positions are what the aircraft broadcast openly. The no-track and stealth flags are respected: "
-                        "such aircraft are never listed, mapped, saved or sent anywhere, only counted. The newer FLARM protocol cannot be decoded and is only counted.");
+    ImGui::TextDisabled(tr("Receive only, as the Open Glider Network does. Positions are what the aircraft broadcast openly. The no-track and stealth flags are respected: "
+                        "such aircraft are never listed, mapped, saved or sent anywhere, only counted. The newer FLARM protocol cannot be decoded and is only counted."));
     ImGui::PopTextWrapPos();
 }
 
@@ -184,9 +184,9 @@ void tableView(App& a, const dect2::FlarmTelemetry& t) {
     if (ImGui::BeginTable("##flt", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV,
                           ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Altitude");
-        ImGui::TableSetupColumn("Speed"); ImGui::TableSetupColumn("Track"); ImGui::TableSetupColumn("Climb"); ImGui::TableSetupColumn("Level");
-        ImGui::TableSetupColumn("Heard"); ImGui::TableSetupColumn("Distance"); ImGui::TableSetupColumn("Packets");
+        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Altitude"));
+        ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Climb")); ImGui::TableSetupColumn(tr("Level"));
+        ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Packets"));
         ImGui::TableHeadersRow();
         for (const auto& ac : t.aircraft) {
             ImGui::TableNextRow();
@@ -199,7 +199,7 @@ void tableView(App& a, const dect2::FlarmTelemetry& t) {
             ImGui::TableNextColumn(); ImGui::Text("%.0f %s", ac.trackDeg, dir16(ac.trackDeg));
             ImGui::TableNextColumn(); ImGui::Text("%+.1f m/s", ac.climbMs);
             ImGui::TableNextColumn(); ImGui::Text("%.0f dB", ac.levelDb);
-            ImGui::TableNextColumn(); ImGui::Text("%.0f s ago", ac.ageSec);
+            ImGui::TableNextColumn(); ImGui::Text(tr("%.0f s ago"), ac.ageSec);
             ImGui::TableNextColumn();
             if (ac.hasRange) ImGui::Text("%.1f km %s", ac.distKm, dir16(ac.bearingDeg)); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn(); ImGui::Text("%u", ac.packets);
@@ -272,7 +272,7 @@ void tab(App& a) {
     zoneControls();
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); privacyNote(); return; }
     const dect2::FlarmTelemetry& t = a.rx.flarm;
-    if (!S.haveRef) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.25f, 1), "Set the receiver position: without it the packets give no positions.");
+    if (!S.haveRef) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.25f, 1), tr("Set the receiver position: without it the packets give no positions."));
     if (t.aircraft.empty() && !t.newProtocol)
         ImGui::TextDisabled("%s", t.state >= 1 ? "energy on 868.2 / 868.4 MHz, no decodable packet yet" : "listening on 868.2 and 868.4 MHz (tune 868.3 MHz, at least 1 Msps)");
     if (S.view == 0) mapView(a, t); else if (S.view == 2) outlandView(); else tableView(a, t);
@@ -282,7 +282,7 @@ void list(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     const dect2::FlarmTelemetry& t = a.rx.flarm;
     if (ImGui::BeginTable("##fll", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Alt");
+        ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Alt"));
         for (const auto& ac : t.aircraft) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -294,7 +294,7 @@ void list(App& a) {
         }
         ImGui::EndTable();
     }
-    if (t.aircraft.empty()) ImGui::TextDisabled("no aircraft heard yet");
+    if (t.aircraft.empty()) ImGui::TextDisabled(tr("no aircraft heard yet"));
 }
 
 void receiver(App& a) {
@@ -303,12 +303,12 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", dect2::flarmSummary(t).c_str());
     kvRow(a, "packets", "%llu old protocol decoded, %llu bad (CRC or parity), %.1f per second", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad, t.packetsPerSec);
     kvRow(a, "channels", "868.2 MHz %llu, 868.4 MHz %llu", (unsigned long long)t.perChannel[0], (unsigned long long)t.perChannel[1]);
-    kvRow(a, "FLARM (new protocol)", "%llu packets from %llu devices, not decodable: no positions", (unsigned long long)t.newProtocol, (unsigned long long)t.newProtocolDevices);
-    kvRow(a, "privacy-flagged aircraft", "%llu (no-track / stealth / anonymous): counted only, nothing kept", (unsigned long long)t.privacyFlagged);
-    kvRow(a, "other packets", "%llu", (unsigned long long)t.otherType);
+    kvRow(a, N_("FLARM (new protocol)"), "%llu packets from %llu devices, not decodable: no positions", (unsigned long long)t.newProtocol, (unsigned long long)t.newProtocolDevices);
+    kvRow(a, N_("privacy-flagged aircraft"), "%llu (no-track / stealth / anonymous): counted only, nothing kept", (unsigned long long)t.privacyFlagged);
+    kvRow(a, N_("other packets"), "%llu", (unsigned long long)t.otherType);
     kvRow(a, "signal", "%.1f dB over the noise, noise %.1f dB", t.snrDb, t.noiseDb);
     kvRow(a, "farthest", "%.1f km", t.maxRangeKm);
-    kvRow(a, "key time", "%s", t.clockFromWall ? "the computer's clock (keep it right to a few seconds)" : "fixed");
+    kvRow(a, N_("key time"), "%s", t.clockFromWall ? "the computer's clock (keep it right to a few seconds)" : "fixed");
     kvRow(a, "input", "%.3f Msps", t.inputRate / 1e6);
     ImGui::Spacing();
     privacyNote();
@@ -324,7 +324,7 @@ void decoder(App& a, bool&) {
 void synth(App& a, bool& changed) {
     loadState();
     SynthConfig& sc = a.tune.synth;
-    ImGui::TextDisabled("simulated aircraft around the receiver position, six made-up devices (one no-track, one stealth, one new protocol)");
+    ImGui::TextDisabled(tr("simulated aircraft around the receiver position, six made-up devices (one no-track, one stealth, one new protocol)"));
     if (sc.modeVal[0] != S.lat || sc.modeVal[1] != S.lon) { sc.modeVal[0] = S.lat; sc.modeVal[1] = S.lon; changed = true; }
 }
 
@@ -336,7 +336,7 @@ void status(App& a) {
     lamp("Packets", !on ? 0 : a.rx.flarm.state >= 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("State"); ImGui::SameLine(0, 5 * gUi);
+    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
     ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::flarmSummary(a.rx.flarm).c_str()); ImGui::PopFont();
 }
 
