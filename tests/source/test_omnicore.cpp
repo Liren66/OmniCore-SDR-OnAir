@@ -376,15 +376,19 @@ int main(int argc, char** argv) {
 
     // ---- overclock (>61.44..122.88 Msps): rejected without overclock_122m=1 without touching the running stream
     {
-        TuneSettings oc = t;
+        TuneSettings base;
+        base.centerHz = 100e6; base.sampleRate = 4e6; base.gainDb = 20;
+        err.clear();
+        CHECK(rx->start(base, ring, err));
+        TuneSettings oc = base;
         oc.sampleRate = 80e6;
         err.clear();
         CHECK(!rx->retune(oc, err));
         CHECK(err.find("overclock_122m=1") != std::string::npos && fget("refused") == 0 && fget("rate") == 4e6);
         CHECK(receive(ring, 100).n > 0);
+        rx->stop();
+        CHECK(fget("open") == 0);
     }
-    rx->stop();
-    CHECK(fget("open") == 0);
 
     // ---- overclock with overclock_122m=1: 56 MHz wideband analog BBF is locked while >61.44 Msps, restored at <=61.44 Msps
     fset("overclock", 1);
