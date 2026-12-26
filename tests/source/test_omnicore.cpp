@@ -283,7 +283,7 @@ int main(int argc, char** argv) {
     t2.sampleRate = 5e6;
     err.clear();
     CHECK(!tx->retune(t2, err));
-    t2.sampleRate = 4e6;
+    t2.sampleRate = tt.sampleRate;
     t2.centerHz = 47e6;
     err.clear();
     CHECK(tx->retune(t2, err));
