@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
     const DeviceInfo d = list[0];
     CHECK(d.board == "omnicore" && d.kind == DeviceInfo::Native && d.serial == "FAKE0001" && d.nativeArgs == "FAKE0001");
     CHECK(d.canTransmit && d.txFullDuplex && d.txChannels == 2);
-    CHECK(d.minFreqHz == 70e6 && d.maxFreqHz == 6e9 && d.maxRateHz == 122.88e6 && d.txMaxRateHz == 122.88e6 && d.minRateHz > 2.08e6 && d.minRateHz < 2.09e6);
+    CHECK(d.minFreqHz == 47e6 && d.maxFreqHz == 6.2e9 && d.maxRateHz == 122.88e6 && d.txMaxRateHz == 122.88e6 && d.minRateHz > 2.08e6 && d.minRateHz < 2.09e6);
     CHECK(d.txGainMinDb == -89.75 && d.txGainMaxDb == 0);
     auto has = [&](const char* k) { for (const auto& s : d.settings) if (s.key == k) return true; return false; };
     CHECK(has("rxbw") && has("txbw") && has("iqbits") && has("dccorr") && has("iqcorr") && has("gainmode") && has("rxport") && has("ppm"));
@@ -119,14 +119,27 @@ int main(int argc, char** argv) {
     err.clear();
     CHECK(rx->retune(t, err));
     CHECK(fget("rx_gain") == 62 && err.find("62 dB") != std::string::npos && fget("refused") == 0);
+    // extended internal LO range (OCH 1.1.2 / firmware v2026.12.26+): 47 MHz and 6.2 GHz
+    t.centerHz = 47e6; t.gainDb = 73;
+    err.clear();
+    CHECK(rx->retune(t, err));
+    CHECK(fget("rx_freq") == 47e6 && fget("rx_gain") == 73 && fget("refused") == 0);
+    t.centerHz = 6.2e9; t.gainDb = 73;
+    err.clear();
+    CHECK(rx->retune(t, err));
+    CHECK(fget("rx_freq") == 6.2e9 && fget("rx_gain") == 62 && err.find("62 dB") != std::string::npos && fget("refused") == 0);
     t.centerHz = 915e6; t.gainDb = 30;
     rx->retune(t, err);
     // a frequency OCH cannot tune is refused before it is asked, and the stream goes on
     TuneSettings bad = t;
-    bad.centerHz = 50e6;
+    bad.centerHz = 40e6;
     err.clear();
     CHECK(!rx->retune(bad, err));
-    CHECK(err.find("70") != std::string::npos && fget("refused") == 0 && fget("rx_freq") == 915e6);
+    CHECK(err.find("47") != std::string::npos && fget("refused") == 0 && fget("rx_freq") == 915e6);
+    bad.centerHz = 6.3e9;
+    err.clear();
+    CHECK(!rx->retune(bad, err));
+    CHECK(err.find("6200") != std::string::npos && fget("refused") == 0 && fget("rx_freq") == 915e6);
     CHECK(receive(ring, 100).n > 0);
 
     // ---- the sample rate changes in the running stream (OCH pauses it); OCH's nearest rate is what the receiver gets
@@ -270,8 +283,21 @@ int main(int argc, char** argv) {
     t2.sampleRate = 5e6;
     err.clear();
     CHECK(!tx->retune(t2, err));
+    t2.sampleRate = 4e6;
+    t2.centerHz = 47e6;
+    err.clear();
+    CHECK(tx->retune(t2, err));
+    CHECK(fget("tx_freq") == 47e6 && fget("refused") == 0);
+    t2.centerHz = 6.2e9;
+    err.clear();
+    CHECK(tx->retune(t2, err));
+    CHECK(fget("tx_freq") == 6.2e9 && fget("refused") == 0);
     TxTune tbad = tt;
     tbad.centerHz = 7e9;
+    err.clear();
+    CHECK(!tx->retune(tbad, err));
+    CHECK(fget("refused") == 0);
+    tbad.centerHz = 40e6;
     err.clear();
     CHECK(!tx->retune(tbad, err));
     CHECK(fget("refused") == 0);

@@ -18,9 +18,9 @@ This is an independent fork of OnAir with native OmniCore SDR integration, inclu
 - 无线电设置面板显示 RX RSSI；控制链路失效后重新打开设备。
 - 更新检查指向本仓库，不会自动替换成上游发行包。
 
-版本号跟随上游，当前统一为 **5.7**，不再添加 `-omnicore.*` 或 Android 后缀。程序名称保留 **OmniCore-SDR-OnAir**，以区分本分支和上游。本版合并上游 `d411bcfdc`（OnAir SDR 5.7），并在四个平台捆绑 OmniCore Host **1.1.1**（支持 122.88 MSPS 1R1T 超频、56 MHz 宽带模拟 BBF 保持与全模式 8-bit USB IQ）；保留上游 Git 历史和本地 OmniCore 功能提交。
+版本号跟随上游，当前统一为 **5.7**，不再添加 `-omnicore.*` 或 Android 后缀。程序名称保留 **OmniCore-SDR-OnAir**，以区分本分支和上游。本版基于上游 `d411bcfdc`（OnAir SDR 5.7），并在四个平台捆绑 OmniCore Host **1.1.2**（将内部本振频率范围扩展至 `47 MHz – 6.2 GHz`，并保留 `122.88 MSPS` `1R1T` 超频、`56 MHz` 宽带模拟 BBF 保持与全模式 8-bit USB IQ）；保留上游 Git 历史和本地 OmniCore 功能提交。
 
-> **固件要求**：内置 OmniCore Host **1.1.1**，使用 `122.88 MSPS` `1R1T` 超频（保持 56 MHz 宽带模拟 BBF / TIA / TX2 滤波器）及全模式 8-bit USB IQ（`CH32H417_IP 1.3 0x01030003`）请搭配固件 [v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)。同时向下兼容 [v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07) / [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) 及 v2026.11.07 起的成帧 USB 传输固件（最高 `61.44 MSPS`）。v2026.11.07 之前的旧固件需要先升级，旧版程序（内置 OCH 0.5.0）则无法打开新固件。板子运行 [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x 时固件已包含在镜像中。
+> **固件要求**：内置 OmniCore Host **1.1.2**，使用扩展的 `47 MHz – 6.2 GHz` 内部本振频率范围（外部本振仍为 `70 MHz – 4 GHz`）请搭配固件 [v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)；使用 `122.88 MSPS` `1R1T` 超频（保持 56 MHz 宽带模拟 BBF / TIA / TX2 滤波器）及全模式 8-bit USB IQ（`CH32H417_IP 1.3 0x01030003`）需固件 [v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1) 及以上。同时向下兼容 [v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07) / [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) 及 v2026.11.07 起的成帧 USB 传输固件（`70 MHz – 6 GHz`、最高 `61.44 MSPS`）。v2026.11.07 之前的旧固件需要先升级，旧版程序（内置 OCH 0.5.0）则无法打开新固件。板子运行 [OmniCore SDR Linux](https://github.com/Liren66/OmniCore-SDR-Linux) 1.3.x 时固件已包含在镜像中。
 
 | 发布包 | 平台 | OmniCore 功能 |
 | --- | --- | --- |

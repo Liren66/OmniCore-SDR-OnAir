@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
         }
         t.sampleRate = 4e6;
         retune(*source, t, "rate 4e6");
-        for (double hz : {70e6, 100e6, 433.92e6, 915e6, 1.299e9, 1.575e9, 2.45e9, 4.1e9, 5.8e9, 6e9}) {
+        for (double hz : {47e6, 70e6, 100e6, 433.92e6, 915e6, 1.299e9, 1.575e9, 2.45e9, 4.1e9, 5.8e9, 6e9, 6.2e9}) {
             t.centerHz = hz;
             for (double gain : {0.0, 40.0, 73.0}) {
                 t.gainDb = gain;
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
         t.centerHz = 100e6; t.gainDb = 40;
         retune(*source, t, "back to 100 MHz");
         // a frequency OCH cannot tune must be refused without stopping the stream
-        { TuneSettings bad = t; bad.centerHz = 50e6; std::string e; if (source->retune(bad, e)) ++failures; std::cout << "50 MHz refused: " << e << '\n'; }
+        { TuneSettings bad = t; bad.centerHz = 40e6; std::string e; if (source->retune(bad, e)) ++failures; std::cout << "40 MHz refused: " << e << '\n'; }
         if (!receive(*source, ring, 1, nullptr)) ++failures;
         // the radio settings
         double dcOn = 0, dcOff = 0;

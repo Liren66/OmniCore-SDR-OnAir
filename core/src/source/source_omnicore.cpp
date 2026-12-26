@@ -147,7 +147,7 @@ OchApi& ochApi() { static OchApi a; return a; }
 
 namespace {
 
-constexpr double kMinFreqHz = 70e6, kMaxFreqHz = 6e9;   // what OCH accepts (the AD9361 in its AD9364 range)
+constexpr double kMinFreqHz = 47e6, kMaxFreqHz = 6.2e9; // what OCH 1.1.2 accepts (AD9361 extended internal LO; 47-70 MHz & 6-6.2 GHz need firmware v2026.12.26+)
 // Without the AD9361's FIR the converter clock chain needs 12 x the rate >= 25 MHz: 2.083 Msps and up; OnAir resamples narrower channels
 constexpr double kMinRateHz = 2.084e6, kMaxStandardRateHz = 61.44e6, kMaxOverclockRateHz = 122.88e6;
 constexpr double kMinBwHz = 0.2e6, kMaxBwHz = 56e6;
@@ -582,7 +582,7 @@ protected:
         OmniRadio& r = *radio_;
         std::lock_guard<std::mutex> lk(r.ctl);
         if (!rateFits(s, err)) { openFailure_ = OpenFailure::Final; return false; }
-        // OCH refuses a frequency outside 70 MHz to 6 GHz, and a refused configuration stops both streams: such a frequency is refused here
+        // OCH 1.1.2 refuses a frequency outside 47 MHz to 6.2 GHz, and a refused configuration stops both streams: such a frequency is refused here
         const double f = s.centerHz;
         const double tuneHz = ppmCorrectedHz(f, radioPpm(s));
         if (tuneHz < kMinFreqHz || tuneHz > kMaxFreqHz) {

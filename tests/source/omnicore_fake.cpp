@@ -172,7 +172,7 @@ EXPORT int och_configure(device* d, const config* c) {
         return fail(-6, "sample rates above 61.44 MSPS require overclock_122m=1 firmware");
     if (!c->sample_rate || c->sample_rate > 122880000 || (!c->rx_mask && !c->tx_mask) || c->rx_mask > 3 || c->tx_mask > 3) return fail(-2, "invalid rate/channel masks");
     if (c->sample_rate > 61440000 && (c->rx_mask == 3 || c->tx_mask == 3)) return fail(-2, "sample rates above 61.44 MSPS require single-channel 1R1T mode");
-    const bool badFreq = c->rx_frequency < 70000000 || c->rx_frequency > 6000000000ULL || c->tx_frequency < 70000000 || c->tx_frequency > 6000000000ULL;
+    const bool badFreq = c->rx_frequency < 47000000 || c->rx_frequency > 6200000000ULL || c->tx_frequency < 47000000 || c->tx_frequency > 6200000000ULL;
     const bool badBw = c->rx_bandwidth < 200000 || c->rx_bandwidth > 56000000 || c->tx_bandwidth < 200000 || c->tx_bandwidth > 56000000;
     const double maxGain = c->rx_frequency <= 1300000000ULL ? 73 : c->rx_frequency <= 4000000000ULL ? 71 : 62;
     const bool badGain = c->rx_gain[0] < -3 || c->rx_gain[0] > maxGain || c->rx_gain[0] != std::floor(c->rx_gain[0]) ||
@@ -183,7 +183,7 @@ EXPORT int och_configure(device* d, const config* c) {
         if (d->rx) d->rx->stopped = true;
         if (d->tx) d->tx->stopped = true;
         d->configured = false;
-        return fail(badFreq ? -2 : -9, badFreq ? "RF frequency must be 70 MHz..6 GHz" : badBw ? "RF bandwidth must be 200 kHz..56 MHz" : "gain out of range for this band");
+        return fail(badFreq ? -2 : -9, badFreq ? "RF frequency must be 47 MHz..6.2 GHz" : badBw ? "RF bandwidth must be 200 kHz..56 MHz" : "gain out of range for this band");
     }
     config a = *c;
     a.sample_rate = applied(c->sample_rate);

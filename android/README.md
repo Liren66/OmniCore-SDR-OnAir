@@ -24,7 +24,7 @@ The same pattern is corrected in Messages, aircraft/vessel lists and RDS. Tables
 by offline Robolectric tests for empty, populated and filtered states; these do not require a phone or radio.
 
 For this fork, set `LIBUSB_SRC` to libusb 1.0.27 source when building. OmniCore support defaults to ON;
-`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `2af56fc7d0f8801bd4e4a8578d8c6e2a9295d171 (1.1.1)`,
+`OMNICORE_HOST_SRC` may point to the unmodified Host source at commit `1a649983f11ac522696704432b312d3294ae5fa2 (1.1.2)`,
 otherwise CMake downloads it. The Android patch is applied only to a build-local copy.
 `ONAIR_ANDROID_OMNICORE=OFF` restores the upstream build without this additional library.
 The native build enables 16 KB page compatibility for Android 15+ devices.

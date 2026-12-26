@@ -166,7 +166,7 @@ OnAir drives the OmniCoreSDR (AD9361 + Zynq + CH32H417 USB 3 bridge, USB id 1a86
 (OCH, `omnicore.dll` / `libomnicore.so`, C ABI 1). The library is not shipped with OnAir; OnAir loads it at run time and the radio is listed
 only when it is found:
 
-- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.1.1 (supports 122.88 MSPS 1R1T overclock with 56 MHz wideband analog BBF and all-mode 8-bit USB IQ on firmware v2026.12.25.1+). Firmware v2026.11.07 and newer (framed USB transport,
+- The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.1.2 (extends internal LO range to 47 MHz – 6.2 GHz on firmware v2026.12.26+, and supports 122.88 MSPS 1R1T overclock with 56 MHz wideband analog BBF and all-mode 8-bit USB IQ on firmware v2026.12.25.1+). Firmware v2026.11.07 and newer (framed USB transport,
   `SDK_CMD_1.1` or later) needs OmniCore Host 0.6.0 or later; older Host versions refuse to open it.
 - Windows: install OmniCore Host 0.4.6 or later (0.4.7 for the RX RSSI) (`OmniCoreHost-<version>-win64-setup.exe`) and its libusbK driver (`och-driver install`).
   OnAir looks for `omnicore.dll` next to `OnAir.exe`, then in `C:\Program Files\OmniCore Host\bin`, then on the PATH.
@@ -177,7 +177,7 @@ OCH lets one program open the radio at a time: close `och.exe` (and any other OC
 says which library was loaded, how many radios it lists, and the firmware and USB speed of the one that was opened.
 
 - one receive input (RX1 or RX2, radio settings) and one transmit output (TX1 or TX2, the Transmit panel's output choice)
-- 70 MHz to 6 GHz; OCH refuses anything else, and OnAir refuses it before asking (a refused configuration would stop both streams)
+- 47 MHz to 6.2 GHz internal LO (47–70 MHz and 6–6.2 GHz require firmware v2026.12.26+; older framed-USB firmware covers 70 MHz to 6 GHz); OCH refuses anything outside 47 MHz to 6.2 GHz, and OnAir refuses it before asking (a refused configuration would stop both streams)
 - 2.084 to 61.44 Msps (no AD9361 FIR is loaded: below 2.084 Msps OnAir resamples); OCH takes the nearest rate its clock plan can make
   exactly (11.2 Msps becomes 11200011 Hz) and the receiver is set up with that rate. USB 2.0 carries about 14 Msps of one channel without loss
 - RX gain 0 to 73 dB (the AD9361's tables: at most 73 dB to 1.3 GHz, 71 dB to 4 GHz, 62 dB above); TX gain is the attenuation as a negative

@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Liren66/OmniCore-SDR-Host
-          ref: 2af56fc7d0f8801bd4e4a8578d8c6e2a9295d171
+          ref: 1a649983f11ac522696704432b312d3294ae5fa2
           path: build-release/omnicore-host-source
           persist-credentials: false
       - if: runner.os == 'Windows'
