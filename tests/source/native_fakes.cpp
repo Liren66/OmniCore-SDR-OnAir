@@ -336,7 +336,7 @@ EXPORT int uhd_usrp_get_rx_gain_range(void*, const char*, size_t, uhd_range* r) 
 EXPORT int uhd_usrp_set_rx_freq(void*, uhd_tune_request_t* q, size_t ch, uhd_tune_result_t* res) { rec("usrp.freqCh", (double)ch); rec("usrp.freq", q->target_freq); rec("usrp.policy", q->rf_freq_policy); res->actual_rf_freq = q->target_freq; return 0; }
 EXPORT int uhd_usrp_set_rx_gain(void*, double g, size_t, const char*) { rec("usrp.gain", g); return 0; }
 EXPORT int uhd_usrp_set_rx_bandwidth(void*, double b, size_t) { rec("usrp.bw", b); return 0; }
-EXPORT int uhd_usrp_get_rx_stream(void*, uhd_stream_args_t* a, void*) { rec("usrp.cpuFmtFc32", strcmp(a->cpu_format, "fc32") == 0 ? 1 : 0); rec("usrp.streamCh", a->n_channels == 1 ? (double)a->channel_list[0] : -1); return 0; }
+EXPORT int uhd_usrp_get_rx_stream(void*, uhd_stream_args_t* a, void*) { rec("usrp.cpuFmtFc32", strcmp(a->cpu_format, "fc32") == 0 ? 1 : 0); rec("usrp.streamCh", a->n_channels == 1 ? (double)a->channel_list[0] : -1); rec("usrp.spp", strncmp(a->args, "spp=", 4) == 0 ? atof(a->args + 4) : 0); return 0; }
 EXPORT int uhd_rx_streamer_make(void** h) { *h = new int(1); return 0; }
 EXPORT int uhd_rx_streamer_free(void** h) { delete (int*)*h; *h = nullptr; return 0; }
 EXPORT int uhd_rx_streamer_max_num_samps(void*, size_t* n) { *n = 4096; return 0; }

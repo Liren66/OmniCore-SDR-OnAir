@@ -1,5 +1,6 @@
-// UHD device-argument handling for radios with a damaged USB serial string (#804): pure functions, no UHD needed
+// UHD device-argument handling (a damaged USB serial string, #804; the packet size of a B2xx stream): pure functions, no UHD needed
 #pragma once
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,21 @@ inline std::vector<std::string> usrpOpenAttempts(const std::string& args, bool o
     const std::string bare = usrpArgsWithoutSerial(args);
     if (onlyOneB200 && bare != args && ("," + args + ",").find(",type=b200,") != std::string::npos) v.push_back(bare);
     return v;
+}
+
+// UHD stream arguments for receiving from a B2xx opened with dargs: the samples per packet where UHD's own choice loses data, else "".
+// sc8 in a frame of more than 8200 bytes: UHD takes 4092 samples, but the FPGA stores a whole packet before it sends it and its FIFO is then
+// full, so at full rate (one sample per master clock) every packet overflows. 4090 pass.
+// sc16 on Windows: WinUSB does about 20000 reads/s, one at a time, and a packet that fills the 16360-byte frame costs two (the part after the last
+// whole 1024 bytes is read separately). 3834 samples are 15352 bytes, which end within the first 15360: one read.
+inline std::string usrpRxStreamArgs(const std::string& dargs, const std::string& otw, bool windows) {
+    const std::string a = "," + dargs, key = ",recv_frame_size=";
+    if ((a + ",").find(",type=b200,") == std::string::npos) return "";
+    const size_t p = a.find(key);
+    const int frame = p == std::string::npos ? 0 : std::atoi(a.c_str() + p + key.size());
+    if (otw == "sc8" && frame > 8200) return "spp=4090";
+    if (otw == "sc16" && windows && frame > 15360) return "spp=3834";
+    return "";
 }
 
 } // namespace dect2

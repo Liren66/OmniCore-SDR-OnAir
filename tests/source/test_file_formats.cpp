@@ -77,6 +77,12 @@ int main() {
     CHECK(usrpOpenAttempts(a, true).size() == 2 && usrpOpenAttempts(a, true)[0] == a, "serial first, then without");
     CHECK(usrpOpenAttempts(a, false).size() == 1, "two radios: never without the serial");
     CHECK(usrpOpenAttempts("type=x300,serial=1", true).size() == 1, "B2xx only");
+    CHECK(usrpRxStreamArgs("type=b200,recv_frame_size=16360", "sc8", false) == "spp=4090", "sc8 in the largest B2xx frame");
+    CHECK(usrpRxStreamArgs("type=b200,recv_frame_size=16360", "sc8", true) == "spp=4090", "sc8 on Windows");
+    CHECK(usrpRxStreamArgs("type=b200,recv_frame_size=16360", "sc16", true) == "spp=3834", "sc16 on Windows: one USB read per packet");
+    CHECK(usrpRxStreamArgs("type=b200,recv_frame_size=16360", "sc16", false).empty(), "sc16 elsewhere: UHD's own packet size");
+    CHECK(usrpRxStreamArgs("recv_frame_size=8176,type=b200", "sc8", true).empty() && usrpRxStreamArgs("recv_frame_size=8176,type=b200", "sc16", true).empty(), "a frame the user made smaller");
+    CHECK(usrpRxStreamArgs("type=x300,recv_frame_size=16360", "sc8", true).empty(), "packet size: B2xx only");
     printf(fails ? "file formats: FAILED\n" : "file formats: ok\n");
     return fails ? 1 : 0;
 }
