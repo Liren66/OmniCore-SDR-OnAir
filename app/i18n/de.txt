@@ -8272,3 +8272,4 @@ Output pad	Ausgangsdämpfungsglied
 Intermediate amplifier	Zwischenverstärker
 Gain stage	Verstärkungsstufe
 One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Ein Sendeverstärkungselement des Treibers des Radios (%s), in dB. Von Hand gesetzt wird es nach der Gesamtverstärkung geschrieben und überschreibt, was die Gesamtverstärkung dieser Stufe gibt; die anderen Stufen folgen weiterhin der Gesamtverstärkung. Wird beim Start und beim Umstimmen an den Treiber gesendet.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Der Sendeantennenausgang des Funkgeräts, wie ihn der SoapySDR-Treiber auflistet. Wird beim Start und bei einer Neuabstimmung an den Treiber gesendet.

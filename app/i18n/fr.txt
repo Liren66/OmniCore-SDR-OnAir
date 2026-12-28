@@ -8188,3 +8188,4 @@ Output pad	Atténuateur de sortie
 Intermediate amplifier	Amplificateur intermédiaire
 Gain stage	Étage de gain
 One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un élément de gain d'émission du pilote de la radio (%s), en dB. Réglé à la main, il est appliqué après le gain global et remplace ce que le gain global donne à cet étage ; les autres étages suivent toujours le gain global. Envoyé au pilote au démarrage et lors d'un réaccord.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	La sortie d'antenne d'émission de la radio, telle que la liste son pilote SoapySDR. Envoyée au pilote au démarrage et lors d'un réaccord.

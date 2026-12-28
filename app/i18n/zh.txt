@@ -16758,3 +16758,4 @@ Output pad	输出衰减器
 Intermediate amplifier	中间放大器
 Gain stage	增益级
 One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	无线电驱动程序的发射增益单元 (%s)，单位为 dB。手动设置时，它会在总增益之后写入，覆盖总增益为该级设定的值；其他级仍跟随总增益。在开始和重新调谐时发送给驱动程序。
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	电台的发射天线输出，列自其 SoapySDR 驱动程序。在启动和重新调谐时发送给驱动程序。

@@ -248,6 +248,8 @@ std::vector<RadioSetting> soapySettings(SoapySDR::Device* dev, const std::string
 // publish their settings only device-wide (getSettingInfo()), and those are settings of the transmitter too when the radio transmits; they are
 // offered as well, read and written with the device-level calls. A key the driver lists both ways is taken from the transmit side.
 const char kTxSetPrefix[] = "txset.";
+// The transmit antenna output the SoapySDR driver lists: a choice among listAntennas(SOAPY_SDR_TX, 0), applied with setAntenna().
+const char kTxAntKey[] = "txant";
 
 std::string fillArgs(std::string text, std::span<const std::string> args) {
     size_t pos = 0;
@@ -308,6 +310,27 @@ std::vector<RadioSetting> txSoapySettings(SoapySDR::Device* dev) {
     };
     for (const auto& info : dir) add(info, false);
     for (const auto& info : devWide) add(info, true);
+    return out;
+}
+
+std::vector<RadioSetting> txAntennaSettings(SoapySDR::Device* dev) {
+    std::vector<RadioSetting> out;
+    try {
+        std::vector<std::string> list = dev->listAntennas(SOAPY_SDR_TX, 0);
+        if (list.size() < 2) return out;   // one output is no choice
+        RadioSetting r;
+        r.type = RadioSetting::Choice; r.key = kTxAntKey;
+        r.label = "Antenna"; r.labelKey = "Antenna";
+        r.helpFmt = "The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.";
+        r.help = r.helpFmt;
+        r.values = std::move(list);
+        r.names = r.values;
+        try {
+            const std::string now = dev->getAntenna(SOAPY_SDR_TX, 0);
+            r.def = std::ranges::find(r.values, now) == r.values.end() ? r.values.front() : now;
+        } catch (...) { r.def = r.values.front(); }
+        out.push_back(std::move(r));
+    } catch (...) {}
     return out;
 }
 
@@ -492,7 +515,8 @@ void rememberRanges(const std::string& key, SoapySDR::Device* dev) {
             for (const auto& x : dev->getSampleRateRange(SOAPY_SDR_TX, 0)) { r.txMaxRate = std::max(r.txMaxRate, x.maximum()); r.txMinRate = r.txMinRate == 0 ? x.minimum() : std::min(r.txMinRate, x.minimum()); }
             const auto g = dev->getGainRange(SOAPY_SDR_TX, 0);
             r.txGainMin = g.minimum(); r.txGainMax = g.maximum();
-            try { r.txSettings = txSoapySettings(dev); } catch (...) {}
+            try { r.txSettings = txAntennaSettings(dev); } catch (...) {}
+            try { for (auto& x : txSoapySettings(dev)) r.txSettings.push_back(std::move(x)); } catch (...) {}
             try { for (auto& x : txGainStageSettings(dev)) r.txSettings.push_back(std::move(x)); } catch (...) {}
         }
     } catch (...) {}
@@ -886,6 +910,17 @@ private:
     bool tuneAndGain(const TxTune& t, std::string& err) {
         const TxHwPlan p = plan(t);
         if (!p.note.empty()) fprintf(stderr, "transmit: %s\n", p.note.c_str());
+        const auto ant = t.radio.find(kTxAntKey);
+        if (ant != t.radio.end() && !ant->second.empty() && txAntenna_ != ant->second) {
+            try {
+                dev_->setAntenna(SOAPY_SDR_TX, (size_t)ch_, ant->second);
+                txAntenna_ = ant->second;
+            } catch (const std::exception& e) {
+                DIAG(734821, "The SoapySDR radio refused the transmit antenna %s (%s), so the antenna is left as it was.", ant->second.c_str(), e.what());
+                fprintf(stderr, "SoapySDR: the transmit antenna %s was refused: %s\n", ant->second.c_str(), e.what());
+                fflush(stderr);
+            }
+        }
         const double tuneHz = p.loHz;
         try { dev_->setFrequency(SOAPY_SDR_TX, (size_t)ch_, tuneHz); }
         catch (const std::exception& e) {
@@ -935,6 +970,7 @@ private:
         txCur_.clear();
         txBoolKeys_.clear();
         txDevKeys_.clear();
+        txAntenna_.clear();
         endOpen(key_, openHeld_);
     }
     std::string args_, key_;
@@ -947,6 +983,7 @@ private:
     std::map<std::string, std::string> txCur_;   // driver transmit setting key -> the value this open handle wrote
     std::set<std::string> txBoolKeys_;           // driver transmit settings that are BOOL ("1"/"0" <-> "true"/"false")
     std::set<std::string> txDevKeys_;            // those listed only device-wide: written with writeSetting(key, value), not on the TX channel
+    std::string txAntenna_;                      // the transmit antenna this open handle set ("" = driver default)
 };
 
 // What the list says about transmitting/receiving: a radio that has been opened says so exactly; before that, the list goes by what the driver is.

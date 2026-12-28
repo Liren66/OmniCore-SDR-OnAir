@@ -61,9 +61,19 @@ public:
         }
         return 0;
     }
-    // two inputs; the one picked is put in ONAIR_TEST_ANTENNA, which the test (the same process) reads
-    std::vector<std::string> listAntennas(const int, const size_t) const override { return {"RX1", "RX2"}; }
-    void setAntenna(const int, const size_t, const std::string& name) override {
+    // two receive inputs and three transmit outputs; the one picked is put in ONAIR_TEST_ANTENNA / ONAIR_TEST_TXANTENNA, which the test reads
+    std::vector<std::string> listAntennas(const int dir, const size_t) const override {
+        if (dir == SOAPY_SDR_TX) return {"VGA_R", "VGA_RGB", "VGA_RG_DIFF"};
+        return {"RX1", "RX2"};
+    }
+    void setAntenna(const int dir, const size_t ch, const std::string& name) override {
+        if (dir == SOAPY_SDR_TX) {
+            txAntenna_ = name;
+            note("TXANTENNA", name);
+            note("TXANTCH", std::to_string(ch));
+            note("TXANT_N", std::to_string(++txAntWrites_));
+            return;
+        }
         antenna_ = name;
 #ifdef _WIN32
         _putenv_s("ONAIR_TEST_ANTENNA", name.c_str());
@@ -71,7 +81,7 @@ public:
         setenv("ONAIR_TEST_ANTENNA", name.c_str(), 1);
 #endif
     }
-    std::string getAntenna(const int, const size_t) const override { return antenna_; }
+    std::string getAntenna(const int dir, const size_t) const override { return dir == SOAPY_SDR_TX ? txAntenna_ : antenna_; }
     std::vector<std::string> listGains(const int, const size_t) const override { return {"TOTAL"}; }
     bool hasGainMode(const int, const size_t) const override { return true; }
     void setGainMode(const int, const size_t, const bool automatic) override { agc_ = automatic; }
@@ -239,7 +249,8 @@ private:
     std::map<std::string, double> txStageGain_;
     int txSetWrites = 0;
     bool agc_ = true;
-    std::string antenna_ = "RX1";
+    std::string antenna_ = "RX1", txAntenna_ = "VGA_R";
+    int txAntWrites_ = 0;
     std::string clk_ = "internal", tm_ = "internal";
 };
 

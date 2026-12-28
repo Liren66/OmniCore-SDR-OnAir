@@ -35,8 +35,9 @@ namespace {
     N_("Programmable-gain amplifier"), N_("RF amplifier"), N_("RF gain"), N_("IF gain"),
     N_("Baseband gain"), N_("Mixer gain"), N_("Attenuator"), N_("IF gain reduction"),
     N_("RF gain reduction (LNA state)"), N_("LNA gain"), N_("Tuner gain"), N_("Output pad"),
-    N_("Intermediate amplifier"), N_("Gain stage"),
+    N_("Intermediate amplifier"), N_("Gain stage"), N_("Antenna"),
     N_("One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune."),
+    N_("The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune."),
 };
 
 std::string radioPrefKey(std::string_view prefix, std::string_view radioKey) {

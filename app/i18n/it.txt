@@ -8101,3 +8101,4 @@ Output pad	Attenuatore di uscita
 Intermediate amplifier	Amplificatore intermedio
 Gain stage	Stadio di guadagno
 One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un elemento di guadagno di trasmissione del driver della radio (%s), in dB. Impostato a mano viene scritto dopo il guadagno complessivo, sostituendo ciò che il guadagno complessivo dà a questo stadio; gli altri stadi seguono ancora il guadagno complessivo. Inviato al driver all'avvio e a ogni risintonizzazione.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	L'uscita dell'antenna di trasmissione della radio, come elencata dal suo driver SoapySDR. Inviata al driver all'avvio e a una risintonizzazione.

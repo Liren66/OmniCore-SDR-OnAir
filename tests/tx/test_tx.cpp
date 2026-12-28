@@ -852,6 +852,12 @@ static void soapyChecks(const std::string& moduleDir) {
             const auto it = std::ranges::find_if(learned.txSettings, [&](const RadioSetting& s) { return s.key == k; });
             return it == learned.txSettings.end() ? nullptr : &*it;
         };
+        const RadioSetting* ant = setting("txant");
+        CHECK(ant && ant->type == RadioSetting::Choice && ant->values.size() == 3 && ant->names == ant->values
+            && ant->values[0] == "VGA_R" && ant->values[1] == "VGA_RGB" && ant->values[2] == "VGA_RG_DIFF" && ant->def == "VGA_R", "TX antenna choice");
+        CHECK(ant && ant->label == "Antenna" && ant->labelKey == "Antenna"
+            && ant->helpFmt == "The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune."
+            && ant->help == ant->helpFmt, "TX antenna label and help");
         const RadioSetting* amp = setting("txset.tx_amp");
         CHECK(amp && amp->type == RadioSetting::Bool && amp->def == "0" && amp->label == "TX amplifier", "bool TX setting");
         CHECK(amp && amp->help == "Turn the transmit amplifier on (SoapySDR driver setting tx_amp, transmit)"
@@ -879,7 +885,7 @@ static void soapyChecks(const std::string& moduleDir) {
         CHECK(bt && bt->type == RadioSetting::Bool && bt->def == "0", "device-wide bool TX setting");
         const RadioSetting* lbl = setting("txset.label");
         CHECK(lbl && lbl->type == RadioSetting::Text, "device-wide text TX setting");
-        CHECK(learned.txSettings.size() == 9, "all nine TX settings and stages listed (%zu)", learned.txSettings.size());
+        CHECK(learned.txSettings.size() == 10, "the antenna, nine TX settings and gain stages listed (%zu)", learned.txSettings.size());
     }
     // what writeStream received decodes
     {
@@ -947,7 +953,9 @@ static void soapyChecks(const std::string& moduleDir) {
         unsetenv("ONAIR_TEST_TXSET_REFUSE");
         unsetenv("ONAIR_TEST_TXSET_tx_amp"); unsetenv("ONAIR_TEST_TXSET_tx_band"); unsetenv("ONAIR_TEST_TXSET_tx_level"); unsetenv("ONAIR_TEST_TXSET_tx_note");
         unsetenv("ONAIR_TEST_SET_testmode"); unsetenv("ONAIR_TEST_TXSET_testmode");
+        unsetenv("ONAIR_TEST_TXANTENNA"); unsetenv("ONAIR_TEST_TXANTCH"); unsetenv("ONAIR_TEST_TXANT_N");
         TxRequest rs = r; rs.loop = true;
+        rs.tune.radio["txant"] = "VGA_RG_DIFF";
         rs.tune.radio["txset.tx_amp"] = "1";
         rs.tune.radio["txset.tx_band"] = "high";
         rs.tune.radio["txset.tx_level"] = "22";
@@ -956,6 +964,8 @@ static void soapyChecks(const std::string& moduleDir) {
         TxSession ss;
         CHECK(ss.start(makeTxSink(radio), rs, {}, err), "TX settings start: %s", err.c_str());
         CHECK(getenv("ONAIR_TEST_TXSETCH") && std::string(getenv("ONAIR_TEST_TXSETCH")) == "0", "TX settings are written on the streaming output: %s", getenv("ONAIR_TEST_TXSETCH") ? getenv("ONAIR_TEST_TXSETCH") : "-");
+        CHECK(getenv("ONAIR_TEST_TXANTENNA") && std::string(getenv("ONAIR_TEST_TXANTENNA")) == "VGA_RG_DIFF", "the chosen TX antenna is selected: %s", getenv("ONAIR_TEST_TXANTENNA") ? getenv("ONAIR_TEST_TXANTENNA") : "-");
+        CHECK(getenv("ONAIR_TEST_TXANTCH") && std::string(getenv("ONAIR_TEST_TXANTCH")) == "0", "the TX antenna is selected on the streaming output: %s", getenv("ONAIR_TEST_TXANTCH") ? getenv("ONAIR_TEST_TXANTCH") : "-");
         CHECK(getenv("ONAIR_TEST_TXSET_tx_amp") && std::string(getenv("ONAIR_TEST_TXSET_tx_amp")) == "true", "a bool TX setting is written as true/false: %s", getenv("ONAIR_TEST_TXSET_tx_amp") ? getenv("ONAIR_TEST_TXSET_tx_amp") : "-");
         CHECK(getenv("ONAIR_TEST_TXSET_tx_band") && std::string(getenv("ONAIR_TEST_TXSET_tx_band")) == "high", "a choice TX setting: %s", getenv("ONAIR_TEST_TXSET_tx_band") ? getenv("ONAIR_TEST_TXSET_tx_band") : "-");
         CHECK(getenv("ONAIR_TEST_TXSET_tx_level") && std::string(getenv("ONAIR_TEST_TXSET_tx_level")) == "22", "a numbered TX setting: %s", getenv("ONAIR_TEST_TXSET_tx_level") ? getenv("ONAIR_TEST_TXSET_tx_level") : "-");
@@ -963,15 +973,22 @@ static void soapyChecks(const std::string& moduleDir) {
         CHECK(getenv("ONAIR_TEST_SET_testmode") && std::string(getenv("ONAIR_TEST_SET_testmode")) == "true", "a device-wide bool TX setting is written device-wide as true/false: %s", getenv("ONAIR_TEST_SET_testmode") ? getenv("ONAIR_TEST_SET_testmode") : "-");
         CHECK(!getenv("ONAIR_TEST_TXSET_testmode"), "a device-wide TX setting is not sent to the transmit-channel setting call");
         const std::string n0 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a0 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
         CHECK(!n0.empty() && atoi(n0.c_str()) >= 1, "the TX setting was written: %s", n0.c_str());
+        CHECK(a0 == "1", "the TX antenna was selected once: %s", a0.c_str());
         std::string e2;
         CHECK(ss.retune(rs.tune, e2), "retune with the same TX settings: %s", e2.c_str());
         const std::string n1 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a1 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
         CHECK(n1 == n0, "an unchanged TX setting is not written again on retune (%s -> %s)", n0.c_str(), n1.c_str());
+        CHECK(a1 == a0, "an unchanged TX antenna is not selected again on retune (%s -> %s)", a0.c_str(), a1.c_str());
         rs.tune.radio["txset.tx_band"] = "low";
-        CHECK(ss.retune(rs.tune, e2), "retune changing a TX setting: %s", e2.c_str());
+        rs.tune.radio["txant"] = "VGA_RGB";
+        CHECK(ss.retune(rs.tune, e2), "retune changing a TX setting and the antenna: %s", e2.c_str());
         const std::string n2 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a2 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
         CHECK(!n2.empty() && n0 != n2 && getenv("ONAIR_TEST_TXSET_tx_band") && std::string(getenv("ONAIR_TEST_TXSET_tx_band")) == "low", "a changed TX setting is written on retune: %s", n2.c_str());
+        CHECK(a2 != a0 && getenv("ONAIR_TEST_TXANTENNA") && std::string(getenv("ONAIR_TEST_TXANTENNA")) == "VGA_RGB", "a changed TX antenna is selected on retune: %s (%s)", a2.c_str(), getenv("ONAIR_TEST_TXANTENNA") ? getenv("ONAIR_TEST_TXANTENNA") : "-");
         ss.stop();
         // a driver that refuses one setting: the rest is applied and the transmission goes on
         unsetenv("ONAIR_TEST_TXSET_tx_zz");

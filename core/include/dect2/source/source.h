@@ -191,8 +191,8 @@ struct DeviceInfo {
     std::string txName;                    // the name the TX window lists the radio under when one device has several receive entries (a USRP's inputs); "" = name
     std::string txGainNote;               // what the TX gain number means on this radio ("HackRF: 0-47 dB TX VGA, +14 dB with the amplifier")
     std::vector<RadioSetting> settings;    // the radio's own settings the app offers (TuneSettings::radio); empty for files and the test signal
-    // The radio's own transmit settings and gain stages (SoapySDR drivers that list TX settings and TX gain elements), applied by the TX sink
-    // as TxTune::radio keys "txset.<driver key>" and "txgain.<element>"; empty for radios without them or before the radio has been opened once.
+    // The radio's own transmit settings, gain stages and antenna output (SoapySDR drivers that list them), applied by the TX sink
+    // as TxTune::radio keys "txset.<driver key>", "txgain.<element>" and "txant"; empty for radios without them or before the radio has been opened once.
     std::vector<RadioSetting> txSettings;
     bool isRadio() const { return kind == HackRF || kind == Soapy || kind == Native || kind == Hamlib || kind == Group; }
     bool isGeneric() const { return kind == Soapy || kind == Native || kind == Group; }   // one overall gain, a sample-rate range reported by the radio
