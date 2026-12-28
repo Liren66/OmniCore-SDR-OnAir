@@ -82,18 +82,30 @@ void rowLabel(const char* label, const char* tip) {
     ImGui::SetNextItemWidth(-1);
 }
 
-// A translated core template with its "%s" placeholders filled in order, never used as a printf format itself.
+// A translated template with its printf-style placeholders ("%s", "%d", "%.2f", ...) filled in order with already
+// formatted arguments; the translated text itself is never used as a printf format.
 std::string fillTemplate(const char* fmt, std::span<const std::string> args, const std::string& fallback) {
     if (!fmt || !*fmt) return fallback;
     std::string s = tr(fmt);
-    size_t pos = 0;
-    for (const std::string& arg : args) {
-        const size_t p = s.find("%s", pos);
+    size_t pos = 0, next = 0;
+    while (next < args.size()) {
+        const size_t p = s.find('%', pos);
         if (p == std::string::npos) break;
-        s.replace(p, 2, arg);
+        if (p + 1 < s.size() && s[p + 1] == '%') { pos = p + 2; continue; }
+        size_t end = p + 1;
+        while (end < s.size() && std::strchr("diouxXeEfFgGaAcsp", s[end]) == nullptr) ++end;
+        if (end >= s.size()) break;
+        const std::string& arg = args[next++];
+        s.replace(p, end - p + 1, arg);
         pos = p + arg.size();
     }
     return s;
+}
+
+template <class... Args>
+std::string trFormat(const char* fmt, const Args&... args) {
+    const std::string values[] = {std::string(args)...};
+    return fillTemplate(fmt, std::span<const std::string>(values, sizeof...(Args)), {});
 }
 std::string settingLabel(const RadioSetting& r) {
     if (r.labelKey.empty()) return r.label;
@@ -291,10 +303,10 @@ void schedulePanel(TxUi& s, bool running) {
 
 void scheduleStatus(TxUi& s) {
     if (s.schedArmed && !s.session.running()) {
-        char b[160];
-        if (s.schedNext >= 0) snprintf(b, sizeof b, tr("Scheduled: next start %s (%d sent so far)"), utcText(s.schedNext).c_str(), s.schedDone);
-        else snprintf(b, sizeof b, "%s", tr("Scheduled"));
-        banner(Note::Info, b);
+        if (s.schedNext >= 0) {
+            const std::string text = trFormat(N_("Scheduled: next start %s (%d sent so far)"), utcText(s.schedNext), std::to_string(s.schedDone));
+            banner(Note::Info, text.c_str());
+        } else banner(Note::Info, tr("Scheduled"));
         if (ImGui::Button(tr("Cancel the schedule"))) { s.schedArmed = false; s.schedNext = -1; }
     }
 }
@@ -349,9 +361,8 @@ void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
         const auto it = a.tune.radio.find("ppm");
         const double rxPpm = it != a.tune.radio.end() ? atof(it->second.c_str()) : 0;
         ImGui::BeginDisabled(!same || rxPpm == 0);
-        char lab[96];
-        snprintf(lab, sizeof lab, tr("Use the receiver's %.2f ppm"), rxPpm);
-        if (ImGui::SmallButton(lab)) { c.ppm = rxPpm; ch = true; }
+        const std::string lab = trFormat(N_("Use the receiver's %.2f ppm"), std::format("{:.2f}", rxPpm));
+        if (ImGui::SmallButton(lab.c_str())) { c.ppm = rxPpm; ch = true; }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("The receiver's correction of this same radio (its crystal is shared by both directions). Only offered when the receiver uses this radio and has a correction."));
     }
@@ -406,11 +417,13 @@ void powerReadout(TxUi& s, const DeviceInfo* radio) {
     const TxCalibration c = calibrationFor(s.radioKey);
     const double p = txCalPowerDbm(c, s.gainDb, s.ampOn);
     if (!std::isfinite(p)) return;
-    char b[160];
     const double mw = std::pow(10.0, p / 10.0);
-    if (mw >= 1000) snprintf(b, sizeof b, tr("a full-scale carrier at this level: about %.1f dBm (%.2f W), from this radio's power table"), p, mw / 1000);
-    else snprintf(b, sizeof b, tr("a full-scale carrier at this level: about %.1f dBm (%.3g mW), from this radio's power table"), p, mw);
-    ImGui::TextDisabled("%s", tr(b));
+    const std::string text = mw >= 1000
+        ? trFormat(N_("a full-scale carrier at this level: about %.1f dBm (%.2f W), from this radio's power table"),
+                   std::format("{:.1f}", p), std::format("{:.2f}", mw / 1000))
+        : trFormat(N_("a full-scale carrier at this level: about %.1f dBm (%.3g mW), from this radio's power table"),
+                   std::format("{:.1f}", p), std::format("{:.3g}", mw));
+    ImGui::TextDisabled("%s", text.c_str());
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::InputDouble("##txtarget", &s.targetDbm, 0, 0, "%.1f dBm")) plat::basePrefs().setD("tx.targetDbm", s.targetDbm);
     ImGui::SameLine();
@@ -421,9 +434,8 @@ void powerReadout(TxUi& s, const DeviceInfo* radio) {
             s.gainSet = true;
             const bool hasRange = radio->txGainMaxDb > radio->txGainMinDb;
             if (hasRange && (g < radio->txGainMinDb || g > radio->txGainMaxDb)) {
-                char w[200];
-                snprintf(w, sizeof w, tr("%.1f dB is outside this radio's gain scale (%.1f to %.1f dB); the radio will hold it at its own limit."), g, radio->txGainMinDb, radio->txGainMaxDb);
-                s.info = w;
+                s.info = trFormat(N_("%.1f dB is outside this radio's gain scale (%.1f to %.1f dB); the radio will hold it at its own limit."),
+                                  std::format("{:.1f}", g), std::format("{:.1f}", radio->txGainMinDb), std::format("{:.1f}", radio->txGainMaxDb));
             }
         }
     }
