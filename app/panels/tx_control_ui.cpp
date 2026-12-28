@@ -6,18 +6,15 @@
 // predicted output power, and the schedule (start at a time, repeat). The owner's TX rules hold throughout: every value is sent as typed (clamped only to the
 // radio's own reported scale), a value outside the radio's range is a note, never a refusal; the operator's Start is the decision.
 #include "tx_state.h"
+#include "setting_row_ui.h"
 #include "../platform/platform.h"
-#include "dect2/common/thread_name.h"
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <format>
-#include <mutex>
-#include <set>
 #include <span>
 #include <string_view>
 
@@ -104,8 +101,6 @@ std::string settingLabel(const RadioSetting& r) {
 }
 std::string settingHelp(const RadioSetting& r) { return fillTemplate(r.helpFmt.c_str(), r.helpArgs, r.help); }
 
-std::string numText(double v) { return std::format("{:.6g}", v); }
-
 // One typed driver setting of the radio (a bool, a choice, a number or free text), in the same layout as the other rows of the panel.
 // `v` is the value in TxUi::txSettings: empty means the driver's own default (r.def); true when it changed (the new value in v, "" = default).
 bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) {
@@ -115,42 +110,23 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
     bool changed = false;
     ImGui::PushID(r.key.c_str());
     switch (r.type) {
-    case RadioSetting::Bool: {
+    case RadioSetting::Bool:
         rowLabel(label.c_str(), help.c_str());
-        bool on = cur == "1";
-        if (ImGui::Checkbox("##txset", &on)) { v = on ? "1" : "0"; changed = true; }
+        changed = settingui::drawBool("##txset", cur, v);
         break;
-    }
-    case RadioSetting::Choice: {
-        size_t at = 0;
-        for (size_t i = 0; i < r.values.size(); i++) if (r.values[i] == cur) at = i;
+    case RadioSetting::Choice:
         rowLabel(label.c_str(), help.c_str());
-        if (ImGui::BeginCombo("##txset", at < r.names.size() ? r.names[at].c_str() : cur.c_str())) {
-            for (size_t i = 0; i < r.values.size(); i++)
-                if (ImGui::Selectable(i < r.names.size() ? r.names[i].c_str() : r.values[i].c_str(), i == at) && i != at) { v = r.values[i]; changed = true; }
-            ImGui::EndCombo();
-        }
+        changed = settingui::drawChoice("##txset", r, cur, v);
         break;
-    }
     case RadioSetting::Number: {
         // typed values are taken when the field is left (not at every key); the step buttons take effect at once
         static std::map<std::string, double> editing;
         auto it = editing.find(editKey);
         double val = it != editing.end() ? it->second : atof(cur.c_str());
         rowLabel(label.c_str(), help.c_str());
-        const int dec = r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3;
-        const std::string unit = r.unit.empty() ? "" : " " + r.unit;
-        const std::string fmt = std::format("%.{}f{}", dec, unit);
+        const std::string fmt = settingui::numberFormat(r);
         if (ImGui::InputDouble("##txset", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt.c_str())) editing[editKey] = val;
-        it = editing.find(editKey);
-        if (it != editing.end() && !ImGui::IsItemActive()) {
-            double x = it->second;
-            if (r.maxV > r.minV) x = std::min(r.maxV, std::max(r.minV, x));   // clamped only to the driver's own reported scale
-            if (r.step >= 1) x = std::round(x);
-            editing.erase(it);
-            const std::string nv = numText(x);
-            if (nv != numText(atof(cur.c_str()))) { v = nv; changed = true; }
-        }
+        changed = settingui::finishNumberEdit(editing, editKey, r, cur, v);
         break;
     }
     case RadioSetting::Text: {
@@ -162,17 +138,12 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
         std::string buf = shown.substr(0, 511);
         buf.resize(512);
         if (ImGui::InputText("##txset", buf.data(), buf.size(), r.secret ? ImGuiInputTextFlags_Password : 0)) editing[editKey] = buf.c_str();
-        it = editing.find(editKey);
-        if (it != editing.end() && !ImGui::IsItemActive()) {
-            if (it->second != cur) { v = it->second; changed = true; }
-            editing.erase(it);
-        }
+        changed = settingui::finishTextEdit(editing, editKey, cur, v);
         break;
     }
     }
     ImGui::PopID();
-    if (changed && (v == r.def || (r.type == RadioSetting::Number && numText(atof(v.c_str())) == numText(atof(r.def.c_str()))))) v.clear();
-    return changed;
+    return settingui::clearIfDefault(r, v, changed);
 }
 
 TxSchedule scheduleOf(const TxUi& s) {
@@ -276,28 +247,16 @@ void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
                 setsCh = true;
             }
         } else if (radio->kind == DeviceInfo::Soapy) {
-            static std::mutex probeMu;
-            static std::set<std::string> probedOk, probedTried;
             static std::string triedKey;
-            static std::atomic<bool> probing{false};
+            settingui::SoapyProbe& probe = settingui::txSoapyProbe();
             const std::string key = s.radioKey.empty() ? radio->name : s.radioKey;
             if (triedKey != key) {
-                std::lock_guard<std::mutex> lk(probeMu);
                 triedKey = key;
-                probedTried.clear();
+                probe.clearTried();
             }
-            bool known = false;
-            { std::lock_guard<std::mutex> lk(probeMu); known = probedOk.contains(key); }
-            if (!running && !s.dryRun && !probing.load() && !known && !probedTried.contains(key)) {
-                probedTried.insert(key);
-                probing = true;
-                DeviceInfo copy = *radio;
-                dect2::namedThread("onair-probe", [copy, key]() {
-                    if (probeSoapyRanges(copy)) { std::lock_guard<std::mutex> lk(probeMu); probedOk.insert(key); }
-                    probing = false;
-                }).detach();
-            }
-            if (!running && !s.dryRun && probing.load()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
+            const bool known = probe.known(key);
+            if (!running && !s.dryRun) probe.start(*radio, key);
+            if (!running && !s.dryRun && probe.busy()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
             else if (known) ImGui::TextDisabled("%s", tr("This driver lists no transmit settings of its own."));
             else ImGui::TextDisabled("%s", tr("The driver's own transmit settings show up here once this radio has been opened once."));
         }
