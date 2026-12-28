@@ -19,6 +19,7 @@
 #include <mutex>
 #include <set>
 #include <span>
+#include <string_view>
 
 using namespace txui;
 
@@ -38,17 +39,14 @@ namespace {
     N_("One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune."),
 };
 
-std::string calPrefKey(const std::string& radioKey) {
-    std::string k = "tx.cal.";
-    for (char c : radioKey) k += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
+std::string radioPrefKey(std::string_view prefix, std::string_view radioKey) {
+    std::string k{prefix};
+    for (const char c : radioKey) k += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
     return k;
 }
 
-std::string txSetPrefKey(const std::string& radioKey) {
-    std::string k = "tx.sets.";
-    for (char c : radioKey) k += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
-    return k;
-}
+std::string calPrefKey(const std::string& radioKey) { return radioPrefKey("tx.cal.", radioKey); }
+std::string txSetPrefKey(const std::string& radioKey) { return radioPrefKey("tx.sets.", radioKey); }
 
 std::map<std::string, std::string> loadTxSettings(const std::string& radioKey) {
     if (radioKey.empty()) return {};
