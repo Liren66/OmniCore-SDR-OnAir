@@ -189,7 +189,7 @@ static void plutoUsrpSoapyChecks() {
         CHECK(parsed == want2, "tx settings parse keeps values after the first '=' and drops empty keys and values");
         CHECK(txSetText({}).empty() && txSetFromText("").empty(), "empty tx settings text");
         const std::map<std::string, std::string> odd = {{"txset.pass", "a;b%c=d"}, {"k=y", "line\n2"}};
-        CHECK(txSetFromText(txSetText(odd)) == odd, "tx settings with ; % = and a line break round trip");
+        CHECK(txSetFromText(txSetText(odd)) == odd, "tx settings with ; %% = and a line break round trip");
     }
 }
 
