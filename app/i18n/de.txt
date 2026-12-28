@@ -8247,3 +8247,28 @@ Record TV	TV aufnehmen
 Separate files	Getrennte Dateien
 One file with both	Eine Datei mit beidem
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Speichert Bild und Ton, die Sie empfangen. Das Bild ist MPEG-2 in einer .mkv-Datei; der Ton ist WAV oder FLAC, wie neben Audio aufnehmen gewählt.
+Driver transmit settings	Sendeeinstellungen des Treibers
+Loading driver settings...	Einstellungen des Treibers werden geladen...
+This driver lists no transmit settings of its own.	Dieser Treiber listet keine eigenen Sendeeinstellungen auf.
+The driver's own transmit settings show up here once this radio has been opened once.	Die eigenen Sendeeinstellungen des Treibers erscheinen hier, sobald dieses Radio einmal geöffnet wurde.
+A transmit setting of the radio's SoapySDR driver (%s).	Eine Sendeeinstellung des SoapySDR-Treibers des Radios (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR-Treibereinstellung %s, geräteweit)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR-Treibereinstellung %s, Senden)
+Low-noise amplifier	Rauscharmer Verstärker
+Variable-gain amplifier	Verstärker mit variabler Verstärkung
+Transimpedance amplifier	Transimpedanzverstärker
+Programmable-gain amplifier	Verstärker mit programmierbarer Verstärkung
+RF amplifier	HF-Verstärker
+RF gain	HF-Verstärkung
+IF gain	ZF-Verstärkung
+Baseband gain	Basisbandverstärkung
+Mixer gain	Mischerverstärkung
+Attenuator	Dämpfungsglied
+IF gain reduction	ZF-Verstärkungsreduzierung
+RF gain reduction (LNA state)	HF-Verstärkungsreduzierung (LNA-Zustand)
+LNA gain	LNA-Verstärkung
+Tuner gain	Tunerverstärkung
+Output pad	Ausgangsdämpfungsglied
+Intermediate amplifier	Zwischenverstärker
+Gain stage	Verstärkungsstufe
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Ein Sendeverstärkungselement des Treibers des Radios (%s), in dB. Von Hand gesetzt wird es nach der Gesamtverstärkung geschrieben und überschreibt, was die Gesamtverstärkung dieser Stufe gibt; die anderen Stufen folgen weiterhin der Gesamtverstärkung. Wird beim Start und beim Umstimmen an den Treiber gesendet.

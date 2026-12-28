@@ -8164,3 +8164,27 @@ Record TV	Enregistrer la TV
 Separate files	Fichiers séparés
 One file with both	Un fichier avec les deux
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Enregistre l'image et le son reçus. L'image est en MPEG-2 dans un fichier .mkv ; le son est en WAV ou FLAC selon le choix à côté de Enregistrer l'audio.
+Driver transmit settings	Réglages d'émission du pilote
+This driver lists no transmit settings of its own.	Ce pilote ne liste aucun réglage d'émission propre.
+The driver's own transmit settings show up here once this radio has been opened once.	Les réglages d'émission propres au pilote apparaissent ici une fois cette radio ouverte.
+A transmit setting of the radio's SoapySDR driver (%s).	Un réglage d'émission du pilote SoapySDR de la radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (réglage du pilote SoapySDR %s, pour tout l'appareil)
+%s (SoapySDR driver setting %s, transmit)	%s (réglage du pilote SoapySDR %s, émission)
+Low-noise amplifier	Amplificateur à faible bruit
+Variable-gain amplifier	Amplificateur à gain variable
+Transimpedance amplifier	Amplificateur de transimpédance
+Programmable-gain amplifier	Amplificateur à gain programmable
+RF amplifier	Amplificateur RF
+RF gain	Gain RF
+IF gain	Gain FI
+Baseband gain	Gain en bande de base
+Mixer gain	Gain du mélangeur
+Attenuator	Atténuateur
+IF gain reduction	Réduction de gain FI
+RF gain reduction (LNA state)	Réduction de gain RF (état LNA)
+LNA gain	Gain LNA
+Tuner gain	Gain du syntoniseur
+Output pad	Atténuateur de sortie
+Intermediate amplifier	Amplificateur intermédiaire
+Gain stage	Étage de gain
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un élément de gain d'émission du pilote de la radio (%s), en dB. Réglé à la main, il est appliqué après le gain global et remplace ce que le gain global donne à cet étage ; les autres étages suivent toujours le gain global. Envoyé au pilote au démarrage et lors d'un réaccord.

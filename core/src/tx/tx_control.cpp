@@ -6,6 +6,7 @@
 #include "dect2/tx/tx.h"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -244,6 +245,53 @@ std::string txStageGainsText(const std::map<std::string, std::string>& radio) {
         s += b;
     }
     return s;
+}
+
+// The typed settings are kept as "key=value" items separated by ';': a '%', a ';', a control character (or a '=' in a key) in a driver
+// setting's name or value is written as %XX, so a password or a path comes back exactly as it was typed.
+std::string txSetEscape(const std::string& v, bool key) {
+    std::string r;
+    for (unsigned char c : v) {
+        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) {
+            char b[4];
+            snprintf(b, sizeof b, "%%%02X", c);
+            r += b;
+        } else r += (char)c;
+    }
+    return r;
+}
+
+std::string txSetUnescape(const std::string& v) {
+    std::string r;
+    for (size_t i = 0; i < v.size(); i++) {
+        if (v[i] == '%' && i + 2 < v.size() && std::isxdigit((unsigned char)v[i + 1]) && std::isxdigit((unsigned char)v[i + 2])) {
+            r += (char)strtol(v.substr(i + 1, 2).c_str(), nullptr, 16);
+            i += 2;
+        } else r += v[i];
+    }
+    return r;
+}
+
+std::string txSetText(const std::map<std::string, std::string>& sets) {
+    std::string s;
+    for (const auto& kv : sets) {
+        if (kv.first.empty() || kv.second.empty()) continue;
+        s += (s.empty() ? "" : ";") + txSetEscape(kv.first, true) + "=" + txSetEscape(kv.second, false);
+    }
+    return s;
+}
+
+std::map<std::string, std::string> txSetFromText(const std::string& text) {
+    std::map<std::string, std::string> out;
+    for (const std::string& item : split(text, ';')) {
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = txSetUnescape(trim(item.substr(0, eq)));
+        const std::string v = txSetUnescape(item.substr(eq + 1));
+        if (k.empty() || v.empty()) continue;
+        out[k] = v;
+    }
+    return out;
 }
 
 TxHwPlan hackrfTxPlan(const TxTune& t) {

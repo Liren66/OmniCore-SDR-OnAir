@@ -6678,3 +6678,28 @@ Record TV	Grabar TV
 Separate files	Archivos separados
 One file with both	Un archivo con ambos
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Guarda la imagen y el sonido que recibe. La imagen es MPEG-2 en un archivo .mkv; el sonido es WAV o FLAC según lo elegido junto a Grabar audio.
+Driver transmit settings	Ajustes de transmisión del controlador
+Loading driver settings...	Cargando los ajustes del controlador...
+This driver lists no transmit settings of its own.	Este controlador no lista ajustes de transmisión propios.
+The driver's own transmit settings show up here once this radio has been opened once.	Los ajustes de transmisión propios del controlador aparecen aquí una vez abierta esta radio.
+A transmit setting of the radio's SoapySDR driver (%s).	Un ajuste de transmisión del controlador SoapySDR de la radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (ajuste del controlador SoapySDR %s, de todo el dispositivo)
+%s (SoapySDR driver setting %s, transmit)	%s (ajuste del controlador SoapySDR %s, transmisión)
+Low-noise amplifier	Amplificador de bajo ruido
+Variable-gain amplifier	Amplificador de ganancia variable
+Transimpedance amplifier	Amplificador de transimpedancia
+Programmable-gain amplifier	Amplificador de ganancia programable
+RF amplifier	Amplificador de RF
+RF gain	Ganancia de RF
+IF gain	Ganancia de FI
+Baseband gain	Ganancia de banda base
+Mixer gain	Ganancia del mezclador
+Attenuator	Atenuador
+IF gain reduction	Reducción de ganancia de FI
+RF gain reduction (LNA state)	Reducción de ganancia de RF (estado de LNA)
+LNA gain	Ganancia de LNA
+Tuner gain	Ganancia del sintonizador
+Output pad	Atenuador de salida
+Intermediate amplifier	Amplificador intermedio
+Gain stage	Etapa de ganancia
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un elemento de ganancia de transmisión del controlador de la radio (%s), en dB. Si se fija a mano, se escribe después de la ganancia general, anulando lo que la ganancia general da a esta etapa; las demás etapas siguen siguiendo la ganancia general. Se envía al controlador al Iniciar y al resintonizar.

@@ -5895,3 +5895,28 @@ Record TV	Nagraj TV
 Separate files	Osobne pliki
 One file with both	Jeden plik z obiema
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Zapisuje odbierany obraz i dźwięk. Obraz to MPEG-2 w pliku .mkv; dźwięk to WAV lub FLAC, jak wybrano obok Nagraj dźwięk.
+Driver transmit settings	Ustawienia nadawania sterownika
+Loading driver settings...	Ładowanie ustawień sterownika...
+This driver lists no transmit settings of its own.	Ten sterownik nie wymienia żadnych własnych ustawień nadawania.
+The driver's own transmit settings show up here once this radio has been opened once.	Własne ustawienia nadawania sterownika pojawią się tutaj, gdy to radio zostanie raz otwarte.
+A transmit setting of the radio's SoapySDR driver (%s).	Ustawienie nadawania sterownika SoapySDR radia (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (ustawienie sterownika SoapySDR %s, całego urządzenia)
+%s (SoapySDR driver setting %s, transmit)	%s (ustawienie sterownika SoapySDR %s, nadawanie)
+Low-noise amplifier	Wzmacniacz niskoszumowy
+Variable-gain amplifier	Wzmacniacz o zmiennym wzmocnieniu
+Transimpedance amplifier	Wzmacniacz transimpedancyjny
+Programmable-gain amplifier	Wzmacniacz o programowalnym wzmocnieniu
+RF amplifier	Wzmacniacz RF
+RF gain	Wzmocnienie RF
+IF gain	Wzmocnienie IF
+Baseband gain	Wzmocnienie pasma podstawowego
+Mixer gain	Wzmocnienie miksera
+Attenuator	Tłumik
+IF gain reduction	Redukcja wzmocnienia IF
+RF gain reduction (LNA state)	Redukcja wzmocnienia RF (stan LNA)
+LNA gain	Wzmocnienie LNA
+Tuner gain	Wzmocnienie tunera
+Output pad	Tłumik wyjściowy
+Intermediate amplifier	Wzmacniacz pośredni
+Gain stage	Stopień wzmocnienia
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Jeden element wzmocnienia nadawania sterownika radia (%s), w dB. Ustawiony ręcznie jest zapisywany po wzmocnieniu całkowitym i zastępuje to, co wzmocnienie całkowite daje temu stopniowi; pozostałe stopnie nadal podążają za wzmocnieniem całkowitym. Wysyłany do sterownika przy uruchomieniu i przestrojeniu.

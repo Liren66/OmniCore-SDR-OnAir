@@ -63,8 +63,9 @@ inline double chooseBandwidth(const std::vector<Span>& table, double want) {
     return best;
 }
 
-// How a driver's gain element is shown: its own name kept in brackets so the user can match it to the driver's documentation
-struct StageName { std::string label, unit; };
+// How a driver's gain element is shown: its own name kept in brackets so the user can match it to the driver's documentation.
+// labelKey is OnAir's own English base label for translating; labelSuffix is the element name kept as the driver wrote it.
+struct StageName { std::string label, unit, labelKey, labelSuffix; };
 inline StageName stageName(const std::string& element) {
     std::string u = element;
     for (auto& c : u) c = (char)toupper((unsigned char)c);
@@ -74,8 +75,11 @@ inline StageName stageName(const std::string& element) {
         {"ATT", "Attenuator"}, {"IFGR", "IF gain reduction"}, {"RFGR", "RF gain reduction (LNA state)"}, {"LNAG", "LNA gain"}, {"TUNER", "Tuner gain"},
         {"PAD", "Output pad"}, {"IAMP", "Intermediate amplifier"}};
     const auto it = known.find(u);
+    const bool base = it != known.end();
     StageName n;
-    n.label = it == known.end() ? "Gain stage " + element : it->second + " (" + element + ")";
+    n.labelKey = base ? it->second : "Gain stage";
+    n.labelSuffix = base ? " (" + element + ")" : " " + element;
+    n.label = n.labelKey + n.labelSuffix;
     n.unit = "dB";
     return n;
 }

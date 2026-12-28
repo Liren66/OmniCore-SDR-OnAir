@@ -7070,3 +7070,28 @@ Record TV	TVを録画
 Separate files	別々のファイル
 One file with both	両方を1つのファイルに
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	受信した映像と音声を保存します。映像は.mkvファイルのMPEG-2、音声は音声録音の横で選んだWAVまたはFLACです。
+Driver transmit settings	ドライバーの送信設定
+Loading driver settings...	ドライバーの設定を読み込み中...
+This driver lists no transmit settings of its own.	このドライバーには独自の送信設定はありません。
+The driver's own transmit settings show up here once this radio has been opened once.	ドライバー固有の送信設定は、この無線機を一度開くとここに表示されます。
+A transmit setting of the radio's SoapySDR driver (%s).	無線機の SoapySDR ドライバーの送信設定 (%s)。
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR ドライバー設定 %s、デバイス全体)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR ドライバー設定 %s、送信)
+Low-noise amplifier	低雑音増幅器
+Variable-gain amplifier	可変ゲイン増幅器
+Transimpedance amplifier	トランスインピーダンス増幅器
+Programmable-gain amplifier	プログラム可能ゲイン増幅器
+RF amplifier	RF 増幅器
+RF gain	RF ゲイン
+IF gain	IF ゲイン
+Baseband gain	ベースバンドゲイン
+Mixer gain	ミキサーゲイン
+Attenuator	減衰器
+IF gain reduction	IF ゲイン低減
+RF gain reduction (LNA state)	RF ゲイン低減 (LNA 状態)
+LNA gain	LNA ゲイン
+Tuner gain	チューナーゲイン
+Output pad	出力パッド
+Intermediate amplifier	中間増幅器
+Gain stage	ゲイン段
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	無線機のドライバーの送信ゲイン要素 (%s)、単位は dB。手動で設定すると総合ゲインの後に書き込まれ、総合ゲインがこの段に与える値を上書きします。他の段は引き続き総合ゲインに従います。開始時と再同調時にドライバーへ送信されます。

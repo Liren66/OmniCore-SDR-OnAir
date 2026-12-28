@@ -8077,3 +8077,27 @@ Separate files	File separati
 One file with both	Un file con entrambi
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Salva l'immagine e l'audio ricevuti. L'immagine è MPEG-2 in un file .mkv; l'audio è WAV o FLAC come scelto accanto a Registra audio.
 The OnAir server plays the signal itself. This switch is for a radio on this computer.	Il server OnAir riproduce da sé il segnale. Questo interruttore vale per una radio collegata a questo computer.
+Driver transmit settings	Impostazioni di trasmissione del driver
+This driver lists no transmit settings of its own.	Questo driver non elenca impostazioni di trasmissione proprie.
+The driver's own transmit settings show up here once this radio has been opened once.	Le impostazioni di trasmissione proprie del driver compaiono qui una volta aperta questa radio.
+A transmit setting of the radio's SoapySDR driver (%s).	Un'impostazione di trasmissione del driver SoapySDR della radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (impostazione del driver SoapySDR %s, a livello di dispositivo)
+%s (SoapySDR driver setting %s, transmit)	%s (impostazione del driver SoapySDR %s, trasmissione)
+Low-noise amplifier	Amplificatore a basso rumore
+Variable-gain amplifier	Amplificatore a guadagno variabile
+Transimpedance amplifier	Amplificatore a transimpedenza
+Programmable-gain amplifier	Amplificatore a guadagno programmabile
+RF amplifier	Amplificatore RF
+RF gain	Guadagno RF
+IF gain	Guadagno IF
+Baseband gain	Guadagno in banda base
+Mixer gain	Guadagno del mixer
+Attenuator	Attenuatore
+IF gain reduction	Riduzione del guadagno IF
+RF gain reduction (LNA state)	Riduzione del guadagno RF (stato LNA)
+LNA gain	Guadagno LNA
+Tuner gain	Guadagno del sintonizzatore
+Output pad	Attenuatore di uscita
+Intermediate amplifier	Amplificatore intermedio
+Gain stage	Stadio di guadagno
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un elemento di guadagno di trasmissione del driver della radio (%s), in dB. Impostato a mano viene scritto dopo il guadagno complessivo, sostituendo ciò che il guadagno complessivo dà a questo stadio; gli altri stadi seguono ancora il guadagno complessivo. Inviato al driver all'avvio e a ogni risintonizzazione.

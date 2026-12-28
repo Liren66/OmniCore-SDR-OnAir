@@ -7,21 +7,51 @@
 // radio's own reported scale), a value outside the radio's range is a note, never a refusal; the operator's Start is the decision.
 #include "tx_state.h"
 #include "../platform/platform.h"
+#include "dect2/common/thread_name.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <mutex>
+#include <set>
 
 using namespace txui;
 
 namespace {
 
+// OnAir's own texts for driver transmit settings (core/src/source/source_soapy.cpp, soapy_logic.h) come through tr() when drawn; listed
+// here as templates (%s = the value that follows) so the catalogs carry them and test_i18n scans them.
+[[maybe_unused]] const char* const kTxSettingTexts[] = {
+    N_("A transmit setting of the radio's SoapySDR driver (%s)."),
+    N_("%s (SoapySDR driver setting %s, device-wide)"),
+    N_("%s (SoapySDR driver setting %s, transmit)"),
+    N_("Low-noise amplifier"), N_("Variable-gain amplifier"), N_("Transimpedance amplifier"),
+    N_("Programmable-gain amplifier"), N_("RF amplifier"), N_("RF gain"), N_("IF gain"),
+    N_("Baseband gain"), N_("Mixer gain"), N_("Attenuator"), N_("IF gain reduction"),
+    N_("RF gain reduction (LNA state)"), N_("LNA gain"), N_("Tuner gain"), N_("Output pad"),
+    N_("Intermediate amplifier"), N_("Gain stage"),
+    N_("One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune."),
+};
+
 std::string calPrefKey(const std::string& radioKey) {
     std::string k = "tx.cal.";
     for (char c : radioKey) k += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
     return k;
+}
+
+std::string txSetPrefKey(const std::string& radioKey) {
+    std::string k = "tx.sets.";
+    for (char c : radioKey) k += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
+    return k;
+}
+
+std::map<std::string, std::string> loadTxSettings(const std::string& radioKey) {
+    if (radioKey.empty()) return {};
+    return txSetFromText(plat::basePrefs().getS(txSetPrefKey(radioKey).c_str(), ""));
 }
 
 double nowUtc() { return (double)time(nullptr); }
@@ -43,16 +73,112 @@ float labelWidth() { return std::max(140.f * gUi, ImGui::GetContentRegionAvail()
 
 void rowLabel(const char* label, const char* tip) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tr(label));
+    ImGui::TextUnformatted(label);
     if (tip && ImGui::IsItemHovered()) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(320 * gUi);
-        ImGui::TextUnformatted(tr(tip));
+        ImGui::TextUnformatted(tip);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
     ImGui::SameLine(labelWidth());
     ImGui::SetNextItemWidth(-1);
+}
+
+// A translated core template with its "%s" placeholders filled in order, never used as a printf format itself.
+std::string fillTemplate(const char* fmt, const std::vector<std::string>& args, const std::string& fallback) {
+    if (!fmt || !*fmt) return fallback;
+    std::string s = tr(fmt);
+    size_t pos = 0;
+    for (const std::string& arg : args) {
+        const size_t p = s.find("%s", pos);
+        if (p == std::string::npos) break;
+        s.replace(p, 2, arg);
+        pos = p + arg.size();
+    }
+    return s;
+}
+std::string settingLabel(const RadioSetting& r) {
+    if (r.labelKey.empty()) return r.label;
+    return std::string(tr(r.labelKey.c_str())) + r.labelSuffix;
+}
+std::string settingHelp(const RadioSetting& r) { return fillTemplate(r.helpFmt.c_str(), r.helpArgs, r.help); }
+
+std::string numText(double v) {
+    char b[48];
+    const auto r = std::to_chars(b, b + sizeof b, v, std::chars_format::general, 6);
+    if (r.ec != std::errc()) return {};
+    return std::string(b, r.ptr);
+}
+
+// One typed driver setting of the radio (a bool, a choice, a number or free text), in the same layout as the other rows of the panel.
+// `v` is the value in TxUi::txSettings: empty means the driver's own default (r.def); true when it changed (the new value in v, "" = default).
+bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) {
+    const std::string cur = v.empty() ? r.def : v;
+    const std::string editKey = id + "|" + r.key;
+    const std::string label = settingLabel(r), help = settingHelp(r);
+    bool changed = false;
+    ImGui::PushID(r.key.c_str());
+    switch (r.type) {
+    case RadioSetting::Bool: {
+        rowLabel(label.c_str(), help.c_str());
+        bool on = cur == "1";
+        if (ImGui::Checkbox("##txset", &on)) { v = on ? "1" : "0"; changed = true; }
+        break;
+    }
+    case RadioSetting::Choice: {
+        size_t at = 0;
+        for (size_t i = 0; i < r.values.size(); i++) if (r.values[i] == cur) at = i;
+        rowLabel(label.c_str(), help.c_str());
+        if (ImGui::BeginCombo("##txset", at < r.names.size() ? r.names[at].c_str() : cur.c_str())) {
+            for (size_t i = 0; i < r.values.size(); i++)
+                if (ImGui::Selectable(i < r.names.size() ? r.names[i].c_str() : r.values[i].c_str(), i == at) && i != at) { v = r.values[i]; changed = true; }
+            ImGui::EndCombo();
+        }
+        break;
+    }
+    case RadioSetting::Number: {
+        // typed values are taken when the field is left (not at every key); the step buttons take effect at once
+        static std::map<std::string, double> editing;
+        auto it = editing.find(editKey);
+        double val = it != editing.end() ? it->second : atof(cur.c_str());
+        rowLabel(label.c_str(), help.c_str());
+        char fmt[48];
+        const int dec = r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3;
+        const std::string unit = r.unit.empty() ? "" : " " + r.unit;
+        snprintf(fmt, sizeof fmt, "%%.%df%s", dec, unit.c_str());
+        if (ImGui::InputDouble("##txset", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt)) editing[editKey] = val;
+        it = editing.find(editKey);
+        if (it != editing.end() && !ImGui::IsItemActive()) {
+            double x = it->second;
+            if (r.maxV > r.minV) x = std::min(r.maxV, std::max(r.minV, x));   // clamped only to the driver's own reported scale
+            if (r.step >= 1) x = std::round(x);
+            editing.erase(it);
+            const std::string nv = numText(x);
+            if (nv != numText(atof(cur.c_str()))) { v = nv; changed = true; }
+        }
+        break;
+    }
+    case RadioSetting::Text: {
+        // typed text is taken when the field is left (not at every key)
+        static std::map<std::string, std::string> editing;
+        auto it = editing.find(editKey);
+        const std::string shown = it != editing.end() ? it->second : cur;
+        rowLabel(label.c_str(), help.c_str());
+        char buf[512];
+        snprintf(buf, sizeof buf, "%s", shown.c_str());
+        if (ImGui::InputText("##txset", buf, sizeof buf, r.secret ? ImGuiInputTextFlags_Password : 0)) editing[editKey] = buf;
+        it = editing.find(editKey);
+        if (it != editing.end() && !ImGui::IsItemActive()) {
+            if (it->second != cur) { v = it->second; changed = true; }
+            editing.erase(it);
+        }
+        break;
+    }
+    }
+    ImGui::PopID();
+    if (changed && (v == r.def || (r.type == RadioSetting::Number && numText(atof(v.c_str())) == numText(atof(r.def.c_str()))))) v.clear();
+    return changed;
 }
 
 TxSchedule scheduleOf(const TxUi& s) {
@@ -106,6 +232,8 @@ void resetControl(TxUi& s) {
     s.schedEverySec = 0;
     s.schedCount = 0;
     s.schedArmed = false;
+    s.txSettings.clear();
+    if (!s.radioKey.empty()) plat::basePrefs().setS(txSetPrefKey(s.radioKey).c_str(), "");
     saveControl(s);
 }
 
@@ -114,12 +242,22 @@ void controlApply(const TxUi& s, TxRequest& r) {
     if (s.destKind != 0) return;
     if (s.filterKhz > 0) r.tune.bandwidthHz = s.filterKhz * 1e3;
     if (s.stageGains[0]) txParseStageGains(s.stageGains, r.tune.radio);
+    // the typed driver transmit settings and gain stages of this radio come after the free-text stages, so the typed ones win on a shared stage
+    const std::map<std::string, std::string> sets = s.txSettingsFor == s.radioKey ? s.txSettings : loadTxSettings(s.radioKey);
+    for (const auto& kv : sets) if (!kv.first.empty() && !kv.second.empty()) r.tune.radio[kv.first] = kv.second;
     txApplyCalibration(calibrationFor(s.radioKey), r);   // a test (no RF) shows what the radio would be sent, its correction included
 }
 
-void radioControlPanel(TxUi& s, const DeviceInfo* radio, bool running) {
+void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
     loadControlPrefs(s);
-    bool ch = false;
+    if (s.txSettingsFor != s.radioKey) {   // this radio's typed driver settings (saved per radio)
+        s.txSettingsFor = s.radioKey;
+        s.txSettings = loadTxSettings(s.radioKey);
+    }
+    if (radio && radio->kind == DeviceInfo::Soapy && !noRadio(s)) {   // the driver's settings are known once the radio was opened
+        for (DeviceInfo& d : a.devices) if (&d == radio) { soapyLearnRanges(d); break; }
+    }
+    bool ch = false, setsCh = false;
     ImGui::BeginDisabled(running);
     {
         bool autoBw = s.filterKhz <= 0;
@@ -133,6 +271,42 @@ void radioControlPanel(TxUi& s, const DeviceInfo* radio, bool running) {
     }
     const bool generic = radio && radio->isGeneric();
     if (generic) {
+        if (!radio->txSettings.empty()) {   // every TX setting and gain stage the driver exports, with the field that fits its type
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", tr("Driver transmit settings"));
+            for (const RadioSetting& r : radio->txSettings) {
+                auto it = s.txSettings.find(r.key);
+                std::string v = it != s.txSettings.end() ? it->second : std::string();
+                if (!txSettingRow(r, v, s.radioKey)) continue;
+                if (v.empty()) s.txSettings.erase(r.key); else s.txSettings[r.key] = v;
+                setsCh = true;
+            }
+        } else if (radio->kind == DeviceInfo::Soapy) {
+            static std::mutex probeMu;
+            static std::set<std::string> probedOk, probedTried;
+            static std::string triedKey;
+            static std::atomic<bool> probing{false};
+            const std::string key = s.radioKey.empty() ? radio->name : s.radioKey;
+            if (triedKey != key) {
+                std::lock_guard<std::mutex> lk(probeMu);
+                triedKey = key;
+                probedTried.clear();
+            }
+            bool known = false;
+            { std::lock_guard<std::mutex> lk(probeMu); known = probedOk.count(key) > 0; }
+            if (!running && !s.dryRun && !probing.load() && !known && !probedTried.count(key)) {
+                probedTried.insert(key);
+                probing = true;
+                DeviceInfo copy = *radio;
+                dect2::namedThread("onair-probe", [copy, key]() {
+                    if (probeSoapyRanges(copy)) { std::lock_guard<std::mutex> lk(probeMu); probedOk.insert(key); }
+                    probing = false;
+                }).detach();
+            }
+            if (!running && !s.dryRun && probing.load()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
+            else if (known) ImGui::TextDisabled("%s", tr("This driver lists no transmit settings of its own."));
+            else ImGui::TextDisabled("%s", tr("The driver's own transmit settings show up here once this radio has been opened once."));
+        }
         rowLabel(tr("Gain stages"), tr("SoapySDR radios (LimeSDR, bladeRF, USRP, XTRX, ...): set a transmit gain stage by its driver name after the overall gain, for example PAD=40, IAMP=0. Each is clamped only to the range the driver reports for it; a name the driver does not list is sent anyway and the log says so. Empty: the overall gain only."));
         if (ImGui::InputTextWithHint("##txstages", "PAD=40, IAMP=0", s.stageGains, sizeof s.stageGains)) ch = true;
         std::map<std::string, std::string> probe;
@@ -140,6 +314,7 @@ void radioControlPanel(TxUi& s, const DeviceInfo* radio, bool running) {
     }
     ImGui::EndDisabled();
     if (ch) saveControl(s);
+    if (setsCh && !s.radioKey.empty()) plat::basePrefs().setS(txSetPrefKey(s.radioKey).c_str(), txSetText(s.txSettings));
 }
 
 void schedulePanel(TxUi& s, bool running) {
