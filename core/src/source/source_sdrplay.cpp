@@ -47,12 +47,8 @@ static std::vector<std::string> sdrplayLibNames() {
         if (const char* pf = getenv(env)) v.push_back(std::string(pf) + "\\SDRplay\\API" + arch);
     v.push_back(std::string("C:\\Program Files\\SDRplay\\API") + arch);
     {   // a copy next to the program
-        char path[MAX_PATH * 2] = {0};
-        if (GetModuleFileNameA(nullptr, path, (DWORD)sizeof path - 1)) {
-            std::string dir = path;
-            const size_t cut = dir.find_last_of("\\/");
-            if (cut != std::string::npos) v.push_back(dir.substr(0, cut + 1) + "sdrplay_api.dll");
-        }
+        const std::string dir = dect2::codec::programDir();
+        if (!dir.empty()) v.push_back(dect2::codec::joinPath(dir, "sdrplay_api.dll"));
     }
     v.push_back("sdrplay_api.dll");
 #else

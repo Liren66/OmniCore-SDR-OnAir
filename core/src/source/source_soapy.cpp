@@ -5,6 +5,7 @@
 // The HackRF keeps its own native source (source.cpp); a "hackrf" Soapy entry is hidden so a radio is listed once.
 #include "dect2/net/netgate.h"
 #include "dect2/tx/tx_control.h"
+#include "dect2/codec/codec_paths.h"
 #include "dect2/common/diag.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/engine/rate_choice.h"
@@ -59,17 +60,12 @@ namespace {
 void soapyLocateModules() {
 #ifdef _WIN32
     static const bool once = [] {
-        char path[MAX_PATH * 2] = {0};
-        if (GetModuleFileNameA(nullptr, path, (DWORD)sizeof path - 1)) {
-            std::string dir = path;
-            const size_t cut = dir.find_last_of("\\/");
-            if (cut != std::string::npos) {
-                dir.resize(cut);
-                if (const char* old = getenv("SOAPY_SDR_ROOT")) if (dir != old) fprintf(stderr, "SoapySDR: ignoring SOAPY_SDR_ROOT=%s, using the modules in %s\n", old, dir.c_str());
-                if (const char* old = getenv("SOAPY_SDR_PLUGIN_PATH")) fprintf(stderr, "SoapySDR: ignoring SOAPY_SDR_PLUGIN_PATH=%s\n", old);
-                _putenv_s("SOAPY_SDR_ROOT", dir.c_str());
-                _putenv_s("SOAPY_SDR_PLUGIN_PATH", "");   // an empty value removes it
-            }
+        const std::string dir = dect2::codec::programDir();
+        if (!dir.empty()) {
+            if (const char* old = getenv("SOAPY_SDR_ROOT")) if (dir != old) fprintf(stderr, "SoapySDR: ignoring SOAPY_SDR_ROOT=%s, using the modules in %s\n", old, dir.c_str());
+            if (const char* old = getenv("SOAPY_SDR_PLUGIN_PATH")) fprintf(stderr, "SoapySDR: ignoring SOAPY_SDR_PLUGIN_PATH=%s\n", old);
+            _putenv_s("SOAPY_SDR_ROOT", dir.c_str());
+            _putenv_s("SOAPY_SDR_PLUGIN_PATH", "");   // an empty value removes it
         }
         return true;
     }();
@@ -185,6 +181,36 @@ std::string soapyBool(const std::string& v) {
     for (auto& c : l) c = (char)tolower((unsigned char)c);
     return l == "true" || l == "1" || l == "on" || l == "yes" ? "1" : "0";
 }
+// Fills a RadioSetting from the typed fields of a driver's SoapySDR ArgInfo (bool, choice, free text or number); false when the type
+// is not one OnAir offers. `now` is the value the radio has now: a setting's default is that, not the ArgInfo's listed value. A free text
+// setting restarts the radio when textRestart is set (a connection setting), and is secret when its key or name mentions "pass".
+bool applyArgInfo(const SoapySDR::ArgInfo& info, const std::string& now, bool textRestart, RadioSetting& r) {
+    r.unit = info.units;
+    if (info.type == SoapySDR::ArgInfo::BOOL) {
+        r.type = RadioSetting::Bool;
+        r.def = soapyBool(now);
+    } else if (!info.options.empty()) {
+        r.type = RadioSetting::Choice;
+        r.values = info.options;
+        r.names = info.optionNames.size() == info.options.size() ? info.optionNames : info.options;
+        r.def = now;
+        if (std::ranges::find(r.values, r.def) == r.values.end()) r.def = r.values.front();
+    } else if (info.type == SoapySDR::ArgInfo::STRING) {   // free text: a host, a port or a password (typed in a field, taken when it is left)
+        r.type = RadioSetting::Text;
+        r.def = now;
+        r.restart = textRestart;
+        std::string k = info.key + " " + r.label;
+        std::ranges::transform(k, k.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        r.secret = k.find("pass") != std::string::npos;
+    } else if (info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) {
+        const bool ranged = info.range.maximum() > info.range.minimum();   // without a range the value is taken as typed
+        r.type = RadioSetting::Number;
+        r.minV = ranged ? info.range.minimum() : 0; r.maxV = ranged ? info.range.maximum() : 0;
+        r.step = ranged && info.range.step() > 0 ? info.range.step() : info.type == SoapySDR::ArgInfo::INT ? 1 : 0;
+        r.def = now.empty() ? "0" : now;
+    } else return false;
+    return true;
+}
 // The clock and time (PPS) sources the driver lists (setClockSource / setTimeSource), offered only when there is a choice. The default is what the
 // radio has now. Applied when the radio is started (the setting restarts it): switching the reference under a running stream would glitch it.
 const char kClockKey[] = "clocksrc", kTimeKey[] = "timesrc", kCs8Key[] = "cs8wire";
@@ -216,28 +242,7 @@ std::vector<RadioSetting> soapySettings(SoapySDR::Device* dev, const std::string
         r.key = kSoapyPrefix + info.key;
         r.label = info.name.empty() ? info.key : info.name;
         r.help = info.description.empty() ? "A setting of the radio's SoapySDR driver (" + info.key + ")." : info.description + " (SoapySDR driver setting " + info.key + ")";
-        r.unit = info.units;
-        if (info.type == SoapySDR::ArgInfo::BOOL) { r.type = RadioSetting::Bool; r.def = soapyBool(now); }
-        else if (!info.options.empty()) {
-            r.type = RadioSetting::Choice;
-            r.values = info.options;
-            r.names = info.optionNames.size() == info.options.size() ? info.optionNames : info.options;
-            r.def = now;
-            if (std::find(r.values.begin(), r.values.end(), r.def) == r.values.end()) r.def = r.values.front();
-        } else if (info.type == SoapySDR::ArgInfo::STRING) {   // free text: a host, a port or a password (typed in a field, taken when it is left)
-            r.type = RadioSetting::Text;
-            r.def = now;
-            r.restart = true;   // a connection setting: the radio is opened again with it
-            std::string k = info.key + " " + r.label;
-            for (auto& c : k) c = (char)tolower((unsigned char)c);
-            r.secret = k.find("pass") != std::string::npos;
-        } else if (info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) {
-            const bool ranged = info.range.maximum() > info.range.minimum();   // without a range the value is taken as typed
-            r.type = RadioSetting::Number;
-            r.minV = ranged ? info.range.minimum() : 0; r.maxV = ranged ? info.range.maximum() : 0;
-            r.step = ranged && info.range.step() > 0 ? info.range.step() : info.type == SoapySDR::ArgInfo::INT ? 1 : 0;
-            r.def = now.empty() ? "0" : now;
-        } else continue;
+        if (!applyArgInfo(info, now, true, r)) continue;
         out.push_back(r);
     }
     return out;
@@ -285,27 +290,7 @@ std::vector<RadioSetting> txSoapySettings(SoapySDR::Device* dev) {
             r.helpArgs = {info.description, info.key};
         }
         r.help = fillArgs(r.helpFmt, r.helpArgs);
-        r.unit = info.units;
-        if (info.type == SoapySDR::ArgInfo::BOOL) { r.type = RadioSetting::Bool; r.def = soapyBool(now); }
-        else if (!info.options.empty()) {
-            r.type = RadioSetting::Choice;
-            r.values = info.options;
-            r.names = info.optionNames.size() == info.options.size() ? info.optionNames : info.options;
-            r.def = now;
-            if (std::ranges::find(r.values, r.def) == r.values.end()) r.def = r.values.front();
-        } else if (info.type == SoapySDR::ArgInfo::STRING) {   // free text: an antenna name, a file, a password (typed in a field, taken when it is left)
-            r.type = RadioSetting::Text;
-            r.def = now;
-            std::string k = info.key + " " + r.label;
-            std::ranges::transform(k, k.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-            r.secret = k.find("pass") != std::string::npos;
-        } else if (info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) {
-            const bool ranged = info.range.maximum() > info.range.minimum();   // without a range the value is taken as typed
-            r.type = RadioSetting::Number;
-            r.minV = ranged ? info.range.minimum() : 0; r.maxV = ranged ? info.range.maximum() : 0;
-            r.step = ranged && info.range.step() > 0 ? info.range.step() : info.type == SoapySDR::ArgInfo::INT ? 1 : 0;
-            r.def = now.empty() ? "0" : now;
-        } else return;
+        if (!applyArgInfo(info, now, false, r)) return;
         out.push_back(r);
     };
     for (const auto& info : dir) add(info, false);
@@ -455,6 +440,27 @@ std::string rangesKey(const std::string& serial, const std::string& args) { retu
 // An entry for one antenna input carries its name after the device arguments (listSoapyDevices): "<args>#antenna=<name>"
 const char kAntennaTag[] = "#antenna=";
 std::string deviceArgs(const std::string& a) { const size_t p = a.rfind(kAntennaTag); return p == std::string::npos ? a : a.substr(0, p); }
+
+// The ranges and settings learned when a radio was started, copied out under the lock; false when the radio has not been opened yet.
+bool findSoapyRanges(const std::string& serial, const std::string& args, SoapyRanges& out) {
+    std::lock_guard<std::mutex> lk(gRangesMu);
+    const auto it = gRanges.find(rangesKey(serial, args));
+    if (it == gRanges.end()) return false;
+    out = it->second;
+    return true;
+}
+
+// Lets go of a SoapySDR device and its stream, each step on its own: a radio that was unplugged throws from deactivateStream(), and the
+// device must still be let go of (unmake), or it stays open and busy until OnAir quits.
+void releaseDevice(SoapySDR::Device*& dev, SoapySDR::Stream*& stream) {
+    if (dev && stream) {
+        try { dev->deactivateStream(stream); } catch (...) {}
+        try { dev->closeStream(stream); } catch (...) {}
+    }
+    stream = nullptr;
+    try { if (dev) SoapySDR::Device::unmake(dev); } catch (...) {}
+    dev = nullptr;
+}
 
 // Device::make on a network radio (SoapyRemote) can block for good (no server, no route, a local driver service that is not running): the open
 // runs on a helper thread and is given up after 20 s, so Start never hangs the app. A late result is unmade by the helper itself.
@@ -625,15 +631,7 @@ private:
             if (dev_ && bias_ && !biasKey_.empty()) dev_->writeSetting(biasKey_, "false");   // antenna power never stays on
         } catch (...) {}
         bias_ = false;
-        // each step on its own: a radio that was unplugged throws from deactivateStream(), and the device must still be let go of (unmake),
-        // or it stays open and busy until OnAir quits
-        if (dev_ && stream_) {
-            try { dev_->deactivateStream(stream_); } catch (...) {}
-            try { dev_->closeStream(stream_); } catch (...) {}
-        }
-        stream_ = nullptr;
-        try { if (dev_) SoapySDR::Device::unmake(dev_); } catch (...) {}
-        dev_ = nullptr;
+        releaseDevice(dev_, stream_);
         endOpen(key_, openHeld_);
     }
 
@@ -960,13 +958,7 @@ private:
         return true;
     }
     void shut() {
-        if (dev_ && stream_) {
-            try { dev_->deactivateStream(stream_); } catch (...) {}
-            try { dev_->closeStream(stream_); } catch (...) {}
-        }
-        stream_ = nullptr;
-        try { if (dev_) SoapySDR::Device::unmake(dev_); } catch (...) {}
-        dev_ = nullptr;
+        releaseDevice(dev_, stream_);
         txCur_.clear();
         txBoolKeys_.clear();
         txDevKeys_.clear();
@@ -1019,6 +1011,24 @@ void applyCapabilities(DeviceInfo& d, const std::string& driver, const SoapyRang
     if (d.canTransmit) d.txGainNote = "the driver's own TX gain scale (known after the radio has been opened once)";
 }
 
+// Fills a SoapySDR DeviceInfo from its learned ranges, settings and transmit settings (when the radio has been opened before) and applies
+// its capabilities; `antennas` receives the learned antenna inputs when asked.
+void applyLearnedRanges(DeviceInfo& d, const std::string& driver, std::vector<std::string>* antennas = nullptr) {
+    SoapyRanges learned;
+    if (!findSoapyRanges(d.serial, d.soapyArgs, learned)) {
+        applyCapabilities(d, driver, nullptr);
+        return;
+    }
+    d.minRateHz = learned.minRate; d.maxRateHz = learned.maxRate; d.rateRanges = learned.rates;
+    d.gainMinDb = learned.gainMin; d.gainMaxDb = learned.gainMax;
+    d.minFreqHz = learned.minFreq; d.maxFreqHz = learned.maxFreq;
+    d.hasBiasTee = !learned.biasKey.empty();
+    d.settings = learned.settings;
+    d.txSettings = learned.txSettings;
+    if (antennas) *antennas = learned.antennas;
+    applyCapabilities(d, driver, &learned);
+}
+
 } // namespace
 
 bool soapySupported() { return true; }
@@ -1061,19 +1071,8 @@ std::vector<DeviceInfo> listSoapyDevices(std::string& err) {
             d.name = label;
             d.serial = get("serial");
             std::vector<std::string> antennas;
-            {   // the ranges are known once the radio has been started (0 = unknown until then); the radio is not opened here
-                std::lock_guard<std::mutex> lk(gRangesMu);
-                const auto it = gRanges.find(rangesKey(d.serial, d.soapyArgs));
-                if (it != gRanges.end()) {
-                    const SoapyRanges& r = it->second;
-                    d.minRateHz = r.minRate; d.maxRateHz = r.maxRate; d.rateRanges = r.rates; d.gainMinDb = r.gainMin; d.gainMaxDb = r.gainMax; d.minFreqHz = r.minFreq; d.maxFreqHz = r.maxFreq;
-                    d.hasBiasTee = !r.biasKey.empty();
-                    antennas = r.antennas;
-                    d.settings = r.settings;
-                    d.txSettings = r.txSettings;
-                    applyCapabilities(d, driver, &r);
-                } else applyCapabilities(d, driver, nullptr);
-            }
+            // the ranges are known once the radio has been started (0 = unknown until then); the radio is not opened here
+            applyLearnedRanges(d, driver, &antennas);
             d.settings.insert(d.settings.begin(), ppmSetting(0.01));   // the driver's own correction, or OnAir's
             if (driver == "plutosdr") {   // SoapyPlutoSDR on the USB cable (or its USB-gadget address): the same ~4 Msps of 16-bit samples
                 const std::string uri = get("uri");
@@ -1124,18 +1123,7 @@ DeviceInfo soapyDeviceFor(const std::string& args, const std::string& board, con
     d.board = board;
     d.soapyArgs = args;
     d.name = name;
-    {
-        std::lock_guard<std::mutex> lk(gRangesMu);
-        const auto it = gRanges.find(rangesKey(d.serial, d.soapyArgs));
-        if (it != gRanges.end()) {
-            const SoapyRanges& r = it->second;
-            d.minRateHz = r.minRate; d.maxRateHz = r.maxRate; d.rateRanges = r.rates; d.gainMinDb = r.gainMin; d.gainMaxDb = r.gainMax; d.minFreqHz = r.minFreq; d.maxFreqHz = r.maxFreq;
-            d.hasBiasTee = !r.biasKey.empty();
-            d.settings = r.settings;
-            d.txSettings = r.txSettings;
-            applyCapabilities(d, board, &r);
-        } else applyCapabilities(d, board, nullptr);
-    }
+    applyLearnedRanges(d, board);
     d.settings.insert(d.settings.begin(), ppmSetting(0.01));
     return d;
 }
@@ -1144,14 +1132,9 @@ DeviceInfo soapyDeviceFor(const std::string& args, const std::string& board, con
 // enumeration adds, from the inputs listAntennas() gave when the radio was last started (#619). Empty until it has been started once.
 std::vector<DeviceInfo> soapyAntennaEntries(const DeviceInfo& d) {
     std::vector<DeviceInfo> out;
-    std::vector<std::string> antennas;
-    {
-        std::lock_guard<std::mutex> lk(gRangesMu);
-        const auto it = gRanges.find(rangesKey(d.serial, d.soapyArgs));
-        if (it != gRanges.end()) antennas = it->second.antennas;
-    }
-    if (antennas.size() < 2) return out;
-    for (const auto& a : antennas) {
+    SoapyRanges learned;
+    if (!findSoapyRanges(d.serial, d.soapyArgs, learned) || learned.antennas.size() < 2) return out;
+    for (const auto& a : learned.antennas) {
         DeviceInfo e = d;
         e.soapyArgs = d.soapyArgs + kAntennaTag + a;
         e.name = d.name + " antenna " + a;
