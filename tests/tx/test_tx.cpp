@@ -33,6 +33,7 @@
 #include "dect2/marine/marine_rx.h"
 #include "dect2/sonde/sonde_rx.h"
 #include "dect2/tx/tx.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -42,6 +43,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 using namespace dect2;
@@ -846,7 +848,10 @@ static void soapyChecks(const std::string& moduleDir) {
     {   // every TX setting and gain stage the driver exports is learned with the type of its field
         DeviceInfo learned = radio;
         soapyLearnRanges(learned);
-        auto setting = [&](const std::string& k) -> const RadioSetting* { for (const auto& s : learned.txSettings) if (s.key == k) return &s; return nullptr; };
+        auto setting = [&](std::string_view k) -> const RadioSetting* {
+            const auto it = std::ranges::find_if(learned.txSettings, [&](const RadioSetting& s) { return s.key == k; });
+            return it == learned.txSettings.end() ? nullptr : &*it;
+        };
         const RadioSetting* amp = setting("txset.tx_amp");
         CHECK(amp && amp->type == RadioSetting::Bool && amp->def == "0" && amp->label == "TX amplifier", "bool TX setting");
         CHECK(amp && amp->help == "Turn the transmit amplifier on (SoapySDR driver setting tx_amp, transmit)"

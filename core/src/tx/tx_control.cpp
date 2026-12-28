@@ -5,13 +5,16 @@
 #include "dect2/tx/tx_control.h"
 #include "dect2/tx/tx.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <limits>
+#include <string_view>
 
 namespace dect2 {
 
@@ -249,25 +252,32 @@ std::string txStageGainsText(const std::map<std::string, std::string>& radio) {
 
 // The typed settings are kept as "key=value" items separated by ';': a '%', a ';', a control character (or a '=' in a key) in a driver
 // setting's name or value is written as %XX, so a password or a path comes back exactly as it was typed.
-std::string txSetEscape(const std::string& v, bool key) {
+std::string txSetEscape(std::string_view v, bool key) {
     std::string r;
-    for (unsigned char c : v) {
-        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) {
-            char b[4];
-            snprintf(b, sizeof b, "%%%02X", c);
-            r += b;
-        } else r += (char)c;
+    r.reserve(v.size());
+    for (const unsigned char c : v) {
+        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) r += std::format("%{:02X}", static_cast<unsigned>(c));
+        else r += static_cast<char>(c);
     }
     return r;
 }
 
-std::string txSetUnescape(const std::string& v) {
+std::string txSetUnescape(std::string_view v) {
     std::string r;
+    r.reserve(v.size());
     for (size_t i = 0; i < v.size(); i++) {
-        if (v[i] == '%' && i + 2 < v.size() && std::isxdigit((unsigned char)v[i + 1]) && std::isxdigit((unsigned char)v[i + 2])) {
-            r += (char)strtol(v.substr(i + 1, 2).c_str(), nullptr, 16);
-            i += 2;
-        } else r += v[i];
+        if (v[i] == '%' && i + 2 < v.size()) {
+            const char* begin = v.data() + i + 1;
+            const char* end = begin + 2;
+            unsigned value = 0;
+            const auto [ptr, ec] = std::from_chars(begin, end, value, 16);
+            if (ec == std::errc{} && ptr == end) {
+                r += static_cast<char>(value);
+                i += 2;
+                continue;
+            }
+        }
+        r += v[i];
     }
     return r;
 }
@@ -276,7 +286,10 @@ std::string txSetText(const std::map<std::string, std::string>& sets) {
     std::string s;
     for (const auto& kv : sets) {
         if (kv.first.empty() || kv.second.empty()) continue;
-        s += (s.empty() ? "" : ";") + txSetEscape(kv.first, true) + "=" + txSetEscape(kv.second, false);
+        if (!s.empty()) s += ';';
+        s += txSetEscape(kv.first, true);
+        s += '=';
+        s += txSetEscape(kv.second, false);
     }
     return s;
 }

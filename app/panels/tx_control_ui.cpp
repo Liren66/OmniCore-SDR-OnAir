@@ -11,13 +11,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <format>
 #include <mutex>
 #include <set>
+#include <span>
 
 using namespace txui;
 
@@ -86,7 +87,7 @@ void rowLabel(const char* label, const char* tip) {
 }
 
 // A translated core template with its "%s" placeholders filled in order, never used as a printf format itself.
-std::string fillTemplate(const char* fmt, const std::vector<std::string>& args, const std::string& fallback) {
+std::string fillTemplate(const char* fmt, std::span<const std::string> args, const std::string& fallback) {
     if (!fmt || !*fmt) return fallback;
     std::string s = tr(fmt);
     size_t pos = 0;
@@ -100,16 +101,11 @@ std::string fillTemplate(const char* fmt, const std::vector<std::string>& args, 
 }
 std::string settingLabel(const RadioSetting& r) {
     if (r.labelKey.empty()) return r.label;
-    return std::string(tr(r.labelKey.c_str())) + r.labelSuffix;
+    return std::format("{}{}", tr(r.labelKey.c_str()), r.labelSuffix);
 }
 std::string settingHelp(const RadioSetting& r) { return fillTemplate(r.helpFmt.c_str(), r.helpArgs, r.help); }
 
-std::string numText(double v) {
-    char b[48];
-    const auto r = std::to_chars(b, b + sizeof b, v, std::chars_format::general, 6);
-    if (r.ec != std::errc()) return {};
-    return std::string(b, r.ptr);
-}
+std::string numText(double v) { return std::format("{:.6g}", v); }
 
 // One typed driver setting of the radio (a bool, a choice, a number or free text), in the same layout as the other rows of the panel.
 // `v` is the value in TxUi::txSettings: empty means the driver's own default (r.def); true when it changed (the new value in v, "" = default).
@@ -143,11 +139,10 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
         auto it = editing.find(editKey);
         double val = it != editing.end() ? it->second : atof(cur.c_str());
         rowLabel(label.c_str(), help.c_str());
-        char fmt[48];
         const int dec = r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3;
         const std::string unit = r.unit.empty() ? "" : " " + r.unit;
-        snprintf(fmt, sizeof fmt, "%%.%df%s", dec, unit.c_str());
-        if (ImGui::InputDouble("##txset", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt)) editing[editKey] = val;
+        const std::string fmt = std::format("%.{}f{}", dec, unit);
+        if (ImGui::InputDouble("##txset", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt.c_str())) editing[editKey] = val;
         it = editing.find(editKey);
         if (it != editing.end() && !ImGui::IsItemActive()) {
             double x = it->second;
@@ -165,9 +160,9 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
         auto it = editing.find(editKey);
         const std::string shown = it != editing.end() ? it->second : cur;
         rowLabel(label.c_str(), help.c_str());
-        char buf[512];
-        snprintf(buf, sizeof buf, "%s", shown.c_str());
-        if (ImGui::InputText("##txset", buf, sizeof buf, r.secret ? ImGuiInputTextFlags_Password : 0)) editing[editKey] = buf;
+        std::string buf = shown.substr(0, 511);
+        buf.resize(512);
+        if (ImGui::InputText("##txset", buf.data(), buf.size(), r.secret ? ImGuiInputTextFlags_Password : 0)) editing[editKey] = buf.c_str();
         it = editing.find(editKey);
         if (it != editing.end() && !ImGui::IsItemActive()) {
             if (it->second != cur) { v = it->second; changed = true; }
@@ -255,7 +250,7 @@ void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
         s.txSettings = loadTxSettings(s.radioKey);
     }
     if (radio && radio->kind == DeviceInfo::Soapy && !noRadio(s)) {   // the driver's settings are known once the radio was opened
-        for (DeviceInfo& d : a.devices) if (&d == radio) { soapyLearnRanges(d); break; }
+        if (auto it = std::ranges::find_if(a.devices, [&](const DeviceInfo& d) { return &d == radio; }); it != a.devices.end()) soapyLearnRanges(*it);
     }
     bool ch = false, setsCh = false;
     ImGui::BeginDisabled(running);
@@ -293,8 +288,8 @@ void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
                 probedTried.clear();
             }
             bool known = false;
-            { std::lock_guard<std::mutex> lk(probeMu); known = probedOk.count(key) > 0; }
-            if (!running && !s.dryRun && !probing.load() && !known && !probedTried.count(key)) {
+            { std::lock_guard<std::mutex> lk(probeMu); known = probedOk.contains(key); }
+            if (!running && !s.dryRun && !probing.load() && !known && !probedTried.contains(key)) {
                 probedTried.insert(key);
                 probing = true;
                 DeviceInfo copy = *radio;

@@ -68,7 +68,7 @@ inline double chooseBandwidth(const std::vector<Span>& table, double want) {
 struct StageName { std::string label, unit, labelKey, labelSuffix; };
 inline StageName stageName(const std::string& element) {
     std::string u = element;
-    for (auto& c : u) c = (char)toupper((unsigned char)c);
+    std::ranges::transform(u, u.begin(), [](unsigned char c) { return (char)std::toupper(c); });
     static const std::map<std::string, std::string> known = {
         {"LNA", "Low-noise amplifier"}, {"VGA", "Variable-gain amplifier"}, {"TIA", "Transimpedance amplifier"}, {"PGA", "Programmable-gain amplifier"},
         {"AMP", "RF amplifier"}, {"RF", "RF gain"}, {"IF", "IF gain"}, {"BB", "Baseband gain"}, {"MIX", "Mixer gain"}, {"MIXER", "Mixer gain"},

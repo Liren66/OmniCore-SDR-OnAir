@@ -29,9 +29,11 @@
 #include <stdexcept>
 #include <cmath>
 #include <cstdio>
+#include <format>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -247,7 +249,7 @@ std::vector<RadioSetting> soapySettings(SoapySDR::Device* dev, const std::string
 // offered as well, read and written with the device-level calls. A key the driver lists both ways is taken from the transmit side.
 const char kTxSetPrefix[] = "txset.";
 
-std::string fillArgs(std::string text, const std::vector<std::string>& args) {
+std::string fillArgs(std::string text, std::span<const std::string> args) {
     size_t pos = 0;
     for (const std::string& arg : args) {
         const size_t at = text.find("%s", pos);
@@ -265,12 +267,13 @@ std::vector<RadioSetting> txSoapySettings(SoapySDR::Device* dev) {
     try { devWide = dev->getSettingInfo(); } catch (...) {}
     auto add = [&](const SoapySDR::ArgInfo& info, bool deviceWide) {
         if (info.key.empty()) return;
-        for (const RadioSetting& o : out) if (o.key == kTxSetPrefix + info.key) return;   // the transmit-side listing wins over the device-wide one
+        const std::string key = kTxSetPrefix + info.key;
+        if (std::ranges::any_of(out, [&](const RadioSetting& o) { return o.key == key; })) return;   // the transmit-side listing wins over the device-wide one
         std::string now;
         try { now = deviceWide ? dev->readSetting(info.key) : dev->readSetting(SOAPY_SDR_TX, 0, info.key); } catch (...) {}
         if (now.empty()) now = info.value;
         RadioSetting r;
-        r.key = kTxSetPrefix + info.key;
+        r.key = key;
         r.label = info.name.empty() ? info.key : info.name;
         if (info.description.empty()) {
             r.helpFmt = "A transmit setting of the radio's SoapySDR driver (%s).";
@@ -287,12 +290,12 @@ std::vector<RadioSetting> txSoapySettings(SoapySDR::Device* dev) {
             r.values = info.options;
             r.names = info.optionNames.size() == info.options.size() ? info.optionNames : info.options;
             r.def = now;
-            if (std::find(r.values.begin(), r.values.end(), r.def) == r.values.end()) r.def = r.values.front();
+            if (std::ranges::find(r.values, r.def) == r.values.end()) r.def = r.values.front();
         } else if (info.type == SoapySDR::ArgInfo::STRING) {   // free text: an antenna name, a file, a password (typed in a field, taken when it is left)
             r.type = RadioSetting::Text;
             r.def = now;
             std::string k = info.key + " " + r.label;
-            for (auto& c : k) c = (char)tolower((unsigned char)c);
+            std::ranges::transform(k, k.begin(), [](unsigned char c) { return (char)std::tolower(c); });
             r.secret = k.find("pass") != std::string::npos;
         } else if (info.type == SoapySDR::ArgInfo::INT || info.type == SoapySDR::ArgInfo::FLOAT) {
             const bool ranged = info.range.maximum() > info.range.minimum();   // without a range the value is taken as typed
@@ -417,8 +420,7 @@ std::vector<RadioSetting> txGainStageSettings(SoapySDR::Device* dev) {
             x.minV = r.minimum(); x.maxV = r.maximum(); x.step = r.step() > 0 ? r.step() : 0; x.unit = st.unit;
             double now = r.minimum();
             try { now = dev->getGain(SOAPY_SDR_TX, 0, n); } catch (...) {}
-            char b[32]; snprintf(b, sizeof b, "%g", now);
-            x.def = b;
+            x.def = std::format("{:g}", now);
             out.push_back(x);
         }
     } catch (...) {}
@@ -812,20 +814,13 @@ public:
             }
             txBoolKeys_.clear();
             txDevKeys_.clear();
-            try {
-                for (const auto& info : dev_->getSettingInfo()) {
-                    if (info.key.empty()) continue;
-                    txDevKeys_.insert(info.key);
-                    if (info.type == SoapySDR::ArgInfo::BOOL) txBoolKeys_.insert(info.key); else txBoolKeys_.erase(info.key);
-                }
-            } catch (...) {}
-            try {
-                for (const auto& info : dev_->getSettingInfo(SOAPY_SDR_TX, (size_t)ch_)) {
-                    if (info.key.empty()) continue;
-                    txDevKeys_.erase(info.key);   // a transmit-side setting of the same name goes to the transmit channel
-                    if (info.type == SoapySDR::ArgInfo::BOOL) txBoolKeys_.insert(info.key); else txBoolKeys_.erase(info.key);
-                }
-            } catch (...) {}
+            auto learnTxSetting = [&](const SoapySDR::ArgInfo& info, bool deviceWide) {
+                if (info.key.empty()) return;
+                if (deviceWide) txDevKeys_.insert(info.key); else txDevKeys_.erase(info.key);   // a transmit-side setting of the same name goes to the transmit channel
+                if (info.type == SoapySDR::ArgInfo::BOOL) txBoolKeys_.insert(info.key); else txBoolKeys_.erase(info.key);
+            };
+            try { for (const auto& info : dev_->getSettingInfo()) learnTxSetting(info, true); } catch (...) {}
+            try { for (const auto& info : dev_->getSettingInfo(SOAPY_SDR_TX, (size_t)ch_)) learnTxSetting(info, false); } catch (...) {}
             const auto ranges = dev_->getSampleRateRange(SOAPY_SDR_TX, (size_t)ch_);
             const double want = ranges.empty() ? t.sampleRate : rateAtLeast(ranges, t.sampleRate);
             dev_->setSampleRate(SOAPY_SDR_TX, (size_t)ch_, want);
@@ -911,15 +906,14 @@ private:
         // the driver's own transmit settings the user changed (TuneSettings "txset.<key>"): only values that differ from what this open handle
         // already wrote reach the driver; a refusal is a warning and the setting stays as it was, never a reason to stop transmitting
         for (const auto& kv : t.radio) {
-            if (kv.first.rfind(kTxSetPrefix, 0) != 0 || kv.second.empty()) continue;
+            if (!kv.first.starts_with(kTxSetPrefix) || kv.second.empty()) continue;
             const std::string key = kv.first.substr(sizeof kTxSetPrefix - 1);
             if (key.empty()) continue;
             const auto cur = txCur_.find(key);
             if (cur != txCur_.end() && cur->second == kv.second) continue;
-            const bool isBool = txBoolKeys_.count(key) != 0;
-            const std::string value = isBool ? (soapyBool(kv.second) == "1" ? "true" : "false") : kv.second;
+            const std::string value = txBoolKeys_.contains(key) ? (soapyBool(kv.second) == "1" ? "true" : "false") : kv.second;
             try {
-                if (txDevKeys_.count(key)) dev_->writeSetting(key, value);
+                if (txDevKeys_.contains(key)) dev_->writeSetting(key, value);
                 else dev_->writeSetting(SOAPY_SDR_TX, (size_t)ch_, key, value);
                 txCur_[key] = kv.second;
             } catch (const std::exception& e) {
@@ -1143,11 +1137,8 @@ bool soapyLearnRanges(DeviceInfo& d) {
         if (!have) d.settings.push_back(s);
     }
     // the radio's own transmit settings and gain elements, on the same terms
-    for (const RadioSetting& s : r.txSettings) {
-        bool have = false;
-        for (const RadioSetting& o : d.txSettings) have |= o.key == s.key;
-        if (!have) d.txSettings.push_back(s);
-    }
+    for (const RadioSetting& s : r.txSettings)
+        if (std::ranges::find(d.txSettings, s.key, &RadioSetting::key) == d.txSettings.end()) d.txSettings.push_back(s);
     if (!(r.gainMax > r.gainMin) && !(r.maxRate > 0)) return false;
     bool ch = false;
     auto set = [&](double& f, double v) { if (v != 0 && f != v) { f = v; ch = true; } };
