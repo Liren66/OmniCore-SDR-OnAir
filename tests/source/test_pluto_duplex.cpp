@@ -4,6 +4,7 @@
 // Native Pluto RX/TX against fake libiio, including the shared clock and handle.
 // This test never opens a real radio. It also runs on Windows without SoapySDR.
 #include "../../core/src/source/native_common.h"
+#include "dect2/source/omnicore.h"
 #include "dect2/tx/tx.h"
 #include <filesystem>
 #include <functional>
@@ -260,6 +261,74 @@ int main(int argc, char** argv) {
         receive(ring); session.stop(); rx->stop(); noLeaks();
     }
     CHECK(st("pluto.rateWhileDuplex") == 0, "shared rate never written during simultaneous streaming");
+    // ---- OmniCore SDR Linux v1.6.0 over Ethernet libiio: discovery, iq_mode 8-bit RX/TX/2R, and 47 MHz - 6.2 GHz LO
+    {
+        set("pluto.omni", 1); set("pluto.omniScan", 1); set("pluto.singleContext", 0);
+        set("pluto.rx.iq8", 0); set("pluto.tx.iq8", 0);
+        set("pluto.rx.iqModeWrites", 0); set("pluto.tx.iqModeWrites", 0);
+        const bool oldDisc = networkDiscovery();
+        setNetworkDiscovery(true);
+        std::vector<DeviceInfo> found;
+        native::listPluto(found);
+        setNetworkDiscovery(oldDisc);
+        auto it = std::find_if(found.begin(), found.end(), [](const DeviceInfo& v) { return v.board == "pluto" && v.nativeArgs == "ip:192.168.2.1"; });
+        CHECK(it != found.end(), "OmniCore SDR discovered via libiio mDNS");
+        if (it != found.end()) {
+            const DeviceInfo od = *it;
+            CHECK(od.name.rfind("OmniCore SDR", 0) == 0, "OmniCore SDR display name: " << od.name);
+            CHECK(od.minFreqHz == 47e6 && od.maxFreqHz == 6.2e9, "OmniCore libiio LO range 47 MHz - 6.2 GHz");
+            CHECK(od.steadyRateHz == 0 && od.txChannels == 2, "OmniCore libiio GbE uncapped and 2 TX channels");
+            const bool hasIq = std::any_of(od.settings.begin(), od.settings.end(), [](const RadioSetting& s) { return s.key == "iqformat"; });
+            const bool hasLink = std::any_of(od.settings.begin(), od.settings.end(), [](const RadioSetting& s) { return s.key == "link"; });
+            CHECK(hasIq && !hasLink, "OmniCore libiio exposes iqformat and hides USB-gadget link setting");
+
+            auto orx = native::makePluto(od);
+            auto otx = native::makePlutoTx(od);
+            TuneSettings or_; or_.centerHz = 47e6; or_.sampleRate = 4e6; or_.radio["iqformat"] = "cs8";
+            err.clear();
+            CHECK(orx->start(or_, ring, err), "OmniCore 1R 8-bit RX opens at 47 MHz: " << err);
+            CHECK(plutoIsOmni(od.nativeArgs) && plutoIsOmniIq8(od.nativeArgs), "OmniCore URI flags cached");
+            CHECK(st("pluto.rx.iq8") == 1 && st("pluto.rx:voltage0.enabled") == 1 && st("pluto.rx:voltage1.enabled") == 0, "1R 8-bit enables voltage0 only and sets iq_mode=8bit");
+            CHECK(st("pluto.phy:altvoltage0.frequency") == 47e6, "RX LO tuned to 47 MHz");
+            receive(ring);
+            or_.centerHz = 6.2e9;
+            err.clear();
+            CHECK(orx->retune(or_, err) && st("pluto.phy:altvoltage0.frequency") == 6.2e9, "RX LO retuned to 6.2 GHz: " << err);
+            // Full-duplex TX in 16-bit alongside 8-bit RX
+            TxTune ot; ot.centerHz = 47e6; ot.sampleRate = 4e6; ot.gainDb = -60;
+            err.clear();
+            CHECK(otx->open(ot, err), "OmniCore 16-bit TX joins 8-bit RX: " << err);
+            CHECK(st("pluto.tx.iq8") == 0 && st("pluto.tx:voltage0.enabled") == 1 && st("pluto.tx:voltage1.enabled") == 1, "TX 16-bit enables I+Q");
+            CHECK(st("pluto.phy:altvoltage1.frequency") == 47e6, "TX LO tuned to 47 MHz");
+            ot.centerHz = 6.2e9;
+            CHECK(otx->retune(ot, err) && st("pluto.phy:altvoltage1.frequency") == 6.2e9, "TX LO retuned to 6.2 GHz: " << err);
+            err.clear();
+            CHECK(otx->write(samples.data(), samples.size(), err), "TX 16-bit write: " << err);
+            otx->close();
+            // Full-duplex TX in 8-bit alongside 8-bit RX
+            ot.centerHz = 1e9; ot.radio["iqformat"] = "cs8";
+            err.clear();
+            CHECK(otx->open(ot, err), "OmniCore 8-bit TX joins 8-bit RX: " << err);
+            CHECK(st("pluto.tx.iq8") == 1 && st("pluto.tx:voltage0.enabled") == 1 && st("pluto.tx:voltage1.enabled") == 0, "TX 8-bit enables voltage0 only and sets iq_mode=8bit");
+            err.clear();
+            CHECK(otx->write(samples.data(), samples.size(), err), "TX 8-bit write: " << err);
+            otx->close();
+            CHECK(st("pluto.tx.iq8") == 0, "TX close resets sticky iq_mode back to 16bit");
+            orx->stop();
+            CHECK(st("pluto.rx.iq8") == 0, "RX stop resets sticky iq_mode back to 16bit");
+            // 2R 8-bit dual RX (scan mask 0x05: voltage0 + voltage2)
+            or_.centerHz = 100e6; or_.radio["dualrx"] = "1"; or_.radio["iqformat"] = "cs8";
+            err.clear();
+            CHECK(orx->start(or_, ring, err), "OmniCore 2R 8-bit dual RX opens: " << err);
+            CHECK(st("pluto.rx.iq8") == 1 && st("pluto.rx:voltage0.enabled") == 1 && st("pluto.rx:voltage2.enabled") == 1 &&
+                  st("pluto.rx:voltage1.enabled") == 0 && st("pluto.rx:voltage3.enabled") == 0, "2R 8-bit enables voltage0 + voltage2 only (mask 0x05)");
+            receive(ring);
+            orx->stop();
+            CHECK(st("pluto.rx.iq8") == 0, "2R 8-bit stop resets sticky iq_mode back to 16bit");
+            noLeaks();
+        }
+        set("pluto.omni", 0); set("pluto.omniScan", 0);
+    }
     printf("Pluto duplex: %s (%d failures)\n", failures ? "FAILED" : "passed", failures);
     return failures ? 1 : 0;
 }

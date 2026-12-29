@@ -37,6 +37,14 @@ inline size_t plutoSplitDual(const int16_t* p, size_t frames, std::complex<float
     }
     return frames;
 }
+// OmniCore SDR Linux v1.6.0+ 2R 8-bit IQ (iq_mode=8bit, scan mask 0x05: voltage0 + voltage2): 4 bytes per frame [I1, Q1, I2, Q2] as signed int8.
+inline size_t plutoSplitDual8(const int8_t* p, size_t frames, std::complex<float>* a, std::complex<float>* b) {
+    for (size_t k = 0; k < frames; k++) {
+        a[k] = {p[4 * k] / 128.f, p[4 * k + 1] / 128.f};
+        b[k] = {p[4 * k + 2] / 128.f, p[4 * k + 3] / 128.f};
+    }
+    return frames;
+}
 // The second input's list entry is the first one's address with this suffix
 inline const char* plutoRx2Suffix() { return "#rx2"; }
 inline bool plutoIsRx2Uri(const std::string& uri) { return uri.size() > 4 && uri.compare(uri.size() - 4, 4, "#rx2") == 0; }

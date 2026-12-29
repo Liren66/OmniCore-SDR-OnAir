@@ -457,12 +457,12 @@ void toolbarParts(App& a, int mask, bool vertical) {
 
 
     const DeviceInfo& curDev = a.devices[a.devIdx];
-    setAdcBits(adcBitsFor(curDev, a.engine.running() ? a.engine.sampleRate() : a.tune.sampleRate));
+    setAdcBits(adcBitsFor(curDev, a.engine.running() ? a.engine.sampleRate() : a.tune.sampleRate, &a.tune));
     // the HF+ firmware scales its output itself: its dBFS level does not follow the slider. A Signal Hound hands out calibrated floats
     // whose full scale is the reference level: a signal far below it is the normal case, not a converter that sees nothing
     setAdcLevelCompensated(curDev.board == "airspyhf" || curDev.board == "signalhound");
 
-    if (mask & TbRate) { sampleRateControl(a, vertical); if (!vertical) flowNext(10 * gUi); }
+    if (mask & TbRate) { sampleRateControl(a, vertical); omniIqPrecisionControl(a, vertical); if (!vertical) flowNext(10 * gUi); }
     const ModeUi* mu = modeUi(a.family);
     if (mask & TbTuner) toolbarTuner(a, vertical, retune, mu);
 

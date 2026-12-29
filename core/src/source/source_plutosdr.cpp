@@ -9,6 +9,7 @@
 #include "dect2/common/diag.h"
 #include "dect2/engine/rate_choice.h"
 #include "dect2/net/netradio.h"
+#include "dect2/source/omnicore.h"
 #include "dect2/source/pluto_ports.h"
 #include "dect2/df/source.h"
 #include "native_common.h"
@@ -140,6 +141,9 @@ double usbLinkRate(const std::string& uri, const std::string& link) {
 
 // Whether the board at each URI runs Tezuka firmware (known once it was opened or probed): only then the IQ format can be chosen
 std::map<std::string, bool> gTezuka;
+// Whether a libiio URI is an OmniCore SDR (hw_model = "OmniCore SDR") and whether it supports 8-bit iq_mode (Linux v1.6.0+)
+std::map<std::string, bool> gOmni;
+std::map<std::string, bool> gOmniIq8;
 // Both receive inputs at once (#398). gDual2rx: boards seen with a second input (learnt when opened; only these get the "RX2" list entry).
 // The hub carries the second input's samples from the source that reads the radio (RX1 with "Both receive inputs" on) to the list entry "RX2".
 std::map<std::string, bool> gDual2rx;
@@ -154,6 +158,21 @@ bool isTezukaFw(const char* fw) {
     std::string low = fw;
     for (auto& c : low) c = (char)tolower((unsigned char)c);
     return low.find("tezuka") != std::string::npos;
+}
+bool isOmnicoreText(const char* s) {
+    if (!s) return false;
+    std::string low = s;
+    for (auto& c : low) c = (char)tolower((unsigned char)c);
+    return low.find("omnicore") != std::string::npos;
+}
+bool hasDeviceIq8(IioApi::iio_device* dev) {
+    if (!dev || !iio().device_attr_read) return false;
+    char buf[64] = {0};
+    return iio().device_attr_read(dev, "iq_mode_available", buf, sizeof buf - 1) > 0 && strstr(buf, "8bit") != nullptr;
+}
+bool writeDeviceIqMode(IioApi::iio_device* dev, bool iq8) {
+    if (!dev || !iio().device_attr_write) return false;
+    return iio().device_attr_write(dev, "iq_mode", iq8 ? "8bit" : "16bit") >= 0;
 }
 
 // The RX LO range the radio reported when it was last opened (stock AD9363 firmware: 325-3800 MHz, AD9364 mode: 70-6000 MHz)
@@ -279,7 +298,7 @@ std::recursive_mutex gPlutoMu;
 struct PlutoRadio {
     IioApi::iio_context* ctx = nullptr;
     IioApi::iio_device* phy = nullptr;
-    bool rx = false, tx = false, rxFir = false, rxCs8 = false;
+    bool rx = false, tx = false, rxFir = false, rxCs8 = false, rxOmniIq8 = false;
     double rxRate = 0, txRate = 0;
     double xoBase = 0, xoPpm = 0;   // original reference clock, restored only after the last direction closes
     ~PlutoRadio() {
@@ -387,15 +406,33 @@ protected:
             }
         }
         gainMode_.clear();
-        fw_.clear(); tezuka_ = false;
+        fw_.clear(); tezuka_ = false; omni_ = false;
+        {
+            std::lock_guard<std::mutex> lk(gRangeMu);
+            auto oi = gOmni.find(uri_);
+            if (oi != gOmni.end()) omni_ = oi->second;
+        }
         if (iio().context_get_attr_value) {
+            if (const char* hw = iio().context_get_attr_value(ctx_, "hw_model")) {
+                if (isOmnicoreText(hw)) omni_ = true;
+            }
             if (const char* fw = iio().context_get_attr_value(ctx_, "fw_version")) {
                 fw_ = fw;
                 tezuka_ = isTezukaFw(fw);
-                { std::lock_guard<std::mutex> lk(gRangeMu); gTezuka[uri_] = tezuka_; }
-                fprintf(stderr, "PlutoSDR firmware: %s%s\n", fw_.c_str(), tezuka_ ? " (Tezuka)" : "");
-                fflush(stderr);
             }
+        }
+        omniIq8_ = hasDeviceIq8(rx_);
+        if (omniIq8_) omni_ = true;
+        {
+            std::lock_guard<std::mutex> lk(gRangeMu);
+            gTezuka[uri_] = tezuka_;
+            gOmni[uri_] = omni_;
+            gOmniIq8[uri_] = omniIq8_;
+        }
+        if (!fw_.empty() || omni_) {
+            fprintf(stderr, "PlutoSDR firmware: %s%s\n", fw_.empty() ? "unknown" : fw_.c_str(),
+                    omniIq8_ ? " (OmniCore SDR, 8-bit IQ)" : omni_ ? " (OmniCore SDR)" : tezuka_ ? " (Tezuka)" : "");
+            fflush(stderr);
         }
         loHz_ = 70e6; hiHz_ = 6e9;
         char avail[128] = {0};   // "[70000000 1 6000000000]": first, step, last
@@ -412,7 +449,7 @@ protected:
     bool canRetune(const TuneSettings& s, std::string& err) override {
         std::lock_guard<std::recursive_mutex> lk(gPlutoMu);
         if (!radio_ || !radio_->tx) return true;
-        if (tezuka_ && radioOption(s, "iqformat", "cs16") == "cs8") {
+        if (tezuka_ && !omniIq8_ && radioOption(s, "iqformat", "cs16") == "cs8") {
              DIAG_ERROR(171549, "The PlutoSDR is also transmitting and needs 16-bit samples, so a receive format other than CS16 is refused.");
              err = "PlutoSDR: simultaneous RX/TX requires CS16; select CS16 in IQ format";
             return false;
@@ -465,8 +502,10 @@ protected:
                 if (r != 0) { DIAG_ERROR(199836, "The PlutoSDR refused the receive sample rate with libiio code %d, so the receiver is not started.", r); err = "PlutoSDR: the sample rate was refused: " + iio().text(r); return false; }
             }
             // Tezuka: with only the first channel enabled the FPGA sends 8-bit I/Q pairs (half the bytes on the cable, twice the rate); both: 16-bit
-            cs8_ = tezuka_ && !dual_ && radioOption(s, "iqformat", "cs16") == "cs8";
-            if (const double cap = usbLinkRate(uri_, radioOption(s, "link", "auto")); cap > 0) {
+            // OmniCore SDR Linux v1.6.0+: hardware double-gated 8-bit IQ works for 1R (voltage0) and 2R (voltage0+voltage2, scan mask 0x05)
+            cs8_ = (omniIq8_ || (tezuka_ && !dual_)) && radioOption(s, "iqformat", "cs16") == "cs8";
+            if (omniIq8_) writeDeviceIqMode(rx_, cs8_);
+            if (const double cap = omni_ ? 0.0 : usbLinkRate(uri_, radioOption(s, "link", "auto")); cap > 0) {
                 const std::string n = usbLinkNote(want, cap * (cs8_ ? 2 : 1), tezuka_, cs8_);
                 if (!n.empty()) { fprintf(stderr, "%s\n", n.c_str()); fflush(stderr); if (err.empty()) err = n; }
             }
@@ -481,7 +520,10 @@ protected:
             checkRate(s.sampleRate, err);
             iio().channel_enable(i_);
             if (cs8_) iio().channel_disable(q_); else iio().channel_enable(q_);
-            if (dual_) { iio().channel_enable(i2_); iio().channel_enable(q2_); }
+            if (dual_) {
+                iio().channel_enable(i2_);
+                if (cs8_) iio().channel_disable(q2_); else iio().channel_enable(q2_);
+            }
             // Queue 8 buffers to ride out a late reader.
             if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(rx_, kKernelBuffers);
             // over a network every refill is a round trip to iiod: a buffer of ~25 ms keeps 16 Msps and more flowing (#114); USB keeps 64k
@@ -493,6 +535,7 @@ protected:
             radio_->rxRate = rate_;
             radio_->rxFir = firOn_;
             radio_->rxCs8 = cs8_;
+            radio_->rxOmniIq8 = omniIq8_;
             if (dual_ && hub_) { std::lock_guard<std::mutex> hl(hub_->m); hub_->primary = true; hub_->rate = rate_; }
         }
         // the gain control: manual, with OnAir's gain (the default), or the AD9361's own AGC (TuneSettings "gainmode": slow_attack, fast_attack)
@@ -571,14 +614,16 @@ protected:
         }
         closeFast();
         if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
+        if (omniIq8_ && cs8_ && rx_) writeDeviceIqMode(rx_, false);
         if (i_) iio().channel_disable(i_);
         if (q_) iio().channel_disable(q_);
         if (i2_) iio().channel_disable(i2_);
         if (q2_) iio().channel_disable(q2_);
         if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); hub_->primary = false; }
         hub_.reset(); dual_ = false;
-        if (radio_ && ownsRx_) { radio_->rx = false; radio_->rxRate = 0; radio_->rxFir = radio_->rxCs8 = false; }
+        if (radio_ && ownsRx_) { radio_->rx = false; radio_->rxRate = 0; radio_->rxFir = radio_->rxCs8 = radio_->rxOmniIq8 = false; }
         ownsRx_ = false;
+        omni_ = omniIq8_ = cs8_ = false;
         radio_.reset();
         ctx_ = nullptr; phy_ = rx_ = nullptr; rxCh_ = lo_ = i_ = q_ = nullptr; rxCh2_ = i2_ = q2_ = nullptr;
     }
@@ -595,7 +640,13 @@ protected:
             if (got <= 0) { if (++failures > 20) { DIAG(676478, "The PlutoSDR receive stream failed more than 20 times in a row, so the source stops."); fprintf(stderr, "PlutoSDR: stream error, stopping the source\n"); break; } continue; }
             failures = 0;
             size_t n;
-            if (dual_) {   // I1 Q1 I2 Q2 per frame: the first input goes on, the second to the RX2 receiver (if it runs)
+            if (dual_ && cs8_) {   // I1 Q1 I2 Q2 per frame as signed int8 (OmniCore v1.6.0+, scan mask 0x05)
+                const int8_t* p = static_cast<const int8_t*>(iio().buffer_start(buf_));
+                n = std::min<size_t>((size_t)got / 4, block_);
+                if (conv2_.size() < n) conv2_.resize(n);
+                plutoSplitDual8(p, n, conv_.data(), conv2_.data());
+                if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); if (hub_->sink) hub_->sink(conv2_.data(), n); }
+            } else if (dual_) {   // I1 Q1 I2 Q2 per frame: the first input goes on, the second to the RX2 receiver (if it runs)
                 const int16_t* p = static_cast<const int16_t*>(iio().buffer_start(buf_));
                 n = std::min<size_t>((size_t)got / 8, block_);
                 if (conv2_.size() < n) conv2_.resize(n);
@@ -629,16 +680,16 @@ private:
         int port = kPiiodFastPort;
         if (!plutoFastHost(uri_, host, port)) return false;
         const bool useUdp = mode != "tcp";
-        const size_t expectSs = dual_ ? 8u : cs8_ ? 2u : 4u;
+        const size_t expectSs = (dual_ && cs8_) ? 4u : dual_ ? 8u : cs8_ ? 2u : 4u;
         const bool rx2 = plutoRxPort(s.radio) == 1;
         std::vector<IioApi::iio_channel*> en;
         if (i_) en.push_back(i_);
         if (!cs8_ && q_) en.push_back(q_);
         if (dual_) {
             if (i2_) en.push_back(i2_);
-            if (q2_) en.push_back(q2_);
+            if (!cs8_ && q2_) en.push_back(q2_);
         }
-        const char* fb = dual_ ? "0000000f" : rx2 ? "0000000c" : cs8_ ? "00000001" : "00000003";
+        const char* fb = dual_ ? (cs8_ ? "00000005" : "0000000f") : rx2 ? (cs8_ ? "00000004" : "0000000c") : cs8_ ? "00000001" : "00000003";
         const std::string mask = plutoChannelMask(rx_, en, fb);
         const unsigned fastSamples = (unsigned)std::min<size_t>(block_, 262144u);
         const bool twoWorkers = useUdp && mode != "udp1" && (!radio_ || !radio_->tx);
@@ -674,7 +725,7 @@ private:
         setPlutoFastState(uri_, off);
     }
     void streamLoopFast() {
-        const size_t sampleBytes = dual_ ? 8u : cs8_ ? 2u : 4u;
+        const size_t sampleBytes = (dual_ && cs8_) ? 4u : dual_ ? 8u : cs8_ ? 2u : 4u;
         // Batch ~4 ms of samples per ring push (8k..64k samples): avoids per-datagram ring/clock overhead at 20+ Msps.
         const size_t targetSamples = std::clamp<size_t>((size_t)(rate_ * 0.004), 8192u, 65536u);
         const size_t chunkSamples = std::min<size_t>(block_, targetSamples);
@@ -710,7 +761,12 @@ private:
             const size_t used = n * sampleBytes;
             if (n > 0) {
                 if (conv_.size() < n) conv_.resize(n);
-                if (dual_) {
+                if (dual_ && cs8_) {
+                    const int8_t* p = reinterpret_cast<const int8_t*>(fastRaw_.data());
+                    if (conv2_.size() < n) conv2_.resize(n);
+                    plutoSplitDual8(p, n, conv_.data(), conv2_.data());
+                    if (hub_) { std::lock_guard<std::mutex> hl(hub_->m); if (hub_->sink) hub_->sink(conv2_.data(), n); }
+                } else if (dual_) {
                     const int16_t* p = reinterpret_cast<const int16_t*>(fastRaw_.data());
                     if (conv2_.size() < n) conv2_.resize(n);
                     plutoSplitDual(p, n, conv_.data(), conv2_.data());
@@ -782,7 +838,9 @@ private:
     std::string gainMode_;            // the gain_control_mode written
     std::string fw_;                  // the firmware version the board reports ("" when it does not say)
     bool tezuka_ = false;             // the firmware is Tezuka
-    bool cs8_ = false;                // streaming 8-bit samples (Tezuka only)
+    bool omni_ = false;               // hw_model is OmniCore SDR (or iq_mode_available advertises 8bit)
+    bool omniIq8_ = false;            // cf-ad9361-lpc exposes iq_mode_available containing "8bit" (Linux v1.6.0+)
+    bool cs8_ = false;                // streaming 8-bit samples (Tezuka or OmniCore v1.6.0+)
     bool dual_ = false;               // both receive inputs are read (#398)
     IioApi::iio_channel* rxCh2_ = nullptr;
     IioApi::iio_channel* i2_ = nullptr;
@@ -870,7 +928,7 @@ public:
                 err = "PlutoSDR: RX is using the low-rate FIR; disable Low-rate FIR (RX only) and restart RX before starting TX";
                 shut(); return false;
             }
-            if (radio_->rxCs8) {
+            if (radio_->rxCs8 && !radio_->rxOmniIq8) {
                 DIAG_ERROR(718802, "The PlutoSDR receiver uses 8-bit samples, so the transmitter does not start until it uses CS16.");
                 err = "PlutoSDR: RX is using CS8; select CS16 in IQ format and restart RX before starting TX";
                 shut(); return false;
@@ -892,15 +950,29 @@ public:
             char v[96] = {0};
             if (iio().channel_attr_read && iio().channel_attr_read(txCh_, "hardwaregain_available", v, sizeof v - 1) > 0) rangeIn(v, gmin_, gmax_);
         }
+        txOmniIq8_ = hasDeviceIq8(dev_);
+        {
+            const auto it = t.radio.find("iqformat");
+            txCs8_ = txOmniIq8_ && it != t.radio.end() && it->second == "cs8";
+        }
+        txLoHz_ = 70e6; txHiHz_ = 6e9;
+        {
+            char avail[128] = {0};
+            if (iio().channel_attr_read && iio().channel_attr_read(lo_, "frequency_available", avail, sizeof avail - 1) > 0) {
+                double a = 0, b = 0;
+                if (rangeIn(avail, a, b)) { txLoHz_ = a; txHiHz_ = b; }
+            }
+        }
         // filter, frequency and gain as plutoTxPlan (tx_control.h) works them out; the frequency is asked for as given, the PLL refuses what it cannot make
         const TxHwPlan plan = plutoTxPlan(t, rate_, {gmin_, gmax_}, radio_->xoPpm);
         if (!plan.err.empty()) { DIAG_ERROR(560224, "The PlutoSDR transmit plan was refused (%s), so the transmitter does not start.", plan.err.c_str()); err = plan.err; shut(); return false; }
         iio().channel_attr_write_longlong(txCh_, "rf_bandwidth", (long long)plan.filterHz);
         if (!tuneAndGain(plan, t, err)) { shut(); return false; }
+        if (txOmniIq8_) writeDeviceIqMode(dev_, txCs8_);
         iio().channel_enable(i_);
-        iio().channel_enable(q_);
+        if (txCs8_) iio().channel_disable(q_); else iio().channel_enable(q_);
         if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(dev_, 4);
-        if (!tryOpenFastTx(t, ch)) {
+        if (txCs8_ || !tryOpenFastTx(t, ch)) {
             buf_ = iio().device_create_buffer(dev_, kBlock, false);
             if (!buf_) { DIAG_ERROR(920055, "The PlutoSDR transmit buffer could not be allocated, so the transmitter does not start."); err = "PlutoSDR: cannot allocate the transmit buffer"; shut(); return false; }
         }
@@ -923,9 +995,14 @@ public:
         if (!buf_ && !fastActive_) { err = "the PlutoSDR is not open for transmitting"; return false; }
         size_t i = 0;
         while (i < n) {
-            int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
             const size_t m = std::min(n - i, kBlock - fill_);
-            for (size_t k = 0; k < m; k++) { p[2 * (fill_ + k)] = q16(x[i + k].real()); p[2 * (fill_ + k) + 1] = q16(x[i + k].imag()); }
+            if (txCs8_) {
+                int8_t* p = static_cast<int8_t*>(iio().buffer_start(buf_));
+                for (size_t k = 0; k < m; k++) { p[2 * (fill_ + k)] = q8(x[i + k].real()); p[2 * (fill_ + k) + 1] = q8(x[i + k].imag()); }
+            } else {
+                int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
+                for (size_t k = 0; k < m; k++) { p[2 * (fill_ + k)] = q16(x[i + k].real()); p[2 * (fill_ + k) + 1] = q16(x[i + k].imag()); }
+            }
             fill_ += m; i += m;
             if (fill_ == kBlock && !push(err)) return false;
         }
@@ -941,7 +1018,8 @@ private:
     bool tuneAndGain(const TxHwPlan& plan, const TxTune& t, std::string& err) {
         if (const int r = iio().channel_attr_write_longlong(lo_, "frequency", (long long)plan.loHz); r != 0) {
              DIAG_ERROR(297401, "The PlutoSDR driver refused a transmit frequency of %.0f Hz with libiio code %d, so the transmitter does not start.", (double)txRadioHz(t), r);
-             err = "PlutoSDR: the driver refused " + mhz(txRadioHz(t)) + " MHz as a transmit frequency (" + iio().text(r) + "): the AD9361's synthesiser tunes 70 to 6000 MHz with the AD9364 setting, 325 to 3800 MHz on the stock firmware";
+             err = "PlutoSDR: the driver refused " + mhz(txRadioHz(t)) + " MHz as a transmit frequency (" + iio().text(r) + "): the synthesiser tunes " + mhz(txLoHz_) + " to " + mhz(txHiHz_) + " MHz";
+            if (txHiHz_ <= 6e9) err += " (70 to 6000 MHz with the AD9364 setting, 325 to 3800 MHz on the stock firmware)";
             return false;
         }
         iio().channel_attr_write_longlong(lo_, "powerdown", 0);
@@ -953,6 +1031,7 @@ private:
     double gmin_ = -89.75, gmax_ = 0;
     static constexpr size_t kBlock = 1 << 15;
     static int16_t q16(float v) { const float r = std::nearbyint(v * 16384.f); return (int16_t)(r > 32767.f ? 32767 : r < -32768.f ? -32768 : r); }
+    static int8_t q8(float v) { const float r = std::nearbyint(v * 64.f); return (int8_t)(r > 127.f ? 127 : r < -128.f ? -128 : r); }
     bool tryOpenFastTx(const TxTune& t, int ch) {
         const auto it = t.radio.find("piiodfast");
         if (it == t.radio.end() || it->second == "off") return false;
@@ -994,8 +1073,13 @@ private:
     }
     void shut() {
         if ((buf_ || fastActive_) && fill_ > 0) {   // the rest of the last block goes out as silence
-            int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
-            std::fill(p + 2 * fill_, p + 2 * kBlock, (int16_t)0);
+            if (txCs8_) {
+                int8_t* p = static_cast<int8_t*>(iio().buffer_start(buf_));
+                std::fill(p + 2 * fill_, p + 2 * kBlock, (int8_t)0);
+            } else {
+                int16_t* p = fastActive_ ? fastTxBuf_.data() : static_cast<int16_t*>(iio().buffer_start(buf_));
+                std::fill(p + 2 * fill_, p + 2 * kBlock, (int16_t)0);
+            }
             fill_ = kBlock;
             std::string e;
             push(e);
@@ -1004,13 +1088,17 @@ private:
         if (lo_) iio().channel_attr_write_longlong(lo_, "powerdown", 1);
         closeFast();
         if (buf_) { iio().buffer_destroy(buf_); buf_ = nullptr; }
+        if (txOmniIq8_ && txCs8_ && dev_) writeDeviceIqMode(dev_, false);
         if (i_) iio().channel_disable(i_);
         if (q_) iio().channel_disable(q_);
         if (radio_ && ownsTx_) { radio_->tx = false; radio_->txRate = 0; }
         ownsTx_ = false;
+        txOmniIq8_ = txCs8_ = false;
         radio_.reset();
         ctx_ = nullptr; phy_ = dev_ = nullptr; txCh_ = lo_ = i_ = q_ = nullptr; fill_ = 0;
     }
+    double txLoHz_ = 70e6, txHiHz_ = 6e9;
+    bool txOmniIq8_ = false, txCs8_ = false;
     std::shared_ptr<PlutoRadio> radio_;
     bool ownsTx_ = false;
     std::string uri_, serial_;
@@ -1086,21 +1174,47 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
                                 "on a one-channel Pluto it is refused with a message. Not tested on hardware.",
                                 {"tx1", "tx2"}, {"TX1", "TX2"}, "tx1", true)};
     bool tez = false, known = false;
+    bool omni = isOmnicoreText(desc.c_str()), omniIq8 = false;
     {
         std::lock_guard<std::mutex> lk(gRangeMu);
         auto t = gTezuka.find(uri);
         if (t != gTezuka.end()) { tez = t->second; known = true; }
+        auto oi = gOmni.find(uri);
+        if (oi != gOmni.end()) omni = omni || oi->second;
+        auto iq = gOmniIq8.find(uri);
+        if (iq != gOmniIq8.end()) omniIq8 = iq->second;
     }
     // a board on the network the user added can be asked which firmware it runs without taking anything from a receiver (a USB one is learnt when opened)
     if (plutoProbeAllowed(uri, userAdded) && !known && iio().ok && iio().context_get_attr_value) {
         if (IioApi::iio_context* c = (dect2::netgate::uriAllowed(uri) ? iio().create_context_from_uri(uri.c_str()) : nullptr)) {
             tez = isTezukaFw(iio().context_get_attr_value(c, "fw_version"));
+            if (isOmnicoreText(iio().context_get_attr_value(c, "hw_model"))) omni = true;
+            if (auto* rxDev = iio().context_find_device(c, "cf-ad9361-lpc"))
+                if (hasDeviceIq8(rxDev)) { omniIq8 = true; omni = true; }
+            if (auto* phyDev = iio().context_find_device(c, "ad9361-phy")) {
+                if (auto* loCh = iio().device_find_channel(phyDev, "altvoltage0", true)) {
+                    char avail[128] = {0};
+                    double a = 0, b = 0;
+                    if (iio().channel_attr_read && iio().channel_attr_read(loCh, "frequency_available", avail, sizeof avail - 1) > 0 && rangeIn(avail, a, b)) {
+                        std::lock_guard<std::mutex> lk(gRangeMu);
+                        gRange[uri] = {a, b};
+                    }
+                }
+            }
             iio().context_destroy(c);
             std::lock_guard<std::mutex> lk(gRangeMu);
             gTezuka[uri] = tez;
+            gOmni[uri] = omni;
+            gOmniIq8[uri] = omniIq8;
         }
     }
-    if (defaultAddress(uri))
+    if (omni) {
+        d.name = "OmniCore SDR (" + uri + ")" + (probe ? " (libiio)" : " (network, libiio)");
+        d.steadyRateHz = 0;
+        d.txChannels = 2;
+        d.minFreqHz = 47e6; d.maxFreqHz = 6.2e9;
+    }
+    if (defaultAddress(uri) && !omni)
         d.settings.push_back(choiceSetting("link", "Link",
                                            "How this Pluto is connected at its default address (192.168.2.1 / pluto.local). Auto: taken as the USB cable's\n"
                                            "gadget network, which carries about 3 Msps without loss. Ethernet: a Pluto+ (or a Pluto on a USB Ethernet\n"
@@ -1111,11 +1225,18 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
                                            "For a Pluto whose firmware has piiod's fast mode (port 30433): less load at high rates. Without it the normal link is used.\n"
                                            "Auto uses UDP (2 workers for RX-only, 1 for full duplex); UDP (1 worker) avoids reordering; TCP uses piiod-fast over TCP; Off uses standard libiio.",
                                            {"auto", "udp1", "tcp", "off"}, {"Auto (UDP, 2 workers)", "piiod-fast (UDP, 1 worker)", "piiod-fast (TCP)", "Off (libiio)"}, "off", true));
-    if (!known || tez)
-        d.settings.push_back(choiceSetting("iqformat", "IQ format",
-                                           "Tezuka firmware only. CS16: 16-bit samples (the 12-bit converter, the default).\n"
-                                           "CS8: 8-bit samples, half the data on the cable, so a higher sample rate over USB or a slow network; less dynamic range.",
-                                           {"cs16", "cs8"}, {"CS16", "CS8"}, "cs16", true));
+    if (!known || tez || omniIq8 || omni) {
+        if (omni || omniIq8)
+            d.settings.push_back(choiceSetting("iqformat", "IQ format",
+                                               "OmniCore SDR Linux v1.6.0+ hardware-gated IQ width. 16-bit (CS16): default (up to ~27 Msps 1R / ~13.5 Msps 2R on GbE).\n"
+                                               "8-bit (CS8): doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) for RX and TX.",
+                                               {"cs16", "cs8"}, {"16-bit (CS16)", "8-bit (CS8)"}, "cs16", true));
+        else
+            d.settings.push_back(choiceSetting("iqformat", "IQ format",
+                                               "Tezuka firmware only. CS16: 16-bit samples (the 12-bit converter, the default).\n"
+                                               "CS8: 8-bit samples, half the data on the cable, so a higher sample rate over USB or a slow network; less dynamic range.",
+                                               {"cs16", "cs8"}, {"CS16", "CS8"}, "cs16", true));
+    }
     {
         std::lock_guard<std::mutex> lk(gRangeMu);
         auto it = gRange.find(uri);
@@ -1166,7 +1287,7 @@ void listPluto(std::vector<DeviceInfo>& out) {
             const char* uri = iio().context_info_get_uri(info[i]);
             if (!uri || !desc) continue;
             const std::string dd = desc;
-            if (dd.find("PlutoSDR") != std::string::npos || dd.find("ADALM-PLUTO") != std::string::npos || dd.find("AD9361") != std::string::npos) add(uri, dd);
+            if (dd.find("PlutoSDR") != std::string::npos || dd.find("ADALM-PLUTO") != std::string::npos || dd.find("AD9361") != std::string::npos || dd.find("OmniCore") != std::string::npos) add(uri, dd);
         }
         if (info) iio().context_info_list_free(info);
         iio().scan_context_destroy(sc);
@@ -1286,5 +1407,15 @@ bool plutoFastState(const std::string& uri, PlutoFastState& out) {
     if (it == native::gFastState.end() || !it->second.active) return false;
     out = it->second;
     return true;
+}
+bool plutoIsOmni(const std::string& uri) {
+    std::lock_guard<std::mutex> lk(native::gRangeMu);
+    auto it = native::gOmni.find(plutoBaseUri(uri));
+    return it != native::gOmni.end() && it->second;
+}
+bool plutoIsOmniIq8(const std::string& uri) {
+    std::lock_guard<std::mutex> lk(native::gRangeMu);
+    auto it = native::gOmniIq8.find(plutoBaseUri(uri));
+    return it != native::gOmniIq8.end() && it->second;
 }
 } // namespace dect2

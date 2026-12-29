@@ -24,4 +24,8 @@ struct OmniCoreStatus {
 // The status of the OmniCoreSDR with this serial (DeviceInfo::serial); a default OmniCoreStatus when it is not receiving here.
 OmniCoreStatus omnicoreStatus(const std::string& serial);
 
+// Whether a libiio (board == "pluto") URI has been recognized as an OmniCore SDR, and whether it advertises 8-bit iq_mode (Linux v1.6.0+).
+bool plutoIsOmni(const std::string& uri);
+bool plutoIsOmniIq8(const std::string& uri);
+
 } // namespace dect2

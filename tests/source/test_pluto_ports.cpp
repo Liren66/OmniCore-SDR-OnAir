@@ -31,6 +31,10 @@ int main() {
     CHECK(plutoSplitDual(fr, 2, a, b) == 2, "two frames split");
     CHECK(a[0] == std::complex<float>(1.f, -1.f) && b[0] == std::complex<float>(0.5f, 0.f), "frame 0: I1 Q1 to the first stream, I2 Q2 to the second");
     CHECK(a[1] == std::complex<float>(-0.5f, 0.25f) && b[1] == std::complex<float>(0.f, 1.f), "frame 1");
+    const int8_t fr8[8] = {64, -32, -64, 32, 0, 127, -128, 0};
+    CHECK(plutoSplitDual8(fr8, 2, a, b) == 2, "two 8-bit frames split");
+    CHECK(a[0] == std::complex<float>(0.5f, -0.25f) && b[0] == std::complex<float>(-0.5f, 0.25f), "8-bit frame 0");
+    CHECK(a[1] == std::complex<float>(0.f, 127.f / 128.f) && b[1] == std::complex<float>(-1.f, 0.f), "8-bit frame 1");
     CHECK(plutoIsRx2Uri("usb:1.2.3#rx2") && !plutoIsRx2Uri("usb:1.2.3") && plutoBaseUri("ip:a#rx2") == "ip:a" && plutoBaseUri("ip:a") == "ip:a", "the RX2 entry's address");
     return testSummary("pluto_ports");
 }

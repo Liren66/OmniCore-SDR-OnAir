@@ -11560,6 +11560,12 @@ USB IQ width	USB IQ 位宽
 12-bit: default wire format (3 bytes/sample/channel, compatible with all firmware).\n8-bit: cuts USB bandwidth by 1/3 (2 bytes/sample/channel, recommended for 122.88 Msps full-duplex 1T1R; requires OmniCore Host 1.1.0+ and firmware v2026.12.25+ / FPGA 0x01030003). Changing it restarts streams for a moment.	12-bit：默认传输格式（3 字节/样点/通道，兼容所有固件）。\n8-bit：USB 带宽减少 1/3（2 字节/样点/通道，推荐用于 122.88 Msps 1T1R 全双工；需要 OmniCore Host 1.1.0+ 和固件 v2026.12.25+ / FPGA 0x01030003）。切换会短暂重启数据流。
 12-bit (default)	12-bit（默认）
 8-bit (less USB bandwidth)	8-bit（更低 USB 带宽）
+IQ precision	IQ 精度
+OmniCore SDR USB IQ precision (click to toggle 12-bit / 8-bit).\n8-bit cuts USB bandwidth by 1/3 (recommended for 122.88 Msps full-duplex; requires firmware v2026.12.25+).	OmniCore SDR USB IQ 精度（点击切换 12-bit / 8-bit）。\n8-bit 可减少 1/3 USB 带宽（推荐用于 122.88 Msps 全双工；需固件 v2026.12.25+）。
+OmniCore SDR Ethernet libiio IQ precision (click to toggle 16-bit / 8-bit).\n8-bit doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) on Linux firmware v1.6.0+.	OmniCore SDR 以太网 libiio IQ 精度（点击切换 16-bit / 8-bit）。\n8-bit 可在 Linux 固件 v1.6.0+ 上将千兆网口吞吐翻倍至 50 Msps（1R）/ 25 Msps（2R）。
+OmniCore SDR Linux v1.6.0+ hardware-gated IQ width. 16-bit (CS16): default (up to ~27 Msps 1R / ~13.5 Msps 2R on GbE).\n8-bit (CS8): doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) for RX and TX.	OmniCore SDR Linux v1.6.0+ 硬件双门控 IQ 位宽。16-bit（CS16）：默认（千兆网口约 27 Msps 1R / 13.5 Msps 2R）。\n8-bit（CS8）：收发吞吐翻倍至 50 Msps（1R）/ 25 Msps（2R）。
+16-bit (CS16)	16-bit（CS16）
+8-bit (CS8)	8-bit（CS8）
 DVB-T2 / DVB-T, detected automatically	DVB-T2 / DVB-T，自动检测
 DVB-T2 and DVB-T, automatic (Europe, Middle East, Africa, Asia, Australia)	DVB-T2 和 DVB-T，自动（欧洲、中东、非洲、亚洲、澳大利亚）
 Finds out which TV standard the channel carries (DVB-T, DVB-T2, DVB-C, DVB-S/S2, ISDB-T, ATSC 1.0 / 3.0, DTMB, analogue) and its parameters, then switches the receiver on	识别信道承载的电视标准（DVB-T、DVB-T2、DVB-C、DVB-S/S2、ISDB-T、ATSC 1.0 / 3.0、DTMB、模拟）及其参数，然后开启接收机

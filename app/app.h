@@ -1212,7 +1212,7 @@ void savePrefsSoon(const App& a);   // a tuning event: the save follows 0.6 s af
 void savePrefsTick();               // each frame
 void savePrefsFlush();              // at exit
 tunestat::Stats& tuneStats();
-int adcBitsFor(const DeviceInfo& d, double rateHz);
+int adcBitsFor(const DeviceInfo& d, double rateHz, const TuneSettings* t = nullptr);
 void ingestSpectrum(App& a);
 void ingestRx(App& a);
 std::vector<double> xs(const App& a);

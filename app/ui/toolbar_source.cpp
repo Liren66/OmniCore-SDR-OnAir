@@ -17,6 +17,7 @@
 #include "dect2/hdr/hdr_rx.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/iq_file.h"
+#include "dect2/source/omnicore.h"
 #include "dect2/source/synth_media.h"
 #include "dect2/ssdv/ssdv_audio.h"
 #include <filesystem>
@@ -31,8 +32,10 @@
 // The converter resolution at the rate in use, for the ADC level advice and the AGC (gain.h): the 8-bit HackRF and RTL-SDR, the 12-bit
 // Airspy, LimeSDR, PlutoSDR, bladeRF, USRP, RFNM and OmniCoreSDR, the 14-bit Fobos SDR, the 16-bit HF+ path; the SDRplay ADC gives up bits as its rate rises (API specification:
 // 14 bits to 6.048 MHz, 12 to 8.064, 10 to 9.216, 8 above). Unknown radios, files and the test signal count as 8 bits (as before).
-int adcBitsFor(const DeviceInfo& d, double rateHz) {
+int adcBitsFor(const DeviceInfo& d, double rateHz, const TuneSettings* t) {
     if (d.kind != DeviceInfo::Native) return 8;
+    if (t && d.board == "omnicore" && radioOption(*t, "iqbits", "12") == "8") return 8;
+    if (t && d.board == "pluto" && radioOption(*t, "iqformat", "cs16") == "cs8") return 8;
     if (d.board == "sdrplay" || d.board == "mirics") return rateHz <= 6.048e6 ? 14 : rateHz <= 8.064e6 ? 12 : rateHz <= 9.216e6 ? 10 : 8;   // (mirics: the same MSi2500 formats, own driver)
     if (d.board == "airspy" || d.board == "lime" || d.board == "pluto" || d.board == "bladerf" || d.board == "usrp" || d.board == "rfnm" || d.board == "omnicore") return 12;
     if (d.board == "airspyhf") return 16;
@@ -268,6 +271,54 @@ void sampleRateControl(App& a, bool row) {
         if (!wc.why.empty()) say(ImVec4(0.9f, 0.7f, 0.28f, 1), "!", wc.why.c_str());
     }
     manualRatePopup(a, "##srateman", openManual, L, need);
+}
+
+void omniIqPrecisionControl(App& a, bool row) {
+    if (a.devIdx < 0 || a.devIdx >= (int)a.devices.size()) return;
+    const DeviceInfo& d = a.devices[(size_t)a.devIdx];
+    const bool isUsbOmni = d.kind == DeviceInfo::Native && d.board == "omnicore";
+    bool hasIqFmt = false;
+    for (const auto& r : d.settings) if (r.key == "iqformat") { hasIqFmt = true; break; }
+    const bool isIioOmni = d.kind == DeviceInfo::Native && d.board == "pluto" && hasIqFmt &&
+                           (d.name.rfind("OmniCore", 0) == 0 || dect2::plutoIsOmni(d.nativeArgs) || dect2::plutoIsOmniIq8(d.nativeArgs));
+    if (!isUsbOmni && !isIioOmni) return;
+    syncRadioSettings(a);
+    const char* key = isUsbOmni ? "iqbits" : "iqformat";
+    const char* val8 = isUsbOmni ? "8" : "cs8";
+    const char* defVal = isUsbOmni ? "12" : "cs16";
+    const bool is8 = radioOption(a.tune, key, defVal) == val8;
+    char lbl[48];
+    snprintf(lbl, sizeof lbl, "%s###iqprec", is8 ? "8-bit" : (isUsbOmni ? "12-bit" : "16-bit"));
+    if (row) panel::gridRow(tr("IQ precision"));
+    else ImGui::SameLine(0, 6 * gUi);
+    ImGui::BeginDisabled(a.scanner.progress().running);
+    if (is8) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.48f, 0.36f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.56f, 0.42f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.40f, 0.30f, 1.00f));
+    }
+    const bool clicked = row ? ImGui::Button(lbl) : ImGui::SmallButton(lbl);
+    if (is8) ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr(isUsbOmni
+            ? "OmniCore SDR USB IQ precision (click to toggle 12-bit / 8-bit).\n8-bit cuts USB bandwidth by 1/3 (recommended for 122.88 Msps full-duplex; requires firmware v2026.12.25+)."
+            : "OmniCore SDR Ethernet libiio IQ precision (click to toggle 16-bit / 8-bit).\n8-bit doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) on Linux firmware v1.6.0+."));
+    }
+    if (clicked) {
+        if (is8) a.tune.radio.erase(key);
+        else a.tune.radio[key] = val8;
+        saveRadioSettings(a);
+        if (a.engine.running()) {
+            if (isUsbOmni) {
+                a.tune.centerHz = settingsRetuneCentreHz(a);
+                a.engine.retune(a.tune);
+            } else {
+                a.engine.log(std::string("OmniCore libiio IQ precision changed to ") + (is8 ? "16-bit" : "8-bit") + ": restarting the radio");
+                startReceiver(a);
+            }
+        }
+    }
 }
 
 // The popup that takes a typed rate in Msps. Any positive rate is used: a rate the radio does not list only gets a warning, and the driver's

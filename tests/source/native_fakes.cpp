@@ -225,8 +225,12 @@ EXPORT void* iio_create_scan_context(const char*, unsigned) { return new int(1);
 EXPORT void iio_scan_context_destroy(void* c) { delete (int*)c; }
 EXPORT long long iio_scan_context_get_info_list(void*, void*** info) { *info = (void**)calloc(2, sizeof(void*)); (*info)[0] = (void*)"x"; return 1; }
 EXPORT void iio_context_info_list_free(void** i) { free(i); }
-EXPORT const char* iio_context_info_get_description(const void*) { return "0456:b673 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO)), serial=1044"; }
-EXPORT const char* iio_context_info_get_uri(const void*) { return "usb:1.2.5"; }
+EXPORT const char* iio_context_info_get_description(const void*) {
+    return fake_state("pluto.omniScan") == 1 ? "192.168.2.1 (OmniCore SDR), serial=OMNICORE12345678" : "0456:b673 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO)), serial=1044";
+}
+EXPORT const char* iio_context_info_get_uri(const void*) {
+    return fake_state("pluto.omniScan") == 1 ? "ip:192.168.2.1" : "usb:1.2.5";
+}
 static std::atomic<int> iioContexts{0}, iioRxBuffers{0}, iioTxBuffers{0};
 EXPORT void* iio_create_context_from_uri(const char* uri) {
     if (fake_state("pluto.gone") == 1 || (fake_state("pluto.singleContext") == 1 && iioContexts > 0)) { errno = EBUSY; return nullptr; }
@@ -239,6 +243,12 @@ EXPORT void iio_context_destroy(void* c) {
     count("pluto.contextCloses"); --iioContexts; delete (int*)c;
 }
 EXPORT const char* iio_context_get_attr_value(const void*, const char* key) {
+    if (fake_state("pluto.omni") == 1) {
+        if (strcmp(key, "hw_model") == 0) return "OmniCore SDR";
+        if (strcmp(key, "hw_serial") == 0) return "OMNICORE12345678";
+        if (strcmp(key, "fw_version") == 0) return "v1.6.0";
+        return nullptr;
+    }
     return strcmp(key, "fw_version") == 0 ? (fake_state("pluto.tezuka") == 1 ? "tezuka-test" : "stock-test") : nullptr;
 }
 EXPORT void* iio_context_find_device(const void*, const char* name) { return strcmp(name, "ad9361-phy") == 0 ? (void*)"phy" : strcmp(name, "cf-ad9361-lpc") == 0 ? (void*)"rx" : strcmp(name, "cf-ad9361-dds-core-lpc") == 0 ? (void*)"tx" : nullptr; }
@@ -261,7 +271,7 @@ EXPORT int iio_channel_attr_write_longlong(const void* c, const char* a, long lo
 }
 EXPORT void iio_channel_enable(void* c) { auto* ch = (iio_chan*)c; rec(("pluto." + ch->name + ".enabled").c_str(), 1); }
 EXPORT void iio_channel_disable(void* c) { auto* ch = (iio_chan*)c; rec(("pluto." + ch->name + ".enabled").c_str(), 0); }
-struct iio_buf { std::vector<int16_t> d; std::atomic<bool> cancel{false}; bool tx = false; };
+struct iio_buf { std::vector<int16_t> d; std::vector<int8_t> d8; bool is8 = false; size_t nSamples = 0, bytesPerSample = 4; std::atomic<bool> cancel{false}; bool tx = false; };
 EXPORT void* iio_device_create_buffer(const void* dev, size_t n, bool) {
     const bool tx = strcmp((const char*)dev, "tx") == 0;
     if (fake_state(tx ? "pluto.failTxBuffer" : "pluto.failRxBuffer") == 1) return nullptr;
@@ -270,8 +280,30 @@ EXPORT void* iio_device_create_buffer(const void* dev, size_t n, bool) {
     ++active;
     count(tx ? "pluto.txBufferOpens" : "pluto.rxBufferOpens");
     rec("pluto.bufSamples", (double)n);
-    auto* b = new iio_buf; b->tx = tx; b->d.resize(n * 2);
-    for (size_t i = 0; i < n; i++) { b->d[2 * i] = (int16_t)lround(kI * 2048); b->d[2 * i + 1] = (int16_t)lround(kQ * 2048); }
+    auto* b = new iio_buf; b->tx = tx; b->nSamples = n;
+    const bool omni = fake_state("pluto.omni") == 1;
+    if (!tx && omni && fake_state("pluto.rx.iq8") == 1) {
+        const bool dual = fake_state("pluto.rx:voltage2.enabled") == 1 && fake_state("pluto.rx:voltage1.enabled") == 0;
+        b->is8 = true;
+        b->bytesPerSample = dual ? 4 : 2;
+        b->d8.resize(n * b->bytesPerSample);
+        const int8_t si = (int8_t)lround(kI * 128), sq = (int8_t)lround(kQ * 128);
+        for (size_t i = 0; i < n; i++) {
+            b->d8[b->bytesPerSample * i] = si;
+            b->d8[b->bytesPerSample * i + 1] = sq;
+            if (dual) {
+                b->d8[b->bytesPerSample * i + 2] = (int8_t)-si;
+                b->d8[b->bytesPerSample * i + 3] = (int8_t)-sq;
+            }
+        }
+    } else if (tx && omni && fake_state("pluto.tx.iq8") == 1 && fake_state("pluto.tx:voltage1.enabled") == 0) {
+        b->is8 = true;
+        b->bytesPerSample = 2;
+        b->d8.resize(n * 2);
+    } else {
+        b->d.resize(n * 2);
+        for (size_t i = 0; i < n; i++) { b->d[2 * i] = (int16_t)lround(kI * 2048); b->d[2 * i + 1] = (int16_t)lround(kQ * 2048); }
+    }
     return b;
 }
 EXPORT void iio_buffer_destroy(void* b) {
@@ -284,7 +316,7 @@ EXPORT long long iio_buffer_refill(void* b) {
     auto* x = (iio_buf*)b;
     if (x->cancel || fake_state("pluto.gone") == 1 || fake_state("pluto.rxFail") == 1) return -1;
     pace(); count("pluto.rxRefills");
-    return (long long)(x->d.size() / 2 * 4);
+    return (long long)(x->nSamples * x->bytesPerSample);
 }
 EXPORT void iio_buffer_cancel(void* b) {
     ((iio_buf*)b)->cancel = true;
@@ -300,16 +332,16 @@ EXPORT long long iio_buffer_push(void* b) {
     auto* x = (iio_buf*)b;
     if (x->cancel) return -1;
     if (fake_state("pluto.gone") == 1 || fake_state("pluto.txFail") == 1) return -32;   // EPIPE: the radio went away
-    { std::lock_guard<std::mutex> lk(gMu); gTxCapture.insert(gTxCapture.end(), x->d.begin(), x->d.end()); }
+    if (!x->is8) { std::lock_guard<std::mutex> lk(gMu); gTxCapture.insert(gTxCapture.end(), x->d.begin(), x->d.end()); }
     count("pluto.txPushes");
-    return (long long)(x->d.size() / 2 * 4);
+    return (long long)(x->nSamples * x->bytesPerSample);
 }
 EXPORT size_t fake_tx_pairs() { std::lock_guard<std::mutex> lk(gMu); return gTxCapture.size() / 2; }
 EXPORT size_t fake_tx_copy(int16_t* dst, size_t maxPairs) { std::lock_guard<std::mutex> lk(gMu); const size_t n = std::min(maxPairs, gTxCapture.size() / 2); memcpy(dst, gTxCapture.data(), n * 4); return n; }
 EXPORT void fake_tx_clear() { std::lock_guard<std::mutex> lk(gMu); gTxCapture.clear(); }
 // ---- end transmit
-EXPORT void* iio_buffer_start(const void* b) { return ((iio_buf*)b)->d.data(); }
-EXPORT void* iio_buffer_end(const void* b) { auto* x = (iio_buf*)b; return x->d.data() + x->d.size(); }
+EXPORT void* iio_buffer_start(const void* b) { auto* x = (iio_buf*)b; return x->is8 ? (void*)x->d8.data() : (void*)x->d.data(); }
+EXPORT void* iio_buffer_end(const void* b) { auto* x = (iio_buf*)b; return x->is8 ? (void*)(x->d8.data() + x->d8.size()) : (void*)(x->d.data() + x->d.size()); }
 
 // ------------------------------------------------------------------ UHD (USRP)
 struct uhd_tune_request_t { double target_freq; int rf_freq_policy; double rf_freq; int dsp_freq_policy; double dsp_freq; char* args; };
@@ -677,12 +709,24 @@ static long long iioReadText(char* dst, size_t len, const std::string& text) {
 EXPORT long long iio_channel_attr_read(const void* c, const char* a, char* dst, size_t len) {
     if (strcmp(a, "sampling_frequency") == 0)
         return iioReadText(dst, len, std::to_string(std::llround(fake_state("pluto.sharedRate"))));
-    if (strcmp(a, "frequency_available") != 0 || ((iio_chan*)c)->name != "phy:altvoltage0") return -22;
+    if (strcmp(a, "frequency_available") != 0) return -22;
+    const std::string& nm = ((iio_chan*)c)->name;
+    if (fake_state("pluto.omni") == 1 && (nm == "phy:altvoltage0" || nm == "phy:altvoltage1"))
+        return iioReadText(dst, len, "[47000000 1 6200000000]");
+    if (nm != "phy:altvoltage0") return -22;
     return iioReadText(dst, len, "[325000000 1 3800000000]");   // a stock Pluto (AD9363)
 }
 // ---- radio settings: the AD9361 reference clock (a device attribute of ad9361-phy)
 EXPORT long long iio_device_attr_read(const void* dev, const char* a, char* dst, size_t len) {
-    if (strcmp((const char*)dev, "phy") != 0) return -22;
+    const char* dname = (const char*)dev;
+    if (fake_state("pluto.omni") == 1 && (strcmp(dname, "rx") == 0 || strcmp(dname, "tx") == 0)) {
+        if (strcmp(a, "iq_mode_available") == 0) return iioReadText(dst, len, "16bit 8bit");
+        if (strcmp(a, "iq_mode") == 0) {
+            const bool iq8 = fake_state(strcmp(dname, "rx") == 0 ? "pluto.rx.iq8" : "pluto.tx.iq8") == 1;
+            return iioReadText(dst, len, iq8 ? "8bit" : "16bit");
+        }
+    }
+    if (strcmp(dname, "phy") != 0) return -22;
     if (strcmp(a, "ensm_mode") == 0) {
         if (fake_state("pluto.ensmUnreadable") == 1) return -22;
         return iioReadText(dst, len, fake_state("pluto.tdd") == 1 ? "alert" : "fdd");
@@ -691,10 +735,18 @@ EXPORT long long iio_device_attr_read(const void* dev, const char* a, char* dst,
     const double hz = fake_state("pluto.phy.xo_correction");
     return iioReadText(dst, len, std::to_string(std::llround(hz > 0 ? hz : 40000000.0)));
 }
-EXPORT long long iio_device_attr_write(const void* dev, const char* a, const char* v) {   // the AD9361's FIR filter, loaded as text
+EXPORT long long iio_device_attr_write(const void* dev, const char* a, const char* v) {   // the AD9361's FIR filter, or OmniCore iq_mode
+    const char* dname = (const char*)dev;
+    if (strcmp(a, "iq_mode") == 0 && fake_state("pluto.omni") == 1 && (strcmp(dname, "rx") == 0 || strcmp(dname, "tx") == 0)) {
+        if (strcmp(v, "8bit") != 0 && strcmp(v, "16bit") != 0) return -22;
+        const bool isRx = strcmp(dname, "rx") == 0;
+        rec(isRx ? "pluto.rx.iq8" : "pluto.tx.iq8", strcmp(v, "8bit") == 0 ? 1 : 0);
+        count(isRx ? "pluto.rx.iqModeWrites" : "pluto.tx.iqModeWrites");
+        return (long long)strlen(v);
+    }
     if (strcmp(a, "filter_fir_config") != 0) return -22;
     count("pluto.firLoads");
-    rec((std::string("pluto.") + (const char*)dev + ".firTaps").c_str(), (double)std::count(v, v + strlen(v), '\n') - 2);   // lines less the two headers
+    rec((std::string("pluto.") + dname + ".firTaps").c_str(), (double)std::count(v, v + strlen(v), '\n') - 2);   // lines less the two headers
     return (long long)strlen(v);
 }
 EXPORT int iio_device_attr_write_longlong(const void* dev, const char* a, long long v) { rec((std::string("pluto.") + (const char*)dev + "." + a).c_str(), (double)v); count("pluto.xoWrites"); return 0; }

@@ -168,6 +168,8 @@ only when it is found:
 
 - The OmniCore-SDR-OnAir release packages bundle OmniCore Host 1.1.2 (extends internal LO range to 47 MHz – 6.2 GHz on firmware v2026.12.26+, and supports 122.88 MSPS 1R1T overclock with 56 MHz wideband analog BBF and all-mode 8-bit USB IQ on firmware v2026.12.25.1+). Firmware v2026.11.07 and newer (framed USB transport,
   `SDK_CMD_1.1` or later) needs OmniCore Host 0.6.0 or later; older Host versions refuse to open it.
+- Ethernet `libiio` (`OmniCore-SDR-Linux v1.6.0+` / firmware `v2026.12.29`): OnAir automatically recognizes `hw_model = OmniCore SDR` over `libiio` (mDNS or added IP), removes the Pluto USB-gadget rate cap, sets the LO range to **47 MHz – 6.2 GHz**, and supports hardware double-gated 8-bit IQ (`iq_mode=8bit`, up to `50 MSPS` 1R / `25 MSPS` 2R over Gigabit Ethernet, RX and TX).
+- Main UI **IQ precision** button: whenever an OmniCore SDR is selected (USB 3.0 or Ethernet `libiio`), a quick-toggle button appears next to the sample-rate control (`12-bit / 8-bit` on USB 3.0 OCH, `16-bit / 8-bit` on Ethernet `libiio`).
 - Windows: install OmniCore Host 0.4.6 or later (0.4.7 for the RX RSSI) (`OmniCoreHost-<version>-win64-setup.exe`) and its libusbK driver (`och-driver install`).
   OnAir looks for `omnicore.dll` next to `OnAir.exe`, then in `C:\Program Files\OmniCore Host\bin`, then on the PATH.
 - Linux: build and install OmniCore Host (`tools/build-linux.sh`, `cmake --install ... --prefix /opt/omnicore/<version>`); OnAir finds
