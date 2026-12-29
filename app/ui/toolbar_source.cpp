@@ -288,7 +288,7 @@ void omniIqPrecisionControl(App& a, bool row) {
     const char* defVal = isUsbOmni ? "12" : "cs16";
     const bool is8 = radioOption(a.tune, key, defVal) == val8;
     char lbl[48];
-    snprintf(lbl, sizeof lbl, "%s###iqprec", is8 ? "8-bit" : (isUsbOmni ? "12-bit" : "16-bit"));
+    snprintf(lbl, sizeof lbl, "%s###iqprec", is8 ? "8-bit" : "12-bit");
     if (row) panel::gridRow(tr("IQ precision"));
     else ImGui::SameLine(0, 6 * gUi);
     ImGui::BeginDisabled(a.scanner.progress().running);
@@ -303,7 +303,7 @@ void omniIqPrecisionControl(App& a, bool row) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", tr(isUsbOmni
             ? "OmniCore SDR USB IQ precision (click to toggle 12-bit / 8-bit).\n8-bit cuts USB bandwidth by 1/3 (recommended for 122.88 Msps full-duplex; requires firmware v2026.12.25+)."
-            : "OmniCore SDR Ethernet libiio IQ precision (click to toggle 16-bit / 8-bit).\n8-bit doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) on Linux firmware v1.6.0+."));
+            : "OmniCore SDR Ethernet libiio IQ precision (click to toggle 12-bit / 8-bit).\n8-bit doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) on Linux firmware v1.6.0+."));
     }
     if (clicked) {
         if (is8) a.tune.radio.erase(key);
@@ -314,7 +314,7 @@ void omniIqPrecisionControl(App& a, bool row) {
                 a.tune.centerHz = settingsRetuneCentreHz(a);
                 a.engine.retune(a.tune);
             } else {
-                a.engine.log(std::string("OmniCore libiio IQ precision changed to ") + (is8 ? "16-bit" : "8-bit") + ": restarting the radio");
+                a.engine.log(std::string("OmniCore libiio IQ precision changed to ") + (is8 ? "12-bit" : "8-bit") + ": restarting the radio");
                 startReceiver(a);
             }
         }

@@ -1228,9 +1228,9 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
     if (!known || tez || omniIq8 || omni) {
         if (omni || omniIq8)
             d.settings.push_back(choiceSetting("iqformat", "IQ format",
-                                               "OmniCore SDR Linux v1.6.0+ hardware-gated IQ width. 16-bit (CS16): default (up to ~27 Msps 1R / ~13.5 Msps 2R on GbE).\n"
+                                               "OmniCore SDR Linux v1.6.0+ hardware-gated IQ width. 12-bit (CS16): default (up to ~27 Msps 1R / ~13.5 Msps 2R on GbE).\n"
                                                "8-bit (CS8): doubles Gigabit Ethernet throughput to 50 Msps (1R) / 25 Msps (2R) for RX and TX.",
-                                               {"cs16", "cs8"}, {"16-bit (CS16)", "8-bit (CS8)"}, "cs16", true));
+                                               {"cs16", "cs8"}, {"12-bit (CS16)", "8-bit (CS8)"}, "cs16", true));
         else
             d.settings.push_back(choiceSetting("iqformat", "IQ format",
                                                "Tezuka firmware only. CS16: 16-bit samples (the 12-bit converter, the default).\n"
