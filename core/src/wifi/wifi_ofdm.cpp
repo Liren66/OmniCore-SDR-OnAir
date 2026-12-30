@@ -3,6 +3,7 @@
 
 // Wi-Fi OFDM PHY: tables, coding and the transmit half used for the test signal (see wifi_ofdm.h). Clause numbers: IEEE 802.11-2020.
 #include "dect2/wifi/wifi_ofdm.h"
+#include "wifi_simd.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/wifi/wifi_proto.h"
 #include <algorithm>
@@ -79,40 +80,48 @@ std::vector<uint8_t> convEncode(const std::vector<uint8_t>& in) {
 }
 
 // Soft Viterbi decoder for that code, terminated in state 0 (the last 6 input bits are the zero tail).
-int viterbiDecode(const float* soft, int n, uint8_t* out) {
-    constexpr float kNeg = -1e30f;
-    std::vector<uint64_t> dec((size_t)n);
-    float m[64], nm[64];
-    for (int s = 0; s < 64; s++) m[s] = kNeg;
-    m[0] = 0;
-    // branch outputs for (previous state, input)
-    uint8_t oa[64][2], ob[64][2];
-    for (int s = 0; s < 64; s++) for (int b = 0; b < 2; b++) { const unsigned reg = (unsigned)b | ((unsigned)s << 1); oa[s][b] = (uint8_t)__builtin_parity(reg & 0x6D); ob[s][b] = (uint8_t)__builtin_parity(reg & 0x4F); }
+// The metrics of one step for all 64 states. Both polynomials contain the newest and the oldest bit, so the two branches into a state and the two
+// out of one carry opposite signs: with q = +-a +- b of previous state p and input 0, state 2p comes from p (+q) or p + 32 (-q) and state 2p + 1
+// from p (-q) or p + 32 (+q). Bit p of dec[2 i] and dec[2 i + 1]: the second one won. Eight butterflies at a time.
+DECT2_SIMD_BODY void viterbiForwardBody(const float* soft, int n, const float* sa, const float* sb, float* m, uint32_t* dec) {
+    // a NaN soft bit (0 / 0 from a channel estimate of zero) made every branch lose, every metric -1e30 and the caller's int cast UB
+    // (UBSan, fuzz_engine_modes): a NaN or infinite bit counts as an erasure, and a huge finite one is held to 1e9 so the sums stay finite
+    auto clean = [](float v) { return std::isfinite(v) ? std::max(-1e9f, std::min(1e9f, v)) : 0.f; };
+    alignas(32) float nm[64];
     for (int i = 0; i < n; i++) {
-        // a NaN soft bit (0 / 0 from a channel estimate of zero) made every branch lose, every metric -1e30 and the int cast below UB
-        // (UBSan, fuzz_engine_modes): a NaN or infinite bit counts as an erasure, and a huge finite one is held to 1e9 so the sums stay finite
-        auto clean = [](float v) { return std::isfinite(v) ? std::max(-1e9f, std::min(1e9f, v)) : 0.f; };
-        const float a = clean(soft[2 * i]), bb = clean(soft[2 * i + 1]);
-        uint64_t d = 0;
-        for (int ns = 0; ns < 64; ns++) {
-            const int b = ns & 1;
-            float best = kNeg; int bt = 0;
-            for (int t = 0; t < 2; t++) {
-                const int ps = (ns >> 1) | (t << 5);
-                if (m[ps] <= kNeg) continue;
-                const float v = m[ps] + (oa[ps][b] ? a : -a) + (ob[ps][b] ? bb : -bb);
-                if (v > best) { best = v; bt = t; }
-            }
-            nm[ns] = best;
-            d |= (uint64_t)bt << ns;
+        const float a = clean(soft[2 * i]), b = clean(soft[2 * i + 1]);
+        alignas(32) float d0[32], d1[32], e0[32], e1[32];
+        for (int p = 0; p < 32; p += 8) {
+            Vec8f va, vb, lo, hi;
+            DECT2_VEC_LOAD(va, sa + p); DECT2_VEC_LOAD(vb, sb + p); DECT2_VEC_LOAD(lo, m + p); DECT2_VEC_LOAD(hi, m + p + 32);
+            const Vec8f q = va * a + vb * b;
+            const Vec8f x0 = lo + q, y0 = hi - q, x1 = lo - q, y1 = hi + q;
+            const Vec8f f0 = x0 - y0, f1 = x1 - y1, g0 = y0 > x0 ? y0 : x0, g1 = y1 > x1 ? y1 : x1;
+            DECT2_VEC_STORE(d0 + p, f0); DECT2_VEC_STORE(d1 + p, f1); DECT2_VEC_STORE(e0 + p, g0); DECT2_VEC_STORE(e1 + p, g1);
         }
-        dec[(size_t)i] = d;
-        std::memcpy(m, nm, sizeof m);
+        for (int p = 0; p < 32; p++) { nm[2 * p] = e0[p]; nm[2 * p + 1] = e1[p]; }
+        uint32_t w0 = 0, w1 = 0;
+        for (int p = 0; p < 32; p += 8) { w0 |= (uint32_t)signBits8(d0 + p) << p; w1 |= (uint32_t)signBits8(d1 + p) << p; }
+        dec[2 * i] = w0; dec[2 * i + 1] = w1;
+        std::memcpy(m, nm, sizeof nm);
     }
+}
+DECT2_AVX2_DISPATCH(static void, viterbiForward, (const float* soft, int n, const float* sa, const float* sb, float* m, uint32_t* dec), (soft, n, sa, sb, m, dec))
+
+int viterbiDecode(const float* soft, int n, uint8_t* out) {
+    std::vector<uint32_t> dec((size_t)n * 2);
+    alignas(32) float m[64], sa[32], sb[32];
+    for (float& v : m) v = -1e30f;
+    m[0] = 0;
+    for (int p = 0; p < 32; p++) {   // the signs of previous state p with input 0
+        sa[p] = __builtin_parity((unsigned)p << 1 & 0x6D) ? 1.f : -1.f;
+        sb[p] = __builtin_parity((unsigned)p << 1 & 0x4F) ? 1.f : -1.f;
+    }
+    viterbiForward(soft, n, sa, sb, m, dec.data());
     int s = 0;
     for (int i = n - 1; i >= 0; i--) {
         out[i] = (uint8_t)(s & 1);
-        s = (s >> 1) | (int)(dec[(size_t)i] >> s & 1) << 5;
+        s = (s >> 1) | (int)(dec[(size_t)(2 * i + (s & 1))] >> (s >> 1) & 1) << 5;
     }
     return m[0] > -2e9f && m[0] < 2e9f ? (int)m[0] : (m[0] > 0 ? 2000000000 : -2000000000);
 }
