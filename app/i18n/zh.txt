@@ -17128,3 +17128,6 @@ delays	延误
 long delays	长时间延误
 delays expected	预计延误
 car park full	停车场已满
+SSB transceiver (audio)	SSB 收发信机（音频）
+Other, audio	其他，音频
+Other, IQ samples	其他，IQ 采样

@@ -207,7 +207,7 @@ const std::vector<PaintProfile>& paintProfiles() {
     // The rates are what OnAir's drivers of these radios give for transmitting (hamlib_rig.cpp, hackrf_usb.cpp, source_plutosdr.cpp,
     // source_spectran.cpp for the V6 ECO, signalhound_api_min.h). An Iq picture starts 20 kHz above the tuned frequency unless moved.
     static const std::vector<PaintProfile> k = {
-        {"ssb", "SSB transceiver (audio)", PaintKind::Audio, 48000, 48000, 500, 2700, 100, 3600, IqFileFormat::WavIq16},
+        {"ssb", "SSB transceiver (audio)", PaintKind::Audio, 48000, 48000, 500, 2700, 100, 6000, IqFileFormat::WavIq16},
         {"hackrf", "HackRF", PaintKind::Iq, 2e6, 20e6, 20e3, 500e3, 2e3, 8e6, IqFileFormat::SigmfCs8},
         {"pluto", "ADALM-Pluto", PaintKind::Iq, 2.1e6, 61.44e6, 20e3, 500e3, 2e3, 24.5e6, IqFileFormat::SigmfCi16},
         {"spectran", "Aaronia SPECTRAN V6 ECO", PaintKind::Iq, 48e3, 61.44e6, 20e3, 500e3, 2e3, 24.5e6, IqFileFormat::SigmfCi16},
