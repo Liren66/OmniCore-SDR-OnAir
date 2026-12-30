@@ -121,6 +121,30 @@ struct Density {
             raw[(size_t)r * cols + c] += w;
             hitT[(size_t)r * nb + c / kBlock] = clk;
         }
+        // The steep side of a signal: the levels between two neighbours are filled, half to each, so it is a line and not a row of dots. Only
+        // where the level goes one way for three steps or more and by 15 dB: the noise goes up and down, and would become a solid band.
+        auto fill = [&](int c, int from, int to) {
+            for (int r = from; r <= to; r++) { raw[(size_t)r * cols + c] += w; hitT[(size_t)r * nb + c / kBlock] = clk; }
+        };
+        auto rowAt = [&](int c) { return (int)std::floor((std::min(dbHi + 1.f, std::max(dbLo - 1.f, lev[(size_t)c])) - dbLo) * perDb); };
+        auto dir = [&](int c) { return lev[(size_t)c] > lev[(size_t)c - 1] ? 1 : lev[(size_t)c] < lev[(size_t)c - 1] ? -1 : 0; };   // a level that is no number: 0
+        for (int c = c0 + 1; c < c1;) {
+            const int d = dir(c);
+            int e = c + 1;
+            while (e < c1 && dir(e) == d) e++;
+            if (d != 0 && e - c >= 3 && std::fabs(lev[(size_t)e - 1] - lev[(size_t)c - 1]) >= 15) {
+                auto step = [&](int i) { return i < c || i >= e ? 0.f : std::fabs(lev[(size_t)i] - lev[(size_t)i - 1]); };
+                for (int i = c; i < e; i++) {
+                    if (step(i) > 3 * std::max(step(i - 1), step(i + 1))) continue;   // one jump among small steps: a lone carrier, not a side
+                    const int a = rowAt(i - 1), b = rowAt(i), lo = std::min(a, b), hi = std::max(a, b), mid = (lo + hi) / 2;
+                    if (hi - lo < 2) continue;
+                    const int low = a < b ? i - 1 : i, high = a < b ? i : i - 1;
+                    fill(low, std::max(0, lo + 1), std::min(kRows - 1, mid));
+                    fill(high, std::max(0, mid + 1), std::min(kRows - 1, hi - 1));
+                }
+            }
+            c = e;
+        }
     }
 
     // The picture from the grid with the colour table lut (the waterfall's). Rows y0 .. y1 - 1 of px changed; false when none did.

@@ -68,6 +68,32 @@ int strays(const Density& d, const std::vector<Sig>& s) {
 double secs() { return (double)std::clock() / CLOCKS_PER_SEC; }
 }
 
+// The steep side of a wide signal is one line from the floor to its top, with no level left out; noise is not joined up.
+static void slopes() {
+    Radio r; Density d;
+    std::vector<float> y((size_t)r.n), z((size_t)r.n);
+    std::mt19937 g(5); std::normal_distribution<float> nd(0, 4);
+    for (int i = 0; i < r.n; i++) {
+        const double off = std::fabs((r.x0() + i * r.dx() - 100) / 0.5);
+        y[(size_t)i] = (float)std::max(-90.0, -20.0 - 40 * off * off);
+        z[(size_t)i] = -90 + nd(g);
+    }
+    for (int i = 0; i < 30; i++) { const double t = i / 30.0; d.request(95, 105, 1000, -110, 0, t); d.feed(y.data(), y.size(), r.x0(), r.dx(), 0.f, r.c, 1.5f, false, t); }
+    draw(d);
+    int gaps = 0;
+    for (int row = rowAt(d, -85); row < rowAt(d, -24); row++) {
+        bool left = false, right = false;
+        for (int c = 0; c < d.cols; c++) if (d.px[(size_t)row * d.cols + c]) (c < colAt(d, 100) ? left : right) = true;
+        gaps += !left + !right;
+    }
+    check(gaps == 0, "the side of a signal is a line without holes");
+    Density n; size_t cells = 0;
+    for (int i = 0; i < 2; i++) { n.request(95, 105, 1000, -110, 0, i / 30.0); n.feed(z.data(), z.size(), r.x0(), r.dx(), 0.f, r.c, 1.5f, false, i / 30.0); }
+    draw(n); cells = (size_t)cellsShown(n);
+    check(cells < 2600, "noise stays single hits");
+    printf("slopes: %d levels missing, noise fills %zu cells in 1000 columns\n", gaps, cells);
+}
+
 static void bursts() {
     Radio r; Density d;
     const Sig burst{102.5, -43.2f}, steady{98, -70.1f};
@@ -318,6 +344,7 @@ static bool picture(const char* path) {
 }
 
 int main(int argc, char** argv) {
+    slopes();
     bursts(); weakUnderStrong(); frameRates(); moves(); cost();
     if (argc > 1) check(picture(argv[1]), "the picture was written");
     if (fails) { printf("%d FAILED\n", fails); return 1; }
