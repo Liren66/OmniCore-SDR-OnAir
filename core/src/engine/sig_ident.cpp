@@ -883,14 +883,33 @@ constexpr double kLikeShare = 0.91;       // the likeness against the rules in t
 constexpr double kUnknownBelow = 0.30;   // the best candidate is not credible enough: "I do not know" (of the answers given at that level and above, two thirds were right on the test signals)
 constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 
-static void calibrate(Result& R, double good) {
+// Two judges, each with its own confidence: the likeness (fitted on our own test signals, so unsure of a transmitter that differs from them) and
+// the rules alone (published widths, rates and deviations: they hold for any transmitter). The surer one decides. The rules alone make a name
+// likely, never sure, unless a frame sync was found.
+constexpr double kR0 = -3.42, kR1 = 3.23, kR3 = 7.64, kRulesAtMost = 0.75;
+static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom);
+static void calibrate(Result& R, double good, const std::vector<double>& rules) {
+    Result L = R;
+    judge(L, kB0 + kB4 * good, kB1, kB3, 8, 0.40);
+    for (Candidate& c : R.cands) if (c.sig >= 0 && c.source != 2) c.score = std::min(100.0, rules[(size_t)c.sig] + 0.03 * c.score);   // the likeness orders what the rules leave open
+    std::stable_sort(R.cands.begin(), R.cands.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+    if (R.cands.size() > 6) R.cands.resize(6);
+    judge(R, kR0, kR1, kR3, 3, 0.55);
+    for (Candidate& c : R.cands) if (c.syncHits < 2) c.confidence = std::min(c.confidence, kRulesAtMost);
+    if (R.verdict != VerdictUnknown && L.verdict == VerdictUnknown && !L.cands.empty() && R.cands[0].confidence < kUnknownBelow) {   // the rules only narrow it down to a few that tie: the likeness orders them
+        L.verdict = VerdictAmbiguous;
+        R = std::move(L);
+    } else if (R.verdict == VerdictUnknown || (L.verdict != VerdictUnknown && L.cands[0].confidence >= R.cands[0].confidence)) R = std::move(L);
+    if (R.cands.size() > 6) R.cands.resize(6);
+}
+static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom) {
     R.verdict = VerdictUnknown;
     if (R.cands.empty()) return;
     const double s1 = R.cands[0].score, s2 = R.cands.size() > 1 ? R.cands[1].score : 0.0;
     double sum = 0;
     for (size_t i = 0; i < R.cands.size(); i++) {
         Candidate& c = R.cands[i];
-        const double z = kB0 + kB1 * c.score / 100 - kB2 * (s1 - c.score) / 100 + (i == 0 ? kB3 * (s1 - s2) / 100 : 0.0) + kB4 * good;
+        const double z = b0 + b1 * c.score / 100 - kB2 * (s1 - c.score) / 100 + (i == 0 ? b3 * (s1 - s2) / 100 : 0.0);
         c.confidence = 1.0 / (1.0 + std::exp(-z));
         if (c.source == 2) c.confidence = std::min(c.confidence, 0.2);   // known by its frequency only: never more than a hint
         sum += c.confidence;
@@ -901,8 +920,8 @@ static void calibrate(Result& R, double good) {
     // modes that look the same (LoRa and the networks on it, NXDN48 and dPMR without a sync) tie: each is unlikely, the set of them is not,
     // and the answer is "one of these", not "I do not know"
     double tied = 0;
-    for (const Candidate& c : R.cands) if (c.score >= t.score - 8 && c.source != 2) tied += c.confidence;
-    if (t.confidence < kUnknownBelow && tied >= 0.40 && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - 8) { R.verdict = VerdictAmbiguous; return; }
+    for (const Candidate& c : R.cands) if (c.score >= t.score - near && c.source != 2) tied += c.confidence;
+    if (t.confidence < kUnknownBelow && tied >= tiedFrom && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - near) { R.verdict = VerdictAmbiguous; return; }
     if (t.confidence < kUnknownBelow) return;
     R.verdict = t.confidence >= kLikelyFrom && p2 < 0.5 * t.confidence ? VerdictLikely : VerdictAmbiguous;
 }
@@ -1450,6 +1469,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
         // share (0 .. 100) of the evidence that holds, so a mode with few measurable traits is not held back by the traits it does not have
         const double rf = f.rfHz / 1e6;
         auto atUsual = [&](const Known& k) { return o.rfHz > 0 && k.defMhz > 0 && std::fabs(rf - k.defMhz) <= std::max(0.025, 0.003 * k.defMhz); };
+        std::vector<double> rulesOf(sigs.size(), 0.0);   // the score of the rules alone
         for (size_t i = 0; i < sigs.size(); i++) {
             const Known& k = sigs[i];
             if (k.sync == SyncRos && !sync[SyncRos]) continue;   // only proposed when its tone grid is found: its width alone fits too much
@@ -1576,6 +1596,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 else rule(-10, 40, F("frame sync not found", 0));
             }
             c.score = std::max(0.0, std::min(100.0, 100.0 * sc / std::max(mx, 70.0)));   // a mode with few measurable traits cannot reach the top: little evidence is little evidence
+            rulesOf[i] = c.score;
             if (like >= 0) {   // the rules and the likeness of all features together
                 // a signal like none of the test signals is left to the rules, and a frame sync that was found is not argued with
                 const double rules = c.score, share = kLikeShare * likeGood, both = (1 - share) * c.score + share * 100 * like;
@@ -1585,9 +1606,13 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 else if (byPilot && std::strcmp(k.modeId, "hdr")) c.score *= 0.7;
                 c.evidence.push_back(F("all measured features together: %.0f %% like its test signals", 100 * like));
             }
-            if (c.score >= 20) R.cands.push_back(c);
+            if (c.score >= 20 || rulesOf[i] >= 20) R.cands.push_back(c);
         }
-        if (o.usePriors && o.rfHz > 0) applyPriors(R, f);
+        if (o.usePriors && o.rfHz > 0) {
+            for (const Candidate& c : R.cands) rulesOf[(size_t)c.sig] -= c.score;   // what the priors add counts for the rules too
+            applyPriors(R, f);
+            for (const Candidate& c : R.cands) rulesOf[(size_t)c.sig] = std::clamp(rulesOf[(size_t)c.sig] + c.score, 0.0, 100.0);
+        }
         auto byScore = [](const Candidate& a, const Candidate& b) { return a.score > b.score; };
         std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
         // ---- verify: the detectors of the best few candidates, each at that mode's own parameters. A frame sync, the burst timing and the
@@ -1595,14 +1620,20 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
         // its exact symbol length and the chirp width are finer than the scoring's tolerances and move the score.
         if (o.verify && !R.cands.empty()) {
             const int K = std::min<int>(std::max(0, o.verifyTop), (int)R.cands.size());
+            std::vector<size_t> todo;   // the best of the likeness and the best of the rules
+            for (int i = 0; i < K; i++) todo.push_back((size_t)i);
+            std::vector<size_t> by(R.cands.size());
+            for (size_t i = 0; i < by.size(); i++) by[i] = i;
+            std::stable_sort(by.begin(), by.end(), [&](size_t a, size_t b) { return rulesOf[(size_t)R.cands[a].sig] > rulesOf[(size_t)R.cands[b].sig]; });
+            for (int i = 0; i < K; i++) if (by[(size_t)i] >= (size_t)K) todo.push_back(by[(size_t)i]);
             auto lineAt = [&](double r, double tol) {   // the strongest symbol-clock line within r (1 -+ tol): discriminator, envelope
                 double db = 0;
                 if (!Pd.empty()) { const Line a = findLine(Pd, w.fsd, r * (1 - tol), r * (1 + tol)); if (a.ok) db = a.db; }
                 if (!Pe.empty()) { const Line b = findLine(Pe, w.fsd, r * (1 - tol), r * (1 + tol)); if (b.ok) db = std::max(db, b.db); }
                 return db;
             };
-            for (int i = 0; i < K; i++) {
-                Candidate& c = R.cands[(size_t)i];
+            for (size_t i : todo) {
+                Candidate& c = R.cands[i];
                 if (c.sig < 0 || c.source == 2) continue;
                 const Known& k = sigs[(size_t)c.sig];
                 int ok = 0, bad = 0, okScore = 0, badScore = 0;
@@ -1649,14 +1680,14 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 const double adj = 4.0 * std::min(okScore, 2) - 8.0 * std::min(badScore, 2);
                 if (adj != 0) {
                     c.score = std::max(0.0, std::min(100.0, c.score + adj));
+                    rulesOf[(size_t)c.sig] = std::clamp(rulesOf[(size_t)c.sig] + adj, 0.0, 100.0);
                     snprintf(t, sizeof t, "verify: %d of its detectors confirmed it, %d did not (%+.0f)", okScore, badScore, adj);
                     c.evidence.push_back(t);
                 }
             }
             std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
         }
-        if (R.cands.size() > 6) R.cands.resize(6);
-        calibrate(R, byPilot ? 1.0 : likeGood);
+        calibrate(R, byPilot ? 1.0 : likeGood, rulesOf);
         // ---- the summary line
         std::string s = modName(f.mod);
         if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
