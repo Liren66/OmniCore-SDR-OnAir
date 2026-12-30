@@ -23,8 +23,8 @@ The radio's rate decides the widest channel. 1 MHz from 2 Msps, 2 MHz from 2 Msp
 The receiver runs one chain per tone grid, so a narrow signal is not looked at through a wide noise band: 1 / 2 / 4 MHz on a 4 Msps grid, 8 MHz on
 8 Msps, 16 MHz on 16 Msps (the 16 MHz channel is two 8 MHz halves around +-128 tones, FFT size 512).
 
-CPU: one core handles Auto 1 - 4 MHz (4 Msps; the app asks for 6 Msps so the 1 and 2 MHz primaries of a 4 MHz BSS at +-1.5 / +-1 MHz are inside the capture, #192) at about a tenth of its time; Auto, all widths at 20 Msps runs three chains and takes most of a core when the
-band is full of traffic (measured on a laptop: 0.7 - 1.0 of real time with a PPDU every 3 ms). Choosing one width runs only the chain that carries it.
+CPU: one search (`halow_search.cpp`) covers every channel of the capture; a chain works only on the stretches where the search answers and on the frames it is
+receiving, so noise costs the search alone. The app asks for 6 Msps so the 1 and 2 MHz primaries of a 4 MHz BSS at +-1.5 / +-1 MHz are inside the capture (#192).
 
 ## Files
 
@@ -35,6 +35,7 @@ band is full of traffic (measured on a laptop: 0.7 - 1.0 of real time with a PPD
 | `halow_sig.cpp` | SIG fields of the three preambles (CRC-4, reserved bits, bandwidth field, MCS / stream check) |
 | `halow_ppdu.cpp` | PPDU builder for the test signal |
 | `halow_demod.cpp` | FFT window, pilot tracking, equalisation, soft bits, data field decoding |
+| `halow_search.cpp` | filter bank of 0.5 MHz bins and the search for training fields in all channels; mixer and training symbol correlation |
 | `halow_chain.cpp` | one receive chain: resampling, STF detector, timing from the LTF, offset, channel, SIG, data |
 | `halow_rx.cpp` | mixer, chains, network table, frame log, results file |
 | `halow_mac.cpp` | MAC frames and elements |

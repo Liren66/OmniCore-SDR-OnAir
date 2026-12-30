@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Wi-Fi HaLow (802.11ah) network monitor (see halow_rx.h): the mixer, the receive chains (halow_chain.h), the network table and the frame log.
+// Wi-Fi HaLow (802.11ah) network monitor (see halow_rx.h): the preamble search (halow_search.h), the receive chains it wakes (halow_chain.h), the network table and the frame log.
 #include "dect2/halow/halow_rx.h"
 #include "dect2/wirecap/wire.h"
 #include "dect2/halow/halow_chain.h"
 #include "dect2/halow/halow_proto.h"
+#include "dect2/halow/halow_search.h"
 #include "dect2/halow/halow_tel.h"
 #include "dect2/results/results_io.h"
 #include "dect2/wifi/wifi_proto.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
-#include "dect2/common/mathconst.h"
 
 namespace dect2 {
 
@@ -35,17 +34,19 @@ struct HalowReceiver::Impl {
 
     double rate = 0, offset = 0;
     int64_t nIn = 0;
-    std::complex<double> lo{1, 0}, loStep{1, 0};
-    int loCount = 0;
-    bool mixOff = false;                 // the signal is not at the centre: mix it there (no mixing at offset 0)
-    std::vector<std::unique_ptr<HalowChain>> chains;
-    // Sub-channel scan: 1 MHz channels sit anywhere in a wider capture (the primary channel of a Morse Micro or other 2 / 4 / 8 MHz BSS, a duplicated beacon),
-    // so extra 1 MHz chains look at the 1 MHz grid around the centre (+-0.5, +-1.5 MHz from 4 Msps, +-2.5 and +-3.5 from 8 Msps), each behind its own mixer
-    struct Sub { double hz = 0; std::complex<double> lo{1, 0}, step{1, 0}; int cnt = 0; std::vector<cf32> buf; std::unique_ptr<HalowChain> chain; };
-    std::vector<Sub> subs;
+    Turner lo;                           // the signal is not at the centre: mixed there (no mixing at offset 0)
+    // One search for all channels; a chain only works on the stretches where it answers. Sub-channel scan: 1 MHz channels sit anywhere in a wider capture (the primary
+    // channel of a Morse Micro or other 2 / 4 / 8 MHz BSS, a duplicated beacon), so extra chains stand on the grid around the centre, each behind its own mixer.
+    struct Rx { std::unique_ptr<HalowChain> chain; std::vector<int> chans; bool sub = false; };   // chans: its channels in the search
+    std::vector<Rx> chains;
+    HalowSearch search;
+    std::vector<HalowSearch::Span> found;
+    int64_t searchBase = 0;              // the input sample the search started with
     double curSubHz = 0;                 // the sub-channel offset of the chain whose event is being handled
     std::atomic<bool> subScan{true};
-    std::vector<cf32> mixed;
+    // The input, finite and mixed: samples histBase .. nTaken - 1, of which nIn are worked on. The work goes in slices on a fixed grid, so the blocks fed do not matter.
+    std::vector<cf32> hist;
+    int64_t histBase = 0, nTaken = 0, sliceEnd = 0;
     // counters kept across chain restarts (a retune or a new rate rebuilds the chains)
     uint64_t accPre = 0, accSigOk = 0, accSigBad = 0, accDataBad = 0;
     uint64_t accWidth[kNumWidths] = {};
@@ -64,54 +65,38 @@ struct HalowReceiver::Impl {
     // The chains for this input rate: 1 / 2 / 4 MHz on the 4 Msps grid, 8 MHz from 8 Msps, 16 MHz from 16 Msps (halow_phy.h: minRateHz)
     void buildChains() {
         for (auto& c : chains) {
-            const HalowChain::Stats& s = c->stats();
-            accPre += s.preambles; accSigOk += s.sigOk; accSigBad += s.sigBad; accDataBad += s.dataBad;
-            for (int w = 0; w < kNumWidths; w++) accWidth[w] += s.perWidth[w];
-        }
-        for (auto& sb : subs) {   // the scan chains see parts of wider signals: only what they read correctly is counted
-            const HalowChain::Stats& s = sb.chain->stats();
+            const HalowChain::Stats& s = c.chain->stats();
+            if (!c.sub) { accPre += s.preambles; accSigBad += s.sigBad; accDataBad += s.dataBad; }   // the scan chains see parts of wider signals: only what they read correctly is counted
             accSigOk += s.sigOk;
             for (int w = 0; w < kNumWidths; w++) accWidth[w] += s.perWidth[w];
         }
         chains.clear();
-        subs.clear();
         if (rate < halowTuning().minSampleRate - 1) return;
-        auto add = [&](double chainRate, std::vector<int> widths) {
-            auto c = std::make_unique<HalowChain>(rate, chainRate, widths);
-            c->setWidthMask(widthMask.load());
-            c->onEvent = [this](const HalowEvent& e) { onEvent(e); };
+        search.configure(rate);
+        searchBase = nIn;
+        const int mask = widthMask.load();
+        auto add = [&](double chainRate, std::vector<int> widths, double hz, bool sub) {
+            Rx c;
+            c.sub = sub;
+            c.chain = std::make_unique<HalowChain>(rate, chainRate, widths, hz);
+            c.chain->setWidthMask(mask);
+            c.chain->onEvent = [this, hz](const HalowEvent& e) { curSubHz = hz; onEvent(e); curSubHz = 0; };
+            for (int w : widths) if (mask >> w & 1) c.chans.push_back(search.add(hz, w));   // a width that is not wanted is not searched
             chains.push_back(std::move(c));
         };
-        add(4e6, {W2, W1, W4});
-        if (rate >= minRateHz(W8) - 1) add(8e6, {W8});
-        if (rate >= minRateHz(W16) - 1) add(16e6, {W16});
+        add(4e6, {W2, W1, W4}, 0, false);
+        if (rate >= minRateHz(W8) - 1) add(8e6, {W8}, 0, false);
+        if (rate >= minRateHz(W16) - 1) add(16e6, {W16}, 0, false);
         // sub-channel scan (0.42 of the rate: the outer 1 / 2 MHz channels of an 8 MHz BSS at +-3.5 / +-3 MHz are inside a 10 Msps capture, #192): only with the dial on the centre, all widths tried (or 1 MHz chosen) and a radio rate that holds a wider band
-        if (subScan.load() && offset == 0 && (widthMask.load() & 1) && rate >= 2.9e6) {
-            std::vector<double> offs;   // the 1 MHz grid around the centre, as far as the passband of the radio's rate holds a whole channel
-            for (double hz = 0.5e6; hz + 0.6e6 <= 0.42 * rate && offs.size() < 12; hz += 1e6) { offs.push_back(-hz); offs.push_back(hz); }
-            for (double hz : offs) {
-                Sub sb;
-                sb.hz = hz;
-                sb.step = std::polar(1.0, -2 * math::kPi * hz / rate);
-                sb.chain = std::make_unique<HalowChain>(rate, 4e6, std::vector<int>{W1});
-                sb.chain->setWidthMask(1);
-                sb.chain->onEvent = [this, hz](const HalowEvent& e) { curSubHz = hz; onEvent(e); curSubHz = 0; };
-                subs.push_back(std::move(sb));
-            }
+        if (subScan.load() && offset == 0 && (mask & 1) && rate >= 2.9e6) {
+            // the 1 MHz grid around the centre, as far as the passband of the radio's rate holds a whole channel
+            int n = 0;
+            for (double hz = 0.5e6; hz + 0.6e6 <= 0.42 * rate && n < 12; hz += 1e6, n += 2) for (double sgn : {-1.0, 1.0}) add(4e6, {W1}, sgn * hz, true);
         }
         // the same for 2 MHz channels (a 2 MHz primary of a 4 / 8 / 16 MHz BSS, or a 2 MHz BSS off the centre): 2 MHz grid positions every 0.5 MHz, the whole 2 MHz channel inside the passband
-        if (subScan.load() && offset == 0 && (widthMask.load() & 2) && rate >= 4e6 - 1) {
+        if (subScan.load() && offset == 0 && (mask & 2) && rate >= 4e6 - 1) {
             int n = 0;
-            for (double hz = 0.5e6; hz + 1.1e6 <= 0.42 * rate && n < 16; hz += 0.5e6, n += 2) for (double sgn : {-1.0, 1.0}) {
-                Sub sb;
-                sb.hz = sgn * hz;
-                sb.step = std::polar(1.0, -2 * math::kPi * sb.hz / rate);
-                sb.chain = std::make_unique<HalowChain>(rate, 4e6, std::vector<int>{W2});
-                sb.chain->setWidthMask(2);
-                const double h = sb.hz;
-                sb.chain->onEvent = [this, h](const HalowEvent& e) { curSubHz = h; onEvent(e); curSubHz = 0; };
-                subs.push_back(std::move(sb));
-            }
+            for (double hz = 0.5e6; hz + 1.1e6 <= 0.42 * rate && n < 16; hz += 0.5e6, n += 2) for (double sgn : {-1.0, 1.0}) add(4e6, {W2}, sgn * hz, true);
         }
     }
 
@@ -140,10 +125,9 @@ struct HalowReceiver::Impl {
     // Restarts the demodulator for a new rate or offset; the tables stay.
     void resetState() {
         { std::lock_guard<std::mutex> lk(mu); rate = rateSet; offset = offsetSet; }
-        lo = 1; loCount = 0;
-        mixOff = offset != 0;
-        loStep = rate > 0 ? std::polar(1.0, -2 * math::kPi * offset / rate) : std::complex<double>(1, 0);
-        nIn = 0;
+        lo.set(rate > 0 ? offset / rate : 0);
+        nIn = nTaken = histBase = sliceEnd = 0;
+        hist.clear();
         buildChains();
         power = 0; nPower = 0; nextReport = 0.25 * rate; lastGood = -100;
         tel.inputRate = rate;
@@ -314,7 +298,42 @@ struct HalowReceiver::Impl {
 
     // ---------------------------------------------------------------- feed side
 
-    void process() { for (auto& c : chains) c->process(); for (auto& sb : subs) sb.chain->process(); }
+    // The end of the slice that starts at nIn: the next multiple of 1 ms, or the time of the next report
+    void nextSlice() {
+        const int64_t len = std::max<int64_t>(1, (int64_t)(rate * 1e-3));
+        sliceEnd = std::max(nIn + 1, std::min((nIn / len + 1) * len, (int64_t)std::ceil(nextReport)));
+    }
+
+    // Takes n samples of a slice: finite numbers only, their power, and the signal at the centre (mixed there when the dial is off).
+    void take(const cf32* x, size_t n) {
+        const size_t at = hist.size();
+        hist.resize(at + n);
+        power += cleanCopy(x, n, hist.data() + at);
+        nPower += (int64_t)n;
+        if (offset != 0) lo.run(hist.data() + at, n, nTaken, hist.data() + at);
+        nTaken += (int64_t)n;
+    }
+
+    // Works on the samples taken since the last time: the search over them, then every chain it has something for or that is in the middle of a frame.
+    void process() {
+        if (nTaken <= nIn) return;
+        search.feed(hist.data() + (nIn - histBase), (size_t)(nTaken - nIn));
+        nIn = nTaken;
+        for (auto& c : chains) {
+            found.clear();
+            for (int ch : c.chans) found.insert(found.end(), search.spans(ch).begin(), search.spans(ch).end());
+            std::sort(found.begin(), found.end(), [](const HalowSearch::Span& a, const HalowSearch::Span& b) { return a.from < b.from; });
+            for (const HalowSearch::Span& s : found) c.chain->look(searchBase + s.from, searchBase + s.to);
+            c.chain->run(hist.data(), histBase, nTaken);
+        }
+        // a stretch begins up to 0.3 ms before the search answers
+        const size_t keep = (size_t)(rate * 0.5e-3);
+        if (hist.size() > 4 * keep) {
+            const size_t drop = hist.size() - keep;
+            hist.erase(hist.begin(), hist.begin() + (ptrdiff_t)drop);
+            histBase += (int64_t)drop;
+        }
+    }
 
     // Publishes the telemetry for the interface thread.
     void report() {
@@ -330,12 +349,8 @@ struct HalowReceiver::Impl {
         tel.preambles = accPre; tel.sigOk = accSigOk; tel.sigBad = accSigBad; tel.dataBad = accDataBad;
         for (int w = 0; w < kNumWidths; w++) tel.perWidth[w] = accWidth[w];
         for (auto& c : chains) {
-            const HalowChain::Stats& s = c->stats();
-            tel.preambles += s.preambles; tel.sigOk += s.sigOk; tel.sigBad += s.sigBad; tel.dataBad += s.dataBad;
-            for (int w = 0; w < kNumWidths; w++) tel.perWidth[w] += s.perWidth[w];
-        }
-        for (auto& sb : subs) {
-            const HalowChain::Stats& s = sb.chain->stats();
+            const HalowChain::Stats& s = c.chain->stats();
+            if (!c.sub) { tel.preambles += s.preambles; tel.sigBad += s.sigBad; tel.dataBad += s.dataBad; }
             tel.sigOk += s.sigOk;
             for (int w = 0; w < kNumWidths; w++) tel.perWidth[w] += s.perWidth[w];
         }
@@ -382,7 +397,7 @@ void HalowReceiver::clearResults() {
     p_->clearReq = true;
 }
 
-// Takes input samples (never blocks): mixes them to the centre, feeds every chain, publishes every 0.25 s of signal.
+// Takes input samples (never blocks) and works on every full slice of them; publishes every 0.25 s of signal.
 void HalowReceiver::feed(const cf32* x, size_t n) {
     Impl& m = *p_;
     if (m.resetReq.exchange(false)) m.resetState();
@@ -392,52 +407,15 @@ void HalowReceiver::feed(const cf32* x, size_t n) {
         if (m.rate > 0) { m.nIn += (int64_t)n; if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); } }
         return;
     }
-    size_t pos = 0;
-    while (pos < n) {
-        // up to the next report time, so the tables are published every 0.25 s of signal
-        size_t take = n - pos;
-        const double toRep = m.nextReport - (double)m.nIn;
-        if (toRep < (double)take) take = (size_t)std::max(1.0, std::ceil(toRep));
-        m.mixed.resize(take);
-        // the signal at the centre of the capture (mixed there when the dial is off), its power, and nothing but finite numbers in it
-        float pw = 0;
-        for (size_t i = 0; i < take; i++) {
-            const float re = x[pos + i].real(), im = x[pos + i].imag();
-            pw += re * re + im * im;
-            m.mixed[i] = x[pos + i];
-        }
-        if (!std::isfinite(pw)) {   // a NaN or infinity in the block: those samples become zero
-            pw = 0;
-            for (size_t i = 0; i < take; i++) {
-                if (!std::isfinite(m.mixed[i].real()) || !std::isfinite(m.mixed[i].imag())) m.mixed[i] = cf32(0, 0);
-                pw += std::norm(m.mixed[i]);
-            }
-        }
-        m.power += pw;
-        if (m.mixOff)
-            for (size_t i = 0; i < take; i++) {
-                const std::complex<double> v = std::complex<double>(m.mixed[i].real(), m.mixed[i].imag()) * m.lo;
-                m.lo *= m.loStep;
-                if (++m.loCount >= 4096) { m.lo /= std::abs(m.lo); m.loCount = 0; }
-                m.mixed[i] = cf32((float)v.real(), (float)v.imag());
-            }
-        for (auto& c : m.chains) c->feed(m.mixed.data(), take);
-        for (auto& sb : m.subs) {
-            sb.buf.resize(take);
-            for (size_t i = 0; i < take; i++) {
-                const std::complex<double> v = std::complex<double>(m.mixed[i].real(), m.mixed[i].imag()) * sb.lo;
-                sb.lo *= sb.step;
-                if (++sb.cnt >= 4096) { sb.lo /= std::abs(sb.lo); sb.cnt = 0; }
-                sb.buf[i] = cf32((float)v.real(), (float)v.imag());
-            }
-            sb.chain->feed(sb.buf.data(), take);
-        }
-        m.nIn += (int64_t)take;
-        m.nPower += (int64_t)take;
-        pos += take;
-        if ((double)m.nIn >= m.nextReport) { m.process(); m.nextReport += 0.25 * m.rate; m.report(); }
+    for (size_t pos = 0; pos < n;) {
+        if (m.sliceEnd <= m.nTaken) m.nextSlice();
+        const size_t k = (size_t)std::min<int64_t>((int64_t)(n - pos), m.sliceEnd - m.nTaken);
+        m.take(x + pos, k);
+        pos += k;
+        if (m.nTaken < m.sliceEnd) break;
+        m.process();
+        if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
     }
-    m.process();
 }
 
 // Works on what was fed and publishes the telemetry now (tests).

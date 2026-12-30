@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Wi-Fi HaLow (802.11ah) receive chain at one internal sample rate: front end (brought to the rate the widths of the chain need), STF detector, and
+// Wi-Fi HaLow (802.11ah) receive chain at one internal sample rate: front end (mixed to 0 Hz and brought to the rate the widths of the chain need), STF detector, and
 // for every candidate the long training symbols (timing, residual carrier offset, channel), the SIG field of each preamble type and the data field
 // (BCC, MCS 0 - 10, one spatial stream). The monitor runs one chain for the 1 / 2 / 4 MHz channels (4 Msps grid), one for 8 MHz (8 Msps) and one for
 // 16 MHz (16 Msps) when the radio's sample rate allows, so a narrow signal is never looked at through a wide noise band.
@@ -29,13 +29,12 @@ struct HalowEvent {
 class HalowChain {
 public:
     struct Stats { uint64_t preambles = 0, sigOk = 0, sigBad = 0, dataBad = 0; uint64_t perWidth[halow::kNumWidths] = {}; };
-    // inRate: the sample rate of the mixed input; chainRate: 4, 8 or 16 Msps; widths: the channel widths this chain tries
-    HalowChain(double inRate, double chainRate, const std::vector<int>& widths);
+    // inRate: the sample rate of the input; chainRate: 4, 8 or 16 Msps; widths: the channel widths this chain tries; hz: where the channel lies in the input
+    HalowChain(double inRate, double chainRate, const std::vector<int>& widths, double hz = 0);
     ~HalowChain();
     void setWidthMask(int mask);         // bit w: try width w (default all of the chain's)
-    void feed(const cf32* mixed, size_t n);   // mixed to 0 Hz: the signal is at the centre
-    void process();                      // work on what was fed: reads waiting candidates, drops old samples
-    int64_t samples() const;
+    void look(int64_t from, int64_t to);  // input samples from .. to may hold a preamble (halow_search.h): run() looks for it there and nowhere else
+    void run(const cf32* x, int64_t base, int64_t end);   // x[0] is input sample `base`, `end` the first one not there yet: works on what was asked for and on the frames found
     const Stats& stats() const;
     std::function<void(const HalowEvent&)> onEvent;
 
