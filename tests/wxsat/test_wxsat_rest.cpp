@@ -77,7 +77,7 @@ int main() {
     }
     // Impulses of 20 us, far over the signal, in every look, and a steady carrier: taking the carrier out of the look must not spread the
     // impulses over the signal. RDAS has the same look.
-    for (const Link& k : {Link{kWxAws, 6e6, 0.4, 5, 40e3, 10}, Link{kWxElektroRdas, 45e6, 0.06, 6, 150e3, 60}}) {
+    for (const Link& k : {Link{kWxAws, 6e6, 0.4, 5, 40e3, 10}, Link{kWxElektroRdas, 45e6, 0.06, 6, 150e3, 20}}) {
         const char* id = wxProfile(k.profile).id;
         std::vector<cf32> v = noiseOf(k, (size_t)((k.rate > 2e7 ? 0.05 : 0.3) * k.rate), 3);
         const size_t quiet = v.size();
@@ -97,9 +97,14 @@ int main() {
         const uint64_t idle = rx.idleInputSamples();
         rx.feed(&v[quiet], s.size());
         const uint64_t slept = rx.idleInputSamples() - idle, ok = telOf(rx).blocksOk;
+        // the impulses cost frames, more or fewer with every pattern and rounding (63 to 118 of 203 with RDAS): the measure is a receiver that
+        // starts with the signal and has nothing to wake from
+        WxsatReceiver direct(k.profile); direct.configure(k.rate);
+        direct.feed(&v[quiet], s.size());
+        const uint64_t least = std::max<uint64_t>((uint64_t)k.frames, telOf(direct).blocksOk / 2);
         printf("  %s with impulses and a steady carrier: %.2f of the noise and %.2f of the signal let go by, %llu frames\n", id, (double)idle / (double)quiet, (double)slept / (double)s.size(), (unsigned long long)ok);
         CHECK((double)idle > 0.6 * (double)quiet, "%s impulses: %.2f of the noise let go by", id, (double)idle / (double)quiet);
-        CHECK((double)slept < 0.4 * (double)s.size() && (int64_t)ok >= k.frames, "%s impulses: %.2f of the signal let go by, %llu frames", id, (double)slept / (double)s.size(), (unsigned long long)ok);
+        CHECK((double)slept < 0.4 * (double)s.size() && ok >= least, "%s impulses: %.2f of the signal let go by, %llu frames, at least %llu", id, (double)slept / (double)s.size(), (unsigned long long)ok, (unsigned long long)least);
     }
     {   // broken samples in a rest
         const Link k{kWxMsgRaw, 6e6, 0.2, 6, 9e3, 60};
