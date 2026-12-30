@@ -420,6 +420,7 @@ static void noteChannel(const char* what, const sp::RxChannelParamsT& c) {
 // What the stream thread sends for each tuner in dual tuner mode, taken over at Init and Update as the real API does
 static std::atomic<double> airRf[2], airRate[2];
 static std::atomic<bool> run{false};
+static std::atomic<int> correcting{0};   // "sdrplay.correctInUpdate": the tuner whose overload ends while its next Update runs (dual tuner mode)
 static std::atomic<bool> locked{false};
 static std::mutex deviceApi;         // sdrplay_api_LockDeviceApi
 static std::thread th;
@@ -434,7 +435,7 @@ static void defaults() {   // the API's documented defaults
     chA.ctrlParams.agc.enable = sp::AGC_50HZ;
     chB = chA;
 }
-static void record() {
+static void record(unsigned why = ~0u, int tuner = sp::Tuner_Both) {   // Init, or an Update of that tuner for these reasons
     rec("sdrplay.fs", devParams.fsFreq.fsHz);
     rec("sdrplay.rf", chA.tunerParams.rfFreq.rfHz);
     rec("sdrplay.bw", chA.tunerParams.bwType);
@@ -462,8 +463,9 @@ static void record() {
     rec("sdrplayB.bias", chB.rspDuoTunerParams.biasTEnable); rec("sdrplayB.rfNotch", chB.rspDuoTunerParams.rfNotchEnable);
     for (int i = 0; i < 2; i++) {
         const auto& c = i ? chB : chA;
-        airRf[i] = c.tunerParams.rfFreq.rfHz;
-        airRate[i] = 2e6 / (c.ctrlParams.decimation.enable ? c.ctrlParams.decimation.decimationFactor : 1);
+        if (!(tuner & (i + 1))) continue;   // the radio takes only what the update's reasons name
+        if (why & sp::Update_Tuner_Frf) airRf[i] = c.tunerParams.rfFreq.rfHz;
+        if (why & sp::Update_Ctrl_Decimation) airRate[i] = 2e6 / (c.ctrlParams.decimation.enable ? c.ctrlParams.decimation.decimationFactor : 1);
     }
 }
 static bool validChannel(const sp::RxChannelParamsT& c, sp::TunerSelectT tuner) {
@@ -501,6 +503,12 @@ static void dualStream(sp::CallbackFnsT fns, void* ctx) {
         if (const double t = fake_state("sdrplay.overloadTuner"); t > 0) {   // one more overload report, for that tuner
             rec("sdrplay.overloadTuner", 0);
             fns.EventCbFn(sp::PowerOverloadChange, (sp::TunerSelectT)(int)t, &ev, ctx);
+        }
+        if (const int t = correcting; t > 0) {   // and the report that it is over
+            sp::EventParamsT over = ev;
+            over.powerOverloadParams.powerOverloadChangeType = sp::Overload_Corrected;
+            fns.EventCbFn(sp::PowerOverloadChange, (sp::TunerSelectT)t, &over, ctx);
+            correcting = 0;
         }
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         for (int i = 0; i < 2 && run; i++) {
@@ -648,6 +656,7 @@ EXPORT sp::ErrT sdrplay_api_Init(void* dev, sp::CallbackFnsT* cb, void* ctx) {
 EXPORT sp::ErrT sdrplay_api_Uninit(void* dev) {
     using namespace fakesdrplay;
     HandleCall in(dev, "Uninit");
+    if (const double ms = fake_state("sdrplay.uninitDelayMs"); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds((int)ms));   // a service that is stuck
     if (!in.ok || !run) return sp::NotInitialised;
     note("Uninit");
     run = false;
@@ -661,6 +670,11 @@ EXPORT sp::ErrT sdrplay_api_Update(void* dev, sp::TunerSelectT tuner, sp::Reason
     HandleCall in(dev, "Update");
     if (!in.ok || !run) return sp::NotInitialised;
     if ((dual ? tuner != sp::Tuner_A && tuner != sp::Tuner_B : tuner != selectedTuner) || !validDuo()) return sp::InvalidParam;
+    if (dual && fake_state("sdrplay.correctInUpdate") == tuner && why != sp::Update_Ctrl_OverloadMsgAck) {
+        correcting = tuner;
+        while (correcting && run) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        rec("sdrplay.correctInUpdate", 0);
+    }
     if (fake_state("sdrplay.updateFail") == 1 && why != sp::Update_Ctrl_OverloadMsgAck) return sp::HwError;
     if ((why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) || why1) {
         note("Update tuner%d %08x %08x", (int)tuner, (unsigned)why, (unsigned)why1);
@@ -668,8 +682,8 @@ EXPORT sp::ErrT sdrplay_api_Update(void* dev, sp::TunerSelectT tuner, sp::Reason
     }
     rec("sdrplay.updTuner", tuner);
     if (why & sp::Update_Ctrl_OverloadMsgAck) rec("sdrplay.overloadAcks", ++acks);
-    if (why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) { rec("sdrplay.reasons", (double)why); record(); }
-    if (why1) { rec("sdrplay.reasons1", (double)why1); record(); }
+    if (why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) { rec("sdrplay.reasons", (double)why); record((unsigned)why, tuner); }
+    if (why1) { rec("sdrplay.reasons1", (double)why1); record(0, tuner); }
     return sp::Success;
 }
 
