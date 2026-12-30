@@ -111,11 +111,13 @@ inline void loopGains(double bl, double zeta, double& a, double& b) {
 }
 
 // The input of a rest: mixed to the offset and decimated by the filter of the loops, in blocks. The samples behind the filter come out as
-// from FirDec; the last ones before it stay here, for the loops to go on with. The caller's blocks make no difference.
+// from FirDec; the last ones before it stay here, for the loops to go on with. The caller's blocks make no difference, not in the last digit
+// either: loops that find no signal go another way from there. desamp() rounds by how many samples it is asked for, so what is mixed waits
+// for the end of its kMix samples, or for settle().
 class Narrow {
 public:
     void configure(const FirDec& f, int ratio) { ratio_ = ratio; taps_ = ratio > 1 ? f.taps : std::vector<float>(); hist_ = ratio > 1 ? taps_.size() - 1 : 0; clear(); }
-    void setStep(double w) {   // radians a sample; what is in the filter is turned along
+    void setStep(double w) {   // radians a sample; what is in the filter is turned along. After settle() or clear()
         if (w == w_) return;
         for (size_t i = 0; i < hist_ && i < re_.size(); i++) {
             const cfp v = cfp(re_[i], im_[i]) * std::polar(1.f, (float)std::remainder((w - w_) * ((double)i - (double)hist_), 2 * kPi));
@@ -124,10 +126,11 @@ public:
         base_ = phasor(); at_ = 0; w_ = w;
         for (size_t i = 0; i < kMix; i++) { tr_[i] = (float)std::cos(w * (double)i); ti_[i] = (float)std::sin(w * (double)i); }
     }
-    void clear() { std::fill(re_.begin(), re_.end(), 0.f); std::fill(im_.begin(), im_.end(), 0.f); cnt_ = 0; base_ = 1; at_ = 0; }
-    int waiting() const { return cnt_; }                    // samples since the last one that came out
+    void clear() { std::fill(re_.begin(), re_.end(), 0.f); std::fill(im_.begin(), im_.end(), 0.f); cnt_ = 0; fill_ = 0; base_ = 1; at_ = 0; }
+    size_t ready() const { return ((size_t)cnt_ + fill_) / (size_t)ratio_; }        // samples that settle() gives
+    int waiting() const { return (int)(((size_t)cnt_ + fill_) % (size_t)ratio_); }   // samples since the last one that came out
     size_t history() const { return hist_; }
-    cfp past(size_t i) const { return {re_[i], im_[i]}; }   // of the last history() samples, mixed, the oldest first
+    cfp past(size_t i) const { return {re_[i], im_[i]}; }   // of the last history() samples, mixed, the oldest first; after settle()
     std::complex<double> phasor() const { return base_ * std::polar(1.0, w_ * (double)at_); }   // of the next sample
     void push(const cf32* x, size_t n, std::vector<cfp>& out) {
         cf32 clean[kMix];
@@ -136,33 +139,41 @@ public:
             const cf32* from = x;
             if (!allFinite(x, k)) { std::copy(x, x + k, clean); zeroNonFinite(clean, k); from = clean; }
             const float* v = reinterpret_cast<const float*>(from);
-            if (re_.size() < hist_ + k) { re_.resize(hist_ + kMix, 0.f); im_.resize(hist_ + kMix, 0.f); }
-            float *re = re_.data() + hist_, *im = im_.data() + hist_;
+            if (re_.size() < hist_ + kMix) { re_.resize(hist_ + kMix, 0.f); im_.resize(hist_ + kMix, 0.f); }
+            float *re = re_.data() + hist_ + fill_, *im = im_.data() + hist_ + fill_;   // fill_ <= at_
             const float br = (float)base_.real(), bi = (float)base_.imag(), *tr = tr_ + at_, *ti = ti_ + at_;
             if (w_ == 0) for (size_t i = 0; i < k; i++) { re[i] = v[2 * i]; im[i] = v[2 * i + 1]; }
             else for (size_t i = 0; i < k; i++) {
                 const float c = br * tr[i] - bi * ti[i], s = br * ti[i] + bi * tr[i];
                 re[i] = v[2 * i] * c - v[2 * i + 1] * s; im[i] = v[2 * i] * s + v[2 * i + 1] * c;
             }
-            if ((at_ += k) == kMix) { at_ = 0; base_ *= std::polar(1.0, w_ * (double)kMix); base_ /= std::abs(base_); }
+            const bool full = (at_ += k) == kMix;
+            if (full) { at_ = 0; base_ *= std::polar(1.0, w_ * (double)kMix); base_ /= std::abs(base_); }
             if (ratio_ == 1) { for (size_t i = 0; i < k; i++) out.emplace_back(re[i], im[i]); continue; }
-            const int first = ratio_ - 1 - cnt_, m = first < (int)k ? 1 + ((int)k - 1 - first) / ratio_ : 0;   // the newest sample of the first one out
-            if (m > 0) {
-                float a[kMix], b[kMix];
-                dect2::desamp(re_.data() + first, ratio_, taps_.data(), a, m, (int)taps_.size());
-                dect2::desamp(im_.data() + first, ratio_, taps_.data(), b, m, (int)taps_.size());
-                for (int i = 0; i < m; i++) out.emplace_back(a[i], b[i]);
-            }
-            cnt_ = (cnt_ + (int)k) % ratio_;
-            std::copy(re_.begin() + (std::ptrdiff_t)k, re_.begin() + (std::ptrdiff_t)(k + hist_), re_.begin());
-            std::copy(im_.begin() + (std::ptrdiff_t)k, im_.begin() + (std::ptrdiff_t)(k + hist_), im_.begin());
+            fill_ += k;
+            if (full) settle(out);
         }
+    }
+    void settle(std::vector<cfp>& out) {
+        if (fill_ == 0) return;
+        const int first = ratio_ - 1 - cnt_, m = (int)ready();   // first: the newest sample of the first one out
+        if (m > 0) {
+            float a[kMix], b[kMix];
+            dect2::desamp(re_.data() + first, ratio_, taps_.data(), a, m, (int)taps_.size());
+            dect2::desamp(im_.data() + first, ratio_, taps_.data(), b, m, (int)taps_.size());
+            for (int i = 0; i < m; i++) out.emplace_back(a[i], b[i]);
+        }
+        cnt_ = waiting();
+        const auto from = (std::ptrdiff_t)fill_, to = (std::ptrdiff_t)(fill_ + hist_);
+        std::copy(re_.begin() + from, re_.begin() + to, re_.begin());
+        std::copy(im_.begin() + from, im_.begin() + to, im_.begin());
+        fill_ = 0;
     }
 private:
     static constexpr size_t kMix = 1024;
     std::vector<float> taps_, re_, im_;
     float tr_[kMix] = {}, ti_[kMix] = {};
-    size_t hist_ = 0, at_ = 0;
+    size_t hist_ = 0, at_ = 0, fill_ = 0;   // fill_: samples mixed and not yet filtered
     int ratio_ = 1, cnt_ = 0;
     double w_ = 0;
     std::complex<double> base_{1, 0};
@@ -244,6 +255,7 @@ public:
         const double by = hz - offsetHz;
         if (std::fabs(by) <= loopReach()) knownOff_ -= by; else { known_ = away_ = false; tried_.clear(); }   // another signal is wanted
         offsetHz = hz; updateStep();
+        if (by != 0) narrow_.settle(keep_);
         narrow_.setStep(-2 * kPi * hz / inRate);
         if (by == 0 || keep_.empty()) return;
         if (std::fabs(by) > 0.05 * decRate) { keep_.clear(); narrow_.clear(); need_ = std::max(lookLen_, need_ - lookLen_ * (size_t)again_); again_ = false; return; }   // what is kept is of another channel
@@ -261,7 +273,7 @@ public:
         cons.clear(); consPos = 0;
     }
     bool carrierSeen() const { return carrierSeen_; }
-    size_t kept() const { return keep_.size() * (size_t)ratio_ + (size_t)narrow_.waiting(); }   // samples of the input
+    size_t kept() const { return keptCount() * (size_t)ratio_ + (size_t)narrow_.waiting(); }   // samples of the input
     void reacquire() { acquired = (mod == Fsk); acq_.clear(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
 
@@ -270,7 +282,8 @@ public:
             const size_t k = std::min(n, untilKept(need_));
             keep(x, k); pass(k);
             x += k; n -= k; failLeft_ = std::max<int64_t>(0, failLeft_ - (int64_t)k);
-            if (keep_.size() < need_) return;
+            if (keptCount() < need_) return;
+            narrow_.settle(keep_);
             double off = 0;
             const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
             if (peak >= gate() && !ignored(off, peak)) {
@@ -282,13 +295,14 @@ public:
             }
         }
         if (n == 0) return;
-        if (!canRest || !watch) { if (canRest) { keep_.clear(); toWatch_ = 0; need_ = lookLen_; gone = 0; } run(x, n, sink); pass(n); return; }
+        if (!canRest || !watch) { if (canRest) { keep_.clear(); narrow_.clear(); toWatch_ = 0; need_ = lookLen_; gone = 0; } run(x, n, sink); pass(n); return; }
         while (n > 0) {
             size_t k = (size_t)std::min<int64_t>((int64_t)n, toWatch_);
-            if (toWatch_ == 0) { if (keep_.empty() && narrow_.waiting() == 0) narrow_.clear(); k = std::min(n, untilKept(need_)); keep(x, k); } else toWatch_ -= (int64_t)k;
+            if (toWatch_ == 0) { if (keptCount() == 0 && narrow_.waiting() == 0) narrow_.clear(); k = std::min(n, untilKept(need_)); keep(x, k); } else toWatch_ -= (int64_t)k;
             run(x, k, sink); pass(k);
             x += k; n -= k;
-            if (keep_.size() < need_) continue;
+            if (keptCount() < need_) continue;
+            narrow_.settle(keep_);
             double off = 0;
             const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
             if (peak >= gate() || !tried_.empty()) { gone = 0; linePeak = peak; lineOff_ = off; } else gone++;
@@ -302,7 +316,9 @@ public:
     // The recording ends: what is kept since the last look gets one too. whole: nothing but these samples was ever fed; they are
     // demodulated in any case when they are too few for a look. Without a line nothing changes, more samples may follow.
     template<class S> void flush(bool whole, S&& sink) {
-        if (!resting || keep_.empty() || keep_.size() == lookLen_) return;   // that one was looked at
+        if (!resting) return;
+        narrow_.settle(keep_);
+        if (keep_.empty() || keep_.size() == lookLen_) return;   // that one was looked at
         const size_t n = std::min(keep_.size(), lookLen_);
         double off = 0;
         const double peak = look(keep_.data() + (keep_.size() - n), n, off);
@@ -349,8 +365,9 @@ private:
         if (keep_.capacity() < std::max(need_, lookLen_)) keep_.reserve(std::max(need_, lookLen_));
         narrow_.push(x, n, keep_);
     }
+    size_t keptCount() const { return keep_.size() + narrow_.ready(); }
     // samples of the input until this many are kept
-    size_t untilKept(size_t len) const { return (len - keep_.size()) * (size_t)ratio_ - (size_t)narrow_.waiting(); }
+    size_t untilKept(size_t len) const { return (len - keptCount()) * (size_t)ratio_ - (size_t)narrow_.waiting(); }
     // the time of a kept sample, in samples of the input before the next one: the middle of the filter
     double keptAt(size_t i) const {
         return -(1.0 + narrow_.waiting()) - (double)(keep_.size() - 1 - i) * ratio_ - (double)narrow_.history() / 2;

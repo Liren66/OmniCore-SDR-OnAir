@@ -409,23 +409,26 @@ static void sbandFades() {
     CHECK((double)first > 0.4 * t.fps() && (double)moved > 0.4 * t.fps(), "paz_s_tlm next to a stronger signal: %llu frames, of another signal %llu", (unsigned long long)first, (unsigned long long)moved);
 }
 
-// Blocks of any size on links of each modulation; reset() and another sample rate at rest
+// Blocks of any size on links of each modulation, also through a fade next to a stronger signal; reset() and another sample rate at rest
 static void sbandBlocks() {
-    const auto count = [](int link, double rate, const std::vector<cf32>& x, size_t block, uint64_t& used) {
+    const auto run = [](int link, double rate, const std::vector<cf32>& x, size_t block, uint64_t& used) {
         Sd3Receiver rx(kSd3Sband);
         rx.setLink(link); rx.configure(rate); feedAll(rx, x, block); rx.flush();
         used = rx.demodulated();
         Sd3Telemetry t; rx.telemetry(t, 0);
-        return t.blocksOk;
+        return t;
     };
-    for (const char* id : {"cloudsat_link", "timed_dump", "mats_dump"}) {
+    const auto count = [&run](int link, double rate, const std::vector<cf32>& x, size_t block, uint64_t& used) { return run(link, rate, x, block, used).blocksOk; };
+    for (const char* id : {"cloudsat_link", "timed_dump", "mats_dump", "paz_s_tlm"}) {
         const int at = sbandLink(id);
         Bench r(kSd3Sband, at);
-        const std::vector<cf32> x = recording(r, 0.3, 14, 0.3, 0.1);
+        std::vector<cf32> x;
+        if (std::string(id) == "paz_s_tlm") { Two t(id, r.rate, 14, 20000, "wsf_m_db", 900000); t.add(x, 0.3, 1, 1.5f); t.add(x, 0.8, 0.03f, 1.5f); t.add(x, 0.2, 1, 1.5f); }
+        else x = recording(r, 0.3, 14, 0.3, 0.1);
         uint64_t used = 0, samples = 0;
         const uint64_t want = count(at, r.rate, x, kBlock, samples);
         CHECK(want >= 20, "%s recording: %llu frames", id, (unsigned long long)want);
-        for (size_t block : {(size_t)777, (size_t)1000000}) {
+        for (size_t block : {(size_t)777, (size_t)65536, (size_t)1000000}) {
             const uint64_t got = count(at, r.rate, x, block, used);
             CHECK(got == want && used == samples, "%s, blocks of %zu: %llu frames, not %llu", id, block, (unsigned long long)got, (unsigned long long)want);
         }
@@ -444,6 +447,18 @@ static void sbandBlocks() {
         }
         printf("  %-26s blocks of any size: %llu frames; reset() and another rate at rest\n", id, (unsigned long long)want);
     }
+    // too weak for good frames: how often the coded sync is searched for again is not a matter of the blocks
+    const int at = sbandLink("swot_tlm");
+    Bench r(kSd3Sband, at);
+    const std::vector<cf32> x = recording(r, 0, 2.5, 1.2, 0);
+    uint64_t used = 0;
+    const uint64_t want = run(at, r.rate, x, kBlock, used).asmHits;
+    CHECK(want >= 3, "swot_tlm at 2.5 dB: %llu sync words", (unsigned long long)want);
+    for (size_t block : {(size_t)777, (size_t)65536, (size_t)1000000, x.size()}) {
+        const uint64_t got = run(at, r.rate, x, block, used).asmHits;
+        CHECK(got == want, "swot_tlm at 2.5 dB, blocks of %zu: %llu sync words, not %llu", block, (unsigned long long)got, (unsigned long long)want);
+    }
+    printf("  %-26s blocks of any size at 2.5 dB: %llu sync words\n", "swot_tlm", (unsigned long long)want);
 }
 
 int main() {

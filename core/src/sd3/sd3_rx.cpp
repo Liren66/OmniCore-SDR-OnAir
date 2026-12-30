@@ -29,6 +29,7 @@ namespace {
 using namespace sd3;
 
 constexpr double kPubSec = 0.1;
+constexpr double kSyncLost = 6;   // seconds without a good frame
 
 // One background thread for the disk writes, so the demodulator never waits.
 class Writer {
@@ -250,10 +251,12 @@ struct Sd3Receiver::Impl {
     // at -5 dB, where no frame comes any more: 34; CDAS at 10 dB: 530, at 7 dB: 92, all at the usual sample rate) or weaker than any we receive.
     static constexpr double kGiveUp = 1, kOurs = 10000;   // Hz around the last signal
     double goodOff = 0;
-    // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference
+    // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference. So is whether a coded sync without good
+    // frames is searched for again, every kPubSec.
     static constexpr int64_t kPiece = 1 << 14;
     int64_t lastGoodIn = -1, wokeIn = 0, fedIn = 0;   // fedIn: samples since the last reset
     static constexpr int kInStep = 3;
+    int64_t nextLost = 0;
     int64_t lockedIn = -1;                            // the last frame in step (followSync)
     // Such a frame, or a good one, came since the last piece and the last start of the loops, and where the loops were when it began: a signal that
     // fades within a frame has its sync word, and the loops may be on another carrier when the frame ends
@@ -368,7 +371,7 @@ struct Sd3Receiver::Impl {
             dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
             dem.onRestart = [this](double cfo) { seenHere = false; for (int k = 0; k < 4; k++) { endCfo[k] = cfo; def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
             dem.onWake = [this]() { wokeIn = pieceAt(); };
-            if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
+            if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; nextLost = nIn; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
             if (lucky7) {
@@ -778,9 +781,15 @@ struct Sd3Receiver::Impl {
         if (sensor) tel.blocksOk = sdDec.frames();
     }
 
+    void searchAgain() { searchLock = false; soft.clear(); def[0].reset(); }
+
     void pieceDone() {
         if (dem.resting) return;
         if (sensor && sdDec.locked()) markGood();
+        if (nIn >= nextLost) {
+            nextLost = nIn + (int64_t)(rate * kPubSec);
+            if (searchLock && (lastGoodIn < 0 || (double)(nIn - lastGoodIn) > kSyncLost * rate)) searchAgain();
+        }
         // frames without a check are also found in noise, now and then: only those in step keep the demodulator awake
         const bool checked = !dem.everyLink || link.rsI > 0;
         const double since = (double)(nIn - std::max({checked ? lastGoodIn : (int64_t)-1, dem.everyLink ? lockedIn : (int64_t)-1, wokeIn})) / rate;
@@ -824,8 +833,7 @@ struct Sd3Receiver::Impl {
             tel.carrierLock = dem.carrierLock;
             tel.constellation = dem.cons;
             tel.state = (now - lastGood < 3) ? 3 : (dem.resting ? 0 : tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
-            const bool lost = searchLock && now - lastGood > 6;
-            if (lost) { searchLock = false; soft.clear(); def[0].reset(); }
+            if (!dem.canRest && searchLock && now - lastGood > kSyncLost) searchAgain();   // the others: pieceDone()
             if (!dem.canRest && !searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
         } else {
             int ds = 0;
