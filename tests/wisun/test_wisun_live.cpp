@@ -178,6 +178,32 @@ static void carriers() {
         }
 }
 
+// A far node answers a near one on the same channel: the weak frame comes a millisecond after one 50 dB stronger
+static void weakAfterStrong() {
+    for (const double gap : {0.001, 0.004}) {
+        std::vector<WisunGenFrame> f = framesOn(921.4, 12, 150000, gap);
+        for (size_t i = 1; i < f.size(); i += 2) f[i].ampScale = 0.00316;
+        Signal s(900000);
+        add(s, f, 0.01, 65);
+        const WisunTelemetry t = run(s);
+        CHECK(onChannel(t, 921.4) == 12, "strong and weak in turn, %.0f ms between: %d of 12 frames", gap * 1e3, onChannel(t, 921.4));
+    }
+}
+
+// Below the mode's lowest rate nothing is received, and nothing breaks; at the lowest rate all is
+static void lowRates() {
+    for (const double rate : {20e3, 60e3, 96e3, 192e3, 250e3, 300e3, 301e3, 400e3, wisunTuning().minSampleRate}) {
+        Signal s((size_t)(rate * 0.15));
+        add(s, framesOn(921.4, 4, 50000), 0.02, 25, rate, 921.4);
+        WisunReceiver rx;
+        rx.setCenterHz(921.4e6);
+        rx.configure(rate);
+        feed(rx, s);
+        const WisunTelemetry t = report(rx);
+        if (rate >= wisunTuning().minSampleRate) CHECK(onChannel(t, 921.4) == 4, "input of %.0f kHz: %d of 4 frames", rate / 1e3, onChannel(t, 921.4));
+    }
+}
+
 int main() {
     severalChannels();
     blockSizes();
@@ -185,6 +211,8 @@ int main() {
     brokenSamples();
     afterQuiet();
     carriers();
+    weakAfterStrong();
+    lowRates();
     if (fails) printf("wisun live: %d FAILED\n", fails);
     else printf("wisun live: all passed\n");
     return fails ? 1 : 0;

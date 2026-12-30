@@ -40,6 +40,7 @@ constexpr double kWaitBits = 90;          // only a burst that lasts this many b
 constexpr int kGone = 4;                  // quiet steps that end a burst
 constexpr float kRise = 4.5f, kFall = 2.5f;   // over the floor (which lies near half of the noise's mean): a burst; still a burst
 constexpr int kReadMax = 32;               // channels read at the same time at most (all 400 kHz channels of the ANZ band): a wide signal of another system does not stop the receiver
+constexpr int64_t kLasting = 5000;        // steps (0.5 s): longer than any frame
 constexpr float kFloorMin = 1e-9f;        // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
 constexpr int kPhases = 8;                // sample phases the start-of-frame search tries
 constexpr int kSearchBits = 512;          // how far into a burst the start of frame is looked for (bits)
@@ -202,7 +203,8 @@ struct WisunReceiver::Impl {
         // the channel filter: flat over kPass, 70 dB down where the channel's own rate folds onto it (Kaiser)
         D1 = std::max(1, (int)(rate / kMinBase));
         outRate = rate / D1;
-        N1 = (int)std::ceil(62 / (14.36 * (outRate - 2 * kPass) / rate)) | 1;
+        const double pass = std::min(kPass, 0.4 * outRate);        // an input of less than 375 kHz has no room for more
+        N1 = (int)std::ceil(62 / (14.36 * (outRate - 2 * pass) / rate)) | 1;
         taps = (N1 + 15) & ~15;
         proto.assign((size_t)taps, 0.f);
         {
@@ -371,7 +373,9 @@ struct WisunReceiver::Impl {
             const float pf = 0.5f * (p + c.last), fl = std::max(c.floor, kFloorMin);
             c.last = p;
             const bool gone = pf < fl * kFall;
-            if (c.st == Idle || c.st == Busy) c.floor += (pf - c.floor) * (pf < c.floor ? 1.f / 16 : 1.f / 1000);
+            // the floor does not learn from a burst, or the channel would be deaf to a weak answer after it: only from one that lasts (a carrier)
+            const bool learns = c.st == Idle ? std::max(p, pf) <= fl * kRise : c.st == Busy && stepNo - c.trig > kLasting;
+            if (pf < c.floor ? c.st == Idle || c.st == Busy : learns) c.floor += (pf - c.floor) * (pf < c.floor ? 1.f / 16 : 1.f / 1000);
             if (c.st == Busy) {
                 if (gone) c.st = Idle;
                 else if (pf > 3 * c.level) rise(c);
