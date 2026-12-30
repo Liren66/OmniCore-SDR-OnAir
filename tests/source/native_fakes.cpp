@@ -455,7 +455,10 @@ EXPORT sp::ErrT sdrplay_api_SelectDevice(sp::DeviceT* d) {
     rec("sdrplay.selected", 1);
     return sp::Success;
 }
-EXPORT sp::ErrT sdrplay_api_ReleaseDevice(sp::DeviceT* d) { rec("sdrplay.selected", d->dev == &fakesdrplay::handle ? 0 : -1); return sp::Success; }
+EXPORT sp::ErrT sdrplay_api_ReleaseDevice(sp::DeviceT* d) {
+    if (const double ms = fake_state("sdrplay.releaseDelayMs"); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds((int)ms));   // a service that is stuck
+    rec("sdrplay.selected", d->dev == &fakesdrplay::handle ? 0 : -1); return sp::Success;
+}
 EXPORT sp::ErrT sdrplay_api_GetDeviceParams(void* dev, sp::DeviceParamsT** p) {
     if (dev != &fakesdrplay::handle) return sp::NotInitialised;
     if (fake_state("sdrplay.missingB") == 1) { fakesdrplay::params.rxChannelB = nullptr; fakesdrplay::params.rxChannelA = &fakesdrplay::chA; }

@@ -245,6 +245,12 @@ int main(int argc, char** argv) {
     CHECK(source->start(t, ring, err));
     ring.clear(); CHECK(samples(ring));
     source->stop();
+    // A service that does not come back from releasing the radio (it left the bus): stop() returns all the same (#1101).
+    CHECK(source->start(t, ring, err));
+    set("sdrplay.releaseDelayMs", 9000);
+    { const auto began = std::chrono::steady_clock::now(); source->stop(); CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(7)); }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5500));   // the stuck call ends before the next part reads the state
+    set("sdrplay.releaseDelayMs", 0);
     // Do not silently configure A if the API has no settings for selected tuner B.
     set("sdrplay.missingB", 1);
     source = native::makeSdrplay(devices[1]);

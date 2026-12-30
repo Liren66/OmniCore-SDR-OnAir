@@ -557,7 +557,7 @@ protected:
     void closeDevice() override {
         if (!selected_) return;
         SdrplayApi& api = sdrplayApi();
-        if (!uninitStuck_) api.ReleaseDevice(&dev_);   // (after a stuck Uninit it would block as well)
+        if (!uninitStuck_) releaseBounded();   // (after a stuck Uninit it would block as well)
         uninitStuck_ = false;
         selected_ = false;
         params_ = nullptr;
@@ -622,6 +622,24 @@ private:
             uninitStuck_ = true;
              DIAG(204377, "The SDRplay API did not stop the stream within 4 seconds, so the radio is given up (unplug it or restart the SDRplay API service).");
              fprintf(stderr, "SDRplay: the API did not stop the stream within 4 s (the radio or the SDRplay service is stuck); giving up on it. Unplug the radio or restart the SDRplay API service.\n");
+            fflush(stderr);
+        }
+    }
+    // sdrplay_api_ReleaseDevice() waits for the service's lock and never came back once the radio had left the bus: the server's lock was held
+    // by the thread that stopped the receiver, so its whole API stopped answering (#1101). Bounded like Uninit.
+    void releaseBounded() {
+        struct St { std::mutex m; std::condition_variable cv; bool done = false; sp::DeviceT dev; };
+        auto st = std::make_shared<St>();
+        st->dev = dev_;
+        std::thread([st] {
+            sdrplayApi().ReleaseDevice(&st->dev);
+            { std::lock_guard<std::mutex> lk(st->m); st->done = true; }
+            st->cv.notify_all();
+        }).detach();
+        std::unique_lock<std::mutex> lk(st->m);
+        if (!st->cv.wait_for(lk, std::chrono::seconds(4), [&] { return st->done; })) {
+            DIAG(204378, "The SDRplay API did not release the radio within 4 seconds, so OnAir goes on without it (unplug it or restart the SDRplay API service).");
+            fprintf(stderr, "SDRplay: the API did not release the radio within 4 s (the radio or the SDRplay service is stuck). Unplug the radio or restart the SDRplay API service.\n");
             fflush(stderr);
         }
     }
