@@ -182,7 +182,7 @@ struct SameReceiver::Impl {
         fe.chanPass2 = 4500.0; fe.chanStop2 = fe.chanPass2 * 1.8;   // 4.0: the 520 baud tones need much less than the 9 kHz channel (docs/SENSITIVITY-4.0-A3.md)
         if (!fe.configure(fs, sameTuning().minSampleRate)) return;
         audio48.design(dmr::lowpassTaps(3300.0, 8000.0, kMidRate, 50, 9), 2);
-        audio8.design(dmr::lowpassTaps(3200.0, 800.0, 48000.0, 50, 9), 6);
+        audio8.design(dmr::lowpassTaps(3200.0, 4800.0, 48000.0, 50, 9), 6);
         dem.init();
         isReady = true;
         resetState();
