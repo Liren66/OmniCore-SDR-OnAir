@@ -689,7 +689,8 @@ struct WisunReceiver::Impl {
         // the next burst of this channel starts after this frame
         c.st = Idle; c.need = (size_t)i1;
         c.notBefore = (c.start + (int64_t)i1 * D1) / H;
-        const uint32_t crc = wisun::crc32(psdu.data(), psdu.size());
+        // (without its FCS: the CRC-32 over a frame and its own FCS is the same for every good frame)
+        const uint32_t crc = wisun::crc32(psdu.data(), psdu.size() - fcsLen);
         for (const Recent& r : recent) if (r.crc == crc && std::fabs(r.sec - o.sec) < 0.003) return;   // already decoded
         recent.push_back({o.sec, crc});
         if (recent.size() > 64) recent.erase(recent.begin());
