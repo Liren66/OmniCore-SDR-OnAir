@@ -23,7 +23,7 @@ inline void copyClean(const cf32* x, size_t n, cf32* out) {
     float* o = reinterpret_cast<float*>(out);
     for (size_t i = 0; i < n; i++) {
         const float re = in[2 * i], im = in[2 * i + 1];
-        const bool ok = std::fabs(re) <= kMaxSample && std::fabs(im) <= kMaxSample;   // false for a value that is not a number
+        const bool ok = ((int)(std::fabs(re) <= kMaxSample) & (int)(std::fabs(im) <= kMaxSample)) != 0;   // false for a value that is not a number; && would keep the loop from being vectorised
         o[2 * i] = ok ? re : 0.f; o[2 * i + 1] = ok ? im : 0.f;
     }
 }
