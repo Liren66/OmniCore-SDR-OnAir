@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The DVB-T receiver rests on noise (core/src/dvbt/dvbt_look.h): white noise, noise with a slope and noise with a steady carrier cost a small
-// part of what a signal costs, and a signal that begins, or comes back, at any moment of the rest is received from its first samples on.
+// part of what the search for a signal in them costs, and a signal that begins, or comes back, at any moment of the rest is received from its first samples on.
 #include "dect2/common/stable_random.h"
 #include "dect2/dvbt/dvbt_gen.h"
 #include "dect2/dvbt/dvbt_rx.h"
@@ -78,23 +78,24 @@ int main() {
     gNoise.resize((size_t)kRate);
     for (cf32& v : gNoise) { const float a = nd(rng), b = nd(rng); v = cf32(a, b) * 0.70710678f; }
 
-    // ---- what noise costs, against a signal in the same program (of all threads: the error correction has its own)
+    // ---- what noise costs at rest, against the same receiver awake on the same noise: for a quarter of a second after configure() it searches
+    // all of it, as it did all the time before it could rest. (Not against a signal: that gets cheaper with every improvement of its reception.)
     {
-        std::vector<cf32> sig = makeSignal(dvbt::k8K, dvbt::kGi4, 1.0);
-        DvbtReceiver a; a.configure(kRate, 8); a.setComputeMode(0);
-        const double signal = cpuPerSecond(a, sig, 3);
         std::vector<cf32> sloped(gNoise.size()), carrier(gNoise.size());
         cf32 z = 0;
         for (size_t i = 0; i < gNoise.size(); i++) { z = 0.9f * z + gNoise[i]; sloped[i] = z; carrier[i] = gNoise[i] + cf32(std::polar(3.0, 2 * M_PI * std::fmod(131000.0 / kRate * (double)i, 1.0))); }
         const struct { const char* name; const std::vector<cf32>* x; } kinds[] = {{"white noise", &gNoise}, {"sloped noise", &sloped}, {"a carrier in noise", &carrier}};
         for (const auto& k : kinds) {
-            DvbtReceiver r; r.configure(kRate, 8); r.setComputeMode(0);
+            DvbtReceiver r; r.setComputeMode(0);
+            const std::vector<cf32> start(k.x->begin(), k.x->begin() + (std::ptrdiff_t)(0.24 * kRate));
+            double awake = 0; for (int i = 0; i < 12; i++) { r.configure(kRate, 8); awake += cpuPerSecond(r, start, 1) / 12; }
+            r.configure(kRate, 8);
             const double c = cpuPerSecond(r, *k.x, 20);
             RxTelemetry t; const bool got = r.telemetry(t, 0);
             const uint64_t s0 = t.seq;
             r.feed(gNoise.data(), 16384);
-            printf("%-20s %.3f of a signal's processor time\n", k.name, c / signal);
-            CHECK(c < 0.12 * signal, "%s costs %.3f of a signal", k.name, c / signal);   // 0.25 to 0.4 without the rest
+            printf("%-20s %.3f of the search's processor time\n", k.name, c / awake);
+            CHECK(c < 0.35 * awake, "%s costs %.3f of the search", k.name, c / awake);   // 0.10 to 0.13; without the rest 0.75 to 1
             CHECK(got && t.state == 0 && r.detectLevel() == 0, "%s: state %d, detect level %d", k.name, t.state, r.detectLevel());
             CHECK(r.telemetry(t, s0) && t.seq > s0, "%s: the telemetry stands still at rest", k.name);
         }

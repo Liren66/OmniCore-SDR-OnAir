@@ -4243,6 +4243,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_dvbt_rest tests/dvbt/test_dvbt_rest.cpp)   # noise costs a small part of a signal; a signal after a rest is received from its start
   target_link_libraries(test_dvbt_rest PRIVATE dect2core)
   add_test(NAME dvbt_rest COMMAND test_dvbt_rest)
+  add_executable(test_dvbt_simd tests/dvbt/test_dvbt_simd.cpp)   # the loops of the channel estimate against plain code
+  target_link_libraries(test_dvbt_simd PRIVATE dect2core)
+  add_test(NAME dvbt_simd COMMAND test_dvbt_simd)
   add_executable(test_dvbh tests/dvbt/test_dvbh.cpp)
   target_link_libraries(test_dvbh PRIVATE dect2core)
   add_test(NAME dvbh COMMAND test_dvbh)

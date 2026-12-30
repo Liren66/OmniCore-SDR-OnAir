@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "dvbt_look.h"
+#include "dvbt_simd.h"
 #include "dect2/ofdm/csi_erase.h"
 #include "dect2/dvbt/dvbt_rx.h"
 #include "dect2/dvbt/dvbt_fec.h"
@@ -901,7 +902,8 @@ struct DvbtReceiver::Impl {
     }
     static void boxSum(const std::vector<double>& in, std::vector<double>& out, int g) {   // out[x] = sum in[x .. x + g - 1], circular
         const int P = (int)in.size(); out.resize(P); double a = 0; for (int i = 0; i < g; i++) a += in[i];
-        for (int x = 0; x < P; x++) { out[x] = a; a += in[(size_t)((x + g) % P)] - in[x]; }
+        for (int x = 0; x < P - g; x++) { out[x] = a; a += in[(size_t)(x + g)] - in[x]; }
+        for (int x = P - g; x < P; x++) { out[x] = a; a += in[(size_t)(x + g - P)] - in[x]; }
     }
     std::vector<std::pair<double, double>> paths;   // unwrapped delay (derotated grid's frame), power
     void placeByIr(int64_t sNow) {
@@ -935,17 +937,17 @@ struct DvbtReceiver::Impl {
             // triangle of half-width G about every delay (the correlation window starting at d + u holds G - |u| samples of its prefix)
             boxSum(imp, b1, G); boxSum(b1, tri, G);
             // tri[x] = sum over imp in x .. x + 2G - 2: centred on x + G - 1
-            double pp = 0; for (double v : tri) pp += v * v;
+            const double pp = dotRow(tri.data(), tri.data(), P);
             for (int m = -2; m <= 2; m++) {
-                const int sh = (int)std::lround(m * U) + (G - 1); double mp = 0; int j = (int)((((int64_t)-sh) % P + P) % P);   // pred(x) = tri[x - shift]
-                for (int x = 0; x < P; x++) { mp += cr[x] * tri[j]; if (++j == P) j = 0; }
+                const int sh = (int)std::lround(m * U) + (G - 1); const int j = (int)((((int64_t)-sh) % P + P) % P);   // pred(x) = tri[x - shift]
+                const double mp = dotRow(cr.data(), &tri[(size_t)j], P - j) + dotRow(cr.data() + (P - j), tri.data(), j);
                 // pred(x) centred on d + m U: tri index x - m U - ... see sh
                 const double sc = mp > 0 ? mp * mp / pp : 0;
                 arr.push_back({sc, mp > 0 ? mp / pp : 0, (int)c, m});
                 if (sc > bestScore) { second = bestScore; bestScore = sc; bestCut = (int)c; bestM = m; } else second = std::max(second, sc);
             }
         }
-        double etot = 0; for (double v : cr) etot += v * v;
+        const double etot = dotRow(cr.data(), cr.data(), P);
         // A weak path beside the cut hardly changes the fit: where the correlation cannot tell two arrangements apart (the difference is within
         // its own noise), the one that fits the guard interval best is right far more often than the one that fits the noise best.
         {
@@ -989,24 +991,32 @@ struct DvbtReceiver::Impl {
     // ---- Wiener interpolation over time, fitted to the measured autocorrelation of the continual pilots
     static constexpr int TJ = 12, ACL = 52;
     static constexpr bool twOn = true; static constexpr int tD = 8;
-    std::vector<cf32> cvHist; int cvPos = 0, cvN = 0;
-    std::vector<cf32> gRaw; std::vector<int> gRawN; int rawFill = 0, twCnt = 0, twAge = 0; double twErr = 0;
+    std::vector<float> cvHist; int cvPos = 0, cvN = 0;   // rows of C real and C imaginary parts, a ring
+    // the correlations between rows a multiple of four symbols apart: each is needed by all four classes and again every fourth symbol, and made once
+    uint64_t cvId = 0, cvTag[ACL][TJ] = {}; cd cvCorr[ACL][TJ];
+    cd cvLag(int l, int d) {   // sum over the pilots, over C: the row 4 d symbols before row l, times the conjugate of row l
+        const size_t q = (size_t)((cvPos - l + ACL) % ACL); const uint64_t id = cvId - (uint64_t)l;
+        if (cvTag[q][d] != id) { cvTag[q][d] = id; cvCorr[q][d] = cvPair(l + 4 * d, l); }
+        return cvCorr[q][d];
+    }
+    cd cvPair(int a, int b) const { const size_t C = ceCv.size(); float o[2]; rowCorr(cvRow(a), cvRow(b), (int)C, o); return cd(o[0], o[1]) / (double)C; }
+    const float* cvRow(int l) const { return &cvHist[(size_t)((cvPos - l + ACL) % ACL) * 2 * ceCv.size()]; }
+    // the last TJ raw pilots of every grid point: the points n = q + 4 m get theirs in the same symbols and share a ring of rows (the newest at twHead[q])
+    std::vector<float> twRe[4], twIm[4]; int twHead[4] = {0, 0, 0, 0}, twM = 0; int rawFill = 0, twCnt = 0, twAge = 0; double twErr = 0;
     cf32 twW[4][TJ]; bool twReady = false;
     void acfUpdate() {
         const int C = (int)ceCv.size();
-        if ((int)cvHist.size() != C * ACL || cvN == 0) { cvHist.assign((size_t)C * ACL, cf32(0, 0)); cvPos = 0; }
-        cvPos = (cvPos + 1) % ACL; std::copy(ceCv.begin(), ceCv.end(), cvHist.begin() + (ptrdiff_t)cvPos * C); cvN = std::min(cvN + 1, ACL);
+        if ((int)cvHist.size() != 2 * C * ACL || cvN == 0) { cvHist.assign((size_t)(2 * C * ACL), 0.f); cvPos = 0; }
+        cvPos = (cvPos + 1) % ACL; cvId++; cvN = std::min(cvN + 1, ACL);
+        { float* q = &cvHist[(size_t)(2 * cvPos * C)]; for (int i = 0; i < C; i++) { q[i] = ceCv[(size_t)i].real(); q[C + i] = ceCv[(size_t)i].imag(); } }
         // least squares: the pilot tD symbols back from the TJ spaced ones, trained on the continual pilots, which are there in every symbol.
         // One class of grid points (c: symbols since its newest pilot) per symbol; the sample covariance is positive definite by construction.
         const int c = (int)(absSym & 3); if (cvN < c + 1 + 4 * 2) return;
         const int J = std::min(TJ, (cvN - c + 3) / 4);
-        auto row = [&](int l) { return (const float*)&cvHist[(size_t)((cvPos - l + ACL) % ACL) * C]; };
-        auto corr = [&](const float* x, const float* y) { float re = 0, im = 0; for (int i = 0; i < C; i++) { re += x[2 * i] * y[2 * i] + x[2 * i + 1] * y[2 * i + 1]; im += x[2 * i + 1] * y[2 * i] - x[2 * i] * y[2 * i + 1]; } return cd(re, im) / (double)C; };
         if (J != covJ[c]) { covJ[c] = J; covN[c] = 0; }   // (a longer history: start again, the parts must come from the same symbols)
         constexpr double kG = 64; const double g = std::max(1.0 / kG, 1.0 / ++covN[c]);
-        const float* t = row(tD);
-        for (int i = 0; i < J; i++) { const float* x = row(c + 4 * i); covB[c][i] += g * (corr(x, t) - covB[c][i]); for (int j = 0; j <= i; j++) covA[c][i][j] += g * (corr(x, row(c + 4 * j)) - covA[c][i][j]); }
-        covT[c] += g * (corr(t, t).real() - covT[c]);
+        for (int i = 0; i < J; i++) { covB[c][i] += g * (cvPair(c + 4 * i, tD) - covB[c][i]); for (int j = 0; j <= i; j++) covA[c][i][j] += g * (cvLag(c + 4 * j, i - j) - covA[c][i][j]); }
+        covT[c] += g * (cvPair(tD, tD).real() - covT[c]);
     }
     cd covA[4][TJ][TJ], covB[4][TJ]; double covT[4] = {}; int covJ[4] = {}, covN[4] = {};
     void buildTime() {
@@ -1028,11 +1038,17 @@ struct DvbtReceiver::Impl {
         twReady = true;
         if (getenv("DECT2_DEBUG")) fprintf(stderr, "  [tw] sym %llu J %d s0 %.4g r/s0 %.2f dB err %.2f dB\n", (unsigned long long)absSym, J, s0, 10 * std::log10(r / s0), 10 * std::log10(twErr / s0));
     }
+    std::vector<float> twOut;
     // the grid tD symbols back, from each point's last twCnt raw pilots
     void runTime(int l4, std::vector<cf32>& out) {
-        const int M = (int)grid.size(); out.resize(M);
-        for (int n = 0; n < M; n++) { const int c = ((l4 - n) % 4 + 4) & 3; const cf32* h = &gRaw[(size_t)n * TJ]; const cf32* w = twW[c]; float re = 0, im = 0;
-            for (int i = 0; i < twCnt; i++) { re += h[i].real() * w[i].real() - h[i].imag() * w[i].imag(); im += h[i].real() * w[i].imag() + h[i].imag() * w[i].real(); } out[n] = cf32(re, im); }
+        const int M = (int)grid.size(); out.resize((size_t)M); if (twM != (M + 3) / 4) return;
+        twOut.resize((size_t)(2 * twM));
+        for (int q = 0; q < 4; q++) {
+            const int c = (l4 - q) & 3, n = (M - q + 3) / 4; const float *re[TJ], *im[TJ];
+            for (int i = 0; i < twCnt; i++) { const size_t at = (size_t)(((twHead[q] - i + TJ) % TJ) * twM); re[i] = &twRe[q][at]; im[i] = &twIm[q][at]; }
+            float *r = twOut.data(), *v = r + twM; rowSum(re, im, (const float*)twW[c], twCnt, r, v, n);
+            for (int m = 0; m < n; m++) out[(size_t)(q + 4 * m)] = cf32(r[m], v[m]);
+        }
     }
     // ---- echoes past the guard interval: the neighbour symbols' parts are taken out and the missing part of this symbol put back,
     // from soft decisions (twice), sample by sample for the taps of the channel's impulse response that lie outside
@@ -1060,12 +1076,17 @@ struct DvbtReceiver::Impl {
         float* __restrict q = (float*)o; const float* __restrict x = (const float*)a; const float* __restrict y = (const float*)b; const float hr = h.real(), hi = h.imag();
         for (int i = 0; i < n; i++) { const float r = x[2 * i] - y[2 * i], m = x[2 * i + 1] - y[2 * i + 1]; q[2 * i] += hr * r - hi * m; q[2 * i + 1] += hr * m + hi * r; }
     }
-    bool cancelIsi(std::vector<cf32>& Yv, int symIdx, int64_t t, double& s2) {
-        const double phi = curPend->phi, slope = curPend->slope, sd = slope * N / (2 * M_PI);
-        double pin = 0, isi = 0, preI = 0; for (auto& q : paths) { const double d = q.first - sd; pin += q.second; if (d > G) isi += q.second * 2 * (d - G) / N; else if (d < 0) { isi -= q.second * 2 * d / N; preI -= q.second * 2 * d / N; } }
+    // the power of the late and early paths' parts that the neighbour symbols bring in, and that of the early ones alone; false: not worth taking out
+    bool isiWorth(double s2, double& isi, double& preI) {
+        const double sd = curPend->slope * N / (2 * M_PI);
+        double pin = 0; isi = preI = 0; for (auto& q : paths) { const double d = q.first - sd; pin += q.second; if (d > G) isi += q.second * 2 * (d - G) / N; else if (d < 0) { isi -= q.second * 2 * d / N; preI -= q.second * 2 * d / N; } }
         // Worth its time (it doubles the receiver's) only where the late or early paths are a real part of the noise: below a tenth, 0.5 dB at most
         // are left on the table. One pass is enough until they are half of it.
         if (isi < 3e-4 * pin || isi < 0.1 * s2) { xPrevT = -5; return false; }
+        return true;
+    }
+    bool cancelIsi(std::vector<cf32>& Yv, int symIdx, int64_t t, double& s2, double isi, double preI) {
+        const double phi = curPend->phi, slope = curPend->slope;
         const int its = isi < 0.5 * s2 ? 1 : icIts;
         if (icN != N) { icFft = std::make_unique<Fft>(N); icN = N; }
         std::vector<cf32> rot(K); { cd u = std::polar(1.0, phi - slope * kc); const cd st = std::polar(1.0, slope); for (int k = 0; k < K; k++) { rot[k] = cf32((float)u.real(), (float)u.imag()); u *= st; } }
@@ -1096,7 +1117,8 @@ struct DvbtReceiver::Impl {
     }
     // ---- Wiener interpolation in frequency fitted to the measured profile
     static constexpr int WT = 32;
-    std::vector<cf32> wW; std::vector<float> wErr; bool wReady = false;   // [position 0..3 WT) ] x WT taps; positions inside the block of WT pilots
+    std::vector<cf32> wW; std::vector<float> wErr; bool wReady = false, wFresh = false;   // [position] x WT taps; positions inside the block of WT pilots
+    PilotFilters<WT> wFilters;
     void buildWiener(double noiseGrid) {
         const int L = irLen; const double bin = N / 3.0 / L;
         double peak = 0, tot = 0; for (double v : pdp) { peak = std::max(peak, v); }
@@ -1111,33 +1133,26 @@ struct DvbtReceiver::Impl {
         std::vector<cd> r(3 * WT, cd(0, 0));
         for (auto& t : tp) { const cd st = std::polar(1.0, -2 * M_PI * t.first / N); cd z = t.second; for (int m = 0; m < 3 * WT; m++) { r[m] += z; z *= st; } }
         for (int m = 0; m < 3 * WT; m++) { const double a = M_PI * m * (double)G / N; r[m] += fl * (m ? std::sin(a) / a : 1.0) * std::polar(1.0, -2 * M_PI * m * c / N); }
-        auto R = [&](int m) { return m >= 0 ? r[m] : std::conj(r[-m]); };   // E H[k] H*[k - m]
-        static thread_local std::vector<cd> A; A.assign(WT * WT, cd(0, 0));
-        for (int i = 0; i < WT; i++) for (int j = 0; j <= i; j++) A[i * WT + j] = R(3 * (i - j)) + (i == j ? noiseGrid + 1e-6 * tot : 0.0);
-        for (int j = 0; j < WT; j++) { double d = A[j * WT + j].real(); for (int k = 0; k < j; k++) d -= std::norm(A[j * WT + k]); d = std::sqrt(std::max(d, 1e-12)); A[j * WT + j] = d;
-            for (int i = j + 1; i < WT; i++) { cd s = A[i * WT + j]; for (int k = 0; k < j; k++) s -= A[i * WT + k] * std::conj(A[j * WT + k]); A[i * WT + j] = s / d; } }
-        wW.resize(3 * WT * WT); wErr.resize(3 * WT);
-        for (int p = 0; p < 3 * WT; p++) {
-            cd b[WT], x[WT]; for (int i = 0; i < WT; i++) b[i] = R(3 * i - p);   // E g_i H*_p
-            for (int i = 0; i < WT; i++) { cd s = b[i]; for (int k = 0; k < i; k++) s -= A[i * WT + k] * x[k]; x[i] = s / A[i * WT + i].real(); }
-            double e = r[0].real(); for (int i = 0; i < WT; i++) e -= std::norm(x[i]);
-            for (int i = WT - 1; i >= 0; i--) { cd s = x[i]; for (int k = i + 1; k < WT; k++) s -= std::conj(A[k * WT + i]) * x[k]; x[i] = s / A[i * WT + i].real(); }
-            for (int i = 0; i < WT; i++) { const cd w = std::conj(x[i]); wW[p * WT + i] = cf32((float)w.real(), (float)w.imag()); }
-            wErr[p] = (float)std::max(0.0, e);
-        }
+        wFilters.build(r.data(), noiseGrid + 1e-6 * tot, wW, wErr);   // r[m]: E H[k] H*[k - m]
+        wFresh = true;
         wReady = true;
     }
-    std::vector<float> erP, erQ; std::vector<uint16_t> erN;
+    std::vector<float> erP, erQ, erN;
     int symWinShiftPending = 0, nowL4 = 0; uint64_t lastEstSym = ~0ull - 5;
-    std::vector<float> wGr, wGi, hErr;
+    std::vector<float> wGr, wGi, hErr, wOut;
     void runWiener(const std::vector<cf32>& g, std::vector<cf32>& Ho) {
-        const int M = (K + 2) / 3; wGr.resize(M); wGi.resize(M); for (int n = 0; n < M; n++) { wGr[n] = g[n].real(); wGi[n] = g[n].imag(); }
-        Ho.resize(K); hErr.resize(K);
+        const int M = (K + 2) / 3, mid = M - WT + 1, lo = WT / 2 - 1; wGr.resize(M); wGi.resize(M); for (int n = 0; n < M; n++) { wGr[n] = g[n].real(); wGi[n] = g[n].imag(); }
+        Ho.resize(K);
+        if (wFresh || (int)hErr.size() != K) { wFresh = false; hErr.resize(K); for (int k = 0; k < K; k++) hErr[k] = wErr[k - 3 * std::clamp(k / 3 - lo, 0, M - WT)]; }
+        // The pilots lo + m, m < mid, stand at the same place among their WT pilots: three filters, each along the whole row. The ends one by one.
+        wOut.resize((size_t)(6 * mid)); float* o = wOut.data();
+        for (int q = 0; q < 3; q++) firRow(wGr.data(), wGi.data(), (const float*)&wW[(size_t)(3 * lo + q) * WT], WT, o + 2 * q * mid, o + (2 * q + 1) * mid, mid);
+        for (int m = 0; m < mid; m++) for (int q = 0; q < 3; q++) Ho[(size_t)(3 * (lo + m) + q)] = cf32(o[2 * q * mid + m], o[(2 * q + 1) * mid + m]);
         for (int k = 0; k < K; k++) {
-            const int n0 = std::clamp(k / 3 - WT / 2 + 1, 0, M - WT), p = k - 3 * n0;
-            const float* w = (const float*)&wW[(size_t)p * WT]; const float *a = &wGr[n0], *b = &wGi[n0]; float re = 0, im = 0;
-            for (int i = 0; i < WT; i++) { re += w[2 * i] * a[i] - w[2 * i + 1] * b[i]; im += w[2 * i] * b[i] + w[2 * i + 1] * a[i]; }
-            Ho[k] = cf32(re, im); hErr[k] = wErr[p];
+            if (k == 3 * lo) k = 3 * (lo + mid);
+            const int n0 = k < 3 * lo ? 0 : M - WT, p = k - 3 * n0; float re, im;
+            firRow(&wGr[n0], &wGi[n0], (const float*)&wW[(size_t)p * WT], WT, &re, &im, 1);
+            Ho[k] = cf32(re, im);
         }
     }
 
@@ -1503,10 +1518,17 @@ struct DvbtReceiver::Impl {
         // time with the gain above (noise of the estimate down by up to 10 dB, worth up to 1.9 dB of threshold); a fast one: the newest pilot.
         const int l4 = symIdx % 4;
         if (gridCnt.size() != grid.size()) { gridCnt.assign(grid.size(), 0); gHv.assign(grid.size() * kHist, cf32(0, 0)); gHt.assign(grid.size() * kHist, -1); }
+        float *tr = nullptr, *ti4 = nullptr;   // this symbol's row of raw pilots
+        if (irOn && twOn) {
+            const int m = ((int)grid.size() + 3) / 4;
+            if (twM != m) { twM = m; for (int q = 0; q < 4; q++) { twRe[q].assign((size_t)(m * TJ), 0.f); twIm[q].assign((size_t)(m * TJ), 0.f); } }
+            twHead[l4] = (twHead[l4] + 1) % TJ;
+            tr = &twRe[l4][(size_t)(twHead[l4] * m)]; ti4 = &twIm[l4][(size_t)(twHead[l4] * m)];
+        }
         for (int k = 3 * l4; k < K; k += 12) {
             const int n = k / 3;
             const cf32 v = Yc[k] / pilotValue(k);
-            if (irOn && twOn) { if (gRaw.size() != grid.size() * TJ) gRaw.assign(grid.size() * TJ, cf32(0, 0)); cf32* h = &gRaw[(size_t)n * TJ]; for (int j = TJ - 1; j > 0; j--) h[j] = h[j - 1]; h[0] = v; }
+            if (tr) { tr[n / 4] = v.real(); ti4[n / 4] = v.imag(); }
             if (ceOld || gridAge[n] > 8) { grid[n] = v; gridCnt[n] = 1; }
             else {
                 gridCnt[n] = (uint16_t)std::min(1000, gridCnt[n] + 1);
@@ -1612,14 +1634,14 @@ struct DvbtReceiver::Impl {
         const double slopeDelay = accSlope * (double)N / (2 * M_PI);
         const int slopeD = (int)std::lround(slopeDelay);
         const double tau0 = (double)back + (double)G / 2.0 + slopeDelay;
+        const bool wien = irOn && wienOn && wReady;
         std::vector<cf32>& g = scrGrid;
-        g.assign(gsrc.begin(), gsrc.begin() + (ptrdiff_t)std::min(gsrc.size(), (size_t)(K + 2) / 3));
-        g.resize((size_t)(K + 2) / 3, cf32(0, 0));
+        if (!wien) g.assign(gsrc.begin(), gsrc.begin() + (ptrdiff_t)std::min(gsrc.size(), (size_t)(K + 2) / 3));
+        if (!wien) g.resize((size_t)(K + 2) / 3, cf32(0, 0));
         // the delay window: by default G/2 +- N/6 around the main path (all the pilot grid can tell apart). Once the channel's real delay
         // spread is known (from its impulse response, measured again every 16 symbols) only that much, with margin: the interpolator then
         // passes less noise (a single path in 8K: a window of ~100 samples instead of 2730, the estimate's noise down by more than 10 dB).
-        const bool wien = irOn && wienOn && wReady;
-        if (wien) runWiener(g, H);
+        if (wien) runWiener(gsrc, H);
         else if (!ceNoNarrow && ceDelayKnown) interp.run(g, 3, K, N, (double)back + slopeDelay + ceDelayCentre, H, std::min(1.0, ceDelayHalf / ((double)N / 6.0)));
         else interp.run(g, 3, K, N, tau0, H, 1.0);
         if (!wien && !ceNoNarrow && (gridFilled == 8 || (gridFilled > 8 && gridFilled % 16 == 0))) {
@@ -1643,18 +1665,29 @@ struct DvbtReceiver::Impl {
                 carrierRoles(mode, l, roles);
                 dataIdx[l].clear();
                 for (int k = 0; k < K && k < (int)roles.size(); k++) if (roles[k] == 0) dataIdx[l].push_back(k);
+                dataOn[l].assign((size_t)K, 0.f); for (int k : dataIdx[l]) dataOn[l][(size_t)k] = 1.f;
             }
             roleMode = mode;
             carrierErase.reset(K);
         }
         double s2u = sigma2;
-        if (wien && icOn && curPend) { icY = Yc; if (cancelIsi(icY, symIdx, tSym, s2u)) YcU = &icY; }
+        double isi = 0, preI = 0;
+        if (wien && icOn && curPend && isiWorth(s2u, isi, preI)) { icY = Yc; if (cancelIsi(icY, symIdx, tSym, s2u, isi, preI)) YcU = &icY; }
         const std::vector<int>& dk = dataIdx[symIdx % 4];
         const int Nd = dataCarriers(mode);
         if ((int)dk.size() < Nd) return;
         std::vector<cf32>& eq = scrEq;
         std::vector<float>& n0 = scrN0;
         eq.resize((size_t)Nd); n0.resize((size_t)Nd);
+        const bool watch = carrierErase.enabled();
+        if (wien && !flatN0) {
+            // all carriers in one row, then the data carriers out of it. watch: received against expected power per carrier, both averaged before the
+            // division: a moving notch is no interferer
+            if (watch && (int)erP.size() != K) { erP.assign(K, 0.f); erQ.assign(K, 0.f); erN.assign(K, 0.f); }
+            eqK.resize((size_t)K); eqN0.resize((size_t)K);
+            equaliseRow({(const float*)YcU->data(), (const float*)H.data(), hErr.data(), dataOn[symIdx % 4].data(), erP.data(), erQ.data(), erN.data(), (float*)eqK.data(), eqN0.data()}, (float)s2u, watch, K);
+            for (int i = 0; i < Nd; i++) { const size_t k = (size_t)dk[(size_t)i]; eq[(size_t)i] = eqK[k]; n0[(size_t)i] = eqN0[k]; }
+        } else {
         // the data carriers' channel and value side by side first, then one plain loop over them (the same operations, which now vectorise)
         hD.resize((size_t)Nd); yD.resize((size_t)Nd);
         for (int i = 0; i < Nd; i++) { hD[(size_t)i] = H[(size_t)dk[(size_t)i]]; yD[(size_t)i] = (*YcU)[(size_t)dk[(size_t)i]]; }
@@ -1670,19 +1703,11 @@ struct DvbtReceiver::Impl {
             for (int i = 0; i < Nd; i++) {
                 const float r = 1.f / std::max(1e-9f, std::norm(hp[i]));
                 ep[i] = yp[i] * std::conj(hp[i]) * r;
-                np[i] = flatN0 ? s2h : wien ? (s2h + 0.5f * hErr[(size_t)dk[(size_t)i]]) * r : s2h * r;
+                np[i] = flatN0 ? s2h : s2h * r;
             }
         }
-        constexpr bool kNewEr = true;
-        if (wien && kNewEr && carrierErase.enabled()) {   // received against expected power per carrier, both averaged before the division: a moving notch is no interferer
-            if ((int)erP.size() != K) { erP.assign(K, 0.f); erQ.assign(K, 0.f); erN.assign(K, 0); }
-            for (int i = 0; i < Nd; i++) {
-                const int k = dk[i]; const float h2 = std::norm(hD[i]), q = h2 + (float)s2u + hErr[k], p = std::min(std::norm(yD[i]), 40.f * q);
-                const float a = std::max(1.f / 32, 1.f / (float)(erN[k] + 1)); erP[k] += a * (p - erP[k]); erQ[k] += a * (q - erQ[k]); if (erN[k] < 60000) erN[k]++;
-                if (erN[k] >= 24 && erP[k] > 1.6f * erQ[k]) n0[i] += 0.5f * (erP[k] - erQ[k]) / std::max(1e-9f, h2);
-            }
-        } else
         carrierErase.apply(eq.data(), n0.data(), dk.data(), Nd, K);
+        }
         est.stop();
         fecPush(eq.data(), n0.data(), symIdx);
         streaming = true;
@@ -1729,6 +1754,7 @@ struct DvbtReceiver::Impl {
     double ceDelayCentre = 0, ceDelayHalf = 0;
     std::vector<cf32> ceHw;
     std::vector<cd> ceZ;
+    std::vector<float> dataOn[4], eqN0; std::vector<cf32> eqK;   // 1 on the data carriers of each pattern; one symbol's cells by carrier
     std::vector<int> dataIdx[4];   // the data carriers of the four symbol patterns (estimateAndDecode)
     int roleMode = -1;
     std::vector<cf32> hD, yD;
